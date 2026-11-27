@@ -3292,7 +3292,8 @@ function ChatTranscriptImpl({
   const chatConfig = useConversationScope();
   const chatThreadId = chatConfig?.threadId ?? null;
   const hasTools = useMemo(
-    () => items.some((item) => item.kind === "tool"),
+    () =>
+      items.some((item) => item.kind === "tool" || item.kind === "browser"),
     [items],
   );
   const confirmations = useThreadConfirmations(
@@ -3546,7 +3547,7 @@ function ChatTranscriptImpl({
         } else if (compact.work.has(item.id)) {
           visible = true;
         } else if (item.kind === "browser") {
-          visible = false;
+          visible = compact.browserCards.has(item.id);
         } else {
           visible = toolDrawsCard(item, {
             renderers: toolRenderers,
@@ -4166,12 +4167,20 @@ function ChatTranscriptImpl({
         key={item.id}
         messageId={item.id}
       >
-        <Arriving delay={delays.delayFor(item.id, index, items.length)}>
-          <BrowserActivity
-            group={item}
-            active={live && index === items.length - 1}
-          />
-        </Arriving>
+        {compact.browserCards.has(item.id) || showToolActivity ? (
+          <Arriving delay={delays.delayFor(item.id, index, items.length)}>
+            <BrowserActivity
+              active={
+                live &&
+                (index === items.length - 1 ||
+                  item.steps.some((step) => step.result === undefined))
+              }
+              agentId={agentId}
+              group={item}
+              recent={index >= items.length - 8}
+            />
+          </Arriving>
+        ) : null}
         {workRowFor(item.id)}
       </MessageScrollerItem>
     ) : item.kind === "tool" ? (
@@ -4538,6 +4547,8 @@ export function compactTurns(
 ): {
   tone: Map<string, "lead" | "step" | "final">;
   hidden: Set<string>;
+  /** 每回合最新一组浏览器动作画一张实时卡；其余浏览器组只聚合进唯一过程槽。 */
+  browserCards: Set<string>;
   /** 被停掉的轮次：最后一个看得见的行（后面挂「已停止」）。 */
   stoppedAfter: Set<string>;
   /** 换了备用模型的轮次：最后一个看得见的行 → 说明（§61）。 */
@@ -4567,6 +4578,7 @@ export function compactTurns(
 } {
   const tone = new Map<string, "lead" | "step" | "final">();
   const hidden = new Set<string>();
+  const browserCards = new Set<string>();
   const stoppedAfter = new Set<string>();
   const fallbackAfter = new Map<string, string>();
   const work = new Map<string, WorkEntry>();
@@ -4717,6 +4729,8 @@ export function compactTurns(
     // 2A：所有非空助手正文稳定保留在统一文档流中，绝不先弹出再 220ms 压扁撤回；
     // 多组浏览器动作在非锚点处去重，保留唯一过程槽锚点稳定不迁移。
     const browsers = turn.rest.filter((item) => item.kind === "browser");
+    const browserCard = browsers.at(-1);
+    if (browserCard) browserCards.add(browserCard.id);
     if (live) liveKey = turn.users[turn.users.length - 1]?.id ?? null;
     let workAnchor: string | null = null;
     // 2A 单回合唯一「思考与执行过程」槽位：聚合本回合全部真实 reasoning 与工具步，挂在首个过程项上。
@@ -4932,6 +4946,7 @@ export function compactTurns(
   return {
     tone,
     hidden,
+    browserCards,
     stoppedAfter,
     fallbackAfter,
     work,
