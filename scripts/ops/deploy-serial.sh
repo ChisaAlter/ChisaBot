@@ -141,6 +141,21 @@ docker ps --format '{{.Image}}' --filter name=^$APP\$ | grep -q "$(echo $HEAD | 
 # Default: --check live conf (apply-or-fail). Set CHISABOT_SYNC_NGINX=apply to render+reload from repo template.
 SYNC_NGINX=${CHISABOT_SYNC_NGINX:-check}
 REPO_OPS=${CHISABOT_REPO_OPS:-}
+# ops scripts must match the deployed commit: extract them from the deploy mirror
+# instead of relying on hand-maintained host checkouts — /opt/chisabot-src rotted
+# at a month-old commit and its stale sync-nginx.sh false-alarmed every deploy.
+if [ -z "$REPO_OPS" ] && [ -d "$U/mirror.git" ] && git --git-dir="$U/mirror.git" rev-parse --verify --quiet "$WANT^{commit}" >/dev/null 2>&1; then
+  SYNC_SRC=/opt/chisabot-ops/repo-sync
+  rm -rf "$SYNC_SRC.new"
+  mkdir -p "$SYNC_SRC.new"
+  if git --git-dir="$U/mirror.git" archive "$WANT" scripts/ops deploy/public 2>/dev/null | tar -x -C "$SYNC_SRC.new" 2>/dev/null && [ -f "$SYNC_SRC.new/scripts/ops/sync-nginx.sh" ]; then
+    rm -rf "$SYNC_SRC"
+    mv "$SYNC_SRC.new" "$SYNC_SRC"
+    REPO_OPS=$SYNC_SRC
+  else
+    rm -rf "$SYNC_SRC.new"
+  fi
+fi
 if [ -z "$REPO_OPS" ]; then
   for cand in /opt/chisabot-ops /opt/chisabot-zh/../ChisaBot/repo /opt/chisabot-src; do
     if [ -f "$cand/scripts/ops/sync-nginx.sh" ]; then REPO_OPS=$cand; break; fi
