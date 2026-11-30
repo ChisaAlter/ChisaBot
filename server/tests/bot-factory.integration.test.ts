@@ -108,7 +108,27 @@ async function grant(
     });
 }
 
-function factoryFor(caps: { maxDepth: number; maxPerUser: number }) {
+function purgeStub(calls: string[]) {
+  return {
+    purge: async (_actor: unknown, agentId: string) => {
+      calls.push(agentId);
+      return {
+        agentId,
+        reset: null,
+        removed: false,
+        sharedConversationsKept: 0,
+        panelsRemoved: 0,
+        mainBotCleared: 0,
+      };
+    },
+    purgeDeleted: async () => [],
+  };
+}
+
+function factoryFor(
+  caps: { maxDepth: number; maxPerUser: number },
+  purge = purgeStub([]),
+) {
   return createBotFactory({
     queries: createBotFactoryQueries(database),
     queriesWithin: (executor) => createBotFactoryQueries(executor),
@@ -118,6 +138,7 @@ function factoryFor(caps: { maxDepth: number; maxPerUser: number }) {
     auditStore,
     grant,
     pause: async () => 0,
+    purge,
   });
 }
 
@@ -286,4 +307,55 @@ describe("contention on the per-person lock", () => {
     expect(await managedCount(userId)).toBe(0);
     expect(await refusalsFor(botId)).toEqual(["busy"]);
   }, 15_000);
+});
+
+describe("delete_bot against PostgreSQL", () => {
+  test("an approved delete soft-deletes the managed Bot, purges through the injected lifecycle and audits provenance", async () => {
+    const userId = await createUser();
+    const botId = await createCreatorBot(userId);
+    const purges: string[] = [];
+    const factory = factoryFor(
+      { maxDepth: 1, maxPerUser: 20 },
+      purgeStub(purges),
+    );
+    const from = assertion(userId, botId);
+
+    const created = await factory.call({
+      name: CREATE_BOT_TOOL,
+      args: createArgs(99),
+      run: from,
+    });
+    expect(created?.isError).toBe(false);
+    const kid = created?.text.match(/"id":"([^"]+)"/)?.[1];
+    expect(kid).toBeTruthy();
+
+    const deleted = await factory.call({
+      name: "delete_bot",
+      args: { id: kid },
+      run: from,
+    });
+    expect(deleted?.isError).toBe(false);
+    expect(deleted?.text).toContain("Deleted the Bot");
+    expect(purges).toEqual([kid]);
+
+    const [row] = await database
+      .select({ deletedAt: agentProfiles.deletedAt })
+      .from(agentProfiles)
+      .where(eq(agentProfiles.agentId, kid!));
+    expect(row?.deletedAt).not.toBeNull();
+
+    const auditRows = await database
+      .select({ payload: auditEvents.payload })
+      .from(auditEvents)
+      .where(
+        and(
+          eq(auditEvents.eventType, "bot.deleted"),
+          eq(auditEvents.targetId, kid!),
+        ),
+      );
+    expect(auditRows[0]?.payload).toMatchObject({
+      byAgent: botId,
+      via: "bot/delete_bot",
+    });
+  });
 });

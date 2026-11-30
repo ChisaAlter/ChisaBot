@@ -15,7 +15,7 @@ import { asText } from "@/lib/plugins/tool-result";
 import { queryClient as sharedQueryClient } from "@/query-client";
 
 /**
- * 机器人建机器人的四个工具（`create_bot` / `list_managed_bots` / `update_bot` / `disable_bot`）
+ * 机器人建机器人的工具（`create_bot` / `list_managed_bots` / `update_bot` / `delete_bot` / `disable_bot`）
  * 在对话里的样子。
  *
  * RENDER ONLY，和旁边的 message_bot 同理：工具在服务器上跑，授权、上限、审批卡都在那边。
@@ -39,12 +39,14 @@ const updateParameters = z.object({
 });
 
 const disableParameters = z.object({ id: z.string().optional() });
+const deleteParameters = z.object({ id: z.string().optional() });
 const listParameters = z.object({});
 
 export type FactoryToolName =
   | "create_bot"
   | "list_managed_bots"
   | "update_bot"
+  | "delete_bot"
   | "disable_bot";
 
 export type FactoryCardState = "running" | "done" | "refused";
@@ -70,6 +72,8 @@ export function factorySucceeded(
         text.startsWith("Updated the Bot ") ||
         text.startsWith("The profile was updated")
       );
+    case "delete_bot":
+      return text.startsWith("Deleted the Bot ");
     case "disable_bot":
       return text.includes(" is paused:");
     case "list_managed_bots":
@@ -161,14 +165,43 @@ export function botFactoryApprovalSpec(
         rows: [
           { label: "名字", value: who },
           { label: "职责", value: s(spec.title) ?? "" },
-          { label: "提示词", value: s(spec.roleDescription) ?? "" },
+          {
+            label: "提示词",
+            value: s(spec.roleDescription) ?? s(spec.prompt) ?? "",
+          },
           { label: "模型", value: s(spec.model) ?? "部署默认" },
         ],
       };
     case "bot/update_bot":
       return {
         verb: "修改机器人",
-        rows: who ? [{ label: "机器人", value: who }] : [],
+        rows: [
+          ...(who ? [{ label: "机器人", value: who }] : []),
+          ...(s(spec.title)
+            ? [{ label: "职责", value: s(spec.title) ?? "" }]
+            : []),
+          ...(s(spec.prompt)
+            ? [{ label: "提示词", value: s(spec.prompt) ?? "" }]
+            : []),
+          ...(s(spec.promptDiff)
+            ? [{ label: "提示词差异", value: s(spec.promptDiff) ?? "" }]
+            : []),
+          ...(s(spec.model)
+            ? [{ label: "模型", value: s(spec.model) ?? "" }]
+            : []),
+        ],
+      };
+    case "bot/delete_bot":
+      return {
+        verb: "删除机器人",
+        rows: [
+          ...(who ? [{ label: "机器人", value: who }] : []),
+          {
+            label: "后果",
+            value:
+              "不可撤销；私有对话、记忆、定时任务、授权和浏览器档案会被清除",
+          },
+        ],
       };
     case "bot/disable_bot":
       return {
@@ -424,6 +457,44 @@ export function UpdateBotCard({
   );
 }
 
+export function DeleteBotCard({
+  id,
+  result,
+  running,
+}: {
+  id?: string | undefined;
+  result?: unknown;
+  running: boolean;
+}) {
+  const ok = factorySucceeded("delete_bot", result);
+  const name = quotedName(result) ?? id ?? "机器人";
+  const state = factoryState(running, ok);
+  return (
+    <FactoryCard
+      badge={running ? "删除中" : ok ? "已删除" : "已阻止"}
+      note={
+        running
+          ? "等你确认后才会真正删除；删除不可撤销。"
+          : ok
+            ? resultText(result).includes("tombstone")
+              ? "已删除：私有数据已清除；因为它仍被共享会话引用，数据里暂时保留一个墓碑记录。"
+              : resultText(result).includes("outstanding")
+                ? "已删除：它已离开名册；还有一部分数据清理尚未完成。"
+                : "已删除：它已离开名册，私有数据已按删除流程清除。"
+            : resultText(result) || "没能删除这个机器人。"
+      }
+      state={state}
+      title={
+        running
+          ? `正在删除机器人「${name}」…`
+          : ok
+            ? `删除了机器人「${name}」`
+            : `没能删除机器人「${name}」`
+      }
+    />
+  );
+}
+
 export function DisableBotCard({
   id,
   result,
@@ -554,6 +625,25 @@ export function BotFactoryTool() {
           running={running}
         />
       );
+    },
+  });
+
+  useRenderTool({
+    name: "delete_bot",
+    parameters: deleteParameters,
+    render: ({ parameters: given, result, status }) => {
+      const running = status !== "complete" && result === undefined;
+      if (inStepDrawer) {
+        return (
+          <ToolLine
+            detail={given?.id}
+            label={running ? "正在删除机器人" : "删除了机器人"}
+            refused={!running && !factorySucceeded("delete_bot", result)}
+            running={running}
+          />
+        );
+      }
+      return <DeleteBotCard id={given?.id} result={result} running={running} />;
     },
   });
 

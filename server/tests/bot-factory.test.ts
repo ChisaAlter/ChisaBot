@@ -96,6 +96,11 @@ function harness(
     audit?: Record<string, unknown>;
   }[] = [];
   const pauses: { ownerUserId: string; agentId: string }[] = [];
+  const deletes: {
+    agentId: string;
+    audit?: Record<string, unknown>;
+    hasPurge: boolean;
+  }[] = [];
   const modelSets: { agentId: string; model: string }[] = [];
   const recorded: {
     eventType: string;
@@ -129,6 +134,23 @@ function harness(
     async updateCoworker(_actor, agentId, input, options) {
       updates.push({ agentId, input, audit: options?.audit });
       return { ok: true, agent: profile(agentId) };
+    },
+    async deleteCoworker(_actor, agentId, options) {
+      deletes.push({
+        agentId,
+        audit: options?.audit,
+        hasPurge: Boolean(options?.purge),
+      });
+      return {
+        purged: {
+          agentId,
+          reset: null,
+          removed: true,
+          sharedConversationsKept: 0,
+          panelsRemoved: 0,
+          mainBotCleared: 0,
+        },
+      };
     },
     async record(_actor, eventType, agentId, payload = {}) {
       recorded.push({ eventType, agentId, payload });
@@ -177,6 +199,12 @@ function harness(
       pauses.push({ ownerUserId, agentId });
       return 0;
     },
+    purge: {
+      purge: async () => {
+        throw new Error("the service owns the purge call");
+      },
+      purgeDeleted: async () => [],
+    },
     ...(over.catalogFails
       ? {
           catalog: {
@@ -208,6 +236,7 @@ function harness(
     creates,
     updates,
     pauses,
+    deletes,
     modelSets,
     recorded,
   };
@@ -220,12 +249,13 @@ const CREATE_ARGS = {
 };
 
 describe("what the factory offers", () => {
-  test("offers all four tools to a person-made Bot under the caps", async () => {
+  test("offers all five tools to a person-made Bot under the caps", async () => {
     const { factory } = harness();
     expect((await factory.toolsFor(FROM)).map((t) => t.name)).toEqual([
       "create_bot",
       "list_managed_bots",
       "update_bot",
+      "delete_bot",
       "disable_bot",
     ]);
   });
@@ -461,7 +491,7 @@ describe("list_managed_bots", () => {
   });
 });
 
-describe("update_bot and disable_bot", () => {
+describe("update_bot, delete_bot and disable_bot", () => {
   const managed = {
     id: "kid-1",
     name: "Helper",
@@ -500,7 +530,7 @@ describe("update_bot and disable_bot", () => {
     expect(modelSets).toEqual([{ agentId: "kid-1", model: "model-b" }]);
   });
 
-  test.each(["update_bot", "disable_bot"])(
+  test.each(["update_bot", "delete_bot", "disable_bot"])(
     "%s refuses a Bot it did not create, with one message for missing and not-owned",
     async (name) => {
       const { factory, audit, gates, pauses, updates } = harness({
@@ -522,6 +552,42 @@ describe("update_bot and disable_bot", () => {
       });
     },
   );
+
+  test("delete asks for the irreversible action, then uses the shared soft-delete plus purge path", async () => {
+    const { factory, deletes, gates } = harness({ managed });
+    const result = await factory.call({
+      name: "delete_bot",
+      args: { id: "kid-1" },
+      run: FROM,
+    });
+    expect(result?.isError).toBe(false);
+    expect(result?.text).toContain('Deleted the Bot "Helper"');
+    expect(gates[0]).toMatchObject({
+      toolRef: "bot/delete_bot",
+      effect: "delete",
+      scope: "kid-1",
+      target: expect.objectContaining({ bot: "kid-1", irreversible: true }),
+    });
+    expect(deletes).toEqual([
+      {
+        agentId: "kid-1",
+        audit: { byAgent: FROM.botId, via: "bot/delete_bot" },
+        hasPurge: true,
+      },
+    ]);
+  });
+
+  test("a declined delete removes nothing", async () => {
+    const { factory, deletes } = harness({ managed, gate: "deny" });
+    const result = await factory.call({
+      name: "delete_bot",
+      args: { id: "kid-1" },
+      run: FROM,
+    });
+    expect(result?.isError).toBe(true);
+    expect(result?.text).toContain("the person declined");
+    expect(deletes).toHaveLength(0);
+  });
 
   test("disable pauses through the lifecycle store and writes bot.paused", async () => {
     const { factory, pauses, recorded, gates } = harness({ managed });
@@ -565,7 +631,7 @@ describe("through the coordination channel", () => {
     return { coordination, ...inner };
   }
 
-  test("the four names ride toolsForRun and call beside the original two", async () => {
+  test("the factory names ride toolsForRun and call beside the original two", async () => {
     const { coordination } = coordinationHarness();
     const names = (await coordination.toolsForRun(FROM)).map((t) => t.name);
     expect(names).toContain("ask_person");
@@ -578,6 +644,53 @@ describe("through the coordination channel", () => {
     });
     expect(created?.isError).toBe(false);
     expect(created?.text).toContain("Created the Bot");
+  });
+
+  test("an approved delete_bot resumes through approval.resume and is executed", async () => {
+    const managed = {
+      id: "kid-1",
+      name: "Helper",
+      title: "A helper",
+      roleDescription: "Old instruction.",
+    };
+    const { coordination, deletes } = coordinationHarness({ managed });
+    const args = { id: "kid-1" };
+    const action = approvalAction({
+      actorId: FROM.actorId,
+      botId: FROM.botId,
+      toolRef: "bot/delete_bot",
+      effect: "delete",
+      scope: "kid-1",
+      args,
+      target: { bot: "kid-1", irreversible: true },
+      continuation: {
+        runId: FROM.runId,
+        threadId: FROM.threadId ?? "thread-1",
+        toolCallId: "call-delete",
+        toolName: "delete_bot",
+        args,
+        messages: [],
+        state: {},
+        context: [],
+        forwardedProps: {},
+      },
+    });
+    const execute = createApprovedActionExecutor({
+      sourceFor: async () => ({ channelId: "channel" }),
+      gate: async () => undefined,
+      computerTools: async () => [],
+      callTool: async () => ({ text: "", isError: false }),
+      credentialActorFor: async (actorId) => actorId,
+      coordinationCall: (input) => coordination.call(input),
+      answer: (result) => result.text,
+      privateShareToolRef: "chisabot/private_share",
+      refusalMarker: "Refused.",
+      personInitiator: PERSON,
+    });
+
+    const outcome = await execute(action);
+    expect(String(outcome)).toContain("Deleted the Bot");
+    expect(deletes).toHaveLength(1);
   });
 
   test("a refusal carries the refusal marker the transcript matches on", async () => {

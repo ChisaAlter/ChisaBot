@@ -162,9 +162,9 @@ export function createAgentRoutes(
       typeof agent.endpoint === "string" && agent.endpoint === managedEndpoint,
   });
   /*
-   * Create and update are shared with the bot factory (a Bot's `create_bot`/`update_bot` tools go
-   * through the same parse, store call and audit row). The other lifecycle writes stay on their
-   * routes; the shared service's `record` is what the local helper delegates to.
+   * Create, update and delete are shared with the bot factory (a Bot's factory tools go through
+   * the same parse, store call, purge ordering and audit rows). The other lifecycle writes stay
+   * on their routes; the shared service's `record` is what the local helper delegates to.
    */
   const coworker = createCoworkerService({
     store,
@@ -177,7 +177,8 @@ export function createAgentRoutes(
     "*",
     bodyLimit({
       maxSize: 512 * 1024,
-      onError: (context) => context.json({ error: "机器人配置请求体过大。" }, 413),
+      onError: (context) =>
+        context.json({ error: "机器人配置请求体过大。" }, 413),
     }),
   );
 
@@ -525,21 +526,9 @@ export function createAgentRoutes(
     }
     try {
       const agentId = context.req.param("agentId");
-      await store.softDelete(context.var.actor, agentId);
-      // The soft delete above is what checks the caller may do this; the purge only ever touches a
-      // Bot that is already deleted. A failure here leaves a tombstone that `deleted/purge` retries.
-      let purged: Awaited<ReturnType<AgentPurge["purge"]>> | null = null;
-      if (purge) {
-        try {
-          purged = await purge.purge(context.var.actor, agentId);
-        } catch (error) {
-          console.error(
-            `[agents] purge after deleting ${agentId} failed:`,
-            error,
-          );
-        }
-      }
-      await record(context, "bot.deleted", agentId, purged ? { purged } : {});
+      await coworker.deleteCoworker(context.var.actor, agentId, {
+        ...(purge ? { purge } : {}),
+      });
       return context.body(null, 204);
     } catch (error) {
       return mapStoreError(context, error);

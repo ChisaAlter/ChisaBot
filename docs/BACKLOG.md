@@ -15,6 +15,7 @@
 
 | ID                | 标题                                                                              | 里程碑                | 标签                                                                                          |
 | ----------------- | --------------------------------------------------------------------------------- | --------------------- | --------------------------------------------------------------------------------------------- |
+| [CB-148](#cb-148) | Bot 可删除自己创建的 Bot：审批门禁 + 完整 purge 生命周期 | 成熟度 Maturity       | `type: feat` · `area: agents` · `P1` · `status: in-progress` |
 | [CB-144](#cb-144) | 场景化模型路由：按场景独立配置主模型 / 备用链 / 思考强度 / 超时 / 输出上限 | 成熟度 Maturity       | `type: feat` · `area: agents` · `area: settings` · `P1` · `status: in-progress`（PR1 契约存储已合入 #607；PR2 运行时接入审查中） |
 | [CB-145](#cb-145) | 输入框智能：quick phrases、本地候选、AI 输入建议、行内补全与按 Bot 习惯学习 | 成熟度 Maturity       | `type: feat` · `area: chat` · `P1` · `status: in-progress` |
 | [CB-146](#cb-146) | 用量分析深化：provider/agent/scenario 维度、成本估算、request detail 与 CSV 导出 | 成熟度 Maturity       | `type: feat` · `area: settings` · `P1` · `status: in-progress` |
@@ -175,6 +176,20 @@
 - [x] provider / agent / scenario 维度分组与自定义时间范围（本 PR）。
 - [x] 成本估算、失败率与耗时分布（本 PR：内置单价表 + 两个失败 seam 记账 + p50/p95/峰值）。
 - [x] metadata-only request detail 与管理员 CSV 导出（本 PR；账本结构本身不含任何 prompt / 输入 / 输出内容）。
+
+## CB-148
+
+**Bot 可删除自己创建的 Bot：审批门禁 + 完整 purge 生命周期**
+
+标签：`type: feat` · `area: agents` · `P1` · `status: in-progress`
+
+- 来源：用户明确要求 Bot 可以创建、编辑、删除其他 Bot；排查发现创建/编辑已存在，删除被工厂工具刻意省略。
+- [x] 权限边界不扩大：只能删除调用者自己创建且仍归同一用户所有的 live Bot；缺失与他人创建同一拒绝口径，防枚举。
+- [x] 删除必须经用户审批；审批恢复执行时重新走同一 managedTarget 检查。
+- [x] 执行复用 REST 删除相同的 soft-delete + purge 生命周期，不另造 SQL 删除路径；purge 失败保留 tombstone 并可由 deleted/purge 重试。
+- [x] 审计写入 `byAgent` 与 `via: bot/delete_bot`；结果如实区分完全移除、共享会话 tombstone 与 purge 未完成。
+- [x] 聊天工具卡、待处理审批卡和机器人名册失效；补单元/服务/PostgreSQL 集成/BFS+fast-check 形式化测试。
+- [ ] 真实登录环境端到端验收（依赖可用本地/验收数据库与凭据）。
 
 ## CB-147
 
