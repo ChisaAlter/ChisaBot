@@ -1,6 +1,6 @@
 # ROADMAP（看板）
 
-## 当前状态（核对至 2026-11-28 · `v0.1.194`）
+## 当前状态（核对至 2026-11-30 · `v0.1.203`）
 
 ChisaBot 主线已完成以下核心工程闭环：
 
@@ -22,7 +22,7 @@ ChisaBot 主线已完成以下核心工程闭环：
 | [精简 Slim](https://github.com/ChisaAlter/ChisaBot/milestone/2)             | P1–P5 收敛为纯粹的中文私人助手（[slimming.md](slimming.md)）                    | P1–P4b、P6、P4c-1、`CHISABOT_EXTRAS` 精简、P5 废弃空表清理（CB-016 / 迁移 0068）及去上游印记收尾（CB-118）已完成                                             |
 | [设备核心 Devices core](https://github.com/ChisaAlter/ChisaBot/milestone/3) | 设备编码工具、无界面节点、完全访问、本地编程代理                                | 编码工具、无界面节点、完全访问、本地 agent 与输入框按机器人权限已上线（云端 Claude Code 已随 CB-099 下线）                                                   |
 | [成熟度 Maturity](https://github.com/ChisaAlter/ChisaBot/milestone/4)       | DSH 主内核、个人助理生产交付、连续操作体验与全站 UI/可靠性收敛                  | DSH 内核（CB-115）、聊天可靠性（CB-114）、个人助理交付（CB-116）、连续操作体验（CB-117）、ProkBot 对标与实时插话（CB-142/143）及四轴外观重构（`v0.1.183`）均已上线 |
-| [0.2.0 release](https://github.com/ChisaAlter/ChisaBot/milestone/5)         | 外部真实账号与跨端全量真机终验后发布 0.2.0                                      | `0.1.x` 已连续发布至 `v0.1.194`（Android `versionCode 374`，服务器、Windows / macOS PC 与 Android 同步演进）；待所有者按需完成外部真实凭据与真机终验项（CB-017 / CB-034） |
+| [0.2.0 release](https://github.com/ChisaAlter/ChisaBot/milestone/5)         | 外部真实账号与跨端全量真机终验后发布 0.2.0                                      | `0.1.x` 已连续发布至 `v0.1.203`（Android `versionCode 383`，服务器、Windows / macOS PC 与 Android 同步演进）；待所有者按需完成外部真实凭据与真机终验项（CB-017 / CB-034） |
 
 ---
 
@@ -65,6 +65,7 @@ ChisaBot 主线已完成以下核心工程闭环：
 | 日期       | 内容                                                                                                                                                                                   | PR / 版本                               | 设计 / 文档                                                                                                                       |
 | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
 | 2026-11-27 | 全端同步发布 `v0.1.192`（Android `versionCode 372`）：合入全量六模块审查优化（PR #599–#604：服务端核心/迁移 `0071`/更新链/Web 首屏瘦身与体验/PC 桌面端与 Android 原生壳加固）、输入框图片点击预览与对话弹跳根治及设置页切页延迟专项修复（PR #605） | #599–#605 · `v0.1.192`                  | [CHANGELOG](CHANGELOG.md)                                                                                                         |
+| 2026-11-30 | 全端同步发布 `v0.1.203`（Android `versionCode 383`）：Bot 工厂删除能力——Bot 经用户审批删除自己创建的 Bot，复用完整 purge 生命周期（PR #628，CB-148） | #628 · `v0.1.203`                  | [CHANGELOG](CHANGELOG.md)                                                                                                         |
 | 2026-11-28 | 全端同步发布 `v0.1.202`（Android `versionCode 382`）：输入助手真实模型修复| #622 · `v0.1.202`                  | [CHANGELOG](CHANGELOG.md)                                                                                                         |
 | 2026-11-28 | 全端同步发布 `v0.1.201`（Android `versionCode 381`）：输入助手缺陷修复| #622 · `v0.1.201`                  | [CHANGELOG](CHANGELOG.md)                                                                                                         |
 | 2026-11-28 | 全端同步发布 `v0.1.200`（Android `versionCode 380`）：结构化用户表单（PR #622，CB-147） | #622 · `v0.1.200`                  | [CHANGELOG](CHANGELOG.md)                                                                                                         |
