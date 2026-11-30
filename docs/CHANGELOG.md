@@ -1,5 +1,11 @@
 ## Unreleased
 
+## 0.1.204 — 2026-11-30
+
+全端版本 `0.1.204`，Android `versionCode 384`：聊天体验架构收敛（PR #627，DESIGN §158）——默认实时插话与四分支智能打断、全列宽文档流、单回合过程槽、思考转圈根治。PC 外壳指纹 `7314f9105596bec5` 不变（Windows 原地自动更新，无需重装），客户端代码指纹更新为 `947692029adf00ba`。
+
+- **聊天体验架构收敛（PR #627，DESIGN §158）**：默认实时插话与四分支智能打断（下线忙碌发送模式切换胶囊与设置项，classifyMidTurnIntent 补充/改约束/快问/叫停契约，后台只读工具结果回投闭环）；方案 1A 全列宽文档流取代按空行硬切碎片气泡；方案 2A 单回合唯一「思考与执行过程」槽 Live 与 History 同构；思考转圈 4s 冻死/假转圈/跨会话审批污染/前后端流式悬挂根治（SSE+/sync 权威交叉收敛、后端事件闭合）（`DESIGN.md` · `app/src/components/channels/chat-transcript.tsx` · `app/src/components/channels/channel-chat.tsx` · `server/src/thread-inbox.ts` · `server/src/conversations/tool-gateway.ts`）。
+
 ## 0.1.203 — 2026-11-30
 
 全端版本 `0.1.203`，Android `versionCode 383`：Bot 工厂删除能力（PR #628，CB-148）——Bot 可经用户审批删除自己创建的 Bot，复用完整 soft-delete + purge 生命周期。PC 外壳指纹 `7314f9105596bec5` 不变（Windows 原地自动更新，无需重装），客户端代码指纹更新为 `181ed81863de48aa`。
