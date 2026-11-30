@@ -1,5 +1,7 @@
 ## Unreleased
 
+- **默认实时插话与回合呈现稳定化**：聊天忙碌期默认始终实时插话并下线「插话 / 排队」切换；四分支契约区分补充追问、改约束、独立快问与明确叫停，后台只读工具结果回投主对话。助手正文改为全列宽连续文档流，思考与工具步骤聚合为同回合唯一可折叠「思考与执行过程」槽位；修复转圈冻死、假转圈、跨会话审批污染、SSE 与 `/sync` 悬挂、命令失败不落库及后台工具结果丢失（`DESIGN.md` §158 · `server/src/thread-inbox.ts` · `server/src/agents/dsh-runtime.ts` · `app/src/components/channels/chat-transcript.tsx` · `app/src/lib/chat/session-client.ts`）。
+
 ## 0.1.203 — 2026-11-30
 
 全端版本 `0.1.203`，Android `versionCode 383`：Bot 工厂删除能力（PR #628，CB-148）——Bot 可经用户审批删除自己创建的 Bot，复用完整 soft-delete + purge 生命周期。PC 外壳指纹 `7314f9105596bec5` 不变（Windows 原地自动更新，无需重装），客户端代码指纹更新为 `181ed81863de48aa`。
