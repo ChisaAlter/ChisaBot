@@ -1,11 +1,17 @@
 ## Unreleased
 
-- **默认实时插话与回合呈现稳定化**：聊天忙碌期默认始终实时插话并下线「插话 / 排队」切换；四分支契约区分补充追问、改约束、独立快问与明确叫停，后台只读工具结果回投主对话。助手正文改为全列宽连续文档流，思考与工具步骤聚合为同回合唯一可折叠「思考与执行过程」槽位；修复转圈冻死、假转圈、跨会话审批污染、SSE 与 `/sync` 悬挂、命令失败不落库及后台工具结果丢失（`DESIGN.md` §158 · `server/src/thread-inbox.ts` · `server/src/agents/dsh-runtime.ts` · `app/src/components/channels/chat-transcript.tsx` · `app/src/lib/chat/session-client.ts`）。
+## 0.1.205 — 2026-11-30
+
+全端版本 `0.1.205`，Android `versionCode 385`：聊天实时插话与回合呈现稳定化（PR #635，DESIGN §158）——忙碌期默认实时插话、四分支中途意图、全列宽文档流、单回合过程槽与断流/转圈治理。PC 外壳指纹 `7314f9105596bec5` 不变（Windows 原地自动更新，无需重装），客户端代码指纹更新为 `b1bff46586870195`。
+
+- **默认实时插话与回合呈现稳定化（PR #635，DESIGN §158）**：聊天忙碌期默认始终实时插话并下线「插话 / 排队」切换；四分支契约区分补充追问、改约束、独立快问与明确叫停，后台只读工具结果回投主对话。助手正文改为全列宽连续文档流，思考与工具步骤聚合为同回合唯一可折叠「思考与执行过程」槽位；修复转圈冻死、假转圈、跨会话审批污染、SSE 与 `/sync` 悬挂及后台工具结果丢失（`DESIGN.md` §158 · `server/src/thread-inbox.ts` · `server/src/agents/dsh-runtime.ts` · `app/src/components/channels/chat-transcript.tsx` · `app/src/lib/chat/session-client.ts`）。
+- **耐久命令边界修正**：`/commands` 在 runner handoff 前的工具装配/维护竞态保留 `accepted` 持久收据，等待恢复或重试；只有 runner handoff 后的运行流错误才落 `failed`，同时满足耐久恢复契约与失败可见性（`server/src/conversations/routes.ts` · `server/tests/dsh-durability-contracts.test.ts`）。
+
 ## 0.1.204 — 2026-11-30
 
-全端版本 `0.1.204`，Android `versionCode 384`：聊天体验架构收敛（PR #627，DESIGN §158）——默认实时插话与四分支智能打断、全列宽文档流、单回合过程槽、思考转圈根治。PC 外壳指纹 `7314f9105596bec5` 不变（Windows 原地自动更新，无需重装），客户端代码指纹更新为 `947692029adf00ba`。
+全端版本 `0.1.204`，Android `versionCode 384`：顶栏工作状态胶囊居中修复（PR #627）。PC 外壳指纹 `7314f9105596bec5` 不变（Windows 原地自动更新，无需重装），客户端代码指纹更新为 `947692029adf00ba`。
 
-- **聊天体验架构收敛（PR #627，DESIGN §158）**：默认实时插话与四分支智能打断（下线忙碌发送模式切换胶囊与设置项，classifyMidTurnIntent 补充/改约束/快问/叫停契约，后台只读工具结果回投闭环）；方案 1A 全列宽文档流取代按空行硬切碎片气泡；方案 2A 单回合唯一「思考与执行过程」槽 Live 与 History 同构；思考转圈 4s 冻死/假转圈/跨会话审批污染/前后端流式悬挂根治（SSE+/sync 权威交叉收敛、后端事件闭合）（`DESIGN.md` · `app/src/components/channels/chat-transcript.tsx` · `app/src/components/channels/channel-chat.tsx` · `server/src/thread-inbox.ts` · `server/src/conversations/tool-gateway.ts`）。
+- **顶栏工作状态胶囊居中（PR #627）**：顶栏左右内容宽度会随窗口控制区、搜索和账户入口变化；中间层改为相对整个顶栏绝对居中，工作状态胶囊不再被两侧宽度牵着走（`app/src/components/layout/glass-topbar.tsx`）。
 
 ## 0.1.203 — 2026-11-30
 
