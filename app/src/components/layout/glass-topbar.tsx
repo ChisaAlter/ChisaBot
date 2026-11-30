@@ -179,7 +179,7 @@ export function GlassTopBar({ scope = "app" }: { scope?: ShellScope }) {
           </span>
         ) : null}
       </div>
-      <div className="glass-topbar-mid">
+      <div className="glass-topbar-mid absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2">
         {scope === "app" && !mobile && !simpleMode ? (
           <WorkingCrewStrip />
         ) : null}
