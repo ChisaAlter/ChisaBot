@@ -278,7 +278,7 @@ test("a parked message keeps the rows it is carrying", async () => {
   releaseUploads();
   await waitFor(() =>
     expect(
-      (view.getByLabelText("排队发送") as HTMLButtonElement).disabled,
+      (view.getByLabelText("插话发送") as HTMLButtonElement).disabled,
     ).toBe(false),
   );
 

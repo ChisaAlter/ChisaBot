@@ -1,5 +1,5 @@
-import type { Message, ToolCall } from "@ag-ui/core";
 import { describe, expect, test } from "bun:test";
+import type { Message, ToolCall } from "@ag-ui/core";
 import { toVisibleChatItems } from "../src/components/channels/chat-messages";
 
 /**
@@ -143,15 +143,41 @@ describe("toVisibleChatItems", () => {
     ]);
   });
 
-  // Roles the transcript has nothing to draw for are still dropped rather than rendered empty.
-  test("drops a role it has nothing to show", () => {
+  // 2A：reasoning 投影为可见思考项并安全剥离 <signature>；空/纯加密思考与未知角色仍被过滤。
+  test("projects visible reasoning while dropping empty/signature-only reasoning and unknown roles", () => {
     const thinking: Message = {
       id: "reasoning-1",
       role: "reasoning",
-      content: "considering the grouping",
+      content: "considering the grouping<signature>enc123</signature>",
     };
+    expect(toVisibleChatItems([thinking])).toEqual([
+      {
+        kind: "reasoning",
+        id: "reasoning-1",
+        text: "considering the grouping",
+      },
+    ]);
 
-    expect(toVisibleChatItems([thinking])).toEqual([]);
+    const partialSig: Message = {
+      id: "reasoning-partial",
+      role: "reasoning",
+      content: "<sig",
+    };
+    expect(toVisibleChatItems([partialSig])).toEqual([]);
+
+    const encryptedOnly: Message = {
+      id: "reasoning-enc",
+      role: "reasoning",
+      content: "<signature>opaque-blob</signature>",
+    };
+    expect(toVisibleChatItems([encryptedOnly])).toEqual([]);
+
+    const systemMsg: Message = {
+      id: "sys-1",
+      role: "system",
+      content: "hidden system instruction",
+    };
+    expect(toVisibleChatItems([systemMsg])).toEqual([]);
   });
 
   test("drops a malformed live user turn instead of throwing", () => {

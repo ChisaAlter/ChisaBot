@@ -7,7 +7,7 @@ import {
   IconRefresh,
   IconX,
 } from "@tabler/icons-react";
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { toVisibleChatItems } from "@/components/channels/chat-messages";
 import {
   ContentEnter,
@@ -18,14 +18,15 @@ import {
   patchInboxMessage,
   queueMessage,
   sendPausedMessage,
+  updateLocalFailedMessage,
   useQueuedMessages,
-  withdrawMessage,
+  withdrawMessageDetailed,
 } from "@/lib/conversations/thread-inbox";
 import { useRetainedValue } from "@/lib/motion";
 
 /**
- * 消息列表末尾的「已排队」气泡（DESIGN.md §38.1）：机器人回答期间发的消息，在它被读进去之前画在这里，
- * 和用户气泡同一个位置、同一个圆角，只是淡一点、下面一行小字「已排队 · 当前步骤结束后读取」。
+ * 消息列表末尾的待注入插话气泡（DESIGN.md §38.1）：机器人回答期间发的消息，在它被读进去之前画在这里，
+ * 和用户气泡同一个位置、同一个圆角，只是淡一点、下面一行小字提示当前切入状态。
  * 被读到时这一条从这里消失，同一条消息出现在对话记录里它被读到的位置（服务器推的快照），不重复。
  */
 export function QueuedMessages() {
@@ -36,6 +37,11 @@ export function QueuedMessages() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editText, setEditText] = useState("");
   const [error, setError] = useState<{ id: string; text: string } | null>(null);
+  const editTextareaRef = useCallback((el: HTMLTextAreaElement | null) => {
+    if (!el) return;
+    el.focus();
+    el.setSelectionRange(el.value.length, el.value.length);
+  }, []);
   const steer = async (id: string) => {
     if (!threadId) return;
     setSending(id);
@@ -52,6 +58,14 @@ export function QueuedMessages() {
     const trimmed = editText.trim();
     if (!trimmed) {
       setError({ id, text: "内容不能为空。" });
+      return;
+    }
+    const target = items.find((entry) => entry.id === id);
+    if (target?.status === "failed") {
+      if (updateLocalFailedMessage(threadId, id, trimmed)) {
+        setEditingId(null);
+        setError(null);
+      }
       return;
     }
     setSending(id);
@@ -89,8 +103,15 @@ export function QueuedMessages() {
     setSending(id);
     setError(null);
     try {
-      if (!(await withdrawMessage(threadId, id)))
-        setError({ id, text: "还未确认撤回，请稍后重试。" });
+      const res = await withdrawMessageDetailed(threadId, id);
+      if (!res.withdrawn) {
+        setError({
+          id,
+          text: res.alreadyRead
+            ? "消息已被 AI 读取。"
+            : "还未确认撤回，请稍后重试。",
+        });
+      }
     } finally {
       setSending(null);
     }
@@ -178,11 +199,29 @@ export function QueuedMessages() {
                         void saveEdit(item.id);
                       }}
                     >
-                      <input
-                        aria-label={"编辑排队消息内容"}
-                        className="w-full rounded-md border border-border/60 bg-background/80 px-2 py-1 text-sm text-foreground outline-none focus:border-ring"
+                      <textarea
+                        aria-label={"编辑插话消息内容"}
+                        className="min-h-[56px] w-full resize-none rounded-md border border-border/60 bg-background/80 px-2 py-1 text-sm text-foreground outline-none focus:border-ring"
                         data-testid="queued-edit-input"
                         onChange={(e) => setEditText(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Escape") {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            setEditingId(null);
+                            return;
+                          }
+                          if (
+                            e.key === "Enter" &&
+                            !e.shiftKey &&
+                            !e.nativeEvent.isComposing
+                          ) {
+                            e.preventDefault();
+                            void saveEdit(item.id);
+                          }
+                        }}
+                        ref={editTextareaRef}
+                        rows={2}
                         value={editText}
                       />
                       <div className="flex items-center justify-end gap-1.5">
@@ -230,7 +269,28 @@ export function QueuedMessages() {
                   </>
                 ) : item.status === "failed" ? (
                   <>
-                    <span className="queued-state is-failed">{"没发出去"}</span>
+                    <span
+                      className="queued-state is-failed"
+                      title={item.error ?? undefined}
+                    >
+                      {item.error ? `没发出去 · ${item.error}` : "没发出去"}
+                    </span>
+                    <button
+                      aria-label={"编辑这条插话消息"}
+                      className="queued-action"
+                      data-testid="queued-edit-btn"
+                      disabled={sending !== null}
+                      onClick={() => {
+                        setError(null);
+                        setEditingId(item.id);
+                        setEditText(item.text);
+                      }}
+                      title={"编辑"}
+                      type="button"
+                    >
+                      <IconPencil className="size-3" />
+                      {"编辑"}
+                    </button>
                     <button
                       className="queued-action"
                       onClick={() =>
@@ -240,7 +300,7 @@ export function QueuedMessages() {
                             ? { message: item.message, skillIds: item.skillIds }
                             : item.text,
                           item.id,
-                          item.deliveryMode ? { mode: item.deliveryMode } : {},
+                          { mode: "steer" },
                         )
                       }
                       title={"重新发送"}
@@ -253,32 +313,38 @@ export function QueuedMessages() {
                 ) : (
                   <>
                     <span className="queued-state">
-                      <IconClockHour4 className="size-3" />
+                      {item.deliveryMode === "queue" ? (
+                        <IconClockHour4 className="size-3" />
+                      ) : (
+                        <IconBolt className="size-3" />
+                      )}
                       {item.status === "sending"
                         ? "发送中…"
                         : item.steerAction === "next-step"
-                          ? "已插话 · 当前操作后接管"
-                          : item.deliveryMode === "steer"
-                            ? "已引导 · 正在切入当前回复"
-                            : "已排队 · 当前步骤结束后读取"}
+                          ? "已插话 · 当前步骤后接管"
+                          : item.deliveryMode === "queue"
+                            ? "已排队 · 当前步骤结束后读取"
+                            : "已插话 · 正在切入当前回复"}
                     </span>
                     {item.status === "queued" &&
                       item.kind !== "worker_result" && (
                         <>
+                          {item.deliveryMode === "queue" ? (
+                            <button
+                              aria-label={"立即引导这条消息"}
+                              className="queued-action"
+                              data-testid="queued-steer-btn"
+                              disabled={sending !== null}
+                              onClick={() => void steer(item.id)}
+                              title={"立即插话引导"}
+                              type="button"
+                            >
+                              <IconBolt className="size-3" />
+                              {"立即引导"}
+                            </button>
+                          ) : null}
                           <button
-                            aria-label={"立即引导这条消息"}
-                            className="queued-action"
-                            data-testid="queued-steer-btn"
-                            disabled={sending !== null}
-                            onClick={() => void steer(item.id)}
-                            title={"立即插话引导"}
-                            type="button"
-                          >
-                            <IconBolt className="size-3" />
-                            {"立即引导"}
-                          </button>
-                          <button
-                            aria-label={"编辑这条排队消息"}
+                            aria-label={"编辑这条插话消息"}
                             className="queued-action"
                             data-testid="queued-edit-btn"
                             disabled={sending !== null}
@@ -298,7 +364,7 @@ export function QueuedMessages() {
                   </>
                 )}
                 <button
-                  aria-label={"撤回这条排队的消息"}
+                  aria-label={"撤回这条插话消息"}
                   className="queued-action"
                   disabled={sending !== null}
                   onClick={() => void withdraw(item.id)}

@@ -66,7 +66,6 @@ test("问题 1：AI 回复中 data-held 动作按钮使用 display:none 收起�
 test("问题 2：手机窄屏输入框工具栏允许整齐换行且模型药丸不收缩溢出重叠", () => {
   expect(composerTsx).toContain("glass-composer-toolbar-start");
   expect(composerTsx).toContain("glass-composer-toolbar-end");
-  expect(composerTsx).toContain("busy-send-pill");
 
   expect(css).toMatch(
     /\.model-pill\s*\{[^}]*flex-shrink:\s*0;[^}]*overflow:\s*hidden;/,

@@ -38,11 +38,11 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { ContentEnter } from "@/components/ui/motion-primitives";
-import { dispatchComposerQuote } from "@/lib/chat/quote-event";
 import {
   foldLongMessage,
   LONG_MESSAGE_FOLD_THRESHOLD,
 } from "@/lib/chat/fold-long-message";
+import { dispatchComposerQuote } from "@/lib/chat/quote-event";
 import { useConversation } from "@/lib/conversations/conversation";
 import { githubQueryOptions } from "@/lib/github";
 import {
@@ -63,13 +63,11 @@ export type ReplyTarget = {
 };
 
 /**
- * 机器人的一条回复画成几个短气泡（DESIGN.md §69，向 Hark 的短信式对话看齐）。
+ * 助手全列宽统一文档流渲染（1A 方案）。
  *
- * - 切法只有一份：`splitBubbles`（空行分段，代码块 / 表格 / 清单不切开）。
- * - 单独一行的链接先按整条消息拿掉（和下面的链接卡同一个结果，§48），再切气泡；只剩链接的段不画气泡。
- * - 短段落的气泡贴着文字宽度（最宽 min(85%, 560px)），表格 / 代码 / 长清单 / 草稿整列宽。
- * - 第一次出现时一个接一个淡入（每个隔 BEAT 秒）；流式写出来的新气泡不加延迟，跟着字走。
- *   `prefers-reduced-motion`：只淡入、不位移、不排队。
+ * - 切法统一走 `splitBubbles`：普通 Markdown 正文保持为单一连续全列宽文档流（无窄气泡外框，段落/列表/表格/代码块共享同一左对齐基线），
+ *   仅分离显式结构化卡片与站内操作胶囊。
+ * - 单独一行的链接先按整条消息拿掉（和下面的链接卡同一个结果，§48），再分段；只剩链接/图片的段不画空壳。
  * - ```draft = 草稿卡（可一键复制）；```doc = 文档卡（长总结 / 说明，§76）；```brief = 每日晨报卡；
  *   ```mermaid / ```svg / ```html = 交互微应用/图表内联预览卡；段首 `> 原话` = 回复引用。
  */
@@ -242,7 +240,11 @@ function actionPillForPath(href: string): string {
 function collectActionPaths(line: string): string[] {
   const found: string[] = [];
   ACTION_PATH_MENTION_RE.lastIndex = 0;
-  for (let m = ACTION_PATH_MENTION_RE.exec(line); m !== null; m = ACTION_PATH_MENTION_RE.exec(line)) {
+  for (
+    let m = ACTION_PATH_MENTION_RE.exec(line);
+    m !== null;
+    m = ACTION_PATH_MENTION_RE.exec(line)
+  ) {
     const href = m[1];
     if (!href) continue;
     const prev = m.index > 0 ? (line[m.index - 1] ?? "") : "";
@@ -742,7 +744,7 @@ const Segment = memo(function Segment({
   kind,
   text,
   title,
-  wide,
+  wide: _wide,
   components,
   quote,
   targetMessageId,
@@ -815,26 +817,16 @@ const Segment = memo(function Segment({
       );
     }
   }
-  const isBareCode = kind === "code" && /^\s*(`{3,}|~{3,})/.test(text);
   return (
     <>
       {quoteNode}
       <Bubble
         align="start"
-        className={
-          isBareCode
-            ? "chat-bubble-bare w-full"
-            : wide
-              ? "w-full"
-              : "chat-bubble-fit"
-        }
+        className="chat-doc-flow w-full"
         data-cb-bubble={kind}
         variant="ghost"
       >
-        <BubbleContent
-          className={wide ? "w-full" : undefined}
-          data-surface={isBareCode ? "bare" : "bubble"}
-        >
+        <BubbleContent className="w-full" data-surface="bare">
           <SmoothStreamdown
             components={components as never}
             streaming={streaming}
@@ -1931,7 +1923,7 @@ export function StatusCardGroup({
         <section
           aria-label={card.title}
           className="chat-draft-card chat-doc-card w-full"
-        data-surface="bubble"
+          data-surface="bubble"
           data-testid="chat-status-card"
           // biome-ignore lint/suspicious/noArrayIndexKey: 从消息正文解析的静态卡片列表，按文档顺序只读展示且标题可能重复
           key={idx}

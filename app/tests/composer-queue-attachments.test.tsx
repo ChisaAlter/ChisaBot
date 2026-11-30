@@ -240,7 +240,7 @@ async function uploaded({ queryByLabelText }: RenderResult, name: string) {
   await waitFor(() => {
     expect(queryByLabelText(`移除 ${name}`)).not.toBeNull();
     const button = (queryByLabelText("发送消息") ??
-      queryByLabelText("排队发送")) as HTMLButtonElement | null;
+      queryByLabelText("插话发送")) as HTMLButtonElement | null;
     expect(button?.disabled).toBe(false);
   });
 }
@@ -352,7 +352,7 @@ async function dropAndWait(view: RenderResult, files: File[]) {
   await waitFor(() => expect(chips(view)).toHaveLength(files.length));
   await waitFor(() => {
     const button = (view.queryByLabelText("发送消息") ??
-      view.queryByLabelText("排队发送")) as HTMLButtonElement | null;
+      view.queryByLabelText("插话发送")) as HTMLButtonElement | null;
     expect(button?.disabled).toBe(false);
   });
 }

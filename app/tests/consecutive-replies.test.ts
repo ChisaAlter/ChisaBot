@@ -38,7 +38,7 @@ describe("机器人连发多条消息", () => {
     expect(compact.tone.get("a3")).toBe("final");
   });
 
-  test("干活之后连发几条：最后一个工具之后的几条都露着（开场一句照旧进卡片，§93）", () => {
+  test("干活之后连发几条：所有非空正文稳定保留，仅最后一段挂唯一操作栏", () => {
     const items = [
       user("u1", "装一下"),
       bot("a1", "我先检查。"),
@@ -47,17 +47,18 @@ describe("机器人连发多条消息", () => {
       bot("a3", "另外 npm 也升到了 10。"),
     ];
     const compact = compactTurns(items, false, new Set());
-    expect(compact.hidden.has("a1")).toBe(true);
+    expect(compact.hidden.has("a1")).toBe(false);
     expect(compact.hidden.has("a2")).toBe(false);
     expect(compact.tone.get("a2")).toBe("final");
     expect(compact.hidden.has("a3")).toBe(false);
     expect(compact.tone.get("a3")).toBe("final");
-    expect(compact.work.get("t1")?.notes.map((n) => n.text)).toEqual([
-      "我先检查。",
-    ]);
+    expect([...compact.endsResponse]).toEqual(["a3"]);
+    expect(compact.turnCopyText.get("a3")).toBe(
+      "装好了，版本 v22。\n\n另外 npm 也升到了 10。",
+    );
   });
 
-  test("两步之间的话仍是过程话：后面又调了工具的照旧收起", () => {
+  test("工具前的正文稳定保留不被事后撤回，仅最终段挂操作栏", () => {
     const items = [
       user("u1", "装一下"),
       bot("a1", "在的。"),
@@ -66,8 +67,9 @@ describe("机器人连发多条消息", () => {
       bot("a3", "装好了。"),
     ];
     const compact = compactTurns(items, false, new Set());
-    expect(compact.hidden.has("a2")).toBe(true);
+    expect(compact.hidden.has("a2")).toBe(false);
     expect(compact.tone.get("a3")).toBe("final");
+    expect([...compact.endsResponse]).toEqual(["a3"]);
   });
 
   test("还在跑：后面还没调工具的几条照旧露着", () => {
@@ -96,7 +98,7 @@ describe("机器人连发多条消息", () => {
     expect(compact.work.get("t1")?.notes).toEqual([]);
   });
 
-  test("回答中间记了一笔（memory_save）：记忆不算干活，前后两段都是回答", () => {
+  test("回答中间记了一笔（memory_save）：记忆不算干活，前后两段都是回答且仅尾段挂操作栏", () => {
     const items = [
       user("u1", "装一下"),
       bot("a1", "我先检查。"),
@@ -106,14 +108,12 @@ describe("机器人连发多条消息", () => {
       bot("a3", "我记下了你用 Node 22。"),
     ];
     const compact = compactTurns(items, false, new Set());
-    expect(compact.hidden.has("a1")).toBe(true);
+    expect(compact.hidden.has("a1")).toBe(false);
     expect(compact.hidden.has("a2")).toBe(false);
     expect(compact.tone.get("a2")).toBe("final");
     expect(compact.hidden.has("a3")).toBe(false);
     expect(compact.tone.get("a3")).toBe("final");
-    expect(compact.work.get("t1")?.notes.map((n) => n.text)).toEqual([
-      "我先检查。",
-    ]);
+    expect([...compact.endsResponse]).toEqual(["a3"]);
   });
 
   test("回答之后才记一笔（memory_save 在最后）：回答照旧露着，是结果", () => {

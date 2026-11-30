@@ -69,7 +69,7 @@ export function agentTrigger(agents: OptionSource<AgentOption>): TriggerConfig {
     char: AGENT_TRIGGER,
     accessibilityLabel: "agent",
     reopenOnChipClick: true,
-    emptyMessage: "No agents in this channel",
+    emptyMessage: "当前对话暂无可选机器人",
     onSearch: (query): TriggerSuggestion[] =>
       read(agents)
         .filter((agent) => matches(query, agent.name, agent.description))
@@ -94,7 +94,7 @@ export function slashCommandTrigger(
     char: COMMAND_TRIGGER,
     position: "start",
     accessibilityLabel: "command",
-    emptyMessage: "No matching commands",
+    emptyMessage: "没有匹配的指令",
     onSearch: (query): TriggerSuggestion[] =>
       read(commands)
         .filter((command) => matches(query, command.name, command.description))

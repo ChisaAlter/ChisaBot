@@ -175,13 +175,20 @@ describe("steerLanguageModel", () => {
     expect(JSON.stringify(promptMessageFor(result))).not.toContain("过程中");
   });
 
-  test("classifyMidTurnIntent differentiates interrupt, concurrent new task, and supplement", () => {
-    expect(classifyMidTurnIntent("停，别查了，改成看明天上海天气")).toBe(
-      "interrupt",
-    );
+  test("classifyMidTurnIntent differentiates narrow hard-stop, concurrent new task, and supplement/refinement", () => {
+    expect(classifyMidTurnIntent("停")).toBe("interrupt");
+    expect(classifyMidTurnIntent("停下，别做了")).toBe("interrupt");
     expect(classifyMidTurnIntent("算了，不用弄刚才那个了")).toBe("interrupt");
+    expect(classifyMidTurnIntent("cancel")).toBe("interrupt");
+    // 改做法 / 纠偏语义绝不归为硬急停（改做法 ≠ 停止）
+    expect(classifyMidTurnIntent("别用 TS，改用 Python 写刚才那个")).toBe(
+      "supplement",
+    );
+    expect(classifyMidTurnIntent("停一下，改成看明天上海天气")).toBe(
+      "supplement",
+    );
     expect(classifyMidTurnIntent("不对，不是这个意思，我是要查高铁")).toBe(
-      "interrupt",
+      "supplement",
     );
     expect(classifyMidTurnIntent("另外帮我查一下下周去东京的机票")).toBe(
       "concurrent",
@@ -198,14 +205,14 @@ describe("steerLanguageModel", () => {
       "supplement",
     );
 
-    expect(
-      formatMidTurnMessageForModel(user("i1", "停一下，改成查天气")),
-    ).toContain("打断指令");
+    expect(formatMidTurnMessageForModel(user("i1", "停下，别查了"))).toContain(
+      "明确叫停",
+    );
     expect(
       formatMidTurnMessageForModel(user("c1", "另外帮我查一下机票")),
-    ).toContain("新的独立需求");
+    ).toContain("独立快问或并发新需求");
     expect(formatMidTurnMessageForModel(user("s1", "预算改成 2000"))).toContain(
-      "补充更正",
+      "改做法不等于停止",
     );
   });
 

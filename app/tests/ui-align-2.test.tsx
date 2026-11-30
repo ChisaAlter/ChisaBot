@@ -47,10 +47,7 @@ test("dropdown menu items wrap bare label text (§82.6)", () => {
   expect(src).toContain("{labelText(children)}");
 });
 
-test("folded rows collapse instead of unmounting, and the panel handle never covers the message column (§82.9 / §82.10)", () => {
-  expect(css).toMatch(
-    /\[data-slot="message-scroller-item"\]\[data-folded\] \{[^}]*animation: chat-row-fold 220ms/,
-  );
+test("2A single-slot process row replaces 220ms folding, and the panel handle never covers the message column (§82.10)", () => {
   expect(css).toMatch(
     /body\[data-has-narrow-rail\] \[data-testid="chat-transcript"\] \{\s*padding-right: max\(1rem, calc\(var\(--rail-tab-clear\)/,
   );
@@ -61,7 +58,8 @@ test("folded rows collapse instead of unmounting, and the panel handle never cov
     ),
     "utf8",
   );
-  expect(src).toContain("renderFolded(item, index)");
+  expect(src).not.toContain("renderFolded(");
+  expect(src).toContain("workRowFor(item.id)");
 });
 
 test("device badges never carry bare text — the label sits in <T> so it is trimmed like buttons (§82.6)", () => {

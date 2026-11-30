@@ -34,6 +34,7 @@ import {
   useBrowserTabs,
 } from "@/lib/computers/tabs";
 import { recentConfirmationsQueryOptions } from "@/lib/confirmations";
+import { useThreadWorkers } from "@/lib/conversations/workers";
 import {
   type DesktopWindowBridge,
   desktopClipTimerRunningForTests,
@@ -63,7 +64,6 @@ import {
   taskCenterSnapshotOptions,
 } from "@/lib/task-center-api";
 import { clockStatus, resetClockForTests, useNow } from "@/lib/use-now";
-import { useThreadWorkers } from "@/lib/conversations/workers";
 import type { TaskCenterSnapshot } from "../../shared/task-center";
 import { settleReactWork } from "./settle-react-work";
 
@@ -498,7 +498,14 @@ describe("LRU 缓存、监听器回收与静态架构护栏", () => {
         running: true,
         max: 8,
         activeId: "t1",
-        tabs: [{ id: "t1", url: `https://s${i}.test/`, title: `S${i}`, active: true }],
+        tabs: [
+          {
+            id: "t1",
+            url: `https://s${i}.test/`,
+            title: `S${i}`,
+            active: true,
+          },
+        ],
       });
     }
     const stats = tabsStoreStats();
@@ -550,7 +557,7 @@ describe("LRU 缓存、监听器回收与静态架构护栏", () => {
     expect(matched[0]?.placeholder).toBeUndefined();
   });
 
-  test("AgentOrb 不再注入内联 <style>，且 styles.css 补齐 data-motion-rest 8 类暂停规则", async () => {
+  test("AgentOrb 不再注入内联 <style>，styles.css 装饰动效走 data-motion-rest，运行态转圈仅在 data-page-hidden 暂停", async () => {
     const { default: AgentOrb } = await import(
       "@/components/agents/orb/agent-orb"
     );
@@ -562,25 +569,53 @@ describe("LRU 缓存、监听器回收与静态架构护栏", () => {
       "utf8",
     );
     const restBlockStart = styles.indexOf('html[data-motion-rest="1"]');
-    const restBlock = styles.slice(restBlockStart, restBlockStart + 1600);
+    const restBlockEnd = styles.indexOf("}", restBlockStart);
+    const restBlock = styles.slice(restBlockStart, restBlockEnd + 1);
     for (const sel of [
       ".agent-orb::before",
       ".agent-orb-sheen",
-      ".rs-spinner",
       ".lc-skel-breathe",
       ".p3-dots",
       ".live-panel-spin",
-      ".worker-icon.is-running svg",
       ".animate-pulse",
       ".animate-bounce",
     ]) {
       expect(restBlock).toContain(sel);
     }
+    // 前台 4 秒静止严禁冻死运行态转圈与进度指示器
+    for (const activeSel of [
+      ".rs-spinner",
+      ".tool-line-running",
+      '.queued-msg[data-status="sending"] .queued-state svg',
+      ".worker-icon.is-running svg",
+      '.sa[data-mood="working"]',
+    ]) {
+      expect(restBlock).not.toContain(activeSel);
+    }
+
+    const hiddenBlockStart = styles.indexOf('html[data-page-hidden="1"]');
+    expect(hiddenBlockStart).toBeGreaterThan(-1);
+    const hiddenBlockEnd = styles.indexOf("}", hiddenBlockStart);
+    const hiddenBlock = styles.slice(hiddenBlockStart, hiddenBlockEnd + 1);
+    for (const activeSel of [
+      ".rs-spinner",
+      ".tool-line-running",
+      '.queued-msg[data-status="sending"] .queued-state svg',
+      ".worker-icon.is-running svg",
+      '.sa[data-mood="working"]',
+    ]) {
+      expect(hiddenBlock).toContain(activeSel);
+    }
 
     const agentsCard = readFileSync(
-      path.join(import.meta.dir, "../src/components/panels/agents-rail-card.tsx"),
+      path.join(
+        import.meta.dir,
+        "../src/components/panels/agents-rail-card.tsx",
+      ),
       "utf8",
     );
-    expect(agentsCard).toContain("refetchInterval: device.online ? 30_000 : false");
+    expect(agentsCard).toContain(
+      "refetchInterval: device.online ? 30_000 : false",
+    );
   });
 });

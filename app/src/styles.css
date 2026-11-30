@@ -4563,11 +4563,6 @@ html[data-phone] .rail-sheet[data-slot="sheet-content"] {
     height: 28px;
     padding: 0 3px;
   }
-  .glass-composer .busy-send-pill {
-    height: 28px;
-    padding: 0 8px;
-    gap: 3px;
-  }
 }
 
 /* ---------- 上下文读数 ---------- */
@@ -4890,10 +4885,6 @@ html[data-phone] .rail-sheet[data-slot="sheet-content"] {
 @keyframes computer-status-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
 @media (prefers-reduced-motion: reduce) { .computer-status[data-pending] .computer-status-dot { animation: none; } }
 .dark .computer-status { background: rgba(10, 15, 28, 0.28); border-color: rgba(255, 255, 255, 0.1); }
-/* 「正在思考…」轻微闪光，告诉用户机器人没卡住。 */
-.reasoning-shimmer { background: linear-gradient(90deg, currentColor 0%, var(--ink-1, #111) 50%, currentColor 100%); background-size: 200% 100%; -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; animation: reasoning-shimmer 1.6s linear infinite; }
-@keyframes reasoning-shimmer { 0%, 100% { opacity: 1; } 50% { opacity: 0.6; } }
-@media (prefers-reduced-motion: reduce) { .reasoning-shimmer { animation: none; -webkit-text-fill-color: currentColor; } }
 /* 聊天里的浏览器动作：一行小条，不再是整张截图（画面在右栏「计算机」）。 */
 .browse-chip { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; margin: 4px 0; padding: 6px 10px 6px 6px; border-radius: 12px; border: 1px solid var(--line); background: var(--glass-1); font-size: 13px; color: var(--ink-2); cursor: pointer; text-align: left; transition: background 150ms ease, transform 150ms ease; }
 .browse-chip:hover { background: var(--glass-2, var(--glass-strong)); transform: translateY(-1px); }
@@ -5079,6 +5070,10 @@ a.live-panel-src:hover { color: var(--ink-1); text-decoration: underline; text-u
 .computer-teach[open] > summary { margin-bottom: 4px; }
 
 /* ── 第四轮（2026-10-13）：有了结果就收起过程话；用户停掉的那一轮末尾挂「已停止」 ── */
+
+[data-slot="message-scroller-viewport"] {
+  overscroll-behavior-y: none;
+}
 
 /* 贴底态由 SettleAtEnd 维护 data-cb-pinned="true"，关闭浏览器原生滚动锚定防与 JS 锁底互搏；上滑看历史或 tail-first 补历史时保持 auto。 */
 [data-slot="message-scroller-viewport"][data-cb-pinned="true"] {
@@ -7143,20 +7138,27 @@ a.page-card-media:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var
   .device-job { flex-wrap: wrap; }
 }
 
-/* ---------- §69 Hark 式对话：短气泡 · 草稿卡 · `╭─` 外部回复引用胶囊 · 内嵌预览弹窗文档卡 ---------- */
-.chat-bubbles { display: flex; width: 100%; flex-direction: column; align-items: flex-start; gap: 6px; }
+/* ---------- 1A 助手全列宽统一文档流 · 草稿卡 · `╭─` 外部回复引用胶囊 · 内嵌预览弹窗文档卡 ---------- */
+.chat-bubbles { display: flex; width: 100%; flex-direction: column; align-items: flex-start; gap: 10px; }
 .chat-bubble-arrive { display: flex; width: 100%; flex-direction: column; align-items: flex-start; }
-.chat-bubbles [data-slot="bubble"].chat-bubble-fit { width: fit-content; max-width: min(85%, 560px); }
 .chat-bubbles [data-slot="bubble-content"] :is(p, ul, ol, table, pre, blockquote, h1, h2, h3, h4, [data-streamdown="code-block"], [data-streamdown="table-wrapper"])
-  + :is(p, ul, ol, table, pre, blockquote, h1, h2, h3, h4, [data-streamdown="code-block"], [data-streamdown="table-wrapper"]) { margin-top: 0.6em; }
+  + :is(p, ul, ol, table, pre, blockquote, h1, h2, h3, h4, [data-streamdown="code-block"], [data-streamdown="table-wrapper"]) { margin-top: 0.65em; }
+.glass-main [data-slot="message"][data-align="start"] .chat-bubbles [data-slot="bubble"].chat-doc-flow > [data-slot="bubble-content"],
 .glass-main [data-slot="message"][data-align="start"] .chat-bubbles [data-slot="bubble"].chat-bubble-bare > [data-slot="bubble-content"] {
   --surface-bg: transparent;
   --surface-blur: none;
   --surface-border: transparent;
   --surface-highlight: none;
   --surface-shadow: none;
-  padding: 0; background: transparent; border: 0; box-shadow: none; backdrop-filter: none;
+  width: 100%;
+  padding: 2px 0;
+  border-radius: 0;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  backdrop-filter: none;
 }
+.chat-doc-flow [data-streamdown="code-block"],
 .chat-bubble-bare [data-streamdown="code-block"] { margin: 0; background: var(--glass-1); box-shadow: var(--shadow-1); }
 
 /* Hark 风格 `╭─` 气泡外回复引用：左侧弯折引导线 + 右侧独立紧凑胶囊，点击滚回原消息并高亮闪烁 */
@@ -7366,25 +7368,26 @@ a.page-card-media:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var
 @media (prefers-reduced-motion: reduce) { .chat-doc-more, .chat-reply-quote { transition: none; } }
 /* §70 / §75 干活卡：沿用「思考中」胶囊，一行当前步骤 + 第几步 · 用时 + ⌄；画在这一轮第一个干活的工具那一行里。
    结束时同一个按钮换成「✓ 搜索 2 次 · 12 秒 ⌄」：同样的内边距和字号 → 同样高，结束那一刻不跳（§75.1）。 */
-.chat-work { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; max-width: 100%; }
-/* §82 间距：干活卡 / 收成的「✓ …」行和同一行里画在它上面的卡片（确认卡、浏览卡、工具卡）之间留 10px，
-   不再贴着；它是这一行第一个（上面是别的消息行）时不加，行和行之间照旧 24px。 */
+.chat-work { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; width: 100%; max-width: 100%; }
 .chat-work:not(:first-child) { margin-top: 10px; }
-.chat-work-card { max-width: min(100%, 520px); border: 0; font: inherit; font-size: 13px; line-height: 20px; cursor: pointer; text-align: left; transition: background-color 0.24s ease, box-shadow 0.24s ease, color 0.24s ease; }
+.chat-work-card { max-width: min(100%, 560px); border: 0; font: inherit; font-size: 13px; line-height: 20px; cursor: pointer; text-align: left; transition: background-color 0.24s ease, box-shadow 0.24s ease, color 0.24s ease; }
 .chat-work-card:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent-blue) 55%, transparent); outline-offset: 2px; }
-.chat-work-step { position: relative; display: inline-flex; min-width: 0; overflow: hidden; }
+.chat-work-step { position: relative; display: inline-flex; flex-shrink: 0; min-width: 0; overflow: hidden; }
 .chat-work-step-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chat-work-preview { min-width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-4); font-size: 12px; }
 .chat-work-meta { flex-shrink: 0; color: var(--ink-4); font-size: 12px; font-variant-numeric: tabular-nums; }
 .chat-work-meta:empty { display: none; }
 .chat-work-chevron { flex-shrink: 0; color: var(--ink-4); margin-left: -4px; transition: transform 0.18s ease; }
 .chat-work-chevron[data-open] { transform: rotate(180deg); }
-/* 结束后：胶囊底色淡出，只剩一行淡色字（Hark「Searched 3 sites ⌄」） */
+/* 2A 结束后：平滑收成一行轻量可点开摘要（Live 与 History 同构，永不撤回消失） */
 .chat-work-card.chat-work-done {
   --surface-bg: transparent;
   --surface-blur: none;
   --surface-border: transparent;
   --surface-highlight: none;
   --surface-shadow: none;
+  padding: 5px 10px 5px 4px;
+  border-radius: 10px;
   background: transparent;
   border: 0;
   box-shadow: none;
@@ -7393,13 +7396,15 @@ a.page-card-media:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var
   animation: none;
   font-variant-numeric: tabular-nums;
 }
-.chat-work-card.chat-work-done:hover { background: var(--glass-1); }
-.chat-work-check { display: inline-flex; align-items: center; justify-content: center; width: 26px; color: color-mix(in srgb, var(--accent-blue) 70%, var(--ink-3)); }
+.chat-work-card.chat-work-done:hover { background: var(--glass-1); color: var(--ink-2); }
+.chat-work-check { display: inline-flex; align-items: center; justify-content: center; width: 20px; color: color-mix(in srgb, var(--accent-blue) 70%, var(--ink-3)); }
 @media (max-width: 560px) { .chat-work-card.chat-work-done .chat-work-meta { display: none; } }
-.chat-work-steps { margin: 4px 0 0 9px; padding: 8px 12px 8px 14px; border: 1px solid var(--line); border-left: 2px solid color-mix(in srgb, var(--accent-blue) 35%, transparent); border-radius: var(--r-bubble, 16px); background: var(--glass-3); list-style: none; display: grid; gap: 3px; font-size: 12.5px; line-height: 1.5; color: var(--ink-3); max-width: min(100%, 520px); animation: p3-rise 0.2s cubic-bezier(0.23, 1, 0.32, 1) both; }
+.chat-work-steps { margin: 6px 0 0 6px; padding: 10px 14px; border: 1px solid var(--line); border-left: 2px solid color-mix(in srgb, var(--accent-blue) 35%, transparent); border-radius: var(--r-bubble, 16px); background: var(--glass-3); display: flex; flex-direction: column; gap: 8px; font-size: 12.5px; line-height: 1.55; color: var(--ink-3); width: 100%; max-width: 100%; animation: p3-rise 0.2s cubic-bezier(0.23, 1, 0.32, 1) both; }
+.chat-work-reasoning { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink-2); font-size: 12.5px; line-height: 1.65; }
+.chat-work-steps-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 3px; }
+.chat-work-reasoning + .chat-work-steps-list { padding-top: 8px; border-top: 1px solid var(--line); }
 .chat-work-steps li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-work-steps li.is-current { color: var(--ink-2); }
-/* 收进干活卡的过程话（DESIGN.md §90）：可以折行，比步骤更淡一点，前后留一点空。 */
 .chat-work-steps li.chat-work-note { white-space: normal; overflow: visible; text-overflow: clip; color: var(--ink-3); opacity: 0.85; font-size: 12px; line-height: 1.55; margin: 1px 0; }
 @media (prefers-reduced-motion: reduce) { .chat-work-chevron, .chat-work-card { transition: none; } .chat-work-steps { animation: none; } }
 
@@ -10073,7 +10078,6 @@ html[data-resizing] :is(
 
 html[data-motion-rest="1"] .agent-orb::before,
 html[data-motion-rest="1"] :is(
-  .tool-line-running,
   .model-pill-shimmer,
   .sky-skel-bar,
   .sky-skel-block,
@@ -10087,29 +10091,35 @@ html[data-motion-rest="1"] :is(
   .wf-caret,
   .wf-dots i,
   .computer-status[data-pending] .computer-status-dot,
-  .reasoning-shimmer,
   .jr-c-dot.is-end::after,
   .jr-dot.is-pulse::after,
   .live-panel[data-refreshing] .live-panel-body::after,
-  .queued-msg[data-status="sending"] .queued-state svg,
   .bot-history-skel,
   .page-thumb:not([data-loaded])::after,
   .cf-image-pending::before,
   .device-job-dot.is-running,
   .jr-product-ph.is-loading,
-  .sa[data-mood="working"] .sa-body,
-  .sa[data-mood="working"] .sa-eyes,
-  .sa[data-mood="working"] .sa-open,
   .agent-orb-sheen,
-  .rs-spinner,
   .lc-skel-breathe,
   .lc-skel .lc-skel-block,
   .lc-skel .lc-skel-bar,
   .p3-dots,
   .live-panel-spin,
-  .worker-icon.is-running svg,
   .animate-pulse,
   .animate-bounce
+) {
+  animation-play-state: paused;
+}
+
+/* 运行态进度指示器仅在页面进入后台不可见（document.visibilityState === "hidden"）时暂停，前台 4 秒静止绝不冻死转圈。 */
+html[data-page-hidden="1"] :is(
+  .rs-spinner,
+  .tool-line-running,
+  .queued-msg[data-status="sending"] .queued-state svg,
+  .worker-icon.is-running svg,
+  .sa[data-mood="working"] .sa-body,
+  .sa[data-mood="working"] .sa-eyes,
+  .sa[data-mood="working"] .sa-open
 ) {
   animation-play-state: paused;
 }
@@ -10130,7 +10140,6 @@ html:is([data-perf="on"], [data-static-bg="on"]) :is(
   .jr-skel-title,
   .jr-skel-line,
   .computer-status[data-pending] .computer-status-dot,
-  .reasoning-shimmer,
   .jr-c-dot.is-end::after,
   .jr-dot.is-pulse::after,
   .live-panel[data-refreshing] .live-panel-body::after,

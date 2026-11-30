@@ -4,6 +4,7 @@ import {
   queryOptions,
 } from "@tanstack/react-query";
 import { client } from "@/lib/client";
+import { restoreQueue } from "@/lib/conversations/thread-inbox";
 
 export type SideThreadMessage = {
   id: string;
@@ -181,6 +182,7 @@ export async function sendLiveSteer(
       body.steerAction === "queued"
         ? body.steerAction
         : undefined;
+    void restoreQueue(threadId);
     return {
       kind: "queued",
       status: typeof body.status === "string" ? body.status : "queued",

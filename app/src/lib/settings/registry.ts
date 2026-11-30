@@ -238,23 +238,6 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
         ],
       },
       {
-        id: "busy-send-mode",
-        title: "回复中途发消息",
-        description:
-          "AI 正在回复时按 Enter 的默认方式（立即插话引导或排到下一轮）",
-        find: "回复中途发消息",
-        keywords: [
-          "对话",
-          "发送",
-          "插话",
-          "排队",
-          "忙碌",
-          "enter",
-          "steer",
-          "queue",
-        ],
-      },
-      {
         id: "instructions",
         title: "常驻指令",
         description: "每次对话都带上的要求",

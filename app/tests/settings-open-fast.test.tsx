@@ -73,7 +73,8 @@ test("hidden chat and panel rail are memoized; idle prefetch has no loader calls
 
 test("opening account menu only prefetches settings entry, not heavy secondary routes or dialogs", () => {
   const menu = src("components/layout/account-menu.tsx");
-  const openHandler = menu.match(/onOpenChange=\{\(next\) => \{([\s\S]*?)\}\}/)?.[1] ?? "";
+  const openHandler =
+    menu.match(/onOpenChange=\{\(next\) => \{([\s\S]*?)\}\}/)?.[1] ?? "";
   expect(openHandler).toContain('router.preloadRoute({ to: "/settings" })');
   expect(openHandler).toContain("settings-sidebar");
   expect(openHandler).not.toContain("/approvals");
@@ -89,6 +90,8 @@ test("PageShell mount avoids synchronous scrollTo + scrollTop forced layout", ()
 
 test("SettleAtEnd skips layout reads while chat is hidden in KeepAliveStage", () => {
   const transcript = src("components/channels/chat-transcript.tsx");
-  expect(transcript).toContain('element.closest<HTMLElement>(\'[data-testid="kept-page"]\')');
+  expect(transcript).toMatch(
+    /element\.closest<HTMLElement>\(\s*'\[data-testid="kept-page"\]',?\s*\)/,
+  );
   expect(transcript).toContain("if (isKeptHidden()) return;");
 });

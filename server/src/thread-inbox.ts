@@ -60,7 +60,7 @@ const item = (row: InboxRow): InboxItem => ({
   id: row.id,
   threadId: row.thread_id,
   kind: row.kind,
-  deliveryMode: row.delivery_mode === "steer" ? "steer" : "queue",
+  deliveryMode: row.delivery_mode === "queue" ? "queue" : "steer",
   message: row.message,
   status: row.status,
   runId: row.run_id,
@@ -79,7 +79,7 @@ export class ThreadInbox {
   async ensure() {
     await this.database.$client.unsafe(`CREATE TABLE IF NOT EXISTS chisabot_thread_inbox (
       thread_id text NOT NULL, id text NOT NULL, owner_user_id text NOT NULL,
-      kind text NOT NULL DEFAULT 'message', delivery_mode text NOT NULL DEFAULT 'queue',
+      kind text NOT NULL DEFAULT 'message', delivery_mode text NOT NULL DEFAULT 'steer',
       message jsonb NOT NULL,
       status text NOT NULL DEFAULT 'queued', run_id text,
       created_at timestamptz NOT NULL DEFAULT clock_timestamp(), read_at timestamptz,
@@ -87,7 +87,7 @@ export class ThreadInbox {
       PRIMARY KEY (thread_id, id)
     )`);
     await this.database.$client.unsafe(
-      "ALTER TABLE chisabot_thread_inbox ADD COLUMN IF NOT EXISTS delivery_mode text NOT NULL DEFAULT 'queue'",
+      "ALTER TABLE chisabot_thread_inbox ADD COLUMN IF NOT EXISTS delivery_mode text NOT NULL DEFAULT 'steer'",
     );
     await this.database.$client.unsafe(
       "CREATE INDEX IF NOT EXISTS chisabot_thread_inbox_status ON chisabot_thread_inbox(thread_id, status, created_at)",
@@ -214,7 +214,7 @@ export class ThreadInbox {
           input.message.id,
           input.ownerUserId,
           input.kind ?? "message",
-          input.deliveryMode ?? "queue",
+          input.deliveryMode ?? "steer",
           JSON.stringify(input.message),
           paused ? "paused" : "queued",
         ],
@@ -439,6 +439,14 @@ export class ThreadInbox {
 /** 模型 prompt 里的一条消息（AI SDK LanguageModelV2/V3 的形状，这里只用到 role / content）。 */
 type PromptMessage = { role: string; content: unknown };
 
+export type BackgroundToolResultDelivery = {
+  toolCallId: string;
+  toolName: string;
+  status: "completed" | "failed";
+  content: string;
+  error?: string;
+};
+
 /**
  * 一次运行（一段）里的「插话」会话。由运行器建立（AsyncLocalStorage），模型包装器在每一步开始时读它。
  */
@@ -447,6 +455,10 @@ export type SteerSession = {
   claim: () => Promise<Message[]>;
   /** 读进去了：运行器据此把它们放进对话记录、推给界面。`anchors` = 这些消息紧跟在哪些工具结果后面。 */
   onInjected: (messages: Message[], anchors: string[]) => void;
+  /** 只读工具因中途插话转入后台后完成时回投真实结果，避免后台结果进入黑洞。 */
+  onBackgroundToolResult?: (
+    delivery: BackgroundToolResultDelivery,
+  ) => Promise<void> | void;
   /** 已插进 prompt 的：插在不含插话的原始 prompt 的第几条之前。 */
   injections: { index: number; messages: PromptMessage[] }[];
   /** 已经在多长的 prompt 上领过（同一步的重试不再领）。 */
@@ -458,8 +470,15 @@ const sessions = new AsyncLocalStorage<SteerSession>();
 export function newSteerSession(
   claim: SteerSession["claim"],
   onInjected: SteerSession["onInjected"],
+  onBackgroundToolResult?: SteerSession["onBackgroundToolResult"],
 ): SteerSession {
-  return { claim, onInjected, injections: [], claimedAt: 0 };
+  return {
+    claim,
+    onInjected,
+    ...(onBackgroundToolResult ? { onBackgroundToolResult } : {}),
+    injections: [],
+    claimedAt: 0,
+  };
 }
 
 export function withSteering<T>(session: SteerSession, run: () => T): T {
@@ -500,11 +519,22 @@ export function isWorkerResult(message: Pick<Message, "content">) {
 
 export type MidTurnIntent = "interrupt" | "concurrent" | "supplement";
 
+/** 改做法 / 改参数 / 纠偏语义：命中后绝不按硬急停误杀原任务，交由主模型四分支软调整。 */
+const MID_TURN_REFINEMENT_RE =
+  /(?:改用|换成|改为|改成|调整(?:为|成|一下)?|修改(?:为|成|一下)?|换(?:个写法|一种|成|为)|用.{1,16}(?:代替|写|实现|处理|输出))/i;
+
+/** 极窄硬急停：仅匹配无歧义的止损指令（且不含上述纠偏/改做法语义）。 */
+const HARD_STOP_INTENT_RE =
+  /^(?:停|先停|停一下|停下|打住|暂停|算了|不用了|不用查了|不用做了|不用找了|不用看了|不用写了|别查了|别找了|别做了|别管了|别弄了|别看了|别写了|别搜了|取消|先取消|放弃|stop|cancel|abort|never\s*mind|forget\s*(?:it|that))(?:[，,。.！!？?\s]|$)/i;
+
+const EXPLICIT_CANCEL_PRIOR_RE =
+  /(?:取消刚才|放弃刚才|刚才(?:那个|说的|让你做的)(?:算了|不用|取消|别做了|作废)|不要刚才那个)/;
+
 /**
- * 智能判断用户在机器人干活过程中发来的消息意图：
- * - `interrupt`：打断之前需求的新指令 / 紧急叫停换方向（需立即中止当前正在执行的旧动作，直接切到新指令）
- * - `concurrent`：在当前任务之外提出的独立新需求 / 新问题（需与当前任务多并发并行处理）
- * - `supplement`：对当前正在执行任务的补充说明、条件修正或细节追加（并入当前任务继续推进）
+ * 收敛后的中途插话意图分类：
+ * - `interrupt`：极窄硬急停——仅无歧义止损指令且不含「改用/换成/调整」等纠偏语义
+ * - `concurrent`：在当前任务之外提出的独立新需求 / 独立快问
+ * - `supplement`：对当前任务的补充说明、参数修正或做法纠偏
  */
 export function classifyMidTurnIntent(text: string): MidTurnIntent {
   const t = text.trim();
@@ -512,22 +542,19 @@ export function classifyMidTurnIntent(text: string): MidTurnIntent {
   if (isWorkerResult({ content: t }) || t.startsWith("⟦chisabot:")) {
     return "supplement";
   }
-  // 1. 明确打断 / 取消 / 叫停 / 推翻旧方向
+  // 1. 极窄无歧义止损指令：包含改做法/纠偏语义时严禁归硬急停（改做法 ≠ 停止）
   if (
-    /^(?:停|先停|停一下|停下|打住|暂停|算了|不用了|不用查了|不用做了|不用找了|不用看了|不用写了|别查了|别找了|别做了|别管了|别弄了|别看了|别写了|别搜了|取消|先取消|放弃|重来|换个方向|stop|cancel|abort|never\s*mind|forget\s*(?:it|that))(?:[，,。.！!？?\s]|$)/i.test(
-      t,
-    ) ||
-    /(?:先?别(?:再)?(?:查|找|做|弄|管|看|写|跑|搜|执行)|不用(?:再)?(?:查|找|做|弄|管|看|写|跑|搜)|停一下|打断一下|取消刚才|放弃刚才|刚才(?:那个|说的|让你做的)(?:算了|不用|取消|别做了|作废)|不要刚才那个|换个方向|重新来|不对[，,\s]*(?:不是这个意思|我是说|重来|改成|我要的是)|搞错了[，,\s]*(?:我是要|重来|不是))/.test(
-      t,
-    )
+    (HARD_STOP_INTENT_RE.test(t) || EXPLICIT_CANCEL_PRIOR_RE.test(t)) &&
+    !MID_TURN_REFINEMENT_RE.test(t)
   ) {
     return "interrupt";
   }
   // 2. 明确的补充 / 修正前缀优先判为 supplement
   if (
-    /^(?:补充(?:一下|一点)?|更正(?:一下)?|修正(?:一下)?|顺便说一下|忘了说|加上|再加上|再加一条|还要|只要|不要|限定|限制|预算|时间改|日期改|用中文|用英文|格式用|记得)/.test(
+    /^(?:补充(?:一下|一点)?|更正(?:一下)?|修正(?:一下)?|顺便说一下|忘了说|加上|再加上|再加一条|还要|只要|不要|别用|限定|限制|预算|时间改|日期改|用中文|用英文|格式用|记得)/.test(
       t,
-    )
+    ) ||
+    MID_TURN_REFINEMENT_RE.test(t)
   ) {
     return "supplement";
   }
@@ -544,18 +571,80 @@ export function classifyMidTurnIntent(text: string): MidTurnIntent {
   return "supplement";
 }
 
-/** 插进上下文时给模型看的意图说明：区分「打断换方向」「独立新需求（多并发）」「当前任务补充」；后台任务结果原样保留。 */
+/** 统一四分支中途插话决策契约（DSH 动态系统上下文与 Classic 共用）。 */
+export const MID_TURN_STEER_TAG = "<chisabot_mid_turn_steer>";
+export const MID_TURN_STEER_CONTRACT = [
+  MID_TURN_STEER_TAG,
+  "你在执行当前任务期间收到了用户中途插话。默认原则：这条插话是对当前工作的补充或引导，不会自动取消原任务；「改做法/改约束」不等于「停止」。",
+  "请先判断插话与原任务的关系，再按以下四分支之一处理：",
+  "1. 【继续原任务（补充/追问/催促）】：保留已完成进度与工具成果，先用简短一句话回应插话，再融合新条件继续推进原任务，不要重头再来。",
+  "2. 【按新需求修改（改参数/改格式/纠偏）】：保留仍有效的已有结果，从当前进度直接按新要求调整做法并继续完成，不要把改做法当成停止。",
+  "3. 【先简答再继续（独立快问或并发新需求）】：若是简短独立问题，先用一两句话直接答复，然后继续完成未完的原任务；若是独立耗时新需求，先简短说明并用 delegate_task 并发委派后台，同时推进原任务，结束时两边闭环。",
+  "4. 【明确叫停或彻底换题】：仅当用户明确要求停止、取消、放弃原任务或彻底换做别的事时，才放弃原任务剩余步骤，简短确认已切换并直接执行新指令。",
+  "注意：若有只读工具已转入后台继续执行，请勿编造其结果，先响应插话，待后台结果自动回传后再整合。",
+  "</chisabot_mid_turn_steer>",
+].join("\n");
+
+/**
+ * 为 DSH 动态系统上下文通道构造中途插话决策说明（严禁改写或污染 `user/message` 原文）。
+ * 返回空字符串表示本批仅含无需额外插话契约的内部消息。
+ */
+export function buildMidTurnSteerContext(
+  messages: readonly Message[],
+  options?: { interruptedPartialText?: string },
+): string {
+  const userSteers = messages.filter((message) => {
+    const text = textOfMessage(message).trim();
+    return (
+      Boolean(text) &&
+      !isWorkerResult(message) &&
+      !text.startsWith("⟦chisabot:")
+    );
+  });
+  const hasWorkerOrBgResult = messages.some((message) =>
+    isWorkerResult(message),
+  );
+  const sections: string[] = [];
+  if (userSteers.length > 0) {
+    sections.push(MID_TURN_STEER_CONTRACT);
+    if (
+      userSteers.some(
+        (message) =>
+          classifyMidTurnIntent(textOfMessage(message)) === "interrupt",
+      )
+    ) {
+      sections.push(
+        "补充线索：本批插话包含明确的止损词；若语义确认用户要放弃原任务，请按分支 4 立即停止原任务剩余步骤并切换。",
+      );
+    }
+  } else if (hasWorkerOrBgResult) {
+    sections.push(
+      `${MID_TURN_STEER_TAG}\n收到后台任务或此前转入后台执行的只读工具交回的真实结果。请将其整合进当前回复与未完成工作，勿重复执行同一查询。\n</chisabot_mid_turn_steer>`,
+    );
+  }
+  const partial = options?.interruptedPartialText?.trim();
+  if (partial) {
+    const summary =
+      partial.length > 1200 ? `${partial.slice(0, 1200)}…` : partial;
+    sections.push(
+      `暂停前已向用户输出的可见正文摘要（仅可见文本，不含内部思考）：\n${summary}\n请结合以上已输出内容决定自然续写、修正或切换，不要重复照抄已输出段落。`,
+    );
+  }
+  return sections.join("\n\n");
+}
+
+/** 插进上下文时给 Classic 模型看的四分支意图说明；后台任务结果原样保留。 */
 export function formatMidTurnMessageForModel(message: Message): string {
   const text = textOfMessage(message);
   if (isWorkerResult(message) || text.startsWith("⟦chisabot:")) return text;
   const intent = classifyMidTurnIntent(text);
   if (intent === "interrupt") {
-    return `（你在处理上一条消息的过程中，用户发来了【打断指令 / 切换新方向】。请立即停止并放弃刚才正在执行的旧方向，不要继续旧任务，直接响应并执行用户的新指令。）\n${text}`;
+    return `（你在处理上一条消息的过程中，用户发来了【明确叫停 / 止损指令】。若确认用户要求放弃原任务，请按分支 4 立即停止旧任务剩余步骤并简短确认切换；若同时包含改做法要求，请保留有效进度按新要求调整。）\n${text}`;
   }
   if (intent === "concurrent") {
-    return `（你在处理上一条消息的过程中，用户又发来了【新的独立需求】。请主动多并发处理：若当前任务或这条新需求较耗时，主动用 delegate_task 交给后台并行执行，同时在主对话处理另一项；结束时确保原任务与新需求都回应到。）\n${text}`;
+    return `（你在处理上一条消息的过程中，用户又发来了【独立快问或并发新需求】。请按分支 3 处理：若是独立快问先简答一两句再继续完成原任务；若是耗时新需求主动用 delegate_task 并发委派后台，同时推进原任务，结束时两边都闭环。）\n${text}`;
   }
-  return `（你在处理上一条消息的过程中，用户又发来下面这条消息。请先判断它是对当前工作的【补充更正】还是【独立新需求】：若是补充或更正就并入当前工作接着做；若是独立新需求就并发处理或用 delegate_task 委派后台；若是打断旧需求就立即切换新方向。结束时每条用户消息都要回应到。）\n${text}`;
+  return `（你在处理上一条消息的过程中，用户又发来下面这条中途插话。默认不会取消原任务，改做法不等于停止：若是补充/追问请先简短回应再融合继续原任务；若是改参数/纠偏请保留有效进度从当前步骤调整继续；若是独立快问先简答再继续；仅当明确叫停/换题时才放弃原任务。结束时回应到每一条。）\n${text}`;
 }
 
 /** 插进 prompt 时给模型看的样子：用户插话带一句说明，后台任务结果本身已经写清楚了。 */

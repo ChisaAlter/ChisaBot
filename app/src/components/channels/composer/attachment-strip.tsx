@@ -238,7 +238,7 @@ export function AttachmentStrip({
                   </div>
                 )}
                 <RemoveButton
-                  name={image.alt ?? "attachment"}
+                  name={image.alt ?? "附件"}
                   onRemove={() => onRemove(image.id)}
                 />
               </Staged>

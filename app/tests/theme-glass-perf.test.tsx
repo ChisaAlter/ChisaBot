@@ -572,14 +572,14 @@ describe("6) 实色 + 静止动态背景收编性能模式", () => {
       /html\[data-perf="on"\] svg\.sa :is\(\.sa-body, \.sa-eyes, \.sa-open, \.sa-happy\) \{ animation: none; transition: none; \}/,
     );
 
-    // 设置页已移除独立的 PerfModePreference，忙碌发送与隐私遮罩已迁出外观区块
+    // 设置页已移除独立的 PerfModePreference 与 BusySendModePreference，隐私遮罩位于对话与隐私区块
     const page = readFileSync(
       path.join(srcDir, "routes/_authed/settings/index.tsx"),
       "utf8",
     );
     expect(page).not.toContain("PerfModePreference");
+    expect(page).not.toContain("BusySendModePreference");
     expect(page).toContain('title={"对话与隐私"}');
-    expect(page).toContain("<BusySendModePreference />");
     expect(page).toContain("<PrivacyMaskPreference />");
   });
 });

@@ -5,10 +5,39 @@ import { useExternalConnection } from "@/hooks";
 import { tryClient } from "@/lib/client";
 import { objectConnectionKey } from "@/lib/connection-key";
 import type { ThreadActivity } from "./bot-thread";
+import { frontendToolsRunning } from "./frontend-tool-activity";
 import { createJoinBackoff } from "./join-backoff";
 import { restoreQueue } from "./thread-inbox";
 import { readStoredRows } from "./thread-messages";
 import { workerKeys } from "./workers";
+
+/** SSE 流静默超过该时长且 /sync 连续回报空闲时，主动 detachActiveRun 打破半开卡死。 */
+export const STALE_STREAM_QUIET_MS = 10_000;
+/** /sync 连续回报 running === false 达到该次数后确认服务端已结束。 */
+export const STALE_STREAM_IDLE_STRIKES = 2;
+
+export function shouldForceDetachStaleStream(input: {
+  agentRunning: boolean;
+  connecting: boolean;
+  activityRunning: boolean;
+  silentMs: number;
+  consecutiveIdleTicks: number;
+  frontendToolsActive: boolean;
+}): { detach: boolean; nextIdleTicks: number } {
+  if (
+    !(input.agentRunning || input.connecting) ||
+    input.activityRunning ||
+    input.frontendToolsActive ||
+    input.silentMs < STALE_STREAM_QUIET_MS
+  ) {
+    return { detach: false, nextIdleTicks: 0 };
+  }
+  const nextIdleTicks = input.consecutiveIdleTicks + 1;
+  return {
+    detach: nextIdleTicks >= STALE_STREAM_IDLE_STRIKES,
+    nextIdleTicks,
+  };
+}
 
 /** 合并式接入时，这台已有的消息 / 工具调用的这些回放事件跳过。 */
 const KNOWN_MESSAGE_EVENTS = new Set([
@@ -343,6 +372,11 @@ export type TailReplay = {
   messages: Set<string>;
   toolCalls: Set<string>;
   reset: Set<string>;
+  /**
+   * 正在回放重播的尾部消息累计正文，避免在 TEXT_MESSAGE_START / REASONING_MESSAGE_START 时
+   * 先把屏幕上已有的文字清成空串导致「文字撤回再重打」闪烁，同时仍防止重复拼接。
+   */
+  buffers?: Map<string, string>;
 };
 
 export function liveTailOf(
@@ -362,6 +396,7 @@ export function liveTailOf(
       ),
     ),
     reset: new Set(),
+    buffers: new Map(),
   };
 }
 
@@ -378,6 +413,7 @@ export function tailReplayPatch<T extends TailMsg>(
     type: string;
     messageId?: string;
     toolCallId?: string;
+    delta?: unknown;
     content?: unknown;
   },
   messages: readonly T[],
@@ -390,13 +426,47 @@ export function tailReplayPatch<T extends TailMsg>(
   ) {
     const id = event.messageId;
     if (!tail.messages.has(id) || tail.reset.has(id)) return;
-    tail.reset.add(id);
     if (!messages.some((message) => message.id === id)) return;
+    if (!tail.buffers) tail.buffers = new Map();
+    tail.buffers.set(id, "");
+    // 不清空已有 content，防止文字撤回重打；后续回放由下方 CONTENT 增量追平或替换。
+    return { stopPropagation: true };
+  }
+  if (
+    (event.type === "TEXT_MESSAGE_CONTENT" ||
+      event.type === "REASONING_MESSAGE_CONTENT") &&
+    event.messageId &&
+    tail.buffers?.has(event.messageId)
+  ) {
+    const id = event.messageId;
+    const delta = typeof event.delta === "string" ? event.delta : "";
+    const nextBuf = `${tail.buffers.get(id) ?? ""}${delta}`;
+    tail.buffers.set(id, nextBuf);
+    const existing = messages.find((message) => message.id === id);
+    if (!existing) return { stopPropagation: true };
+    const existingText =
+      typeof existing.content === "string" ? existing.content : "";
+    // 回放仍在追赶屏幕已有前缀：不改动 content，零闪烁零重打。
+    if (existingText.startsWith(nextBuf)) {
+      return { stopPropagation: true };
+    }
     return {
       messages: messages.map((message) =>
-        message.id === id ? { ...message, content: "" } : message,
+        message.id === id ? { ...message, content: nextBuf } : message,
       ),
+      stopPropagation: true,
     };
+  }
+  if (
+    (event.type === "TEXT_MESSAGE_END" ||
+      event.type === "REASONING_MESSAGE_END") &&
+    event.messageId &&
+    tail.buffers?.has(event.messageId)
+  ) {
+    const id = event.messageId;
+    tail.buffers.delete(id);
+    tail.reset.add(id);
+    return { stopPropagation: true };
   }
   if (event.type === "TOOL_CALL_START" && event.toolCallId) {
     const id = event.toolCallId;
@@ -479,12 +549,19 @@ export function useConversationSync(
      * 一份存下的对话，接入一结束再核对一遍只是把整份历史再拉一次。
      */
     skipReconcile?: () => boolean;
+    /**
+     * SSE 流静默超 10s 且 `/sync` 连续 2 次回报 `running: false` 触发主动 detach 后调用，
+     * 供调用方立刻拉取存储尾部对账，补齐流丢失的终态内容。
+     */
+    onStaleDetach?: () => void;
   } = {},
 ) {
   const liveTail = options.liveTail === true;
   const snapshotContinuations = options.snapshotContinuations === true;
   const suppressConnect = options.suppressConnect;
   const skipReconcile = options.skipReconcile;
+  const onStaleDetachRef = useRef(options.onStaleDetach);
+  onStaleDetachRef.current = options.onStaleDetach;
   const queryClient = useQueryClient();
   const control = useRef<ConversationSyncControl>({
     idleJoinInFlight: () => false,
@@ -516,6 +593,18 @@ export function useConversationSync(
     let knownRevision: string | null = null;
     let rebuildPending = false;
     let lastOwnFinishAt = 0;
+    /** 最近一次 SSE 进站事件时间戳（用于与 /sync 交叉收敛半开僵尸流）。 */
+    let lastStreamEventAt = Date.now();
+    /** 流静默期间连续收到 /sync running === false 的次数。 */
+    let consecutiveIdleTicks = 0;
+    let detachingStale = false;
+    const readLastStreamEventAt = () => {
+      const sessionLast =
+        (
+          agent as AbstractAgent & { lastActivityTimestamp?: () => number }
+        ).lastActivityTimestamp?.() ?? 0;
+      return Math.max(lastStreamEventAt, sessionLast);
+    };
     /**
      * 上一次问到变化戳的时间。前台每 2 秒问一次（被外壳收起的聊天 10 秒一次）；页面切到后台时完全不问，
      * 回到前台 / 网络恢复时才马上问。所以隔得太久，说明中间断过线或在后台待过。
@@ -555,6 +644,8 @@ export function useConversationSync(
       const before = `${agent.messages.length}:${agent.messages.at(-1)?.id ?? ""}`;
       connecting = true;
       connectingLive = running;
+      lastStreamEventAt = Date.now();
+      consecutiveIdleTicks = 0;
       merge =
         mode === "merge"
           ? knownForMerge(agent.messages as never, liveTail && running)
@@ -636,6 +727,8 @@ export function useConversationSync(
        * 消息，回放里的正文 / 工具参数 / 工具结果不再追加（否则会重复一遍），新消息照常接上、照常流式。
        */
       onEvent: ({ event, messages }) => {
+        lastStreamEventAt = Date.now();
+        consecutiveIdleTicks = 0;
         if (!merge) return;
         const e = event as {
           type: string;
@@ -697,13 +790,19 @@ export function useConversationSync(
         if (tail) return tailReplayPatch(e, messages as never, tail) as never;
         return;
       },
+      onRunStartedEvent: () => {
+        lastStreamEventAt = Date.now();
+        consecutiveIdleTicks = 0;
+      },
       onRunFinalized: () => {
         rebase = true;
+        consecutiveIdleTicks = 0;
         lastOwnFinishAt = Date.now();
         if (!connecting && !skipReconcile?.()) reconcile();
       },
       onRunFailed: () => {
         rebase = true;
+        consecutiveIdleTicks = 0;
         lastOwnFinishAt = Date.now();
       },
     });
@@ -736,10 +835,39 @@ export function useConversationSync(
         return;
       }
       if (agent.isRunning || connecting || suppressConnect?.()) {
+        // SSE + /sync 权威交叉收敛：流静默超 10s 且 /sync 连续 2 次回报 running: false
+        // （且无本地前端工具在执行），主动 detachActiveRun 并拉取存储尾部对账，消灭 18 分钟盲区。
+        const staleDecision = shouldForceDetachStaleStream({
+          agentRunning: agent.isRunning,
+          connecting,
+          activityRunning: activity.running,
+          silentMs: Date.now() - readLastStreamEventAt(),
+          consecutiveIdleTicks,
+          frontendToolsActive: frontendToolsRunning() > 0,
+        });
+        consecutiveIdleTicks = staleDecision.nextIdleTicks;
+        if (staleDecision.detach && !detachingStale) {
+          detachingStale = true;
+          consecutiveIdleTicks = 0;
+          last = activity;
+          rebase = false;
+          void agent
+            .detachActiveRun()
+            .catch(() => {})
+            .finally(() => {
+              detachingStale = false;
+              if (signal.aborted) return;
+              onStaleDetachRef.current?.();
+              void restoreQueue(threadId);
+              if (!skipReconcile?.()) reconcile();
+            });
+          return;
+        }
         // 本机在跑 / 正在接 / 本机刚点了发送：它收到的就是最新的，等它结束再记基线。
         rebase = true;
         return;
       }
+      consecutiveIdleTicks = 0;
       const previous = last;
       last = activity;
       if (rebase || !previous) {

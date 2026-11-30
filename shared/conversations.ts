@@ -27,7 +27,7 @@ export const ConversationCommandSchema = z.discriminatedUnion("kind", [
           ),
       )
       .min(1),
-    mode: z.enum(["queue", "steer"]).default("queue"),
+    mode: z.enum(["queue", "steer"]).default("steer"),
   }),
   z.object({
     kind: z.literal("stop"),
