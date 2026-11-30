@@ -874,9 +874,10 @@ describe("LocalConversations steerActive / connect 重入死锁 / routes dispatc
     }
   });
 
-  test("/commands 中 dispatch() 抛错时立即将 command.status 置为 failed，绝不永久留在 accepted", async () => {
+  test("/commands dispatch 边界：工具装配失败保留 accepted，运行流失败才落 failed", async () => {
     const statusUpdates: { threadId: string; runId: string; status: string }[] =
       [];
+    let failToolSetup = true;
     const routes = createConversationRoutes({
       backend: {
         client: {
@@ -909,9 +910,10 @@ describe("LocalConversations steerActive / connect 重入死锁 / routes dispatc
           },
         },
         runner: {
-          run: () => {
-            throw new Error("should not reach runner when toolsFor throws");
-          },
+          run: () =>
+            new Observable<BaseEvent>((subscriber) => {
+              subscriber.error(new Error("runner stream exploded"));
+            }),
         },
       } as never,
       resolver: {
@@ -920,13 +922,13 @@ describe("LocalConversations steerActive / connect 重入死锁 / routes dispatc
       } as never,
       identifyActor: async () => ({ id: "u-1", role: "user" }) as never,
       toolsFor: async () => {
-        throw new Error("tools resolution exploded");
+        if (failToolSetup) throw new Error("tools resolution exploded");
+        return [];
       },
     });
 
-    const response = await routes.request(
-      "/api/conversations/t-cmd-fail/commands",
-      {
+    const send = () =>
+      routes.request("/api/conversations/t-cmd-fail/commands", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -941,9 +943,14 @@ describe("LocalConversations steerActive / connect 重入死锁 / routes dispatc
             forwardedProps: {},
           },
         }),
-      },
-    );
-    expect(response.status).toBe(202);
+      });
+
+    expect((await send()).status).toBe(202);
+    expect(statusUpdates).toEqual([]);
+
+    failToolSetup = false;
+    expect((await send()).status).toBe(202);
+    await wait(0);
     expect(statusUpdates).toEqual([
       { threadId: "t-cmd-fail", runId: "run-cmd-1", status: "failed" },
     ]);

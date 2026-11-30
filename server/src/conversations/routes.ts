@@ -178,7 +178,7 @@ export function createConversationRoutes(options: {
     agent: AbstractAgent,
     skipHeadlessTools = false,
   ) {
-    const markCommandFailed = async (error: unknown) => {
+    const logDispatchError = (error: unknown) => {
       console.warn(
         JSON.stringify({
           type: "conversation-dispatch-error",
@@ -186,6 +186,9 @@ export function createConversationRoutes(options: {
           message: publicConversationError(error),
         }),
       );
+    };
+    const markCommandFailed = async (error: unknown) => {
+      logDispatchError(error);
       await backend.commands
         .status(record.thread_id, record.run_id, "failed")
         .catch(() => {});
@@ -212,7 +215,7 @@ export function createConversationRoutes(options: {
           },
         });
     } catch (error) {
-      await markCommandFailed(error);
+      logDispatchError(error);
     }
   }
   async function admit(
