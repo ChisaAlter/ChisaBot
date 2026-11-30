@@ -106,6 +106,7 @@ COPY shared shared
 # `server/src/tenant-package`, so the app cannot be built without it.
 COPY server server
 COPY examples examples
+COPY browser-extension browser-extension
 # ChisaBot online update (docs/online-update.md): the web bundle carries the build id so open pages can
 # tell a new server build apart ("有新版本，点此刷新"). Declared just before the RUN that reads them, so
 # changing them never invalidates the dependency layers above.
@@ -116,7 +117,8 @@ ARG VITE_MAGPIE_MANAGEMENT_URL=
 # Vite runs under node with a bounded heap rather than `bun --bun`: the host updater builds this inside
 # a memory-capped builder (FULL_BUILD_MEMORY) next to other stages, and bun's heap has no such ceiling.
 ARG VITE_MAX_OLD_SPACE=3072
-RUN bun scripts/generate-app-config.ts \
+RUN bun browser-extension/scripts/build.mjs \
+  && bun scripts/generate-app-config.ts \
   && cd app && V=node_modules/vite/bin/vite.js && { [ -f "$V" ] || V="../$V"; } \
   && node --max-old-space-size="$VITE_MAX_OLD_SPACE" "$V" build
 
@@ -299,6 +301,7 @@ COPY --chown=apiuser:apiuser scripts/composio-smoke.ts scripts/composio-smoke.ts
 # The built app, served by the API on the same origin. There is no CORS in this server, so this is
 # not a convenience: two origins would simply fail.
 COPY --chown=apiuser:apiuser --from=app-build /src/app/dist app/dist
+COPY --chown=apiuser:apiuser --from=app-build /src/browser-extension/dist browser-extension/dist
 ENV APP_DIST_DIR=/app/app/dist
 
 COPY docker/s6 /etc/s6-overlay
