@@ -179,10 +179,10 @@ describe("3) 光学字缘保护与对比度防线", () => {
 
   test("光学字缘保护仅单层轻影 0 1px 1px 作用于非实色裸露容器，气泡/卡片/代码块/表单控件严格 text-shadow: none", () => {
     expect(materialsCss).toMatch(
-      /html\.dark:not\(\[data-material="solid"\]\)\s*:is\(\.glass-shell,\s*\.rail-sheet,\s*\[data-surface="elevated"\],\s*\.hk-drawer\)\s*\{\s*text-shadow:\s*0 1px 1px rgba\(0,\s*0,\s*0,\s*0\.\d+\);/,
+      /html\.dark:not\(\[data-material="solid"\]\)\s*:is\(\s*\.glass-shell,\s*\.rail-sheet,\s*\[data-surface="elevated"\],\s*\.hk-drawer,\s*\.sidebar-desktop-drawer\s*\)\s*\{\s*text-shadow:\s*0 1px 1px rgba\(0,\s*0,\s*0,\s*0\.\d+\);/,
     );
     expect(materialsCss).toMatch(
-      /html:not\(\.dark\)\[data-canvas="wallpaper"\]:not\(\[data-material="solid"\]\)\s*:is\(\.glass-shell,\s*\.rail-sheet,\s*\[data-surface="elevated"\],\s*\.hk-drawer\)\s*\{\s*text-shadow:\s*0 1px 1px rgba\(255,\s*255,\s*255,\s*0\.\d+\);/,
+      /html:not\(\.dark\)\[data-canvas="wallpaper"\]:not\(\[data-material="solid"\]\)\s*:is\(\s*\.glass-shell,\s*\.rail-sheet,\s*\[data-surface="elevated"\],\s*\.hk-drawer,\s*\.sidebar-desktop-drawer\s*\)\s*\{\s*text-shadow:\s*0 1px 1px rgba\(255,\s*255,\s*255,\s*0\.\d+\);/,
     );
 
     const exemptMatch = materialsCss.match(

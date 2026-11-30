@@ -9,6 +9,7 @@ import {
   ToggleTip,
 } from "@/components/layout/glass-topbar";
 import { useOptionalSidebar } from "@/components/ui/sidebar";
+import { isPhone } from "@/lib/device";
 import { cn } from "@/lib/utils";
 
 const MOD_LABEL = /Mac|iPhone|iPad|iPod/.test(navigator.userAgent)
@@ -24,7 +25,8 @@ let focusRequested = false;
 
 /**
  * 左栏开关（Ctrl+B 是 primitive 自己的快捷键）：放在左栏卡片的右上角；收起成 80px 那列时放在列顶。
- * 和右栏「面板」开关一样长在自己那一栏上，不再单独放在顶栏（#374 回退）。手机上是抽屉，不画。
+ * 和右栏「面板」开关一样长在自己那一栏上，不再单独放在顶栏（#374 回退）。手机抽屉用右上角 ×，不画；
+ * 窄桌面抽屉仍沿用宽屏卡片里的这颗收起键。
  */
 export function RosterToggle({
   scope,
@@ -45,22 +47,29 @@ export function RosterToggle({
     focusRequested = false;
     el.focus();
   }, [open]);
-  if (!sidebar || sidebar.isMobile) return null;
+  const phone = isPhone();
+  if (!sidebar || (sidebar.isMobile && phone)) return null;
+  const drawer = sidebar.isMobile;
+  const expanded = drawer ? true : open;
   const what =
     scope === "app"
       ? "机器人列表"
       : scope === "settings"
         ? "设置分区"
         : "管理导航";
-  const label = open ? `收起${what}` : `展开${what}`;
-  const Icon = open
+  const label = expanded ? `收起${what}` : `展开${what}`;
+  const Icon = expanded
     ? IconLayoutSidebarLeftCollapse
     : IconLayoutSidebarLeftExpand;
   return (
-    <ToggleTip keys={MOD_LABEL} label={label} side={open ? "bottom" : "right"}>
+    <ToggleTip
+      keys={MOD_LABEL}
+      label={label}
+      side={expanded ? "bottom" : "right"}
+    >
       <button
         aria-controls={ROSTER_ID}
-        aria-expanded={open}
+        aria-expanded={expanded}
         aria-label={label}
         className={cn("glass-ghost-btn glass-roster-toggle", className)}
         onClick={() => {

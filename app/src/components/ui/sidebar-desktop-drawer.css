@@ -1,0 +1,12 @@
+/*
+ * 窄桌面左栏抽屉：交互仍是 Sheet，几何与宽屏浮层左栏一致——顶栏以下、左 16px、底 16px，
+ * 外层只做透明定位壳，玻璃层级由里面的列表卡与账号卡自己承担。手机不走这里，仍用 styles.css 的 hk-drawer。
+ */
+html body [data-slot="sidebar"].sidebar-desktop-drawer {
+  top: var(--glass-top, 56px);
+  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  height: auto;
+  gap: 0;
+  padding: 0 0 0 calc(16px + env(safe-area-inset-left, 0px));
+  overflow: visible;
+}

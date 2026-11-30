@@ -23,10 +23,12 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { useDeferWhileResizing, useIsMobile, useWindowEvent } from "@/hooks";
+import { isPhone } from "@/lib/device";
 import { keyOf } from "@/lib/hotkeys/hotkeys";
 import { useBackDismiss } from "@/lib/overlay-back";
 import { usePresenceFlag } from "@/lib/presence-flag";
 import { cn } from "@/lib/utils";
+import "./sidebar-desktop-drawer.css";
 
 const SIDEBAR_WIDTH = "16rem";
 // 手机尺寸抽屉（Hark 手机端）：85% 视口宽，最多 320px。
@@ -41,7 +43,12 @@ type SidebarContextProps = {
   openMobile: boolean;
   setOpenMobile: (open: boolean) => void;
   isMobile: boolean;
+  sidebarWidth: string;
   toggleSidebar: () => void;
+};
+
+type SidebarStyle = React.CSSProperties & {
+  "--sidebar-width"?: string;
 };
 
 const SidebarContext = React.createContext<SidebarContextProps | null>(null);
@@ -106,6 +113,8 @@ function SidebarProvider({
 }) {
   const isMobile = useIsMobile();
   const [openMobile, setOpenMobile] = React.useState(false);
+  const sidebarWidth =
+    (style as SidebarStyle | undefined)?.["--sidebar-width"] ?? SIDEBAR_WIDTH;
 
   // This is the internal state of the sidebar.
   // We use openProp and setOpenProp for control from outside the component.
@@ -156,9 +165,18 @@ function SidebarProvider({
       isMobile,
       openMobile,
       setOpenMobile,
+      sidebarWidth,
       toggleSidebar,
     }),
-    [state, open, setOpen, isMobile, openMobile, toggleSidebar],
+    [
+      state,
+      open,
+      setOpen,
+      isMobile,
+      openMobile,
+      sidebarWidth,
+      toggleSidebar,
+    ],
   );
 
   return (
@@ -206,7 +224,8 @@ function Sidebar({
    */
   parked?: boolean;
 }) {
-  const { isMobile, state, openMobile, setOpenMobile } = useSidebar();
+  const { isMobile, state, openMobile, setOpenMobile, sidebarWidth } =
+    useSidebar();
   const desktopContentReady = useDeferWhileResizing(
     !isMobile && collapsible !== "none",
   );
@@ -239,6 +258,7 @@ function Sidebar({
   }
 
   if (isMobile) {
+    const phone = isPhone();
     return (
       <Sheet
         open={openMobile && !parked}
@@ -262,15 +282,24 @@ function Sidebar({
           data-sidebar="sidebar"
           data-slot="sidebar"
           data-mobile="true"
+          data-surface={phone ? "elevated" : "bare"}
           // 宽度只在这里定（CB-098）：Sheet 基础样式的 `w-3/4` 会盖掉 `w-(--sidebar-width)`，
           // 内容却按固定宽度排，PC 竖屏右边被裁。里面一律跟着容器走。
-          // 一层面板（styles.css「手机尺寸左栏抽屉」）：.glass 是唯一的玻璃层，hk-drawer 管布局和开关动画。
-          className="glass hk-drawer sidebar-mobile-sheet w-(--sidebar-width)! max-w-none! min-w-0 bg-sidebar p-0 text-sidebar-foreground"
+          // 手机保留 hk-drawer 的单层全高面板；窄桌面把同一个 Sheet 收成宽屏左栏的透明浮层外壳，
+          // 真正的一层玻璃仍由里面的 glass-side-card / acct-card 自己画。
+          className={cn(
+            "sidebar-mobile-sheet w-(--sidebar-width)! max-w-none! min-w-0 p-0 text-sidebar-foreground",
+            phone
+              ? "glass hk-drawer bg-sidebar"
+              : "sidebar-desktop-drawer",
+          )}
           overlayClassName="hk-drawer-overlay"
           showCloseButton={false}
           style={
             {
-              "--sidebar-width": SIDEBAR_WIDTH_MOBILE,
+              "--sidebar-width": phone
+                ? SIDEBAR_WIDTH_MOBILE
+                : `min(85vw, ${sidebarWidth})`,
             } as React.CSSProperties
           }
           side={side}
@@ -279,16 +308,18 @@ function Sidebar({
             <SheetTitle>{"侧边栏"}</SheetTitle>
             <SheetDescription>{"显示移动侧边栏。"}</SheetDescription>
           </SheetHeader>
-          <div className="sidebar-mobile-head">
-            <SheetClose
-              aria-label={"关闭侧栏"}
-              className="sidebar-mobile-close"
-              data-testid="sidebar-drawer-close"
-              title={"关闭侧栏"}
-            >
-              <IconX aria-hidden className="size-[18px]" />
-            </SheetClose>
-          </div>
+          {phone ? (
+            <div className="sidebar-mobile-head">
+              <SheetClose
+                aria-label={"关闭侧栏"}
+                className="sidebar-mobile-close"
+                data-testid="sidebar-drawer-close"
+                title={"关闭侧栏"}
+              >
+                <IconX aria-hidden className="size-[18px]" />
+              </SheetClose>
+            </div>
+          ) : null}
           <div className="flex min-h-0 w-full min-w-0 flex-1 flex-col *:min-w-0 *:max-w-full">
             {children}
           </div>
