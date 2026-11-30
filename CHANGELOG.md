@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.1.203 — 2026-11-30
+
+全端版本 `0.1.203`，Android `versionCode 383`：Bot 工厂删除能力（PR #628，CB-148）——Bot 可经用户审批删除自己创建的 Bot，复用完整 soft-delete + purge 生命周期。PC 外壳指纹 `7314f9105596bec5` 不变（Windows 原地自动更新，无需重装），客户端代码指纹更新为 `181ed81863de48aa`。
+
+- **Bot 工厂删除能力**：Bot 现在可在既有「只能管理自己创建的 Bot」边界内发起 `delete_bot`；删除必须经用户审批，执行复用与人点击删除完全相同的 soft-delete + purge 生命周期（私有对话/记忆/定时/授权/面板/后台任务/浏览器档案），审计记录发起 Bot 与 `bot/delete_bot` 路径。聊天工具卡、待处理审批卡与机器人名册失效同步更新；创建/修改审批卡补齐服务端逐字 `prompt`/`promptDiff` 预览字段读取。新增单元、服务、PostgreSQL 集成与 BFS/fast-check 形式化覆盖（`server/src/agents/bot-factory.ts` · `server/src/agents/service.ts` · `app/src/lib/conversations/bot-factory-tool.tsx` · `server/tests/formal-bot-factory-delete.test.ts`）。
+
 ## 0.1.202 — 2026-11-30
 
 全端版本 `0.1.202`，Android `versionCode 382`：输入助手 AI 功能真实模型修复（PR #629）+ 部署脚本运维修复（PR #626）。PC 外壳指纹 `7314f9105596bec5` 不变（Windows 原地自动更新，无需重装），客户端代码指纹 `b2420dd17344c61d` 不变。
