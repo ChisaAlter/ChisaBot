@@ -262,7 +262,12 @@ suite("queued supplements across frontend wire runs", () => {
           id: "during-tool",
           text: "Add ONCE_FOLLOWUP_OK after it completes",
         }),
-      ).toEqual({ queued: true, status: "queued" });
+      ).toEqual({
+        queued: true,
+        status: "queued",
+        mode: "steer",
+        steerAction: "queued",
+      });
       const parked = await collect(
         backend.runner.run({
           threadId: f.threadId,
@@ -593,7 +598,12 @@ suite("queued supplements across frontend wire runs", () => {
             id: "new-supplement",
             text: "Belongs only to the new turn",
           }),
-        ).toEqual({ queued: true, status: "queued" });
+        ).toEqual({
+          queued: true,
+          status: "queued",
+          mode: "steer",
+          steerAction: "queued",
+        });
         expect((await backend.inbox.get(f.threadId, "old-held"))?.status).toBe(
           "paused",
         );
