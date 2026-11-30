@@ -1525,6 +1525,7 @@ const composerSuggestModel = createScenarioCompleter({
   completerFor: (resolveConnection) =>
     createModelCompleter({
       model: runtimeModel,
+      responseFormat: "text",
       resolveConnection,
       resolveApiKey: () =>
         resolveModelApiKey({
@@ -1545,6 +1546,7 @@ const composerCompletionModel = createScenarioCompleter({
   completerFor: (resolveConnection) =>
     createModelCompleter({
       model: runtimeModel,
+      responseFormat: "text",
       resolveConnection,
       resolveApiKey: () =>
         resolveModelApiKey({

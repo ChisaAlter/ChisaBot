@@ -1,8 +1,8 @@
+import { defaultRuntimeEnvironment } from "../config";
 import type {
   RuntimeModel,
   RuntimeModelResolver,
 } from "../conversation-runtime";
-import { defaultRuntimeEnvironment } from "../config";
 import { trustedEndpointFetch } from "../net/trusted-endpoint-fetch";
 
 /**
@@ -17,6 +17,12 @@ export function createModelCompleter(deps: {
   model: RuntimeModel;
   resolveApiKey: () => Promise<string | null>;
   resolveConnection?: RuntimeModelResolver;
+  /**
+   * 默认 "json"：路由/工具选择这类结构化判决消费方，请求带 response_format json_object。
+   * 自由文本消费方（composer 的 AI 建议/行内补全）必须传 "text"——强制 JSON 化会让
+   * 推理模型直接报错或产出 JSON 壳，补全解析恒空，功能静默死亡。
+   */
+  responseFormat?: "json" | "text";
 }): (prompt: string, signal?: AbortSignal) => Promise<string> {
   return async (prompt: string, signal?: AbortSignal) => {
     signal?.throwIfAborted();
@@ -56,8 +62,10 @@ export function createModelCompleter(deps: {
            * goes stale. `response_format` and a prompt that asks for one object keep the answer tight,
            * and the confidence floor still sends an unsure match to the default.
            */
-          ...(anthropic
-            ? { max_tokens: 1024 }
+          ...(anthropic || deps.responseFormat === "text"
+            ? anthropic
+              ? { max_tokens: 1024 }
+              : {}
             : { response_format: { type: "json_object" } }),
           messages: [{ role: "user", content: prompt }],
         }),
