@@ -60,6 +60,9 @@ for (const port of ["8443", "443", "9443"]) {
       `~^cross-site:(GET|HEAD):[a-z-]*:${port}/p/ 1;`,
     );
     expect(configuration).toContain(`~*^websocket::${port}/api/im/onebot/ 1;`);
+    expect(configuration).toContain(
+      `"~^0:chrome-extension://[a-p]{32}:${port}/api/devices/agent/" 1;`,
+    );
     expect(configuration).toContain("~^cross-site: 0;");
     expect(configuration).toContain("~*^websocket:: 0;");
     if (port !== "8443") expect(configuration).not.toContain(":8443/");
