@@ -273,6 +273,42 @@ describe("bot factory tool renderers", () => {
     );
     deleted.unmount();
 
+    const tombstoned = await renderCard(
+      <DeleteBotCard
+        id="bot-9"
+        result='Deleted the Bot "数据蛙" (bot-9). Its private data was purged; a tombstone remains for shared conversations that still reference it.'
+        running={false}
+      />,
+    );
+    fireEvent.click(
+      tombstoned.getByTestId("bot-factory-card").querySelector("button")!,
+    );
+    expect(tombstoned.getByTestId("bot-factory-body").textContent).toContain(
+      "数据里暂时保留一个墓碑记录",
+    );
+    expect(tombstoned.getByTestId("bot-factory-body").textContent).not.toContain(
+      "名册里",
+    );
+    tombstoned.unmount();
+
+    const purgeOutstanding = await renderCard(
+      <DeleteBotCard
+        id="bot-9"
+        result='Deleted the Bot "数据蛙" (bot-9). It is deleted, but part of its data purge is still outstanding.'
+        running={false}
+      />,
+    );
+    fireEvent.click(
+      purgeOutstanding.getByTestId("bot-factory-card").querySelector("button")!,
+    );
+    expect(purgeOutstanding.getByTestId("bot-factory-body").textContent).toContain(
+      "还有一部分数据清理尚未完成",
+    );
+    expect(purgeOutstanding.getByTestId("bot-factory-body").textContent).not.toContain(
+      "后台重试",
+    );
+    purgeOutstanding.unmount();
+
     const paused = await renderCard(
       <DisableBotCard
         id="bot-9"

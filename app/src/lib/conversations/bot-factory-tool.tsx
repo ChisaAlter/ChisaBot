@@ -477,9 +477,9 @@ export function DeleteBotCard({
           ? "等你确认后才会真正删除；删除不可撤销。"
           : ok
             ? resultText(result).includes("tombstone")
-              ? "已删除：私有数据已清除；因为它仍被共享会话引用，名册里只保留一个墓碑占位。"
+              ? "已删除：私有数据已清除；因为它仍被共享会话引用，数据里暂时保留一个墓碑记录。"
               : resultText(result).includes("outstanding")
-                ? "已删除：它已离开名册；还有一部分数据清理会在后台重试。"
+                ? "已删除：它已离开名册；还有一部分数据清理尚未完成。"
                 : "已删除：它已离开名册，私有数据已按删除流程清除。"
             : resultText(result) || "没能删除这个机器人。"
       }
