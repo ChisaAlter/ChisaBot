@@ -1,5 +1,12 @@
 ## Unreleased
 
+## 0.1.202 — 2026-11-30
+
+全端版本 `0.1.202`，Android `versionCode 382`：输入助手 AI 功能真实模型修复（PR #629）+ 部署脚本运维修复（PR #626）。PC 外壳指纹 `7314f9105596bec5` 不变（Windows 原地自动更新，无需重装），客户端代码指纹 `b2420dd17344c61d` 不变。
+
+- **输入助手 AI 功能真实模型修复（PR #629）**：实机验收（有效凭据 gpt-6.2-sol）发现即使凭据有效，AI 建议与行内补全依然恒空——createModelCompleter 为路由类结构化判决设计，OpenAI 路径无条件带 response_format json_object，composer 的自由文本生成复用同一调用器后被强制 JSON 化，推理模型报错或产出 JSON 壳致解析恒空；修复为调用器加 responseFormat 选项（默认 json 兼容路由类），composer 两处接线显式 text——[rpc] 真实模型实证补全返回贴切 suffix、建议返回多样下一步（`server/src/routing/model.ts` · `server/src/index.ts` · `server/tests/model-completer-format.test.ts`）。
+- **部署运维修复（PR #626）**：deploy-serial 的 sync-nginx 检查改从 mirror.git 按部署版本 git archive 提取 ops 脚本（/opt/chisabot-ops/repo-sync），根治主机野生检出脚本陈旧导致的 NGINX DRIFT 每部署误报（`scripts/ops/deploy-serial.sh`）。
+
 ## 0.1.201 — 2026-11-28
 
 全端版本 `0.1.201`，Android `versionCode 381`：输入助手生产级缺陷修复（PR #624）——AI 建议与行内补全信封拆包根治、行内补全 Tab 接受与 Esc 丢弃修复。PC 外壳指纹 `7314f9105596bec5` 不变（Windows 原地自动更新，无需重装），客户端代码指纹更新为 `b2420dd17344c61d`。
