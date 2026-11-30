@@ -26,6 +26,7 @@ import {
   botFactoryApprovalSpec,
   CreateBotCard,
   createdBotFrom,
+  DeleteBotCard,
   DisableBotCard,
   factorySucceeded,
   ManagedBotsCard,
@@ -37,7 +38,7 @@ import { queryClient as sharedQueryClient } from "@/query-client";
 import { settleReactWork } from "./settle-react-work";
 
 /**
- * 机器人建机器人的前端（PR3）：四个工具的锚点卡各态、/bots 的「由 X 创建」徽章、
+ * 机器人建机器人的前端（PR3）：五个工具的锚点卡各态、/bots 的「由 X 创建」徽章、
  * 「待处理」审批卡的规格行。
  *
  * 卡片直接渲染导出的组件（和 batch2-features 渲染 BotExchangeCard 同一做法）；
@@ -125,6 +126,16 @@ describe("bot factory tool renderers", () => {
         "The profile was updated, but the model was not: no such model",
       ),
     ).toBe(true);
+
+    expect(
+      factorySucceeded("delete_bot", 'Deleted the Bot "数据蛙" (bot-9).'),
+    ).toBe(true);
+    expect(
+      factorySucceeded(
+        "delete_bot",
+        "Nothing was deleted: that is not a Bot you created.",
+      ),
+    ).toBe(false);
 
     expect(
       factorySucceeded(
@@ -215,7 +226,7 @@ describe("bot factory tool renderers", () => {
     );
   });
 
-  test("UpdateBotCard and DisableBotCard: running / done / refused", async () => {
+  test("UpdateBotCard, DeleteBotCard and DisableBotCard: running / done / refused", async () => {
     const updating = await renderCard(
       <UpdateBotCard
         fields={[{ label: "职责", value: "改稿" }]}
@@ -242,6 +253,25 @@ describe("bot factory tool renderers", () => {
     ).toBe("refused");
     expect(notManaged.getByText(/没能停用机器人/)).toBeTruthy();
     notManaged.unmount();
+
+    const deleted = await renderCard(
+      <DeleteBotCard
+        id="bot-9"
+        result='Deleted the Bot "数据蛙" (bot-9). Its private data was purged and its record was removed.'
+        running={false}
+      />,
+    );
+    expect(
+      deleted.getByTestId("bot-factory-card").getAttribute("data-state"),
+    ).toBe("done");
+    expect(deleted.getByText("已删除")).toBeTruthy();
+    fireEvent.click(
+      deleted.getByTestId("bot-factory-card").querySelector("button")!,
+    );
+    expect(deleted.getByTestId("bot-factory-body").textContent).toContain(
+      "私有数据已按删除流程清除",
+    );
+    deleted.unmount();
 
     const paused = await renderCard(
       <DisableBotCard
@@ -405,6 +435,53 @@ describe("approval card spec (bot/* tool refs)", () => {
         roleDescription: "x",
       })?.rows.at(-1),
     ).toEqual({ label: "模型", value: "部署默认" });
+
+    // 服务器 target 里的字段名是 prompt/promptDiff（审批预览逐字原文），前端按真实合约读。
+    expect(
+      botFactoryApprovalSpec("bot/create_bot", {
+        bot: "数据蛙",
+        title: "看数",
+        prompt: "逐字提示词",
+      })?.rows[2],
+    ).toEqual({ label: "提示词", value: "逐字提示词" });
+    expect(
+      botFactoryApprovalSpec("bot/update_bot", {
+        bot: "bot-9",
+        name: "数据蛙",
+        title: "看数",
+        prompt: "新提示词",
+        promptDiff: `- 旧
++ 新`,
+        model: "qwen-max",
+      })?.rows,
+    ).toEqual([
+      { label: "机器人", value: "数据蛙" },
+      { label: "职责", value: "看数" },
+      { label: "提示词", value: "新提示词" },
+      {
+        label: "提示词差异",
+        value: `- 旧
++ 新`,
+      },
+      { label: "模型", value: "qwen-max" },
+    ]);
+
+    expect(
+      botFactoryApprovalSpec("bot/delete_bot", {
+        bot: "bot-9",
+        name: "数据蛙",
+        irreversible: true,
+      }),
+    ).toEqual({
+      verb: "删除机器人",
+      rows: [
+        { label: "机器人", value: "数据蛙" },
+        {
+          label: "后果",
+          value: "不可撤销；私有对话、记忆、定时任务、授权和浏览器档案会被清除",
+        },
+      ],
+    });
 
     expect(
       botFactoryApprovalSpec("bot/disable_bot", {

@@ -386,7 +386,7 @@ export function createCoordinationTools(options: {
   approvalGate?: ApprovalGate;
   privateShare?: PrivateShareGate;
   /**
-   * The bot factory's four tools (`create_bot` and friends). Optional so a deployment or a test
+   * The bot factory's tools (`create_bot` and friends). Optional so a deployment or a test
    * without the machinery simply offers and dispatches nothing more than the original two.
    */
   factory?: BotFactory;

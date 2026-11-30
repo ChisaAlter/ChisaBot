@@ -13,6 +13,7 @@ import {
 } from "../audit";
 import { checkAgentEndpoint } from "./endpoint";
 import type { AgentProfileStore, ProfileWriteExecutor } from "./profile-store";
+import type { AgentPurge, PurgeReport } from "./purge";
 import type {
   AgentActor,
   AgentProfile,
@@ -208,6 +209,18 @@ export type UpdateCoworkerOptions = {
   audit?: Record<string, unknown>;
 };
 
+export type DeleteCoworkerOptions = {
+  /** The data purge that follows a successful soft delete. */
+  purge?: AgentPurge;
+  /** Extra payload keys on the `bot.deleted` row. */
+  audit?: Record<string, unknown>;
+};
+
+export type DeleteCoworkerResult = {
+  /** Null when there was no purge, or when it failed after the tombstone had been written. */
+  purged: PurgeReport | null;
+};
+
 export type CoworkerResult =
   | { ok: true; agent: AgentProfile }
   | { ok: false; error: string };
@@ -352,6 +365,37 @@ export function createCoworkerService(deps: CoworkerServiceDeps) {
         ...(options.audit ?? {}),
       });
       return { ok: true, agent };
+    },
+
+    /**
+     * Delete a coworker through the one lifecycle shared by the REST route and the bot factory.
+     *
+     * The permission check and tombstone are the store's `softDelete`; the purge is deliberately
+     * best-effort after that point. A purge failure leaves the tombstone that `deleted/purge`
+     * retries, so it must not turn an already deleted Bot back into a delete failure.
+     */
+    async deleteCoworker(
+      actor: CoworkerActor,
+      agentId: string,
+      options: DeleteCoworkerOptions = {},
+    ): Promise<DeleteCoworkerResult> {
+      await deps.store.softDelete(actor, agentId);
+      let purged: PurgeReport | null = null;
+      if (options.purge) {
+        try {
+          purged = await options.purge.purge(actor, agentId);
+        } catch (error) {
+          console.error(
+            `[agents] purge after deleting ${agentId} failed:`,
+            error,
+          );
+        }
+      }
+      await record(actor, "bot.deleted", agentId, {
+        ...(purged ? { purged } : {}),
+        ...(options.audit ?? {}),
+      });
+      return { purged };
     },
 
     /** The shared audit writer, for callers that changed a Bot through a path this service has no verb for. */

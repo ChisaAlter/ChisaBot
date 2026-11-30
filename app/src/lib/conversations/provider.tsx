@@ -93,6 +93,7 @@ const LAZY_TOOL_NAMES: Record<LazyToolGroupId, readonly string[]> = {
     "create_bot",
     "list_managed_bots",
     "update_bot",
+    "delete_bot",
     "disable_bot",
   ],
   handoff: ["message_bot"],

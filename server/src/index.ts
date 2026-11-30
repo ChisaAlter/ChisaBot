@@ -3114,6 +3114,27 @@ const primaryAgentService = createPrimaryAgentService({
     (await botLifecycle.get(userId, agentId)).paused,
   actorForUser: actorFor,
 });
+/*
+ * Constructed before the coordination channel, while its callbacks are inert until a delete
+ * actually runs. By then the worker and panel services they close over have been initialised;
+ * binding the same object here keeps a Bot-initiated delete byte-for-byte the lifecycle delete.
+ */
+const agentPurge = createAgentPurge({
+  database,
+  reset: botReset,
+  profilesDir: config.profilesDir,
+  stopWorkers: async (agentId) => workerService?.stopForAgent(agentId),
+  retirePanels: async (agentId) => livePanelService.retireBot(agentId),
+  forgetComputer: async (agentId: string, actor: { id: string }) => {
+    if (!hasConfiguredComputer()) return { cleared: false };
+    return computerGateway.forgetComputer(
+      agentId,
+      // 不写 userId：内置管理员不一定是 users 表里的行（审计表外键），是谁记在内容里。
+      { id: actor.id },
+      "机器人被删除，它的浏览器（配置文件、登录状态、接管记录）随之删除",
+    );
+  },
+});
 const coordination = createCoordinationTools({
   desk: handoffDesk,
   caps: config.handoff,
@@ -3193,6 +3214,7 @@ const coordination = createCoordinationTools({
     grant: (kind, ref, agentId, by, executor) =>
       pluginStore.grant(kind, ref, agentId, by, executor),
     pause: (ownerUserId, agentId) => botLifecycle.pause(ownerUserId, agentId),
+    purge: agentPurge,
     catalog: modelCatalog,
     setModel: (actor, agentId, model) => agentModels.set(actor, agentId, model),
     // The Approvals page an IM summary links to, on the app's own origin (CHISABOT_APP_URL / first
@@ -6356,22 +6378,7 @@ const app = createApp(
     lifecycle: {
       lifecycle: botLifecycle,
       reset: botReset,
-      purge: createAgentPurge({
-        database,
-        reset: botReset,
-        profilesDir: config.profilesDir,
-        stopWorkers: async (agentId) => workerService?.stopForAgent(agentId),
-        retirePanels: async (agentId) => livePanelService.retireBot(agentId),
-        forgetComputer: async (agentId: string, actor: { id: string }) => {
-          if (!hasConfiguredComputer()) return { cleared: false };
-          return computerGateway.forgetComputer(
-            agentId,
-            // 不写 userId：内置管理员不一定是 users 表里的行（审计表外键），是谁记在内容里。
-            { id: actor.id },
-            "机器人被删除，它的浏览器（配置文件、登录状态、接管记录）随之删除",
-          );
-        },
-      }),
+      purge: agentPurge,
       activity: createActivityStore(database),
       wakeUps: wakeUpStore,
       profiles: agentProfileStore,

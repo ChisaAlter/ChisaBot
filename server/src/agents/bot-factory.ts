@@ -1,9 +1,9 @@
 /**
- * The tools with which one Bot creates, lists, edits and disables the Bots it made.
+ * The tools with which one Bot creates, lists, edits, disables and deletes the Bots it made.
  *
  * They hang off the coordination channel beside `message_bot`/`ask_person` (a `bot/…` ref), which
  * is what buys them the signature assertion, the source-thread check and — most importantly — the
- * approvals card: creating a coworker, editing one and pausing one all wait for the person's
+ * approvals card: creating, editing, pausing and deleting one all wait for the person's
  * decision before anything is written, and an approved one resumes through `approval.resume` like a
  * granted hand-off.
  *
@@ -35,19 +35,22 @@ import type {
   ProfileWriteExecutor,
 } from "./profile-store";
 import type { AgentActor } from "./profile-types";
+import type { AgentPurge } from "./purge";
 import type { CoworkerActor, CoworkerService } from "./service";
 
 export const CREATE_BOT_TOOL = "create_bot";
 export const LIST_MANAGED_BOTS_TOOL = "list_managed_bots";
 export const UPDATE_BOT_TOOL = "update_bot";
 export const DISABLE_BOT_TOOL = "disable_bot";
+export const DELETE_BOT_TOOL = "delete_bot";
 
-/** The four names the coordination dispatcher recognises. */
+/** The names the coordination dispatcher recognises. */
 export const BOT_FACTORY_TOOL_NAMES: ReadonlySet<string> = new Set([
   CREATE_BOT_TOOL,
   LIST_MANAGED_BOTS_TOOL,
   UPDATE_BOT_TOOL,
   DISABLE_BOT_TOOL,
+  DELETE_BOT_TOOL,
 ]);
 
 const createParameters = z.object({
@@ -88,6 +91,10 @@ const updateParameters = z.object({
 });
 
 const disableParameters = z.object({
+  id: z.string().min(1).describe("The id of a Bot you created"),
+});
+
+const deleteParameters = z.object({
   id: z.string().min(1).describe("The id of a Bot you created"),
 });
 
@@ -365,8 +372,10 @@ export function createBotFactory(options: {
     by: string,
     executor?: ProfileWriteExecutor,
   ) => Promise<void>;
-  /** The lifecycle pause (`bot.paused`, reversible — there is no delete tool on purpose). */
+  /** The lifecycle pause (`bot.paused`, reversible, unlike deletion). */
   pause: (ownerUserId: string, agentId: string) => Promise<unknown>;
+  /** The complete-deletion pass that follows a successful soft delete. */
+  purge: AgentPurge;
   /** The deployment's model catalog, for the `model` argument's membership check. */
   catalog?: { list(): Promise<{ models: { id: string }[] }> };
   /** Write a model override on an existing `built_in` Bot (the chooser's own write path). */
@@ -392,6 +401,7 @@ export function createBotFactory(options: {
     approvalGate,
     grant,
     pause,
+    purge,
     catalog,
     setModel,
     approvalsUrl,
@@ -830,6 +840,57 @@ export function createBotFactory(options: {
     };
   }
 
+  async function deleteBot(from: RunAssertion, args: unknown) {
+    const parsed = deleteParameters.safeParse(args);
+    if (!parsed.success) {
+      return { text: "Nothing was deleted: name the Bot's id.", isError: true };
+    }
+    const data = parsed.data;
+    const target = await queries.managedTarget(
+      from.botId,
+      from.actorId,
+      data.id,
+    );
+    if (!target) {
+      return refuse(from, {
+        reason: "not_managed",
+        target: data.id,
+        message:
+          "Nothing was deleted: that is not a Bot you created. You can only delete Bots you made yourself.",
+      });
+    }
+
+    const held = await gated({
+      from,
+      toolRef: `bot/${DELETE_BOT_TOOL}`,
+      effect: "delete",
+      scope: data.id,
+      args: data,
+      target: {
+        bot: data.id,
+        name: target.name,
+        irreversible: true,
+      },
+      refused: "Nothing was deleted",
+    });
+    if (held) return held;
+
+    const actor = await actorFor(from.actorId);
+    const outcome = await coworker.deleteCoworker(actor, data.id, {
+      purge,
+      audit: { byAgent: from.botId, via: `bot/${DELETE_BOT_TOOL}` },
+    });
+    return {
+      text: outcome.purged
+        ? `Deleted the Bot "${target.name}" (${data.id}).` +
+          (outcome.purged.removed
+            ? " Its private data was purged and its record was removed."
+            : " Its private data was purged; a tombstone remains for shared conversations that still reference it.")
+        : `Deleted the Bot "${target.name}" (${data.id}). It is deleted, but part of its data purge is still outstanding.`,
+      isError: false,
+    };
+  }
+
   async function disableBot(from: RunAssertion, args: unknown) {
     const parsed = disableParameters.safeParse(args);
     if (!parsed.success) {
@@ -929,9 +990,17 @@ export function createBotFactory(options: {
           (args) => updateBot(from, args),
         ),
         tool(
+          DELETE_BOT_TOOL,
+          "Delete a Bot you created. This is irreversible: it leaves the roster, stops taking turns " +
+            "or handoffs, and its private conversations, memories, routines, grants and browser " +
+            "profile are purged. Only Bots you made yourself can be deleted. Deleting one asks the person first.",
+          deleteParameters,
+          (args) => deleteBot(from, args),
+        ),
+        tool(
           DISABLE_BOT_TOOL,
           "Pause a Bot you created so it stops taking turns and handoffs. Reversible — the person " +
-            "can resume it. You cannot delete Bots. Disabling one asks the person first.",
+            "can resume it. Disabling one asks the person first.",
           disableParameters,
           (args) => disableBot(from, args),
         ),
@@ -954,6 +1023,8 @@ export function createBotFactory(options: {
           return updateBot(input.run, input.args);
         case DISABLE_BOT_TOOL:
           return disableBot(input.run, input.args);
+        case DELETE_BOT_TOOL:
+          return deleteBot(input.run, input.args);
         default:
           return null;
       }
