@@ -7,7 +7,6 @@ import {
   PageShell,
 } from "@/components/layout/page-shell";
 import { AppearancePreferences } from "@/components/settings/appearance-preferences";
-import { BusySendModePreference } from "@/components/settings/busy-send-mode-preference";
 import { NotificationSettingsSection } from "@/components/settings/notification-settings";
 import { PrivacyMaskPreference } from "@/components/settings/privacy-mask-preference";
 import { SecurityAuditCard } from "@/components/settings/security-audit-card";
@@ -46,15 +45,11 @@ function RouteComponent() {
     >
       <AppearancePreferences />
       <PageSection
-        description={
-          "精简双栏界面、回复发送行为与屏幕敏感信息遮罩，保存在此浏览器。"
-        }
+        description={"精简双栏界面与屏幕敏感信息遮罩，保存在此浏览器。"}
         title={"对话与隐私"}
       >
         <PageRows>
           <SimpleModePreference />
-          <Separator />
-          <BusySendModePreference />
           <Separator />
           <PrivacyMaskPreference />
         </PageRows>

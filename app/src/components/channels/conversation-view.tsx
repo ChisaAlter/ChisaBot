@@ -22,9 +22,10 @@ import { ComposerDock } from "@/components/channels/composer/dock";
 import { useExternalConnection } from "@/hooks";
 import { releaseStagedAttachment as releaseStagedAttachmentRow } from "@/lib/channels/staged-attachment";
 import type { Attachment } from "@/lib/chat/attachment-state";
+import { useConversationScope } from "@/lib/chat/conversation-scope";
 import type { SentAtReading } from "@/lib/chat/send-scroll";
 import { deleteChatFile } from "@/lib/chat-files";
-import type { BusySendMode } from "@/lib/conversations/send-mode";
+import { useQueuedMessages } from "@/lib/conversations/thread-inbox";
 import { newId } from "../../lib/new-id";
 
 /** 默认值用同一个空数组：每次渲染新建 `[]` 会让 memo 过的 Composer 跟着每个 token 重渲。 */
@@ -90,7 +91,6 @@ export function ConversationView({
    */
   queueToServer?: (
     draft: ComposerDraft,
-    mode?: BusySendMode,
   ) => Promise<"queued" | "send" | "failed">;
   /** Shown above the composer. An error, or why this conversation is read-only. */
   notice?: ReactNode;
@@ -597,19 +597,16 @@ export function ConversationView({
   );
   const stopRun = useCallback(() => latest.current.onStop?.(), []);
   const retryStopRun = useCallback(() => latest.current.onRetryStop?.(), []);
-  const queueDraft = useCallback(
-    (draft: ComposerDraft, mode?: BusySendMode) => {
-      const { queueToServer: toServer, submit: runSubmit } = latest.current;
-      if (!toServer) {
-        runSubmit(draft, true);
-        return;
-      }
-      void toServer(draft, mode).then((outcome) => {
-        if (outcome === "send") latest.current.submit(draft, true);
-      });
-    },
-    [],
-  );
+  const queueDraft = useCallback((draft: ComposerDraft) => {
+    const { queueToServer: toServer, submit: runSubmit } = latest.current;
+    if (!toServer) {
+      runSubmit(draft, true);
+      return;
+    }
+    void toServer(draft).then((outcome) => {
+      if (outcome === "send") latest.current.submit(draft, true);
+    });
+  }, []);
   const removeQueued = useCallback((id: string) => {
     latest.current.apply({ id, type: "remove" });
   }, []);
@@ -617,11 +614,31 @@ export function ConversationView({
     () => (commands ?? []).map((command) => command.name).join(","),
     [commands],
   );
-  const queuedAttachmentCount = useMemo(
-    () =>
-      queued.reduce((total, message) => total + message.attachments.length, 0),
-    [queued],
-  );
+  const conversationScope = useConversationScope();
+  const serverQueued = useQueuedMessages(conversationScope?.threadId);
+  const queuedAttachmentCount = useMemo(() => {
+    const localCount = queued.reduce(
+      (total, message) => total + message.attachments.length,
+      0,
+    );
+    const serverCount = serverQueued.reduce((total, item) => {
+      const content = item.message?.content;
+      if (!Array.isArray(content)) return total;
+      let count = 0;
+      for (const part of content) {
+        if (
+          part &&
+          typeof part === "object" &&
+          "type" in part &&
+          part.type !== "text"
+        ) {
+          count += 1;
+        }
+      }
+      return total + count;
+    }, 0);
+    return localCount + serverCount;
+  }, [queued, serverQueued]);
   const retry = useCallback(() => {
     const { onRetryTurn, onBeforeRetry } = latest.current;
     if (onRetryTurn?.()) return;

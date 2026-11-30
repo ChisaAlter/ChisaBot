@@ -1,17 +1,19 @@
 import { IconCheck, IconChevronDown } from "@tabler/icons-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useLayoutEffect, useRef, useState } from "react";
-import { useExternalConnection } from "@/hooks";
 import { CapsuleSpinner } from "@/components/chat/status-capsule";
 import { ActivityJumpButton } from "@/components/computer/activity-jump-button";
 import { SmoothCollapse } from "@/components/ui/motion-primitives";
+import { useExternalConnection } from "@/hooks";
 import { setWorkUi, workUi } from "@/lib/chat/ui-memory";
 import {
   currentWorkStep,
+  isWorkCall,
   summarizeDoneWork,
   summarizeWork,
   type WorkCall,
   type WorkNote,
+  workCallState,
   workTimeline,
 } from "@/lib/chat/work-steps";
 import { useNow } from "@/lib/use-now";
@@ -122,7 +124,24 @@ export function workSeconds(turnKey: string): number | null {
   const seconds = Math.round(
     ((finishedAt.get(turnKey) ?? Date.now()) - start) / 1000,
   );
-  return seconds >= 2 ? seconds : null;
+  return seconds >= 1 ? seconds : null;
+}
+
+/** 从最新非空推理行提炼单行摘要，供运行中折叠态轻量预览（不触发步骤切换重挂载）。 */
+function reasoningPreviewLine(reasoning: string): string {
+  const lines = reasoning.split("\n");
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    const cleaned = (lines[i] ?? "")
+      .replace(/^\s*(?:#{1,6}|[-*+>]+|\d+[.)、])\s*/g, "")
+      .replace(/\*\*([^*]+)\*\*/g, "$1")
+      .replace(/`([^`]+)`/g, "$1")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (cleaned.length >= 2) {
+      return cleaned.length > 48 ? `${cleaned.slice(0, 48)}…` : cleaned;
+    }
+  }
+  return "";
 }
 
 export function WorkRow({
@@ -132,6 +151,7 @@ export function WorkRow({
   statusLabel,
   agentId: _agentId,
   notes,
+  reasoning,
   since,
   unanswered = false,
 }: {
@@ -143,22 +163,24 @@ export function WorkRow({
   /** 有形象头像时保留签名兼容。 */
   agentId?: string;
   /**
-   * 这一轮做完了却没有看得见的回答（回复显示①）：done 态写「N 步失败」。§123 起这一行只在收起动画里画，
-   * 之后收起；窄屏上做完的行不写用时 / 步数（styles.css），这一行例外，用 `data-unanswered` 在
-   * status-capsule.css 里重新显示。
+   * 这一轮做完了却没有看得见的回答：done 态在窄屏下保留失败步数提示。
    */
   unanswered?: boolean;
   /** 收进卡片的过程话（§90）。 */
   notes?: readonly WorkNote[];
+  /** 同回合聚合后的真实思考正文（2A 方案：与工具步骤共用唯一可折叠过程区）。 */
+  reasoning?: string | undefined;
   /** 这一轮开始的时刻（末尾「思考中」胶囊从这里算秒，换成干活卡后接着算，不归零）。 */
   since?: number;
 }) {
   if (live) remember(startedAt, turnKey, since ?? Date.now());
-  // 点开过的干活卡离开再回来 / 刷新后还开着（按这一轮记，DESIGN.md §88）。
-  // 回复显示①：做完的一轮一律收起（工具过程做完就不再摊开），只有还在跑的一轮记得点开过。
-  const [open, setOpenState] = useState(
-    () => live && workUi(turnKey)?.open === true,
-  );
+  // 2A 方案：按 turnKey 持久化展开/折叠状态，流式 → 结算无缝交接，绝不闪烁或丢失用户已点开的展开态。
+  const [trackedKey, setTrackedKey] = useState(turnKey);
+  const [open, setOpenState] = useState(() => workUi(turnKey)?.open === true);
+  if (trackedKey !== turnKey) {
+    setTrackedKey(turnKey);
+    setOpenState(workUi(turnKey)?.open === true);
+  }
   const setOpen = (update: (value: boolean) => boolean) =>
     setOpenState((value) => {
       const next = update(value);
@@ -166,17 +188,13 @@ export function WorkRow({
       return next;
     });
   const now = useNow(live);
-  // 跑着的时候点开过，做完那一刻自动收起（不用用户再点一下）。
   const wasLive = useRef(live);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const hadFocus = useRef(false);
   useLayoutEffect(() => {
     if (wasLive.current && !live) {
-      // 这一页看着它停下：同一轮再跑时重新计时。
+      // 这一页看着它停下：同一轮再跑时重新计时；但保留用户主动展开的阅读态。
       markTurnRunEnded(turnKey);
-      setOpenState(false);
-      setWorkUi(turnKey, { open: false });
-      // 焦点在这一行上、这一行跟着这一轮收起了：移到收起后的那一行（不掉到 body）。
       const root = rootRef.current;
       if (root && (hadFocus.current || root.contains(document.activeElement)))
         moveFocusOffFolded(root);
@@ -184,7 +202,6 @@ export function WorkRow({
     wasLive.current = live;
   }, [live, turnKey]);
   // 结束时记下用时（只记一次）；之后重画都用同一个数。
-  // 用时只有亲眼看着它跑的那一页知道：记下来，刷新 / 切回来后「做了 2 步 · 10 秒」的秒数还在（§88）。
   const [doneSeconds, setDoneSeconds] = useState<number | null>(() =>
     live ? null : (workSeconds(turnKey) ?? workUi(turnKey)?.seconds ?? null),
   );
@@ -200,15 +217,36 @@ export function WorkRow({
   });
   useExternalConnection(live, () => () => announceStep(null));
   const reduce = useReducedMotion();
+  const cleanReasoning = reasoning?.trim() ?? "";
+  const hasReasoning = cleanReasoning.length > 0;
+  const workCount = calls.filter((call) => isWorkCall(call.name)).length;
+  const hasRunningCall =
+    live &&
+    calls.some(
+      (call) =>
+        isWorkCall(call.name) && workCallState(call, true) === "running",
+    );
   const summary = live ? summarizeWork(calls) : null;
   const done = live ? null : summarizeDoneWork(calls);
   const text = live
-    ? summary
-      ? (statusLabel ?? summary.current)
-      : null
-    : done
-      ? done.label
-      : null;
+    ? statusLabel
+      ? statusLabel
+      : hasRunningCall && summary
+        ? summary.current
+        : hasReasoning
+          ? "正在思考"
+          : summary
+            ? summary.current
+            : null
+    : done && hasReasoning
+      ? done.generic && !done.failed && !done.stopped
+        ? `已思考并完成 ${workCount} 步`
+        : `已思考 · ${done.label}`
+      : done
+        ? done.label
+        : hasReasoning
+          ? "已思考"
+          : null;
   // 在跑时没返回的步骤是「进行中」（审查模块 7：以前标成「（失败）」）。
   const steps = open && text !== null ? workTimeline(calls, notes, live) : [];
   const lastSteps = useRef(steps);
@@ -221,12 +259,16 @@ export function WorkRow({
   const seconds = live
     ? Math.max(0, Math.floor((now - started) / 1000))
     : doneSeconds;
-  // 读屏：按钮名字里先说当前动作 / 做了什么（以前只有「展开步骤」，把动作盖掉了），再说点了会怎样。
-  // 网页类的摘要自己已经写了「N 步失败」（审查模块 7：4xx/5xx 算失败），后面不再重复一遍。
+  // 读屏：按钮名字里先说当前动作 / 做了什么，再说点了会怎样。
   const metaFailed =
     !live && done?.failed && !done.label.includes("步失败") ? done.failed : 0;
   const failedText = metaFailed ? `，${metaFailed} 步失败` : "";
-  const label = `${text}${failedText}，${open ? "收起步骤" : "展开步骤"}`;
+  const toggleWord = hasReasoning && workCount === 0 ? "思考过程" : "步骤";
+  const label = `${text}${failedText}，${open ? `收起${toggleWord}` : `展开${toggleWord}`}`;
+  const liveReasoningPreview =
+    live && !open && !statusLabel && text === "正在思考" && hasReasoning
+      ? reasoningPreviewLine(cleanReasoning)
+      : "";
   return (
     <div
       className="chat-work"
@@ -248,7 +290,7 @@ export function WorkRow({
             : "chat-thinking chat-work-card chat-work-done"
         }
         data-state={live ? "live" : "done"}
-        data-surface="bubble"
+        data-surface={live ? "bubble" : "bare"}
         data-testid={live ? "chat-work-card" : "chat-work-done"}
         data-unanswered={!live && unanswered ? "" : undefined}
         onClick={() => setOpen((value) => !value)}
@@ -267,7 +309,6 @@ export function WorkRow({
             <motion.span
               animate={{ opacity: 1, y: 0 }}
               className="chat-work-step-text"
-              // 换字：旧的往上淡出、新的从下面淡入（§78.3），两行不在同一处叠着，读起来不像两段字。
               exit={{ opacity: 0, y: reduce ? 0 : -8 }}
               initial={{ opacity: 0, y: reduce ? 0 : 8 }}
               key={text}
@@ -280,23 +321,18 @@ export function WorkRow({
             </motion.span>
           </AnimatePresence>
         </span>
+        {liveReasoningPreview ? (
+          <span aria-hidden="true" className="chat-work-preview">
+            {liveReasoningPreview}
+          </span>
+        ) : null}
         <span
           aria-hidden={live || undefined}
           className={live ? "chat-work-meta rs-capsule-time" : "chat-work-meta"}
         >
-          {/*
-           * 跑着的时候只报时间，不再报「第 N 步」；做完的那一行整行收起（§123：胶囊只在干活时出现，
-           * 这个 done 态只剩收起动画里画）。
-           */}
           {metaFailed ? `${metaFailed} 步失败` : ""}
-          {metaFailed && seconds !== null && seconds >= 2 ? " · " : ""}
-          {live
-            ? seconds !== null && seconds >= 1
-              ? `${seconds} 秒`
-              : ""
-            : seconds !== null && seconds >= 2
-              ? `${seconds} 秒`
-              : ""}
+          {metaFailed && seconds !== null && seconds >= 1 ? " · " : ""}
+          {seconds !== null && seconds >= 1 ? `${seconds} 秒` : ""}
         </span>
         <IconChevronDown
           aria-hidden="true"
@@ -305,34 +341,46 @@ export function WorkRow({
         />
       </button>
       <SmoothCollapse open={open} unmountOnExit>
-        <ol
-          className="chat-work-steps"
+        <div
+          className="chat-work-steps max-h-80 overflow-y-auto"
           data-surface="bubble"
           data-testid={open ? "chat-work-steps" : undefined}
         >
-          {retainedSteps.length === 0 ? <li>{"正在准备"}</li> : null}
-          {retainedSteps.map((step, index) => (
-            <li
-              className={
-                step.kind === "note"
-                  ? "chat-work-note"
-                  : step.state === "running"
-                    ? "is-current"
-                    : undefined
-              }
-              data-kind={step.kind}
-              data-state={step.state}
-              // biome-ignore lint/suspicious/noArrayIndexKey: 静态列表：只追加、不重排、没有稳定 id
-              key={`${index}:${step.text}`}
+          {hasReasoning ? (
+            <div
+              className="chat-work-reasoning"
+              data-testid="chat-work-reasoning"
             >
-              {step.text}
-              <ActivityJumpButton
-                name={step.call?.name}
-                toolCallId={step.call?.id}
-              />
-            </li>
-          ))}
-        </ol>
+              {cleanReasoning}
+            </div>
+          ) : null}
+          {retainedSteps.length > 0 || !hasReasoning ? (
+            <ol className="chat-work-steps-list">
+              {retainedSteps.length === 0 ? <li>{"正在准备"}</li> : null}
+              {retainedSteps.map((step, index) => (
+                <li
+                  className={
+                    step.kind === "note"
+                      ? "chat-work-note"
+                      : step.state === "running"
+                        ? "is-current"
+                        : undefined
+                  }
+                  data-kind={step.kind}
+                  data-state={step.state}
+                  // biome-ignore lint/suspicious/noArrayIndexKey: 静态列表：只追加、不重排、没有稳定 id
+                  key={`${index}:${step.text}`}
+                >
+                  {step.text}
+                  <ActivityJumpButton
+                    name={step.call?.name}
+                    toolCallId={step.call?.id}
+                  />
+                </li>
+              ))}
+            </ol>
+          ) : null}
+        </div>
       </SmoothCollapse>
     </div>
   );

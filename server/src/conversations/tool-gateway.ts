@@ -33,7 +33,10 @@ import {
 import { PluginRefusedError } from "../plugins/store";
 import type { GrantedTool } from "../plugins/tools";
 import { publicErrorMessage } from "../public-error";
-import type { SteerSession } from "../thread-inbox";
+import type {
+  BackgroundToolResultDelivery,
+  SteerSession,
+} from "../thread-inbox";
 import {
   assertConversationAdmissionOpenAsync,
   ConversationMaintenanceError,
@@ -77,9 +80,9 @@ function unknownEffect(
   });
 }
 
-const STEER_TOOL_GRACE_MS = 1_000;
+export const STEER_TOOL_GRACE_MS = 2_500;
 const BACKGROUND_PROMOTED_NOTICE =
-  "该只读查询仍在后台继续执行（未中止），请先响应用户刚刚插入的新指令；后台完成后结果会自动记录。";
+  "该只读查询仍在后台继续执行（未中止），请先响应用户刚刚插入的新指令；后台完成后真实结果会自动回传到收件箱并注入对话，请勿编造其结果。";
 const SKIPPED_FOR_NEW_MESSAGE_CODE = "skipped_for_new_message";
 const YIELDED_TO_STEER_NOTICE =
   "检测到用户新插话，等待已立即让步中断（skipped_for_new_message），请优先响应新消息。";
@@ -145,6 +148,9 @@ export type DshToolRegistration = {
   supportsImages?: boolean;
   describeImage?: (part: ToolImagePart) => Promise<string | null>;
   steering?: SteerSession;
+  onBackgroundCompleted?: (
+    delivery: BackgroundToolResultDelivery,
+  ) => Promise<void> | void;
   prepareSteering?: (messages: Message[]) => Promise<{
     messages: {
       id: string;
@@ -459,6 +465,18 @@ export function createDshToolGateway(
             await operations
               .settle(claim.id, "completed", { content: collected.content })
               .catch(() => {});
+            const deliver =
+              run.onBackgroundCompleted ?? run.steering?.onBackgroundToolResult;
+            if (deliver) {
+              await Promise.resolve(
+                deliver({
+                  toolCallId,
+                  toolName: input.name,
+                  status: "completed",
+                  content: collected.content,
+                }),
+              ).catch(() => {});
+            }
             return;
           }
           resolve({ kind: "completed", collected });
@@ -469,7 +487,23 @@ export function createDshToolGateway(
           cleanupCallAbort();
           if (yielded) return;
           if (promoted) {
-            await settleFailure(error).catch(() => {});
+            const failedResult = await settleFailure(error).catch(() => null);
+            const deliver =
+              run.onBackgroundCompleted ?? run.steering?.onBackgroundToolResult;
+            if (deliver) {
+              const message =
+                failedResult?.error ??
+                publicErrorMessage(error, "后台只读工具执行失败。");
+              await Promise.resolve(
+                deliver({
+                  toolCallId,
+                  toolName: input.name,
+                  status: "failed",
+                  content: failedResult?.content ?? `工具未完成：${message}`,
+                  error: message,
+                }),
+              ).catch(() => {});
+            }
             return;
           }
           resolve({ kind: "failed", error });
@@ -740,7 +774,9 @@ export function createDshToolGateway(
                                 );
                               if (stopped) return stopped;
                               signal.throwIfAborted();
-                              await assertConversationAdmissionOpenAsync({ ttlMs: 0 });
+                              await assertConversationAdmissionOpenAsync({
+                                ttlMs: 0,
+                              });
                               invoked = true;
                               return tool.execute(args, { signal });
                             },

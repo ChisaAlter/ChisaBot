@@ -263,7 +263,12 @@ test("rich inbox admission and failed retry keep attachment parts and selected s
   fireEvent.click(view.getByText("重试"));
   await waitFor(() => expect(queuedFor(threadId)[0]?.status).toBe("queued"));
   expect(posted).toEqual(
-    [1, 2].map(() => ({ id: message.id, message, skillIds: ["review-plan"] })),
+    [1, 2].map(() => ({
+      id: message.id,
+      message,
+      skillIds: ["review-plan"],
+      mode: "steer",
+    })),
   );
 });
 

@@ -36,6 +36,7 @@ import {
   sideThreadDetailQueryOptions,
   sideThreadListQueryOptions,
 } from "@/lib/conversations/side-threads";
+import { restoreQueue } from "@/lib/conversations/thread-inbox";
 import { cn } from "@/lib/utils";
 
 export type SideChatDrawerProps = {
@@ -238,7 +239,8 @@ export function SideChatDrawer({
           setSteerFeedback(notice);
           if (result.kind === "queued") {
             setSteerDraft("");
-            toast.success("已插入补充指令（Live Steer）");
+            void restoreQueue(parentThreadId);
+            toast.success("已插入补充指令");
           } else {
             toast.info(notice);
           }
@@ -452,7 +454,7 @@ export function SideChatDrawer({
                   htmlFor={steerInputId}
                 >
                   <IconBolt className="size-3.5 text-primary" />
-                  {"插入补充指令（Live Steer）"}
+                  {"插入补充指令"}
                 </label>
                 <span className="text-[11px] font-medium text-primary">
                   {"主回合运行中"}

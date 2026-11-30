@@ -273,6 +273,7 @@ export class ClassicRuntimeAgent extends AbstractAgent {
               });
               break;
             case "text-delta":
+              closeReasoning();
               if (!textId) {
                 textId = crypto.randomUUID();
                 emit({
@@ -302,6 +303,16 @@ export class ClassicRuntimeAgent extends AbstractAgent {
               });
               break;
             case "reasoning-delta":
+              if (!reasoningId) {
+                closeText();
+                reasoningId = crypto.randomUUID();
+                emit({ type: "REASONING_START", messageId: reasoningId });
+                emit({
+                  type: "REASONING_MESSAGE_START",
+                  messageId: reasoningId,
+                  role: "reasoning",
+                });
+              }
               emit({
                 type: "REASONING_MESSAGE_CONTENT",
                 messageId: reasoningId,

@@ -16,7 +16,7 @@ export const PLACEHOLDER_COMMANDS: CommandOption[] = [
     name: "summarize",
     description: "总结本次对话",
     kind: "prompt",
-    prompt: "Summarize what we covered in this channel so far.",
+    prompt: "请总结我们在这个对话中目前讨论的内容。",
   },
   {
     id: "side",

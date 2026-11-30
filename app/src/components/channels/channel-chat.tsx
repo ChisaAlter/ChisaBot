@@ -100,6 +100,7 @@ import {
 } from "@/lib/conversations/conversation";
 import {
   frontendToolProgressAt,
+  frontendToolsRunning,
   reportFrontendResultsFinished,
 } from "@/lib/conversations/frontend-tool-activity";
 import {
@@ -117,10 +118,6 @@ import {
   withEditedText,
 } from "@/lib/conversations/regenerate";
 import { repairUnansweredToolCalls } from "@/lib/conversations/repair-history";
-import {
-  type BusySendMode,
-  getBusySendMode,
-} from "@/lib/conversations/send-mode";
 import {
   isAbortFailure,
   pausedForApproval,
@@ -489,20 +486,66 @@ export function nextIdleInboxCheck(
   return { nextRunning: false, shouldFetchInbox: true };
 }
 
-/** 仅按 running -> idle 边沿与首次挂载对齐收件箱，不在稳态空闲轮询里重复请求。 */
-function applyIdleInboxTick(
-  wasRunning: boolean | undefined,
+/** 静默 45s 后触发服务端运行活检（借鉴 CopilotKit/OpenBot watchQuietRun）。 */
+export const QUIET_RUN_PROBE_MS = 45_000;
+/** 连续不可达达到该次数后终结本地挂起流并提示断连。 */
+export const QUIET_RUN_UNANSWERED_LIMIT = 3;
+/** 单次活检请求超时，防止 fetch 自身无限挂起。 */
+const QUIET_RUN_PROBE_TIMEOUT_MS = 15_000;
+
+export type QuietRunProbeAction =
+  | { kind: "continue"; nextUnanswered: 0 }
+  | { kind: "finished"; nextUnanswered: 0 }
+  | { kind: "retry"; nextUnanswered: number }
+  | { kind: "unreachable"; nextUnanswered: number };
+
+/** 静默 45s 服务端活检响应决策（纯函数，便于回归单测）。 */
+export function decideQuietRunProbeAction(
+  probeResult: boolean | null | "unsupported",
+  unansweredCount: number,
+  limit = QUIET_RUN_UNANSWERED_LIMIT,
+): QuietRunProbeAction {
+  if (probeResult === true) {
+    return { kind: "continue", nextUnanswered: 0 };
+  }
+  if (probeResult === false) {
+    return { kind: "finished", nextUnanswered: 0 };
+  }
+  const nextUnanswered = unansweredCount + 1;
+  if (nextUnanswered >= limit) {
+    return { kind: "unreachable", nextUnanswered };
+  }
+  return { kind: "retry", nextUnanswered };
+}
+
+export type IdleInboxEpochState = {
+  wasRunning: boolean | undefined;
+  epoch: number;
+};
+
+/**
+ * 仅按 running -> idle 边沿与首次挂载对齐收件箱，并用单调 `epoch` 防止乱序返回的旧请求
+ * 把 `threadLive` 永久锁死在 `true`；在 `running === false` 稳态下始终收敛为 `false`。
+ */
+export function applyIdleInboxTick(
+  state: IdleInboxEpochState,
   running: boolean,
   onLive: (live: boolean) => void,
-  fetchInbox: () => void,
-): boolean {
-  const step = nextIdleInboxCheck(wasRunning, running);
+  fetchInbox: (epoch: number) => void,
+): IdleInboxEpochState {
+  const step = nextIdleInboxCheck(state.wasRunning, running);
+  const nextEpoch = state.epoch + 1;
   if (running) {
     onLive(true);
-    return step.nextRunning;
+    return { wasRunning: step.nextRunning, epoch: nextEpoch };
   }
-  if (step.shouldFetchInbox) fetchInbox();
-  return step.nextRunning;
+  if (step.shouldFetchInbox) {
+    fetchInbox(nextEpoch);
+  } else {
+    // 稳态 running: false 直接收敛 threadLive，防止乱序响应遗留卡死。
+    onLive(false);
+  }
+  return { wasRunning: step.nextRunning, epoch: nextEpoch };
 }
 
 export function ChannelChat({
@@ -579,6 +622,8 @@ export function ChannelChat({
    * 在接入结束、`busy` 变 true 之前就能按进行中画，而不是先挂「没有回答」。
    */
   const [threadLive, setThreadLive] = useState(false);
+  /** 单调版本号：防止挂载期 earlyInbox 与后续 /sync 边沿请求乱序覆盖最新状态。 */
+  const threadLiveEpochRef = useRef(0);
   const earlyRead = useRef<Promise<StoredThread> | null | undefined>(undefined);
   if (earlyRead.current === undefined) {
     earlyRead.current =
@@ -620,9 +665,12 @@ export function ChannelChat({
 
   // 打开时就问收件箱这一段还在不在跑 / 等审批（和读历史同时发起，上面 earlyInbox）。
   useExternalConnection(channel.threadId || "__thread__", (_key, signal) => {
+    const epoch = ++threadLiveEpochRef.current;
     setThreadLive(false);
     const apply = (state: { running: boolean; paused?: boolean } | null) => {
-      if (!signal.aborted) setThreadLive(inboxLive(state));
+      if (!signal.aborted && epoch === threadLiveEpochRef.current) {
+        setThreadLive(inboxLive(state));
+      }
     };
     const pending = earlyInbox.current;
     earlyInbox.current = null;
@@ -895,23 +943,34 @@ export function ChannelChat({
   useExternalConnection(
     `${objectConnectionKey(activity)}\0${channel.threadId}`,
     (_key, signal) => {
-      let wasRunning: boolean | undefined;
+      let tickState: IdleInboxEpochState = {
+        wasRunning: undefined,
+        epoch: threadLiveEpochRef.current,
+      };
       const off = activity.onActivity((value) => {
         if (signal.aborted) return;
-        wasRunning = applyIdleInboxTick(
-          wasRunning,
+        tickState = applyIdleInboxTick(
+          {
+            wasRunning: tickState.wasRunning,
+            epoch: threadLiveEpochRef.current,
+          },
           value.running,
           setThreadLive,
-          () => {
+          (epoch) => {
             void inboxState(channel.threadId)
               .then((state) => {
-                if (!signal.aborted) setThreadLive(inboxLive(state));
+                if (!signal.aborted && epoch === threadLiveEpochRef.current) {
+                  setThreadLive(inboxLive(state));
+                }
               })
               .catch(() => {
-                if (!signal.aborted) setThreadLive(false);
+                if (!signal.aborted && epoch === threadLiveEpochRef.current) {
+                  setThreadLive(false);
+                }
               });
           },
         );
+        threadLiveEpochRef.current = tickState.epoch;
       });
       return () => off();
     },
@@ -955,6 +1014,28 @@ export function ChannelChat({
     () => !joinGateSettledRef.current,
     [],
   );
+  /** 从持久存储拉取尾部并对账当前会话消息（用于僵尸流 detach、静默活检与看门狗收尾）。 */
+  const reconcileStoredTail = useCallback(async () => {
+    const stored = await readThreadMessages(
+      channel.threadId,
+      runtimeAgentId,
+    ).catch(() => null);
+    if (!stored || stored.availability === "unavailable") return;
+    const latest = agentRef.current;
+    const merged = withStoredTail(
+      mergeStoredMessages(latest.messages, stored.messages),
+      stored.messages,
+    );
+    if (
+      merged !== latest.messages &&
+      !messagesStructurallyEqual(merged, latest.messages)
+    ) {
+      latest.setMessages(merged);
+    }
+  }, [channel.threadId, runtimeAgentId]);
+  const handleStaleDetach = useCallback(() => {
+    void reconcileStoredTail();
+  }, [reconcileStoredTail]);
   const syncControl = useConversationSync(
     channel.threadId,
     agent,
@@ -965,6 +1046,7 @@ export function ChannelChat({
       snapshotContinuations: agent.transport === "commands",
       suppressConnect: suppressConnectDuringSend,
       skipReconcile: skipReconcileWhileJoining,
+      onStaleDetach: handleStaleDetach,
     },
   );
   useExternalConnection(
@@ -1574,6 +1656,7 @@ export function ChannelChat({
             } catch {
               /* stop best-effort */
             }
+            void target.detachActiveRun().catch(() => {});
             forceUnlockThread(channel.threadId);
           }
           reportBudgetEvent(first.budget);
@@ -1592,6 +1675,7 @@ export function ChannelChat({
                   } catch {
                     /* stop best-effort */
                   }
+                  void target.detachActiveRun().catch(() => {});
                   forceUnlockThread(channel.threadId);
                 }
               : undefined,
@@ -1622,6 +1706,7 @@ export function ChannelChat({
           } catch {
             /* stop best-effort */
           }
+          void target.detachActiveRun().catch(() => {});
           reportBudgetEvent(second.budget);
           forceUnlockThread(channel.threadId);
           failRef.current(second.reason);
@@ -2253,12 +2338,22 @@ export function ChannelChat({
   const fallbackTurns = useFallbackTurns(channel.threadId);
 
   /*
-   * 回答期间发的消息进服务器收件箱（DESIGN.md §38.1；CB-046 从 `/bot` 搬来）：正在跑的那一轮下一步就读到；
+   * 回答期间发的消息进服务器收件箱（DESIGN.md §38.1；CB-046 从 `/bot` 搬来）：默认一律走插话（steer），
+   * 正在跑的那一轮下一步就读到；忙碌态输入 `/side` 同样先拦截走旁白抽屉，不污染主对话。
    * 一轮结束时还没被读到的、刷新前 / 别的设备排的，由 useThreadInbox 接回来、按普通消息补发。
-   * 补发的那一轮也算「在跑」（Stop 能停、输入框显示在回答）。
    */
   const queueToServer = useCallback(
-    (draft: ComposerDraft, mode?: BusySendMode) => {
+    (draft: ComposerDraft) => {
+      if (
+        draft.commandIds.includes("side") ||
+        /^\/side(?:\s+|$)/i.test(draft.text)
+      ) {
+        const initialQuestion = draft.text
+          .replace(/^\/side(?:\s+|$)/i, "")
+          .trim();
+        onOpenSideChatRef.current?.(initialQuestion || undefined);
+        return Promise.resolve("queued" as const);
+      }
       const messageId = newId();
       return queueMessage(
         channel.threadId,
@@ -2271,12 +2366,49 @@ export function ChannelChat({
           skillIds: draft.commandIds,
         },
         messageId,
-        { mode: mode ?? getBusySendMode() },
+        { mode: "steer" },
       );
     },
     [channel.threadId],
   );
+  /** 为收件箱补发与移交恢复等非 say 路径统一补齐看门狗，流挂起时及时 detach 避免永久锁死。 */
   // biome-ignore lint/correctness/useExhaustiveDependencies: conversationClient 是模块级网关对象，列上只是声明「这个回调靠它」，不变
+  const runBoundedAgentTurn = useCallback(
+    async (options: { agent: typeof agent }) => {
+      noteRunProgress.current();
+      const target = options.agent;
+      const runPromise = conversationClient.runAgent(options);
+      const lastProgressAt = () =>
+        Math.max(
+          runProgressAt.current,
+          target.lastActivityTimestamp(),
+          frontendToolProgressAt(),
+          openToolCallPending(agentRef.current?.messages ?? target.messages)
+            ? runProgressAt.current + OPEN_TOOL_CALL_CREDIT_MS
+            : 0,
+        );
+      const race = await raceSendWatchdog(runPromise, {
+        afterMs,
+        timeoutMs: SEND_REPLY_WATCHDOG_MS,
+        lastProgressAt,
+      });
+      if (race === "timeout") {
+        try {
+          void conversationClient.stopAgent({ agent: target }).catch(() => {});
+        } catch {
+          /* stop best-effort */
+        }
+        void target.detachActiveRun().catch(() => {});
+        forceUnlockThread(channel.threadId);
+        reportBudgetEvent("SEND_REPLY_HANG");
+        void reconcileStoredTail();
+        void runPromise.catch(() => undefined);
+        throw new Error("回答迟迟没回来，已释放当前等待。请重试或刷新查看。");
+      }
+      return await runPromise;
+    },
+    [conversationClient, channel.threadId, reconcileStoredTail],
+  );
   const runInboxTurn = useCallback(
     async (options: { agent: typeof agent }) => {
       turnsRef.current += 1;
@@ -2285,7 +2417,7 @@ export function ChannelChat({
       stopRequestedRef.current = false;
       setRunsInFlight((count) => count + 1);
       try {
-        const result = await conversationClient.runAgent(options);
+        const result = await runBoundedAgentTurn(options);
         if (
           !stopRequestedRef.current &&
           (await persistFailedFrontendResults(
@@ -2305,7 +2437,7 @@ export function ChannelChat({
         if (turnsRef.current === 0) sendInFlightRef.current = false;
       }
     },
-    [conversationClient, channel.threadId],
+    [runBoundedAgentTurn, channel.threadId],
   );
   useThreadInbox(channel.threadId, agent, runInboxTurn as never, {
     pullServerTurns: false,
@@ -2330,10 +2462,10 @@ export function ChannelChat({
     (text: string) => {
       const said = text.trim();
       if (!said) return;
-      // 正在回答时：进收件箱，下一步读到（§38.1），不再报「代理仍在处理另一个请求」。
-      if (turnsRef.current > 0 || agentRef.current.isRunning) {
+      // 正在回答时：进收件箱走默认插话（§38.1），不再报「代理仍在处理另一个请求」。
+      if (turnsRef.current > 0 || agentRef.current.isLiveTurnRunning) {
         void queueMessage(channel.threadId, said, undefined, {
-          mode: getBusySendMode(),
+          mode: "steer",
         }).then((outcome) => {
           if (outcome === "send")
             void sayRef.current(said).catch(() => undefined);
@@ -2406,8 +2538,9 @@ export function ChannelChat({
    * - `chatBusy`：**画给人看的**「机器人在回答」。接入（回放）不算，否则每次切换机器人，发送键都先变成
    *   「停止机器人」、末尾挂一行「思考中」，回放完再收回去；那个「停止」按下去撤掉的是回放本身。
    */
+  const liveAgentRunning = agent.isLiveTurnRunning;
   const agentLive =
-    (agent.isRunning && !joining) || turnsInFlight > 0 || runsInFlight > 0;
+    (liveAgentRunning && !joining) || turnsInFlight > 0 || runsInFlight > 0;
   // CB-104: a new turn never carries the previous turn's 「停止失败，重试」.
   const agentLiveBefore = useRef(agentLive);
   useExternalConnection(
@@ -2457,7 +2590,78 @@ export function ChannelChat({
     seedSending ||
     turnsInFlight > 0 ||
     runsInFlight > 0 ||
-    (agent.isRunning && !joining);
+    (liveAgentRunning && !joining);
+  // 静默 45s 服务端活检兜底（借鉴 CopilotKit/OpenBot watchQuietRun）：
+  // 流长期静默时主动向服务端核验 run 存活；服务端已结束立刻 detach 并回读存档，连续 3 次不可达显式收尾。
+  useExternalConnection(
+    chatBusy && !joining
+      ? `quiet-run:${channel.threadId}:${runtimeAgentId}:${objectConnectionKey(agent)}:${objectConnectionKey(reconcileStoredTail)}`
+      : false,
+    (_key, signal) => {
+      let unanswered = 0;
+      let probing = false;
+      let lastProbeAt = 0;
+      const startedAt = Date.now();
+      const probeOnce = async () => {
+        if (signal.aborted || probing) return;
+        if (frontendToolsRunning() > 0) {
+          unanswered = 0;
+          return;
+        }
+        const now = Date.now();
+        const latestActivity = Math.max(
+          startedAt,
+          runProgressAt.current,
+          agentRef.current.lastActivityTimestamp(),
+        );
+        if (now - latestActivity < QUIET_RUN_PROBE_MS) {
+          unanswered = 0;
+          return;
+        }
+        if (lastProbeAt > 0 && now - lastProbeAt < QUIET_RUN_PROBE_MS) {
+          return;
+        }
+        probing = true;
+        lastProbeAt = now;
+        try {
+          const reply = await Promise.race([
+            readSync(runtimeAgentId, channel.threadId).catch(() => null),
+            afterMs(QUIET_RUN_PROBE_TIMEOUT_MS).then(() => null),
+          ]);
+          if (signal.aborted) return;
+          const running =
+            reply === "unsupported"
+              ? "unsupported"
+              : reply?.thread && reply.thread.threadId === channel.threadId
+                ? reply.thread.running
+                : null;
+          const decision = decideQuietRunProbeAction(running, unanswered);
+          unanswered = decision.nextUnanswered;
+          if (decision.kind === "finished") {
+            void agentRef.current.detachActiveRun().catch(() => {});
+            void reconcileStoredTail();
+            void restoreQueue(channel.threadId);
+            return;
+          }
+          if (decision.kind === "unreachable") {
+            void agentRef.current.detachActiveRun().catch(() => {});
+            reportBudgetEvent("SEND_UNREACHABLE");
+            if (awaitingReply.current) {
+              failRef.current(CONNECTION_LOST_REASON);
+            } else {
+              setRunError(CONNECTION_LOST_REASON);
+            }
+          }
+        } finally {
+          probing = false;
+        }
+      };
+      const timer = setInterval(() => void probeOnce(), 5_000);
+      return () => {
+        clearInterval(timer);
+      };
+    },
+  );
   // 机器人还在回复时，「有新版本」的刷新先确认（lib/activity.ts）。
   useReportBusy(`chat:${channel.id}`, chatBusy);
   useExternalConnection(chatBusy ? "busy" : "idle", () => {
@@ -2640,9 +2844,9 @@ export function ChannelChat({
                     run={async () => {
                       setRunsInFlight((count) => count + 1);
                       try {
-                        await conversationClient.runAgent({ agent });
+                        await runBoundedAgentTurn({ agent });
                       } finally {
-                        setRunsInFlight((count) => count - 1);
+                        setRunsInFlight((count) => Math.max(0, count - 1));
                       }
                     }}
                   />

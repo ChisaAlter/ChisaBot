@@ -39,6 +39,8 @@ export type QueuedMessage = {
   status: QueuedStatus;
   deliveryMode?: "steer" | "queue";
   steerAction?: QueuedSteerAction;
+  /** 发送失败时保留的真实错误原因，便于用户排查或编辑后重试。 */
+  error?: string;
   at: number;
   /**
    * 别的设备排的（全端同步，DESIGN.md §42）：这里只显示，回答结束时不由这台设备补发——补发只归排它的那台，
@@ -196,7 +198,7 @@ export async function queueMessage(
     mode?: "steer" | "queue";
   } = {},
 ): Promise<"queued" | "send" | "failed"> {
-  const mode = options.mode;
+  const mode = options.mode ?? "steer";
   const text =
     typeof draft === "string" ? draft : inboxMessageText(draft.message);
   const item: QueuedMessage = {
@@ -209,7 +211,7 @@ export async function queueMessage(
           skillIds: draft.skillIds,
         }),
     status: "sending",
-    ...(mode ? { deliveryMode: mode } : {}),
+    deliveryMode: mode,
     at: Date.now(),
   };
   rememberOwn(id);
@@ -222,13 +224,16 @@ export async function queueMessage(
     extra?: {
       deliveryMode?: "steer" | "queue";
       steerAction?: QueuedSteerAction;
+      error?: string;
     },
   ) =>
     set(
       threadId,
-      queuedFor(threadId).map((other) =>
-        other.id === id ? { ...other, status, ...extra } : other,
-      ),
+      queuedFor(threadId).map((other) => {
+        if (other.id !== id) return other;
+        const { error: _prevError, ...rest } = other;
+        return { ...rest, status, ...extra };
+      }),
     );
   try {
     await draftFilesSubmitting(item.message?.content, threadId);
@@ -240,9 +245,24 @@ export async function queueMessage(
       const response = await tryClient(api(threadId), {
         ...options,
         method: "POST",
-        body: mode ? { ...baseBody, mode } : baseBody,
+        body: { ...baseBody, mode },
       });
-      if (!response.ok) throw new Error(String(response.status));
+      if (!response.ok) {
+        const failedBody = (await response.json().catch(() => null)) as {
+          error?: unknown;
+          message?: unknown;
+        } | null;
+        const serverMessage =
+          typeof failedBody?.error === "string" && failedBody.error.trim()
+            ? failedBody.error.trim()
+            : typeof failedBody?.message === "string" &&
+                failedBody.message.trim()
+              ? failedBody.message.trim()
+              : response.status === 409
+                ? "待发送插话已满或状态冲突，请稍后重试。"
+                : `发送失败（HTTP ${response.status}）`;
+        throw new Error(serverMessage);
+      }
       const body = (await response.json()) as {
         queued?: boolean;
         status?: string;
@@ -251,7 +271,7 @@ export async function queueMessage(
         steerAction?: QueuedSteerAction;
       } | null;
       if (!body || typeof body.queued !== "boolean")
-        throw new Error("Invalid inbox response");
+        throw new Error("服务端返回了无效的收件箱响应");
       return body;
     };
     let body = await post();
@@ -289,8 +309,12 @@ export async function queueMessage(
       );
     draftFilesAccepted(item.message?.content);
     return "queued";
-  } catch {
-    update("failed");
+  } catch (reason) {
+    const message =
+      reason instanceof Error && reason.message.trim()
+        ? reason.message.trim()
+        : "网络异常，消息未发出";
+    update("failed", { error: message });
     return "failed";
   }
 }
@@ -376,33 +400,61 @@ export async function patchInboxMessage(
   }
 }
 
-export async function promoteAllQueued(
+/** 本地编辑一条发送失败的插话，供用户修改后直接重试，不发服务端 PATCH。 */
+export function updateLocalFailedMessage(
   threadId: string,
-  options: Pick<ClientOptions, "signal" | "timeoutMs"> = {},
-): Promise<number> {
-  const candidates = queuedFor(threadId).filter(
-    (entry) => entry.status === "queued" && entry.kind !== "worker_result",
-  );
-  let promoted = 0;
-  for (const entry of candidates) {
-    const res = await patchInboxMessage(
-      threadId,
-      { id: entry.id, action: "steer" },
-      options,
-    );
-    if (res.ok) promoted += 1;
-  }
-  return promoted;
+  id: string,
+  nextText: string,
+): boolean {
+  const trimmed = nextText.trim();
+  if (!trimmed) return false;
+  const current = queuedFor(threadId);
+  let updated = false;
+  const next = current.map((other) => {
+    if (other.id !== id || other.status !== "failed") return other;
+    updated = true;
+    if (!other.message) {
+      return { ...other, text: trimmed };
+    }
+    const content = other.message.content;
+    const nextContent = Array.isArray(content)
+      ? [
+          { type: "text" as const, text: trimmed },
+          ...content.filter(
+            (part) =>
+              !(
+                part &&
+                typeof part === "object" &&
+                "type" in part &&
+                part.type === "text"
+              ),
+          ),
+        ]
+      : trimmed;
+    return {
+      ...other,
+      text: trimmed,
+      message: { ...other.message, content: nextContent } as InboxMessage,
+    };
+  });
+  if (updated) set(threadId, next);
+  return updated;
 }
 
-/** 撤回一条还没被读到的。服务器那边已经读了就撤不回（返回 false，气泡等快照来了自己消失）。 */
-export async function withdrawMessage(
+export type WithdrawResult = {
+  withdrawn: boolean;
+  /** 服务端明确回应 withdrawn: false（消息已被 AI 读取，而非网络异常）。 */
+  alreadyRead: boolean;
+};
+
+/** 撤回一条还没被读到的（返回详细状态；服务端明确返回 withdrawn: false 时自动对账队列）。 */
+export async function withdrawMessageDetailed(
   threadId: string,
   id: string,
   options: Pick<ClientOptions, "signal" | "timeoutMs"> = {},
-): Promise<boolean> {
+): Promise<WithdrawResult> {
   const item = queuedFor(threadId).find((other) => other.id === id);
-  if (!item) return false;
+  if (!item) return { withdrawn: false, alreadyRead: false };
   try {
     const response = await tryClient(
       `${api(threadId)}?id=${encodeURIComponent(id)}`,
@@ -412,15 +464,31 @@ export async function withdrawMessage(
       ? ((await response.json()) as { withdrawn?: unknown } | null)
       : null;
     const withdrawn = body?.withdrawn === true;
-    if (withdrawn)
+    if (withdrawn) {
       set(
         threadId,
         queuedFor(threadId).filter((other) => other.id !== id),
       );
-    return withdrawn;
+      return { withdrawn: true, alreadyRead: false };
+    }
+    const alreadyRead = response.ok && body?.withdrawn === false;
+    if (alreadyRead) {
+      void restoreQueue(threadId, options);
+    }
+    return { withdrawn: false, alreadyRead };
   } catch {
-    return false;
+    return { withdrawn: false, alreadyRead: false };
   }
+}
+
+/** 撤回一条还没被读到的。服务器那边已经读了就撤不回（返回 false，气泡等快照来了自己消失）。 */
+export async function withdrawMessage(
+  threadId: string,
+  id: string,
+  options: Pick<ClientOptions, "signal" | "timeoutMs"> = {},
+): Promise<boolean> {
+  const result = await withdrawMessageDetailed(threadId, id, options);
+  return result.withdrawn;
 }
 
 /** 这条已经出现在对话记录里了：从排队里拿掉，挂几秒「已读取」。 */

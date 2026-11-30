@@ -80,6 +80,7 @@ import {
   ThreadInbox,
   type TranscriptInjection,
   textOfMessage,
+  WORKER_RESULT_MARKER,
   weaveMessages,
   withSteering,
 } from "./thread-inbox";
@@ -1216,7 +1217,7 @@ class PostgresAgentRunner implements ConversationRunner {
     return true;
   }
 
-  /** 将一条补充指令即时引导进正在运行的回合（DSH 走阶段感知抢占，否则切分分段）。 */
+  /** 将一条补充指令即时引导进正在运行的回合（DSH 走阶段感知抢占且绝不裸切分段；Classic 仅极窄硬急停才切分段）。 */
   async steerActive(
     threadId: string,
     message: Message,
@@ -1247,9 +1248,13 @@ class PostgresAgentRunner implements ConversationRunner {
           .catch(() => {});
         return { action: result.action ?? "queued" };
       }
-      if (classifyMidTurnIntent(textOfMessage(message)) !== "interrupt") {
-        return { action: "queued" };
-      }
+      // DSH 下绝不裸调 interruptSegment()（否则会 abortRun 破坏 chisabot_dsh_runs 状态），
+      // 保留在收件箱由 pre-step /steer 或后续分段安全消费。
+      return { action: "queued" };
+    }
+    // Classic 内核仅对极窄无歧义硬急停切分分段；其余插话留给 steerLanguageModel 软注入。
+    if (classifyMidTurnIntent(textOfMessage(message)) !== "interrupt") {
+      return { action: "queued" };
     }
     return this.interruptSegment(threadId)
       ? { action: "segment-cut" }
@@ -1624,13 +1629,14 @@ class PostgresAgentRunner implements ConversationRunner {
         const dead = await tombstones(this.store.database, request.threadId);
         for (const message of dropTombstoned(request.input.messages, dead)) {
           if (known.has(message.id) || message.role !== "user") continue;
-          await this.inbox.enqueue({
+          const inserted = await this.inbox.enqueue({
             threadId: request.threadId,
             ownerUserId: row.owner_user_id,
             message,
+            deliveryMode: "steer",
           });
-          if (classifyMidTurnIntent(textOfMessage(message)) === "interrupt") {
-            this.interruptSegment(request.threadId);
+          if (inserted) {
+            await this.steerActive(request.threadId, message).catch(() => {});
           }
         }
         await createConversationCommands(this.store.database).join(
@@ -2105,6 +2111,7 @@ class PostgresAgentRunner implements ConversationRunner {
       }
       return durableWrites;
     };
+    let ownerUserId = "";
     const steering = () =>
       newSteerSession(
         async () => {
@@ -2118,6 +2125,39 @@ class PostgresAgentRunner implements ConversationRunner {
             entry.injections.push({ message, anchors });
           if (anchorsPresent(latest, anchors)) void pushSnapshot(latest);
           else pendingNotices.push(anchors);
+        },
+        async (delivery) => {
+          if (!ownerUserId) return;
+          const maxBody = 12_000;
+          const trimmed =
+            delivery.content.length > maxBody
+              ? `${delivery.content.slice(0, maxBody)}\n…[后台工具结果已截断]`
+              : delivery.content;
+          const text =
+            delivery.status === "completed"
+              ? `${WORKER_RESULT_MARKER}bgtool:${delivery.toolCallId}:done⟧\n后台只读工具「${delivery.toolName}」已完成，真实结果如下：\n${trimmed}`
+              : `${WORKER_RESULT_MARKER}bgtool:${delivery.toolCallId}:failed⟧\n后台只读工具「${delivery.toolName}」执行失败：${delivery.error ?? trimmed}`;
+          const message = {
+            id: `bgtool:${delivery.toolCallId}`,
+            role: "user",
+            content: text,
+          } as Message;
+          const inserted = await this.inbox
+            .enqueue({
+              threadId,
+              ownerUserId,
+              message,
+              kind: "worker_result",
+              deliveryMode: "steer",
+            })
+            .catch(() => false);
+          if (
+            inserted &&
+            this.active.get(threadId) === entry &&
+            !entry.stopped
+          ) {
+            await this.steerActive(threadId, message).catch(() => {});
+          }
         },
       );
     const finalize = async (interruptionMessage?: string) => {
@@ -2204,6 +2244,7 @@ class PostgresAgentRunner implements ConversationRunner {
     };
     try {
       const identity = await this.store.threadMeta(threadId);
+      ownerUserId = identity.owner_user_id;
       lastSequence = BigInt(identity.snapshot_sequence ?? 0);
       if (agent.agentId && agent.agentId !== identity.agent_id)
         throw new LocalConversationError(
@@ -2845,6 +2886,7 @@ class PostgresAgentRunner implements ConversationRunner {
       let syntheticStreamRunId: string | undefined;
       let timer: ReturnType<typeof setTimeout> | undefined;
       let checking = false;
+      let recheckNeeded = false;
       const lifecycles = createEventLifecycles();
       const publish = (item: LiveEvent) => {
         if (item.sequence === null) {
@@ -2904,8 +2946,13 @@ class PostgresAgentRunner implements ConversationRunner {
         },
       });
       const check = async () => {
-        if (checking || subscriber.closed) return;
+        if (subscriber.closed) return;
+        if (checking) {
+          recheckNeeded = true;
+          return;
+        }
         checking = true;
+        recheckNeeded = false;
         try {
           const [command] = request.commandId
             ? await this.store.database.$client.unsafe<
@@ -2950,6 +2997,9 @@ class PostgresAgentRunner implements ConversationRunner {
             ["accepted", "queued", "dispatched"].includes(command.status);
           if (commandPending || run?.pending || run?.status === "running")
             return;
+          for (const closing of lifecycles.closeStreams()) {
+            if (lifecycles.accept(closing)) subscriber.next(closing);
+          }
           if (run) {
             const [terminal] = await this.store.database.$client.unsafe<
               { event: BaseEvent }[]
@@ -2993,7 +3043,10 @@ class PostgresAgentRunner implements ConversationRunner {
         } finally {
           checking = false;
           if (!subscriber.closed) {
-            if (entry && !entry.settled) {
+            if (recheckNeeded) {
+              recheckNeeded = false;
+              void check();
+            } else if (entry && !entry.settled) {
               if (!doneHooked) {
                 doneHooked = true;
                 void entry.done.finally(() => {
@@ -4034,11 +4087,7 @@ export async function createLocalConversations(
           | "segment-cut"
           | "queued"
           | undefined;
-        const shouldSteerNow =
-          status === "queued" &&
-          (explicitMode === "steer" ||
-            (explicitMode === undefined &&
-              classifyMidTurnIntent(text) === "interrupt"));
+        const shouldSteerNow = status === "queued" && deliveryMode !== "queue";
         if (shouldSteerNow) {
           const steered = await runner.steerActive(
             threadId,

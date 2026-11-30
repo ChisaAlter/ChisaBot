@@ -163,6 +163,7 @@
 | [155](#155-六套深度定制主题体系默认天空星空--极光--青花瓷--deepseek--claude--coss-ui2026-11-24)                 | 六套深度定制主题体系：默认天空星空、极光、青花瓷、DeepSeek、Claude、coss ui、3×2 预览卡与无损迁移                      | 2026-11-24                                                                 |
 | [156](#156-场景化模型路由2026-11-28)                                                                                 | 场景化模型路由：闭集场景键、全字段继承语义、运行时任一消费方按场景重组模型链与 usage kind 扩展                             | 2026-11-28                                                                 |
 | [157](#157-场景路由的管理员面dry-run决策日志与白盒工作台-ui2026-11-28)                                               | 场景路由 Dry-run 纯函数、有信号才落库的 30 天决策日志与白盒工作台场景编辑 UI                                               | 2026-11-28                                                                 |
+| [158](#158-默认实时插话1a-全列宽文档流2a-单回合过程槽与思考转圈根治2026-11-28)                               | 默认实时插话与四分支智能打断、1A 全列宽文档流、2A 单回合过程槽与思考转圈根治                                     | 2026-11-28                                                                 |
 
 ## 0. 总原则
 
@@ -919,6 +920,8 @@ Hark 令牌写在 `styles.css` 开头的 `html:root` / `html.dark`（特异度 0
 
 ### 38.1 回答期间发的消息：排队、不打断、每条都回应
 
+> **2026-11-28 演进（见 §149、§156）**：本节早期的「忙碌一律排队不打断」与「清空输入框才显示停止键」已被 §156 取代——当前忙碌期默认始终实时插话（下线「⚡ 插话 / 排队」切换与设置项），由四分支智能打断契约驱动改向或并发答复；有草稿时左侧保留紧凑停止键，忙碌态 `/side` 走旁白抽屉，发插话自动滚入视野。
+
 - **以前**：每个对话一把运行锁（`chisabot_local_threads（原早期线程表）.run_id`，120 秒），回答中再发一条要么被浏览器憋着等这一轮结束，要么服务器回 409「Thread already running」，用户看到的是「发了没反应」。
 - **现在**：回答中发送永远不被拒绝、也不打断正在跑的这一轮。消息进这个对话的**收件箱**（`chisabot_thread_inbox`，持久化），正在跑的那一轮在**每一步之间**（上一步工具结果回来、下一次调模型之前）把它读进上下文——`steerLanguageModel`（`server/src/thread-inbox.ts`）包住语言模型，在下一步的 prompt 末尾插入，之后每一步都插在同一位置。这一段正常结束时收件箱里还有没读的，同一次运行接着开下一段（`local-conversations.ts` 分段循环，最多 8 段），用户看到的是一次连续的回复，只有一个 RUN_STARTED / RUN_FINISHED。
 - **对话记录**：读进去的消息出现在它被读到的位置（紧跟在那一步的工具结果后面），服务器推一张 `MESSAGES_SNAPSHOT`（幂等，同 id 替换，不重复）；刷新后顺序不变。
@@ -1098,7 +1101,7 @@ Hark 令牌写在 `styles.css` 开头的 `html:root` / `html.dark`（特异度 0
 - 推理走独立的 reasoning 消息（服务器把模型的 thinking 块转成 REASONING_* 事件，不进正文）。2026-10-13 实测 muse-spark-1.3 / mimo-v2.6-flash / step-5-preview 都用标准 thinking 块，solar-mini4 / gpt-5.6 不给推理，没有一个把推理写进正文（也没有 `<think>` 标签），所以服务器不剥正文。
 - **历史根因（2026-10-13）**：旧 旧聊天前端框架 折叠使用 grid 0fr + overflow:hidden，收起的英文推理仍在 DOM，Ctrl+F、全选复制、读屏和 innerText 会读到；流式自动展开后也曾未能收起。
 - 当时生产实测 muse-spark 建面板，一轮内多次「思考 → 工具」后，「思考了 5 秒」下仍摊开英文推理。这解释了当时的问题，不是现有聊天组件的实现。
-- **当前规则**：推理事件不进入回复正文。`components/channels/chat-messages.ts` 的 `toVisibleChatItems` 跳过 reasoning 角色，`ChatTranscript` 仅用状态提示表示等待；旧的 `ReasoningMessageZh` 已随 §68 删除。回归见 `app/tests/chat-messages.test.ts`。
+- **历史规则（已被 §156 方案 2A 取代）**：推理事件不进入回复正文。`components/channels/chat-messages.ts` 的 `toVisibleChatItems` 曾跳过 reasoning 角色，`ChatTranscript` 仅用状态提示表示等待；旧的 `ReasoningMessageZh` 已随 §68 删除。自 2026-11-28 起（见 §156 方案 2A），推理仍与正文严格分离，但前端恢复真实 `reasoning` 投影（`visibleReasoningText()` 流式剥离 `<signature>` 块与空块），并与同回合工具步骤聚合成单回合唯一可折叠「思考与执行过程」槽位，Live 与 History 同构。回归见 `app/tests/chat-messages.test.ts` 与 `app/tests/transcript-1a-2a-spinner.test.tsx`。
 - 浏览器检查正文时读取当前可见聊天页的 `[data-testid="chat-transcript"]`，不使用已经移除的第三方 CSS 选择器。
 - 兜底（2026-10-14）：模型若把推理写进正文、用 `<think>…</think>` / `<thinking>…</thinking>` 包着（MiniMax、R1 系等 OpenAI 兼容模型常见；AI SDK 的 OpenAI chat 客户端不认，`reasoning_content` 字段它直接丢弃、不会泄漏），服务器在模型层（server/src/agents/think-tags.ts，`connectionLanguageModel` 两种协议都包）把标签内的内容改成 reasoning 片段，照样走 REASONING_* 事件进「思考」。标签可跨流片段，没闭合的算思考；没标签的输出一字不改。纯文本、无标签的「推理」不猜、不剥（生产历史里没出现过）。测试 server/tests/think-tags.test.ts。
 
@@ -1536,6 +1539,8 @@ CB-046（ADR-0013）。以前机器人聊天有两条路：左栏点机器人进
 **68.7 删掉实时语音通话**（CB-046 第 2 步，`chore/chat-unify-2`）：输入框的波形按钮、悬浮通话窗、对话里的「语音聊天」卡片、`lib/voice/*`，服务端 `/api/voice/*`（通话、会话记录、总结）、`server/src/voice/`、`shared/voice-session.ts`，`/api/capabilities` 不再有 `voice`，`.env.example` / 文档里的 `VOICE_*` 去掉。生产从没配过语音（没有任何 `VOICE_*` 变量），按钮一直不显示，所以用户看到的界面不变。`voice_sessions` 表结构留着、不迁移、不删数据，只是没有代码再读写。语音听写（`TRANSCRIPTION_*`，输入框的麦克风）不受影响；IM 收到的语音消息仍显示「[语音]」。
 
 ## 69. 对话像发短信：先答、短气泡、不讲怎么查的（2026-10-15，Hark 第五轮）
+
+> **2026-11-28 演进（见 §156 方案 1A）**：本节 §69.1 的「按空行硬切最多 6 段短气泡」与 `fit-content` 宽度混排、以及 §69.3 的「像发短信按空行拆气泡」提示词引导已被 §156（方案 1A）取代——助手回复现统一渲染为全列宽连续文档流（`.chat-doc-flow w-full` + `data-surface="bare"`），仅回合终段保留唯一操作栏；显式结构化卡片（`draft` / `doc` / `brief` / `cards` / `mermaid` / `svg` / `html` / 动作胶囊卡）与链接卡规范保留。
 
 用户：「继续推进，让它的对话体验无限接近 hark」。CB-048，审计记录见 BACKLOG。§27（开场一句 → 结果）、§48（链接卡）不变，本节管「结果」长什么样。
 
@@ -2815,6 +2820,8 @@ Stop、失败、重启后，未完成补话在服务端持久暂停。刷新、�
 
 ## 123. 气泡只要正文，胶囊只在干活时出现（2026-11-04）
 
+> **2026-11-28 演进（见 §156 方案 2A）**：本节「回合结束即通过 `quiet = !live` 销毁干活卡、220ms 收成 0 高不留轨迹」已被 §156（方案 2A）取代——当前每回合保留唯一的「思考与执行过程」可折叠槽位（聚合真实 `reasoning` 与工具步骤），回合结束后原地平滑转为一行可点开回看的摘要（Live 与 History 同构），不再事后销毁或 220ms 压扁过程话。
+
 用户（2026-11-04）：「也允许生成多个气泡，但是气泡只要正文内容。只有思考和操作的时候的时候允许出现」；追问收成的一行「✓ 搜索 2 次 · 12 秒 ⌄」答「不要」，开场短句答「可以生成气泡，但是不要生成短气泡」。本节取代 §75.1 的「结束原地换成收成的一行」和 §93.1 的「简单回合才收」——状态胶囊（「思考中」「正在操作你的设备 · N 秒」）只在思考和干活时出现，这一轮一结束那一行整行收起，什么收尾都不留。
 
 - **结束一律收起**（`chat-transcript.tsx`：`compactTurns().work[].quiet = !live`）：做完的、被停的、没有回答的轮次，干活那一行都按 §82.9 收成 0 高；锚点工具自己画卡片（确认卡、render_ui）时行留给卡片、只有胶囊不画（`quietWorkOnly`）。「◼ 已停止」「这一轮没有回答 + 重试」是另外的行，照旧。「调试：显示工具调用」开着时不收。§93.1 的 `isQuietWork` / `QUIET_TOOLS` / `HIDE_FINISHED_WORK_SUMMARY` 整套细判断删掉——规则就是「不在跑就收起」。
@@ -2846,6 +2853,8 @@ Stop、失败、重启后，未完成补话在服务端持久暂停。刷新、�
 ## 126. 输出契约：每种 AI 输出在每个界面都有明确归宿（2026-11-04）
 
 2026-11-07 聊天显示修正：可见的 AI 正文始终走 `BotBubbles`，流式后续消息和中断消息不再临时画成气泡外的过程行。普通 Markdown 不按标题或列表数量自动改成折叠文档；仅显式 `doc` / `summary` 保留文档卡行为，围栏内的指令示例按代码原样显示。结束时释放高度保留；新消息和错误卡的高度增长用平滑跟底衔接，减少动态效果时仍直接贴底。
+
+> **2026-11-28 演进（见 §156 方案 1A / 2A）**：助手可见正文进一步收敛为全列宽统一文档流（`.chat-doc-flow`），仅回合终段渲染唯一操作栏；同时彻底废弃「过程话弹气泡再 220ms `chat-row-fold` 压扁」与「回合结束销毁干活卡」，真实推理与工具步骤统一归宿于单回合可折叠过程槽，Live 与 History 同构。
 
 用户：「为啥AI输出的内容，好多不在气泡里」→「能在对话解决的都在对话解决」→「制定完善的计划，深度，全面的彻底优化修复」。审查发现体系成立但靠人肉纪律维持双端一致，分四期修：
 
@@ -3085,6 +3094,7 @@ Stop、失败、重启后，未完成补话在服务端持久暂停。刷新、�
 - **Wave 3 · 前端叶子级渲染与视觉性能预算**：
   - `app/src/lib/chat/session-client.ts` 提供按 `messageId` rAF 合批的 `useLiveMessageText` 与结构签名门控 `refresh()`，配合 `chat-transcript.tsx` `<LiveBotBubbles>`、`bot-bubbles.tsx` 段级 `memo` 及 `SmoothStreamdown` `memo` 实现流式期间仅尾气泡叶子更新。
   - 新增 `fold-long-message.ts` 对超过 20,000 字符的已落定消息执行围栏代码块安全折叠与展开；`smooth-reveal.ts` 启用连续顺滑流零延迟贴合；`styles.css` 保持 `.chat-bubble-bare > [data-slot="bubble-content"]` 无框无模糊，普通 AI 气泡、用户气泡与顶层对话卡片沿用 CB-128 规范与侧栏/输入框共用四档 `--lg-blur` 磨砂材质；`<SettleAtEnd busy={busy || live} />` 对齐进行中状态保持滚动收白零跳动，配合 `useMotionRest` 与边缘触发的 `nextIdleInboxCheck` 消除闲置闪烁重绘与稳态 `/inbox` 空轮询。
+- **2026-11-28 演进（见 §156）**：下线 Wave 1 暴露在输入框与设置页的「⚡ 插话 / 排队」切换胶囊、快捷键反切及忙碌发送模式设置项，前后端默认始终实时插话；引入四分支智能打断契约（改做法 ≠ 停止）与后台只读工具结果回投闭环，并将运行态转圈动画迁出 4s `data-motion-rest` 以根治冻死与流式悬挂。
 
 ---
 
@@ -3185,8 +3195,7 @@ Stop、失败、重启后，未完成补话在服务端持久暂停。刷新、�
   - 退场主题与历史别名通过 `LEGACY_THEME_MAP` 在 `theme-family.ts`、`parseAppearanceConfig`、`migrateLegacyAppearance`、`appearanceBootScript()` 与 PC 端 `pc/src/main.js`（`pc:appearance`）全链路无损映射：`sky/default/azure/ocean → sky`、`aurora/violet/nocturne/emerald → aurora`、`porcelain/celadon → porcelain`、`deepseek/mist/london/stardust → deepseek`、`claude/amber/sunset/gold/sakura/ruby → claude`、`cossui/coss/mono → cossui`。
   - 严格维持单通道与对比度红线：`--side-sec-main-ink` / `--side-sub-ink` / `--avatar-ink` 仅声明于 `:root` 与 `html.dark`；`--task-info` / `--sem-success` / `--sem-warn` / `--sem-danger` 不被任何主题块覆写；不新增非 `none` `backdrop-filter` 规则（`blurringRules.length === 4`）；6 主题 × 浅/深 × 3 材质 × 5 表面 × 净色/极值壁纸全矩阵保持 WCAG AA ≥ 4.5:1、`prefers-contrast: more` 全线 AAA ≥ 7.0:1；同步更新 `pc/src/ui/skyglass-tokens.css` 与 `pc/src/shell-fingerprint.json`。
 
-
-
+---
 
 
 
@@ -3270,3 +3279,32 @@ composition root 统一过滤——只有 `configured`（场景有覆盖）、`f
 链式语义 / trace 解释）、内存存储过滤与清理、端点行为（假设配置不持久化、未知键 400、非管理员 403）、
 PG 全链路（建表幂等 / append / list / prune）。设置搜索锚点契约由
 `app/tests/settings-find-anchors.test.tsx` 的 registry ↔ `data-setting-item` 双向校验锁定。
+## 158. 默认实时插话、1A 全列宽文档流、2A 单回合过程槽与思考转圈根治（2026-11-28）
+
+针对聊天主链路长期存在的五类体验割裂——忙碌态发送模式切换心智负担、回复中途插话误判停机与后台工具结果丢失、按空行硬切短气泡造成阅读破碎与窄宽混排、过程话先弹气泡再 220ms 压扁叠加回合结束销毁干活卡导致历史不可追溯、以及 4s 静止冻死转圈/假转圈/跨会话审批污染/前后端流式悬挂——实施端到端架构收敛：
+
+- **默认始终实时插话与输入框/队列交互收口（更新 §38.1、§149）**：
+  - **下线切换胶囊与设置项**：删除 `app/src/lib/conversations/send-mode.ts` 与 `app/src/components/settings/busy-send-mode-preference.tsx`，清理 `main.tsx`、`settings/index.tsx` 与 `settings/registry.ts` 中的「忙碌发送模式」配置；移除 `composer.tsx` 的 `BusySendModePill`、`Ctrl/Cmd+Enter` 模式反切、`onPromoteQueued` 及 `thread-inbox.ts` 的 `promoteAllQueued`。前后端默认模式统一收口为 `"steer"`（`shared/conversations.ts` `ConversationCommandSchema.send.mode`、`server/src/thread-inbox.ts` `deliveryMode`、`server/src/local-conversations.ts` `POST /inbox` 与 `join()`、`channel-chat.tsx` `queueToServer` / `askFromComponent`）；忙碌态输入框占位文案统一为「正在回复，可直接输入插话…（Esc 停止）」，发送键文案改为「插话发送」。
+  - **有草稿保留紧凑停止键与焦点/并发输入保护**：`composer.tsx` 在忙碌态有草稿（`parking`）时，于发送键左侧并排保留紧凑停止键（`title="停止回复 (Esc)"`），空框仍维持单停止键；发送/停止/重试停止键通过 `onMouseDown={(e) => e.preventDefault()}` 保护编辑焦点；`clearSubmittedDraftSegments` 仅扣除本次已提交的草稿前缀，避免误清异步提交期间的并发输入。
+  - **忙碌态 `/side` 走旁白与队列/侧栏同步**：`channel-chat.tsx` 的 `queueToServer` 入口优先拦截 `/side` 并打开旁白抽屉，不再污染主对话；侧边抽屉插话成功后立即 `restoreQueue(parentThreadId)` 同步主队列并移除英文 `（Live Steer）`。队列条对默认插话项隐藏冗余「⚡ 立即引导」按钮；行内编辑升级为自动聚焦 `<textarea>`（`Enter` 保存 / `Shift+Enter` 换行 / `Esc` 取消并阻断冒泡）；失败态保留服务端真实错误并支持本地编辑后重试（`updateLocalFailedMessage`）；撤回遇 `withdrawn: false` 自动 `restoreQueue` 对账并提示「消息已被 AI 读取」（`withdrawMessageDetailed`）；附件计数纳入服务端未读队列附件。`ScrollNewestQueuedIntoView` 订阅 `useQueuedMessages(threadId)`，发送插话后自动将最新排队气泡滚入视野。
+- **Bot 智能打断四分支契约与后台只读工具结果回投闭环**：
+  - **四分支判定契约（改做法 ≠ 停止）**：收敛 `server/src/thread-inbox.ts` `classifyMidTurnIntent`，仅无歧义止损指令且不含「改用/换成/调整/修改」等纠偏语义时归为 `"interrupt"`；Classic 路径 `steerActive()` 仅对极窄硬急停切分段，其余交由 `steerLanguageModel` 软注入，DSH 路径严禁裸调 `interruptSegment()` 破坏 `chisabot_dsh_runs`。在 `MID_TURN_STEER_CONTRACT` / `buildMidTurnSteerContext` 与 `shared/bot-prompt.ts` 建立统一四分支契约，并经由独立系统上下文通道（DSH `runtime/dsh/src/plugin.mjs` 动态节 `chisabot:mid-turn-steer` 及 `instructions`）注入而不污染 `user/message` 原文：
+    1. **补充 / 追问** → 吸收新信息继续当前任务；
+    2. **改约束 / 换方案** → 按新约束调整做法继续（严禁视为叫停）；
+    3. **独立快问** → 简明直答并继续并发推进原任务；
+    4. **明确叫停** → 放弃原任务并简短确认。
+  - **续跑衔接与不泄漏 CoT**：`runtime/dsh/src/plugin.mjs` 在 `STEER_CUT` 时仅提取 `block.type === "text"` 可见正文摘要（严禁回放原始推理）并置 `steerCutPending`；普通 `turn/end` 若 `agent.inbox.nextStep` 仍有未消费尾部插话，自动转交 `agent.followup` 续跑下一轮；前端 `compactTurns` 对被插话承接的旧轮（`interjectedByNext`）不再误挂「这一轮没有回答」。
+  - **后台只读工具结果回投闭环**：`server/src/conversations/tool-gateway.ts` 将 `STEER_TOOL_GRACE_MS` 由 `1000ms` 调至 `2500ms`；超宽限期自动转后台的只读工具（`backgroundPromoted`）在完成或失败时通过 `onBackgroundCompleted ?? steering?.onBackgroundToolResult` 回调，由 `local-conversations.ts` 幂等写入 `ThreadInbox`（`worker_result`）并在主对话活跃期即时 `steerActive()`，彻底闭合结果黑洞。
+- **方案 1A：全列宽统一文档流与回合终段唯一操作栏（取代 §69.1 / §69.3，更新 §126）**：
+  - 废弃 `shared/chat-bubbles.ts` 按 `\n\n` 硬切最多 6 段碎片气泡与 `wide`/`fit` 宽度启发式，并清理 `shared/bot-prompt.ts` `WORK_STYLE_GUIDANCE` 中的「像发短信按空行拆气泡」引导。普通段落、列表、表格与常规代码块合并为单一连续文档块，仅保留显式结构化块（`draft` / `doc` / `brief` / `cards` / `mermaid` / `svg` / `html` / 动作胶囊卡）与链接卡。
+  - `app/src/components/chat/bot-bubbles.tsx` 退役 `chat-bubble-fit`，统一采用 `.chat-doc-flow w-full` + `data-surface="bare"` 全列宽文档流；`chat-transcript.tsx` 依据 `compact.endsResponse` 仅在同回合（Turn）终段正文下方渲染唯一操作栏并汇总整轮 `turnCopyText`。
+- **方案 2A：单回合唯一可折叠「思考与执行过程」槽位，Live 与 History 同构（取代 §44.1、§123，更新 §126）**：
+  - 彻底废弃「过程话先弹气泡再 220ms `chat-row-fold` 压扁撤回」与「回合结束通过 `quiet = !live` 销毁干活卡」。
+  - `app/src/components/channels/chat-messages.ts` 恢复 `role === "reasoning"` 投影，新增 `visibleReasoningText()` 流式安全剥离 `<signature>...</signature>` 及未闭合 `<sig` 前缀并丢弃空块或纯加密块。
+  - `compactTurns` 将同一 Turn 内全部 `reasoning` 与工具步聚合成唯一 `WorkEntry`；`WorkRow` 按 `turnKey` 持久化展开态（流式到结算无缝交接，内容区 `max-h-80 overflow-y-auto`），回合结束后原地平滑转为一行可点开回看的摘要（`已思考并完成 N 步` / `已思考` / 工具摘要），实现 Live 与 History 结构完全同构。
+- **思考转圈防冻死、去假转圈与前后端全链路收敛**：
+  - **运行态动画仅切后台暂停**：`app/src/hooks/use-motion-rest.ts` 增加 `visibilitychange` 同步（仅 `document.visibilityState === "hidden"` 时写入 `html[data-page-hidden="1"]`）；`app/src/styles.css` 将运行态指示动画（`.rs-spinner`、`.tool-line-running`、发送中队列图标、worker 运行图标、`.sa[data-mood="working"]`）从 4s `html[data-motion-rest="1"]` 移至 `html[data-page-hidden="1"]`，彻底消除长耗时思考 4 秒后转圈冻死；清理 `.glass-composer .busy-send-pill` 与 `.reasoning-shimmer`，滚动视口补 `overscroll-behavior-y: none`。
+  - **TAIL-ONLY、去假转圈与跨会话审批隔离**：`app/src/lib/chat/session-client.ts` 新增基于独立 `useSyncExternalStore` 的 `useLiveStreamActivity(threadId)`，与 `useLiveMessageText` 联合驱动 `PausedCapsule`（900ms 内持续吐字不弹假「思考中」）；`status-capsule` 新增静态非旋转 `variant="waiting"` 且各态等高 38px。`chat-transcript.tsx` 严格按 `request.action.threadId === chatThreadId` 过滤全局 `approvals` 杜绝跨会话污染，分离 `awaitingPerson` 展示静态「等待你确认」；贯彻 `TAIL-ONLY`（仅尾回合出现运行态状态槽）与 `toolNarratesWait`，修复 `StatusSlotExitGhost` 在 `liveWorkInTurn` / `toolNarratesWait` 接管或正文结束后误闪幽灵「思考中」，并将 `activity` 与隐藏空白尾项纳入 `waitingOnFirstToken`。
+  - **后端事件闭合与超时收敛**：`server/src/conversations/dsh-events.ts` 在 `block-end(reasoning)`、首个 `text-delta` 或 `tool-call-delta` 即时闭合 `REASONING_MESSAGE_END` + `REASONING_END`，任意 `turn/end` 均闭合所有未结束 `attempt` / `presentation`；`classic-runtime.ts` 为缺失 `reasoningId` 的 `reasoning-delta` 补兜底并在 `text-delta` 前即时 `closeReasoning()`。`dsh-runtime.ts` 将 `firstOutputMs` 设为 `120_000`（单模型 ×4），前/恢复回合 `wait()` 启用周期探活（先补拉 `eventsAfter` 防误杀），结合 `/api/chisabot/health` 暴露的 `pendingInbox` / `steerCutPending` 消除 `STEER_CUT` 短暂 `idle` 竞态，失败且未提交或无活跃执行时立即收敛 `chisabot_dsh_runs` 为 `interrupted`。`runtime/dsh/src/plugin.mjs` 默认启用上游请求与流空闲看门狗（`timeoutMs: 600_000`、`streamIdleTimeoutMs: 180_000`）；`local-conversations.ts` 修复 `connect()` 的 `doneHooked + checking` 重入丢唤醒死锁（`recheckNeeded`）并在发终态前 `lifecycles.closeStreams()`；`routes.ts` 在 `/commands` 抛错或 Observable `error` 时立即将命令状态落库为 `'failed'`。
+  - **前端流式与 `/sync` 权威交叉收敛**：`session-client.ts` 将 `ConversationSession.run()` 绑定 `abortController.signal`，`detachActiveRun()` 与 `stop()` 主动中止底层连接并清 live 态，无终态提前 EOF 显式抛 `"premature close"` 接入 `settleDroppedTurn`，暴露 `isLiveTurnRunning` 区分业务运行与回放重连；`use-conversation-sync.ts` 修复 `tailReplayPatch` 不再在 `*_START` 清空已有内容，并实现 SSE + `/sync` 权威交叉收敛（`shouldForceDetachStaleStream`：流静默超 10s 且 `/sync` 连续 2 次 `running: false` 且无前端工具在跑时强制 detach 并拉取存储尾部对账）；`channel-chat.tsx` 统一 `runBoundedAgentTurn` watchdog（覆盖 `runInboxTurn` 与 `HandoffResumeNotice`）在超时/放弃时同步 `detachActiveRun()`，`applyIdleInboxTick` 与 `earlyInbox` 共享单调 `epoch` 稳态收敛 `threadLive = false`，并增加 45s 静默服务端活检兜底（`QUIET_RUN_PROBE_MS = 45_000`，连续 3 次不可达自动 detach 报错）。
+- **验证**：`server/tests/interject-and-spinner-stability.test.ts`、`app/tests/transcript-1a-2a-spinner.test.tsx`、`app/tests/conversation-sync-convergence.test.tsx`、`app/tests/live-steer-ux.test.tsx`、`server/tests/docs-truth-guards.test.ts`。

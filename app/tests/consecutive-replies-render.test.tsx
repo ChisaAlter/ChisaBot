@@ -27,7 +27,7 @@ afterAll(async () => {
   GlobalRegistrator.unregister();
 });
 
-test("[工具][带链接的 a2][a3]：a2 的链接卡和复制按钮都在", async () => {
+test("[工具][带链接的 a2][a3]：a2 保留链接卡，操作栏仅挂在回合终段 a3（1A 契约）", async () => {
   const messages = [
     { id: "u1", role: "user", content: "发一下下载地址" },
     {
@@ -70,6 +70,9 @@ test("[工具][带链接的 a2][a3]：a2 的链接卡和复制按钮都在", asy
       row("a2")?.querySelector('[data-testid="link-card"]'),
     ).not.toBeNull(),
   );
-  expect(row("a2")?.querySelector('[aria-label="复制回答"]')).not.toBeNull();
+  // 1A：同一助手回合多段正文不重复挂操作栏，仅在回合终段 a3 渲染唯一「复制回答」按钮
+  expect(row("a2")?.querySelector('[aria-label="复制回答"]') === null).toBe(
+    true,
+  );
   expect(row("a3")?.querySelector('[aria-label="复制回答"]')).not.toBeNull();
 });

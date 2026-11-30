@@ -60,7 +60,7 @@ import {
   type PromptWorkbenchStore,
 } from "../prompts/workbench-store";
 import type { UsageBreakdownService } from "../quotas/usage-breakdown";
-import { currentSteerSession } from "../thread-inbox";
+import { buildMidTurnSteerContext, currentSteerSession } from "../thread-inbox";
 import type { AdaptiveRouter } from "./adaptive-router";
 import type { RunAssertion } from "./callback-token";
 import type { ModelObservationService } from "./model-observation";
@@ -280,6 +280,34 @@ const SETTLEMENT_EVENT_TYPES = new Set([
   "plugin:chisabot/loop-stop",
 ]);
 
+/** 首包看门狗默认值（多模型 2 分钟切备，单模型 ×4 = 8 分钟上限），不影响正常长推理且避免半开静默挂死 25 分钟。 */
+const DEFAULT_FIRST_OUTPUT_MS = 120_000;
+const STEER_CUT_HEALTH_RETRIES = 5;
+const STEER_CUT_HEALTH_RETRY_MS = 50;
+
+type ExtendedHealthSession = {
+  sessionId: string;
+  runId: string;
+  state: string;
+  stopped: boolean;
+  waiting?: Record<string, unknown>;
+  pendingInbox?: number;
+  steerCutPending?: boolean;
+};
+
+function sessionHasActiveWork(
+  session: ExtendedHealthSession | undefined,
+): boolean {
+  return Boolean(
+    session &&
+      !session.stopped &&
+      (session.state !== "idle" ||
+        Boolean(session.waiting) ||
+        (session.pendingInbox ?? 0) > 0 ||
+        session.steerCutPending === true),
+  );
+}
+
 /** Transitional AG-UI adapter: the existing clients consume events; DSH owns persistent execution. */
 export class DshRuntimeAgent extends AbstractAgent {
   readonly acknowledgesStop = true;
@@ -391,6 +419,7 @@ export class DshRuntimeAgent extends AbstractAgent {
       if (outerSignal?.aborted) onAbort();
       let capability: { capability: string; close(): void } | undefined;
       let followAbort: AbortController | undefined;
+      let promptSubmitted = false;
       const emit = (event: BaseEvent) => {
         if (!subscriber.closed) subscriber.next(event);
       };
@@ -749,12 +778,17 @@ export class DshRuntimeAgent extends AbstractAgent {
             const prepared = this.configuration.prepareInput
               ? await this.configuration.prepareInput({ ...input, messages })
               : { ...input, messages };
+            const steerContext = buildMidTurnSteerContext(messages);
+            const instructions = [
+              ...inboxInstructions(messages),
+              ...(steerContext ? [steerContext] : []),
+            ];
             return {
               messages: prepared.messages.map((message) => ({
                 id: message.id,
                 content: dshUserContent([message]),
               })),
-              instructions: inboxInstructions(messages),
+              instructions,
             };
           },
           modelProxy,
@@ -824,8 +858,8 @@ export class DshRuntimeAgent extends AbstractAgent {
           model: {
             primary,
             fallbacks,
-            // Silence is not failure. The user decides when to stop waiting.
-            firstOutputMs: 0,
+            // 首包空闲看门狗：既容纳深度推理模型的长思考，又防止上游半开静默挂死 25 分钟。
+            firstOutputMs: DEFAULT_FIRST_OUTPUT_MS,
             contextWindow,
           },
           connection: {
@@ -1128,13 +1162,18 @@ export class DshRuntimeAgent extends AbstractAgent {
           input.runId,
           requestId,
         );
-        if (!receipt.accepted && !recovered?.stop_requested)
+        if (receipt.accepted || recovered) {
+          promptSubmitted = true;
+        }
+        if (!receipt.accepted && !recovered?.stop_requested) {
+          promptSubmitted = true;
           await client.prompt({
             sessionId: binding.sessionId,
             requestId,
             mode: "queue",
             content,
           });
+        }
         if (recovered?.stop_requested) active.abort.abort();
         await this.configuration.binding.journal?.status(
           input.threadId,
@@ -1142,6 +1181,7 @@ export class DshRuntimeAgent extends AbstractAgent {
           "observing",
         );
         let waitAfterSeq = page.cursor;
+        let idleProbes = 0;
         for (;;) {
           let result: { reason: string };
           do {
@@ -1166,39 +1206,63 @@ export class DshRuntimeAgent extends AbstractAgent {
               await reconnect();
               result = { reason: "timeout" };
             }
-            if (result.reason === "timeout" && recovered) {
+            if (result.reason === "timeout") {
               /*
-               * 进程重启接管的回合只有在内核里还留着在途执行时才值得继续等。
-               * 会话已空闲（prompt 随旧进程消失，也没有等待中的决议）意味着
-               * 永远等不到完成事件——drain 会被卡死。按 interrupted 收尾，
-               * 并把仍停在 dispatching 的操作统一落 outcome_unknown。
+               * 前台与恢复回合统一启用周期探活：先补拉已落盘事件避免错过刚完成的 turn/end，
+               * 若内核中确已无在途执行（既非 running 也无等待决议或排队插话），及时收敛为
+               * interrupted，不再拖死到 25 分钟墙钟。
                */
+              let sawTurnEnd = false;
+              try {
+                const catchup = await client.eventsAfter(
+                  binding.sessionId,
+                  projection.cursor,
+                );
+                for (const record of catchup.records) {
+                  if (record.event.seq > projection.cursor) {
+                    projection.durable(record.event);
+                    if (record.event.type === "turn/end") sawTurnEnd = true;
+                  }
+                }
+              } catch {
+                // 补拉失败由下一次 wait/reconnect 接管。
+              }
+              if (sawTurnEnd) {
+                idleProbes = 0;
+                result = { reason: "idle" };
+                break;
+              }
               let alive = true;
               try {
                 const status = await client.health();
                 const session = status.sessions.find(
                   (x) => x.sessionId === binding.sessionId,
-                );
-                alive = Boolean(
-                  session && (session.state !== "idle" || session.waiting),
-                );
+                ) as ExtendedHealthSession | undefined;
+                alive = sessionHasActiveWork(session);
               } catch {
                 // 探活失败按存活处理；下一次 wait 超时会重新检查。
               }
-              if (!alive) {
-                this.executionSettled = true;
-                await this.configuration.binding.journal?.status(
-                  input.threadId,
-                  input.runId,
-                  "interrupted",
-                );
-                await this.configuration.binding.gateway.abandonRun(
-                  input.runId,
-                );
-                throw new Error(
-                  "执行内核中已没有这一轮的在途执行，本轮按未完成收尾。已完成的操作保留；未确认的操作需要核对后再继续。",
-                );
+              if (alive) {
+                idleProbes = 0;
+              } else {
+                idleProbes += 1;
+                if (recovered || idleProbes >= 2) {
+                  this.executionSettled = true;
+                  await this.configuration.binding.journal?.status(
+                    input.threadId,
+                    input.runId,
+                    "interrupted",
+                  );
+                  await this.configuration.binding.gateway.abandonRun(
+                    input.runId,
+                  );
+                  throw new Error(
+                    "执行内核中已没有这一轮的在途执行，本轮按未完成收尾。已完成的操作保留；未确认的操作需要核对后再继续。",
+                  );
+                }
               }
+            } else {
+              idleProbes = 0;
             }
           } while (result.reason === "timeout");
           if (active.abort.signal.aborted)
@@ -1213,22 +1277,67 @@ export class DshRuntimeAgent extends AbstractAgent {
           for (const record of settled.records)
             if (record.event.seq > projection.cursor)
               projection.durable(record.event);
-          if (
-            !active.abort.signal.aborted &&
-            isSteerCutReason(projection.lastReason)
-          ) {
-            const steerCheck = await client.health();
-            const activeSession = steerCheck.sessions.find(
-              (x) => x.sessionId === binding.sessionId,
-            );
-            if (
-              activeSession &&
-              !activeSession.stopped &&
-              activeSession.state !== "idle" &&
-              !activeSession.waiting
-            ) {
-              waitAfterSeq = projection.cursor;
-              continue;
+          if (!active.abort.signal.aborted) {
+            if (isSteerCutReason(projection.lastReason)) {
+              let shouldContinue = false;
+              for (
+                let attempt = 0;
+                attempt < STEER_CUT_HEALTH_RETRIES;
+                attempt++
+              ) {
+                const steerCheck = await client.health();
+                const activeSession = steerCheck.sessions.find(
+                  (x) => x.sessionId === binding.sessionId,
+                ) as ExtendedHealthSession | undefined;
+                if (
+                  activeSession &&
+                  !activeSession.stopped &&
+                  !activeSession.waiting &&
+                  (activeSession.state !== "idle" ||
+                    (activeSession.pendingInbox ?? 0) > 0 ||
+                    activeSession.steerCutPending === true)
+                ) {
+                  shouldContinue = true;
+                  break;
+                }
+                const extra = await client.eventsAfter(
+                  binding.sessionId,
+                  projection.cursor,
+                );
+                let progressed = false;
+                for (const record of extra.records) {
+                  if (record.event.seq > projection.cursor) {
+                    projection.durable(record.event);
+                    progressed = true;
+                  }
+                }
+                if (progressed && !isSteerCutReason(projection.lastReason)) {
+                  break;
+                }
+                if (attempt + 1 < STEER_CUT_HEALTH_RETRIES) {
+                  await delay(STEER_CUT_HEALTH_RETRY_MS);
+                }
+              }
+              if (shouldContinue) {
+                waitAfterSeq = projection.cursor;
+                continue;
+              }
+            } else {
+              // 正常 turn/end 后若尾部 leftover steer 已自动转交为下一轮，继续等待直至真正空闲。
+              const postTurnHealth = await client.health().catch(() => null);
+              const activeSession = postTurnHealth?.sessions.find(
+                (x) => x.sessionId === binding.sessionId,
+              ) as ExtendedHealthSession | undefined;
+              if (
+                activeSession &&
+                !activeSession.stopped &&
+                !activeSession.waiting &&
+                (activeSession.state !== "idle" ||
+                  (activeSession.pendingInbox ?? 0) > 0)
+              ) {
+                waitAfterSeq = projection.cursor;
+                continue;
+              }
             }
           }
           break;
@@ -1328,31 +1437,36 @@ export class DshRuntimeAgent extends AbstractAgent {
       };
       void work()
         .catch(async (error) => {
-          // Leave an unreachable execution pending for reconciliation. A verified idle execution
-          // can be closed; reporting its error must not make recovery automatically submit it again.
-          if (active.client && active.sessionId) {
-            try {
-              const health = await active.client.health(
-                AbortSignal.timeout(5000),
-              );
-              const owned = health.sessions.find(
-                (session) =>
-                  session.sessionId === active.sessionId &&
-                  session.runId === active.runId,
-              );
-              if (owned?.state === "idle") {
-                this.executionSettled = true;
-                await this.configuration.binding.journal?.status(
-                  input.threadId,
-                  input.runId,
-                  "interrupted",
+          // Leave an unreachable execution pending for reconciliation. Any failure before prompt
+          // submission, or a verified absent/idle session on Host, must settle chisabot_dsh_runs
+          // immediately so the thread never looks falsely busy for 5 minutes.
+          if (!this.executionSettled) {
+            let canSettleInterrupted = !promptSubmitted;
+            if (!canSettleInterrupted && active.client && active.sessionId) {
+              try {
+                const health = await active.client.health(
+                  AbortSignal.timeout(5000),
                 );
-                await this.configuration.binding.gateway.abandonRun(
-                  input.runId,
-                );
+                const owned = health.sessions.find(
+                  (session) =>
+                    session.sessionId === active.sessionId &&
+                    session.runId === active.runId,
+                ) as ExtendedHealthSession | undefined;
+                if (!owned || !sessionHasActiveWork(owned)) {
+                  canSettleInterrupted = true;
+                }
+              } catch {
+                /* The durable pending run remains the recovery owner's responsibility. */
               }
-            } catch {
-              /* The durable pending run remains the recovery owner's responsibility. */
+            }
+            if (canSettleInterrupted) {
+              this.executionSettled = true;
+              await this.configuration.binding.journal
+                ?.status(input.threadId, input.runId, "interrupted")
+                .catch(() => {});
+              await this.configuration.binding.gateway
+                .abandonRun(input.runId)
+                .catch(() => {});
             }
           }
           emit({
@@ -1434,7 +1548,11 @@ export class DshRuntimeAgent extends AbstractAgent {
         : { ...active.input, messages: [input.message] };
       const content = dshUserContent(prepared.messages);
       if (!content.length) return { delivered: false };
-      const instructions = inboxInstructions([input.message]);
+      const steerContext = buildMidTurnSteerContext([input.message]);
+      const instructions = [
+        ...inboxInstructions([input.message]),
+        ...(steerContext ? [steerContext] : []),
+      ];
       if (input.mode === "steer") {
         const result = await active.client.steer({
           sessionId: active.sessionId,

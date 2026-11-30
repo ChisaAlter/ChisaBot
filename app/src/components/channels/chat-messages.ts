@@ -8,6 +8,7 @@ import { readImageDims } from "@/lib/image-dims";
 
 export type VisibleChatItem =
   | { kind: "text"; id: string; role: "user" | "assistant"; text: string }
+  | { kind: "reasoning"; id: string; text: string }
   | {
       kind: "tool";
       id: string;
@@ -370,6 +371,25 @@ function isDrawableMessage(message: Readonly<Message>): boolean {
   return typeof id === "string" && id !== "";
 }
 
+const SIGNATURE_BLOCK_RE = /<signature\b[^>]*>[\s\S]*?<\/signature>/gi;
+const OPEN_SIGNATURE_RE = /<signature\b[\s\S]*$/i;
+const PARTIAL_SIGNATURE_PREFIX_RE =
+  /<(?:s(?:i(?:g(?:n(?:a(?:t(?:u(?:r(?:e)?)?)?)?)?)?)?)?)?$/i;
+
+/**
+ * 流式安全剥离推理文本中的 `<signature>...</signature>` 及末尾半截 `<sig` 前缀（借鉴 DS-Bot `visibleReasoning`）。
+ * 空内容或仅含加密签名无可读文本时返回空串，调用方据此跳过挂载空思考块（借鉴 Hermes）。
+ */
+export function visibleReasoningText(raw: unknown): string {
+  if (typeof raw !== "string" || raw.length === 0) return "";
+  const cleaned = raw
+    .replace(SIGNATURE_BLOCK_RE, "")
+    .replace(OPEN_SIGNATURE_RE, "")
+    .replace(PARTIAL_SIGNATURE_PREFIX_RE, "")
+    .trim();
+  return cleaned;
+}
+
 function isToolResult(
   message: Readonly<Message>,
 ): message is Readonly<Message> & ToolResultMessage {
@@ -448,6 +468,13 @@ export function toVisibleChatItems(
      */
     if (message.role === "activity") {
       return [{ kind: "activity", id: message.id, message }];
+    }
+
+    if (message.role === "reasoning") {
+      const text = visibleReasoningText(
+        "content" in message ? message.content : undefined,
+      );
+      return text ? [{ kind: "reasoning", id: message.id, text }] : [];
     }
 
     if (message.role !== "user") return [];

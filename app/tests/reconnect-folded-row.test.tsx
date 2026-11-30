@@ -90,20 +90,23 @@ function tree(
   );
 }
 
-test("a lead line seen live folds in place; the visible rows equal a fresh reload", async () => {
+test("2A：实时态与刷新历史完全同构，不再出现先弹出再折叠撤回的幽灵行", async () => {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  // 实时流：开场一句先作为气泡出现（断线前看到的就是这样）。
+  // 实时流：开场一句先作为正文出现。
   const live = render(tree(client, streaming, true, "folded-live"));
   await waitFor(() =>
     expect(rows(live.container).visible.join("\n")).toContain(lead),
   );
-  // 重连补齐后这一轮写完：开场一句收进干活卡。
+  // 重连补齐后这一轮写完：已读正文稳定保留、不事后折叠撤回，且过程槽平滑转为 done 摘要行。
   await act(async () => {
     live.rerender(tree(client, finished, false, "folded-live"));
   });
   const reconnected = rows(live.container);
+  expect(
+    live.container.querySelector('[data-testid="chat-work-done"]'),
+  ).not.toBeNull();
   live.unmount();
 
   // 刷新：同一份存下的对话重新挂上。
@@ -114,30 +117,26 @@ test("a lead line seen live folds in place; the visible rows equal a fresh reloa
     ),
   );
   const fresh = rows(reloaded.container);
+  expect(
+    reloaded.container.querySelector('[data-testid="chat-work-done"]'),
+  ).not.toBeNull();
 
-  // 和验收脚本一样数所有 [data-slot=message]：重连后比刷新后多一条，正是那句开场白……
-  expect(reconnected.all.length).toBe(fresh.all.length + 1);
-  expect(reconnected.all.filter((line) => !fresh.all.includes(line))).toEqual([
-    lead,
-  ]);
-  // ……但它是收起行（0 高、读屏跳过），看得见的行和刷新后完全一样。
+  // 实时态与刷新历史完全同构：零 data-folded 残留、可见行与总行数完全一致。
+  expect(reconnected.all).toEqual(fresh.all);
   expect(reconnected.visible).toEqual(fresh.visible);
-  expect(fresh.all).toEqual(fresh.visible);
-  expect(fresh.all.some((line) => line.includes(lead))).toBe(false);
+  expect(reconnected.all).toEqual(reconnected.visible);
+  expect(fresh.visible.some((line) => line.includes(lead))).toBe(true);
 });
 
 /*
- * 断线正好落在「开场一句写完、工具调用还没开始」之间：这台手里的开场一句没有 toolCalls。回答在服务器上写完后
- * 重读存储（channel-chat：withStoredTail(mergeStoredMessages(...))）按 id 保留本地那条，工具结果和结果补在后面——
- * 以前只换正文，开场一句仍然是一条不带工具调用的话，这一轮没有干活卡可收，它就作为气泡露在结果上面，
- * 刷新后却没有。存下的那条带着工具调用：补齐时一起换上，和刷新后一致。
+ * 断线正好落在「开场一句写完、工具调用还没开始」之间：重读存储后补齐 toolCalls，
+ * 渲染结果与直接刷新完全同构（包含相同正文行与完成态过程槽）。
  */
 test("a backfill after a drop between the lead line and its tool call adopts the stored tool calls", async () => {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   const local: Message[] = [...streaming];
-  // mergeStoredMessages：本地已有的 id 原样保留，存储里本地没有的按位置补进来。
   const merged = [...local, finished[4]!, finished[5]!];
   const backfilled = withStoredTail(
     merged as never[],
@@ -160,5 +159,5 @@ test("a backfill after a drop between the lead line and its tool call adopts the
     ),
   );
   expect(reconnected.visible).toEqual(rows(reloaded.container).visible);
-  expect(reconnected.visible.some((line) => line.includes(lead))).toBe(false);
+  expect(reconnected.visible.some((line) => line.includes(lead))).toBe(true);
 });

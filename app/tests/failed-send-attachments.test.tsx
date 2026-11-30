@@ -358,7 +358,7 @@ async function uploaded(view: RenderResult, names: readonly string[]) {
       expect(view.queryByLabelText(`移除 ${name}`)).not.toBeNull();
     }
     const button = (view.queryByLabelText("发送消息") ??
-      view.queryByLabelText("排队发送")) as HTMLButtonElement | null;
+      view.queryByLabelText("插话发送")) as HTMLButtonElement | null;
     expect(button?.disabled).toBe(false);
   });
 }
@@ -409,7 +409,7 @@ test("a drained turn whose send fails keeps the message and its file as a retrya
     view.getByRole("textbox", { name: "消息" }),
     "Use the attached plan",
   );
-  await user.click(view.getByRole("button", { name: "排队发送" }));
+  await user.click(view.getByRole("button", { name: "插话发送" }));
   await waitFor(() =>
     expect(queueStack(view)).toContain("Use the attached plan"),
   );
@@ -547,7 +547,7 @@ test("retrying the restored row sends the same message with its file", async () 
     view.getByRole("textbox", { name: "消息" }),
     "Use the attached plan",
   );
-  await user.click(view.getByRole("button", { name: "排队发送" }));
+  await user.click(view.getByRole("button", { name: "插话发送" }));
   await waitFor(() =>
     expect(queueStack(view)).toContain("Use the attached plan"),
   );

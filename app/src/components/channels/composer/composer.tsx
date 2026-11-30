@@ -1,6 +1,5 @@
 import {
   IconArrowUp,
-  IconBolt,
   IconChevronUp,
   IconPlayerStopFilled,
   IconPlus,
@@ -92,18 +91,7 @@ import { recordComposerHabit } from "@/lib/composer/mutations";
 import { objectConnectionKey } from "@/lib/connection-key";
 import { SendDeliveryUnknownError } from "@/lib/conversations/connection-drop";
 import { shouldStopOnEscape } from "@/lib/conversations/held-supplements";
-import {
-  type BusySendMode,
-  getBusySendMode,
-  reverseBusySendMode,
-  setBusySendMode,
-  useBusySendMode,
-} from "@/lib/conversations/send-mode";
-import {
-  inboxState,
-  promoteAllQueued,
-  queuedFor,
-} from "@/lib/conversations/thread-inbox";
+import { inboxState } from "@/lib/conversations/thread-inbox";
 import { useKeptVisibility } from "@/lib/kept-visible";
 import { DURATION_MS, useRetainedValue } from "@/lib/motion";
 import { newId } from "@/lib/new-id";
@@ -288,9 +276,7 @@ export type ComposerProps = {
    * a state change, and awaiting one would hold the composer's send lock for the length of somebody
    * else's turn and block the next correction.
    */
-  onQueue?: (draft: ComposerDraft, mode?: BusySendMode) => void;
-  /** Promote all pending queued user messages into immediate steer when pressing Enter on an empty box. */
-  onPromoteQueued?: () => void;
+  onQueue?: (draft: ComposerDraft) => void;
   /** Stop the Bot mid-answer; while pending, the send button becomes a stop button. */
   onStop?: () => void;
   /**
@@ -491,7 +477,6 @@ function ComposerImpl({
   commands = PLACEHOLDER_COMMANDS,
   onSubmit,
   onQueue,
-  onPromoteQueued,
   onStop,
   disabled = false,
   pending = false,
@@ -567,7 +552,6 @@ function ComposerImpl({
     },
     [revokePreviewUrl],
   );
-  const pendingBusyModeRef = useRef<BusySendMode | null>(null);
   const fileDraftReadKey = useRef<string | null>(null);
   const lastSeenDraftKey = useRef<string | undefined>(draftKey);
   const fileDraftAlive = useRef(true);
@@ -2553,15 +2537,22 @@ function ComposerImpl({
        * borrowing them for a parked message would let the first turn lock out every correction
        * typed while it worked — the exact thing this exists to allow.
        */
+      const submittedPlain = rawSubmitted.text;
+      const clearSubmittedValue = () => {
+        setValue((current) =>
+          clearSubmittedDraftSegments(current, segments, submittedPlain),
+        );
+      };
+
       if (isBusy) {
         if (!onQueue) {
           return;
         }
         clearSubmittedQuote();
-        setValue([]);
+        clearSubmittedValue();
         markDraftSent(draftKey, submitted.text);
         dismissRejections();
-        // 停在输入框里：排队补话是这里本来的用法（一段回答里可以连着补），点过发送按钮之后只要按字就行。
+        // 停在输入框里：插话是这里本来的用法（一段回答里可以连着补），点过发送按钮之后只要按字就行。
         promptAreaRef.current?.focus();
         // Taken off the composer as the message is parked, so the strip empties with the words
         // rather than leaving the files looking like they are still to be sent. Only these —
@@ -2577,9 +2568,7 @@ function ComposerImpl({
         for (const attachment of submitted.attachments) {
           removeAttachment(attachment.id);
         }
-        const busyMode = pendingBusyModeRef.current ?? getBusySendMode();
-        pendingBusyModeRef.current = null;
-        onQueue(submitted, busyMode);
+        onQueue(submitted);
         return;
       }
 
@@ -2590,8 +2579,8 @@ function ComposerImpl({
       submitInFlight.current = true;
       clearSubmittedQuote();
       setIsSubmitting(true);
-      // Clear optimistically; restore if the send fails before becoming a message.
-      setValue([]);
+      // Clear only the submitted draft prefix; preserve concurrent typing if any.
+      clearSubmittedValue();
       // 记下的草稿当场清掉、记下这句发过了（§88.4）：哪怕下一刻就切走 / 刷新，也不会在输入框里复活。
       markDraftSent(draftKey, submitted.text);
       /*
@@ -2832,13 +2821,16 @@ function ComposerImpl({
    * Showing both would be honest and would also put two round buttons in a row on a compact
    * composer that has room for one.
    */
-  const canStop = Boolean(onStop) && (stoppable ?? pending) && !parking;
+  const canStopWhileRunning = Boolean(onStop) && Boolean(stoppable ?? pending);
+  const canStop = canStopWhileRunning && !parking;
   /**
    * The same arrow either way, because it is the same gesture, but a screen reader is told which of
-   * the two it is about to do. "Send" on a button that will not send for another minute is a small
-   * lie told to exactly the people who cannot see the queue it lands in.
+   * the two it is about to do.
    */
-  const sendLabel = parking ? "排队发送" : "发送消息";
+  const sendLabel = parking ? "插话发送" : "发送消息";
+  const preventFocusLoss = (event: { preventDefault: () => void }) => {
+    event.preventDefault();
+  };
   /**
    * WHY SEND IS GREY WHILE A FILE IS UPLOADING, said next to it (audit M4-2). The button used to go
    * grey for twenty seconds on a slow link with nothing on screen explaining it.
@@ -2875,44 +2867,42 @@ function ComposerImpl({
     event.preventDefault();
     onStop?.();
   };
-  const handleBusyModeKeyCapture = (event: KeyboardEvent<HTMLFormElement>) => {
-    if (
-      !isBusy ||
-      !canQueue ||
-      disabled ||
-      composingRef.current ||
-      event.nativeEvent.isComposing ||
-      event.key !== "Enter" ||
-      event.altKey ||
-      event.shiftKey
-    )
-      return;
-    if (event.ctrlKey || event.metaKey) {
-      event.preventDefault();
-      pendingBusyModeRef.current = reverseBusySendMode(getBusySendMode());
-      void submitDraft(value);
-      return;
-    }
-    if (!canSendDraft(toDraft(value, staged))) {
-      if (onPromoteQueued) {
-        event.preventDefault();
-        onPromoteQueued();
-        return;
-      }
-      const tid = conversationScope?.threadId;
-      if (
-        tid &&
-        queuedFor(tid).some(
-          (item) => item.status === "queued" && item.kind !== "worker_result",
-        )
-      ) {
-        event.preventDefault();
-        void promoteAllQueued(tid);
-      }
-    }
-  };
-  const busySendPill =
-    isBusy && canQueue && !disabled ? <BusySendModePill /> : null;
+  const compactStopAction =
+    parking && canStopWhileRunning ? (
+      stopFailed && onRetryStop ? (
+        <StopFailedButton
+          className="glass-composer-icon"
+          onRetry={onRetryStop}
+        />
+      ) : stopping ? (
+        <Button
+          aria-label={"停止中"}
+          className="glass-composer-icon w-auto whitespace-nowrap px-2 text-xs"
+          data-testid="composer-stopping"
+          disabled
+          onMouseDown={preventFocusLoss}
+          size="sm"
+          type="button"
+          variant="ghost"
+        >
+          停止中…
+        </Button>
+      ) : (
+        <Button
+          aria-label={"停止机器人"}
+          className="glass-composer-icon shrink-0"
+          data-testid="composer-stop"
+          onClick={onStop}
+          onMouseDown={preventFocusLoss}
+          size="icon"
+          title={"停止回复 (Esc)"}
+          type="button"
+          variant="ghost"
+        >
+          {STOP_ICON}
+        </Button>
+      )
+    ) : null;
   const primaryAction =
     stopFailed && onRetryStop && !parking ? (
       <StopFailedButton className={actionClassName} onRetry={onRetryStop} />
@@ -2925,6 +2915,7 @@ function ComposerImpl({
         )}
         data-testid="composer-stopping"
         disabled
+        onMouseDown={preventFocusLoss}
         size="sm"
         type="button"
       >
@@ -2936,7 +2927,9 @@ function ComposerImpl({
         className={actionClassName}
         data-testid="composer-stop"
         onClick={onStop}
+        onMouseDown={preventFocusLoss}
         size="icon"
+        title={"停止回复 (Esc)"}
         type="button"
       >
         <span
@@ -2947,21 +2940,26 @@ function ComposerImpl({
         </span>
       </Button>
     ) : (
-      <Button
-        aria-label={sendLabel}
-        className={actionClassName}
-        data-testid="composer-send"
-        disabled={!canSend}
-        size="icon"
-        type="submit"
-      >
-        <span
-          key="send"
-          className="ch-content-enter inline-flex items-center justify-center"
+      <>
+        {compactStopAction}
+        <Button
+          aria-label={sendLabel}
+          className={actionClassName}
+          data-testid="composer-send"
+          disabled={!canSend}
+          onMouseDown={preventFocusLoss}
+          size="icon"
+          title={parking ? "插话发送 (Enter)" : "发送消息 (Enter)"}
+          type="submit"
         >
-          {SEND_ICON}
-        </span>
-      </Button>
+          <span
+            key="send"
+            className="ch-content-enter inline-flex items-center justify-center"
+          >
+            {SEND_ICON}
+          </span>
+        </Button>
+      </>
     );
 
   /**
@@ -3217,7 +3215,6 @@ function ComposerImpl({
           data-morphing={morphing ? "" : undefined}
           data-surface="panel"
           onKeyDown={handleEscapeStop}
-          onKeyDownCapture={handleBusyModeKeyCapture}
           className={cn(
             "glass-composer flex flex-col",
             !expanded && "glass-composer-pill",
@@ -3272,13 +3269,18 @@ function ComposerImpl({
                 onRawPaste={handleRawPaste}
                 onSubmit={submitDraft}
                 submitOnEnter={!coarsePointer}
-                placeholder={composing ? "" : "输入消息…"}
+                placeholder={
+                  composing
+                    ? ""
+                    : isBusy && canQueue && !disabled
+                      ? "正在回复，可直接输入插话…（Esc 停止）"
+                      : "输入消息…"
+                }
                 ref={promptAreaRef}
                 triggers={triggers}
                 value={value}
               />
               {!expanded ? uploadHint : null}
-              {!expanded ? busySendPill : null}
               {!expanded ? expandToggle : null}
               {!expanded ? primaryAction : null}
             </div>
@@ -3321,7 +3323,6 @@ function ComposerImpl({
                       disabled={disabled}
                     />
                     {uploadHint}
-                    {busySendPill}
                     {expandToggle}
                     {primaryAction}
                   </div>
@@ -3348,7 +3349,6 @@ function ComposerImpl({
         aria-busy={isBusy}
         data-drag-over={canAttach && dragOver ? "true" : undefined}
         onKeyDown={handleEscapeStop}
-        onKeyDownCapture={handleBusyModeKeyCapture}
         className="glass-composer glass-composer-hero"
         data-surface="panel"
         ref={presenceRef("has-composer")}
@@ -3397,7 +3397,11 @@ function ComposerImpl({
               onSubmit={submitDraft}
               submitOnEnter={!coarsePointer}
               placeholder={
-                composing ? "" : "有什么想让 BOT 帮你做的？用 @ 指定 BOT"
+                composing
+                  ? ""
+                  : isBusy && canQueue && !disabled
+                    ? "正在回复，可直接输入插话…（Esc 停止）"
+                    : "有什么想让 BOT 帮你做的？用 @ 指定 BOT"
               }
               ref={promptAreaRef}
               triggers={triggers}
@@ -3446,7 +3450,6 @@ function ComposerImpl({
             <div className="glass-composer-toolbar-end flex shrink-0 items-center gap-1.5">
               <DictationButton dictation={dictation} disabled={disabled} />
               {uploadHint}
-              {busySendPill}
               {primaryAction}
             </div>
           </div>
@@ -3516,32 +3519,19 @@ export function isPromptSegment(value: unknown): value is Segment {
   );
 }
 
-const BusySendModePill = memo(function BusySendModePill() {
-  const mode = useBusySendMode();
-  const isSteer = mode === "steer";
-  return (
-    <button
-      aria-label={
-        isSteer
-          ? "当前回复中模式：立即插话引导，点击改为排到下轮"
-          : "当前回复中模式：排到下一轮，点击改为立即插话引导"
-      }
-      className={cn(
-        "busy-send-pill ch-content-enter inline-flex h-7 shrink-0 items-center gap-1 rounded-full border px-2.5 text-[11px] font-medium transition-colors",
-        isSteer
-          ? "border-primary/35 bg-primary/10 text-primary hover:bg-primary/15"
-          : "border-border/60 bg-muted/60 text-muted-foreground hover:text-foreground",
-      )}
-      data-testid="busy-send-mode-toggle"
-      onClick={() => setBusySendMode(reverseBusySendMode(mode))}
-      title={"切换回复中途发消息默认方式（桌面端可用 Ctrl/Cmd+Enter 临时切换）"}
-      type="button"
-    >
-      <IconBolt className="size-3 shrink-0" />
-      <span>{isSteer ? "插话" : "排队"}</span>
-    </button>
-  );
-});
+/**
+ * 仅清除已提交草稿前缀，保留并发/异步提交期间用户继续输入的后续内容（借鉴 Orca）。
+ */
+export function clearSubmittedDraftSegments(
+  current: Segment[],
+  submitted: Segment[],
+  submittedPlain: string,
+): Segment[] {
+  if (current === submitted || isSegmentsEmpty(current)) return [];
+  const trimmed = submittedPlain.trim();
+  if (!trimmed) return current;
+  return retractRestoredDraft(current, trimmed) ?? [];
+}
 
 /** CB-104: shown at once when the stop request fails (network, non-2xx, 5xx); pressing it asks again. */
 export function StopFailedButton({
@@ -3557,6 +3547,7 @@ export function StopFailedButton({
       className={cn(className, "w-auto whitespace-nowrap px-2.5 text-xs")}
       data-testid="composer-stop-failed"
       onClick={onRetry}
+      onMouseDown={(event) => event.preventDefault()}
       size="sm"
       type="button"
     >

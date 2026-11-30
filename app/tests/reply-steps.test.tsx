@@ -436,7 +436,7 @@ describe("没有看得见的回答", () => {
     expect(done.noAnswerAfter.size).toBe(0);
   });
 
-  test("工具失败、后面没有文字：干活那一行也收起（§123），后面挂「这一轮没有回答」（最后一轮带重试）", () => {
+  test("工具失败、后面没有文字：过程槽保留供排查（quiet=false），后面挂「这一轮没有回答」（最后一轮带重试）", () => {
     const items = [
       user("u1", "查东京天气"),
       bot("a0", "我查一下。"),
@@ -445,11 +445,11 @@ describe("没有看得见的回答", () => {
     const compact = compactTurns(items, false, new Set());
     const work = compact.work.get("t1")!;
     expect(work.answered).toBe(false);
-    expect(work.quiet).toBe(true);
+    expect(work.quiet).toBe(false);
     expect(compact.noAnswerAfter.get("t1")).toEqual({ last: true });
-    // 还在跑时不挂（胶囊还在动）。
+    // 还在跑时不挂（过程槽还在动）。
     expect(compactTurns(items, true, new Set()).noAnswerAfter.size).toBe(0);
-    // 后面又有一轮：这一轮的提示不带重试。
+    // 后面又有一轮：这一轮（存在工具失败）的提示仍保留，但不带重试。
     const more = compactTurns(
       [...items, user("u2", "算了"), bot("a2", "好的。")],
       false,
@@ -492,7 +492,7 @@ describe("没有看得见的回答", () => {
       new Set(),
     );
     expect(answered.noAnswerAfter.size).toBe(0);
-    expect(answered.work.get("t1")?.quiet).toBe(true);
+    expect(answered.work.get("t1")?.quiet).toBe(false);
     const stopped = compactTurns(
       [user("u1", "查"), tool("t1", FAIL)],
       false,
@@ -518,8 +518,8 @@ describe("没有看得见的回答", () => {
   });
 });
 
-describe("工具过程做完后收起", () => {
-  test("跑着时点开的步骤，这一轮结束就收起", async () => {
+describe("2A 过程槽展开态按 turnKey 持久化，流式→结算无缝交接", () => {
+  test("跑着时用户主动点开的过程槽，回合结束无缝保留展开态不闪烁", async () => {
     const key = "rs-collapse-1";
     const { getByTestId, queryByTestId, rerender } = render(
       <WorkRow calls={[search("东京天气", false)]} live turnKey={key} />,
@@ -531,22 +531,35 @@ describe("工具过程做完后收起", () => {
         <WorkRow calls={[search("东京天气")]} live={false} turnKey={key} />,
       );
     });
-    expect(queryByTestId("chat-work-steps")).toBeNull();
+    expect(queryByTestId("chat-work-steps")).not.toBeNull();
     expect(getByTestId("chat-work-done").getAttribute("aria-expanded")).toBe(
-      "false",
+      "true",
     );
   });
-  test("从历史打开的做完的一轮也是收起的（不沿用点开过的记忆）", () => {
+  test("未手动点开的历史回合默认收起为轻量摘要行，曾显式展开的同 turnKey 保持展开", () => {
+    const fresh = render(
+      <WorkRow
+        calls={[search("东京天气")]}
+        live={false}
+        turnKey="rs-collapse-fresh"
+      />,
+    );
+    expect(fresh.queryByTestId("chat-work-steps")).toBeNull();
+    expect(
+      fresh.getByTestId("chat-work-done").getAttribute("aria-expanded"),
+    ).toBe("false");
+    fresh.unmount();
+
     const key = "rs-collapse-2";
     const first = render(
       <WorkRow calls={[search("东京天气", false)]} live turnKey={key} />,
     );
     fireEvent.click(first.getByTestId("chat-work-card"));
     first.unmount();
-    const { queryByTestId } = render(
+    const reopened = render(
       <WorkRow calls={[search("东京天气")]} live={false} turnKey={key} />,
     );
-    expect(queryByTestId("chat-work-steps")).toBeNull();
+    expect(reopened.queryByTestId("chat-work-steps")).not.toBeNull();
   });
 });
 
@@ -586,7 +599,9 @@ describe("胶囊样式守规矩", () => {
     ).replace(/\/\*[\s\S]*?\*\//g, "");
     expect(css).toContain("@media (prefers-reduced-motion: reduce)");
     expect(noblur).toContain("@media (prefers-reduced-transparency: reduce)");
-    expect(noblur).toContain('html:is([data-material="solid"], [data-perf="on"])');
+    expect(noblur).toContain(
+      'html:is([data-material="solid"], [data-perf="on"])',
+    );
     expect(noblur).toContain(".rs-capsule");
   });
   test("不透明底色用 token，不写死颜色（深色也是）", () => {
@@ -599,12 +614,12 @@ describe("胶囊样式守规矩", () => {
       /\.chat-work-card\.rs-capsule\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
     expect(rule).toMatch(/animation\s*:\s*none/);
   });
-  test("停顿的胶囊和以前停顿的占位等高（上下各 1px + 20px 行高 = 22px）", () => {
-    const rule =
-      /\.rs-capsule\[data-variant="pause"\]\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
-    expect(rule).toContain("padding-top: 1px");
-    expect(rule).toContain("padding-bottom: 1px");
+  test("状态槽各态胶囊等高（38px），避免 pause / waiting / default 切换微跳", () => {
+    expect(css).toMatch(/\.rs-capsule\s*\{[^}]*min-height:\s*38px/);
     expect(css).toMatch(/\.rs-capsule\s*\{[^}]*line-height:\s*20px/);
+    expect(css).toMatch(
+      /\.rs-capsule\[data-variant="pause"\],\s*\.rs-capsule\[data-variant="waiting"\]\s*\{[^}]*min-height:\s*38px/,
+    );
   });
 });
 
@@ -1114,7 +1129,7 @@ describe("窄屏也看得到「N 步失败」（复审 #404 第 2 条）", () =>
   });
 });
 
-describe("实时状态胶囊固定在底部槽位（不随工具步数上漂）", () => {
+describe("2A 单回合唯一过程槽（运行中原地承接，结束后平滑转为摘要行不消失）", () => {
   const wrap = (node: ReactNode) => (
     <QueryClientProvider
       client={
@@ -1125,7 +1140,7 @@ describe("实时状态胶囊固定在底部槽位（不随工具步数上漂）"
     </QueryClientProvider>
   );
 
-  test("思考中 -> 工具步 1 -> 中间过程话 -> 工具步 2 -> 流式正文 -> 回合结束：live WorkRow 始终留在 .chat-status-slot 内不来回迁移，结束后按 §123 原地清空", () => {
+  test("思考中 -> 工具步 1 -> 中间正文 -> 工具步 2 -> 流式正文 -> 回合结束：唯一 WorkRow 原地保留不迁移、不重复转圈、结束后平滑转为 done 摘要", () => {
     const u1: Message = { id: "u1", role: "user", content: "查一下仓库文件" };
     const view = render(
       wrap(
@@ -1137,9 +1152,11 @@ describe("实时状态胶囊固定在底部槽位（不随工具步数上漂）"
       slot()?.querySelector("[data-testid='transcript-thinking']"),
     ).not.toBeNull();
     expect(slot()?.querySelector(".rs-capsule")).not.toBeNull();
-    expect(slot()?.querySelector("[data-testid='chat-work-card']")).toBeNull();
+    expect(
+      view.container.querySelector("[data-testid='chat-work-card']"),
+    ).toBeNull();
 
-    // 工具 1 进行中：WorkRow 接管同一个 .chat-status-slot，不再把空槽留在下方。
+    // 工具 1 进行中：回合唯一 WorkRow 在过程锚点行就位，底部 .chat-status-slot 不重复画第二个转圈。
     const step1: Message[] = [
       u1,
       {
@@ -1163,15 +1180,16 @@ describe("实时状态胶囊固定在底部槽位（不随工具步数上漂）"
         <ChatTranscript busy messages={step1} scrollKey="rs-slot-anchor-1" />,
       ),
     );
-    const initialWorkCard = slot()?.querySelector(
+    const initialWorkCard = view.container.querySelector(
       "[data-testid='chat-work-card']",
     );
     expect(initialWorkCard).not.toBeNull();
     expect(
       view.container.querySelectorAll("[data-testid='chat-work-card']"),
     ).toHaveLength(1);
+    expect(slot()?.querySelector(".rs-spinner") === null).toBe(true);
 
-    // 工具 1 返回后模型先写一句过程话，此时 live WorkRow 仍留在 .chat-status-slot 同一个节点里，不跳回上方。
+    // 工具 1 返回后模型先写一句正文，WorkRow 原地保持同一 DOM 节点并切为「正在整理回复」。
     const midNote: Message[] = [
       ...step1,
       { id: "t1", role: "tool", toolCallId: "tc1", content: '{"ok":true}' },
@@ -1183,12 +1201,12 @@ describe("实时状态胶囊固定在底部槽位（不随工具步数上漂）"
       ),
     );
     expect(
-      slot()?.querySelector("[data-testid='chat-work-card']") ===
+      view.container.querySelector("[data-testid='chat-work-card']") ===
         initialWorkCard,
     ).toBe(true);
     expect(initialWorkCard?.textContent).toContain("正在整理回复");
 
-    // 工具 2 启动：同一 .chat-status-slot 节点平滑切回具体工具动作，不卸载、不跳动。
+    // 工具 2 启动：同一过程槽节点平滑切回具体工具动作，不卸载、不跳动，前序正文也不被压扁撤回。
     const step2: Message[] = [
       ...midNote,
       {
@@ -1213,7 +1231,7 @@ describe("实时状态胶囊固定在底部槽位（不随工具步数上漂）"
       ),
     );
     expect(
-      slot()?.querySelector("[data-testid='chat-work-card']") ===
+      view.container.querySelector("[data-testid='chat-work-card']") ===
         initialWorkCard,
     ).toBe(true);
     expect(initialWorkCard?.textContent).toContain("大阪天气");
@@ -1221,7 +1239,7 @@ describe("实时状态胶囊固定在底部槽位（不随工具步数上漂）"
       view.container.querySelectorAll("[data-testid='chat-work-card']"),
     ).toHaveLength(1);
 
-    // 所有工具完成、正式回答开始流式输出时：live WorkRow 继续留在底部槽并切换为「正在整理回复」，不中途插入锚点行导致 ±62px 跳动。
+    // 所有工具完成、正式回答开始流式输出时：同一过程槽原地切为「正在整理回复」。
     const streamingAnswer: Message[] = [
       ...step2,
       { id: "t2", role: "tool", toolCallId: "tc2", content: '{"ok":true}' },
@@ -1237,7 +1255,7 @@ describe("实时状态胶囊固定在底部槽位（不随工具步数上漂）"
       ),
     );
     expect(
-      slot()?.querySelector("[data-testid='chat-work-card']") ===
+      view.container.querySelector("[data-testid='chat-work-card']") ===
         initialWorkCard,
     ).toBe(true);
     expect(initialWorkCard?.textContent).toContain("正在整理回复");
@@ -1245,7 +1263,7 @@ describe("实时状态胶囊固定在底部槽位（不随工具步数上漂）"
       view.container.querySelectorAll("[data-testid='chat-work-card']"),
     ).toHaveLength(1);
 
-    // 回合结束并产出最终回答：按 §123 胶囊原地清空，不留历史干活行、正文保留。
+    // 回合结束并产出最终回答：2A 过程槽在原位平滑转为可点开回看的 done 摘要行，绝不消失！
     view.rerender(
       wrap(
         <ChatTranscript
@@ -1255,10 +1273,14 @@ describe("实时状态胶囊固定在底部槽位（不随工具步数上漂）"
         />,
       ),
     );
-    expect(slot()?.querySelector("[data-testid='chat-work-card']")).toBeNull();
     expect(
-      view.container.querySelector("[data-testid='chat-work-done']"),
+      view.container.querySelector("[data-testid='chat-work-card']"),
     ).toBeNull();
+    const doneRow = view.container.querySelector(
+      "[data-testid='chat-work-done']",
+    );
+    expect(doneRow).not.toBeNull();
+    expect(doneRow?.textContent).toContain("搜索 2 次");
     expect(view.getByText("东京和大阪今天都晴。")).not.toBeNull();
   });
 });

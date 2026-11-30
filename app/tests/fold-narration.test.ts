@@ -46,8 +46,8 @@ const call = (
 const NARRATION =
   "检查结果显示 Node.js/npm 都未安装，Ayase 有 `winget`。我先用它安装 Node.js LTS，完成后再装你指定的包。";
 
-describe("过程话收进干活卡（§90）", () => {
-  test("narration → tool：结束后收起，并按位置进卡片", () => {
+describe("2A 过程话稳定保留不撤回 + 单回合唯一操作栏", () => {
+  test("narration → tool → final：已读正文永不事后压扁撤回，仅终段挂操作栏", () => {
     const items = [
       user("u1", "安装修复"),
       bot("a1", "我先检查 Node.js 和 npm。"),
@@ -59,18 +59,15 @@ describe("过程话收进干活卡（§90）", () => {
     ];
     const compact = compactTurns(items, false, new Set());
     expect(compact.tone.get("a1")).toBe("lead");
-    // §93：开场一句也收进卡片（原 §90 留它当气泡）。
-    expect(compact.hidden.has("a1")).toBe(true);
-    expect(compact.hidden.has("a2")).toBe(true);
+    expect(compact.hidden.has("a1")).toBe(false);
+    expect(compact.hidden.has("a2")).toBe(false);
     expect(compact.tone.get("a3")).toBe("final");
     expect(compact.hidden.has("a3")).toBe(false);
-    expect(compact.work.get("t1")?.notes).toEqual([
-      { at: 0, text: "我先检查 Node.js 和 npm。" },
-      { at: 2, text: NARRATION },
-    ]);
+    expect([...compact.endsResponse]).toEqual(["a3"]);
+    expect(compact.work.get("t1")?.calls).toHaveLength(3);
   });
 
-  test("narration → tool：还在跑时，后面一调工具就收；最后一段（后面还没工具）照旧露着", () => {
+  test("narration → tool：运行中同样不撤回任何已展示正文", () => {
     const items = [
       user("u1", "安装修复"),
       bot("a1", "我先检查。"),
@@ -80,17 +77,14 @@ describe("过程话收进干活卡（§90）", () => {
       bot("a3", "安装中，请在电脑上批准。"),
     ];
     const compact = compactTurns(items, true, new Set());
-    expect(compact.hidden.has("a2")).toBe(true);
+    expect(compact.hidden.has("a1")).toBe(false);
+    expect(compact.hidden.has("a2")).toBe(false);
     expect(compact.hidden.has("a3")).toBe(false);
     expect(compact.tone.get("a3")).toBe("step");
     expect(compact.work.get("t1")?.live).toBe(true);
-    expect(compact.work.get("t1")?.notes.map((n) => n.text)).toEqual([
-      "我先检查。",
-      NARRATION,
-    ]);
   });
 
-  test("narration → 中断的工具 → 出错（截图那一轮）：不再散在卡片下面", () => {
+  test("narration → 中断的工具 → 出错：正文保留，answered=false 触发重试提示", () => {
     const items = [
       user("u1", "安装修复"),
       bot("a1", "我先检查。"),
@@ -104,14 +98,11 @@ describe("过程话收进干活卡（§90）", () => {
       ),
     ];
     const compact = compactTurns(items, false, new Set());
-    expect(compact.hidden.has("a2")).toBe(true);
-    expect(compact.work.get("t1")?.notes.map((n) => n.text)).toEqual([
-      "我先检查。",
-      NARRATION,
-    ]);
+    expect(compact.hidden.has("a2")).toBe(false);
+    expect(compact.work.get("t1")?.answered).toBe(false);
   });
 
-  test("narration → 出错（后面没有工具）：照旧当结果——本机的「出错」可能只是流断了，服务器接着写完了（§90.4）", () => {
+  test("narration → 出错（后面没有工具）：照旧当结果", () => {
     const items = [
       user("u1", "安装修复"),
       bot("a1", "我先检查。"),
@@ -123,7 +114,7 @@ describe("过程话收进干活卡（§90）", () => {
     expect(compact.hidden.has("a2")).toBe(false);
   });
 
-  test("narration → 停止（abort）：收进卡片，「已停止」挂在卡片那一行", () => {
+  test("narration → 停止（abort）：正文保留，「已停止」挂在最后可见行", () => {
     const items = [
       user("u1", "安装修复"),
       bot("a1", "我先检查。"),
@@ -131,15 +122,11 @@ describe("过程话收进干活卡（§90）", () => {
       bot("a2", NARRATION),
     ];
     const compact = compactTurns(items, false, new Set(["u1"]));
-    expect(compact.hidden.has("a2")).toBe(true);
-    expect(compact.work.get("t1")?.notes.map((n) => n.text)).toEqual([
-      "我先检查。",
-      NARRATION,
-    ]);
-    expect(compact.stoppedAfter.has("t1")).toBe(true);
+    expect(compact.hidden.has("a2")).toBe(false);
+    expect(compact.stoppedAfter.has("a2")).toBe(true);
   });
 
-  test("narration 就是结果：照旧是气泡，不进卡片", () => {
+  test("narration 就是结果：正文保留且为终段", () => {
     const items = [
       user("u1", "安装修复"),
       bot("a1", "我先检查。"),
@@ -149,9 +136,7 @@ describe("过程话收进干活卡（§90）", () => {
     const compact = compactTurns(items, false, new Set());
     expect(compact.tone.get("a2")).toBe("final");
     expect(compact.hidden.has("a2")).toBe(false);
-    expect(compact.work.get("t1")?.notes.map((n) => n.text)).toEqual([
-      "我先检查。",
-    ]);
+    expect([...compact.endsResponse]).toEqual(["a2"]);
   });
 
   test("没有干活卡的一轮：规则不变（只有 render_ui / 技能）", () => {
@@ -167,7 +152,7 @@ describe("过程话收进干活卡（§90）", () => {
     expect(running.hidden.has("a2")).toBe(false);
   });
 
-  test("卡片之后才出现的第一段话也算过程话", () => {
+  test("工具之间的过渡正文稳定保留，仅最终回答挂操作栏", () => {
     const items = [
       user("u1", "查"),
       call("t1", "web_search", "ok", { query: "x" }),
@@ -176,8 +161,9 @@ describe("过程话收进干活卡（§90）", () => {
       bot("a2", "结果是 42。"),
     ];
     const compact = compactTurns(items, false, new Set());
-    expect(compact.hidden.has("a1")).toBe(true);
+    expect(compact.hidden.has("a1")).toBe(false);
     expect(compact.tone.get("a2")).toBe("final");
+    expect([...compact.endsResponse]).toEqual(["a2"]);
   });
 });
 

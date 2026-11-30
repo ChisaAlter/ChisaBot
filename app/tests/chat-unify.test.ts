@@ -58,8 +58,11 @@ describe("server rows", () => {
     expect(compact.tone.get("a2")).toBe("final");
     expect(compact.hidden.has("a2")).toBe(false);
     expect(compact.tone.get("a3")).toBe("final");
-    // §93：有干活卡的一轮，开场一句（后面就是干活的工具）也收进卡片。
-    expect(compact.hidden.has("a1")).toBe(true);
+    // 2A：已读开场正文稳定保留不撤回，操作栏仅挂在回合终段。
+    expect(compact.hidden.has("a1")).toBe(false);
+    expect(compact.endsResponse.has("a1")).toBe(false);
+    expect(compact.endsResponse.has("a2")).toBe(true);
+    expect(compact.endsResponse.has("a3")).toBe(true);
   });
 });
 
@@ -315,12 +318,13 @@ describe("work card row (§75)", () => {
     const compact = compactTurns(items, false, new Set());
     expect(compact.tone.get("a1")).toBe("lead");
     expect(compact.tone.get("a3")).toBe("final");
-    expect(compact.hidden.has("a2")).toBe(true);
+    expect(compact.hidden.has("a2")).toBe(false);
     expect(compact.hidden.has("a3")).toBe(false);
-    // 还在跑：结果不提前定；a2 后面又调了工具，是过程话，马上收进干活卡（§90）
+    expect([...compact.endsResponse]).toEqual(["a3"]);
+    // 还在跑：结果不提前定；正文均稳定保留不事后压扁。
     const running = compactTurns(items, true, new Set());
     expect(running.tone.get("a3")).toBe("step");
-    expect(running.hidden.has("a2")).toBe(true);
+    expect(running.hidden.has("a2")).toBe(false);
     expect(running.hidden.has("a3")).toBe(false);
   });
 

@@ -85,6 +85,7 @@ type Attempt = {
   text: string;
   reasoning: string;
   reasoningStarted: boolean;
+  reasoningEnded: boolean;
   nextIndex: number;
   started: boolean;
   ended: boolean;
@@ -207,6 +208,7 @@ export class DshEventProjection {
       text: "",
       reasoning: "",
       reasoningStarted: false,
+      reasoningEnded: false,
       nextIndex: 0,
       started: false,
       ended: false,
@@ -259,6 +261,19 @@ export class DshEventProjection {
       role: "reasoning",
     });
   }
+  private endReasoning(attempt: Attempt) {
+    if (!attempt.reasoningStarted || attempt.reasoningEnded) return;
+    attempt.reasoningEnded = true;
+    const messageId = `${attempt.id}:reasoning`;
+    this.send({
+      type: EventType.REASONING_MESSAGE_END,
+      messageId,
+    });
+    this.send({
+      type: EventType.REASONING_END,
+      messageId,
+    });
+  }
   private end(attempt: Attempt) {
     if (attempt.ended) return;
     for (const [id, tool] of attempt.tools) {
@@ -272,16 +287,7 @@ export class DshEventProjection {
     }
     if (attempt.started)
       this.send({ type: EventType.TEXT_MESSAGE_END, messageId: attempt.id });
-    if (attempt.reasoningStarted) {
-      this.send({
-        type: EventType.REASONING_MESSAGE_END,
-        messageId: `${attempt.id}:reasoning`,
-      });
-      this.send({
-        type: EventType.REASONING_END,
-        messageId: `${attempt.id}:reasoning`,
-      });
-    }
+    this.endReasoning(attempt);
     attempt.ended = true;
   }
 
@@ -329,6 +335,7 @@ export class DshEventProjection {
 
   private chunk(attempt: Attempt, chunk: StreamChunk) {
     if (chunk.type === "text-delta") {
+      this.endReasoning(attempt);
       this.start(attempt);
       attempt.text += chunk.text;
       this.send({
@@ -337,6 +344,7 @@ export class DshEventProjection {
         delta: chunk.text,
       });
     } else if (chunk.type === "reasoning-delta") {
+      if (attempt.reasoningEnded) return;
       this.startReasoning(attempt);
       attempt.reasoning += chunk.text;
       this.send({
@@ -345,6 +353,7 @@ export class DshEventProjection {
         delta: chunk.text,
       });
     } else if (chunk.type === "tool-call-delta") {
+      this.endReasoning(attempt);
       this.start(attempt);
       let tool = attempt.tools.get(chunk.id);
       if (!tool) {
@@ -367,6 +376,22 @@ export class DshEventProjection {
           delta: chunk.argumentsDelta,
         });
       }
+    } else if (
+      chunk.type === "block-end" &&
+      chunk.block?.type === "reasoning"
+    ) {
+      if (
+        !attempt.reasoningEnded &&
+        typeof chunk.block.text === "string" &&
+        chunk.block.text.length > attempt.reasoning.length &&
+        chunk.block.text.startsWith(attempt.reasoning)
+      ) {
+        this.chunk(attempt, {
+          type: "reasoning-delta",
+          text: chunk.block.text.slice(attempt.reasoning.length),
+        });
+      }
+      this.endReasoning(attempt);
     } else if (
       chunk.type === "block-end" &&
       chunk.block?.type === "tool-call"
@@ -459,7 +484,9 @@ export class DshEventProjection {
             .join("");
           const previous = attempt[kind];
           if (value === previous) return;
-          if (!attempt.ended && value.startsWith(previous))
+          const streamOpen =
+            !attempt.ended && (kind !== "reasoning" || !attempt.reasoningEnded);
+          if (streamOpen && value.startsWith(previous))
             this.chunk(attempt, {
               type: `${kind}-delta`,
               text: value.slice(previous.length),
@@ -468,7 +495,7 @@ export class DshEventProjection {
             // A durable settlement may correct a stream after its END. Replace that same
             // message instead of appending a CONTENT event to a closed protocol lifecycle.
             const id = kind === "text" ? attempt.id : `${attempt.id}:reasoning`;
-            if (!attempt.ended)
+            if (streamOpen)
               kind === "text"
                 ? this.start(attempt)
                 : this.startReasoning(attempt);
@@ -623,12 +650,12 @@ export class DshEventProjection {
         }
       }
     } else if (event.type === "turn/end") {
+      // Close every open attempt / presentation on any turn/end (retry, nudge, abort, or STEER_CUT)
+      // so no reasoning or text lifecycle can stay dangling on the wire.
+      for (const attempt of this.attempts.values()) this.end(attempt);
+      for (const attempt of this.presentations.values()) this.end(attempt);
       // The runtime ended a runaway tool loop: its plain account is this turn's answer, after
       // every tool result, so the person never waits on a turn that has nothing more to say.
-      if (isSteerCutReason(data.reason)) {
-        for (const attempt of this.attempts.values()) this.end(attempt);
-        for (const attempt of this.presentations.values()) this.end(attempt);
-      }
       const stop = this.loopStop;
       this.loopStop = undefined;
       if (stop && !this.messages.has(stop.id)) {

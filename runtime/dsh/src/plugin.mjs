@@ -31,8 +31,39 @@ export const inject = [
 ];
 
 const STEER_CUT = "chisabot/steer";
+const STEER_CONTEXT_MARKER = "<chisabot_mid_turn_steer>";
 const DEFAULT_MAX_IDLE_SESSIONS = 32;
 const DEFAULT_SESSION_IDLE_TTL_MS = 10 * 60_000;
+/** 上游模型流默认空闲与请求看门狗：容忍深度长推理，避免 TCP 半开静默挂死 25 分钟。 */
+const DEFAULT_PROVIDER_TIMEOUT_MS = 600_000;
+const DEFAULT_STREAM_IDLE_TIMEOUT_MS = 180_000;
+const MAX_STEER_PARTIAL_SUMMARY_CHARS = 1_200;
+
+const isSteerCutTurnReason = (reason) => {
+  if (reason?.kind !== "aborted") return false;
+  const nested =
+    typeof reason.reason === "object" && reason.reason !== null
+      ? reason.reason.reason
+      : reason.reason;
+  return nested === STEER_CUT || reason.cause?.reason === STEER_CUT;
+};
+
+const recordSteerInstructions = (state, list) => {
+  if (!Array.isArray(list) || list.length === 0) return;
+  for (const raw of list) {
+    if (typeof raw !== "string") continue;
+    const text = raw.trim();
+    if (!text) continue;
+    if (text.includes(STEER_CONTEXT_MARKER)) {
+      if (!state.steerContextParts) state.steerContextParts = [];
+      const existing = state.steerContextParts.indexOf(text);
+      if (existing >= 0) state.steerContextParts.splice(existing, 1);
+      state.steerContextParts.push(text);
+    } else {
+      state.steeringInstructions.push(text);
+    }
+  }
+};
 
 const requiredText = (value, label) => {
   if (typeof value !== "string" || !value.trim() || value.length > 512)
@@ -123,7 +154,11 @@ export async function apply(ctx, config) {
   let providerProfiles = Object.fromEntries(
     Object.entries(config.providers).map(([id, profile]) => [
       id,
-      { timeoutMs: 0, streamIdleTimeoutMs: 0, ...profile },
+      {
+        timeoutMs: DEFAULT_PROVIDER_TIMEOUT_MS,
+        streamIdleTimeoutMs: DEFAULT_STREAM_IDLE_TIMEOUT_MS,
+        ...profile,
+      },
     ]),
   );
   const providerFiber = piAiCtx.plugin(PiAi, { providers: providerProfiles });
@@ -163,6 +198,7 @@ export async function apply(ctx, config) {
     }
     if (state && event.type === "turn/start") {
       state.phase = "model";
+      state.steerCutPending = false;
       state.currentTurn = event.data?.turn ?? state.currentTurn;
       state.inFlightTools?.clear();
     }
@@ -202,6 +238,23 @@ export async function apply(ctx, config) {
     if (state && event.type === "turn/end") {
       state.phase = "boundary";
       state.inFlightTools?.clear();
+      const steerCut = isSteerCutTurnReason(event.data?.reason);
+      if (!steerCut && !state.stopped && !state.waiting) {
+        const agent = state.handle?.agent;
+        const leftovers = agent?.inbox?.nextStep
+          ? [...agent.inbox.nextStep]
+          : [];
+        if (leftovers.length > 0) {
+          // 回合结束时仍有未消费的尾部 steer，自动转交下一轮（借鉴 Hermes _leftover_steer）。
+          for (const entry of leftovers) {
+            agent.inbox.remove(entry.id);
+            agent.followup(entry);
+          }
+        } else if ((agent?.inbox?.nextTurn?.length ?? 0) === 0) {
+          state.steerPartialSummary = "";
+          state.steerContextParts = [];
+        }
+      }
     }
   });
   const serialized = (id, work) => {
@@ -386,6 +439,9 @@ export async function apply(ctx, config) {
     state.inFlightTools = new Set();
     state.currentTurn = 0;
     state.steeringInstructions = [];
+    state.steerContextParts = [];
+    state.steerPartialSummary = "";
+    state.steerCutPending = false;
     state.toolTurns = new Set();
     state.nudgedTurns = new Set();
     state.leakNudgedTurns = new Set();
@@ -475,6 +531,24 @@ export async function apply(ctx, config) {
         required: true,
         interpolate: false,
         text: () => state.steeringInstructions.join("\n\n"),
+      }),
+    );
+    // 独立动态系统上下文通道：注入中途插话四分支契约与 STEER_CUT 可见正文摘要，绝不改写 user/message 原文或回放 CoT。
+    state.disposers.push(
+      agentCtx.systemPrompt.context({
+        name: "chisabot:mid-turn-steer",
+        order: 1,
+        required: true,
+        interpolate: false,
+        text: () => {
+          const parts = [...(state.steerContextParts ?? [])];
+          if (state.steerPartialSummary) {
+            parts.push(
+              `暂停前已向用户输出的可见正文摘要（仅可见文本，不含内部思考）：\n${state.steerPartialSummary}\n请结合以上已输出内容决定自然续写、修正或切换，不要重复照抄已输出段落。`,
+            );
+          }
+          return parts.join("\n\n");
+        },
       }),
     );
     for (const tool of state.binding.tools) {
@@ -692,7 +766,7 @@ export async function apply(ctx, config) {
           agent.cancel({ kind: "user" });
           return { kind: "reject" };
         }
-        state.steeringInstructions.push(...(result.instructions ?? []));
+        recordSteerInstructions(state, result.instructions);
         const injected = await Promise.all(
           result.messages.map(async (message) =>
             createUserMessage({
@@ -859,7 +933,9 @@ export async function apply(ctx, config) {
           baseURL: connection.baseURL,
           target: connection.target ?? null,
           models: connection.models,
-          timeoutMs: connection.timeoutMs ?? 0,
+          timeoutMs: connection.timeoutMs ?? DEFAULT_PROVIDER_TIMEOUT_MS,
+          streamIdleTimeoutMs:
+            connection.streamIdleTimeoutMs ?? DEFAULT_STREAM_IDLE_TIMEOUT_MS,
           hasKey: Boolean(connection.apiKey),
           modelProxy: input.connection?.modelProxy === true,
         });
@@ -888,10 +964,11 @@ export async function apply(ctx, config) {
               baseURL: connection.baseURL,
               models: connection.models,
               ...(keyRef ? { apiKeyEnv: keyRef } : {}),
-              // No implicit deadline in either HTTP setup or an idle response stream.
-              // Explicit caller deadlines still apply; user stop propagates its signal.
-              timeoutMs: connection.timeoutMs ?? 0,
-              streamIdleTimeoutMs: 0,
+              // 使用可恢复的流空闲看门狗防止半开挂死，同时尊重调用方显式超时设置。
+              timeoutMs: connection.timeoutMs ?? DEFAULT_PROVIDER_TIMEOUT_MS,
+              streamIdleTimeoutMs:
+                connection.streamIdleTimeoutMs ??
+                DEFAULT_STREAM_IDLE_TIMEOUT_MS,
             });
             const createdProviderId = providerId;
             routeFiber = {
@@ -1132,6 +1209,7 @@ export async function apply(ctx, config) {
       if (!state || state.binding.runId !== input.runId)
         throw new Error("The requested run does not own this session.");
       state.stopped = true;
+      state.steerCutPending = false;
       state.handle.agent.cancel({ kind: "user" });
       return { accepted: true, generation, sessionId: input.sessionId };
     }),
@@ -1160,8 +1238,14 @@ export async function apply(ctx, config) {
       inFlight === 0 &&
       agent.status === "running"
     ) {
+      // 仅提取可见正文 text 块作为摘要，严禁回放原始 reasoning / CoT。
       const partialText = extractAttemptPlainText(state.activeAttemptStream);
-      if (partialText.trim().length > 0) {
+      const trimmedPartial = partialText.trim();
+      if (trimmedPartial.length > 0) {
+        state.steerPartialSummary =
+          trimmedPartial.length > MAX_STEER_PARTIAL_SUMMARY_CHARS
+            ? `${trimmedPartial.slice(0, MAX_STEER_PARTIAL_SUMMARY_CHARS)}…`
+            : trimmedPartial;
         appendPluginRecord(agent.session, "plugin:chisabot/steer-partial", {
           turn: state.activeAttemptStream?.turn ?? state.currentTurn,
           step: state.activeAttemptStream?.step,
@@ -1169,7 +1253,10 @@ export async function apply(ctx, config) {
           requestId,
           text: partialText,
         });
+      } else {
+        state.steerPartialSummary = "";
       }
+      state.steerCutPending = true;
       agent.inbox.remove(item.id);
       agent.cancel({ kind: "hook", reason: STEER_CUT }, { keepInbox: true });
       agent.followup(item);
@@ -1224,14 +1311,7 @@ export async function apply(ctx, config) {
       const requestId = requiredText(input.requestId, "requestId");
       const content = Array.isArray(input.content) ? input.content : [];
       if (content.length === 0) throw new Error("Steer content is required.");
-      const instructions = Array.isArray(input.instructions)
-        ? input.instructions.filter(
-            (text) => typeof text === "string" && text.trim().length > 0,
-          )
-        : [];
-      if (instructions.length > 0) {
-        state.steeringInstructions.push(...instructions);
-      }
+      recordSteerInstructions(state, input.instructions);
       const agent = state.handle.agent;
       const inFlight = state.inFlightTools?.size ?? 0;
       const mode =
@@ -1367,6 +1447,10 @@ export async function apply(ctx, config) {
             state: x.handle.agent.status,
             phase: x.phase ?? "boundary",
             inFlightTools: x.inFlightTools?.size ?? 0,
+            pendingInbox:
+              (x.handle.agent.inbox?.nextTurn?.length ?? 0) +
+              (x.handle.agent.inbox?.nextStep?.length ?? 0),
+            steerCutPending: Boolean(x.steerCutPending),
             stopped: x.stopped,
             ...(x.waiting ? { waiting: x.waiting } : {}),
           })),

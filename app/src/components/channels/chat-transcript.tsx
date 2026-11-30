@@ -16,9 +16,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { motion } from "motion/react";
 import {
-  cloneElement,
   createContext,
-  isValidElement,
   memo,
   type ReactNode,
   useContext,
@@ -102,10 +100,7 @@ import {
 } from "@/components/ui/message-scroller";
 import { SmoothCollapse } from "@/components/ui/motion-primitives";
 import { Skeleton } from "@/components/ui/skeleton";
-import {
-  useExternalConnection,
-  useWindowEvent,
-} from "@/hooks";
+import { useExternalConnection, useWindowEvent } from "@/hooks";
 import { approvalInboxOptions } from "@/lib/approvals";
 import { speechStatusQueryOptions } from "@/lib/audio/speech";
 import {
@@ -163,7 +158,10 @@ import {
   isEditableUserText,
 } from "@/lib/conversations/regenerate";
 import { useRenderUiPreload } from "@/lib/conversations/render-ui-preload";
-import { useReadMark } from "@/lib/conversations/thread-inbox";
+import {
+  useQueuedMessages,
+  useReadMark,
+} from "@/lib/conversations/thread-inbox";
 import {
   type CardChecks,
   getCardCheck,
@@ -482,7 +480,7 @@ function Thinking({ since, label }: { since: number; label: string }) {
   );
 }
 
-/** 固定 38px 状态槽的轻量退场淡出替身：胶囊消失时原地 150ms 淡出，零高度变化与零滚动跳动。 */
+/** 固定 38px 状态槽的轻量退场淡出替身：仅当真实可见胶囊退出且快照非空时原地 150ms 淡出，消除回合结束回闪幽灵「思考中」。 */
 function StatusSlotExitGhost({
   active,
   snapshot,
@@ -491,11 +489,14 @@ function StatusSlotExitGhost({
   snapshot: { label: string; since: number; variant?: "pause" } | null;
 }) {
   const lastSnapshot = useRef(snapshot);
-  if (snapshot) {
+  if (active) {
     lastSnapshot.current = snapshot;
   }
   const retained = snapshot ?? lastSnapshot.current;
-  const { mounted } = usePresenceMount(active, DURATION_MS.exit);
+  const { mounted } = usePresenceMount(
+    active && snapshot !== null,
+    DURATION_MS.exit,
+  );
   if (active || !mounted || !retained) return null;
   return (
     <StatusCapsule
@@ -807,13 +808,16 @@ function ScrollNewestQueuedIntoView({
   viewport?: React.RefObject<HTMLDivElement | null>;
 }) {
   const { scrollToEnd } = useMessageScroller();
+  const scope = useConversationScope();
+  const inboxQueued = useQueuedMessages(scope?.threadId);
+  const effectiveNewest = inboxQueued.at(-1)?.id ?? newest;
 
   useExternalConnection(
-    newest !== null
-      ? `${newest}\0${objectConnectionKey(scrollToEnd)}\0${viewport ? objectConnectionKey(viewport) : ""}`
+    effectiveNewest !== null
+      ? `${effectiveNewest}\0${objectConnectionKey(scrollToEnd)}\0${viewport ? objectConnectionKey(viewport) : ""}`
       : false,
     () => {
-      if (newest === null) {
+      if (effectiveNewest === null) {
         return;
       }
       /*
@@ -958,7 +962,9 @@ function SettleAtEnd({
       const held = () => isMessageHeld(element);
       // 聊天被 KeepAliveStage 藏起（content-visibility: hidden, data-visible="false"）时绝不读
       // scrollHeight/clientHeight/scrollTop，避免切入设置页首帧被迫同步重排整页与隐藏对话。
-      const keptPage = element.closest<HTMLElement>('[data-testid="kept-page"]');
+      const keptPage = element.closest<HTMLElement>(
+        '[data-testid="kept-page"]',
+      );
       const isKeptHidden = () => keptPage?.dataset.visible === "false";
 
       const syncPinnedAttr = () => {
@@ -1759,7 +1765,11 @@ type TranscriptMessageProps = {
   replyToText?: string | undefined;
   role: "user" | "assistant";
   text: string;
-  /** compactTurns：开场一句 / 过程话 / 结果。过程话画成一行淡色小字，开场和过程都没有复制。 */
+  /** 1A 单回合唯一操作栏：仅回合最后一段助手正文为 true。 */
+  showActions?: boolean | undefined;
+  /** 复制按钮使用的整回合正文（多段回复合并复制）。 */
+  copyText?: string | undefined;
+  /** compactTurns：开场一句 / 过程话 / 结果。 */
   tone?: "lead" | "step" | "final" | undefined;
 };
 
@@ -1833,12 +1843,14 @@ function sameTranscriptMessage(
     prev.animate === next.animate &&
     prev.canRegenerate === next.canRegenerate &&
     prev.commandNames === next.commandNames &&
+    prev.copyText === next.copyText &&
     prev.delay === next.delay &&
     prev.editable === next.editable &&
     prev.messageId === next.messageId &&
     prev.replyToId === next.replyToId &&
     prev.replyToText === next.replyToText &&
     prev.role === next.role &&
+    prev.showActions === next.showActions &&
     prev.text === next.text &&
     prev.tone === next.tone &&
     sameSentAttachments(prev.attachments, next.attachments) &&
@@ -1884,6 +1896,7 @@ const TranscriptMessage = memo(function TranscriptMessage({
   attachments,
   canRegenerate = false,
   commandNames = "",
+  copyText,
   delay,
   editable = false,
   memories,
@@ -1891,6 +1904,7 @@ const TranscriptMessage = memo(function TranscriptMessage({
   replyToId,
   replyToText,
   role,
+  showActions = false,
   text,
   tone,
 }: TranscriptMessageProps) {
@@ -2049,22 +2063,10 @@ const TranscriptMessage = memo(function TranscriptMessage({
                 <WithdrawAction messageId={messageId} />
               </div>
             ) : null
-          ) : !text.trim() ? null : tone === "lead" ? (
-            canRegenerate ? (
-              <div className="chat-msg-actions">
-                {/* biome-ignore lint/a11y/useValidAriaRole: role 是组件自己的 prop（消息作者），不是 ARIA role */}
-                <QuoteReplyAction
-                  messageId={messageId}
-                  role="assistant"
-                  text={text}
-                />
-                <RegenerateAction />
-              </div>
-            ) : null
-          ) : (
+          ) : !showActions || !text.trim() ? null : (
             <CopyMessage
               messageId={messageId}
-              text={text}
+              text={copyText ?? text}
               extra={canRegenerate ? <RegenerateAction /> : null}
             />
           )}
@@ -3289,7 +3291,10 @@ function ChatTranscriptImpl({
       let pending = false;
       const toolCallIds: string[] = [];
       for (const request of data.requests) {
-        if (request.status === "pending") {
+        if (
+          request.status === "pending" &&
+          request.action.threadId === chatThreadId
+        ) {
           pending = true;
           if (request.action.toolCallId) {
             toolCallIds.push(request.action.toolCallId);
@@ -3319,14 +3324,13 @@ function ChatTranscriptImpl({
     (confirmations.data ?? []).some(
       (request) => request.status === "pending",
     ) || Boolean(approvals.data?.pending);
-  const live = turnIsLive(busy, shape, settled, threadLive || awaitingPerson);
-  // 这一轮从什么时候开始（状态胶囊的「已用秒数」从这里算；「思考中」换成干活卡后接着算，不归零）。
-  // 认不出这一轮的 key 时才用这个（只活在这次挂载里）。
+  // 等待人工审批独立于 AI 运行态：不把 awaitingPerson 混进 live 转圈，防止卡在旋转「思考中」。
+  const live = turnIsLive(busy, shape, settled, threadLive);
+  // 这一轮从什么时候开始（状态胶囊的「已用秒数」从这里算；「思考中」换成过程区后接着算，不归零）。
   const liveSinceRef = useRef<number | null>(null);
   if (!live) liveSinceRef.current = null;
   else if (liveSinceRef.current === null) liveSinceRef.current = Date.now();
   const scopeAgentId = chatConfig?.agentId;
-  // 一轮收成「开场一句 → 结果」，与机器人聊天同一规则（compactTurns，2026-10-13 第四轮）。
   const compact = useMemo(() => {
     const drawsCard: DrawsCard = (item, turnLive) =>
       (asking && item.kind === "tool") ||
@@ -3355,20 +3359,11 @@ function ChatTranscriptImpl({
     scopeAgentId,
     confirmed,
   ]);
-  /*
-   * 和干活卡同一个开始时间（按这一轮的 key 记在 work-card 的模块里）：切到别的频道再回来，胶囊重新挂上，
-   * 秒数接着算，不再从 0 开始（以前记在这个组件的 ref 里，卸载就丢）。
-   */
   const liveSince = live
     ? compact.liveKey
       ? turnStartedAt(compact.liveKey)
       : (liveSinceRef.current ?? Date.now())
     : 0;
-  /*
-   * 同一轮又跑一次（重试、确认后接着跑……）要从 0 重新计时：这一页亲眼看着上一次跑停下来时记一笔，
-   * 下次再开始跑时 turnStartedAt 就重新记开始时间、清掉上次的用时。只认这次挂载里看到的「跑着 → 停了」，
-   * 所以切到别的频道再回来（重挂时还在跑）秒数接着算，不归零。
-   */
   const runningKey = live ? compact.liveKey : null;
   const runningKeyRef = useRef<string | null>(null);
   useLayoutEffect(() => {
@@ -3378,14 +3373,6 @@ function ChatTranscriptImpl({
     runningKeyRef.current = runningKey;
   }, [runningKey]);
   const showToolActivity = useToolActivityVisible();
-  /*
-   * 干活胶囊只在思考和干活时出现（回复显示②，DESIGN.md §123，2026-11-04）：这一轮一结束，干活那一行整行收起——
-   * 不再留「✓ N 步 · N 秒 ⌄」那行（「◼ 已停止」「这一轮没有回答」是另外的行，不受影响）。结构上的判断在
-   * compactTurns（`quiet`）。确认列表和确认卡片用同一份缓存（同一个 queryKey），不多发请求。
-   * 打开「调试：显示工具调用」时不收（每一步本来就画着）。
-   */
-  const hasQuiet =
-    !showToolActivity && [...compact.work.values()].some((work) => work.quiet);
   const resumedCards = useMemo(() => {
     const ids = new Set<string>();
     for (const item of items) {
@@ -3395,137 +3382,80 @@ function ChatTranscriptImpl({
     }
     return ids;
   }, [items]);
-  const { quietRows, quietWorkOnly } = useMemo(() => {
-    const rows = new Set<string>();
-    /*
-     * 收起的锚点行自己画着卡片（审查模块 7）：问人、建定时任务、交给后台……这种调用当了这一轮干活卡的锚点时，
-     * 收起的只能是干活那一行，不能把卡片一起收掉（以前后台任务卡就是这样在任务还在跑时消失的，刷新后也不画）。
-     * 用和画卡片同一份判断（toolDrawsCard），确认 / 审批还没读到时不先当卡片：先收、读到了再露出来，不会先画后收。
-     */
-    const workOnly = new Set<string>();
-    if (!hasQuiet) return { quietRows: rows, quietWorkOnly: workOnly };
-    const rowItems = new Map(items.map((item) => [item.id, item] as const));
-    for (const [anchor, work] of compact.work) {
-      if (!work.quiet) continue;
-      const item = rowItems.get(anchor);
-      const draws =
-        (item?.kind === "tool" || item?.kind === "activity") &&
-        toolDrawsCard(item, {
-          renderers: toolRenderers,
-          activities: activityRenderers,
-          ...(scopeAgentId ? { agentId: scopeAgentId } : {}),
-          asked: confirmed,
-        });
-      if (draws) workOnly.add(anchor);
-      else rows.add(anchor);
-    }
-    return { quietRows: rows, quietWorkOnly: workOnly };
-  }, [
-    hasQuiet,
-    items,
-    compact.work,
-    toolRenderers,
-    activityRenderers,
-    scopeAgentId,
-    confirmed,
-  ]);
-  /** 这一行不画（收起的过程话、旧的浏览小条、结束那轮的干活卡那一行）。 */
-  const rowHidden = (id: string) => compact.hidden.has(id) || quietRows.has(id);
-  /*
-   * 收起而不是拔掉（DESIGN §82.9）：一轮结束时过程话 / 旧的浏览小条被收起（compact.hidden），以前那一帧直接卸载，
-   * 下面的结果往上一跳。这一页上亲眼看着它可见过的行，变成 hidden 后留在原处、用 220ms 收成 0 高 + 淡出
-   * （`data-folded`，styles.css），之后作为看不见、不可聚焦的 0 高行留在列表里；重新打开对话时本来就不画它们。
-   */
-  const shownRef = useRef<Set<string>>(new Set());
-  const foldedRef = useRef<Set<string>>(new Set());
-  for (const item of items) {
-    if (rowHidden(item.id) && shownRef.current.has(item.id))
-      foldedRef.current.add(item.id);
-  }
-  const shownIdsRef = useRef<Set<string>>(new Set());
-  useLayoutEffect(() => {
-    shownRef.current = shownIdsRef.current;
-    const ids = new Set(items.map((item) => item.id));
-    for (const id of foldedRef.current)
-      if (!ids.has(id)) foldedRef.current.delete(id);
-  });
+  /** 这一行不画（被合并到同 Turn 唯一过程槽的后续 reasoning、空白分隔符、被新版本替代的旧页面卡）。 */
+  const rowHidden = (id: string) => compact.hidden.has(id);
 
-  /*
-   * ONLY WHILE THERE IS NOTHING ELSE TO LOOK AT. Once a reply starts streaming, or a tool line
-   * appears, the transcript is already saying the Bot is working — a second indicator under a
-   * half-written answer would claim it had stopped and started again.
-   *
-   * So: the turn is in flight AND the last thing in the conversation is still the person's own
-   * message. A tool call that is running shimmers on its own line and needs nothing from here.
-   */
-  const lastItem = items.at(-1);
-  const waitingOnFirstToken =
-    live &&
-    ((lastItem?.kind === "text" && lastItem.role === "user") ||
-      /*
-       * A screenshot pasted with no caption is still a person sending something, and they are
-       * watching the same spot under it for the Bot's answer as they would under a typed question.
-       * `toVisibleChatItems` only ever produces an `attachment` item from a user turn, so seeing one
-       * last means the person went last — without this an attachment-only turn silently swallowed
-       * the Thinking indicator.
-       */
-      lastItem?.kind === "attachments" ||
-      /*
-       * 过程行默认隐藏（lib/chat/tool-activity.ts）：工具在跑时那一行不再闪烁，所以最后一项是工具 /
-       * 浏览步骤时也由这里显示「正在思考」，否则机器人干活的那几秒屏幕上什么都没有。
-       */
-      (!showToolActivity &&
-        (lastItem?.kind === "tool" || lastItem?.kind === "browser")));
-
-  // 这一轮已经有干活卡（在第一个干活的工具那一行里，DESIGN.md §75.1）：末尾不再画「思考中」。
-  const liveWorking =
-    live &&
-    !showToolActivity &&
-    [...compact.work.values()].some((work) => work.live);
-  /*
-   * 读屏（回复显示①）：一轮里只有这一个 role=status，挂在对话末尾一直不卸载。「思考中」胶囊换成干活卡时
-   * 两个胶囊一个卸载一个新挂，新挂上的 live region 有的读屏不播；这里同一个节点里换字，换成「正在搜索…」照样读出来。
-   * 胶囊、干活卡自己不再带 role=status（不然一句话读两遍）。
-   */
+  // 正在进行的这一轮（TAIL-ONLY）：每回合最多唯一一个过程区（含思考与工具步）。
   const liveWork = live
     ? [...compact.work.values()].find((work) => work.live)
     : undefined;
-  // 正在进行的这一轮：干活卡所在行 id。
   const liveAnchorId = live
     ? [...compact.work].find(([, work]) => work.live)?.[0]
     : undefined;
-  /*
-   * 实时干活胶囊与「思考中」始终共用末尾固定槽 `.chat-status-slot`（§94.8 / §123）：
-   * 整轮进行中都不再在底部槽与首个工具行之间来回迁移（避免中间过程话与下一步工具之间 ±62px 跳动、
-   * 避免展开中的步骤列表被卸载、也避免 `rowShows(liveAnchorId)` 翻转引发尾窗补行）；
-   * 所有工具已返回且正在流式输出文字时（streamingAfterWork），在同一胶囊内平滑切为「正在整理回复」，
-   * 回合结束（live=false）由 `.chat-status-slot` 原地清空、列高不变。
-   */
+  const liveWorkInTurn =
+    live &&
+    liveWork !== undefined &&
+    (!showToolActivity || Boolean(liveWork.reasoning));
+  // 调试模式下工具行自带 shimmer 时，底部不重复画第二个转圈（toolNarratesWait）。
+  const toolNarratesWait =
+    live &&
+    showToolActivity &&
+    compact.liveTools.size > 0 &&
+    items.some(
+      (item) =>
+        compact.liveTools.has(item.id) &&
+        ((item.kind === "tool" && item.result === undefined) ||
+          (item.kind === "browser" &&
+            item.steps.some((step) => step.result === undefined))),
+    );
+
+  const lastItem = items.at(-1);
+  const waitingOnFirstToken =
+    live &&
+    !liveWorkInTurn &&
+    !toolNarratesWait &&
+    (!lastItem ||
+      (lastItem.kind === "text" && lastItem.role === "user") ||
+      lastItem.kind === "attachments" ||
+      lastItem.kind === "activity" ||
+      rowHidden(lastItem.id) ||
+      (!showToolActivity &&
+        (lastItem.kind === "tool" || lastItem.kind === "browser")));
+
   const streamingAfterWork =
     liveWork !== undefined &&
     lastItem?.kind === "text" &&
     lastItem.role === "assistant" &&
     !rowHidden(lastItem.id) &&
     liveWork.calls.every((call) => call.done);
-  const liveWorkInTail = liveWorking && liveWork !== undefined;
   const connectionLabel = reconnecting ? "正在恢复连接" : undefined;
   const workStatusLabel =
     connectionLabel ?? (streamingAfterWork ? "正在整理回复" : undefined);
-  const liveStatus = !live
-    ? ""
-    : (workStatusLabel ??
-      (liveWork
-        ? (summarizeWork(liveWork.calls)?.current ?? "")
-        : waitingOnFirstToken
-          ? "思考中"
-          : ""));
-  // 机器人说了一句、还在想下一步（还没有干活卡）：§78.2 的小点。
+  const liveStatus =
+    awaitingPerson && !live
+      ? "等待你确认"
+      : !live
+        ? ""
+        : (workStatusLabel ??
+          (liveWork
+            ? liveWork.calls.some((call) => isWorkCall(call.name) && !call.done)
+              ? (summarizeWork(liveWork.calls)?.current ?? "")
+              : liveWork.reasoning
+                ? "正在思考"
+                : (summarizeWork(liveWork.calls)?.current ?? "")
+            : waitingOnFirstToken
+              ? "思考中"
+              : ""));
+  // 机器人说了一句、还在想下一步（且无本轮过程槽或工具行在运行）：停顿 900ms 且流式无增量才出胶囊。
   const pausedAfterText =
     live &&
-    !liveWorking &&
+    !liveWorkInTurn &&
+    !toolNarratesWait &&
+    !waitingOnFirstToken &&
     lastItem?.kind === "text" &&
-    lastItem.role === "assistant"
-      ? lastItem.text
+    lastItem.role === "assistant" &&
+    !rowHidden(lastItem.id)
+      ? { id: lastItem.id, text: lastItem.text }
       : null;
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
@@ -3572,76 +3502,63 @@ function ChatTranscriptImpl({
    * 画卡片的工具（toolDrawsCard，确认还没读到时不先当卡片）；判漏了由 useTailFirstMount 在 DOM 上兜底。
    * 预计算 `shownFlags` 供 windowMarks / nextShown / firstVisible / keepRow 四处 O(1) 复用。
    */
-  const { shownFlags, firstVisibleIndex, tailMarks, nextShown } =
-    useMemo(() => {
-      const flags = new Array<boolean>(items.length);
-      let firstVisible = -1;
-      const shown = new Set<string>();
-      for (let index = 0; index < items.length; index++) {
-        const item = items[index];
-        let visible = false;
-        if (item) {
-          const hidden = compact.hidden.has(item.id) || quietRows.has(item.id);
-          // 挂着「已停止」/ 备用说明 / 「这一轮没有回答」的行：标记跟着它画（rowsFor），它本身看不见也得挂上，
-          // 不然用户停止的一轮刷新后只剩人那条消息，「◼ 已停止」跟着隐藏的工具行一起没了（QA #519 r3 自测）。
-          if (
-            compact.stoppedAfter.has(item.id) ||
-            compact.fallbackAfter.has(item.id) ||
-            compact.noAnswerAfter.has(item.id)
-          ) {
-            visible = true;
-          } else if (hidden) {
-            visible = false;
-          } else if (item.kind === "text" || item.kind === "attachments") {
-            visible = true;
-          } else if (showToolActivity) {
-            visible = true;
-          } else if (
-            compact.work.has(item.id) &&
-            !quietWorkOnly.has(item.id) &&
-            !(liveWorkInTail && item.id === liveAnchorId)
-          ) {
-            visible = true;
-          } else if (item.kind === "browser") {
-            visible = false;
-          } else {
-            visible = toolDrawsCard(item, {
-              renderers: toolRenderers,
-              activities: activityRenderers,
-              ...(scopeAgentId ? { agentId: scopeAgentId } : {}),
-              asked: confirmed,
-              live: item.kind !== "tool" || compact.liveTools.has(item.id),
-            });
-          }
-          if (visible && !hidden) shown.add(item.id);
+  const { shownFlags, firstVisibleIndex, tailMarks } = useMemo(() => {
+    const flags = new Array<boolean>(items.length);
+    let firstVisible = -1;
+    for (let index = 0; index < items.length; index++) {
+      const item = items[index];
+      let visible = false;
+      if (item) {
+        const hidden = compact.hidden.has(item.id);
+        if (
+          compact.stoppedAfter.has(item.id) ||
+          compact.fallbackAfter.has(item.id) ||
+          compact.noAnswerAfter.has(item.id)
+        ) {
+          visible = true;
+        } else if (hidden) {
+          visible = false;
+        } else if (item.kind === "text" || item.kind === "attachments") {
+          visible = true;
+        } else if (item.kind === "reasoning") {
+          visible = compact.work.has(item.id);
+        } else if (showToolActivity) {
+          visible = true;
+        } else if (compact.work.has(item.id)) {
+          visible = true;
+        } else if (item.kind === "browser") {
+          visible = false;
+        } else {
+          visible = toolDrawsCard(item, {
+            renderers: toolRenderers,
+            activities: activityRenderers,
+            ...(scopeAgentId ? { agentId: scopeAgentId } : {}),
+            asked: confirmed,
+            live: item.kind !== "tool" || compact.liveTools.has(item.id),
+          });
         }
-        flags[index] = visible;
-        if (visible && firstVisible < 0) firstVisible = index;
       }
-      const marks = virtual
-        ? EMPTY_MARKS
-        : windowMarks(items.length, (index) => flags[index] === true);
-      return {
-        shownFlags: flags,
-        firstVisibleIndex: firstVisible,
-        tailMarks: marks,
-        nextShown: shown,
-      };
-    }, [
-      items,
-      compact,
-      quietRows,
-      quietWorkOnly,
-      showToolActivity,
-      liveWorkInTail,
-      liveAnchorId,
-      toolRenderers,
-      activityRenderers,
-      scopeAgentId,
-      confirmed,
-      virtual,
-    ]);
-  shownIdsRef.current = nextShown;
+      flags[index] = visible;
+      if (visible && firstVisible < 0) firstVisible = index;
+    }
+    const marks = virtual
+      ? EMPTY_MARKS
+      : windowMarks(items.length, (index) => flags[index] === true);
+    return {
+      shownFlags: flags,
+      firstVisibleIndex: firstVisible,
+      tailMarks: marks,
+    };
+  }, [
+    items,
+    compact,
+    showToolActivity,
+    toolRenderers,
+    activityRenderers,
+    scopeAgentId,
+    confirmed,
+    virtual,
+  ]);
   // 正在进行的这一轮：开头那条（人发的）→ 干活卡所在的行，一定挂上（不然干活提示和问题都不在屏幕上）。
   const livePin = live
     ? Math.min(
@@ -3690,13 +3607,7 @@ function ChatTranscriptImpl({
     const from = Math.max(0, tailStart);
     const keepRow = (index: number) => {
       const item = items[index];
-      return (
-        !!item &&
-        (showToolActivity ||
-          shownFlags[index] === true ||
-          // 这一页亲眼见过、后来收起的行留在 DOM 里做 0 高折叠（§82.9），不能卸掉。
-          foldedRef.current.has(item.id))
-      );
+      return !!item && (showToolActivity || shownFlags[index] === true);
     };
     // 这一轮看得见、但还在尾巴上面的行（已结束轮次的问题 / 卡片）。
     if (lastTurnStart >= 0 && lastTurnStart < from) {
@@ -3967,15 +3878,12 @@ function ChatTranscriptImpl({
                       onWithdraw={onWithdraw}
                       reason={tailStop}
                     />
-                  ) : liveWorkInTail && liveWork ? (
-                    <WorkRow
-                      calls={liveWork.calls}
-                      agentId={agentId}
-                      live
-                      notes={liveWork.notes}
-                      since={liveSince}
-                      statusLabel={workStatusLabel}
-                      turnKey={liveWork.key}
+                  ) : awaitingPerson && !live ? (
+                    <StatusCapsule
+                      label="等待你确认"
+                      since={0}
+                      testId="transcript-awaiting-approval"
+                      variant="waiting"
                     />
                   ) : waitingOnFirstToken ? (
                     <Thinking
@@ -3985,32 +3893,25 @@ function ChatTranscriptImpl({
                   ) : pausedAfterText !== null ? (
                     <PausedCapsule
                       since={liveSince}
-                      watch={pausedAfterText}
+                      watch={pausedAfterText.text}
+                      messageId={pausedAfterText.id}
+                      threadId={chatThreadId ?? undefined}
                       label={connectionLabel}
                     />
                   ) : null}
-                  {!tailStop ? (
+                  {!tailStop &&
+                  !(awaitingPerson && !live) &&
+                  !liveWorkInTurn &&
+                  !toolNarratesWait ? (
                     <StatusSlotExitGhost
-                      active={Boolean(
-                        (liveWorkInTail && liveWork) ||
-                          waitingOnFirstToken ||
-                          pausedAfterText !== null,
-                      )}
+                      active={Boolean(waitingOnFirstToken)}
                       snapshot={
-                        liveWorkInTail && liveWork
+                        waitingOnFirstToken
                           ? {
-                              label:
-                                workStatusLabel ??
-                                summarizeWork(liveWork.calls)?.current ??
-                                "处理中",
+                              label: connectionLabel ?? "思考中",
                               since: liveSince,
                             }
-                          : waitingOnFirstToken
-                            ? {
-                                label: connectionLabel ?? "思考中",
-                                since: liveSince,
-                              }
-                            : null
+                          : null
                       }
                     />
                   ) : null}
@@ -4138,15 +4039,7 @@ function ChatTranscriptImpl({
     const noAnswer = compact.noAnswerAfter.get(item.id);
     const noAnswerHere = noAnswer !== undefined && !(noAnswer.last && tailStop);
     const hidden = rowHidden(item.id);
-    const row = hidden
-      ? foldedRef.current.has(item.id)
-        ? renderFolded(item, index)
-        : null
-      : renderRow(item, index);
-    // 「已停止」/备用说明必须跟着 compact 锚点画出来：锚点行若因 quiet/fold 卸掉，
-    // 以前连标记一起 return null，刷新后只剩服务器误锚时就像挂在上一轮回答下面。
-    // Keep every keyed row in one flat sibling list. Returning a nested array only
-    // when a marker appears changes the anchor row's React parent and remounts it.
+    const row = hidden ? null : renderRow(item, index);
     if (!stoppedHere && !fallback && !noAnswerHere) return [row];
     return [
       row,
@@ -4183,18 +4076,19 @@ function ChatTranscriptImpl({
     ];
   }
 
-  /** 干活胶囊行：进行中固定画在末尾 `.chat-status-slot` 里，其余时机留在第一个工具行。打开「调试：显示工具调用」时不画。 */
+  /** 2A 单回合唯一「思考与执行过程」槽位：Live 与 History 原地同构，永不迁移、永不压扁销毁。 */
   function workRowFor(id: string) {
-    if (showToolActivity || quietWorkOnly.has(id)) return null;
     const work = compact.work.get(id);
-    if (!work || (work.live && liveWorkInTail)) return null;
+    if (!work) return null;
+    if (showToolActivity && !work.reasoning) return null;
     return (
       <WorkRow
-        calls={work.calls}
+        calls={showToolActivity ? [] : work.calls}
         agentId={agentId}
         live={work.live}
-        statusLabel={work.live ? connectionLabel : undefined}
+        statusLabel={work.live ? workStatusLabel : undefined}
         notes={work.notes}
+        reasoning={work.reasoning}
         since={work.live ? liveSince : undefined}
         turnKey={work.key}
         unanswered={!work.live && !work.stopped && !work.answered}
@@ -4202,20 +4096,16 @@ function ChatTranscriptImpl({
     );
   }
 
-  /** 刚被收起的一行：原样画着，外层 `data-folded` 收成 0 高（§82.9）；读屏和 Tab 都跳过它。 */
-  function renderFolded(item: TranscriptItem, index: number) {
-    const row = renderRow(item, index);
-    if (!isValidElement<Record<string, unknown>>(row)) return null;
-    return cloneElement(row, {
-      "aria-hidden": true,
-      "data-folded": "",
-      inert: true,
-      scrollAnchor: false,
-    });
-  }
-
   function renderRow(item: TranscriptItem, index: number) {
-    return item.kind === "browser" ? (
+    return item.kind === "reasoning" ? (
+      <MessageScrollerItem
+        data-row="activity"
+        key={item.id}
+        messageId={item.id}
+      >
+        {workRowFor(item.id)}
+      </MessageScrollerItem>
+    ) : item.kind === "browser" ? (
       <MessageScrollerItem
         data-row="activity"
         key={item.id}
@@ -4224,7 +4114,7 @@ function ChatTranscriptImpl({
         <Arriving delay={delays.delayFor(item.id, index, items.length)}>
           <BrowserActivity
             group={item}
-            active={busy && index === items.length - 1}
+            active={live && index === items.length - 1}
           />
         </Arriving>
         {workRowFor(item.id)}
@@ -4247,12 +4137,14 @@ function ChatTranscriptImpl({
           name={item.toolCall.function.name}
           toolCallId={item.toolCall.id}
         />
-        {/* 确认卡片（DESIGN.md §58）：画在这个工具调用下面；设备改文件时带 diff（§62）。 */}
-        <ToolCallConfirmCards
-          answered={item.result !== undefined}
-          recent={index >= items.length - 8}
-          toolCallId={item.toolCall.id}
-        />
+        {/* 确认卡片（DESIGN.md §58）：画在这个工具调用下面；设备改文件时带 diff（§62）。仅当前运行中或确认表里确有记录时挂载，避免已完成回合的 2A 锚点行触发多余确认接口轮询。 */}
+        {compact.liveTools.has(item.id) || confirmed.has(item.toolCall.id) ? (
+          <ToolCallConfirmCards
+            answered={item.result !== undefined}
+            recent={index >= items.length - 8}
+            toolCallId={item.toolCall.id}
+          />
+        ) : null}
         {workRowFor(item.id)}
       </MessageScrollerItem>
     ) : item.kind === "activity" ? (
@@ -4284,6 +4176,7 @@ function ChatTranscriptImpl({
           }
           canRegenerate={item.id === regenerateId}
           commandNames={commandNames}
+          copyText={compact.turnCopyText.get(item.id)}
           delay={delays.delayFor(item.id, index, items.length)}
           editable={
             isPersonSentMessage(item.role, item.text) &&
@@ -4294,6 +4187,7 @@ function ChatTranscriptImpl({
           replyToId={compact.replyTo.get(item.id)?.id}
           replyToText={compact.replyTo.get(item.id)?.text}
           role={item.role}
+          showActions={compact.endsResponse.has(item.id)}
           text={item.text}
           tone={compact.tone.get(item.id)}
         />
@@ -4502,9 +4396,11 @@ export type WorkEntry = {
   key: string;
   live: boolean;
   notes: WorkNote[];
-  /** 这一轮结束了（不在跑）：干活那一行整行收起，胶囊只在干活时画（§123）。 */
+  /** 2A 同 Turn 聚合后的真实推理思考正文（所有 step 合并渲染于唯一过程槽）。 */
+  reasoning?: string;
+  /** 2A：回合结束后平滑收为一行可点开回看的轻量摘要，永不压扁销毁（恒为 false）。 */
   quiet: boolean;
-  /** 这一轮有看得见的回答（结果气泡、卡片、留着的气泡）。没有时挂「这一轮没有回答」（回复显示①）。 */
+  /** 这一轮有看得见的回答（结果正文或卡片）。没有时挂「这一轮没有回答」。 */
   answered: boolean;
   /** 这一轮被用户停掉了。 */
   stopped: boolean;
@@ -4609,6 +4505,10 @@ export function compactTurns(
   liveTools: Set<string>;
   /** 正在跑的那一轮的 key（开启它的那条消息 id，同干活卡的 `key`）；不在跑为 null。胶囊的秒数按它记开始时间。 */
   liveKey: string | null;
+  /** 1A 单回合唯一操作栏：仅每回合最后一段可见助手正文归属此集合。 */
+  endsResponse: Set<string>;
+  /** 每回合终段操作栏复制时使用的完整正文（合并该回合可见回答段）。 */
+  turnCopyText: Map<string, string>;
 } {
   const tone = new Map<string, "lead" | "step" | "final">();
   const hidden = new Set<string>();
@@ -4619,6 +4519,8 @@ export function compactTurns(
   const memories = new Map<string, MemoryPillItem[]>();
   const noAnswerAfter = new Map<string, { last: boolean }>();
   const liveTools = new Set<string>();
+  const endsResponse = new Set<string>();
+  const turnCopyText = new Map<string, string>();
   let liveKey: string | null = null;
   const formatQuoteText = (raw: string): string => {
     const clean = (splitChatOrigin(raw)?.text ?? raw)
@@ -4660,7 +4562,8 @@ export function compactTurns(
     const live = busy && index === turns.length - 1;
     if (live)
       for (const item of turn.rest)
-        if (item.kind === "tool") liveTools.add(item.id);
+        if (item.kind === "tool" || item.kind === "browser")
+          liveTools.add(item.id);
     const isStopped =
       !live && turn.users.some((user) => stopped.has(turnOf(user)));
     // 真的在干活的一步（同干活卡 isWorkCall，再去掉记忆写入）：回答和过程话以最后一个这样的步骤为界。
@@ -4675,7 +4578,7 @@ export function compactTurns(
         item.role === "assistant" &&
         !isBlankNote(item.text),
     );
-    // 回复显示①：只有「---」这类分隔线、一个字都没有的一段不画（以前画成一个空的分隔线气泡，或干活卡里空的一步）。
+    // 只有「---」这类分隔线、一个字都没有的一段不画。
     for (const item of turn.rest)
       if (
         item.kind === "text" &&
@@ -4684,7 +4587,6 @@ export function compactTurns(
         isBlankNote(item.text)
       )
         hidden.add(item.id);
-    // 单次逆序扫描定位最后一个「干活」步骤的下标（O(N) 替代循环内 indexOf + slice().some 的 O(N²)）。
     let lastWorkAt = -1;
     for (let at = turn.rest.length - 1; at >= 0; at -= 1) {
       const candidate = turn.rest[at];
@@ -4707,11 +4609,6 @@ export function compactTurns(
         tone.set(item.id, "final");
       } else tone.set(item.id, i === 0 ? "lead" : "step");
     });
-    /*
-     * 以卡片收尾的一轮（最后一个看得见的是 render_ui 画的卡片，后面没有文字，§75.3）：卡片就是结果。
-     * 卡片前最后一段话当结果那句话（气泡，带复制），更早的过程话收起——以前它们一直是一行行淡色小字，
-     * 把「我再核对一下深圳」这种过程留在了答案上面。
-     */
     if (!final && !live && !isStopped && texts.length > 1) {
       let lastRest: TranscriptItem | undefined;
       for (let at = turn.rest.length - 1; at >= 0; at -= 1) {
@@ -4737,13 +4634,6 @@ export function compactTurns(
         }
       }
     }
-    /*
-     * 最后一个干活的步骤之后的全部文字（一直到结果）都是回答，不是过程话：照旧是气泡，不收起、不进卡片，
-     * 和结果一样画（tone 为 final：带链接卡、复制按钮；重新生成仍只挂在最后一条回答上）。
-     * 以前只认最后一条是结果，连发三条中间那条被当过程话藏起来，有干活卡时第一段也进了卡片，只剩最后一条。
-     * 记忆写入这类不算干活的工具夹在回答中间，不当分界。干活之前的开场一句规则不变（§93）。
-     */
-    const replies = new Set<string>();
     if (final) {
       for (const item of texts)
         if (
@@ -4751,7 +4641,6 @@ export function compactTurns(
           tone.get(item.id) !== "final"
         ) {
           tone.set(item.id, "final");
-          replies.add(item.id);
         }
     }
     const personUsers = personTextsOf(turn.users);
@@ -4770,22 +4659,23 @@ export function compactTurns(
       );
     const multiReplyTurn =
       (personUsers.length > 1 || prevInterjected) && texts.length > 1;
-    if (final)
-      for (const item of texts)
-        if (
-          tone.get(item.id) === "step" &&
-          !(multiReplyTurn && item.id === texts[0]?.id)
-        )
-          hidden.add(item.id);
+    // 2A：所有非空助手正文稳定保留在统一文档流中，绝不先弹出再 220ms 压扁撤回；
+    // 多组浏览器动作在非锚点处去重，保留唯一过程槽锚点稳定不迁移。
     const browsers = turn.rest.filter((item) => item.kind === "browser");
-    for (const item of browsers.slice(0, -1)) hidden.add(item.id);
     if (live) liveKey = turn.users[turn.users.length - 1]?.id ?? null;
     let workAnchor: string | null = null;
-    // 干活卡（§75.1）：这一轮全部调用；画在第一个干活的工具那一行（浏览只留最后一组，所以落在浏览上时用最后那一组）。
+    // 2A 单回合唯一「思考与执行过程」槽位：聚合本回合全部真实 reasoning 与工具步，挂在首个过程项上。
     {
       const calls: WorkCall[] = [];
+      const reasoningParts: string[] = [];
       let anchor: string | null = null;
       for (const item of turn.rest) {
+        if (item.kind === "reasoning") {
+          if (anchor === null) anchor = item.id;
+          else hidden.add(item.id);
+          if (item.text.trim()) reasoningParts.push(item.text.trim());
+          continue;
+        }
         const tools =
           item.kind === "tool"
             ? [item]
@@ -4794,7 +4684,6 @@ export function compactTurns(
               : [];
         for (const tool of tools) {
           const name = tool.toolCall.function.name;
-          // 被停掉的一轮里没返回的那几步：「已停止」，不算失败（审查模块 7）。
           const stoppedCall = isStopped && workCallInterrupted(tool.result);
           calls.push({
             name,
@@ -4810,48 +4699,21 @@ export function compactTurns(
           if (anchor === null && isWorkCall(name)) anchor = item.id;
         }
       }
-      if (anchor !== null && hidden.has(anchor))
-        anchor = browsers.at(-1)?.id ?? null;
-      const key = turn.users[turn.users.length - 1]?.id;
-      if (anchor !== null && key) {
-        /*
-         * 过程话收进卡片（§90）。出错收尾、最后一段后面没有工具的那段照旧当结果：本机看到的「出错」常常只是
-         * 本机的流断了，服务器接着把真正的回答写完了（§90.4），按出错把最后一段收起会把回答藏起来。
-         */
-        const notes: WorkNote[] = [];
-        let seen = 0;
-        turn.rest.forEach((item, at) => {
-          if (item.kind === "tool") seen += 1;
-          else if (item.kind === "browser") seen += item.steps.length;
-          /*
-           * 开场一句也是过程话（§93，改 §90 的「卡片之前的开场一句照旧是气泡」）：有干活卡的一轮里，
-           * 「我来查看你当前在线电脑的屏幕…」后面就是干活的工具，和两步之间的话一样收进卡片（实时时下一步一开始就收）。
-           * 出现在卡片之后的开场一句（先干活后说话）同理。
-           * 例外：当用户连发多条或中途插话（multiReplyTurn）且第一段是在回应前一条消息时，保留该气泡不折叠。
-           */ else if (
-            item.kind === "text" &&
-            (tone.get(item.id) === "step" || tone.get(item.id) === "lead") &&
-            !replies.has(item.id) &&
-            !(multiReplyTurn && item.id === texts[0]?.id) &&
-            !/^\s*>\s+\S/.test(item.text)
-          ) {
-            const workAfter = at < lastWorkAt;
-            if (!live || workAfter) {
-              hidden.add(item.id);
-              notes.push({ at: seen, text: item.text });
-            }
-          }
-        });
-        // 胶囊只在思考和干活时出现（回复显示②，§123）：这一轮一结束，干活那一行整行收起——
-        // 做完的、被停的、没回答的都一样收起（「◼ 已停止」「这一轮没有回答」是另外的行）。还在跑的照旧画着。
-        const quiet = !live;
+      for (const item of browsers.slice(0, -1)) {
+        if (item.id !== anchor) hidden.add(item.id);
+      }
+      const reasoning = reasoningParts.join("\n\n");
+      const hasWork = calls.some((call) => isWorkCall(call.name));
+      const key = turn.users[turn.users.length - 1]?.id ?? anchor;
+      if (anchor !== null && key && (hasWork || reasoning.length > 0)) {
         workAnchor = anchor;
         work.set(anchor, {
           calls,
           key,
           live,
-          notes,
-          quiet,
+          notes: [],
+          ...(reasoning ? { reasoning } : {}),
+          quiet: false,
           answered: true,
           stopped: isStopped,
         });
@@ -4871,9 +4733,22 @@ export function compactTurns(
         : [],
     );
     for (const id of supersededPageCalls(pageCalls)) hidden.add(id);
-    // Hark 式回复引用（`╭─`）：当用户连发了多条消息，或上一轮干活期间用户插话开启了新轮次时，
-    // 为助手可见的回复气泡自动附上所回应的用户原话胶囊。
     const visibleBotTexts = texts.filter((t) => !hidden.has(t.id));
+    if (!live && visibleBotTexts.length > 0) {
+      const endItem = visibleBotTexts[visibleBotTexts.length - 1];
+      if (endItem) {
+        endsResponse.add(endItem.id);
+        const finalTexts = visibleBotTexts.filter(
+          (t) => tone.get(t.id) === "final",
+        );
+        const copySources =
+          finalTexts.length > 0 ? finalTexts : visibleBotTexts;
+        turnCopyText.set(
+          endItem.id,
+          copySources.map((t) => t.text).join("\n\n"),
+        );
+      }
+    }
     if (multiReplyTurn && visibleBotTexts.length >= 2) {
       const firstUser = prevInterjected
         ? prevUsers[prevUsers.length - 1]
@@ -4904,10 +4779,6 @@ export function compactTurns(
         }
       }
     }
-    /*
-     * 回复显示①（2026-10-29）：这一轮有没有看得见的回答——结果气泡、以卡片收尾（`drawsCard`：自定义渲染器、确认卡、宿主提示、活动卡）、或者留着没收的气泡。
-     * 工具失败后没有字、或只回了「---」时都没有：最后挂「这一轮没有回答」（干活那一行现在也收，§123；答案的位置上不能一片空白）。
-     */
     const answered =
       final !== null ||
       turn.rest.some(
@@ -4916,15 +4787,29 @@ export function compactTurns(
           (item.kind === "tool" || item.kind === "activity") &&
           drawsCard(item, live),
       ) ||
-      texts.some((item) => !hidden.has(item.id));
+      (lastWorkAt === -1 && visibleBotTexts.length > 0);
     const entry = workAnchor === null ? undefined : work.get(workAnchor);
     if (entry) entry.answered = answered;
     const visible = [...turn.users, ...turn.rest].filter(
       (item) => !hidden.has(item.id),
     );
     const last = visible[visible.length - 1]?.id;
+    const nextTurn = index + 1 < turns.length ? turns[index + 1] : undefined;
+    const hasFailedCall = entry?.calls.some((call) => call.failed) ?? false;
+    // 旧轮被用户中途插话承接（且无工具失败）：不误挂「这一轮没有回答」。
+    const interjectedByNext =
+      nextTurn !== undefined &&
+      personTextsOf(nextTurn.users).length > 0 &&
+      !hasFailedCall;
     if (isStopped && last) stoppedAfter.add(last);
-    if (!live && !isStopped && !answered && turn.rest.length > 0 && last)
+    if (
+      !live &&
+      !isStopped &&
+      !answered &&
+      !interjectedByNext &&
+      turn.rest.length > 0 &&
+      last
+    )
       noAnswerAfter.set(last, { last: index === turns.length - 1 });
     if (!live && last && fallbacks?.size) {
       const notice = turn.users
@@ -4932,7 +4817,7 @@ export function compactTurns(
         .find(Boolean);
       if (notice) fallbackAfter.set(last, notice);
     }
-    // 采集本轮的记忆写入调用（memory_save / memory_update / memory_log），挂在可见的助手回复气泡下方。
+    // 采集本轮的记忆写入调用（memory_save / memory_update / memory_log），挂在可见的助手回复正文下方。
     const turnMemories: MemoryPillItem[] = [];
     for (const item of turn.rest) {
       if (item.kind !== "tool") continue;
@@ -5000,5 +4885,7 @@ export function compactTurns(
     noAnswerAfter,
     liveTools,
     liveKey,
+    endsResponse,
+    turnCopyText,
   };
 }

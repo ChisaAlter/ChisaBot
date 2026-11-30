@@ -11,6 +11,7 @@
   gap: 8px;
   align-self: flex-start;
   box-sizing: border-box;
+  min-height: 38px;
   max-width: min(100%, 520px);
   min-width: 0;
   padding: 9px 14px 9px 12px;
@@ -22,12 +23,20 @@
   animation: rs-capsule-in var(--dur-2, 220ms) var(--ease-out, ease-out) both;
 }
 /*
- * 说了一句之后的停顿（PausedCapsule）：和以前停顿时的占位一样高（22px = 1px + 20px 行高 + 1px），
- * 来新字时它让位，下面的字不会比以前多跳 16px。
+ * 状态槽各态等高（38px）：停顿态与等待确认态与默认胶囊严格保持相同高度，切换零微跳。
  */
-.rs-capsule[data-variant="pause"] {
-  padding-top: 1px;
-  padding-bottom: 1px;
+.rs-capsule[data-variant="pause"],
+.rs-capsule[data-variant="waiting"] {
+  min-height: 38px;
+}
+.rs-waiting-dot {
+  flex: none;
+  box-sizing: border-box;
+  width: 8px;
+  height: 8px;
+  margin: 0 3px;
+  border-radius: var(--r-pill, 999px);
+  background: var(--warn, #d97706);
 }
 .rs-spinner {
   flex: none;
