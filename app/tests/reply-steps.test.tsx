@@ -621,6 +621,16 @@ describe("胶囊样式守规矩", () => {
       /\.rs-capsule\[data-variant="pause"\],\s*\.rs-capsule\[data-variant="waiting"\]\s*\{[^}]*min-height:\s*38px/,
     );
   });
+  test("干活卡 live → done 等高（40px），结算时正文不被往上拽", () => {
+    const styles = readFileSync(
+      join(import.meta.dir, "../src/styles.css"),
+      "utf8",
+    ).replace(/\/\*[\s\S]*?\*\//g, "");
+    const done =
+      /\.chat-work-card\.chat-work-done\s*\{([^}]*)\}/.exec(styles)?.[1] ?? "";
+    expect(done).toMatch(/min-height:\s*40px/);
+    expect(done).toMatch(/padding:\s*9px 14px 9px 12px/);
+  });
 });
 
 describe("以卡片收尾的一轮算有回答（复审 #404 第 1 条）", () => {

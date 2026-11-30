@@ -107,7 +107,11 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
     >
       <PresenceList>
         {shown.map((entry, index) => (
-          <PresenceItem key={entry.botId} layoutKey={index}>
+          <PresenceItem
+            className="working-crew-presence"
+            key={entry.botId}
+            layoutKey={index}
+          >
             <button
               aria-label={`${entry.name}（${entry.expressionLabel}），点击直达对话`}
               className="working-crew-chip ch-press"
