@@ -1165,12 +1165,20 @@ export class ConversationSession extends HttpAgent {
     });
   }
   private nextSnapshotAfter?: string[];
+  private snapshotLimit?: number;
   /**
    * 下一次 connect 只要「这几条之后」的快照（sync 合并式接入用，见 snapshotAnchors）；用一次就清掉。
    * 服务器一条都对不上时照旧回封顶快照。
    */
   setConnectSnapshotAfter(ids: readonly string[] | undefined) {
     this.nextSnapshotAfter = ids?.length ? ids.slice(-16) : undefined;
+  }
+  /** Cold connects on this session use this smaller tail; the server still caps it at its own maximum. */
+  setConnectSnapshotLimit(limit: number | undefined) {
+    this.snapshotLimit =
+      typeof limit === "number" && Number.isSafeInteger(limit) && limit > 0
+        ? limit
+        : undefined;
   }
   protected override connect(input: RunAgentInput) {
     const snapshotAfter = this.nextSnapshotAfter;
@@ -1186,6 +1194,9 @@ export class ConversationSession extends HttpAgent {
             threadId: input.threadId,
             runId: input.runId,
             ...(snapshotAfter ? { snapshotAfter } : {}),
+            ...(this.snapshotLimit
+              ? { snapshotLimit: this.snapshotLimit }
+              : {}),
           }),
         }),
     });

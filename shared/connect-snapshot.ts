@@ -4,7 +4,7 @@
  * connect 已改发 MESSAGES_SNAPSHOT（不再回放整段事件日志），但消息列本身仍可能很大
  * （上千条 / 数百 KB 带图）。浏览器主线程一次 apply 太大仍会拖住 `/run`。
  * 这里按条数 + 序列化体积双限，只留最近一段；更早的仍在服务器 messages 列里，
- * 用户滚动加载历史不受影响（GET .../messages 仍返回全量）。
+ * 用户滚动时由 GET .../messages 的 tail / before 游标分页按需取回。
  */
 
 export type ConnectSnapshotLimits = {

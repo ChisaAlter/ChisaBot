@@ -66,6 +66,10 @@ export function ConversationView({
   queueWhileBusy = false,
   restoring = false,
   hydrating = false,
+  hasEarlierHistory = false,
+  earlierHistoryLoading = false,
+  earlierHistoryFailed = false,
+  onLoadEarlierHistory,
   onSubmit,
   onStop,
   fallbacks,
@@ -175,6 +179,12 @@ export function ConversationView({
   restoring?: boolean;
   /** 打开对话后第一次恢复还没完成（DESIGN.md §83）：落在最新一条、不跳；见 `ChatTranscript`。 */
   hydrating?: boolean;
+  /** 已加载窗口之前还有服务器历史；transcript 顶部显示继续加载入口。 */
+  hasEarlierHistory?: boolean;
+  earlierHistoryLoading?: boolean;
+  /** 上一次向上翻页失败；滚动不自动重试，按钮仍可重试。 */
+  earlierHistoryFailed?: boolean;
+  onLoadEarlierHistory?: () => void;
   onSubmit: (draft: ComposerDraft) => void | Promise<void>;
   /** Stop the Bot mid-answer; forwarded to turn the send button into a stop button. */
   onStop?: () => void;
@@ -682,6 +692,10 @@ export function ConversationView({
           queuedHeld={queueHeld}
           restoring={restoring}
           hydrating={hydrating}
+          hasEarlierHistory={hasEarlierHistory}
+          earlierHistoryLoading={earlierHistoryLoading}
+          earlierHistoryFailed={earlierHistoryFailed}
+          {...(onLoadEarlierHistory ? { onLoadEarlierHistory } : {})}
           {...(scrollKey ? { scrollKey } : {})}
           topNotice={transcriptNotice}
           {...(fallbacks ? { fallbacks } : {})}

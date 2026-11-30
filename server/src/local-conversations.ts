@@ -85,9 +85,12 @@ import {
   withSteering,
 } from "./thread-inbox";
 import {
+  DEFAULT_HISTORY_PAGE_MESSAGES,
   messagesDelta,
+  messagesPageBefore,
   parseTailLimit,
-  sliceTailMessages,
+  sliceMessagesFromId,
+  tailMessagesPage,
   THREAD_MESSAGES_DELTA_HANDLED_HEADER,
 } from "./thread-messages-delta";
 import {
@@ -3116,7 +3119,11 @@ class PostgresAgentRunner implements ConversationRunner {
          * 先按条数/体积封顶，只给最近一段标宽高；完整历史仍走 GET .../messages。
          */
         const since = snapshotSince(row.messages ?? [], request.snapshotAfter);
-        const capped = capConnectMessages(since ?? row.messages ?? []);
+        const capped = capConnectMessages(since ?? row.messages ?? [], {
+          ...(request.snapshotLimit
+            ? { maxMessages: request.snapshotLimit }
+            : {}),
+        });
         if (since)
           console.info(
             JSON.stringify({
@@ -3800,39 +3807,71 @@ export async function createLocalConversations(
           const hasSince = url.searchParams.has("since");
           const hasCursor = url.searchParams.has("cursor");
           const hasTail = url.searchParams.has("tail");
+          const hasBefore = url.searchParams.has("before");
+          const hasFrom = url.searchParams.has("from");
           const dims = imageDimsFor(database);
-          if (!hasSince && !hasCursor && !hasTail) {
+          if (!hasSince && !hasCursor && !hasTail && !hasBefore && !hasFrom) {
             return Response.json({
               messages: await dims.annotateMessages(rawMessages),
             });
           }
           const since = url.searchParams.get("since");
           const cursor = url.searchParams.get("cursor");
+          const before = url.searchParams.get("before");
+          const from = url.searchParams.get("from");
           const tail =
-            !since && !cursor
+            !since && !cursor && before === null
               ? parseTailLimit(url.searchParams.get("tail"))
               : null;
           let payload: Record<string, unknown>;
-          if (tail !== null) {
-            const tailed = sliceTailMessages(rawMessages, tail);
-            if (tailed.length < rawMessages.length) {
-              const annotatedTail = await dims.annotateMessages(tailed);
-              payload = {
-                messages: annotatedTail,
-                total: rawMessages.length,
-                partial: true,
-              };
+          if (before !== null) {
+            const limit =
+              parseTailLimit(url.searchParams.get("limit")) ??
+              DEFAULT_HISTORY_PAGE_MESSAGES;
+            const page = messagesPageBefore(rawMessages, before, limit);
+            if (!page) {
+              return Response.json(
+                { error: "History cursor is stale." },
+                {
+                  status: 409,
+                  headers: {
+                    "cache-control": "no-store",
+                    [THREAD_MESSAGES_DELTA_HANDLED_HEADER]: "1",
+                  },
+                },
+              );
+            }
+            const { messages: pageMessages, ...pageMeta } = page;
+            payload = {
+              ...pageMeta,
+              messages: await dims.annotateMessages(pageMessages),
+            };
+          } else {
+            const windowed =
+              sliceMessagesFromId(rawMessages, from)?.messages ?? rawMessages;
+            let windowPayload: Record<string, unknown> | null = null;
+            if (tail !== null) {
+              const page = tailMessagesPage(windowed, tail);
+              if (page.hasMore) {
+                windowPayload = {
+                  messages: await dims.annotateMessages(page.messages),
+                  total: page.total,
+                  partial: true,
+                  hasMore: true,
+                  ...(page.olderCursor
+                    ? { olderCursor: page.olderCursor }
+                    : {}),
+                };
+              }
+            }
+            if (windowPayload) {
+              payload = windowPayload;
             } else {
-              const annotated = await dims.annotateMessages(rawMessages);
+              const annotated = await dims.annotateMessages(windowed);
               payload = {
                 ...messagesDelta(annotated, since, cursor),
               };
             }
-          } else {
-            const annotated = await dims.annotateMessages(rawMessages);
-            payload = {
-              ...messagesDelta(annotated, since, cursor),
-            };
           }
           return Response.json(payload, {
             headers: {
