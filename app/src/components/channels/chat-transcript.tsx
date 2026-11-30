@@ -100,7 +100,11 @@ import {
 } from "@/components/ui/message-scroller";
 import { SmoothCollapse } from "@/components/ui/motion-primitives";
 import { Skeleton } from "@/components/ui/skeleton";
-import { useExternalConnection, useWindowEvent } from "@/hooks";
+import {
+  useElementEvent,
+  useExternalConnection,
+  useWindowEvent,
+} from "@/hooks";
 import { approvalInboxOptions } from "@/lib/approvals";
 import { speechStatusQueryOptions } from "@/lib/audio/speech";
 import {
@@ -133,6 +137,7 @@ import {
 } from "@/lib/chat/send-scroll";
 import { useLiveMessageText } from "@/lib/chat/session-client";
 import {
+  MOUNT_ALL_HISTORY_EVENT,
   TAIL_ANCHOR_SLACK_EVENT,
   windowMarks,
 } from "@/lib/chat/tail-first-paint";
@@ -258,6 +263,12 @@ type ChatTranscriptProps = {
    * 不当成刚发的新一轮去对齐，也不平滑滚动；人一动滚轮 / 手指 / 按键就不再钉。
    */
   hydrating?: boolean;
+  /** 已加载窗口之前还有服务器历史：顶部胶囊可以继续向上翻页。 */
+  hasEarlierHistory?: boolean;
+  earlierHistoryLoading?: boolean;
+  /** 上一次向上翻页失败；滚动不自动重试，顶部胶囊仍可重试。 */
+  earlierHistoryFailed?: boolean;
+  onLoadEarlierHistory?: () => void;
   /** 最新一条用户消息的服务器发送时刻（本机时钟）：决定下一条发出去时翻不翻页（DESIGN.md §94）。 */
   lastSentAt?: SentAtReading | null;
   /**
@@ -3165,6 +3176,10 @@ function areChatTranscriptPropsEqual(
     prev.onRetryUnanswered !== next.onRetryUnanswered ||
     prev.onWithdraw !== next.onWithdraw ||
     prev.topNotice !== next.topNotice ||
+    prev.hasEarlierHistory !== next.hasEarlierHistory ||
+    prev.earlierHistoryLoading !== next.earlierHistoryLoading ||
+    prev.earlierHistoryFailed !== next.earlierHistoryFailed ||
+    prev.onLoadEarlierHistory !== next.onLoadEarlierHistory ||
     prev.fallbacks !== next.fallbacks ||
     prev.lastSentAt !== next.lastSentAt
   ) {
@@ -3192,6 +3207,10 @@ function ChatTranscriptImpl({
   queuedHeld = false,
   restoring = false,
   hydrating = false,
+  hasEarlierHistory = false,
+  earlierHistoryLoading = false,
+  earlierHistoryFailed = false,
+  onLoadEarlierHistory,
   stopped,
   stoppedTurns,
   onRetry,
@@ -3593,6 +3612,34 @@ function ChatTranscriptImpl({
       ...(Number.isFinite(livePin) ? { pin: livePin } : {}),
     },
   );
+  const canLoadEarlier = Boolean(
+    hasEarlierHistory &&
+      onLoadEarlierHistory &&
+      !earlierHistoryLoading &&
+      !earlierHistoryFailed,
+  );
+  const requestEarlierHistory = () => {
+    if (tailTruncated && !virtual) prependHistory();
+    if (hasEarlierHistory && onLoadEarlierHistory) onLoadEarlierHistory();
+  };
+  useElementEvent(
+    viewportRef,
+    "scroll",
+    canLoadEarlier
+      ? () => {
+          const element = viewportRef.current;
+          if (element && element.scrollTop < 480) onLoadEarlierHistory?.();
+        }
+      : null,
+    { passive: true },
+  );
+  useElementEvent(
+    viewportRef,
+    MOUNT_ALL_HISTORY_EVENT,
+    hasEarlierHistory && onLoadEarlierHistory
+      ? () => onLoadEarlierHistory()
+      : null,
+  );
   /*
    * 已结束的超长工具轮（QA #519 P3）：尾窗往往只挂到最后的回答，「这一轮的问题」在窗口上面。
    * 不要为了它把中间几百条看不见的过程行全部挂上（那会拉长首帧任务）；只把这一轮看得见的行
@@ -3624,6 +3671,7 @@ function ChatTranscriptImpl({
     }
   }
   const firstMountedVisible = mountedRows.length > 0;
+  const hasTranscriptRows = virtual ? items.length > 0 : firstMountedVisible;
 
   /* One rule for both kinds of row — see `anchorRowIds`, which is where it is written down. */
   /*
@@ -3974,14 +4022,21 @@ function ChatTranscriptImpl({
                * 按钮自己不参与滚动锚定，补上来的行出现在它下面、看着的那一行不动。
                */}
               <div className="contents" data-testid="transcript-history-more">
-                {tailTruncated && !virtual && firstMountedVisible ? (
+                {((tailTruncated && !virtual) || hasEarlierHistory) &&
+                hasTranscriptRows ? (
                   <button
+                    aria-busy={earlierHistoryLoading}
                     className="chat-history-more"
                     data-surface="bubble"
-                    onClick={prependHistory}
+                    disabled={earlierHistoryLoading}
+                    onClick={requestEarlierHistory}
                     type="button"
                   >
-                    {"显示更早的消息"}
+                    {earlierHistoryLoading
+                      ? "正在加载更早的消息…"
+                      : earlierHistoryFailed
+                        ? "更早的消息加载失败，点这里重试"
+                        : "显示更早的消息"}
                   </button>
                 ) : null}
               </div>

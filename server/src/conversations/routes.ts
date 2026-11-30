@@ -2,7 +2,10 @@ import type { AbstractAgent, BaseEvent } from "@ag-ui/client";
 import { RunAgentInputSchema } from "@ag-ui/core/schemas";
 import { Hono } from "hono";
 import { Observable, type Subscription } from "rxjs";
-import { connectSnapshotAnchors } from "../../../shared/connect-snapshot";
+import {
+  connectSnapshotAnchors,
+  DEFAULT_CONNECT_MAX_MESSAGES,
+} from "../../../shared/connect-snapshot";
 import { ToolOutcomeResolutionSchema } from "../../../shared/conversations";
 import type { ActorAgentResolver } from "../agents/agent-resolver";
 import {
@@ -473,7 +476,7 @@ export function createConversationRoutes(options: {
   });
   routes.post("/api/conversations/agent/:agentId/connect", async (context) => {
     const actor = await identifyActor(context.req.raw);
-    const { threadId, snapshotAfter } = await context.req.json();
+    const { threadId, snapshotAfter, snapshotLimit } = await context.req.json();
     if (typeof threadId !== "string" || !threadId || threadId.length > 512)
       return context.json({ error: "Thread is required." }, 400);
     const agentId = context.req.param("agentId");
@@ -483,11 +486,18 @@ export function createConversationRoutes(options: {
       agentId,
     });
     const anchors = connectSnapshotAnchors(snapshotAfter);
+    const limit =
+      typeof snapshotLimit === "number" &&
+      Number.isSafeInteger(snapshotLimit) &&
+      snapshotLimit > 0
+        ? Math.min(snapshotLimit, DEFAULT_CONNECT_MAX_MESSAGES)
+        : undefined;
     return eventStream(
       backend.runner.connect({
         threadId,
         agentId,
         ...(anchors ? { snapshotAfter: anchors } : {}),
+        ...(limit ? { snapshotLimit: limit } : {}),
       }),
     );
   });

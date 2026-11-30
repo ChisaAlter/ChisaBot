@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   readableTurns,
+  readEarlierThreadMessages,
   readThreadMessages,
   resetStoredSyncs,
   THREAD_MESSAGES_RETRY_DEADLINE_MS,
@@ -417,6 +418,7 @@ describe("thread history retrieval outcomes", () => {
             messages: [answer],
             partial: true,
             total: 2,
+            olderCursor: "m1.1.before",
           });
         }
         return Response.json({
@@ -432,6 +434,7 @@ describe("thread history retrieval outcomes", () => {
         });
         expect(first.availability).toBe("ready");
         expect(first.partial).toBe(true);
+        expect(first.olderCursor).toBe("m1.1.before");
         expect(first.messages.map((m) => m.id)).toEqual(["5c1f"]);
         expect(seenUrls[0]).toContain("tail=120");
         expect(seenUrls[0]).toContain("since=");
@@ -494,5 +497,43 @@ describe("thread history retrieval outcomes", () => {
       },
     );
     resetStoredSyncs();
+  });
+
+  test("readEarlierThreadMessages requests one cursor page and preserves its pagination metadata", async () => {
+    const seenUrls: string[] = [];
+    await withFetch(
+      async (input) => {
+        const url =
+          typeof input === "string"
+            ? input
+            : input instanceof URL
+              ? input.href
+              : input.url;
+        seenUrls.push(url);
+        return Response.json({
+          messages: [userTurn],
+          total: 2,
+          hasMore: true,
+          olderCursor: "m1.0.oldest",
+        });
+      },
+      async () => {
+        const page = await readEarlierThreadMessages(
+          "thread-page-1",
+          "agent-1",
+          "m1.1.before",
+          { limit: 120 },
+        );
+        expect(page.availability).toBe("ready");
+        expect(page.messages.map((message) => message.id)).toEqual([
+          "6953d56c",
+        ]);
+        expect(page.total).toBe(2);
+        expect(page.hasMore).toBe(true);
+        expect(page.olderCursor).toBe("m1.0.oldest");
+        expect(seenUrls[0]).toContain("before=m1.1.before");
+        expect(seenUrls[0]).toContain("limit=120");
+      },
+    );
   });
 });

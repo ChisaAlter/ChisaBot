@@ -1,5 +1,8 @@
 import type { Message } from "@ag-ui/core";
-import { readThreadMessages } from "@/lib/conversations/thread-messages";
+import {
+  HISTORY_PAGE_MESSAGES,
+  readThreadMessages,
+} from "@/lib/conversations/thread-messages";
 
 /**
  * 打开对话 / 切换机器人时先画的那一份（DESIGN.md §83）。
@@ -56,7 +59,9 @@ export function prefetchTranscript(
   const running = inflight.get(threadId);
   if (running) return running;
   const startedAt = Date.now();
-  const read = readThreadMessages(threadId, agentId)
+  const read = readThreadMessages(threadId, agentId, {
+    tail: HISTORY_PAGE_MESSAGES,
+  })
     .then((stored) => {
       // 对话打开期间记下的（离开时）比预取的新：不覆盖。
       const now = cache.get(threadId);

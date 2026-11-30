@@ -13,6 +13,8 @@ const TAG = "m1";
 const MAX_TAIL_MESSAGES = 500;
 const MAX_TAIL_BYTES = 512 * 1024;
 const MIN_TAIL_MESSAGES = 20;
+/** 客户端向上翻页没显式给 limit 时的页大小。 */
+export const DEFAULT_HISTORY_PAGE_MESSAGES = 120;
 
 /**
  * 内部跳过标记：当下游（如本地后端 `GET /threads/:id/messages`）已原生完成
@@ -82,6 +84,77 @@ function parseToken(value: string | null): { at: number; hash: string } | null {
   if (parts.length !== 3 || tag !== TAG || !at || !hash || !/^\d+$/.test(at))
     return null;
   return { at: Number(at), hash };
+}
+
+/** 向上翻页的一页：`end` 是请求时的边界（不含），`start` 是这一页第一条的下标。 */
+export type MessagesPage = {
+  start: number;
+  end: number;
+  messages: unknown[];
+  total: number;
+  hasMore: boolean;
+  olderCursor?: string;
+};
+
+function pageFromSlice(
+  messages: readonly unknown[],
+  slice: readonly unknown[],
+  start: number,
+  end: number,
+  prefix: readonly string[],
+): MessagesPage {
+  return {
+    start,
+    end,
+    messages: [...slice],
+    total: messages.length,
+    hasMore: start > 0,
+    ...(start > 0 ? { olderCursor: token(prefix, start) } : {}),
+  };
+}
+
+/** 初次打开读的尾部一页；`olderCursor` 指向这一页之前，供继续向上翻。 */
+export function tailMessagesPage(
+  messages: readonly unknown[],
+  limit: number,
+  prefix: readonly string[] = prefixHashes(messages),
+): MessagesPage {
+  const slice = sliceTailMessages(messages, limit);
+  const end = messages.length;
+  return pageFromSlice(messages, slice, end - slice.length, end, prefix);
+}
+
+/**
+ * `before` 之前的一页。游标带着它那一处前缀的哈希：中间被编辑 / 删除后返回 null，
+ * 调用方用 409 告诉浏览器这份基准已经失效，而不是把另一段历史静默插进去。
+ */
+export function messagesPageBefore(
+  messages: readonly unknown[],
+  before: string | null,
+  limit: number,
+  prefix: readonly string[] = prefixHashes(messages),
+): MessagesPage | null {
+  const cursor = parseToken(before);
+  if (!cursor || cursor.at > messages.length) return null;
+  if (prefix[cursor.at] !== cursor.hash) return null;
+  const end = cursor.at;
+  const slice = sliceTailMessages(messages.slice(0, end), limit);
+  return pageFromSlice(messages, slice, end - slice.length, end, prefix);
+}
+
+/** 从某条服务器消息（含它）往后的窗口；找不到时返回 null，调用方退回整份。 */
+export function sliceMessagesFromId(
+  messages: readonly unknown[],
+  id: string | null,
+): { start: number; messages: unknown[] } | null {
+  if (!id) return null;
+  const start = messages.findIndex(
+    (message) =>
+      typeof message === "object" &&
+      message !== null &&
+      (message as { id?: unknown }).id === id,
+  );
+  return start < 0 ? null : { start, messages: messages.slice(start) };
 }
 
 export type MessagesDelta =
@@ -156,7 +229,7 @@ function rememberTail(key: string, serialized: string) {
   if (oldest !== undefined) knownTail.delete(oldest);
 }
 
-/** 套在 /api/conversations/* 外面：本地后端和 Intelligence 两条路读出来的 { messages } 都按 since/cursor 或 tail 改写。 */
+/** 套在 /api/conversations/* 外面：本地后端和 Intelligence 两条路读出来的 { messages } 都按 since/cursor、tail 或 before 改写。 */
 export const threadMessagesDelta: MiddlewareHandler = async (context, next) => {
   await next();
   if (context.req.method !== "GET") return;
@@ -176,7 +249,9 @@ export const threadMessagesDelta: MiddlewareHandler = async (context, next) => {
   if (
     !url.searchParams.has("since") &&
     !url.searchParams.has("cursor") &&
-    !url.searchParams.has("tail")
+    !url.searchParams.has("tail") &&
+    !url.searchParams.has("before") &&
+    !url.searchParams.has("from")
   )
     return;
   if (!isMessagesRead(url.pathname)) return;
@@ -193,10 +268,15 @@ export const threadMessagesDelta: MiddlewareHandler = async (context, next) => {
   }
   const since = url.searchParams.get("since");
   const cursor = url.searchParams.get("cursor");
-  const tail = !since && !cursor ? parseTailLimit(url.searchParams.get("tail")) : null;
+  const before = url.searchParams.get("before");
+  const from = url.searchParams.get("from");
+  const tail =
+    !since && !cursor && before === null
+      ? parseTailLimit(url.searchParams.get("tail"))
+      : null;
   const key = `${Bun.hash(raw).toString(36)}.${raw.length}`;
   if (tail !== null) {
-    const tailKey = `${key}:${tail}`;
+    const tailKey = `${key}:from:${from ?? ""}:${tail}`;
     const cachedTail = knownTail.get(tailKey);
     if (cachedTail !== undefined) {
       const headers = new Headers(response.headers);
@@ -208,11 +288,13 @@ export const threadMessagesDelta: MiddlewareHandler = async (context, next) => {
       return;
     }
   }
-  const cached = known.get(key);
+  const cacheKey = `${key}:from:${from ?? ""}`;
+  const cached = known.get(cacheKey);
   let answer: Record<string, unknown> | null = cached
     ? unchangedAnswer(cached, since)
     : null;
   let cacheTailKey: string | null = null;
+  let status = 200;
   if (!answer) {
     let body: unknown;
     try {
@@ -233,25 +315,43 @@ export const threadMessagesDelta: MiddlewareHandler = async (context, next) => {
       string,
       unknown
     >;
-    if (tail !== null) {
-      const tailed = sliceTailMessages(messages, tail);
-      if (tailed.length < messages.length) {
+    if (before !== null) {
+      const limit =
+        parseTailLimit(url.searchParams.get("limit")) ??
+        DEFAULT_HISTORY_PAGE_MESSAGES;
+      const page = messagesPageBefore(messages, before, limit);
+      if (!page) {
+        status = 409;
+        answer = { error: "History cursor is stale." };
+      } else {
+        const { messages: pageMessages, ...pageMeta } = page;
+        answer = { ...rest, ...pageMeta, messages: pageMessages };
+      }
+    } else {
+      const windowed =
+        sliceMessagesFromId(messages, from)?.messages ?? messages;
+      if (tail !== null) {
+        const page = tailMessagesPage(windowed, tail);
+        if (page.hasMore) {
+          answer = {
+            ...rest,
+            messages: page.messages,
+            total: page.total,
+            partial: true,
+            hasMore: true,
+            ...(page.olderCursor ? { olderCursor: page.olderCursor } : {}),
+          };
+          cacheTailKey = `${key}:from:${from ?? ""}:${tail}`;
+        }
+      }
+      if (!answer) {
+        const prefix = cached ?? prefixHashes(windowed);
+        remember(cacheKey, prefix);
         answer = {
           ...rest,
-          messages: tailed,
-          total: messages.length,
-          partial: true,
+          ...messagesDelta(windowed, since, cursor, prefix),
         };
-        cacheTailKey = `${key}:${tail}`;
       }
-    }
-    if (!answer) {
-      const prefix = cached ?? prefixHashes(messages);
-      remember(key, prefix);
-      answer = {
-        ...rest,
-        ...messagesDelta(messages, since, cursor, prefix),
-      };
     }
   }
   const serialized = JSON.stringify(answer);
@@ -260,6 +360,7 @@ export const threadMessagesDelta: MiddlewareHandler = async (context, next) => {
   headers.delete("content-length");
   headers.delete("content-encoding");
   headers.set("cache-control", "no-store");
+  if (status !== 200) headers.set("content-type", "application/json");
   context.res = undefined;
-  context.res = new Response(serialized, { status: 200, headers });
+  context.res = new Response(serialized, { status, headers });
 };

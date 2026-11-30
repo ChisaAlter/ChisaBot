@@ -50,8 +50,12 @@ export type StoredThread = {
    * the thread is empty or belongs to another project.
    */
   availability: "ready" | "unavailable";
-  /** True when only a fast tail slice was returned; caller will backfill full history silently. */
+  /** True when only a fast tail slice was returned; older history is loaded on demand. */
   partial?: boolean;
+  /** Total rows the server reported for a partial read. */
+  total?: number;
+  /** Opaque server cursor for the page immediately before this slice. */
+  olderCursor?: string;
 };
 
 const UNAVAILABLE_THREAD: StoredThread = {
@@ -76,6 +80,8 @@ type ReadThreadMessagesOptions = {
   deadlineMs?: number;
   /** Initial fast-tail limit on cold start; omitted when reading the full thread. */
   tail?: number;
+  /** Read only the server window starting at this message id (inclusive) when the server can find it. */
+  from?: string;
 };
 
 /**
@@ -207,21 +213,29 @@ export function resetStoredSyncs(): void {
   storedSyncs.clear();
 }
 
+type StoredSnapshot = {
+  rows: readonly unknown[];
+  partial: boolean;
+  total?: number;
+  olderCursor?: string;
+};
+
 async function readStoredSnapshot(
   threadId: string,
   agentId: string | undefined,
   request: (path: string) => Promise<Response>,
-  tail?: number,
-): Promise<{ rows: readonly unknown[]; partial: boolean } | null> {
-  const key = `${agentId ?? ""}\n${threadId}`;
+  options: { tail?: number; from?: string } = {},
+): Promise<StoredSnapshot | null> {
+  const key = `${agentId ?? ""}\n${threadId}\n${options.from ?? ""}`;
   let base = storedSyncs.get(key) ?? null;
   for (;;) {
     const params = new URLSearchParams();
     if (agentId !== undefined) params.set("agentId", agentId);
     params.set("since", base?.version ?? "");
+    if (options.from) params.set("from", options.from);
     if (base) params.set("cursor", base.cursor);
-    else if (typeof tail === "number" && tail > 0)
-      params.set("tail", String(Math.trunc(tail)));
+    else if (typeof options.tail === "number" && options.tail > 0)
+      params.set("tail", String(Math.trunc(options.tail)));
     const response = await request(
       `/api/conversations/threads/${encodeURIComponent(threadId)}/messages?${params}`,
     );
@@ -230,10 +244,15 @@ async function readStoredSnapshot(
       return null;
     }
     const rawBody: unknown = await response.json();
-    const partial =
-      rawBody !== null &&
-      typeof rawBody === "object" &&
-      (rawBody as { partial?: unknown }).partial === true;
+    const record =
+      rawBody !== null && typeof rawBody === "object"
+        ? (rawBody as {
+            partial?: unknown;
+            total?: unknown;
+            olderCursor?: unknown;
+          })
+        : null;
+    const partial = record?.partial === true;
     const answer = applyStoredAnswer(base, rawBody);
     storedSyncs.delete(key);
     if (!answer) {
@@ -252,7 +271,14 @@ async function readStoredSnapshot(
         if (oldest !== undefined) storedSyncs.delete(oldest);
       }
     }
-    return { rows: answer.rows, partial };
+    return {
+      rows: answer.rows,
+      partial,
+      ...(typeof record?.total === "number" ? { total: record.total } : {}),
+      ...(typeof record?.olderCursor === "string"
+        ? { olderCursor: record.olderCursor }
+        : {}),
+    };
   }
 }
 
@@ -264,8 +290,14 @@ export async function readStoredRows(
   threadId: string,
   agentId: string | undefined,
   request: (path: string) => Promise<Response>,
+  options: { from?: string } = {},
 ): Promise<readonly unknown[] | null> {
-  const snapshot = await readStoredSnapshot(threadId, agentId, request);
+  const snapshot = await readStoredSnapshot(
+    threadId,
+    agentId,
+    request,
+    options,
+  );
   return snapshot ? snapshot.rows : null;
 }
 
@@ -284,11 +316,21 @@ export async function readThreadMessages(
         threadId,
         agentId,
         (path) => tryClient(path, { signal: controller.signal }),
-        options.tail,
+        {
+          ...(options.tail ? { tail: options.tail } : {}),
+          ...(options.from ? { from: options.from } : {}),
+        },
       );
       if (!snapshot) return UNAVAILABLE_THREAD;
       if (snapshot.partial) {
-        return { ...readableTurns(snapshot.rows), partial: true };
+        return {
+          ...readableTurns(snapshot.rows),
+          partial: true,
+          ...(snapshot.total !== undefined ? { total: snapshot.total } : {}),
+          ...(snapshot.olderCursor
+            ? { olderCursor: snapshot.olderCursor }
+            : {}),
+        };
       }
       // 服务器回 unchanged 时 rows 是上次那同一个数组：直接给上次的结果（同一批消息对象）。
       const known = parsedRows.get(snapshot.rows);
@@ -308,6 +350,84 @@ export async function readThreadMessages(
     return await Promise.race([read(), deadline]);
   } catch {
     return UNAVAILABLE_THREAD;
+  } finally {
+    if (timeout !== undefined) clearTimeout(timeout);
+  }
+}
+
+/** 向上翻一页的默认条数；服务器同时按序列化体积收缩。 */
+export const HISTORY_PAGE_MESSAGES = 120;
+
+export type StoredThreadPage = StoredThread & {
+  /** Server says there is still history before the page it returned. */
+  hasMore?: boolean;
+};
+
+/**
+ * Read one older page without touching the incremental full-thread sync cache.
+ *
+ * The cache in `readStoredSnapshot` means "the whole window this caller reconciles against". A page
+ * before it is deliberately not written there: doing so would make a later delta read believe it
+ * had a full baseline when it only holds one disconnected slice.
+ */
+export async function readEarlierThreadMessages(
+  threadId: string,
+  agentId: string,
+  before: string,
+  options: { limit?: number; deadlineMs?: number } = {},
+): Promise<StoredThreadPage> {
+  const controller = new AbortController();
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  const deadlineMs = options.deadlineMs ?? THREAD_MESSAGES_DEADLINE_MS;
+  const unavailable: StoredThreadPage = {
+    ...UNAVAILABLE_THREAD,
+    hasMore: false,
+  };
+
+  try {
+    const read = async (): Promise<StoredThreadPage> => {
+      const params = new URLSearchParams();
+      params.set("agentId", agentId);
+      params.set("before", before);
+      params.set(
+        "limit",
+        String(Math.trunc(options.limit ?? HISTORY_PAGE_MESSAGES)),
+      );
+      const response = await tryClient(
+        `/api/conversations/threads/${encodeURIComponent(threadId)}/messages?${params}`,
+        { signal: controller.signal },
+      );
+      if (!response.ok) return unavailable;
+      const body: unknown = await response.json();
+      if (!body || typeof body !== "object") return unavailable;
+      const record = body as {
+        messages?: unknown;
+        total?: unknown;
+        hasMore?: unknown;
+        olderCursor?: unknown;
+      };
+      if (!Array.isArray(record.messages)) return unavailable;
+      return {
+        ...readableTurns(record.messages),
+        partial: true,
+        hasMore: record.hasMore === true,
+        ...(typeof record.total === "number" ? { total: record.total } : {}),
+        ...(typeof record.olderCursor === "string"
+          ? { olderCursor: record.olderCursor }
+          : {}),
+      };
+    };
+
+    const deadline = new Promise<StoredThreadPage>((resolve) => {
+      timeout = setTimeout(() => {
+        controller.abort();
+        resolve(unavailable);
+      }, deadlineMs);
+    });
+
+    return await Promise.race([read(), deadline]);
+  } catch {
+    return unavailable;
   } finally {
     if (timeout !== undefined) clearTimeout(timeout);
   }

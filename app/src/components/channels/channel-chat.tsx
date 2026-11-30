@@ -137,7 +137,9 @@ import {
   useQueuedMessages,
 } from "@/lib/conversations/thread-inbox";
 import {
+  HISTORY_PAGE_MESSAGES,
   HISTORY_RETRY_DELAYS_MS,
+  readEarlierThreadMessages,
   readThreadMessages,
   type StoredThread,
   THREAD_MESSAGES_RETRY_DEADLINE_MS,
@@ -342,6 +344,18 @@ function mergeStoredMessages(local: Message[], stored: Message[]): Message[] {
     ...local.flatMap((message) => [...(before.get(message.id) ?? []), message]),
     ...pending,
   ];
+}
+
+/**
+ * Prepend one contiguous older page. The server cursor already places it before the loaded
+ * window, so unlike `mergeStoredMessages` an absence of overlap is the normal case rather than a
+ * reason to append. Rows already present (a cached transcript or an overlapping retry) are filtered.
+ */
+function prependStoredMessages(local: Message[], older: Message[]): Message[] {
+  if (older.length === 0) return local;
+  const localIds = new Set(local.map((message) => message.id));
+  const prepend = older.filter((message) => !localIds.has(message.id));
+  return prepend.length === 0 ? local : [...prepend, ...local];
 }
 
 type UploadedAttachmentRef =
@@ -753,6 +767,61 @@ export function ChannelChat({
   const historyReadVersion = useRef(0);
   /** 首次读取失败后正在后台重试：这期间不提示，空会话继续显示骨架。 */
   const [retryingHistory, setRetryingHistory] = useState(false);
+  /** 已加载窗口之前是否还有服务器历史，以及继续向上翻页用的服务端游标。 */
+  const [hasEarlierHistory, setHasEarlierHistory] = useState(false);
+  const [earlierHistoryLoading, setEarlierHistoryLoading] = useState(false);
+  const [earlierHistoryFailed, setEarlierHistoryFailed] = useState(false);
+  const olderHistoryCursorRef = useRef<string | null>(null);
+  const earlierHistoryInFlightRef = useRef(false);
+  const historyPaginationGeneration = useRef(0);
+  useExternalConnection(channel.threadId || "__thread__", () => {
+    const generation = ++historyPaginationGeneration.current;
+    return () => {
+      if (historyPaginationGeneration.current === generation)
+        historyPaginationGeneration.current += 1;
+    };
+  });
+  const noteHistoryWindow = useCallback((stored: StoredThread) => {
+    const cursor = stored.partial ? stored.olderCursor : undefined;
+    olderHistoryCursorRef.current = cursor ?? null;
+    setHasEarlierHistory(Boolean(stored.partial && cursor));
+    setEarlierHistoryFailed(false);
+  }, []);
+  const loadEarlierHistory = useCallback(() => {
+    const cursor = olderHistoryCursorRef.current;
+    if (!cursor || earlierHistoryInFlightRef.current) return;
+    earlierHistoryInFlightRef.current = true;
+    const generation = historyPaginationGeneration.current;
+    setEarlierHistoryLoading(true);
+    setEarlierHistoryFailed(false);
+    void readEarlierThreadMessages(channel.threadId, runtimeAgentId, cursor, {
+      limit: HISTORY_PAGE_MESSAGES,
+      deadlineMs: THREAD_MESSAGES_RETRY_DEADLINE_MS,
+    })
+      .then((page) => {
+        if (historyPaginationGeneration.current !== generation) return;
+        if (page.availability === "unavailable") {
+          setEarlierHistoryFailed(true);
+          return;
+        }
+        const current = agentRef.current;
+        const merged = prependStoredMessages(current.messages, page.messages);
+        if (merged !== current.messages) current.setMessages(merged);
+        if (page.unreadable > 0)
+          setUnreadable((count) => count + page.unreadable);
+        olderHistoryCursorRef.current = page.olderCursor ?? null;
+        setHasEarlierHistory(Boolean(page.hasMore && page.olderCursor));
+      })
+      .catch(() => {
+        if (historyPaginationGeneration.current === generation)
+          setEarlierHistoryFailed(true);
+      })
+      .finally(() => {
+        earlierHistoryInFlightRef.current = false;
+        if (historyPaginationGeneration.current === generation)
+          setEarlierHistoryLoading(false);
+      });
+  }, [channel.threadId, runtimeAgentId]);
   /**
    * 再读一次历史，读到就并进当前对话。后台重试和「重试」按钮共用。返回是否读到。
    * 与刷新共用 historyReadVersion：更新的一次读取开始后，旧的结果直接作废。
@@ -771,27 +840,9 @@ export function ChannelChat({
     setUnreadable(stored.unreadable);
     setHistoryAvailability("ready");
     setHistoryReadFailed(false);
-    if (stored.partial) {
-      void (async () => {
-        const full = await readThreadMessages(
-          channel.threadId,
-          runtimeAgentId,
-          { deadlineMs: THREAD_MESSAGES_RETRY_DEADLINE_MS },
-        );
-        if (
-          version !== historyReadVersion.current ||
-          full.availability === "unavailable"
-        ) {
-          return;
-        }
-        const latest = agentRef.current;
-        const merged = mergeStoredMessages(latest.messages, full.messages);
-        if (merged !== latest.messages) latest.setMessages(merged);
-        setUnreadable(full.unreadable);
-      })();
-    }
+    noteHistoryWindow(stored);
     return true;
-  }, [channel.threadId, runtimeAgentId]);
+  }, [channel.threadId, runtimeAgentId, noteHistoryWindow]);
   useExternalConnection(isReady, () => {
     openReadyGate.current();
   });
@@ -824,6 +875,7 @@ export function ChannelChat({
       void (async () => {
         try {
           // Bounded, and finished when it returns; `join-thread.ts` has why that matters.
+          agent.setConnectSnapshotLimit?.(INITIAL_TAIL_MESSAGES);
           await joinWithin({
             connect: conversationClient.connectAgent({ agent }),
             deadline: afterMs(JOIN_DEADLINE_MS),
@@ -867,29 +919,8 @@ export function ChannelChat({
             setHistoryAvailability(stored.availability);
             // A gateway snapshot may be partial; neither it nor a later send proves this read succeeded.
             setHistoryReadFailed(stored.availability === "unavailable");
-            if (stored.availability === "ready" && stored.partial) {
-              // Latest turns are already painted; quietly backfill older history without blocking UI.
-              void (async () => {
-                const full = await readThreadMessages(
-                  channel.threadId,
-                  runtimeAgentId,
-                  { deadlineMs: THREAD_MESSAGES_RETRY_DEADLINE_MS },
-                );
-                if (
-                  !current ||
-                  version !== historyReadVersion.current ||
-                  full.availability === "unavailable"
-                ) {
-                  return;
-                }
-                const latest = agentRef.current;
-                const messages = mergeStoredMessages(
-                  latest.messages,
-                  full.messages,
-                );
-                if (messages !== latest.messages) latest.setMessages(messages);
-                setUnreadable(full.unreadable);
-              })();
+            if (stored.availability === "ready") {
+              noteHistoryWindow(stored);
             } else if (stored.availability === "unavailable") {
               /*
                * 不挡输入：下面的 finally 照常放行第一条消息，重试在后台进行。全部失败后才轮到
@@ -998,6 +1029,7 @@ export function ChannelChat({
   const connectChat = useCallback(
     (options: { agent: typeof agent; snapshotAfter?: string[] }) => {
       // 合并式重接只要这台还没有的那一段（服务器从这几条之后开始发），不再每次都拉 400 条。
+      options.agent.setConnectSnapshotLimit?.(INITIAL_TAIL_MESSAGES);
       options.agent.setConnectSnapshotAfter?.(options.snapshotAfter);
       return conversationClient.connectAgent({ agent: options.agent });
     },
@@ -1071,6 +1103,7 @@ export function ChannelChat({
           const stored = await readThreadMessages(
             channel.threadId,
             runtimeAgentId,
+            { tail: INITIAL_TAIL_MESSAGES },
           );
           if (signal.aborted || stored.availability === "unavailable") return;
           const latest = agentRef.current;
@@ -1159,6 +1192,7 @@ export function ChannelChat({
             const stored = await readThreadMessages(
               channel.threadId,
               runtimeAgentId,
+              { tail: INITIAL_TAIL_MESSAGES },
             );
             if (!isCurrent()) return;
             if (stored.availability === "unavailable") {
@@ -1403,6 +1437,7 @@ export function ChannelChat({
           const stored = await readThreadMessages(
             channel.threadId,
             runtimeAgentId,
+            { from: userMessageId },
           ).catch(() => null);
           if (stored?.availability === "ready") {
             landed = answeredOnly
@@ -1612,9 +1647,9 @@ export function ChannelChat({
            * 一条安全躺在收件箱里、等着被当前回合读走的消息误判成「没发出去」。
            */
           const [stored, inbox] = await Promise.all([
-            readThreadMessages(channel.threadId, runtimeAgentId).catch(
-              () => null,
-            ),
+            readThreadMessages(channel.threadId, runtimeAgentId, {
+              from: userMessageId,
+            }).catch(() => null),
             inboxState(channel.threadId).catch(() => null),
           ]);
           persisted = sendReachedServer({
@@ -1756,6 +1791,7 @@ export function ChannelChat({
           const stored = await readThreadMessages(
             channel.threadId,
             runtimeAgentId,
+            { from: userMessageId },
           );
           if (stored.availability === "unavailable") return null;
           if (!storedTurnAnswered(stored.messages as never, userMessageId))
@@ -2813,6 +2849,10 @@ export function ChannelChat({
               // Readiness is handled by `say`; deletion is the only disabled-chat state.
               disabled={!channel.active}
               messages={heldView.messages}
+              hasEarlierHistory={hasEarlierHistory}
+              earlierHistoryLoading={earlierHistoryLoading}
+              earlierHistoryFailed={earlierHistoryFailed}
+              onLoadEarlierHistory={loadEarlierHistory}
               transcriptNotice={
                 historyNotice ? (
                   <HistoryNotice

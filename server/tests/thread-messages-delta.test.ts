@@ -175,8 +175,27 @@ describe("threadMessagesDelta middleware", () => {
     expect(tailBody.partial).toBe(true);
     expect(tailBody.total).toBe(40);
     expect(tailBody.messages).toEqual(longStored.slice(-20));
+    expect(typeof tailBody.olderCursor).toBe("string");
     expect(tailBody.version).toBeUndefined();
     expect(tailBody.cursor).toBeUndefined();
+
+    const olderRes = await localApp.request(
+      `/api/conversations/threads/long1/messages?before=${encodeURIComponent(tailBody.olderCursor)}&limit=10`,
+    );
+    expect(olderRes.status).toBe(200);
+    const olderBody = await olderRes.json();
+    expect(olderBody.messages).toEqual(longStored.slice(10, 20));
+    expect(olderBody.total).toBe(40);
+    expect(olderBody.hasMore).toBe(true);
+    expect(typeof olderBody.olderCursor).toBe("string");
+
+    const oldestRes = await localApp.request(
+      `/api/conversations/threads/long1/messages?before=${encodeURIComponent(olderBody.olderCursor)}&limit=10`,
+    );
+    const oldestBody = await oldestRes.json();
+    expect(oldestBody.messages).toEqual(longStored.slice(0, 10));
+    expect(oldestBody.hasMore).toBe(false);
+    expect(oldestBody.olderCursor).toBeUndefined();
 
     // Short read where tail >= total returns full delta with version & cursor
     const fullShort = await localApp.request(
@@ -196,6 +215,46 @@ describe("threadMessagesDelta middleware", () => {
       unchanged: true,
       version: fullShortBody.version,
       cursor: fullShortBody.cursor,
+    });
+  });
+
+  test("before cursors fail closed after history edits and from reads only the requested window", async () => {
+    let windowStored = Array.from({ length: 30 }, (_, i) =>
+      user(`w${i}`, `window ${i}`),
+    );
+    const localApp = new Hono();
+    localApp.use("/api/conversations/*", threadMessagesDelta);
+    localApp.get("/api/conversations/threads/:id/messages", (c) =>
+      c.json({ messages: windowStored }),
+    );
+
+    const tailBody = await (
+      await localApp.request(
+        "/api/conversations/threads/w1/messages?since=&tail=10",
+      )
+    ).json();
+    windowStored = [user("w0", "window 0 edited"), ...windowStored.slice(1)];
+    const stale = await localApp.request(
+      `/api/conversations/threads/w1/messages?before=${encodeURIComponent(tailBody.olderCursor)}&limit=5`,
+    );
+    expect(stale.status).toBe(409);
+
+    const firstWindow = await (
+      await localApp.request(
+        "/api/conversations/threads/w1/messages?since=&from=w20",
+      )
+    ).json();
+    expect(firstWindow.start).toBe(0);
+    expect(firstWindow.messages).toEqual(windowStored.slice(20));
+    const sameWindow = await (
+      await localApp.request(
+        `/api/conversations/threads/w1/messages?since=${encodeURIComponent(firstWindow.version)}&cursor=${encodeURIComponent(firstWindow.cursor)}&from=w20`,
+      )
+    ).json();
+    expect(sameWindow).toEqual({
+      unchanged: true,
+      version: firstWindow.version,
+      cursor: firstWindow.cursor,
     });
   });
 

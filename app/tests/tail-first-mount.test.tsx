@@ -112,6 +112,72 @@ test("long transcript first paint is bounded, then catches up to the cap and sto
   );
 });
 
+test("the earlier-history pill calls the server page loader and shows its loading state", async () => {
+  let loads = 0;
+  const { container, rerender } = render(
+    wrap(
+      <ChatTranscript
+        messages={manyMessages(20)}
+        scrollKey="page-loader"
+        hasEarlierHistory
+        onLoadEarlierHistory={() => {
+          loads += 1;
+        }}
+      />,
+    ),
+  );
+  const button =
+    container.querySelector<HTMLButtonElement>(".chat-history-more");
+  expect(button?.textContent).toBe("显示更早的消息");
+  await act(async () => {
+    button?.click();
+    await settleReactWork();
+  });
+  expect(loads).toBe(1);
+
+  rerender(
+    wrap(
+      <ChatTranscript
+        messages={manyMessages(20)}
+        scrollKey="page-loader"
+        hasEarlierHistory
+        earlierHistoryLoading
+        onLoadEarlierHistory={() => {
+          loads += 1;
+        }}
+      />,
+    ),
+  );
+  const loading =
+    container.querySelector<HTMLButtonElement>(".chat-history-more");
+  expect(loading?.textContent).toBe("正在加载更早的消息…");
+  expect(loading?.disabled).toBe(true);
+});
+
+test("the mount-all event also asks for the next server history page", async () => {
+  let loads = 0;
+  const { container } = render(
+    wrap(
+      <ChatTranscript
+        messages={manyMessages(20)}
+        scrollKey="page-jump"
+        hasEarlierHistory
+        onLoadEarlierHistory={() => {
+          loads += 1;
+        }}
+      />,
+    ),
+  );
+  const viewport = container.querySelector(
+    '[data-slot="message-scroller-viewport"]',
+  );
+  await act(async () => {
+    viewport?.dispatchEvent(new Event(MOUNT_ALL_HISTORY_EVENT));
+    await settleReactWork();
+  });
+  expect(loads).toBe(1);
+});
+
 test("a transcript under the cap still mounts every row", async () => {
   const n = TAIL_FIRST_CAP - 10;
   const { container } = render(

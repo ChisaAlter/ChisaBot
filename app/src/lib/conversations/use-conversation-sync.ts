@@ -701,8 +701,14 @@ export function useConversationSync(
       reconcileTimer = setTimeout(async () => {
         if (signal.aborted || agent.isRunning || connecting) return;
         // 增量读（readStoredRows）：每轮结束后的这一次核对不再拉整份，只拉变了的尾部；请求仍是原来的 fetch。
-        const rows = await readStoredRows(threadId, undefined, (path) =>
-          tryClient(path),
+        const windowFromId = agent.messages.find(
+          (message) => message.role !== "system",
+        )?.id;
+        const rows = await readStoredRows(
+          threadId,
+          undefined,
+          (path) => tryClient(path),
+          windowFromId ? { from: windowFromId } : {},
         ).catch(() => null);
         if (signal.aborted || !rows || agent.isRunning || connecting) return;
         const decision = reconcileDecision(

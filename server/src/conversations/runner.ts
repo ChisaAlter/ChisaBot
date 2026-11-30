@@ -30,6 +30,11 @@ export type AgentRunnerConnectRequest = {
    * 不再每次都发最近 400 条。一条都对不上时照旧发封顶快照。
    */
   snapshotAfter?: readonly string[];
+  /**
+   * Browser-requested snapshot row cap for cold connects. Omitted keeps the server default;
+   * merge reconnects with snapshotAfter already send only the missing suffix.
+   */
+  snapshotLimit?: number;
 };
 export type AgentRunnerStopRequest = { threadId: string; runId?: string };
 export interface ConversationRunner {
