@@ -6,6 +6,8 @@
  * 剩余隔离名单只保留：改 `document` / 启动骨架的用例（startup-resilience）、
  * 带严格首屏或帧耗时阈值的微基准（tail-first-paint、theme-glass-perf）、
  * 以及首次 import 时一次性读取全局 `requestAnimationFrame` / `prefers-reduced-motion` 的动画测试。
+ * 用假定时器驱动跨 effect 连接生命周期的用例也单列：共享进程里其他文件并发改全局 DOM / fetch /
+ * timer 时，定时器可能根本不落在本文件注册的 window 上，失败的是测试噪声而不是产品行为。
  *
  * 用法：`bun run test:app`（会先跑 pretest:app 生成 app-config，和 `bun test` 的 pretest 一样）。
  */
@@ -27,6 +29,8 @@ const ISOLATED = [
    */
   "app/tests/message-scroll-reduced-motion.test.tsx",
   "app/tests/theme-glass-perf.test.tsx",
+  // 首次版本检查 / 自动刷新都靠 window 定时器穿过多个 effect；共享进程并发替换 DOM 或 timer 时会丢定时器。
+  "app/tests/update-banner.test.tsx",
 ];
 
 const files = [...new Glob("app/tests/**/*.test.{ts,tsx}").scanSync(".")]
