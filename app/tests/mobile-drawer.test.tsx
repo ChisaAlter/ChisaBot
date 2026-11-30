@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
+import type { CSSProperties } from "react";
+import { RosterToggle } from "@/components/layout/roster-toggle";
 import { Sidebar, SidebarProvider, useSidebar } from "@/components/ui/sidebar";
 import { settleReactWork } from "./settle-react-work";
 
@@ -23,6 +25,10 @@ const materialsCss = readFileSync(
 ).replace(/\/\*[\s\S]*?\*\//g, "");
 const noblurCss = readFileSync(
   path.join(import.meta.dir, "../src/perf-noblur.css"),
+  "utf8",
+).replace(/\/\*[\s\S]*?\*\//g, "");
+const desktopDrawerCss = readFileSync(
+  path.join(import.meta.dir, "../src/components/ui/sidebar-desktop-drawer.css"),
   "utf8",
 ).replace(/\/\*[\s\S]*?\*\//g, "");
 
@@ -50,7 +56,8 @@ let originalMatchMedia: typeof window.matchMedia;
 beforeAll(() => {
   GlobalRegistrator.register();
   originalMatchMedia = window.matchMedia;
-  // 窄窗口：useIsMobile() 为真，<Sidebar> 渲染成抽屉。
+  document.documentElement.setAttribute("data-phone", "");
+  // 窄窗口 / 手机：useIsMobile() 为真，<Sidebar> 渲染成抽屉。
   window.matchMedia = ((query: string) => ({
     matches: true,
     media: query,
@@ -65,11 +72,13 @@ beforeAll(() => {
 
 afterEach(() => {
   cleanup();
+  document.documentElement.setAttribute("data-phone", "");
 });
 
 afterAll(async () => {
   await settleReactWork();
   window.matchMedia = originalMatchMedia;
+  document.documentElement.removeAttribute("data-phone");
   GlobalRegistrator.unregister();
 });
 
@@ -86,11 +95,15 @@ function Opener() {
 }
 
 function renderDrawer() {
+  const providerStyle = { "--sidebar-width": "276px" } as CSSProperties;
   const view = render(
-    <SidebarProvider>
+    <SidebarProvider defaultOpen={false} style={providerStyle}>
       <Sidebar>
         <section className="glass-card glass-side-card">
-          <div className="side-search-row">{"search"}</div>
+          <div className="side-search-row">
+            {"search"}
+            <RosterToggle scope="app" />
+          </div>
           <div className="glass-side-scroll">{"list"}</div>
         </section>
         <div className="glass-card acct-card">{"account"}</div>
@@ -124,6 +137,34 @@ test("the drawer is one panel: the only .glass layer is the panel itself", () =>
   expect(
     panel?.querySelector('[data-testid="sidebar-drawer-close"]'),
   ).not.toBeNull();
+  expect(panel?.querySelector('[aria-label="收起机器人列表"]')).toBeNull();
+});
+
+test("a narrow desktop drawer keeps the wide rail's floating-card shell", () => {
+  document.documentElement.removeAttribute("data-phone");
+  renderDrawer();
+  const panel = drawer();
+  expect(panel).not.toBeNull();
+  expect(panel?.classList.contains("sidebar-desktop-drawer")).toBe(true);
+  expect(panel?.classList.contains("hk-drawer")).toBe(false);
+  expect(panel?.getAttribute("data-surface")).toBe("bare");
+  expect(panel?.style.getPropertyValue("--sidebar-width")).toBe(
+    "min(85vw, 276px)",
+  );
+  // 手机的右上角 × 不出现；窄桌面沿用宽屏卡片里的收起按钮（默认桌面偏好收起时也仍是“收起”）。
+  expect(
+    panel?.querySelector('[data-testid="sidebar-drawer-close"]'),
+  ).toBeNull();
+  expect(
+    panel?.querySelector('[aria-label="收起机器人列表"]'),
+  ).not.toBeNull();
+  expect(desktopDrawerCss).toContain("top: var(--glass-top, 56px);");
+  expect(desktopDrawerCss).toContain(
+    "bottom: calc(16px + env(safe-area-inset-bottom, 0px));",
+  );
+  expect(desktopDrawerCss).toContain(
+    "padding: 0 0 0 calc(16px + env(safe-area-inset-left, 0px));",
+  );
 });
 
 test("an overlay dims the page next to the open drawer", () => {

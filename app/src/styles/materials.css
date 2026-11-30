@@ -1126,11 +1126,23 @@ html :is(.jr-card, .live-panel-body) .jr-card {
 
 /* ── 光学字缘保护：仅单层轻影 0 1px 1px 作用于裸露文字，气泡/卡片/代码块/表单控件豁免 ──── */
 html.dark:not([data-material="solid"])
-  :is(.glass-shell, .rail-sheet, [data-surface="elevated"], .hk-drawer) {
+  :is(
+    .glass-shell,
+    .rail-sheet,
+    [data-surface="elevated"],
+    .hk-drawer,
+    .sidebar-desktop-drawer
+  ) {
   text-shadow: 0 1px 1px rgba(0, 0, 0, 0.34);
 }
 html:not(.dark)[data-canvas="wallpaper"]:not([data-material="solid"])
-  :is(.glass-shell, .rail-sheet, [data-surface="elevated"], .hk-drawer) {
+  :is(
+    .glass-shell,
+    .rail-sheet,
+    [data-surface="elevated"],
+    .hk-drawer,
+    .sidebar-desktop-drawer
+  ) {
   text-shadow: 0 1px 1px rgba(255, 255, 255, 0.44);
 }
 
