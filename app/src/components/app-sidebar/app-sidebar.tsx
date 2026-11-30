@@ -98,6 +98,7 @@ import {
 } from "@/lib/sidebar-search-nav";
 import { useSimpleMode } from "@/lib/simple-mode";
 import { cn } from "@/lib/utils";
+import "../layout/mini-rail.css";
 import { queryClient } from "@/query-client";
 import {
   attentionSummary,
@@ -1222,9 +1223,11 @@ function BotMiniRail({
 }) {
   return (
     <nav aria-label={"机器人"} className="glass-mini" id="chisabot-bot-list">
+      <div className="glass-mini-home">
+        <RosterToggle className="glass-mini-toggle" scope="app" />
+      </div>
       <div className="glass-card glass-mini-card" data-surface="panel">
         <div className="glass-mini-head">
-          <RosterToggle className="glass-mini-toggle" scope="app" />
           <MiniSearchButton />
           <RailTip label={"新建机器人"}>
             <button

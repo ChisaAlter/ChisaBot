@@ -16,6 +16,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { useExternalConnection } from "@/hooks";
 import { scrollIntoViewWithinAsync } from "@/lib/scroll-within";
 import { cn } from "@/lib/utils";
+import "./mini-rail.css";
 
 /**
  * The left column for settings and admin (DESIGN.md §11 左栏行 / §13).
@@ -99,10 +100,10 @@ export function SectionRail({
     return (
       <Sidebar collapsible="icon" variant="floating" {...props}>
         <nav aria-label={ariaLabel} className="glass-mini" id="chisabot-bot-list">
+          <div className="glass-mini-home">
+            <RosterToggle className="glass-mini-toggle" scope={scope} />
+          </div>
           <div className="glass-card glass-mini-card" data-surface="panel">
-            <div className="glass-mini-head">
-              <RosterToggle className="glass-mini-toggle" scope={scope} />
-            </div>
             <span aria-hidden className="glass-mini-div" />
             <div className="glass-mini-scroll">
               {groups.map((group, gi) => (

@@ -1,0 +1,62 @@
+.glass-mini {
+  position: relative;
+}
+
+.glass-mini-home {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  z-index: 2;
+  width: 40px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  translate: -50% 0;
+}
+
+.glass-mini-home .glass-mini-toggle {
+  width: 40px;
+  height: 36px;
+  border-radius: var(--r-md);
+}
+
+.glass-mini-card {
+  padding-top: 52px;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  translate: -12px 0;
+  clip-path: inset(0 100% 0 0 round 24px);
+  transition:
+    opacity var(--dur-2) var(--ease-out),
+    translate var(--glass-collapse-ms) var(--glass-collapse-ease),
+    clip-path var(--glass-collapse-ms) var(--glass-collapse-ease),
+    visibility 0s linear var(--glass-collapse-ms);
+  will-change: translate, clip-path, opacity;
+}
+
+.glass-mini:hover .glass-mini-card,
+.glass-mini:focus-within .glass-mini-card {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  translate: 0 0;
+  clip-path: inset(0 0 0 0 round 24px);
+  transition-delay: 0s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .glass-mini-card {
+    translate: none;
+    clip-path: none;
+    transition:
+      opacity var(--dur-2) linear,
+      visibility 0s linear var(--dur-2);
+  }
+
+  .glass-mini:hover .glass-mini-card,
+  .glass-mini:focus-within .glass-mini-card {
+    translate: none;
+    clip-path: none;
+  }
+}

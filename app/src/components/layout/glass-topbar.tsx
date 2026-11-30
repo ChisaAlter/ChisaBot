@@ -167,7 +167,7 @@ export function GlassTopBar({ scope = "app" }: { scope?: ShellScope }) {
           </button>
         ) : (
           <span className="glass-brand">
-            <BrandMark avatar={false} />
+            <BrandMark />
           </span>
         )}
         {PROTO_PREVIEW && !mobile && !simpleMode ? (
