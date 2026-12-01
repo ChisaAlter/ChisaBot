@@ -4548,7 +4548,7 @@ export function compactTurns(
   /** 记忆写入微胶囊提示（Memory Pill）：本轮调用了 memory_save / memory_update / memory_log 时挂在回复气泡下方。 */
   memories: Map<string, MemoryPillItem[]>;
   /**
-   * 结束了、却一个看得见的回答都没有的轮次（工具失败后没有字、只回了「---」，或在第一个字前停止）：
+   * 结束了、却一个看得见的回答都没有的轮次（工具失败后没有字、只回了「---」，或在第一个字前停止且没有任何过程行）：
    * 最后一个看得见的行 → 后面挂「这一轮没有回答」/ 停止说明；`last` = 这是最后一轮（只有它带重试）。
    */
   noAnswerAfter: Map<
@@ -4868,15 +4868,18 @@ export function compactTurns(
       !hasFailedCall;
     if (isStopped && last) stoppedAfter.add(last);
     /*
-     * CB-150：停止不是错误，但也不是回答。停止轮哪怕一个事件都没来得及产生（rest 为空），
-     * 也不能只留下「◼ 已停止」；在没有可见回答时挂同一条平静的可重试说明。服务器补写的
-     * stopped-empty-reply 说明只是解释，不算回答本身。
+     * CB-150：停止不是错误，但也不是回答。真正空着的停止轮（一个事件都没来得及产生，
+     * 或只有服务器补写的解释）不能只留下「◼ 已停止」；在没有可见回答时挂同一条平静的
+     * 可重试说明。已经开始干活的一轮不是空停止：工具 / 浏览器 / 活动 / reasoning 行哪怕稍后被
+     * 尾窗藏住，也说明这一轮有过程；它保留「已停止」标记，不能被误写成「这一轮没有回答」。
      */
+    const hasProcessRows = turn.rest.some((item) => item.kind !== "text");
     if (
       !live &&
       !answered &&
       !interjectedByNext &&
       (turn.rest.length > 0 || isStopped) &&
+      (!isStopped || !hasProcessRows) &&
       last
     )
       noAnswerAfter.set(last, {

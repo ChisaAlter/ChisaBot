@@ -385,4 +385,5 @@ test("a stopped long tool turn past the cap still shows its 已停止 mark", () 
     container.querySelector('[data-testid="turn-stopped"]'),
   ).not.toBeNull();
   expect(container.querySelector('[data-testid="chat-work-card"]')).toBeNull();
+  expect(container.textContent).not.toContain("这一轮没有回答");
 });

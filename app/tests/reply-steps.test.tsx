@@ -481,7 +481,7 @@ describe("没有看得见的回答", () => {
     expect(compact.noAnswerAfter.get("u1")).toEqual({ last: true });
   });
 
-  test("有回答、被停掉的一轮不挂", () => {
+  test("停止轮已有可见回答或工具活动：不挂「这一轮没有回答」", () => {
     const answered = compactTurns(
       [
         user("u1", "查"),
@@ -489,7 +489,7 @@ describe("没有看得见的回答", () => {
         bot("a1", "搜索出错了，换个说法再试试？"),
       ],
       false,
-      new Set(),
+      new Set(["u1"]),
     );
     expect(answered.noAnswerAfter.size).toBe(0);
     expect(answered.work.get("t1")?.quiet).toBe(false);
@@ -498,10 +498,21 @@ describe("没有看得见的回答", () => {
       false,
       new Set(["u1"]),
     );
-    expect(stopped.noAnswerAfter.get("t1")).toEqual({
+    expect(stopped.noAnswerAfter.size).toBe(0);
+    expect(stopped.stoppedAfter.has("t1")).toBe(true);
+  });
+
+  test("停止轮连工具 / 过程行都没有：仍是空停止，挂可重试说明", () => {
+    const compact = compactTurns(
+      [user("u1", "请用三段话介绍光合作用过程。")],
+      false,
+      new Set(["u1"]),
+    );
+    expect(compact.noAnswerAfter.get("u1")).toEqual({
       last: true,
       stopped: true,
     });
+    expect(compact.stoppedAfter.has("u1")).toBe(true);
   });
 
   test("NoAnswerRow：一句话 + 重试（点了走现有的重发入口）", () => {
@@ -967,7 +978,7 @@ describe("复审 #404 第四轮", () => {
     expect(ending("ask_person", undefined).noAnswerAfter.size).toBe(0);
   });
 
-  test("用户按了停止、连卡片骨架都没形成的一轮也挂可重试说明", () => {
+  test("用户按了停止、工具已经开始的一轮不算空停止", () => {
     const compact = compactTurns(
       [user("u1", "帮我做"), tool("t1", "image_generate")],
       false,
@@ -975,10 +986,8 @@ describe("复审 #404 第四轮", () => {
       undefined,
       drawsCard,
     );
-    expect(compact.noAnswerAfter.get("t1")).toEqual({
-      last: true,
-      stopped: true,
-    });
+    expect(compact.noAnswerAfter.size).toBe(0);
+    expect(compact.stoppedAfter.has("t1")).toBe(true);
   });
 
   test("render_ui 格式有误：还在跑时说会重新生成，这一轮结束了（下面挂着重试）不再这么说", () => {
