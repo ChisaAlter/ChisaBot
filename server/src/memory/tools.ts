@@ -5,6 +5,7 @@ import {
   type RunAgentInput,
 } from "@ag-ui/client";
 import { defer, from, type Observable, switchMap } from "rxjs";
+import { answerFirstGuidance } from "../agents/answer-first";
 import { markRequest } from "../agents/run-timing";
 import type { MemoryNotes } from "../memory-notes/service";
 
@@ -98,6 +99,7 @@ export class PersonalMemoryMiddleware extends Middleware {
     super();
   }
   run(input: RunAgentInput, next: AbstractAgent): Observable<BaseEvent> {
+    const answerFirst = answerFirstGuidance(input.messages);
     return defer(() => {
       markRequest("memory-start");
       const resolveGroup = async () => {
@@ -131,8 +133,15 @@ export class PersonalMemoryMiddleware extends Middleware {
                     },
                   ]
                 : []),
+              {
+                id: "chisabot:answer-first",
+                role: "system" as const,
+                content: answerFirst,
+              },
               ...input.messages.filter(
-                (message) => message.id !== "chisabot:personal-memory",
+                (message) =>
+                  message.id !== "chisabot:personal-memory" &&
+                  message.id !== "chisabot:answer-first",
               ),
             ],
             context: [

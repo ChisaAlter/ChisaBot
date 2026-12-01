@@ -94,7 +94,11 @@ test("disabled or deleted memory removes stale replayed context", async () => {
     value: "deleted fact",
   });
   const next = await run(async () => "", request);
-  expect(next?.messages).toHaveLength(1);
+  expect(next?.messages.map((message) => message.id)).toEqual([
+    "chisabot:answer-first",
+    "user",
+  ]);
+  expect(JSON.stringify(next?.messages)).not.toContain("deleted fact");
   expect(next?.context).toHaveLength(0);
 });
 test("personal memory retains Automatic Learning catalog and tool authority", async () => {

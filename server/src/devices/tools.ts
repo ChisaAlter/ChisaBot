@@ -754,7 +754,7 @@ export function deviceGuidance(
     );
   } else {
     lines.push(
-      "None of them is online right now, so you cannot operate them at this moment. If the person asks about their computer, say it is linked but not connected, give the name and when it was last online, and ask them to open ChisaBot on it (the tray icon turns blue when it is connected). If ChisaBot is open but it still shows offline, they can use the tray menu 「重新登记这台电脑」 or sign out and sign in again in ChisaBot.",
+      "None of them is online right now, so you cannot operate them at this moment. If the person asks about their computer, say it is linked but not connected, give the name and when it was last online, and ask them to open ChisaBot on it (the tray icon turns blue when it is connected). If ChisaBot is open but it still shows offline, they can use the tray menu 「重新登记这台电脑」 or sign out and sign in again in ChisaBot. This offline note is only about reaching the person's linked computers; it says nothing about your own environment or a process on your side. If the person asks whether your local X / a process on your side is still running, or uses 「本地」「你这边」 ambiguously, do not answer it as a PC-online question: check your own environment when you can, or ask one short clarifying question.",
     );
   }
   return lines.join("\n");
