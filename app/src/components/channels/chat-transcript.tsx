@@ -205,6 +205,7 @@ import { CHAT_FILE_URL_PREFIX } from "../../../../shared/chat-files";
 import { splitChatOrigin } from "../../../../shared/chat-origin";
 import { LOCAL_AGENT_RESULT_MARKER } from "../../../../shared/local-agents";
 import { SCHEDULE_MARKER } from "../../../../shared/schedules";
+import { isStoppedEmptyReplyId } from "../../../../shared/stopped-reply";
 import {
   BrowserActivity,
   groupBrowserSteps,
@@ -3009,7 +3010,7 @@ function assertNever(_item: never): null {
  * 历史里最后一轮是不是「人说了、后面什么都没有」——刷新之后错误卡和「重试」据此重建（P1，2026-10-20）。
  *
  * 只认最后一条：中间那些「人发了、没人回」的老消息不逐条弹卡（那是历史，重发从最后一条开始）。
- * 还在跑、有排队消息、有「已停止」标记、或者这一轮本来是服务器放的（定时任务 / 任务结果）都不算。
+ * 还在跑、有排队消息、或者这一轮本来是服务器放的（定时任务 / 任务结果）都不算；有「已停止」标记时也不算红色失败尾巴——空停止轮由 compactTurns 挂同位置的平静说明。
  * 纯函数，单测直接喂列表。
  */
 export function unansweredTurn(
@@ -4087,11 +4088,13 @@ function ChatTranscriptImpl({
           messageId={`${item.id}:no-answer`}
         >
           <NoAnswerRow
+            explained={noAnswer?.explained}
             onRetry={noAnswer?.last && !live ? onRetryUnanswered : undefined}
+            stopped={noAnswer?.stopped}
           />
         </MessageScrollerItem>
       ) : null,
-      stoppedHere ? (
+      stoppedHere && !noAnswer?.stopped ? (
         <MessageScrollerItem
           key={`${item.id}:stopped`}
           messageId={`${item.id}:stopped`}
@@ -4545,10 +4548,13 @@ export function compactTurns(
   /** 记忆写入微胶囊提示（Memory Pill）：本轮调用了 memory_save / memory_update / memory_log 时挂在回复气泡下方。 */
   memories: Map<string, MemoryPillItem[]>;
   /**
-   * 结束了、没被停掉、却一个看得见的回答都没有的轮次（工具失败后没有字、只回了「---」，回复显示①）：
-   * 最后一个看得见的行 → 后面挂「这一轮没有回答」；`last` = 这是最后一轮（只有它带重试）。
+   * 结束了、却一个看得见的回答都没有的轮次（工具失败后没有字、只回了「---」，或在第一个字前停止且没有任何过程行）：
+   * 最后一个看得见的行 → 后面挂「这一轮没有回答」/ 停止说明；`last` = 这是最后一轮（只有它带重试）。
    */
-  noAnswerAfter: Map<string, { last: boolean }>;
+  noAnswerAfter: Map<
+    string,
+    { last: boolean; stopped?: boolean; explained?: boolean }
+  >;
   /** 正在跑的那一轮里的工具调用 id：其余的调用所在的那一轮都已经结束（TranscriptToolCall 据此把卡住的骨架换成「没有完成」）。 */
   liveTools: Set<string>;
   /** 正在跑的那一轮的 key（开启它的那条消息 id，同干活卡的 `key`）；不在跑为 null。胶囊的秒数按它记开始时间。 */
@@ -4566,7 +4572,10 @@ export function compactTurns(
   const work = new Map<string, WorkEntry>();
   const replyTo = new Map<string, ReplyTarget>();
   const memories = new Map<string, MemoryPillItem[]>();
-  const noAnswerAfter = new Map<string, { last: boolean }>();
+  const noAnswerAfter = new Map<
+    string,
+    { last: boolean; stopped?: boolean; explained?: boolean }
+  >();
   const liveTools = new Set<string>();
   const endsResponse = new Set<string>();
   const turnCopyText = new Map<string, string>();
@@ -4830,15 +4839,20 @@ export function compactTurns(
         }
       }
     }
+    const visibleAnswerTexts = visibleBotTexts.filter(
+      (item) => !isStoppedEmptyReplyId(item.id),
+    );
     const answered =
       final !== null ||
+      visibleAnswerTexts.some(
+        (item) => (restIndex.get(item) ?? -1) > lastWorkAt,
+      ) ||
       turn.rest.some(
         (item) =>
           !hidden.has(item.id) &&
           (item.kind === "tool" || item.kind === "activity") &&
           drawsCard(item, live),
-      ) ||
-      (lastWorkAt === -1 && visibleBotTexts.length > 0);
+      );
     const entry = workAnchor === null ? undefined : work.get(workAnchor);
     if (entry) entry.answered = answered;
     const visible = [...turn.users, ...turn.rest].filter(
@@ -4853,15 +4867,30 @@ export function compactTurns(
       personTextsOf(nextTurn.users).length > 0 &&
       !hasFailedCall;
     if (isStopped && last) stoppedAfter.add(last);
+    /*
+     * CB-150：停止不是错误，但也不是回答。真正空着的停止轮（一个事件都没来得及产生，
+     * 或只有服务器补写的解释）不能只留下「◼ 已停止」；在没有可见回答时挂同一条平静的
+     * 可重试说明。已经开始干活的一轮不是空停止：工具 / 浏览器 / 活动 / reasoning 行哪怕稍后被
+     * 尾窗藏住，也说明这一轮有过程；它保留「已停止」标记，不能被误写成「这一轮没有回答」。
+     */
+    const hasProcessRows = turn.rest.some((item) => item.kind !== "text");
     if (
       !live &&
-      !isStopped &&
       !answered &&
       !interjectedByNext &&
-      turn.rest.length > 0 &&
+      (turn.rest.length > 0 || isStopped) &&
+      (!isStopped || !hasProcessRows) &&
       last
     )
-      noAnswerAfter.set(last, { last: index === turns.length - 1 });
+      noAnswerAfter.set(last, {
+        last: index === turns.length - 1,
+        ...(isStopped ? { stopped: true } : {}),
+        ...(turn.rest.some(
+          (item) => item.kind === "text" && isStoppedEmptyReplyId(item.id),
+        )
+          ? { explained: true }
+          : {}),
+      });
     if (!live && last && fallbacks?.size) {
       const notice = turn.users
         .map((user) => fallbacks.get(turnOf(user)))

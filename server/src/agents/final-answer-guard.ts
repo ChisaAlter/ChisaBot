@@ -4,6 +4,10 @@ import { EventType } from "@ag-ui/client";
 import { Observable } from "rxjs";
 import { TOOL_STOPPED_ZH } from "../confirmations/context";
 import { REFUSAL_MARKER } from "../plugins/tools";
+import {
+  STOPPED_EMPTY_REPLY_TEXT,
+  stoppedEmptyReplyMessageId,
+} from "../../../shared/stopped-reply";
 
 /**
  * 工具失败之后，这一轮一定要有一句话（Hark 对比 A4，2026-10-29）。
@@ -58,6 +62,36 @@ export function finalAnswerFor(failure: Failure): string {
   return `抱歉，这一轮没能给出回答：「${step}」这一步失败了${why}。${hint}`;
 }
 
+const MEANINGFUL_TEXT_RE = /[^\s\-*_=~.·•…。—–─━]/u;
+
+function hasMeaningfulText(delta: unknown): boolean {
+  return typeof delta === "string" && MEANINGFUL_TEXT_RE.test(delta);
+}
+
+/**
+ * The terminal forms a deliberate Stop takes in the two runtimes. An interrupt outcome is not in
+ * this list: it means the turn is waiting for a person, not that it ended.
+ */
+function stoppedTerminal(event: BaseEvent & Record<string, unknown>): boolean {
+  if (event.type === EventType.RUN_FINISHED) {
+    const outcome = event.outcome;
+    return (
+      typeof outcome === "object" &&
+      outcome !== null &&
+      (outcome as { type?: unknown }).type === "cancelled"
+    );
+  }
+  if (event.type !== EventType.RUN_ERROR) return false;
+  const code = typeof event.code === "string" ? event.code : "";
+  const message = typeof event.message === "string" ? event.message : "";
+  return (
+    code === "DSH_RUN_CANCELLED" ||
+    message === "This run was stopped." ||
+    message.startsWith("This run was stopped before admission") ||
+    message.startsWith("用户已停止这一轮")
+  );
+}
+
 export function guaranteeFinalAnswer(
   source: Observable<BaseEvent>,
 ): Observable<BaseEvent> {
@@ -66,6 +100,24 @@ export function guaranteeFinalAnswer(
     let failure: Failure | null = null;
     let pendingCall = false;
     let spoke = false;
+    let spokeAny = false;
+    let stopNoticeWritten = false;
+    const writeText = (messageId: string, delta: string) => {
+      subscriber.next({
+        type: EventType.TEXT_MESSAGE_START,
+        messageId,
+        role: "assistant",
+      } as BaseEvent);
+      subscriber.next({
+        type: EventType.TEXT_MESSAGE_CONTENT,
+        messageId,
+        delta,
+      } as BaseEvent);
+      subscriber.next({
+        type: EventType.TEXT_MESSAGE_END,
+        messageId,
+      } as BaseEvent);
+    };
     const subscription = source.subscribe({
       next: (event) => {
         const e = event as BaseEvent & Record<string, unknown>;
@@ -85,32 +137,37 @@ export function guaranteeFinalAnswer(
           case EventType.TEXT_MESSAGE_CONTENT:
           case EventType.TEXT_MESSAGE_CHUNK:
             if (typeof e.delta === "string" && e.delta.trim()) spoke = true;
+            if (hasMeaningfulText(e.delta)) spokeAny = true;
             break;
-          case EventType.RUN_FINISHED:
-            if (
+          case EventType.RUN_ERROR:
+          case EventType.RUN_FINISHED: {
+            if (stoppedTerminal(e) && !spokeAny && !stopNoticeWritten) {
+              /*
+               * CB-150: a deliberate Stop is not an error, but it is also not an answer. When the
+               * turn is ending before the first visible token, write the one honest sentence now —
+               * in band, before the terminal event — so live replay, reload and other clients all
+               * have a body instead of a bare「已停止」mark.
+               */
+              stopNoticeWritten = true;
+              writeText(
+                stoppedEmptyReplyMessageId(String(e.runId ?? randomUUID())),
+                STOPPED_EMPTY_REPLY_TEXT,
+              );
+            } else if (
+              event.type === EventType.RUN_FINISHED &&
               failure &&
               !spoke &&
               !pendingCall &&
               !e.outcome &&
               !e.interrupt
             ) {
-              const messageId = `final-answer-${randomUUID()}`;
-              subscriber.next({
-                type: EventType.TEXT_MESSAGE_START,
-                messageId,
-                role: "assistant",
-              } as BaseEvent);
-              subscriber.next({
-                type: EventType.TEXT_MESSAGE_CONTENT,
-                messageId,
-                delta: finalAnswerFor(failure),
-              } as BaseEvent);
-              subscriber.next({
-                type: EventType.TEXT_MESSAGE_END,
-                messageId,
-              } as BaseEvent);
+              writeText(
+                `final-answer-${randomUUID()}`,
+                finalAnswerFor(failure),
+              );
             }
             break;
+          }
         }
         subscriber.next(event);
       },
