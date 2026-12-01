@@ -22,7 +22,10 @@ import { emitToolImage } from "../conversations/tool-images";
 import { type GrantedTool, REFUSAL_MARKER } from "../plugins/tools";
 import { sanitizeDesktopSnapshotForModel } from "./desktop-snapshot-store";
 import { type DeviceHub, DeviceRefusedError } from "./hub";
+import { agoText, offlineDeviceRefusal } from "./offline-recovery";
 import { type DeviceRecord, type DeviceStore, fullAccessActive } from "./store";
+
+export { agoText } from "./offline-recovery";
 
 /** 机器人工作区（服务器上的云端电脑）：device_upload / device_download 用它读写。 */
 export type DeviceWorkspace = {
@@ -34,8 +37,8 @@ export type DeviceWorkspace = {
  * 把设备节点的能力变成机器人工具（docs/pc-node.md §7）。
  *
  * 设备属于账号，不属于某个机器人：这次运行的人名下的每台在线设备，这个人的任何机器人都能用。
- * 调用方 index.ts 传入这个人名下全部未撤销的设备：一台都没有 → 不给工具；有但都离线 → 只给 device_list
- * （只读，用来如实回答「电脑离线」）；至少一台在线 → 全套。不论哪种，都带一段提示词（{@link deviceGuidance}），
+ * 调用方 index.ts 传入这个人名下全部未撤销的设备：一台都没有 → 不给工具；有但都离线 → 能力允许的常用操作工具仍保留，
+ * 调用时立刻返回带设备名、最后在线时间和下一步的结构化拒绝（不向设备发调用）；至少一台在线 → 在线设备的全套。不论哪种，都带一段提示词（{@link deviceGuidance}），
  * 告诉机器人用户的电脑已关联、现在是否在线、开了哪些能力。不再有「按机器人勾选」这一层；安全边界仍是每台设备
  * 自己的能力开关（默认全关）、允许的文件夹、审批、紧急停止和审计，全部在 hub 里。
  * 每次执行都重新读设备（开关可能刚被改过）。多台在线时用 deviceId 选（id 或名称）；只有一台在线时可省略。
@@ -46,7 +49,7 @@ const deviceId = z
   .min(1)
   .optional()
   .describe(
-    "目标设备：设备 id 或设备名称（见 device_list）。只有一台在线设备时可以省略；多台在线时必须指定。",
+    "目标设备：设备 id 或设备名称（见 device_list）。只有一台已关联设备时可以省略；多台在线时必须指定。",
   );
 
 const schemas = {
@@ -553,7 +556,20 @@ export async function resolveDevice(
   }
   const online = owned.filter((device) => isOnline(device.id));
   if (online.length === 1) return online[0] as DeviceRecord;
-  if (online.length === 0) return "用户名下现在没有在线的设备。";
+  if (online.length === 0) {
+    /*
+     * 只有一台已关联电脑时，省略 deviceId 也应解析到它：离线拒绝由调用路径给出，
+     * 而不是伪装成「工具不存在」。多台离线则仍必须让模型明确选一台。
+     */
+    if (owned.length === 1) return owned[0] as DeviceRecord;
+    const states = owned
+      .map(
+        (device) =>
+          `「${device.name}」(${device.id}) 最后在线：${agoText(device.lastSeenAt)}`,
+      )
+      .join("；");
+    return `用户名下现在没有在线的设备（${states}）。请先让对应电脑上的 ChisaBot 桌面客户端连上线（托盘图标变蓝）；如果已经打开仍显示离线，用托盘菜单「重新登记这台电脑」或重新登录。`;
+  }
   return `现在有 ${online.length} 台设备在线，请用 deviceId 指定是哪一台。`;
 }
 
@@ -667,19 +683,6 @@ function contentPreview(
   ].join("\n");
 }
 
-/** 「3 分钟前」「约 15 小时前」「2 天前」；没有记录时「从未连接过」。服务器不知道用户时区，所以只说相对时间。 */
-export function agoText(iso: string | null, now = Date.now()) {
-  if (!iso) return "从未连接过";
-  const ms = now - Date.parse(iso);
-  if (!Number.isFinite(ms) || ms < 0) return "刚刚";
-  const minutes = Math.round(ms / 60_000);
-  if (minutes < 1) return "刚刚";
-  if (minutes < 60) return `${minutes} 分钟前`;
-  const hours = Math.round(minutes / 60);
-  if (hours < 48) return `约 ${hours} 小时前`;
-  return `${Math.round(hours / 24)} 天前`;
-}
-
 function platformName(platform: string) {
   return platform === "win32"
     ? "Windows"
@@ -754,7 +757,7 @@ export function deviceGuidance(
     );
   } else {
     lines.push(
-      "None of them is online right now, so you cannot operate them at this moment. If the person asks about their computer, say it is linked but not connected, give the name and when it was last online, and ask them to open ChisaBot on it (the tray icon turns blue when it is connected). If ChisaBot is open but it still shows offline, they can use the tray menu 「重新登记这台电脑」 or sign out and sign in again in ChisaBot. This offline note is only about reaching the person's linked computers; it says nothing about your own environment or a process on your side. If the person asks whether your local X / a process on your side is still running, or uses 「本地」「你这边」 ambiguously, do not answer it as a PC-online question: check your own environment when you can, or ask one short clarifying question.",
+      "None of them is online right now, so you cannot operate them at this moment. Operate device_* tools may still be visible for capabilities the person enabled; calling one while the computer is offline returns a structured refusal with the computer name, last-seen time and next step. Never invent «tools are not loaded / not registered» as the reason, and do not retry the same operate call while the computer is still offline. If the person asks about their computer, say it is linked but not connected, give the name and when it was last online, and ask them to open ChisaBot on it (the tray icon turns blue when it is connected). If ChisaBot is open but it still shows offline, they can use the tray menu 「重新登记这台电脑」 or sign out and sign in again in ChisaBot; if they are already at that computer, they can do the local step there. This offline note is only about reaching the person's linked computers; it says nothing about your own environment or a process on your side. If the person asks whether your local X / a process on your side is still running, or uses 「本地」「你这边」 ambiguously, do not answer it as a PC-online question: check your own environment when you can, or ask one short clarifying question.",
     );
   }
   return lines.join("\n");
@@ -778,6 +781,12 @@ export function deviceTools(options: {
   if (!pcDevices.length) return [];
   const botName = options.botName ?? null;
   const onlineDevices = pcDevices.filter((device) => hub.isOnline(device.id));
+  /*
+   * 全部离线时仍按离线设备已打开的能力注册常用操作工具：调用会得到结构化离线拒绝，
+   * 而不是从工具列表里消失后被模型误说成「没加载」。只要有一台在线，注册面仍只看在线设备，
+   * 离线的另一台不会因此扩大能力。
+   */
+  const capabilityDevices = onlineDevices.length ? onlineDevices : pcDevices;
   const guidance = deviceGuidance(pcDevices, (id) => hub.isOnline(id));
 
   const roster = pcDevices
@@ -844,6 +853,9 @@ export function deviceTools(options: {
     if (typeof picked === "string")
       return `${REFUSAL_MARKER} ${picked} 可用设备：${roster}`;
     const device = picked;
+    if (!hub.isOnline(device.id)) {
+      return `${REFUSAL_MARKER} ${offlineDeviceRefusal(device)}`;
+    }
     const conversationId = currentConfirmTurn()?.threadId;
     try {
       const result = await hub.invoke({
@@ -911,7 +923,7 @@ export function deviceTools(options: {
     const capability = capabilityFor(operation, args);
     return (
       !capability ||
-      onlineDevices.some(
+      capabilityDevices.some(
         (device) =>
           fullAccessActive(device) || device.capabilities[capability] !== "off",
       )
@@ -986,13 +998,6 @@ export function deviceTools(options: {
       },
     },
   ];
-
-  // 有关联设备但都不在线：只留 device_list（只读），让机器人能如实说「电脑已关联，但现在离线」，
-  // 而不是因为什么工具都没有就说「我看不到你的电脑」。操作类工具等设备上线后才出现。
-  if (!onlineDevices.length)
-    return tools
-      .filter((tool) => tool.name === "device_list")
-      .map((tool) => ({ ...tool, guidance, initiator: options.initiator }));
 
   if (enabledAnywhere("shell"))
     tools.push(

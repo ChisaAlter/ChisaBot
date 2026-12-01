@@ -1,11 +1,18 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  test,
+} from "bun:test";
 import type { BaseEvent, RunAgentInput } from "@ag-ui/client";
 import { EventType } from "@ag-ui/client";
 import { z } from "zod";
 import { buildAgents, type RuntimeModel } from "../src/conversation-runtime";
 import { type GrantedTool, REFUSAL_MARKER } from "../src/plugins/tools";
 import { searchQueryForUrl, type WebIo, webTools } from "../src/web/tools";
-import { createModelFixture } from "./support/model-fixture";
+import { createModelFixture, modelMessages } from "./support/model-fixture";
 
 /**
  * Hark 对比 #12（A4，2026-10-29）：「帮我总结这个网页 <维基>」第一次整轮没有回答。
@@ -76,18 +83,28 @@ async function runOnce(tool: GrantedTool): Promise<BaseEvent[]> {
   return events;
 }
 
-const failingFetch = (result: string): GrantedTool => ({
-  ref: "web/web_fetch",
-  name: "web_fetch",
-  description: "读取一个公开网址的内容。",
-  parameters: z.object({ url: z.string() }),
+const failingTool = (
+  name: string,
+  result: string,
+  description = "合成失败工具。",
+): GrantedTool => ({
+  ref: `synthetic/${name}`,
+  name,
+  description,
+  parameters: z.object({}).catchall(z.unknown()),
   execute: async () => result,
+});
+
+const failingFetch = (result: string): GrantedTool => ({
+  ...failingTool("web_fetch", result, "读取一个公开网址的内容。"),
+  ref: "web/web_fetch",
 });
 
 describe("一个工具步骤失败之后，这一轮仍然有回答", () => {
   const llm = createModelFixture();
   const originalBase = process.env.OPENAI_BASE_URL;
   let secondStep = "";
+  let firstToolName = "web_fetch";
 
   beforeAll(async () => {
     process.env.OPENAI_BASE_URL = await llm.start();
@@ -98,17 +115,20 @@ describe("一个工具步骤失败之后，这一轮仍然有回答", () => {
     });
     llm.rules.push({
       match: /总结这个网页/,
-      reply: {
+      reply: () => ({
         content: "我先读一下网页内容。",
         toolCalls: [
           {
             id: "call_fetch_12",
-            name: "web_fetch",
+            name: firstToolName,
             arguments: JSON.stringify({ url: URL_12 }),
           },
         ],
-      },
+      }),
     });
+  });
+  beforeEach(() => {
+    firstToolName = "web_fetch";
   });
   afterAll(async () => {
     if (originalBase === undefined) delete process.env.OPENAI_BASE_URL;
@@ -131,6 +151,73 @@ describe("一个工具步骤失败之后，这一轮仍然有回答", () => {
     expect(answer).toContain("请求超时");
     // 补的是一条普通回答，下面没有「重试」按钮（只有错误卡上有），不能叫人去点它。
     expect(answer).not.toContain("重试");
+
+    const secondRequest = llm.requests.at(-1);
+    const toolMessage = modelMessages(secondRequest!.body).find(
+      (message) => message.role === "tool",
+    );
+    const seenByModel = String(toolMessage?.content ?? "");
+    expect(seenByModel).toContain("【系统提示：工具失败恢复】");
+    expect(seenByModel).toContain("失败原因");
+    expect(seenByModel).toContain("下一步");
+    expect(seenByModel).toContain("请求超时");
+  });
+
+  test("离线设备拒绝后模型返回空内容：最终答复仍说明电脑、原因和下一步", async () => {
+    secondStep = "";
+    firstToolName = "device_run_shell";
+    const events = await runOnce(
+      failingTool(
+        "device_run_shell",
+        `${REFUSAL_MARKER} 「书房电脑」当前离线（最后在线：24 分钟前），这一步没有执行。\n下一步：请在这台电脑上打开 ChisaBot 桌面客户端，等托盘图标变蓝后再试。`,
+      ),
+    );
+    const answer = textAfterLastToolResult(events);
+    expect(answer).toContain("在用户的电脑上运行命令");
+    expect(answer).toContain("书房电脑");
+    expect(answer).toContain("离线");
+    expect(answer).toContain("打开 ChisaBot 桌面客户端");
+    expect(answer).toContain("托盘图标变蓝");
+    expect(answer).toContain("重新登记这台电脑");
+  });
+
+  test("只说离线 / 工具没加载而没有下一步：最终答复被补足，不停留在半截事实", async () => {
+    secondStep = "书房电脑现在离线（最后在线：24 分钟前），设备工具用不了。";
+    firstToolName = "device_open";
+    const events = await runOnce(
+      failingTool(
+        "device_open",
+        `${REFUSAL_MARKER} 「书房电脑」当前离线（最后在线：24 分钟前），这一步没有执行。\n下一步：请在这台电脑上打开 ChisaBot 桌面客户端，等托盘图标变蓝后再试。`,
+      ),
+    );
+    const answer = textAfterLastToolResult(events);
+    expect(answer).toContain(secondStep);
+    expect(answer).toContain("打开 ChisaBot 桌面客户端");
+    expect(answer).toContain("重新登记这台电脑");
+  });
+
+  test("失败后的完整离线答复已经有原因和下一步：不重复补话", async () => {
+    secondStep =
+      "书房电脑现在离线（最后在线：24 分钟前），所以远程打开失败。请先在这台电脑上打开 ChisaBot 桌面客户端，等托盘图标变蓝后再让我试；若已经打开仍离线，用托盘菜单「重新登记这台电脑」。";
+    firstToolName = "device_open";
+    const events = await runOnce(
+      failingTool(
+        "device_open",
+        `${REFUSAL_MARKER} 「书房电脑」当前离线（最后在线：24 分钟前），这一步没有执行。`,
+      ),
+    );
+    expect(textAfterLastToolResult(events)).toBe(secondStep);
+  });
+
+  test("工具成功且没有失败步骤：不追加任何工具失败兜底", async () => {
+    secondStep = "命令已经跑完。";
+    firstToolName = "device_run_shell";
+    const success: GrantedTool = {
+      ...failingTool("device_run_shell", JSON.stringify({ exitCode: 0 })),
+      execute: async () => JSON.stringify({ exitCode: 0 }),
+    };
+    const events = await runOnce(success);
+    expect(textAfterLastToolResult(events)).toBe(secondStep);
   });
 
   test("模型自己解释了失败：不重复补话", async () => {

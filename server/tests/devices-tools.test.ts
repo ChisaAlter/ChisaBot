@@ -141,21 +141,55 @@ describe("the bot knows whether the person's computer is linked and online (2026
     expect(deviceGuidance([], () => false)).toBe("");
   });
 
-  test("linked but offline: only the read-only device_list, with guidance saying it is offline", async () => {
+  test("linked but offline: enabled operate tools stay callable as structured offline refusals", async () => {
     const seen = new Date(Date.now() - 15 * 3600_000).toISOString();
     const tools = all([record({ lastSeenAt: seen })], [])();
-    expect(tools.map((tool) => tool.name)).toEqual(["device_list"]);
+    const names = tools.map((tool) => tool.name);
+    expect(names).toContain("device_list");
+    expect(names).toContain("device_system_info");
+    expect(names).toContain("device_clipboard");
     const guidance = toolCarriedGuidance(tools).join("\n");
     expect(guidance).toContain("书房电脑");
     expect(guidance).toContain("offline");
     expect(guidance).toContain("约 15 小时前");
     expect(guidance).toContain("ChisaBot desktop app");
-    const list = JSON.parse(String(await tools[0]!.execute({})));
+    expect(guidance).toContain("Never invent");
+    const listTool = tools.find((tool) => tool.name === "device_list");
+    const list = JSON.parse(String(await listTool!.execute({})));
     expect(list.devices[0]).toMatchObject({
       deviceId: "dev_1",
       online: false,
       lastSeen: "约 15 小时前",
     });
+  });
+
+  test("offline operate refusal names the computer, last-seen time and next step without invoking the device", async () => {
+    const seen = new Date(Date.now() - 24 * 60_000).toISOString();
+    const device = record({
+      capabilities: { ...defaultCapabilities(), shell: "allow" },
+      lastSeenAt: seen,
+    });
+    const { store, hub, calls } = harness([device], []);
+    const tools = deviceTools({
+      store,
+      hub,
+      botId: "bot-a",
+      actorId: "u1",
+      devices: [device],
+    });
+    const shell = tools.find((tool) => tool.name === "device_run_shell");
+    expect(shell).toBeDefined();
+    const out = String(await shell!.execute({ command: "Start-Process uu" }));
+    expect(out).toContain("Refused.");
+    expect(out).toContain("「书房电脑」当前离线");
+    expect(out).toContain("最后在线：24 分钟前");
+    expect(out).toContain("打开 ChisaBot 桌面客户端");
+    expect(out).toContain("托盘图标变蓝");
+    expect(out).toContain("重新登记这台电脑");
+    expect(out).toContain("直接在电脑本地处理");
+    expect(out).not.toContain("工具未注册");
+    expect(out).not.toContain("没有加载");
+    expect(calls).toEqual([]);
   });
 
   test("online: guidance says yes, names the enabled capabilities, and tells the bot not to deny it", () => {

@@ -5,6 +5,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import type { DshHostClient } from "../../../runtime/dsh/src/client.mjs";
 import type { RuntimeToolIdentity } from "../../../shared/conversations";
+import { withToolFailureRecovery } from "../agents/tool-failure-recovery";
 import {
   type ApprovalContinuation,
   ApprovalRefusedError,
@@ -328,9 +329,9 @@ export function createDshToolGateway(
     const cleanupCallAbort = () => {
       run.signal.removeEventListener("abort", forwardRunAbort);
     };
-    const executionPromise = Promise.resolve().then(() => {
+    const executionPromise = Promise.resolve().then(async () => {
       callAbort.signal.throwIfAborted();
-      return withToolImageCollector(
+      const collected = await withToolImageCollector(
         {
           supportsImages: run.supportsImages ?? false,
           ...(run.describeImage ? { describeImage: run.describeImage } : {}),
@@ -356,6 +357,10 @@ export function createDshToolGateway(
             ),
           ),
       );
+      const content = withToolFailureRecovery(input.name, collected.content);
+      return content === collected.content
+        ? collected
+        : { ...collected, content };
     });
     const settleFailure = async (error: unknown) => {
       const message = publicErrorMessage(error, "工具执行失败。");
@@ -368,7 +373,13 @@ export function createDshToolGateway(
         throw error;
       }
       if (!invoked || tool.effect === "read" || isPreEffectFailure(error)) {
-        const result = { content: `工具未完成：${message}`, error: message };
+        const result = {
+          content: withToolFailureRecovery(
+            input.name,
+            `工具未完成：${message}`,
+          ),
+          error: message,
+        };
         await operations.settle(claim.id, "failed", result);
         return result;
       }

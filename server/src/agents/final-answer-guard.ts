@@ -2,12 +2,16 @@ import { randomUUID } from "node:crypto";
 import type { BaseEvent } from "@ag-ui/client";
 import { EventType } from "@ag-ui/client";
 import { Observable } from "rxjs";
-import { TOOL_STOPPED_ZH } from "../confirmations/context";
-import { REFUSAL_MARKER } from "../plugins/tools";
 import {
   STOPPED_EMPTY_REPLY_TEXT,
   stoppedEmptyReplyMessageId,
 } from "../../../shared/stopped-reply";
+import {
+  failureReplyComplete,
+  finalAnswerForFailure,
+  type ToolFailure,
+  toolFailureOf,
+} from "./tool-failure-recovery";
 
 /**
  * 工具失败之后，这一轮一定要有一句话（Hark 对比 A4，2026-10-29）。
@@ -16,50 +20,12 @@ import {
  * 这一轮以 RUN_FINISHED 结束，界面只剩「这一轮没有收到回答」。模型拿到失败结果后大多会自己解释，
  * 但不是每次都会；运行链路里也没有任何兜底，于是偶发地出现整轮空回复。
  *
- * 这里只管一种情况：这一轮最后一个工具结果是失败（`Refused.` / `Error:`，不含用户自己按停止），
- * 而它之后没有任何回答文字就结束了。此时在 RUN_FINISHED 之前补一条说清原因的回答，
- * 而不是让人对着空白猜。其余情况（成功的工具之后不说话的后台回合、等审批、交给浏览器的工具）原样放行。
+ * 这里管两种半截结局：工具失败后模型完全不说话，或只留下「电脑离线 / 工具没加载」这种没有下一步的话。
+ * 此时在 RUN_FINISHED 之前补一条说清原因和下一步的回答，而不是让人对着「N 步失败」猜。
+ * 同一工具后来成功重试时，它的旧失败从兜底候选里清掉；用户自己按停止仍走 CB-150 的停止说明，原样放行。
  */
-const STEP_NAMES: Record<string, string> = {
-  web_fetch: "读取网页",
-  web_search: "联网搜索",
-};
-
-type Failure = { name: string; reason: string };
-
-/** 工具结果在事件里是 JSON 编码过的（字符串结果外面多一层引号）。 */
-function unwrap(content: unknown): string {
-  if (typeof content !== "string") return "";
-  if (!content.startsWith('"')) return content;
-  try {
-    const parsed: unknown = JSON.parse(content);
-    return typeof parsed === "string" ? parsed : content;
-  } catch {
-    return content;
-  }
-}
-
-function failureOf(name: string, content: unknown): Failure | null {
-  const text = unwrap(content).trim();
-  const marker = text.startsWith(REFUSAL_MARKER)
-    ? REFUSAL_MARKER
-    : text.startsWith("Error:")
-      ? "Error:"
-      : null;
-  if (!marker) return null;
-  if (text.includes(TOOL_STOPPED_ZH)) return null;
-  const reason = text.slice(marker.length).split("\n")[0]?.trim().slice(0, 120);
-  return { name, reason: reason ?? "" };
-}
-
-export function finalAnswerFor(failure: Failure): string {
-  const step = STEP_NAMES[failure.name] ?? failure.name;
-  const why = failure.reason ? `（${failure.reason}）` : "";
-  const hint =
-    failure.name === "web_fetch"
-      ? "可能是网站暂时连不上。再发一次试试，或者把网页内容直接贴给我。"
-      : "再发一次试试。";
-  return `抱歉，这一轮没能给出回答：「${step}」这一步失败了${why}。${hint}`;
+export function finalAnswerFor(failure: ToolFailure): string {
+  return finalAnswerForFailure(failure);
 }
 
 const MEANINGFUL_TEXT_RE = /[^\s\-*_=~.·•…。—–─━]/u;
@@ -97,9 +63,10 @@ export function guaranteeFinalAnswer(
 ): Observable<BaseEvent> {
   return new Observable<BaseEvent>((subscriber) => {
     const names = new Map<string, string>();
-    let failure: Failure | null = null;
+    /** 按工具名记住尚未被同一工具成功重试覆盖的失败；顺序表示最近一次失败。 */
+    const unresolved = new Map<string, ToolFailure>();
     let pendingCall = false;
-    let spoke = false;
+    let afterToolsText = "";
     let spokeAny = false;
     let stopNoticeWritten = false;
     const writeText = (messageId: string, delta: string) => {
@@ -126,17 +93,22 @@ export function guaranteeFinalAnswer(
             names.set(String(e.toolCallId), String(e.toolCallName ?? ""));
             pendingCall = true;
             break;
-          case EventType.TOOL_CALL_RESULT:
+          case EventType.TOOL_CALL_RESULT: {
             pendingCall = false;
-            spoke = false;
-            failure = failureOf(
-              names.get(String(e.toolCallId)) ?? "",
-              e.content,
-            );
+            afterToolsText = "";
+            const name = names.get(String(e.toolCallId)) ?? "";
+            const failure = toolFailureOf(name, e.content);
+            if (failure) {
+              unresolved.delete(failure.name);
+              unresolved.set(failure.name, failure);
+            } else if (name) {
+              unresolved.delete(name);
+            }
             break;
+          }
           case EventType.TEXT_MESSAGE_CONTENT:
           case EventType.TEXT_MESSAGE_CHUNK:
-            if (typeof e.delta === "string" && e.delta.trim()) spoke = true;
+            if (typeof e.delta === "string") afterToolsText += e.delta;
             if (hasMeaningfulText(e.delta)) spokeAny = true;
             break;
           case EventType.RUN_ERROR:
@@ -155,16 +127,22 @@ export function guaranteeFinalAnswer(
               );
             } else if (
               event.type === EventType.RUN_FINISHED &&
-              failure &&
-              !spoke &&
+              unresolved.size > 0 &&
               !pendingCall &&
               !e.outcome &&
               !e.interrupt
             ) {
-              writeText(
-                `final-answer-${randomUUID()}`,
-                finalAnswerFor(failure),
-              );
+              const failure = [...unresolved.values()].at(-1);
+              const reply = afterToolsText.trim();
+              if (
+                failure &&
+                (!hasMeaningfulText(reply) || !failureReplyComplete(reply))
+              ) {
+                writeText(
+                  `final-answer-${randomUUID()}`,
+                  finalAnswerForFailure(failure),
+                );
+              }
             }
             break;
           }
