@@ -1,13 +1,20 @@
 import type { ActivityMessage, Message, ToolCall } from "@ag-ui/core";
 import { classifyAttachment } from "@/lib/channels/attachments";
 import { readImageDims } from "@/lib/image-dims";
+import { readMessageCreatedAt } from "../../../../shared/message-timestamp";
 
 /**
  * Transcript projection that pairs assistant tool calls with later tool-result messages.
  */
 
 export type VisibleChatItem =
-  | { kind: "text"; id: string; role: "user" | "assistant"; text: string }
+  | {
+      kind: "text";
+      id: string;
+      role: "user" | "assistant";
+      text: string;
+      createdAt?: string | undefined;
+    }
   | { kind: "reasoning"; id: string; text: string }
   | {
       kind: "tool";
@@ -41,6 +48,7 @@ export type VisibleChatItem =
       kind: "attachments";
       id: string;
       attachments: readonly SentAttachment[];
+      createdAt?: string | undefined;
     };
 
 /** One file on a sent turn. `id` is unique across the transcript, so it is also the render key. */
@@ -417,6 +425,7 @@ export function toVisibleChatItems(
 
     if (message.role === "assistant") {
       const items: VisibleChatItem[] = [];
+      const createdAt = readMessageCreatedAt(message);
       /*
        * `typeof`, NOT TRUTHINESS, and for the same reason the user branch below checks its own
        * content: a live turn is whatever the run produced, not whatever the type says. `[]` and
@@ -431,6 +440,7 @@ export function toVisibleChatItems(
           id: message.id,
           role: "assistant",
           text: message.content,
+          ...(createdAt ? { createdAt } : {}),
         });
       }
       // A `toolCalls` that is not a list is not iterable, and `for...of` reports that by throwing.
@@ -486,9 +496,21 @@ export function toVisibleChatItems(
       return [];
     }
 
+    const createdAt = readMessageCreatedAt(message);
+
     if (typeof message.content === "string") {
       const text = message.content;
-      return text ? [{ kind: "text", id: message.id, role: "user", text }] : [];
+      return text
+        ? [
+            {
+              kind: "text",
+              id: message.id,
+              role: "user",
+              text,
+              ...(createdAt ? { createdAt } : {}),
+            },
+          ]
+        : [];
     }
 
     const text = message.content
@@ -595,10 +617,19 @@ export function toVisibleChatItems(
         // the suffix is a word rather than something that could be mistaken for one.
         id: `${message.id}:attachments`,
         attachments,
+        ...(createdAt ? { createdAt } : {}),
       });
     }
 
-    if (text) items.push({ kind: "text", id: message.id, role: "user", text });
+    if (text) {
+      items.push({
+        kind: "text",
+        id: message.id,
+        role: "user",
+        text,
+        ...(createdAt ? { createdAt } : {}),
+      });
+    }
 
     return items;
   });

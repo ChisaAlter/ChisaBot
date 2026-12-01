@@ -51,9 +51,14 @@ export async function resolveInboxMessage(
     const instructions = byId.get(id);
     return instructions === undefined ? [] : [{ id, instructions }];
   });
+  const cleaned = stripInboxContext(message);
+  const existing = (cleaned as WithContext).metadata;
   return {
-    ...stripInboxContext(message),
+    ...cleaned,
     metadata: {
+      ...(existing && typeof existing === "object" && !Array.isArray(existing)
+        ? existing
+        : {}),
       chisabotInbox: {
         skillIds: accessible.map((skill) => skill.id),
         skillInstructions: accessible.map((skill) => skill.instructions),

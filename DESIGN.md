@@ -167,6 +167,7 @@
 | [159](#159-chisabot-chrome--edge-浏览器伴侣扩展与全端浏览器实时预览大卡2026-11-28)                             | ChisaBot Chrome / Edge 浏览器伴侣扩展（MV3 侧栏 / CDP 接管 / Shadow DOM HUD / 三档权限）与全端浏览器实时预览大卡      | 2026-11-28                                                                 |
 | [160](#160-侧栏搜索界面信任根治键盘高亮可见角色群聊深链分页外头像与防抖取消2026-12-01cb-157)                   | 侧栏搜索界面信任根治：键盘高亮、可见角色、群聊深链、分页外头像、机器人分组与防抖取消                               | 2026-12-01，CB-157                                                         |
 | [161](#161-聊天与生成式界面图片占位与退化统一状态机2026-12-01)                                                   | 聊天与生成式界面图片占位与退化统一状态机：五态模型、缓存/预失败竞态、外链转存骨架与退化、生成式 UI 与生图中断收敛     | 2026-12-01，CB-158                                                         |
+| [162](#162-一对一聊天消息时间戳零迁移精确回填与零跳动底部元信息条2026-12-01cb-160)                             | 一对一聊天消息时间戳、零迁移精确回填与零跳动底部元信息条                                                         | 2026-12-01，CB-160                                                         |
 
 ## 0. 总原则
 
@@ -3373,3 +3374,24 @@ PG 全链路（建表幂等 / append / list / prune）。设置搜索锚点契�
    - 全部加载骨架与退化卡片统一标 `data-surface="inset"`（零 `backdrop-filter` 嵌套模糊），在 `glass` / `clear` / `solid` 三档材质与六套主题自动保持清晰对比度；零 `:has()` / `group-has-*`。
    - 扫光统一复用合成层 `@keyframes img-sheen`（仅动画 `transform: translateX(...)`），在 `prefers-reduced-motion: reduce`、`html[data-resizing]`、`html[data-motion-rest="1"]` 与 `html[data-perf="on"]` / `perf-noblur.css` 中关闭动画并保留温和底色（严禁切黑底）。
 - **回归验证**：`app/tests/image-load-state.test.tsx`、`app/tests/image-dims.test.tsx`、`app/tests/image-pile-deck.test.tsx`、`app/tests/transcript-attachments.test.tsx`、`app/tests/user-image-thumbs.test.tsx` 与全仓架构门禁。
+
+---
+
+## 162. 一对一聊天消息时间戳、零迁移精确回填与零跳动底部元信息条（2026-12-01，CB-160）
+
+问题：2026-12-01 网页审查与代码实证确认 1:1 聊天用户气泡与助手回复均未渲染消息时间戳（与群聊 `group-chat-view.tsx` 与 §11 规范不一致），根因在于 `chisabot_local_threads.messages` 未持久化单条消息 `createdAt`；同时历史老消息需要零迁移精确回填，前端合并链路须防吞时间戳，流式回复需要从首帧即占稳底部行高以防结束瞬间垂直跳动。
+
+- **持久化与协议契约（`shared/message-timestamp.ts`、`server/src/local-conversations.ts`、`server/src/thread-inbox.ts`）**：
+  - 统一采用 AG-UI 原生 `message.metadata.createdAt`（ISO-8601 UTC 字符串），经 `shared/message-timestamp.ts`（`readMessageCreatedAt` / `withMessageCreatedAt` / `stampMessageCreatedAt`）跨端读写，经 `RunAgentInputSchema` / `MessageSchema` / `@ag-ui/client` `defaultApplyEvents` 零剥离透传。
+  - **严格盖戳边界**：严禁在 `commands.accept()` 之前注入动态服务端时间（避免合法网络重试触发 HTTP 409）；服务端权威盖戳统一在 `local-conversations.ts` `run()` 的 `prepareConversationMessages` 之前由 `stampTurnInputMessages` 对 `incoming` / `visible`（含 `resume` 替换的 `shown`）同源写入同一字符串，既不改写已落库 `stored` 历史，也防止 `privateIds` 误判过滤；`thread-inbox.ts` `enqueue()` / `updatePending()` 与后台工具投递同步盖戳。
+  - **助手流式与崩溃恢复双一致**：`emit()` 拦截 `TEXT_MESSAGE_START` 补齐 `metadata.createdAt` 并记入 `assistantCreatedAt`，在 `flushCheckpoint` / `pushSnapshot` / `finalize` / `stopped-empty-reply` 落库前经 `applyAssistantTimestamps` 贴回对应 `assistant` 消息；`closeInterruptedRun` 读取 `chisabot_local_events.created_at` 回放并补齐终端时间戳。
+- **老消息零迁移精确回填（`server/src/message-timestamps.ts`）**：
+  - 不新增表与 DDL，以 `WeakMap<Database, Store>`（`messageTimestampsFor(database)`）维护 20,000 上限进程内 LRU 不可变缓存；全部已有 `createdAt` 时 0 SQL 短路返回。
+  - 仅针对缺失时间的 `user` / `assistant` 消息按精确 `(thread_id, messageId)` 查询 `chisabot_local_events`（`TEXT_MESSAGE_START` 与 `RUN_STARTED` 均取 `MIN(created_at)` 防后续轮次重复携带导致时间漂移），用户消息未命中再补查 `chisabot_thread_inbox` 与 `chisabot_conversation_commands`；查无精确匹配严格留空，**严禁用 `chisabot_local_threads.updated_at` 或邻近消息时间冒充**。
+  - **分页与增量游标兼容**：`GET .../messages` 的 `before` / `tail` 先基于未标注 `rawMessages` 计算 `prefixHashes` 与 `olderCursor` 再标注本页切片；`since` / `cursor` 与 `connect()` 快照紧跟 `dims.annotateMessages` 之后标注，确保 `unchanged: true` 幂等与旧游标升级首包平滑刷新。
+- **1:1 展示、同步与零跳动性能红线（`app/src/lib/relative-time.ts`、`thread-sync.ts`、`use-conversation-sync.ts`、`chat-messages.ts`、`channel-chat.tsx`、`chat-transcript.tsx`、`styles.css`）**：
+  - 前端四处同步闭环：`channel-chat.tsx` 乐观发送附冻结 `metadata.createdAt` 且 `mergeStoredMessages` 同 ID 对齐服务端权威时间（仅浅拷变更项）；`thread-sync.ts` `sameContent`、`use-conversation-sync.ts` `messagesStructurallyEqual` 与 `mergeSnapshot(..., false)` 均纳入 `readMessageCreatedAt`，防止回填/权威时间被静默吞掉；`chat-messages.ts` 透传 `VisibleChatItem.createdAt`。
+  - 统一底部元信息条 `.chat-msg-footer`（`min-height: 26px; margin-top: 4px;`，用户侧 `data-align="end"` 动作左/时间右、助手侧 `data-align="start"` 时间左/动作右；纯 CSS、零 `:has()`、`.chat-msg-footer .chat-msg-actions { margin-top: 0; }` 杜绝双倍间距）。`.chat-msg-time` 使用 `var(--ink-3)` 与 `tabular-nums` 常显相对时间，hover / `title` 与 `<time dateTime>` 展示由模块级缓存 `Intl.DateTimeFormat` 生成的完整本地绝对时间 `formatAbsoluteTime(iso)`。
+  - 叶子组件 `<MessageTimestamp>` 内部订阅全局单 60s 共享时钟 `useRelativeNow()`，无 `createdAt` 时返回 `null`（不订阅时钟、零空占位）；每 60s 仅更新叶子 `<time>` 文本，外层 `TranscriptMessage` / `TranscriptAttachments` / `LiveBotBubbles` **0 次重渲染**，并同步更新 `sameTranscriptMessage` / `sameAttachmentRow`。
+  - `compactTurns` 新增 `footerAnchors`（无论 `live` 与否收录每回合末段可见助手正文），令流式首帧即稳占 `26px` `.chat-msg-footer` 槽位，回合结束右侧水平展开 `<CopyMessage>` 时垂直高度增量严格 **0px**；图文消息仅正文行挂时间，独立纯附件行挂在附件行下方，多段 1A 助手回复仅末段挂时间与操作栏。
+- **回归验证**：`shared/message-timestamp.test.ts`、`server/tests/message-timestamps.test.ts`、`server/tests/thread-messages-delta.test.ts`、`app/tests/thread-sync.test.ts`、`app/tests/chat-messages.test.ts`、`app/tests/message-timestamp.test.tsx` 及全套前端/服务端/文档门禁测试。

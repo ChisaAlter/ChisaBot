@@ -320,7 +320,18 @@ suite("durable conversation checkpoints", () => {
       await Promise.all([completed, replayed]);
       expect(
         replay.messages.filter((message) => message.id === "answer"),
-      ).toEqual([{ id: "answer", role: "assistant", content: "AB" }]);
+      ).toEqual([
+        {
+          id: "answer",
+          role: "assistant",
+          content: "AB",
+          metadata: {
+            createdAt: expect.stringMatching(
+              /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/,
+            ),
+          },
+        },
+      ]);
     } finally {
       releaseDelta.resolve();
       intercept = undefined;

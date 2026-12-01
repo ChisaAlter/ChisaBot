@@ -1972,6 +1972,27 @@ html[data-auth-loop-open] #chisabot-startup-loading { display: none; }
   .chat-error-retry { margin-left: 42px; }
 }
 
+.chat-msg-footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 26px;
+  margin-top: 4px;
+}
+.chat-msg-footer[data-align="end"] {
+  justify-content: flex-end;
+}
+.chat-msg-footer[data-align="start"] {
+  justify-content: flex-start;
+}
+.chat-msg-time {
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  user-select: none;
+}
 .chat-msg-actions {
   display: flex;
   align-items: center;
@@ -1980,6 +2001,9 @@ html[data-auth-loop-open] #chisabot-startup-loading { display: none; }
   margin-top: 4px;
   opacity: 0;
   transition: opacity 0.15s ease;
+}
+.chat-msg-footer .chat-msg-actions {
+  margin-top: 0;
 }
 /* 在回答时：动作行靠 min-height: 26px 保住行高（§68.4，发送那一刻每条消息不矮一截）；
    被挂起的动作本身 display: none，既避免占据水平位置把「引用」挤远，又防止 .btn-face 的 visibility: visible 穿透显示孤立图标。 */

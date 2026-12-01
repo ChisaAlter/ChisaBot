@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { Message } from "@ag-ui/client";
+import { stampMessageCreatedAt } from "../../shared/message-timestamp";
 import type { Database } from "./db/client";
 
 /**
@@ -206,16 +207,17 @@ export class ThreadInbox {
       if ((queued?.n ?? 0) >= INBOX_QUEUE_LIMIT)
         throw new Error("排队的消息太多了，请先发送或撤回保留的消息。");
       await input.beforeInsert?.(sql);
+      const stamped = stampMessageCreatedAt(input.message);
       const rows = await sql.unsafe(
         `INSERT INTO chisabot_thread_inbox (thread_id, id, owner_user_id, kind, delivery_mode, message, status)
         VALUES ($1, $2, $3, $4, $5, $6::text::jsonb, $7) ON CONFLICT (thread_id, id) DO NOTHING RETURNING id`,
         [
           input.threadId,
-          input.message.id,
+          stamped.id,
           input.ownerUserId,
           input.kind ?? "message",
           input.deliveryMode ?? "steer",
-          JSON.stringify(input.message),
+          JSON.stringify(stamped),
           paused ? "paused" : "queued",
         ],
       );
@@ -291,7 +293,9 @@ export class ThreadInbox {
           id,
           ownerUserId,
           patch.deliveryMode ?? null,
-          patch.message ? JSON.stringify(patch.message) : null,
+          patch.message
+            ? JSON.stringify(stampMessageCreatedAt(patch.message))
+            : null,
         ],
       );
       return row ? item(row) : null;
