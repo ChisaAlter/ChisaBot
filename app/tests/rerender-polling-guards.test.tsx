@@ -626,17 +626,29 @@ describe("重渲染广播切断与 KeepAlive 轮询门控", () => {
     }
   });
 
-  test("AppSidebar 使用 Map 预建最新单聊索引，且保留 botAttentionQueryOptions 15s 轮询红线", () => {
+  test("AppSidebar 使用 Map 预建未读优先会话索引，且保留 botAttentionQueryOptions 15s 轮询红线", () => {
     const sidebarSrc = readFileSync(
       path.join(import.meta.dir, "../src/components/app-sidebar/app-sidebar.tsx"),
       "utf8",
     );
-    expect(sidebarSrc).toContain("const latestChannelByBot = useMemo(");
-    expect(sidebarSrc).toContain("latest={latestChannelByBot.get(bot.id)}");
-    expect(sidebarSrc).not.toContain("latest={latestChannelFor(");
+    const lifecycleQueriesSrc = readFileSync(
+      path.join(import.meta.dir, "../src/lib/bot-lifecycle/queries.ts"),
+      "utf8",
+    );
+    expect(sidebarSrc).toContain("const conversationTargetByBot = useMemo(");
+    expect(sidebarSrc).toContain(
+      "botConversationTargetsFor(orderedIds, channels.data, attentionById)",
+    );
+    expect(sidebarSrc).toContain(
+      "conversation={conversationTargetByBot.get(bot.id)}",
+    );
+    expect(sidebarSrc).not.toMatch(
+      /(?:latest|conversation)=\{\s*(?:latestChannelFor|botConversationTargetFor)\(/,
+    );
     // 红线：全局后台桌面提醒的 botAttentionQueryOptions() 轮询不可移除或门控暂停。
     expect(sidebarSrc).toContain("const attention = useQuery(botAttentionQueryOptions());");
     expect(sidebarSrc).toContain("useAttentionNotifications(attention.data);");
+    expect(lifecycleQueriesSrc).toContain("refetchInterval: 15_000,");
   });
 
   test("authed-shell ChatStage 仅在 / 路由挂载 LandingChannelProbe 订阅 useLanding", () => {
