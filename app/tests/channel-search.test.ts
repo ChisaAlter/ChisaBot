@@ -214,7 +214,7 @@ describe("searchChannelMessages debounce and AbortSignal cancellation (CB-157)",
     });
 
     function Probe({ query }: { query: string }) {
-      const state = useChannelMessageSearch(query, 60);
+      const state = useChannelMessageSearch(query, 200);
       return createElement("div", {
         "data-debounced": state.debouncedQuery,
         "data-searching": String(state.isSearching),
@@ -242,9 +242,13 @@ describe("searchChannelMessages debounce and AbortSignal cancellation (CB-157)",
     expect(firstSignal).toBeDefined();
     expect(firstSignal?.aborted).toBe(false);
 
-    // 在 abc 请求仍在飞时继续键入 abcd：上一条在飞请求的 AbortSignal 立即中止，防抖后仅发 abcd。
+    // 在 abc 请求仍在飞时继续键入 abcd：
+    // 防抖尚未触发（仍只有 1 次请求）的窗口内，旧请求必须因切离 queryKey 而同步立即中止。
     view.rerender(renderQuery("abcd"));
-    await waitFor(() => expect(firstSignal?.aborted).toBe(true));
+    expect(requested).toHaveLength(1);
+    expect(firstSignal?.aborted).toBe(true);
+
+    // 防抖到期后才发出 abcd 请求。
     await waitFor(() => expect(requested).toHaveLength(2));
     expect(requested[1]?.url).toBe("/api/channels/search?q=abcd");
 

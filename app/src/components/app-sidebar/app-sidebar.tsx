@@ -1224,6 +1224,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                               initial={{ opacity: 0 }}
                               key={`hit-${channel.id}`}
                               role="option"
+                              tabIndex={-1}
                             >
                               <SearchHitRow
                                 agentIds={resolvedAgentIds}
@@ -1268,6 +1269,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                             exit={{ opacity: 0 }}
                             initial={{ opacity: 0 }}
                             role="option"
+                            tabIndex={-1}
                             key={`extra-${hit.channelId}-${hit.messageId ?? hit.snippet.slice(0, 12)}`}
                           >
                             <SearchHitRow

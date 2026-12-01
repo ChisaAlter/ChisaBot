@@ -94,12 +94,9 @@ function parseJsonArray<T>(value: T[] | string | null | undefined): T[] {
 function parseStringArray(
   value: string[] | string | null | undefined,
 ): string[] {
-  if (Array.isArray(value)) {
-    return value.filter(
-      (item): item is string => typeof item === "string" && item.length > 0,
-    );
-  }
-  return [];
+  return parseJsonArray<unknown>(value).filter(
+    (item): item is string => typeof item === "string" && item.length > 0,
+  );
 }
 
 function toIsoString(value: Date | string | null | undefined): string | null {
@@ -194,15 +191,15 @@ export async function searchChannelMessages(
             c.last_message,
             COALESCE(m.thread_id, '') AS thread_id,
             t.agent_id,
-            COALESCE(ca_agg.agent_ids, ARRAY[]::text[]) AS agent_ids,
-            COALESCE(ca_agg.agent_names, ARRAY[]::text[]) AS agent_names,
+            to_jsonb(COALESCE(ca_agg.agent_ids, ARRAY[]::text[])) AS agent_ids,
+            to_jsonb(COALESCE(ca_agg.agent_names, ARRAY[]::text[])) AS agent_names,
             COALESCE(group_matched.latest_at, t.updated_at, c.last_message_at, c.updated_at, c.created_at) AS updated_at,
             COALESCE(matched.messages, '[]'::jsonb) AS messages,
             COALESCE(group_matched.messages, '[]'::jsonb) AS group_messages
      FROM channel_memberships cm
      INNER JOIN channels c ON c.id = cm.channel_id
        AND c.deleted_at IS NULL
-       AND NOT (c.description = $4 AND c.last_message_at IS NULL)
+       AND (c.description IS DISTINCT FROM $4 OR c.last_message_at IS NOT NULL)
      LEFT JOIN chisabot_channel_mappings m ON m.channel_id = c.id AND m.user_id = $1
      LEFT JOIN chisabot_local_threads t ON t.id = m.thread_id AND t.owner_user_id = $1
      LEFT JOIN LATERAL (

@@ -53,6 +53,16 @@ describe("searchChannelMessages hit meta (CB-106 / CB-157)", () => {
     expect(sql).toContain("arr.elem->>'role' IN ('user', 'assistant')");
     expect(sql).toContain("FROM group_messages gm");
     expect(sql).toContain("FROM channel_agents ca");
+    expect(sql).toContain(
+      "to_jsonb(COALESCE(ca_agg.agent_ids, ARRAY[]::text[])) AS agent_ids",
+    );
+    expect(sql).toContain(
+      "to_jsonb(COALESCE(ca_agg.agent_names, ARRAY[]::text[])) AS agent_names",
+    );
+    expect(sql).toContain(
+      "c.description IS DISTINCT FROM $4 OR c.last_message_at IS NOT NULL",
+    );
+    expect(sql).not.toContain("NOT (c.description = $4");
     expect(sql).toContain("c.name ILIKE $2");
     expect(sql).toContain("c.summary ILIKE $2");
     expect(
@@ -284,6 +294,39 @@ describe("searchChannelMessages hit meta (CB-106 / CB-157)", () => {
     });
     expect(
       hits[1]?.snippet.slice(hits[1].highlight.start, hits[1].highlight.end),
+    ).toBe("预算");
+  });
+
+  test("parses JSON-stringified agent_ids and agent_names cleanly without dropping avatars or bot-name matches", async () => {
+    const { database } = fakeDatabase([
+      {
+        channel_id: "c-json-arrays",
+        name: "专项协同群",
+        summary: "无关键词摘要",
+        last_message: "稍后同步",
+        thread_id: "",
+        agent_id: null,
+        agent_ids: JSON.stringify(["bot_budget", "bot_star"]),
+        agent_names: JSON.stringify(["预算顾问", "星灵"]),
+        updated_at: "2026-11-21T06:00:00Z",
+        messages: "[]",
+        group_messages: "[]",
+      },
+    ]);
+
+    const hits = await searchChannelMessages(database, actor, "预算");
+    expect(hits).toHaveLength(1);
+    expect(hits[0]).toMatchObject({
+      channelId: "c-json-arrays",
+      messageId: null,
+      role: null,
+      agentId: null,
+      agentIds: ["bot_budget", "bot_star"],
+      matchKind: "metadata",
+      snippet: "机器人：预算顾问",
+    });
+    expect(
+      hits[0]?.snippet.slice(hits[0].highlight.start, hits[0].highlight.end),
     ).toBe("预算");
   });
 });

@@ -65,18 +65,19 @@ export function useChannelMessageSearch(
     trimmed,
   );
   const activeQuery = immediate ? trimmed : debounced;
+  // 正在继续键入（防抖窗口内）立即切离旧 queryKey，让 React Query 因旧 query 失去 observer 而同步中止在飞请求。
+  const effectiveQuery = pendingDebounce ? "" : activeQuery;
   const result = useQuery({
-    queryKey: channelSearchKeys.query(activeQuery),
-    queryFn: ({ signal }) => searchChannelMessages(activeQuery, { signal }),
-    // 正在继续键入（防抖窗口内）立即停用旧查询，让 React Query 通过 AbortSignal 中止上一条仍在飞的请求。
-    enabled: activeQuery.length > 0 && !pendingDebounce,
+    queryKey: channelSearchKeys.query(effectiveQuery),
+    queryFn: ({ signal }) => searchChannelMessages(effectiveQuery, { signal }),
+    enabled: effectiveQuery.length > 0,
     staleTime: 15_000,
   });
   return {
     ...result,
     /** 防抖等待中或网络请求在飞：避免界面在输入中途过早闪出空状态。 */
     isSearching: pendingDebounce || result.isFetching,
-    debouncedQuery: activeQuery,
+    debouncedQuery: effectiveQuery,
   };
 }
 
