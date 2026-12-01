@@ -126,7 +126,7 @@ const domainsSchema = z
 export const VAULT_GUIDANCE = [
   "【密钥】需要用户的 API 密钥、令牌这类东西时，调用 vault_request_secret，聊天里会出现安全输入卡片，用户在卡片里填；",
   "绝不要让用户把密钥发在聊天里，也绝不要自己做网页、表单、HTML 或链接让用户输入密钥。已有的密钥用 vault_list 查，",
-  "用 api_request 加 {{secret:名字}} 调接口。网站账号密码用 computer_request_sign_in 的登录卡片。用户若已把密钥贴在聊天里，提醒他去重置。",
+  "用 api_request 加 {{secret:名字}} 调接口。网站账号密码用 computer_request_sign_in 的登录卡片。用户若已经把密钥贴在聊天里，承认它已经提供，提醒他去重置；不要问「你有没有 key / 密钥」，不要复述值，按保险箱安全路径重新保存或配置。",
 ].join("");
 
 export function interactive(initiator: AuditInitiator | undefined) {
