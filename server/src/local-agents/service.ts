@@ -632,7 +632,7 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
   /**
    * 服务器本机环境的统一访问判定：canUseServerHost 是唯一真相源——管理员恒可，
    * 普通用户只有部署级 memberAccess 开着才可（角色解析失败按无权限处理）。
-   * 读、播种、授权与每个执行入口都要过它，不信任授权时刻的快照。
+   * 读、授权与每个执行入口都要过它，不信任授权时刻的快照。
    */
   async function serverHostAllowedFor(userId: string): Promise<boolean> {
     if (!serverHost) return false;
@@ -1475,23 +1475,6 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
     return parts;
   }
 
-  async function ensureServerSeedsForOwner(ownerUserId: string) {
-    if (!(await serverHostAllowedFor(ownerUserId))) return;
-    const existing = await instancesStore.listRows(
-      ownerUserId,
-      SERVER_ENVIRONMENT_ID,
-    );
-    if (existing.length > 0) return;
-    const sSettings = await settingsFor(SERVER_ENVIRONMENT_ID);
-    if (sSettings.detected?.agents?.length) {
-      await instancesStore.syncDetectedAgents(
-        ownerUserId,
-        SERVER_ENVIRONMENT_ID,
-        sSettings.detected.agents,
-      );
-    }
-  }
-
   async function handleNodeMessage(
     record: DeviceRecord,
     message: { type: string } & Record<string, unknown>,
@@ -2241,7 +2224,6 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
           return void reply({ ok: false, error: "父任务未在运行状态。" });
         }
         try {
-          await ensureServerSeedsForOwner(row.owner_user_id);
           const { grant, instances: grantedRows } =
             await instancesStore.listGrantedInstances(
               row.owner_user_id,
@@ -2475,7 +2457,6 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
     const depth = Math.max(0, Math.floor(input.depth ?? 0));
 
     if (input.instance?.trim()) {
-      await ensureServerSeedsForOwner(input.ownerUserId);
       instanceRow = await instancesStore.resolveInstanceRow(
         input.ownerUserId,
         input.instance,
@@ -3720,7 +3701,6 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
   async function listEnvironments(
     actorId: string,
   ): Promise<AgentEnvironmentSummary[]> {
-    await ensureServerSeedsForOwner(actorId);
     const [devices, allInstances] = await Promise.all([
       deviceStore.forOwner(actorId),
       instancesStore.listRows(actorId),
@@ -3780,12 +3760,11 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
     return list;
   }
 
-  /** 面向调用方的实例列表：先播种（有权者），再按环境可见性过滤。 */
+  /** 面向调用方的实例列表：按环境可见性过滤。 */
   async function listInstances(
     actorId: string,
     environmentId?: string,
   ): Promise<AgentInstanceView[]> {
-    await ensureServerSeedsForOwner(actorId);
     return visibleInstances(
       actorId,
       await instancesStore.listInstances(actorId, environmentId),
@@ -3879,7 +3858,6 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
     const target = await resolveTargetDevice(actorId, environmentId);
     if (!target) throw new LocalAgentError("没有这个运行环境。", 404);
     sendToEnvironment(environmentId, { type: "agent_detect" });
-    await ensureServerSeedsForOwner(actorId);
     const rows = await instancesStore.listRows(actorId, environmentId);
     const updated: AgentInstanceView[] = [];
     for (const row of rows) {
@@ -3925,7 +3903,6 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
     botName: string | null;
     threadId: string;
   }): Promise<GrantedTool[]> {
-    await ensureServerSeedsForOwner(input.ownerUserId);
     const { grant, instances: granted } =
       await instancesStore.listGrantedInstances(
         input.ownerUserId,
@@ -5337,7 +5314,6 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
     });
 
     app.get("/bots/:botId/grants", async (c) => {
-      await ensureServerSeedsForOwner(c.var.actor.id);
       const botId = c.req.param("botId");
       const [grant, instances] = await Promise.all([
         instancesStore.getBotGrant(c.var.actor.id, botId),
