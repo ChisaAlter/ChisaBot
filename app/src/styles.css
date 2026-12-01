@@ -6983,7 +6983,8 @@ html[data-phone] .glass-topbar { transition: transform var(--dur-2, 200ms) var(-
   html[data-phone] .glass-topbar { transition: none; }
 }
 
-/* §40.3「安装 ChisaBot 应用」：与「有新版本」同一种玻璃胶囊，顶栏下面居中；「有新版本」在时让位。 */
+/* §40.3「安装 ChisaBot 应用」：与「有新版本」同一种玻璃胶囊；「有新版本」在时让位。
+   fixed 基础样式给 PC 客户端同款根部提示用；网页安装提示挂进 .glass-main 后改回普通流（CB-156）。 */
 .install-hint {
   position: fixed;
   z-index: 100;
@@ -6996,28 +6997,19 @@ html[data-phone] .glass-topbar { transition: transform var(--dur-2, 200ms) var(-
   border-radius: 22px;
   animation: install-hint-in var(--dur-3, 300ms) var(--ease-out, ease-out) both;
 }
+/* CB-156：胶囊自己就是占位。它在对话主列普通布局流里占掉高度，
+   不再由 body[data-install-hint] 旁路给 .glass-body / 侧栏补一个可能失配的常量。 */
+.glass-main > .install-hint {
+  position: static;
+  translate: none;
+  flex: none;
+  margin: 8px auto;
+  max-width: calc(100% - 24px);
+}
 .install-hint[data-state="closed"] { animation: install-hint-out var(--dur-1, 150ms) var(--ease-in, ease-in) both; pointer-events: none; }
 body[data-has-update-banner] .install-hint { display: none; }
 /* FIX-11：接管大屏打开时别挡工具条 / 交还（install-hint 原 z-index 100 > takeover 70）。 */
 body[data-has-takeover] .install-hint { display: none; }
-/* DOG-03：胶囊在顶栏下方时给正文让出高度，避免盖住「活动记录 / 设置」等标题。 */
-body[data-install-hint="open"] {
-  /* 0.1.40：略增高，减少胶囊压住对话首行标题 */
-  --install-hint-gap: 56px;
-}
-body[data-install-hint="open"] [data-testid="chat-transcript"] {
-  scroll-margin-top: 8px;
-}
-body[data-install-hint="open"] .glass-body {
-  padding-top: calc(var(--glass-top) + var(--install-hint-gap, 0px));
-}
-body[data-install-hint="open"] .glass-rail[data-rail-motion="closing"] {
-  top: calc(var(--glass-top) + var(--install-hint-gap, 0px));
-}
-body[data-install-hint="open"] [data-slot="sidebar-container"].glass-sidebar-container {
-  top: calc(var(--glass-top) + var(--install-hint-gap, 0px));
-  height: calc(100svh - var(--glass-top) - var(--install-hint-gap, 0px));
-}
 .install-hint-row { display: flex; align-items: center; gap: 2px; }
 .install-hint-main {
   display: inline-flex; align-items: center; gap: 8px; min-width: 0;

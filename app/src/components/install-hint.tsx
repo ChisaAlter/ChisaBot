@@ -7,7 +7,7 @@ import {
 } from "@tabler/icons-react";
 import { useLocation } from "@tanstack/react-router";
 import { useState } from "react";
-import { useDocumentSync, useTimeout } from "@/hooks";
+import { useTimeout } from "@/hooks";
 import { SmoothCollapse } from "@/components/ui/motion-primitives";
 import { isPhone, isStandalone } from "@/lib/device";
 import {
@@ -33,7 +33,7 @@ import {
  * 「有新版本」提示在的时候让位（styles.css）。
  * DOG-03 / dogfood friction 2026-10-19：仅在 beforeinstallprompt（或 iOS Safari）时出现；
  * 装成或点「不再提示」永久关掉；点「安装」后取消/超时 → 14 天内不再出现（DESIGN.md §40.3）；
- * 显示时 body 带 data-install-hint，正文顶距让出胶囊高度，避免盖住标题。
+ * 显示时胶囊就在主列普通布局流里，自己占掉高度；不再用 body 属性给别的节点补 padding（CB-156）。
  */
 const DELAY_MS = 8000;
 
@@ -65,17 +65,7 @@ export function InstallHint() {
     eligible && !ready ? DELAY_MS : null,
   );
 
-  // 关掉动画期间仍占位，避免正文顶距猛地缩回盖住标题一闪。
-  const visible = Boolean(eligible && ready && !gone);
-  useDocumentSync(visible, (doc, isVisible) => {
-    if (!isVisible) {
-      doc.body.removeAttribute("data-install-hint");
-      return;
-    }
-    doc.body.setAttribute("data-install-hint", "open");
-    return () => doc.body.removeAttribute("data-install-hint");
-  });
-
+  // 关掉动画期间仍占位，避免正文猛地向上缩回一闪。
   if (!eligible || !ready || gone) return null;
 
   const close = (remember: boolean) => {

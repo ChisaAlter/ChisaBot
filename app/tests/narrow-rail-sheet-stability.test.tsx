@@ -390,15 +390,16 @@ describe("窄窗面板抽屉与右栏轮询门控", () => {
       /html\[data-resizing\]\s*:is\([\s\S]*?\.rail-tab[\s\S]*?\.ch-content-enter[\s\S]*?\)\s*\{\s*animation:\s*none;/,
     );
 
-    // 6. 宽窗右栏收起（closing）必须锚定 --glass-top 且 height: auto（禁止 top: 0 撞入顶栏并拉高），安装提示展开态同步偏移
+    // 6. 宽窗右栏收起（closing）必须锚定 --glass-top 且 height: auto（禁止 top: 0 撞入顶栏并拉高）。
+    // 安装提示在 CB-156 后只住主列普通流，不再参与右栏垂直定位；这里防止重新接回死掉的 body 属性旁路。
     const closingRailRule = stylesCss.match(
       /\.glass-rail\[data-rail-motion="closing"\]\s*\{([^}]*)\}/,
     );
     expect(closingRailRule?.[1]).toContain("top: var(--glass-top);");
     expect(closingRailRule?.[1]).toContain("height: auto;");
     expect(closingRailRule?.[1]).not.toMatch(/\btop:\s*0\s*;/);
-    expect(stylesCss).toMatch(
-      /body\[data-install-hint="open"\]\s+\.glass-rail\[data-rail-motion="closing"\]\s*\{\s*top:\s*calc\(var\(--glass-top\)\s*\+\s*var\(--install-hint-gap,\s*0px\)\);/,
+    expect(stylesCss).not.toContain(
+      'body[data-install-hint="open"] .glass-rail',
     );
 
     // 7. html[data-resizing] 抑制侧栏、壁纸与面板过渡/动画（防小窗↔大窗跨断点并发重排）

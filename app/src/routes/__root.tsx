@@ -26,9 +26,6 @@ const ConfirmHost = lazyPart(() =>
 const UpdateBanner = lazyPart(() =>
   import("@/components/update-banner").then((m) => m.UpdateBanner),
 );
-const InstallHint = lazyPart(() =>
-  import("@/components/install-hint").then((m) => m.InstallHint),
-);
 const PcLinkHint = lazyPart(() =>
   import("@/components/pc-link-hint").then((m) => m.PcLinkHint),
 );
@@ -153,7 +150,6 @@ function RootComponent() {
           <AfterIdle>
             <ConfirmHost />
             <UpdateBanner />
-            <InstallHint />
             <PcLinkHint />
           </AfterIdle>
         </TooltipProvider>

@@ -68,7 +68,10 @@ beforeEach(() => {
   delete (globalThis as { requestIdleCallback?: unknown }).requestIdleCallback;
   delete (window as { requestIdleCallback?: unknown }).requestIdleCallback;
   const raf = ((callback: FrameRequestCallback) =>
-    setTimeout(() => callback(performance.now()), 0)) as unknown as typeof window.requestAnimationFrame;
+    setTimeout(
+      () => callback(performance.now()),
+      0,
+    )) as unknown as typeof window.requestAnimationFrame;
   globalThis.requestAnimationFrame = raf;
   window.requestAnimationFrame = raf;
   globalThis.fetch = Object.assign(
@@ -196,6 +199,28 @@ test("install cancel snoozes for 14 days", () => {
   );
 });
 
+test("点「安装」后在浏览器确认里取消：组件接线仍写 14 天暂避", async () => {
+  jest.useFakeTimers();
+  dispatchInstallPrompt();
+  const view = await renderStandaloneInstallHint();
+  await advance(8000);
+
+  await act(async () => {
+    fireEvent.click(view.getByRole("button", { name: /安装 ChisaBot 应用/ }));
+    await flushMicrotasks();
+  });
+  expect(installHintDismissed()).toBe(true);
+  const stored = window.localStorage.getItem(INSTALL_HINT_KEY);
+  if (!stored) throw new Error("install cancel did not store a snooze");
+  const raw = JSON.parse(stored) as { snoozeUntil?: number };
+  expect(raw.snoozeUntil).toBeGreaterThan(
+    Date.now() + 13 * 24 * 60 * 60 * 1000,
+  );
+
+  await advance(160);
+  expect(view.queryByText("安装 ChisaBot 应用")).toBeNull();
+});
+
 test("浏览器可安装时 8 秒后出现；× 永久关闭，重挂不再出现", async () => {
   jest.useFakeTimers();
   dispatchInstallPrompt();
@@ -253,7 +278,9 @@ function browserExecutable(): string {
   for (const candidate of candidates) {
     if (candidate && existsSync(candidate)) return candidate;
   }
-  throw new Error("install-hint geometry test needs a local Chrome/Chromium executable");
+  throw new Error(
+    "install-hint geometry test needs a local Chrome/Chromium executable",
+  );
 }
 
 const GEOMETRY_TARGETS = [
@@ -273,7 +300,10 @@ function ruleIsRelevant(node: CssNode): boolean {
 
 /** 只抽真实样式表里的外壳 / 胶囊规则；Tailwind 工具类在夹具里用等价 inline style 补足。 */
 function shellAndInstallCss(): string {
-  const source = readFileSync(join(import.meta.dir, "../src/styles.css"), "utf8");
+  const source = readFileSync(
+    join(import.meta.dir, "../src/styles.css"),
+    "utf8",
+  );
   const ast = parse(source) as StyleSheet;
   const selected: string[] = [];
   ast.children.forEach((node) => {
@@ -303,7 +333,9 @@ test("实机布局：胶囊可见时对话首行顶边不得低于胶囊底边�
     args: ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"],
   });
   try {
-    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const page = await browser.newPage({
+      viewport: { width: 1440, height: 900 },
+    });
     const html = `<!doctype html>
 <html lang="zh-CN">
 <head>
