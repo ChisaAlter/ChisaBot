@@ -107,7 +107,7 @@ function kindLabel(entry: DirectoryItem): string {
 }
 
 /** What the prompt to hand a Bot says, for the paired-PC stdio pathway. */
-function devicePrompt(entry: DirectoryItem): string {
+export function devicePrompt(entry: DirectoryItem): string {
   const connect = entry.connect;
   const command =
     connect.kind === "stdio" && connect.command
@@ -121,7 +121,7 @@ function devicePrompt(entry: DirectoryItem): string {
     connect.kind === "stdio" && connect.repoUrl
       ? ` 仓库：${connect.repoUrl}`
       : "";
-  return `请使用 device_mcp_call 在我已配对的电脑上启动「${entry.title}」的本地 stdio MCP 服务${command}${env}，先 list_tools 列出它的工具，再告诉我怎么用。${repo}`;
+  return `请在我已配对的电脑上启动「${entry.title}」的本地 stdio MCP 服务${command}${env}，先列出它提供的工具，再告诉我怎么用。${repo}`;
 }
 
 function RouteComponent() {
@@ -141,7 +141,7 @@ function RouteComponent() {
           if (!open) setDetail(null);
         }}
         onDevicePrompt={(entry) =>
-          sendPromptToChat(navigate, devicePrompt(entry), `接入 ${entry.title}`)
+          sendPromptToChat(navigate, devicePrompt(entry))
         }
       />
       <PageShell

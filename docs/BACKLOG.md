@@ -15,7 +15,8 @@
 
 | ID                | 标题                                                                              | 里程碑                | 标签                                                                                          |
 | ----------------- | --------------------------------------------------------------------------------- | --------------------- | --------------------------------------------------------------------------------------------- |
-| [CB-158](#cb-158) | 聊天与生成式界面图片占位与退化统一状态机：外链转存骨架/退化、缓存与预失败竞态、生成式 UI 禁开空灯箱与生图中断收敛 | 成熟度 Maturity | `type: bug` · `area: web` · `area: chat` · `P1` · `status: in-progress`（分支 `fix/cb-158-image-placeholder-state`） |
+| [CB-159](#cb-159) | 示例 / 起手句与不可编辑引用块信任收口 | 成熟度 Maturity       | `type: bug` · `area: chat` · `area: web` · `area: settings` · `P1` · `status: in-progress`（分支 `fix/cb-159-prompt-starters-trust`，PR #652） |
+| [CB-158](#cb-158) | 聊天与生成式界面图片占位与退化统一状态机：外链转存骨架/退化、缓存与预失败竞态、生成式 UI 禁开空灯箱与生图中断收敛 | 成熟度 Maturity | `type: bug` · `area: web` · `area: chat` · `P1` · `status: done`（#653 · merge `4e545cdf`，未部署） |
 | [CB-157](#cb-157) | 侧栏搜索界面信任根治：键盘高亮、可见角色过滤、群聊正文与锚点、分页外头像、机器人分组与防抖取消 | 成熟度 Maturity       | `type: bug` · `area: chat` · `area: web` · `P1` · `status: done`（#651 · merge `1b6bef24`，未部署） |
 | [CB-156](#cb-156) | 安装应用 / PWA 横幅不得长期盖住对话顶部或关键工具条 | 成熟度 Maturity       | `type: bug` · `area: web` · `area: chat` · `P1` · `status: done`（#648 · merge `1262a77c`，未部署） |
 | [CB-155](#cb-155) | 工具失败必须说明原因并给出可跟进的下一步 | 成熟度 Maturity       | `type: bug` · `area: chat` · `area: devices` · `P1` · `status: done`（#647 · merge `0d226dcf`，未部署） |
@@ -187,11 +188,25 @@
 - [x] 成本估算、失败率与耗时分布（本 PR：内置单价表 + 两个失败 seam 记账 + p50/p95/峰值）。
 - [x] metadata-only request detail 与管理员 CSV 导出（本 PR；账本结构本身不含任何 prompt / 输入 / 输出内容）。
 
+## CB-159
+
+**示例 / 起手句与不可编辑引用块信任收口**
+
+标签：`type: bug` · `area: chat` · `area: web` · `area: settings` · `P1` · `status: in-progress`（分支 `fix/cb-159-prompt-starters-trust`，PR #652）
+
+- 来源：2026-12-01 Web UI 信任收口与示例/起手句审计（`DESIGN.md` §63.2 / §46.2 / §69.3 / §75.2，对齐审查模块 13 S4 `schedule-runs.tsx` 先例）。空聊开场词、快捷浮窗、页面设置、技能导入弹窗及插件/晨报入口此前残留裸露内部工具名（`personal_morning_brief`、`connect_service`、`device_mcp_call` 等）或误传 `sourceLabel`，把可编辑起手句与长启动命令锁进不可编辑且 200 字截断的引用胶囊。
+- [x] `channel/new.tsx` 导出 `INTRO_TRIES` 并严格恢复 §63.2 规定的 4 条纯中文无副作用提问，移除末尾两条暴露内部工具名与参数语法的点击即发指令。
+- [x] `quick-spotlight.tsx` 抽出并导出 `SPOTLIGHT_PROMPTS`（全部纯中文自然语言、无内部工具名、走无 `sourceLabel` 的可编辑 `prefill`），修复晨报追问与空 `query` 锁进不可编辑引用块问题，保留非空 `query` 与非空剪贴板的真实外部引文。
+- [x] `settings/pages.tsx` 对齐 S4 导出 `PAGE_STARTER` 与 `PAGE_PRESETS`，移除虚构模板文案（「京都赏枫」「周五晚聚餐」等）与 `sourceLabel`，保留原 `data-testid`，改为只填输入框不直发。
+- [x] `settings/skills.tsx` 导出 `SKILL_IMPORT_DEMO_MARKDOWN` 与 `SKILL_IMPORT_DEMO_SLUG`，移除示例中的裸工具名，仅在 slug 留空时填入默认值、绝不覆写用户已有输入。
+- [x] `admin/plugins/index.tsx`、`components/settings/personal-sources.tsx` 与 `admin/plugins/directory.tsx` 移除 `device_mcp_call` / `list_tools` 裸工具名并去掉起手句上的 `sourceLabel`，导出 `LOCAL_MCP_STARTER` 与 `devicePrompt`，避免超 200 字长命令与仓库 URL 被引用胶囊静默截断。
+- [x] 回归覆盖：`app/tests/prompt-starters-trust.test.tsx`（零 `mock.module`），覆盖零内部工具名守卫、§63.2 开场词契约、`receiveComposerInputs` 全走 `prefill` 与非空引文保留、`SkillImportDialog` 不覆写已有 slug 与超 200 字 URL 完整不截断。
+
 ## CB-158
 
 **聊天与生成式界面图片占位与退化统一状态机**
 
-标签：`type: bug` · `area: web` · `area: chat` · `P1` · `status: in-progress`（分支 `fix/cb-158-image-placeholder-state`）
+标签：`type: bug` · `area: web` · `area: chat` · `P1` · `status: done`（#653 · merge `4e545cdf`，未部署）
 
 - 来源：2026-12-01 对 v0.1.207 线上网页聊天的只读审查与全仓代码实测（DESIGN.md §161）；覆盖外链 Markdown 图片解析中零占位且失败静默消失、单图/多图 `ImagePile` 缺加载骨架与 `img.complete` 缓存/预失败竞态、全失败丢文件名与多图部分失败静默缩减、`json-render` `RenderImage` 无退化卡且失败仍可点开空灯箱、生图/文件工具中断滞留动画占位、及 `SentAttachmentTile`/`LightboxPicture` 缺骨架与预失败检查。
 - [x] 新增统一状态机纯函数（`app/src/components/rich-previews/image-state.ts`）与受控 Hook（`app/src/hooks/use-image-load-state.ts`，零裸 `useEffect`），支持 `src` 切换重置、`complete && naturalWidth > 0` 缓存命中立即释放占位框，以及基于 `performance.getEntriesByName` 资源结算守卫的预失败竞态检测（不误杀 `loading="lazy"` 与 `happy-dom`）。

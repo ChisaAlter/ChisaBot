@@ -67,6 +67,10 @@ export const Route = createFileRoute("/_authed/admin/plugins/")({
   component: RouteComponent,
 });
 
+/** 「本地电脑 MCP 直连」填进输入框的起手句（DESIGN.md §69.3 / §75.2，走可编辑 prefill）。 */
+export const LOCAL_MCP_STARTER =
+  "帮我查看并列出我已配对电脑上本地 MCP 服务器提供的工具（例如文件系统或浏览器服务）：";
+
 /**
  * A vendor's own mark where there is one, and a plug where there is not.
  *
@@ -381,9 +385,7 @@ function RouteComponent() {
                     <IconDeviceDesktop className="size-4" />
                   </RowMark>
                   <ItemContent>
-                    <ItemTitle>
-                      {"device_mcp_call · 本地电脑 MCP 直连"}
-                    </ItemTitle>
+                    <ItemTitle>{"本地电脑 MCP 直连（stdio 桥接）"}</ItemTitle>
                     <ItemDescription>
                       {
                         "配对电脑客户端后，机器人可直接调用本地文件系统（@modelcontextprotocol/server-filesystem）、本地浏览器（@playwright/mcp）或任意自定义 stdio MCP。"
@@ -394,11 +396,7 @@ function RouteComponent() {
                     <Button
                       data-testid="try-local-stdio-mcp-btn"
                       onClick={() =>
-                        sendPromptToChat(
-                          navigate,
-                          "请使用 device_mcp_call 列出我本地电脑 MCP 服务器提供的工具（例如 npx -y @modelcontextprotocol/server-filesystem）",
-                          "本地 stdio MCP 桥接",
-                        )
+                        sendPromptToChat(navigate, LOCAL_MCP_STARTER)
                       }
                       size="sm"
                       type="button"
@@ -487,7 +485,7 @@ function CustomMcpDialog({
           <DialogTitle>{"添加自定义 HTTP MCP 服务器"}</DialogTitle>
           <DialogDescription>
             {
-              "填入遵循 Model Context Protocol (Streamable HTTP / SSE) 的远程服务器地址。如果是本地 npx / uvx 命令行 MCP，无需在此添加，直接在对话中让机器人调用 device_mcp_call 即可。"
+              "填入遵循 Model Context Protocol (Streamable HTTP / SSE) 的远程服务器地址。如果是本地 npx / uvx 命令行 MCP，无需在此添加，配对电脑后直接在对话中让机器人调用本地 MCP 服务即可。"
             }
           </DialogDescription>
         </DialogHeader>

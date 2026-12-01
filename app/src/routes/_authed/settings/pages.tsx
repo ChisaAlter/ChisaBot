@@ -50,6 +50,28 @@ export const Route = createFileRoute("/_authed/settings/pages")({
   component: PagesPage,
 });
 
+/** 「让机器人做个页面」填进输入框的起手句（DESIGN.md §46.2，对齐定时任务 S4）：中性、只填不发，用户补完再发送。 */
+export const PAGE_STARTER = "帮我做一个可分享的网页页面：";
+
+/** 空状态的起手句：不预设虚构主题，留空让用户补内容；只填进输入框，不发送。 */
+export const PAGE_PRESETS = [
+  {
+    id: "trip",
+    label: "做个行程页面…",
+    prompt: "帮我做一个行程页面：",
+  },
+  {
+    id: "board",
+    label: "做个进度看板页…",
+    prompt: "帮我做一个进度看板页面：",
+  },
+  {
+    id: "invite",
+    label: "做个活动邀请函…",
+    prompt: "帮我做一个活动邀请函页面：",
+  },
+] as const;
+
 const sizeText = (bytes: number) => (bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : bytes >= 1024 ? `${Math.round(bytes / 1024)} KB` : `${bytes} B`);
 
 /** 设置 → 页面（DESIGN.md §54）：机器人做的网页。打开、复制链接、版本历史、素材、下线、删除。 */
@@ -135,14 +157,10 @@ function PagesPage() {
         action={
           <Button
             data-testid="pages-go-chat-btn"
-            onClick={() =>
-              sendPromptToChat(
-                navigate,
-                "请帮我制作并发布一个精美的网页页面：",
-                "制作可分享网页",
-              )
-            }
+            onClick={() => sendPromptToChat(navigate, PAGE_STARTER)}
             size="sm"
+            title="打开对话，把起手句填进输入框，补完再发送"
+            type="button"
             variant="outline"
           >
             <IconMessageReply className="size-3.5" />
@@ -231,60 +249,28 @@ function PagesPage() {
           </PageSection>
         ) : (
           <PageEmpty>
-            <div className="flex flex-col items-center gap-3">
+            <span className="flex flex-col items-center gap-3">
               <span>
                 {
-                  "还没有页面。在聊天里跟机器人说「把这个行程做成一个页面」，或点击下方灵感模板一键生成："
+                  "还没有页面。在聊天里跟机器人说「把这个内容做成一个页面」，或选一个起手句填入输入框补完："
                 }
               </span>
-              <div className="flex flex-wrap items-center justify-center gap-2">
-                <Button
-                  data-testid="page-preset-trip"
-                  onClick={() =>
-                    sendPromptToChat(
-                      navigate,
-                      "请帮我制作一个「周末两天一夜京都赏枫行程指南」互动网页页面并生成分享链接",
-                      "网页模板",
-                    )
-                  }
-                  size="sm"
-                  type="button"
-                  variant="outline"
-                >
-                  {"🗺️ 做个周末出游行程页"}
-                </Button>
-                <Button
-                  data-testid="page-preset-board"
-                  onClick={() =>
-                    sendPromptToChat(
-                      navigate,
-                      "请帮我制作一个「本周个人目标与项目进度看板」网页页面并发布",
-                      "网页模板",
-                    )
-                  }
-                  size="sm"
-                  type="button"
-                  variant="outline"
-                >
-                  {"📊 做个项目进度看板页"}
-                </Button>
-                <Button
-                  data-testid="page-preset-invite"
-                  onClick={() =>
-                    sendPromptToChat(
-                      navigate,
-                      "请帮我制作一张「周五晚聚餐活动邀请函（含时间地点与地图卡片）」网页页面",
-                      "网页模板",
-                    )
-                  }
-                  size="sm"
-                  type="button"
-                  variant="outline"
-                >
-                  {"💌 做个活动邀请函页面"}
-                </Button>
-              </div>
-            </div>
+              <span className="flex flex-wrap items-center justify-center gap-2">
+                {PAGE_PRESETS.map((preset) => (
+                  <Button
+                    data-testid={`page-preset-${preset.id}`}
+                    key={preset.id}
+                    onClick={() => sendPromptToChat(navigate, preset.prompt)}
+                    size="sm"
+                    title={`打开对话，把「${preset.prompt}」填进输入框，补完再发送`}
+                    type="button"
+                    variant="outline"
+                  >
+                    {preset.label}
+                  </Button>
+                ))}
+              </span>
+            </span>
           </PageEmpty>
         )}
       </PageShell>

@@ -31,6 +31,17 @@ import { generateMorningBrief } from "@/lib/personal-sources/mutations";
 
 export { CHISABOT_SPOTLIGHT_EVENT, openQuickSpotlight, sendPromptToChat };
 
+/** 快捷浮窗写入输入框的纯中文起手句（DESIGN.md §69.3 / §75.2，走可编辑 prefill，不暴露内部工具名）。 */
+export const SPOTLIGHT_PROMPTS = {
+  briefFollowup: "请根据今日晨报帮我梳理今天最重要的 3 件事并安排优先级",
+  updates: "帮我巡检一下接下来两小时的临近会议、重要未读邮件和最新动态",
+  quoteEmpty: "请帮我针对刚才的内容做进一步拆解与总结",
+  clipboardFallback: "帮我查看我电脑当前的剪贴板内容并分析",
+  calendar: "帮我查看未来 7 天的日程安排",
+  email: "帮我查看最近的收件箱邮件并总结重点",
+  connectors: "帮我看看目前连接了哪些账号和插件，以及它们的连接状态",
+} as const;
+
 export function QuickSpotlight() {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -51,6 +62,7 @@ export function QuickSpotlight() {
     }
   });
   useWindowEvent(CHISABOT_SPOTLIGHT_EVENT, () => {
+    setBriefMarkdown(null);
     setOpen(true);
   });
   useWindowEvent(CHISABOT_QUOTE_EVENT, () => {
@@ -167,12 +179,7 @@ export function QuickSpotlight() {
               <button
                 className="inline-flex items-center gap-1 rounded-md bg-primary/10 px-2.5 py-1 text-xs font-medium text-primary transition-colors hover:bg-primary/20"
                 data-testid="spotlight-brief-quote-btn"
-                onClick={() =>
-                  submitToComposer(
-                    "请根据今日晨报帮我梳理今天最重要的 3 件事并安排优先级",
-                    "今日晨报摘要",
-                  )
-                }
+                onClick={() => submitToComposer(SPOTLIGHT_PROMPTS.briefFollowup)}
                 type="button"
               >
                 <IconMessageReply className="size-3.5" />
@@ -207,11 +214,7 @@ export function QuickSpotlight() {
             <button
               className="chat-spotlight-action"
               data-testid="spotlight-action-updates"
-              onClick={() =>
-                submitToComposer(
-                  "请调用 personal_check_updates 主动巡检我即将开始的日程、未读重要邮件与外部事件",
-                )
-              }
+              onClick={() => submitToComposer(SPOTLIGHT_PROMPTS.updates)}
               type="button"
             >
               <IconBolt className="size-4 text-orange-500" />
@@ -229,12 +232,14 @@ export function QuickSpotlight() {
             <button
               className="chat-spotlight-action"
               data-testid="spotlight-action-quote"
-              onClick={() =>
-                submitToComposer(
-                  query.trim() || "请帮我针对刚才的内容做进一步拆解与总结",
-                  "快捷追问",
-                )
-              }
+              onClick={() => {
+                const trimmed = query.trim();
+                if (trimmed) {
+                  submitToComposer(trimmed, "快捷追问");
+                } else {
+                  submitToComposer(SPOTLIGHT_PROMPTS.quoteEmpty);
+                }
+              }}
               type="button"
             >
               <IconMessageReply className="size-4 text-sky-500" />
@@ -258,14 +263,10 @@ export function QuickSpotlight() {
                   if (clip) {
                     submitToComposer(clip.slice(0, 2000), "剪贴板上下文");
                   } else {
-                    submitToComposer(
-                      "请调用 device_desktop_context 读取我电脑当前的剪贴板内容并帮我分析",
-                    );
+                    submitToComposer(SPOTLIGHT_PROMPTS.clipboardFallback);
                   }
                 } catch {
-                  submitToComposer(
-                    "请调用 device_desktop_context 读取我电脑当前的剪贴板内容并帮我分析",
-                  );
+                  submitToComposer(SPOTLIGHT_PROMPTS.clipboardFallback);
                 }
               }}
               type="button"
@@ -285,11 +286,7 @@ export function QuickSpotlight() {
             <button
               className="chat-spotlight-action"
               data-testid="spotlight-action-calendar"
-              onClick={() =>
-                submitToComposer(
-                  "请调用 calendar_list_events 查看我未来 7 天的日程安排",
-                )
-              }
+              onClick={() => submitToComposer(SPOTLIGHT_PROMPTS.calendar)}
               type="button"
             >
               <IconCalendarEvent className="size-4 text-emerald-500" />
@@ -307,11 +304,7 @@ export function QuickSpotlight() {
             <button
               className="chat-spotlight-action"
               data-testid="spotlight-action-email"
-              onClick={() =>
-                submitToComposer(
-                  "请调用 email_list_recent 查看我最近的收件箱邮件并总结重点",
-                )
-              }
+              onClick={() => submitToComposer(SPOTLIGHT_PROMPTS.email)}
               type="button"
             >
               <IconMail className="size-4 text-violet-500" />
@@ -329,11 +322,7 @@ export function QuickSpotlight() {
             <button
               className="chat-spotlight-action"
               data-testid="spotlight-action-connectors"
-              onClick={() =>
-                submitToComposer(
-                  "请调用 connect_service (action='list') 查看我当前所有连接器与插件状态",
-                )
-              }
+              onClick={() => submitToComposer(SPOTLIGHT_PROMPTS.connectors)}
               type="button"
             >
               <IconPlugConnected className="size-4 text-indigo-500" />

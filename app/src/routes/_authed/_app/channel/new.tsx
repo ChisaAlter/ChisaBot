@@ -71,14 +71,12 @@ import { newId } from "../../../../lib/new-id";
  * Creates the channel on first send. The selected coworker stays in the URL so profile links and
  * reloads preserve the pending recipient without creating an empty channel.
  */
-/** 空聊天里的「试试这样问」：都是问问题、不改任何东西的句子（成熟度扫查 F2，DESIGN.md §61）。 */
-const INTRO_TRIES = [
+/** 空聊天里的「试试这样问」：都是问问题、不改任何东西的句子（成熟度扫查 F2，DESIGN.md §63.2）。 */
+export const INTRO_TRIES = [
   "你能帮我做哪些事？",
   "帮我查一下今天的科技新闻要点",
   "怎么把我的电脑连上，让你帮我改文件？",
   "我想让你记住一些我的习惯，该怎么说？",
-  "请调用 personal_morning_brief 生成我的今日晨报卡片",
-  "请调用 connect_service (action='list') 查看我所有连接器状态",
 ] as const;
 
 /** What `GET /api/agents/:id` answers for a Bot this person cannot see. */
