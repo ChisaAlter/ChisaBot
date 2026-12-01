@@ -17,7 +17,7 @@ export function normalizeMessageSearchParam(raw: unknown): string | undefined {
   return id;
 }
 
-/** 在 root（默认 document）里找带 data-message-id 的那一行。 */
+/** 在 root（默认 document）里找带 data-message-id（兼容群聊 data-group-message-id）的那一行。 */
 export function findMessageRow(
   messageId: string,
   root: ParentNode = typeof document !== "undefined"
@@ -27,11 +27,24 @@ export function findMessageRow(
   if (!messageId || !root || typeof root.querySelector !== "function")
     return null;
   try {
-    return root.querySelector(`[data-message-id="${CSS.escape(messageId)}"]`);
+    const escaped = CSS.escape(messageId);
+    return (
+      root.querySelector<HTMLElement>(`[data-message-id="${escaped}"]`) ??
+      root.querySelector<HTMLElement>(`[data-group-message-id="${escaped}"]`)
+    );
   } catch {
     // CSS.escape 对极端 id 仍可能抛；退回属性选择器手工扫。
-    const nodes = root.querySelectorAll<HTMLElement>("[data-message-id]");
-    for (const el of nodes) if (el.dataset.messageId === messageId) return el;
+    const nodes = root.querySelectorAll<HTMLElement>(
+      "[data-message-id], [data-group-message-id]",
+    );
+    for (const el of nodes) {
+      if (
+        el.dataset.messageId === messageId ||
+        el.dataset.groupMessageId === messageId
+      ) {
+        return el;
+      }
+    }
     return null;
   }
 }

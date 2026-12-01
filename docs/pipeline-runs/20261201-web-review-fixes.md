@@ -17,7 +17,8 @@
 | CB-153 | A detected local CLI must not be presented as a configured / authorized agent-provider instance | merged_no_deploy | https://github.com/ChisaAlter/ChisaBot/pull/645 · merge `88d8ac26` |
 | CB-154 | Codex custom-gateway setup must be reliable on first try: HTTPS, key, model, stdin | merged_no_deploy | https://github.com/ChisaAlter/ChisaBot/pull/646 · merge `6e8429be` |
 | CB-155 | Tool failure recovery must explain why the step failed and give a concrete next step | merged_no_deploy | https://github.com/ChisaAlter/ChisaBot/pull/647 · merge `0d226dcf` |
-| CB-156 | Install-app / PWA banner must not long-term cover the conversation | pr_open | https://github.com/ChisaAlter/ChisaBot/pull/648 |
+| CB-156 | Install-app / PWA banner must not long-term cover the conversation | merged_no_deploy | https://github.com/ChisaAlter/ChisaBot/pull/648 · merge `1262a77c` |
+| CB-157 | Sidebar search UI trust: keyboard highlight, visible-role filter, group chat search & deep-link anchor, off-page avatars, bot group & metadata search, debounce + AbortSignal | pr_open | https://github.com/ChisaAlter/ChisaBot/pull/651 |
 
 ## Plan
 
@@ -43,3 +44,4 @@
 - 2026-12-01: Opened PR #647 for CB-155 (`fix/cb-155-tool-failure-recovery`). Status `pr_open`. No merge, no deploy.
 - 2026-12-01: CB-155 merged as `0d226dcf` via PR #647; not deployed. Opened PR #648 for CB-156 (`fix/install-app-banner-regression`). Status `pr_open`. No merge, no deploy.
 - 2026-12-01: CB-156 root cause confirmed. The failed premise was that a `position: fixed` capsule plus an out-of-band `body[data-install-hint]` attribute and hand-maintained padding on `.glass-body` / sidebars would keep chat clear. A real-layout check showed the padding can work when the attribute is present, so the first wrong decision was the coupling itself: visibility, reserved space, and the banner element were three separate things, with a hard-coded gap later invalidated by the 56px top-bar layout. The fix puts the capsule in the main column's normal flow so the element that draws it is the element that reserves space. PRs #641–#647 are merge-committed and not deployed. Deploy + GitHub Release wait until all five UI-trust items are in main (owner decision 2026-12-01: no half-finished version).
+- 2026-12-01: CB-156 merged as `1262a77c` via PR #648; not deployed. Opened PR #651 for CB-157 (`fix/cb-157-sidebar-search`) covering all 6 verified sidebar search defects + regression tests, rebased onto `1262a77c`. Status `pr_open`. No merge, no deploy.

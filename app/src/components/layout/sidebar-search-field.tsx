@@ -21,6 +21,7 @@ const MAC = /Mac|iPhone|iPad|iPod/.test(navigator.userAgent);
 export function SidebarSearchField() {
   const c = RAIL_CLASSES;
   const search = useSidebarSearch();
+  const searching = search.trim().length > 0;
   const input = useRef<HTMLInputElement>(null);
   const [activeId, setActiveId] = useState<string | undefined>(undefined);
   const [prevSearch, setPrevSearch] = useState(search);
@@ -51,10 +52,10 @@ export function SidebarSearchField() {
     <label className={c.root} data-surface="inset">
       <IconSearch aria-hidden className={c.ico} />
       <input
-        aria-activedescendant={search && activeId ? activeId : undefined}
+        aria-activedescendant={searching && activeId ? activeId : undefined}
         aria-autocomplete="list"
-        aria-controls={search ? SEARCH_RESULTS_ID : undefined}
-        aria-expanded={Boolean(search)}
+        aria-controls={searching ? SEARCH_RESULTS_ID : undefined}
+        aria-expanded={searching}
         aria-label={"搜索会话"}
         className={c.input}
         onChange={(event) => setSidebarSearch(event.target.value)}
@@ -64,14 +65,15 @@ export function SidebarSearchField() {
             if (event.key === "Escape") event.stopPropagation();
             return;
           }
-          if (search && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+          if (searching && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
             event.preventDefault();
             setActiveId(moveSearchActive(event.key === "ArrowDown" ? 1 : -1));
             return;
           }
-          if (search && event.key === "Enter") {
+          if (searching && event.key === "Enter") {
             if (openSearchActive()) {
               event.preventDefault();
+              clearSearchActive();
               setActiveId(undefined);
             }
             return;
