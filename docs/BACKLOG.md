@@ -1,6 +1,6 @@
 # Backlog（议题清单）
 
-> 状态最后核对：2026-12-01（main `88d8ac26`，CB-149–CB-153 已合入未部署）。
+> 状态最后核对：2026-12-01（main `6e8429be`，CB-149–CB-154 已合入未部署）。
 >
 > **为什么是文件**：仓库的 GitHub Issues 目前是关闭的（fork 默认关闭，自动化令牌没有仓库管理权限，开不了）。在仓库所有者打开
 > Settings → General → Features → Issues 之前，这里就是 issue 列表；打开之后每一条按 ID 原样建成 GitHub issue，标签、里程碑、
@@ -15,7 +15,8 @@
 
 | ID                | 标题                                                                              | 里程碑                | 标签                                                                                          |
 | ----------------- | --------------------------------------------------------------------------------- | --------------------- | --------------------------------------------------------------------------------------------- |
-| [CB-154](#cb-154) | Codex 自定义网关首轮配置必须可靠：HTTPS、密钥、模型与 stdin | 成熟度 Maturity       | `type: bug` · `area: agents` · `area: settings` · `P1` · `status: in-progress`（#646，未合并） |
+| [CB-155](#cb-155) | 工具失败必须说明原因并给出可跟进的下一步 | 成熟度 Maturity       | `type: bug` · `area: chat` · `area: devices` · `P1` · `status: in-progress`（分支 `fix/cb-155-tool-failure-recovery`，PR pending） |
+| [CB-154](#cb-154) | Codex 自定义网关首轮配置必须可靠：HTTPS、密钥、模型与 stdin | 成熟度 Maturity       | `type: bug` · `area: agents` · `area: settings` · `P1` · `status: done`（#646 · merge `6e8429be` · head `ae783934`，未部署） |
 | [CB-153](#cb-153) | 本机检测到的 CLI 不能被当成已配置 / 已授权的智能体提供方实例 | 成熟度 Maturity       | `type: bug` · `area: settings` · `P1` · `status: done`（#645 · merge `88d8ac26` · head `6a2f672`，未部署） |
 | [CB-152](#cb-152) | 回答必须先对准用户当前问题：不答非所问、不先争辩、不重复索要已提供材料 | 成熟度 Maturity       | `type: bug` · `area: chat` · `P1` · `status: done`（#644 · merge `df77255a` · head `7d4a5321`，未部署） |
 | [CB-151](#cb-151) | 侧栏未读必须打开产生未读的已有会话，而不是 `/channel/new` | 成熟度 Maturity       | `type: bug` · `area: chat` · `P1` · `status: done`（#643 · merge `7b0027b` · head `1161e4d1`，未部署） |
@@ -183,11 +184,25 @@
 - [x] 成本估算、失败率与耗时分布（本 PR：内置单价表 + 两个失败 seam 记账 + p50/p95/峰值）。
 - [x] metadata-only request detail 与管理员 CSV 导出（本 PR；账本结构本身不含任何 prompt / 输入 / 输出内容）。
 
+## CB-155
+
+**工具失败必须说明原因并给出可跟进的下一步**
+
+标签：`type: bug` · `area: chat` · `area: devices` · `P1` · `status: in-progress`（分支 `fix/cb-155-tool-failure-recovery`，PR pending）
+
+- 来源：2026-12-01 对 v0.1.207 线上网页聊天的只读审查；远程打开桌面程序的一轮只剩「做了 3 步 · 2 步失败」，随后只有设备工具没加载 / 电脑离线这类半截事实，没有可执行下一步。更早的定时任务失败也呈现同类恢复缺失。
+- [x] 已关联电脑离线时，能力允许的常用设备操作工具保持可调用；调用立即返回结构化拒绝，包含电脑名、最后在线时间与下一步（打开 ChisaBot 桌面客户端、托盘图标变蓝、重新登记 / 重新登录、人在电脑旁可本地处理），且不向离线设备发起真实调用。
+- [x] 离线设备指导明确：不能把离线误说成「工具没加载 / 未注册」，也不能在仍离线时原样重试同一操作。
+- [x] 失败工具结果在进入模型前附带确定性恢复义务：步骤显示名、失败原因、按离线 / 超时 / 能力关闭 / 未授权工具 / 普通拒绝分类得出的具体下一步；DSH 工具网关与内置运行时同口径。
+- [x] 工具失败后模型沉默，或只留下离线 / 工具没加载而没有下一步，最终答复补足原因与下一步；已经完整说明原因和下一步的答复不重复补话。
+- [x] 用户停止仍走 CB-150 停止说明，不注入工具失败兜底；同一工具后来成功重试时旧失败不再误报。
+- [x] 非设备失败（如 `web_fetch` 超时）同样说明原因并给出再发一次 / 粘贴网页正文或截图等替代路径；成功工具和没有失败的轮次不变。
+
 ## CB-154
 
 **Codex 自定义网关首轮配置必须可靠：HTTPS、密钥、模型与 stdin**
 
-标签：`type: bug` · `area: agents` · `area: settings` · `P1` · `status: in-progress`（#646，未合并）
+标签：`type: bug` · `area: agents` · `area: settings` · `P1` · `status: done`（#646 · merge `6e8429be` · head `ae783934`，未部署）
 
 - 来源：2026-12-01 对 v0.1.207 线上网页聊天的只读审查；用户提供自定义 OpenAI 兼容网关与密钥后，仍出现 WebSocket 重试超时、逐个猜模型名、401 与提示词传递方式试错。
 - [x] `AgentDriverConfig.baseUrl` 与服务端 strict schema 往返保存；「设置 → 智能体提供方」Codex 表单暴露「接口地址」，探活结果展示网关模型或清晰中文错误且不泄露密钥。
