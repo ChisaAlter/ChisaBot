@@ -26,7 +26,7 @@ import {
 import type { ToolOperationStore } from "../src/conversations/tool-operations";
 import { deviceTools } from "../src/devices/tools";
 import { renderUiTools } from "../src/generative-ui/render-ui";
-import type { GrantedTool } from "../src/plugins/tools";
+import { type GrantedTool, REFUSAL_MARKER } from "../src/plugins/tools";
 
 function createFakeOperations() {
   const settled: {
@@ -473,5 +473,49 @@ describe("ToolGateway read-only & pre-effect failure settlement", () => {
     ]) {
       expect(devByName.get(writeDev)).not.toBe("read");
     }
+  });
+});
+
+describe("DSH tool failure recovery guidance", () => {
+  test("a refused device result reaches /execute and the ledger with reason plus next step", async () => {
+    const offlineResult = `${REFUSAL_MARKER} 「书房电脑」当前离线（最后在线：24 分钟前），这一步没有执行。\n下一步：请在这台电脑上打开 ChisaBot 桌面客户端，等托盘图标变蓝后再试。`;
+    const tool: GrantedTool = {
+      ref: "devices/run_shell",
+      name: "device_run_shell",
+      description: "合成离线设备命令工具。",
+      parameters: z.object({}).catchall(z.unknown()),
+      execute: async () => offlineResult,
+    };
+
+    const out = await runSingleTool(tool, {});
+    expect(out.status).toBe(200);
+    expect(String(out.body.content)).toContain(offlineResult);
+    expect(String(out.body.content)).toContain("【系统提示：工具失败恢复】");
+    expect(String(out.body.content)).toContain(
+      "失败原因：「书房电脑」当前离线",
+    );
+    expect(String(out.body.content)).toContain("打开 ChisaBot 桌面客户端");
+    expect(String(out.body.content)).toContain("重新登记这台电脑");
+    expect(String(out.body.content)).toContain(
+      "不要只说「工具没加载」「设备离线」",
+    );
+    expect(out.settled).toHaveLength(1);
+    expect(out.settled[0]?.status).toBe("completed");
+    expect(out.settled[0]?.result.content).toBe(out.body.content);
+  });
+
+  test("a successful result passes through /execute unchanged", async () => {
+    const content = JSON.stringify({ ok: true });
+    const tool: GrantedTool = {
+      ref: "synthetic/success",
+      name: "synthetic_success",
+      description: "合成成功工具。",
+      parameters: z.object({}).catchall(z.unknown()),
+      execute: async () => content,
+    };
+
+    const out = await runSingleTool(tool, {});
+    expect(out.status).toBe(200);
+    expect(out.body.content).toBe(content);
   });
 });

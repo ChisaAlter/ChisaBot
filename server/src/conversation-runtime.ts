@@ -54,6 +54,7 @@ import {
 import { FailFastTransport } from "./agents/pre-stream-failure";
 import type { AgentActor } from "./agents/profile-types";
 import { thinkTagLanguageModel } from "./agents/think-tags";
+import { withToolFailureRecovery } from "./agents/tool-failure-recovery";
 import {
   executeNativeApprovalTool,
   nativeApprovalRun,
@@ -878,8 +879,10 @@ export function builtInAgentConfiguration(
                     () => tool.execute(args, signal ? { signal } : undefined),
                   ),
               );
-              // 步数快用完时提醒收尾（§101）。
-              return withStepBudgetNote(result);
+              // 失败结果先补上这一步的原因和下一步，再按步数预算提醒收尾（§101）。
+              return withStepBudgetNote(
+                withToolFailureRecovery(tool.name, result),
+              );
             },
           })),
           maxSteps: TOOL_STEPS,

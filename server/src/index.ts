@@ -1988,8 +1988,8 @@ const deviceToolsFor = async (
     // 例外：别人发布的团队机器人（agent_profiles 的主人是另一个人）不能碰这个人的电脑。
     const owner = await pluginStore.agentOwner(botId).catch(() => undefined);
     if (typeof owner === "string" && owner !== actorId) return [];
-    // 全部未撤销的设备（含离线的）：都离线时 deviceTools 只给只读的 device_list + 「电脑离线」提示，
-    // 机器人才能如实回答，而不是说「我看不到你的电脑」。操作类工具仍只在设备在线时出现。
+    // 全部未撤销的设备（含离线的）：都离线时 deviceTools 仍保留能力允许的常用操作工具，
+    // 调用会立刻得到带设备名、最后在线时间和下一步的离线拒绝，而不是让机器人误以为工具没加载。
     const devices = await deviceStore.forOwner(actorId);
     if (!devices.length) return [];
     const botName = await agentProfileStore
