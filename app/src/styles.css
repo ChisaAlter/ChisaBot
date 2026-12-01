@@ -762,7 +762,7 @@ html {
 }
 
 /* ---------- Centre: conversation ---------- */
-.glass-main > div > .border-b,
+.glass-main > .glass-main-content > div > .border-b,
 .glass-main .route-layer > div > .border-b,
 .glass-main .kept-chat > div > .border-b,
 .glass-main .sticky.border-b {
@@ -6998,9 +6998,11 @@ html[data-phone] .glass-topbar { transition: transform var(--dur-2, 200ms) var(-
   animation: install-hint-in var(--dur-3, 300ms) var(--ease-out, ease-out) both;
 }
 /* CB-156：胶囊自己就是占位。它在对话主列普通布局流里占掉高度，
-   不再由 body[data-install-hint] 旁路给 .glass-body / 侧栏补一个可能失配的常量。 */
+   不再由 body[data-install-hint] 旁路给 .glass-body / 侧栏补一个可能失配的常量；
+   同时重置 z-index: auto，避免作为 flex item 继承 .install-hint 的 z-index: 100 而穿透 z-50 弹窗/抽屉与大图灯箱。 */
 .glass-main > .install-hint {
   position: static;
+  z-index: auto;
   translate: none;
   flex: none;
   margin: 8px auto;

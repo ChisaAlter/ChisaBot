@@ -7,7 +7,7 @@ import {
   jest,
   test,
 } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -18,8 +18,7 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
-import { generate, parse, walk, type CssNode, type StyleSheet } from "css-tree";
-import { chromium } from "playwright-core";
+import { type CssNode, generate, parse, type StyleSheet, walk } from "css-tree";
 import type { ReactNode } from "react";
 import { InstallHint } from "@/components/install-hint";
 import { GlassShell } from "@/components/layout/glass-shell";
@@ -30,6 +29,11 @@ import {
   rememberInstallHintSnooze,
 } from "@/lib/install-hint-storage";
 import { installPwa } from "@/lib/pwa";
+import {
+  browserCandidates,
+  headlessChromiumArgs,
+  resolveBrowserExecutable,
+} from "../../scripts/browser-executable.mjs";
 import { settleReactWork } from "./settle-react-work";
 
 /*
@@ -51,6 +55,7 @@ let originalFetch: typeof fetch;
 let originalRaf: typeof globalThis.requestAnimationFrame;
 let originalWindowRaf: typeof window.requestAnimationFrame;
 let originalIdle: typeof globalThis.requestIdleCallback | undefined;
+let originalWindowIdle: typeof window.requestIdleCallback | undefined;
 const activeQueryClients: QueryClient[] = [];
 
 beforeAll(() => {
@@ -64,6 +69,7 @@ beforeEach(() => {
   originalRaf = globalThis.requestAnimationFrame;
   originalWindowRaf = window.requestAnimationFrame;
   originalIdle = globalThis.requestIdleCallback;
+  originalWindowIdle = window.requestIdleCallback;
   // AfterIdle 在测试里必须能被 jest.advanceTimersByTime 驱动：让它走 setTimeout(0) 这条 rAF 退路。
   delete (globalThis as { requestIdleCallback?: unknown }).requestIdleCallback;
   delete (window as { requestIdleCallback?: unknown }).requestIdleCallback;
@@ -112,7 +118,17 @@ afterEach(() => {
   globalThis.fetch = originalFetch;
   globalThis.requestAnimationFrame = originalRaf;
   window.requestAnimationFrame = originalWindowRaf;
-  if (originalIdle) globalThis.requestIdleCallback = originalIdle;
+  if (originalIdle !== undefined) {
+    globalThis.requestIdleCallback = originalIdle;
+  } else {
+    delete (globalThis as { requestIdleCallback?: unknown })
+      .requestIdleCallback;
+  }
+  if (originalWindowIdle !== undefined) {
+    window.requestIdleCallback = originalWindowIdle;
+  } else {
+    delete (window as { requestIdleCallback?: unknown }).requestIdleCallback;
+  }
   window.localStorage.removeItem(INSTALL_HINT_KEY);
 });
 
@@ -259,28 +275,81 @@ test("安装胶囊挂在对话列自己的布局流里，而不是壳外 fixed �
   const hint = view.container.querySelector(".install-hint");
   expect(hint).not.toBeNull();
   expect(hint?.parentElement?.classList.contains("glass-main")).toBe(true);
+  const content = view.container.querySelector(".glass-main-content");
+  expect(content?.classList.contains("overflow-hidden")).toBe(true);
   const chat = view.getByTestId("chat-standin");
   expect(hint?.compareDocumentPosition(chat)).toBe(
     Node.DOCUMENT_POSITION_FOLLOWING,
   );
 });
 
-function browserExecutable(): string {
-  const candidates = [
-    process.env.CHISABOT_VERIFY_BROWSER_PATH,
-    process.env.CHROME_PATH,
-    "/usr/bin/google-chrome",
-    "/usr/bin/google-chrome-stable",
-    "/usr/bin/chromium",
-    "/usr/bin/chromium-browser",
-    "/usr/bin/microsoft-edge",
-  ];
-  for (const candidate of candidates) {
-    if (candidate && existsSync(candidate)) return candidate;
-  }
+function requireBrowserExecutable(): string {
+  const executable = resolveBrowserExecutable();
+  if (executable) return executable;
   throw new Error(
-    "install-hint geometry test needs a local Chrome/Chromium executable",
+    `install-hint geometry test needs a local Edge/Chrome/Chromium executable (checked: ${browserCandidates().join(", ")})`,
   );
+}
+
+type ProbeRect = {
+  top: number;
+  bottom: number;
+  left: number;
+  right: number;
+  width: number;
+  height: number;
+};
+
+type ProbeCaseResult = {
+  hint: ProbeRect;
+  firstLine: ProbeRect;
+  content: ProbeRect;
+  hintPosition: string;
+  hintZIndex: string;
+  horizontalOverflow: boolean;
+  routeHeaderBorderBottomColor: string | null;
+  modalHit: { hitId: string | null; hitInsideHint: boolean } | null;
+};
+
+type ProbeCaseInput = {
+  name: string;
+  viewport: { width: number; height: number };
+  html: string;
+  checkModalHit?: boolean;
+};
+
+const BROWSER_PROBE_SCRIPT = join(
+  import.meta.dir,
+  "support/install-hint-browser-probe.mjs",
+);
+
+async function runBrowserProbe(
+  cases: ProbeCaseInput[],
+): Promise<Record<string, ProbeCaseResult>> {
+  // 先确认本机三平台可执行文件已解析，缺失时尽早给出明确路径清单。
+  requireBrowserExecutable();
+  const payload = JSON.stringify({ cases });
+  const proc = Bun.spawn(["node", BROWSER_PROBE_SCRIPT], {
+    cwd: join(import.meta.dir, "../.."),
+    stdin: new TextEncoder().encode(payload),
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [stdout, stderr, exitCode] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
+  if (exitCode !== 0) {
+    throw new Error(
+      `install-hint browser probe exited with ${exitCode}: ${stderr.trim() || stdout.trim()}`,
+    );
+  }
+  const parsed = JSON.parse(stdout) as {
+    executablePath: string;
+    results: Record<string, ProbeCaseResult>;
+  };
+  return parsed.results;
 }
 
 const GEOMETRY_TARGETS = [
@@ -326,27 +395,49 @@ function shellAndInstallCss(): string {
   return selected.join("\n");
 }
 
-test("实机布局：胶囊可见时对话首行顶边不得低于胶囊底边（不依赖 body 属性旁路）", async () => {
-  const browser = await chromium.launch({
-    executablePath: browserExecutable(),
-    headless: true,
-    args: ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"],
-  });
-  try {
-    const page = await browser.newPage({
-      viewport: { width: 1440, height: 900 },
-    });
-    const html = `<!doctype html>
+function buildInstallHintFixtureHtml({
+  iosExpanded = false,
+  withModalOverlay = false,
+  withNonKeepAliveHeader = false,
+}: {
+  iosExpanded?: boolean;
+  withModalOverlay?: boolean;
+  withNonKeepAliveHeader?: boolean;
+} = {}): string {
+  const iosMarkup = iosExpanded
+    ? `<ol class="install-hint-ios">
+        <li><span>点浏览器的</span><span class="install-hint-key">分享</span><span>按钮</span></li>
+        <li><span>选择</span><span class="install-hint-key">添加到主屏幕</span></li>
+        <li>以后从主屏幕的 ChisaBot 图标打开，全屏、像应用一样使用。</li>
+      </ol>`
+    : "";
+  const headerMarkup = withNonKeepAliveHeader
+    ? `<div id="non-keepalive-route" style="display:flex;flex-direction:column;min-height:0;flex:1">
+        <div id="route-header" class="border-b" style="height:40px">设置标题</div>
+        <div data-testid="chat-transcript" style="position:relative;flex:1;min-height:0;overflow:hidden">
+          <div id="first-line" style="position:absolute;top:0;left:24px">模型名不对，先改回正确模型</div>
+        </div>
+      </div>`
+    : `<div data-testid="chat-transcript" style="position:relative;flex:1;min-height:0;overflow:hidden">
+        <div id="first-line" style="position:absolute;top:0;left:24px">模型名不对，先改回正确模型</div>
+      </div>`;
+  const modalMarkup = withModalOverlay
+    ? `<div id="modal-overlay" data-slot="dialog-overlay" style="position:fixed;inset:0;z-index:50;background:rgba(0,0,0,0.2)"></div>`
+    : "";
+  return `<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
 <style>
 * { box-sizing: border-box; }
 html, body { margin: 0; width: 100%; height: 100%; }
 body { font-family: system-ui, sans-serif; }
+.border-b { border-bottom: 1px solid rgb(200, 200, 200); }
 ${shellAndInstallCss()}
-/* 验收长期稳定状态，不测入场帧。 */
-.install-hint { animation: none !important; }
+/* 验收长期稳定状态，不测入场帧；保留真实 elevated 表面 backdrop-filter 以验证层叠上下文。 */
+.install-hint, .install-hint-ios { animation: none !important; }
+.install-hint[data-surface="elevated"] { backdrop-filter: blur(12px); }
 </style>
 </head>
 <body>
@@ -357,51 +448,149 @@ ${shellAndInstallCss()}
         <div class="install-hint-row">
           <button class="install-hint-main" type="button">
             <span class="install-hint-t">安装 ChisaBot 应用</span>
-            <span class="install-hint-go">安装</span>
+            <span class="install-hint-go">${iosExpanded ? "怎么装" : "安装"}</span>
           </button>
           <button aria-label="不再提示安装" class="install-hint-x" type="button">×</button>
         </div>
+        ${iosMarkup}
       </div>
-      <div class="glass-main-content" style="display:flex;min-height:0;min-width:0;flex:1;flex-direction:column">
-        <div data-testid="chat-transcript" style="position:relative;flex:1;min-height:0;overflow:hidden">
-          <div id="first-line" style="position:absolute;top:0;left:24px">模型名不对，先改回正确模型</div>
-        </div>
+      <div class="glass-main-content" style="display:flex;min-height:0;min-width:0;flex:1;flex-direction:column;overflow:hidden">
+        ${headerMarkup}
       </div>
     </main>
   </div>
 </div>
+${modalMarkup}
 </body>
 </html>`;
-    await page.setContent(html, { waitUntil: "load" });
-    const metrics = await page.evaluate(() => {
-      const rectOf = (selector: string) => {
-        const element = document.querySelector(selector);
-        if (!element) throw new Error(`fixture missing ${selector}`);
-        const rect = element.getBoundingClientRect();
-        return {
-          top: rect.top,
-          bottom: rect.bottom,
-          left: rect.left,
-          right: rect.right,
-        };
-      };
-      const elementOf = (selector: string) => {
-        const element = document.querySelector(selector);
-        if (!element) throw new Error(`fixture missing ${selector}`);
-        return element;
-      };
-      const hintStyle = getComputedStyle(elementOf(".install-hint"));
-      return {
-        hint: rectOf(".install-hint"),
-        firstLine: rectOf("#first-line"),
-        content: rectOf(".glass-main-content"),
-        hintPosition: hintStyle.position,
-        bodyPaddingTop: getComputedStyle(elementOf(".glass-body")).paddingTop,
-      };
-    });
-    expect(metrics.firstLine.top).toBeGreaterThanOrEqual(metrics.hint.bottom);
-    expect(metrics.content.top).toBeGreaterThanOrEqual(metrics.hint.bottom);
-  } finally {
-    await browser.close();
+}
+
+test("跨平台浏览器解析覆盖三平台，且仅在 Linux 附加沙箱参数", () => {
+  const winCandidates = browserCandidates("win32", {
+    LOCALAPPDATA: "C:\\Users\\demo\\AppData\\Local",
+  });
+  expect(
+    winCandidates.some((item) => item.toLowerCase().endsWith("msedge.exe")),
+  ).toBe(true);
+  expect(
+    winCandidates.some((item) => item.toLowerCase().endsWith("chrome.exe")),
+  ).toBe(true);
+
+  const macCandidates = browserCandidates("darwin", {});
+  expect(macCandidates.some((item) => item.includes("Google Chrome.app"))).toBe(
+    true,
+  );
+  expect(
+    macCandidates.some((item) => item.includes("Microsoft Edge.app")),
+  ).toBe(true);
+
+  const linuxCandidates = browserCandidates("linux", {});
+  expect(linuxCandidates).toContain("/usr/bin/google-chrome");
+  expect(linuxCandidates).toContain("/usr/bin/chromium");
+
+  const linuxArgs = headlessChromiumArgs("linux");
+  expect(linuxArgs).toContain("--no-sandbox");
+  expect(linuxArgs).toContain("--disable-dev-shm-usage");
+
+  for (const platform of ["win32", "darwin"] as const) {
+    const args = headlessChromiumArgs(platform);
+    expect(args).not.toContain("--no-sandbox");
+    expect(args).not.toContain("--disable-dev-shm-usage");
   }
 });
+
+let sharedProbePromise: Promise<Record<string, ProbeCaseResult>> | null = null;
+
+function getSharedBrowserProbe(): Promise<Record<string, ProbeCaseResult>> {
+  if (!sharedProbePromise) {
+    const modalHtml = buildInstallHintFixtureHtml({ withModalOverlay: true });
+    sharedProbePromise = runBrowserProbe([
+      {
+        name: "desktop",
+        viewport: { width: 1440, height: 900 },
+        html: buildInstallHintFixtureHtml({ withNonKeepAliveHeader: true }),
+      },
+      {
+        name: "narrow",
+        viewport: { width: 390, height: 844 },
+        html: buildInstallHintFixtureHtml(),
+      },
+      {
+        name: "iosExpanded",
+        viewport: { width: 390, height: 844 },
+        html: buildInstallHintFixtureHtml({ iosExpanded: true }),
+      },
+      {
+        name: "modalDesktop",
+        viewport: { width: 1440, height: 900 },
+        html: modalHtml,
+        checkModalHit: true,
+      },
+      {
+        name: "modalNarrow",
+        viewport: { width: 390, height: 844 },
+        html: modalHtml,
+        checkModalHit: true,
+      },
+    ]);
+  }
+  return sharedProbePromise;
+}
+
+test("实机布局：1440×900、390×844 窄屏与 iOS 展开态下胶囊均不盖住对话且无水平溢出", async () => {
+  const results = await getSharedBrowserProbe();
+
+  const desktop = results.desktop;
+  const narrow = results.narrow;
+  const iosExpanded = results.iosExpanded;
+  if (!desktop || !narrow || !iosExpanded) {
+    throw new Error("browser probe missing expected geometry results");
+  }
+
+  // 1. 桌面 1440×900 + 非 KeepAlive 子路由 .border-b 透明规则校验
+  expect(desktop.hintPosition).toBe("static");
+  expect(desktop.hintZIndex).toBe("auto");
+  expect(desktop.hint.height).toBeGreaterThan(0);
+  expect(desktop.content.top).toBeGreaterThanOrEqual(desktop.hint.bottom);
+  expect(desktop.firstLine.top).toBeGreaterThanOrEqual(desktop.hint.bottom);
+  expect(desktop.horizontalOverflow).toBe(false);
+  expect(desktop.routeHeaderBorderBottomColor).toBe("rgba(0, 0, 0, 0)");
+
+  // 2. 窄屏 390×844 默认收起态
+  expect(narrow.hintPosition).toBe("static");
+  expect(narrow.hintZIndex).toBe("auto");
+  expect(narrow.hint.left).toBeGreaterThanOrEqual(0);
+  expect(narrow.hint.right).toBeLessThanOrEqual(390);
+  expect(narrow.content.top).toBeGreaterThanOrEqual(narrow.hint.bottom);
+  expect(narrow.firstLine.top).toBeGreaterThanOrEqual(narrow.hint.bottom);
+  expect(narrow.horizontalOverflow).toBe(false);
+
+  // 3. 窄屏 390×844 + iOS .install-hint-ios 展开态
+  expect(iosExpanded.hintPosition).toBe("static");
+  expect(iosExpanded.hintZIndex).toBe("auto");
+  expect(iosExpanded.hint.height).toBeGreaterThan(narrow.hint.height + 20);
+  expect(iosExpanded.hint.left).toBeGreaterThanOrEqual(0);
+  expect(iosExpanded.hint.right).toBeLessThanOrEqual(390);
+  expect(iosExpanded.content.top).toBeGreaterThanOrEqual(
+    iosExpanded.hint.bottom,
+  );
+  expect(iosExpanded.firstLine.top).toBeGreaterThanOrEqual(
+    iosExpanded.hint.bottom,
+  );
+  expect(iosExpanded.horizontalOverflow).toBe(false);
+}, 45_000);
+
+test("实机层叠：.glass-main > .install-hint 的 z-index 为 auto，不会盖住同位置的 z-50 模态浮层", async () => {
+  const results = await getSharedBrowserProbe();
+
+  for (const key of ["modalDesktop", "modalNarrow"] as const) {
+    const hit = results[key];
+    if (!hit?.modalHit) {
+      throw new Error(`browser probe missing modal hit result for ${key}`);
+    }
+    expect(hit.hintPosition).toBe("static");
+    expect(hit.hintZIndex).toBe("auto");
+    expect(hit.modalHit.hitId).toBe("modal-overlay");
+    expect(hit.modalHit.hitInsideHint).toBe(false);
+  }
+}, 45_000);

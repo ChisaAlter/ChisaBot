@@ -65,7 +65,7 @@ export function GlassShell({
             <AfterIdle>
               <InstallHint />
             </AfterIdle>
-            <div className="glass-main-content flex min-h-0 min-w-0 flex-1 flex-col">
+            <div className="glass-main-content flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
               <ShellBoundary>{children}</ShellBoundary>
             </div>
           </main>
