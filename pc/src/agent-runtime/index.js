@@ -45,6 +45,12 @@ const { runBuiltin, localModel } = require("./builtin");
 const { isInside } = require("./profile");
 const { prepareShadowHome } = require("./shadow-home");
 const {
+  planCodexGateway,
+  prepareCodexIsolatedHome,
+  applyCodexCredentialEnv,
+  resolveCodexModel,
+} = require("./codex-gateway");
+const {
   runAcpSession,
   sanitizeAntigravityEnv,
   killTree,
@@ -677,6 +683,36 @@ function createAgentRuntime(options) {
         ? cmdSafe(message.prompt)
         : message.prompt;
     const root = typeof process.getuid === "function" && process.getuid() === 0;
+    const codexPlan =
+      name === "codex"
+        ? ctx.codexGateway ||
+          planCodexGateway({
+            baseUrl: cfg.baseUrl,
+            model: cfg.model,
+            env: customEnv,
+          })
+        : null;
+    let resolvedModel = cfg.model;
+    if (name === "codex" && codexPlan?.baseUrl && !String(cfg.model || "").trim()) {
+      const discovered = await resolveCodexModel({
+        baseUrl: codexPlan.baseUrl,
+        model: cfg.model,
+        apiKey: codexPlan.envKey ? codexPlan.env[codexPlan.envKey] : null,
+      });
+      if (discovered.model) {
+        resolvedModel = discovered.model;
+        emit("status", `自定义网关将使用模型 ${discovered.model}`);
+      }
+    }
+    const mergedCodexConfigArgs =
+      name === "codex"
+        ? [
+            ...(codexPlan?.codexConfigArgs || []),
+            ...(ctx.bridge ? ctx.bridge.codexConfigArgs || [] : []),
+          ]
+        : ctx.bridge
+          ? ctx.bridge.codexConfigArgs
+          : null;
     const command = buildCommand(name, {
       prompt,
       profile: message.profile,
@@ -685,10 +721,10 @@ function createAgentRuntime(options) {
       workdir: prep.workdir,
       root,
       viaStdin,
-      model: cfg.model,
+      model: resolvedModel,
       extraArgs: cfg.extraArgs,
       claudeMcpConfigPath: ctx.bridge ? ctx.bridge.claudeMcpConfigPath : null,
-      codexConfigArgs: ctx.bridge ? ctx.bridge.codexConfigArgs : null,
+      codexConfigArgs: mergedCodexConfigArgs,
       stdinPrompt: cfg.stdinPrompt,
       outputFormat: cfg.outputFormat,
       resumeSessionId: ctx.resumeSessionId || null,
@@ -712,6 +748,9 @@ function createAgentRuntime(options) {
       NO_COLOR: "1",
       FORCE_COLOR: "0",
     };
+    if (name === "codex" && codexPlan) {
+      mergedEnv = applyCodexCredentialEnv(mergedEnv, codexPlan);
+    }
     if (name === "antigravity") {
       const agyIso =
         ctx.antigravityIsolation ||
@@ -939,13 +978,26 @@ function createAgentRuntime(options) {
 
       const cfg = inst?.config || {};
       const instEnv = inst?.env || {};
+      const codexGatewayPlan =
+        driver === "codex"
+          ? planCodexGateway({
+              baseUrl: cfg.baseUrl,
+              model: cfg.model,
+              env: instEnv,
+            })
+          : null;
 
       // 准备账号隔离的影子 Home（如 Codex shadowHomePath / Claude configDir）
-      const shadow = prepareShadowHome({
-        driver,
-        homePath: cfg.homePath,
-        shadowHomePath: cfg.shadowHomePath,
-      });
+      const shadow =
+        driver === "codex" &&
+        codexGatewayPlan?.requiresIsolatedHome &&
+        !cfg.shadowHomePath
+          ? prepareCodexIsolatedHome({ instance: inst || {}, env: instEnv })
+          : prepareShadowHome({
+              driver,
+              homePath: cfg.homePath,
+              shadowHomePath: cfg.shadowHomePath,
+            });
       for (const note of shadow.notes) emit("status", note);
 
       // 准备外部 Agent 嵌套互调本地桥（当允许嵌套且未达最大深度时）
@@ -973,6 +1025,9 @@ function createAgentRuntime(options) {
         ...instEnv,
         ...(bridge ? bridge.env : {}),
       };
+      if (codexGatewayPlan?.requiresIsolatedHome && shadow.env.CODEX_HOME) {
+        mergedCustomEnv.CODEX_HOME = shadow.env.CODEX_HOME;
+      }
 
       const approveStep = async (operation, summary, overrideSignal) => {
         const linked = combineAbortSignals(controller.signal, overrideSignal);
@@ -1153,6 +1208,7 @@ function createAgentRuntime(options) {
           env: mergedCustomEnv,
           bridge,
           resumeSessionId,
+          codexGateway: codexGatewayPlan,
         });
       }
       if (controller.signal.aborted)

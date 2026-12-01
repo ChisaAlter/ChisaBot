@@ -4542,6 +4542,7 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
       shadowHomePath: z.string().max(600).nullable().optional(),
       extraArgs: z.array(z.string().max(500)).max(40).optional(),
       model: z.string().max(200).nullable().optional(),
+      baseUrl: z.string().max(600).nullable().optional(),
       fixProxy: z.boolean().optional(),
       protocolMode: z.enum(["auto", "acp", "cli"]).optional(),
       acpSource: z.enum(["registry", "local"]).optional(),

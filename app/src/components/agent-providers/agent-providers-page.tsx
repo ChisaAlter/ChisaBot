@@ -124,6 +124,7 @@ type InstanceDraft = {
   shadowHomePath: string;
   extraArgsText: string;
   model: string;
+  baseUrl: string;
   fixProxy: boolean;
   protocolMode: "auto" | "acp" | "cli";
   acpSource: "registry" | "local";
@@ -167,6 +168,7 @@ function buildDraftFromInstance(inst: AgentInstanceView): InstanceDraft {
     shadowHomePath: cfg.shadowHomePath ?? "",
     extraArgsText: formatArgsText(cfg.extraArgs),
     model: cfg.model ?? "",
+    baseUrl: cfg.baseUrl ?? "",
     fixProxy: cfg.fixProxy !== false,
     protocolMode: cfg.protocolMode ?? "auto",
     acpSource: cfg.acpSource ?? "local",
@@ -1208,6 +1210,9 @@ export function InstanceDetailPane({
         shadowHomePath: draft.shadowHomePath.trim() || null,
         extraArgs: parseArgsText(draft.extraArgsText),
         model: draft.model.trim() || null,
+        ...(instance.driver === "codex"
+          ? { baseUrl: draft.baseUrl.trim() || null }
+          : {}),
         ...(instance.driver === "antigravity"
           ? {
               fixProxy: draft.fixProxy,
@@ -1369,6 +1374,11 @@ export function InstanceDetailPane({
             {instance.probe?.resolvedPath ? (
               <span className="w-full min-w-0 rounded bg-muted/70 px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground [overflow-wrap:anywhere]">
                 {instance.probe.resolvedPath}
+              </span>
+            ) : null}
+            {instance.probe?.models?.length ? (
+              <span className="w-full min-w-0 rounded bg-muted/70 px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground [overflow-wrap:anywhere]">
+                {`网关模型：${instance.probe.models.join("、")}`}
               </span>
             ) : null}
           </div>
@@ -1762,6 +1772,28 @@ export function InstanceDetailPane({
                 }
                 placeholder="留空跟随默认"
                 value={draft.model}
+              />
+            </div>
+          ) : null}
+
+          {instance.driver === "codex" ? (
+            <div className="grid grid-cols-1 items-center gap-3 sm:grid-cols-[1fr_260px]">
+              <div>
+                <div className="text-sm font-medium">{"接口地址"}</div>
+                <div className="text-xs text-muted-foreground">
+                  {
+                    "OpenAI 兼容 Responses API 的接口地址（通常以 /v1 结尾）。留空则使用 OpenAI 官方服务。"
+                  }
+                </div>
+              </div>
+              <Input
+                className="font-mono text-xs"
+                disabled={readOnly}
+                onChange={(e) =>
+                  setDraft((prev) => ({ ...prev, baseUrl: e.target.value }))
+                }
+                placeholder="https://example.com/v1"
+                value={draft.baseUrl}
               />
             </div>
           ) : null}

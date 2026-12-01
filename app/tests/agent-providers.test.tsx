@@ -908,6 +908,83 @@ describe("Antigravity preset, status label & detail pane", () => {
       resetToastsForTest();
     }
   });
+  test("InstanceDetailPane exposes Codex base URL field and round-trips it on save", async () => {
+    resetToastsForTest();
+    const codexInstance: AgentInstanceView = {
+      ...sampleInstance,
+      config: {
+        commandPath: "codex",
+        homePath: "~/.codex",
+        shadowHomePath: "~/.codex-t3/personal",
+      },
+      probe: {
+        status: "available",
+        version: "0.172.0",
+        resolvedPath: "/usr/local/bin/codex",
+        authenticated: true,
+        authLabel: "网关认证通过",
+        message: "可用",
+        models: ["gpt-6-astra"],
+        checkedAt: "2026-11-24T10:00:00.000Z",
+      },
+    };
+    const requests: Array<{ url: string; method: string; body?: string }> = [];
+    const mockFetch = Object.assign(
+      async (input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input.toString();
+        const method = init?.method ?? "GET";
+        const body = typeof init?.body === "string" ? init.body : undefined;
+        requests.push({ url, method, body });
+        return new Response(JSON.stringify({ instance: codexInstance }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      },
+      { preconnect: globalThis.fetch.preconnect },
+    ) as typeof fetch;
+    const fetchSpy = spyOn(globalThis, "fetch").mockImplementation(mockFetch);
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    });
+    let updatedCalls = 0;
+    try {
+      const user = userEvent.setup({ document: globalThis.document });
+      const view = render(
+        <QueryClientProvider client={queryClient}>
+          <InstanceDetailPane
+            instance={codexInstance}
+            onClone={() => {}}
+            onDeleted={() => {}}
+            onUpdated={() => {
+              updatedCalls += 1;
+            }}
+            readOnly={false}
+          />
+        </QueryClientProvider>,
+      );
+
+      expect(view.getByText("接口地址")).toBeDefined();
+      expect(view.getByText(/Responses API 的接口地址/)).toBeDefined();
+      expect(view.getByText(/网关模型：gpt-6-astra/)).toBeDefined();
+      const input = view.getByPlaceholderText("https://example.com/v1");
+      await user.type(input, "https://gateway.test/v1");
+      await user.click(view.getByRole("button", { name: "保存配置" }));
+
+      await waitFor(() => expect(updatedCalls).toBe(1));
+      expect(requests.map((r) => `${r.method} ${r.url}`)).toEqual([
+        "PUT /api/local-agents/instances/inst-codex-personal",
+        "POST /api/local-agents/instances/inst-codex-personal/probe",
+      ]);
+      const savedPayload = JSON.parse(requests[0]?.body ?? "{}") as {
+        config?: { baseUrl?: string | null; model?: string | null };
+      };
+      expect(savedPayload.config?.baseUrl).toBe("https://gateway.test/v1");
+    } finally {
+      queryClient.clear();
+      fetchSpy.mockRestore();
+      resetToastsForTest();
+    }
+  });
 });
 
 describe("AntigravityManagedCard", () => {

@@ -58,11 +58,23 @@
 | agent                         | 命令                                                                                                    | 档位映射                                                                                                                                                                                                                                                                                          |
 | ----------------------------- | ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Claude Code                   | `claude -p <指令> --output-format stream-json --verbose`                                                | 只读 → `--permission-mode plan`；工作区 → `--permission-mode acceptEdits`（改文件直接做，没预先允许的命令会被它拒绝并说明）；完全访问或系统级沙盒（bwrap / sandbox-exec）里 → `--dangerously-skip-permissions`，root 时加 `IS_SANDBOX=1`（ChisaCloudCode 2026-10-14 踩过：root 下不加它直接拒绝） |
-| Codex CLI                     | `codex exec --json --skip-git-repo-check -C <目录> <指令>`                                              | 只读 → `--sandbox read-only`；工作区 → `--sandbox workspace-write`（联网开关映射 `sandbox_workspace_write.network_access`）；完全访问 → `--dangerously-bypass-approvals-and-sandbox`                                                                                                              |
+| Codex CLI                     | `codex exec --json --skip-git-repo-check -C <目录> -`（提示词走 stdin）                                              | 只读 → `--sandbox read-only`；工作区 → `--sandbox workspace-write`（联网开关映射 `sandbox_workspace_write.network_access`）；完全访问 → `--dangerously-bypass-approvals-and-sandbox`                                                                                                              |
 | OpenCode / Gemini CLI / Aider | `opencode run` / `gemini -p`（完全访问加 `--yolo`）/ `aider --message … --yes-always --no-auto-commits` | 没有可靠的只读模式：只在完全访问、一次性副本或系统级沙盒里交给它们                                                                                                                                                                                                                                |
 - 用的是 agent **自己登录的账号**（Claude Pro / API key / ChatGPT 账号），ChisaBot 不碰它们的凭据。
+
+### 5.1 Codex 自定义 OpenAI 兼容网关
+
+Codex 0.171+ 不再只凭 `OPENAI_BASE_URL` 环境变量改路由，也不会接受 Chat Completions `wire_api`。在「设置 → 智能体提供方」的 Codex 实例里填写：
+
+1. **接口地址**：OpenAI 兼容 Responses API base，通常以 `/v1` 结尾；
+2. **密钥**：实例环境变量 `OPENAI_API_KEY`（或 `CODEX_API_KEY`），保存时仍按敏感值加密；
+3. **模型**：网关支持的模型 id。
+
+启动时 ChisaBot 显式传 `-c model_providers.custom.base_url=...`、`wire_api="responses"`、`supports_websockets=false`、`env_key=...` 与 `preferred_auth_method="apikey"`，所以第一跳就是 HTTPS / SSE，不先试 WebSocket；密钥只放进 `env_key` 指向的子进程环境变量，不出现在 argv、配置文件或日志里。只要配置了自定义网关或实例 API Key，就使用隔离的 `CODEX_HOME`，不会复制、读取或改写用户真实 `~/.codex/auth.json`；没有自定义地址也没有实例密钥的官方 ChatGPT 登录路径保持原样。
+
+模型不逐个猜：已配置模型直接传 `-m`；未配置且网关与密钥齐全时只查询一次 `GET {base}/models`，返回唯一 id 才自动采用，返回多个 id 就在探活 / 启动错误里列出 id 并要求用户在实例设置里选择。检测会区分网关拒绝密钥（401/403）、配置模型不在模型列表、连接超时与网关未正确响应 Responses API。
 - 输出解析：Claude 的 stream-json（文字、工具调用「修改 a.ts」「运行 npm test」、结束时轮数和费用）、Codex 的 JSONL（新旧两种格式都认），其余按行。stderr 前 200 行也进卡片（黄色）。
-- Windows 上 npm 装的 `.cmd` 要经过 cmd.exe：Claude / Codex 的指令走标准输入，其余去掉 cmd 特殊字符后走参数。
+- Windows 上 npm 装的 `.cmd` 要经过 cmd.exe：Claude / Codex 的指令走标准输入，其余去掉 cmd 特殊字符后走参数。Codex 不限 `.cmd` / `.bat`，所有平台与原生 `.exe` 形态都固定用 `codex exec ... -` 加 stdin，长提示词不进位置参数。
 - 断网：CLI agent 要联网访问它自己的模型服务，所以断网的任务只给内置 agent（配电脑上的本地模型）。
 - 超时：默认 45 分钟（`CHISABOT_LOCAL_AGENT_TIMEOUT_MS`），到点杀进程树。
 

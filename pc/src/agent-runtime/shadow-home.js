@@ -161,9 +161,8 @@ function inspectHomeAuth({ driver, homePath, shadowHomePath, env = {} }) {
     const dir = expandHome(shadowHomePath) || expandHome(homePath) || expandHome(mergedEnv.CODEX_HOME) || path.join(os.homedir(), ".codex");
     const authFile = path.join(dir, "auth.json");
     try {
-      const raw = fs.readFileSync(authFile, "utf8");
-      const parsed = JSON.parse(raw);
-      if (parsed && (parsed.tokens || parsed.OPENAI_API_KEY || Object.keys(parsed).length > 0)) {
+      const stat = fs.statSync(authFile);
+      if (stat.isFile() && stat.size > 0) {
         return { authenticated: true, authLabel: shadowHomePath ? "已认证 · 独立账号" : "已认证" };
       }
     } catch {}

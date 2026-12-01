@@ -1,6 +1,6 @@
 # Backlog（议题清单）
 
-> 状态最后核对：2026-12-01（main `df77255a`，CB-149–CB-152 已合入未部署）。
+> 状态最后核对：2026-12-01（main `88d8ac26`，CB-149–CB-153 已合入未部署）。
 >
 > **为什么是文件**：仓库的 GitHub Issues 目前是关闭的（fork 默认关闭，自动化令牌没有仓库管理权限，开不了）。在仓库所有者打开
 > Settings → General → Features → Issues 之前，这里就是 issue 列表；打开之后每一条按 ID 原样建成 GitHub issue，标签、里程碑、
@@ -15,7 +15,8 @@
 
 | ID                | 标题                                                                              | 里程碑                | 标签                                                                                          |
 | ----------------- | --------------------------------------------------------------------------------- | --------------------- | --------------------------------------------------------------------------------------------- |
-| [CB-153](#cb-153) | 本机检测到的 CLI 不能被当成已配置 / 已授权的智能体提供方实例 | 成熟度 Maturity       | `type: bug` · `area: settings` · `P1` · `status: in-progress` |
+| [CB-154](#cb-154) | Codex 自定义网关首轮配置必须可靠：HTTPS、密钥、模型与 stdin | 成熟度 Maturity       | `type: bug` · `area: agents` · `area: settings` · `P1` · `status: in-progress`（#646，未合并） |
+| [CB-153](#cb-153) | 本机检测到的 CLI 不能被当成已配置 / 已授权的智能体提供方实例 | 成熟度 Maturity       | `type: bug` · `area: settings` · `P1` · `status: done`（#645 · merge `88d8ac26` · head `6a2f672`，未部署） |
 | [CB-152](#cb-152) | 回答必须先对准用户当前问题：不答非所问、不先争辩、不重复索要已提供材料 | 成熟度 Maturity       | `type: bug` · `area: chat` · `P1` · `status: done`（#644 · merge `df77255a` · head `7d4a5321`，未部署） |
 | [CB-151](#cb-151) | 侧栏未读必须打开产生未读的已有会话，而不是 `/channel/new` | 成熟度 Maturity       | `type: bug` · `area: chat` · `P1` · `status: done`（#643 · merge `7b0027b` · head `1161e4d1`，未部署） |
 | [CB-150](#cb-150) | 停止的空轮次不能只留「◼ 已停止」而无正文或可重试说明 | 成熟度 Maturity       | `type: bug` · `area: chat` · `P0` · `status: done`（#642 · merge `8bc0a11`，未部署） |
@@ -182,11 +183,25 @@
 - [x] 成本估算、失败率与耗时分布（本 PR：内置单价表 + 两个失败 seam 记账 + p50/p95/峰值）。
 - [x] metadata-only request detail 与管理员 CSV 导出（本 PR；账本结构本身不含任何 prompt / 输入 / 输出内容）。
 
+## CB-154
+
+**Codex 自定义网关首轮配置必须可靠：HTTPS、密钥、模型与 stdin**
+
+标签：`type: bug` · `area: agents` · `area: settings` · `P1` · `status: in-progress`（#646，未合并）
+
+- 来源：2026-12-01 对 v0.1.207 线上网页聊天的只读审查；用户提供自定义 OpenAI 兼容网关与密钥后，仍出现 WebSocket 重试超时、逐个猜模型名、401 与提示词传递方式试错。
+- [x] `AgentDriverConfig.baseUrl` 与服务端 strict schema 往返保存；「设置 → 智能体提供方」Codex 表单暴露「接口地址」，探活结果展示网关模型或清晰中文错误且不泄露密钥。
+- [x] 自定义网关启动显式生成 Codex `-c model_providers.custom.*` 覆盖：Responses `wire_api`、HTTPS 直走 `supports_websockets=false`、`model_provider`、`env_key` 与 `preferred_auth_method="apikey"`；不把密钥放进 argv / 文件，也不把 `OPENAI_BASE_URL` 当作唯一路由信号。
+- [x] 自定义网关 / API Key 路径使用隔离 `CODEX_HOME`，不复制或改写用户真实 `auth.json`；无自定义地址且无实例密钥的官方 ChatGPT 登录路径不强制换 Home、不给内置 provider 禁 WebSocket。
+- [x] 配置模型走 `-m`；未配置且密钥齐全时只查询一次 `/models`，唯一结果才自动采用，多个结果直接列出 id 要求用户选择；401、模型缺失与超时是三类不同中文错误。
+- [x] `codex exec` 在所有平台以 `-` 加 stdin 传提示词（含原生 `.exe` 形态），不再依赖位置参数。
+- [ ] 1280 / 420 / 深色实机浏览器截图待本地回归补录。
+
 ## CB-153
 
 **本机检测到的 CLI 不能被当成已配置 / 已授权的智能体提供方实例**
 
-标签：`type: bug` · `area: settings` · `P1` · `status: in-progress`
+标签：`type: bug` · `area: settings` · `P1` · `status: done`（#645 · merge `88d8ac26` · head `6a2f672`，未部署）
 
 - 来源：2026-12-01 对 v0.1.207 线上网页聊天的只读审查；用户看到配对电脑上检测到 Codex 后，误以为「设置 → 智能体提供方」已经配置好了 Codex。
 - [x] 宿主回传 `agents_detected` 只更新环境检测快照；不会再因为没有实例而自动创建启用、暴露为 Bot 工具的提供方实例。
