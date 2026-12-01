@@ -286,6 +286,8 @@ export type AgentDriverConfig = {
   extraArgs?: string[];
   /** 默认模型标识 */
   model?: string | null;
+  /** Codex：OpenAI 兼容 Responses API 接口地址（通常以 /v1 结尾） */
+  baseUrl?: string | null;
   /** Antigravity：自动补齐 Windows HTTP_PROXY 协议头并清理冲突变量（默认 true） */
   fixProxy?: boolean;
   /** Antigravity：协议选择（默认 auto：优先原生 agy acp / agy_acp_server 走 ACP，回退 CLI） */
@@ -346,6 +348,8 @@ export type AgentProbeState = {
   runtimeSource?: "managed" | "custom" | "system" | null;
   /** 该实例实际使用的隔离账号 Home 目录 */
   homePath?: string | null;
+  /** 自定义网关探活时发现 / 上报的模型 id（绝不包含密钥） */
+  models?: string[] | null;
   checkedAt: string;
 };
 

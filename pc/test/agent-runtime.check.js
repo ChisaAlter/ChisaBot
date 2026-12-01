@@ -6,6 +6,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
+const http = require("node:http");
 const sandbox = require("../src/agent-runtime/sandbox");
 const { runBuiltin } = require("../src/agent-runtime/builtin");
 const { builtinToolGate, isInside } = require("../src/agent-runtime/profile");
@@ -13,6 +14,14 @@ const { claudeParser, codexParser, buildCommand } = require("../src/agent-runtim
 const { createAgentRuntime } = require("../src/agent-runtime/index");
 const { attachAgentRuntime } = require("../src/agent-runtime/attach");
 const { EventEmitter } = require("node:events");
+const {
+  planCodexGateway,
+  prepareCodexIsolatedHome,
+  applyCodexCredentialEnv,
+  resolveCodexModel,
+  probeCodexGateway,
+} = require("../src/agent-runtime/codex-gateway");
+const { probeInstance } = require("../src/agent-runtime/detect");
 
 const hasGit = (() => {
   try {
@@ -313,7 +322,8 @@ test("antigravity proxy sanitizer & custom/codex driver command builder", () => 
     extraArgs: ["--full-auto"],
     codexConfigArgs: ["-c", 'mcp_servers.chisabot_subagents.command="node"'],
   });
-  assert.equal(codexCmd.args[codexCmd.args.length - 1], "fix bug", "prompt must stay at the end of codex exec args");
+  assert.equal(codexCmd.args[codexCmd.args.length - 1], "-", "codex exec 必须始终把位置参数固定为 stdin 占位符");
+  assert.equal(codexCmd.stdin, "fix bug");
   assert.ok(codexCmd.args.includes("gpt-5-codex"));
   assert.ok(codexCmd.args.includes("--full-auto"));
 
@@ -2119,6 +2129,409 @@ test("subagent-bridge: extracted asar scriptPath is shared consistently across m
     if (defaultBridge) await defaultBridge.close();
     fs.rmSync(tmpRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }
+});
+
+
+async function withMockGateway(handler, fn) {
+  const state = { requests: [], upgrades: 0 };
+  const server = http.createServer((req, res) => {
+    state.requests.push({
+      method: req.method,
+      url: req.url,
+      authorization: req.headers.authorization || null,
+    });
+    let body = "";
+    req.on("data", (chunk) => {
+      body += chunk;
+    });
+    req.on("end", () => handler(req, res, body, state));
+  });
+  server.on("upgrade", () => {
+    state.upgrades += 1;
+  });
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  const address = server.address();
+  const baseUrl = `http://127.0.0.1:${address.port}/v1`;
+  try {
+    return await fn(baseUrl, state);
+  } finally {
+    server.closeAllConnections?.();
+    await new Promise((resolve) => server.close(resolve));
+  }
+}
+
+function writeMockCli(binDir, name, scriptBody) {
+  const win = process.platform === "win32";
+  fs.mkdirSync(binDir, { recursive: true });
+  const jsPath = path.join(binDir, `${name}.js`);
+  fs.writeFileSync(jsPath, `"use strict";\n${scriptBody}\n`);
+  const wrapperPath = path.join(binDir, win ? `${name}.cmd` : name);
+  if (win) {
+    fs.writeFileSync(
+      wrapperPath,
+      `@echo off\r\n"${process.execPath}" "${jsPath}" %*\r\n`,
+    );
+  } else {
+    fs.writeFileSync(
+      wrapperPath,
+      `#!/bin/sh\nexec "${process.execPath}" "${jsPath}" "$@"\n`,
+      { mode: 0o755 },
+    );
+  }
+  return wrapperPath;
+}
+
+test("codex custom gateway plan builds HTTPS Responses provider args without secrets in argv", () => {
+  const baseUrl = "https://gateway.invalid/v1/";
+  const plan = planCodexGateway({
+    baseUrl,
+    model: "gpt-6-astra",
+    env: { OPENAI_API_KEY: "sk-test-not-real" },
+  });
+  assert.equal(plan.baseUrl, "https://gateway.invalid/v1");
+  assert.equal(plan.envKey, "OPENAI_API_KEY");
+  assert.equal(plan.requiresIsolatedHome, true);
+  const joined = plan.codexConfigArgs.join("\n");
+  assert.match(joined, /preferred_auth_method="apikey"/);
+  assert.match(joined, /model_provider="custom"/);
+  assert.match(joined, /model_providers\.custom\.base_url="https:\/\/gateway\.invalid\/v1"/);
+  assert.match(joined, /model_providers\.custom\.wire_api="responses"/);
+  assert.match(joined, /model_providers\.custom\.supports_websockets=false/);
+  assert.match(joined, /model_providers\.custom\.env_key="OPENAI_API_KEY"/);
+  assert.equal(joined.includes("sk-test-not-real"), false);
+
+  const cmd = buildCommand("codex", {
+    prompt: "第一行\n第二行 很长的提示词",
+    profile: "workspace",
+    network: true,
+    workdir: "/repo",
+    model: plan.modelArgs[1],
+    codexConfigArgs: plan.codexConfigArgs,
+  });
+  assert.equal(cmd.args.at(-1), "-");
+  assert.equal(cmd.stdin, "第一行\n第二行 很长的提示词");
+  assert.equal(cmd.args.includes("sk-test-not-real"), false);
+  assert.ok(cmd.args.includes("gpt-6-astra"));
+
+  const childEnv = applyCodexCredentialEnv(
+    {
+      OPENAI_API_KEY: "sk-host-must-not-leak",
+      openai_api_key: "sk-lowercase-host",
+      PATH: process.env.PATH || "",
+    },
+    plan,
+  );
+  assert.equal(childEnv.OPENAI_API_KEY, "sk-test-not-real");
+  assert.equal(childEnv.openai_api_key, undefined);
+
+  const envOnly = planCodexGateway({
+    env: {
+      OPENAI_BASE_URL: "https://gateway.invalid/v1",
+      CODEX_API_KEY: "sk-test-not-real",
+    },
+  });
+  assert.equal(envOnly.baseUrl, "https://gateway.invalid/v1");
+  assert.equal(envOnly.envKey, "CODEX_API_KEY");
+  assert.ok(
+    envOnly.codexConfigArgs.some((arg) =>
+      arg.includes('model_providers.custom.base_url="https://gateway.invalid/v1"'),
+    ),
+    "即使地址只来自实例环境变量，也必须生成 -c 路由覆盖，不能只依赖 OPENAI_BASE_URL",
+  );
+
+  const official = planCodexGateway({ env: {} });
+  assert.equal(official.customProvider, false);
+  assert.equal(official.requiresIsolatedHome, false);
+  assert.deepEqual(official.codexConfigArgs, []);
+});
+
+test("codex custom gateway uses an isolated home without copying auth.json", () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "cbla-codex-home-"));
+  try {
+    const prepared = prepareCodexIsolatedHome({
+      instance: { id: "inst-codex-custom", slug: "codex-custom" },
+      env: { CHISABOT_AGENT_DATA_DIR: dataDir },
+    });
+    assert.equal(prepared.env.CODEX_HOME, prepared.effectiveHome);
+    assert.equal(fs.existsSync(path.join(prepared.effectiveHome, "auth.json")), false);
+    assert.equal(path.basename(path.dirname(prepared.effectiveHome)), "codex");
+  } finally {
+    fs.rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  }
+});
+
+test("codex gateway probe succeeds over plain HTTP(S) Responses without websocket upgrade", async () => {
+  await withMockGateway(
+    (req, res, body) => {
+      if (req.url === "/v1/models") {
+        assert.equal(req.headers.authorization, "Bearer sk-test-not-real");
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ data: [{ id: "gpt-6-astra" }] }));
+        return;
+      }
+      if (req.url === "/v1/responses") {
+        const payload = JSON.parse(body);
+        assert.equal(payload.model, "gpt-6-astra");
+        assert.equal(payload.stream, false);
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ id: "resp_test", object: "response", output: [] }));
+        return;
+      }
+      res.writeHead(404).end("not found");
+    },
+    async (baseUrl, state) => {
+      const resolved = await resolveCodexModel({
+        baseUrl,
+        model: "",
+        apiKey: "sk-test-not-real",
+      });
+      assert.equal(resolved.model, "gpt-6-astra");
+      const probe = await probeCodexGateway({
+        baseUrl,
+        model: "",
+        apiKey: "sk-test-not-real",
+      });
+      assert.equal(probe.model, "gpt-6-astra");
+      assert.deepEqual(probe.models, ["gpt-6-astra"]);
+      assert.equal(state.upgrades, 0, "自定义网关探活/运行不应先尝试 WebSocket upgrade");
+    },
+  );
+});
+
+test("codex gateway reports multiple models, missing model, 401, and timeout as distinct zh-Hans errors", async () => {
+  await withMockGateway(
+    (_req, res) => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ data: [{ id: "model-a" }, { id: "model-b" }] }));
+    },
+    async (baseUrl) => {
+      await assert.rejects(
+        probeCodexGateway({ baseUrl, model: "", apiKey: "sk-test-not-real" }),
+        (error) => {
+          assert.equal(error.kind, "model-list");
+          assert.match(error.message, /多个模型/);
+          assert.match(error.message, /model-a/);
+          assert.match(error.message, /model-b/);
+          assert.match(error.message, /不会逐个试错/);
+          return true;
+        },
+      );
+    },
+  );
+
+  await withMockGateway(
+    (_req, res) => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ data: [{ id: "available-model" }] }));
+    },
+    async (baseUrl) => {
+      await assert.rejects(
+        probeCodexGateway({ baseUrl, model: "missing-model", apiKey: "sk-test-not-real" }),
+        (error) => {
+          assert.equal(error.kind, "missing-model");
+          assert.match(error.message, /没有已配置的模型/);
+          assert.match(error.message, /missing-model/);
+          assert.match(error.message, /available-model/);
+          return true;
+        },
+      );
+    },
+  );
+
+  await withMockGateway(
+    (_req, res) => {
+      res.writeHead(401, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: { message: "missing bearer" } }));
+    },
+    async (baseUrl) => {
+      await assert.rejects(
+        probeCodexGateway({ baseUrl, model: "model-a", apiKey: "sk-test-not-real" }),
+        (error) => {
+          assert.equal(error.kind, "auth");
+          assert.match(error.message, /拒绝 API Key/);
+          assert.match(error.message, /HTTP 401/);
+          return true;
+        },
+      );
+    },
+  );
+
+  await withMockGateway(
+    () => {},
+    async (baseUrl) => {
+      await assert.rejects(
+        probeCodexGateway({
+          baseUrl,
+          model: "model-a",
+          apiKey: "sk-test-not-real",
+          timeoutMs: 80,
+        }),
+        (error) => {
+          assert.equal(error.kind, "timeout");
+          assert.match(error.message, /超时/);
+          return true;
+        },
+      );
+    },
+  );
+});
+
+test("probeInstance maps codex custom gateway 401 and missing-model failures distinctly", async () => {
+  const shadowHome = fs.mkdtempSync(path.join(os.tmpdir(), "cbla-codex-probe-home-"));
+  try {
+    await withMockGateway(
+      (_req, res) => {
+        res.writeHead(401, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: { message: "missing bearer" } }));
+      },
+      async (baseUrl) => {
+        const probe = await probeInstance({
+          id: "inst-codex-probe",
+          driver: "codex",
+          config: {
+            commandPath: process.execPath,
+            baseUrl,
+            model: "model-a",
+            shadowHomePath: shadowHome,
+          },
+          env: { OPENAI_API_KEY: "sk-test-not-real" },
+        });
+        assert.equal(probe.status, "unauthenticated");
+        assert.equal(probe.authenticated, false);
+        assert.match(probe.message, /拒绝 API Key/);
+      },
+    );
+
+    await withMockGateway(
+      (_req, res) => {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ data: [{ id: "available-model" }] }));
+      },
+      async (baseUrl) => {
+        const probe = await probeInstance({
+          id: "inst-codex-probe",
+          driver: "codex",
+          config: {
+            commandPath: process.execPath,
+            baseUrl,
+            model: "missing-model",
+            shadowHomePath: shadowHome,
+          },
+          env: { OPENAI_API_KEY: "sk-test-not-real" },
+        });
+        assert.equal(probe.status, "error");
+        assert.match(probe.message, /没有已配置的模型/);
+        assert.deepEqual(probe.models, ["available-model"]);
+      },
+    );
+  } finally {
+    fs.rmSync(shadowHome, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  }
+});
+
+test("codex custom gateway runtime launch passes stdin prompt, env_key secret, and isolated CODEX_HOME", async () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "cbla-codex-launch-"));
+  const workDir = repo();
+  const dataDir = path.join(tmpRoot, "data");
+  const captureLog = path.join(tmpRoot, "capture.json");
+  const mockCodex = writeMockCli(
+    tmpRoot,
+    process.platform === "win32" ? "codex-mock.exe" : "codex-mock",
+    `const fs = require("node:fs");
+let input = "";
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", (chunk) => { input += chunk; });
+process.stdin.on("end", () => {
+  fs.writeFileSync(${JSON.stringify(captureLog)}, JSON.stringify({
+    argv: process.argv.slice(2),
+    stdin: input,
+    openaiKey: process.env.OPENAI_API_KEY || null,
+    codexHome: process.env.CODEX_HOME || null,
+  }));
+  console.log(JSON.stringify({ type: "thread.started", thread_id: "thr_gateway" }));
+  console.log(JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: "gateway ok" } }));
+});`,
+  );
+  const sent = [];
+  const runtime = createAgentRuntime({ send: (message) => { sent.push(message); return true; } });
+  const waitDone = async () => {
+    const t0 = Date.now();
+    while (Date.now() - t0 < 15_000) {
+      const hit = sent.find((m) => m.type === "agent_done" && m.taskId === "task-codex-gateway");
+      if (hit) return hit;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    throw new Error("timeout waiting for codex gateway agent_done");
+  };
+  try {
+    runtime.handle({
+      type: "agent_run",
+      taskId: "task-codex-gateway",
+      agent: "codex",
+      prompt: "通过 stdin 传递的提示词",
+      cwd: workDir,
+      profile: "workspace",
+      isolation: "none",
+      network: true,
+      roots: [workDir],
+      skipPermissions: false,
+      timeoutMs: 15_000,
+      instance: {
+        id: "inst-codex-gateway",
+        slug: "codex-gateway",
+        driver: "codex",
+        config: {
+          commandPath: mockCodex,
+          baseUrl: "https://gateway.invalid/v1",
+          model: "gpt-6-astra",
+        },
+        env: {
+          OPENAI_API_KEY: "sk-test-not-real",
+          CHISABOT_AGENT_DATA_DIR: dataDir,
+        },
+      },
+    });
+    const done = await waitDone();
+    assert.equal(done.ok, true, JSON.stringify(done));
+    const captured = JSON.parse(fs.readFileSync(captureLog, "utf8"));
+    assert.equal(captured.stdin, "通过 stdin 传递的提示词");
+    assert.equal(captured.argv.at(-1), "-");
+    assert.equal(captured.argv.includes("sk-test-not-real"), false);
+    const argvText = captured.argv.join("\n");
+    assert.match(argvText, /model_providers\.custom\.base_url="https:\/\/gateway\.invalid\/v1"/);
+    assert.match(argvText, /model_providers\.custom\.wire_api="responses"/);
+    assert.match(argvText, /model_providers\.custom\.supports_websockets=false/);
+    assert.match(argvText, /model_providers\.custom\.env_key="OPENAI_API_KEY"/);
+    assert.match(argvText, /preferred_auth_method="apikey"/);
+    assert.match(argvText, /model_provider="custom"/);
+    assert.equal(captured.openaiKey, "sk-test-not-real");
+    assert.ok(captured.codexHome, "custom gateway/API-key path must isolate CODEX_HOME");
+    assert.ok(captured.codexHome.startsWith(dataDir), `unexpected CODEX_HOME: ${captured.codexHome}`);
+    assert.equal(fs.existsSync(path.join(captured.codexHome, "auth.json")), false);
+  } finally {
+    runtime.stopAll();
+    fs.rmSync(tmpRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    fs.rmSync(workDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  }
+});
+
+test("codex official login path does not force isolated home or disable built-in websockets", () => {
+  const plan = planCodexGateway({ env: {} });
+  const cmd = buildCommand("codex", {
+    prompt: "official prompt",
+    profile: "workspace",
+    network: true,
+    workdir: "/repo",
+    codexConfigArgs: plan.codexConfigArgs,
+  });
+  assert.equal(plan.requiresIsolatedHome, false);
+  assert.equal(cmd.args.join("\n").includes("model_providers.custom"), false);
+  assert.equal(cmd.args.join("\n").includes("supports_websockets=false"), false);
+  assert.equal(cmd.args.at(-1), "-");
+  assert.equal(cmd.stdin, "official prompt");
 });
 
 test("pc/src/agent-runtime is self-contained without parent-directory requires", () => {

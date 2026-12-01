@@ -918,6 +918,47 @@ describe("服务器本机环境：路由层", () => {
     expect(adminOne.status).toBe(200);
   });
 
+  test("PUT /instances/:id：Codex config round-trips custom gateway baseUrl", async () => {
+    const { service } = makeService({
+      memberAccess: false,
+      roles: ROLES,
+      instances: [
+        instanceRow({
+          id: SERVER_INST_ID,
+          owner_user_id: ADMIN,
+          environment_id: SERVER_ENVIRONMENT_ID,
+          slug: "srv-codex",
+          config: {},
+        }),
+      ],
+    });
+    const app = makeApp(service, ROLES);
+
+    const res = await app.request(
+      `/api/local-agents/instances/${SERVER_INST_ID}`,
+      {
+        method: "PUT",
+        headers: {
+          "content-type": "application/json",
+          "x-user-id": ADMIN,
+        },
+        body: JSON.stringify({
+          config: {
+            commandPath: "codex",
+            baseUrl: "https://gateway.invalid/v1",
+            model: "gpt-6-astra",
+          },
+        }),
+      },
+    );
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      instance: { config?: { baseUrl?: string; model?: string } };
+    };
+    expect(body.instance.config?.baseUrl).toBe("https://gateway.invalid/v1");
+    expect(body.instance.config?.model).toBe("gpt-6-astra");
+  });
+
   test("PUT /environments/server/settings：普通用户 403；管理员能写 memberAccess", async () => {
     const { service, db } = makeService({
       memberAccess: false,

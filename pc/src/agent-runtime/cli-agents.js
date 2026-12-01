@@ -345,12 +345,13 @@ function buildCommand(
         );
       }
       if (extra.length) args.push(...extra);
-      args.push(viaStdin ? "-" : prompt);
+      // Codex `exec -` 在所有平台都从 stdin 读提示词：原生 .exe / Unix 二进制也不再把长提示词塞进位置参数。
+      args.push("-");
       return {
         name: "codex",
         args,
         env: {},
-        stdin: viaStdin ? prompt : null,
+        stdin: prompt,
         parser: codexParser(),
       };
     }

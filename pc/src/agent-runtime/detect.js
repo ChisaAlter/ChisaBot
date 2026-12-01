@@ -7,7 +7,7 @@ const fs = require("node:fs");
 const fsp = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
-const { inspectHomeAuth } = require("./shadow-home");
+const { inspectHomeAuth, expandHome } = require("./shadow-home");
 const {
   probeAcpAgent,
   sanitizeAntigravityEnv,
@@ -21,6 +21,11 @@ const {
   ensureAntigravityHomeDirs,
   inspectManagedAntigravityAuth,
 } = require("./antigravity-managed");
+const {
+  planCodexGateway,
+  prepareCodexIsolatedHome,
+  probeCodexGateway,
+} = require("./codex-gateway");
 
 const WHICH_CACHE_TTL_MS = 30_000;
 const WHICH_CACHE_MAX_ENTRIES = 512;
@@ -956,6 +961,52 @@ async function probeInstance(spec = {}) {
     shadowHomePath: config.shadowHomePath,
     env: spec.env || {},
   });
+  const codexPlan =
+    driver === "codex"
+      ? planCodexGateway({
+          baseUrl: config.baseUrl,
+          model: config.model,
+          env: spec.env || {},
+        })
+      : null;
+  let codexHomePath = null;
+  if (codexPlan?.requiresIsolatedHome) {
+    codexHomePath = config.shadowHomePath
+      ? expandHome(config.shadowHomePath)
+      : prepareCodexIsolatedHome({ instance: spec, env: spec.env || {} })
+          .effectiveHome;
+  }
+  if (driver === "codex" && codexPlan?.baseUrl) {
+    try {
+      const gateway = await probeCodexGateway({
+        baseUrl: codexPlan.baseUrl,
+        model: config.model,
+        apiKey: codexPlan.envKey ? codexPlan.env[codexPlan.envKey] : null,
+      });
+      return {
+        status: "available",
+        version,
+        resolvedPath: file,
+        authenticated: codexPlan.hasApiKey ? true : null,
+        authLabel: codexPlan.hasApiKey ? "网关认证通过" : "网关可访问",
+        message: "可用",
+        models: gateway.models,
+        homePath: codexHomePath,
+      };
+    } catch (error) {
+      const kind = error?.kind || "error";
+      return {
+        status: kind === "auth" ? "unauthenticated" : "error",
+        version,
+        resolvedPath: file,
+        authenticated: kind === "auth" ? false : auth.authenticated,
+        authLabel: auth.authLabel,
+        message: (error?.message || String(error)).slice(0, 500),
+        models: Array.isArray(error?.models) ? error.models : null,
+        homePath: codexHomePath,
+      };
+    }
+  }
   return {
     status: "available",
     version,
@@ -963,6 +1014,7 @@ async function probeInstance(spec = {}) {
     authenticated: auth.authenticated,
     authLabel: auth.authLabel,
     message: auth.authLabel || "可用",
+    ...(codexHomePath ? { homePath: codexHomePath } : {}),
   };
 }
 
