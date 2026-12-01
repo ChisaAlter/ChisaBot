@@ -76,13 +76,15 @@ beforeAll(async () => {
       visibility: "public" as const,
     })),
   );
+  const directMessageAt = new Date("2026-11-30T08:00:00.000Z");
+  const sharedMessageAt = new Date("2026-11-30T10:00:00.000Z");
   await database.insert(channels).values(
     [direct, shared, othersDirect].map((id) => ({
       id,
       name: id,
       description: "",
       lastMessage: "hello",
-      lastMessageAt: new Date(),
+      lastMessageAt: id === direct ? directMessageAt : sharedMessageAt,
       lastMessageAgentId: bot,
     })),
   );
@@ -95,6 +97,7 @@ beforeAll(async () => {
   await database.insert(channelAgents).values([
     { channelId: direct, agentId: bot },
     { channelId: shared, agentId: bot },
+    { channelId: shared, agentId: helper },
     { channelId: othersDirect, agentId: bot },
   ]);
   for (const person of [owner, other]) {
@@ -284,6 +287,8 @@ describe("Activity and attention", () => {
       approvals: 1,
       handoffs: 1,
       unread: 2,
+      // 未读角标计数的会话里，最近更新的那段（共享群聊）就是入口要打开的会话。
+      unreadChannelId: shared,
     });
     const [others] = (await activity.attention(other)).filter(
       (entry) => entry.agentId === bot,

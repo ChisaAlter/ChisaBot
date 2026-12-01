@@ -61,6 +61,7 @@ function app() {
           approvals: 0,
           handoffs: 0,
           unread: 2,
+          unreadChannelId: "channel-unread",
         },
         {
           agentId: "hidden-bot",
@@ -68,6 +69,7 @@ function app() {
           approvals: 0,
           handoffs: 0,
           unread: 0,
+          unreadChannelId: null,
         },
       ],
     },
@@ -168,8 +170,11 @@ describe("Bot lifecycle routes", () => {
   test("attention lists only Bots the caller can still reach", async () => {
     const { hono } = app();
     const response = await hono.request("http://t/api/bots/attention");
-    const { bots } = (await response.json()) as { bots: { agentId: string }[] };
+    const { bots } = (await response.json()) as {
+      bots: { agentId: string; unreadChannelId?: string | null }[];
+    };
     expect(bots.map((row) => row.agentId)).toEqual(["bot-1"]);
+    expect(bots[0]?.unreadChannelId).toBe("channel-unread");
   });
 
   test("stopping a delegated task is audited; an unknown one is a 404", async () => {

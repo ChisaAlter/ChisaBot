@@ -415,6 +415,40 @@ test("a loaded roster on / lands in that Bot's conversation", async () => {
   ).toBe("bot-1");
 });
 
+test("when the landing Bot has unread replies / lands in that existing unread conversation", async () => {
+  const mine = agent({ id: "bot-1", name: "Mine Agent" });
+  installFetch((url) => {
+    if (url === "/api/me") return Response.json(ME);
+    if (url.startsWith("/api/settings/preferences"))
+      return Response.json({ preferences: { mainBotId: null } });
+    if (url.startsWith("/api/channels"))
+      return Response.json({ channels: [], nextCursor: null });
+    if (url.startsWith("/api/agents")) return Response.json({ agents: [mine] });
+    if (url.startsWith("/api/bots/attention"))
+      return Response.json({
+        bots: [
+          {
+            agentId: "bot-1",
+            name: "Mine Agent",
+            questions: 0,
+            approvals: 0,
+            handoffs: 0,
+            unread: 1,
+            unreadChannelId: "unread-channel",
+            paused: false,
+            notify: "all",
+          },
+        ],
+      });
+    return undefined;
+  });
+  const { router } = renderLanding(failingQueryClient());
+
+  await waitFor(() =>
+    expect(router.state.location.pathname).toBe("/channel/unread-channel"),
+  );
+});
+
 test("a failed REFETCH on / still lands in the Bot it already had, not the error card", async () => {
   const mine = agent({ id: "bot-1", name: "Mine Agent" });
   servingLanding(() => new Response(null, { status: 500 }));

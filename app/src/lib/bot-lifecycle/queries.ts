@@ -22,6 +22,11 @@ export type BotAttention = {
   approvals: number;
   handoffs: number;
   unread: number;
+  /**
+   * The unread conversation the badge opens. Optional because a pre-CB-151 server only sent the count;
+   * navigation then falls back to unread channels already present in the loaded roster pages.
+   */
+  unreadChannelId?: string | null;
   paused: boolean;
   notify: BotNotify;
 };
