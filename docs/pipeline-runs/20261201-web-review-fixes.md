@@ -1,0 +1,27 @@
+# Pipeline run: 2026-12-01 web review fixes
+
+- Date: 2026-12-01 (Asia/Shanghai)
+- Repo: https://github.com/ChisaAlter/ChisaBot
+- Baseline: main `413d56c` / the live web chat on v0.1.207
+- Source: read-only review evidence kept outside this public repository.
+- Rule: one backlog item per PR. Do not merge or deploy without explicit owner approval.
+
+## Requirement ids
+
+| ID | Title | Status | PR |
+|----|-------|--------|-----|
+| CB-149 | Restore 1:1 assistant bubbles; composer and back-to-bottom must not cover messages; load-earlier control must be clickable | pr_open | https://github.com/ChisaAlter/ChisaBot/pull/641 |
+| CB-150 | Stopped empty reply must not leave only「已停止」with no body | queued | — |
+| CB-151 | Sidebar unread must open the unread thread, not `/channel/new` | queued | — |
+| CB-152 | Assistant should answer the asked question first: no misread, no arguing first, no re-asking for a key already provided | queued | — |
+
+## Plan
+
+1. CB-149 first, own PR, from worktree `/workspace/cb-149-bubbles` on branch `fix/cb-149-chat-bubbles-composer`.
+2. After CB-149 has a PR, summarize for the owner. No merge, no deploy.
+3. CB-150, CB-151, CB-152 stay queued until the owner approves the previous step or explicitly asks for parallel work.
+
+## Status log
+
+- 2026-12-01: Captured CB-149–CB-152 from the web review. Started CB-149 development on current main.
+- 2026-12-01: Opened PR #641 for CB-149 (`fix/cb-149-chat-bubbles-composer`). Status `pr_open`. No merge, no deploy.

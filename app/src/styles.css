@@ -7713,7 +7713,6 @@ a.page-card-media:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var
 .chat-bubble-arrive { display: flex; width: 100%; flex-direction: column; align-items: flex-start; }
 .chat-bubbles [data-slot="bubble-content"] :is(p, ul, ol, table, pre, blockquote, h1, h2, h3, h4, [data-streamdown="code-block"], [data-streamdown="table-wrapper"])
   + :is(p, ul, ol, table, pre, blockquote, h1, h2, h3, h4, [data-streamdown="code-block"], [data-streamdown="table-wrapper"]) { margin-top: 0.65em; }
-.glass-main [data-slot="message"][data-align="start"] .chat-bubbles [data-slot="bubble"].chat-doc-flow > [data-slot="bubble-content"],
 .glass-main [data-slot="message"][data-align="start"] .chat-bubbles [data-slot="bubble"].chat-bubble-bare > [data-slot="bubble-content"] {
   --surface-bg: transparent;
   --surface-blur: none;

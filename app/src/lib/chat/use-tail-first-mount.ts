@@ -5,7 +5,11 @@ import {
   useRef,
   useState,
 } from "react";
-import { useElementEvent, useElementSync, useExternalConnection } from "@/hooks";
+import {
+  useElementEvent,
+  useElementSync,
+  useExternalConnection,
+} from "@/hooks";
 import { objectConnectionKey } from "@/lib/connection-key";
 import {
   anchorShortfall,
@@ -54,12 +58,11 @@ const scheduleIdle: Idle = (cb) => {
  * - 贴底（默认）：空闲补行时**不读** scrollHeight。上面补的行由浏览器的 `overflow-anchor` 补偿，
  *   滚动容器本身也在 following-bottom 模式；全部补完后读一次 scrollHeight 钉底。
  *   以前每批都在 layout effect 里读 scrollHeight，每批一次整棵 transcript 强制样式重算（REPORT #1）。
- * - 人点「显示更早的消息」（或滚到顶附近触发 `prependHistory`）：补行前记下正在看的那一行和它的
+ * - 人点「显示更早的消息」：补行前记下正在看的那一行和它的
  *   偏移，layout effect 里同步改 scrollTop 恢复。不依赖浏览器锚定——scrollTop 为 0 时
  *   Chrome 不做 overflow-anchor，之前会先跳到新内容顶部，再动画滚回底部，正在看的行飞出去约 1 秒。
  * - 人已上滑、且是空闲补行：原生锚定保持当前看到的行不动（§35）；没有 overflow-anchor 的浏览器才量
  *   scrollHeight 差把 scrollTop 垫回去。
- * 滚到顶附近再加速补（`prependHistory`），避免「上面空着翻不动」。
  */
 export function useTailFirstMount(
   total: number,
@@ -287,7 +290,6 @@ export function useTailFirstMount(
       if (!el) return;
       atBottomRef.current =
         el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-      if (el.scrollTop < 480) prependHistory();
     },
     { passive: true },
   );

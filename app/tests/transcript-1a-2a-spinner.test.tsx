@@ -95,7 +95,7 @@ describe("1A：助手全列宽统一文档流与单回合唯一操作栏", () =>
       bubbles[0]
         ?.querySelector('[data-slot="bubble-content"]')
         ?.getAttribute("data-surface"),
-    ).toBe("bare");
+    ).toBe("bubble");
   });
 
   test("同一助手回合内多段正文仅在最后一段渲染唯一操作栏", () => {

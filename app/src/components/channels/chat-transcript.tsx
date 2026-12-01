@@ -266,7 +266,7 @@ type ChatTranscriptProps = {
   /** 已加载窗口之前还有服务器历史：顶部胶囊可以继续向上翻页。 */
   hasEarlierHistory?: boolean;
   earlierHistoryLoading?: boolean;
-  /** 上一次向上翻页失败；滚动不自动重试，顶部胶囊仍可重试。 */
+  /** 上一次向上翻页失败；顶部胶囊仍可重试。 */
   earlierHistoryFailed?: boolean;
   onLoadEarlierHistory?: () => void;
   /** 最新一条用户消息的服务器发送时刻（本机时钟）：决定下一条发出去时翻不翻页（DESIGN.md §94）。 */
@@ -3292,8 +3292,7 @@ function ChatTranscriptImpl({
   const chatConfig = useConversationScope();
   const chatThreadId = chatConfig?.threadId ?? null;
   const hasTools = useMemo(
-    () =>
-      items.some((item) => item.kind === "tool" || item.kind === "browser"),
+    () => items.some((item) => item.kind === "tool" || item.kind === "browser"),
     [items],
   );
   const confirmations = useThreadConfirmations(
@@ -3613,27 +3612,10 @@ function ChatTranscriptImpl({
       ...(Number.isFinite(livePin) ? { pin: livePin } : {}),
     },
   );
-  const canLoadEarlier = Boolean(
-    hasEarlierHistory &&
-      onLoadEarlierHistory &&
-      !earlierHistoryLoading &&
-      !earlierHistoryFailed,
-  );
   const requestEarlierHistory = () => {
     if (tailTruncated && !virtual) prependHistory();
     if (hasEarlierHistory && onLoadEarlierHistory) onLoadEarlierHistory();
   };
-  useElementEvent(
-    viewportRef,
-    "scroll",
-    canLoadEarlier
-      ? () => {
-          const element = viewportRef.current;
-          if (element && element.scrollTop < 480) onLoadEarlierHistory?.();
-        }
-      : null,
-    { passive: true },
-  );
   useElementEvent(
     viewportRef,
     MOUNT_ALL_HISTORY_EVENT,
@@ -4017,8 +3999,8 @@ function ChatTranscriptImpl({
                 <div className="chat-top-notice">{topNotice}</div>
               ) : null}
               {/*
-               * 「显示更早的消息」（聊天记录消失，2026-11-10）：上面还有没挂的历史时一直在。以前只靠滚到顶附近补，
-               * 挂着的内容不够一屏高时根本滚不动，上面的历史就再也出不来。外层 `contents` 的 div 一直在
+               * 「显示更早的消息」（聊天记录消失，2026-11-10）：上面还有没挂的历史时一直在。滚到顶附近不再自动补：自动前插会把这唯一一颗按钮顶离指针，
+               * 长会话里普通点击总落在空白的 log 层；翻页只由这颗按钮显式触发。外层 `contents` 的 div 一直在
                * （content.children 里固定占一格，滚动容器按位置找新行，见上面 chat-tail 的说明）；
                * 按钮自己不参与滚动锚定，补上来的行出现在它下面、看着的那一行不动。
                */}
