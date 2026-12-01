@@ -15,7 +15,7 @@
 | CB-151 | Sidebar unread must open the unread thread, not `/channel/new` | merged_no_deploy | https://github.com/ChisaAlter/ChisaBot/pull/643 · merge `7b0027b` |
 | CB-152 | Assistant should answer the asked question first: no misread, no arguing first, no re-asking for a key already provided | merged_no_deploy | https://github.com/ChisaAlter/ChisaBot/pull/644 · merge `df77255a` |
 | CB-153 | A detected local CLI must not be presented as a configured / authorized agent-provider instance | merged_no_deploy | https://github.com/ChisaAlter/ChisaBot/pull/645 · merge `88d8ac26` |
-| CB-154 | Codex custom-gateway setup must be reliable on first try: HTTPS, key, model, stdin | in_progress | PR pending · branch `fix/cb-154-codex-setup` |
+| CB-154 | Codex custom-gateway setup must be reliable on first try: HTTPS, key, model, stdin | pr_open | https://github.com/ChisaAlter/ChisaBot/pull/646 |
 
 ## Plan
 
@@ -35,4 +35,5 @@
 - 2026-12-01: CB-152 merged as `df77255a` via PR #644 (head `7d4a5321`); not deployed. CB-153 implementation is in progress on branch `fix/cb-153-local-cli-not-configured`; PR pending.
 - 2026-12-01: Opened PR #645 for CB-153 (`fix/cb-153-local-cli-not-configured`). Status `pr_open`. No merge, no deploy.
 
-- 2026-12-01: CB-153 merged as `88d8ac26` via PR #645 (head `6a2f672`); not deployed. CB-154 implementation is in progress on branch `fix/cb-154-codex-setup`; PR pending.
+- 2026-12-01: CB-153 merged as `88d8ac26` via PR #645 (head `6a2f672`); not deployed. CB-154 implementation is in progress on branch `fix/cb-154-codex-setup`; PR #646.
+- 2026-12-01: Opened PR #646 for CB-154 (`fix/cb-154-codex-setup`). Status `pr_open`. No merge, no deploy.

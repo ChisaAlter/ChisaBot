@@ -15,7 +15,7 @@
 
 | ID                | 标题                                                                              | 里程碑                | 标签                                                                                          |
 | ----------------- | --------------------------------------------------------------------------------- | --------------------- | --------------------------------------------------------------------------------------------- |
-| [CB-154](#cb-154) | Codex 自定义网关首轮配置必须可靠：HTTPS、密钥、模型与 stdin | 成熟度 Maturity       | `type: bug` · `area: agents` · `area: settings` · `P1` · `status: in-progress` |
+| [CB-154](#cb-154) | Codex 自定义网关首轮配置必须可靠：HTTPS、密钥、模型与 stdin | 成熟度 Maturity       | `type: bug` · `area: agents` · `area: settings` · `P1` · `status: in-progress`（#646，未合并） |
 | [CB-153](#cb-153) | 本机检测到的 CLI 不能被当成已配置 / 已授权的智能体提供方实例 | 成熟度 Maturity       | `type: bug` · `area: settings` · `P1` · `status: done`（#645 · merge `88d8ac26` · head `6a2f672`，未部署） |
 | [CB-152](#cb-152) | 回答必须先对准用户当前问题：不答非所问、不先争辩、不重复索要已提供材料 | 成熟度 Maturity       | `type: bug` · `area: chat` · `P1` · `status: done`（#644 · merge `df77255a` · head `7d4a5321`，未部署） |
 | [CB-151](#cb-151) | 侧栏未读必须打开产生未读的已有会话，而不是 `/channel/new` | 成熟度 Maturity       | `type: bug` · `area: chat` · `P1` · `status: done`（#643 · merge `7b0027b` · head `1161e4d1`，未部署） |
@@ -187,7 +187,7 @@
 
 **Codex 自定义网关首轮配置必须可靠：HTTPS、密钥、模型与 stdin**
 
-标签：`type: bug` · `area: agents` · `area: settings` · `P1` · `status: in-progress`
+标签：`type: bug` · `area: agents` · `area: settings` · `P1` · `status: in-progress`（#646，未合并）
 
 - 来源：2026-12-01 对 v0.1.207 线上网页聊天的只读审查；用户提供自定义 OpenAI 兼容网关与密钥后，仍出现 WebSocket 重试超时、逐个猜模型名、401 与提示词传递方式试错。
 - [x] `AgentDriverConfig.baseUrl` 与服务端 strict schema 往返保存；「设置 → 智能体提供方」Codex 表单暴露「接口地址」，探活结果展示网关模型或清晰中文错误且不泄露密钥。
