@@ -15,7 +15,7 @@
 
 | ID                | 标题                                                                              | 里程碑                | 标签                                                                                          |
 | ----------------- | --------------------------------------------------------------------------------- | --------------------- | --------------------------------------------------------------------------------------------- |
-| [CB-151](#cb-151) | 侧栏未读必须打开产生未读的已有会话，而不是 `/channel/new` | 成熟度 Maturity       | `type: bug` · `area: chat` · `P1` · `status: in-progress` |
+| [CB-151](#cb-151) | 侧栏未读必须打开产生未读的已有会话，而不是 `/channel/new` | 成熟度 Maturity       | `type: bug` · `area: chat` · `P1` · `status: in-progress`（PR #643） |
 | [CB-150](#cb-150) | 停止的空轮次不能只留「◼ 已停止」而无正文或可重试说明 | 成熟度 Maturity       | `type: bug` · `area: chat` · `P0` · `status: done`（#642 · merge `8bc0a11`，未部署） |
 | [CB-149](#cb-149) | 恢复一对一聊天气泡可读性、输入框/回到底部留白与更早消息普通点击 | 成熟度 Maturity       | `type: bug` · `area: chat` · `P0` · `status: done`（#641 · merge `f25e5bb`，未部署） |
 | [CB-148](#cb-148) | Bot 可删除自己创建的 Bot：审批门禁 + 完整 purge 生命周期 | 成熟度 Maturity       | `type: feat` · `area: agents` · `P1` · `status: in-progress` |
@@ -184,7 +184,7 @@
 
 **侧栏未读必须打开产生未读的已有会话，而不是 `/channel/new`**
 
-标签：`type: bug` · `area: chat` · `P1` · `status: in-progress`
+标签：`type: bug` · `area: chat` · `P1` · `status: in-progress`（PR #643）
 
 - 来源：2026-12-01 对 v0.1.207 线上网页聊天的只读审查；带未读角标的机器人行仍是 `/channel/new?agent=…`，有把未读消息留在原线程、另开空白聊天的风险。
 - [x] 展开侧栏、收起迷你栏、注意力列表、落地跳转、`/bots`「开始聊天」以及交接 / Bot 工厂「去对话」统一先解析「应打开的已有会话」。
