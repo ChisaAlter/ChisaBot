@@ -7,7 +7,8 @@ import { ToolLine } from "@/components/channels/tool-line";
 import { useExternalConnection } from "@/hooks";
 import { invalidateAgents } from "@/lib/agents/mutations";
 import { agentListQueryOptions } from "@/lib/agents/queries";
-import { latestChannelFor } from "@/lib/channels/latest";
+import { botAttentionQueryOptions } from "@/lib/bot-lifecycle/queries";
+import { botConversationTargetFor } from "@/lib/channels/latest";
 import { channelListQueryOptions } from "@/lib/channels/queries";
 import { useRenderTool } from "@/lib/chat/renderers";
 import { useToolActivityVisible } from "@/lib/chat/tool-activity";
@@ -223,12 +224,20 @@ function useAgentsInvalidated(active: boolean) {
 }
 
 function BotChatLink({ bot }: { bot: { id: string; name: string } }) {
-  // 左栏已加载过会话列表，只读缓存：有现成对话进对话，没有就开一个。
+  // 左栏已加载过会话列表和 attention，只读缓存：未读优先进未读会话；有现成对话进对话，没有才开一个。
   const channels = useInfiniteQuery(
     { ...channelListQueryOptions(), enabled: false },
     sharedQueryClient,
   );
-  const channelId = latestChannelFor(bot.id, channels.data)?.id;
+  const attention = useQuery(
+    { ...botAttentionQueryOptions(), enabled: false },
+    sharedQueryClient,
+  );
+  const channelId = botConversationTargetFor(
+    bot.id,
+    channels.data,
+    attention.data?.find((row) => row.agentId === bot.id),
+  )?.channelId;
   const text = `去和「${bot.name}」聊天 →`;
   return channelId ? (
     <Link

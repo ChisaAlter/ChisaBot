@@ -1,5 +1,5 @@
 import { IconPlayerPause } from "@tabler/icons-react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useRef } from "react";
 import { SidebarMenuButton, SidebarMenuItem } from "@/components/ui/sidebar";
@@ -9,6 +9,8 @@ import {
   type BotAttention,
   botAttentionQueryOptions,
 } from "@/lib/bot-lifecycle/queries";
+import { botConversationTargetFor } from "@/lib/channels/latest";
+import { channelListQueryOptions } from "@/lib/channels/queries";
 import { queryClient } from "@/query-client";
 
 /** Questions, approvals and stalled hand-offs: the things only the person can move forward. */
@@ -71,6 +73,7 @@ export function useAttentionNotifications(bots: BotAttention[] | undefined) {
  */
 export function BotAttentionList() {
   const attention = useQuery(botAttentionQueryOptions());
+  const channels = useInfiniteQuery(channelListQueryOptions());
   const resume = useMutation(setBotPausedMutationOptions(queryClient));
   useAttentionNotifications(attention.data);
   const bots = (attention.data ?? []).filter(
@@ -81,19 +84,35 @@ export function BotAttentionList() {
     <>
       {bots.map((bot) => {
         const waiting = needsInput(bot);
+        // 未读是一条「继续这段已有对话」的入口：优先打开服务器点名的未读会话（群聊也算），
+        // 只有完全没有可打开的已有会话时才保留资料页兜底，绝不把它错开成 /channel/new。
+        const unreadChannelId =
+          bot.unread > 0
+            ? botConversationTargetFor(bot.agentId, channels.data, bot)
+                ?.channelId
+            : undefined;
         return (
           <SidebarMenuItem key={bot.agentId} className="flex flex-row gap-1">
             <SidebarMenuButton
               aria-label={`${bot.name}：${bot.paused ? "已暂停" : attentionSummary(bot)}`}
               className="hover:bg-foreground/5 h-9 flex-1"
-              render={(props) => (
-                <Link
-                  {...props}
-                  to="/bots/$agentId"
-                  params={{ agentId: bot.agentId }}
-                  activeProps={{ className: "bg-foreground/5" }}
-                />
-              )}
+              render={(props) =>
+                unreadChannelId ? (
+                  <Link
+                    {...props}
+                    to="/channel/$channelId"
+                    params={{ channelId: unreadChannelId }}
+                    activeProps={{ className: "bg-foreground/5" }}
+                  />
+                ) : (
+                  <Link
+                    {...props}
+                    to="/bots/$agentId"
+                    params={{ agentId: bot.agentId }}
+                    activeProps={{ className: "bg-foreground/5" }}
+                  />
+                )
+              }
             >
               <span className="truncate text-sm">{bot.name}</span>
               {waiting > 0 ? (

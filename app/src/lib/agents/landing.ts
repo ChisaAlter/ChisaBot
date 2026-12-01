@@ -1,6 +1,13 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { agentListQueryOptions } from "@/lib/agents/queries";
-import { latestChannelFor } from "@/lib/channels/latest";
+import {
+  type BotAttention,
+  botAttentionQueryOptions,
+} from "@/lib/bot-lifecycle/queries";
+import {
+  botConversationTargetFor,
+  type BotUnreadAttention,
+} from "@/lib/channels/latest";
 import {
   type ChannelSummary,
   channelListQueryOptions,
@@ -23,8 +30,8 @@ export type Landing =
 
 /**
  * The Bot the app opens on: the main Bot (主机器人) when configured and visible, else the one last
- * used, else the first on the roster. Its most recent one-to-one conversation when one is loaded,
- * else its empty chat.
+ * used, else the first on the roster. Its unread conversation when it has one, else its most recent
+ * one-to-one conversation when one is loaded, else its empty chat.
  */
 export function pickLandingBot(
   roster: Array<{ id: string }>,
@@ -41,10 +48,12 @@ export function pickLandingBot(
 export function useLanding(): Landing {
   const agents = useQuery(agentListQueryOptions());
   const channels = useInfiniteQuery(channelListQueryOptions());
+  const attention = useQuery(botAttentionQueryOptions());
   const { mainBotId, settled } = useMainBot();
-  // Waiting on the roster and preferences; a failed channel list only costs the "latest
-  // conversation" hop, so it does not hold the landing back.
-  if (agents.isPending || !settled || channels.isPending)
+  // Waiting on the roster, preferences and the first attention answer: the attention answer is what
+  // keeps an unread Bot from being landed in a new empty topic. A failed attention read does not hold
+  // the landing back; it only loses this exact unread hop, like a failed channel list loses "latest".
+  if (agents.isPending || !settled || channels.isPending || attention.isPending)
     return { state: "loading" };
   const roster = (agents.data ?? []).filter((bot) => !bot.hidden);
   const botId = pickLandingBot(roster, readStoredPanelBot(), mainBotId);
@@ -52,16 +61,28 @@ export function useLanding(): Landing {
     return agents.isError && agents.data === undefined
       ? { state: "error" }
       : { state: "empty" };
-  return { state: "ready", botId, target: chatTargetFor(botId, channels.data) };
+  return {
+    state: "ready",
+    botId,
+    target: chatTargetFor(
+      botId,
+      channels.data,
+      attention.data?.find((bot) => bot.agentId === botId),
+    ),
+  };
 }
 
-/** A Bot's conversation: its latest one-to-one channel, or its empty chat when it has none yet. */
+/**
+ * A Bot's conversation: its unread conversation when attention names one, else its latest one-to-one
+ * channel, or its empty chat when it has none yet.
+ */
 export function chatTargetFor(
   botId: string,
   channels: ChannelSummary[] | undefined,
+  attention?: BotUnreadAttention | BotAttention,
 ): LandingTarget {
-  const latest = latestChannelFor(botId, channels);
-  return latest
-    ? { to: "/channel/$channelId", params: { channelId: latest.id } }
+  const target = botConversationTargetFor(botId, channels, attention);
+  return target
+    ? { to: "/channel/$channelId", params: { channelId: target.channelId } }
     : { to: "/channel/new", search: { agent: botId } };
 }

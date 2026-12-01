@@ -1,7 +1,7 @@
 import { useRef } from "react";
 import { useExternalConnection } from "@/hooks";
 
-import { latestChannelFor } from "./latest";
+import type { BotConversationTarget } from "./latest";
 import type { ChannelSummary } from "./queries";
 
 /*
@@ -25,24 +25,31 @@ const MAX_BOTS = 4;
  */
 export function usePrefetchBotChats(
   botIds: readonly string[],
-  channels: ChannelSummary[] | undefined,
+  conversationTargetByBot: ReadonlyMap<string, BotConversationTarget>,
   currentBotId?: string | null,
 ) {
-  const key = botIds.slice(0, MAX_BOTS).join(",");
-  const ready = channels !== undefined;
-  const channelsRef = useRef(channels);
-  channelsRef.current = channels;
+  const firstBotIds = botIds.slice(0, MAX_BOTS);
+  const key = firstBotIds.join(",");
+  const targetKey = firstBotIds
+    .map((botId) => conversationTargetByBot.get(botId)?.channel?.threadId ?? "")
+    .join(",");
+  // 只有至少一个目标会话的本地行已经到位才安排预取；目标行晚到（分页补齐）时 targetKey 变化会重新排队。
+  const ready = firstBotIds.some(
+    (botId) => conversationTargetByBot.get(botId)?.channel !== undefined,
+  );
+  const targetsRef = useRef(conversationTargetByBot);
+  targetsRef.current = conversationTargetByBot;
 
   useExternalConnection(
-    ready && key ? `${key}\0${currentBotId ?? ""}` : false,
+    ready && key ? `${key}\0${targetKey}\0${currentBotId ?? ""}` : false,
     (_activeKey, signal) => {
       const timer = window.setTimeout(() => {
         void (async () => {
           for (const botId of key.split(",")) {
             if (signal.aborted) return;
-            const latest = latestChannelFor(botId, channelsRef.current);
-            if (botId === currentBotId || !latest) continue;
-            await prefetchTranscript(latest.threadId, botId);
+            const target = targetsRef.current.get(botId)?.channel;
+            if (botId === currentBotId || !target) continue;
+            await prefetchTranscript(target.threadId, botId);
           }
         })();
       }, IDLE_AFTER_MS);

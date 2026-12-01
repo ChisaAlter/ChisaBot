@@ -7,7 +7,7 @@ import { reusableEmptyChannelFor } from "../src/lib/channels/latest";
 import { type ChannelSummary, channelKeys } from "../src/lib/channels/queries";
 
 /**
- * /channel/new 总是开新话题：只在这个机器人最近的对话还没有消息时复用它；「和它聊天」类入口自己先找最近的对话。
+ * /channel/new 总是开新话题：只在这个机器人最近的对话还没有消息时复用它；「和它聊天」类入口自己先解析未读优先的已有对话。
  */
 
 function channel(
@@ -90,7 +90,7 @@ describe("/channel/new 复用哪个会话", () => {
   });
 });
 
-describe("「和它聊天」入口先找最近的对话", () => {
+describe("「和它聊天」入口先解析已有对话", () => {
   test("有对话：给出最近那个频道", async () => {
     const client = new QueryClient();
     client.setQueryData(channelKeys.list(), {
@@ -139,8 +139,8 @@ describe("「和它聊天」入口先找最近的对话", () => {
     expect(src("lib/channels/open-thread.ts")).toContain(
       "botChatChannelId(queryClient, agentId)",
     );
-    expect(src("lib/conversations/handoff-tool.tsx")).toContain(
-      "latestChannelFor(matchedBot.id",
-    );
+    const handoffSrc = src("lib/conversations/handoff-tool.tsx");
+    expect(handoffSrc).toMatch(/botConversationTargetFor\(\s*matchedBot\.id,/);
+    expect(handoffSrc).not.toContain("latestChannelFor(");
   });
 });

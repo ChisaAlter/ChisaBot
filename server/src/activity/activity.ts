@@ -68,6 +68,8 @@ export type BotAttention = {
   approvals: number;
   handoffs: number;
   unread: number;
+  /** The most recently updated unread conversation the count includes; where its badge must open. */
+  unreadChannelId: string | null;
 };
 
 const COMPLETED_LIMIT = 25;
@@ -510,6 +512,7 @@ export function createActivityStore(database: Database) {
             approvals: 0,
             handoffs: 0,
             unread: 0,
+            unreadChannelId: null,
           };
           byBot.set(agentId, found);
         }
@@ -576,6 +579,9 @@ export function createActivityStore(database: Database) {
         .select({
           agentId: channelAgents.agentId,
           total: sql<number>`count(distinct ${channels.id})::int`,
+          unreadChannelId: sql<
+            string | null
+          >`(array_agg(${channels.id} order by ${channels.lastMessageAt} desc nulls last, ${channels.id}))[1]`,
         })
         .from(channels)
         .innerJoin(
@@ -597,7 +603,11 @@ export function createActivityStore(database: Database) {
           ),
         )
         .groupBy(channelAgents.agentId);
-      for (const row of unread) entry(row.agentId).unread += row.total;
+      for (const row of unread) {
+        const found = entry(row.agentId);
+        found.unread += row.total;
+        found.unreadChannelId = row.unreadChannelId;
+      }
 
       return [...byBot.values()];
     },

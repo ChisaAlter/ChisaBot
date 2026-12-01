@@ -5,7 +5,8 @@ import { useState } from "react";
 import { z } from "zod";
 import { ToolLine } from "@/components/channels/tool-line";
 import { agentListQueryOptions } from "@/lib/agents/queries";
-import { latestChannelFor } from "@/lib/channels/latest";
+import { botAttentionQueryOptions } from "@/lib/bot-lifecycle/queries";
+import { botConversationTargetFor } from "@/lib/channels/latest";
 import { channelListQueryOptions } from "@/lib/channels/queries";
 import { useRenderTool } from "@/lib/chat/renderers";
 import { useToolActivityVisible } from "@/lib/chat/tool-activity";
@@ -156,14 +157,22 @@ export function BotExchangeCard({
             (b.id.toLowerCase() === wanted || b.name.toLowerCase() === wanted),
         )
       : undefined;
-  // 「去「X」的对话」是它正在用的那段对话：左栏已经加载过会话列表，这里只读缓存、不另外请求。
+  // 「去「X」的对话」是它应打开的已有对话（未读优先）：左栏已经加载过会话列表和 attention，这里只读缓存。
   // /channel/new 本身总是开新话题，所以有对话时直接链到那个频道。
   const channels = useInfiniteQuery(
     { ...channelListQueryOptions(), enabled: false },
     sharedQueryClient,
   );
+  const attention = useQuery(
+    { ...botAttentionQueryOptions(), enabled: false },
+    sharedQueryClient,
+  );
   const matchedChannelId = matchedBot
-    ? latestChannelFor(matchedBot.id, channels.data)?.id
+    ? botConversationTargetFor(
+        matchedBot.id,
+        channels.data,
+        attention.data?.find((row) => row.agentId === matchedBot.id),
+      )?.channelId
     : undefined;
   const targetDeleted = Boolean(wanted && roster && !matchedBot);
 

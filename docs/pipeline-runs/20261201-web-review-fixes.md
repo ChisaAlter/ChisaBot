@@ -11,8 +11,8 @@
 | ID | Title | Status | PR |
 |----|-------|--------|-----|
 | CB-149 | Restore 1:1 assistant bubbles; composer and back-to-bottom must not cover messages; load-earlier control must be clickable | merged_no_deploy | https://github.com/ChisaAlter/ChisaBot/pull/641 · merge `f25e5bb` |
-| CB-150 | Stopped empty reply must not leave only「已停止」with no body | pr_open | https://github.com/ChisaAlter/ChisaBot/pull/642 |
-| CB-151 | Sidebar unread must open the unread thread, not `/channel/new` | queued | — |
+| CB-150 | Stopped empty reply must not leave only「已停止」with no body | merged_no_deploy | https://github.com/ChisaAlter/ChisaBot/pull/642 · merge `8bc0a11` |
+| CB-151 | Sidebar unread must open the unread thread, not `/channel/new` | pr_open | https://github.com/ChisaAlter/ChisaBot/pull/643 |
 | CB-152 | Assistant should answer the asked question first: no misread, no arguing first, no re-asking for a key already provided | queued | — |
 
 ## Plan
@@ -27,3 +27,5 @@
 - 2026-12-01: Opened PR #641 for CB-149 (`fix/cb-149-chat-bubbles-composer`). Status `pr_open`. No merge, no deploy.
 - 2026-12-01: CB-149 merged as `f25e5bb` via PR #641; not deployed. Started CB-150 on branch `fix/cb-150-stopped-empty-replies`; PR pending.
 - 2026-12-01: Opened PR #642 for CB-150 (`fix/cb-150-stopped-empty-replies`). Status `pr_open`. No merge, no deploy.
+- 2026-12-01: CB-150 merged as `8bc0a11` via PR #642; not deployed. CB-151 implementation is in progress on branch `fix/cb-151-sidebar-unread-opens-new`; PR pending.
+- 2026-12-01: Opened PR #643 for CB-151 (`fix/cb-151-sidebar-unread-opens-new`). Status `pr_open`. No merge, no deploy.

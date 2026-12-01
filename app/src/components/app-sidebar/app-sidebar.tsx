@@ -60,7 +60,12 @@ import {
   type BotAttention,
   botAttentionQueryOptions,
 } from "@/lib/bot-lifecycle/queries";
-import { latestChannelFor } from "@/lib/channels/latest";
+import {
+  botConversationTargetsFor,
+  type BotConversationTarget,
+  hasUnseenActivity,
+  latestChannelFor,
+} from "@/lib/channels/latest";
 import { prefetchBotChat, usePrefetchBotChats } from "@/lib/channels/prefetch";
 import {
   type ChannelSummary,
@@ -180,22 +185,6 @@ export function matchingChannels(
  */
 export function pinnedFirst(channels: ChannelSummary[]): ChannelSummary[] {
   return [...channels].sort((a, b) => Number(b.pinned) - Number(a.pinned));
-}
-
-/**
- * Whether a Bot has said something this member has not had on screen yet.
- *
- * A Bot's message, and only a Bot's: your own message carries a null agent id and reading your own
- * words needs no marker. ISO-8601 strings compare correctly as strings, which is the same bet the
- * server's recency sort already makes.
- */
-export function hasUnseenActivity(channel: ChannelSummary): boolean {
-  if (channel.lastMessageAgentId === null || channel.lastMessageAt === null) {
-    return false;
-  }
-  return (
-    channel.lastReadAt === null || channel.lastMessageAt > channel.lastReadAt
-  );
 }
 
 /** Unseen activity somewhere you are not looking. The open channel never shows the dot. */
@@ -323,8 +312,8 @@ function SearchHitRow({
   );
 }
 
-/** Kept exported from here for existing callers; lives in lib/channels/latest.ts. */
-export { latestChannelFor };
+/** Kept exported from here for existing callers; they live in lib/channels/latest.ts. */
+export { hasUnseenActivity, latestChannelFor };
 
 type RosterBot = {
   id: string;
@@ -346,7 +335,7 @@ const BotRow = memo(function BotRow({
   bot,
   selected,
   main,
-  latest,
+  conversation,
   attention,
   onToggleMain,
   canReplaceMain = false,
@@ -354,7 +343,7 @@ const BotRow = memo(function BotRow({
   bot: RosterBot;
   selected: boolean;
   main: boolean;
-  latest: ChannelSummary | undefined;
+  conversation: BotConversationTarget | undefined;
   attention: BotAttention | undefined;
   onToggleMain: (botId: string, isMain: boolean) => void;
   /** 左栏里还有别的机器人可以接任主机器人。 */
@@ -393,10 +382,10 @@ const BotRow = memo(function BotRow({
       closeDrawer();
       return;
     }
-    if (!latest || selected || !isPlainClick(event)) return;
+    if (!conversation || selected || !isPlainClick(event)) return;
     event.preventDefault();
     markPendingBot(bot.id);
-    const channelId = latest.id;
+    const channelId = conversation.channelId;
     afterNextPaint(
       () => void navigate({ to: "/channel/$channelId", params: { channelId } }),
     );
@@ -408,7 +397,7 @@ const BotRow = memo(function BotRow({
           participantIds={[bot.id]}
           selected={selected}
           size={28}
-          working={latest?.busy ?? false}
+          working={conversation?.channel?.busy ?? false}
         />
         {main ? (
           <span aria-hidden className="glass-bot-star">
@@ -462,15 +451,15 @@ const BotRow = memo(function BotRow({
         handleMenuOpenChange(true);
       }}
     >
-      {latest ? (
+      {conversation ? (
         <Link
           aria-current={selected ? "page" : undefined}
           className="glass-bot-link"
           onClick={openChat}
-          onFocus={() => prefetchBotChat(bot.id, latest)}
-          onPointerEnter={() => prefetchBotChat(bot.id, latest)}
-          onTouchStart={() => prefetchBotChat(bot.id, latest)}
-          params={{ channelId: latest.id }}
+          onFocus={() => prefetchBotChat(bot.id, conversation.channel)}
+          onPointerEnter={() => prefetchBotChat(bot.id, conversation.channel)}
+          onTouchStart={() => prefetchBotChat(bot.id, conversation.channel)}
+          params={{ channelId: conversation.channelId }}
           title={bot.name}
           to="/channel/$channelId"
         >
@@ -512,7 +501,7 @@ const BotRow = memo(function BotRow({
           <BotMenuContent
             bot={bot}
             chat={chat}
-            latest={latest}
+            conversationChannelId={conversation?.channelId}
             main={main}
             onComputer={() => setComputerOpen(true)}
             onDelete={() => setDeleteOpen(true)}
@@ -560,7 +549,7 @@ const BotRow = memo(function BotRow({
 function BotMenuContent({
   bot,
   chat,
-  latest,
+  conversationChannelId,
   main,
   paused,
   onToggleMain,
@@ -572,7 +561,7 @@ function BotMenuContent({
 }: {
   bot: RosterBot;
   chat: ReturnType<typeof useBotChat>;
-  latest: ChannelSummary | undefined;
+  conversationChannelId: string | undefined;
   main: boolean | null;
   paused: boolean;
   onToggleMain: (() => void) | null;
@@ -597,13 +586,13 @@ function BotMenuContent({
       }),
     [bot.name],
   );
-  // 面板跟着「当前机器人」走：不是当前的就先进入它的对话，再打开面板（宽窗口右栏，窄窗口抽屉）。
+  // 面板跟着「当前机器人」走：不是当前的就先进入它应打开的会话（未读优先），再打开面板。
   const openPanels = async () => {
     if (panelBotId !== bot.id) {
-      if (latest)
+      if (conversationChannelId)
         await navigate({
           to: "/channel/$channelId",
-          params: { channelId: latest.id },
+          params: { channelId: conversationChannelId },
         });
       else await navigate({ to: "/channel/new", search: { agent: bot.id } });
     }
@@ -791,7 +780,7 @@ function HiddenBotRow({
           <BotMenuContent
             bot={bot}
             chat={chat}
-            latest={undefined}
+            conversationChannelId={undefined}
             main={null}
             onComputer={null}
             onDelete={() => {}}
@@ -838,25 +827,14 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
     () => new Set(roster.map((bot) => bot.id)),
     [roster],
   );
-  // 预建 botId → 最新单聊索引，将侧栏渲染从 O(B×C) 线性全扫降至 O(C)。
-  const latestChannelByBot = useMemo(() => {
-    const map = new Map<string, ChannelSummary>();
-    for (const channel of channels.data ?? []) {
-      if (channel.agentIds.length !== 1) continue;
-      const botId = channel.agentIds[0];
-      if (!botId) continue;
-      const previous = map.get(botId);
-      if (
-        !previous ||
-        (channel.lastMessageAt ?? "") > (previous.lastMessageAt ?? "")
-      ) {
-        map.set(botId, channel);
-      }
-    }
-    return map;
-  }, [channels.data]);
+  // 预建 botId → 应打开会话索引，将侧栏渲染从 O(B×C) 线性全扫降至 O(C+B)。
+  // 未读会话优先于最新单聊；服务器给出的 unreadChannelId 覆盖未加载分页与群聊。
+  const conversationTargetByBot = useMemo(
+    () => botConversationTargetsFor(orderedIds, channels.data, attentionById),
+    [orderedIds, channels.data, attentionById],
+  );
   // 空闲时预取主机器人和左栏前几个的对话，切过去就是现成的（DESIGN.md §83）。
-  usePrefetchBotChats(orderedIds, channels.data, routeBotId);
+  usePrefetchBotChats(orderedIds, conversationTargetByBot, routeBotId);
   const handleToggleMain = useCallback(
     (botId: string, isMain: boolean) => setMainBot(isMain ? null : botId),
     [setMainBot],
@@ -894,7 +872,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
       bot={bot}
       canReplaceMain={isMain && others.length > 0}
       key={bot.id}
-      latest={latestChannelByBot.get(bot.id)}
+      conversation={conversationTargetByBot.get(bot.id)}
       main={isMain}
       onToggleMain={handleToggleMain}
       selected={selectedBotId === bot.id}
@@ -919,7 +897,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
           bots={railBots}
           error={rosterError}
           knownIds={knownIds}
-          latestChannelByBot={latestChannelByBot}
+          conversationTargetByBot={conversationTargetByBot}
           loading={rosterLoading}
           mainBotId={mainBot?.id}
           onRetry={retryRoster}
@@ -1201,7 +1179,7 @@ function BotMiniRail({
   knownIds,
   mainBotId,
   selectedBotId,
-  latestChannelByBot,
+  conversationTargetByBot,
   attentionById,
   onToggleMain,
   loading,
@@ -1213,7 +1191,7 @@ function BotMiniRail({
   knownIds: Set<string>;
   mainBotId: string | undefined;
   selectedBotId: string | null | undefined;
-  latestChannelByBot: Map<string, ChannelSummary>;
+  conversationTargetByBot: Map<string, BotConversationTarget>;
   attentionById: Map<string, BotAttention>;
   onToggleMain: (botId: string, isMain: boolean) => void;
   loading: boolean;
@@ -1281,7 +1259,7 @@ function BotMiniRail({
                 bot={bot}
                 canReplaceMain={bot.id === mainBotId && bots.length > 1}
                 key={bot.id}
-                latest={latestChannelByBot.get(bot.id)}
+                conversation={conversationTargetByBot.get(bot.id)}
                 main={bot.id === mainBotId}
                 onToggleMain={onToggleMain}
                 selected={selectedBotId === bot.id}
@@ -1307,7 +1285,7 @@ const MiniBot = memo(function MiniBot({
   bot,
   selected,
   main,
-  latest,
+  conversation,
   attention,
   onToggleMain,
   canReplaceMain = false,
@@ -1315,7 +1293,7 @@ const MiniBot = memo(function MiniBot({
   bot: RosterBot;
   selected: boolean;
   main: boolean;
-  latest: ChannelSummary | undefined;
+  conversation: BotConversationTarget | undefined;
   attention: BotAttention | undefined;
   onToggleMain: (botId: string, isMain: boolean) => void;
   canReplaceMain?: boolean;
@@ -1340,10 +1318,10 @@ const MiniBot = memo(function MiniBot({
     (Boolean(chat) && (pendingBot === null || pendingBot === bot.id));
   const navigate = useNavigate();
   const openChat = (event: React.MouseEvent) => {
-    if (!latest || selected || !isPlainClick(event)) return;
+    if (!conversation || selected || !isPlainClick(event)) return;
     event.preventDefault();
     markPendingBot(bot.id);
-    const channelId = latest.id;
+    const channelId = conversation.channelId;
     afterNextPaint(
       () => void navigate({ to: "/channel/$channelId", params: { channelId } }),
     );
@@ -1368,7 +1346,7 @@ const MiniBot = memo(function MiniBot({
         participantIds={[bot.id]}
         selected={selected}
         size={36}
-        working={latest?.busy ?? false}
+        working={conversation?.channel?.busy ?? false}
       />
       {main ? (
         <span aria-hidden className="glass-bot-star">
@@ -1393,16 +1371,16 @@ const MiniBot = memo(function MiniBot({
       }}
     >
       <RailTip label={label}>
-        {latest ? (
+        {conversation ? (
           <Link
             aria-current={selected ? "page" : undefined}
             aria-label={label}
             className={linkClass}
             onClick={openChat}
-            onFocus={() => prefetchBotChat(bot.id, latest)}
-            onPointerEnter={() => prefetchBotChat(bot.id, latest)}
-            onTouchStart={() => prefetchBotChat(bot.id, latest)}
-            params={{ channelId: latest.id }}
+            onFocus={() => prefetchBotChat(bot.id, conversation.channel)}
+            onPointerEnter={() => prefetchBotChat(bot.id, conversation.channel)}
+            onTouchStart={() => prefetchBotChat(bot.id, conversation.channel)}
+            params={{ channelId: conversation.channelId }}
             to="/channel/$channelId"
           >
             {inner}
@@ -1451,7 +1429,7 @@ const MiniBot = memo(function MiniBot({
           <BotMenuContent
             bot={bot}
             chat={chat}
-            latest={latest}
+            conversationChannelId={conversation?.channelId}
             main={main}
             onComputer={() => setComputerOpen(true)}
             onDelete={() => setDeleteOpen(true)}
@@ -1572,7 +1550,7 @@ function HiddenChatMiniBot({ known }: { known: Set<string> }) {
             <BotMenuContent
               bot={bot}
               chat={current}
-              latest={undefined}
+              conversationChannelId={undefined}
               main={null}
               onComputer={null}
               onDelete={() => {}}

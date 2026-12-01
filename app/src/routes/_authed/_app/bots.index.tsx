@@ -9,8 +9,8 @@ import {
   IconTrash,
   IconUserCircle,
 } from "@tabler/icons-react";
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { useQuery } from "@tanstack/react-query";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { Fragment, useState } from "react";
 import { AbstractAvatar } from "@/components/agents/abstract-avatar";
 import { mainBotCandidates } from "@/components/agents/main-bot-picker";
@@ -47,8 +47,7 @@ import { toast } from "@/components/ui/toast";
 import { createdByLabel } from "@/lib/agents/created-by";
 import { agentListQueryOptions } from "@/lib/agents/queries";
 import { botAttentionQueryOptions } from "@/lib/bot-lifecycle/queries";
-import { latestChannelFor } from "@/lib/channels/latest";
-import { channelListQueryOptions } from "@/lib/channels/queries";
+import { useBotChat } from "@/lib/channels/bot-chat";
 import { useMainBot } from "@/lib/settings/message-list";
 
 const DeleteBotDialog = lazyDialog(() =>
@@ -72,10 +71,9 @@ export const Route = createFileRoute("/_authed/_app/bots/")({
  * 主 Agent 自动置顶并带星标徽饰，行尾菜单支持设置/取消/更换主 Agent，资料页仍从右侧箭头进入。
  */
 function BotsPage() {
-  const navigate = useNavigate();
+  const openBotChat = useBotChat();
   const agents = useQuery(agentListQueryOptions());
   const attention = useQuery(botAttentionQueryOptions());
-  const channels = useInfiniteQuery(channelListQueryOptions());
   const { mainBotId, setMainBotAsync } = useMainBot();
   const [deleteTarget, setDeleteTarget] = useState<{
     id: string;
@@ -96,18 +94,6 @@ function BotsPage() {
         ...allAgents.filter((agent) => agent.id !== mainBotId),
       ]
     : allAgents;
-
-  async function openCompose(agentId: string) {
-    const existing = latestChannelFor(agentId, channels.data)?.id;
-    if (existing) {
-      await navigate({
-        to: "/channel/$channelId",
-        params: { channelId: existing },
-      });
-      return;
-    }
-    await navigate({ to: "/channel/new", search: { agent: agentId } });
-  }
 
   async function applyMainBot(nextAgentId: string | null) {
     try {
@@ -177,7 +163,7 @@ function BotsPage() {
                 >
                   <button
                     className="flex min-w-0 flex-1 items-center gap-2 text-left"
-                    onClick={() => void openCompose(agent.id)}
+                    onClick={() => void openBotChat(agent.id)}
                     type="button"
                   >
                     <ItemMedia>
@@ -236,7 +222,7 @@ function BotsPage() {
                     <Button
                       aria-label={`和「${agent.name}」聊天`}
                       className="max-sm:size-9"
-                      onClick={() => void openCompose(agent.id)}
+                      onClick={() => void openBotChat(agent.id)}
                       size="icon-sm"
                       title={"开始聊天"}
                       type="button"
