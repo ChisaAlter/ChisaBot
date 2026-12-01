@@ -319,12 +319,14 @@ test("3b. QuickSpotlight 快捷起手句、晨报追问与空 query 走 prefill�
     text: SPOTLIGHT_PROMPTS.briefFollowup,
   });
 
-  // 非空 query 仍作为真实引用挂入「快捷追问」
+  // 非空 query 仍作为真实引用挂入「快捷追问」（跨越 20ms 自动聚焦定时器窗口时也不得全选吞字）
   await openSpotlight();
-  await user.type(
-    view.getByTestId("quick-spotlight-input"),
-    "这段报错怎么定位",
-  );
+  const spotlightInput = view.getByTestId(
+    "quick-spotlight-input",
+  ) as HTMLInputElement;
+  await user.type(spotlightInput, "这");
+  await new Promise((resolve) => setTimeout(resolve, 35));
+  await user.type(spotlightInput, "段报错怎么定位");
   await user.click(view.getByTestId("spotlight-action-quote"));
   expect(received.at(-1)).toEqual({
     kind: "quote",

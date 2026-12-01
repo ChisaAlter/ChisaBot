@@ -81,8 +81,10 @@ export function QuickSpotlight() {
   }
   useTimeout(
     () => {
-      inputRef.current?.focus();
-      inputRef.current?.select();
+      const input = inputRef.current;
+      if (!input || document.activeElement === input) return;
+      input.focus();
+      input.select();
     },
     open ? 20 : null,
   );
