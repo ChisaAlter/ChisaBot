@@ -16,7 +16,8 @@
 | CB-152 | Assistant should answer the asked question first: no misread, no arguing first, no re-asking for a key already provided | merged_no_deploy | https://github.com/ChisaAlter/ChisaBot/pull/644 · merge `df77255a` |
 | CB-153 | A detected local CLI must not be presented as a configured / authorized agent-provider instance | merged_no_deploy | https://github.com/ChisaAlter/ChisaBot/pull/645 · merge `88d8ac26` |
 | CB-154 | Codex custom-gateway setup must be reliable on first try: HTTPS, key, model, stdin | merged_no_deploy | https://github.com/ChisaAlter/ChisaBot/pull/646 · merge `6e8429be` |
-| CB-155 | Tool failure recovery must explain why the step failed and give a concrete next step | pr_open | https://github.com/ChisaAlter/ChisaBot/pull/647 |
+| CB-155 | Tool failure recovery must explain why the step failed and give a concrete next step | merged_no_deploy | https://github.com/ChisaAlter/ChisaBot/pull/647 · merge `0d226dcf` |
+| CB-156 | Install-app / PWA banner must not long-term cover the conversation | in_progress_pr_pending | branch `fix/install-app-banner-regression` |
 
 ## Plan
 
@@ -40,3 +41,5 @@
 - 2026-12-01: Opened PR #646 for CB-154 (`fix/cb-154-codex-setup`). Status `pr_open`. No merge, no deploy.
 - 2026-12-01: CB-154 merged as `6e8429be` via PR #646 (head `ae783934`); not deployed. CB-155 implementation is in progress on branch `fix/cb-155-tool-failure-recovery`; PR #647.
 - 2026-12-01: Opened PR #647 for CB-155 (`fix/cb-155-tool-failure-recovery`). Status `pr_open`. No merge, no deploy.
+- 2026-12-01: CB-155 merged as `0d226dcf` via PR #647; not deployed. CB-156 implementation is in progress on branch `fix/install-app-banner-regression`; PR pending.
+- 2026-12-01: CB-156 root cause confirmed. The failed premise was that a `position: fixed` capsule plus an out-of-band `body[data-install-hint]` attribute and hand-maintained padding on `.glass-body` / sidebars would keep chat clear. A real-layout check showed the padding can work when the attribute is present, so the first wrong decision was the coupling itself: visibility, reserved space, and the banner element were three separate things, with a hard-coded gap later invalidated by the 56px top-bar layout. The fix puts the capsule in the main column's normal flow so the element that draws it is the element that reserves space. PRs #641–#647 are merge-committed and not deployed. Deploy + GitHub Release wait until all five UI-trust items are in main (owner decision 2026-12-01: no half-finished version).
