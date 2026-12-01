@@ -31,6 +31,13 @@ if [ -f "$DIST/index.html" ]; then
     echo "FAIL bounce-regression"
     fail=1
   fi
+  if "$N" tests/chat-layout/cb149.mjs --dist "$DIST" --out /tmp/cb149-layout-regression >/tmp/cb149-layout-regression.log 2>&1; then
+    echo "PASS cb149-layout"
+  else
+    echo "FAIL cb149-layout (/tmp/cb149-layout-regression.log)"
+    sed -n '1,120p' /tmp/cb149-layout-regression.log || true
+    fail=1
+  fi
 elif [ -z "$BASE" ]; then
   echo "missing BASE and $DIST/index.html"
   fail=1

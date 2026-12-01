@@ -28,6 +28,7 @@ ChisaBot 主线已完成以下核心工程闭环：
 
 ## 现在（进行中）
 
+- [CB-149](BACKLOG.md#cb-149)：恢复一对一聊天气泡、输入框/回到底部留白与更早消息普通点击，分支 `fix/cb-149-chat-bubbles-composer`。
 - [CB-148](BACKLOG.md#cb-148)：Bot 可删除自己创建的 Bot，审批门禁与完整 purge 生命周期（本分支进行中）。
 - [CB-144](BACKLOG.md#cb-144)…[CB-147](BACKLOG.md#cb-147)：场景化模型路由 / 输入框智能 / 用量分析深化 / 结构化用户表单（RokBot 对照审查修订版确认的剩余真实差距），分支 `feat/scenario-model-routing` 起，分 PR 串行落地。
 - [CB-122](BACKLOG.md#cb-122)：#535 已合并并纳入 `v0.1.148` 发版，全页面 UI 布局稳定性整改与 CI 门禁通过；正式登录环境实机验收待完成。

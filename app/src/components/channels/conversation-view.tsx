@@ -192,7 +192,7 @@ export function ConversationView({
   /** 已加载窗口之前还有服务器历史；transcript 顶部显示继续加载入口。 */
   hasEarlierHistory?: boolean;
   earlierHistoryLoading?: boolean;
-  /** 上一次向上翻页失败；滚动不自动重试，按钮仍可重试。 */
+  /** 上一次向上翻页失败；按钮仍可重试。 */
   earlierHistoryFailed?: boolean;
   onLoadEarlierHistory?: () => void;
   onSubmit: (draft: ComposerDraft) => void | Promise<void>;

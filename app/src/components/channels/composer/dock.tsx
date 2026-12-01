@@ -102,6 +102,7 @@ export function ComposerDock({
   const simpleModeRef = useRef(simpleMode);
   simpleModeRef.current = simpleMode;
   const lastInsetRef = useRef<number | null>(null);
+  const lastBottomPillClearanceRef = useRef<number | null>(null);
   const appliedScrollPadRef = useRef<HTMLElement | null>(null);
   const appliedBottomPillRef = useRef<HTMLElement | null>(null);
   const scheduleSyncRef = useRef<() => void>(() => {});
@@ -151,14 +152,23 @@ export function ComposerDock({
     const nextInset = Math.max(0, Math.round(paneRect.bottom - top));
     const scrollPad = pane.querySelector<HTMLElement>(".chat-scroll-pad");
     const bottomPill = pane.querySelector<HTMLElement>(".chat-bottom-pill");
+    /*
+     * 「回到底部」只在离底后出现，但它出现的那一刻不能盖住末尾正文：底部留白预留它整条
+     * 命中高度。`--chat-composer-h` 仍只记输入框占用，不能把按钮自身的位置再往上叠一次。
+     */
+    const bottomPillClearance = bottomPill
+      ? Math.ceil(bottomPill.offsetHeight)
+      : 0;
     if (
       lastInsetRef.current === nextInset &&
+      lastBottomPillClearanceRef.current === bottomPillClearance &&
       appliedScrollPadRef.current === scrollPad &&
       appliedBottomPillRef.current === bottomPill
     ) {
       return;
     }
     lastInsetRef.current = nextInset;
+    lastBottomPillClearanceRef.current = bottomPillClearance;
     // 不在包裹 4,500+ 消息节点的 pane 上写继承型 --chat-composer-h（单次触发 ~200ms 全树 RecalcStyle）；
     // 直接给 .chat-scroll-pad 写非继承 padding-bottom（只标脏 1 节点），给叶子按钮 .chat-bottom-pill 写 --chat-composer-h。
     if (
@@ -168,7 +178,7 @@ export function ComposerDock({
       appliedScrollPadRef.current.style.removeProperty("padding-bottom");
     }
     if (scrollPad) {
-      scrollPad.style.paddingBottom = `calc(24px + ${nextInset}px)`;
+      scrollPad.style.paddingBottom = `calc(24px + ${nextInset + bottomPillClearance}px)`;
       pane
         .querySelector('[data-slot="message-scroller-viewport"]')
         ?.dispatchEvent(new Event("chisabot:composer-inset-sync"));
@@ -289,6 +299,7 @@ export function ComposerDock({
       ro?.disconnect();
       observed.clear();
       lastInsetRef.current = null;
+      lastBottomPillClearanceRef.current = null;
       appliedScrollPadRef.current?.style.removeProperty("padding-bottom");
       appliedScrollPadRef.current = null;
       appliedBottomPillRef.current?.style.removeProperty("--chat-composer-h");

@@ -826,7 +826,7 @@ const Segment = memo(function Segment({
         data-cb-bubble={kind}
         variant="ghost"
       >
-        <BubbleContent className="w-full" data-surface="bare">
+        <BubbleContent className="w-full">
           <SmoothStreamdown
             components={components as never}
             streaming={streaming}
