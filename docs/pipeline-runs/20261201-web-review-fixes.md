@@ -10,7 +10,7 @@
 
 | ID | Title | Status | PR |
 |----|-------|--------|-----|
-| CB-149 | Restore 1:1 assistant bubbles; composer and back-to-bottom must not cover messages; load-earlier control must be clickable | in_progress | — |
+| CB-149 | Restore 1:1 assistant bubbles; composer and back-to-bottom must not cover messages; load-earlier control must be clickable | pr_open | https://github.com/ChisaAlter/ChisaBot/pull/641 |
 | CB-150 | Stopped empty reply must not leave only「已停止」with no body | queued | — |
 | CB-151 | Sidebar unread must open the unread thread, not `/channel/new` | queued | — |
 | CB-152 | Assistant should answer the asked question first: no misread, no arguing first, no re-asking for a key already provided | queued | — |
@@ -24,3 +24,4 @@
 ## Status log
 
 - 2026-12-01: Captured CB-149–CB-152 from the web review. Started CB-149 development on current main.
+- 2026-12-01: Opened PR #641 for CB-149 (`fix/cb-149-chat-bubbles-composer`). Status `pr_open`. No merge, no deploy.
