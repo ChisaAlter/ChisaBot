@@ -15,7 +15,8 @@
 
 | ID                | 标题                                                                              | 里程碑                | 标签                                                                                          |
 | ----------------- | --------------------------------------------------------------------------------- | --------------------- | --------------------------------------------------------------------------------------------- |
-| [CB-157](#cb-157) | 侧栏搜索界面信任根治：键盘高亮、可见角色过滤、群聊正文与锚点、分页外头像、机器人分组与防抖取消 | 成熟度 Maturity       | `type: bug` · `area: chat` · `area: web` · `P1` · `status: in-progress`（分支 `fix/cb-157-sidebar-search`，PR #651） |
+| [CB-158](#cb-158) | 聊天与生成式界面图片占位与退化统一状态机：外链转存骨架/退化、缓存与预失败竞态、生成式 UI 禁开空灯箱与生图中断收敛 | 成熟度 Maturity | `type: bug` · `area: web` · `area: chat` · `P1` · `status: in-progress`（分支 `fix/cb-158-image-placeholder-state`） |
+| [CB-157](#cb-157) | 侧栏搜索界面信任根治：键盘高亮、可见角色过滤、群聊正文与锚点、分页外头像、机器人分组与防抖取消 | 成熟度 Maturity       | `type: bug` · `area: chat` · `area: web` · `P1` · `status: done`（#651 · merge `1b6bef24`，未部署） |
 | [CB-156](#cb-156) | 安装应用 / PWA 横幅不得长期盖住对话顶部或关键工具条 | 成熟度 Maturity       | `type: bug` · `area: web` · `area: chat` · `P1` · `status: done`（#648 · merge `1262a77c`，未部署） |
 | [CB-155](#cb-155) | 工具失败必须说明原因并给出可跟进的下一步 | 成熟度 Maturity       | `type: bug` · `area: chat` · `area: devices` · `P1` · `status: done`（#647 · merge `0d226dcf`，未部署） |
 | [CB-154](#cb-154) | Codex 自定义网关首轮配置必须可靠：HTTPS、密钥、模型与 stdin | 成熟度 Maturity       | `type: bug` · `area: agents` · `area: settings` · `P1` · `status: done`（#646 · merge `6e8429be` · head `ae783934`，未部署） |
@@ -186,11 +187,25 @@
 - [x] 成本估算、失败率与耗时分布（本 PR：内置单价表 + 两个失败 seam 记账 + p50/p95/峰值）。
 - [x] metadata-only request detail 与管理员 CSV 导出（本 PR；账本结构本身不含任何 prompt / 输入 / 输出内容）。
 
+## CB-158
+
+**聊天与生成式界面图片占位与退化统一状态机**
+
+标签：`type: bug` · `area: web` · `area: chat` · `P1` · `status: in-progress`（分支 `fix/cb-158-image-placeholder-state`）
+
+- 来源：2026-12-01 对 v0.1.207 线上网页聊天的只读审查与全仓代码实测（DESIGN.md §161）；覆盖外链 Markdown 图片解析中零占位且失败静默消失、单图/多图 `ImagePile` 缺加载骨架与 `img.complete` 缓存/预失败竞态、全失败丢文件名与多图部分失败静默缩减、`json-render` `RenderImage` 无退化卡且失败仍可点开空灯箱、生图/文件工具中断滞留动画占位、及 `SentAttachmentTile`/`LightboxPicture` 缺骨架与预失败检查。
+- [x] 新增统一状态机纯函数（`app/src/components/rich-previews/image-state.ts`）与受控 Hook（`app/src/hooks/use-image-load-state.ts`，零裸 `useEffect`），支持 `src` 切换重置、`complete && naturalWidth > 0` 缓存命中立即释放占位框，以及基于 `performance.getEntriesByName` 资源结算守卫的预失败竞态检测（不误杀 `loading="lazy"` 与 `happy-dom`）。
+- [x] 外链 Markdown 图片保留 `HiddenMarkdownImage` 严守不直连第三方红线；`useResolvedImages` 共享 `PREVIEW_PENDING_POLL_MAX = 12` 轮询上限，永不丢弃 `resolving`（显示 `240px / 4:3` `.rp-image-resolving` 骨架）与 `failed`（显示含原页外链的 `.rp-image-fallback` 可见退化卡，达轮询上限后同样收敛不卡骨架），转存成功无 `title` 时保留 Markdown `alt`。
+- [x] `ImagePile` 单图/多图卡片接入 `useImageLoadState` 与纯 CSS `[data-surface="inset"]` 零模糊扫光骨架；全失败保留文件名，多图部分失败保留剩余图片并紧跟 `.rp-images-partial-note` 缺失提示；`Lightbox` 补加载中温和提示与失败退化且放大拖拽 `[data-dragging]` 恒保持 `transition: none`。
+- [x] `json-render` `RenderImage` 接入加载骨架与 `.jr-image-fallback` 错误退化（移除 `<img>` 并禁止打开空 `<Lightbox>`，有 `href` 保留原页外链）；`ImageToolCard` / `FileToolCard` 消费 `ToolTurnEndedContext` 在回合中断无结果时收敛为静态 `.cf-image-interrupted`，并补全 `UNFINISHED` 字典（`image_generate_multi`、`video_generate`）。
+- [x] `SentAttachmentTile` 图片分支与 `LightboxPicture` 接入 `useImageLoadState`；扫光动画支持 `prefers-reduced-motion`、`html[data-resizing]`、`html[data-motion-rest="1"]` 与 `perf-noblur` 关闭且绝不切黑底。
+- [x] 回归覆盖：`app/tests/image-load-state.test.tsx`、`image-dims.test.tsx`、`image-pile-deck.test.tsx`、`transcript-attachments.test.tsx`、`user-image-thumbs.test.tsx` 及全仓架构门禁与 `docs-truth-guards` 全绿。
+
 ## CB-157
 
 **侧栏搜索界面信任根治：键盘高亮、可见角色过滤、群聊正文与锚点、分页外头像、机器人分组与防抖取消**
 
-标签：`type: bug` · `area: chat` · `area: web` · `P1` · `status: in-progress`（分支 `fix/cb-157-sidebar-search`，PR #651）
+标签：`type: bug` · `area: chat` · `area: web` · `P1` · `status: done`（#651 · merge `1b6bef24`，未部署）
 
 - 来源：2026-12-01 对 v0.1.207 线上网页聊天的只读审查与源码实证，确认侧栏搜索存在 6 项高确定性缺陷（DESIGN.md §160）。
 - [x] **键盘导航可见高亮**：`app/src/styles.css` 将失效的 `#sidebar-search-results a[data-search-active]` 修正为精确命中 `[role="option"][data-search-active]` 并补齐浅/深色主题高亮；`Enter` 保持打开高亮项或唯一结果，提交后同步清理高亮状态。

@@ -1,10 +1,12 @@
 import {
   IconDownload,
+  IconFileOff,
   IconMovie,
   IconMusic,
   IconPhoto,
+  IconPhotoOff,
 } from "@tabler/icons-react";
-import { memo } from "react";
+import { memo, useContext } from "react";
 import { z } from "zod";
 import { FileCard, ImagePile } from "@/components/rich-previews/rich-previews";
 import { useRenderTool } from "@/lib/chat/renderers";
@@ -14,7 +16,11 @@ import {
   type ChatFileView,
   filesFromToolResult,
 } from "../../../../shared/chat-files";
-import { type CardCheck, registerCardCheck } from "./tool-renderers";
+import {
+  type CardCheck,
+  registerCardCheck,
+  ToolTurnEndedContext,
+} from "./tool-renderers";
 
 /**
  * 机器人的图片 / 文件 / 语音工具在聊天里的样子（DESIGN.md §56）。RENDER ONLY：工具在服务器上执行。
@@ -180,63 +186,146 @@ const AudioFileCard = memo(function AudioFileCard({
   );
 });
 
-const ImageToolCard = memo(function ImageToolCard({
+export const ImageToolCard = memo(function ImageToolCard({
   running,
   result,
   aspect,
   editing,
+  turnEnded,
 }: {
   running: boolean;
   result?: string;
   aspect: string;
   editing: boolean;
+  /** 可选覆盖（单测或无 TranscriptToolCall 包裹时直接声明回合已结束）。 */
+  turnEnded?: boolean;
 }) {
+  const contextTurnEnded = useContext(ToolTurnEndedContext);
+  const ended = turnEnded ?? contextTurnEnded;
+  if (result !== undefined) {
+    const images = toolImages(result);
+    if (images.length === 0) return null;
+    return (
+      <div
+        className="rp-stack cf-tool-result"
+        data-align="start"
+        data-testid="image-tool-result"
+      >
+        <ImagePile
+          images={images.map((f) => ({
+            src: f.url,
+            name: f.name,
+            alt: f.prompt ?? f.name,
+            ...readImageDims(f.width, f.height),
+          }))}
+        />
+      </div>
+    );
+  }
+  if (ended) {
+    return (
+      <div
+        className="cf-image-interrupted"
+        data-surface="inset"
+        data-testid="image-tool-interrupted"
+        role="note"
+      >
+        <IconPhotoOff aria-hidden className="size-4 shrink-0" />
+        <span>{editing ? "改图没有完成" : "画图没有完成"}</span>
+      </div>
+    );
+  }
   if (running) {
     return (
       <div
+        aria-busy="true"
         className="cf-image-pending"
+        data-surface="inset"
         data-testid="image-tool-pending"
         style={{ aspectRatio: aspect }}
       >
         <span className="cf-image-pending-label">
-          <IconPhoto className="size-4" />
+          <IconPhoto aria-hidden className="size-4" />
           {editing ? "正在改图…" : "正在画图…"}
         </span>
       </div>
     );
   }
-  const images = toolImages(result);
-  if (images.length === 0) return null;
-  return (
-    <div
-      className="rp-stack cf-tool-result"
-      data-align="start"
-      data-testid="image-tool-result"
-    >
-      <ImagePile
-        images={images.map((f) => ({
-          src: f.url,
-          name: f.name,
-          alt: f.prompt ?? f.name,
-          ...readImageDims(f.width, f.height),
-        }))}
-      />
-    </div>
-  );
+  return null;
 });
 
-const FileToolCard = memo(function FileToolCard({
+export const FileToolCard = memo(function FileToolCard({
   running,
   result,
   name,
+  interruptedLabel,
+  turnEnded,
 }: {
   running: boolean;
   result?: string;
   name: string;
+  interruptedLabel?: string;
+  /** 可选覆盖（单测或无 TranscriptToolCall 包裹时直接声明回合已结束）。 */
+  turnEnded?: boolean;
 }) {
+  const contextTurnEnded = useContext(ToolTurnEndedContext);
+  const ended = turnEnded ?? contextTurnEnded;
+  if (result !== undefined) {
+    const files: ChatFileView[] = filesFromToolResult(result);
+    if (files.length === 0) return null;
+    return (
+      <div
+        className="rp-stack cf-tool-result"
+        data-align="start"
+        data-testid="file-tool-result"
+      >
+        <div className="rp-files">
+          {files.map((f) =>
+            f.mimeType.startsWith("video/") ? (
+              <VideoFileCard file={f} key={f.id} />
+            ) : f.mimeType.startsWith("audio/") ? (
+              <AudioFileCard file={f} key={f.id} />
+            ) : (
+              <FileCard
+                key={f.id}
+                mimeType={f.mimeType}
+                name={f.name}
+                probeSize={false}
+                size={f.size}
+                url={f.url}
+              />
+            ),
+          )}
+        </div>
+      </div>
+    );
+  }
+  if (ended) {
+    const fallbackLabel =
+      interruptedLabel ||
+      (name
+        ? `${name.replace(/^正在/, "").replace(/…$/, "")}没有完成`
+        : "文件处理没有完成");
+    return (
+      <div
+        className="cf-image-interrupted"
+        data-surface="inset"
+        data-testid="file-tool-interrupted"
+        role="note"
+      >
+        <IconFileOff aria-hidden className="size-4 shrink-0" />
+        <span>{fallbackLabel}</span>
+      </div>
+    );
+  }
   if (running) {
     return (
-      <div className="rp-file cf-file-pending" data-testid="file-tool-pending">
+      <div
+        aria-busy="true"
+        className="rp-file cf-file-pending"
+        data-surface="inset"
+        data-testid="file-tool-pending"
+      >
         <span aria-hidden className="rp-file-icon sky-skel" />
         <span className="rp-file-text">
           <span className="rp-file-name">{name || "正在准备文件…"}</span>
@@ -245,34 +334,7 @@ const FileToolCard = memo(function FileToolCard({
       </div>
     );
   }
-  const files: ChatFileView[] = filesFromToolResult(result);
-  if (files.length === 0) return null;
-  return (
-    <div
-      className="rp-stack cf-tool-result"
-      data-align="start"
-      data-testid="file-tool-result"
-    >
-      <div className="rp-files">
-        {files.map((f) =>
-          f.mimeType.startsWith("video/") ? (
-            <VideoFileCard file={f} key={f.id} />
-          ) : f.mimeType.startsWith("audio/") ? (
-            <AudioFileCard file={f} key={f.id} />
-          ) : (
-            <FileCard
-              key={f.id}
-              mimeType={f.mimeType}
-              name={f.name}
-              probeSize={false}
-              size={f.size}
-              url={f.url}
-            />
-          ),
-        )}
-      </div>
-    </div>
-  );
+  return null;
 });
 
 export function ChatFileTools() {
@@ -305,6 +367,7 @@ export function ChatFileTools() {
     parameters: shareParams,
     render: ({ parameters, status, result }) => (
       <FileToolCard
+        interruptedLabel="分享文件没有完成"
         name={
           typeof parameters?.title === "string" && parameters.title
             ? parameters.title
@@ -322,6 +385,7 @@ export function ChatFileTools() {
     parameters: speechParams,
     render: ({ status, result }) => (
       <FileToolCard
+        interruptedLabel="语音合成没有完成"
         name="正在合成语音…"
         result={typeof result === "string" ? result : undefined}
         running={status !== "complete"}
@@ -345,6 +409,7 @@ export function ChatFileTools() {
     parameters: videoGenParams,
     render: ({ parameters, status, result }) => (
       <FileToolCard
+        interruptedLabel="生成视频没有完成"
         name={
           parameters?.action === "status"
             ? "正在查询视频进度…"

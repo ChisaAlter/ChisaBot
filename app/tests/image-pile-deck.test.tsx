@@ -308,4 +308,36 @@ describe("ImagePile, LinkCardStack, and JsonRenderSurface media deck", () => {
       view.container.querySelectorAll(".rp-pile .rp-pile-card"),
     ).toHaveLength(3);
   });
+
+  test("ImagePile tracks per-card data-load-state and shows partial-failed note when one card fails", () => {
+    const view = render(
+      <ImagePile
+        images={[
+          { src: "/api/chat-files/deck-1", name: "one.png", alt: "图1" },
+          { src: "/api/chat-files/deck-2", name: "two.png", alt: "图2" },
+          { src: "/api/chat-files/deck-3", name: "three.png", alt: "图3" },
+        ]}
+      />,
+    );
+
+    const mediaSlots = [
+      ...view.container.querySelectorAll<HTMLElement>(".rp-pile-media"),
+    ];
+    expect(mediaSlots).toHaveLength(3);
+    for (const slot of mediaSlots) {
+      expect(slot.getAttribute("data-load-state")).toBe("loading");
+      expect(slot.getAttribute("data-surface")).toBe("inset");
+    }
+
+    const firstImg = mediaSlots[0]?.querySelector("img") as HTMLImageElement;
+    fireEvent.load(firstImg);
+    expect(mediaSlots[0]?.getAttribute("data-load-state")).toBe("loaded");
+
+    const thirdImg = mediaSlots[2]?.querySelector("img") as HTMLImageElement;
+    fireEvent.error(thirdImg);
+
+    expect(view.container.querySelectorAll(".rp-pile-card")).toHaveLength(2);
+    const partial = view.getByTestId("image-pile-partial-failed");
+    expect(partial.textContent).toContain("另有 1 张图片无法加载（three.png）");
+  });
 });

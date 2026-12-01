@@ -278,3 +278,13 @@ html[data-perf="on"]:not(#chisabot-no-blur) .agent-orb::before {
 html[data-perf="on"]:not(#chisabot-no-blur) .chisabot-wallpaper-img {
   filter: none;
 }
+html[data-perf="on"]:not(#chisabot-no-blur)
+  :is(
+    .img-skel,
+    .rp-image-single[data-load-state="loading"],
+    .rp-pile-media[data-load-state="loading"],
+    .jr-image-frame[data-load-state="loading"],
+    .rp-sent-thumb[data-load-state="loading"]
+  )::after {
+  animation: none;
+}

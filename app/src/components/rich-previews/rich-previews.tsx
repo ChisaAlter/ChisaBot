@@ -10,16 +10,19 @@ import {
   IconFileTypePdf,
   IconFileZip,
   IconMessageReply,
+  IconPhoto,
+  IconPhotoOff,
 } from "@tabler/icons-react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import {
   type CSSProperties,
   memo,
+  useCallback,
   useMemo,
   useRef,
   useState,
 } from "react";
-import { useExternalConnection } from "@/hooks";
+import { useExternalConnection, useImageLoadState } from "@/hooks";
 import { SmoothStreamdown } from "@/components/chat/smooth-markdown";
 import { CopyButton } from "@/components/ui/copy-button";
 import {
@@ -43,9 +46,19 @@ import {
 } from "@/lib/rich-previews/extract";
 import { readFileText, remoteFileSize } from "@/lib/rich-previews/files";
 import { DocxPreviewBody, isDocxFile } from "./docx-preview";
+import {
+  imagePartialFailedMessage,
+  imageUnavailableMessage,
+} from "./image-state";
 import { Lightbox, type LightboxImage } from "./lightbox";
 import { LinkCardStack } from "./link-card";
-import { hostOf, previewClient, previewQuery } from "./link-preview-query";
+import {
+  hostOf,
+  PREVIEW_PENDING_POLL_MAX,
+  previewClient,
+  previewPollCount,
+  previewQuery,
+} from "./link-preview-query";
 
 /**
  * 聊天富预览（2026-10-13；DESIGN.md §31）：
@@ -342,69 +355,298 @@ function keyImages(items: readonly PileImage[]) {
   });
 }
 
+export type ExternalResolvingImage = {
+  sourceUrl: string;
+  alt: string;
+};
+
+export type ExternalFailedImage = {
+  sourceUrl: string;
+  alt: string;
+};
+
+type ResolvedPreviewImage =
+  | { kind: "ready"; image: PileImage }
+  | { kind: "resolving"; sourceUrl: string; alt: string }
+  | { kind: "failed"; sourceUrl: string; alt: string };
+
+const EMPTY_EXTERNAL_RESOLVING: readonly ExternalResolvingImage[] = [];
+const EMPTY_EXTERNAL_FAILED: readonly ExternalFailedImage[] = [];
+
+function keyBySourceUrl<T extends { sourceUrl: string }>(items: readonly T[]) {
+  const counts = new Map<string, number>();
+  return items.map((item) => {
+    const seen = (counts.get(item.sourceUrl) ?? 0) + 1;
+    counts.set(item.sourceUrl, seen);
+    return { item, key: `${item.sourceUrl}#${seen}` };
+  });
+}
+
+function SinglePileImage({
+  image,
+  onOpen,
+  onBroken,
+}: {
+  image: PileImage;
+  onOpen: () => void;
+  onBroken: (src: string) => void;
+}) {
+  const actualSrc = image.thumb ?? image.src;
+  const { state, imgRef, onLoad, onError } = useImageLoadState(actualSrc, {
+    onLoaded: (img) => rememberImageSize(actualSrc, img),
+    onFailed: () => onBroken(image.src),
+  });
+  return (
+    <button
+      aria-busy={state === "loading" ? true : undefined}
+      aria-label={`查看图片${image.name ? `：${image.name}` : ""}`}
+      className="rp-image-single"
+      data-load-state={state}
+      data-surface="inset"
+      onClick={onOpen}
+      type="button"
+    >
+      <img
+        alt={image.alt || image.name || "图片"}
+        decoding="async"
+        loading="lazy"
+        onError={onError}
+        onLoad={onLoad}
+        ref={imgRef}
+        src={actualSrc}
+        style={reservedImageBox(image, state === "loaded")}
+      />
+    </button>
+  );
+}
+
+function PileCardMedia({
+  image,
+  label,
+  extra,
+  onBroken,
+}: {
+  image: PileImage;
+  label: string;
+  extra: number;
+  onBroken: (src: string) => void;
+}) {
+  const actualSrc = image.thumb ?? image.src;
+  const { state, imgRef, onLoad, onError } = useImageLoadState(actualSrc, {
+    onLoaded: (img) => rememberImageSize(actualSrc, img),
+    onFailed: () => onBroken(image.src),
+  });
+  return (
+    <span
+      aria-busy={state === "loading" ? true : undefined}
+      className="rp-pile-media"
+      data-load-state={state}
+      data-surface="inset"
+    >
+      <img
+        alt={image.alt || label}
+        decoding="async"
+        draggable={false}
+        loading="lazy"
+        onError={onError}
+        onLoad={onLoad}
+        ref={imgRef}
+        src={actualSrc}
+      />
+      {extra > 0 ? <span className="rp-pile-more">+{extra}</span> : null}
+    </span>
+  );
+}
+
+function ExternalImageResolvingCard({ item }: { item: ExternalResolvingImage }) {
+  const label = item.alt.trim();
+  return (
+    <div
+      aria-busy="true"
+      aria-label={label ? `正在加载图片：${label}` : "正在加载图片"}
+      className="rp-image-resolving img-skel"
+      data-load-state="loading"
+      data-surface="inset"
+      data-testid="rp-external-image-resolving"
+      role="img"
+      style={UNKNOWN_IMAGE_BOX}
+    >
+      <span className="rp-image-resolving-label">
+        <IconPhoto aria-hidden className="size-4 shrink-0" />
+        <span className="truncate">{label || "正在加载图片…"}</span>
+      </span>
+    </div>
+  );
+}
+
+function ExternalImageFallbackCard({ item }: { item: ExternalFailedImage }) {
+  const href = safeImageHref(item.sourceUrl);
+  const host = hostOf(item.sourceUrl);
+  const label = item.alt.trim() || host;
+  return (
+    <div
+      className="rp-image-fallback"
+      data-surface="inset"
+      data-testid="rp-external-image-failed"
+      role="note"
+    >
+      <span aria-hidden className="rp-image-fallback-ico">
+        <IconPhotoOff className="size-4" />
+      </span>
+      <span className="rp-image-fallback-body">
+        <span className="rp-image-fallback-title">{label}</span>
+        <span className="rp-image-fallback-sub">{"图片无法加载"}</span>
+      </span>
+      {href ? (
+        <a
+          aria-label={`打开原页：${label}`}
+          className="rp-image-fallback-link"
+          href={href}
+          rel="noopener noreferrer"
+          target="_blank"
+          title={host || href}
+        >
+          <span>{"打开原页"}</span>
+          <IconArrowUpRight aria-hidden className="size-3.5" />
+        </a>
+      ) : null}
+    </div>
+  );
+}
+
+function ExternalImagesSupplemental({
+  resolvingExternal,
+  failedExternal,
+}: {
+  resolvingExternal: readonly ExternalResolvingImage[];
+  failedExternal: readonly ExternalFailedImage[];
+}) {
+  if (resolvingExternal.length === 0 && failedExternal.length === 0) {
+    return null;
+  }
+  return (
+    <>
+      {keyBySourceUrl(resolvingExternal).map(({ item, key }) => (
+        <ExternalImageResolvingCard item={item} key={`resolving:${key}`} />
+      ))}
+      {keyBySourceUrl(failedExternal).map(({ item, key }) => (
+        <ExternalImageFallbackCard item={item} key={`failed:${key}`} />
+      ))}
+    </>
+  );
+}
+
 export function ImagePile({
   images,
   align = "start",
+  resolvingExternal = EMPTY_EXTERNAL_RESOLVING,
+  failedExternal = EMPTY_EXTERNAL_FAILED,
 }: {
   images: readonly PileImage[];
   align?: "start" | "end";
+  resolvingExternal?: readonly ExternalResolvingImage[];
+  failedExternal?: readonly ExternalFailedImage[];
 }) {
   const [open, setOpen] = useState<number | null>(null);
   const [broken, setBroken] = useState<Record<string, boolean>>({});
-  /** 加载完的图：没有宽高的那张换下占位框（尺寸那时记进了 `imageSizes`）。 */
-  const [loaded, setLoaded] = useState<Record<string, boolean>>({});
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
+  const markBroken = useCallback(
+    (src: string) =>
+      setBroken((current) =>
+        current[src] ? current : { ...current, [src]: true },
+      ),
+    [],
+  );
   const shown = useMemo(
     () => images.filter((image) => !broken[image.src]),
     [images, broken],
   );
+  const failedImages = useMemo(
+    () => images.filter((image) => broken[image.src]),
+    [images, broken],
+  );
 
-  if (images.length === 0) return null;
-  /*
-   * 一张都没剩（全加载失败）：以前这里 `return null`，一个只带一张图的轮次就变成空白——
-   * 不留破图、也不留任何说明（2026-10-20 清基线时由 transcript-attachments 的用例发现）。
-   * 现在留一句「看不到」，和文档卡、看大图用的是同一种说法。
-   */
-  if (shown.length === 0) {
+  if (
+    images.length === 0 &&
+    resolvingExternal.length === 0 &&
+    failedExternal.length === 0
+  ) {
+    return null;
+  }
+
+  if (images.length === 0) {
     return (
       <div className="rp-images" data-align={align}>
-        <p className="text-sm text-muted-foreground">
-          {images.length === 1 ? "看不到这张附件了。" : "看不到这几个附件了。"}
-        </p>
+        <ExternalImagesSupplemental
+          failedExternal={failedExternal}
+          resolvingExternal={resolvingExternal}
+        />
       </div>
     );
   }
-  const markBroken = (src: string) => setBroken((b) => ({ ...b, [src]: true }));
+
+  /*
+   * 一张都没剩（全加载失败）：留可见退化卡并保留文件名（CB-158 / DESIGN.md §161），
+   * 与 SentAttachmentTile、LightboxPicture 统一文案。
+   */
+  if (shown.length === 0) {
+    const unavailableText = imageUnavailableMessage(
+      images.map((item) => item.name || item.caption),
+      images.length,
+    );
+    return (
+      <div className="rp-images" data-align={align}>
+        <div
+          className="rp-image-fallback"
+          data-surface="inset"
+          data-testid="image-pile-failed"
+          role="note"
+        >
+          <span aria-hidden className="rp-image-fallback-ico">
+            <IconPhotoOff className="size-4" />
+          </span>
+          <p className="rp-image-fallback-text">{unavailableText}</p>
+        </div>
+        <ExternalImagesSupplemental
+          failedExternal={failedExternal}
+          resolvingExternal={resolvingExternal}
+        />
+      </div>
+    );
+  }
+
+  const partialNote =
+    failedImages.length > 0
+      ? imagePartialFailedMessage(
+          failedImages.map((item) => item.name || item.caption),
+          failedImages.length,
+        )
+      : null;
 
   const single = shown.length === 1 ? shown[0] : undefined;
   if (single) {
-    const image = single;
-    const actualSrc = image.thumb ?? image.src;
     return (
       <div className="rp-images" data-align={align}>
-        <button
-          aria-label={`查看图片${image.name ? `：${image.name}` : ""}`}
-          className="rp-image-single"
-          onClick={() => setOpen(0)}
-          type="button"
-        >
-          <img
-            alt={image.alt || image.name || "图片"}
-            decoding="async"
-            loading="lazy"
-            onError={() => markBroken(image.src)}
-            onLoad={(event) => {
-              rememberImageSize(actualSrc, event.currentTarget);
-              if (!loaded[actualSrc])
-                setLoaded((current) => ({ ...current, [actualSrc]: true }));
-            }}
-            ref={(img) => {
-              if (img?.complete) rememberImageSize(actualSrc, img);
-            }}
-            src={actualSrc}
-            style={reservedImageBox(image, loaded[actualSrc] === true)}
-          />
-        </button>
+        <SinglePileImage
+          image={single}
+          onBroken={markBroken}
+          onOpen={() => setOpen(0)}
+        />
+        {partialNote ? (
+          <p
+            className="rp-images-partial-note"
+            data-testid="image-pile-partial-failed"
+            role="note"
+            title={partialNote.title || undefined}
+          >
+            <IconPhotoOff aria-hidden className="size-3.5 shrink-0" />
+            <span>{partialNote.text}</span>
+          </p>
+        ) : null}
+        <ExternalImagesSupplemental
+          failedExternal={failedExternal}
+          resolvingExternal={resolvingExternal}
+        />
         {open !== null ? (
           <Lightbox
             images={shown}
@@ -498,19 +740,12 @@ export function ImagePile({
                 onMouseLeave={() => !coarse && setHoveredIndex(null)}
                 type="button"
               >
-                <span className="rp-pile-media">
-                  <img
-                    alt={image.alt || label}
-                    decoding="async"
-                    draggable={false}
-                    loading="lazy"
-                    onError={() => markBroken(image.src)}
-                    src={image.thumb ?? image.src}
-                  />
-                  {i === visible.length - 1 && extra > 0 ? (
-                    <span className="rp-pile-more">+{extra}</span>
-                  ) : null}
-                </span>
+                <PileCardMedia
+                  extra={i === visible.length - 1 ? extra : 0}
+                  image={image}
+                  label={label}
+                  onBroken={markBroken}
+                />
                 {hasCaption ? (
                   <span className="rp-pile-body">
                     <span className="rp-pile-caption">{caption || label}</span>
@@ -535,6 +770,21 @@ export function ImagePile({
           );
         })}
       </div>
+      {partialNote ? (
+        <p
+          className="rp-images-partial-note"
+          data-testid="image-pile-partial-failed"
+          role="note"
+          title={partialNote.title || undefined}
+        >
+          <IconPhotoOff aria-hidden className="size-3.5 shrink-0" />
+          <span>{partialNote.text}</span>
+        </p>
+      ) : null}
+      <ExternalImagesSupplemental
+        failedExternal={failedExternal}
+        resolvingExternal={resolvingExternal}
+      />
       {open !== null ? (
         <Lightbox
           images={shown}
@@ -546,8 +796,10 @@ export function ImagePile({
   );
 }
 
-/** 网址指向第三方的图片：先请服务器转存（同一个链接预览接口），浏览器只读本站的副本。 */
-function useResolvedImages(images: readonly ExtractedImage[]): PileImage[] {
+/** 网址指向第三方的图片：先请服务器转存（同一个链接预览接口），浏览器只读本站的副本，永不静默丢弃。 */
+function useResolvedImages(
+  images: readonly ExtractedImage[],
+): ResolvedPreviewImage[] {
   const external = useMemo(
     () => images.filter((image) => HTTP_SCHEME_RE.test(image.src)),
     [images],
@@ -558,20 +810,37 @@ function useResolvedImages(images: readonly ExtractedImage[]): PileImage[] {
     },
     previewClient,
   );
-  return images.flatMap((image): PileImage[] => {
-    if (!HTTP_SCHEME_RE.test(image.src))
-      return [{ src: image.src, alt: image.alt }];
-    const result = results[external.indexOf(image)];
+  let externalIndex = 0;
+  return images.map((image): ResolvedPreviewImage => {
+    if (!HTTP_SCHEME_RE.test(image.src)) {
+      return { kind: "ready", image: { src: image.src, alt: image.alt } };
+    }
+    const result = results[externalIndex];
+    externalIndex += 1;
     const data = result?.data;
-    if (!data?.image || data.imageKind !== "direct") return [];
-    return [
-      {
-        src: data.image,
-        alt: image.alt,
-        name: data.title,
-        ...readImageDims(data.imageWidth, data.imageHeight),
-      },
-    ];
+    if (data?.image && data.imageKind === "direct") {
+      return {
+        kind: "ready",
+        image: {
+          src: data.image,
+          alt: image.alt,
+          name: data.title || image.alt || undefined,
+          ...readImageDims(data.imageWidth, data.imageHeight),
+        },
+      };
+    }
+    // 显式读取 dataUpdatedAt 加入 TanStack Query tracked properties：
+    // 即使服务端连续返回同结构 `{ imagePending: true }`，每次轮询落地仍会触发重渲染并在达上限时收敛。
+    const hasUpdated = (result?.dataUpdatedAt ?? 0) >= 0;
+    const stillPollingPending =
+      result !== undefined &&
+      hasUpdated &&
+      data?.imagePending === true &&
+      previewPollCount(image.src) < PREVIEW_PENDING_POLL_MAX;
+    if (!result || (!result.isError && (result.isPending || stillPollingPending))) {
+      return { kind: "resolving", sourceUrl: image.src, alt: image.alt };
+    }
+    return { kind: "failed", sourceUrl: image.src, alt: image.alt };
   });
 }
 
@@ -968,6 +1237,8 @@ type MessageRichPreviewsProps = {
 function MessageRichPreviewsStack({
   align,
   images,
+  resolvingExternal = EMPTY_EXTERNAL_RESOLVING,
+  failedExternal = EMPTY_EXTERNAL_FAILED,
   files,
   links,
   pending,
@@ -975,21 +1246,29 @@ function MessageRichPreviewsStack({
 }: {
   align: "start" | "end";
   images: readonly PileImage[];
+  resolvingExternal?: readonly ExternalResolvingImage[];
+  failedExternal?: readonly ExternalFailedImage[];
   files: readonly NonNullable<MessageMedia["files"]>[number][];
   links: readonly LinkRef[];
   pending: boolean;
   pendingUrl?: string | undefined;
 }) {
-  if (
-    images.length === 0 &&
-    files.length === 0 &&
-    links.length === 0 &&
-    !pending
-  )
+  const hasImages =
+    images.length > 0 ||
+    resolvingExternal.length > 0 ||
+    failedExternal.length > 0;
+  if (!hasImages && files.length === 0 && links.length === 0 && !pending)
     return null;
   return (
     <div className="rp-stack" data-align={align}>
-      {images.length > 0 ? <ImagePile align={align} images={images} /> : null}
+      {hasImages ? (
+        <ImagePile
+          align={align}
+          failedExternal={failedExternal}
+          images={images}
+          resolvingExternal={resolvingExternal}
+        />
+      ) : null}
       {files.length > 0 ? (
         <div className="rp-files">
           {files.map((file) => (
@@ -1024,19 +1303,32 @@ function MessageRichPreviewsWithExternalImages({
   pending: boolean;
   pendingUrl?: string | undefined;
 }) {
-  const fromText = useResolvedImages(foundImages);
-  const images = useMemo(
-    () => (mediaImages?.length ? [...mediaImages, ...fromText] : fromText),
-    [mediaImages, fromText],
-  );
+  const resolved = useResolvedImages(foundImages);
+  const { images, resolvingExternal, failedExternal } = useMemo(() => {
+    const ready: PileImage[] = mediaImages?.length ? [...mediaImages] : [];
+    const resolving: ExternalResolvingImage[] = [];
+    const failed: ExternalFailedImage[] = [];
+    for (const entry of resolved) {
+      if (entry.kind === "ready") ready.push(entry.image);
+      else if (entry.kind === "resolving") resolving.push(entry);
+      else failed.push(entry);
+    }
+    return {
+      images: ready,
+      resolvingExternal: resolving,
+      failedExternal: failed,
+    };
+  }, [mediaImages, resolved]);
   return (
     <MessageRichPreviewsStack
       align={align}
+      failedExternal={failedExternal}
       files={files}
       images={images}
       links={links}
       pending={pending}
       pendingUrl={pendingUrl}
+      resolvingExternal={resolvingExternal}
     />
   );
 }

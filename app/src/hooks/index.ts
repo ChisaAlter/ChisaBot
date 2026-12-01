@@ -10,6 +10,11 @@ export {
   useAbortScope,
   useExternalConnection,
 } from "./use-external-connection";
+export {
+  type ImageElementLoadState,
+  type UseImageLoadStateOptions,
+  useImageLoadState,
+} from "./use-image-load-state";
 export { useIsMobile, useMediaQuery } from "./use-mobile";
 export { useMotionRest } from "./use-motion-rest";
 export {

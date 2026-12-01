@@ -267,8 +267,47 @@ test("a broken image says so instead of leaving a broken-image glyph", () => {
   expect(queryByRole("img")).toBeNull();
   // Nor is a tile left behind offering the file as though it were still there.
   expect(container.querySelector(".rp-image-single")).toBeNull();
-  // A blank row is not the answer either: the absence is stated.
+  // A blank row is not the answer either: the absence is stated with the file's own name.
+  expect(getByText("看不到「gone.png」了。")).toBeTruthy();
+  expect(container.querySelector('[role="note"]')).not.toBeNull();
+});
+
+test("an unnamed broken attachment image falls back to a generic sentence", () => {
+  const { container, getByRole, queryByRole, getByText } = renderTranscript([
+    userMessage([
+      {
+        type: "image" as const,
+        source: { type: "url" as const, value: attachmentUrl("att-unnamed") },
+        metadata: { attachmentId: "att-unnamed" },
+      },
+    ]),
+  ]);
+
+  fireEvent.error(getByRole("img", { name: /附件/ }));
+
+  expect(queryByRole("img")).toBeNull();
   expect(getByText("看不到这张附件了。")).toBeTruthy();
+  expect(container.querySelector('[role="note"]')).not.toBeNull();
+});
+
+test("a /api/chat-files image attachment on SentAttachmentTile tracks loading/loaded and falls back on error", () => {
+  const { container, getByRole, getByText, queryByRole } = renderTranscript([
+    userMessage([imagePart("/api/chat-files/cf-img-1", "draft.png")]),
+  ]);
+
+  const slot = container.querySelector(".rp-sent-thumb");
+  expect(slot).not.toBeNull();
+  expect(slot?.getAttribute("data-load-state")).toBe("loading");
+  expect(slot?.getAttribute("data-surface")).toBe("inset");
+
+  const img = getByRole("img", { name: "附件：draft.png" });
+  fireEvent.load(img);
+  expect(slot?.getAttribute("data-load-state")).toBe("loaded");
+
+  fireEvent.error(img);
+  expect(queryByRole("img")).toBeNull();
+  expect(getByText("看不到「draft.png」了。")).toBeTruthy();
+  expect(container.querySelector('[role="note"]')).not.toBeNull();
 });
 
 test("an off-site attachment url is never fetched, it is reported missing", () => {
