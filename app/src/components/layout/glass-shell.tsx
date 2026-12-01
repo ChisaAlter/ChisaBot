@@ -5,11 +5,17 @@ import { PhoneGestures } from "@/components/layout/phone-gestures";
 import { SidebarShell } from "@/components/layout/sidebar-shell";
 import { TopBarOwnsSidebarToggle } from "@/components/layout/sidebar-toggle";
 import { ShellBoundary } from "@/components/startup-status";
+import { AfterIdle, lazyPart } from "@/components/ui/lazy-part";
 import { useOptionalSidebar } from "@/components/ui/sidebar";
 import { useExternalConnection, useWindowEvent } from "@/hooks";
 import { KeptVisibleContext } from "@/lib/kept-visible";
 import { usePresenceFlag } from "@/lib/presence-flag";
 import { requestSidebarSearchFocus } from "@/lib/sidebar-search";
+
+/* 安装提示不进首屏同步包；挂在主列布局流里（见下方 glass-main），由胶囊本身占掉高度。 */
+const InstallHint = lazyPart(() =>
+  import("@/components/install-hint").then((m) => m.InstallHint),
+);
 
 /**
  * The one App Shell (DESIGN.md §9.1, DESIGN-v4): top bar (品牌文字 + 窗口按钮) + left column
@@ -52,7 +58,16 @@ export function GlassShell({
           data-scope={scope}
         >
           <main className="glass-main flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-            <ShellBoundary>{children}</ShellBoundary>
+            {/*
+             * 「安装 ChisaBot 应用」必须是主列的第一个普通流元素：它自己占掉高度，
+             * 对话 / 设置内容自然从它下面开始，不再靠 body 属性给别的节点补 padding。
+             */}
+            <AfterIdle>
+              <InstallHint />
+            </AfterIdle>
+            <div className="glass-main-content flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+              <ShellBoundary>{children}</ShellBoundary>
+            </div>
           </main>
           {right ? (
             <div

@@ -1,6 +1,6 @@
 # Backlog（议题清单）
 
-> 状态最后核对：2026-12-01（main `6e8429be`，CB-149–CB-154 已合入未部署）。
+> 状态最后核对：2026-12-01（main `0d226dcf`，CB-149–CB-155 已合入未部署）。
 >
 > **为什么是文件**：仓库的 GitHub Issues 目前是关闭的（fork 默认关闭，自动化令牌没有仓库管理权限，开不了）。在仓库所有者打开
 > Settings → General → Features → Issues 之前，这里就是 issue 列表；打开之后每一条按 ID 原样建成 GitHub issue，标签、里程碑、
@@ -15,7 +15,8 @@
 
 | ID                | 标题                                                                              | 里程碑                | 标签                                                                                          |
 | ----------------- | --------------------------------------------------------------------------------- | --------------------- | --------------------------------------------------------------------------------------------- |
-| [CB-155](#cb-155) | 工具失败必须说明原因并给出可跟进的下一步 | 成熟度 Maturity       | `type: bug` · `area: chat` · `area: devices` · `P1` · `status: in-progress`（#647，未合并） |
+| [CB-156](#cb-156) | 安装应用 / PWA 横幅不得长期盖住对话顶部或关键工具条 | 成熟度 Maturity       | `type: bug` · `area: web` · `area: chat` · `P1` · `status: in-progress`（分支 `fix/install-app-banner-regression`，PR #648） |
+| [CB-155](#cb-155) | 工具失败必须说明原因并给出可跟进的下一步 | 成熟度 Maturity       | `type: bug` · `area: chat` · `area: devices` · `P1` · `status: done`（#647 · merge `0d226dcf`，未部署） |
 | [CB-154](#cb-154) | Codex 自定义网关首轮配置必须可靠：HTTPS、密钥、模型与 stdin | 成熟度 Maturity       | `type: bug` · `area: agents` · `area: settings` · `P1` · `status: done`（#646 · merge `6e8429be` · head `ae783934`，未部署） |
 | [CB-153](#cb-153) | 本机检测到的 CLI 不能被当成已配置 / 已授权的智能体提供方实例 | 成熟度 Maturity       | `type: bug` · `area: settings` · `P1` · `status: done`（#645 · merge `88d8ac26` · head `6a2f672`，未部署） |
 | [CB-152](#cb-152) | 回答必须先对准用户当前问题：不答非所问、不先争辩、不重复索要已提供材料 | 成熟度 Maturity       | `type: bug` · `area: chat` · `P1` · `status: done`（#644 · merge `df77255a` · head `7d4a5321`，未部署） |
@@ -184,11 +185,23 @@
 - [x] 成本估算、失败率与耗时分布（本 PR：内置单价表 + 两个失败 seam 记账 + p50/p95/峰值）。
 - [x] metadata-only request detail 与管理员 CSV 导出（本 PR；账本结构本身不含任何 prompt / 输入 / 输出内容）。
 
+## CB-156
+
+**安装应用 / PWA 横幅不得长期盖住对话顶部或关键工具条**
+
+标签：`type: bug` · `area: web` · `area: chat` · `P1` · `status: in-progress`（分支 `fix/install-app-banner-regression`，PR #648）
+
+- 来源：2026-12-01 对 v0.1.207 线上网页聊天的只读审查（review issue 7）；「安装 ChisaBot 应用」胶囊在长期显示时压住或贴住对话首行 / 工具标题。前两次修复只靠 fixed 浮层 + `body[data-install-hint]` 旁路 padding，顶栏布局后来变化后该耦合不再成立。
+- [x] 可安装浏览器仍在 8 秒后看到「安装 ChisaBot 应用」；×「不再提示安装」永久记住，安装取消 / 超时仍只暂避 14 天。
+- [x] 胶囊挂在主列普通布局流里，由胶囊元素自己占掉高度；对话、工具标题、设置页内容不可能长期被同一个可见胶囊盖住。
+- [x] 「有新版本」、计算机接管、桌面 / Android 客户端、独立 PWA、引导页与 `appinstalled` 后的隐藏规则不变；首次安装入口保留。
+- [x] 回归覆盖：组件行为（出现 / 永久关闭 / 取消暂避）与真实浏览器几何（首行顶边不低于胶囊底边，且不依赖 body 属性旁路）。
+
 ## CB-155
 
 **工具失败必须说明原因并给出可跟进的下一步**
 
-标签：`type: bug` · `area: chat` · `area: devices` · `P1` · `status: in-progress`（#647，未合并）
+标签：`type: bug` · `area: chat` · `area: devices` · `P1` · `status: done`（#647 · merge `0d226dcf`，未部署）
 
 - 来源：2026-12-01 对 v0.1.207 线上网页聊天的只读审查；远程打开桌面程序的一轮只剩「做了 3 步 · 2 步失败」，随后只有设备工具没加载 / 电脑离线这类半截事实，没有可执行下一步。更早的定时任务失败也呈现同类恢复缺失。
 - [x] 已关联电脑离线时，能力允许的常用设备操作工具保持可调用；调用立即返回结构化拒绝，包含电脑名、最后在线时间与下一步（打开 ChisaBot 桌面客户端、托盘图标变蓝、重新登记 / 重新登录、人在电脑旁可本地处理），且不向离线设备发起真实调用。

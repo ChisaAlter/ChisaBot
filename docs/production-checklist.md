@@ -209,7 +209,7 @@ CI 红线：`server/tests/ssrf-redline.test.ts`（PRD-P1-06）。备份演练：
 | 暂停 + waiting | 文案「暂停前在等确认 · 已暂停，不会自动继续」；主按钮无「立即运行」                 |
 | 孤儿定时       | `DELETE /api/schedules/orphans`；扫周期 purge；设置页进页自动清；隐藏机器人不算孤儿 |
 | 电车           | **保持 paused**；不 auto-resume                                                     |
-| 安装胶囊       | `--install-hint-gap: 56px`                                                          |
+| 安装胶囊       | 胶囊在主列普通布局流里自己占位，不长期盖住对话首行                                  |
 
 ## 12. 截图 503 根因协调（v0.1.41）
 

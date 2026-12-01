@@ -996,10 +996,10 @@ Hark 令牌写在 `styles.css` 开头的 `html:root` / `html.dark`（特异度 0
 - 横屏：顶栏 52px；键盘开着时顶栏上滑让位（200ms transform + opacity，减少动态效果时直接隐藏）。
 - 手势（`components/layout/phone-gestures.tsx`）：左边缘 28px 内往右划 56px → 打开左栏；打开的左栏上往左划 → 关；面板抽屉上往右划 → 关。只认横向为主的划动；手指在能横向滚动的东西（表格、代码、轮播）或输入框上不算。抽屉自己的进出动画不变。
 
-**40.3 安装提示**（`components/install-hint.tsx`）：与「有新版本」同一种玻璃胶囊，顶栏下面居中（让开状态栏）。
+**40.3 安装提示**（`components/install-hint.tsx`）：与「有新版本」同一种玻璃胶囊，在主列顶部的普通布局流里居中（让开状态栏）；胶囊自己占掉高度，对话 / 设置内容从它下面开始，不用 body 属性给别的节点补 padding。
 - Chrome / Edge：接住 `beforeinstallprompt`（内联脚本先接住，避免浏览器在加载第一秒弹条），页面打开 **8 秒**后出现「安装 ChisaBot 应用 · [安装] · ×」，「安装」弹出浏览器自己的确认。
 - iPhone / iPad Safari（不含 iOS 上的 Chrome / 微信等）：按钮是「怎么装」，点开是两步说明「点分享 → 添加到主屏幕」。
-- 不出现：ChisaBot 桌面客户端、安卓客户端、已经以应用打开、引导页、刚装完（`appinstalled`）。「有新版本」在时让位。关掉（或在浏览器确认里取消）后 **14 天**内不再出现（`localStorage chisabot-install-hint`）。
+- 不出现：ChisaBot 桌面客户端、安卓客户端、已经以应用打开、引导页、刚装完（`appinstalled`）。「有新版本」在时让位。×「不再提示」永久关掉；点「安装」后在浏览器确认里取消或超时，则 **14 天**内不再出现（`localStorage chisabot-install-hint`）。
 - 进场 300ms 淡入 + 上浮 6px + 0.98 缩放，离场 150ms；减少动态效果时只淡入淡出。
 
 **40.4 安装后的应用（PWA）**：清单 `display: standalone`、`orientation: any`（不锁方向，布局由设备决定）、`id/start_url/scope = /`、中文描述、天空色 `theme_color #9dbddc` / `background_color #c9dbeb`；图标 `pwa-any-192/512`（圆角，电脑应用图标）+ `pwa-maskable-192/512`（满版，脸和发带在 80% 安全区里，`assets/brand/generate.mjs` 生成）。浏览器工具栏 / 应用标题栏颜色跟应用里选的浅色 / 深色走。

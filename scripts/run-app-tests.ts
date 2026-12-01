@@ -31,6 +31,8 @@ const ISOLATED = [
   "app/tests/theme-glass-perf.test.tsx",
   // 首次版本检查 / 自动刷新都靠 window 定时器穿过多个 effect；共享进程并发替换 DOM 或 timer 时会丢定时器。
   "app/tests/update-banner.test.tsx",
+  // beforeinstallprompt 后的 8 秒计时、懒加载与实机几何验收都怕共享进程里的 timer/DOM 噪声。
+  "app/tests/install-hint-dismiss.test.tsx",
 ];
 
 const files = [...new Glob("app/tests/**/*.test.{ts,tsx}").scanSync(".")]

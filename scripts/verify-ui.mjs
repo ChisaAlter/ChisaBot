@@ -13,53 +13,16 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { chromium } from "playwright-core";
+import {
+  browserCandidates,
+  headlessChromiumArgs,
+  resolveBrowserExecutable,
+} from "./browser-executable.mjs";
+
+export { resolveBrowserExecutable };
 
 const DESKTOP_VIEWPORT = { width: 1440, height: 900 };
 const MOBILE_VIEWPORT = { width: 390, height: 844 };
-
-function browserCandidates() {
-  const fromEnv = [
-    process.env.CHISABOT_VERIFY_BROWSER_PATH?.trim(),
-    process.env.CHROME_PATH?.trim(),
-  ].filter(Boolean);
-
-  if (process.platform === "win32") {
-    return [
-      ...fromEnv,
-      "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
-      "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
-      "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
-      "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
-    ];
-  }
-
-  if (process.platform === "darwin") {
-    return [
-      ...fromEnv,
-      "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-      "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
-      "/Applications/Chromium.app/Contents/MacOS/Chromium",
-    ];
-  }
-
-  return [
-    ...fromEnv,
-    "/usr/bin/google-chrome",
-    "/usr/bin/google-chrome-stable",
-    "/usr/bin/chromium",
-    "/usr/bin/chromium-browser",
-    "/usr/bin/microsoft-edge",
-  ];
-}
-
-export function resolveBrowserExecutable() {
-  for (const candidate of browserCandidates()) {
-    if (candidate && existsSync(candidate)) {
-      return candidate;
-    }
-  }
-  return null;
-}
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -185,14 +148,7 @@ export async function runVerifyUi({
     browser = await chromium.launch({
       executablePath,
       headless: true,
-      args: [
-        "--no-first-run",
-        "--no-default-browser-check",
-        "--disable-gpu",
-        ...(process.platform === "linux"
-          ? ["--no-sandbox", "--disable-dev-shm-usage"]
-          : []),
-      ],
+      args: headlessChromiumArgs(),
     });
 
     context = await browser.newContext({ viewport: DESKTOP_VIEWPORT });
