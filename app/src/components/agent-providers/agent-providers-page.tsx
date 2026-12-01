@@ -885,7 +885,7 @@ export function AgentProvidersPage() {
                               </span>
                             ) : null}
                           </ItemTitle>
-                          <ItemDescription className="line-clamp-none">
+                          <ItemDescription className="line-clamp-none [overflow-wrap:anywhere]">
                             {`${detected.kind === "builtin" ? "内置运行时在此环境可用" : `只在${environmentNoun}检测到安装`}${detected.path ? `（${detected.path}）` : ""}；还没有配置认证、工作区与启动参数。`}
                           </ItemDescription>
                         </ItemContent>

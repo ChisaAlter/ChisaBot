@@ -268,7 +268,7 @@
 - [x] 自定义网关 / API Key 路径使用隔离 `CODEX_HOME`，不复制或改写用户真实 `auth.json`；无自定义地址且无实例密钥的官方 ChatGPT 登录路径不强制换 Home、不给内置 provider 禁 WebSocket。
 - [x] 配置模型走 `-m`；未配置且密钥齐全时只查询一次 `/models`，唯一结果才自动采用，多个结果直接列出 id 要求用户选择；401、模型缺失与超时是三类不同中文错误。
 - [x] `codex exec` 在所有平台以 `-` 加 stdin 传提示词（含原生 `.exe` 形态），不再依赖位置参数。
-- [ ] 1280 / 420 / 深色实机浏览器截图待本地回归补录。
+- [x] 1280 / 420 / 深色实机浏览器截图已由离线回归脚本 `tests/settings-layout/cb153-154.mjs` 补录并落盘至 `tests/settings-layout/evidence/{1280-light,420-light,1280-dark}-{codex,detected}.webp`（含 `PUT` 保存、`POST probe` 自动探活与零明文密钥断言）。
 
 ## CB-153
 
@@ -283,7 +283,7 @@
 - [x] 「设置 → 智能体提供方」明确区分服务器本机 / 已配对电脑；检测但尚未配置的 CLI 单独列在「检测到的命令行工具（未配置）」，文案说明它不是配置实例、不会出现在子代理列表、不会作为机器人工具调用。
 - [x] 「添加为实例」从检测结果显式创建实例时默认禁用且不暴露为工具，并带入可支持的检测路径；用户确认认证与参数后再启用。
 - [x] 检测-only 探测状态不再显示成可用 / OK；已认证用户配置实例与托管版状态不回归。
-- [ ] 1280 / 420 / 深色实机浏览器截图待本地回归补录。
+- [x] 1280 / 420 / 深色实机浏览器截图已由离线回归脚本 `tests/settings-layout/cb153-154.mjs` 补录并落盘至 `tests/settings-layout/evidence/{1280-light,420-light,1280-dark}-{codex,detected}.webp`（含「添加为实例」闭环、历史种子「来自本机检测」徽章与 420px 窄屏长路径换行修复 `app/src/components/ui/item.tsx` / `agent-providers-page.tsx` 零重叠硬断言）。
 
 ## CB-152
 
