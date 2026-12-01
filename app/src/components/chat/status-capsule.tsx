@@ -130,13 +130,25 @@ export function PausedCapsule({
  * 重试走现有的「重发没有回答的那一条」（`onRetryUnanswered`，和重新生成同一条路）；只有最后一轮带。
  */
 export function NoAnswerRow({
+  explained = false,
   onRetry,
+  stopped = false,
 }: {
+  /** 服务器已在正文里写了停止说明：这一行只保留停止状态与重试。 */
+  explained?: boolean;
   onRetry?: (() => void) | undefined;
+  /** 主动停止不是错误；没有回答时仍要说明并留下继续入口。 */
+  stopped?: boolean;
 }) {
   return (
     <div className="rs-noanswer" data-testid="turn-no-answer">
-      <span className="rs-noanswer-text">{"这一轮没有回答"}</span>
+      <span className="rs-noanswer-text">
+        {stopped
+          ? explained
+            ? "◼ 已停止"
+            : "◼ 已停止，这一轮没有回答"
+          : "这一轮没有回答"}
+      </span>
       {onRetry ? (
         <button className="chat-error-retry" onClick={onRetry} type="button">
           <IconRefresh aria-hidden="true" className="size-3.5" />

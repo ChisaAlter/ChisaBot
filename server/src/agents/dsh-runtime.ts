@@ -14,6 +14,7 @@ import {
   DshHostClient,
 } from "../../../runtime/dsh/src/client.mjs";
 import { filesFromToolResult } from "../../../shared/chat-files";
+import { guaranteeFinalAnswer } from "./final-answer-guard";
 import { RENDER_UI_SHOWN } from "../../../shared/json-render/catalog";
 import type { ResolvedReasoningEffort } from "../../../shared/model-routing";
 import {
@@ -401,6 +402,10 @@ export class DshRuntimeAgent extends AbstractAgent {
 
   run(input: RunAgentInput): Observable<BaseEvent> {
     this.executionSettled = false;
+    return guaranteeFinalAnswer(this.runStream(input));
+  }
+
+  private runStream(input: RunAgentInput): Observable<BaseEvent> {
     return new Observable((subscriber) => {
       const active = {
         abort: new AbortController(),
@@ -1389,6 +1394,8 @@ export class DshRuntimeAgent extends AbstractAgent {
         )
           emit({
             type: EventType.RUN_ERROR,
+            threadId: input.threadId,
+            runId: input.runId,
             code: "DSH_RUN_CANCELLED",
             message: "用户已停止这一轮。",
           } as BaseEvent);

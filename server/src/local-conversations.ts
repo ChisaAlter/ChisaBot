@@ -14,6 +14,11 @@ import {
   capConnectMessages,
   snapshotSince,
 } from "../../shared/connect-snapshot";
+import {
+  isStoppedEmptyReplyId,
+  STOPPED_EMPTY_REPLY_TEXT,
+  stoppedEmptyReplyMessageId,
+} from "../../shared/stopped-reply";
 import { forgetHistorySummaries } from "./agents/history-budget";
 import { fallbackNotice } from "./agents/model-fallback";
 import {
@@ -1102,6 +1107,20 @@ export function withRunStartedAck(
 }
 
 /** Public OSS runner with our own PostgreSQL transcript and per-thread lease. */
+const STOPPED_MEANINGFUL_TEXT_RE = /[^\s\-*_=~.·•…。—–─━]/u;
+
+function stoppedTurnHasAnswer(
+  messages: readonly Message[],
+  noticeId: string,
+): boolean {
+  return messages.some(
+    (message) =>
+      message.role === "assistant" &&
+      message.id !== noticeId &&
+      STOPPED_MEANINGFUL_TEXT_RE.test(textOfMessage(message)),
+  );
+}
+
 class PostgresAgentRunner implements ConversationRunner {
   readonly ownsThreadLease = true;
   private readonly active = new Map<string, ActiveRun>();
@@ -2182,6 +2201,44 @@ class PostgresAgentRunner implements ConversationRunner {
           threadId,
           runId: entry.runId,
         } as BaseEvent);
+      if (entry.stopped && !terminal) {
+        /*
+         * CB-150 backstop for runtimes that honour Stop by simply ending the stream (no terminal
+         * event for the in-band guard to see). This runs before the finalizer synthesizes the
+         * cancelled terminal below, so live replay, persistence and reload all keep the explanation
+         * in the right order. Runtimes that already emitted a stopped terminal are handled upstream
+         * by guaranteeFinalAnswer; if that sentence is present here, this is a no-op.
+         */
+        const noticeId = stoppedEmptyReplyMessageId(entry.runId);
+        const base = closed ?? agent.messages;
+        if (
+          !base.some((message) => isStoppedEmptyReplyId(message.id)) &&
+          !stoppedTurnHasAnswer(base, noticeId)
+        ) {
+          const notice = {
+            id: noticeId,
+            role: "assistant",
+            content: STOPPED_EMPTY_REPLY_TEXT,
+          } as Message;
+          const merged = mergeConversationMessages(base, [notice]);
+          if (closed) closed = merged;
+          else agent.setMessages(merged);
+          await emit({
+            type: EventType.TEXT_MESSAGE_START,
+            messageId: noticeId,
+            role: "assistant",
+          } as BaseEvent);
+          await emit({
+            type: EventType.TEXT_MESSAGE_CONTENT,
+            messageId: noticeId,
+            delta: STOPPED_EMPTY_REPLY_TEXT,
+          } as BaseEvent);
+          await emit({
+            type: EventType.TEXT_MESSAGE_END,
+            messageId: noticeId,
+          } as BaseEvent);
+        }
+      }
       let resolvedInterruption = interruptionMessage;
       if (entry.stopped && !terminal && !resolvedInterruption) {
         resolvedInterruption = await buildStopSummaryFromDb(

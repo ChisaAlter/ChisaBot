@@ -25,7 +25,7 @@ describe("刷新后认得出「发出去但没人回答」", () => {
     expect(unansweredTurn([user("u1")], false, undefined, 1)).toBeNull();
   });
 
-  test("用户自己按了停止 → 不算（那一轮是「已停止」，不是失败）", () => {
+  test("用户自己按了停止 → 不算失败尾巴（停止轮由 compactTurns 挂说明，不是红色错误卡）", () => {
     expect(unansweredTurn([user("u1")], false, new Set(["u1"]), 0)).toBeNull();
   });
 

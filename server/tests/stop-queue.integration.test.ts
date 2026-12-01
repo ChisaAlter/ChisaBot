@@ -15,6 +15,10 @@ import {
   type LocalConversationBackend,
   STOP_GRACE_MS,
 } from "../src/local-conversations";
+import {
+  STOPPED_EMPTY_REPLY_TEXT,
+  stoppedEmptyReplyMessageId,
+} from "../../shared/stopped-reply";
 import { TEST_POOL, testDatabaseUrl } from "./support/database";
 
 // CB-104: Stop ends the turn promptly; a message sent after Stop is never parked.
@@ -281,13 +285,24 @@ suite("CB-104 stop and queue", () => {
     await done;
     const elapsed = Date.now() - stoppedAt;
     expect(elapsed).toBeLessThan(STOP_GRACE_MS + 1_500);
-    expect(
-      events.some(
-        (event) =>
-          event.type === EventType.RUN_FINISHED ||
-          event.type === EventType.RUN_ERROR,
-      ),
-    ).toBe(true);
+    const terminalAt = events.findIndex(
+      (event) =>
+        event.type === EventType.RUN_FINISHED ||
+        event.type === EventType.RUN_ERROR,
+    );
+    expect(terminalAt).toBeGreaterThanOrEqual(0);
+    /*
+     * CB-150: the runtime never spoke before Stop. The runner itself must put the stopped-turn
+     * explanation in band before the terminal event, even when the runtime simply goes silent.
+     */
+    const notice = events.find(
+      (event) =>
+        event.type === EventType.TEXT_MESSAGE_CONTENT &&
+        (event as { messageId?: unknown }).messageId ===
+          stoppedEmptyReplyMessageId(runId),
+    );
+    expect(notice).toMatchObject({ delta: STOPPED_EMPTY_REPLY_TEXT });
+    expect(events.indexOf(notice!)).toBeLessThan(terminalAt);
     expect(
       await backend.inbox.get(threadId, "typed-while-stopping"),
     ).toBeFalsy();
