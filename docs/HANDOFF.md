@@ -1,14 +1,14 @@
 # ChisaBot 主线状态与开发交接摘要
 
-> 更新日期：2026-11-24（基线：`v0.1.183` + `Unreleased` `f3582a0c`）。全量看板与待办验收标准以 [ROADMAP.md](ROADMAP.md) 与 [BACKLOG.md](BACKLOG.md) 为准。
+> 更新日期：2026-12-02（基线：`v0.1.208`，`main` `6377206e`，待宿主机部署与打标）。全量看板与待办验收标准以 [ROADMAP.md](ROADMAP.md) 与 [BACKLOG.md](BACKLOG.md) 为准。
 
 ## 1. 当前主线状态
 
-- **执行内核与会话层**：`CHISABOT_AGENT_KERNEL=dsh` 为现役唯一内置执行内核，客户端与服务端统一通过 `/api/conversations`、PostgreSQL `chisabot_local_*`（reader 4）及每账号独立 DSH Session 持久卷工作；已完成阶段感知实时插话、50ms 写库合批、单跳 SSE 与 DSH 连接池（`v0.1.177` / CB-143），以及 `0070_core_performance_indexes.sql` 16 条核心表索引迁移（`v0.1.181`）。
-- **外观、多端体验与性能收口**：`v0.1.170` 合入 ProkBot 全量对标 Wave 1–10（CB-142）；`v0.1.181`–`v0.1.183` 连续落地全栈性能优化、PC 独立更新进度窗口（`DESIGN.md` §152）、全站 UI 丝滑过渡（§153）及主题/背景画布/纯 CSS 三档材质四轴重设计（§154，彻底下线重型液态玻璃透镜）；`Unreleased`（`f3582a0c`）已修复右边栏显隐裁切卡顿与 PC 小窗横竖屏切换性能，本轮同步收口 CI 测试回归、工程卫生与滞后文档。
-- **PC 更新验签与客户端分发**：全端版本（根 `package.json`、`pc/package.json`、`android/app/build.gradle.kts`）自 2026-11-17 起统一同步发版；Windows / macOS 通用版自 `v0.1.142` 起强制启用 Ed25519 清单验签（公钥 `efcef1f2`，Authenticode 仍暂缓，见 [pc-update-signing.md](pc-update-signing.md)），桌面端内置本地前端并按「版本高者优先」加载（`v0.1.154` / CB-129），当前 Windows 外壳指纹 `7314f9105596bec5`。
+- **执行内核与会话层**：`CHISABOT_AGENT_KERNEL=dsh` 为现役唯一内置执行内核，客户端与服务端统一通过 `/api/conversations`、PostgreSQL `chisabot_local_*`（reader 4）及每账号独立 DSH Session 持久卷工作；已完成阶段感知实时插话、50ms 写库合批、单跳 SSE 与 DSH 连接池（`v0.1.177` / CB-143）、核心索引迁移 `0070`（`v0.1.181`）与非破坏性索引迁移 `0071_tool_operations_run_created_idx.sql`（`v0.1.192`）；`v0.1.193`–`v0.1.205` 连续落地场景化模型路由（CB-144）、输入框智能与生产修复（CB-145）、用量分析深化（CB-146）、结构化用户表单（CB-147）、Bot 工厂删除能力（CB-148，PR #628）及默认实时插话与全列宽文档流 / 单回合过程槽（`v0.1.205` / PR #635 / `DESIGN.md` §158）；`v0.1.208` 零新增数据库迁移（CB-160 采用零迁移只读精确回填消息时间戳）。
+- **外观、多端体验与性能收口**：`v0.1.170`–`v0.1.183` 落地 ProkBot 对标 Wave 1–10 与四轴外观重设计（`DESIGN.md` §154，彻底下线重型液态玻璃透镜）；`v0.1.184`–`v0.1.192` 补齐六套定制主题、全量六模块审查优化、输入框图片预览与对话弹跳根治及设置页切页优化；`v0.1.206` 上线 Chrome / Edge 浏览器伴侣扩展与全端浏览器实时预览大卡、长对话按页加载更早历史与桌面侧栏浮层整理（PR #630/#632/#634/#638，`DESIGN.md` §159）；`v0.1.207` 修复顶栏工作状态胶囊对齐与回合结算上跳（PR #640）；`v0.1.208` 集中收口 12 项网页与聊天信任问题（CB-149–CB-160，PR #641–#648 / #651–#655：1:1 聊天气泡与时间戳、停止空回复、侧栏未读与搜索、图片占位统一状态机 §161、起手句信任收口、安装横幅普通布局流、工具失败恢复与智能体提供方配置及 420px 窄屏长路径换行修复与三视口实机截图覆盖）。
+- **PC 更新验签、跨端发布与客户端分发**：全端版本（根 `package.json`、`pc/package.json`、`android/app/build.gradle.kts`）自 2026-11-17 起统一同步发版（`v0.1.208` 对应 Android `versionCode 388`）；Windows / macOS 通用版自 `v0.1.142` 起强制启用 Ed25519 清单验签（公钥 `efcef1f2`，Authenticode 仍暂缓，见 [pc-update-signing.md](pc-update-signing.md)），桌面端内置本地前端并按「版本高者优先」加载（`v0.1.154` / CB-129）；PR #649 上线 macOS 固定双池跨架构容灾构建流水线（主池 `pc-mac` `macos-15-intel` + 备池 `pc-mac-fallback` `macos-15`，共享 `.github/actions/build-pc-mac`）；Android CI 内 `ANDROID_*` Secrets 自动签名已于 `v0.1.206` / `v0.1.207` 正式生效（CB-032 已收口，`signed_apk_url` 仅作离线兜底）。当前 Windows 外壳指纹 `7314f9105596bec5`（不变，无需重装），客户端代码指纹 `387958bacbc218e6`。
 - **多用户与配额状态**：网关签名身份（`CHISABOT_GATEWAY_SECRET`）、角色隔离、共享记忆/全局共享技能及按用户日/月模型配额上限（`CB-045` / 迁移 `0069`）已全部落地；`CHISABOT_ACCOUNTS_UI` 默认开启界面入口（仅需隐藏时设为 `0`/`false`），登录网关 `config.json` 仍需显式开启 `"invites": true` 才允许邀请新账号（见 [朋友账号](accounts.md)）。
-- **真实待完成项**：`CB-120`/`CB-121`/`CB-122` 仍待正式登录环境实机验收；`CB-017`/`CB-018`/`CB-019`/`CB-032`/`CB-034`/`CB-067` 等真机终验、真实外部凭据、CI Android 签名 Secrets 与产品取舍项需所有者配合推进（详见 [ROADMAP.md](ROADMAP.md) 与 [BACKLOG.md](BACKLOG.md)）。
+- **真实待完成项**：`CB-120`/`CB-121`/`CB-122`/`CB-148` 仍待正式登录环境实机验收；`CB-017`/`CB-018`/`CB-019`/`CB-034`/`CB-067` 等真机终验、旧 `0.2.x` 手动重装、真实外部凭据与产品取舍项需所有者配合推进（`CB-032` 已生效收口，详见 [ROADMAP.md](ROADMAP.md) 与 [BACKLOG.md](BACKLOG.md)）。
 
 ## 2. 常用本地验证命令
 

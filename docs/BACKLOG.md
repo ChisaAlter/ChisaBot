@@ -1,6 +1,6 @@
 # Backlog（议题清单）
 
-> 状态最后核对：2026-12-01（main `0d226dcf`，CB-149–CB-155 已合入未部署）。
+> 状态最后核对：2026-12-02（`v0.1.208` 发版准备，基线 `main` `6377206e`，CB-149–CB-160 全量合入，待宿主机串行部署与打标）。
 >
 > **为什么是文件**：仓库的 GitHub Issues 目前是关闭的（fork 默认关闭，自动化令牌没有仓库管理权限，开不了）。在仓库所有者打开
 > Settings → General → Features → Issues 之前，这里就是 issue 列表；打开之后每一条按 ID 原样建成 GitHub issue，标签、里程碑、
@@ -15,23 +15,23 @@
 
 | ID                | 标题                                                                              | 里程碑                | 标签                                                                                          |
 | ----------------- | --------------------------------------------------------------------------------- | --------------------- | --------------------------------------------------------------------------------------------- |
-| [CB-160](#cb-160) | 一对一聊天消息时间戳、零迁移精确回填与零跳动底部元信息条 | 成熟度 Maturity       | `type: feat` · `area: chat` · `area: web` · `P1` · `status: in-progress`（分支 `fix/cb-160-dm-message-timestamps`，PR #654） |
-| [CB-159](#cb-159) | 示例 / 起手句与不可编辑引用块信任收口 | 成熟度 Maturity       | `type: bug` · `area: chat` · `area: web` · `area: settings` · `P1` · `status: done`（#652 · merge `cd0d5d35`，未部署） |
-| [CB-158](#cb-158) | 聊天与生成式界面图片占位与退化统一状态机：外链转存骨架/退化、缓存与预失败竞态、生成式 UI 禁开空灯箱与生图中断收敛 | 成熟度 Maturity | `type: bug` · `area: web` · `area: chat` · `P1` · `status: done`（#653 · merge `4e545cdf`，未部署） |
-| [CB-157](#cb-157) | 侧栏搜索界面信任根治：键盘高亮、可见角色过滤、群聊正文与锚点、分页外头像、机器人分组与防抖取消 | 成熟度 Maturity       | `type: bug` · `area: chat` · `area: web` · `P1` · `status: done`（#651 · merge `1b6bef24`，未部署） |
-| [CB-156](#cb-156) | 安装应用 / PWA 横幅不得长期盖住对话顶部或关键工具条 | 成熟度 Maturity       | `type: bug` · `area: web` · `area: chat` · `P1` · `status: done`（#648 · merge `1262a77c`，未部署） |
-| [CB-155](#cb-155) | 工具失败必须说明原因并给出可跟进的下一步 | 成熟度 Maturity       | `type: bug` · `area: chat` · `area: devices` · `P1` · `status: done`（#647 · merge `0d226dcf`，未部署） |
-| [CB-154](#cb-154) | Codex 自定义网关首轮配置必须可靠：HTTPS、密钥、模型与 stdin | 成熟度 Maturity       | `type: bug` · `area: agents` · `area: settings` · `P1` · `status: done`（#646 · merge `6e8429be` · head `ae783934`，未部署） |
-| [CB-153](#cb-153) | 本机检测到的 CLI 不能被当成已配置 / 已授权的智能体提供方实例 | 成熟度 Maturity       | `type: bug` · `area: settings` · `P1` · `status: done`（#645 · merge `88d8ac26` · head `6a2f672`，未部署） |
-| [CB-152](#cb-152) | 回答必须先对准用户当前问题：不答非所问、不先争辩、不重复索要已提供材料 | 成熟度 Maturity       | `type: bug` · `area: chat` · `P1` · `status: done`（#644 · merge `df77255a` · head `7d4a5321`，未部署） |
-| [CB-151](#cb-151) | 侧栏未读必须打开产生未读的已有会话，而不是 `/channel/new` | 成熟度 Maturity       | `type: bug` · `area: chat` · `P1` · `status: done`（#643 · merge `7b0027b` · head `1161e4d1`，未部署） |
-| [CB-150](#cb-150) | 停止的空轮次不能只留「◼ 已停止」而无正文或可重试说明 | 成熟度 Maturity       | `type: bug` · `area: chat` · `P0` · `status: done`（#642 · merge `8bc0a11`，未部署） |
-| [CB-149](#cb-149) | 恢复一对一聊天气泡可读性、输入框/回到底部留白与更早消息普通点击 | 成熟度 Maturity       | `type: bug` · `area: chat` · `P0` · `status: done`（#641 · merge `f25e5bb`，未部署） |
+| [CB-160](#cb-160) | 一对一聊天消息时间戳、零迁移精确回填与零跳动底部元信息条 | 成熟度 Maturity       | `type: feat` · `area: chat` · `area: web` · `P1` · `status: done`（#654 · `v0.1.208`，待宿主机部署） |
+| [CB-159](#cb-159) | 示例 / 起手句与不可编辑引用块信任收口 | 成熟度 Maturity       | `type: bug` · `area: chat` · `area: web` · `area: settings` · `P1` · `status: done`（#652 · `v0.1.208`，待宿主机部署） |
+| [CB-158](#cb-158) | 聊天与生成式界面图片占位与退化统一状态机：外链转存骨架/退化、缓存与预失败竞态、生成式 UI 禁开空灯箱与生图中断收敛 | 成熟度 Maturity | `type: bug` · `area: web` · `area: chat` · `P1` · `status: done`（#653 · `v0.1.208`，待宿主机部署） |
+| [CB-157](#cb-157) | 侧栏搜索界面信任根治：键盘高亮、可见角色过滤、群聊正文与锚点、分页外头像、机器人分组与防抖取消 | 成熟度 Maturity       | `type: bug` · `area: chat` · `area: web` · `P1` · `status: done`（#651 · `v0.1.208`，待宿主机部署） |
+| [CB-156](#cb-156) | 安装应用 / PWA 横幅不得长期盖住对话顶部或关键工具条 | 成熟度 Maturity       | `type: bug` · `area: web` · `area: chat` · `P1` · `status: done`（#648 · `v0.1.208`，待宿主机部署） |
+| [CB-155](#cb-155) | 工具失败必须说明原因并给出可跟进的下一步 | 成熟度 Maturity       | `type: bug` · `area: chat` · `area: devices` · `P1` · `status: done`（#647 · `v0.1.208`，待宿主机部署） |
+| [CB-154](#cb-154) | Codex 自定义网关首轮配置必须可靠：HTTPS、密钥、模型与 stdin | 成熟度 Maturity       | `type: bug` · `area: agents` · `area: settings` · `P1` · `status: done`（#646 / #655 证据回归 · `v0.1.208`，待宿主机部署） |
+| [CB-153](#cb-153) | 本机检测到的 CLI 不能被当成已配置 / 已授权的智能体提供方实例 | 成熟度 Maturity       | `type: bug` · `area: settings` · `P1` · `status: done`（#645 / #655 窄屏修复与证据回归 · `v0.1.208`，待宿主机部署） |
+| [CB-152](#cb-152) | 回答必须先对准用户当前问题：不答非所问、不先争辩、不重复索要已提供材料 | 成熟度 Maturity       | `type: bug` · `area: chat` · `P1` · `status: done`（#644 · `v0.1.208`，待宿主机部署） |
+| [CB-151](#cb-151) | 侧栏未读必须打开产生未读的已有会话，而不是 `/channel/new` | 成熟度 Maturity       | `type: bug` · `area: chat` · `P1` · `status: done`（#643 · `v0.1.208`，待宿主机部署） |
+| [CB-150](#cb-150) | 停止的空轮次不能只留「◼ 已停止」而无正文或可重试说明 | 成熟度 Maturity       | `type: bug` · `area: chat` · `P0` · `status: done`（#642 · `v0.1.208`，待宿主机部署） |
+| [CB-149](#cb-149) | 恢复一对一聊天气泡可读性、输入框/回到底部留白与更早消息普通点击 | 成熟度 Maturity       | `type: bug` · `area: chat` · `P0` · `status: done`（#641 · `v0.1.208`，待宿主机部署） |
 | [CB-148](#cb-148) | Bot 可删除自己创建的 Bot：审批门禁 + 完整 purge 生命周期 | 成熟度 Maturity       | `type: feat` · `area: agents` · `P1` · `status: in-progress` |
-| [CB-144](#cb-144) | 场景化模型路由：按场景独立配置主模型 / 备用链 / 思考强度 / 超时 / 输出上限 | 成熟度 Maturity       | `type: feat` · `area: agents` · `area: settings` · `P1` · `status: in-progress`（PR1 契约存储已合入 #607；PR2 运行时接入审查中） |
-| [CB-145](#cb-145) | 输入框智能：quick phrases、本地候选、AI 输入建议、行内补全与按 Bot 习惯学习 | 成熟度 Maturity       | `type: feat` · `area: chat` · `P1` · `status: in-progress` |
-| [CB-146](#cb-146) | 用量分析深化：provider/agent/scenario 维度、成本估算、request detail 与 CSV 导出 | 成熟度 Maturity       | `type: feat` · `area: settings` · `P1` · `status: in-progress` |
-| [CB-147](#cb-147) | 结构化用户表单：schema 化多字段表单从问答闭环恢复执行 | 成熟度 Maturity       | `type: feat` · `area: chat` · `area: agents` · `P1` · `status: in-progress` |
+| [CB-144](#cb-144) | 场景化模型路由：按场景独立配置主模型 / 备用链 / 思考强度 / 超时 / 输出上限 | 成熟度 Maturity       | `type: feat` · `area: agents` · `area: settings` · `P1` · `status: done`（#607/#609/#612 · `v0.1.193`–`v0.1.195`） |
+| [CB-145](#cb-145) | 输入框智能：quick phrases、本地候选、AI 输入建议、行内补全与按 Bot 习惯学习 | 成熟度 Maturity       | `type: feat` · `area: chat` · `P1` · `status: done`（#610/#614/#616/#618/#624/#629 · `v0.1.195`–`v0.1.202`） |
+| [CB-146](#cb-146) | 用量分析深化：provider/agent/scenario 维度、成本估算、request detail 与 CSV 导出 | 成熟度 Maturity       | `type: feat` · `area: settings` · `P1` · `status: done`（#620 · `v0.1.199`） |
+| [CB-147](#cb-147) | 结构化用户表单：schema 化多字段表单从问答闭环恢复执行 | 成熟度 Maturity       | `type: feat` · `area: chat` · `area: agents` · `P1` · `status: done`（#622 · `v0.1.200`） |
 | [CB-143](#cb-143) | 回复中途阶段感知实时插话与前后端全链路丝滑优化（Wave 1–3）                        | 成熟度 Maturity       | `type: feat` · `type: perf` · `area: chat` · `area: agents` · `P1` · `status: done`（#572 · `v0.1.177`）           |
 | [CB-142](#cb-142) | ProkBot 全量对标：多端 AI 交互体验、多模态/实时语音、微应用生态、本机桥接与底座安全加固（Wave 1–10） | 成熟度 Maturity       | `type: feat` · `area: chat` · `area: agents` · `area: devices` · `area: infra` · `P1` · `status: done`（`v0.1.170`） |
 | [CB-141](#cb-141) | 用户链接预览卡片与消息右沿对齐                                                    | 成熟度 Maturity       | `type: bug` · `area: chat` · `P1` · `status: done`（`v0.1.170` · 从 `wip/link-card-align-recovered` 提取合入 `main`） |
@@ -79,7 +79,7 @@
 | [CB-015](#cb-015) | 瘦身 P4c：合并重复系统（依赖并行功能）                                            | 精简 Slim             | `type: chore` · `area: slim` · `P2` · `status: blocked`                                       |
 | [CB-016](#cb-016) | 瘦身 P5：DROP 上游与已下线模块废弃空表（迁移 0068）                               | 精简 Slim             | `type: chore` · `area: slim` · `area: infra` · `P2` · `status: done`                          |
 | [CB-017](#cb-017) | 真机验证：Windows PC 客户端与安卓手机                                             | 0.2.0 release         | `type: chore` · `area: pc` · `area: android` · `P1` · `status: needs-user`                    |
-| [CB-018](#cb-018) | 旧内部 0.2.x 开发客户端手动覆盖重装为正式 0.1.x（当前 v0.1.183）                  | 0.2.0 release         | `type: chore` · `area: pc` · `P1` · `status: needs-user`                                      |
+| [CB-018](#cb-018) | 旧内部 0.2.x 开发客户端手动覆盖重装为正式 0.1.x（当前 v0.1.208）                  | 0.2.0 release         | `type: chore` · `area: pc` · `P1` · `status: needs-user`                                      |
 | [CB-019](#cb-019) | 发版 0.2.0（PC + Android）                                                        | 0.2.0 release         | `type: chore` · `area: infra` · `area: pc` · `area: android` · `P1`                           |
 | [CB-020](#cb-020) | CI「ChisaBot checks」server-typecheck 在 main 上一直失败                          | 精简 Slim             | `type: bug` · `area: infra` · `P1` · `status: done`                                           |
 | [CB-021](#cb-021) | 一轮里两次 page_update 会出两张同一页面的卡片                                     | 成熟度 Maturity       | `type: bug` · `area: pages` · `area: chat` · `P2` · `status: done`                            |
@@ -90,10 +90,10 @@
 | [CB-026](#cb-026) | chisabot_bot_threads：确认没有孤儿指针行                                          | 成熟度 Maturity       | `type: chore` · `area: chat` · `P2`                                                           |
 | [CB-027](#cb-027) | IM 定时推送受平台被动回复窗口限制                                                 | 成熟度 Maturity       | `type: bug` · `area: im` · `area: schedules` · `P2` · `status: done`                          |
 | [CB-028](#cb-028) | 「开场一句」只在显示时折叠，事件历史里仍保存                                      | 成熟度 Maturity       | `type: chore` · `area: chat` · `P2`                                                           |
-| [CB-029](#cb-029) | 弹窗打开动画仍有毛玻璃开销                                                        | 成熟度 Maturity       | `type: perf` · `area: settings` · `P2` · ✅ 0.1.38                                            |
+| [CB-029](#cb-029) | 弹窗打开动画仍有毛玻璃开销                                                        | 成熟度 Maturity       | `type: perf` · `area: settings` · `P2` · `status: done`（`0.1.38`）                           |
 | [CB-030](#cb-030) | 设备能力「打开」实际可执行任意命令，却标为非危险                                  | 设备核心 Devices core | `type: bug` · `area: devices` · `area: pc` · `P1` · `status: done`                            |
 | [CB-031](#cb-031) | 本地对话事件表无上限增长                                                          | 成熟度 Maturity       | `type: chore` · `area: chat` · `area: infra` · `P2`                                           |
-| [CB-032](#cb-032) | 安卓签名改为 CI 内签名（需要仓库 Actions secrets）                                | 0.2.0 release         | `type: chore` · `area: android` · `area: infra` · `P2` · `status: needs-user`                 |
+| [CB-032](#cb-032) | 安卓签名改为 CI 内签名（需要仓库 Actions secrets）                                | 0.2.0 release         | `type: chore` · `area: android` · `area: infra` · `P2` · `status: done`（`v0.1.206`/`v0.1.207` CI 内签名生效，`v0.1.208` 同步 `docs/release.md`） |
 | [CB-033](#cb-033) | 生产跨部署 stale-chunk 测试待跑                                                   | 成熟度 Maturity       | `type: chore` · `area: infra` · `P2`                                                          |
 | [CB-034](#cb-034) | 用真实账号验证 GitHub 连接与 IM 接入                                              | 成熟度 Maturity       | `type: chore` · `area: github` · `area: im` · `P2` · `status: needs-user`                     |
 | [CB-035](#cb-035) | 备用模型：管理员排序的回退列表 + 对话里说明换了模型 + 自检走回退                  | 成熟度 Maturity       | `type: bug` · `area: models` · `area: chat` · `P0` · `status: done`                           |
@@ -105,17 +105,17 @@
 | [CB-045](#cb-045) | 每人模型额度 / 用量上限                                                           | 成熟度 Maturity       | `type: feat` · `area: models` · `P2` · `status: done`                                         |
 | [CB-046](#cb-046) | 两套聊天实现（/bot 与 /channel）收成一套                                          | 成熟度 Maturity       | `type: chore` · `area: chat` · `P1` · `status: done`                                          |
 | [CB-047](#cb-047) | 很长的对话打开时历史晚到，画面停在上面                                            | 成熟度 Maturity       | `type: bug` · `area: chat` · `P2` · `status: done`（#146，继续观察）                          |
-| [CB-048](#cb-048) | 对话像发短信：先答、短气泡、不讲方法、草稿卡 / 代码卡 / 回复引用（完成）          | Hark parity           | `type: feature` · `area: chat` · `P1`                                                         |
-| [CB-049](#cb-049) | 主对话干活卡：当前步骤 + 用时，结束收成一行（完成）                               | Hark parity           | `type: feature` · `area: chat` · `P1`                                                         |
-| [CB-050](#cb-050) | 商品 / 地点推荐用带图的卡片网格（完成）                                           | Hark parity           | `type: feature` · `area: chat` · `P2`                                                         |
-| [CB-051](#cb-051) | 「待处理」页是上游审批页：重复的开关、英文、已不存在的桌面应用、团队规则（完成）  | 成熟度 Maturity       | `type: bug` · `area: approvals` · `area: settings` · `P1`                                     |
-| [CB-052](#cb-052) | 手机上设备「完全访问」时长按钮一个字一行（完成）                                  | 成熟度 Maturity       | `type: bug` · `area: devices` · `area: pwa` · `P1`                                            |
-| [CB-053](#cb-053) | 找不到 / 读不到：机器人、对话只有一行红字没有出路；连接器页标题是原始 key（完成） | 成熟度 Maturity       | `type: bug` · `area: settings` · `P2`                                                         |
-| [CB-054](#cb-054) | 机翻 / 上游行话残留：账号连接空状态、「AI 同事」（完成）                          | 成熟度 Maturity       | `type: bug` · `area: settings` · `P2`                                                         |
-| [CB-055](#cb-055) | 机器人资料页模型下拉显示原始模型 id（完成）                                       | 成熟度 Maturity       | `type: bug` · `area: models` · `P2`                                                           |
-| [CB-056](#cb-056) | 管理页英文：插件目录说明、权限规则快捷规则说明、活动记录事件类型（完成）          | 成熟度 Maturity       | `type: bug` · `area: settings` · `P2`                                                         |
-| [CB-057](#cb-057) | 活动记录表格在 390 宽被截掉右边几列（完成）                                       | 成熟度 Maturity       | `type: bug` · `area: settings` · `area: pwa` · `P2`                                           |
-| [CB-058](#cb-058) | 设置左栏在 1280×860 下「管理 / 高级」7 项在可视区外，只有淡出提示（完成）         | 成熟度 Maturity       | `type: chore` · `area: settings` · `P2`                                                       |
+| [CB-048](#cb-048) | 对话像发短信：先答、短气泡、不讲方法、草稿卡 / 代码卡 / 回复引用（完成）          | Hark parity           | `type: feature` · `area: chat` · `P1` · `status: done`                                        |
+| [CB-049](#cb-049) | 主对话干活卡：当前步骤 + 用时，结束收成一行（完成）                               | Hark parity           | `type: feature` · `area: chat` · `P1` · `status: done`                                        |
+| [CB-050](#cb-050) | 商品 / 地点推荐用带图的卡片网格（完成）                                           | Hark parity           | `type: feature` · `area: chat` · `P2` · `status: done`                                        |
+| [CB-051](#cb-051) | 「待处理」页是上游审批页：重复的开关、英文、已不存在的桌面应用、团队规则（完成）  | 成熟度 Maturity       | `type: bug` · `area: approvals` · `area: settings` · `P1` · `status: done`                    |
+| [CB-052](#cb-052) | 手机上设备「完全访问」时长按钮一个字一行（完成）                                  | 成熟度 Maturity       | `type: bug` · `area: devices` · `area: pwa` · `P1` · `status: done`                           |
+| [CB-053](#cb-053) | 找不到 / 读不到：机器人、对话只有一行红字没有出路；连接器页标题是原始 key（完成） | 成熟度 Maturity       | `type: bug` · `area: settings` · `P2` · `status: done`                                        |
+| [CB-054](#cb-054) | 机翻 / 上游行话残留：账号连接空状态、「AI 同事」（完成）                          | 成熟度 Maturity       | `type: bug` · `area: settings` · `P2` · `status: done`                                        |
+| [CB-055](#cb-055) | 机器人资料页模型下拉显示原始模型 id（完成）                                       | 成熟度 Maturity       | `type: bug` · `area: models` · `P2` · `status: done`                                          |
+| [CB-056](#cb-056) | 管理页英文：插件目录说明、权限规则快捷规则说明、活动记录事件类型（完成）          | 成熟度 Maturity       | `type: bug` · `area: settings` · `P2` · `status: done`                                        |
+| [CB-057](#cb-057) | 活动记录表格在 390 宽被截掉右边几列（完成）                                       | 成熟度 Maturity       | `type: bug` · `area: settings` · `area: pwa` · `P2` · `status: done`                          |
+| [CB-058](#cb-058) | 设置左栏在 1280×860 下「管理 / 高级」7 项在可视区外，只有淡出提示（完成）         | 成熟度 Maturity       | `type: chore` · `area: settings` · `P2` · `status: done`                                      |
 | [CB-061](#cb-061) | 云端 Claude Code P1：云端工作区节点 + 网页登录 Claude                             | 设备核心 Devices core | `type: feat` · `area: agents` · `area: infra` · `P1` · `status: dropped（已随 CB-099 下线）`  |
 | [CB-062](#cb-062) | 云端 Claude Code P2：左栏切换、会话、对话、审批、右栏 / 手机抽屉                  | 设备核心 Devices core | `type: feat` · `area: agents` · `area: chat` · `P1` · `status: dropped（已随 CB-099 下线）`   |
 | [CB-063](#cb-063) | 云端 Claude Code P3：GitHub 工作区（克隆、cc/ 分支、合入、推送并开 PR）           | 设备核心 Devices core | `type: feat` · `area: agents` · `area: github` · `P1` · `status: dropped（已随 CB-099 下线）` |
@@ -159,22 +159,22 @@
 
 **场景化模型路由：按场景独立配置主模型 / 备用链 / 思考强度 / 超时 / 输出上限**
 
-标签：`type: feat` · `area: agents` · `area: settings` · `P1` · `status: in-progress`
+标签：`type: feat` · `area: agents` · `area: settings` · `P1` · `status: done`（#607/#609/#612 · `v0.1.193`–`v0.1.195`）
 
 - 来源：RokBot 全量对照审查（2026-11-27 修订版）确认的 P1 真实差距；设计见 [scenario-routing.md](scenario-routing.md)。
 - [x] **PR1 契约与存储**（#607 已合并）：`shared/model-scenario-routing.ts` 闭集场景键 + 全字段继承语义校验；`enterprise_settings` 单行存储 + 30s 缓存 + 管理员 GET/PUT API；空配置与升级前行为完全一致。
 - [x] **PR2 运行时接入**（#609 已合并）：review / title / summarization / vision / chat 逐个场景读路由表；默认配置下行为零变化；usage kind 扩展。
-- [x] **PR3 管理 UI**（本 PR）：场景路由面板 + Dry-run + 按场景路由日志；非法配置保存前拒绝。
+- [x] **PR3 管理 UI**（#612 已合并）：场景路由面板 + Dry-run + 按场景路由日志；非法配置保存前拒绝。
 
 ## CB-145
 
 **输入框智能：quick phrases、本地候选、AI 输入建议、行内补全与按 Bot 习惯学习**
 
-标签：`type: feat` · `area: chat` · `P1` · `status: in-progress`
+标签：`type: feat` · `area: chat` · `P1` · `status: done`（#610/#614/#616/#618/#624/#629 · `v0.1.195`–`v0.1.202`）
 
 - 来源：RokBot 全量对照审查确认的 P0 真实差距。清洁室实现，不复制 RokBot 代码；隐私红线：per-owner/per-bot 隔离、学习可关闭可清空、draft 不进日志。
 - [x] **PR4 quick phrases + 本地候选**（#610 已合并）：常用语 CRUD/排序 + per-bot 高频输入本地匹配，零模型调用，点选填入不直接发送。
-- [x] **PR5 AI 输入建议**（本 PR）：回复完成后 prefetch 2–4 条下一步建议，per-(owner,bot) 60s 内存缓存 + 限流 + 在飞去重，suggestions 场景路由；feedback 记账留 PR7。
+- [x] **PR5 AI 输入建议**（#614 已合并；#624/#629 补齐生产实机修复）：回复完成后 prefetch 2–4 条下一步建议，per-(owner,bot) 60s 内存缓存 + 限流 + 在飞去重，suggestions 场景路由；feedback 记账留 PR7。
 - [x] **PR6 行内补全**（#616 已合并）：ghost text、debounce/abort、IME composition 安全、只追加 suffix、usage kind=`completion`。
 - [x] **PR7 习惯学习**（#618 已合并）：发送历史与采纳/忽略反馈影响排序；可关闭、可清空、不跨用户不跨 Bot。
 
@@ -182,18 +182,18 @@
 
 **用量分析深化：provider/agent/scenario 维度、成本估算、request detail 与 CSV 导出**
 
-标签：`type: feat` · `area: settings` · `P1` · `status: in-progress`
+标签：`type: feat` · `area: settings` · `P1` · `status: done`（#620 · `v0.1.199`）
 
 - 来源：RokBot 对照审查确认的 P1 差距；在现有 `chisabot_usage_events` 账本（本地时区 / kind / reasoning）上扩展。
-- [x] provider / agent / scenario 维度分组与自定义时间范围（本 PR）。
-- [x] 成本估算、失败率与耗时分布（本 PR：内置单价表 + 两个失败 seam 记账 + p50/p95/峰值）。
-- [x] metadata-only request detail 与管理员 CSV 导出（本 PR；账本结构本身不含任何 prompt / 输入 / 输出内容）。
+- [x] provider / agent / scenario 维度分组与自定义时间范围（#620）。
+- [x] 成本估算、失败率与耗时分布（#620：内置单价表 + 两个失败 seam 记账 + p50/p95/峰值）。
+- [x] metadata-only request detail 与管理员 CSV 导出（#620；账本结构本身不含任何 prompt / 输入 / 输出内容）。
 
 ## CB-160
 
 **一对一聊天消息时间戳、零迁移精确回填与零跳动底部元信息条**
 
-标签：`type: feat` · `area: chat` · `area: web` · `P1` · `status: in-progress`（分支 `fix/cb-160-dm-message-timestamps`，PR #654）
+标签：`type: feat` · `area: chat` · `area: web` · `P1` · `status: done`（#654 · `v0.1.208`，待宿主机部署）
 
 - 来源：2026-12-01 对 v0.1.207 线上网页聊天的只读审查与架构蓝图（DESIGN.md §162）；1:1 聊天缺少单条消息时间戳且存量消息未持久化 `createdAt`。
 - [x] **共享字段契约与服务端权威盖戳**：新增 `shared/message-timestamp.ts`，沿用 AG-UI `message.metadata.createdAt`（ISO-8601 UTC）；在 `prepareConversationMessages` 之前由 `stampTurnInputMessages` 对 `incoming`/`visible` 同源盖戳（不破坏 `commands.accept()` 幂等与 `privateIds` 判定），`emit()` 拦截 `TEXT_MESSAGE_START` 并在落库与 `closeInterruptedRun` 恢复链路保持流式与存储完全一致。
@@ -205,7 +205,7 @@
 
 **示例 / 起手句与不可编辑引用块信任收口**
 
-标签：`type: bug` · `area: chat` · `area: web` · `area: settings` · `P1` · `status: done`（#652 · merge `cd0d5d35`，未部署）
+标签：`type: bug` · `area: chat` · `area: web` · `area: settings` · `P1` · `status: done`（#652 · `v0.1.208`，待宿主机部署）
 
 - 来源：2026-12-01 Web UI 信任收口与示例/起手句审计（`DESIGN.md` §63.2 / §46.2 / §69.3 / §75.2，对齐审查模块 13 S4 `schedule-runs.tsx` 先例）。空聊开场词、快捷浮窗、页面设置、技能导入弹窗及插件/晨报入口此前残留裸露内部工具名（`personal_morning_brief`、`connect_service`、`device_mcp_call` 等）或误传 `sourceLabel`，把可编辑起手句与长启动命令锁进不可编辑且 200 字截断的引用胶囊。
 - [x] `channel/new.tsx` 导出 `INTRO_TRIES` 并严格恢复 §63.2 规定的 4 条纯中文无副作用提问，移除末尾两条暴露内部工具名与参数语法的点击即发指令。
@@ -219,7 +219,7 @@
 
 **聊天与生成式界面图片占位与退化统一状态机**
 
-标签：`type: bug` · `area: web` · `area: chat` · `P1` · `status: done`（#653 · merge `4e545cdf`，未部署）
+标签：`type: bug` · `area: web` · `area: chat` · `P1` · `status: done`（#653 · `v0.1.208`，待宿主机部署）
 
 - 来源：2026-12-01 对 v0.1.207 线上网页聊天的只读审查与全仓代码实测（DESIGN.md §161）；覆盖外链 Markdown 图片解析中零占位且失败静默消失、单图/多图 `ImagePile` 缺加载骨架与 `img.complete` 缓存/预失败竞态、全失败丢文件名与多图部分失败静默缩减、`json-render` `RenderImage` 无退化卡且失败仍可点开空灯箱、生图/文件工具中断滞留动画占位、及 `SentAttachmentTile`/`LightboxPicture` 缺骨架与预失败检查。
 - [x] 新增统一状态机纯函数（`app/src/components/rich-previews/image-state.ts`）与受控 Hook（`app/src/hooks/use-image-load-state.ts`，零裸 `useEffect`），支持 `src` 切换重置、`complete && naturalWidth > 0` 缓存命中立即释放占位框，以及基于 `performance.getEntriesByName` 资源结算守卫的预失败竞态检测（不误杀 `loading="lazy"` 与 `happy-dom`）。
@@ -233,7 +233,7 @@
 
 **侧栏搜索界面信任根治：键盘高亮、可见角色过滤、群聊正文与锚点、分页外头像、机器人分组与防抖取消**
 
-标签：`type: bug` · `area: chat` · `area: web` · `P1` · `status: done`（#651 · merge `1b6bef24`，未部署）
+标签：`type: bug` · `area: chat` · `area: web` · `P1` · `status: done`（#651 · `v0.1.208`，待宿主机部署）
 
 - 来源：2026-12-01 对 v0.1.207 线上网页聊天的只读审查与源码实证，确认侧栏搜索存在 6 项高确定性缺陷（DESIGN.md §160）。
 - [x] **键盘导航可见高亮**：`app/src/styles.css` 将失效的 `#sidebar-search-results a[data-search-active]` 修正为精确命中 `[role="option"][data-search-active]` 并补齐浅/深色主题高亮；`Enter` 保持打开高亮项或唯一结果，提交后同步清理高亮状态。
@@ -247,7 +247,7 @@
 
 **安装应用 / PWA 横幅不得长期盖住对话顶部或关键工具条**
 
-标签：`type: bug` · `area: web` · `area: chat` · `P1` · `status: done`（#648 · merge `1262a77c`，未部署）
+标签：`type: bug` · `area: web` · `area: chat` · `P1` · `status: done`（#648 · `v0.1.208`，待宿主机部署）
 
 - 来源：2026-12-01 对 v0.1.207 线上网页聊天的只读审查（review issue 7）；「安装 ChisaBot 应用」胶囊在长期显示时压住或贴住对话首行 / 工具标题。前两次修复只靠 fixed 浮层 + `body[data-install-hint]` 旁路 padding，顶栏布局后来变化后该耦合不再成立。
 - [x] 可安装浏览器仍在 8 秒后看到「安装 ChisaBot 应用」；×「不再提示安装」永久记住，安装取消 / 超时仍只暂避 14 天。
@@ -259,7 +259,7 @@
 
 **工具失败必须说明原因并给出可跟进的下一步**
 
-标签：`type: bug` · `area: chat` · `area: devices` · `P1` · `status: done`（#647 · merge `0d226dcf`，未部署）
+标签：`type: bug` · `area: chat` · `area: devices` · `P1` · `status: done`（#647 · `v0.1.208`，待宿主机部署）
 
 - 来源：2026-12-01 对 v0.1.207 线上网页聊天的只读审查；远程打开桌面程序的一轮只剩「做了 3 步 · 2 步失败」，随后只有设备工具没加载 / 电脑离线这类半截事实，没有可执行下一步。更早的定时任务失败也呈现同类恢复缺失。
 - [x] 已关联电脑离线时，能力允许的常用设备操作工具保持可调用；调用立即返回结构化拒绝，包含电脑名、最后在线时间与下一步（打开 ChisaBot 桌面客户端、托盘图标变蓝、重新登记 / 重新登录、人在电脑旁可本地处理），且不向离线设备发起真实调用。
@@ -273,7 +273,7 @@
 
 **Codex 自定义网关首轮配置必须可靠：HTTPS、密钥、模型与 stdin**
 
-标签：`type: bug` · `area: agents` · `area: settings` · `P1` · `status: done`（#646 · merge `6e8429be` · head `ae783934`，未部署）
+标签：`type: bug` · `area: agents` · `area: settings` · `P1` · `status: done`（#646 / #655 证据回归 · `v0.1.208`，待宿主机部署）
 
 - 来源：2026-12-01 对 v0.1.207 线上网页聊天的只读审查；用户提供自定义 OpenAI 兼容网关与密钥后，仍出现 WebSocket 重试超时、逐个猜模型名、401 与提示词传递方式试错。
 - [x] `AgentDriverConfig.baseUrl` 与服务端 strict schema 往返保存；「设置 → 智能体提供方」Codex 表单暴露「接口地址」，探活结果展示网关模型或清晰中文错误且不泄露密钥。
@@ -287,7 +287,7 @@
 
 **本机检测到的 CLI 不能被当成已配置 / 已授权的智能体提供方实例**
 
-标签：`type: bug` · `area: settings` · `P1` · `status: done`（#645 · merge `88d8ac26` · head `6a2f672`，未部署）
+标签：`type: bug` · `area: settings` · `P1` · `status: done`（#645 / #655 窄屏修复与证据回归 · `v0.1.208`，待宿主机部署）
 
 - 来源：2026-12-01 对 v0.1.207 线上网页聊天的只读审查；用户看到配对电脑上检测到 Codex 后，误以为「设置 → 智能体提供方」已经配置好了 Codex。
 - [x] 宿主回传 `agents_detected` 只更新环境检测快照；不会再因为没有实例而自动创建启用、暴露为 Bot 工具的提供方实例。
@@ -302,7 +302,7 @@
 
 **回答必须先对准用户当前问题：不答非所问、不先争辩、不重复索要已提供材料**
 
-标签：`type: bug` · `area: chat` · `P1` · `status: done`（#644 · merge `df77255a` · head `7d4a5321`，未部署）
+标签：`type: bug` · `area: chat` · `P1` · `status: done`（#644 · `v0.1.208`，待宿主机部署）
 
 - 来源：2026-12-01 对 v0.1.207 线上网页聊天的只读审查；四类失败共同指向助手没有先从线程结构锁定「这轮到底要回答 / 做什么」。
 - [x] 每轮根据线程结构生成 answer-first obligation：当前用户任务优先；用户纠偏并引用原问题时，回到被引用的原问题；纠偏只往回指时回溯最近的可执行用户请求。
@@ -316,7 +316,7 @@
 
 **侧栏未读必须打开产生未读的已有会话，而不是 `/channel/new`**
 
-标签：`type: bug` · `area: chat` · `P1` · `status: done`（#643 · merge `7b0027b` · head `1161e4d1`，未部署）
+标签：`type: bug` · `area: chat` · `P1` · `status: done`（#643 · `v0.1.208`，待宿主机部署）
 
 - 来源：2026-12-01 对 v0.1.207 线上网页聊天的只读审查；带未读角标的机器人行仍是 `/channel/new?agent=…`，有把未读消息留在原线程、另开空白聊天的风险。
 - [x] 展开侧栏、收起迷你栏、注意力列表、落地跳转、`/bots`「开始聊天」以及交接 / Bot 工厂「去对话」统一先解析「应打开的已有会话」。
@@ -328,7 +328,7 @@
 
 **停止的空轮次不能只留「◼ 已停止」而无正文或可重试说明**
 
-标签：`type: bug` · `area: chat` · `P0` · `status: done`（#642 · merge `8bc0a11`，未部署）
+标签：`type: bug` · `area: chat` · `P0` · `status: done`（#642 · `v0.1.208`，待宿主机部署）
 
 - 来源：2026-12-01 对 v0.1.207 线上网页聊天的只读审查；一个光合作用问题只剩悬浮停止标记，没有回答正文、解释或继续入口。
 - [x] 停止发生在第一个可见回答字之前时，服务器在终止事件前补写一条普通助手说明，并纳入持久回放 / 快照；不是红色错误横幅。
@@ -341,7 +341,7 @@
 
 **恢复一对一聊天气泡可读性、输入框/回到底部留白与更早消息普通点击**
 
-标签：`type: bug` · `area: chat` · `P0` · `status: done`（#641 · merge `f25e5bb`，未部署）
+标签：`type: bug` · `area: chat` · `P0` · `status: done`（#641 · `v0.1.208`，待宿主机部署）
 
 - 来源：2026-12-01 对 v0.1.207 线上网页聊天的只读审查；群聊气泡正常，一对一助手正文在动态天空背景上几乎无可见气泡。
 - [x] 一对一助手与用户消息恢复可读气泡表面，同时保留 §158 的全列宽连续文档流；群聊气泡路径不回归。
@@ -367,11 +367,11 @@
 
 **结构化用户表单：schema 化多字段表单从问答闭环恢复执行**
 
-标签：`type: feat` · `area: chat` · `area: agents` · `P1` · `status: in-progress`
+标签：`type: feat` · `area: chat` · `area: agents` · `P1` · `status: done`（#622 · `v0.1.200`）
 
 - 来源：RokBot 对照审查 P2 项；在现有 ask_person / PendingQuestion 基础上演进，不照抄 RokBot userForm。
-- [x] text / textarea / select / multiselect / confirm 五类字段 + 必填校验 + 默认值（本 PR）。
-- [x] 提交后原 run 恢复、取消 / 超时显式终态、重复提交幂等（本 PR：expiresAfterMinutes + 过期拒答 + 事务内 finishedAt 幂等）。
+- [x] text / textarea / select / multiselect / confirm 五类字段 + 必填校验 + 默认值（#622）。
+- [x] 提交后原 run 恢复、取消 / 超时显式终态、重复提交幂等（#622：expiresAfterMinutes + 过期拒答 + 事务内 finishedAt 幂等）。
 - [x] 群聊与共享会话 audience 检查（既有 authorise 链覆盖）；禁止 password/token 字段（id/label 凭据味即拒，凭据走 vault 专用路径）。
 
 ## CB-143
@@ -1255,16 +1255,17 @@ PARALLEL.md 里的可选第 9 项：每天固定时间机器人把天气、日�
 
 ## CB-018
 
-**旧内部 0.2.x 开发客户端手动覆盖重装为正式 0.1.x（当前 v0.1.183）**  
+**旧内部 0.2.x 开发客户端手动覆盖重装为正式 0.1.x（当前 v0.1.208）**
+
 里程碑：0.2.0 release · 标签：`type: chore` `area: pc` `P1` `status: needs-user`
 
 #### 背景
 
-版本号归正为 `0.1.x`（当前已推进至 `v0.1.183`）之后，若某台电脑仍残留早期内部 `0.2.x` 测试构建，因语义化版本比较不会自动降级更新到 `0.1.x`（PC 端已有「需要重新安装」提示，§45）；已重装正式签名 `0.1.x` 的客户端（如 `0.1.142+`）均正常走自动在线更新。
+版本号归正为 `0.1.x`（当前已推进至 `v0.1.208`）之后，若某台电脑仍残留早期内部 `0.2.x` 测试构建，因语义化版本比较不会自动降级更新到 `0.1.x`（PC 端已有「需要重新安装」提示，§45）；已重装正式签名 `0.1.x` 的客户端（如 `0.1.142+`）均正常走自动在线更新。
 
 #### 验收标准
 
-- [ ] 仍装有早期内部 `0.2.x` 测试构建的电脑手动卸载并安装最新正式签名 `0.1.x`（当前 `0.1.183`）
+- [ ] 仍装有早期内部 `0.2.x` 测试构建的电脑手动卸载并安装最新正式签名 `0.1.x`（当前 `0.1.208`）
 - [ ] 设备页显示在线、能力为「询问」，机器人能截图 / 读文件
 
 ## CB-019
@@ -1528,17 +1529,17 @@ delegate_task 的工具参数还在流式输出时（默认模型约 6–8 秒�
 ## CB-032
 
 **安卓签名改为 CI 内签名（需要仓库 Actions secrets）**  
-里程碑：0.2.0 release · 标签：`type: chore` `area: android` `area: infra` `P2` `status: needs-user`
+里程碑：0.2.0 release · 标签：`type: chore` `area: android` `area: infra` `P2` `status: done`（`v0.1.206`/`v0.1.207` CI 内签名生效，`v0.1.208` 同步 `docs/release.md`）
 
 #### 背景
 
-目前 APK 在部署机上离线签名，再把签名后的 APK 地址传给 CI。仓库所有者在 Settings → Secrets 加上 4 个 ANDROID_* secrets 后，CI 可以直接签名。
+此前 APK 在部署机上离线签名，再把签名后的 APK 地址传给 CI。仓库所有者在 Settings → Secrets 加上 4 个 `ANDROID_*` secrets 后，`release.yml` 已默认直接走 CI 内 Keystore 自动签名（已在 `v0.1.206` / `v0.1.207` 正式生效），`signed_apk_url` 仅作离线兜底参数。
 
 #### 验收标准
 
-- [ ] 仓库所有者添加 ANDROID_* secrets
-- [ ] release.yml 用 secrets 签名，去掉 signed_apk_url 路径（保留兼容一段时间）
-- [ ] docs/release.md 更新
+- [x] 仓库所有者添加 ANDROID_* secrets（已在 `v0.1.206` / `v0.1.207` 正式发版中生效）
+- [x] release.yml 用 secrets 签名，去掉 signed_apk_url 路径（保留兼容兜底输入）
+- [x] docs/release.md 更新（随 `v0.1.208` 同步，明确默认走 CI 内 Keystore 自动签名，`signed_apk_url` 仅作离线兜底）
 
 ## CB-033
 
