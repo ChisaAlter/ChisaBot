@@ -32,6 +32,14 @@ const WORKFLOW = join(
   "workflows",
   "release.yml",
 );
+const MAC_BUILD_ACTION = join(
+  import.meta.dir,
+  "..",
+  ".github",
+  "actions",
+  "build-pc-mac",
+  "action.yml",
+);
 
 const cleanups: string[] = [];
 afterEach(() => {
@@ -187,30 +195,69 @@ describe("check-release-assets.mjs", () => {
 
 // ---------- release.yml 的不变量（改动工作流前这些断言会失败） ----------
 
+type WorkflowStep = Record<string, unknown>;
+
 type Job = {
   needs?: string | string[];
   if?: string;
+  "runs-on"?: string;
   environment?: string;
   outputs?: Record<string, string>;
-  steps?: Array<Record<string, unknown>>;
+  steps?: WorkflowStep[];
 };
 
-const workflow = parse(readFileSync(WORKFLOW, "utf8")) as {
+type WorkflowDoc = {
+  on?: {
+    workflow_dispatch?: {
+      inputs?: Record<string, Record<string, unknown>>;
+    };
+  };
   jobs: Record<string, Job>;
 };
+
+type CompositeActionDoc = {
+  name?: string;
+  inputs?: Record<string, Record<string, unknown>>;
+  runs?: {
+    using?: string;
+    steps?: WorkflowStep[];
+  };
+};
+
+const workflow = parse(readFileSync(WORKFLOW, "utf8")) as WorkflowDoc;
 const jobs = workflow.jobs;
+const macBuildAction = parse(
+  readFileSync(MAC_BUILD_ACTION, "utf8"),
+) as CompositeActionDoc;
 
 function needsOf(job: Job) {
   return Array.isArray(job.needs) ? job.needs : job.needs ? [job.needs] : [];
 }
 
+function ghaExpr(body: string) {
+  return `$${`{{ ${body} }}`}`;
+}
+
+function shVar(body: string) {
+  return `$${`{${body}}`}`;
+}
+
 describe("release.yml invariants", () => {
   test("generic release requires signing success and never downloads unsigned artifacts", () => {
     expect(needsOf(jobs.release)).toContain("pc-sign");
-    expect(String(jobs.release.if)).toContain(
-      "needs.pc-sign.result == 'success'",
+    expect(needsOf(jobs.release)).toContain("pc-mac");
+    expect(needsOf(jobs.release)).toContain("pc-mac-fallback");
+    const releaseIf = String(jobs.release.if);
+    expect(releaseIf).toContain("!cancelled()");
+    expect(releaseIf).toContain("needs.config.outputs.tag != ''");
+    expect(releaseIf).toContain("needs.config.result == 'success'");
+    expect(releaseIf).toContain("needs.pc.result == 'success'");
+    expect(releaseIf).toContain("needs.android.result == 'success'");
+    expect(releaseIf).toContain("needs.pc-sign.result == 'success'");
+    expect(releaseIf).toContain(
+      "(needs.pc-mac.result == 'success' || needs.pc-mac-fallback.result == 'success')",
     );
-    expect(String(jobs.release.if)).not.toContain("skipped");
+    expect(releaseIf).not.toContain("skipped");
     const downloads = (jobs.release.steps ?? []).filter((s) =>
       String(s.uses ?? "").includes("download-artifact"),
     );
@@ -235,11 +282,22 @@ describe("release.yml invariants", () => {
   test("generic signing cannot be disabled by a repository variable", () => {
     expect(JSON.stringify(jobs)).not.toContain("CHISABOT_PC_UPDATE_UNSIGNED");
     expect(jobs["pc-sign"].environment).toBe("pc-release");
-    expect(String(jobs["pc-sign"].if)).toBe("needs.config.outputs.tag != ''");
-    const verification = (jobs["pc-sign"].steps ?? []).find((step) =>
+    const signIf = String(jobs["pc-sign"].if);
+    expect(signIf).toContain("!cancelled()");
+    expect(signIf).toContain("needs.config.outputs.tag != ''");
+    expect(signIf).toContain("needs.config.result == 'success'");
+    expect(signIf).toContain("needs.pc.result == 'success'");
+    expect(signIf).toContain(
+      "(needs.pc-mac.result == 'success' || needs.pc-mac-fallback.result == 'success')",
+    );
+    expect(signIf).not.toContain("skipped");
+    const verifications = (jobs["pc-sign"].steps ?? []).filter((step) =>
       String(step.run ?? "").includes("--verify"),
     );
-    expect(String(verification?.run)).toContain("--tamper-check");
+    expect(verifications).toHaveLength(2);
+    for (const verification of verifications) {
+      expect(String(verification.run)).toContain("--tamper-check");
+    }
     const check = (jobs.release.steps ?? []).find((step) =>
       String(step.run ?? "").includes("check-release-assets.mjs"),
     );
@@ -260,15 +318,188 @@ describe("release.yml invariants", () => {
   test("flavor 标记随产物走，update-keys.json 不进签名产物", () => {
     const pcJob = JSON.stringify(jobs.pc);
     expect(pcJob).toContain("flavor.txt");
-    const signUpload = (jobs["pc-sign"].steps ?? []).find(
+    const signUploads = (jobs["pc-sign"].steps ?? []).filter(
       (s) =>
         typeof s.uses === "string" &&
         (s.uses as string).includes("upload-artifact"),
     );
-    const signPath = String(
-      (signUpload?.with as Record<string, unknown>)?.path ?? "",
+    expect(signUploads).toHaveLength(2);
+    for (const signUpload of signUploads) {
+      const signPath = String(
+        (signUpload.with as Record<string, unknown>)?.path ?? "",
+      );
+      expect(signPath).toContain("flavor.txt");
+      expect(signPath).not.toContain("update-keys.json");
+    }
+  });
+
+  test("macOS 构建隔离主/备双池且不再单点绑定 macos-latest", () => {
+    expect(JSON.stringify(jobs)).not.toContain("macos-latest");
+
+    const macRunnerInput = workflow.on?.workflow_dispatch?.inputs?.mac_runner;
+    expect(macRunnerInput?.type).toBe("choice");
+    expect(macRunnerInput?.default).toBe("macos-15-intel");
+    expect(macRunnerInput?.options).toEqual([
+      "macos-15-intel",
+      "macos-15",
+      "macos-26-intel",
+      "macos-26",
+    ]);
+
+    expect(jobs.config.outputs?.mac_primary_runner).toBe(
+      ghaExpr("steps.c.outputs.mac_primary_runner"),
     );
-    expect(signPath).toContain("flavor.txt");
-    expect(signPath).not.toContain("update-keys.json");
+    expect(jobs.config.outputs?.mac_fallback_runner).toBe(
+      ghaExpr("steps.c.outputs.mac_fallback_runner"),
+    );
+    const configRun = String(
+      (jobs.config.steps ?? []).find((s) => s.id === "c")?.run ?? "",
+    );
+    expect(configRun).toContain(
+      `mac_primary="${shVar("INPUT_MAC_RUNNER:-macos-15-intel")}"`,
+    );
+    expect(configRun).toContain('macos-15-intel) mac_fallback="macos-15"');
+    expect(configRun).toContain(
+      'macos-15)       mac_fallback="macos-15-intel"',
+    );
+    expect(configRun).toContain('macos-26-intel) mac_fallback="macos-26"');
+    expect(configRun).toContain(
+      'macos-26)       mac_fallback="macos-26-intel"',
+    );
+
+    const primaryJob = jobs["pc-mac"];
+    const fallbackJob = jobs["pc-mac-fallback"];
+    expect(primaryJob["runs-on"]).toBe(
+      ghaExpr("needs.config.outputs.mac_primary_runner"),
+    );
+    expect(fallbackJob["runs-on"]).toBe(
+      ghaExpr("needs.config.outputs.mac_fallback_runner"),
+    );
+    expect(needsOf(fallbackJob)).toEqual([
+      "config",
+      "pc-test",
+      "web-bundle",
+      "pc-mac",
+    ]);
+    expect(String(fallbackJob.if)).toBe(
+      ghaExpr(
+        "!cancelled() && needs.config.result == 'success' && needs.pc-test.result == 'success' && needs.web-bundle.result == 'success' && needs.pc-mac.result != 'success'",
+      ),
+    );
+
+    const primaryAction = (primaryJob.steps ?? []).find((s) =>
+      String(s.uses ?? "").includes("build-pc-mac"),
+    );
+    const fallbackAction = (fallbackJob.steps ?? []).find((s) =>
+      String(s.uses ?? "").includes("build-pc-mac"),
+    );
+    expect(primaryAction?.uses).toBe("$/.github/actions/build-pc-mac");
+    expect(fallbackAction?.uses).toBe("$/.github/actions/build-pc-mac");
+    const flavorExpr = ghaExpr("matrix.flavor");
+    expect(
+      (primaryAction?.with as Record<string, unknown>)?.artifact_name,
+    ).toBe(`pc-mac-primary-${flavorExpr}-unsigned`);
+    expect(
+      (fallbackAction?.with as Record<string, unknown>)?.artifact_name,
+    ).toBe(`pc-mac-fallback-${flavorExpr}-unsigned`);
+
+    expect(needsOf(jobs["pc-sign"])).toEqual([
+      "config",
+      "pc",
+      "pc-mac",
+      "pc-mac-fallback",
+    ]);
+    const macDownloads = (jobs["pc-sign"].steps ?? []).filter((s) => {
+      const uses = String(s.uses ?? "");
+      const name = String((s.with as Record<string, unknown>)?.name ?? "");
+      return uses.includes("download-artifact") && name.startsWith("pc-mac-");
+    });
+    expect(macDownloads).toHaveLength(2);
+    expect(macDownloads[0]?.if).toBe("needs.pc-mac.result == 'success'");
+    expect((macDownloads[0]?.with as Record<string, unknown>)?.name).toBe(
+      `pc-mac-primary-${flavorExpr}-unsigned`,
+    );
+    expect(macDownloads[1]?.if).toBe(
+      "needs.pc-mac.result != 'success' && needs.pc-mac-fallback.result == 'success'",
+    );
+    expect((macDownloads[1]?.with as Record<string, unknown>)?.name).toBe(
+      `pc-mac-fallback-${flavorExpr}-unsigned`,
+    );
+  });
+
+  test("build-pc-mac 复合 Action 与 release.yml 满足 zizmor 安全不变量", () => {
+    expect(macBuildAction.runs?.using).toBe("composite");
+    const actionSteps = macBuildAction.runs?.steps ?? [];
+    expect(actionSteps.length).toBeGreaterThan(0);
+
+    for (const spec of Object.values(macBuildAction.inputs ?? {})) {
+      expect(spec.type).toBeUndefined();
+    }
+
+    const setupNode = actionSteps.find((s) =>
+      String(s.uses ?? "").startsWith("actions/setup-node@"),
+    );
+    expect(
+      (setupNode?.with as Record<string, unknown>)?.["package-manager-cache"],
+    ).toBe(false);
+
+    const uploadStep = actionSteps.find((s) =>
+      String(s.uses ?? "").startsWith("actions/upload-artifact@"),
+    );
+    expect((uploadStep?.with as Record<string, unknown>)?.name).toBe(
+      ghaExpr("inputs.artifact_name"),
+    );
+
+    const actionText = JSON.stringify(actionSteps);
+    expect(actionText).toContain(
+      "dist/mac-arm64/ChisaBot.app/Contents/Resources/app.asar",
+    );
+    expect(actionText).toContain(
+      "dist/mac/ChisaBot.app/Contents/Resources/app.asar",
+    );
+    expect(actionText).toContain(
+      "shell-fingerprint.js --stamp dist/latest-mac.yml",
+    );
+    expect(actionText).toContain("flavor.txt");
+
+    for (const step of actionSteps) {
+      if (typeof step.run === "string") {
+        expect(step.shell).toBe("bash");
+        expect(step["working-directory"]).toBe("pc");
+        expect(step.run).not.toContain("${{");
+      }
+    }
+
+    const allSteps: WorkflowStep[] = [
+      ...actionSteps,
+      ...Object.values(jobs).flatMap((job) => job.steps ?? []),
+    ];
+    for (const step of allSteps) {
+      if (typeof step.uses === "string") {
+        if (step.uses.startsWith("$/")) {
+          expect(step.uses).toMatch(/^\$\/\.github\/actions\/[a-z0-9-]+$/);
+        } else {
+          expect(step.uses).not.toMatch(/^\.\//);
+          expect(step.uses).toMatch(/@[0-9a-f]{40}$/);
+        }
+        if (step.uses.startsWith("actions/checkout@")) {
+          expect(
+            (step.with as Record<string, unknown>)?.["persist-credentials"],
+          ).toBe(false);
+        }
+      }
+      if (typeof step.run === "string") {
+        expect(step.run).not.toContain("${{");
+      }
+      if (typeof step.if === "string") {
+        expect(step.if).not.toContain("\n");
+      }
+    }
+
+    for (const job of Object.values(jobs)) {
+      if (typeof job.if === "string") {
+        expect(job.if).not.toContain("\n");
+      }
+    }
   });
 });
