@@ -4,9 +4,7 @@
 
 import { createHash, randomUUID } from "node:crypto";
 import {
-  AGENT_DRIVER_KINDS,
   AGENT_DRIVER_SPECS,
-  AGENT_PROVIDER_PRESETS,
   type AgentDriverConfig,
   type AgentDriverKind,
   type AgentEnvVarInput,
@@ -538,9 +536,11 @@ export function createAgentInstancesStore(options: {
   }
 
   /**
-   * 当宿主完成自动检测时：
-   * 1. 若该宿主下尚无任何实例，自动将检测到的已安装智能体种子化为可用实例；
-   * 2. 对已存在的同驱动默认实例刷新探活状态。
+   * 当宿主完成自动检测时，只刷新用户已经拥有的同驱动默认种子实例的版本与路径快照。
+   *
+   * 检测本身不是配置：这里绝不新建实例。新的提供方实例必须由用户在
+   * 「设置 → 智能体提供方」显式添加（可从检测结果一键添加），否则它不能启用、
+   * 不能暴露为 Bot 工具，也不会出现在子代理列表里。
    */
   async function syncDetectedAgents(
     ownerUserId: string,
@@ -548,47 +548,8 @@ export function createAgentInstancesStore(options: {
     detected: readonly DetectedAgent[],
   ): Promise<void> {
     const existing = await listRows(ownerUserId, environmentId);
+    if (existing.length === 0) return;
     const nowIso = new Date().toISOString();
-
-    if (existing.length === 0) {
-      for (const det of detected) {
-        if (!(AGENT_DRIVER_KINDS as readonly string[]).includes(det.kind)) {
-          continue;
-        }
-        const driver = det.kind as AgentDriverKind;
-        // 默认不自动暴露 builtin 为重复外部工具（除非用户手动添加），聚焦外部 CLI 智能体；若只有 builtin 则也种一条禁用或备选记录
-        const preset = AGENT_PROVIDER_PRESETS.find((p) => p.driver === driver);
-        const isBuiltin = driver === "builtin";
-        await createInstance({
-          ownerUserId,
-          environmentId,
-          driver,
-          name: preset?.name ?? AGENT_DRIVER_SPECS[driver].label,
-          slug: preset?.slug ?? driver,
-          description:
-            preset?.description ?? AGENT_DRIVER_SPECS[driver].description,
-          enabled: !isBuiltin,
-          exposeAsTool: !isBuiltin,
-          isDefaultSeed: true,
-          config: {
-            ...(preset?.config ?? {}),
-            ...(det.path ? { commandPath: det.path } : {}),
-          },
-          probe: {
-            status: "available",
-            version: det.version,
-            resolvedPath: det.path,
-            authenticated: isBuiltin ? true : null,
-            authLabel: isBuiltin ? "内置引擎" : "已检测",
-            message: "可用",
-            checkedAt: nowIso,
-          },
-        }).catch(() => {});
-      }
-      return;
-    }
-
-    // 已有实例：刷新默认种子实例的版本与路径快照
     const byKind = new Map(detected.map((d) => [d.kind, d]));
     for (const row of existing) {
       if (!row.is_default_seed) continue;

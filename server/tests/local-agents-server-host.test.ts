@@ -474,7 +474,7 @@ describe("canUseServerHost（唯一判定真相源）", () => {
   });
 });
 
-describe("服务器本机环境：读与播种（DB-free 假库）", () => {
+describe("服务器本机环境：读与检测边界（DB-free 假库）", () => {
   test("memberAccess 关：普通用户环境列表无服务器本机；管理员有；开则普通用户也有", async () => {
     const { service } = makeService({ memberAccess: false, roles: ROLES });
     const memberEnvs = await service.listEnvironments(MEMBER);
@@ -506,7 +506,7 @@ describe("服务器本机环境：读与播种（DB-free 假库）", () => {
     expect(envs.find((e) => e.id === SERVER_ENVIRONMENT_ID)).toBeUndefined();
   });
 
-  test("开关关时不给普通用户播种；开时按检测结果播种", async () => {
+  test("检测不是配置：无论开关与权限如何都不播种提供方实例", async () => {
     const detected = {
       agents: [{ kind: "codex", version: "1.0", path: "/usr/bin/codex" }],
       sandboxes: {},
@@ -514,31 +514,148 @@ describe("服务器本机环境：读与播种（DB-free 假库）", () => {
       root: false,
       checkedAt: new Date().toISOString(),
     };
-    const off = makeService({
+    for (const memberAccess of [false, true]) {
+      const { service, db } = makeService({
+        memberAccess,
+        roles: ROLES,
+        instances: [],
+      });
+      db.tables.settings[0]!.detected = detected;
+      await service.listEnvironments(memberAccess ? MEMBER : ADMIN);
+      await service.handleNodeMessage(buildServerDeviceRecord("system", []), {
+        type: "agents_detected",
+        detection: detected,
+      } as never);
+      expect(
+        db.queries.filter((q) =>
+          q.startsWith("INSERT INTO chisabot_agent_instances"),
+        ),
+      ).toHaveLength(0);
+      expect(db.tables.instances).toHaveLength(0);
+    }
+  });
+
+  test("配对电脑检测只落检测快照，不创建提供方实例", async () => {
+    const { service, db } = makeService({
       memberAccess: false,
       roles: ROLES,
       instances: [],
     });
-    off.db.tables.settings[0]!.detected = detected;
-    await off.service.listEnvironments(MEMBER);
+    const pairedRecord = {
+      id: "dev_pair_1",
+      ownerUserId: MEMBER,
+      name: "办公电脑",
+      platform: "linux",
+      osVersion: null,
+      hostname: "office-pc",
+      arch: "x64",
+      clientVersion: "0.1.207",
+      capabilities: {},
+      allowedRoots: [],
+      paused: false,
+      revoked: false,
+      lastSeenAt: null,
+      lastIp: null,
+      createdAt: new Date().toISOString(),
+      botIds: [],
+      lastUsedBy: null,
+      fullAccessUntil: null,
+      tokenHash: "hash",
+    };
+    await service.handleNodeMessage(
+      pairedRecord as never,
+      {
+        type: "agents_detected",
+        detection: {
+          agents: [
+            { kind: "codex", version: "0.118.0", path: "/usr/bin/codex" },
+          ],
+          sandboxes: {},
+          platform: "linux",
+          root: false,
+        },
+      } as never,
+    );
     expect(
-      off.db.queries.filter((q) =>
+      db.queries.filter((q) =>
         q.startsWith("INSERT INTO chisabot_agent_instances"),
       ),
     ).toHaveLength(0);
+    expect(db.tables.instances).toHaveLength(0);
+    const stored = db.tables.settings.find((r) => r.device_id === "dev_pair_1");
+    expect(((stored?.detected ?? {}) as Row).agents).toMatchObject([
+      { kind: "codex", version: "0.118.0", path: "/usr/bin/codex" },
+    ]);
+  });
 
-    const on = makeService({
+  test("已有实例时，新检测到的驱动也不会被补建成配置实例", async () => {
+    const existing = instanceRow({
+      id: "agi_existing_codex",
+      owner_user_id: MEMBER,
+      environment_id: SERVER_ENVIRONMENT_ID,
+      slug: "codex",
+      driver: "codex",
+      is_default_seed: false,
+    });
+    const { service, db } = makeService({
       memberAccess: true,
       roles: ROLES,
-      instances: [],
+      instances: [existing],
     });
-    on.db.tables.settings[0]!.detected = detected;
-    await on.service.listEnvironments(MEMBER);
+    await service.handleNodeMessage(buildServerDeviceRecord("system", []), {
+      type: "agents_detected",
+      detection: {
+        agents: [
+          { kind: "codex", version: "1.0", path: "/usr/bin/codex" },
+          { kind: "claude", version: "2.0", path: "/usr/bin/claude" },
+        ],
+      },
+    } as never);
     expect(
-      on.db.queries.filter((q) =>
+      db.queries.filter((q) =>
         q.startsWith("INSERT INTO chisabot_agent_instances"),
-      ).length,
-    ).toBeGreaterThan(0);
+      ),
+    ).toHaveLength(0);
+    expect(db.tables.instances.map((r) => r.driver)).toEqual(["codex"]);
+  });
+
+  test("授权列表保留用户实例与已启用历史种子，禁用种子不可派发", async () => {
+    const userInstance = instanceRow({
+      id: "agi_user_codex",
+      slug: "codex-work",
+      name: "工作 Codex",
+      is_default_seed: false,
+      enabled: true,
+    });
+    const enabledSeed = instanceRow({
+      id: "agi_legacy_seed",
+      slug: "claude",
+      driver: "claude",
+      name: "Claude Code",
+      is_default_seed: true,
+      enabled: true,
+    });
+    const disabledSeed = instanceRow({
+      id: "agi_disabled_seed",
+      slug: "gemini",
+      driver: "gemini",
+      name: "Gemini CLI",
+      is_default_seed: true,
+      enabled: false,
+    });
+    const { service } = makeService({
+      memberAccess: true,
+      roles: ROLES,
+      instances: [userInstance, enabledSeed, disabledSeed],
+    });
+    const { instances } = await service.instances.listGrantedInstances(
+      MEMBER,
+      "bot1",
+    );
+    expect(instances.map((inst) => inst.id)).toEqual([
+      "agi_user_codex",
+      "agi_legacy_seed",
+    ]);
   });
 
   test("agents_detected 回传只为仍有权限的属主刷新实例", async () => {

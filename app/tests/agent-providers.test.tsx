@@ -9,9 +9,16 @@ import {
 } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRouter,
+  RouterProvider,
+} from "@tanstack/react-router";
 import { cleanup, render, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
+  AgentProvidersPage,
   describeInstanceStatus,
   InstanceDetailPane,
 } from "@/components/agent-providers/agent-providers-page";
@@ -31,6 +38,7 @@ import {
   type ToolRenderer,
   unfinishedToolText,
 } from "@/lib/conversations/tool-renderers";
+import { authKeys } from "@/lib/auth/keys";
 import {
   type AntigravityInstallJobView,
   type AntigravityLoginSessionView,
@@ -42,8 +50,13 @@ import { findEntry, SETTINGS_PAGES } from "@/lib/settings/registry";
 import {
   AGENT_DRIVER_SPECS,
   AGENT_PROVIDER_PRESETS,
+  type AgentEnvironmentSummary,
   type AgentInstanceView,
 } from "../../shared/agent-providers";
+import {
+  defaultAgentSettings,
+  type DetectedAgent,
+} from "../../shared/local-agents";
 import type { ScheduleView } from "../../shared/schedules";
 import { settleReactWork } from "./settle-react-work";
 
@@ -88,6 +101,291 @@ const sampleInstance: AgentInstanceView = {
   createdAt: "2026-11-11T10:00:00.000Z",
   updatedAt: "2026-11-11T10:00:00.000Z",
 };
+
+const providerPcEnvironment: AgentEnvironmentSummary = {
+  id: "env-pc-1",
+  name: "办公电脑",
+  kind: "device",
+  online: true,
+  platform: "linux",
+  profile: "workspace",
+  isolation: "worktree",
+  network: true,
+  workspaceRoots: ["/home/u/code"],
+  detectedAt: "2026-11-24T10:00:00.000Z",
+  instanceCount: 0,
+  enabledCount: 0,
+};
+
+const providerServerEnvironment: AgentEnvironmentSummary = {
+  ...providerPcEnvironment,
+  id: "server",
+  name: "服务器本机",
+  kind: "server",
+  workspaceRoots: [],
+};
+
+function deviceProviderInstance(
+  overrides: Partial<AgentInstanceView>,
+): AgentInstanceView {
+  return {
+    ...sampleInstance,
+    environmentId: providerPcEnvironment.id,
+    environmentName: providerPcEnvironment.name,
+    config: {},
+    envVars: [],
+    probe: null,
+    ...overrides,
+  };
+}
+
+function providersPageClient(options: {
+  instances: AgentInstanceView[];
+  detected: DetectedAgent[];
+}) {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  queryClient.setQueryData(authKeys.currentUser(), {
+    id: "u1",
+    email: "u1@chisabot.test",
+    name: "测试用户",
+    role: "user",
+    onboarding: null,
+  });
+  const environments = [providerServerEnvironment, providerPcEnvironment];
+  queryClient.setQueryData(localAgentKeys.environments(), environments);
+  queryClient.setQueryData(
+    localAgentKeys.instances(providerPcEnvironment.id),
+    options.instances,
+  );
+  const settings = {
+    ...defaultAgentSettings(providerPcEnvironment.id),
+    workspaceRoots: providerPcEnvironment.workspaceRoots,
+    detected: {
+      agents: options.detected,
+      sandboxes: {},
+      platform: "linux",
+      checkedAt: "2026-11-24T10:00:00.000Z",
+    },
+  };
+  queryClient.setQueryData(
+    localAgentKeys.environmentSettings(providerPcEnvironment.id),
+    {
+      settings,
+      effectiveRoots: providerPcEnvironment.workspaceRoots,
+      envRoots: [],
+      online: true,
+      tasks: [],
+    },
+  );
+  return queryClient;
+}
+
+function renderProvidersPage(queryClient: QueryClient) {
+  const router = createRouter({
+    history: createMemoryHistory({
+      initialEntries: ["/settings/agent-providers"],
+    }),
+    routeTree: createRootRoute({ component: () => <AgentProvidersPage /> }),
+  });
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+}
+
+describe("agent providers page detection / configuration boundary", () => {
+  test("paired-device detected Codex appears only in the unconfigured detection section", async () => {
+    const queryClient = providersPageClient({
+      instances: [],
+      detected: [
+        { kind: "codex", version: "0.118.0", path: "/usr/local/bin/codex" },
+      ],
+    });
+    const view = renderProvidersPage(queryClient);
+
+    expect(await view.findByText("检测到的命令行工具（未配置）")).toBeDefined();
+    expect(view.getByText("已配对电脑")).toBeDefined();
+    expect(view.getByText("Codex CLI")).toBeDefined();
+    expect(view.getByText("未配置")).toBeDefined();
+    expect(view.getByText(/它们不是已配置的智能体提供方实例/)).toBeDefined();
+    expect(
+      view.getByText(/不会出现在子代理列表，也不会作为机器人工具调用/),
+    ).toBeDefined();
+    expect(view.getByRole("button", { name: "添加为实例" })).toBeDefined();
+    expect(view.queryByRole("switch", { name: /启用/ })).toBeNull();
+    expect(view.getByText(/当前环境还没有智能体实例/)).toBeDefined();
+    queryClient.clear();
+  });
+
+  test("adding a detection creates a disabled unexposed configured instance", async () => {
+    const queryClient = providersPageClient({
+      instances: [],
+      detected: [
+        { kind: "codex", version: "0.118.0", path: "/usr/local/bin/codex" },
+      ],
+    });
+    let createdInstance: AgentInstanceView | null = null;
+    const posts: Array<Record<string, unknown>> = [];
+    const mockFetch = Object.assign(
+      async (input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input.toString();
+        const method = init?.method ?? "GET";
+        if (url === "/api/local-agents/instances" && method === "POST") {
+          const body = JSON.parse(String(init?.body ?? "{}")) as Record<
+            string,
+            unknown
+          >;
+          posts.push(body);
+          createdInstance = deviceProviderInstance({
+            id: "inst-added-codex",
+            slug: String(body.slug ?? "codex"),
+            driver: "codex",
+            name: String(body.name ?? "Codex"),
+            description: String(body.description ?? ""),
+            enabled: body.enabled === true,
+            exposeAsTool: body.exposeAsTool === true,
+            toolName: "agent_codex",
+            isDefaultSeed: false,
+            config:
+              body.config && typeof body.config === "object"
+                ? (body.config as AgentInstanceView["config"])
+                : {},
+          });
+          return Response.json({ instance: createdInstance }, { status: 201 });
+        }
+        if (url.startsWith("/api/local-agents/instances")) {
+          return Response.json({
+            instances: createdInstance ? [createdInstance] : [],
+          });
+        }
+        if (url.startsWith("/api/local-agents/environments/settings")) {
+          throw new Error(`unexpected settings URL shape: ${url}`);
+        }
+        if (
+          url ===
+          `/api/local-agents/environments/${providerPcEnvironment.id}/settings`
+        ) {
+          const settings = {
+            ...defaultAgentSettings(providerPcEnvironment.id),
+            detected: {
+              agents: [
+                {
+                  kind: "codex",
+                  version: "0.118.0",
+                  path: "/usr/local/bin/codex",
+                },
+              ],
+              sandboxes: {},
+              platform: "linux",
+              checkedAt: "2026-11-24T10:00:00.000Z",
+            },
+          };
+          return Response.json({
+            settings,
+            effectiveRoots: [],
+            envRoots: [],
+            online: true,
+            tasks: [],
+          });
+        }
+        if (url === "/api/local-agents/environments") {
+          return Response.json({
+            environments: [providerServerEnvironment, providerPcEnvironment],
+          });
+        }
+        throw new Error(`unexpected request: ${method} ${url}`);
+      },
+      { preconnect: globalThis.fetch.preconnect },
+    ) as typeof fetch;
+    const fetchSpy = spyOn(globalThis, "fetch").mockImplementation(mockFetch);
+
+    try {
+      const user = userEvent.setup({ document: globalThis.document });
+      const view = renderProvidersPage(queryClient);
+      await user.click(await view.findByRole("button", { name: "添加为实例" }));
+
+      await waitFor(() => expect(posts).toHaveLength(1));
+      expect(posts[0]).toMatchObject({
+        environmentId: providerPcEnvironment.id,
+        driver: "codex",
+        enabled: false,
+        exposeAsTool: false,
+        config: { commandPath: "/usr/local/bin/codex" },
+      });
+      await waitFor(() =>
+        expect(view.queryByText("检测到的命令行工具（未配置）")).toBeNull(),
+      );
+      expect(view.getAllByText("Codex").length).toBeGreaterThan(0);
+      expect(view.getByRole("switch", { name: "启用 Codex" })).toBeDefined();
+    } finally {
+      queryClient.clear();
+      fetchSpy.mockRestore();
+      resetToastsForTest();
+    }
+  });
+
+  test("configured instances stay in the provider list and enabled legacy seeds show their detection origin", async () => {
+    const configured = deviceProviderInstance({
+      id: "inst-configured-codex",
+      slug: "codex-work",
+      name: "工作 Codex",
+      enabled: true,
+      exposeAsTool: true,
+      toolName: "agent_codex_work",
+      isDefaultSeed: false,
+      probe: {
+        status: "available",
+        version: "0.118.0",
+        resolvedPath: "/usr/local/bin/codex",
+        authenticated: true,
+        authLabel: "已认证",
+        message: null,
+        checkedAt: "2026-11-24T10:00:00.000Z",
+      },
+    });
+    const legacySeed = deviceProviderInstance({
+      id: "inst-legacy-claude",
+      slug: "claude",
+      driver: "claude",
+      name: "Claude Code",
+      enabled: true,
+      exposeAsTool: true,
+      toolName: "agent_claude",
+      isDefaultSeed: true,
+      probe: {
+        status: "available",
+        version: "2.1.0",
+        resolvedPath: "/usr/local/bin/claude",
+        authenticated: null,
+        authLabel: "已检测",
+        message: "可用",
+        checkedAt: "2026-11-24T10:00:00.000Z",
+      },
+    });
+    const queryClient = providersPageClient({
+      instances: [configured, legacySeed],
+      detected: [
+        { kind: "codex", version: "0.118.0", path: "/usr/local/bin/codex" },
+        { kind: "claude", version: "2.1.0", path: "/usr/local/bin/claude" },
+      ],
+    });
+    const view = renderProvidersPage(queryClient);
+
+    expect((await view.findAllByText("工作 Codex")).length).toBeGreaterThan(0);
+    expect(view.getByText("Claude Code")).toBeDefined();
+    expect(view.getAllByText("来自本机检测").length).toBeGreaterThan(0);
+    expect(view.getAllByText("已检测到，未完成认证").length).toBeGreaterThan(0);
+    expect(view.queryByText("检测到的命令行工具（未配置）")).toBeNull();
+    expect(view.getByRole("switch", { name: "启用 工作 Codex" })).toBeDefined();
+    expect(
+      view.getByRole("switch", { name: "启用 Claude Code" }),
+    ).toBeDefined();
+    queryClient.clear();
+  });
+});
 
 describe("subagent tool renderers & card checks", () => {
   test("recognizes device_agent_run, subagent_run, and dynamic agent_<slug> tools", () => {
@@ -297,7 +595,7 @@ describe("Antigravity preset, status label & detail pane", () => {
           checkedAt: "2026-11-24T10:00:00.000Z",
         },
       }),
-    ).toEqual({ text: "已检测", tone: "ok" });
+    ).toEqual({ text: "已检测到，未完成认证", tone: "warn" });
 
     expect(
       describeInstanceStatus({

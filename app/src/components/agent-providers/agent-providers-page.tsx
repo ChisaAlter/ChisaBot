@@ -24,8 +24,13 @@ import {
   IconTrash,
 } from "@tabler/icons-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
-import { PageShell, PageSkeleton } from "@/components/layout/page-shell";
+import { Fragment, useMemo, useState } from "react";
+import {
+  PageRows,
+  PageSection,
+  PageShell,
+  PageSkeleton,
+} from "@/components/layout/page-shell";
 import { Button } from "@/components/ui/button";
 import { confirmDialog } from "@/components/ui/confirm";
 import {
@@ -45,6 +50,15 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { ErrorCard } from "@/components/ui/skyglass";
+import {
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemDescription,
+  ItemMedia,
+  ItemTitle,
+} from "@/components/ui/item";
+import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
@@ -82,9 +96,11 @@ import {
 import {
   AGENT_PROFILES,
   type AgentProfile,
+  type DetectedAgent,
   ISOLATION_INFO,
   ISOLATIONS,
   type Isolation,
+  LOCAL_AGENT_INFO,
   PROFILE_INFO,
 } from "../../../../shared/local-agents";
 import { AntigravityManagedCard } from "./antigravity-managed-card";
@@ -307,6 +323,12 @@ export function describeInstanceStatus(inst: AgentInstanceView): {
       tone: "ok",
     };
   }
+  if (probe.authLabel === "已检测") {
+    return {
+      text: withRuntimeSource("已检测到，未完成认证", probe.runtimeSource),
+      tone: "warn",
+    };
+  }
   if (probe.authLabel) {
     return {
       text: withRuntimeSource(probe.authLabel, probe.runtimeSource),
@@ -344,6 +366,29 @@ export function AgentProvidersPage() {
   const envSettingsQuery = useEnvironmentSettings(activeEnvId || undefined);
   const instances = instancesQuery.data ?? [];
 
+  const configuredDrivers = new Set(instances.map((inst) => inst.driver));
+  const detectedOnlyAgents: DetectedAgent[] = [];
+  const seenDetectedKinds = new Set<string>();
+  for (const detected of envSettingsQuery.data?.settings.detected?.agents ??
+    []) {
+    if (
+      configuredDrivers.has(detected.kind as AgentDriverKind) ||
+      seenDetectedKinds.has(detected.kind)
+    ) {
+      continue;
+    }
+    seenDetectedKinds.add(detected.kind);
+    detectedOnlyAgents.push(detected);
+  }
+  const environmentKindLabel =
+    currentEnv?.kind === "server" ? "服务器" : "已配对电脑";
+  const environmentNoun =
+    currentEnv?.kind === "server" ? "这台服务器" : "这台电脑";
+  const environmentDisplayLabel =
+    currentEnv?.kind === "server"
+      ? "服务器本机"
+      : `已配对电脑「${currentEnv?.name ?? ""}」`;
+
   const [selectedInstanceId, setSelectedInstanceId] = useState<string>("");
   const selectedInstance = useMemo(
     () =>
@@ -354,6 +399,9 @@ export function AgentProvidersPage() {
   );
 
   const [probingAll, setProbingAll] = useState(false);
+  const [addingDetectedKind, setAddingDetectedKind] = useState<string | null>(
+    null,
+  );
   const [addOpen, setAddOpen] = useState(false);
   const [envConfigOpen, setEnvConfigOpen] = useState(false);
 
@@ -426,6 +474,47 @@ export function AgentProvidersPage() {
     }
   };
 
+  const handleAddDetected = async (detected: DetectedAgent) => {
+    if (!activeEnvId || readOnlyServer || addingDetectedKind) return;
+    const driver = detected.kind as AgentDriverKind;
+    const spec = AGENT_DRIVER_SPECS[driver];
+    const preset = AGENT_PROVIDER_PRESETS.find(
+      (item) => item.driver === driver && item.key === driver,
+    );
+    setAddingDetectedKind(detected.kind);
+    try {
+      const created = await createAgentInstance({
+        environmentId: activeEnvId,
+        driver,
+        name: preset?.name ?? spec.label,
+        slug: nextUniqueProviderSlug(
+          preset?.slug ?? driver,
+          instances.map((item) => item.slug),
+        ),
+        description: preset?.description ?? spec.description,
+        enabled: false,
+        exposeAsTool: false,
+        config: {
+          ...(preset?.config ?? {}),
+          ...(detected.path && spec.fields.supportsCommandPath
+            ? { commandPath: detected.path }
+            : {}),
+        },
+      });
+      await invalidateAgentProviderQueries(queryClient, activeEnvId);
+      setSelectedInstanceId(created.id);
+      toast.success(
+        `已添加「${created.name}」为配置实例；确认路径与认证后再启用。`,
+      );
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : "添加检测到的提供方失败",
+      );
+    } finally {
+      setAddingDetectedKind(null);
+    }
+  };
+
   return (
     <PageShell
       description="配置 Codex、Claude Code、Antigravity、Codebuddy、Devin 及 ACP 智能体多账号实例。启用后的智能体既可在聊天中用 @ 直接点名作为子代理运行，也可授权给机器人作为工具派发任务。"
@@ -480,6 +569,9 @@ export function AgentProvidersPage() {
                         >
                           {currentEnv.name}
                         </span>
+                        <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                          {environmentKindLabel}
+                        </span>
                         <span
                           className={cn(
                             "ml-1 inline-block size-2 shrink-0 rounded-full",
@@ -502,6 +594,9 @@ export function AgentProvidersPage() {
                           <IconDeviceDesktop className="size-3.5" />
                         )}
                         <span>{env.name}</span>
+                        <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                          {env.kind === "server" ? "服务器" : "已配对电脑"}
+                        </span>
                         <span className="text-xs text-muted-foreground">
                           {env.online ? "在线" : "离线"}
                         </span>
@@ -655,6 +750,11 @@ export function AgentProvidersPage() {
                               ) : null}
                             </div>
                             <div className="mt-0.5 flex items-center gap-1.5 text-xs">
+                              {inst.isDefaultSeed ? (
+                                <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                                  {"来自本机检测"}
+                                </span>
+                              ) : null}
                               {statusInfo.tone === "warn" ? (
                                 <span className="inline-block size-1.5 shrink-0 rounded-full bg-amber-500" />
                               ) : null}
@@ -751,6 +851,67 @@ export function AgentProvidersPage() {
               )}
             </ContentEnter>
           </div>
+
+          {currentEnv && detectedOnlyAgents.length > 0 ? (
+            <PageSection
+              className="mt-0"
+              description={`以下条目只是 ChisaBot 在${environmentDisplayLabel}上发现的已安装命令行工具。它们不是已配置的智能体提供方实例，不会出现在子代理列表，也不会作为机器人工具调用。`}
+              title="检测到的命令行工具（未配置）"
+            >
+              <PageRows>
+                {detectedOnlyAgents.map((detected, index) => {
+                  const driver = detected.kind as AgentDriverKind;
+                  const label =
+                    LOCAL_AGENT_INFO[detected.kind]?.label ?? detected.kind;
+                  return (
+                    <Fragment key={detected.kind}>
+                      <Item size="sm">
+                        <ItemMedia variant="icon">
+                          <DriverIcon driver={driver} />
+                        </ItemMedia>
+                        <ItemContent>
+                          <ItemTitle>
+                            <span>{label}</span>
+                            <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-normal text-muted-foreground">
+                              {"未配置"}
+                            </span>
+                            {detected.version ? (
+                              <span className="font-mono text-[11px] font-normal text-muted-foreground">
+                                {detected.version.startsWith("v")
+                                  ? detected.version
+                                  : `v${detected.version}`}
+                              </span>
+                            ) : null}
+                          </ItemTitle>
+                          <ItemDescription className="line-clamp-none">
+                            {`${detected.kind === "builtin" ? "内置运行时在此环境可用" : `只在${environmentNoun}检测到安装`}${detected.path ? `（${detected.path}）` : ""}；还没有配置认证、工作区与启动参数。`}
+                          </ItemDescription>
+                        </ItemContent>
+                        <ItemActions>
+                          <Button
+                            disabled={
+                              readOnlyServer || Boolean(addingDetectedKind)
+                            }
+                            onClick={() => void handleAddDetected(detected)}
+                            size="sm"
+                            type="button"
+                            variant="outline"
+                          >
+                            {addingDetectedKind === detected.kind
+                              ? "添加中…"
+                              : "添加为实例"}
+                          </Button>
+                        </ItemActions>
+                      </Item>
+                      {index < detectedOnlyAgents.length - 1 ? (
+                        <Separator />
+                      ) : null}
+                    </Fragment>
+                  );
+                })}
+              </PageRows>
+            </PageSection>
+          ) : null}
         </div>
       )}
 
@@ -927,7 +1088,7 @@ function EnvironmentBoundaryPanel({
             </div>
             <div className="text-[11px] text-muted-foreground">
               {
-                "默认关闭：普通用户看不到此运行环境、不会播种实例、授权与执行都会被拒；管理员始终可用"
+                "默认关闭：普通用户看不到此运行环境，授权与执行都会被拒；管理员始终可用"
               }
             </div>
           </div>
@@ -1144,6 +1305,11 @@ export function InstanceDetailPane({
               <span className="mt-1 inline-block rounded-md bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
                 {spec.badge}
               </span>
+              {instance.isDefaultSeed ? (
+                <span className="mt-1 ml-1 inline-block rounded-md bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
+                  {"来自本机检测"}
+                </span>
+              ) : null}
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
