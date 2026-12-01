@@ -15,7 +15,7 @@
 
 | ID                | 标题                                                                              | 里程碑                | 标签                                                                                          |
 | ----------------- | --------------------------------------------------------------------------------- | --------------------- | --------------------------------------------------------------------------------------------- |
-| [CB-155](#cb-155) | 工具失败必须说明原因并给出可跟进的下一步 | 成熟度 Maturity       | `type: bug` · `area: chat` · `area: devices` · `P1` · `status: in-progress`（分支 `fix/cb-155-tool-failure-recovery`，PR pending） |
+| [CB-155](#cb-155) | 工具失败必须说明原因并给出可跟进的下一步 | 成熟度 Maturity       | `type: bug` · `area: chat` · `area: devices` · `P1` · `status: in-progress`（#647，未合并） |
 | [CB-154](#cb-154) | Codex 自定义网关首轮配置必须可靠：HTTPS、密钥、模型与 stdin | 成熟度 Maturity       | `type: bug` · `area: agents` · `area: settings` · `P1` · `status: done`（#646 · merge `6e8429be` · head `ae783934`，未部署） |
 | [CB-153](#cb-153) | 本机检测到的 CLI 不能被当成已配置 / 已授权的智能体提供方实例 | 成熟度 Maturity       | `type: bug` · `area: settings` · `P1` · `status: done`（#645 · merge `88d8ac26` · head `6a2f672`，未部署） |
 | [CB-152](#cb-152) | 回答必须先对准用户当前问题：不答非所问、不先争辩、不重复索要已提供材料 | 成熟度 Maturity       | `type: bug` · `area: chat` · `P1` · `status: done`（#644 · merge `df77255a` · head `7d4a5321`，未部署） |
@@ -188,7 +188,7 @@
 
 **工具失败必须说明原因并给出可跟进的下一步**
 
-标签：`type: bug` · `area: chat` · `area: devices` · `P1` · `status: in-progress`（分支 `fix/cb-155-tool-failure-recovery`，PR pending）
+标签：`type: bug` · `area: chat` · `area: devices` · `P1` · `status: in-progress`（#647，未合并）
 
 - 来源：2026-12-01 对 v0.1.207 线上网页聊天的只读审查；远程打开桌面程序的一轮只剩「做了 3 步 · 2 步失败」，随后只有设备工具没加载 / 电脑离线这类半截事实，没有可执行下一步。更早的定时任务失败也呈现同类恢复缺失。
 - [x] 已关联电脑离线时，能力允许的常用设备操作工具保持可调用；调用立即返回结构化拒绝，包含电脑名、最后在线时间与下一步（打开 ChisaBot 桌面客户端、托盘图标变蓝、重新登记 / 重新登录、人在电脑旁可本地处理），且不向离线设备发起真实调用。

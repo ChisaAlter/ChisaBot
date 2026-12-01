@@ -16,7 +16,7 @@
 | CB-152 | Assistant should answer the asked question first: no misread, no arguing first, no re-asking for a key already provided | merged_no_deploy | https://github.com/ChisaAlter/ChisaBot/pull/644 · merge `df77255a` |
 | CB-153 | A detected local CLI must not be presented as a configured / authorized agent-provider instance | merged_no_deploy | https://github.com/ChisaAlter/ChisaBot/pull/645 · merge `88d8ac26` |
 | CB-154 | Codex custom-gateway setup must be reliable on first try: HTTPS, key, model, stdin | merged_no_deploy | https://github.com/ChisaAlter/ChisaBot/pull/646 · merge `6e8429be` |
-| CB-155 | Tool failure recovery must explain why the step failed and give a concrete next step | in_progress | PR pending |
+| CB-155 | Tool failure recovery must explain why the step failed and give a concrete next step | pr_open | https://github.com/ChisaAlter/ChisaBot/pull/647 |
 
 ## Plan
 
@@ -38,4 +38,5 @@
 
 - 2026-12-01: CB-153 merged as `88d8ac26` via PR #645 (head `6a2f672`); not deployed. CB-154 implementation is in progress on branch `fix/cb-154-codex-setup`; PR #646.
 - 2026-12-01: Opened PR #646 for CB-154 (`fix/cb-154-codex-setup`). Status `pr_open`. No merge, no deploy.
-- 2026-12-01: CB-154 merged as `6e8429be` via PR #646 (head `ae783934`); not deployed. CB-155 implementation is in progress on branch `fix/cb-155-tool-failure-recovery`; PR pending.
+- 2026-12-01: CB-154 merged as `6e8429be` via PR #646 (head `ae783934`); not deployed. CB-155 implementation is in progress on branch `fix/cb-155-tool-failure-recovery`; PR #647.
+- 2026-12-01: Opened PR #647 for CB-155 (`fix/cb-155-tool-failure-recovery`). Status `pr_open`. No merge, no deploy.
