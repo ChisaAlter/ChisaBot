@@ -10,9 +10,12 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import {
+  findMessageRow,
+  focusMessageInChat,
   holdMessageInView,
   isMessageHeld,
   isRowInView,
+  MESSAGE_FLASH_CLASS,
   MESSAGE_HOLD_RELEASE_EVENT,
 } from "@/lib/channels/focus-message";
 import {
@@ -197,7 +200,82 @@ describe("result row text (CB-106 r2)", () => {
     expect(src).toContain("cleanSearchSnippet(hit.snippet, hit.highlight)");
     expect(src).toContain("searchHitWhen(");
     expect(src).toContain('role="listbox"');
-    expect(src.match(/role="option"/g)?.length).toBe(3);
+    // 机器人分组 + 本地正文命中 + 本地会话行 + 服务端额外命中 = 4 处 role="option"
+    expect(src.match(/role="option"/g)?.length).toBe(4);
+  });
+
+  test("CSS highlight selector matches the active [role=option] in light and dark themes (CB-157)", () => {
+    const css = readFileSync(
+      join(import.meta.dir, "../src/styles.css"),
+      "utf8",
+    );
+    // 旧的失效选择器不得再存在
+    expect(css).not.toContain("#sidebar-search-results a[data-search-active]");
+    const lightSelector =
+      '#sidebar-search-results [role="option"][data-search-active]';
+    const darkSelector =
+      'html.dark #sidebar-search-results [role="option"][data-search-active]';
+    expect(css).toContain(lightSelector);
+    expect(css).toContain(darkSelector);
+
+    mount(3);
+    moveSearchActive(1);
+    const items = searchResultItems();
+    const active = items[0] as HTMLElement;
+    const inactive = items[1] as HTMLElement;
+    expect(active.matches(lightSelector)).toBe(true);
+    expect(inactive.matches(lightSelector)).toBe(false);
+
+    document.documentElement.classList.add("dark");
+    try {
+      expect(active.matches(darkSelector)).toBe(true);
+      expect(inactive.matches(darkSelector)).toBe(false);
+    } finally {
+      document.documentElement.classList.remove("dark");
+    }
+  });
+
+  test("findMessageRow and focusMessageInChat locate both 1:1 and group chat anchors (CB-157)", () => {
+    const groupViewSrc = readFileSync(
+      join(import.meta.dir, "../src/components/channels/group-chat-view.tsx"),
+      "utf8",
+    );
+    // 群聊用户消息与机器人消息均同时挂载 data-message-id 与 data-group-message-id
+    expect(groupViewSrc.match(/data-message-id=\{message\.id\}/g)?.length).toBe(
+      2,
+    );
+    expect(
+      groupViewSrc.match(/data-group-message-id=\{message\.id\}/g)?.length,
+    ).toBe(2);
+
+    const container = document.createElement("div");
+    const unified = document.createElement("div");
+    unified.setAttribute("data-message-id", "gm-unified");
+    unified.setAttribute("data-group-message-id", "gm-unified");
+    const legacyGroup = document.createElement("div");
+    legacyGroup.setAttribute("data-group-message-id", "gm-legacy");
+    container.appendChild(unified);
+    container.appendChild(legacyGroup);
+    document.body.appendChild(container);
+
+    expect(findMessageRow("gm-unified", container)).toBe(unified);
+    expect(findMessageRow("gm-legacy", container)).toBe(legacyGroup);
+    expect(
+      focusMessageInChat("gm-unified", {
+        root: container,
+        behavior: "auto",
+        flashMs: 50,
+      }),
+    ).toBe(true);
+    expect(unified.classList.contains(MESSAGE_FLASH_CLASS)).toBe(true);
+    expect(
+      focusMessageInChat("gm-legacy", {
+        root: container,
+        behavior: "auto",
+        flashMs: 50,
+      }),
+    ).toBe(true);
+    expect(legacyGroup.classList.contains(MESSAGE_FLASH_CLASS)).toBe(true);
   });
 });
 

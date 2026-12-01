@@ -149,8 +149,8 @@ import { ChannelPagination } from "./channel-pagination";
  */
 
 /**
- * 左栏本地过滤：会话名、摘要、最后一条（立刻出结果）。
- * 消息正文由 `useChannelMessageSearch` 打服务器（FIX-03），两边合并展示。
+ * 左栏本地过滤：会话名、摘要、最后一条及参与机器人名（立刻出结果）。
+ * 消息正文与分页外会话由 `useChannelMessageSearch` 打服务器（FIX-03 / CB-157），两边合并展示。
  *
  * An empty query returns the input array unchanged rather than a copy, so typing and clearing does
  * not hand `AnimatePresence` a new array identity and restage the whole list.
@@ -158,6 +158,7 @@ import { ChannelPagination } from "./channel-pagination";
 export function matchingChannels(
   channels: ChannelSummary[] | undefined,
   query: string,
+  botNameById?: ReadonlyMap<string, string>,
 ): ChannelSummary[] {
   if (!channels) {
     return [];
@@ -166,11 +167,66 @@ export function matchingChannels(
   if (!needle) {
     return channels;
   }
-  return channels.filter((channel) =>
-    [channel.name, channel.summary, channel.lastMessage].some((field) =>
-      field?.toLowerCase().includes(needle),
-    ),
+  return channels.filter((channel) => {
+    if (
+      [channel.name, channel.summary, channel.lastMessage].some((field) =>
+        field?.toLowerCase().includes(needle),
+      )
+    ) {
+      return true;
+    }
+    if (!botNameById || botNameById.size === 0) {
+      return false;
+    }
+    return channel.agentIds.some((id) =>
+      botNameById.get(id)?.toLowerCase().includes(needle),
+    );
+  });
+}
+
+/** 左栏搜索同步匹配机器人名与头衔（含尚无会话的机器人，CB-157）。 */
+export function matchingBots<T extends { name: string; title?: string | null }>(
+  bots: readonly T[] | undefined,
+  query: string,
+): T[] {
+  if (!bots) {
+    return [];
+  }
+  const needle = query.trim().toLowerCase();
+  if (!needle) {
+    return [];
+  }
+  return bots.filter((bot) =>
+    [bot.name, bot.title].some((field) => field?.toLowerCase().includes(needle)),
   );
+}
+
+/** 优先使用服务端返回的参与机器人列表（覆盖群聊与分页外命中），旧服务端回落本地分页与 hit.agentId。 */
+export function resolveSearchHitAgentIds(
+  hit: Pick<ChannelSearchHit, "agentId" | "agentIds">,
+  localChannel?: Pick<ChannelSummary, "agentIds"> | undefined,
+): string[] {
+  if (hit.agentIds && hit.agentIds.length > 0) return hit.agentIds;
+  if (localChannel && localChannel.agentIds.length > 0) {
+    return localChannel.agentIds;
+  }
+  if (hit.agentId) return [hit.agentId];
+  return [];
+}
+
+/** 搜索命中行右侧来源名：优先发言机器人名，群聊无单一发言机器人时标「群聊」。 */
+export function resolveSearchHitBotName(
+  hit: Pick<ChannelSearchHit, "agentId">,
+  agentIds: readonly string[],
+  botNameById: ReadonlyMap<string, string>,
+): string | undefined {
+  if (hit.agentId) {
+    const speaker = botNameById.get(hit.agentId);
+    if (speaker) return speaker;
+  }
+  if (agentIds.length > 1) return "群聊";
+  const first = agentIds[0];
+  return first ? botNameById.get(first) : undefined;
 }
 
 /**
@@ -325,6 +381,119 @@ type RosterBot = {
   /** 部署包机器人不能改但管理员能删；旧服务器没有这个字段时按 canManage。 */
   canDelete?: boolean;
 };
+
+/** CB-157：搜索态的机器人命中行（含尚无会话的机器人），点选或回车直达其会话或新对话。 */
+function SearchBotRow({
+  bot,
+  selected,
+  main,
+  conversation,
+  attention,
+}: {
+  bot: RosterBot;
+  selected: boolean;
+  main: boolean;
+  conversation: BotConversationTarget | undefined;
+  attention: BotAttention | undefined;
+}) {
+  const closeDrawer = useCloseMobileDrawer();
+  const waiting = attention ? needsInput(attention) : 0;
+  const unread = !selected && attention ? attention.unread > 0 : false;
+  const paused = attention?.paused ?? false;
+  const status = paused
+    ? "已暂停"
+    : main
+      ? "主机器人"
+      : conversation
+        ? undefined
+        : "开始对话";
+  const subtitle =
+    bot.title?.trim() || (conversation ? "打开最近对话" : "尚未开始对话");
+  const body = (
+    <>
+      <span className="glass-bot-ava shrink-0">
+        <ChannelAvatar
+          participantIds={[bot.id]}
+          selected={selected}
+          size={32}
+          working={conversation?.channel?.busy ?? false}
+        />
+        {main ? (
+          <span aria-hidden className="glass-bot-star">
+            <IconStarFilled className="size-2.5" />
+          </span>
+        ) : null}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="flex min-w-0 items-baseline gap-2">
+          <span
+            className="min-w-0 flex-1 truncate text-[0.9rem] leading-5 font-medium tracking-[-1%]"
+            data-private=""
+          >
+            {bot.name}
+          </span>
+          {status ? (
+            <span className="shrink-0 text-[11px] leading-4 text-muted-foreground">
+              {status}
+            </span>
+          ) : null}
+        </span>
+        <span
+          className="mt-px block truncate text-[12px] leading-4 text-muted-foreground"
+          data-private=""
+        >
+          {subtitle}
+        </span>
+      </span>
+      {waiting > 0 ? (
+        <span
+          className="glass-bot-badge"
+          title={attention ? attentionSummary(attention) : undefined}
+        >
+          {waiting}
+        </span>
+      ) : unread ? (
+        <span
+          className="glass-bot-dot"
+          title={attention ? attentionSummary(attention) : undefined}
+        />
+      ) : null}
+    </>
+  );
+  const linkClass =
+    "flex flex-row py-2 px-2 gap-2 items-center w-full rounded-lg transition-colors duration-100 hover:bg-foreground/5";
+  if (conversation) {
+    return (
+      <Link
+        aria-current={selected ? "page" : undefined}
+        className={linkClass}
+        data-testid="search-bot-row"
+        onClick={closeDrawer}
+        onFocus={() => prefetchBotChat(bot.id, conversation.channel)}
+        onPointerEnter={() => prefetchBotChat(bot.id, conversation.channel)}
+        onTouchStart={() => prefetchBotChat(bot.id, conversation.channel)}
+        params={{ channelId: conversation.channelId }}
+        title={bot.name}
+        to="/channel/$channelId"
+      >
+        {body}
+      </Link>
+    );
+  }
+  return (
+    <Link
+      aria-current={selected ? "page" : undefined}
+      className={linkClass}
+      data-testid="search-bot-row"
+      onClick={closeDrawer}
+      search={{ agent: bot.id }}
+      title={bot.name}
+      to="/channel/new"
+    >
+      {body}
+    </Link>
+  );
+}
 
 /** 这个人能不能删除这个机器人（服务器 canDeleteAgent 的镜像）。 */
 function canDeleteBot(bot: RosterBot) {
@@ -844,27 +1013,41 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
     () => new Map((agents.data ?? []).map((bot) => [bot.id, bot.name])),
     [agents.data],
   );
-  const botNameOf = (id: string | null | undefined) =>
-    id ? botNameById.get(id) : undefined;
-  const searching = search.trim().length > 0;
+  const channelById = useMemo(
+    () => new Map((channels.data ?? []).map((channel) => [channel.id, channel])),
+    [channels.data],
+  );
+  const trimmedSearch = search.trim();
+  const searching = trimmedSearch.length > 0;
+  const matchedBots = searching ? matchingBots(ordered, search) : [];
   const titleMatches = searching
-    ? pinnedFirst(matchingChannels(channels.data, search))
+    ? pinnedFirst(matchingChannels(channels.data, search, botNameById))
     : [];
   const contentSearch = useChannelMessageSearch(search);
-  const contentHits = contentSearch.data ?? [];
-  // 标题命中优先；正文命中补上标题没扫到的会话。
+  const contentHits =
+    contentSearch.debouncedQuery === trimmedSearch
+      ? (contentSearch.data ?? [])
+      : [];
+  const contentHitByChannelId = new Map(
+    contentHits.map((hit) => [hit.channelId, hit]),
+  );
+  // 标题命中优先；正文命中与分页外元数据命中补上本地第 1 页没扫到的会话。
   const titleIds = new Set(titleMatches.map((c) => c.id));
   const extraHits = contentHits.filter((hit) => !titleIds.has(hit.channelId));
   const visibleChannels = titleMatches;
   // CR-P2-03：搜索失败不能当成「没有结果」。
   const searchFailed =
-    searching && contentSearch.isError && !contentSearch.isFetching;
+    searching &&
+    contentSearch.debouncedQuery === trimmedSearch &&
+    contentSearch.isError &&
+    !contentSearch.isSearching;
   const searchEmpty =
     searching &&
     !searchFailed &&
+    matchedBots.length === 0 &&
     visibleChannels.length === 0 &&
     extraHits.length === 0 &&
-    !contentSearch.isFetching;
+    !contentSearch.isSearching;
 
   const row = (bot: RosterBot, isMain: boolean) => (
     <BotRow
@@ -949,9 +1132,9 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
               key="search"
             >
               <div className="glass-sec">
-                <span>{`搜索“${search.trim()}”`}</span>
+                <span>{`搜索“${trimmedSearch}”`}</span>
               </div>
-              {/* CB-106 r2：读屏的 listbox；每条结果外面包一层 option，和输入框的 combobox 对上。 */}
+              {/* CB-106 r2 / CB-157：读屏的 listbox；每条结果外面包一层 option，和输入框的 combobox 对上。 */}
               <div
                 aria-label={"搜索结果"}
                 className="glass-side-scroll"
@@ -968,7 +1151,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                             <EmptyTitle>{"搜索暂时不可用"}</EmptyTitle>
                             <EmptyDescription className="text-pretty">
                               {
-                                "消息正文搜索没成功，请稍后再试。会话名和摘要的匹配结果仍会显示在下面（如果有）。"
+                                "消息正文搜索没成功，请稍后再试。机器人、会话名和摘要的匹配结果仍会显示在下面（如果有）。"
                               }
                             </EmptyDescription>
                           </EmptyHeader>
@@ -981,13 +1164,44 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                           <EmptyHeader>
                             <EmptyTitle>{"没有会话匹配您的搜索"}</EmptyTitle>
                             <EmptyDescription className="text-pretty">
-                              {`“${search.trim()}”不在会话名、摘要里，消息正文里也没有找到。`}
+                              {`“${trimmedSearch}”不在机器人、会话名、摘要或消息正文里。`}
                             </EmptyDescription>
                           </EmptyHeader>
                         </Empty>
                       </div>
                     ) : null}
-                    {contentSearch.isFetching &&
+                    {matchedBots.length > 0 ? (
+                      <>
+                        <div className="glass-sec" role="presentation">
+                          <span>{"机器人"}</span>
+                        </div>
+                        {matchedBots.map((bot) => (
+                          <div
+                            aria-selected={false}
+                            key={`bot-${bot.id}`}
+                            role="option"
+                            tabIndex={-1}
+                          >
+                            <SearchBotRow
+                              attention={attentionById.get(bot.id)}
+                              bot={bot}
+                              conversation={conversationTargetByBot.get(bot.id)}
+                              main={mainBot?.id === bot.id}
+                              selected={selectedBotId === bot.id}
+                            />
+                          </div>
+                        ))}
+                      </>
+                    ) : null}
+                    {matchedBots.length > 0 &&
+                    (visibleChannels.length > 0 ||
+                      extraHits.length > 0 ||
+                      contentSearch.isSearching) ? (
+                      <div className="glass-sec" role="presentation">
+                        <span>{"会话与消息"}</span>
+                      </div>
+                    ) : null}
+                    {contentSearch.isSearching &&
                     visibleChannels.length === 0 &&
                     extraHits.length === 0 ? (
                       <div className="px-2 py-3 text-[12px] text-muted-foreground">
@@ -996,10 +1210,12 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                     ) : null}
                     <AnimatePresence initial={false}>
                       {visibleChannels.map((channel) => {
-                        const hit = contentHits.find(
-                          (h) => h.channelId === channel.id,
-                        );
-                        if (hit) {
+                        const hit = contentHitByChannelId.get(channel.id);
+                        if (hit && hit.matchKind !== "metadata") {
+                          const resolvedAgentIds = resolveSearchHitAgentIds(
+                            hit,
+                            channel,
+                          );
                           return (
                             <motion.div
                               animate={{ opacity: 1 }}
@@ -1008,11 +1224,14 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                               initial={{ opacity: 0 }}
                               key={`hit-${channel.id}`}
                               role="option"
+                              tabIndex={-1}
                             >
                               <SearchHitRow
-                                agentIds={channel.agentIds}
-                                botName={botNameOf(
-                                  hit.agentId ?? channel.agentIds[0],
+                                agentIds={resolvedAgentIds}
+                                botName={resolveSearchHitBotName(
+                                  hit,
+                                  resolvedAgentIds,
+                                  botNameById,
                                 )}
                                 hit={{
                                   ...hit,
@@ -1038,25 +1257,33 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
                           </div>
                         );
                       })}
-                      {extraHits.map((hit) => (
-                        <motion.div
-                          animate={{ opacity: 1 }}
-                          aria-selected={false}
-                          exit={{ opacity: 0 }}
-                          initial={{ opacity: 0 }}
-                          role="option"
-                          key={`extra-${hit.channelId}-${hit.messageId ?? hit.snippet.slice(0, 12)}`}
-                        >
-                          <SearchHitRow
-                            botName={botNameOf(hit.agentId)}
-                            agentIds={
-                              channels.data?.find((c) => c.id === hit.channelId)
-                                ?.agentIds ?? []
-                            }
-                            hit={hit}
-                          />
-                        </motion.div>
-                      ))}
+                      {extraHits.map((hit) => {
+                        const resolvedAgentIds = resolveSearchHitAgentIds(
+                          hit,
+                          channelById.get(hit.channelId),
+                        );
+                        return (
+                          <motion.div
+                            animate={{ opacity: 1 }}
+                            aria-selected={false}
+                            exit={{ opacity: 0 }}
+                            initial={{ opacity: 0 }}
+                            role="option"
+                            tabIndex={-1}
+                            key={`extra-${hit.channelId}-${hit.messageId ?? hit.snippet.slice(0, 12)}`}
+                          >
+                            <SearchHitRow
+                              agentIds={resolvedAgentIds}
+                              botName={resolveSearchHitBotName(
+                                hit,
+                                resolvedAgentIds,
+                                botNameById,
+                              )}
+                              hit={hit}
+                            />
+                          </motion.div>
+                        );
+                      })}
                     </AnimatePresence>
                     <ChannelPagination query={channels} />
                   </SidebarGroup>

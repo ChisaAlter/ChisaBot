@@ -165,6 +165,7 @@
 | [157](#157-场景路由的管理员面dry-run决策日志与白盒工作台-ui2026-11-28)                                               | 场景路由 Dry-run 纯函数、有信号才落库的 30 天决策日志与白盒工作台场景编辑 UI                                               | 2026-11-28                                                                 |
 | [158](#158-默认实时插话1a-全列宽文档流2a-单回合过程槽与思考转圈根治2026-11-28)                               | 默认实时插话与四分支智能打断、1A 全列宽文档流、2A 单回合过程槽与思考转圈根治                                     | 2026-11-28                                                                 |
 | [159](#159-chisabot-chrome--edge-浏览器伴侣扩展与全端浏览器实时预览大卡2026-11-28)                             | ChisaBot Chrome / Edge 浏览器伴侣扩展（MV3 侧栏 / CDP 接管 / Shadow DOM HUD / 三档权限）与全端浏览器实时预览大卡      | 2026-11-28                                                                 |
+| [160](#160-侧栏搜索界面信任根治键盘高亮可见角色群聊深链分页外头像与防抖取消2026-12-01cb-157)                   | 侧栏搜索界面信任根治：键盘高亮、可见角色、群聊深链、分页外头像、机器人分组与防抖取消                               | 2026-12-01，CB-157                                                         |
 
 ## 0. 总原则
 
@@ -3336,3 +3337,16 @@ PG 全链路（建表幂等 / append / list / prune）。设置搜索锚点契�
   - `BrowserLiveCard`（`app/src/components/computer/browser-live-card.tsx`）与 `BrowserActivity`（`app/src/components/channels/browser-activity.tsx`）统一承载云端 `computer_*` 与本机扩展 `browser_*` 双源工具：顶部悬浮 `[data-surface="control"]` 角色头像动作徽章，主体 `[data-surface="bubble"]` 轻模糊大卡含 16:10 `[data-surface="inset"]` 实时缩略图（骨架 / Lightbox 放大 / 复用 `chat-shots` 持久化）、步骤折叠、高危审批卡槽与底部全宽「打开标签页」按钮；运行期间在 `ComposerDock` 正上方挂载单行 `BrowserStatusBar`（`🌐 浏览器 · <当前动作>`），回合结束平滑收起。在 §158 的 2A 单回合过程槽架构下，浏览器步骤仍聚合进唯一 WorkRow；每回合仅最新一组连续浏览器动作渲染一张 BrowserLiveCard，早先分组不重复出卡，调试模式仍可逐组查看。
   - 「设置 → 设备」新增 `ChromeExtensionCard`（`app/src/components/devices/chrome-extension-card.tsx`），提供异步状态机 ZIP 一键下载、一次性扩展绑定码（`createPairing("extension")`）、SHA-256 与三步安装说明，并在设备列表/详情页完整呈现扩展权限档位、跨端调度、受控标签数、审计记录与急停/撤销控制。
 - **构建与自动门禁**：根 `package.json` 接线 `bun run build:extension`（产出 `browser-extension/dist/` 与 `browser-extension/dist/chisabot-chrome-extension.zip`，临时 staging `finally` 回收）与 `bun run test:extension`；全套覆盖 `shared/browser-companion.test.ts`、`server/tests/formal-browser-companion.test.ts`（BFS 状态空间穷举 + 4 项变异体捕杀）、`server/tests/browser-companion.test.ts`、`app/tests/browser-live-card.test.tsx`、`browser-extension/tests/*` 及全仓 `bun run check` 零警告。
+
+---
+
+## 160. 侧栏搜索界面信任根治：键盘高亮、可见角色、群聊深链、分页外头像与防抖取消（2026-12-01，CB-157）
+
+问题：2026-12-01 网页审查与代码实证发现侧栏「搜索会话」（§57、CB-106）存在六处界面信任与链路断裂：① `styles.css` 使用 `#sidebar-search-results a[data-search-active]`，与 `sidebar-search-nav.ts` 实际挂载在 `[role="option"]` 上的属性不匹配，导致 `↑/↓` 键盘切换无可见高亮；② 服务端 `searchChannelMessages` 未过滤 `role`，将 `tool` / `system` / `activity` / `reasoning` 原始输出泄漏进摘要、挤占候选名额并生成无 `[data-message-id]` 锚点的死链；③ 服务端正文搜索经 `INNER JOIN chisabot_channel_mappings` 漏掉全部群聊 `group_messages`，且 `GroupChatView` 仅挂 `data-group-message-id` 与 `MessageFind` 查找的 `data-message-id` 不一致；④ 第 2 页以后服务端额外命中（`extraHits`）仅查本地第 1 页 `channels.data` 取头像导致空白头像；⑤ 搜索态隐藏机器人列表且服务端不搜 `c.name` / `c.summary` / 参与机器人名，搜尚无会话的机器人或第 2 页后标题命中误报「没有会话匹配您的搜索」；⑥ 前端零防抖且丢弃 React Query `AbortSignal`，每次按键全量扫库且旧请求无法中止。
+
+- **键盘高亮与导航契约（`app/src/styles.css`、`sidebar-search-field.tsx`、`sidebar-search-nav.ts`）**：高亮选择器统一命中 `#sidebar-search-results [role="option"][data-search-active]` 并配齐 `html.dark` 深色高亮与圆角描边（零 `:has()`、零 `!important`）；`SidebarSearchField` 按 `search.trim()` 判定搜索态；`Enter` 延续 CB-106 契约——打开当前高亮项，未按方向键时仅在唯一结果时直达，打开后同步清理 `data-search-active` 与 `aria-activedescendant`。
+- **服务端全范围可信检索（`server/src/channels/search.ts`）**：以 `channel_memberships` 严守成员权限并排除隐藏空草稿；1:1 线程 `LATERAL` 与 JS 层双重过滤 `role IN ('user', 'assistant')`；新增 `group_messages` `LATERAL` 覆盖当前用户可访问群聊正文；新增 `channel_agents` + `agents` 聚合返回完整 `agentIds` 并支持匹配 `c.name` / `c.summary` / `c.last_message` / 参与机器人名（元数据命中标 `matchKind: "metadata"`、`messageId: null`）。
+- **群聊深链锚点统一（`group-chat-view.tsx`、`focus-message.ts`）**：`GroupMessageRow`（用户与机器人行）同时挂载 `data-message-id` 与 `data-group-message-id`，`findMessageRow` 优先查 `data-message-id` 并兼容 `data-group-message-id`，群聊搜索命中点击 `?message=` 可直接滚动居中并触发 `.message-flash`。
+- **侧栏结果分组与分页外头像（`app-sidebar.tsx`）**：搜索态在 `#sidebar-search-results` 内先展示匹配的「机器人」分组（含尚无会话的机器人，复用 CB-151 目标解析直达既有会话或 `/channel/new?agent=`），再展示「会话与消息」分组；`SearchHitRow` 通过 `resolveSearchHitAgentIds` 优先取服务端 `hit.agentIds`、回落本地分页与 `hit.agentId`，彻底消除分页外与群聊空白头像，群聊无单一发言机器人时来源标「群聊」。
+- **200ms 防抖与 `AbortSignal` 取消（`app/src/lib/channels/search.ts`）**：经 `@/hooks` 的 `useTimeout`（零裸 `useEffect`）对服务端搜索防抖 200ms，将 React Query `signal` 透传至 `client()`；继续键入立即切离旧 `queryKey` 使旧查询失去 observer 从而同步中止在飞请求，且防抖窗口内不闪出上一查询的过期结果或误报空状态。
+- **回归验证**：`server/tests/channel-search-hit-meta.test.ts`、`app/tests/sidebar-search-nav.test.ts`、`app/tests/channel-search.test.ts`、`app/tests/sidebar-search-ui.test.tsx`、`app/tests/channel-pagination.test.tsx`、`app/tests/group-chat-view.test.tsx` 及全部前端/文档门禁测试。

@@ -204,7 +204,11 @@ const GroupMessageRow = memo(function GroupMessageRow({
 
   if (message.agentId === null) {
     return (
-      <Message align="end" data-group-message-id={message.id}>
+      <Message
+        align="end"
+        data-group-message-id={message.id}
+        data-message-id={message.id}
+      >
         <MessageContent>
           <MessageHeader className="justify-end gap-2">
             <span>{"你"}</span>
@@ -239,7 +243,11 @@ const GroupMessageRow = memo(function GroupMessageRow({
   const isFailed = message.status === "failed";
 
   return (
-    <Message align="start" data-group-message-id={message.id}>
+    <Message
+      align="start"
+      data-group-message-id={message.id}
+      data-message-id={message.id}
+    >
       <MessageAvatar className="bg-transparent">
         <BotAvatar
           agentId={botId}
