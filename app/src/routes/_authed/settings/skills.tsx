@@ -481,7 +481,22 @@ function SkillsPage() {
   );
 }
 
-function SkillImportDialog({
+/** 导入弹窗「填入示例 SKILL.md」默认 slug 与纯自然语言示例正文（DESIGN.md §69.3 / §75.2 / §46.2）。 */
+export const SKILL_IMPORT_DEMO_SLUG = "daily-standup-prep";
+
+export const SKILL_IMPORT_DEMO_MARKDOWN = [
+  "---",
+  `name: ${SKILL_IMPORT_DEMO_SLUG}`,
+  "description: 每日站会 / 晨会发言提纲快速整理",
+  "---",
+  "",
+  "# 每日站会发言提纲整理",
+  "",
+  "1. 回顾昨日完成事项与今天的日程安排，整理需要同步的关键进展。",
+  "2. 按「昨日完成 · 今日计划 · 风险与阻塞」三段式生成精炼的站会发言卡片。",
+].join("\n");
+
+export function SkillImportDialog({
   open,
   isAdmin = false,
   onOpenChange,
@@ -627,20 +642,10 @@ function SkillImportDialog({
             <Button
               data-testid="skill-import-fill-demo-btn"
               onClick={() => {
-                setMarkdown(
-                  [
-                    "---",
-                    "name: daily-standup-prep",
-                    "description: 每日站会 / 晨会发言提纲快速整理",
-                    "---",
-                    "",
-                    "# 每日站会发言提纲整理",
-                    "",
-                    "1. 调用 `calendar_list_events` 与 `memory_recall` 回顾昨日完成事项与今日会议安排。",
-                    "2. 按「昨日完成 · 今日计划 · 风险与阻塞」三段式生成精炼的站会发言卡片。",
-                  ].join("\n"),
+                setMarkdown(SKILL_IMPORT_DEMO_MARKDOWN);
+                setSlug((current) =>
+                  current.trim() ? current : SKILL_IMPORT_DEMO_SLUG,
                 );
-                setSlug("daily-standup-prep");
               }}
               size="sm"
               type="button"

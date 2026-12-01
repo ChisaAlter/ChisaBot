@@ -298,7 +298,6 @@ export function PersonalSourcesSection() {
                 sendPromptToChat(
                   navigate,
                   "请根据刚才的晨报与动态巡检结果，帮我梳理今天最优先的 3 项行动计划",
-                  briefModalTitle,
                 );
               }}
               size="sm"
