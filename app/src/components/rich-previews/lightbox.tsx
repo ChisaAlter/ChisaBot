@@ -6,15 +6,11 @@ import {
   IconZoomIn,
   IconZoomOut,
 } from "@tabler/icons-react";
-import {
-  useCallback,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { useWindowEvent } from "@/hooks";
+import { useImageLoadState, useWindowEvent } from "@/hooks";
 import { DURATION_MS, prefersReducedMotion } from "@/lib/motion";
+import { imageUnavailableMessage } from "./image-state";
 
 /**
  * 看大图（2026-10-13，聊天富预览；DESIGN.md §31）。
@@ -64,7 +60,6 @@ export function Lightbox({
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [closing, setClosing] = useState(false);
-  const [failed, setFailed] = useState<Record<number, boolean>>({});
   const closeRef = useRef<HTMLButtonElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
@@ -84,6 +79,19 @@ export function Lightbox({
   const justDragged = useRef(false);
   const count = images.length;
   const image = images[index];
+  const {
+    state: loadState,
+    imgRef: bindLoadImgRef,
+    onLoad: handleImgLoad,
+    onError: handleImgError,
+  } = useImageLoadState(image?.src ?? null);
+  const setImgNode = useCallback(
+    (node: HTMLImageElement | null) => {
+      imgRef.current = node;
+      bindLoadImgRef(node);
+    },
+    [bindLoadImgRef],
+  );
 
   const close = useCallback(() => {
     setClosing(true);
@@ -282,6 +290,7 @@ export function Lightbox({
       {/* biome-ignore lint/a11y/useKeyWithClickEvents: 点击空白背景关闭仅为鼠标便捷入口，键盘关闭由 Esc 键和顶部关闭按钮承担 */}
       <div
         className="rp-lightbox-stage"
+        data-load-state={loadState}
         data-zoomed={zoom > 1 || undefined}
         onClick={(event) => {
           if (justDragged.current) {
@@ -302,28 +311,44 @@ export function Lightbox({
         }}
         ref={stageRef}
       >
-        {failed[index] ? (
-          <p className="rp-lightbox-failed" role="note">
-            这张图片打不开了
+        {loadState === "failed" ? (
+          <p
+            className="rp-lightbox-failed"
+            data-testid="rp-lightbox-failed"
+            role="note"
+          >
+            {imageUnavailableMessage([image.name], 1, "这张图片打不开了")}
           </p>
         ) : (
-          <img
-            alt={image.alt || image.name || "图片"}
-            className={
-              hasSwitched.current
-                ? "rp-lightbox-img ch-content-enter"
-                : "rp-lightbox-img"
-            }
-            decoding="async"
-            draggable={false}
-            key={image.src}
-            onError={() => setFailed((f) => ({ ...f, [index]: true }))}
-            ref={imgRef}
-            src={image.src}
-            style={{
-              transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
-            }}
-          />
+          <>
+            {loadState === "loading" ? (
+              <span
+                aria-hidden
+                className="rp-lightbox-loading"
+                data-testid="rp-lightbox-loading"
+              >
+                {"正在加载原图…"}
+              </span>
+            ) : null}
+            <img
+              alt={image.alt || image.name || "图片"}
+              className={
+                hasSwitched.current
+                  ? "rp-lightbox-img ch-content-enter"
+                  : "rp-lightbox-img"
+              }
+              decoding="async"
+              draggable={false}
+              key={image.src}
+              onError={handleImgError}
+              onLoad={handleImgLoad}
+              ref={setImgNode}
+              src={image.src}
+              style={{
+                transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
+              }}
+            />
+          </>
         )}
       </div>
       {count > 1 ? (

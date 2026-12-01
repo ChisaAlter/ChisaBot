@@ -66,6 +66,7 @@ import {
 import { WorkerResultRow } from "@/components/chat/worker-card";
 import { JUMP_TO_TOOL_CALL } from "@/components/computer/activity-jump";
 import { ActivityJumpButton } from "@/components/computer/activity-jump-button";
+import { imageUnavailableMessage } from "@/components/rich-previews/image-state";
 import {
   FileCard,
   HiddenMarkdownImage,
@@ -103,6 +104,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import {
   useElementEvent,
   useExternalConnection,
+  useImageLoadState,
   useWindowEvent,
 } from "@/hooks";
 import { approvalInboxOptions } from "@/lib/approvals";
@@ -2485,7 +2487,6 @@ export function isServableAttachmentUrl(url: string): boolean {
 }
 
 function SentAttachmentTile({ attachment }: { attachment: SentAttachment }) {
-  const [failedToLoad, setFailedToLoad] = useState(false);
   const { filename, modality, url } = attachment;
   /*
    * An off-site url is treated as a missing file, whatever kind of file it says it is.
@@ -2508,7 +2509,13 @@ function SentAttachmentTile({ attachment }: { attachment: SentAttachment }) {
     url,
     servable && modality === "document",
   );
-  const unavailable = failedToLoad || gone || !servable;
+  const {
+    state: imageState,
+    imgRef,
+    onLoad,
+    onError,
+  } = useImageLoadState(servable && modality === "image" ? url : null);
+  const unavailable = imageState === "failed" || gone || !servable;
 
   /*
    * ABSENCE IS DECIDED BEFORE MODALITY IS, and that ordering is the whole point of this block
@@ -2548,13 +2555,22 @@ function SentAttachmentTile({ attachment }: { attachment: SentAttachment }) {
 
   return (
     <AttachmentLightbox filename={filename} url={url}>
-      <img
-        alt={filename ? `附件：${filename}` : "附件"}
-        className="size-32 rounded-xl object-cover"
-        decoding="async"
-        onError={() => setFailedToLoad(true)}
-        src={url}
-      />
+      <span
+        aria-busy={imageState === "loading" ? true : undefined}
+        className="rp-sent-thumb relative block size-32 overflow-hidden rounded-xl"
+        data-load-state={imageState}
+        data-surface="inset"
+      >
+        <img
+          alt={filename ? `附件：${filename}` : "附件"}
+          className="size-32 rounded-xl object-cover"
+          decoding="async"
+          onError={onError}
+          onLoad={onLoad}
+          ref={imgRef}
+          src={url}
+        />
+      </span>
     </AttachmentLightbox>
   );
 }
@@ -2570,7 +2586,7 @@ function SentAttachmentTile({ attachment }: { attachment: SentAttachment }) {
  * and "this attachment" is the honest way to refer to a thing whose name we never had.
  */
 function unavailableSentence(filename?: string): string {
-  return filename ? `看不到「${filename}」了。` : "此附件不可用。";
+  return imageUnavailableMessage([filename], 1, "此附件不可用。");
 }
 
 /**
@@ -2608,9 +2624,9 @@ export function LightboxPicture({
   filename?: string;
   url: string;
 }) {
-  const [failedToLoad, setFailedToLoad] = useState(false);
+  const { state, imgRef, onLoad, onError } = useImageLoadState(url);
 
-  if (failedToLoad) {
+  if (state === "failed") {
     return (
       /*
        * `note` rather than `alert`, for the reason the tile's own missing card gives at length: an
@@ -2629,13 +2645,26 @@ export function LightboxPicture({
   }
 
   return (
-    <img
-      alt={filename ?? "附件"}
-      className="max-h-[88svh] max-w-[92vw] rounded-lg object-contain"
-      decoding="async"
-      onError={() => setFailedToLoad(true)}
-      src={url}
-    />
+    <span
+      aria-busy={state === "loading" ? true : undefined}
+      className="rp-lightbox-picture"
+      data-load-state={state}
+    >
+      {state === "loading" ? (
+        <span aria-hidden className="rp-lightbox-loading">
+          {"正在加载原图…"}
+        </span>
+      ) : null}
+      <img
+        alt={filename ?? "附件"}
+        className="max-h-[88svh] max-w-[92vw] rounded-lg object-contain"
+        decoding="async"
+        onError={onError}
+        onLoad={onLoad}
+        ref={imgRef}
+        src={url}
+      />
+    </span>
   );
 }
 

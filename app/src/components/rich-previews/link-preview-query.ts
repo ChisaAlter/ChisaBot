@@ -187,6 +187,17 @@ async function fetchPreview(url: string): Promise<LinkPreviewData> {
   return clean;
 }
 
+/** 服务端截图/转存异步进行中（`imagePending`）的最大轮询次数（每次 2.5s，约 30s）；达上限后停止轮询并由 UI 收敛至退化态。 */
+export const PREVIEW_PENDING_POLL_MAX = 12;
+
+/** 读取某链接在 `previewClient` 中的已刷新次数（与 `previewQuery` 的 `refetchInterval` 上限共用单一真相）。 */
+export function previewPollCount(url: string): number {
+  return (
+    previewClient.getQueryState<LinkPreviewData>(["link-preview", url])
+      ?.dataUpdateCount ?? 0
+  );
+}
+
 export function previewQuery(url: string) {
   return {
     queryKey: ["link-preview", url] as const,
@@ -200,7 +211,8 @@ export function previewQuery(url: string) {
     refetchInterval: (query: {
       state: { data?: LinkPreviewData; dataUpdateCount: number };
     }) =>
-      query.state.data?.imagePending && query.state.dataUpdateCount < 12
+      query.state.data?.imagePending &&
+      query.state.dataUpdateCount < PREVIEW_PENDING_POLL_MAX
         ? 2500
         : false,
   };

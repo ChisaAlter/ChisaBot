@@ -110,4 +110,56 @@ describe("ImagePile reserves the box from given dims before the image loads", ()
     expect(img.style.width).toBe("240px");
     expect(img.style.aspectRatio.replace(/\s/g, "")).toBe("4/3");
   });
+  test("cache-hit image (complete && naturalWidth > 0 on mount) switches immediately to loaded and releases 240px box", () => {
+    const src = "/api/chat-files/cache-hit-800x600";
+    const origComplete = Object.getOwnPropertyDescriptor(
+      HTMLImageElement.prototype,
+      "complete",
+    );
+    const origWidth = Object.getOwnPropertyDescriptor(
+      HTMLImageElement.prototype,
+      "naturalWidth",
+    );
+    const origHeight = Object.getOwnPropertyDescriptor(
+      HTMLImageElement.prototype,
+      "naturalHeight",
+    );
+    Object.defineProperty(HTMLImageElement.prototype, "complete", {
+      configurable: true,
+      get: () => true,
+    });
+    Object.defineProperty(HTMLImageElement.prototype, "naturalWidth", {
+      configurable: true,
+      get: () => 800,
+    });
+    Object.defineProperty(HTMLImageElement.prototype, "naturalHeight", {
+      configurable: true,
+      get: () => 600,
+    });
+    try {
+      const { container } = render(<ImagePile images={[{ src }]} />);
+      const button = container.querySelector(".rp-image-single")!;
+      const img = container.querySelector("img")!;
+      expect(button.getAttribute("data-load-state")).toBe("loaded");
+      expect(img.style.width).toBe("318px");
+      expect(img.style.aspectRatio.replace(/\s/g, "")).toBe("800/600");
+      expect(rememberedImageSize(src)).toEqual({ width: 800, height: 600 });
+    } finally {
+      if (origComplete) {
+        Object.defineProperty(HTMLImageElement.prototype, "complete", origComplete);
+      } else {
+        Reflect.deleteProperty(HTMLImageElement.prototype, "complete");
+      }
+      if (origWidth) {
+        Object.defineProperty(HTMLImageElement.prototype, "naturalWidth", origWidth);
+      } else {
+        Reflect.deleteProperty(HTMLImageElement.prototype, "naturalWidth");
+      }
+      if (origHeight) {
+        Object.defineProperty(HTMLImageElement.prototype, "naturalHeight", origHeight);
+      } else {
+        Reflect.deleteProperty(HTMLImageElement.prototype, "naturalHeight");
+      }
+    }
+  });
 });

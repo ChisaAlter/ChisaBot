@@ -166,6 +166,7 @@
 | [158](#158-默认实时插话1a-全列宽文档流2a-单回合过程槽与思考转圈根治2026-11-28)                               | 默认实时插话与四分支智能打断、1A 全列宽文档流、2A 单回合过程槽与思考转圈根治                                     | 2026-11-28                                                                 |
 | [159](#159-chisabot-chrome--edge-浏览器伴侣扩展与全端浏览器实时预览大卡2026-11-28)                             | ChisaBot Chrome / Edge 浏览器伴侣扩展（MV3 侧栏 / CDP 接管 / Shadow DOM HUD / 三档权限）与全端浏览器实时预览大卡      | 2026-11-28                                                                 |
 | [160](#160-侧栏搜索界面信任根治键盘高亮可见角色群聊深链分页外头像与防抖取消2026-12-01cb-157)                   | 侧栏搜索界面信任根治：键盘高亮、可见角色、群聊深链、分页外头像、机器人分组与防抖取消                               | 2026-12-01，CB-157                                                         |
+| [161](#161-聊天与生成式界面图片占位与退化统一状态机2026-12-01)                                                   | 聊天与生成式界面图片占位与退化统一状态机：五态模型、缓存/预失败竞态、外链转存骨架与退化、生成式 UI 与生图中断收敛     | 2026-12-01，CB-158                                                         |
 
 ## 0. 总原则
 
@@ -771,7 +772,7 @@ Hark 令牌写在 `styles.css` 开头的 `html:root` / `html.dark`（特异度 0
 
 - **链接卡**（2026-10-14 已由 §48 替换：只有单独一行的链接出卡、紧凑 64px 卡、兜底卡；下面是旧版）：一条消息最多 3 张（`MAX_LINK_CARDS`），代码块里的链接不算。卡宽 `min(320px, 100%)`，`--glass-1` 底、`--stroke` 边、`--r-md` 圆角；有图时图在上（1.91:1，`object-fit: cover`，截图从顶部对齐），下面是「图标 站点名 · 域名」一行（12px，`--ink-3`）+ 标题两行截断（14px，500）；没有图时多一行两行截断的描述。悬停上浮 1px + `--glass-2`。加载中是同尺寸骨架（`sky-skel-*`），不跳版。取不到预览就不画卡，正文里的链接照常可点。
 - **预览数据只走服务器**：`GET /api/link-preview?url=`（`server/src/link-preview/`）抓页面、读 og / twitter / title，图片和图标由服务器下载转存（`/api/link-preview/asset/:id`），浏览器从不直连第三方。og:image 失败会重试一次；再没有就请 agent-computer `POST /preview-shot` 截一张 1200×630（独立无痕 Chromium，所有请求经 `guardedFetch` 代取，内网 / 本机 / 元数据地址一律拒绝，见 `shared/net/ssrf.ts`）。截图期间卡片图位是骨架。
-- **图片**：消息里的 Markdown 图片不内联画（`components={{ img: HiddenMarkdownImage }}`，和别的 markdown 渲染器叠加），统一收进正文下方：1 张 = 单图卡（最大 320×300，按比例）；2 张以上 = **一摞**（176×132 白边卡片轻微错角叠放，左下角「🖼 N」计数，超过 4 张最后一张显示「+N」）。桌面悬停 / 键盘聚焦摊开，手机第一次轻点只摊开、再点才打开；摊开间距按容器宽度算，窄栏（≤300px 容器缩到 144×108）和手机都不出界。
+- **图片**：消息里的 Markdown 图片不内联画（`components={{ img: HiddenMarkdownImage }}`，和别的 markdown 渲染器叠加），统一收进正文下方：1 张 = 单图卡（最大 320×300，按比例）；2 张以上 = **一摞**（176×132 白边卡片轻微错角叠放，左下角「🖼 N」计数，超过 4 张最后一张显示「+N」）。桌面悬停 / 键盘聚焦摊开，手机第一次轻点只摊开、再点才打开；摊开间距按容器宽度算，窄栏（≤300px 容器缩到 144×108）和手机都不出界。（外链图解析骨架、失败退化与多图部分失败规范见 §161。）
 - **看大图**（`lightbox.tsx`）：全屏深色玻璃（`rgba(8,12,22,.82)` + blur），顶栏「序号 / 总数 + 图片说明（alt 优先，其次文件名）」和 放大 / 缩小 / 下载 / 关闭；左右箭头和键盘 ← → 切换，Esc 或点空白关闭；双击在 1× / 2.5× 间切，滚轮和 ＋－ 缩放到 1–4×，放大后可拖动；底部圆点指示。手机隐藏左右箭头，靠左右滑动。打开时焦点在关闭键，关闭后回到原处，背后页面不滚动。计算机截图卡也用同一个看大图。
 - **文件卡**：图标（按扩展名着色：PDF 红、表格绿、压缩包黄、其他蓝）+ 文件名一行截断 + 「类型 · 大小」+ 圆形下载按钮；宽 `min(300px, 100%)`。用户消息里的附件在气泡上方右对齐，链接卡在气泡下方。
 - 动效 150–300ms（`rp-in` 上浮淡入）；`prefers-reduced-motion` 下只淡入、不位移。浅色 / 深色都用 Skyglass 令牌，深色下一摞的白边降到 85% 亮度。
@@ -784,7 +785,7 @@ Hark 令牌写在 `styles.css` 开头的 `html:root` / `html.dark`（特异度 0
 
 **组件（新增 20 个，共 37 个）**
 - 数据可视化：`Chart`（line / area / bar，最多 3 条，渐变填充、单调曲线不冲过头、悬停 / 按住显示数值的玻璃提示、横轴标签抽样、首尾刻度）、`Sparkline`（迷你走势，自动涨绿跌红，末端点呼吸）、`Ring`（进度环 / 甜甜圈 + 图例）、`Gauge`（半圆仪表，warnAt / dangerAt 自动变色）、`HeatStrip`（一条在线率 / 日历格贡献）。`Metric` 新增 `spark`（数字下的迷你走势）。全部手写 SVG，不引图表库。
-- 媒体与身份：`Hero`（封面图 + 渐变遮罩，没图用语义色渐变；可带大数字）、`Avatar`（头像 / logo，失败显示首字 + 按名字定色，右下状态点）、`Link`（网站自己的 favicon + 域名 + 标题 + 摘要 + 缩略图；不走第三方图标服务）、`Icon`（语义色图标块）。图标为 Tabler 的 103 个子集（`ICON_NAMES`），认不出的名字不画。
+- 媒体与身份：`Hero`（封面图 + 渐变遮罩，没图用语义色渐变；可带大数字）、`Avatar`（头像 / logo，失败显示首字 + 按名字定色，右下状态点）、`Link`（网站自己的 favicon + 域名 + 标题 + 摘要 + 缩略图；不走第三方图标服务）、`Icon`（语义色图标块）。图标为 Tabler 的 103 个子集（`ICON_NAMES`），认不出的名字不画。（`Image` 组件加载骨架、失败退化与禁开空灯箱契约见 §161。）
 - 状态：`Status`（彩色状态点，可呼吸 + 名称 + 右侧细节）、`Delta`（▲▼ 涨跌胶囊，`invert` 反色）、`Badge` 新增 `dot / pulse / icon`。`Metric` 新增 `variant: "tinted"`（按 tone 着色的渐变磁贴 + 图标 + 角落光斑）、`caption`、`icon`；`delta` 改成 ▲▼ 胶囊。
 - 结构：`Tabs`（分段开关 / 下划线标签，滑块 220ms 跟随，←→ 键切换）、`Carousel`（横滑、吸附、两端渐隐、悬停才出现左右按钮，触屏不显示）、`Timeline`（竖线节点，最新一个实心）、`KeyValue`（左标签右数值，可着色 / 等宽 / 复制 / 链接）、`Accordion`（grid-rows 0fr→1fr 展开）、`Separator` 可带中间小字、`Card` / `Heading` 可带图标、`Card` 带 tone 时右上角淡淡的语义色光晕。
 - 实时：`Countdown`（天时分秒，浏览器里每秒走）、`Clock`（IANA 时区）、`RelativeTime` 与 `List` / `Timeline` 的 ISO `time`（「3 分钟前」，一分钟内每 15 秒、一小时内每分钟重算）。整页共用一个 250ms 定时器（`useNow`），按需要的粒度才重渲染。
@@ -1281,7 +1282,7 @@ Jun：GitHub 仓库链接要出 Hark 那种大卡（上半部是图、标题两�
 - **上传**（机器人聊天）：输入框 ＋（只有这一项时直接打开选文件，不弹一项的菜单）、拖进聊天（中文提示「松手上传」）、粘贴都行，单个 ≤ 20 MB，最多同时传 3 个。文件先 POST `/api/chat-files`，存成一行 `chisabot_chat_files`（字节在库里、按人隔离），同时写进这个机器人工作区 `uploads/<文件名>`（撞名加 `-2`）。消息里只放 `/api/chat-files/<id>`：用户气泡上方按 §31 显示图片（一摞 / 看大图）或文件卡；模型那边由 attachment-parts 当 `cf:` 引用按人读取——图片给原图，小文本给内容，PDF / Office / 压缩包给一句「已保存在工作区 uploads/…，可以用 pdftotext 等处理」。
 - **文件卡**（§31 的 `FileCard` 加强）：本站位图把类型图标换成 36px 缩略图，点缩略图或文件名开看大图（同一个 Lightbox，有下载）；PDF 多一个「预览」（眼睛图标）打开玻璃弹窗，里面是浏览器自带阅读器；下载按钮对聊天文件加 `?download=1` 强制附件。服务端只对 png/jpeg/gif/webp/pdf 内联，其他（含 SVG、HTML）一律 `application/octet-stream` 附件 + `nosniff` + 沙箱 CSP。
 - **机器人工具**（`server/src/chat-files/`）：`file_share {path, title?}` 把工作区文件交给用户（快照一份进库，聊天里出文件卡；不要贴路径或 workspace.local 链接）；`chat_files_recent` 列最近的上传 / 生成；`image_generate {prompt, aspect_ratio?}`、`image_edit {prompt, source?, aspect_ratio?}`（source = 文件 id / `/api/chat-files/…` / 工作区路径，不写 = 这个聊天最近一张图）。生成 / 改好的图存进库 + 工作区 `images/<时间>-<提示词>.png`。工具结果最后一行 `⟦chisabot:files⟧[…]` 给网页画卡，模型读前面那句人话。后台刷新面板的回合不给这些工具。
-- **画图卡**（`lib/conversations/chat-file-tools.tsx`，render-only）：进行中 = 和成图同画幅的玻璃骨架（最宽 320px），一道蓝色光泽从左扫到右（只动 transform，减少动效时不扫）+ 居中小胶囊「🖼 正在画图… / 正在改图…」；完成 = §31 单图卡（点开看大图、下载），失败不画卡，由机器人用话说明。
+- **画图卡**（`lib/conversations/chat-file-tools.tsx`，render-only）：进行中 = 和成图同画幅的玻璃骨架（最宽 320px），一道蓝色光泽从左扫到右（只动 transform，减少动效时不扫）+ 居中小胶囊「🖼 正在画图… / 正在改图…」；完成 = §31 单图卡（点开看大图、下载），失败不画卡，由机器人用话说明。（回合中断/停止终态收敛与 `image_generate_multi` / `video_generate` 字典补全见 §161。）
 - **设置 → 图片生成**（`/admin/images`，管理员，左栏「模型」组）：开关「允许机器人生成图片」（默认关；关着时机器人拿不到画图工具，会告诉用户请管理员打开）；接口类型 MiniMax（image-01，`/v1/image_generation`，修改 = 主体参考图生成，不是逐像素修图）或 OpenAI 兼容（`/v1/images/generations` + `/v1/images/edits`，gpt-image、new-api / One API 等）；接口地址、生成模型、修改模型（留空同生成）、API 密钥（加密存，只显示末四位；留空时 MiniMax 沿用部署环境变量 MINIMAX_API_KEY，或 OPENAI_BASE_URL 指向 minimax 时的 OPENAI_API_KEY）。「检查（不生成图片）」：MiniMax 发空提示词看鉴权，OpenAI 兼容读 /models，都不花钱。
 
 ## 57. 导航收敛：一个私人助手只需要一套导航（2026-10-14）
@@ -1892,7 +1893,7 @@ CB-050。审计里「推荐三款 2000 元以内的降噪耳机」画成纯文�
      - 存法：独立小表 `chisabot_image_dims(key, width, height)`（开机 / 第一次用时 `CREATE TABLE IF NOT EXISTS`，不动 `attachments` / `chisabot_chat_files` 的结构），键 `a:<附件 id>`、`cf:<聊天文件 id>`、`lp:<链接预览资源 id>`。上传附件、聊天上传 / 机器人画图 / 改图 / file_share、链接预览转存图片时当场记下。
      - 旧图：读对话时缺记录的现算（从原表读前 256 KB，不够再读整张），存上；读不出 / 已删的记 0×0 不再算、不往外给。一次最多现算 64 张。
      - 给出去（只加字段，旧客户端不看）：附件上传的回答加 `width` / `height`，作曲框写进消息 part 的 `metadata`；读存储（`GET /api/conversations/threads/:id/messages`）和接入回放（RUN_STARTED 的消息、MESSAGES_SNAPSHOT、TOOL_CALL_RESULT）里，图片 part 的 `metadata.width/height`、工具结果文件清单（`⟦chisabot:files⟧`）每项的 `width/height` 都补上——只改发给浏览器的那份，存储不改；链接预览回答加 `imageWidth` / `imageHeight`。安卓原生客户端读同样的字段。
-     - 网页：`ImagePile` 单张图有宽高就直接写 `width`（按 318×300 的上限缩）+ `aspect-ratio`，图片没到时框就在（底色是卡片的玻璃色），到了不推开下面；也记进页面内的尺寸表，正文里同一张图也能留框。没有宽高的（第三方图片没转存成功等）仍走上一条「当场回到底部」。叠成一摞的图卡和链接卡缩略图本来就是固定尺寸，不受影响。
+     - 网页：`ImagePile` 单张图有宽高就直接写 `width`（按 318×300 的上限缩）+ `aspect-ratio`，图片没到时框就在（底色是卡片的玻璃色），到了不推开下面；也记进页面内的尺寸表，正文里同一张图也能留框。没有宽高的（第三方图片没转存成功等）仍走上一条「当场回到底部」。叠成一摞的图卡和链接卡缩略图本来就是固定尺寸，不受影响。（浏览器内存缓存命中立即释放占位框与预失败竞态规则见 §161。）
 4. **不重复读**：打开时读存储已经读到左栏「最后一句」时，接入后不再为它连读三遍；机器人资料 / 模型 30 秒、组件 5 秒、插件 15 秒内切回来不重读（mutation 照旧让它失效，轮询照旧）。
 5. **接入回放瘦身**（`slimReplay`，`server/src/local-conversations.ts`）：回放里每一轮 RUN_STARTED 只带前面没出现过的消息，context / tools 发空数组。AG-UI 客户端回放时本来就只用它还没有的消息、不看 context / tools，所以得到的消息列表完全一样（`server/tests/slim-replay.test.ts` 用 `defaultApplyEvents` 对比）。只改接入回放，不改存储，不改正在跑的那一轮的实时事件。
 
@@ -3350,3 +3351,25 @@ PG 全链路（建表幂等 / append / list / prune）。设置搜索锚点契�
 - **侧栏结果分组与分页外头像（`app-sidebar.tsx`）**：搜索态在 `#sidebar-search-results` 内先展示匹配的「机器人」分组（含尚无会话的机器人，复用 CB-151 目标解析直达既有会话或 `/channel/new?agent=`），再展示「会话与消息」分组；`SearchHitRow` 通过 `resolveSearchHitAgentIds` 优先取服务端 `hit.agentIds`、回落本地分页与 `hit.agentId`，彻底消除分页外与群聊空白头像，群聊无单一发言机器人时来源标「群聊」。
 - **200ms 防抖与 `AbortSignal` 取消（`app/src/lib/channels/search.ts`）**：经 `@/hooks` 的 `useTimeout`（零裸 `useEffect`）对服务端搜索防抖 200ms，将 React Query `signal` 透传至 `client()`；继续键入立即切离旧 `queryKey` 使旧查询失去 observer 从而同步中止在飞请求，且防抖窗口内不闪出上一查询的过期结果或误报空状态。
 - **回归验证**：`server/tests/channel-search-hit-meta.test.ts`、`app/tests/sidebar-search-nav.test.ts`、`app/tests/channel-search.test.ts`、`app/tests/sidebar-search-ui.test.tsx`、`app/tests/channel-pagination.test.tsx`、`app/tests/group-chat-view.test.tsx` 及全部前端/文档门禁测试。
+
+---
+
+## 161. 聊天与生成式界面图片占位与退化统一状态机（2026-12-01）
+
+针对聊天富预览、外链 Markdown 图片转存、生成式 UI（`json-render`）、生图/文件工具与聊天附件缩略图六处长期存在的占位缺失、失败静默消失、缓存/预失败竞态与中断动画滞留问题（CB-158），建立全站唯一的图片占位与退化状态机：
+
+1. **统一五态模型与诚实退化文案（`app/src/components/rich-previews/image-state.ts`）**：
+   - 全站图片槽位收敛为统一五态 `ImageLoadState = "resolving" | "loading" | "loaded" | "failed" | "interrupted"`。
+   - 全站失败文案统一经 `imageUnavailableMessage` / `imagePartialFailedMessage` 生成（供 `ImagePile`、`SentAttachmentTile`、`LightboxPicture`、`Lightbox` 共用）：单图保留文件名（`看不到「name」了。`，无名按语境退化为 `看不到这张附件了。` / `此附件不可用。`），多图全失败列前 2 个有效文件名与总数，多图部分失败保留剩余图片并在下方紧跟紧凑缺失提示 `.rp-images-partial-note`（`role="note"`），绝不静默缩减。
+   - **外链 Markdown 图片永不静默蒸发且绝不自动直连第三方（更新 §31）**：保留 `HiddenMarkdownImage` 严守隐私与 SSRF 红线；`useResolvedImages` 与 `previewQuery` 共用 `PREVIEW_PENDING_POLL_MAX = 12` 单一轮询上限，将每条外链图结构化映射为 `resolving` / `ready` / `failed`：`resolving` 原位展示锁定 `UNKNOWN_IMAGE_BOX`（`240px / 4:3`）的 `.rp-image-resolving` 骨架；`failed`（错误 / 无图 / 非 `direct` / 达到轮询上限仍 `imagePending`）展示 `.rp-image-fallback` 可见退化卡（`role="note"`、`data-surface="inset"`，含 `alt || hostOf(url)`、「图片无法加载」与用户主动点击的新标签页原页外链）；转存成功且无 `title` 时保留 Markdown `alt` 作名称。
+2. **浏览器 `img.complete` 缓存命中与预失败竞态守卫（`app/src/hooks/use-image-load-state.ts`，更新 §83.2）**：
+   - 收口至 `app/src/hooks/` 复用 `useExternalConnection`（全仓零裸 `useEffect`），`src` 变化时当帧自动重置为 `"loading"`，不继承旧 URL 状态。
+   - `detectSettledImageElement` 判定：`complete && naturalWidth > 0 && naturalHeight > 0` 立即切 `"loaded"` 并记录尺寸释放 `240px` 占位框；`complete && naturalWidth === 0 && Boolean(currentSrc)` 仅在 `performance.getEntriesByName(currentSrc).length > 0`（已真实发起并结算请求）时切 `"failed"`，绝不误杀视口外尚未拉取的 `loading="lazy"` 图片与 `happy-dom` 默认元素。
+   - `SinglePileImage`、`PileCardMedia`、`Lightbox`（放大拖拽态 `[data-dragging]` 恒覆盖 `transition: none`）、`RenderImage`、`SentAttachmentTile` 图片分支与 `LightboxPicture` 统一接入 `useImageLoadState`。
+3. **生成式 UI `RenderImage` 退化禁开空灯箱与生图工具中断收敛（更新 §32 / §56）**：
+   - `RenderImage`（`app/src/lib/conversations/json-render/registry.tsx`）加载态包裹 `.jr-image-frame[data-load-state="loading"][data-surface="inset"]`（无 `aspect` 锁 `min-height: 160px` 防塌陷，有 `aspect` 锁 `--jr-aspect`）；`onError` 后移除 `<img>` 与 `cursor-zoom-in` 按钮、强制禁止渲染 `<Lightbox>`，展示 `.jr-image-fallback`（继承 `has-aspect` 比例，有 `href` 保留原页外链）；不安全地址保持 `.jr-image-blocked[role="note"][data-surface="inset"]`。
+   - `ImageToolCard` 与 `FileToolCard`（`app/src/lib/conversations/chat-file-tools.tsx`）直接消费 `ToolTurnEndedContext`：回合已结束且无结果时绝不渲染 `.cf-image-pending` / `.cf-file-pending` 扫光动画，收敛为静态 `.cf-image-interrupted`（`role="note"`、`data-surface="inset"`）；`tool-renderers.ts` 的 `UNFINISHED` 字典补齐 `image_generate_multi: "画图"` 与 `video_generate: "生成视频"`。
+4. **纯 CSS `[data-surface="inset"]` 零模糊骨架扫光与 0 CLS 约束（对齐 §153 / §154）**：
+   - 全部加载骨架与退化卡片统一标 `data-surface="inset"`（零 `backdrop-filter` 嵌套模糊），在 `glass` / `clear` / `solid` 三档材质与六套主题自动保持清晰对比度；零 `:has()` / `group-has-*`。
+   - 扫光统一复用合成层 `@keyframes img-sheen`（仅动画 `transform: translateX(...)`），在 `prefers-reduced-motion: reduce`、`html[data-resizing]`、`html[data-motion-rest="1"]` 与 `html[data-perf="on"]` / `perf-noblur.css` 中关闭动画并保留温和底色（严禁切黑底）。
+- **回归验证**：`app/tests/image-load-state.test.tsx`、`app/tests/image-dims.test.tsx`、`app/tests/image-pile-deck.test.tsx`、`app/tests/transcript-attachments.test.tsx`、`app/tests/user-image-thumbs.test.tsx` 与全仓架构门禁。

@@ -5,6 +5,7 @@ import {
   IconCheck,
   IconCircleCheck,
   IconInfoCircle,
+  IconPhotoOff,
   IconX,
 } from "@tabler/icons-react";
 import {
@@ -17,7 +18,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { useResizeObserver, useTimeout } from "@/hooks";
+import { useImageLoadState, useResizeObserver, useTimeout } from "@/hooks";
 import { LinkCard, LinkCardStack } from "@/components/rich-previews/link-card";
 import { Lightbox } from "@/components/rich-previews/lightbox";
 import { ImagePile } from "@/components/rich-previews/rich-previews";
@@ -345,6 +346,13 @@ function RenderImage({
   const [open, setOpen] = useState(false);
   const safeSrc = safeRenderImageSrc(src);
   const safeLink = safeHttp(href);
+  const { state, imgRef, onLoad, onError } = useImageLoadState(safeSrc, {
+    onFailed: () => setOpen(false),
+  });
+  const canLightbox = Boolean(safeSrc) && state !== "failed";
+  const label = alt.trim();
+  const fallbackLabel = label ? `无法加载图片：${label}` : "图片无法加载";
+
   return (
     <figure
       className={cn(
@@ -359,38 +367,79 @@ function RenderImage({
           : undefined
       }
     >
-      {safeSrc ? (
-        safeLink ? (
-          <ActionArea className="jr-image-a" item={{ href: safeLink }}>
-            <img
-              alt={alt}
-              decoding="async"
-              loading="lazy"
-              referrerPolicy="no-referrer"
-              src={safeSrc}
-            />
-          </ActionArea>
-        ) : (
-          <button
-            aria-label={`查看图片${alt ? `：${alt}` : ""}`}
-            className="jr-image-a w-full cursor-zoom-in border-0 bg-transparent p-0 text-left"
-            onClick={() => setOpen(true)}
-            type="button"
+      {!safeSrc ? (
+        <div className="jr-image-blocked" data-surface="inset" role="note">
+          {"图片地址不安全，已隐藏"}
+        </div>
+      ) : state === "failed" ? (
+        <div
+          className="jr-image-fallback"
+          data-surface="inset"
+          data-testid="jr-image-fallback"
+          role="note"
+        >
+          <span aria-hidden className="jr-image-fallback-ico">
+            <IconPhotoOff className="size-5" />
+          </span>
+          <span className="jr-image-fallback-text">{fallbackLabel}</span>
+          {safeLink ? (
+            <ActionArea
+              affordance="inline"
+              className="jr-image-fallback-link"
+              item={{ href: safeLink }}
+            >
+              {"打开原页"}
+            </ActionArea>
+          ) : null}
+        </div>
+      ) : safeLink ? (
+        <ActionArea className="jr-image-a" item={{ href: safeLink }}>
+          <span
+            aria-busy={state === "loading" ? true : undefined}
+            className="jr-image-frame"
+            data-load-state={state}
+            data-surface="inset"
           >
             <img
               alt={alt}
               decoding="async"
               loading="lazy"
+              onError={onError}
+              onLoad={onLoad}
+              ref={imgRef}
               referrerPolicy="no-referrer"
               src={safeSrc}
             />
-          </button>
-        )
+          </span>
+        </ActionArea>
       ) : (
-        <div className="jr-image-blocked">{"图片地址不安全，已隐藏"}</div>
+        <button
+          aria-label={`查看图片${alt ? `：${alt}` : ""}`}
+          className="jr-image-a w-full cursor-zoom-in border-0 bg-transparent p-0 text-left"
+          onClick={() => setOpen(true)}
+          type="button"
+        >
+          <span
+            aria-busy={state === "loading" ? true : undefined}
+            className="jr-image-frame"
+            data-load-state={state}
+            data-surface="inset"
+          >
+            <img
+              alt={alt}
+              decoding="async"
+              loading="lazy"
+              onError={onError}
+              onLoad={onLoad}
+              ref={imgRef}
+              referrerPolicy="no-referrer"
+              src={safeSrc}
+            />
+          </span>
+        </button>
       )}
       {caption ? <figcaption>{caption}</figcaption> : null}
-      {open && safeSrc ? (
+      {open && canLightbox && safeSrc ? (
         <Lightbox
           images={[{ src: safeSrc, alt, name: caption || alt }]}
           onClose={() => setOpen(false)}
