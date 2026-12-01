@@ -54,7 +54,7 @@ ChisaBot 有两种「发布」：
 | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
 | 推送 `v*` 标签，或 workflow_dispatch 填 `tag`                                         | 通用版：PC 安装包 + Android APK 发到 GitHub Release；首次运行让用户填服务器地址，从 GitHub Releases 更新                                         |
 | workflow_dispatch 不填 `tag`，填 `server_url` / `update_feed` / `android_update_feed` | **只构建**自建版（预填自己的服务器地址和更新源）作为 artifact，自己发布到自己的静态目录                                                          |
-| `signed_apk_url` + `signed_apk_sha256`                                                | 仓库没配 Android 签名 Secrets 时：离线签好的通用版 APK 地址，Release 用它代替未签名 APK（sha256 不一致就失败）                                   |
+| `signed_apk_url` + `signed_apk_sha256`                                                | 仅作未配置 4 个 `ANDROID_*` Secrets 时的离线签名兜底参数：提供离线签好的通用版 APK 地址，Release 用它代替未签名 APK（sha256 不一致就失败）；仓库已配好 Secrets 时默认走 CI 内 Keystore 自动签名，无需填写 |
 | `mac_runner`（`workflow_dispatch` 可选）                                              | 在白名单（`macos-15-intel` / `macos-15` / `macos-26-intel` / `macos-26`）内指定 macOS 主构建池，自动配对跨架构容灾备池；默认 `macos-15-intel` |
 
 **macOS 固定双池与跨架构自动容灾**：
@@ -64,9 +64,11 @@ ChisaBot 有两种「发布」：
 - 两个 macOS job 共享本地复合 Action `.github/actions/build-pc-mac/action.yml`（经 `$/` 自仓库语法引用），保持双架构 `.dmg`/`.zip`/`.blockmap`、`app.asar` 校验、外壳指纹盖章与 `latest-mac.yml` sha512 自检为单一真相源。
 - `pc-sign`（`environment: pc-release`）按主/备池结果精准拉取未签名 macOS 产物，并继续严格执行 Windows + macOS Ed25519 签名、验签、`--tamper-check` 与 `release` 阶段的 `check-release-assets.mjs --expect-signed` 全端资产校验，零安全放宽。
 
-推荐顺序（仓库没有签名 Secrets 时）：只构建 dispatch → 下载 artifact → 在自己的机器上用同一把签名密钥签两份 APK →
-带 `tag` + `signed_apk_url` 的 dispatch 出 Release → 用只构建的自建版 artifact 更新自己的更新源（核对 `latest.yml` 的 sha512）。
-签名密钥绝不进仓库；CI 内签名需要仓库所有者配 4 个 `ANDROID_*` Secrets（CB-032）。服务器端的更新源目录、签名与上传步骤见 [ops/client-release.md](ops/client-release.md)。
+**Android CI 内签名（默认生效）与离线兜底**：
+
+- 仓库已配置 4 个 `ANDROID_*` Secrets（`ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`）时，`release.yml` 默认直接走 CI 内 Keystore 自动签名（已在 `v0.1.206` / `v0.1.207` 正式生效，见 CB-032）；推送 `v*` 标签或直接 `workflow_dispatch` 即可产出已签名的通用版 / 自建版 APK，无需填写 `signed_apk_url`。
+- `signed_apk_url` + `signed_apk_sha256` 仅作为未配置 4 个 `ANDROID_*` Secrets 时的离线兜底参数：只构建 dispatch → 下载 artifact → 在本机用同一把签名密钥签两份 APK → 带 `tag` + `signed_apk_url` + `signed_apk_sha256` 的 dispatch 出 Release → 用自建版 artifact 更新自己的更新源（核对 `latest.yml` 的 sha512）。
+- 签名密钥绝不进仓库；服务器端的更新源目录、签名与上传步骤见 [ops/client-release.md](ops/client-release.md)。
 
 ### 3.3 PC 外壳指纹与「重新安装」
 
