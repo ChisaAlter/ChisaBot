@@ -15,6 +15,11 @@ import {
   snapshotSince,
 } from "../../shared/connect-snapshot";
 import {
+  readMessageCreatedAt,
+  stampMessageCreatedAt,
+  withMessageCreatedAt,
+} from "../../shared/message-timestamp";
+import {
   isStoppedEmptyReplyId,
   STOPPED_EMPTY_REPLY_TEXT,
   stoppedEmptyReplyMessageId,
@@ -68,6 +73,7 @@ import {
 } from "./conversations/wire-events";
 import type { Database } from "./db/client";
 import { imageDimsFor } from "./image-dims";
+import { messageTimestampsFor } from "./message-timestamps";
 import {
   GENERIC_FAILURE,
   publicError,
@@ -220,6 +226,86 @@ export function mergeConversationMessages(
     messages.push(message);
   }
   return messages;
+}
+
+/**
+ * 为本轮新入库消息同源盖服务端权威 UTC ISO 时间戳（CB-160）：
+ * - 已落库的 `stored` 消息绝不改写；
+ * - 同一 `messageId` 在 `incoming` 与 `visible` 上获得完全相同的字符串，避免 `prepareConversationMessages`
+ *   的 `JSON.stringify` 比对把正常用户消息误判进 `privateIds`。
+ */
+export function stampTurnInputMessages(
+  stored: readonly Message[],
+  incoming: readonly Message[],
+  visible: readonly Message[],
+  options: {
+    canonicalInbox?: ReadonlyMap<string, Message>;
+    now?: () => string;
+  } = {},
+): { incoming: Message[]; visible: Message[] } {
+  const storedIds = new Set(stored.map((message) => message.id));
+  const stampedAtById = new Map<string, string>();
+  const now = options.now ?? (() => new Date().toISOString());
+  let turnTimestamp: string | undefined;
+  const resolveTimestamp = (id: string): string => {
+    const existing = stampedAtById.get(id);
+    if (existing) return existing;
+    const inboxTimestamp = readMessageCreatedAt(
+      options.canonicalInbox?.get(id),
+    );
+    let resolved = inboxTimestamp;
+    if (!resolved) {
+      if (!turnTimestamp) turnTimestamp = now();
+      resolved = turnTimestamp;
+    }
+    stampedAtById.set(id, resolved);
+    return resolved;
+  };
+  const stampList = (list: readonly Message[]): Message[] =>
+    list.map((message) => {
+      if (storedIds.has(message.id)) return message;
+      if (message.role !== "user" && message.role !== "assistant") {
+        return message;
+      }
+      return withMessageCreatedAt(message, resolveTimestamp(message.id));
+    });
+  const stampedIncoming = stampList(incoming);
+  const stampedVisible =
+    visible === incoming ? stampedIncoming : stampList(visible);
+  return { incoming: stampedIncoming, visible: stampedVisible };
+}
+
+/** 将本轮 `TEXT_MESSAGE_START` 权威时间贴回待落库的 `assistant` 消息，确保流式与存储完全一致。 */
+export function applyAssistantTimestamps(
+  messages: readonly Message[],
+  createdAtById: ReadonlyMap<string, string>,
+): Message[] {
+  if (createdAtById.size === 0) return messages as Message[];
+  let changed = false;
+  const next = messages.map((message) => {
+    if (message.role !== "assistant") return message;
+    const createdAt = createdAtById.get(message.id);
+    if (!createdAt) return message;
+    const stamped = withMessageCreatedAt(message, createdAt);
+    if (stamped !== message) changed = true;
+    return stamped;
+  });
+  return changed ? next : (messages as Message[]);
+}
+
+function eventWithCreatedAt(event: BaseEvent, createdAt: string): BaseEvent {
+  if (readMessageCreatedAt(event) === createdAt) return event;
+  const record = event as BaseEvent & { metadata?: unknown };
+  const existingMeta =
+    record.metadata &&
+    typeof record.metadata === "object" &&
+    !Array.isArray(record.metadata)
+      ? (record.metadata as Record<string, unknown>)
+      : undefined;
+  return {
+    ...event,
+    metadata: { ...existingMeta, createdAt },
+  } as BaseEvent;
 }
 
 /** A handoff's full task goes to the model, while only its optional summary joins the transcript. */
@@ -581,8 +667,10 @@ export async function closeInterruptedRun(
       [threadId],
     );
     if (!thread) return false;
-    const rows = await tx.unsafe<EventRow[]>(
-      "SELECT sequence,event FROM chisabot_local_events WHERE thread_id=$1 AND run_id=$2 ORDER BY sequence",
+    const rows = await tx.unsafe<
+      (EventRow & { created_at?: Date | string | null })[]
+    >(
+      "SELECT sequence,event,created_at FROM chisabot_local_events WHERE thread_id=$1 AND run_id=$2 ORDER BY sequence",
       [threadId, runId],
     );
     if (!rows.length) return false;
@@ -593,20 +681,43 @@ export async function closeInterruptedRun(
     });
     const finalizer = createRunEventFinalizer();
     for (const row of rows) finalizer.observe(row.event);
+    const finalizedAt = new Date().toISOString();
     const appended = finalizer.finalize({
       interruptionMessage,
     });
-    for (const event of appended) {
-      const written = await tx.unsafe<EventRow[]>(
-        "INSERT INTO chisabot_local_events(thread_id,run_id,event) VALUES($1,$2,$3::text::jsonb) RETURNING sequence,event",
+    for (const rawEvent of appended) {
+      const event =
+        rawEvent.type === EventType.TEXT_MESSAGE_START &&
+        !readMessageCreatedAt(rawEvent)
+          ? eventWithCreatedAt(rawEvent, finalizedAt)
+          : rawEvent;
+      const written = await tx.unsafe<
+        (EventRow & { created_at?: Date | string | null })[]
+      >(
+        "INSERT INTO chisabot_local_events(thread_id,run_id,event) VALUES($1,$2,$3::text::jsonb) RETURNING sequence,event,created_at",
         [threadId, runId, JSON.stringify(event)],
       );
       rows.push(...written);
+    }
+    const eventCreatedAtById = new Map<string, string>();
+    for (const row of rows) {
+      if (row.event.type !== EventType.TEXT_MESSAGE_START) continue;
+      const messageId = (row.event as BaseEvent & { messageId?: unknown })
+        .messageId;
+      if (typeof messageId !== "string" || !messageId) continue;
+      if (eventCreatedAtById.has(messageId)) continue;
+      const rowIso =
+        readMessageCreatedAt(row.event) ??
+        (row.created_at && Number.isFinite(new Date(row.created_at).getTime())
+          ? new Date(row.created_at).toISOString()
+          : undefined);
+      if (rowIso) eventCreatedAtById.set(messageId, rowIso);
     }
     const coverage = BigInt(thread.snapshot_sequence ?? 0);
     const suffix = rows.filter((row) => BigInt(row.sequence) > coverage);
     const last = suffix.at(-1);
     if (last) {
+      const priorMessageIds = new Set(thread.messages.map((m) => m.id));
       const replay = new SavedConversationReplay({
         threadId,
         initialMessages: thread.messages,
@@ -614,13 +725,37 @@ export async function closeInterruptedRun(
       });
       await replay.restore(
         runId,
-        suffix.map((row) => row.event),
+        suffix.map((row) => {
+          if (row.event.type !== EventType.TEXT_MESSAGE_START) return row.event;
+          if (readMessageCreatedAt(row.event)) return row.event;
+          const messageId = (row.event as BaseEvent & { messageId?: unknown })
+            .messageId;
+          const createdAt =
+            (typeof messageId === "string"
+              ? eventCreatedAtById.get(messageId)
+              : undefined) ??
+            (row.created_at &&
+            Number.isFinite(new Date(row.created_at).getTime())
+              ? new Date(row.created_at).toISOString()
+              : undefined);
+          return createdAt
+            ? eventWithCreatedAt(row.event, createdAt)
+            : row.event;
+        }),
+      );
+      const persistedMessages = applyAssistantTimestamps(
+        replay.messages,
+        eventCreatedAtById,
+      ).map((message) =>
+        !priorMessageIds.has(message.id) && message.role === "assistant"
+          ? stampMessageCreatedAt(message, () => finalizedAt)
+          : message,
       );
       await tx.unsafe(
         "UPDATE chisabot_local_threads SET messages=$2::text::jsonb,state=$3::text::jsonb,snapshot_sequence=$4::bigint,updated_at=now() WHERE id=$1",
         [
           threadId,
-          JSON.stringify(replay.messages),
+          JSON.stringify(persistedMessages),
           JSON.stringify(replay.state),
           String(last.sequence),
         ],
@@ -1728,6 +1863,7 @@ class PostgresAgentRunner implements ConversationRunner {
     let maxCommittedOrder = 0;
     const finalizer = createRunEventFinalizer();
     const newMessages: Message[] = [];
+    const assistantCreatedAt = new Map<string, string>();
     let prepared = prepareConversationMessages([], [], []);
     let inputPrepared = false;
     /** 段与段之间扣下的 RUN_FINISHED：还要接着跑就丢掉，最后一段的才发出去。 */
@@ -1895,6 +2031,31 @@ class PostgresAgentRunner implements ConversationRunner {
       }
       // Every RUN_ERROR — runtime, provider, interruption — is redacted before it is stored or sent.
       let deferredStopSummaryBase: string | undefined;
+      if (event.type === EventType.TEXT_MESSAGE_START) {
+        const start = event as BaseEvent & { messageId?: unknown };
+        if (typeof start.messageId === "string" && start.messageId.length > 0) {
+          const createdAt =
+            assistantCreatedAt.get(start.messageId) ??
+            readMessageCreatedAt(start) ??
+            new Date().toISOString();
+          assistantCreatedAt.set(start.messageId, createdAt);
+          event = eventWithCreatedAt(event, createdAt);
+        }
+      } else if (
+        event.type === EventType.MESSAGES_SNAPSHOT &&
+        assistantCreatedAt.size > 0
+      ) {
+        const snapshotEvent = event as BaseEvent & { messages?: unknown };
+        if (Array.isArray(snapshotEvent.messages)) {
+          const stamped = applyAssistantTimestamps(
+            snapshotEvent.messages as Message[],
+            assistantCreatedAt,
+          );
+          if (stamped !== snapshotEvent.messages) {
+            event = { ...snapshotEvent, messages: stamped } as BaseEvent;
+          }
+        }
+      }
       if (event.type === EventType.RUN_ERROR) {
         const failure = event as BaseEvent & {
           code?: unknown;
@@ -2060,7 +2221,10 @@ class PostgresAgentRunner implements ConversationRunner {
               threadId,
               entry.runId,
               prepared.project(
-                weaveMessages(checkpoint.messages, checkpoint.injections),
+                applyAssistantTimestamps(
+                  weaveMessages(checkpoint.messages, checkpoint.injections),
+                  assistantCreatedAt,
+                ),
               ),
               prepared.sanitize(checkpoint.state),
               checkpoint.sequence,
@@ -2070,7 +2234,9 @@ class PostgresAgentRunner implements ConversationRunner {
     };
     /** 推一张带插话的完整快照给界面（幂等：同 id 的消息替换，不会重复）。 */
     const pushSnapshot = (messages: readonly Message[]) => {
-      const snapshot = structuredClone(woven(messages)) as Message[];
+      const snapshot = structuredClone(
+        applyAssistantTimestamps(woven(messages), assistantCreatedAt),
+      ) as Message[];
       return emit({
         type: EventType.MESSAGES_SNAPSHOT,
         messages: snapshot,
@@ -2159,11 +2325,11 @@ class PostgresAgentRunner implements ConversationRunner {
             delivery.status === "completed"
               ? `${WORKER_RESULT_MARKER}bgtool:${delivery.toolCallId}:done⟧\n后台只读工具「${delivery.toolName}」已完成，真实结果如下：\n${trimmed}`
               : `${WORKER_RESULT_MARKER}bgtool:${delivery.toolCallId}:failed⟧\n后台只读工具「${delivery.toolName}」执行失败：${delivery.error ?? trimmed}`;
-          const message = {
+          const message = stampMessageCreatedAt({
             id: `bgtool:${delivery.toolCallId}`,
             role: "user",
             content: text,
-          } as Message;
+          } as Message);
           const inserted = await this.inbox
             .enqueue({
               threadId,
@@ -2215,11 +2381,16 @@ class PostgresAgentRunner implements ConversationRunner {
           !base.some((message) => isStoppedEmptyReplyId(message.id)) &&
           !stoppedTurnHasAnswer(base, noticeId)
         ) {
-          const notice = {
-            id: noticeId,
-            role: "assistant",
-            content: STOPPED_EMPTY_REPLY_TEXT,
-          } as Message;
+          const noticeCreatedAt = new Date().toISOString();
+          assistantCreatedAt.set(noticeId, noticeCreatedAt);
+          const notice = withMessageCreatedAt(
+            {
+              id: noticeId,
+              role: "assistant",
+              content: STOPPED_EMPTY_REPLY_TEXT,
+            } as Message,
+            noticeCreatedAt,
+          );
           const merged = mergeConversationMessages(base, [notice]);
           if (closed) closed = merged;
           else agent.setMessages(merged);
@@ -2227,6 +2398,7 @@ class PostgresAgentRunner implements ConversationRunner {
             type: EventType.TEXT_MESSAGE_START,
             messageId: noticeId,
             role: "assistant",
+            metadata: { createdAt: noticeCreatedAt },
           } as BaseEvent);
           await emit({
             type: EventType.TEXT_MESSAGE_CONTENT,
@@ -2286,7 +2458,12 @@ class PostgresAgentRunner implements ConversationRunner {
         await this.store.snapshot(
           threadId,
           entry.runId,
-          prepared.project(woven(closed ?? agent.messages)),
+          prepared.project(
+            applyAssistantTimestamps(
+              woven(closed ?? agent.messages),
+              assistantCreatedAt,
+            ),
+          ),
           prepared.sanitize(
             entry.stopped ? structuredClone(latestState) : agent.state,
           ),
@@ -2353,12 +2530,30 @@ class PostgresAgentRunner implements ConversationRunner {
         // End those wire streams before rebuilding the same messages from DSH's durable state.
         const lifecycles = createEventLifecycles();
         const previous = await this.store.database.$client.unsafe<
-          { event: BaseEvent }[]
+          { event: BaseEvent; created_at?: Date | string | null }[]
         >(
-          "SELECT event FROM chisabot_local_events WHERE thread_id=$1 AND run_id=$2 AND event->>'type' IN (SELECT jsonb_array_elements_text($3::text::jsonb)) ORDER BY sequence",
+          "SELECT event, created_at FROM chisabot_local_events WHERE thread_id=$1 AND run_id=$2 AND event->>'type' IN (SELECT jsonb_array_elements_text($3::text::jsonb)) ORDER BY sequence",
           [threadId, entry.runId, JSON.stringify(lifecycles.eventTypes)],
         );
-        for (const { event } of previous) lifecycles.accept(event);
+        for (const { event, created_at } of previous) {
+          if (event.type === EventType.TEXT_MESSAGE_START) {
+            const messageId = (event as BaseEvent & { messageId?: unknown })
+              .messageId;
+            if (
+              typeof messageId === "string" &&
+              messageId &&
+              !assistantCreatedAt.has(messageId)
+            ) {
+              const iso =
+                readMessageCreatedAt(event) ??
+                (created_at && Number.isFinite(new Date(created_at).getTime())
+                  ? new Date(created_at).toISOString()
+                  : undefined);
+              if (iso) assistantCreatedAt.set(messageId, iso);
+            }
+          }
+          lifecycles.accept(event);
+        }
         for (const event of lifecycles.closeStreams()) await emit(event);
       }
       // Read after claiming so a prior run finishing during acquisition cannot leave stale history.
@@ -2518,6 +2713,11 @@ class PostgresAgentRunner implements ConversationRunner {
               .map((message) => message.id)
           : [],
       );
+      const stampedTurn = stampTurnInputMessages(stored, incoming, visible, {
+        canonicalInbox,
+      });
+      incoming = stampedTurn.incoming;
+      visible = stampedTurn.visible;
       prepared = prepareConversationMessages(
         stored,
         incoming,
@@ -2792,7 +2992,10 @@ class PostgresAgentRunner implements ConversationRunner {
             ? await this.inbox.claim(threadId, entry.runId)
             : [];
         if (!more.length) break;
-        const base = woven(agent.messages);
+        const base = applyAssistantTimestamps(
+          woven(agent.messages),
+          assistantCreatedAt,
+        );
         for (const claimed of more) {
           entry.injections.push({
             message: claimed.message,
@@ -3171,6 +3374,7 @@ class PostgresAgentRunner implements ConversationRunner {
           }
         }
         const dims = imageDimsFor(this.store.database);
+        const timestamps = messageTimestampsFor(this.store.database);
         /*
          * Track B：长对话压力——全量 annotate 上千条再一次塞进浏览器仍会拖住 `/run`。
          * 先按条数/体积封顶，只给最近一段标宽高；完整历史仍走 GET .../messages。
@@ -3200,7 +3404,10 @@ class PostgresAgentRunner implements ConversationRunner {
             }),
           );
         }
-        const messages = await dims.annotateMessages(capped.messages);
+        const messages = await timestamps.annotateMessages(
+          request.threadId,
+          await dims.annotateMessages(capped.messages),
+        );
         if (!streamRunId) {
           syntheticStreamRunId = `connect:${request.threadId}:${crypto.randomUUID()}`;
           streamRunId = syntheticStreamRunId;
@@ -3867,9 +4074,15 @@ export async function createLocalConversations(
           const hasBefore = url.searchParams.has("before");
           const hasFrom = url.searchParams.has("from");
           const dims = imageDimsFor(database);
+          const timestamps = messageTimestampsFor(database);
+          const annotateRead = async <T>(list: readonly T[]): Promise<T[]> =>
+            timestamps.annotateMessages(
+              threadId,
+              await dims.annotateMessages(list),
+            );
           if (!hasSince && !hasCursor && !hasTail && !hasBefore && !hasFrom) {
             return Response.json({
-              messages: await dims.annotateMessages(rawMessages),
+              messages: await annotateRead(rawMessages),
             });
           }
           const since = url.searchParams.get("since");
@@ -3901,7 +4114,7 @@ export async function createLocalConversations(
             const { messages: pageMessages, ...pageMeta } = page;
             payload = {
               ...pageMeta,
-              messages: await dims.annotateMessages(pageMessages),
+              messages: await annotateRead(pageMessages),
             };
           } else {
             const windowed =
@@ -3911,7 +4124,7 @@ export async function createLocalConversations(
               const page = tailMessagesPage(windowed, tail);
               if (page.hasMore) {
                 windowPayload = {
-                  messages: await dims.annotateMessages(page.messages),
+                  messages: await annotateRead(page.messages),
                   total: page.total,
                   partial: true,
                   hasMore: true,
@@ -3924,7 +4137,7 @@ export async function createLocalConversations(
             if (windowPayload) {
               payload = windowPayload;
             } else {
-              const annotated = await dims.annotateMessages(windowed);
+              const annotated = await annotateRead(windowed);
               payload = {
                 ...messagesDelta(annotated, since, cursor),
               };
@@ -4153,12 +4366,16 @@ export async function createLocalConversations(
         if (alreadyInTranscript?.found)
           return Response.json({ queued: true, status: "read" });
         const deliveryMode = explicitMode ?? "steer";
-        const message = await resolveInboxMessage(
+        const resolvedInbox = await resolveInboxMessage(
           database,
           actorId,
           row.agent_id,
           parsed.data,
           [...new Set((body.skillIds as string[]) ?? [])],
+        );
+        const message = withMessageCreatedAt(
+          resolvedInbox,
+          new Date().toISOString(),
         );
         try {
           await inbox.enqueue({

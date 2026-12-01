@@ -1,4 +1,5 @@
 import type { Message } from "@ag-ui/core";
+import { readMessageCreatedAt } from "../../../../shared/message-timestamp";
 
 /**
  * 同步服务器存的对话记录时的增量合并（配合服务器 GET …/threads/:id/messages?since=&cursor=）。
@@ -58,6 +59,7 @@ function isMessage(value: unknown): value is Message {
 function sameContent(a: Message, b: Message): boolean {
   if (a === b) return true;
   if (a.id !== b.id) return false;
+  if (readMessageCreatedAt(a) !== readMessageCreatedAt(b)) return false;
   const left = (a as { content?: unknown }).content;
   const right = (b as { content?: unknown }).content;
   if (left === right) return true;

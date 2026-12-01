@@ -200,6 +200,11 @@ import {
   REFUSAL_MARKER,
   toolResultFailed,
 } from "@/lib/plugins/tool-result";
+import {
+  formatAbsoluteTime,
+  relativeTime,
+  useRelativeNow,
+} from "@/lib/relative-time";
 import { probeRemoteFile } from "@/lib/rich-previews/files";
 import { collapseScheduleRuns } from "@/lib/schedule-fired";
 import { cn } from "@/lib/utils";
@@ -1763,11 +1768,44 @@ function MemoryPills({ items }: { items: readonly MemoryPillItem[] }) {
   );
 }
 
+function MessageTimestampText({
+  absolute,
+  createdAt,
+}: {
+  absolute: string;
+  createdAt: string;
+}) {
+  const now = useRelativeNow();
+  return (
+    <time className="chat-msg-time" dateTime={createdAt} title={absolute}>
+      {relativeTime(createdAt, now)}
+    </time>
+  );
+}
+
+/**
+ * 1:1 消息时间戳叶子组件（CB-160）：
+ * - 内部订阅全局单 60s 共享时钟 `useRelativeNow()`，时钟推进时仅刷新本叶子文本，
+ *   外层 `TranscriptMessage` / `TranscriptAttachments` / `LiveBotBubbles` 0 次重渲染；
+ * - 无合法 `createdAt` 时返回 `null`（不订阅时钟、不占空位）。
+ */
+export const MessageTimestamp = memo(function MessageTimestamp({
+  createdAt,
+}: {
+  createdAt?: string | undefined;
+}) {
+  if (!createdAt) return null;
+  const absolute = formatAbsoluteTime(createdAt);
+  if (!absolute) return null;
+  return <MessageTimestampText absolute={absolute} createdAt={createdAt} />;
+});
+
 type TranscriptMessageProps = {
   animate?: boolean | undefined;
   /** 这是最后一轮的回答：下面带「重新生成」（DESIGN.md §67）。 */
   canRegenerate?: boolean;
   commandNames?: string;
+  createdAt?: string | undefined;
   delay: number;
   /** 用户自己发的一条：下面带「编辑」，点了气泡原地变编辑框（DESIGN.md §67）。 */
   editable?: boolean;
@@ -1781,6 +1819,8 @@ type TranscriptMessageProps = {
   text: string;
   /** 1A 单回合唯一操作栏：仅回合最后一段助手正文为 true。 */
   showActions?: boolean | undefined;
+  /** CB-160：回合末段助手正文流式首帧起即占稳底部 26px 元信息条槽位，实现流式结束 0px 跳动。 */
+  showTimestamp?: boolean | undefined;
   /** 复制按钮使用的整回合正文（多段回复合并复制）。 */
   copyText?: string | undefined;
   /** compactTurns：开场一句 / 过程话 / 结果。 */
@@ -1849,7 +1889,7 @@ function sameMemories(
   });
 }
 
-function sameTranscriptMessage(
+export function sameTranscriptMessage(
   prev: TranscriptMessageProps,
   next: TranscriptMessageProps,
 ): boolean {
@@ -1858,6 +1898,7 @@ function sameTranscriptMessage(
     prev.canRegenerate === next.canRegenerate &&
     prev.commandNames === next.commandNames &&
     prev.copyText === next.copyText &&
+    prev.createdAt === next.createdAt &&
     prev.delay === next.delay &&
     prev.editable === next.editable &&
     prev.messageId === next.messageId &&
@@ -1865,6 +1906,7 @@ function sameTranscriptMessage(
     prev.replyToText === next.replyToText &&
     prev.role === next.role &&
     prev.showActions === next.showActions &&
+    prev.showTimestamp === next.showTimestamp &&
     prev.text === next.text &&
     prev.tone === next.tone &&
     sameSentAttachments(prev.attachments, next.attachments) &&
@@ -1905,12 +1947,13 @@ const LiveBotBubbles = memo(function LiveBotBubbles({
   );
 });
 
-const TranscriptMessage = memo(function TranscriptMessage({
+export const TranscriptMessage = memo(function TranscriptMessage({
   animate = false,
   attachments,
   canRegenerate = false,
   commandNames = "",
   copyText,
+  createdAt,
   delay,
   editable = false,
   memories,
@@ -1919,6 +1962,7 @@ const TranscriptMessage = memo(function TranscriptMessage({
   replyToText,
   role,
   showActions = false,
+  showTimestamp = false,
   text,
   tone,
 }: TranscriptMessageProps) {
@@ -2064,26 +2108,53 @@ const TranscriptMessage = memo(function TranscriptMessage({
             <MemoryPills items={memories} />
           ) : null}
           {isUser && messageId ? <ReadMark messageId={messageId} /> : null}
-          {isUser ? (
-            editable && messageId ? (
-              <div className="chat-msg-actions" data-align="end">
-                {/* biome-ignore lint/a11y/useValidAriaRole: role 是组件自己的 prop（消息作者），不是 ARIA role */}
-                <QuoteReplyAction
-                  messageId={messageId}
-                  role="user"
-                  text={said}
-                />
-                <EditAction onEdit={() => setEditing(true)} />
-                <WithdrawAction messageId={messageId} />
+          {(() => {
+            const hasTimestamp = Boolean(
+              createdAt && formatAbsoluteTime(createdAt),
+            );
+            if (isUser) {
+              const showUserActions = Boolean(editable && messageId);
+              if (!showUserActions && !hasTimestamp) return null;
+              return (
+                <div className="chat-msg-footer" data-align="end">
+                  {showUserActions && messageId ? (
+                    <div className="chat-msg-actions" data-align="end">
+                      {/* biome-ignore lint/a11y/useValidAriaRole: role 是组件自己的 prop（消息作者），不是 ARIA role */}
+                      <QuoteReplyAction
+                        messageId={messageId}
+                        role="user"
+                        text={said}
+                      />
+                      <EditAction onEdit={() => setEditing(true)} />
+                      <WithdrawAction messageId={messageId} />
+                    </div>
+                  ) : null}
+                  {hasTimestamp ? (
+                    <MessageTimestamp createdAt={createdAt} />
+                  ) : null}
+                </div>
+              );
+            }
+            const showBotActions = Boolean(showActions && text.trim());
+            const showBotTimestamp = Boolean(
+              showTimestamp && hasTimestamp && text.trim(),
+            );
+            if (!showBotActions && !showBotTimestamp) return null;
+            return (
+              <div className="chat-msg-footer" data-align="start">
+                {showBotTimestamp ? (
+                  <MessageTimestamp createdAt={createdAt} />
+                ) : null}
+                {showBotActions ? (
+                  <CopyMessage
+                    messageId={messageId}
+                    text={copyText ?? text}
+                    extra={canRegenerate ? <RegenerateAction /> : null}
+                  />
+                ) : null}
               </div>
-            ) : null
-          ) : !showActions || !text.trim() ? null : (
-            <CopyMessage
-              messageId={messageId}
-              text={copyText ?? text}
-              extra={canRegenerate ? <RegenerateAction /> : null}
-            />
-          )}
+            );
+          })()}
         </Arriving>
       </MessageContent>
     </MessageRow>
@@ -2180,6 +2251,7 @@ const ATTACHMENT_URL_PREFIX = attachmentUrl("");
  */
 type AttachmentRowProps = {
   attachments: readonly SentAttachment[];
+  createdAt?: string | undefined;
   delay: number;
   messageId?: string | undefined;
   standalone?: boolean | undefined;
@@ -2209,6 +2281,7 @@ export function sameAttachmentRow(
   next: AttachmentRowProps,
 ): boolean {
   if (
+    previous.createdAt !== next.createdAt ||
     previous.delay !== next.delay ||
     previous.messageId !== next.messageId ||
     previous.standalone !== next.standalone
@@ -2220,11 +2293,13 @@ export function sameAttachmentRow(
 
 export const TranscriptAttachments = memo(function TranscriptAttachments({
   attachments,
+  createdAt,
   delay,
   messageId,
   standalone = false,
 }: AttachmentRowProps) {
   const [editing, setEditing] = useState(false);
+  const hasTimestamp = Boolean(createdAt && formatAbsoluteTime(createdAt));
   if (standalone && editing && messageId) {
     return (
       <MessageRow align="end">
@@ -2244,12 +2319,19 @@ export const TranscriptAttachments = memo(function TranscriptAttachments({
       <MessageContent>
         <Arriving delay={delay}>
           <AttachmentTiles attachments={attachments} />
-          {standalone && messageId ? (
+          {standalone && (messageId || hasTimestamp) ? (
             <>
-              <ReadMark messageId={messageId} />
-              <div className="chat-msg-actions" data-align="end">
-                <EditAction onEdit={() => setEditing(true)} />
-                <WithdrawAction messageId={messageId} />
+              {messageId ? <ReadMark messageId={messageId} /> : null}
+              <div className="chat-msg-footer" data-align="end">
+                {messageId ? (
+                  <div className="chat-msg-actions" data-align="end">
+                    <EditAction onEdit={() => setEditing(true)} />
+                    <WithdrawAction messageId={messageId} />
+                  </div>
+                ) : null}
+                {hasTimestamp ? (
+                  <MessageTimestamp createdAt={createdAt} />
+                ) : null}
               </div>
             </>
           ) : null}
@@ -4255,6 +4337,7 @@ function ChatTranscriptImpl({
           canRegenerate={item.id === regenerateId}
           commandNames={commandNames}
           copyText={compact.turnCopyText.get(item.id)}
+          createdAt={item.createdAt}
           delay={delays.delayFor(item.id, index, items.length)}
           editable={
             isPersonSentMessage(item.role, item.text) &&
@@ -4266,6 +4349,7 @@ function ChatTranscriptImpl({
           replyToText={compact.replyTo.get(item.id)?.text}
           role={item.role}
           showActions={compact.endsResponse.has(item.id)}
+          showTimestamp={compact.footerAnchors.has(item.id)}
           text={item.text}
           tone={compact.tone.get(item.id)}
         />
@@ -4287,6 +4371,7 @@ function ChatTranscriptImpl({
           return (
             <TranscriptAttachments
               attachments={item.attachments}
+              createdAt={item.createdAt}
               delay={delays.delayFor(item.id, index, items.length)}
               messageId={parentId}
               standalone={standalone}
@@ -4590,6 +4675,8 @@ export function compactTurns(
   liveKey: string | null;
   /** 1A 单回合唯一操作栏：仅每回合最后一段可见助手正文归属此集合。 */
   endsResponse: Set<string>;
+  /** CB-160：每回合末段可见助手正文（无论流式或已完成），从首帧起占稳 26px 元信息条防流式结束跳动。 */
+  footerAnchors: Set<string>;
   /** 每回合终段操作栏复制时使用的完整正文（合并该回合可见回答段）。 */
   turnCopyText: Map<string, string>;
 } {
@@ -4607,6 +4694,7 @@ export function compactTurns(
   >();
   const liveTools = new Set<string>();
   const endsResponse = new Set<string>();
+  const footerAnchors = new Set<string>();
   const turnCopyText = new Map<string, string>();
   let liveKey: string | null = null;
   const formatQuoteText = (raw: string): string => {
@@ -4823,19 +4911,22 @@ export function compactTurns(
     );
     for (const id of supersededPageCalls(pageCalls)) hidden.add(id);
     const visibleBotTexts = texts.filter((t) => !hidden.has(t.id));
-    if (!live && visibleBotTexts.length > 0) {
+    if (visibleBotTexts.length > 0) {
       const endItem = visibleBotTexts[visibleBotTexts.length - 1];
       if (endItem) {
-        endsResponse.add(endItem.id);
-        const finalTexts = visibleBotTexts.filter(
-          (t) => tone.get(t.id) === "final",
-        );
-        const copySources =
-          finalTexts.length > 0 ? finalTexts : visibleBotTexts;
-        turnCopyText.set(
-          endItem.id,
-          copySources.map((t) => t.text).join("\n\n"),
-        );
+        footerAnchors.add(endItem.id);
+        if (!live) {
+          endsResponse.add(endItem.id);
+          const finalTexts = visibleBotTexts.filter(
+            (t) => tone.get(t.id) === "final",
+          );
+          const copySources =
+            finalTexts.length > 0 ? finalTexts : visibleBotTexts;
+          turnCopyText.set(
+            endItem.id,
+            copySources.map((t) => t.text).join("\n\n"),
+          );
+        }
       }
     }
     if (multiReplyTurn && visibleBotTexts.length >= 2) {
@@ -4996,6 +5087,7 @@ export function compactTurns(
     liveTools,
     liveKey,
     endsResponse,
+    footerAnchors,
     turnCopyText,
   };
 }

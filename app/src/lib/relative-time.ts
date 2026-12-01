@@ -12,6 +12,23 @@ const relativeFormat = new Intl.RelativeTimeFormat("zh-CN", {
   numeric: "auto",
 });
 
+const absoluteFormat = new Intl.DateTimeFormat(undefined, {
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  hour12: false,
+});
+
+/** 完整本地绝对时间（hover title / aria-label）；非法时间返回空串。 */
+export function formatAbsoluteTime(iso: string): string {
+  const time = Date.parse(iso);
+  if (!Number.isFinite(time)) return "";
+  return absoluteFormat.format(new Date(time));
+}
+
 /** Locale-aware relative timestamp, e.g. "2 minutes ago". Pass `now` so UI can tick. */
 export function relativeTime(iso: string, now: number = Date.now()): string {
   const time = new Date(iso).getTime();

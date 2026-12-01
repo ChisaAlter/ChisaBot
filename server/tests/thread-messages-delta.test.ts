@@ -1,10 +1,16 @@
 import { describe, expect, test } from "bun:test";
 import { Hono } from "hono";
 import {
+  readMessageCreatedAt,
+  withMessageCreatedAt,
+} from "../../shared/message-timestamp";
+import {
   messagesDelta,
+  messagesPageBefore,
   parseTailLimit,
   prefixHashes,
   sliceTailMessages,
+  tailMessagesPage,
   threadMessagesDelta,
 } from "../src/thread-messages-delta";
 
@@ -282,5 +288,72 @@ describe("threadMessagesDelta middleware", () => {
     expect(slicedMedium.length).toBeGreaterThanOrEqual(20);
     expect(slicedMedium.length).toBeLessThan(35);
     expect((slicedMedium.at(-1) as { id: string }).id).toBe("m79");
+  });
+
+  test("CB-160: tail/before olderCursor built on rawMessages stays compatible when pages are timestamp-annotated after slicing", () => {
+    const rawMessages = Array.from({ length: 30 }, (_, i) =>
+      i % 2 === 0 ? user(`u${i}`, `msg ${i}`) : bot(`a${i}`, `reply ${i}`),
+    );
+    const annotateSlice = (slice: readonly unknown[]) =>
+      slice.map((entry, idx) =>
+        withMessageCreatedAt(
+          entry as Record<string, unknown>,
+          `2026-12-01T10:00:${String(idx).padStart(2, "0")}.000Z`,
+        ),
+      );
+
+    // 1) tail 先基于未标注 rawMessages 算 olderCursor，再标注本页切片
+    const tailPage = tailMessagesPage(rawMessages, 10);
+    expect(tailPage.hasMore).toBe(true);
+    expect(typeof tailPage.olderCursor).toBe("string");
+    const annotatedTail = annotateSlice(tailPage.messages);
+    expect(readMessageCreatedAt(annotatedTail[0])).toBeDefined();
+
+    // 2) 用该 olderCursor 向前翻页必须 100% 命中 rawMessages 前缀校验
+    const prevPage = messagesPageBefore(
+      rawMessages,
+      tailPage.olderCursor ?? null,
+      10,
+    );
+    expect(prevPage).not.toBeNull();
+    expect(prevPage?.start).toBe(10);
+    expect(prevPage?.end).toBe(20);
+    const annotatedPrev = annotateSlice(prevPage?.messages ?? []);
+    expect(readMessageCreatedAt(annotatedPrev[0])).toBeDefined();
+  });
+
+  test("CB-160: deterministic timestamp annotation preserves unchanged delta and smoothly upgrades legacy timestamp-less cursors", () => {
+    const raw = [
+      user("u1", "hi"),
+      bot("a1", "hello"),
+      user("u2", "next"),
+      bot("a2", "done"),
+    ];
+    // 升级前：旧客户端持有无时间戳消息算出的 version / cursor
+    const legacy = messagesDelta(raw, "", null);
+
+    // 升级后：服务端对窗口做确定性时间戳回填再走 messagesDelta
+    const annotated = raw.map((msg, i) =>
+      withMessageCreatedAt(msg, `2026-12-01T12:00:0${i}.000Z`),
+    );
+
+    // 旧游标升级首包平滑退回全量刷新（start = 0），下发带时间戳的新窗口
+    const upgraded = messagesDelta(annotated, legacy.version, legacy.cursor);
+    expect(upgraded).toMatchObject({ start: 0, messages: annotated });
+    expect("unchanged" in upgraded).toBe(false);
+
+    // 持有新 version / cursor 的二次读取严格幂等命中 unchanged: true
+    const repeat = messagesDelta(
+      raw.map((msg, i) =>
+        withMessageCreatedAt(msg, `2026-12-01T12:00:0${i}.000Z`),
+      ),
+      upgraded.version,
+      upgraded.cursor,
+    );
+    expect(repeat).toEqual({
+      unchanged: true,
+      version: upgraded.version,
+      cursor: upgraded.cursor,
+    });
   });
 });

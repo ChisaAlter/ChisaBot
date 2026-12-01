@@ -4,6 +4,10 @@ import { useRef } from "react";
 import { useExternalConnection } from "@/hooks";
 import { tryClient } from "@/lib/client";
 import { objectConnectionKey } from "@/lib/connection-key";
+import {
+  readMessageCreatedAt,
+  withMessageCreatedAt,
+} from "../../../../shared/message-timestamp";
 import type { ThreadActivity } from "./bot-thread";
 import { frontendToolsRunning } from "./frontend-tool-activity";
 import { createJoinBackoff } from "./join-backoff";
@@ -124,6 +128,8 @@ export function messagesStructurallyEqual(
     if (left.toolCallId !== right.toolCallId) return false;
     if (!deepEqualSnapshotValue(left.toolCalls, right.toolCalls)) return false;
     if (left.activityType !== right.activityType) return false;
+    if (readMessageCreatedAt(left) !== readMessageCreatedAt(right))
+      return false;
   }
   return true;
 }
@@ -156,11 +162,18 @@ export function mergeSnapshot<T extends Msg>(
     if (!message) continue;
     const existing = localIndex.get(message.id);
     if (existing !== undefined) {
+      const current = replaced ? replaced[existing] : local[existing];
       if (replaceExisting) {
-        const current = replaced ? replaced[existing] : local[existing];
         if (!deepEqualSnapshotValue(current, message)) {
           if (!replaced) replaced = [...local];
           replaced[existing] = message;
+          changed = true;
+        }
+      } else if (current) {
+        const snapshotCreatedAt = readMessageCreatedAt(message);
+        if (snapshotCreatedAt && !readMessageCreatedAt(current)) {
+          if (!replaced) replaced = [...local];
+          replaced[existing] = withMessageCreatedAt(current, snapshotCreatedAt);
           changed = true;
         }
       }
@@ -169,12 +182,21 @@ export function mergeSnapshot<T extends Msg>(
     }
     const prior = inserted?.get(message.id);
     if (prior) {
-      if (
-        replaceExisting &&
-        !deepEqualSnapshotValue(prior.list[prior.offset], message)
-      ) {
-        prior.list[prior.offset] = message;
-        changed = true;
+      const priorMessage = prior.list[prior.offset];
+      if (replaceExisting) {
+        if (!deepEqualSnapshotValue(priorMessage, message)) {
+          prior.list[prior.offset] = message;
+          changed = true;
+        }
+      } else if (priorMessage) {
+        const snapshotCreatedAt = readMessageCreatedAt(message);
+        if (snapshotCreatedAt && !readMessageCreatedAt(priorMessage)) {
+          prior.list[prior.offset] = withMessageCreatedAt(
+            priorMessage,
+            snapshotCreatedAt,
+          );
+          changed = true;
+        }
       }
       currentAnchor = prior.anchor;
       continue;

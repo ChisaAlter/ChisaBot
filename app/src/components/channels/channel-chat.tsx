@@ -170,6 +170,10 @@ import { panelAuthoringForwardedProps, panelKeys } from "@/lib/panels/api";
 import { useSkillCommands } from "@/lib/plugins/skill-commands";
 import { useSimpleMode } from "@/lib/simple-mode";
 import { queryClient } from "@/query-client";
+import {
+  readMessageCreatedAt,
+  withMessageCreatedAt,
+} from "../../../../shared/message-timestamp";
 import { modelMissingFromCatalog } from "../../../../shared/model-selection";
 import { newId } from "../../lib/new-id";
 
@@ -324,24 +328,45 @@ function saysActivity(messages: readonly Message[], text: string): boolean {
  * following shared anchor, append the missing tail: the store cannot place it among local-only rows.
  * Return the original array when nothing was added so refreshes can wait for the store to catch up.
  */
-function mergeStoredMessages(local: Message[], stored: Message[]): Message[] {
-  const localIds = new Set(local.map((message) => message.id));
+export function mergeStoredMessages(
+  local: Message[],
+  stored: Message[],
+): Message[] {
+  const localById = new Map(local.map((message) => [message.id, message]));
   const seenStored = new Set<string>();
   const before = new Map<string, Message[]>();
+  const syncedCreatedAt = new Map<string, string>();
   let pending: Message[] = [];
   for (const message of stored) {
     if (seenStored.has(message.id)) continue;
     seenStored.add(message.id);
-    if (localIds.has(message.id)) {
+    const existing = localById.get(message.id);
+    if (existing) {
+      const storedCreatedAt = readMessageCreatedAt(message);
+      if (
+        storedCreatedAt &&
+        storedCreatedAt !== readMessageCreatedAt(existing)
+      ) {
+        syncedCreatedAt.set(message.id, storedCreatedAt);
+      }
       if (pending.length > 0) before.set(message.id, pending);
       pending = [];
     } else {
       pending.push(message);
     }
   }
-  if (before.size === 0 && pending.length === 0) return local;
+  if (before.size === 0 && pending.length === 0 && syncedCreatedAt.size === 0) {
+    return local;
+  }
   return [
-    ...local.flatMap((message) => [...(before.get(message.id) ?? []), message]),
+    ...local.flatMap((message) => {
+      const stamped = syncedCreatedAt.get(message.id);
+      const current = stamped
+        ? withMessageCreatedAt(message, stamped)
+        : message;
+      const prefix = before.get(message.id);
+      return prefix ? [...prefix, current] : [current];
+    }),
     ...pending,
   ];
 }
@@ -1561,6 +1586,7 @@ export function ChannelChat({
     target.addMessage({
       content: contentOverride ?? toMessageContent(trimmed, attachments),
       id: userMessageId,
+      metadata: { createdAt: new Date().toISOString() },
       role: "user",
     } as Message);
 

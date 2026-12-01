@@ -15,7 +15,8 @@
 
 | ID                | 标题                                                                              | 里程碑                | 标签                                                                                          |
 | ----------------- | --------------------------------------------------------------------------------- | --------------------- | --------------------------------------------------------------------------------------------- |
-| [CB-159](#cb-159) | 示例 / 起手句与不可编辑引用块信任收口 | 成熟度 Maturity       | `type: bug` · `area: chat` · `area: web` · `area: settings` · `P1` · `status: in-progress`（分支 `fix/cb-159-prompt-starters-trust`，PR #652） |
+| [CB-160](#cb-160) | 一对一聊天消息时间戳、零迁移精确回填与零跳动底部元信息条 | 成熟度 Maturity       | `type: feat` · `area: chat` · `area: web` · `P1` · `status: in-progress`（分支 `fix/cb-160-dm-message-timestamps`，PR #654） |
+| [CB-159](#cb-159) | 示例 / 起手句与不可编辑引用块信任收口 | 成熟度 Maturity       | `type: bug` · `area: chat` · `area: web` · `area: settings` · `P1` · `status: done`（#652 · merge `cd0d5d35`，未部署） |
 | [CB-158](#cb-158) | 聊天与生成式界面图片占位与退化统一状态机：外链转存骨架/退化、缓存与预失败竞态、生成式 UI 禁开空灯箱与生图中断收敛 | 成熟度 Maturity | `type: bug` · `area: web` · `area: chat` · `P1` · `status: done`（#653 · merge `4e545cdf`，未部署） |
 | [CB-157](#cb-157) | 侧栏搜索界面信任根治：键盘高亮、可见角色过滤、群聊正文与锚点、分页外头像、机器人分组与防抖取消 | 成熟度 Maturity       | `type: bug` · `area: chat` · `area: web` · `P1` · `status: done`（#651 · merge `1b6bef24`，未部署） |
 | [CB-156](#cb-156) | 安装应用 / PWA 横幅不得长期盖住对话顶部或关键工具条 | 成熟度 Maturity       | `type: bug` · `area: web` · `area: chat` · `P1` · `status: done`（#648 · merge `1262a77c`，未部署） |
@@ -188,11 +189,23 @@
 - [x] 成本估算、失败率与耗时分布（本 PR：内置单价表 + 两个失败 seam 记账 + p50/p95/峰值）。
 - [x] metadata-only request detail 与管理员 CSV 导出（本 PR；账本结构本身不含任何 prompt / 输入 / 输出内容）。
 
+## CB-160
+
+**一对一聊天消息时间戳、零迁移精确回填与零跳动底部元信息条**
+
+标签：`type: feat` · `area: chat` · `area: web` · `P1` · `status: in-progress`（分支 `fix/cb-160-dm-message-timestamps`，PR #654）
+
+- 来源：2026-12-01 对 v0.1.207 线上网页聊天的只读审查与架构蓝图（DESIGN.md §162）；1:1 聊天缺少单条消息时间戳且存量消息未持久化 `createdAt`。
+- [x] **共享字段契约与服务端权威盖戳**：新增 `shared/message-timestamp.ts`，沿用 AG-UI `message.metadata.createdAt`（ISO-8601 UTC）；在 `prepareConversationMessages` 之前由 `stampTurnInputMessages` 对 `incoming`/`visible` 同源盖戳（不破坏 `commands.accept()` 幂等与 `privateIds` 判定），`emit()` 拦截 `TEXT_MESSAGE_START` 并在落库与 `closeInterruptedRun` 恢复链路保持流式与存储完全一致。
+- [x] **零迁移精确回填与游标兼容**：新增 `server/src/message-timestamps.ts`（`WeakMap<Database, Store>`、20,000 上限 LRU 缓存、0 SQL 短路），按精确 `(thread_id, messageId)` 从 `chisabot_local_events`（`MIN(created_at)`）及 `chisabot_thread_inbox` / `chisabot_conversation_commands` 只读回填，找不到严格留空绝不用 `updated_at` 冒充；`before` / `tail` 先在原始 `rawMessages` 算 `prefixHashes` / `olderCursor` 再标注切片，`since` / `cursor` 与 `connect()` 同步接入。
+- [x] **前端同步闭环与共享时钟零重渲染**：补齐 `channel-chat.tsx`（乐观 `metadata.createdAt` + `mergeStoredMessages` 对齐权威时间）、`thread-sync.ts`（`sameContent`）、`use-conversation-sync.ts`（`messagesStructurallyEqual` / `mergeSnapshot`）与 `chat-messages.ts` 透传；新增叶子 `<MessageTimestamp>` 内部复用 `useRelativeNow()` 单 60s 时钟（零外层行重渲染）与 `formatAbsoluteTime(iso)` 本地完整绝对时间 hover 提示。
+- [x] **统一 `.chat-msg-footer` 与流式 0px 跳动**：`compactTurns` 新增 `footerAnchors` 使流式助手首帧即占稳 `26px` 槽位（结束时右侧水平展开操作栏，垂直高度变化 0px）；纯 CSS 零 `:has()`；图文不重复、独立附件正确显示、1A 多段回复仅末段显示、无时间老消息零空占位。
+
 ## CB-159
 
 **示例 / 起手句与不可编辑引用块信任收口**
 
-标签：`type: bug` · `area: chat` · `area: web` · `area: settings` · `P1` · `status: in-progress`（分支 `fix/cb-159-prompt-starters-trust`，PR #652）
+标签：`type: bug` · `area: chat` · `area: web` · `area: settings` · `P1` · `status: done`（#652 · merge `cd0d5d35`，未部署）
 
 - 来源：2026-12-01 Web UI 信任收口与示例/起手句审计（`DESIGN.md` §63.2 / §46.2 / §69.3 / §75.2，对齐审查模块 13 S4 `schedule-runs.tsx` 先例）。空聊开场词、快捷浮窗、页面设置、技能导入弹窗及插件/晨报入口此前残留裸露内部工具名（`personal_morning_brief`、`connect_service`、`device_mcp_call` 等）或误传 `sourceLabel`，把可编辑起手句与长启动命令锁进不可编辑且 200 字截断的引用胶囊。
 - [x] `channel/new.tsx` 导出 `INTRO_TRIES` 并严格恢复 §63.2 规定的 4 条纯中文无副作用提问，移除末尾两条暴露内部工具名与参数语法的点击即发指令。

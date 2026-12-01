@@ -1075,4 +1075,80 @@ describe("what a sent attachment is drawn as", () => {
       ).toBe("image");
     }
   });
+
+  test("CB-160: forwards valid metadata.createdAt onto text and standalone attachments items", () => {
+    const userIso = "2026-12-01T14:00:00.000Z";
+    const botIso = "2026-12-01T14:00:03.000Z";
+    const attIso = "2026-12-01T14:01:00.000Z";
+
+    const items = toVisibleChatItems([
+      {
+        id: "u-ts-1",
+        role: "user",
+        content: "hello",
+        metadata: { createdAt: userIso },
+      } as Message,
+      {
+        id: "a-ts-1",
+        role: "assistant",
+        content: "world",
+        metadata: { createdAt: botIso },
+      } as Message,
+      {
+        id: "u-att-only",
+        role: "user",
+        content: [
+          {
+            type: "image",
+            source: { type: "url", value: "/api/attachments/att-ts" },
+            metadata: { attachmentId: "att-ts", filename: "shot.png" },
+          },
+        ],
+        metadata: { createdAt: attIso },
+      } as unknown as Message,
+      {
+        id: "u-bad-ts",
+        role: "user",
+        content: "invalid",
+        metadata: { createdAt: "not-an-iso" },
+      } as unknown as Message,
+    ]);
+
+    expect(items).toEqual([
+      {
+        kind: "text",
+        id: "u-ts-1",
+        role: "user",
+        text: "hello",
+        createdAt: userIso,
+      },
+      {
+        kind: "text",
+        id: "a-ts-1",
+        role: "assistant",
+        text: "world",
+        createdAt: botIso,
+      },
+      {
+        kind: "attachments",
+        id: "u-att-only:attachments",
+        attachments: [
+          {
+            id: "u-att-only:0",
+            attachmentId: "att-ts",
+            url: "/api/attachments/att-ts",
+            filename: "shot.png",
+            modality: "image",
+          },
+        ],
+        createdAt: attIso,
+      },
+      {
+        kind: "text",
+        id: "u-bad-ts",
+        role: "user",
+        text: "invalid",
+      },
+    ]);
+  });
 });

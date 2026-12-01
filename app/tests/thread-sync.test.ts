@@ -1,11 +1,20 @@
 import { describe, expect, test } from "bun:test";
 import type { Message } from "@ag-ui/core";
 import {
+  readMessageCreatedAt,
+  withMessageCreatedAt,
+} from "../../shared/message-timestamp";
+import { mergeStoredMessages } from "../src/components/channels/channel-chat";
+import {
   mergeServerMessages,
   messagesChanged,
   syncQuery,
   type ThreadSync,
 } from "../src/lib/conversations/thread-sync";
+import {
+  mergeSnapshot,
+  messagesStructurallyEqual,
+} from "../src/lib/conversations/use-conversation-sync";
 
 const user = (id: string, content: string): Message => ({
   id,
@@ -152,5 +161,82 @@ describe("mergeServerMessages", () => {
       } as unknown as Message,
     ];
     expect(messagesChanged(current, other)).toBe(true);
+  });
+
+  test("CB-160: sameContent and messagesStructurallyEqual detect metadata.createdAt backfill and updates", () => {
+    const iso1 = "2026-12-01T15:00:00.000Z";
+    const iso2 = "2026-12-01T15:00:05.000Z";
+    const bare = [user("u1", "hi"), bot("a1", "hello")];
+    const stamped = [
+      withMessageCreatedAt(user("u1", "hi"), iso1),
+      withMessageCreatedAt(bot("a1", "hello"), iso2),
+    ];
+
+    // 仅补齐 metadata.createdAt 时，sameContent 与 messagesStructurallyEqual 均须感知变化
+    expect(messagesChanged(bare, stamped)).toBe(true);
+    expect(messagesStructurallyEqual(bare, stamped)).toBe(false);
+    const merged = mergeServerMessages(bare, null, {
+      version: "v-ts",
+      cursor: "c-ts",
+      start: 0,
+      messages: stamped,
+    });
+    expect(merged?.next).toEqual(stamped);
+
+    // 时间戳一致时保持判等短路
+    expect(messagesChanged(stamped, structuredClone(stamped))).toBe(false);
+    expect(messagesStructurallyEqual(stamped, structuredClone(stamped))).toBe(
+      true,
+    );
+  });
+
+  test("CB-160: mergeStoredMessages and mergeSnapshot align authoritative createdAt while preserving unchanged references", () => {
+    const optimisticIso = "2026-12-01T15:00:00.000Z";
+    const serverIso = "2026-12-01T15:00:02.000Z";
+    const botIso = "2026-12-01T15:00:04.000Z";
+
+    const u1Local = withMessageCreatedAt(user("u1", "hi"), optimisticIso);
+    const a1Local = bot("a1", "reply");
+    const local = [u1Local, a1Local];
+
+    const stored = [
+      withMessageCreatedAt(user("u1", "hi"), serverIso),
+      withMessageCreatedAt(bot("a1", "reply"), botIso),
+    ];
+
+    const aligned = mergeStoredMessages(local, stored);
+    expect(aligned).not.toBe(local);
+    expect(readMessageCreatedAt(aligned[0])).toBe(serverIso);
+    expect(readMessageCreatedAt(aligned[1])).toBe(botIso);
+
+    // 已经对齐后再次合并必须返回原数组引用，零多余 setMessages
+    expect(mergeStoredMessages(aligned, stored)).toBe(aligned);
+
+    // 同 ID 未变化消息保持原引用，仅缺失/差异项浅拷替换
+    const stableUser = withMessageCreatedAt(user("u1", "hi"), serverIso);
+    const missingBot = bot("a1", "reply");
+    const partialLocal = [stableUser, missingBot];
+    const partialAligned = mergeStoredMessages(partialLocal, stored);
+    expect(partialAligned[0]).toBe(stableUser);
+    expect(readMessageCreatedAt(partialAligned[1])).toBe(botIso);
+
+    // mergeSnapshot(replaceExisting=false) 补齐缺失 createdAt 且绝不覆盖本地正文
+    const snapshotWithDiffText = [
+      withMessageCreatedAt(user("u1", "different text"), serverIso),
+      withMessageCreatedAt(bot("a1", "different reply"), botIso),
+    ];
+    const snapMerged = mergeSnapshot(
+      [user("u1", "local text"), bot("a1", "local reply")],
+      snapshotWithDiffText,
+      false,
+    );
+    expect(snapMerged[0]?.content).toBe("local text");
+    expect(snapMerged[1]?.content).toBe("local reply");
+    expect(readMessageCreatedAt(snapMerged[0])).toBe(serverIso);
+    expect(readMessageCreatedAt(snapMerged[1])).toBe(botIso);
+    // 已带时间戳且 replaceExisting=false 时返回原引用
+    expect(mergeSnapshot(snapMerged, snapshotWithDiffText, false)).toBe(
+      snapMerged,
+    );
   });
 });
