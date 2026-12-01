@@ -15,7 +15,7 @@
 
 | ID                | 标题                                                                              | 里程碑                | 标签                                                                                          |
 | ----------------- | --------------------------------------------------------------------------------- | --------------------- | --------------------------------------------------------------------------------------------- |
-| [CB-156](#cb-156) | 安装应用 / PWA 横幅不得长期盖住对话顶部或关键工具条 | 成熟度 Maturity       | `type: bug` · `area: web` · `area: chat` · `P1` · `status: in-progress`（分支 `fix/install-app-banner-regression`，PR pending） |
+| [CB-156](#cb-156) | 安装应用 / PWA 横幅不得长期盖住对话顶部或关键工具条 | 成熟度 Maturity       | `type: bug` · `area: web` · `area: chat` · `P1` · `status: in-progress`（分支 `fix/install-app-banner-regression`，PR #648） |
 | [CB-155](#cb-155) | 工具失败必须说明原因并给出可跟进的下一步 | 成熟度 Maturity       | `type: bug` · `area: chat` · `area: devices` · `P1` · `status: done`（#647 · merge `0d226dcf`，未部署） |
 | [CB-154](#cb-154) | Codex 自定义网关首轮配置必须可靠：HTTPS、密钥、模型与 stdin | 成熟度 Maturity       | `type: bug` · `area: agents` · `area: settings` · `P1` · `status: done`（#646 · merge `6e8429be` · head `ae783934`，未部署） |
 | [CB-153](#cb-153) | 本机检测到的 CLI 不能被当成已配置 / 已授权的智能体提供方实例 | 成熟度 Maturity       | `type: bug` · `area: settings` · `P1` · `status: done`（#645 · merge `88d8ac26` · head `6a2f672`，未部署） |
@@ -189,7 +189,7 @@
 
 **安装应用 / PWA 横幅不得长期盖住对话顶部或关键工具条**
 
-标签：`type: bug` · `area: web` · `area: chat` · `P1` · `status: in-progress`（分支 `fix/install-app-banner-regression`，PR pending）
+标签：`type: bug` · `area: web` · `area: chat` · `P1` · `status: in-progress`（分支 `fix/install-app-banner-regression`，PR #648）
 
 - 来源：2026-12-01 对 v0.1.207 线上网页聊天的只读审查（review issue 7）；「安装 ChisaBot 应用」胶囊在长期显示时压住或贴住对话首行 / 工具标题。前两次修复只靠 fixed 浮层 + `body[data-install-hint]` 旁路 padding，顶栏布局后来变化后该耦合不再成立。
 - [x] 可安装浏览器仍在 8 秒后看到「安装 ChisaBot 应用」；×「不再提示安装」永久记住，安装取消 / 超时仍只暂避 14 天。
