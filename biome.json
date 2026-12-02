@@ -20,6 +20,9 @@
       "!pc/src/shell-fingerprint.json",
       "!pc/src/web-bundle",
       "!android/app/build",
+      "!android/app/src/main/assets/nsh",
+      "!android/nsh/.nsh",
+      "!android/nsh/target",
       "!runtime/dsh/.runtime"
     ]
   },

@@ -1,0 +1,57 @@
+{
+  "version": "0.7.2",
+  "tag": "v0.7.2",
+  "repository": "longbridge/nsh",
+  "cli": {
+    "linux-x86_64": {
+      "asset": "nsh-linux-x86_64.tar.gz",
+      "url": "https://github.com/longbridge/nsh/releases/download/v0.7.2/nsh-linux-x86_64.tar.gz",
+      "sha256": "cb087e1e6afeb4ce4c2e70d8f803ccffe376b0a73d48605e492ec50fbbd45bec",
+      "archiveType": "tar.gz",
+      "binaryPath": "nsh/bin/nsh"
+    },
+    "linux-arm64": {
+      "asset": "nsh-linux-arm64.tar.gz",
+      "url": "https://github.com/longbridge/nsh/releases/download/v0.7.2/nsh-linux-arm64.tar.gz",
+      "sha256": "8ac73c12fb0936707eb2216f66b63c2b359bcb9d4b553c2cca13e6add5af84b0",
+      "archiveType": "tar.gz",
+      "binaryPath": "nsh/bin/nsh"
+    },
+    "macos-arm64": {
+      "asset": "nsh-macos-arm64.tar.gz",
+      "url": "https://github.com/longbridge/nsh/releases/download/v0.7.2/nsh-macos-arm64.tar.gz",
+      "sha256": "cac434767b137f0ba98e4bf609bcffa3daaa87f858c0036235a4be4a36986a42",
+      "archiveType": "tar.gz",
+      "binaryPath": "nsh/bin/nsh"
+    },
+    "macos-x86_64": {
+      "asset": "nsh-macos-x86_64.tar.gz",
+      "url": "https://github.com/longbridge/nsh/releases/download/v0.7.2/nsh-macos-x86_64.tar.gz",
+      "sha256": "b90c0d60e28cf48576b0bd39f0273755288ab3b30dde7373bfa373247534796b",
+      "archiveType": "tar.gz",
+      "binaryPath": "nsh/bin/nsh"
+    },
+    "windows-x86_64": {
+      "asset": "nsh-windows-x86_64.zip",
+      "url": "https://github.com/longbridge/nsh/releases/download/v0.7.2/nsh-windows-x86_64.zip",
+      "sha256": "f22684757c75e744a3ede334ee0f3c395970f81e975349f33295d61734b7d640",
+      "archiveType": "zip",
+      "binaryPath": "nsh/bin/nsh.exe"
+    },
+    "windows-arm64": {
+      "asset": "nsh-windows-arm64.zip",
+      "url": "https://github.com/longbridge/nsh/releases/download/v0.7.2/nsh-windows-arm64.zip",
+      "sha256": "bc31a0682a0906929f5e8420cb955cd976384e606a8ce1629208431dd0458c30",
+      "archiveType": "zip",
+      "binaryPath": "nsh/bin/nsh.exe"
+    }
+  },
+  "embedAndroid": {
+    "asset": "nsh-embed-android.zip",
+    "url": "https://github.com/longbridge/nsh/releases/download/v0.7.2/nsh-embed-android.zip",
+    "sha256": "65995ac3d4d8fd6125f40c7837cf81ab90b33b519af259b16eae1292e74893ad",
+    "archiveType": "zip",
+    "debugAarPath": "nsh-embed-android/nsh-dev.aar",
+    "releaseAarPath": "nsh-embed-android/nsh.aar"
+  }
+}

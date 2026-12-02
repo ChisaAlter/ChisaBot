@@ -385,10 +385,10 @@ jobs:
       - run: cd app && NODE_ENV=test bun --bun ../node_modules/vite/bin/vite.js build
       - run: cd app && bun test tests/chunk-graph.test.ts
 
-  # Android 单元测试（NativeLogicTest / ShapeAvatarTest）：
+  # Android 单元测试（NativeLogicTest / ShapeAvatarTest）与 NSH 校验（nshCheck / nshTest / release bundle）：
   # 平时仅做秒级路径检测，只有改动 android/** 或 ShapeAvatarTest 交叉校验的前端色板/样式文件
-  # （或手动 workflow_dispatch）时才安装 JDK 17 / Gradle 8.9 并运行 testDebugUnitTest，
-  # 避免拖慢无关 PR，同时避免把 Android 单测回归留到发版标签（release.yml）才暴露。
+  # （或手动 workflow_dispatch）时才安装 JDK 17 / Gradle 8.9，复用 NSH 缓存并运行 NSH 校验与 testDebugUnitTest，
+  # 避免拖慢无关 PR，同时避免把 Android / NSH 回归留到发版标签（release.yml）才暴露。
   android-test:
     name: Android unit tests (on android/** changes)
     runs-on: ubuntu-latest
@@ -442,6 +442,20 @@ jobs:
         if: steps.changes.outputs.run == 'true'
         with:
           gradle-version: "8.9"
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        if: steps.changes.outputs.run == 'true'
+        with:
+          path: |
+            ~/.gradle/caches/chisabot-nsh
+            ~/.cache/nsh
+            ~/.local/share/nsh
+          key: ${{ runner.os }}-nsh-${{ hashFiles('android/nsh/toolchain.json') }}
+          restore-keys: |
+            ${{ runner.os }}-nsh-
+      - name: Run NSH checks, tests and release bundle build
+        if: steps.changes.outputs.run == 'true'
+        working-directory: android
+        run: gradle --no-daemon nshCheck nshTest buildNshBundle -PnshRelease=true
       - name: Run Android unit tests
         if: steps.changes.outputs.run == 'true'
         working-directory: android
