@@ -965,4 +965,76 @@ describe("model fallback on quota errors", () => {
       expect(coolingDown("c/b1")).toBe(true);
     });
   });
+
+  test("403 subscription/plan errors mark the model unavailable and skip it in future candidate selection", async () => {
+    const {
+      clearModelPlanUnavailable,
+      isModelPlanUnavailable,
+      isSubscriptionError,
+    } = await import("../src/agents/model-fallback");
+
+    const planErr = apiError(403, "not subscribed to required model plan");
+    expect(isSubscriptionError(planErr)).toBe(true);
+    expect(isSubscriptionError(apiError(401, "invalid api key"))).toBe(false);
+    expect(isSubscriptionError(DAILY)).toBe(false);
+
+    const unsubscribed = fakeModel("deepseek-v4.1", async () => {
+      throw planErr;
+    });
+    const ok = fakeModel("ok", async () => ({ ok: "fallback" }));
+    const catalog = async () => ({
+      models: [
+        { id: "clinepass/primary" },
+        { id: "clinepass/deepseek-v4.1-flash-1017" },
+        { id: "clinepass/ok" },
+      ],
+    });
+
+    // Primary throws 403 plan error → rethrown AND marked plan-unavailable for catalog/fallback filtering.
+    const direct = fallbackLanguageModel(
+      unsubscribed.model,
+      "clinepass/deepseek-v4.1-flash-1017",
+      {
+        candidates: fallbackCandidates(catalog),
+        build: () => ok.model,
+        log: () => {},
+      },
+    );
+    await expect(direct.doGenerate({})).rejects.toBe(planErr);
+    expect(isModelPlanUnavailable("clinepass/deepseek-v4.1-flash-1017")).toBe(
+      true,
+    );
+    expect(await fallbackCandidates(catalog)("clinepass/primary")).toEqual([
+      "clinepass/ok",
+    ]);
+
+    // Clearing restores visibility (e.g. after manual catalog refresh).
+    clearModelPlanUnavailable();
+    expect(isModelPlanUnavailable("clinepass/deepseek-v4.1-flash-1017")).toBe(
+      false,
+    );
+
+    // Candidate hitting 403 plan error marks itself unavailable and skips to the next candidate.
+    const primaryQuota = fakeModel("p", async () => {
+      throw DAILY;
+    });
+    const wrapped = fallbackLanguageModel(primaryQuota.model, "clinepass/p", {
+      candidates: fallbackCandidates(async () => ({
+        models: [
+          { id: "clinepass/p" },
+          { id: "clinepass/deepseek-v4.1-flash-1017" },
+          { id: "clinepass/ok" },
+        ],
+      })),
+      build: (id) =>
+        id === "clinepass/deepseek-v4.1-flash-1017"
+          ? unsubscribed.model
+          : ok.model,
+      log: () => {},
+    });
+    expect(await wrapped.doGenerate({})).toEqual({ ok: "fallback" });
+    expect(isModelPlanUnavailable("clinepass/deepseek-v4.1-flash-1017")).toBe(
+      true,
+    );
+  });
 });

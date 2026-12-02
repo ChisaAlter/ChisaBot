@@ -37,6 +37,7 @@ import {
   useElementSync,
   useExternalConnection,
   useTimeout,
+  useWindowEvent,
 } from "@/hooks";
 import { useReportPendingAttachments } from "@/lib/activity";
 import {
@@ -229,6 +230,19 @@ const PILL_MIN_HEIGHT_PX = 20;
  * 还是展开的，直到亲手点收起。测试里 happy-dom 也有 localStorage；没有就当收起。
  */
 const COMPOSER_EXPANDED_KEY = "chisabot.composer-expanded";
+export const EXPAND_COMPOSER_EVENT = "chisabot-expand-composer";
+
+export function requestComposerExpand() {
+  try {
+    window.localStorage.setItem(COMPOSER_EXPANDED_KEY, "1");
+  } catch {
+    /* 存储不可用时仍触发当次页面展开。 */
+  }
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent(EXPAND_COMPOSER_EVENT));
+  }
+}
+
 function readComposerExpanded(): boolean {
   try {
     return window.localStorage.getItem(COMPOSER_EXPANDED_KEY) === "1";
@@ -669,6 +683,9 @@ function ComposerImpl({
     },
     [reduceMotion],
   );
+  useWindowEvent(EXPAND_COMPOSER_EVENT, () => {
+    if (compact) setExpanded(true);
+  });
   const composerFormRef = useMemo(() => presenceRef("has-composer"), []);
   const promptAreaRef = useRef<PromptAreaHandle>(null);
   /*

@@ -11,6 +11,7 @@ import {
   type ComposerDraft,
   toAgentOptions,
 } from "@/components/channels/composer";
+import { requestComposerExpand } from "@/components/channels/composer/composer";
 import { ConversationView } from "@/components/channels/conversation-view";
 import { ToolOutcomeNotice } from "@/components/channels/tool-outcome-notice";
 import {
@@ -22,6 +23,7 @@ import { PermissionChip } from "@/components/chat/permission-chip";
 import { HandoffResumeNotice } from "@/components/computer/handoff-resume-notice";
 import { useAsyncAction } from "@/components/ui/async-action";
 import { Button } from "@/components/ui/button";
+import { toast } from "@/components/ui/toast";
 import {
   VoiceCallSheet,
   VoiceCallTriggerButton,
@@ -60,8 +62,8 @@ import {
   useConversationSession,
 } from "@/lib/chat/session-client";
 import { sendLanded } from "@/lib/chat/ui-memory";
-import { bindAgentBot, useActiveBot } from "@/lib/conversations/active-bot";
 import { objectConnectionKey } from "@/lib/connection-key";
+import { bindAgentBot, useActiveBot } from "@/lib/conversations/active-bot";
 import { DURATION_MS, usePresenceMount } from "@/lib/motion";
 import { chatFileUrl } from "../../../../shared/chat-files";
 import { splitChatOrigin } from "../../../../shared/chat-origin";
@@ -1507,11 +1509,14 @@ export function ChannelChat({
     contentOverride?: Message["content"],
     inboxSourceId?: string,
   ) => {
-    // 模型已经不在列表里：这一轮必失败，先挡下来，别让消息堆在对话里没人回答（P1，2026-10-20）。
-    if (modelMissingRef.current)
-      throw new Error(
-        "这个模型已下线（不在模型列表里），这一条没有发出去。点输入框右下角的模型名换一个再发。",
-      );
+    // 模型已经不在列表里：这一轮必失败，先挡下来并弹出 toast + 展开工具栏露出模型选择器，别让消息静默回填（P1，2026-10-20）。
+    if (modelMissingRef.current) {
+      const message =
+        "当前模型已失效（不在可用模型列表中），这一条没有发出去，请在下方更换模型后再发送。";
+      toast.error(message);
+      requestComposerExpand();
+      throw new Error(message);
+    }
     // An open custom-panel authoring session for this Bot rides along, so the server hands the Bot
     // its draft tools for that session (see server/src/index.ts handoffForActor). Asked for now, in
     // parallel with the waits below, instead of after them: it is one more round trip that used to

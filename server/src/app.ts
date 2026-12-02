@@ -8,7 +8,10 @@ import {
   CSP_REPORT_ONLY_HEADER,
   createAppCspReader,
 } from "../../shared/content-security-policy";
-import type { MagpieOverview } from "../../shared/model-selection";
+import {
+  filterActiveCatalogModels,
+  type MagpieOverview,
+} from "../../shared/model-selection";
 import {
   authoriseAgentCall,
   parseAgentToolCallInput,
@@ -816,7 +819,11 @@ export function createApp(
       const catalog = await modelCatalog.list({ refresh });
       // Per-provider readiness for the picker's health dots. Best effort: a slow or locked Magpie
       // admin API never holds up or fails the model list itself.
-      if (magpie?.managementAvailable && catalog.source === "magpie") {
+      if (
+        !catalog.providers &&
+        magpie?.managementAvailable &&
+        catalog.source === "magpie"
+      ) {
         const status = await magpie.status({ refresh }).catch(() => null);
         if (status?.reachable)
           catalog.providers = status.providers.map(
@@ -828,6 +835,7 @@ export function createApp(
             }),
           );
       }
+      catalog.models = filterActiveCatalogModels(catalog);
       return context.json(catalog);
     } catch (error) {
       return context.json(

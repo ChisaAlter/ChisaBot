@@ -268,11 +268,44 @@ const cooldown = new Map<string, number>();
 const cooledReason = new Map<string, FallbackReason>();
 /** 连续失败次数（同一进程内所有会话共享）：指数退避的指数；成功后清零。 */
 const failures = new Map<string, number>();
+/** 运行期测得缺少订阅套餐的模型（如 ClinePass 403 not subscribed to required model plan）。 */
+const PLAN_UNAVAILABLE_TTL_MS = 30 * 60_000;
+const planUnavailable = new Map<string, number>();
+
 export function resetModelCooldowns() {
   cooldown.clear();
   cooledReason.clear();
   failures.clear();
+  planUnavailable.clear();
 }
+
+export function clearModelPlanUnavailable(modelId?: string) {
+  if (modelId === undefined) planUnavailable.clear();
+  else planUnavailable.delete(modelId);
+}
+
+export function markModelPlanUnavailable(
+  modelId: string,
+  now = Date.now(),
+  ttlMs = PLAN_UNAVAILABLE_TTL_MS,
+) {
+  if (!modelId) return;
+  planUnavailable.set(modelId, now + ttlMs);
+}
+
+export function isModelPlanUnavailable(
+  modelId: string,
+  now = Date.now(),
+): boolean {
+  const until = planUnavailable.get(modelId);
+  if (!until) return false;
+  if (until <= now) {
+    planUnavailable.delete(modelId);
+    return false;
+  }
+  return true;
+}
+
 export function coolingDown(modelId: string, now = Date.now()): boolean {
   const until = cooldown.get(modelId);
   if (!until) return false;
@@ -321,6 +354,23 @@ export function isQuotaError(error: unknown): boolean {
   )
     return true;
   return false;
+}
+
+const SUBSCRIPTION_TEXT =
+  /not subscribed|subscription required|no active subscription|required model plan|requires? (?:a |the )?[\w\s-]*plan|not entitled|plan does not include|upgrade your plan|未订阅|无(?:可用)?套餐/i;
+
+/** 模型不在当前账号订阅套餐内（如 403 not subscribed to required model plan）：短期从目录与备选中剔除。 */
+export function isSubscriptionError(error: unknown): boolean {
+  if (isQuotaError(error)) return false;
+  const { status, text } = errorParts(error);
+  if (
+    status !== undefined &&
+    status !== 403 &&
+    status !== 402 &&
+    status !== 400
+  )
+    return false;
+  return SUBSCRIPTION_TEXT.test(text);
 }
 
 const UNAVAILABLE_TEXT =
@@ -466,6 +516,16 @@ export function fallbackLanguageModel<T>(
           return result;
         } catch (error) {
           if (parentSignal?.aborted) throw error;
+          if (isSubscriptionError(error)) {
+            markModelPlanUnavailable(primaryId, now());
+            log({
+              type: "model-fallback",
+              event: "plan-unavailable",
+              model: primaryId,
+              error: errorSnippet(error),
+            });
+            throw error;
+          }
           const why =
             error instanceof FirstOutputTimeout
               ? ("unavailable" as const)
@@ -542,7 +602,12 @@ export function fallbackLanguageModel<T>(
       }
       for (const id of list) {
         parentSignal?.throwIfAborted();
-        if (id === primaryId || coolingDown(id, now())) continue;
+        if (
+          id === primaryId ||
+          coolingDown(id, now()) ||
+          isModelPlanUnavailable(id, now())
+        )
+          continue;
         const other = deps.build(id) as Model | null;
         const call =
           other && typeof other[property] === "function"
@@ -578,22 +643,28 @@ export function fallbackLanguageModel<T>(
         } catch (error) {
           if (parentSignal?.aborted) throw error;
           // 备用模型的任何错误都不该挡住下一个候选（以前 404「model not found」直接抛出，后面的候选和主模型都没机会，§101）。
+          const subError = isSubscriptionError(error);
+          if (subError) markModelPlanUnavailable(id, now());
           const why =
             error instanceof FirstOutputTimeout
               ? "unavailable"
               : fallbackReason(error);
-          const ms = why ? cool(id, why, error, now()) : BROKEN_CANDIDATE_MS;
+          const ms = why
+            ? cool(id, why, error, now())
+            : subError
+              ? PLAN_UNAVAILABLE_TTL_MS
+              : BROKEN_CANDIDATE_MS;
           if (!why) {
             failures.set(id, (failures.get(id) ?? 0) + 1);
-            cooldown.set(id, now() + BROKEN_CANDIDATE_MS);
+            cooldown.set(id, now() + ms);
           }
           cooledReason.set(id, why ?? "unavailable");
           log({
             type: "model-fallback",
-            event: "candidate-failed",
+            event: subError ? "plan-unavailable" : "candidate-failed",
             model: primaryId,
             fallback: id,
-            reason: why ?? "broken",
+            reason: why ?? (subError ? "plan-unavailable" : "broken"),
             cooldownSeconds: Math.round(ms / 1000),
             error: errorSnippet(error),
           });
@@ -656,9 +727,9 @@ export function fallbackCandidates(
     if (!explicit && slash <= 0) return [];
     const snapshot = await catalog().catch(() => [] as FallbackCatalogEntries);
     const listed = "models" in snapshot ? snapshot.models : snapshot;
-    const entries = listed.map((row) =>
-      typeof row === "string" ? { id: row } : row,
-    );
+    const entries = listed
+      .map((row) => (typeof row === "string" ? { id: row } : row))
+      .filter((row) => !isModelPlanUnavailable(row.id));
     if (explicit) {
       // A successful full directory can rule out retired routes. An unavailable/stale
       // directory (or a legacy caller supplying only ids) cannot veto configured models.

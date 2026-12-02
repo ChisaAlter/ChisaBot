@@ -4,7 +4,9 @@ import { normalizeModelBaseUrl } from "../../shared/model-base-url";
 import type {
   ModelCatalog,
   ModelCatalogEntry,
+  ModelProviderHealth,
 } from "../../shared/model-selection";
+import { filterActiveCatalogModels } from "../../shared/model-selection";
 import type { ModelConnectionRuntime } from "./model-settings";
 
 export type ModelCatalogSyncState = {
@@ -191,6 +193,42 @@ export function toolInputOf(row: Record<string, unknown>): boolean | undefined {
   }
   return undefined;
 }
+const UNAVAILABLE_STATUS = new Set([
+  "disabled",
+  "unavailable",
+  "unsubscribed",
+  "inactive",
+]);
+
+function isUnavailableCatalogRow(row: Record<string, unknown>): boolean {
+  if (
+    row.enabled === false ||
+    row.available === false ||
+    row.disabled === true ||
+    row.subscribed === false ||
+    row.entitled === false ||
+    row.plan_available === false ||
+    row.plan_eligible === false
+  )
+    return true;
+  if (
+    typeof row.status === "string" &&
+    UNAVAILABLE_STATUS.has(row.status.trim().toLowerCase())
+  )
+    return true;
+  if (object(row.subscription)) {
+    const sub = row.subscription;
+    if (
+      sub.active === false ||
+      sub.subscribed === false ||
+      sub.available === false ||
+      sub.entitled === false
+    )
+      return true;
+  }
+  return false;
+}
+
 function project(body: unknown): ModelCatalogEntry[] {
   if (
     !object(body) ||
@@ -209,6 +247,7 @@ function project(body: unknown): ModelCatalogEntry[] {
       seen.has(row.id)
     )
       continue;
+    if (isUnavailableCatalogRow(row)) continue;
     if (typeof row.kind === "string" && NON_CHAT.has(row.kind.toLowerCase()))
       continue;
     const output = object(row.modalities) ? row.modalities.output : undefined;
@@ -303,15 +342,43 @@ export function createModelCatalogService(options: {
   resolveConnection: () => Promise<ModelConnectionRuntime>;
   fetch?: typeof fetch;
   /** 可选：叠加管理员按模型覆写的上下文容量与摘要阈值（不污染底层目录缓存）。 */
-  resolveContextOverrides?: () => Promise<readonly ModelContextPolicyOverride[]>;
+  resolveContextOverrides?: () => Promise<
+    readonly ModelContextPolicyOverride[]
+  >;
+  /** 可选：查询提供方开关/就绪状态，自动剔除停用提供方下的模型。 */
+  resolveProviders?: (
+    refresh: boolean,
+  ) => Promise<readonly ModelProviderHealth[] | undefined>;
+  /** 可选：运行期判定暂不可用/未订阅的模型（如 403 not subscribed to required model plan）。 */
+  isModelUnavailable?: (modelId: string) => boolean;
+  /** 可选：目录失效或手动刷新时重置运行期不可用标记。 */
+  onInvalidate?: () => void;
 }): ModelCatalogService {
   const request = options.fetch ?? fetch;
-  async function applyContextOverrides(
+  async function projectCatalogView(
     catalog: ModelCatalog,
+    refresh = false,
   ): Promise<ModelCatalog> {
-    if (!options.resolveContextOverrides) return catalog;
+    let next = catalog;
+    if (
+      options.resolveProviders &&
+      next.source === "magpie" &&
+      !next.providers
+    ) {
+      const providers = await options
+        .resolveProviders(refresh)
+        .catch(() => undefined);
+      if (providers) next = { ...next, providers: [...providers] };
+    }
+    const filteredModels = filterActiveCatalogModels(next).filter(
+      (entry) => !options.isModelUnavailable?.(entry.id),
+    );
+    if (filteredModels.length !== next.models.length) {
+      next = { ...next, models: filteredModels };
+    }
+    if (!options.resolveContextOverrides) return next;
     const overrides = await options.resolveContextOverrides().catch(() => []);
-    if (!overrides.length) return catalog;
+    if (!overrides.length) return next;
     const byId = new Map<string, ModelContextPolicyOverride>();
     const byTail = new Map<string, ModelContextPolicyOverride>();
     for (const policy of overrides) {
@@ -321,8 +388,8 @@ export function createModelCatalogService(options: {
       if (!byTail.has(tail)) byTail.set(tail, policy);
     }
     return {
-      ...catalog,
-      models: catalog.models.map((entry) => {
+      ...next,
+      models: next.models.map((entry) => {
         const lower = entry.id.toLowerCase();
         const tail = lower.split("/").pop() ?? lower;
         const matched = byId.get(lower) ?? byTail.get(tail);
@@ -346,6 +413,7 @@ export function createModelCatalogService(options: {
   const service: ModelCatalogService = {
     invalidate() {
       if (current) current.expired = true;
+      options.onInvalidate?.();
     },
     sync() {
       return { ...state };
@@ -398,13 +466,14 @@ export function createModelCatalogService(options: {
         if (current?.key !== key) current = { key };
         const cache = current;
         stale = cache.value;
+        if (input.refresh) options.onInvalidate?.();
         if (
           !input.refresh &&
           !cache.expired &&
           cache.value &&
           Date.now() - cache.value.fetchedAt < CACHE_MS
         )
-          return applyContextOverrides(structuredClone(cache.value));
+          return projectCatalogView(structuredClone(cache.value), false);
         if (!cache.pending) {
           state.lastAttemptAt = Date.now();
           cache.pending = (async () => {
@@ -450,7 +519,10 @@ export function createModelCatalogService(options: {
             cache.pending = undefined;
           });
         }
-        return applyContextOverrides(structuredClone(await cache.pending));
+        return projectCatalogView(
+          structuredClone(await cache.pending),
+          Boolean(input.refresh),
+        );
       } catch (error) {
         // Fetch, parsing and storage exceptions can contain keys or arbitrary upstream prose.
         const safe =
@@ -459,7 +531,10 @@ export function createModelCatalogService(options: {
         // A passive read keeps working on the last good list while the gateway is down; an
         // explicit 刷新 reports the failure so its button lands on ✕.
         if (!input.refresh && stale?.models.length)
-          return applyContextOverrides({ ...structuredClone(stale), stale: true });
+          return projectCatalogView(
+            { ...structuredClone(stale), stale: true },
+            false,
+          );
         throw safe;
       }
     },

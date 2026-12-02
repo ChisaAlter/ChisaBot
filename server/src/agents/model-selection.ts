@@ -1,5 +1,8 @@
 import { and, eq, isNull } from "drizzle-orm";
-import type { AgentModelState } from "../../../shared/model-selection";
+import {
+  type AgentModelState,
+  selectActiveDefaultModel,
+} from "../../../shared/model-selection";
 import type { Database } from "../db/client";
 import { agentProfiles, agents } from "../db/schema";
 import type { ModelCatalogService } from "../model-catalog";
@@ -120,7 +123,16 @@ export function createAgentModelService(options: {
         .from(agents)
         .where(eq(agents.id, id));
       if (!row) throw new ModelSelectionError("找不到此 BOT。", 404);
-      const defaultModel = await options.resolveDefaultModel();
+      const [configuredDefault, available] = await Promise.all([
+        options.resolveDefaultModel(),
+        row.type === "built_in"
+          ? options.catalog.list().catch(() => undefined)
+          : undefined,
+      ]);
+      const defaultModel = selectActiveDefaultModel(
+        configuredDefault,
+        available,
+      );
       // Capability is separate from catalog membership, so stale/removed IDs remain readable.
       return state(
         id,
@@ -150,10 +162,16 @@ export function createAgentModelService(options: {
         .where(eq(agents.id, id));
       local(initialRow?.type);
       // No network requests or second pooled reads while holding mutation locks.
-      const [defaultModel, available] = await Promise.all([
+      const [configuredDefault, available] = await Promise.all([
         options.resolveDefaultModel(),
-        model === null ? undefined : catalog(),
+        model === null
+          ? options.catalog.list().catch(() => undefined)
+          : catalog(),
       ]);
+      const defaultModel = selectActiveDefaultModel(
+        configuredDefault,
+        available,
+      );
       if (
         model !== null &&
         !available?.models.some((entry) => entry.id === model)

@@ -605,6 +605,8 @@ export function createComputerGateway(
       key?: string;
       /** The command a shell call is about to run, so a rule can be written against it. */
       command?: string;
+      /** 内部附件/设备字节同步（不作为机器人主动调用 computer_write_file 触发确认弹窗）。 */
+      internalSync?: boolean;
       /** The person's Stop, on its way to the browser. See the acting methods below. */
       signal?: AbortSignal;
     },
@@ -742,6 +744,11 @@ export function createComputerGateway(
         );
       }
       const continuation = currentApprovalContext();
+      const {
+        internalSync,
+        signal: _ignoredSignal,
+        ...candidateSubject
+      } = subject;
       const approval = await options.approvalGate?.({
         actorId: actor.id,
         botId,
@@ -756,11 +763,12 @@ export function createComputerGateway(
           : subject.command
             ? "workspace"
             : hostOf(pageUrl) || "browser",
-        args: continuation?.args ?? { ...subject, signal: undefined },
+        args: continuation?.args ?? candidateSubject,
         target: {
           pageUrl,
           ...(element ? { element, snapshotId } : {}),
           ...(filePath ? { filePath } : {}),
+          ...(internalSync ? { internalSync: true } : {}),
         },
         continuation,
       });
@@ -1429,7 +1437,7 @@ export function createComputerGateway(
         "computer_write_file",
         botId,
         actor,
-        { filePath: input.path },
+        { filePath: input.path, internalSync: true },
         () =>
           post<{ path: string; bytes: number }>(
             botId,

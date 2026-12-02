@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { withApprovalContext } from "../src/approvals/types";
 import type { AuditEventInput, AuditStore } from "../src/audit";
 import { StaleSnapshotError } from "../src/computer/client";
 import {
@@ -8,6 +9,7 @@ import {
   WorkspaceRefusedError,
   WorkspaceTooLargeError,
 } from "../src/computer/gateway";
+import { HeadlessToolSuspension } from "../src/computer/headless-tools";
 import type { ActionPolicy } from "../src/computer/policy";
 import {
   type ComputerLocation,
@@ -19,6 +21,16 @@ import {
   createInMemorySnapshotStore,
   type SnapshotStore,
 } from "../src/computer/snapshot-store";
+import {
+  withConfirmToolCall,
+  withConfirmTurn,
+  withDurableConfirmation,
+} from "../src/confirmations/context";
+import {
+  createComputerConfirmGate,
+  createConfirmations,
+} from "../src/confirmations/service";
+import type { Database } from "../src/db/client";
 
 /**
  * What the gateway must guarantee, tested as properties rather than as call sequences.
@@ -1733,5 +1745,391 @@ describe("updating a computer's image", () => {
       /no computer image/,
     );
     expect(rows).toHaveLength(0);
+  });
+});
+
+describe("bot permission gate integration on shell and file writes", () => {
+  test("approvalGate blocks refused shell/write calls before reaching the computer while marking internalSync on writeBytes", async () => {
+    const { provider, fetchImpl, requests } = fakeComputer({
+      routes: {
+        "/files/write-bytes": async () =>
+          Response.json({ path: "upload.png", bytes: 4 }),
+      },
+    });
+    const { store } = fakeAudit();
+    let mode: "ask-deny" | "ask-allow" = "ask-deny";
+    const seen: { toolRef: string; internalSync?: boolean }[] = [];
+    const gateway = createComputerGateway({
+      provider,
+      fetchImpl,
+      auditStore: store,
+      policy: () => PERMISSIVE,
+      approvalGate: async (candidate) => {
+        const target = candidate.target as
+          | { internalSync?: boolean }
+          | undefined;
+        seen.push({
+          toolRef: candidate.toolRef,
+          internalSync: target?.internalSync,
+        });
+        if (target?.internalSync) return undefined;
+        if (mode === "ask-deny") {
+          throw new ActionRefusedError("用户拒绝了这一步");
+        }
+        return undefined;
+      },
+    });
+
+    await expect(
+      gateway.runCommand("bot-1", ACTOR, { command: "echo hi" }),
+    ).rejects.toThrow("用户拒绝");
+    await expect(
+      gateway.writeFile("bot-1", ACTOR, { path: "a.txt", contents: "secret" }),
+    ).rejects.toThrow("用户拒绝");
+    expect(
+      requests.some(
+        (r) => r.url.endsWith("/exec") || r.url.endsWith("/files/write"),
+      ),
+    ).toBe(false);
+
+    // 内部字节同步携带 internalSync 标记，不会误拦附件上传/设备传输。
+    expect(
+      await gateway.writeBytes("bot-1", ACTOR, {
+        path: "upload.png",
+        base64: "AAAA",
+      }),
+    ).toMatchObject({ path: "upload.png" });
+
+    mode = "ask-allow";
+    expect(
+      await gateway.runCommand("bot-1", ACTOR, { command: "echo hi" }),
+    ).toMatchObject({ command: "cat secrets.txt", exitCode: 0 });
+    expect(
+      await gateway.writeFile("bot-1", ACTOR, {
+        path: "a.txt",
+        contents: "secret",
+      }),
+    ).toMatchObject({ path: "notes.md" });
+
+    expect(seen).toEqual([
+      { toolRef: "computer_run_command", internalSync: undefined },
+      { toolRef: "computer_write_file", internalSync: undefined },
+      { toolRef: "computer_write_file", internalSync: true },
+      { toolRef: "computer_run_command", internalSync: undefined },
+      { toolRef: "computer_write_file", internalSync: undefined },
+    ]);
+  });
+
+  test("real createConfirmations + createComputerConfirmGate + gateway enforces bot ask/full mode without PostgreSQL", async () => {
+    type StubRequest = {
+      id: string;
+      owner_user_id: string;
+      agent_id: string;
+      thread_id: string | null;
+      tool_call_id: string | null;
+      category: string;
+      tool: string;
+      title: string;
+      target: string | null;
+      details: unknown;
+      digest: string;
+      status: string;
+      decided_via: string | null;
+      external: string | null;
+      consumed_at: string | null;
+      created_at: string;
+      decided_at: string | null;
+      expires_at: string;
+      continuation: unknown;
+    };
+    const botPermissions = new Map<
+      string,
+      { mode: string; updated_at: string }
+    >();
+    const requests: StubRequest[] = [];
+    const unsafe = async (query: string, params: unknown[] = []) => {
+      const sql = query.trim();
+      if (sql.includes("FROM chisabot_bot_permissions")) {
+        const key = `${params[0]}:${params[1]}`;
+        const row = botPermissions.get(key);
+        return row ? [row] : [];
+      }
+      if (sql.startsWith("INSERT INTO chisabot_bot_permissions")) {
+        botPermissions.set(`${params[0]}:${params[1]}`, {
+          mode: String(params[2]),
+          updated_at: new Date().toISOString(),
+        });
+        return [];
+      }
+      if (sql.includes("FROM chisabot_confirm_prefs")) return [];
+      if (sql.includes("FROM chisabot_confirm_rules")) return [];
+      if (sql.startsWith("UPDATE chisabot_confirm_requests SET consumed_at")) {
+        if (sql.includes("WHERE id = $1")) {
+          const found = requests.find((r) => r.id === params[0]);
+          if (found) found.consumed_at = new Date().toISOString();
+          return [];
+        }
+        const [owner, threadId, digest, category, , approvedRequestId] =
+          params as [
+            string,
+            string,
+            string | null,
+            string | null,
+            number,
+            string | null,
+          ];
+        const hit = requests.find(
+          (r) =>
+            r.owner_user_id === owner &&
+            r.thread_id === threadId &&
+            r.status === "approved" &&
+            r.consumed_at === null &&
+            (approvedRequestId
+              ? r.id === approvedRequestId
+              : r.continuation === null) &&
+            (digest ? r.digest === digest : r.category === category),
+        );
+        if (!hit) return [];
+        hit.consumed_at = new Date().toISOString();
+        return [{ id: hit.id }];
+      }
+      if (sql.startsWith("INSERT INTO chisabot_confirm_requests")) {
+        const row: StubRequest = {
+          id: String(params[0]),
+          owner_user_id: String(params[1]),
+          agent_id: String(params[2]),
+          thread_id: (params[3] as string | null) ?? null,
+          tool_call_id: (params[4] as string | null) ?? null,
+          category: String(params[5]),
+          tool: String(params[6]),
+          title: String(params[7]),
+          target: (params[8] as string | null) ?? null,
+          details: JSON.parse(String(params[9])),
+          digest: String(params[10]),
+          status: "pending",
+          decided_via: null,
+          external: (params[11] as string | null) ?? null,
+          consumed_at: null,
+          created_at: new Date().toISOString(),
+          decided_at: null,
+          expires_at: String(params[12]),
+          continuation: params[13] ? JSON.parse(String(params[13])) : null,
+        };
+        requests.push(row);
+        return [row];
+      }
+      if (
+        sql.startsWith(
+          "SELECT * FROM chisabot_confirm_requests WHERE owner_user_id = $1 AND id = $2",
+        )
+      ) {
+        const found = requests.find(
+          (r) => r.owner_user_id === params[0] && r.id === params[1],
+        );
+        return found ? [found] : [];
+      }
+      if (sql.startsWith("SELECT status FROM chisabot_confirm_requests")) {
+        const found = requests.find((r) => r.id === params[0]);
+        return found ? [{ status: found.status }] : [];
+      }
+      if (sql.startsWith("UPDATE chisabot_confirm_requests SET status = $2")) {
+        const found = requests.find(
+          (r) => r.id === params[0] && r.status === "pending",
+        );
+        if (!found) return [];
+        found.status = String(params[1]);
+        found.decided_via = (params[2] as string | null) ?? found.decided_via;
+        found.decided_at = found.decided_at ?? new Date().toISOString();
+        return [found];
+      }
+      if (sql.startsWith("UPDATE chisabot_confirm_requests SET status=$3")) {
+        const found = requests.find(
+          (r) =>
+            r.id === params[0] &&
+            r.owner_user_id === params[1] &&
+            r.status === "pending",
+        );
+        if (!found) return [];
+        found.status = String(params[2]);
+        found.decided_via = (params[3] as string | null) ?? found.decided_via;
+        found.decided_at = found.decided_at ?? new Date().toISOString();
+        return [found];
+      }
+      return [];
+    };
+    const fakeDb = {
+      $client: {
+        unsafe,
+        begin: async (
+          fn: (tx: { unsafe: typeof unsafe }) => Promise<unknown>,
+        ) => fn({ unsafe }),
+      },
+    } as unknown as Database;
+
+    const confirmations = createConfirmations(fakeDb);
+    confirmations.setBotAccess(async () => true);
+    const opened: { id: string; tool: string; details: unknown }[] = [];
+    confirmations.setOnOpened((req) =>
+      opened.push({ id: req.id, tool: req.tool, details: req.details }),
+    );
+    const gate = createComputerConfirmGate({
+      confirmations,
+      nextGate: async () => undefined,
+      isRecheck: () => false,
+      isTainted: () => false,
+      refuse: (message) => new ActionRefusedError(message),
+    });
+
+    const {
+      provider,
+      fetchImpl,
+      requests: computerRequests,
+    } = fakeComputer({
+      routes: {
+        "/files/write-bytes": async () =>
+          Response.json({ path: "att.png", bytes: 4 }),
+      },
+    });
+    const { store } = fakeAudit();
+    const gateway = createComputerGateway({
+      provider,
+      fetchImpl,
+      auditStore: store,
+      policy: () => PERMISSIVE,
+      approvalGate: gate,
+    });
+
+    // 默认 / ask 模式：人在电脑视图（无回合上下文）放行；机器人回合拦截。
+    await confirmations.setBotPermission(
+      { id: ACTOR.id, role: "user" },
+      "bot-1",
+      { mode: "ask" },
+    );
+    expect(
+      await gateway.runCommand("bot-1", ACTOR, { command: "human-check" }),
+    ).toMatchObject({ exitCode: 0 });
+    expect(opened).toHaveLength(0);
+
+    // DSH 写文件被 ask 拦下挂起，details 不含文件内容；拒绝 / 同意后按 digest 消费 grant 放行。
+    const continuation = {
+      threadId: "thread-perm-1",
+      runId: "run-1",
+      toolCallId: "call-write-1",
+      toolName: "computer_write_file",
+      args: { path: "app.txt", contents: "TOP_SECRET" },
+      messages: [],
+      state: {},
+      context: [],
+      forwardedProps: {},
+    };
+    const reachedBeforeSuspend = computerRequests.length;
+    await expect(
+      withConfirmTurn(
+        { threadId: "thread-perm-1", runId: "run-1", stopped: () => false },
+        () =>
+          withConfirmToolCall("call-write-1", "computer_write_file", () =>
+            withApprovalContext(continuation, () =>
+              withDurableConfirmation(
+                {
+                  suspend: async (requestId) => {
+                    throw new HeadlessToolSuspension("等待你确认这一步。", {
+                      kind: "confirmation",
+                      requestId,
+                    });
+                  },
+                },
+                () =>
+                  gateway.writeFile("bot-1", ACTOR, {
+                    path: "app.txt",
+                    contents: "TOP_SECRET",
+                  }),
+              ),
+            ),
+          ),
+      ),
+    ).rejects.toBeInstanceOf(HeadlessToolSuspension);
+    expect(computerRequests.length).toBe(reachedBeforeSuspend);
+    expect(opened).toHaveLength(1);
+    expect(JSON.stringify(opened[0]?.details)).not.toContain("TOP_SECRET");
+
+    const cardId = opened[0]?.id ?? "";
+    await confirmations.decide(ACTOR.id, cardId, "approve");
+    expect(
+      await withConfirmTurn(
+        { threadId: "thread-perm-1", runId: "run-1", stopped: () => false },
+        () =>
+          withConfirmToolCall("call-write-1", "computer_write_file", () =>
+            withApprovalContext(continuation, () =>
+              withDurableConfirmation(
+                {
+                  approvedRequestId: cardId,
+                  suspend: async () => {
+                    throw new Error("grant must consume without suspending");
+                  },
+                },
+                () =>
+                  gateway.writeFile("bot-1", ACTOR, {
+                    path: "app.txt",
+                    contents: "TOP_SECRET",
+                  }),
+              ),
+            ),
+          ),
+      ),
+    ).toMatchObject({ path: "notes.md" });
+
+    // 行内交互回合 run_command 拒绝 → 不触达计算机。
+    const reachedBeforeDeny = computerRequests.length;
+    const denyPromise = withConfirmTurn(
+      { threadId: "thread-perm-1", runId: "run-2", stopped: () => false },
+      () =>
+        withConfirmToolCall("call-cmd-1", "computer_run_command", () =>
+          gateway.runCommand("bot-1", ACTOR, { command: "rm -rf /tmp/x" }),
+        ),
+    );
+    await new Promise((r) => setTimeout(r, 20));
+    const cmdCard = opened[1];
+    expect(cmdCard?.tool).toBe("computer_run_command");
+    await confirmations.decide(ACTOR.id, cmdCard?.id ?? "", "deny");
+    await expect(denyPromise).rejects.toBeInstanceOf(ActionRefusedError);
+    expect(computerRequests.length).toBe(reachedBeforeDeny);
+
+    // ask 模式下内部 writeBytes 同步仍然放行，不额外弹确认卡。
+    const openedBeforeSync = opened.length;
+    expect(
+      await withConfirmTurn(
+        { threadId: "thread-perm-1", runId: "run-3", stopped: () => false },
+        () =>
+          gateway.writeBytes("bot-1", ACTOR, {
+            path: "att.png",
+            base64: "AAAA",
+          }),
+      ),
+    ).toMatchObject({ path: "att.png" });
+    expect(opened.length).toBe(openedBeforeSync);
+
+    // 切到 full 模式：run_command 与 write_file 直接放行且不产生新卡片。
+    await confirmations.setBotPermission(
+      { id: ACTOR.id, role: "user" },
+      "bot-1",
+      { mode: "full", acknowledged: true },
+    );
+    expect(
+      await withConfirmTurn(
+        { threadId: "thread-perm-1", runId: "run-4", stopped: () => false },
+        () => gateway.runCommand("bot-1", ACTOR, { command: "pwd" }),
+      ),
+    ).toMatchObject({ exitCode: 0 });
+    expect(
+      await withConfirmTurn(
+        { threadId: "thread-perm-1", runId: "run-4", stopped: () => false },
+        () =>
+          gateway.writeFile("bot-1", ACTOR, {
+            path: "app.txt",
+            contents: "direct",
+          }),
+      ),
+    ).toMatchObject({ path: "notes.md" });
+    expect(opened.length).toBe(openedBeforeSync);
   });
 });

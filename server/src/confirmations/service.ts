@@ -318,6 +318,8 @@ export function deviceLinkableInitiator(initiator: AuditInitiator | undefined) {
 export type ConfirmCheck = {
   ownerUserId: string;
   agentId: string;
+  threadId?: string | null;
+  toolCallId?: string | null;
   category: ConfirmCategory;
   tool: string;
   title: string;
@@ -858,14 +860,18 @@ export function createConfirmations(
     }
     const turn = currentConfirmTurn();
     const call = currentConfirmToolCall();
+    const approval = currentApprovalContext();
+    const effectiveThreadId = input.threadId ?? turn?.threadId ?? null;
+    const effectiveToolCallId =
+      call?.toolCallId ?? input.toolCallId ?? approval?.toolCallId ?? null;
     if (
-      turn?.threadId &&
-      (await consumeGrant(input.ownerUserId, turn.threadId, {
+      effectiveThreadId &&
+      (await consumeGrant(input.ownerUserId, effectiveThreadId, {
         digest: input.digest,
       }))
     )
       return { ok: true, via: "grant" };
-    if (!turn?.threadId)
+    if (!effectiveThreadId)
       return {
         ok: false,
         message: NOT_INTERACTIVE(CONFIRM_CATEGORY_INFO[input.category].label),
@@ -878,7 +884,7 @@ export function createConfirmations(
          WHERE owner_user_id = $1 AND thread_id = $2 AND tool = $3 AND category = $4 AND status = 'pending' AND NOT (id = ANY(string_to_array($5::text, ',')))`,
         [
           input.ownerUserId,
-          turn.threadId,
+          effectiveThreadId,
           input.tool,
           input.category,
           [...waiting].join(","),
@@ -887,8 +893,8 @@ export function createConfirmations(
       const deferredRow = await insertRequest({
         ownerUserId: input.ownerUserId,
         agentId: input.agentId,
-        threadId: turn.threadId,
-        toolCallId: call?.toolCallId ?? null,
+        threadId: effectiveThreadId,
+        toolCallId: effectiveToolCallId,
         category: input.category,
         tool: input.tool,
         title: input.title,
@@ -907,8 +913,8 @@ export function createConfirmations(
     const row = await insertRequest({
       ownerUserId: input.ownerUserId,
       agentId: input.agentId,
-      threadId: turn.threadId,
-      toolCallId: call?.toolCallId ?? null,
+      threadId: effectiveThreadId,
+      toolCallId: effectiveToolCallId,
       category: input.category,
       tool: input.tool,
       title: input.title,
@@ -920,14 +926,14 @@ export function createConfirmations(
       onOpened?.(requestView(row));
     } catch {}
     if (durable) {
-      const continuation = currentApprovalContext();
+      const continuation = approval;
       if (!continuation)
         throw new Error(
           "A durable confirmation requires its original tool context.",
         );
       return durable.suspend(row.id);
     }
-    const status = await waitFor(row.id, turn.stopped);
+    const status = await waitFor(row.id, turn?.stopped ?? (() => false));
     if (status === "approved") {
       await sql.unsafe(
         "UPDATE chisabot_confirm_requests SET consumed_at = now() WHERE id = $1",
@@ -1198,6 +1204,75 @@ export function createConfirmations(
         : [],
       matchText: [label, host, input.pageUrl ?? ""].join(" "),
       digest: digestOf("computer_click", { category, host, label }),
+      ...(initiator ? { initiator } : {}),
+    });
+  }
+
+  async function computerAction(input: {
+    ownerUserId: string;
+    agentId: string;
+    threadId?: string | null;
+    toolCallId?: string | null;
+    toolName: "computer_run_command" | "computer_write_file";
+    command?: string;
+    filePath?: string;
+    contents?: string;
+    append?: boolean;
+    scope?: string;
+  }): Promise<ConfirmOutcome | null> {
+    const turn = currentConfirmTurn();
+    const call = currentConfirmToolCall();
+    const approval = currentApprovalContext();
+    const threadId =
+      input.threadId ?? turn?.threadId ?? approval?.threadId ?? null;
+    // 人在「电脑视图」直接点命令/保存文件或同步附件，不在机器人回合里时直接放行。
+    if (!threadId && !call && !approval) return null;
+    const initiator = currentConfirmActor()?.initiator ?? approval?.initiator;
+    if (input.toolName === "computer_run_command") {
+      const command = input.command?.trim() ?? "";
+      return check({
+        ownerUserId: input.ownerUserId,
+        agentId: input.agentId,
+        ...(threadId ? { threadId } : {}),
+        ...(input.toolCallId ? { toolCallId: input.toolCallId } : {}),
+        category: "device",
+        tool: "computer_run_command",
+        title: "在云端工作区运行命令",
+        target: input.scope?.trim() || "workspace",
+        details: command
+          ? [{ label: "命令", value: command.slice(0, 600), code: true }]
+          : [],
+        matchText: ["computer_run_command", command].filter(Boolean).join(" "),
+        digest: digestOf("computer_run_command", { command }),
+        ...(initiator ? { initiator } : {}),
+      });
+    }
+    const filePath = input.filePath?.trim() ?? "";
+    const contentHash =
+      input.contents !== undefined
+        ? createHash("sha256").update(input.contents).digest("hex")
+        : undefined;
+    return check({
+      ownerUserId: input.ownerUserId,
+      agentId: input.agentId,
+      ...(threadId ? { threadId } : {}),
+      ...(input.toolCallId ? { toolCallId: input.toolCallId } : {}),
+      category: "device",
+      tool: "computer_write_file",
+      title: input.append ? "追加写入云端工作区文件" : "改写云端工作区文件",
+      target: filePath || "workspace",
+      details: [
+        ...(filePath
+          ? [{ label: "文件", value: filePath.slice(0, 600), code: true }]
+          : []),
+        ...(input.append ? [{ label: "方式", value: "追加到末尾" }] : []),
+      ],
+      matchText: ["computer_write_file", filePath].filter(Boolean).join(" "),
+      digest: digestOf("computer_write_file", {
+        filePath,
+        ...(input.append ? { append: true } : {}),
+        ...(contentHash ? { sha256: contentHash } : {}),
+      }),
       ...(initiator ? { initiator } : {}),
     });
   }
@@ -1706,6 +1781,7 @@ export function createConfirmations(
     list,
     purchaseConfirmed,
     pageAction,
+    computerAction,
     tools,
     wrap,
     context,
@@ -1731,3 +1807,107 @@ export function createConfirmations(
   };
 }
 export type Confirmations = ReturnType<typeof createConfirmations>;
+
+/**
+ * 生产 `approvalGate` 接线助手：在进入审批偏好引擎前，按机器人 `ask / full` 档位
+ * 与页面按钮/付款窗口执行实时确认拦截；`internalSync` 的内部字节同步豁免确认弹窗。
+ */
+export function createComputerConfirmGate<
+  TCandidate extends {
+    actorId: string;
+    botId: string;
+    toolRef: string;
+    effect: string;
+    scope: string;
+    args: unknown;
+    target?: unknown;
+    continuation?: {
+      threadId?: string | null;
+      toolCallId?: string | null;
+    } | null;
+  },
+  TResult,
+>(options: {
+  confirmations: Pick<
+    Confirmations,
+    "pageAction" | "computerAction" | "purchaseConfirmed"
+  >;
+  nextGate: (candidate: TCandidate) => Promise<TResult>;
+  isRecheck: () => boolean;
+  isTainted: () => boolean;
+  refuse: (message: string) => Error;
+  fallbackContext?: () =>
+    | { threadId?: string | null; toolCallId?: string | null }
+    | undefined;
+}): (candidate: TCandidate) => Promise<TResult | undefined> {
+  return async (candidate) => {
+    const continuation = candidate.continuation ?? options.fallbackContext?.();
+    if (!options.isRecheck() && candidate.toolRef === "computer_click") {
+      const target = (candidate.target ?? {}) as {
+        pageUrl?: string;
+        element?: { role?: string; name?: string };
+      };
+      const outcome = await options.confirmations.pageAction({
+        ownerUserId: candidate.actorId,
+        agentId: candidate.botId,
+        threadId: continuation?.threadId ?? null,
+        element: target.element ?? null,
+        pageUrl: target.pageUrl ?? null,
+      });
+      if (outcome && !outcome.ok) throw options.refuse(outcome.message);
+    }
+    if (
+      !options.isRecheck() &&
+      (candidate.toolRef === "computer_run_command" ||
+        candidate.toolRef === "computer_write_file")
+    ) {
+      const target = (candidate.target ?? {}) as {
+        filePath?: string;
+        internalSync?: boolean;
+      };
+      if (!target.internalSync) {
+        const args = (candidate.args ?? {}) as {
+          command?: string;
+          path?: string;
+          filePath?: string;
+          contents?: string;
+          append?: boolean;
+        };
+        const outcome = await options.confirmations.computerAction({
+          ownerUserId: candidate.actorId,
+          agentId: candidate.botId,
+          threadId: continuation?.threadId ?? null,
+          toolCallId: continuation?.toolCallId ?? null,
+          toolName: candidate.toolRef,
+          command: typeof args.command === "string" ? args.command : undefined,
+          filePath:
+            target.filePath ??
+            (typeof args.path === "string" ? args.path : args.filePath),
+          contents:
+            typeof args.contents === "string" ? args.contents : undefined,
+          append: args.append === true ? true : undefined,
+          scope: candidate.scope,
+        });
+        if (outcome && !outcome.ok) throw options.refuse(outcome.message);
+      }
+    }
+    if (
+      !options.isRecheck() &&
+      !options.isTainted() &&
+      candidate.toolRef.startsWith("computer_") &&
+      candidate.effect !== "read"
+    ) {
+      const threadId = continuation?.threadId;
+      const pageUrl = (candidate.target as { pageUrl?: string } | undefined)
+        ?.pageUrl;
+      if (
+        threadId &&
+        (await options.confirmations
+          .purchaseConfirmed(candidate.actorId, threadId, pageUrl)
+          .catch(() => false))
+      )
+        return undefined;
+    }
+    return options.nextGate(candidate);
+  };
+}

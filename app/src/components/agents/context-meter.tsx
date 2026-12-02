@@ -1,7 +1,7 @@
 import { Popover } from "@base-ui/react/popover";
 import { IconMessagePlus } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
-import { memo, useState } from "react";
+import { memo, useRef, useState } from "react";
 import {
   Tooltip,
   TooltipContent,
@@ -114,36 +114,69 @@ function ContextMeterImpl({
   const state = useQuery(agentModelQueryOptions(agentId));
   const catalog = useQuery(modelCatalogQueryOptions());
   const context = useThreadContext(agentId, threadId, running);
+  const retainedReadingRef = useRef<{
+    key: string;
+    reading: ThreadContextReading;
+  } | null>(null);
+  const readingKey = `${agentId}\0${threadId ?? ""}`;
+  if (
+    retainedReadingRef.current &&
+    retainedReadingRef.current.key !== readingKey
+  ) {
+    retainedReadingRef.current = null;
+  }
+  const freshReading = context.data?.reading ?? null;
+  if (freshReading && freshReading.tokens > 0) {
+    retainedReadingRef.current = { key: readingKey, reading: freshReading };
+  }
+  const reading =
+    freshReading && freshReading.tokens > 0
+      ? freshReading
+      : retainedReadingRef.current?.key === readingKey
+        ? retainedReadingRef.current.reading
+        : freshReading;
 
   // 外部 BOT 的模型和用量都不归这里管：不显示。
   if (state.data && !state.data.available) return null;
-  if (!threadId || context.isPending)
+  if (!threadId || context.isPending || state.isPending || catalog.isPending)
     return <span aria-hidden className="context-meter is-loading" />;
-  if (!context.data?.available) return null;
+  if (!context.data?.available && !reading) return null;
 
-  const reading = context.data.reading;
   const tokens = reading?.tokens ?? 0;
+  // 新话题首轮尚未产出实测或估算读数前隐藏，避免发送瞬间出现 0% 占位跳变。
+  if (!reading || tokens <= 0)
+    return <span aria-hidden className="context-meter is-loading" />;
+
   const modelId = state.data?.model;
   const size = windowOf(modelId, catalog.data?.models);
   const ratio = size ? tokens / size : 0;
   const level = size ? contextLevel(ratio) : "ok";
-  const approx = reading ? reading.source !== "measured" : false;
+  const approx = reading.source !== "measured";
   const used = `${approx ? "约 " : ""}${formatTokens(tokens)}`;
-  const percent = size
+  const roundedTenths = size
     ? Math.min(999, Math.round(ratio * 1000) / 10)
     : undefined;
+  const percentText =
+    roundedTenths === undefined
+      ? undefined
+      : tokens > 0 && ratio > 0 && roundedTenths === 0
+        ? "<0.1"
+        : String(roundedTenths);
   const label = size
-    ? `上下文 已用 ${used} / ${formatTokens(size)}（${percent}%）`
+    ? `上下文 已用 ${used} / ${formatTokens(size)}（${percentText}%）`
     : `上下文 已用 ${used}（模型窗口未知）`;
   const otherModel =
-    reading?.model && modelId && tailOf(reading.model) !== tailOf(modelId)
+    reading.model && modelId && tailOf(reading.model) !== tailOf(modelId)
       ? reading.model
       : undefined;
 
-  const tipText = size ? `上下文 ${percent}%` : `上下文 ${used}`;
-  // CB-100c：圆环旁边直接写出读数（有窗口写百分比，没有写已用 token），不用悬停才知道是什么。
+  const tipText = size ? `上下文 ${percentText}%` : `上下文 ${used}`;
+  // CB-100c：圆环旁边直接写出读数（有窗口写百分比，没有写已用 token），不用悬停才知道是什么；极低占比显示 <1% 避免切到大窗口模型时误显 0%。
+  const roundedPercent = Math.round(ratio * 100);
   const shortText = size
-    ? `${Math.round(ratio * 100)}%`
+    ? tokens > 0 && ratio > 0 && roundedPercent === 0
+      ? "<1%"
+      : `${roundedPercent}%`
     : `${approx ? "≈" : ""}${formatTokens(tokens)} tok`;
 
   return (
@@ -197,7 +230,7 @@ function ContextMeterImpl({
               <span className="context-popover-title">上下文</span>
               {size ? (
                 <span className={cn("context-popover-pct", `is-${level}`)}>
-                  {percent}%
+                  {percentText}%
                 </span>
               ) : null}
             </div>
