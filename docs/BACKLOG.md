@@ -1,6 +1,6 @@
 # Backlog（议题清单）
 
-> 状态最后核对：2026-12-02（`v0.1.210` 发版准备，基线 `main` `7619034f`）。
+> 状态最后核对：2026-12-03（`v0.1.211` 发版准备，基线 `main` `aef97682` + `release/v0.1.211` 6 项提交）。
 >
 > **为什么是文件**：仓库的 GitHub Issues 目前是关闭的（fork 默认关闭，自动化令牌没有仓库管理权限，开不了）。在仓库所有者打开
 > Settings → General → Features → Issues 之前，这里就是 issue 列表；打开之后每一条按 ID 原样建成 GitHub issue，标签、里程碑、
@@ -79,7 +79,7 @@
 | [CB-015](#cb-015) | 瘦身 P4c：合并重复系统（依赖并行功能）                                            | 精简 Slim             | `type: chore` · `area: slim` · `P2` · `status: blocked`                                       |
 | [CB-016](#cb-016) | 瘦身 P5：DROP 上游与已下线模块废弃空表（迁移 0068）                               | 精简 Slim             | `type: chore` · `area: slim` · `area: infra` · `P2` · `status: done`                          |
 | [CB-017](#cb-017) | 真机验证：Windows PC 客户端与安卓手机                                             | 0.2.0 release         | `type: chore` · `area: pc` · `area: android` · `P1` · `status: needs-user`                    |
-| [CB-018](#cb-018) | 旧内部 0.2.x 开发客户端手动覆盖重装为正式 0.1.x（当前 v0.1.210）                  | 0.2.0 release         | `type: chore` · `area: pc` · `P1` · `status: needs-user`                                      |
+| [CB-018](#cb-018) | 旧内部 0.2.x 开发客户端手动覆盖重装为正式 0.1.x（当前 v0.1.211）                  | 0.2.0 release         | `type: chore` · `area: pc` · `P1` · `status: needs-user`                                      |
 | [CB-019](#cb-019) | 发版 0.2.0（PC + Android）                                                        | 0.2.0 release         | `type: chore` · `area: infra` · `area: pc` · `area: android` · `P1`                           |
 | [CB-020](#cb-020) | CI「ChisaBot checks」server-typecheck 在 main 上一直失败                          | 精简 Slim             | `type: bug` · `area: infra` · `P1` · `status: done`                                           |
 | [CB-021](#cb-021) | 一轮里两次 page_update 会出两张同一页面的卡片                                     | 成熟度 Maturity       | `type: bug` · `area: pages` · `area: chat` · `P2` · `status: done`                            |
@@ -1255,17 +1255,17 @@ PARALLEL.md 里的可选第 9 项：每天固定时间机器人把天气、日�
 
 ## CB-018
 
-**旧内部 0.2.x 开发客户端手动覆盖重装为正式 0.1.x（当前 v0.1.210）**
+**旧内部 0.2.x 开发客户端手动覆盖重装为正式 0.1.x（当前 v0.1.211）**
 
 里程碑：0.2.0 release · 标签：`type: chore` `area: pc` `P1` `status: needs-user`
 
 #### 背景
 
-版本号归正为 `0.1.x`（当前已推进至 `v0.1.210`）之后，若某台电脑仍残留早期内部 `0.2.x` 测试构建，因语义化版本比较不会自动降级更新到 `0.1.x`（PC 端已有「需要重新安装」提示，§45）；已重装正式签名 `0.1.x` 的客户端（如 `0.1.142+`）均正常走自动在线更新。
+版本号归正为 `0.1.x`（当前已推进至 `v0.1.211`）之后，若某台电脑仍残留早期内部 `0.2.x` 测试构建，因语义化版本比较不会自动降级更新到 `0.1.x`（PC 端已有「需要重新安装」提示，§45）；已重装正式签名 `0.1.x` 的客户端（如 `0.1.142+`）均正常走自动在线更新。
 
 #### 验收标准
 
-- [ ] 仍装有早期内部 `0.2.x` 测试构建的电脑手动卸载并安装最新正式签名 `0.1.x`（当前 `v0.1.210`）
+- [ ] 仍装有早期内部 `0.2.x` 测试构建的电脑手动卸载并安装最新正式签名 `0.1.x`（当前 `v0.1.211`）
 - [ ] 设备页显示在线、能力为「询问」，机器人能截图 / 读文件
 
 ## CB-019
