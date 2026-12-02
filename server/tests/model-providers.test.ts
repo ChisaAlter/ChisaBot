@@ -494,6 +494,7 @@ test("cancelling an Anthropic selector closes its in-flight HTTP request", async
   const server = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
+    idleTimeout: 0,
     async fetch(request) {
       await request.text();
       request.signal.addEventListener("abort", () => closed.resolve(), {

@@ -94,7 +94,12 @@ app.route(
     },
   }),
 );
-const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: app.fetch });
+const server = Bun.serve({
+  hostname: "127.0.0.1",
+  port: 0,
+  idleTimeout: 0,
+  fetch: app.fetch,
+});
 console.log(JSON.stringify({ ready: true, origin: server.url.origin }));
 if (config.recover)
   await recoverConversations({

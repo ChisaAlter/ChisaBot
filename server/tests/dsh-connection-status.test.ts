@@ -53,10 +53,12 @@ async function until(check: () => boolean, message: string) {
       const bridge = Bun.serve({
         hostname: "127.0.0.1",
         port: 0,
+        idleTimeout: 0,
         fetch(request) {
           if (new URL(request.url).pathname.startsWith("/execute"))
             return gateway.routes.fetch(request);
           requests++;
+          let closed = false;
           return new Response(
             new ReadableStream({
               start(controller) {
@@ -74,11 +76,15 @@ async function until(check: () => boolean, message: string) {
                   content: "prefix before reconnect",
                 });
                 void finishModel.promise.then(() => {
+                  if (closed) return;
                   frame({ content: " and final tail" });
                   frame({}, "stop");
                   controller.enqueue(encoder.encode("data: [DONE]\n\n"));
                   controller.close();
                 });
+              },
+              cancel() {
+                closed = true;
               },
             }),
             { headers: { "content-type": "text/event-stream" } },
