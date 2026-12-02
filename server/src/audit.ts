@@ -459,6 +459,11 @@ export const auditEventTypes = [
   "approval.withdrawn",
   "approval.rule_changed",
   "approval.settings_changed",
+  /**
+   * Which model a governed headless turn resolved to (CB-088 panel-level model and fallback).
+   * Records requested/effective model IDs and fallback reason only — never credentials or keys.
+   */
+  "turn.model_resolved",
   // Upstream enterprise controls ("capability.changed", "enterprise.setting_changed", "auth.sessions_revoked",
   // "network_policy.changed" / "network_policy.removed", "computer.terminated" / "computer.terminated_inactive",
   // "delivery.linked" / "delivery.unlinked", "model.refused") are no longer written since slimming P6-1;

@@ -82,6 +82,7 @@ describe("audit payload redaction", () => {
         "credential.revoked",
         "mcp.call_succeeded",
         "mcp.call_rejected",
+        "turn.model_resolved",
       ]),
     );
   });

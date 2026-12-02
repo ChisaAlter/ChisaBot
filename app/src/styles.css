@@ -4961,6 +4961,17 @@ html[data-phone] .rail-sheet[data-slot="sheet-content"] {
 .live-panel-body .jr-sep { margin: 0; }
 .live-panel-skeleton { display: flex; flex-direction: column; gap: 8px; padding: 4px 0 6px; }
 .live-panel-note { font-size: 12px; color: var(--ink-3); }
+.live-panel-model-notice { display: flex; align-items: flex-start; gap: 6px; flex: none; margin: 0; padding: 6px 10px; border-radius: 10px; font-size: 12px; line-height: 1.45; color: var(--ink-2); }
+.live-panel-model-badge { display: inline-flex; align-items: center; gap: 4px; flex: none; max-width: 118px; height: 20px; padding: 0 7px; border-radius: var(--r-pill, 999px); font-size: 11px; font-weight: 500; color: var(--ink-2); background: var(--glass-1); }
+.live-panel-model-badge[data-missing] { color: var(--warn); background: var(--warn-soft); }
+.live-panel-model-badge-tag { flex: none; font-size: 10px; font-weight: 600; }
+.live-panel-model-search { display: flex; align-items: center; gap: 6px; margin: 2px 4px 4px; padding: 0 8px; height: 30px; border-radius: 9px; background: var(--glass-1); color: var(--ink-2); }
+.live-panel-model-search-input { min-width: 0; flex: 1; border: 0; background: transparent; font-size: 12px; line-height: 20px; color: var(--ink-1); outline: none; }
+.live-panel-model-search-input::placeholder { color: var(--ink-3); }
+.live-panel-model-list { max-height: 220px; overflow-y: auto; overscroll-behavior: contain; }
+.live-panel-model-provider { display: flex; align-items: center; gap: 6px; padding: 6px 10px 2px; font-size: 11px; font-weight: 500; color: var(--ink-3); }
+.live-panel-model-sub { font-size: 11px; line-height: 15px; color: var(--ink-3); }
+.live-panel-model-empty { margin: 2px 0; padding: 6px 10px; font-size: 12px; color: var(--ink-3); }
 .live-panel-error { display: flex; align-items: flex-start; gap: 6px; flex: none; margin: 0; padding: 6px 10px; border-radius: 10px; font-size: 12px; color: #9a3412; background: rgba(251, 146, 60, 0.12); }
 .dark .live-panel-error { color: #fdba74; background: rgba(251, 146, 60, 0.12); }
 /* §77.2 底部一行：来源（按网站合并，最多两个 +N）· 更新时间。不换行；窄了来源先省略，时间永远完整。 */

@@ -662,4 +662,42 @@ describe("ChisaBot database schema", () => {
     );
     expect(migration).not.toMatch(/\bCONCURRENTLY\b/i);
   });
+
+  test("declares nullable model and model_notice columns on live_panels in 0074 and idempotent backfill in 0075 (CB-088)", async () => {
+    const schemaSrc = await readFile(
+      new URL("../src/db/schema/live-panels.ts", import.meta.url),
+      "utf8",
+    );
+    expect(schemaSrc).toContain('model: text("model")');
+    expect(schemaSrc).toContain('modelNotice: text("model_notice")');
+
+    const journal = JSON.parse(
+      await readFile(
+        new URL("../drizzle/meta/_journal.json", import.meta.url),
+        "utf8",
+      ),
+    ) as { entries: Array<{ idx: number; tag: string; when: number }> };
+    expect(journal.entries.find((item) => item.idx === 74)?.tag).toBe(
+      "0074_live_panels_model",
+    );
+    expect(journal.entries.find((item) => item.idx === 75)?.tag).toBe(
+      "0075_backfill_live_panels_model",
+    );
+
+    const migration0074 = await readFile(
+      new URL("../drizzle/0074_live_panels_model.sql", import.meta.url),
+      "utf8",
+    );
+    expect(migration0074).toContain('ADD COLUMN "model" text');
+    expect(migration0074).toContain('ADD COLUMN "model_notice" text');
+
+    const migration0075 = await readFile(
+      new URL(
+        "../drizzle/0075_backfill_live_panels_model.sql",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    expect(migration0075).toContain("\"source_state\" - '__meta_model'");
+  });
 });

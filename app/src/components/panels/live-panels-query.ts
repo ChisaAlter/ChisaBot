@@ -31,8 +31,12 @@ export type LivePanel = {
   /** 每天固定时刻刷新（「08:00」）；null = 按间隔。 */
   refreshAt?: string | null;
   refreshTimeZone?: string | null;
-  /** 面板后台刷新使用的独立模型（CB-088）；null = 跟随机器人主模型。 */
+  /** 面板后台刷新使用的独立模型（CB-088）；null = 跟随默认模型。 */
+  model?: string | null;
+  /** @deprecated 过渡兼容字段，值与 `model` 相同。 */
   refreshModel?: string | null;
+  /** 最近一次后台刷新因指定模型不可用自动回退默认模型时的温和提示（独立于 error，不触发 stale）。 */
+  modelNotice?: string | null;
   /** 直连数据源（秒级，不靠机器人回合）：卡片可见时浏览器自己轮询。 */
   dataSources: LiveSource[];
   error: string | null;
@@ -46,6 +50,14 @@ export type LivePanel = {
 export const livePanelKeys = {
   list: (botId: string) => ["live-panels", botId] as const,
 };
+
+/** 统一读取面板的独立模型 ID（优先新字段 `model`，兼容旧字段 `refreshModel`）。 */
+export function panelModelId(
+  panel: Pick<LivePanel, "model" | "refreshModel">,
+): string | null {
+  if (panel.model !== undefined) return panel.model;
+  return panel.refreshModel ?? null;
+}
 
 /**
  * 聊天正在跑一轮（turn-compaction.ts 广播 chisabot-chat-running）。跑的时候 2.5 秒看一次面板：

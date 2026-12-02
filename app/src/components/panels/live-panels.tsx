@@ -10,7 +10,9 @@ import {
   IconChevronRight,
   IconDatabase,
   IconDots,
+  IconInfoCircle,
   IconRefresh,
+  IconSearch,
   IconTrash,
   IconWand,
   IconX,
@@ -25,11 +27,7 @@ import {
   useRef,
   useState,
 } from "react";
-import {
-  useDocumentEvent,
-  useExternalConnection,
-  useWindowEvent,
-} from "@/hooks";
+import { HealthDot, ProviderMark } from "@/components/agents/model-picker";
 import {
   lastWorkStep,
   WORK_STEP_EVENT,
@@ -49,6 +47,11 @@ import {
 import { SmoothCollapse } from "@/components/ui/motion-primitives";
 import { toast } from "@/components/ui/toast";
 import {
+  useDocumentEvent,
+  useExternalConnection,
+  useWindowEvent,
+} from "@/hooks";
+import {
   dispatchChatAsk,
   dispatchComposerPrefill,
 } from "@/lib/chat/quote-event";
@@ -60,7 +63,10 @@ import {
   RichUiProvider,
   useNow,
 } from "@/lib/conversations/json-render/rich-context";
-import { modelCatalogQueryOptions } from "@/lib/model-selection/queries";
+import {
+  agentModelQueryOptions,
+  modelCatalogQueryOptions,
+} from "@/lib/model-selection/queries";
 import { usePresenceMount } from "@/lib/motion";
 import {
   everyText,
@@ -76,9 +82,15 @@ import {
 } from "../../../../shared/json-render/catalog";
 import { pruneEmptySections } from "../../../../shared/json-render/empty-sections";
 import { dropDuplicateTitle } from "../../../../shared/json-render/panel-title";
+import type {
+  ModelCatalog,
+  ModelCatalogEntry,
+} from "../../../../shared/model-selection";
+import { modelMissingFromCatalog } from "../../../../shared/model-selection";
 import {
   type LivePanel,
   livePanelKeys,
+  panelModelId,
   useChatRunning,
   useLivePanels,
 } from "./live-panels-query";
@@ -615,6 +627,38 @@ function DataSourcePanel({
 }
 
 const EMPTY_PANELS: LivePanel[] = [];
+const EMPTY_MODELS: ModelCatalogEntry[] = [];
+
+type ProviderHealth = "ok" | "bad" | "off" | "unknown";
+type PanelModelGroup = {
+  value: string;
+  label: string;
+  items: ModelCatalogEntry[];
+  health: ProviderHealth;
+};
+
+function providerHealthOf(
+  provider: string,
+  catalog: ModelCatalog | undefined,
+): ProviderHealth {
+  const row = catalog?.providers?.find((item) => item.id === provider);
+  if (!row) return "unknown";
+  if (!row.enabled) return "off";
+  return row.ready ? "ok" : "bad";
+}
+
+function modelTailOf(id: string): string {
+  return id.slice(id.lastIndexOf("/") + 1) || id;
+}
+
+function shortModelLabel(
+  id: string,
+  models: readonly ModelCatalogEntry[],
+): string {
+  const entry = models.find((item) => item.id === id);
+  if (entry?.label && entry.label !== entry.id) return entry.label;
+  return modelTailOf(id);
+}
 
 function LivePanelMenuContent({
   panel,
@@ -637,6 +681,8 @@ function LivePanelMenuContent({
   patchLocal: (patch: Partial<LivePanel>) => void;
   invalidate: () => Promise<void>;
 }) {
+  const currentModel = panelModelId(panel);
+  const [modelQuery, setModelQuery] = useState("");
   const undoEdit = useMutation({
     mutationFn: () =>
       client(`/api/live-panels/${panel.id}/undo-edit`, {
@@ -665,42 +711,67 @@ function LivePanelMenuContent({
     onSettled: invalidate,
   });
   const catalog = useQuery(modelCatalogQueryOptions());
-  const modelChoices = useMemo(() => {
-    const all = catalog.data?.models ?? [];
-    const fast = all.filter((m) =>
-      /flash|haiku|mini|lite|nano|fast|small/i.test(`${m.id} ${m.label}`),
-    );
-    const rest = all.filter((m) => !fast.includes(m));
-    const picked = [...fast, ...rest].slice(0, 6);
-    if (
-      panel.refreshModel &&
-      !picked.some((m) => m.id === panel.refreshModel)
-    ) {
-      const found = all.find((m) => m.id === panel.refreshModel);
-      picked.unshift(
-        found ?? {
-          id: panel.refreshModel,
-          label: panel.refreshModel,
-          provider: "",
-        },
-      );
+  const agentModel = useQuery({
+    ...agentModelQueryOptions(panel.botId),
+    retry: false,
+  });
+  const externalBot = agentModel.data?.available === false;
+  const allModels = catalog.data?.models ?? EMPTY_MODELS;
+  const savedModelMissing = Boolean(
+    currentModel &&
+      modelMissingFromCatalog({ model: currentModel }, catalog.data),
+  );
+  const modelGroups = useMemo((): PanelModelGroup[] => {
+    const query = modelQuery.trim().toLowerCase();
+    const byProvider = new Map<string, ModelCatalogEntry[]>();
+    const names = new Map<string, string>();
+    for (const model of allModels) {
+      const key = model.provider || "其他";
+      if (model.providerName && !names.has(key))
+        names.set(key, model.providerName);
+      if (query) {
+        const providerLabel = names.get(key) ?? model.providerName ?? key;
+        const haystack =
+          `${model.label} ${model.id} ${model.provider} ${providerLabel}`.toLowerCase();
+        if (!haystack.includes(query)) continue;
+      }
+      const list = byProvider.get(key);
+      if (list) list.push(model);
+      else byProvider.set(key, [model]);
     }
-    return picked;
-  }, [catalog.data, panel.refreshModel]);
+    const groups: PanelModelGroup[] = [];
+    for (const [provider, items] of byProvider) {
+      groups.push({
+        value: provider,
+        label: names.get(provider) ?? provider,
+        items,
+        health: providerHealthOf(provider, catalog.data),
+      });
+    }
+    return groups;
+  }, [allModels, catalog.data, modelQuery]);
   const setPanelModel = useMutation({
     mutationFn: (model: string | null) =>
       client(`/api/live-panels/${panel.id}`, {
         method: "PATCH",
-        body: { refreshModel: model },
+        body: { model },
         fallback: "修改刷新模型失败",
       }),
     onMutate: (model) => {
-      const before = panel.refreshModel ?? null;
-      patchLocal({ refreshModel: model });
-      return { before };
+      onProblem(null);
+      const before = currentModel;
+      const beforeNotice = panel.modelNotice ?? null;
+      patchLocal({ model, refreshModel: model, modelNotice: null });
+      return { before, beforeNotice };
     },
     onError: (e, _m, ctx) => {
-      if (ctx) patchLocal({ refreshModel: ctx.before });
+      if (ctx) {
+        patchLocal({
+          model: ctx.before,
+          refreshModel: ctx.before,
+          modelNotice: ctx.beforeNotice,
+        });
+      }
       onProblem(e instanceof Error ? e.message : "修改刷新模型失败");
     },
     onSettled: invalidate,
@@ -710,7 +781,7 @@ function LivePanelMenuContent({
   return (
     <DropdownMenuContent
       align="end"
-      className="glass-pop sg-menu w-[224px]"
+      className="glass-pop sg-menu w-[264px]"
       side="bottom"
       sideOffset={6}
     >
@@ -766,33 +837,128 @@ function LivePanelMenuContent({
       </DropdownMenuGroup>
       <DropdownMenuSeparator className="glass-sep" />
       <DropdownMenuGroup data-testid="panel-model-group">
-        <DropdownMenuLabel className="glass-mi-label">
-          {"刷新模型（省配额）"}
+        <DropdownMenuLabel className="glass-mi-label flex items-center justify-between gap-2">
+          <span>{"刷新模型"}</span>
+          {catalog.data ? (
+            <span className="text-[11px] font-normal opacity-75">
+              {`共 ${allModels.length} 个`}
+            </span>
+          ) : null}
         </DropdownMenuLabel>
-        <DropdownMenuRadioGroup
-          onValueChange={(v) => {
-            setPanelModel.mutate(v === "__default__" ? null : v);
-          }}
-          value={panel.refreshModel || "__default__"}
-        >
-          <DropdownMenuRadioItem
-            className="glass-mi"
-            closeOnClick
-            value="__default__"
-          >
-            {"跟随机器人主模型"}
-          </DropdownMenuRadioItem>
-          {modelChoices.map((m) => (
-            <DropdownMenuRadioItem
-              className="glass-mi"
-              closeOnClick
-              key={m.id}
-              value={m.id}
+        {externalBot ? (
+          <p className="live-panel-model-empty">
+            {"外部机器人不支持单独指定面板模型。"}
+          </p>
+        ) : (
+          <>
+            {allModels.length > 6 ? (
+              <div className="live-panel-model-search">
+                <IconSearch
+                  aria-hidden
+                  className="size-3.5 shrink-0 opacity-55"
+                />
+                <input
+                  aria-label="筛选刷新模型"
+                  className="live-panel-model-search-input"
+                  onChange={(event) => setModelQuery(event.target.value)}
+                  onClick={(event) => event.stopPropagation()}
+                  onKeyDown={(event) => {
+                    if (event.key !== "Escape") event.stopPropagation();
+                  }}
+                  placeholder="筛选模型或提供方…"
+                  type="search"
+                  value={modelQuery}
+                />
+              </div>
+            ) : null}
+            <div
+              className="live-panel-model-list"
+              data-testid="panel-model-list"
             >
-              <span className="truncate">{m.label || m.id}</span>
-            </DropdownMenuRadioItem>
-          ))}
-        </DropdownMenuRadioGroup>
+              <DropdownMenuRadioGroup
+                onValueChange={(v) => {
+                  if (savedModelMissing && v === currentModel) return;
+                  const next = v === "__default__" ? null : v;
+                  if (next === currentModel) return;
+                  setPanelModel.mutate(next);
+                }}
+                value={currentModel ?? "__default__"}
+              >
+                <DropdownMenuRadioItem
+                  className="glass-mi"
+                  closeOnClick
+                  disabled={setPanelModel.isPending}
+                  value="__default__"
+                >
+                  <span className="truncate">{"跟随默认模型"}</span>
+                </DropdownMenuRadioItem>
+                {savedModelMissing && currentModel ? (
+                  <DropdownMenuRadioItem
+                    className="glass-mi"
+                    disabled
+                    value={currentModel}
+                  >
+                    <span className="flex min-w-0 flex-1 flex-col">
+                      <span className="flex min-w-0 items-center gap-1.5">
+                        <span className="truncate">
+                          {modelTailOf(currentModel)}
+                        </span>
+                        <span className="model-pill-tag">{"已失效"}</span>
+                      </span>
+                      <span className="live-panel-model-sub truncate">
+                        {"已不在模型列表中"}
+                      </span>
+                    </span>
+                  </DropdownMenuRadioItem>
+                ) : null}
+                {modelGroups.map((group) => (
+                  <div
+                    className="live-panel-model-group"
+                    data-provider={group.value}
+                    key={group.value}
+                  >
+                    <div className="live-panel-model-provider">
+                      <ProviderMark
+                        className="model-provider-mark-sm"
+                        provider={group.value}
+                      />
+                      <span className="truncate">{group.label}</span>
+                      <HealthDot health={group.health} />
+                    </div>
+                    {group.items.map((m) => (
+                      <DropdownMenuRadioItem
+                        className="glass-mi"
+                        closeOnClick
+                        disabled={setPanelModel.isPending}
+                        key={m.id}
+                        title={m.id}
+                        value={m.id}
+                      >
+                        <span className="flex min-w-0 flex-1 flex-col">
+                          <span className="truncate">
+                            {m.label || modelTailOf(m.id)}
+                          </span>
+                          {m.label && m.label !== m.id ? (
+                            <span className="live-panel-model-sub truncate">
+                              {m.id}
+                            </span>
+                          ) : null}
+                        </span>
+                      </DropdownMenuRadioItem>
+                    ))}
+                  </div>
+                ))}
+              </DropdownMenuRadioGroup>
+              {catalog.isPending && !catalog.data ? (
+                <p className="live-panel-model-empty">{"正在加载模型列表…"}</p>
+              ) : catalog.isError && !catalog.data ? (
+                <p className="live-panel-model-empty">{"模型列表加载失败"}</p>
+              ) : modelQuery.trim() && modelGroups.length === 0 ? (
+                <p className="live-panel-model-empty">{"没有匹配的模型"}</p>
+              ) : null}
+            </div>
+          </>
+        )}
       </DropdownMenuGroup>
       <DropdownMenuSeparator className="glass-sep" />
       <DropdownMenuItem
@@ -894,11 +1060,21 @@ const LivePanelCard = memo(function LivePanelCard({
     refreshMutate();
   }, [refreshMutate]);
 
+  const currentModel = panelModelId(panel);
+  const badgeCatalog = useQuery({
+    ...modelCatalogQueryOptions(),
+    enabled: Boolean(currentModel),
+  });
+  const badgeMissing = Boolean(
+    currentModel &&
+      modelMissingFromCatalog({ model: currentModel }, badgeCatalog.data),
+  );
   const busy = panel.refreshing || refresh.isPending;
   const building = panel.status === "building" || (!panel.spec && busy);
   /*
    * 有内容但最近一次刷新 / 取数失败：内容照常显示，标成「可能已过期」（DESIGN.md §32）。
    * 直连来源的错误由「数据来源…」说清原因；单个源失败也把这张卡标成可能过期。
+   * 注意：panel.modelNotice 是指定模型不可用后成功回退默认模型的温和说明，不计入 stale。
    */
   const liveError = liveFailures(live.readings)[0]?.error ?? live.error ?? null;
   const staleReason = panel.error ?? liveError;
@@ -939,13 +1115,26 @@ const LivePanelCard = memo(function LivePanelCard({
             {"可能已过期"}
           </span>
         ) : null}
-        {panel.refreshModel ? (
+        {currentModel ? (
           <span
-            className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary/90 truncate max-w-[96px]"
+            className="live-panel-model-badge"
+            data-missing={badgeMissing || undefined}
             data-testid="panel-model-badge"
-            title={`后台刷新模型：${panel.refreshModel}`}
+            title={
+              badgeMissing
+                ? `指定刷新模型「${currentModel}」已不在模型列表中`
+                : `刷新模型：${currentModel}`
+            }
           >
-            {`⚡ ${panel.refreshModel.split("/").pop()}`}
+            <span className="truncate">
+              {shortModelLabel(
+                currentModel,
+                badgeCatalog.data?.models ?? EMPTY_MODELS,
+              )}
+            </span>
+            {badgeMissing ? (
+              <span className="live-panel-model-badge-tag">{"已失效"}</span>
+            ) : null}
           </span>
         ) : null}
         <DropdownMenu
@@ -1012,6 +1201,17 @@ const LivePanelCard = memo(function LivePanelCard({
           />
         ) : null}
 
+        {panel.modelNotice && !building ? (
+          <p
+            className="live-panel-model-notice"
+            data-surface="inset"
+            data-testid="panel-model-notice"
+            role="note"
+          >
+            <IconInfoCircle aria-hidden className="size-3.5 shrink-0" />
+            <span>{panel.modelNotice}</span>
+          </p>
+        ) : null}
         {panel.error && !building ? (
           <p className="live-panel-error" role="alert">
             <IconAlertTriangle className="size-3.5 shrink-0" />

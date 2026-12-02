@@ -12,7 +12,11 @@ import { frameFiring } from "../../../shared/routine-firing";
 import { sanitizeSeededHistory } from "../agents/history-sanitize";
 import { guardBotTurn } from "../agents/lifecycle";
 import { CHISABOT_WAITING_METADATA } from "../approvals/native-context";
-import type { AuditInitiator, AuditStore } from "../audit";
+import {
+  type AuditInitiator,
+  type AuditStore,
+  recordAuditEvent,
+} from "../audit";
 import {
   createHeadlessComponentTools,
   HEADLESS_COMPONENTS,
@@ -246,6 +250,8 @@ export function createTurnRunner(options: {
     depth?: number;
     /** 群聊回合：装配工具时私密记忆按群聊隔离。 */
     isGroupChat?: boolean;
+    /** 单次无头回合的模型覆盖（CB-088 面板级模型）；null/undefined 表示跟随默认。 */
+    model?: string | null;
   }) => Promise<AbstractAgent>;
   toolsForTurn?: (input: {
     ownerUserId: string;
@@ -259,6 +265,14 @@ export function createTurnRunner(options: {
    * decided exactly as the browser would for this Bot; see `components/headless.ts`.
    */
   components?: { store: ComponentStore; auditStore?: AuditStore };
+  /** 审计存储：用于记录无头回合最终解析使用的模型（`turn.model_resolved`，严禁记录密钥）。 */
+  auditStore?: AuditStore;
+  /** 解析本回合实际使用的模型 ID（仅返回模型名，绝不返回密钥），供审计记录。 */
+  resolveModelForAudit?: (input: {
+    ownerUserId: string;
+    agentId: string;
+    model?: string | null;
+  }) => Promise<string | null>;
   /** How long one headless turn may take before it is stopped. */
   turnTimeoutMs?: number;
   lockTtlSeconds?: number;
@@ -273,6 +287,8 @@ export function createTurnRunner(options: {
     buildAgentFor,
     toolsForTurn,
     components,
+    auditStore,
+    resolveModelForAudit,
     turnTimeoutMs = DEFAULT_TURN_TIMEOUT_MS,
     lockTtlSeconds = DEFAULT_LOCK_TTL_SECONDS,
     heartbeatMs = DEFAULT_HEARTBEAT_MS,
@@ -295,6 +311,8 @@ export function createTurnRunner(options: {
     onText,
     onAdmitted,
     forwardedProps: suppliedForwardedProps,
+    model,
+    modelFallback,
   }) => {
     if (signal?.aborted) throw new Error("The headless turn was cancelled.");
     // Paused Bots do not start; a pause while running aborts this signal. See agents/lifecycle.ts.
@@ -406,6 +424,7 @@ export function createTurnRunner(options: {
      * ownership on every event and pushes them to the gateway, which is the whole reason this file
      * exists rather than a bare `runAgent`.
      */
+    const normalizedModel = model?.trim() || null;
     const agent = await buildAgentFor({
       ownerUserId,
       agentId,
@@ -416,7 +435,37 @@ export function createTurnRunner(options: {
       )
         ? { isGroupChat: true }
         : {}),
+      ...(model !== undefined ? { model: normalizedModel } : {}),
     });
+    if (auditStore) {
+      const requestedModel =
+        modelFallback?.requestedModel?.trim() || normalizedModel;
+      const effectiveModel =
+        (await resolveModelForAudit?.({
+          ownerUserId,
+          agentId,
+          model: normalizedModel,
+        }).catch(() => null)) ?? normalizedModel;
+      await recordAuditEvent(auditStore, {
+        eventType: "turn.model_resolved",
+        actorUserId: ownerUserId,
+        initiator,
+        targetType: "agent",
+        targetId: agentId,
+        payload: {
+          routineId,
+          agentId,
+          threadId,
+          runId,
+          requestedModel,
+          effectiveModel,
+          fallback: Boolean(modelFallback),
+          ...(modelFallback?.reason
+            ? { fallbackReason: modelFallback.reason }
+            : {}),
+        },
+      }).catch(() => undefined);
+    }
     agent.threadId = threadId;
     agent.setMessages(messages);
     if (continuation) agent.setState(continuation.snapshot.state);

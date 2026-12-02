@@ -168,6 +168,7 @@
 | [160](#160-侧栏搜索界面信任根治键盘高亮可见角色群聊深链分页外头像与防抖取消2026-12-01cb-157)                   | 侧栏搜索界面信任根治：键盘高亮、可见角色、群聊深链、分页外头像、机器人分组与防抖取消                               | 2026-12-01，CB-157                                                         |
 | [161](#161-聊天与生成式界面图片占位与退化统一状态机2026-12-01)                                                   | 聊天与生成式界面图片占位与退化统一状态机：五态模型、缓存/预失败竞态、外链转存骨架与退化、生成式 UI 与生图中断收敛     | 2026-12-01，CB-158                                                         |
 | [162](#162-一对一聊天消息时间戳零迁移精确回填与零跳动底部元信息条2026-12-01cb-160)                             | 一对一聊天消息时间戳、零迁移精确回填与零跳动底部元信息条                                                         | 2026-12-01，CB-160                                                         |
+| [163](#163-面板级模型覆盖无-als-透传审计与不可用自动回退2026-12-02cb-088)                                         | 面板级独立模型、无 ALS 显式透传、审计落库、不可用自动回退与完整模型目录菜单                                       | 2026-12-02，CB-088                                                         |
 
 ## 0. 总原则
 
@@ -2699,7 +2700,7 @@ Stop、失败、重启后，未完成补话在服务端持久暂停。刷新、�
 - 「数据来源…」列出每个来源的名字、网址 / 命令、间隔、最近一次结果（成功写耗时，失败把中文原因标红），底部「立即取数」。
 - 「立即刷新 / 自动刷新 / 撤销上次修改 / 删除面板」不变；撤销也把数据源一起还原。
 
-**109.4 没做的**：面板级模型（dsh-pad 的 `dsh.run` 可以指定模型；ChisaBot 的刷新是无头回合，`TurnRunner` 目前没有模型入参，要做得先给回合加覆盖）——记进 BACKLOG，不在这一版。
+**109.4 面板级模型**：本版当时延后记录至 BACKLOG，已于 2026-12-02 在 CB-088 正式落地（`live_panels.model` / `model_notice` 列、无 ALS 显式透传 `TurnRunner`、审计 `turn.model_resolved`、不可用自动回退默认与完整目录菜单），详见 **§163**。
 
 **109.5 验证**：`server/tests/live-panel-sources.test.ts`（校验 / 解析 / 新鲜度 / 单飞 / 命令开关 / 密钥抹除 / DTO / 路由）、`app/tests/panel-layout.test.ts`、`app/tests/panel-live-values.test.ts`；既有 `panel-design`、`live-panel-reliability`、`panel-meta` 全绿。返回给机器人的规范说明、`docs/live-panel-sources.md` 与 `docs/features.md` 同步更新。
 
@@ -3395,3 +3396,25 @@ PG 全链路（建表幂等 / append / list / prune）。设置搜索锚点契�
   - 叶子组件 `<MessageTimestamp>` 内部订阅全局单 60s 共享时钟 `useRelativeNow()`，无 `createdAt` 时返回 `null`（不订阅时钟、零空占位）；每 60s 仅更新叶子 `<time>` 文本，外层 `TranscriptMessage` / `TranscriptAttachments` / `LiveBotBubbles` **0 次重渲染**，并同步更新 `sameTranscriptMessage` / `sameAttachmentRow`。
   - `compactTurns` 新增 `footerAnchors`（无论 `live` 与否收录每回合末段可见助手正文），令流式首帧即稳占 `26px` `.chat-msg-footer` 槽位，回合结束右侧水平展开 `<CopyMessage>` 时垂直高度增量严格 **0px**；图文消息仅正文行挂时间，独立纯附件行挂在附件行下方，多段 1A 助手回复仅末段挂时间与操作栏。
 - **回归验证**：`shared/message-timestamp.test.ts`、`server/tests/message-timestamps.test.ts`、`server/tests/thread-messages-delta.test.ts`、`app/tests/thread-sync.test.ts`、`app/tests/chat-messages.test.ts`、`app/tests/message-timestamp.test.tsx` 及全套前端/服务端/文档门禁测试。
+
+---
+
+## 163. 面板级模型覆盖、无 ALS 透传、审计与不可用自动回退（2026-12-02，CB-088）
+
+问题：实时面板后台无头刷新此前缺少正式模型列与严格校验——过渡实现将模型寄生于 `live_panels.source_state["__meta_model"]`、经 `AsyncLocalStorage`（`panelModelOverrideStorage`）绕开 `TurnRunner` 且按裸 `agentId` 缓存连接（并发易串味）、未写审计事件、`PATCH /api/live-panels/:id` 零校验、前端卡片 `⋯` 菜单硬截断至 6 条且不可用时直接报错或误触发卡片 `stale`。
+
+- **正式 Schema、非破坏性迁移与存储收口（`server/src/db/schema/live-panels.ts`、`server/src/live-panels/store.ts`、`server/drizzle/0074_live_panels_model.sql`、`0075_backfill_live_panels_model.sql`）**：
+  - `live_panels` 新增可空正式列 `model`（面板独立刷新模型，`null` 跟随机器人/全局默认）与 `model_notice`（指定模型不可用自动回退默认刷新成功后的温和说明，与失败 `error` 彻底解耦）。
+  - 独立 `--custom` 迁移幂等回填存量 `source_state->'__meta_model'->>'value'` 至 `model` 并剥离 `source_state - '__meta_model'`（严禁 `DROP`/`TRUNCATE`）。
+  - 删除 `store.ts` 的 `PANEL_MODEL_KEY` 寄生读写；`setModel` 写入 `model` 并清零 `modelNotice`，新增 `setModelNotice`；`undoEdit()` 保留用户已选 `model` 并剥离旧快照中残留的 `__meta_model`。
+- **废除 `AsyncLocalStorage` 显式透传与审计落库（`server/src/turns/types.ts`、`run-turn.ts`、`agents/agent-resolver.ts`、`conversation-runtime.ts`、`model-connection-context.ts`、`audit.ts`、`index.ts`、`app/src/routes/_authed/admin/audit.tsx`）**：
+  - 移除 `server/src/index.ts` 的 `panelModelOverrideStorage`；将 `model` / `modelOverride` 经 `TurnRunner` → `buildAgentFor` → `AgentResolutionContext` → `resolveRuntimeAgents` → `resolveConnectionForAgent(agentId, modelOverride)` 全链路显式透传。
+  - `resolveScopedAgentModelConnection(agentId, resolve, modelOverride)` 缓存键改为 `` `${agentId}\0${modelOverride ?? ""}` ``，同 Bot 并发不同覆盖零串味。
+  - 在 `server/src/audit.ts` 新增 `turn.model_resolved` 审计事件并在 `createTurnRunner` / `governedTurnRunner` 中真实落库（payload 仅记 `routineId`、`agentId`、`threadId`、`runId`、`requestedModel`、`effectiveModel`、`fallback`、`fallbackReason`，严禁任何密钥）；管理后台审计页 `EVENT_LABELS` 同步补充中文标签「回合解析模型」。
+- **API 校验边界与无头刷新自动回退（`server/src/live-panels/service.ts`）**：
+  - `PATCH /api/live-panels/:id` 接受 `model`（兼容过渡字段 `refreshModel`），严格校验面板归属本人且未删除、`actor` 可见未删机器人且 `agents.type === "built_in"`（外部 Bot 返回 `409`）、非 `null` 时通过 `validModelId` 与 `modelCatalog.list()`（非法返回 `400`，目录不可用返回 `409`），改动于下一轮刷新生效。
+  - 无头刷新前预检有效（非 `stale` 非空）目录、Magpie 提供方 `enabled && ready` 状态及连接凭据；若预检不可用或目录 `stale` 跳过预检但首次刷新在 `panel_update` 前因模型缺失/凭据鉴权错误（`UNKNOWN_MODEL` / `404` / `401` / `403`）抛错，自动以默认模型（`model: null`）重跑 1 次。回退后刷新成功写入 `modelNotice`（**不写 `error`，不触发卡片 `stale`**）；使用指定模型刷新成功或切换模型后自动清空 `modelNotice`。
+- **前端完整目录菜单与温和提示展示（`app/src/components/panels/live-panels.tsx`、`live-panels-query.ts`、`app/src/styles.css`）**：
+  - 卡片 `⋯` 菜单接入与输入框 `ModelPicker` 完全同源的 `modelCatalogQueryOptions()`（`/api/models`），移除 6 条硬截断，提供「跟随默认模型」、内置筛选与可滚动按提供方分组列表（含 `ProviderMark` 与 `HealthDot`）以及已失效模型标记。
+  - 卡片内容区在 `panel.modelNotice && !building` 时渲染温和提示条（`role="note"`、`data-surface="inset"`），严守纯 CSS 单通道、零 `:has()` / `group-has-*` / 裸 `fetch` / 裸 `useEffect`。
+- **回归验证**：`server/tests/live-panel-model.test.ts`、`server/tests/turn-runner.test.ts`、`server/tests/model-connection-context.test.ts`、`server/tests/live-panel-reliability.test.ts`、`server/tests/audit.test.ts`、`server/tests/docs-truth-guards.test.ts`、`app/tests/live-panel-model.test.tsx` 及全套样式与静态门禁。

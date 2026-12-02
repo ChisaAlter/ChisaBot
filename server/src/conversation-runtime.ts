@@ -990,10 +990,13 @@ export async function buildAgents(
   loadPersonalMemory?: LoadPersonalMemory,
   resolveConnectionForAgent?: (
     agentId: string,
+    modelOverride?: string | null,
   ) => Promise<RuntimeModelConnection>,
   /** Who the build is for, for each built-in Bot's self-map. Appended last, positionally as ever. */
   audience?: BotAudience,
   runtimePolicy?: RuntimeModelPolicy,
+  /** Optional per-turn model override (CB-088). Appended last to preserve positional call sites. */
+  modelOverride?: string | null,
 ): Promise<Record<string, AbstractAgent>> {
   let vendors: readonly string[] = [];
   try {
@@ -1033,14 +1036,19 @@ export async function buildAgents(
   return Object.fromEntries(
     await Promise.all(
       agents.map(async (agent) => {
+        const normalizedOverride = modelOverride?.trim() || null;
         const connection =
           agent.type === "built_in"
-            ? await resolveConnectionForAgent?.(agent.id)
+            ? await resolveConnectionForAgent?.(agent.id, normalizedOverride)
+            : undefined;
+        const fallbackModelId =
+          agent.type === "built_in"
+            ? (normalizedOverride ?? agent.model)
             : undefined;
         const selectedModel =
           connection?.model ??
-          (agent.type === "built_in" && agent.model
-            ? { ...model, defaultModel: agent.model, plan: undefined }
+          (fallbackModelId
+            ? { ...model, defaultModel: fallbackModelId, plan: undefined }
             : model);
         const agentPooledKeys =
           connection?.pooledKeys ?? runtimePolicy?.pooledKeys;
@@ -2372,10 +2380,13 @@ export async function resolveRuntimeAgents(
   loadPersonalMemory?: LoadPersonalMemory,
   resolveConnectionForAgent?: (
     agentId: string,
+    modelOverride?: string | null,
   ) => Promise<RuntimeModelConnection>,
   /** Appended after `resolveConnectionForAgent`, for the same positional reason it gives. */
   audience?: BotAudience,
   runtimePolicy?: RuntimeModelPolicy,
+  /** Optional per-turn model override (CB-088). Appended last to preserve positional call sites. */
+  modelOverride?: string | null,
 ): Promise<Record<string, AbstractAgent>> {
   const all = await loadAgents();
   if (all.length === 0) {
@@ -2415,6 +2426,7 @@ export async function resolveRuntimeAgents(
     resolveConnectionForAgent,
     audience,
     runtimePolicy,
+    modelOverride,
   );
 }
 

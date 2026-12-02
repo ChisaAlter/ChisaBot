@@ -4,6 +4,7 @@ import { EMPTY, Observable } from "rxjs";
 import { createHandoffDelivery } from "../src/agents/handoff-delivery";
 import type { RuntimeModelConnection } from "../src/conversation-runtime";
 import {
+  resolveScopedAgentModelConnection,
   resolveScopedModelConnection,
   withModelConnectionScope,
 } from "../src/model-connection-context";
@@ -247,4 +248,57 @@ test("handoff delivery shares the connection built before its later history, gua
     "model-2",
   ]);
   expect(reads).toBe(2);
+});
+
+test("resolveScopedAgentModelConnection isolates cache entries by agentId and modelOverride", async () => {
+  const reads: string[] = [];
+  const make = (modelId: string) => async () => {
+    reads.push(modelId);
+    return {
+      model: { provider: "openai" as const, defaultModel: modelId },
+      apiKey: "key",
+    };
+  };
+
+  await withModelConnectionScope(async () => {
+    const [
+      defaultA,
+      defaultB,
+      overrideMini,
+      overrideSonnet,
+      overrideMiniAgain,
+    ] = await Promise.all([
+      resolveScopedAgentModelConnection("bot-1", make("default")),
+      resolveScopedAgentModelConnection("bot-1", make("default-again"), null),
+      resolveScopedAgentModelConnection(
+        "bot-1",
+        make("openai/gpt-4o-mini"),
+        "openai/gpt-4o-mini",
+      ),
+      resolveScopedAgentModelConnection(
+        "bot-1",
+        make("anthropic/claude-sonnet"),
+        "anthropic/claude-sonnet",
+      ),
+      resolveScopedAgentModelConnection(
+        "bot-1",
+        make("openai/gpt-4o-mini-dup"),
+        "openai/gpt-4o-mini",
+      ),
+    ]);
+
+    expect(defaultA).toBe(defaultB);
+    expect(defaultA.model.defaultModel).toBe("default");
+    expect(overrideMini).toBe(overrideMiniAgain);
+    expect(overrideMini.model.defaultModel).toBe("openai/gpt-4o-mini");
+    expect(overrideSonnet.model.defaultModel).toBe("anthropic/claude-sonnet");
+    expect(overrideMini).not.toBe(defaultA);
+    expect(overrideMini).not.toBe(overrideSonnet);
+  });
+
+  expect(reads).toEqual([
+    "default",
+    "openai/gpt-4o-mini",
+    "anthropic/claude-sonnet",
+  ]);
 });
