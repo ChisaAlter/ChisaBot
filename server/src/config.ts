@@ -358,6 +358,8 @@ export type DeploymentConfig = {
   deviceAskDefaultsEnabled: boolean;
   githubApiBase?: string;
   workerOrphanSweepEnabled: boolean;
+  /** 开机异步幂等清理 chisabot_bot_threads 孤儿指针行（CB-026；CHISABOT_BOT_THREAD_ORPHAN_SWEEP=0 关闭）。 */
+  botThreadOrphanSweepEnabled: boolean;
   schedulesSweepEnabled: boolean;
   taskCenterRootsRaw?: string;
   taskCenterEnabled: boolean;
@@ -1660,6 +1662,8 @@ export function loadConfig(
       ? { githubApiBase: environment.CHISABOT_GITHUB_API_BASE }
       : {}),
     workerOrphanSweepEnabled: environment.CHISABOT_WORKER_ORPHAN_SWEEP !== "0",
+    botThreadOrphanSweepEnabled:
+      environment.CHISABOT_BOT_THREAD_ORPHAN_SWEEP !== "0",
     schedulesSweepEnabled: environment.CHISABOT_SCHEDULES_SWEEP !== "0",
     ...(optional(environment, "CHISABOT_TASK_CENTER_ROOTS")
       ? {

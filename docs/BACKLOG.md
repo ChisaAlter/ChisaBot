@@ -87,7 +87,7 @@
 | [CB-023](#cb-023) | 后台任务卡片在参数流完前显示笼统的「正在交给后台…」                               | 成熟度 Maturity       | `type: bug` · `area: chat` · `P2` · `status: done`                                            |
 | [CB-024](#cb-024) | 切换暗色外观卡约 400ms（毛玻璃重绘已修，长对话主线程见 CB-025）                   | 成熟度 Maturity       | `type: perf` · `area: chat` · `area: settings` · `P2` · `status: done`                        |
 | [CB-025](#cb-025) | 打开长对话首屏渲染约 1 秒                                                         | 成熟度 Maturity       | `type: perf` · `area: chat` · `P2` · `status: done`                                           |
-| [CB-026](#cb-026) | chisabot_bot_threads：确认没有孤儿指针行                                          | 成熟度 Maturity       | `type: chore` · `area: chat` · `P2`                                                           |
+| [CB-026](#cb-026) | chisabot_bot_threads：确认没有孤儿指针行                                          | 成熟度 Maturity       | `type: chore` · `area: chat` · `P2` · `status: in-progress`                                   |
 | [CB-027](#cb-027) | IM 定时推送受平台被动回复窗口限制                                                 | 成熟度 Maturity       | `type: bug` · `area: im` · `area: schedules` · `P2` · `status: done`                          |
 | [CB-028](#cb-028) | 「开场一句」只在显示时折叠，事件历史里仍保存                                      | 成熟度 Maturity       | `type: chore` · `area: chat` · `P2` · `status: done（#PR · CB-028）`                           |
 | [CB-029](#cb-029) | 弹窗打开动画仍有毛玻璃开销                                                        | 成熟度 Maturity       | `type: perf` · `area: settings` · `P2` · `status: done`（`0.1.38`）                           |
@@ -1415,7 +1415,7 @@ delegate_task 的工具参数还在流式输出时（默认模型约 6–8 秒�
 ## CB-026
 
 **chisabot_bot_threads：确认没有孤儿指针行**  
-里程碑：成熟度 Maturity · 标签：`type: chore` `area: chat` `P2`
+里程碑：成熟度 Maturity · 标签：`type: chore` `area: chat` `P2` · `status: in-progress`
 
 #### 背景
 
@@ -1424,12 +1424,17 @@ delegate_task 的工具参数还在流式输出时（默认模型约 6–8 秒�
 #### 验收标准
 
 - [ ] 生产只读统计孤儿行（agent 不存在 / thread 不存在）
-- [ ] 有则加开机清理（可用环境变量关掉）并说明
-- [ ] 删用户时级联
+- [x] 有则加开机清理（可用环境变量关掉）并说明
+- [x] 删用户时级联
 
 #### 相关
 
 - DESIGN.md §42
+
+#### 记录
+
+- 代码根治已落地：`server/src/db/schema/conversations.ts` 正式声明 `chisabot_bot_threads` 并新增幂等级联迁移（`owner_user_id -> users(id) ON DELETE CASCADE`，遵照 DESIGN.md §42.1 不给 `thread_id` 加硬外键以保护新建未首发空对话）；`agents/purge.ts` 软删即清指针（含共享群聊墓碑场景），`agents/lifecycle-reset.ts` 软删私有频道后同步清理 `(owner_user_id, agent_id)` 防 `openThread()` 复活；`bot-threads.ts` 提供只读 4 类统计 `inspectOrphans()` 与 1 小时宽限幂等清理 `sweepOrphans()`（`index.ts` 启动异步接入，开关 `CHISABOT_BOT_THREAD_ORPHAN_SWEEP` 默认开，`0` 关闭）；`server/scripts/conversation-inventory.ts` 追加 `chisabot_bot_threads` 4 类只读孤儿统计。
+- 待办：尚未对真实生产库执行 `conversation-inventory.ts` 只读统计，故保留「生产只读统计孤儿行」未勾选与 `in-progress` 状态，待部署后核查再闭环。
 
 ## CB-027
 

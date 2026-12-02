@@ -106,5 +106,6 @@
 | `CHISABOT_GENERATIVE_UI`                                                  | `true`         | 是否允许机器人通过受控 Skyglass 组件目录渲染 `render_ui` 卡片（设 `false` 关闭）。                                                                           |
 | `CHISABOT_PANEL_COMMANDS`                                                 | `0`（关）      | 设为 `1` 允许管理员为实时面板配置服务端本机命令数据源（见 [面板直连数据源](live-panel-sources.md)）。                                                        |
 | `CHISABOT_IM` / `CHISABOT_SCHEDULES_SWEEP` / `CHISABOT_LIVE_PANEL_SWEEP`  | `1`（开）      | 设为 `0` 可分别停用 IM 连接收发、定时任务扫描或实时面板定时刷新（常用于隔离预览环境）。                                                                      |
+| `CHISABOT_BOT_THREAD_ORPHAN_SWEEP`                                        | `1`（开）      | 开机异步幂等清理 `chisabot_bot_threads` 孤儿指针行（缺用户、机器人缺失或已软删、会话归属错配，以及无本地会话/活跃频道映射且超过 1 小时宽限期的悬空指针）；设为 `0` 关闭。 |
 | `COMPOSIO_API_KEY`                                                        | 空             | 可选：填入后在插件页启用 Composio 托管第三方应用连接器。                                                                                                     |
 | `CHISABOT_INBOUND_EMAIL_DOMAIN` / `CHISABOT_INBOUND_EMAIL_SNS_TOPIC_ARNS` | 空             | 可选：Amazon SES + SNS 入站邮件触发器域名与允许的 SNS Topic ARN。                                                                                            |

@@ -71,6 +71,24 @@ async function cancelSchedules(
   return (rows as unknown as unknown[]).length;
 }
 
+/**
+ * 清除此人与该机器人的全端同步当前对话指针（DESIGN.md §42 / CB-026）。
+ * 若保留旧指针，IM 或浏览器扩展后续调用 `openThread()` 会将刚刚软删的私有频道复活。
+ */
+async function clearBotThreadPointer(
+  database: SqlRunner,
+  ownerUserId: string,
+  agentId: string,
+): Promise<void> {
+  const exists = await database.execute<{ t: string | null }>(
+    sql`SELECT to_regclass('public.chisabot_bot_threads')::text AS t`,
+  );
+  if (!(exists as unknown as { t: string | null }[])[0]?.t) return;
+  await database.execute(sql`
+    DELETE FROM chisabot_bot_threads
+     WHERE owner_user_id = ${ownerUserId} AND agent_id = ${agentId}`);
+}
+
 export type ResetPlan = {
   conversations: number;
   /** Conversations with this Bot that are shared with others, and so are kept. */
@@ -196,6 +214,7 @@ export function createBotReset(options: {
         await softDeleteChannel(actor, channelId);
 
       return database.transaction(async (transaction) => {
+        await clearBotThreadPointer(transaction, ownerUserId, agentId);
         const cancelledSchedules = await cancelSchedules(
           transaction,
           ownerUserId,

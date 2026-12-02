@@ -1,4 +1,9 @@
 import postgres from "postgres";
+import {
+  BOT_THREAD_ORPHAN_GRACE_MS,
+  type BotThreadSqlRunner,
+  inspectBotThreadOrphans,
+} from "../src/bot-threads";
 
 // Read-only cutover inventory. Counts and state names only: no people, message bodies or credentials.
 const tables = [
@@ -7,6 +12,8 @@ const tables = [
   "channels",
   "channel_agents",
   "intelligence_channel_mappings",
+  "chisabot_channel_mappings",
+  "chisabot_bot_threads",
   "chisabot_local_threads",
   "chisabot_local_runs",
   "chisabot_local_events",
@@ -73,6 +80,20 @@ try {
         count(*) filter(where jsonb_typeof(messages) is distinct from 'array')::text as invalid_snapshots
         from chisabot_local_threads`;
         entries.history = history;
+      }
+      if (
+        (entries.chisabot_bot_threads as { exists?: boolean }).exists !== false
+      ) {
+        const orphans = await inspectBotThreadOrphans(
+          sql as unknown as BotThreadSqlRunner,
+        );
+        entries.chisabot_bot_threads = {
+          ...(entries.chisabot_bot_threads as Record<string, unknown>),
+          orphans: {
+            graceMs: BOT_THREAD_ORPHAN_GRACE_MS,
+            ...orphans,
+          },
+        };
       }
       return entries;
     },

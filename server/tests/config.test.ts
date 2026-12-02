@@ -1137,3 +1137,21 @@ describe("LOCAL_EVENT_RETENTION_DAYS and LOCAL_EVENT_RETENTION_KEEP_RUNS (CB-031
     },
   );
 });
+
+describe("CHISABOT_BOT_THREAD_ORPHAN_SWEEP", () => {
+  test("defaults to enabled and disables only when explicitly set to 0", () => {
+    expect(loadConfig(baseEnvironment).botThreadOrphanSweepEnabled).toBe(true);
+    expect(
+      loadConfig({
+        ...baseEnvironment,
+        CHISABOT_BOT_THREAD_ORPHAN_SWEEP: "1",
+      }).botThreadOrphanSweepEnabled,
+    ).toBe(true);
+    expect(
+      loadConfig({
+        ...baseEnvironment,
+        CHISABOT_BOT_THREAD_ORPHAN_SWEEP: "0",
+      }).botThreadOrphanSweepEnabled,
+    ).toBe(false);
+  });
+});
