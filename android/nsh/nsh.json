@@ -7,6 +7,9 @@
     "network": {
       "hosts": ["*"]
     },
-    "host": ["chisabot.auth.*", "chisabot.nav.*"]
+    "host": ["chisabot.auth.*", "chisabot.nav.*"],
+    "openUrl": {
+      "schemes": ["https", "http", "mailto"]
+    }
   }
 }

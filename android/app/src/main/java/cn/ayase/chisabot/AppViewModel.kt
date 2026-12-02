@@ -101,6 +101,13 @@ sealed class Screen {
     data object Settings : Screen()
 }
 
+data class NshChatTarget(
+    val agentId: String,
+    val agentName: String,
+    val channelId: String? = null,
+    val threadId: String? = null,
+)
+
 /** 输入框上方待发的附件（§56）：选了就上传，传好才能发。 */
 data class PendingFile(
     val localId: String, val uri: String, val name: String, val mime: String, val image: Boolean, val size: Long,
@@ -123,6 +130,41 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val stack = mutableStateListOf<Screen>()
     val screen: Screen get() = stack.lastOrNull() ?: Screen.Login
     var notice by mutableStateOf("")
+
+    /** NSH 临时切去 WebView 兜底页时记录的返回会话目标；切换账号/登出/重进时必须清零。 */
+    @Volatile
+    var nshReturnChat: NshChatTarget? = null
+
+    /** 登录会话代数：同源换号/重新扫码绑定时递增，确保保活层销毁旧 NshView 并重建干净实例。 */
+    var nshSessionEpoch by mutableStateOf(0L)
+        private set
+
+    fun consumeNshReturnChat(): NshChatTarget? {
+        val next = nshReturnChat
+        nshReturnChat = null
+        return next
+    }
+
+    fun clearNshState() {
+        nshReturnChat = null
+    }
+
+    fun openNshSettings() {
+        push(Screen.Settings)
+    }
+
+    fun openNshWebFallback(
+        path: String,
+        title: String = "ChisaBot",
+        returnChat: NshChatTarget? = null,
+    ): Boolean {
+        val safePath = normalizeWebFallbackPath(path) ?: return false
+        if (returnChat != null) {
+            nshReturnChat = returnChat
+        }
+        push(Screen.Web(safePath, title.trim().ifEmpty { "ChisaBot" }))
+        return true
+    }
 
     val server: String get() = prefs.getString("server", null)?.takeIf { it.isNotBlank() } ?: BuildConfig.DEFAULT_SERVER
     fun origin(): String? = runCatching { GatewayAuth.normalize(server) }.getOrNull()
@@ -188,6 +230,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun replaceLogin(o: String, cookies: List<String>) {
         synchronized(authStateLock) {
             clearDeviceBinding()
+            clearNshState()
             lastRenewSucceededAt = 0L
             setCookies(o, cookies)
             prefs.edit().putString("server", o).putBoolean("loggedIn", true).apply()
@@ -204,14 +247,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (stack.isNotEmpty()) return
         // loggedIn 只有退出 / 会话失效才写成 false；老版本没这个键（升级过来）按已登录处理，Cookie 不行自然回落登录页。
         if (prefs.getString("server", null).isNullOrBlank() || !prefs.getBoolean("loggedIn", true)) { stack += Screen.Login; return }
-        stack += Screen.Web(webStartPath(), "ChisaBot")
+        stack += resolveInitialScreen(BuildConfig.NSH_ENABLED, webStartPath())
     }
 
     private fun webPathKey() = "webPath:${origin().orEmpty()}"
-    private fun webStartPath(): String = prefs.getString(webPathKey(), "/")?.takeIf { it.startsWith("/") && !it.startsWith("//") } ?: "/"
+    private fun webStartPath(): String = normalizeWebFallbackPath(prefs.getString(webPathKey(), "/")) ?: "/"
     fun rememberWebPath(path: String) {
-        if (path.startsWith("/") && !path.startsWith("//") && !path.startsWith("/auth") && !path.startsWith("/login")) {
-            prefs.edit().putString(webPathKey(), path).apply()
+        val safe = normalizeWebFallbackPath(path) ?: return
+        if (!safe.startsWith("/auth") && !safe.startsWith("/login")) {
+            prefs.edit().putString(webPathKey(), safe).apply()
         }
     }
     suspend fun renewWebSession(): Boolean = origin()?.let { renewWithDevice(it) } ?: false
@@ -234,6 +278,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val cookies = GatewayAuth.deviceSession(targetOrigin, paired.token, os)
         val (oldServer, oldToken) = synchronized(authStateLock) {
             val prev = prefs.getString("deviceServer", null) to prefs.getString("deviceToken", null)
+            clearNshState()
             prefs.edit().putString("deviceToken", paired.token).putString("deviceServer", targetOrigin)
                 .putString("deviceId", paired.deviceId).putString("deviceName", paired.deviceName).apply()
             lastRenewAt = 0L; lastRenewSucceededAt = 0L
@@ -271,9 +316,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun enterApp() {
+        clearNshState()
+        nshSessionEpoch++
         notice = ""
         val targetPath = consumePendingWebRoute() ?: webStartPath()
-        stack.clear(); stack += Screen.Web(targetPath, "ChisaBot")
+        stack.clear()
+        stack += resolveInitialScreen(BuildConfig.NSH_ENABLED, targetPath)
     }
 
     /** 推送深链或系统分享触发的待导航路径；登录后或 WebView 就绪时自动消费。 */
@@ -285,16 +333,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         private set
 
     fun openWebDeepLink(path: String) {
-        if (!path.startsWith("/") || path.startsWith("//")) return
-        rememberWebPath(path)
+        val safePath = normalizeWebFallbackPath(path) ?: return
+        clearNshState()
+        rememberWebPath(safePath)
         if (screen is Screen.Web) {
-            pendingWebRoute = path
+            pendingWebRoute = safePath
         } else if (prefs.getBoolean("loggedIn", true) && !prefs.getString("server", null).isNullOrBlank()) {
+            nshSessionEpoch++
             pendingWebRoute = null
             stack.clear()
-            stack += Screen.Web(path, "ChisaBot")
+            stack += Screen.Web(safePath, "ChisaBot")
         } else {
-            pendingWebRoute = path
+            pendingWebRoute = safePath
         }
     }
 
@@ -317,6 +367,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (imageUri == null) {
             pendingShareDraft = ShareDraft(id = UUID.randomUUID().toString(), text = cleanText)
             if (screen !is Screen.Web && prefs.getBoolean("loggedIn", true) && !prefs.getString("server", null).isNullOrBlank()) {
+                clearNshState()
+                nshSessionEpoch++
                 stack.clear(); stack += Screen.Web(webStartPath(), "ChisaBot")
             }
             return
@@ -353,6 +405,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     imageBase64 = b64,
                 )
                 if (screen !is Screen.Web && prefs.getBoolean("loggedIn", true) && !prefs.getString("server", null).isNullOrBlank()) {
+                    clearNshState()
+                    nshSessionEpoch++
                     stack.clear(); stack += Screen.Web(webStartPath(), "ChisaBot")
                 }
             }.onFailure { err ->
@@ -372,6 +426,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             clearDeviceBinding()
             lastRenewSucceededAt = 0L
         }
+        clearNshState()
+        nshSessionEpoch++
         stopRun()
         stack.clear(); stack += Screen.Login
         viewModelScope.launch(Dispatchers.IO) {
@@ -399,6 +455,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         synchronized(authStateLock) {
             if (deviceToken == null) prefs.edit().putBoolean("loggedIn", false).apply()
         }
+        clearNshState()
+        nshSessionEpoch++
         stopRun()
         notice = if (notice.isNotBlank()) notice else "登录已过期，请重新登录或扫码绑定。"
         stack.clear(); stack += Screen.Login
@@ -410,6 +468,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (stack.size <= 1) return false
         val top = stack.removeAt(stack.lastIndex)
         if (top is Screen.Chat) stopWatching()
+        if (stack.lastOrNull() is Screen.Bots) {
+            rememberWebPath("/")
+        }
         return true
     }
 
@@ -1025,7 +1086,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** 切换服务器：回登录页（不退出当前账号，登录页里可以换地址）。 */
-    fun switchServer() { stopRun(); stack.clear(); stack += Screen.Login }
+    fun switchServer() { clearNshState(); nshSessionEpoch++; stopRun(); stack.clear(); stack += Screen.Login }
 
     // ---------- 面板（只读，§77） ----------
     var panels by mutableStateOf<List<Panel>>(emptyList())
