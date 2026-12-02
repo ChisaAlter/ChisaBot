@@ -18,13 +18,14 @@ import {
   createBotLibraryService,
   formatBotLibraryPromptSection,
 } from "../src/chat-files/library-service";
+import { ResponsibilityNotFoundError } from "../src/responsibilities/types";
 import {
+  createPgWebhookPanelStore,
   createPrincipalRateLimiter,
   createWebhookPanelRoutes,
   normalizeWebhookRunStatus,
   type WebhookPanelStore,
 } from "../src/responsibilities/webhook-panel-routes";
-import { ResponsibilityNotFoundError } from "../src/responsibilities/types";
 
 const desktopPrefs = require("../../pc/src/desktop-prefs.js") as {
   isValidTimezone: (raw: string) => boolean;
@@ -703,6 +704,91 @@ describe("Webhook 管理面板：per-principal 限流配额、一次性密钥、
     expect(res.status).toBe(404);
     const body = (await res.json()) as { error: string };
     expect(body.error).toContain("机器人");
+  });
+
+  test("createPgWebhookPanelStore 取消排队任务时使用 JSON 文本参数而非裸数组 ANY($2::text[])", async () => {
+    const calls: Array<{ query: string; params: unknown[] }> = [];
+    const store = createPgWebhookPanelStore({
+      database: {
+        $client: {
+          async unsafe(query: string, params: unknown[] = []) {
+            calls.push({ query, params });
+            if (query.includes("FROM responsibility_triggers t")) {
+              return [
+                {
+                  id: "trig-1",
+                  responsibility_id: "resp-1",
+                  kind: "webhook",
+                  config: { kind: "webhook" },
+                  credential_id: null,
+                  enabled: true,
+                  created_at: new Date(),
+                  updated_at: new Date(),
+                  title: "告警通知",
+                  agent_id: "bot-1",
+                  instruction: "处理告警",
+                },
+              ];
+            }
+            if (query.includes("UPDATE responsibility_runs r")) {
+              return [{ id: "run-1" }, { id: "run-2" }, { id: "run-1" }];
+            }
+            return [];
+          },
+        } as unknown as Parameters<
+          typeof createPgWebhookPanelStore
+        >[0]["database"]["$client"],
+      },
+      responsibilities: {
+        async create() {
+          throw new Error("unused");
+        },
+        async get() {
+          return null;
+        },
+      },
+      triggers: {
+        async create() {
+          throw new Error("unused");
+        },
+        async setEnabled(_owner, _id, enabled) {
+          return {
+            id: "trig-1",
+            responsibilityId: "resp-1",
+            kind: "webhook",
+            config: { kind: "webhook" },
+            enabled,
+            hasSecret: false,
+            createdAt: new Date(),
+            updatedAt: new Date(),
+          } as never;
+        },
+        async setSecret() {
+          throw new Error("unused");
+        },
+        async remove() {},
+      },
+      async resolveDirectChannel() {
+        return { channelId: "ch-1" };
+      },
+    });
+
+    const out = await store.setEnabled("u1", "trig-1", false);
+    expect(out.cancelledRuns).toBe(3);
+
+    const workItemCall = calls.find((c) =>
+      c.query.includes("UPDATE work_items"),
+    );
+    expect(workItemCall).toBeDefined();
+    expect(workItemCall?.query).not.toMatch(/ANY\s*\(\s*\$\d+/i);
+    expect(workItemCall?.query).toContain(
+      "jsonb_array_elements_text($2::text::jsonb)",
+    );
+    expect(Array.isArray(workItemCall?.params[1])).toBe(false);
+    expect(JSON.parse(workItemCall?.params[1] as string)).toEqual([
+      "run-1",
+      "run-2",
+    ]);
   });
 });
 

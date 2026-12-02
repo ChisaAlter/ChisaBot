@@ -7,7 +7,7 @@ import {
   stoppedEmptyReplyMessageId,
 } from "../../../shared/stopped-reply";
 import {
-  failureReplyComplete,
+  failureReplyRecovered,
   finalAnswerForFailure,
   type ToolFailure,
   toolFailureOf,
@@ -63,8 +63,11 @@ export function guaranteeFinalAnswer(
 ): Observable<BaseEvent> {
   return new Observable<BaseEvent>((subscriber) => {
     const names = new Map<string, string>();
-    /** 按工具名记住尚未被同一工具成功重试覆盖的失败；顺序表示最近一次失败。 */
-    const unresolved = new Map<string, ToolFailure>();
+    /** 按工具名记住尚未被同一工具成功重试覆盖的失败，并追踪其后的成功推进与文本回复。 */
+    const unresolved = new Map<
+      string,
+      { failure: ToolFailure; subsequentSuccesses: number; textAfter: string }
+    >();
     let pendingCall = false;
     let afterToolsText = "";
     let spokeAny = false;
@@ -96,19 +99,33 @@ export function guaranteeFinalAnswer(
           case EventType.TOOL_CALL_RESULT: {
             pendingCall = false;
             afterToolsText = "";
-            const name = names.get(String(e.toolCallId)) ?? "";
+            const name =
+              names.get(String(e.toolCallId)) ??
+              (typeof e.toolCallName === "string" ? e.toolCallName : "");
             const failure = toolFailureOf(name, e.content);
             if (failure) {
               unresolved.delete(failure.name);
-              unresolved.set(failure.name, failure);
-            } else if (name) {
-              unresolved.delete(name);
+              unresolved.set(failure.name, {
+                failure,
+                subsequentSuccesses: 0,
+                textAfter: "",
+              });
+            } else {
+              if (name) unresolved.delete(name);
+              for (const entry of unresolved.values()) {
+                entry.subsequentSuccesses += 1;
+              }
             }
             break;
           }
           case EventType.TEXT_MESSAGE_CONTENT:
           case EventType.TEXT_MESSAGE_CHUNK:
-            if (typeof e.delta === "string") afterToolsText += e.delta;
+            if (typeof e.delta === "string") {
+              afterToolsText += e.delta;
+              for (const entry of unresolved.values()) {
+                entry.textAfter += e.delta;
+              }
+            }
             if (hasMeaningfulText(e.delta)) spokeAny = true;
             break;
           case EventType.RUN_ERROR:
@@ -132,15 +149,20 @@ export function guaranteeFinalAnswer(
               !e.outcome &&
               !e.interrupt
             ) {
-              const failure = [...unresolved.values()].at(-1);
-              const reply = afterToolsText.trim();
+              const latest = [...unresolved.values()].at(-1);
+              const replyAfterTools = afterToolsText.trim();
               if (
-                failure &&
-                (!hasMeaningfulText(reply) || !failureReplyComplete(reply))
+                latest &&
+                (!hasMeaningfulText(replyAfterTools) ||
+                  !failureReplyRecovered({
+                    replyAfterTools,
+                    replyAfterFailure: latest.textAfter,
+                    subsequentSuccesses: latest.subsequentSuccesses,
+                  }))
               ) {
                 writeText(
                   `final-answer-${randomUUID()}`,
-                  finalAnswerForFailure(failure),
+                  finalAnswerForFailure(latest.failure),
                 );
               }
             }

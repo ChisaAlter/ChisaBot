@@ -1,7 +1,15 @@
-import { queryOptions, useMutation, useQueryClient } from "@tanstack/react-query";
-import type { BotPermissionMode, BotPermissionView } from "../../../shared/bot-permission";
-import { client } from "@/lib/client";
+import {
+  queryOptions,
+  useMutation,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { confirmDialog } from "@/components/ui/confirm";
+import { isBotDeleted } from "@/lib/agents/deleted-guard";
+import { client } from "@/lib/client";
+import type {
+  BotPermissionMode,
+  BotPermissionView,
+} from "../../../shared/bot-permission";
 
 /** 机器人权限（输入框「请求批准 / 完全访问」，DESIGN.md §97）。 */
 export const botPermissionKeys = {
@@ -12,23 +20,35 @@ export const botPermissionKeys = {
 export function botPermissionQueryOptions(agentId: string) {
   return queryOptions({
     queryKey: botPermissionKeys.one(agentId),
-    enabled: Boolean(agentId),
+    enabled: Boolean(agentId) && !isBotDeleted(agentId),
     queryFn: ({ signal }): Promise<BotPermissionView> =>
-      client(`/api/confirmations/bots/${encodeURIComponent(agentId)}/permission`, "permission", {
-        fallback: "无法读取机器人权限",
-        signal,
-      }),
+      client(
+        `/api/confirmations/bots/${encodeURIComponent(agentId)}/permission`,
+        "permission",
+        {
+          fallback: "无法读取机器人权限",
+          signal,
+        },
+      ),
     staleTime: 15_000,
     refetchOnWindowFocus: true,
   });
 }
 
-export function saveBotPermission(agentId: string, mode: BotPermissionMode, acknowledged = false): Promise<BotPermissionView> {
-  return client(`/api/confirmations/bots/${encodeURIComponent(agentId)}/permission`, "permission", {
-    method: "PUT",
-    body: { mode, ...(mode === "full" ? { acknowledged } : {}) },
-    fallback: "权限没保存上，请重试",
-  });
+export function saveBotPermission(
+  agentId: string,
+  mode: BotPermissionMode,
+  acknowledged = false,
+): Promise<BotPermissionView> {
+  return client(
+    `/api/confirmations/bots/${encodeURIComponent(agentId)}/permission`,
+    "permission",
+    {
+      method: "PUT",
+      body: { mode, ...(mode === "full" ? { acknowledged } : {}) },
+      fallback: "权限没保存上，请重试",
+    },
+  );
 }
 
 /**
@@ -39,10 +59,18 @@ export function useSetBotPermission(agentId: string, botName?: string) {
   const queryClient = useQueryClient();
   const mutation = useMutation({
     mutationKey: ["bot-permission", "save", agentId],
-    mutationFn: ({ mode, acknowledged }: { mode: BotPermissionMode; acknowledged: boolean }) => saveBotPermission(agentId, mode, acknowledged),
+    mutationFn: ({
+      mode,
+      acknowledged,
+    }: {
+      mode: BotPermissionMode;
+      acknowledged: boolean;
+    }) => saveBotPermission(agentId, mode, acknowledged),
     onSuccess: (view) => {
       queryClient.setQueryData(botPermissionKeys.one(agentId), view);
-      void queryClient.invalidateQueries({ queryKey: ["confirmations", "bot-permissions"] });
+      void queryClient.invalidateQueries({
+        queryKey: ["confirmations", "bot-permissions"],
+      });
     },
   });
   async function choose(mode: BotPermissionMode): Promise<boolean> {

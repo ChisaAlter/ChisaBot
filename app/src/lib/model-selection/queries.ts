@@ -1,7 +1,11 @@
 import { queryOptions } from "@tanstack/react-query";
-import type { AgentModelState, ModelCatalog } from "../../../../shared/model-selection";
+import { isBotDeleted } from "@/lib/agents/deleted-guard";
 import { agentApiPath } from "@/lib/agents/queries";
 import { client } from "@/lib/client";
+import type {
+  AgentModelState,
+  ModelCatalog,
+} from "../../../../shared/model-selection";
 
 export const modelSelectionKeys = {
   catalog: ["model-selection", "catalog"] as const,
@@ -11,9 +15,13 @@ export const modelSelectionKeys = {
   refresh: ["model-selection", "refresh"] as const,
 };
 
-export async function loadModelCatalog(refresh = false, signal?: AbortSignal): Promise<ModelCatalog> {
+export async function loadModelCatalog(
+  refresh = false,
+  signal?: AbortSignal,
+): Promise<ModelCatalog> {
   const response = await client(`/api/models${refresh ? "?refresh=1" : ""}`, {
-    fallback: "无法加载模型列表，请重试。", signal,
+    fallback: "无法加载模型列表，请重试。",
+    signal,
   });
   return response.json();
 }
@@ -29,9 +37,11 @@ export function modelCatalogQueryOptions() {
 export function agentModelQueryOptions(agentId: string) {
   return queryOptions({
     queryKey: modelSelectionKeys.agent(agentId),
+    enabled: Boolean(agentId) && !isBotDeleted(agentId),
     queryFn: async ({ signal }): Promise<AgentModelState> => {
       const response = await client(`${agentApiPath(agentId)}/model`, {
-        fallback: "无法加载此 BOT 的模型设置。", signal,
+        fallback: "无法加载此 BOT 的模型设置。",
+        signal,
       });
       return response.json();
     },

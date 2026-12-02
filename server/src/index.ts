@@ -13,6 +13,7 @@ import { connectSnapshotAnchors } from "../../shared/connect-snapshot";
 import { DICTATION_HTTP_IDLE_SECONDS } from "../../shared/dictation";
 import { RENDER_UI_TOOL } from "../../shared/json-render/catalog";
 import { resolveScenarioRoute } from "../../shared/model-scenario-routing";
+import { selectActiveDefaultModel } from "../../shared/model-selection";
 import { guardedFetch } from "../../shared/net/guarded-fetch";
 import { OPS_CODES } from "../../shared/ops-codes";
 import { bumpOps } from "../../shared/ops-counters";
@@ -83,6 +84,10 @@ import {
   createBotLifecycleStore,
 } from "./agents/lifecycle";
 import { createBotReset } from "./agents/lifecycle-reset";
+import {
+  clearModelPlanUnavailable,
+  isModelPlanUnavailable,
+} from "./agents/model-fallback";
 import {
   createModelFallbackService,
   createModelFallbackStore,
@@ -245,7 +250,10 @@ import {
   markTurnTainted,
   withTurnTaint,
 } from "./confirmations/context";
-import { createConfirmations } from "./confirmations/service";
+import {
+  createComputerConfirmGate,
+  createConfirmations,
+} from "./confirmations/service";
 import {
   type IdentifyActor,
   type IdentifyUser,
@@ -1030,43 +1038,16 @@ confirmations.setBotAccess(async (actor, agentId) => {
   );
   return Boolean(profile && profile.deletedAt === null);
 });
-const confirmAwareGate: typeof approvalService.gate = async (candidate) => {
-  // 网页上点「发送 / 发布 / 删除」这类按钮：服务器自己判断，按审批偏好出确认卡片（不靠机器人先调用 confirm_action）。
-  if (!isApprovalRecheck() && candidate.toolRef === "computer_click") {
-    const target = (candidate.target ?? {}) as {
-      pageUrl?: string;
-      element?: { role?: string; name?: string };
-    };
-    const outcome = await confirmations.pageAction({
-      ownerUserId: candidate.actorId,
-      agentId: candidate.botId,
-      threadId:
-        (candidate.continuation ?? currentApprovalContext())?.threadId ?? null,
-      element: target.element ?? null,
-      pageUrl: target.pageUrl ?? null,
-    });
-    if (outcome && !outcome.ok) throw new ApprovalRefusedError(outcome.message);
-  }
-  if (
-    !isApprovalRecheck() &&
-    !isTurnTainted() &&
-    candidate.toolRef.startsWith("computer_") &&
-    candidate.effect !== "read"
-  ) {
-    const threadId = (candidate.continuation ?? currentApprovalContext())
-      ?.threadId;
-    const pageUrl = (candidate.target as { pageUrl?: string } | undefined)
-      ?.pageUrl;
-    if (
-      threadId &&
-      (await confirmations
-        .purchaseConfirmed(candidate.actorId, threadId, pageUrl)
-        .catch(() => false))
-    )
-      return undefined;
-  }
-  return approvalService.gate(candidate);
-};
+const confirmAwareGate: typeof approvalService.gate = createComputerConfirmGate(
+  {
+    confirmations,
+    nextGate: (candidate) => approvalService.gate(candidate),
+    isRecheck: isApprovalRecheck,
+    isTainted: isTurnTainted,
+    refuse: (message) => new ApprovalRefusedError(message),
+    fallbackContext: currentApprovalContext,
+  },
+);
 // CB-101：计算机活动记录。gateway 外包一层，每个动作写一条；每小时清 90 天前的记录。
 installActivityStore(createComputerActivityStore(database, config.databaseUrl));
 const computerGateway = withComputerActivity(
@@ -1489,6 +1470,20 @@ await contextPolicyStore.ensure();
 const modelCatalog = createModelCatalogService({
   resolveConnection: () => modelSettings.resolve(),
   resolveContextOverrides: () => contextPolicyStore.list(),
+  resolveProviders: async (refresh) => {
+    if (!magpie?.managementAvailable) return undefined;
+    const status = await magpie.status({ refresh }).catch(() => null);
+    return status?.reachable
+      ? status.providers.map(({ id, name, ready, enabled }) => ({
+          id,
+          name,
+          ready,
+          enabled,
+        }))
+      : undefined;
+  },
+  isModelUnavailable: (modelId) => isModelPlanUnavailable(modelId),
+  onInvalidate: () => clearModelPlanUnavailable(),
 });
 // 不认识的模型（走 Anthropic 协议的非 Claude 模型）按目录里的 max_output_tokens 定输出上限，别被截在 4096。
 setModelOutputLimitResolver(
@@ -1870,14 +1865,29 @@ const resolveRuntimeConnectionForAgent = (
           : agentModels.resolveModel(agentId),
       ]);
       const effective = normalizedOverride ?? selected;
-      return effective === null
+      if (effective !== null) {
+        return {
+          ...connection,
+          model: {
+            ...connection.model,
+            defaultModel: effective,
+            plan: undefined,
+          },
+        };
+      }
+      if (connection.model.plan) return connection;
+      const availableCatalog = await modelCatalog.list().catch(() => undefined);
+      const resolvedDefault = selectActiveDefaultModel(
+        connection.model.defaultModel,
+        availableCatalog,
+      );
+      return resolvedDefault === connection.model.defaultModel
         ? connection
         : {
             ...connection,
             model: {
               ...connection.model,
-              defaultModel: effective,
-              plan: undefined,
+              defaultModel: resolvedDefault,
             },
           };
     },

@@ -141,6 +141,50 @@ export function createAgentPurge(options: {
       );
   }
 
+  /**
+   * 清理已删 Bot 的已完成 / 已取消定时任务（含运行记录），避免测试或一次性提醒在删除 Bot 后
+   * 作为孤儿任务残留在「最近结束 / 清理已删除机器人的任务」列表中；传入 ownerUserId 时只清该操作者
+   * 已经终态（done/cancelled）的任务，彻底移除 Bot（removeForGood）时再清全部残留定时任务。
+   */
+  async function clearBotSchedules(
+    executor: Pick<Database, "execute">,
+    agentId: string,
+    ownerUserId?: string,
+  ): Promise<void> {
+    const [schedulesTable] = await executor.execute<{ present: boolean }>(
+      sql`select to_regclass('public.chisabot_schedules') is not null as present`,
+    );
+    if (!(schedulesTable as { present?: boolean } | undefined)?.present) return;
+
+    const [runsTable] = await executor.execute<{ present: boolean }>(
+      sql`select to_regclass('public.chisabot_schedule_runs') is not null as present`,
+    );
+    const hasRuns = Boolean(
+      (runsTable as { present?: boolean } | undefined)?.present,
+    );
+
+    if (ownerUserId) {
+      if (hasRuns) {
+        await executor.execute(
+          sql`delete from chisabot_schedule_runs where schedule_id in (select id from chisabot_schedules where owner_user_id = ${ownerUserId} and agent_id = ${agentId} and status in ('done', 'cancelled'))`,
+        );
+      }
+      await executor.execute(
+        sql`delete from chisabot_schedules where owner_user_id = ${ownerUserId} and agent_id = ${agentId} and status in ('done', 'cancelled')`,
+      );
+      return;
+    }
+
+    if (hasRuns) {
+      await executor.execute(
+        sql`delete from chisabot_schedule_runs where schedule_id in (select id from chisabot_schedules where agent_id = ${agentId})`,
+      );
+    }
+    await executor.execute(
+      sql`delete from chisabot_schedules where agent_id = ${agentId}`,
+    );
+  }
+
   async function removeForGood(agentId: string): Promise<number> {
     return database.transaction(async (tx) => {
       const instances = await tx
@@ -264,6 +308,8 @@ export function createAgentPurge(options: {
         );
       // 全端同步的「当前对话」指针（bot-threads.ts，DESIGN.md §42，幂等复清）。
       await clearBotThreads(tx, agentId);
+      // 彻底移除 Bot 时随带清掉其未走 Drizzle CASCADE 的全部定时任务与运行历史。
+      await clearBotSchedules(tx, agentId);
       // 同步清除已彻底删除 Bot 的专属私有记忆（bot_private），保留用户共享/团队/公开记忆。
       const [memoryNotes] = await tx.execute<{ present: boolean }>(
         sql`select to_regclass('public.chisabot_memory_notes') is not null as present`,
@@ -336,8 +382,12 @@ export function createAgentPurge(options: {
           reasonWithoutStatement(error),
         ),
       );
-    // 无论是否因共享群聊留成墓碑（sharedConversationsKept > 0），都立刻清掉所有人的 1:1 当前对话指针（CB-026）。
-    await database.transaction((tx) => clearBotThreads(tx, agentId));
+    // 无论是否因共享群聊留成墓碑（sharedConversationsKept > 0），都立刻清掉所有人的 1:1 当前对话指针（CB-026），
+    // 同时清理该操作者在本 Bot 下的已完结（done）和随重置取消（cancelled）的定时任务，避免一次性/测试提醒残留在孤儿列表。
+    await database.transaction(async (tx) => {
+      await clearBotThreads(tx, agentId);
+      await clearBotSchedules(tx, agentId, actor.id);
+    });
     report.sharedConversationsKept = await liveConversations(agentId);
     if (report.sharedConversationsKept === 0) {
       await options

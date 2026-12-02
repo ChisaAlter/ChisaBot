@@ -19,6 +19,10 @@ import { lazyPart } from "@/components/ui/lazy-part";
 import { ErrorCard } from "@/components/ui/skyglass";
 import { useExternalConnection } from "@/hooks";
 import {
+  isChannelDeleted,
+  useIsChannelOrBotDeleted,
+} from "@/lib/agents/deleted-guard";
+import {
   holdDraftChannel,
   releasedDraftRedirect,
 } from "@/lib/channels/draft-channel";
@@ -88,6 +92,7 @@ export const ChannelPage = memo(function ChannelPage({
    */
   const channel = useQuery({
     ...channelQueryOptions(channelId),
+    enabled: Boolean(channelId) && !isChannelDeleted(channelId),
     placeholderData: () => channelFromRoster(queryClient, channelId),
   });
   const navigate = useNavigate({ from: "/channel/$channelId" });
@@ -110,6 +115,7 @@ export const ChannelPage = memo(function ChannelPage({
   const agentId = isGroupChannel
     ? undefined
     : (channelAgentId ?? threadUi(channelId)?.agent);
+  const entityDeleted = useIsChannelOrBotDeleted(channelId, agentId);
   useExternalConnection(
     channelAgentId ? `${channelId}\0${channelAgentId}` : false,
     () => {
@@ -219,6 +225,29 @@ export const ChannelPage = memo(function ChannelPage({
         search: (previous) => ({ ...previous, settings: undefined }),
       });
   }, [navigate]);
+
+  // Bot 或其直连频道进入删除态：立刻卸载聊天主体 / 横幅 / 工具栏声明（保留仅在设置抽屉内展示 ✓ 动画的 DetailPanel），
+  // 等对话框关闭并切离当前路由后再由 KeepAliveStage 驱逐 kept-page。
+  if (entityDeleted) {
+    if (visible && isSettingsOpen && !isGroupChannel && agentId !== undefined) {
+      return (
+        <div
+          className="contents"
+          data-channel-id={channelId}
+          data-channel-visible=""
+        >
+          <DetailPanel
+            onClose={handleCloseDetail}
+            open
+            detail={<LazyAgentProfile agentId={agentId} />}
+          >
+            <div className="hidden" />
+          </DetailPanel>
+        </div>
+      );
+    }
+    return null;
+  }
 
   return (
     <div

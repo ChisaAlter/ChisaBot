@@ -2,6 +2,7 @@ import type { AbstractAgent } from "@ag-ui/client";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRef } from "react";
 import { useExternalConnection } from "@/hooks";
+import { isBotDeleted } from "@/lib/agents/deleted-guard";
 import { tryClient } from "@/lib/client";
 import { objectConnectionKey } from "@/lib/connection-key";
 import {
@@ -596,339 +597,350 @@ export function useConversationSync(
     (_key, signal) => {
       if (!threadId) return;
       let last: ThreadActivity | null = null;
-    /** 下一次同步只记基线（刚打开 / 本机刚跑完一轮或刚接完）。 */
-    let rebase = true;
-    let connecting = false;
-    /** 正在跑的这次接入是在跟服务器上正在进行的一轮（不能为发消息让路）。 */
-    let connectingLive = false;
-    const backoff = createJoinBackoff();
-    /** 退避中、等着发起的那次重接（多次请求合成一次；要过重建就按重建）。 */
-    let deferred: { mode: "merge" | "rebuild"; running: boolean } | null = null;
-    let deferTimer: ReturnType<typeof setTimeout> | undefined;
-    /** 上一次由核对发起重接时的判断；同样的判断再来一次说明那次重接没补上，不再重接（防循环）。 */
-    let reconcileJoinedFor: string | null = null;
-    /** 合并式接入时，接入前这台已经有的消息 / 工具调用（回放里它们的内容不再追加一遍）。 */
-    let merge: { messages: Set<string>; toolCalls: Set<string> } | null = null;
-    /** liveTail 接入时要按回放重建的那几条（§90.3）。 */
-    let tail: TailReplay | null = null;
-    /** 对话版本基线（§67）；版本变了（别的设备截断过）就按服务器回放重建，本机在跑时等它结束再重建。 */
-    let knownRevision: string | null = null;
-    let rebuildPending = false;
-    let lastOwnFinishAt = 0;
-    /** 最近一次 SSE 进站事件时间戳（用于与 /sync 交叉收敛半开僵尸流）。 */
-    let lastStreamEventAt = Date.now();
-    /** 流静默期间连续收到 /sync running === false 的次数。 */
-    let consecutiveIdleTicks = 0;
-    let detachingStale = false;
-    const readLastStreamEventAt = () => {
-      const sessionLast =
-        (
-          agent as AbstractAgent & { lastActivityTimestamp?: () => number }
-        ).lastActivityTimestamp?.() ?? 0;
-      return Math.max(lastStreamEventAt, sessionLast);
-    };
-    /**
-     * 上一次问到变化戳的时间。前台每 2 秒问一次（被外壳收起的聊天 10 秒一次）；页面切到后台时完全不问，
-     * 回到前台 / 网络恢复时才马上问。所以隔得太久，说明中间断过线或在后台待过。
-     */
-    let lastActivityAt = 0;
-    /**
-     * 最近一次问到的序号，本机在跑时问到的也算。新的空对话第一轮从这台发：跑的时候问到的戳只让它等，
-     * `last` 一直是空的；结束后紧接着断线，回来那一次也要能和它比、补齐（没有它就只能当基线吞掉）。
-     */
-    let seenSeq: string | null = null;
-    /**
-     * mode "merge"（平时）：不清空列表，只把新的接上——见下面的 onEvent。
-     * mode "rebuild"（顺序和服务器不一致时）：照 SDK 原样，先清空再按服务器回放重建。
-     */
-    /** 开始了（或排进了退避）就是 true；这台在跑 / 正在接 / 正在发时什么都不做，false。 */
-    const join = (
-      mode: "merge" | "rebuild" = "merge",
-      running = false,
-    ): boolean => {
-      if (connecting || agent.isRunning || suppressConnect?.()) return false;
-      const wait = backoff.wait();
-      if (wait > 0) {
-        deferred = {
-          mode: deferred?.mode === "rebuild" ? "rebuild" : mode,
-          running: running || deferred?.running === true,
-        };
-        if (!deferTimer)
-          deferTimer = setTimeout(() => {
-            deferTimer = undefined;
-            const next = deferred;
-            deferred = null;
-            if (!signal.aborted && next) join(next.mode, next.running);
-          }, wait);
-        return true;
-      }
-      backoff.started();
-      const before = `${agent.messages.length}:${agent.messages.at(-1)?.id ?? ""}`;
-      connecting = true;
-      connectingLive = running;
-      lastStreamEventAt = Date.now();
-      consecutiveIdleTicks = 0;
-      merge =
-        mode === "merge"
-          ? knownForMerge(agent.messages as never, liveTail && running)
-          : null;
-      tail =
-        mode === "merge" && liveTail && running
-          ? liveTailOf(agent.messages as never)
-          : null;
-      void connect(
-        mode === "merge"
-          ? { agent, snapshotAfter: snapshotAnchors(agent.messages as never) }
-          : { agent },
-      )
-        .catch(() => {})
-        .finally(() => {
-          const after = `${agent.messages.length}:${agent.messages.at(-1)?.id ?? ""}`;
-          // 跟的是一轮实时回答，或者真接回来了新东西：不是空转，退避清零。
-          if (running || after !== before) backoff.progressed();
-          connecting = false;
-          connectingLive = false;
-          merge = null;
-          tail = null;
-          rebase = true;
-        });
-      return true;
-    };
-    control.current = {
-      idleJoinInFlight: () => connecting && !connectingLive,
-      yieldForSend: async () => {
-        if (reconcileTimer) clearTimeout(reconcileTimer);
-        reconcileTimer = undefined;
-        if (deferTimer) clearTimeout(deferTimer);
-        deferTimer = undefined;
-        deferred = null;
-        if (connecting && !connectingLive) await agent.detachActiveRun();
-      },
-    };
-    /*
-     * 本机一轮结束后对一次顺序：两台设备几乎同时发时，服务器只开一轮，后到的那条被读进这一轮的中间
-     * （§38.1）；但后到那台本地是把自己的消息先放在末尾的，消息快照只换内容不换顺序，于是两台设备看到的
-     * 顺序不一样。比较两边都有的用户消息的先后（userOrderDiffers），和服务器不一样就重新接一次（服务器回放，以它为准）。只读一次消息列表，
-     * 平时顺序一致什么都不做。
-     */
-    const hasResult = (toolCallId: string) =>
-      agent.messages.some(
-        (message) =>
-          message.role === "tool" &&
-          (message as { toolCallId?: string }).toolCallId === toolCallId,
-      );
-    let reconcileTimer: ReturnType<typeof setTimeout> | undefined;
-    const reconcile = () => {
-      if (reconcileTimer) clearTimeout(reconcileTimer);
-      reconcileTimer = setTimeout(async () => {
-        if (signal.aborted || agent.isRunning || connecting) return;
-        // 增量读（readStoredRows）：每轮结束后的这一次核对不再拉整份，只拉变了的尾部；请求仍是原来的 fetch。
-        const windowFromId = agent.messages.find(
-          (message) => message.role !== "system",
-        )?.id;
-        const rows = await readStoredRows(
-          threadId,
-          undefined,
-          (path) => tryClient(path),
-          windowFromId ? { from: windowFromId } : {},
-        ).catch(() => null);
-        if (signal.aborted || !rows || agent.isRunning || connecting) return;
-        const decision = reconcileDecision(
-          agent.messages as never,
-          rows as readonly Role[],
-        );
-        if (!decision) {
-          reconcileJoinedFor = null;
-          return;
-        }
-        // 上一次为同一个判断重接过、接完还是这样：再接也补不上，停（以前就是在这里无限循环）。
-        if (decision.key === reconcileJoinedFor) return;
-        // 顺序不一致：按服务器回放重建；服务器有、这台还没有的用户消息（别的设备刚发的）：合并式接上，不清空。
-        if (join(decision.action)) reconcileJoinedFor = decision.key;
-      }, 800);
-    };
-    const subscription = agent.subscribe({
-      /*
-       * 合并式接入（为什么不直接用 SDK 的重连）：HTTP 重连的回放先发一个空的消息快照、再一条条重建，
-       * 每一步都是一次同步渲染——列表在几帧里先变短再变回来，滚动位置被浏览器夹到顶上，另一台设备上
-       * 一发消息这台就往回跳一大截（实测 1068px）。所以由这里接手：丢掉开头那个空快照；这台已经有的
-       * 消息，回放里的正文 / 工具参数 / 工具结果不再追加（否则会重复一遍），新消息照常接上、照常流式。
+      /** 下一次同步只记基线（刚打开 / 本机刚跑完一轮或刚接完）。 */
+      let rebase = true;
+      let connecting = false;
+      /** 正在跑的这次接入是在跟服务器上正在进行的一轮（不能为发消息让路）。 */
+      let connectingLive = false;
+      const backoff = createJoinBackoff();
+      /** 退避中、等着发起的那次重接（多次请求合成一次；要过重建就按重建）。 */
+      let deferred: { mode: "merge" | "rebuild"; running: boolean } | null =
+        null;
+      let deferTimer: ReturnType<typeof setTimeout> | undefined;
+      /** 上一次由核对发起重接时的判断；同样的判断再来一次说明那次重接没补上，不再重接（防循环）。 */
+      let reconcileJoinedFor: string | null = null;
+      /** 合并式接入时，接入前这台已经有的消息 / 工具调用（回放里它们的内容不再追加一遍）。 */
+      let merge: { messages: Set<string>; toolCalls: Set<string> } | null =
+        null;
+      /** liveTail 接入时要按回放重建的那几条（§90.3）。 */
+      let tail: TailReplay | null = null;
+      /** 对话版本基线（§67）；版本变了（别的设备截断过）就按服务器回放重建，本机在跑时等它结束再重建。 */
+      let knownRevision: string | null = null;
+      let rebuildPending = false;
+      let lastOwnFinishAt = 0;
+      /** 最近一次 SSE 进站事件时间戳（用于与 /sync 交叉收敛半开僵尸流）。 */
+      let lastStreamEventAt = Date.now();
+      /** 流静默期间连续收到 /sync running === false 的次数。 */
+      let consecutiveIdleTicks = 0;
+      let detachingStale = false;
+      const readLastStreamEventAt = () => {
+        const sessionLast =
+          (
+            agent as AbstractAgent & { lastActivityTimestamp?: () => number }
+          ).lastActivityTimestamp?.() ?? 0;
+        return Math.max(lastStreamEventAt, sessionLast);
+      };
+      /**
+       * 上一次问到变化戳的时间。前台每 2 秒问一次（被外壳收起的聊天 10 秒一次）；页面切到后台时完全不问，
+       * 回到前台 / 网络恢复时才马上问。所以隔得太久，说明中间断过线或在后台待过。
        */
-      onEvent: ({ event, messages }) => {
-        lastStreamEventAt = Date.now();
-        consecutiveIdleTicks = 0;
-        if (!merge) return;
-        const e = event as {
-          type: string;
-          messages?: unknown[];
-          messageId?: string;
-          toolCallId?: string;
-        };
-        if (e.type === "MESSAGES_SNAPSHOT" && Array.isArray(e.messages)) {
-          // 空快照（HTTP 重连开头那个）丢掉；回放里的历史快照只用来「补」这台没有的消息、按服务器的位置插进去，
-          // 不删这台已有的（历史快照比现在短，照 SDK 原样会把之后的消息全删掉）。顺序不一致由 reconcile 重建。
-          if (!e.messages.length) return { stopPropagation: true };
-          if (snapshotContinuations && tail) {
-            // These bodies already include everything before the durable cursor. A synthetic
-            // START only reopens the stream; clearing that body would lose the recovered prefix.
-            for (const message of e.messages as TailMsg[]) {
-              tail.reset.add(message.id);
-              for (const call of message.toolCalls ?? [])
-                tail.reset.add(`tool:${call.id}`);
-            }
-          }
-          const current = messages as readonly ComparableMsg[];
-          const next = mergeSnapshot<ComparableMsg>(
-            current,
-            e.messages as readonly ComparableMsg[],
-            snapshotContinuations,
-          );
-          if (
-            next === current ||
-            messagesStructurallyEqual(next, current)
-          ) {
-            return { stopPropagation: true };
-          }
-          return {
-            messages: next as never,
-            stopPropagation: true,
+      let lastActivityAt = 0;
+      /**
+       * 最近一次问到的序号，本机在跑时问到的也算。新的空对话第一轮从这台发：跑的时候问到的戳只让它等，
+       * `last` 一直是空的；结束后紧接着断线，回来那一次也要能和它比、补齐（没有它就只能当基线吞掉）。
+       */
+      let seenSeq: string | null = null;
+      /**
+       * mode "merge"（平时）：不清空列表，只把新的接上——见下面的 onEvent。
+       * mode "rebuild"（顺序和服务器不一致时）：照 SDK 原样，先清空再按服务器回放重建。
+       */
+      /** 开始了（或排进了退避）就是 true；这台在跑 / 正在接 / 正在发时什么都不做，false。 */
+      const join = (
+        mode: "merge" | "rebuild" = "merge",
+        running = false,
+      ): boolean => {
+        if (
+          connecting ||
+          agent.isRunning ||
+          suppressConnect?.() ||
+          isBotDeleted(agent.agentId)
+        )
+          return false;
+        const wait = backoff.wait();
+        if (wait > 0) {
+          deferred = {
+            mode: deferred?.mode === "rebuild" ? "rebuild" : mode,
+            running: running || deferred?.running === true,
           };
+          if (!deferTimer)
+            deferTimer = setTimeout(() => {
+              deferTimer = undefined;
+              const next = deferred;
+              deferred = null;
+              if (!signal.aborted && next) join(next.mode, next.running);
+            }, wait);
+          return true;
         }
-        // 这台已经有的消息：开始 / 正文 / 结束整组都跳过（SDK 在「开始」时会把已有消息的正文清空，只跳正文会留下空气泡）。
-        if (
-          e.messageId &&
-          KNOWN_MESSAGE_EVENTS.has(e.type) &&
-          merge.messages.has(e.messageId)
-        )
-          return { stopPropagation: true };
-        if (
-          e.toolCallId &&
-          KNOWN_TOOL_EVENTS.has(e.type) &&
-          merge.toolCalls.has(e.toolCallId)
-        )
-          return { stopPropagation: true };
-        if (
-          e.type === "TOOL_CALL_RESULT" &&
-          ((e.messageId && merge.messages.has(e.messageId)) ||
-            (e.toolCallId &&
-              merge.toolCalls.has(e.toolCallId) &&
-              hasResult(e.toolCallId)))
-        )
-          return { stopPropagation: true };
-        if (tail) return tailReplayPatch(e, messages as never, tail) as never;
-        return;
-      },
-      onRunStartedEvent: () => {
+        backoff.started();
+        const before = `${agent.messages.length}:${agent.messages.at(-1)?.id ?? ""}`;
+        connecting = true;
+        connectingLive = running;
         lastStreamEventAt = Date.now();
         consecutiveIdleTicks = 0;
-      },
-      onRunFinalized: () => {
-        rebase = true;
-        consecutiveIdleTicks = 0;
-        lastOwnFinishAt = Date.now();
-        if (!connecting && !skipReconcile?.()) reconcile();
-      },
-      onRunFailed: () => {
-        rebase = true;
-        consecutiveIdleTicks = 0;
-        lastOwnFinishAt = Date.now();
-      },
-    });
-    const off = onActivity((activity) => {
-      if (signal.aborted || activity.threadId !== threadId) return;
-      const quietFor = Date.now() - lastActivityAt;
-      lastActivityAt = Date.now();
-      const seenBefore = seenSeq;
-      seenSeq = activity.seq;
-      if (
-        revisionNeedsRebuild(
-          knownRevision,
-          activity.revision,
-          ownRevisions.get(threadId),
+        merge =
+          mode === "merge"
+            ? knownForMerge(agent.messages as never, liveTail && running)
+            : null;
+        tail =
+          mode === "merge" && liveTail && running
+            ? liveTailOf(agent.messages as never)
+            : null;
+        void connect(
+          mode === "merge"
+            ? { agent, snapshotAfter: snapshotAnchors(agent.messages as never) }
+            : { agent },
         )
-      )
-        rebuildPending = true;
-      if (activity.revision !== undefined) knownRevision = activity.revision;
-      if (
-        rebuildPending &&
-        !agent.isRunning &&
-        !connecting &&
-        !suppressConnect?.()
-      ) {
-        // 别的设备重新生成 / 编辑重发截断了这段对话：清空，按服务器回放重建（截掉的气泡、卡片一起消失）。
-        rebuildPending = false;
-        last = activity;
-        rebase = false;
-        join("rebuild");
-        return;
-      }
-      if (agent.isRunning || connecting || suppressConnect?.()) {
-        // SSE + /sync 权威交叉收敛：流静默超 10s 且 /sync 连续 2 次回报 running: false
-        // （且无本地前端工具在执行），主动 detachActiveRun 并拉取存储尾部对账，消灭 18 分钟盲区。
-        const staleDecision = shouldForceDetachStaleStream({
-          agentRunning: agent.isRunning,
-          connecting,
-          activityRunning: activity.running,
-          silentMs: Date.now() - readLastStreamEventAt(),
-          consecutiveIdleTicks,
-          frontendToolsActive: frontendToolsRunning() > 0,
-        });
-        consecutiveIdleTicks = staleDecision.nextIdleTicks;
-        if (staleDecision.detach && !detachingStale) {
-          detachingStale = true;
+          .catch(() => {})
+          .finally(() => {
+            const after = `${agent.messages.length}:${agent.messages.at(-1)?.id ?? ""}`;
+            // 跟的是一轮实时回答，或者真接回来了新东西：不是空转，退避清零。
+            if (running || after !== before) backoff.progressed();
+            connecting = false;
+            connectingLive = false;
+            merge = null;
+            tail = null;
+            rebase = true;
+          });
+        return true;
+      };
+      control.current = {
+        idleJoinInFlight: () => connecting && !connectingLive,
+        yieldForSend: async () => {
+          if (reconcileTimer) clearTimeout(reconcileTimer);
+          reconcileTimer = undefined;
+          if (deferTimer) clearTimeout(deferTimer);
+          deferTimer = undefined;
+          deferred = null;
+          if (connecting && !connectingLive) await agent.detachActiveRun();
+        },
+      };
+      /*
+       * 本机一轮结束后对一次顺序：两台设备几乎同时发时，服务器只开一轮，后到的那条被读进这一轮的中间
+       * （§38.1）；但后到那台本地是把自己的消息先放在末尾的，消息快照只换内容不换顺序，于是两台设备看到的
+       * 顺序不一样。比较两边都有的用户消息的先后（userOrderDiffers），和服务器不一样就重新接一次（服务器回放，以它为准）。只读一次消息列表，
+       * 平时顺序一致什么都不做。
+       */
+      const hasResult = (toolCallId: string) =>
+        agent.messages.some(
+          (message) =>
+            message.role === "tool" &&
+            (message as { toolCallId?: string }).toolCallId === toolCallId,
+        );
+      let reconcileTimer: ReturnType<typeof setTimeout> | undefined;
+      const reconcile = () => {
+        if (reconcileTimer) clearTimeout(reconcileTimer);
+        reconcileTimer = setTimeout(async () => {
+          if (
+            signal.aborted ||
+            agent.isRunning ||
+            connecting ||
+            isBotDeleted(agent.agentId)
+          )
+            return;
+          // 增量读（readStoredRows）：每轮结束后的这一次核对不再拉整份，只拉变了的尾部；请求仍是原来的 fetch。
+          const windowFromId = agent.messages.find(
+            (message) => message.role !== "system",
+          )?.id;
+          const rows = await readStoredRows(
+            threadId,
+            undefined,
+            (path) => tryClient(path),
+            windowFromId ? { from: windowFromId } : {},
+          ).catch(() => null);
+          if (signal.aborted || !rows || agent.isRunning || connecting) return;
+          const decision = reconcileDecision(
+            agent.messages as never,
+            rows as readonly Role[],
+          );
+          if (!decision) {
+            reconcileJoinedFor = null;
+            return;
+          }
+          // 上一次为同一个判断重接过、接完还是这样：再接也补不上，停（以前就是在这里无限循环）。
+          if (decision.key === reconcileJoinedFor) return;
+          // 顺序不一致：按服务器回放重建；服务器有、这台还没有的用户消息（别的设备刚发的）：合并式接上，不清空。
+          if (join(decision.action)) reconcileJoinedFor = decision.key;
+        }, 800);
+      };
+      const subscription = agent.subscribe({
+        /*
+         * 合并式接入（为什么不直接用 SDK 的重连）：HTTP 重连的回放先发一个空的消息快照、再一条条重建，
+         * 每一步都是一次同步渲染——列表在几帧里先变短再变回来，滚动位置被浏览器夹到顶上，另一台设备上
+         * 一发消息这台就往回跳一大截（实测 1068px）。所以由这里接手：丢掉开头那个空快照；这台已经有的
+         * 消息，回放里的正文 / 工具参数 / 工具结果不再追加（否则会重复一遍），新消息照常接上、照常流式。
+         */
+        onEvent: ({ event, messages }) => {
+          lastStreamEventAt = Date.now();
           consecutiveIdleTicks = 0;
+          if (!merge) return;
+          const e = event as {
+            type: string;
+            messages?: unknown[];
+            messageId?: string;
+            toolCallId?: string;
+          };
+          if (e.type === "MESSAGES_SNAPSHOT" && Array.isArray(e.messages)) {
+            // 空快照（HTTP 重连开头那个）丢掉；回放里的历史快照只用来「补」这台没有的消息、按服务器的位置插进去，
+            // 不删这台已有的（历史快照比现在短，照 SDK 原样会把之后的消息全删掉）。顺序不一致由 reconcile 重建。
+            if (!e.messages.length) return { stopPropagation: true };
+            if (snapshotContinuations && tail) {
+              // These bodies already include everything before the durable cursor. A synthetic
+              // START only reopens the stream; clearing that body would lose the recovered prefix.
+              for (const message of e.messages as TailMsg[]) {
+                tail.reset.add(message.id);
+                for (const call of message.toolCalls ?? [])
+                  tail.reset.add(`tool:${call.id}`);
+              }
+            }
+            const current = messages as readonly ComparableMsg[];
+            const next = mergeSnapshot<ComparableMsg>(
+              current,
+              e.messages as readonly ComparableMsg[],
+              snapshotContinuations,
+            );
+            if (next === current || messagesStructurallyEqual(next, current)) {
+              return { stopPropagation: true };
+            }
+            return {
+              messages: next as never,
+              stopPropagation: true,
+            };
+          }
+          // 这台已经有的消息：开始 / 正文 / 结束整组都跳过（SDK 在「开始」时会把已有消息的正文清空，只跳正文会留下空气泡）。
+          if (
+            e.messageId &&
+            KNOWN_MESSAGE_EVENTS.has(e.type) &&
+            merge.messages.has(e.messageId)
+          )
+            return { stopPropagation: true };
+          if (
+            e.toolCallId &&
+            KNOWN_TOOL_EVENTS.has(e.type) &&
+            merge.toolCalls.has(e.toolCallId)
+          )
+            return { stopPropagation: true };
+          if (
+            e.type === "TOOL_CALL_RESULT" &&
+            ((e.messageId && merge.messages.has(e.messageId)) ||
+              (e.toolCallId &&
+                merge.toolCalls.has(e.toolCallId) &&
+                hasResult(e.toolCallId)))
+          )
+            return { stopPropagation: true };
+          if (tail) return tailReplayPatch(e, messages as never, tail) as never;
+          return;
+        },
+        onRunStartedEvent: () => {
+          lastStreamEventAt = Date.now();
+          consecutiveIdleTicks = 0;
+        },
+        onRunFinalized: () => {
+          rebase = true;
+          consecutiveIdleTicks = 0;
+          lastOwnFinishAt = Date.now();
+          if (!connecting && !skipReconcile?.()) reconcile();
+        },
+        onRunFailed: () => {
+          rebase = true;
+          consecutiveIdleTicks = 0;
+          lastOwnFinishAt = Date.now();
+        },
+      });
+      const off = onActivity((activity) => {
+        if (signal.aborted || activity.threadId !== threadId) return;
+        const quietFor = Date.now() - lastActivityAt;
+        lastActivityAt = Date.now();
+        const seenBefore = seenSeq;
+        seenSeq = activity.seq;
+        if (
+          revisionNeedsRebuild(
+            knownRevision,
+            activity.revision,
+            ownRevisions.get(threadId),
+          )
+        )
+          rebuildPending = true;
+        if (activity.revision !== undefined) knownRevision = activity.revision;
+        if (
+          rebuildPending &&
+          !agent.isRunning &&
+          !connecting &&
+          !suppressConnect?.()
+        ) {
+          // 别的设备重新生成 / 编辑重发截断了这段对话：清空，按服务器回放重建（截掉的气泡、卡片一起消失）。
+          rebuildPending = false;
           last = activity;
           rebase = false;
-          void agent
-            .detachActiveRun()
-            .catch(() => {})
-            .finally(() => {
-              detachingStale = false;
-              if (signal.aborted) return;
-              onStaleDetachRef.current?.();
-              void restoreQueue(threadId);
-              if (!skipReconcile?.()) reconcile();
-            });
+          join("rebuild");
           return;
         }
-        // 本机在跑 / 正在接 / 本机刚点了发送：它收到的就是最新的，等它结束再记基线。
-        rebase = true;
-        return;
-      }
-      consecutiveIdleTicks = 0;
-      const previous = last;
-      last = activity;
-      if (rebase || !previous) {
-        rebase = false;
-        // 服务器在回答、这台却没在跟（刚回到前台、刚打开时那一轮还没开始）：接上。
-        // 本机刚跑完一轮（3 秒内）收到的在途 running=true 是本机那一轮的尾声，不重接回放（否则会清空刚流完的回答）。
-        if (activity.running && Date.now() - lastOwnFinishAt > 3000)
-          join("merge", true);
-        // 断线 / 很久没问到之后的第一次：这段时间别处写进来的不能当基线吞掉，序号变了就合并式接上补齐。
-        // 没有基线（空对话的第一轮在这台跑完）时拿跑的时候问到的序号比；打开后第一次问（什么都没见过）照旧只记基线。
-        else if (
-          quietFor > MISSED_ACTIVITY_MS &&
-          (previous?.seq ?? seenBefore) !== null &&
-          activity.seq !== (previous?.seq ?? seenBefore)
-        )
-          join();
-        return;
-      }
-      if (activity.workers !== previous.workers)
-        void queryClient.invalidateQueries({
-          queryKey: workerKeys.thread(threadId),
-        });
-      if (activity.inbox !== previous.inbox) void restoreQueue(threadId);
-      if (activity.seq !== previous.seq || activity.running)
-        join("merge", activity.running);
-    });
-    return () => {
-      if (reconcileTimer) clearTimeout(reconcileTimer);
-      if (deferTimer) clearTimeout(deferTimer);
-      off();
-      subscription.unsubscribe();
-    };
-  },
+        if (agent.isRunning || connecting || suppressConnect?.()) {
+          // SSE + /sync 权威交叉收敛：流静默超 10s 且 /sync 连续 2 次回报 running: false
+          // （且无本地前端工具在执行），主动 detachActiveRun 并拉取存储尾部对账，消灭 18 分钟盲区。
+          const staleDecision = shouldForceDetachStaleStream({
+            agentRunning: agent.isRunning,
+            connecting,
+            activityRunning: activity.running,
+            silentMs: Date.now() - readLastStreamEventAt(),
+            consecutiveIdleTicks,
+            frontendToolsActive: frontendToolsRunning() > 0,
+          });
+          consecutiveIdleTicks = staleDecision.nextIdleTicks;
+          if (staleDecision.detach && !detachingStale) {
+            detachingStale = true;
+            consecutiveIdleTicks = 0;
+            last = activity;
+            rebase = false;
+            void agent
+              .detachActiveRun()
+              .catch(() => {})
+              .finally(() => {
+                detachingStale = false;
+                if (signal.aborted) return;
+                onStaleDetachRef.current?.();
+                void restoreQueue(threadId);
+                if (!skipReconcile?.()) reconcile();
+              });
+            return;
+          }
+          // 本机在跑 / 正在接 / 本机刚点了发送：它收到的就是最新的，等它结束再记基线。
+          rebase = true;
+          return;
+        }
+        consecutiveIdleTicks = 0;
+        const previous = last;
+        last = activity;
+        if (rebase || !previous) {
+          rebase = false;
+          // 服务器在回答、这台却没在跟（刚回到前台、刚打开时那一轮还没开始）：接上。
+          // 本机刚跑完一轮（3 秒内）收到的在途 running=true 是本机那一轮的尾声，不重接回放（否则会清空刚流完的回答）。
+          if (activity.running && Date.now() - lastOwnFinishAt > 3000)
+            join("merge", true);
+          // 断线 / 很久没问到之后的第一次：这段时间别处写进来的不能当基线吞掉，序号变了就合并式接上补齐。
+          // 没有基线（空对话的第一轮在这台跑完）时拿跑的时候问到的序号比；打开后第一次问（什么都没见过）照旧只记基线。
+          else if (
+            quietFor > MISSED_ACTIVITY_MS &&
+            (previous?.seq ?? seenBefore) !== null &&
+            activity.seq !== (previous?.seq ?? seenBefore)
+          )
+            join();
+          return;
+        }
+        if (activity.workers !== previous.workers)
+          void queryClient.invalidateQueries({
+            queryKey: workerKeys.thread(threadId),
+          });
+        if (activity.inbox !== previous.inbox) void restoreQueue(threadId);
+        if (activity.seq !== previous.seq || activity.running)
+          join("merge", activity.running);
+      });
+      return () => {
+        if (reconcileTimer) clearTimeout(reconcileTimer);
+        if (deferTimer) clearTimeout(deferTimer);
+        off();
+        subscription.unsubscribe();
+      };
+    },
   );
   return control;
 }

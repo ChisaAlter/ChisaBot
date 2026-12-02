@@ -20,13 +20,20 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { forgetDeletedBot } from "@/lib/agents/mutations";
+import { useIsBotDeleted } from "@/lib/agents/deleted-guard";
+import { forgetDeletedBot, quiesceDeletedBot } from "@/lib/agents/mutations";
 import { agentApiPath, agentListQueryOptions } from "@/lib/agents/queries";
 import {
   botResetPlanQueryOptions,
   type ResetPlan,
 } from "@/lib/bot-lifecycle/queries";
 import { useBotChat } from "@/lib/channels/bot-chat";
+import {
+  type AgentChannel,
+  channelFromRoster,
+  channelKeys,
+} from "@/lib/channels/queries";
+import { threadUi } from "@/lib/chat/ui-memory";
 import { client } from "@/lib/client";
 import { useMainBot } from "@/lib/settings/message-list";
 
@@ -50,11 +57,36 @@ function deletionLines(plan: ResetPlan): string[] {
  * Whether the page on screen belongs to this Bot, so deleting it should move somewhere else first:
  * its settings page, its new-chat page, the coworker dialog open on it, or one of its conversations.
  */
-function useShowsBot(botId: string, selectedBotId: string | undefined) {
+function useCurrentBotChannelId(botId: string): string | undefined {
+  const queryClient = useQueryClient();
+  const pathname = useRouterState({
+    select: (state) => state.location.pathname,
+  });
+  const match = pathname.match(/^\/channel\/([^/]+)$/);
+  const raw = match?.[1];
+  if (!raw || raw === "new") return undefined;
+  const channelId = decodeURIComponent(raw);
+  const detail =
+    queryClient.getQueryData<AgentChannel>(channelKeys.detail(channelId)) ??
+    channelFromRoster(queryClient, channelId);
+  if (detail) {
+    return detail.agentIds.length === 1 && detail.agentIds[0] === botId
+      ? channelId
+      : undefined;
+  }
+  return threadUi(channelId)?.agent === botId ? channelId : undefined;
+}
+
+function useShowsBot(
+  botId: string,
+  selectedBotId: string | undefined,
+  activeChannelId: string | undefined,
+) {
   const location = useRouterState({ select: (state) => state.location });
   const search = location.search as { agent?: unknown };
   return (
     selectedBotId === botId ||
+    Boolean(activeChannelId) ||
     search.agent === botId ||
     location.pathname === `/bots/${encodeURIComponent(botId)}` ||
     location.pathname === `/bots/${botId}`
@@ -90,8 +122,10 @@ export function DeleteBotDialog({
   const navigate = useNavigate();
   const openChat = useBotChat();
   const { mainBotId, setMainBot } = useMainBot();
-  const showsBot = useShowsBot(bot.id, selectedBotId);
+  const activeChannelId = useCurrentBotChannelId(bot.id);
+  const showsBot = useShowsBot(bot.id, selectedBotId, activeChannelId);
   const isMain = mainBotId === bot.id;
+  const botDeleted = useIsBotDeleted(bot.id);
   /** 主机器人拦截页里点了「更换主机器人…」：在同一个弹窗里列出候选，不叠第二个弹窗。 */
   const [choosing, setChoosing] = useState(false);
   const roster = useQuery({ ...agentListQueryOptions(), enabled: open });
@@ -102,7 +136,7 @@ export function DeleteBotDialog({
   const hasOtherBots = mainBotCandidates(roster.data, bot.id).length > 0;
   const plan = useQuery({
     ...botResetPlanQueryOptions(bot.id),
-    enabled: open && !isMain,
+    enabled: open && !isMain && !botDeleted,
   });
   const lines = plan.data ? deletionLines(plan.data) : [];
 
@@ -113,6 +147,7 @@ export function DeleteBotDialog({
         fallback: "无法删除此机器人",
       });
     },
+    onSuccess: () => quiesceDeletedBot(queryClient, bot.id, activeChannelId),
   });
   /*
    * Driven by hand rather than by `mutation={remove}` so the dialog can stay up long enough for the
@@ -128,21 +163,16 @@ export function DeleteBotDialog({
   const settling = removeAction.state !== "idle";
   const confirmDelete = async () => {
     if (!(await removeAction.run())) return;
-    // ✓ 已删除 画完（约 300ms）就关，不再多停（DESIGN.md §34.6）。
+    // ✓ 已删除 画完（约 300ms）就关，不再多停（DESIGN.md §34.6）；此时已通过 onSuccess 静默全部活跃请求。
     await new Promise((resolve) => window.setTimeout(resolve, 450));
     onOpenChange(false);
     if (showsBot) {
-      const fallbackBot = !isMain && mainBotId ? mainBotId : null;
+      const fallbackBot =
+        !isMain && mainBotId && mainBotId !== bot.id ? mainBotId : null;
       if (fallbackBot) await openChat(fallbackBot);
-      else {
-        // Forget it first: "/" lands on the last-used Bot, which must not be the one just deleted.
-        await forgetDeletedBot(queryClient, bot.id);
-        await navigate({ to: "/" });
-        onDeleted?.();
-        return;
-      }
+      else await navigate({ to: "/" });
     }
-    await forgetDeletedBot(queryClient, bot.id);
+    await forgetDeletedBot(queryClient, bot.id, activeChannelId);
     onDeleted?.();
   };
 

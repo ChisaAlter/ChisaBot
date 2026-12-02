@@ -18,12 +18,33 @@ import {
 } from "react";
 import { BotAvatar } from "@/components/agents/bot-avatar";
 import { ActivityJumpButton } from "@/components/computer/activity-jump-button";
-import { keepShot, shotFor } from "@/components/computer/screenshot-card";
+import {
+  extractChatShotId,
+  isChatShotConfirmed,
+  isChatShotMissing,
+  keepShot,
+  markChatShotMissing,
+  probeChatShot,
+  shotFor,
+  shrinkShotDataUrl,
+} from "@/components/computer/screenshot-card";
 import { Lightbox } from "@/components/rich-previews/lightbox";
 import { SmoothCollapse } from "@/components/ui/motion-primitives";
 import { useExternalConnection } from "@/hooks";
 import { agentListQueryOptions } from "@/lib/agents/queries";
-import { readPageFrame, readScreenshot } from "@/lib/computers/screen";
+import {
+  isLiveCastLocalActive,
+  isScreenshotCaptureBlocked,
+  isScreenshotPollerActive,
+  latestFreshScreenshot,
+  readPageFrame,
+  readScreenshot,
+  subscribeScreenshotUpdates,
+} from "@/lib/computers/screen";
+import {
+  LIVE_CAST_PROBE_MS,
+  nextScreenshotPollDelay,
+} from "@/lib/computers/screenshot-poll";
 import { useRetainedValue } from "@/lib/motion";
 import {
   openPanelSheet,
@@ -107,7 +128,9 @@ function safeImageSrc(raw: string | null | undefined): string | undefined {
   const trimmed = raw.trim();
   if (!trimmed) return undefined;
   if (trimmed.startsWith("/")) return trimmed;
-  if (/^data:image\/(?:jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) {
+  if (
+    /^data:image\/(?:jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)
+  ) {
     return trimmed;
   }
   return safeBrowserHref(trimmed);
@@ -222,12 +245,22 @@ function BrowserLiveCardImpl({
   const router = useRouter({ warn: false });
   const [stepsOpen, setStepsOpen] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [trackedRunKey, setTrackedRunKey] = useState(runKey);
   const [failedSrcs, setFailedSrcs] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
   const [cloudFrameSrc, setCloudFrameSrc] = useState<string | null>(null);
+  const [confirmedServerSrc, setConfirmedServerSrc] = useState<string | null>(
+    null,
+  );
   const lastRunKeyRef = useRef<string>(runKey);
   const lastGoodSrcRef = useRef<string | null>(null);
+  if (trackedRunKey !== runKey) {
+    setTrackedRunKey(runKey);
+    setFailedSrcs(new Set());
+    setCloudFrameSrc(null);
+    setConfirmedServerSrc(null);
+  }
   if (lastRunKeyRef.current !== runKey) {
     lastRunKeyRef.current = runKey;
     lastGoodSrcRef.current = null;
@@ -237,26 +270,62 @@ function BrowserLiveCardImpl({
   const host = hostLabelOf(safeUrl ?? tabUrl);
   const displayPageTitle = tabTitle?.trim() || host || "";
 
-  // 帧来源优先级：显式 shotUrl > chat-shots 本地缓存 > 运行期拉取的云端帧 > chat-shots 服务端持久地址
+  // 帧来源优先级：非 chat-shots 显式帧 > chat-shots 本地缓存 > 运行期/page-frame 拉取的云端帧 > 已确认持久化的 chat-shots 地址。
+  // 未经持久化确认的云端步骤绝不提前拼装 `/api/chat-shots/:id` 给 `<img src>`，彻底消除 404 控制台噪音。
+  const allowRemoteFetch = enableCloudFrameFetch ?? Boolean(queryClient);
   const explicitSrc = safeImageSrc(shotUrl);
-  const localShot = shotId ? shotFor(shotId) : undefined;
-  const serverShotSrc =
-    shotId && !explicitSrc && !localShot
+  const explicitChatShotId = extractChatShotId(explicitSrc);
+  const localShot =
+    (explicitChatShotId ? shotFor(explicitChatShotId) : undefined) ??
+    (shotId ? shotFor(shotId) : undefined) ??
+    shotFor(runKey);
+
+  const resolvedExplicitSrc = useMemo(() => {
+    if (!explicitSrc) return undefined;
+    if (!explicitChatShotId) return explicitSrc;
+    if (isChatShotMissing(explicitChatShotId)) return undefined;
+    if (localShot?.src) return undefined;
+    if (
+      !allowRemoteFetch ||
+      isChatShotConfirmed(explicitChatShotId) ||
+      confirmedServerSrc === explicitSrc
+    ) {
+      return explicitSrc;
+    }
+    return undefined;
+  }, [
+    allowRemoteFetch,
+    confirmedServerSrc,
+    explicitChatShotId,
+    explicitSrc,
+    localShot?.src,
+  ]);
+
+  const confirmedShotPath =
+    shotId && !isChatShotMissing(shotId) && isChatShotConfirmed(shotId)
       ? `/api/chat-shots/${encodeURIComponent(shotId)}`
       : undefined;
 
   const candidateSrc = useMemo(() => {
     const candidates = [
-      explicitSrc,
+      resolvedExplicitSrc,
       safeImageSrc(localShot?.src),
       cloudFrameSrc ?? undefined,
-      serverShotSrc,
+      confirmedServerSrc ?? undefined,
+      confirmedShotPath,
     ];
     for (const candidate of candidates) {
       if (candidate && !failedSrcs.has(candidate)) return candidate;
     }
     return undefined;
-  }, [explicitSrc, localShot?.src, cloudFrameSrc, serverShotSrc, failedSrcs]);
+  }, [
+    resolvedExplicitSrc,
+    localShot?.src,
+    cloudFrameSrc,
+    confirmedServerSrc,
+    confirmedShotPath,
+    failedSrcs,
+  ]);
 
   if (candidateSrc && !failedSrcs.has(candidateSrc)) {
     lastGoodSrcRef.current = candidateSrc;
@@ -267,13 +336,34 @@ function BrowserLiveCardImpl({
       ? lastGoodSrcRef.current
       : undefined);
 
-  // 云端浏览器无显式帧时，运行期按可见性节流拉取最新画面并复用 chat-shots 持久化；已结束回合按 shotId 读页面历史帧。
+  const needExplicitShotProbe = Boolean(
+    allowRemoteFetch &&
+      explicitChatShotId &&
+      !localShot &&
+      !isChatShotConfirmed(explicitChatShotId) &&
+      !isChatShotMissing(explicitChatShotId),
+  );
+
+  useExternalConnection(
+    needExplicitShotProbe && explicitChatShotId ? explicitChatShotId : false,
+    (targetId, signal) => {
+      void probeChatShot(targetId).then((exists) => {
+        if (signal.aborted || !exists) return;
+        setConfirmedServerSrc(
+          `/api/chat-shots/${encodeURIComponent(targetId)}`,
+        );
+      });
+    },
+  );
+
+  // 云端浏览器无显式帧时：运行期复用 ComputerView 共享帧或节流避让轮询并压缩落库；
+  // 已结束回合仅通过 readPageFrame / `?meta=1` 确认存在后再绑定 `src`。
   const allowCloudFetch =
-    (enableCloudFrameFetch ?? Boolean(queryClient)) &&
+    allowRemoteFetch &&
     source === "cloud" &&
     Boolean(botId) &&
     !explicitSrc &&
-    !localShot;
+    (running || !localShot);
 
   const cloudFetchKey = allowCloudFetch
     ? `${botId}\0${shotId ?? runKey}\0${running ? "live" : "done"}`
@@ -282,55 +372,123 @@ function BrowserLiveCardImpl({
   useExternalConnection(cloudFetchKey, (_key, signal) => {
     if (!botId) return;
     let alive = true;
+    let lastBase64 = "";
     const targetShotId = shotId || runKey;
+
+    const persistCloudDataUrl = (rawDataUrl: string, pageUrl?: string) => {
+      setCloudFrameSrc(rawDataUrl);
+      void shrinkShotDataUrl(rawDataUrl).then((finalUrl) => {
+        if (!alive || signal.aborted) return;
+        setCloudFrameSrc(finalUrl);
+        keepShot(targetShotId, finalUrl, pageUrl || safeUrl, botId);
+      });
+    };
 
     if (!running) {
       if (!shotId) return;
-      void readPageFrame(botId, shotId).then((frame) => {
-        if (!alive || signal.aborted || !frame?.frame) return;
-        const dataUrl = frame.frame.startsWith("data:")
-          ? frame.frame
-          : `data:image/png;base64,${frame.frame}`;
-        setCloudFrameSrc(dataUrl);
-        keepShot(targetShotId, dataUrl, frame.url || safeUrl, botId);
-      });
+      void (async () => {
+        const frame = await readPageFrame(botId, shotId);
+        if (!alive || signal.aborted) return;
+        if (frame?.frame) {
+          const dataUrl = frame.frame.startsWith("data:")
+            ? frame.frame
+            : `data:image/png;base64,${frame.frame}`;
+          persistCloudDataUrl(dataUrl, frame.url);
+          return;
+        }
+        const exists = await probeChatShot(shotId);
+        if (!alive || signal.aborted || !exists) return;
+        setConfirmedServerSrc(`/api/chat-shots/${encodeURIComponent(shotId)}`);
+      })();
       return () => {
         alive = false;
       };
     }
 
+    const fresh = latestFreshScreenshot(botId);
+    if (fresh?.base64) {
+      lastBase64 = fresh.base64;
+      persistCloudDataUrl(`data:image/png;base64,${fresh.base64}`, fresh.url);
+    }
+
+    const unsubscribe = subscribeScreenshotUpdates(botId, (res) => {
+      if (!alive || signal.aborted || !res.frame?.base64) return;
+      if (res.frame.base64 === lastBase64) return;
+      lastBase64 = res.frame.base64;
+      persistCloudDataUrl(
+        `data:image/png;base64,${res.frame.base64}`,
+        res.frame.url,
+      );
+    });
+
     let ticks = 0;
+    let failStreak = 0;
     let timer = 0;
+    const scheduleNext = (delayMs: number) => {
+      if (!alive || signal.aborted || ticks >= MAX_CLOUD_POLL_TICKS) return;
+      timer = window.setTimeout(() => void poll(), delayMs);
+    };
     const poll = async () => {
       if (!alive || signal.aborted || ticks >= MAX_CLOUD_POLL_TICKS) return;
       if (
         typeof document !== "undefined" &&
         document.visibilityState === "hidden"
       ) {
-        timer = window.setTimeout(() => void poll(), CLOUD_POLL_MS);
+        scheduleNext(CLOUD_POLL_MS);
+        return;
+      }
+      // 主预览（ComputerView）已在轮询或大屏 LiveScreen / 用户接管占线时，缩略图卡片让路不发重复请求。
+      if (
+        isScreenshotPollerActive(botId) ||
+        isScreenshotCaptureBlocked(botId) ||
+        isLiveCastLocalActive(botId)
+      ) {
+        scheduleNext(CLOUD_POLL_MS);
         return;
       }
       ticks += 1;
       const res = await readScreenshot(botId);
       if (!alive || signal.aborted) return;
       if (res.frame?.base64) {
-        const dataUrl = `data:image/png;base64,${res.frame.base64}`;
-        setCloudFrameSrc(dataUrl);
-        keepShot(targetShotId, dataUrl, res.frame.url || safeUrl, botId);
+        failStreak = 0;
+        if (res.frame.base64 !== lastBase64) {
+          lastBase64 = res.frame.base64;
+          persistCloudDataUrl(
+            `data:image/png;base64,${res.frame.base64}`,
+            res.frame.url,
+          );
+        }
+        scheduleNext(CLOUD_POLL_MS);
+        return;
       }
-      if (alive && !signal.aborted && ticks < MAX_CLOUD_POLL_TICKS) {
-        timer = window.setTimeout(() => void poll(), CLOUD_POLL_MS);
+      if (res.status === 404 || res.status === 403) {
+        alive = false;
+        return;
       }
+      if (res.userControl) {
+        failStreak = 0;
+        scheduleNext(LIVE_CAST_PROBE_MS);
+        return;
+      }
+      failStreak += 1;
+      scheduleNext(
+        nextScreenshotPollDelay(failStreak, CLOUD_POLL_MS, {
+          liveCast: res.liveCast,
+        }),
+      );
     };
     void poll();
     return () => {
       alive = false;
+      unsubscribe();
       window.clearTimeout(timer);
     };
   });
 
   const handleImageError = useCallback(() => {
     if (!activeSrc) return;
+    const failedChatShotId = extractChatShotId(activeSrc);
+    if (failedChatShotId) markChatShotMissing(failedChatShotId);
     setFailedSrcs((prev) => {
       if (prev.has(activeSrc)) return prev;
       const next = new Set(prev);
@@ -576,7 +734,9 @@ function BrowserLiveCardImpl({
                             : undefined,
                       )}
                     />
-                    <span className="browser-live-step-label">{step.label}</span>
+                    <span className="browser-live-step-label">
+                      {step.label}
+                    </span>
                     {step.href ? (
                       <a
                         className="browser-live-step-link"
@@ -669,7 +829,7 @@ function BrowserStatusBarImpl({
   onOpenTab,
 }: BrowserStatusBarProps) {
   const retainedLabel = useRetainedValue(
-    active ? (stepLabel?.trim() || "正在操作页面…") : null,
+    active ? stepLabel?.trim() || "正在操作页面…" : null,
   );
   const safeUrl = safeBrowserHref(tabUrl);
   const handleOpen = useCallback(() => {

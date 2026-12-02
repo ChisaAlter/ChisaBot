@@ -29,20 +29,30 @@ export function formatAbsoluteTime(iso: string): string {
   return absoluteFormat.format(new Date(time));
 }
 
+export type RelativeTimeOptions = {
+  /** 是否允许输出未来相对时间（如「5秒钟后」）；默认 false，消息等过去时间下限夹取到「现在」。 */
+  allowFuture?: boolean;
+};
+
 /** Locale-aware relative timestamp, e.g. "2 minutes ago". Pass `now` so UI can tick. */
-export function relativeTime(iso: string, now: number = Date.now()): string {
+export function relativeTime(
+  iso: string,
+  now: number = Date.now(),
+  options?: RelativeTimeOptions,
+): string {
   const time = new Date(iso).getTime();
   // An invalid date used to flow into `Math.abs(NaN)` comparisons and `format(-NaN)`, which
   // answers "NaN weeks ago" or throws depending on ICU. Return the input unchanged instead.
   if (!Number.isFinite(time)) return iso;
-  const elapsed = now - time;
+  const safeNow = Number.isFinite(now) ? now : Date.now();
+  const rawElapsed = safeNow - time;
+  const elapsed = options?.allowFuture ? rawElapsed : Math.max(0, rawElapsed);
   const scale =
     RELATIVE_UNITS.find(({ limit }) => Math.abs(elapsed) < limit) ??
     RELATIVE_UNITS[RELATIVE_UNITS.length - 1];
-  return relativeFormat.format(
-    -Math.round(elapsed / scale.divisor),
-    scale.unit,
-  );
+  const rounded = Math.round(elapsed / scale.divisor);
+  const offset = rounded === 0 ? 0 : -rounded;
+  return relativeFormat.format(offset, scale.unit);
 }
 
 /*
@@ -142,6 +152,11 @@ function subscribeRelativeClock(
   listener: () => void,
 ): () => void {
   const clock = getOrCreateClock(intervalMs);
+  const hadListeners = clock.listeners.size > 0;
+  // 新消息在 60s 周期中途挂载时同步推进过旧时钟，避免长期滞留或回落到「未来时间」。
+  if (hadListeners && !isDocumentHidden() && Date.now() - clock.now >= 1_000) {
+    tickClock(clock);
+  }
   clock.listeners.add(listener);
   ensureVisibilityListener();
   if (!isDocumentHidden()) {

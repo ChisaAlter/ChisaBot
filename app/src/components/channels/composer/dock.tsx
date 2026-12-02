@@ -103,8 +103,10 @@ export function ComposerDock({
   simpleModeRef.current = simpleMode;
   const lastInsetRef = useRef<number | null>(null);
   const lastBottomPillClearanceRef = useRef<number | null>(null);
+  const lastClipBottomRef = useRef<number | null>(null);
   const appliedScrollPadRef = useRef<HTMLElement | null>(null);
   const appliedBottomPillRef = useRef<HTMLElement | null>(null);
+  const appliedViewportRef = useRef<HTMLElement | null>(null);
   const scheduleSyncRef = useRef<() => void>(() => {});
   const drag = useRef<{
     dir: DockDir;
@@ -135,11 +137,18 @@ export function ComposerDock({
     const pane = paneOf(box);
     if (!box || !pane) return;
     const paneRect = pane.getBoundingClientRect();
-    // 内容顶边 = box 内最靠上的可见子节点（提示卡 / 附件条 / 表单谁高算谁），
+    // 内容顶边与底边 = box 内可见子节点上下极值（提示卡 / 附件条 / 表单谁高算谁），
     // 把手层不计入；composer-frame 本身会占满框，要取它里面的内容。
     let top = paneRect.bottom;
+    let bottom = paneRect.top;
+    let hasContentRect = false;
     const visit = (el: Element) => {
-      top = Math.min(top, el.getBoundingClientRect().top);
+      const r = el.getBoundingClientRect();
+      top = Math.min(top, r.top);
+      if (Number.isFinite(r.bottom) && r.bottom > r.top) {
+        bottom = Math.max(bottom, r.bottom);
+        hasContentRect = true;
+      }
     };
     for (const child of Array.from(box.children)) {
       if ((child as HTMLElement).dataset.dockHandles !== undefined) continue;
@@ -150,27 +159,44 @@ export function ComposerDock({
       }
     }
     const nextInset = Math.max(0, Math.round(paneRect.bottom - top));
+    const bottomGap = hasContentRect
+      ? Math.max(0, Math.round(paneRect.bottom - bottom))
+      : 0;
+    const bottomDocked = box.dataset.docked !== "true" || bottomGap <= 48;
+    // 贴底悬浮时裁切视口底缘（含卡片底部 6px 内收，盖住大圆角下缘），彻底杜绝底层消息从输入栏下方透出；
+    // 拖到屏幕中段悬浮时不裁切下方开阔对话区。clip-path 非继承，仅标脏 1 节点（零子树重排）。
+    const nextClipBottom =
+      nextInset > 0 && bottomDocked && bottomGap > 0
+        ? Math.min(Math.max(0, nextInset - 12), bottomGap + 6)
+        : 0;
     const scrollPad = pane.querySelector<HTMLElement>(".chat-scroll-pad");
     const bottomPill = pane.querySelector<HTMLElement>(".chat-bottom-pill");
+    const viewport = pane.querySelector<HTMLElement>(
+      '[data-slot="message-scroller-viewport"]',
+    );
     /*
-     * 「回到底部」只在离底后出现，但它出现的那一刻不能盖住末尾正文：底部留白预留它整条
-     * 命中高度。`--chat-composer-h` 仍只记输入框占用，不能把按钮自身的位置再往上叠一次。
+     * 「回到底部」只在离底后出现，但它出现的那一刻不能盖住末尾正文：底部留白预留它自身
+     * 距输入栏的 16px 间距 + 整条命中高度。`--chat-composer-h` 仍只记输入框占用，不能叠算两次。
      */
     const bottomPillClearance = bottomPill
       ? Math.ceil(bottomPill.offsetHeight)
       : 0;
+    const pillGap = bottomPillClearance > 0 ? 16 : 0;
     if (
       lastInsetRef.current === nextInset &&
       lastBottomPillClearanceRef.current === bottomPillClearance &&
+      lastClipBottomRef.current === nextClipBottom &&
       appliedScrollPadRef.current === scrollPad &&
-      appliedBottomPillRef.current === bottomPill
+      appliedBottomPillRef.current === bottomPill &&
+      appliedViewportRef.current === viewport
     ) {
       return;
     }
     lastInsetRef.current = nextInset;
     lastBottomPillClearanceRef.current = bottomPillClearance;
+    lastClipBottomRef.current = nextClipBottom;
     // 不在包裹 4,500+ 消息节点的 pane 上写继承型 --chat-composer-h（单次触发 ~200ms 全树 RecalcStyle）；
-    // 直接给 .chat-scroll-pad 写非继承 padding-bottom（只标脏 1 节点），给叶子按钮 .chat-bottom-pill 写 --chat-composer-h。
+    // 直接给 .chat-scroll-pad 写非继承 padding-bottom、给视口写非继承 clip-path，给叶子按钮 .chat-bottom-pill 写 --chat-composer-h。
     if (
       appliedScrollPadRef.current &&
       appliedScrollPadRef.current !== scrollPad
@@ -178,12 +204,21 @@ export function ComposerDock({
       appliedScrollPadRef.current.style.removeProperty("padding-bottom");
     }
     if (scrollPad) {
-      scrollPad.style.paddingBottom = `calc(24px + ${nextInset + bottomPillClearance}px)`;
-      pane
-        .querySelector('[data-slot="message-scroller-viewport"]')
-        ?.dispatchEvent(new Event("chisabot:composer-inset-sync"));
+      scrollPad.style.paddingBottom = `calc(24px + ${nextInset + bottomPillClearance + pillGap}px)`;
     }
     appliedScrollPadRef.current = scrollPad;
+    if (appliedViewportRef.current && appliedViewportRef.current !== viewport) {
+      appliedViewportRef.current.style.removeProperty("clip-path");
+    }
+    if (viewport) {
+      if (nextClipBottom > 0) {
+        viewport.style.clipPath = `inset(0px 0px ${nextClipBottom}px 0px)`;
+      } else {
+        viewport.style.removeProperty("clip-path");
+      }
+      viewport.dispatchEvent(new Event("chisabot:composer-inset-sync"));
+    }
+    appliedViewportRef.current = viewport;
     if (
       appliedBottomPillRef.current &&
       appliedBottomPillRef.current !== bottomPill
@@ -213,6 +248,8 @@ export function ComposerDock({
     const observeContent = (ro: ResizeObserver | null) => {
       if (!ro) return;
       const targets = new Set<Element>([box, pane]);
+      const pillEl = pane.querySelector(".chat-bottom-pill");
+      if (pillEl) targets.add(pillEl);
       for (const child of Array.from(box.children)) {
         if ((child as HTMLElement).dataset.dockHandles !== undefined) continue;
         targets.add(child);
@@ -284,6 +321,30 @@ export function ComposerDock({
             scheduleSync(true);
           });
 
+    // 聊天列表从骨架屏切到正文或切到虚拟列表时，.chat-scroll-pad / .chat-bottom-pill / viewport
+    // 可能晚于 ComposerDock 挂载；O(1) 引用比对避免流式输出时重复排版。
+    const mo =
+      typeof MutationObserver === "undefined"
+        ? null
+        : new MutationObserver(() => {
+            const nextPad = pane.querySelector<HTMLElement>(".chat-scroll-pad");
+            const nextPill =
+              pane.querySelector<HTMLElement>(".chat-bottom-pill");
+            const nextVp = pane.querySelector<HTMLElement>(
+              '[data-slot="message-scroller-viewport"]',
+            );
+            const nextPillH = nextPill ? Math.ceil(nextPill.offsetHeight) : 0;
+            if (
+              nextPad !== appliedScrollPadRef.current ||
+              nextPill !== appliedBottomPillRef.current ||
+              nextVp !== appliedViewportRef.current ||
+              nextPillH !== lastBottomPillClearanceRef.current
+            ) {
+              scheduleSync(false);
+            }
+          });
+    mo?.observe(pane, { childList: true, subtree: true });
+
     // 定高模式下点击「收起/展开」会替换内部 form，但 box 外高可能不变；冒泡 click 兜底一帧同步。
     const onBoxClick = () => scheduleSync(false);
     box.addEventListener("click", onBoxClick);
@@ -296,12 +357,16 @@ export function ComposerDock({
         cancelAnimationFrame(rafId);
       }
       box.removeEventListener("click", onBoxClick);
+      mo?.disconnect();
       ro?.disconnect();
       observed.clear();
       lastInsetRef.current = null;
       lastBottomPillClearanceRef.current = null;
+      lastClipBottomRef.current = null;
       appliedScrollPadRef.current?.style.removeProperty("padding-bottom");
       appliedScrollPadRef.current = null;
+      appliedViewportRef.current?.style.removeProperty("clip-path");
+      appliedViewportRef.current = null;
       appliedBottomPillRef.current?.style.removeProperty("--chat-composer-h");
       appliedBottomPillRef.current = null;
       pane.style.removeProperty("--chat-composer-h");

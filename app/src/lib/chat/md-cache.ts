@@ -100,8 +100,11 @@ export const mdCache = new LruCache(MD_CACHE_MAX_ENTRIES, MD_CACHE_MAX_CHARS);
 const HIT = "__chisabotMdCacheHit";
 
 type Attacher = [unknown, ...unknown[]];
+type ParserFn = (doc: string, file: unknown) => unknown;
 type Proc = {
   attachers?: Attacher[];
+  parser?: ParserFn;
+  Parser?: ParserFn;
   parse: (doc: unknown) => unknown;
   runSync: (tree: unknown, file?: unknown) => unknown;
 };
@@ -161,6 +164,34 @@ export function streamdownMdCache(this: unknown, options?: MdCacheOptions) {
   const sig = signatureOf(proc);
   const parse = proc.parse.bind(proc);
   const runSync = proc.runSync.bind(proc);
+  let inPatchedParse = false;
+  let inPatchedRunSync = false;
+  let block0Hit: { doc: string; hast: Root } | null = null;
+
+  // Streamdown 首块调用 `t.runSync(t.parse(n), n)` 会在 `t.parse` 触发 `freeze()` 前先求值未补丁的 `t.runSync`，
+  // 因此同时包住 `parser` 并返回末尾 transformer，确保冷处理器的第 0 块同样命中和写入缓存。
+  const wrapParser = (orig: ParserFn): ParserFn => {
+    return (doc, file) => {
+      if (!inPatchedParse && typeof doc === "string") {
+        block0Hit = null;
+        const cached = mdCache.get(`${sig}\u0000${doc}`);
+        if (cached) {
+          const copy = clone(cached);
+          if (copy) {
+            block0Hit = { doc, hast: copy };
+            return { type: "root", children: [] };
+          }
+        }
+      }
+      return orig(doc, file);
+    };
+  };
+  if (typeof proc.parser === "function") {
+    proc.parser = wrapParser(proc.parser.bind(proc));
+  } else if (typeof proc.Parser === "function") {
+    proc.Parser = wrapParser(proc.Parser.bind(proc));
+  }
+
   proc.parse = (doc: unknown) => {
     if (typeof doc === "string") {
       const cached = mdCache.get(`${sig}\u0000${doc}`);
@@ -169,19 +200,50 @@ export function streamdownMdCache(this: unknown, options?: MdCacheOptions) {
         if (copy) return { type: "root", children: [], data: { [HIT]: copy } };
       }
     }
-    return parse(doc);
+    inPatchedParse = true;
+    try {
+      return parse(doc);
+    } finally {
+      inPatchedParse = false;
+    }
   };
   proc.runSync = (tree: unknown, file?: unknown) => {
     const hit = (tree as { data?: Record<string, unknown> } | null)?.data?.[
       HIT
     ];
     if (hit) return hit;
-    const out = runSync(tree, file);
-    if (store && typeof file === "string") {
-      const copy = clone(out as Root);
-      if (copy) mdCache.set(`${sig}\u0000${file}`, copy, file.length);
+    inPatchedRunSync = true;
+    try {
+      const out = runSync(tree, file);
+      if (store && typeof file === "string") {
+        const copy = clone(out as Root);
+        if (copy) mdCache.set(`${sig}\u0000${file}`, copy, file.length);
+      }
+      return out;
+    } finally {
+      inPatchedRunSync = false;
     }
-    return out;
+  };
+
+  return (tree: unknown, file?: unknown) => {
+    if (inPatchedRunSync) return tree;
+    const doc =
+      typeof file === "string"
+        ? file
+        : typeof (file as { value?: unknown } | undefined)?.value === "string"
+          ? String((file as { value?: unknown }).value)
+          : undefined;
+    if (block0Hit && doc === block0Hit.doc) {
+      const hast = block0Hit.hast;
+      block0Hit = null;
+      return hast;
+    }
+    block0Hit = null;
+    if (store && doc !== undefined) {
+      const copy = clone(tree as Root);
+      if (copy) mdCache.set(`${sig}\u0000${doc}`, copy, doc.length);
+    }
+    return tree;
   };
 }
 

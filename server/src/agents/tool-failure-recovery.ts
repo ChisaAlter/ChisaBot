@@ -196,9 +196,25 @@ export function finalAnswerForFailure(failure: ToolFailure): string {
 }
 
 const FAILURE_FACT_RE =
-  /失败|没能|未能|无法|不能|用不了|读不到|打不开|连不上|超时|离线|拒绝|错误|没加载|未加载|未注册|不可用|failed?|timeout|offline|refused|not loaded|not registered|unavailable/i;
+  /失败|没能|未能|无法|不能|用不了|读不到|打不开|连不上|超时|离线|拒绝|错误|没加载|未加载|未注册|不可用|不存在|找不到|failed?|timeout|offline|refused|not loaded|not registered|unavailable|not found/i;
 const NEXT_STEP_RE =
   /下一步|你可以|你需要|请你|请在|请把|请打开|请稍|请确认|建议|再发一次|再试一次|重试|贴过来|粘贴|设置\s*→|重新登记|重新登录|等.*(?:变蓝|连上线|连接)|打开\s*ChisaBot|桌面客户端|手动|改用|换一个|try again|retry|paste|open\s+chisabot|re-register|sign in|wait until|enable|turn on|use another/i;
+const STILL_FAILED_TAIL_RE =
+  /(?:还是|依然|仍然|最终|始终|还是没|依然没|仍然没).{0,16}(?:失败|没能|未能|无法|不能|用不了|读不到|打不开|连不上|超时|离线|拒绝|不可用)|(?:设备工具|这个工具|该工具).{0,8}(?:用不了|不可用|没法用)|没有(?:在线|可用)设备|找不到(?:可用)?设备|无可用设备/i;
+const RECOVERY_OUTCOME_RE =
+  /已(?:经)?(?:改用|换用|切换|通过|完成|解决|处理|生成|创建|写入|保存|更新|修改|修复|启动|运行|执行|验证|确认|查到|找到|获取|拿到|整理|恢复|部署|汇总|总结)|(?:改用|换用|通过).{0,18}(?:完成|解决|成功|拿到|查到|找到|获取|整理|生成|写入)|成功(?:完成|执行|获取|找到|查到|写入|创建|启动|解决|恢复|验证)|(?:全部|顺利|已经)(?:完成|通过|解决)|(?:运行|启动|工作|访问)正常|问题已解决|总结如下|结论如下|结果如下|为你整理|resolved|recovered|completed|succeeded|successfully|workaround|fixed|verified|produced|generated|created|wrote|found|fetched|finished|here is|summary/i;
+const FILLER_ONLY_RE =
+  /^(?:好的?|收到|明白|了解|ok|okay|sure|got it|让我(?:先)?(?:看看|查一下|试试)|我(?:先)?(?:看看|查一下|试试|看下)|稍等|等一下)[。！!….~\s]*$/i;
+
+export type FailureFallbackContext = {
+  replyAfterTools: string;
+  replyAfterFailure?: string;
+  subsequentSuccesses: number;
+};
+
+function visibleCharCount(text: string): number {
+  return text.replace(/[\p{P}\p{S}\s]/gu, "").length;
+}
 
 /**
  * 失败后的模型答复是否已经同时包含「原因」和「下一步」。
@@ -206,4 +222,31 @@ const NEXT_STEP_RE =
  */
 export function failureReplyComplete(reply: string): boolean {
   return FAILURE_FACT_RE.test(reply) && NEXT_STEP_RE.test(reply);
+}
+
+/**
+ * 判断经历过工具失败的回合是否已由模型完成恢复或说明，不再需要追加兜底失败句：
+ * 1. 模型已给出完整的原因 + 下一步（failureReplyComplete）；
+ * 2. 或在失败步骤之后已有后续工具成功推进，且模型产出了完整实质回复
+ *    （或清楚解释预期失败并完成后续步骤），而非静默、敷衍占位或滞留「仍无法/用不了」半截失败陈述。
+ */
+export function failureReplyRecovered(
+  context: FailureFallbackContext,
+): boolean {
+  const tail = context.replyAfterTools.trim();
+  if (!tail || visibleCharCount(tail) === 0) return false;
+  if (failureReplyComplete(tail)) return true;
+
+  const full = (context.replyAfterFailure ?? tail).trim();
+  if (failureReplyComplete(full)) return true;
+
+  if (context.subsequentSuccesses <= 0) return false;
+  if (FILLER_ONLY_RE.test(tail)) return false;
+  if (STILL_FAILED_TAIL_RE.test(tail)) return false;
+
+  if (FAILURE_FACT_RE.test(tail) || FAILURE_FACT_RE.test(full)) {
+    return RECOVERY_OUTCOME_RE.test(full);
+  }
+
+  return RECOVERY_OUTCOME_RE.test(full) || visibleCharCount(full) >= 8;
 }

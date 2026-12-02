@@ -3,6 +3,7 @@ import { type BaseEvent, EventType } from "@ag-ui/client";
 import { Observable } from "rxjs";
 import { guaranteeFinalAnswer } from "../src/agents/final-answer-guard";
 import {
+  failureReplyRecovered,
   finalAnswerForFailure,
   toolFailureGuidance,
   toolFailureOf,
@@ -138,4 +139,97 @@ test("诊断成功之后只留下半截离线事实：补充下一步而不是�
   expect(answer).toContain("设备工具用不了");
   expect(answer).toContain("打开 ChisaBot 桌面客户端");
   expect(answer).toContain("重新登记这台电脑");
+});
+
+test("中间步骤失败后模型改用其他工具成功推进并产出完整实质回复：不误挂「抱歉，这一轮没能完成」", async () => {
+  const events = await collect([
+    call("c1", "web_fetch"),
+    result("c1", `${REFUSAL_MARKER} 读取失败：HTTP 403 拒绝访问`),
+    call("c2", "web_search"),
+    result("c2", JSON.stringify({ results: [{ title: "Liquid Glass 介绍" }] })),
+    {
+      type: EventType.TEXT_MESSAGE_CONTENT,
+      messageId: "m-ok",
+      delta:
+        "我已经通过联网搜索查到了完整资料：Liquid Glass 是新一代半透明界面设计语言，强调层次感和动态光影折射。",
+    } as BaseEvent,
+    finish(),
+  ]);
+  const answer = assistantText(events);
+  expect(answer).toContain("半透明界面设计语言");
+  expect(answer).not.toContain("抱歉，这一轮没能完成");
+});
+
+test("预期内的前置探测失败后模型清楚解释并完成后续步骤：不误挂「抱歉，这一轮没能完成」", async () => {
+  const events = await collect([
+    call("c1", "device_read_file"),
+    result("c1", "Error: ENOENT: no such file or directory"),
+    call("c2", "device_write_file"),
+    result("c2", JSON.stringify({ ok: true, path: "/etc/app.json" })),
+    call("c3", "device_run_shell"),
+    result("c3", JSON.stringify({ exitCode: 0, stdout: "healthy" })),
+    {
+      type: EventType.TEXT_MESSAGE_CONTENT,
+      messageId: "m-expected",
+      delta:
+        "一开始读取旧配置时文件不存在（首次初始化属预期情况），随后我已写入默认配置并启动校验成功，目前服务运行正常。",
+    } as BaseEvent,
+    finish(),
+  ]);
+  const answer = assistantText(events);
+  expect(answer).toContain("服务运行正常");
+  expect(answer).not.toContain("抱歉，这一轮没能完成");
+});
+
+test("中间步骤失败后虽有后续工具执行，但模型停留在未完成失败陈述或敷衍占位：仍补兜底", async () => {
+  const eventsStillFailing = await collect([
+    call("c1", "device_open"),
+    result("c1", offline),
+    call("c2", "device_list"),
+    result("c2", JSON.stringify({ devices: [] })),
+    {
+      type: EventType.TEXT_MESSAGE_CONTENT,
+      messageId: "m-still-bad",
+      delta: "虽然我查了设备列表，但书房电脑还是连不上。",
+    } as BaseEvent,
+    finish(),
+  ]);
+  expect(assistantText(eventsStillFailing)).toContain("抱歉，这一轮没能完成");
+
+  const eventsFiller = await collect([
+    call("c1", "device_open"),
+    result("c1", offline),
+    call("c2", "device_list"),
+    result("c2", JSON.stringify({ devices: [] })),
+    {
+      type: EventType.TEXT_MESSAGE_CONTENT,
+      messageId: "m-filler",
+      delta: "好的。",
+    } as BaseEvent,
+    finish(),
+  ]);
+  expect(assistantText(eventsFiller)).toContain("抱歉，这一轮没能完成");
+});
+
+test("failureReplyRecovered 单元测试边界：区分真实恢复、静默与未完成", () => {
+  expect(
+    failureReplyRecovered({
+      replyAfterTools: "",
+      subsequentSuccesses: 2,
+    }),
+  ).toBe(false);
+  expect(
+    failureReplyRecovered({
+      replyAfterTools: "已保存完毕。",
+      replyAfterFailure:
+        "原链接无法直接打开，但我已改用搜索获取全文并总结如下：核心结论 A/B/C。已保存完毕。",
+      subsequentSuccesses: 2,
+    }),
+  ).toBe(true);
+  expect(
+    failureReplyRecovered({
+      replyAfterTools: "没有可用设备。",
+      subsequentSuccesses: 1,
+    }),
+  ).toBe(false);
 });

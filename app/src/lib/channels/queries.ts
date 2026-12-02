@@ -1,4 +1,9 @@
-import { type QueryClient, infiniteQueryOptions, queryOptions } from "@tanstack/react-query";
+import {
+  infiniteQueryOptions,
+  type QueryClient,
+  queryOptions,
+} from "@tanstack/react-query";
+import { isChannelDeleted } from "@/lib/agents/deleted-guard";
 import { client } from "@/lib/client";
 
 /**
@@ -90,6 +95,7 @@ export function channelListQueryOptions() {
 export function channelQueryOptions(channelId: string) {
   return queryOptions({
     queryKey: channelKeys.detail(channelId),
+    enabled: Boolean(channelId) && !isChannelDeleted(channelId),
     queryFn: async (): Promise<AgentChannel> => {
       return client(`/api/channels/${channelId}`, "channel", {
         fallback: "无法加载此会话",
@@ -102,9 +108,16 @@ export function channelQueryOptions(channelId: string) {
  * 左栏列表里已有的这一行，当作对话详情先用（DESIGN.md §83）：`AgentChannel` 的字段列表里都有。
  * 列表还没读到、或者不在已读的那几页里，就是 undefined（照旧等详情）。
  */
-export function channelFromRoster(queryClient: QueryClient, channelId: string): AgentChannel | undefined {
-  const cache = queryClient.getQueryData<{ pages: ChannelPage[] }>(channelKeys.list());
-  const row = cache?.pages.flatMap((page) => page.channels).find((channel) => channel.id === channelId);
+export function channelFromRoster(
+  queryClient: QueryClient,
+  channelId: string,
+): AgentChannel | undefined {
+  const cache = queryClient.getQueryData<{ pages: ChannelPage[] }>(
+    channelKeys.list(),
+  );
+  const row = cache?.pages
+    .flatMap((page) => page.channels)
+    .find((channel) => channel.id === channelId);
   if (!row) return undefined;
   return {
     id: row.id,

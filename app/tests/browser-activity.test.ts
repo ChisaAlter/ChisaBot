@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import {
   browserStepDetails,
   groupBrowserSteps,
+  projectBrowserGroup,
 } from "../src/components/channels/browser-activity";
 import type { VisibleChatItem } from "../src/components/channels/chat-messages";
 
@@ -81,4 +82,32 @@ test("failed visits stay inspectable and unsafe or streaming URLs never become l
     browserStepDetails(step("throw", "computer_navigate", "Error: Failed"))
       .failed,
   ).toBe(true);
+});
+
+test("cloud steps never synthesize unconfirmed /api/chat-shots URLs unless shown=true or explicit image exists", () => {
+  const nav = step(
+    "nav-1",
+    "computer_navigate",
+    '{"ok":true,"url":"https://example.com/a","title":"A"}',
+  );
+  const unshownShot = step(
+    "shot-no",
+    "computer_screenshot",
+    '{"ok":true,"shown":false}',
+  );
+  const [g1] = groupBrowserSteps([nav, unshownShot]);
+  if (g1?.kind !== "browser") throw new Error("expected browser group");
+  const p1 = projectBrowserGroup(g1, { active: false });
+  expect(p1.payload.shotUrl).toBeUndefined();
+  expect(p1.shotId).toBe("nav-1");
+
+  const shownShot = step(
+    "shot-yes",
+    "computer_screenshot",
+    '{"ok":true,"shown":true,"url":"https://example.com/a"}',
+  );
+  const [g2] = groupBrowserSteps([nav, shownShot]);
+  if (g2?.kind !== "browser") throw new Error("expected browser group");
+  const p2 = projectBrowserGroup(g2, { active: false });
+  expect(p2.payload.shotUrl).toBe("/api/chat-shots/shot-yes");
 });

@@ -55,7 +55,10 @@ function textAfterLastToolResult(events: BaseEvent[]): string {
     .trim();
 }
 
-async function runOnce(tool: GrantedTool): Promise<BaseEvent[]> {
+async function runOnce(
+  tools: GrantedTool | GrantedTool[],
+): Promise<BaseEvent[]> {
+  const list = Array.isArray(tools) ? tools : [tools];
   const agents = await buildAgents(
     [
       {
@@ -68,7 +71,7 @@ async function runOnce(tool: GrantedTool): Promise<BaseEvent[]> {
     model,
     "synthetic-fixture-key",
     undefined,
-    async () => [tool],
+    async () => list,
   );
   const agent = agents.assistant?.clone();
   if (!agent) throw new Error("assistant missing");
@@ -234,6 +237,72 @@ describe("一个工具步骤失败之后，这一轮仍然有回答", () => {
       failingFetch(`${REFUSAL_MARKER} 用户已停止这一轮，这一步没有执行。`),
     );
     expect(textAfterLastToolResult(events)).toBe("");
+  });
+
+  test("中间步骤失败后改用后续工具自恢复完成：尾部绝不误挂「抱歉，这一轮没能完成」", async () => {
+    const recoveryFixture = createModelFixture();
+    const prevBase = process.env.OPENAI_BASE_URL;
+    process.env.OPENAI_BASE_URL = await recoveryFixture.start();
+    try {
+      recoveryFixture.rules.push({
+        match: { toolResult: "call_search_recover" },
+        reply: () => ({
+          content:
+            "虽然原网页（403）无法直接抓取，但我已改用搜索获取了完整条目介绍：Liquid Glass 是一种强调通透层次感的设计语言。",
+        }),
+      });
+      recoveryFixture.rules.push({
+        match: { toolResult: "call_fetch_fail" },
+        reply: () => ({
+          content: "",
+          toolCalls: [
+            {
+              id: "call_search_recover",
+              name: "web_search",
+              arguments: JSON.stringify({ query: "Liquid Glass" }),
+            },
+          ],
+        }),
+      });
+      recoveryFixture.rules.push({
+        match: /总结这个网页/,
+        reply: () => ({
+          content: "我先尝试读取网页。",
+          toolCalls: [
+            {
+              id: "call_fetch_fail",
+              name: "web_fetch",
+              arguments: JSON.stringify({ url: URL_12 }),
+            },
+          ],
+        }),
+      });
+
+      const searchTool: GrantedTool = {
+        ref: "web/web_search",
+        name: "web_search",
+        description: "搜索公开网页。",
+        parameters: z.object({}).catchall(z.unknown()),
+        execute: async () =>
+          JSON.stringify({
+            results: [
+              { title: "Liquid Glass", snippet: "Apple interface material" },
+            ],
+          }),
+      };
+
+      const events = await runOnce([
+        failingFetch(`${REFUSAL_MARKER} 读取失败：HTTP 403`),
+        searchTool,
+      ]);
+      const answer = textAfterLastToolResult(events);
+      expect(answer).toContain("Liquid Glass 是一种强调通透层次感的设计语言");
+      expect(answer).not.toContain("抱歉，这一轮没能完成");
+    } finally {
+      if (prevBase === undefined) delete process.env.OPENAI_BASE_URL;
+      else process.env.OPENAI_BASE_URL = prevBase;
+      await recoveryFixture.stop();
+    }
   });
 });
 

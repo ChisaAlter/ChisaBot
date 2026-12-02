@@ -3796,11 +3796,13 @@ export async function createLocalConversations(
       `SELECT event, created_at FROM chisabot_local_events
        WHERE thread_id = $1 AND event->>'type' = 'RUN_FINISHED'
        AND (event ? 'usage' OR event->'metadata' ? 'contextUsage')
-       ORDER BY sequence DESC LIMIT 1`,
+       ORDER BY sequence DESC LIMIT 20`,
       [threadId],
     );
-    const measured = rows[0] ? readingFromRunFinished(rows[0]) : undefined;
-    if (measured) return measured;
+    for (const row of rows) {
+      const measured = readingFromRunFinished(row);
+      if (measured) return measured;
+    }
     const messages = await loadMessages();
     if (!messages.length) return null;
     return { tokens: estimateTokens(messages), source: "estimate" };

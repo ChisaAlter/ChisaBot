@@ -217,3 +217,95 @@ test("missing saved credentials do not issue a gateway request", async () => {
   await expect(catalog.list()).rejects.toBeInstanceOf(ModelCatalogError);
   expect(calls).toBe(0);
 });
+
+test("filters disabled/unsubscribed upstream rows, disabled providers, and plan-unavailable models", async () => {
+  let invalidated = 0;
+  let planUnavailable = new Set(["clinepass/deepseek-v4.1-flash-1017"]);
+  const catalog = createModelCatalogService({
+    resolveConnection: async () => connection,
+    resolveProviders: async () => [
+      { id: "disabled-p", name: "Disabled", enabled: false, ready: false },
+      { id: "unready-p", name: "Unready", enabled: true, ready: false },
+      { id: "clinepass", name: "ClinePass", enabled: true, ready: true },
+    ],
+    isModelUnavailable: (id) => planUnavailable.has(id),
+    onInvalidate: () => {
+      invalidated++;
+      planUnavailable = new Set();
+    },
+    fetch: (async () =>
+      response({
+        data: [
+          {
+            id: "disabled-p/model-a",
+            magpie_label: "Model A · Disabled",
+          },
+          {
+            id: "unready-p/model-b",
+            magpie_label: "Model B · Unready",
+          },
+          {
+            id: "clinepass/unsubscribed-row",
+            magpie_label: "Unsubscribed · ClinePass",
+            subscribed: false,
+          },
+          {
+            id: "clinepass/inactive-sub",
+            magpie_label: "Inactive · ClinePass",
+            subscription: { active: false },
+          },
+          {
+            id: "clinepass/deepseek-v4.1-flash-1017",
+            magpie_label: "DeepSeek V4.1 Flash 1017 · ClinePass",
+          },
+          {
+            id: "clinepass/active-ok",
+            magpie_label: "Active Ok · ClinePass",
+          },
+        ],
+      })) as typeof fetch,
+  });
+
+  const first = await catalog.list();
+  expect(first.models.map((entry) => entry.id)).toEqual([
+    "unready-p/model-b",
+    "clinepass/active-ok",
+  ]);
+
+  const refreshed = await catalog.list({ refresh: true });
+  expect(invalidated).toBe(1);
+  expect(refreshed.models.map((entry) => entry.id)).toEqual([
+    "unready-p/model-b",
+    "clinepass/deepseek-v4.1-flash-1017",
+    "clinepass/active-ok",
+  ]);
+});
+
+test("selectActiveDefaultModel avoids drifted defaults and unready/disabled providers", async () => {
+  const { selectActiveDefaultModel } = await import(
+    "../../shared/model-selection"
+  );
+  const catalog = {
+    models: [
+      { id: "disabled/x", label: "x", provider: "disabled" },
+      { id: "unready/y", label: "y", provider: "unready" },
+      {
+        id: "ready/toolless",
+        label: "tl",
+        provider: "ready",
+        supportsTools: false,
+      },
+      { id: "ready/main", label: "main", provider: "ready" },
+    ],
+    providers: [
+      { id: "disabled", name: "Disabled", enabled: false, ready: false },
+      { id: "unready", name: "Unready", enabled: true, ready: false },
+      { id: "ready", name: "Ready", enabled: true, ready: true },
+    ],
+  };
+  expect(selectActiveDefaultModel("devin/swe-2", catalog)).toBe("ready/main");
+  expect(selectActiveDefaultModel("ready/main", catalog)).toBe("ready/main");
+  expect(
+    selectActiveDefaultModel("devin/swe-2", { ...catalog, stale: true }),
+  ).toBe("devin/swe-2");
+});

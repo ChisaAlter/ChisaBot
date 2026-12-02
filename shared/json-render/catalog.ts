@@ -7,12 +7,7 @@ import {
 } from "@json-render/core";
 import { schema } from "@json-render/react/schema";
 import { z } from "zod";
-import {
-  isSafeRenderImageSrc,
-  normaliseTone,
-  TONES,
-  type Tone,
-} from "./utils";
+import { isSafeRenderImageSrc, normaliseTone, TONES, type Tone } from "./utils";
 
 export { isSafeRenderImageSrc, normaliseTone, TONES, type Tone };
 
@@ -40,7 +35,6 @@ const tone = z
   .describe(
     "语义色：default / accent（品牌蓝）/ info / success（好、涨）/ warn / danger（坏、跌），默认 default",
   );
-
 
 /** 每一项（行、磁贴、链接）都可以带一个点击动作；三选一，优先 href。 */
 const itemActions = {
@@ -1037,7 +1031,6 @@ const IMAGE_PROPS: Record<string, string[]> = {
 const isHttps = (value: unknown) =>
   typeof value === "string" && /^https:\/\//i.test(value.trim());
 
-
 /** `on` 里的动作：名字必须存在；本部署的动作（send_message / open_link）按目录校验参数。 */
 function actionIssues(key: string, on: unknown): string[] {
   if (on === undefined || on === null) return [];
@@ -1313,7 +1306,17 @@ export function sanitizeRenderUiSpec(
         }
       }
     }
-    element.children = present;
+    const dedupedChildren: string[] = [];
+    const seenChildren = new Set<string>();
+    for (const child of present) {
+      if (seenChildren.has(child)) {
+        skipped.push(`${key} → ${child}（重复引用）`);
+        continue;
+      }
+      seenChildren.add(child);
+      dedupedChildren.push(child);
+    }
+    element.children = dedupedChildren;
   }
   return {
     spec: { ...spec, elements: kept } as unknown as Spec,

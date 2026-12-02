@@ -18,6 +18,7 @@ import {
 import {
   ChatTranscript,
   compactTurns,
+  unansweredTurn,
 } from "@/components/channels/chat-transcript";
 import { BotBubbles } from "@/components/chat/bot-bubbles";
 import { PausedCapsule, StatusCapsule } from "@/components/chat/status-capsule";
@@ -28,6 +29,8 @@ import {
   setLiveMessageText,
 } from "@/lib/chat/session-client";
 import { setToolActivityVisible } from "@/lib/chat/tool-activity";
+import { confirmKeys } from "@/lib/confirmations";
+import type { ConfirmRequestView } from "../../shared/confirmations";
 import { settleReactWork } from "./settle-react-work";
 
 beforeAll(() => {
@@ -458,5 +461,280 @@ describe("转圈根治：假转圈、跨会话审批污染、幽灵回闪与插�
     ];
     const compact = compactTurns(items, false, new Set());
     expect(compact.noAnswerAfter.size).toBe(0);
+  });
+
+  test("云端浏览器填入密码触发「这一步要你亲自完成」与「等待你确认」时，绝不并发渲染「这一轮没有回答」和「重试」", async () => {
+    const threadId = "thread-BROWSER-HANDOFF";
+    const client = new QueryClient({
+      defaultOptions: {
+        queries: {
+          retry: false,
+          staleTime: 60_000,
+        },
+      },
+    });
+    const browserPasswordTurn: Message[] = [
+      { id: "u-pw", role: "user", content: "登录管理后台并填入密码" },
+      {
+        id: "a-nav",
+        role: "assistant",
+        content: "",
+        toolCalls: [
+          {
+            id: "tc-nav",
+            type: "function",
+            function: {
+              name: "computer_navigate",
+              arguments: '{"url":"https://console.example.com/login"}',
+            },
+          },
+        ],
+      },
+      {
+        id: "tr-nav",
+        role: "tool",
+        toolCallId: "tc-nav",
+        content:
+          '{"ok":true,"url":"https://console.example.com/login","title":"登录"}',
+      },
+      {
+        id: "a-pw",
+        role: "assistant",
+        content: "",
+        toolCalls: [
+          {
+            id: "tc-pw",
+            type: "function",
+            function: {
+              name: "computer_type",
+              arguments: '{"field":"Password","text":"[redacted]"}',
+            },
+          },
+        ],
+      },
+    ];
+
+    client.setQueryData(confirmKeys.thread(threadId), []);
+    client.setQueryData(["approvals"], {
+      enabled: true,
+      requests: [
+        {
+          id: "req-pw-handoff",
+          status: "pending",
+          createdAt: new Date().toISOString(),
+          action: {
+            botId: "bot-1",
+            toolRef: "computer_type",
+            effect: "type",
+            scope: "https://console.example.com/login",
+            threadId,
+            toolCallId: "tc-pw",
+            args: { field: "Password" },
+            target: { kind: "password" },
+            policy: {
+              behaviour: "hand_off",
+              source: "builtin",
+              reason: "改密码、验证码等登录凭据要你亲自完成",
+            },
+          },
+        },
+      ],
+      rules: [],
+      teamRules: [],
+      questions: [],
+    });
+
+    const retryCalls: number[] = [];
+    const view = render(
+      wrapTranscript(
+        <ChatTranscript
+          busy={false}
+          messages={browserPasswordTurn}
+          onRetryUnanswered={() => {
+            retryCalls.push(1);
+          }}
+          scrollKey="t-browser-handoff"
+        />,
+        { threadId, client },
+      ),
+    );
+
+    expect(view.container.textContent).toContain("这一步要你亲自完成");
+    expect(view.container.textContent).toContain(
+      "改密码、验证码等登录凭据要你亲自完成",
+    );
+    const waiting = view.getByTestId("transcript-awaiting-approval");
+    expect(waiting.textContent).toContain("等待你确认");
+    expect(view.queryByTestId("turn-no-answer")).toBeNull();
+    expect(view.container.textContent).not.toContain("这一轮没有回答");
+    expect(
+      Array.from(view.container.querySelectorAll("button")).some((btn) =>
+        btn.textContent?.includes("重试"),
+      ),
+    ).toBe(false);
+    expect(retryCalls).toHaveLength(0);
+    view.unmount();
+
+    // 仅存在挂起的 LooseConfirmCards 确认请求（未带 toolCallId，且无工具步骤）同样不得出现「这一轮没有回答」。
+    const confirmOnlyClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: 60_000 } },
+    });
+    const pendingConfirm: ConfirmRequestView = {
+      id: "cf-pending",
+      threadId,
+      agentId: "bot-1",
+      toolCallId: null,
+      category: "message",
+      tool: "send_email",
+      title: "发送确认邮件",
+      target: "ops@example.com",
+      details: [{ label: "收件人", value: "ops@example.com" }],
+      status: "pending",
+      decidedVia: null,
+      createdAt: new Date().toISOString(),
+      decidedAt: null,
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    };
+    confirmOnlyClient.setQueryData(confirmKeys.thread(threadId), [
+      pendingConfirm,
+    ]);
+    confirmOnlyClient.setQueryData(confirmKeys.prefs, {
+      prefs: [],
+      rules: [],
+    });
+    const looseView = render(
+      wrapTranscript(
+        <ChatTranscript
+          busy={false}
+          messages={[
+            { id: "u-loose", role: "user", content: "发一封确认邮件" },
+          ]}
+          onRetryUnanswered={() => {}}
+          scrollKey="t-loose-confirm"
+        />,
+        { threadId, client: confirmOnlyClient },
+      ),
+    );
+    expect(looseView.getByTestId("transcript-awaiting-approval")).toBeTruthy();
+    expect(looseView.queryByTestId("turn-no-answer")).toBeNull();
+    expect(looseView.container.textContent).not.toContain("这一轮没有回答");
+    looseView.unmount();
+
+    // 确认状态仍在拉取中（busy=false, isLoading=true）时不提前闪出「这一轮没有回答」。
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = (() =>
+      new Promise<Response>(() => {})) as unknown as typeof fetch;
+    try {
+      const loadingClient = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+      const loadingView = render(
+        wrapTranscript(
+          <ChatTranscript
+            busy={false}
+            messages={browserPasswordTurn}
+            onRetryUnanswered={() => {}}
+            scrollKey="t-loading-confirm"
+          />,
+          { threadId, client: loadingClient },
+        ),
+      );
+      expect(loadingView.queryByTestId("turn-no-answer")).toBeNull();
+      loadingView.unmount();
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+
+    // 对照回归：没有挂起确认且浏览器调用已报错退出无正文时，仍正常显示「这一轮没有回答」。
+    const failedClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: 60_000 } },
+    });
+    failedClient.setQueryData(confirmKeys.thread(threadId), []);
+    failedClient.setQueryData(["approvals"], {
+      enabled: true,
+      requests: [],
+      rules: [],
+      teamRules: [],
+      questions: [],
+    });
+    const failedBrowserTurn: Message[] = [
+      { id: "u-fail", role: "user", content: "打开后台" },
+      {
+        id: "a-fail",
+        role: "assistant",
+        content: "",
+        toolCalls: [
+          {
+            id: "tc-fail",
+            type: "function",
+            function: {
+              name: "computer_navigate",
+              arguments: '{"url":"https://console.example.com/login"}',
+            },
+          },
+        ],
+      },
+      {
+        id: "tr-fail",
+        role: "tool",
+        toolCallId: "tc-fail",
+        content: '{"error":"页面超时"}',
+      },
+    ];
+    const failedView = render(
+      wrapTranscript(
+        <ChatTranscript
+          busy={false}
+          messages={failedBrowserTurn}
+          onRetryUnanswered={() => {}}
+          scrollKey="t-browser-failed"
+        />,
+        { threadId, client: failedClient },
+      ),
+    );
+    expect(failedView.getByTestId("turn-no-answer")).toBeTruthy();
+    failedView.unmount();
+
+    // 纯函数回归：unansweredTurn 与 compactTurns（含 yielded_to_human 伴侣态）
+    expect(
+      unansweredTurn(
+        [{ kind: "text", id: "u-only", role: "user", text: "继续" }],
+        false,
+        undefined,
+        0,
+        true,
+      ),
+    ).toBeNull();
+
+    type Item = Parameters<typeof compactTurns>[0][number];
+    const yieldedBrowserItems: Item[] = [
+      { kind: "text", id: "u-y", role: "user", text: "帮我操作页面" },
+      {
+        kind: "browser",
+        id: "b-y",
+        steps: [
+          {
+            kind: "tool",
+            id: "tc-yield",
+            toolCall: {
+              id: "tc-yield",
+              type: "function",
+              function: {
+                name: "browser_click",
+                arguments: '{"selector":"#submit"}',
+              },
+            },
+            result: JSON.stringify({
+              ok: false,
+              state: "yielded_to_human",
+              reason: "请亲自点击提交按钮",
+            }),
+          },
+        ],
+      },
+    ];
+    expect(
+      compactTurns(yieldedBrowserItems, false, new Set()).noAnswerAfter.size,
+    ).toBe(0);
   });
 });

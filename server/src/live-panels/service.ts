@@ -20,6 +20,7 @@ import {
   parseRenderUiSpec,
   sanitizeRenderUiSpec,
 } from "../../../shared/json-render/catalog";
+import { dedupeRenderUiSpec } from "../../../shared/json-render/dedupe-sections";
 import { emptySections } from "../../../shared/json-render/empty-sections";
 import type { ModelProviderHealth } from "../../../shared/model-selection";
 import { validModelId } from "../agents/model-selection";
@@ -1121,6 +1122,11 @@ export function createLivePanelService(deps: LivePanelServiceDeps) {
               ].join("\n");
             }
             lintStrikes.delete(parsed.data.id);
+            const deduped = dedupeRenderUiSpec(parsedSpec);
+            const savedSpec =
+              deduped.changed && deduped.spec
+                ? JSON.stringify(deduped.spec)
+                : specText;
             const {
               data: _data,
               dataSources: _rawSources,
@@ -1138,7 +1144,7 @@ export function createLivePanelService(deps: LivePanelServiceDeps) {
               ...rest,
               ...(dataSources !== undefined ? { dataSources } : {}),
               ...(refreshAt !== undefined ? { refreshAt } : {}),
-              spec: specText,
+              spec: savedSpec,
               edit:
                 Boolean(parsed.data.instruction || parsed.data.title) &&
                 !options.refreshOf,

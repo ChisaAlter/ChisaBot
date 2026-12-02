@@ -1,5 +1,6 @@
 import { createContext, type ReactNode, useContext, useState } from "react";
 import { useExternalConnection } from "@/hooks";
+import { useIsBotDeleted } from "@/lib/agents/deleted-guard";
 import { objectConnectionKey } from "@/lib/connection-key";
 
 /**
@@ -146,5 +147,6 @@ export function declaredBotId(botId: string): string | undefined {
 
 /** As useActiveBotId, for callers that should do nothing while the placeholder holds. */
 export function useDeclaredBotId(): string | undefined {
-  return declaredBotId(useActiveBotId());
+  const declared = declaredBotId(useActiveBotId());
+  return useIsBotDeleted(declared) ? undefined : declared;
 }

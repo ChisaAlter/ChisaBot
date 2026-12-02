@@ -10,7 +10,12 @@
  *
  * 规范和检查是一套东西：规范里写的每条硬限制都在检查里，改一处要两处一起改（数字都来自 {@link PANEL_LIMITS}）。
  */
-import { parseRenderUiSpec, sanitizeRenderUiSpec } from "../../../shared/json-render/catalog";
+import type { Spec } from "@json-render/core";
+import {
+  parseRenderUiSpec,
+  sanitizeRenderUiSpec,
+} from "../../../shared/json-render/catalog";
+import { duplicateSections } from "../../../shared/json-render/dedupe-sections";
 import { sameTitle } from "../../../shared/json-render/panel-title";
 
 export const PANEL_LIMITS = {
@@ -51,12 +56,19 @@ export const PANEL_LIMITS = {
 /** 宽度：汉字 / 全角算 1，其余（字母、数字、半角符号）算 0.5。 */
 export function textWidth(value: unknown): number {
   let width = 0;
-  for (const ch of String(value ?? "")) width += /[\u2E80-\u9FFF\uF900-\uFAFF\uFF00-\uFFEF\u3000-\u303F]/u.test(ch) ? 1 : 0.5;
+  for (const ch of String(value ?? ""))
+    width += /[\u2E80-\u9FFF\uF900-\uFAFF\uFF00-\uFFEF\u3000-\u303F]/u.test(ch)
+      ? 1
+      : 0.5;
   return width;
 }
 
 const example = (spec: unknown) => JSON.stringify(spec);
-const M = (props: Record<string, unknown>) => ({ type: "Metric", props, children: [] });
+const M = (props: Record<string, unknown>) => ({
+  type: "Metric",
+  props,
+  children: [],
+});
 
 const PATTERNS = [
   [
@@ -67,9 +79,34 @@ const PATTERNS = [
       elements: {
         r: { type: "Stack", props: { gap: "md" }, children: ["g", "c"] },
         g: { type: "Grid", props: { columns: 2 }, children: ["m", "a"] },
-        m: M({ label: "现价", value: "$81,272", delta: "24h -3.1%", trend: "down", icon: "currency-bitcoin", spark: [83950, 83100, 82400, 82900, 81800, 81272] }),
+        m: M({
+          label: "现价",
+          value: "$81,272",
+          delta: "24h -3.1%",
+          trend: "down",
+          icon: "currency-bitcoin",
+          spark: [83950, 83100, 82400, 82900, 81800, 81272],
+        }),
         a: M({ label: "24h 区间", value: "80.9k–84k" }),
-        c: { type: "Chart", props: { kind: "area", labels: ["10/07", "10/08", "10/09", "10/10", "10/11", "10/12", "10/13"], data: [78210, 79950, 80400, 82100, 83600, 82900, 81272], unit: "$", height: 120 }, children: [] },
+        c: {
+          type: "Chart",
+          props: {
+            kind: "area",
+            labels: [
+              "10/07",
+              "10/08",
+              "10/09",
+              "10/10",
+              "10/11",
+              "10/12",
+              "10/13",
+            ],
+            data: [78210, 79950, 80400, 82100, 83600, 82900, 81272],
+            unit: "$",
+            height: 120,
+          },
+          children: [],
+        },
       },
     }),
   ],
@@ -80,13 +117,32 @@ const PATTERNS = [
       root: "r",
       elements: {
         r: { type: "Stack", props: { gap: "sm" }, children: ["t", "l"] },
-        t: { type: "Text", props: { text: "10/13 09:00 · 路透社、BBC", tone: "muted", size: "sm" }, children: [] },
+        t: {
+          type: "Text",
+          props: {
+            text: "10/13 09:00 · 路透社、BBC",
+            tone: "muted",
+            size: "sm",
+          },
+          children: [],
+        },
         l: {
           type: "List",
           props: {
             items: [
-              { title: "（真实标题）", description: "（来源）", image: "https://example.com/cover-1.jpg", href: "https://example.com/news/1", time: "2026-10-13T08:40:00+08:00" },
-              { title: "（真实标题）", description: "（来源）", href: "https://example.com/news/2", time: "2026-10-13T07:55:00+08:00" },
+              {
+                title: "（真实标题）",
+                description: "（来源）",
+                image: "https://example.com/cover-1.jpg",
+                href: "https://example.com/news/1",
+                time: "2026-10-13T08:40:00+08:00",
+              },
+              {
+                title: "（真实标题）",
+                description: "（来源）",
+                href: "https://example.com/news/2",
+                time: "2026-10-13T07:55:00+08:00",
+              },
             ],
           },
           children: [],
@@ -101,12 +157,23 @@ const PATTERNS = [
       root: "r",
       elements: {
         r: { type: "Stack", props: { gap: "md" }, children: ["h", "tb"] },
-        h: { type: "Heading", props: { text: "今日最高温", level: 3 }, children: [] },
+        h: {
+          type: "Heading",
+          props: { text: "今日最高温", level: 3 },
+          children: [],
+        },
         tb: {
           type: "Table",
           props: {
-            columns: [{ key: "c", label: "城市" }, { key: "t", label: "最高/最低", align: "right" }, { key: "p", label: "降水", align: "right" }],
-            rows: [{ c: "香港", t: "31°/24°", p: "16%" }, { c: "台北", t: "29°/23°", p: "40%" }],
+            columns: [
+              { key: "c", label: "城市" },
+              { key: "t", label: "最高/最低", align: "right" },
+              { key: "p", label: "降水", align: "right" },
+            ],
+            rows: [
+              { c: "香港", t: "31°/24°", p: "16%" },
+              { c: "台北", t: "29°/23°", p: "40%" },
+            ],
           },
           children: [],
         },
@@ -120,8 +187,16 @@ const PATTERNS = [
       root: "r",
       elements: {
         r: { type: "Stack", props: { gap: "md" }, children: ["c", "p"] },
-        c: { type: "Countdown", props: { label: "距离考试", target: "2026-10-25T09:00:00+08:00" }, children: [] },
-        p: { type: "Progress", props: { value: 60, label: "备考进度", valueText: "6/10 章" }, children: [] },
+        c: {
+          type: "Countdown",
+          props: { label: "距离考试", target: "2026-10-25T09:00:00+08:00" },
+          children: [],
+        },
+        p: {
+          type: "Progress",
+          props: { value: 60, label: "备考进度", valueText: "6/10 章" },
+          children: [],
+        },
       },
     }),
   ],
@@ -131,11 +206,39 @@ const PATTERNS = [
     example({
       root: "r",
       elements: {
-        r: { type: "Stack", props: { gap: "sm" }, children: ["b", "s1", "s2", "h"] },
-        b: { type: "Badge", props: { text: "全部正常", tone: "success", dot: true, pulse: true }, children: [] },
-        s1: { type: "Status", props: { label: "官网", tone: "success", detail: "200 · 120ms" }, children: [] },
-        s2: { type: "Status", props: { label: "接口", tone: "success", detail: "200 · 85ms" }, children: [] },
-        h: { type: "HeatStrip", props: { label: "24 小时", values: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], caption: "100% 在线", tone: "success" }, children: [] },
+        r: {
+          type: "Stack",
+          props: { gap: "sm" },
+          children: ["b", "s1", "s2", "h"],
+        },
+        b: {
+          type: "Badge",
+          props: { text: "全部正常", tone: "success", dot: true, pulse: true },
+          children: [],
+        },
+        s1: {
+          type: "Status",
+          props: { label: "官网", tone: "success", detail: "200 · 120ms" },
+          children: [],
+        },
+        s2: {
+          type: "Status",
+          props: { label: "接口", tone: "success", detail: "200 · 85ms" },
+          children: [],
+        },
+        h: {
+          type: "HeatStrip",
+          props: {
+            label: "24 小时",
+            values: [
+              1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+              1, 1,
+            ],
+            caption: "100% 在线",
+            tone: "success",
+          },
+          children: [],
+        },
       },
     }),
   ],
@@ -146,16 +249,42 @@ const PATTERNS = [
       root: "r",
       elements: {
         r: { type: "Stack", props: { gap: "md" }, children: ["h", "g", "c"] },
-        h: { type: "Hero", props: { eyebrow: "香港 · 现在", title: "多云", subtitle: "体感 29° · 东风 3 级", value: "26.9℃", icon: "cloud", tone: "info" }, children: [] },
+        h: {
+          type: "Hero",
+          props: {
+            eyebrow: "香港 · 现在",
+            title: "多云",
+            subtitle: "体感 29° · 东风 3 级",
+            value: "26.9℃",
+            icon: "cloud",
+            tone: "info",
+          },
+          children: [],
+        },
         g: { type: "Grid", props: { columns: 2 }, children: ["a", "b"] },
-        a: M({ label: "湿度", value: "73%", icon: "droplet", variant: "tinted", tone: "info" }),
-        b: M({ label: "降水", value: "16%", icon: "umbrella", variant: "tinted", tone: "accent" }),
+        a: M({
+          label: "湿度",
+          value: "73%",
+          icon: "droplet",
+          variant: "tinted",
+          tone: "info",
+        }),
+        b: M({
+          label: "降水",
+          value: "16%",
+          icon: "umbrella",
+          variant: "tinted",
+          tone: "accent",
+        }),
         c: {
           type: "Chart",
           props: {
             kind: "line",
             labels: ["10/13", "10/14", "10/15", "10/16", "10/17"],
-            series: [{ name: "最高", data: [31, 30, 29, 30, 31], tone: "warn" }, { name: "最低", data: [24, 23, 23, 24, 24], tone: "info" }],
+            series: [
+              { name: "最高", data: [31, 30, 29, 30, 31], tone: "warn" },
+              { name: "最低", data: [24, 23, 23, 24, 24], tone: "info" },
+            ],
             unit: "°",
             height: 110,
           },
@@ -171,11 +300,43 @@ const PATTERNS = [
       root: "r",
       elements: {
         r: { type: "Stack", props: { gap: "md" }, children: ["a", "g", "h"] },
-        a: { type: "Avatar", props: { name: "owner/repo", subtitle: "（一句简介）", shape: "square", href: "https://github.com/owner/repo" }, children: [] },
+        a: {
+          type: "Avatar",
+          props: {
+            name: "owner/repo",
+            subtitle: "（一句简介）",
+            shape: "square",
+            href: "https://github.com/owner/repo",
+          },
+          children: [],
+        },
         g: { type: "Grid", props: { columns: 2 }, children: ["s", "f"] },
-        s: M({ label: "Star", value: "128k", icon: "star", variant: "tinted", tone: "warn", delta: "本周 +1.2k", trend: "up" }),
-        f: M({ label: "Fork", value: "27.1k", icon: "git-fork", variant: "tinted", tone: "accent" }),
-        h: { type: "HeatStrip", props: { label: "近 14 天提交", values: [3, 5, 0, 8, 12, 4, 6, 9, 2, 0, 7, 11, 5, 6], caption: "78 次", tone: "success" }, children: [] },
+        s: M({
+          label: "Star",
+          value: "128k",
+          icon: "star",
+          variant: "tinted",
+          tone: "warn",
+          delta: "本周 +1.2k",
+          trend: "up",
+        }),
+        f: M({
+          label: "Fork",
+          value: "27.1k",
+          icon: "git-fork",
+          variant: "tinted",
+          tone: "accent",
+        }),
+        h: {
+          type: "HeatStrip",
+          props: {
+            label: "近 14 天提交",
+            values: [3, 5, 0, 8, 12, 4, 6, 9, 2, 0, 7, 11, 5, 6],
+            caption: "78 次",
+            tone: "success",
+          },
+          children: [],
+        },
       },
     }),
   ],
@@ -188,7 +349,11 @@ const PATTERNS = [
         r: { type: "Stack", props: { gap: "md" }, children: ["g", "kv"] },
         g: { type: "Grid", props: { columns: 2 }, children: ["c", "m"] },
         c: { type: "Ring", props: { value: 42, label: "CPU" }, children: [] },
-        m: { type: "Ring", props: { value: 81, label: "内存", tone: "warn" }, children: [] },
+        m: {
+          type: "Ring",
+          props: { value: 81, label: "内存", tone: "warn" },
+          children: [],
+        },
         kv: {
           type: "KeyValue",
           props: {
@@ -196,7 +361,12 @@ const PATTERNS = [
               { label: "磁盘", value: "61%" },
               { label: "负载", value: "0.42" },
               { label: "已运行", value: "12 天" },
-              { label: "地址", value: "10.0.0.8", mono: true, copy: "10.0.0.8" },
+              {
+                label: "地址",
+                value: "10.0.0.8",
+                mono: true,
+                copy: "10.0.0.8",
+              },
             ],
           },
           children: [],
@@ -238,17 +408,41 @@ export const PANEL_DESIGN_GUIDE = [
   ...PATTERNS.map(([name, how, spec]) => `${name}：${how}\n${spec}`),
 ].join("\n");
 
-type El = { type?: string; props?: Record<string, unknown>; children?: unknown[]; repeat?: unknown };
+type El = {
+  type?: string;
+  props?: Record<string, unknown>;
+  children?: unknown[];
+  repeat?: unknown;
+};
 
 /** 算「大块」的组件（HeatStrip 只有日历形态算，Ring 只有多段甜甜圈算，见 isBig）。 */
-const BIG_PARTS = new Set(["Table", "List", "Image", "Chart", "Hero", "Timeline", "KeyValue", "Carousel", "Gauge", "Products"]);
+const BIG_PARTS = new Set([
+  "Table",
+  "List",
+  "Image",
+  "Chart",
+  "Hero",
+  "Timeline",
+  "KeyValue",
+  "Carousel",
+  "Gauge",
+  "Products",
+]);
 
 /** 链接 / 图片地址：必须是 http(s)（图片 https），且不是示例里的占位地址。 */
 function badUrl(value: unknown, httpsOnly: boolean): string | null {
-  if (value === undefined || value === null || value === "" || typeof value === "object") return null;
+  if (
+    value === undefined ||
+    value === null ||
+    value === "" ||
+    typeof value === "object"
+  )
+    return null;
   const text = String(value).trim();
-  if (/^https?:\/\/([^/]*\.)?example\.(com|org|net)\b/i.test(text)) return "是示例里的占位地址，换成真实地址或删掉";
-  if (!(httpsOnly ? /^https:\/\//i : /^https?:\/\//i).test(text)) return httpsOnly ? "不是 https 图片地址" : "不是 http(s) 链接";
+  if (/^https?:\/\/([^/]*\.)?example\.(com|org|net)\b/i.test(text))
+    return "是示例里的占位地址，换成真实地址或删掉";
+  if (!(httpsOnly ? /^https:\/\//i : /^https?:\/\//i).test(text))
+    return httpsOnly ? "不是 https 图片地址" : "不是 http(s) 链接";
   return null;
 }
 
@@ -271,7 +465,11 @@ function isLiveBinding(value: unknown): boolean {
  * panel_update 保存前的检查。返回给机器人看的修改意见（每条都说清楚哪一处、怎么改）；空数组 = 通过。
  * 只查规范里写明的硬限制，宁可放过也不误伤：拿不准的（动态值、$state 绑定）不算。
  */
-export function lintPanelSpec(source: string, panelTitle: string, options: PanelLintOptions = {}): string[] {
+export function lintPanelSpec(
+  source: string,
+  panelTitle: string,
+  options: PanelLintOptions = {},
+): string[] {
   const spec = sanitizeRenderUiSpec(parseRenderUiSpec(source, false))?.spec as
     | { root?: string; elements?: Record<string, El> }
     | undefined;
@@ -281,7 +479,9 @@ export function lintPanelSpec(source: string, panelTitle: string, options: Panel
   const name = (key: string, el: El) => {
     const p = el.props ?? {};
     const label = p.label ?? p.title ?? p.text;
-    return typeof label === "string" && label ? `${el.type}「${label.slice(0, 16)}」` : `${el.type}（${key}）`;
+    return typeof label === "string" && label
+      ? `${el.type}「${label.slice(0, 16)}」`
+      : `${el.type}（${key}）`;
   };
 
   // 层数 + 只数从根能走到的元素
@@ -292,12 +492,16 @@ export function lintPanelSpec(source: string, panelTitle: string, options: Panel
     if (!el || seen.has(key)) return;
     seen.add(key);
     reachable.push([key, el, depth]);
-    for (const child of Array.isArray(el.children) ? el.children : []) if (typeof child === "string") walk(child, depth + 1);
+    for (const child of Array.isArray(el.children) ? el.children : [])
+      if (typeof child === "string") walk(child, depth + 1);
   };
   walk(spec.root, 1);
 
   const maxDepth = Math.max(...reachable.map(([, , d]) => d));
-  if (maxDepth > L.depth) issues.push(`层数太深（${maxDepth} 层，最多 ${L.depth} 层）：去掉中间多余的 Stack / Card，同级内容直接放在最外层 Stack 里。`);
+  if (maxDepth > L.depth)
+    issues.push(
+      `层数太深（${maxDepth} 层，最多 ${L.depth} 层）：去掉中间多余的 Stack / Card，同级内容直接放在最外层 Stack 里。`,
+    );
 
   const cards = reachable.filter(([, el]) => el.type === "Card");
   if (cards.length) {
@@ -312,7 +516,10 @@ export function lintPanelSpec(source: string, panelTitle: string, options: Panel
       (el.type === "Heading" && sameTitle(p.text, panelTitle)) ||
       (el.type === "Card" && sameTitle(p.title, panelTitle)) ||
       (el.type === "Text" && sameTitle(p.text, panelTitle));
-    if (dup) issues.push(`${name(key, el)} 重复了面板标题「${panelTitle}」：卡片头已经显示标题，删掉它；要写时间或地点就用一行 Text（tone muted）。`);
+    if (dup)
+      issues.push(
+        `${name(key, el)} 重复了面板标题「${panelTitle}」：卡片头已经显示标题，删掉它；要写时间或地点就用一行 Text（tone muted）。`,
+      );
   }
 
   /*
@@ -323,31 +530,62 @@ export function lintPanelSpec(source: string, panelTitle: string, options: Panel
     const type = el.type ?? "";
     if (BIG_PARTS.has(type)) return true;
     if (type === "HeatStrip") return Number(el.props?.rows) > 1;
-    if (type === "Ring") return Array.isArray(el.props?.segments) && (el.props?.value === undefined || el.props?.value === null);
+    if (type === "Ring")
+      return (
+        Array.isArray(el.props?.segments) &&
+        (el.props?.value === undefined || el.props?.value === null)
+      );
     return false;
   };
-  const visible = (key: string, hit: (el: El) => boolean, stack = new Set<string>()): string[] => {
+  const visible = (
+    key: string,
+    hit: (el: El) => boolean,
+    stack = new Set<string>(),
+  ): string[] => {
     const el = elements[key];
     if (!el || stack.has(key)) return [];
     stack.add(key);
-    const children = (Array.isArray(el.children) ? el.children : []).filter((c): c is string => typeof c === "string");
+    const children = (Array.isArray(el.children) ? el.children : []).filter(
+      (c): c is string => typeof c === "string",
+    );
     let found: string[] = hit(el) ? [key] : [];
     if (!isBig(el)) {
       const per = children.map((child) => visible(child, hit, stack));
-      found = found.concat(el.type === "Tabs" ? per.reduce((a, b) => (b.length > a.length ? b : a), [] as string[]) : per.flat());
+      found = found.concat(
+        el.type === "Tabs"
+          ? per.reduce((a, b) => (b.length > a.length ? b : a), [] as string[])
+          : per.flat(),
+      );
     }
     stack.delete(key);
     return found;
   };
   const big = visible(spec.root, isBig);
   if (big.length > L.bigParts) {
-    issues.push(`大块太多（${big.map((k) => name(k, elements[k] ?? {})).join("、")}，最多 ${L.bigParts} 个）：只留回答核心问题的那 ${L.bigParts} 个，其余删掉或在对话里说。`);
+    issues.push(
+      `大块太多（${big.map((k) => name(k, elements[k] ?? {})).join("、")}，最多 ${L.bigParts} 个）：只留回答核心问题的那 ${L.bigParts} 个，其余删掉或在对话里说。`,
+    );
+  }
+  const rawParsed = parseRenderUiSpec(source, false);
+  const duplicates = duplicateSections((rawParsed ?? spec) as Spec);
+  if (duplicates.length) {
+    issues.push(
+      `内容重复（${duplicates.join("、")}）：同一张面板不要重复输出两份相同的表格或区块，请删掉多余的那份。`,
+    );
   }
   const heroes = reachable.filter(([, el]) => el.type === "Hero");
-  if (heroes.length > 1) issues.push(`Hero 只能有 1 个（现在 ${heroes.length} 个）：留最重要的那个，其余改成 Metric 或删掉。`);
+  if (heroes.length > 1)
+    issues.push(
+      `Hero 只能有 1 个（现在 ${heroes.length} 个）：留最重要的那个，其余改成 Metric 或删掉。`,
+    );
   const metricKeys = visible(spec.root, (el) => el.type === "Metric");
-  const metrics = metricKeys.map((k) => [k, elements[k] ?? ({} as El)] as const);
-  const singleRings = visible(spec.root, (el) => el.type === "Ring" && !isBig(el)).length;
+  const metrics = metricKeys.map(
+    (k) => [k, elements[k] ?? ({} as El)] as const,
+  );
+  const singleRings = visible(
+    spec.root,
+    (el) => el.type === "Ring" && !isBig(el),
+  ).length;
   if (metrics.length + singleRings > L.metrics) {
     issues.push(
       `${singleRings ? "磁贴" : "Metric"} 太多（${metrics.length + singleRings} 个，最多 ${L.metrics} 个）：只留最重要的 ${L.metrics} 个磁贴，其余的数放进一张 KeyValue（算一块大块）或删掉。`,
@@ -357,131 +595,264 @@ export function lintPanelSpec(source: string, panelTitle: string, options: Panel
   const cellTexts = new Set<string>();
   for (const [, el] of reachable) {
     if (el.type !== "Grid" || !(Number(el.props?.columns ?? 2) >= 2)) continue;
-    const stack = (Array.isArray(el.children) ? el.children : []).filter((c): c is string => typeof c === "string");
+    const stack = (Array.isArray(el.children) ? el.children : []).filter(
+      (c): c is string => typeof c === "string",
+    );
     for (let depth = 0; depth < 2; depth++) {
       const next: string[] = [];
       for (const key of stack.splice(0)) {
         const child = elements[key];
         if (!child) continue;
-        if (child.type === "Text" && typeof child.props?.text === "string" && textWidth(child.props.text) > L.cellText) cellTexts.add(child.props.text);
-        if (child.type === "Stack") next.push(...(Array.isArray(child.children) ? child.children : []).filter((c): c is string => typeof c === "string"));
+        if (
+          child.type === "Text" &&
+          typeof child.props?.text === "string" &&
+          textWidth(child.props.text) > L.cellText
+        )
+          cellTexts.add(child.props.text);
+        if (child.type === "Stack")
+          next.push(
+            ...(Array.isArray(child.children) ? child.children : []).filter(
+              (c): c is string => typeof c === "string",
+            ),
+          );
       }
       stack.push(...next);
     }
   }
   if (cellTexts.size) {
     issues.push(
-      `并排格子里的说明太长（${[...cellTexts].slice(0, 2).map((t) => `「${t.slice(0, 16)}」`).join("、")}）：窄格子里会折成两三行。每段不超过 ${L.cellText} 个汉字宽、一格一件事；多项说明放到 Grid 外面单独一行，或只留最重要的一项。`,
+      `并排格子里的说明太长（${[...cellTexts]
+        .slice(0, 2)
+        .map((t) => `「${t.slice(0, 16)}」`)
+        .join(
+          "、",
+        )}）：窄格子里会折成两三行。每段不超过 ${L.cellText} 个汉字宽、一格一件事；多项说明放到 Grid 外面单独一行，或只留最重要的一项。`,
     );
   }
-  if (reachable.length > L.elements) issues.push(`元素太多（${reachable.length} 个，最多 ${L.elements} 个）：删掉次要内容。`);
+  if (reachable.length > L.elements)
+    issues.push(
+      `元素太多（${reachable.length} 个，最多 ${L.elements} 个）：删掉次要内容。`,
+    );
 
-  const colored = metrics.filter(([, el]) => el.props?.variant !== "tinted" && el.props?.tone && el.props.tone !== "default").length;
-  if (colored > 2) issues.push(`有颜色的数字太多（${colored} 个）：tone 只留给涨跌、预警这类有含义的 1–2 个，其余去掉 tone。`);
+  const colored = metrics.filter(
+    ([, el]) =>
+      el.props?.variant !== "tinted" &&
+      el.props?.tone &&
+      el.props.tone !== "default",
+  ).length;
+  if (colored > 2)
+    issues.push(
+      `有颜色的数字太多（${colored} 个）：tone 只留给涨跌、预警这类有含义的 1–2 个，其余去掉 tone。`,
+    );
 
   for (const [key, el] of reachable) {
     const p = el.props ?? {};
     const tooLong = (value: unknown, limit: number) =>
-      !(options.liveSources && isLiveBinding(value)) && typeof value === "string" && textWidth(value) > limit;
+      !(options.liveSources && isLiveBinding(value)) &&
+      typeof value === "string" &&
+      textWidth(value) > limit;
     switch (el.type) {
       case "Metric": {
-        if (tooLong(p.label, L.label)) issues.push(`Metric 的 label「${p.label}」太长：不超过 ${L.label} 个汉字，例如「体感」「24h 最高」。`);
-        if (tooLong(p.value, L.value)) issues.push(`Metric「${p.label}」的 value「${String(p.value).slice(0, 20)}」太长：只写数字 + 单位（如 26.9℃、$81,272、12 天），说明文字放 delta 或删掉。`);
+        if (tooLong(p.label, L.label))
+          issues.push(
+            `Metric 的 label「${p.label}」太长：不超过 ${L.label} 个汉字，例如「体感」「24h 最高」。`,
+          );
+        if (tooLong(p.value, L.value))
+          issues.push(
+            `Metric「${p.label}」的 value「${String(p.value).slice(0, 20)}」太长：只写数字 + 单位（如 26.9℃、$81,272、12 天），说明文字放 delta 或删掉。`,
+          );
         break;
       }
       case "Heading":
       case "Badge":
-        if (tooLong(p.text, L.label + 2)) issues.push(`${el.type}「${p.text}」太长：不超过 ${L.label} 个汉字左右。`);
+        if (tooLong(p.text, L.label + 2))
+          issues.push(
+            `${el.type}「${p.text}」太长：不超过 ${L.label} 个汉字左右。`,
+          );
         break;
       case "Text":
-        if (tooLong(p.text, L.text)) issues.push(`Text「${String(p.text).slice(0, 14)}…」是一段话：面板里只放一行短说明（不超过 ${L.text} 个汉字宽），解释和建议在对话里说。`);
+        if (tooLong(p.text, L.text))
+          issues.push(
+            `Text「${String(p.text).slice(0, 14)}…」是一段话：面板里只放一行短说明（不超过 ${L.text} 个汉字宽），解释和建议在对话里说。`,
+          );
         break;
       case "Alert":
-        if (tooLong(p.message, L.text)) issues.push(`Alert「${String(p.message).slice(0, 14)}…」太长：只写一句话的结论。`);
+        if (tooLong(p.message, L.text))
+          issues.push(
+            `Alert「${String(p.message).slice(0, 14)}…」太长：只写一句话的结论。`,
+          );
         break;
       case "Table": {
-        const columns = Array.isArray(p.columns) ? (p.columns as { label?: unknown }[]) : [];
+        const columns = Array.isArray(p.columns)
+          ? (p.columns as { label?: unknown }[])
+          : [];
         const rows = Array.isArray(p.rows) ? p.rows : [];
-        if (columns.length > L.columns) issues.push(`表格列太多（${columns.length} 列，最多 ${L.columns} 列）：相关的合成一列（如「最高/最低」写 31°/24°），次要的列删掉。`);
-        if (rows.length > L.rowsMax) issues.push(`表格行太多（${rows.length} 行，最多 ${L.rowsMax} 行）：只留最近 / 最重要的 ${L.rows} 行。`);
-        const restKeys = columns.slice(1).map((c) => (c as { key?: unknown }).key).filter((k): k is string => typeof k === "string");
+        if (columns.length > L.columns)
+          issues.push(
+            `表格列太多（${columns.length} 列，最多 ${L.columns} 列）：相关的合成一列（如「最高/最低」写 31°/24°），次要的列删掉。`,
+          );
+        if (rows.length > L.rowsMax)
+          issues.push(
+            `表格行太多（${rows.length} 行，最多 ${L.rowsMax} 行）：只留最近 / 最重要的 ${L.rows} 行。`,
+          );
+        const restKeys = columns
+          .slice(1)
+          .map((c) => (c as { key?: unknown }).key)
+          .filter((k): k is string => typeof k === "string");
         const longCells = rows
-          .flatMap((row) => restKeys.map((k) => (row as Record<string, unknown>)?.[k]))
+          .flatMap((row) =>
+            restKeys.map((k) => (row as Record<string, unknown>)?.[k]),
+          )
           .filter((v) => tooLong(v, L.cell))
           .slice(0, 3)
           .map((v) => `「${String(v).slice(0, 16)}」`);
-        if (longCells.length) issues.push(`表格单元格 ${longCells.join("、")} 太长：每格不超过 ${L.cell} 个汉字宽，一格只放一个数；次要的数据删掉。`);
-        const longHeads = columns.filter((c) => tooLong(c.label, L.label)).map((c) => `「${c.label}」`);
-        if (longHeads.length) issues.push(`表头 ${longHeads.join("、")} 太长：不超过 ${L.label} 个汉字。`);
+        if (longCells.length)
+          issues.push(
+            `表格单元格 ${longCells.join("、")} 太长：每格不超过 ${L.cell} 个汉字宽，一格只放一个数；次要的数据删掉。`,
+          );
+        const longHeads = columns
+          .filter((c) => tooLong(c.label, L.label))
+          .map((c) => `「${c.label}」`);
+        if (longHeads.length)
+          issues.push(
+            `表头 ${longHeads.join("、")} 太长：不超过 ${L.label} 个汉字。`,
+          );
         break;
       }
       case "List": {
-        const items = Array.isArray(p.items) ? (p.items as { title?: unknown; meta?: unknown }[]) : [];
-        if (items.length > L.rowsMax) issues.push(`列表行太多（${items.length} 行，最多 ${L.rowsMax} 行）：只留最重要的 ${L.rows} 行。`);
-        if (items.some((item) => tooLong(item.meta, L.value + 3))) issues.push("列表右侧的 meta 太长：只写时间、数量、状态这类短信息，长内容放 description。");
+        const items = Array.isArray(p.items)
+          ? (p.items as { title?: unknown; meta?: unknown }[])
+          : [];
+        if (items.length > L.rowsMax)
+          issues.push(
+            `列表行太多（${items.length} 行，最多 ${L.rowsMax} 行）：只留最重要的 ${L.rows} 行。`,
+          );
+        if (items.some((item) => tooLong(item.meta, L.value + 3)))
+          issues.push(
+            "列表右侧的 meta 太长：只写时间、数量、状态这类短信息，长内容放 description。",
+          );
         break;
       }
       case "Grid":
-        if (Number(p.columns) > 3) issues.push(`Grid 的 columns ${p.columns} 太多：窄卡里用 2（最多 3）。`);
+        if (Number(p.columns) > 3)
+          issues.push(
+            `Grid 的 columns ${p.columns} 太多：窄卡里用 2（最多 3）。`,
+          );
         break;
       case "Chart": {
-        const lines = Array.isArray(p.series) && p.series.length ? (p.series as { data?: unknown }[]).map((s) => s?.data) : [p.data];
-        const longest = Math.max(0, ...lines.map((d) => (Array.isArray(d) ? d.length : 0)));
-        if (longest > L.chartPoints) issues.push(`图表点太多（${longest} 个，最多 ${L.chartPoints} 个）：按天 / 按小时抽样，或只画最近一段。`);
-        if (longest > 0 && longest < 2 && p.kind !== "bar") issues.push("折线图至少要 2 个点：只有一个数就用 Metric。");
+        const lines =
+          Array.isArray(p.series) && p.series.length
+            ? (p.series as { data?: unknown }[]).map((s) => s?.data)
+            : [p.data];
+        const longest = Math.max(
+          0,
+          ...lines.map((d) => (Array.isArray(d) ? d.length : 0)),
+        );
+        if (longest > L.chartPoints)
+          issues.push(
+            `图表点太多（${longest} 个，最多 ${L.chartPoints} 个）：按天 / 按小时抽样，或只画最近一段。`,
+          );
+        if (longest > 0 && longest < 2 && p.kind !== "bar")
+          issues.push("折线图至少要 2 个点：只有一个数就用 Metric。");
         break;
       }
       case "Hero":
-        if (tooLong(p.title, 18)) issues.push(`Hero 的标题「${String(p.title).slice(0, 14)}…」太长：一行能放下的短句（不超过 18 个汉字）。`);
-        if (tooLong(p.value, L.value)) issues.push(`Hero 的 value「${String(p.value).slice(0, 16)}」太长：只写数字 + 单位。`);
+        if (tooLong(p.title, 18))
+          issues.push(
+            `Hero 的标题「${String(p.title).slice(0, 14)}…」太长：一行能放下的短句（不超过 18 个汉字）。`,
+          );
+        if (tooLong(p.value, L.value))
+          issues.push(
+            `Hero 的 value「${String(p.value).slice(0, 16)}」太长：只写数字 + 单位。`,
+          );
         break;
       case "Tabs": {
         const tabs = Array.isArray(p.tabs) ? p.tabs : [];
-        if (tabs.length > L.tabs) issues.push(`标签页太多（${tabs.length} 页，最多 ${L.tabs} 页）：窄卡里只留最常看的 ${L.tabs} 页。`);
-        if (tabs.some((t) => tooLong(t, 4))) issues.push("标签页的文字太长：每个不超过 4 个汉字（今天 / 本周 / 本月）。");
+        if (tabs.length > L.tabs)
+          issues.push(
+            `标签页太多（${tabs.length} 页，最多 ${L.tabs} 页）：窄卡里只留最常看的 ${L.tabs} 页。`,
+          );
+        if (tabs.some((t) => tooLong(t, 4)))
+          issues.push(
+            "标签页的文字太长：每个不超过 4 个汉字（今天 / 本周 / 本月）。",
+          );
         const panes = (Array.isArray(el.children) ? el.children : []).length;
-        if (panes !== tabs.length) issues.push(`Tabs 有 ${tabs.length} 个标签但有 ${panes} 个子元素：children 要和 tabs 一一对应（每页一个 Stack）。`);
+        if (panes !== tabs.length)
+          issues.push(
+            `Tabs 有 ${tabs.length} 个标签但有 ${panes} 个子元素：children 要和 tabs 一一对应（每页一个 Stack）。`,
+          );
         break;
       }
       case "Carousel":
-        if ((Array.isArray(el.children) ? el.children.length : 0) > L.carousel) issues.push(`横滑卡片太多（最多 ${L.carousel} 张）：只留最重要的几张。`);
+        if ((Array.isArray(el.children) ? el.children.length : 0) > L.carousel)
+          issues.push(
+            `横滑卡片太多（最多 ${L.carousel} 张）：只留最重要的几张。`,
+          );
         break;
       case "Products": {
         const items = Array.isArray(p.items) ? p.items : [];
-        if (items.length > 4) issues.push(`商品网格太多（${items.length} 个，最多 4 个）：窄卡里只留最值得看的 4 个。`);
+        if (items.length > 4)
+          issues.push(
+            `商品网格太多（${items.length} 个，最多 4 个）：窄卡里只留最值得看的 4 个。`,
+          );
         break;
       }
       case "Timeline": {
         const items = Array.isArray(p.items) ? p.items : [];
-        if (items.length > L.rowsMax) issues.push(`时间线太长（${items.length} 条，最多 ${L.rowsMax} 条）：只留最近的 ${L.rows} 条。`);
+        if (items.length > L.rowsMax)
+          issues.push(
+            `时间线太长（${items.length} 条，最多 ${L.rowsMax} 条）：只留最近的 ${L.rows} 条。`,
+          );
         break;
       }
       case "KeyValue": {
-        const items = Array.isArray(p.items) ? (p.items as { label?: unknown; value?: unknown }[]) : [];
-        if (items.length > L.keyValues) issues.push(`键值清单太长（${items.length} 行，最多 ${L.keyValues} 行）：只留最重要的。`);
-        if (items.some((item) => tooLong(item.label, L.label))) issues.push(`键值清单的标签太长：不超过 ${L.label} 个汉字。`);
-        if (items.some((item) => tooLong(item.value, 14))) issues.push("键值清单的值太长：每个值一行短文字（不超过 14 个汉字宽）。");
+        const items = Array.isArray(p.items)
+          ? (p.items as { label?: unknown; value?: unknown }[])
+          : [];
+        if (items.length > L.keyValues)
+          issues.push(
+            `键值清单太长（${items.length} 行，最多 ${L.keyValues} 行）：只留最重要的。`,
+          );
+        if (items.some((item) => tooLong(item.label, L.label)))
+          issues.push(`键值清单的标签太长：不超过 ${L.label} 个汉字。`);
+        if (items.some((item) => tooLong(item.value, 14)))
+          issues.push(
+            "键值清单的值太长：每个值一行短文字（不超过 14 个汉字宽）。",
+          );
         break;
       }
       case "Ring":
-        if (Array.isArray(p.segments) && p.segments.length > 5) issues.push("甜甜圈图段数太多（最多 5 段）：小的几项合并成「其他」。");
+        if (Array.isArray(p.segments) && p.segments.length > 5)
+          issues.push(
+            "甜甜圈图段数太多（最多 5 段）：小的几项合并成「其他」。",
+          );
         break;
       case "Countdown":
-        if (typeof p.target === "string" && !Number.isFinite(Date.parse(p.target))) issues.push(`Countdown 的 target「${p.target}」不是合法时间：写 ISO 格式带时区，如 2026-10-25T09:00:00+08:00。`);
+        if (
+          typeof p.target === "string" &&
+          !Number.isFinite(Date.parse(p.target))
+        )
+          issues.push(
+            `Countdown 的 target「${p.target}」不是合法时间：写 ISO 格式带时区，如 2026-10-25T09:00:00+08:00。`,
+          );
         break;
       case "Clock":
         if (typeof p.timezone === "string" && p.timezone) {
           try {
             new Intl.DateTimeFormat("zh-CN", { timeZone: p.timezone });
           } catch {
-            issues.push(`Clock 的 timezone「${p.timezone}」不是 IANA 时区：写成 Asia/Shanghai、America/New_York 这种。`);
+            issues.push(
+              `Clock 的 timezone「${p.timezone}」不是 IANA 时区：写成 Asia/Shanghai、America/New_York 这种。`,
+            );
           }
         }
         break;
       case "Input":
       case "Select":
       case "Checkbox":
-        issues.push(`${name(key, el)}：面板是只读的，不放输入控件；需要用户操作就在对话里说。`);
+        issues.push(
+          `${name(key, el)}：面板是只读的，不放输入控件；需要用户操作就在对话里说。`,
+        );
         break;
     }
   }
@@ -492,13 +863,18 @@ export function lintPanelSpec(source: string, panelTitle: string, options: Panel
     const check = (value: unknown, field: string, httpsOnly: boolean) => {
       if (options.liveSources && isLiveBinding(value)) return;
       const why = badUrl(value, httpsOnly);
-      if (why) urlIssues.push(`${name(key, el)} 的 ${field}「${String(value).slice(0, 40)}」${why}。`);
+      if (why)
+        urlIssues.push(
+          `${name(key, el)} 的 ${field}「${String(value).slice(0, 40)}」${why}。`,
+        );
     };
     check(p.href, "href", false);
     if (el.type === "Link") check(p.url, "url", false);
     check(p.image, "image", true);
     if (el.type === "Avatar" || el.type === "Image") check(p.src, "src", true);
-    for (const item of Array.isArray(p.items) ? (p.items as Record<string, unknown>[]) : []) {
+    for (const item of Array.isArray(p.items)
+      ? (p.items as Record<string, unknown>[])
+      : []) {
       if (!item || typeof item !== "object") continue;
       check(item.href, "href", false);
       if (el.type === "Products") check(item.url, "url", false);

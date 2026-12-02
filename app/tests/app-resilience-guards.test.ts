@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { socketUrl } from "../src/lib/socket-url";
 import { relativeTime } from "../src/lib/relative-time";
+import { socketUrl } from "../src/lib/socket-url";
 
 const at = (protocol: string, hostname: string, host: string) => ({
   protocol,
@@ -114,5 +114,47 @@ describe("control/screen/client guards", () => {
       })) as unknown as typeof fetch;
     const { readPageFrame } = await import("../src/lib/computers/screen");
     await expect(readPageFrame("bot-1", "turn-1")).resolves.toBeNull();
+  });
+
+  test("readScreenshot coalesces concurrent calls, sends poll header, and parses 200 busy status", async () => {
+    let calls = 0;
+    const seenPollHeaders: (string | null)[] = [];
+    globalThis.fetch = (async (
+      _input: RequestInfo | URL,
+      init?: RequestInit,
+    ) => {
+      calls += 1;
+      const headers = new Headers(init?.headers);
+      seenPollHeaders.push(headers.get("x-chisabot-screen-poll"));
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      return new Response(
+        JSON.stringify({
+          frame: null,
+          status: 503,
+          captureBusy: true,
+          liveCast: true,
+          error: "Live screen is streaming.",
+        }),
+        {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        },
+      );
+    }) as unknown as typeof fetch;
+    const { readScreenshot, SCREEN_LIVE_CAST_ZH } = await import(
+      "../src/lib/computers/screen"
+    );
+    const [first, second] = await Promise.all([
+      readScreenshot("bot-coalesce"),
+      readScreenshot("bot-coalesce"),
+    ]);
+    expect(calls).toBe(1);
+    expect(seenPollHeaders).toEqual(["1"]);
+    expect(first).toEqual(second);
+    expect(first.frame).toBeUndefined();
+    expect(first.status).toBe(503);
+    expect(first.captureBusy).toBe(true);
+    expect(first.liveCast).toBe(true);
+    expect(first.error).toBe(SCREEN_LIVE_CAST_ZH);
   });
 });

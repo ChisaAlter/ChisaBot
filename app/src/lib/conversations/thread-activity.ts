@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useRef } from "react";
 import { useExternalConnection } from "@/hooks";
+import { isBotDeleted, useIsBotDeleted } from "@/lib/agents/deleted-guard";
 import { objectConnectionKey } from "@/lib/connection-key";
 import { useKeptVisibility } from "@/lib/kept-visible";
 import { readSync, SYNC_INTERVAL_MS, type ThreadActivity } from "./bot-thread";
@@ -35,11 +36,12 @@ export function useThreadActivity(
   const visibility = useKeptVisibility();
   const onScreenRef = useRef(visibility.get());
   const pauseRef = useRef<() => void>(() => {});
+  const deleted = useIsBotDeleted(agentId);
 
   useExternalConnection(
-    threadId ? `${agentId}\0${threadId}` : false,
+    threadId && !deleted ? `${agentId}\0${threadId}` : false,
     (_key, signal) => {
-      if (!threadId) return;
+      if (!threadId || isBotDeleted(agentId)) return;
       let busy = false;
       /** 服务器没有这个接口（旧版本 / 不是本地会话模式）：不再问。 */
       let unsupported = false;
@@ -50,12 +52,13 @@ export function useThreadActivity(
       const schedule = () => {
         if (timer) clearTimeout(timer);
         timer =
-          !signal.aborted && !unsupported && visible()
+          !signal.aborted && !unsupported && !isBotDeleted(agentId) && visible()
             ? setTimeout(() => void tick(), syncDelay(onScreenRef))
             : undefined;
       };
       const tick = async () => {
-        if (signal.aborted || busy || unsupported) return;
+        if (signal.aborted || busy || unsupported || isBotDeleted(agentId))
+          return;
         busy = true;
         try {
           const reply = await readSync(agentId, threadId);

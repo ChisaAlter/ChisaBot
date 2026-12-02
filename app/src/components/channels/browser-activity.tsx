@@ -266,18 +266,26 @@ export function browserStepDetails(step: BrowserStep) {
     name.startsWith("browser_") || result.source === "extension"
       ? "extension"
       : "cloud";
+  const shotPersisted =
+    nonEmptyString(result.shotUrl) !== undefined ||
+    nonEmptyString(result.screenshotUrl) !== undefined ||
+    nonEmptyString(result.dataUrl) !== undefined ||
+    result.shown === true;
   const shotId =
     nonEmptyString(result.shotId) ??
     ((name === "computer_screenshot" || name === "browser_screenshot") &&
     !pending &&
-    !failed
+    !failed &&
+    result.shown !== false
       ? step.toolCall.id
       : undefined);
   const explicitShotUrl =
     nonEmptyString(result.shotUrl) ??
     nonEmptyString(result.screenshotUrl) ??
     nonEmptyString(result.dataUrl) ??
-    (shotId ? `/api/chat-shots/${encodeURIComponent(shotId)}` : undefined);
+    (shotId && shotPersisted
+      ? `/api/chat-shots/${encodeURIComponent(shotId)}`
+      : undefined);
   const tabId = numericTabId(result.tabId) ?? numericTabId(args.tabId);
   const companionState: BrowserCompanionState | undefined =
     isBrowserCompanionState(result.state)
@@ -353,7 +361,7 @@ export function projectBrowserGroup(
   let latestShotUrl: string | undefined;
   let latestShotId: string | undefined;
   let latestNavCallId: string | undefined;
-  let latestCompletedCallId: string | undefined;
+  let firstCompletedCallId: string | undefined;
   let latestState: BrowserCompanionState | undefined;
 
   for (const step of detailed) {
@@ -365,7 +373,7 @@ export function projectBrowserGroup(
     if (step.shotId) latestShotId = step.shotId;
     if (step.companionState) latestState = step.companionState;
     if (!step.pending && !step.failed) {
-      latestCompletedCallId = step.toolCall.id;
+      firstCompletedCallId ??= step.toolCall.id;
       if (
         step.toolCall.function.name === "computer_navigate" ||
         step.toolCall.function.name === "browser_navigate"
@@ -424,7 +432,7 @@ export function projectBrowserGroup(
       running,
     },
     steps,
-    shotId: latestShotId ?? latestNavCallId ?? latestCompletedCallId,
+    shotId: latestShotId ?? latestNavCallId ?? firstCompletedCallId,
     issues,
     visitedPages,
     toolCallIds: group.steps.map((step) => step.toolCall.id),

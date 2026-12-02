@@ -1,12 +1,13 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { isBotDeleted, useIsBotDeleted } from "@/lib/agents/deleted-guard";
 import { agentListQueryOptions } from "@/lib/agents/queries";
 import {
   type BotAttention,
   botAttentionQueryOptions,
 } from "@/lib/bot-lifecycle/queries";
 import {
-  botConversationTargetFor,
   type BotUnreadAttention,
+  botConversationTargetFor,
 } from "@/lib/channels/latest";
 import {
   type ChannelSummary,
@@ -50,14 +51,22 @@ export function useLanding(): Landing {
   const channels = useInfiniteQuery(channelListQueryOptions());
   const attention = useQuery(botAttentionQueryOptions());
   const { mainBotId, settled } = useMainBot();
+  const roster = (agents.data ?? []).filter(
+    (bot) => !bot.hidden && !isBotDeleted(bot.id),
+  );
+  const storedBot = readStoredPanelBot();
+  const botId = pickLandingBot(
+    roster,
+    storedBot && !isBotDeleted(storedBot) ? storedBot : undefined,
+    mainBotId && !isBotDeleted(mainBotId) ? mainBotId : undefined,
+  );
+  const candidateDeleted = useIsBotDeleted(botId);
   // Waiting on the roster, preferences and the first attention answer: the attention answer is what
   // keeps an unread Bot from being landed in a new empty topic. A failed attention read does not hold
   // the landing back; it only loses this exact unread hop, like a failed channel list loses "latest".
   if (agents.isPending || !settled || channels.isPending || attention.isPending)
     return { state: "loading" };
-  const roster = (agents.data ?? []).filter((bot) => !bot.hidden);
-  const botId = pickLandingBot(roster, readStoredPanelBot(), mainBotId);
-  if (!botId)
+  if (!botId || candidateDeleted)
     return agents.isError && agents.data === undefined
       ? { state: "error" }
       : { state: "empty" };

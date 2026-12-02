@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { useIsBotDeleted } from "@/lib/agents/deleted-guard";
 import { agentQueryOptions } from "@/lib/agents/queries";
 import { useDeclaredBotId } from "./active-bot";
 
@@ -12,9 +13,10 @@ import { useDeclaredBotId } from "./active-bot";
  */
 export function useComputerAvailable(): boolean {
   const declared = useDeclaredBotId();
+  const deleted = useIsBotDeleted(declared);
   const { data: profile } = useQuery({
     ...agentQueryOptions(declared ?? ""),
-    enabled: Boolean(declared),
+    enabled: Boolean(declared) && !deleted,
   });
   return !profile || profile.visibility === "public" || profile.canManage;
 }

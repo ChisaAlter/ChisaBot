@@ -33,8 +33,7 @@ export const SCREEN_USER_CONTROL_ZH =
   "电脑由你控制中，暂停预览；活动记录照常更新";
 
 /** 页面绘制超时（422 / pageTimeout），不是电脑挂了。 */
-export const SCREEN_PAGE_TIMEOUT_ZH =
-  "页面还在忙，屏幕暂时拿不到。稍后再试。";
+export const SCREEN_PAGE_TIMEOUT_ZH = "页面还在忙，屏幕暂时拿不到。稍后再试。";
 
 export type ScreenshotErrorFlags = {
   captureBusy?: boolean;
@@ -43,6 +42,141 @@ export type ScreenshotErrorFlags = {
   /** CB-103：409 + reason=user_control，用户接管中。 */
   userControl?: boolean;
 };
+
+export type ReadScreenshotResult = {
+  frame?: Screenshot;
+  error?: string;
+  status?: number;
+  captureBusy?: boolean;
+  liveCast?: boolean;
+  pageTimeout?: boolean;
+  userControl?: boolean;
+};
+
+const inFlightScreenshots = new Map<string, Promise<ReadScreenshotResult>>();
+const screenshotListeners = new Map<
+  string,
+  Set<(result: ReadScreenshotResult) => void>
+>();
+const latestScreenshots = new Map<string, { frame: Screenshot; at: number }>();
+const activePollers = new Map<string, number>();
+const activeLocalLiveCasts = new Map<string, number>();
+const controlCastBlocks = new Map<
+  string,
+  "live" | "user_control" | "unreachable"
+>();
+
+const inFlightPageFrames = new Map<string, Promise<PageFrame | null>>();
+const emptyPageFrames = new Set<string>();
+const MAX_EMPTY_PAGE_FRAMES = 200;
+const FRESH_SCREENSHOT_MS = 2500;
+
+function rememberEmptyPageFrame(key: string) {
+  emptyPageFrames.delete(key);
+  emptyPageFrames.add(key);
+  while (emptyPageFrames.size > MAX_EMPTY_PAGE_FRAMES) {
+    const oldest = emptyPageFrames.values().next().value;
+    if (oldest === undefined) break;
+    emptyPageFrames.delete(oldest);
+  }
+}
+
+export function clearPageFrameCache() {
+  emptyPageFrames.clear();
+  inFlightPageFrames.clear();
+  latestScreenshots.clear();
+}
+
+function bumpRefCount(map: Map<string, number>, key: string, delta: number) {
+  const next = (map.get(key) ?? 0) + delta;
+  if (next <= 0) map.delete(key);
+  else map.set(key, next);
+}
+
+function emitScreenshotUpdate(
+  computerId: string,
+  result: ReadScreenshotResult,
+) {
+  if (result.frame) {
+    latestScreenshots.set(computerId, {
+      frame: result.frame,
+      at: Date.now(),
+    });
+  } else if (result.error) {
+    latestScreenshots.delete(computerId);
+  }
+  const listeners = screenshotListeners.get(computerId);
+  if (!listeners) return;
+  for (const listener of listeners) {
+    listener(result);
+  }
+}
+
+/** 登记正在活跃轮询 `/screenshot` 的主预览组件（如右栏 ComputerView），避免缩略图卡片重复拉取撞车。 */
+export function registerScreenshotPoller(computerId: string): () => void {
+  if (!computerId) return () => undefined;
+  bumpRefCount(activePollers, computerId, 1);
+  return () => bumpRefCount(activePollers, computerId, -1);
+}
+
+export function isScreenshotPollerActive(computerId: string): boolean {
+  return (activePollers.get(computerId) ?? 0) > 0;
+}
+
+/** 登记本地大屏 LiveScreen 正在推流，期间所有卡片 HTTP `/screenshot` 轮询立即让路。 */
+export function registerLiveCastLocal(computerId: string): () => void {
+  if (!computerId) return () => undefined;
+  bumpRefCount(activeLocalLiveCasts, computerId, 1);
+  return () => bumpRefCount(activeLocalLiveCasts, computerId, -1);
+}
+
+export function isLiveCastLocalActive(computerId: string): boolean {
+  return (activeLocalLiveCasts.get(computerId) ?? 0) > 0;
+}
+
+/** 同步 control 通道观察到的远端直播 / 人工接管 / 不可达状态，供气泡缩略图卡片避让。 */
+export function setComputerControlBlock(
+  computerId: string,
+  block: "live" | "user_control" | "unreachable" | null,
+): void {
+  if (!computerId) return;
+  if (block === null) controlCastBlocks.delete(computerId);
+  else controlCastBlocks.set(computerId, block);
+}
+
+export function isScreenshotCaptureBlocked(computerId: string): boolean {
+  return isLiveCastLocalActive(computerId) || controlCastBlocks.has(computerId);
+}
+
+/** 订阅某台计算机的最新截图轮询结果，供聊天气泡实时卡与右栏共享同一帧。 */
+export function subscribeScreenshotUpdates(
+  computerId: string,
+  listener: (result: ReadScreenshotResult) => void,
+): () => void {
+  let listeners = screenshotListeners.get(computerId);
+  if (!listeners) {
+    listeners = new Set();
+    screenshotListeners.set(computerId, listeners);
+  }
+  listeners.add(listener);
+  return () => {
+    const current = screenshotListeners.get(computerId);
+    if (!current) return;
+    current.delete(listener);
+    if (current.size === 0) screenshotListeners.delete(computerId);
+  };
+}
+
+/** 获取刚刚拉取过的最新帧（仅限短窗口），用于卡片首帧复用。 */
+export function latestFreshScreenshot(
+  computerId: string,
+  maxAgeMs = FRESH_SCREENSHOT_MS,
+): Screenshot | undefined {
+  const entry = latestScreenshots.get(computerId);
+  if (!entry) return undefined;
+  if (Date.now() - entry.at > maxAgeMs) return undefined;
+  return entry.frame;
+}
 
 /**
  * 把 HTTP 状态 / 服务端 error 翻成中文面板文案。
@@ -75,19 +209,16 @@ export function screenshotErrorMessage(
  * whether to keep polling — and MUST clear any previous frame so a stale shot is not shown as live
  * (DOG-05).
  */
-export async function readScreenshot(
+async function fetchScreenshotFrame(
   computerId: string,
-): Promise<{
-  frame?: Screenshot;
-  error?: string;
-  status?: number;
-  captureBusy?: boolean;
-  liveCast?: boolean;
-  pageTimeout?: boolean;
-  userControl?: boolean;
-}> {
+): Promise<ReadScreenshotResult> {
   try {
-    const response = await tryClient(`/api/computers/${computerId}/screenshot`);
+    const response = await tryClient(
+      `/api/computers/${computerId}/screenshot`,
+      {
+        headers: { "x-chisabot-screen-poll": "1" },
+      },
+    );
     if (!response.ok) {
       const body = (await response.json().catch(() => null)) as {
         error?: string;
@@ -104,16 +235,84 @@ export async function readScreenshot(
         userControl:
           body?.userControl === true || body?.reason === "user_control",
       };
-      return {
+      const result: ReadScreenshotResult = {
         status: response.status,
         error: screenshotErrorMessage(response.status, body?.error, flags),
         ...flags,
       };
+      emitScreenshotUpdate(computerId, result);
+      return result;
     }
-    return parseScreenshot(await response.json().catch(() => null));
+    const body = await response.json().catch(() => null);
+    const statusPayload = parseStructuredBusy(body);
+    if (statusPayload) {
+      emitScreenshotUpdate(computerId, statusPayload);
+      return statusPayload;
+    }
+    const parsed = parseScreenshot(body);
+    emitScreenshotUpdate(computerId, parsed);
+    return parsed;
   } catch {
-    return { error: SCREEN_UNAVAILABLE_ZH };
+    const result: ReadScreenshotResult = { error: SCREEN_UNAVAILABLE_ZH };
+    emitScreenshotUpdate(computerId, result);
+    return result;
   }
+}
+
+export async function readScreenshot(
+  computerId: string,
+): Promise<ReadScreenshotResult> {
+  const existing = inFlightScreenshots.get(computerId);
+  if (existing) return existing;
+
+  const pending = fetchScreenshotFrame(computerId);
+  inFlightScreenshots.set(computerId, pending);
+  try {
+    return await pending;
+  } finally {
+    if (inFlightScreenshots.get(computerId) === pending) {
+      inFlightScreenshots.delete(computerId);
+    }
+  }
+}
+
+function parseStructuredBusy(body: unknown): ReadScreenshotResult | null {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return null;
+  const record = body as {
+    frame?: unknown;
+    base64?: unknown;
+    status?: unknown;
+    error?: unknown;
+    captureBusy?: unknown;
+    liveCast?: unknown;
+    pageTimeout?: unknown;
+    userControl?: unknown;
+    reason?: unknown;
+  };
+  if (typeof record.base64 === "string" && record.base64) return null;
+  if (record.frame && typeof record.frame === "object") return null;
+  const hasBusyState =
+    record.frame === null ||
+    record.captureBusy === true ||
+    record.liveCast === true ||
+    record.pageTimeout === true ||
+    record.userControl === true ||
+    typeof record.status === "number";
+  if (!hasBusyState) return null;
+  const status = typeof record.status === "number" ? record.status : undefined;
+  const flags: ScreenshotErrorFlags = {
+    captureBusy: record.captureBusy === true,
+    liveCast: record.liveCast === true,
+    pageTimeout: record.pageTimeout === true,
+    userControl:
+      record.userControl === true || record.reason === "user_control",
+  };
+  const message = typeof record.error === "string" ? record.error : undefined;
+  return {
+    ...(status !== undefined ? { status } : {}),
+    error: screenshotErrorMessage(status, message, flags),
+    ...flags,
+  };
 }
 
 function parseScreenshot(body: unknown): {
@@ -159,9 +358,10 @@ export type PageFrame = { url: string; title: string | null; frame: string };
  * instead meant capturing it after the turn, from a computer other conversations are also driving,
  * and filing whatever it happened to show.
  */
-export async function readPageFrame(
+async function fetchPageFrameOnce(
   computerId: string,
   toolCallId: string,
+  cacheKey: string,
 ): Promise<PageFrame | null> {
   try {
     const response = await tryClient(
@@ -171,6 +371,10 @@ export async function readPageFrame(
     const body = (await response.json().catch(() => null)) as unknown;
     if (!body || typeof body !== "object" || Array.isArray(body)) return null;
     const frame = (body as { frame?: unknown }).frame;
+    if (frame === null) {
+      rememberEmptyPageFrame(cacheKey);
+      return null;
+    }
     if (!frame || typeof frame !== "object" || Array.isArray(frame)) {
       return null;
     }
@@ -180,5 +384,25 @@ export async function readPageFrame(
   } catch {
     // A missing picture is a smaller sentence, not a broken conversation.
     return null;
+  }
+}
+
+export async function readPageFrame(
+  computerId: string,
+  toolCallId: string,
+): Promise<PageFrame | null> {
+  const cacheKey = `${computerId}\0${toolCallId}`;
+  if (emptyPageFrames.has(cacheKey)) return null;
+  const inFlight = inFlightPageFrames.get(cacheKey);
+  if (inFlight) return inFlight;
+
+  const pending = fetchPageFrameOnce(computerId, toolCallId, cacheKey);
+  inFlightPageFrames.set(cacheKey, pending);
+  try {
+    return await pending;
+  } finally {
+    if (inFlightPageFrames.get(cacheKey) === pending) {
+      inFlightPageFrames.delete(cacheKey);
+    }
   }
 }

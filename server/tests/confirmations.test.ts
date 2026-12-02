@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import { withApprovalContext } from "../src/approvals/types";
 import {
   categoryOfPageAction,
   categoryOfTool,
@@ -11,6 +12,7 @@ import {
   withConfirmActor,
   withConfirmToolCall,
   withConfirmTurn,
+  withDurableConfirmation,
 } from "../src/confirmations/context";
 import { createConfirmations } from "../src/confirmations/service";
 import { createDatabase } from "../src/db/client";
@@ -196,6 +198,15 @@ describe.skipIf(!url)("confirmations service", () => {
     });
   });
   afterAll(async () => {
+    await database.$client.unsafe(
+      `DELETE FROM work_items
+       WHERE kind = 'conversation.confirmation-response'
+         AND (
+           payload->>'ownerUserId' = $1
+           OR key IN (SELECT id FROM chisabot_confirm_requests WHERE owner_user_id = $1)
+         )`,
+      [owner],
+    );
     for (const table of [
       "chisabot_confirm_prefs",
       "chisabot_confirm_rules",
@@ -681,5 +692,155 @@ describe.skipIf(!url)("confirmations service", () => {
     expect(
       (await audited.botPermissions(owner)).map((p) => p.agentId),
     ).toContain("bot-p");
+  });
+
+  test("computerAction honors bot ask/full mode for shell and file writes without leaking file contents", async () => {
+    const actor = { id: owner, role: "user" };
+    confirm.setBotAccess(async () => true);
+
+    // 1. 不在机器人回合上下文中（例如人在「电脑视图」点操作）：直接放行（返回 null）。
+    expect(
+      await confirm.computerAction({
+        ownerUserId: owner,
+        agentId: "bot-comp",
+        toolName: "computer_run_command",
+        command: "ls -la",
+      }),
+    ).toBeNull();
+
+    // 2. 设为「请求批准」：即使审批偏好曾设为直接做，也必须拦截进确认流。
+    await confirm.setBotPermission(actor, "bot-comp", { mode: "ask" });
+
+    // 2a. 行内交互回合：拒绝与批准。
+    const cmdPending = withConfirmTurn(turn(), () =>
+      withConfirmToolCall("call-cmd-deny", "computer_run_command", () =>
+        confirm.computerAction({
+          ownerUserId: owner,
+          agentId: "bot-comp",
+          toolName: "computer_run_command",
+          command: "rm -rf /tmp/demo",
+        }),
+      ),
+    );
+    const denyCard = await pendingFor("call-cmd-deny");
+    expect(denyCard.category).toBe("device");
+    expect(denyCard.title).toBe("在云端工作区运行命令");
+    expect(denyCard.details[0]).toMatchObject({
+      label: "命令",
+      value: "rm -rf /tmp/demo",
+    });
+    await confirm.decide(owner, denyCard.id, "deny");
+    expect(await cmdPending).toMatchObject({ ok: false });
+
+    const cmdAllow = withConfirmTurn(turn(), () =>
+      withConfirmToolCall("call-cmd-allow", "computer_run_command", () =>
+        confirm.computerAction({
+          ownerUserId: owner,
+          agentId: "bot-comp",
+          toolName: "computer_run_command",
+          command: "echo safe",
+        }),
+      ),
+    );
+    const allowCard = await pendingFor("call-cmd-allow");
+    await confirm.decide(owner, allowCard.id, "approve");
+    expect(await cmdAllow).toMatchObject({ ok: true, via: "confirmed" });
+
+    // 2b. DSH 持久确认：写文件暂停并生成卡片（不泄露 contents），点确认恢复时凭 grant 放行。
+    const continuation = {
+      threadId: thread,
+      runId: "run-1",
+      toolCallId: "call-write-dsh",
+      toolName: "computer_write_file",
+      args: { path: "app/secret.txt", contents: "TOP_SECRET_VALUE" },
+      messages: [],
+      state: {},
+      context: [],
+      forwardedProps: {},
+    };
+    let suspendedId = "";
+    class Suspended extends Error {}
+    await expect(
+      withConfirmTurn(turn(), () =>
+        withConfirmToolCall("call-write-dsh", "computer_write_file", () =>
+          withApprovalContext(continuation, () =>
+            withDurableConfirmation(
+              {
+                suspend: async (requestId) => {
+                  suspendedId = requestId;
+                  throw new Suspended(requestId);
+                },
+              },
+              () =>
+                confirm.computerAction({
+                  ownerUserId: owner,
+                  agentId: "bot-comp",
+                  toolName: "computer_write_file",
+                  filePath: "app/secret.txt",
+                  contents: "TOP_SECRET_VALUE",
+                }),
+            ),
+          ),
+        ),
+      ),
+    ).rejects.toBeInstanceOf(Suspended);
+    expect(suspendedId).toBeTruthy();
+    const writeCard = await pendingFor("call-write-dsh");
+    expect(JSON.stringify(writeCard.details)).not.toContain("TOP_SECRET_VALUE");
+    await confirm.decide(owner, writeCard.id, "approve");
+    const resumedOutcome = await withConfirmTurn(turn(), () =>
+      withConfirmToolCall("call-write-dsh", "computer_write_file", () =>
+        withApprovalContext(continuation, () =>
+          withDurableConfirmation(
+            {
+              approvedRequestId: writeCard.id,
+              suspend: async () => {
+                throw new Error("should not suspend again");
+              },
+            },
+            () =>
+              confirm.computerAction({
+                ownerUserId: owner,
+                agentId: "bot-comp",
+                toolName: "computer_write_file",
+                filePath: "app/secret.txt",
+                contents: "TOP_SECRET_VALUE",
+              }),
+          ),
+        ),
+      ),
+    );
+    expect(resumedOutcome).toMatchObject({ ok: true, via: "grant" });
+
+    // 3. 切回「完全访问」：直接放行。
+    await confirm.setBotPermission(actor, "bot-comp", {
+      mode: "full",
+      acknowledged: true,
+    });
+    expect(
+      await withConfirmTurn(turn(), () =>
+        withConfirmToolCall("call-cmd-full", "computer_run_command", () =>
+          confirm.computerAction({
+            ownerUserId: owner,
+            agentId: "bot-comp",
+            toolName: "computer_run_command",
+            command: "pwd",
+          }),
+        ),
+      ),
+    ).toMatchObject({ ok: true, via: "bot" });
+    expect(
+      await withConfirmTurn(turn(), () =>
+        withConfirmToolCall("call-write-full", "computer_write_file", () =>
+          confirm.computerAction({
+            ownerUserId: owner,
+            agentId: "bot-comp",
+            toolName: "computer_write_file",
+            filePath: "app/ok.txt",
+            contents: "ok",
+          }),
+        ),
+      ),
+    ).toMatchObject({ ok: true, via: "bot" });
   });
 });
