@@ -20,6 +20,7 @@ import {
   useIdleTask,
   useReplyNotifications,
 } from "@/hooks";
+import { isChannelDeleted } from "@/lib/agents/deleted-guard";
 import { useLanding } from "@/lib/agents/landing";
 import { draftKeptTtl } from "@/lib/channels/draft-channel";
 import { useChannelEvents } from "@/lib/channels/use-channel-events";
@@ -296,12 +297,17 @@ function ChatStage({ pathname }: { pathname: string }) {
       <KeepAliveStage
         address={address}
         switching={switching}
+        evicted={(kept) =>
+          isChannelDeleted(kept.channelId) &&
+          address?.channelId !== kept.channelId
+        }
         idleVisible={(kept) =>
-          pathname === "/tasks" ||
-          (isLanding &&
-            (landingHint === null ||
-              landingHint.loading ||
-              landingHint.channelId === kept.channelId))
+          !isChannelDeleted(kept.channelId) &&
+          (pathname === "/tasks" ||
+            (isLanding &&
+              (landingHint === null ||
+                landingHint.loading ||
+                landingHint.channelId === kept.channelId)))
         }
         ttlMs={keptTtl}
         renderKept={(kept, { visible, epoch }) => (

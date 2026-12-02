@@ -12,8 +12,6 @@ import {
 } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useCallback, useRef, useState } from "react";
-import { useExternalConnection } from "@/hooks";
-import { objectConnectionKey } from "@/lib/connection-key";
 import { RegisterBotChat } from "@/components/agents/bot-chat-actions";
 import { BotModelSelector } from "@/components/agents/bot-model-selector";
 import { LandingRedirect } from "@/components/agents/landing-redirect";
@@ -31,6 +29,8 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { useExternalConnection } from "@/hooks";
+import { useIsBotDeleted } from "@/lib/agents/deleted-guard";
 import { agentListQueryOptions, agentQueryOptions } from "@/lib/agents/queries";
 import { setBotPausedMutationOptions } from "@/lib/bot-lifecycle/mutations";
 import {
@@ -55,6 +55,7 @@ import {
 } from "@/lib/chat/ui-memory";
 import { useBotComputerTab } from "@/lib/chat/use-bot-computer";
 import { ClientError } from "@/lib/client";
+import { objectConnectionKey } from "@/lib/connection-key";
 import { useModelSelectionSaving } from "@/lib/model-selection/hooks";
 import { assertModelSelectionNotSaving } from "@/lib/model-selection/mutations";
 import { restampOverlayMarker } from "@/lib/overlay-back";
@@ -194,6 +195,7 @@ function BotChat({
   );
 
   // Stale or private `?agent=` values are ignored because the roster is permission-filtered.
+  const agentDeleted = useIsBotDeleted(agent);
   const listed = profiles?.find((profile) => profile.id === agent);
   /**
    * Hidden coworkers are omitted from the roster but may still be valid recipients from a profile
@@ -206,12 +208,15 @@ function BotChat({
     isPending: detailPending,
   } = useQuery({
     ...agentQueryOptions(agent ?? ""),
-    enabled: Boolean(agent) && profiles !== undefined && !listed,
+    enabled:
+      Boolean(agent) && !agentDeleted && profiles !== undefined && !listed,
     retry: false,
   });
-  const chosen = listed ?? (fetched?.id === agent ? fetched : undefined);
+  const chosen = agentDeleted
+    ? undefined
+    : (listed ?? (fetched?.id === agent ? fetched : undefined));
   const needsUrlAgentDetail =
-    Boolean(agent) && profiles !== undefined && !listed;
+    Boolean(agent) && !agentDeleted && profiles !== undefined && !listed;
   // The Bot is chosen in the left roster only (no "至：" picker here); `?agent=` carries the choice.
   const waitingForUrlAgent =
     needsUrlAgentDetail && detailPending && !detailError;
@@ -354,6 +359,7 @@ function BotChat({
   };
 
   if (
+    agentDeleted ||
     (profiles === undefined && !rosterError) ||
     channels.isPending ||
     existing

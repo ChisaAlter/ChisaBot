@@ -18,8 +18,9 @@ import {
   useReducer,
   useSyncExternalStore,
 } from "react";
-import { Observable, type Subscription } from "rxjs";
+import { EMPTY, Observable, type Subscription } from "rxjs";
 import { useExternalConnection } from "@/hooks";
+import { isBotDeleted } from "@/lib/agents/deleted-guard";
 import { objectConnectionKey } from "@/lib/connection-key";
 import { SendDeliveryUnknownError } from "../conversations/connection-drop";
 import { draftFilesAccepted, draftFilesSubmitting } from "./ui-memory";
@@ -154,7 +155,9 @@ function scheduleLiveActivityFlush(
   store.dirty = true;
   if (store.rafId !== null || store.microtaskScheduled) return;
   if (typeof requestAnimationFrame === "function") {
-    store.rafId = requestAnimationFrame(() => flushLiveStreamActivity(threadId));
+    store.rafId = requestAnimationFrame(() =>
+      flushLiveStreamActivity(threadId),
+    );
     return;
   }
   store.microtaskScheduled = true;
@@ -201,10 +204,7 @@ function clearLiveStreamActivity(threadId: string): void {
   const store = liveStreamActivities.get(threadId);
   if (!store) return;
   cancelLiveActivityFlush(store);
-  if (
-    store.snapshot.streaming ||
-    store.snapshot.lastActivityAt !== 0
-  ) {
+  if (store.snapshot.streaming || store.snapshot.lastActivityAt !== 0) {
     store.snapshot = IDLE_STREAM_ACTIVITY;
     notifyLiveActivityListeners(store);
   }
@@ -245,9 +245,10 @@ function getLiveStreamActivitySnapshot(
  * 仅订阅指定 thread 的流式活动状态（text/reasoning/tool delta 与心跳），
  * 不触发整棵 transcript 重渲；run 结束或 detach 时置 `streaming: false`。
  */
-export function useLiveStreamActivity(
-  threadId: string | undefined,
-): { streaming: boolean; lastActivityAt: number } {
+export function useLiveStreamActivity(threadId: string | undefined): {
+  streaming: boolean;
+  lastActivityAt: number;
+} {
   const subscribe = useCallback(
     (listener: () => void) => subscribeLiveStreamActivity(threadId, listener),
     [threadId],
@@ -1013,10 +1014,7 @@ export class ConversationSession extends HttpAgent {
               value?: { commandId?: string; runId?: string };
             };
             this.noteInboundActivity(false);
-            if (
-              event.type === "RUN_FINISHED" ||
-              event.type === "RUN_ERROR"
-            ) {
+            if (event.type === "RUN_FINISHED" || event.type === "RUN_ERROR") {
               sawTerminalEvent = true;
             }
             if (
@@ -1181,6 +1179,9 @@ export class ConversationSession extends HttpAgent {
         : undefined;
   }
   protected override connect(input: RunAgentInput) {
+    if (isBotDeleted(this.runtimeAgentId) || isBotDeleted(this.agentId)) {
+      return EMPTY;
+    }
     const snapshotAfter = this.nextSnapshotAfter;
     this.nextSnapshotAfter = undefined;
     const observer = new HttpAgent({
@@ -1222,6 +1223,21 @@ export class ConversationSession extends HttpAgent {
 
 type SessionEntry = { agent: ConversationSession; consumers: number };
 const sessions = new Map<string, SessionEntry>();
+
+/** 立即断开并回收指定已删 Bot 的全部会话长连接，避免删除瞬间仍重连 /connect。 */
+export function abortSessionsForAgent(agentId: string): void {
+  for (const [key, entry] of sessions) {
+    if (
+      entry.agent.agentId === agentId ||
+      entry.agent.runtimeAgentId === agentId
+    ) {
+      sessions.delete(key);
+      clearLiveMessageText(entry.agent.threadId);
+      clearLiveStreamActivity(entry.agent.threadId);
+      void entry.agent.detachActiveRun();
+    }
+  }
+}
 
 function retainSession(key: string, entry: SessionEntry) {
   entry.consumers++;

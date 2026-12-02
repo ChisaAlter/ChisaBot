@@ -1,4 +1,5 @@
 import { queryOptions } from "@tanstack/react-query";
+import { isBotDeleted } from "@/lib/agents/deleted-guard";
 import { client } from "@/lib/client";
 
 /** How loudly one Bot may reach the signed-in person. Badges on the web always show. */
@@ -103,6 +104,7 @@ export function botAttentionQueryOptions() {
 export function botLifecycleQueryOptions(agentId: string) {
   return queryOptions({
     queryKey: botLifecycleKeys.lifecycle(agentId),
+    enabled: Boolean(agentId) && !isBotDeleted(agentId),
     queryFn: (): Promise<BotLifecycle> =>
       client(`${botPath(agentId)}/lifecycle`, "lifecycle", {
         fallback: "无法加载此机器人的状态",
@@ -113,6 +115,7 @@ export function botLifecycleQueryOptions(agentId: string) {
 export function botActivityQueryOptions(agentId: string) {
   return queryOptions({
     queryKey: botLifecycleKeys.activity(agentId),
+    enabled: Boolean(agentId) && !isBotDeleted(agentId),
     queryFn: (): Promise<BotActivity> =>
       client(`${botPath(agentId)}/activity`, "activity", {
         fallback: "无法加载此机器人的活动",
@@ -124,6 +127,7 @@ export function botActivityQueryOptions(agentId: string) {
 export function botResetPlanQueryOptions(agentId: string) {
   return queryOptions({
     queryKey: botLifecycleKeys.resetPlan(agentId),
+    enabled: Boolean(agentId) && !isBotDeleted(agentId),
     queryFn: (): Promise<ResetPlan> =>
       client(`${botPath(agentId)}/reset`, "plan", {
         fallback: "无法计算重置将删除的内容",

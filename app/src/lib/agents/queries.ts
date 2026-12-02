@@ -1,4 +1,5 @@
 import { queryOptions } from "@tanstack/react-query";
+import { isBotDeleted } from "@/lib/agents/deleted-guard";
 import { client, tryClient } from "@/lib/client";
 import { settingsKeys } from "@/lib/settings/queries";
 import { queryClient } from "@/query-client";
@@ -160,6 +161,7 @@ export function agentApiPath(agentId: string): string {
 export function agentQueryOptions(agentId: string) {
   return queryOptions({
     queryKey: agentKeys.detail(agentId),
+    enabled: Boolean(agentId) && !isBotDeleted(agentId),
     queryFn: (): Promise<AgentProfile> =>
       client(agentApiPath(agentId), "agent", {
         fallback: "无法加载这个机器人",
@@ -172,6 +174,7 @@ export function agentQueryOptions(agentId: string) {
 export function agentHandoffQueryOptions(agentId: string) {
   return queryOptions({
     queryKey: agentKeys.handoff(agentId),
+    enabled: Boolean(agentId) && !isBotDeleted(agentId),
     queryFn: (): Promise<HandoffGrants> =>
       client(`${agentApiPath(agentId)}/handoff`, "handoff", {
         fallback: "无法加载此机器人可询问哪些机器人",

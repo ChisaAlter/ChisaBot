@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { useExternalConnection, useWindowEvent } from "@/hooks";
+import { useIsBotDeleted } from "@/lib/agents/deleted-guard";
 import { client } from "@/lib/client";
 import { isChatRunning } from "@/lib/conversations/computer-activity";
 import { useKeptVisible } from "@/lib/kept-visible";
@@ -76,46 +77,50 @@ export function useLivePanels(
   botId: string | undefined,
   options?: { active?: boolean },
 ) {
+  const deleted = useIsBotDeleted(botId);
+  const liveBotId = deleted ? undefined : botId;
   const running = useChatRunning();
   // 右栏藏着（设置 / 管理，DESIGN.md §98.3）或折叠（active=false）时不轮询；回来/展开时自动恢复。
   const onScreen = useKeptVisible();
-  const pollActive = (options?.active ?? true) && onScreen;
+  const pollActive = (options?.active ?? true) && onScreen && !deleted;
   const queryClient = useQueryClient();
   // 一轮刚结束：右栏可见时再看一次（面板可能在最后一步才填好）；若结束时右栏收起，等到下次展开再补刷，
   // 避免未运行回合时每次展开右栏都无故 invalidate 抢占首帧。
   const wasRunningRef = useRef(running);
   const pendingBotRef = useRef<string | null>(null);
   useExternalConnection(
-    botId ? `${botId}\x01${running ? 1 : 0}\x01${pollActive ? 1 : 0}` : null,
+    liveBotId
+      ? `${liveBotId}\x01${running ? 1 : 0}\x01${pollActive ? 1 : 0}`
+      : null,
     () => {
-      if (!botId) return;
+      if (!liveBotId) return;
       const wasRunning = wasRunningRef.current;
       wasRunningRef.current = running;
       if (wasRunning && !running) {
         if (pollActive) {
           pendingBotRef.current = null;
           void queryClient.invalidateQueries({
-            queryKey: livePanelKeys.list(botId),
+            queryKey: livePanelKeys.list(liveBotId),
           });
         } else {
-          pendingBotRef.current = botId;
+          pendingBotRef.current = liveBotId;
         }
         return;
       }
-      if (pollActive && pendingBotRef.current === botId) {
+      if (pollActive && pendingBotRef.current === liveBotId) {
         pendingBotRef.current = null;
         void queryClient.invalidateQueries({
-          queryKey: livePanelKeys.list(botId),
+          queryKey: livePanelKeys.list(liveBotId),
         });
       }
     },
   );
   return useQuery({
-    enabled: Boolean(botId),
-    queryKey: livePanelKeys.list(botId ?? ""),
+    enabled: Boolean(liveBotId),
+    queryKey: livePanelKeys.list(liveBotId ?? ""),
     queryFn: () =>
       client<LivePanel[]>(
-        `/api/live-panels?botId=${encodeURIComponent(botId ?? "")}`,
+        `/api/live-panels?botId=${encodeURIComponent(liveBotId ?? "")}`,
         "items",
         { fallback: "面板无法加载" },
       ),

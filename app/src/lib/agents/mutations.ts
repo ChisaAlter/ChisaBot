@@ -1,9 +1,18 @@
 import { mutationOptions, type QueryClient } from "@tanstack/react-query";
+import { evictKeptKeys } from "@/components/layout/keep-alive";
 import { toast } from "@/components/ui/toast";
-import { channelKeys } from "@/lib/channels/queries";
+import {
+  type AgentChannel,
+  type ChannelPage,
+  channelKeys,
+} from "@/lib/channels/queries";
+import { abortSessionsForAgent } from "@/lib/chat/session-client";
+import { threadUi } from "@/lib/chat/ui-memory";
 import { client } from "@/lib/client";
+import { disposeComputerControl } from "@/lib/computers/use-control";
 import { forgetStoredPanelBot } from "@/lib/panels/active-bot";
 import { primaryAgentKeys, settingsKeys } from "@/lib/settings/queries";
+import { markBotDeleted, unmarkBotDeleted } from "./deleted-guard";
 import {
   type AgentProfile,
   type AgentVisibility,
@@ -44,7 +53,10 @@ export function createAgentMutationOptions(queryClient: QueryClient) {
         body: input,
         fallback: FALLBACK,
       }),
-    onSuccess: () => invalidateAgents(queryClient),
+    onSuccess: (created) => {
+      unmarkBotDeleted(created.id);
+      return invalidateAgents(queryClient);
+    },
   });
 }
 
@@ -120,36 +132,149 @@ export function deleteAgentMutationOptions(queryClient: QueryClient) {
   });
 }
 
-/**
- * After a Bot is deleted, every cached trace of it goes, without a reload.
- *
- * Drops it from every roster list at once so the sidebar, the 机器人 list and the 至： picker stop
- * showing it this frame, throws away every query keyed by its id (its profile, panels, lifecycle,
- * reset plan), then refetches the rest: conversations it was in, the main-Bot preference the server
- * cleared, attention badges.
- */
-export async function forgetDeletedBot(
+function collectDirectChannelIds(
   queryClient: QueryClient,
   agentId: string,
-) {
+  hintChannelId?: string,
+): string[] {
+  const ids = new Set<string>();
+  for (const [, data] of queryClient.getQueriesData<{ pages: ChannelPage[] }>({
+    queryKey: channelKeys.list(),
+  })) {
+    if (!data || !Array.isArray(data.pages)) continue;
+    for (const page of data.pages) {
+      for (const ch of page.channels) {
+        if (ch.agentIds.length === 1 && ch.agentIds[0] === agentId) {
+          ids.add(ch.id);
+        }
+      }
+    }
+  }
+  for (const [, data] of queryClient.getQueriesData<AgentChannel>({
+    queryKey: channelKeys.all,
+  })) {
+    if (
+      data &&
+      typeof data === "object" &&
+      "id" in data &&
+      Array.isArray(data.agentIds) &&
+      data.agentIds.length === 1 &&
+      data.agentIds[0] === agentId
+    ) {
+      ids.add(data.id);
+    }
+  }
+  if (hintChannelId) {
+    const uiAgent = threadUi(hintChannelId)?.agent;
+    if (!uiAgent || uiAgent === agentId) {
+      ids.add(hintChannelId);
+    }
+  }
+  return [...ids];
+}
+
+function matchesDeletedIds(
+  queryKey: readonly unknown[],
+  deletedIds: ReadonlySet<string>,
+): boolean {
+  return queryKey.some((part, index) => {
+    if (typeof part !== "string") return false;
+    if (deletedIds.has(part)) return true;
+    if (index === 0) return false;
+    for (const id of deletedIds) {
+      if (id.length >= 2 && part.includes(id)) return true;
+    }
+    return false;
+  });
+}
+
+/**
+ * 确认删除成功瞬间（甚至在对话框 ✓ 动画结束前）立刻静默并切断与该 Bot 有关的活跃连接与查询：
+ * 1. 标记 Bot 与其直连频道已删除（所有查询选项启用门控 + ChannelPage 主体立刻卸载）；
+ * 2. 停止计算机 1s 轮询 store、断开该 Bot 会话 SSE、忘掉面板记忆中的该 Bot；
+ * 3. 同步剔除名册/频道列表里的该条记录，并中止在途请求（不触发 refetch）。
+ */
+export async function quiesceDeletedBot(
+  queryClient: QueryClient,
+  agentId: string,
+  hintChannelId?: string,
+): Promise<string[]> {
+  const directChannelIds = collectDirectChannelIds(
+    queryClient,
+    agentId,
+    hintChannelId,
+  );
+  markBotDeleted(agentId, directChannelIds);
+  disposeComputerControl(agentId);
+  abortSessionsForAgent(agentId);
   forgetStoredPanelBot(agentId);
+
   queryClient.setQueriesData<AgentProfile[]>(
     { queryKey: [...agentKeys.all, "list"] },
     (list) =>
       Array.isArray(list) ? list.filter((agent) => agent.id !== agentId) : list,
   );
-  queryClient.removeQueries({
-    predicate: (query) =>
-      query.queryKey.some(
-        (part) =>
-          part === agentId ||
-          (typeof part === "string" && part.includes(agentId)),
-      ),
+
+  if (directChannelIds.length > 0) {
+    const goneChannels = new Set(directChannelIds);
+    queryClient.setQueriesData<{ pages: ChannelPage[]; pageParams: unknown[] }>(
+      { queryKey: channelKeys.list() },
+      (data) => {
+        if (!data || !Array.isArray(data.pages)) return data;
+        let changed = false;
+        const pages = data.pages.map((page) => {
+          const filtered = page.channels.filter(
+            (channel) => !goneChannels.has(channel.id),
+          );
+          if (filtered.length === page.channels.length) return page;
+          changed = true;
+          return { ...page, channels: filtered };
+        });
+        return changed ? { ...data, pages } : data;
+      },
+    );
+  }
+
+  const deletedIds = new Set<string>([agentId, ...directChannelIds]);
+  await queryClient.cancelQueries({
+    predicate: (query) => matchesDeletedIds(query.queryKey, deletedIds),
   });
-  // 只刷新跟机器人列表 / 会话有关的数据，而且不等它回来（DESIGN.md §34.6）：以前这里让整个缓存全部重取，
-  // 删一个机器人会同时打出几十个请求、主线程忙一阵，看起来像「卡了一下」。
-  void queryClient.invalidateQueries({ queryKey: agentKeys.all });
-  void queryClient.invalidateQueries({ queryKey: channelKeys.all });
+  return directChannelIds;
+}
+
+/**
+ * After a Bot is deleted, every cached trace of it goes, without a reload.
+ *
+ * Drops it from every roster list at once so the sidebar, the 机器人 list and the 至： picker stop
+ * showing it this frame, throws away every query keyed by its id (its profile, panels, lifecycle,
+ * reset plan), evicts kept pages, then refetches only live conversations/roster/settings.
+ */
+export async function forgetDeletedBot(
+  queryClient: QueryClient,
+  agentId: string,
+  hintChannelId?: string,
+) {
+  const directChannelIds = await quiesceDeletedBot(
+    queryClient,
+    agentId,
+    hintChannelId,
+  );
+  evictKeptKeys(directChannelIds);
+
+  const deletedIds = new Set<string>([agentId, ...directChannelIds]);
+  queryClient.removeQueries({
+    predicate: (query) => matchesDeletedIds(query.queryKey, deletedIds),
+  });
+  // 只刷新跟机器人列表 / 存活会话有关的数据，跳过已删 Bot / 直连频道 key，避免误唤醒未卸载观察者；
+  // 也不等待网络返回（DESIGN.md §34.6）。
+  void queryClient.invalidateQueries({
+    queryKey: agentKeys.all,
+    predicate: (query) => !matchesDeletedIds(query.queryKey, deletedIds),
+  });
+  void queryClient.invalidateQueries({
+    queryKey: channelKeys.all,
+    predicate: (query) => !matchesDeletedIds(query.queryKey, deletedIds),
+  });
   void queryClient.invalidateQueries({ queryKey: settingsKeys.all });
   void queryClient.invalidateQueries({ queryKey: primaryAgentKeys.all });
 }

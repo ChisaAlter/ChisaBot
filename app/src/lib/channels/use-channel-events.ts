@@ -1,6 +1,11 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
+import { evictKeptKeys } from "@/components/layout/keep-alive";
 import { useExternalConnection } from "@/hooks";
+import {
+  isChannelDeleted,
+  markChannelDeleted,
+} from "@/lib/agents/deleted-guard";
 import { objectConnectionKey } from "@/lib/connection-key";
 import {
   emitReplyNotification,
@@ -244,7 +249,9 @@ export function useChannelEvents() {
           // Refetch rather than patch: there is no delta to apply. Checked before anything reads
           // `channelId`, because this message has none.
           if (isResync(parsed)) {
-            void queryClient.invalidateQueries({ queryKey: channelKeys.list() });
+            void queryClient.invalidateQueries({
+              queryKey: channelKeys.list(),
+            });
             return;
           }
 
@@ -289,9 +296,17 @@ export function useChannelEvents() {
            * have to be torn down and reconnected on every navigation just to keep this value fresh.
            */
           if (activity.deleted) {
-            const { pathname } = router.state.location;
-            if (pathname === `/channel/${activity.channelId}`) {
-              void router.navigate({ to: "/" });
+            const alreadyDeleting = isChannelDeleted(activity.channelId);
+            if (!alreadyDeleting) {
+              markChannelDeleted(activity.channelId);
+              evictKeptKeys([activity.channelId]);
+              void queryClient.cancelQueries({
+                queryKey: channelKeys.detail(activity.channelId),
+              });
+              const { pathname } = router.state.location;
+              if (pathname === `/channel/${activity.channelId}`) {
+                void router.navigate({ to: "/" });
+              }
             }
           }
         };

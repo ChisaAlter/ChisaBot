@@ -3,6 +3,7 @@ import type { Message } from "@ag-ui/core";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRef } from "react";
 import { useExternalConnection } from "@/hooks";
+import { isBotDeleted } from "@/lib/agents/deleted-guard";
 import { objectConnectionKey } from "@/lib/connection-key";
 import { useKeptVisibility } from "@/lib/kept-visible";
 import { tryClient } from "../client";
@@ -92,7 +93,9 @@ export function useThreadInbox(
       const unadmitted = (items: readonly QueuedMessage[]) => {
         if (items.some((item) => accepted(item.id))) return false;
         const ids = new Set(items.map((item) => item.id));
-        const first = agent.messages.findIndex((message) => ids.has(message.id));
+        const first = agent.messages.findIndex((message) =>
+          ids.has(message.id),
+        );
         return (
           first >= 0 &&
           !agent.messages
@@ -265,6 +268,7 @@ export function useThreadInbox(
         return hasAnyMissingId(needed);
       };
       const pull = async () => {
+        if (isBotDeleted(agent.agentId)) return;
         try {
           const query = syncQuery(agent.messages, sync);
           const response = await tryClient(

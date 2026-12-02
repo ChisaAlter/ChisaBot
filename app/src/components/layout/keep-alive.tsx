@@ -1,5 +1,3 @@
-import { useElementEvent, useExternalConnection, useTimeout } from "@/hooks";
-import { createKeptVisibility, KeptVisibilityContext, KeptVisibleContext } from "@/lib/kept-visible";
 import {
   type CSSProperties,
   createContext,
@@ -10,6 +8,12 @@ import {
   useRef,
   useState,
 } from "react";
+import { useElementEvent, useExternalConnection, useTimeout } from "@/hooks";
+import {
+  createKeptVisibility,
+  KeptVisibilityContext,
+  KeptVisibleContext,
+} from "@/lib/kept-visible";
 
 /** 藏着的聊天留多久（之后卸载，回来走正常的打开：先画上次的样子，再接入）。按每一段分别计时。 */
 export const KEPT_TTL_MS = 10 * 60_000;
@@ -62,9 +66,23 @@ export function useKeptSlot(): KeptSlot | null {
   return useContext(KeptSlotContext);
 }
 
-type Entry<T> = { id: number; key: string; value: T; hiddenAt: number | null; nodes: number };
+type Entry<T> = {
+  id: number;
+  key: string;
+  value: T;
+  hiddenAt: number | null;
+  nodes: number;
+};
 
 let nextEntryId = 1;
+const evictListeners = new Set<(keys: ReadonlySet<string>) => void>();
+
+/** 立即驱逐任意匹配 key 的保活页面（如删 Bot 时逐出对应频道的 `kept-page`）。 */
+export function evictKeptKeys(keys: readonly string[]) {
+  if (keys.length === 0) return;
+  const target = new Set(keys);
+  for (const listener of evictListeners) listener(target);
+}
 
 /**
  * 主区里「留着的几段聊天（LRU）+ 当前路由」（DESIGN.md §98、§98.6）。
@@ -85,6 +103,7 @@ let nextEntryId = 1;
 export function KeepAliveStage<T>({
   address,
   idleVisible = false,
+  evicted,
   same,
   keyOf,
   renderKept,
@@ -97,6 +116,8 @@ export function KeepAliveStage<T>({
   address: T | null;
   /** 布尔，或按留着的那页判断（`/` 正跳向的正是它时才露着）。 */
   idleVisible?: boolean | ((kept: T) => boolean);
+  /** 立即逐出已失效页面（例如刚删除的频道）。 */
+  evicted?: (kept: T) => boolean;
   same: (a: T, b: T) => boolean;
   /** 一段的身份。地址变了但 key 相同 → 同一段（更新，不重挂）。没给时用 `same` 判断，一个地址一段。 */
   keyOf?: (a: T) => string;
@@ -110,42 +131,70 @@ export function KeepAliveStage<T>({
   children: ReactNode;
 }) {
   // entries[0] 是最近看过的。
-  const [entries, setEntries] = useState<Entry<T>[]>(() => (address === null ? [] : [makeEntry(address, keyOf)]));
-  const head = entries[0] ?? null;
-  if (address !== null) {
-    const index = entries.findIndex((e) => (keyOf ? e.key === keyOf(address) : same(e.value, address)));
-    if (index !== 0 || !same(entries[0].value, address) || entries[0].hiddenAt !== null) {
-      setEntries(touch(entries, index, address, keyOf, max));
+  const [entries, setEntries] = useState<Entry<T>[]>(() =>
+    address === null || evicted?.(address) ? [] : [makeEntry(address, keyOf)],
+  );
+  useExternalConnection("keep-alive-evict", () => {
+    const onEvict = (keys: ReadonlySet<string>) => {
+      setEntries((list) => {
+        const next = list.filter((e) => !keys.has(e.key));
+        return next.length === list.length ? list : next;
+      });
+    };
+    evictListeners.add(onEvict);
+    return () => {
+      evictListeners.delete(onEvict);
+    };
+  });
+  const liveEntries = evicted
+    ? entries.filter((e) => !evicted(e.value))
+    : entries;
+  if (liveEntries.length < entries.length) setEntries(liveEntries);
+  const head = liveEntries[0] ?? null;
+  if (address !== null && !evicted?.(address)) {
+    const index = liveEntries.findIndex((e) =>
+      keyOf ? e.key === keyOf(address) : same(e.value, address),
+    );
+    if (
+      index !== 0 ||
+      !same(liveEntries[0].value, address) ||
+      liveEntries[0].hiddenAt !== null
+    ) {
+      setEntries(touch(liveEntries, index, address, keyOf, max));
     }
   } else if (head && head.hiddenAt === null && !headIdle(head)) {
     // 离开聊天：最近那段也藏起来，开始计时。
-    setEntries([{ ...head, hiddenAt: Date.now() }, ...entries.slice(1)]);
+    setEntries([{ ...head, hiddenAt: Date.now() }, ...liveEntries.slice(1)]);
   }
   function headIdle(e: Entry<T>) {
-    return typeof idleVisible === "function" ? idleVisible(e.value) : idleVisible;
+    return typeof idleVisible === "function"
+      ? idleVisible(e.value)
+      : idleVisible;
   }
   const idle = address === null && head !== null && headIdle(head);
-  const shown = address !== null || idle;
+  const shown = (address !== null && !evicted?.(address)) || idle;
 
   // 元素预算：藏起来那一刻每段报一次自己的元素数；藏着的合计超了，从最久没看的开始放。
   let totalNodes = 0;
-  for (let i = 0; i < entries.length; i++) if (!(i === 0 && shown)) totalNodes += entries[i].nodes;
+  for (let i = 0; i < liveEntries.length; i++)
+    if (!(i === 0 && shown)) totalNodes += liveEntries[i].nodes;
   if (totalNodes > nodeBudget) {
-    const keep = entries.slice();
+    const keep = liveEntries.slice();
     for (let i = keep.length - 1; i >= 0 && totalNodes > nodeBudget; i--) {
       if (i === 0 && shown) break;
       totalNodes -= keep[i].nodes;
       keep.splice(i, 1);
     }
-    if (keep.length < entries.length) setEntries(keep);
+    if (keep.length < liveEntries.length) setEntries(keep);
   }
 
   // TTL：到点放掉藏着的那几段（每段自己计时）。
-  const getTtl = (e: Entry<T>) => (typeof ttlMs === "function" ? ttlMs(e.value) : ttlMs);
+  const getTtl = (e: Entry<T>) =>
+    typeof ttlMs === "function" ? ttlMs(e.value) : ttlMs;
   let nextDue: number | null = null;
-  for (let i = 0; i < entries.length; i++) {
+  for (let i = 0; i < liveEntries.length; i++) {
     if (i === 0 && shown) continue;
-    const entry = entries[i];
+    const entry = liveEntries[i];
     if (entry.hiddenAt === null) continue;
     const due = entry.hiddenAt + getTtl(entry);
     if (nextDue === null || due < nextDue) nextDue = due;
@@ -154,7 +203,12 @@ export function KeepAliveStage<T>({
     () => {
       const now = Date.now();
       setEntries((list) =>
-        list.filter((e, i) => (i === 0 && shown) || e.hiddenAt === null || e.hiddenAt + getTtl(e) > now),
+        list.filter(
+          (e, i) =>
+            (i === 0 && shown) ||
+            e.hiddenAt === null ||
+            e.hiddenAt + getTtl(e) > now,
+        ),
       );
     },
     nextDue === null ? null : Math.max(0, nextDue - Date.now()),
@@ -175,8 +229,11 @@ export function KeepAliveStage<T>({
   renderRef.current = renderKept;
 
   return (
-    <div className="keep-stage relative flex min-h-0 min-w-0 flex-1 flex-col" data-kept-visible={shown && head ? "true" : "false"}>
-      {entries.map((e, i) => (
+    <div
+      className="keep-stage relative flex min-h-0 min-w-0 flex-1 flex-col"
+      data-kept-visible={shown && head ? "true" : "false"}
+    >
+      {liveEntries.map((e, i) => (
         <KeptSlotView
           entryId={e.id}
           key={e.id}
@@ -189,7 +246,11 @@ export function KeepAliveStage<T>({
         />
       ))}
       <div
-        className={shown ? "route-layer contents" : "route-layer absolute inset-0 z-[1] flex min-h-0 min-w-0 flex-col"}
+        className={
+          shown
+            ? "route-layer contents"
+            : "route-layer absolute inset-0 z-[1] flex min-h-0 min-w-0 flex-col"
+        }
         data-testid="route-layer"
       >
         {children}
@@ -200,14 +261,31 @@ export function KeepAliveStage<T>({
 
 function makeEntry<T>(value: T, keyOf?: (a: T) => string): Entry<T> {
   const id = nextEntryId++;
-  return { id, key: keyOf ? keyOf(value) : `kept-${id}`, value, hiddenAt: null, nodes: 0 };
+  return {
+    id,
+    key: keyOf ? keyOf(value) : `kept-${id}`,
+    value,
+    hiddenAt: null,
+    nodes: 0,
+  };
 }
 
 /** 把 `address` 那段移到最前面（没有就新建），其余的都标成藏着；超过 `max` 放掉最后面的。 */
-function touch<T>(list: Entry<T>[], index: number, address: T, keyOf: ((a: T) => string) | undefined, max: number): Entry<T>[] {
+function touch<T>(
+  list: Entry<T>[],
+  index: number,
+  address: T,
+  keyOf: ((a: T) => string) | undefined,
+  max: number,
+): Entry<T>[] {
   const now = Date.now();
-  const front: Entry<T> = index >= 0 ? { ...list[index], value: address, hiddenAt: null } : makeEntry(address, keyOf);
-  const rest = list.filter((_, i) => i !== index).map((e) => (e.hiddenAt === null ? { ...e, hiddenAt: now } : e));
+  const front: Entry<T> =
+    index >= 0
+      ? { ...list[index], value: address, hiddenAt: null }
+      : makeEntry(address, keyOf);
+  const rest = list
+    .filter((_, i) => i !== index)
+    .map((e) => (e.hiddenAt === null ? { ...e, hiddenAt: now } : e));
   return [front, ...rest].slice(0, Math.max(1, max));
 }
 
@@ -224,11 +302,21 @@ type SlotProps<T> = {
 /**
  * 一段留着的聊天。藏着时外壳重渲不会传进来（`memo`：值和可见性都没变就跳过），看得见时照常跟着外壳画。
  */
-const KeptSlotView = memo(KeptSlotInner, (a, b) => !b.visible && !a.visible && a.value === b.value && a.slotKey === b.slotKey) as <T>(
-  p: SlotProps<T>,
-) => ReactNode;
+const KeptSlotView = memo(
+  KeptSlotInner,
+  (a, b) =>
+    !b.visible && !a.visible && a.value === b.value && a.slotKey === b.slotKey,
+) as <T>(p: SlotProps<T>) => ReactNode;
 
-function KeptSlotInner<T>({ entryId, slotKey, value, visible, switching = false, render, report }: SlotProps<T>) {
+function KeptSlotInner<T>({
+  entryId,
+  slotKey,
+  value,
+  visible,
+  switching = false,
+  render,
+  report,
+}: SlotProps<T>) {
   const [epoch, setEpoch] = useState(0);
   const [wasVisible, setWasVisible] = useState(visible);
   if (visible !== wasVisible) {
@@ -322,11 +410,16 @@ function KeptSlotInner<T>({ entryId, slotKey, value, visible, switching = false,
     if (!visible) {
       if (first) return;
       savedScroll.current.clear();
-      for (const h of scrollHandlers.current) savedScroll.current.set(h, h.save());
+      for (const h of scrollHandlers.current)
+        savedScroll.current.set(h, h.save());
       for (const s of scrollers.current) {
         if (!el.contains(s)) continue;
         tops.current.set(s, s.scrollTop);
-        if (s.scrollHeight > 0 && s.scrollHeight - s.scrollTop - s.clientHeight <= 2) pinned.current.add(s);
+        if (
+          s.scrollHeight > 0 &&
+          s.scrollHeight - s.scrollTop - s.clientHeight <= 2
+        )
+          pinned.current.add(s);
         else pinned.current.delete(s);
       }
       report.current(entryId, el.getElementsByTagName("*").length);
@@ -335,7 +428,8 @@ function KeptSlotInner<T>({ entryId, slotKey, value, visible, switching = false,
     if (first) return;
     // 变回看得见（绘制前）：页面自己接管的交给它；否则离开时贴底的追到底（藏着期间流进来的回答），没贴底的回到离开时的位置。
     if (scrollHandlers.current.size > 0) {
-      for (const [h, saved] of savedScroll.current) if (scrollHandlers.current.has(h)) h.restore(saved);
+      for (const [h, saved] of savedScroll.current)
+        if (scrollHandlers.current.has(h)) h.restore(saved);
       return;
     }
     for (const s of scrollers.current) {
@@ -343,7 +437,8 @@ function KeptSlotInner<T>({ entryId, slotKey, value, visible, switching = false,
       if (pinned.current.has(s)) s.scrollTop = s.scrollHeight;
       else {
         const saved = tops.current.get(s);
-        if (saved !== undefined && Math.abs(s.scrollTop - saved) >= 1) s.scrollTop = saved;
+        if (saved !== undefined && Math.abs(s.scrollTop - saved) >= 1)
+          s.scrollTop = saved;
       }
     }
   }, [visible]);
@@ -355,10 +450,14 @@ function KeptSlotInner<T>({ entryId, slotKey, value, visible, switching = false,
       const target = event.target;
       if (!(target instanceof Element) || !el.contains(target)) return;
       const saved = tops.current.get(target);
-      if (saved !== undefined && Math.abs(target.scrollTop - saved) >= 1) target.scrollTop = saved;
+      if (saved !== undefined && Math.abs(target.scrollTop - saved) >= 1)
+        target.scrollTop = saved;
     };
     el.addEventListener("scroll", hold, { capture: true, passive: true });
-    const timer = window.setTimeout(() => el.removeEventListener("scroll", hold, { capture: true }), KEPT_SCROLL_HOLD_MS);
+    const timer = window.setTimeout(
+      () => el.removeEventListener("scroll", hold, { capture: true }),
+      KEPT_SCROLL_HOLD_MS,
+    );
     return () => {
       window.clearTimeout(timer);
       el.removeEventListener("scroll", hold, { capture: true });
@@ -376,7 +475,9 @@ function KeptSlotInner<T>({ entryId, slotKey, value, visible, switching = false,
         position: "absolute",
         top: 0,
         left: 0,
-        ...(frozen ? { flex: "none", width: frozen.width, height: frozen.height } : { width: "100%", height: "100%" }),
+        ...(frozen
+          ? { flex: "none", width: frozen.width, height: frozen.height }
+          : { width: "100%", height: "100%" }),
       };
 
   return (
@@ -393,7 +494,9 @@ function KeptSlotInner<T>({ entryId, slotKey, value, visible, switching = false,
     >
       <KeptSlotContext.Provider value={slot}>
         <KeptVisibleContext.Provider value={visible}>
-          <KeptVisibilityContext.Provider value={visibility}>{render.current(value, { visible, epoch })}</KeptVisibilityContext.Provider>
+          <KeptVisibilityContext.Provider value={visibility}>
+            {render.current(value, { visible, epoch })}
+          </KeptVisibilityContext.Provider>
         </KeptVisibleContext.Provider>
       </KeptSlotContext.Provider>
     </div>

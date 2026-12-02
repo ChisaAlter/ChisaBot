@@ -1,10 +1,11 @@
 import { useCallback, useSyncExternalStore } from "react";
+import { isBotDeleted, useIsBotDeleted } from "@/lib/agents/deleted-guard";
 import { useKeptVisible } from "@/lib/kept-visible";
 import {
   CONTROL_UNREACHABLE_ZH,
   type ComputerControlKind,
-  cancelControl,
   type ControlState,
+  cancelControl,
   onControlRequestOk,
   readControlStatus,
   releaseControl,
@@ -12,11 +13,11 @@ import {
 } from "./control";
 import {
   browserControlTabsEnv,
+  CONTROL_LEADER_TIMEOUT_MS,
   type ControlTabMessage,
   type ControlTabs,
   type ControlTabsEnv,
   type ControlTabsHandlers,
-  CONTROL_LEADER_TIMEOUT_MS,
   controlTabsScope,
   createControlTabs,
 } from "./control-tabs";
@@ -29,7 +30,12 @@ type Snapshot = {
   /** CB-103：无 / 直播 / 用户接管 / 连不上；还没读到过是 null。 */
   state: ComputerControlKind | null;
 };
-const EMPTY: Snapshot = { control: null, busy: false, problem: null, state: null };
+const EMPTY: Snapshot = {
+  control: null,
+  busy: false,
+  problem: null,
+  state: null,
+};
 
 /** 接管 / 交还之后的状态：以返回的 holder 为准，直播与否沿用上一次读到的。 */
 function kindAfter(
@@ -120,7 +126,11 @@ export function createControlStore(
     tabs.post({
       k: "snap",
       snap: withProblem
-        ? { control: snapshot.control, state: snapshot.state, problem: snapshot.problem }
+        ? {
+            control: snapshot.control,
+            state: snapshot.state,
+            problem: snapshot.problem,
+          }
         : { control: snapshot.control, state: snapshot.state },
     });
   };
@@ -128,6 +138,7 @@ export function createControlStore(
   let failures = 0;
   let retryAt = 0;
   const refresh = async () => {
+    if (isBotDeleted(computerId)) return;
     const mine = version;
     reading?.abort();
     const abort = new AbortController();
@@ -136,7 +147,13 @@ export function createControlStore(
       () => ({ kind: "unreachable", reason: "network" }) as const,
     );
     if (reading === abort) reading = undefined;
-    if (abort.signal.aborted || mine !== version || snapshot.busy) return;
+    if (
+      abort.signal.aborted ||
+      mine !== version ||
+      snapshot.busy ||
+      isBotDeleted(computerId)
+    )
+      return;
     if (read.kind === "unreachable") {
       failures++;
       const delay = controlRetryDelay(failures);
@@ -175,7 +192,8 @@ export function createControlStore(
   const disposeWhenUnused = () =>
     queueMicrotask(() => {
       if (!listeners.size && !snapshot.busy)
-        for (const [key, value] of stores) if (value === store) stores.delete(key);
+        for (const [key, value] of stores)
+          if (value === store) stores.delete(key);
     });
   const change = async (action: Action): Promise<boolean> => {
     if (snapshot.busy || snapshot.control?.transitioning) return false;
@@ -190,7 +208,9 @@ export function createControlStore(
       try {
         const taken = await takeControl(computerId);
         requestId = taken?.request?.id;
-        const next = requestId ? await releaseControl(computerId, requestId) : null;
+        const next = requestId
+          ? await releaseControl(computerId, requestId)
+          : null;
         publish({
           control: next ?? taken ?? control,
           state: kindAfter(next ?? taken ?? control, snapshot.state),
@@ -252,7 +272,10 @@ export function createControlStore(
     }
   };
   const wake = () => {
-    if (active > 0 && ((makeTabs && !tabs) || (leading && timer === undefined))) {
+    if (
+      active > 0 &&
+      ((makeTabs && !tabs) || (leading && timer === undefined))
+    ) {
       failures = 0;
       retryAt = 0;
       clearRetry();
@@ -270,7 +293,7 @@ export function createControlStore(
     if (active > 0 && !snapshot.busy && !reading) void refresh();
   };
   const startPolling = () => {
-    if (timer !== undefined) return;
+    if (timer !== undefined || isBotDeleted(computerId)) return;
     if (!snapshot.busy && active > 0) void refresh();
     timer = clock.setInterval(() => {
       // 退避期间由 retryTimer 负责，这一拍不读；但告诉跟随标签主还活着（结果不旧）。
@@ -376,7 +399,13 @@ export function createControlStore(
       if (onScreen) {
         active++;
         // 第一个看得见的订阅者（含藏着之后回来的）：马上补读一次，不等下一拍。
-        if (leading && active === 1 && timer !== undefined && !snapshot.busy && !reading)
+        if (
+          leading &&
+          active === 1 &&
+          timer !== undefined &&
+          !snapshot.busy &&
+          !reading
+        )
           void refresh();
       }
       if (leading) startPolling();
@@ -408,9 +437,12 @@ export function createControlStore(
 }
 /** CB-107：当前登录账号；锁名、频道名、store 都按它隔离。 */
 let controlAccount: string | null = null;
-let tabsEnv: ((clock: ControlClock) => ControlTabsEnv) | null = browserControlTabsEnv;
+let tabsEnv: ((clock: ControlClock) => ControlTabsEnv) | null =
+  browserControlTabsEnv;
 /** 测试用：换掉浏览器环境（假锁 / 假频道），传 null 等于不支持（每个标签自己轮询）。 */
-export function setControlTabsEnv(env: ((clock: ControlClock) => ControlTabsEnv) | null) {
+export function setControlTabsEnv(
+  env: ((clock: ControlClock) => ControlTabsEnv) | null,
+) {
   tabsEnv = env;
 }
 /** 登录后 / 切账号 / 退出时调用：换账号就把上一个账号的 store 和频道全关掉。 */
@@ -436,13 +468,24 @@ function makeStore(computerId: string) {
     env ? (handlers) => createControlTabs(scope, handlers, env) : undefined,
   );
 }
+/** 立即停止并销毁指定 Bot 对应的控制轮询 store（删 Bot 时由前端清理入口调用）。 */
+export function disposeComputerControl(computerId: string) {
+  const keys: string[] = [];
+  for (const [key, store] of stores) {
+    if (key === computerId || key.endsWith(`:${computerId}`)) {
+      store.dispose();
+      keys.push(key);
+    }
+  }
+  for (const key of keys) stores.delete(key);
+}
+
 /** 窗口回焦 / 重新联网 / 同一 bot 别的请求成功：叫醒对应的 store。 */
 export function wakeControl(computerId?: string) {
   if (computerId) {
     for (const [key, store] of stores)
       if (key === computerId || key.endsWith(`:${computerId}`)) store.wake();
-  }
-  else for (const store of stores.values()) store.wake();
+  } else for (const store of stores.values()) store.wake();
 }
 /*
  * 记住接上监听时的是哪个页面（window.document），而不是一个布尔值：浏览器里页面不会换，两者等价；但测试里
@@ -493,18 +536,21 @@ onControlRequestOk((computerId) => wakeControl(computerId));
 const noSubscription = () => () => undefined;
 const emptySnapshot = () => EMPTY;
 export function useComputerControl(computerId: string, enabled = true) {
+  const deleted = useIsBotDeleted(computerId);
+  const active = enabled && Boolean(computerId) && !deleted;
   const key = storeKey(computerId);
-  let store = enabled ? stores.get(key) : undefined;
-  if (enabled && !store) {
+  let store = active ? stores.get(key) : undefined;
+  if (active && !store) {
     listenForWake();
     store = makeStore(computerId);
     stores.set(key, store);
-  } else if (enabled && store) {
+  } else if (active && store) {
     store.sync?.();
   }
   const onScreen = useKeptVisible();
   const subscribe = useCallback(
-    (listener: () => void) => (store ? store.subscribe(listener, onScreen) : noSubscription()),
+    (listener: () => void) =>
+      store ? store.subscribe(listener, onScreen) : noSubscription(),
     [store, onScreen],
   );
   const snapshot = useSyncExternalStore(

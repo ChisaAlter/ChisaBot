@@ -1,4 +1,5 @@
 import { queryOptions } from "@tanstack/react-query";
+import { isBotDeleted } from "@/lib/agents/deleted-guard";
 import { client, tryClient } from "@/lib/client";
 
 /** A component as the Admin surface sees it: its state, its versions and who is held back from it. */
@@ -53,7 +54,7 @@ export function componentListQueryOptions() {
 export function agentComponentsQueryOptions(agentId: string | undefined) {
   return queryOptions({
     queryKey: componentKeys.forAgent(agentId ?? ""),
-    enabled: Boolean(agentId),
+    enabled: Boolean(agentId) && !isBotDeleted(agentId),
     refetchInterval: 45_000,
     refetchIntervalInBackground: false,
     // 切机器人再切回来不立刻重读（DESIGN.md §83）：低频管理配置，服务端执行期本就强校验授权。

@@ -1,5 +1,6 @@
 import type { Message } from "@ag-ui/core";
 import { MessageSchema } from "@ag-ui/core/schemas";
+import { isBotDeleted } from "@/lib/agents/deleted-guard";
 import { tryClient } from "@/lib/client";
 import { applyStoredAnswer, type StoredSync } from "./thread-sync";
 
@@ -226,6 +227,7 @@ async function readStoredSnapshot(
   request: (path: string) => Promise<Response>,
   options: { tail?: number; from?: string } = {},
 ): Promise<StoredSnapshot | null> {
+  if (isBotDeleted(agentId)) return null;
   const key = `${agentId ?? ""}\n${threadId}\n${options.from ?? ""}`;
   let base = storedSyncs.get(key) ?? null;
   for (;;) {
@@ -385,6 +387,7 @@ export async function readEarlierThreadMessages(
   };
 
   try {
+    if (isBotDeleted(agentId)) return unavailable;
     const read = async (): Promise<StoredThreadPage> => {
       const params = new URLSearchParams();
       params.set("agentId", agentId);
