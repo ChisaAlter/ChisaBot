@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { Database } from "../src/db/client";
 import {
   dropTombstoned,
@@ -93,4 +95,45 @@ describe("dropTombstoned", () => {
     expect(dropTombstoned(list, new Set(["x"]))).toBe(list);
     expect(dropTombstoned(list, new Set(["a"]))).toEqual([{ id: "b" }]);
   });
+});
+
+function walkTsFiles(dir: string): string[] {
+  const out: string[] = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      out.push(...walkTsFiles(full));
+    } else if (entry.isFile() && entry.name.endsWith(".ts")) {
+      out.push(full);
+    }
+  }
+  return out;
+}
+
+test("PostgreSQL sequence::text AS sequence 查询禁止裸 ORDER BY sequence 别名遮蔽排序", () => {
+  const serverRoot = join(import.meta.dir, "..");
+  const files = [
+    ...walkTsFiles(join(serverRoot, "src")),
+    ...walkTsFiles(join(serverRoot, "tests")),
+  ];
+  const violations: string[] = [];
+  for (const file of files) {
+    if (file === import.meta.path) continue;
+    const text = readFileSync(file, "utf8");
+    const aliasRe = /sequence::text\s+AS\s+sequence\b/gi;
+    let match = aliasRe.exec(text);
+    while (match !== null) {
+      const rest = text.slice(match.index);
+      const endOfStatement = rest.search(/[`;]/);
+      const sqlChunk =
+        endOfStatement >= 0
+          ? rest.slice(0, endOfStatement)
+          : rest.slice(0, 500);
+      if (/\bORDER\s+BY\s+sequence\b/i.test(sqlChunk)) {
+        violations.push(file);
+      }
+      match = aliasRe.exec(text);
+    }
+  }
+  expect(violations).toEqual([]);
 });

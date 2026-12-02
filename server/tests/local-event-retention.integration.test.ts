@@ -346,7 +346,7 @@ describe("CB-031 local event retention PostgreSQL integration", () => {
       `SELECT sequence::text AS sequence, run_id, event->>'type' AS type
        FROM chisabot_local_events
        WHERE thread_id = $1
-       ORDER BY sequence ASC`,
+       ORDER BY chisabot_local_events.sequence ASC`,
       [threadId],
     );
     const r1Types = remainingEvents
