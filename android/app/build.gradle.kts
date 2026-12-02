@@ -1,11 +1,18 @@
+import java.io.File
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.serialization")
 }
 
+apply(from = rootProject.file("nsh-tasks.gradle.kts"))
+
 // 签名只从环境变量读（CI 用仓库 Secrets 解出 keystore）；没有就产出未签名的 release APK。
 val ksFile = System.getenv("ANDROID_KEYSTORE_FILE")?.takeIf { it.isNotBlank() && file(it).exists() }
+
+// 默认主线构建维持 minSdk=24 / WebScreen / 零 nsh*.aar；显式传 -Pchisabot.enableNsh=true 才启用 NSH 原生聊天层。
+val enableNshNative = providers.gradleProperty("chisabot.enableNsh").orNull?.equals("true", ignoreCase = true) == true
 
 // 构建期默认值（CI 从仓库变量写入；都为空 = 通用版：首次运行让用户填自己的服务器地址）。
 fun env(name: String) = System.getenv(name)?.trim().orEmpty()
@@ -22,7 +29,7 @@ android {
 
     defaultConfig {
         applicationId = "cn.ayase.chisabot"
-        minSdk = 24
+        minSdk = if (enableNshNative) 26 else 24
         targetSdk = 34
         versionCode = 388        // 只增不减（已安装的 Android 按它判断更新）；2026-10-12 版本号重置为 0.1.0 时从 206 接着往上
         versionName = "0.1.208"
@@ -31,8 +38,21 @@ android {
         // http 只放行局域网 / 环回地址（GatewayAuth.normalize → privateHost）；ALLOW_LOCAL_HTTP 现在只控制登录页
         // 「直接打开（无登录网关的服务器）」按钮，不再决定 http 白名单。
         buildConfigField("boolean", "ALLOW_LOCAL_HTTP", "false")
+        buildConfigField("boolean", "NSH_ENABLED", enableNshNative.toString())
         resourceConfigurations += setOf("zh", "en")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    sourceSets {
+        getByName("main") {
+            if (enableNshNative) {
+                java.srcDir("src/nsh/java")
+                // buildNshBundle 输出到 generated/assets/nsh/，挂到上一级目录使 APK 内路径为 nsh/bundle.nshc（匹配 loadAssetBundle("nsh")）。
+                assets.srcDir(layout.buildDirectory.dir("generated/assets"))
+            } else {
+                java.srcDir("src/webOnly/java")
+            }
+        }
     }
 
     signingConfigs {
@@ -98,6 +118,27 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-tooling")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.6.3")
+
+    if (enableNshNative) {
+        @Suppress("UNCHECKED_CAST")
+        val resolveNshAndroidAar = project.extra["resolveNshAndroidAar"] as (File, File, Boolean, (String) -> Unit) -> File
+        val nshToolchainFile = rootProject.file("nsh/toolchain.json")
+        val debugNshAar by lazy {
+            resolveNshAndroidAar(gradle.gradleUserHomeDir, nshToolchainFile, false) { logger.lifecycle(it) }
+        }
+        val releaseNshAar by lazy {
+            resolveNshAndroidAar(gradle.gradleUserHomeDir, nshToolchainFile, true) { logger.lifecycle(it) }
+        }
+        debugImplementation(files(providers.provider { debugNshAar }))
+        releaseImplementation(files(providers.provider { releaseNshAar }))
+    }
 }
 
-apply(from = rootProject.file("nsh-tasks.gradle.kts"))
+if (enableNshNative) {
+    val buildNshBundleTask = tasks.named("buildNshBundle")
+    tasks.matching { task ->
+        (task.name.startsWith("merge") || task.name.startsWith("generate")) && task.name.endsWith("Assets")
+    }.configureEach {
+        dependsOn(buildNshBundleTask)
+    }
+}

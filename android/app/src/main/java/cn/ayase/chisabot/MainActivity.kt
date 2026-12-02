@@ -19,16 +19,21 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.lifecycle.lifecycleScope
 import cn.ayase.chisabot.ui.ChisaTheme
 import cn.ayase.chisabot.ui.LoginScreen
+import cn.ayase.chisabot.ui.NshChatScreen
 import cn.ayase.chisabot.ui.SkyBackground
 import cn.ayase.chisabot.ui.WebScreen
 import com.journeyapps.barcodescanner.ScanContract
@@ -147,23 +152,31 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun App() {
         val screen = vm.screen
+        val keepNshAlive = shouldKeepNshLayerAlive(BuildConfig.NSH_ENABLED, vm.stack)
         BackHandler(enabled = vm.stack.size > 1) { vm.back() }
-        AnimatedContent(
-            targetState = screen,
-            transitionSpec = {
-                val forward = vm.stack.size >= 2 && targetState == vm.stack.last() && initialState != targetState && targetState !is Screen.Login && targetState !is Screen.Bots
-                if (forward) (slideInHorizontally(tween(260)) { it / 6 } + fadeIn(tween(220))) togetherWith fadeOut(tween(160))
-                else fadeIn(tween(220)) togetherWith (slideOutHorizontally(tween(240)) { it / 6 } + fadeOut(tween(180)))
-            },
-            label = "screen",
-        ) { s ->
-            when (s) {
-                Screen.Login -> LoginScreen(vm, this@MainActivity)
-                Screen.Bots -> WebScreen(vm, "/", "ChisaBot")
-                Screen.Settings -> WebScreen(vm, "/settings", "设置")
-                is Screen.Chat -> WebScreen(vm, "/channel/new?agent=${s.bot.id}", s.bot.name)
-                is Screen.Panels -> WebScreen(vm, "/channel/new?agent=${s.bot.id}", s.bot.name)
-                is Screen.Web -> WebScreen(vm, s.path, s.title)
+        Box(Modifier.fillMaxSize()) {
+            if (keepNshAlive) {
+                key(vm.origin(), vm.nshSessionEpoch) {
+                    NshChatScreen(vm, active = screen is Screen.Bots)
+                }
+            }
+            AnimatedContent(
+                targetState = screen,
+                transitionSpec = {
+                    val forward = vm.stack.size >= 2 && targetState == vm.stack.last() && initialState != targetState && targetState !is Screen.Login && targetState !is Screen.Bots
+                    if (forward) (slideInHorizontally(tween(260)) { it / 6 } + fadeIn(tween(220))) togetherWith fadeOut(tween(160))
+                    else fadeIn(tween(220)) togetherWith (slideOutHorizontally(tween(240)) { it / 6 } + fadeOut(tween(180)))
+                },
+                label = "screen",
+            ) { s ->
+                when (s) {
+                    Screen.Login -> LoginScreen(vm, this@MainActivity)
+                    Screen.Bots -> if (BuildConfig.NSH_ENABLED) Box(Modifier.fillMaxSize()) else WebScreen(vm, "/", "ChisaBot")
+                    Screen.Settings -> WebScreen(vm, "/settings", "设置")
+                    is Screen.Chat -> WebScreen(vm, "/channel/new?agent=${s.bot.id}", s.bot.name)
+                    is Screen.Panels -> WebScreen(vm, "/channel/new?agent=${s.bot.id}", s.bot.name)
+                    is Screen.Web -> WebScreen(vm, s.path, s.title)
+                }
             }
         }
         pairPrompt?.let { link ->

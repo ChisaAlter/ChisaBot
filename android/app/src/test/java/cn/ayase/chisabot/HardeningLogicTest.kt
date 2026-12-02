@@ -4,14 +4,20 @@ import android.media.AudioDeviceInfo
 import android.os.Build
 import cn.ayase.chisabot.ui.cleanupStaleCameraCache
 import cn.ayase.chisabot.ui.shouldUsePublicDownloadsDir
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.net.URL
 import java.nio.file.Files
 
 class HardeningLogicTest {
@@ -193,5 +199,263 @@ class HardeningLogicTest {
         )
 
         assertNull(selectPreferredCommunicationDeviceType(emptyList(), speakerphoneOn = true))
+    }
+
+    // ---- PR 2B: Updater minSdk 兼容性守卫 ----
+
+    @Test
+    fun updaterParseManifestReadsOptionalMinSdkAndResolvesRelativeUrl() {
+        val feed = URL("https://github.com/org/repo/releases/latest/download/chisabot-android.json")
+        val withMinSdk = parseReleaseManifest(
+            """{"version":"0.1.209","versionCode":389,"minSdk":26,"url":"ChisaBot-Android-0.1.209.apk","sha256":"ABCDEF","notes":"NSH update"}""",
+            feed,
+        )
+        assertEquals("0.1.209", withMinSdk.version)
+        assertEquals(389, withMinSdk.code)
+        assertEquals(26, withMinSdk.minSdk)
+        assertEquals("https://github.com/org/repo/releases/latest/download/ChisaBot-Android-0.1.209.apk", withMinSdk.url)
+        assertEquals("abcdef", withMinSdk.sha256)
+        assertEquals("NSH update", withMinSdk.notes)
+
+        val legacyWithoutMinSdk = parseReleaseManifest(
+            """{"version":"0.1.208","versionCode":388,"url":"https://github.com/org/repo/releases/download/v0.1.208/ChisaBot-Android-0.1.208.apk","sha256":"1234"}""",
+            feed,
+        )
+        assertNull(legacyWithoutMinSdk.minSdk)
+        assertEquals("", legacyWithoutMinSdk.notes)
+
+        val explicitNullMinSdk = parseReleaseManifest(
+            """{"version":"0.1.208","versionCode":388,"minSdk":null,"url":"ChisaBot-Android-0.1.208.apk","sha256":"1234"}""",
+            feed,
+        )
+        assertNull(explicitNullMinSdk.minSdk)
+    }
+
+    @Test
+    fun updaterParseManifestRejectsInvalidMinSdkAndUnsafeFields() {
+        val feed = URL("https://github.com/org/repo/releases/latest/download/chisabot-android.json")
+        for (badJson in listOf(
+            """{"version":"0.1.209","versionCode":389,"minSdk":0,"url":"a.apk","sha256":"aa"}""",
+            """{"version":"0.1.209","versionCode":389,"minSdk":-1,"url":"a.apk","sha256":"aa"}""",
+            """{"version":"0.1.209","versionCode":389,"minSdk":"26","url":"a.apk","sha256":"aa"}""",
+            """{"version":"0.1.209","versionCode":389,"minSdk":true,"url":"a.apk","sha256":"aa"}""",
+            """{"version":"0.1.209","versionCode":389,"minSdk":26.5,"url":"a.apk","sha256":"aa"}""",
+            """{"version":"0.1.209","versionCode":389,"minSdk":26,"url":"http://evil.example.com/a.apk","sha256":"aa"}""",
+            """{"version":"../evil","versionCode":389,"minSdk":26,"url":"a.apk","sha256":"aa"}""",
+            """{"version":"0.1.209","versionCode":0,"minSdk":26,"url":"a.apk","sha256":"aa"}""",
+            """{"version":"0.1.209","versionCode":389,"minSdk":26,"url":"   ","sha256":"aa"}""",
+            """{"version":"0.1.209","versionCode":389,"minSdk":26,"url":"a.apk","sha256":"   "}""",
+            """not-json""",
+        )) {
+            try {
+                parseReleaseManifest(badJson, feed)
+                fail("Expected manifest rejection for: $badJson")
+            } catch (_: IllegalArgumentException) {
+                // expected
+            }
+        }
+    }
+
+    @Test
+    fun updaterCompatibilityEnforcesMinSdkGuard() {
+        val releaseApi26 = Updater.Release(
+            version = "0.1.209",
+            code = 389,
+            url = "https://github.com/org/repo/releases/download/v0.1.209/ChisaBot-Android-0.1.209.apk",
+            sha256 = "abcd",
+            notes = "",
+            minSdk = 26,
+        )
+        assertEquals(
+            ReleaseCompatibility.UpToDate,
+            evaluateReleaseCompatibility(releaseApi26, currentVersionCode = 389, deviceSdkInt = 24),
+        )
+        assertEquals(
+            ReleaseCompatibility.UnsupportedSdk(requiredMinSdk = 26, deviceSdkInt = 24),
+            evaluateReleaseCompatibility(releaseApi26, currentVersionCode = 388, deviceSdkInt = 24),
+        )
+        assertEquals(
+            ReleaseCompatibility.UnsupportedSdk(requiredMinSdk = 26, deviceSdkInt = 25),
+            evaluateReleaseCompatibility(releaseApi26, currentVersionCode = 388, deviceSdkInt = 25),
+        )
+        assertEquals(
+            ReleaseCompatibility.Compatible,
+            evaluateReleaseCompatibility(releaseApi26, currentVersionCode = 388, deviceSdkInt = 26),
+        )
+        assertEquals(
+            ReleaseCompatibility.Compatible,
+            evaluateReleaseCompatibility(releaseApi26, currentVersionCode = 388, deviceSdkInt = 34),
+        )
+
+        val legacyRelease = releaseApi26.copy(minSdk = null)
+        assertEquals(
+            ReleaseCompatibility.Compatible,
+            evaluateReleaseCompatibility(legacyRelease, currentVersionCode = 388, deviceSdkInt = 24),
+        )
+
+        val message = unsupportedSdkMessage("0.1.209", 26)
+        assertTrue(message.contains("0.1.209") && message.contains("API 26") && message.contains("过低"))
+    }
+
+    // ---- PR 2B: NSH Kotlin 信任边界（能力收紧 / Cookie 同源 / 路径 / OpenUrl） ----
+
+    @Test
+    fun nshGrantedCapabilitiesPinsSingleHostAndFailsClosed() {
+        val jsonText = buildNshGrantedCapabilitiesJson("https://Chat.Example.COM:8443")
+        assertNotNull(jsonText)
+        val parsed = Json.parseToJsonElement(jsonText!!) as JsonObject
+        val hosts = ((parsed["network"] as JsonObject)["hosts"] as JsonArray).map { (it as JsonPrimitive).content }
+        val hostChannels = (parsed["host"] as JsonArray).map { (it as JsonPrimitive).content }
+        val httpsOpenUrlSchemes = ((parsed["openUrl"] as JsonObject)["schemes"] as JsonArray).map { (it as JsonPrimitive).content }
+        assertEquals(listOf("chat.example.com"), hosts)
+        assertFalse(hosts.contains("*"))
+        assertEquals(listOf("chisabot.auth.*", "chisabot.nav.*"), hostChannels)
+        assertEquals(listOf("https", "mailto"), httpsOpenUrlSchemes)
+
+        val lanJson = buildNshGrantedCapabilitiesJson("http://192.168.1.5:3000/")
+        assertNotNull(lanJson)
+        val lanParsed = Json.parseToJsonElement(lanJson!!) as JsonObject
+        val lanHosts = ((lanParsed["network"] as JsonObject)["hosts"] as JsonArray)
+            .map { (it as JsonPrimitive).content }
+        val lanOpenUrlSchemes = ((lanParsed["openUrl"] as JsonObject)["schemes"] as JsonArray)
+            .map { (it as JsonPrimitive).content }
+        assertEquals(listOf("192.168.1.5"), lanHosts)
+        assertEquals(listOf("https", "http", "mailto"), lanOpenUrlSchemes)
+
+        val ipv6Json = buildNshGrantedCapabilitiesJson("http://[::1]:3000")
+        assertNotNull(ipv6Json)
+        val ipv6Parsed = Json.parseToJsonElement(ipv6Json!!) as JsonObject
+        val ipv6Hosts = ((ipv6Parsed["network"] as JsonObject)["hosts"] as JsonArray)
+            .map { (it as JsonPrimitive).content }
+        val ipv6OpenUrlSchemes = ((ipv6Parsed["openUrl"] as JsonObject)["schemes"] as JsonArray)
+            .map { (it as JsonPrimitive).content }
+        assertEquals(listOf("[::1]"), ipv6Hosts)
+        assertEquals(listOf("https", "http", "mailto"), ipv6OpenUrlSchemes)
+
+        for (bad in listOf(
+            null,
+            "",
+            "   ",
+            "*",
+            "https://*",
+            "https://*.example.com",
+            "ftp://chat.example.com",
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "https://user:pass@chat.example.com",
+            "https://@chat.example.com",
+            "https://chat.example.com:",
+            "https://chat.example.com:70000",
+            "https://chat.example.com/extra",
+            "https://chat.example.com?q=1",
+            "https://chat.example.com#frag",
+            "https://chat.example.com\r\n",
+        )) {
+            assertNull("Expected fail-closed null for origin=$bad", buildNshGrantedCapabilitiesJson(bad))
+        }
+    }
+
+    @Test
+    fun nshCookieOriginValidationEnforcesStrictSameOrigin() {
+        assertTrue(isCookieOriginAllowed("https://chat.example.com", "https://chat.example.com"))
+        assertTrue(isCookieOriginAllowed("HTTPS://Chat.Example.COM:443/", "https://chat.example.com"))
+        assertTrue(isCookieOriginAllowed("http://192.168.1.5:80", "http://192.168.1.5/"))
+        assertTrue(isCookieOriginAllowed("https://chat.example.com:8443", "https://chat.example.com:8443/"))
+        assertTrue(isCookieOriginAllowed("http://[::1]:3000", "http://[::1]:3000"))
+
+        assertFalse(isCookieOriginAllowed("http://chat.example.com", "https://chat.example.com"))
+        assertFalse(isCookieOriginAllowed("https://chat.example.com:8443", "https://chat.example.com"))
+        assertFalse(isCookieOriginAllowed("https://evil.example.com", "https://chat.example.com"))
+        assertFalse(isCookieOriginAllowed("https://chat.example.com.evil.net", "https://chat.example.com"))
+        assertFalse(isCookieOriginAllowed("https://user:pass@chat.example.com", "https://chat.example.com"))
+        assertFalse(isCookieOriginAllowed("https://chat.example.com/other", "https://chat.example.com"))
+        assertFalse(isCookieOriginAllowed("https://chat.example.com?x=1", "https://chat.example.com"))
+        assertFalse(isCookieOriginAllowed("javascript:alert(1)", "https://chat.example.com"))
+        assertFalse(isCookieOriginAllowed(null, "https://chat.example.com"))
+        assertFalse(isCookieOriginAllowed("https://chat.example.com", null))
+    }
+
+    @Test
+    fun nshWebFallbackPathAllowsOnlySingleSlashRelativePaths() {
+        assertEquals("/", normalizeWebFallbackPath("/"))
+        assertEquals("/channel/ch_1", normalizeWebFallbackPath(" /channel/ch_1 "))
+        assertEquals("/channel/new?agent=bot_1", normalizeWebFallbackPath("/channel/new?agent=bot_1"))
+        assertEquals("/settings#appearance", normalizeWebFallbackPath("/settings#appearance"))
+
+        for (bad in listOf(
+            null,
+            "",
+            "   ",
+            "channel/1",
+            "//evil.com/phish",
+            "/\\evil.com/phish",
+            "/channel\\evil",
+            "https://chat.example.com/channel/1",
+            "javascript:alert(1)",
+            "/channel/1\r\nSet-Cookie: a=b",
+            "/channel/1\nfoo",
+            "/channel/1\u0000",
+        )) {
+            assertNull("Expected null for path=$bad", normalizeWebFallbackPath(bad))
+        }
+    }
+
+    @Test
+    fun nshOpenUrlClassifiesSameOriginExternalHttpsMailtoAndRejectsDangerous() {
+        val active = "https://chat.example.com"
+        assertEquals(
+            OpenUrlDecision.OpenInWebView("/channel/c1?tab=2#end"),
+            classifyNshOpenUrl("https://chat.example.com/channel/c1?tab=2#end", active),
+        )
+        assertEquals(
+            OpenUrlDecision.OpenInWebView("/"),
+            classifyNshOpenUrl("https://Chat.Example.COM:443", active),
+        )
+        assertEquals(
+            OpenUrlDecision.OpenInWebView("/settings/devices"),
+            classifyNshOpenUrl("/settings/devices", active),
+        )
+        assertEquals(
+            OpenUrlDecision.OpenInWebView("/channel/local"),
+            classifyNshOpenUrl("http://192.168.1.5:3000/channel/local", "http://192.168.1.5:3000"),
+        )
+        assertEquals(
+            OpenUrlDecision.OpenExternalBrowser("https://docs.example.org/guide?a=1"),
+            classifyNshOpenUrl("https://docs.example.org/guide?a=1", active),
+        )
+        assertEquals(
+            OpenUrlDecision.OpenExternalBrowser("https://chat.example.com:8443/other"),
+            classifyNshOpenUrl("https://chat.example.com:8443/other", active),
+        )
+        assertEquals(
+            OpenUrlDecision.OpenExternalBrowser("mailto:support@example.com?subject=Hi"),
+            classifyNshOpenUrl("mailto:support@example.com?subject=Hi", active),
+        )
+
+        for (blocked in listOf(
+            null,
+            "",
+            "   ",
+            "http://external.example.com/page",
+            "http://chat.example.com/downgrade",
+            "javascript:alert(1)",
+            "JAVASCRIPT:alert(1)",
+            "file:///etc/passwd",
+            "content://com.android.contacts/data",
+            "intent://scan/#Intent;end",
+            "data:text/html,<script>alert(1)</script>",
+            "https://user:pass@docs.example.org/",
+            "mailto:",
+            "mailto:   ",
+            "//evil.com/open-redirect",
+            "/\\evil.com/open-redirect",
+            "https://chat.example.com//evil.com",
+            "https://docs.example.org/ok\r\nHeader: bad",
+        )) {
+            assertEquals("Expected Reject for url=$blocked", OpenUrlDecision.Reject, classifyNshOpenUrl(blocked, active))
+        }
+
+        assertEquals(OpenUrlDecision.Reject, classifyNshOpenUrl("/settings", null))
+        assertEquals(OpenUrlDecision.Reject, classifyNshOpenUrl("http://192.168.1.99:3000/a", "http://192.168.1.5:3000"))
     }
 }

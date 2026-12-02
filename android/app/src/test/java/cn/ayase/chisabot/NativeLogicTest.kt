@@ -758,4 +758,28 @@ class NativeLogicTest {
         )
         assertEquals("https://node.ts.net", resolved)
     }
+
+    @Test fun nshInitialScreenAndKeepAlivePolicy() {
+        assertEquals(Screen.Web("/", "ChisaBot"), resolveInitialScreen(nshEnabled = false, startPath = "/"))
+        assertEquals(Screen.Web("/channel/c1", "ChisaBot"), resolveInitialScreen(nshEnabled = false, startPath = "/channel/c1"))
+        assertEquals(Screen.Bots, resolveInitialScreen(nshEnabled = true, startPath = "/"))
+        assertEquals(Screen.Web("/channel/c1", "ChisaBot"), resolveInitialScreen(nshEnabled = true, startPath = "/channel/c1"))
+        assertEquals(Screen.Bots, resolveInitialScreen(nshEnabled = true, startPath = "//evil.com"))
+
+        assertFalse(shouldKeepNshLayerAlive(nshEnabled = false, stack = listOf(Screen.Bots)))
+        assertFalse(shouldKeepNshLayerAlive(nshEnabled = true, stack = listOf(Screen.Login)))
+        assertTrue(shouldKeepNshLayerAlive(nshEnabled = true, stack = listOf(Screen.Bots)))
+        assertTrue(shouldKeepNshLayerAlive(nshEnabled = true, stack = listOf(Screen.Bots, Screen.Web("/channel/c1", "Bot"))))
+        assertTrue(shouldKeepNshLayerAlive(nshEnabled = true, stack = listOf(Screen.Bots, Screen.Settings)))
+        assertFalse(shouldKeepNshLayerAlive(nshEnabled = true, stack = listOf(Screen.Web("/channel/c1", "ChisaBot"))))
+
+        assertEquals(
+            mapOf("agentId" to "bot-1", "agentName" to "Chisa", "channelId" to "ch-1", "threadId" to "th-1"),
+            buildNshChatParams(NshChatTarget("bot-1", "Chisa", "ch-1", "th-1")),
+        )
+        assertEquals(
+            mapOf("agentId" to "bot-1", "agentName" to "Chisa"),
+            buildNshChatParams(NshChatTarget("bot-1", "Chisa", null, "  ")),
+        )
+    }
 }

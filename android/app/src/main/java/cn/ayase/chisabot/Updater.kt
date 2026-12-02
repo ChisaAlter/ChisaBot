@@ -23,13 +23,17 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
+import java.util.Locale
 
 private val SAFE_UPDATE_VERSION_REGEX = Regex("^[0-9A-Za-z][0-9A-Za-z._-]{0,63}$")
 private const val MAX_UPDATE_FEED_BYTES = 1024 * 1024
@@ -83,11 +87,103 @@ private fun readUtf8Bounded(input: InputStream, maxBytes: Int, label: String): S
     return out.toByteArray().toString(Charsets.UTF_8)
 }
 
+internal sealed class ReleaseCompatibility {
+    data object UpToDate : ReleaseCompatibility()
+    data object Compatible : ReleaseCompatibility()
+    data class UnsupportedSdk(val requiredMinSdk: Int, val deviceSdkInt: Int) : ReleaseCompatibility()
+}
+
+private fun requiredManifestString(obj: JsonObject, key: String): String {
+    val primitive = obj[key] as? JsonPrimitive
+    if (primitive == null || !primitive.isString || primitive.content.isBlank()) {
+        throw IllegalArgumentException("更新清单缺少有效的 $key")
+    }
+    return primitive.content
+}
+
+private fun requiredManifestPositiveInt(obj: JsonObject, key: String): Int {
+    val primitive = obj[key] as? JsonPrimitive
+    val value = if (primitive != null && primitive !is JsonNull && !primitive.isString) {
+        primitive.content.toIntOrNull()
+    } else null
+    if (value == null || value <= 0) {
+        throw IllegalArgumentException("更新清单缺少有效的 $key")
+    }
+    return value
+}
+
+private fun optionalManifestMinSdk(obj: JsonObject): Int? {
+    val raw = obj["minSdk"] ?: return null
+    if (raw is JsonNull) return null
+    val primitive = raw as? JsonPrimitive
+        ?: throw IllegalArgumentException("更新清单 minSdk 格式无效")
+    if (primitive.isString) {
+        throw IllegalArgumentException("更新清单 minSdk 必须为整数")
+    }
+    val value = primitive.content.toIntOrNull()
+    if (value == null || value <= 0) {
+        throw IllegalArgumentException("更新清单 minSdk 必须为正整数")
+    }
+    return value
+}
+
+/** 解析并校验更新源 JSON 清单（兼容不含 `minSdk` 的历史清单，但对非法 `minSdk` fail-closed）。 */
+internal fun parseReleaseManifest(text: String, feedUrl: URL): Updater.Release {
+    val obj = runCatching { Json.parseToJsonElement(text) as? JsonObject }.getOrNull()
+        ?: throw IllegalArgumentException("更新清单 JSON 无效")
+    val version = validateUpdateVersion(requiredManifestString(obj, "version"))
+    val code = requiredManifestPositiveInt(obj, "versionCode")
+    val rawUrl = requiredManifestString(obj, "url").trim()
+    val resolvedApkUrl = requireHttpsUpdateUrl(URL(feedUrl, rawUrl).toString(), "更新包地址").toString()
+    val sha256 = requiredManifestString(obj, "sha256").trim().lowercase(Locale.ROOT)
+    val notesEl = obj["notes"]
+    val notes = when {
+        notesEl == null || notesEl is JsonNull -> ""
+        notesEl is JsonPrimitive && notesEl.isString -> notesEl.content
+        else -> ""
+    }
+    val minSdk = optionalManifestMinSdk(obj)
+    return Updater.Release(
+        version = version,
+        code = code,
+        url = resolvedApkUrl,
+        sha256 = sha256,
+        notes = notes,
+        minSdk = minSdk,
+    )
+}
+
+/** 评估更新包相对本机版本号与 Android API 等级的兼容性。 */
+internal fun evaluateReleaseCompatibility(
+    release: Updater.Release,
+    currentVersionCode: Int,
+    deviceSdkInt: Int,
+): ReleaseCompatibility {
+    if (release.code <= currentVersionCode) return ReleaseCompatibility.UpToDate
+    val requiredMinSdk = release.minSdk
+    if (requiredMinSdk != null && deviceSdkInt < requiredMinSdk) {
+        return ReleaseCompatibility.UnsupportedSdk(requiredMinSdk = requiredMinSdk, deviceSdkInt = deviceSdkInt)
+    }
+    return ReleaseCompatibility.Compatible
+}
+
+internal fun unsupportedSdkMessage(version: String, requiredMinSdk: Int): String {
+    val androidLabel = when (requiredMinSdk) {
+        26 -> "Android 8.0（API 26）"
+        27 -> "Android 8.1（API 27）"
+        28 -> "Android 9（API 28）"
+        29 -> "Android 10（API 29）"
+        30 -> "Android 11（API 30）"
+        else -> "Android API $requiredMinSdk"
+    }
+    return "新版本 $version 需要 $androidLabel 及以上系统，当前系统版本过低，无法安装。"
+}
+
 /**
  * APK 在线更新。更新源是一个 JSON（BuildConfig.UPDATE_FEED：构建期 CHISABOT_ANDROID_UPDATE_FEED，
  * 否则 GitHub Releases 的 latest/download/chisabot-android.json；都没有就不检查）：
- * {"version":"0.1.0","versionCode":206,"url":"ChisaBot-Android-0.1.0.apk","sha256":"…","notes":"…"}
- * url 可以是相对地址（相对 latest.json）。versionCode 比本机大才提示；下载后校验 sha256 再交给系统安装器
+ * {"version":"0.1.0","versionCode":206,"minSdk":24,"url":"ChisaBot-Android-0.1.0.apk","sha256":"…","notes":"…"}
+ * url 可以是相对地址（相对 latest.json）。versionCode 比本机大且满足 minSdk 才提示；下载后校验 sha256 再交给系统安装器
  * （同一把签名密钥才能覆盖安装）。
  */
 class Updater(private val activity: Activity) {
@@ -129,7 +225,14 @@ class Updater(private val activity: Activity) {
 
     fun cancel() = close()
 
-    data class Release(val version: String, val code: Int, val url: String, val sha256: String, val notes: String)
+    data class Release(
+        val version: String,
+        val code: Int,
+        val url: String,
+        val sha256: String,
+        val notes: String,
+        val minSdk: Int? = null,
+    )
 
     fun check(silent: Boolean) {
         if (closed || downloading) return
@@ -147,10 +250,16 @@ class Updater(private val activity: Activity) {
             }
             withContext(Dispatchers.Main) {
                 if (!alive()) return@withContext
-                when {
-                    release == null -> if (!silent) toast("检查更新失败")
-                    release.code <= BuildConfig.VERSION_CODE -> if (!silent) toast("已是最新版本 ${BuildConfig.VERSION_NAME}")
-                    else -> prompt(release)
+                if (release == null) {
+                    if (!silent) toast("检查更新失败")
+                    return@withContext
+                }
+                when (val compat = evaluateReleaseCompatibility(release, BuildConfig.VERSION_CODE, Build.VERSION.SDK_INT)) {
+                    ReleaseCompatibility.UpToDate -> if (!silent) toast("已是最新版本 ${BuildConfig.VERSION_NAME}")
+                    is ReleaseCompatibility.UnsupportedSdk -> if (!silent) {
+                        toast(unsupportedSdkMessage(release.version, compat.requiredMinSdk))
+                    }
+                    ReleaseCompatibility.Compatible -> prompt(release)
                 }
             }
         }
@@ -179,16 +288,7 @@ class Updater(private val activity: Activity) {
         } finally {
             conn.disconnect()
         }
-        val j = JSONObject(text)
-        val version = validateUpdateVersion(j.getString("version"))
-        val resolvedApkUrl = requireHttpsUpdateUrl(URL(feed, j.getString("url")).toString(), "更新包地址").toString()
-        return Release(
-            version = version,
-            code = j.getInt("versionCode"),
-            url = resolvedApkUrl,
-            sha256 = j.getString("sha256").lowercase(),
-            notes = j.optString("notes", ""),
-        )
+        return parseReleaseManifest(text, feed)
     }
 
     private fun prompt(r: Release) {
@@ -207,6 +307,10 @@ class Updater(private val activity: Activity) {
 
     private fun download(r: Release) {
         if (!alive() || downloading) return
+        if (r.minSdk != null && Build.VERSION.SDK_INT < r.minSdk) {
+            toast(unsupportedSdkMessage(r.version, r.minSdk))
+            return
+        }
         downloading = true
         val bar = ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100 }
         val label = TextView(activity).apply { text = "正在下载…" }

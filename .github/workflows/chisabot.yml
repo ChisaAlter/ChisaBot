@@ -449,8 +449,9 @@ jobs:
             ~/.gradle/caches/chisabot-nsh
             ~/.cache/nsh
             ~/.local/share/nsh
-          key: ${{ runner.os }}-nsh-${{ hashFiles('android/nsh/toolchain.json') }}
+          key: ${{ runner.os }}-nsh-v2-${{ hashFiles('android/nsh/toolchain.json') }}
           restore-keys: |
+            ${{ runner.os }}-nsh-v2-
             ${{ runner.os }}-nsh-
       - name: Run NSH checks, tests and release bundle build
         if: steps.changes.outputs.run == 'true'
@@ -460,3 +461,7 @@ jobs:
         if: steps.changes.outputs.run == 'true'
         working-directory: android
         run: gradle --no-daemon testDebugUnitTest
+      - name: Run Android NSH-enabled unit tests and Kotlin compile
+        if: steps.changes.outputs.run == 'true'
+        working-directory: android
+        run: gradle --no-daemon -Pchisabot.enableNsh=true testDebugUnitTest compileDebugKotlin

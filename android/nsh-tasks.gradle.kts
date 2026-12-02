@@ -28,6 +28,16 @@ data class NshCliArtifact(
     val binaryPath: String,
 )
 
+data class NshAndroidAarArtifact(
+    val version: String,
+    val asset: String,
+    val url: String,
+    val sha256: String,
+    val archiveType: String,
+    val debugAarPath: String,
+    val releaseAarPath: String,
+)
+
 fun detectNshPlatformKey(): String {
     val osName = System.getProperty("os.name").orEmpty().lowercase(Locale.ROOT)
     val osArch = System.getProperty("os.arch").orEmpty().lowercase(Locale.ROOT)
@@ -83,6 +93,43 @@ fun loadNshCliArtifact(toolchainFile: File): NshCliArtifact {
         sha256 = requiredString("sha256").lowercase(Locale.ROOT),
         archiveType = requiredString("archiveType"),
         binaryPath = requiredString("binaryPath"),
+    )
+}
+
+@Suppress("UNCHECKED_CAST")
+fun loadNshAndroidAarArtifact(toolchainFile: File): NshAndroidAarArtifact {
+    if (!toolchainFile.isFile) {
+        throw GradleException("Missing NSH toolchain manifest: ${toolchainFile.absolutePath}")
+    }
+    val parsed = JsonSlurper().parse(toolchainFile) as? Map<String, Any?>
+        ?: throw GradleException("Invalid JSON object in ${toolchainFile.absolutePath}")
+
+    val version = parsed["version"] as? String
+        ?: throw GradleException("Missing 'version' in ${toolchainFile.absolutePath}")
+    val embedMap = parsed["embedAndroid"] as? Map<String, Any?>
+        ?: throw GradleException("Missing 'embedAndroid' map in ${toolchainFile.absolutePath}")
+
+    fun requiredString(field: String): String {
+        val value = embedMap[field] as? String
+        if (value.isNullOrBlank()) {
+            throw GradleException("Missing '$field' for embedAndroid in ${toolchainFile.absolutePath}")
+        }
+        return value
+    }
+
+    val archiveType = requiredString("archiveType")
+    if (archiveType != "zip") {
+        throw GradleException("Unsupported embedAndroid archiveType '$archiveType' in ${toolchainFile.absolutePath}")
+    }
+
+    return NshAndroidAarArtifact(
+        version = version,
+        asset = requiredString("asset"),
+        url = requiredString("url"),
+        sha256 = requiredString("sha256").lowercase(Locale.ROOT),
+        archiveType = archiveType,
+        debugAarPath = requiredString("debugAarPath"),
+        releaseAarPath = requiredString("releaseAarPath"),
     )
 }
 
@@ -356,6 +403,102 @@ fun resolveNshBinary(gradleUserHomeDir: File, toolchainFile: File, log: (String)
     }
 }
 
+fun isValidCachedNshAndroidAar(cacheDir: File, artifact: NshAndroidAarArtifact): Boolean {
+    val debugAar = File(cacheDir, artifact.debugAarPath)
+    val releaseAar = File(cacheDir, artifact.releaseAarPath)
+    val sentinel = File(cacheDir, ".verified-sha256")
+    return debugAar.isFile &&
+        debugAar.length() > 0L &&
+        releaseAar.isFile &&
+        releaseAar.length() > 0L &&
+        sentinel.isFile &&
+        sentinel.readText(Charsets.UTF_8).trim().equals(artifact.sha256, ignoreCase = true)
+}
+
+fun resolveNshAndroidAar(
+    gradleUserHomeDir: File,
+    toolchainFile: File,
+    releaseMode: Boolean,
+    log: (String) -> Unit,
+): File {
+    val envName = if (releaseMode) "NSH_ANDROID_AAR_RELEASE" else "NSH_ANDROID_AAR_DEBUG"
+    val explicit = System.getenv(envName)?.trim().orEmpty()
+    if (explicit.isNotEmpty()) {
+        val explicitFile = File(explicit)
+        if (!explicitFile.isFile) {
+            throw GradleException("$envName is set but does not point to an existing file: ${explicitFile.absolutePath}")
+        }
+        log("Using NSH Android AAR from $envName: ${explicitFile.absolutePath}")
+        return explicitFile
+    }
+
+    val artifact = loadNshAndroidAarArtifact(toolchainFile)
+    val targetPath = if (releaseMode) artifact.releaseAarPath else artifact.debugAarPath
+    val cacheRoot = File(gradleUserHomeDir, "caches/chisabot-nsh/v${artifact.version}")
+    val cacheDir = File(cacheRoot, "embed-android")
+
+    if (isValidCachedNshAndroidAar(cacheDir, artifact)) {
+        val cachedAar = File(cacheDir, targetPath)
+        log("Using cached NSH ${artifact.version} Android AAR: ${cachedAar.absolutePath}")
+        return cachedAar
+    }
+
+    cacheRoot.mkdirs()
+    val token = UUID.randomUUID().toString()
+    val partFile = File(cacheRoot, ".download-$token-${artifact.asset}.part")
+    val stagingDir = File(cacheRoot, ".extract-$token")
+
+    try {
+        log("Downloading NSH ${artifact.version} Android AAR bundle (${artifact.asset}) from ${artifact.url}")
+        downloadFileWithRedirects(artifact.url, partFile)
+
+        val actualSha = sha256Hex(partFile)
+        if (!actualSha.equals(artifact.sha256, ignoreCase = true)) {
+            throw GradleException(
+                "SHA-256 mismatch for ${artifact.asset}: expected ${artifact.sha256}, got $actualSha",
+            )
+        }
+
+        stagingDir.mkdirs()
+        extractZipSafely(partFile, stagingDir)
+
+        val stagedDebugAar = File(stagingDir, artifact.debugAarPath)
+        val stagedReleaseAar = File(stagingDir, artifact.releaseAarPath)
+        if (!stagedDebugAar.isFile || stagedDebugAar.length() == 0L || !stagedReleaseAar.isFile || stagedReleaseAar.length() == 0L) {
+            throw GradleException(
+                "Extracted ${artifact.asset} is missing expected AAR files ('${artifact.debugAarPath}' / '${artifact.releaseAarPath}')",
+            )
+        }
+        File(stagingDir, ".verified-sha256").writeText("${artifact.sha256}\n", Charsets.UTF_8)
+
+        if (isValidCachedNshAndroidAar(cacheDir, artifact)) {
+            return File(cacheDir, targetPath)
+        }
+        if (cacheDir.exists()) {
+            cacheDir.deleteRecursively()
+        }
+        try {
+            Files.move(stagingDir.toPath(), cacheDir.toPath(), StandardCopyOption.ATOMIC_MOVE)
+        } catch (_: Exception) {
+            Files.move(stagingDir.toPath(), cacheDir.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        }
+
+        val installedAar = File(cacheDir, targetPath)
+        log("Installed verified NSH ${artifact.version} Android AAR into ${installedAar.absolutePath}")
+        return installedAar
+    } finally {
+        partFile.delete()
+        if (stagingDir.exists()) {
+            stagingDir.deleteRecursively()
+        }
+    }
+}
+
+val resolveNshAndroidAarFn: (File, File, Boolean, (String) -> Unit) -> File = { gradleUserHomeDir, toolchainFile, releaseMode, log ->
+    resolveNshAndroidAar(gradleUserHomeDir, toolchainFile, releaseMode, log)
+}
+extra["resolveNshAndroidAar"] = resolveNshAndroidAarFn
+
 fun runNshCommand(nshBin: File, workingDir: File, args: List<String>) {
     val command = listOf(nshBin.absolutePath) + args
     val process = ProcessBuilder(command)
@@ -413,6 +556,7 @@ tasks.register("buildNshBundle") {
         gradle.startParameter.taskNames.any { it.contains("Release", ignoreCase = true) }
 
     inputs.property("releaseMode", releaseMode)
+    inputs.property("nshBinOverride", providers.environmentVariable("NSH_BIN").orElse(""))
     inputs.files(nshBundleInputTree)
     outputs.dir(nshGeneratedAssetsDir)
 
