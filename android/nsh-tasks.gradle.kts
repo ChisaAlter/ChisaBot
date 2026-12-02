@@ -515,6 +515,50 @@ fun runNshCommand(nshBin: File, workingDir: File, args: List<String>) {
     }
 }
 
+fun buildNshBundleInto(outDir: File, releaseMode: Boolean, nshProjectDir: File, nshToolchainFile: File, gradleUserHomeDir: File, log: (String) -> Unit) {
+    if (outDir.exists()) {
+        outDir.deleteRecursively()
+    }
+    outDir.mkdirs()
+
+    val nshBin = resolveNshBinary(gradleUserHomeDir, nshToolchainFile, log)
+    val args = buildList {
+        add("build")
+        if (releaseMode) {
+            add("--release")
+        }
+        add("-o")
+        add(outDir.absolutePath)
+    }
+    runNshCommand(nshBin, nshProjectDir, args)
+
+    if (releaseMode) {
+        outDir.walkTopDown()
+            .filter { it.isFile && it.name.lowercase(Locale.ROOT).endsWith(".map") }
+            .forEach { mapFile ->
+                if (!mapFile.delete()) {
+                    throw GradleException("Failed to strip sourcemap from release NSH bundle: ${mapFile.absolutePath}")
+                }
+            }
+        val leftoverMaps = outDir.walkTopDown()
+            .filter { it.isFile && it.name.lowercase(Locale.ROOT).endsWith(".map") }
+            .map { it.relativeTo(outDir).path }
+            .toList()
+        if (leftoverMaps.isNotEmpty()) {
+            throw GradleException("Release NSH bundle must not contain .map files, found: $leftoverMaps")
+        }
+    }
+
+    val requiredOutputs = listOf("app.json", "capabilities.json", "bundle.js", "bundle.nshc")
+    val missing = requiredOutputs.filter { name ->
+        val file = File(outDir, name)
+        !file.isFile || file.length() == 0L
+    }
+    if (missing.isNotEmpty()) {
+        throw GradleException("NSH bundle build in ${outDir.absolutePath} is missing required files: $missing")
+    }
+}
+
 val nshProjectDir = rootProject.file("nsh")
 val nshToolchainFile = File(nshProjectDir, "toolchain.json")
 val nshGeneratedAssetsDir = layout.buildDirectory.dir("generated/assets/nsh")
@@ -528,6 +572,12 @@ val nshBundleInputTree = fileTree(nshProjectDir) {
     include("nsh.json", "tsconfig.json", "toolchain.json", "**/*.ts", "**/*.tsx", "**/*.json")
     exclude("**/*.test.ts", "**/*.test.tsx", ".nsh/**", "target/**")
 }
+
+val buildNshBundleIntoFn: (File, Boolean, (String) -> Unit) -> Unit = { outDir, releaseMode, log ->
+    buildNshBundleInto(outDir, releaseMode, nshProjectDir, nshToolchainFile, gradle.gradleUserHomeDir, log)
+}
+extra["buildNshBundleInto"] = buildNshBundleIntoFn
+extra["nshBundleInputTree"] = nshBundleInputTree
 
 tasks.register("nshCheck") {
     group = "verification"
@@ -561,47 +611,12 @@ tasks.register("buildNshBundle") {
     outputs.dir(nshGeneratedAssetsDir)
 
     doLast {
-        val outDir = nshGeneratedAssetsDir.get().asFile
-        if (outDir.exists()) {
-            outDir.deleteRecursively()
-        }
-        outDir.mkdirs()
-
-        val nshBin = resolveNshBinary(gradle.gradleUserHomeDir, nshToolchainFile) { logger.lifecycle(it) }
-        val args = buildList {
-            add("build")
-            if (releaseMode) {
-                add("--release")
-            }
-            add("-o")
-            add(outDir.absolutePath)
-        }
-        runNshCommand(nshBin, nshProjectDir, args)
-
-        if (releaseMode) {
-            outDir.walkTopDown()
-                .filter { it.isFile && it.name.lowercase(Locale.ROOT).endsWith(".map") }
-                .forEach { mapFile ->
-                    if (!mapFile.delete()) {
-                        throw GradleException("Failed to strip sourcemap from release NSH bundle: ${mapFile.absolutePath}")
-                    }
-                }
-            val leftoverMaps = outDir.walkTopDown()
-                .filter { it.isFile && it.name.lowercase(Locale.ROOT).endsWith(".map") }
-                .map { it.relativeTo(outDir).path }
-                .toList()
-            if (leftoverMaps.isNotEmpty()) {
-                throw GradleException("Release NSH bundle must not contain .map files, found: $leftoverMaps")
-            }
-        }
-
-        val requiredOutputs = listOf("app.json", "capabilities.json", "bundle.js", "bundle.nshc")
-        val missing = requiredOutputs.filter { name ->
-            val file = File(outDir, name)
-            !file.isFile || file.length() == 0L
-        }
-        if (missing.isNotEmpty()) {
-            throw GradleException("NSH bundle build in ${outDir.absolutePath} is missing required files: $missing")
-        }
+        buildNshBundleInto(
+            nshGeneratedAssetsDir.get().asFile,
+            releaseMode,
+            nshProjectDir,
+            nshToolchainFile,
+            gradle.gradleUserHomeDir,
+        ) { logger.lifecycle(it) }
     }
 }

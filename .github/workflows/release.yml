@@ -3,7 +3,7 @@ name: Client release
 # 推 v* 标签（或在 Actions 页手动运行并填标签）时构建 ChisaBot 客户端安装包，并发布到该标签的 GitHub Release：
 #   - PC Windows（pc/，Electron，windows-latest）：NSIS 安装包、免安装 zip、latest.yml、.blockmap
 #   - PC macOS（pc/，Electron，macos-15-intel 主池 + macos-15 跨架构容灾备池；支持 workflow_dispatch 的 mac_runner 白名单切换）：dmg + zip（arm64 + x64）、latest-mac.yml
-#   - Android（android/，Kotlin + Jetpack Compose 原生，ubuntu-latest）：APK + chisabot-android.json（含 sha256）
+#   - Android（android/，Kotlin + NSH 原生聊天 + WebView 回退，ubuntu-latest）：分包 APK + chisabot-android.json（含 sha256 / abis）
 # Release 里放的是「通用版」：不内置任何服务器，首次运行由用户填写自己的服务器地址，在线更新读本仓库的 Releases。
 # 仓库变量 CHISABOT_SERVER_URL / CHISABOT_UPDATE_FEED / CHISABOT_ANDROID_UPDATE_FEED（或手动运行时的同名输入）
 # 存在时，再多打一份「自建版」作为工作流产物（pc-custom、android-custom），由发布者放到自己的更新目录。
@@ -461,30 +461,129 @@ jobs:
           dir=app/build/outputs/apk/release
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           bt="$SDK_ROOT/build-tools/$(ls "$SDK_ROOT/build-tools" | sort -V | tail -n 1)"
-          if [ -f "$dir/app-release.apk" ]; then
-            apk="ChisaBot-Android-$VERSION.apk"; cp "$dir/app-release.apk" "out/$apk"
-            echo "build-tools: $bt"; ls "$SDK_ROOT/build-tools" | tr '\n' ' '; echo
-            "$bt/apksigner" verify --print-certs "out/$apk" > /tmp/sig 2>&1 || { cat /tmp/sig; echo "::error::APK 签名校验失败"; exit 1; }
-            cat /tmp/sig
-            grep -qE "certificate (DN|SHA-256)" /tmp/sig || { echo "::error::apksigner 输出里没有证书信息"; exit 1; }
-          else
-            apk="ChisaBot-Android-$VERSION-unsigned.apk"; cp "$dir/app-release-unsigned.apk" "out/$apk"
-          fi
-          "$bt/aapt2" dump badging "out/$apk" > /tmp/badging 2>&1 || { cat /tmp/badging; echo "::error::aapt2 解析 APK 元数据失败"; exit 1; }
-          min_sdk=$(sed -nE "s/^(minSdkVersion|sdkVersion):'([0-9]+)'.*/\2/p" /tmp/badging | head -n 1)
-          if [ -z "$min_sdk" ]; then
-            cat /tmp/badging
-            echo "::error::无法从 APK 解析 minSdk（minSdkVersion / sdkVersion）"
-            exit 1
-          fi
-          echo "APK minSdk: $min_sdk"
-          sha=$(sha256sum "out/$apk" | cut -d' ' -f1)
-          if [ "$FLAVOR" = custom ]; then url="$apk"; json=latest.json
-          else url="https://github.com/$REPO/releases/download/${TAG:-v$VERSION}/$apk"; json=chisabot-android.json; fi
+          echo "build-tools: $bt"; ls "$SDK_ROOT/build-tools" | tr '\n' ' '; echo
+          TARGET_ABIS="arm64-v8a armeabi-v7a x86_64"
+
+          inspect_apk() {
+            local apk_path="$1"
+            local check_sig="$2"
+            local expected_abi="$3"
+            if [ "$check_sig" = "1" ]; then
+              "$bt/apksigner" verify --print-certs "$apk_path" > /tmp/sig 2>&1 || { cat /tmp/sig; echo "::error::APK 签名校验失败: $apk_path"; exit 1; }
+              cat /tmp/sig
+              grep -qE "certificate (DN|SHA-256)" /tmp/sig || { echo "::error::apksigner 输出里没有证书信息: $apk_path"; exit 1; }
+            fi
+            "$bt/aapt2" dump badging "$apk_path" > /tmp/badging 2>&1 || { cat /tmp/badging; echo "::error::aapt2 解析 APK 元数据失败: $apk_path"; exit 1; }
+            min_sdk=$(sed -nE "s/^(minSdkVersion|sdkVersion):'([0-9]+)'.*/\2/p" /tmp/badging | head -n 1)
+            if [ -z "$min_sdk" ]; then
+              cat /tmp/badging
+              echo "::error::无法从 APK 解析 minSdk（minSdkVersion / sdkVersion）: $apk_path"
+              exit 1
+            fi
+            if [ -n "$expected_abi" ]; then
+              native_line=$(grep -m1 '^native-code:' /tmp/badging || true)
+              if ! printf '%s\n' "$native_line" | grep -q "'$expected_abi'"; then
+                cat /tmp/badging
+                echo "::error::$apk_path 的 native-code 缺少目标架构 $expected_abi（实际: $native_line）"
+                exit 1
+              fi
+              for other_abi in $TARGET_ABIS; do
+                if [ "$other_abi" != "$expected_abi" ] && printf '%s\n' "$native_line" | grep -q "'$other_abi'"; then
+                  cat /tmp/badging
+                  echo "::error::$apk_path 包含非预期架构 $other_abi（拆包未生效或混包: $native_line）"
+                  exit 1
+                fi
+              done
+            fi
+          }
+
+          build_feed_url() {
+            local apk_name="$1"
+            if [ "$FLAVOR" = custom ]; then
+              printf '%s' "$apk_name"
+            else
+              printf 'https://github.com/%s/releases/download/%s/%s' "$REPO" "${TAG:-v$VERSION}" "$apk_name"
+            fi
+          }
+
+          if [ "$FLAVOR" = custom ]; then json=latest.json; else json=chisabot-android.json; fi
           notes="ChisaBot $VERSION"
           if [ -f "../.github/release-notes/v$VERSION.android.txt" ]; then notes=$(cat "../.github/release-notes/v$VERSION.android.txt"); fi
-          python3 -c 'import json,sys;v,c,m,u,s,n=sys.argv[1:];print(json.dumps({"version":v,"versionCode":int(c),"minSdk":int(m),"url":u,"sha256":s,"notes":n},ensure_ascii=False,indent=2))' \
-            "$VERSION" "$VERSION_CODE" "$min_sdk" "$url" "$sha" "$notes" > "out/$json"
+
+          if ls "$dir"/app-arm64-v8a-release*.apk >/dev/null 2>&1; then
+            if [ -f "$dir/app-arm64-v8a-release.apk" ]; then
+              signed=1; suffix=""; src_suffix="release.apk"
+              if ls "$dir"/app-*-release-unsigned.apk >/dev/null 2>&1; then
+                echo "::error::检测到同时存在已签名与未签名 ABI 分包"
+                exit 1
+              fi
+            elif [ -f "$dir/app-arm64-v8a-release-unsigned.apk" ]; then
+              signed=0; suffix="-unsigned"; src_suffix="release-unsigned.apk"
+            else
+              echo "::error::无法识别 release/ 下的 ABI 分包命名"
+              exit 1
+            fi
+
+            : > /tmp/android-abis.tsv
+            common_min_sdk=""
+            for abi in $TARGET_ABIS; do
+              src="$dir/app-$abi-$src_suffix"
+              if [ ! -f "$src" ]; then
+                echo "::error::缺少目标 ABI 分包 APK: $src"
+                exit 1
+              fi
+              apk="ChisaBot-Android-$VERSION-$abi${suffix}.apk"
+              cp "$src" "out/$apk"
+              inspect_apk "out/$apk" "$signed" "$abi"
+              if [ -z "$common_min_sdk" ]; then
+                common_min_sdk="$min_sdk"
+              elif [ "$min_sdk" != "$common_min_sdk" ]; then
+                echo "::error::分包 $apk 的 minSdk=$min_sdk 与其他分包 ($common_min_sdk) 不一致"
+                exit 1
+              fi
+              sha=$(sha256sum "out/$apk" | cut -d' ' -f1)
+              url=$(build_feed_url "$apk")
+              printf '%s\t%s\t%s\n' "$abi" "$url" "$sha" >> /tmp/android-abis.tsv
+            done
+            echo "Split APKs minSdk: $common_min_sdk"
+            python3 - "$VERSION" "$VERSION_CODE" "$common_min_sdk" "$notes" /tmp/android-abis.tsv > "out/$json" <<'PY'
+          import json, sys
+          version, code, min_sdk, notes, tsv_path = sys.argv[1:]
+          abis = {}
+          with open(tsv_path, "r", encoding="utf-8") as f:
+              for raw in f:
+                  raw = raw.rstrip("\r\n")
+                  if not raw:
+                      continue
+                  abi, url, sha = raw.split("\t", 2)
+                  abis[abi] = {"url": url, "sha256": sha}
+          if "arm64-v8a" not in abis:
+              raise SystemExit("missing arm64-v8a in split apk manifest")
+          primary = abis["arm64-v8a"]
+          payload = {
+              "version": version,
+              "versionCode": int(code),
+              "minSdk": int(min_sdk),
+              "url": primary["url"],
+              "sha256": primary["sha256"],
+              "abis": abis,
+              "notes": notes,
+          }
+          print(json.dumps(payload, ensure_ascii=False, indent=2))
+          PY
+          else
+            if [ -f "$dir/app-release.apk" ]; then
+              signed=1; apk="ChisaBot-Android-$VERSION.apk"; cp "$dir/app-release.apk" "out/$apk"
+            else
+              signed=0; apk="ChisaBot-Android-$VERSION-unsigned.apk"; cp "$dir/app-release-unsigned.apk" "out/$apk"
+            fi
+            inspect_apk "out/$apk" "$signed" ""
+            echo "APK minSdk: $min_sdk"
+            sha=$(sha256sum "out/$apk" | cut -d' ' -f1)
+            url=$(build_feed_url "$apk")
+            python3 -c 'import json,sys;v,c,m,u,s,n=sys.argv[1:];print(json.dumps({"version":v,"versionCode":int(c),"minSdk":int(m),"url":u,"sha256":s,"notes":n},ensure_ascii=False,indent=2))' \
+              "$VERSION" "$VERSION_CODE" "$min_sdk" "$url" "$sha" "$notes" > "out/$json"
+          fi
           cat "out/$json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -544,16 +643,17 @@ jobs:
           v, c, m, u, s = sys.argv[1:]
           p = "release-assets/chisabot-android.json"
           d = json.load(open(p))
+          d.pop("abis", None)
           d.update(version=v, versionCode=int(c), minSdk=int(m), url=u, sha256=s.lower())
           json.dump(d, open(p, "w"), ensure_ascii=False, indent=2)
           print(json.dumps(d, ensure_ascii=False))
           PY
       - name: Signed APK required
         # 未签名的 APK 装不上：不能让它进 Release、更不能进更新目录（客户端现在会明确报「没有签名」）。
-        # 到这里还有 -unsigned.apk 而没有签名的，说明 Secrets 没配且 signed_apk_url 没给 —— 中止发布。
+        # 到这里还有 *-unsigned.apk（包括任意 ABI 未签名分包），说明 Secrets 没配且 signed_apk_url 没给 —— 中止发布。
         run: |
-          if ls release-assets/*-unsigned.apk >/dev/null 2>&1 && ! ls release-assets/*.apk | grep -vq unsigned; then
-            echo "::error::通用版 APK 未签名：没有 ANDROID_KEYSTORE_* Secrets，也没有提供 signed_apk_url。未签名的 APK 装不上，中止发布。"
+          if ls release-assets/*-unsigned.apk >/dev/null 2>&1; then
+            echo "::error::通用版 APK 未签名或存在未签名分包：没有 ANDROID_KEYSTORE_* Secrets，也没有提供 signed_apk_url。未签名的 APK 装不上，中止发布。"
             exit 1
           fi
       - name: Assert release assets are generic

@@ -18,7 +18,9 @@
  *      *.apk、chisabot-android.json；子目录一律算越界文件；
  *   3. 恰好一个 *-setup.exe；latest.yml 的 path 指向它，顶层 sha512 与文件一致；
  *   4. 每个清单 files[] 每一项都是同目录文件名、文件存在、sha512 / size 一致；
- *   5. 按开关断言 chisabotSig 在场 / 缺席。
+ *   5. 按开关断言 chisabotSig 在场 / 缺席；
+ *   6. 当存在 chisabot-android.json / *.apk 时，校验 version、versionCode、minSdk（若有）、顶层与可选
+ *      abis{} 每一项指向的 APK 在场、已签名（非 *-unsigned.apk）、sha256 与文件一致，且无未登记孤儿 APK。
  *
  * macOS 资产（latest-mac.yml、*-mac.dmg/zip）是可选的：有 latest-mac.yml 就做和 latest.yml 一样的
  * 清单校验（path/files[] 必须指到目录里的真实 mac 资产）；没有就跳过，向后兼容只有 Windows 的发布。
@@ -55,6 +57,139 @@ function sha512File(file) {
     .createHash("sha512")
     .update(fs.readFileSync(file))
     .digest("base64");
+}
+
+function sha256File(file) {
+  return crypto
+    .createHash("sha256")
+    .update(fs.readFileSync(file))
+    .digest("hex");
+}
+
+function isPlainObject(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function resolveApkAssetName(rawUrl, fieldLabel) {
+  if (typeof rawUrl !== "string" || !rawUrl.trim()) {
+    fail(`chisabot-android.json 缺少有效的 ${fieldLabel}`);
+  }
+  const trimmed = rawUrl.trim();
+  let apkName;
+  if (trimmed.includes("://")) {
+    let parsed;
+    try {
+      parsed = new URL(trimmed);
+    } catch {
+      fail(`chisabot-android.json 的 ${fieldLabel} URL 无效：${trimmed}`);
+    }
+    if (parsed.protocol !== "https:") {
+      fail(`chisabot-android.json 的 ${fieldLabel} 必须使用 https：${trimmed}`);
+    }
+    apkName = path.posix.basename(parsed.pathname);
+  } else {
+    if (trimmed.includes("/") || trimmed.includes("\\")) {
+      fail(
+        `chisabot-android.json 的 ${fieldLabel} 相对地址不得包含路径分隔符：${trimmed}`,
+      );
+    }
+    apkName = trimmed;
+  }
+  if (!apkName || apkName.includes("..") || !apkName.endsWith(".apk")) {
+    fail(
+      `chisabot-android.json 的 ${fieldLabel} 必须指向 .apk 文件：${trimmed}`,
+    );
+  }
+  return apkName;
+}
+
+function checkAndroidManifest(dir, assets, version) {
+  const apkAssets = assets.filter((f) => f.endsWith(".apk"));
+  if (!assets.includes("chisabot-android.json")) {
+    if (apkAssets.length > 0) {
+      fail(
+        "存在 *.apk 资产但缺少 chisabot-android.json：Android 客户端无法更新",
+      );
+    }
+    return;
+  }
+  let manifest;
+  try {
+    manifest = JSON.parse(
+      fs.readFileSync(path.join(dir, "chisabot-android.json"), "utf8"),
+    );
+  } catch (error) {
+    fail(`chisabot-android.json JSON 无效：${error.message}`);
+  }
+  if (!isPlainObject(manifest)) {
+    fail("chisabot-android.json 根节点必须为 JSON 对象");
+  }
+  if (version && manifest.version !== version) {
+    fail(
+      `chisabot-android.json version ${manifest.version || "空"} != ${version}`,
+    );
+  }
+  if (!Number.isInteger(manifest.versionCode) || manifest.versionCode <= 0) {
+    fail("chisabot-android.json 缺少有效的正整数 versionCode");
+  }
+  if (
+    manifest.minSdk !== undefined &&
+    manifest.minSdk !== null &&
+    (!Number.isInteger(manifest.minSdk) || manifest.minSdk <= 0)
+  ) {
+    fail(
+      `chisabot-android.json minSdk 必须为正整数，实际为 ${manifest.minSdk}`,
+    );
+  }
+
+  const referencedApks = new Set();
+  const verifyApkEntry = (entryObj, label) => {
+    const apkName = resolveApkAssetName(entryObj.url, `${label}.url`);
+    if (apkName.endsWith("-unsigned.apk")) {
+      fail(`chisabot-android.json ${label} 引用了未签名包 ${apkName}`);
+    }
+    const apkFile = path.join(dir, apkName);
+    if (!assets.includes(apkName) || !fs.existsSync(apkFile)) {
+      fail(`chisabot-android.json ${label} 指向的 ${apkName} 不在资产目录里`);
+    }
+    if (
+      typeof entryObj.sha256 !== "string" ||
+      !/^[0-9a-f]+$/i.test(entryObj.sha256.trim())
+    ) {
+      fail(`chisabot-android.json ${label} 缺少有效的 sha256`);
+    }
+    const expectedSha = entryObj.sha256.trim().toLowerCase();
+    const actualSha = sha256File(apkFile);
+    if (actualSha !== expectedSha) {
+      fail(`chisabot-android.json ${label} 中 ${apkName} 的 sha256 与文件不符`);
+    }
+    referencedApks.add(apkName);
+  };
+
+  verifyApkEntry(manifest, "顶层");
+  if (manifest.abis !== undefined) {
+    if (
+      !isPlainObject(manifest.abis) ||
+      Object.keys(manifest.abis).length === 0
+    ) {
+      fail("chisabot-android.json abis 必须为非空对象");
+    }
+    for (const [abi, entry] of Object.entries(manifest.abis)) {
+      if (!isPlainObject(entry)) {
+        fail(`chisabot-android.json abis.${abi} 必须为对象`);
+      }
+      verifyApkEntry(entry, `abis.${abi}`);
+    }
+  }
+
+  for (const apkName of apkAssets) {
+    if (apkName.endsWith("-unsigned.apk")) {
+      fail(`存在未签名 APK ${apkName}：禁止上传未签名 Android 包`);
+    }
+    if (!referencedApks.has(apkName)) {
+      fail(`存在未被 chisabot-android.json 引用的孤儿 APK：${apkName}`);
+    }
+  }
 }
 
 function unquote(value) {
@@ -199,6 +334,7 @@ function main(argv) {
   } else if (assets.some((f) => /-mac\.(dmg|zip)$/.test(f))) {
     fail("有 mac 资产但没有 latest-mac.yml：mac 客户端无法更新，中止上传");
   }
+  checkAndroidManifest(dir, assets, version);
 
   // 6. 构建过程文件不进 Release。
   for (const name of BUILD_FILES)

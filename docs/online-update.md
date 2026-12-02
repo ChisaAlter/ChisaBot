@@ -121,14 +121,13 @@ GitHub Release（通用版）。配置了仓库变量 `CHISABOT_SERVER_URL` / `C
 
 ## 2b. Android 客户端（`android/`）
 
-- 原生 WebView 外壳（Kotlin，minSdk 24），载入同一个 ChisaBot 网页；登录 Cookie 由 WebView 保存。
+- 默认 Kotlin + NSH 原生聊天 + WebView 混合外壳（默认 `minSdk = 26`，显式 `-Pchisabot.enableNsh=false` 可构建 `minSdk = 24` 纯 WebView 回退版），载入同一个 ChisaBot 服务；登录 Cookie 由 CookieManager 与 NSH 严格同源注入共享保存。
 - 通用版首次运行弹「服务器地址」；以后长按桌面图标 →「服务器地址」修改。自建版可用 `CHISABOT_SERVER_URL` 预填。
 - 在线更新：启动时读 JSON 更新源（`CHISABOT_ANDROID_UPDATE_FEED`，否则
   `https://github.com/<owner>/<repo>/releases/latest/download/chisabot-android.json`）：
-  `{"version","versionCode","url","sha256","notes"}`；`versionCode` 更大才提示（比较的是 versionCode，不是 versionName；0.1.0 的 versionCode 是 206，高于内部测试版 0.2.x 的 205，所以已装的能正常更新），下载后校验 sha256，交给系统安装器
-  （需要「安装未知应用」权限，FileProvider 提供文件）。只有同一把签名密钥的 APK 能覆盖安装。
+  `{"version","versionCode","minSdk","url","sha256","abis":{"arm64-v8a":{"url","sha256"},...},"notes"}`；`versionCode` 更大且满足 `minSdk` 与设备 `Build.SUPPORTED_ABIS` 才提示下载对应架构分包 APK（若旧清单不含 `abis` 则兼容回退顶层 `url`/`sha256`；0.1.0 的 versionCode 是 206，高于内部测试版 0.2.x 的 205，所以已装的能正常更新），下载后校验 sha256 再交给系统安装器（需要「安装未知应用」权限，FileProvider 提供文件）。只有同一把签名密钥的 APK 能覆盖安装。
 - CI 签名用仓库 Secrets：`ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`；
-  没配置时产出未签名 APK（文件名带 `-unsigned`，不能直接安装，需要自己 `apksigner sign`）。
+  通用 Release 会拦截任何带 `-unsigned` 后缀的分包 APK，未签名构建仅作开发或 `-Pchisabot.abiSplits=false` / `signed_apk_url` 离线签名使用（需要自己 `apksigner sign`）。
 
 ## 3. 服务器：管理后台 → 系统更新
 

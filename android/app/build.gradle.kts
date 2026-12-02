@@ -1,4 +1,40 @@
 import java.io.File
+import org.gradle.api.DefaultTask
+import org.gradle.api.file.ConfigurableFileCollection
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.provider.Property
+import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.InputFiles
+import org.gradle.api.tasks.Internal
+import org.gradle.api.tasks.OutputDirectory
+import org.gradle.api.tasks.PathSensitive
+import org.gradle.api.tasks.PathSensitivity
+import org.gradle.api.tasks.TaskAction
+
+abstract class GenerateNshAssetsTask : DefaultTask() {
+    @get:Input
+    abstract val releaseMode: Property<Boolean>
+
+    @get:Input
+    abstract val nshBinOverride: Property<String>
+
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val nshSources: ConfigurableFileCollection
+
+    @get:OutputDirectory
+    abstract val outputAssetsDir: DirectoryProperty
+
+    @get:Internal
+    var builderAction: ((File, Boolean, (String) -> Unit) -> Unit)? = null
+
+    @TaskAction
+    fun generate() {
+        val nshDir = File(outputAssetsDir.get().asFile, "nsh")
+        val action = requireNotNull(builderAction) { "builderAction not configured" }
+        action(nshDir, releaseMode.get()) { logger.lifecycle(it) }
+    }
+}
 
 plugins {
     id("com.android.application")
@@ -11,8 +47,18 @@ apply(from = rootProject.file("nsh-tasks.gradle.kts"))
 // 签名只从环境变量读（CI 用仓库 Secrets 解出 keystore）；没有就产出未签名的 release APK。
 val ksFile = System.getenv("ANDROID_KEYSTORE_FILE")?.takeIf { it.isNotBlank() && file(it).exists() }
 
-// 默认主线构建维持 minSdk=24 / WebScreen / 零 nsh*.aar；显式传 -Pchisabot.enableNsh=true 才启用 NSH 原生聊天层。
-val enableNshNative = providers.gradleProperty("chisabot.enableNsh").orNull?.equals("true", ignoreCase = true) == true
+// 默认主线构建启用 NSH 原生聊天层（minSdk=26 / src/nsh/java / nsh*.aar / nsh/bundle.nshc）；
+// 显式传 -Pchisabot.enableNsh=false 可回退至 Web-only 模式（minSdk=24 / WebScreen / 零 nsh*.aar）。
+val enableNshNative = !providers.gradleProperty("chisabot.enableNsh").orNull.equals("false", ignoreCase = true)
+
+// 仅在启用 NSH 且执行 Release 任务（或显式 -Pchisabot.abiSplits=true；传 false 强制单包）时按 ABI 拆包，
+// 避免将三套 ~24–26 MB 的 libnsh.so 同时打进单个 fat APK；Debug 默认保持单包便于真机与模拟器直接 adb install。
+val abiSplitsOverride = providers.gradleProperty("chisabot.abiSplits").orNull
+val enableAbiSplits = enableNshNative && (
+    abiSplitsOverride.equals("true", ignoreCase = true) ||
+        (!abiSplitsOverride.equals("false", ignoreCase = true) &&
+            gradle.startParameter.taskNames.any { it.contains("Release", ignoreCase = true) })
+    )
 
 // 构建期默认值（CI 从仓库变量写入；都为空 = 通用版：首次运行让用户填自己的服务器地址）。
 fun env(name: String) = System.getenv(name)?.trim().orEmpty()
@@ -47,8 +93,6 @@ android {
         getByName("main") {
             if (enableNshNative) {
                 java.srcDir("src/nsh/java")
-                // buildNshBundle 输出到 generated/assets/nsh/，挂到上一级目录使 APK 内路径为 nsh/bundle.nshc（匹配 loadAssetBundle("nsh")）。
-                assets.srcDir(layout.buildDirectory.dir("generated/assets"))
             } else {
                 java.srcDir("src/webOnly/java")
             }
@@ -85,6 +129,16 @@ android {
         compose = true
     }
     composeOptions { kotlinCompilerExtensionVersion = "1.5.14" }
+    if (enableAbiSplits) {
+        splits {
+            abi {
+                isEnable = true
+                reset()
+                include("arm64-v8a", "armeabi-v7a", "x86_64")
+                isUniversalApk = false
+            }
+        }
+    }
     packaging { resources { excludes += setOf("/META-INF/{AL2.0,LGPL2.1}", "/META-INF/*.version", "DebugProbesKt.bin", "kotlin-tooling-metadata.json") } }
     testOptions { unitTests.isReturnDefaultValues = true }
 
@@ -135,10 +189,26 @@ dependencies {
 }
 
 if (enableNshNative) {
-    val buildNshBundleTask = tasks.named("buildNshBundle")
-    tasks.matching { task ->
-        (task.name.startsWith("merge") || task.name.startsWith("generate")) && task.name.endsWith("Assets")
-    }.configureEach {
-        dependsOn(buildNshBundleTask)
+    @Suppress("UNCHECKED_CAST")
+    val buildNshBundleInto = project.extra["buildNshBundleInto"] as (File, Boolean, (String) -> Unit) -> Unit
+    val nshBundleInputTree = project.extra["nshBundleInputTree"]
+
+    androidComponents {
+        onVariants { variant ->
+            val capName = variant.name.replaceFirstChar { it.uppercaseChar() }
+            val isReleaseVariant = variant.buildType == "release"
+            val taskProvider = tasks.register("generate${capName}NshAssets", GenerateNshAssetsTask::class.java) {
+                group = "build"
+                description = "Generate variant-isolated NSH bundle assets for ${variant.name}."
+                releaseMode.set(isReleaseVariant)
+                nshBinOverride.set(providers.environmentVariable("NSH_BIN").orElse(""))
+                nshSources.from(nshBundleInputTree)
+                builderAction = buildNshBundleInto
+            }
+            variant.sources.assets?.addGeneratedSourceDirectory(
+                taskProvider,
+                GenerateNshAssetsTask::outputAssetsDir,
+            )
+        }
     }
 }

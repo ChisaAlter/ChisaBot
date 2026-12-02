@@ -82,9 +82,10 @@ ChisaBot 有两种「发布」：
 
 ### 3.4 Android
 
-- 签名证书必须和已安装的一致（换签名 = 用户要卸载重装）。
-- 更新源是 `latest.json`（GitHub Releases 或自建目录），客户端按 `versionCode` 比较。
-- 当前主界面为 Kotlin 壳加载与桌面相同的 React 前端手机布局；壳继续负责登录/绑定、文件和系统权限、返回键及 APK 更新。历史 Compose 原生主界面已退出当前产品入口，见 [Android 说明](android-native.md)。
+- 默认构建从 `minSdk = 26`（Android 8.0）起默认启用 NSH 原生聊天层（`-Pchisabot.enableNsh=false` 保留 `minSdk = 24` Web-only 回退），Release 构建按 `arm64-v8a`、`armeabi-v7a`、`x86_64` 拆出单架构 APK（`ChisaBot-Android-<version>-<abi>.apk`），并保持单一递增 `versionCode`。
+- 签名证书必须和已安装的一致（换签名 = 用户要卸载重装）；CI 对全部三个分包 APK 逐一执行 `apksigner` 验签、`aapt2` 一致 `minSdk` 与单一 `native-code` 校验，并通过 `scripts/check-release-assets.mjs` 验证零遗漏、零篡改、零未签名分包。
+- 更新源是 `chisabot-android.json`（GitHub Releases）或 `latest.json`（自建目录）：顶层 `url` / `sha256` 指向 `arm64-v8a` 安装包（向后兼容只读顶层字段的旧客户端），并附加 `"minSdk"` 与 `"abis": { "arm64-v8a": ..., "armeabi-v7a": ..., "x86_64": ... }` 索引；客户端 `Updater` 自动按 `versionCode`、`minSdk` 与设备 `Build.SUPPORTED_ABIS` 匹配并阻断不兼容系统或架构下载。
+- 当前主界面为受控 Kotlin 信任边界托管的 NSH 原生 1:1 聊天 + 同源 WebView 混合宿主（设置/群聊/富页面自动回落网页手机布局）；历史原生页面代码仅保留供旧协议回归兼容，见 [Android 说明](android-native.md)。
 
 ### 3.5 发版后
 
