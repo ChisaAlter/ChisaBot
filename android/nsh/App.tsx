@@ -601,7 +601,13 @@ function ChatPage(props: {
   };
 
   const loadOlder = async () => {
-    if (disposed || !threadId() || !hasMore() || !olderCursor() || loadingOlder())
+    if (
+      disposed ||
+      !threadId() ||
+      !hasMore() ||
+      !olderCursor() ||
+      loadingOlder()
+    )
       return;
     loadingOlder.set(true);
     try {
@@ -748,7 +754,12 @@ function ChatPage(props: {
     }
     events(parser.push(decoder.decode()));
     events(parser.end());
-    if (requireTerminal && !terminal && !abort.signal.aborted && !stopRequested) {
+    if (
+      requireTerminal &&
+      !terminal &&
+      !abort.signal.aborted &&
+      !stopRequested
+    ) {
       throw new Error("流式响应提前结束，没有收到完成事件。");
     }
   };
@@ -1405,7 +1416,9 @@ function ChatPage(props: {
                                 />
                               </If>
                               <If
-                                when={(assistant().attachments?.length ?? 0) > 0}
+                                when={
+                                  (assistant().attachments?.length ?? 0) > 0
+                                }
                               >
                                 <AttachmentPlaceholderCard
                                   attachments={() =>

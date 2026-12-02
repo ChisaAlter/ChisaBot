@@ -198,7 +198,7 @@ const MARKDOWN_IMAGE_RE = /!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g;
  * placeholder and WebView jump for images that cannot be rendered with authenticated cookies.
  */
 export function extractMarkdownImages(text: string): ChatAttachment[] {
-  if (!text || !text.includes("![")) return [];
+  if (!text?.includes("![")) return [];
   const found: ChatAttachment[] = [];
   const seen = new Set<string>();
   for (const match of text.matchAll(MARKDOWN_IMAGE_RE)) {
@@ -478,7 +478,9 @@ export function messageInputShape(
     id: message.id,
     role: message.mine ? "user" : "assistant",
     content: message.text,
-    ...(message.createdAt ? { metadata: { createdAt: message.createdAt } } : {}),
+    ...(message.createdAt
+      ? { metadata: { createdAt: message.createdAt } }
+      : {}),
   };
 }
 

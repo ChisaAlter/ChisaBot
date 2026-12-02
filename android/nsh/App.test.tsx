@@ -206,7 +206,11 @@ test("merges history assistant.toolCalls and role=tool into one tool:<callId> ro
     { id: "a2", role: "assistant", content: "今天晴，22°C。" },
   ];
   const fromHistory = historyNewestFirst(historyRows);
-  expect(fromHistory.map((row) => row.id)).toEqual(["a2", "tool:call-42", "u1"]);
+  expect(fromHistory.map((row) => row.id)).toEqual([
+    "a2",
+    "tool:call-42",
+    "u1",
+  ]);
   const historyTool = fromHistory[1];
   expect(historyTool?.kind).toBe("tool");
   if (historyTool?.kind !== "tool") return;
@@ -310,7 +314,9 @@ test("CB-160: preserves valid metadata.createdAt across history, stream, input.m
   const iso = "2026-12-02T01:30:00.000Z";
   expect(readMessageCreatedAt({ metadata: { createdAt: iso } })).toBe(iso);
   expect(
-    readMessageCreatedAt({ metadata: { createdAt: "2026-12-02T09:30:00+08:00" } }),
+    readMessageCreatedAt({
+      metadata: { createdAt: "2026-12-02T09:30:00+08:00" },
+    }),
   ).toBe("2026-12-02T09:30:00+08:00");
   expect(readMessageCreatedAt({ metadata: { createdAt: "not-a-date" } })).toBe(
     undefined,
@@ -414,11 +420,7 @@ test("CB-151: resolves bot targets by unreadChannelId -> local unread -> latest 
 
   // 1) Server authoritative unreadChannelId (even when off-page).
   expect(
-    resolveBotTarget(
-      "bot-1",
-      [chDmOld, chDmNewRead, chGroupUnread],
-      attention,
-    ),
+    resolveBotTarget("bot-1", [chDmOld, chDmNewRead, chGroupUnread], attention),
   ).toEqual({ kind: "channel", channelId: "ch-offpage" });
   expect(botUnreadCount("bot-1", [chDmOld], attention)).toBe(2);
 
@@ -522,18 +524,18 @@ test("pagination boundary rejects empty/whitespace olderCursor and polling gate 
     hasMore: true,
   });
 
-  expect(
-    shouldPollInbox({ isTopRoute: true, lifecycleState: "active" }),
-  ).toBe(true);
+  expect(shouldPollInbox({ isTopRoute: true, lifecycleState: "active" })).toBe(
+    true,
+  );
   expect(
     shouldPollInbox({ isTopRoute: true, lifecycleState: "inactive" }),
   ).toBe(false);
   expect(
     shouldPollInbox({ isTopRoute: true, lifecycleState: "background" }),
   ).toBe(false);
-  expect(
-    shouldPollInbox({ isTopRoute: false, lifecycleState: "active" }),
-  ).toBe(false);
+  expect(shouldPollInbox({ isTopRoute: false, lifecycleState: "active" })).toBe(
+    false,
+  );
 });
 
 test("401 auth contract: refreshes once, retries once, emits expired on failure, and safely degrades on legacy hosts", async () => {
