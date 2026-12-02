@@ -30,6 +30,25 @@
 
 这些内容存于自己的私有部署环境。Git 仓库保存代码、脱敏模板和说明，不保存密码、密钥、数据库导出、Cookie、浏览器配置文件或完整私人日志。
 
+## 本地对话事件保留策略
+
+`chisabot_local_events` 保存每轮对话的流式增量与工具事件；为避免事件表无限增长同时确保历史对话零退化，服务端默认启用「**时间窗口 + 最近运行双保护**」后台定时裁剪（`server/src/audit-retention.ts`，独立连接 + Session 级咨询锁 `pg_try_advisory_lock(4192005)` 防多实例重复清扫）：
+
+- **双保护边界**：
+  - 按时间：`LOCAL_EVENT_RETENTION_DAYS`（默认 `14` 天，整数 `>= 1`；设为 `0`、`off` 或 `false` 可显式关闭自动裁剪）。
+  - 按对话最近运行：`LOCAL_EVENT_RETENTION_KEEP_RUNS`（默认 `2` 次，整数 `>= 1`），每个会话线程始终完整保留最近 `N` 次运行的全部中间事件，兜底重连回放（`connect()`）与后台耐久结果认领（`durable-outcome`）。
+  - 永久保留生命周期行：所有 `RUN_STARTED`、`RUN_FINISHED`、`RUN_ERROR` 永不删除，保证「已停止」标记、`fallbackTurns`、`lastSentAt`、上下文用量读数、`truncateThread` 重发截断以及 `max(sequence)` 同步游标单调性不受影响。
+- **零阻塞与 6 重空闲守卫**：借助非破坏性部分索引 `chisabot_local_events_prunable_created_idx` 分批定位候选会话，逐线程开启短事务并通过 `SELECT ... FOR UPDATE SKIP LOCKED` 避免阻塞前台聊天；若线程存在 `snapshot_sequence IS NULL`、活跃租约（`run_id IS NOT NULL`）、进行中的 `chisabot_local_runs` / `chisabot_dsh_runs` / `chisabot_conversation_commands` 或 `sequence > snapshot_sequence` 未快照崩溃 tail，均立即跳过。
+- **CB-160 时间戳先具化不变量（对历史对话显示零影响）**：删除任何过期 `TEXT_MESSAGE_START` 等中间事件前，同一行锁事务会先检查 `chisabot_local_threads.messages` 中缺失 `metadata.createdAt` 的老消息，用与 `server/src/message-timestamps.ts` 同源的精确查询写回消息快照（查不到严格留空，绝不伪造），且**显式不修改 `chisabot_local_threads.updated_at`**，确保侧栏会话排序不变、历史聊天正文与消息时间 100% 保留。
+- **超期任务中心轨迹边界**：任务中心后台执行轨迹（`task-center:%` 线程，`server/src/task-center/trace.ts`）直接聚合中间 `TOOL_CALL_*` 与 `TEXT_MESSAGE_CONTENT` 事件；超过 `LOCAL_EVENT_RETENTION_DAYS` 且不在该线程最近 `LOCAL_EVENT_RETENTION_KEEP_RUNS` 次运行内的旧任务轨迹将不再保留逐条流式中间事件（任务本身结果与生命周期行仍保留）。如需保留更长轨迹排查窗口，请调大 `LOCAL_EVENT_RETENTION_DAYS` 或设为 `0` 关闭裁剪。
+- **关停与迁移回滚**：迁移 `0072_local_events_prunable_created_idx.sql` 仅创建单条非破坏性部分索引、不改任何表结构，可 100% 无损回滚：
+  1. 在环境变量设置 `LOCAL_EVENT_RETENTION_DAYS=0`（或 `off` / `false`）并重启服务，立即停用事件裁剪；
+  2. 如需一并回收索引，在 PostgreSQL 执行：
+
+     ```sql
+     DROP INDEX IF EXISTS "chisabot_local_events_prunable_created_idx";
+     ```
+
 ## 模型问题排查
 
 先区分失败发生在哪一层：

@@ -16,10 +16,43 @@ import type { Database } from "./db/client";
 
 const CACHE_LIMIT = 20_000;
 
-type TimestampRow = {
+export type TimestampRow = {
   message_id: string | null;
   created_at: Date | string | null;
 };
+
+export type TimestampQueryExecutor = (
+  query: string,
+  params: readonly string[],
+) => Promise<TimestampRow[]>;
+
+export const ASSISTANT_TIMESTAMP_SQL = `SELECT event->>'messageId' AS message_id, MIN(created_at) AS created_at
+ FROM chisabot_local_events
+ WHERE thread_id = $1
+   AND event->>'type' = 'TEXT_MESSAGE_START'
+   AND event->>'messageId' IN (SELECT jsonb_array_elements_text($2::text::jsonb))
+ GROUP BY event->>'messageId'`;
+
+export const USER_RUN_STARTED_TIMESTAMP_SQL = `SELECT m->>'id' AS message_id, MIN(e.created_at) AS created_at
+ FROM chisabot_local_events e
+ CROSS JOIN LATERAL jsonb_array_elements(
+   CASE WHEN jsonb_typeof(e.event->'input'->'messages') = 'array'
+        THEN e.event->'input'->'messages' ELSE '[]'::jsonb END
+ ) AS m
+ WHERE e.thread_id = $1
+   AND e.event->>'type' = 'RUN_STARTED'
+   AND m->>'id' IN (SELECT jsonb_array_elements_text($2::text::jsonb))
+ GROUP BY m->>'id'`;
+
+export const USER_INBOX_TIMESTAMP_SQL = `SELECT id AS message_id, created_at
+ FROM chisabot_thread_inbox
+ WHERE thread_id = $1
+   AND id IN (SELECT jsonb_array_elements_text($2::text::jsonb))`;
+
+export const USER_COMMAND_TIMESTAMP_SQL = `SELECT command_id AS message_id, created_at
+ FROM chisabot_conversation_commands
+ WHERE thread_id = $1
+   AND command_id IN (SELECT jsonb_array_elements_text($2::text::jsonb))`;
 
 type MessageRecord = Record<string, unknown>;
 
@@ -31,6 +64,142 @@ function toIsoString(value: Date | string | null | undefined): string | null {
   if (!value) return null;
   const date = value instanceof Date ? value : new Date(value);
   return Number.isFinite(date.getTime()) ? date.toISOString() : null;
+}
+
+/** 扫描消息列表中缺失 `metadata.createdAt` 的 `user` / `assistant` 消息 ID（去重保序）。 */
+export function collectMissingMessageTimestampIds(
+  messages: readonly unknown[],
+): {
+  missingAssistantIds: string[];
+  missingUserIds: string[];
+} {
+  const missingAssistantIds = new Set<string>();
+  const missingUserIds = new Set<string>();
+
+  for (const message of messages) {
+    if (!isRecord(message)) continue;
+    const role = message.role;
+    if (role !== "user" && role !== "assistant") continue;
+    const id = message.id;
+    if (typeof id !== "string" || id.length === 0) continue;
+    if (readMessageCreatedAt(message) !== undefined) continue;
+    if (role === "assistant") missingAssistantIds.add(id);
+    else missingUserIds.add(id);
+  }
+
+  return {
+    missingAssistantIds: [...missingAssistantIds],
+    missingUserIds: [...missingUserIds],
+  };
+}
+
+/** 不可变地将查得的权威时间戳写回缺失 `metadata.createdAt` 的 `user` / `assistant` 消息。 */
+export function applyResolvedMessageTimestamps<T>(
+  messages: readonly T[],
+  resolved: ReadonlyMap<string, string>,
+): { messages: T[]; materializedCount: number } {
+  if (resolved.size === 0 || messages.length === 0) {
+    return { messages: [...messages], materializedCount: 0 };
+  }
+  let materializedCount = 0;
+  const next = messages.map((message) => {
+    if (!isRecord(message)) return message;
+    const role = message.role;
+    if (role !== "user" && role !== "assistant") return message;
+    const id = message.id;
+    if (typeof id !== "string" || id.length === 0) return message;
+    if (readMessageCreatedAt(message) !== undefined) return message;
+    const iso = resolved.get(id);
+    if (!iso) return message;
+    const stamped = withMessageCreatedAt(message, iso) as T;
+    if (stamped !== message) materializedCount += 1;
+    return stamped;
+  });
+  return { messages: next, materializedCount };
+}
+
+/**
+ * CB-160 / CB-031 共用的权威时间戳精确查询（fail-closed）：
+ * - 助手消息按 `TEXT_MESSAGE_START` 取 `MIN(created_at)`；
+ * - 用户消息依次按 `RUN_STARTED`（`MIN(created_at)`）→ `chisabot_thread_inbox` → `chisabot_conversation_commands` 精确匹配；
+ * - 查不到严格留空，绝不伪造；数据库错误向外抛出，禁止上层在查询失败时继续裁剪事件。
+ */
+export async function resolveAuthoritativeMessageTimestamps(params: {
+  threadId: string;
+  missingAssistantIds: readonly string[];
+  missingUserIds: readonly string[];
+  query: TimestampQueryExecutor;
+  hasInboxTable?: () => Promise<boolean>;
+}): Promise<Map<string, string>> {
+  const {
+    threadId,
+    missingAssistantIds,
+    missingUserIds,
+    query,
+    hasInboxTable,
+  } = params;
+  const found = new Map<string, string>();
+
+  if (missingAssistantIds.length > 0) {
+    const rows = await query(ASSISTANT_TIMESTAMP_SQL, [
+      threadId,
+      JSON.stringify(missingAssistantIds),
+    ]);
+    for (const row of rows) {
+      const iso = toIsoString(row.created_at);
+      if (row.message_id && iso) found.set(row.message_id, iso);
+    }
+  }
+
+  if (missingUserIds.length > 0) {
+    const matched = new Set<string>();
+    const primaryRows = await query(USER_RUN_STARTED_TIMESTAMP_SQL, [
+      threadId,
+      JSON.stringify(missingUserIds),
+    ]);
+    for (const row of primaryRows) {
+      const iso = toIsoString(row.created_at);
+      if (row.message_id && iso) {
+        found.set(row.message_id, iso);
+        matched.add(row.message_id);
+      }
+    }
+
+    const afterPrimary = missingUserIds.filter((id) => !matched.has(id));
+    if (
+      afterPrimary.length > 0 &&
+      (!hasInboxTable || (await hasInboxTable()))
+    ) {
+      const inboxRows = await query(USER_INBOX_TIMESTAMP_SQL, [
+        threadId,
+        JSON.stringify(afterPrimary),
+      ]);
+      for (const row of inboxRows) {
+        const iso = toIsoString(row.created_at);
+        if (row.message_id && iso) {
+          found.set(row.message_id, iso);
+          matched.add(row.message_id);
+        }
+      }
+    }
+
+    const afterInbox = missingUserIds.filter((id) => !matched.has(id));
+    if (afterInbox.length > 0) {
+      const commandRows = await query(USER_COMMAND_TIMESTAMP_SQL, [
+        threadId,
+        JSON.stringify(afterInbox),
+      ]);
+      for (const row of commandRows) {
+        const iso = toIsoString(row.created_at);
+        if (row.message_id && iso) {
+          found.set(row.message_id, iso);
+          matched.add(row.message_id);
+        }
+      }
+    }
+  }
+
+  return found;
 }
 
 function cacheKey(threadId: string, messageId: string): string {
@@ -80,15 +249,10 @@ export function createMessageTimestamps(database: Database) {
     const found = new Map<string, string>();
 
     if (missingAssistantIds.length > 0) {
-      const result = await queryRows(
-        `SELECT event->>'messageId' AS message_id, MIN(created_at) AS created_at
-         FROM chisabot_local_events
-         WHERE thread_id = $1
-           AND event->>'type' = 'TEXT_MESSAGE_START'
-           AND event->>'messageId' IN (SELECT jsonb_array_elements_text($2::text::jsonb))
-         GROUP BY event->>'messageId'`,
-        [threadId, JSON.stringify(missingAssistantIds)],
-      );
+      const result = await queryRows(ASSISTANT_TIMESTAMP_SQL, [
+        threadId,
+        JSON.stringify(missingAssistantIds),
+      ]);
       if (result.ok) {
         const matched = new Set<string>();
         for (const row of result.rows) {
@@ -109,19 +273,10 @@ export function createMessageTimestamps(database: Database) {
 
     if (missingUserIds.length > 0) {
       const matched = new Set<string>();
-      const primary = await queryRows(
-        `SELECT m->>'id' AS message_id, MIN(e.created_at) AS created_at
-         FROM chisabot_local_events e
-         CROSS JOIN LATERAL jsonb_array_elements(
-           CASE WHEN jsonb_typeof(e.event->'input'->'messages') = 'array'
-                THEN e.event->'input'->'messages' ELSE '[]'::jsonb END
-         ) AS m
-         WHERE e.thread_id = $1
-           AND e.event->>'type' = 'RUN_STARTED'
-           AND m->>'id' IN (SELECT jsonb_array_elements_text($2::text::jsonb))
-         GROUP BY m->>'id'`,
-        [threadId, JSON.stringify(missingUserIds)],
-      );
+      const primary = await queryRows(USER_RUN_STARTED_TIMESTAMP_SQL, [
+        threadId,
+        JSON.stringify(missingUserIds),
+      ]);
       if (primary.ok) {
         for (const row of primary.rows) {
           const iso = toIsoString(row.created_at);
@@ -136,13 +291,10 @@ export function createMessageTimestamps(database: Database) {
       const afterPrimary = missingUserIds.filter((id) => !matched.has(id));
       let inboxOk = true;
       if (afterPrimary.length > 0) {
-        const inbox = await queryRows(
-          `SELECT id AS message_id, created_at
-           FROM chisabot_thread_inbox
-           WHERE thread_id = $1
-             AND id IN (SELECT jsonb_array_elements_text($2::text::jsonb))`,
-          [threadId, JSON.stringify(afterPrimary)],
-        );
+        const inbox = await queryRows(USER_INBOX_TIMESTAMP_SQL, [
+          threadId,
+          JSON.stringify(afterPrimary),
+        ]);
         inboxOk = inbox.ok;
         if (inbox.ok) {
           for (const row of inbox.rows) {
@@ -159,13 +311,10 @@ export function createMessageTimestamps(database: Database) {
       const afterInbox = missingUserIds.filter((id) => !matched.has(id));
       let commandsOk = true;
       if (afterInbox.length > 0) {
-        const commands = await queryRows(
-          `SELECT command_id AS message_id, created_at
-           FROM chisabot_conversation_commands
-           WHERE thread_id = $1
-             AND command_id IN (SELECT jsonb_array_elements_text($2::text::jsonb))`,
-          [threadId, JSON.stringify(afterInbox)],
-        );
+        const commands = await queryRows(USER_COMMAND_TIMESTAMP_SQL, [
+          threadId,
+          JSON.stringify(afterInbox),
+        ]);
         commandsOk = commands.ok;
         if (commands.ok) {
           for (const row of commands.rows) {
@@ -233,17 +382,7 @@ export function createMessageTimestamps(database: Database) {
 
     if (resolved.size === 0) return [...messages];
 
-    return messages.map((message) => {
-      if (!isRecord(message)) return message;
-      const role = message.role;
-      if (role !== "user" && role !== "assistant") return message;
-      const id = message.id;
-      if (typeof id !== "string" || id.length === 0) return message;
-      if (readMessageCreatedAt(message) !== undefined) return message;
-      const iso = resolved.get(id);
-      if (!iso) return message;
-      return withMessageCreatedAt(message, iso) as T;
-    });
+    return applyResolvedMessageTimestamps(messages, resolved).messages;
   }
 
   return { annotateMessages, cacheSize: () => cache.size };

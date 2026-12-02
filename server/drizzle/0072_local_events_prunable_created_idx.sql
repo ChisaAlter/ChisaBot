@@ -1,0 +1,1 @@
+CREATE INDEX "chisabot_local_events_prunable_created_idx" ON "chisabot_local_events" USING btree ("created_at","thread_id") WHERE coalesce("chisabot_local_events"."event"->>'type', '') NOT IN ('RUN_STARTED', 'RUN_FINISHED', 'RUN_ERROR');

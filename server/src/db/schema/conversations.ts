@@ -123,6 +123,11 @@ export const localEvents = pgTable(
       .where(
         sql`(${table.event}->>'type') IN ('RUN_STARTED', 'RUN_FINISHED', 'RUN_ERROR')`,
       ),
+    index("chisabot_local_events_prunable_created_idx")
+      .on(table.createdAt, table.threadId)
+      .where(
+        sql`coalesce(${table.event}->>'type', '') NOT IN ('RUN_STARTED', 'RUN_FINISHED', 'RUN_ERROR')`,
+      ),
   ],
 );
 

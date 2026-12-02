@@ -505,6 +505,13 @@
       "when": 1795440000000,
       "tag": "0071_tool_operations_run_created_idx",
       "breakpoints": true
+    },
+    {
+      "idx": 72,
+      "version": "7",
+      "when": 1796172018064,
+      "tag": "0072_local_events_prunable_created_idx",
+      "breakpoints": true
     }
   ]
 }

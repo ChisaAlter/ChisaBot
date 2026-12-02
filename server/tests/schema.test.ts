@@ -553,8 +553,32 @@ describe("ChisaBot database schema", () => {
         "utf8",
       ),
     ) as { entries: Array<{ idx: number; tag: string; when: number }> };
-    const last = journal.entries.at(-1);
-    expect(last?.idx).toBe(71);
-    expect(last?.tag).toBe("0071_tool_operations_run_created_idx");
+    const entry = journal.entries.find((item) => item.idx === 71);
+    expect(entry?.tag).toBe("0071_tool_operations_run_created_idx");
+  });
+
+  test("declares chisabot_local_events prunable partial index in 0072 without CONCURRENTLY", async () => {
+    const migration = await readFile(
+      new URL(
+        "../drizzle/0072_local_events_prunable_created_idx.sql",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    expect(migration).not.toMatch(/\bCONCURRENTLY\b/i);
+    expect(migration).toContain(
+      `CREATE INDEX "chisabot_local_events_prunable_created_idx" ON "chisabot_local_events" USING btree ("created_at","thread_id")`,
+    );
+    expect(migration).toContain(
+      "NOT IN ('RUN_STARTED', 'RUN_FINISHED', 'RUN_ERROR')",
+    );
+    const journal = JSON.parse(
+      await readFile(
+        new URL("../drizzle/meta/_journal.json", import.meta.url),
+        "utf8",
+      ),
+    ) as { entries: Array<{ idx: number; tag: string; when: number }> };
+    const entry = journal.entries.find((item) => item.idx === 72);
+    expect(entry?.tag).toBe("0072_local_events_prunable_created_idx");
   });
 });

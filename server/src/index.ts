@@ -999,11 +999,15 @@ const approvalService = createApprovalService(
   },
   { review: (prompt, signal) => reviewModel(prompt, signal) },
 );
-// Housekeeping on a schedule: audit rows when asked for, screenshots always, one timer. See audit-retention.ts.
+// Housekeeping on a schedule: audit rows when asked for, local events & screenshots by policy, one timer. See audit-retention.ts.
 const retentionSweeps = startRetentionSweeps(
   config.databaseUrl,
   config.auditRetentionDays,
   pageFrameStore,
+  {
+    localEventRetentionDays: config.localEventRetentionDays,
+    localEventRetentionKeepRuns: config.localEventRetentionKeepRuns,
+  },
 );
 // 新话题页提前建的草稿对话（A1）：24 小时还没说过话的空草稿每小时清一次。见 channels/drafts.ts。
 const draftSweeps = startDraftSweeps(database, {

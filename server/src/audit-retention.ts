@@ -25,6 +25,12 @@ import {
   FRAME_RETENTION_MS,
   type PageFrameStore,
 } from "./computer/page-frames";
+import {
+  applyResolvedMessageTimestamps,
+  collectMissingMessageTimestampIds,
+  resolveAuthoritativeMessageTimestamps,
+  type TimestampRow,
+} from "./message-timestamps";
 
 /**
  * The advisory lock this takes, as an arbitrary but fixed number.
@@ -41,6 +47,9 @@ export const LOCAL_EVENTS_SWEEP_LOCK = 4_192_005;
 /** Default retention window for archived streaming intermediate rows in chisabot_local_events. */
 export const DEFAULT_LOCAL_EVENT_RETENTION_DAYS = 14;
 
+/** Default minimum number of most recent runs per thread whose full intermediate events are always retained. */
+export const DEFAULT_LOCAL_EVENT_RETENTION_KEEP_RUNS = 2;
+
 /**
  * How many rows one delete removes.
  *
@@ -53,25 +62,77 @@ const BATCH = 5_000;
 /** How many batches one sweep runs before leaving the rest for the next one. */
 const MAX_BATCHES = 200;
 
+/** How many candidate threads one local-event retention sweep visits before yielding to the next tick. */
+const DEFAULT_MAX_THREADS = 200;
+
+/** Page size when scanning distinct candidate thread IDs via the partial created_at index. */
+const CANDIDATE_PAGE_SIZE = 100;
+
 export type RetentionResult = {
   /** Null when another server was already sweeping. Distinguished from having deleted nothing. */
   deleted: number | null;
 };
 
+export type LocalEventsSkipReason =
+  | "locked_or_missing"
+  | "missing_snapshot"
+  | "active_lease"
+  | "active_local_run"
+  | "active_dsh_run"
+  | "active_command"
+  | "unsnapshotted_tail"
+  | "invalid_messages";
+
+export type LocalEventsThreadSweepResult = {
+  deleted: number;
+  materializedTimestamps: number;
+  skippedReason?: LocalEventsSkipReason;
+};
+
+export type LocalEventsRetentionResult = RetentionResult & {
+  materializedTimestamps?: number;
+  scannedThreads?: number;
+  skippedThreads?: number;
+};
+
 export type LocalEventsSweepConnection = {
   tryAdvisoryLock: (lockId: number) => Promise<boolean>;
-  deleteArchivedBatch: (
-    retentionDays: number,
-    batchSize: number,
-  ) => Promise<number>;
+  listCandidateThreads: (params: {
+    retentionDays: number;
+    keepRuns: number;
+    afterThreadId: string | null;
+    limit: number;
+  }) => Promise<string[]>;
+  sweepThreadBatch: (params: {
+    threadId: string;
+    retentionDays: number;
+    keepRuns: number;
+    batchSize: number;
+  }) => Promise<LocalEventsThreadSweepResult>;
   end: () => Promise<void>;
 };
 
 export type LocalEventsSweepOptions = {
+  keepRuns?: number;
   batchSize?: number;
   maxBatches?: number;
+  maxThreads?: number;
   connect?: (databaseUrl: string) => LocalEventsSweepConnection;
 };
+
+function parseThreadMessages(raw: unknown): unknown[] | null {
+  if (raw === null || raw === undefined) return [];
+  if (Array.isArray(raw)) return raw;
+  if (typeof raw === "string") {
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
 
 function defaultLocalEventsConnection(
   databaseUrl: string,
@@ -84,23 +145,263 @@ function defaultLocalEventsConnection(
       `;
       return Boolean(lock?.held);
     },
-    async deleteArchivedBatch(
-      retentionDays: number,
-      batchSize: number,
-    ): Promise<number> {
-      const removed = await connection`
-        delete from chisabot_local_events where sequence in (
-          select e.sequence
-          from chisabot_local_events e
-          join chisabot_local_threads t on t.id = e.thread_id
-          where t.snapshot_sequence is not null
-            and e.sequence <= t.snapshot_sequence
-            and e.created_at < now() - (${retentionDays} || ' days')::interval
-            and coalesce(e.event->>'type', '') not in ('RUN_STARTED', 'RUN_FINISHED', 'RUN_ERROR')
-          limit ${batchSize}
-        )
-      `;
-      return removed.count ?? 0;
+    async listCandidateThreads({
+      retentionDays,
+      keepRuns,
+      afterThreadId,
+      limit,
+    }): Promise<string[]> {
+      const rows =
+        afterThreadId === null
+          ? await connection<{ thread_id: string }[]>`
+              select c.thread_id
+              from (
+                select distinct e.thread_id
+                from chisabot_local_events e
+                where e.created_at < now() - make_interval(days => ${retentionDays}::int)
+                  and coalesce(e.event->>'type', '') not in ('RUN_STARTED', 'RUN_FINISHED', 'RUN_ERROR')
+              ) c
+              where exists (
+                select 1
+                from chisabot_local_events e2
+                where e2.thread_id = c.thread_id
+                  and e2.created_at < now() - make_interval(days => ${retentionDays}::int)
+                  and coalesce(e2.event->>'type', '') not in ('RUN_STARTED', 'RUN_FINISHED', 'RUN_ERROR')
+                  and e2.run_id <> all(
+                    array(
+                      select r.run_id
+                      from chisabot_local_events r
+                      where r.thread_id = c.thread_id
+                      group by r.run_id
+                      order by max(r.sequence) desc
+                      limit ${keepRuns}
+                    )
+                  )
+              )
+              order by c.thread_id asc
+              limit ${limit}
+            `
+          : await connection<{ thread_id: string }[]>`
+              select c.thread_id
+              from (
+                select distinct e.thread_id
+                from chisabot_local_events e
+                where e.created_at < now() - make_interval(days => ${retentionDays}::int)
+                  and coalesce(e.event->>'type', '') not in ('RUN_STARTED', 'RUN_FINISHED', 'RUN_ERROR')
+                  and e.thread_id > ${afterThreadId}
+              ) c
+              where exists (
+                select 1
+                from chisabot_local_events e2
+                where e2.thread_id = c.thread_id
+                  and e2.created_at < now() - make_interval(days => ${retentionDays}::int)
+                  and coalesce(e2.event->>'type', '') not in ('RUN_STARTED', 'RUN_FINISHED', 'RUN_ERROR')
+                  and e2.run_id <> all(
+                    array(
+                      select r.run_id
+                      from chisabot_local_events r
+                      where r.thread_id = c.thread_id
+                      group by r.run_id
+                      order by max(r.sequence) desc
+                      limit ${keepRuns}
+                    )
+                  )
+              )
+              order by c.thread_id asc
+              limit ${limit}
+            `;
+      return rows.map((row) => row.thread_id);
+    },
+    async sweepThreadBatch({
+      threadId,
+      retentionDays,
+      keepRuns,
+      batchSize,
+    }): Promise<LocalEventsThreadSweepResult> {
+      return await connection.begin(async (tx) => {
+        // 1. 线程级非阻塞行锁：不阻塞前台聊天与截断，持锁冲突时立即跳过。
+        const [thread] = await tx<
+          {
+            id: string;
+            messages: unknown;
+            snapshot_sequence: string | number | bigint | null;
+            run_id: string | null;
+            lease_active: boolean;
+          }[]
+        >`
+          select
+            id,
+            messages,
+            snapshot_sequence,
+            run_id,
+            (lock_expires_at is not null and lock_expires_at > now()) as lease_active
+          from chisabot_local_threads
+          where id = ${threadId}
+          for update skip locked
+        `;
+        if (!thread) {
+          return {
+            deleted: 0,
+            materializedTimestamps: 0,
+            skippedReason: "locked_or_missing" as const,
+          };
+        }
+
+        // 2. 6 重空闲与崩溃 tail 守卫：任一不满足立即跳过，确保绝不干扰在飞运行或崩溃恢复。
+        if (
+          thread.snapshot_sequence === null ||
+          thread.snapshot_sequence === undefined
+        ) {
+          return {
+            deleted: 0,
+            materializedTimestamps: 0,
+            skippedReason: "missing_snapshot" as const,
+          };
+        }
+        if (thread.run_id !== null || thread.lease_active) {
+          return {
+            deleted: 0,
+            materializedTimestamps: 0,
+            skippedReason: "active_lease" as const,
+          };
+        }
+        const snapshotSeq = String(thread.snapshot_sequence);
+
+        const [guards] = await tx<
+          {
+            has_active_local_run: boolean;
+            has_active_dsh_run: boolean;
+            has_active_command: boolean;
+            has_unsnapshotted_tail: boolean;
+          }[]
+        >`
+          select
+            exists (
+              select 1 from chisabot_local_runs
+              where thread_id = ${threadId}
+                and status in ('running', 'reserved', 'capacity_wait')
+            ) as has_active_local_run,
+            exists (
+              select 1 from chisabot_dsh_runs
+              where thread_id = ${threadId}
+                and status in ('admitting', 'observing', 'projecting', 'waiting')
+            ) as has_active_dsh_run,
+            exists (
+              select 1 from chisabot_conversation_commands
+              where thread_id = ${threadId}
+                and status in ('accepted', 'queued', 'dispatched')
+            ) as has_active_command,
+            exists (
+              select 1 from chisabot_local_events
+              where thread_id = ${threadId}
+                and sequence > ${snapshotSeq}::bigint
+            ) as has_unsnapshotted_tail
+        `;
+        if (guards?.has_active_local_run) {
+          return {
+            deleted: 0,
+            materializedTimestamps: 0,
+            skippedReason: "active_local_run" as const,
+          };
+        }
+        if (guards?.has_active_dsh_run) {
+          return {
+            deleted: 0,
+            materializedTimestamps: 0,
+            skippedReason: "active_dsh_run" as const,
+          };
+        }
+        if (guards?.has_active_command) {
+          return {
+            deleted: 0,
+            materializedTimestamps: 0,
+            skippedReason: "active_command" as const,
+          };
+        }
+        if (guards?.has_unsnapshotted_tail) {
+          return {
+            deleted: 0,
+            materializedTimestamps: 0,
+            skippedReason: "unsnapshotted_tail" as const,
+          };
+        }
+
+        // 3. CB-160 权威时间戳先具化写回：在删除任何 TEXT_MESSAGE_START 之前，
+        //    将缺失 metadata.createdAt 的 user/assistant 消息按同源精确 SQL 写回
+        //    chisabot_local_threads.messages，且显式保持 updated_at 不变（防止打乱侧栏排序）。
+        const messages = parseThreadMessages(thread.messages);
+        if (messages === null) {
+          return {
+            deleted: 0,
+            materializedTimestamps: 0,
+            skippedReason: "invalid_messages" as const,
+          };
+        }
+        let materializedTimestamps = 0;
+        if (messages.length > 0) {
+          const { missingAssistantIds, missingUserIds } =
+            collectMissingMessageTimestampIds(messages);
+          if (missingAssistantIds.length > 0 || missingUserIds.length > 0) {
+            const resolved = await resolveAuthoritativeMessageTimestamps({
+              threadId,
+              missingAssistantIds,
+              missingUserIds,
+              query: (sqlText, params) =>
+                tx.unsafe<TimestampRow[]>(sqlText, [...params]),
+              hasInboxTable: async () => {
+                const [reg] = await tx<{ present: boolean }[]>`
+                  select to_regclass('public.chisabot_thread_inbox') is not null as present
+                `;
+                return Boolean(reg?.present);
+              },
+            });
+            const applied = applyResolvedMessageTimestamps(messages, resolved);
+            if (applied.materializedCount > 0) {
+              const messagesJson = JSON.stringify(applied.messages);
+              await tx`
+                update chisabot_local_threads
+                set messages = ${messagesJson}::text::jsonb
+                where id = ${threadId}
+              `;
+              materializedTimestamps = applied.materializedCount;
+            }
+          }
+        }
+
+        // 4. 安全裁剪：保留该线程最近 keepRuns 个 run_id 的完整事件与全部生命周期行，
+        //    仅删其余满足 sequence <= snapshot_sequence 且 created_at < cutoff 的过期间隔事件。
+        const protectedRunRows = await tx<{ run_id: string }[]>`
+          select run_id
+          from chisabot_local_events
+          where thread_id = ${threadId}
+          group by run_id
+          order by max(sequence) desc
+          limit ${keepRuns}
+        `;
+        const keepRunIdsJson = JSON.stringify(
+          protectedRunRows.map((row) => row.run_id),
+        );
+        const removed = await tx`
+          delete from chisabot_local_events
+          where sequence in (
+            select e.sequence
+            from chisabot_local_events e
+            where e.thread_id = ${threadId}
+              and e.sequence <= ${snapshotSeq}::bigint
+              and e.created_at < now() - make_interval(days => ${retentionDays}::int)
+              and e.run_id <> all(
+                array(select jsonb_array_elements_text(${keepRunIdsJson}::text::jsonb))
+              )
+              and coalesce(e.event->>'type', '') not in ('RUN_STARTED', 'RUN_FINISHED', 'RUN_ERROR')
+            order by e.sequence asc
+            limit ${batchSize}
+          )
+        `;
+        return {
+          deleted: removed.count ?? 0,
+          materializedTimestamps,
+        };
+      });
     },
     async end(): Promise<void> {
       await connection.end({ timeout: 5 }).catch(() => undefined);
@@ -109,26 +410,45 @@ function defaultLocalEventsConnection(
 }
 
 /**
- * Remove expired intermediate streaming rows from `chisabot_local_events` that are already covered
- * by `chisabot_local_threads.snapshot_sequence`, while preserving lifecycle rows
- * (`RUN_STARTED` / `RUN_FINISHED` / `RUN_ERROR`).
+ * Remove expired intermediate streaming rows from `chisabot_local_events` per idle, fully snapshotted
+ * thread: first materializing missing CB-160 authoritative message timestamps into
+ * `chisabot_local_threads.messages` (without touching `updated_at`), then pruning expired
+ * non-lifecycle rows outside the thread's most recent `keepRuns` runs while permanently preserving
+ * lifecycle rows (`RUN_STARTED` / `RUN_FINISHED` / `RUN_ERROR`).
  */
 export async function sweepLocalEvents(
   databaseUrl: string,
   retentionDays: number = DEFAULT_LOCAL_EVENT_RETENTION_DAYS,
   options: LocalEventsSweepOptions = {},
-): Promise<RetentionResult> {
+): Promise<LocalEventsRetentionResult> {
   if (!Number.isInteger(retentionDays) || retentionDays < 1) {
     return { deleted: null };
   }
+  const keepRuns =
+    options.keepRuns === undefined
+      ? DEFAULT_LOCAL_EVENT_RETENTION_KEEP_RUNS
+      : options.keepRuns;
+  if (!Number.isInteger(keepRuns) || keepRuns < 1) {
+    return { deleted: null };
+  }
   const batchSize =
-    options.batchSize && Number.isInteger(options.batchSize) && options.batchSize > 0
+    options.batchSize &&
+    Number.isInteger(options.batchSize) &&
+    options.batchSize > 0
       ? options.batchSize
       : BATCH;
   const maxBatches =
-    options.maxBatches && Number.isInteger(options.maxBatches) && options.maxBatches > 0
+    options.maxBatches &&
+    Number.isInteger(options.maxBatches) &&
+    options.maxBatches > 0
       ? options.maxBatches
       : MAX_BATCHES;
+  const maxThreads =
+    options.maxThreads &&
+    Number.isInteger(options.maxThreads) &&
+    options.maxThreads > 0
+      ? options.maxThreads
+      : DEFAULT_MAX_THREADS;
   const connection = (options.connect ?? defaultLocalEventsConnection)(
     databaseUrl,
   );
@@ -137,15 +457,57 @@ export async function sweepLocalEvents(
     if (!held) return { deleted: null };
 
     let deleted = 0;
-    for (let batch = 0; batch < maxBatches; batch += 1) {
-      const count = await connection.deleteArchivedBatch(
+    let materializedTimestamps = 0;
+    let scannedThreads = 0;
+    let skippedThreads = 0;
+    let batchesExecuted = 0;
+    let afterThreadId: string | null = null;
+
+    while (scannedThreads < maxThreads && batchesExecuted < maxBatches) {
+      const remainingThreads = maxThreads - scannedThreads;
+      const pageLimit = Math.min(remainingThreads, CANDIDATE_PAGE_SIZE);
+      const candidates = await connection.listCandidateThreads({
         retentionDays,
-        batchSize,
-      );
-      deleted += count;
-      if (count < batchSize) break;
+        keepRuns,
+        afterThreadId,
+        limit: pageLimit,
+      });
+      if (candidates.length === 0) break;
+
+      for (const threadId of candidates) {
+        if (scannedThreads >= maxThreads || batchesExecuted >= maxBatches) {
+          break;
+        }
+        scannedThreads += 1;
+        afterThreadId = threadId;
+
+        while (batchesExecuted < maxBatches) {
+          batchesExecuted += 1;
+          const outcome = await connection.sweepThreadBatch({
+            threadId,
+            retentionDays,
+            keepRuns,
+            batchSize,
+          });
+          deleted += outcome.deleted;
+          materializedTimestamps += outcome.materializedTimestamps;
+          if (outcome.skippedReason) {
+            skippedThreads += 1;
+            break;
+          }
+          if (outcome.deleted < batchSize) break;
+        }
+      }
+
+      if (candidates.length < pageLimit) break;
     }
-    return { deleted };
+
+    return {
+      deleted,
+      materializedTimestamps,
+      scannedThreads,
+      skippedThreads,
+    };
   } finally {
     await connection.end();
   }
@@ -228,16 +590,24 @@ export function startRetentionSweeps(
   options: {
     intervalMs?: number;
     firstRunMs?: number;
-    localEventRetentionDays?: number;
+    /** 显式透传时才启用本地事件裁剪（默认天数由 `config.ts` 唯一决定，避免仅测其他清扫器的调用方触发跨表副作用）。 */
+    localEventRetentionDays?: number | null;
+    localEventRetentionKeepRuns?: number;
+    localEventConnect?: (databaseUrl: string) => LocalEventsSweepConnection;
   } = {},
 ): RetentionSweeper {
   const sweepsAudit = Boolean(retentionDays && retentionDays >= 1);
-  const localEventDays =
-    options.localEventRetentionDays ?? DEFAULT_LOCAL_EVENT_RETENTION_DAYS;
+  const localEventDays = options.localEventRetentionDays;
+  const localEventKeepRuns =
+    options.localEventRetentionKeepRuns ??
+    DEFAULT_LOCAL_EVENT_RETENTION_KEEP_RUNS;
   const sweepsLocalEvents =
     Boolean(databaseUrl) &&
+    typeof localEventDays === "number" &&
     Number.isInteger(localEventDays) &&
-    localEventDays >= 1;
+    localEventDays >= 1 &&
+    Number.isInteger(localEventKeepRuns) &&
+    localEventKeepRuns >= 1;
   if (!sweepsAudit && !pageFrames && !sweepsLocalEvents)
     return { stop: () => undefined };
 
@@ -263,15 +633,29 @@ export function startRetentionSweeps(
           );
         });
     }
-    if (sweepsLocalEvents) {
-      void sweepLocalEvents(databaseUrl, localEventDays)
-        .then(({ deleted }) => {
-          if (deleted === null || deleted === 0) return;
+    if (sweepsLocalEvents && typeof localEventDays === "number") {
+      void sweepLocalEvents(databaseUrl, localEventDays, {
+        keepRuns: localEventKeepRuns,
+        ...(options.localEventConnect
+          ? { connect: options.localEventConnect }
+          : {}),
+      })
+        .then((result) => {
+          if (
+            result.deleted === null ||
+            (result.deleted === 0 && (result.materializedTimestamps ?? 0) === 0)
+          ) {
+            return;
+          }
           console.info(
             JSON.stringify({
               type: "local-events-retention-swept",
-              deleted,
+              deleted: result.deleted,
               retentionDays: localEventDays,
+              keepRuns: localEventKeepRuns,
+              ...(result.materializedTimestamps
+                ? { materializedTimestamps: result.materializedTimestamps }
+                : {}),
             }),
           );
         })

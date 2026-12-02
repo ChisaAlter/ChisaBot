@@ -3,6 +3,10 @@
 import { selectedAgentKernel } from "../../shared/agent-kernel";
 import { useSecureCookies as decideSecureCookies } from "../../shared/secure-cookies";
 import { type SpeechConfig, speechConfigFromEnv } from "./audio/speech-service";
+import {
+  DEFAULT_LOCAL_EVENT_RETENTION_DAYS,
+  DEFAULT_LOCAL_EVENT_RETENTION_KEEP_RUNS,
+} from "./audit-retention";
 import { singleUserEnabled } from "./auth/dev-actor";
 import { normalizeDomain } from "./auth/email-domain";
 import type { ActionPolicy } from "./computer/policy";
@@ -259,6 +263,15 @@ export type DeploymentConfig = {
    * until it has.
    */
   auditRetentionDays: number | undefined;
+  /**
+   * 本地对话流式中间事件（`chisabot_local_events`）保留天数，或 `undefined` 表示显式关闭裁剪。
+   * 默认 `14` 天（`LOCAL_EVENT_RETENTION_DAYS`）；设 `0` / `off` / `false` 关闭，非法值启动报错。
+   */
+  localEventRetentionDays: number | undefined;
+  /**
+   * 每个会话线程至少完整保留最近多少次运行的全部中间事件（`LOCAL_EVENT_RETENTION_KEEP_RUNS`，默认 `2`，整数 `>= 1`）。
+   */
+  localEventRetentionKeepRuns: number;
   oauth: {
     google?: { clientId: string; clientSecret: string };
   };
@@ -1390,6 +1403,55 @@ function auditRetentionDays(environment: Environment): number | undefined {
   return days;
 }
 
+/**
+ * 本地对话中间事件（`chisabot_local_events`）保留天数（CB-031）。
+ * 未设置或空白默认 `14` 天；`0` / `off` / `false` 显式关闭；非法值在启动边界拒绝。
+ */
+function localEventRetentionDays(environment: Environment): number | undefined {
+  const raw = optional(environment, "LOCAL_EVENT_RETENTION_DAYS");
+  if (raw === undefined) return DEFAULT_LOCAL_EVENT_RETENTION_DAYS;
+
+  const lowered = raw.toLowerCase();
+  if (lowered === "0" || lowered === "off" || lowered === "false") {
+    return undefined;
+  }
+
+  if (!/^\d+$/.test(raw)) {
+    throw new Error(
+      "LOCAL_EVENT_RETENTION_DAYS must be a whole number of days, at least 1, or 0 / off / false to disable pruning.",
+    );
+  }
+  const days = Number(raw);
+  if (!Number.isSafeInteger(days) || days < 1) {
+    throw new Error(
+      "LOCAL_EVENT_RETENTION_DAYS must be a whole number of days, at least 1, or 0 / off / false to disable pruning.",
+    );
+  }
+  return days;
+}
+
+/**
+ * 每个会话线程至少完整保留最近多少次运行的全部中间事件（CB-031）。
+ * 未设置或空白默认 `2` 次；必须为 `>= 1` 的整数，非法值在启动边界拒绝。
+ */
+function localEventRetentionKeepRuns(environment: Environment): number {
+  const raw = optional(environment, "LOCAL_EVENT_RETENTION_KEEP_RUNS");
+  if (raw === undefined) return DEFAULT_LOCAL_EVENT_RETENTION_KEEP_RUNS;
+
+  if (!/^\d+$/.test(raw)) {
+    throw new Error(
+      "LOCAL_EVENT_RETENTION_KEEP_RUNS must be a whole number of runs, at least 1.",
+    );
+  }
+  const runs = Number(raw);
+  if (!Number.isSafeInteger(runs) || runs < 1) {
+    throw new Error(
+      "LOCAL_EVENT_RETENTION_KEEP_RUNS must be a whole number of runs, at least 1.",
+    );
+  }
+  return runs;
+}
+
 function agentStallTimeoutMs(environment: Environment): number {
   const raw = optional(environment, "AGENT_STALL_TIMEOUT_MS");
   if (!raw) {
@@ -1539,6 +1601,8 @@ export function loadConfig(
     runtime,
     agentStallTimeoutMs: agentStallTimeoutMs(environment),
     auditRetentionDays: auditRetentionDays(environment),
+    localEventRetentionDays: localEventRetentionDays(environment),
+    localEventRetentionKeepRuns: localEventRetentionKeepRuns(environment),
     oauth: { google },
     auth,
     singleUser: singleUserAllowed(
@@ -1611,8 +1675,8 @@ export function loadConfig(
     ...(environment.CHISABOT_DESKTOP_HOST_TOKEN !== undefined
       ? { desktopHostToken: environment.CHISABOT_DESKTOP_HOST_TOKEN }
       : {}),
-    ...(optional(environment, "CHISABOT_INTERNAL_TOKEN") ??
-    optional(environment, "CHISABOT_QUIESCE_TOKEN")
+    ...((optional(environment, "CHISABOT_INTERNAL_TOKEN") ??
+    optional(environment, "CHISABOT_QUIESCE_TOKEN"))
       ? {
           internalQuiesceToken:
             optional(environment, "CHISABOT_INTERNAL_TOKEN") ??

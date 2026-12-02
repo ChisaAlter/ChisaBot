@@ -92,7 +92,7 @@
 | [CB-028](#cb-028) | 「开场一句」只在显示时折叠，事件历史里仍保存                                      | 成熟度 Maturity       | `type: chore` · `area: chat` · `P2` · `status: done（#PR · CB-028）`                           |
 | [CB-029](#cb-029) | 弹窗打开动画仍有毛玻璃开销                                                        | 成熟度 Maturity       | `type: perf` · `area: settings` · `P2` · `status: done`（`0.1.38`）                           |
 | [CB-030](#cb-030) | 设备能力「打开」实际可执行任意命令，却标为非危险                                  | 设备核心 Devices core | `type: bug` · `area: devices` · `area: pc` · `P1` · `status: done`                            |
-| [CB-031](#cb-031) | 本地对话事件表无上限增长                                                          | 成熟度 Maturity       | `type: chore` · `area: chat` · `area: infra` · `P2`                                           |
+| [CB-031](#cb-031) | 本地对话事件表无上限增长                                                          | 成熟度 Maturity       | `type: chore` · `area: chat` · `area: infra` · `P2` · `status: done`（`feat/cb-031-local-event-retention`） |
 | [CB-032](#cb-032) | 安卓签名改为 CI 内签名（需要仓库 Actions secrets）                                | 0.2.0 release         | `type: chore` · `area: android` · `area: infra` · `P2` · `status: done`（`v0.1.206`/`v0.1.207` CI 内签名生效，`v0.1.208` 同步 `docs/release.md`） |
 | [CB-033](#cb-033) | 生产跨部署 stale-chunk 测试待跑                                                   | 成熟度 Maturity       | `type: chore` · `area: infra` · `P2`                                                          |
 | [CB-034](#cb-034) | 用真实账号验证 GitHub 连接与 IM 接入                                              | 成熟度 Maturity       | `type: chore` · `area: github` · `area: im` · `P2` · `status: needs-user`                     |
@@ -1516,7 +1516,7 @@ delegate_task 的工具参数还在流式输出时（默认模型约 6–8 秒�
 ## CB-031
 
 **本地对话事件表无上限增长**  
-里程碑：成熟度 Maturity · 标签：`type: chore` `area: chat` `area: infra` `P2`
+里程碑：成熟度 Maturity · 标签：`type: chore` `area: chat` `area: infra` `P2` `status: done`（`feat/cb-031-local-event-retention`）
 
 #### 背景
 
@@ -1524,9 +1524,9 @@ delegate_task 的工具参数还在流式输出时（默认模型约 6–8 秒�
 
 #### 验收标准
 
-- [ ] 给出保留策略（按对话 / 时间），不影响历史对话显示
-- [ ] 迁移可回滚
-- [ ] docs/operations.md 写明
+- [x] 给出保留策略（按对话 / 时间），不影响历史对话显示（`LOCAL_EVENT_RETENTION_DAYS` 默认 `14` 天、`LOCAL_EVENT_RETENTION_KEEP_RUNS` 默认按对话保留最近 `2` 次完整运行；线程级 `FOR UPDATE SKIP LOCKED` 短事务 + 6 重空闲/崩溃 tail 守卫 + 裁剪前 CB-160 权威时间戳先具化写回且保持 `updated_at` 不变，永久保留 `RUN_STARTED` / `RUN_FINISHED` / `RUN_ERROR` 生命周期行）
+- [x] 迁移可回滚（非破坏性部分索引迁移 `0072_local_events_prunable_created_idx.sql`，零表结构变更、零 `DROP`；关停与 `DROP INDEX IF EXISTS` 即可 100% 回滚）
+- [x] docs/operations.md 写明（同步更新 `docs/operations.md`「本地对话事件保留策略」与 `docs/configuration.md`，补充形式化 BFS/变异体检验、单测与 PostgreSQL 集成测试）
 
 ## CB-032
 
