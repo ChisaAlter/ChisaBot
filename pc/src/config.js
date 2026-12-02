@@ -117,6 +117,7 @@ function createConfig({
   let auditDirReady = false;
   let auditFileHardened = false;
   let auditBytes = null;
+  let auditSyncEpoch = 0;
   let pendingAudit = [];
   let inflightAudit = [];
   let inflightBaseBytes = 0;
@@ -183,14 +184,17 @@ function createConfig({
     if (configFlushPromise) return configFlushPromise;
     configFlushPromise = (async () => {
       try {
+        // 合并同一同步 tick 内的连续写入，并允许紧随其后的 flushSync() 在异步写盘发起前同步接管清空队列。
+        await Promise.resolve();
         while (pendingConfigText !== null) {
-          const text = pendingConfigText;
-          pendingConfigText = null;
           if (!configDirReady) {
             await fsp.mkdir(dir, { recursive: true, mode: 0o700 });
             await hardenFilePermissions(dir, 0o700);
             configDirReady = true;
           }
+          if (pendingConfigText === null) break;
+          const text = pendingConfigText;
+          pendingConfigText = null;
           await writeFileAtomicSafe(file, text, {
             mode: 0o600,
             fsync: false,
@@ -286,7 +290,11 @@ function createConfig({
     if (auditFlushPromise) return auditFlushPromise;
     auditFlushPromise = (async () => {
       try {
+        // 合并同一同步 tick 内的连续 appendAudit，同时允许紧随其后的 flushAuditSync()
+        // 在 libuv 异步写盘发起前同步接管清空队列，根除重复写盘与清理期目录竞态。
+        await Promise.resolve();
         while (pendingAudit.length > 0) {
+          const iterEpoch = auditSyncEpoch;
           if (!auditDirReady) {
             await fsp.mkdir(dir, { recursive: true, mode: 0o700 });
             await hardenFilePermissions(dir, 0o700);
@@ -299,6 +307,14 @@ function createConfig({
             }
             auditBytes = st ? st.size : 0;
           }
+          if (auditSyncEpoch !== iterEpoch) {
+            auditBytes = null;
+            cachedDiskAuditLines = null;
+            cachedDiskAuditSize = -1;
+            cachedDiskAuditMtimeMs = -1;
+            continue;
+          }
+          if (pendingAudit.length === 0) break;
           const batch = pendingAudit;
           pendingAudit = [];
           const chunk = `${batch.map((item) => item.line).join("\n")}\n`;
@@ -306,6 +322,7 @@ function createConfig({
           inflightAudit = batch;
           inflightBaseBytes = auditBytes;
           inflightTotalBytes = chunkBytes;
+          const writeEpoch = auditSyncEpoch;
           await fsp.appendFile(auditFile, chunk, {
             encoding: "utf8",
             mode: 0o600,
@@ -314,17 +331,33 @@ function createConfig({
             await hardenFilePermissions(auditFile, 0o600);
             auditFileHardened = true;
           }
+          if (auditSyncEpoch !== writeEpoch) {
+            auditBytes = null;
+            cachedDiskAuditLines = null;
+            cachedDiskAuditSize = -1;
+            cachedDiskAuditMtimeMs = -1;
+            inflightAudit = [];
+            inflightTotalBytes = 0;
+            continue;
+          }
           auditBytes += chunkBytes;
           if (cachedDiskAuditLines !== null) {
             for (const item of batch) cachedDiskAuditLines.push(item.line);
             cachedDiskAuditSize = auditBytes;
             const postSt = await fsp.stat(auditFile).catch(() => null);
-            if (postSt) cachedDiskAuditMtimeMs = postSt.mtimeMs;
+            if (auditSyncEpoch !== writeEpoch) {
+              auditBytes = null;
+              cachedDiskAuditLines = null;
+              cachedDiskAuditSize = -1;
+              cachedDiskAuditMtimeMs = -1;
+            } else if (postSt) {
+              cachedDiskAuditMtimeMs = postSt.mtimeMs;
+            }
           }
           inflightAudit = [];
           inflightTotalBytes = 0;
 
-          if (auditBytes > AUDIT_MAX_BYTES) {
+          if (auditBytes !== null && auditBytes > AUDIT_MAX_BYTES) {
             const readRes = await readFileNoFollow(auditFile);
             const lines = readRes.buffer
               .toString("utf8")
@@ -339,11 +372,25 @@ function createConfig({
               expectedStat: readRes.stat,
             });
             await hardenFilePermissions(auditFile, 0o600);
-            auditBytes = Buffer.byteLength(rotated, "utf8");
-            cachedDiskAuditLines = kept;
-            cachedDiskAuditSize = auditBytes;
-            const postRotSt = await fsp.stat(auditFile).catch(() => null);
-            cachedDiskAuditMtimeMs = postRotSt ? postRotSt.mtimeMs : -1;
+            if (auditSyncEpoch !== writeEpoch) {
+              auditBytes = null;
+              cachedDiskAuditLines = null;
+              cachedDiskAuditSize = -1;
+              cachedDiskAuditMtimeMs = -1;
+            } else {
+              auditBytes = Buffer.byteLength(rotated, "utf8");
+              cachedDiskAuditLines = kept;
+              cachedDiskAuditSize = auditBytes;
+              const postRotSt = await fsp.stat(auditFile).catch(() => null);
+              if (auditSyncEpoch !== writeEpoch) {
+                auditBytes = null;
+                cachedDiskAuditLines = null;
+                cachedDiskAuditSize = -1;
+                cachedDiskAuditMtimeMs = -1;
+              } else {
+                cachedDiskAuditMtimeMs = postRotSt ? postRotSt.mtimeMs : -1;
+              }
+            }
           }
         }
       } catch {
@@ -364,6 +411,7 @@ function createConfig({
 
   function flushAuditSync() {
     if (pendingAudit.length === 0 && inflightAudit.length === 0) return;
+    auditSyncEpoch += 1;
     try {
       fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
       hardenFilePermissionsSync(dir, 0o700);

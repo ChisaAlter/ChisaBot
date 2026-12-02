@@ -119,6 +119,7 @@ async function fixture(streamAfterMs: number, actualComputer = false) {
     computer = Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
+      idleTimeout: 0,
       async fetch(request) {
         const { command } = (await request.json()) as { command: string };
         const worker = Bun.spawn([process.execPath, "-e", command], {
@@ -201,6 +202,7 @@ async function fixture(streamAfterMs: number, actualComputer = false) {
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
+    idleTimeout: 0,
     fetch: app.fetch,
   });
   const command = actualComputer

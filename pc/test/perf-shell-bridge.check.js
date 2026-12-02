@@ -392,14 +392,18 @@ test("config.js: getToken caches DPAPI/Keychain decryption, invalidates on setTo
     },
   };
 
+  let cfg;
+  let cfg2;
+  let fresh;
+  let afterDrain;
   try {
-    const cfg = createConfig({ dir, safeStorage: fakeSafeStorage });
+    cfg = createConfig({ dir, safeStorage: fakeSafeStorage });
     cfg.setToken("tok_initial");
     assert.equal(encryptCalls, 1);
     assert.equal(decryptCalls, 0);
 
     // 从磁盘重新加载新实例：首次 getToken 解密 1 次，后续 20 次全部命中缓存
-    const cfg2 = createConfig({ dir, safeStorage: fakeSafeStorage });
+    cfg2 = createConfig({ dir, safeStorage: fakeSafeStorage });
     for (let i = 0; i < 20; i += 1) {
       assert.equal(cfg2.getToken(), "tok_initial");
     }
@@ -458,11 +462,29 @@ test("config.js: getToken caches DPAPI/Keychain decryption, invalidates on setTo
 
     // flushAuditSync 供退出前同步落盘
     cfg2.flushAuditSync();
-    const fresh = createConfig({ dir, safeStorage: fakeSafeStorage });
+    fresh = createConfig({ dir, safeStorage: fakeSafeStorage });
     const persisted = fresh.readAudit(20);
     assert.equal(persisted.length, 18);
     assert.equal(persisted[0].seq, 18);
+
+    // 等待同 tick 启动的异步队列收敛后复检：严格保持 18 行零重复，无游离异步 appendFile 写盘
+    await cfg2.flushAudit();
+    afterDrain = createConfig({ dir, safeStorage: fakeSafeStorage });
+    const verified = afterDrain.readAudit(30);
+    assert.equal(verified.length, 18);
+    assert.equal(verified[0].seq, 18);
+    assert.equal(verified[17].seq, 1);
   } finally {
+    await Promise.allSettled([
+      cfg?.flush?.(),
+      cfg?.flushAudit?.(),
+      cfg2?.flush?.(),
+      cfg2?.flushAudit?.(),
+      fresh?.flush?.(),
+      fresh?.flushAudit?.(),
+      afterDrain?.flush?.(),
+      afterDrain?.flushAudit?.(),
+    ]);
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });

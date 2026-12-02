@@ -7,7 +7,12 @@ afterEach(() => {
 });
 
 function start(fetch: (request: Request) => Response | Promise<Response>) {
-  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch });
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    idleTimeout: 0,
+    fetch,
+  });
   servers.push(server);
   return server;
 }

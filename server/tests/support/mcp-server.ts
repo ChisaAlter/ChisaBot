@@ -40,6 +40,7 @@ export class McpTestServer {
     this.http = Bun.serve({
       hostname: this.options.hostname ?? "127.0.0.1",
       port: this.options.port ?? 0,
+      idleTimeout: 0,
       fetch: async (request) => {
         if (new URL(request.url).pathname !== "/mcp")
           return new Response(null, { status: 404 });

@@ -201,6 +201,7 @@ async function selectorEndpoint(
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
+    idleTimeout: 0,
     async fetch(request) {
       const body = await request.text();
       const selector = body.includes("You choose which capabilities to load");
@@ -372,6 +373,7 @@ async function remoteSseEndpoint() {
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
+    idleTimeout: 0,
     async fetch(request) {
       requests++;
       const body = (await request.clone().json()) as RunAgentInput;
@@ -380,6 +382,7 @@ async function remoteSseEndpoint() {
         once: true,
       });
       entered.resolve();
+      let closed = false;
       const stream = new ReadableStream<Uint8Array>({
         async start(controller) {
           controller.enqueue(
@@ -393,6 +396,7 @@ async function remoteSseEndpoint() {
             ),
           );
           await release.promise;
+          if (closed) return;
           controller.enqueue(
             encoder.encode(
               `data: ${JSON.stringify({
@@ -407,6 +411,7 @@ async function remoteSseEndpoint() {
           finished.resolve();
         },
         cancel() {
+          closed = true;
           aborted.resolve();
         },
       });

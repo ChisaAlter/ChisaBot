@@ -31,6 +31,7 @@ const address = process.env.CHISABOT_DSH_TEST_DATABASE_URL;
       const bridge = Bun.serve({
         hostname: "127.0.0.1",
         port: 0,
+        idleTimeout: 0,
         fetch: async (request) => {
           const url = new URL(request.url);
           if (url.pathname === "/steer") {
@@ -55,6 +56,7 @@ const address = process.env.CHISABOT_DSH_TEST_DATABASE_URL;
             new TextEncoder().encode(
               `data: ${JSON.stringify({ id: "restart", object: "chat.completion.chunk", created: 1, model: "fixture", choices: [{ index: 0, delta, finish_reason }] })}\n\n`,
             );
+          let closed = false;
           return new Response(
             new ReadableStream({
               start(controller) {
@@ -62,6 +64,8 @@ const address = process.env.CHISABOT_DSH_TEST_DATABASE_URL;
                   encode({ role: "assistant", content: "Before restart. " }),
                 );
                 const finish = () => {
+                  if (closed) return;
+                  closed = true;
                   controller.enqueue(encode({ content: "After restart." }));
                   controller.enqueue(encode({}, "stop"));
                   controller.enqueue(
@@ -71,6 +75,9 @@ const address = process.env.CHISABOT_DSH_TEST_DATABASE_URL;
                 };
                 if (background) backgroundModels.set(background, finish);
                 else finishModel = finish;
+              },
+              cancel() {
+                closed = true;
               },
             }),
             { headers: { "content-type": "text/event-stream" } },

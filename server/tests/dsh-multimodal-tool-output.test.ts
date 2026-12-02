@@ -459,6 +459,7 @@ describe("DSH 工具多模态图片收集与非视觉降级", () => {
     const bridge = Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
+      idleTimeout: 0,
       fetch: async (request) => {
         const url = new URL(request.url);
         if (

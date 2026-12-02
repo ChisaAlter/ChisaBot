@@ -203,6 +203,7 @@ test("real DSH Host authenticates to the gateway while both keyless provider pro
   const gatewayServer = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
+    idleTimeout: 0,
     fetch: (request) => {
       gatewayPaths.push(new URL(request.url).pathname);
       return gateway.routes.fetch(request);

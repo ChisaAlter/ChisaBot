@@ -246,8 +246,10 @@ describe("registering an agent that streams a long answer", () => {
   function talkativeAgent() {
     return Bun.serve({
       port: 0,
-      fetch: () =>
-        new Response(
+      idleTimeout: 0,
+      fetch: () => {
+        let closed = false;
+        return new Response(
           new ReadableStream<Uint8Array>({
             async start(controller) {
               const encoder = new TextEncoder();
@@ -260,6 +262,7 @@ describe("registering an agent that streams a long answer", () => {
               // A kilobyte at a time, slowly, the way a model streams. Nothing here closes: the run
               // is still going, which is the whole point.
               for (let chunk = 0; chunk < 4_000; chunk += 1) {
+                if (closed) return;
                 controller.enqueue(
                   encoder.encode(
                     `event: TEXT_MESSAGE_CONTENT\ndata: {"type":"TEXT_MESSAGE_CONTENT","delta":"${"x".repeat(960)}"}\n\n`,
@@ -267,11 +270,15 @@ describe("registering an agent that streams a long answer", () => {
                 );
                 await Bun.sleep(20);
               }
-              controller.close();
+              if (!closed) controller.close();
+            },
+            cancel() {
+              closed = true;
             },
           }),
           { headers: { "content-type": "text/event-stream" } },
-        ),
+        );
+      },
     });
   }
 

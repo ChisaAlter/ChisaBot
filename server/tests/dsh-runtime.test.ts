@@ -55,6 +55,7 @@ run(
     const bridge = Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
+      idleTimeout: 0,
       fetch: async (request) => {
         const url = new URL(request.url);
         if (/^\/(execute|steer)/.test(url.pathname))

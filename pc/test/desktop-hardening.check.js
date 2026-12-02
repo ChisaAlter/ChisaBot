@@ -210,48 +210,67 @@ test("[P1-3] sandbox.git enforces maxOutBytes cap and unbinds abort listener cle
 
 test("[P1-5] config asyncSave queues atomic writes, flush/flushSync persists, readAudit cache stays consistent, and bootstrap config is reused once", async () => {
   await withTempDir("cb-cfg-async-", async (dir) => {
-    const cfg = createConfig({ dir, safeStorage: null, asyncSave: true });
-    cfg.set({ serverUrl: "https://one.example.test", username: "alice" });
-    cfg.set({ serverUrl: "https://two.example.test", timezone: "Asia/Shanghai" });
-    await cfg.flush();
+    let cfg;
+    let cfgReused;
+    try {
+      cfg = createConfig({ dir, safeStorage: null, asyncSave: true });
+      cfg.set({ serverUrl: "https://one.example.test", username: "alice" });
+      cfg.set({
+        serverUrl: "https://two.example.test",
+        timezone: "Asia/Shanghai",
+      });
+      await cfg.flush();
 
-    const onDisk = JSON.parse(
-      fs.readFileSync(path.join(dir, "config.json"), "utf8"),
-    );
-    assert.equal(onDisk.serverUrl, "https://two.example.test");
-    assert.equal(onDisk.username, "alice");
-    assert.equal(onDisk.timezone, "Asia/Shanghai");
+      const onDisk = JSON.parse(
+        fs.readFileSync(path.join(dir, "config.json"), "utf8"),
+      );
+      assert.equal(onDisk.serverUrl, "https://two.example.test");
+      assert.equal(onDisk.username, "alice");
+      assert.equal(onDisk.timezone, "Asia/Shanghai");
 
-    // 同步 flushSync 立即刷盘未完成脏写入
-    cfg.set({ username: "bob" });
-    cfg.flushSync();
-    const afterSync = JSON.parse(
-      fs.readFileSync(path.join(dir, "config.json"), "utf8"),
-    );
-    assert.equal(afterSync.username, "bob");
+      // 同步 flushSync 立即刷盘未完成脏写入，且等待异步队列收敛后无额外 .tmp 覆盖残留
+      cfg.set({ username: "bob" });
+      cfg.flushSync();
+      const afterSync = JSON.parse(
+        fs.readFileSync(path.join(dir, "config.json"), "utf8"),
+      );
+      assert.equal(afterSync.username, "bob");
+      await cfg.flush();
+      assert.deepEqual(
+        fs.readdirSync(dir).filter((name) => name.includes(".tmp")),
+        [],
+      );
 
-    // 冷启 bootstrap 读取并一次性消费缓存
-    const prefs = desktopPrefs.readBootstrapDesktopPrefs(dir);
-    assert.equal(prefs.timezone, "Asia/Shanghai");
-    const raw = desktopPrefs.takeBootstrapRawConfig(dir);
-    assert.ok(raw && raw.username === "bob");
-    assert.equal(desktopPrefs.takeBootstrapRawConfig(dir), null);
+      // 冷启 bootstrap 读取并一次性消费缓存
+      const prefs = desktopPrefs.readBootstrapDesktopPrefs(dir);
+      assert.equal(prefs.timezone, "Asia/Shanghai");
+      const raw = desktopPrefs.takeBootstrapRawConfig(dir);
+      assert.ok(raw && raw.username === "bob");
+      assert.equal(desktopPrefs.takeBootstrapRawConfig(dir), null);
 
-    const cfgReused = createConfig({
-      dir,
-      safeStorage: null,
-      initialConfig: raw,
-    });
-    assert.equal(cfgReused.get().username, "bob");
+      cfgReused = createConfig({
+        dir,
+        safeStorage: null,
+        initialConfig: raw,
+      });
+      assert.equal(cfgReused.get().username, "bob");
 
-    // readAudit / readAuditAsync 缓存一致性
-    cfgReused.appendAudit({ seq: 1, op: "a" });
-    cfgReused.appendAudit({ seq: 2, op: "b" });
-    await cfgReused.flushAudit();
-    assert.equal(cfgReused.readAudit(10).length, 2);
-    const asyncList = await cfgReused.readAuditAsync(10);
-    assert.equal(asyncList.length, 2);
-    assert.equal(asyncList[0].seq, 2);
+      // readAudit / readAuditAsync 缓存一致性
+      cfgReused.appendAudit({ seq: 1, op: "a" });
+      cfgReused.appendAudit({ seq: 2, op: "b" });
+      await cfgReused.flushAudit();
+      assert.equal(cfgReused.readAudit(10).length, 2);
+      const asyncList = await cfgReused.readAuditAsync(10);
+      assert.equal(asyncList.length, 2);
+      assert.equal(asyncList[0].seq, 2);
+    } finally {
+      await Promise.allSettled([
+        cfg?.flush?.(),
+        cfg?.flushAudit?.(),
+        cfgReused?.flush?.(),
+        cfgReused?.flushAudit?.(),
+      ]);
+    }
   });
 });
 

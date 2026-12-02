@@ -105,6 +105,7 @@ const cardSpec = JSON.stringify({
       modelServer = Bun.serve({
         hostname: "127.0.0.1",
         port: 0,
+        idleTimeout: 0,
         fetch: async (request) => {
           const path = new URL(request.url).pathname;
           if (!path.startsWith("/v1/")) return gateway.routes.fetch(request);
@@ -597,6 +598,7 @@ const cardSpec = JSON.stringify({
       const remote = Bun.serve({
         hostname: "127.0.0.1",
         port: 0,
+        idleTimeout: 0,
         fetch: async (request) => {
           const input = (await request.json()) as RunAgentInput;
           remoteCalls++;

@@ -276,7 +276,9 @@ describe("模型连接代理：多 Key 轮换、流式透传与配额记账", ()
     const upstream = Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
+      idleTimeout: 0,
       fetch() {
+        let closed = false;
         const body = new ReadableStream<Uint8Array>({
           async start(controller) {
             controller.enqueue(
@@ -290,12 +292,16 @@ describe("模型连接代理：多 Key 轮换、流式透传与配额记账", ()
               ),
             );
             await tailGate;
+            if (closed) return;
             controller.enqueue(
               encoder.encode(
                 'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":24}}\n\n',
               ),
             );
             controller.close();
+          },
+          cancel() {
+            closed = true;
           },
         });
         return new Response(body, {
@@ -376,7 +382,9 @@ describe("模型连接代理：多 Key 轮换、流式透传与配额记账", ()
     const upstream = Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
+      idleTimeout: 0,
       fetch() {
+        let closed = false;
         const body = new ReadableStream<Uint8Array>({
           async start(controller) {
             controller.enqueue(
@@ -385,8 +393,12 @@ describe("模型连接代理：多 Key 轮换、流式透传与配额记账", ()
               ),
             );
             await secondGate;
+            if (closed) return;
             controller.enqueue(encoder.encode("data: [DONE]\n\n"));
             controller.close();
+          },
+          cancel() {
+            closed = true;
           },
         });
         return new Response(body, {
@@ -680,6 +692,7 @@ describe("DSH 运行时 100% 强制代理（禁止向 DSH 下发真实密钥）"
       const gatewayServer = Bun.serve({
         hostname: "127.0.0.1",
         port: 0,
+        idleTimeout: 0,
         fetch(request) {
           gatewaySeenAuths.push({
             authorization: request.headers.get("authorization"),

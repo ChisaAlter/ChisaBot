@@ -225,6 +225,7 @@ async function until<T>(
       const bridge = Bun.serve({
         hostname: "127.0.0.1",
         port: 0,
+        idleTimeout: 0,
         fetch: async (request) => {
           if (!new URL(request.url).pathname.startsWith("/v1/"))
             return gateway.routes.fetch(request);
