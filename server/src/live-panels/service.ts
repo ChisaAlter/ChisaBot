@@ -21,10 +21,16 @@ import {
   sanitizeRenderUiSpec,
 } from "../../../shared/json-render/catalog";
 import { emptySections } from "../../../shared/json-render/empty-sections";
+import type { ModelProviderHealth } from "../../../shared/model-selection";
+import { validModelId } from "../agents/model-selection";
+import type { AgentActor } from "../agents/profile-types";
 import type { AppVariables } from "../auth/guards";
 import { takeHumanControlBlock } from "../computer/control-blocks";
 import { livePanelsSubprocessEnv, readLivePanelEnvFlags } from "../config";
+import type { RuntimeModelConnection } from "../conversation-runtime";
 import { reasonWithoutStatement } from "../db/query-failure";
+import type { MagpieStatus } from "../magpie";
+import type { ModelCatalogService } from "../model-catalog";
 import { type GrantedTool, REFUSAL_MARKER } from "../plugins/tools";
 import { lintPanelSpec, PANEL_DESIGN_GUIDE } from "./design";
 import type { LivePanelDataSource, LivePanelSourceState } from "./source-types";
@@ -41,7 +47,6 @@ import {
   type LivePanelStore,
   MIN_REFRESH_MINUTES,
   normalizeRefreshAt,
-  readPanelModel,
 } from "./store";
 
 export type LivePanelDto = {
@@ -64,8 +69,12 @@ export type LivePanelDto = {
   /** 每天固定时刻刷新：「08:00」（时区见 refreshTimeZone）；null = 按间隔。 */
   refreshAt: string | null;
   refreshTimeZone: string | null;
-  /** 面板后台刷新使用的独立模型（CB-088）；null = 跟随机器人主模型。 */
-  refreshModel?: string | null;
+  /** 面板后台刷新使用的独立模型（CB-088）；null = 跟随默认模型。 */
+  model: string | null;
+  /** @deprecated 过渡兼容字段，值与 `model` 相同。 */
+  refreshModel: string | null;
+  /** 最近一次后台刷新因指定模型不可用自动回退默认模型时的温和提示（独立于 error，不触发 stale）。 */
+  modelNotice: string | null;
   error: string | null;
   refreshedAt: string | null;
   nextRefreshAt: string | null;
@@ -130,7 +139,9 @@ export function toDto(row: LivePanelRow): LivePanelDto {
     refreshMinutes: row.refreshMinutes,
     refreshAt: row.refreshAt?.split("@")[0] ?? null,
     refreshTimeZone: row.refreshAt?.split("@")[1] ?? null,
-    refreshModel: readPanelModel(row),
+    model: row.model ?? null,
+    refreshModel: row.model ?? null,
+    modelNotice: row.modelNotice ?? null,
     error: row.error,
     refreshedAt: row.refreshedAt?.toISOString() ?? null,
     nextRefreshAt: row.nextRefreshAt?.toISOString() ?? null,
@@ -469,6 +480,62 @@ function cadenceWords(row: LivePanelRow) {
 /** 删机器人时中止刷新用的原因（不算失败、不写卡片）。 */
 export const BOT_DELETED = "机器人已删除";
 
+function extractErrorStatus(error: unknown, depth = 0): number | undefined {
+  if (!error || typeof error !== "object" || depth > 3) return undefined;
+  const record = error as Record<string, unknown>;
+  for (const field of ["statusCode", "status"]) {
+    const value = record[field];
+    if (typeof value === "number" && Number.isInteger(value)) return value;
+  }
+  if (record.data && typeof record.data === "object") {
+    const nested = extractErrorStatus(record.data, depth + 1);
+    if (nested !== undefined) return nested;
+  }
+  if (record.cause) {
+    return extractErrorStatus(record.cause, depth + 1);
+  }
+  return undefined;
+}
+
+function collectErrorSignals(error: unknown, depth = 0): string {
+  if (!error || depth > 3) return "";
+  if (typeof error === "string") return error;
+  if (typeof error !== "object") return String(error);
+  const record = error as Record<string, unknown>;
+  const parts: string[] = [];
+  if (error instanceof Error) parts.push(reasonWithoutStatement(error));
+  else if (typeof record.message === "string") parts.push(record.message);
+  if (typeof record.code === "string") parts.push(record.code);
+  if (typeof record.responseBody === "string")
+    parts.push(record.responseBody.slice(0, 500));
+  if (record.cause) parts.push(collectErrorSignals(record.cause, depth + 1));
+  return parts.filter(Boolean).join(" ");
+}
+
+/**
+ * 判定无头回合首次使用指定模型时抛出的错误是否属于「模型缺失 / 不可用 / 凭据缺失或鉴权失败」
+ * （仅用于 CB-088 自动回退默认模型重跑 1 次；不误判普通网络超时、工具失败或人工接管）。
+ */
+export function classifyModelUnavailableError(error: unknown): {
+  matched: boolean;
+  auditReason: string;
+} {
+  const status = extractErrorStatus(error);
+  const text = collectErrorSignals(error);
+  const missingModelPattern =
+    /\bUNKNOWN_MODEL\b|model_not_found|model not found|no such model|unknown model|invalid model|model(?:\s+['"`]?[\w./:-]+['"`]?)?\s+(?:does not exist|not found|is not available|unavailable|was not found)|模型(?:不存在|已下线|不在|不可用)|找不到(?:该|指定)?模型/iu;
+  const credentialPattern =
+    /missing api key|invalid api key|api[_ ]?key(?:\s+is)?\s+(?:missing|required|invalid|not configured)|invalid[_ ]?credentials|missing credentials|no credentials|unauthorized|authentication(?:\s+failed|\s+error|\s+required)?|provider(?:\s+['"`]?[\w.-]+['"`]?)?\s+(?:not ready|disabled|unavailable)|缺少.*凭据|凭据.*缺失|密钥.*缺失|未配置.*密钥|提供方.*(?:停用|未就绪)/iu;
+
+  if (status === 404 || missingModelPattern.test(text)) {
+    return { matched: true, auditReason: "model_unavailable" };
+  }
+  if (status === 401 || status === 403 || credentialPattern.test(text)) {
+    return { matched: true, auditReason: "model_credentials_unavailable" };
+  }
+  return { matched: false, auditReason: "" };
+}
+
 export type LivePanelServiceDeps = {
   store: LivePanelStore;
   /** 在一个用完即删的对话里，以面板主人的身份跑这个机器人的一个无头回合（工作流同一条路）。 */
@@ -478,8 +545,24 @@ export type LivePanelServiceDeps = {
     instruction: string;
     panelId: string;
     model?: string | null;
+    modelFallback?: { requestedModel: string; reason: string };
     signal: AbortSignal;
   }): Promise<void>;
+  /** 可选：统一模型目录，供 PATCH /:id 模型校验与刷新前可用性预检。 */
+  modelCatalog?: Pick<ModelCatalogService, "list">;
+  /** 可选：校验操作者对面板所属机器人的可见性与类型（外部 Bot 返回 409）。 */
+  resolveBotForActor?: (
+    actor: AgentActor,
+    botId: string,
+  ) => Promise<{ type: string } | null>;
+  /** 可选：Magpie 提供方健康状态（enabled && ready），用于刷新前预检。 */
+  magpieStatus?: () => Promise<
+    Pick<MagpieStatus, "configured" | "reachable" | "providers">
+  >;
+  /** 可选：检查模型连接凭据是否就绪，用于刷新前凭据预检。 */
+  resolveModelConnection?: (
+    model?: string | null,
+  ) => Promise<Pick<RuntimeModelConnection, "apiKey" | "model" | "pooledKeys">>;
   /** 直连数据源的 HTTP 通道：正式部署注入 vault.request（{{secret:名}}、域名绑定、guardedFetch、抹密钥）。 */
   requestHttp?: LivePanelRequestHttp;
   /** 测试注入；不注入时命令源直接用 Bun.spawn 跑本机命令。 */
@@ -514,6 +597,101 @@ export function createLivePanelService(deps: LivePanelServiceDeps) {
       .join("\n\n");
   }
 
+  /**
+   * 刷新前预检指定模型是否可用（CB-088）：
+   * - 模型不在有效（非 stale 非空）目录中 → 直接回退默认模型；
+   * - Magpie 提供方 `!enabled` 或 `!ready`（缺凭据/停用）→ 直接回退默认模型；
+   * - 运行时模型连接缺失凭据 → 直接回退默认模型；
+   * - 目录 stale 或无法拉取时不误判，留待运行期错误兜底。
+   */
+  async function preflightPanelModel(
+    requestedModel: string,
+  ): Promise<
+    { ok: true } | { ok: false; notice: string; auditReason: string }
+  > {
+    if (!validModelId(requestedModel)) {
+      return {
+        ok: false,
+        auditReason: "invalid_model_id",
+        notice: `指定模型「${requestedModel}」无效，本次已改用默认模型刷新。`,
+      };
+    }
+    let providers: readonly ModelProviderHealth[] | undefined;
+    let matchedProvider = requestedModel.includes("/")
+      ? requestedModel.slice(0, requestedModel.indexOf("/"))
+      : "";
+    if (deps.modelCatalog) {
+      const catalog = await deps.modelCatalog.list().catch(() => null);
+      if (catalog?.providers?.length) providers = catalog.providers;
+      if (catalog && !catalog.stale && catalog.models.length > 0) {
+        const entry = catalog.models.find((m) => m.id === requestedModel);
+        if (!entry) {
+          return {
+            ok: false,
+            auditReason: "model_not_in_catalog",
+            notice: `指定模型「${requestedModel}」已不在模型列表中，本次已改用默认模型刷新。`,
+          };
+        }
+        if (entry.provider) matchedProvider = entry.provider;
+      }
+    }
+    if (!providers?.length && deps.magpieStatus) {
+      const status = await deps.magpieStatus().catch(() => null);
+      if (
+        status?.configured &&
+        status.reachable &&
+        status.providers.length > 0
+      ) {
+        providers = status.providers;
+      }
+    }
+    if (providers?.length && matchedProvider) {
+      const provider = providers.find((item) => item.id === matchedProvider);
+      if (provider && !provider.enabled) {
+        return {
+          ok: false,
+          auditReason: "provider_disabled",
+          notice: `指定模型「${requestedModel}」所属提供方已停用，本次已改用默认模型刷新。`,
+        };
+      }
+      if (provider && !provider.ready) {
+        return {
+          ok: false,
+          auditReason: "provider_not_ready",
+          notice: `指定模型「${requestedModel}」缺少可用凭据或提供方未就绪，本次已改用默认模型刷新。`,
+        };
+      }
+    }
+    if (deps.resolveModelConnection) {
+      try {
+        const conn = await deps.resolveModelConnection(requestedModel);
+        const needsKey = conn.model.useApiKey !== false;
+        const hasKey =
+          Boolean(conn.apiKey?.trim()) ||
+          Boolean(
+            conn.pooledKeys?.some((item) => item.apiKey.trim().length > 0),
+          );
+        if (needsKey && !hasKey) {
+          return {
+            ok: false,
+            auditReason: "missing_credentials",
+            notice: `指定模型「${requestedModel}」缺少可用凭据，本次已改用默认模型刷新。`,
+          };
+        }
+      } catch (error) {
+        const classified = classifyModelUnavailableError(error);
+        if (classified.matched) {
+          return {
+            ok: false,
+            auditReason: classified.auditReason,
+            notice: `指定模型「${requestedModel}」缺少可用凭据，本次已改用默认模型刷新。`,
+          };
+        }
+      }
+    }
+    return { ok: true };
+  }
+
   async function refreshNow(
     ownerUserId: string,
     id: string,
@@ -532,19 +710,101 @@ export function createLivePanelService(deps: LivePanelServiceDeps) {
     );
     const self: { job?: Promise<void> } = {};
     const job = (async () => {
+      let humanBlocked = false;
       try {
-        await deps.runHeadless({
-          ownerUserId,
-          botId: row.botId,
-          instruction: refreshPrompt(row, !row.spec),
-          panelId: id,
-          model: readPanelModel(row),
-          signal: controller.signal,
-        });
+        const requestedModel = row.model?.trim() || null;
+        let fallback: {
+          requestedModel: string;
+          notice: string;
+          auditReason: string;
+        } | null = null;
+        let modelForTurn: string | null = requestedModel;
+        if (requestedModel) {
+          const preflight = await preflightPanelModel(requestedModel);
+          if (!preflight.ok) {
+            fallback = {
+              requestedModel,
+              notice: preflight.notice,
+              auditReason: preflight.auditReason,
+            };
+            modelForTurn = null;
+          }
+        }
+
+        const invokeHeadless = (
+          targetModel: string | null,
+          fallbackMeta?: { requestedModel: string; reason: string },
+        ) =>
+          deps.runHeadless({
+            ownerUserId,
+            botId: row.botId,
+            instruction: refreshPrompt(row, !row.spec),
+            panelId: id,
+            model: targetModel,
+            ...(fallbackMeta ? { modelFallback: fallbackMeta } : {}),
+            signal: controller.signal,
+          });
+
+        try {
+          await invokeHeadless(
+            modelForTurn,
+            fallback
+              ? {
+                  requestedModel: fallback.requestedModel,
+                  reason: fallback.auditReason,
+                }
+              : undefined,
+          );
+        } catch (firstError) {
+          const firstReason = reasonWithoutStatement(firstError);
+          const isHumanControl =
+            /A person has control|Take a fresh browser snapshot/.test(
+              firstReason,
+            );
+          if (
+            !fallback &&
+            modelForTurn &&
+            !controller.signal.aborted &&
+            !isHumanControl
+          ) {
+            const classified = classifyModelUnavailableError(firstError);
+            if (classified.matched) {
+              if (takeHumanControlBlock(id, startedAt)) {
+                humanBlocked = true;
+                throw firstError;
+              }
+              const mid = await store.get(ownerUserId, id).catch(() => null);
+              const updatedBeforeError = Boolean(
+                mid?.refreshedAt && mid.refreshedAt.getTime() >= startedAt,
+              );
+              if (!updatedBeforeError) {
+                fallback = {
+                  requestedModel: modelForTurn,
+                  notice: `指定模型「${modelForTurn}」已不在模型列表或缺少凭据，本次已改用默认模型刷新。`,
+                  auditReason: classified.auditReason,
+                };
+                await invokeHeadless(null, {
+                  requestedModel: fallback.requestedModel,
+                  reason: fallback.auditReason,
+                });
+              } else {
+                throw firstError;
+              }
+            } else {
+              throw firstError;
+            }
+          } else {
+            throw firstError;
+          }
+        }
+
         const after = await store.get(ownerUserId, id);
         const updated =
           after.refreshedAt && after.refreshedAt.getTime() >= startedAt;
-        if (!updated && takeHumanControlBlock(id, startedAt)) {
+        if (
+          !updated &&
+          (humanBlocked || takeHumanControlBlock(id, startedAt))
+        ) {
           // 不是面板坏了：有人接管着计算机，命令被拒。写清楚、不算失败，5 分钟后再试（control-blocks.ts）。
           await store.defer(
             ownerUserId,
@@ -562,6 +822,13 @@ export function createLivePanelService(deps: LivePanelServiceDeps) {
           });
           return;
         }
+        if (updated) {
+          if (fallback) {
+            await store.setModelNotice(ownerUserId, id, fallback.notice);
+          } else if (after.modelNotice) {
+            await store.setModelNotice(ownerUserId, id, null);
+          }
+        }
         const failedNow =
           after.error && after.updatedAt.getTime() >= startedAt && !updated;
         if (!updated && !failedNow)
@@ -574,11 +841,18 @@ export function createLivePanelService(deps: LivePanelServiceDeps) {
           type: "live-panel-refresh",
           id,
           ok: Boolean(updated),
+          ...(fallback
+            ? {
+                fallbackFrom: fallback.requestedModel,
+                fallbackReason: fallback.auditReason,
+              }
+            : {}),
           ms: Date.now() - startedAt,
         });
       } catch (error) {
         const reason = reasonWithoutStatement(error);
         if (
+          humanBlocked ||
           takeHumanControlBlock(id, startedAt) ||
           /A person has control|Take a fresh browser snapshot/.test(reason)
         ) {
@@ -1134,23 +1408,60 @@ export function createLivePanelService(deps: LivePanelServiceDeps) {
         refreshMinutes?: number | null;
         refreshAt?: string | null;
         timeZone?: string;
+        model?: string | null;
         refreshModel?: string | null;
       };
       try {
         const panelId = c.req.param("id");
-        if (body.refreshModel !== undefined) {
-          await store.setModel(c.var.actor.id, panelId, body.refreshModel);
-          if (
-            body.refreshAt === undefined &&
-            body.refreshMinutes === undefined
-          ) {
-            return c.json({
-              panel: toDto(await store.get(c.var.actor.id, panelId)),
-            });
+        const actor = c.var.actor;
+        const current = await store.get(actor.id, panelId);
+        if (current.removed)
+          throw new LivePanelError("这个面板已经删除了", 404);
+
+        const hasModel =
+          body.model !== undefined || body.refreshModel !== undefined;
+        const rawModel =
+          body.model !== undefined ? body.model : body.refreshModel;
+        let validatedModel: string | null | undefined;
+        if (hasModel) {
+          if (deps.resolveBotForActor) {
+            const bot = await deps.resolveBotForActor(actor, current.botId);
+            if (!bot) throw new LivePanelError("找不到此面板所属的机器人", 404);
+            if (bot.type !== "built_in") {
+              throw new LivePanelError(
+                "此 BOT 在外部服务运行，面板不支持单独指定模型。",
+                409,
+              );
+            }
           }
+          if (rawModel !== null && !validModelId(rawModel)) {
+            throw new LivePanelError(
+              "请选择模型列表中的模型，或跟随默认模型。",
+              400,
+            );
+          }
+          if (rawModel !== null && deps.modelCatalog) {
+            let catalog: Awaited<ReturnType<ModelCatalogService["list"]>>;
+            try {
+              catalog = await deps.modelCatalog.list();
+            } catch {
+              throw new LivePanelError(
+                "模型列表暂时无法加载，请稍后重试。",
+                409,
+              );
+            }
+            if (!catalog.models.some((entry) => entry.id === rawModel)) {
+              throw new LivePanelError(
+                "此模型不在当前列表中，请刷新模型列表后重新选择。",
+                400,
+              );
+            }
+          }
+          validatedModel = rawModel;
         }
+
+        let validatedAt: string | undefined;
         if (body.refreshAt) {
-          const current = await store.get(c.var.actor.id, panelId);
           const at = normalizeRefreshAt(
             body.refreshAt,
             body.timeZone ??
@@ -1158,23 +1469,31 @@ export function createLivePanelService(deps: LivePanelServiceDeps) {
               "Asia/Shanghai",
           );
           if (!at) return c.json({ error: "时间格式不对" }, 400);
-          return c.json({
-            panel: toDto(
-              await store.setRefresh(c.var.actor.id, panelId, 1440, at),
-            ),
-          });
+          validatedAt = at;
         }
-        if (body.refreshMinutes === undefined)
+
+        if (
+          validatedModel === undefined &&
+          validatedAt === undefined &&
+          body.refreshMinutes === undefined
+        ) {
           return c.json({ error: "没有要改的内容" }, 400);
-        return c.json({
-          panel: toDto(
-            await store.setRefresh(
-              c.var.actor.id,
-              panelId,
-              body.refreshMinutes,
-            ),
-          ),
-        });
+        }
+
+        let latest = current;
+        if (validatedModel !== undefined) {
+          latest = await store.setModel(actor.id, panelId, validatedModel);
+        }
+        if (validatedAt !== undefined) {
+          latest = await store.setRefresh(actor.id, panelId, 1440, validatedAt);
+        } else if (body.refreshMinutes !== undefined) {
+          latest = await store.setRefresh(
+            actor.id,
+            panelId,
+            body.refreshMinutes,
+          );
+        }
+        return c.json({ panel: toDto(latest) });
       } catch (error) {
         return fail(c, error);
       }

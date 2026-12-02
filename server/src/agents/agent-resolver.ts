@@ -35,6 +35,8 @@ export type AgentResolutionContext = {
   depth?: number;
   /** 群聊回合：装配工具时私密记忆按群聊隔离（memory-notes 的 isGroupChat 视图）。 */
   isGroupChat?: boolean;
+  /** 单次无头回合的模型覆盖（CB-088 面板级模型）；null/undefined 表示跟随 Bot / 全局默认。 */
+  modelOverride?: string | null;
 };
 
 export class CoworkerUnavailableError extends Error {}
@@ -57,9 +59,10 @@ export type ActorAgentResolverDependencies = {
   resolveModelApiKey: () => Promise<string | null>;
   /** Read model, endpoint and secret together, once for each turn. */
   resolveConnection?: RuntimeModelResolver;
-  /** Shares this BOT's exact choice with the policy check for the same turn. */
+  /** Shares this BOT's exact choice (and optional per-turn model override) with the policy check for the same turn. */
   resolveConnectionForAgent?: (
     agentId: string,
+    modelOverride?: string | null,
   ) => Promise<RuntimeModelConnection>;
   stallGuard?: StallGuard;
   loadToolsForActor?: (
@@ -222,6 +225,7 @@ export function createActorAgentResolver(
       // The self-map's one fact about the person: may they approve an admin action.
       { isAdmin: actor.role === "admin" },
       runtimePolicy,
+      context?.modelOverride,
     );
   };
 

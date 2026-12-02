@@ -957,3 +957,89 @@ test("drawnComponents returns the charts that were drawn, never a refused or unk
     { name: "showBarChart", args: { title: "Top", points: [] } },
   ]);
 });
+
+describe("CB-088 per-turn model override and turn.model_resolved audit", () => {
+  test("passes explicit model override to buildAgentFor and records turn.model_resolved without secrets", async () => {
+    const builtModels: (string | null | undefined)[] = [];
+    const auditEvents: Record<string, unknown>[] = [];
+    const agent = new FakeAgent({ agentId: AGENT_ID });
+    const runTurn = createTurnRunner({
+      conversations: {
+        getOrCreateThread: async () => ({}),
+        getThreadMessages: async () => ({ messages: [] }),
+      },
+      runner: {
+        ownsThreadLease: true,
+        run: (request) => ({
+          subscribe(observer) {
+            answers({ agent: request.agent as FakeAgent, observer, request });
+            return { unsubscribe: () => undefined };
+          },
+        }),
+        stop: async () => true,
+      },
+      auditStore: {
+        insert: async (event) => {
+          auditEvents.push(event as unknown as Record<string, unknown>);
+        },
+      },
+      resolveModelForAudit: async ({ model }) =>
+        model ?? "openai/global-default",
+      buildAgentFor: async (input) => {
+        builtModels.push(input.model);
+        return agent;
+      },
+    });
+
+    await runTurn({
+      ownerUserId: OWNER,
+      routineId: "lp_panel_1",
+      agentId: AGENT_ID,
+      threadId: THREAD_ID,
+      instruction: INSTRUCTION,
+      model: "openai/gpt-4o-mini",
+    });
+
+    await runTurn({
+      ownerUserId: OWNER,
+      routineId: "lp_panel_1",
+      agentId: AGENT_ID,
+      threadId: THREAD_ID,
+      instruction: INSTRUCTION,
+      model: null,
+      modelFallback: {
+        requestedModel: "legacy/removed",
+        reason: "model_not_in_catalog",
+      },
+    });
+
+    expect(builtModels).toEqual(["openai/gpt-4o-mini", null]);
+    expect(auditEvents).toHaveLength(2);
+    expect(auditEvents[0]).toMatchObject({
+      eventType: "turn.model_resolved",
+      actorUserId: OWNER,
+      targetType: "agent",
+      targetId: AGENT_ID,
+      payload: {
+        routineId: "lp_panel_1",
+        agentId: AGENT_ID,
+        threadId: THREAD_ID,
+        requestedModel: "openai/gpt-4o-mini",
+        effectiveModel: "openai/gpt-4o-mini",
+        fallback: false,
+      },
+    });
+    expect(auditEvents[1]).toMatchObject({
+      eventType: "turn.model_resolved",
+      payload: {
+        routineId: "lp_panel_1",
+        agentId: AGENT_ID,
+        threadId: THREAD_ID,
+        requestedModel: "legacy/removed",
+        effectiveModel: "openai/global-default",
+        fallback: true,
+        fallbackReason: "model_not_in_catalog",
+      },
+    });
+  });
+});

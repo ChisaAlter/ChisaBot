@@ -35,6 +35,19 @@ export type TurnRunner = (input: {
    * A continuation's own snapshot wins.
    */
   forwardedProps?: Record<string, unknown>;
+  /**
+   * Optional per-turn model override (CB-088 panel-level model).
+   * Null or omitted uses the Bot's own configured model or deployment default.
+   */
+  model?: string | null;
+  /**
+   * Optional fallback metadata when a requested panel/turn model was unavailable and fell back to default.
+   * Recorded alongside `turn.model_resolved` in the audit trail (never secrets).
+   */
+  modelFallback?: {
+    requestedModel: string;
+    reason: string;
+  };
 }) => Promise<{ replyText: string; components?: DrawnComponent[] }>;
 
 /** A display component the Bot drew in a turn and the server allowed, with the props it drew. */

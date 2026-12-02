@@ -137,6 +137,21 @@ function fakeStore(rows: Record<string, Record<string, unknown>>) {
       Object.assign(rows[id]!, { error: reason, updatedAt: now() });
       return rows[id];
     },
+    async setModel(_owner: string, id: string, model: string | null) {
+      Object.assign(rows[id]!, {
+        model: model?.trim() || null,
+        modelNotice: null,
+        updatedAt: now(),
+      });
+      return rows[id];
+    },
+    async setModelNotice(_owner: string, id: string, notice: string | null) {
+      Object.assign(rows[id]!, {
+        modelNotice: notice?.trim() || null,
+        updatedAt: now(),
+      });
+      return rows[id];
+    },
     async dueNowIfNoted(_owner: string, note: string) {
       return Object.values(rows).filter((r) => r.error === note);
     },
@@ -155,6 +170,8 @@ const row = (id: string, extra: Record<string, unknown> = {}) => ({
   instruction: "跑 top",
   refreshMinutes: 60,
   refreshAt: null,
+  model: null,
+  modelNotice: null,
   error: null,
   refreshedAt: null,
   leaseUntil: null,

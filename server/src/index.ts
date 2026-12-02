@@ -299,6 +299,7 @@ import {
 import { createDatabase } from "./db/client";
 import { reasonWithoutStatement } from "./db/query-failure";
 import {
+  agents,
   channelAgents,
   channelMemberships,
   channels,
@@ -1854,25 +1855,35 @@ const agentModels = createAgentModelService({
     (await resolveRuntimeConnection()).model.defaultModel,
   catalog: modelCatalog,
 });
-const panelModelOverrideStorage = new AsyncLocalStorage<string | null>();
-const resolveRuntimeConnectionForAgent = (agentId: string) =>
-  resolveScopedAgentModelConnection(agentId, async () => {
-    const [connection, selected] = await Promise.all([
-      resolveRuntimeConnection(),
-      agentModels.resolveModel(agentId),
-    ]);
-    const effective = panelModelOverrideStorage.getStore() || selected;
-    return effective === null
-      ? connection
-      : {
-          ...connection,
-          model: {
-            ...connection.model,
-            defaultModel: effective,
-            plan: undefined,
-          },
-        };
-  });
+const resolveRuntimeConnectionForAgent = (
+  agentId: string,
+  modelOverride?: string | null,
+) => {
+  const normalizedOverride = modelOverride?.trim() || null;
+  return resolveScopedAgentModelConnection(
+    agentId,
+    async () => {
+      const [connection, selected] = await Promise.all([
+        resolveRuntimeConnection(),
+        normalizedOverride
+          ? Promise.resolve(null)
+          : agentModels.resolveModel(agentId),
+      ]);
+      const effective = normalizedOverride ?? selected;
+      return effective === null
+        ? connection
+        : {
+            ...connection,
+            model: {
+              ...connection.model,
+              defaultModel: effective,
+              plan: undefined,
+            },
+          };
+    },
+    normalizedOverride,
+  );
+};
 
 /**
  * Pass one of tool selection: which skills a message needs, on the deployment's own model.
@@ -3444,12 +3455,14 @@ const buildAgentFor = async ({
   initiator,
   depth,
   isGroupChat,
+  model,
 }: {
   ownerUserId: string;
   agentId: string;
   initiator: AuditInitiator;
   depth?: number;
   isGroupChat?: boolean;
+  model?: string | null;
 }) => {
   const actor = await actorFor(ownerUserId);
   let agent: AbstractAgent | undefined;
@@ -3458,6 +3471,7 @@ const buildAgentFor = async ({
       initiator,
       depth,
       isGroupChat,
+      modelOverride: model,
     });
   } catch (error) {
     if (!(error instanceof CoworkerUnavailableError)) throw error;
@@ -3512,6 +3526,11 @@ const governedTurnRunner = createTurnRunner({
   conversations: conversationClient,
   runner: routineAgentRunner,
   components: { store: componentStore, auditStore: bootAuditStore },
+  auditStore: bootAuditStore,
+  resolveModelForAudit: async ({ agentId, model }) => {
+    const connection = await resolveRuntimeConnectionForAgent(agentId, model);
+    return connection.model.defaultModel;
+  },
   checkQuota: checkTurnQuota,
   buildAgentFor,
   toolsForTurn: async ({ ownerUserId, agentId, initiator }) => {
@@ -4417,6 +4436,19 @@ const linkPreviews = await createLinkPreviews(database, {
 const livePanelStore = createLivePanelStore(database);
 const livePanelService = createLivePanelService({
   store: livePanelStore,
+  modelCatalog,
+  resolveBotForActor: async (actor, botId) => {
+    const profile = await agentProfileStore.get(actor, botId);
+    if (!profile || profile.deletedAt !== null) return null;
+    const [row] = await database
+      .select({ type: agents.type })
+      .from(agents)
+      .where(eq(agents.id, botId))
+      .limit(1);
+    return row ? { type: row.type } : null;
+  },
+  magpieStatus: () => magpie.status(),
+  resolveModelConnection: () => resolveRuntimeConnection(),
   // 直连数据源（docs/live-panel-sources.md）：HTTP 走保险箱的 request，{{secret:名}} 只发往它绑定的域名、
   // guardedFetch 钉死 DNS、不跟重定向、回来的正文抹掉密钥值。命令源只给管理员（tools 的 isAdmin）。
   requestHttp: (ownerUserId, input, signal) =>
@@ -4427,27 +4459,28 @@ const livePanelService = createLivePanelService({
     instruction,
     panelId,
     model,
+    modelFallback,
     signal,
   }) => {
     const actor = await actorFor(ownerUserId);
     const channel = await channelStore.create(actor, [botId]);
     try {
-      await panelModelOverrideStorage.run(model ?? null, () =>
-        governedTurnRunner({
-          ownerUserId,
-          routineId: panelId,
-          agentId: botId,
-          threadId: channel.threadId,
-          instruction,
-          initiator: { kind: "routine", id: panelId },
-          signal,
-          userMessage: {
-            id: `${panelId}:${Date.now()}`,
-            role: "user",
-            content: instruction,
-          },
-        }),
-      );
+      await governedTurnRunner({
+        ownerUserId,
+        routineId: panelId,
+        agentId: botId,
+        threadId: channel.threadId,
+        instruction,
+        initiator: { kind: "routine", id: panelId },
+        signal,
+        model: model ?? null,
+        ...(modelFallback ? { modelFallback } : {}),
+        userMessage: {
+          id: `${panelId}:${Date.now()}`,
+          role: "user",
+          content: instruction,
+        },
+      });
     } finally {
       await channelStore.softDelete(actor, channel.id).catch(() => {});
     }

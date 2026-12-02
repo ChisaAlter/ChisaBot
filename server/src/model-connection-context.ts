@@ -26,18 +26,20 @@ export function resolveScopedModelConnection(
   return scope.connection;
 }
 
-/** Policy and execution share one exact BOT choice without affecting auxiliary global calls. */
+/** Policy and execution share one exact BOT (and optional per-turn model override) choice without affecting auxiliary global calls. */
 export function resolveScopedAgentModelConnection(
   agentId: string,
   resolve: RuntimeModelResolver,
+  modelOverride?: string | null,
 ): Promise<RuntimeModelConnection> {
   const scope = modelConnections.getStore();
   if (!scope) return resolve();
   scope.agents ??= new Map();
-  let connection = scope.agents.get(agentId);
+  const cacheKey = `${agentId}\0${modelOverride ?? ""}`;
+  let connection = scope.agents.get(cacheKey);
   if (!connection) {
     connection = Promise.resolve().then(resolve);
-    scope.agents.set(agentId, connection);
+    scope.agents.set(cacheKey, connection);
   }
   return connection;
 }

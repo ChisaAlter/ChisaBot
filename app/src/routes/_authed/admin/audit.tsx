@@ -4,12 +4,17 @@ import { useState } from "react";
 import {
   PageEmpty,
   PageSection,
-  PageShell, PageSkeleton } from "@/components/layout/page-shell";
+  PageShell,
+  PageSkeleton,
+} from "@/components/layout/page-shell";
 import { Button } from "@/components/ui/button";
 import { ContentEnter } from "@/components/ui/motion-primitives";
 import { RefreshButton } from "@/components/ui/refresh-button";
 import { useBotNames } from "@/lib/agents/bot-names";
-import { auditFailureLabel, computerActionLabel } from "@/lib/audit/action-label";
+import {
+  auditFailureLabel,
+  computerActionLabel,
+} from "@/lib/audit/action-label";
 import {
   DID_NOT_HAPPEN_EVENT_TYPES,
   eventTypeFilter,
@@ -103,7 +108,9 @@ function AuditPage() {
           ))}
         </div>
 
-        {events.isPending ? <PageSkeleton /> : events.isError ? (
+        {events.isPending ? (
+          <PageSkeleton />
+        ) : events.isError ? (
           <p className="mt-4 text-destructive text-sm" role="alert">
             {"活动记录暂时读不到，刷新一下再试。"}
           </p>
@@ -119,11 +126,17 @@ function AuditPage() {
             <table className="audit-table w-full min-w-[1020px] table-fixed text-left text-sm">
               <thead className="text-muted-foreground text-xs uppercase">
                 <tr className="border-border border-b">
-                  <th className="w-[104px] whitespace-nowrap px-4 py-2 font-medium">{"时间"}</th>
+                  <th className="w-[104px] whitespace-nowrap px-4 py-2 font-medium">
+                    {"时间"}
+                  </th>
                   <th className="w-[128px] px-4 py-2 font-medium">{"操作"}</th>
                   <th className="w-[280px] px-4 py-2 font-medium">{"对象"}</th>
-                  <th className="w-[104px] px-4 py-2 font-medium">{"机器人"}</th>
-                  <th className="w-[92px] whitespace-nowrap px-4 py-2 font-medium">{"谁发起"}</th>
+                  <th className="w-[104px] px-4 py-2 font-medium">
+                    {"机器人"}
+                  </th>
+                  <th className="w-[92px] whitespace-nowrap px-4 py-2 font-medium">
+                    {"谁发起"}
+                  </th>
                   <th className="px-4 py-2 font-medium">{"结果"}</th>
                 </tr>
               </thead>
@@ -289,7 +302,9 @@ function Row({
             ) : null}
           </span>
         ) : typeof element === "string" ? (
-          <span className="text-muted-foreground">{auditFailureLabel(element)}</span>
+          <span className="text-muted-foreground">
+            {auditFailureLabel(element)}
+          </span>
         ) : (
           <span className="text-muted-foreground">-</span>
         )}
@@ -481,6 +496,7 @@ const DECISIONS: Record<string, string> = {
 
   "configuration.changed": "配置已更改",
   "credential.created": "凭据已保存",
+  "turn.model_resolved": "已解析回合模型",
 };
 
 /** 「操作」列：事件类型的中文名。没收录的按「对象 + 动作」拼，再不行显示原始类型。 */
@@ -510,14 +526,38 @@ const EVENT_LABELS: Record<string, string> = {
   "workflow.run_finished": "工作流结束",
   "workflow.approval_decided": "工作流审批",
   "agent.stream_stalled": "回答中断",
+  "turn.model_resolved": "回合解析模型",
 };
 const EVENT_NOUNS: Record<string, string> = {
-  bot: "机器人", agent: "机器人", computer: "电脑", configuration: "设置", channel: "对话", component: "组件", credential: "凭据",
-  skill: "技能", mcp: "工具", panel: "面板", workflow: "工作流", routines: "定时任务", session: "登录", memory: "记忆",
+  bot: "机器人",
+  agent: "机器人",
+  computer: "电脑",
+  configuration: "设置",
+  channel: "对话",
+  component: "组件",
+  credential: "凭据",
+  skill: "技能",
+  mcp: "工具",
+  panel: "面板",
+  workflow: "工作流",
+  routines: "定时任务",
+  session: "登录",
+  memory: "记忆",
 };
 const EVENT_VERBS: Record<string, string> = {
-  created: "新建", deleted: "删除", updated: "修改", changed: "修改", reset: "重置", published: "发布", unpublished: "取消发布",
-  granted: "授予", revoked: "收回", refused: "被拒绝", failed: "失败", started: "开始", finished: "结束",
+  created: "新建",
+  deleted: "删除",
+  updated: "修改",
+  changed: "修改",
+  reset: "重置",
+  published: "发布",
+  unpublished: "取消发布",
+  granted: "授予",
+  revoked: "收回",
+  refused: "被拒绝",
+  failed: "失败",
+  started: "开始",
+  finished: "结束",
 };
 function eventLabel(type: string): string {
   if (EVENT_LABELS[type]) return EVENT_LABELS[type];
