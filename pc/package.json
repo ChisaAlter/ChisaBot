@@ -19,7 +19,7 @@
   },
   "dependencies": {
     "electron-updater": "6.8.11",
-    "ws": "8.22.0"
+    "ws": "8.23.1"
   },
   "devDependencies": {
     "electron": "45.0.0",
