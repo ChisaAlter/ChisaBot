@@ -80,6 +80,7 @@ import {
   parseRenderUiSpec,
   sanitizeRenderUiSpec,
 } from "../../../../shared/json-render/catalog";
+import { dedupeRenderUiSpec } from "../../../../shared/json-render/dedupe-sections";
 import { pruneEmptySections } from "../../../../shared/json-render/empty-sections";
 import { dropDuplicateTitle } from "../../../../shared/json-render/panel-title";
 import type {
@@ -175,9 +176,12 @@ const LiveBody = memo(function LiveBody({
   const spec = useMemo(
     () =>
       dropDuplicateTitle(
-        pruneEmptySections(
-          sanitizeRenderUiSpec(parseRenderUiSpec(source, false))?.spec ?? null,
-        ),
+        dedupeRenderUiSpec(
+          pruneEmptySections(
+            sanitizeRenderUiSpec(parseRenderUiSpec(source, false))?.spec ??
+              null,
+          ),
+        ).spec,
         title,
       ),
     [source, title],

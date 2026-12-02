@@ -18,14 +18,14 @@ import {
   useRef,
   useState,
 } from "react";
-import { useImageLoadState, useResizeObserver, useTimeout } from "@/hooks";
-import { LinkCard, LinkCardStack } from "@/components/rich-previews/link-card";
 import { Lightbox } from "@/components/rich-previews/lightbox";
+import { LinkCard, LinkCardStack } from "@/components/rich-previews/link-card";
 import { ImagePile } from "@/components/rich-previews/rich-previews";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { useImageLoadState, useResizeObserver, useTimeout } from "@/hooks";
 import { cn } from "@/lib/utils";
 import {
   jsonRenderCatalog,
@@ -300,6 +300,70 @@ function CompactRows({
           ))}
         </div>
       ))}
+    </div>
+  );
+}
+
+function RichTable({
+  caption,
+  columns,
+  rows,
+}: {
+  caption?: string | null;
+  columns: { key: string; label: string; align?: string | null }[];
+  rows: Record<string, unknown>[];
+}) {
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const [narrow, setNarrow] = useState<boolean | null>(null);
+  useResizeObserver(wrapRef, (entry) => {
+    const width = entry.contentRect.width || wrapRef.current?.clientWidth || 0;
+    if (width > 0) {
+      const next = width <= 440;
+      setNarrow((prev) => (prev === next ? prev : next));
+    }
+  });
+  const showTable = narrow !== true;
+  const showCompact = narrow !== false;
+  return (
+    <div className="jr-tbl jr-el" ref={wrapRef}>
+      {caption ? <div className="jr-tbl-cap">{caption}</div> : null}
+      {showTable ? (
+        <div className="jr-table-wrap">
+          <table className="jr-table">
+            <thead>
+              <tr>
+                {columns.map((column) => (
+                  <th
+                    key={column.key}
+                    className={column.align ? `is-${column.align}` : undefined}
+                    scope="col"
+                  >
+                    {column.label}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row, index) => (
+                // biome-ignore lint/suspicious/noArrayIndexKey: 模型生成的表格行没有 id，行序是身份
+                <tr key={index}>
+                  {columns.map((column) => (
+                    <td
+                      key={column.key}
+                      className={
+                        column.align ? `is-${column.align}` : undefined
+                      }
+                    >
+                      {text(row?.[column.key])}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+      {showCompact ? <CompactRows columns={columns} rows={rows} /> : null}
     </div>
   );
 }
@@ -671,48 +735,7 @@ export const { registry: jsonRenderRegistry } = defineRegistry(
           unknown
         >[];
         return (
-          <div className="jr-tbl jr-el">
-            {props.caption ? (
-              <div className="jr-tbl-cap">{props.caption}</div>
-            ) : null}
-            <div className="jr-table-wrap">
-              <table className="jr-table">
-                <thead>
-                  <tr>
-                    {columns.map((column) => (
-                      <th
-                        key={column.key}
-                        className={
-                          column.align ? `is-${column.align}` : undefined
-                        }
-                        scope="col"
-                      >
-                        {column.label}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {rows.map((row, index) => (
-                    // biome-ignore lint/suspicious/noArrayIndexKey: 模型生成的表格行没有 id，行序是身份
-                    <tr key={index}>
-                      {columns.map((column) => (
-                        <td
-                          key={column.key}
-                          className={
-                            column.align ? `is-${column.align}` : undefined
-                          }
-                        >
-                          {text(row?.[column.key])}
-                        </td>
-                      ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            <CompactRows columns={columns} rows={rows} />
-          </div>
+          <RichTable caption={props.caption} columns={columns} rows={rows} />
         );
       },
       List: ({ props }) => {
