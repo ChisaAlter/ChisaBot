@@ -1,6 +1,6 @@
 # Backlog（议题清单）
 
-> 状态最后核对：2026-12-02（`v0.1.208` 发版准备，基线 `main` `6377206e`，CB-149–CB-160 全量合入，待宿主机串行部署与打标）。
+> 状态最后核对：2026-12-02（`v0.1.209` 发版准备，基线 `main` `b8b7e137`）。
 >
 > **为什么是文件**：仓库的 GitHub Issues 目前是关闭的（fork 默认关闭，自动化令牌没有仓库管理权限，开不了）。在仓库所有者打开
 > Settings → General → Features → Issues 之前，这里就是 issue 列表；打开之后每一条按 ID 原样建成 GitHub issue，标签、里程碑、
@@ -15,18 +15,18 @@
 
 | ID                | 标题                                                                              | 里程碑                | 标签                                                                                          |
 | ----------------- | --------------------------------------------------------------------------------- | --------------------- | --------------------------------------------------------------------------------------------- |
-| [CB-160](#cb-160) | 一对一聊天消息时间戳、零迁移精确回填与零跳动底部元信息条 | 成熟度 Maturity       | `type: feat` · `area: chat` · `area: web` · `P1` · `status: done`（#654 · `v0.1.208`，待宿主机部署） |
-| [CB-159](#cb-159) | 示例 / 起手句与不可编辑引用块信任收口 | 成熟度 Maturity       | `type: bug` · `area: chat` · `area: web` · `area: settings` · `P1` · `status: done`（#652 · `v0.1.208`，待宿主机部署） |
-| [CB-158](#cb-158) | 聊天与生成式界面图片占位与退化统一状态机：外链转存骨架/退化、缓存与预失败竞态、生成式 UI 禁开空灯箱与生图中断收敛 | 成熟度 Maturity | `type: bug` · `area: web` · `area: chat` · `P1` · `status: done`（#653 · `v0.1.208`，待宿主机部署） |
-| [CB-157](#cb-157) | 侧栏搜索界面信任根治：键盘高亮、可见角色过滤、群聊正文与锚点、分页外头像、机器人分组与防抖取消 | 成熟度 Maturity       | `type: bug` · `area: chat` · `area: web` · `P1` · `status: done`（#651 · `v0.1.208`，待宿主机部署） |
-| [CB-156](#cb-156) | 安装应用 / PWA 横幅不得长期盖住对话顶部或关键工具条 | 成熟度 Maturity       | `type: bug` · `area: web` · `area: chat` · `P1` · `status: done`（#648 · `v0.1.208`，待宿主机部署） |
-| [CB-155](#cb-155) | 工具失败必须说明原因并给出可跟进的下一步 | 成熟度 Maturity       | `type: bug` · `area: chat` · `area: devices` · `P1` · `status: done`（#647 · `v0.1.208`，待宿主机部署） |
-| [CB-154](#cb-154) | Codex 自定义网关首轮配置必须可靠：HTTPS、密钥、模型与 stdin | 成熟度 Maturity       | `type: bug` · `area: agents` · `area: settings` · `P1` · `status: done`（#646 / #655 证据回归 · `v0.1.208`，待宿主机部署） |
-| [CB-153](#cb-153) | 本机检测到的 CLI 不能被当成已配置 / 已授权的智能体提供方实例 | 成熟度 Maturity       | `type: bug` · `area: settings` · `P1` · `status: done`（#645 / #655 窄屏修复与证据回归 · `v0.1.208`，待宿主机部署） |
-| [CB-152](#cb-152) | 回答必须先对准用户当前问题：不答非所问、不先争辩、不重复索要已提供材料 | 成熟度 Maturity       | `type: bug` · `area: chat` · `P1` · `status: done`（#644 · `v0.1.208`，待宿主机部署） |
-| [CB-151](#cb-151) | 侧栏未读必须打开产生未读的已有会话，而不是 `/channel/new` | 成熟度 Maturity       | `type: bug` · `area: chat` · `P1` · `status: done`（#643 · `v0.1.208`，待宿主机部署） |
-| [CB-150](#cb-150) | 停止的空轮次不能只留「◼ 已停止」而无正文或可重试说明 | 成熟度 Maturity       | `type: bug` · `area: chat` · `P0` · `status: done`（#642 · `v0.1.208`，待宿主机部署） |
-| [CB-149](#cb-149) | 恢复一对一聊天气泡可读性、输入框/回到底部留白与更早消息普通点击 | 成熟度 Maturity       | `type: bug` · `area: chat` · `P0` · `status: done`（#641 · `v0.1.208`，待宿主机部署） |
+| [CB-160](#cb-160) | 一对一聊天消息时间戳、零迁移精确回填与零跳动底部元信息条 | 成熟度 Maturity       | `type: feat` · `area: chat` · `area: web` · `P1` · `status: done`（#654 · `v0.1.208`） |
+| [CB-159](#cb-159) | 示例 / 起手句与不可编辑引用块信任收口 | 成熟度 Maturity       | `type: bug` · `area: chat` · `area: web` · `area: settings` · `P1` · `status: done`（#652 · `v0.1.208`） |
+| [CB-158](#cb-158) | 聊天与生成式界面图片占位与退化统一状态机：外链转存骨架/退化、缓存与预失败竞态、生成式 UI 禁开空灯箱与生图中断收敛 | 成熟度 Maturity | `type: bug` · `area: web` · `area: chat` · `P1` · `status: done`（#653 · `v0.1.208`） |
+| [CB-157](#cb-157) | 侧栏搜索界面信任根治：键盘高亮、可见角色过滤、群聊正文与锚点、分页外头像、机器人分组与防抖取消 | 成熟度 Maturity       | `type: bug` · `area: chat` · `area: web` · `P1` · `status: done`（#651 · `v0.1.208`） |
+| [CB-156](#cb-156) | 安装应用 / PWA 横幅不得长期盖住对话顶部或关键工具条 | 成熟度 Maturity       | `type: bug` · `area: web` · `area: chat` · `P1` · `status: done`（#648 · `v0.1.208`） |
+| [CB-155](#cb-155) | 工具失败必须说明原因并给出可跟进的下一步 | 成熟度 Maturity       | `type: bug` · `area: chat` · `area: devices` · `P1` · `status: done`（#647 · `v0.1.208`） |
+| [CB-154](#cb-154) | Codex 自定义网关首轮配置必须可靠：HTTPS、密钥、模型与 stdin | 成熟度 Maturity       | `type: bug` · `area: agents` · `area: settings` · `P1` · `status: done`（#646 / #655 证据回归 · `v0.1.208`） |
+| [CB-153](#cb-153) | 本机检测到的 CLI 不能被当成已配置 / 已授权的智能体提供方实例 | 成熟度 Maturity       | `type: bug` · `area: settings` · `P1` · `status: done`（#645 / #655 窄屏修复与证据回归 · `v0.1.208`） |
+| [CB-152](#cb-152) | 回答必须先对准用户当前问题：不答非所问、不先争辩、不重复索要已提供材料 | 成熟度 Maturity       | `type: bug` · `area: chat` · `P1` · `status: done`（#644 · `v0.1.208`） |
+| [CB-151](#cb-151) | 侧栏未读必须打开产生未读的已有会话，而不是 `/channel/new` | 成熟度 Maturity       | `type: bug` · `area: chat` · `P1` · `status: done`（#643 · `v0.1.208`） |
+| [CB-150](#cb-150) | 停止的空轮次不能只留「◼ 已停止」而无正文或可重试说明 | 成熟度 Maturity       | `type: bug` · `area: chat` · `P0` · `status: done`（#642 · `v0.1.208`） |
+| [CB-149](#cb-149) | 恢复一对一聊天气泡可读性、输入框/回到底部留白与更早消息普通点击 | 成熟度 Maturity       | `type: bug` · `area: chat` · `P0` · `status: done`（#641 · `v0.1.208`） |
 | [CB-148](#cb-148) | Bot 可删除自己创建的 Bot：审批门禁 + 完整 purge 生命周期 | 成熟度 Maturity       | `type: feat` · `area: agents` · `P1` · `status: in-progress` |
 | [CB-144](#cb-144) | 场景化模型路由：按场景独立配置主模型 / 备用链 / 思考强度 / 超时 / 输出上限 | 成熟度 Maturity       | `type: feat` · `area: agents` · `area: settings` · `P1` · `status: done`（#607/#609/#612 · `v0.1.193`–`v0.1.195`） |
 | [CB-145](#cb-145) | 输入框智能：quick phrases、本地候选、AI 输入建议、行内补全与按 Bot 习惯学习 | 成熟度 Maturity       | `type: feat` · `area: chat` · `P1` · `status: done`（#610/#614/#616/#618/#624/#629 · `v0.1.195`–`v0.1.202`） |
@@ -79,7 +79,7 @@
 | [CB-015](#cb-015) | 瘦身 P4c：合并重复系统（依赖并行功能）                                            | 精简 Slim             | `type: chore` · `area: slim` · `P2` · `status: blocked`                                       |
 | [CB-016](#cb-016) | 瘦身 P5：DROP 上游与已下线模块废弃空表（迁移 0068）                               | 精简 Slim             | `type: chore` · `area: slim` · `area: infra` · `P2` · `status: done`                          |
 | [CB-017](#cb-017) | 真机验证：Windows PC 客户端与安卓手机                                             | 0.2.0 release         | `type: chore` · `area: pc` · `area: android` · `P1` · `status: needs-user`                    |
-| [CB-018](#cb-018) | 旧内部 0.2.x 开发客户端手动覆盖重装为正式 0.1.x（当前 v0.1.208）                  | 0.2.0 release         | `type: chore` · `area: pc` · `P1` · `status: needs-user`                                      |
+| [CB-018](#cb-018) | 旧内部 0.2.x 开发客户端手动覆盖重装为正式 0.1.x（当前 v0.1.209）                  | 0.2.0 release         | `type: chore` · `area: pc` · `P1` · `status: needs-user`                                      |
 | [CB-019](#cb-019) | 发版 0.2.0（PC + Android）                                                        | 0.2.0 release         | `type: chore` · `area: infra` · `area: pc` · `area: android` · `P1`                           |
 | [CB-020](#cb-020) | CI「ChisaBot checks」server-typecheck 在 main 上一直失败                          | 精简 Slim             | `type: bug` · `area: infra` · `P1` · `status: done`                                           |
 | [CB-021](#cb-021) | 一轮里两次 page_update 会出两张同一页面的卡片                                     | 成熟度 Maturity       | `type: bug` · `area: pages` · `area: chat` · `P2` · `status: done`                            |
@@ -87,12 +87,12 @@
 | [CB-023](#cb-023) | 后台任务卡片在参数流完前显示笼统的「正在交给后台…」                               | 成熟度 Maturity       | `type: bug` · `area: chat` · `P2` · `status: done`                                            |
 | [CB-024](#cb-024) | 切换暗色外观卡约 400ms（毛玻璃重绘已修，长对话主线程见 CB-025）                   | 成熟度 Maturity       | `type: perf` · `area: chat` · `area: settings` · `P2` · `status: done`                        |
 | [CB-025](#cb-025) | 打开长对话首屏渲染约 1 秒                                                         | 成熟度 Maturity       | `type: perf` · `area: chat` · `P2` · `status: done`                                           |
-| [CB-026](#cb-026) | chisabot_bot_threads：确认没有孤儿指针行                                          | 成熟度 Maturity       | `type: chore` · `area: chat` · `P2` · `status: in-progress`                                   |
+| [CB-026](#cb-026) | chisabot_bot_threads：确认没有孤儿指针行                                          | 成熟度 Maturity       | `type: chore` · `area: chat` · `P2` · `status: in-progress`（#663 · `v0.1.209` 已合入，待生产只读统计） |
 | [CB-027](#cb-027) | IM 定时推送受平台被动回复窗口限制                                                 | 成熟度 Maturity       | `type: bug` · `area: im` · `area: schedules` · `P2` · `status: done`                          |
-| [CB-028](#cb-028) | 「开场一句」只在显示时折叠，事件历史里仍保存                                      | 成熟度 Maturity       | `type: chore` · `area: chat` · `P2` · `status: done（#PR · CB-028）`                           |
+| [CB-028](#cb-028) | 「开场一句」只在显示时折叠，事件历史里仍保存                                      | 成熟度 Maturity       | `type: chore` · `area: chat` · `P2` · `status: done`（#661 · `v0.1.209`）                     |
 | [CB-029](#cb-029) | 弹窗打开动画仍有毛玻璃开销                                                        | 成熟度 Maturity       | `type: perf` · `area: settings` · `P2` · `status: done`（`0.1.38`）                           |
 | [CB-030](#cb-030) | 设备能力「打开」实际可执行任意命令，却标为非危险                                  | 设备核心 Devices core | `type: bug` · `area: devices` · `area: pc` · `P1` · `status: done`                            |
-| [CB-031](#cb-031) | 本地对话事件表无上限增长                                                          | 成熟度 Maturity       | `type: chore` · `area: chat` · `area: infra` · `P2` · `status: done`（`feat/cb-031-local-event-retention`） |
+| [CB-031](#cb-031) | 本地对话事件表无上限增长                                                          | 成熟度 Maturity       | `type: chore` · `area: chat` · `area: infra` · `P2` · `status: done`（#662 · `v0.1.209`）     |
 | [CB-032](#cb-032) | 安卓签名改为 CI 内签名（需要仓库 Actions secrets）                                | 0.2.0 release         | `type: chore` · `area: android` · `area: infra` · `P2` · `status: done`（`v0.1.206`/`v0.1.207` CI 内签名生效，`v0.1.208` 同步 `docs/release.md`） |
 | [CB-033](#cb-033) | 生产跨部署 stale-chunk 测试待跑                                                   | 成熟度 Maturity       | `type: chore` · `area: infra` · `P2`                                                          |
 | [CB-034](#cb-034) | 用真实账号验证 GitHub 连接与 IM 接入                                              | 成熟度 Maturity       | `type: chore` · `area: github` · `area: im` · `P2` · `status: needs-user`                     |
@@ -143,7 +143,7 @@
 | [CB-085](#cb-085) | 搜索旁新建机器人；弹出面板与常驻面板一致                                          | 成熟度 Maturity       | `type: bug` · `area: web` · `P1` · `status: done`                                             |
 | [CB-086](#cb-086) | 连续补话不重复执行；停止按钮终止当次计算机命令                                    | 成熟度 Maturity       | `type: bug` · `area: chat` · `area: computer` · `P1` · `status: done`                         |
 | [CB-087](#cb-087) | 聊天可靠性全面修复：滚动、队列恢复、请求与编码                                    | 成熟度 Maturity       | `type: bug` · `area: chat` · `area: computer` · `P1` · `status: done`                         |
-| [CB-088](#cb-088) | 面板级模型：刷新回合可以用面板自己选的模型                                        | 成熟度 Maturity       | `type: feat` · `area: web` · `area: models` · `P2` · `status: done`                           |
+| [CB-088](#cb-088) | 面板级模型：刷新回合可以用面板自己选的模型                                        | 成熟度 Maturity       | `type: feat` · `area: web` · `area: models` · `P2` · `status: done`（#665 · `v0.1.209`）      |
 | [CB-089](#cb-089) | Word（.docx）文件在线预览                                                         | Hark parity           | `type: feat` · `area: chat` · `P0` · `status: done`                                           |
 | [CB-090](#cb-090) | 对话里的选项卡片：选完就定、不能重复点                                            | Hark parity           | `type: feat` · `area: chat` · `P0` · `status: done`                                           |
 | [CB-091](#cb-091) | 主机器人不能直接删除；菜单里可以更换主机器人                                      | 成熟度 Maturity       | `type: bug` · `area: agents` · `P1` · `status: done`                                          |
@@ -193,7 +193,7 @@
 
 **一对一聊天消息时间戳、零迁移精确回填与零跳动底部元信息条**
 
-标签：`type: feat` · `area: chat` · `area: web` · `P1` · `status: done`（#654 · `v0.1.208`，待宿主机部署）
+标签：`type: feat` · `area: chat` · `area: web` · `P1` · `status: done`（#654 · `v0.1.208`）
 
 - 来源：2026-12-01 对 v0.1.207 线上网页聊天的只读审查与架构蓝图（DESIGN.md §162）；1:1 聊天缺少单条消息时间戳且存量消息未持久化 `createdAt`。
 - [x] **共享字段契约与服务端权威盖戳**：新增 `shared/message-timestamp.ts`，沿用 AG-UI `message.metadata.createdAt`（ISO-8601 UTC）；在 `prepareConversationMessages` 之前由 `stampTurnInputMessages` 对 `incoming`/`visible` 同源盖戳（不破坏 `commands.accept()` 幂等与 `privateIds` 判定），`emit()` 拦截 `TEXT_MESSAGE_START` 并在落库与 `closeInterruptedRun` 恢复链路保持流式与存储完全一致。
@@ -205,7 +205,7 @@
 
 **示例 / 起手句与不可编辑引用块信任收口**
 
-标签：`type: bug` · `area: chat` · `area: web` · `area: settings` · `P1` · `status: done`（#652 · `v0.1.208`，待宿主机部署）
+标签：`type: bug` · `area: chat` · `area: web` · `area: settings` · `P1` · `status: done`（#652 · `v0.1.208`）
 
 - 来源：2026-12-01 Web UI 信任收口与示例/起手句审计（`DESIGN.md` §63.2 / §46.2 / §69.3 / §75.2，对齐审查模块 13 S4 `schedule-runs.tsx` 先例）。空聊开场词、快捷浮窗、页面设置、技能导入弹窗及插件/晨报入口此前残留裸露内部工具名（`personal_morning_brief`、`connect_service`、`device_mcp_call` 等）或误传 `sourceLabel`，把可编辑起手句与长启动命令锁进不可编辑且 200 字截断的引用胶囊。
 - [x] `channel/new.tsx` 导出 `INTRO_TRIES` 并严格恢复 §63.2 规定的 4 条纯中文无副作用提问，移除末尾两条暴露内部工具名与参数语法的点击即发指令。
@@ -219,7 +219,7 @@
 
 **聊天与生成式界面图片占位与退化统一状态机**
 
-标签：`type: bug` · `area: web` · `area: chat` · `P1` · `status: done`（#653 · `v0.1.208`，待宿主机部署）
+标签：`type: bug` · `area: web` · `area: chat` · `P1` · `status: done`（#653 · `v0.1.208`）
 
 - 来源：2026-12-01 对 v0.1.207 线上网页聊天的只读审查与全仓代码实测（DESIGN.md §161）；覆盖外链 Markdown 图片解析中零占位且失败静默消失、单图/多图 `ImagePile` 缺加载骨架与 `img.complete` 缓存/预失败竞态、全失败丢文件名与多图部分失败静默缩减、`json-render` `RenderImage` 无退化卡且失败仍可点开空灯箱、生图/文件工具中断滞留动画占位、及 `SentAttachmentTile`/`LightboxPicture` 缺骨架与预失败检查。
 - [x] 新增统一状态机纯函数（`app/src/components/rich-previews/image-state.ts`）与受控 Hook（`app/src/hooks/use-image-load-state.ts`，零裸 `useEffect`），支持 `src` 切换重置、`complete && naturalWidth > 0` 缓存命中立即释放占位框，以及基于 `performance.getEntriesByName` 资源结算守卫的预失败竞态检测（不误杀 `loading="lazy"` 与 `happy-dom`）。
@@ -233,7 +233,7 @@
 
 **侧栏搜索界面信任根治：键盘高亮、可见角色过滤、群聊正文与锚点、分页外头像、机器人分组与防抖取消**
 
-标签：`type: bug` · `area: chat` · `area: web` · `P1` · `status: done`（#651 · `v0.1.208`，待宿主机部署）
+标签：`type: bug` · `area: chat` · `area: web` · `P1` · `status: done`（#651 · `v0.1.208`）
 
 - 来源：2026-12-01 对 v0.1.207 线上网页聊天的只读审查与源码实证，确认侧栏搜索存在 6 项高确定性缺陷（DESIGN.md §160）。
 - [x] **键盘导航可见高亮**：`app/src/styles.css` 将失效的 `#sidebar-search-results a[data-search-active]` 修正为精确命中 `[role="option"][data-search-active]` 并补齐浅/深色主题高亮；`Enter` 保持打开高亮项或唯一结果，提交后同步清理高亮状态。
@@ -247,7 +247,7 @@
 
 **安装应用 / PWA 横幅不得长期盖住对话顶部或关键工具条**
 
-标签：`type: bug` · `area: web` · `area: chat` · `P1` · `status: done`（#648 · `v0.1.208`，待宿主机部署）
+标签：`type: bug` · `area: web` · `area: chat` · `P1` · `status: done`（#648 · `v0.1.208`）
 
 - 来源：2026-12-01 对 v0.1.207 线上网页聊天的只读审查（review issue 7）；「安装 ChisaBot 应用」胶囊在长期显示时压住或贴住对话首行 / 工具标题。前两次修复只靠 fixed 浮层 + `body[data-install-hint]` 旁路 padding，顶栏布局后来变化后该耦合不再成立。
 - [x] 可安装浏览器仍在 8 秒后看到「安装 ChisaBot 应用」；×「不再提示安装」永久记住，安装取消 / 超时仍只暂避 14 天。
@@ -259,7 +259,7 @@
 
 **工具失败必须说明原因并给出可跟进的下一步**
 
-标签：`type: bug` · `area: chat` · `area: devices` · `P1` · `status: done`（#647 · `v0.1.208`，待宿主机部署）
+标签：`type: bug` · `area: chat` · `area: devices` · `P1` · `status: done`（#647 · `v0.1.208`）
 
 - 来源：2026-12-01 对 v0.1.207 线上网页聊天的只读审查；远程打开桌面程序的一轮只剩「做了 3 步 · 2 步失败」，随后只有设备工具没加载 / 电脑离线这类半截事实，没有可执行下一步。更早的定时任务失败也呈现同类恢复缺失。
 - [x] 已关联电脑离线时，能力允许的常用设备操作工具保持可调用；调用立即返回结构化拒绝，包含电脑名、最后在线时间与下一步（打开 ChisaBot 桌面客户端、托盘图标变蓝、重新登记 / 重新登录、人在电脑旁可本地处理），且不向离线设备发起真实调用。
@@ -273,7 +273,7 @@
 
 **Codex 自定义网关首轮配置必须可靠：HTTPS、密钥、模型与 stdin**
 
-标签：`type: bug` · `area: agents` · `area: settings` · `P1` · `status: done`（#646 / #655 证据回归 · `v0.1.208`，待宿主机部署）
+标签：`type: bug` · `area: agents` · `area: settings` · `P1` · `status: done`（#646 / #655 证据回归 · `v0.1.208`）
 
 - 来源：2026-12-01 对 v0.1.207 线上网页聊天的只读审查；用户提供自定义 OpenAI 兼容网关与密钥后，仍出现 WebSocket 重试超时、逐个猜模型名、401 与提示词传递方式试错。
 - [x] `AgentDriverConfig.baseUrl` 与服务端 strict schema 往返保存；「设置 → 智能体提供方」Codex 表单暴露「接口地址」，探活结果展示网关模型或清晰中文错误且不泄露密钥。
@@ -287,7 +287,7 @@
 
 **本机检测到的 CLI 不能被当成已配置 / 已授权的智能体提供方实例**
 
-标签：`type: bug` · `area: settings` · `P1` · `status: done`（#645 / #655 窄屏修复与证据回归 · `v0.1.208`，待宿主机部署）
+标签：`type: bug` · `area: settings` · `P1` · `status: done`（#645 / #655 窄屏修复与证据回归 · `v0.1.208`）
 
 - 来源：2026-12-01 对 v0.1.207 线上网页聊天的只读审查；用户看到配对电脑上检测到 Codex 后，误以为「设置 → 智能体提供方」已经配置好了 Codex。
 - [x] 宿主回传 `agents_detected` 只更新环境检测快照；不会再因为没有实例而自动创建启用、暴露为 Bot 工具的提供方实例。
@@ -302,7 +302,7 @@
 
 **回答必须先对准用户当前问题：不答非所问、不先争辩、不重复索要已提供材料**
 
-标签：`type: bug` · `area: chat` · `P1` · `status: done`（#644 · `v0.1.208`，待宿主机部署）
+标签：`type: bug` · `area: chat` · `P1` · `status: done`（#644 · `v0.1.208`）
 
 - 来源：2026-12-01 对 v0.1.207 线上网页聊天的只读审查；四类失败共同指向助手没有先从线程结构锁定「这轮到底要回答 / 做什么」。
 - [x] 每轮根据线程结构生成 answer-first obligation：当前用户任务优先；用户纠偏并引用原问题时，回到被引用的原问题；纠偏只往回指时回溯最近的可执行用户请求。
@@ -316,7 +316,7 @@
 
 **侧栏未读必须打开产生未读的已有会话，而不是 `/channel/new`**
 
-标签：`type: bug` · `area: chat` · `P1` · `status: done`（#643 · `v0.1.208`，待宿主机部署）
+标签：`type: bug` · `area: chat` · `P1` · `status: done`（#643 · `v0.1.208`）
 
 - 来源：2026-12-01 对 v0.1.207 线上网页聊天的只读审查；带未读角标的机器人行仍是 `/channel/new?agent=…`，有把未读消息留在原线程、另开空白聊天的风险。
 - [x] 展开侧栏、收起迷你栏、注意力列表、落地跳转、`/bots`「开始聊天」以及交接 / Bot 工厂「去对话」统一先解析「应打开的已有会话」。
@@ -328,7 +328,7 @@
 
 **停止的空轮次不能只留「◼ 已停止」而无正文或可重试说明**
 
-标签：`type: bug` · `area: chat` · `P0` · `status: done`（#642 · `v0.1.208`，待宿主机部署）
+标签：`type: bug` · `area: chat` · `P0` · `status: done`（#642 · `v0.1.208`）
 
 - 来源：2026-12-01 对 v0.1.207 线上网页聊天的只读审查；一个光合作用问题只剩悬浮停止标记，没有回答正文、解释或继续入口。
 - [x] 停止发生在第一个可见回答字之前时，服务器在终止事件前补写一条普通助手说明，并纳入持久回放 / 快照；不是红色错误横幅。
@@ -341,7 +341,7 @@
 
 **恢复一对一聊天气泡可读性、输入框/回到底部留白与更早消息普通点击**
 
-标签：`type: bug` · `area: chat` · `P0` · `status: done`（#641 · `v0.1.208`，待宿主机部署）
+标签：`type: bug` · `area: chat` · `P0` · `status: done`（#641 · `v0.1.208`）
 
 - 来源：2026-12-01 对 v0.1.207 线上网页聊天的只读审查；群聊气泡正常，一对一助手正文在动态天空背景上几乎无可见气泡。
 - [x] 一对一助手与用户消息恢复可读气泡表面，同时保留 §158 的全列宽连续文档流；群聊气泡路径不回归。
@@ -888,14 +888,14 @@
 
 **面板级模型（dsh-pad 的「面板模型」）**
 
-里程碑：成熟度 Maturity · 标签：`type: feat` `area: web` `area: models` `P2` `status: done`
+里程碑：成熟度 Maturity · 标签：`type: feat` `area: web` `area: models` `P2` `status: done`（#665 · `v0.1.209`）
 
 - [x] 给 `TurnRunner` 加可选的模型覆盖，`governedTurnRunner` 按它解析连接，审计里记下用的是哪个模型。
 - [x] `live_panels` 加 `model` 列；卡片 ⋯ 菜单列出可用模型（与输入框的模型选择同一份目录），改完下一轮刷新生效。
 - [x] 无头回合里模型不可用（被删、没有凭据）时退回全局默认，并在卡片上写一句原因。
 - [x] 回归：面板刷新用指定模型、失败退回、菜单切换持久化。
 
-背景：DESIGN.md §109.4 & §163；已落地正式列 `live_panels.model` / `model_notice` 与幂等回填迁移、无 ALS 显式透传与 `turn.model_resolved` 审计、API 校验与自动回退默认模型、完整模型目录菜单与温和回退提示条。
+背景：DESIGN.md §109.4 & §163；已随 PR #665（`v0.1.209`）落地正式列 `live_panels.model` / `model_notice` 与幂等回填迁移（`0074` / `0075`）、无 ALS 显式透传与 `turn.model_resolved` 审计、API 校验与自动回退默认模型、完整模型目录菜单与温和回退提示条。
 
 ## CB-087
 
@@ -1255,17 +1255,17 @@ PARALLEL.md 里的可选第 9 项：每天固定时间机器人把天气、日�
 
 ## CB-018
 
-**旧内部 0.2.x 开发客户端手动覆盖重装为正式 0.1.x（当前 v0.1.208）**
+**旧内部 0.2.x 开发客户端手动覆盖重装为正式 0.1.x（当前 v0.1.209）**
 
 里程碑：0.2.0 release · 标签：`type: chore` `area: pc` `P1` `status: needs-user`
 
 #### 背景
 
-版本号归正为 `0.1.x`（当前已推进至 `v0.1.208`）之后，若某台电脑仍残留早期内部 `0.2.x` 测试构建，因语义化版本比较不会自动降级更新到 `0.1.x`（PC 端已有「需要重新安装」提示，§45）；已重装正式签名 `0.1.x` 的客户端（如 `0.1.142+`）均正常走自动在线更新。
+版本号归正为 `0.1.x`（当前已推进至 `v0.1.209`）之后，若某台电脑仍残留早期内部 `0.2.x` 测试构建，因语义化版本比较不会自动降级更新到 `0.1.x`（PC 端已有「需要重新安装」提示，§45）；已重装正式签名 `0.1.x` 的客户端（如 `0.1.142+`）均正常走自动在线更新。
 
 #### 验收标准
 
-- [ ] 仍装有早期内部 `0.2.x` 测试构建的电脑手动卸载并安装最新正式签名 `0.1.x`（当前 `0.1.208`）
+- [ ] 仍装有早期内部 `0.2.x` 测试构建的电脑手动卸载并安装最新正式签名 `0.1.x`（当前 `0.1.209`）
 - [ ] 设备页显示在线、能力为「询问」，机器人能截图 / 读文件
 
 ## CB-019
@@ -1433,7 +1433,7 @@ delegate_task 的工具参数还在流式输出时（默认模型约 6–8 秒�
 
 #### 记录
 
-- 代码根治已落地：`server/src/db/schema/conversations.ts` 正式声明 `chisabot_bot_threads` 并新增幂等级联迁移（`owner_user_id -> users(id) ON DELETE CASCADE`，遵照 DESIGN.md §42.1 不给 `thread_id` 加硬外键以保护新建未首发空对话）；`agents/purge.ts` 软删即清指针（含共享群聊墓碑场景），`agents/lifecycle-reset.ts` 软删私有频道后同步清理 `(owner_user_id, agent_id)` 防 `openThread()` 复活；`bot-threads.ts` 提供只读 4 类统计 `inspectOrphans()` 与 1 小时宽限幂等清理 `sweepOrphans()`（`index.ts` 启动异步接入，开关 `CHISABOT_BOT_THREAD_ORPHAN_SWEEP` 默认开，`0` 关闭）；`server/scripts/conversation-inventory.ts` 追加 `chisabot_bot_threads` 4 类只读孤儿统计。
+- 代码根治已随 `#663` · `v0.1.209` 合入主线：`server/src/db/schema/conversations.ts` 正式声明 `chisabot_bot_threads` 并新增幂等级联迁移 `0073_bot_threads_owner_cascade.sql`（`owner_user_id -> users(id) ON DELETE CASCADE`，遵照 DESIGN.md §42.1 不给 `thread_id` 加硬外键以保护新建未首发空对话）；`agents/purge.ts` 软删即清指针（含共享群聊墓碑场景），`agents/lifecycle-reset.ts` 软删私有频道后同步清理 `(owner_user_id, agent_id)` 防 `openThread()` 复活；`bot-threads.ts` 提供只读 4 类统计 `inspectOrphans()` 与 1 小时宽限幂等清理 `sweepOrphans()`（`index.ts` 启动异步接入，开关 `CHISABOT_BOT_THREAD_ORPHAN_SWEEP` 默认开，`0` 关闭）；`server/scripts/conversation-inventory.ts` 追加 `chisabot_bot_threads` 4 类只读孤儿统计。
 - 待办：尚未对真实生产库执行 `conversation-inventory.ts` 只读统计，故保留「生产只读统计孤儿行」未勾选与 `in-progress` 状态，待部署后核查再闭环。
 
 ## CB-027
@@ -1458,7 +1458,7 @@ delegate_task 的工具参数还在流式输出时（默认模型约 6–8 秒�
 ## CB-028
 
 **「开场一句」只在显示时折叠，事件历史里仍保存**  
-里程碑：成熟度 Maturity · 标签：`type: chore` `area: chat` `P2` `status: done（#PR · CB-028）`
+里程碑：成熟度 Maturity · 标签：`type: chore` `area: chat` `P2` `status: done`（#661 · `v0.1.209`）
 
 #### 背景
 
@@ -1469,7 +1469,7 @@ delegate_task 的工具参数还在流式输出时（默认模型约 6–8 秒�
 - [x] 决定是否在服务端裁剪（不影响已保存对话的显示）
 - [x] 如裁剪，上下文 token 下降可测
 
-> 完成（2026-12-02，`feat/cb-028-preamble-context-prune`）：采用「零存储改动 + 三大模型出站边界读时裁剪」方案——`chisabot_local_threads.messages`、`chisabot_local_events` 与 DSH 磁盘 Session 日志一字节不改，已保存历史对话的前端显示/回放/复制 100% 不变；在 DSH 主路径（`runtime/dsh/src/preamble-prune.mjs` 接入 `runtime/dsh/src/model-router.mjs`，含 `compaction`）、Classic 路径（`server/src/agents/preamble-prune.ts` 接入 `server/src/agents/classic-runtime.ts` `modelMessages()`）与 DSH 迁移续聊路径（`server/src/agents/dsh-runtime.ts` `migrationContext()`）统一按确定性规则裁剪已闭合历史工作回合的过程话（保护当前轮 `index >= lastUserIndex`，免疫纯 `memory_*`/无工作工具直答/无终答停止/CB-150 `stopped-empty-reply:`/仅 `render_ui` 收尾/代码块及超过 400 字内容，完整保留 `tool-call`/`toolCalls` 与 `tool` 结果配对）。已通过 `runtime/dsh/tests/preamble-prune.test.mjs` 与 `server/tests/preamble-prune.test.ts` 验证字符数与估算 token 可测下降。
+> 完成（2026-12-02，#661 · `v0.1.209`）：采用「零存储改动 + 三大模型出站边界读时裁剪」方案——`chisabot_local_threads.messages`、`chisabot_local_events` 与 DSH 磁盘 Session 日志一字节不改，已保存历史对话的前端显示/回放/复制 100% 不变；在 DSH 主路径（`runtime/dsh/src/preamble-prune.mjs` 接入 `runtime/dsh/src/model-router.mjs`，含 `compaction`）、Classic 路径（`server/src/agents/preamble-prune.ts` 接入 `server/src/agents/classic-runtime.ts` `modelMessages()`）与 DSH 迁移续聊路径（`server/src/agents/dsh-runtime.ts` `migrationContext()`）统一按确定性规则裁剪已闭合历史工作回合的过程话（保护当前轮 `index >= lastUserIndex`，免疫纯 `memory_*`/无工作工具直答/无终答停止/CB-150 `stopped-empty-reply:`/仅 `render_ui` 收尾/代码块及超过 400 字内容，完整保留 `tool-call`/`toolCalls` 与 `tool` 结果配对）。已通过 `runtime/dsh/tests/preamble-prune.test.mjs` 与 `server/tests/preamble-prune.test.ts` 验证字符数与估算 token 可测下降。
 
 #### 相关
 
@@ -1521,7 +1521,7 @@ delegate_task 的工具参数还在流式输出时（默认模型约 6–8 秒�
 ## CB-031
 
 **本地对话事件表无上限增长**  
-里程碑：成熟度 Maturity · 标签：`type: chore` `area: chat` `area: infra` `P2` `status: done`（`feat/cb-031-local-event-retention`）
+里程碑：成熟度 Maturity · 标签：`type: chore` `area: chat` `area: infra` `P2` `status: done`（#662 · `v0.1.209`）
 
 #### 背景
 
