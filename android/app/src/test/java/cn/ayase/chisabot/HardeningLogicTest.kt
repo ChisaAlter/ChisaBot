@@ -297,6 +297,149 @@ class HardeningLogicTest {
         assertTrue(message.contains("0.1.209") && message.contains("API 26") && message.contains("过低"))
     }
 
+    @Test
+    fun updaterParseManifestReadsOptionalAbisAndResolvesRelativeUrls() {
+        val feed = URL("https://github.com/org/repo/releases/latest/download/chisabot-android.json")
+        val release = parseReleaseManifest(
+            """
+            {
+              "version": "0.1.210",
+              "versionCode": 390,
+              "minSdk": 26,
+              "url": "ChisaBot-Android-0.1.210-arm64-v8a.apk",
+              "sha256": "AAAA1111",
+              "abis": {
+                "arm64-v8a": { "url": "ChisaBot-Android-0.1.210-arm64-v8a.apk", "sha256": "AAAA1111" },
+                "armeabi-v7a": { "url": "https://cdn.example.com/ChisaBot-Android-0.1.210-armeabi-v7a.apk", "sha256": "BBBB2222" },
+                "x86_64": { "url": "ChisaBot-Android-0.1.210-x86_64.apk", "sha256": "CCCC3333" }
+              }
+            }
+            """.trimIndent(),
+            feed,
+        )
+        assertEquals(3, release.abis.size)
+        assertEquals(
+            Updater.ApkAsset(
+                url = "https://github.com/org/repo/releases/latest/download/ChisaBot-Android-0.1.210-arm64-v8a.apk",
+                sha256 = "aaaa1111",
+            ),
+            release.abis["arm64-v8a"],
+        )
+        assertEquals(
+            Updater.ApkAsset(
+                url = "https://cdn.example.com/ChisaBot-Android-0.1.210-armeabi-v7a.apk",
+                sha256 = "bbbb2222",
+            ),
+            release.abis["armeabi-v7a"],
+        )
+        assertEquals(
+            Updater.ApkAsset(
+                url = "https://github.com/org/repo/releases/latest/download/ChisaBot-Android-0.1.210-x86_64.apk",
+                sha256 = "cccc3333",
+            ),
+            release.abis["x86_64"],
+        )
+
+        val nullAbis = parseReleaseManifest(
+            """{"version":"0.1.209","versionCode":389,"minSdk":24,"url":"a.apk","sha256":"aa","abis":null}""",
+            feed,
+        )
+        assertTrue(nullAbis.abis.isEmpty())
+    }
+
+    @Test
+    fun updaterParseManifestRejectsInvalidAbis() {
+        val feed = URL("https://github.com/org/repo/releases/latest/download/chisabot-android.json")
+        for (badJson in listOf(
+            """{"version":"0.1.210","versionCode":390,"url":"a.apk","sha256":"aa","abis":{}}""",
+            """{"version":"0.1.210","versionCode":390,"url":"a.apk","sha256":"aa","abis":[]}""",
+            """{"version":"0.1.210","versionCode":390,"url":"a.apk","sha256":"aa","abis":"arm64-v8a"}""",
+            """{"version":"0.1.210","versionCode":390,"url":"a.apk","sha256":"aa","abis":{"arm64-v8a":"a.apk"}}""",
+            """{"version":"0.1.210","versionCode":390,"url":"a.apk","sha256":"aa","abis":{"../bad":{"url":"a.apk","sha256":"aa"}}}""",
+            """{"version":"0.1.210","versionCode":390,"url":"a.apk","sha256":"aa","abis":{"arm64-v8a":{"url":"http://evil.example.com/a.apk","sha256":"aa"}}}""",
+            """{"version":"0.1.210","versionCode":390,"url":"a.apk","sha256":"aa","abis":{"arm64-v8a":{"url":"a.apk","sha256":"not-hex!"}}}""",
+            """{"version":"0.1.210","versionCode":390,"url":"a.apk","sha256":"aa","abis":{"arm64-v8a":{"url":"a.apk"}}}""",
+            """{"version":"0.1.210","versionCode":390,"url":"a.apk","sha256":"zz"}""",
+        )) {
+            try {
+                parseReleaseManifest(badJson, feed)
+                fail("Expected abis rejection for: $badJson")
+            } catch (_: IllegalArgumentException) {
+                // expected
+            }
+        }
+    }
+
+    @Test
+    fun updaterCompatibilityAndAssetSelectionRespectsAbiPriority() {
+        val feed = URL("https://github.com/org/repo/releases/latest/download/chisabot-android.json")
+        val splitRelease = parseReleaseManifest(
+            """
+            {
+              "version": "0.1.210",
+              "versionCode": 390,
+              "minSdk": 26,
+              "url": "ChisaBot-Android-0.1.210-arm64-v8a.apk",
+              "sha256": "aaaa1111",
+              "abis": {
+                "arm64-v8a": { "url": "ChisaBot-Android-0.1.210-arm64-v8a.apk", "sha256": "aaaa1111" },
+                "armeabi-v7a": { "url": "ChisaBot-Android-0.1.210-armeabi-v7a.apk", "sha256": "bbbb2222" },
+                "x86_64": { "url": "ChisaBot-Android-0.1.210-x86_64.apk", "sha256": "cccc3333" }
+              }
+            }
+            """.trimIndent(),
+            feed,
+        )
+
+        assertEquals(
+            ReleaseCompatibility.Compatible,
+            evaluateReleaseCompatibility(splitRelease, 389, 26, listOf("arm64-v8a", "armeabi-v7a")),
+        )
+        assertEquals(
+            "aaaa1111",
+            resolveReleaseApkForAbis(splitRelease, listOf("arm64-v8a", "armeabi-v7a"))?.sha256,
+        )
+        assertEquals(
+            "bbbb2222",
+            resolveReleaseApkForAbis(splitRelease, listOf("armeabi-v7a", "armeabi"))?.sha256,
+        )
+        assertEquals(
+            "cccc3333",
+            resolveReleaseApkForAbis(splitRelease, listOf("x86_64", "x86"))?.sha256,
+        )
+
+        // 不兼容架构设备被精准拦截，绝不下载错架构包
+        assertNull(resolveReleaseApkForAbis(splitRelease, listOf("x86")))
+        assertEquals(
+            ReleaseCompatibility.UnsupportedAbi(
+                supportedAbis = listOf("x86"),
+                availableAbis = setOf("arm64-v8a", "armeabi-v7a", "x86_64"),
+            ),
+            evaluateReleaseCompatibility(splitRelease, 389, 28, listOf("x86")),
+        )
+        // minSdk 不足优先于 ABI 拦截；UpToDate 优先于两者
+        assertEquals(
+            ReleaseCompatibility.UnsupportedSdk(requiredMinSdk = 26, deviceSdkInt = 24),
+            evaluateReleaseCompatibility(splitRelease, 389, 24, listOf("x86")),
+        )
+        assertEquals(
+            ReleaseCompatibility.UpToDate,
+            evaluateReleaseCompatibility(splitRelease, 390, 24, listOf("x86")),
+        )
+
+        // 旧清单无 abis 时回退顶层 url/sha256
+        val legacy = splitRelease.copy(abis = emptyMap())
+        assertEquals("aaaa1111", resolveReleaseApkForAbis(legacy, emptyList())?.sha256)
+        assertEquals(
+            ReleaseCompatibility.Compatible,
+            evaluateReleaseCompatibility(legacy, 389, 26, emptyList()),
+        )
+
+        val msg = unsupportedAbiMessage("0.1.210", listOf("x86"))
+        assertTrue(msg.contains("0.1.210") && msg.contains("x86") && msg.contains("无法安装"))
+        assertTrue(unsupportedAbiMessage("0.1.210", emptyList()).contains("未知"))
+    }
+
     // ---- PR 2B: NSH Kotlin 信任边界（能力收紧 / Cookie 同源 / 路径 / OpenUrl） ----
 
     @Test

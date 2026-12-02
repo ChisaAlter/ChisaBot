@@ -57,6 +57,10 @@ function sha512(file: string) {
   return createHash("sha512").update(readFileSync(file)).digest("base64");
 }
 
+function sha256(file: string) {
+  return createHash("sha256").update(readFileSync(file)).digest("hex");
+}
+
 function run(dir: string, ...args: string[]) {
   const p = Bun.spawnSync({
     cmd: ["node", SCRIPT, dir, ...args],
@@ -100,11 +104,57 @@ function makePcArtifact(flavor: "generic" | "custom", { signed = false } = {}) {
   return dir;
 }
 
-function makeAndroidArtifact() {
+function makeAndroidArtifact({
+  split = false,
+  minSdk = 26,
+  httpsUrls = false,
+}: {
+  split?: boolean;
+  minSdk?: number;
+  httpsUrls?: boolean;
+} = {}) {
   const dir = join(tmp(), "artifact-android");
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, APK), "apk bytes");
-  writeFileSync(join(dir, "chisabot-android.json"), '{"version":"1.0.0"}\n');
+  const toUrl = (name: string) =>
+    httpsUrls
+      ? `https://github.com/org/repo/releases/download/v1.0.0/${name}`
+      : name;
+  if (!split) {
+    writeFileSync(join(dir, APK), "apk bytes");
+    writeFileSync(
+      join(dir, "chisabot-android.json"),
+      JSON.stringify({
+        version: "1.0.0",
+        versionCode: 389,
+        minSdk,
+        url: toUrl(APK),
+        sha256: sha256(join(dir, APK)),
+      }),
+    );
+    return dir;
+  }
+
+  const abis: Record<string, { url: string; sha256: string }> = {};
+  for (const abi of ["arm64-v8a", "armeabi-v7a", "x86_64"]) {
+    const fileName = `ChisaBot-Android-1.0.0-${abi}.apk`;
+    writeFileSync(join(dir, fileName), `apk bytes ${abi}`);
+    abis[abi] = {
+      url: toUrl(fileName),
+      sha256: sha256(join(dir, fileName)),
+    };
+  }
+  const primary = abis["arm64-v8a"];
+  writeFileSync(
+    join(dir, "chisabot-android.json"),
+    JSON.stringify({
+      version: "1.0.0",
+      versionCode: 389,
+      minSdk,
+      url: primary.url,
+      sha256: primary.sha256,
+      abis,
+    }),
+  );
   return dir;
 }
 
@@ -190,6 +240,62 @@ describe("check-release-assets.mjs", () => {
   test("version 对不上 config 输出的版本：拒绝", () => {
     const assets = merge(makePcArtifact("generic"), makeAndroidArtifact());
     expect(run(assets, "--expect-unsigned", "--version", "9.9.9").code).toBe(1);
+  });
+
+  test("Android 多 ABI 分包与 chisabot-android.json 校验：通过且拦截缺包/篡改/孤儿/未签名包", () => {
+    const okAssets = merge(
+      makePcArtifact("generic", { signed: true }),
+      makeAndroidArtifact({ split: true, minSdk: 26, httpsUrls: true }),
+    );
+    expect(run(okAssets, "--expect-signed", "--version", "1.0.0").code).toBe(0);
+
+    // 缺少任一 ABI 分包 APK：拒绝
+    const missingAbi = merge(
+      makePcArtifact("generic", { signed: true }),
+      makeAndroidArtifact({ split: true, httpsUrls: true }),
+    );
+    rmSync(join(missingAbi, "ChisaBot-Android-1.0.0-x86_64.apk"));
+    const missingRes = run(missingAbi, "--expect-signed", "--version", "1.0.0");
+    expect(missingRes.code).toBe(1);
+    expect(missingRes.out).toContain("abis.x86_64");
+
+    // 某 ABI 分包字节被篡改：sha256 拒绝
+    const tamperedAbi = merge(
+      makePcArtifact("generic", { signed: true }),
+      makeAndroidArtifact({ split: true }),
+    );
+    writeFileSync(
+      join(tamperedAbi, "ChisaBot-Android-1.0.0-armeabi-v7a.apk"),
+      "tampered",
+    );
+    const tamperedRes = run(
+      tamperedAbi,
+      "--expect-signed",
+      "--version",
+      "1.0.0",
+    );
+    expect(tamperedRes.code).toBe(1);
+    expect(tamperedRes.out).toContain("sha256");
+
+    // 出现未登记的孤儿 APK 或 *-unsigned.apk：拒绝
+    const orphanApk = merge(
+      makePcArtifact("generic", { signed: true }),
+      makeAndroidArtifact({ split: true }),
+    );
+    writeFileSync(join(orphanApk, "ChisaBot-Android-1.0.0-extra.apk"), "x");
+    const orphanRes = run(orphanApk, "--expect-signed", "--version", "1.0.0");
+    expect(orphanRes.code).toBe(1);
+    expect(orphanRes.out).toContain("孤儿 APK");
+
+    // 存在 APK 但缺 chisabot-android.json：拒绝
+    const missingJson = merge(
+      makePcArtifact("generic", { signed: true }),
+      makeAndroidArtifact({ split: true }),
+    );
+    rmSync(join(missingJson, "chisabot-android.json"));
+    expect(run(missingJson, "--expect-signed", "--version", "1.0.0").code).toBe(
+      1,
+    );
   });
 });
 
@@ -601,5 +707,34 @@ describe("release.yml invariants", () => {
         androidSpec.groupIndex,
       ),
     ).toBe("");
+  });
+
+  test("release.yml 支持三架构 ABI 分包验证与多 ABI 清单生成，且外部签名兜底清除陈旧 abis", () => {
+    const androidStepRun = String(
+      (jobs.android?.steps ?? []).find(
+        (step) => step.name === "APK + feed json",
+      )?.run ?? "",
+    );
+    expect(androidStepRun).toContain(
+      'TARGET_ABIS="arm64-v8a armeabi-v7a x86_64"',
+    );
+    expect(androidStepRun).toContain("native-code:");
+    expect(androidStepRun).toContain('"abis": abis');
+    expect(androidStepRun).toContain('primary = abis["arm64-v8a"]');
+
+    const externalApkRun = String(
+      (jobs.release?.steps ?? []).find(
+        (step) => step.name === "Externally signed APK",
+      )?.run ?? "",
+    );
+    expect(externalApkRun).toContain('d.pop("abis", None)');
+
+    const signedRequiredRun = String(
+      (jobs.release?.steps ?? []).find(
+        (step) => step.name === "Signed APK required",
+      )?.run ?? "",
+    );
+    expect(signedRequiredRun).toContain("ls release-assets/*-unsigned.apk");
+    expect(signedRequiredRun).not.toContain("grep -vq unsigned");
   });
 });

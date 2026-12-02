@@ -385,14 +385,17 @@ jobs:
       - run: cd app && NODE_ENV=test bun --bun ../node_modules/vite/bin/vite.js build
       - run: cd app && bun test tests/chunk-graph.test.ts
 
-  # Android 单元测试（NativeLogicTest / ShapeAvatarTest）与 NSH 校验（nshCheck / nshTest / release bundle）：
+  # Android 单元测试（NativeLogicTest / HardeningLogicTest / ShapeAvatarTest）、NSH 校验与真实 Release R8 + ABI 拆包验证：
   # 平时仅做秒级路径检测，只有改动 android/** 或 ShapeAvatarTest 交叉校验的前端色板/样式文件
-  # （或手动 workflow_dispatch）时才安装 JDK 17 / Gradle 8.9，复用 NSH 缓存并运行 NSH 校验与 testDebugUnitTest，
-  # 避免拖慢无关 PR，同时避免把 Android / NSH 回归留到发版标签（release.yml）才暴露。
+  # （或手动 workflow_dispatch）时才安装 JDK 17 / Gradle 8.9，复用 NSH 缓存并串行验证：
+  # 1) NSH 类型检查、单测与 Release bundle（无 .map）；
+  # 2) 默认 NSH 模式（minSdk=26）单测与编译；
+  # 3) -Pchisabot.enableNsh=false Web-only 回退模式（minSdk=24）单测与编译；
+  # 4) 真实 R8 minify + 三架构 ABI 分包 assembleRelease 产物校验，避免将 R8 / 拆包回归留到发版标签（release.yml）才暴露。
   android-test:
     name: Android unit tests (on android/** changes)
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -457,11 +460,62 @@ jobs:
         if: steps.changes.outputs.run == 'true'
         working-directory: android
         run: gradle --no-daemon nshCheck nshTest buildNshBundle -PnshRelease=true
-      - name: Run Android unit tests
+      - name: Run default NSH Android unit tests and Kotlin compile
         if: steps.changes.outputs.run == 'true'
         working-directory: android
-        run: gradle --no-daemon testDebugUnitTest
-      - name: Run Android NSH-enabled unit tests and Kotlin compile
+        run: gradle --no-daemon testDebugUnitTest compileDebugKotlin
+      - name: Run Web-only fallback unit tests and Kotlin compile
         if: steps.changes.outputs.run == 'true'
         working-directory: android
-        run: gradle --no-daemon -Pchisabot.enableNsh=true testDebugUnitTest compileDebugKotlin
+        run: gradle --no-daemon -Pchisabot.enableNsh=false testDebugUnitTest compileDebugKotlin
+      - name: Run Release R8 minify and ABI-split APK verification
+        if: steps.changes.outputs.run == 'true'
+        working-directory: android
+        run: |
+          gradle --no-daemon assembleRelease
+          dir=app/build/outputs/apk/release
+          ls -lh "$dir"
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          bt="$SDK_ROOT/build-tools/$(ls "$SDK_ROOT/build-tools" | sort -V | tail -n 1)"
+          TARGET_ABIS="arm64-v8a armeabi-v7a x86_64"
+          for abi in $TARGET_ABIS; do
+            apk="$dir/app-$abi-release-unsigned.apk"
+            if [ ! -f "$apk" ]; then
+              echo "::error::缺少 Release 分包 APK: $apk"
+              exit 1
+            fi
+            "$bt/aapt2" dump badging "$apk" > /tmp/badging 2>&1 || { cat /tmp/badging; exit 1; }
+            min_sdk=$(sed -nE "s/^(minSdkVersion|sdkVersion):'([0-9]+)'.*/\2/p" /tmp/badging | head -n 1)
+            if [ "$min_sdk" != "26" ]; then
+              cat /tmp/badging
+              echo "::error::$apk 的 minSdk 预期为 26，实际为 ${min_sdk:-空}"
+              exit 1
+            fi
+            native_line=$(grep -m1 '^native-code:' /tmp/badging || true)
+            if ! printf '%s\n' "$native_line" | grep -q "'$abi'"; then
+              cat /tmp/badging
+              echo "::error::$apk 缺少目标架构 $abi ($native_line)"
+              exit 1
+            fi
+            for other_abi in $TARGET_ABIS; do
+              if [ "$other_abi" != "$abi" ] && printf '%s\n' "$native_line" | grep -q "'$other_abi'"; then
+                cat /tmp/badging
+                echo "::error::$apk 意外包含其余架构 $other_abi ($native_line)"
+                exit 1
+              fi
+            done
+            python3 - "$apk" "$abi" <<'PY'
+          import sys, zipfile
+          apk_path, abi = sys.argv[1:]
+          with zipfile.ZipFile(apk_path, "r") as zf:
+              names = zf.namelist()
+          maps = [n for n in names if n.lower().endswith(".map")]
+          if maps:
+              raise SystemExit(f"{apk_path} contains disallowed sourcemap files: {maps}")
+          required = [f"lib/{abi}/libnsh.so", "assets/nsh/bundle.nshc", "assets/nsh/bundle.js"]
+          missing = [r for r in required if r not in names]
+          if missing:
+              raise SystemExit(f"{apk_path} missing required entries: {missing}")
+          print(f"Verified release APK {apk_path}: minSdk=26, abi={abi}, entries={len(names)}")
+          PY
+          done

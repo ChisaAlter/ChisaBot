@@ -36,6 +36,8 @@ import java.security.MessageDigest
 import java.util.Locale
 
 private val SAFE_UPDATE_VERSION_REGEX = Regex("^[0-9A-Za-z][0-9A-Za-z._-]{0,63}$")
+private val SAFE_ABI_REGEX = Regex("^[0-9A-Za-z][0-9A-Za-z._-]{0,31}$")
+private val HEX_SHA256_REGEX = Regex("^[0-9a-f]+$")
 private const val MAX_UPDATE_FEED_BYTES = 1024 * 1024
 
 /** 校验更新源或 APK 下载地址必须为合法 https:// URL，禁止明文 HTTP 与内嵌凭据。 */
@@ -91,6 +93,7 @@ internal sealed class ReleaseCompatibility {
     data object UpToDate : ReleaseCompatibility()
     data object Compatible : ReleaseCompatibility()
     data class UnsupportedSdk(val requiredMinSdk: Int, val deviceSdkInt: Int) : ReleaseCompatibility()
+    data class UnsupportedAbi(val supportedAbis: List<String>, val availableAbis: Set<String>) : ReleaseCompatibility()
 }
 
 private fun requiredManifestString(obj: JsonObject, key: String): String {
@@ -99,6 +102,21 @@ private fun requiredManifestString(obj: JsonObject, key: String): String {
         throw IllegalArgumentException("更新清单缺少有效的 $key")
     }
     return primitive.content
+}
+
+private fun requiredManifestSha256(obj: JsonObject, key: String = "sha256"): String {
+    val value = requiredManifestString(obj, key).trim().lowercase(Locale.ROOT)
+    if (!HEX_SHA256_REGEX.matches(value)) {
+        throw IllegalArgumentException("更新清单缺少有效的 $key")
+    }
+    return value
+}
+
+private fun parseManifestApkAsset(obj: JsonObject, feedUrl: URL): Updater.ApkAsset {
+    val rawUrl = requiredManifestString(obj, "url").trim()
+    val resolvedApkUrl = requireHttpsUpdateUrl(URL(feedUrl, rawUrl).toString(), "更新包地址").toString()
+    val sha256 = requiredManifestSha256(obj, "sha256")
+    return Updater.ApkAsset(url = resolvedApkUrl, sha256 = sha256)
 }
 
 private fun requiredManifestPositiveInt(obj: JsonObject, key: String): Int {
@@ -127,15 +145,55 @@ private fun optionalManifestMinSdk(obj: JsonObject): Int? {
     return value
 }
 
-/** 解析并校验更新源 JSON 清单（兼容不含 `minSdk` 的历史清单，但对非法 `minSdk` fail-closed）。 */
+private fun optionalManifestAbis(obj: JsonObject, feedUrl: URL): Map<String, Updater.ApkAsset> {
+    val raw = obj["abis"] ?: return emptyMap()
+    if (raw is JsonNull) return emptyMap()
+    val abisObj = raw as? JsonObject
+        ?: throw IllegalArgumentException("更新清单 abis 必须为对象")
+    if (abisObj.isEmpty()) {
+        throw IllegalArgumentException("更新清单 abis 不能为空对象")
+    }
+    val parsed = LinkedHashMap<String, Updater.ApkAsset>(abisObj.size)
+    for ((rawKey, entryEl) in abisObj) {
+        val abi = rawKey.trim()
+        if (!SAFE_ABI_REGEX.matches(abi)) {
+            throw IllegalArgumentException("更新清单 abis 包含非法架构名")
+        }
+        if (parsed.containsKey(abi)) {
+            throw IllegalArgumentException("更新清单 abis 存在重复架构名: $abi")
+        }
+        val entryObj = entryEl as? JsonObject
+            ?: throw IllegalArgumentException("更新清单 abis[$abi] 必须为对象")
+        parsed[abi] = parseManifestApkAsset(entryObj, feedUrl)
+    }
+    return parsed
+}
+
+internal fun deviceSupportedAbis(): List<String> =
+    runCatching { Build.SUPPORTED_ABIS?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty() }
+        .getOrDefault(emptyList())
+
+/** 按设备 ABI 优先级匹配更新包资产；未声明 abis 的旧清单兼容回退顶层 url/sha256。 */
+internal fun resolveReleaseApkForAbis(release: Updater.Release, supportedAbis: List<String>): Updater.ApkAsset? {
+    if (release.abis.isEmpty()) {
+        return Updater.ApkAsset(url = release.url, sha256 = release.sha256)
+    }
+    for (rawAbi in supportedAbis) {
+        val abi = rawAbi.trim()
+        if (abi.isEmpty()) continue
+        val matched = release.abis[abi]
+        if (matched != null) return matched
+    }
+    return null
+}
+
+/** 解析并校验更新源 JSON 清单（兼容不含 `minSdk`/`abis` 的历史清单，但对非法字段 fail-closed）。 */
 internal fun parseReleaseManifest(text: String, feedUrl: URL): Updater.Release {
     val obj = runCatching { Json.parseToJsonElement(text) as? JsonObject }.getOrNull()
         ?: throw IllegalArgumentException("更新清单 JSON 无效")
     val version = validateUpdateVersion(requiredManifestString(obj, "version"))
     val code = requiredManifestPositiveInt(obj, "versionCode")
-    val rawUrl = requiredManifestString(obj, "url").trim()
-    val resolvedApkUrl = requireHttpsUpdateUrl(URL(feedUrl, rawUrl).toString(), "更新包地址").toString()
-    val sha256 = requiredManifestString(obj, "sha256").trim().lowercase(Locale.ROOT)
+    val defaultAsset = parseManifestApkAsset(obj, feedUrl)
     val notesEl = obj["notes"]
     val notes = when {
         notesEl == null || notesEl is JsonNull -> ""
@@ -143,26 +201,35 @@ internal fun parseReleaseManifest(text: String, feedUrl: URL): Updater.Release {
         else -> ""
     }
     val minSdk = optionalManifestMinSdk(obj)
+    val abis = optionalManifestAbis(obj, feedUrl)
     return Updater.Release(
         version = version,
         code = code,
-        url = resolvedApkUrl,
-        sha256 = sha256,
+        url = defaultAsset.url,
+        sha256 = defaultAsset.sha256,
         notes = notes,
         minSdk = minSdk,
+        abis = abis,
     )
 }
 
-/** 评估更新包相对本机版本号与 Android API 等级的兼容性。 */
+/** 评估更新包相对本机版本号、Android API 等级与 CPU ABI 的兼容性。 */
 internal fun evaluateReleaseCompatibility(
     release: Updater.Release,
     currentVersionCode: Int,
     deviceSdkInt: Int,
+    supportedAbis: List<String> = deviceSupportedAbis(),
 ): ReleaseCompatibility {
     if (release.code <= currentVersionCode) return ReleaseCompatibility.UpToDate
     val requiredMinSdk = release.minSdk
     if (requiredMinSdk != null && deviceSdkInt < requiredMinSdk) {
         return ReleaseCompatibility.UnsupportedSdk(requiredMinSdk = requiredMinSdk, deviceSdkInt = deviceSdkInt)
+    }
+    if (resolveReleaseApkForAbis(release, supportedAbis) == null) {
+        return ReleaseCompatibility.UnsupportedAbi(
+            supportedAbis = supportedAbis,
+            availableAbis = release.abis.keys,
+        )
     }
     return ReleaseCompatibility.Compatible
 }
@@ -179,11 +246,17 @@ internal fun unsupportedSdkMessage(version: String, requiredMinSdk: Int): String
     return "新版本 $version 需要 $androidLabel 及以上系统，当前系统版本过低，无法安装。"
 }
 
+internal fun unsupportedAbiMessage(version: String, supportedAbis: List<String>): String {
+    val abiLabel = supportedAbis.firstOrNull()?.takeIf { it.isNotBlank() } ?: "未知"
+    return "新版本 $version 暂无适配当前设备架构（$abiLabel）的安装包，无法安装。"
+}
+
 /**
  * APK 在线更新。更新源是一个 JSON（BuildConfig.UPDATE_FEED：构建期 CHISABOT_ANDROID_UPDATE_FEED，
  * 否则 GitHub Releases 的 latest/download/chisabot-android.json；都没有就不检查）：
- * {"version":"0.1.0","versionCode":206,"minSdk":24,"url":"ChisaBot-Android-0.1.0.apk","sha256":"…","notes":"…"}
- * url 可以是相对地址（相对 latest.json）。versionCode 比本机大且满足 minSdk 才提示；下载后校验 sha256 再交给系统安装器
+ * {"version":"0.1.0","versionCode":206,"minSdk":26,"url":"ChisaBot-Android-0.1.0-arm64-v8a.apk","sha256":"…","abis":{"arm64-v8a":{"url":"…","sha256":"…"}},"notes":"…"}
+ * url 可以是相对地址（相对 latest.json）。versionCode 比本机大且满足 minSdk 与设备 ABI 才提示；
+ * 若声明了 abis 则按 Build.SUPPORTED_ABIS 优先级选择对应包，否则回退顶层 url/sha256；下载后校验 sha256 再交给系统安装器
  * （同一把签名密钥才能覆盖安装）。
  */
 class Updater(private val activity: Activity) {
@@ -225,6 +298,11 @@ class Updater(private val activity: Activity) {
 
     fun cancel() = close()
 
+    data class ApkAsset(
+        val url: String,
+        val sha256: String,
+    )
+
     data class Release(
         val version: String,
         val code: Int,
@@ -232,6 +310,7 @@ class Updater(private val activity: Activity) {
         val sha256: String,
         val notes: String,
         val minSdk: Int? = null,
+        val abis: Map<String, ApkAsset> = emptyMap(),
     )
 
     fun check(silent: Boolean) {
@@ -258,6 +337,9 @@ class Updater(private val activity: Activity) {
                     ReleaseCompatibility.UpToDate -> if (!silent) toast("已是最新版本 ${BuildConfig.VERSION_NAME}")
                     is ReleaseCompatibility.UnsupportedSdk -> if (!silent) {
                         toast(unsupportedSdkMessage(release.version, compat.requiredMinSdk))
+                    }
+                    is ReleaseCompatibility.UnsupportedAbi -> if (!silent) {
+                        toast(unsupportedAbiMessage(release.version, compat.supportedAbis))
                     }
                     ReleaseCompatibility.Compatible -> prompt(release)
                 }
@@ -311,6 +393,12 @@ class Updater(private val activity: Activity) {
             toast(unsupportedSdkMessage(r.version, r.minSdk))
             return
         }
+        val deviceAbis = deviceSupportedAbis()
+        val selectedAsset = resolveReleaseApkForAbis(r, deviceAbis)
+        if (selectedAsset == null) {
+            toast(unsupportedAbiMessage(r.version, deviceAbis))
+            return
+        }
         downloading = true
         val bar = ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100 }
         val label = TextView(activity).apply { text = "正在下载…" }
@@ -334,7 +422,7 @@ class Updater(private val activity: Activity) {
             dir.listFiles()?.forEach { it.delete() }
             var out: File? = null
             val finalResult: Result<String?> = try {
-                val apkUrl = requireHttpsUpdateUrl(r.url, "更新包地址")
+                val apkUrl = requireHttpsUpdateUrl(selectedAsset.url, "更新包地址")
                 val target = resolveSafeUpdateApkFile(dir, r.version)
                 out = target
                 val conn = (apkUrl.openConnection() as HttpURLConnection).apply {
@@ -379,7 +467,7 @@ class Updater(private val activity: Activity) {
                     conn.disconnect()
                 }
                 val hex = md.digest().joinToString("") { "%02x".format(it) }
-                check(hex == r.sha256) { "校验失败（sha256 不一致）" }
+                check(hex == selectedAsset.sha256) { "校验失败（sha256 不一致）" }
                 // 将 getPackageArchiveInfo APK 证书解析放在 Dispatchers.IO，避免阻塞 UI 线程 100–500ms。
                 Result.success(signatureProblem(target))
             } catch (e: CancellationException) {
