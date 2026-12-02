@@ -16,6 +16,7 @@ import {
 import { Observable } from "rxjs";
 import type { z } from "zod";
 import { buildLengthTruncationContinuation } from "../../../shared/model-routing";
+import { prunePriorTurnPreambles } from "./preamble-prune";
 
 /** Compatibility for existing builtin bindings. New DSH bindings own their own loop. */
 export type ClassicAgentConfiguration =
@@ -47,9 +48,13 @@ const resultOutput = (value: unknown) =>
     : { type: "json" as const, value: value as never };
 
 /** Product history stays AG-UI; only the provider boundary converts it to AI SDK messages. */
-function modelMessages(input: RunAgentInput, prompt?: string): ModelMessage[] {
+export function modelMessages(
+  input: RunAgentInput,
+  prompt?: string,
+): ModelMessage[] {
+  const outboundMessages = prunePriorTurnPreambles(input.messages);
   const names = new Map<string, string>();
-  for (const message of input.messages)
+  for (const message of outboundMessages)
     if (message.role === "assistant") {
       for (const call of message.toolCalls ?? [])
         names.set(call.id, call.function.name);
@@ -69,7 +74,7 @@ function modelMessages(input: RunAgentInput, prompt?: string): ModelMessage[] {
       content: system.filter(Boolean).join("\n\n"),
     });
   const answered = new Set<string>();
-  for (const message of input.messages) {
+  for (const message of outboundMessages) {
     if (message.role === "user") {
       if (typeof message.content === "string")
         messages.push({ role: "user", content: message.content });

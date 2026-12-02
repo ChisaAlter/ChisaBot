@@ -14,7 +14,6 @@ import {
   DshHostClient,
 } from "../../../runtime/dsh/src/client.mjs";
 import { filesFromToolResult } from "../../../shared/chat-files";
-import { guaranteeFinalAnswer } from "./final-answer-guard";
 import { RENDER_UI_SHOWN } from "../../../shared/json-render/catalog";
 import type { ResolvedReasoningEffort } from "../../../shared/model-routing";
 import {
@@ -64,8 +63,10 @@ import type { UsageBreakdownService } from "../quotas/usage-breakdown";
 import { buildMidTurnSteerContext, currentSteerSession } from "../thread-inbox";
 import type { AdaptiveRouter } from "./adaptive-router";
 import type { RunAssertion } from "./callback-token";
+import { guaranteeFinalAnswer } from "./final-answer-guard";
 import type { ModelObservationService } from "./model-observation";
 import { PLAN_RUN_COMPLETED, type PlanModelConfig } from "./plan-model";
+import { prunePriorTurnPreambles } from "./preamble-prune";
 import { currentRuntimeSurfaceTools } from "./runtime-tool-context";
 
 export type RuntimeToolBinding = {
@@ -215,17 +216,23 @@ function emptyReplyAfterDelivery(
     );
 }
 
-function migrationContext(
+export function migrationContext(
   messages: readonly Message[],
   contextWindow: number,
 ): string | undefined {
   if (!messages.length) return undefined;
+  // `previous` 已在调用侧排除当前轮用户输入，所有已闭合历史工作回合都可在迁移视图里裁剪过程话；
+  // 持久化消息历史本身一字节不改，未闭合/停止/CB-150/纯记忆/仅 render_ui 回合保持原样。
+  const pruned = prunePriorTurnPreambles(messages, {
+    protectCurrentTurn: false,
+  });
+  if (!pruned.length) return undefined;
   // The complete original transcript remains in PostgreSQL. The runtime receives an explicitly
   // bounded continuation, with binary attachment contents represented by their historical names.
   const limit = Math.max(4000, Math.floor(contextWindow));
   const retained: unknown[] = [];
   let size = 0;
-  for (const message of [...messages].reverse()) {
+  for (const message of [...pruned].reverse()) {
     const content =
       typeof message.content === "string"
         ? message.content
@@ -264,7 +271,7 @@ function migrationContext(
   }
   return JSON.stringify({
     kind: "legacy-continuation",
-    omittedMessages: messages.length - retained.length,
+    omittedMessages: pruned.length - retained.length,
     note: "这是已发生的历史；只继续新的请求，不重新执行历史工具。",
     messages: retained,
   });

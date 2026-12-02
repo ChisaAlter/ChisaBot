@@ -1,6 +1,7 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { LlmAdapter, LlmError } from "@deepseek-ai/dsh-llm";
 import { appendPluginRecord } from "@deepseek-ai/dsh-session";
+import { stripPriorTurnPreambles } from "./preamble-prune.mjs";
 import { redactFailureText } from "./redact.mjs";
 
 const fallbackCodes = new Set([
@@ -416,9 +417,10 @@ export class ChisaModelRouter extends LlmAdapter {
               : undefined;
           try {
             // Native replay state belongs to the actual provider, never to a logical route.
-            const sourceMessages = privacyBlocked
+            const imageSafeMessages = privacyBlocked
               ? stripPriorRejectedImages(options.messages)
               : options.messages;
+            const sourceMessages = stripPriorTurnPreambles(imageSafeMessages);
             const messages = sourceMessages.map((message) =>
               message.role === "assistant" && message.source?.replayState
                 ? {

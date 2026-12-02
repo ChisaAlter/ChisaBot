@@ -89,7 +89,7 @@
 | [CB-025](#cb-025) | 打开长对话首屏渲染约 1 秒                                                         | 成熟度 Maturity       | `type: perf` · `area: chat` · `P2` · `status: done`                                           |
 | [CB-026](#cb-026) | chisabot_bot_threads：确认没有孤儿指针行                                          | 成熟度 Maturity       | `type: chore` · `area: chat` · `P2`                                                           |
 | [CB-027](#cb-027) | IM 定时推送受平台被动回复窗口限制                                                 | 成熟度 Maturity       | `type: bug` · `area: im` · `area: schedules` · `P2` · `status: done`                          |
-| [CB-028](#cb-028) | 「开场一句」只在显示时折叠，事件历史里仍保存                                      | 成熟度 Maturity       | `type: chore` · `area: chat` · `P2`                                                           |
+| [CB-028](#cb-028) | 「开场一句」只在显示时折叠，事件历史里仍保存                                      | 成熟度 Maturity       | `type: chore` · `area: chat` · `P2` · `status: done（#PR · CB-028）`                           |
 | [CB-029](#cb-029) | 弹窗打开动画仍有毛玻璃开销                                                        | 成熟度 Maturity       | `type: perf` · `area: settings` · `P2` · `status: done`（`0.1.38`）                           |
 | [CB-030](#cb-030) | 设备能力「打开」实际可执行任意命令，却标为非危险                                  | 设备核心 Devices core | `type: bug` · `area: devices` · `area: pc` · `P1` · `status: done`                            |
 | [CB-031](#cb-031) | 本地对话事件表无上限增长                                                          | 成熟度 Maturity       | `type: chore` · `area: chat` · `area: infra` · `P2`                                           |
@@ -1453,7 +1453,7 @@ delegate_task 的工具参数还在流式输出时（默认模型约 6–8 秒�
 ## CB-028
 
 **「开场一句」只在显示时折叠，事件历史里仍保存**  
-里程碑：成熟度 Maturity · 标签：`type: chore` `area: chat` `P2`
+里程碑：成熟度 Maturity · 标签：`type: chore` `area: chat` `P2` `status: done（#PR · CB-028）`
 
 #### 背景
 
@@ -1461,8 +1461,10 @@ delegate_task 的工具参数还在流式输出时（默认模型约 6–8 秒�
 
 #### 验收标准
 
-- [ ] 决定是否在服务端裁剪（不影响已保存对话的显示）
-- [ ] 如裁剪，上下文 token 下降可测
+- [x] 决定是否在服务端裁剪（不影响已保存对话的显示）
+- [x] 如裁剪，上下文 token 下降可测
+
+> 完成（2026-12-02，`feat/cb-028-preamble-context-prune`）：采用「零存储改动 + 三大模型出站边界读时裁剪」方案——`chisabot_local_threads.messages`、`chisabot_local_events` 与 DSH 磁盘 Session 日志一字节不改，已保存历史对话的前端显示/回放/复制 100% 不变；在 DSH 主路径（`runtime/dsh/src/preamble-prune.mjs` 接入 `runtime/dsh/src/model-router.mjs`，含 `compaction`）、Classic 路径（`server/src/agents/preamble-prune.ts` 接入 `server/src/agents/classic-runtime.ts` `modelMessages()`）与 DSH 迁移续聊路径（`server/src/agents/dsh-runtime.ts` `migrationContext()`）统一按确定性规则裁剪已闭合历史工作回合的过程话（保护当前轮 `index >= lastUserIndex`，免疫纯 `memory_*`/无工作工具直答/无终答停止/CB-150 `stopped-empty-reply:`/仅 `render_ui` 收尾/代码块及超过 400 字内容，完整保留 `tool-call`/`toolCalls` 与 `tool` 结果配对）。已通过 `runtime/dsh/tests/preamble-prune.test.mjs` 与 `server/tests/preamble-prune.test.ts` 验证字符数与估算 token 可测下降。
 
 #### 相关
 
