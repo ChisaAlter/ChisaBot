@@ -242,6 +242,35 @@ function shVar(body: string) {
   return `$${`{${body}}`}`;
 }
 
+function extractMinSdkSedSpec(stepRun: string) {
+  const match = stepRun.match(
+    /min_sdk=\$\(sed -nE "(s\/([^/]+)\/\\([1-9])\/p)" \/tmp\/badging \| head -n 1\)/,
+  );
+  if (!match) {
+    throw new Error(`未在步骤脚本中找到 sed -nE minSdk 提取命令:\n${stepRun}`);
+  }
+  const [, sedExpr, pattern, groupStr] = match;
+  return {
+    sedExpr,
+    pattern,
+    groupIndex: Number(groupStr),
+  };
+}
+
+function runMinSdkExtractor(
+  badging: string,
+  pattern: string,
+  groupIndex: number,
+) {
+  const regex = new RegExp(pattern);
+  for (const line of badging.split(/\r?\n/)) {
+    if (regex.test(line)) {
+      return line.replace(regex, `$${groupIndex}`);
+    }
+  }
+  return "";
+}
+
 describe("release.yml invariants", () => {
   test("generic release requires signing success and never downloads unsigned artifacts", () => {
     expect(needsOf(jobs.release)).toContain("pc-sign");
@@ -501,5 +530,76 @@ describe("release.yml invariants", () => {
         expect(job.if).not.toContain("\n");
       }
     }
+  });
+
+  test("android 与外部签名 APK 均兼容 aapt2 37.0 minSdkVersion 与旧版 sdkVersion 解析", () => {
+    const androidStep = (jobs.android?.steps ?? []).find(
+      (step) => step.name === "APK + feed json",
+    );
+    const externalApkStep = (jobs.release?.steps ?? []).find(
+      (step) => step.name === "Externally signed APK",
+    );
+    expect(typeof androidStep?.run).toBe("string");
+    expect(typeof externalApkStep?.run).toBe("string");
+
+    const androidSpec = extractMinSdkSedSpec(String(androidStep?.run ?? ""));
+    const externalSpec = extractMinSdkSedSpec(
+      String(externalApkStep?.run ?? ""),
+    );
+    expect(androidSpec.sedExpr).toBe(externalSpec.sedExpr);
+    expect(androidSpec.sedExpr).toContain("minSdkVersion");
+    expect(androidSpec.sedExpr).toContain("sdkVersion");
+
+    const aapt2v37Badging = [
+      "package: name='cn.ayase.chisabot' versionCode='389' versionName='0.1.209' platformBuildVersionName='14' platformBuildVersionCode='34' compileSdkVersion='34' compileSdkVersionCodename='14'",
+      "minSdkVersion:'24'",
+      "targetSdkVersion:'34'",
+      "uses-permission: name='android.permission.WRITE_EXTERNAL_STORAGE' maxSdkVersion='28'",
+    ].join("\n");
+    expect(
+      runMinSdkExtractor(
+        aapt2v37Badging,
+        androidSpec.pattern,
+        androidSpec.groupIndex,
+      ),
+    ).toBe("24");
+
+    const legacyBadging = [
+      "package: name='cn.ayase.chisabot' versionCode='388' versionName='0.1.208'",
+      "sdkVersion:'24'",
+      "targetSdkVersion:'34'",
+    ].join("\n");
+    expect(
+      runMinSdkExtractor(
+        legacyBadging,
+        androidSpec.pattern,
+        androidSpec.groupIndex,
+      ),
+    ).toBe("24");
+
+    const minSdk26Badging = [
+      "package: name='cn.ayase.chisabot' versionCode='390' versionName='0.1.210'",
+      "minSdkVersion:'26'",
+      "targetSdkVersion:'34'",
+    ].join("\n");
+    expect(
+      runMinSdkExtractor(
+        minSdk26Badging,
+        androidSpec.pattern,
+        androidSpec.groupIndex,
+      ),
+    ).toBe("26");
+
+    const missingMinSdkBadging = [
+      "package: name='cn.ayase.chisabot' compileSdkVersion='34'",
+      "targetSdkVersion:'34'",
+    ].join("\n");
+    expect(
+      runMinSdkExtractor(
+        missingMinSdkBadging,
+        androidSpec.pattern,
+        androidSpec.groupIndex,
+      ),
+    ).toBe("");
   });
 });
