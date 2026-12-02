@@ -193,7 +193,7 @@ export async function truncateThread(
     >(
       `SELECT sequence::text AS sequence, run_id,
          (SELECT coalesce(jsonb_agg(m->>'id'), '[]'::jsonb) FROM jsonb_array_elements(coalesce(event->'input'->'messages', '[]'::jsonb)) m) AS ids
-       FROM chisabot_local_events WHERE thread_id = $1 AND event->>'type' = 'RUN_STARTED' ORDER BY sequence`,
+       FROM chisabot_local_events WHERE thread_id = $1 AND event->>'type' = 'RUN_STARTED' ORDER BY chisabot_local_events.sequence ASC`,
       [input.threadId],
     );
     const mappedStarts = starts.map((start) => ({
