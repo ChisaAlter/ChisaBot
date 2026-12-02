@@ -1081,3 +1081,59 @@ describe("DATABASE_POOL_MAX", () => {
     },
   );
 });
+
+describe("LOCAL_EVENT_RETENTION_DAYS and LOCAL_EVENT_RETENTION_KEEP_RUNS (CB-031)", () => {
+  test("default to 14 days and 2 runs when unset or blank", () => {
+    const config = loadConfig(baseEnvironment);
+    expect(config.localEventRetentionDays).toBe(14);
+    expect(config.localEventRetentionKeepRuns).toBe(2);
+
+    const blank = loadConfig({
+      ...baseEnvironment,
+      LOCAL_EVENT_RETENTION_DAYS: "   ",
+      LOCAL_EVENT_RETENTION_KEEP_RUNS: "",
+    });
+    expect(blank.localEventRetentionDays).toBe(14);
+    expect(blank.localEventRetentionKeepRuns).toBe(2);
+  });
+
+  test("honour explicit positive bounds and disable local event pruning on 0 / off / false", () => {
+    const widened = loadConfig({
+      ...baseEnvironment,
+      LOCAL_EVENT_RETENTION_DAYS: "30",
+      LOCAL_EVENT_RETENTION_KEEP_RUNS: "5",
+    });
+    expect(widened.localEventRetentionDays).toBe(30);
+    expect(widened.localEventRetentionKeepRuns).toBe(5);
+
+    for (const offValue of ["0", "off", "OFF", "false", "FALSE", " off "]) {
+      expect(
+        loadConfig({
+          ...baseEnvironment,
+          LOCAL_EVENT_RETENTION_DAYS: offValue,
+        }).localEventRetentionDays,
+      ).toBeUndefined();
+    }
+  });
+
+  test.each(["-1", "-14", "1.5", "14d", "true", "on", "two", "1e2"])(
+    "refuses invalid LOCAL_EVENT_RETENTION_DAYS=%p",
+    (raw) => {
+      expect(() =>
+        loadConfig({ ...baseEnvironment, LOCAL_EVENT_RETENTION_DAYS: raw }),
+      ).toThrow("LOCAL_EVENT_RETENTION_DAYS");
+    },
+  );
+
+  test.each(["0", "-1", "1.5", "off", "false", "two", "1e1"])(
+    "refuses invalid LOCAL_EVENT_RETENTION_KEEP_RUNS=%p",
+    (raw) => {
+      expect(() =>
+        loadConfig({
+          ...baseEnvironment,
+          LOCAL_EVENT_RETENTION_KEEP_RUNS: raw,
+        }),
+      ).toThrow("LOCAL_EVENT_RETENTION_KEEP_RUNS");
+    },
+  );
+});

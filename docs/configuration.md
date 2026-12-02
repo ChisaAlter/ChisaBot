@@ -12,6 +12,8 @@
 | `CHISABOT_RUNTIME_MODE`       | `local`                                                | 现役唯一运行模式，所有会话、记忆与业务账本保存在你自己的 PostgreSQL 中。                                                                                                   |
 | `KEY_ENCRYPTION_KEY`          | 必填（32 字节 Base64）                                 | 加密库内模型密钥、IM 凭据与保险箱密文的对称主密钥（`openssl rand -base64 32`）。生产环境检测到 `.env.example` 的公开示例值会拒绝启动；升级时严禁重置，须与数据库一同备份。 |
 | `AUDIT_RETENTION_DAYS`        | 不设置（永久保留）                                     | 审计日志（`audit_events`）保留天数；审计表仅追加写入。                                                                                                                     |
+| `LOCAL_EVENT_RETENTION_DAYS`  | `14`                                                   | 本地对话流式中间事件（`chisabot_local_events`）保留天数（整数 `>= 1`；设 `0` / `off` / `false` 显式关闭裁剪，非法值启动报错）。裁剪前自动具化缺失的 CB-160 消息时间戳并永久保留生命周期行，详见 [维护与排错](operations.md#本地对话事件保留策略)。 |
+| `LOCAL_EVENT_RETENTION_KEEP_RUNS` | `2`                                                | 每个会话线程至少完整保留最近多少次运行的全部中间事件（整数 `>= 1`，非法值启动报错），兜底重连回放与后台运行结果读取。                                                       |
 | `SL_ENABLED` / `DO_NOT_TRACK` | `false` / `1`                                          | 保持外部遥测关闭。                                                                                                                                                         |
 
 ---
