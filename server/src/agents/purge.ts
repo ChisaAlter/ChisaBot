@@ -127,6 +127,20 @@ export function createAgentPurge(options: {
     return cleared.length;
   }
 
+  /** 全端同步的「当前对话」指针（bot-threads.ts，DESIGN.md §42）：机器人一旦软删即清掉所有人的指针。 */
+  async function clearBotThreads(
+    executor: Pick<Database, "execute">,
+    agentId: string,
+  ): Promise<void> {
+    const [pointers] = await executor.execute<{ present: boolean }>(
+      sql`select to_regclass('public.chisabot_bot_threads') is not null as present`,
+    );
+    if ((pointers as { present?: boolean } | undefined)?.present)
+      await executor.execute(
+        sql`delete from chisabot_bot_threads where agent_id = ${agentId}`,
+      );
+  }
+
   async function removeForGood(agentId: string): Promise<number> {
     return database.transaction(async (tx) => {
       const instances = await tx
@@ -248,14 +262,8 @@ export function createAgentPurge(options: {
         await tx.execute(
           sql`update chisabot_confirm_requests set status = 'cancelled', decided_at = now() where agent_id = ${agentId} and status = 'pending'`,
         );
-      // 全端同步的「当前对话」指针（bot-threads.ts，DESIGN.md §42）。
-      const [pointers] = await tx.execute<{ present: boolean }>(
-        sql`select to_regclass('public.chisabot_bot_threads') is not null as present`,
-      );
-      if ((pointers as { present?: boolean } | undefined)?.present)
-        await tx.execute(
-          sql`delete from chisabot_bot_threads where agent_id = ${agentId}`,
-        );
+      // 全端同步的「当前对话」指针（bot-threads.ts，DESIGN.md §42，幂等复清）。
+      await clearBotThreads(tx, agentId);
       // 同步清除已彻底删除 Bot 的专属私有记忆（bot_private），保留用户共享/团队/公开记忆。
       const [memoryNotes] = await tx.execute<{ present: boolean }>(
         sql`select to_regclass('public.chisabot_memory_notes') is not null as present`,
@@ -328,6 +336,8 @@ export function createAgentPurge(options: {
           reasonWithoutStatement(error),
         ),
       );
+    // 无论是否因共享群聊留成墓碑（sharedConversationsKept > 0），都立刻清掉所有人的 1:1 当前对话指针（CB-026）。
+    await database.transaction((tx) => clearBotThreads(tx, agentId));
     report.sharedConversationsKept = await liveConversations(agentId);
     if (report.sharedConversationsKept === 0) {
       await options

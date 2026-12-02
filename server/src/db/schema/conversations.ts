@@ -14,6 +14,7 @@ import {
   unique,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
+import { users } from "./core";
 
 /** Product transcript and execution leases; DSH keeps its model history in its own Session log. */
 export const localThreads = pgTable(
@@ -341,5 +342,34 @@ export const confirmRequests = pgTable(
     index("chisabot_confirm_requests_external")
       .on(table.external)
       .where(sql`${table.external} IS NOT NULL`),
+  ],
+);
+
+/**
+ * 全端同步的「当前对话」指针（DESIGN.md §42）：每个用户每个机器人一行，只存指针 ID。
+ *
+ * - `owner_user_id` 级联引用 `users(id) ON DELETE CASCADE`：删用户时自动清理其指针行。
+ * - 严禁给 `thread_id` 加指向 `chisabot_local_threads(id)` 的硬外键：按 DESIGN.md §42.1，
+ *   刚新建未首发的空对话在 `chisabot_local_threads` 尚无行，仍可作为当前对话指针。
+ * - `agent_id` 不加硬外键（部署包机器人软删保留 `agents` 行，由 `agent_profiles.deleted_at`
+ *   判定墓碑），由 `agents/purge.ts` 与 `bot-threads.ts` 开机扫除闭环清理。
+ */
+export const botThreads = pgTable(
+  "chisabot_bot_threads",
+  {
+    ownerUserId: text("owner_user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    agentId: text("agent_id").notNull(),
+    threadId: text("thread_id").notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({
+      name: "chisabot_bot_threads_pkey",
+      columns: [table.ownerUserId, table.agentId],
+    }),
   ],
 );

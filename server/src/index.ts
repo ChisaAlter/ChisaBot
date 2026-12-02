@@ -3798,6 +3798,28 @@ const imTurnRunner: typeof rawImTurnRunner = (params) => {
 };
 // 全端同步：每个人每个机器人的「当前对话」存在服务器上，网页 / PC / 手机 / IM 打开同一段（bot-threads.ts，DESIGN.md §42）。
 const botThreads = await createBotThreads(database, localBackend?.control);
+if (config.botThreadOrphanSweepEnabled) {
+  // 开机异步幂等清理 chisabot_bot_threads 孤儿指针行（CB-026；CHISABOT_BOT_THREAD_ORPHAN_SWEEP=0 关掉）。
+  void botThreads
+    .sweepOrphans()
+    .then((swept) => {
+      if (swept.total > 0)
+        console.log(
+          JSON.stringify({
+            type: "bot-thread-orphans-swept",
+            ...swept,
+          }),
+        );
+    })
+    .catch((error) => {
+      console.warn(
+        JSON.stringify({
+          type: "bot-thread-orphan-sweep-failed",
+          reason: reasonWithoutStatement(error),
+        }),
+      );
+    });
+}
 imService = createImService({
   database,
   encryptionKey: config.keyEncryptionKey,

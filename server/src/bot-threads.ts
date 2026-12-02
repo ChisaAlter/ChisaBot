@@ -49,6 +49,243 @@ export type BotThreadSummary = {
   updatedAt: string | null;
 };
 
+/** 悬空空对话宽限期（1 小时，对齐 workers/service.ts）：保护 DESIGN.md §42.1 刚新建未首发的空对话。 */
+export const BOT_THREAD_ORPHAN_GRACE_MS = 60 * 60 * 1000;
+
+/**
+ * `chisabot_bot_threads` 四类孤儿指针统计（只含计数，绝不返回消息正文或线程 ID）：
+ * - `missingUsers`：对应 `users` 行已不存在；
+ * - `missingOrDeletedAgents`：对应 `agents` 行不存在，或 `agent_profiles.deleted_at IS NOT NULL`；
+ * - `mismatchedThreads`：对应 `thread_id` 已存在但 `owner_user_id` / `agent_id` 与指针不匹配；
+ * - `staleMissingThreads`：既无 `chisabot_local_threads` 也无活跃 `chisabot_channel_mappings` 且超过宽限期；
+ * - `total`：满足上述任一条件的去重总行数。
+ */
+export type BotThreadOrphanCounts = {
+  missingUsers: number;
+  missingOrDeletedAgents: number;
+  mismatchedThreads: number;
+  staleMissingThreads: number;
+  total: number;
+};
+
+export type BotThreadOrphanOptions = {
+  /** 覆盖默认的 1 小时悬空宽限期（毫秒，非负整数）。 */
+  graceMs?: number;
+};
+
+export type BotThreadOrphanTables = {
+  users: boolean;
+  agents: boolean;
+  agentProfiles: boolean;
+  localThreads: boolean;
+  channelMappings: boolean;
+  channels: boolean;
+};
+
+export type BotThreadSqlRunner = {
+  unsafe(
+    query: string,
+    params?: (string | number | boolean | null)[],
+  ): PromiseLike<readonly Record<string, unknown>[]>;
+};
+
+const EMPTY_ORPHAN_COUNTS: BotThreadOrphanCounts = {
+  missingUsers: 0,
+  missingOrDeletedAgents: 0,
+  mismatchedThreads: 0,
+  staleMissingThreads: 0,
+  total: 0,
+};
+
+function normalizeOrphanGraceMs(graceMs?: number): number {
+  if (graceMs === undefined) return BOT_THREAD_ORPHAN_GRACE_MS;
+  if (!Number.isFinite(graceMs) || graceMs < 0) {
+    return BOT_THREAD_ORPHAN_GRACE_MS;
+  }
+  return Math.floor(graceMs);
+}
+
+function toOrphanCounts(
+  row: Record<string, unknown> | undefined,
+): BotThreadOrphanCounts {
+  if (!row) return { ...EMPTY_ORPHAN_COUNTS };
+  return {
+    missingUsers: Number(row.missing_users) || 0,
+    missingOrDeletedAgents: Number(row.missing_or_deleted_agents) || 0,
+    mismatchedThreads: Number(row.mismatched_threads) || 0,
+    staleMissingThreads: Number(row.stale_missing_threads) || 0,
+    total: Number(row.total) || 0,
+  };
+}
+
+/** 构造四类孤儿判定的共用 CTE，保证 `inspectOrphans()`、`sweepOrphans()` 与只读盘点脚本口径 100% 一致。 */
+export function buildBotThreadOrphanCte(tables: BotThreadOrphanTables): string {
+  const missingUserExpr = tables.users
+    ? "NOT EXISTS (SELECT 1 FROM users u WHERE u.id = bt.owner_user_id)"
+    : "FALSE";
+
+  const agentClauses: string[] = [];
+  if (tables.agents) {
+    agentClauses.push(
+      "NOT EXISTS (SELECT 1 FROM agents a WHERE a.id = bt.agent_id)",
+    );
+  }
+  if (tables.agentProfiles) {
+    agentClauses.push(
+      "EXISTS (SELECT 1 FROM agent_profiles p WHERE p.agent_id = bt.agent_id AND p.deleted_at IS NOT NULL)",
+    );
+  }
+  const missingOrDeletedAgentExpr = agentClauses.length
+    ? `(${agentClauses.join(" OR ")})`
+    : "FALSE";
+
+  const mismatchClauses: string[] = [];
+  if (tables.localThreads) {
+    mismatchClauses.push(
+      "EXISTS (SELECT 1 FROM chisabot_local_threads t WHERE t.id = bt.thread_id AND (t.owner_user_id <> bt.owner_user_id OR t.agent_id <> bt.agent_id))",
+    );
+  }
+  if (tables.channelMappings) {
+    mismatchClauses.push(
+      "EXISTS (SELECT 1 FROM chisabot_channel_mappings m WHERE m.thread_id = bt.thread_id AND m.user_id <> bt.owner_user_id)",
+    );
+  }
+  const mismatchedThreadExpr = mismatchClauses.length
+    ? `(${mismatchClauses.join(" OR ")})`
+    : "FALSE";
+
+  let staleMissingThreadExpr = "FALSE";
+  if (tables.localThreads) {
+    const activeMappingGuard =
+      tables.channelMappings && tables.channels
+        ? ` AND NOT EXISTS (
+            SELECT 1 FROM chisabot_channel_mappings m
+            JOIN channels c ON c.id = m.channel_id
+            WHERE m.thread_id = bt.thread_id
+              AND (m.user_id <> bt.owner_user_id OR c.deleted_at IS NULL)
+          )`
+        : tables.channelMappings
+          ? ` AND NOT EXISTS (
+              SELECT 1 FROM chisabot_channel_mappings m
+              WHERE m.thread_id = bt.thread_id
+            )`
+          : "";
+    staleMissingThreadExpr = `(
+      bt.updated_at < now() - make_interval(secs => ($1::double precision / 1000.0))
+      AND NOT EXISTS (
+        SELECT 1 FROM chisabot_local_threads t
+        WHERE t.id = bt.thread_id
+      )${activeMappingGuard}
+    )`;
+  }
+
+  return `WITH orphans AS (
+    SELECT
+      bt.owner_user_id,
+      bt.agent_id,
+      bt.thread_id,
+      bt.updated_at,
+      (${missingUserExpr}) AS missing_user,
+      (${missingOrDeletedAgentExpr}) AS missing_or_deleted_agent,
+      (${mismatchedThreadExpr}) AS mismatched_thread,
+      (${staleMissingThreadExpr}) AS stale_missing_thread
+    FROM chisabot_bot_threads bt
+  )`;
+}
+
+async function probeBotThreadOrphanTables(
+  runner: BotThreadSqlRunner,
+): Promise<BotThreadOrphanTables> {
+  const rows = await runner.unsafe(`SELECT
+    to_regclass('public.users') IS NOT NULL AS has_users,
+    to_regclass('public.agents') IS NOT NULL AS has_agents,
+    to_regclass('public.agent_profiles') IS NOT NULL AS has_agent_profiles,
+    to_regclass('public.chisabot_local_threads') IS NOT NULL AS has_local_threads,
+    to_regclass('public.chisabot_channel_mappings') IS NOT NULL AS has_channel_mappings,
+    to_regclass('public.channels') IS NOT NULL AS has_channels`);
+  const row = rows[0];
+  return {
+    users: Boolean(row?.has_users),
+    agents: Boolean(row?.has_agents),
+    agentProfiles: Boolean(row?.has_agent_profiles),
+    localThreads: Boolean(row?.has_local_threads),
+    channelMappings: Boolean(row?.has_channel_mappings),
+    channels: Boolean(row?.has_channels),
+  };
+}
+
+function hasAnyOrphanCheck(tables: BotThreadOrphanTables): boolean {
+  return (
+    tables.users ||
+    tables.agents ||
+    tables.agentProfiles ||
+    tables.localThreads ||
+    tables.channelMappings
+  );
+}
+
+/** 只读统计 `chisabot_bot_threads` 中的四类孤儿指针数量（不修改数据、不返回正文）。 */
+export async function inspectBotThreadOrphans(
+  runner: BotThreadSqlRunner,
+  options?: BotThreadOrphanOptions,
+): Promise<BotThreadOrphanCounts> {
+  const tables = await probeBotThreadOrphanTables(runner);
+  if (!hasAnyOrphanCheck(tables)) return { ...EMPTY_ORPHAN_COUNTS };
+  const graceMs = normalizeOrphanGraceMs(options?.graceMs);
+  const cte = buildBotThreadOrphanCte(tables);
+  const query = `${cte}
+    SELECT
+      count(*) FILTER (WHERE missing_user)::int AS missing_users,
+      count(*) FILTER (WHERE missing_or_deleted_agent)::int AS missing_or_deleted_agents,
+      count(*) FILTER (WHERE mismatched_thread)::int AS mismatched_threads,
+      count(*) FILTER (WHERE stale_missing_thread)::int AS stale_missing_threads,
+      count(*) FILTER (
+        WHERE missing_user OR missing_or_deleted_agent OR mismatched_thread OR stale_missing_thread
+      )::int AS total
+    FROM orphans`;
+  const rows = tables.localThreads
+    ? await runner.unsafe(query, [graceMs])
+    : await runner.unsafe(query);
+  return toOrphanCounts(rows[0]);
+}
+
+/** 幂等清理 `chisabot_bot_threads` 中的四类孤儿指针，受宽限期保护刚新建未首发的空对话。 */
+export async function sweepBotThreadOrphans(
+  runner: BotThreadSqlRunner,
+  options?: BotThreadOrphanOptions,
+): Promise<BotThreadOrphanCounts> {
+  const tables = await probeBotThreadOrphanTables(runner);
+  if (!hasAnyOrphanCheck(tables)) return { ...EMPTY_ORPHAN_COUNTS };
+  const graceMs = normalizeOrphanGraceMs(options?.graceMs);
+  const cte = buildBotThreadOrphanCte(tables);
+  const query = `${cte},
+    deleted AS (
+      DELETE FROM chisabot_bot_threads bt
+      USING orphans o
+      WHERE bt.owner_user_id = o.owner_user_id
+        AND bt.agent_id = o.agent_id
+        AND bt.thread_id = o.thread_id
+        AND bt.updated_at = o.updated_at
+        AND (o.missing_user OR o.missing_or_deleted_agent OR o.mismatched_thread OR o.stale_missing_thread)
+      RETURNING
+        o.missing_user,
+        o.missing_or_deleted_agent,
+        o.mismatched_thread,
+        o.stale_missing_thread
+    )
+    SELECT
+      count(*) FILTER (WHERE missing_user)::int AS missing_users,
+      count(*) FILTER (WHERE missing_or_deleted_agent)::int AS missing_or_deleted_agents,
+      count(*) FILTER (WHERE mismatched_thread)::int AS mismatched_threads,
+      count(*) FILTER (WHERE stale_missing_thread)::int AS stale_missing_threads,
+      count(*)::int AS total
+    FROM deleted`;
+  const rows = tables.localThreads
+    ? await runner.unsafe(query, [graceMs])
+    : await runner.unsafe(query);
+  return toOrphanCounts(rows[0]);
+}
+
 /** 用户消息的文字：字符串，或 [{type:"text", text}] 这样的分段。 */
 export function textOf(content: unknown): string {
   if (typeof content === "string") return content;
@@ -133,6 +370,8 @@ export async function createBotThreads(
 ) {
   const sql = database.$client;
   const tableCache = getTableCache(sql as object);
+  // 正式表结构与 owner_user_id -> users(id) ON DELETE CASCADE 外键由 Drizzle schema 与迁移管理，
+  // 此处仅在未跑全量迁移的轻量测试环境保底建表。
   await sql.unsafe(`CREATE TABLE IF NOT EXISTS chisabot_bot_threads (
     owner_user_id text NOT NULL, agent_id text NOT NULL, thread_id text NOT NULL,
     updated_at timestamptz NOT NULL DEFAULT now(),
@@ -468,5 +707,19 @@ export async function createBotThreads(
     return app;
   }
 
-  return { routes, current, setCurrent, activity, history };
+  const inspectOrphans = (options?: BotThreadOrphanOptions) =>
+    inspectBotThreadOrphans(sql as unknown as BotThreadSqlRunner, options);
+
+  const sweepOrphans = (options?: BotThreadOrphanOptions) =>
+    sweepBotThreadOrphans(sql as unknown as BotThreadSqlRunner, options);
+
+  return {
+    routes,
+    current,
+    setCurrent,
+    activity,
+    history,
+    inspectOrphans,
+    sweepOrphans,
+  };
 }

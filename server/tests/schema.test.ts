@@ -10,6 +10,7 @@ import {
   agents,
   agentVisibility,
   auditEvents,
+  botThreads,
   channelAgents,
   channelMemberships,
   channels,
@@ -580,5 +581,85 @@ describe("ChisaBot database schema", () => {
     ) as { entries: Array<{ idx: number; tag: string; when: number }> };
     const entry = journal.entries.find((item) => item.idx === 72);
     expect(entry?.tag).toBe("0072_local_events_prunable_created_idx");
+  });
+
+  test("declares chisabot_bot_threads with users cascade FK and no thread_id hard FK in 0073 (CB-026)", async () => {
+    expect(getTableName(botThreads)).toBe("chisabot_bot_threads");
+    const config = getTableConfig(botThreads);
+    expect(
+      config.columns.map((column) => ({
+        name: column.name,
+        sqlType: column.getSQLType(),
+        notNull: column.notNull,
+        hasDefault: column.hasDefault,
+      })),
+    ).toEqual([
+      {
+        name: "owner_user_id",
+        sqlType: "text",
+        notNull: true,
+        hasDefault: false,
+      },
+      { name: "agent_id", sqlType: "text", notNull: true, hasDefault: false },
+      { name: "thread_id", sqlType: "text", notNull: true, hasDefault: false },
+      {
+        name: "updated_at",
+        sqlType: "timestamp with time zone",
+        notNull: true,
+        hasDefault: true,
+      },
+    ]);
+    expect(
+      config.primaryKeys.map((pk) => ({
+        name: pk.getName(),
+        columns: pk.columns.map((column) => column.name),
+      })),
+    ).toEqual([
+      {
+        name: "chisabot_bot_threads_pkey",
+        columns: ["owner_user_id", "agent_id"],
+      },
+    ]);
+    // 严格只对 owner_user_id 建 users(id) ON DELETE CASCADE 外键；
+    // 严禁给 thread_id 加硬外键（保护 DESIGN.md §42.1 未首发空对话）。
+    expect(
+      config.foreignKeys.map((fk) => {
+        const ref = fk.reference();
+        return {
+          sourceColumns: ref.columns.map((column) => column.name),
+          targetTable: getTableName(ref.foreignTable),
+          targetColumns: ref.foreignColumns.map((column) => column.name),
+          onDelete: fk.onDelete,
+        };
+      }),
+    ).toEqual([
+      {
+        sourceColumns: ["owner_user_id"],
+        targetTable: "users",
+        targetColumns: ["id"],
+        onDelete: "cascade",
+      },
+    ]);
+
+    const journal = JSON.parse(
+      await readFile(
+        new URL("../drizzle/meta/_journal.json", import.meta.url),
+        "utf8",
+      ),
+    ) as { entries: Array<{ idx: number; tag: string; when: number }> };
+    const entry = journal.entries.find((item) => item.idx === 73);
+    expect(entry?.tag).toBe("0073_bot_threads_owner_cascade");
+    const migration = await readFile(
+      new URL("../drizzle/0073_bot_threads_owner_cascade.sql", import.meta.url),
+      "utf8",
+    );
+    expect(migration).toContain(
+      'CREATE TABLE IF NOT EXISTS "chisabot_bot_threads"',
+    );
+    expect(migration).toContain('DELETE FROM "chisabot_bot_threads"');
+    expect(migration).toContain(
+      'FOREIGN KEY ("owner_user_id") REFERENCES "public"."users"("id") ON DELETE cascade',
+    );
+    expect(migration).not.toMatch(/\bCONCURRENTLY\b/i);
   });
 });
