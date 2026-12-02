@@ -6,13 +6,16 @@ import {
   type ChannelPage,
   channelKeys,
 } from "@/lib/channels/queries";
-import { abortSessionsForAgent } from "@/lib/chat/session-client";
 import { threadUi } from "@/lib/chat/ui-memory";
 import { client } from "@/lib/client";
 import { disposeComputerControl } from "@/lib/computers/use-control";
 import { forgetStoredPanelBot } from "@/lib/panels/active-bot";
 import { primaryAgentKeys, settingsKeys } from "@/lib/settings/queries";
-import { markBotDeleted, unmarkBotDeleted } from "./deleted-guard";
+import {
+  abortRegisteredAgentSessions,
+  markBotDeleted,
+  unmarkBotDeleted,
+} from "./deleted-guard";
 import {
   type AgentProfile,
   type AgentVisibility,
@@ -206,7 +209,7 @@ export async function quiesceDeletedBot(
   );
   markBotDeleted(agentId, directChannelIds);
   disposeComputerControl(agentId);
-  abortSessionsForAgent(agentId);
+  abortRegisteredAgentSessions(agentId);
   forgetStoredPanelBot(agentId);
 
   queryClient.setQueriesData<AgentProfile[]>(

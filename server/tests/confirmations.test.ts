@@ -198,6 +198,15 @@ describe.skipIf(!url)("confirmations service", () => {
     });
   });
   afterAll(async () => {
+    await database.$client.unsafe(
+      `DELETE FROM work_items
+       WHERE kind = 'conversation.confirmation-response'
+         AND (
+           payload->>'ownerUserId' = $1
+           OR key IN (SELECT id FROM chisabot_confirm_requests WHERE owner_user_id = $1)
+         )`,
+      [owner],
+    );
     for (const table of [
       "chisabot_confirm_prefs",
       "chisabot_confirm_rules",

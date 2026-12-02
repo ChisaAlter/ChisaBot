@@ -3,6 +3,7 @@ import { useSyncExternalStore } from "react";
 const deletedBots = new Set<string>();
 const deletedChannels = new Set<string>();
 const listeners = new Set<() => void>();
+const agentSessionAborters = new Set<(agentId: string) => void>();
 
 let boundDocument: Document | null =
   typeof document !== "undefined" ? document : null;
@@ -93,6 +94,22 @@ export function useIsChannelOrBotDeleted(
     () => isChannelDeleted(channelId) || isBotDeleted(botId),
     () => false,
   );
+}
+
+export function registerAgentSessionAborter(
+  aborter: (agentId: string) => void,
+): () => void {
+  agentSessionAborters.add(aborter);
+  return () => {
+    agentSessionAborters.delete(aborter);
+  };
+}
+
+export function abortRegisteredAgentSessions(agentId: string): void {
+  if (!agentId) return;
+  for (const abort of agentSessionAborters) {
+    abort(agentId);
+  }
 }
 
 export function resetDeletedGuardForTests(): void {

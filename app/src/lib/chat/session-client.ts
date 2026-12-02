@@ -20,7 +20,10 @@ import {
 } from "react";
 import { EMPTY, Observable, type Subscription } from "rxjs";
 import { useExternalConnection } from "@/hooks";
-import { isBotDeleted } from "@/lib/agents/deleted-guard";
+import {
+  isBotDeleted,
+  registerAgentSessionAborter,
+} from "@/lib/agents/deleted-guard";
 import { objectConnectionKey } from "@/lib/connection-key";
 import { SendDeliveryUnknownError } from "../conversations/connection-drop";
 import { draftFilesAccepted, draftFilesSubmitting } from "./ui-memory";
@@ -1238,6 +1241,8 @@ export function abortSessionsForAgent(agentId: string): void {
     }
   }
 }
+
+registerAgentSessionAborter(abortSessionsForAgent);
 
 function retainSession(key: string, entry: SessionEntry) {
   entry.consumers++;
