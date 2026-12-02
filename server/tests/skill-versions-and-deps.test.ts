@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import path from "node:path";
 import type { MiddlewareHandler } from "hono";
 import type { AppVariables } from "../src/auth/guards";
 import type { PluginStore } from "../src/plugins/store";
@@ -523,5 +525,84 @@ describe("requiresTools dynamic hiding and chisa-skills integration", () => {
     ).toBe(true);
     expect(saved).toHaveLength(1);
     expect(saved[0]?.path).toBe("templates/a.md");
+  });
+
+  test("Postgres listRequiresToolsMap and listFileCountsMap avoid raw JS array ANY($1::text[]) binding", async () => {
+    const calls: Array<{ query: string; params: unknown[] }> = [];
+    const pgStore = createSkillVersionStore({
+      $client: {
+        async unsafe(query: string, params: unknown[] = []) {
+          calls.push({ query, params });
+          if (query.includes("FROM chisabot_skill_heads")) {
+            return [
+              {
+                skill_slug: "slug-a",
+                requires_tools: ["web_search"],
+              },
+              {
+                skill_slug: "slug,with,comma",
+                requires_tools: JSON.stringify(["device_run_shell"]),
+              },
+            ];
+          }
+          if (query.includes("FROM chisabot_skill_files")) {
+            return [
+              { skill_slug: "slug-a", count: 2 },
+              { skill_slug: "slug,with,comma", count: "3" },
+            ];
+          }
+          return [];
+        },
+      } as unknown as Parameters<typeof createSkillVersionStore>[0]["$client"],
+    });
+
+    // 空数组安全早退：不触库
+    expect(await pgStore.listRequiresToolsMap([])).toEqual(new Map());
+    expect(await pgStore.listFileCountsMap([])).toEqual(new Map());
+    expect(calls).toHaveLength(0);
+
+    // 含重复、逗号与引号的 slug 必须以 JSON 文本参数安全传入，禁止裸 JS 数组直传 ANY($1::text[])
+    const inputSlugs = ["slug-a", "slug,with,comma", 'slug"quote', "slug-a"];
+    const reqMap = await pgStore.listRequiresToolsMap(inputSlugs);
+    const countMap = await pgStore.listFileCountsMap(inputSlugs);
+
+    expect(reqMap.get("slug-a")).toEqual(["web_search"]);
+    expect(reqMap.get("slug,with,comma")).toEqual(["device_run_shell"]);
+    expect(countMap.get("slug-a")).toBe(2);
+    expect(countMap.get("slug,with,comma")).toBe(3);
+
+    expect(calls).toHaveLength(2);
+    for (const call of calls) {
+      expect(call.query).not.toMatch(/ANY\s*\(\s*\$\d+/i);
+      expect(call.query).toContain(
+        "jsonb_array_elements_text($1::text::jsonb)",
+      );
+      expect(call.params).toHaveLength(1);
+      expect(Array.isArray(call.params[0])).toBe(false);
+      expect(typeof call.params[0]).toBe("string");
+      expect(JSON.parse(call.params[0] as string)).toEqual([
+        "slug-a",
+        "slug,with,comma",
+        'slug"quote',
+      ]);
+    }
+  });
+
+  test("server/src 下任何 sql.unsafe 查询不得再出现裸参数数组 ANY($N::...) 反模式", () => {
+    const srcRoot = path.join(import.meta.dir, "../src");
+    const collect = (dir: string): string[] =>
+      readdirSync(dir).flatMap((name) => {
+        const full = path.join(dir, name);
+        if (statSync(full).isDirectory()) return collect(full);
+        return /\.ts$/.test(name) ? [full] : [];
+      });
+    const offenders: string[] = [];
+    for (const file of collect(srcRoot)) {
+      const content = readFileSync(file, "utf8");
+      if (/=\s*ANY\s*\(\s*\$\d+/i.test(content)) {
+        offenders.push(path.relative(srcRoot, file));
+      }
+    }
+    expect(offenders).toEqual([]);
   });
 });

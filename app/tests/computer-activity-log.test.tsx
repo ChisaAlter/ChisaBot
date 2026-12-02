@@ -1,8 +1,9 @@
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
-import { cleanup, render, waitFor } from "@testing-library/react";
+import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { batchCommands, groupActivity } from "@/lib/computers/activity-groups";
 import type { ActivityStep } from "@/lib/computers/use-computer-activity";
+import { KeptVisibleContext } from "@/lib/kept-visible";
 import {
   formatTurnPrompt,
   refusalText,
@@ -14,10 +15,13 @@ import {
 import { settleReactWork } from "./settle-react-work";
 
 let ActivityLog: typeof import("@/components/computer/activity-log").ActivityLog;
+let resolveTurnStatusLabel: typeof import("@/components/computer/activity-log").resolveTurnStatusLabel;
 const realFetch = globalThis.fetch;
 beforeAll(async () => {
   GlobalRegistrator.register({ url: "http://localhost/" });
-  ({ ActivityLog } = await import("@/components/computer/activity-log"));
+  ({ ActivityLog, resolveTurnStatusLabel } = await import(
+    "@/components/computer/activity-log"
+  ));
 });
 afterEach(() => {
   cleanup();
@@ -352,4 +356,135 @@ test("旧路径：从对话记录回放的调用不盖「读回来那一刻」�
   const entries = activityFor("legacy-bot");
   expect(entries.length).toBe(3);
   for (const e of entries) expect(e.at).toBeNull();
+});
+
+test("resolveTurnStatusLabel maps backend finished/error/stopped/interrupted and never keeps 进行中 on terminal or superseded turns", () => {
+  expect(
+    resolveTurnStatusLabel({ running: false, turnStatus: "finished" }),
+  ).toBe("已完成");
+  expect(resolveTurnStatusLabel({ running: false, turnStatus: "error" })).toBe(
+    "出错了",
+  );
+  expect(
+    resolveTurnStatusLabel({ running: false, turnStatus: "stopped" }),
+  ).toBe("已停止");
+  expect(
+    resolveTurnStatusLabel({ running: false, turnStatus: "interrupted" }),
+  ).toBe("已中断");
+  // 即使还残存一个 status='running' 的步骤，终态回合也不能继续显示「进行中」
+  expect(
+    resolveTurnStatusLabel({ running: true, turnStatus: "finished" }),
+  ).toBe("已完成");
+  expect(resolveTurnStatusLabel({ running: true, turnStatus: "stopped" })).toBe(
+    "已停止",
+  );
+  expect(resolveTurnStatusLabel({ running: true, turnStatus: "error" })).toBe(
+    "出错了",
+  );
+  // 同对话已被新回合取代的旧回合不再显示「进行中」
+  expect(
+    resolveTurnStatusLabel({ running: false, turnStatus: "running" }, true),
+  ).toBeUndefined();
+});
+
+test("多轮完成后历史回合显示真实终态而非滞留「进行中」，且 SSE 快照随对话结束事件刷新收敛", async () => {
+  let pollPhase = 0;
+  const fetchCalls: string[] = [];
+  const stepOne = step({
+    id: "turn-1-step",
+    seq: 1,
+    threadId: "t-conv",
+    runId: "run-1",
+    turnPrompt: "第一轮任务",
+    status: "ok",
+    turnStatus: "running",
+    startedAt: "2026-12-01T10:00:00.000Z",
+  });
+  const stepTwo = step({
+    id: "turn-2-step",
+    seq: 2,
+    threadId: "t-conv",
+    runId: "run-2",
+    turnPrompt: "第二轮任务",
+    status: "ok",
+    turnStatus: "running",
+    startedAt: "2026-12-01T10:01:00.000Z",
+  });
+
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    fetchCalls.push(String(input));
+    const steps =
+      pollPhase === 0
+        ? [stepTwo, stepOne]
+        : [
+            { ...stepTwo, turnStatus: "finished" },
+            { ...stepOne, turnStatus: "finished" },
+          ];
+    return new Response(
+      JSON.stringify({ steps, nextCursor: null, retentionDays: 90 }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
+  }) as never;
+
+  const view = render(<ActivityLog computerId="bot-converge" />);
+  await waitFor(() =>
+    expect(view.container.textContent).toContain("第二轮任务"),
+  );
+
+  // 同对话有更新的 run-2 时，旧轮次 run-1 即使尚未刷新也不再显示「进行中」
+  const headersBefore = [
+    ...view.container.querySelectorAll(".activity-turn-head"),
+  ].map((el) => el.textContent ?? "");
+  expect(headersBefore[0]).toContain("第二轮任务");
+  expect(headersBefore[0]).toContain("进行中");
+  expect(headersBefore[1]).toContain("第一轮任务");
+  expect(headersBefore[1]).not.toContain("进行中");
+
+  // 模拟聊天一轮结束：chisabot-chat-running(false) 触发 400ms 后收敛刷新，把全部回合收敛为「已完成」
+  pollPhase = 1;
+  await act(async () => {
+    window.dispatchEvent(
+      new CustomEvent("chisabot-chat-running", { detail: false }),
+    );
+    await new Promise((r) => setTimeout(r, 500));
+  });
+
+  await waitFor(() => {
+    const statuses = [
+      ...view.container.querySelectorAll(".activity-turn-status"),
+    ].map((el) => el.textContent);
+    expect(statuses).toEqual(["已完成", "已完成"]);
+  });
+
+  const callsAfterConverge = fetchCalls.length;
+  expect(callsAfterConverge).toBeGreaterThanOrEqual(2);
+});
+
+test("隐藏态下的 ActivityLog 不触发任何收敛轮询", async () => {
+  const fetchCalls: string[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    fetchCalls.push(String(input));
+    return new Response(
+      JSON.stringify({
+        steps: [step({ status: "running", turnStatus: "running" })],
+        nextCursor: null,
+        retentionDays: 90,
+      }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
+  }) as never;
+
+  const view = render(
+    <KeptVisibleContext.Provider value={false}>
+      <ActivityLog computerId="bot-hidden" />
+    </KeptVisibleContext.Provider>,
+  );
+  await act(async () => {
+    window.dispatchEvent(
+      new CustomEvent("chisabot-chat-running", { detail: false }),
+    );
+    await new Promise((r) => setTimeout(r, 500));
+  });
+  expect(fetchCalls).toEqual([]);
+  view.unmount();
 });

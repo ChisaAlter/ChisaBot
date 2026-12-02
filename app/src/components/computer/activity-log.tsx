@@ -31,9 +31,15 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import { SmoothCollapse } from "@/components/ui/motion-primitives";
-import { useExternalConnection, useWindowEvent } from "@/hooks";
+import {
+  useExternalConnection,
+  useInterval,
+  useTimeout,
+  useWindowEvent,
+} from "@/hooks";
 import { tryClient } from "@/lib/client";
 import {
   type ActivityItem,
@@ -44,6 +50,7 @@ import {
   type ActivityStep,
   useComputerActivity,
 } from "@/lib/computers/use-computer-activity";
+import { useKeptVisible } from "@/lib/kept-visible";
 import {
   formatBytes,
   formatDuration,
@@ -390,22 +397,66 @@ function BatchRow({
 
 const TURN_STATUS: Record<string, string> = {
   running: "进行中",
+  reserved: "进行中",
+  capacity_wait: "排队中",
+  finished: "已完成",
   completed: "已完成",
   succeeded: "已完成",
+  error: "出错了",
   failed: "出错了",
   cancelled: "已停止",
   stopped: "已停止",
   interrupted: "已中断",
 };
 
+const TERMINAL_TURN_STATUSES = new Set([
+  "finished",
+  "completed",
+  "succeeded",
+  "error",
+  "failed",
+  "cancelled",
+  "stopped",
+  "interrupted",
+]);
+
+const ACTIVE_TURN_STATUSES = new Set(["running", "reserved", "capacity_wait"]);
+
+function subscribePageVisible(callback: () => void): () => void {
+  if (typeof document === "undefined") return () => {};
+  document.addEventListener("visibilitychange", callback);
+  return () => document.removeEventListener("visibilitychange", callback);
+}
+
+function getPageVisible(): boolean {
+  return (
+    typeof document === "undefined" || document.visibilityState !== "hidden"
+  );
+}
+
+/** 推导每轮活动组头状态：终态优先于残留 running 步骤，同对话已被后续轮次取代的旧轮次不再滞留「进行中」。 */
+export function resolveTurnStatusLabel(
+  turn: Pick<ActivityTurn, "running" | "turnStatus">,
+  superseded = false,
+): string | undefined {
+  if (turn.turnStatus && TERMINAL_TURN_STATUSES.has(turn.turnStatus)) {
+    return TURN_STATUS[turn.turnStatus];
+  }
+  if (superseded) return undefined;
+  if (turn.running) return "进行中";
+  return turn.turnStatus ? TURN_STATUS[turn.turnStatus] : undefined;
+}
+
 function TurnGroup({
   computerId,
   turn,
   fresh,
+  superseded,
 }: {
   computerId: string;
   turn: ActivityTurn;
   fresh: ReadonlySet<string>;
+  superseded: boolean;
 }) {
   const human = turn.actorKind === "human";
   const cleanedPrompt = human ? null : formatTurnPrompt(turn.prompt);
@@ -416,11 +467,7 @@ function TurnGroup({
       : turn.runId
         ? "机器人的操作"
         : "未归属的操作";
-  const status = turn.running
-    ? "进行中"
-    : turn.turnStatus
-      ? TURN_STATUS[turn.turnStatus]
-      : undefined;
+  const status = resolveTurnStatusLabel(turn, superseded);
   return (
     <section className="activity-turn" data-actor={turn.actorKind}>
       <header className="activity-turn-head">
@@ -481,6 +528,61 @@ export function ActivityLog({
     },
   );
   const turns = useMemo(() => groupActivity(activity.steps), [activity.steps]);
+  const keptVisible = useKeptVisible();
+  const pageVisible = useSyncExternalStore(
+    subscribePageVisible,
+    getPageVisible,
+    () => true,
+  );
+  const active = keptVisible && pageVisible;
+
+  const supersededKeys = useMemo(() => {
+    const seenThreadRuns = new Map<string, string>();
+    const superseded = new Set<string>();
+    for (const turn of turns) {
+      if (turn.actorKind !== "agent" || !turn.threadId || !turn.runId) continue;
+      const latestRunId = seenThreadRuns.get(turn.threadId);
+      if (!latestRunId) {
+        seenThreadRuns.set(turn.threadId, turn.runId);
+      } else if (latestRunId !== turn.runId) {
+        superseded.add(turn.key);
+      }
+    }
+    return superseded;
+  }, [turns]);
+
+  const needsConvergence = useMemo(
+    () =>
+      turns.some(
+        (turn) =>
+          !(turn.turnStatus && TERMINAL_TURN_STATUSES.has(turn.turnStatus)) &&
+          (turn.running ||
+            (turn.turnStatus !== null &&
+              ACTIVE_TURN_STATUSES.has(turn.turnStatus))),
+      ),
+    [turns],
+  );
+
+  // SSE 只在步骤写库时推送，回合在 chisabot_local_runs 收尾时没有通知；在有未收敛回合且可见时补拉收口。
+  const [chatEndedEpoch, setChatEndedEpoch] = useState(0);
+  useWindowEvent("chisabot-chat-running", (event) => {
+    const running = (event as CustomEvent<boolean>).detail;
+    if (running === false && active && !activity.legacy && needsConvergence) {
+      setChatEndedEpoch((count) => count + 1);
+    }
+  });
+  useTimeout(
+    activity.refresh,
+    chatEndedEpoch > 0 && active && !activity.legacy && needsConvergence
+      ? 400
+      : null,
+    chatEndedEpoch,
+  );
+  useInterval(
+    activity.refresh,
+    active && !activity.legacy && needsConvergence ? 3_000 : null,
+    `${computerId}\0${threadId ?? ""}\0${needsConvergence ? 1 : 0}`,
+  );
   const scroller = useRef<HTMLDivElement>(null);
   const before = useRef<{
     top: number;
@@ -650,6 +752,7 @@ export function ActivityLog({
             computerId={computerId}
             fresh={activity.fresh}
             key={turn.key}
+            superseded={supersededKeys.has(turn.key)}
             turn={turn}
           />
         ))}

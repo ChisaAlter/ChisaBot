@@ -398,16 +398,16 @@ export function createPgWebhookPanelStore(deps: {
     );
 
     if (cancelledRows.length > 0) {
-      const ids = cancelledRows.map((row) => row.id);
+      const ids = [...new Set(cancelledRows.map((row) => row.id))];
       await sql.unsafe(
         `UPDATE work_items
          SET finished_at = now(),
              last_error = 'cancelled',
              updated_at = now()
          WHERE kind = $1
-           AND key = ANY($2::text[])
+           AND key = ANY(ARRAY(SELECT jsonb_array_elements_text($2::text::jsonb)))
            AND finished_at IS NULL`,
-        [RESPONSIBILITY_RUN_KIND, ids],
+        [RESPONSIBILITY_RUN_KIND, JSON.stringify(ids)],
       );
     }
     return cancelledRows.length;

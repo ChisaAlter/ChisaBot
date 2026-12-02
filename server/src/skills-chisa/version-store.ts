@@ -658,7 +658,7 @@ export function createSkillVersionStore(
     await sql.unsafe(
       `INSERT INTO chisabot_skill_revisions
          (id, skill_slug, content_sha256, title, summary, instructions, requires_tools, author, reason)
-       VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9)
+       VALUES ($1, $2, $3, $4, $5, $6, $7::text::jsonb, $8, $9)
        ON CONFLICT (skill_slug, content_sha256) DO NOTHING`,
       [
         id,
@@ -893,16 +893,17 @@ export function createSkillVersionStore(
     skillSlugs?: readonly string[],
   ): Promise<Map<string, string[]>> {
     const map = new Map<string, string[]>();
-    if (skillSlugs && skillSlugs.length === 0) return map;
-    const rows = skillSlugs
+    const slugs = skillSlugs ? [...new Set(skillSlugs)] : undefined;
+    if (slugs && slugs.length === 0) return map;
+    const rows = slugs
       ? await sql.unsafe<
           { skill_slug: string; requires_tools: string[] | string }[]
         >(
           `SELECT h.skill_slug, r.requires_tools
            FROM chisabot_skill_heads h
            JOIN chisabot_skill_revisions r ON r.id = h.current_revision_id
-           WHERE h.skill_slug = ANY($1::text[])`,
-          [skillSlugs],
+           WHERE h.skill_slug = ANY(ARRAY(SELECT jsonb_array_elements_text($1::text::jsonb)))`,
+          [JSON.stringify(slugs)],
         )
       : await sql.unsafe<
           { skill_slug: string; requires_tools: string[] | string }[]
@@ -921,14 +922,15 @@ export function createSkillVersionStore(
     skillSlugs?: readonly string[],
   ): Promise<Map<string, number>> {
     const map = new Map<string, number>();
-    if (skillSlugs && skillSlugs.length === 0) return map;
-    const rows = skillSlugs
+    const slugs = skillSlugs ? [...new Set(skillSlugs)] : undefined;
+    if (slugs && slugs.length === 0) return map;
+    const rows = slugs
       ? await sql.unsafe<{ skill_slug: string; count: string | number }[]>(
           `SELECT skill_slug, COUNT(*)::int AS count
            FROM chisabot_skill_files
-           WHERE skill_slug = ANY($1::text[])
+           WHERE skill_slug = ANY(ARRAY(SELECT jsonb_array_elements_text($1::text::jsonb)))
            GROUP BY skill_slug`,
-          [skillSlugs],
+          [JSON.stringify(slugs)],
         )
       : await sql.unsafe<{ skill_slug: string; count: string | number }[]>(
           `SELECT skill_slug, COUNT(*)::int AS count

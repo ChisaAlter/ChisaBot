@@ -141,9 +141,133 @@ function iso(value: Date | string | null): string | null {
     : new Date(value).toISOString();
 }
 
+const TERMINAL_RUN_STATUSES = new Set([
+  "finished",
+  "completed",
+  "succeeded",
+  "error",
+  "failed",
+  "stopped",
+  "cancelled",
+  "interrupted",
+]);
+const ACTIVE_RUN_STATUSES = new Set(["running", "reserved", "capacity_wait"]);
+const SUPERSEDING_RUN_STATUSES = new Set(["running", ...TERMINAL_RUN_STATUSES]);
+
+export type LocalRunStatusRow = {
+  thread_id: string;
+  run_id: string;
+  status: string;
+  created_at?: Date | string | null;
+  finished_at?: Date | string | null;
+};
+
+export type DshRunStatusRow = {
+  thread_id: string;
+  run_id: string;
+  status: string;
+  stop_requested?: boolean | null;
+};
+
+function timestampMs(value: Date | string | null | undefined): number {
+  if (!value) return Number.NaN;
+  return value instanceof Date ? value.getTime() : Date.parse(value);
+}
+
+/**
+ * 收敛 `chisabot_local_runs` 中因崩溃、租约易主或 DSH 终结而遗留的伪活跃状态，
+ * 确保已结束/中断/失败的回合不会永远以 `running` 返回给活动面板。
+ */
+export function reconcileActivityRunStatuses(input: {
+  runs: readonly LocalRunStatusRow[];
+  threadLocks?: ReadonlyMap<string, string | null>;
+  dshRuns?: readonly DshRunStatusRow[];
+}): Map<string, string> {
+  const out = new Map<string, string>();
+  const latestSupersedingAt = new Map<string, number>();
+  for (const row of input.runs) {
+    if (!SUPERSEDING_RUN_STATUSES.has(row.status)) continue;
+    const at = timestampMs(row.created_at);
+    if (!Number.isFinite(at)) continue;
+    const prev = latestSupersedingAt.get(row.thread_id);
+    if (prev === undefined || at > prev) {
+      latestSupersedingAt.set(row.thread_id, at);
+    }
+  }
+  const dshByKey = new Map<string, DshRunStatusRow>();
+  for (const dsh of input.dshRuns ?? []) {
+    dshByKey.set(`${dsh.thread_id}\u0000${dsh.run_id}`, dsh);
+  }
+
+  for (const row of input.runs) {
+    const key = `${row.thread_id}\u0000${row.run_id}`;
+    let status = row.status;
+    if (ACTIVE_RUN_STATUSES.has(status)) {
+      if (row.finished_at != null) {
+        status = "interrupted";
+      } else {
+        const dsh = dshByKey.get(key);
+        if (
+          dsh &&
+          !["admitting", "observing", "projecting", "waiting"].includes(
+            dsh.status,
+          )
+        ) {
+          if (dsh.status === "settled") {
+            status = dsh.stop_requested ? "stopped" : "finished";
+          } else if (dsh.status === "stopped" || dsh.status === "cancelled") {
+            status = "stopped";
+          } else {
+            status = "interrupted";
+          }
+        } else if (status === "running") {
+          const createdAt = timestampMs(row.created_at);
+          const newest = latestSupersedingAt.get(row.thread_id);
+          const lockedRunId = input.threadLocks?.get(row.thread_id);
+          if (
+            (Number.isFinite(createdAt) &&
+              newest !== undefined &&
+              newest > createdAt) ||
+            (lockedRunId !== undefined &&
+              lockedRunId !== null &&
+              lockedRunId !== row.run_id)
+          ) {
+            status = "interrupted";
+          }
+        }
+      }
+    }
+    out.set(key, status);
+  }
+  return out;
+}
+
+/** 回合已经结束（或非回合步骤超时未收尾）时，把滞留的 `running` 步骤收敛为终态。 */
+export function resolveActivityStepStatus(
+  stepStatus: ActivityStatus,
+  turnStatus: string | null,
+  startedAt: Date | string | null,
+  nowMs: number = Date.now(),
+): ActivityStatus {
+  if (stepStatus !== "running") return stepStatus;
+  if (turnStatus) {
+    if (turnStatus === "error" || turnStatus === "failed") return "failed";
+    if (TERMINAL_RUN_STATUSES.has(turnStatus)) return "cancelled";
+  }
+  const startedMs = timestampMs(startedAt);
+  if (
+    Number.isFinite(startedMs) &&
+    nowMs - startedMs > ACTIVITY_STALE_RUNNING_MS
+  ) {
+    return "timeout";
+  }
+  return stepStatus;
+}
+
 function view(
   row: ActivityStepRow & { turnStatus?: string | null },
 ): ActivityStepView {
+  const turnStatus = row.turnStatus ?? null;
   return {
     id: row.id,
     seq: Number(row.seq),
@@ -152,7 +276,11 @@ function view(
     toolCallId: row.toolCallId,
     actorKind: row.actorKind === "human" ? "human" : "agent",
     kind: row.kind,
-    status: row.status as ActivityStatus,
+    status: resolveActivityStepStatus(
+      row.status as ActivityStatus,
+      turnStatus,
+      row.startedAt,
+    ),
     refusalReason: row.refusalReason,
     // 读取时再打一遍：挡住写入前规则尚未覆盖的存量明文。
     subject: redactText(row.subject),
@@ -161,7 +289,7 @@ function view(
     outputTruncated: row.outputTruncated,
     hasFrame: row.hasFrame,
     turnPrompt: row.turnPrompt == null ? null : redactText(row.turnPrompt),
-    turnStatus: row.turnStatus ?? null,
+    turnStatus,
     startedAt: iso(row.startedAt) ?? new Date(0).toISOString(),
     finishedAt: iso(row.finishedAt),
     durationMs: row.durationMs,
@@ -582,23 +710,57 @@ export function createActivityStore(
     rows: { threadId: string | null; runId: string | null }[],
   ): Promise<Map<string, string>> {
     const pairs = rows.filter((row) => row.threadId && row.runId);
-    const out = new Map<string, string>();
-    if (!pairs.length) return out;
+    if (!pairs.length) return new Map<string, string>();
     const threads = [...new Set(pairs.map((row) => row.threadId as string))];
     try {
       const found = (await database.execute(sql`
-        select thread_id, run_id, status from chisabot_local_runs
+        select thread_id, run_id, status, created_at, finished_at from chisabot_local_runs
         where thread_id in (${sql.join(
           threads.map((thread) => sql`${thread}`),
           sql`, `,
         )})
-      `)) as unknown as { thread_id: string; run_id: string; status: string }[];
-      for (const row of found)
-        out.set(`${row.thread_id}\u0000${row.run_id}`, row.status);
+      `)) as unknown as LocalRunStatusRow[];
+      const activeThreads = [
+        ...new Set(
+          found
+            .filter((row) => ACTIVE_RUN_STATUSES.has(row.status))
+            .map((row) => row.thread_id),
+        ),
+      ];
+      let threadLocks: Map<string, string | null> | undefined;
+      let dshRuns: DshRunStatusRow[] | undefined;
+      if (activeThreads.length > 0) {
+        const threadList = sql.join(
+          activeThreads.map((thread) => sql`${thread}`),
+          sql`, `,
+        );
+        try {
+          const locks = (await database.execute(sql`
+            select id, run_id from chisabot_local_threads
+            where id in (${threadList})
+          `)) as unknown as { id: string; run_id: string | null }[];
+          threadLocks = new Map(locks.map((t) => [t.id, t.run_id]));
+        } catch {
+          // 最小表结构或无 local_threads 时忽略锁校验。
+        }
+        try {
+          dshRuns = (await database.execute(sql`
+            select thread_id, run_id, status, stop_requested from chisabot_dsh_runs
+            where thread_id in (${threadList})
+          `)) as unknown as DshRunStatusRow[];
+        } catch {
+          // 未开启 DSH 持久表时忽略。
+        }
+      }
+      return reconcileActivityRunStatuses({
+        runs: found,
+        ...(threadLocks ? { threadLocks } : {}),
+        ...(dshRuns ? { dshRuns } : {}),
+      });
     } catch {
       // chisabot_local_runs 不在（没开本地对话）：组头状态由步骤自己推出来。
+      return new Map<string, string>();
     }
-    return out;
   }
 }
 

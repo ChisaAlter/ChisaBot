@@ -5,10 +5,13 @@ import {
   withActivityScope,
   withComputerActivity,
 } from "../src/computer/activity-recorder";
-import type {
-  ActivityStore,
-  BeginInput,
-  FinishInput,
+import {
+  type ActivityStore,
+  type BeginInput,
+  createActivityStore,
+  type FinishInput,
+  reconcileActivityRunStatuses,
+  resolveActivityStepStatus,
 } from "../src/computer/activity-store";
 import { CaptureBusyError, HumanHasControlError } from "../src/computer/client";
 import type { ComputerGateway } from "../src/computer/gateway";
@@ -287,5 +290,239 @@ describe("activity while the person holds the computer (CB-103)", () => {
     expect(
       classifyError(new CaptureBusyError("busy", true, true)),
     ).toMatchObject({ status: "refused", refusalReason: "user_in_control" });
+  });
+});
+
+describe("activity-store runStatuses reconciliation and stale step resolution", () => {
+  test("reconcileActivityRunStatuses settles superseded, finished_at, unlocked, and DSH-settled runs", () => {
+    const result = reconcileActivityRunStatuses({
+      runs: [
+        // 旧轮次还标着 running，但同线程已有更新的轮次 -> 收敛为 interrupted
+        {
+          thread_id: "t1",
+          run_id: "r-old",
+          status: "running",
+          created_at: "2026-12-01T10:00:00Z",
+          finished_at: null,
+        },
+        {
+          thread_id: "t1",
+          run_id: "r-new",
+          status: "finished",
+          created_at: "2026-12-01T10:05:00Z",
+          finished_at: "2026-12-01T10:06:00Z",
+        },
+        // finished_at 已写入却仍标着 running -> interrupted
+        {
+          thread_id: "t2",
+          run_id: "r-fin-at",
+          status: "running",
+          created_at: "2026-12-01T10:00:00Z",
+          finished_at: "2026-12-01T10:01:00Z",
+        },
+        // thread 当前租约已被其他 run 持有 -> interrupted
+        {
+          thread_id: "t3",
+          run_id: "r-stale-lock",
+          status: "running",
+          created_at: "2026-12-01T10:00:00Z",
+          finished_at: null,
+        },
+        // DSH 已终结 -> 按 settled/stop_requested 收敛
+        {
+          thread_id: "t4",
+          run_id: "r-dsh-done",
+          status: "running",
+          created_at: "2026-12-01T10:00:00Z",
+          finished_at: null,
+        },
+        {
+          thread_id: "t4",
+          run_id: "r-dsh-stop",
+          status: "running",
+          created_at: "2026-12-01T10:02:00Z",
+          finished_at: null,
+        },
+        // 真正在跑的当前轮次：保留 running
+        {
+          thread_id: "t5",
+          run_id: "r-live",
+          status: "running",
+          created_at: "2026-12-01T10:00:00Z",
+          finished_at: null,
+        },
+      ],
+      threadLocks: new Map([
+        ["t3", "r-other"],
+        ["t5", "r-live"],
+      ]),
+      dshRuns: [
+        {
+          thread_id: "t4",
+          run_id: "r-dsh-done",
+          status: "settled",
+          stop_requested: false,
+        },
+        {
+          thread_id: "t4",
+          run_id: "r-dsh-stop",
+          status: "settled",
+          stop_requested: true,
+        },
+      ],
+    });
+
+    expect(result.get("t1\u0000r-old")).toBe("interrupted");
+    expect(result.get("t1\u0000r-new")).toBe("finished");
+    expect(result.get("t2\u0000r-fin-at")).toBe("interrupted");
+    expect(result.get("t3\u0000r-stale-lock")).toBe("interrupted");
+    expect(result.get("t4\u0000r-dsh-done")).toBe("finished");
+    expect(result.get("t4\u0000r-dsh-stop")).toBe("stopped");
+    expect(result.get("t5\u0000r-live")).toBe("running");
+  });
+
+  test("resolveActivityStepStatus resolves running steps under terminal turnStatus or stale timeout", () => {
+    const now = Date.parse("2026-12-01T12:00:00Z");
+    expect(
+      resolveActivityStepStatus(
+        "running",
+        "finished",
+        "2026-12-01T11:59:50Z",
+        now,
+      ),
+    ).toBe("cancelled");
+    expect(
+      resolveActivityStepStatus(
+        "running",
+        "stopped",
+        "2026-12-01T11:59:50Z",
+        now,
+      ),
+    ).toBe("cancelled");
+    expect(
+      resolveActivityStepStatus(
+        "running",
+        "error",
+        "2026-12-01T11:59:50Z",
+        now,
+      ),
+    ).toBe("failed");
+    expect(
+      resolveActivityStepStatus("running", null, "2026-12-01T11:30:00Z", now),
+    ).toBe("timeout");
+    expect(
+      resolveActivityStepStatus(
+        "running",
+        "running",
+        "2026-12-01T11:59:50Z",
+        now,
+      ),
+    ).toBe("running");
+  });
+
+  test("createActivityStore.list projects terminal turnStatus and reconciles lingering running steps", async () => {
+    const stepRows = [
+      {
+        id: "s-new",
+        seq: 2,
+        computerId: "bot-1",
+        threadId: "t1",
+        runId: "r-finished",
+        toolCallId: "tc-2",
+        actorUserId: "u1",
+        actorKind: "agent",
+        kind: "navigate",
+        status: "running",
+        refusalReason: null,
+        subject: "https://example.com",
+        detail: {},
+        output: null,
+        outputTruncated: false,
+        hasFrame: false,
+        turnPrompt: "打开网页",
+        startedAt: new Date("2026-12-01T10:01:00Z"),
+        finishedAt: null,
+        durationMs: null,
+      },
+      {
+        id: "s-old",
+        seq: 1,
+        computerId: "bot-1",
+        threadId: "t1",
+        runId: "r-old-stale",
+        toolCallId: "tc-1",
+        actorUserId: "u1",
+        actorKind: "agent",
+        kind: "click",
+        status: "ok",
+        refusalReason: null,
+        subject: "Submit",
+        detail: {},
+        output: null,
+        outputTruncated: false,
+        hasFrame: false,
+        turnPrompt: "点击提交",
+        startedAt: new Date("2026-12-01T10:00:00Z"),
+        finishedAt: new Date("2026-12-01T10:00:01Z"),
+        durationMs: 1000,
+      },
+    ];
+    let execCount = 0;
+    const mockDatabase = {
+      select() {
+        return {
+          from() {
+            return {
+              where() {
+                return {
+                  orderBy() {
+                    return {
+                      async limit() {
+                        return stepRows;
+                      },
+                    };
+                  },
+                };
+              },
+            };
+          },
+        };
+      },
+      async execute() {
+        execCount += 1;
+        if (execCount === 1) {
+          return [
+            {
+              thread_id: "t1",
+              run_id: "r-old-stale",
+              status: "running",
+              created_at: new Date("2026-12-01T10:00:00Z"),
+              finished_at: null,
+            },
+            {
+              thread_id: "t1",
+              run_id: "r-finished",
+              status: "finished",
+              created_at: new Date("2026-12-01T10:01:00Z"),
+              finished_at: new Date("2026-12-01T10:01:10Z"),
+            },
+          ];
+        }
+        return [];
+      },
+    } as unknown as Parameters<typeof createActivityStore>[0];
+
+    const store = createActivityStore(mockDatabase);
+    const page = await store.list({ computerId: "bot-1", actorUserId: "u1" });
+    expect(page.steps[0]).toMatchObject({
+      id: "s-new",
+      turnStatus: "finished",
+      status: "cancelled",
+    });
+    expect(page.steps[1]).toMatchObject({
+      id: "s-old",
+      turnStatus: "interrupted",
+      status: "ok",
+    });
   });
 });
