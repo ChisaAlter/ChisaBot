@@ -471,10 +471,10 @@ jobs:
             apk="ChisaBot-Android-$VERSION-unsigned.apk"; cp "$dir/app-release-unsigned.apk" "out/$apk"
           fi
           "$bt/aapt2" dump badging "out/$apk" > /tmp/badging 2>&1 || { cat /tmp/badging; echo "::error::aapt2 解析 APK 元数据失败"; exit 1; }
-          min_sdk=$(sed -n "s/^sdkVersion:'\([0-9][0-9]*\)'.*/\1/p" /tmp/badging | head -n 1)
+          min_sdk=$(sed -nE "s/^(minSdkVersion|sdkVersion):'([0-9]+)'.*/\2/p" /tmp/badging | head -n 1)
           if [ -z "$min_sdk" ]; then
             cat /tmp/badging
-            echo "::error::无法从 APK 解析 minSdk（sdkVersion）"
+            echo "::error::无法从 APK 解析 minSdk（minSdkVersion / sdkVersion）"
             exit 1
           fi
           echo "APK minSdk: $min_sdk"
@@ -531,10 +531,10 @@ jobs:
           "$bt/aapt2" dump badging "/tmp/$apk" > /tmp/badging 2>&1 || { cat /tmp/badging; exit 1; }
           grep -m1 "^package:" /tmp/badging
           grep -q "versionCode='$VERSION_CODE'" /tmp/badging && grep -q "versionName='$VERSION'" /tmp/badging
-          min_sdk=$(sed -n "s/^sdkVersion:'\([0-9][0-9]*\)'.*/\1/p" /tmp/badging | head -n 1)
+          min_sdk=$(sed -nE "s/^(minSdkVersion|sdkVersion):'([0-9]+)'.*/\2/p" /tmp/badging | head -n 1)
           if [ -z "$min_sdk" ]; then
             cat /tmp/badging
-            echo "::error::无法从外部签名 APK 解析 minSdk（sdkVersion）"
+            echo "::error::无法从外部签名 APK 解析 minSdk（minSdkVersion / sdkVersion）"
             exit 1
           fi
           rm -f release-assets/*-unsigned.apk
