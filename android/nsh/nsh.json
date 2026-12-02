@@ -1,0 +1,12 @@
+{
+  "name": "ChisaBot",
+  "id": "cn.ayase.chisabot.nsh",
+  "version": "0.1.0",
+  "build": 1,
+  "capabilities": {
+    "network": {
+      "hosts": ["*"]
+    },
+    "host": ["chisabot.auth.*", "chisabot.nav.*"]
+  }
+}
