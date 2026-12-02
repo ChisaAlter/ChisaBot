@@ -34,9 +34,17 @@ import {
 import {
   clearRememberedShots,
   keepShot,
+  ScreenshotCard,
 } from "@/components/computer/screenshot-card";
 import { ChromeExtensionCard } from "@/components/devices/chrome-extension-card";
 import { DeviceRow } from "@/components/devices/devices";
+import {
+  clearPageFrameCache,
+  readScreenshot,
+  registerLiveCastLocal,
+  registerScreenshotPoller,
+  setComputerControlBlock,
+} from "@/lib/computers/screen";
 import {
   browserExtensionDownloadQueryOptions,
   DEVICE_KIND_LABEL,
@@ -56,6 +64,7 @@ beforeAll(() => {
 beforeEach(() => {
   window.localStorage.clear();
   clearRememberedShots();
+  clearPageFrameCache();
 });
 
 afterEach(async () => {
@@ -186,7 +195,9 @@ describe("BrowserLiveCard 渲染、角色徽章、实时缩略图与打开标签
 
     // 点击缩略图打开 Lightbox
     fireEvent.click(view.getByTestId("browser-live-thumb-btn"));
-    expect(document.body.textContent).toContain("浏览器预览-console.example.com.jpg");
+    expect(document.body.textContent).toContain(
+      "浏览器预览-console.example.com.jpg",
+    );
     expect(document.body.textContent).toContain("下载");
 
     // 点击底部全宽「打开标签页」调用外部注入回调（携带真实 tabId）
@@ -212,7 +223,12 @@ describe("BrowserLiveCard 渲染、角色徽章、实时缩略图与打开标签
       })) as unknown as typeof fetch;
 
     try {
-      keepShot("shot-persisted-1", sampleShot, "https://ops.example.com", "bot-1");
+      keepShot(
+        "shot-persisted-1",
+        sampleShot,
+        "https://ops.example.com",
+        "bot-1",
+      );
       const view = render(
         <BrowserLiveCard
           approvalSlot={<div data-testid="mock-approval">高危审批卡</div>}
@@ -296,7 +312,12 @@ describe("双源工具聚合（computer_* + browser_*）与输入框上方实时
           shotUrl: "/api/chat-shots/shot-c2",
         },
       ),
-      makeToolStep("cmd1", "computer_run_command", { command: "uptime" }, { ok: true }),
+      makeToolStep(
+        "cmd1",
+        "computer_run_command",
+        { command: "uptime" },
+        { ok: true },
+      ),
       makeToolStep(
         "c3",
         "computer_navigate",
@@ -322,14 +343,16 @@ describe("双源工具聚合（computer_* + browser_*）与输入框上方实时
     expect(projected.payload.source).toBe("extension");
     expect(projected.payload.tabId).toBe(18);
     expect(projected.payload.shotUrl).toBe("/api/chat-shots/shot-c2");
-    expect(projected.payload.stepLabel).toBe("继续向下查看内存、网卡与流量图表");
+    expect(projected.payload.stepLabel).toBe(
+      "继续向下查看内存、网卡与流量图表",
+    );
 
     const view = render(
       <BrowserActivity active={false} botName="鲸鱼娘" group={extGroup} />,
     );
-    expect(view.getByTestId("browser-live-card").getAttribute("data-source")).toBe(
-      "extension",
-    );
+    expect(
+      view.getByTestId("browser-live-card").getAttribute("data-source"),
+    ).toBe("extension");
     expect(view.getByTestId("browser-live-step").textContent).toBe(
       "继续向下查看内存、网卡与流量图表",
     );
@@ -341,8 +364,11 @@ describe("双源工具聚合（computer_* + browser_*）与输入框上方实时
         url: "https://status.example.com",
       }),
     ])[0];
-    if (pendingGroup?.kind !== "browser") throw new Error("expected browser group");
-    const pendingProjected = projectBrowserGroup(pendingGroup, { active: true });
+    if (pendingGroup?.kind !== "browser")
+      throw new Error("expected browser group");
+    const pendingProjected = projectBrowserGroup(pendingGroup, {
+      active: true,
+    });
     expect(pendingProjected.shotId).toBeUndefined();
     expect(pendingProjected.payload.running).toBe(true);
     view.rerender(
@@ -363,7 +389,8 @@ describe("双源工具聚合（computer_* + browser_*）与输入框上方实时
         },
       ),
     ])[0];
-    if (yieldedGroup?.kind !== "browser") throw new Error("expected browser group");
+    if (yieldedGroup?.kind !== "browser")
+      throw new Error("expected browser group");
     view.rerender(
       <BrowserActivity active={false} botName="鲸鱼娘" group={yieldedGroup} />,
     );
@@ -385,7 +412,9 @@ describe("双源工具聚合（computer_* + browser_*）与输入框上方实时
             type: "function",
             function: {
               name: "browser_navigate",
-              arguments: JSON.stringify({ url: "https://console.example.com/net" }),
+              arguments: JSON.stringify({
+                url: "https://console.example.com/net",
+              }),
             },
           },
         ],
@@ -563,7 +592,10 @@ describe("设置 → 设备页 Chrome / Edge 浏览器扩展卡片与设备行",
     const downloads: Array<{ url: string; filename: string }> = [];
     const pairingBodies: unknown[] = [];
     const origFetch = globalThis.fetch;
-    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    globalThis.fetch = (async (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ) => {
       const url = typeof input === "string" ? input : input.toString();
       if (url.endsWith("/api/devices/pairing") && init?.method === "POST") {
         pairingBodies.push(JSON.parse(String(init.body ?? "{}")));
@@ -646,11 +678,12 @@ describe("设置 → 设备页 Chrome / Edge 浏览器扩展卡片与设备行",
         withQuery(<ChromeExtensionCard meta={{ available: false }} />),
       );
       expect(
-        (
-          view.getByTestId("chrome-extension-download-btn") as HTMLButtonElement
-        ).disabled,
+        (view.getByTestId("chrome-extension-download-btn") as HTMLButtonElement)
+          .disabled,
       ).toBe(true);
-      expect(view.container.textContent).toContain("扩展安装包尚未发布到这台服务器");
+      expect(view.container.textContent).toContain(
+        "扩展安装包尚未发布到这台服务器",
+      );
     } finally {
       globalThis.fetch = origFetch;
     }
@@ -683,8 +716,350 @@ describe("设置 → 设备页 Chrome / Edge 浏览器扩展卡片与设备行",
     expect(view.container.textContent).not.toContain("能力全部关闭");
 
     const pausedView = await renderWithRouter(
-      <DeviceRow device={makeExtensionDevice({ online: true, paused: true })} />,
+      <DeviceRow
+        device={makeExtensionDevice({ online: true, paused: true })}
+      />,
     );
     expect(pausedView.container.textContent).toContain("已紧急停止");
+  });
+});
+
+describe("云端缩略图零 404 绑定与共享帧轮询避让", () => {
+  test("无图或未持久化步骤冷刷新走 page-frame + ?meta=1 探测，绝不发裸 /api/chat-shots/<id> 404 请求", async () => {
+    const steps: VisibleChatItem[] = [
+      makeToolStep(
+        "call-nav-1",
+        "computer_navigate",
+        { url: "https://account.example.com/login" },
+        {
+          ok: true,
+          url: "https://account.example.com/login",
+          title: "登录后台",
+        },
+      ),
+      makeToolStep("call-type-2", "computer_type", {
+        field: "Password",
+        text: "[redacted]",
+      }),
+    ];
+    const [group] = groupBrowserSteps(steps);
+    if (group?.kind !== "browser") {
+      throw new Error("expected browser group");
+    }
+
+    const requests: string[] = [];
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = (async (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const method = (init?.method ?? "GET").toUpperCase();
+      requests.push(`${method} ${url}`);
+      if (url.includes("/page-frame/")) {
+        return new Response(JSON.stringify({ frame: null }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (url.includes("/api/chat-shots/") && url.includes("meta=1")) {
+        return new Response(JSON.stringify({ exists: false }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (url.includes("/api/agents")) {
+        return new Response(JSON.stringify([]), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({}), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }) as unknown as typeof fetch;
+
+    try {
+      const view = render(
+        withQuery(
+          <BrowserActivity
+            active={false}
+            agentId="bot-shot-miss"
+            group={group}
+          />,
+        ),
+      );
+      await waitFor(() => {
+        expect(
+          requests.some((r) =>
+            r.includes("GET /api/chat-shots/call-nav-1?meta=1"),
+          ),
+        ).toBe(true);
+      });
+      await settleReactWork();
+      expect(
+        requests.filter(
+          (r) => r.startsWith("GET /api/chat-shots/") && !r.includes("meta=1"),
+        ),
+      ).toEqual([]);
+      expect(view.queryByTestId("browser-live-thumb")).toBeNull();
+      expect(view.queryByTestId("browser-live-skeleton")).toBeNull();
+      expect(view.getByTestId("browser-live-placeholder")).toBeTruthy();
+
+      // 再次挂载同一步骤时，已记住 page-frame=null 与 ?meta=1 exists=false，零额外网络探测。
+      const beforeRemount = requests.length;
+      view.unmount();
+      const view2 = render(
+        withQuery(
+          <BrowserActivity
+            active={false}
+            agentId="bot-shot-miss"
+            group={group}
+          />,
+        ),
+      );
+      await settleReactWork();
+      expect(
+        requests
+          .slice(beforeRemount)
+          .some(
+            (r) => r.includes("/page-frame/") || r.includes("/chat-shots/"),
+          ),
+      ).toBe(false);
+      view2.unmount();
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  test("readPageFrame 返回有效帧或 ?meta=1 确认存在后才绑定 <img src>", async () => {
+    const tinyPngBase64 =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    const origFetch = globalThis.fetch;
+    const requests: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      requests.push(url);
+      if (url.includes("/page-frame/call-frame-ok")) {
+        return new Response(
+          JSON.stringify({
+            frame: {
+              frame: tinyPngBase64,
+              url: "https://portal.example.com",
+              at: new Date().toISOString(),
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (url.includes("/api/chat-shots/call-meta-ok?meta=1")) {
+        return new Response(
+          JSON.stringify({ exists: true, mime: "image/jpeg" }),
+          {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          },
+        );
+      }
+      if (url.includes("?meta=1")) {
+        return new Response(JSON.stringify({ exists: false }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({ frame: null }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }) as unknown as typeof fetch;
+
+    try {
+      // 1) BrowserLiveCard 结束态：先 readPageFrame，拿回有效帧后绑定 dataUrl（无需裸请求 chat-shots）
+      const frameView = render(
+        withQuery(
+          <BrowserLiveCard
+            botId="bot-ok"
+            enableCloudFrameFetch
+            runKey="run-frame-ok"
+            running={false}
+            shotId="call-frame-ok"
+            source="cloud"
+            stepLabel="打开了页面"
+            tabUrl="https://portal.example.com"
+          />,
+        ),
+      );
+      await waitFor(() => {
+        const img = frameView.queryByTestId("browser-live-thumb");
+        expect(img?.getAttribute("src")?.startsWith("data:image/")).toBe(true);
+      });
+      frameView.unmount();
+
+      // 2) ScreenshotCard：未入本地缓存时先探测 ?meta=1，缺失时不挂 <img>，存在时才挂 /api/chat-shots/:id
+      const missShot = render(
+        <ScreenshotCard
+          id="shot-miss"
+          running={false}
+          url="https://example.com"
+        />,
+      );
+      await waitFor(() => {
+        expect(requests.some((u) => u.includes("shot-miss?meta=1"))).toBe(true);
+      });
+      await settleReactWork();
+      expect(
+        missShot.container.querySelector("img")?.getAttribute("src"),
+      ).toBeUndefined();
+      expect(requests.some((u) => u === "/api/chat-shots/shot-miss")).toBe(
+        false,
+      );
+      missShot.unmount();
+
+      const okShot = render(
+        <ScreenshotCard
+          id="call-meta-ok"
+          running={false}
+          url="https://example.com"
+        />,
+      );
+      await waitFor(() => {
+        const img = okShot.container.querySelector("img");
+        expect(img?.getAttribute("src")).toBe("/api/chat-shots/call-meta-ok");
+      });
+      okShot.unmount();
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  test("ComputerView/LiveScreen 占线期间 BrowserLiveCard 零重复 /screenshot 轮询并复用共享帧，404 停表", async () => {
+    const tinyPngBase64 =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    const origFetch = globalThis.fetch;
+    let screenshotFetches = 0;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.endsWith("/screenshot")) {
+        screenshotFetches += 1;
+        return new Response(
+          JSON.stringify({
+            base64: tinyPngBase64,
+            width: 800,
+            height: 600,
+            capturedAt: new Date().toISOString(),
+            url: "https://shared.example.com",
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({}), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }) as unknown as typeof fetch;
+
+    const releasePoller = registerScreenshotPoller("bot-shared");
+    const releaseLiveCast = registerLiveCastLocal("bot-live-blocked");
+    setComputerControlBlock("bot-ctrl-blocked", "user_control");
+    try {
+      const card = render(
+        withQuery(
+          <BrowserLiveCard
+            botId="bot-shared"
+            enableCloudFrameFetch
+            runKey="run-shared"
+            running
+            shotId="call-shared"
+            source="cloud"
+            stepLabel="正在填写表单"
+          />,
+        ),
+      );
+      await settleReactWork();
+      // ComputerView 已在轮询时，BrowserLiveCard 自己不发出 /screenshot 请求
+      expect(screenshotFetches).toBe(0);
+
+      // ComputerView 产生新帧时，BrowserLiveCard 通过 subscribeScreenshotUpdates 自动接收并展示
+      await act(async () => {
+        await readScreenshot("bot-shared");
+      });
+      expect(screenshotFetches).toBe(1);
+      await waitFor(() => {
+        const img = card.queryByTestId("browser-live-thumb");
+        expect(img?.getAttribute("src")?.startsWith("data:image/")).toBe(true);
+      });
+      card.unmount();
+
+      // LiveScreen 挂载或用户接管阻塞时同样不发 /screenshot
+      screenshotFetches = 0;
+      const blockedCards = render(
+        <>
+          {withQuery(
+            <BrowserLiveCard
+              botId="bot-live-blocked"
+              enableCloudFrameFetch
+              runKey="run-lb"
+              running
+              source="cloud"
+              stepLabel="等待输入"
+            />,
+          )}
+          {withQuery(
+            <BrowserLiveCard
+              botId="bot-ctrl-blocked"
+              enableCloudFrameFetch
+              runKey="run-cb"
+              running
+              source="cloud"
+              stepLabel="接管中"
+            />,
+          )}
+        </>,
+      );
+      await settleReactWork();
+      expect(screenshotFetches).toBe(0);
+      blockedCards.unmount();
+
+      // 当卡片自行轮询遇到 404 时立即停表不再重复请求
+      let goneCalls = 0;
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url.endsWith("/screenshot")) {
+          goneCalls += 1;
+          return new Response(JSON.stringify({ error: "not found" }), {
+            status: 404,
+            headers: { "content-type": "application/json" },
+          });
+        }
+        return new Response(JSON.stringify([]), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }) as unknown as typeof fetch;
+      const goneCard = render(
+        withQuery(
+          <BrowserLiveCard
+            botId="bot-404"
+            enableCloudFrameFetch
+            runKey="run-404"
+            running
+            source="cloud"
+            stepLabel="打开页面"
+          />,
+        ),
+      );
+      await waitFor(() => {
+        expect(goneCalls).toBe(1);
+      });
+      await settleReactWork();
+      expect(goneCalls).toBe(1);
+      goneCard.unmount();
+    } finally {
+      releasePoller();
+      releaseLiveCast();
+      setComputerControlBlock("bot-ctrl-blocked", null);
+      globalThis.fetch = origFetch;
+    }
   });
 });

@@ -16,6 +16,7 @@ import type { Database } from "./db/client";
  * - 独立的表（启动时 CREATE TABLE IF NOT EXISTS），和本地会话表同一做法，不需要迁移。
  */
 const MAX_BYTES = 400 * 1024;
+const MAX_UPLOAD_BYTES = 8 * 1024 * 1024;
 const KEEP_PER_OWNER = 200;
 const KEEP_DAYS = 30;
 const ID = /^[A-Za-z0-9_.:-]{1,200}$/;
@@ -68,7 +69,26 @@ export async function createChatShots(database: Database) {
       if (!mime || !encoded)
         return c.json({ error: "只收 JPEG / PNG / WebP 图片" }, 400);
       const bytes = Buffer.from(encoded, "base64");
-      if (bytes.length === 0 || bytes.length > MAX_BYTES)
+      if (bytes.length === 0) return c.json({ error: "截图为空" }, 400);
+      if (bytes.length > MAX_UPLOAD_BYTES)
+        return c.json({ error: "截图太大" }, 413);
+      let storedMime = mime;
+      let storedBytes: Buffer = bytes;
+      if (storedBytes.length > MAX_BYTES) {
+        try {
+          const compressed = await sharp(bytes)
+            .resize({ width: 960, withoutEnlargement: true })
+            .jpeg({ quality: 76 })
+            .toBuffer();
+          if (compressed.length > 0 && compressed.length <= MAX_BYTES) {
+            storedMime = "image/jpeg";
+            storedBytes = compressed;
+          }
+        } catch {
+          // 原始负载不可解析为图片时保持原有大小校验并返回 413
+        }
+      }
+      if (storedBytes.length > MAX_BYTES)
         return c.json({ error: "截图太大" }, 413);
       const botId =
         typeof body?.botId === "string" ? body.botId.slice(0, 200) : null;
@@ -79,14 +99,30 @@ export async function createChatShots(database: Database) {
       await database.$client.unsafe(
         `INSERT INTO chisabot_chat_shots (id, owner_user_id, bot_id, url, mime, data) VALUES ($1, $2, $3, $4, $5, $6)
          ON CONFLICT (owner_user_id, id) DO UPDATE SET bot_id = EXCLUDED.bot_id, url = EXCLUDED.url, mime = EXCLUDED.mime, data = EXCLUDED.data`,
-        [id, c.var.actor.id, botId, url, mime, bytes],
+        [id, c.var.actor.id, botId, url, storedMime, storedBytes],
       );
       await prune(c.var.actor.id).catch(() => {});
-      return c.json({ ok: true });
+      return c.json({ ok: true, id, persisted: true });
     });
     app.get("/:id", async (c) => {
       const id = c.req.param("id");
-      if (!ID.test(id)) return c.json({ error: "没有这张截图" }, 404);
+      const metaOnly = c.req.query("meta") === "1";
+      if (!ID.test(id)) {
+        return metaOnly
+          ? c.json({ exists: false })
+          : c.json({ error: "没有这张截图" }, 404);
+      }
+      if (metaOnly) {
+        const rows = await database.$client.unsafe<
+          { mime: string; url: string | null }[]
+        >(
+          "SELECT mime, url FROM chisabot_chat_shots WHERE owner_user_id = $1 AND id = $2",
+          [c.var.actor.id, id],
+        );
+        const row = rows[0];
+        if (!row) return c.json({ exists: false });
+        return c.json({ exists: true, mime: row.mime, url: row.url ?? null });
+      }
       const rows = await database.$client.unsafe<
         { mime: string; data: Uint8Array; url: string | null }[]
       >(

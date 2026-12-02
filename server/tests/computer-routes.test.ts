@@ -5,6 +5,7 @@ import type { ComputerGateway } from "../src/computer/gateway";
 import {
   CaptureBusyError,
   ComputerUnavailableError,
+  PageTimeoutError,
 } from "../src/computer/gateway";
 import type { PolicyStore } from "../src/computer/policy-store";
 import { createComputerRoutes } from "../src/computer/routes";
@@ -260,6 +261,104 @@ describe("screenshot while a person has control (CB-103)", () => {
     const body = (await response.json()) as Record<string, unknown>;
     expect(body).toMatchObject({ captureBusy: true, liveCast: true });
     expect(body.reason).toBeUndefined();
+  });
+
+  test("poll header maps expected busy/timeout/control states to 200 structured payload", async () => {
+    const cases = [
+      {
+        error: new CaptureBusyError("Live screen is streaming.", true),
+        status: 503,
+        match: { frame: null, status: 503, captureBusy: true, liveCast: true },
+      },
+      {
+        error: new CaptureBusyError("Human driving.", true, true),
+        status: 409,
+        match: {
+          frame: null,
+          status: 409,
+          captureBusy: true,
+          liveCast: true,
+          userControl: true,
+          reason: "user_control",
+        },
+      },
+      {
+        error: new PageTimeoutError("Page paint busy."),
+        status: 422,
+        match: { frame: null, status: 422, pageTimeout: true },
+      },
+      {
+        error: new ComputerUnavailableError("No computer."),
+        status: 503,
+        match: { frame: null, status: 503 },
+      },
+    ];
+
+    for (const entry of cases) {
+      const app = routesThrowing(entry.error);
+      const pollRes = await app.request(
+        "http://chisabot.test/bot-17/screenshot",
+        {
+          headers: { "x-chisabot-screen-poll": "1" },
+        },
+      );
+      expect(pollRes.status).toBe(200);
+      expect(await pollRes.json()).toMatchObject(entry.match);
+
+      const rawRes = await app.request(
+        "http://chisabot.test/bot-17/screenshot",
+      );
+      expect(rawRes.status).toBe(entry.status);
+    }
+  });
+
+  test("concurrent /screenshot coalesces and transient captureBusy retries once", async () => {
+    let calls = 0;
+    const coalescedApp = createComputerRoutes(
+      {
+        screenshot: async () => {
+          calls += 1;
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          return { image: "aGVsbG8=", mimeType: "image/png" as const };
+        },
+      } as unknown as ComputerGateway,
+      {} as PolicyStore,
+      async (_context, next) => next(),
+      async () => true,
+    );
+    const [r1, r2] = await Promise.all([
+      coalescedApp.request("http://chisabot.test/bot-17/screenshot"),
+      coalescedApp.request("http://chisabot.test/bot-17/screenshot"),
+    ]);
+    expect(calls).toBe(1);
+    expect(r1.status).toBe(200);
+    expect(r2.status).toBe(200);
+    expect(await r1.json()).toEqual(await r2.json());
+
+    let retryCalls = 0;
+    const retryApp = createComputerRoutes(
+      {
+        screenshot: async () => {
+          retryCalls += 1;
+          if (retryCalls === 1) {
+            throw new CaptureBusyError("Transient capture.", false, false);
+          }
+          return { image: "b2s=", mimeType: "image/png" as const };
+        },
+      } as unknown as ComputerGateway,
+      {} as PolicyStore,
+      async (_context, next) => next(),
+      async () => true,
+    );
+    const retried = await retryApp.request(
+      "http://chisabot.test/bot-17/screenshot",
+    );
+    expect(retryCalls).toBe(2);
+    expect(retried.status).toBe(200);
+    expect(await retried.json()).toMatchObject({
+      image: "b2s=",
+      mimeType: "image/png",
+    });
   });
 });
 

@@ -85,6 +85,42 @@ export function createComputerRoutes(
   demonstrations?: DemonstrationStore,
 ) {
   const routes = new Hono<{ Variables: AppVariables }>();
+  // 同一 Bot 的并发 /screenshot 与 navigate 后置留帧复用同一次在途截图，避免互相踩中 capture-gate 的 503。
+  const inFlightScreenshots = new Map<
+    string,
+    ReturnType<ComputerGateway["screenshot"]>
+  >();
+
+  async function captureScreenshotWithRetry(botId: string) {
+    try {
+      return await gateway.screenshot(botId);
+    } catch (error) {
+      // 短暂单帧占用（例如活动记录异步截帧刚占住 gate）时退让一次再试，减少无谓 503。
+      if (
+        error instanceof CaptureBusyError &&
+        !error.liveCast &&
+        !error.userControl
+      ) {
+        await new Promise((resolve) => setTimeout(resolve, 160));
+        return await gateway.screenshot(botId);
+      }
+      throw error;
+    }
+  }
+
+  async function readScreenshotCoalesced(botId: string) {
+    const existing = inFlightScreenshots.get(botId);
+    if (existing) return existing;
+    const pending = captureScreenshotWithRetry(botId);
+    inFlightScreenshots.set(botId, pending);
+    try {
+      return await pending;
+    } finally {
+      if (inFlightScreenshots.get(botId) === pending) {
+        inFlightScreenshots.delete(botId);
+      }
+    }
+  }
 
   /**
    * Every route under a Bot id, in one place.
@@ -131,10 +167,26 @@ export function createComputerRoutes(
   });
 
   routes.get("/:botId/screenshot", async (context) => {
+    const pollMode = context.req.header("x-chisabot-screen-poll") === "1";
     try {
-      return context.json(await gateway.screenshot(context.req.param("botId")));
+      return context.json(
+        await readScreenshotCoalesced(context.req.param("botId")),
+      );
     } catch (error) {
-      return context.json(errorBody(error), statusFor(error));
+      const status = statusFor(error);
+      const body = errorBody(error);
+      // 主动预览轮询遇到直播让路 / 用户接管 / 页面绘制忙 / 电脑未就绪等预期暂态时，
+      // 沿用 CB-103 `GET /control` 的 200 结构化态契约，保留完整 status 与忙态标志，避免浏览器控制台刷出红字 503。
+      if (
+        pollMode &&
+        (error instanceof CaptureBusyError ||
+          error instanceof PageTimeoutError ||
+          error instanceof HumanHasControlError ||
+          error instanceof ComputerUnavailableError)
+      ) {
+        return context.json({ frame: null, status, ...body }, 200);
+      }
+      return context.json(body, status);
     }
   });
 
@@ -240,7 +292,7 @@ export function createComputerRoutes(
         );
         return;
       }
-      const shot = await gateway.screenshot(botId);
+      const shot = await readScreenshotCoalesced(botId);
       const verdict = frameIsOfThisPage(shot.url, url);
       if (!verdict.ok) {
         console.warn(

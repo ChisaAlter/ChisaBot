@@ -215,6 +215,8 @@ import { SCHEDULE_MARKER } from "../../../../shared/schedules";
 import { isStoppedEmptyReplyId } from "../../../../shared/stopped-reply";
 import {
   BrowserActivity,
+  type BrowserGroup,
+  browserStepDetails,
   groupBrowserSteps,
   type TranscriptItem,
 } from "./browser-activity";
@@ -3129,8 +3131,9 @@ export function unansweredTurn(
   busy: boolean,
   stoppedTurns: ReadonlySet<string> | undefined,
   queued = 0,
+  awaitingPerson = false,
 ): TranscriptItem | null {
-  if (busy || queued > 0) return null;
+  if (busy || queued > 0 || awaitingPerson) return null;
   const last = items.at(-1);
   if (last?.kind !== "text" || last.role !== "user") return null;
   if (!isPersonSentMessage(last.role, last.text)) return null;
@@ -3388,16 +3391,6 @@ function ChatTranscriptImpl({
   if (!busy && !threadLive && !joining) settledRef.current = shape;
   const settled = settledRef.current;
   /*
-   * 刷新后照样认得出「发出去但没人回答」的那一轮（P1，2026-10-20）：重开对话时 RUN_ERROR 早没了，
-   * 只剩人那条消息。卡片跟着这一条重建，别让它凭空消失、也没有重试的入口。
-   * 恢复历史期间先不判（列表还是半截），认的是 `restoring` / `hydrating` 两个标记。
-   */
-  const unanswered =
-    !stopped && !restoring && !hydrating
-      ? unansweredTurn(items, busy, stoppedTurns, queued.length)
-      : null;
-  const tailStop = stopped ?? (unanswered ? UNANSWERED_TURN_REASON : undefined);
-  /*
    * 确认卡 / 审批卡挂在哪些工具调用上：简单回合（下面）和「这一轮有没有回答」都要用。确认列表和确认卡片用同一份
    * 缓存（同一个 queryKey），审批收件箱和行内审批卡也是同一份，不多发请求。
    */
@@ -3407,10 +3400,7 @@ function ChatTranscriptImpl({
     () => items.some((item) => item.kind === "tool" || item.kind === "browser"),
     [items],
   );
-  const confirmations = useThreadConfirmations(
-    hasTools ? chatThreadId : null,
-    false,
-  );
+  const confirmations = useThreadConfirmations(chatThreadId, false);
   const approvalsEnabled = hasTools && chatThreadId !== null;
   const approvals = useQuery({
     ...approvalInboxOptions(),
@@ -3450,11 +3440,28 @@ function ChatTranscriptImpl({
    */
   const toolRenderers = useToolRenderers();
   const activityRenderers = useActivityRenderers();
-  const asking = confirmations.isLoading || approvals.isLoading;
+  const asking = hasTools && (confirmations.isLoading || approvals.isLoading);
   const awaitingPerson =
     (confirmations.data ?? []).some(
       (request) => request.status === "pending",
     ) || Boolean(approvals.data?.pending);
+  /*
+   * 刷新后照样认得出「发出去但没人回答」的那一轮（P1，2026-10-20）：重开对话时 RUN_ERROR 早没了，
+   * 只剩人那条消息。卡片跟着这一条重建，别让它凭空消失、也没有重试的入口。
+   * 恢复历史期间先不判（列表还是半截），认的是 `restoring` / `hydrating` 两个标记。
+   * 若当前会话存在挂起的人工确认 / 接管审批（或仍在拉取工具确认态），绝不将该轮判为 unanswered。
+   */
+  const unanswered =
+    !stopped && !restoring && !hydrating
+      ? unansweredTurn(
+          items,
+          busy,
+          stoppedTurns,
+          queued.length,
+          awaitingPerson || asking,
+        )
+      : null;
+  const tailStop = stopped ?? (unanswered ? UNANSWERED_TURN_REASON : undefined);
   // 等待人工审批独立于 AI 运行态：不把 awaitingPerson 混进 live 转圈，防止卡在旋转「思考中」。
   const live = turnIsLive(busy, shape, settled, threadLive);
   // 这一轮从什么时候开始（状态胶囊的「已用秒数」从这里算；「思考中」换成过程区后接着算，不归零）。
@@ -3478,6 +3485,7 @@ function ChatTranscriptImpl({
       stoppedTurns ?? EMPTY_STOPS,
       fallbacks,
       drawsCard,
+      awaitingPerson || asking,
     );
   }, [
     items,
@@ -3485,6 +3493,7 @@ function ChatTranscriptImpl({
     stoppedTurns,
     fallbacks,
     asking,
+    awaitingPerson,
     toolRenderers,
     activityRenderers,
     scopeAgentId,
@@ -4643,6 +4652,8 @@ export function compactTurns(
    * `useToolCardCheck` 的结果（和真正画卡片用同一份渲染器 / 确认 / 宿主提示）；不传时只认 render_ui。
    */
   drawsCard: DrawsCard = drawsRenderUi,
+  /** 当前会话存在挂起的确认 / 人工接管卡片时，绝不将最新一轮判为无回答。 */
+  awaitingPerson = false,
 ): {
   tone: Map<string, "lead" | "step" | "final">;
   hidden: Set<string>;
@@ -4959,10 +4970,26 @@ export function compactTurns(
         }
       }
     }
+    const browserItemDrawsCard = (item: BrowserGroup) =>
+      item.steps.some((step) => {
+        const details = browserStepDetails(step);
+        if (
+          details.companionState === "yielded_to_human" ||
+          details.companionState === "awaiting_approval"
+        ) {
+          return true;
+        }
+        if (step.toolCall.function.name === "computer_screenshot") {
+          return !details.failed && drawsCard(step, live);
+        }
+        return drawsCard(step, live);
+      });
+    const turnAwaitingPerson = awaitingPerson && index === turns.length - 1;
     const visibleAnswerTexts = visibleBotTexts.filter(
       (item) => !isStoppedEmptyReplyId(item.id),
     );
     const answered =
+      turnAwaitingPerson ||
       final !== null ||
       visibleAnswerTexts.some(
         (item) => (restIndex.get(item) ?? -1) > lastWorkAt,
@@ -4970,8 +4997,9 @@ export function compactTurns(
       turn.rest.some(
         (item) =>
           !hidden.has(item.id) &&
-          (item.kind === "tool" || item.kind === "activity") &&
-          drawsCard(item, live),
+          (((item.kind === "tool" || item.kind === "activity") &&
+            drawsCard(item, live)) ||
+            (item.kind === "browser" && browserItemDrawsCard(item))),
       );
     const entry = workAnchor === null ? undefined : work.get(workAnchor);
     if (entry) entry.answered = answered;

@@ -18,13 +18,6 @@ import { useExternalConnection, useTimeout, useWindowEvent } from "@/hooks";
 import { syncStartLinks } from "@/lib/browser-bookmarks";
 import { dispatchComposerPrefill } from "@/lib/chat/quote-event";
 import {
-  DURATION_MS,
-  EASE_IN,
-  EASE_OUT,
-  prefersReducedMotion,
-  usePresenceMount,
-} from "@/lib/motion";
-import {
   browserPresenceCardLabel,
   browserPresenceFootLabel,
   browserPresenceKind,
@@ -40,8 +33,12 @@ import {
 import {
   readPageFrame,
   readScreenshot,
+  registerLiveCastLocal,
+  registerScreenshotPoller,
+  SCREEN_LIVE_CAST_ZH,
   SCREEN_USER_CONTROL_ZH,
   type Screenshot,
+  setComputerControlBlock,
 } from "@/lib/computers/screen";
 import {
   applyScreenshotPollResult,
@@ -51,9 +48,16 @@ import {
 import { humanTab, useBrowserTabs } from "@/lib/computers/tabs";
 import { useComputerControl } from "@/lib/computers/use-control";
 import { useComputerStatus } from "@/lib/computers/use-status";
+import {
+  DURATION_MS,
+  EASE_IN,
+  EASE_OUT,
+  prefersReducedMotion,
+  usePresenceMount,
+} from "@/lib/motion";
 import { presenceRef } from "@/lib/presence-flag";
 import { ChannelAvatar } from "../channels/avatar";
-import { BookmarksBar, BookmarkStar } from "./bookmarks-bar";
+import { BookmarkStar, BookmarksBar } from "./bookmarks-bar";
 import { TabStrip } from "./browser-tabs";
 import { ComputerControlButton } from "./computer-controls";
 import { LiveScreen, type LiveScreenController } from "./live-screen";
@@ -464,6 +468,42 @@ export function ComputerView({
     },
   );
 
+  const takeoverPresence = usePresenceMount(expanded, DURATION_MS.exit);
+  const blankBrowser = !settled && shot ? isBlankBrowser(shot) : false;
+  const drawn = settled
+    ? keptFrame
+    : shot
+      ? { base64: shot.base64, url: shot.url ?? "" }
+      : null;
+  const showScreen = drawn !== null && !blankBrowser;
+  const showLiveScreen =
+    !settled && (takeoverPresence.mounted || showScreen || driving);
+  // 大屏退出淡出动画期间 `<LiveScreen>` 的 WebSocket 仍在挂载推流，轮询必须等其彻底卸载再恢复，
+  // 并在卸载后短暂让渡 350ms 给 agent-computer 释放 CDP screencast，避免一关大屏就踩出 503。
+  const liveScreenMounted = takeoverPresence.mounted && showLiveScreen;
+  const wasLiveScreenRef = useRef(liveScreenMounted);
+  const justClosedLiveScreen = wasLiveScreenRef.current && !liveScreenMounted;
+  wasLiveScreenRef.current = liveScreenMounted;
+
+  useExternalConnection(
+    liveScreenMounted ? `live-cast:${computerId}` : null,
+    () => registerLiveCastLocal(computerId),
+  );
+  const controlBlock =
+    !settled &&
+    (controlState === "live" ||
+      controlState === "user_control" ||
+      controlState === "unreachable")
+      ? controlState
+      : null;
+  useExternalConnection(
+    controlBlock ? `ctrl-block:${computerId}\0${controlBlock}` : null,
+    () => {
+      setComputerControlBlock(computerId, controlBlock);
+      return () => setComputerControlBlock(computerId, null);
+    },
+  );
+
   useExternalConnection(
     !settled && visualVisible
       ? [
@@ -473,17 +513,18 @@ export function ComputerView({
           secretPending,
           retryKey,
           expanded,
+          liveScreenMounted,
           driving,
           controlState,
         ].join("\0")
       : null,
     () => {
       /*
-       * 大屏展开时 LiveScreen 走 websocket 出图。HTTP /screenshot 再轮询会跟流抢电脑，
-       * 控制台 503 刷屏，而画布仍像健康直播（狗粮 0.1.39 → 0.1.40）。收起后再拉卡片帧。
+       * 大屏展开（含退出动画未结束）时 LiveScreen 走 websocket 出图。HTTP /screenshot 再轮询会跟流抢电脑，
+       * 控制台 503 刷屏，而画布仍像健康直播（狗粮 0.1.39 → 0.1.40）。彻底卸载后再拉卡片帧。
        */
       const blocked = screenshotPollBlocked({
-        expanded,
+        expanded: expanded || liveScreenMounted,
         driving,
         controlState,
         controlEnabled: !settled,
@@ -508,6 +549,15 @@ export function ComputerView({
         setCastingElsewhere(true);
         return;
       }
+      // 远端窗口正在通过 LiveScreen 推流时，useComputerControl 已在每秒轮询 /control；
+      // 停发 /screenshot，待 controlState 离开 "live" 时连接自动重建并无缝接回截图。
+      if (controlState === "live") {
+        setShot(null);
+        setProblem(SCREEN_LIVE_CAST_ZH);
+        setCastingElsewhere(true);
+        return;
+      }
+      const unregisterPoller = registerScreenshotPoller(computerId);
       const mine = ++generation.current;
       let timer: ReturnType<typeof setTimeout>;
       // Consecutive identical frames observed during post-action settling.
@@ -533,7 +583,8 @@ export function ComputerView({
           const result = await readScreenshot(computerId);
           if (generation.current !== mine) return;
           // 接管中的让路（409 user_control）也按直播处理：慢速探、不报警告。
-          liveCastBusy = result.liveCast === true || result.userControl === true;
+          liveCastBusy =
+            result.liveCast === true || result.userControl === true;
 
           const next = applyScreenshotPollResult(result);
           if (!next.shot) {
@@ -565,27 +616,26 @@ export function ComputerView({
             // 所以「慢」是允许的，「停」不是：liveCast 固定 10s 探一次，连续失败按退避上限 30s 探。
             const recovering = liveCastBusy || failStreak > 0;
             if (shouldContinue() || recovering) {
-              /*
-               * 刚收起大屏时直播刚停，第一次探测会撞上「大屏正在直播」的 503；下一次如果还按 10 秒的
-               * liveCast 间隔走，右栏要空着「暂时看不到屏幕」十秒才回来（2026-10-22 实测约 12 秒）。
-               * 头两次改用 1.2 秒，让卡片在收起大屏后一两秒内接回截图；仍然失败才退回 10 秒探测。
-               */
-              const quick = liveCastBusy && failStreak <= 2;
               timer = setTimeout(
                 tick,
-                quick
-                  ? 1200
-                  : nextScreenshotPollDelay(failStreak, intervalMs, { liveCast: liveCastBusy }),
+                nextScreenshotPollDelay(failStreak, intervalMs, {
+                  liveCast: liveCastBusy,
+                }),
               );
             }
           }
         }
       };
 
-      void tick();
+      if (justClosedLiveScreen) {
+        timer = setTimeout(tick, 350);
+      } else {
+        void tick();
+      }
       return () => {
         generation.current++;
         clearTimeout(timer);
+        unregisterPoller();
       };
     },
   );
@@ -617,16 +667,12 @@ export function ComputerView({
       : null,
   );
 
-  // Always render the card frame; help/secret controls live below the conditional picture.
-  /*
-   * A finished turn is never "blank": it opened a page, and that is what it shows or names. Only a
-   * live browser can be sitting on about:blank.
-   */
-  const blankBrowser = !settled && shot ? isBlankBrowser(shot) : false;
+  // blankBrowser / drawn / showScreen / takeoverPresence / showLiveScreen 已在上方前置，用于协调 LiveScreen 推流与轮询避让。
   const presence = browserPresenceKind({
     control,
     botActive,
-    screenUnavailable: !settled && !castingElsewhere && Boolean(problem) && !shot,
+    screenUnavailable:
+      !settled && !castingElsewhere && Boolean(problem) && !shot,
   });
   const cardPresence = browserPresenceCardLabel(presence);
   const footPresence = browserPresenceFootLabel(presence);
@@ -638,36 +684,6 @@ export function ComputerView({
    * surface whose whole job is showing a screen kept surprising the layout around it.
    */
   const frameStyle = { aspectRatio, minWidth, minHeight };
-  /**
-   * What this tile draws: the kept frame for a turn that is over, the live one while it runs.
-   *
-   * A finished turn never draws `shot`. It may hold one, caught in the render between mounting and
-   * its result arriving, and that frame is of whatever the Bot has open now rather than of this turn.
-   */
-  const drawn = settled
-    ? keptFrame
-    : shot
-      ? { base64: shot.base64, url: shot.url ?? "" }
-      : null;
-  /** Whether there is a page to draw. A blank browser and an unreadable screen are both "no". */
-  const showScreen = drawn !== null && !blankBrowser;
-  /**
-   * Whether the full-size view has a stream worth opening.
-   *
-   * Nothing to draw, and it says so in the same words the card does — but somebody holding the wheel
-   * gets the live socket whatever is on it, because once a person is driving the stream is the truth
-   * about the page and a placeholder over it would be the view arguing with them.
-   *
-   * The big screen also opens the stream whenever it is already open, regardless of whether the card
-   * managed to keep a screenshot: a second window watching the same screen used to find the card's
-   * `/screenshot` refused with `liveCast` (the first window is casting), so `showScreen` stayed false
-   * and the second window never mounted its own LiveScreen — it sat on "暂时看不到屏幕" while the first
-   * window watched (2026-10-22, the multi-window pass). One cast, many viewers: the second window
-   * should join it, and the stream is the only source that knows how.
-   */
-  const takeoverPresence = usePresenceMount(expanded, DURATION_MS.exit);
-  const showLiveScreen =
-    !settled && (takeoverPresence.mounted || showScreen || driving);
   /**
    * Whether the wheel in somebody's hands is the wheel THIS tile is showing.
    *
@@ -864,7 +880,9 @@ export function ComputerView({
               </div>
             ) : (
               <p className="text-muted-foreground">
-                {"未捕获到页面点击或输入步骤，填入对话后可补充说明让机器人整理成技能。"}
+                {
+                  "未捕获到页面点击或输入步骤，填入对话后可补充说明让机器人整理成技能。"
+                }
               </p>
             )}
           </>
@@ -921,7 +939,9 @@ export function ComputerView({
     <div className="btabs is-empty">
       <div className="btabs-lead">
         <span className="ctk-record-t">
-          {name ? <ChannelAvatar participantIds={[computerId]} size={16} /> : null}
+          {name ? (
+            <ChannelAvatar participantIds={[computerId]} size={16} />
+          ) : null}
           {knownPage?.title || knownPage?.url || "这一轮打开的页面"}
         </span>
       </div>
@@ -1106,7 +1126,9 @@ export function ComputerView({
 
         {!settled ? (
           <div className="flex flex-wrap items-center justify-between gap-2 border-t px-3 py-2">
-            <span className="text-xs text-muted-foreground">{cardPresence}</span>
+            <span className="text-xs text-muted-foreground">
+              {cardPresence}
+            </span>
             <ComputerControlButton
               computerId={computerId}
               onTakeControl={() => setExpanded(true)}
@@ -1196,7 +1218,11 @@ export function ComputerView({
                   <>
                     <div className="computer-chrome">{recordTitle}</div>
                     <div className="ctk-stage">
-                      <div className="computer-screen ctk-screen relative overflow-hidden rounded-lg" data-ctk-screen style={{ aspectRatio }}>
+                      <div
+                        className="computer-screen ctk-screen relative overflow-hidden rounded-lg"
+                        data-ctk-screen
+                        style={{ aspectRatio }}
+                      >
                         <img
                           alt={"此轮次开放了什么"}
                           className="absolute inset-0 h-full w-full object-contain"
@@ -1232,7 +1258,9 @@ export function ComputerView({
                         <BookmarksBar
                           botId={computerId}
                           driving={driving}
-                          onOpen={(url, inNewTab) => void openBookmark(url, inNewTab)}
+                          onOpen={(url, inNewTab) =>
+                            void openBookmark(url, inNewTab)
+                          }
                         />
                       }
                       computerId={computerId}
@@ -1249,7 +1277,9 @@ export function ComputerView({
                         <BookmarkStar
                           botId={computerId}
                           disabled={!driving}
-                          title={activeTab?.url === url ? activeTab.title : undefined}
+                          title={
+                            activeTab?.url === url ? activeTab.title : undefined
+                          }
                           url={url}
                         />
                       )}
@@ -1304,7 +1334,11 @@ export function ComputerView({
                       )}
                     </div>
                     <div className="ctk-stage">
-                      <div className="computer-frame ctk-screen relative w-full rounded-lg" data-ctk-screen style={{ aspectRatio }}>
+                      <div
+                        className="computer-frame ctk-screen relative w-full rounded-lg"
+                        data-ctk-screen
+                        style={{ aspectRatio }}
+                      >
                         <NothingToSee
                           blankBrowser={blankBrowser}
                           onRetry={

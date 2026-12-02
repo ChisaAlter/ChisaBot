@@ -370,3 +370,35 @@ test("computer preview does not decode a screenshot response that lands after th
 
   expect(decodes).toBe(0);
 });
+
+test("computer preview skips /screenshot polling and renders live-cast notice while controlState is live", async () => {
+  const paths: string[] = [];
+  globalThis.fetch = (async (input) => {
+    const path = String(input);
+    paths.push(path);
+    if (path.endsWith("/control")) {
+      return Response.json({
+        state: "live",
+        holder: "bot",
+        since: new Date(0).toISOString(),
+        requested: false,
+      });
+    }
+    return new Response("not found", { status: 404 });
+  }) as typeof fetch;
+
+  const view = render(
+    <ComputerView computerId="live-cast-preview" active intervalMs={10} />,
+  );
+  const entry = IntersectionObserverDouble.observed.at(0);
+  expect(entry).toBeDefined();
+  await act(async () => {
+    entry?.observer.fire(entry.target, true);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+  });
+
+  expect(paths.some((path) => path.endsWith("/control"))).toBe(true);
+  expect(paths.some((path) => path.endsWith("/screenshot"))).toBe(false);
+  expect(view.container.textContent).toContain("大屏正在直播");
+  expect(view.container.textContent).toContain("同一块屏幕正在大屏里实时显示");
+});
