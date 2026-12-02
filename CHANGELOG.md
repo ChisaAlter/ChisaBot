@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **实机浏览器自验收驱动全链路收敛超时与优雅清理加固（`scripts/verify-ui.mjs`、`server/tests/verify-ui-driver.test.ts`）**：根治 Linux CI 首次冷启动 Chromium 长尾撞穿 30s 强杀导致阶段归因丢失与临时目录泄漏的稳定性缺陷。`--self-test` 静态夹具模式跳过无意义的 `networkidle` 等待；为 `launch`、`goto`、`interact`、`screenshot` 及 `finally` 中 `page/context/browser/server.close()` 全链路建立收敛超时边界、阶段耗时统计与迟到浏览器实例回收（`browser.close()` 超时自动兜底终止残留进程），报错精准指出卡在 `launch / goto / screenshot / close` 哪一步；新增 `SIGTERM` / `SIGINT` 优雅退出钩子与 `realpathSync` 核验的自建临时目录回收守卫（拒绝外部目录与目录联接）；`verify-ui-driver.test.ts` 改为受控子进程超时驱动（在 30s 测试上限前先发 `SIGTERM` 并带宽限与 `SIGKILL` 兜底），补全 `--self-test` 跳过 `networkidle`、四类阶段超时归因、`SIGTERM`/`SIGINT` 清理顺序、`realpathSync` 边界保护与真实 Node 子进程契约回归测试。纯脚本与测试基建加固，无新增数据库迁移，PC 外壳指纹 `7314f9105596bec5` 与客户端代码指纹 `387958bacbc218e6` 均不变。
+- **实机浏览器自验收驱动全链路收敛超时与优雅清理加固（`scripts/verify-ui.mjs`、`server/tests/verify-ui-driver.test.ts`）**：根治 Linux CI 首次冷启动 Chromium 长尾撞穿 30s 强杀导致阶段归因丢失与临时目录泄漏的稳定性缺陷。`--self-test` 静态夹具模式跳过无意义的 `networkidle` 等待；为 `launch`、`goto`、`interact`、`screenshot` 及 `finally` 中 `page/context/browser/server.close()` 全链路建立收敛超时边界、阶段耗时统计与迟到浏览器实例回收（`browser.close()` 超时自动兜底终止残留进程），报错精准指出卡在 `launch / goto / screenshot / close` 哪一步；新增 `SIGTERM` / `SIGINT` 优雅退出钩子（同步关闭 Playwright 内置 `handleSIGINT`/`handleSIGTERM` 处理器避免竞态抢断 `finally` 清理与输出落盘）与 `realpathSync` 核验的自建临时目录回收守卫（拒绝外部目录与目录联接，并将 `tempDirCleaned` 纳入最终 `ok` 判定）；`verify-ui-driver.test.ts` 改为受控子进程超时驱动（在 30s 测试上限前先发 `SIGTERM` 并带宽限与 `SIGKILL` 兜底），补全 `--self-test` 跳过 `networkidle`、四类阶段超时归因、`SIGTERM`/`SIGINT` 清理顺序、`realpathSync` 边界保护与真实 Node 子进程契约回归测试。纯脚本与测试基建加固，无新增数据库迁移，PC 外壳指纹 `7314f9105596bec5` 与客户端代码指纹 `387958bacbc218e6` 均不变。
 
 ## 0.1.208 — 2026-12-02
 

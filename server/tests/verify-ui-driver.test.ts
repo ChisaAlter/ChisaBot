@@ -363,8 +363,11 @@ function createFakeChromium(
     };
   };
 
+  const launchOptionsList: Array<Record<string, unknown>> = [];
+
   const chromiumApi = {
-    launch: async () => {
+    launch: async (options: Record<string, unknown> = {}) => {
+      launchOptionsList.push(options);
       events.push("chromium.launch");
       overrides.onEnterStage?.("launch");
       if (overrides.hangOn === "launch") {
@@ -383,6 +386,7 @@ function createFakeChromium(
   return {
     chromiumApi,
     events,
+    launchOptionsList,
     waitForLoadStateCalls,
     get browserKilled() {
       return browserKilled;
@@ -476,6 +480,8 @@ describe("verify-ui 驱动稳定性、阶段归因与临时目录回收", () => 
 
     expect(selfReport.ok).toBe(true);
     expect(selfReport.networkIdleSkipped).toBe(true);
+    expect(selfTestFake.launchOptionsList[0]?.handleSIGINT).toBe(true);
+    expect(selfTestFake.launchOptionsList[0]?.handleSIGTERM).toBe(true);
     expect(selfTestFake.waitForLoadStateCalls).toEqual([]);
     expect(selfReport.stages?.some((s) => s.stage === "networkidle")).toBe(
       false,
@@ -669,6 +675,10 @@ describe("verify-ui 驱动稳定性、阶段归因与临时目录回收", () => 
       expect(report.tempDirCleaned).toBe(true);
       expect(report.tempDir ? existsSync(report.tempDir) : false).toBe(false);
 
+      // 断言由 verify-ui 接管信号时关闭 Playwright 内置 SIGINT/SIGTERM 处理器，防止竞态抢断清理
+      expect(fake.launchOptionsList[0]?.handleSIGINT).toBe(false);
+      expect(fake.launchOptionsList[0]?.handleSIGTERM).toBe(false);
+
       // 断言关闭顺序严格先关浏览器链路、最后删除临时目录
       const pageIdx = events.indexOf("page.close");
       const ctxIdx = events.indexOf("context.close");
@@ -740,6 +750,37 @@ describe("verify-ui 驱动稳定性、阶段归因与临时目录回收", () => 
         ),
       ).toBe(false);
       expect(existsSync(outsideDir)).toBe(true);
+
+      // 目录联接 / 符号链接即使指向 sandboxBase 内部合法前缀目录，也必须被 lstatSync().isSymbolicLink() 拦截
+      const insideTarget = createOwnedTempDir(sandboxBase);
+      writeFileSync(path.join(insideTarget.tempDir, "keep.txt"), "ok", "utf8");
+      const insideLinkPath = path.join(
+        sandboxBase,
+        "chisabot-verify-ui-inside-link",
+      );
+      symlinkSync(
+        insideTarget.tempDir,
+        insideLinkPath,
+        process.platform === "win32" ? "junction" : "dir",
+      );
+      expect(
+        isOwnedTempDirPath(
+          insideLinkPath,
+          insideTarget.realTempDir,
+          insideTarget.baseRealTmpRoot,
+        ),
+      ).toBe(false);
+      expect(
+        await cleanupOwnedTempDir(
+          insideLinkPath,
+          insideTarget.realTempDir,
+          insideTarget.baseRealTmpRoot,
+        ),
+      ).toBe(false);
+      expect(existsSync(insideTarget.tempDir)).toBe(true);
+      expect(existsSync(path.join(insideTarget.tempDir, "keep.txt"))).toBe(
+        true,
+      );
     } finally {
       rmSync(sandboxBase, { recursive: true, force: true });
       rmSync(outsideDir, { recursive: true, force: true });

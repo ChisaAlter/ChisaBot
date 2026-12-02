@@ -640,6 +640,11 @@ export async function runVerifyUi({
           headless: true,
           args: headlessChromiumArgs(),
           timeout: innerPlaywrightTimeout(timeouts.launchMs, 500),
+          // 当由 verify-ui 接管终止信号时关闭 Playwright 内置 SIGINT/SIGTERM 处理器，
+          // 防止其并发关闭或异步直调 process.exit(130) 抢断 finally 清理与输出落盘；
+          // Playwright 的 process.on("exit") 仍无条件生效以兜底清杀残留浏览器进程树。
+          handleSIGINT: !registerSignalHandlers,
+          handleSIGTERM: !registerSignalHandlers,
         }),
       {
         onLateResolve: (lateBrowser) => {
@@ -1025,6 +1030,7 @@ export async function runVerifyUi({
   }
 
   const ok =
+    tempDirCleaned &&
     consoleErrors.length === 0 &&
     pageErrors.length === 0 &&
     server5xx.length === 0 &&
@@ -1059,6 +1065,9 @@ export async function runVerifyUi({
     server5xx,
     tempDir,
     tempDirCleaned,
+    error: tempDirCleaned
+      ? undefined
+      : `临时目录未能通过所有权校验或彻底删除: ${tempDir}`,
     exitCode: ok ? 0 : 1,
   };
 
