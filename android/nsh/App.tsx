@@ -1,4 +1,15 @@
-import { cleanup, effect, host, List, mount, signal, Text, View } from "nsh";
+import {
+  cleanup,
+  effect,
+  host,
+  List,
+  lifecycle,
+  mount,
+  signal,
+  Text,
+  untracked,
+  View,
+} from "nsh";
 import {
   Button,
   createNavStack,
@@ -7,7 +18,7 @@ import {
   NavStack,
   TextView,
 } from "nsh/base";
-import { apiFetch, apiJson } from "./src/api";
+import { apiFetch, apiJson, isUnauthorizedError } from "./src/api";
 import {
   type ApprovalDecision,
   type ApprovalInbox,
@@ -21,27 +32,35 @@ import {
 } from "./src/approvals";
 import {
   applyStreamEvent,
+  type ChatAttachment,
   type ChatMessage,
+  canRetryStoppedNotice,
   historyNewestFirst,
+  mergeOlderHistory,
+  messageInputShape,
+  retryPromptForStoppedNotice,
+  STOPPED_EMPTY_REPLY_TEXT,
   uuid,
 } from "./src/messages";
+import {
+  type Agent,
+  type BotAttention,
+  botUnreadCount,
+  type Channel,
+  formatMessageTime,
+  isChannelUnread,
+  isGroupChannel,
+  parseBotAttention,
+  parseHistoryPagination,
+  relativeTime,
+  resolveBotTarget,
+  shouldPollInbox,
+} from "./src/routing";
 import { createSseParser, type SseEvent } from "./src/sse";
 
-type Agent = { id: string; name: string; title?: string };
-type Channel = {
-  id: string;
-  threadId: string;
-  agentIds: string[];
-  active: boolean;
-  name: string;
-  summary?: string | null;
-  lastMessage?: string | null;
-  lastMessageAt?: string | null;
-  lastMessageAgentId?: string | null;
-  lastReadAt?: string | null;
-  pinned?: boolean;
-  busy?: boolean;
-};
+const INBOX_POLL_INTERVAL_MS = 3000;
+const STOP_STREAM_TIMEOUT_MS = 8000;
+
 type Route =
   | { name: "home" }
   | {
@@ -51,12 +70,16 @@ type Route =
       channelId?: string;
       threadId?: string;
     };
+
 type RosterRow =
   | { kind: "header"; id: string; title: string }
   | { kind: "channel"; id: string; channel: Channel }
   | { kind: "agent"; id: string; agent: Agent };
 
 type RunPhase = "idle" | "sending" | "running" | "stopping";
+type StreamContext =
+  | { source: "run" }
+  | { source: "connect"; startedDuringRun: boolean; startedRunGen: number };
 
 type RestoredChat = {
   agentId?: unknown;
@@ -64,6 +87,7 @@ type RestoredChat = {
   channelId?: unknown;
   threadId?: unknown;
 };
+
 const restoredChat = (host.params.chat ?? null) as RestoredChat | null;
 const initialRoute: Route =
   typeof restoredChat?.agentId === "string" &&
@@ -82,6 +106,14 @@ const initialRoute: Route =
     : { name: "home" };
 const nav = createNavStack<Route>([initialRoute]);
 
+function safeHostPost(name: string, payload: Record<string, unknown>) {
+  try {
+    host.post(name, payload);
+  } catch {
+    // Gracefully degrade when embedded in a host that omits optional navigation handlers.
+  }
+}
+
 function openChat(agentId: string, agentName: string, channel?: Channel) {
   nav.push({
     name: "chat",
@@ -91,68 +123,183 @@ function openChat(agentId: string, agentName: string, channel?: Channel) {
   });
 }
 
-function relativeTime(value: unknown): string {
-  if (typeof value !== "string" || !value) return "";
-  const at = Date.parse(value);
-  if (!Number.isFinite(at)) return "";
-  const diff = Math.max(0, Date.now() - at);
-  const minute = 60_000;
-  const hour = 60 * minute;
-  const day = 24 * hour;
-  if (diff < minute) return "刚刚";
-  if (diff < hour) return `${Math.floor(diff / minute)} 分钟`;
-  if (diff < day) return `${Math.floor(diff / hour)} 小时`;
-  if (diff < 7 * day) return `${Math.floor(diff / day)} 天`;
-  return new Date(at).toLocaleDateString();
+function openGroupInWebView(channel: Channel) {
+  safeHostPost("chisabot.nav.webchat", {
+    path: `/channel/${encodeURIComponent(channel.id)}`,
+    title: channel.name || "群聊",
+    channelId: channel.id,
+    threadId: channel.threadId,
+    isGroup: true,
+  });
 }
 
-function unread(channel: Channel): boolean {
-  return Boolean(
-    channel.lastMessageAgentId &&
-      channel.lastMessageAt &&
-      (!channel.lastReadAt || channel.lastMessageAt > channel.lastReadAt),
-  );
+function openChannelFallbackInWebView(channelId: string, title: string) {
+  safeHostPost("chisabot.nav.webchat", {
+    path: `/channel/${encodeURIComponent(channelId)}`,
+    title: title || "ChisaBot",
+    channelId,
+  });
+}
+
+async function markChannelRead(id: string): Promise<void> {
+  if (!id) return;
+  try {
+    // Real v0.1.208 server route (`server/src/channels/routes.ts`): PUT /api/channels/:channelId/read -> 204.
+    await apiFetch(`/api/channels/${encodeURIComponent(id)}/read`, {
+      method: "PUT",
+    });
+  } catch {
+    // Marking read is non-blocking; 401 refresh/expiry has already been handled by apiFetch.
+  }
+}
+
+function asChannel(value: unknown): Channel | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const candidate = value as Partial<Channel>;
+  if (
+    typeof candidate.id !== "string" ||
+    !candidate.id ||
+    typeof candidate.threadId !== "string" ||
+    !candidate.threadId ||
+    !Array.isArray(candidate.agentIds)
+  ) {
+    return null;
+  }
+  return {
+    id: candidate.id,
+    threadId: candidate.threadId,
+    agentIds: candidate.agentIds.filter(
+      (id): id is string => typeof id === "string" && id.length > 0,
+    ),
+    active: candidate.active !== false,
+    name: typeof candidate.name === "string" ? candidate.name : "会话",
+    summary: candidate.summary ?? null,
+    lastMessage: candidate.lastMessage ?? null,
+    lastMessageAt: candidate.lastMessageAt ?? null,
+    lastMessageAgentId: candidate.lastMessageAgentId ?? null,
+    lastReadAt: candidate.lastReadAt ?? null,
+    ...(typeof candidate.pinned === "boolean"
+      ? { pinned: candidate.pinned }
+      : {}),
+    ...(typeof candidate.busy === "boolean" ? { busy: candidate.busy } : {}),
+  };
 }
 
 function HomePage() {
   const agents = signal<Agent[]>([]);
   const channels = signal<Channel[]>([]);
+  const attention = signal<Map<string, BotAttention>>(new Map());
   const query = signal("");
   const loading = signal(true);
   const error = signal("");
+  let loadGeneration = 0;
+  let hasLoadedOnce = false;
+  let openingTarget = false;
 
-  const load = async () => {
-    loading.set(true);
+  const load = async (showSpinner: boolean) => {
+    const generation = ++loadGeneration;
+    if (showSpinner) loading.set(true);
     error.set("");
     try {
-      const [agentBody, channelBody] = await Promise.all([
+      const [agentBody, channelBody, attentionBody] = await Promise.all([
         apiJson("/api/agents"),
         apiJson("/api/channels"),
+        apiJson("/api/bots/attention").catch((cause) => {
+          if (isUnauthorizedError(cause)) throw cause;
+          return { bots: [] };
+        }),
       ]);
+      if (generation !== loadGeneration) return;
       agents.set(
         ((agentBody.agents ?? []) as Agent[]).filter(
           (agent) => agent && typeof agent.id === "string",
         ),
       );
-      const page = (channelBody.channels ?? []) as Channel[];
+      const page = Array.isArray(channelBody.channels)
+        ? channelBody.channels
+        : [];
       channels.set(
-        page.filter(
-          (channel) =>
-            channel &&
-            typeof channel.id === "string" &&
-            typeof channel.threadId === "string",
-        ),
+        page
+          .map(asChannel)
+          .filter((channel): channel is Channel => channel !== null),
       );
+      attention.set(parseBotAttention(attentionBody));
+      hasLoadedOnce = true;
     } catch (cause) {
+      if (generation !== loadGeneration) return;
       error.set(cause instanceof Error ? cause.message : String(cause));
     } finally {
-      loading.set(false);
+      if (generation === loadGeneration) {
+        loading.set(false);
+      }
     }
   };
 
   effect(() => {
-    void load();
+    const isTopHome = nav.routes().at(-1)?.name === "home";
+    const appActive = lifecycle() === "active";
+    if (isTopHome && appActive) {
+      void load(!hasLoadedOnce);
+    }
   });
+
+  const openChannelRow = (channel: Channel) => {
+    if (isGroupChannel(channel)) {
+      openGroupInWebView(channel);
+      return;
+    }
+    const agentId = channel.agentIds[0] ?? agents()[0]?.id ?? "";
+    if (!agentId) {
+      openChannelFallbackInWebView(channel.id, channel.name);
+      return;
+    }
+    const agentName =
+      agents().find((bot) => bot.id === agentId)?.name ?? channel.name;
+    openChat(agentId, agentName, channel);
+  };
+
+  const openBotRow = async (agent: Agent) => {
+    if (openingTarget) return;
+    const target = resolveBotTarget(agent.id, channels(), attention());
+    if (target.kind === "new") {
+      openChat(agent.id, agent.name);
+      return;
+    }
+    if (target.channel) {
+      if (isGroupChannel(target.channel)) {
+        openGroupInWebView(target.channel);
+        return;
+      }
+      openChat(agent.id, agent.name, target.channel);
+      return;
+    }
+
+    // Off-page `unreadChannelId` from `/api/bots/attention`: fetch metadata to route 1:1 vs group accurately.
+    openingTarget = true;
+    try {
+      const body = await apiJson(
+        `/api/channels/${encodeURIComponent(target.channelId)}`,
+      );
+      const resolved = asChannel(body.channel);
+      if (!resolved) {
+        openChannelFallbackInWebView(target.channelId, agent.name);
+        return;
+      }
+      if (isGroupChannel(resolved)) {
+        openGroupInWebView(resolved);
+        return;
+      }
+      openChat(agent.id, agent.name, resolved);
+    } catch (cause) {
+      if (isUnauthorizedError(cause)) {
+        error.set(cause instanceof Error ? cause.message : String(cause));
+        return;
+      }
+      openChannelFallbackInWebView(target.channelId, agent.name);
+    } finally {
+      openingTarget = false;
+    }
+  };
 
   const rows = (): RosterRow[] => {
     const needle = query().trim().toLowerCase();
@@ -193,7 +340,7 @@ function HomePage() {
       title="ChisaBot"
       headerRight={
         <Button
-          onPress={() => host.post("chisabot.nav.settings", {})}
+          onPress={() => safeHostPost("chisabot.nav.settings", {})}
           class="rounded-full px-3 py-2"
         >
           <Text class="text-sm text-primary">设置</Text>
@@ -225,7 +372,7 @@ function HomePage() {
               {error()}
             </Text>
             <Button
-              onPress={() => void load()}
+              onPress={() => void load(true)}
               class="rounded-xl bg-primary px-5 py-3"
             >
               <Text class="text-primary-foreground">重试</Text>
@@ -255,6 +402,8 @@ function HomePage() {
                 (row() as Extract<RosterRow, { kind: "channel" }>).channel;
               const agent = () =>
                 (row() as Extract<RosterRow, { kind: "agent" }>).agent;
+              const agentUnread = () =>
+                botUnreadCount(agent().id, channels(), attention());
               return (
                 <View class="w-full">
                   <If when={row().kind === "header"}>
@@ -266,15 +415,8 @@ function HomePage() {
                   </If>
                   <If when={row().kind === "channel"}>
                     <View
-                      onPress={() => {
-                        const current = channel();
-                        openChat(
-                          current.agentIds[0] ?? agents()[0]?.id ?? "",
-                          agents().find((bot) => bot.id === current.agentIds[0])
-                            ?.name ?? current.name,
-                          current,
-                        );
-                      }}
+                      testID={`channel:${channel().id}`}
+                      onPress={() => openChannelRow(channel())}
                       role="button"
                       class="rounded-2xl px-3 py-3 active:bg-accent"
                     >
@@ -286,9 +428,18 @@ function HomePage() {
                         </View>
                         <View class="min-w-0 flex-1">
                           <View class="flex-row items-center justify-between gap-2">
-                            <Text class="flex-1 text-base font-semibold text-foreground">
-                              {channel().name}
-                            </Text>
+                            <View class="min-w-0 flex-1 flex-row items-center gap-1.5">
+                              <Text class="text-base font-semibold text-foreground">
+                                {channel().name}
+                              </Text>
+                              <If when={isGroupChannel(channel())}>
+                                <View class="rounded-full bg-secondary px-2 py-0.5">
+                                  <Text class="text-[11px] font-medium text-secondary-foreground">
+                                    群聊
+                                  </Text>
+                                </View>
+                              </If>
+                            </View>
                             <Text class="text-xs text-muted-foreground">
                               {relativeTime(channel().lastMessageAt)}
                             </Text>
@@ -297,9 +448,11 @@ function HomePage() {
                             <Text class="flex-1 text-sm text-muted-foreground">
                               {channel().summary ||
                                 channel().lastMessage ||
-                                "开始新的对话"}
+                                (isGroupChannel(channel())
+                                  ? "群聊 · 在完整网页端查看"
+                                  : "开始新的对话")}
                             </Text>
-                            <If when={unread(channel())}>
+                            <If when={isChannelUnread(channel())}>
                               <View class="h-2 w-2 rounded-full bg-primary" />
                             </If>
                           </View>
@@ -309,7 +462,8 @@ function HomePage() {
                   </If>
                   <If when={row().kind === "agent"}>
                     <View
-                      onPress={() => openChat(agent().id, agent().name)}
+                      testID={`agent:${agent().id}`}
+                      onPress={() => void openBotRow(agent())}
                       role="button"
                       class="rounded-2xl px-3 py-3 active:bg-accent"
                     >
@@ -327,6 +481,15 @@ function HomePage() {
                             {agent().title || "开始新对话"}
                           </Text>
                         </View>
+                        <If when={agentUnread() > 0}>
+                          <View class="min-w-5 items-center justify-center rounded-full bg-primary px-1.5 py-0.5">
+                            <Text class="text-[11px] font-semibold text-primary-foreground">
+                              {agentUnread() > 99
+                                ? "99+"
+                                : String(agentUnread())}
+                            </Text>
+                          </View>
+                        </If>
                         <Text class="text-xl text-muted-foreground">›</Text>
                       </View>
                     </View>
@@ -341,13 +504,31 @@ function HomePage() {
   );
 }
 
-function messageInputShape(message: ChatMessage) {
-  if (message.kind !== "user" && message.kind !== "assistant") return null;
-  return {
-    id: message.id,
-    role: message.mine ? "user" : "assistant",
-    content: message.text,
-  };
+function AttachmentPlaceholderCard(props: {
+  attachments: () => readonly ChatAttachment[];
+  onOpenWebChat: () => void;
+}) {
+  return (
+    <View class="mt-1.5 rounded-2xl border border-border bg-card px-3 py-2.5">
+      <Each of={props.attachments()} key={(item) => item.id}>
+        {(attachment) => (
+          <Text class="text-xs font-medium text-foreground">
+            {attachment().label}
+          </Text>
+        )}
+      </Each>
+      <Text class="pt-1 text-xs text-muted-foreground">
+        原生聊天暂不支持直接预览图片或附件
+      </Text>
+      <Button
+        testID="attachment-open-webchat"
+        onPress={props.onOpenWebChat}
+        class="mt-2 self-start rounded-full border border-border px-3 py-1.5"
+      >
+        <Text class="text-xs font-medium text-foreground">在网页端查看</Text>
+      </Button>
+    </View>
+  );
 }
 
 function ChatPage(props: {
@@ -355,6 +536,7 @@ function ChatPage(props: {
   agentName: string;
   channelId?: string;
   threadId?: string;
+  isActiveRoute: () => boolean;
 }) {
   const messages = signal<ChatMessage[]>([]);
   const draft = signal("");
@@ -371,63 +553,90 @@ function ChatPage(props: {
   const decisionBusy = signal<Record<string, boolean>>({});
   const questionDraft = signal("");
   const questionBusy = signal(false);
+  let disposed = false;
+  let abortInitial: AbortController | null = null;
   let abortRun: AbortController | null = null;
   let abortConnect: AbortController | null = null;
+  let stopFallbackTimer: number | undefined;
+  let stopRequested = false;
+  let runGeneration = 0;
+  let pendingUserMessage: ChatMessage | null = null;
   let activeRunId = "";
   let initialHistoryRequested = false;
 
-  const loadInitial = async () => {
-    if (!threadId()) return;
+  const clearStopFallbackTimer = () => {
+    if (stopFallbackTimer !== undefined) {
+      clearTimeout(stopFallbackTimer);
+      stopFallbackTimer = undefined;
+    }
+  };
+
+  const loadInitial = async (): Promise<"ok" | "unauthorized" | "error"> => {
+    if (disposed || !threadId()) return "error";
+    const abort = new AbortController();
+    abortInitial = abort;
     loading.set(true);
     error.set("");
     try {
       const body = await apiJson(
         `/api/conversations/threads/${encodeURIComponent(threadId())}/messages?agentId=${encodeURIComponent(props.agentId)}&tail=20`,
+        { signal: abort.signal },
       );
+      if (disposed || abort.signal.aborted) return "error";
       messages.set(
         historyNewestFirst(Array.isArray(body.messages) ? body.messages : []),
       );
-      olderCursor.set(
-        typeof body.olderCursor === "string" ? body.olderCursor : "",
-      );
-      hasMore.set(
-        body.hasMore === true || typeof body.olderCursor === "string",
-      );
+      const page = parseHistoryPagination(body);
+      olderCursor.set(page.olderCursor);
+      hasMore.set(page.hasMore);
+      return "ok";
     } catch (cause) {
+      if (disposed || abort.signal.aborted) return "error";
       error.set(cause instanceof Error ? cause.message : String(cause));
+      return isUnauthorizedError(cause) ? "unauthorized" : "error";
     } finally {
-      loading.set(false);
+      if (abortInitial === abort) abortInitial = null;
+      if (!disposed) loading.set(false);
     }
   };
 
   const loadOlder = async () => {
-    if (!threadId() || !olderCursor() || loadingOlder()) return;
+    if (
+      disposed ||
+      !threadId() ||
+      !hasMore() ||
+      !olderCursor() ||
+      loadingOlder()
+    )
+      return;
     loadingOlder.set(true);
     try {
       const before = olderCursor();
       const body = await apiJson(
         `/api/conversations/threads/${encodeURIComponent(threadId())}/messages?agentId=${encodeURIComponent(props.agentId)}&before=${encodeURIComponent(before)}&limit=20`,
       );
+      if (disposed) return;
       const older = historyNewestFirst(
         Array.isArray(body.messages) ? body.messages : [],
       );
-      messages.update((current) => [...current, ...older]);
-      olderCursor.set(
-        typeof body.olderCursor === "string" ? body.olderCursor : "",
-      );
-      hasMore.set(
-        body.hasMore === true || typeof body.olderCursor === "string",
-      );
+      messages.update((current) => mergeOlderHistory(current, older));
+      const page = parseHistoryPagination(body);
+      olderCursor.set(page.olderCursor);
+      hasMore.set(page.hasMore);
     } catch (cause) {
-      error.set(cause instanceof Error ? cause.message : String(cause));
+      if (!disposed) {
+        error.set(cause instanceof Error ? cause.message : String(cause));
+      }
     } finally {
-      loadingOlder.set(false);
+      if (!disposed) loadingOlder.set(false);
     }
   };
 
   const loadInbox = async () => {
+    if (disposed) return;
     try {
       const body = await apiJson("/api/approvals");
+      if (disposed) return;
       inbox.set({
         requests: Array.isArray(body.requests)
           ? (body.requests as ApprovalInbox["requests"])
@@ -441,34 +650,87 @@ function ChatPage(props: {
     }
   };
 
-  const handleEvent = (event: SseEvent) => {
-    if (event.type === "RUN_STARTED" && typeof event.runId === "string")
+  const handleEvent = (event: SseEvent, context: StreamContext) => {
+    if (disposed) return;
+    // While a foreground `/commands` run stream owns this turn, ignore duplicate frames or stale
+    // snapshots emitted by a concurrent `/connect` sync stream.
+    if (context.source === "connect" && abortRun !== null) {
+      return;
+    }
+    if (
+      context.source === "connect" &&
+      event.type === "MESSAGES_SNAPSHOT" &&
+      (context.startedDuringRun || context.startedRunGen !== runGeneration)
+    ) {
+      return;
+    }
+
+    if (
+      event.type === "RUN_STARTED" &&
+      typeof event.runId === "string" &&
+      !event.runId.startsWith("connect:")
+    ) {
       activeRunId = event.runId;
+    }
     if (event.type === "CUSTOM" && event.name === "chisabot.admission") {
       const value = event.value as { runId?: unknown } | undefined;
       if (typeof value?.runId === "string") activeRunId = value.runId;
     }
     if (
-      event.type === "TEXT_MESSAGE_START" ||
-      event.type === "TOOL_CALL_START"
+      (event.type === "TEXT_MESSAGE_START" ||
+        event.type === "TOOL_CALL_START") &&
+      phase() !== "stopping"
     ) {
       phase.set("running");
     }
-    messages.update((current) => applyStreamEvent(current, event));
+    messages.update((current) => {
+      if (
+        event.type === "MESSAGES_SNAPSHOT" &&
+        Array.isArray(event.messages) &&
+        event.messages.length === 0 &&
+        current.length > 0
+      ) {
+        return current;
+      }
+      const next = applyStreamEvent(current, event);
+      if (
+        event.type === "MESSAGES_SNAPSHOT" &&
+        pendingUserMessage &&
+        !next.some((item) => item.id === pendingUserMessage?.id)
+      ) {
+        return [pendingUserMessage, ...next];
+      }
+      return next;
+    });
     if (event.type === "RUN_FINISHED" || event.type === "RUN_ERROR") {
+      clearStopFallbackTimer();
+      const wasStopping = stopRequested || phase() === "stopping";
+      stopRequested = false;
       phase.set("idle");
+      if (
+        channelId() &&
+        shouldPollInbox({
+          isTopRoute: props.isActiveRoute(),
+          lifecycleState: lifecycle(),
+        })
+      ) {
+        void markChannelRead(channelId());
+      }
       void loadInbox();
-    }
-    if (event.type === "RUN_ERROR") {
-      error.set(
-        typeof event.message === "string" ? event.message : "这一轮运行失败。",
-      );
+      if (event.type === "RUN_ERROR" && !wasStopping) {
+        error.set(
+          typeof event.message === "string"
+            ? event.message
+            : "这一轮运行失败。",
+        );
+      }
     }
   };
 
   const consumeSse = async (
     response: Response,
     abort: AbortController,
+    context: StreamContext,
     requireTerminal = true,
   ) => {
     const reader = response.body?.getReader();
@@ -478,9 +740,10 @@ function ChatPage(props: {
     let terminal = false;
     const events = (list: readonly SseEvent[]) => {
       for (const event of list) {
-        if (event.type === "RUN_FINISHED" || event.type === "RUN_ERROR")
+        if (event.type === "RUN_FINISHED" || event.type === "RUN_ERROR") {
           terminal = true;
-        handleEvent(event);
+        }
+        handleEvent(event, context);
       }
     };
     while (!abort.signal.aborted) {
@@ -491,15 +754,25 @@ function ChatPage(props: {
     }
     events(parser.push(decoder.decode()));
     events(parser.end());
-    if (requireTerminal && !terminal && !abort.signal.aborted) {
+    if (
+      requireTerminal &&
+      !terminal &&
+      !abort.signal.aborted &&
+      !stopRequested
+    ) {
       throw new Error("流式响应提前结束，没有收到完成事件。");
     }
   };
 
   const connectLive = async () => {
-    if (!threadId() || abortConnect) return;
+    if (disposed || !threadId() || abortConnect) return;
     const abort = new AbortController();
     abortConnect = abort;
+    const context: StreamContext = {
+      source: "connect",
+      startedDuringRun: abortRun !== null,
+      startedRunGen: runGeneration,
+    };
     try {
       const response = await apiFetch(
         `/api/conversations/agent/${encodeURIComponent(props.agentId)}/connect`,
@@ -517,10 +790,11 @@ function ChatPage(props: {
           }),
         },
       );
+      if (disposed || abort.signal.aborted) return;
       if (!response.ok) throw new Error(`接入同步 HTTP ${response.status}`);
-      await consumeSse(response, abort, false);
+      await consumeSse(response, abort, context, false);
     } catch (cause) {
-      if (!abort.signal.aborted) {
+      if (!disposed && !abort.signal.aborted) {
         notice.set(cause instanceof Error ? cause.message : String(cause));
       }
     } finally {
@@ -528,16 +802,22 @@ function ChatPage(props: {
     }
   };
 
-  const ensureChannel = async (): Promise<string> => {
+  const ensureChannel = async (signal?: AbortSignal): Promise<string> => {
     if (threadId()) return threadId();
     const body = await apiJson("/api/channels", {
       method: "POST",
       body: { agentIds: [props.agentId] },
+      ...(signal ? { signal } : {}),
     });
-    const channel = body.channel as Channel | undefined;
+    const channel = asChannel(body.channel);
     if (!channel?.threadId) throw new Error("服务器没有返回会话。");
+    if (disposed || signal?.aborted) {
+      return channel.threadId;
+    }
     channelId.set(channel.id);
     threadId.set(channel.threadId);
+    void markChannelRead(channel.id);
+    void connectLive();
     return channel.threadId;
   };
 
@@ -597,9 +877,10 @@ function ChatPage(props: {
         body: JSON.stringify({ commandId }),
       },
     );
-    if (!eventsResponse.ok)
+    if (!eventsResponse.ok) {
       throw new Error(`事件流 HTTP ${eventsResponse.status}`);
-    await consumeSse(eventsResponse, abort);
+    }
+    await consumeSse(eventsResponse, abort, { source: "run" });
   };
 
   const recoverAdmittedRun = async (
@@ -608,10 +889,10 @@ function ChatPage(props: {
     abort: AbortController,
   ) => {
     activeRunId = admission.runId;
-    phase.set("running");
+    if (phase() !== "stopping") phase.set("running");
     let lastError: unknown = null;
     for (let attempt = 0; attempt < 3; attempt += 1) {
-      if (abort.signal.aborted) return;
+      if (disposed || abort.signal.aborted) return;
       try {
         await subscribeCommandEvents(tid, admission.commandId, abort);
         return;
@@ -619,15 +900,22 @@ function ChatPage(props: {
         lastError = cause;
       }
     }
-    void connectLive();
+    if (!disposed && !abort.signal.aborted) {
+      void connectLive();
+    }
     throw new Error(
       `连接中断，正在从会话快照恢复；这条消息已被服务器接纳，不要重发。${lastError instanceof Error ? ` ${lastError.message}` : ""}`,
     );
   };
 
-  const send = async () => {
-    const text = draft().trim();
+  const send = async (overrideText?: string) => {
+    if (disposed) return;
+    const fromDraft = overrideText === undefined;
+    const text = (fromDraft ? draft() : overrideText).trim();
     if (!text || phase() !== "idle") return;
+    clearStopFallbackTimer();
+    stopRequested = false;
+    runGeneration += 1;
     phase.set("sending");
     error.set("");
     notice.set("");
@@ -637,17 +925,20 @@ function ChatPage(props: {
       role: "user",
       text,
       mine: true,
+      createdAt: new Date().toISOString(),
     };
+    pendingUserMessage = user;
     messages.update((current) => [user, ...current]);
-    draft.set("");
+    if (fromDraft) draft.set("");
+    const inputMessages = [...messages()]
+      .reverse()
+      .map(messageInputShape)
+      .filter((message) => message !== null);
     const abort = new AbortController();
     abortRun = abort;
     try {
-      const tid = await ensureChannel();
-      const inputMessages = [...messages()]
-        .reverse()
-        .map(messageInputShape)
-        .filter((message) => message !== null);
+      const tid = await ensureChannel(abort.signal);
+      if (disposed || abort.signal.aborted) return;
       const body = {
         agentId: props.agentId,
         input: {
@@ -696,11 +987,13 @@ function ChatPage(props: {
         throw new Error(
           typeof failure.error === "string"
             ? failure.error
-            : `HTTP ${response.status}`,
+            : response.status === 401
+              ? "登录已过期，请重新登录。"
+              : `HTTP ${response.status}`,
         );
       }
 
-      phase.set("running");
+      if (phase() !== "stopping") phase.set("running");
       const contentType = response.headers.get("content-type") ?? "";
       if (contentType.includes("text/event-stream")) {
         const headerCommandId = response.headers.get("x-chisabot-command-id");
@@ -711,7 +1004,7 @@ function ChatPage(props: {
             : null;
         if (admission) activeRunId = admission.runId;
         try {
-          await consumeSse(response, abort);
+          await consumeSse(response, abort, { source: "run" });
         } catch (cause) {
           if (abort.signal.aborted) throw cause;
           const recovered = admission ?? (await lookupAdmission(tid, user.id));
@@ -727,41 +1020,129 @@ function ChatPage(props: {
         await recoverAdmittedRun(tid, admission, abort);
       }
     } catch (cause) {
-      if (!abort.signal.aborted) {
+      if (!disposed && !abort.signal.aborted) {
         error.set(cause instanceof Error ? cause.message : String(cause));
       }
     } finally {
-      phase.set("idle");
+      clearStopFallbackTimer();
+      stopRequested = false;
+      pendingUserMessage = null;
+      if (!disposed) phase.set("idle");
       if (abortRun === abort) abortRun = null;
     }
   };
 
   const stop = async () => {
-    if (!threadId() || phase() !== "running") return;
+    if (disposed || !threadId() || phase() !== "running") return;
+    const targetAbort = abortRun;
+    const targetRunGeneration = runGeneration;
+    stopRequested = true;
     phase.set("stopping");
     try {
       await apiJson(
         `/api/conversations/agent/${encodeURIComponent(props.agentId)}/stop/${encodeURIComponent(threadId())}`,
         { method: "POST", body: { runId: activeRunId } },
       );
-      abortRun?.abort();
+      // CB-150: keep the SSE stream open so the server can flush `stopped-empty-reply:<runId>`
+      // and the terminal event; only arm a safety timeout to release a wedged stream.
+      if (
+        !disposed &&
+        targetAbort &&
+        abortRun === targetAbort &&
+        runGeneration === targetRunGeneration &&
+        !targetAbort.signal.aborted
+      ) {
+        clearStopFallbackTimer();
+        stopFallbackTimer = setTimeout(() => {
+          stopFallbackTimer = undefined;
+          if (
+            abortRun === targetAbort &&
+            runGeneration === targetRunGeneration &&
+            !targetAbort.signal.aborted
+          ) {
+            targetAbort.abort();
+          }
+          if (
+            !disposed &&
+            runGeneration === targetRunGeneration &&
+            phase() === "stopping"
+          ) {
+            stopRequested = false;
+            phase.set("idle");
+          }
+        }, STOP_STREAM_TIMEOUT_MS);
+      } else if (
+        !disposed &&
+        runGeneration === targetRunGeneration &&
+        phase() === "stopping"
+      ) {
+        stopRequested = false;
+        phase.set("idle");
+      }
     } catch (cause) {
-      error.set(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      phase.set("idle");
+      if (disposed) return;
+      if (
+        targetAbort &&
+        abortRun === targetAbort &&
+        runGeneration === targetRunGeneration
+      ) {
+        stopRequested = false;
+        error.set(cause instanceof Error ? cause.message : String(cause));
+        phase.set(!targetAbort.signal.aborted ? "running" : "idle");
+      } else if (
+        runGeneration === targetRunGeneration &&
+        phase() === "stopping"
+      ) {
+        stopRequested = false;
+        error.set(cause instanceof Error ? cause.message : String(cause));
+        phase.set("idle");
+      }
     }
   };
 
+  const retryStoppedNotice = (noticeId: string) => {
+    if (disposed || phase() !== "idle") return;
+    const prompt = retryPromptForStoppedNotice(messages(), noticeId);
+    if (!prompt) return;
+    void send(prompt);
+  };
+
   effect(() => {
-    if (!initialHistoryRequested) {
-      initialHistoryRequested = true;
-      void loadInitial().finally(() => void connectLive());
-    }
-    void loadInbox();
-    const inboxTimer = setInterval(() => void loadInbox(), 3000);
+    untracked(() => {
+      if (!initialHistoryRequested) {
+        initialHistoryRequested = true;
+        if (channelId()) {
+          void markChannelRead(channelId());
+        }
+        if (threadId()) {
+          void loadInitial().then((outcome) => {
+            if (disposed || outcome === "unauthorized") return;
+            void connectLive();
+          });
+        }
+      }
+    });
     cleanup(() => {
+      disposed = true;
+      clearStopFallbackTimer();
+      abortInitial?.abort();
       abortRun?.abort();
       abortConnect?.abort();
+    });
+  });
+
+  effect(() => {
+    const active = shouldPollInbox({
+      isTopRoute: props.isActiveRoute(),
+      lifecycleState: lifecycle(),
+    });
+    if (!active) return;
+    void loadInbox();
+    const inboxTimer = setInterval(
+      () => void loadInbox(),
+      INBOX_POLL_INTERVAL_MS,
+    );
+    cleanup(() => {
       clearInterval(inboxTimer);
     });
   });
@@ -821,7 +1202,7 @@ function ChatPage(props: {
     const path = channelId()
       ? `/channel/${encodeURIComponent(channelId())}`
       : `/channel/new?agent=${encodeURIComponent(props.agentId)}`;
-    host.post("chisabot.nav.webchat", {
+    safeHostPost("chisabot.nav.webchat", {
       path,
       title: props.agentName,
       agentId: props.agentId,
@@ -836,6 +1217,12 @@ function ChatPage(props: {
     if (phase() === "running") return "停止";
     if (phase() === "sending") return "发送中…";
     return "发送";
+  };
+
+  const toolPrefix = (state: "running" | "done" | "error") => {
+    if (state === "running") return "正在使用";
+    if (state === "error") return "使用失败";
+    return "已使用";
   };
 
   return (
@@ -879,21 +1266,37 @@ function ChatPage(props: {
             }
           >
             {(message) => {
-              const userText = () =>
-                (message() as Extract<ChatMessage, { kind: "user" }>).text;
+              const user = () =>
+                message() as Extract<ChatMessage, { kind: "user" }>;
               const tool = () =>
                 message() as Extract<ChatMessage, { kind: "tool" }>;
               const assistant = () =>
                 message() as Extract<ChatMessage, { kind: "assistant" }>;
+              const userTime = () => formatMessageTime(user().createdAt);
+              const assistantTime = () =>
+                formatMessageTime(assistant().createdAt);
               return (
                 <View class="w-full">
                   <If when={message().kind === "user"}>
-                    <View class="w-full flex-row justify-end pl-12">
-                      <View class="rounded-2xl bg-primary px-3 py-2">
-                        <Text class="text-sm leading-relaxed text-primary-foreground">
-                          {userText()}
+                    <View class="w-full items-end pl-12">
+                      <If when={user().text.length > 0}>
+                        <View class="rounded-2xl bg-primary px-3 py-2">
+                          <Text class="text-sm leading-relaxed text-primary-foreground">
+                            {user().text}
+                          </Text>
+                        </View>
+                      </If>
+                      <If when={(user().attachments?.length ?? 0) > 0}>
+                        <AttachmentPlaceholderCard
+                          attachments={() => user().attachments ?? []}
+                          onOpenWebChat={openWebChat}
+                        />
+                      </If>
+                      <If when={userTime().length > 0}>
+                        <Text class="pt-1 text-[11px] text-muted-foreground">
+                          {userTime()}
                         </Text>
-                      </View>
+                      </If>
                     </View>
                   </If>
                   <If when={message().kind === "tool"}>
@@ -903,10 +1306,7 @@ function ChatPage(props: {
                         <View class="w-full flex-row justify-center">
                           <View class="max-w-[92%] rounded-full border border-border bg-muted px-3 py-1.5">
                             <Text class="text-xs text-muted-foreground">
-                              {tool().toolState === "running"
-                                ? "正在使用"
-                                : "已使用"}{" "}
-                              {tool().toolName}
+                              {toolPrefix(tool().toolState)} {tool().toolName}
                               {tool().text ? ` · ${tool().text}` : ""}
                             </Text>
                           </View>
@@ -994,21 +1394,82 @@ function ChatPage(props: {
                           {props.agentName.slice(0, 1)}
                         </Text>
                       </View>
-                      <View class="min-w-0 flex-1 rounded-2xl px-1 py-1">
-                        <TextView
-                          markdown={assistant().text}
-                          options={{
-                            streaming: assistant().streaming === true,
-                          }}
-                          selectable
-                          links="open"
-                          streamingCaret={
-                            <If when={assistant().streaming === true}>
-                              <Text class="text-primary">▍</Text>
-                            </If>
+                      <View class="min-w-0 flex-1">
+                        <If
+                          when={assistant().stoppedNotice === true}
+                          else={
+                            <View class="min-w-0 rounded-2xl px-1 py-1">
+                              <If when={assistant().text.length > 0}>
+                                <TextView
+                                  markdown={assistant().text}
+                                  options={{
+                                    streaming: assistant().streaming === true,
+                                  }}
+                                  selectable
+                                  links="open"
+                                  streamingCaret={
+                                    <If when={assistant().streaming === true}>
+                                      <Text class="text-primary">▍</Text>
+                                    </If>
+                                  }
+                                  class="text-sm text-foreground"
+                                />
+                              </If>
+                              <If
+                                when={
+                                  (assistant().attachments?.length ?? 0) > 0
+                                }
+                              >
+                                <AttachmentPlaceholderCard
+                                  attachments={() =>
+                                    assistant().attachments ?? []
+                                  }
+                                  onOpenWebChat={openWebChat}
+                                />
+                              </If>
+                              <If when={assistantTime().length > 0}>
+                                <Text class="pt-1 text-[11px] text-muted-foreground">
+                                  {assistantTime()}
+                                </Text>
+                              </If>
+                            </View>
                           }
-                          class="text-sm text-foreground"
-                        />
+                        >
+                          <View class="rounded-2xl border border-border bg-muted px-3 py-2.5">
+                            <View class="flex-row items-center justify-between gap-2">
+                              <Text class="text-xs font-semibold text-muted-foreground">
+                                已停止
+                              </Text>
+                              <If when={assistantTime().length > 0}>
+                                <Text class="text-[11px] text-muted-foreground">
+                                  {assistantTime()}
+                                </Text>
+                              </If>
+                            </View>
+                            <Text class="pt-1 text-sm leading-relaxed text-foreground">
+                              {assistant().text || STOPPED_EMPTY_REPLY_TEXT}
+                            </Text>
+                            <If
+                              when={canRetryStoppedNotice(
+                                messages(),
+                                assistant().id,
+                              )}
+                            >
+                              <Button
+                                testID={`retry:${assistant().id}`}
+                                disabled={phase() !== "idle"}
+                                onPress={() =>
+                                  retryStoppedNotice(assistant().id)
+                                }
+                                class="mt-2 self-start rounded-full border border-border bg-card px-3 py-1.5 disabled:opacity-40"
+                              >
+                                <Text class="text-xs font-medium text-foreground">
+                                  重试
+                                </Text>
+                              </Button>
+                            </If>
+                          </View>
+                        </If>
                       </View>
                     </View>
                   </If>
@@ -1092,12 +1553,14 @@ function ChatPage(props: {
         <View class="border-t border-border bg-background px-3 pb-[env(safe-area-inset-bottom)] pt-2">
           <View class="flex-row items-end gap-2 rounded-3xl border border-border bg-card px-2 py-1.5">
             <Button
+              testID="open-webchat"
               onPress={openWebChat}
               class="h-10 w-10 items-center justify-center rounded-full"
             >
               <Text class="text-xl text-muted-foreground">+</Text>
             </Button>
             <Input
+              testID="composer-input"
               value={draft()}
               onChange={({ value }) => draft.set(value)}
               onSubmit={() => void send()}
@@ -1114,7 +1577,12 @@ function ChatPage(props: {
               }}
             />
             <Button
-              disabled={phase() === "idle" && !draft().trim()}
+              testID="composer-action"
+              disabled={
+                (phase() === "idle" && !draft().trim()) ||
+                phase() === "sending" ||
+                phase() === "stopping"
+              }
               onPress={() =>
                 phase() === "running" ? void stop() : void send()
               }
@@ -1134,12 +1602,13 @@ function ChatPage(props: {
 function App() {
   return (
     <NavStack state={nav} style={{ flex: 1 }}>
-      {(route) => {
+      {(route, index) => {
         if (route.name === "home") return <HomePage />;
         return (
           <ChatPage
             agentId={route.agentId}
             agentName={route.agentName}
+            isActiveRoute={() => index() === nav.routes().length - 1}
             {...(route.channelId ? { channelId: route.channelId } : {})}
             {...(route.threadId ? { threadId: route.threadId } : {})}
           />
