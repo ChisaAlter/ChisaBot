@@ -1310,3 +1310,220 @@ test("headless app: 401 triggers chisabot.auth.refresh retry and safely degrades
   await legacy.waitFor("text:登录已过期，请重新登录。");
   expect(legacy.texts()).toContain("登录已过期，请重新登录。");
 });
+
+test("headless app: unmounting ChatPage during delayed history load or 401 never leaks connectLive SSE", async () => {
+  // Case A: User presses back before GET /messages resolves -> POST /connect must stay strictly 0.
+  let connectOnBack = 0;
+  const appBack = await open("./App.tsx", {
+    clock: {},
+    host: {
+      handlers: {
+        "chisabot.auth.session": { origin: ORIGIN, cookie: "sid=ok" },
+        "chisabot.nav.webchat": {},
+      },
+    },
+    network: {
+      [`GET ${ORIGIN}/api/agents`]: () => ({
+        body: { agents: [{ id: "bot-slow", name: "慢加载助手" }] },
+      }),
+      [`GET ${ORIGIN}/api/channels`]: () => ({
+        body: {
+          channels: [
+            makeChannel({
+              id: "ch-slow",
+              threadId: "th-slow",
+              agentIds: ["bot-slow"],
+              name: "慢加载会话",
+            }),
+          ],
+        },
+      }),
+      [`GET ${ORIGIN}/api/bots/attention`]: () => ({ body: { bots: [] } }),
+      [`PUT ${ORIGIN}/api/channels/ch-slow/read`]: () => ({
+        status: 204,
+        body: "",
+      }),
+      [`GET ${ORIGIN}/api/approvals`]: () => ({
+        body: { requests: [], questions: [] },
+      }),
+      [`GET ${ORIGIN}/api/conversations/threads/th-slow/messages*`]: () => ({
+        delay: 1500,
+        body: { messages: [], olderCursor: "", hasMore: false },
+      }),
+      [`POST ${ORIGIN}/api/conversations/agent/bot-slow/connect`]: () => {
+        connectOnBack += 1;
+        return {
+          headers: { "content-type": "text/event-stream" },
+          body: sseBody([{ type: "RUN_FINISHED" }]),
+        };
+      },
+    },
+  });
+
+  await appBack.waitFor("id:channel:ch-slow");
+  await appBack.press("id:channel:ch-slow");
+  await appBack.waitFor("text:正在恢复对话…");
+  await appBack.back();
+  await appBack.waitFor("id:channel:ch-slow");
+  await appBack.clock?.runFor(3000);
+  expect(connectOnBack).toBe(0);
+
+  // Case B: loadInitial fails with 401 -> must NOT follow up with POST /connect.
+  let connectOn401 = 0;
+  let refreshOn401 = 0;
+  const app401 = await open("./App.tsx", {
+    host: {
+      params: {
+        chat: {
+          agentId: "bot-401",
+          agentName: "过期助手",
+          channelId: "ch-401",
+          threadId: "th-401",
+        },
+      },
+      handlers: {
+        "chisabot.auth.session": { origin: ORIGIN, cookie: "sid=expired" },
+        "chisabot.auth.refresh": () => {
+          refreshOn401 += 1;
+          return { ok: false };
+        },
+        "chisabot.auth.expired": {},
+      },
+    },
+    network: {
+      [`PUT ${ORIGIN}/api/channels/ch-401/read`]: () => ({
+        status: 204,
+        body: "",
+      }),
+      [`GET ${ORIGIN}/api/approvals`]: () => ({
+        body: { requests: [], questions: [] },
+      }),
+      [`GET ${ORIGIN}/api/conversations/threads/th-401/messages*`]: () => ({
+        status: 401,
+        body: {},
+      }),
+      [`POST ${ORIGIN}/api/conversations/agent/bot-401/connect`]: () => {
+        connectOn401 += 1;
+        return {
+          status: 401,
+          body: {},
+        };
+      },
+    },
+  });
+
+  await app401.waitFor("text:登录已过期，请重新登录。");
+  expect(connectOn401).toBe(0);
+  expect(refreshOn401).toBe(1);
+});
+
+test("headless app: stale failed /stop response never clobbers a subsequent active turn", async () => {
+  let commandCalls = 0;
+  let eventsCalls = 0;
+
+  const app = await open("./App.tsx", {
+    clock: {},
+    host: {
+      params: {
+        chat: {
+          agentId: "bot-1",
+          agentName: "小智",
+          channelId: "ch-stale-stop",
+          threadId: "th-stale-stop",
+        },
+      },
+      handlers: {
+        "chisabot.auth.session": { origin: ORIGIN, cookie: "sid=ok" },
+        "chisabot.nav.webchat": {},
+      },
+    },
+    network: {
+      [`PUT ${ORIGIN}/api/channels/ch-stale-stop/read`]: () => ({
+        status: 204,
+        body: "",
+      }),
+      [`GET ${ORIGIN}/api/conversations/threads/th-stale-stop/messages*`]:
+        () => ({
+          body: { messages: [], olderCursor: "", hasMore: false },
+        }),
+      [`POST ${ORIGIN}/api/conversations/agent/bot-1/connect`]: () => ({
+        headers: { "content-type": "text/event-stream" },
+        body: sseBody([{ type: "RUN_FINISHED" }]),
+      }),
+      [`GET ${ORIGIN}/api/approvals`]: () => ({
+        body: { requests: [], questions: [] },
+      }),
+      [`POST ${ORIGIN}/api/conversations/th-stale-stop/commands`]: (req) => {
+        commandCalls += 1;
+        const parsed = req.body
+          ? (JSON.parse(req.body) as Record<string, unknown>)
+          : {};
+        const input = parsed.input as
+          | { messages?: Array<{ id?: string }> }
+          | undefined;
+        return {
+          status: 202,
+          body: {
+            commandId: input?.messages?.at(-1)?.id ?? "",
+            runId: `run-${commandCalls}`,
+          },
+        };
+      },
+      [`POST ${ORIGIN}/api/conversations/th-stale-stop/events`]: () => {
+        eventsCalls += 1;
+        if (eventsCalls === 1) {
+          return {
+            delay: 500,
+            status: 200,
+            headers: { "content-type": "text/event-stream" },
+            body: sseBody([
+              { type: "TEXT_MESSAGE_START", messageId: "a-turn-1" },
+              {
+                type: "TEXT_MESSAGE_CONTENT",
+                messageId: "a-turn-1",
+                delta: "第一轮完成",
+              },
+              { type: "TEXT_MESSAGE_END", messageId: "a-turn-1" },
+              { type: "RUN_FINISHED" },
+            ]),
+          };
+        }
+        return {
+          delay: 10_000,
+          status: 200,
+          headers: { "content-type": "text/event-stream" },
+          body: sseBody([{ type: "RUN_FINISHED" }]),
+        };
+      },
+      [`POST ${ORIGIN}/api/conversations/agent/bot-1/stop/th-stale-stop`]:
+        () => ({
+          delay: 2000,
+          status: 500,
+          body: { error: "stale stop failed" },
+        }),
+    },
+  });
+
+  await app.waitFor("id:composer-input");
+  await app.type("id:composer-input", "第一轮");
+  await app.press("id:composer-action");
+  await app.waitFor("text:停止");
+
+  // Trigger /stop (will fail at t=2000ms), while Turn 1 naturally finishes at t=500ms.
+  await app.press("id:composer-action");
+  expect(app.shows("text:停止中…")).toBe(true);
+
+  await app.clock?.runFor(600);
+  await app.waitFor("text:第一轮完成");
+  await app.waitFor("text:发送");
+
+  // Immediately start Turn 2 before stale /stop fails.
+  await app.type("id:composer-input", "第二轮");
+  await app.press("id:composer-action");
+  await app.waitFor("text:停止");
+
+  // Advance past stale /stop failure at t=2000ms: Turn 2 must stay running ("停止") with no stale error.
+  await app.clock?.runFor(2000);
+  expect(app.shows("text:停止")).toBe(true);
+  expect(app.shows("text:stale stop failed")).toBe(false);
+});

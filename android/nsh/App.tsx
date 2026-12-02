@@ -553,6 +553,8 @@ function ChatPage(props: {
   const decisionBusy = signal<Record<string, boolean>>({});
   const questionDraft = signal("");
   const questionBusy = signal(false);
+  let disposed = false;
+  let abortInitial: AbortController | null = null;
   let abortRun: AbortController | null = null;
   let abortConnect: AbortController | null = null;
   let stopFallbackTimer: number | undefined;
@@ -569,35 +571,45 @@ function ChatPage(props: {
     }
   };
 
-  const loadInitial = async () => {
-    if (!threadId()) return;
+  const loadInitial = async (): Promise<"ok" | "unauthorized" | "error"> => {
+    if (disposed || !threadId()) return "error";
+    const abort = new AbortController();
+    abortInitial = abort;
     loading.set(true);
     error.set("");
     try {
       const body = await apiJson(
         `/api/conversations/threads/${encodeURIComponent(threadId())}/messages?agentId=${encodeURIComponent(props.agentId)}&tail=20`,
+        { signal: abort.signal },
       );
+      if (disposed || abort.signal.aborted) return "error";
       messages.set(
         historyNewestFirst(Array.isArray(body.messages) ? body.messages : []),
       );
       const page = parseHistoryPagination(body);
       olderCursor.set(page.olderCursor);
       hasMore.set(page.hasMore);
+      return "ok";
     } catch (cause) {
+      if (disposed || abort.signal.aborted) return "error";
       error.set(cause instanceof Error ? cause.message : String(cause));
+      return isUnauthorizedError(cause) ? "unauthorized" : "error";
     } finally {
-      loading.set(false);
+      if (abortInitial === abort) abortInitial = null;
+      if (!disposed) loading.set(false);
     }
   };
 
   const loadOlder = async () => {
-    if (!threadId() || !hasMore() || !olderCursor() || loadingOlder()) return;
+    if (disposed || !threadId() || !hasMore() || !olderCursor() || loadingOlder())
+      return;
     loadingOlder.set(true);
     try {
       const before = olderCursor();
       const body = await apiJson(
         `/api/conversations/threads/${encodeURIComponent(threadId())}/messages?agentId=${encodeURIComponent(props.agentId)}&before=${encodeURIComponent(before)}&limit=20`,
       );
+      if (disposed) return;
       const older = historyNewestFirst(
         Array.isArray(body.messages) ? body.messages : [],
       );
@@ -606,15 +618,19 @@ function ChatPage(props: {
       olderCursor.set(page.olderCursor);
       hasMore.set(page.hasMore);
     } catch (cause) {
-      error.set(cause instanceof Error ? cause.message : String(cause));
+      if (!disposed) {
+        error.set(cause instanceof Error ? cause.message : String(cause));
+      }
     } finally {
-      loadingOlder.set(false);
+      if (!disposed) loadingOlder.set(false);
     }
   };
 
   const loadInbox = async () => {
+    if (disposed) return;
     try {
       const body = await apiJson("/api/approvals");
+      if (disposed) return;
       inbox.set({
         requests: Array.isArray(body.requests)
           ? (body.requests as ApprovalInbox["requests"])
@@ -629,6 +645,7 @@ function ChatPage(props: {
   };
 
   const handleEvent = (event: SseEvent, context: StreamContext) => {
+    if (disposed) return;
     // While a foreground `/commands` run stream owns this turn, ignore duplicate frames or stale
     // snapshots emitted by a concurrent `/connect` sync stream.
     if (context.source === "connect" && abortRun !== null) {
@@ -737,7 +754,7 @@ function ChatPage(props: {
   };
 
   const connectLive = async () => {
-    if (!threadId() || abortConnect) return;
+    if (disposed || !threadId() || abortConnect) return;
     const abort = new AbortController();
     abortConnect = abort;
     const context: StreamContext = {
@@ -762,10 +779,11 @@ function ChatPage(props: {
           }),
         },
       );
+      if (disposed || abort.signal.aborted) return;
       if (!response.ok) throw new Error(`接入同步 HTTP ${response.status}`);
       await consumeSse(response, abort, context, false);
     } catch (cause) {
-      if (!abort.signal.aborted) {
+      if (!disposed && !abort.signal.aborted) {
         notice.set(cause instanceof Error ? cause.message : String(cause));
       }
     } finally {
@@ -773,14 +791,18 @@ function ChatPage(props: {
     }
   };
 
-  const ensureChannel = async (): Promise<string> => {
+  const ensureChannel = async (signal?: AbortSignal): Promise<string> => {
     if (threadId()) return threadId();
     const body = await apiJson("/api/channels", {
       method: "POST",
       body: { agentIds: [props.agentId] },
+      ...(signal ? { signal } : {}),
     });
     const channel = asChannel(body.channel);
     if (!channel?.threadId) throw new Error("服务器没有返回会话。");
+    if (disposed || signal?.aborted) {
+      return channel.threadId;
+    }
     channelId.set(channel.id);
     threadId.set(channel.threadId);
     void markChannelRead(channel.id);
@@ -859,7 +881,7 @@ function ChatPage(props: {
     if (phase() !== "stopping") phase.set("running");
     let lastError: unknown = null;
     for (let attempt = 0; attempt < 3; attempt += 1) {
-      if (abort.signal.aborted) return;
+      if (disposed || abort.signal.aborted) return;
       try {
         await subscribeCommandEvents(tid, admission.commandId, abort);
         return;
@@ -867,13 +889,16 @@ function ChatPage(props: {
         lastError = cause;
       }
     }
-    void connectLive();
+    if (!disposed && !abort.signal.aborted) {
+      void connectLive();
+    }
     throw new Error(
       `连接中断，正在从会话快照恢复；这条消息已被服务器接纳，不要重发。${lastError instanceof Error ? ` ${lastError.message}` : ""}`,
     );
   };
 
   const send = async (overrideText?: string) => {
+    if (disposed) return;
     const fromDraft = overrideText === undefined;
     const text = (fromDraft ? draft() : overrideText).trim();
     if (!text || phase() !== "idle") return;
@@ -901,7 +926,8 @@ function ChatPage(props: {
     const abort = new AbortController();
     abortRun = abort;
     try {
-      const tid = await ensureChannel();
+      const tid = await ensureChannel(abort.signal);
+      if (disposed || abort.signal.aborted) return;
       const body = {
         agentId: props.agentId,
         input: {
@@ -983,21 +1009,22 @@ function ChatPage(props: {
         await recoverAdmittedRun(tid, admission, abort);
       }
     } catch (cause) {
-      if (!abort.signal.aborted) {
+      if (!disposed && !abort.signal.aborted) {
         error.set(cause instanceof Error ? cause.message : String(cause));
       }
     } finally {
       clearStopFallbackTimer();
       stopRequested = false;
       pendingUserMessage = null;
-      phase.set("idle");
+      if (!disposed) phase.set("idle");
       if (abortRun === abort) abortRun = null;
     }
   };
 
   const stop = async () => {
-    if (!threadId() || phase() !== "running") return;
+    if (disposed || !threadId() || phase() !== "running") return;
     const targetAbort = abortRun;
+    const targetRunGeneration = runGeneration;
     stopRequested = true;
     phase.set("stopping");
     try {
@@ -1008,34 +1035,62 @@ function ChatPage(props: {
       // CB-150: keep the SSE stream open so the server can flush `stopped-empty-reply:<runId>`
       // and the terminal event; only arm a safety timeout to release a wedged stream.
       if (
+        !disposed &&
         targetAbort &&
         abortRun === targetAbort &&
+        runGeneration === targetRunGeneration &&
         !targetAbort.signal.aborted
       ) {
         clearStopFallbackTimer();
         stopFallbackTimer = setTimeout(() => {
           stopFallbackTimer = undefined;
-          if (abortRun === targetAbort && !targetAbort.signal.aborted) {
+          if (
+            abortRun === targetAbort &&
+            runGeneration === targetRunGeneration &&
+            !targetAbort.signal.aborted
+          ) {
             targetAbort.abort();
           }
-          if (phase() === "stopping") {
+          if (
+            !disposed &&
+            runGeneration === targetRunGeneration &&
+            phase() === "stopping"
+          ) {
             stopRequested = false;
             phase.set("idle");
           }
         }, STOP_STREAM_TIMEOUT_MS);
-      } else if (phase() === "stopping") {
+      } else if (
+        !disposed &&
+        runGeneration === targetRunGeneration &&
+        phase() === "stopping"
+      ) {
         stopRequested = false;
         phase.set("idle");
       }
     } catch (cause) {
-      stopRequested = false;
-      error.set(cause instanceof Error ? cause.message : String(cause));
-      phase.set(abortRun && !abortRun.signal.aborted ? "running" : "idle");
+      if (disposed) return;
+      if (
+        targetAbort &&
+        abortRun === targetAbort &&
+        runGeneration === targetRunGeneration
+      ) {
+        stopRequested = false;
+        error.set(cause instanceof Error ? cause.message : String(cause));
+        phase.set(!targetAbort.signal.aborted ? "running" : "idle");
+      } else if (
+        runGeneration === targetRunGeneration &&
+        phase() === "stopping"
+      ) {
+        stopRequested = false;
+        error.set(cause instanceof Error ? cause.message : String(cause));
+        phase.set("idle");
+      }
     }
   };
 
   const retryStoppedNotice = (noticeId: string) => {
-    if (phase() !== "idle") return;
+    if (disposed || phase() !== "idle") return;
     const prompt = retryPromptForStoppedNotice(messages(), noticeId);
     if (!prompt) return;
     void send(prompt);
@@ -1049,12 +1104,17 @@ function ChatPage(props: {
           void markChannelRead(channelId());
         }
         if (threadId()) {
-          void loadInitial().finally(() => void connectLive());
+          void loadInitial().then((outcome) => {
+            if (disposed || outcome === "unauthorized") return;
+            void connectLive();
+          });
         }
       }
     });
     cleanup(() => {
+      disposed = true;
       clearStopFallbackTimer();
+      abortInitial?.abort();
       abortRun?.abort();
       abortConnect?.abort();
     });
