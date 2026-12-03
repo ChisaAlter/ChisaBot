@@ -1,5 +1,38 @@
 "use strict";
 
+/** 将字节数格式化为紧凑的 MB / KB 文本。 */
+function formatMegabytes(bytes) {
+  if (!Number.isFinite(bytes) || bytes < 0) return "";
+  const mb = bytes / (1024 * 1024);
+  if (mb >= 100) return mb.toFixed(0);
+  return mb.toFixed(1);
+}
+
+function formatTransferRate(bytesPerSecond) {
+  if (!Number.isFinite(bytesPerSecond) || bytesPerSecond <= 0) return "";
+  if (bytesPerSecond >= 1024 * 1024) {
+    return `${(bytesPerSecond / (1024 * 1024)).toFixed(1)} MB/s`;
+  }
+  return `${Math.max(1, Math.round(bytesPerSecond / 1024))} KB/s`;
+}
+
+function formatDownloadDetail(info) {
+  const parts = [];
+  const transferred = Number(info?.transferred);
+  const total = Number(info?.total);
+  if (
+    Number.isFinite(transferred) &&
+    transferred >= 0 &&
+    Number.isFinite(total) &&
+    total > 0
+  ) {
+    parts.push(`${formatMegabytes(transferred)} / ${formatMegabytes(total)} MB`);
+  }
+  const speed = formatTransferRate(Number(info?.bytesPerSecond));
+  if (speed) parts.push(speed);
+  return parts.join(" · ");
+}
+
 /**
  * 把更新器状态映射为更新页面的唯一展示模型（纯函数，单测可直接校验）。
  */
@@ -53,9 +86,9 @@ function deriveUpdateView(info) {
       action: "正在更新",
       brand: "ChisaBot",
       subtitle: "你的机器人全程继续运行",
-      progressMode: "determinate",
+      progressMode: "indeterminate",
       percent: 0,
-      percentText: "0%",
+      percentText: "正在准备下载…",
       actionKind: "none",
       primaryLabel: "",
       fullInstall,
@@ -64,6 +97,22 @@ function deriveUpdateView(info) {
   }
 
   if (status === "downloading") {
+    if (info?.connecting === true) {
+      return {
+        status,
+        action: "正在更新",
+        brand: "ChisaBot",
+        subtitle: "你的机器人全程继续运行",
+        progressMode: "indeterminate",
+        percent: 0,
+        percentText: "正在连接下载…",
+        actionKind: "none",
+        primaryLabel: "",
+        fullInstall,
+        downloadUrl,
+      };
+    }
+    const detail = formatDownloadDetail(info);
     return {
       status,
       action: "正在更新",
@@ -71,7 +120,7 @@ function deriveUpdateView(info) {
       subtitle: "你的机器人全程继续运行",
       progressMode: "determinate",
       percent,
-      percentText: `${rounded}%`,
+      percentText: detail ? `${rounded}% · ${detail}` : `${rounded}%`,
       actionKind: "none",
       primaryLabel: "",
       fullInstall,

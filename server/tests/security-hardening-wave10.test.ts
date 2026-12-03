@@ -54,6 +54,7 @@ import {
 import {
   createBoundedSseReader,
   createLiveConnectionRegistry,
+  liveDisconnectWsClose,
   createPerPrincipalQuota,
   MAX_SSE_BYTES,
   PrincipalQuotaExceededError,
@@ -1109,6 +1110,34 @@ describe("§2.3–§2.7 限流主体、Per-Principal 配额、吊销断活流、
     expect(closedEvents).toEqual(["ws:device_revoked"]);
     expect(registry.activeCount("device:dev-1")).toBe(0);
     expect(registry.activeCount("user:bob")).toBe(1);
+
+    const kinds: Array<{
+      reason?: string;
+      disconnectKind?: string;
+      wsClose: { code: number; reason: string };
+    }> = [];
+    registry.track("user:carol", {
+      kind: "ws",
+      close: (reason, disconnectKind) => {
+        kinds.push({
+          reason,
+          disconnectKind,
+          wsClose: liveDisconnectWsClose(reason, disconnectKind),
+        });
+      },
+    });
+    expect(registry.closeAll("shutdown")).toBe(2);
+    expect(kinds).toEqual([
+      {
+        reason: "shutdown",
+        disconnectKind: "shutdown",
+        wsClose: { code: 1001, reason: "shutdown" },
+      },
+    ]);
+    expect(liveDisconnectWsClose("device_revoked", "revoked")).toEqual({
+      code: 4401,
+      reason: "device_revoked",
+    });
   });
 
   test("stripProxyHeaders 剥离标准 hop-by-hop、Connection 点名字段与响应 set-cookie", () => {

@@ -62,6 +62,12 @@ export type PcUpdateState = {
   version?: string;
   /** 下载进度 0–100。 */
   percent?: number;
+  /** 已下载字节数。 */
+  transferred?: number;
+  /** 安装包总字节数。 */
+  total?: number;
+  /** 当前下载速率（字节/秒）。 */
+  bytesPerSecond?: number;
   checkedAt?: string;
   error?: string;
   /** 这个构建是否启用更新验签（内置了更新公钥）。false = 自建版没配公钥，只校验 sha512；旧客户端不报这一项。 */

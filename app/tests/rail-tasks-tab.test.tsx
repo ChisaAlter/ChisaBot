@@ -20,6 +20,8 @@ import {
 import { act, cleanup, render } from "@testing-library/react";
 import { TasksRailCard } from "@/components/panels/tasks-rail-card";
 import { TaskCenterProvider } from "@/components/task-center/task-center-provider";
+import { confirmationPageQueryOptions } from "@/lib/confirmations";
+import { workerKeys } from "@/lib/conversations/workers";
 import { taskCenterKeys } from "@/lib/task-center-api";
 import { type WorkflowLibrary, workflowKeys } from "@/lib/workflows";
 import type { TaskCenterSnapshot } from "../../shared/task-center";
@@ -420,6 +422,11 @@ describe("右栏「面板 | 任务 | 计算机」三选项卡与任务进度拆�
       mine: [],
       runs: [],
     });
+    queryClient.setQueryData(workerKeys.owner, []);
+    queryClient.setQueryData(
+      confirmationPageQueryOptions({ view: "actionable" }).queryKey,
+      { requests: [], nextCursor: null },
+    );
 
     const rootRoute = createRootRoute({
       component: () => (
@@ -495,6 +502,11 @@ describe("右栏「面板 | 任务 | 计算机」三选项卡与任务进度拆�
       mine: [],
       runs: [],
     });
+    queryClient.setQueryData(workerKeys.owner, []);
+    queryClient.setQueryData(
+      confirmationPageQueryOptions({ view: "actionable" }).queryKey,
+      { requests: [], nextCursor: null },
+    );
 
     const rootRoute = createRootRoute({
       component: () => (

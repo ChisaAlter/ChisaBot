@@ -29,7 +29,10 @@ import { createImService } from "../src/im/service";
 import { createLinkPreviews, type PreviewFetch } from "../src/link-preview/service";
 import { createSchedules } from "../src/schedules/service";
 import { createTaskCenter } from "../src/task-center/service";
-import { createWorkerService } from "../src/workers/service";
+import {
+  createWorkerService,
+  type WorkerStatus,
+} from "../src/workers/service";
 
 const TEST_USER: MiddlewareHandler<{ Variables: AppVariables }> = async (
   c,
@@ -563,6 +566,1157 @@ describe("workers recovery skips redundant UPDATE when status is unchanged", () 
     await service.cancel("thr-parent", workerId, "user-1", { quiet: true });
     expect(durableStatus).toBe("waiting");
     expect(statusUpdates).toEqual([]);
+  });
+
+  test("pump() 原子领取 queued 后若被并发取消，launch() 绝不覆盖 cancelled 或启动执行", async () => {
+    const workerId = "wrk-race-1";
+    let workerStatus: "queued" | "running" | "cancelled" = "queued";
+    let claimSql = "";
+    const updateSqls: string[] = [];
+    let observeCalls = 0;
+    let runTurnCalls = 0;
+
+    const database = {
+      $client: {
+        unsafe: async (sql: string, _params: unknown[] = []) => {
+          if (sql.includes("FROM chisabot_workers WHERE status IN ('running','waiting')")) {
+            return [];
+          }
+          if (sql.includes("FROM chisabot_workers WHERE status = 'queued'")) {
+            return workerStatus === "queued"
+              ? [
+                  {
+                    id: workerId,
+                    owner_user_id: "user-1",
+                    parent_thread_id: "thr-parent",
+                    agent_id: "bot-1",
+                    thread_id: "thr-worker-race",
+                    title: "竞态任务",
+                    task: "检查状态",
+                    status: "queued",
+                    plan: [{ text: "第一步", status: "current" }],
+                    step: null,
+                    result: null,
+                    error: null,
+                    result_message_id: null,
+                    created_at: new Date(),
+                    started_at: null,
+                    finished_at: null,
+                    updated_at: new Date(),
+                  },
+                ]
+              : [];
+          }
+          if (sql.includes("GROUP BY owner_user_id")) {
+            return [];
+          }
+          if (sql.startsWith("UPDATE chisabot_workers")) {
+            updateSqls.push(sql);
+            if (sql.includes("WHERE id = $1 AND status = 'queued'")) {
+              claimSql = sql;
+              if (workerStatus === "queued") {
+                // 模拟刚原子领取成功瞬间，另一实例并发取消该任务
+                workerStatus = "cancelled";
+                return [{ id: workerId }];
+              }
+              return [];
+            }
+            if (sql.includes("WHERE id = $1 AND status = 'running'")) {
+              if (workerStatus === "running") {
+                return [{ id: workerId }];
+              }
+              return [];
+            }
+            workerStatus = "running";
+            return [{ id: workerId }];
+          }
+          return [];
+        },
+      },
+    } as unknown as Database;
+
+    const service = createWorkerService({
+      database,
+      inbox: {
+        enqueue: async () => ({
+          id: "inb-race",
+          threadId: "thr-parent",
+          ownerUserId: "user-1",
+          message: {} as never,
+          status: "queued",
+          createdAt: "",
+        }),
+      } as never,
+      control: {
+        isActive: () => false,
+        stop: async () => true,
+        steer: async () => true,
+        observe: () => {
+          observeCalls += 1;
+          return () => {};
+        },
+      } as never,
+      runTurn: async () => {
+        runTurnCalls += 1;
+        return { replyText: "should not run" };
+      },
+    });
+
+    await service.recover();
+    await sleep(40);
+
+    expect(claimSql).toContain("started_at");
+    expect(claimSql).toContain("step = $2");
+    expect(claimSql).toContain("WHERE id = $1 AND status = 'queued'");
+    expect(
+      updateSqls.some(
+        (q) =>
+          q.includes("SET status = 'running'") &&
+          !q.includes("AND status = 'queued'"),
+      ),
+    ).toBe(false);
+    expect(workerStatus).toBe("cancelled");
+    expect(observeCalls).toBe(0);
+    expect(runTurnCalls).toBe(0);
+  });
+
+  test("launch() 校验查询抛错时不卡死 running，正常走 failed 收尾并保留 cancelled 优先级", async () => {
+    for (const cancelledAtCatch of [false, true]) {
+      const workerId = `wrk-err-${String(cancelledAtCatch)}`;
+      let workerStatus: "queued" | "running" | "failed" | "cancelled" =
+        "queued";
+      let deliverCount = 0;
+      let runTurnCalls = 0;
+
+      const database = {
+        $client: {
+          unsafe: async (sql: string, params: unknown[] = []) => {
+            if (
+              sql.includes(
+                "FROM chisabot_workers WHERE status IN ('running','waiting')",
+              )
+            ) {
+              return [];
+            }
+            if (sql.includes("FROM chisabot_workers WHERE status = 'queued'")) {
+              return workerStatus === "queued"
+                ? [
+                    {
+                      id: workerId,
+                      owner_user_id: "user-1",
+                      parent_thread_id: "thr-parent",
+                      agent_id: "bot-1",
+                      thread_id: `thr-${workerId}`,
+                      title: "抛错任务",
+                      task: "检查抛错收尾",
+                      status: "queued",
+                      plan: [],
+                      step: null,
+                      result: null,
+                      error: null,
+                      result_message_id: null,
+                      created_at: new Date(),
+                      started_at: null,
+                      finished_at: null,
+                      updated_at: new Date(),
+                    },
+                  ]
+                : [];
+            }
+            if (sql.includes("GROUP BY owner_user_id")) {
+              return [];
+            }
+            if (sql === "SELECT * FROM chisabot_workers WHERE id = $1") {
+              return [
+                {
+                  id: workerId,
+                  owner_user_id: "user-1",
+                  parent_thread_id: "thr-parent",
+                  agent_id: "bot-1",
+                  thread_id: `thr-${workerId}`,
+                  title: "抛错任务",
+                  task: "检查抛错收尾",
+                  status: workerStatus,
+                  plan: [],
+                  step: null,
+                  result: null,
+                  error: "db check boom",
+                  result_message_id: null,
+                  created_at: new Date(),
+                  started_at: new Date(),
+                  finished_at: null,
+                  updated_at: new Date(),
+                },
+              ];
+            }
+            if (
+              sql.startsWith("UPDATE chisabot_workers") &&
+              sql.includes("WHERE id = $1 AND status = 'queued'")
+            ) {
+              workerStatus = "running";
+              return [{ id: workerId }];
+            }
+            if (
+              sql.startsWith("UPDATE chisabot_workers") &&
+              sql.includes("WHERE id = $1 AND status = 'running'")
+            ) {
+              if (cancelledAtCatch) {
+                workerStatus = "cancelled";
+              }
+              throw new Error("db check boom");
+            }
+            if (
+              sql.startsWith("UPDATE chisabot_workers SET status = $2") &&
+              sql.includes("WHERE id = $1 AND status IN ('queued', 'running', 'waiting')")
+            ) {
+              if (workerStatus === "running" || workerStatus === "queued") {
+                workerStatus = params[1] as "failed";
+                return [
+                  {
+                    id: workerId,
+                    owner_user_id: "user-1",
+                    parent_thread_id: "thr-parent",
+                    agent_id: "bot-1",
+                    thread_id: `thr-${workerId}`,
+                    title: "抛错任务",
+                    task: "检查抛错收尾",
+                    status: workerStatus,
+                    plan: [],
+                    step: null,
+                    result: null,
+                    error: String(params[3] ?? ""),
+                    result_message_id: null,
+                    created_at: new Date(),
+                    started_at: new Date(),
+                    finished_at: new Date(),
+                    updated_at: new Date(),
+                  },
+                ];
+              }
+              return [];
+            }
+            return [];
+          },
+        },
+      } as unknown as Database;
+
+      const service = createWorkerService({
+        database,
+        agentOfThread: async () => "bot-1",
+        inbox: {
+          enqueue: async () => {
+            deliverCount += 1;
+            return {
+              id: `inb-${workerId}`,
+              threadId: "thr-parent",
+              ownerUserId: "user-1",
+              message: {} as never,
+              status: "queued",
+              createdAt: "",
+            };
+          },
+          withdraw: async () => {},
+        } as never,
+        control: {
+          isActive: () => false,
+          stop: async () => true,
+          steer: async () => true,
+          observe: () => () => {},
+        } as never,
+        runTurn: async () => {
+          runTurnCalls += 1;
+          return { replyText: "should not run" };
+        },
+        deliverTurn: async () => {
+          deliverCount += 1;
+          return { replyText: "delivered" };
+        },
+      });
+
+      await service.recover();
+      await sleep(40);
+
+      expect(runTurnCalls).toBe(0);
+      if (cancelledAtCatch) {
+        expect(workerStatus).toBe("cancelled");
+        expect(deliverCount).toBe(0);
+      } else {
+        expect(workerStatus).toBe("failed");
+        expect(deliverCount).toBe(1);
+      }
+    }
+  });
+
+  test("launch() 校验查询挂起期间同实例 cancel() 立即生效，不注册 observe 或运行", async () => {
+    const workerId = "wrk-same-proc-cancel";
+    let workerStatus: "queued" | "running" | "cancelled" = "queued";
+    let resolveVerify!: (rows: { id: string }[]) => void;
+    let verifyStarted!: () => void;
+    const verifyStartedPromise = new Promise<void>((res) => {
+      verifyStarted = res;
+    });
+    let observeCalls = 0;
+    let runTurnCalls = 0;
+
+    const database = {
+      $client: {
+        unsafe: async (sql: string) => {
+          if (
+            sql.includes(
+              "FROM chisabot_workers WHERE status IN ('running','waiting')",
+            )
+          ) {
+            return [];
+          }
+          if (sql.includes("FROM chisabot_workers WHERE status = 'queued'")) {
+            return workerStatus === "queued"
+              ? [
+                  {
+                    id: workerId,
+                    owner_user_id: "user-1",
+                    parent_thread_id: "thr-parent",
+                    agent_id: "bot-1",
+                    thread_id: "thr-same-proc",
+                    title: "挂起取消任务",
+                    task: "check abort",
+                    status: "queued",
+                    plan: [],
+                    step: null,
+                    result: null,
+                    error: null,
+                    result_message_id: null,
+                    created_at: new Date(),
+                    started_at: null,
+                    finished_at: null,
+                    updated_at: new Date(),
+                  },
+                ]
+              : [];
+          }
+          if (sql.includes("GROUP BY owner_user_id")) {
+            return [];
+          }
+          if (sql === "SELECT * FROM chisabot_workers WHERE id = $1") {
+            return [
+              {
+                id: workerId,
+                owner_user_id: "user-1",
+                parent_thread_id: "thr-parent",
+                agent_id: "bot-1",
+                thread_id: "thr-same-proc",
+                title: "挂起取消任务",
+                task: "check abort",
+                status: workerStatus,
+                plan: [],
+                step: null,
+                result: null,
+                error: null,
+                result_message_id: null,
+                created_at: new Date(),
+                started_at: null,
+                finished_at: null,
+                updated_at: new Date(),
+              },
+            ];
+          }
+          if (
+            sql.startsWith("UPDATE chisabot_workers") &&
+            sql.includes("WHERE id = $1 AND status = 'queued'")
+          ) {
+            workerStatus = "running";
+            return [{ id: workerId }];
+          }
+          if (
+            sql.startsWith("UPDATE chisabot_workers") &&
+            sql.includes("WHERE id = $1 AND status = 'running'")
+          ) {
+            verifyStarted();
+            return new Promise<{ id: string }[]>((res) => {
+              resolveVerify = res;
+            });
+          }
+          if (sql.startsWith("UPDATE chisabot_workers SET status = 'cancelled'")) {
+            workerStatus = "cancelled";
+            return [
+              {
+                id: workerId,
+                owner_user_id: "user-1",
+                parent_thread_id: "thr-parent",
+                agent_id: "bot-1",
+                thread_id: "thr-same-proc",
+                title: "挂起取消任务",
+                task: "check abort",
+                status: "cancelled",
+                plan: [],
+                step: null,
+                result: null,
+                error: null,
+                result_message_id: null,
+                created_at: new Date(),
+                started_at: null,
+                finished_at: new Date(),
+                updated_at: new Date(),
+              },
+            ];
+          }
+          return [];
+        },
+      },
+    } as unknown as Database;
+
+    const service = createWorkerService({
+      database,
+      inbox: {
+        enqueue: async () => ({
+          id: "inb-cancel",
+          threadId: "thr-parent",
+          ownerUserId: "user-1",
+          message: {} as never,
+          status: "queued",
+          createdAt: "",
+        }),
+      } as never,
+      control: {
+        isActive: () => false,
+        stop: async () => true,
+        steer: async () => true,
+        observe: () => {
+          observeCalls += 1;
+          return () => {};
+        },
+      } as never,
+      runTurn: async () => {
+        runTurnCalls += 1;
+        return { replyText: "should not run" };
+      },
+    });
+
+    await service.recover();
+    await verifyStartedPromise;
+    await service.cancel("thr-parent", workerId, "user-1", { quiet: true });
+    resolveVerify([{ id: workerId }]);
+    await sleep(30);
+
+    expect(workerStatus).toBe("cancelled");
+    expect(observeCalls).toBe(0);
+    expect(runTurnCalls).toBe(0);
+  });
+
+  test("并发触发多个 pump() 时同步互斥，严格遵守单用户 PER_USER_RUNNING=5 上限", async () => {
+    const rows = Array.from({ length: 10 }, (_, idx) => ({
+      id: `wrk-quota-${idx}`,
+      owner_user_id: "user-1",
+      parent_thread_id: "thr-parent",
+      agent_id: "bot-1",
+      thread_id: `thr-quota-${idx}`,
+      title: `任务${idx}`,
+      task: "work",
+      status: "queued" as "queued" | "running" | "done" | "cancelled",
+      plan: [],
+      step: null as string | null,
+      result: null as string | null,
+      error: null as string | null,
+      result_message_id: null as string | null,
+      created_at: new Date(1700000000000 + idx * 1000),
+      started_at: null as Date | null,
+      finished_at: null as Date | null,
+      updated_at: new Date(),
+    }));
+    const pendingTurns: Array<() => void> = [];
+
+    const database = {
+      $client: {
+        unsafe: async (sql: string, params: unknown[] = []) => {
+          if (
+            sql.includes(
+              "FROM chisabot_workers WHERE status IN ('running','waiting')",
+            )
+          ) {
+            return [];
+          }
+          if (sql.includes("FROM chisabot_workers WHERE status = 'queued'")) {
+            return rows.filter((r) => r.status === "queued");
+          }
+          if (sql.includes("GROUP BY owner_user_id")) {
+            const runningCount = rows.filter(
+              (r) => r.status === "running",
+            ).length;
+            return runningCount > 0
+              ? [{ owner_user_id: "user-1", n: runningCount }]
+              : [];
+          }
+          if (
+            sql.startsWith("UPDATE chisabot_workers") &&
+            sql.includes("WHERE id = $1 AND status = 'queued'")
+          ) {
+            const target = rows.find(
+              (r) => r.id === params[0] && r.status === "queued",
+            );
+            if (!target) return [];
+            target.status = "running";
+            return [{ id: target.id }];
+          }
+          if (
+            sql.startsWith("UPDATE chisabot_workers") &&
+            sql.includes("WHERE id = $1 AND status = 'running'")
+          ) {
+            const target = rows.find(
+              (r) => r.id === params[0] && r.status === "running",
+            );
+            return target ? [{ id: target.id }] : [];
+          }
+          if (sql.startsWith("UPDATE chisabot_workers SET status = $2")) {
+            const target = rows.find((r) => r.id === params[0]);
+            if (target) target.status = params[1] as "done";
+            return target ? [target] : [];
+          }
+          return [];
+        },
+      },
+    } as unknown as Database;
+
+    const service = createWorkerService({
+      database,
+      agentOfThread: async () => "bot-1",
+      inbox: {
+        enqueue: async () => ({
+          id: "inb-q",
+          threadId: "thr-parent",
+          ownerUserId: "user-1",
+          message: {} as never,
+          status: "queued",
+          createdAt: "",
+        }),
+        withdraw: async () => {},
+      } as never,
+      control: {
+        isActive: () => false,
+        stop: async () => true,
+        steer: async () => true,
+        observe: () => () => {},
+      } as never,
+      runTurn: async () =>
+        new Promise<{ replyText: string }>((resolve) => {
+          pendingTurns.push(() => resolve({ replyText: "ok" }));
+        }),
+      deliverTurn: async () => ({ replyText: "delivered" }),
+    });
+
+    try {
+      await Promise.all([
+        service.recover(),
+        service.recover(),
+        service.recover(),
+      ]);
+      await sleep(40);
+
+      const runningCount = rows.filter((r) => r.status === "running").length;
+      const queuedCount = rows.filter((r) => r.status === "queued").length;
+      expect(runningCount).toBe(5);
+      expect(queuedCount).toBe(5);
+      expect(pendingTurns.length).toBe(5);
+    } finally {
+      for (const rowItem of rows) {
+        rowItem.status = "cancelled";
+      }
+      for (const finishTurn of pendingTurns) finishTurn();
+      await sleep(20);
+    }
+  });
+
+  test("launch 校验与 finish 连续失败后保留待收尾归属，恢复可写时自动终态收尾且仅交付一次（不覆盖 cancelled）", async () => {
+    for (const cancelledBeforeRecovery of [false, true]) {
+      const workerId = `wrk-double-fail-${String(cancelledBeforeRecovery)}`;
+      let workerStatus: "queued" | "running" | "failed" | "cancelled" =
+        "queued";
+      let finishOutage = true;
+      let finishAttempts = 0;
+      const deliveredRoutines: string[] = [];
+      let statusAtFirstFinishFailure: string | null = null;
+      let queuedSiblingLaunched = false;
+
+      const makeRow = (id: string, status: WorkerStatus) => ({
+        id,
+        owner_user_id: "user-1",
+        parent_thread_id: "thr-parent",
+        agent_id: "bot-1",
+        thread_id: `thr-${id}`,
+        title: "连续异常测试",
+        task: "recover cleanly",
+        status,
+        plan: [],
+        step: null,
+        result: null,
+        error: null,
+        result_message_id: null,
+        created_at: new Date(),
+        started_at: new Date(),
+        finished_at: null,
+        updated_at: new Date(),
+      });
+
+      const database = {
+        $client: {
+          unsafe: async (sql: string, params: unknown[] = []) => {
+            if (
+              sql.includes(
+                "FROM chisabot_workers WHERE status IN ('running','waiting')",
+              )
+            ) {
+              return workerStatus === "running"
+                ? [makeRow(workerId, "running")]
+                : [];
+            }
+            if (sql.includes("FROM chisabot_workers WHERE status = 'queued'")) {
+              if (workerStatus === "queued") return [makeRow(workerId, "queued")];
+              if (!cancelledBeforeRecovery && workerStatus === "failed" && !queuedSiblingLaunched) {
+                return [makeRow("wrk-sibling-after-free", "queued")];
+              }
+              return [];
+            }
+            if (sql.includes("GROUP BY owner_user_id")) {
+              return workerStatus === "running"
+                ? [{ owner_user_id: "user-1", n: 1 }]
+                : [];
+            }
+            if (sql === "SELECT * FROM chisabot_workers WHERE id = $1") {
+              return [makeRow(workerId, workerStatus)];
+            }
+            if (
+              sql.startsWith("UPDATE chisabot_workers") &&
+              sql.includes("WHERE id = $1 AND status = 'queued'")
+            ) {
+              if (params[0] === workerId && workerStatus === "queued") {
+                workerStatus = "running";
+                return [{ id: workerId }];
+              }
+              if (params[0] === "wrk-sibling-after-free") {
+                queuedSiblingLaunched = true;
+                return [{ id: "wrk-sibling-after-free" }];
+              }
+              return [];
+            }
+            if (
+              sql.startsWith("UPDATE chisabot_workers") &&
+              sql.includes("WHERE id = $1 AND status = 'running'")
+            ) {
+              if (params[0] === workerId) {
+                throw new Error("verify boom");
+              }
+              return [{ id: String(params[0]) }];
+            }
+            if (sql.startsWith("UPDATE chisabot_workers SET status = $2")) {
+              if (params[0] === workerId) {
+                finishAttempts += 1;
+                if (finishOutage) {
+                  statusAtFirstFinishFailure = workerStatus;
+                  throw new Error("finish db outage");
+                }
+                if (workerStatus === "running" || workerStatus === "queued") {
+                  workerStatus = params[1] as "failed";
+                  return [makeRow(workerId, workerStatus)];
+                }
+                return [];
+              }
+              return [makeRow(String(params[0]), "done")];
+            }
+            return [];
+          },
+        },
+      } as unknown as Database;
+
+      const service = createWorkerService({
+        database,
+        pumpRetryDelayMs: 25,
+        isAdmissionClosed: async () => false,
+        agentOfThread: async () => "bot-1",
+        inbox: {
+          enqueue: async (item: { message?: { id?: string } }) => {
+            deliveredRoutines.push(String(item?.message?.id ?? ""));
+            return {
+              id: `inb-${workerId}`,
+              threadId: "thr-parent",
+              ownerUserId: "user-1",
+              message: {} as never,
+              status: "queued",
+              createdAt: "",
+            };
+          },
+          withdraw: async () => {},
+        } as never,
+        control: {
+          isActive: () => false,
+          stop: async () => true,
+          steer: async () => true,
+          observe: () => () => {},
+        } as never,
+        runTurn: async () => ({ replyText: "sibling ran" }),
+        deliverTurn: async (input: { routineId?: string }) => {
+          deliveredRoutines.push(String(input.routineId ?? ""));
+          return { replyText: "delivered" };
+        },
+      });
+
+      await service.recover();
+      for (let i = 0; i < 40 && finishAttempts === 0; i++) {
+        await sleep(10);
+      }
+      expect(finishAttempts).toBeGreaterThanOrEqual(1);
+      expect(statusAtFirstFinishFailure).toBe("running");
+      expect(
+        deliveredRoutines.filter((r) => r === `worker:${workerId}`),
+      ).toHaveLength(0);
+
+      // 恢复数据库可写（若并发已取消则保持 cancelled）
+      if (cancelledBeforeRecovery) {
+        workerStatus = "cancelled";
+      }
+      const attemptsBeforeRecovery = finishAttempts;
+      finishOutage = false;
+
+      for (
+        let i = 0;
+        i < 80 &&
+        (cancelledBeforeRecovery
+          ? finishAttempts <= attemptsBeforeRecovery
+          : workerStatus === "running");
+        i++
+      ) {
+        await sleep(10);
+      }
+      await sleep(30);
+
+      if (cancelledBeforeRecovery) {
+        expect(workerStatus).toBe("cancelled");
+        expect(
+          deliveredRoutines.filter((r) => r === `worker:${workerId}`),
+        ).toHaveLength(0);
+      } else {
+        expect(workerStatus).toBe("failed");
+        expect(
+          deliveredRoutines.filter((r) => r === `worker:${workerId}`),
+        ).toHaveLength(1);
+        expect(queuedSiblingLaunched).toBe(true);
+        // 再次 recover() 不得重复交付
+        await service.recover();
+        await sleep(20);
+        expect(
+          deliveredRoutines.filter((r) => r === `worker:${workerId}`),
+        ).toHaveLength(1);
+      }
+    }
+  });
+
+  test("pump() 扫描挂起期间二次唤醒在首次失败后自动补扫，且维护探测失败严格拒绝准入（0 unhandledRejection）", async () => {
+    const rejections: unknown[] = [];
+    const onRejection = (reason: unknown) => {
+      rejections.push(reason);
+    };
+    process.on("unhandledRejection", onRejection);
+    try {
+      let workerStatus: WorkerStatus = "queued";
+      let queuedScanCalls = 0;
+      let runTurnCalls = 0;
+      let firstScanEntered!: () => void;
+      const firstScanEnteredPromise = new Promise<void>((res) => {
+        firstScanEntered = res;
+      });
+      let rejectFirstScan!: (err: Error) => void;
+      const firstScanControlPromise = new Promise<never>((_res, rej) => {
+        rejectFirstScan = rej;
+      });
+
+      const makeRow = (status: WorkerStatus) => ({
+        id: "wrk-repump",
+        owner_user_id: "user-1",
+        parent_thread_id: "thr-parent",
+        agent_id: "bot-1",
+        thread_id: "thr-repump",
+        title: "补扫任务",
+        task: "re-scan after failure",
+        status,
+        plan: [],
+        step: null,
+        result: null,
+        error: null,
+        result_message_id: null,
+        created_at: new Date(),
+        started_at: null,
+        finished_at: null,
+        updated_at: new Date(),
+      });
+
+      const database = {
+        $client: {
+          unsafe: async (sql: string) => {
+            if (
+              sql.includes(
+                "FROM chisabot_workers WHERE status IN ('running','waiting')",
+              )
+            ) {
+              return [];
+            }
+            if (sql.includes("FROM chisabot_workers WHERE status = 'queued'")) {
+              queuedScanCalls += 1;
+              if (queuedScanCalls === 1) {
+                firstScanEntered();
+                return firstScanControlPromise;
+              }
+              return workerStatus === "queued" ? [makeRow("queued")] : [];
+            }
+            if (sql.includes("GROUP BY owner_user_id")) {
+              return [];
+            }
+            if (
+              sql.startsWith("UPDATE chisabot_workers") &&
+              sql.includes("WHERE id = $1 AND status = 'queued'")
+            ) {
+              workerStatus = "running";
+              return [{ id: "wrk-repump" }];
+            }
+            if (
+              sql.startsWith("UPDATE chisabot_workers") &&
+              sql.includes("WHERE id = $1 AND status = 'running'")
+            ) {
+              return [{ id: "wrk-repump" }];
+            }
+            if (sql.startsWith("UPDATE chisabot_workers SET status = $2")) {
+              workerStatus = "done";
+              return [makeRow("done")];
+            }
+            return [];
+          },
+        },
+      } as unknown as Database;
+
+      const service = createWorkerService({
+        database,
+        pumpRetryDelayMs: 25,
+        isAdmissionClosed: async () => false,
+        agentOfThread: async () => "bot-1",
+        inbox: {
+          enqueue: async () => ({
+            id: "inb-repump",
+            threadId: "thr-parent",
+            ownerUserId: "user-1",
+            message: {} as never,
+            status: "queued",
+            createdAt: "",
+          }),
+          withdraw: async () => {},
+        } as never,
+        control: {
+          isActive: () => false,
+          stop: async () => true,
+          steer: async () => true,
+          observe: () => () => {},
+        } as never,
+        runTurn: async () => {
+          runTurnCalls += 1;
+          return { replyText: "ok" };
+        },
+        deliverTurn: async () => ({ replyText: "delivered" }),
+      });
+
+      const p1 = service.recover();
+      await firstScanEnteredPromise;
+      // 首次扫描挂起期间发出第二次唤醒：置位 repumpRequested
+      const p2 = service.recover();
+      // 首次扫描失败
+      rejectFirstScan(new Error("queued scan failed"));
+      await Promise.all([p1, p2]);
+
+      // 等待自动延迟补扫（25ms）执行完毕
+      for (let i = 0; i < 60 && runTurnCalls === 0; i++) {
+        await sleep(10);
+      }
+      await sleep(30);
+
+      expect(queuedScanCalls).toBeGreaterThanOrEqual(2);
+      expect(runTurnCalls).toBe(1);
+      expect(workerStatus).toBe("done");
+      expect(rejections).toEqual([]);
+
+      // 维护探测异常时严格 fail-closed，不领取 queued 任务且不产生 unhandledRejection
+      let failClosedClaims = 0;
+      const probeFailService = createWorkerService({
+        database: {
+          $client: {
+            unsafe: async (sql: string) => {
+              if (sql.includes("WHERE id = $1 AND status = 'queued'")) {
+                failClosedClaims += 1;
+              }
+              if (sql.includes("FROM chisabot_workers WHERE status = 'queued'")) {
+                return [makeRow("queued")];
+              }
+              return [];
+            },
+          },
+        } as unknown as Database,
+        pumpRetryDelayMs: 60_000,
+        isAdmissionClosed: async () => {
+          throw new Error("maintenance probe down");
+        },
+        agentOfThread: async () => "bot-1",
+        inbox: { enqueue: async () => ({}) as never, withdraw: async () => {} } as never,
+        control: { isActive: () => false, stop: async () => true, steer: async () => true } as never,
+        runTurn: async () => ({ replyText: "should not run" }),
+      });
+      await probeFailService.recover();
+      await sleep(30);
+      expect(failClosedClaims).toBe(0);
+      expect(rejections).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", onRejection);
+    }
+  });
+
+  test("审批恢复终态写入失败后自动入队延迟重试，释放额度唤醒排队任务且仅交付一次（不覆盖 cancelled）", async () => {
+    for (const cancelledBeforeRetry of [false, true]) {
+      const workerId = `wrk-approve-recover-${String(cancelledBeforeRetry)}`;
+      const siblingId = `wrk-after-approve-${String(cancelledBeforeRetry)}`;
+      let workerStatus: WorkerStatus = "waiting";
+      let siblingStatus: WorkerStatus = "queued";
+      const staleInitialPlan = [
+        { text: "审批前旧步骤", status: "current" as const },
+      ];
+      let dbPlan: Array<{ text: string; status: string }> =
+        staleInitialPlan;
+      let finishOutage = true;
+      let finishAttempts = 0;
+      const finishPlanParams: Array<unknown> = [];
+      let siblingRuns = 0;
+      const deliveredRoutines: string[] = [];
+
+      const makeRow = (
+        id: string,
+        status: WorkerStatus,
+        result: string | null = null,
+        planSnapshot: Array<{ text: string; status: string }> = id === workerId
+          ? dbPlan
+          : [],
+      ) => ({
+        id,
+        owner_user_id: "user-1",
+        parent_thread_id: "thr-parent",
+        agent_id: "bot-1",
+        thread_id: `thr-${id}`,
+        title: "审批恢复任务",
+        task: "approve recovery",
+        status,
+        plan: planSnapshot,
+        step: null,
+        result,
+        error: null,
+        result_message_id: null,
+        created_at: new Date(),
+        started_at: new Date(),
+        finished_at: null,
+        updated_at: new Date(),
+      });
+
+      const database = {
+        $client: {
+          unsafe: async (sql: string, params: unknown[] = []) => {
+            if (
+              sql.includes(
+                "FROM chisabot_workers WHERE status IN ('running','waiting')",
+              )
+            ) {
+              return workerStatus === "waiting" || workerStatus === "running"
+                ? [makeRow(workerId, workerStatus)]
+                : [];
+            }
+            if (sql.includes("FROM chisabot_local_runs r")) {
+              return [];
+            }
+            if (sql.includes("to_regclass('public.chisabot_dsh_runs')")) {
+              return [{ available: true }];
+            }
+            if (sql.includes("FROM chisabot_dsh_runs d")) {
+              // 模拟审批续跑期间 worker_plan 已通过 updatePlan() 把最新计划写入数据库
+              dbPlan = [{ text: "审批续跑新步骤", status: "done" }];
+              return [
+                {
+                  run_id: "run-approve-1",
+                  status: "finished",
+                  local_status: "finished",
+                  terminal: { type: "RUN_FINISHED" },
+                  initial_messages: [],
+                  projection_events: [{ messageId: "msg-approve-1" }],
+                  messages: [
+                    {
+                      id: "msg-approve-1",
+                      role: "assistant",
+                      content: "审批后完成",
+                    },
+                  ],
+                },
+              ];
+            }
+            if (sql.includes("FROM chisabot_workers WHERE status = 'queued'")) {
+              return siblingStatus === "queued"
+                ? [makeRow(siblingId, "queued")]
+                : [];
+            }
+            if (sql.includes("GROUP BY owner_user_id")) {
+              // 占满 5 槽位中 4 个，仅当 waiting 任务脱离 active 后释放第 5 槽给排队任务
+              const busy =
+                4 +
+                (workerStatus === "waiting" || workerStatus === "running"
+                  ? 1
+                  : 0) +
+                (siblingStatus === "running" ? 1 : 0);
+              return [{ owner_user_id: "user-1", n: busy }];
+            }
+            if (sql === "SELECT * FROM chisabot_workers WHERE id = $1") {
+              if (params[0] === workerId) {
+                return [makeRow(workerId, workerStatus)];
+              }
+              if (params[0] === siblingId) {
+                return [makeRow(siblingId, siblingStatus)];
+              }
+              return [];
+            }
+            if (
+              sql.startsWith("UPDATE chisabot_workers") &&
+              sql.includes("WHERE id = $1 AND status = 'queued'")
+            ) {
+              if (params[0] === siblingId && siblingStatus === "queued") {
+                siblingStatus = "running";
+                return [{ id: siblingId }];
+              }
+              return [];
+            }
+            if (
+              sql.startsWith("UPDATE chisabot_workers") &&
+              sql.includes("WHERE id = $1 AND status = 'running'")
+            ) {
+              if (params[0] === siblingId && siblingStatus === "running") {
+                return [{ id: siblingId }];
+              }
+              return [];
+            }
+            if (sql.startsWith("UPDATE chisabot_workers SET status = $2")) {
+              if (params[0] === workerId) {
+                finishAttempts += 1;
+                finishPlanParams.push(params[5] ?? null);
+                if (finishOutage) {
+                  throw new Error("recover finish outage");
+                }
+                if (workerStatus === "waiting" || workerStatus === "running") {
+                  if (typeof params[5] === "string") {
+                    dbPlan = JSON.parse(params[5]) as Array<{
+                      text: string;
+                      status: string;
+                    }>;
+                  }
+                  workerStatus = params[1] as WorkerStatus;
+                  return [
+                    makeRow(
+                      workerId,
+                      workerStatus,
+                      params[2] ? String(params[2]) : null,
+                      dbPlan,
+                    ),
+                  ];
+                }
+                return [];
+              }
+              if (params[0] === siblingId) {
+                siblingStatus = params[1] as WorkerStatus;
+                return [makeRow(siblingId, siblingStatus, "sibling ok")];
+              }
+              return [];
+            }
+            return [];
+          },
+        },
+      } as unknown as Database;
+
+      const service = createWorkerService({
+        database,
+        pumpRetryDelayMs: 15,
+        isAdmissionClosed: async () => false,
+        agentOfThread: async () => "bot-1",
+        inbox: {
+          enqueue: async (item: { message?: { id?: string } }) => {
+            deliveredRoutines.push(String(item?.message?.id ?? ""));
+            return {
+              id: `inb-${workerId}`,
+              threadId: "thr-parent",
+              ownerUserId: "user-1",
+              message: {} as never,
+              status: "queued",
+              createdAt: "",
+            };
+          },
+          withdraw: async () => {},
+        } as never,
+        control: {
+          isActive: () => false,
+          stop: async () => true,
+          steer: async () => true,
+          observe: () => () => {},
+        } as never,
+        runTurn: async () => {
+          siblingRuns += 1;
+          return { replyText: "sibling done" };
+        },
+        deliverTurn: async (input: { routineId?: string }) => {
+          deliveredRoutines.push(String(input.routineId ?? ""));
+          return { replyText: "delivered" };
+        },
+      });
+
+      await service.recover();
+      for (let i = 0; i < 40 && finishAttempts === 0; i++) {
+        await sleep(10);
+      }
+      expect(finishAttempts).toBeGreaterThanOrEqual(1);
+      expect(workerStatus).toBe("waiting");
+      expect(siblingRuns).toBe(0);
+      expect(
+        deliveredRoutines.filter((id) => id === `worker:${workerId}`),
+      ).toHaveLength(0);
+
+      // 不再手工调用 recover()：仅恢复数据库（或先并发取消），验证延迟补扫自动收敛
+      const attemptsBeforeRestore = finishAttempts;
+      if (cancelledBeforeRetry) {
+        workerStatus = "cancelled";
+      }
+      finishOutage = false;
+
+      for (
+        let i = 0;
+        i < 80 &&
+        (cancelledBeforeRetry
+          ? finishAttempts <= attemptsBeforeRestore
+          : siblingStatus !== "done");
+        i++
+      ) {
+        await sleep(10);
+      }
+      await sleep(30);
+
+      if (cancelledBeforeRetry) {
+        expect(workerStatus).toBe("cancelled");
+        expect(finishAttempts).toBeGreaterThanOrEqual(attemptsBeforeRestore + 1);
+        expect(
+          deliveredRoutines.filter((id) => id === `worker:${workerId}`),
+        ).toHaveLength(0);
+      } else {
+        expect(workerStatus).toBe("done");
+        expect(finishAttempts).toBeGreaterThanOrEqual(2);
+        expect(finishPlanParams.every((p) => p === null)).toBe(true);
+        expect(dbPlan).toEqual([{ text: "审批续跑新步骤", status: "done" }]);
+        expect(
+          deliveredRoutines.filter((id) => id === `worker:${workerId}`),
+        ).toHaveLength(1);
+        expect(siblingRuns).toBe(1);
+        expect(siblingStatus).toBe("done");
+      }
+    }
   });
 });
 

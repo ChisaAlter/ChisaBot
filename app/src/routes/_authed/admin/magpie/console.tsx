@@ -1,10 +1,11 @@
 import { IconExternalLink, IconRefresh } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { PageHeader } from "@/components/layout/page-shell";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/skyglass";
+import { useHideEmbeddedIframeLogout } from "@/hooks";
 import { MAGPIE_CONSOLE_PATH, magpieOverviewQueryOptions } from "@/lib/magpie";
 
 export const Route = createFileRoute("/_authed/admin/magpie/console")({
@@ -18,10 +19,11 @@ export const Route = createFileRoute("/_authed/admin/magpie/console")({
  */
 function MagpieConsolePage() {
   const overview = useQuery(magpieOverviewQueryOptions());
-  const frame = useRef<HTMLIFrameElement>(null);
+  const [frame, setFrame] = useState<HTMLIFrameElement | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [nonce, setNonce] = useState(0);
   const available = overview.data?.managementAvailable !== false;
+  useHideEmbeddedIframeLogout(frame, available);
 
   return (
     <div className="magpie-console flex min-h-0 flex-1 flex-col" data-slot="page-shell">
@@ -78,7 +80,7 @@ function MagpieConsolePage() {
             data-loaded={loaded || undefined}
             key={nonce}
             onLoad={() => setLoaded(true)}
-            ref={frame}
+            ref={setFrame}
             referrerPolicy="same-origin"
             src={MAGPIE_CONSOLE_PATH}
             title="Magpie 管理控制台"

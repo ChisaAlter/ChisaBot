@@ -191,14 +191,14 @@ test("更新窗口：主窗口最大化带 -8px 隐形边框时按显示器工�
 });
 
 test("更新窗口：窄屏/矮屏上夹取宽高并严格留在工作区内", () => {
-  const smallArea = { x: 100, y: 50, width: 800, height: 520 };
+  const smallArea = { x: 100, y: 50, width: 480, height: 420 };
   const b = computeUpdateWindowBounds({
-    chat: { x: 400, y: 100, width: 500, height: 480 },
+    chat: { x: 120, y: 80, width: 460, height: 390 },
     chatVisible: true,
     workArea: smallArea,
   });
-  assert.equal(b.width, 800 - 48);
-  assert.equal(b.height, 520 - 48);
+  assert.equal(b.width, 480 - 48);
+  assert.equal(b.height, 420 - 48);
   assert.ok(
     b.x >= smallArea.x && b.x + b.width <= smallArea.x + smallArea.width,
   );

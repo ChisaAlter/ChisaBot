@@ -51,6 +51,8 @@ const DEFAULTS = {
   spellcheck: true,
   /** 显式时区覆盖（IANA 时区如 Asia/Shanghai；留空跟随系统时区）。 */
   timezone: "",
+  /** 主聊天窗口位置与尺寸记忆（{ v: 1, normalBounds, maximized, displayId }）。 */
+  chatWindowBounds: null,
   /** 渲染进程出口域名白名单（除已配服务器与 loopback 外显式放行的域名或 *.domain.tld）。 */
   allowedEgressDomains: [],
 };

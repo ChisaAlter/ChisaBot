@@ -1,6 +1,9 @@
 import postgres from "postgres";
 import type { ReplyNotificationEvent } from "../../../shared/notifications";
-import { liveConnections } from "../security/http-hardening";
+import {
+  liveConnections,
+  type LiveDisconnectKind,
+} from "../security/http-hardening";
 
 /**
  * Live channel activity, from whoever ran an agent to everybody else in the channel.
@@ -52,6 +55,20 @@ export type ChannelActivityEvent = {
 /** "The roster you hold may be wrong." Carries no delta, because what was lost is not recoverable. */
 export type ChannelResyncEvent = { resync: true };
 
+/** 账号维度实时信号：通知前端确认审批或后台任务集合变化，替代高频轮询。 */
+export type AccountSignalKind = "confirmationsChanged" | "workersChanged";
+
+export type AccountSignalEvent =
+  | { confirmationsChanged: true }
+  | { workersChanged: true };
+
+export type ChannelAccountSignalEnvelope = {
+  accountSignal: {
+    userId: string;
+    kind: AccountSignalKind;
+  };
+};
+
 const RESYNC_PAYLOAD = JSON.stringify({
   resync: true,
 } satisfies ChannelResyncEvent);
@@ -71,7 +88,7 @@ export type ChannelEventHub = {
     userId: string,
     send: Send,
     deviceId?: string,
-    onClose?: (reason?: string) => void,
+    onClose?: (reason?: string, disconnectKind?: LiveDisconnectKind) => void,
   ): () => void;
   /** Fan one event out to this instance's own connections. */
   deliver(event: ChannelActivityEvent): void;
@@ -80,6 +97,8 @@ export type ChannelEventHub = {
     userId: string,
     notification: ReplyNotificationEvent,
   ): void;
+  /** 向某用户的活跃连接派发账号级状态变化信号（确认审批 / 后台任务）。 */
+  deliverAccountSignal?(userId: string, signal: AccountSignalEvent): void;
   /** Tell every connection to refetch. Everybody, because the lost events named their own members. */
   resyncAll(): void;
   connectionCount(userId: string): number;
@@ -119,9 +138,9 @@ export function createChannelEventHub(
         ],
         {
           kind: "ws",
-          close: (reason) => {
+          close: (reason, disconnectKind) => {
             detach();
-            onClose?.(reason);
+            onClose?.(reason, disconnectKind);
           },
         },
       );
@@ -165,6 +184,19 @@ export function createChannelEventHub(
       }
     },
 
+    deliverAccountSignal(userId, signal) {
+      const sends = connections.get(userId);
+      if (!sends || sends.size === 0) return;
+      const payload = JSON.stringify(signal);
+      for (const send of sends) {
+        try {
+          send(payload);
+        } catch {
+          // Closing connection; detached by its own close handler.
+        }
+      }
+    },
+
     resyncAll() {
       for (const sends of connections.values()) {
         for (const send of sends) {
@@ -184,6 +216,64 @@ export function createChannelEventHub(
 }
 
 export type ChannelActivityListener = { stop: () => Promise<void> };
+
+/** 分发 LISTEN/NOTIFY 收到的原始负载（支持频道活动与账号级信号信封）。 */
+export function buildAccountSignalPayload(
+  userId: string,
+  kind: AccountSignalKind,
+): string {
+  const envelope: ChannelAccountSignalEnvelope = {
+    accountSignal: { userId, kind },
+  };
+  return JSON.stringify(envelope);
+}
+
+/**
+ * 通过 PostgreSQL LISTEN/NOTIFY 向所有实例（含本实例）广播账号实时信号；
+ * 仅当 PG 通知发布异常时降级直推本实例活跃 WebSocket，确保多实例与单测均可靠送达。
+ */
+export async function publishChannelAccountSignal(
+  notify: (topic: string, payload: string) => Promise<unknown>,
+  fallbackHub: ChannelEventHub,
+  userId: string,
+  kind: AccountSignalKind,
+): Promise<void> {
+  const payload = buildAccountSignalPayload(userId, kind);
+  try {
+    await notify(CHANNEL_ACTIVITY_TOPIC, payload);
+  } catch {
+    const signal: AccountSignalEvent =
+      kind === "confirmationsChanged"
+        ? { confirmationsChanged: true }
+        : { workersChanged: true };
+    fallbackHub.deliverAccountSignal?.(userId, signal);
+  }
+}
+
+export function dispatchChannelActivityPayload(
+  hub: ChannelEventHub,
+  payload: string,
+): void {
+  const parsed = JSON.parse(payload) as
+    | ChannelActivityEvent
+    | ChannelAccountSignalEnvelope;
+  if (
+    parsed &&
+    typeof parsed === "object" &&
+    "accountSignal" in parsed &&
+    parsed.accountSignal &&
+    typeof parsed.accountSignal.userId === "string"
+  ) {
+    const { userId, kind } = parsed.accountSignal;
+    if (kind === "confirmationsChanged") {
+      hub.deliverAccountSignal?.(userId, { confirmationsChanged: true });
+    } else if (kind === "workersChanged") {
+      hub.deliverAccountSignal?.(userId, { workersChanged: true });
+    }
+    return;
+  }
+  hub.deliver(parsed as ChannelActivityEvent);
+}
 
 /**
  * Listen for activity announced by any instance, including this one.
@@ -219,7 +309,7 @@ export async function startChannelActivityListener(
     CHANNEL_ACTIVITY_TOPIC,
     (payload) => {
       try {
-        hub.deliver(JSON.parse(payload) as ChannelActivityEvent);
+        dispatchChannelActivityPayload(hub, payload);
       } catch {
         // A payload we cannot read is not a reason to tear down the subscription: the roster query
         // is still correct, and the next refetch shows whatever this event would have.

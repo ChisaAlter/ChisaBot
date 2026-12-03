@@ -56,6 +56,9 @@ describe("模型被服务商下线", () => {
     const f = friendlyError(raw);
     expect(f.title).toBe("这个模型已经下线了");
     expect(f.hint).toContain("模型名");
+    expect(f.hint).toContain("切换模型");
+    expect(f.hint).not.toContain("右下角");
+    expect(f.suggestModelSwitch).toBe(true);
     expect(f.retryable).toBe(false);
     expect(f.detail).toBe(raw);
   });
@@ -63,12 +66,14 @@ describe("模型被服务商下线", () => {
   test("机器人聊天的提示也用中文说清楚", () => {
     expect(friendlyStopReason(raw)).toContain("已经下线");
     expect(friendlyStopReason(raw)).toContain("模型名");
+    expect(friendlyStopReason(raw)).not.toContain("右下角");
   });
 
   test("一句话都没收到时，给一条能走的下一步", () => {
     const f = friendlyError("");
     expect(f.title).toBe("这一轮没有收到回答");
     expect(f.hint).toContain("换一个模型");
+    expect(f.suggestModelSwitch).toBe(true);
     expect(f.retryable).toBe(true);
   });
 });
@@ -134,6 +139,7 @@ describe("网关本地隐私脱敏拦截图片（privacy-gate）与模型不支�
     );
     expect(f.title).toBe("当前所选模型不支持读取图片");
     expect(f.hint).toContain("撤回这条消息");
+    expect(f.suggestModelSwitch).toBe(true);
     expect(f.retryable).toBe(false);
   });
 });

@@ -363,11 +363,11 @@ function Overview({ data }: { data: SystemUpdateOverview }) {
           icon={<IconServer className="size-4" />}
           label="运行镜像"
           value={
-            <span className="sysupd-image">
-              {(data.current?.image ?? data.running.buildId).replace(
-                /^.*:/u,
-                "",
-              )}
+            <span
+              className="sysupd-image"
+              title={data.current?.image ?? data.running.buildId}
+            >
+              {data.current?.image ?? data.running.buildId}
             </span>
           }
         />

@@ -9,7 +9,8 @@ export type ComposerQuotePayload = {
 
 export type ComposerInput =
   | { kind: "quote"; quote: ComposerQuotePayload }
-  | { kind: "prefill"; text: string };
+  | { kind: "prefill"; text: string }
+  | { kind: "open-model-picker" };
 
 export const CHISABOT_QUOTE_EVENT = "chisabot-quote";
 export const CHISABOT_SPOTLIGHT_EVENT = "chisabot-spotlight";
@@ -115,6 +116,17 @@ export function dispatchComposerPrefill(text: string): void {
   const trimmed = text.trim();
   if (trimmed && typeof window !== "undefined")
     enqueue({ kind: "prefill", text: trimmed });
+}
+
+/** 仅在当前激活且可写的对话页存在时即时展开工具栏并打开模型选择器（不滞留后台队列）。 */
+export function dispatchOpenModelPicker(): void {
+  if (typeof window === "undefined") return;
+  const current = currentChatTargetPath();
+  if (!isBotsChatPath(current)) return;
+  const consumer = [...consumers].find(
+    (candidate) => candidate.targetPath === current && candidate.active(),
+  );
+  consumer?.consume({ kind: "open-model-picker" });
 }
 
 export function dispatchChatAsk(text: string): void {

@@ -178,6 +178,25 @@ describe("deriveCustomAccentVars 纯函数派生与 WCAG AA 对比度保障", ()
 
     expect(deriveCustomAccentVars("#2563eb", false)["--accent"]).toBe("#2563eb");
     expect(deriveCustomAccentVars("#74aeff", true)["--accent"]).toBe("#74aeff");
+    expect(deriveCustomAccentVars("#f7f7f7", true)["--ink-on-accent"]).toBe(
+      "#0f1115",
+    );
+  });
+
+  test("styles.css 中 Switch 开启态滑块绑定 --ink-on-accent 而非暗黑硬编码 #fff", async () => {
+    const { readFileSync } = await import("node:fs");
+    const path = await import("node:path");
+    const css = readFileSync(
+      path.join(import.meta.dir, "../src/styles.css"),
+      "utf8",
+    );
+    expect(css).toContain(
+      '.dark [data-slot="switch"][data-checked] [data-slot="switch-thumb"]',
+    );
+    expect(css).toContain("background: var(--ink-on-accent, #fff);");
+    expect(css).not.toContain(
+      '.dark [data-slot="switch"][data-checked] [data-slot="switch-thumb"] { background: #fff; }',
+    );
   });
 });
 

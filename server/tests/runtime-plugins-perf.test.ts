@@ -1,7 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { EventType, type Message } from "@ag-ui/client";
 import { Hono } from "hono";
-import { createChannelEventHub } from "../src/channels/events";
+import {
+  CHANNEL_ACTIVITY_TOPIC,
+  createChannelEventHub,
+  dispatchChannelActivityPayload,
+  publishChannelAccountSignal,
+} from "../src/channels/events";
 import {
   assertConversationAdmissionOpenAsync,
   clearMaintenanceProbeCache,
@@ -718,5 +723,105 @@ describe("conversations/maintenance async access() with 500ms cache & fail-close
       if (oldRoot === undefined) delete process.env.CHISABOT_DSH_ROOT;
       else process.env.CHISABOT_DSH_ROOT = oldRoot;
     }
+  });
+});
+
+describe("channels/events accountSignal real-time delivery & routing", () => {
+  test("delivers confirmationsChanged and workersChanged only to connected target user and routes PG payload", () => {
+    const hub = createChannelEventHub();
+    const u1Frames: string[] = [];
+    const u2Frames: string[] = [];
+
+    // Zero connected members -> no-op, never throws
+    hub.deliverAccountSignal?.("u-offline", { confirmationsChanged: true });
+
+    const detach1 = hub.register("u1", (p) => u1Frames.push(p));
+    const detach2 = hub.register("u2", (p) => u2Frames.push(p));
+
+    hub.deliverAccountSignal?.("u1", { confirmationsChanged: true });
+    hub.deliverAccountSignal?.("u1", { workersChanged: true });
+
+    expect(u1Frames).toEqual([
+      JSON.stringify({ confirmationsChanged: true }),
+      JSON.stringify({ workersChanged: true }),
+    ]);
+    expect(u2Frames).toEqual([]);
+
+    // dispatchChannelActivityPayload routes accountSignal envelopes while preserving normal activity events
+    dispatchChannelActivityPayload(
+      hub,
+      JSON.stringify({
+        accountSignal: { userId: "u2", kind: "confirmationsChanged" },
+      }),
+    );
+    dispatchChannelActivityPayload(
+      hub,
+      JSON.stringify({
+        accountSignal: { userId: "u2", kind: "workersChanged" },
+      }),
+    );
+    dispatchChannelActivityPayload(
+      hub,
+      JSON.stringify({
+        channelId: "ch-1",
+        memberIds: ["u1"],
+        lastMessage: "done",
+        lastMessageAt: "2026-12-04T00:00:00.000Z",
+        lastMessageAgentId: null,
+      }),
+    );
+
+    expect(u2Frames).toEqual([
+      JSON.stringify({ confirmationsChanged: true }),
+      JSON.stringify({ workersChanged: true }),
+    ]);
+    expect(u1Frames).toHaveLength(3);
+
+    detach1();
+    detach2();
+  });
+
+  test("publishChannelAccountSignal broadcasts via PG NOTIFY and falls back locally only on notify failure", async () => {
+    const hub = createChannelEventHub();
+    const u1Frames: string[] = [];
+    const detach = hub.register("u1", (p) => u1Frames.push(p));
+
+    const notified: Array<{ topic: string; payload: string }> = [];
+    await publishChannelAccountSignal(
+      async (topic, payload) => {
+        notified.push({ topic, payload });
+        // Simulate PG LISTEN fanout across instances
+        dispatchChannelActivityPayload(hub, payload);
+      },
+      hub,
+      "u1",
+      "workersChanged",
+    );
+
+    expect(notified).toEqual([
+      {
+        topic: CHANNEL_ACTIVITY_TOPIC,
+        payload: JSON.stringify({
+          accountSignal: { userId: "u1", kind: "workersChanged" },
+        }),
+      },
+    ]);
+    expect(u1Frames).toEqual([JSON.stringify({ workersChanged: true })]);
+
+    // When NOTIFY fails (e.g. disconnected DB), fall back to direct local hub delivery once
+    await publishChannelAccountSignal(
+      async () => {
+        throw new Error("pg notify failed");
+      },
+      hub,
+      "u1",
+      "confirmationsChanged",
+    );
+    expect(u1Frames).toEqual([
+      JSON.stringify({ workersChanged: true }),
+      JSON.stringify({ confirmationsChanged: true }),
+    ]);
+
+    detach();
   });
 });

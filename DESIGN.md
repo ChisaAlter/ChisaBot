@@ -1371,7 +1371,7 @@ Jun：GitHub 仓库链接要出 Hark 那种大卡（上半部是图、标题两�
 
 **60.2 一轮出错的提示说人话**（`app/src/lib/conversations/stopped-turn.ts` `friendlyStopReason`）：额度用完（带「约 N 小时 M 分钟后恢复」）、
 限流、只能在 OpenCode 里用的免费模型、密钥无效、上下文太长、超时、连不上模型、stall-guard 的「X stopped responding…」都翻成一句中文 +
-下一步（多半是「点输入框右下角的模型名，换一个模型再发」）；不认得的英文前面加「这一轮出错了：」保留原文；中文原样。
+下一步（多半是点击出错卡「切换模型」，或「展开输入框左下角工具栏点击模型名，换一个模型再发」）；不认得的英文前面加「这一轮出错了：」保留原文；中文原样。
 
 **60.3 Streamdown 控件中文**（`app/src/lib/chat/streamdown-zh.ts`）：代码块 / 表格 / 图表 / 图片的工具栏提示（复制表格、下载表格、全屏查看、
 下载文件、复制代码…）。所有 `<Streamdown>` 都传 `translations={STREAMDOWN_ZH}`。

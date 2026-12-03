@@ -44,6 +44,7 @@ import {
   type ChannelEventHub,
 } from "./events";
 import { searchChannelMessages } from "./search";
+import { liveDisconnectWsClose } from "../security/http-hardening";
 import { upgradeWebSocket } from "./socket";
 import { oneLine } from "./text";
 import type { ThreadIdentity } from "./thread-identity";
@@ -1265,7 +1266,10 @@ export function createChannelRoutes(
               userId,
               (payload) => ws.send(payload),
               deviceId,
-              (reason) => ws.close(4401, reason ?? "revoked"),
+              (reason, disconnectKind) => {
+                const closeFrame = liveDisconnectWsClose(reason, disconnectKind);
+                ws.close(closeFrame.code, closeFrame.reason);
+              },
             );
           },
           onClose: () => detach(),

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  isAccountSignal,
   isChannelSocketMessage,
   isResync,
   parseChannelSocketMessage,
@@ -77,4 +78,31 @@ describe("parseChannelSocketMessage", () => {
       expect(parseChannelSocketMessage(data)).toBeNull();
     });
   }
+
+  test("parses account signals without requiring channelId", () => {
+    expect(isAccountSignal({ confirmationsChanged: true })).toBe(true);
+    expect(isAccountSignal({ workersChanged: true })).toBe(true);
+    expect(isAccountSignal({ confirmationsChanged: false })).toBe(false);
+    expect(isAccountSignal(activity)).toBe(false);
+
+    expect(parseChannelSocketMessage('{"confirmationsChanged":true}')).toEqual({
+      confirmationsChanged: true,
+    });
+    expect(parseChannelSocketMessage('{"workersChanged":true}')).toEqual({
+      workersChanged: true,
+    });
+    expect(
+      parseChannelSocketMessage('{"confirmationsChanged":false}'),
+    ).toBeNull();
+
+    // 混合布尔字段（confirmationsChanged: true, workersChanged: false）可解析，
+    // 且消费端仅对 === true 字段执行失效，不误伤 false 字段。
+    const mixed = parseChannelSocketMessage(
+      '{"confirmationsChanged":true,"workersChanged":false}',
+    );
+    expect(mixed).toEqual({
+      confirmationsChanged: true,
+      workersChanged: false,
+    });
+  });
 });

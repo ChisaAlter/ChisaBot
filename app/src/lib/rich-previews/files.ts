@@ -37,3 +37,60 @@ export async function downloadFileBlob(
   if (!response.ok) throw new Error(String(response.status));
   return response.blob();
 }
+
+export class FileTooLargeError extends Error {
+  constructor(maxBytes: number) {
+    super(`file_too_large:${maxBytes}`);
+    this.name = "FileTooLargeError";
+  }
+}
+
+/** 流式下载受体积上限保护的二进制文件（如 PDF 预览，超过 `maxBytes` 立即取消读取并抛 `FileTooLargeError`）。 */
+export async function downloadFileBytes(
+  url: string,
+  maxBytes: number,
+  signal?: AbortSignal,
+): Promise<{ bytes: Uint8Array; contentType: string }> {
+  const response = await tryClient(url, { signal, timeoutMs: 0 });
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => {});
+    throw new Error(String(response.status));
+  }
+  const contentType = response.headers.get("content-type") ?? "";
+  const declaredLen = Number(response.headers.get("content-length"));
+  if (Number.isFinite(declaredLen) && declaredLen > maxBytes) {
+    await response.body?.cancel().catch(() => {});
+    throw new FileTooLargeError(maxBytes);
+  }
+  const body = response.body;
+  if (!body || typeof body.getReader !== "function") {
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    if (bytes.byteLength > maxBytes) throw new FileTooLargeError(maxBytes);
+    return { bytes, contentType };
+  }
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new FileTooLargeError(maxBytes);
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return { bytes, contentType };
+}

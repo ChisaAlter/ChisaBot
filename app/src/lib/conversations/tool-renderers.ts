@@ -74,6 +74,52 @@ export function registerCardCheck(
  */
 export const ToolTurnEndedContext = createContext(false);
 
+/**
+ * 统一标准化 `/api/chat-files/<id>` 同源根路径（忽略 `?w=`、`?download=1` 等查询参数），供同轮图文去重使用。
+ * 拒绝外站 URL（不同 origin）、协议相对 `//` 与无前导 `/` 相对路径，防止与站内附件路径碰撞。
+ */
+const RELATIVE_BASE_ORIGIN = "https://chisabot.invalid";
+
+export function canonicalChatFilePath(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.startsWith("//") || trimmed.startsWith("/\\")) {
+    return "";
+  }
+  if (trimmed.startsWith("/")) {
+    try {
+      const parsed = new URL(trimmed, RELATIVE_BASE_ORIGIN);
+      if (parsed.origin !== RELATIVE_BASE_ORIGIN) return "";
+      return parsed.pathname.startsWith("/api/chat-files/")
+        ? parsed.pathname
+        : "";
+    } catch {
+      return "";
+    }
+  }
+  if (!/^[a-zA-Z][a-zA-Z\d+\-.]*:/.test(trimmed)) return "";
+  try {
+    const parsed = new URL(trimmed);
+    const currentOrigin =
+      typeof window !== "undefined" ? window.location?.origin : undefined;
+    if (!currentOrigin || currentOrigin === "null") return "";
+    if (parsed.origin !== currentOrigin) return "";
+    return parsed.pathname.startsWith("/api/chat-files/")
+      ? parsed.pathname
+      : "";
+  } catch {
+    return "";
+  }
+}
+
+/** 当前回复轮次文本中已渲染为 ImagePile 的站内图片路径集合，`FileToolCard` 据此跳过重复图片文件卡。 */
+export const SuppressedChatFileUrlsContext =
+  createContext<ReadonlySet<string> | null>(null);
+
+/** 当 ImagePile 内嵌图片加载失败时通知所在对话轮次恢复对应的 `FileToolCard` 下载卡片。 */
+export const ReportBrokenChatImageContext = createContext<
+  ((rawSrc: string) => void) | null
+>(null);
+
 /** 按工具名读取卡片判断函数（含具名子代理工具 `agent_<slug>` 映射到 `subagent_run`）。 */
 export function getCardCheck(
   checks: CardChecks,

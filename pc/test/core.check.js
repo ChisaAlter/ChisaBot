@@ -247,3 +247,28 @@ test("server check_update push emits check_update event on agent", async (t) => 
   const event = await pushed;
   assert.deepEqual(event, { version: "0.1.173", reason: "release_watch" });
 });
+
+for (const closeCase of [
+  { name: "1001 shutdown", code: 1001, reason: "shutdown" },
+  { name: "1012 service restart", code: 1012, reason: "restart" },
+  { name: "legacy 4401 shutdown", code: 4401, reason: "shutdown" },
+]) {
+  test(`reconnects instead of entering revoked on ${closeCase.name}`, async (t) => {
+    const s = setup(t);
+    const revokedEvents = [];
+    s.agent.events.on("revoked", () => revokedEvents.push(1));
+    const ws = await s.connected;
+    await s.waitFor((m) => m.type === "hello");
+    const onlineAgain = new Promise((resolve) => {
+      let sawOffline = false;
+      s.agent.events.on("state", (ev) => {
+        if (ev.state === "offline") sawOffline = true;
+        if (sawOffline && ev.state === "online") resolve();
+      });
+    });
+    ws.close(closeCase.code, closeCase.reason);
+    await onlineAgain;
+    assert.equal(revokedEvents.length, 0);
+    assert.equal(s.agent.state, "online");
+  });
+}

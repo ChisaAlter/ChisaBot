@@ -295,6 +295,7 @@ export function ModelPicker({
           modelMissing && "model-pill-warn",
           saving && "model-pill-busy",
         )}
+        data-model-picker-trigger="true"
         title={pillTitle}
         type="button"
       >
@@ -358,7 +359,8 @@ export function ModelPicker({
                         {group.health ? (
                           <HealthDot health={group.health} />
                         ) : null}
-                        {group.label !== group.value ? (
+                        {group.value !== "__default" &&
+                        group.label.toLowerCase() !== group.value.toLowerCase() ? (
                           <span className="model-popover-label-id">
                             {group.value}
                           </span>

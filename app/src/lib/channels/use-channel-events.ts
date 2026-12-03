@@ -6,6 +6,8 @@ import {
   isChannelDeleted,
   markChannelDeleted,
 } from "@/lib/agents/deleted-guard";
+import { confirmKeys } from "@/lib/confirmations";
+import { workerKeys } from "@/lib/conversations/workers";
 import { objectConnectionKey } from "@/lib/connection-key";
 import {
   emitReplyNotification,
@@ -29,14 +31,37 @@ import { type ChannelPage, type ChannelSummary, channelKeys } from "./queries";
 /** The server saying it may have missed announcements, so the roster we hold may be wrong. */
 export type ChannelResyncEvent = { resync: true };
 
+/** 账号级实时刷新信号（确认审批 / 后台任务状态变更），替代高频轮询。 */
+export type ChannelAccountSignalEvent = {
+  confirmationsChanged?: boolean;
+  workersChanged?: boolean;
+};
+
 /** What arrives on the socket. `resync` is the discriminant; an activity event never carries it. */
-export type ChannelSocketMessage = ChannelActivityEvent | ChannelResyncEvent;
+export type ChannelSocketMessage =
+  | ChannelActivityEvent
+  | ChannelResyncEvent
+  | ChannelAccountSignalEvent;
 
 export function isResync(message: unknown): message is ChannelResyncEvent {
   return (
     typeof message === "object" &&
     message !== null &&
     (message as ChannelResyncEvent).resync === true
+  );
+}
+
+export function isAccountSignal(
+  message: unknown,
+): message is ChannelAccountSignalEvent {
+  if (typeof message !== "object" || message === null) return false;
+  const candidate = message as {
+    confirmationsChanged?: unknown;
+    workersChanged?: unknown;
+  };
+  return (
+    candidate.confirmationsChanged === true ||
+    candidate.workersChanged === true
   );
 }
 
@@ -74,6 +99,7 @@ export function parseChannelSocketMessage(
   }
   if (!isChannelSocketMessage(parsed)) return null;
   if (isResync(parsed)) return parsed;
+  if (isAccountSignal(parsed)) return parsed;
   if (typeof parsed.channelId !== "string") return null;
   return parsed;
 }
@@ -240,6 +266,8 @@ export function useChannelEvents() {
           retryDelay = FIRST_RETRY_MS;
           // Recover events missed while the socket was disconnected.
           void queryClient.invalidateQueries({ queryKey: channelKeys.list() });
+          void queryClient.invalidateQueries({ queryKey: confirmKeys.all });
+          void queryClient.invalidateQueries({ queryKey: workerKeys.owner });
         };
 
         socket.onmessage = (message) => {
@@ -252,6 +280,20 @@ export function useChannelEvents() {
             void queryClient.invalidateQueries({
               queryKey: channelKeys.list(),
             });
+            void queryClient.invalidateQueries({ queryKey: confirmKeys.all });
+            void queryClient.invalidateQueries({ queryKey: workerKeys.owner });
+            return;
+          }
+
+          if (isAccountSignal(parsed)) {
+            if (parsed.confirmationsChanged === true) {
+              void queryClient.invalidateQueries({ queryKey: confirmKeys.all });
+            }
+            if (parsed.workersChanged === true) {
+              void queryClient.invalidateQueries({
+                queryKey: workerKeys.owner,
+              });
+            }
             return;
           }
 

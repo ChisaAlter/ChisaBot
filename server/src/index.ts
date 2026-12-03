@@ -177,8 +177,10 @@ import {
 } from "./channels/attachments";
 import { startDraftSweeps } from "./channels/drafts";
 import {
+  type AccountSignalKind,
   type ChannelActivityEvent,
   createChannelEventHub,
+  publishChannelAccountSignal,
   startChannelActivityListener,
 } from "./channels/events";
 import {
@@ -466,7 +468,7 @@ import {
   getRuntimeQuiesceController,
 } from "./runtime/quiesce";
 import { createSchedules, ScheduleError } from "./schedules/service";
-import { liveConnections } from "./security/http-hardening";
+import { liveConnections, liveDisconnectWsClose } from "./security/http-hardening";
 import { SharePackageError } from "./sharing/package";
 import { createSharingRoutes } from "./sharing/routes";
 import {
@@ -687,6 +689,15 @@ const channelEvents = createChannelEventHub({
     foregroundRegistry.trackConnection(userId, deviceId),
   onActivity: dispatchChannelActivityToNotifier,
 });
+const publishAccountSignal = (userId: string, kind: AccountSignalKind) => {
+  void publishChannelAccountSignal(
+    (topic, payload) =>
+      database.execute(sql`select pg_notify(${topic}, ${payload})`),
+    channelEvents,
+    userId,
+    kind,
+  );
+};
 // One reset for the profile screen's "重置" and for deleting a Bot, which starts with the same reset.
 const botReset = createBotReset({
   database,
@@ -3640,6 +3651,9 @@ if (localBackend) {
     }
   }
   localBackend.setWorkers(workerService);
+  workerService.setOnChanged((userId) => {
+    publishAccountSignal(userId, "workersChanged");
+  });
 }
 /*
  * 确认卡片：工具已经不等了（超时 / 服务重启）之后用户才点「确认」——往那段对话里发一条「用户确认了」，
@@ -3716,6 +3730,9 @@ confirmations.setOnOpened((req) => {
   void imService
     ?.pushToThread(req.threadId, msg, { privateOnly: true })
     .catch(() => {});
+});
+confirmations.setOnChanged((userId) => {
+  publishAccountSignal(userId, "confirmationsChanged");
 });
 
 /**
@@ -7584,14 +7601,15 @@ serve<SocketData>({
         [stream.ownerUserId, `user:${stream.ownerUserId}`],
         {
           kind: "ws",
-          close: (reason) => {
+          close: (reason, disconnectKind) => {
             try {
               inward.close();
             } catch {
               /* ignore */
             }
             try {
-              ws.close(4401, reason ?? "revoked");
+              const closeFrame = liveDisconnectWsClose(reason, disconnectKind);
+              ws.close(closeFrame.code, closeFrame.reason);
             } catch {
               /* ignore */
             }

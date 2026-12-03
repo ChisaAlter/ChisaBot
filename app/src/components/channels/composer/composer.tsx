@@ -765,10 +765,53 @@ function ComposerImpl({
   useExternalConnection(
     `${disabled ? 1 : 0}\0${targetPath}\0${objectConnectionKey(visibility)}`,
     () => {
+      let pendingOpenObserver: MutationObserver | null = null;
+      let pendingOpenTimer: ReturnType<typeof setTimeout> | null = null;
+      const cancelPendingOpenPicker = () => {
+        pendingOpenObserver?.disconnect();
+        pendingOpenObserver = null;
+        if (pendingOpenTimer !== null) {
+          clearTimeout(pendingOpenTimer);
+          pendingOpenTimer = null;
+        }
+      };
       const receiver = receiveComposerInputs({
         targetPath,
         active: () => !disabled && activeComposerRef.current(),
         consume: (input) => {
+          if (input.kind === "open-model-picker") {
+            cancelPendingOpenPicker();
+            setExpanded(true);
+            const tryTrigger = (): "done" | "wait" | "abort" => {
+              const box = containerRef.current;
+              if (!box || !activeComposerRef.current()) return "abort";
+              const triggerBtn = box.querySelector<HTMLButtonElement>(
+                'button[data-model-picker-trigger="true"]',
+              );
+              if (triggerBtn && !triggerBtn.disabled) {
+                triggerBtn.focus();
+                triggerBtn.click();
+                return "done";
+              }
+              return "wait";
+            };
+            const first = tryTrigger();
+            if (first === "wait" && containerRef.current) {
+              if (typeof MutationObserver !== "undefined") {
+                pendingOpenObserver = new MutationObserver(() => {
+                  if (tryTrigger() !== "wait") cancelPendingOpenPicker();
+                });
+                pendingOpenObserver.observe(containerRef.current, {
+                  childList: true,
+                  subtree: true,
+                  attributes: true,
+                  attributeFilter: ["disabled", "data-model-picker-trigger"],
+                });
+              }
+              pendingOpenTimer = setTimeout(cancelPendingOpenPicker, 2500);
+            }
+            return;
+          }
           const addition =
             input.kind === "quote" ? input.quote.prompt?.trim() : input.text;
           if (input.kind === "quote") {
@@ -793,6 +836,7 @@ function ComposerImpl({
       });
       const off = visibility.subscribe(receiver.flush);
       return () => {
+        cancelPendingOpenPicker();
         off();
         receiver.dispose();
       };

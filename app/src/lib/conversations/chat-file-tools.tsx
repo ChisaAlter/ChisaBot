@@ -8,7 +8,11 @@ import {
 } from "@tabler/icons-react";
 import { memo, useContext } from "react";
 import { z } from "zod";
-import { FileCard, ImagePile } from "@/components/rich-previews/rich-previews";
+import {
+  FileCard,
+  ImagePile,
+  splitFileNameExt,
+} from "@/components/rich-previews/rich-previews";
 import { useRenderTool } from "@/lib/chat/renderers";
 import { readImageDims } from "@/lib/image-dims";
 import { formatBytes } from "@/lib/rich-previews/extract";
@@ -18,7 +22,9 @@ import {
 } from "../../../../shared/chat-files";
 import {
   type CardCheck,
+  canonicalChatFilePath,
   registerCardCheck,
+  SuppressedChatFileUrlsContext,
   ToolTurnEndedContext,
 } from "./tool-renderers";
 
@@ -83,6 +89,22 @@ export const fileToolDrawsCard: CardCheck = registerCardCheck(
   ({ result }) => filesFromToolResult(result).length > 0,
 );
 
+function FileCardName({ name }: { name: string }) {
+  const parts = splitFileNameExt(name);
+  return (
+    <span className="rp-file-name" title={name}>
+      {parts ? (
+        <>
+          <span className="rp-file-stem">{parts.stem}</span>
+          <span className="rp-file-ext">{parts.ext}</span>
+        </>
+      ) : (
+        <span className="rp-file-stem">{name}</span>
+      )}
+    </span>
+  );
+}
+
 const VideoFileCard = memo(function VideoFileCard({
   file,
 }: {
@@ -108,7 +130,7 @@ const VideoFileCard = memo(function VideoFileCard({
           <IconMovie className="size-5" />
         </span>
         <div className="rp-file-text min-w-0 flex-1">
-          <span className="rp-file-name truncate">{file.name}</span>
+          <FileCardName name={file.name} />
           <span className="rp-file-meta">{meta}</span>
         </div>
         <a
@@ -160,7 +182,7 @@ const AudioFileCard = memo(function AudioFileCard({
           <IconMusic className="size-5" />
         </span>
         <div className="rp-file-text min-w-0 flex-1">
-          <span className="rp-file-name truncate">{file.name}</span>
+          <FileCardName name={file.name} />
           <span className="rp-file-meta">{meta}</span>
         </div>
         <a
@@ -269,9 +291,18 @@ export const FileToolCard = memo(function FileToolCard({
   turnEnded?: boolean;
 }) {
   const contextTurnEnded = useContext(ToolTurnEndedContext);
+  const suppressedUrls = useContext(SuppressedChatFileUrlsContext);
   const ended = turnEnded ?? contextTurnEnded;
   if (result !== undefined) {
-    const files: ChatFileView[] = filesFromToolResult(result);
+    const rawFiles: ChatFileView[] = filesFromToolResult(result);
+    const files =
+      suppressedUrls && suppressedUrls.size > 0
+        ? rawFiles.filter((f) => {
+            if (!f.mimeType.startsWith("image/")) return true;
+            const canonical = canonicalChatFilePath(f.url);
+            return !canonical || !suppressedUrls.has(canonical);
+          })
+        : rawFiles;
     if (files.length === 0) return null;
     return (
       <div

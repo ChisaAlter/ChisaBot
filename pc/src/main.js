@@ -42,6 +42,7 @@ const {
 const { pathToFileURL, fileURLToPath } = require("node:url");
 const shellRefresh = require("./shell-refresh");
 const windowChrome = require("./window-chrome");
+const windowBounds = require("./window-bounds");
 const desktopPrefs = require("./desktop-prefs");
 const buildConfig = require("./build-config");
 const pkg = require("../package.json");
@@ -463,6 +464,9 @@ function loginUrl(url) {
 
 /** 主窗口被服务器带到网页登录页（会话过期 / 被退出）：关掉主窗口，换本机登录页。 */
 function sessionExpired() {
+  if (typeof persistActiveChatWindowBoundsNow === "function") {
+    persistActiveChatWindowBoundsNow();
+  }
   if (windows.chat && !windows.chat.isDestroyed()) windows.chat.destroy();
   windows.chat = null;
   openLogin("expired");
@@ -650,6 +654,39 @@ function focusMainWindow(win) {
   win.focus();
 }
 
+let lastNormalChatBounds = null;
+let lastNormalChatBoundsWin = null;
+
+function refreshNormalChatBoundsSnapshot(win) {
+  if (!win || win.isDestroyed?.()) return;
+  if (
+    compactWindows?.().isCompact?.(win) ||
+    compactWindows?.().isTransitioning?.(win)
+  ) {
+    return;
+  }
+  const captured = windowBounds.captureWindowBounds(win, screen);
+  if (!captured) return;
+  lastNormalChatBounds = captured;
+  lastNormalChatBoundsWin = win;
+}
+
+function flushChatWindowBoundsToConfig(win) {
+  refreshNormalChatBoundsSnapshot(win);
+  const nextBounds = lastNormalChatBounds;
+  if (!nextBounds) return;
+  const current = windowBounds.sanitizeWindowBounds(
+    config?.peek?.().chatWindowBounds,
+    windowBounds.HARD_MIN_CHAT_BOUNDS,
+  );
+  if (windowBounds.sameWindowBounds(current, nextBounds)) return;
+  config?.set?.({ chatWindowBounds: nextBounds });
+}
+
+function persistActiveChatWindowBoundsNow() {
+  flushChatWindowBoundsToConfig(windows.chat);
+}
+
 function flushPendingDeepLink() {
   if (!pendingDeepLink) return;
   const win = windows.chat;
@@ -714,14 +751,22 @@ function openChat(pathname, options) {
     focusMainWindow(windows.chat);
     return windows.chat;
   }
+  const initialChatBounds = windowBounds.resolveInitialChatBounds(
+    config.get().chatWindowBounds,
+    typeof screen?.getAllDisplays === "function" ? screen.getAllDisplays() : [],
+  );
   const win =
     options?.prewarmedWin && !options.prewarmedWin.isDestroyed()
       ? options.prewarmedWin
       : new BrowserWindow({
-          width: 1280,
-          height: 840,
-          minWidth: 380,
-          minHeight: 560,
+          width: initialChatBounds.width,
+          height: initialChatBounds.height,
+          ...(Number.isFinite(initialChatBounds.x) &&
+          Number.isFinite(initialChatBounds.y)
+            ? { x: initialChatBounds.x, y: initialChatBounds.y }
+            : {}),
+          minWidth: initialChatBounds.minWidth,
+          minHeight: initialChatBounds.minHeight,
           show: false,
           title: "ChisaBot",
           icon: WINDOW_ICON,
@@ -760,6 +805,24 @@ function openChat(pathname, options) {
       });
       return win;
     }
+    if (
+      options?.prewarmedWin &&
+      !compactWindows().isCompact(win) &&
+      typeof win.setBounds === "function"
+    ) {
+      win.setMinimumSize?.(
+        initialChatBounds.minWidth,
+        initialChatBounds.minHeight,
+      );
+      win.setBounds({
+        width: initialChatBounds.width,
+        height: initialChatBounds.height,
+        ...(Number.isFinite(initialChatBounds.x) &&
+        Number.isFinite(initialChatBounds.y)
+          ? { x: initialChatBounds.x, y: initialChatBounds.y }
+          : {}),
+      });
+    }
     const effectivePath = pathname || pendingDeepLink?.pathname || null;
     const target = effectivePath ? `${serverOrigin()}${effectivePath}` : null;
     chatDomReady = false;
@@ -782,7 +845,15 @@ function openChat(pathname, options) {
         clearTimeout(chatShowTimer);
         chatShowTimer = null;
       }
+      if (
+        initialChatBounds.maximized &&
+        !compactWindows().isCompact(win) &&
+        !win.isMaximized?.()
+      ) {
+        win.maximize?.();
+      }
       win.show();
+      refreshNormalChatBoundsSnapshot(win);
     };
     if (typeof setTimeout === "function") {
       chatShowTimer = setTimeout(revealChatWindow, 1500);
@@ -958,6 +1029,7 @@ function openChat(pathname, options) {
         return;
       if (String(input.key).toLowerCase() !== "m") return;
       event.preventDefault();
+      refreshNormalChatBoundsSnapshot(win);
       compactWindows().toggle(win);
     });
     let hidingFromFullScreen = false;
@@ -968,7 +1040,39 @@ function openChat(pathname, options) {
         fullScreenHideTimer = null;
       }
     };
+    let saveBoundsTimer = null;
+    const clearSaveBoundsTimer = () => {
+      if (saveBoundsTimer && typeof clearTimeout === "function") {
+        clearTimeout(saveBoundsTimer);
+        saveBoundsTimer = null;
+      }
+    };
+    const persistChatWindowBoundsNow = () => {
+      clearSaveBoundsTimer();
+      flushChatWindowBoundsToConfig(win);
+    };
+    const scheduleSaveChatWindowBounds = () => {
+      if (
+        win.isDestroyed() ||
+        compactWindows().isCompact(win) ||
+        compactWindows().isTransitioning(win)
+      ) {
+        return;
+      }
+      refreshNormalChatBoundsSnapshot(win);
+      clearSaveBoundsTimer();
+      if (typeof setTimeout === "function") {
+        saveBoundsTimer = setTimeout(persistChatWindowBoundsNow, 250);
+        saveBoundsTimer?.unref?.();
+      } else {
+        persistChatWindowBoundsNow();
+      }
+    };
+    for (const evt of ["resize", "move", "maximize", "unmaximize"]) {
+      win.on(evt, scheduleSaveChatWindowBounds);
+    }
     win.on("close", (event) => {
+      persistChatWindowBoundsNow();
       if (!quitting) {
         event.preventDefault();
         if (
@@ -999,6 +1103,12 @@ function openChat(pathname, options) {
       }
     });
     win.on("closed", () => {
+      clearSaveBoundsTimer();
+      flushChatWindowBoundsToConfig(win);
+      if (lastNormalChatBoundsWin === win) {
+        lastNormalChatBounds = null;
+        lastNormalChatBoundsWin = null;
+      }
       chatDomReady = false;
       hidingFromFullScreen = false;
       clearFullScreenHideTimer();
@@ -1865,6 +1975,17 @@ function currentUpdatePayload() {
     version: st.version || "",
     currentVersion: pkg.version,
     percent,
+    connecting: Boolean(st.connecting),
+    ...(typeof st.transferred === "number" && Number.isFinite(st.transferred)
+      ? { transferred: st.transferred }
+      : {}),
+    ...(typeof st.total === "number" && Number.isFinite(st.total)
+      ? { total: st.total }
+      : {}),
+    ...(typeof st.bytesPerSecond === "number" &&
+    Number.isFinite(st.bytesPerSecond)
+      ? { bytesPerSecond: st.bytesPerSecond }
+      : {}),
     fullInstall: !!updater.state.fullInstall,
     manualInstall: !!updater.state.manualInstall,
     error: st.error || "",
@@ -2148,6 +2269,7 @@ function installUpdateNow() {
     updateRemindTimer = null;
   }
   agent?.stop();
+  persistActiveChatWindowBoundsNow();
   disposeResidentWinHelper();
   config?.flushSync?.();
   config?.flushAuditSync?.();
@@ -2431,6 +2553,9 @@ async function logout() {
   await session
     .fromPartition(PARTITION)
     .clearStorageData({ storages: ["cookies"] });
+  if (typeof persistActiveChatWindowBoundsNow === "function") {
+    persistActiveChatWindowBoundsNow();
+  }
   if (windows.chat && !windows.chat.isDestroyed()) windows.chat.destroy();
   windows.chat = null;
   refreshTray();
@@ -2471,6 +2596,9 @@ async function submitLogin(input) {
     (prev.serverUrl !== serverUrl || prev.username !== username)
   ) {
     await dropDevice(prev.serverUrl);
+    if (typeof persistActiveChatWindowBoundsNow === "function") {
+      persistActiveChatWindowBoundsNow();
+    }
     if (windows.chat && !windows.chat.isDestroyed()) windows.chat.destroy();
     windows.chat = null;
     await ses.clearStorageData({ storages: ["cookies"] });
@@ -2761,7 +2889,10 @@ function registerIpc() {
   // 小窗模式：网页右上角的「小窗模式 / 恢复窗口」按钮。
   ipcMain.on("window:toggle-compact", (event) => {
     const win = chatWin(event);
-    if (win) compactWindows().toggle(win);
+    if (win) {
+      refreshNormalChatBoundsSnapshot(win);
+      compactWindows().toggle(win);
+    }
   });
   handleChatWindow("window:is-compact", () =>
     compactWindows().isCompact(windows.chat),
@@ -3034,6 +3165,7 @@ function runAsyncQuitCleanup() {
 
 app.on("before-quit", (event) => {
   quitting = true;
+  persistActiveChatWindowBoundsNow();
   if (quitCleanupDone) {
     config?.flushSync?.();
     config?.flushAuditSync?.();

@@ -166,6 +166,10 @@ export type WorkerServiceOptions = {
   deliverTurn?: TurnRunner;
   /** 主对话属于哪个机器人（交付结果时起回合要用）。 */
   agentOfThread: (threadId: string) => Promise<string | null>;
+  /** 瞬态失败或维护关闭时的自动补扫重试延迟（默认生产 1s / 5s；单测可传短间隔）。 */
+  pumpRetryDelayMs?: number;
+  /** 可选维护准入探测覆盖（默认使用 conversationAdmissionClosedAsync）。 */
+  isAdmissionClosed?: () => Promise<boolean>;
 };
 
 export type WorkerService = ThreadWorkerRoutes & {
@@ -193,6 +197,8 @@ export type WorkerService = ThreadWorkerRoutes & {
   updatePlan(workerId: string, steps: WorkerPlanStep[]): Promise<void>;
   /** 删机器人前：停掉它还在跑 / 排队的后台任务（不交付结果）。返回停了几个。 */
   stopForAgent(agentId: string): Promise<number>;
+  /** 注册任务状态变化回调（供实时事件通道推送给前端右栏，替代定时轮询）。 */
+  setOnChanged(fn: (userId: string) => void): void;
   /** 清掉孤儿行：机器人已经不存在的后台任务记录、对话已经不存在的收件箱行（超过一小时的）。 */
   sweepOrphans(): Promise<{ workers: number; inbox: number }>;
 };
@@ -203,7 +209,17 @@ export function createWorkerService(
   const { database, inbox, control, runTurn } = options;
   const deliverTurn = options.deliverTurn ?? runTurn;
   const sql = database.$client;
+  let onChanged: ((userId: string) => void) | undefined;
+  const emitChanged = (userId: string | null | undefined) => {
+    if (!userId) return;
+    try {
+      onChanged?.(userId);
+    } catch {
+      // 实时事件推送回调异常不影响后台任务主流程
+    }
+  };
   type LiveState = {
+    ownerUserId?: string;
     step?: string | null;
     initialStep?: string;
     plan?: WorkerPlanStep[];
@@ -211,9 +227,39 @@ export function createWorkerService(
     unobserve?: () => void;
     flush?: ReturnType<typeof setTimeout>;
   };
+  type PendingSettlement = {
+    status: WorkerStatus;
+    fields: { result?: string | null; error?: string | null };
+    plan?: WorkerPlanStep[];
+    shouldDeliver?: boolean;
+  };
   const live = new Map<string, LiveState>();
+  const pendingSettlements = new Map<string, PendingSettlement>();
   let pumping = false;
+  let repumpRequested = false;
   let deferredPump: ReturnType<typeof setTimeout> | undefined;
+  let deferredPumpDelayMs = 0;
+  const isAdmissionClosed =
+    options.isAdmissionClosed ?? conversationAdmissionClosedAsync;
+  const defaultRetryMs = Math.max(10, options.pumpRetryDelayMs ?? 1_000);
+  const admissionRetryMs = Math.max(10, options.pumpRetryDelayMs ?? 5_000);
+  const clearDeferredPump = () => {
+    if (!deferredPump) return;
+    clearTimeout(deferredPump);
+    deferredPump = undefined;
+    deferredPumpDelayMs = 0;
+  };
+  const scheduleDeferredPump = (delayMs = defaultRetryMs) => {
+    if (deferredPump && deferredPumpDelayMs <= delayMs) return;
+    clearDeferredPump();
+    deferredPumpDelayMs = delayMs;
+    deferredPump = setTimeout(() => {
+      deferredPump = undefined;
+      deferredPumpDelayMs = 0;
+      void pump();
+    }, delayMs);
+    deferredPump.unref?.();
+  };
   const recovering = new Set<string>();
   const recoveryWakers = new Map<string, () => void>();
   const wakeRecovery = (workerId: string) => {
@@ -279,24 +325,30 @@ export function createWorkerService(
     if (!state || state.flush) return;
     state.flush = setTimeout(() => {
       state.flush = undefined;
+      if (live.get(id) !== state) return;
       void sql
-        .unsafe(
-          "UPDATE chisabot_workers SET step = $2, plan = $3::text::jsonb, updated_at = now() WHERE id = $1",
+        .unsafe<{ id: string }[]>(
+          "UPDATE chisabot_workers SET step = $2, plan = $3::text::jsonb, updated_at = now() WHERE id = $1 AND status IN ('queued', 'running') RETURNING id",
           [id, state.step ?? null, JSON.stringify(state.plan ?? [])],
         )
+        .then((rows) => {
+          if (rows.length > 0 && live.get(id) === state) {
+            emitChanged(state.ownerUserId);
+          }
+        })
         .catch(() => {});
     }, 800);
+    state.flush.unref?.();
   };
 
   const finish = async (
     id: string,
     status: WorkerStatus,
     fields: { result?: string | null; error?: string | null },
+    planOverride?: WorkerPlanStep[],
   ) => {
     const state = live.get(id);
-    state?.unobserve?.();
-    if (state?.flush) clearTimeout(state.flush);
-    live.delete(id);
+    const plan = planOverride ?? state?.plan;
     const rows = await sql.unsafe<WorkerRow[]>(
       `UPDATE chisabot_workers SET status = $2, result = $3, error = $4, finished_at = now(), updated_at = now(),
        step = $5, plan = coalesce($6::text::jsonb, plan)
@@ -307,10 +359,64 @@ export function createWorkerService(
         fields.result ?? null,
         fields.error ?? null,
         null,
-        state?.plan ? JSON.stringify(state.plan) : null,
+        plan ? JSON.stringify(plan) : null,
       ],
     );
+    state?.unobserve?.();
+    if (state?.flush) clearTimeout(state.flush);
+    live.delete(id);
+    if (rows[0]) emitChanged(rows[0].owner_user_id);
     return rows[0] ?? null;
+  };
+
+  const settleOrQueue = async (
+    id: string,
+    status: WorkerStatus,
+    fields: { result?: string | null; error?: string | null },
+    planSnapshot?: WorkerPlanStep[],
+    shouldDeliver = true,
+  ): Promise<WorkerRow | null> => {
+    const plan = planSnapshot ?? live.get(id)?.plan;
+    try {
+      const settled = await finish(id, status, fields, plan);
+      pendingSettlements.delete(id);
+      return settled;
+    } catch (finishErr) {
+      console.warn(
+        JSON.stringify({
+          type: "worker-finish-deferred",
+          worker: id,
+          status,
+          reason: reasonWithoutStatement(finishErr),
+        }),
+      );
+      pendingSettlements.set(id, { status, fields, plan, shouldDeliver });
+      scheduleDeferredPump();
+      return null;
+    }
+  };
+
+  const flushPendingSettlements = async (): Promise<boolean> => {
+    let allFlushed = true;
+    for (const [id, pending] of [...pendingSettlements]) {
+      try {
+        const settled = await finish(
+          id,
+          pending.status,
+          pending.fields,
+          pending.plan,
+        );
+        pendingSettlements.delete(id);
+        if (settled && pending.shouldDeliver !== false) {
+          void deliver(settled).catch((error) =>
+            console.warn("worker delivery failed", error),
+          );
+        }
+      } catch {
+        allFlushed = false;
+      }
+    }
+    return allFlushed;
   };
 
   const statusZh = (status: WorkerStatus) =>
@@ -342,6 +448,9 @@ export function createWorkerService(
       "UPDATE chisabot_workers SET result_message_id = $2 WHERE id = $1",
       [worker.id, messageId],
     );
+    if (worker.result_message_id !== messageId) {
+      emitChanged(worker.owner_user_id);
+    }
     const enqueue = () =>
       inbox.enqueue({
         threadId: worker.parent_thread_id,
@@ -385,75 +494,82 @@ export function createWorkerService(
     }
   };
 
-  const launch = async (worker: WorkerRow) => {
+  const launch = async (worker: WorkerRow, claimedStep?: string) => {
     const controller = new AbortController();
     // 卡片一出来就有一句有意义的当前步骤（以前前几秒一直是「正在准备」）：有初步清单就用正在做的那一步，
     // 没有就说在看任务；之后第一次工具调用 / 清单更新 / 开口说话会换掉它。
-    const firstStep = initialStep(worker.plan ?? []);
+    const firstStep = claimedStep ?? initialStep(worker.plan ?? []);
     const state: LiveState = {
+      ownerUserId: worker.owner_user_id,
       controller,
       step: firstStep,
       initialStep: firstStep,
       plan: worker.plan ?? [],
     };
     live.set(worker.id, state);
-    await sql.unsafe(
-      "UPDATE chisabot_workers SET status = 'running', started_at = now(), step = $2, updated_at = now() WHERE id = $1",
-      [worker.id, state.step],
-    );
-    const calls = new Map<string, { name: string; args: string }>();
-    state.unobserve = control.observe(worker.thread_id, (event: BaseEvent) => {
-      const e = event as BaseEvent & {
-        toolCallId?: string;
-        toolCallName?: string;
-        delta?: string;
-        role?: string;
-      };
-      if (
-        e.type === EventType.CUSTOM &&
-        "name" in e &&
-        e.name === "chisabot.capacity"
-      ) {
-        state.step = "等待后台执行位";
-        persistLive(worker.id);
-      } else if (e.type === EventType.TOOL_CALL_START && e.toolCallId)
-        calls.set(e.toolCallId, { name: e.toolCallName ?? "", args: "" });
-      else if (e.type === EventType.TOOL_CALL_ARGS && e.toolCallId) {
-        const call = calls.get(e.toolCallId);
-        if (call) call.args += e.delta ?? "";
-      } else if (e.type === EventType.TOOL_CALL_END && e.toolCallId) {
-        const call = calls.get(e.toolCallId);
-        if (!call) return;
-        let args: Record<string, unknown> = {};
-        try {
-          args = JSON.parse(call.args || "{}");
-        } catch {
-          /* 参数不是 JSON：只按名字描述。 */
-        }
-        const line = describeWorkerStep(call.name, args);
-        if (line) {
-          state.step = line;
-          persistLive(worker.id);
-        }
-      } else if (
-        e.type === EventType.TEXT_MESSAGE_START &&
-        (e.role ?? "assistant") === "assistant" &&
-        state.step === state.initialStep &&
-        !state.plan?.length
-      ) {
-        // 只在还没做任何事、也没有清单时换掉开头那句；之后的过程话不覆盖上一步（一步一行，不闪）。
-        state.step = "正在想怎么做";
-        persistLive(worker.id);
-      }
-    });
-    const timer = executionDeadline(WORKER_TIMEOUT_MS, () =>
-      controller.abort(new Error("timeout")),
-    );
+    let timer: ReturnType<typeof executionDeadline> | null = null;
     let finished: WorkerRow | null = null;
     let waiting = false;
     try {
+      const stillRunning = await sql.unsafe<{ id: string }[]>(
+        "UPDATE chisabot_workers SET step = COALESCE(step, $2), started_at = COALESCE(started_at, now()), updated_at = now() WHERE id = $1 AND status = 'running' RETURNING id",
+        [worker.id, state.step],
+      );
+      if (!stillRunning.length || controller.signal.aborted) {
+        return;
+      }
+      const calls = new Map<string, { name: string; args: string }>();
+      state.unobserve = control.observe(worker.thread_id, (event: BaseEvent) => {
+        const e = event as BaseEvent & {
+          toolCallId?: string;
+          toolCallName?: string;
+          delta?: string;
+          role?: string;
+        };
+        if (
+          e.type === EventType.CUSTOM &&
+          "name" in e &&
+          e.name === "chisabot.capacity"
+        ) {
+          state.step = "等待后台执行位";
+          persistLive(worker.id);
+        } else if (e.type === EventType.TOOL_CALL_START && e.toolCallId)
+          calls.set(e.toolCallId, { name: e.toolCallName ?? "", args: "" });
+        else if (e.type === EventType.TOOL_CALL_ARGS && e.toolCallId) {
+          const call = calls.get(e.toolCallId);
+          if (call) call.args += e.delta ?? "";
+        } else if (e.type === EventType.TOOL_CALL_END && e.toolCallId) {
+          const call = calls.get(e.toolCallId);
+          if (!call) return;
+          let args: Record<string, unknown> = {};
+          try {
+            args = JSON.parse(call.args || "{}");
+          } catch {
+            /* 参数不是 JSON：只按名字描述。 */
+          }
+          const line = describeWorkerStep(call.name, args);
+          if (line) {
+            state.step = line;
+            persistLive(worker.id);
+          }
+        } else if (
+          e.type === EventType.TEXT_MESSAGE_START &&
+          (e.role ?? "assistant") === "assistant" &&
+          state.step === state.initialStep &&
+          !state.plan?.length
+        ) {
+          // 只在还没做任何事、也没有清单时换掉开头那句；之后的过程话不覆盖上一步（一步一行，不闪）。
+          state.step = "正在想怎么做";
+          persistLive(worker.id);
+        }
+      });
+      timer = executionDeadline(WORKER_TIMEOUT_MS, () =>
+        controller.abort(new Error("timeout")),
+      );
       const outcome = await withCapacityFeedback(
-        (state) => timer.state(state),
+        (capState) => {
+          timer?.state(capState);
+        },
         () =>
           runTurn({
             ownerUserId: worker.owner_user_id,
@@ -481,47 +597,97 @@ export function createWorkerService(
             ? { ...step, status: "done" }
             : step,
         );
-      finished = await finish(worker.id, "done", {
-        result: clip(text || "（任务做完了，但没有写结果。）", RESULT_LIMIT),
-      });
+      finished = await settleOrQueue(
+        worker.id,
+        "done",
+        {
+          result: clip(text || "（任务做完了，但没有写结果。）", RESULT_LIMIT),
+        },
+        state.plan,
+      );
     } catch (error) {
-      const current = await row(worker.id);
-      if (current?.status === "cancelled") finished = null;
-      else if (error instanceof HeadlessToolSuspension) {
-        if (
-          await readDurableTurn(
-            database,
-            worker.owner_user_id,
-            worker.thread_id,
-          )
-        ) {
-          waiting = true;
-          await sql.unsafe(
-            "UPDATE chisabot_workers SET status='waiting',step='等待你的确认',updated_at=now() WHERE id=$1 AND status='running'",
-            [worker.id],
+      const current = await row(worker.id).catch(() => null);
+      if (
+        current?.status === "cancelled" ||
+        (controller.signal.aborted &&
+          String(controller.signal.reason).includes("cancelled"))
+      ) {
+        pendingSettlements.delete(worker.id);
+        finished = null;
+      } else if (error instanceof HeadlessToolSuspension) {
+        try {
+          if (
+            await readDurableTurn(
+              database,
+              worker.owner_user_id,
+              worker.thread_id,
+            )
+          ) {
+            waiting = true;
+            if (state.flush) {
+              clearTimeout(state.flush);
+              state.flush = undefined;
+            }
+            await sql.unsafe(
+              "UPDATE chisabot_workers SET status='waiting',step='等待你的确认',plan=coalesce($2::text::jsonb,plan),updated_at=now() WHERE id=$1 AND status='running'",
+              [worker.id, state.plan ? JSON.stringify(state.plan) : null],
+            );
+            emitChanged(worker.owner_user_id);
+          } else {
+            finished = await settleOrQueue(
+              worker.id,
+              "failed",
+              {
+                error: `需要你确认一个操作才能继续（${error.message}）。请在「审批」里处理后，让我重新做这件事。`,
+              },
+              state.plan,
+            );
+          }
+        } catch (suspErr) {
+          finished = await settleOrQueue(
+            worker.id,
+            "failed",
+            {
+              error:
+                suspErr instanceof Error
+                  ? clip(suspErr.message, 400)
+                  : "后台任务等待审批时出错了。",
+            },
+            state.plan,
           );
-        } else
-          finished = await finish(worker.id, "failed", {
-            error: `需要你确认一个操作才能继续（${error.message}）。请在「审批」里处理后，让我重新做这件事。`,
-          });
+        }
       } else if (
         controller.signal.aborted &&
         String(controller.signal.reason).includes("timeout")
       ) {
-        finished = await finish(worker.id, "failed", {
-          error: `超过 ${WORKER_TIMEOUT_MS / 60_000} 分钟还没做完，已停止。`,
-        });
+        finished = await settleOrQueue(
+          worker.id,
+          "failed",
+          {
+            error: `超过 ${WORKER_TIMEOUT_MS / 60_000} 分钟还没做完，已停止。`,
+          },
+          state.plan,
+        );
       } else {
-        finished = await finish(worker.id, "failed", {
-          error:
-            error instanceof Error
-              ? clip(error.message, 400)
-              : "后台任务出错了。",
-        });
+        finished = await settleOrQueue(
+          worker.id,
+          "failed",
+          {
+            error:
+              error instanceof Error
+                ? clip(error.message, 400)
+                : "后台任务出错了。",
+          },
+          state.plan,
+        );
       }
     } finally {
-      timer.cancel();
+      timer?.cancel();
       const left = live.get(worker.id);
+      if (left?.flush) {
+        clearTimeout(left.flush);
+        left.flush = undefined;
+      }
       left?.unobserve?.();
       live.delete(worker.id);
     }
@@ -533,51 +699,91 @@ export function createWorkerService(
   };
 
   const pump = async () => {
-    if (pumping) return;
-    if (await conversationAdmissionClosedAsync()) {
-      deferredPump ??= setTimeout(() => {
-        deferredPump = undefined;
-        void pump();
-      }, 5000);
-      deferredPump.unref?.();
+    if (pumping) {
+      repumpRequested = true;
       return;
     }
     pumping = true;
     try {
-      for (;;) {
-        const queued = await sql.unsafe<WorkerRow[]>(
-          "SELECT * FROM chisabot_workers WHERE status = 'queued' ORDER BY created_at LIMIT 50",
-        );
-        if (!queued.length) return;
-        const running = await sql.unsafe<
-          { owner_user_id: string; n: number }[]
-        >(
-          "SELECT owner_user_id, count(*)::int AS n FROM chisabot_workers WHERE status IN ('running', 'waiting') GROUP BY owner_user_id",
-        );
-        const per = new Map(
-          running.map((item) => [item.owner_user_id, item.n]),
-        );
-        let total = running.reduce((sum, item) => sum + item.n, 0);
-        let launched = false;
-        for (const worker of queued) {
-          if (total >= GLOBAL_RUNNING) return;
-          if ((per.get(worker.owner_user_id) ?? 0) >= PER_USER_RUNNING)
-            continue;
-          const claimed = await sql.unsafe(
-            "UPDATE chisabot_workers SET status = 'running', updated_at = now() WHERE id = $1 AND status = 'queued' RETURNING id",
-            [worker.id],
+      do {
+        repumpRequested = false;
+        clearDeferredPump();
+        const settledAll = await flushPendingSettlements();
+        let admissionClosed = true;
+        try {
+          admissionClosed = await isAdmissionClosed();
+        } catch (error) {
+          console.warn(
+            JSON.stringify({
+              type: "worker-admission-probe-failed",
+              reason: reasonWithoutStatement(error),
+            }),
           );
-          if (!claimed.length) continue;
-          per.set(
-            worker.owner_user_id,
-            (per.get(worker.owner_user_id) ?? 0) + 1,
+          scheduleDeferredPump(
+            settledAll
+              ? admissionRetryMs
+              : Math.min(defaultRetryMs, admissionRetryMs),
           );
-          total++;
-          launched = true;
-          void launch(worker).finally(() => void pump());
+          return;
         }
-        if (!launched) return;
-      }
+        if (admissionClosed) {
+          scheduleDeferredPump(
+            settledAll
+              ? admissionRetryMs
+              : Math.min(defaultRetryMs, admissionRetryMs),
+          );
+          return;
+        }
+        for (;;) {
+          const queued = await sql.unsafe<WorkerRow[]>(
+            "SELECT * FROM chisabot_workers WHERE status = 'queued' ORDER BY created_at LIMIT 50",
+          );
+          if (!queued.length) break;
+          const running = await sql.unsafe<
+            { owner_user_id: string; n: number }[]
+          >(
+            "SELECT owner_user_id, count(*)::int AS n FROM chisabot_workers WHERE status IN ('running', 'waiting') GROUP BY owner_user_id",
+          );
+          const per = new Map(
+            running.map((item) => [item.owner_user_id, item.n]),
+          );
+          let total = running.reduce((sum, item) => sum + item.n, 0);
+          let launched = false;
+          for (const worker of queued) {
+            if (total >= GLOBAL_RUNNING) break;
+            if ((per.get(worker.owner_user_id) ?? 0) >= PER_USER_RUNNING)
+              continue;
+            const firstStep = initialStep(worker.plan ?? []);
+            const claimed = await sql.unsafe<{ id: string }[]>(
+              "UPDATE chisabot_workers SET status = 'running', started_at = COALESCE(started_at, now()), step = $2, updated_at = now() WHERE id = $1 AND status = 'queued' RETURNING id",
+              [worker.id, firstStep],
+            );
+            if (!claimed.length) continue;
+            emitChanged(worker.owner_user_id);
+            per.set(
+              worker.owner_user_id,
+              (per.get(worker.owner_user_id) ?? 0) + 1,
+            );
+            total++;
+            launched = true;
+            void launch(worker, firstStep)
+              .catch((error) => console.warn("worker launch failed", error))
+              .finally(() => void pump());
+          }
+          if (!launched || total >= GLOBAL_RUNNING) break;
+        }
+        if (!settledAll) {
+          scheduleDeferredPump();
+        }
+      } while (repumpRequested);
+    } catch (error) {
+      console.warn(
+        JSON.stringify({
+          type: "worker-pump-failed",
+          reason: reasonWithoutStatement(error),
+        }),
+      );
+      scheduleDeferredPump();
     } finally {
       pumping = false;
     }
@@ -604,12 +810,19 @@ export function createWorkerService(
     },
 
     async recover() {
+      await flushPendingSettlements();
       const rows = await sql.unsafe<WorkerRow[]>(
         "SELECT * FROM chisabot_workers WHERE status IN ('running','waiting')",
       );
       let interrupted = 0;
       for (const worker of rows) {
-        if (live.has(worker.id) || recovering.has(worker.id)) continue;
+        if (
+          live.has(worker.id) ||
+          recovering.has(worker.id) ||
+          pendingSettlements.has(worker.id)
+        ) {
+          continue;
+        }
         const execution = await readDurableTurn(
           database,
           worker.owner_user_id,
@@ -636,7 +849,7 @@ export function createWorkerService(
                   state.status === "failed" ||
                   state.status === "finished"
                 ) {
-                  const finished = await finish(
+                  const finished = await settleOrQueue(
                     worker.id,
                     state?.status === "finished" ? "done" : "failed",
                     state?.status === "finished"
@@ -652,8 +865,15 @@ export function createWorkerService(
                             state?.error ??
                             "原执行记录不可用，请核对已有结果。",
                         },
+                    undefined,
+                    true,
                   );
-                  if (finished) await deliver(finished);
+                  if (finished) {
+                    void pump();
+                    await deliver(finished).catch((error) =>
+                      console.warn("worker delivery failed", error),
+                    );
+                  }
                   return;
                 }
                 if (state.status !== current.status) {
@@ -661,6 +881,7 @@ export function createWorkerService(
                     "UPDATE chisabot_workers SET status=$2,updated_at=now() WHERE id=$1 AND status IN ('running','waiting')",
                     [worker.id, state.status],
                   );
+                  emitChanged(worker.owner_user_id);
                 }
                 if (state.status !== lastObservedStatus) {
                   lastObservedStatus = state.status;
@@ -688,11 +909,17 @@ export function createWorkerService(
             }
           })();
         } else {
-          await finish(worker.id, "failed", {
-            error:
-              "服务重启了，原执行无法恢复；请核对已有成果后再决定是否重试。",
-          });
-          interrupted++;
+          const cleaned = await settleOrQueue(
+            worker.id,
+            "failed",
+            {
+              error:
+                "服务重启了，原执行无法恢复；请核对已有成果后再决定是否重试。",
+            },
+            undefined,
+            false,
+          );
+          if (cleaned) interrupted++;
         }
       }
       void pump();
@@ -738,6 +965,7 @@ export function createWorkerService(
         ],
       );
       if (!inserted) throw new Error("后台任务创建后没有返回记录。");
+      emitChanged(inserted.owner_user_id);
       void pump();
       return view(inserted);
     },
@@ -766,11 +994,13 @@ export function createWorkerService(
         if (state.step === state.initialStep)
           state.step = state.initialStep = initialStep(clean);
         persistLive(id);
-      } else
-        await sql.unsafe(
-          "UPDATE chisabot_workers SET plan = $2::text::jsonb, updated_at = now() WHERE id = $1",
+      } else {
+        const rows = await sql.unsafe<{ owner_user_id: string }[]>(
+          "UPDATE chisabot_workers SET plan = $2::text::jsonb, updated_at = now() WHERE id = $1 RETURNING owner_user_id",
           [id, JSON.stringify(clean)],
         );
+        emitChanged(rows[0]?.owner_user_id);
+      }
     },
 
     async listForOwner(actorId: string) {
@@ -822,7 +1052,15 @@ export function createWorkerService(
          WHERE id = $1 AND status IN ('queued', 'running', 'waiting') RETURNING *`,
         [workerId, announce ? CANCELLED_BY_USER : null, announce],
       );
+      if (stopped[0]) {
+        pendingSettlements.delete(workerId);
+        emitChanged(stopped[0].owner_user_id);
+      }
       const state = live.get(workerId);
+      if (state?.flush) {
+        clearTimeout(state.flush);
+        state.flush = undefined;
+      }
       state?.controller.abort(new Error("cancelled"));
       wakeRecovery(workerId);
       await control.stop({ threadId: found.thread_id }).catch(() => false);
@@ -836,17 +1074,32 @@ export function createWorkerService(
     },
 
     async stopForAgent(agentId) {
-      const rows = await sql.unsafe<{ id: string; thread_id: string }[]>(
+      const rows = await sql.unsafe<
+        { id: string; thread_id: string; owner_user_id: string }[]
+      >(
         `UPDATE chisabot_workers SET status = 'cancelled', finished_at = now(), updated_at = now(), step = NULL
-         WHERE agent_id = $1 AND status IN ('queued', 'running', 'waiting') RETURNING id, thread_id`,
+         WHERE agent_id = $1 AND status IN ('queued', 'running', 'waiting') RETURNING id, thread_id, owner_user_id`,
         [agentId],
       );
       for (const stopped of rows) {
-        live.get(stopped.id)?.controller.abort(new Error("cancelled"));
+        pendingSettlements.delete(stopped.id);
+        const state = live.get(stopped.id);
+        if (state?.flush) {
+          clearTimeout(state.flush);
+          state.flush = undefined;
+        }
+        state?.controller.abort(new Error("cancelled"));
         wakeRecovery(stopped.id);
         await control.stop({ threadId: stopped.thread_id }).catch(() => false);
       }
+      for (const ownerId of new Set(rows.map((r) => r.owner_user_id))) {
+        emitChanged(ownerId);
+      }
       return rows.length;
+    },
+
+    setOnChanged(fn) {
+      onChanged = fn;
     },
 
     async sweepOrphans() {

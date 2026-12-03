@@ -70,8 +70,11 @@ export function HandoffPanel({ agentId }: { agentId: string }) {
           </p>
         ) : (
           candidates.map((candidate) => (
-            <div className="bp-srow sg-srow is-inline" key={candidate.id}>
-              <span className="sg-srow-c flex min-w-0 items-center gap-2.5">
+            <div
+              className="bp-srow sg-srow is-inline justify-between gap-3"
+              key={candidate.id}
+            >
+              <span className="sg-srow-c flex min-w-0 flex-1 items-center gap-2.5">
                 <AbstractAvatar
                   agentId={candidate.id}
                   name={candidate.name}

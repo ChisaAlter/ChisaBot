@@ -383,6 +383,15 @@ export function createConfirmations(
     | ((approvalId: string, approved: boolean) => boolean)
     | undefined;
   let onOpened: ((req: ConfirmRequestView) => void) | undefined;
+  let onChanged: ((userId: string) => void) | undefined;
+  function emitChanged(userId: string | null | undefined) {
+    if (!userId) return;
+    try {
+      onChanged?.(userId);
+    } catch {
+      // 右栏事件推送回调异常不影响主确认链路
+    }
+  }
 
   async function ensure() {
     await sql.unsafe(`CREATE TABLE IF NOT EXISTS chisabot_confirm_prefs (
@@ -745,6 +754,7 @@ export function createConfirmations(
     );
     const [created] = rows;
     if (!created) throw new Error("确认卡片写入后没有返回。");
+    emitChanged(created.owner_user_id);
     return created;
   }
   async function setStatus(
@@ -758,6 +768,7 @@ export function createConfirmations(
        WHERE id = $1 AND status IN (${from.map((value) => `'${value.replace(/[^a-z]/g, "")}'`).join(", ")}) RETURNING *`,
       [id, status, via],
     );
+    if (rows[0]) emitChanged(rows[0].owner_user_id);
     return rows[0];
   }
 
@@ -883,9 +894,9 @@ export function createConfirmations(
     const durable = currentDurableConfirmation();
     if (!durable && !interactiveInitiator(input.initiator)) {
       // 同一段对话里同一个工具还没人理的旧卡片作废（定时任务每次触发都会再放一张，只留最新的）。
-      await sql.unsafe(
+      const cancelled = await sql.unsafe<{ id: string }[]>(
         `UPDATE chisabot_confirm_requests SET status = 'cancelled', decided_at = now()
-         WHERE owner_user_id = $1 AND thread_id = $2 AND tool = $3 AND category = $4 AND status = 'pending' AND NOT (id = ANY(string_to_array($5::text, ',')))`,
+         WHERE owner_user_id = $1 AND thread_id = $2 AND tool = $3 AND category = $4 AND status = 'pending' AND NOT (id = ANY(string_to_array($5::text, ','))) RETURNING id`,
         [
           input.ownerUserId,
           effectiveThreadId,
@@ -894,6 +905,7 @@ export function createConfirmations(
           [...waiting].join(","),
         ],
       );
+      if (cancelled.length > 0) emitChanged(input.ownerUserId);
       const deferredRow = await insertRequest({
         ownerUserId: input.ownerUserId,
         agentId: input.agentId,
@@ -1000,6 +1012,7 @@ export function createConfirmations(
           );
         return saved;
       });
+      if (updated) emitChanged(updated.owner_user_id);
       const next = updated ?? (await requestById(owner, id));
       if (!next) throw new ConfirmError("找不到这张确认卡片。");
       return requestWithContinuation(next);
@@ -1336,9 +1349,9 @@ export function createConfirmations(
       } catch {}
     },
     async closed(approvalId, decision, by) {
-      await sql.unsafe(
+      const updated = await sql.unsafe<{ owner_user_id: string }[]>(
         `UPDATE chisabot_confirm_requests SET status = $2, decided_via = $3, decided_at = now()
-         WHERE external = $1 AND status = 'pending'`,
+         WHERE external = $1 AND status = 'pending' RETURNING owner_user_id`,
         [
           `device:${approvalId}`,
           decision === "approve"
@@ -1349,6 +1362,9 @@ export function createConfirmations(
           decision === "expired" ? null : by === "device" ? "device" : "web",
         ],
       );
+      for (const ownerId of new Set(updated.map((row) => row.owner_user_id))) {
+        emitChanged(ownerId);
+      }
     },
   };
 
@@ -1807,6 +1823,9 @@ export function createConfirmations(
     },
     setOnOpened(fn: (req: ConfirmRequestView) => void) {
       onOpened = fn;
+    },
+    setOnChanged(fn: (userId: string) => void) {
+      onChanged = fn;
     },
   };
 }
