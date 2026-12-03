@@ -34,7 +34,7 @@
     "docx-preview": "0.4.1",
     "dompurify": "3.4.17",
     "embla-carousel-react": "^8.6.0",
-    "katex": "^0.16.27",
+    "katex": "^0.19.1",
     "motion": "^13.1.0",
     "partial-json": "0.1.7",
     "prompt-area": "^0.7.1",
