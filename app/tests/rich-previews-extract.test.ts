@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  confidentLinkStart,
   extensionOf,
   extractRichContent,
   formatBytes,
@@ -22,9 +23,16 @@ describe("聊天富预览：从文字里找链接和图片", () => {
     expect(urls("链接：\n  https://a.cn/p?x=1&y=2！  ")).toEqual(["https://a.cn/p?x=1&y=2"]);
   });
 
-  test("workspace.local 不是网页，不出链接卡（§101.11）", () => {
+  test("workspace.local 不是网页，不出链接卡（§101.11），流式中途也不闪外链骨架", () => {
     expect(urls("你可以从这里下载：\n[primes.py 下载](https://workspace.local/primes.py)")).toEqual([]);
     expect(urls("https://workspace.local/a.csv")).toEqual([]);
+    expect(confidentLinkStart("https://workspace.local/foo.md")).toBeNull();
+    const streaming = splitLinkLines("文件：\nhttps://workspace.local/foo.md", {
+      final: false,
+      includeWorkspaceFiles: true,
+    });
+    expect(streaming.pending).toBe(false);
+    expect(streaming.display).toBe("文件：");
   });
 
   test("句子里的链接不出卡（DESIGN.md §48）", () => {

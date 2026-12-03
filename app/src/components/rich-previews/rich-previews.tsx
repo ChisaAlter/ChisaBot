@@ -32,6 +32,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { dispatchComposerQuote } from "@/lib/chat/quote-event";
+import { workspaceDownloadUrl } from "@/lib/chat/workspace-links";
 import { useDeclaredBotId } from "@/lib/conversations/active-bot";
 import { readImageDims } from "@/lib/image-dims";
 import { markdownComponents } from "@/lib/markdown";
@@ -61,6 +62,7 @@ import {
   previewPollCount,
   previewQuery,
 } from "./link-preview-query";
+import { PdfPreviewFrame } from "./pdf-preview";
 
 /**
  * 聊天富预览（2026-10-13；DESIGN.md §31）：
@@ -98,7 +100,11 @@ function lastLineOf(text: string): string {
   return nl === -1 ? text : text.slice(nl + 1);
 }
 
-function mayHaveRichPreviews(text: string, media?: MessageMedia): boolean {
+function mayHaveRichPreviews(
+  text: string,
+  media?: MessageMedia,
+  align?: "start" | "end",
+): boolean {
   if (
     (media?.images && media.images.length > 0) ||
     (media?.files && media.files.length > 0)
@@ -109,7 +115,7 @@ function mayHaveRichPreviews(text: string, media?: MessageMedia): boolean {
   return (
     text.includes("![") ||
     HAS_HTTP_URL_RE.test(text) ||
-    HAS_WORKSPACE_PATH_RE.test(text)
+    (align !== "end" && HAS_WORKSPACE_PATH_RE.test(text))
   );
 }
 
@@ -920,6 +926,12 @@ function lastSegment(url: string): string {
   }
 }
 
+function fileNameOfPath(path: string): string {
+  return path.split("/").pop() || path;
+}
+
+const IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "gif", "webp"]);
+
 const READABLE_TEXT_EXTS = new Set([
   "md",
   "markdown",
@@ -979,7 +991,8 @@ function FileCardInner({
   // 本站文件才预览（DESIGN.md §56、§111）：位图出缩略图、点开看大图；PDF / .docx 出「预览」；文本/Markdown 点开弹窗阅读。
   const sameOrigin = url.startsWith("/") && !url.startsWith("//");
   const isImage =
-    sameOrigin && /^image\/(png|jpeg|gif|webp)$/.test(mimeType ?? "");
+    sameOrigin &&
+    (/^image\/(png|jpeg|gif|webp)$/.test(mimeType ?? "") || IMAGE_EXTS.has(ext));
   const isPdf = sameOrigin && (mimeType === "application/pdf" || ext === "pdf");
   const isDocx = sameOrigin && isDocxFile(ext, mimeType);
   const isTextDoc =
@@ -1108,11 +1121,32 @@ function FileCardInner({
       {isPdf ? (
         <Dialog onOpenChange={setViewing} open={viewing}>
           <DialogContent className="rp-pdf-dialog">
-            <DialogHeader>
-              <DialogTitle className="truncate">{label}</DialogTitle>
+            <DialogHeader className="chat-doc-dialog-head">
+              <div className="chat-doc-dialog-title-wrap">
+                <Icon
+                  aria-hidden="true"
+                  className="size-4 shrink-0 text-muted-foreground"
+                />
+                <DialogTitle className="truncate">{label}</DialogTitle>
+              </div>
+              <div className="chat-doc-dialog-actions mr-7">
+                <a
+                  aria-label={`下载 ${label}`}
+                  className="rp-file-dl"
+                  download={label}
+                  href={downloadHref}
+                  title="下载"
+                >
+                  <IconDownload className="size-4" />
+                </a>
+              </div>
             </DialogHeader>
             {viewPresence.mounted ? (
-              <iframe className="rp-pdf-frame" src={url} title={label} />
+              url.startsWith("/api/computers/") ? (
+                <PdfPreviewFrame knownBytes={bytes} label={label} url={url} />
+              ) : (
+                <iframe className="rp-pdf-frame" src={url} title={label} />
+              )
             ) : null}
           </DialogContent>
         </Dialog>
@@ -1224,23 +1258,6 @@ function FileCardInner({
 // ---------------------------------------------------------------------------------------------
 // 一条消息下面的全部预览
 // ---------------------------------------------------------------------------------------------
-
-/** 工作区路径没有服务器存的 MIME 元数据；按扩展名补上最常见的几类，让文件卡沿用既有预览分支。 */
-function workspaceMimeType(path: string): string | undefined {
-  const ext = extensionOf(path);
-  if (ext === "png") return "image/png";
-  if (ext === "jpg" || ext === "jpeg") return "image/jpeg";
-  if (ext === "gif") return "image/gif";
-  if (ext === "webp") return "image/webp";
-  if (ext === "pdf") return "application/pdf";
-  if (ext === "md" || ext === "markdown") return "text/markdown";
-  if (ext === "json") return "application/json";
-  return undefined;
-}
-
-function workspaceDownloadUrl(botId: string, path: string): string {
-  return `/api/computers/${encodeURIComponent(botId)}/files/download?path=${encodeURIComponent(path)}`;
-}
 
 export type MessageMedia = {
   images?: readonly PileImage[];
@@ -1423,19 +1440,22 @@ function MessageRichPreviewsInner({
   const workspaceFiles = useMemo<NonNullable<MessageMedia["files"]>>(() => {
     const refs = split.workspaceFiles ?? [];
     if (!botId || refs.length === 0) return EMPTY_FILES;
-    return refs.map((ref) => {
-      const name = ref.path.split("/").filter(Boolean).pop() ?? ref.path;
-      return {
-        url: workspaceDownloadUrl(botId, ref.path),
-        name,
-        mimeType: workspaceMimeType(ref.path),
-        probeSize: false,
-      };
-    });
+    return refs.map((ref) => ({
+      url: workspaceDownloadUrl(botId, ref.path),
+      name: fileNameOfPath(ref.path),
+      probeSize: false,
+    }));
   }, [botId, split]);
   const files = useMemo<NonNullable<MessageMedia["files"]>>(() => {
     const given = media?.files ?? EMPTY_FILES;
-    return workspaceFiles.length > 0 ? [...given, ...workspaceFiles] : given;
+    if (workspaceFiles.length === 0) return given;
+    const seen = new Set(given.map((file) => file.url));
+    const uniqueWorkspace = workspaceFiles.filter(
+      (file) => !seen.has(file.url),
+    );
+    return uniqueWorkspace.length > 0
+      ? [...given, ...uniqueWorkspace]
+      : given;
   }, [media?.files, workspaceFiles]);
   if (hasExternalImages) {
     return (
@@ -1501,7 +1521,7 @@ export const MessageRichPreviews = memo(function MessageRichPreviews(
   // 记录首次挂载时的文本：流式回答若原本无链接、半途长出链接，须按「未落定」初始化，避免半截网址立刻发请求。
   const initialTextRef = useRef(props.text);
   const grewSinceMount = props.text !== initialTextRef.current;
-  if (!mayHaveRichPreviews(props.text, props.media)) {
+  if (!mayHaveRichPreviews(props.text, props.media, props.align)) {
     return null;
   }
   return (

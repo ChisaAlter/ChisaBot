@@ -116,10 +116,26 @@ export function useRailTasksSummary(active = true) {
         worker.status === "running" ||
         worker.status === "waiting",
     );
-    const waitingWorkers = activeWorkers.filter(
-      (worker) => worker.status === "waiting",
-    );
     const confirmRequests = confirmationsData?.requests ?? [];
+    const pendingConfirmRequests = confirmRequests.filter(
+      (request) => request.status === "pending",
+    );
+    const pendingWorkerIds = new Set(
+      pendingConfirmRequests
+        .map((request) => request.workerId)
+        .filter((id): id is string => Boolean(id)),
+    );
+    const uncountedActiveWorkers = activeWorkers.filter(
+      (worker) => !pendingWorkerIds.has(worker.id),
+    );
+    const approvalCount =
+      (data?.decisionCounts?.pending ?? pendingDecisions.length) +
+      waitingApprovalRuns.length +
+      pendingConfirmRequests.length;
+    const activeCount =
+      (data?.counts ? countActiveTasks(data.counts) : 0) +
+      activeRuns.length +
+      activeWorkers.length;
 
     return {
       pendingDecisions,
@@ -127,16 +143,11 @@ export function useRailTasksSummary(active = true) {
       activeRuns,
       workers,
       activeWorkers,
-      waitingWorkers,
       confirmRequests,
-      approvalCount:
-        (data?.decisionCounts?.pending ?? pendingDecisions.length) +
-        waitingApprovalRuns.length +
-        confirmRequests.length,
-      activeCount:
-        (data?.counts ? countActiveTasks(data.counts) : 0) +
-        activeRuns.length +
-        activeWorkers.length,
+      pendingConfirmRequests,
+      approvalCount,
+      activeCount,
+      badgeCount: approvalCount + uncountedActiveWorkers.length,
     };
   }, [data, workflowData, workersData, confirmationsData]);
 
@@ -146,19 +157,39 @@ export function useRailTasksSummary(active = true) {
     value: {
       snapshot: typeof snapshot;
       workflows: typeof workflows;
+      workersQuery: typeof workersQuery;
+      confirmationsQuery: typeof confirmationsQuery;
       pendingDecisions: typeof derived.pendingDecisions;
       activeTasks: typeof derived.activeTasks;
       activeRuns: typeof derived.activeRuns;
       workers: typeof derived.workers;
       activeWorkers: typeof derived.activeWorkers;
-      waitingWorkers: typeof derived.waitingWorkers;
       confirmRequests: typeof derived.confirmRequests;
+      pendingConfirmRequests: typeof derived.pendingConfirmRequests;
       approvalCount: number;
       activeCount: number;
+      badgeCount: number;
     };
   } | null>(null);
 
-  const key = `${snapshot.status}:${snapshot.fetchStatus}:${snapshot.dataUpdatedAt}:${snapshot.errorUpdatedAt}:${workflows.status}:${workflows.fetchStatus}:${workflows.dataUpdatedAt}:${workflows.errorUpdatedAt}:${workersQuery.dataUpdatedAt}:${confirmationsQuery.dataUpdatedAt}`;
+  const key = [
+    snapshot.status,
+    snapshot.fetchStatus,
+    snapshot.dataUpdatedAt,
+    snapshot.errorUpdatedAt,
+    workflows.status,
+    workflows.fetchStatus,
+    workflows.dataUpdatedAt,
+    workflows.errorUpdatedAt,
+    workersQuery.status,
+    workersQuery.fetchStatus,
+    workersQuery.dataUpdatedAt,
+    workersQuery.errorUpdatedAt,
+    confirmationsQuery.status,
+    confirmationsQuery.fetchStatus,
+    confirmationsQuery.dataUpdatedAt,
+    confirmationsQuery.errorUpdatedAt,
+  ].join(":");
   if (
     !cacheRef.current ||
     cacheRef.current.key !== key ||
@@ -170,9 +201,18 @@ export function useRailTasksSummary(active = true) {
       value: {
         snapshot,
         workflows,
+        workersQuery,
+        confirmationsQuery,
         ...derived,
       },
     };
   }
   return cacheRef.current.value;
 }
+
+export type RailTasksSummary = ReturnType<typeof useRailTasksSummary>;
+
+/** 供右栏外壳向 `TasksRailCard` 透传同一份摘要状态，避免展开右栏时重复挂起 4 路 query observer。 */
+export const RailTasksSummaryContext = createContext<RailTasksSummary | null>(
+  null,
+);

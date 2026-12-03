@@ -1148,6 +1148,9 @@
   .task-rail-progress-fill {
     transition: none;
   }
+  .task-rail-worker-dot[data-pulse] {
+    animation: none;
+  }
 }
 
 .task-rail-provenance-chip {
@@ -1161,19 +1164,34 @@
   line-height: 1.4;
 }
 
-/* 后台任务精简行状态点：waiting=琥珀呼吸、running=蓝、queued=灰。 */
+.task-rail-confirm-card {
+  padding: 10px 12px 12px;
+}
+.task-rail-confirm-card .task-rail-provenance-chip {
+  margin-bottom: 6px;
+}
+.task-rail-confirm-card .ap-row {
+  gap: 8px;
+  padding-right: 0;
+  align-items: flex-start;
+}
+.task-rail-confirm-card .ap-row .im-row-main {
+  flex: 1 1 180px;
+}
+
+/* 后台任务精简行状态点：waiting=琥珀呼吸、running=蓝、queued=灰，全部走主题令牌。 */
 .task-rail-worker-dot {
   width: 8px;
   height: 8px;
   border-radius: 999px;
   display: inline-block;
   margin-right: 2px;
-  background: #9ca3af;
+  background: var(--ink-4);
 }
-.task-rail-worker-dot[data-status="running"] { background: #3b82f6; }
-.task-rail-worker-dot[data-status="waiting"] { background: #f59e0b; }
-.task-rail-worker-dot[data-status="done"] { background: #22c55e; }
-.task-rail-worker-dot[data-status="failed"] { background: #ef4444; }
+.task-rail-worker-dot[data-status="running"] { background: var(--task-info); }
+.task-rail-worker-dot[data-status="waiting"] { background: var(--sem-warn); }
+.task-rail-worker-dot[data-status="done"] { background: var(--sem-success); }
+.task-rail-worker-dot[data-status="failed"] { background: var(--sem-danger); }
 .task-rail-worker-dot[data-pulse] { animation: task-rail-dot-pulse 1.6s ease-in-out infinite; }
 @keyframes task-rail-dot-pulse {
   0%, 100% { opacity: 1; }

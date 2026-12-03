@@ -44,6 +44,7 @@ export const ACTIVE_WORKER: readonly WorkerStatus[] = [
   "waiting",
 ];
 export const workerKeys = {
+  owner: ["owner-workers"] as const,
   thread: (threadId: string) => ["thread-workers", threadId] as const,
 };
 
@@ -117,9 +118,14 @@ export function useWorkerAction(threadId: string | null | undefined) {
         };
         throw new Error(body.error || "操作失败");
       }
-      await queryClient.invalidateQueries({
-        queryKey: workerKeys.thread(threadId),
-      });
+      await Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: workerKeys.thread(threadId),
+        }),
+        queryClient.invalidateQueries({
+          queryKey: workerKeys.owner,
+        }),
+      ]);
     },
     [threadId, queryClient],
   );
@@ -148,6 +154,7 @@ export function parseWorkerResult(
 }
 
 export function formatElapsed(ms: number): string {
+  if (!Number.isFinite(ms)) return "0 秒";
   const seconds = Math.max(0, Math.round(ms / 1000));
   if (seconds < 60) return `${seconds} 秒`;
   const minutes = Math.floor(seconds / 60);
@@ -169,22 +176,32 @@ export const WORKER_STATUS_ZH: Record<WorkerStatus, string> = {
 export function useOwnerWorkers(active = true) {
   const visibility = useKeptVisibility();
   return useQuery({
-    queryKey: ["owner-workers"] as const,
+    queryKey: workerKeys.owner,
     queryFn: async (): Promise<WorkerView[]> => {
       const response = await tryClient("/api/workers");
-      if (!response.ok) return [];
+      if (response.status === 404) return [];
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as {
+          error?: string;
+        };
+        throw new Error(body.error || "无法加载后台任务");
+      }
       return (
         ((await response.json()) as { workers?: WorkerView[] }).workers ?? []
       );
     },
-    refetchInterval: (state) =>
-      active &&
-      visibility.get() &&
-      (state.state.data ?? []).some((worker) =>
+    refetchInterval: (query) => {
+      if (!active || !visibility.get()) return false;
+      const failed =
+        query.state.status === "error" ||
+        (query.state.data === undefined && query.state.errorUpdateCount > 0);
+      if (failed) return 5_000;
+      return (query.state.data ?? []).some((worker) =>
         ACTIVE_WORKER.includes(worker.status),
       )
         ? 1500
-        : false,
+        : false;
+    },
     refetchIntervalInBackground: false,
     refetchOnWindowFocus: true,
     staleTime: 1000,

@@ -6,6 +6,8 @@ import {
   expect,
   test,
 } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import type { Spec } from "@json-render/react";
 import { cleanup, fireEvent, render } from "@testing-library/react";
@@ -339,5 +341,24 @@ describe("ImagePile, LinkCardStack, and JsonRenderSurface media deck", () => {
     expect(view.container.querySelectorAll(".rp-pile-card")).toHaveLength(2);
     const partial = view.getByTestId("image-pile-partial-failed");
     expect(partial.textContent).toContain("另有 1 张图片无法加载（three.png）");
+  });
+
+  test("CSS guard: uncaptioned .rp-pile-card stays transparent while [data-captioned] restores inset surface and border", () => {
+    const css = readFileSync(
+      join(import.meta.dir, "../src/styles.css"),
+      "utf8",
+    );
+    expect(css).toMatch(
+      /\.rp-pile-card\s*\{[^}]*border:\s*none;\s*background:\s*transparent;/,
+    );
+    expect(css).toMatch(
+      /\.rp-pile\[data-captioned\]\s+\.rp-pile-card\s*\{[^}]*--rp-card-inset:\s*var\(--sp-2,\s*8px\);[^}]*border:\s*1px solid var\(--stroke\);[^}]*background:\s*var\(--glass-bg-solid\);/,
+    );
+    expect(css).toMatch(
+      /\.rp-pile\[data-captioned\]\s+\.rp-pile-media\s*\{[^}]*border-radius:\s*calc\(var\(--rp-card-radius\)\s*-\s*var\(--rp-card-inset\)\);/,
+    );
+    expect(css).toContain(
+      ".dark .rp-pile[data-captioned] .rp-pile-card { border-color: rgba(255, 255, 255, 0.14); }",
+    );
   });
 });

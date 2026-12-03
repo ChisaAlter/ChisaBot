@@ -926,10 +926,14 @@ export function useConversationSync(
             join();
           return;
         }
-        if (activity.workers !== previous.workers)
+        if (activity.workers !== previous.workers) {
           void queryClient.invalidateQueries({
             queryKey: workerKeys.thread(threadId),
           });
+          void queryClient.invalidateQueries({
+            queryKey: workerKeys.owner,
+          });
+        }
         if (activity.inbox !== previous.inbox) void restoreQueue(threadId);
         if (activity.seq !== previous.seq || activity.running)
           join("merge", activity.running);

@@ -8,6 +8,7 @@ describe("workspace file links (§101)", () => {
     expect(workspacePathOf("notes/todo.md")).toBe("notes/todo.md");
     expect(workspacePathOf("./out/a.csv")).toBe("out/a.csv");
     expect(workspacePathOf("/workspace/report.pdf")).toBe("report.pdf");
+    expect(workspacePathOf("/Workspace/Report.md")).toBe("Report.md");
     expect(workspacePathOf("file:///workspace/a%20b.txt")).toBe("a b.txt");
     expect(workspacePathOf("sandbox:/workspace/x.png")).toBe("x.png");
     expect(workspacePathOf("https://workspace.local/page.html")).toBe("page.html");
@@ -62,5 +63,31 @@ describe("workspace file links (§101)", () => {
     expect(workspaceLinks("命令：`cat /workspace/out/report.md`", "agent_1", O)).toBe(
       "命令：`cat /workspace/out/report.md`",
     );
+    expect(workspaceLinks("脚本：`/workspace/scripts/run.sh --flag`", "agent_1", O)).toBe(
+      "脚本：`/workspace/scripts/run.sh --flag`",
+    );
+  });
+
+  test("natural prose after path, two paths on one line, directories, JSON strings, and ~~~ fences behave safely", () => {
+    const d = (p: string) => `${O}/api/computers/agent_1/files/download?path=${encodeURIComponent(p)}`;
+    expect(workspaceLinks("/workspace/out/report.md 已整理完成", "agent_1", O)).toBe(
+      `[out/report.md](${d("out/report.md")}) 已整理完成`,
+    );
+    expect(
+      workspaceLinks("先看 /workspace/out/a.md 再看 /workspace/out/b.csv", "agent_1", O),
+    ).toBe(`先看 [out/a.md](${d("out/a.md")}) 再看 [out/b.csv](${d("out/b.csv")})`);
+    expect(
+      workspaceLinks(
+        "目录 /workspace/projects/ChisaBot/ 和 /workspace/projects/ChisaBot 不算文件",
+        "agent_1",
+        O,
+      ),
+    ).toBe("目录 /workspace/projects/ChisaBot/ 和 /workspace/projects/ChisaBot 不算文件");
+    expect(
+      workspaceLinks('{"path":"/workspace/out/a.md"}', "agent_1", O),
+    ).toBe('{"path":"/workspace/out/a.md"}');
+    expect(
+      workspaceLinks("~~~\n/workspace/out/a.md\n~~~", "agent_1", O),
+    ).toBe("~~~\n/workspace/out/a.md\n~~~");
   });
 });

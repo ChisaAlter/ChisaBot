@@ -19,6 +19,7 @@ const confirmationIsUnsettled = (request: ConfirmRequestView) =>
 /** 确认卡片 + 审批偏好（DESIGN.md §58，docs/confirmations.md）。 */
 export const confirmKeys = {
   all: ["confirmations"] as const,
+  pages: ["confirmations", "page"] as const,
   prefs: ["confirmations", "prefs"] as const,
   recent: ["confirmations", "recent"] as const,
   thread: (threadId: string) => ["confirmations", "thread", threadId] as const,
@@ -106,16 +107,22 @@ export function confirmationPageQueryOptions(options: {
 }) {
   const { poll = true, ...pageOptions } = options;
   return queryOptions({
-    queryKey: [...confirmKeys.all, "page", pageOptions] as const,
+    queryKey: [...confirmKeys.pages, pageOptions] as const,
     queryFn: ({ signal }) => loadConfirmationPage(pageOptions, signal),
     refetchInterval:
       poll === false
         ? false
-        : (query) =>
-            Array.isArray(query.state.data?.requests) &&
-            query.state.data.requests.some(confirmationIsUnsettled)
+        : (query) => {
+            const failed =
+              query.state.status === "error" ||
+              (query.state.data === undefined &&
+                query.state.errorUpdateCount > 0);
+            if (failed) return 5_000;
+            return Array.isArray(query.state.data?.requests) &&
+              query.state.data.requests.some(confirmationIsUnsettled)
               ? 2000
-              : false,
+              : false;
+          },
     refetchIntervalInBackground: false,
     refetchOnWindowFocus: "always",
     staleTime: 1000,
