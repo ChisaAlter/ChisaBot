@@ -41,4 +41,26 @@ describe("workspace file links (§101)", () => {
     // 别的 HTML 链接不动
     expect(workspaceLinks('<a href="https://github.com">GitHub</a>', "agent_1", O)).toBe('<a href="https://github.com">GitHub</a>');
   });
+
+  test("bare /workspace paths become download links", () => {
+    const d = (p: string) => `${O}/api/computers/agent_1/files/download?path=${encodeURIComponent(p)}`;
+    const path = "/workspace/projects/ChisaBot/design-output/left-rail-glass-redesign.md";
+    const rel = "projects/ChisaBot/design-output/left-rail-glass-redesign.md";
+    expect(workspaceLinks(`设计文档已写好：${path}。`, "agent_1", O)).toBe(
+      `设计文档已写好：[${rel}](${d(rel)})。`,
+    );
+    expect(workspaceLinks("输出在 file:///workspace/out/a.csv 和 sandbox:/workspace/x.png", "agent_1", O)).toBe(
+      `输出在 [out/a.csv](${d("out/a.csv")}) 和 [x.png](${d("x.png")})`,
+    );
+  });
+
+  test("an inline-code span naming only a workspace file becomes a link, commands stay code", () => {
+    const d = (p: string) => `${O}/api/computers/agent_1/files/download?path=${encodeURIComponent(p)}`;
+    expect(workspaceLinks("文件：`/workspace/out/report.md`", "agent_1", O)).toBe(
+      `文件：[out/report.md](${d("out/report.md")})`,
+    );
+    expect(workspaceLinks("命令：`cat /workspace/out/report.md`", "agent_1", O)).toBe(
+      "命令：`cat /workspace/out/report.md`",
+    );
+  });
 });
