@@ -20,6 +20,7 @@ import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { PanelRail } from "@/components/panels/panel-rail";
 import { TaskCenterProvider } from "@/components/task-center/task-center-provider";
 import { agentKeys } from "@/lib/agents/queries";
+import { confirmationPageQueryOptions } from "@/lib/confirmations";
 import { setPanelRailOpen, setPanelSheetOpen } from "@/lib/panels/rail-open";
 import { beginResizing, initResizeState } from "@/lib/resize-state";
 import {
@@ -273,6 +274,20 @@ describe("窄窗面板抽屉与右栏轮询门控", () => {
     expect(activeFn(errorState)).toBe(5_000);
     expect(pausedFn(runningState)).toBe(false);
     expect(pausedFn(errorState)).toBe(false);
+
+    const activeConfirm = confirmationPageQueryOptions({ view: "actionable" });
+    const pausedConfirm = confirmationPageQueryOptions({
+      view: "actionable",
+      poll: false,
+    });
+    expect(pausedConfirm.queryKey).toEqual(activeConfirm.queryKey);
+    expect(pausedConfirm.refetchInterval).toBe(false);
+    expect(pausedConfirm.refetchIntervalInBackground).toBe(false);
+    const activeConfirmFn = activeConfirm.refetchInterval as (q: {
+      state: { data?: { requests?: unknown[] } };
+    }) => number | false;
+    expect(activeConfirmFn({ state: { data: undefined } })).toBe(false);
+    expect(activeConfirmFn({ state: { data: {} } })).toBe(false);
   });
 
   test("宽窗展开态仅显示顶栏收起键而不显示右缘「面板」把手，收起后显示把手且切换过程走纯 GPU 动效标记", async () => {

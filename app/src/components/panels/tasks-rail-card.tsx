@@ -74,7 +74,6 @@ import {
 import { confirmKeys } from "@/lib/confirmations";
 import {
   formatElapsed,
-  useOwnerWorkers,
   type WorkerView,
   WORKER_STATUS_ZH,
 } from "@/lib/conversations/workers";

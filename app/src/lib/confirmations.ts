@@ -102,12 +102,20 @@ export function confirmationPageQueryOptions(options: {
   cursor?: string;
   limit?: number;
   threadId?: string;
+  poll?: boolean;
 }) {
+  const { poll = true, ...pageOptions } = options;
   return queryOptions({
-    queryKey: [...confirmKeys.all, "page", options] as const,
-    queryFn: ({ signal }) => loadConfirmationPage(options, signal),
-    refetchInterval: (query) =>
-      query.state.data?.requests.some(confirmationIsUnsettled) ? 2000 : false,
+    queryKey: [...confirmKeys.all, "page", pageOptions] as const,
+    queryFn: ({ signal }) => loadConfirmationPage(pageOptions, signal),
+    refetchInterval:
+      poll === false
+        ? false
+        : (query) =>
+            Array.isArray(query.state.data?.requests) &&
+            query.state.data.requests.some(confirmationIsUnsettled)
+              ? 2000
+              : false,
     refetchIntervalInBackground: false,
     refetchOnWindowFocus: "always",
     staleTime: 1000,
@@ -131,7 +139,11 @@ async function loadConfirmationPage(
     fallback: "无法加载确认状态",
     signal,
   });
-  return response.json();
+  const raw = (await response.json()) as Partial<ConfirmationsPage> | null;
+  return {
+    requests: Array.isArray(raw?.requests) ? raw.requests : [],
+    nextCursor: typeof raw?.nextCursor === "string" ? raw.nextCursor : null,
+  };
 }
 
 /** Chat/account previews read two bounded pages; the inbox/history owns explicit pagination. */
