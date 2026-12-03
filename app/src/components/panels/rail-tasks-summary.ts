@@ -82,7 +82,7 @@ export function useRailTasksSummary(active = true) {
   const workflows = useQuery(railWorkflowLibraryOptions(active));
   const workersQuery = useOwnerWorkers(active);
   const confirmationsQuery = useQuery(
-    confirmationPageQueryOptions({ view: "actionable" }),
+    confirmationPageQueryOptions({ view: "actionable", poll: active }),
   );
   const data = snapshot.data;
   const workflowData = workflows.data;

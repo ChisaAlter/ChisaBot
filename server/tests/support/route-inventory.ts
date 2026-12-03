@@ -103,6 +103,7 @@ import { createVault } from "../../src/vault/service";
 import { createVoiceCallService } from "../../src/voice/voice-routes";
 import { createWebSearchSettingsStore } from "../../src/web/search-settings";
 import { createWebSearchRoutes } from "../../src/web/tools";
+import { createWorkerOwnerRoutes } from "../../src/workers/routes";
 import { createWorkflowRoutes } from "../../src/workflows/routes";
 import { testEnvironment } from "./environment";
 
@@ -462,6 +463,7 @@ export async function buildInventoryApp(
           ),
         ],
         ["/api/live-panels", livePanelService.routes(requireUser)],
+        ["/api/workers", createWorkerOwnerRoutes(hole, requireUser)],
         ["/api/chat-shots", chatShots.routes(requireUser)],
         ["/api/bot-threads", botThreads.routes(requireUser)],
         [
