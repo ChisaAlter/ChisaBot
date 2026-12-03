@@ -28,8 +28,9 @@ import {
   useMutation,
   useQueryClient,
 } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { type ReactNode, useContext, useMemo, useState } from "react";
+import { ConfirmRow } from "@/components/approvals/confirm-row";
 import { CreateTask } from "@/components/task-center/create-task";
 import {
   ACTIVE_STATUSES,
@@ -52,6 +53,8 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { PresenceItem, PresenceList } from "@/components/ui/presence";
 import { toast } from "@/components/ui/toast";
+import { agentListQueryOptions } from "@/lib/agents/queries";
+import { useOpenThread } from "@/lib/channels/open-thread";
 import { sendPromptToChat } from "@/lib/chat/quote-event";
 import { ClientError } from "@/lib/client";
 import {
@@ -68,6 +71,14 @@ import {
   toggleRailItemPin,
   useTaskRailOrder,
 } from "@/lib/task-rail-order";
+import { confirmKeys } from "@/lib/confirmations";
+import {
+  formatElapsed,
+  useOwnerWorkers,
+  type WorkerView,
+  WORKER_STATUS_ZH,
+} from "@/lib/conversations/workers";
+import { useQuery } from "@tanstack/react-query";
 import {
   WorkflowSaveError,
   workflowKeys,
@@ -114,6 +125,9 @@ export function TasksRailCard() {
     pendingDecisions,
     activeTasks,
     activeRuns,
+    workers,
+    activeWorkers,
+    confirmRequests,
     approvalCount,
   } = useRailTasksSummary(active);
   const [createOpen, setCreateOpen] = useState(false);
@@ -159,6 +173,9 @@ export function TasksRailCard() {
       <TasksRailBody
         activeRuns={activeRuns}
         activeTasks={activeTasks}
+        activeWorkers={activeWorkers}
+        allWorkers={workers}
+        confirmRequests={confirmRequests}
         detailTarget={detailTarget}
         finishedTasks={finishedTasks}
         inboxCount={data?.counts?.inbox ?? 0}
@@ -192,6 +209,9 @@ function TasksRailBody({
   pendingDecisions,
   activeTasks,
   activeRuns,
+  activeWorkers,
+  allWorkers,
+  confirmRequests,
   finishedTasks,
   pendingCount,
   taskCount,
@@ -204,6 +224,9 @@ function TasksRailBody({
   pendingDecisions: TaskCenterDecision[];
   activeTasks: TaskCenterTask[];
   activeRuns: WorkflowRunView[];
+  activeWorkers: WorkerView[];
+  allWorkers: WorkerView[];
+  confirmRequests: import("../../../../shared/confirmations").ConfirmRequestView[];
   finishedTasks: TaskCenterTask[];
   pendingCount: number;
   taskCount: number;
@@ -279,6 +302,18 @@ function TasksRailBody({
     [recentTasks],
   );
 
+  const recentWorkers = useMemo(() => {
+    const cutoff = Date.now() - 24 * 3600 * 1000;
+    return allWorkers
+      .filter(
+        (worker) =>
+          (worker.status === "done" || worker.status === "failed") &&
+          worker.finishedAt !== null &&
+          Date.parse(worker.finishedAt) >= cutoff,
+      )
+      .slice(0, 5);
+  }, [allWorkers]);
+
   const sortedSectionIds: Record<RailOrderSection, string[]> = {
     decisions: sortedDecisionIds,
     active: sortedActiveIds,
@@ -286,7 +321,10 @@ function TasksRailBody({
   };
 
   const hasActiveOrPending =
-    sortedDecisions.length > 0 || sortedActiveEntries.length > 0;
+    sortedDecisions.length > 0 ||
+    sortedActiveEntries.length > 0 ||
+    activeWorkers.length > 0 ||
+    confirmRequests.length > 0;
 
   return (
     <>
@@ -327,6 +365,13 @@ function TasksRailBody({
             <span className="sky-skel-glass" />
             <span className="sky-skel-glass" />
           </div>
+        ) : null}
+
+        {confirmRequests.length > 0 ? (
+          <RailConfirmationsSection
+            confirmRequests={confirmRequests}
+            workers={allWorkers}
+          />
         ) : null}
 
         {sortedDecisions.length > 0 ? (
@@ -456,6 +501,18 @@ function TasksRailBody({
           </RailSection>
         ) : null}
 
+        {activeWorkers.length > 0 ? (
+          <RailSection count={`${activeWorkers.length} 项`} title="后台任务">
+            <PresenceList>
+              {activeWorkers.slice(0, 7).map((worker, index) => (
+                <PresenceItem key={worker.id} layoutKey={index}>
+                  <RailWorkerItem worker={worker} />
+                </PresenceItem>
+              ))}
+            </PresenceList>
+          </RailSection>
+        ) : null}
+
         {!hasActiveOrPending &&
         !loading &&
         !snapshotFailed &&
@@ -487,9 +544,17 @@ function TasksRailBody({
           )
         ) : null}
 
-        {recentTasks.length > 0 ? (
-          <RailSection count={`${recentTasks.length} 项`} title="最近交付">
+        {recentTasks.length > 0 || recentWorkers.length > 0 ? (
+          <RailSection
+            count={`${recentTasks.length + recentWorkers.length} 项`}
+            title="最近交付"
+          >
             <PresenceList>
+              {recentWorkers.map((worker, index) => (
+                <PresenceItem key={worker.id} layoutKey={index}>
+                  <RailWorkerItem recent worker={worker} />
+                </PresenceItem>
+              ))}
               {recentTasks.map((task, index) => {
                 const itemId = `task:${task.id}`;
                 return (
@@ -1403,6 +1468,159 @@ function RailTaskItem({
           ) : null}
         </div>
       ) : null}
+    </article>
+  );
+}
+
+
+/** 右栏顶部「待你确认」分区：审批中心 actionable 的确认卡片就地操作（复用共享查询缓存，不超 5 行）。 */
+function RailConfirmationsSection({
+  confirmRequests,
+  workers,
+}: {
+  confirmRequests: import("../../../../shared/confirmations").ConfirmRequestView[];
+  workers: WorkerView[];
+}) {
+  const queryClient = useQueryClient();
+  const bots = useQuery(agentListQueryOptions());
+  const workerTitle = useMemo(() => {
+    const titles = new Map(workers.map((worker) => [worker.id, worker.title]));
+    return (id: string | undefined) => (id ? titles.get(id) : undefined);
+  }, [workers]);
+  const botName = useMemo(() => {
+    const names = new Map((bots.data ?? []).map((bot) => [bot.id, bot.name]));
+    return (id: string) => names.get(id) ?? "机器人";
+  }, [bots.data]);
+  const refresh = async () => {
+    await queryClient.invalidateQueries({ queryKey: confirmKeys.all });
+    await queryClient.invalidateQueries({ queryKey: ["owner-workers"] });
+  };
+  const visible = confirmRequests.slice(0, 5);
+  const overflow = confirmRequests.length - visible.length;
+
+  return (
+    <section
+      aria-label="待你确认"
+      className="task-rail-section"
+      data-tone="warning"
+      id="rail-pending-confirmations"
+    >
+      <div className="task-rail-section-head">
+        <h3>{"待你确认"}</h3>
+        <span>{`${confirmRequests.length} 项`}</span>
+      </div>
+      <div className="task-rail-cards relative">
+        {visible.map((request) => {
+          const fromWorker = workerTitle(request.workerId);
+          return (
+            <div key={request.id}>
+              {request.workerId ? (
+                <span className="task-rail-provenance-chip">
+                  {`来自任务：${fromWorker ?? "后台任务"}`}
+                </span>
+              ) : null}
+              <ConfirmRow
+                botName={botName(request.agentId)}
+                onDecided={refresh}
+                request={request}
+              />
+            </div>
+          );
+        })}
+        {overflow > 0 ? (
+          <Link className="task-rail-center-link" to="/approvals">
+            {`查看全部 ${confirmRequests.length} 项待确认`}
+          </Link>
+        ) : null}
+      </div>
+    </section>
+  );
+}
+
+/**
+ * 后台任务（delegate_task worker）精简行：状态点 + 标题 + 当前步 + 用时。
+ * waiting 行内联「去确认 →」锚到待确认分区；点击主体跳回发起它的对话（parentThreadId）。
+ */
+function RailWorkerItem({
+  worker,
+  recent = false,
+}: {
+  worker: WorkerView;
+  recent?: boolean;
+}) {
+  const openThread = useOpenThread();
+  const [opening, setOpening] = useState(false);
+  const elapsed = formatElapsed(
+    Date.parse(worker.finishedAt ?? new Date().toISOString()) -
+      Date.parse(worker.startedAt ?? worker.createdAt),
+  );
+  const dotKind = recent
+    ? worker.status === "done"
+      ? "success"
+      : "danger"
+    : worker.status === "waiting"
+      ? "attention"
+      : worker.status === "running"
+        ? "active"
+        : "paused";
+
+  const open = async () => {
+    setOpening(true);
+    try {
+      await openThread(worker.agentId, worker.parentThreadId);
+    } finally {
+      setOpening(false);
+    }
+  };
+
+  return (
+    <article
+      className="task-rail-item"
+      data-kind={recent ? "recent" : "worker"}
+      data-tone={STATUS_KIND_VISUAL[dotKind].tone}
+    >
+      <button
+        className="task-rail-item-link"
+        disabled={opening}
+        onClick={() => void open()}
+        type="button"
+      >
+        <div className="task-rail-item-head">
+          <span className="task-rail-kind">
+            <span
+              aria-hidden
+              className="task-rail-worker-dot"
+              data-pulse={worker.status === "waiting" || undefined}
+              data-status={worker.status}
+            />
+            {"后台任务"}
+          </span>
+          <CardStatus kind={dotKind}>
+            {WORKER_STATUS_ZH[worker.status]}
+          </CardStatus>
+        </div>
+        <h4 className="task-rail-title">{worker.title}</h4>
+        {worker.step ? (
+          <p className="task-rail-description">{worker.step}</p>
+        ) : null}
+        <div className="task-rail-meta">
+          <span>{elapsed}</span>
+          {worker.status === "waiting" && !recent ? (
+            <button
+              className="task-rail-center-link"
+              onClick={(event) => {
+                event.stopPropagation();
+                document
+                  .getElementById("rail-pending-confirmations")
+                  ?.scrollIntoView({ behavior: "smooth", block: "start" });
+              }}
+              type="button"
+            >
+              {"去确认 →"}
+            </button>
+          ) : null}
+        </div>
+      </button>
     </article>
   );
 }

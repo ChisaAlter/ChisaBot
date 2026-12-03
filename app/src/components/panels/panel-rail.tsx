@@ -550,6 +550,8 @@ export function PanelRail({ className }: { className?: string }) {
  * 仅在未展开时渲染，避免展开态在右边缘残留把手。
  */
 function PanelRailHandle({ open }: { open: boolean }) {
+  const summary = useRailTasksSummary(!open);
+  const count = summary.approvalCount + summary.activeWorkers.length;
   if (open) return null;
   return (
     <ToggleTip keys={PANEL_RAIL_HOTKEY_LABEL} label={"展开面板"} side="left">
@@ -564,6 +566,15 @@ function PanelRailHandle({ open }: { open: boolean }) {
       >
         <IconLayoutSidebarRightExpand className="size-4" />
         <span className="rail-tab-t">{"面板"}</span>
+        {count > 0 ? (
+          <span
+            aria-label={`${count} 项待处理`}
+            className="rail-tabs-count rail-handle-count"
+            role="img"
+          >
+            {count > 99 ? "99+" : count}
+          </span>
+        ) : null}
       </button>
     </ToggleTip>
   );
@@ -696,6 +707,7 @@ const PanelRailBody = memo(function PanelRailBody({
             }
           }}
           tab={tab}
+          tasksCount={tasksSummary.approvalCount + tasksSummary.activeWorkers.length}
           tasksNeedsYou={tasksSummary.approvalCount > 0 && tab !== "tasks"}
         />
         <div className="rail-head-actions">
@@ -882,12 +894,14 @@ function RailSwitch({
   onChange,
   needsYou,
   tasksNeedsYou,
+  tasksCount,
 }: {
   tab: RailTab;
   canComputer: boolean;
   onChange: (tab: RailTab) => void;
   needsYou: boolean;
   tasksNeedsYou?: boolean;
+  tasksCount?: number;
 }) {
   const values: readonly RailTab[] = canComputer
     ? ["panels", "tasks", "computer"]
@@ -903,6 +917,7 @@ function RailSwitch({
     label: string,
     icon: React.ReactNode,
     dot?: boolean,
+    count?: number,
   ) => (
     // biome-ignore lint/a11y/useSemanticElements: 自绘 ARIA 控件（分段 / 分组 / 列表），样式与 roving-tabindex 键盘约定见 ui/segmented.tsx，原生元素换不了
     <button
@@ -916,7 +931,15 @@ function RailSwitch({
     >
       {icon}
       {label}
-      {dot ? (
+      {count !== undefined && count > 0 ? (
+        <span
+          aria-label={`${count} 项待处理`}
+          className="rail-tabs-count"
+          role="img"
+        >
+          {count > 99 ? "99+" : count}
+        </span>
+      ) : dot ? (
         <span aria-label={"需要你"} className="rail-tabs-dot" role="img" />
       ) : null}
     </button>
@@ -939,6 +962,7 @@ function RailSwitch({
         "任务",
         <IconChecklist className="size-[15px]" />,
         tasksNeedsYou,
+        tab === "tasks" ? undefined : tasksCount,
       )}
       {canComputer
         ? item(

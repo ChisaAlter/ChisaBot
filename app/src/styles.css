@@ -10919,3 +10919,20 @@ html:is([data-perf="on"], [data-static-bg="on"]) :is(
 )::after {
   animation: none;
 }
+
+/* 右栏「任务」选项卡与收起把手的计数角标。 */
+.rail-tabs-count {
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: #f59e0b;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 15px;
+  text-align: center;
+  box-shadow: 0 0 0 2px var(--glass-3);
+}
+.rail-tabs .rail-tabs-count { position: absolute; top: 2px; right: 3px; }
+.rail-handle-count { margin-top: 4px; }

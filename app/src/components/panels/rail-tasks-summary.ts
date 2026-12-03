@@ -2,6 +2,8 @@ import { queryOptions, useQuery } from "@tanstack/react-query";
 import { createContext, useMemo, useRef } from "react";
 import { ACTIVE_STATUSES } from "@/components/task-center/labels";
 import { client } from "@/lib/client";
+import { confirmationPageQueryOptions } from "@/lib/confirmations";
+import { useOwnerWorkers } from "@/lib/conversations/workers";
 import { taskCenterSnapshotOptions } from "@/lib/task-center-api";
 import type { TaskStatus } from "../../../../shared/task-center";
 import type {
@@ -78,8 +80,14 @@ function railWorkflowLibraryOptions(poll: boolean) {
 export function useRailTasksSummary(active = true) {
   const snapshot = useQuery(taskCenterSnapshotOptions({ poll: active }));
   const workflows = useQuery(railWorkflowLibraryOptions(active));
+  const workersQuery = useOwnerWorkers(active);
+  const confirmationsQuery = useQuery(
+    confirmationPageQueryOptions({ view: "actionable" }),
+  );
   const data = snapshot.data;
   const workflowData = workflows.data;
+  const workersData = workersQuery.data;
+  const confirmationsData = confirmationsQuery.data;
 
   const derived = useMemo(() => {
     const outbox = Array.isArray(data?.outbox) ? data.outbox : [];
@@ -101,18 +109,36 @@ export function useRailTasksSummary(active = true) {
     const waitingApprovalRuns = activeRuns.filter(
       (run) => run.status === "waiting_approval",
     );
+    const workers = Array.isArray(workersData) ? workersData : [];
+    const activeWorkers = workers.filter(
+      (worker) =>
+        worker.status === "queued" ||
+        worker.status === "running" ||
+        worker.status === "waiting",
+    );
+    const waitingWorkers = activeWorkers.filter(
+      (worker) => worker.status === "waiting",
+    );
+    const confirmRequests = confirmationsData?.requests ?? [];
 
     return {
       pendingDecisions,
       activeTasks,
       activeRuns,
+      workers,
+      activeWorkers,
+      waitingWorkers,
+      confirmRequests,
       approvalCount:
         (data?.decisionCounts?.pending ?? pendingDecisions.length) +
-        waitingApprovalRuns.length,
+        waitingApprovalRuns.length +
+        confirmRequests.length,
       activeCount:
-        (data?.counts ? countActiveTasks(data.counts) : 0) + activeRuns.length,
+        (data?.counts ? countActiveTasks(data.counts) : 0) +
+        activeRuns.length +
+        activeWorkers.length,
     };
-  }, [data, workflowData]);
+  }, [data, workflowData, workersData, confirmationsData]);
 
   const cacheRef = useRef<{
     key: string;
@@ -123,12 +149,16 @@ export function useRailTasksSummary(active = true) {
       pendingDecisions: typeof derived.pendingDecisions;
       activeTasks: typeof derived.activeTasks;
       activeRuns: typeof derived.activeRuns;
+      workers: typeof derived.workers;
+      activeWorkers: typeof derived.activeWorkers;
+      waitingWorkers: typeof derived.waitingWorkers;
+      confirmRequests: typeof derived.confirmRequests;
       approvalCount: number;
       activeCount: number;
     };
   } | null>(null);
 
-  const key = `${snapshot.status}:${snapshot.fetchStatus}:${snapshot.dataUpdatedAt}:${snapshot.errorUpdatedAt}:${workflows.status}:${workflows.fetchStatus}:${workflows.dataUpdatedAt}:${workflows.errorUpdatedAt}`;
+  const key = `${snapshot.status}:${snapshot.fetchStatus}:${snapshot.dataUpdatedAt}:${snapshot.errorUpdatedAt}:${workflows.status}:${workflows.fetchStatus}:${workflows.dataUpdatedAt}:${workflows.errorUpdatedAt}:${workersQuery.dataUpdatedAt}:${confirmationsQuery.dataUpdatedAt}`;
   if (
     !cacheRef.current ||
     cacheRef.current.key !== key ||

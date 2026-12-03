@@ -58,6 +58,8 @@ export type ConfirmRequestView = {
   target: string | null;
   details: ConfirmDetail[];
   status: ConfirmStatus;
+  /** 后台任务里产生的审批：worker id（threadId 形如 worker-<id> 时派生）。 */
+  workerId?: string;
   /** 在哪里决定的：网页卡片、电脑上的弹窗、或按偏好自动通过。 */
   decidedVia: "web" | "device" | "preference" | null;
   createdAt: string;

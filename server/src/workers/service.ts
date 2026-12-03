@@ -54,6 +54,10 @@ export type WorkerPlanStep = {
 export type WorkerView = {
   id: string;
   title: string;
+  /** 发起这个任务的对话（点击行跳回那里）。 */
+  parentThreadId: string;
+  /** 这个任务属于哪个机器人。 */
+  agentId: string;
   status: WorkerStatus;
   step: string | null;
   plan: WorkerPlanStep[];
@@ -136,6 +140,8 @@ function view(
   return {
     id: row.id,
     title: row.title,
+    parentThreadId: row.parent_thread_id,
+    agentId: row.agent_id,
     status: row.status,
     step: live?.step !== undefined ? live.step : row.step,
     plan: live?.plan ?? row.plan ?? [],
@@ -182,6 +188,8 @@ export type WorkerService = ThreadWorkerRoutes & {
     plan?: string[];
   }): Promise<WorkerView>;
   get(workerId: string): Promise<WorkerView | null>;
+  /** 右栏「任务」指挥中心：这个人全部对话的后台任务（不止当前对话）。 */
+  listForOwner(actorId: string): Promise<WorkerView[]>;
   updatePlan(workerId: string, steps: WorkerPlanStep[]): Promise<void>;
   /** 删机器人前：停掉它还在跑 / 排队的后台任务（不交付结果）。返回停了几个。 */
   stopForAgent(agentId: string): Promise<number>;
@@ -590,6 +598,9 @@ export function createWorkerService(
       await sql.unsafe(
         "CREATE INDEX IF NOT EXISTS chisabot_workers_status ON chisabot_workers(status, created_at)",
       );
+      await sql.unsafe(
+        "CREATE INDEX IF NOT EXISTS chisabot_workers_owner ON chisabot_workers(owner_user_id, created_at)",
+      );
     },
 
     async recover() {
@@ -760,6 +771,14 @@ export function createWorkerService(
           "UPDATE chisabot_workers SET plan = $2::text::jsonb, updated_at = now() WHERE id = $1",
           [id, JSON.stringify(clean)],
         );
+    },
+
+    async listForOwner(actorId: string) {
+      const rows = await sql.unsafe<WorkerRow[]>(
+        "SELECT * FROM chisabot_workers WHERE owner_user_id = $1 ORDER BY created_at DESC LIMIT 30",
+        [actorId],
+      );
+      return rows.map((found) => view(found, live.get(found.id)));
     },
 
     async list(threadId, actorId) {
