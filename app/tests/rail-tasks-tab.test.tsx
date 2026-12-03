@@ -25,9 +25,22 @@ import { type WorkflowLibrary, workflowKeys } from "@/lib/workflows";
 import type { TaskCenterSnapshot } from "../../shared/task-center";
 import { settleReactWork } from "./settle-react-work";
 
-beforeAll(() => GlobalRegistrator.register({ url: "http://localhost/" }));
+const realFetch = globalThis.fetch;
+
+beforeAll(() => {
+  GlobalRegistrator.register({ url: "http://localhost/" });
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.endsWith("/api/workers")) return Response.json({ workers: [] });
+    if (url.includes("/api/confirmations/requests")) {
+      return Response.json({ requests: [], nextCursor: null });
+    }
+    return Response.json({});
+  }) as typeof fetch;
+});
 afterAll(async () => {
   await settleReactWork();
+  globalThis.fetch = realFetch;
   await GlobalRegistrator.unregister();
 });
 afterEach(cleanup);

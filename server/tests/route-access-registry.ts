@@ -1074,7 +1074,6 @@ export const ROUTE_ACCESS: Readonly<Record<string, RouteAccessEntry>> = {
   "POST /api/web-search/test": { access: "user" },
   "POST /api/webhooks": { access: "user" },
   "POST /api/webhooks/:triggerId/rotate-secret": { access: "user" },
-  "POST /api/workers": { access: "user" },
   "POST /api/workflows": { access: "user" },
   "POST /api/workflows/:id/duplicate": { access: "user" },
   "POST /api/workflows/:id/runs": { access: "user" },

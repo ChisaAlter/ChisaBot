@@ -40,15 +40,19 @@ export function ConfirmRow({
   request,
   botName,
   onDecided,
+  threadTarget,
 }: {
   request: ConfirmRequestView;
   botName: string;
   onDecided: () => Promise<unknown>;
+  /** 可选覆盖「查看对话」的跳转目标线程（例如后台任务确认应跳回父对话 `parentThreadId`）。 */
+  threadTarget?: string | null;
 }) {
   const Icon = CONFIRM_ICON[request.category];
   const openThread = useOpenThread();
+  const resolvedThreadId = threadTarget ?? request.threadId;
   const open = useAsyncAction(
-    () => openThread(request.agentId, request.threadId),
+    () => openThread(request.agentId, resolvedThreadId),
     {
       errorToast: (error) => error.message,
     },
@@ -119,7 +123,7 @@ export function ConfirmRow({
         </div>
       ) : request.continuation?.state === "failed" &&
         !request.continuation.retryable &&
-        request.threadId ? (
+        resolvedThreadId ? (
         <Button
           feedback={{
             pending: "打开中…",

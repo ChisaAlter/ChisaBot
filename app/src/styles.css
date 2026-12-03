@@ -5999,11 +5999,18 @@ a.live-panel-src:hover { color: var(--ink-1); text-decoration: underline; text-u
   box-shadow: 0 6px 18px rgba(18, 30, 56, 0.14);
   transition: opacity var(--dur-2) var(--ease-out), transform var(--dur-2) var(--ease-out);
 }
-.rp-pile[data-captioned] .rp-pile-card { --rp-card-inset: 0px; }
+.rp-pile[data-captioned] .rp-pile-card {
+  --rp-card-inset: var(--sp-2, 8px);
+  border: 1px solid var(--stroke);
+  background: var(--glass-bg-solid);
+}
 .rp-pile-media {
   position: relative; display: block; width: 100%; aspect-ratio: 4 / 3; overflow: hidden;
   border-radius: var(--rp-card-radius);
   background: color-mix(in srgb, var(--text) 6%, transparent);
+}
+.rp-pile[data-captioned] .rp-pile-media {
+  border-radius: calc(var(--rp-card-radius) - var(--rp-card-inset));
 }
 .rp-pile-media > img { display: block; width: 100%; height: 100%; object-fit: cover; pointer-events: none; user-select: none; }
 .rp-pile-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: var(--sp-2, 8px) var(--sp-1, 4px) var(--sp-1, 4px); }
@@ -6029,6 +6036,7 @@ a.live-panel-src:hover { color: var(--ink-1); text-decoration: underline; text-u
 .rp-pile-card:focus-visible { outline: 2px solid var(--focus-line); outline-offset: 2px; }
 .rp-pile-more { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(10, 16, 28, 0.58); color: #fff; font-size: var(--fs-20); font-weight: 600; text-shadow: 0 2px 8px rgba(0, 0, 0, 0.45); }
 .dark .rp-pile-card { box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42); }
+.dark .rp-pile[data-captioned] .rp-pile-card { border-color: rgba(255, 255, 255, 0.14); }
 .dark .rp-pile-card[data-focused],
 .dark .rp-pile-item:hover .rp-pile-card { box-shadow: 0 14px 34px rgba(0, 0, 0, 0.56), 0 4px 12px rgba(0, 0, 0, 0.32); }
 @container (max-width: 420px) {
@@ -10851,6 +10859,7 @@ html[data-motion-rest="1"] :is(
   .live-panel-spin,
   .browser-live-dot,
   .browser-live-skel,
+  .task-rail-worker-dot[data-pulse],
   .animate-pulse,
   .animate-bounce
 ) {
@@ -10906,6 +10915,7 @@ html:is([data-perf="on"], [data-static-bg="on"]) :is(
   .chisabot-wallpaper-img-enter,
   .browser-live-dot,
   .browser-live-skel,
+  .task-rail-worker-dot[data-pulse],
   .glass-rail[data-rail-motion] > .rail-card
 ) {
   animation: none;
@@ -10920,19 +10930,25 @@ html:is([data-perf="on"], [data-static-bg="on"]) :is(
   animation: none;
 }
 
-/* 右栏「任务」选项卡与收起把手的计数角标。 */
+/* 右栏「任务」选项卡与收起把手的计数角标：底色固定语义色，文字按明暗模式显式固定以免疫 customAccent 覆盖 --ink-on-accent。 */
 .rail-tabs-count {
   min-width: 15px;
   height: 15px;
   padding: 0 4px;
   border-radius: 999px;
-  background: #f59e0b;
-  color: #fff;
+  background: var(--sem-warn);
+  color: #ffffff;
   font-size: 10px;
   font-weight: 600;
   line-height: 15px;
   text-align: center;
   box-shadow: 0 0 0 2px var(--glass-3);
+}
+.dark .rail-tabs-count {
+  color: #0b1220;
+}
+.rail-tabs-count[data-tone="info"] {
+  background: var(--task-info);
 }
 .rail-tabs .rail-tabs-count { position: absolute; top: 2px; right: 3px; }
 .rail-handle-count { margin-top: 4px; }

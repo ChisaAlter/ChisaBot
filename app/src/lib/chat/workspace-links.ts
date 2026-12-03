@@ -9,6 +9,14 @@
  */
 const LINK = /\]\(\s*<?([^)\s>]+)>?(\s+"[^"]*")?\s*\)/g;
 
+export function workspaceDownloadUrl(
+  botId: string,
+  path: string,
+  origin = "",
+): string {
+  return `${origin}/api/computers/${encodeURIComponent(botId)}/files/download?path=${encodeURIComponent(path)}`;
+}
+
 export function workspacePathOf(target: string): string | null {
   let t = target.trim();
   if (!t || t.startsWith("#") || t.startsWith("//")) return null;
@@ -33,30 +41,33 @@ export function workspacePathOf(target: string): string | null {
     // 保持原样
   }
   t = t
-    .replace(/^\/?workspace\//, "")
+    .replace(/^\/?workspace\//i, "")
     .replace(/^\.\//, "")
     .replace(/^\/+/, "");
-  if (!t || t.includes("..") || /[\r\n\t<>]/.test(t)) return null;
+  if (!t || t.endsWith("/") || t.includes("..") || /[\r\n\t<>]/.test(t))
+    return null;
   // 像文件：带扩展名或目录分隔（「看这里」这类纯文字锚点不算）
   if (!/\.[A-Za-z0-9]{1,8}$/.test(t) && !t.includes("/")) return null;
   return t;
 }
 
-/** 明确指向工作区的目标；相对路径只在已经写成 Markdown/HTML 链接时认，裸文本必须有 /workspace 前缀。 */
+/** 明确指向工作区的目标；相对路径只在已经写成 Markdown/HTML 链接时认，裸文本必须有 /workspace 前缀且带扩展名、不含空白或命令分隔符。 */
 const EXPLICIT_WORKSPACE_TARGET =
   /^(?:\/workspace\/|file:\/\/\/workspace\/|sandbox:\/workspace\/|https?:\/\/workspace\.local\/)/i;
 
 export function explicitWorkspacePathOf(target: string): string | null {
   const t = target.trim().replace(/^<|>$/g, "");
   if (!EXPLICIT_WORKSPACE_TARGET.test(t)) return null;
-  return workspacePathOf(t);
+  if (/\s/.test(t) || /[;&|$`"'<>]/.test(t)) return null;
+  const path = workspacePathOf(t);
+  if (!path || !/\.[A-Za-z0-9]{1,8}$/.test(path)) return null;
+  return path;
 }
 
 // 没写成 Markdown 链接、直接贴出来的工作区文件（自动变成链接，点了打不开，§101.13；
-// 裸 /workspace/... 以前是普通文本）。前面不能是「(」「<」「[」或字母数字（已在链接里 /
-// 是别的地址的一部分）；末尾的标点不算地址。
+// 裸 /workspace/... 以前是普通文本）。前面不能是「(」「<」「[」「"」「'」或字母数字（已在链接/属性/JSON里）；末尾标点不算地址。
 const BARE =
-  /(^|[^(<[\w/])<?((?:https?:\/\/workspace\.local\/|file:\/\/\/workspace\/|sandbox:\/workspace\/|\/workspace\/)[^\s<>()[\]"'`，。；、！？）】」]+)>?/gi;
+  /(^|[^(<[\w/"'])<?((?:https?:\/\/workspace\.local\/|file:\/\/\/workspace\/|sandbox:\/workspace\/|\/workspace\/)[^\s<>()[\]"'`，。；、！？）】」]+)>?/gi;
 const TRAIL = /[.,;:!?]+$/;
 // 模型偶尔写 HTML：<a href="primes.py" download>primes.py</a>（被画成「primes.py [blocked]」，§101.14）。
 const ANCHOR = /<a\s[^>]*?href\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
@@ -72,9 +83,8 @@ export function workspaceLinks(
       !/workspace\.local\/|\/workspace\/|<a\s/i.test(markdown))
   )
     return markdown;
-  const download = (path: string) =>
-    `${origin}/api/computers/${encodeURIComponent(botId)}/files/download?path=${encodeURIComponent(path)}`;
-  const parts = markdown.split(/(```[\s\S]*?(?:```|$))/);
+  const download = (path: string) => workspaceDownloadUrl(botId, path, origin);
+  const parts = markdown.split(/(```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$))/);
   return parts
     .map((part, index) => {
       if (index % 2 === 1) return part;
@@ -115,7 +125,7 @@ export function workspaceLinks(
           return linked.replace(BARE, (whole, lead: string, raw: string) => {
             const tail = TRAIL.exec(raw)?.[0] ?? "";
             const url = tail ? raw.slice(0, -tail.length) : raw;
-            const path = workspacePathOf(url);
+            const path = explicitWorkspacePathOf(url);
             if (!path) return whole;
             return `${lead}[${path}](${download(path)})${tail}`;
           });

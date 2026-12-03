@@ -81,6 +81,7 @@ import { cn } from "@/lib/utils";
 import { useLivePanels } from "./live-panels-query";
 import {
   RailTasksActiveContext,
+  RailTasksSummaryContext,
   useRailTasksSummary,
 } from "./rail-tasks-summary";
 
@@ -428,20 +429,12 @@ export function PanelRail({ className }: { className?: string }) {
     return (
       <>
         {sheetOpen ? null : (
-          <ToggleTip label={"打开面板"} side="left">
-            <button
-              aria-controls={"chisabot-panel-sheet"}
-              aria-expanded={false}
-              aria-label={"打开面板"}
-              className="rail-tab is-narrow"
-              data-surface="control"
-              onClick={() => openPanelSheet("user")}
-              type="button"
-            >
-              <IconLayoutSidebarRightExpand className="size-4" />
-              <span className="rail-tab-t">{"面板"}</span>
-            </button>
-          </ToggleTip>
+          <PanelRailHandle
+            className="rail-tab is-narrow"
+            controlsId="chisabot-panel-sheet"
+            label="打开面板"
+            onOpen={() => openPanelSheet("user")}
+          />
         )}
         <Sheet
           onOpenChange={(next) =>
@@ -475,7 +468,15 @@ export function PanelRail({ className }: { className?: string }) {
 
   return (
     <>
-      <PanelRailHandle open={open} />
+      {!open ? (
+        <PanelRailHandle
+          className="rail-tab hidden xl:flex"
+          controlsId="chisabot-panel-rail"
+          keys={PANEL_RAIL_HOTKEY_LABEL}
+          label="展开面板"
+          onOpen={() => setPanelRailOpen(true)}
+        />
+      ) : null}
       <aside
         aria-hidden={open ? undefined : true}
         aria-label={"自定义面板栏"}
@@ -546,22 +547,34 @@ export function PanelRail({ className }: { className?: string }) {
 }
 
 /**
- * 面板卡收起后留在右边缘的小把手（竖排「面板」）：收起的东西在它原来的位置留下痕迹，点它展开。
- * 仅在未展开时渲染，避免展开态在右边缘残留把手。
+ * 面板卡收起后留在右边缘的小把手（宽屏常驻把手与窄屏抽屉把手共用）：
+ * 仅在收起时挂载，且仅被动读取缓存角标，绝不在折叠态或隐藏态启动后台轮询。
  */
-function PanelRailHandle({ open }: { open: boolean }) {
-  const summary = useRailTasksSummary(!open);
-  const count = summary.approvalCount + summary.activeWorkers.length;
-  if (open) return null;
+function PanelRailHandle({
+  controlsId,
+  keys,
+  label,
+  className,
+  onOpen,
+}: {
+  controlsId: string;
+  keys?: string;
+  label: string;
+  className: string;
+  onOpen: () => void;
+}) {
+  const summary = useRailTasksSummary(false);
+  const count = summary.badgeCount;
+  const tone = summary.approvalCount > 0 ? "warning" : "info";
   return (
-    <ToggleTip keys={PANEL_RAIL_HOTKEY_LABEL} label={"展开面板"} side="left">
+    <ToggleTip keys={keys} label={label} side="left">
       <button
-        aria-controls={"chisabot-panel-rail"}
+        aria-controls={controlsId}
         aria-expanded={false}
-        aria-label={"展开面板"}
-        className="rail-tab hidden xl:flex"
+        aria-label={label}
+        className={className}
         data-surface="control"
-        onClick={() => setPanelRailOpen(true)}
+        onClick={onOpen}
         type="button"
       >
         <IconLayoutSidebarRightExpand className="size-4" />
@@ -570,6 +583,7 @@ function PanelRailHandle({ open }: { open: boolean }) {
           <span
             aria-label={`${count} 项待处理`}
             className="rail-tabs-count rail-handle-count"
+            data-tone={tone}
             role="img"
           >
             {count > 99 ? "99+" : count}
@@ -707,7 +721,8 @@ const PanelRailBody = memo(function PanelRailBody({
             }
           }}
           tab={tab}
-          tasksCount={tasksSummary.approvalCount + tasksSummary.activeWorkers.length}
+          tasksCount={tasksSummary.badgeCount}
+          tasksCountTone={tasksSummary.approvalCount > 0 ? "warning" : "info"}
           tasksNeedsYou={tasksSummary.approvalCount > 0 && tab !== "tasks"}
         />
         <div className="rail-head-actions">
@@ -831,7 +846,9 @@ const PanelRailBody = memo(function PanelRailBody({
       >
         <div className="glass-rail-scroll relative flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
           <RailTasksActiveContext.Provider value={active && tab === "tasks"}>
-            {tasksMounted ? <TasksRailCard /> : null}
+            <RailTasksSummaryContext.Provider value={tasksSummary}>
+              {tasksMounted ? <TasksRailCard /> : null}
+            </RailTasksSummaryContext.Provider>
           </RailTasksActiveContext.Provider>
         </div>
       </div>
@@ -895,6 +912,7 @@ function RailSwitch({
   needsYou,
   tasksNeedsYou,
   tasksCount,
+  tasksCountTone = "warning",
 }: {
   tab: RailTab;
   canComputer: boolean;
@@ -902,6 +920,7 @@ function RailSwitch({
   needsYou: boolean;
   tasksNeedsYou?: boolean;
   tasksCount?: number;
+  tasksCountTone?: "warning" | "info";
 }) {
   const values: readonly RailTab[] = canComputer
     ? ["panels", "tasks", "computer"]
@@ -918,6 +937,7 @@ function RailSwitch({
     icon: React.ReactNode,
     dot?: boolean,
     count?: number,
+    countTone: "warning" | "info" = "warning",
   ) => (
     // biome-ignore lint/a11y/useSemanticElements: 自绘 ARIA 控件（分段 / 分组 / 列表），样式与 roving-tabindex 键盘约定见 ui/segmented.tsx，原生元素换不了
     <button
@@ -935,6 +955,7 @@ function RailSwitch({
         <span
           aria-label={`${count} 项待处理`}
           className="rail-tabs-count"
+          data-tone={countTone}
           role="img"
         >
           {count > 99 ? "99+" : count}
@@ -963,6 +984,7 @@ function RailSwitch({
         <IconChecklist className="size-[15px]" />,
         tasksNeedsYou,
         tab === "tasks" ? undefined : tasksCount,
+        tasksCountTone,
       )}
       {canComputer
         ? item(

@@ -678,6 +678,9 @@ describe("P3-2 出错后的后台轮询不再闪骨架屏", () => {
           });
         return Response.json({ error: "x" }, { status: 500 });
       }
+      if (url.includes("/api/confirmations/requests"))
+        return Response.json({ requests: [], nextCursor: null });
+      if (url.endsWith("/api/workers")) return Response.json({ workers: [] });
       return Response.json({}, { status: 404 });
     }) as typeof fetch;
     const queryClient = new QueryClient({
@@ -785,6 +788,9 @@ describe("P3-2 出错后的后台轮询不再闪骨架屏", () => {
         }
         return Response.json(emptySnapshot());
       }
+      if (url.includes("/api/confirmations/requests"))
+        return Response.json({ requests: [], nextCursor: null });
+      if (url.endsWith("/api/workers")) return Response.json({ workers: [] });
       return Response.json({}, { status: 404 });
     }) as typeof fetch;
     const queryClient = new QueryClient({

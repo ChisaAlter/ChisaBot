@@ -158,10 +158,24 @@ export function parseWorkspaceFileLine(line: string): WorkspaceFileRef | null {
   let t = line.trim();
   if (!t || t.length > 2100) return null;
   const inline = /^`([^`\n]+)`$/.exec(t);
-  if (inline?.[1]) t = inline[1].trim();
-  t = t.replace(LINE_TRAILING, "").trim();
+  if (inline?.[1]) {
+    t = inline[1].trim();
+  } else {
+    t = t.replace(LINE_TRAILING, "").trim();
+  }
   const path = explicitWorkspacePathOf(t);
   return path ? { path } : null;
+}
+
+/** 流式最后一行还没写完时，若形如未折行的工作区文件路径则暂隐，避免停顿 900ms 变卡片时文本行闪烁消失。 */
+export function looksLikePartialWorkspaceFileLine(line: string): boolean {
+  const t = line.trim().replace(/^`+/, "");
+  if (!t || /\s/.test(t)) return false;
+  return (
+    /^(?:\/workspace\/|file:\/\/\/workspace\/|sandbox:\/workspace\/|https?:\/\/workspace\.local\/)\S*$/i.test(
+      t,
+    ) || parseWorkspaceFileLine(line) !== null
+  );
 }
 
 /** 流式时最后一行还没写完：它可能是一行链接的开头（先藏起来，写完再出卡，不闪一行网址）。 */
@@ -189,9 +203,10 @@ export function confidentLinkStart(line: string): string | null {
   const md = /^\[[^[\]\n]{0,80}\]\((.*)$/.exec(t);
   if (md?.[1] !== undefined) t = md[1];
   t = t.replace(/^</, "");
-  // 主机名后面已经有「/」：主机名写完了，骨架的比例（GitHub 2:1）不会再变。
-  const m = /^https?:\/\/[^\s/<>()]+\.[^\s/<>().]{2,}\/[^\s<>()]*/i.exec(t);
-  return m ? m[0] : null;
+  // 主机名后面已经有「/」：主机名写完了，骨架的比例（GitHub 2:1）不会再变；workspace.local 走工作区文件卡，不出外链骨架。
+  const m = /^https?:\/\/([^\s/<>()]+)\.[^\s/<>().]{2,}\/[^\s<>()]*/i.exec(t);
+  if (!m) return null;
+  return normalizeLink(m[0]) ? m[0] : null;
 }
 
 export type LinkLines = {
@@ -252,6 +267,14 @@ export function splitLinkLines(
           pending = true;
           pendingUrl = start;
         }
+        removed = true;
+        continue;
+      }
+      if (
+        includeWorkspaceFiles &&
+        workspaceFiles.length < MAX_WORKSPACE_FILE_CARDS &&
+        looksLikePartialWorkspaceFileLine(line)
+      ) {
         removed = true;
         continue;
       }

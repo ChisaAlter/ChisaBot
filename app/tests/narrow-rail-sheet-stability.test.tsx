@@ -21,6 +21,8 @@ import { PanelRail } from "@/components/panels/panel-rail";
 import { TaskCenterProvider } from "@/components/task-center/task-center-provider";
 import { agentKeys } from "@/lib/agents/queries";
 import { confirmationPageQueryOptions } from "@/lib/confirmations";
+import { workerKeys } from "@/lib/conversations/workers";
+import { KeptVisibleContext } from "@/lib/kept-visible";
 import { setPanelRailOpen, setPanelSheetOpen } from "@/lib/panels/rail-open";
 import { beginResizing, initResizeState } from "@/lib/resize-state";
 import {
@@ -514,5 +516,134 @@ describe("窄窗面板抽屉与右栏轮询门控", () => {
       window.requestAnimationFrame = realRaf;
       window.cancelAnimationFrame = realCancelRaf;
     }
+  });
+
+  test("宽窗收起态及隐藏态（KeptVisibleContext=false）均不触发 4 路摘要查询的后台轮询，展开后不挂载 .rail-tab", async () => {
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("/api/workers")) return Response.json({ workers: [] });
+        if (url.includes("/api/confirmations/requests")) {
+          return Response.json({ requests: [], nextCursor: null });
+        }
+        return Response.json({
+          user: { id: "u1", email: "test@example.com", name: "测试" },
+          preferences: {},
+          items: [],
+          presets: [],
+          mine: [],
+          runs: [],
+        });
+      },
+      { preconnect() {} },
+    ) as typeof fetch;
+
+    wideMatches = true;
+    setPanelRailOpen(false);
+
+    const queryClient = createTestClient();
+    queryClient.setQueryData(workerKeys.owner, [
+      {
+        id: "w-active",
+        title: "运行中任务",
+        parentThreadId: "t-1",
+        agentId: "bot-1",
+        status: "running",
+        step: "处理中",
+        plan: [],
+        summary: null,
+        error: null,
+        resultMessageId: null,
+        createdAt: "2026-12-03T10:00:00.000Z",
+        startedAt: "2026-12-03T10:00:00.000Z",
+        finishedAt: null,
+      },
+    ]);
+    queryClient.setQueryData(
+      confirmationPageQueryOptions({ view: "actionable", poll: false }).queryKey,
+      {
+        requests: [
+          {
+            id: "req-active",
+            agentId: "bot-1",
+            threadId: "t-1",
+            toolCallId: null,
+            category: "message",
+            tool: "send_mail",
+            title: "待确认请求",
+            target: null,
+            details: [],
+            status: "pending",
+            decidedVia: null,
+            createdAt: "2026-12-03T10:00:00.000Z",
+            decidedAt: null,
+            expiresAt: "2026-12-03T11:00:00.000Z",
+          },
+        ],
+        nextCursor: null,
+      },
+    );
+
+    const rootRoute = createRootRoute({
+      component: () => <PanelRail />,
+    });
+    const router = createRouter({
+      routeTree: rootRoute,
+      history: createMemoryHistory({ initialEntries: ["/"] }),
+    });
+    const renderTree = (visible: boolean) => (
+      <QueryClientProvider client={queryClient}>
+        <KeptVisibleContext.Provider value={visible}>
+          <TaskCenterProvider>
+            <RouterProvider router={router} />
+          </TaskCenterProvider>
+        </KeptVisibleContext.Provider>
+      </QueryClientProvider>
+    );
+
+    let view: ReturnType<typeof render> | undefined;
+    await act(async () => {
+      view = render(renderTree(true));
+    });
+    await settleReactWork();
+
+    const assertAllSummaryQueriesPaused = () => {
+      const queries = queryClient
+        .getQueryCache()
+        .getAll()
+        .filter((q) => {
+          const head = q.queryKey[0];
+          return (
+            head === taskCenterKeys.snapshot[0] ||
+            head === workflowKeys.library[0] ||
+            head === workerKeys.owner[0] ||
+            head === "confirmations"
+          );
+        });
+      expect(queries.length).toBeGreaterThanOrEqual(4);
+      for (const query of queries) {
+        for (const observer of query.observers) {
+          const interval = observer.options.refetchInterval;
+          const resolved =
+            typeof interval === "function"
+              ? interval(query as never)
+              : interval;
+          expect(resolved).toBe(false);
+        }
+      }
+    };
+
+    // 1. 宽窗收起态（可见）绝不启动 4 路查询后台轮询
+    expect(view?.container.querySelector(".rail-tab")).not.toBeNull();
+    assertAllSummaryQueriesPaused();
+
+    // 2. 即使展开标识设为 true 但处于 KeptVisibleContext = false（隐藏在设置页等），同样绝不轮询
+    await act(async () => {
+      setPanelRailOpen(true);
+      view?.rerender(renderTree(false));
+    });
+    await settleReactWork();
+    expect(view?.container.querySelector(".rail-tab")).toBeNull();
+    assertAllSummaryQueriesPaused();
   });
 });

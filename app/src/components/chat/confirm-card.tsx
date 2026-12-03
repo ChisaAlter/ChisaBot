@@ -26,6 +26,7 @@ import {
   useThreadConfirmations,
 } from "@/lib/confirmations";
 import { isChatRunning } from "@/lib/conversations/computer-activity";
+import { workerKeys } from "@/lib/conversations/workers";
 import { cn } from "@/lib/utils";
 import {
   CONFIRM_CATEGORY_INFO,
@@ -278,6 +279,8 @@ export function ConfirmRequestCard({
           })
         : null,
       queryClient.invalidateQueries({ queryKey: confirmKeys.recent }),
+      queryClient.invalidateQueries({ queryKey: confirmKeys.pages }),
+      queryClient.invalidateQueries({ queryKey: workerKeys.owner }),
     ]);
   const decide = async (decision: "approve" | "deny") => {
     const updated = await decideConfirmation(request.id, decision);
