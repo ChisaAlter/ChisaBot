@@ -150,6 +150,7 @@ export const ROUTE_ACCESS: Readonly<Record<string, RouteAccessEntry>> = {
   "ALL /api/voice/*": { access: "middleware" },
   "ALL /api/web-search/*": { access: "middleware" },
   "ALL /api/webhooks/*": { access: "middleware" },
+  "ALL /api/workers/*": { access: "middleware" },
   "ALL /api/workflows/*": { access: "middleware" },
   "ALL /magpie-admin": {
     access: "admin",
@@ -575,6 +576,7 @@ export const ROUTE_ACCESS: Readonly<Record<string, RouteAccessEntry>> = {
   "GET /api/web-search/settings": { access: "user" },
   "GET /api/webhooks": { access: "user" },
   "GET /api/webhooks/runs": { access: "user" },
+  "GET /api/workers": { access: "user" },
   "GET /api/workflows": { access: "user" },
   "GET /api/workflows/:id": { access: "user" },
   "GET /api/workflows/:id/export": { access: "user" },
@@ -1072,6 +1074,7 @@ export const ROUTE_ACCESS: Readonly<Record<string, RouteAccessEntry>> = {
   "POST /api/web-search/test": { access: "user" },
   "POST /api/webhooks": { access: "user" },
   "POST /api/webhooks/:triggerId/rotate-secret": { access: "user" },
+  "POST /api/workers": { access: "user" },
   "POST /api/workflows": { access: "user" },
   "POST /api/workflows/:id/duplicate": { access: "user" },
   "POST /api/workflows/:id/runs": { access: "user" },
