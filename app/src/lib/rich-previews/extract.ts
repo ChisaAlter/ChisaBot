@@ -1,3 +1,5 @@
+import { explicitWorkspacePathOf } from "@/lib/chat/workspace-links";
+
 /**
  * 从一条消息的文字里找出要做成卡片的东西（2026-10-13 富预览；2026-10-14 链接卡改成「单独一行才出卡」，DESIGN.md §48）：
  * - 链接卡：只有**单独占一行**的链接才出卡——裸网址一行、`<网址>` 一行、或 `[标签](网址)` 一行（标签显示在卡上，
@@ -10,6 +12,7 @@
  */
 
 export const MAX_LINK_CARDS = 3;
+export const MAX_WORKSPACE_FILE_CARDS = 3;
 export const MAX_IMAGES = 12;
 
 export type ExtractedImage = { src: string; alt: string };
@@ -73,6 +76,7 @@ function stripCode(text: string): string {
 const MD_TARGET = String.raw`\(\s*(<[^>\s]+>|(?:[^()\s]|\([^()\s]*\))+)(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*\)`;
 const MD_IMAGE = new RegExp(String.raw`!\[([^\]]*)\]${MD_TARGET}`, "g");
 export type LinkRef = { url: string; label?: string };
+export type WorkspaceFileRef = { path: string };
 
 const LINE_TRAILING = /[.,;:!?'"*_~，。、；：！？…]+$/u;
 const LINE_MD_LINK = new RegExp(
@@ -146,6 +150,20 @@ export function parseLinkLine(line: string): LinkRef | null {
   return null;
 }
 
+/**
+ * 这一行是不是「单独一行的工作区文件」。只认明确 workspace 形式，裸相对路径仍是普通文字；
+ * 整行一个行内代码路径也算（模型常这样写产物路径），但行里带命令或其它文字不算。
+ */
+export function parseWorkspaceFileLine(line: string): WorkspaceFileRef | null {
+  let t = line.trim();
+  if (!t || t.length > 2100) return null;
+  const inline = /^`([^`\n]+)`$/.exec(t);
+  if (inline?.[1]) t = inline[1].trim();
+  t = t.replace(LINE_TRAILING, "").trim();
+  const path = explicitWorkspacePathOf(t);
+  return path ? { path } : null;
+}
+
 /** 流式时最后一行还没写完：它可能是一行链接的开头（先藏起来，写完再出卡，不闪一行网址）。 */
 export function looksLikePartialLinkLine(line: string): boolean {
   const t = line.trim().replace(/^(\*\*|__)/, "");
@@ -179,6 +197,8 @@ export function confidentLinkStart(line: string): string | null {
 export type LinkLines = {
   /** 出卡的链接（按出现顺序、去重、最多 3 个）。 */
   links: LinkRef[];
+  /** 出卡的工作区文件（仅调用方明确要文件卡时提取；按出现顺序、去重、最多 3 个）。 */
+  workspaceFiles?: WorkspaceFileRef[];
   /** 拿掉了出卡那几行之后、给 Markdown 渲染的正文。 */
   display: string;
   /** 流式中最后一行看起来是一行链接、还没写完：卡片位置先放一个骨架。 */
@@ -194,13 +214,18 @@ export type LinkLines = {
  */
 export function splitLinkLines(
   text: string,
-  { final }: { final: boolean },
+  {
+    final,
+    includeWorkspaceFiles = false,
+  }: { final: boolean; includeWorkspaceFiles?: boolean },
 ): LinkLines {
   if (!text) return { links: [], display: text ?? "", pending: false };
   const lines = text.split("\n");
   const kept: string[] = [];
   const links: LinkRef[] = [];
+  const workspaceFiles: WorkspaceFileRef[] = [];
   const keys = new Set<string>();
+  const fileKeys = new Set<string>();
   let fence: string | null = null;
   let pending = false;
   let pendingUrl: string | undefined;
@@ -233,6 +258,21 @@ export function splitLinkLines(
       kept.push(line);
       continue;
     }
+    const workspaceFile = includeWorkspaceFiles
+      ? parseWorkspaceFileLine(line)
+      : null;
+    if (workspaceFile) {
+      if (fileKeys.has(workspaceFile.path)) {
+        removed = true;
+        continue; // 同一个文件已经有卡了
+      }
+      if (workspaceFiles.length < MAX_WORKSPACE_FILE_CARDS) {
+        fileKeys.add(workspaceFile.path);
+        workspaceFiles.push(workspaceFile);
+        removed = true;
+        continue;
+      }
+    }
     const ref = parseLinkLine(line);
     if (ref) {
       const key = ref.url.replace(/#.*$/, "");
@@ -255,9 +295,10 @@ export function splitLinkLines(
         .replace(/\n{3,}/g, "\n\n")
         .replace(/\s+$/, "")
     : text;
-  return pendingUrl
+  const out = pendingUrl
     ? { links, display, pending, pendingUrl }
     : { links, display, pending };
+  return workspaceFiles.length > 0 ? { ...out, workspaceFiles } : out;
 }
 
 const MD_LINK = new RegExp(

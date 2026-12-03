@@ -23,6 +23,10 @@ export type WorkerPlanStep = {
 export type WorkerView = {
   id: string;
   title: string;
+  /** 发起这个任务的对话。 */
+  parentThreadId: string;
+  /** 这个任务属于哪个机器人。 */
+  agentId: string;
   status: WorkerStatus;
   step: string | null;
   plan: WorkerPlanStep[];
@@ -160,3 +164,29 @@ export const WORKER_STATUS_ZH: Record<WorkerStatus, string> = {
   failed: "失败",
   cancelled: "已停止",
 };
+
+/** 右栏「任务」指挥中心：跨对话列出这个人全部后台任务（server /api/workers），活跃时 1.5s 轮询。 */
+export function useOwnerWorkers(active = true) {
+  const visibility = useKeptVisibility();
+  return useQuery({
+    queryKey: ["owner-workers"] as const,
+    queryFn: async (): Promise<WorkerView[]> => {
+      const response = await tryClient("/api/workers");
+      if (!response.ok) return [];
+      return (
+        ((await response.json()) as { workers?: WorkerView[] }).workers ?? []
+      );
+    },
+    refetchInterval: (state) =>
+      active &&
+      visibility.get() &&
+      (state.state.data ?? []).some((worker) =>
+        ACTIVE_WORKER.includes(worker.status),
+      )
+        ? 1500
+        : false,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: true,
+    staleTime: 1000,
+  });
+}

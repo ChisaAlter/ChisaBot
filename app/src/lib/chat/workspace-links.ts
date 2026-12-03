@@ -42,10 +42,21 @@ export function workspacePathOf(target: string): string | null {
   return t;
 }
 
-// 没写成 Markdown 链接、直接贴出来的「https://workspace.local/x」（自动变成链接，点了打不开，§101.13）。
-// 前面不能是「(」「<」「[」或字母数字（已在链接里 / 是别的地址的一部分）；末尾的标点不算地址。
+/** 明确指向工作区的目标；相对路径只在已经写成 Markdown/HTML 链接时认，裸文本必须有 /workspace 前缀。 */
+const EXPLICIT_WORKSPACE_TARGET =
+  /^(?:\/workspace\/|file:\/\/\/workspace\/|sandbox:\/workspace\/|https?:\/\/workspace\.local\/)/i;
+
+export function explicitWorkspacePathOf(target: string): string | null {
+  const t = target.trim().replace(/^<|>$/g, "");
+  if (!EXPLICIT_WORKSPACE_TARGET.test(t)) return null;
+  return workspacePathOf(t);
+}
+
+// 没写成 Markdown 链接、直接贴出来的工作区文件（自动变成链接，点了打不开，§101.13；
+// 裸 /workspace/... 以前是普通文本）。前面不能是「(」「<」「[」或字母数字（已在链接里 /
+// 是别的地址的一部分）；末尾的标点不算地址。
 const BARE =
-  /(^|[^(<[\w/])<?(https?:\/\/workspace\.local\/[^\s<>()[\]"'`，。；、！？）】」]+)>?/gi;
+  /(^|[^(<[\w/])<?((?:https?:\/\/workspace\.local\/|file:\/\/\/workspace\/|sandbox:\/workspace\/|\/workspace\/)[^\s<>()[\]"'`，。；、！？）】」]+)>?/gi;
 const TRAIL = /[.,;:!?]+$/;
 // 模型偶尔写 HTML：<a href="primes.py" download>primes.py</a>（被画成「primes.py [blocked]」，§101.14）。
 const ANCHOR = /<a\s[^>]*?href\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
@@ -57,7 +68,8 @@ export function workspaceLinks(
 ): string {
   if (
     !botId ||
-    (!markdown.includes("](") && !/workspace\.local\/|<a\s/i.test(markdown))
+    (!markdown.includes("](") &&
+      !/workspace\.local\/|\/workspace\/|<a\s/i.test(markdown))
   )
     return markdown;
   const download = (path: string) =>
@@ -66,11 +78,19 @@ export function workspaceLinks(
   return parts
     .map((part, index) => {
       if (index % 2 === 1) return part;
-      // 行内代码 `…` 里不动
+      // 行内代码里的命令不动；但整个 span 只是一个明确的工作区文件路径时，它就是文件引用而不是命令。
       return part
         .split(/(`[^`\n]*`)/)
         .map((seg, j) => {
-          if (j % 2 === 1) return seg;
+          if (j % 2 === 1) {
+            const inner = /^`([^`\n]*)`$/.exec(seg)?.[1]?.trim();
+            // 只升级用户直接看到的 `/workspace/...` 路径；URL 形式的行内代码仍按代码/地址文本保留。
+            const path =
+              inner && /^\/workspace\//i.test(inner)
+                ? explicitWorkspacePathOf(inner)
+                : null;
+            return path ? `[${path}](${download(path)})` : seg;
+          }
           const anchored = seg.replace(
             ANCHOR,
             (whole, target: string, text: string) => {

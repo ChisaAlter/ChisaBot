@@ -32,6 +32,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { dispatchComposerQuote } from "@/lib/chat/quote-event";
+import { useDeclaredBotId } from "@/lib/conversations/active-bot";
 import { readImageDims } from "@/lib/image-dims";
 import { markdownComponents } from "@/lib/markdown";
 import { DURATION_MS, usePresenceMount } from "@/lib/motion";
@@ -41,6 +42,7 @@ import {
   extractRichContent,
   extractUserLinks,
   formatBytes,
+  type LinkLines,
   type LinkRef,
   splitLinkLines,
 } from "@/lib/rich-previews/extract";
@@ -79,15 +81,16 @@ import {
 export type { LinkPreviewData } from "./link-preview-query";
 
 const HAS_HTTP_URL_RE = /https?:\/\//i;
+const HAS_WORKSPACE_PATH_RE = /\/workspace\/|workspace\.local\//i;
 const HTTP_SCHEME_RE = /^https?:/i;
 const PARTIAL_LINK_HEAD_RE = /^[ \t]*(?:\*\*|__)*[hH<[]/;
 const EMPTY_EXTRACTED_IMAGES: readonly ExtractedImage[] = [];
 const EMPTY_FILES: readonly NonNullable<MessageMedia["files"]>[number][] = [];
-const EMPTY_LINK_LINES = {
+const EMPTY_LINK_LINES: LinkLines = {
   links: [] as LinkRef[],
   display: "",
   pending: false,
-  pendingUrl: undefined as string | undefined,
+  pendingUrl: undefined,
 };
 
 function lastLineOf(text: string): string {
@@ -103,7 +106,11 @@ function mayHaveRichPreviews(text: string, media?: MessageMedia): boolean {
     return true;
   }
   if (!text) return false;
-  return text.includes("![") || HAS_HTTP_URL_RE.test(text);
+  return (
+    text.includes("![") ||
+    HAS_HTTP_URL_RE.test(text) ||
+    HAS_WORKSPACE_PATH_RE.test(text)
+  );
 }
 
 /**
@@ -296,31 +303,31 @@ const IMAGE_PILE_GEOMETRIES: Record<2 | 3 | 4, ImagePileGeometry> = {
   2: {
     leftSpan: 0.42,
     rightSpan: 0.42,
-    dropSpan: 0.32,
+    dropSpan: 0.06,
     slots: [
-      { sx: -0.42, sy: 0, rot: -2.8, scale: 1, z: 20 },
-      { sx: 0.42, sy: 0.32, rot: 3.5, scale: 0.95, z: 10 },
+      { sx: -0.42, sy: 0, rot: -2, scale: 1, z: 20 },
+      { sx: 0.42, sy: 0.06, rot: 2.4, scale: 1, z: 10 },
     ],
   },
   3: {
     leftSpan: 0.82,
     rightSpan: 0.82,
-    dropSpan: 0.38,
+    dropSpan: 0.08,
     slots: [
-      { sx: -0.82, sy: 0.28, rot: -4, scale: 0.94, z: 20 },
+      { sx: -0.82, sy: 0.05, rot: -2.6, scale: 0.97, z: 20 },
       { sx: 0, sy: 0, rot: 0, scale: 1, z: 30 },
-      { sx: 0.82, sy: 0.38, rot: 3.5, scale: 0.94, z: 10 },
+      { sx: 0.82, sy: 0.08, rot: 2.4, scale: 0.97, z: 10 },
     ],
   },
   4: {
     leftSpan: 1.02,
     rightSpan: 1.02,
-    dropSpan: 0.28,
+    dropSpan: 0.07,
     slots: [
-      { sx: -1.02, sy: 0.26, rot: -5, scale: 0.92, z: 10 },
-      { sx: -0.34, sy: 0.04, rot: -1.8, scale: 0.97, z: 25 },
-      { sx: 0.34, sy: 0, rot: 1.8, scale: 1, z: 30 },
-      { sx: 1.02, sy: 0.28, rot: 4.5, scale: 0.93, z: 20 },
+      { sx: -1.02, sy: 0.05, rot: -3, scale: 0.95, z: 10 },
+      { sx: -0.34, sy: 0.01, rot: -1.2, scale: 0.98, z: 25 },
+      { sx: 0.34, sy: 0, rot: 1.2, scale: 1, z: 30 },
+      { sx: 1.02, sy: 0.07, rot: 2.8, scale: 0.96, z: 20 },
     ],
   },
 };
@@ -1218,6 +1225,23 @@ function FileCardInner({
 // 一条消息下面的全部预览
 // ---------------------------------------------------------------------------------------------
 
+/** 工作区路径没有服务器存的 MIME 元数据；按扩展名补上最常见的几类，让文件卡沿用既有预览分支。 */
+function workspaceMimeType(path: string): string | undefined {
+  const ext = extensionOf(path);
+  if (ext === "png") return "image/png";
+  if (ext === "jpg" || ext === "jpeg") return "image/jpeg";
+  if (ext === "gif") return "image/gif";
+  if (ext === "webp") return "image/webp";
+  if (ext === "pdf") return "application/pdf";
+  if (ext === "md" || ext === "markdown") return "text/markdown";
+  if (ext === "json") return "application/json";
+  return undefined;
+}
+
+function workspaceDownloadUrl(botId: string, path: string): string {
+  return `/api/computers/${encodeURIComponent(botId)}/files/download?path=${encodeURIComponent(path)}`;
+}
+
 export type MessageMedia = {
   images?: readonly PileImage[];
   files?: readonly {
@@ -1225,6 +1249,7 @@ export type MessageMedia = {
     name?: string;
     size?: number | null;
     mimeType?: string;
+    probeSize?: boolean;
   }[];
 };
 
@@ -1340,6 +1365,8 @@ function MessageRichPreviewsInner({
   initiallyUnsettled = false,
 }: MessageRichPreviewsProps & { initiallyUnsettled?: boolean }) {
   const isUser = align === "end";
+  const botId = useDeclaredBotId();
+  const includeWorkspaceFiles = !isUser && Boolean(botId);
   const settled = useSettledText(
     text,
     900,
@@ -1349,8 +1376,11 @@ function MessageRichPreviewsInner({
   // 用户消息是一次发完的；机器人消息在文字停下前最后一行不算写完。
   const final = isUser || settled === text;
   const split = useMemo(
-    () => (isUser ? EMPTY_LINK_LINES : splitLinkLines(text, { final })),
-    [isUser, text, final],
+    () =>
+      isUser
+        ? EMPTY_LINK_LINES
+        : splitLinkLines(text, { final, includeWorkspaceFiles }),
+    [isUser, text, final, includeWorkspaceFiles],
   );
   const foundImages = useMemo(
     () =>
@@ -1390,7 +1420,23 @@ function MessageRichPreviewsInner({
     }));
     return mediaImgs.length > 0 ? [...mediaImgs, ...fromLocal] : fromLocal;
   }, [hasExternalImages, media?.images, foundImages]);
-  const files = media?.files ?? EMPTY_FILES;
+  const workspaceFiles = useMemo<NonNullable<MessageMedia["files"]>>(() => {
+    const refs = split.workspaceFiles ?? [];
+    if (!botId || refs.length === 0) return EMPTY_FILES;
+    return refs.map((ref) => {
+      const name = ref.path.split("/").filter(Boolean).pop() ?? ref.path;
+      return {
+        url: workspaceDownloadUrl(botId, ref.path),
+        name,
+        mimeType: workspaceMimeType(ref.path),
+        probeSize: false,
+      };
+    });
+  }, [botId, split]);
+  const files = useMemo<NonNullable<MessageMedia["files"]>>(() => {
+    const given = media?.files ?? EMPTY_FILES;
+    return workspaceFiles.length > 0 ? [...given, ...workspaceFiles] : given;
+  }, [media?.files, workspaceFiles]);
   if (hasExternalImages) {
     return (
       <MessageRichPreviewsWithExternalImages
@@ -1421,19 +1467,22 @@ function MessageRichPreviewsInner({
  * 只用于机器人消息；用户自己的消息原样显示。
  */
 export function useDisplayText(text: string, streaming?: boolean): string {
+  const botId = useDeclaredBotId();
+  const includeWorkspaceFiles = Boolean(botId);
   const settled = useSettledText(text, 900, streaming);
   const final = streaming === false || settled === text;
   return useMemo(() => {
     if (!text) return text ?? "";
-    // 快速路径：不含任何 http(s):// 且非半截链接行开头时不可能提取链接卡，跳过逐行 split 与正则扫描。
+    // 快速路径：不含任何链接/工作区路径且非半截链接行开头时不可能提取卡片，跳过逐行 split 与正则扫描。
     if (
       !HAS_HTTP_URL_RE.test(text) &&
+      !(includeWorkspaceFiles && HAS_WORKSPACE_PATH_RE.test(text)) &&
       (final || !PARTIAL_LINK_HEAD_RE.test(lastLineOf(text)))
     ) {
       return text;
     }
-    return splitLinkLines(text, { final }).display;
-  }, [text, final]);
+    return splitLinkLines(text, { final, includeWorkspaceFiles }).display;
+  }, [text, final, includeWorkspaceFiles]);
 }
 
 export function LinkPreviewCards(

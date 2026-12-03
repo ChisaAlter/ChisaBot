@@ -377,6 +377,8 @@ describe("读网页（应改 5）", () => {
 const worker = (extra: Partial<WorkerView> = {}): WorkerView => ({
   id: "w1",
   title: "搜索 X",
+  parentThreadId: "t1",
+  agentId: "a1",
   status: "running",
   step: "正在搜索「X」",
   plan: [

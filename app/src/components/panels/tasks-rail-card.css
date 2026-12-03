@@ -1160,3 +1160,22 @@
   font-size: 11px;
   line-height: 1.4;
 }
+
+/* 后台任务精简行状态点：waiting=琥珀呼吸、running=蓝、queued=灰。 */
+.task-rail-worker-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  display: inline-block;
+  margin-right: 2px;
+  background: #9ca3af;
+}
+.task-rail-worker-dot[data-status="running"] { background: #3b82f6; }
+.task-rail-worker-dot[data-status="waiting"] { background: #f59e0b; }
+.task-rail-worker-dot[data-status="done"] { background: #22c55e; }
+.task-rail-worker-dot[data-status="failed"] { background: #ef4444; }
+.task-rail-worker-dot[data-pulse] { animation: task-rail-dot-pulse 1.6s ease-in-out infinite; }
+@keyframes task-rail-dot-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}

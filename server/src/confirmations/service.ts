@@ -268,6 +268,10 @@ const requestView = (row: RequestRow): ConfirmRequestView => ({
   id: row.id,
   agentId: row.agent_id,
   threadId: row.thread_id,
+  // 后台任务（worker-<id> 隐藏对话）里产生的审批：右栏指挥中心用它做「审批×任务互链」。
+  ...(row.thread_id?.startsWith("worker-")
+    ? { workerId: row.thread_id.slice("worker-".length) }
+    : {}),
   toolCallId: row.tool_call_id,
   category: row.category,
   tool: row.tool,
