@@ -296,31 +296,31 @@ const IMAGE_PILE_GEOMETRIES: Record<2 | 3 | 4, ImagePileGeometry> = {
   2: {
     leftSpan: 0.42,
     rightSpan: 0.42,
-    dropSpan: 0.32,
+    dropSpan: 0.06,
     slots: [
-      { sx: -0.42, sy: 0, rot: -2.8, scale: 1, z: 20 },
-      { sx: 0.42, sy: 0.32, rot: 3.5, scale: 0.95, z: 10 },
+      { sx: -0.42, sy: 0, rot: -2, scale: 1, z: 20 },
+      { sx: 0.42, sy: 0.06, rot: 2.4, scale: 1, z: 10 },
     ],
   },
   3: {
     leftSpan: 0.82,
     rightSpan: 0.82,
-    dropSpan: 0.38,
+    dropSpan: 0.08,
     slots: [
-      { sx: -0.82, sy: 0.28, rot: -4, scale: 0.94, z: 20 },
+      { sx: -0.82, sy: 0.05, rot: -2.6, scale: 0.97, z: 20 },
       { sx: 0, sy: 0, rot: 0, scale: 1, z: 30 },
-      { sx: 0.82, sy: 0.38, rot: 3.5, scale: 0.94, z: 10 },
+      { sx: 0.82, sy: 0.08, rot: 2.4, scale: 0.97, z: 10 },
     ],
   },
   4: {
     leftSpan: 1.02,
     rightSpan: 1.02,
-    dropSpan: 0.28,
+    dropSpan: 0.07,
     slots: [
-      { sx: -1.02, sy: 0.26, rot: -5, scale: 0.92, z: 10 },
-      { sx: -0.34, sy: 0.04, rot: -1.8, scale: 0.97, z: 25 },
-      { sx: 0.34, sy: 0, rot: 1.8, scale: 1, z: 30 },
-      { sx: 1.02, sy: 0.28, rot: 4.5, scale: 0.93, z: 20 },
+      { sx: -1.02, sy: 0.05, rot: -3, scale: 0.95, z: 10 },
+      { sx: -0.34, sy: 0.01, rot: -1.2, scale: 0.98, z: 25 },
+      { sx: 0.34, sy: 0, rot: 1.2, scale: 1, z: 30 },
+      { sx: 1.02, sy: 0.07, rot: 2.8, scale: 0.96, z: 20 },
     ],
   },
 };

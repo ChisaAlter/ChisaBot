@@ -23,26 +23,26 @@ describe("imagePileGeometry", () => {
     const two = imagePileGeometry(2);
     expect(two.leftSpan).toBe(0.42);
     expect(two.rightSpan).toBe(0.42);
-    expect(two.dropSpan).toBe(0.32);
+    expect(two.dropSpan).toBe(0.06);
     expect(two.slots).toEqual([
-      { sx: -0.42, sy: 0, rot: -2.8, scale: 1, z: 20 },
-      { sx: 0.42, sy: 0.32, rot: 3.5, scale: 0.95, z: 10 },
+      { sx: -0.42, sy: 0, rot: -2, scale: 1, z: 20 },
+      { sx: 0.42, sy: 0.06, rot: 2.4, scale: 1, z: 10 },
     ]);
 
     const three = imagePileGeometry(3);
     expect(three.leftSpan).toBe(0.82);
     expect(three.rightSpan).toBe(0.82);
-    expect(three.dropSpan).toBe(0.38);
+    expect(three.dropSpan).toBe(0.08);
     expect(three.slots).toEqual([
-      { sx: -0.82, sy: 0.28, rot: -4, scale: 0.94, z: 20 },
+      { sx: -0.82, sy: 0.05, rot: -2.6, scale: 0.97, z: 20 },
       { sx: 0, sy: 0, rot: 0, scale: 1, z: 30 },
-      { sx: 0.82, sy: 0.38, rot: 3.5, scale: 0.94, z: 10 },
+      { sx: 0.82, sy: 0.08, rot: 2.4, scale: 0.97, z: 10 },
     ]);
 
     const four = imagePileGeometry(4);
     expect(four.leftSpan).toBe(1.02);
     expect(four.rightSpan).toBe(1.02);
-    expect(four.dropSpan).toBe(0.28);
+    expect(four.dropSpan).toBe(0.07);
     expect(four.slots).toHaveLength(4);
     expect(four.slots[2]?.z).toBe(30);
     expect(four.slots[3]?.sx).toBe(1.02);
