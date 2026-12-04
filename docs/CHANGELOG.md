@@ -1,5 +1,7 @@
 ## Unreleased
 
+- **桌面端窗口边界、预览重试与下载流量保护、状态直驱渲染、前后端信号真源及后台任务仓库治理（DESIGN.md §164）。** 收口 PC `attachChatWindowBoundsTracker` 与 macOS 异步退场恢复锁，补齐 `pc:update-progress` 节流推送并在离开下载态或收到连接状态时清理速率与空载荷；保留 `PdfPageCanvas` 失败节点支持缩放原位重试及深色主题高对比度提示，统一 `downloadFileBlob` 字节上限取消 `docx` 超限读取；用 `ModelPickerOpenRequestContext`、`dock-prefs.ts` 与模块级 `ChatFileTools` 渲染器替换 DOM 点击桥接并修复不可管理态残留；抽离 `shared/channel-signals.ts` 并精细失效确认请求缓存；拆分 `server/src/workers/{types,repository,tools,service}.ts`，改用单次原子 `claimQueued` 与 `recoveryProbing` 互斥探测并抽出 `workers-lifecycle.test.ts`；新增 `maintenance-hygiene-guards.test.ts` 与 `app/src/hooks/` 文件白名单守护并同步 `desktop-performance-guardrails.md` 与 `AGENTS.md` §7。零新增数据库迁移；PC 安装外壳指纹 `7314f9105596bec5` 不变（Windows 原地自动更新），客户端代码指纹更新为 `4ec1b4d572271a9c`。
+
 ## 0.1.212 — 2026-12-03
 
 全端版本 `0.1.212`，Android `versionCode 392`（继续保持 `minSdk = 26` NSH 原生聊天入口与 Release 三架构 ABI 分包）：同步上线右栏「任务」统一指挥中心（`91e53dcc`）、工作区文件卡片与 PDF 预览（`67da5e73`）、紧凑多图牌组（`18c0818d`）、宽屏输入框与消息列水平对齐（`7c5f91b0`）、`katex` `0.19.1` 升级（`f69acf47`）、CI 回归修复（`d84067bb`），以及安全与体验加固提交（`38b972ac`：修复只读 `workers` 鉴权与 `route-auth-inventory`、工作区文件卡片误匹配/PDF 鉴权 `blob:` 预览、带标题多图卡片边界、右栏审批按钮嵌套/角标去重/折叠把手计数/主题对比度/停轮询）。零新增数据库迁移；PC 安装外壳指纹 `7314f9105596bec5` 保持不变（Windows 原地自动更新，无需重装），客户端代码指纹更新为 `3dfd582b1eeedfbe`。

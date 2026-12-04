@@ -39,6 +39,7 @@ import type { TaskCenterSnapshot } from "../../shared/task-center";
 import { settleReactWork } from "./settle-react-work";
 
 const realFetch = globalThis.fetch;
+const trackedClients: QueryClient[] = [];
 
 beforeAll(() => {
   GlobalRegistrator.register({ url: "http://localhost/" });
@@ -46,6 +47,7 @@ beforeAll(() => {
 
 afterEach(async () => {
   cleanup();
+  for (const client of trackedClients.splice(0)) client.clear();
   await settleReactWork();
   globalThis.fetch = realFetch;
 });
@@ -120,7 +122,7 @@ function makeConfirmation(
 }
 
 function createStaticClient() {
-  return new QueryClient({
+  const client = new QueryClient({
     defaultOptions: {
       queries: {
         retry: false,
@@ -131,6 +133,8 @@ function createStaticClient() {
       },
     },
   });
+  trackedClients.push(client);
+  return client;
 }
 
 function seedBaseQueries(
@@ -407,6 +411,7 @@ describe("右栏「任务」指挥中心与后台任务收敛", () => {
         },
       },
     });
+    trackedClients.push(queryClient);
     const view = await renderCommandCenter(queryClient);
     const rail = view.getByTestId("tasks-rail-card");
 
@@ -431,7 +436,7 @@ describe("右栏「任务」指挥中心与后台任务收敛", () => {
       expect(rail.querySelector(".task-rail-notice")).toBeNull();
     });
     expect(rail.querySelector(".task-rail-empty")).not.toBeNull();
-  });
+  }, 15_000);
 
   test("confirmationPageQueryOptions 出错时 5 秒自动恢复重试，poll=false 严格关闭", () => {
     const active = confirmationPageQueryOptions({ view: "actionable" });

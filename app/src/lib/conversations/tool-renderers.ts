@@ -74,6 +74,15 @@ export function registerCardCheck(
  */
 export const ToolTurnEndedContext = createContext(false);
 
+/** 当前回复轮次文本中已渲染为 ImagePile 的站内图片路径集合，`FileToolCard` 据此跳过重复图片文件卡。 */
+export const SuppressedChatFileUrlsContext =
+  createContext<ReadonlySet<string> | null>(null);
+
+/** 当 ImagePile 内嵌图片加载失败时通知所在对话轮次恢复对应的 `FileToolCard` 下载卡片。 */
+export const ReportBrokenChatImageContext = createContext<
+  ((rawSrc: string) => void) | null
+>(null);
+
 /** 按工具名读取卡片判断函数（含具名子代理工具 `agent_<slug>` 映射到 `subagent_run`）。 */
 export function getCardCheck(
   checks: CardChecks,

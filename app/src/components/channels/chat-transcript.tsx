@@ -19,6 +19,7 @@ import {
   createContext,
   memo,
   type ReactNode,
+  useCallback,
   useContext,
   useLayoutEffect,
   useMemo,
@@ -125,7 +126,10 @@ import {
   UNANSWERED_TURN_REASON,
 } from "@/lib/chat/friendly-error";
 import { supersededPageCalls } from "@/lib/chat/page-cards";
-import { dispatchComposerQuote } from "@/lib/chat/quote-event";
+import {
+  dispatchComposerQuote,
+  tryOpenActiveModelPicker,
+} from "@/lib/chat/quote-event";
 import {
   useRenderActivityMessage,
   useRenderToolCall,
@@ -175,6 +179,8 @@ import {
   isLineOnlyRender,
   pickToolRenderer,
   registeredCardChecks,
+  ReportBrokenChatImageContext,
+  SuppressedChatFileUrlsContext,
   ToolTurnEndedContext,
   unfinishedToolText,
   useActivityRenderers,
@@ -205,6 +211,8 @@ import {
   relativeTime,
   useRelativeNow,
 } from "@/lib/relative-time";
+import { extractRichContent } from "@/lib/rich-previews/extract";
+import { canonicalChatFilePath } from "@/lib/rich-previews/files";
 import { probeRemoteFile } from "@/lib/rich-previews/files";
 import { collapseScheduleRuns } from "@/lib/schedule-fired";
 import { cn } from "@/lib/utils";
@@ -555,6 +563,7 @@ function Stopped({
   const [open, setOpen] = useState(false);
   const [withdrawing, setWithdrawing] = useState(false);
   const showRetry = Boolean(onRetry && friendly.retryable);
+  const showSwitchModel = Boolean(friendly.suggestModelSwitch);
   const handleWithdraw = () => {
     if (!onWithdraw || withdrawing) return;
     const result = onWithdraw();
@@ -593,8 +602,19 @@ function Stopped({
           </>
         ) : null}
       </div>
-      {onWithdraw || showRetry ? (
+      {onWithdraw || showRetry || showSwitchModel ? (
         <div className="chat-error-actions">
+          {showSwitchModel ? (
+            <button
+              className="chat-error-withdraw"
+              data-testid="transcript-switch-model"
+              onClick={tryOpenActiveModelPicker}
+              type="button"
+            >
+              <IconSparkles className="size-3.5" />
+              {"切换模型"}
+            </button>
+          ) : null}
           {onWithdraw ? (
             <button
               className={showRetry ? "chat-error-withdraw" : "chat-error-retry"}
@@ -2900,6 +2920,7 @@ const TranscriptToolCall = memo(function TranscriptToolCall({
   args,
   result,
   turnEnded = false,
+  suppressedFileUrls,
 }: {
   delay: number;
   toolCallId: string;
@@ -2908,6 +2929,7 @@ const TranscriptToolCall = memo(function TranscriptToolCall({
   result?: string;
   /** 这个调用所在的那一轮已经结束（不再 live）。 */
   turnEnded?: boolean;
+  suppressedFileUrls?: ReadonlySet<string>;
 }) {
   const renderToolCall = useRenderToolCall();
   const toolCall = useMemo(
@@ -2945,15 +2967,17 @@ const TranscriptToolCall = memo(function TranscriptToolCall({
          * What was called, shimmering until its result arrives, and then the server's own words
          * drawn the way a Bot's prose is drawn.
          */}
-        <ToolTurnEndedContext.Provider value={turnEnded}>
-          {turnEnded &&
-          result === undefined &&
-          getCardCheck(registeredCardChecks, name) ? (
-            <UnfinishedTool name={name} />
-          ) : (
-            (drawn ?? <ServerToolLine name={name} result={result} />)
-          )}
-        </ToolTurnEndedContext.Provider>
+        <SuppressedChatFileUrlsContext.Provider value={suppressedFileUrls ?? null}>
+          <ToolTurnEndedContext.Provider value={turnEnded}>
+            {turnEnded &&
+            result === undefined &&
+            getCardCheck(registeredCardChecks, name) ? (
+              <UnfinishedTool name={name} />
+            ) : (
+              (drawn ?? <ServerToolLine name={name} result={result} />)
+            )}
+          </ToolTurnEndedContext.Provider>
+        </SuppressedChatFileUrlsContext.Provider>
       </ToolRenderBoundary>
     </Arriving>
   );
@@ -3469,6 +3493,19 @@ function ChatTranscriptImpl({
   if (!live) liveSinceRef.current = null;
   else if (liveSinceRef.current === null) liveSinceRef.current = Date.now();
   const scopeAgentId = chatConfig?.agentId;
+  const [brokenChatImagePaths, setBrokenChatImagePaths] = useState<
+    ReadonlySet<string>
+  >(() => new Set());
+  const reportBrokenChatImage = useCallback((rawSrc: string) => {
+    const canonical = canonicalChatFilePath(rawSrc);
+    if (!canonical) return;
+    setBrokenChatImagePaths((prev) => {
+      if (prev.has(canonical)) return prev;
+      const next = new Set(prev);
+      next.add(canonical);
+      return next;
+    });
+  }, []);
   const compact = useMemo(() => {
     const drawsCard: DrawsCard = (item, turnLive) =>
       (asking && item.kind === "tool") ||
@@ -3499,6 +3536,22 @@ function ChatTranscriptImpl({
     scopeAgentId,
     confirmed,
   ]);
+  const suppressedUrlsByTool = useMemo(() => {
+    if (brokenChatImagePaths.size === 0 || compact.turnImageUrls.size === 0) {
+      return compact.turnImageUrls;
+    }
+    const next = new Map<string, ReadonlySet<string>>();
+    for (const [toolItemId, raw] of compact.turnImageUrls) {
+      let changed = false;
+      const filtered = new Set<string>();
+      for (const url of raw) {
+        if (brokenChatImagePaths.has(url)) changed = true;
+        else filtered.add(url);
+      }
+      next.set(toolItemId, changed ? filtered : raw);
+    }
+    return next;
+  }, [compact.turnImageUrls, brokenChatImagePaths]);
   const liveSince = live
     ? compact.liveKey
       ? turnStartedAt(compact.liveKey)
@@ -3935,11 +3988,12 @@ function ChatTranscriptImpl({
 
   return (
     <TtsReadyContext.Provider value={ttsReady}>
-      <MessageScrollerProvider
-        autoScroll={false}
-        scrollMargin={anchorOffset}
-        scrollPreviousItemPeek={48}
-      >
+      <ReportBrokenChatImageContext.Provider value={reportBrokenChatImage}>
+        <MessageScrollerProvider
+          autoScroll={false}
+          scrollMargin={anchorOffset}
+          scrollPreviousItemPeek={48}
+        >
         <MessageScroller>
           <MessageScrollerViewport
             ref={viewportRef}
@@ -4186,7 +4240,8 @@ function ChatTranscriptImpl({
             {...(scrollKey ? { scrollKey } : {})}
           />
         </MessageScroller>
-      </MessageScrollerProvider>
+        </MessageScrollerProvider>
+      </ReportBrokenChatImageContext.Provider>
     </TtsReadyContext.Provider>
   );
 
@@ -4299,6 +4354,7 @@ function ChatTranscriptImpl({
           delay={delays.delayFor(item.id, index, items.length)}
           name={item.toolCall.function.name}
           result={item.result}
+          suppressedFileUrls={suppressedUrlsByTool.get(item.id)}
           toolCallId={item.toolCall.id}
           turnEnded={!compact.liveTools.has(item.id)}
         />
@@ -4690,6 +4746,7 @@ export function compactTurns(
   footerAnchors: Set<string>;
   /** 每回合终段操作栏复制时使用的完整正文（合并该回合可见回答段）。 */
   turnCopyText: Map<string, string>;
+  turnImageUrls: Map<string, ReadonlySet<string>>;
 } {
   const tone = new Map<string, "lead" | "step" | "final">();
   const hidden = new Set<string>();
@@ -4707,6 +4764,7 @@ export function compactTurns(
   const endsResponse = new Set<string>();
   const footerAnchors = new Set<string>();
   const turnCopyText = new Map<string, string>();
+  const turnImageUrls = new Map<string, ReadonlySet<string>>();
   let liveKey: string | null = null;
   const formatQuoteText = (raw: string): string => {
     const clean = (splitChatOrigin(raw)?.text ?? raw)
@@ -4922,6 +4980,22 @@ export function compactTurns(
     );
     for (const id of supersededPageCalls(pageCalls)) hidden.add(id);
     const visibleBotTexts = texts.filter((t) => !hidden.has(t.id));
+    if (!live && visibleBotTexts.length > 0) {
+      const turnImages = new Set<string>();
+      for (const t of visibleBotTexts) {
+        for (const img of extractRichContent(t.text).images) {
+          const canonical = canonicalChatFilePath(img.src);
+          if (canonical.startsWith(CHAT_FILE_URL_PREFIX)) {
+            turnImages.add(canonical);
+          }
+        }
+      }
+      if (turnImages.size > 0) {
+        for (const item of turn.rest) {
+          if (item.kind === "tool") turnImageUrls.set(item.id, turnImages);
+        }
+      }
+    }
     if (visibleBotTexts.length > 0) {
       const endItem = visibleBotTexts[visibleBotTexts.length - 1];
       if (endItem) {
@@ -5117,5 +5191,6 @@ export function compactTurns(
     endsResponse,
     footerAnchors,
     turnCopyText,
+    turnImageUrls,
   };
 }

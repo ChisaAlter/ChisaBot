@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **桌面窗口边界、预览重试、状态直驱渲染与后台任务仓库治理（DESIGN.md §164）。** 修复 PC 窗口尺寸持久化与 HiDPI 最小高度限制（`attachChatWindowBoundsTracker`、`HIDPI_MIN_CHAT_BOUNDS`）、macOS 异步退场过渡锁（`restoring`）以及 `pc:update-progress` 节流实时速率通道。改进 PDF 单页渲染失败后的 DOM 保留与缩放重绘对比度，并为 Word 预览增加流式字节上限取消。用 `ModelPickerOpenRequestContext` 取代输入框 `MutationObserver` 模拟点击，收敛跨标签共享的 `dock-prefs.ts` 缓存并稳定 `ChatFileTools` 与 `ChatTranscript` 的工具行记忆化。统一前后端账号信号真源 `shared/channel-signals.ts`，收窄确认缓存失效范围保留 `confirmKeys.prefs`。将后台任务服务拆分为领域类型、PostgreSQL 仓库、工具与服务四模块，消除 `launch()` 冗余二次更新与并发恢复探测竞态，并补充自动化维护守护与工作流文档索引。零新增数据库迁移。PC 安装外壳指纹 `7314f9105596bec5` 不变（Windows 原地自动更新），客户端代码指纹更新为 `4ec1b4d572271a9c`。
+
 ## 0.1.212 — 2026-12-03
 
 全端版本 `0.1.212`，Android `versionCode 392`（继续保持 `minSdk = 26` NSH 原生聊天入口与 Release 三架构 ABI 分包）：同步上线右栏「任务」统一指挥中心（`91e53dcc`）、工作区文件卡片与 PDF 预览（`67da5e73`）、紧凑多图牌组（`18c0818d`）、宽屏输入框与消息列水平对齐（`7c5f91b0`）、`katex` `0.19.1` 升级（`f69acf47`）、CI 回归修复（`d84067bb`），以及安全与体验加固提交（`38b972ac`：修复只读 `workers` 鉴权与 `route-auth-inventory`、工作区文件卡片误匹配/PDF 鉴权 `blob:` 预览、带标题多图卡片边界、右栏审批按钮嵌套/角标去重/折叠把手计数/主题对比度/停轮询）。零新增数据库迁移；PC 安装外壳指纹 `7314f9105596bec5` 保持不变（Windows 原地自动更新，无需重装），客户端代码指纹更新为 `3dfd582b1eeedfbe`。

@@ -28,6 +28,11 @@ import {
   useRef,
   useState,
 } from "react";
+import {
+  IDLE_MODEL_PICKER_OPEN_REQUEST,
+  type ModelPickerOpenRequest,
+  ModelPickerOpenRequestContext,
+} from "@/components/agents/model-picker";
 import { attachmentModality } from "@/components/channels/chat-messages";
 import { SmoothCollapse } from "@/components/ui/motion-primitives";
 import { toast } from "@/components/ui/toast";
@@ -668,10 +673,27 @@ function ComposerImpl({
    * `data-morphing` 暂停液态玻璃重算（`glass-hold`），不再卸载编辑器或触发闪暗补间。
    */
   const [morphing, setMorphing] = useState(false);
+  const modelPickerSeqRef = useRef(0);
+  const [modelPickerOpenRequestId, setModelPickerOpenRequestId] = useState(0);
+  const consumeModelPickerOpenRequest = useCallback(
+    () => setModelPickerOpenRequestId(0),
+    [],
+  );
+  const modelPickerOpenRequest = useMemo<ModelPickerOpenRequest>(
+    () =>
+      modelPickerOpenRequestId > 0
+        ? {
+            requestId: modelPickerOpenRequestId,
+            consume: consumeModelPickerOpenRequest,
+          }
+        : IDLE_MODEL_PICKER_OPEN_REQUEST,
+    [modelPickerOpenRequestId, consumeModelPickerOpenRequest],
+  );
   const reduceMotion = useReducedMotion();
   useTimeout(() => setMorphing(false), morphing ? DURATION_MS.normal : null);
   const setExpanded = useCallback(
     (next: boolean) => {
+      if (!next) setModelPickerOpenRequestId(0);
       if (next === expandedRef.current) return;
       if (!reduceMotion) setMorphing(true);
       setExpandedState(next);
@@ -769,6 +791,11 @@ function ComposerImpl({
         targetPath,
         active: () => !disabled && activeComposerRef.current(),
         consume: (input) => {
+          if (input.kind === "open-model-picker") {
+            setExpanded(true);
+            setModelPickerOpenRequestId(++modelPickerSeqRef.current);
+            return;
+          }
           const addition =
             input.kind === "quote" ? input.quote.prompt?.trim() : input.text;
           if (input.kind === "quote") {
@@ -791,10 +818,14 @@ function ComposerImpl({
           });
         },
       });
-      const off = visibility.subscribe(receiver.flush);
+      const off = visibility.subscribe(() => {
+        if (!visibility.get()) setModelPickerOpenRequestId(0);
+        receiver.flush();
+      });
       return () => {
         off();
         receiver.dispose();
+        setModelPickerOpenRequestId(0);
       };
     },
   );
@@ -3331,7 +3362,11 @@ function ComposerImpl({
                   <div className="glass-composer-toolbar-end flex shrink-0 items-center gap-1.5">
                     {modelControl ? (
                       <div className="flex shrink-0 items-center">
-                        {modelControl}
+                        <ModelPickerOpenRequestContext.Provider
+                          value={modelPickerOpenRequest}
+                        >
+                          {modelControl}
+                        </ModelPickerOpenRequestContext.Provider>
                       </div>
                     ) : null}
                     {contextControl}
@@ -3460,7 +3495,13 @@ function ComposerImpl({
                 </Button>
               )}
               {modelControl ? (
-                <div className="flex shrink-0 items-center">{modelControl}</div>
+                <div className="flex shrink-0 items-center">
+                  <ModelPickerOpenRequestContext.Provider
+                    value={modelPickerOpenRequest}
+                  >
+                    {modelControl}
+                  </ModelPickerOpenRequestContext.Provider>
+                </div>
               ) : null}
             </div>
 

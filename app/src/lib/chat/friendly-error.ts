@@ -8,6 +8,7 @@ export type FriendlyError = {
   hint?: string;
   detail: string;
   retryable: boolean;
+  suggestModelSwitch?: boolean;
 };
 
 /**
@@ -25,17 +26,19 @@ const RULES: Array<{
   title: string;
   hint?: string;
   retryable?: boolean;
+  suggestModelSwitch?: boolean;
 }> = [
   {
     test: /\bprivacy-gate:|cannot be masked locally|本地隐私脱敏/i,
     title: "当前模型网关开启了本地隐私脱敏，不能直接发送图片",
     hint: "本地隐私脱敏仅处理文字，这张图片没有发出去。请点「撤回这条消息」移除图片后再继续对话，或在网关设置（Settings → Privacy）中调整隐私策略。",
     retryable: false,
+    suggestModelSwitch: false,
   },
   {
     test: /不能读取这段对话中的图片/,
     title: "当前所选模型不支持读取图片",
-    hint: "点输入框右下角的模型名切换到支持看图的模型后再试，或点「撤回这条消息」改用文字描述。",
+    hint: "点击下方「切换模型」，或展开输入框左下角工具栏点击模型名换一个模型再试，也可以点「撤回这条消息」改用文字描述。",
     retryable: false,
   },
   {
@@ -48,6 +51,7 @@ const RULES: Array<{
     title: "这一步操作未能确认结果",
     hint: "工具连接中断或本轮授权已结束。已有操作可能已经执行，请先核对结果，再决定是否重试。",
     retryable: false,
+    suggestModelSwitch: false,
   },
   {
     // CB-100：服务器在流开始前就连不上智能体运行时（DSH / 远程 AG-UI），发来的 RUN_ERROR。
@@ -55,6 +59,7 @@ const RULES: Array<{
     test: /智能体运行时无法连接|智能体运行时在开始回答前出错|AGENT_RUNTIME_UNREACHABLE/,
     title: "智能体运行时无法连接",
     hint: "服务器连不上智能体运行时。请管理员检查运行时服务后点「重试」。",
+    suggestModelSwitch: false,
   },
   {
     test: /实名|real[-_ ]?name|identity verification|realname|未认证|身份认证/i,
@@ -76,7 +81,7 @@ const RULES: Array<{
      */
     test: /ClinePass[\s\S]*(not subscribed|required model plan)|(not subscribed|required model plan)[\s\S]*ClinePass/i,
     title: "这个模型需要 ClinePass 对应套餐",
-    hint: "当前 ClinePass 账号没有订阅这个模型所需的套餐。点输入框右下角的模型名换一个模型，或开通对应套餐后点「重试」。",
+    hint: "当前 ClinePass 账号没有订阅这个模型所需的套餐。点击下方「切换模型」，或展开输入框左下角工具栏点击模型名换一个模型，也可以开通对应套餐后点「重试」。",
   },
   {
     test: /not subscribed|required (model )?plan|subscription (is )?required|未订阅|需要订阅/i,
@@ -111,7 +116,7 @@ const RULES: Array<{
   {
     test: /\b429\b|rate[_ ]?limit|too many requests|频率|限流/i,
     title: "请求太频繁，被模型服务商限流",
-    hint: "稍等片刻再重试。",
+    hint: "稍等片刻再重试，或切换到其他模型。",
   },
   {
     test: /content[_ ]?filter|safety|moderation|sensitive|违规|敏感|审核/i,
@@ -138,7 +143,7 @@ const RULES: Array<{
   {
     test: /timeout|timed out|超时|stopped responding|停止响应|停止了输出|no longer streaming/i,
     title: "模型响应超时",
-    hint: "可能是网络或服务商繁忙，稍后重试。",
+    hint: "可能是网络或服务商繁忙，稍后重试或切换模型。",
   },
   {
     test: /\b5\d\d\b|bad gateway|service unavailable|overloaded|internal server error|服务不可用|过载/i,
@@ -155,11 +160,13 @@ const RULES: Array<{
     test: /连不上 ChisaBot 服务器|这句可能没发出去|和 ChisaBot 服务器的连接断了/i,
     title: "连不上服务器",
     hint: "消息可能还没发出去。检查网络后重新发送。",
+    suggestModelSwitch: false,
   },
   {
     test: /failed to fetch|network|ECONN|ENOTFOUND|socket|fetch failed|网络|ERR_TUNNEL|tunnel_connection/i,
     title: "网络连接中断",
     hint: "请检查网络后重试。",
+    suggestModelSwitch: false,
   },
   {
     test: /not found|model.*(does not exist|unavailable)|模型不存在|404/i,
@@ -175,7 +182,7 @@ const RULES: Array<{
      */
     test: /deprecat|retired|已下线|不再提供|no longer (available|supported)/i,
     title: "这个模型已经下线了",
-    hint: "服务商不再提供这个模型。点输入框右下角的模型名换一个再发。",
+    hint: "服务商不再提供这个模型。点击下方「切换模型」，或展开输入框左下角工具栏点击模型名换一个模型再发。",
     retryable: false,
   },
 ];
@@ -192,6 +199,7 @@ export function friendlyError(raw: string): FriendlyError {
       hint: "可能是模型不可用、网络中断，或服务器刚好在重启。点「重试」重发这一条；一直这样就换一个模型。",
       detail: "",
       retryable: true,
+      suggestModelSwitch: true,
     };
   // 做到一半就停了（工具出错 / 续轮到上限 / 空回复，DESIGN.md §100）：原因本身已经是给人看的中文，
   // 放在提示里直接显示；放在规则前面，免得里面带的英文原文（如 timeout）被认成「模型超时」。
@@ -209,11 +217,13 @@ export function friendlyError(raw: string): FriendlyError {
   }
   for (const rule of RULES) {
     if (rule.test.test(detail)) {
+      const suggestModelSwitch = rule.suggestModelSwitch !== false;
       return {
         title: rule.title,
         ...(rule.hint ? { hint: rule.hint } : {}),
         detail,
         retryable: rule.retryable ?? true,
+        ...(suggestModelSwitch ? { suggestModelSwitch: true } : {}),
       };
     }
   }
@@ -227,5 +237,6 @@ export function friendlyError(raw: string): FriendlyError {
     hint: "可能是模型不可用（例如已下线）或这一轮被打断了。换一个模型再试，或点「重试」。",
     detail,
     retryable: true,
+    suggestModelSwitch: true,
   };
 }

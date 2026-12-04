@@ -12,32 +12,20 @@ import { useSimpleMode } from "@/lib/simple-mode";
 import { useCoarsePointer } from "@/lib/use-coarse-pointer";
 import {
   applyDockDrag,
-  clampDockRect,
+  DOCK_MIN_H,
   type DockDir,
   type DockRect,
+  dockModeForPane,
+  dockRectToEntry,
+  resolveDockRect,
 } from "./dock-geometry";
-
-const STORAGE_KEY = "chisabot.composer-dock";
+import {
+  readDockPrefs,
+  resetDockModePref,
+  saveDockModePref,
+} from "./dock-prefs";
 
 const DIRS: readonly DockDir[] = ["n", "e", "s", "w", "ne", "nw", "se", "sw"];
-
-function readDockRect(): DockRect | null {
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return null;
-    const v = JSON.parse(raw) as Partial<DockRect>;
-    if (
-      typeof v.x !== "number" ||
-      typeof v.b !== "number" ||
-      typeof v.w !== "number"
-    ) {
-      return null;
-    }
-    return { x: v.x, b: v.b, w: v.w, h: typeof v.h === "number" ? v.h : null };
-  } catch {
-    return null;
-  }
-}
 
 function paneOf(box: HTMLElement | null): HTMLElement | null {
   return (
@@ -90,7 +78,7 @@ export function ComposerDock({
   children: ReactNode;
 }) {
   const boxRef = useRef<HTMLDivElement | null>(null);
-  const [rect, setRect] = useState<DockRect | null>(readDockRect);
+  const [rect, setRect] = useState<DockRect | null>(null);
   const rectRef = useRef(rect);
   rectRef.current = rect;
   // 收起横条没有「拉高」概念：DOM 里出现 .glass-composer-pill 时把 h 视为自然高。
@@ -98,6 +86,8 @@ export function ComposerDock({
   const pillRef = useRef(pill);
   pillRef.current = pill;
   const coarse = useCoarsePointer();
+  const coarseRef = useRef(coarse);
+  coarseRef.current = coarse;
   const simpleMode = useSimpleMode();
   const simpleModeRef = useRef(simpleMode);
   simpleModeRef.current = simpleMode;
@@ -273,23 +263,39 @@ export function ComposerDock({
 
     let ro: ResizeObserver | null = null;
 
-    const runSync = (clamp: boolean) => {
-      syncPill();
-      observeContent(ro);
-      syncInset();
-      if (!clamp || drag.current || simpleModeRef.current) return;
-      const r = rectRef.current;
-      if (!r) return;
+    const syncDockedRect = () => {
       const p = pane.getBoundingClientRect();
-      const next = clampDockRect(r, { w: p.width, h: p.height });
-      if (
-        next.x !== r.x ||
-        next.b !== r.b ||
-        next.w !== r.w ||
-        next.h !== r.h
-      ) {
+      if (p.width <= 0 || p.height <= 0) return;
+      const contentH =
+        Math.ceil(box.getBoundingClientRect().height) || DOCK_MIN_H;
+      const next = resolveDockRect(
+        readDockPrefs(),
+        { w: p.width, h: p.height },
+        contentH,
+      );
+      const prev = rectRef.current;
+      const changed =
+        (next === null) !== (prev === null) ||
+        (next !== null &&
+          prev !== null &&
+          (next.x !== prev.x ||
+            next.b !== prev.b ||
+            next.w !== prev.w ||
+            next.h !== prev.h));
+      if (changed) {
+        rectRef.current = next;
+        applyDockStyle(box, next, pillRef.current);
         setRect(next);
       }
+    };
+
+    const runSync = (_clamp: boolean) => {
+      syncPill();
+      observeContent(ro);
+      if (!drag.current && !simpleModeRef.current && !coarseRef.current) {
+        syncDockedRect();
+      }
+      syncInset();
     };
 
     let pendingClamp = false;
@@ -376,11 +382,23 @@ export function ComposerDock({
   // 精简模式切入时中止残留拖拽、清除直接写进 DOM 的 inline 定位并重算底部留白；保留 localStorage，切回标准模式无缝还原。
   useExternalConnection(simpleMode ? "simple" : "standard", () => {
     const box = boxRef.current;
+    const pane = paneOf(box);
     if (simpleMode) {
       drag.current = null;
+      rectRef.current = null;
+      setRect(null);
       if (box) applyDockStyle(box, null, pillRef.current);
-    } else if (box && rectRef.current && !coarse) {
-      applyDockStyle(box, rectRef.current, pillRef.current);
+    } else if (box && pane && !coarse) {
+      const p = pane.getBoundingClientRect();
+      const contentH =
+        Math.ceil(box.getBoundingClientRect().height) || DOCK_MIN_H;
+      const next =
+        p.width > 0 && p.height > 0
+          ? resolveDockRect(readDockPrefs(), { w: p.width, h: p.height }, contentH)
+          : null;
+      rectRef.current = next;
+      setRect(next);
+      applyDockStyle(box, next, pillRef.current);
     }
     scheduleSyncRef.current();
   });
@@ -438,35 +456,37 @@ export function ComposerDock({
     scheduleSyncRef.current();
   }, []);
 
-  const onHandleEnd = useCallback((event: PointerEvent<HTMLSpanElement>) => {
-    const d = drag.current;
-    if (!d) return;
-    drag.current = null;
-    try {
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    } catch {
-      /* 浏览器已释放 */
-    }
-    if (d.moved) {
-      rectRef.current = d.current;
-      setRect(d.current);
+  const onHandleEnd = useCallback(
+    (event: PointerEvent<HTMLSpanElement>) => {
+      const d = drag.current;
+      if (!d) return;
+      drag.current = null;
       try {
-        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(d.current));
+        event.currentTarget.releasePointerCapture(event.pointerId);
       } catch {
-        /* 存储不可用只影响持久化 */
+        /* 浏览器已释放 */
       }
-    }
-  }, []);
+      if (d.moved) {
+        const mode = dockModeForPane(d.paneW);
+        const nextEntry = dockRectToEntry(d.current, d.paneW);
+        saveDockModePref(mode, nextEntry);
+        rectRef.current = d.current;
+        setRect(d.current);
+      }
+    },
+    [],
+  );
 
   const resetDock = useCallback(() => {
+    const box = boxRef.current;
+    const pane = paneOf(box);
+    const paneW = pane?.getBoundingClientRect().width ?? 0;
+    const mode = paneW > 0 ? dockModeForPane(paneW) : null;
+    resetDockModePref(mode);
+    rectRef.current = null;
     setRect(null);
-    if (boxRef.current) applyDockStyle(boxRef.current, null, pillRef.current);
+    if (box) applyDockStyle(box, null, pillRef.current);
     scheduleSyncRef.current();
-    try {
-      window.localStorage.removeItem(STORAGE_KEY);
-    } catch {
-      /* 同上 */
-    }
   }, []);
 
   const docked = rect !== null && !coarse && !simpleMode;

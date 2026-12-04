@@ -20,7 +20,7 @@ const WINDOW_RADIUS = 8;
 /** 登录窗尺寸（DIP）：固定大小，不能拖边调整。 */
 const LOGIN_SIZE = { width: 460, height: 760 };
 /** 独立更新进度窗口尺寸（DIP）：可调整大小与最大化，保持极简全窗居中布局的最低可读尺寸。 */
-const UPDATE_SIZE = { width: 880, height: 600, minWidth: 420, minHeight: 380 };
+const UPDATE_SIZE = { width: 520, height: 400, minWidth: 420, minHeight: 340 };
 
 /** Windows 版本号 "10.0.22631" → 22631；拿不到时 0。 */
 function windowsBuild(release) {

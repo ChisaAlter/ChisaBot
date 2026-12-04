@@ -18,6 +18,7 @@ import {
   type CSSProperties,
   memo,
   useCallback,
+  useContext,
   useMemo,
   useRef,
   useState,
@@ -34,6 +35,7 @@ import {
 import { dispatchComposerQuote } from "@/lib/chat/quote-event";
 import { workspaceDownloadUrl } from "@/lib/chat/workspace-links";
 import { useDeclaredBotId } from "@/lib/conversations/active-bot";
+import { ReportBrokenChatImageContext } from "@/lib/conversations/tool-renderers";
 import { readImageDims } from "@/lib/image-dims";
 import { markdownComponents } from "@/lib/markdown";
 import { DURATION_MS, usePresenceMount } from "@/lib/motion";
@@ -422,7 +424,7 @@ function SinglePileImage({
       <img
         alt={image.alt || image.name || "图片"}
         decoding="async"
-        loading="lazy"
+        loading="eager"
         onError={onError}
         onLoad={onLoad}
         ref={imgRef}
@@ -460,7 +462,7 @@ function PileCardMedia({
         alt={image.alt || label}
         decoding="async"
         draggable={false}
-        loading="lazy"
+        loading="eager"
         onError={onError}
         onLoad={onLoad}
         ref={imgRef}
@@ -563,12 +565,15 @@ export function ImagePile({
   const [open, setOpen] = useState<number | null>(null);
   const [broken, setBroken] = useState<Record<string, boolean>>({});
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
+  const reportBrokenImage = useContext(ReportBrokenChatImageContext);
   const markBroken = useCallback(
-    (src: string) =>
+    (src: string) => {
+      reportBrokenImage?.(src);
       setBroken((current) =>
         current[src] ? current : { ...current, [src]: true },
-      ),
-    [],
+      );
+    },
+    [reportBrokenImage],
   );
   const shown = useMemo(
     () => images.filter((image) => !broken[image.src]),
@@ -957,6 +962,38 @@ const READABLE_TEXT_EXTS = new Set([
   "sql",
 ]);
 
+export function splitFileNameExt(
+  name: string,
+): { stem: string; ext: string } | null {
+  const lastDot = name.lastIndexOf(".");
+  if (lastDot <= 0 || lastDot === name.length - 1) return null;
+  const ext = name.slice(lastDot);
+  if (!/^\.[A-Za-z0-9]{1,10}$/.test(ext)) return null;
+  return { stem: name.slice(0, lastDot), ext };
+}
+
+export function FileNameLabel({
+  name,
+  withTitle = false,
+}: {
+  name: string;
+  withTitle?: boolean;
+}) {
+  const parts = splitFileNameExt(name);
+  return (
+    <span className="rp-file-name" title={withTitle ? name : undefined}>
+      {parts ? (
+        <>
+          <span className="rp-file-stem">{parts.stem}</span>
+          <span className="rp-file-ext">{parts.ext}</span>
+        </>
+      ) : (
+        <span className="rp-file-stem">{name}</span>
+      )}
+    </span>
+  );
+}
+
 function FileCardInner({
   url,
   name,
@@ -1071,7 +1108,7 @@ function FileCardInner({
         target="_blank"
         title={label}
       >
-        <span className="rp-file-name">{label}</span>
+        <FileNameLabel name={label} />
         <span className="rp-file-meta">{meta}</span>
       </a>
       {isPdf || isDocx || isTextDoc ? (
@@ -1142,11 +1179,7 @@ function FileCardInner({
               </div>
             </DialogHeader>
             {viewPresence.mounted ? (
-              url.startsWith("/api/computers/") ? (
-                <PdfPreviewFrame knownBytes={bytes} label={label} url={url} />
-              ) : (
-                <iframe className="rp-pdf-frame" src={url} title={label} />
-              )
+              <PdfPreviewFrame knownBytes={bytes} label={label} url={url} />
             ) : null}
           </DialogContent>
         </Dialog>

@@ -4,6 +4,12 @@ import {
   clampDockRect,
   DOCK_MIN_H,
   DOCK_MIN_W,
+  DOCK_WIDE_MIN_PANE_W,
+  dockEntryToRect,
+  dockModeForPane,
+  dockRectToEntry,
+  parseDockPrefs,
+  resolveDockRect,
 } from "../src/components/channels/composer/dock-geometry";
 
 const PANE = { w: 1200, h: 800 };
@@ -120,5 +126,91 @@ describe("clampDockRect", () => {
   test("合法矩形原样通过；h=null 保持自然高", () => {
     const r = { x: 10, b: 10, w: 400, h: null };
     expect(clampDockRect(r, PANE)).toEqual(r);
+  });
+});
+
+describe("DockPrefsV2 双模式与相对中心坐标", () => {
+  test("按 860px 断点区分 wide 与 narrow", () => {
+    expect(dockModeForPane(DOCK_WIDE_MIN_PANE_W)).toBe("wide");
+    expect(dockModeForPane(1200)).toBe("wide");
+    expect(dockModeForPane(DOCK_WIDE_MIN_PANE_W - 1)).toBe("narrow");
+    expect(dockModeForPane(540)).toBe("narrow");
+  });
+
+  test("dockRectToEntry 自动吸附 ±6px 居中偏移并可按不同面板宽度无损还原", () => {
+    const entry = dockRectToEntry({ x: 304, b: 20, w: 600, h: null }, 1200);
+    expect(entry).toEqual({ dx: 0, b: 20, w: 600, h: null });
+    expect(dockEntryToRect(entry, { w: 1600, h: 900 })).toEqual({
+      x: 500,
+      b: 20,
+      w: 600,
+      h: null,
+    });
+    const offsetEntry = dockRectToEntry(
+      { x: 400, b: 12, w: 500, h: 240 },
+      1200,
+    );
+    expect(offsetEntry).toEqual({ dx: 50, b: 12, w: 500, h: 240 });
+  });
+
+  test("parseDockPrefs 丢弃旧版窄框（w < 560），居中迁移旧版宽框，保留 v2 双模式互不干扰", () => {
+    expect(
+      parseDockPrefs(JSON.stringify({ x: 24, b: 16, w: 420, h: null })),
+    ).toEqual({ v: 2 });
+
+    expect(
+      parseDockPrefs(JSON.stringify({ x: 80, b: 24, w: 720, h: 260 })),
+    ).toEqual({
+      v: 2,
+      wide: { dx: 0, b: 24, w: 720, h: 260 },
+    });
+
+    expect(parseDockPrefs("{bad json")).toEqual({ v: 2 });
+
+    const prefs = parseDockPrefs(
+      JSON.stringify({
+        v: 2,
+        wide: { dx: 0, b: 20, w: 760, h: 220 },
+        narrow: { dx: 0, b: 12, w: 480, h: null },
+      }),
+    );
+    expect(resolveDockRect(prefs, { w: 1200, h: 800 })).toEqual({
+      x: 220,
+      b: 20,
+      w: 760,
+      h: 220,
+    });
+    expect(resolveDockRect(prefs, { w: 600, h: 800 })).toEqual({
+      x: 60,
+      b: 12,
+      w: 480,
+      h: null,
+    });
+    const wideOnly = parseDockPrefs(
+      JSON.stringify({ v: 2, wide: { dx: 0, b: 20, w: 760, h: null } }),
+    );
+    expect(resolveDockRect(wideOnly, { w: 600, h: 800 })).toBeNull();
+  });
+
+  test("极窄面板（<320px）与短面板高度下边界夹紧不越界、不裁切顶部控件", () => {
+    const narrowPane = clampDockRect(
+      { x: 40, b: 20, w: 480, h: null },
+      { w: 300, h: 420 },
+      140,
+    );
+    expect(narrowPane).toEqual({ x: 0, b: 20, w: 300, h: null });
+
+    const shortPaneNatural = clampDockRect(
+      { x: 20, b: 140, w: 400, h: null },
+      { w: 500, h: 220 },
+      180,
+    );
+    expect(shortPaneNatural).toEqual({ x: 20, b: 40, w: 400, h: null });
+
+    const microPane = clampDockRect(
+      { x: 10, b: 50, w: 320, h: 200 },
+      { w: 280, h: 100 },
+    );
+    expect(microPane).toEqual({ x: 0, b: 0, w: 280, h: 100 });
   });
 });

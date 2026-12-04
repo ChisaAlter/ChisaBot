@@ -8,10 +8,15 @@ import {
 } from "@tabler/icons-react";
 import { memo, useContext } from "react";
 import { z } from "zod";
-import { FileCard, ImagePile } from "@/components/rich-previews/rich-previews";
-import { useRenderTool } from "@/lib/chat/renderers";
+import {
+  FileCard,
+  FileNameLabel,
+  ImagePile,
+} from "@/components/rich-previews/rich-previews";
+import { type ToolRenderProps, useRenderTool } from "@/lib/chat/renderers";
 import { readImageDims } from "@/lib/image-dims";
 import { formatBytes } from "@/lib/rich-previews/extract";
+import { canonicalChatFilePath } from "@/lib/rich-previews/files";
 import {
   type ChatFileView,
   filesFromToolResult,
@@ -19,6 +24,7 @@ import {
 import {
   type CardCheck,
   registerCardCheck,
+  SuppressedChatFileUrlsContext,
   ToolTurnEndedContext,
 } from "./tool-renderers";
 
@@ -108,7 +114,7 @@ const VideoFileCard = memo(function VideoFileCard({
           <IconMovie className="size-5" />
         </span>
         <div className="rp-file-text min-w-0 flex-1">
-          <span className="rp-file-name truncate">{file.name}</span>
+          <FileNameLabel name={file.name} withTitle />
           <span className="rp-file-meta">{meta}</span>
         </div>
         <a
@@ -160,7 +166,7 @@ const AudioFileCard = memo(function AudioFileCard({
           <IconMusic className="size-5" />
         </span>
         <div className="rp-file-text min-w-0 flex-1">
-          <span className="rp-file-name truncate">{file.name}</span>
+          <FileNameLabel name={file.name} withTitle />
           <span className="rp-file-meta">{meta}</span>
         </div>
         <a
@@ -269,9 +275,18 @@ export const FileToolCard = memo(function FileToolCard({
   turnEnded?: boolean;
 }) {
   const contextTurnEnded = useContext(ToolTurnEndedContext);
+  const suppressedUrls = useContext(SuppressedChatFileUrlsContext);
   const ended = turnEnded ?? contextTurnEnded;
   if (result !== undefined) {
-    const files: ChatFileView[] = filesFromToolResult(result);
+    const rawFiles: ChatFileView[] = filesFromToolResult(result);
+    const files =
+      suppressedUrls && suppressedUrls.size > 0
+        ? rawFiles.filter((f) => {
+            if (!f.mimeType.startsWith("image/")) return true;
+            const canonical = canonicalChatFilePath(f.url);
+            return !canonical || !suppressedUrls.has(canonical);
+          })
+        : rawFiles;
     if (files.length === 0) return null;
     return (
       <div
@@ -337,88 +352,135 @@ export const FileToolCard = memo(function FileToolCard({
   return null;
 });
 
+function renderImageGenerateTool({
+  parameters,
+  status,
+  result,
+}: ToolRenderProps<z.infer<typeof imageParams>>) {
+  return (
+    <ImageToolCard
+      aspect={aspectOf(parameters?.aspect_ratio)}
+      editing={false}
+      result={typeof result === "string" ? result : undefined}
+      running={status !== "complete"}
+    />
+  );
+}
+
+function renderImageEditTool({
+  parameters,
+  status,
+  result,
+}: ToolRenderProps<z.infer<typeof imageParams>>) {
+  return (
+    <ImageToolCard
+      aspect={aspectOf(parameters?.aspect_ratio)}
+      editing
+      result={typeof result === "string" ? result : undefined}
+      running={status !== "complete"}
+    />
+  );
+}
+
+function renderFileShareTool({
+  parameters,
+  status,
+  result,
+}: ToolRenderProps<z.infer<typeof shareParams>>) {
+  return (
+    <FileToolCard
+      interruptedLabel="分享文件没有完成"
+      name={
+        typeof parameters?.title === "string" && parameters.title
+          ? parameters.title
+          : typeof parameters?.path === "string"
+            ? (parameters.path.split("/").pop() ?? "")
+            : ""
+      }
+      result={typeof result === "string" ? result : undefined}
+      running={status !== "complete"}
+    />
+  );
+}
+
+function renderSpeechSynthesizeTool({
+  status,
+  result,
+}: ToolRenderProps<z.infer<typeof speechParams>>) {
+  return (
+    <FileToolCard
+      interruptedLabel="语音合成没有完成"
+      name="正在合成语音…"
+      result={typeof result === "string" ? result : undefined}
+      running={status !== "complete"}
+    />
+  );
+}
+
+function renderMultiImageGenerateTool({
+  parameters,
+  status,
+  result,
+}: ToolRenderProps<z.infer<typeof multiImageParams>>) {
+  return (
+    <ImageToolCard
+      aspect={aspectOf(parameters?.aspect_ratio)}
+      editing={Boolean(parameters?.reference_sources?.length)}
+      result={typeof result === "string" ? result : undefined}
+      running={status !== "complete"}
+    />
+  );
+}
+
+function renderVideoGenerateTool({
+  parameters,
+  status,
+  result,
+}: ToolRenderProps<z.infer<typeof videoGenParams>>) {
+  return (
+    <FileToolCard
+      interruptedLabel="生成视频没有完成"
+      name={
+        parameters?.action === "status"
+          ? "正在查询视频进度…"
+          : "正在生成视频…"
+      }
+      result={typeof result === "string" ? result : undefined}
+      running={status !== "complete"}
+    />
+  );
+}
+
 export function ChatFileTools() {
   useRenderTool({
     name: "image_generate",
     parameters: imageParams,
-    render: ({ parameters, status, result }) => (
-      <ImageToolCard
-        aspect={aspectOf(parameters?.aspect_ratio)}
-        editing={false}
-        result={typeof result === "string" ? result : undefined}
-        running={status !== "complete"}
-      />
-    ),
+    render: renderImageGenerateTool,
   });
   useRenderTool({
     name: "image_edit",
     parameters: imageParams,
-    render: ({ parameters, status, result }) => (
-      <ImageToolCard
-        aspect={aspectOf(parameters?.aspect_ratio)}
-        editing
-        result={typeof result === "string" ? result : undefined}
-        running={status !== "complete"}
-      />
-    ),
+    render: renderImageEditTool,
   });
   useRenderTool({
     name: "file_share",
     parameters: shareParams,
-    render: ({ parameters, status, result }) => (
-      <FileToolCard
-        interruptedLabel="分享文件没有完成"
-        name={
-          typeof parameters?.title === "string" && parameters.title
-            ? parameters.title
-            : typeof parameters?.path === "string"
-              ? (parameters.path.split("/").pop() ?? "")
-              : ""
-        }
-        result={typeof result === "string" ? result : undefined}
-        running={status !== "complete"}
-      />
-    ),
+    render: renderFileShareTool,
   });
   useRenderTool({
     name: "speech_synthesize",
     parameters: speechParams,
-    render: ({ status, result }) => (
-      <FileToolCard
-        interruptedLabel="语音合成没有完成"
-        name="正在合成语音…"
-        result={typeof result === "string" ? result : undefined}
-        running={status !== "complete"}
-      />
-    ),
+    render: renderSpeechSynthesizeTool,
   });
   useRenderTool({
     name: "image_generate_multi",
     parameters: multiImageParams,
-    render: ({ parameters, status, result }) => (
-      <ImageToolCard
-        aspect={aspectOf(parameters?.aspect_ratio)}
-        editing={Boolean(parameters?.reference_sources?.length)}
-        result={typeof result === "string" ? result : undefined}
-        running={status !== "complete"}
-      />
-    ),
+    render: renderMultiImageGenerateTool,
   });
   useRenderTool({
     name: "video_generate",
     parameters: videoGenParams,
-    render: ({ parameters, status, result }) => (
-      <FileToolCard
-        interruptedLabel="生成视频没有完成"
-        name={
-          parameters?.action === "status"
-            ? "正在查询视频进度…"
-            : "正在生成视频…"
-        }
-        result={typeof result === "string" ? result : undefined}
-        running={status !== "complete"}
-      />
-    ),
+    render: renderVideoGenerateTool,
   });
   return null;
 }

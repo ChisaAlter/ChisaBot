@@ -6,12 +6,19 @@ import {
   isChannelDeleted,
   markChannelDeleted,
 } from "@/lib/agents/deleted-guard";
+import { invalidateConfirmationRequests } from "@/lib/confirmations";
+import { workerKeys } from "@/lib/conversations/workers";
 import { objectConnectionKey } from "@/lib/connection-key";
 import {
   emitReplyNotification,
   getClientDeviceId,
 } from "@/lib/notifications/api";
 import { socketUrl as buildSocketUrl } from "@/lib/socket-url";
+import {
+  type AccountSignalEvent,
+  isAccountSignalEvent,
+  parseAccountSignalEvent,
+} from "../../../../shared/channel-signals";
 import type { ReplyNotificationEvent } from "../../../../shared/notifications";
 import { type ChannelPage, type ChannelSummary, channelKeys } from "./queries";
 
@@ -29,8 +36,13 @@ import { type ChannelPage, type ChannelSummary, channelKeys } from "./queries";
 /** The server saying it may have missed announcements, so the roster we hold may be wrong. */
 export type ChannelResyncEvent = { resync: true };
 
-/** What arrives on the socket. `resync` is the discriminant; an activity event never carries it. */
-export type ChannelSocketMessage = ChannelActivityEvent | ChannelResyncEvent;
+export type ChannelAccountSignalEvent = AccountSignalEvent;
+
+/** What arrives on the socket. A resync, an account signal, or a channel activity event. */
+export type ChannelSocketMessage =
+  | ChannelActivityEvent
+  | ChannelResyncEvent
+  | ChannelAccountSignalEvent;
 
 export function isResync(message: unknown): message is ChannelResyncEvent {
   return (
@@ -38,6 +50,12 @@ export function isResync(message: unknown): message is ChannelResyncEvent {
     message !== null &&
     (message as ChannelResyncEvent).resync === true
   );
+}
+
+export function isAccountSignal(
+  message: unknown,
+): message is ChannelAccountSignalEvent {
+  return isAccountSignalEvent(message);
 }
 
 /**
@@ -74,7 +92,11 @@ export function parseChannelSocketMessage(
   }
   if (!isChannelSocketMessage(parsed)) return null;
   if (isResync(parsed)) return parsed;
-  if (typeof parsed.channelId !== "string") return null;
+  const accountSignal = parseAccountSignalEvent(parsed);
+  if (accountSignal) return accountSignal;
+  if (!("channelId" in parsed) || typeof parsed.channelId !== "string") {
+    return null;
+  }
   return parsed;
 }
 
@@ -240,6 +262,8 @@ export function useChannelEvents() {
           retryDelay = FIRST_RETRY_MS;
           // Recover events missed while the socket was disconnected.
           void queryClient.invalidateQueries({ queryKey: channelKeys.list() });
+          invalidateConfirmationRequests(queryClient);
+          void queryClient.invalidateQueries({ queryKey: workerKeys.owner });
         };
 
         socket.onmessage = (message) => {
@@ -252,6 +276,23 @@ export function useChannelEvents() {
             void queryClient.invalidateQueries({
               queryKey: channelKeys.list(),
             });
+            invalidateConfirmationRequests(queryClient);
+            void queryClient.invalidateQueries({ queryKey: workerKeys.owner });
+            return;
+          }
+
+          if (isAccountSignal(parsed)) {
+            if (
+              "confirmationsChanged" in parsed &&
+              parsed.confirmationsChanged === true
+            ) {
+              invalidateConfirmationRequests(queryClient);
+            }
+            if ("workersChanged" in parsed && parsed.workersChanged === true) {
+              void queryClient.invalidateQueries({
+                queryKey: workerKeys.owner,
+              });
+            }
             return;
           }
 

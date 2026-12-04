@@ -267,7 +267,11 @@ function TasksRailBody({
   const workflowsFailed = railQueryFailed(workflows);
   const workersFailed = railQueryFailed(workersQuery);
   const confirmationsFailed = railQueryFailed(confirmationsQuery);
-  const loading = railQueryLoading(snapshot) || railQueryLoading(workflows);
+  const loading =
+    railQueryLoading(snapshot) ||
+    railQueryLoading(workflows) ||
+    railQueryLoading(workersQuery) ||
+    railQueryLoading(confirmationsQuery);
   const failedLabels: string[] = [];
   if (snapshotFailed) failedLabels.push("任务");
   if (workflowsFailed) failedLabels.push("工作流");

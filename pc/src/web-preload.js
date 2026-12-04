@@ -128,6 +128,11 @@ if (isLocalPage) {
         ipcRenderer.on("state:changed", listener);
         return () => ipcRenderer.removeListener("state:changed", listener);
       },
+      onUpdateProgress(callback) {
+        const listener = (_event, payload) => callback(payload);
+        ipcRenderer.on("pc:update-progress", listener);
+        return () => ipcRenderer.removeListener("pc:update-progress", listener);
+      },
     });
     contextBridge.exposeInMainWorld("chisabotVoiceAudio", {
       getPreferredConstraints: () =>

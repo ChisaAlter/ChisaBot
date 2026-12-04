@@ -1160,7 +1160,7 @@ export function DocCard({
         </div>
       </section>
       <Dialog onOpenChange={setOpen} open={open}>
-        <DialogContent className="chat-doc-dialog">
+        <DialogContent className="chat-doc-dialog" showCloseButton={false}>
           <DialogHeader className="chat-doc-dialog-head">
             <div className="chat-doc-dialog-title-wrap">
               <button

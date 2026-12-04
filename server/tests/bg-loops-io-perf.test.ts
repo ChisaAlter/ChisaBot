@@ -564,6 +564,7 @@ describe("workers recovery skips redundant UPDATE when status is unchanged", () 
     expect(durableStatus).toBe("waiting");
     expect(statusUpdates).toEqual([]);
   });
+
 });
 
 describe("schedules & task-center adaptive backoff, wake(), to_regclass cache & indexes", () => {

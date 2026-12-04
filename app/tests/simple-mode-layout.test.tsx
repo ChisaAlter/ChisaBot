@@ -582,11 +582,29 @@ describe("精简模式布局、右栏封堵与交互回归", () => {
   });
 
   test("ComposerDock：有历史拖偏存储时，切精简模式清除 data-docked / inline 定位并隐藏把手，切回标准模式恢复", async () => {
-    const saved = { x: 120, b: 80, w: 520, h: 160 };
+    const saved = { v: 2, wide: { dx: -120, b: 80, w: 520, h: 160 } };
     window.localStorage.setItem("chisabot.composer-dock", JSON.stringify(saved));
 
     const view = render(
-      <div style={{ position: "relative", width: 1000, height: 800 }}>
+      <div
+        ref={(el) => {
+          if (el) {
+            el.getBoundingClientRect = () =>
+              ({
+                left: 0,
+                top: 0,
+                right: 1000,
+                bottom: 800,
+                width: 1000,
+                height: 800,
+                x: 0,
+                y: 0,
+                toJSON: () => ({}),
+              }) as DOMRect;
+          }
+        }}
+        style={{ position: "relative", width: 1000, height: 800 }}
+      >
         <div className="chat-scroll-pad" />
         <ComposerDock>
           <div className="composer-frame">

@@ -16,6 +16,26 @@ export type DockRect = {
 
 export type DockDir = "n" | "e" | "s" | "w" | "ne" | "nw" | "se" | "sw";
 
+export type DockMode = "wide" | "narrow";
+
+export const DOCK_WIDE_MIN_PANE_W = 860;
+const LEGACY_V1_NARROW_DISCARD_THRESHOLD_W = 560;
+const DOCK_CENTER_SNAP_PX = 6;
+
+export type DockEntry = {
+  /** 相对面板水平中心的偏移（px）。 */
+  dx: number;
+  b: number;
+  w: number;
+  h: number | null;
+};
+
+export type DockPrefsV2 = {
+  v: 2;
+  wide?: DockEntry;
+  narrow?: DockEntry;
+};
+
 export const DOCK_MIN_W = 320;
 export const DOCK_MIN_H = 120;
 
@@ -33,18 +53,20 @@ export function applyDockDrag(
   pane: { w: number; h: number },
   contentH: number,
 ): DockRect {
+  const minW = Math.min(DOCK_MIN_W, Math.max(0, pane.w));
+  const minH = Math.min(DOCK_MIN_H, Math.max(0, pane.h));
   let { x, b, w, h } = rect;
   if (dir.includes("w")) {
-    const nx = clamp(x + dx, 0, x + w - DOCK_MIN_W);
+    const nx = clamp(x + dx, 0, Math.max(0, x + w - minW));
     w += x - nx;
     x = nx;
   }
   if (dir.includes("e")) {
-    w = clamp(w + dx, DOCK_MIN_W, Math.max(DOCK_MIN_W, pane.w - x));
+    w = clamp(w + dx, minW, Math.max(minW, pane.w - x));
   }
   if (h !== null && dir.includes("n")) {
     // 顶边跟随指针，底边不动：只动 h。
-    h = clamp(h - dy, DOCK_MIN_H, Math.max(DOCK_MIN_H, pane.h - b));
+    h = clamp(h - dy, minH, Math.max(minH, pane.h - b));
   }
   if (dir.includes("s")) {
     if (h === null) {
@@ -53,24 +75,142 @@ export function applyDockDrag(
     } else {
       // 定高框下边条是「缩」：顶边不动，h + b 不变。
       const top = h + b;
-      h = clamp(h + dy, DOCK_MIN_H, Math.max(DOCK_MIN_H, top));
+      h = clamp(h + dy, minH, Math.max(minH, top));
       b = top - h;
     }
   }
   return { x, b, w, h };
 }
 
-/** 窗口 / 面板改大小后把悬浮框夹回可见范围；h 为 null 时保持内容自然高。 */
 export function clampDockRect(
   rect: DockRect,
   pane: { w: number; h: number },
+  contentH = DOCK_MIN_H,
 ): DockRect {
-  const w = clamp(rect.w, DOCK_MIN_W, Math.max(DOCK_MIN_W, pane.w));
+  const minW = Math.min(DOCK_MIN_W, Math.max(0, pane.w));
+  const minH = Math.min(DOCK_MIN_H, Math.max(0, pane.h));
+  const w = clamp(rect.w, minW, Math.max(minW, pane.w));
   const x = clamp(rect.x, 0, Math.max(0, pane.w - w));
-  const b = clamp(rect.b, 0, Math.max(0, pane.h - DOCK_MIN_H));
-  const h =
-    rect.h === null
-      ? null
-      : clamp(rect.h, DOCK_MIN_H, Math.max(DOCK_MIN_H, pane.h - b));
+  if (rect.h === null) {
+    const occupiedH = Math.max(minH, Number.isFinite(contentH) ? contentH : minH);
+    const b = clamp(rect.b, 0, Math.max(0, pane.h - occupiedH));
+    return { x, b, w, h: null };
+  }
+  const b = clamp(rect.b, 0, Math.max(0, pane.h - minH));
+  const h = clamp(rect.h, minH, Math.max(minH, pane.h - b));
   return { x, b, w, h };
+}
+
+export function dockModeForPane(paneW: number): DockMode {
+  return paneW >= DOCK_WIDE_MIN_PANE_W ? "wide" : "narrow";
+}
+
+export function dockRectToEntry(rect: DockRect, paneW: number): DockEntry {
+  const rawDx = rect.x + rect.w / 2 - paneW / 2;
+  const dx = Math.abs(rawDx) <= DOCK_CENTER_SNAP_PX ? 0 : Math.round(rawDx);
+  return {
+    dx,
+    b: Math.round(rect.b),
+    w: Math.round(rect.w),
+    h: rect.h === null ? null : Math.round(rect.h),
+  };
+}
+
+export function dockEntryToRect(
+  entry: DockEntry,
+  pane: { w: number; h: number },
+  contentH = DOCK_MIN_H,
+): DockRect {
+  const x = Math.round(pane.w / 2 + entry.dx - entry.w / 2);
+  return clampDockRect(
+    { x, b: entry.b, w: entry.w, h: entry.h },
+    pane,
+    contentH,
+  );
+}
+
+function normalizeDockEntry(value: unknown): DockEntry | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const v = value as Partial<DockEntry>;
+  if (
+    typeof v.dx !== "number" ||
+    !Number.isFinite(v.dx) ||
+    typeof v.b !== "number" ||
+    !Number.isFinite(v.b) ||
+    typeof v.w !== "number" ||
+    !Number.isFinite(v.w) ||
+    v.w <= 0
+  ) {
+    return undefined;
+  }
+  const h =
+    v.h === null || v.h === undefined
+      ? null
+      : typeof v.h === "number" && Number.isFinite(v.h)
+        ? Math.round(v.h)
+        : undefined;
+  if (h === undefined) return undefined;
+  return {
+    dx: Math.round(v.dx),
+    b: Math.round(v.b),
+    w: Math.round(v.w),
+    h,
+  };
+}
+
+export function parseDockPrefs(raw: string | null): DockPrefsV2 {
+  if (!raw) return { v: 2 };
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown> | null;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return { v: 2 };
+    }
+    if (parsed.v === 2) {
+      const wide = normalizeDockEntry(parsed.wide);
+      const narrow = normalizeDockEntry(parsed.narrow);
+      return {
+        v: 2,
+        ...(wide ? { wide } : {}),
+        ...(narrow ? { narrow } : {}),
+      };
+    }
+    if (
+      typeof parsed.x === "number" &&
+      Number.isFinite(parsed.x) &&
+      typeof parsed.b === "number" &&
+      Number.isFinite(parsed.b) &&
+      typeof parsed.w === "number" &&
+      Number.isFinite(parsed.w)
+    ) {
+      if (parsed.w < LEGACY_V1_NARROW_DISCARD_THRESHOLD_W) {
+        return { v: 2 };
+      }
+      const h =
+        typeof parsed.h === "number" && Number.isFinite(parsed.h)
+          ? Math.round(parsed.h)
+          : null;
+      return {
+        v: 2,
+        wide: {
+          dx: 0,
+          b: Math.round(parsed.b),
+          w: Math.round(parsed.w),
+          h,
+        },
+      };
+    }
+    return { v: 2 };
+  } catch {
+    return { v: 2 };
+  }
+}
+
+export function resolveDockRect(
+  prefs: DockPrefsV2,
+  pane: { w: number; h: number },
+  contentH = DOCK_MIN_H,
+): DockRect | null {
+  const entry = prefs[dockModeForPane(pane.w)];
+  if (!entry) return null;
+  return dockEntryToRect(entry, pane, contentH);
 }

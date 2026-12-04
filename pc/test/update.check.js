@@ -675,3 +675,41 @@ test("auto-update downgrades to manualInstall=true on ShipIt or code signature e
   assert.strictEqual(state.manualInstall, true);
   assert.strictEqual(state.error, undefined);
 });
+
+test("download-progress records transferred, total and bytesPerSecond and clears them after completion", async () => {
+  const emitter = new EventEmitter();
+  emitter.setFeedURL = () => {};
+  emitter.checkForUpdates = async () => {
+    emitter.emit("checking-for-update");
+    emitter.emit("update-available", { version: "0.1.213" });
+    emitter.emit("download-progress", {
+      percent: 51.2,
+      transferred: 48_000_000,
+      total: 96_000_000,
+      bytesPerSecond: 6_200_000,
+    });
+    emitter.emit("update-downloaded", { version: "0.1.213" });
+    return {};
+  };
+  const { updater, states } = make({
+    autoUpdater: emitter,
+    currentVersion: "0.1.212",
+  });
+  const finalState = await updater.check();
+  const initialDl = states.find((s) => s.status === "downloading");
+  assert.ok(initialDl);
+  assert.strictEqual(initialDl.connecting, true);
+  const dlState = states.find(
+    (s) => s.status === "downloading" && typeof s.total === "number",
+  );
+  assert.ok(dlState);
+  assert.strictEqual(dlState.connecting, false);
+  assert.strictEqual(dlState.transferred, 48_000_000);
+  assert.strictEqual(dlState.total, 96_000_000);
+  assert.strictEqual(dlState.bytesPerSecond, 6_200_000);
+  assert.strictEqual(finalState.status, "downloaded");
+  assert.strictEqual(finalState.connecting, undefined);
+  assert.strictEqual(finalState.transferred, undefined);
+  assert.strictEqual(finalState.total, undefined);
+  assert.strictEqual(finalState.bytesPerSecond, undefined);
+});

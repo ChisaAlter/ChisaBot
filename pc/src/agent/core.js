@@ -747,14 +747,20 @@ function createNodeAgent(options) {
       res.on("error", settle);
       res.on("aborted", settle);
     });
-    ws.on("close", (code) => {
+    ws.on("close", (code, reasonBuf) => {
       if (socket === ws) socket = null;
       else return; // 已被 reconnectNow() 换掉的旧连接
       clearTimeout(watchdog);
       cancelPending();
       options.ops.accessibilityBridge?.authorizer?.revokeAll?.();
       options.ops.accessibilityBridge?.clearSnapshots?.();
-      if (code === 4401) {
+      const closeReason =
+        typeof reasonBuf === "string"
+          ? reasonBuf
+          : Buffer.isBuffer(reasonBuf) || reasonBuf instanceof Uint8Array
+            ? Buffer.from(reasonBuf).toString("utf8")
+            : "";
+      if (code === 4401 && closeReason !== "shutdown") {
         stopped = true;
         clearTimeout(fullAccessTimer);
         options.ops.stopAll?.("revoked");
@@ -763,11 +769,17 @@ function createNodeAgent(options) {
         return;
       }
       if ((state !== "revoked" || quiet) && !stopped) {
+        const isRestart =
+          code === 1001 ||
+          code === 1012 ||
+          (code === 4401 && closeReason === "shutdown");
         setState(
           "offline",
           code === 4000
             ? "在别处重新连接"
-            : lastError || (code === 1006 ? "连接中断" : `连接关闭（${code}）`),
+            : isRestart
+              ? "服务端正在重启，正在重连…"
+              : lastError || (code === 1006 ? "连接中断" : `连接关闭（${code}）`),
         );
         scheduleReconnect();
       }

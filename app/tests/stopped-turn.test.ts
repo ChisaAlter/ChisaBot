@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import {
+  clearComposerInputs,
+  receiveComposerInputs,
+  tryOpenActiveModelPicker,
+} from "../src/lib/chat/quote-event";
+import {
   stoppedReason,
   stoppedTurnSubscriber,
 } from "../src/lib/conversations/stopped-turn";
@@ -19,7 +24,7 @@ describe("model errors in plain Chinese (2026-10-15)", () => {
       ),
     );
     expect(r).toBe(
-      "这个模型的额度用完了，约 19 小时 51 分钟后恢复。点输入框右下角的模型名，换一个模型再发。",
+      "这个模型的额度用完了，约 19 小时 51 分钟后恢复。展开输入框左下角工具栏点击模型名，换一个模型再发。",
     );
   });
   test("opencode-only free tier", () => {
@@ -131,5 +136,49 @@ describe("the stopped notice across a replayed history", () => {
 
   test("the next turn starting clears it", () => {
     expect(replay(["start", "error", "start"])).toBeNull();
+  });
+});
+
+describe("tryOpenActiveModelPicker instant dispatch without stale pending queue", () => {
+  test("triggers active writable target synchronously and never queues when inactive or readonly", () => {
+    const prevWindow = (globalThis as { window?: unknown }).window;
+    clearComposerInputs();
+    try {
+      (globalThis as { window?: unknown }).window = {
+        location: { pathname: "/channel/c-live", search: "" },
+      };
+
+      const inactiveReceived: string[] = [];
+      let writable = false;
+      const r1 = receiveComposerInputs({
+        targetPath: "/channel/c-live",
+        active: () => writable,
+        consume: (input) => inactiveReceived.push(input.kind),
+      });
+
+      tryOpenActiveModelPicker();
+      expect(inactiveReceived).toEqual([]);
+
+      writable = true;
+      const laterReceived: string[] = [];
+      const r2 = receiveComposerInputs({
+        targetPath: "/channel/c-live",
+        active: () => true,
+        consume: (input) => laterReceived.push(input.kind),
+      });
+      expect(laterReceived).toEqual([]);
+
+      r1.dispose();
+      tryOpenActiveModelPicker();
+      expect(laterReceived).toEqual(["open-model-picker"]);
+      r2.dispose();
+    } finally {
+      clearComposerInputs();
+      if (prevWindow === undefined) {
+        Reflect.deleteProperty(globalThis, "window");
+      } else {
+        (globalThis as { window?: unknown }).window = prevWindow;
+      }
+    }
   });
 });

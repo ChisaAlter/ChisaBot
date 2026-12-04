@@ -24,6 +24,13 @@ import { buildWakeUpInstruction } from "../../shared/follow-up-turn";
 import { frameFiring } from "../../shared/routine-firing";
 import { settleReactWork } from "./settle-react-work";
 
+const fileNameMatcher =
+  (name: string) => (_content: string, element: Element | null) =>
+    Boolean(
+      element?.classList.contains("rp-file-name") &&
+        element.textContent === name,
+    );
+
 /**
  * `toVisibleChatItems` (chat-messages.ts) gathers the attachment parts of a user turn into one
  * `{ kind: "attachments" }` item; this pins what the transcript draws for it, which until this
@@ -329,7 +336,7 @@ test("a message that is only an attachment still appears", () => {
     userMessage([documentPart(attachmentUrl("att-document"), "report.pdf")]),
   ]);
 
-  expect(getByText("report.pdf")).toBeTruthy();
+  expect(getByText(fileNameMatcher("report.pdf"))).toBeTruthy();
 });
 
 test("a turn that is only an attachment is still waited on", () => {
@@ -577,7 +584,7 @@ test("a document whose row is still there keeps its card", async () => {
 
   await waitFor(() => expect(probes).toHaveLength(1));
 
-  expect(getByText("report.pdf")).toBeTruthy();
+  expect(getByText(fileNameMatcher("report.pdf"))).toBeTruthy();
   // The card's meta line: the type the file card prints when there is no size to print beside it.
   expect(getByText("PDF")).toBeTruthy();
   expect(getByLabelText("下载 report.pdf")).toBeTruthy();
@@ -688,7 +695,7 @@ test("only a 404 makes a document missing, not any other failed answer", async (
     await waitFor(() => expect(probes).toHaveLength(1));
 
     // The card is intact: the name, the type label, and no accusation.
-    expect(getByText("report.pdf")).toBeTruthy();
+    expect(getByText(fileNameMatcher("report.pdf"))).toBeTruthy();
     expect(getByText("PDF")).toBeTruthy();
     expect(queryByText("看不到「report.pdf」了。")).toBeNull();
 
@@ -723,7 +730,7 @@ test("the same file drawn twice is asked about once", async () => {
   ]);
 
   // Both tiles are really there — the saving is in the asking, not in the drawing.
-  expect(getAllByText("report.pdf")).toHaveLength(2);
+  expect(getAllByText(fileNameMatcher("report.pdf"))).toHaveLength(2);
 
   await waitFor(() => expect(probes).toHaveLength(1));
   // And no straggler arrives behind it once the shared answer has settled.
@@ -767,7 +774,7 @@ test("a probe that never arrives leaves the card alone", async () => {
   await waitFor(() => expect(probes).toHaveLength(1));
   await act(async () => {});
 
-  expect(getByText("report.pdf")).toBeTruthy();
+  expect(getByText(fileNameMatcher("report.pdf"))).toBeTruthy();
   expect(queryByText("看不到「report.pdf」了。")).toBeNull();
 });
 
@@ -1057,7 +1064,7 @@ test("a parked file the browser called a picture is drawn as a file", () => {
   });
 
   expect(container.querySelector("img")).toBeNull();
-  expect(getByText("notes.txt")).toBeTruthy();
+  expect(getByText(fileNameMatcher("notes.txt"))).toBeTruthy();
   expect(getByText("TXT")).toBeTruthy();
 });
 
@@ -1075,7 +1082,7 @@ test("a parked image type this app cannot draw stays a file card", () => {
   });
 
   expect(container.querySelector("img")).toBeNull();
-  expect(getByText("photo.heic")).toBeTruthy();
+  expect(getByText(fileNameMatcher("photo.heic"))).toBeTruthy();
 });
 
 /*

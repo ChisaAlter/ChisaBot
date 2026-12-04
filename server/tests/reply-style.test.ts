@@ -70,9 +70,12 @@ describe("WORK_STYLE_GUIDANCE (Hark alignment, 2026-10-29)", () => {
   test("recommendations converge on 2–3 priced options", () => {
     expect(WORK_STYLE_GUIDANCE).toContain("2–3 个明确选项");
   });
-  test("math is Unicode, not LaTeX", () => {
+  test("math supports Unicode and $ / $$ LaTeX without outdated no-LaTeX ban", () => {
     expect(WORK_STYLE_GUIDANCE).toContain("x² − 5x + 6 = 0");
-    expect(WORK_STYLE_GUIDANCE).toContain("不要用 LaTeX");
+    expect(WORK_STYLE_GUIDANCE).toContain("$...$");
+    expect(WORK_STYLE_GUIDANCE).toContain("$$...$$");
+    expect(WORK_STYLE_GUIDANCE).toContain("不要用 `\\(...\\)` 或 `\\[...\\]`");
+    expect(WORK_STYLE_GUIDANCE).not.toContain("界面不渲染 LaTeX");
   });
 });
 

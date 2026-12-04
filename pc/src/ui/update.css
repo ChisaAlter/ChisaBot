@@ -84,12 +84,12 @@ html[data-maximized="true"] .update-page .win-ctrl .ico-restore {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 56px 24px 36px;
+  padding: 40px 24px 24px;
 }
 
 .update-stack {
   width: 100%;
-  max-width: 440px;
+  max-width: 400px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -109,8 +109,8 @@ html[data-maximized="true"] .update-page .win-ctrl .ico-restore {
 }
 
 .update-mark {
-  width: 68px;
-  height: 68px;
+  width: 56px;
+  height: 56px;
   border-radius: 50%;
   overflow: hidden;
   display: grid;
@@ -132,7 +132,7 @@ html[data-maximized="true"] .update-page .win-ctrl .ico-restore {
 }
 
 .update-title {
-  margin: 22px 0 0;
+  margin: 16px 0 0;
   font-size: 16px;
   line-height: 1.4;
   font-weight: 600;
@@ -171,7 +171,7 @@ html[data-maximized="true"] .update-page .win-ctrl .ico-restore {
 
 /* 圆角胶囊进度条。 */
 .update-progress {
-  margin-top: 22px;
+  margin-top: 16px;
   width: 248px;
   max-width: 100%;
   height: 7px;
@@ -262,7 +262,7 @@ html[data-maximized="true"] .update-page .win-ctrl .ico-restore {
 }
 
 .update-actions-wrap[data-open="true"] .update-actions {
-  padding-top: 20px;
+  padding-top: 16px;
 }
 
 .update-actions .btn {
@@ -322,7 +322,7 @@ html[data-maximized="true"] .update-page .win-ctrl .ico-restore {
 
 /* 底部灰色下划线下载链接。 */
 .update-download-link {
-  margin-top: 18px;
+  margin-top: 14px;
   padding: 4px 8px;
   border: 0;
   border-radius: 6px;

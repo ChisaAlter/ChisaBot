@@ -443,7 +443,13 @@ function createUpdater({
 
   function set(patch) {
     Object.assign(state, patch);
-    if (state.status !== "downloading") delete state.percent;
+    if (state.status !== "downloading") {
+      delete state.percent;
+      delete state.transferred;
+      delete state.total;
+      delete state.bytesPerSecond;
+      delete state.connecting;
+    }
     if (state.status !== "error") delete state.error;
     if (!state.fullInstall) delete state.fullInstall;
     if (!state.manualInstall) delete state.manualInstall;
@@ -546,6 +552,7 @@ function createUpdater({
         status: "downloading",
         version: info?.version,
         percent: 0,
+        connecting: true,
         fullInstall: requiresFullInstall(info, shellHash),
         manualInstall: false,
       });
@@ -586,10 +593,27 @@ function createUpdater({
     });
     autoUpdater.on("download-progress", (progress) => {
       if (state.status === "downloaded" || state.status === "verifying") return;
-      set({
+      const next = {
         status: "downloading",
+        connecting: false,
         percent: Math.max(0, Math.min(100, Number(progress?.percent) || 0)),
-      });
+      };
+      if (
+        Number.isFinite(progress?.transferred) &&
+        progress.transferred >= 0
+      ) {
+        next.transferred = Math.round(progress.transferred);
+      }
+      if (Number.isFinite(progress?.total) && progress.total > 0) {
+        next.total = Math.round(progress.total);
+      }
+      if (
+        Number.isFinite(progress?.bytesPerSecond) &&
+        progress.bytesPerSecond >= 0
+      ) {
+        next.bytesPerSecond = Math.round(progress.bytesPerSecond);
+      }
+      set(next);
     });
     autoUpdater.on("update-downloaded", (info) => {
       const fullInstall = info

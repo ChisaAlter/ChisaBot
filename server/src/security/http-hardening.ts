@@ -395,10 +395,12 @@ export function createPrincipalRateLimiter(options: {
   };
 }
 
+export type LiveDisconnectKind = "revoked" | "shutdown";
+
 export type LiveConnectionHandle =
   | {
       kind?: "sse" | "ws" | "long-poll" | "stream";
-      close: (reason?: string) => void;
+      close: (reason?: string, disconnectKind?: LiveDisconnectKind) => void;
     }
   | AbortController;
 
@@ -418,9 +420,23 @@ export type LiveConnectionRegistry = {
 
 type TrackedEntry = {
   principals: readonly string[];
-  close: (reason?: string) => void;
+  close: (reason?: string, disconnectKind?: LiveDisconnectKind) => void;
   closed: boolean;
 };
+
+const WS_CLOSE_GOING_AWAY = 1001;
+const WS_CLOSE_REVOKED = 4401;
+
+export function liveDisconnectWsClose(
+  reason?: string,
+  disconnectKind: LiveDisconnectKind = "revoked",
+): { code: number; reason: string } {
+  const isShutdown = disconnectKind === "shutdown";
+  return {
+    code: isShutdown ? WS_CLOSE_GOING_AWAY : WS_CLOSE_REVOKED,
+    reason: reason ?? (isShutdown ? "shutdown" : "revoked"),
+  };
+}
 
 /**
  * 活流连接注册表（§2.5）：
@@ -441,12 +457,16 @@ export function createLiveConnectionRegistry(): LiveConnectionRegistry {
     }
   };
 
-  const closeEntry = (entry: TrackedEntry, reason?: string): boolean => {
+  const closeEntry = (
+    entry: TrackedEntry,
+    reason?: string,
+    disconnectKind: LiveDisconnectKind = "revoked",
+  ): boolean => {
     if (entry.closed) return false;
     entry.closed = true;
     detachEntry(entry);
     try {
-      entry.close(reason);
+      entry.close(reason, disconnectKind);
     } catch {
       // 忽略已关闭 socket/controller 的二次关闭异常。
     }
@@ -465,7 +485,8 @@ export function createLiveConnectionRegistry(): LiveConnectionRegistry {
       const closeFn =
         handle instanceof AbortController
           ? (reason?: string) => handle.abort(reason ?? "principal_revoked")
-          : (reason?: string) => handle.close(reason);
+          : (reason?: string, disconnectKind: LiveDisconnectKind = "revoked") =>
+              handle.close(reason, disconnectKind);
       const entry: TrackedEntry = {
         principals: uniquePrincipals,
         close: closeFn,
@@ -495,7 +516,7 @@ export function createLiveConnectionRegistry(): LiveConnectionRegistry {
       const snapshot = [...bucket];
       let closedCount = 0;
       for (const entry of snapshot) {
-        if (closeEntry(entry, reason)) closedCount += 1;
+        if (closeEntry(entry, reason, "revoked")) closedCount += 1;
       }
       return closedCount;
     },
@@ -509,7 +530,7 @@ export function createLiveConnectionRegistry(): LiveConnectionRegistry {
       const snapshot = [...allEntries];
       let closedCount = 0;
       for (const entry of snapshot) {
-        if (closeEntry(entry, reason)) closedCount += 1;
+        if (closeEntry(entry, reason, "shutdown")) closedCount += 1;
       }
       return closedCount;
     },

@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { useExternalConnection } from "@/hooks";
-import { downloadFileBlob } from "@/lib/rich-previews/files";
+import { downloadFileBlob, FileTooLargeError } from "@/lib/rich-previews/files";
 
 /**
  * Word（.docx）文件在线预览（CB-089，DESIGN.md §111）。
@@ -44,10 +44,14 @@ export function DocxPreviewBody({
   );
 
   useExternalConnection(
-    docxTooLarge(knownBytes) ? null : `${url}\0${knownBytes ?? ""}`,
-    async (_activeKey, signal) => {
+    docxTooLarge(knownBytes) ? null : url,
+    async (activeUrl, signal) => {
       try {
-        const blob = await downloadFileBlob(url, signal);
+        const blob = await downloadFileBlob(
+          activeUrl,
+          signal,
+          DOCX_PREVIEW_MAX_BYTES,
+        );
         if (docxTooLarge(blob.size)) {
           if (!signal.aborted) setState({ kind: "too-large" });
           return;
@@ -92,7 +96,11 @@ export function DocxPreviewBody({
           }
         }
         if (!signal.aborted) setState({ kind: "ready" });
-      } catch {
+      } catch (err) {
+        if (err instanceof FileTooLargeError) {
+          if (!signal.aborted) setState({ kind: "too-large" });
+          return;
+        }
         if (!signal.aborted) setState({ kind: "failed" });
       }
     },

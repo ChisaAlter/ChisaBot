@@ -19,10 +19,21 @@ test("deriveUpdateView maps every updater status into deterministic UI state", (
 
   const available = deriveUpdateView({ status: "available", version: "0.1.180", downloadUrl: dlUrl });
   assert.equal(available.action, "正在更新");
-  assert.equal(available.progressMode, "determinate");
+  assert.equal(available.progressMode, "indeterminate");
   assert.equal(available.percent, 0);
-  assert.equal(available.percentText, "0%");
+  assert.equal(available.percentText, "正在准备下载…");
   assert.equal(available.actionKind, "none");
+
+  const connecting = deriveUpdateView({
+    status: "downloading",
+    version: "0.1.180",
+    percent: 0,
+    connecting: true,
+    downloadUrl: dlUrl,
+  });
+  assert.equal(connecting.progressMode, "indeterminate");
+  assert.equal(connecting.percent, 0);
+  assert.equal(connecting.percentText, "正在连接下载…");
 
   const downloading = deriveUpdateView({ status: "downloading", version: "0.1.180", percent: 83.4, downloadUrl: dlUrl });
   assert.equal(downloading.action, "正在更新");
@@ -33,6 +44,16 @@ test("deriveUpdateView maps every updater status into deterministic UI state", (
   assert.equal(downloading.percentText, "83%");
   assert.equal(downloading.actionKind, "none");
   assert.equal(downloading.downloadUrl, dlUrl);
+
+  const downloadingWithStats = deriveUpdateView({
+    status: "downloading",
+    version: "0.1.180",
+    percent: 42.6,
+    transferred: 40 * 1024 * 1024,
+    total: 96 * 1024 * 1024,
+    bytesPerSecond: 4.5 * 1024 * 1024,
+  });
+  assert.equal(downloadingWithStats.percentText, "43% · 40.0 / 96.0 MB · 4.5 MB/s");
 
   const clampedHigh = deriveUpdateView({ status: "downloading", percent: 150 });
   assert.equal(clampedHigh.percent, 100);

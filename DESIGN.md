@@ -169,6 +169,7 @@
 | [161](#161-聊天与生成式界面图片占位与退化统一状态机2026-12-01)                                                   | 聊天与生成式界面图片占位与退化统一状态机：五态模型、缓存/预失败竞态、外链转存骨架与退化、生成式 UI 与生图中断收敛     | 2026-12-01，CB-158                                                         |
 | [162](#162-一对一聊天消息时间戳零迁移精确回填与零跳动底部元信息条2026-12-01cb-160)                             | 一对一聊天消息时间戳、零迁移精确回填与零跳动底部元信息条                                                         | 2026-12-01，CB-160                                                         |
 | [163](#163-面板级模型覆盖无-als-透传审计与不可用自动回退2026-12-02cb-088)                                         | 面板级独立模型、无 ALS 显式透传、审计落库、不可用自动回退与完整模型目录菜单                                       | 2026-12-02，CB-088                                                         |
+| [164](#164-深度体验治理pc-窗口边界状态直驱渲染与仓库解耦守护2026-12-04)                                              | PC 窗口边界与异步小窗保护、预览重试流控、状态直驱选模与 Dock 缓存、前后端信号共享、后台任务仓库拆分及维护守护     | 2026-12-04                                                                 |
 
 ## 0. 总原则
 
@@ -1371,7 +1372,7 @@ Jun：GitHub 仓库链接要出 Hark 那种大卡（上半部是图、标题两�
 
 **60.2 一轮出错的提示说人话**（`app/src/lib/conversations/stopped-turn.ts` `friendlyStopReason`）：额度用完（带「约 N 小时 M 分钟后恢复」）、
 限流、只能在 OpenCode 里用的免费模型、密钥无效、上下文太长、超时、连不上模型、stall-guard 的「X stopped responding…」都翻成一句中文 +
-下一步（多半是「点输入框右下角的模型名，换一个模型再发」）；不认得的英文前面加「这一轮出错了：」保留原文；中文原样。
+下一步（多半是点击出错卡「切换模型」，或「展开输入框左下角工具栏点击模型名，换一个模型再发」）；不认得的英文前面加「这一轮出错了：」保留原文；中文原样。
 
 **60.3 Streamdown 控件中文**（`app/src/lib/chat/streamdown-zh.ts`）：代码块 / 表格 / 图表 / 图片的工具栏提示（复制表格、下载表格、全屏查看、
 下载文件、复制代码…）。所有 `<Streamdown>` 都传 `translations={STREAMDOWN_ZH}`。
@@ -3418,3 +3419,25 @@ PG 全链路（建表幂等 / append / list / prune）。设置搜索锚点契�
   - 卡片 `⋯` 菜单接入与输入框 `ModelPicker` 完全同源的 `modelCatalogQueryOptions()`（`/api/models`），移除 6 条硬截断，提供「跟随默认模型」、内置筛选与可滚动按提供方分组列表（含 `ProviderMark` 与 `HealthDot`）以及已失效模型标记。
   - 卡片内容区在 `panel.modelNotice && !building` 时渲染温和提示条（`role="note"`、`data-surface="inset"`），严守纯 CSS 单通道、零 `:has()` / `group-has-*` / 裸 `fetch` / 裸 `useEffect`。
 - **回归验证**：`server/tests/live-panel-model.test.ts`、`server/tests/turn-runner.test.ts`、`server/tests/model-connection-context.test.ts`、`server/tests/live-panel-reliability.test.ts`、`server/tests/audit.test.ts`、`server/tests/docs-truth-guards.test.ts`、`app/tests/live-panel-model.test.tsx` 及全套样式与静态门禁。
+
+---
+
+## 164. 深度体验治理、PC 窗口边界、状态直驱渲染与仓库解耦守护（2026-12-04）
+
+问题：全链路体验与结构审查定位出桌面端窗口边界污染、预览失败重试丢失 DOM 与超限整包拉取、前端局部 DOM 观察器/跨标签偏好不一致、前后端频道信号契约重复与过度缓存失效，以及后台任务服务与生命周期测试过度耦合 SQL 实现细节等问题，亟需统一根治并以自动化守护锁定。
+
+- **PC 窗口边界、小窗异步过渡与实时更新进度桥（`pc/src/window-bounds.js`、`pc/src/compact-window.js`、`pc/src/main.js`、`pc/src/web-preload.js`、`app/src/lib/pc-bridge.ts`）**：
+  - 将聊天窗口边界追踪收口至 `attachChatWindowBoundsTracker`，对齐 HiDPI 最小高度边界（`HIDPI_MIN_CHAT_BOUNDS`）、`win.isMinimized?.()` 与 `-30000` 哨兵拦截及首显门控（`markRevealed`）；`pc/test/window-bounds.check.js` 改用直接 API 单测替代对 `pc/src/main.js` 源码切片。
+  - `pc/src/compact-window.js` 通过 `restoring` WeakSet 持续锁定 macOS `240ms` 异步退场恢复期 `isTransitioning(win)` 直至 `maximize()` 完成。
+  - 新增 `CHAT_UPDATE_PROGRESS_THROTTLE_MS = 1000` 节流 `pc:update-progress` 推送链路并在退出前清理定时器；`usePcLocal` 在离开 `"downloading"` 状态时清零传输速率统计。
+- **富文本预览并发限流、重试 DOM 保持与流式上限取消（`app/src/lib/rich-previews/pdf.ts`、`files.ts`、`pdf-preview.tsx`、`docx-preview.tsx`）**：
+  - 提取纯逻辑至 `rich-previews/pdf.ts`（含 `RenderLimiter` 与画布尺寸保护），收口 `canonicalChatFilePath` 与带字节上限的 `downloadFileBlob` 流式读取至 `rich-previews/files.ts`，使超限 `docx` 流立即中止读取。
+  - `PdfPageCanvas` 在加载失败时通过 `hidden={failed}` 保留容器与 `<canvas>` 挂载点，缩放重绘时原地恢复；统一 `dispose()` 与 `destroyDoc()` 幂等清理。
+- **前端状态直驱、Hook 归属收口与稳态记忆化（`model-picker.tsx`、`composer.tsx`、`dock-prefs.ts`、`chat-file-tools.tsx`、`chat-transcript.tsx`、`admin/magpie/iframe-chrome.ts`、`shared/bot-prompt.ts`、`friendly-error.ts`）**：
+  - 用 `ModelPickerOpenRequestContext` 替代 `composer.tsx` 的 `MutationObserver` + `data-model-picker-trigger` DOM 点击桥接，并将无状态 `useRenderTool` 回调在 `ChatFileTools` 中提升为模块级函数、`suppressedUrlsByTool` 改为 `useMemo` 复用未变更 `ReadonlySet`，消除父级重渲染击穿工具行 `memo`。
+  - 抽取 `dock-prefs.ts` 模块级缓存消除多标签偏好回滚与互斥覆盖；将 Magpie 退出按钮隐藏工具从 `app/src/hooks/` 迁出至 `app/src/routes/_authed/admin/magpie/iframe-chrome.ts`，保持 `app/src/hooks/` 纯基础设施边界。
+- **前后端共享频道信号契约与确认缓存精细失效（`shared/channel-signals.ts`、`server/src/channels/events.ts`、`app/src/lib/confirmations.ts`、`use-channel-events.ts`、`http-hardening.ts`）**：
+  - 在 `shared/channel-signals.ts` 建立唯一信号解析/构造真源，服务端抽公用 `sendToAll` 发送循环；前端新增 `invalidateConfirmationRequests(queryClient)` 仅失效请求类缓存（`pages` / `recent` / `threads`），不再误伤用户的 `confirmKeys.prefs` 偏好查询。
+- **后台任务模块拆解与仓库契约化单测（`server/src/workers/{types,repository,tools,service}.ts`、`server/tests/workers-lifecycle.test.ts`）**：
+  - 拆分 `workers` 领域类型与视图叠加（`toWorkerView` 在 DB 瞬时异常时直接显现 `pendingSettlements` 终态）、PostgreSQL 仓库（单次原子 `claimQueued` 取消多余二次 `UPDATE`）及工具定义；提取 `workers-lifecycle.test.ts` 面向 `WorkerRepository` 接口测试，`bg-loops-io-perf.test.ts` 回落至 1100 行以内。
+- **防复发自动门禁与回归验证**：新增 `server/tests/maintenance-hygiene-guards.test.ts` 与 `app/tests/no-raw-use-effect.test.ts` hooks 文件白名单校验，并更新 `docs/desktop-performance-guardrails.md` 与 `AGENTS.md` §7 索引。

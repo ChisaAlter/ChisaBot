@@ -81,13 +81,13 @@ export function friendlyStopReason(said: string): string {
   if (/\bprivacy-gate:|cannot be masked locally/i.test(text))
     return "当前模型网关开启了本地隐私脱敏，不能直接发送图片（本轮内容未发出）。请撤回这条消息或移除图片后再继续对话，或在网关设置（Settings → Privacy）中调整隐私策略。";
   if (/only be used from within OpenCode/i.test(text))
-    return "这个模型只能在 OpenCode 客户端里用。点输入框右下角的模型名，换一个模型再发。";
+    return "这个模型只能在 OpenCode 客户端里用。展开输入框左下角工具栏点击模型名，换一个模型再发。";
   if (
     /daily (free )?limit|free (tier|limit)|quota|insufficient.*(credit|balance)|\b402\b/i.test(
       text,
     )
   )
-    return `这个模型的额度用完了${when}。点输入框右下角的模型名，换一个模型再发。`;
+    return `这个模型的额度用完了${when}。展开输入框左下角工具栏点击模型名，换一个模型再发。`;
   if (/\b429\b|rate.?limit|too many requests/i.test(text))
     return `模型请求太频繁，被暂时限流了${when}。稍等一会儿再发，或换一个模型。`;
   if (/\b401\b|unauthori[sz]ed|invalid.*api.?key|authentication/i.test(text))
@@ -115,7 +115,7 @@ export function friendlyStopReason(said: string): string {
   // 模型被服务商下线（2026-10-20 线上：space-bunny-free → 410「…has been deprecated」）。
   // 以前落到底下那句英文原样的「这一轮出错了：…」，看不出是模型没了。
   if (/deprecat|retired|已下线|不再提供/i.test(text))
-    return "这个模型已经下线了（服务商不再提供）。点输入框右下角的模型名换一个再发。";
+    return "这个模型已经下线了（服务商不再提供）。展开输入框左下角工具栏点击模型名，换一个模型再发。";
   // 浏览器 AbortError 或运行被取消的原话：这一轮是被中断的，不是模型出错，别让人以为是程序坏了。
   if (
     /aborted without reason|AbortError|signal is aborted|This run was stopped|DSH_RUN_CANCELLED/i.test(

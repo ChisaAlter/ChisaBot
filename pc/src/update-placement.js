@@ -5,10 +5,10 @@
  * 主窗口可见时优先居中落在主窗口可见区域（最大化时裁掉 Windows thickFrame 的 -8px 隐形边框）；
  * 主窗口隐藏或最小化时居中落在工作区，并确保窗口宽高不超出工作区、不遮挡任务栏。
  */
-const DEFAULT_WIDTH = 880;
-const DEFAULT_HEIGHT = 600;
+const DEFAULT_WIDTH = 520;
+const DEFAULT_HEIGHT = 400;
 const MIN_WIDTH = 420;
-const MIN_HEIGHT = 380;
+const MIN_HEIGHT = 340;
 const MARGIN = 24;
 
 function visibleChatBox(chat, workArea) {

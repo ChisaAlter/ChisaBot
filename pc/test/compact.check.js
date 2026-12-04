@@ -191,14 +191,14 @@ test("更新窗口：主窗口最大化带 -8px 隐形边框时按显示器工�
 });
 
 test("更新窗口：窄屏/矮屏上夹取宽高并严格留在工作区内", () => {
-  const smallArea = { x: 100, y: 50, width: 800, height: 520 };
+  const smallArea = { x: 100, y: 50, width: 480, height: 420 };
   const b = computeUpdateWindowBounds({
-    chat: { x: 400, y: 100, width: 500, height: 480 },
+    chat: { x: 120, y: 80, width: 460, height: 390 },
     chatVisible: true,
     workArea: smallArea,
   });
-  assert.equal(b.width, 800 - 48);
-  assert.equal(b.height, 520 - 48);
+  assert.equal(b.width, 480 - 48);
+  assert.equal(b.height, 420 - 48);
   assert.ok(
     b.x >= smallArea.x && b.x + b.width <= smallArea.x + smallArea.width,
   );
@@ -466,4 +466,38 @@ test("Windows 最大化态进/出小窗：同步几何变更期间 isTransitioni
   assert.deepEqual(emitted, [
     { source: "compact", compact: false, maximized: true, transitioning: true },
   ]);
+});
+
+test("macOS 异步 leave 动画期间 isTransitioning 保持为 true，动画结束 maximize 后释放", async () => {
+  const { animateWindowBounds } = require("../src/compact-window");
+  const win = fakeWindow(
+    { x: 100, y: 80, width: 1280, height: 840 },
+    { maximized: true },
+  );
+  win.setBounds = (b) => {
+    win._b = { ...b };
+    win._normal = { ...b };
+  };
+  const c = createCompactController({
+    screen: fakeScreen,
+    onChange: () => {},
+    animate: (w, target, done, meta) =>
+      animateWindowBounds(w, target, {
+        platform: "darwin",
+        reducedMotion: false,
+        phase: meta?.phase,
+        durationMs: 25,
+        onDone: done,
+      }),
+  });
+  c.watch(win);
+
+  assert.equal(c.toggle(win), true);
+  assert.equal(c.toggle(win), false);
+  assert.equal(c.isTransitioning(win), true);
+  assert.equal(win.isMaximized(), false);
+
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  assert.equal(c.isTransitioning(win), false);
+  assert.equal(win.isMaximized(), true);
 });
