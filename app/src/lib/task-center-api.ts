@@ -33,6 +33,9 @@ import type {
   TaskProactiveBudgetStatus,
   TaskSuppression,
   TaskTriageAuditEntry,
+  TaskWatchItem,
+  TaskWatchItemCreateInput,
+  TaskWatchItemResolveInput,
 } from "../../../shared/task-center-proactive";
 
 export const taskCenterKeys = {
@@ -43,6 +46,7 @@ export const taskCenterKeys = {
   roots: ["task-center", "roots"] as const,
   suppressions: ["task-center", "suppressions"] as const,
   budget: ["task-center", "budget"] as const,
+  watchItems: ["task-center", "watch-items"] as const,
   context: ["task-center", "context"] as const,
   capabilities: ["task-center", "capabilities"] as const,
   tasks: (filter: TaskListFilter) => ["task-center", "tasks", filter] as const,
@@ -147,6 +151,26 @@ export const taskCenterApi = {
       method: "PUT",
       body: patch,
     }),
+  listWatchItems: (signal?: AbortSignal, includeClosed = false) =>
+    request<{ watchItems: TaskWatchItem[] }>(
+      includeClosed ? "/watch-items?includeClosed=1" : "/watch-items",
+      { signal },
+    ),
+  createWatchItem: (input: TaskWatchItemCreateInput) =>
+    request<{ watchItem: TaskWatchItem }>("/watch-items", {
+      method: "POST",
+      body: input,
+    }),
+  promoteWatchItem: (id: string) =>
+    request<{ watchItem: TaskWatchItem; task: TaskCenterTask }>(
+      `/watch-items/${encodeURIComponent(id)}/promote`,
+      { method: "POST" },
+    ),
+  resolveWatchItem: (id: string, input: TaskWatchItemResolveInput) =>
+    request<{ watchItem: TaskWatchItem; suppression: TaskSuppression | null }>(
+      `/watch-items/${encodeURIComponent(id)}/resolve`,
+      { method: "POST", body: input },
+    ),
   createSource: (input: TaskSourceInput) =>
     request<{ source: TaskCenterSource }>("/sources", {
       method: "POST",
@@ -384,6 +408,13 @@ export function taskCenterBudgetOptions() {
   return queryOptions({
     queryKey: taskCenterKeys.budget,
     queryFn: ({ signal }) => taskCenterApi.getBudget(signal),
+  });
+}
+export function taskCenterWatchItemsOptions(enabled = true) {
+  return queryOptions({
+    queryKey: taskCenterKeys.watchItems,
+    queryFn: ({ signal }) => taskCenterApi.listWatchItems(signal),
+    enabled,
   });
 }
 

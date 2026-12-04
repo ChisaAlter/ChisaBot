@@ -38,6 +38,7 @@ import type {
   TaskSuppressionScopeKind,
   TaskTriageLogDecision,
 } from "../../../../shared/task-center-proactive";
+import { WatchItemsSection } from "./watch-items-section";
 
 export const SOURCE_LABELS: Record<TaskSourceKind, string> = {
   calendar: "日历",
@@ -469,6 +470,8 @@ function ProactiveGovernanceSection({ onChanged }: { onChanged: () => void }) {
           </div>
         </form>
       ) : null}
+
+      <WatchItemsSection onChanged={onChanged} />
 
       <div className="space-y-3">
         <h3 className="text-base font-medium">已静音与反馈规则</h3>
