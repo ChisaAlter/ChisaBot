@@ -78,3 +78,27 @@ test("切换左栏后焦点落在新出现的开关上（收起、展开两个�
   expect(expanded?.getAttribute("aria-expanded")).toBe("true");
   expect(document.activeElement).toBe(expanded);
 });
+
+test("鼠标点击收起左栏时不强制把焦点迁往收起按钮（避免 :focus-within 卡死悬浮滑出条带）", () => {
+  render(
+    <SidebarProvider>
+      <Rail />
+    </SidebarProvider>,
+  );
+  const first = toggle();
+  expect(first).not.toBeNull();
+  act(() => first?.focus());
+  const armed = toggle();
+  expect(document.activeElement).toBe(armed);
+
+  act(() => {
+    armed?.dispatchEvent(
+      new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }),
+    );
+  });
+
+  const collapsed = toggle();
+  expect(collapsed?.classList.contains("glass-mini-toggle")).toBe(true);
+  expect(collapsed?.getAttribute("aria-expanded")).toBe("false");
+  expect(document.activeElement).not.toBe(collapsed);
+});

@@ -1,5 +1,13 @@
 ## Unreleased
 
+## 0.1.214 — 2026-12-04
+
+全端版本 `0.1.214`，Android `versionCode 394`（继续保持 `minSdk = 26` NSH 原生聊天入口与 Release 三架构 ABI 分包）：修复聊天「回到底部」药丸居中跟随、收起左栏零占位同轴悬浮滑出，以及顶栏忙碌状态胶囊文字光学居中与多机器人防挤压（DESIGN §139）。零新增数据库迁移；PC 安装外壳指纹 `7314f9105596bec5` 保持不变（Windows 原地自动更新，无需重装），客户端代码指纹更新为 `7b8da3a3d510c6a5`。
+
+- **聊天「回到底部」居中跟随与文字对齐（`composer/dock.tsx` · `styles.css`）**：桌面端「回到底部」药丸恢复与输入框水平中心对齐并随拖拽偏移同步居中（`offsetParent` 为基准）；`<= 520px` 保留右下圆钮，文字补齐 `text-box: trim-both cap alphabetic`。
+- **收起左栏零占位同轴滑出与边缘清理（`mini-rail.css` · `roster-toggle.tsx` · `app-sidebar.tsx` · `section-rail.tsx` · `message-scroller.tsx` · `conversation-view.tsx` · `styles.css` · DESIGN §139）**：`sidebar-gap` 归零、展开触发按钮中心与顶栏品牌头像同轴（`x = 42px`）、悬停抹平双层描边、点击收起不锁死 `:focus-within`、消除对话视口焦点框与 `.chat-top-fade` 亮缝，并保护中窄屏 `[data-slot="page-shell"]` 左边距。
+- **顶栏忙碌胶囊居中与多 Bot 防裁切（`working-crew-strip.tsx` · `styles.css`）**：名字与状态词统一 `line-height: 1` + `text-box: trim-both cap alphabetic`；`WORKING_CREW_VISIBLE_LIMIT` 调至 `3` 并补齐 `min-width: 0` 收缩保护，消除多机器人挤压名称与 `+N` 裁半。
+
 ## 0.1.213 — 2026-12-04
 
 全端版本 `0.1.213`，Android `versionCode 393`（继续保持 `minSdk = 26` NSH 原生聊天入口与 Release 三架构 ABI 分包）：合并 PR #678–#681，涵盖任务中心主动治理门与暂缓观察/晨报摘要（CB-161，PR #681，DESIGN §165）、全端首屏减负与性能优化及网关角色防回滚同步（PR #679）、桌面窗口边界/预览容错/状态直驱/后台任务仓库治理（PR #678，DESIGN §164）以及 `dompurify` `3.5.0` 升级（PR #680）。无手工数据库迁移（5 张任务中心主动治理表开机 `ensure()` 懒建表初始化）；PC 安装外壳指纹 `7314f9105596bec5` 保持不变（Windows 原地自动更新，无需重装），客户端代码指纹更新为 `c930e64b6fca8d80`。

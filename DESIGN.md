@@ -3005,6 +3005,7 @@ Stop、失败、重启后，未完成补话在服务端持久暂停。刷新、�
 问题：收起后的左栏是 5 个分离的悬浮件——展开钮、搜索钮、「＋」胶囊、头像卡、账号卡，形状各异、元素太多太乱；展开态还有「主机器人 ★」「其他」两行分组标签与账号卡行尾的切换箭头，噪音多于信息。
 
 - **收起态 = 一条通顶玻璃列**：`BotMiniRail` / `SectionRail` 的收起结构合并成一整张 `.glass-mini-card`——`.glass-mini-head` 顶部幽灵图标组（展开 · 搜索 · 新建机器人，样式统一 `.glass-mini-act`，新建是唯一填充面）→ `.glass-mini-div` 细分隔线 → `.glass-mini-scroll` 头像滚动区 → `.glass-mini-div` → `.glass-mini-foot` 账号头像（设置 / 管理栏在账号上多一条跨区链接 + 分隔线）。不再有独浮的按钮与账号卡，整条列一根边线一个圆角。
+- **收起态零占位悬浮滑出（2026-12-04 修正）**：桌面收起态 `[data-slot="sidebar-gap"]` 设为 `0`、侧栏容器 `pointer-events: none` 并隐藏多余的 `[data-slot="sidebar-rail"]`，让对话与输入框在窗口中真正居中且不留 80px 死白占位；左上仅保留对齐的 40×36 展开触发钮（`.glass-mini-home[data-surface="control"]`），悬停或键盘聚焦时水平居中滑出 64px `.glass-mini-card` 条带（悬停态自动抹平触发钮底色以避免双层描边）；鼠标点击收起（`event.detail !== 0`）不再强制转交焦点给 `.glass-mini-toggle`，防止 `:focus-within` 把条带卡死在展开状态；中窄屏设置/管理页经 `[data-slot="page-shell"]` 左侧安全留白避开触发钮。
 - **展开态去分组标签**：删「主机器人」「其他」两行 `.glass-sec` 标签；主机器人照旧置顶带星，与其余机器人之间用 `.glass-bot-sep` 一条细分隔线，列表密度不变、层级仍在。
 - **账号卡收窄**：去掉行尾 `IconSelector` 切换箭头（菜单仍由整卡点击打开），内边距 6→4、行高 44→40，与上方行节奏对齐。
 - **窄桌面抽屉沿用同一套浮层卡片（2026-11-30 修正）**：`useIsMobile()` 只决定「抽屉交互」，不再决定「手机外观」。真手机仍是全高单层 `hk-drawer` 与右上角 ×；窄桌面 / PC 小窗的 Sheet 外壳改为透明 `data-surface="bare"` 定位层，顶栏以下、左 16px、底 16px，玻璃仍由列表卡与账号卡自己画，并用宽屏卡片里的收起按钮关闭。抽屉 portal 在 `.glass-shell` 外，光学字缘保护选择器显式包含 `.sidebar-desktop-drawer`。

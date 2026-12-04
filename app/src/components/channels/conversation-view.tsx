@@ -702,7 +702,6 @@ export function ConversationView({
 
   return (
     <div className="flex flex-col flex-1 min-h-0 relative">
-      <div aria-hidden="true" className="chat-top-fade" />
       <div className="flex flex-1 min-h-0">
         {/*
          * The command NAMES, joined, rather than the option objects.

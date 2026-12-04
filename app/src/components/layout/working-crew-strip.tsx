@@ -14,8 +14,8 @@ import { latestChannelFor } from "@/lib/channels/latest";
 import { channelListQueryOptions } from "@/lib/channels/queries";
 import { cn } from "@/lib/utils";
 
-/** 顶栏同屏最多直接展开的忙碌 Bot 数量，超出折叠为 `+N` 提示胶囊。 */
-export const WORKING_CREW_VISIBLE_LIMIT = 6;
+/** 顶栏同屏最多直接展开的忙碌 Bot 数量（3 个胶囊 + `+N` 在宽中屏 560px 内均可完整展示不挤扁），超出折叠为 `+N` 提示胶囊。 */
+export const WORKING_CREW_VISIBLE_LIMIT = 3;
 
 export type WorkingCrewEntry = {
   botId: string;
@@ -28,7 +28,7 @@ export type WorkingCrewEntry = {
 
 /**
  * 顶栏忙碌 Bot 状态指示条（Wave 6）：
- * - 当有 Bot 正在思考或执行工具时，在顶栏居中紧凑展示各自互异的微表情神态（6 种去重分配）；
+ * - 当有 Bot 正在思考或执行工具时，在顶栏居中展示各自互异的微表情神态（对全量忙碌列表做 6 种去重分配）；
  * - 点击任意胶囊即可直达对应 Bot 的当前对话；
  * - 无忙碌 Bot 时返回 `null`，待机零 DOM、零帧耗。
  */

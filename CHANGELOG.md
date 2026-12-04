@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.1.214 — 2026-12-04
+
+全端版本 `0.1.214`，Android `versionCode 394`（继续保持 `minSdk = 26` NSH 原生聊天入口与 Release 三架构 ABI 分包）：修复一处聊天悬浮药丸定位、收起态左栏零占位悬浮滑出同轴对齐，以及顶栏忙碌状态胶囊文字光学居中与多机器人防挤压（DESIGN §139）。零新增数据库迁移；PC 安装外壳指纹 `7314f9105596bec5` 保持不变（Windows 原地自动更新，无需重装），客户端代码指纹更新为 `7b8da3a3d510c6a5`。
+
+- **聊天「回到底部」药丸跟随输入框居中（`composer/dock.tsx` · `styles.css`）**：桌面端移除右上/右下角偏置覆盖，恢复水平中心对齐（`>= 520px` 悬停/停靠拖拽时以 `bottomPill.offsetParent` 为基准同步跟随输入框中心，`<= 520px` 移动端保持 36px 右下圆钮），并修复空子节点测量及为文字补齐 `.chat-bottom-pill-t`（`text-box: trim-both cap alphabetic`）。
+- **收起左栏零占位悬浮滑出与品牌同轴对齐（`mini-rail.css` · `roster-toggle.tsx` · `app-sidebar.tsx` · `section-rail.tsx` · `message-scroller.tsx` · `conversation-view.tsx` · `styles.css` · DESIGN §139）**：桌面收起态 `sidebar-gap` 归零、侧栏容器 `pointer-events: none` 并隐藏多余的 `[data-slot="sidebar-rail"]`，左侧触发按钮 `.glass-mini-home[data-surface="control"]` 与顶栏品牌头像中心严格同轴（`x = 42px`），悬停滑出时抹平内层控件底色与描边消除双层框（含 `prefers-reduced-transparency` 降级层），点击收起仅响应键盘触发转交焦点避免 `:focus-within` 锁死滑出态，同时去除对话视口焦点描边与顶缘渐变亮缝、为中窄屏 `[data-slot="page-shell"]` 预留左缘避让边距。
+- **顶栏忙碌状态胶囊光学居中与多机器人防挤压（`working-crew-strip.tsx` · `styles.css`）**：`.working-crew-name`、`.working-crew-mood`、`.working-crew-more` 启用 `line-height: 1` 与 `text-box: trim-both cap alphabetic` 并禁用纵向裁剪；将 `WORKING_CREW_VISIBLE_LIMIT` 收敛为 `3`（去重微表情分配仍覆盖全部忙碌 Bot），补充 `min-width: 0` 收缩保护与窄屏状态词隐匿，避免多机器人同时忙碌时名称被挤扁或 `+N` 被裁半。
+
 ## 0.1.213 — 2026-12-04
 
 全端版本 `0.1.213`，Android `versionCode 393`（继续保持 `minSdk = 26` NSH 原生聊天入口与 Release 三架构 ABI 分包）：合并 PR #678–#681，包含任务中心主动治理门、暂缓观察项与晨报摘要（CB-161，PR #681，DESIGN §165）、全端首屏减负与运行时性能优化及网关角色防回滚同步（PR #679）、桌面窗口边界/预览容错/状态直驱渲染与后台任务仓库治理（PR #678，DESIGN §164），以及 `dompurify` `3.5.0` 依赖安全更新（PR #680）。无手工数据库迁移（5 张任务中心主动治理表由 `taskCenter.ensure()` 启动期幂等懒建表自动初始化）；PC 安装外壳指纹 `7314f9105596bec5` 保持不变（Windows 原地自动更新，无需重装），客户端代码指纹更新为 `c930e64b6fca8d80`。
