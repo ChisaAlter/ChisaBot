@@ -2,11 +2,17 @@
 
 ## Unreleased
 
+## 0.1.213 — 2026-12-04
+
+全端版本 `0.1.213`，Android `versionCode 393`（继续保持 `minSdk = 26` NSH 原生聊天入口与 Release 三架构 ABI 分包）：合并 PR #678–#681，包含任务中心主动治理门、暂缓观察项与晨报摘要（CB-161，PR #681，DESIGN §165）、全端首屏减负与运行时性能优化及网关角色防回滚同步（PR #679）、桌面窗口边界/预览容错/状态直驱渲染与后台任务仓库治理（PR #678，DESIGN §164），以及 `dompurify` `3.5.0` 依赖安全更新（PR #680）。无手工数据库迁移（5 张任务中心主动治理表由 `taskCenter.ensure()` 启动期幂等懒建表自动初始化）；PC 安装外壳指纹 `7314f9105596bec5` 保持不变（Windows 原地自动更新，无需重装），客户端代码指纹更新为 `c930e64b6fca8d80`。
+
 - **任务中心主动治理门、暂缓观察项（Watch Items）与每日晨报主动摘要（CB-161，PR #681，分支 `feat/task-center-proactive-gate`，DESIGN §165）**：上线信息源沉默权三态研判（`surface` / `watch` / `silent_drop`，`30s` 只读超时回退）、Inbox 三键处置（已解决 / 延后 7 天 / 不再关注）、Outbox 拒绝并静音、按 `Asia/Shanghai` 日历日隔离的调用/Token/入箱每日预算控制（`triageEnabled` 策略开关默认开启）、`Watch Items` 长期关注池（每账号 `100` 条上限、支持手动创建 / 一键绕过自动入箱上限转入 Inbox / 解决并静音）以及每日晨报「### 🧭 主动发现与关注」汇总（缺表或查询异常平滑降级；本地个人会话采集明确后置）。**运维与部署提示**：5 张主动治理表（`chisabot_task_center_{suppressions,budget_policies,budget_usage,triage_log,watch_items}`）由 `taskCenter.ensure()` 启动期幂等懒建表自动初始化，**无需手工执行数据库迁移**；不拦截人工 `createTask` 建单；PC 安装外壳指纹 `7314f9105596bec5` 不变（Windows 原地自动更新，无需重装），客户端代码指纹随内嵌网页与共享契约更新为 `c930e64b6fca8d80`；Android 无需重装，可选随 Web 刷新。
 
-- **全端首屏减负、运行时性能优化、无用代码清理与网关/热路径安全加固。** 拆分 `ModelPickerPopover`、`SignAvatarStage`、`WindowControls`、`LazyDocxPreviewBody` 与对话弹窗为按需加载，移除 4 项零引用前端依赖并剔除无用死代码与样式规则；为 `SmoothStreamdown`、`ComposerDock`、虚拟滚动与 `KeepAlive` 消除高频重渲染、MutationObserver 同步布局回流及后台隐身页面轮询。统一 `gateway-role-sync` 单调 `role_version` + SQLite outbox + PostgreSQL 防回滚同步，收敛代理请求上下文与活态权限校验，并将模型选择/配额/事件分发改造成并发安全的无重复计算热路径。同步完善 PC 单实例锁前迁移、`web-preload` 顶层守卫、`lazyDialog`/`lazyPart` 过期分包终态引导及 `perf/{summary,jank}.mjs` 严格校验与 CLI 边界保护。零新增数据库迁移；PC 安装外壳指纹 `7314f9105596bec5` 不变（Windows 原地自动更新），客户端代码指纹更新为 `956ad00e9792a885`。
+- **全端首屏减负、运行时性能优化、无用代码清理与网关/热路径安全加固（PR #679）**：拆分 `ModelPickerPopover`、`SignAvatarStage`、`WindowControls`、`LazyDocxPreviewBody` 与对话弹窗为按需加载，移除 4 项零引用前端依赖并剔除无用死代码与样式规则；为 `SmoothStreamdown`、`ComposerDock`、虚拟滚动与 `KeepAlive` 消除高频重渲染、MutationObserver 同步布局回流及后台隐身页面轮询。统一 `gateway-role-sync` 单调 `role_version` + SQLite outbox + PostgreSQL 防回滚同步，收敛代理请求上下文与活态权限校验，并将模型选择/配额/事件分发改造成并发安全的无重复计算热路径。同步完善 PC 单实例锁前迁移、`web-preload` 顶层守卫、`lazyDialog`/`lazyPart` 过期分包终态引导及 `perf/{summary,jank}.mjs` 严格校验与 CLI 边界保护。零新增数据库迁移；PC 安装外壳指纹 `7314f9105596bec5` 不变（Windows 原地自动更新），客户端代码指纹更新为 `956ad00e9792a885`。
 
-- **桌面窗口边界、预览重试、状态直驱渲染与后台任务仓库治理（DESIGN.md §164）。** 修复 PC 窗口尺寸持久化与 HiDPI 最小高度限制（`attachChatWindowBoundsTracker`、`HIDPI_MIN_CHAT_BOUNDS`）、macOS 异步退场过渡锁（`restoring`）以及 `pc:update-progress` 节流实时速率通道。改进 PDF 单页渲染失败后的 DOM 保留与缩放重绘对比度，并为 Word 预览增加流式字节上限取消。用 `ModelPickerOpenRequestContext` 取代输入框 `MutationObserver` 模拟点击，收敛跨标签共享的 `dock-prefs.ts` 缓存并稳定 `ChatFileTools` 与 `ChatTranscript` 的工具行记忆化。统一前后端账号信号真源 `shared/channel-signals.ts`，收窄确认缓存失效范围保留 `confirmKeys.prefs`。将后台任务服务拆分为领域类型、PostgreSQL 仓库、工具与服务四模块，消除 `launch()` 冗余二次更新与并发恢复探测竞态，并补充自动化维护守护与工作流文档索引。零新增数据库迁移。PC 安装外壳指纹 `7314f9105596bec5` 不变（Windows 原地自动更新），客户端代码指纹更新为 `4ec1b4d572271a9c`。
+- **桌面窗口边界、预览重试、状态直驱渲染与后台任务仓库治理（PR #678，DESIGN.md §164）**：修复 PC 窗口尺寸持久化与 HiDPI 最小高度限制（`attachChatWindowBoundsTracker`、`HIDPI_MIN_CHAT_BOUNDS`）、macOS 异步退场过渡锁（`restoring`）以及 `pc:update-progress` 节流实时速率通道。改进 PDF 单页渲染失败后的 DOM 保留与缩放重绘对比度，并为 Word 预览增加流式字节上限取消。用 `ModelPickerOpenRequestContext` 取代输入框 `MutationObserver` 模拟点击，收敛跨标签共享的 `dock-prefs.ts` 缓存并稳定 `ChatFileTools` 与 `ChatTranscript` 的工具行记忆化。统一前后端账号信号真源 `shared/channel-signals.ts`，收窄确认缓存失效范围保留 `confirmKeys.prefs`。将后台任务服务拆分为领域类型、PostgreSQL 仓库、工具与服务四模块，消除 `launch()` 冗余二次更新与并发恢复探测竞态，并补充自动化维护守护与工作流文档索引。零新增数据库迁移；PC 安装外壳指纹 `7314f9105596bec5` 不变（Windows 原地自动更新），客户端代码指纹更新为 `4ec1b4d572271a9c`。
+
+- **依赖安全更新（PR #680）**：升级 `app` 依赖 `dompurify` 至 `3.5.0` 并同步刷新 `bun.lock`。
 
 ## 0.1.212 — 2026-12-03
 
