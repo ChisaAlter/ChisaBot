@@ -13,12 +13,6 @@ export const EASE_OUT = [0.22, 1, 0.36, 1] as const;
 /** 退场 / 收起曲线（对齐 CSS `--ease-in`）。 */
 export const EASE_IN = [0.4, 0, 1, 1] as const;
 
-/** 原地色彩 / 状态切换曲线（对齐 CSS `--ease-std`）。 */
-export const EASE_STD = [0.4, 0, 0.2, 1] as const;
-
-/** 小徽标 / 勾选弹性曲线（对齐 CSS `--ease-spring`，严禁用于大卡片）。 */
-export const EASE_SPRING = [0.34, 1.4, 0.64, 1] as const;
-
 /** 时长阶梯（毫秒，与 CSS `--dur-*` 一一对应）。 */
 export const DURATION_MS = {
   instant: 100,

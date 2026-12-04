@@ -171,8 +171,8 @@ describe("气泡里的样子", () => {
     expect(img.style.aspectRatio.replace(/\s/g, "")).toBe("1000/500");
   });
 
-  test("多图：画成一摞，每张一个按钮，点开看的是原图", () => {
-    const { container, getByRole, getByLabelText } = renderTranscript([
+  test("多图：画成一摞，每张一个按钮，点开看的是原图", async () => {
+    const { container, findByRole, getByRole, getByLabelText } = renderTranscript([
       userTurn("u-2", [
         imagePart(ids[0]!),
         imagePart(ids[1]!),
@@ -193,7 +193,7 @@ describe("气泡里的样子", () => {
     );
 
     fireEvent.click(getByLabelText("查看第 2 张图片（共 3 张）"));
-    const dialog = getByRole("dialog");
+    const dialog = await findByRole("dialog");
     expect(dialog.querySelector("img")?.getAttribute("src")).toBe(
       attachmentUrl(ids[1]!),
     );

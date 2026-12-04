@@ -46,6 +46,7 @@ export type GatewayIdentity = {
   name: string;
   role: ChisaBotRole;
   issuedAt: number;
+  version?: number;
   nonce?: string;
 };
 
@@ -59,7 +60,12 @@ function mac(secret: string, body: string): Buffer {
 /** 签一个身份（网关里有一份同样的实现；测试里互相校验）。 */
 export function signGatewayIdentity(
   secret: string,
-  identity: { id: string; name: string; role: ChisaBotRole },
+  identity: {
+    id: string;
+    name: string;
+    role: ChisaBotRole;
+    version?: number;
+  },
   now = Date.now(),
 ): string {
   const payload = b64(
@@ -67,6 +73,7 @@ export function signGatewayIdentity(
       u: identity.id,
       n: identity.name,
       r: identity.role,
+      ...(identity.version !== undefined ? { v: identity.version } : {}),
       t: now,
       j: randomBytes(16).toString("base64url"),
     }),
@@ -107,7 +114,7 @@ export function verifyGatewayIdentity(
     return null;
   }
   if (!parsed || typeof parsed !== "object") return null;
-  const { u, n, r, t, j } = parsed as Record<string, unknown>;
+  const { u, n, r, t, v, j } = parsed as Record<string, unknown>;
   if (typeof u !== "string" || !USER_ID.test(u)) return null;
   if (r !== "admin" && r !== "user") return null;
   if (
@@ -116,6 +123,8 @@ export function verifyGatewayIdentity(
     Math.abs(now - t) > MAX_SKEW_MS
   )
     return null;
+  if (v !== undefined && (typeof v !== "number" || !Number.isInteger(v) || v < 1))
+    return null;
   if (j !== undefined && (typeof j !== "string" || !NONCE.test(j))) return null;
   const name = typeof n === "string" && n.trim() ? n.trim().slice(0, 64) : u;
   return {
@@ -123,6 +132,7 @@ export function verifyGatewayIdentity(
     name,
     role: r,
     issuedAt: t,
+    ...(typeof v === "number" ? { version: v } : {}),
     ...(typeof j === "string" ? { nonce: j } : {}),
   };
 }
@@ -239,7 +249,7 @@ export function trustUnsignedLocal(
 }
 
 export type GatewayResolution =
-  | { kind: "actor"; actor: AuthenticatedActor }
+  | { kind: "actor"; actor: AuthenticatedActor; version?: number }
   | { kind: "refuse" };
 
 /** 网关账号对应到应用里的人。管理员 = DEV_ACTOR（同一个 id / 邮箱，原有数据不变）。 */
@@ -270,7 +280,13 @@ export function resolveGatewayRequest(
   if (header) {
     const identity = verifyGatewayIdentity(secret, header, now);
     return identity
-      ? { kind: "actor", actor: actorForIdentity(identity) }
+      ? {
+          kind: "actor",
+          actor: actorForIdentity(identity),
+          ...(identity.version !== undefined
+            ? { version: identity.version }
+            : {}),
+        }
       : { kind: "refuse" };
   }
   if (viaGateway(headers)) return { kind: "refuse" };
@@ -281,7 +297,15 @@ export function resolveGatewayRequest(
   return { kind: "refuse" };
 }
 
-export type ProvisionUser = (actor: AuthenticatedActor) => Promise<void>;
+export type ProvisionUser =
+  | ((
+      actor: AuthenticatedActor,
+      meta?: { version?: number; issuedAt?: number },
+    ) => Promise<AuthenticatedActor | null>)
+  | ((
+      actor: AuthenticatedActor,
+      meta?: { version?: number; issuedAt?: number },
+    ) => Promise<void>);
 
 /**
  * 网关身份模式的 requireUser：认出是谁，第一次见到的朋友账号自动在 users / user_roles 建行（provision）。
@@ -292,15 +316,29 @@ export function createGatewayRequireUser(
   provision: ProvisionUser,
 ): MiddlewareHandler<{ Variables: AppVariables }> {
   return async (context, next) => {
-    const resolved = resolveGatewayRequest(secret, context.req.raw.headers);
+    const headers = context.req.raw.headers;
+    const resolved = resolveGatewayRequest(secret, headers);
     if (resolved.kind === "refuse") {
       return context.json(
         { ok: false, error: "请先登录。", ...authenticationRequired() },
         401,
       );
     }
-    await provision(resolved.actor);
-    context.set("actor", resolved.actor);
+    const rawHeader = headers.get(GATEWAY_IDENTITY_HEADER);
+    const issuedAt = rawHeader
+      ? verifyGatewayIdentity(secret, rawHeader)?.issuedAt
+      : undefined;
+    const effective = await provision(resolved.actor, {
+      ...(resolved.version !== undefined ? { version: resolved.version } : {}),
+      ...(issuedAt !== undefined ? { issuedAt } : {}),
+    });
+    if (effective === null) {
+      return context.json(
+        { ok: false, error: "请先登录。", ...authenticationRequired() },
+        401,
+      );
+    }
+    context.set("actor", effective ?? resolved.actor);
     await next();
   };
 }

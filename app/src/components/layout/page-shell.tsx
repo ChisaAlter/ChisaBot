@@ -1,7 +1,7 @@
 import { IconChevronLeft } from "@tabler/icons-react";
 import { Link, type LinkProps, useRouterState } from "@tanstack/react-router";
 import type * as React from "react";
-import { useRef } from "react";
+import { memo, useRef } from "react";
 import { useExternalConnection } from "@/hooks";
 import { cn } from "@/lib/utils";
 
@@ -40,15 +40,21 @@ const WIDTHS: Record<ShellWidth, string> = {
 
 /** The eyebrow a page gets when it does not name one: the area it lives in. */
 function areaOf(pathname: string): { label: string; to: string } | null {
-  if (pathname.startsWith("/settings") || pathname.startsWith("/admin")) return { label: "设置", to: "/settings" };
+  if (pathname.startsWith("/settings") || pathname.startsWith("/admin"))
+    return { label: "设置", to: "/settings" };
   return null;
 }
+
+const SHARED_PROSE_STYLE: React.CSSProperties = {
+  marginLeft: "max(0px, calc((100% - 1080px) / 2))",
+  marginRight: "auto",
+};
 
 /**
  * The one page header (DESIGN.md §9.5): eyebrow / breadcrumb (12) → title (24/600) → description
  * (14, ≤620px) → actions on the right. Every screen drawn through PageShell gets exactly this.
  */
-export function PageHeader({
+export const PageHeader = memo(function PageHeader({
   eyebrow,
   title,
   description,
@@ -65,8 +71,17 @@ export function PageHeader({
   className?: string;
 }) {
   return (
-    <header className={cn("ph ch-content-enter", media ? "has-media" : null, className)} data-slot="page-header">
-      {media && eyebrow ? <div className="ph-eyebrow ph-eyebrow-row">{eyebrow}</div> : null}
+    <header
+      className={cn(
+        "ph ch-content-enter",
+        media ? "has-media" : null,
+        className,
+      )}
+      data-slot="page-header"
+    >
+      {media && eyebrow ? (
+        <div className="ph-eyebrow ph-eyebrow-row">{eyebrow}</div>
+      ) : null}
       {media ? <div className="ph-media">{media}</div> : null}
       <div className="ph-main">
         {eyebrow && !media ? <div className="ph-eyebrow">{eyebrow}</div> : null}
@@ -76,7 +91,7 @@ export function PageHeader({
       {action ? <div className="ph-actions">{action}</div> : null}
     </header>
   );
-}
+});
 
 export function PageShell({
   action,
@@ -106,40 +121,54 @@ export function PageShell({
     label: string;
   };
 }) {
-  const pathname = useRouterState({ select: (state) => state.location.pathname });
+  const pathname = useRouterState({
+    select: (state) => state.location.pathname,
+  });
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const lastPathnameRef = useRef(pathname);
+  const hadScrolledRef = useRef(false);
   useExternalConnection(pathname || "/", () => {
     const el = scrollRef.current;
     if (!el) return;
-    // 新挂载的滚动容器天然位于顶部，跳过 scrollTo + 同步读 scrollTop 避免切入页面首帧触发全页强制重排；
-    // 仅在同一 PageShell 实例跨路由复用时回滚顶部，滚动态只由被动 scroll 监听按状态变化更新。
+    // 新挂载或未曾滚动的容器天然位于顶部，跳过 scrollTo + 同步读 scrollTop 避免切入页面首帧触发全页强制重排；
+    // 仅在容器真实滚离顶部后跨路由复用时回滚顶部，滚动态只由被动 scroll 监听按状态变化更新。
     if (lastPathnameRef.current !== pathname) {
       lastPathnameRef.current = pathname;
-      if (typeof el.scrollTo === "function") el.scrollTo({ top: 0 });
-      else el.scrollTop = 0;
+      if (hadScrolledRef.current) {
+        hadScrolledRef.current = false;
+        if (typeof el.scrollTo === "function") el.scrollTo({ top: 0 });
+        else el.scrollTop = 0;
+      }
     }
-    delete document.body.dataset.pageScrolled;
+    if (document.body.dataset.pageScrolled !== undefined) {
+      delete document.body.dataset.pageScrolled;
+    }
     let scrolled = false;
     const sync = () => {
-      const next = el.scrollTop > 8;
+      const top = el.scrollTop;
+      if (top > 0) hadScrolledRef.current = true;
+      const next = top > 8;
       if (next === scrolled) return;
       scrolled = next;
       if (next) {
         document.body.dataset.pageScrolled = "true";
-      } else {
+      } else if (document.body.dataset.pageScrolled !== undefined) {
         delete document.body.dataset.pageScrolled;
       }
     };
     el.addEventListener("scroll", sync, { passive: true });
     return () => {
       el.removeEventListener("scroll", sync);
-      delete document.body.dataset.pageScrolled;
+      if (document.body.dataset.pageScrolled !== undefined) {
+        delete document.body.dataset.pageScrolled;
+      }
     };
   });
   const area = areaOf(pathname);
-  const resolvedWidth: ShellWidth = width ?? (pathname.startsWith("/admin") ? "wide" : "prose");
-  const sharedRail = pathname.startsWith("/settings") || pathname.startsWith("/admin");
+  const resolvedWidth: ShellWidth =
+    width ?? (pathname.startsWith("/admin") ? "wide" : "prose");
+  const sharedRail =
+    pathname.startsWith("/settings") || pathname.startsWith("/admin");
 
   /*
    * The back link is a breadcrumb now, not a band of chrome above the page: "管理后台 / 插件 /"
@@ -189,11 +218,18 @@ export function PageShell({
          */
         style={
           sharedRail && resolvedWidth === "prose"
-            ? { marginLeft: "max(0px, calc((100% - 1080px) / 2))", marginRight: "auto" }
+            ? SHARED_PROSE_STYLE
             : undefined
         }
       >
-        <PageHeader action={action} description={description} eyebrow={crumbs} key={pathname} media={media} title={title} />
+        <PageHeader
+          action={action}
+          description={description}
+          eyebrow={crumbs}
+          key={pathname}
+          media={media}
+          title={title}
+        />
         {children}
       </div>
     </div>
@@ -227,11 +263,18 @@ export function PageSection({
   settingItem?: string;
 }) {
   return (
-    <section className={cn("page-section", className)} data-setting-item={settingItem} data-slot="page-section" id={id}>
+    <section
+      className={cn("page-section", className)}
+      data-setting-item={settingItem}
+      data-slot="page-section"
+      id={id}
+    >
       {title || description || action ? (
         <div className="sh ch-content-enter">
           <div className="min-w-0 flex-[1_1_18rem]">
-            {title ? <h2 className="sh-title page-section-title">{title}</h2> : null}
+            {title ? (
+              <h2 className="sh-title page-section-title">{title}</h2>
+            ) : null}
             {description ? <p className="sh-desc">{description}</p> : null}
           </div>
           {action ? <div className="sh-actions">{action}</div> : null}
@@ -293,7 +336,13 @@ export function PageEmpty({ children }: { children: React.ReactNode }) {
  * A list that has been asked for and has not arrived: rows the shape of the ones it will hold, in
  * the same glass card, so the page does not jump when the data lands.
  */
-export function PageSkeleton({ rows = 3, tall = false }: { rows?: number; tall?: boolean }) {
+export function PageSkeleton({
+  rows = 3,
+  tall = false,
+}: {
+  rows?: number;
+  tall?: boolean;
+}) {
   return (
     <div
       aria-busy="true"
@@ -308,10 +357,16 @@ export function PageSkeleton({ rows = 3, tall = false }: { rows?: number; tall?:
           <span className="flex min-w-0 flex-1 flex-col gap-2">
             <span
               className="sky-skel-glass page-skeleton-bar"
-              style={{ width: tall ? "100%" : `${58 - index * 9}%`, height: tall ? 120 : undefined }}
+              style={{
+                width: tall ? "100%" : `${58 - index * 9}%`,
+                height: tall ? 120 : undefined,
+              }}
             />
             {tall ? null : (
-              <span className="sky-skel-glass page-skeleton-bar is-sub" style={{ width: `${36 - index * 5}%` }} />
+              <span
+                className="sky-skel-glass page-skeleton-bar is-sub"
+                style={{ width: `${36 - index * 5}%` }}
+              />
             )}
           </span>
         </div>

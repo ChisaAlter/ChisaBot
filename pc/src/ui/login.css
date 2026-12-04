@@ -56,7 +56,7 @@ body.login-page { overflow: hidden; }
 .history {
   position: absolute; z-index: 5; left: 0; right: 0; top: calc(100% + 6px); margin: 0; padding: 6px; list-style: none;
   border-radius: var(--r-md); border: 1px solid var(--stroke); background: var(--glass-strong);
-  backdrop-filter: saturate(160%) blur(var(--blur-2)); box-shadow: var(--shadow-3, var(--glass-shadow-pop));
+  backdrop-filter: saturate(160%) blur(var(--blur-2)); box-shadow: var(--shadow-3);
   transform-origin: top center; animation: pop var(--dur-2) var(--ease-out) both;
 }
 .history[hidden] { display: none; }
@@ -107,16 +107,6 @@ body.login-page { overflow: hidden; }
 .step { min-height: 18px; margin: 10px 0 0; transition: opacity var(--dur-2) var(--ease-out); }
 /* 版本脚标钉在窗口底缘、浮在卡面上（卡片已铺满，没有天空带放它了）。 */
 .foot { position: fixed; left: 0; right: 0; bottom: 10px; margin: 0; opacity: .85; pointer-events: none; }
-
-/* 扫码绑定（Android，DESIGN.md §33）：主按钮在上，账号密码在分隔线下（登录按钮降为描边样式）。 */
-.scan { width: 100%; margin-top: 22px; display: flex; flex-direction: column; }
-.scan .btn svg { width: 20px; height: 20px; }
-.scan-hint { margin: 10px 4px 0; line-height: 1.5; }
-.scan .alert { margin-top: 12px; line-height: 1.5; animation: enter var(--dur-2) var(--ease-out) both; }
-.scan .step { margin-top: 8px; }
-.divider { display: flex; align-items: center; gap: 12px; margin: 20px 0 2px; font-size: var(--fs-12); color: var(--ink-3); }
-.divider::before, .divider::after { content: ""; flex: 1; height: 1px; background: var(--line); }
-.scan:not(.hidden) + .fields { margin-top: 14px; }
 
 @media (max-width: 440px) {
   .login { justify-content: flex-start; }

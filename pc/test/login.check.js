@@ -74,6 +74,9 @@ test("login page: CSP-clean, has the four fields", () => {
   const html = fs.readFileSync(path.join(UI, "login.html"), "utf8");
   for (const id of ['id="server"', 'id="user"', 'id="pass"', 'id="remember"', 'id="toggle"', 'id="history"']) assert.ok(html.includes(id), id);
   assert.ok(!html.includes("../../assets"), "不能引用 PC 专有路径");
+  assert.ok(!html.includes("scanBlock"), "已移除废弃 Android 扫码分支");
+  const loginJs = fs.readFileSync(path.join(UI, "login.js"), "utf8");
+  assert.ok(!loginJs.includes("ChisaLogin"), "已移除废弃 Android ChisaLogin 分支");
   // Android 0.1.13 起是原生登录页（Compose，DESIGN §80），不再拷这份网页登录页。
   assert.ok(!fs.existsSync(path.join(__dirname, "..", "..", "android", "app", "src", "main", "assets", "login")), "Android 不再带网页登录页");
 });

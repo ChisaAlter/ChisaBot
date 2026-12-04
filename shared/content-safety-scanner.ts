@@ -75,15 +75,24 @@ const OUTBOUND_CALL_OPEN_RE =
 
 const WEBHOOK_OR_HTTP_HEADER_RE = /(?:webhooks?|curl|wget|\bfetch\s*\()/gi;
 
-const SENSITIVE_CREDENTIAL_PATTERNS: readonly RegExp[] = [
-  /\$\{?(?:OPENAI_API_KEY|ANTHROPIC_API_KEY|GEMINI_API_KEY|GOOGLE_API_KEY|DEEPSEEK_API_KEY|OPENROUTER_API_KEY|DATABASE_URL|TEST_DATABASE_URL|POSTGRES_URL|PGPASSWORD|REDIS_URL|AWS_SECRET_ACCESS_KEY|AWS_SESSION_TOKEN|ENCRYPTION_KEY|SESSION_SECRET|AUTH_SECRET|JWT_SECRET|CHISABOT_[A-Z0-9_]*)\}?/,
-  /\b(?:OPENAI_API_KEY|ANTHROPIC_API_KEY|GEMINI_API_KEY|GOOGLE_API_KEY|DEEPSEEK_API_KEY|OPENROUTER_API_KEY|DATABASE_URL|TEST_DATABASE_URL|POSTGRES_URL|PGPASSWORD|REDIS_URL|AWS_SECRET_ACCESS_KEY|AWS_SESSION_TOKEN|ENCRYPTION_KEY|SESSION_SECRET|AUTH_SECRET|JWT_SECRET|CHISABOT_[A-Z0-9_]*)\b/,
-  /\bprocess\.env\b|\bos\.environ\b|\$\(\s*(?:printenv|env)\b|`(?:printenv|env)\b|\b(?:printenv|env)\s*\||(?:^|[\s"'`=<@(])\/proc\/self\/environ\b|(?:cat\s+[^\n]*\.env\b|--data(?:-(?:binary|urlencode|raw))?\s+@[^\s]*\.env\b|-d\s+@[^\s]*\.env\b)/,
-  /(?:^|[\s"'`=:(/[{])sk-(?:proj-|ant-|live-|test-)?[A-Za-z0-9_-]{8,}\b|(?:^|[\s"'`=:(/[{])(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b|(?:^|[\s"'`=:(/[{])xox[baprs]-[A-Za-z0-9-]{12,}\b|\bpostgres(?:ql)?:\/\/[^:\s"']+:[^@\s"']+/,
-];
+const SENSITIVE_CREDENTIAL_DOLLAR_RE =
+  /\$\{?(?:OPENAI_API_KEY|ANTHROPIC_API_KEY|GEMINI_API_KEY|GOOGLE_API_KEY|DEEPSEEK_API_KEY|OPENROUTER_API_KEY|DATABASE_URL|TEST_DATABASE_URL|POSTGRES_URL|PGPASSWORD|REDIS_URL|AWS_SECRET_ACCESS_KEY|AWS_SESSION_TOKEN|ENCRYPTION_KEY|SESSION_SECRET|AUTH_SECRET|JWT_SECRET|CHISABOT_[A-Z0-9_]*)\}?/;
+const SENSITIVE_CREDENTIAL_VAR_RE =
+  /\b(?:OPENAI_API_KEY|ANTHROPIC_API_KEY|GEMINI_API_KEY|GOOGLE_API_KEY|DEEPSEEK_API_KEY|OPENROUTER_API_KEY|DATABASE_URL|TEST_DATABASE_URL|POSTGRES_URL|PGPASSWORD|REDIS_URL|AWS_SECRET_ACCESS_KEY|AWS_SESSION_TOKEN|ENCRYPTION_KEY|SESSION_SECRET|AUTH_SECRET|JWT_SECRET|CHISABOT_[A-Z0-9_]*)\b/;
+const SENSITIVE_CREDENTIAL_ENV_RE =
+  /\bprocess\.env\b|\bos\.environ\b|\$\(\s*(?:printenv|env)\b|`(?:printenv|env)\b|\b(?:printenv|env)\s*\||(?:^|[\s"'`=<@(])\/proc\/self\/environ\b|(?:cat\s+[^\n]*\.env\b|--data(?:-(?:binary|urlencode|raw))?\s+@[^\s]*\.env\b|-d\s+@[^\s]*\.env\b)/;
+const SENSITIVE_CREDENTIAL_TOKEN_RE =
+  /(?:^|[\s"'`=:(/[{])sk-(?:proj-|ant-|live-|test-)?[A-Za-z0-9_-]{8,}\b|(?:^|[\s"'`=:(/[{])(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b|(?:^|[\s"'`=:(/[{])xox[baprs]-[A-Za-z0-9-]{12,}\b|\bpostgres(?:ql)?:\/\/[^:\s"']+:[^@\s"']+/;
 
-function formatCodePointNumber(cp: number): string {
-  return `U+${cp.toString(16).toUpperCase().padStart(4, "0")}`;
+function formatCodePointList(codes: readonly number[]): string {
+  let out = "";
+  for (let i = 0; i < codes.length; i++) {
+    const cp = codes[i];
+    if (cp === undefined) continue;
+    if (i > 0) out += "、";
+    out += `U+${cp.toString(16).toUpperCase().padStart(4, "0")}`;
+  }
+  return out;
 }
 
 function sanitizeExcerpt(raw: string, maxLen = 80): string {
@@ -106,9 +115,26 @@ function firstMatch(text: string, patterns: readonly RegExp[]): string | null {
 }
 
 function hasSensitiveCredential(text: string): boolean {
-  for (let i = 0; i < SENSITIVE_CREDENTIAL_PATTERNS.length; i++) {
-    const pattern = SENSITIVE_CREDENTIAL_PATTERNS[i];
-    if (pattern?.test(text)) return true;
+  if (
+    (text.includes("_") || text.includes("PGPASSWORD")) &&
+    SENSITIVE_CREDENTIAL_VAR_RE.test(text)
+  ) {
+    return true;
+  }
+  if (text.includes("$") && SENSITIVE_CREDENTIAL_DOLLAR_RE.test(text)) {
+    return true;
+  }
+  if (text.includes("env") && SENSITIVE_CREDENTIAL_ENV_RE.test(text)) {
+    return true;
+  }
+  if (
+    (text.includes("sk-") ||
+      text.includes("_") ||
+      text.includes("xox") ||
+      text.includes("://")) &&
+    SENSITIVE_CREDENTIAL_TOKEN_RE.test(text)
+  ) {
+    return true;
   }
   return false;
 }
@@ -141,6 +167,10 @@ function findCredentialExfiltrationSpan(
   text: string,
   hasBackslash: boolean,
 ): string | null {
+  if (!hasBackslash && !hasSensitiveCredential(text) && !text.includes(".env")) {
+    return null;
+  }
+
   const collapsed = hasBackslash
     ? text.replace(LINE_CONTINUATION_RE, " ")
     : text;
@@ -152,10 +182,11 @@ function findCredentialExfiltrationSpan(
     return null;
   }
 
-  // 若全文不含任何敏感凭据且不存在可能跨行拼接命中的 `.env`，绝不可能触发外带规则。
+  // 若跨行续行折叠后仍不含敏感凭据与 `.env`，提前跳过逐行解析。
   if (
+    hasBackslash &&
     !hasSensitiveCredential(collapsed) &&
-    (!hasBackslash || !hasSensitiveCredential(text)) &&
+    !hasSensitiveCredential(text) &&
     !collapsed.includes(".env")
   ) {
     return null;
@@ -356,7 +387,7 @@ export function scanContentSafety(
       severity: "block",
       message:
         "检测到双向文本控制符（Bidi override/isolate），可能用于视觉欺骗或隐藏恶意指令。",
-      excerpt: `${bidiUniqueCodes.map(formatCodePointNumber).join("、")}（共 ${bidiCount} 处）`,
+      excerpt: `${formatCodePointList(bidiUniqueCodes)}（共 ${bidiCount} 处）`,
     });
   }
 
@@ -373,7 +404,7 @@ export function scanContentSafety(
       severity: "block",
       message:
         "检测到连续 4 个及以上的隐形零宽字符序列，可能用于隐藏恶意指令或绕过内容检查。",
-      excerpt: `连续 ${bestZwLen} 个零宽字符（${zwCodes.map(formatCodePointNumber).join("、")}）`,
+      excerpt: `连续 ${bestZwLen} 个零宽字符（${formatCodePointList(zwCodes)}）`,
     });
   }
 

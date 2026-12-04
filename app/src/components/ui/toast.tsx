@@ -59,7 +59,24 @@ function isOpen(id: number) {
 
 export const toast = {
   success: (text: string) => push("success", text),
-  error: (text: string) => push("error", text),
+  error: (text: string, action?: ToastAction, duration?: number) => {
+    let id = 0;
+    id = push(
+      "error",
+      text,
+      duration,
+      action
+        ? {
+            label: action.label,
+            onClick: () => {
+              dismiss(id);
+              action.onClick();
+            },
+          }
+        : undefined,
+    );
+    return id;
+  },
   info: (text: string) => push("info", text),
   /**
    * 撤销型提示（DESIGN.md §34.6）：删除等操作先在界面上完成，再给一个带「撤销」的提示，默认 8 秒。

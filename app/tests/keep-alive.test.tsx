@@ -1,7 +1,9 @@
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import type { Message } from "@ag-ui/core";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, render } from "@testing-library/react";
 import { type ReactNode, useEffect, useState } from "react";
 import {
@@ -9,6 +11,7 @@ import {
   type KeptState,
   useKeptSlot,
 } from "@/components/layout/keep-alive";
+import { resetUiMemory, setThreadUi } from "@/lib/chat/ui-memory";
 import { useComputerControl } from "@/lib/computers/use-control";
 import {
   KeptVisibleContext,
@@ -695,4 +698,171 @@ test("滚动事件里不读 scrollTop（不强制同步布局，FIX-PLAN 4a）�
   pos = 17;
   scroller.dispatchEvent(new Event("scroll"));
   expect(pos).toBe(360);
+});
+
+test("同一 kept-page 注册 registerScroll 时，非消息视口的辅助滚动容器依然保存并还原 scrollTop", () => {
+  const events: string[] = [];
+  function MixedScrollPage({ id }: { id: string }) {
+    const slot = useKeptSlot();
+    useEffect(() => {
+      if (!slot) return;
+      return slot.registerScroll({
+        save: () => `vp-${id}`,
+        restore: (s) => events.push(`restore:${String(s)}`),
+      });
+    }, [slot, id]);
+    return (
+      <div>
+        <div
+          data-slot="message-scroller-viewport"
+          data-testid="vp-scroller"
+          style={{ overflowY: "auto", height: 100 }}
+        >
+          <div style={{ height: 1000 }} />
+        </div>
+        <div
+          data-testid="aux-scroller"
+          style={{ overflowY: "auto", height: 100 }}
+        >
+          <div style={{ height: 1000 }} />
+        </div>
+      </div>
+    );
+  }
+  const page = (kept: Addr) => <MixedScrollPage id={kept.id} />;
+  const view = render(stage(page, { id: "c1" }));
+  const vp = view.getByTestId("vp-scroller");
+  const aux = view.getByTestId("aux-scroller");
+  vp.scrollTop = 180;
+  vp.dispatchEvent(new Event("scroll"));
+  aux.scrollTop = 240;
+  aux.dispatchEvent(new Event("scroll"));
+
+  view.rerender(stage(page, null, "设置"));
+  vp.scrollTop = 0;
+  aux.scrollTop = 0;
+
+  view.rerender(stage(page, { id: "c1" }));
+  expect(events).toContain("restore:vp-c1");
+  expect(aux.scrollTop).toBe(240);
+  expect(vp.scrollTop).toBe(0);
+});
+
+test("hydrating 期切走再切回不丢失 s.restore 历史滚动锚点", async () => {
+  const { ChatTranscript } = await import(
+    "@/components/channels/chat-transcript"
+  );
+  const realFetch = globalThis.fetch;
+  const proto = HTMLElement.prototype;
+  const realRect = proto.getBoundingClientRect;
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  let scrollTop = 0;
+  proto.getBoundingClientRect = function (this: HTMLElement) {
+    if (this.dataset?.slot === "message-scroller-viewport") {
+      return new DOMRect(0, 0, 600, 400);
+    }
+    if (this.dataset?.messageId === "m2") {
+      return new DOMRect(0, 700 - scrollTop, 600, 80);
+    }
+    return realRect.call(this);
+  };
+  globalThis.fetch = Object.assign(
+    async () => Response.json({ ttsReady: false }),
+    { preconnect() {} },
+  ) as typeof fetch;
+
+  const scrollKey = "keep-alive-hydrate-anchor";
+  try {
+    setThreadUi(scrollKey, {
+      scroll: {
+        atBottom: false,
+        spacer: 0,
+        anchor: "m2",
+        offset: 16,
+        at: Date.now(),
+      },
+    });
+    const history: Message[] = [
+      { id: "m1", role: "user", content: "第一句" },
+      { id: "m2", role: "assistant", content: "锚点消息" },
+      { id: "m3", role: "assistant", content: "末尾消息" },
+    ];
+    let hydrating = true;
+    let messages: Message[] = [];
+    const renderView = (address: Addr | null) => (
+      <QueryClientProvider client={client}>
+        <KeepAliveStage
+          address={address}
+          renderKept={() => (
+            <ChatTranscript
+              hydrating={hydrating}
+              messages={messages}
+              restoring={hydrating}
+              scrollKey={scrollKey}
+            />
+          )}
+          same={same}
+        >
+          {address ? null : <section data-testid="other">{"设置"}</section>}
+        </KeepAliveStage>
+      </QueryClientProvider>
+    );
+
+    const view = render(renderView({ id: "c1" }));
+    const viewport = view.container.querySelector<HTMLElement>(
+      '[data-slot="message-scroller-viewport"]',
+    );
+    expect(viewport).not.toBeNull();
+    if (!viewport) return;
+
+    Object.defineProperty(viewport, "scrollHeight", {
+      configurable: true,
+      get: () => 2000,
+    });
+    Object.defineProperty(viewport, "clientHeight", {
+      configurable: true,
+      get: () => 400,
+    });
+    Object.defineProperty(viewport, "scrollTop", {
+      configurable: true,
+      get: () => scrollTop,
+      set: (value: number) => {
+        scrollTop = value;
+      },
+    });
+    viewport.scrollTo = ((arg: ScrollToOptions | number, y?: number) => {
+      if (typeof arg === "object" && arg !== null && typeof arg.top === "number") {
+        scrollTop = arg.top;
+      } else if (typeof y === "number") {
+        scrollTop = y;
+      }
+    }) as typeof viewport.scrollTo;
+
+    expect(viewport.hasAttribute("data-cb-pinned")).toBe(false);
+
+    // hydrating 期间切走再切回：绝不能把 s.restore 清掉或切为 pinned
+    view.rerender(renderView(null));
+    view.rerender(renderView({ id: "c1" }));
+    expect(viewport.hasAttribute("data-cb-pinned")).toBe(false);
+
+    // 再次在 hydrating 期切走，隐藏期间历史加载完成，再切回：必须按原锚点 m2 恢复位置（而非跳到 1600 底部）
+    view.rerender(renderView(null));
+    hydrating = false;
+    messages = history;
+    view.rerender(renderView(null));
+    view.rerender(renderView({ id: "c1" }));
+
+    expect(viewport.hasAttribute("data-cb-pinned")).toBe(false);
+    expect(Math.abs(scrollTop - 684)).toBeLessThanOrEqual(1);
+    await act(async () => {
+      await settleReactWork();
+      await new Promise((resolve) => setTimeout(resolve, 260));
+    });
+  } finally {
+    proto.getBoundingClientRect = realRect;
+    globalThis.fetch = realFetch;
+    resetUiMemory();
+  }
 });

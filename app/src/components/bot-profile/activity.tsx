@@ -7,14 +7,8 @@ import {
   IconHelpCircle,
   IconTargetArrow,
 } from "@tabler/icons-react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { Fragment } from "react";
-import {
-  PageEmpty,
-  PageRows,
-  PageSection,
-} from "@/components/layout/page-shell";
 import { Button } from "@/components/ui/button";
 import {
   Item,
@@ -24,15 +18,13 @@ import {
   ItemMedia,
   ItemTitle,
 } from "@/components/ui/item";
-import { Separator } from "@/components/ui/separator";
 import {
   cancelFollowUpMutationOptions,
   stopHandoffMutationOptions,
 } from "@/lib/bot-lifecycle/mutations";
-import {
-  type ActivityItem,
-  type ActivityKind,
-  botActivityQueryOptions,
+import type {
+  ActivityItem,
+  ActivityKind,
 } from "@/lib/bot-lifecycle/queries";
 import { relativeTime } from "@/lib/relative-time";
 import { queryClient } from "@/query-client";
@@ -165,70 +157,5 @@ export function ActivityRow({
     </Item>
   ) : (
     <Item className={cn(failed && "is-failed")} data-status={item.status} size="sm">{content}</Item>
-  );
-}
-
-function ActivitySection({
-  agentId,
-  empty,
-  items,
-  title,
-}: {
-  agentId: string;
-  empty: string;
-  items: ActivityItem[];
-  title: string;
-}) {
-  return (
-    <PageSection title={title}>
-      {items.length === 0 ? (
-        <PageEmpty>{empty}</PageEmpty>
-      ) : (
-        <PageRows>
-          {items.map((item, index) => (
-            <Fragment key={item.id}>
-              {index > 0 ? <Separator /> : null}
-              <ActivityRow agentId={agentId} item={item} />
-            </Fragment>
-          ))}
-        </PageRows>
-      )}
-    </PageSection>
-  );
-}
-
-/** In progress, Scheduled and Completed, read from the ledgers the work already lives in. */
-export function BotActivitySections({ agentId }: { agentId: string }) {
-  const activity = useQuery(botActivityQueryOptions(agentId));
-  if (activity.isPending) return null;
-  if (activity.error)
-    return (
-      <PageSection title={"活动"}>
-        <p className="mt-4 text-destructive text-sm" role="alert">
-          {"无法加载此机器人的活动。"}
-        </p>
-      </PageSection>
-    );
-  return (
-    <>
-      <ActivitySection
-        agentId={agentId}
-        empty="当前没有正在运行或等待你处理的任务。"
-        items={activity.data.inProgress}
-        title={"进行中"}
-      />
-      <ActivitySection
-        agentId={agentId}
-        empty="暂无计划任务。"
-        items={activity.data.scheduled}
-        title={"已计划"}
-      />
-      <ActivitySection
-        agentId={agentId}
-        empty="暂时还没有已完成的任务。"
-        items={activity.data.completed}
-        title={"已完成"}
-      />
-    </>
   );
 }

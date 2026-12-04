@@ -40,19 +40,13 @@ const {
   systemPreferences,
 } = require("electron");
 const { pathToFileURL, fileURLToPath } = require("node:url");
-const shellRefresh = require("./shell-refresh");
-const windowChrome = require("./window-chrome");
-const windowBounds = require("./window-bounds");
-const desktopPrefs = require("./desktop-prefs");
-const buildConfig = require("./build-config");
-const pkg = require("../package.json");
 
 const APP_USER_MODEL_ID = "cn.ayase.chisabot.pc";
-
+if (process.platform === "win32") app.setAppUserModelId(APP_USER_MODEL_ID);
 /**
  * 改名迁移（0.1.129，ChisaBot PC → ChisaBot）：productName 换了，userData 默认目录跟着换
  * （%APPDATA%\ChisaBot PC → %APPDATA%\ChisaBot），里面的设备令牌、登录会话、本机配置不能丢——
- * 新目录还没建、旧目录还在就整体改名搬过去。必须在任何 app.getPath("userData") 读取之前跑。
+ * Electron 45 在调用 `app.requestSingleInstanceLock()` 时就会创建当前 `userData` 目录，因此必须在取锁之前迁移。
  */
 (() => {
   try {
@@ -67,44 +61,79 @@ const APP_USER_MODEL_ID = "cn.ayase.chisabot.pc";
     }
   } catch {}
 })();
-
-// 在 app.whenReady() 之前读取持久化桌面偏好：应用硬件加速开关与显式时区覆盖。
-const bootstrapDesktopPrefs = desktopPrefs.readBootstrapDesktopPrefs(
-  app.getPath("userData"),
-);
-if (bootstrapDesktopPrefs.hardwareAcceleration === false) {
-  app.disableHardwareAcceleration();
-}
-if (bootstrapDesktopPrefs.timezone) {
-  process.env.TZ = bootstrapDesktopPrefs.timezone;
-}
-
-if (process.platform === "win32") app.setAppUserModelId(APP_USER_MODEL_ID);
-// 尽早抢占单实例锁：二次实例在加载重型业务/桥接模块之前直接退出。
+// 尽早抢占单实例锁：二次实例在加载业务模块、读取配置与建本地前端控制器之前立即退出。
 const HAS_SINGLE_INSTANCE_LOCK = app.requestSingleInstanceLock();
 if (!HAS_SINGLE_INSTANCE_LOCK) app.quit();
 
-const voiceAudio = require("./voice-audio");
-if (HAS_SINGLE_INSTANCE_LOCK) {
-  voiceAudio.applyDesktopVoiceAudioSwitches(app.commandLine);
-}
+let shellRefresh;
+let windowChrome;
+let windowBounds;
+let desktopPrefs;
+let buildConfig;
+let pkg;
+let voiceAudio;
+let createConfig;
+let hasControlChar;
+let parseProxyList;
+let describeProxy;
+let createProxyAgent;
+let createAgentFetch;
+let auth;
+let ensureEnrolled;
+let animateWindowBounds;
+let createCompactController;
+let createLocalWebController;
+let createDiagnosticsRingBuffer;
 
-const { createConfig } = require("./config");
-const {
-  parseProxyList,
-  describeProxy,
-  createProxyAgent,
-  createAgentFetch,
-} = require("./agent/proxy");
-const auth = require("./agent/auth");
-const { ensureEnrolled } = require("./agent/enrollment");
-const {
-  animateWindowBounds,
-  createCompactController,
-} = require("./compact-window");
-const { createLocalWebController } = require("./local-web");
-const { createDiagnosticsRingBuffer } = require("./diagnostics-log");
-const BUILD = buildConfig.load();
+let BUILD = { serverUrl: "", updateFeed: "", githubRepo: "" };
+let FRAME = "clip";
+let WINDOW_ICON = "";
+let SHELL_HASH = "";
+let CLIENT_HASH = "";
+
+if (HAS_SINGLE_INSTANCE_LOCK) {
+  desktopPrefs = require("./desktop-prefs");
+  // 在 app.whenReady() 之前读取持久化桌面偏好：应用硬件加速开关与显式时区覆盖。
+  const bootstrapDesktopPrefs = desktopPrefs.readBootstrapDesktopPrefs(
+    app.getPath("userData"),
+  );
+  if (bootstrapDesktopPrefs.hardwareAcceleration === false) {
+    app.disableHardwareAcceleration();
+  }
+  if (bootstrapDesktopPrefs.timezone) {
+    process.env.TZ = bootstrapDesktopPrefs.timezone;
+  }
+
+  voiceAudio = require("./voice-audio");
+  voiceAudio.applyDesktopVoiceAudioSwitches(app.commandLine);
+
+  shellRefresh = require("./shell-refresh");
+  windowChrome = require("./window-chrome");
+  windowBounds = require("./window-bounds");
+  buildConfig = require("./build-config");
+  pkg = require("../package.json");
+  ({ createConfig } = require("./config"));
+  ({ hasControlChar } = require("./safe-fs"));
+  ({
+    parseProxyList,
+    describeProxy,
+    createProxyAgent,
+    createAgentFetch,
+  } = require("./agent-runtime/proxy"));
+  auth = require("./agent/auth");
+  ({ ensureEnrolled } = require("./agent/enrollment"));
+  ({
+    animateWindowBounds,
+    createCompactController,
+  } = require("./compact-window"));
+  ({ createLocalWebController } = require("./local-web"));
+  ({ createDiagnosticsRingBuffer } = require("./diagnostics-log"));
+  BUILD = buildConfig.load();
+  FRAME = windowChrome.frameMode({
+    platform: process.platform,
+    override: process.env.CHISABOT_WINDOW_FRAME,
+  });
+}
 
 // 重型桥接与节点模块按需懒加载，缩短冷启动首屏路径。
 let nodeAgentMod = null;
@@ -158,57 +187,47 @@ function disposeResidentWinHelper(opts = {}) {
 }
 
 const PARTITION = "persist:chisabot";
-/** 本机小窗口的窗框（DESIGN.md §91）：Windows 上透明窗口 + 网页裁圆角（clip），macOS 系统圆角（dwm）。 */
-const FRAME = windowChrome.frameMode({
-  platform: process.platform,
-  override: process.env.CHISABOT_WINDOW_FRAME,
-});
 const ASSETS = path.join(__dirname, "..", "assets");
-/**
- * 窗口 / 任务栏图标：Windows 上用多尺寸 .ico（resources/icons/chisabot-<哈希>.ico，开发运行时 build/icon.ico），
- * 标题栏 16px、任务栏 24/32px、Alt+Tab 48px 都有对应尺寸，不是从 512px 的 PNG 缩出来的；其它系统用 PNG。
- */
-const WINDOW_ICON = (() => {
-  if (process.platform === "win32") {
-    const packaged = shellRefresh.findIcon({
-      resourcesPath: process.resourcesPath,
-    });
-    if (packaged) return packaged;
-    const dev = path.join(__dirname, "..", "build", "icon.ico");
-    if (fs.existsSync(dev)) return dev;
-  }
-  return path.join(ASSETS, "icon.png");
-})();
 const UI = path.join(__dirname, "ui");
 const HIDDEN = process.argv.includes("--hidden");
-/** 外壳指纹与客户端代码指纹（scripts/shell-fingerprint.js 打包前写入）：单次读盘解析。 */
-const { SHELL_HASH, CLIENT_HASH } = (() => {
-  try {
-    const parsed = JSON.parse(
-      fs.readFileSync(path.join(__dirname, "shell-fingerprint.json"), "utf8"),
-    );
-    return {
-      SHELL_HASH:
-        typeof parsed.hash === "string" && parsed.hash ? parsed.hash : "",
-      CLIENT_HASH:
-        typeof parsed.clientHash === "string" && parsed.clientHash
-          ? parsed.clientHash
-          : "",
-    };
-  } catch {
-    return { SHELL_HASH: "", CLIENT_HASH: "" };
-  }
-})();
+
+if (HAS_SINGLE_INSTANCE_LOCK) {
+  /**
+   * 窗口 / 任务栏图标：Windows 上用多尺寸 .ico（resources/icons/chisabot-<哈希>.ico，开发运行时 build/icon.ico），
+   * 标题栏 16px、任务栏 24/32px、Alt+Tab 48px 都有对应尺寸，不是从 512px 的 PNG 缩出来的；其它系统用 PNG。
+   */
+  WINDOW_ICON = (() => {
+    if (process.platform === "win32") {
+      const packaged = shellRefresh.findIcon({
+        resourcesPath: process.resourcesPath,
+      });
+      if (packaged) return packaged;
+      const dev = path.join(__dirname, "..", "build", "icon.ico");
+      if (fs.existsSync(dev)) return dev;
+    }
+    return path.join(ASSETS, "icon.png");
+  })();
+  /** 外壳指纹与客户端代码指纹（scripts/shell-fingerprint.js 打包前写入）：单次读盘解析。 */
+  ({ SHELL_HASH, CLIENT_HASH } = (() => {
+    try {
+      const parsed = JSON.parse(
+        fs.readFileSync(path.join(__dirname, "shell-fingerprint.json"), "utf8"),
+      );
+      return {
+        SHELL_HASH:
+          typeof parsed.hash === "string" && parsed.hash ? parsed.hash : "",
+        CLIENT_HASH:
+          typeof parsed.clientHash === "string" && parsed.clientHash
+            ? parsed.clientHash
+            : "",
+      };
+    } catch {
+      return { SHELL_HASH: "", CLIENT_HASH: "" };
+    }
+  })());
+}
 
 const DEEP_LINK_ID_RE = /^[A-Za-z0-9._:-]{1,200}$/;
-
-function hasControlChar(value) {
-  for (let i = 0; i < value.length; i += 1) {
-    const code = value.charCodeAt(i);
-    if (code < 0x20 || code === 0x7f) return true;
-  }
-  return false;
-}
 
 /** 解析 `chisabot://agent/<id>` 与 `chisabot://channel/<id>[?agent=<id>]` 深链。 */
 function parseDeepLinkUrl(rawUrl) {
@@ -269,17 +288,19 @@ function extractDeepLinkFromArgv(argv) {
   return null;
 }
 
-try {
-  if (process.defaultApp && process.argv.length >= 2) {
-    app.setAsDefaultProtocolClient("chisabot", process.execPath, [
-      path.resolve(process.argv[1]),
-    ]);
-  } else {
-    app.setAsDefaultProtocolClient("chisabot");
-  }
-} catch {}
-
-let pendingDeepLink = extractDeepLinkFromArgv(process.argv);
+let pendingDeepLink = null;
+if (HAS_SINGLE_INSTANCE_LOCK) {
+  try {
+    if (process.defaultApp && process.argv.length >= 2) {
+      app.setAsDefaultProtocolClient("chisabot", process.execPath, [
+        path.resolve(process.argv[1]),
+      ]);
+    } else {
+      app.setAsDefaultProtocolClient("chisabot");
+    }
+  } catch {}
+  pendingDeepLink = extractDeepLinkFromArgv(process.argv);
+}
 let chatDomReady = false;
 
 let config;
@@ -300,7 +321,9 @@ let approvalWindow = null;
 let currentApproval = null;
 let updater = null;
 let updateWindow = null;
-const diagnosticsLog = createDiagnosticsRingBuffer();
+const diagnosticsLog = HAS_SINGLE_INSTANCE_LOCK
+  ? createDiagnosticsRingBuffer()
+  : null;
 
 function getAccessibilityBridge() {
   if (!accessibilityBridgeInstance) {
@@ -472,7 +495,7 @@ function sessionExpired() {
   openLogin("expired");
 }
 
-// ---------- 主进程网络走系统代理（agent/proxy.js） ----------
+// ---------- 主进程网络走系统代理（agent-runtime/proxy.js） ----------
 // 聊天窗口（Chromium）自动用系统代理；节点 WebSocket 和登记请求在 Node 里，以前直连，直连不通时窗口能聊天、
 // 设备却一直离线。这里问 Chromium 对这个地址用什么代理，再让 Node 走同一条路。DIRECT 时行为和以前一样。
 const proxyAgents = new Map();
@@ -510,9 +533,11 @@ async function proxyAgentFor(url) {
   if (!agent) proxyRoute = "直连";
   return agent;
 }
-const netFetch = createAgentFetch((url) => proxyAgentFor(url.toString()), {
-  directFetch: (input, init) => net.fetch(input, init),
-});
+const netFetch = HAS_SINGLE_INSTANCE_LOCK
+  ? createAgentFetch((url) => proxyAgentFor(url.toString()), {
+      directFetch: (input, init) => net.fetch(input, init),
+    })
+  : null;
 
 async function cookieHeaderFor(origin) {
   const cookies = await session
@@ -564,7 +589,7 @@ function disposePrewarmedChatWindow() {
 
 function openApp(pathname) {
   if (windows.chat && !windows.chat.isDestroyed()) return openChat(pathname);
-  if (!config.get().serverUrl) return openLogin();
+  if (!config.peek().serverUrl) return openLogin();
   if (!entering) {
     // 并行预建隐藏 BrowserWindow（绝不 show），提前启动渲染进程壳；探测完再决定加载或销毁。
     if (!prewarmedChatWindow || prewarmedChatWindow.isDestroyed()) {
@@ -598,7 +623,7 @@ function openApp(pathname) {
 
 /** 本机设置 = 网页 偏好设置 → 设备 → 这台电脑。tab：permissions | local | audit | settings。 */
 function openDeviceSettings(tab) {
-  const { deviceId } = config.get();
+  const { deviceId } = config.peek();
   const query = tab ? `?tab=${encodeURIComponent(tab)}` : "";
   return openApp(
     deviceId
@@ -691,7 +716,7 @@ function handleDeepLinkUrl(rawUrl) {
   if (!target) return false;
   pendingDeepLink = target;
   if (!app.isReady() || !config) return true;
-  if (!config.get().serverUrl) {
+  if (!(config.peek ? config.peek() : config.get()).serverUrl) {
     openLogin();
     return true;
   }
@@ -720,7 +745,7 @@ function openChat(pathname, options) {
       } catch {}
     }
   };
-  const { serverUrl } = config.get();
+  const { serverUrl } = config.peek ? config.peek() : config.get();
   if (!serverUrl) {
     disposeUnusedPrewarm();
     return openLogin();
@@ -763,7 +788,7 @@ function openChat(pathname, options) {
             contextIsolation: true,
             sandbox: true,
             nodeIntegration: false,
-            spellcheck: config.get().spellcheck !== false,
+            spellcheck: (config.peek ? config.peek() : config.get()).spellcheck !== false,
           },
         });
   let boundsTracker = null;
@@ -1183,12 +1208,12 @@ function trayIcon(kind) {
 }
 
 function statusKind() {
-  if (config.get().localPaused) return "paused";
+  if (config.peek().localPaused) return "paused";
   return agent && agent.state === "online" ? "online" : "offline";
 }
 
 function statusText() {
-  const local = config.get();
+  const local = config.peek();
   if (!local.serverUrl) return "未登录";
   if (!config.getToken())
     return enrollIssue || "已登录，但这台电脑还没登记为设备";
@@ -1218,7 +1243,7 @@ function refreshTray({ forceBroadcast = false } = {}) {
   if (!tray) return;
   const kind = statusKind();
   const text = statusText();
-  const local = config.get();
+  const local = config.peek();
   const paused = Boolean(local.localPaused);
   const hasServer = Boolean(local.serverUrl);
   const enroll = needsEnroll();
@@ -1365,7 +1390,7 @@ function screenshotHook({ maxWidth }) {
 
 /** 已登录服务器，但这台电脑没有可用的设备令牌（没登记 / 令牌无效 / 被撤销）。 */
 function needsEnroll() {
-  if (!config.get().serverUrl) return false;
+  if (!config.peek().serverUrl) return false;
   return !config.getToken() || agent?.state === "revoked";
 }
 
@@ -1394,7 +1419,7 @@ function repairDevice({ force = false, manual = false } = {}) {
     cookieHeader: () => cookieHeaderFor(serverOrigin()),
     enroll: (input) => auth.enroll({ ...input, fetchImpl: netFetch }),
     checkToken: (input) => auth.checkToken({ ...input, fetchImpl: netFetch }),
-    info: { ...clientInfo(), name: config.get().deviceName || os.hostname() },
+    info: { ...clientInfo(), name: config.peek().deviceName || os.hostname() },
   })
     .then((result) => {
       enrollIssue =
@@ -1444,7 +1469,7 @@ function repairDevice({ force = false, manual = false } = {}) {
 
 function startAgent() {
   if (agent) agent.stop();
-  const local = config.get();
+  const local = config.peek();
   if (!local.serverUrl || !config.getToken()) return refreshTray();
   const { createOps } = getOpsMod();
   const { attachAgentRuntime } = getAgentRuntimeMod();
@@ -1474,7 +1499,7 @@ function startAgent() {
   activeAgentRuntime = agentRuntime;
   const handleExtra = (message) => {
     if (message?.type === "desktop_browser_cookie_request") {
-      if (config.get().localPaused || agent?.device?.paused) {
+      if (config.peek().localPaused || agent?.device?.paused) {
         agent?.sendRaw({
           type: "desktop_browser_cookie_response",
           requestId: message.requestId,
@@ -1525,7 +1550,7 @@ function startAgent() {
       return true;
     }
     if (message?.type === "desktop_browser_webauthn_request") {
-      if (config.get().localPaused || agent?.device?.paused) {
+      if (config.peek().localPaused || agent?.device?.paused) {
         agent?.sendRaw({
           type: "desktop_browser_webauthn_response",
           requestId: message.requestId,
@@ -1579,10 +1604,13 @@ function startAgent() {
     clientInfo: { ...clientInfo(), suggestedRoots: suggestedRoots() },
     getAgent: (url) => proxyAgentFor(url),
     approve: (request) => askApproval(request),
-    local: () => ({
-      paused: config.get().localPaused,
-      forceLocalApproval: config.get().forceLocalApproval,
-    }),
+    local: () => {
+      const cur = config.peek();
+      return {
+        paused: cur.localPaused,
+        forceLocalApproval: cur.forceLocalApproval,
+      };
+    },
     // 完全访问（docs/pc-node.md §13）：网页上打开后，这台电脑还要本人在本机确认一次才生效（网页脚本点不到这个窗口）。
     acceptFullAccess: (device) => {
       const until =
@@ -1598,7 +1626,7 @@ function startAgent() {
     },
   });
   agent.events.on("full_access", () => refreshTray());
-  agentRuntime.bind(agent, { isPaused: () => !!config.get().localPaused });
+  agentRuntime.bind(agent, { isPaused: () => !!config.peek().localPaused });
   agent.events.on("state", (event) => {
     agentDetail = event?.detail
       ? String(event.detail)
@@ -1615,7 +1643,7 @@ function startAgent() {
     if (
       event &&
       event.state === "online" &&
-      config.get().autoUpdate !== false
+      config.peek().autoUpdate !== false
     ) {
       ensureUpdaterStarted();
       void updater?.check();
@@ -1627,7 +1655,7 @@ function startAgent() {
     if (
       device &&
       typeof device.paused === "boolean" &&
-      device.paused !== config.get().localPaused
+      device.paused !== config.peek().localPaused
     )
       config.set({ localPaused: device.paused });
     if (device?.name)
@@ -1697,7 +1725,7 @@ async function requestPaused(paused) {
     setPaused(true);
     return true;
   }
-  if (!config.get().localPaused) return false;
+  if (!config.peek().localPaused) return false;
   const ok = await confirmLocal({
     title: "解除紧急停止？",
     description:
@@ -1705,7 +1733,7 @@ async function requestPaused(paused) {
     confirmLabel: "解除紧急停止",
   });
   if (ok) setPaused(false);
-  return config.get().localPaused;
+  return config.peek().localPaused;
 }
 
 // ---------- 本机确认窗 ----------
@@ -1799,7 +1827,7 @@ function showAfterFit(win, show) {
 
 function askApproval(request) {
   return new Promise((resolve) => {
-    if (config.get().localPaused) return resolve("deny");
+    if (config.peek().localPaused) return resolve("deny");
     approvalQueue.push({ request, resolve });
     if (Notification.isSupported())
       new Notification({
@@ -1893,7 +1921,7 @@ function updateWindowBackground() {
 }
 
 function manualUpdateDownloadUrl() {
-  return buildConfig.resolveManualDownloadUrl(BUILD, config.get(), {
+  return buildConfig.resolveManualDownloadUrl(BUILD, config.peek(), {
     feedUrl: updater?.feedUrl || "",
     publishUrl: pkg.build?.publish?.[0]?.url || "",
   });
@@ -2009,7 +2037,7 @@ function startUpdater() {
   }
   const { createUpdater } = getUpdaterMod();
   const updateSignature = require("./update-signature");
-  const feed = buildConfig.resolveFeedDetail(BUILD, config.get());
+  const feed = buildConfig.resolveFeedDetail(BUILD, config.peek());
   let lastUpdaterTrayKey = "";
   let lastUpdaterManual = false;
   updater = createUpdater({
@@ -2028,7 +2056,7 @@ function startUpdater() {
     // 内置更新公钥（docs/pc-update-signing.md）：为空 = 这个构建不验签（自建版没配公钥），保持旧行为。
     updateKeys: updateSignature.loadKeys(),
     fetchImpl: netFetch,
-    getAutoUpdate: () => config.get().autoUpdate !== false,
+    getAutoUpdate: () => config.peek().autoUpdate !== false,
     logger: updateLogger(),
     onState: (nextState) => {
       sendUpdateState();
@@ -2279,7 +2307,7 @@ function installUpdateNow() {
 // ---------- 渲染进程接口 ----------
 
 function publicState() {
-  const local = config.get();
+  const local = config.peek();
   return {
     version: pkg.version,
     platform: process.platform,
@@ -2311,7 +2339,7 @@ function publicState() {
 
 /** 给网页本机桥的状态（只有网页「本机」标签需要的字段，没有令牌、没有账号）。 */
 function webLocalState() {
-  const local = config.get();
+  const local = config.peek();
   return {
     version: pkg.version,
     platform: process.platform,
@@ -2529,7 +2557,7 @@ async function dropDevice(serverUrl) {
 async function logout() {
   clearInterval(chatRetryTimer);
   cancelChatRetry();
-  const local = config.get();
+  const local = config.peek();
   if (local.serverUrl) {
     const origin = serverOrigin();
     await auth
@@ -2587,7 +2615,7 @@ async function submitLogin(input) {
     password: String(input.password || ""),
     remember,
   });
-  const prev = config.get();
+  const prev = config.peek ? config.peek() : config.get();
   const ses = session.fromPartition(PARTITION);
   if (
     prev.serverUrl &&
@@ -2634,7 +2662,7 @@ async function submitLogin(input) {
         cookieHeader: sessionInfo.cookieHeader,
         info: {
           ...clientInfo(),
-          name: config.get().deviceName || os.hostname(),
+          name: (config.peek ? config.peek() : config.get()).deviceName || os.hostname(),
         },
       });
       config.set({
@@ -2671,7 +2699,7 @@ async function submitLogin(input) {
 }
 
 async function setLocal(patch) {
-  const current = config.get();
+  const current = config.peek();
   if (
     typeof patch.localPaused === "boolean" &&
     patch.localPaused !== current.localPaused
@@ -2774,7 +2802,7 @@ function registerIpc() {
     tagged((input) => submitLogin(input)),
   );
   handleLocal("login:forget", (serverUrl) => {
-    const recent = (config.get().recentServers || []).filter(
+    const recent = (config.peek().recentServers || []).filter(
       (s) => s !== serverUrl,
     );
     config.set({ recentServers: recent });
@@ -3003,60 +3031,61 @@ function registerIpc() {
     pendingDeepLink = null;
     return next;
   });
+  const APPEARANCE_VALID_THEMES = new Set([
+    "sky",
+    "aurora",
+    "porcelain",
+    "deepseek",
+    "claude",
+    "cossui",
+  ]);
+  const APPEARANCE_LEGACY_THEME_MAP = {
+    sky: "sky",
+    default: "sky",
+    azure: "sky",
+    ocean: "sky",
+    aurora: "aurora",
+    violet: "aurora",
+    nocturne: "aurora",
+    emerald: "aurora",
+    porcelain: "porcelain",
+    celadon: "porcelain",
+    deepseek: "deepseek",
+    mist: "deepseek",
+    london: "deepseek",
+    stardust: "deepseek",
+    claude: "claude",
+    amber: "claude",
+    sunset: "claude",
+    gold: "claude",
+    sakura: "claude",
+    ruby: "claude",
+    cossui: "cossui",
+    coss: "cossui",
+    mono: "cossui",
+  };
+  const APPEARANCE_VALID_MATERIALS = new Set(["glass", "clear", "solid"]);
+  const APPEARANCE_VALID_CANVASES = new Set(["pure", "sky", "wallpaper"]);
+  const resolveAppearanceTheme = (raw) => {
+    if (typeof raw !== "string") return null;
+    const key = raw.trim().toLowerCase();
+    if (APPEARANCE_VALID_THEMES.has(key)) return key;
+    return APPEARANCE_LEGACY_THEME_MAP[key] || null;
+  };
   handleWeb("pc:appearance", (value) => {
-    const VALID_THEMES = new Set([
-      "sky",
-      "aurora",
-      "porcelain",
-      "deepseek",
-      "claude",
-      "cossui",
-    ]);
-    const LEGACY_THEME_MAP = {
-      sky: "sky",
-      default: "sky",
-      azure: "sky",
-      ocean: "sky",
-      aurora: "aurora",
-      violet: "aurora",
-      nocturne: "aurora",
-      emerald: "aurora",
-      porcelain: "porcelain",
-      celadon: "porcelain",
-      deepseek: "deepseek",
-      mist: "deepseek",
-      london: "deepseek",
-      stardust: "deepseek",
-      claude: "claude",
-      amber: "claude",
-      sunset: "claude",
-      gold: "claude",
-      sakura: "claude",
-      ruby: "claude",
-      cossui: "cossui",
-      coss: "cossui",
-      mono: "cossui",
-    };
-    const resolveTheme = (raw) => {
-      if (typeof raw !== "string") return null;
-      const key = raw.trim().toLowerCase();
-      if (VALID_THEMES.has(key)) return key;
-      return LEGACY_THEME_MAP[key] || null;
-    };
-    const VALID_MATERIALS = new Set(["glass", "clear", "solid"]);
-    const VALID_CANVASES = new Set(["pure", "sky", "wallpaper"]);
-    const prev = config.get().appearance || {};
-    const prevTheme = resolveTheme(prev.theme) || "sky";
+    const prev = config.peek().appearance || {};
+    const prevTheme = resolveAppearanceTheme(prev.theme) || "sky";
     const next = {
       dark: typeof value?.dark === "boolean" ? value.dark : null,
-      theme: resolveTheme(value?.theme) || prevTheme,
+      theme: resolveAppearanceTheme(value?.theme) || prevTheme,
       material:
         typeof value?.material === "string" &&
-        VALID_MATERIALS.has(value.material)
+        APPEARANCE_VALID_MATERIALS.has(value.material)
           ? value.material
           : prev.material || "glass",
       canvas:
-        typeof value?.canvas === "string" && VALID_CANVASES.has(value.canvas)
+        typeof value?.canvas === "string" &&
+        APPEARANCE_VALID_CANVASES.has(value.canvas)
           ? value.canvas
           : prev.canvas || "sky",
       sky: value?.sky !== false,
@@ -3100,23 +3129,6 @@ function registerIpc() {
 
 // ---------- 生命周期 ----------
 
-app.on("open-url", (event, url) => {
-  event.preventDefault();
-  handleDeepLinkUrl(url);
-});
-app.on("second-instance", (_event, argv) => {
-  const link = extractDeepLinkFromArgv(argv);
-  if (link) {
-    handleDeepLinkUrl(link.raw);
-    return;
-  }
-  void Promise.resolve(openApp()).then((win) => focusMainWindow(win));
-});
-// macOS：点 Dock 图标把主窗口叫回来（窗口关掉只是隐藏，应用常驻）。
-app.on("activate", () => void openApp());
-app.on("window-all-closed", () => {
-  /* 常驻托盘 */
-});
 const QUIT_CLEANUP_TIMEOUT_MS = 2500;
 let quitCleanupDone = false;
 let quitCleanupStarted = false;
@@ -3161,72 +3173,91 @@ function runAsyncQuitCleanup() {
   });
 }
 
-app.on("before-quit", (event) => {
-  quitting = true;
-  persistActiveChatWindowBoundsNow();
-  if (quitCleanupDone) {
-    config?.flushSync?.();
-    config?.flushAuditSync?.();
-    return;
-  }
-  if (quitCleanupStarted) {
+if (HAS_SINGLE_INSTANCE_LOCK) {
+  app.on("open-url", (event, url) => {
     event.preventDefault();
-    return;
-  }
-  quitCleanupStarted = true;
-  disposePrewarmedChatWindow();
-  clearChatUpdateProgressTimer();
-  updater?.stop?.();
-  if (updateRemindTimer) {
-    clearInterval(updateRemindTimer);
-    updateRemindTimer = null;
-  }
-  try {
-    globalShortcut?.unregisterAll?.();
-  } catch {}
-  agent?.stop();
-  disposeResidentWinHelper();
-  // 下载好（并验签通过）的更新而用户选了「稍后」：退出这一刻静默安装。需要重新安装（换了图标 / 组件）的走重新安装；
-  // 普通更新在启用验签时也由这里安装（electron-updater 自己的退出安装没挂，见 updater.js）。
-  const outcome = updater?.installOnQuit();
-  if (outcome && outcome !== "hold") {
-    config?.appendAudit({
-      at: new Date().toISOString(),
-      actor: "本机",
-      operation: "update_install",
-      outcome: "succeeded",
-      summary: `${updater.state.fullInstall ? "退出时重新安装" : "退出时安装"} ${updater.state.version || ""}`,
-    });
-  }
-  // macOS 验签后退出安装要撑住应用：Squirrel 还在从本地代理拉包，拉完 electron-updater 会自己再退一次。
-  if (outcome === "hold") {
-    quitHoldActive = true;
+    handleDeepLinkUrl(url);
+  });
+  app.on("second-instance", (_event, argv) => {
+    const link = extractDeepLinkFromArgv(argv);
+    if (link) {
+      handleDeepLinkUrl(link.raw);
+      return;
+    }
+    void Promise.resolve(openApp()).then((win) => focusMainWindow(win));
+  });
+  // macOS：点 Dock 图标把主窗口叫回来（窗口关掉只是隐藏，应用常驻）。
+  app.on("activate", () => void openApp());
+  app.on("window-all-closed", () => {
+    /* 常驻托盘 */
+  });
+  app.on("before-quit", (event) => {
+    quitting = true;
+    persistActiveChatWindowBoundsNow();
+    if (quitCleanupDone) {
+      config?.flushSync?.();
+      config?.flushAuditSync?.();
+      return;
+    }
+    if (quitCleanupStarted) {
+      event.preventDefault();
+      return;
+    }
+    quitCleanupStarted = true;
+    disposePrewarmedChatWindow();
+    clearChatUpdateProgressTimer();
+    updater?.stop?.();
+    if (updateRemindTimer) {
+      clearInterval(updateRemindTimer);
+      updateRemindTimer = null;
+    }
+    try {
+      globalShortcut?.unregisterAll?.();
+    } catch {}
+    agent?.stop();
+    disposeResidentWinHelper();
+    // 下载好（并验签通过）的更新而用户选了「稍后」：退出这一刻静默安装。需要重新安装（换了图标 / 组件）的走重新安装；
+    // 普通更新在启用验签时也由这里安装（electron-updater 自己的退出安装没挂，见 updater.js）。
+    const outcome = updater?.installOnQuit();
+    if (outcome && outcome !== "hold") {
+      config?.appendAudit({
+        at: new Date().toISOString(),
+        actor: "本机",
+        operation: "update_install",
+        outcome: "succeeded",
+        summary: `${updater.state.fullInstall ? "退出时重新安装" : "退出时安装"} ${updater.state.version || ""}`,
+      });
+    }
+    // macOS 验签后退出安装要撑住应用：Squirrel 还在从本地代理拉包，拉完 electron-updater 会自己再退一次。
+    if (outcome === "hold") {
+      quitHoldActive = true;
+      event.preventDefault();
+      void runAsyncQuitCleanup().finally(() => {
+        config?.flushSync?.();
+        config?.flushAuditSync?.();
+        quitCleanupDone = true;
+      });
+      return;
+    }
+    if (
+      !activeAgentRuntime?.runtime &&
+      typeof config?.flush !== "function" &&
+      typeof config?.flushAudit !== "function"
+    ) {
+      quitCleanupDone = true;
+      config?.flushSync?.();
+      config?.flushAuditSync?.();
+      return;
+    }
     event.preventDefault();
     void runAsyncQuitCleanup().finally(() => {
       config?.flushSync?.();
       config?.flushAuditSync?.();
       quitCleanupDone = true;
+      if (!quitHoldActive) app.quit();
     });
-    return;
-  }
-  if (
-    !activeAgentRuntime?.runtime &&
-    typeof config?.flush !== "function" &&
-    typeof config?.flushAudit !== "function"
-  ) {
-    quitCleanupDone = true;
-    config?.flushSync?.();
-    config?.flushAuditSync?.();
-    return;
-  }
-  event.preventDefault();
-  void runAsyncQuitCleanup().finally(() => {
-    config?.flushSync?.();
-    config?.flushAuditSync?.();
-    quitCleanupDone = true;
-    if (!quitHoldActive) app.quit();
   });
-});
+}
 
 // ---------- 外壳刷新（src/shell-refresh.js） ----------
 // 新版本第一次启动且外壳指纹变了：把指向本程序的桌面 / 开始菜单 / 任务栏快捷方式按新 exe 重写，刷新图标缓存。
@@ -3307,7 +3338,7 @@ function dedupeWinPaths(list) {
 
 async function refreshShellIfChanged() {
   if (process.platform !== "win32" || !app.isPackaged) return;
-  const last = config.get().shellHash || "";
+  const last = config.peek().shellHash || "";
   const icon = shellRefresh.findIcon({ resourcesPath: process.resourcesPath });
   const desktopDir = app.getPath("desktop");
   const defaultCandidates = shellRefresh.shortcutCandidates({
@@ -3400,192 +3431,199 @@ async function refreshShellIfChanged() {
   });
 }
 
-const localWeb = createLocalWebController({
-  bundleDir: path.join(__dirname, "web-bundle"),
-  localVersion: pkg.version,
-  getServerOrigin: serverOrigin,
-  asyncIndex: true,
-  onModeChange: ({ origin, mode, prevMode, serverVersion }) => {
-    broadcast();
-    if (
-      serverVersion &&
-      getUpdaterMod().compareVersion(serverVersion, pkg.version) > 0
-    ) {
-      ensureUpdaterStarted();
-      void updater?.nudge({
-        version: serverVersion,
-        reason: "server_version",
-        minGapMs: 30_000,
-      });
-    }
-    // 探测/嗅探可能晚于页面加载（窗口里还是内置旧前端）：local→remote 一旦翻转就重载聊天窗口，
-    // 换到服务器前端。serverVersions 单调递增，local→remote 每会话最多翻一次，不会反复重载。
-    if (
-      mode === "remote" &&
-      prevMode === "local" &&
-      origin === serverOrigin() &&
-      windows.chat &&
-      !windows.chat.isDestroyed() &&
-      !chatOffline
-    ) {
-      windows.chat.webContents.reload();
-    }
-  },
-});
+let localWeb = null;
 
-app.whenReady().then(() => {
-  if (!HAS_SINGLE_INSTANCE_LOCK) return;
-  const ses = session.fromPartition(PARTITION);
-  localWeb.installSessionProtocol(ses);
-  let activeEgressPolicy = desktopPrefs.compileEgressPolicy({
-    serverOrigin: "",
-    allowedDomains: [],
-  });
-  let cachedEgressOrigin = "";
-  let cachedEgressDomainsKey = "\0__uninit__";
-  const refreshEgressPolicy = () => {
-    const origin = serverOrigin();
-    const raw = config?.peek ? config.peek() : config?.get();
-    const domains = Array.isArray(raw?.allowedEgressDomains)
-      ? raw.allowedEgressDomains
-      : [];
-    const domainsKey = domains.join("\0");
-    if (origin === cachedEgressOrigin && domainsKey === cachedEgressDomainsKey)
-      return;
-    cachedEgressOrigin = origin;
-    cachedEgressDomainsKey = domainsKey;
-    activeEgressPolicy = desktopPrefs.compileEgressPolicy({
-      serverOrigin: origin,
-      allowedDomains: domains,
-    });
-  };
-  // 出口域名白名单：仅放行已配 server origin、loopback 与显式放行域名，防恶意渲染脚本外泄。
-  // 热路径直接读取配置变更时预编译的策略引用，零 config.get() 拷贝与零 URL 重复构造。
-  ses.webRequest.onBeforeRequest((details, callback) => {
-    const allowed = desktopPrefs.isEgressUrlAllowed(details.url, {
-      policy: activeEgressPolicy,
-    });
-    callback({ cancel: !allowed });
-  });
-  // macOS 应用菜单：没有它 ⌘C/⌘V/⌘Q 都不生效（窗口 setMenu 在 mac 上是空的，菜单是应用级的）。
-  // 编辑 / 视图 / 窗口用系统 role；退出走 role:"quit"→ before-quit（隐藏语义的「关闭窗口」归 ⌘W）。
-  if (process.platform === "darwin") {
-    Menu.setApplicationMenu(
-      Menu.buildFromTemplate([
-        {
-          label: pkg.productName || "ChisaBot",
-          submenu: [
-            { role: "about", label: `关于 ${pkg.productName || "ChisaBot"}` },
-            { type: "separator" },
-            { role: "hide", label: "隐藏 ChisaBot" },
-            { role: "hideOthers", label: "隐藏其他" },
-            { role: "unhide", label: "全部显示" },
-            { type: "separator" },
-            { role: "quit", label: "退出 ChisaBot" },
-          ],
-        },
-        // 文件 > 关闭窗口（⌘W）：macOS 惯例；关的是窗口不是进程——和窗口里的 ✕ 一样只是隐藏，应用常驻。
-        { label: "文件", submenu: [{ role: "close", label: "关闭窗口" }] },
-        { role: "editMenu", label: "编辑" },
-        {
-          label: "视图",
-          submenu: [{ role: "togglefullscreen", label: "切换全屏" }],
-        },
-        { role: "windowMenu", label: "窗口" },
-      ]),
-    );
-    // 开发运行时是 Electron 默认图标，dock 上换成品牌图标；打包版用 build/icon.icns。
-    if (!app.isPackaged) {
-      try {
-        app.dock?.setIcon(
-          nativeImage.createFromPath(path.join(ASSETS, "icon.png")),
-        );
-      } catch {}
-    }
-  }
-  // 休眠唤醒 / 解锁后网络往往刚恢复，旧连接可能已经半死：立刻重连，不等退避和看门狗；顺手节流补查一次更新。
-  powerMonitor.on("resume", () => {
-    agent?.reconnectNow();
-    if (updater)
-      void updater.nudge({
-        reason: "resume",
-        minGapMs: getUpdaterMod().DEFAULT_WAKE_GAP_MS,
-      });
-  });
-  powerMonitor.on("unlock-screen", () => {
-    agent?.reconnectNow();
-    if (updater)
-      void updater.nudge({
-        reason: "unlock",
-        minGapMs: getUpdaterMod().DEFAULT_WAKE_GAP_MS,
-      });
-  });
-  const userDataDir = app.getPath("userData");
-  config = createConfig({
-    dir: userDataDir,
-    safeStorage,
-    asyncSave: true,
-    initialConfig: desktopPrefs.takeBootstrapRawConfig(userDataDir),
-  });
-  refreshEgressPolicy();
-  config.onChange(() => refreshEgressPolicy());
-  try {
-    ses.setSpellCheckerEnabled?.(config.get().spellcheck !== false);
-  } catch {}
-  const appearance = config.get().appearance || {};
-  nativeTheme.themeSource =
-    typeof appearance.dark === "boolean"
-      ? appearance.dark
-        ? "dark"
-        : "light"
-      : "system";
-  registerIpc();
-  // 全局快捷键 Alt+Space 呼出 ChisaBot 随手问浮窗（Spotlight 模式）
-  try {
-    globalShortcut?.register?.("Alt+Space", () => {
-      void Promise.resolve(openApp()).then((win) => {
-        if (win && !win.isDestroyed()) {
-          win.show();
-          win.focus();
-          win.webContents
-            .executeJavaScript(
-              'window.dispatchEvent(new CustomEvent("chisabot-spotlight"))',
-            )
-            .catch(() => {});
-        }
-      });
-    });
-  } catch {}
-  setTimeout(() => {
-    void refreshShellIfChanged().catch(() => {});
-  }, 3000).unref();
-  tray = new Tray(trayIcon("offline"));
-  tray.on("click", () => void openApp());
-  tray.on("double-click", () => void openApp());
-  refreshTray();
-  if (config.get().serverUrl) {
-    if (config.getToken()) startAgent();
-    // 已登录但没有设备令牌（重装、令牌解不开、旧版配置）：用还有效的会话补登记，不再永远「看不到这台电脑」。
-    else void repairDevice();
-    if (pendingDeepLink) void openApp(pendingDeepLink.pathname);
-    else if (!HIDDEN && !config.get().startHidden) void openApp();
-  } else {
-    openLogin();
-  }
-  // 将更新器初始化延后至主窗口开始加载之后，避免阻塞冷启动首帧；macOS 先异步预热 codesign 签名缓存。
-  setTimeout(() => {
-    const startDeferred = () => {
-      try {
+if (HAS_SINGLE_INSTANCE_LOCK) {
+  localWeb = createLocalWebController({
+    bundleDir: path.join(__dirname, "web-bundle"),
+    localVersion: pkg.version,
+    getServerOrigin: serverOrigin,
+    asyncIndex: true,
+    onModeChange: ({ origin, mode, prevMode, serverVersion }) => {
+      broadcast();
+      if (
+        serverVersion &&
+        getUpdaterMod().compareVersion(serverVersion, pkg.version) > 0
+      ) {
         ensureUpdaterStarted();
-      } catch {}
+        void updater?.nudge({
+          version: serverVersion,
+          reason: "server_version",
+          minGapMs: 30_000,
+        });
+      }
+      // 探测/嗅探可能晚于页面加载（窗口里还是内置旧前端）：local→remote 一旦翻转就重载聊天窗口，
+      // 换到服务器前端。serverVersions 单调递增，local→remote 每会话最多翻一次，不会反复重载。
+      if (
+        mode === "remote" &&
+        prevMode === "local" &&
+        origin === serverOrigin() &&
+        windows.chat &&
+        !windows.chat.isDestroyed() &&
+        !chatOffline
+      ) {
+        windows.chat.webContents.reload();
+      }
+    },
+  });
+
+  app.whenReady().then(() => {
+    const ses = session.fromPartition(PARTITION);
+    localWeb.installSessionProtocol(ses);
+    let activeEgressPolicy = desktopPrefs.compileEgressPolicy({
+      serverOrigin: "",
+      allowedDomains: [],
+    });
+    let cachedEgressOrigin = "";
+    let cachedEgressDomainsKey = "\0__uninit__";
+    const refreshEgressPolicy = () => {
+      const origin = serverOrigin();
+      const raw = config?.peek ? config.peek() : config?.get();
+      const domains = Array.isArray(raw?.allowedEgressDomains)
+        ? raw.allowedEgressDomains
+        : [];
+      const domainsKey = domains.join("\0");
+      if (
+        origin === cachedEgressOrigin &&
+        domainsKey === cachedEgressDomainsKey
+      )
+        return;
+      cachedEgressOrigin = origin;
+      cachedEgressDomainsKey = domainsKey;
+      activeEgressPolicy = desktopPrefs.compileEgressPolicy({
+        serverOrigin: origin,
+        allowedDomains: domains,
+      });
     };
-    if (process.platform === "darwin" && app.isPackaged) {
-      void getUpdaterMod()
-        .probeStableMacSignatureAsync({ execPath: process.execPath })
-        .catch(() => false)
-        .finally(startDeferred);
-      return;
+    // 出口域名白名单：仅放行已配 server origin、loopback 与显式放行域名，防恶意渲染脚本外泄。
+    // 热路径直接读取配置变更时预编译的策略引用，零 config.get() 拷贝与零 URL 重复构造。
+    ses.webRequest.onBeforeRequest((details, callback) => {
+      const allowed = desktopPrefs.isEgressUrlAllowed(details.url, {
+        policy: activeEgressPolicy,
+      });
+      callback({ cancel: !allowed });
+    });
+    // macOS 应用菜单：没有它 ⌘C/⌘V/⌘Q 都不生效（窗口 setMenu 在 mac 上是空的，菜单是应用级的）。
+    // 编辑 / 视图 / 窗口用系统 role；退出走 role:"quit"→ before-quit（隐藏语义的「关闭窗口」归 ⌘W）。
+    if (process.platform === "darwin") {
+      Menu.setApplicationMenu(
+        Menu.buildFromTemplate([
+          {
+            label: pkg.productName || "ChisaBot",
+            submenu: [
+              { role: "about", label: `关于 ${pkg.productName || "ChisaBot"}` },
+              { type: "separator" },
+              { role: "hide", label: "隐藏 ChisaBot" },
+              { role: "hideOthers", label: "隐藏其他" },
+              { role: "unhide", label: "全部显示" },
+              { type: "separator" },
+              { role: "quit", label: "退出 ChisaBot" },
+            ],
+          },
+          // 文件 > 关闭窗口（⌘W）：macOS 惯例；关的是窗口不是进程——和窗口里的 ✕ 一样只是隐藏，应用常驻。
+          { label: "文件", submenu: [{ role: "close", label: "关闭窗口" }] },
+          { role: "editMenu", label: "编辑" },
+          {
+            label: "视图",
+            submenu: [{ role: "togglefullscreen", label: "切换全屏" }],
+          },
+          { role: "windowMenu", label: "窗口" },
+        ]),
+      );
+      // 开发运行时是 Electron 默认图标，dock 上换成品牌图标；打包版用 build/icon.icns。
+      if (!app.isPackaged) {
+        try {
+          app.dock?.setIcon(
+            nativeImage.createFromPath(path.join(ASSETS, "icon.png")),
+          );
+        } catch {}
+      }
     }
-    startDeferred();
-  }, 1500).unref();
-});
+    // 休眠唤醒 / 解锁后网络往往刚恢复，旧连接可能已经半死：立刻重连，不等退避和看门狗；顺手节流补查一次更新。
+    powerMonitor.on("resume", () => {
+      agent?.reconnectNow();
+      if (updater)
+        void updater.nudge({
+          reason: "resume",
+          minGapMs: getUpdaterMod().DEFAULT_WAKE_GAP_MS,
+        });
+    });
+    powerMonitor.on("unlock-screen", () => {
+      agent?.reconnectNow();
+      if (updater)
+        void updater.nudge({
+          reason: "unlock",
+          minGapMs: getUpdaterMod().DEFAULT_WAKE_GAP_MS,
+        });
+    });
+    const userDataDir = app.getPath("userData");
+    config = createConfig({
+      dir: userDataDir,
+      safeStorage,
+      asyncSave: true,
+      initialConfig: desktopPrefs.takeBootstrapRawConfig(userDataDir),
+    });
+    refreshEgressPolicy();
+    config.onChange(() => refreshEgressPolicy());
+    try {
+      ses.setSpellCheckerEnabled?.(config.peek().spellcheck !== false);
+    } catch {}
+    const appearance = config.peek().appearance || {};
+    nativeTheme.themeSource =
+      typeof appearance.dark === "boolean"
+        ? appearance.dark
+          ? "dark"
+          : "light"
+        : "system";
+    registerIpc();
+    // 全局快捷键 Alt+Space 呼出 ChisaBot 随手问浮窗（Spotlight 模式）
+    try {
+      globalShortcut?.register?.("Alt+Space", () => {
+        void Promise.resolve(openApp()).then((win) => {
+          if (win && !win.isDestroyed()) {
+            win.show();
+            win.focus();
+            win.webContents
+              .executeJavaScript(
+                'window.dispatchEvent(new CustomEvent("chisabot-spotlight"))',
+              )
+              .catch(() => {});
+          }
+        });
+      });
+    } catch {}
+    setTimeout(() => {
+      void refreshShellIfChanged().catch(() => {});
+    }, 3000).unref();
+    tray = new Tray(trayIcon("offline"));
+    tray.on("click", () => void openApp());
+    tray.on("double-click", () => void openApp());
+    refreshTray();
+    const initialCfg = config.peek();
+    if (initialCfg.serverUrl) {
+      if (config.getToken()) startAgent();
+      // 已登录但没有设备令牌（重装、令牌解不开、旧版配置）：用还有效的会话补登记，不再永远「看不到这台电脑」。
+      else void repairDevice();
+      if (pendingDeepLink) void openApp(pendingDeepLink.pathname);
+      else if (!HIDDEN && !initialCfg.startHidden) void openApp();
+    } else {
+      openLogin();
+    }
+    // 将更新器初始化延后至主窗口开始加载之后，避免阻塞冷启动首帧；macOS 先异步预热 codesign 签名缓存。
+    setTimeout(() => {
+      const startDeferred = () => {
+        try {
+          ensureUpdaterStarted();
+        } catch {}
+      };
+      if (process.platform === "darwin" && app.isPackaged) {
+        void getUpdaterMod()
+          .probeStableMacSignatureAsync({ execPath: process.execPath })
+          .catch(() => false)
+          .finally(startDeferred);
+        return;
+      }
+      startDeferred();
+    }, 1500).unref();
+  });
+}

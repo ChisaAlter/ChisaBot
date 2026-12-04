@@ -77,7 +77,6 @@ export function installOverlayBack(): void {
   window.addEventListener("popstate", () => {
     if (swallowPops > 0) {
       swallowPops -= 1;
-      if (swallowPops === 0) flushSettled();
       return;
     }
     eventSeq += 1;
@@ -101,25 +100,6 @@ export function installOverlayBack(): void {
 /** 这台设备上抽屉用历史记录承载「返回」（手机网页 / PWA）。桌面浏览器、PC 客户端不是。 */
 export function overlayHistoryMode(): boolean {
   return typeof window !== "undefined" && historyWanted();
-}
-
-const settledQueue: Array<() => void> = [];
-function flushSettled(): void {
-  while (settledQueue.length > 0 && swallowPops === 0) settledQueue.shift()?.();
-}
-
-/**
- * 等抽屉自己收回的那条记录退完（被吞掉的 popstate 到了）再执行 `fn`：用户用按钮关抽屉后要改地址
- * （例如去掉 `watch`），得改在抽屉下面那条记录上，不能改在正要被退掉的标记记录上。
- */
-export function whenOverlayHistorySettled(fn: () => void): void {
-  settledQueue.push(fn);
-  if (typeof window === "undefined") {
-    flushSettled();
-    return;
-  }
-  // 抽屉的 cleanup（history.back）在这次提交里才发生：下一拍再看要不要等。
-  window.setTimeout(flushSettled, 0);
 }
 
 /** 记下一次用户在页面里的操作（例如切「面板 | 计算机」），之后的地址变化算用户的意图。 */

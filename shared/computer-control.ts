@@ -53,12 +53,6 @@ export type ComputerControlState = {
   secretRef?: string;
   secretSnapshotId?: number;
 };
-export type RequestHelpInput = {
-  reason: string;
-  toolCallId?: string;
-  source?: HandoffSource;
-};
-export type ControlRequestInput = { requestId: string };
 export type BrowserChallengeKind =
   | "cloudflare"
   | "visible-challenge"

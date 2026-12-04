@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type { Message } from "@ag-ui/client";
 import { stampMessageCreatedAt } from "../../shared/message-timestamp";
 import type { Database } from "./db/client";
+import { toIsoString as iso } from "./lib/runtime-helpers";
 
 /**
  * 对话收件箱（DESIGN.md §38）：机器人正在回答时用户又发来的消息、后台任务交回来的结果，都先进这里，
@@ -51,12 +52,6 @@ type InboxRow = {
   created_at: Date | string;
   read_at: Date | string | null;
 };
-
-function iso(value: Date | string): string;
-function iso(value: Date | string | null | undefined): string | null;
-function iso(value: Date | string | null | undefined): string | null {
-  return value ? new Date(value).toISOString() : null;
-}
 const item = (row: InboxRow): InboxItem => ({
   id: row.id,
   threadId: row.thread_id,

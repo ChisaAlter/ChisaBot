@@ -73,7 +73,6 @@ export const provenanceManifestSchema = z.strictObject({
   issuedAt: z.string().datetime().optional(),
 });
 
-export type DeclaredBinding = z.infer<typeof declaredBindingSchema>;
 export type ProvenanceManifest = z.infer<typeof provenanceManifestSchema>;
 
 export type ProvenanceFailureCode =

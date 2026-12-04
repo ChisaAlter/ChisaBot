@@ -45,3 +45,19 @@ export function githubActionQueryOptions(input: { id?: string; kind: string; rep
 export function decideGithubAction(id: string, approve: boolean): Promise<GithubActionView> {
   return client(`/api/github/actions/${encodeURIComponent(id)}/${approve ? "approve" : "reject"}`, "action", { method: "POST", fallback: "操作失败，请重试" });
 }
+
+/** 构造对话内连接/更新令牌成功后发回给机器人的续聊文案（只含公开用户名，绝不携带令牌）。 */
+export function formatGithubConnectedPrompt(
+  login: string,
+  replacing: boolean,
+  repo?: string,
+): string {
+  const action = replacing
+    ? `已更新 GitHub 令牌（@${login}）`
+    : `已连接 GitHub 账号 @${login}`;
+  const cleanRepo = repo?.trim();
+  const suffix = cleanRepo
+    ? `，请继续处理 ${cleanRepo}。`
+    : "，请继续刚才的 GitHub 操作。";
+  return `${action}${suffix}`;
+}

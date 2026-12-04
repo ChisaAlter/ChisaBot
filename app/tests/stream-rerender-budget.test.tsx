@@ -13,6 +13,7 @@ import { act, cleanup, render } from "@testing-library/react";
 import { type FunctionComponent, useState } from "react";
 import { BotModelSelector } from "@/components/agents/bot-model-selector";
 import { ContextMeter } from "@/components/agents/context-meter";
+import { ModelPicker } from "@/components/agents/model-picker";
 import { Composer } from "@/components/channels/composer/composer";
 import type { CommandOption } from "@/components/channels/composer/draft";
 import { ConversationView } from "@/components/channels/conversation-view";
@@ -49,6 +50,7 @@ test("the composer row components are memoised", () => {
     Composer,
     ContextMeter,
     BotModelSelector,
+    ModelPicker,
     PermissionChip,
     ActivityJumpButton,
   ]) {

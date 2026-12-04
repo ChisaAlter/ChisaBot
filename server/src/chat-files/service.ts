@@ -16,6 +16,10 @@ import {
   MAX_CHAT_FILE_BYTES,
 } from "../../../shared/chat-files";
 import {
+  formatByteSize as formatSize,
+  readUint32LE,
+} from "../../../shared/record-guards";
+import {
   BlockedUrlError,
   guardedFetch,
 } from "../../../shared/net/guarded-fetch";
@@ -230,12 +234,6 @@ function stamp(now = new Date()) {
   return `${now.getUTCFullYear()}${p(now.getUTCMonth() + 1)}${p(now.getUTCDate())}-${p(now.getUTCHours())}${p(now.getUTCMinutes())}${p(now.getUTCSeconds())}`;
 }
 
-function formatSize(bytes: number) {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-}
-
 const TEXT_TYPES = new Set([
   "text/plain",
   "text/markdown",
@@ -280,16 +278,6 @@ function safeClip(text: string, maxChars: number): string {
 
 function readUint16LE(bytes: Uint8Array, offset: number): number {
   return (bytes[offset] ?? 0) | ((bytes[offset + 1] ?? 0) << 8);
-}
-
-function readUint32LE(bytes: Uint8Array, offset: number): number {
-  return (
-    ((bytes[offset] ?? 0) |
-      ((bytes[offset + 1] ?? 0) << 8) |
-      ((bytes[offset + 2] ?? 0) << 16) |
-      ((bytes[offset + 3] ?? 0) << 24)) >>>
-    0
-  );
 }
 
 function docxEntryPriority(rawName: string): number | null {

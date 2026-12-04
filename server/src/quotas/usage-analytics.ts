@@ -8,13 +8,6 @@
 import { estimateEventCostUsd } from "../../../shared/usage-pricing";
 import type { UsageEventRecord } from "./usage-breakdown";
 
-export type UsageAnalyticsDimensionKey =
-  | "provider"
-  | "agent"
-  | "scenario"
-  | "model"
-  | "kind";
-
 export type UsageAnalyticsBucket = {
   key: string;
   requests: number;

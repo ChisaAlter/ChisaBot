@@ -45,12 +45,14 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-bun-
       - name: Build head
+        id: build-head
         run: |
           bun install --frozen-lockfile --omit=peer --linker hoisted
           cp .env.example .env
           bun run generate:app-config
           (cd app && bun --bun ../node_modules/vite/bin/vite.js build)
       - name: Build base
+        id: build-base
         if: github.event_name == 'pull_request'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -61,38 +63,53 @@ jobs:
           cp .env.example .env
           bun run generate:app-config
           (cd app && bun --bun ../node_modules/vite/bin/vite.js build)
-      - name: Run harness
-        run: |
-          if [ -d "$RUNNER_TEMP/base/app/dist" ]; then
-            node perf/jank.mjs --dist="$RUNNER_TEMP/base/app/dist" --scenario="$SCENARIOS" --runs=1 --out=perf/out/base
-          fi
-          node perf/jank.mjs --dist=app/dist --scenario="$SCENARIOS" --runs=1 --out=perf/out/head
-          # Liquid glass path (idle / scroll / stream): default head is mist, so
-          # the pass above does not exercise snapshot sampling or the lens.
-          if [ -d "$RUNNER_TEMP/base/app/dist" ]; then
-            node perf/jank.mjs --dist="$RUNNER_TEMP/base/app/dist" --glass=liquid --scenario=idle,scroll,stream --runs=1 --out=perf/out/base-liquid --tag=base-liquid
-          fi
-          node perf/jank.mjs --dist=app/dist --glass=liquid --scenario=idle,scroll,stream --runs=1 --out=perf/out/head-liquid --tag=head-liquid
+      - name: Run harness (base)
+        if: github.event_name == 'pull_request' && steps.build-base.outcome == 'success'
+        continue-on-error: true
+        run: node perf/jank.mjs --dist="$RUNNER_TEMP/base/app/dist" --scenario="$SCENARIOS" --runs=1 --out=perf/out/base
+      - name: Run harness (head)
+        if: always() && steps.build-head.outcome == 'success'
+        continue-on-error: true
+        run: node perf/jank.mjs --dist=app/dist --scenario="$SCENARIOS" --runs=1 --out=perf/out/head
+      - name: Run harness (base liquid)
+        if: github.event_name == 'pull_request' && steps.build-base.outcome == 'success'
+        continue-on-error: true
+        run: node perf/jank.mjs --dist="$RUNNER_TEMP/base/app/dist" --glass=liquid --scenario=idle,scroll,stream --runs=1 --out=perf/out/base-liquid --tag=base-liquid
+      - name: Run harness (head liquid)
+        if: always() && steps.build-head.outcome == 'success'
+        continue-on-error: true
+        run: node perf/jank.mjs --dist=app/dist --glass=liquid --scenario=idle,scroll,stream --runs=1 --out=perf/out/head-liquid --tag=head-liquid
       - name: Summary
         if: always()
         run: |
+          has_usable_summary() {
+            [ -f "$1" ] && node perf/summary.mjs --check "$1" --scenarios="$2"
+          }
           {
             echo "## Jank harness (4x CPU, 1 run, informational)"
-            if [ -f perf/out/base/summary.json ] && [ -f perf/out/head/summary.json ]; then
+            if has_usable_summary perf/out/base/summary.json "$SCENARIOS" && has_usable_summary perf/out/head/summary.json "$SCENARIOS"; then
               node perf/compare.mjs perf/out/base perf/out/head --label-before=base --label-after=head --interactions
-            elif [ -f perf/out/head/summary.json ]; then
+            elif has_usable_summary perf/out/head/summary.json "$SCENARIOS"; then
+              echo "_base summary missing or invalid; printing head only_"
               node perf/compare.mjs perf/out/head perf/out/head --label-before=head --label-after=head
+            elif has_usable_summary perf/out/base/summary.json "$SCENARIOS"; then
+              echo "_head summary missing or invalid; printing base only_"
+              node perf/compare.mjs perf/out/base perf/out/base --label-before=base --label-after=base
             else
-              echo "harness did not produce a summary"
+              echo "harness did not produce a usable summary"
             fi
             echo
             echo "## Jank harness (liquid glass: idle, scroll, stream)"
-            if [ -f perf/out/base-liquid/summary.json ] && [ -f perf/out/head-liquid/summary.json ]; then
+            if has_usable_summary perf/out/base-liquid/summary.json "idle,scroll,stream" && has_usable_summary perf/out/head-liquid/summary.json "idle,scroll,stream"; then
               node perf/compare.mjs perf/out/base-liquid perf/out/head-liquid --label-before=base-liquid --label-after=head-liquid --interactions
-            elif [ -f perf/out/head-liquid/summary.json ]; then
+            elif has_usable_summary perf/out/head-liquid/summary.json "idle,scroll,stream"; then
+              echo "_base-liquid summary missing or invalid; printing head-liquid only_"
               node perf/compare.mjs perf/out/head-liquid perf/out/head-liquid --label-before=head-liquid --label-after=head-liquid
+            elif has_usable_summary perf/out/base-liquid/summary.json "idle,scroll,stream"; then
+              echo "_head-liquid summary missing or invalid; printing base-liquid only_"
+              node perf/compare.mjs perf/out/base-liquid perf/out/base-liquid --label-before=base-liquid --label-after=base-liquid
             else
-              echo "liquid harness did not produce a summary"
+              echo "liquid harness did not produce a usable summary"
             fi
           } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

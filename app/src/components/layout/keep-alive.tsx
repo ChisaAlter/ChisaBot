@@ -1,4 +1,5 @@
 import {
+  Component,
   type CSSProperties,
   createContext,
   memo,
@@ -9,6 +10,31 @@ import {
   useState,
 } from "react";
 import { useElementEvent, useExternalConnection, useTimeout } from "@/hooks";
+
+class PreCommitHideSnapshot extends Component<{
+  visible: boolean;
+  onBeforeHide: () => void;
+  children: ReactNode;
+}> {
+  getSnapshotBeforeUpdate(prevProps: {
+    visible: boolean;
+    onBeforeHide: () => void;
+    children: ReactNode;
+  }) {
+    if (prevProps.visible && !this.props.visible) {
+      this.props.onBeforeHide();
+    }
+    return null;
+  }
+
+  componentDidUpdate() {
+    // React requires componentDidUpdate alongside getSnapshotBeforeUpdate.
+  }
+
+  render() {
+    return this.props.children;
+  }
+}
 import {
   createKeptVisibility,
   KeptVisibilityContext,
@@ -398,8 +424,34 @@ function KeptSlotInner<T>({
     { capture: true, passive: true },
   );
 
-  // 藏起来那一刻：交给页面自己的 save()、数一下元素数。变回看得见时还原滚动位置。
+  // 藏起来前（React getSnapshotBeforeUpdate，提交 content-visibility 与新路由 DOM 之前）：
+  // 零强排地读取 save()/scrollers 位置与节点数；提交后 useLayoutEffect 只做 report，切回可见时还原滚动位置。
   const savedScroll = useRef(new Map<KeptScrollHandler, unknown>());
+  const pendingNodesRef = useRef(0);
+  const snapshotBeforeHide = () => {
+    const el = box.current;
+    if (!el) return;
+    savedScroll.current.clear();
+    for (const h of scrollHandlers.current)
+      savedScroll.current.set(h, h.save());
+    for (const s of scrollers.current) {
+      if (!el.contains(s)) continue;
+      if (
+        scrollHandlers.current.size > 0 &&
+        s.matches?.('[data-slot="message-scroller-viewport"]')
+      ) {
+        continue;
+      }
+      tops.current.set(s, s.scrollTop);
+      if (
+        s.scrollHeight > 0 &&
+        s.scrollHeight - s.scrollTop - s.clientHeight <= 2
+      )
+        pinned.current.add(s);
+      else pinned.current.delete(s);
+    }
+    pendingNodesRef.current = el.getElementsByTagName("*").length;
+  };
   const firstLayout = useRef(true);
   // biome-ignore lint/correctness/useExhaustiveDependencies: report 和 entryId 是稳定标识，只在 visible 切换时执行
   useLayoutEffect(() => {
@@ -409,31 +461,23 @@ function KeptSlotInner<T>({
     if (!el) return;
     if (!visible) {
       if (first) return;
-      savedScroll.current.clear();
-      for (const h of scrollHandlers.current)
-        savedScroll.current.set(h, h.save());
-      for (const s of scrollers.current) {
-        if (!el.contains(s)) continue;
-        tops.current.set(s, s.scrollTop);
-        if (
-          s.scrollHeight > 0 &&
-          s.scrollHeight - s.scrollTop - s.clientHeight <= 2
-        )
-          pinned.current.add(s);
-        else pinned.current.delete(s);
-      }
-      report.current(entryId, el.getElementsByTagName("*").length);
+      report.current(entryId, pendingNodesRef.current);
       return;
     }
     if (first) return;
-    // 变回看得见（绘制前）：页面自己接管的交给它；否则离开时贴底的追到底（藏着期间流进来的回答），没贴底的回到离开时的位置。
+    // 变回看得见（绘制前）：页面自己接管的交给它；同页内未被 SettleAtEnd 接管的其余通用滚动容器照常还原。
     if (scrollHandlers.current.size > 0) {
       for (const [h, saved] of savedScroll.current)
         if (scrollHandlers.current.has(h)) h.restore(saved);
-      return;
     }
     for (const s of scrollers.current) {
       if (!s.isConnected) continue;
+      if (
+        scrollHandlers.current.size > 0 &&
+        s.matches?.('[data-slot="message-scroller-viewport"]')
+      ) {
+        continue;
+      }
       if (pinned.current.has(s)) s.scrollTop = s.scrollHeight;
       else {
         const saved = tops.current.get(s);
@@ -492,13 +536,15 @@ function KeptSlotInner<T>({
       ref={box}
       style={keptStyle}
     >
-      <KeptSlotContext.Provider value={slot}>
-        <KeptVisibleContext.Provider value={visible}>
-          <KeptVisibilityContext.Provider value={visibility}>
-            {render.current(value, { visible, epoch })}
-          </KeptVisibilityContext.Provider>
-        </KeptVisibleContext.Provider>
-      </KeptSlotContext.Provider>
+      <PreCommitHideSnapshot onBeforeHide={snapshotBeforeHide} visible={visible}>
+        <KeptSlotContext.Provider value={slot}>
+          <KeptVisibleContext.Provider value={visible}>
+            <KeptVisibilityContext.Provider value={visibility}>
+              {render.current(value, { visible, epoch })}
+            </KeptVisibilityContext.Provider>
+          </KeptVisibleContext.Provider>
+        </KeptSlotContext.Provider>
+      </PreCommitHideSnapshot>
     </div>
   );
 }

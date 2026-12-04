@@ -14,6 +14,7 @@ const SRC_DIR = path.join(__dirname, "..", "src");
 function runWebPreload({ protocol, origin, isTopFrame, serverOrigin }) {
   const exposed = new Map();
   const invoked = [];
+  const syncCalls = [];
   const preloadSrc = fs.readFileSync(
     path.join(SRC_DIR, "web-preload.js"),
     "utf8",
@@ -45,6 +46,7 @@ function runWebPreload({ protocol, origin, isTopFrame, serverOrigin }) {
         ipcRenderer: {
           send() {},
           sendSync(channel) {
+            syncCalls.push(channel);
             if (channel === "pc:origin") return serverOrigin;
             return "";
           },
@@ -62,7 +64,7 @@ function runWebPreload({ protocol, origin, isTopFrame, serverOrigin }) {
     },
   };
   vm.runInNewContext(preloadSrc, context, { filename: "web-preload.js" });
-  return { exposed, invoked };
+  return { exposed, invoked, syncCalls };
 }
 
 test("applyDesktopVoiceAudioSwitches enables ChromeWideEchoCancellation on win32/darwin and accepts app.commandLine or app", () => {
@@ -195,7 +197,7 @@ test("web-preload.js exposes chisabotVoiceAudio only on trusted top-level server
   });
   assert.equal(foreignPage.exposed.has("chisabotVoiceAudio"), false);
 
-  // 4. 同源子 iframe -> 不暴露 chisabotVoiceAudio
+  // 4. 同源子 iframe -> 不暴露 chisabotVoiceAudio 且绝不触发同步 sendSync("pc:origin")
   const subFrame = runWebPreload({
     protocol: "https:",
     origin: "https://chat.example.com",
@@ -203,4 +205,5 @@ test("web-preload.js exposes chisabotVoiceAudio only on trusted top-level server
     serverOrigin: "https://chat.example.com",
   });
   assert.equal(subFrame.exposed.has("chisabotVoiceAudio"), false);
+  assert.deepEqual(subFrame.syncCalls, []);
 });

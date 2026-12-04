@@ -31,7 +31,6 @@ import {
   useMemo,
   useRef,
   useState,
-  useSyncExternalStore,
 } from "react";
 import { SmoothCollapse } from "@/components/ui/motion-primitives";
 import {
@@ -51,6 +50,7 @@ import {
   useComputerActivity,
 } from "@/lib/computers/use-computer-activity";
 import { useKeptVisible } from "@/lib/kept-visible";
+import { useDocumentVisible } from "@/lib/page-visibility";
 import {
   formatBytes,
   formatDuration,
@@ -422,18 +422,6 @@ const TERMINAL_TURN_STATUSES = new Set([
 
 const ACTIVE_TURN_STATUSES = new Set(["running", "reserved", "capacity_wait"]);
 
-function subscribePageVisible(callback: () => void): () => void {
-  if (typeof document === "undefined") return () => {};
-  document.addEventListener("visibilitychange", callback);
-  return () => document.removeEventListener("visibilitychange", callback);
-}
-
-function getPageVisible(): boolean {
-  return (
-    typeof document === "undefined" || document.visibilityState !== "hidden"
-  );
-}
-
 /** 推导每轮活动组头状态：终态优先于残留 running 步骤，同对话已被后续轮次取代的旧轮次不再滞留「进行中」。 */
 export function resolveTurnStatusLabel(
   turn: Pick<ActivityTurn, "running" | "turnStatus">,
@@ -529,11 +517,7 @@ export function ActivityLog({
   );
   const turns = useMemo(() => groupActivity(activity.steps), [activity.steps]);
   const keptVisible = useKeptVisible();
-  const pageVisible = useSyncExternalStore(
-    subscribePageVisible,
-    getPageVisible,
-    () => true,
-  );
+  const pageVisible = useDocumentVisible();
   const active = keptVisible && pageVisible;
 
   const supersededKeys = useMemo(() => {

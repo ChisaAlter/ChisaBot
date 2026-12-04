@@ -931,22 +931,3 @@ export function createSharingService(options: SharingServiceOptions) {
 }
 
 export type SharingService = ReturnType<typeof createSharingService>;
-
-/** 内置导出配方指引技能预设（可在技能库中引用）。 */
-export const EXPORT_BOT_TEMPLATE_SKILL_PRESET = {
-  slug: "export-bot-template",
-  title: "导出脱敏 Bot 配方包",
-  category: "协作分享",
-  summary:
-    "当用户想把某个机器人和技能打包分享给朋友时，调用 export_bot_template 组装脱敏草稿并引导去分享页审阅下载 ZIP。",
-  instructions: [
-    "## 目标",
-    "帮助用户安全、零凭据泄漏地将机器人人设、多文件技能、暂停态定时任务与插件依赖元数据打包为可移植 `.zip` 配方。",
-    "",
-    "## 安全守则",
-    "1. 调用 `export_bot_template` 为目标机器人生成脱敏草稿，绝不读取历史聊天记录、数据库、私钥或 `.env` 文件拼装包体。",
-    "2. 记忆默认全空（`selectedMemoryIndices = []`），如需附带少量背景事实，引导用户到「设置 → 分享给朋友」审阅页逐条勾选。",
-    "3. 定时任务导出与导入一律保持暂停态（`enabled: false`），防止导入后立即产生意外外部动作。",
-    "4. 不要在用户点击审阅页下载前声称配方包已导出或已分享。",
-  ].join("\n"),
-} as const;

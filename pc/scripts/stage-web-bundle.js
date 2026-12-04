@@ -11,25 +11,26 @@ const PC_ROOT = path.resolve(__dirname, "..");
 const DEFAULT_FROM = path.resolve(PC_ROOT, "..", "app", "dist");
 const TARGET_DIR = path.resolve(PC_ROOT, "src", "web-bundle");
 const META_NAME = "chisabot-web-meta.json";
+const MANIFEST_NAME = "chisabot-web-files.json";
 
-function copyTree(srcDir, destDir) {
+function copyTree(srcDir, destDir, posixPrefix = "", files = []) {
   fs.mkdirSync(destDir, { recursive: true });
-  let count = 0;
   for (const entry of fs.readdirSync(srcDir, { withFileTypes: true })) {
     if (entry.name === "node-agent") continue;
     const srcPath = path.join(srcDir, entry.name);
     const destPath = path.join(destDir, entry.name);
+    const nextPosix = `${posixPrefix}/${entry.name}`;
     if (entry.isDirectory()) {
-      count += copyTree(srcPath, destPath);
+      copyTree(srcPath, destPath, nextPosix, files);
     } else if (entry.isFile() && !entry.name.endsWith(".map")) {
       fs.copyFileSync(srcPath, destPath);
-      count += 1;
+      files.push(nextPosix);
     }
   }
-  return count;
+  return files;
 }
 
-/** 将 app/dist 暂存到 targetDir，跳过 node-agent/ 与 *.map，并写入版本元数据。 */
+/** 将 app/dist 暂存到 targetDir，跳过 node-agent/ 与 *.map，并写入版本元数据与文件清单索引。 */
 function stageWebBundle({
   fromDir = DEFAULT_FROM,
   targetDir = TARGET_DIR,
@@ -66,7 +67,7 @@ function stageWebBundle({
   }
 
   fs.rmSync(destRoot, { recursive: true, force: true });
-  const fileCount = copyTree(srcRoot, destRoot);
+  const files = copyTree(srcRoot, destRoot).sort();
   const meta = {
     version: effectiveVersion,
     buildId: `pc-${effectiveVersion}`,
@@ -76,10 +77,16 @@ function stageWebBundle({
     `${JSON.stringify(meta, null, 2)}\n`,
     "utf8",
   );
+  fs.writeFileSync(
+    path.join(destRoot, MANIFEST_NAME),
+    `${JSON.stringify(files)}\n`,
+    "utf8",
+  );
   return {
     fromDir: srcRoot,
     targetDir: destRoot,
-    fileCount: fileCount + 1,
+    fileCount: files.length + 2,
+    files,
     meta,
   };
 }
@@ -124,9 +131,9 @@ function verifyAsarWebBundle(asarPath) {
   if (!webBundle || typeof webBundle !== "object") {
     throw new Error(`ASAR 内缺少 src/web-bundle 目录：${resolved}`);
   }
-  if (!webBundle["index.html"] || !webBundle[META_NAME]) {
+  if (!webBundle["index.html"] || !webBundle[META_NAME] || !webBundle[MANIFEST_NAME]) {
     throw new Error(
-      `ASAR 内 src/web-bundle 缺少 index.html 或 ${META_NAME}：${resolved}`,
+      `ASAR 内 src/web-bundle 缺少 index.html、${META_NAME} 或 ${MANIFEST_NAME}：${resolved}`,
     );
   }
   const assets = webBundle.assets?.files;
@@ -171,4 +178,9 @@ if (require.main === module) {
   }
 }
 
-module.exports = { stageWebBundle, verifyAsarWebBundle };
+module.exports = {
+  MANIFEST_NAME,
+  META_NAME,
+  stageWebBundle,
+  verifyAsarWebBundle,
+};

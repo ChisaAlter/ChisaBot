@@ -3,6 +3,8 @@ import type { Database } from "../db/client";
 import { userRoles, users } from "../db/schema";
 
 export type ChisaBotRole = "admin" | "user";
+export type RoleTransaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
+export type RoleExecutor = Database | RoleTransaction;
 
 /**
  * Whether this address is an administrator by configuration.
@@ -37,19 +39,27 @@ export function roleForEmail(
  * inserting one. Both statements inside one transaction: between them a request arriving on another
  * process would find no role at all and be refused with a 403 that reads as a permissions bug.
  */
+export async function setRoleInTx(
+  executor: RoleExecutor,
+  userId: string,
+  role: ChisaBotRole,
+): Promise<ChisaBotRole> {
+  await executor
+    .delete(userRoles)
+    .where(and(eq(userRoles.userId, userId), ne(userRoles.role, role)));
+  await executor
+    .insert(userRoles)
+    .values({ userId, role })
+    .onConflictDoNothing();
+  return role;
+}
+
 export async function setRole(
   database: Database,
   userId: string,
   role: ChisaBotRole,
 ): Promise<ChisaBotRole> {
-  await database.transaction(async (tx) => {
-    await tx
-      .delete(userRoles)
-      .where(and(eq(userRoles.userId, userId), ne(userRoles.role, role)));
-    await tx.insert(userRoles).values({ userId, role }).onConflictDoNothing();
-  });
-
-  return role;
+  return database.transaction((tx) => setRoleInTx(tx, userId, role));
 }
 
 /**
@@ -113,4 +123,53 @@ export async function applyConfiguredAdmin(
   // Whether this sign-in is what granted it. The caller writes an audit row when it did, and a
   // returning administrator must not produce one on every sign-in.
   return !already;
+}
+
+/** Remove all mirrored roles for a disabled or deleted gateway account. */
+export async function clearRoles(
+  executor: RoleExecutor,
+  userId: string,
+): Promise<void> {
+  await executor.delete(userRoles).where(eq(userRoles.userId, userId));
+}
+
+/**
+ * Sync an existing gateway user's authoritative role within a caller-owned transaction
+ * without creating orphan `users` rows for accounts that have never visited the app.
+ */
+export async function syncExistingUserRoleInTx(
+  executor: RoleExecutor,
+  userId: string,
+  role: ChisaBotRole | null,
+): Promise<boolean> {
+  if (role === null) {
+    await clearRoles(executor, userId);
+    return true;
+  }
+  const [existing] = await executor
+    .select({ id: users.id })
+    .from(users)
+    .where(eq(users.id, userId))
+    .limit(1);
+  if (!existing) return false;
+  await setRoleInTx(executor, userId, role);
+  return true;
+}
+
+/**
+ * Sync an existing gateway user's authoritative role immediately without creating orphan `users`
+ * rows for accounts that have never visited the application yet.
+ */
+export async function syncExistingUserRole(
+  database: Database,
+  userId: string,
+  role: ChisaBotRole | null,
+): Promise<boolean> {
+  if (role === null) {
+    await clearRoles(database, userId);
+    return true;
+  }
+  return database.transaction((tx) =>
+    syncExistingUserRoleInTx(tx, userId, role),
+  );
 }

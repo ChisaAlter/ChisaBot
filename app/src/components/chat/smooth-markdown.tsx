@@ -1,6 +1,11 @@
-import { createMathPlugin } from "@streamdown/math";
-import "katex/dist/katex.min.css";
-import { type ComponentProps, memo, useContext, useMemo, useRef } from "react";
+import {
+  type ComponentProps,
+  memo,
+  useContext,
+  useMemo,
+  useRef,
+  useSyncExternalStore,
+} from "react";
 import {
   Block,
   type BlockProps,
@@ -8,6 +13,7 @@ import {
   parseMarkdownIntoBlocks,
   Streamdown,
 } from "streamdown";
+import { useExternalConnection } from "@/hooks";
 import { cjkFriendlyEmphasis } from "@/lib/chat/cjk-emphasis";
 import { escapeUnknownTags } from "@/lib/chat/escape-unknown-tags";
 import { createIncrementalBlockParser } from "@/lib/chat/incremental-blocks";
@@ -23,8 +29,56 @@ const COMPLEX_FENCE_RE = /`{4,}|~{3,}/;
 const ANCHOR_TAG_RE = /<a\s/i;
 const SEAL_MIN_CHUNK = 256;
 
-const DEFAULT_MATH_PLUGIN = createMathPlugin({ singleDollarTextMath: true });
-const DEFAULT_PLUGINS: PluginConfig = { math: DEFAULT_MATH_PLUGIN };
+const NO_MATH_PLUGINS: PluginConfig = {};
+
+let loadedMathPlugin: PluginConfig["math"] | null = null;
+let defaultMathPlugins: PluginConfig | null = null;
+let mathLoadPromise: Promise<void> | null = null;
+const mathListeners = new Set<() => void>();
+
+function subscribeMathPlugin(listener: () => void): () => void {
+  mathListeners.add(listener);
+  return () => mathListeners.delete(listener);
+}
+
+function subscribeNoop(): () => void {
+  return () => {};
+}
+
+function getMathPluginSnapshot(): PluginConfig["math"] | null {
+  return loadedMathPlugin;
+}
+
+function getNullMathPlugin(): PluginConfig["math"] | null {
+  return null;
+}
+
+function getMathPluginServerSnapshot(): PluginConfig["math"] | null {
+  return null;
+}
+
+function requestMathPlugin(): void {
+  if (loadedMathPlugin || mathLoadPromise || typeof window === "undefined") {
+    return;
+  }
+  mathLoadPromise = Promise.all([
+    import("@streamdown/math"),
+    import("katex/dist/katex.min.css"),
+  ])
+    .then(([{ createMathPlugin }]) => {
+      loadedMathPlugin = createMathPlugin({ singleDollarTextMath: true });
+      defaultMathPlugins = { math: loadedMathPlugin };
+      for (const listener of mathListeners) listener();
+    })
+    .catch(() => {
+      mathLoadPromise = null;
+    });
+}
+
+/** 仅供测试读取或验证懒加载数学插件状态。 */
+export function hasLoadedMathPlugin(): boolean {
+  return loadedMathPlugin !== null;
+}
 
 const CURRENCY_NUM_RE = /^(\d[\d,]*(?:\.\d+)?)/;
 const PROSE_WORD_RE =
@@ -99,6 +153,51 @@ function findNextSingleDollar(
   return -1;
 }
 
+function skipLinkDestination(text: string, index: number, limit: number): number {
+  if (text[index] !== "]" || text[index + 1] !== "(" || isEscapedAt(text, index)) {
+    return -1;
+  }
+  let depth = 1;
+  let j = index + 2;
+  while (j < limit && depth > 0) {
+    if (text[j] === "(" && !isEscapedAt(text, j)) depth++;
+    else if (text[j] === ")" && !isEscapedAt(text, j)) depth--;
+    j++;
+  }
+  return depth === 0 ? j : -1;
+}
+
+type FenceState = { char: string; len: number };
+
+function stepFenceLine(
+  text: string,
+  lineStart: number,
+  inFence: FenceState | null,
+): { line: string; nextIndex: number; inFence: FenceState | null } {
+  const lineEndIdx = text.indexOf("\n", lineStart);
+  const nextIndex = lineEndIdx === -1 ? text.length : lineEndIdx + 1;
+  const line = text.slice(lineStart, nextIndex);
+  const fenceMatch = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+  if (inFence) {
+    const closes =
+      fenceMatch?.[1]?.[0] === inFence.char &&
+      fenceMatch[1].length >= inFence.len &&
+      fenceMatch[2].trim() === "";
+    return { line, nextIndex, inFence: closes ? null : inFence };
+  }
+  if (
+    fenceMatch &&
+    (fenceMatch[1][0] !== "`" || !fenceMatch[2].includes("`"))
+  ) {
+    return {
+      line,
+      nextIndex,
+      inFence: { char: fenceMatch[1][0], len: fenceMatch[1].length },
+    };
+  }
+  return { line, nextIndex, inFence: null };
+}
+
 /**
  * 保护正文里的普通美元金额（如 `$100`、`商品A $100，商品B $50`、`区间 $100-$200`），
  * 避免启用 `singleDollarTextMath` 后把多个价格之间误配对成 LaTeX 公式；
@@ -108,36 +207,21 @@ export function guardCurrencyDollars(markdown: string): string {
   if (!markdown.includes("$")) return markdown;
   const out: string[] = [];
   let i = 0;
-  let inFence: { char: string; len: number } | null = null;
+  let inFence: FenceState | null = null;
   let paraLimit = paragraphEnd(markdown, 0);
 
   while (i < markdown.length) {
     const atLineStart = i === 0 || markdown[i - 1] === "\n";
     if (atLineStart) {
-      const lineEndIdx = markdown.indexOf("\n", i);
-      const lineEnd = lineEndIdx === -1 ? markdown.length : lineEndIdx + 1;
-      const line = markdown.slice(i, lineEnd);
-      const fenceMatch = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
-      if (inFence) {
-        out.push(line);
-        i = lineEnd;
-        if (
-          fenceMatch?.[1]?.[0] === inFence.char &&
-          fenceMatch[1].length >= inFence.len &&
-          fenceMatch[2].trim() === ""
-        ) {
-          inFence = null;
+      const wasInFence = inFence !== null;
+      const step = stepFenceLine(markdown, i, inFence);
+      if (wasInFence || step.inFence !== null) {
+        inFence = step.inFence;
+        out.push(step.line);
+        i = step.nextIndex;
+        if (wasInFence && inFence === null) {
           paraLimit = paragraphEnd(markdown, i);
         }
-        continue;
-      }
-      if (
-        fenceMatch &&
-        (fenceMatch[1][0] !== "`" || !fenceMatch[2].includes("`"))
-      ) {
-        inFence = { char: fenceMatch[1][0], len: fenceMatch[1].length };
-        out.push(line);
-        i = lineEnd;
         continue;
       }
       if (i >= paraLimit) {
@@ -155,19 +239,11 @@ export function guardCurrencyDollars(markdown: string): string {
       }
     }
 
-    if (ch === "]" && markdown[i + 1] === "(" && !isEscapedAt(markdown, i)) {
-      let depth = 1;
-      let j = i + 2;
-      while (j < paraLimit && depth > 0) {
-        if (markdown[j] === "(" && !isEscapedAt(markdown, j)) depth++;
-        else if (markdown[j] === ")" && !isEscapedAt(markdown, j)) depth--;
-        j++;
-      }
-      if (depth === 0) {
-        out.push(markdown.slice(i, j));
-        i = j;
-        continue;
-      }
+    const linkEnd = skipLinkDestination(markdown, i, paraLimit);
+    if (linkEnd !== -1) {
+      out.push(markdown.slice(i, linkEnd));
+      i = linkEnd;
+      continue;
     }
 
     if (ch === "$" && !isEscapedAt(markdown, i)) {
@@ -254,6 +330,67 @@ export function guardCurrencyDollars(markdown: string): string {
     i++;
   }
   return out.join("");
+}
+
+/**
+ * 判断预处理后的 Markdown 是否包含真实 LaTeX 数学语法（`$$...$$` 或正文中成对的 `$...$`）。
+ * 跳过围栏代码块、行内反引号、Markdown 链接目标以及被 `guardCurrencyDollars` 转义的 `\$`。
+ */
+export function containsMathSyntax(markdown: string): boolean {
+  if (!markdown.includes("$")) return false;
+  let i = 0;
+  let inFence: FenceState | null = null;
+  let paraLimit = paragraphEnd(markdown, 0);
+
+  while (i < markdown.length) {
+    const atLineStart = i === 0 || markdown[i - 1] === "\n";
+    if (atLineStart) {
+      const wasInFence = inFence !== null;
+      const step = stepFenceLine(markdown, i, inFence);
+      if (wasInFence || step.inFence !== null) {
+        inFence = step.inFence;
+        i = step.nextIndex;
+        if (wasInFence && inFence === null) {
+          paraLimit = paragraphEnd(markdown, i);
+        }
+        continue;
+      }
+      if (i >= paraLimit) {
+        paraLimit = paragraphEnd(markdown, i);
+      }
+    }
+
+    const ch = markdown[i];
+    if (ch === "`" && !isEscapedAt(markdown, i)) {
+      const codeEnd = skipInlineCode(markdown, i, paraLimit);
+      if (codeEnd !== -1) {
+        i = codeEnd;
+        continue;
+      }
+    }
+
+    const linkEnd = skipLinkDestination(markdown, i, paraLimit);
+    if (linkEnd !== -1) {
+      i = linkEnd;
+      continue;
+    }
+
+    if (ch === "$" && !isEscapedAt(markdown, i)) {
+      if (markdown[i + 1] === "$") {
+        return true;
+      }
+      const closeIdx = findNextSingleDollar(markdown, i + 1, paraLimit);
+      if (
+        closeIdx !== -1 &&
+        markdown.slice(i + 1, closeIdx).trim().length > 0
+      ) {
+        return true;
+      }
+    }
+
+    i++;
+  }
+  return false;
 }
 
 export function preprocessMarkdownText(
@@ -374,7 +511,10 @@ export function CachedBlock(props: BlockProps) {
   return (
     <Block
       {...props}
-      rehypePlugins={withMdCache(props.rehypePlugins, !growingTail)}
+      rehypePlugins={withMdCache(
+        props.rehypePlugins,
+        !growingTail && !tail?.mathPending,
+      )}
     />
   );
 }
@@ -394,10 +534,6 @@ export const SmoothStreamdown = memo(function SmoothStreamdown({
   children: string;
   streaming?: boolean;
 }) {
-  const mergedPlugins = useMemo(
-    () => (plugins ? { ...DEFAULT_PLUGINS, ...plugins } : DEFAULT_PLUGINS),
-    [plugins],
-  );
   const shown = useSmoothText(children ?? "", streaming !== false);
   // 正文里的 Vec<String>、Option<T> 不是 HTML：先转义成文字，免得被当未知标签丢掉（escape-unknown-tags.ts）。
   // 工作区文件链接换成这个机器人的下载地址（§101）；在看的就是这个机器人的对话。
@@ -424,6 +560,33 @@ export const SmoothStreamdown = memo(function SmoothStreamdown({
     }
     return incPreprocessRef.current(shown, bot, origin, true);
   }, [shown, bot, origin, isLive]);
+  const callerMath = plugins?.math;
+  const needsMath = useMemo(
+    () => !callerMath && containsMathSyntax(processed),
+    [callerMath, processed],
+  );
+  const dynamicMathPlugin = useSyncExternalStore(
+    needsMath ? subscribeMathPlugin : subscribeNoop,
+    needsMath ? getMathPluginSnapshot : getNullMathPlugin,
+    getMathPluginServerSnapshot,
+  );
+  const mathPending = needsMath && !dynamicMathPlugin;
+  tail.current.mathPending = mathPending;
+  useExternalConnection(mathPending, () => {
+    requestMathPlugin();
+  });
+  const activeMath = callerMath ?? (needsMath ? dynamicMathPlugin : undefined);
+  const mergedPlugins = useMemo(() => {
+    if (!plugins) {
+      return activeMath && defaultMathPlugins && activeMath === loadedMathPlugin
+        ? defaultMathPlugins
+        : activeMath
+          ? { math: activeMath }
+          : NO_MATH_PLUGINS;
+    }
+    if (plugins.math || !activeMath) return plugins;
+    return { ...plugins, math: activeMath };
+  }, [plugins, activeMath]);
   const incRef = useRef<ReturnType<typeof createIncrementalBlockParser> | null>(
     null,
   );

@@ -100,6 +100,13 @@ function AccountsPage() {
   const refresh = () =>
     queryClient.invalidateQueries({ queryKey: accountKeys.all });
 
+  function notifyAccountSync(message: string, synced: boolean) {
+    if (synced) {
+      toast.success(message);
+      return;
+    }
+    toast.info(`${message}，应用侧权限同步重试中`);
+  }
   async function toggle(account: GatewayAccount) {
     if (!account.disabled) {
       const ok = await confirmDialog({
@@ -112,12 +119,13 @@ function AccountsPage() {
       if (!ok) return;
     }
     try {
-      await setAccountDisabled(account.id, !account.disabled);
+      const result = await setAccountDisabled(account.id, !account.disabled);
       await refresh();
-      toast.success(
+      notifyAccountSync(
         account.disabled
           ? `已恢复「${account.displayName}」`
           : `已停用「${account.displayName}」`,
+        result.synced,
       );
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "操作失败");
@@ -138,12 +146,13 @@ function AccountsPage() {
     });
     if (!ok) return;
     try {
-      await setAccountRole(account.id, nextRole);
+      const result = await setAccountRole(account.id, nextRole);
       await refresh();
-      toast.success(
+      notifyAccountSync(
         nextRole === "admin"
           ? `已将「${account.displayName}」设为管理员`
           : `已将「${account.displayName}」改为普通成员`,
+        result.synced,
       );
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "操作失败");
@@ -179,9 +188,9 @@ function AccountsPage() {
     });
     if (!ok) return;
     try {
-      await deleteAccount(account.id);
+      const result = await deleteAccount(account.id);
       await refresh();
-      toast.success(`已删除「${account.displayName}」`);
+      notifyAccountSync(`已删除「${account.displayName}」`, result.synced);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "删除失败");
     }

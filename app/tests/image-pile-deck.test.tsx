@@ -89,7 +89,7 @@ describe("ImagePile, LinkCardStack, and JsonRenderSurface media deck", () => {
     GlobalRegistrator.unregister();
   });
 
-  test("ImagePile renders captioned images with sibling external links and opens Lightbox directly on click", () => {
+  test("ImagePile renders captioned images with sibling external links and opens Lightbox directly on click", async () => {
     const view = render(
       <ImagePile
         images={[
@@ -129,7 +129,7 @@ describe("ImagePile, LinkCardStack, and JsonRenderSurface media deck", () => {
     expect(links[0]?.closest(".rp-pile-item")).not.toBeNull();
 
     fireEvent.click(view.getByLabelText("查看第 2 张图片（共 3 张）"));
-    const dialog = view.getByRole("dialog");
+    const dialog = await view.findByRole("dialog");
     expect(
       dialog.querySelector("img.rp-lightbox-img")?.getAttribute("src"),
     ).toBe("/api/chat-files/cf_2");

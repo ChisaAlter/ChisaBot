@@ -62,10 +62,6 @@ const sleep = (ms: number) => new Promise((resolve) => window.setTimeout(resolve
 
 let running = false;
 
-export function isPageLoaderOpen() {
-  return running;
-}
-
 export function runWithPageLoader<T>(
   options: string | PageLoaderOptions,
   fn: (control: PageLoaderControl) => Promise<T>,

@@ -14,13 +14,7 @@ export type ApprovalRuleInput = {
   scope: string;
   behaviour: RuleBehaviour;
 };
-export type ApprovalRuleRow = ApprovalRuleInput & { id: string };
-export const BEHAVIOUR_LABELS: Record<RuleBehaviour, string> = {
-  allow: "直接执行，无需询问",
-  pre_approved: "预先授权后执行",
-  ask: "执行前询问",
-  hand_off: "交给你处理",
-};
+type ApprovalRuleRow = ApprovalRuleInput & { id: string };
 export type ApprovalInboxData = {
   enabled: boolean;
   requests: {
@@ -117,50 +111,6 @@ export const decideApproval = (id: string, decision: ApprovalDecision) =>
     body: { decision },
     fallback: "您的决定无法保存。",
   });
-export const revokeApprovalRule = (id: string) =>
-  client(`/api/approvals/rules/${encodeURIComponent(id)}`, {
-    method: "DELETE",
-    fallback: "权限无法撤销。",
-  });
-export const setApprovalEnabled = (enabled: boolean) =>
-  setApprovalPreferences({ enabled });
-export const setApprovalPreferences = (input: {
-  enabled?: boolean;
-  autoReview?: boolean;
-  hostCommands?: HostCommandPolicy;
-}) =>
-  client("/api/approvals/preferences", {
-    method: "PATCH",
-    body: input,
-    fallback: "您的审批偏好无法保存。",
-  });
-export const createApprovalRule = (input: ApprovalRuleInput) =>
-  client("/api/approvals/rules", {
-    method: "POST",
-    body: input,
-    fallback: "规则无法保存。",
-  });
-export const setTeamApprovalSettings = (input: {
-  enforceAutoReview?: boolean;
-  customRulesEnabled?: boolean;
-  hostCommandsCap?: HostCommandPolicy;
-}) =>
-  client("/api/approvals/team", {
-    method: "PATCH",
-    body: input,
-    fallback: "团队设置无法保存。",
-  });
-export const createTeamApprovalRule = (input: ApprovalRuleInput) =>
-  client("/api/approvals/team/rules", {
-    method: "POST",
-    body: input,
-    fallback: "团队规则无法保存。",
-  });
-export const revokeTeamApprovalRule = (id: string) =>
-  client(`/api/approvals/team/rules/${encodeURIComponent(id)}`, {
-    method: "DELETE",
-    fallback: "团队规则无法移除。",
-  });
 export const answerPersonQuestion = (
   id: string,
   response: string,
@@ -179,22 +129,4 @@ export const dismissPersonQuestion = (id: string) =>
   client(`/api/approvals/questions/${encodeURIComponent(id)}/dismiss`, {
     method: "POST",
     fallback: "这个问题无法关闭。",
-  });
-export const updateApprovalRule = (
-  id: string,
-  input: Partial<ApprovalRuleInput>,
-) =>
-  client(`/api/approvals/rules/${encodeURIComponent(id)}`, {
-    method: "PATCH",
-    body: input,
-    fallback: "规则无法更改。",
-  });
-export const updateTeamApprovalRule = (
-  id: string,
-  input: Partial<ApprovalRuleInput>,
-) =>
-  client(`/api/approvals/team/rules/${encodeURIComponent(id)}`, {
-    method: "PATCH",
-    body: input,
-    fallback: "团队规则无法更改。",
   });

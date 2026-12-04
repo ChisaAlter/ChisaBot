@@ -76,6 +76,10 @@ import type { PolicyStore } from "./computer/policy-store";
 import { createComputerRoutes } from "./computer/routes";
 import { configuredAuthProviders, type DeploymentConfig } from "./config";
 import {
+  setVerifiedConversationContext,
+  type VerifiedConversationContext,
+} from "./conversations/request-context";
+import {
   type CredentialAdminService,
   type CredentialInput,
   CredentialRefusedError,
@@ -1322,6 +1326,10 @@ export function createApp(
         const request = context.req.raw;
         const localResponse = await localBackend.handle(request, actor.id);
         if (localResponse) return localResponse;
+        const verified: VerifiedConversationContext = {
+          actor: { id: actor.id, role: actor.role },
+        };
+        setVerifiedConversationContext(request, verified);
         const action = runtimeRun(context.req.path);
         // The SDK routes by its final nonempty segments, including nested paths and repeated or
         // trailing slashes. The owner check must recognize every spelling that reaches stop.
@@ -1351,13 +1359,18 @@ export function createApp(
             ) {
               return context.json({ error: "That Bot is not available." }, 404);
             }
-            const body = await request
-              .clone()
-              .json()
-              .catch(() => null);
-            const threadId = stop
-              ? decodeURIComponent(stop.threadId)
-              : body?.threadId;
+            let threadId: unknown;
+            if (stop) {
+              threadId = decodeURIComponent(stop.threadId);
+            } else {
+              const body = await request
+                .clone()
+                .json()
+                .catch(() => null);
+              verified.hasParsedBody = true;
+              verified.parsedBody = body;
+              threadId = body?.threadId;
+            }
             if (
               typeof threadId !== "string" ||
               !threadId.trim() ||
@@ -1374,6 +1387,11 @@ export function createApp(
                 userId: actor.id,
                 agentId,
               });
+              verified.ensuredThread = {
+                threadId,
+                userId: actor.id,
+                agentId,
+              };
             } else {
               const thread = await localBackend.client.getThread({
                 threadId,
@@ -1381,6 +1399,13 @@ export function createApp(
               });
               if (thread.agentId !== agentId) {
                 return context.json({ error: "Thread access denied." }, 404);
+              }
+              if (stop) {
+                verified.verifiedStopThread = {
+                  threadId,
+                  userId: actor.id,
+                  agentId,
+                };
               }
             }
           } catch (error) {

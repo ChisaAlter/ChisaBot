@@ -9,15 +9,6 @@
 
 import { z } from "zod";
 
-export const USER_FORM_FIELD_TYPES = [
-  "text",
-  "textarea",
-  "select",
-  "multiselect",
-  "confirm",
-] as const;
-export type UserFormFieldType = (typeof USER_FORM_FIELD_TYPES)[number];
-
 const fieldBase = {
   /** 字段 id——答案键，同一表单内唯一。 */
   id: z.string().min(1).max(80),

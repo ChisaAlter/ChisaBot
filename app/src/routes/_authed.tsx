@@ -1,4 +1,5 @@
 import { createFileRoute, redirect } from "@tanstack/react-router";
+import { MotionConfig } from "motion/react";
 import { AccountDialogsHost } from "../components/layout/account-dialogs";
 import { AuthedShell } from "../components/layout/authed-shell";
 import { AfterIdle, lazyPart } from "../components/ui/lazy-part";
@@ -54,7 +55,7 @@ export const Route = createFileRoute("/_authed")({
   // area), not at the root: the runtime endpoint requires a session, so a provider above the sign-in
   // gate would open a run for a visitor who has not signed in yet.
   component: () => (
-    <>
+    <MotionConfig reducedMotion="user">
       <AppHotkeys />
       <AccountDialogsHost />
       <AuthedShell />
@@ -63,6 +64,6 @@ export const Route = createFileRoute("/_authed")({
         <ScheduleNotifier />
         <ProfileSetupGate />
       </AfterIdle>
-    </>
+    </MotionConfig>
   ),
 });

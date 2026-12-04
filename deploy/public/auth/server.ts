@@ -245,12 +245,18 @@ export type Principal = {
   name: string;
   role: "admin" | "user";
   builtin: boolean;
+  version?: number;
 };
 
 /** 签名身份（应用 server/src/auth/gateway-identity.ts 里有对应的验签；格式改动要两边一起改）。 */
 export function signIdentity(
   secret: string,
-  principal: { id: string; name: string; role: "admin" | "user" },
+  principal: {
+    id: string;
+    name: string;
+    role: "admin" | "user";
+    version?: number;
+  },
   now = Date.now(),
 ): string {
   // j = 一次性随机数：应用在有效期内只认一次，截获的头不能重放（审计 #5）。
@@ -259,6 +265,7 @@ export function signIdentity(
       u: principal.id,
       n: principal.name,
       r: principal.role,
+      ...(principal.version !== undefined ? { v: principal.version } : {}),
       t: now,
       j: randomBytes(16).toString("base64url"),
     }),
@@ -353,12 +360,34 @@ export function createAuthApp(config: AuthConfig) {
   db.exec(`CREATE TABLE IF NOT EXISTS accounts (
     id TEXT PRIMARY KEY, username TEXT NOT NULL, username_key TEXT NOT NULL UNIQUE, display_name TEXT NOT NULL,
     password_hash TEXT NOT NULL, role TEXT NOT NULL CHECK (role IN ('admin','user')), disabled INTEGER NOT NULL DEFAULT 0,
+    role_version INTEGER NOT NULL DEFAULT 1,
     created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, last_login_at INTEGER
   ); CREATE TABLE IF NOT EXISTS invites (
     token_hash TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('invite','reset')), account_id TEXT,
     role TEXT NOT NULL DEFAULT 'user', note TEXT, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,
     used_at INTEGER, used_by TEXT
   );`);
+  const accountColumns = new Set(
+    (db.query("PRAGMA table_info(accounts)").all() as { name: string }[]).map(
+      (column) => column.name,
+    ),
+  );
+  if (!accountColumns.has("role_version"))
+    db.exec(
+      "ALTER TABLE accounts ADD COLUMN role_version INTEGER NOT NULL DEFAULT 1",
+    );
+  db.exec(`CREATE TABLE IF NOT EXISTS account_role_versions (
+    user_id TEXT PRIMARY KEY,
+    version INTEGER NOT NULL
+  ); CREATE TABLE IF NOT EXISTS role_sync_outbox (
+    user_id TEXT PRIMARY KEY,
+    role TEXT,
+    version INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );`);
+  db.exec(
+    "INSERT OR IGNORE INTO account_role_versions (user_id, version) SELECT id, role_version FROM accounts",
+  );
   if (config.databasePath !== ":memory:") chmodSync(config.databasePath, 0o600);
   let inFlight = 0;
   let cleanedAt = -Infinity;
@@ -406,6 +435,7 @@ export function createAuthApp(config: AuthConfig) {
     password_hash: string;
     role: "admin" | "user";
     disabled: number;
+    role_version: number;
     created_at: number;
     updated_at: number;
     last_login_at: number | null;
@@ -423,6 +453,7 @@ export function createAuthApp(config: AuthConfig) {
     name: row.display_name,
     role: row.role,
     builtin: false,
+    version: row.role_version,
   });
   function account(id: string): AccountRow | null {
     return db
@@ -491,6 +522,208 @@ export function createAuthApp(config: AuthConfig) {
       identityKnown?.ok === true && now() - identityKnown.at < DEVICE_GRACE_MS
     );
   }
+  const accountSyncLocks = new Map<string, Promise<void>>();
+  const lastIssuedVersion = new Map<string, number>();
+  function withAccountLock<T>(
+    id: string,
+    operation: () => Promise<T>,
+  ): Promise<T> {
+    const prior = accountSyncLocks.get(id) ?? Promise.resolve();
+    const task = prior.then(operation, operation);
+    const tail = task.then(
+      () => {
+        if (accountSyncLocks.get(id) === tail) accountSyncLocks.delete(id);
+      },
+      () => {
+        if (accountSyncLocks.get(id) === tail) accountSyncLocks.delete(id);
+      },
+    );
+    accountSyncLocks.set(id, tail);
+    return task;
+  }
+  function nextAccountVersion(id: string, currentVersion: number): number {
+    const persisted = db
+      .query("SELECT version FROM account_role_versions WHERE user_id = ?")
+      .get(id) as { version: number } | null;
+    const next =
+      Math.max(
+        currentVersion,
+        persisted?.version ?? 0,
+        lastIssuedVersion.get(id) ?? 0,
+      ) + 1;
+    lastIssuedVersion.set(id, next);
+    return next;
+  }
+  function shouldSyncRoleToApp(userId: string): boolean {
+    if (!multi || !config.identitySecret || userId === adminUserId)
+      return false;
+    if (config.skipAppIdentityCheck && !config.appFetch && !config.appUrl)
+      return false;
+    return true;
+  }
+  /** 账号角色变更/停用/删除已先落盘 SQLite，再带版本号推送应用确认；仅认匹配版本的确定应答。 */
+  async function syncRoleToApp(
+    userId: string,
+    role: "admin" | "user" | null,
+    version: number,
+  ): Promise<
+    { ok: true; currentVersion: number } | { ok: false; error: string }
+  > {
+    const secret = config.identitySecret;
+    if (!multi || !secret || !shouldSyncRoleToApp(userId)) {
+      return { ok: true, currentVersion: version };
+    }
+    try {
+      const response = await appFetch(
+        `${appUrl}/api/internal/gateway/account-role`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-ChisaBot-Local-Caller": secret,
+          },
+          body: JSON.stringify({ userId, role, version }),
+          signal: AbortSignal.timeout(3000),
+        },
+      );
+      const body = (await response.json().catch(() => null)) as {
+        ok?: unknown;
+        applied?: unknown;
+        version?: unknown;
+        currentVersion?: unknown;
+      } | null;
+      if (
+        response.status === 200 &&
+        body?.ok === true &&
+        body.applied === true &&
+        body.version === version
+      ) {
+        return { ok: true, currentVersion: version };
+      }
+      if (
+        response.status === 409 &&
+        typeof body?.currentVersion === "number" &&
+        Number.isInteger(body.currentVersion) &&
+        body.currentVersion > version
+      ) {
+        return { ok: true, currentVersion: body.currentVersion };
+      }
+      console.warn(
+        JSON.stringify({
+          type: "gateway-role-sync-rejected",
+          userId,
+          role,
+          version,
+          status: response.status,
+          currentVersion: body?.currentVersion ?? null,
+        }),
+      );
+      return { ok: false, error: `HTTP ${response.status}` };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.warn(
+        JSON.stringify({
+          type: "gateway-role-sync-failed",
+          userId,
+          role,
+          version,
+          error: message,
+        }),
+      );
+      return { ok: false, error: message };
+    }
+  }
+  type OutboxRow = {
+    user_id: string;
+    role: "admin" | "user" | null;
+    version: number;
+    updated_at: number;
+  };
+  let outboxTimer: ReturnType<typeof setTimeout> | null = null;
+  function clearOutboxTimer() {
+    if (outboxTimer !== null) {
+      clearTimeout(outboxTimer);
+      outboxTimer = null;
+    }
+  }
+  function scheduleOutboxRetry(delayMs = 2000) {
+    if (closed || outboxTimer !== null) return;
+    const pending = db.query("SELECT 1 FROM role_sync_outbox LIMIT 1").get();
+    if (!pending) return;
+    outboxTimer = setTimeout(() => {
+      outboxTimer = null;
+      if (closed) return;
+      void flushRoleSyncOutbox().catch(() => {});
+    }, delayMs);
+    outboxTimer.unref();
+  }
+  async function pushOutboxEntry(
+    userId: string,
+    role: "admin" | "user" | null,
+    version: number,
+  ): Promise<boolean> {
+    const synced = await syncRoleToApp(userId, role, version);
+    if (closed) return synced.ok;
+    if (synced.ok) {
+      db.query(
+        "DELETE FROM role_sync_outbox WHERE user_id = ? AND version <= ?",
+      ).run(userId, synced.currentVersion);
+      return true;
+    }
+    scheduleOutboxRetry();
+    return false;
+  }
+  let flushingOutbox: Promise<{ flushed: number; remaining: number }> | null =
+    null;
+  async function flushRoleSyncOutbox(
+    targetUserId?: string,
+  ): Promise<{ flushed: number; remaining: number }> {
+    if (closed) return { flushed: 0, remaining: 0 };
+    if (flushingOutbox && targetUserId === undefined) return flushingOutbox;
+    const run = async () => {
+      if (closed) return { flushed: 0, remaining: 0 };
+      const rows = (
+        targetUserId !== undefined
+          ? db
+              .query(
+                "SELECT user_id, role, version, updated_at FROM role_sync_outbox WHERE user_id = ?",
+              )
+              .all(targetUserId)
+          : db
+              .query(
+                "SELECT user_id, role, version, updated_at FROM role_sync_outbox ORDER BY updated_at ASC",
+              )
+              .all()
+      ) as OutboxRow[];
+      let flushed = 0;
+      for (const entry of rows) {
+        if (closed) break;
+        const done = await withAccountLock(entry.user_id, async () => {
+          if (closed) return false;
+          const current = db
+            .query(
+              "SELECT user_id, role, version, updated_at FROM role_sync_outbox WHERE user_id = ?",
+            )
+            .get(entry.user_id) as OutboxRow | null;
+          if (!current) return false;
+          return pushOutboxEntry(current.user_id, current.role, current.version);
+        });
+        if (done) flushed += 1;
+      }
+      if (closed) return { flushed, remaining: 0 };
+      const remRow = db
+        .query("SELECT count(*) AS n FROM role_sync_outbox")
+        .get() as { n: number };
+      if (remRow.n > 0) scheduleOutboxRetry();
+      return { flushed, remaining: remRow.n };
+    };
+    if (targetUserId !== undefined) return run();
+    flushingOutbox = run().finally(() => {
+      flushingOutbox = null;
+    });
+    return flushingOutbox;
+  }
+  scheduleOutboxRetry(250);
   /** 这个请求是谁（会话有效时）；否则 null。 */
   async function authenticated(request: Request): Promise<Principal | null> {
     const token = sessionToken(request);
@@ -1048,41 +1281,117 @@ export function createAuthApp(config: AuthConfig) {
             inFlight--;
           }
         }
-        // Hashing yields to other requests. Apply the validated update together only if the
-        // account still exists; a rejected request must not partially change its permissions.
-        const updated = db.transaction(() => {
-          const current = account(id);
-          if (!current) return null;
-          if (body.disabled !== undefined)
-            db.query(
-              "UPDATE accounts SET disabled = ?, updated_at = ? WHERE id = ?",
-            ).run(body.disabled ? 1 : 0, now(), id);
-          if (body.role !== undefined)
-            db.query(
-              "UPDATE accounts SET role = ?, updated_at = ? WHERE id = ?",
-            ).run(body.role as string, now(), id);
-          if (hash !== undefined)
-            db.query(
-              "UPDATE accounts SET password_hash = ?, updated_at = ? WHERE id = ?",
-            ).run(hash, now(), id);
-          if (body.disabled === true || hash !== undefined)
-            db.query("DELETE FROM sessions WHERE user_id = ?").run(id);
-          if (body.displayName !== undefined)
-            db.query(
-              "UPDATE accounts SET display_name = ?, updated_at = ? WHERE id = ?",
-            ).run(cleanName(body.displayName, current.username), now(), id);
-          return account(id);
-        })();
-        if (!updated) return json({ ok: false, error: "账号不存在。" }, 404);
-        return json({ ok: true, account: accountView(updated) });
+        // Hashing yields to other requests. Commit SQLite role_version + outbox FIRST, then push
+        // to the app so the app never activates a higher-privilege grant before the gateway commits.
+        return withAccountLock(id, async () => {
+          const preCheck = account(id);
+          if (!preCheck) return json({ ok: false, error: "账号不存在。" }, 404);
+          const roleChanged =
+            body.role !== undefined || body.disabled !== undefined;
+          let nextVersion: number | undefined;
+          let targetRole: "admin" | "user" | null = null;
+          const willSyncToApp = roleChanged && shouldSyncRoleToApp(id);
+          const updated = db.transaction(() => {
+            const current = account(id);
+            if (!current) return null;
+            const updatedAt = now();
+            if (roleChanged) {
+              nextVersion = nextAccountVersion(id, current.role_version);
+              const nextDisabled =
+                body.disabled !== undefined
+                  ? Boolean(body.disabled)
+                  : Boolean(current.disabled);
+              const nextRole =
+                (body.role as "admin" | "user" | undefined) ?? current.role;
+              targetRole = nextDisabled ? null : nextRole;
+              db.query(
+                "INSERT INTO account_role_versions (user_id, version) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET version = excluded.version",
+              ).run(id, nextVersion);
+              if (willSyncToApp) {
+                db.query(
+                  "INSERT INTO role_sync_outbox (user_id, role, version, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET role = excluded.role, version = excluded.version, updated_at = excluded.updated_at",
+                ).run(id, targetRole, nextVersion, updatedAt);
+              }
+            }
+            if (body.disabled !== undefined)
+              db.query(
+                "UPDATE accounts SET disabled = ?, updated_at = ? WHERE id = ?",
+              ).run(body.disabled ? 1 : 0, updatedAt, id);
+            if (body.role !== undefined)
+              db.query(
+                "UPDATE accounts SET role = ?, updated_at = ? WHERE id = ?",
+              ).run(body.role as string, updatedAt, id);
+            if (nextVersion !== undefined)
+              db.query(
+                "UPDATE accounts SET role_version = ?, updated_at = ? WHERE id = ?",
+              ).run(nextVersion, updatedAt, id);
+            if (hash !== undefined)
+              db.query(
+                "UPDATE accounts SET password_hash = ?, updated_at = ? WHERE id = ?",
+              ).run(hash, updatedAt, id);
+            if (body.disabled === true || hash !== undefined)
+              db.query("DELETE FROM sessions WHERE user_id = ?").run(id);
+            if (body.displayName !== undefined)
+              db.query(
+                "UPDATE accounts SET display_name = ?, updated_at = ? WHERE id = ?",
+              ).run(cleanName(body.displayName, current.username), updatedAt, id);
+            return account(id);
+          })();
+          if (!updated) return json({ ok: false, error: "账号不存在。" }, 404);
+          if (willSyncToApp && nextVersion !== undefined) {
+            const acked = await pushOutboxEntry(id, targetRole, nextVersion);
+            if (!acked) {
+              return json(
+                {
+                  ok: true,
+                  account: accountView(updated),
+                  synced: false,
+                },
+                202,
+              );
+            }
+            return json({
+              ok: true,
+              account: accountView(updated),
+              synced: true,
+            });
+          }
+          return json({ ok: true, account: accountView(updated) });
+        });
       }
       if (rest.length === 2 && method === "DELETE") {
-        db.transaction(() => {
-          db.query("DELETE FROM sessions WHERE user_id = ?").run(id);
-          db.query("DELETE FROM invites WHERE account_id = ?").run(id);
-          db.query("DELETE FROM accounts WHERE id = ?").run(id);
-        })();
-        return json({ ok: true });
+        return withAccountLock(id, async () => {
+          const current = account(id);
+          if (!current) return json({ ok: false, error: "账号不存在。" }, 404);
+          const nextVersion = nextAccountVersion(id, current.role_version);
+          const willSyncToApp = shouldSyncRoleToApp(id);
+          const deleted = db.transaction(() => {
+            const existing = account(id);
+            if (!existing) return false;
+            const deletedAt = now();
+            db.query("DELETE FROM sessions WHERE user_id = ?").run(id);
+            db.query("DELETE FROM invites WHERE account_id = ?").run(id);
+            db.query("DELETE FROM accounts WHERE id = ?").run(id);
+            db.query(
+              "INSERT INTO account_role_versions (user_id, version) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET version = excluded.version",
+            ).run(id, nextVersion);
+            if (willSyncToApp) {
+              db.query(
+                "INSERT INTO role_sync_outbox (user_id, role, version, updated_at) VALUES (?, NULL, ?, ?) ON CONFLICT(user_id) DO UPDATE SET role = NULL, version = excluded.version, updated_at = excluded.updated_at",
+              ).run(id, nextVersion, deletedAt);
+            }
+            return true;
+          })();
+          if (!deleted) return json({ ok: false, error: "账号不存在。" }, 404);
+          if (willSyncToApp) {
+            const acked = await pushOutboxEntry(id, null, nextVersion);
+            if (!acked) {
+              return json({ ok: true, synced: false }, 202);
+            }
+            return json({ ok: true, synced: true });
+          }
+          return json({ ok: true });
+        });
       }
       if (rest.length === 3 && rest[2] === "reset" && method === "POST") {
         db.query(
@@ -1269,6 +1578,14 @@ export function createAuthApp(config: AuthConfig) {
       if (path === "/_internal/check" && request.method === "GET") {
         const principal = await authenticated(request);
         if (!principal) return unauthorized();
+        if (multi) {
+          const pendingOutbox = db
+            .query("SELECT 1 FROM role_sync_outbox WHERE user_id = ? LIMIT 1")
+            .get(principal.id);
+          if (pendingOutbox) {
+            void flushRoleSyncOutbox(principal.id).catch(() => {});
+          }
+        }
         // Magpie 等只给管理员的入口：nginx 在 auth_request 上加 X-ChisaBot-Require-Role: admin。
         if (
           request.headers.get("X-ChisaBot-Require-Role") === "admin" &&
@@ -1493,10 +1810,12 @@ export function createAuthApp(config: AuthConfig) {
   }
   return {
     fetch,
+    flushRoleSyncOutbox,
     close: () => {
       if (closed) return;
       closed = true;
       clearInterval(cleanTimer);
+      clearOutboxTimer();
       db.close();
     },
   };

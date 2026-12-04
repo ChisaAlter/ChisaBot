@@ -30,6 +30,52 @@ function pathApi(platform = process.platform) {
   return platform === "win32" ? path.win32 : path.posix;
 }
 
+function hasControlChar(value) {
+  const text = typeof value === "string" ? value : String(value ?? "");
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) return true;
+  }
+  return false;
+}
+
+function normalizePathSlashes(rawPath) {
+  return String(rawPath || "")
+    .split(path.sep)
+    .join("/")
+    .split("\\")
+    .join("/");
+}
+
+/**
+ * 抗符号链接与 TOCTOU 同步严格读取配置文件（非 Windows 强制 0600 权限）。
+ * @param {string} filePath
+ * @returns {string}
+ */
+function readConfigFileStrictSync(filePath) {
+  const before = fs.lstatSync(filePath, { bigint: true });
+  if (before.isSymbolicLink() || !before.isFile()) {
+    throw new Error("拒绝读取非普通文件或符号链接的配置文件。");
+  }
+  if (process.platform !== "win32" && (Number(before.mode) & 0o777) !== 0o600) {
+    throw new Error("配置文件权限不是 0600，已拒绝读取。");
+  }
+  const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0);
+  const fd = fs.openSync(filePath, flags);
+  try {
+    const info = fs.fstatSync(fd, { bigint: true });
+    if (before.dev !== info.dev || before.ino !== info.ino || !info.isFile()) {
+      throw new Error("配置文件在打开期间发生变动，已拒绝读取。");
+    }
+    if (process.platform !== "win32" && (Number(info.mode) & 0o777) !== 0o600) {
+      throw new Error("配置文件句柄权限不是 0600，已拒绝读取。");
+    }
+    return fs.readFileSync(fd, "utf8");
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 function foldPath(targetPath, platform = process.platform) {
   return platform === "win32" ? targetPath.toLowerCase() : targetPath;
 }
@@ -640,6 +686,10 @@ function hardenFilePermissionsSync(filePath, mode = 0o600, opts = {}) {
 
 module.exports = {
   SafeFsError,
+  pathApi,
+  hasControlChar,
+  normalizePathSlashes,
+  readConfigFileStrictSync,
   isWithinDir,
   isTransientRenameError,
   renameWithRetry,

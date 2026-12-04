@@ -1,26 +1,14 @@
-import { useState, useSyncExternalStore } from "react";
+import { useState } from "react";
 import { useIntersectionObserver } from "@/hooks";
 import { useKeptVisible } from "@/lib/kept-visible";
+import { isPageVisible, useDocumentVisible } from "@/lib/page-visibility";
 
-export function currentPageVisible(): boolean {
-  if (typeof document === "undefined") return true;
-  return document.visibilityState !== "hidden" && !document.hidden;
-}
-
-function subscribePageVisibility(onStoreChange: () => void): () => void {
-  if (typeof document === "undefined") return () => {};
-  document.addEventListener("visibilitychange", onStoreChange);
-  return () => document.removeEventListener("visibilitychange", onStoreChange);
-}
+export const currentPageVisible = isPageVisible;
 
 /** 页面在前台，且这块没被外壳藏起来（留着的聊天 / 右栏，DESIGN.md §98.3）。 */
 export function usePageVisible(): boolean {
   const kept = useKeptVisible();
-  const visible = useSyncExternalStore(
-    subscribePageVisibility,
-    currentPageVisible,
-    () => true,
-  );
+  const visible = useDocumentVisible();
 
   return visible && kept;
 }

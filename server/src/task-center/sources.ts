@@ -81,14 +81,6 @@ const configs = {
   webhook: z.object({}).strict(),
 };
 
-/** Validate before persisting a source if the caller supports a configuration hook. */
-export function validateTaskSourceConfig(
-  kind: TaskCenterSource["kind"],
-  config: Record<string, unknown>,
-) {
-  return configs[kind].parse(config);
-}
-
 const clean = (value: string, max = 180) =>
   value
     .replace(/[\r\n\0]+/g, " ")

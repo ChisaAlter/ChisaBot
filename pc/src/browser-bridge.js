@@ -12,6 +12,7 @@ const fs = require("node:fs");
 const fsp = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
+const { hasControlChar, normalizePathSlashes } = require("./safe-fs");
 
 const PUBLIC_MULTI_LABEL_SUFFIXES = new Set([
   "co.uk",
@@ -59,22 +60,6 @@ const PUBLIC_MULTI_LABEL_SUFFIXES = new Set([
   "ngrok.io",
   "trycloudflare.com",
 ]);
-
-function hasControlChar(text) {
-  for (let i = 0; i < text.length; i += 1) {
-    const code = text.charCodeAt(i);
-    if (code < 0x20 || code === 0x7f) return true;
-  }
-  return false;
-}
-
-function normalizePathSlashes(rawPath) {
-  return String(rawPath || "")
-    .split(path.sep)
-    .join("/")
-    .split("\\")
-    .join("/");
-}
 
 function isIpLiteral(hostname) {
   if (hostname.startsWith("[") && hostname.endsWith("]")) return true;

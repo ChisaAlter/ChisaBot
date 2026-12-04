@@ -44,12 +44,6 @@ export type BotAvatar =
   | { kind: "monogram"; color: AvatarColor }
   | { kind: "shape"; shape: AvatarShape; color: ShapeColor };
 
-/** PUT /api/bot-avatars/<id> 的 JSON（图片走 PUT …/image，原始字节）。 */
-export type BotAvatarPreset =
-  | { kind: "emoji"; emoji: string; color: AvatarColor }
-  | { kind: "monogram"; color: AvatarColor }
-  | { kind: "shape"; shape: AvatarShape; color: ShapeColor };
-
 export const isAvatarColor = (value: unknown): value is AvatarColor =>
   typeof value === "string" && (AVATAR_COLORS as readonly string[]).includes(value);
 

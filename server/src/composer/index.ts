@@ -696,5 +696,3 @@ export function createComposerService(
     routes,
   };
 }
-
-export type ComposerService = ReturnType<typeof createComposerService>;

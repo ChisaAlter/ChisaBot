@@ -10,7 +10,7 @@ const net = require("node:net");
 const WebSocket = require("ws");
 const { WebSocketServer } = require("ws");
 const { createNodeAgent } = require("../src/agent/core");
-const { parseProxyList, createProxyAgent } = require("../src/agent/proxy");
+const { parseProxyList, createProxyAgent } = require("../src/agent-runtime/proxy");
 
 const device = { id: "dev_r", name: "重连测试", paused: false, allowedRoots: [], capabilities: {} };
 const ops = { platform: "linux", run: async () => ({}) };

@@ -274,18 +274,6 @@ export function useVirtuaDataLayer<Row extends { id: string }>(
   );
 }
 
-/**
- * 给以后接 P1-3 `useKeptSlot().registerScroll({save, restore})` 用：虚拟列表下滚动位置就是 virtua 的 offset。
- */
-export function virtualScrollSlot(
-  handleRef: RefObject<VirtualizerHandle | null>,
-) {
-  return {
-    save: () => handleRef.current?.scrollOffset ?? 0,
-    restore: (offset: number) => handleRef.current?.scrollTo(offset),
-  };
-}
-
 /** 应用内搜索里当前命中的那一行带的标记（高亮复用 `message-flash`，不加新样式）。 */
 export const FIND_CURRENT_ATTR = "data-find-current";
 

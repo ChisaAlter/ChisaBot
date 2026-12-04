@@ -106,8 +106,3 @@ export function loadFullBlockParser(): Promise<BlockParser> {
     });
   return loadingFull;
 }
-
-/** 已经下载好的整段分块函数；还没下载时是 null。 */
-export function loadedFullBlockParser(): BlockParser | null {
-  return loadedFull;
-}

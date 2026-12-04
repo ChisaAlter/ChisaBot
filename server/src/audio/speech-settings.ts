@@ -8,6 +8,10 @@ import {
 } from "../../../shared/speech";
 import { decryptSecret, encryptSecret } from "../credentials";
 import type { Database } from "../db/client";
+import {
+  secretLast4Hint as keyHintOf,
+  toIsoString as iso,
+} from "../lib/runtime-helpers";
 import type {
   SpeechAsrConfig,
   SpeechConfig,
@@ -79,14 +83,6 @@ export type SpeechSettingsStore = {
 export type SpeechSettingsDatabase = {
   $client: Pick<Database["$client"], "unsafe">;
 };
-
-const iso = (value: Date | string | null | undefined): string | null =>
-  value ? new Date(value).toISOString() : null;
-
-function keyHintOf(secret: string | undefined): string {
-  const trimmed = secret?.trim() ?? "";
-  return trimmed.length >= 8 ? trimmed.slice(-4) : "";
-}
 
 function normalizeSpeed(raw: number | string | undefined): number {
   const num = typeof raw === "string" ? Number(raw) : raw;

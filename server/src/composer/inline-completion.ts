@@ -81,5 +81,3 @@ export function createInlineCompletionSuggester(
     },
   });
 }
-
-export type InlineCompletionSuggester = ComposerAiSuggester;

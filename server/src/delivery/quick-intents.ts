@@ -7,6 +7,7 @@ import {
   buildChannelDeepLink,
   truncateNotificationText,
 } from "../../../shared/notifications";
+import { hasControlChar as hasControlChars } from "../../../shared/user-content";
 import type { AgentProfileStore } from "../agents/profile-store";
 import type { AgentActor, AgentProfile } from "../agents/profile-types";
 import type { AppVariables } from "../auth/guards";
@@ -15,14 +16,6 @@ import type { ChannelStore } from "../channels/routes";
 const INTENTS_BODY_LIMIT_BYTES = 256 * 1024;
 const MAX_TEXT_LENGTH = 64 * 1024;
 const DEFAULT_MAX_LEDGER_RECORDS = 1000;
-
-function hasControlChars(value: string): boolean {
-  for (let i = 0; i < value.length; i += 1) {
-    const code = value.charCodeAt(i);
-    if (code < 0x20 || code === 0x7f) return true;
-  }
-  return false;
-}
 
 const sendIntentSchema = z.strictObject({
   agentId: z.string().trim().min(1).max(200),
@@ -392,9 +385,5 @@ export function createQuickIntents(options: QuickIntentsOptions) {
 
   return {
     routes,
-    getRecord: (userId: string, clientNonce: string) =>
-      records.get(ledgerKey(userId, clientNonce)) ?? null,
   };
 }
-
-export type QuickIntentsService = ReturnType<typeof createQuickIntents>;

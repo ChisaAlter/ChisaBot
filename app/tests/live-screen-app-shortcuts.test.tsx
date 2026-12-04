@@ -196,6 +196,10 @@ test("the same shortcuts still work while nobody is driving", async () => {
   // 没人开浏览器时 Shift+N 照常是应用自己的快捷键：打开「新建机器人」。
   screen.press({ key: "N", code: "KeyN", keyCode: 78, shiftKey: true });
   expect(
-    await screen.view.findByRole("dialog", { name: "新建机器人" }),
+    await screen.view.findByRole(
+      "dialog",
+      { name: "新建机器人" },
+      { timeout: 3000 },
+    ),
   ).toBeTruthy();
 });

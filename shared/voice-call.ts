@@ -4,6 +4,8 @@
  * 前后端共用：不依赖 Node 或 DOM 专有 API。
  */
 
+import { isRecordObject as isRecord } from "./record-guards";
+
 export const VOICE_SAMPLE_RATE = 24_000;
 export const VOICE_FRAME_MS = 20;
 export const VOICE_FRAME_SAMPLES = (VOICE_SAMPLE_RATE * VOICE_FRAME_MS) / 1000; // 480
@@ -140,10 +142,6 @@ export function isVoiceCallState(value: unknown): value is VoiceCallState {
 /** 是否启用了客户端回声消除（有 AEC 时服务端保持持续拾音并启用播报态严格打断确认）。 */
 export function hasClientAec(mode: VoiceAudioProcessing): boolean {
   return mode === "web-aec-v1" || mode === "native-aec3-v1";
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /** 校验并解析客户端上行事件。 */

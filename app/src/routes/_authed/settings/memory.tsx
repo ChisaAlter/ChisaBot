@@ -56,24 +56,42 @@ function MemoryPage() {
     preset?: { kind?: MemoryKind; subject?: string; context?: string; shared?: boolean } | null;
   }>({ open: false, note: null, preset: null });
   const botName = useMemo(() => new Map((bots.data ?? []).map((bot) => [bot.id, bot.name])), [bots.data]);
-  const notes = (list.data?.notes ?? []).filter((note) => !hidden.has(note.id));
+  const notes = useMemo(() => (list.data?.notes ?? []).filter((note) => !hidden.has(note.id)), [list.data?.notes, hidden]);
   const counts = useMemo(() => {
     const out = new Map<MemoryKind, number>();
     for (const note of notes) out.set(note.kind, (out.get(note.kind) ?? 0) + 1);
     return out;
   }, [notes]);
-  const shown = notes.filter((note) => (filter === "all" || note.kind === filter) && matches(note, query));
+  const shown = useMemo(
+    () => notes.filter((note) => (filter === "all" || note.kind === filter) && matches(note, query)),
+    [notes, filter, query],
+  );
   const disabledBots = useMemo(() => new Set((list.data?.bots ?? []).filter((bot) => !bot.enabled).map((bot) => bot.agentId)), [list.data]);
-  const refresh = () => queryClient.invalidateQueries({ queryKey: memoryNoteKeys.all });
-  const groups = MEMORY_KINDS.filter((kind) => filter === "all" || kind === filter)
-    .map((kind) => ({ kind, notes: shown.filter((note) => note.kind === kind) }))
-    .filter((group) => group.notes.length);
+  const refresh = useMemo(
+    () => () => queryClient.invalidateQueries({ queryKey: memoryNoteKeys.all }),
+    [queryClient],
+  );
+  const groups = useMemo(() => {
+    const byKind = new Map<MemoryKind, typeof shown>();
+    for (const note of shown) {
+      const listForKind = byKind.get(note.kind);
+      if (listForKind) listForKind.push(note);
+      else byKind.set(note.kind, [note]);
+    }
+    return MEMORY_KINDS.filter(
+      (kind) => (filter === "all" || kind === filter) && byKind.has(kind),
+    ).map((kind) => ({ kind, notes: byKind.get(kind) ?? [] }));
+  }, [filter, shown]);
   /*
    * 筛选条是 radiogroup（2026-10-20）：渲染出来的只有「有记录的种类」，方向键要按**渲染顺序**走，
    * 所以先把可见项算出来，钩子和 map 用同一份，不然焦点会落到不存在的项上。
    */
-  const kindOptions = (["all", ...MEMORY_KINDS] as const).filter(
-    (kind) => kind === "all" || (counts.get(kind) ?? 0) > 0,
+  const kindOptions = useMemo(
+    () =>
+      (["all", ...MEMORY_KINDS] as const).filter(
+        (kind) => kind === "all" || (counts.get(kind) ?? 0) > 0,
+      ),
+    [counts],
   );
   const filterKeys = useSegmentedKeys<MemoryKind | "all">({
     value: filter,

@@ -1,4 +1,3 @@
-import { useSyncExternalStore } from "react";
 import {
   readStoredPreference,
   writeStoredPreference,
@@ -18,7 +17,6 @@ export const VIRTUAL_TRANSCRIPT_STORAGE_KEY = "chisabot.virtual-transcript";
 export const VIRTUAL_TRANSCRIPT_URL_PARAM = "virtualTranscript";
 
 let current: boolean | null = null;
-const listeners = new Set<() => void>();
 
 function parse(raw: string | null | undefined): boolean | null {
   if (raw == null) return null;
@@ -72,20 +70,8 @@ export function getVirtualTranscript(): boolean {
   return read();
 }
 
-export function setVirtualTranscript(on: boolean) {
-  if (read() === on) return;
-  current = on;
-  writeStoredPreference(VIRTUAL_TRANSCRIPT_STORAGE_KEY, on ? "on" : "off");
-  for (const listener of listeners) listener();
-}
-
-function subscribe(listener: () => void) {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
-}
-
 export function useVirtualTranscript(): boolean {
-  return useSyncExternalStore(subscribe, getVirtualTranscript, () => false);
+  return getVirtualTranscript();
 }
 
 /** 测试用：清掉缓存的值。 */

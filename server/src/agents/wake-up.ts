@@ -266,22 +266,6 @@ export function createWakeUpStore(
       return true;
     },
 
-    /** Cancel every waiting follow-up for the pair. Used by reset. Returns how many. */
-    async cancelAll(ownerUserId: string, agentId: string): Promise<number> {
-      const cancelled = await database
-        .update(workItems)
-        .set({
-          finishedAt: sql`now()`,
-          claimedBy: null,
-          leaseUntil: null,
-          lastError: "Cancelled by reset",
-          updatedAt: sql`now()`,
-        })
-        .where(and(owned(ownerUserId, agentId), isNull(workItems.finishedAt)))
-        .returning({ key: workItems.key });
-      return cancelled.length;
-    },
-
     /** Record how a follow-up ended, on its own row. */
     async settle(id: string, outcome: NonNullable<WakeUpPayload["outcome"]>) {
       await database

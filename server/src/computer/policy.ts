@@ -216,19 +216,31 @@ export type PolicyDecision = {
  * Both are case-insensitive. A rule saying "never click submit" also catches a button labelled
  * "SUBMIT".
  */
+const POLICY_REGEX_CACHE_MAX = 500;
+const policyRegexCache = new Map<string, RegExp>();
+
 const POLICY_FUNCTIONS: Record<string, (...args: never[]) => unknown> = {
   contains: ((haystack: unknown, needle: unknown) =>
     String(haystack).toLowerCase().includes(String(needle).toLowerCase())) as (
     ...args: never[]
   ) => unknown,
   matches: ((value: unknown, pattern: unknown) => {
-    try {
-      return new RegExp(String(pattern), "i").test(String(value));
-    } catch {
-      // An unparseable regex is a broken rule, not a match. The caller treats a thrown expression as
-      // fail-closed, so returning false here would quietly weaken a deny rule; throw instead.
-      throw new Error(`not a valid pattern: ${String(pattern)}`);
+    const pat = String(pattern);
+    let compiled = policyRegexCache.get(pat);
+    if (!compiled) {
+      try {
+        compiled = new RegExp(pat, "i");
+      } catch {
+        // An unparseable regex is a broken rule, not a match. The caller treats a thrown expression as
+        // fail-closed, so returning false here would quietly weaken a deny rule; throw instead.
+        throw new Error(`not a valid pattern: ${pat}`);
+      }
+      if (policyRegexCache.size >= POLICY_REGEX_CACHE_MAX) {
+        policyRegexCache.clear();
+      }
+      policyRegexCache.set(pat, compiled);
     }
+    return compiled.test(String(value));
   }) as (...args: never[]) => unknown,
 };
 

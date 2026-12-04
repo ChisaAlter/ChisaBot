@@ -10,28 +10,16 @@
 const crypto = require("node:crypto");
 const fsp = require("node:fs/promises");
 const path = require("node:path");
-const { renameWithRetry } = require("./safe-fs");
+const {
+  hasControlChar,
+  normalizePathSlashes,
+  renameWithRetry,
+} = require("./safe-fs");
 
 const CHUNK_BYTES = 4 * 1024 * 1024;
 const MAX_DOWNLOAD_BYTES = 200 * 1024 * 1024;
 const MAX_LOCAL_PREVIEW_BYTES = 25 * 1024 * 1024;
 const DEFAULT_THUMB_MAX_DIM = 360;
-
-function hasControlChar(text) {
-  for (let i = 0; i < text.length; i += 1) {
-    const code = text.charCodeAt(i);
-    if (code < 0x20 || code === 0x7f) return true;
-  }
-  return false;
-}
-
-function normalizePathSlashes(rawPath) {
-  return String(rawPath || "")
-    .split(path.sep)
-    .join("/")
-    .split("\\")
-    .join("/");
-}
 
 function normalizeBoundaryPath(rawPath) {
   const slashed = normalizePathSlashes(rawPath).replace(/\/+$/g, "") || "/";

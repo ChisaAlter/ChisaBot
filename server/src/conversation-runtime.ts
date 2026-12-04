@@ -55,6 +55,7 @@ import { FailFastTransport } from "./agents/pre-stream-failure";
 import type { AgentActor } from "./agents/profile-types";
 import { thinkTagLanguageModel } from "./agents/think-tags";
 import { withToolFailureRecovery } from "./agents/tool-failure-recovery";
+import { mapWithConcurrency } from "./lib/concurrency";
 import {
   executeNativeApprovalTool,
   nativeApprovalRun,
@@ -998,19 +999,20 @@ export async function buildAgents(
   /** Optional per-turn model override (CB-088). Appended last to preserve positional call sites. */
   modelOverride?: string | null,
 ): Promise<Record<string, AbstractAgent>> {
-  let vendors: readonly string[] = [];
-  try {
-    vendors = await loadVendors();
-  } catch {
-    // Vendor guidance is best-effort: losing it must not prevent a run or change its grants.
-    // Report once per build here, including failures from the production plugin-store loader.
-    // Never log the thrown value: database errors can contain connection details or row contents.
-    console.error({
-      error: "connected_vendor_lookup_failed",
-      context: { operation: "loadVendors", agentCount: agents.length },
-      timestamp: new Date().toISOString(),
+  const hasBuiltIn = agents.some((agent) => agent.type === "built_in");
+  const vendorsPromise = Promise.resolve()
+    .then(() => loadVendors())
+    .catch(() => {
+      // Vendor guidance is best-effort: losing it must not prevent a run or change its grants.
+      // Report once per build here, including failures from the production plugin-store loader.
+      // Never log the thrown value: database errors can contain connection details or row contents.
+      console.error({
+        error: "connected_vendor_lookup_failed",
+        context: { operation: "loadVendors", agentCount: agents.length },
+        timestamp: new Date().toISOString(),
+      });
+      return [] as readonly string[];
     });
-  }
   /*
    * Read once per build and only when somebody will be told it, like the vendors above and the model
    * key below: it is a fact about the person, not about a coworker, and asking per Bot would be the
@@ -1020,112 +1022,122 @@ export async function buildAgents(
    * A failed read costs a paragraph, not a conversation. Report it once per build so operators can
    * distinguish a failed read from a person who has written no instructions.
    */
-  let instructions: string | null = null;
-  if (agents.some((agent) => agent.type === "built_in")) {
-    try {
-      instructions = (await loadInstructions?.()) ?? null;
-    } catch {
-      // Never log the thrown value: database errors can expose instructions or credentials.
-      console.error({
-        error: "standing_instruction_read_failed",
-        context: { operation: "loadInstructions", agentCount: agents.length },
-        timestamp: new Date().toISOString(),
-      });
-    }
-  }
+  const instructionsPromise =
+    hasBuiltIn && loadInstructions
+      ? Promise.resolve()
+          .then(() => loadInstructions())
+          .then((value) => value ?? null)
+          .catch(() => {
+            // Never log the thrown value: database errors can expose instructions or credentials.
+            console.error({
+              error: "standing_instruction_read_failed",
+              context: {
+                operation: "loadInstructions",
+                agentCount: agents.length,
+              },
+              timestamp: new Date().toISOString(),
+            });
+            return null;
+          })
+      : Promise.resolve(null);
+  const [vendors, instructions] = await Promise.all([
+    vendorsPromise,
+    instructionsPromise,
+  ]);
+  const normalizedOverride = modelOverride?.trim() || null;
   return Object.fromEntries(
-    await Promise.all(
-      agents.map(async (agent) => {
-        const normalizedOverride = modelOverride?.trim() || null;
-        const connection =
-          agent.type === "built_in"
-            ? await resolveConnectionForAgent?.(agent.id, normalizedOverride)
-            : undefined;
-        const fallbackModelId =
-          agent.type === "built_in"
-            ? (normalizedOverride ?? agent.model)
-            : undefined;
-        const selectedModel =
-          connection?.model ??
-          (fallbackModelId
-            ? { ...model, defaultModel: fallbackModelId, plan: undefined }
-            : model);
-        const agentPooledKeys =
-          connection?.pooledKeys ?? runtimePolicy?.pooledKeys;
-        const agentKeyPool = connection?.keyPool ?? runtimePolicy?.keyPool;
-        const agentPoolId = connection?.poolId ?? runtimePolicy?.poolId;
-        const agentPolicy: RuntimeModelPolicy | undefined =
-          agentPooledKeys ||
-          agentKeyPool ||
-          agentPoolId ||
-          runtimePolicy?.quota ||
-          runtimePolicy?.describeImageForAgent ||
-          runtimePolicy?.adaptiveRouter ||
-          runtimePolicy?.modelObserver ||
-          runtimePolicy?.usageBreakdown ||
-          runtimePolicy?.promptWorkbench
-            ? {
-                ...(agentPooledKeys ? { pooledKeys: agentPooledKeys } : {}),
-                ...(agentKeyPool ? { keyPool: agentKeyPool } : {}),
-                ...(agentPoolId ? { poolId: agentPoolId } : {}),
-                ...(runtimePolicy?.quota ? { quota: runtimePolicy.quota } : {}),
-                ...(runtimePolicy?.describeImageForAgent
-                  ? {
-                      describeImageForAgent:
-                        runtimePolicy.describeImageForAgent,
-                    }
-                  : {}),
-                ...(runtimePolicy?.adaptiveRouter
-                  ? { adaptiveRouter: runtimePolicy.adaptiveRouter }
-                  : {}),
-                ...(runtimePolicy?.modelObserver
-                  ? { modelObserver: runtimePolicy.modelObserver }
-                  : {}),
-                ...(runtimePolicy?.usageBreakdown
-                  ? { usageBreakdown: runtimePolicy.usageBreakdown }
-                  : {}),
-                ...(runtimePolicy?.promptWorkbench
-                  ? { promptWorkbench: runtimePolicy.promptWorkbench }
-                  : {}),
-              }
-            : undefined;
-        const built = await buildAgent(
-          agent,
-          selectedModel,
-          connection ? connection.apiKey : apiKey,
-          stallGuard,
-          loadTools,
-          signRun,
-          computerGuidance,
-          vendors,
-          selection,
-          agentFetch,
-          handoff,
-          instructions ?? null,
-          initiator,
-          // 同一个加载器给每个机器人绑上自己的 id 和这一轮实际用的模型：图片给原图还是给描述看这个模型（§59）。
-          loadAttachment &&
-            Object.assign(
-              (id: string, threadId: string) =>
-                loadAttachment(
-                  id,
-                  threadId,
-                  agent.id,
-                  selectedModel.defaultModel,
-                ),
-              loadAttachment.promptForModel
-                ? { promptForModel: loadAttachment.promptForModel }
-                : {},
-            ),
-          markAttachmentsSent,
-          audience,
-          agentPolicy,
-        );
-        if (loadPersonalMemory)
-          built.use(new PersonalMemoryMiddleware(agent.id, loadPersonalMemory));
-        return [agent.id, built];
-      }),
-    ),
+    await mapWithConcurrency(agents, 6, async (agent) => {
+      if (agent.type === "unavailable") {
+        return [agent.id, new UnavailableAgent(agent)] as const;
+      }
+      const connection =
+        agent.type === "built_in"
+          ? await resolveConnectionForAgent?.(agent.id, normalizedOverride)
+          : undefined;
+      const fallbackModelId =
+        agent.type === "built_in"
+          ? (normalizedOverride ?? agent.model)
+          : undefined;
+      const selectedModel =
+        connection?.model ??
+        (fallbackModelId
+          ? { ...model, defaultModel: fallbackModelId, plan: undefined }
+          : model);
+      const agentPooledKeys =
+        connection?.pooledKeys ?? runtimePolicy?.pooledKeys;
+      const agentKeyPool = connection?.keyPool ?? runtimePolicy?.keyPool;
+      const agentPoolId = connection?.poolId ?? runtimePolicy?.poolId;
+      const agentPolicy: RuntimeModelPolicy | undefined =
+        agentPooledKeys ||
+        agentKeyPool ||
+        agentPoolId ||
+        runtimePolicy?.quota ||
+        runtimePolicy?.describeImageForAgent ||
+        runtimePolicy?.adaptiveRouter ||
+        runtimePolicy?.modelObserver ||
+        runtimePolicy?.usageBreakdown ||
+        runtimePolicy?.promptWorkbench
+          ? {
+              ...(agentPooledKeys ? { pooledKeys: agentPooledKeys } : {}),
+              ...(agentKeyPool ? { keyPool: agentKeyPool } : {}),
+              ...(agentPoolId ? { poolId: agentPoolId } : {}),
+              ...(runtimePolicy?.quota ? { quota: runtimePolicy.quota } : {}),
+              ...(runtimePolicy?.describeImageForAgent
+                ? {
+                    describeImageForAgent:
+                      runtimePolicy.describeImageForAgent,
+                  }
+                : {}),
+              ...(runtimePolicy?.adaptiveRouter
+                ? { adaptiveRouter: runtimePolicy.adaptiveRouter }
+                : {}),
+              ...(runtimePolicy?.modelObserver
+                ? { modelObserver: runtimePolicy.modelObserver }
+                : {}),
+              ...(runtimePolicy?.usageBreakdown
+                ? { usageBreakdown: runtimePolicy.usageBreakdown }
+                : {}),
+              ...(runtimePolicy?.promptWorkbench
+                ? { promptWorkbench: runtimePolicy.promptWorkbench }
+                : {}),
+            }
+          : undefined;
+      const built = await buildAgent(
+        agent,
+        selectedModel,
+        connection ? connection.apiKey : apiKey,
+        stallGuard,
+        loadTools,
+        signRun,
+        computerGuidance,
+        vendors,
+        selection,
+        agentFetch,
+        handoff,
+        instructions,
+        initiator,
+        // 同一个加载器给每个机器人绑上自己的 id 和这一轮实际用的模型：图片给原图还是给描述看这个模型（§59）。
+        loadAttachment &&
+          Object.assign(
+            (id: string, threadId: string) =>
+              loadAttachment(
+                id,
+                threadId,
+                agent.id,
+                selectedModel.defaultModel,
+              ),
+            loadAttachment.promptForModel
+              ? { promptForModel: loadAttachment.promptForModel }
+              : {},
+          ),
+        markAttachmentsSent,
+        audience,
+        agentPolicy,
+      );
+      if (loadPersonalMemory)
+        built.use(new PersonalMemoryMiddleware(agent.id, loadPersonalMemory));
+      return [agent.id, built] as const;
+    }),
   );
 }
 
@@ -1411,29 +1423,30 @@ async function buildAgent(
     return new UnavailableAgent(agent);
   }
 
-  const granted = await loadTools(agent.id);
-
-  /*
-   * Whether narrowing can do anything here at all.
-   *
-   * A skill that declares no tools is not a unit of retrieval, and a catalogue already small enough
-   * to choose from has nothing to gain. In both cases the Bot is built exactly as it was before any
-   * of this existed: no deferral, no per-run model call, nothing to go wrong. That is most
-   * deployments on their first day, and they should not pay for a feature they are not using.
-   */
-  let skills: SelectableSkill[] = [];
-  if (selection) {
-    try {
-      skills = await selection.loadSkills(agent.id);
-    } catch {
-      // Never log the thrown value: database errors can contain connection details or row contents.
-      console.error({
-        error: "tool_selection_skill_read_failed",
-        context: { operation: "loadSkills", agentId: agent.id },
-        timestamp: new Date().toISOString(),
-      });
-    }
-  }
+  const [granted, skills] = await Promise.all([
+    loadTools(agent.id),
+    /*
+     * Whether narrowing can do anything here at all.
+     *
+     * A skill that declares no tools is not a unit of retrieval, and a catalogue already small enough
+     * to choose from has nothing to gain. In both cases the Bot is built exactly as it was before any
+     * of this existed: no deferral, no per-run model call, nothing to go wrong. That is most
+     * deployments on their first day, and they should not pay for a feature they are not using.
+     */
+    selection
+      ? Promise.resolve()
+          .then(() => selection.loadSkills(agent.id))
+          .catch(() => {
+            // Never log the thrown value: database errors can contain connection details or row contents.
+            console.error({
+              error: "tool_selection_skill_read_failed",
+              context: { operation: "loadSkills", agentId: agent.id },
+              timestamp: new Date().toISOString(),
+            });
+            return [] as SelectableSkill[];
+          })
+      : Promise.resolve([] as SelectableSkill[]),
+  ]);
   const narrowing =
     selection &&
     skills.some((skill) => skill.tools.length > 0) &&

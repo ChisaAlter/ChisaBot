@@ -16,7 +16,6 @@ import {
   CONTROL_LEADER_TIMEOUT_MS,
   type ControlTabMessage,
   type ControlTabs,
-  type ControlTabsEnv,
   type ControlTabsHandlers,
   controlTabsScope,
   createControlTabs,
@@ -437,14 +436,6 @@ export function createControlStore(
 }
 /** CB-107：当前登录账号；锁名、频道名、store 都按它隔离。 */
 let controlAccount: string | null = null;
-let tabsEnv: ((clock: ControlClock) => ControlTabsEnv) | null =
-  browserControlTabsEnv;
-/** 测试用：换掉浏览器环境（假锁 / 假频道），传 null 等于不支持（每个标签自己轮询）。 */
-export function setControlTabsEnv(
-  env: ((clock: ControlClock) => ControlTabsEnv) | null,
-) {
-  tabsEnv = env;
-}
 /** 登录后 / 切账号 / 退出时调用：换账号就把上一个账号的 store 和频道全关掉。 */
 export function setControlAccount(account: string | null) {
   if (account === controlAccount) return;
@@ -452,20 +443,14 @@ export function setControlAccount(account: string | null) {
   for (const store of stores.values()) store.dispose();
   stores.clear();
 }
-export function getControlAccount() {
-  return controlAccount;
-}
 function storeKey(computerId: string) {
   // 没登录信息（本机开发、测试）时键就是 computerId，和以前一样。
   return controlAccount ? `${controlAccount}:${computerId}` : computerId;
 }
 function makeStore(computerId: string) {
-  const env = tabsEnv?.(controlClock);
   const scope = controlTabsScope(controlAccount, computerId);
-  return createControlStore(
-    computerId,
-    controlClock,
-    env ? (handlers) => createControlTabs(scope, handlers, env) : undefined,
+  return createControlStore(computerId, controlClock, (handlers) =>
+    createControlTabs(scope, handlers, browserControlTabsEnv(controlClock)),
   );
 }
 /** 立即停止并销毁指定 Bot 对应的控制轮询 store（删 Bot 时由前端清理入口调用）。 */

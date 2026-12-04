@@ -1,4 +1,5 @@
 import { useCallback, useSyncExternalStore } from "react";
+import { isPageVisible, subscribePageVisibility } from "@/lib/page-visibility";
 
 const RELATIVE_UNITS = [
   { limit: 60_000, divisor: 1_000, unit: "second" },
@@ -69,11 +70,7 @@ type SharedRelativeClock = {
 };
 
 const clocks = new Map<number, SharedRelativeClock>();
-let visibilityBound = false;
-
-function isDocumentHidden(): boolean {
-  return typeof document !== "undefined" && document.hidden === true;
-}
+let unbindVisibility: (() => void) | null = null;
 
 function tickClock(clock: SharedRelativeClock) {
   clock.now = Date.now();
@@ -91,13 +88,13 @@ function startClock(clock: SharedRelativeClock) {
   if (
     clock.timer !== undefined ||
     clock.listeners.size === 0 ||
-    isDocumentHidden()
+    !isPageVisible()
   ) {
     return;
   }
   clock.now = Date.now();
   clock.timer = setInterval(() => {
-    if (isDocumentHidden()) {
+    if (!isPageVisible()) {
       stopClock(clock);
       return;
     }
@@ -106,7 +103,7 @@ function startClock(clock: SharedRelativeClock) {
 }
 
 function onVisibilityChange() {
-  if (isDocumentHidden()) {
+  if (!isPageVisible()) {
     for (const clock of clocks.values()) stopClock(clock);
     return;
   }
@@ -117,16 +114,9 @@ function onVisibilityChange() {
   }
 }
 
-function ensureVisibilityListener() {
-  if (visibilityBound || typeof document === "undefined") return;
-  document.addEventListener("visibilitychange", onVisibilityChange);
-  visibilityBound = true;
-}
-
 function teardownVisibilityListener() {
-  if (!visibilityBound || typeof document === "undefined") return;
-  document.removeEventListener("visibilitychange", onVisibilityChange);
-  visibilityBound = false;
+  unbindVisibility?.();
+  unbindVisibility = null;
 }
 
 function getOrCreateClock(intervalMs: number): SharedRelativeClock {
@@ -154,12 +144,12 @@ function subscribeRelativeClock(
   const clock = getOrCreateClock(intervalMs);
   const hadListeners = clock.listeners.size > 0;
   // 新消息在 60s 周期中途挂载时同步推进过旧时钟，避免长期滞留或回落到「未来时间」。
-  if (hadListeners && !isDocumentHidden() && Date.now() - clock.now >= 1_000) {
+  if (hadListeners && isPageVisible() && Date.now() - clock.now >= 1_000) {
     tickClock(clock);
   }
   clock.listeners.add(listener);
-  ensureVisibilityListener();
-  if (!isDocumentHidden()) {
+  unbindVisibility ??= subscribePageVisibility(onVisibilityChange);
+  if (isPageVisible()) {
     startClock(clock);
   }
   return () => {

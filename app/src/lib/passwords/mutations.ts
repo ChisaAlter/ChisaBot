@@ -1,5 +1,5 @@
 import { mutationOptions, type QueryClient } from "@tanstack/react-query";
-import { client, tryClient } from "@/lib/client";
+import { client } from "@/lib/client";
 import { passwordKeys, type SignInRequest } from "./queries";
 
 const FALLBACK = "The sign-in could not be completed";
@@ -77,42 +77,4 @@ export function deleteSavedLoginMutationOptions(queryClient: QueryClient) {
     },
     onSuccess: () => invalidate(queryClient),
   });
-}
-
-/**
- * A Bot's turn asking to be signed in, from the open chat. A tool call rather than a cached write,
- * so a plain function: it fails closed and returns the answer.
- */
-export async function requestSignIn(
-  input: { botId: string; site: string; reason?: string; toolCallId?: string },
-  signal?: AbortSignal,
-): Promise<
-  { ok: true; request: SignInRequest } | { ok: false; reason: string }
-> {
-  const response = await tryClient("/api/sign-in-requests", {
-    method: "POST",
-    body: input,
-    ...(signal ? { signal } : {}),
-  });
-  const body = (await response.json().catch(() => null)) as
-    | (SignInRequest & { error?: string })
-    | null;
-  if (!response.ok || !body)
-    return {
-      ok: false,
-      reason: body?.error ?? "The sign-in request could not be made.",
-    };
-  return { ok: true, request: body };
-}
-
-/** The request's current state, for the waiting tool call. Null when it cannot be read. */
-export async function readSignIn(id: string, signal?: AbortSignal) {
-  const response = await tryClient(
-    `/api/sign-in-requests/${encodeURIComponent(id)}`,
-    {
-      ...(signal ? { signal } : {}),
-    },
-  ).catch(() => null);
-  if (!response?.ok) return null;
-  return (await response.json().catch(() => null)) as SignInRequest | null;
 }

@@ -65,38 +65,6 @@ export type PanelSession = {
   baseLibraryVersion: number | null;
   draft: PanelDraft | null;
 };
-export type PanelLibraryEntry = {
-  id: string;
-  version: number;
-  definition: PanelDefinition;
-  canManage: boolean;
-};
-export type PanelTask = {
-  id: string;
-  instanceId: string;
-  botId: string;
-  instanceVersion: number;
-  capabilityId: string;
-  args: { value: Json };
-  status:
-    | "pending"
-    | "confirmed"
-    | "running"
-    | "waiting"
-    | "unknown"
-    | "succeeded"
-    | "failed"
-    | "cancelled";
-  runId: string | null;
-  channelId: string | null;
-  replyText?: string;
-};
-export type PanelListPage = {
-  items: PanelInstance[];
-  nextOffset: number | null;
-  canManage: boolean;
-  canInteract: boolean;
-};
 export type DraftWrite = {
   sessionId: string;
   expectedDraftRevision: number;
@@ -141,34 +109,6 @@ export type PanelGrant = {
   outputSchema: Record<string, Json>;
   scope: Json;
   effect: "read" | "write";
-};
-export type PanelBridge = {
-  ui: { patch(value: Json): void };
-  state: {
-    read(signal?: AbortSignal): Promise<Json>;
-    write(value: Json, signal?: AbortSignal): Promise<void>;
-  };
-  data: {
-    read(capabilityId: string, args: Json, signal?: AbortSignal): Promise<Json>;
-  };
-  tasks: {
-    request(
-      actionId: string,
-      args: Json,
-      signal?: AbortSignal,
-    ): Promise<{ requestId: string }>;
-  };
-};
-export type PanelRuntimeOptions = {
-  binding: PanelBinding | null;
-  definition: PanelDefinition;
-  mode: "preview" | "saved";
-  bridge: PanelBridge;
-};
-export type PanelRuntime = {
-  mount(container: HTMLElement): void;
-  pause(): void;
-  destroy(): void;
 };
 export class PanelError extends Error {
   constructor(

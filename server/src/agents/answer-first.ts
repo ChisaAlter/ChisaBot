@@ -8,6 +8,8 @@
  * 只标记材料类型，不把密钥或地址复制进这段提醒：原始消息仍在线程里，提醒的作用是让模型回头看，
  * 不是制造第二份秘密。
  */
+import { isRecordObject as isRecord } from "../../../shared/record-guards";
+
 export type AnswerFirstMessage = {
   id?: string;
   role?: string;
@@ -65,10 +67,6 @@ const ATTACHMENT_PART_TYPES = new Set([
   "audio",
   "video",
 ]);
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 /** 用户消息里的文字部分；附件块不进文字，但会单独标记为 attachment。 */
 export function answerFirstText(content: unknown): string {

@@ -308,6 +308,58 @@ function eventWithCreatedAt(event: BaseEvent, createdAt: string): BaseEvent {
   } as BaseEvent;
 }
 
+function isOmittedJsonValue(v: unknown): boolean {
+  return v === undefined || typeof v === "function" || typeof v === "symbol";
+}
+
+function hasCustomJson(v: unknown): boolean {
+  return (
+    typeof v === "object" &&
+    v !== null &&
+    typeof (v as { toJSON?: unknown }).toJSON === "function"
+  );
+}
+
+function areMessagesJsonEquivalent(a: unknown, b: unknown, depth = 0): boolean {
+  if (Object.is(a, b)) return true;
+  if (a == null || b == null) return (a ?? null) === (b ?? null);
+  if (depth > 32 || hasCustomJson(a) || hasCustomJson(b)) {
+    return JSON.stringify(a) === JSON.stringify(b);
+  }
+  if (typeof a !== typeof b || typeof a !== "object") {
+    return a === b || (Number.isNaN(a) && Number.isNaN(b));
+  }
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+      const av = isOmittedJsonValue(a[i]) ? null : a[i];
+      const bv = isOmittedJsonValue(b[i]) ? null : b[i];
+      if (!areMessagesJsonEquivalent(av, bv, depth + 1)) return false;
+    }
+    return true;
+  }
+  const recA = a as Record<string, unknown>;
+  const recB = b as Record<string, unknown>;
+  const keysA = Object.keys(recA);
+  const keysB = Object.keys(recB);
+  let countB = 0;
+  for (let i = 0; i < keysB.length; i++) {
+    const k = keysB[i];
+    if (k !== undefined && !isOmittedJsonValue(recB[k])) countB++;
+  }
+  let countA = 0;
+  for (let i = 0; i < keysA.length; i++) {
+    const k = keysA[i];
+    if (k === undefined) continue;
+    const va = recA[k];
+    if (isOmittedJsonValue(va)) continue;
+    const vb = recB[k];
+    if (isOmittedJsonValue(vb) || !areMessagesJsonEquivalent(va, vb, depth + 1)) return false;
+    countA++;
+  }
+  return countA === countB;
+}
+
 /** A handoff's full task goes to the model, while only its optional summary joins the transcript. */
 export function prepareConversationMessages(
   stored: readonly Message[],
@@ -329,7 +381,7 @@ export function prepareConversationMessages(
       .filter((message) => {
         const visibleMessage = visibleById.get(message.id);
         if (message === visibleMessage) return false;
-        return JSON.stringify(message) !== JSON.stringify(visibleMessage);
+        return !areMessagesJsonEquivalent(message, visibleMessage);
       })
       .map((message) => message.id),
   );

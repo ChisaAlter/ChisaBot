@@ -16,6 +16,7 @@ const fsp = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
+const { pathApi } = require("../safe-fs");
 
 const DRIVER_NAME = "agent-desktop";
 const DEFAULT_TIMEOUT_MS = 20_000;
@@ -242,14 +243,14 @@ function findInPath(binNames, pathEnv, platform, statSyncImpl) {
   const rawPath = String(pathEnv || "");
   if (!rawPath) return null;
   const sep = platform === "win32" ? ";" : ":";
-  const pathApi = platform === "win32" ? path.win32 : path.posix;
+  const P = pathApi(platform);
   const dirs = rawPath
     .split(sep)
     .map((d) => d.trim().replace(/^"|"$/g, ""))
     .filter(Boolean);
   for (const dir of dirs) {
     for (const name of binNames) {
-      const candidate = pathApi.join(dir, name);
+      const candidate = P.join(dir, name);
       if (isRegularFile(candidate, statSyncImpl)) {
         return candidate;
       }
@@ -1374,6 +1375,8 @@ module.exports = {
   DRIVER_NAME,
   SELF_PROCESS_NAMES,
   STANDARD_ERROR_CODES,
+  normalizeProcessName,
+  isProtectedSelfTarget,
   createAgentDesktopDriver,
   resolveAgentDesktopBinary,
   verifyBinarySha256,

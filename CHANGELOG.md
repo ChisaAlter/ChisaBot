@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **全端首屏减负、运行时性能优化、无用代码清理与网关/热路径安全加固。** 拆分 `ModelPickerPopover`、`SignAvatarStage`、`WindowControls`、`LazyDocxPreviewBody`、`LazyLightbox` 与对话弹窗为按需加载，移除 4 项零引用前端依赖并剔除无用死代码与样式规则；为 `SmoothStreamdown`、`ComposerDock`、虚拟滚动与 `KeepAlive` 消除高频重渲染、MutationObserver 同步布局回流及后台隐身页面轮询。统一 `gateway-role-sync` 单调 `role_version` + SQLite outbox + PostgreSQL 防回滚同步，收敛代理请求上下文与活态权限校验，并将模型选择/配额/事件分发改造成并发安全的无重复计算热路径。同步完善 PC 单实例锁前迁移、`web-preload` 顶层守卫、`lazyDialog`/`lazyPart` 过期分包终态引导及 `perf/{summary,jank}.mjs` 严格校验与 CLI 边界保护。零新增数据库迁移；PC 安装外壳指纹 `7314f9105596bec5` 不变（Windows 原地自动更新），客户端代码指纹更新为 `d8b9dc336e0ca5de`。
+
 - **桌面窗口边界、预览重试、状态直驱渲染与后台任务仓库治理（DESIGN.md §164）。** 修复 PC 窗口尺寸持久化与 HiDPI 最小高度限制（`attachChatWindowBoundsTracker`、`HIDPI_MIN_CHAT_BOUNDS`）、macOS 异步退场过渡锁（`restoring`）以及 `pc:update-progress` 节流实时速率通道。改进 PDF 单页渲染失败后的 DOM 保留与缩放重绘对比度，并为 Word 预览增加流式字节上限取消。用 `ModelPickerOpenRequestContext` 取代输入框 `MutationObserver` 模拟点击，收敛跨标签共享的 `dock-prefs.ts` 缓存并稳定 `ChatFileTools` 与 `ChatTranscript` 的工具行记忆化。统一前后端账号信号真源 `shared/channel-signals.ts`，收窄确认缓存失效范围保留 `confirmKeys.prefs`。将后台任务服务拆分为领域类型、PostgreSQL 仓库、工具与服务四模块，消除 `launch()` 冗余二次更新与并发恢复探测竞态，并补充自动化维护守护与工作流文档索引。零新增数据库迁移。PC 安装外壳指纹 `7314f9105596bec5` 不变（Windows 原地自动更新），客户端代码指纹更新为 `4ec1b4d572271a9c`。
 
 ## 0.1.212 — 2026-12-03

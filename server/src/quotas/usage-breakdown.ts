@@ -23,6 +23,7 @@ import {
   isResolvedReasoningEffort,
   type ResolvedReasoningEffort,
 } from "../../../shared/model-routing";
+import { clampNonNegativeInt as clampInt } from "../../../shared/record-guards";
 import type { AppVariables } from "../auth/guards";
 import type { Database } from "../db/client";
 import {
@@ -113,13 +114,6 @@ export class UsageTimeZoneError extends Error {
 }
 
 const VALID_KINDS = new Set<UsageKind>(USAGE_KINDS);
-
-function clampInt(value: unknown): number {
-  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
-    return 0;
-  }
-  return Math.min(Number.MAX_SAFE_INTEGER, Math.floor(value));
-}
 
 function normalizeKind(raw: unknown): UsageKind {
   return typeof raw === "string" && VALID_KINDS.has(raw as UsageKind)

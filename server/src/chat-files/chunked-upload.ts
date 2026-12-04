@@ -22,6 +22,7 @@ import { Hono, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import type { ChatFileView } from "../../../shared/chat-files";
+import { unrefTimer } from "../lib/runtime-helpers";
 import {
   assertFileFingerprintUnchanged,
   buildAtomicTempPath,
@@ -109,12 +110,6 @@ const commitSchema = z
       .optional(),
   })
   .strict();
-
-function unrefTimer(timer: ReturnType<typeof setTimeout>) {
-  if (typeof timer === "object" && timer && "unref" in timer) {
-    (timer as { unref: () => void }).unref();
-  }
-}
 
 export function createChunkedUploadService(
   options: ChunkedUploadServiceOptions,
@@ -581,7 +576,3 @@ export function createChunkedUploadService(
     },
   };
 }
-
-export type ChunkedUploadService = ReturnType<
-  typeof createChunkedUploadService
->;

@@ -238,4 +238,3 @@ export function createFleetAudit(deps: {
 
   return { tools };
 }
-export type FleetAudit = ReturnType<typeof createFleetAudit>;

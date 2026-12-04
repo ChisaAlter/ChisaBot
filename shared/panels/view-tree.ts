@@ -9,12 +9,6 @@ export type SafeViewNode = {
   text?: string;
   children: SafeViewNode[];
 };
-export type ViewPatch = {
-  node: string;
-  text?: string;
-  attrs?: Record<string, string>;
-  children?: SafeViewNode[];
-};
 const tags = new Set(
   "main section article header footer nav aside div span p h1 h2 h3 h4 h5 h6 strong em b i small code pre br hr ul ol li dl dt dd table thead tbody tfoot tr th td caption colgroup col button form label input textarea select option optgroup fieldset legend progress meter details summary img svg g path rect circle ellipse line polyline polygon text tspan defs linearGradient radialGradient stop title desc"
     .split(" ")
@@ -26,8 +20,6 @@ const attrs = new Set(
   ),
 );
 const identity = /^[A-Za-z][A-Za-z0-9_-]{0,79}$/;
-export const VIEW_TAGS = [...tags];
-export const VIEW_ATTRS = [...attrs, "style"];
 export function validateViewAttrs(value: unknown): Record<string, string> {
   if (
     !value ||
@@ -169,62 +161,4 @@ export function buildSafeView(html: string): SafeViewNode[] {
     .filter((n): n is SafeViewNode => n !== null);
   validateSafeTree(result);
   return result;
-}
-export function validateViewPatch(
-  value: unknown,
-): asserts value is ViewPatch[] {
-  assertBoundedJson(value);
-  if (!Array.isArray(value) || value.length > 2000)
-    throw new PanelError("invalid_view_patch", 400);
-  for (const p of value) {
-    if (
-      !p ||
-      typeof p !== "object" ||
-      Array.isArray(p) ||
-      typeof p.node !== "string" ||
-      !identity.test(p.node) ||
-      Object.keys(p).some(
-        (k) => !["node", "text", "attrs", "children"].includes(k),
-      ) ||
-      (p.text !== undefined && typeof p.text !== "string")
-    )
-      throw new PanelError("invalid_view_patch", 400);
-    if (p.text !== undefined && p.children !== undefined)
-      throw new PanelError("ambiguous_view_patch", 400);
-    if (p.attrs !== undefined) validateViewAttrs(p.attrs);
-    if (p.children !== undefined) validateSafeTree(p.children);
-  }
-}
-export function applyViewPatch(
-  tree: SafeViewNode[],
-  patches: unknown,
-): SafeViewNode[] {
-  validateViewPatch(patches);
-  const next = structuredClone(tree),
-    nodes = new Map<string, SafeViewNode>();
-  const collect = (items: SafeViewNode[]) => {
-    for (const node of items) {
-      nodes.set(node.id, node);
-      collect(node.children);
-    }
-  };
-  collect(next);
-  for (const patch of patches) {
-    const node = nodes.get(patch.node);
-    if (!node) throw new PanelError("view_node_missing", 400);
-    if (patch.text !== undefined) {
-      node.text = patch.text;
-      node.children = [];
-    }
-    if (patch.children !== undefined) {
-      node.children = structuredClone(patch.children);
-      delete node.text;
-    }
-    if (patch.attrs !== undefined)
-      node.attrs = validateViewAttrs({ ...node.attrs, ...patch.attrs });
-    nodes.clear();
-    collect(next);
-  }
-  validateSafeTree(next);
-  return next;
 }

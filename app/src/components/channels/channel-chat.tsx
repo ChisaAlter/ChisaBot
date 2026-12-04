@@ -1,7 +1,7 @@
 import type { Message } from "@ag-ui/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { BotModelSelector } from "@/components/agents/bot-model-selector";
+import { ModelPicker } from "@/components/agents/model-picker";
 import { ContextMeter } from "@/components/agents/context-meter";
 import { PendingQuestion } from "@/components/approvals/pending-question";
 import { ChannelAvatar } from "@/components/channels/avatar";
@@ -23,11 +23,9 @@ import { PermissionChip } from "@/components/chat/permission-chip";
 import { HandoffResumeNotice } from "@/components/computer/handoff-resume-notice";
 import { useAsyncAction } from "@/components/ui/async-action";
 import { Button } from "@/components/ui/button";
+import { lazyDialog } from "@/components/ui/lazy-dialog";
 import { toast } from "@/components/ui/toast";
-import {
-  VoiceCallSheet,
-  VoiceCallTriggerButton,
-} from "@/components/voice/voice-call-sheet";
+import { VoiceCallTriggerButton } from "@/components/voice/voice-call-trigger";
 import { useExternalConnection, useTimeout, useWindowEvent } from "@/hooks";
 import { useReportBusy } from "@/lib/activity";
 import { activityOf, publishBotActivity } from "@/lib/agents/bot-activity";
@@ -178,6 +176,10 @@ import {
 } from "../../../../shared/message-timestamp";
 import { modelMissingFromCatalog } from "../../../../shared/model-selection";
 import { newId } from "../../lib/new-id";
+
+const VoiceCallSheet = lazyDialog(() =>
+  import("@/components/voice/voice-call-sheet").then((m) => m.VoiceCallSheet),
+);
 
 /**
  * How long a stalled thread join is worth waiting for before it is ended.
@@ -2792,13 +2794,7 @@ export function ChannelChat({
   const channelActive = channel.active;
   const channelThreadId = channel.threadId;
   const modelControl = useMemo(
-    () => (
-      <BotModelSelector
-        agentId={runtimeAgentId}
-        compact
-        disabled={!channelActive}
-      />
-    ),
+    () => <ModelPicker agentId={runtimeAgentId} disabled={!channelActive} />,
     [runtimeAgentId, channelActive],
   );
   const [voiceCallOpen, setVoiceCallOpen] = useState(false);

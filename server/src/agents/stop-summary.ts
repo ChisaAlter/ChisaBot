@@ -1,3 +1,4 @@
+import { isRecordObject as isRecord } from "../../../shared/record-guards";
 import type { Database } from "../db/client";
 import { UNTRUSTED_TAG } from "../untrusted-content";
 
@@ -40,10 +41,6 @@ export type StopSummaryStats = {
 
 const DEFAULT_MAX_HIGHLIGHTS = 4;
 const DEFAULT_MAX_PREVIEW_CHARS = 140;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function truncateInline(value: string, maxChars: number): string {
   const compact = value.replace(/\s+/g, " ").trim();

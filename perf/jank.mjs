@@ -7,7 +7,14 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { chromium } from "playwright-core";
 import { startMockServer } from "./mock-server.mjs";
-import { summarizeRuns } from "./summary.mjs";
+import {
+  buildJankCliOptions,
+  computeEventTimingBreakdown,
+  hasRequiredScenarioPhases,
+  parseRawOutArg,
+  selectWinningInteractionEvent,
+  summarizeRuns,
+} from "./summary.mjs";
 import { summarizeTrace } from "./trace-summary.mjs";
 
 export const SCENARIOS = [
@@ -22,37 +29,39 @@ export const SCENARIOS = [
   "orb",
 ];
 
-const { values: o } = parseArgs({
-  options: {
-    scenario: { type: "string", default: "all" },
-    runs: { type: "string", default: "1" },
-    out: { type: "string", default: "perf/out/run" },
-    dist: { type: "string", default: "app/dist" },
-    tag: { type: "string" },
-    cpu: { type: "string", default: "4" },
-    lat: { type: "string", default: "0" },
-    net: { type: "boolean", default: false },
-    trace: { type: "boolean", default: false },
-    cpuprofile: { type: "boolean", default: false },
-    react: { type: "boolean", default: false },
-    screenshots: { type: "boolean", default: false },
-    glass: { type: "string" },
-    chrome: {
-      type: "string",
-      default: process.env.CHROME_PATH || "/usr/bin/google-chrome",
-    },
-    port: { type: "string", default: "0" },
-    help: { type: "boolean", short: "h", default: false },
-  },
-  allowPositionals: true,
-  // `bun run perf:jank -- --x` forwards a literal "--"; drop it so options still parse.
-  args: process.argv.slice(2).filter((a, i) => !(i === 0 && a === "--")),
-});
+// `bun run perf:jank -- --x` forwards a literal "--"; drop it so options still parse.
+const rawArgs = process.argv.slice(2).filter((a, i) => !(i === 0 && a === "--"));
+const jankOptions = buildJankCliOptions(
+  process.env.CHROME_PATH || "/usr/bin/google-chrome",
+);
+let o;
+try {
+  ({ values: o } = parseArgs({
+    options: jankOptions,
+    allowPositionals: true,
+    args: rawArgs,
+  }));
+} catch (err) {
+  const fallbackOut = parseRawOutArg(rawArgs);
+  if (fallbackOut !== null) {
+    try {
+      fs.rmSync(path.join(path.resolve(fallbackOut), "summary.json"), {
+        force: true,
+      });
+    } catch {}
+  }
+  throw err;
+}
 if (o.help) {
   console.log(`node perf/jank.mjs [--scenario=${SCENARIOS.join(",")}|all] [--runs=3] [--out=dir] [--dist=app/dist]
   [--glass=liquid|mist|crystal|frosted] [--cpu=4] [--lat=ms] [--net] [--trace] [--cpuprofile] [--react] [--screenshots] [--chrome=path] [--tag=name]`);
   process.exit(0);
 }
+const OUT = path.resolve(o.out);
+const summaryPath = path.join(OUT, "summary.json");
+try {
+  fs.rmSync(summaryPath, { force: true });
+} catch {}
 const ONLY =
   o.scenario === "all" ? SCENARIOS : o.scenario.split(",").map((s) => s.trim());
 for (const s of ONLY)
@@ -63,7 +72,6 @@ if (o.glass && !GLASS_STYLES.includes(o.glass))
   throw new Error(
     `unknown --glass ${o.glass}; known: ${GLASS_STYLES.join(",")}`,
   );
-const OUT = path.resolve(o.out);
 const DIST = path.resolve(o.dist);
 if (!fs.existsSync(path.join(DIST, "index.html")))
   throw new Error(`no build at ${DIST} (run the app build first)`);
@@ -248,21 +256,10 @@ function initProbes({ react }) {
 function perInteraction(clicks, r) {
   return clicks.map((c, i) => {
     const tEnd = clicks[i + 1]?.t0 ?? Number.POSITIVE_INFINITY;
-    const byId = new Map();
-    for (const e of r.ev.filter((e) => e.s >= c.t0 - 5 && e.s < tEnd))
-      byId.set(e.id, [...(byId.get(e.id) || []), e]);
-    let best = null;
-    for (const a of byId.values()) {
-      const d = Math.max(...a.map((e) => e.d));
-      if (!best || d > best.d)
-        best = {
-          d,
-          s: Math.min(...a.map((e) => e.s)),
-          ps: Math.min(...a.map((e) => e.ps)),
-          pe: Math.max(...a.map((e) => e.pe)),
-        };
-    }
-    const tIn = best ? best.s : c.t0;
+    const { winner, groupStart } = selectWinningInteractionEvent(
+      r.ev.filter((e) => e.s >= c.t0 - 5 && e.s < tEnd),
+    );
+    const tIn = groupStart ?? c.t0;
     const mut = r.mut.find((t) => t >= tIn);
     const fr = mut ? r.fr.find((t) => t > mut) : null;
     const win = r.fr.filter((t) => t >= tIn && t <= tIn + 1000 && t < tEnd);
@@ -290,24 +287,26 @@ function perInteraction(clicks, r) {
       const k = `${x.k}:${x.el}:${x.p} ${x.dur} ${x.ease}`;
       anims[k] = (anims[k] || 0) + 1;
     }
-    const round = (v) => (v == null ? null : Math.round(v));
+    const roundNonNeg = (v) =>
+      v == null ? null : Math.max(0, Math.round(v));
+    const timing = computeEventTimingBreakdown(winner);
     return {
       label: c.label,
-      inp: best ? round(best.d) : null,
-      inputDelay: best ? round(best.ps - best.s) : null,
-      processing: best ? round(best.pe - best.ps) : null,
-      presentation: best ? round(best.s + best.d - best.pe) : null,
-      firstDomChange: mut ? round(mut - tIn) : null,
-      firstFrameAfterChange: fr ? round(fr - tIn) : null,
-      domSettled: settled ? round(settled - tIn) : null,
+      inp: timing.inp,
+      inputDelay: timing.inputDelay,
+      processing: timing.processing,
+      presentation: timing.presentation,
+      firstDomChange: mut ? roundNonNeg(mut - tIn) : null,
+      firstFrameAfterChange: fr ? roundNonNeg(fr - tIn) : null,
+      domSettled: settled ? roundNonNeg(settled - tIn) : null,
       fps1s:
         win.length > 1
           ? +((win.length - 1) / ((win.at(-1) - win[0]) / 1000)).toFixed(1)
           : 0,
       dropped1s: dropped,
-      maxGap1s: round(maxGap),
+      maxGap1s: roundNonNeg(maxGap),
       longTasks3s: lts.length,
-      longTaskMs3s: round(lts.reduce((a, b) => a + b.d, 0)),
+      longTaskMs3s: roundNonNeg(lts.reduce((a, b) => a + b.d, 0)),
       anims: Object.entries(anims)
         .sort((a, b) => b[1] - a[1])
         .slice(0, 12),
@@ -395,19 +394,6 @@ async function idleStats(page) {
 }
 
 async function runOnce(runIdx) {
-  const mock = await startMockServer({
-    dist: DIST,
-    port: +o.port,
-    latencyMs: +o.lat,
-  });
-  const profile = fs.mkdtempSync(path.join(os.tmpdir(), "chisabot-perf-"));
-  const ctx = await chromium.launchPersistentContext(profile, {
-    executablePath: o.chrome,
-    headless: true,
-    viewport: { width: 1024, height: 673 },
-    deviceScaleFactor: 1.25,
-    args: ["--no-first-run"],
-  });
   const res = {
     tag: TAG,
     run: runIdx,
@@ -418,7 +404,26 @@ async function runOnce(runIdx) {
     phases: {},
     idle: {},
   };
+  let mock = null;
+  let profile = null;
+  let ctx = null;
+  let pageErrors = 0;
+  let completed = false;
+  let runError = null;
   try {
+    mock = await startMockServer({
+      dist: DIST,
+      port: +o.port,
+      latencyMs: +o.lat,
+    });
+    profile = fs.mkdtempSync(path.join(os.tmpdir(), "chisabot-perf-"));
+    ctx = await chromium.launchPersistentContext(profile, {
+      executablePath: o.chrome,
+      headless: true,
+      viewport: { width: 1024, height: 673 },
+      deviceScaleFactor: 1.25,
+      args: ["--no-first-run"],
+    });
     await ctx.addInitScript(initProbes, { react: o.react });
     // Default glass follows the build (new users get mist). --glass=liquid
     // forces the liquid path so CI covers snapshot sampling and the lens.
@@ -430,9 +435,10 @@ async function runOnce(runIdx) {
       }, o.glass);
     }
     const page = ctx.pages()[0] || (await ctx.newPage());
-    page.on("pageerror", (e) =>
-      console.error("pageerror", String(e).slice(0, 200)),
-    );
+    page.on("pageerror", (e) => {
+      pageErrors += 1;
+      console.error("pageerror", String(e).slice(0, 200));
+    });
     const cdp = await ctx.newCDPSession(page);
     await cdp.send("Emulation.setCPUThrottlingRate", { rate: +o.cpu });
     await cdp.send("Performance.enable");
@@ -663,15 +669,193 @@ async function runOnce(runIdx) {
     if (want("stream")) {
       await page.locator('a[href="/channel/c2"]').first().click();
       await page.waitForTimeout(3000);
+      const streamPrompt = `讲讲步骤 [${TAG}#${runIdx}]`;
+      const beforeStream = await page.evaluate(() => ({
+        messageIds: [...document.querySelectorAll("[data-message-id]")].map(
+          (el) => el.getAttribute("data-message-id") || "",
+        ),
+        assistantCount: document.querySelectorAll(
+          '[data-slot="message"][data-align="start"]',
+        ).length,
+        errors: document.querySelectorAll(".chat-error-card").length,
+      }));
+      const beforeStreamRuns = mock.streamRuns.length;
+      const findMatchedRun = () =>
+        mock.streamRuns
+          .slice(beforeStreamRuns)
+          .find((entry) => entry.promptText.includes(streamPrompt)) ?? null;
+      const sampleMatchedAssistantTextLen = () => {
+        const matchedMessageId = findMatchedRun()?.messageId ?? null;
+        if (!matchedMessageId) return Promise.resolve(0);
+        return page.evaluate((targetMessageId) => {
+          const matchedRows = [
+            ...document.querySelectorAll(
+              '[data-slot="message"][data-align="start"]',
+            ),
+          ].filter((el) => {
+            const mid =
+              el
+                .closest("[data-message-id]")
+                ?.getAttribute("data-message-id") || "";
+            return (
+              mid === targetMessageId || mid.startsWith(`${targetMessageId}:`)
+            );
+          });
+          return matchedRows
+            .map((el) => el.textContent?.trim() ?? "")
+            .filter(Boolean)
+            .join("\n").length;
+        }, matchedMessageId);
+      };
       await page
         .locator(".prompt-area-editor, [contenteditable=true], textarea")
         .first()
         .click();
-      await page.keyboard.type("讲讲步骤");
+      await page.keyboard.type(streamPrompt);
+      const observedLengths = [];
       await phase("stream", async () => {
         await mark("send", () => page.keyboard.press("Enter"));
-        await page.waitForTimeout(9000);
+        await page.waitForTimeout(1500);
+        observedLengths.push(await sampleMatchedAssistantTextLen());
+        await page.waitForTimeout(1500);
+        observedLengths.push(await sampleMatchedAssistantTextLen());
+        await page.waitForTimeout(2000);
+        observedLengths.push(await sampleMatchedAssistantTextLen());
+        await page.waitForTimeout(4000);
+        observedLengths.push(await sampleMatchedAssistantTextLen());
       });
+      const matchedRun = findMatchedRun();
+      const afterStream = await page.evaluate(
+        ({ baseMessageIds, baseAssistantCount, prompt, matchedMessageId }) => {
+          const baseSet = new Set(baseMessageIds);
+          const rows = [...document.querySelectorAll("[data-message-id]")];
+          const newRows = rows.filter(
+            (el) => !baseSet.has(el.getAttribute("data-message-id") || ""),
+          );
+          const assistantRows = [
+            ...document.querySelectorAll(
+              '[data-slot="message"][data-align="start"]',
+            ),
+          ];
+          const newAssistantRows = assistantRows.slice(baseAssistantCount);
+          const last = rows[rows.length - 1];
+          const matchedAssistantRows = matchedMessageId
+            ? assistantRows.filter((el) => {
+                const mid =
+                  el
+                    .closest("[data-message-id]")
+                    ?.getAttribute("data-message-id") || "";
+                return (
+                  mid === matchedMessageId ||
+                  mid.startsWith(`${matchedMessageId}:`)
+                );
+              })
+            : [];
+          const matchedAssistantText = matchedAssistantRows
+            .map((el) => el.textContent?.trim() ?? "")
+            .filter(Boolean)
+            .join("\n");
+          return {
+            messages: rows.length,
+            assistantMessages: assistantRows.length,
+            errors: document.querySelectorAll(".chat-error-card").length,
+            lastTextLen: last?.textContent?.trim().length ?? 0,
+            matchedAssistantTextLen: matchedAssistantText.length,
+            matchedAssistantText,
+            newAssistantIds: newAssistantRows.map(
+              (el) =>
+                el.closest("[data-message-id]")?.getAttribute("data-message-id") ||
+                "",
+            ),
+            userPromptRendered: newRows.some((el) =>
+              (el.textContent || "").includes(prompt),
+            ),
+            stillStreaming: Boolean(
+              document.querySelector('[data-testid="composer-stop"]'),
+            ),
+          };
+        },
+        {
+          baseMessageIds: beforeStream.messageIds,
+          baseAssistantCount: beforeStream.assistantCount,
+          prompt: streamPrompt,
+          matchedMessageId: matchedRun?.messageId ?? null,
+        },
+      );
+      if (res.phases.stream) {
+        const addedMessages =
+          afterStream.messages - beforeStream.messageIds.length;
+        const assistantAdded =
+          afterStream.assistantMessages - beforeStream.assistantCount;
+        const newErrorCards = afterStream.errors - beforeStream.errors;
+        const messageIdMatches = matchedRun?.messageId
+          ? afterStream.newAssistantIds.some(
+              (id) =>
+                id === matchedRun.messageId ||
+                id.startsWith(`${matchedRun.messageId}:`),
+            )
+          : false;
+        const matchedSubmission = Boolean(
+          matchedRun &&
+            afterStream.userPromptRendered &&
+            assistantAdded >= 1 &&
+            messageIdMatches,
+        );
+        const positiveObserved = observedLengths.filter((len) => len > 0);
+        const monotonicGrowth =
+          positiveObserved.length >= 2 &&
+          new Set(positiveObserved).size >= 2 &&
+          positiveObserved.every(
+            (len, idx) => idx === 0 || len >= positiveObserved[idx - 1],
+          );
+        const incrementalOutput = Boolean(
+          matchedRun && matchedRun.chunksSent >= 10 && monotonicGrowth,
+        );
+        const expectedMinAssistantTextLen = Math.max(
+          500,
+          matchedRun?.expectedMinAssistantTextLen ?? 500,
+        );
+        const hasCompletionMarker = Boolean(
+          matchedRun &&
+            afterStream.matchedAssistantText.includes(
+              matchedRun.completionMarker,
+            ),
+        );
+        const completionEvent = Boolean(
+          matchedRun?.textMessageEndSent &&
+            matchedRun.runFinishedSent &&
+            !matchedRun.aborted &&
+            !afterStream.stillStreaming &&
+            afterStream.matchedAssistantTextLen >= expectedMinAssistantTextLen &&
+            hasCompletionMarker,
+        );
+        const valid =
+          assistantAdded >= 1 &&
+          newErrorCards === 0 &&
+          !afterStream.stillStreaming &&
+          afterStream.matchedAssistantTextLen >= expectedMinAssistantTextLen &&
+          pageErrors === 0 &&
+          matchedSubmission &&
+          incrementalOutput &&
+          completionEvent;
+        res.phases.stream.streamCheck = {
+          addedMessages,
+          assistantAdded,
+          newErrorCards,
+          lastTextLen: afterStream.lastTextLen,
+          lastAssistantTextLen: afterStream.matchedAssistantTextLen,
+          matchedAssistantTextLen: afterStream.matchedAssistantTextLen,
+          expectedMinAssistantTextLen,
+          stillStreaming: afterStream.stillStreaming,
+          matchedSubmission,
+          incrementalOutput,
+          completionEvent,
+          hasCompletionMarker,
+          chunksSent: matchedRun?.chunksSent ?? 0,
+          observedLengths,
+          valid,
+        };
+      }
     }
     if (want("settings")) {
       const open = async (tag) => {
@@ -743,15 +927,75 @@ async function runOnce(runIdx) {
       await phase("orb", () => page.waitForTimeout(8000));
       mock.setSignedOut(false);
     }
+    completed = true;
+  } catch (error) {
+    runError = error instanceof Error ? error.message : String(error);
+    console.error(`[${TAG} r${runIdx}] run failed: ${runError}`);
   } finally {
-    res.api = Object.fromEntries(mock.seen);
-    fs.writeFileSync(
-      path.join(OUT, `run-${runIdx}.json`),
-      JSON.stringify(res, null, 1),
-    );
-    await ctx.close();
-    mock.close();
-    fs.rmSync(profile, { recursive: true, force: true });
+    const cleanupErrors = [];
+    const recordCleanupError = (step, error, targetPath) => {
+      const message = error instanceof Error ? error.message : String(error);
+      const entry = targetPath
+        ? `${step} (${targetPath}): ${message}`
+        : `${step}: ${message}`;
+      cleanupErrors.push(entry);
+      console.error(`[${TAG} r${runIdx}] cleanup failed: ${entry}`);
+    };
+    res.pageErrors = pageErrors;
+    res.api = mock ? Object.fromEntries(mock.seen) : {};
+    if (ctx) {
+      try {
+        await ctx.close();
+      } catch (error) {
+        recordCleanupError("browser.close", error);
+      }
+    }
+    if (mock) {
+      try {
+        await new Promise((resolve) => {
+          mock.close((closeError) => {
+            if (closeError) recordCleanupError("mock.close", closeError);
+            resolve();
+          });
+        });
+      } catch (error) {
+        recordCleanupError("mock.close", error);
+      }
+    }
+    if (profile) {
+      try {
+        fs.rmSync(profile, { recursive: true, force: true });
+      } catch (error) {
+        recordCleanupError("profile.remove", error, profile);
+        try {
+          if (fs.existsSync(profile)) res.leftoverProfile = profile;
+        } catch {}
+      }
+    }
+    if (cleanupErrors.length > 0) {
+      res.cleanupErrors = cleanupErrors;
+      const joined = cleanupErrors.join("; ");
+      runError = runError ? `${runError}; cleanup: ${joined}` : `cleanup: ${joined}`;
+    }
+    if (runError) res.error = runError;
+    res.valid =
+      completed &&
+      !runError &&
+      cleanupErrors.length === 0 &&
+      pageErrors === 0 &&
+      hasRequiredScenarioPhases(ONLY, res.phases);
+    try {
+      fs.writeFileSync(
+        path.join(OUT, `run-${runIdx}.json`),
+        JSON.stringify(res, null, 1),
+      );
+    } catch (writeError) {
+      const writeMsg =
+        writeError instanceof Error ? writeError.message : String(writeError);
+      res.valid = false;
+      res.error = res.error ? `${res.error}; write failed: ${writeMsg}` : `write failed: ${writeMsg}`;
+      console.error(`[${TAG} r${runIdx}] report write failed: ${writeMsg}`);
+    }
   }
   return res;
 }
@@ -759,11 +1003,15 @@ async function runOnce(runIdx) {
 const results = [];
 for (let i = 1; i <= RUNS; i++) results.push(await runOnce(i));
 const summary = summarizeRuns(results);
-fs.writeFileSync(
-  path.join(OUT, "summary.json"),
-  JSON.stringify(summary, null, 1),
-);
-console.log(
-  `wrote ${path.join(OUT, "summary.json")} (${RUNS} run(s), median per metric)`,
-);
-process.exit(0);
+try {
+  fs.writeFileSync(summaryPath, JSON.stringify(summary, null, 1));
+  console.log(
+    `wrote ${summaryPath} (${summary.runs}/${summary.totalRuns} valid run(s), median per metric)`,
+  );
+  process.exit(summary.runs === 0 ? 1 : 0);
+} catch (writeError) {
+  const writeMsg =
+    writeError instanceof Error ? writeError.message : String(writeError);
+  console.error(`failed to write ${summaryPath}: ${writeMsg}`);
+  process.exit(1);
+}

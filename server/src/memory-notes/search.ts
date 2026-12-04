@@ -1,5 +1,5 @@
 import {
-  canReadMemoryNote,
+  canReadMemoryRowFields,
   type MemoryKind,
   type MemoryViewer,
   type MemoryVisibility,
@@ -46,7 +46,22 @@ export function filterReadableMemoryNotes<T extends SearchableMemoryRow>(
   rows: readonly T[],
   viewer: MemoryViewer,
 ): T[] {
-  return rows.filter((row) => canReadMemoryNote(toVisibilityNote(row), viewer));
+  const out: T[] = [];
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    if (
+      row &&
+      canReadMemoryRowFields(
+        row.owner_user_id,
+        row.agent_id,
+        resolveMemoryVisibility(row),
+        viewer,
+      )
+    ) {
+      out.push(row);
+    }
+  }
+  return out;
 }
 
 const compareCodeUnit = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
@@ -60,6 +75,7 @@ export function compareMemoryKindId(
 }
 
 const WHITESPACE_RE = /\s+/g;
+const NEEDS_WS_COLLAPSE_RE = /[^\S ]| {2,}/;
 const LATIN_WORD_RE = /[a-z0-9][a-z0-9._@+-]*/g;
 const NON_CJK_RE =
   /[^\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]+/gu;
@@ -80,8 +96,19 @@ const USE_FAST_LOWER =
 const toLower = (text: string) =>
   USE_FAST_LOWER ? text.toLowerCase() : text.toLocaleLowerCase();
 
-const norm = (text: string) =>
-  text ? toLower(text).replace(WHITESPACE_RE, " ").trim() : "";
+const norm = (text: string): string => {
+  if (!text) return "";
+  const lower = toLower(text);
+  const len = lower.length;
+  if (
+    !NEEDS_WS_COLLAPSE_RE.test(lower) &&
+    lower.charCodeAt(0) !== 0x20 &&
+    lower.charCodeAt(len - 1) !== 0x20
+  ) {
+    return lower;
+  }
+  return lower.replace(WHITESPACE_RE, " ").trim();
+};
 
 export type CompiledMemoryQuery = {
   readonly q: string;
@@ -132,20 +159,6 @@ export function compileMemoryQuery(query: string): CompiledMemoryQuery {
     cjkSingles,
     totalGrams: latinWords.length + cjkBigrams.length + cjkSingles.length,
   };
-}
-
-/** 中文按双字，拉丁字母和数字按整词。 */
-export function grams(text: string): Set<string> {
-  const out = new Set<string>();
-  const value = norm(text);
-  for (const word of value.match(LATIN_WORD_RE) ?? [])
-    if (word.length > 1) out.add(word);
-  const cjk = value.replace(NON_CJK_RE, " ");
-  for (const run of cjk.split(" ")) {
-    if (run.length === 1) out.add(run);
-    for (let i = 0; i + 1 < run.length; i++) out.add(run.slice(i, i + 2));
-  }
-  return out;
 }
 
 function prevCodePointAt(text: string, index: number): string {
@@ -201,8 +214,9 @@ function collectLatinWords(text: string, target: Set<string>): void {
 export function scoreWithCompiledQuery(
   compiled: CompiledMemoryQuery,
   note: Scorable,
+  minScore = 0,
 ): number {
-  const { q } = compiled;
+  const { q, totalGrams } = compiled;
   if (!q) return 0;
   const subject = note.subject ? norm(note.subject) : "";
   if (subject && (subject === q || subject.includes(q) || q.includes(subject)))
@@ -211,42 +225,55 @@ export function scoreWithCompiledQuery(
     ? norm(`${note.content} ${note.context}`)
     : norm(note.content);
   if (body.includes(q)) return 0.85;
-  if (compiled.totalGrams === 0) return 0;
+  if (totalGrams === 0) return 0;
 
   let hit = 0;
-  for (let i = 0; i < compiled.cjkBigrams.length; i++) {
-    const bg = compiled.cjkBigrams[i];
-    if (bg && ((subject !== "" && subject.includes(bg)) || body.includes(bg))) {
+  let remaining = totalGrams;
+  const { cjkBigrams, cjkSingles, latinWords } = compiled;
+  const hasSubject = subject !== "";
+
+  for (let i = 0; i < cjkBigrams.length; i++) {
+    const bg = cjkBigrams[i];
+    if (bg && ((hasSubject && subject.includes(bg)) || body.includes(bg))) {
       hit++;
     }
+    remaining--;
+    if (minScore > 0 && ((hit + remaining) / totalGrams) * 0.8 < minScore) {
+      return 0;
+    }
   }
-  for (let i = 0; i < compiled.cjkSingles.length; i++) {
-    const sg = compiled.cjkSingles[i];
+  for (let i = 0; i < cjkSingles.length; i++) {
+    const sg = cjkSingles[i];
     if (
       sg &&
-      ((subject !== "" && hasIsolatedCjk(subject, sg)) ||
-        hasIsolatedCjk(body, sg))
+      ((hasSubject && hasIsolatedCjk(subject, sg)) || hasIsolatedCjk(body, sg))
     ) {
       hit++;
     }
-  }
-  if (compiled.latinWords.length > 0) {
-    let latinSet: Set<string> | null = null;
-    for (let i = 0; i < compiled.latinWords.length; i++) {
-      const word = compiled.latinWords[i];
-      if (!word) continue;
-      if ((subject === "" || !subject.includes(word)) && !body.includes(word)) {
-        continue;
-      }
-      if (latinSet === null) {
-        latinSet = new Set<string>();
-        collectLatinWords(subject, latinSet);
-        collectLatinWords(body, latinSet);
-      }
-      if (latinSet.has(word)) hit++;
+    remaining--;
+    if (minScore > 0 && ((hit + remaining) / totalGrams) * 0.8 < minScore) {
+      return 0;
     }
   }
-  return (hit / compiled.totalGrams) * 0.8;
+  if (latinWords.length > 0) {
+    let latinSet: Set<string> | null = null;
+    for (let i = 0; i < latinWords.length; i++) {
+      const word = latinWords[i];
+      if (word && ((hasSubject && subject.includes(word)) || body.includes(word))) {
+        if (latinSet === null) {
+          latinSet = new Set<string>();
+          collectLatinWords(subject, latinSet);
+          collectLatinWords(body, latinSet);
+        }
+        if (latinSet.has(word)) hit++;
+      }
+      remaining--;
+      if (minScore > 0 && ((hit + remaining) / totalGrams) * 0.8 < minScore) {
+        return 0;
+      }
+    }
+  }
+  return (hit / totalGrams) * 0.8;
 }
 
 /** 0–1。0.25 以上算相关；完全包含查询词的直接 ≥ 0.8。 */
@@ -256,6 +283,31 @@ export function score(query: string, note: Scorable): number {
 
 export const RELEVANT = 0.25;
 
+/** 对已完成四级可见性过滤的行执行搜索打分（供服务端已过滤热路径复用）。 */
+export function searchPreFilteredMemoryNotes<T extends SearchableMemoryRow>(
+  visibleRows: readonly T[],
+  query: string,
+  options: { kind?: MemoryKind; limit?: number } = {},
+): T[] {
+  const limit = options.limit ?? 30;
+  const scoped = options.kind
+    ? visibleRows.filter((row) => row.kind === options.kind)
+    : visibleRows;
+  const q = query.trim();
+  if (!q) return scoped.slice(0, limit);
+  const compiled = compileMemoryQuery(q);
+  if (!compiled.q) return [];
+  const hits: Array<{ row: T; s: number }> = [];
+  for (let i = 0; i < scoped.length; i++) {
+    const row = scoped[i];
+    if (!row) continue;
+    const s = scoreWithCompiledQuery(compiled, row, RELEVANT);
+    if (s >= RELEVANT) hits.push({ row, s });
+  }
+  hits.sort((a, b) => b.s - a.s || compareMemoryKindId(a.row, b.row));
+  return hits.slice(0, limit).map((hit) => hit.row);
+}
+
 /** 统一应用四级可见性隔离与相关性评分的纯搜索函数。 */
 export function searchMemoryNotes<T extends SearchableMemoryRow>(
   rows: readonly T[],
@@ -263,21 +315,11 @@ export function searchMemoryNotes<T extends SearchableMemoryRow>(
   viewer: MemoryViewer,
   options: { kind?: MemoryKind; limit?: number } = {},
 ): T[] {
-  const limit = options.limit ?? 30;
-  const visible = filterReadableMemoryNotes(rows, viewer).filter(
-    (row) => !options.kind || row.kind === options.kind,
+  return searchPreFilteredMemoryNotes(
+    filterReadableMemoryNotes(rows, viewer),
+    query,
+    options,
   );
-  const q = query.trim();
-  if (!q) return visible.slice(0, limit);
-  const compiled = compileMemoryQuery(q);
-  if (!compiled.q) return [];
-  const hits: Array<{ row: T; s: number }> = [];
-  for (const row of visible) {
-    const s = scoreWithCompiledQuery(compiled, row);
-    if (s >= RELEVANT) hits.push({ row, s });
-  }
-  hits.sort((a, b) => b.s - a.s || compareMemoryKindId(a.row, b.row));
-  return hits.slice(0, limit).map((hit) => hit.row);
 }
 
 /** 对已完成四级可见性过滤的行执行动态召回排序（供已过滤热路径内部复用）。 */
@@ -292,8 +334,10 @@ export function rankPreFilteredRecallNotes<T extends SearchableMemoryRow>(
   if (!compiled.q) return [];
   const limit = options.limit ?? 8;
   const hits: Array<{ row: T; score: number }> = [];
-  for (const row of scopedRows) {
-    const s = scoreWithCompiledQuery(compiled, row);
+  for (let i = 0; i < scopedRows.length; i++) {
+    const row = scopedRows[i];
+    if (!row) continue;
+    const s = scoreWithCompiledQuery(compiled, row, RELEVANT);
     if (s >= RELEVANT) hits.push({ row, score: s });
   }
   hits.sort((a, b) => b.score - a.score || compareMemoryKindId(a.row, b.row));

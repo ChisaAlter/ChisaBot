@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, render, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { BotModelSelector } from "@/components/agents/bot-model-selector";
+import { ModelPicker } from "@/components/agents/model-picker";
 import type { AgentModelState, ModelCatalog } from "../../shared/model-selection";
 import { settleReactWork } from "./settle-react-work";
 
@@ -64,7 +65,7 @@ function draw() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   clients.push(client);
   return render(<QueryClientProvider client={client}>
-    <section data-testid="composer"><BotModelSelector agentId="bot-a" compact /></section>
+    <section data-testid="composer"><ModelPicker agentId="bot-a" /></section>
     <section data-testid="settings"><BotModelSelector agentId="bot-a" /></section>
     <section data-testid="other-bot"><BotModelSelector agentId="bot-b" /></section>
   </QueryClientProvider>);
@@ -89,8 +90,8 @@ function pill(view: ReturnType<typeof draw>, section: "composer" | "settings" | 
 }
 
 /** 刷新 Magpie 模型列表的按钮现在在药丸弹层的页脚里，弹层开着才有。 */
-function refreshButton(view: ReturnType<typeof draw>) {
-  return view.getByRole("button", { name: "刷新" });
+function findRefreshButton(view: ReturnType<typeof draw>) {
+  return view.findByRole("button", { name: "刷新" });
 }
 
 test("composer and BOT settings save one value without changing another BOT", async () => {
@@ -157,14 +158,14 @@ test("refresh fetches new Magpie models and failed refresh keeps the selection",
   const user = userEvent.setup({ document: view.baseElement.ownerDocument });
   catalog.models.push({ id: "new/third", label: "Third", provider: "New" });
   await user.click(pill(view, "composer"));
-  await user.click(refreshButton(view));
+  await user.click(await findRefreshButton(view));
   await waitFor(() => expect(refreshed).toBe(true));
   await user.keyboard("{Escape}");
   await choose(view, "new/third");
   await waitFor(() => expect(states["bot-a"].model).toBe("new/third"));
   catalogError = true;
   await user.click(pill(view, "composer"));
-  await user.click(refreshButton(view));
+  await user.click(await findRefreshButton(view));
   await view.findByText("目录暂时不可用");
   expect(pill(view, "settings").textContent).toContain("new/third");
 });
@@ -199,4 +200,41 @@ test("a successful inherited-model reset stays synchronized", async () => {
   await user.click(await view.findByRole("option", { name: /部署默认/ }));
   await waitFor(() => expect(states["bot-a"].overrideModel).toBeNull());
   expect(within(view.getByTestId("settings")).getByRole("combobox", { name: "模型选择" }).textContent).toContain("部署默认");
+});
+
+test("focusing unactivated ModelPicker and pressing ArrowDown or ArrowUp opens popover and focuses search input", async () => {
+  const view = draw();
+  await view.findAllByRole("combobox", { name: "模型选择" });
+  const user = userEvent.setup({ document: view.baseElement.ownerDocument });
+  const trigger = pill(view, "composer");
+
+  await act(async () => trigger.focus());
+  expect(document.activeElement).toBe(trigger);
+
+  await user.keyboard("{ArrowDown}");
+  const searchInput = await view.findByLabelText("搜索模型");
+  await waitFor(() => expect(document.activeElement).toBe(searchInput));
+
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(view.queryByLabelText("搜索模型")).toBeNull());
+
+  const mountedTrigger = pill(view, "composer");
+  await act(async () => mountedTrigger.focus());
+  await user.keyboard("{ArrowUp}");
+  const reopenedSearch = await view.findByLabelText("搜索模型");
+  await waitFor(() => expect(document.activeElement).toBe(reopenedSearch));
+});
+
+test("focusing fresh unactivated ModelPicker and pressing ArrowUp opens popover and focuses search input", async () => {
+  const view = draw();
+  await view.findAllByRole("combobox", { name: "模型选择" });
+  const user = userEvent.setup({ document: view.baseElement.ownerDocument });
+  const trigger = pill(view, "composer");
+
+  await act(async () => trigger.focus());
+  expect(document.activeElement).toBe(trigger);
+
+  await user.keyboard("{ArrowUp}");
+  const searchInput = await view.findByLabelText("搜索模型");
+  await waitFor(() => expect(document.activeElement).toBe(searchInput));
 });

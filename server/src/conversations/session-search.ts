@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isRecordObject as isRecord } from "../../../shared/record-guards";
 import { clipTitle } from "../bot-threads";
 import type { Database } from "../db/client";
 import { type GrantedTool, REFUSAL_MARKER } from "../plugins/tools";
@@ -61,10 +62,6 @@ type QueryTokens = {
   terms: string[];
   bigrams: string[];
 };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
 
 function normalizeForMatch(text: string): string {
   return text.toLocaleLowerCase().replace(/\s+/g, " ").trim();

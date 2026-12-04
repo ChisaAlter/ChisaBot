@@ -112,23 +112,3 @@ export function SidebarToggle({ className }: { className?: string }) {
     </Tooltip>
   );
 }
-
-/**
- * The toggle on a screen that draws no header of its own.
- *
- * Three `_app` screens open straight into their content, and the toggle still has to land in the
- * same 48px band it occupies everywhere else — a control that moves between screens is a control
- * somebody has to look for each time. No bottom border: a divider under an otherwise empty bar is a
- * line with nothing to divide.
- *
- * The band keeps its height even when `SidebarToggle` draws nothing, which on a desktop window is
- * most of the time. That is deliberate: reserving it means the screen beneath does not jump by 48px
- * each time the sidebar is collapsed and the toggle reappears.
- */
-export function SidebarToggleBar() {
-  return (
-    <div className="h-12 shrink-0 flex items-center px-3">
-      <SidebarToggle />
-    </div>
-  );
-}

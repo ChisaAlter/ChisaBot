@@ -1,5 +1,13 @@
 import { tryClient } from "@/lib/client";
 
+export const DOCX_MIME =
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+
+/** 只认 .docx（老的 .doc 是二进制格式，docx-preview 读不了）。 */
+export function isDocxFile(ext: string, mimeType: string | undefined): boolean {
+  return ext === "docx" || mimeType === DOCX_MIME;
+}
+
 /**
  * 同站文件的「还在不在 / 多大」探测：一次 HEAD 拿状态码和 content-length。
  * `missing` 只对 404 成立；其它答案（含网络失败前的拒答）都不算「没了」。

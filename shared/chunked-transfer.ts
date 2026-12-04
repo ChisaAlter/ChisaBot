@@ -7,6 +7,8 @@
  * - 路径统一 `split(sep).join("/")` 规范化，杜绝 Windows 反斜杠路径穿越。
  */
 
+import { hasControlChar } from "./user-content";
+
 export const CHUNK_BYTES = 4 * 1024 * 1024;
 export const MAX_STANDARD_FILE_BYTES = 25 * 1024 * 1024;
 export const MAX_VIDEO_FILE_BYTES = 200 * 1024 * 1024;
@@ -42,46 +44,6 @@ export type ChunkPlan = {
   chunks: ChunkDescriptor[];
 };
 
-export type ChunkedUploadInitRequest = {
-  agentId: string;
-  filename: string;
-  mimeType?: string;
-  totalSize: number;
-  mtimeMs: number;
-  chunkSize?: number;
-  sha256?: string;
-};
-
-export type ChunkedUploadInitResponse = {
-  uploadId: string;
-  chunkSize: number;
-  totalChunks: number;
-  totalSize: number;
-  expiresAt: string;
-};
-
-export type ChunkedUploadChunkResponse = {
-  uploadId: string;
-  index: number;
-  receivedBytes: number;
-  receivedChunks: number;
-  totalChunks: number;
-};
-
-export type ChunkedUploadCommitRequest = {
-  mtimeMs?: number;
-  size?: number;
-  sha256?: string;
-};
-
-export type ChunkedDownloadMeta = {
-  totalSize: number;
-  chunkSize: number;
-  filename: string;
-  mimeType?: string;
-  sha256?: string;
-};
-
 export class ChunkedTransferError extends Error {
   constructor(
     message: string,
@@ -107,14 +69,6 @@ export function normalizeTransferPath(rawPath: string, sep = "\\"): string {
     .join("/")
     .split("\\")
     .join("/");
-}
-
-function hasControlChar(text: string): boolean {
-  for (let i = 0; i < text.length; i += 1) {
-    const code = text.charCodeAt(i);
-    if (code < 0x20 || code === 0x7f) return true;
-  }
-  return false;
 }
 
 /** 校验并清洗上传文件名：禁止路径分隔符、控制字符、`..` 与空名。 */

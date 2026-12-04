@@ -28,6 +28,7 @@ import {
   type DeviceOperation,
   isMobilePlatform,
 } from "../../../shared/devices";
+import { toIsoString as iso } from "../lib/runtime-helpers";
 import {
   ACTIVE_LOCAL_TASK,
   AGENT_PROFILES,
@@ -326,11 +327,6 @@ type TaskRow = {
   pending_input?: LocalAgentPendingInput | null;
 };
 
-function iso(value: Date | string): string;
-function iso(value: Date | string | null | undefined): string | null;
-function iso(value: Date | string | null | undefined): string | null {
-  return value ? new Date(value).toISOString() : null;
-}
 const clip = (text: string, max: number) =>
   text.length > max ? `${text.slice(0, max - 1)}…` : text;
 

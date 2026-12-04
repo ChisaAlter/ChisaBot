@@ -411,13 +411,6 @@ export type ScheduleEvent = {
   finishedAt: string;
 };
 
-export const SCHEDULE_STATUS_ZH: Record<ScheduleStatus, string> = {
-  active: "进行中",
-  paused: "已暂停",
-  done: "已结束",
-  cancelled: "已取消",
-};
-
 /**
  * 根据定时任务回合的回复文字，判断这次运行该记成什么状态（FIX-01）。
  *

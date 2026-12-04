@@ -23,6 +23,7 @@ import {
   isResolvedReasoningEffort,
   type ResolvedReasoningEffort,
 } from "../../../shared/model-routing";
+import { isRecordObject as isRecord } from "../../../shared/record-guards";
 import type { AppVariables } from "../auth/guards";
 import { requireAdmin } from "../auth/guards";
 
@@ -84,10 +85,6 @@ export function sanitizeObservedText(
 
 function sha256OfBytes(bytes: Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex");
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function extractImageFromPart(

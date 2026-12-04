@@ -11,9 +11,6 @@
  * host→127.0.0.1 scrapes (updater, post-deploy-smoke, auth device probe) may use it.
  */
 
-/** Ports that must never be published on 0.0.0.0 / :: in our compose templates. */
-export const INTERNAL_ONLY_PORTS = [3001, 3002, 3425, 3430] as const;
-
 const LOOPBACK_HOST =
   /^(localhost|127(?:\.\d{1,3}){3}|\[?::1\]?|\[?0:0:0:0:0:0:0:1\]?)$/i;
 

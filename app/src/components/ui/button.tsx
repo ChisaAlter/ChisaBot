@@ -1,6 +1,6 @@
 import { Button as ButtonPrimitive } from "@base-ui/react/button";
 import { cva, type VariantProps } from "class-variance-authority";
-import { Children, memo, type ReactNode } from "react";
+import { Children, isValidElement, memo, type ReactNode } from "react";
 
 import {
   type AsyncState,
@@ -50,7 +50,70 @@ const buttonVariants = cva(
   },
 );
 
-function Button({
+type ButtonProps = ButtonPrimitive.Props &
+  VariantProps<typeof buttonVariants> & {
+    loading?: boolean;
+    state?: AsyncState;
+    feedback?: Feedback;
+    mutation?: MutationLike;
+    mutationWhen?: boolean;
+  };
+
+function Button(props: ButtonProps) {
+  if (props.mutation !== undefined) {
+    return <MutationButton {...props} mutation={props.mutation} />;
+  }
+  return <DirectButton {...props} />;
+}
+
+function MutationButton({
+  mutation,
+  mutationWhen = true,
+  state,
+  loading,
+  feedback,
+  ...rest
+}: Omit<ButtonProps, "mutation"> & { mutation: MutationLike }) {
+  const followed = useMutationFeedback(mutation, mutationWhen);
+  const active: AsyncState =
+    state && state !== "idle"
+      ? state
+      : followed !== "idle"
+        ? followed
+        : loading
+          ? "pending"
+          : "idle";
+  const labels = feedback !== undefined ? resolveFeedback(feedback) : null;
+  return renderButtonElement({
+    ...rest,
+    active,
+    labels,
+    stacked: true,
+  });
+}
+
+function DirectButton({
+  mutation: _mutation,
+  mutationWhen: _mutationWhen,
+  state,
+  loading,
+  feedback,
+  ...rest
+}: ButtonProps) {
+  const active: AsyncState =
+    state && state !== "idle" ? state : loading ? "pending" : "idle";
+  const labels = feedback !== undefined ? resolveFeedback(feedback) : null;
+  const stacked =
+    Boolean(labels) || state !== undefined || loading !== undefined;
+  return renderButtonElement({
+    ...rest,
+    active,
+    labels,
+    stacked,
+  });
+}
+
+function renderButtonElement({
   className,
   variant = "default",
   size = "default",
@@ -72,50 +135,22 @@ function Button({
    * that does.
    */
   nativeButton = render === undefined,
-  /** Shorthand for `state="pending"` — kept for call sites that only know "busy or not". */
-  loading,
-  /**
-   * DESIGN.md §2 state machine: idle → pending → success / error. Drive it with
-   * `useMutationFeedback(mutation)` or `useAsyncAction(fn).state`.
-   */
-  state,
-  /**
-   * Status copy (a preset like "save" or `{ pending, success, error }`). With it the button
-   * cross-fades between its idle children and "保存中… / 已保存 / 保存失败", sized to the widest so
-   * nothing around it moves. Without it, non-idle states only swap the glyph in front of children.
-   */
-  feedback,
-  /**
-   * A TanStack mutation to follow instead of passing `state`: the button runs the state machine off
-   * its status. `mutationWhen` narrows a mutation shared by several rows to this one.
-   */
-  mutation,
-  mutationWhen = true,
   disabled,
   children,
+  active,
+  labels,
+  stacked,
   ...props
-}: ButtonPrimitive.Props &
-  VariantProps<typeof buttonVariants> & {
-    loading?: boolean;
-    state?: AsyncState;
-    feedback?: Feedback;
-    mutation?: MutationLike;
-    mutationWhen?: boolean;
-  }) {
-  const followed = useMutationFeedback(
-    mutation ?? IDLE_MUTATION,
-    mutation !== undefined && mutationWhen,
-  );
-  const active: AsyncState =
-    state && state !== "idle"
-      ? state
-      : followed !== "idle"
-        ? followed
-        : loading
-          ? "pending"
-          : "idle";
-  const labels = resolveFeedback(feedback);
-  const iconOnly = typeof size === "string" && size.startsWith("icon");
+}: Omit<
+  ButtonProps,
+  "loading" | "state" | "feedback" | "mutation" | "mutationWhen"
+> & {
+  active: AsyncState;
+  labels: FeedbackLabels | null;
+  stacked: boolean;
+}) {
+  const iconOnly =
+    stacked && typeof size === "string" && size.startsWith("icon");
   const liveName = labels && active !== "idle" ? labels[active] : undefined;
   return (
     <ButtonPrimitive
@@ -134,19 +169,18 @@ function Button({
         liveName ?? (props as { "aria-label"?: string })["aria-label"]
       }
     >
-      <AsyncContent
-        iconOnly={iconOnly}
-        labels={labels}
-        stacked={
-          Boolean(labels) ||
-          state !== undefined ||
-          mutation !== undefined ||
-          loading !== undefined
-        }
-        state={active}
-      >
-        {children}
-      </AsyncContent>
+      {stacked ? (
+        <AsyncContent
+          iconOnly={iconOnly}
+          labels={labels}
+          stacked
+          state={active}
+        >
+          {children}
+        </AsyncContent>
+      ) : (
+        labelText(children)
+      )}
     </ButtonPrimitive>
   );
 }
@@ -219,6 +253,14 @@ function AsyncContentImpl({
 export function labelText(children: ReactNode): ReactNode {
   if (typeof children === "string" || typeof children === "number")
     return <span className="btn-t">{edgePunct(String(children))}</span>;
+  if (
+    children === null ||
+    children === undefined ||
+    typeof children === "boolean" ||
+    isValidElement(children)
+  ) {
+    return children;
+  }
   const items = Children.toArray(children);
   if (
     !items.some(
@@ -286,8 +328,6 @@ export function T({ children }: { children?: ReactNode }) {
     </span>
   );
 }
-
-const IDLE_MUTATION: MutationLike = { status: "idle", submittedAt: 0 };
 
 /**
  * One SVG for every non-idle state so pending → success is a morph, not a swap: the spinning arc

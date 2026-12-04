@@ -7,78 +7,39 @@
 const fs = require("node:fs");
 const fsp = require("node:fs/promises");
 const os = require("node:os");
-const path = require("node:path");
 const { spawn } = require("node:child_process");
-const { createCodeOps } = require("./code-ops");
+const {
+  createCodeOps,
+  looksBinary,
+  mapSafeFsError,
+  OpError,
+  PS_PREFIX,
+} = require("./code-ops");
 const { classifyOpenTarget } = require("./open-target");
 const { callLocalMcp, discoverLocalMcpConfigs } = require("./mcp-host");
 const {
   createPathLockQueue,
+  hasControlChar,
+  pathApi,
   readFileNoFollow,
   writeFileAtomicSafe,
 } = require("../safe-fs");
 const {
+  encodePowerShell,
+  psUtf8Literal,
   getSharedWinPsHelper,
   disposeSharedWinPsHelper,
 } = require("./win-ps-helper");
+const { killTree } = require("../agent-runtime/acp-client");
+const { which } = require("../agent-runtime/detect");
 
 const OUTPUT_CAP = 64 * 1024;
 const LIST_CAP = 500;
-
-class OpError extends Error {}
-
-function mapSafeFsError(err, file) {
-  if (err instanceof OpError) return err;
-  switch (err?.code) {
-    case "ENOENT":
-      return new OpError(`文件不存在：${file}`);
-    case "EISDIR":
-    case "ERR_SAFE_FS_NOT_FILE":
-      return new OpError(`不是文件：${file}`);
-    case "ELOOP":
-      return new OpError(`拒绝访问符号链接：${file}`);
-    case "ERR_SAFE_FS_OUTSIDE_ROOTS":
-      return new OpError(`路径不在允许的文件夹内：${file}`);
-    case "ERR_SAFE_FS_TOCTOU":
-      return new OpError(`文件在操作期间被外部修改或替换：${file}`);
-    case "ERR_SAFE_FS_TOO_LARGE":
-      return new OpError(err.message);
-    default:
-      return err;
-  }
-}
-
-function pathApi(platform) {
-  return platform === "win32" ? path.win32 : path.posix;
-}
 
 /** 截断到字节上限，返回 [text, truncated]。 */
 function capText(buffer, cap = OUTPUT_CAP) {
   if (buffer.length <= cap) return [buffer.toString("utf8"), false];
   return [buffer.subarray(0, cap).toString("utf8"), true];
-}
-
-function encodePowerShell(script) {
-  return Buffer.from(script, "utf16le").toString("base64");
-}
-
-const PS_PREFIX =
-  "$ErrorActionPreference='Continue';$ProgressPreference='SilentlyContinue';" +
-  "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8;$OutputEncoding=[System.Text.Encoding]::UTF8;";
-
-function killTree(child, platform) {
-  if (!child.pid) return;
-  try {
-    if (platform === "win32")
-      spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"], {
-        windowsHide: true,
-      });
-    else process.kill(-child.pid, "SIGKILL");
-  } catch {
-    try {
-      child.kill("SIGKILL");
-    } catch {}
-  }
 }
 
 /**
@@ -195,18 +156,6 @@ function runPowerShell(script, options = {}) {
   );
 }
 
-function which(command) {
-  const dirs = (process.env.PATH || "").split(path.delimiter);
-  for (const dir of dirs) {
-    const full = path.join(dir, command);
-    try {
-      fs.accessSync(full, fs.constants.X_OK);
-      return full;
-    } catch {}
-  }
-  return null;
-}
-
 /**
  * 把请求的路径解析到允许的文件夹之内。
  * - 没有允许的文件夹：拒绝。
@@ -255,12 +204,6 @@ async function resolveInRoots(requested, roots, platform = process.platform) {
   );
 }
 
-function looksBinary(buffer) {
-  const n = Math.min(buffer.length, 8000);
-  for (let i = 0; i < n; i++) if (buffer[i] === 0) return true;
-  return false;
-}
-
 function escapeSendKeys(text) {
   return String(text).replace(/[+^%~(){}[\]]/g, (ch) => `{${ch}}`);
 }
@@ -283,21 +226,6 @@ const MAX_INPUT_TEXT_LENGTH = 4096;
 const MAX_INPUT_KEY_LENGTH = 128;
 const MAX_INPUT_FOCUS_LENGTH = 200;
 
-function hasControlChars(value) {
-  const text = String(value ?? "");
-  for (let i = 0; i < text.length; i += 1) {
-    const code = text.charCodeAt(i);
-    if (code < 0x20 || code === 0x7f) return true;
-  }
-  return false;
-}
-
-/** 用 UTF-8 Base64 构造 PowerShell 字符串表达式，防 PS 5.1 Unicode 弯单引号逃逸注入。 */
-function psUtf8Literal(value) {
-  const b64 = Buffer.from(String(value ?? ""), "utf8").toString("base64");
-  return `([System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${b64}')))`;
-}
-
 function escapeRegexLiteral(value) {
   return String(value ?? "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
@@ -313,7 +241,7 @@ function validateInputText(raw, maxLen = MAX_INPUT_TEXT_LENGTH) {
 function validateInputKey(raw) {
   const keys = String(raw ?? "").trim();
   if (!keys) throw new OpError("key 需要 keys，例如 {ENTER} 或 ^c。");
-  if (keys.length > MAX_INPUT_KEY_LENGTH || hasControlChars(keys)) {
+  if (keys.length > MAX_INPUT_KEY_LENGTH || hasControlChar(keys)) {
     throw new OpError(
       `keys 格式不合法或超过 ${MAX_INPUT_KEY_LENGTH} 字符上限。`,
     );
@@ -324,7 +252,7 @@ function validateInputKey(raw) {
 function validateFocusTarget(raw) {
   const target = String(raw ?? "").trim();
   if (!target) throw new OpError("focus 需要 app、bundleId 或 title。");
-  if (target.length > MAX_INPUT_FOCUS_LENGTH || hasControlChars(target)) {
+  if (target.length > MAX_INPUT_FOCUS_LENGTH || hasControlChar(target)) {
     throw new OpError(
       `focus 目标格式不合法或超过 ${MAX_INPUT_FOCUS_LENGTH} 字符上限。`,
     );

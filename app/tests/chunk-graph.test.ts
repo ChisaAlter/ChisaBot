@@ -131,6 +131,34 @@ test.skipIf(!dist)(
     expect(names("chat").has("vendor-conversation")).toBe(true);
     expect(names("settings").has("vendor-conversation")).toBe(false);
     expect(names("admin").has("vendor-markdown")).toBe(false);
+
+    // 首屏入口静态闭包与 bundle-report.json（若存在）不得包含 motion / framer-motion / motion-dom
+    const initialChunks = [...firstScreenChunks(g, [])];
+    const initialNames = initialChunks.map((f) => g.get(f)!.name);
+    expect(
+      initialNames.some((n) => /(?:^|-)(?:framer-)?motion(?:-dom|-utils)?$/.test(n)),
+    ).toBe(false);
+
+    const reportPath = path.join(import.meta.dir, "..", "dist", "bundle-report.json");
+    if (fs.existsSync(reportPath)) {
+      const report = JSON.parse(fs.readFileSync(reportPath, "utf8")) as {
+        packages?: Array<{ id: string }>;
+        chunks?: Array<{
+          initial?: boolean;
+          topModules?: Array<{ id: string }>;
+        }>;
+      };
+      const motionPkg = /^(?:motion|motion-dom|motion-utils|framer-motion)$/;
+      expect(
+        (report.packages ?? []).some((pkg) => motionPkg.test(pkg.id)),
+      ).toBe(false);
+      for (const chunk of report.chunks ?? []) {
+        if (!chunk.initial) continue;
+        expect(
+          (chunk.topModules ?? []).some((mod) => motionPkg.test(mod.id)),
+        ).toBe(false);
+      }
+    }
   },
 );
 
@@ -171,11 +199,16 @@ test("first-screen bundle boundaries stay free of Zod, liquid-glass, motion barr
     fs.existsSync(path.join(import.meta.dir, "../src/lib/sky-snapshot.ts")),
   ).toBe(false);
 
-  // 4. hooks 桶不 re-export useVoiceCall，切断 motion-dom 链；__root 不重复导入 Inter 且低频提示走 AfterIdle
+  // 4. hooks 桶不 re-export useVoiceCall，切断 motion-dom 链；__root 不重复导入 Inter、不含 motion/react，MotionConfig 下沉到 _authed 与 sign，低频提示走 AfterIdle
   expect(read("app/src/hooks/index.ts")).not.toContain("use-voice-call");
   const rootSrc = read("app/src/routes/__root.tsx");
   expect(rootSrc).not.toContain("@fontsource-variable/inter");
+  expect(rootSrc).not.toMatch(/from\s+["'](?:motion\/react|framer-motion)["']/);
   expect(rootSrc).toContain("<AfterIdle>");
+  expect(read("app/src/routes/_authed.tsx")).toContain("<MotionConfig");
+  const signSrc = read("app/src/routes/sign.tsx");
+  expect(signSrc).toContain("<MotionConfig");
+  expect(signSrc).not.toMatch(/\bexport\s+(?:async\s+)?function\s+SignAvatarStage\b/);
 
   // 5. settings/updates 不再跨区静态导入 admin/system-update
   const updatesRouteSrc = read("app/src/routes/_authed/settings/updates.tsx");

@@ -30,8 +30,12 @@ const {
   resolveAllowedRoots,
   assertParentInRoots,
   isWithinDir,
+  pathApi,
   statsMatch,
 } = require("../safe-fs");
+const { killTree } = require("../agent-runtime/acp-client");
+const { which } = require("../agent-runtime/detect");
+const { encodePowerShell } = require("./win-ps-helper");
 
 const OUT_CAP = 64 * 1024;
 const GIT_STDOUT_BUF_CAP = 512 * 1024;
@@ -124,25 +128,6 @@ function mapSafeFsError(err, file) {
   }
 }
 
-function pathApi(platform) {
-  return platform === "win32" ? path.win32 : path.posix;
-}
-
-function which(command) {
-  const exts =
-    process.platform === "win32" ? ["", ".exe", ".cmd", ".bat"] : [""];
-  for (const dir of (process.env.PATH || "").split(path.delimiter)) {
-    for (const ext of exts) {
-      const full = path.join(dir, command + ext);
-      try {
-        fs.accessSync(full, fs.constants.X_OK);
-        if (fs.statSync(full).isFile()) return full;
-      } catch {}
-    }
-  }
-  return null;
-}
-
 /** 首选 shell：Windows = PowerShell；其它 = $SHELL（bash / zsh）→ bash → sh。 */
 function preferredShell(platform = process.platform) {
   if (platform === "win32")
@@ -157,9 +142,6 @@ function preferredShell(platform = process.platform) {
   return { kind: path.basename(file), file };
 }
 
-function encodePowerShell(script) {
-  return Buffer.from(script, "utf16le").toString("base64");
-}
 const PS_PREFIX =
   "$ErrorActionPreference='Continue';$ProgressPreference='SilentlyContinue';" +
   "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8;$OutputEncoding=[System.Text.Encoding]::UTF8;";
@@ -181,21 +163,6 @@ function shellArgv(script, platform = process.platform) {
       ],
     };
   return { sh, file: sh.file, args: ["-c", script] };
-}
-
-function killTree(child, platform = process.platform, signal = "SIGKILL") {
-  if (!child?.pid) return;
-  try {
-    if (platform === "win32")
-      spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"], {
-        windowsHide: true,
-      });
-    else process.kill(-child.pid, signal);
-  } catch {
-    try {
-      child.kill(signal);
-    } catch {}
-  }
 }
 
 function capBuffer(buffer, cap = OUT_CAP) {
@@ -2192,6 +2159,9 @@ module.exports = {
   gitIsRead,
   globToRegExp,
   preferredShell,
+  looksBinary,
+  mapSafeFsError,
+  PS_PREFIX,
   OpError,
   GIT_ALL,
   GIT_READ,

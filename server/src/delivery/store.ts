@@ -74,20 +74,6 @@ export function createDeliveryStore(database: Database) {
         )[0] ?? null
       );
     },
-    async bindingsFor(scope: DeliveryScope) {
-      return database
-        .select()
-        .from(deliveryBindings)
-        .where(
-          and(
-            eq(deliveryBindings.ownerUserId, scope.ownerUserId),
-            eq(deliveryBindings.channelId, scope.channelId),
-            eq(deliveryBindings.agentId, scope.agentId),
-            eq(deliveryBindings.threadId, scope.threadId),
-            eq(deliveryBindings.enabled, true),
-          ),
-        );
-    },
     async bind(input: Omit<DeliveryBinding, "id" | "enabled">) {
       return database.transaction(async (tx) => {
         const existing = (
@@ -347,16 +333,6 @@ export function createDeliveryStore(database: Database) {
         return { queued: true, id: row.id };
       });
     },
-    async setInbox(
-      id: string,
-      state: DeliveryState,
-      error: string | null = null,
-    ) {
-      await database
-        .update(deliveryInbox)
-        .set({ state, error })
-        .where(eq(deliveryInbox.id, id));
-    },
     async outbox(id: string) {
       return (
         (
@@ -414,29 +390,6 @@ export function createDeliveryStore(database: Database) {
         .update(deliveryOutbox)
         .set({ state, error, ...(providerId ? { providerId } : {}) })
         .where(eq(deliveryOutbox.id, id));
-    },
-    async offerReceipt(id: string) {
-      await enqueue(
-        database,
-        "delivery.push-receipt",
-        id,
-        new Date(Date.now() + 15 * 60_000),
-      );
-    },
-    async updateSmsStatus(
-      providerId: string,
-      state: "delivered" | "failed" | "sent",
-      error: string | null,
-    ) {
-      await database
-        .update(deliveryOutbox)
-        .set({ state, error })
-        .where(
-          and(
-            eq(deliveryOutbox.transport, "sms"),
-            eq(deliveryOutbox.providerId, providerId),
-          ),
-        );
     },
     async history(owner: string) {
       return database

@@ -24,6 +24,10 @@ import { type AuditStore, recordAuditEvent } from "../audit";
 import type { AppVariables } from "../auth/guards";
 import { requireAdmin } from "../auth/guards";
 import {
+  toIsoString as isoOrNull,
+  toIsoString as isoString,
+} from "../lib/runtime-helpers";
+import {
   type ActiveExecutionNode,
   assertExecutionNodeDnsSafe,
   type ExecutionNodeDnsResolver,
@@ -89,16 +93,6 @@ type PgExecutionNodeRow = {
   created_at: Date | string;
   updated_at: Date | string;
 };
-
-function isoString(value: Date | string): string {
-  return value instanceof Date
-    ? value.toISOString()
-    : new Date(value).toISOString();
-}
-
-function isoOrNull(value: Date | string | null): string | null {
-  return value ? isoString(value) : null;
-}
 
 function parseDetail(value: unknown): ExecutionNodeHealthDetail | null {
   if (!value) return null;
@@ -965,5 +959,3 @@ export function createExecutionNodeStore(options: ExecutionNodeStoreOptions) {
     },
   };
 }
-
-export type ExecutionNodeStore = ReturnType<typeof createExecutionNodeStore>;

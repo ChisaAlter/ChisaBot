@@ -1,23 +1,12 @@
-import { Combobox as ComboboxPrimitive } from "@base-ui/react";
 import {
-  IconCheck,
   IconChevronDown,
   IconRefresh,
-  IconSearch,
   IconSparkles,
 } from "@tabler/icons-react";
-import {
-  useIsMutating,
-  useMutation,
-  useQuery,
-  useQueryClient,
-} from "@tanstack/react-query";
-import { createContext, useContext, useMemo, useState } from "react";
-import {
-  FEEDBACK_PRESETS,
-  useMutationFeedback,
-} from "@/components/ui/async-action";
-import { AsyncContent } from "@/components/ui/button";
+import { useQuery } from "@tanstack/react-query";
+import { createContext, memo, useContext, useState } from "react";
+import type { ModelPickerPopoverProps } from "@/components/agents/model-picker-popover";
+import { lazyPart } from "@/components/ui/lazy-part";
 import { toast } from "@/components/ui/toast";
 import { useExternalConnection } from "@/hooks";
 import {
@@ -25,13 +14,8 @@ import {
   useModelSelectionSync,
 } from "@/lib/model-selection/hooks";
 import {
-  refreshModelsMutationOptions,
-  saveAgentModelMutationOptions,
-} from "@/lib/model-selection/mutations";
-import {
   agentModelQueryOptions,
   modelCatalogQueryOptions,
-  modelSelectionKeys,
 } from "@/lib/model-selection/queries";
 import { cn } from "@/lib/utils";
 import type {
@@ -40,18 +24,30 @@ import type {
 } from "../../../../shared/model-selection";
 import { modelMissingFromCatalog } from "../../../../shared/model-selection";
 
-type Option = ModelCatalogEntry & { missing?: boolean; inherited?: boolean };
-type Health = "ok" | "bad" | "off" | "unknown";
-type Group = { value: string; label: string; items: Option[]; health?: Health };
+export type ModelOption = ModelCatalogEntry & {
+  missing?: boolean;
+  inherited?: boolean;
+};
+export type ModelHealth = "ok" | "bad" | "off" | "unknown";
+export type ModelGroup = {
+  value: string;
+  label: string;
+  items: ModelOption[];
+  health?: ModelHealth;
+};
 
 /** Gateway readiness of a provider: Magpie's own "ready" flag, when the catalog carries it. */
-function healthOf(provider: string, catalog: ModelCatalog | undefined): Health {
+export function healthOf(
+  provider: string,
+  catalog: ModelCatalog | undefined,
+): ModelHealth {
   const row = catalog?.providers?.find((item) => item.id === provider);
   if (!row) return "unknown";
   if (!row.enabled) return "off";
   return row.ready ? "ok" : "bad";
 }
-const HEALTH_TEXT: Record<Health, string> = {
+
+const HEALTH_TEXT: Record<ModelHealth, string> = {
   ok: "提供方就绪",
   bad: "提供方未就绪",
   off: "提供方已停用",
@@ -59,7 +55,7 @@ const HEALTH_TEXT: Record<Health, string> = {
 };
 
 /** A small status light; shared by the picker and 管理后台 → 模型平台 Magpie. */
-export function HealthDot({ health }: { health: Health }) {
+export function HealthDot({ health }: { health: ModelHealth }) {
   if (health === "unknown") return null;
   return (
     <span
@@ -72,7 +68,7 @@ export function HealthDot({ health }: { health: Health }) {
 }
 
 /** A model id's last path segment, which is what a person recognises ("mimo-v2.6-flash-free"). */
-function tailOf(id: string) {
+export function tailOf(id: string) {
   return id.slice(id.lastIndexOf("/") + 1) || id;
 }
 
@@ -138,28 +134,171 @@ export const IDLE_MODEL_PICKER_OPEN_REQUEST: ModelPickerOpenRequest = {
 export const ModelPickerOpenRequestContext =
   createContext<ModelPickerOpenRequest>(IDLE_MODEL_PICKER_OPEN_REQUEST);
 
+export function ModelPillContent({
+  effectiveProvider,
+  effectiveName,
+  modelMissing,
+  badHealth,
+  saving,
+}: {
+  effectiveProvider: string;
+  effectiveName: string;
+  modelMissing: boolean;
+  badHealth: boolean;
+  saving: boolean;
+}) {
+  return (
+    <>
+      <ProviderMark provider={effectiveProvider} />
+      <span className="model-pill-name truncate">{effectiveName}</span>
+      {/*
+        被下线的模型要一眼看得出来（2026-10-20）：以前只有颜色和 tooltip，发送照样失败。
+        现在药丸上直接写「已失效」，配合发送前的拦截。
+      */}
+      {modelMissing ? <span className="model-pill-tag">已失效</span> : null}
+      {badHealth ? <HealthDot health="bad" /> : null}
+      {saving ? (
+        <IconRefresh className="size-3 shrink-0 animate-spin opacity-60" />
+      ) : (
+        <IconChevronDown className="model-pill-chevron" />
+      )}
+    </>
+  );
+}
+
+function PillFallbackButton({
+  className,
+  title,
+  disabled,
+  effectiveProvider,
+  effectiveName,
+  modelMissing,
+  badHealth,
+  saving,
+  onOpen,
+}: {
+  className: string;
+  title: string;
+  disabled: boolean;
+  effectiveProvider: string;
+  effectiveName: string;
+  modelMissing: boolean;
+  badHealth: boolean;
+  saving: boolean;
+  onOpen?: () => void;
+}) {
+  return (
+    <button
+      aria-expanded={false}
+      aria-haspopup="listbox"
+      aria-label="模型选择"
+      className={className}
+      disabled={disabled}
+      onClick={onOpen}
+      onFocus={() => LazyModelPickerPopover.preload()}
+      onKeyDown={(event) => {
+        if (
+          disabled ||
+          !onOpen ||
+          event.altKey ||
+          event.ctrlKey ||
+          event.metaKey ||
+          event.shiftKey
+        ) {
+          return;
+        }
+        if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+          event.preventDefault();
+          onOpen();
+        }
+      }}
+      onPointerEnter={() => LazyModelPickerPopover.preload()}
+      role="combobox"
+      title={title}
+      type="button"
+    >
+      <ModelPillContent
+        badHealth={badHealth}
+        effectiveName={effectiveName}
+        effectiveProvider={effectiveProvider}
+        modelMissing={modelMissing}
+        saving={saving}
+      />
+    </button>
+  );
+}
+
+function renderModelPickerFallback(
+  props: ModelPickerPopoverProps,
+  onOpen?: () => void,
+  titleOverride?: string,
+) {
+  return (
+    <PillFallbackButton
+      badHealth={healthOf(props.effectiveProvider, props.catalogData) === "bad"}
+      className={props.pillClassName}
+      disabled={props.locked}
+      effectiveName={props.effectiveName}
+      effectiveProvider={props.effectiveProvider}
+      modelMissing={props.modelMissing}
+      onOpen={onOpen}
+      saving={props.saving}
+      title={titleOverride ?? props.pillTitle}
+    />
+  );
+}
+
+const LazyModelPickerPopover = lazyPart<ModelPickerPopoverProps>(
+  () =>
+    import("@/components/agents/model-picker-popover").then(
+      (m) => m.ModelPickerPopover,
+    ),
+  (props) => renderModelPickerFallback(props),
+  {
+    onError: (_error, retry, props) => {
+      toast.error(
+        retry
+          ? "模型选择器加载失败，请点击重试或刷新页面"
+          : "页面已更新，请刷新页面以加载模型选择器",
+        {
+          label: "刷新页面",
+          onClick: () => window.location.reload(),
+        },
+      );
+      props.onOpenChange(false);
+    },
+    onLoadError: (_error, retry, props) =>
+      renderModelPickerFallback(
+        props,
+        retry
+          ? () => {
+              props.onOpenChange(true);
+              retry();
+            }
+          : () => window.location.reload(),
+        retry ? undefined : "页面已更新，点击刷新页面",
+      ),
+  },
+);
+
 /**
  * The composer's model control (right side of the toolbar, next to the context ring; DESIGN.md §25):
  * one short pill — provider mark, truncated name, chevron; no 「默认」 badge on the trigger — that opens a frosted popover listing the BOT's
  * models grouped by provider, with search, the deployment default, and the catalog refresh. It
  * edits the same per-BOT saved model as the full `BotModelSelector` used in settings.
+ * 弹层列表、Base UI Combobox 与保存/刷新逻辑按首次点击懒加载，闭合态仅保留轻量药丸按钮。
  */
-export function ModelPicker({
+function ModelPickerImpl({
   agentId,
   disabled = false,
 }: {
   agentId: string;
   disabled?: boolean;
 }) {
-  const queryClient = useQueryClient();
   const state = useQuery(agentModelQueryOptions(agentId));
   const catalog = useQuery(modelCatalogQueryOptions());
-  const save = useMutation(saveAgentModelMutationOptions(queryClient, agentId));
-  const refresh = useMutation(refreshModelsMutationOptions(queryClient));
-  const refreshState = useMutationFeedback(refresh);
   const saving = useModelSelectionSaving(agentId);
-  const refreshing =
-    useIsMutating({ mutationKey: modelSelectionKeys.refresh }) > 0;
+  const [activated, setActivated] = useState(false);
   const [open, setOpen] = useState(false);
   const openRequest = useContext(ModelPickerOpenRequestContext);
   useModelSelectionSync();
@@ -182,55 +321,15 @@ export function ModelPicker({
       ? `${agentId}:${openRequest.requestId}:${requestAction}`
       : null,
     () => {
-      if (requestAction === "open") setOpen(true);
+      if (requestAction === "open") {
+        setActivated(true);
+        setOpen(true);
+      }
       openRequest.consume();
     },
   );
 
   const models = catalog.data?.models ?? [];
-  const groups = useMemo((): Group[] => {
-    if (!state.data) return [];
-    const result: Group[] = [];
-    const head: Option[] = [
-      { id: "", label: "部署默认", provider: "", inherited: true },
-    ];
-    if (
-      state.data.overrideModel &&
-      !models.some((item) => item.id === state.data?.overrideModel)
-    ) {
-      head.push({
-        id: state.data.overrideModel,
-        label: state.data.overrideModel,
-        provider: "",
-        missing: true,
-      });
-    }
-    result.push({ value: "__default", label: "默认", items: head });
-    const byProvider = new Map<string, Option[]>();
-    const names = new Map<string, string>();
-    for (const model of models) {
-      const key = model.provider || "其他";
-      byProvider.set(key, [...(byProvider.get(key) ?? []), model]);
-      if (model.providerName && !names.has(key))
-        names.set(key, model.providerName);
-    }
-    for (const [provider, items] of byProvider)
-      result.push({
-        value: provider,
-        label: names.get(provider) ?? provider,
-        items,
-        health: healthOf(provider, catalog.data),
-      });
-    return result;
-  }, [models, state.data, catalog.data]);
-
-  const allOptions = useMemo(
-    () => groups.flatMap((group) => group.items),
-    [groups],
-  );
-  const selected =
-    allOptions.find((item) => item.id === (state.data?.overrideModel ?? "")) ??
-    null;
 
   if (state.isPending) {
     return (
@@ -269,13 +368,17 @@ export function ModelPicker({
 
   const effective = state.data.model;
   const effectiveProvider = providerOf(effective, models);
+  const effectiveName = shortName(effective, models);
   const modelMissing = modelMissingFromCatalog(
     { model: effective },
     catalog.data,
   );
   const locked = disabled || saving || !state.data.canManage || !catalog.data;
-  const error =
-    save.error?.message ?? refresh.error?.message ?? catalog.error?.message;
+  const pillClassName = cn(
+    "model-pill",
+    modelMissing && "model-pill-warn",
+    saving && "model-pill-busy",
+  );
   const pillTitle = [
     state.data.overrideModel
       ? effective
@@ -286,198 +389,45 @@ export function ModelPicker({
     .filter(Boolean)
     .join("\n");
 
-  return (
-    <ComboboxPrimitive.Root
-      items={groups}
-      value={selected}
-      open={open}
-      onOpenChange={setOpen}
-      itemToStringLabel={(item: Option) =>
-        item.inherited
-          ? `部署默认 ${state.data?.defaultModel ?? ""}`
-          : `${item.label} ${item.id} ${item.provider}`
-      }
-      itemToStringValue={(item: Option) => item.id}
-      isItemEqualToValue={(item: Option, value: Option) => item.id === value.id}
-      disabled={locked}
-      onValueChange={(next: Option | null) => {
-        if (
-          !next ||
-          next.missing ||
-          next.id === (state.data?.overrideModel ?? "")
-        )
-          return;
-        if (
-          queryClient.isMutating({
-            mutationKey: modelSelectionKeys.save(agentId),
-          }) > 0
-        )
-          return;
-        /*
-         * 选完就关弹层，而失败原因只画在弹层页脚里——在输入框旁边换模型失败时，屏幕上什么都不说
-         * （2026-10-20 清基线时发现）。失败补一条 toast，弹层关着也看得见。
-         */
-        save.mutate(next.id || null, {
-          onError: (error) =>
-            toast.error(
-              error instanceof Error ? error.message : "模型没保存上，请重试。",
-            ),
-        });
-        setOpen(false);
-      }}
-    >
-      <ComboboxPrimitive.Trigger
-        aria-label="模型选择"
-        className={cn(
-          "model-pill",
-          modelMissing && "model-pill-warn",
-          saving && "model-pill-busy",
-        )}
+  if (!activated) {
+    return (
+      <PillFallbackButton
+        badHealth={healthOf(effectiveProvider, catalog.data) === "bad"}
+        className={pillClassName}
+        disabled={locked}
+        effectiveName={effectiveName}
+        effectiveProvider={effectiveProvider}
+        modelMissing={modelMissing}
+        onOpen={() => {
+          setActivated(true);
+          setOpen(true);
+        }}
+        saving={saving}
         title={pillTitle}
-        type="button"
-      >
-        <ProviderMark provider={effectiveProvider} />
-        <span className="model-pill-name truncate">
-          {shortName(effective, models)}
-        </span>
-        {/*
-          被下线的模型要一眼看得出来（2026-10-20）：以前只有颜色和 tooltip，发送照样失败。
-          现在药丸上直接写「已失效」，配合发送前的拦截。
-        */}
-        {modelMissing ? <span className="model-pill-tag">已失效</span> : null}
-        {healthOf(effectiveProvider, catalog.data) === "bad" ? (
-          <HealthDot health="bad" />
-        ) : null}
-        {saving ? (
-          <IconRefresh className="size-3 shrink-0 animate-spin opacity-60" />
-        ) : (
-          <IconChevronDown className="model-pill-chevron" />
-        )}
-      </ComboboxPrimitive.Trigger>
-      <ComboboxPrimitive.Portal>
-        <ComboboxPrimitive.Positioner
-          align="end"
-          className="isolate z-50"
-          side="top"
-          sideOffset={8}
-        >
-          <ComboboxPrimitive.Popup
-            className="model-popover"
-            data-surface="elevated"
-          >
-            <div className="model-popover-search">
-              <IconSearch className="size-4 shrink-0 opacity-50" />
-              <ComboboxPrimitive.Input
-                aria-label="搜索模型"
-                className="model-popover-input"
-                placeholder="搜索模型或提供方…"
-              />
-            </div>
-            <ComboboxPrimitive.Empty className="model-popover-empty">
-              没有匹配的模型
-            </ComboboxPrimitive.Empty>
-            <ComboboxPrimitive.List className="model-popover-list">
-              {(group: Group) => (
-                <ComboboxPrimitive.Group
-                  className="model-popover-group"
-                  items={group.items}
-                  key={group.value}
-                >
-                  <ComboboxPrimitive.GroupLabel className="model-popover-label">
-                    {group.value === "__default" ? (
-                      group.label
-                    ) : (
-                      <>
-                        <ProviderMark
-                          className="model-provider-mark-sm"
-                          provider={group.value}
-                        />
-                        <span className="truncate">{group.label}</span>
-                        {group.health ? (
-                          <HealthDot health={group.health} />
-                        ) : null}
-                        {group.value !== "__default" &&
-                        group.label.toLowerCase() !== group.value.toLowerCase() ? (
-                          <span className="model-popover-label-id">
-                            {group.value}
-                          </span>
-                        ) : null}
-                      </>
-                    )}
-                  </ComboboxPrimitive.GroupLabel>
-                  <ComboboxPrimitive.Collection>
-                    {(item: Option) => (
-                      <ComboboxPrimitive.Item
-                        className="model-popover-item"
-                        disabled={item.missing}
-                        key={item.id || "__inherit"}
-                        value={item}
-                      >
-                        <span className="flex min-w-0 flex-1 flex-col">
-                          <span className="flex min-w-0 items-center gap-1.5">
-                            <span className="truncate">
-                              {item.inherited
-                                ? "部署默认"
-                                : item.missing
-                                  ? tailOf(item.id)
-                                  : item.label || tailOf(item.id)}
-                            </span>
-                            {/* 「默认」标签从输入框的按钮挪到这里：标出部署默认指向的那个模型。 */}
-                            {!item.inherited &&
-                            !item.missing &&
-                            item.id &&
-                            item.id === state.data?.defaultModel ? (
-                              <span className="model-pill-tag">默认</span>
-                            ) : null}
-                          </span>
-                          <span className="model-popover-sub truncate">
-                            {item.inherited
-                              ? state.data?.defaultModel
-                              : item.missing
-                                ? "已不在模型列表中"
-                                : item.id}
-                          </span>
-                        </span>
-                        <ComboboxPrimitive.ItemIndicator className="model-popover-check">
-                          <IconCheck className="size-4" />
-                        </ComboboxPrimitive.ItemIndicator>
-                      </ComboboxPrimitive.Item>
-                    )}
-                  </ComboboxPrimitive.Collection>
-                </ComboboxPrimitive.Group>
-              )}
-            </ComboboxPrimitive.List>
-            <div className="model-popover-footer">
-              <span className="truncate">
-                {error ? (
-                  <span className="text-destructive">{error}</span>
-                ) : catalog.data ? (
-                  `${catalog.data.source === "magpie" ? "Magpie · " : ""}共 ${models.length} 个模型${catalog.data.stale ? " · 网关暂不可用，显示上次列表" : " · 下一轮生效"}`
-                ) : (
-                  "正在加载模型列表…"
-                )}
-              </span>
-              <button
-                aria-busy={refreshState === "pending" || undefined}
-                className="model-popover-refresh async-raw"
-                data-btn-state={refreshState}
-                disabled={saving || refreshing}
-                onClick={() => refresh.mutate()}
-                title="刷新 Magpie 模型列表"
-                type="button"
-              >
-                <AsyncContent
-                  labels={FEEDBACK_PRESETS.refresh}
-                  state={refreshState}
-                >
-                  <IconRefresh className="size-3.5" />
-                  {"刷新"}
-                </AsyncContent>
-              </button>
-            </div>
-          </ComboboxPrimitive.Popup>
-        </ComboboxPrimitive.Positioner>
-      </ComboboxPrimitive.Portal>
-    </ComboboxPrimitive.Root>
+      />
+    );
+  }
+
+  return (
+    <LazyModelPickerPopover
+      agentId={agentId}
+      catalogData={catalog.data}
+      catalogError={catalog.error}
+      effectiveName={effectiveName}
+      effectiveProvider={effectiveProvider}
+      locked={locked}
+      modelMissing={modelMissing}
+      models={models}
+      onOpenChange={setOpen}
+      open={open}
+      pillClassName={pillClassName}
+      pillTitle={pillTitle}
+      saving={saving}
+      stateData={state.data}
+    />
   );
 }
+
+/** 流式时父组件每个 token 都会重渲；props 没变就跳过（jank FIX-PLAN §5 / P2-1）。 */
+ModelPickerImpl.displayName = "ModelPicker";
+export const ModelPicker = memo(ModelPickerImpl);

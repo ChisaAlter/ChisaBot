@@ -4,7 +4,7 @@ import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import {
   canModifyMemoryNote,
-  canReadMemoryNote,
+  canReadMemoryRowFields,
   isSharedVisibility,
   MEMORY_KIND_LABELS,
   MEMORY_KINDS,
@@ -34,7 +34,7 @@ import {
   compareMemoryKindId,
   filterReadableMemoryNotes,
   rankPreFilteredRecallNotes,
-  searchMemoryNotes,
+  searchPreFilteredMemoryNotes,
   toVisibilityNote,
 } from "./search";
 import {
@@ -200,22 +200,34 @@ const clean = (value: string | null | undefined, max: number) => {
   return text ? text.slice(0, max) : null;
 };
 
-export function dayIn(timeZone: string, at = new Date()): string {
+const DAY_FORMATTERS = new Map<string, Intl.DateTimeFormat>();
+const DEFAULT_DAY_FORMATTER = new Intl.DateTimeFormat("en-CA", {
+  timeZone: DEFAULT_TZ,
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
+function getDayFormatter(timeZone: string): Intl.DateTimeFormat {
+  let formatter = DAY_FORMATTERS.get(timeZone);
+  if (formatter) return formatter;
   try {
-    return new Intl.DateTimeFormat("en-CA", {
+    formatter = new Intl.DateTimeFormat("en-CA", {
       timeZone,
       year: "numeric",
       month: "2-digit",
       day: "2-digit",
-    }).format(at);
+    });
   } catch {
-    return new Intl.DateTimeFormat("en-CA", {
-      timeZone: DEFAULT_TZ,
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    }).format(at);
+    formatter = DEFAULT_DAY_FORMATTER;
   }
+  if (DAY_FORMATTERS.size >= 128) DAY_FORMATTERS.clear();
+  DAY_FORMATTERS.set(timeZone, formatter);
+  return formatter;
+}
+
+export function dayIn(timeZone: string, at = new Date()): string {
+  return getDayFormatter(timeZone).format(at);
 }
 function clockIn(timeZone: string, at = new Date()): string {
   try {
@@ -333,9 +345,8 @@ function formatPrefixRow(row: Row, fallbackDay: string): string {
  * 1) 稳定前缀块：按 `(kind, id)` 确定性字典序排列且总长度严格 `<= 4000` 字符（与 `question` 无关）；
  * 2) 动态召回块：仅在传入 `question` 且命中高相关性条目时追加按得分排名的片段。
  */
-export function assembleMemoryContext(
-  visibleRows: readonly Row[],
-  viewer: MemoryViewer,
+function assembleScopedMemoryContext(
+  scopedRows: readonly Row[],
   options: {
     today: string;
     yesterday: string;
@@ -354,96 +365,115 @@ export function assembleMemoryContext(
   const leadEmpty = "（还没有任何笔记。）";
   const baseLen = headerText.length + leadWithNotes.length;
 
-  const scopedRows = filterReadableMemoryNotes(visibleRows, viewer);
-  const eligible = scopedRows
-    .filter(
-      (row) =>
+  let stablePrefix: string;
+  if (maxPrefixChars <= baseLen) {
+    stablePrefix = `${headerText}${leadEmpty}`.slice(0, maxPrefixChars);
+  } else {
+    const eligible: Row[] = [];
+    for (let i = 0; i < scopedRows.length; i++) {
+      const row = scopedRows[i];
+      if (!row) continue;
+      if (
         row.kind !== "daily" ||
         row.subject === options.today ||
-        row.subject === options.yesterday,
-    )
-    .sort(compareMemoryKindId);
-
-  const renderPrefixEntries = (
-    chosenEntries: ReadonlyArray<{ row: Row; line: string }>,
-  ): string => {
-    if (!chosenEntries.length) {
-      return `${headerText}${leadEmpty}`.slice(0, maxPrefixChars);
-    }
-    const sections: string[] = [];
-    let currentKind: MemoryKind | null = null;
-    let currentLines: string[] = [];
-    for (const entry of chosenEntries) {
-      if (entry.row.kind !== currentKind) {
-        if (currentKind && currentLines.length) {
-          sections.push(
-            `## ${SECTION_TITLES[currentKind]}\n${currentLines.join("\n")}`,
-          );
-        }
-        currentKind = entry.row.kind;
-        currentLines = [];
+        row.subject === options.yesterday
+      ) {
+        eligible.push(row);
       }
-      currentLines.push(entry.line);
     }
-    if (currentKind && currentLines.length) {
-      sections.push(
-        `## ${SECTION_TITLES[currentKind]}\n${currentLines.join("\n")}`,
+    if (eligible.length > 1) eligible.sort(compareMemoryKindId);
+
+    const formattedLines = new Array<string | undefined>(eligible.length);
+    const chosen = new Uint8Array(eligible.length);
+    const selectedKindCounts: Record<MemoryKind, number> = {
+      profile: 0,
+      preference: 0,
+      person: 0,
+      place: 0,
+      project: 0,
+      note: 0,
+      daily: 0,
+    };
+    let chosenCount = 0;
+    let lastChosenIndex = -1;
+    let currentLen = 0;
+
+    const tryAdd = (index: number): void => {
+      const row = eligible[index];
+      if (!row) return;
+      let line = formattedLines[index];
+      if (line === undefined) {
+        line = formatPrefixRow(row, options.today);
+        formattedLines[index] = line;
+      }
+      const existingKindCount = selectedKindCounts[row.kind];
+      const nextLen =
+        chosenCount === 0
+          ? baseLen + SECTION_HEADER_LEN[row.kind] + line.length
+          : existingKindCount > 0
+            ? currentLen + 1 + line.length
+            : currentLen + 2 + SECTION_HEADER_LEN[row.kind] + line.length;
+      if (nextLen <= maxPrefixChars) {
+        chosen[index] = 1;
+        chosenCount++;
+        if (index > lastChosenIndex) lastChosenIndex = index;
+        selectedKindCounts[row.kind] = existingKindCount + 1;
+        currentLen = nextLen;
+      }
+    };
+
+    // 第一轮：每类按 (kind, id) 先取固定配额，防止单类大批量笔记把资料/偏好挤出 4000 字前缀。
+    for (let i = 0; i < eligible.length; i++) {
+      const row = eligible[i];
+      if (!row || selectedKindCounts[row.kind] >= PREFIX_SEED_PER_KIND) {
+        continue;
+      }
+      tryAdd(i);
+      if (chosenCount > 0 && currentLen + 5 > maxPrefixChars) break;
+    }
+
+    // 第二轮：剩余预算按严格 (kind, id) 字典序继续填充，仍受 maxPrefixChars 硬上限约束。
+    if (!(chosenCount > 0 && currentLen + 5 > maxPrefixChars)) {
+      for (let i = 0; i < eligible.length; i++) {
+        if (chosen[i]) continue;
+        tryAdd(i);
+        if (chosenCount > 0 && currentLen + 5 > maxPrefixChars) break;
+      }
+    }
+
+    if (chosenCount === 0) {
+      stablePrefix = `${headerText}${leadEmpty}`.slice(0, maxPrefixChars);
+    } else {
+      const sections: string[] = [];
+      let currentKind: MemoryKind | null = null;
+      let currentLines: string[] = [];
+      for (let i = 0; i <= lastChosenIndex; i++) {
+        if (!chosen[i]) continue;
+        const row = eligible[i];
+        const line = formattedLines[i];
+        if (!row || line === undefined) continue;
+        if (row.kind !== currentKind) {
+          if (currentKind && currentLines.length) {
+            sections.push(
+              `## ${SECTION_TITLES[currentKind]}\n${currentLines.join("\n")}`,
+            );
+          }
+          currentKind = row.kind;
+          currentLines = [];
+        }
+        currentLines.push(line);
+      }
+      if (currentKind && currentLines.length) {
+        sections.push(
+          `## ${SECTION_TITLES[currentKind]}\n${currentLines.join("\n")}`,
+        );
+      }
+      stablePrefix = `${headerText}${leadWithNotes}${sections.join("\n\n")}`.slice(
+        0,
+        maxPrefixChars,
       );
     }
-    return `${headerText}${leadWithNotes}${sections.join("\n\n")}`;
-  };
-
-  const formattedLines = new Array<string | undefined>(eligible.length);
-  const chosenEntries: Array<{ row: Row; line: string }> = [];
-  const chosenIds = new Set<string>();
-  const selectedKindCounts = new Map<MemoryKind, number>();
-  let currentLen = 0;
-
-  const tryAdd = (index: number): void => {
-    const row = eligible[index];
-    if (!row) return;
-    let line = formattedLines[index];
-    if (line === undefined) {
-      line = formatPrefixRow(row, options.today);
-      formattedLines[index] = line;
-    }
-    const existingKindCount = selectedKindCounts.get(row.kind) ?? 0;
-    const nextLen =
-      chosenEntries.length === 0
-        ? baseLen + SECTION_HEADER_LEN[row.kind] + line.length
-        : existingKindCount > 0
-          ? currentLen + 1 + line.length
-          : currentLen + 2 + SECTION_HEADER_LEN[row.kind] + line.length;
-    if (nextLen <= maxPrefixChars) {
-      chosenEntries.push({ row, line });
-      chosenIds.add(row.id);
-      selectedKindCounts.set(row.kind, existingKindCount + 1);
-      currentLen = nextLen;
-    }
-  };
-
-  // 第一轮：每类按 (kind, id) 先取固定配额，防止单类大批量笔记把资料/偏好挤出 4000 字前缀。
-  for (let i = 0; i < eligible.length; i++) {
-    const row = eligible[i];
-    if (!row) continue;
-    if ((selectedKindCounts.get(row.kind) ?? 0) >= PREFIX_SEED_PER_KIND) {
-      continue;
-    }
-    tryAdd(i);
   }
-
-  // 第二轮：剩余预算按严格 (kind, id) 字典序继续填充，仍受 maxPrefixChars 硬上限约束。
-  for (let i = 0; i < eligible.length; i++) {
-    const row = eligible[i];
-    if (!row || chosenIds.has(row.id)) continue;
-    tryAdd(i);
-  }
-
-  chosenEntries.sort((a, b) => compareMemoryKindId(a.row, b.row));
-  const stablePrefix = renderPrefixEntries(chosenEntries).slice(
-    0,
-    maxPrefixChars,
-  );
 
   const question = options.question?.trim() ?? "";
   if (!question) return stablePrefix;
@@ -465,6 +495,23 @@ export function assembleMemoryContext(
     return `- [${row.id}] ${badge}[${MEMORY_KIND_LABELS[row.kind]}] ${subjectText}${flat}${contextText}`;
   });
   return `${stablePrefix}\n\n## 相关记忆召回（按相关性排序）\n${recallLines.join("\n")}`;
+}
+
+export function assembleMemoryContext(
+  visibleRows: readonly Row[],
+  viewer: MemoryViewer,
+  options: {
+    today: string;
+    yesterday: string;
+    timeZone: string;
+    question?: string;
+    maxPrefixChars?: number;
+  },
+): string {
+  return assembleScopedMemoryContext(
+    filterReadableMemoryNotes(visibleRows, viewer),
+    options,
+  );
 }
 
 export function createMemoryNotes(
@@ -586,52 +633,40 @@ export function createMemoryNotes(
       typeof viewerOrIsAdmin === "object" && viewerOrIsAdmin !== null
         ? viewerOrIsAdmin
         : undefined;
-    const deletedBotIds = await loadDeletedBotIds(partial?.deletedBotIds);
     const agentId = partial?.agentId ?? null;
-    if (
-      agentId &&
-      options.isBotDeleted &&
-      (await options.isBotDeleted(agentId))
-    ) {
+    const isAdmin =
+      typeof viewerOrIsAdmin === "boolean"
+        ? viewerOrIsAdmin
+        : Boolean(partial?.isAdmin);
+    const [deletedBotIds, extraDeleted] = await Promise.all([
+      loadDeletedBotIds(partial?.deletedBotIds),
+      agentId && options.isBotDeleted
+        ? Promise.resolve(options.isBotDeleted(agentId))
+        : Promise.resolve(false),
+    ]);
+    let resolvedDeletedBotIds = deletedBotIds;
+    if (agentId && extraDeleted) {
       const enriched = new Set(deletedBotIds);
       enriched.add(agentId);
-      return {
-        userId: owner,
-        agentId,
-        isGroupChat: Boolean(partial?.isGroupChat),
-        deletedBotIds: enriched,
-        ...(partial?.teamId !== undefined ? { teamId: partial.teamId } : {}),
-        ...(partial?.isTeamMember !== undefined
-          ? { isTeamMember: partial.isTeamMember }
-          : {}),
-        isAdmin:
-          typeof viewerOrIsAdmin === "boolean"
-            ? viewerOrIsAdmin
-            : Boolean(partial?.isAdmin),
-      };
+      resolvedDeletedBotIds = enriched;
     }
     return {
       userId: owner,
       agentId,
       isGroupChat: Boolean(partial?.isGroupChat),
-      deletedBotIds,
+      deletedBotIds: resolvedDeletedBotIds,
       ...(partial?.teamId !== undefined ? { teamId: partial.teamId } : {}),
       ...(partial?.isTeamMember !== undefined
         ? { isTeamMember: partial.isTeamMember }
         : {}),
-      isAdmin:
-        typeof viewerOrIsAdmin === "boolean"
-          ? viewerOrIsAdmin
-          : Boolean(partial?.isAdmin),
+      isAdmin,
     };
   }
 
-  /**
-   * 一个人看得到的记忆：自己的（最多 perUser 条）加上管理员共享的公共知识库（最多 SHARED_VISIBLE 条）。
-   * 两部分各自查、各自限量：公共知识库再多，也不会把成员自己较旧的笔记挤出窗口，随后统一经过四级可见性过滤。
-   */
-  const all = async (owner: string, viewerInput?: Partial<MemoryViewer>) => {
-    const viewer = await buildViewer(owner, viewerInput);
+  async function fetchAllWithViewer(
+    owner: string,
+    viewer: MemoryViewer,
+  ): Promise<Row[]> {
     const [own, shared] = await Promise.all([
       sql.unsafe<Row[]>(
         "SELECT * FROM chisabot_memory_notes WHERE owner_user_id = $1 ORDER BY updated_at DESC LIMIT $2",
@@ -642,36 +677,63 @@ export function createMemoryNotes(
         [owner, SHARED_VISIBLE],
       ),
     ]);
-    const mine = [...own];
-    const isSharedRow = (row: Row) =>
-      isSharedVisibility(resolveMemoryVisibility(row));
-    const ordered = [
-      ...mine.filter(isSharedRow),
-      ...shared,
-      ...mine.filter((row) => !isSharedRow(row)),
-    ];
-    return filterReadableMemoryNotes(ordered, viewer);
-  };
+    const mineShared: Row[] = [];
+    const minePrivate: Row[] = [];
+    for (let i = 0; i < own.length; i++) {
+      const row = own[i];
+      if (!row) continue;
+      const vis = resolveMemoryVisibility(row);
+      if (!canReadMemoryRowFields(row.owner_user_id, row.agent_id, vis, viewer)) {
+        continue;
+      }
+      if (isSharedVisibility(vis)) {
+        mineShared.push(row);
+      } else {
+        minePrivate.push(row);
+      }
+    }
+    const out = mineShared;
+    for (let i = 0; i < shared.length; i++) {
+      const row = shared[i];
+      if (!row) continue;
+      if (
+        canReadMemoryRowFields(
+          row.owner_user_id,
+          row.agent_id,
+          resolveMemoryVisibility(row),
+          viewer,
+        )
+      ) {
+        out.push(row);
+      }
+    }
+    for (let i = 0; i < minePrivate.length; i++) {
+      const row = minePrivate[i];
+      if (row) out.push(row);
+    }
+    return out;
+  }
 
-  /** 按 id 直接查（走主键），并按四级权限隔离与管理员边界拦截越权访问。 */
-  const byId = async (
+  async function byIdWithViewer(
     owner: string,
     id: string,
-    viewerOrIsAdmin: boolean | Partial<MemoryViewer> = false,
-  ) => {
+    viewer: MemoryViewer,
+  ): Promise<Row | null> {
     if (!ID.test(id)) return null;
-    const viewer = await buildViewer(owner, viewerOrIsAdmin);
     const [row] = await sql.unsafe<Row[]>(
       "SELECT * FROM chisabot_memory_notes WHERE id = $1 AND (owner_user_id = $2 OR ($3::boolean AND (visibility IN ('team', 'public') OR shared = true)))",
       [id, owner, Boolean(viewer.isAdmin)],
     );
     if (!row) return null;
     const vis = resolveMemoryVisibility(row);
-    if (vis === "bot_private" || !viewer.isAdmin) {
-      if (!canReadMemoryNote(toVisibilityNote(row), viewer)) return null;
+    if (
+      (vis === "bot_private" || !viewer.isAdmin) &&
+      !canReadMemoryRowFields(row.owner_user_id, row.agent_id, vis, viewer)
+    ) {
+      return null;
     }
     return row;
-  };
+  }
 
   async function search(
     owner: string,
@@ -681,8 +743,8 @@ export function createMemoryNotes(
     viewerInput?: Partial<MemoryViewer>,
   ) {
     const viewer = await buildViewer(owner, viewerInput);
-    const rows = await all(owner, viewer);
-    return searchMemoryNotes(rows, query, viewer, { kind, limit });
+    const rows = await fetchAllWithViewer(owner, viewer);
+    return searchPreFilteredMemoryNotes(rows, query, { kind, limit });
   }
 
   function scopeSqlFor(visibility: MemoryVisibility, agentId: string | null) {
@@ -826,7 +888,7 @@ export function createMemoryNotes(
     viewerOrIsAdmin: boolean | Partial<MemoryViewer> = false,
   ) {
     const viewer = await buildViewer(owner, viewerOrIsAdmin);
-    const row = await byId(owner, id, viewer);
+    const row = await byIdWithViewer(owner, id, viewer);
     if (!row || !canModifyMemoryNote(toVisibilityNote(row), viewer)) {
       throw new MemoryNoteError(
         "找不到这条记忆（可能已经删了或属于只读公共知识库）。",
@@ -986,21 +1048,30 @@ export function createMemoryNotes(
     agentId: string,
     questionOrOptions?: string | MemoryContextOptions,
   ): Promise<string> {
-    if (!(await botEnabled(owner, agentId))) return "";
     const opts: MemoryContextOptions =
       typeof questionOrOptions === "string"
         ? { question: questionOrOptions }
         : (questionOrOptions ?? {});
-    if (await isBotDeleted(agentId, opts.deletedBotIds)) return "";
-    const viewer = await buildViewer(owner, {
-      agentId,
-      isGroupChat: Boolean(opts.isGroupChat),
-      deletedBotIds: opts.deletedBotIds,
-    });
-    const rows = await all(owner, viewer);
-    const today = dayIn(timeZone);
-    const yesterday = dayIn(timeZone, new Date(Date.now() - 86_400_000));
-    return assembleMemoryContext(rows, viewer, {
+    if (
+      opts.deletedBotIds?.has(agentId) ||
+      options.deletedBotIds?.has(agentId)
+    ) {
+      return "";
+    }
+    const [enabled, viewer] = await Promise.all([
+      botEnabled(owner, agentId),
+      buildViewer(owner, {
+        agentId,
+        isGroupChat: Boolean(opts.isGroupChat),
+        deletedBotIds: opts.deletedBotIds,
+      }),
+    ]);
+    if (!enabled || viewer.deletedBotIds?.has(agentId)) return "";
+    const rows = await fetchAllWithViewer(owner, viewer);
+    const nowMs = Date.now();
+    const today = dayIn(timeZone, new Date(nowMs));
+    const yesterday = dayIn(timeZone, new Date(nowMs - 86_400_000));
+    return assembleScopedMemoryContext(rows, {
       today,
       yesterday,
       timeZone,

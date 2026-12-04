@@ -28,14 +28,24 @@ const RANK: Record<RuleBehaviour, number> = {
   hand_off: 3,
 };
 
+const GLOB_REGEX_CACHE_MAX = 500;
+const globRegexCache = new Map<string, RegExp>();
+
 /** `*` matches any run of characters; everything else is literal and the whole value must match. */
 export function globMatches(pattern: string, value: string): boolean {
   if (pattern === "*") return true;
-  const source = pattern
-    .split("*")
-    .map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&"))
-    .join(".*");
-  return new RegExp(`^${source}$`, "s").test(value);
+  if (!pattern.includes("*")) return pattern === value;
+  let compiled = globRegexCache.get(pattern);
+  if (!compiled) {
+    const source = pattern
+      .split("*")
+      .map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&"))
+      .join(".*");
+    compiled = new RegExp(`^${source}$`, "s");
+    if (globRegexCache.size >= GLOB_REGEX_CACHE_MAX) globRegexCache.clear();
+    globRegexCache.set(pattern, compiled);
+  }
+  return compiled.test(value);
 }
 
 type AnyRule = Pick<

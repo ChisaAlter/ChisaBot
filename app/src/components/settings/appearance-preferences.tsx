@@ -1200,5 +1200,3 @@ export function AppearancePreferences() {
     </>
   );
 }
-
-export { AppearancePreferences as AppearancePreferencesSection };

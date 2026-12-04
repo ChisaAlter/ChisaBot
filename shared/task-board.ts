@@ -109,7 +109,6 @@ export const boardDispatchInputSchema = z
   })
   .strict();
 
-export type BoardInitInput = z.infer<typeof boardInitInputSchema>;
 export type BoardMoveInput = z.infer<typeof boardMoveInputSchema>;
 export type BoardCardUpdateInput = z.infer<typeof boardCardUpdateInputSchema>;
 export type BoardCardCreateInput = z.infer<typeof boardCardCreateInputSchema>;

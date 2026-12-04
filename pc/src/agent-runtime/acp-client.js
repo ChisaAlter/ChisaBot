@@ -27,21 +27,25 @@ const ACP_STDOUT_BUF_CAP = 4 * 1024 * 1024;
 const ACP_STDERR_BUF_CAP = 256 * 1024;
 const ACP_FULLTEXT_CAP = 512 * 1024;
 
-function killTree(child) {
+function killTree(child, platform = process.platform, signal = "SIGKILL") {
   if (!child?.pid) return;
   try {
-    if (process.platform === "win32") {
-      const killer = spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"], {
-        windowsHide: true,
-        stdio: "ignore",
-      });
+    if (platform === "win32") {
+      const killer = spawn(
+        "taskkill",
+        ["/PID", String(child.pid), "/T", "/F"],
+        {
+          windowsHide: true,
+          stdio: "ignore",
+        },
+      );
       killer.on("error", () => {});
     } else {
-      process.kill(-child.pid, "SIGKILL");
+      process.kill(-child.pid, signal);
     }
   } catch {
     try {
-      child.kill("SIGKILL");
+      child.kill(signal);
     } catch {}
   }
 }

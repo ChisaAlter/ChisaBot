@@ -7,7 +7,7 @@ const vm = require("node:vm");
 const http = require("node:http");
 const { EventEmitter } = require("node:events");
 const auth = require("../src/agent/auth");
-const { createAgentFetch } = require("../src/agent/proxy");
+const { createAgentFetch } = require("../src/agent-runtime/proxy");
 
 function deferred() {
   let resolve;

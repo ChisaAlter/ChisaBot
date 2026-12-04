@@ -10,6 +10,7 @@ import { and, desc, eq, lt, or, type SQL, sql } from "drizzle-orm";
 import postgres from "postgres";
 import type { Database } from "../db/client";
 import { computerActivitySteps } from "../db/schema";
+import { toIsoString as iso } from "../lib/runtime-helpers";
 import { redactDetail, redactText } from "./activity-redact";
 
 export const ACTIVITY_TOPIC = "computer_activity";
@@ -133,13 +134,6 @@ export type ActivityStore = {
   subscribe(listener: (event: ActivityEvent) => void): () => void;
   stop(): Promise<void>;
 };
-
-function iso(value: Date | string | null): string | null {
-  if (!value) return null;
-  return value instanceof Date
-    ? value.toISOString()
-    : new Date(value).toISOString();
-}
 
 const TERMINAL_RUN_STATUSES = new Set([
   "finished",
@@ -808,10 +802,4 @@ export function installActivityStore(
 
 export function activityStore(): ActivityStore | undefined {
   return installed;
-}
-
-export function uninstallActivityStore() {
-  installed = undefined;
-  if (sweepTimer) clearInterval(sweepTimer);
-  sweepTimer = undefined;
 }

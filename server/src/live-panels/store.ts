@@ -688,9 +688,6 @@ export function createLivePanelStore(db: Database) {
         )
         .limit(10);
     },
-    async isLeased(row: LivePanelRow) {
-      return Boolean(row.leaseUntil && row.leaseUntil.getTime() > Date.now());
-    },
   };
 }
 export type LivePanelStore = ReturnType<typeof createLivePanelStore>;

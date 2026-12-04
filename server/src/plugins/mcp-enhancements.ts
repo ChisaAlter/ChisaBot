@@ -36,6 +36,7 @@ import {
 import type { ToolImagePart } from "../conversations/tool-images";
 import { decryptSecret, encryptSecret } from "../credentials";
 import type { Database } from "../db/client";
+import { toIsoString as isoOrNull } from "../lib/runtime-helpers";
 import type { ListedTool } from "./mcp";
 
 export const MAX_MCP_TOOL_PAGES = 20;
@@ -615,13 +616,6 @@ type PgEnhancementRow = {
 function parseJsonCol<T>(value: unknown): T | null {
   if (value === null || value === undefined) return null;
   return (typeof value === "string" ? JSON.parse(value) : value) as T;
-}
-
-function isoOrNull(value: Date | string | null): string | null {
-  if (!value) return null;
-  return value instanceof Date
-    ? value.toISOString()
-    : new Date(value).toISOString();
 }
 
 function normalizeMcpTransport(value: unknown): McpTransportMode {

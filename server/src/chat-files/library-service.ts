@@ -6,6 +6,7 @@ import {
   MAX_BOT_LIBRARY_FILES,
 } from "../../../shared/bot-library";
 import { type ChatFileView, chatFileUrl } from "../../../shared/chat-files";
+import { formatByteSize as formatSize } from "../../../shared/record-guards";
 import { canAccessAgent } from "../agents/profile-policy";
 import type { AgentActor, AgentProfile } from "../agents/profile-types";
 import type { AppVariables } from "../auth/guards";
@@ -81,12 +82,6 @@ export type BotLibraryService = {
     requireUser: MiddlewareHandler<{ Variables: AppVariables }>,
   ): Hono<{ Variables: AppVariables }>;
 };
-
-function formatSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-}
 
 /** 清洗清单中的文件名与 MIME：剥离换行和控制字符，防止在清单中伪造额外行或指令边界。 */
 function sanitizeManifestField(raw: string, maxLen: number): string {

@@ -207,16 +207,8 @@ export class VoiceActivityDetector {
     this.speaking = speaking;
   }
 
-  isSpeaking(): boolean {
-    return this.speaking;
-  }
-
   isActive(): boolean {
     return this.active;
-  }
-
-  getNoiseFloor(): number {
-    return this.noiseFloor;
   }
 
   getThresholdRms(): number {

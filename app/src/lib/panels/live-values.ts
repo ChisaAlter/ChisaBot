@@ -8,10 +8,11 @@
  * 读数在 json-render 的 state 里是 `{ live: { [sourceId]: value } }`；本文件只管取数与合并，
  * 写进 store 的是 `live-panels.tsx`（store.update，不重建仓库、不重挂组件）。
  */
-import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useAbortScope, useExternalConnection } from "@/hooks";
 import { client } from "@/lib/client";
 import { useKeptVisible } from "@/lib/kept-visible";
+import { useDocumentVisible as usePageVisible } from "@/lib/page-visibility";
 
 /** 一次读数（与 server/src/live-panels/source-types.ts 的 LivePanelSourceReading 一致）。 */
 export type LiveReading = {
@@ -153,21 +154,6 @@ export function liveKindText(kind: LiveSource["kind"]): string {
 
 function errorText(error: unknown): string {
   return error instanceof Error && error.message ? error.message : "取数失败。";
-}
-
-function subscribePageVisible(callback: () => void): () => void {
-  if (typeof document === "undefined") return () => {};
-  document.addEventListener("visibilitychange", callback);
-  return () => document.removeEventListener("visibilitychange", callback);
-}
-
-function getPageVisible(): boolean {
-  return typeof document === "undefined" || document.visibilityState !== "hidden";
-}
-
-/** 标签页在前台（页面隐藏时停轮询）。 */
-function usePageVisible(): boolean {
-  return useSyncExternalStore(subscribePageVisible, getPageVisible, () => true);
 }
 
 const NO_SOURCES: LiveSource[] = [];

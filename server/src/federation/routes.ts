@@ -564,7 +564,6 @@ export function createFederationService(options: FederationServiceOptions) {
 
   return {
     identity: publicIdentity,
-    signingIdentity: () => identity,
     exportSealedIdentity,
     importSealedIdentity,
     listPeers: () =>
