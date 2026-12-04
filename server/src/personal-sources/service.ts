@@ -30,6 +30,7 @@ import type {
   PersonalSourcesStatusView,
   SourceRead,
 } from "../../../shared/personal-sources";
+import { proactiveDayKey } from "../../../shared/task-center-proactive";
 import type { AppVariables } from "../auth/guards";
 import {
   currentConfirmToolCall,
@@ -52,6 +53,67 @@ import {
 } from "./smtp";
 
 export { parseIcsEvents } from "./calendar";
+
+/** 每日晨报附带的任务中心主动治理只读摘要（结构兼容 TaskMorningBriefProactiveDigest）。 */
+export type MorningBriefProactiveDigest = {
+  inboxCount: number;
+  inboxHighlights: string[];
+  pendingApprovalCount: number;
+  pendingApprovalHighlights: string[];
+  watchCount: number;
+  watchHighlights: string[];
+  todaySurfaced: number;
+  todaySilentDrops: number;
+  todaySuppressedHits: number;
+};
+
+function cleanBriefLine(value: string | null | undefined, maxLen = 80): string {
+  return String(value ?? "")
+    .replace(/[\r\n]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, maxLen);
+}
+
+function formatApprovalHighlight(row: {
+  summary: string | null;
+  title: string | null;
+}): string {
+  const title = cleanBriefLine(row.title, 70);
+  const summary = cleanBriefLine(row.summary, 90);
+  if (title && summary) {
+    // 默认摘要模板为「<title>：此操作需要你确认。」，避免在晨报卡片内重复拼接标题
+    if (summary === title || summary.startsWith(`${title}：`)) {
+      return title;
+    }
+    return `${title}（${summary}）`;
+  }
+  return title || summary;
+}
+
+function formatWatchHighlight(row: {
+  title: string | null;
+  reason: string | null;
+}): string {
+  const title = cleanBriefLine(row.title, 60);
+  const reason = cleanBriefLine(row.reason, 80);
+  if (title && reason) return `${title}（${reason}）`;
+  return title || reason;
+}
+
+function formatProactiveSectionLine(
+  label: string,
+  unit: string,
+  available: boolean,
+  count: number,
+  highlights: string[],
+  emptyText: string,
+): string {
+  if (!available) return `- ${label}：暂时无法读取（已平滑降级）。`;
+  if (count <= 0) return `- ${label}：${emptyText}`;
+  if (highlights.length === 0) return `- ${label}：共 ${count} ${unit}。`;
+  return `- ${label}（${count} ${unit}）：${highlights.join("；")}`;
+}
 
 export type PersonalSourcesOptions = {
   encryptionKey: string;
@@ -1019,6 +1081,24 @@ export function createPersonalSources(
     return `${label}已更新（${source.checkedAt}）。`;
   }
 
+  async function queryHighlightsWithCount<Row>(
+    listSql: string,
+    countSql: string,
+    params: unknown[],
+  ): Promise<{ rows: Row[]; count: number } | null> {
+    const [rows, countRows] = await Promise.all([
+      sql.unsafe<Row[]>(listSql, params).catch(() => null),
+      sql.unsafe<{ count: number }[]>(countSql, params).catch(() => null),
+    ]);
+    if (rows === null || countRows === null) return null;
+    const rawCount = countRows[0]?.count;
+    const count =
+      rawCount !== undefined && rawCount !== null
+        ? Math.max(0, Number(rawCount) || 0)
+        : rows.length;
+    return { rows, count: Math.max(rows.length, count) };
+  }
+
   async function generateMorningBrief(
     actorId: string,
     cityOverride?: string,
@@ -1027,6 +1107,7 @@ export function createPersonalSources(
     dateStr: string;
     weather: string;
     markdown: string;
+    proactive: MorningBriefProactiveDigest;
   }> {
     const row = await getRow(actorId);
     const city = (cityOverride?.trim() || row?.weather_city || "上海").slice(
@@ -1034,6 +1115,7 @@ export function createPersonalSources(
       30,
     );
     const now = new Date();
+    const todayKey = proactiveDayKey(now);
     const dateStr = new Intl.DateTimeFormat("zh-CN", {
       month: "long",
       day: "numeric",
@@ -1041,31 +1123,70 @@ export function createPersonalSources(
       timeZone: row?.calendar_timezone || "Asia/Shanghai",
     }).format(now);
 
-    const [weather, calendarRead, emailRead, schedules, memories] =
-      await Promise.all([
-        fetchWeatherSummary(city, fetchImpl),
-        readEvents(actorId, 1),
-        readEmails(actorId, 5),
-        sql
-          .unsafe<
-            {
-              title: string | null;
-              instruction: string | null;
-              cron: string | null;
-              run_at: string | null;
-            }[]
-          >(
-            "SELECT title, instruction, cron, run_at FROM chisabot_schedules WHERE owner_user_id = $1 AND status = 'active' ORDER BY created_at DESC LIMIT 4",
-            [actorId],
-          )
-          .catch(() => null),
-        sql
-          .unsafe<{ kind: string; subject: string | null; content: string }[]>(
-            "SELECT kind, subject, content FROM chisabot_memory_notes WHERE owner_user_id = $1 ORDER BY updated_at DESC LIMIT 4",
-            [actorId],
-          )
-          .catch(() => null),
-      ]);
+    const [
+      weather,
+      calendarRead,
+      emailRead,
+      schedules,
+      memories,
+      inboxData,
+      approvalData,
+      watchData,
+      budgetRows,
+    ] = await Promise.all([
+      fetchWeatherSummary(city, fetchImpl),
+      readEvents(actorId, 1),
+      readEmails(actorId, 5),
+      sql
+        .unsafe<
+          {
+            title: string | null;
+            instruction: string | null;
+            cron: string | null;
+            run_at: string | null;
+          }[]
+        >(
+          "SELECT title, instruction, cron, run_at FROM chisabot_schedules WHERE owner_user_id = $1 AND status = 'active' ORDER BY created_at DESC LIMIT 4",
+          [actorId],
+        )
+        .catch(() => null),
+      sql
+        .unsafe<{ kind: string; subject: string | null; content: string }[]>(
+          "SELECT kind, subject, content FROM chisabot_memory_notes WHERE owner_user_id = $1 ORDER BY updated_at DESC LIMIT 4",
+          [actorId],
+        )
+        .catch(() => null),
+      queryHighlightsWithCount<{ title: string | null }>(
+        "SELECT payload->>'title' AS title FROM chisabot_task_center_tasks WHERE owner_user_id = $1 AND status = 'inbox' AND source_id IS NOT NULL ORDER BY priority DESC, created_at DESC LIMIT 3",
+        "SELECT COUNT(*)::int AS count FROM chisabot_task_center_tasks WHERE owner_user_id = $1 AND status = 'inbox' AND source_id IS NOT NULL",
+        [actorId],
+      ),
+      queryHighlightsWithCount<{
+        summary: string | null;
+        title: string | null;
+      }>(
+        "SELECT summary, proposed_action->>'title' AS title FROM chisabot_task_center_decisions WHERE owner_user_id = $1 AND status = 'pending' ORDER BY created_at DESC LIMIT 2",
+        "SELECT COUNT(*)::int AS count FROM chisabot_task_center_decisions WHERE owner_user_id = $1 AND status = 'pending'",
+        [actorId],
+      ),
+      queryHighlightsWithCount<{ title: string | null; reason: string | null }>(
+        "SELECT title, reason FROM chisabot_task_center_watch_items WHERE owner_user_id = $1 AND status = 'watching' ORDER BY next_check_at ASC NULLS LAST, updated_at DESC LIMIT 3",
+        "SELECT COUNT(*)::int AS count FROM chisabot_task_center_watch_items WHERE owner_user_id = $1 AND status = 'watching'",
+        [actorId],
+      ),
+      sql
+        .unsafe<
+          {
+            surfaced_count: number | null;
+            silent_drops: number | null;
+            suppressed_hits: number | null;
+          }[]
+        >(
+          "SELECT surfaced_count, silent_drops, suppressed_hits FROM chisabot_task_center_budget_usage WHERE owner_user_id = $1 AND day_key = $2",
+          [actorId, todayKey],
+        )
+        .catch(() => null),
+    ]);
 
     const day = new Intl.DateTimeFormat("en-CA", {
       timeZone: row?.calendar_timezone || "Asia/Shanghai",
@@ -1129,6 +1250,81 @@ export function createPersonalSources(
               : "- 定时提醒读取失败，暂时无法确认任务状态。",
           ];
 
+    const inboxCount = inboxData?.count ?? 0;
+    const inboxHighlights = (inboxData?.rows ?? [])
+      .map((item) => cleanBriefLine(item.title, 80))
+      .filter(Boolean);
+
+    const pendingApprovalCount = approvalData?.count ?? 0;
+    const pendingApprovalHighlights = (approvalData?.rows ?? [])
+      .map(formatApprovalHighlight)
+      .filter(Boolean);
+
+    const watchCount = watchData?.count ?? 0;
+    const watchHighlights = (watchData?.rows ?? [])
+      .map(formatWatchHighlight)
+      .filter(Boolean);
+
+    const todayBudget = budgetRows?.[0] ?? null;
+    const todaySurfaced = Math.max(
+      0,
+      Number(todayBudget?.surfaced_count ?? 0) || 0,
+    );
+    const todaySilentDrops = Math.max(
+      0,
+      Number(todayBudget?.silent_drops ?? 0) || 0,
+    );
+    const todaySuppressedHits = Math.max(
+      0,
+      Number(todayBudget?.suppressed_hits ?? 0) || 0,
+    );
+
+    const proactive: MorningBriefProactiveDigest = {
+      inboxCount,
+      inboxHighlights,
+      pendingApprovalCount,
+      pendingApprovalHighlights,
+      watchCount,
+      watchHighlights,
+      todaySurfaced,
+      todaySilentDrops,
+      todaySuppressedHits,
+    };
+
+    const proactiveLines = [
+      formatProactiveSectionLine(
+        "Inbox 自动发现",
+        "条",
+        inboxData !== null,
+        inboxCount,
+        inboxHighlights,
+        "暂无新增自动发现。",
+      ),
+      formatProactiveSectionLine(
+        "待审批确认",
+        "项",
+        approvalData !== null,
+        pendingApprovalCount,
+        pendingApprovalHighlights,
+        "暂无待你确认的操作。",
+      ),
+      formatProactiveSectionLine(
+        "暂缓观察",
+        "项",
+        watchData !== null,
+        watchCount,
+        watchHighlights,
+        "暂无正在观察的关注项。",
+      ),
+      budgetRows === null
+        ? "- 今日主动治理：统计暂时无法读取（已平滑降级）。"
+        : todaySurfaced === 0 &&
+            todaySilentDrops === 0 &&
+            todaySuppressedHits === 0
+          ? "- 今日主动治理：今日暂无入箱、静默过滤或规则拦截。"
+          : `- 今日主动治理：已入箱 ${todaySurfaced} 条，静默过滤 ${todaySilentDrops} 条，屏蔽命中 ${todaySuppressedHits} 次。`,
+    ];
+
     const memoryLines =
       memories && memories.length > 0
         ? memories.map(
@@ -1154,12 +1350,15 @@ export function createPersonalSources(
       "### ⏰ 提醒与定时任务",
       ...reminderLines,
       "",
+      "### 🧭 主动发现与关注",
+      ...proactiveLines,
+      "",
       "### 💡 重点关注与记忆",
       ...memoryLines,
     ].join("\n");
 
     const markdown = `\`\`\`brief\n${body}\n\`\`\``;
-    return { title, dateStr, weather, markdown };
+    return { title, dateStr, weather, markdown, proactive };
   }
 
   function inferImapHost(email: string): string {
