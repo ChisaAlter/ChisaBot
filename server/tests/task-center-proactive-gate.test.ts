@@ -11,6 +11,7 @@ import {
   evaluateProactiveBudget,
   extractRepoScopeKey,
   matchActiveSuppression,
+  normalizeFingerprintKey,
   normalizeTopicKey,
   parseTriageOutcome,
   proactiveDayKey,
@@ -293,6 +294,9 @@ function createMockProactiveDb(clock: () => number) {
 
     if (sql.startsWith("INSERT INTO chisabot_task_center_budget_policies")) {
       const [owner, policyStr] = params as [string, string];
+      if (sql.includes("DO NOTHING") && policies.has(owner)) {
+        return [];
+      }
       const policy = JSON.parse(policyStr) as TaskProactiveBudgetPolicy;
       policies.set(owner, policy);
       return [{ owner_user_id: owner, policy, updated_at: nowIso() }];
@@ -402,6 +406,7 @@ function createMockProactiveDb(clock: () => number) {
         tokensUsed,
         suppressionId,
         untilAt,
+        createdAt,
       ] = params as [
         string,
         string,
@@ -415,6 +420,7 @@ function createMockProactiveDb(clock: () => number) {
         number,
         string | null,
         string | null,
+        string | undefined,
       ];
       seq += 1;
       const entry: StoredTriage = {
@@ -430,7 +436,7 @@ function createMockProactiveDb(clock: () => number) {
         tokens_used: tokensUsed,
         suppression_id: suppressionId,
         until_at: untilAt,
-        created_at: new Date(clock() + seq).toISOString(),
+        created_at: createdAt ?? new Date(clock() + seq).toISOString(),
       };
       triageLogs.push(entry);
       return [{ ...entry }];
@@ -754,13 +760,41 @@ function createMockProactiveDb(clock: () => number) {
 
   const dbClient = {
     unsafe,
-    begin: async <T>(fn: (tx: { unsafe: typeof unsafe }) => Promise<T>) =>
-      fn({ unsafe }),
+    begin: async <T>(fn: (tx: { unsafe: typeof unsafe }) => Promise<T>) => {
+      const snapSuppressions = suppressions.map((x) => structuredClone(x));
+      const snapPolicies = new Map(
+        [...policies.entries()].map(([k, v]) => [k, structuredClone(v)]),
+      );
+      const snapUsages = new Map(
+        [...usages.entries()].map(([k, v]) => [k, structuredClone(v)]),
+      );
+      const snapLogs = triageLogs.map((x) => structuredClone(x));
+      const snapTasks = tasks.map((x) => structuredClone(x));
+      const snapSources = sources.map((x) => structuredClone(x));
+      const snapDecisions = decisions.map((x) => structuredClone(x));
+      const snapEvents = events.map((x) => structuredClone(x));
+      try {
+        return await fn({ unsafe });
+      } catch (error) {
+        suppressions.splice(0, suppressions.length, ...snapSuppressions);
+        policies.clear();
+        for (const [k, v] of snapPolicies) policies.set(k, v);
+        usages.clear();
+        for (const [k, v] of snapUsages) usages.set(k, v);
+        triageLogs.splice(0, triageLogs.length, ...snapLogs);
+        tasks.splice(0, tasks.length, ...snapTasks);
+        sources.splice(0, sources.length, ...snapSources);
+        decisions.splice(0, decisions.length, ...snapDecisions);
+        events.splice(0, events.length, ...snapEvents);
+        throw error;
+      }
+    },
   };
 
   return {
     database: { $client: dbClient } as unknown as Database,
     suppressions,
+    usages,
     triageLogs,
     tasks,
     sources,
@@ -998,9 +1032,46 @@ describe("BFS state-space invariants for proactive gate", () => {
     surfaced: boolean;
     suppressionBlocked: boolean;
   } {
-    const suppressionActive =
-      s.suppression === "muted" || s.suppression === "snoozed_active";
-    if (suppressionActive) {
+    const baseMs = Date.parse("2026-12-04T02:00:00.000Z");
+    const candidate = {
+      sourceId: "src-1",
+      sourceRef: "item:bfs",
+      title: "检查流水线",
+      category: "development" as const,
+      workspace: null,
+    };
+    const activeSuppressions: TaskSuppression[] =
+      s.suppression === "none"
+        ? []
+        : [
+            {
+              id: "sup-bfs",
+              ownerUserId: "u1",
+              ...deriveTaskSuppressionTarget(
+                candidate,
+                s.suppression === "muted"
+                  ? { action: "muted", scopeKind: "topic" }
+                  : { action: "snoozed", scopeKind: "topic", snoozeDays: 1 },
+                new Date(
+                  s.suppression === "snoozed_expired"
+                    ? baseMs - 2 * 86_400_000
+                    : baseMs,
+                ),
+              ),
+              reason: null,
+              untilAt:
+                s.suppression === "muted"
+                  ? null
+                  : s.suppression === "snoozed_active"
+                    ? new Date(baseMs + 86_400_000).toISOString()
+                    : new Date(baseMs - 1000).toISOString(),
+              hitCount: 0,
+              createdAt: new Date(baseMs).toISOString(),
+              updatedAt: new Date(baseMs).toISOString(),
+            },
+          ];
+
+    if (matchActiveSuppression(candidate, activeSuppressions, baseMs)) {
       return {
         next: s,
         modelCalled: false,
@@ -1008,6 +1079,7 @@ describe("BFS state-space invariants for proactive gate", () => {
         suppressionBlocked: true,
       };
     }
+
     const recentlyTriagedAway =
       s.history === "silent_drop" || s.history === "watch_active";
     if (recentlyTriagedAway) {
@@ -1018,7 +1090,20 @@ describe("BFS state-space invariants for proactive gate", () => {
         suppressionBlocked: false,
       };
     }
-    if (s.triageCallsLeft === 0 || s.tokensLeft === 0) {
+
+    const policy: TaskProactiveBudgetPolicy = {
+      triageEnabled: true,
+      maxTriageCallsPerDay: 1,
+      maxTokensPerDay: 100,
+      maxSurfacedPerDay: 1,
+    };
+    const usage = {
+      triageCalls: s.triageCallsLeft === 1 ? 0 : 1,
+      tokensUsed: s.tokensLeft === 1 ? 0 : 100,
+      surfacedCount: s.surfaceLeft === 1 ? 0 : 1,
+    };
+
+    if (!evaluateProactiveBudget(policy, usage, "surface").allowed) {
       return {
         next: s,
         modelCalled: false,
@@ -1027,14 +1112,33 @@ describe("BFS state-space invariants for proactive gate", () => {
       };
     }
 
+    if (!evaluateProactiveBudget(policy, usage, "triage").allowed) {
+      return {
+        next: s,
+        modelCalled: false,
+        surfaced: false,
+        suppressionBlocked: false,
+      };
+    }
+
+    const outcome = parseTriageOutcome(
+      {
+        decision: triageChoice,
+        reason: "bfs eval",
+        topicKey: "development:bfs",
+        confidence: 0.8,
+      },
+      "development:bfs",
+    );
+
     const afterTriage: ModelState = {
       ...s,
       triageCallsLeft: 0,
       tokensLeft: 0,
-      history: triageChoice === "watch" ? "watch_active" : triageChoice,
+      history: outcome.decision === "watch" ? "watch_active" : outcome.decision,
     };
 
-    if (triageChoice !== "surface") {
+    if (outcome.decision !== "surface") {
       return {
         next: afterTriage,
         modelCalled: true,
@@ -1043,7 +1147,7 @@ describe("BFS state-space invariants for proactive gate", () => {
       };
     }
 
-    if (afterTriage.surfaceLeft === 0) {
+    if (!evaluateProactiveBudget(policy, usage, "surface").allowed) {
       return {
         next: afterTriage,
         modelCalled: true,
@@ -1804,5 +1908,383 @@ describe("task-center proactive routes and runtime fallback", () => {
     expect(second.lastStatus).toBe("succeeded");
     expect(db.tasks).toHaveLength(1);
     expect(db.triageLogs.some((l) => l.decision === "silent_drop")).toBe(true);
+  });
+
+  test("runtime triage generates unique threadId, runId, and userMessage.id on watch re-triage", async () => {
+    let nowMs = Date.parse("2026-12-04T02:00:00.000Z");
+    const db = createMockProactiveDb(() => nowMs);
+    const turnCalls: Array<{
+      threadId: string;
+      runId: string;
+      msgId: string;
+    }> = [];
+    let attempt = 0;
+
+    const runtime = createTaskCenterRuntime({
+      database: db.database,
+      runTurn: async (req) => {
+        attempt += 1;
+        turnCalls.push({
+          threadId: req.threadId,
+          runId: req.runId,
+          msgId: String(req.userMessage?.id ?? ""),
+        });
+        return {
+          replyText: JSON.stringify(
+            attempt === 1
+              ? {
+                  decision: "watch",
+                  reason: "等待 15 分钟再核实",
+                  topicKey: "schedule:sync",
+                  confidence: 0.7,
+                  cooldownMinutes: 15,
+                }
+              : {
+                  decision: "surface",
+                  reason: "到期仍有后续动作",
+                  topicKey: "schedule:sync",
+                  confidence: 0.9,
+                },
+          ),
+        };
+      },
+      personalSources: {
+        scanCalendar: async () => [
+          {
+            uid: "evt-watch-recheck",
+            summary: "跨组对齐",
+            startIso: "2026-12-05T02:00:00.000Z",
+            endIso: "2026-12-05T03:00:00.000Z",
+            allDay: false,
+          },
+        ],
+        scanEmails: async () => [],
+        status: async () => ({
+          calendar: null,
+          email: null,
+          weatherCity: "",
+        }),
+      },
+      github: {
+        listOpenItems: async () => [],
+        status: async () => null,
+      },
+      botAvailable: async () => true,
+      defaultAgentFor: async () => "bot-default",
+      localRoots: () => [],
+      now: () => new Date(nowMs),
+    });
+    await runtime.ensure();
+
+    const src = await runtime.createSource("owner-rt", {
+      kind: "calendar",
+      label: "日程",
+      enabled: false,
+    });
+    await runtime.scanSource("owner-rt", src.id);
+    expect(db.tasks).toHaveLength(0);
+    expect(turnCalls).toHaveLength(1);
+    expect(turnCalls[0]?.threadId.startsWith("task-center:triage:")).toBe(true);
+
+    nowMs += 20 * 60_000;
+    await runtime.scanSource("owner-rt", src.id);
+    expect(db.tasks).toHaveLength(1);
+    expect(turnCalls).toHaveLength(2);
+    expect(turnCalls[1]?.threadId).not.toBe(turnCalls[0]?.threadId);
+    expect(turnCalls[1]?.runId).not.toBe(turnCalls[0]?.runId);
+    expect(turnCalls[1]?.msgId).not.toBe(turnCalls[0]?.msgId);
+  });
+});
+
+describe("proactive gate review-hardening regressions", () => {
+  test("long sourceRef (>300 and >1000 chars) stays symmetrical across dismiss and collectSource", async () => {
+    const longRef420 = `email:message-id:${"x".repeat(400)}`;
+    const veryLongRef = `email:message-id:${"y".repeat(1200)}`;
+    expect(normalizeFingerprintKey(longRef420)).toBe(longRef420);
+    expect(normalizeFingerprintKey(veryLongRef)).toBe(
+      normalizeFingerprintKey(veryLongRef),
+    );
+    expect(normalizeFingerprintKey(veryLongRef).length).toBeLessThanOrEqual(
+      1000,
+    );
+
+    const nowMs = Date.parse("2026-12-04T02:00:00.000Z");
+    const db = createMockProactiveDb(() => nowMs);
+    const gate = createTaskCenterProactiveGate(db.database, {
+      now: () => new Date(nowMs),
+    });
+    await gate.ensure();
+
+    const items = [
+      {
+        sourceRef: longRef420,
+        title: "长 Message-ID 邮件",
+        description: "正文",
+        category: "communication" as const,
+      },
+    ];
+    const service = createTaskCenter(db.database, {
+      proactiveGate: gate,
+      collect: async () => items,
+      execute: async () => ({ summary: "ok" }),
+    });
+    await service.ensure();
+
+    const src = await service.createSource("owner-long", {
+      kind: "email",
+      label: "邮箱",
+      enabled: false,
+    });
+    await service.scanSource("owner-long", src.id);
+    expect(db.tasks).toHaveLength(1);
+    const taskId = db.tasks[0]?.id ?? "";
+
+    const dismissed = await service.dismissTask("owner-long", taskId, {
+      action: "resolved",
+    });
+    expect(dismissed.suppression?.scopeKind).toBe("fingerprint");
+    expect(dismissed.suppression?.scopeKey).toBe(longRef420);
+
+    // 删除任务记录，模拟来源再次扫到相同长 sourceRef
+    db.tasks.length = 0;
+    await service.scanSource("owner-long", src.id);
+    expect(db.tasks).toHaveLength(0);
+    expect(
+      db.triageLogs.some(
+        (l) => l.source_ref === longRef420 && l.decision === "suppressed",
+      ),
+    ).toBe(true);
+
+    // 恢复关注后，再次扫描可以重新入箱
+    const supId = dismissed.suppression?.id ?? "";
+    await gate.removeSuppression("other-owner", supId);
+    expect(await gate.listSuppressions("owner-long")).toHaveLength(1);
+    await gate.removeSuppression("owner-long", supId);
+    await service.scanSource("owner-long", src.id);
+    expect(db.tasks).toHaveLength(1);
+  });
+
+  test("collectSource enforces checkBot and surface-headroom before calling triage or wasting budget, and rolls back on tx race", async () => {
+    const nowMs = Date.parse("2026-12-04T02:00:00.000Z");
+    const db = createMockProactiveDb(() => nowMs);
+    const gate = createTaskCenterProactiveGate(db.database, {
+      now: () => new Date(nowMs),
+    });
+    await gate.ensure();
+
+    let botOk = false;
+    let triageCalls = 0;
+    let stealSlotDuringTriage = false;
+    let insertConcurrentDuplicate = false;
+    let currentRef = "item:1";
+    let raceSourceId = "";
+
+    const service = createTaskCenter(db.database, {
+      proactiveGate: gate,
+      botAvailable: async () => botOk,
+      collect: async () => [
+        {
+          sourceRef: currentRef,
+          title: "高优待办",
+          description: "detail",
+          category: "project",
+          agentId: "bot-missing",
+        },
+      ],
+      execute: async () => ({ summary: "ok" }),
+      triage: async () => {
+        triageCalls += 1;
+        if (stealSlotDuringTriage) {
+          await gate.reserveSurfaceBudget("owner-tx");
+        }
+        if (insertConcurrentDuplicate) {
+          db.tasks.push({
+            id: "dup-race",
+            owner_user_id: "owner-tx",
+            payload: { title: "dup" },
+            status: "inbox",
+            parent_id: null,
+            source_id: raceSourceId,
+            source_ref: currentRef,
+            source_url: null,
+            dependencies: [],
+            priority: 50,
+            attempts: 0,
+            plan_prepared: false,
+            summary: null,
+            artifacts: [],
+            usage: {},
+            error: null,
+            created_at: new Date(nowMs).toISOString(),
+            updated_at: new Date(nowMs).toISOString(),
+            started_at: null,
+            finished_at: null,
+            next_attempt_at: new Date(nowMs).toISOString(),
+            lease_expires_at: null,
+            version: 1,
+          });
+        }
+        return {
+          verdict: {
+            decision: "surface",
+            reason: "需要处理",
+            topicKey: "project:todo",
+            confidence: 0.9,
+          },
+          tokensUsed: 50,
+        };
+      },
+    });
+    await service.ensure();
+
+    const src = await service.createSource("owner-tx", {
+      kind: "tasks",
+      label: "清单",
+      enabled: false,
+    });
+    raceSourceId = src.id;
+
+    // 1. bot 不可用：在研判与扣减配额之前即失败
+    const botDeniedScan = await service.scanSource("owner-tx", src.id);
+    expect(botDeniedScan.lastStatus).toBe("failed");
+    expect(triageCalls).toBe(0);
+    expect((await gate.getBudgetStatus("owner-tx")).usage.triageCalls).toBe(0);
+
+    // 2. 启用 bot 并把 surfaced 上限设为 1，同时在 triage 回调内抢占最后 1 个入箱名额 -> 事务回滚，不漏任务、不漏事件
+    botOk = true;
+    await gate.setBudgetPolicy("owner-tx", { maxSurfacedPerDay: 1 });
+    stealSlotDuringTriage = true;
+    await service.scanSource("owner-tx", src.id);
+    expect(triageCalls).toBe(1);
+    expect(db.tasks).toHaveLength(0);
+    expect(db.events).toHaveLength(0);
+    expect((await gate.getBudgetStatus("owner-tx")).usage.surfacedCount).toBe(
+      1,
+    );
+    expect(
+      db.triageLogs.some(
+        (l) => l.source_ref === "item:1" && l.decision === "budget_blocked",
+      ),
+    ).toBe(true);
+
+    // 3. 入箱名额已耗尽（remainingSurfaced === 0）：后续巡检直接跳过 LLM 研判
+    stealSlotDuringTriage = false;
+    currentRef = "item:2";
+    await service.scanSource("owner-tx", src.id);
+    expect(triageCalls).toBe(1);
+
+    // 4. 放开入箱名额但模拟并发重复插入冲突（insertTask 返回 null）：不扣减 surfacedCount、不记 bogus surface 日志
+    await gate.setBudgetPolicy("owner-tx", { maxSurfacedPerDay: 5 });
+    currentRef = "item:3";
+    insertConcurrentDuplicate = true;
+    await service.scanSource("owner-tx", src.id);
+    expect((await gate.getBudgetStatus("owner-tx")).usage.surfacedCount).toBe(
+      1,
+    );
+    expect(
+      db.triageLogs.some(
+        (l) => l.source_ref === "item:3" && l.decision === "surface",
+      ),
+    ).toBe(false);
+
+    // 5. 关闭 triageEnabled：无需调 LLM 也能直接入箱
+    insertConcurrentDuplicate = false;
+    currentRef = "item:4";
+    await gate.setBudgetPolicy("owner-tx", { triageEnabled: false });
+    await service.scanSource("owner-tx", src.id);
+    expect(triageCalls).toBe(2);
+    expect((await gate.getBudgetStatus("owner-tx")).usage.surfacedCount).toBe(
+      2,
+    );
+  });
+
+  test("decide(false) at 200-rule cap still rejects ordinary decision while explicit suppress throws 400", async () => {
+    const nowMs = Date.parse("2026-12-04T02:00:00.000Z");
+    const db = createMockProactiveDb(() => nowMs);
+    const gate = createTaskCenterProactiveGate(db.database, {
+      now: () => new Date(nowMs),
+    });
+    await gate.ensure();
+
+    for (let i = 0; i < 200; i += 1) {
+      await gate.upsertSuppression("owner-cap", {
+        scopeKind: "topic",
+        scopeKey: `topic:${i}`,
+        label: `Rule ${i}`,
+        action: "muted",
+      });
+    }
+
+    const service = createTaskCenter(db.database, {
+      proactiveGate: gate,
+      collect: async () => [],
+      execute: async () => ({ summary: "ok" }),
+    });
+    await service.ensure();
+
+    const ts = new Date(nowMs).toISOString();
+    db.tasks.push({
+      id: "task-cap-1",
+      owner_user_id: "owner-cap",
+      payload: {
+        title: "待批邮件",
+        description: "send",
+        agentId: null,
+        category: "communication",
+        level: 4,
+        assessment: "",
+        risk: "external",
+        executor: "bot",
+        workspace: null,
+        maxAttempts: 3,
+        timeoutSeconds: 900,
+      },
+      status: "waiting_approval",
+      parent_id: null,
+      source_id: "src-1",
+      source_ref: "email:cap:1",
+      source_url: null,
+      dependencies: [],
+      priority: 50,
+      attempts: 0,
+      plan_prepared: false,
+      summary: null,
+      artifacts: [],
+      usage: {},
+      error: null,
+      created_at: ts,
+      updated_at: ts,
+      started_at: null,
+      finished_at: null,
+      next_attempt_at: ts,
+      lease_expires_at: null,
+      version: 1,
+    });
+    db.decisions.push({
+      id: "dec-cap-1",
+      task_id: "task-cap-1",
+      owner_user_id: "owner-cap",
+      task_version: 1,
+      summary: "confirm",
+      proposed_action: {
+        title: "待批邮件",
+        description: "send",
+        executor: "bot",
+        risk: "external",
+      },
+      status: "pending",
+      created_at: ts,
+      decided_at: null,
+      notification_error: null,
+    });
+
+    const explicitRes = service.decide("owner-cap", "dec-cap-1", false, {
+      suppress: { action: "muted", scopeKind: "topic" },
+    });
+    await expect(explicitRes).rejects.toThrow("200");
+
+    const plainRejected = await service.decide("owner-cap", "dec-cap-1", false);
+    expect(plainRejected.status).toBe("rejected");
+    expect(await gate.listSuppressions("owner-cap")).toHaveLength(200);
   });
 });

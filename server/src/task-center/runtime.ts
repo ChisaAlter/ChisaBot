@@ -16,7 +16,7 @@
  *   （local-agents 子系统做审批 / 隔离 / 并发），任务侧心跳续租约，等它终态。
  */
 
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Message } from "@ag-ui/client";
 import { parseBoardSourceRef } from "../../../shared/task-board-core";
@@ -178,6 +178,8 @@ export type TaskCenterRuntimeOptions = {
   >;
   concurrency?: number;
   globalConcurrency?: number;
+  /** 可选注入时钟，主要供测试使用。 */
+  now?: () => Date;
 };
 
 /** L1–L5 是给机器人看的执行边界，不是权限等级；对外与敏感动作仍由风险门 + 工具审批拦。 */
@@ -276,7 +278,9 @@ export function createTaskCenterRuntime(
       : undefined,
     localConversationsAvailable: options.localConversationsAvailable,
   });
-  const proactiveGate = createTaskCenterProactiveGate(options.database);
+  const proactiveGate = createTaskCenterProactiveGate(options.database, {
+    now: options.now,
+  });
 
   const TRIAGE_PROMPT = `你是任务中心的机会研判器。只读评估这条巡检发现是否值得进入用户的 Inbox，不要调用任何工具，只输出一个 JSON 对象：
 {"decision":"surface"|"watch"|"silent_drop","reason":"<一句话判断依据>","topicKey":"<简短主题键>","confidence":0.8,"cooldownMinutes":360}
@@ -314,7 +318,9 @@ export function createTaskCenterRuntime(
       .update(discovery.sourceRef)
       .digest("hex")
       .slice(0, 12);
-    const threadId = `task-center:triage:${source.id}:${digest}`;
+    const runTag = randomUUID().slice(0, 8);
+    const threadId = `task-center:triage:${source.id}:${digest}:${runTag}`;
+    const runId = `triage-run:${source.id}:${digest}:${runTag}`;
     const brief = taskContextBrief(context);
     const instruction = [
       TRIAGE_PROMPT,
@@ -337,12 +343,12 @@ export function createTaskCenterRuntime(
         routineId: `task-triage:${source.id}`,
         agentId,
         threadId,
-        runId: threadId,
+        runId,
         instruction,
         initiator: { kind: "routine", id: `task-triage:${source.id}` },
         signal: ac.signal,
         userMessage: {
-          id: `triage:${source.id}:${digest}`,
+          id: `triage:${source.id}:${digest}:${runTag}`,
           role: "user",
           content: instruction,
         } as Message,

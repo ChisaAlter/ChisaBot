@@ -15,6 +15,7 @@ import {
   render,
   waitFor,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { SourceSettings } from "@/components/task-center/source-settings";
 import { TaskCenter } from "@/components/task-center/task-center";
@@ -229,6 +230,24 @@ test("Inbox TaskDetail renders disposition actions and submits mute dismiss", as
     path: `/api/task-center/tasks/${inboxTask.id}/dismiss`,
     body: { action: "muted", scopeKind: "topic" },
   });
+
+  await act(async () =>
+    fireEvent.click(ui.getByRole("button", { name: "已解决" })),
+  );
+  await waitFor(() => expect(calls).toHaveLength(2));
+  expect(calls[1]).toEqual({
+    path: `/api/task-center/tasks/${inboxTask.id}/dismiss`,
+    body: { action: "resolved" },
+  });
+
+  await act(async () =>
+    fireEvent.click(ui.getByRole("button", { name: "延后 7 天" })),
+  );
+  await waitFor(() => expect(calls).toHaveLength(3));
+  expect(calls[2]).toEqual({
+    path: `/api/task-center/tasks/${inboxTask.id}/dismiss`,
+    body: { action: "snoozed", snoozeDays: 7 },
+  });
 });
 
 test("Outbox Decision supports reject and mute topic in one click", async () => {
@@ -357,14 +376,29 @@ test("SourceSettings renders proactive budget, suppressions, triage log and supp
     ).toBe(true),
   );
 
-  await act(async () =>
-    fireEvent.click(ui.getByRole("button", { name: "保存预算" })),
-  );
+  // 清空数字输入框时允许暂存空串、重输并提交
+  const user = userEvent.setup({ document: ui.baseElement.ownerDocument });
+  const surfacedInput = ui.getByLabelText(
+    "每日主动入箱上限",
+  ) as HTMLInputElement;
+  await user.tripleClick(surfacedInput);
+  await user.keyboard("{Backspace}");
+  expect(surfacedInput.value).toBe("");
+  await user.type(surfacedInput, "25");
+  expect(surfacedInput.value).toBe("25");
+
+  const triageSwitch = ui.getByRole("switch", { name: /启用机会研判/ });
+  await user.click(triageSwitch);
+  expect(triageSwitch.getAttribute("aria-checked")).toBe("false");
+
+  await user.click(ui.getByRole("button", { name: "保存预算" }));
   await waitFor(() =>
-    expect(
-      calls.some(
-        (c) => c.method === "PUT" && c.path === "/api/task-center/budget",
-      ),
-    ).toBe(true),
+    expect(calls.filter((c) => c.method === "PUT")).toHaveLength(1),
   );
+  expect(calls.find((c) => c.method === "PUT")?.body).toEqual({
+    triageEnabled: false,
+    maxTriageCallsPerDay: 40,
+    maxTokensPerDay: 120_000,
+    maxSurfacedPerDay: 25,
+  });
 });

@@ -144,6 +144,14 @@ export function createTaskCenterProactiveGate(
 ) {
   const sql = database.$client;
   const now = options.now ?? (() => new Date());
+  let lastLogMs = 0;
+
+  function nextLogCreatedAt(): string {
+    const candidate = now().getTime();
+    const ts = candidate > lastLogMs ? candidate : lastLogMs + 1;
+    lastLogMs = ts;
+    return new Date(ts).toISOString();
+  }
 
   async function ensure() {
     await sql.unsafe(`CREATE TABLE IF NOT EXISTS chisabot_task_center_suppressions (
@@ -216,11 +224,12 @@ export function createTaskCenterProactiveGate(
     return items.filter((item) => isSuppressionActive(item, nowMs));
   }
 
-  async function upsertSuppression(
+  async function upsertSuppressionInternal(
     owner: string,
     rawTarget: TaskSuppressionCreateInput,
-    tx: Sql = sql,
-  ): Promise<TaskSuppression> {
+    tx: Sql,
+    skipIfAtCap: boolean,
+  ): Promise<TaskSuppression | null> {
     const target = taskSuppressionCreateSchema.parse(rawTarget);
     const existing = await tx.unsafe<{ id: string }[]>(
       "SELECT id FROM chisabot_task_center_suppressions WHERE owner_user_id=$1 AND scope_kind=$2 AND scope_key=$3",
@@ -232,6 +241,7 @@ export function createTaskCenterProactiveGate(
         [owner, now().toISOString()],
       );
       if ((countRow?.count ?? 0) >= MAX_SUPPRESSIONS_PER_OWNER) {
+        if (skipIfAtCap) return null;
         throw new TaskCenterError(
           `静音与屏蔽规则最多保留 ${MAX_SUPPRESSIONS_PER_OWNER} 条，请先恢复不再需要的规则。`,
           400,
@@ -266,6 +276,26 @@ export function createTaskCenterProactiveGate(
     return suppressionView(row);
   }
 
+  async function upsertSuppression(
+    owner: string,
+    rawTarget: TaskSuppressionCreateInput,
+    tx: Sql = sql,
+  ): Promise<TaskSuppression> {
+    const saved = await upsertSuppressionInternal(owner, rawTarget, tx, false);
+    if (!saved) {
+      throw new TaskCenterError("保存屏蔽规则失败，请重试。", 409);
+    }
+    return saved;
+  }
+
+  async function tryUpsertSuppression(
+    owner: string,
+    rawTarget: TaskSuppressionCreateInput,
+    tx: Sql = sql,
+  ): Promise<TaskSuppression | null> {
+    return upsertSuppressionInternal(owner, rawTarget, tx, true);
+  }
+
   async function removeSuppression(
     owner: string,
     id: string,
@@ -277,8 +307,8 @@ export function createTaskCenterProactiveGate(
     return listSuppressions(owner);
   }
 
-  async function ensureUsageRow(owner: string, dayKey: string) {
-    await sql.unsafe(
+  async function ensureUsageRow(owner: string, dayKey: string, tx: Sql = sql) {
+    await tx.unsafe(
       "INSERT INTO chisabot_task_center_budget_usage(owner_user_id,day_key) VALUES($1,$2) ON CONFLICT (owner_user_id,day_key) DO NOTHING",
       [owner, dayKey],
     );
@@ -326,7 +356,10 @@ export function createTaskCenterProactiveGate(
     if (!row) return false;
     if (row.decision === "silent_drop") return true;
     if (row.decision === "watch" && row.until_at) {
-      const untilMs = Date.parse(String(row.until_at));
+      const untilMs =
+        row.until_at instanceof Date
+          ? row.until_at.getTime()
+          : Date.parse(String(row.until_at));
       return Number.isFinite(untilMs) && untilMs > now().getTime();
     }
     return false;
@@ -334,8 +367,9 @@ export function createTaskCenterProactiveGate(
 
   async function getBudgetPolicy(
     owner: string,
+    tx: Sql = sql,
   ): Promise<TaskProactiveBudgetPolicy> {
-    const [row] = await sql.unsafe<BudgetPolicyRow[]>(
+    const [row] = await tx.unsafe<BudgetPolicyRow[]>(
       "SELECT * FROM chisabot_task_center_budget_policies WHERE owner_user_id=$1",
       [owner],
     );
@@ -348,9 +382,10 @@ export function createTaskCenterProactiveGate(
 
   async function getTodayUsage(
     owner: string,
+    tx: Sql = sql,
   ): Promise<TaskProactiveBudgetUsage> {
     const dayKey = proactiveDayKey(now());
-    const [row] = await sql.unsafe<BudgetUsageRow[]>(
+    const [row] = await tx.unsafe<BudgetUsageRow[]>(
       "SELECT * FROM chisabot_task_center_budget_usage WHERE owner_user_id=$1 AND day_key=$2",
       [owner, dayKey],
     );
@@ -372,18 +407,35 @@ export function createTaskCenterProactiveGate(
     rawPatch: TaskProactiveBudgetPolicyPatch,
   ): Promise<TaskProactiveBudgetStatus> {
     const patch = proactiveBudgetPolicyPatchSchema.parse(rawPatch);
-    const current = await getBudgetPolicy(owner);
-    const next = proactiveBudgetPolicySchema.parse({ ...current, ...patch });
-    await sql.unsafe(
-      `INSERT INTO chisabot_task_center_budget_policies(owner_user_id,policy,updated_at)
-       VALUES($1,$2::text::jsonb,now())
-       ON CONFLICT (owner_user_id) DO UPDATE SET
-         policy=EXCLUDED.policy,
-         updated_at=now()
-       RETURNING *`,
-      [owner, JSON.stringify(next)],
-    );
-    return getBudgetStatus(owner);
+    const savedPolicy = await sql.begin(async (tx) => {
+      await tx.unsafe(
+        "INSERT INTO chisabot_task_center_budget_policies(owner_user_id,policy,updated_at) VALUES($1,$2::text::jsonb,now()) ON CONFLICT (owner_user_id) DO NOTHING",
+        [owner, JSON.stringify(DEFAULT_PROACTIVE_BUDGET_POLICY)],
+      );
+      const [row] = await tx.unsafe<BudgetPolicyRow[]>(
+        "SELECT * FROM chisabot_task_center_budget_policies WHERE owner_user_id=$1 FOR UPDATE",
+        [owner],
+      );
+      const parsed = row
+        ? proactiveBudgetPolicySchema.safeParse(json(row.policy))
+        : null;
+      const current = parsed?.success
+        ? parsed.data
+        : { ...DEFAULT_PROACTIVE_BUDGET_POLICY };
+      const next = proactiveBudgetPolicySchema.parse({ ...current, ...patch });
+      await tx.unsafe(
+        `INSERT INTO chisabot_task_center_budget_policies(owner_user_id,policy,updated_at)
+         VALUES($1,$2::text::jsonb,now())
+         ON CONFLICT (owner_user_id) DO UPDATE SET
+           policy=EXCLUDED.policy,
+           updated_at=now()
+         RETURNING *`,
+        [owner, JSON.stringify(next)],
+      );
+      return next;
+    });
+    const usage = await getTodayUsage(owner);
+    return buildBudgetStatus(savedPolicy, usage);
   }
 
   async function reserveTriageBudget(
@@ -411,7 +463,7 @@ export function createTaskCenterProactiveGate(
   }
 
   async function recordTriageTokens(owner: string, tokens: number) {
-    const delta = Math.max(0, Math.round(tokens));
+    const delta = Number.isFinite(tokens) ? Math.max(0, Math.round(tokens)) : 0;
     if (!delta) return;
     const dayKey = proactiveDayKey(now());
     await ensureUsageRow(owner, dayKey);
@@ -423,14 +475,15 @@ export function createTaskCenterProactiveGate(
 
   async function reserveSurfaceBudget(
     owner: string,
+    tx: Sql = sql,
   ): Promise<BudgetCheckResult> {
     const dayKey = proactiveDayKey(now());
-    const policy = await getBudgetPolicy(owner);
+    const policy = await getBudgetPolicy(owner, tx);
     if (policy.maxSurfacedPerDay <= 0) {
       return { allowed: false, reason: "surfaced_exhausted" };
     }
-    await ensureUsageRow(owner, dayKey);
-    const [updated] = await sql.unsafe<BudgetUsageRow[]>(
+    await ensureUsageRow(owner, dayKey, tx);
+    const [updated] = await tx.unsafe<BudgetUsageRow[]>(
       "UPDATE chisabot_task_center_budget_usage SET surfaced_count=surfaced_count+1, updated_at=now() WHERE owner_user_id=$1 AND day_key=$2 AND surfaced_count < $3 RETURNING *",
       [owner, dayKey, policy.maxSurfacedPerDay],
     );
@@ -462,10 +515,18 @@ export function createTaskCenterProactiveGate(
       untilAt?: Date | string | null;
     },
   ): Promise<TaskTriageAuditEntry> {
+    const tokensUsed =
+      typeof entry.tokensUsed === "number" && Number.isFinite(entry.tokensUsed)
+        ? Math.max(0, Math.round(entry.tokensUsed))
+        : 0;
+    const confidence =
+      typeof entry.confidence === "number" && Number.isFinite(entry.confidence)
+        ? entry.confidence
+        : null;
     const [row] = await sql.unsafe<TriageLogRow[]>(
       `INSERT INTO chisabot_task_center_triage_log
-       (id,owner_user_id,source_id,source_ref,title,topic_key,decision,reason,confidence,tokens_used,suppression_id,until_at)
-       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+       (id,owner_user_id,source_id,source_ref,title,topic_key,decision,reason,confidence,tokens_used,suppression_id,until_at,created_at)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
        RETURNING *`,
       [
         randomUUID(),
@@ -476,10 +537,11 @@ export function createTaskCenterProactiveGate(
         entry.topicKey.slice(0, 120),
         entry.decision,
         entry.reason.slice(0, 400),
-        entry.confidence ?? null,
-        Math.max(0, Math.round(entry.tokensUsed ?? 0)),
+        confidence,
+        tokensUsed,
         entry.suppressionId ?? null,
         iso(entry.untilAt),
+        nextLogCreatedAt(),
       ],
     );
     if (!row) {
@@ -505,6 +567,7 @@ export function createTaskCenterProactiveGate(
     ensure,
     listSuppressions,
     upsertSuppression,
+    tryUpsertSuppression,
     removeSuppression,
     matchAndRecordSuppression,
     isRecentlyTriagedAway,

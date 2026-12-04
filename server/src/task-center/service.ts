@@ -65,6 +65,11 @@ export class TaskCenterError extends Error {
     this.name = "TaskCenterError";
   }
 }
+class SurfaceBudgetAbort extends Error {
+  constructor(readonly reason: ProactiveBudgetBlockReason) {
+    super(reason);
+  }
+}
 export type TaskCenterOptions = {
   collect: (
     ownerUserId: string,
@@ -1024,22 +1029,27 @@ export function createTaskCenter(
       );
       if (!approved && options.proactiveGate) {
         const taskModel = taskView(task);
-        const suppressInput =
-          explicitSuppress ??
-          (task.source_id
-            ? ({
-                action: "snoozed",
-                scopeKind: "topic",
-                snoozeDays: 7,
-                reason: "用户在发件箱拒绝了同类建议",
-              } satisfies TaskDismissInput)
-            : null);
-        if (suppressInput) {
+        if (explicitSuppress) {
           await options.proactiveGate.upsertSuppression(
             owner,
             deriveTaskSuppressionTarget(
               taskModel,
-              suppressInput,
+              explicitSuppress,
+              options.proactiveGate.now(),
+            ),
+            tx,
+          );
+        } else if (task.source_id) {
+          await options.proactiveGate.tryUpsertSuppression(
+            owner,
+            deriveTaskSuppressionTarget(
+              taskModel,
+              {
+                action: "snoozed",
+                scopeKind: "topic",
+                snoozeDays: 7,
+                reason: "用户在发件箱拒绝了同类建议",
+              },
               options.proactiveGate.now(),
             ),
             tx,
@@ -1216,29 +1226,38 @@ export function createTaskCenter(
         if (knownTask) continue;
 
         const targetAgent = input.agentId ?? source.agentId;
-        const targetCategory = input.category ?? "other";
         const targetWorkspace = input.workspace ?? source.workspace;
-        const fallbackTopicKey = normalizeTopicKey(input.title, targetCategory);
+        const validatedInput = taskInputSchema.parse({
+          ...input,
+          agentId: targetAgent,
+          executor: input.executor ?? source.executor,
+          workspace: targetWorkspace,
+        });
+        await checkBot(owner, targetAgent);
+        const targetCategory = validatedInput.category;
+        const fallbackTopicKey = normalizeTopicKey(
+          validatedInput.title,
+          targetCategory,
+        );
 
         let triageVerdict: TaskTriageOutcome | null = null;
         let triageTokens = 0;
+        let task: TaskCenterTask | null = null;
 
         if (options.proactiveGate) {
-          const hit = await options.proactiveGate.matchAndRecordSuppression(
-            owner,
-            {
-              sourceId: id,
-              sourceRef,
-              title: input.title,
-              category: targetCategory,
-              workspace: targetWorkspace,
-            },
-          );
+          const gate = options.proactiveGate;
+          const hit = await gate.matchAndRecordSuppression(owner, {
+            sourceId: id,
+            sourceRef,
+            title: validatedInput.title,
+            category: targetCategory,
+            workspace: targetWorkspace,
+          });
           if (hit) {
-            await options.proactiveGate.recordTriageLog(owner, {
+            await gate.recordTriageLog(owner, {
               sourceId: id,
               sourceRef,
-              title: input.title,
+              title: validatedInput.title,
               topicKey: fallbackTopicKey,
               decision: "suppressed",
               reason: hit.reason || `命中屏蔽规则（${hit.label}）`,
@@ -1246,91 +1265,117 @@ export function createTaskCenter(
             });
             continue;
           }
-          if (
-            await options.proactiveGate.isRecentlyTriagedAway(
-              owner,
-              id,
-              sourceRef,
-            )
-          ) {
+          if (await gate.isRecentlyTriagedAway(owner, id, sourceRef)) {
             continue;
           }
-          if (options.triage && taskContext) {
-            const policy = await options.proactiveGate.getBudgetPolicy(owner);
-            if (policy.triageEnabled) {
-              const triageBudget =
-                await options.proactiveGate.reserveTriageBudget(owner);
-              if (!triageBudget.allowed) {
-                await options.proactiveGate.recordTriageLog(owner, {
-                  sourceId: id,
-                  sourceRef,
-                  title: input.title,
-                  topicKey: fallbackTopicKey,
-                  decision: "budget_blocked",
-                  reason: budgetBlockedMessage(triageBudget.reason),
-                });
-                continue;
-              }
-              const triaged = await options.triage(
-                owner,
-                source,
-                discovery,
-                taskContext,
-              );
-              triageVerdict = triaged.verdict;
-              triageTokens = Math.max(0, Math.round(triaged.tokensUsed ?? 0));
-              if (triageTokens > 0) {
-                await options.proactiveGate.recordTriageTokens(
-                  owner,
-                  triageTokens,
-                );
-              }
-              if (triageVerdict.decision === "silent_drop") {
-                await options.proactiveGate.recordSilentDrop(owner);
-                await options.proactiveGate.recordTriageLog(owner, {
-                  sourceId: id,
-                  sourceRef,
-                  title: input.title,
-                  topicKey: triageVerdict.topicKey || fallbackTopicKey,
-                  decision: "silent_drop",
-                  reason: triageVerdict.reason,
-                  confidence: triageVerdict.confidence,
-                  tokensUsed: triageTokens,
-                  untilAt: null,
-                });
-                continue;
-              }
-              if (triageVerdict.decision === "watch") {
-                const nowMs = options.proactiveGate.now().getTime();
-                const untilAt = new Date(
-                  nowMs + (triageVerdict.cooldownMinutes ?? 360) * 60_000,
-                );
-                await options.proactiveGate.recordTriageLog(owner, {
-                  sourceId: id,
-                  sourceRef,
-                  title: input.title,
-                  topicKey: triageVerdict.topicKey || fallbackTopicKey,
-                  decision: "watch",
-                  reason: triageVerdict.reason,
-                  confidence: triageVerdict.confidence,
-                  tokensUsed: triageTokens,
-                  untilAt,
-                });
-                continue;
-              }
-            }
-          }
-          await checkBot(owner, targetAgent);
-          const surfaceBudget =
-            await options.proactiveGate.reserveSurfaceBudget(owner);
-          if (!surfaceBudget.allowed) {
-            await options.proactiveGate.recordTriageLog(owner, {
+          const budgetStatus = await gate.getBudgetStatus(owner);
+          if (budgetStatus.remainingSurfaced <= 0) {
+            await gate.recordTriageLog(owner, {
               sourceId: id,
               sourceRef,
-              title: input.title,
+              title: validatedInput.title,
+              topicKey: fallbackTopicKey,
+              decision: "budget_blocked",
+              reason: budgetBlockedMessage("surfaced_exhausted"),
+            });
+            continue;
+          }
+          if (
+            options.triage &&
+            taskContext &&
+            budgetStatus.policy.triageEnabled
+          ) {
+            const triageBudget = await gate.reserveTriageBudget(owner);
+            if (!triageBudget.allowed) {
+              await gate.recordTriageLog(owner, {
+                sourceId: id,
+                sourceRef,
+                title: validatedInput.title,
+                topicKey: fallbackTopicKey,
+                decision: "budget_blocked",
+                reason: budgetBlockedMessage(triageBudget.reason),
+              });
+              continue;
+            }
+            const triaged = await options.triage(
+              owner,
+              source,
+              discovery,
+              taskContext,
+            );
+            triageVerdict = triaged.verdict;
+            const rawTokens = triaged.tokensUsed ?? 0;
+            triageTokens = Number.isFinite(rawTokens)
+              ? Math.max(0, Math.round(rawTokens))
+              : 0;
+            if (triageTokens > 0) {
+              await gate.recordTriageTokens(owner, triageTokens);
+            }
+            if (triageVerdict.decision === "silent_drop") {
+              await gate.recordSilentDrop(owner);
+              await gate.recordTriageLog(owner, {
+                sourceId: id,
+                sourceRef,
+                title: validatedInput.title,
+                topicKey: triageVerdict.topicKey || fallbackTopicKey,
+                decision: "silent_drop",
+                reason: triageVerdict.reason,
+                confidence: triageVerdict.confidence,
+                tokensUsed: triageTokens,
+                untilAt: null,
+              });
+              continue;
+            }
+            if (triageVerdict.decision === "watch") {
+              const nowMs = gate.now().getTime();
+              const untilAt = new Date(
+                nowMs + (triageVerdict.cooldownMinutes ?? 360) * 60_000,
+              );
+              await gate.recordTriageLog(owner, {
+                sourceId: id,
+                sourceRef,
+                title: validatedInput.title,
+                topicKey: triageVerdict.topicKey || fallbackTopicKey,
+                decision: "watch",
+                reason: triageVerdict.reason,
+                confidence: triageVerdict.confidence,
+                tokensUsed: triageTokens,
+                untilAt,
+              });
+              continue;
+            }
+          }
+
+          let blockedAfterTriage: ProactiveBudgetBlockReason | null = null;
+          try {
+            task = await sql.begin(async (tx) => {
+              const created = await insertTask(tx, owner, validatedInput, {
+                sourceId: id,
+                sourceRef,
+                sourceUrl,
+              });
+              if (!created) return null;
+              const surfaceBudget = await gate.reserveSurfaceBudget(owner, tx);
+              if (!surfaceBudget.allowed) {
+                throw new SurfaceBudgetAbort(surfaceBudget.reason);
+              }
+              return created;
+            });
+          } catch (error) {
+            if (error instanceof SurfaceBudgetAbort) {
+              blockedAfterTriage = error.reason;
+            } else {
+              throw error;
+            }
+          }
+          if (blockedAfterTriage) {
+            await gate.recordTriageLog(owner, {
+              sourceId: id,
+              sourceRef,
+              title: validatedInput.title,
               topicKey: triageVerdict?.topicKey || fallbackTopicKey,
               decision: "budget_blocked",
-              reason: budgetBlockedMessage(surfaceBudget.reason),
+              reason: budgetBlockedMessage(blockedAfterTriage),
               ...(triageVerdict
                 ? { confidence: triageVerdict.confidence }
                 : {}),
@@ -1338,34 +1383,26 @@ export function createTaskCenter(
             });
             continue;
           }
+          if (task && triageVerdict) {
+            await gate.recordTriageLog(owner, {
+              sourceId: id,
+              sourceRef,
+              title: validatedInput.title,
+              topicKey: triageVerdict.topicKey || fallbackTopicKey,
+              decision: "surface",
+              reason: triageVerdict.reason,
+              confidence: triageVerdict.confidence,
+              tokensUsed: triageTokens,
+            });
+          }
         } else {
-          await checkBot(owner, targetAgent);
-        }
-
-        const task = await sql.begin((tx) =>
-          insertTask(
-            tx,
-            owner,
-            {
-              ...input,
-              agentId: targetAgent,
-              executor: input.executor ?? source.executor,
-              workspace: targetWorkspace,
-            },
-            { sourceId: id, sourceRef, sourceUrl },
-          ),
-        );
-        if (options.proactiveGate && triageVerdict) {
-          await options.proactiveGate.recordTriageLog(owner, {
-            sourceId: id,
-            sourceRef,
-            title: input.title,
-            topicKey: triageVerdict.topicKey || fallbackTopicKey,
-            decision: "surface",
-            reason: triageVerdict.reason,
-            confidence: triageVerdict.confidence,
-            tokensUsed: triageTokens,
-          });
+          task = await sql.begin((tx) =>
+            insertTask(tx, owner, validatedInput, {
+              sourceId: id,
+              sourceRef,
+              sourceUrl,
+            }),
+          );
         }
         if (task && source.autoStart)
           await controlTask(owner, task.id, "start");

@@ -221,6 +221,50 @@ const TRIAGE_DECISION_LABELS: Record<TaskTriageLogDecision, string> = {
   budget_blocked: "预算拦截",
 };
 
+type BudgetNumberFieldKey =
+  | "maxTriageCallsPerDay"
+  | "maxTokensPerDay"
+  | "maxSurfacedPerDay";
+
+type BudgetDraft = Partial<{
+  triageEnabled: boolean;
+  maxTriageCallsPerDay: string;
+  maxTokensPerDay: string;
+  maxSurfacedPerDay: string;
+}>;
+
+const BUDGET_NUMBER_FIELDS: ReadonlyArray<{
+  key: BudgetNumberFieldKey;
+  id: string;
+  label: string;
+  min: number;
+  max: number;
+  step?: number;
+}> = [
+  {
+    key: "maxTriageCallsPerDay",
+    id: "budget-max-calls",
+    label: "每日研判调用上限",
+    min: 0,
+    max: 500,
+  },
+  {
+    key: "maxTokensPerDay",
+    id: "budget-max-tokens",
+    label: "每日研判 Token 上限",
+    min: 0,
+    max: 2_000_000,
+    step: 1000,
+  },
+  {
+    key: "maxSurfacedPerDay",
+    id: "budget-max-surfaced",
+    label: "每日主动入箱上限",
+    min: 0,
+    max: 100,
+  },
+];
+
 function clampInt(value: string, min: number, max: number, fallback: number) {
   const parsed = Number.parseInt(value, 10);
   if (!Number.isFinite(parsed)) return fallback;
@@ -231,12 +275,35 @@ function ProactiveGovernanceSection({ onChanged }: { onChanged: () => void }) {
   const queryClient = useQueryClient();
   const budgetQuery = useQuery(taskCenterBudgetOptions());
   const suppressionsQuery = useQuery(taskCenterSuppressionsOptions());
-  const [draft, setDraft] = useState<Partial<TaskProactiveBudgetPolicy>>({});
+  const [draft, setDraft] = useState<BudgetDraft>({});
   const [logOpen, setLogOpen] = useState(false);
 
   const serverStatus = budgetQuery.data?.budget;
   const serverPolicy = serverStatus?.policy;
-  const effectivePolicy = serverPolicy ? { ...serverPolicy, ...draft } : null;
+  const effectivePolicy: TaskProactiveBudgetPolicy | null = serverPolicy
+    ? {
+        triageEnabled: draft.triageEnabled ?? serverPolicy.triageEnabled,
+        maxTriageCallsPerDay: clampInt(
+          draft.maxTriageCallsPerDay ??
+            String(serverPolicy.maxTriageCallsPerDay),
+          0,
+          500,
+          serverPolicy.maxTriageCallsPerDay,
+        ),
+        maxTokensPerDay: clampInt(
+          draft.maxTokensPerDay ?? String(serverPolicy.maxTokensPerDay),
+          0,
+          2_000_000,
+          serverPolicy.maxTokensPerDay,
+        ),
+        maxSurfacedPerDay: clampInt(
+          draft.maxSurfacedPerDay ?? String(serverPolicy.maxSurfacedPerDay),
+          0,
+          100,
+          serverPolicy.maxSurfacedPerDay,
+        ),
+      }
+    : null;
 
   const saveBudget = useMutation({
     mutationFn: (patch: Partial<TaskProactiveBudgetPolicy>) =>
@@ -343,67 +410,45 @@ function ProactiveGovernanceSection({ onChanged }: { onChanged: () => void }) {
           />
 
           <div className="grid gap-4 sm:grid-cols-3">
-            <Field id="budget-max-calls" label="每日研判调用上限">
-              <Input
-                id="budget-max-calls"
-                type="number"
-                min={0}
-                max={500}
-                value={effectivePolicy.maxTriageCallsPerDay}
-                onChange={(event) =>
-                  setDraft((prev) => ({
-                    ...prev,
-                    maxTriageCallsPerDay: clampInt(
-                      event.target.value,
-                      0,
-                      500,
-                      effectivePolicy.maxTriageCallsPerDay,
-                    ),
-                  }))
-                }
-              />
-            </Field>
-            <Field id="budget-max-tokens" label="每日研判 Token 上限">
-              <Input
-                id="budget-max-tokens"
-                type="number"
-                min={0}
-                max={2_000_000}
-                step={1000}
-                value={effectivePolicy.maxTokensPerDay}
-                onChange={(event) =>
-                  setDraft((prev) => ({
-                    ...prev,
-                    maxTokensPerDay: clampInt(
-                      event.target.value,
-                      0,
-                      2_000_000,
-                      effectivePolicy.maxTokensPerDay,
-                    ),
-                  }))
-                }
-              />
-            </Field>
-            <Field id="budget-max-surfaced" label="每日主动入箱上限">
-              <Input
-                id="budget-max-surfaced"
-                type="number"
-                min={0}
-                max={100}
-                value={effectivePolicy.maxSurfacedPerDay}
-                onChange={(event) =>
-                  setDraft((prev) => ({
-                    ...prev,
-                    maxSurfacedPerDay: clampInt(
-                      event.target.value,
-                      0,
-                      100,
-                      effectivePolicy.maxSurfacedPerDay,
-                    ),
-                  }))
-                }
-              />
-            </Field>
+            {BUDGET_NUMBER_FIELDS.map((field) => {
+              const fallback = serverPolicy
+                ? serverPolicy[field.key]
+                : effectivePolicy[field.key];
+              const rawValue = draft[field.key] ?? String(fallback);
+              return (
+                <Field id={field.id} key={field.key} label={field.label}>
+                  <Input
+                    id={field.id}
+                    max={field.max}
+                    min={field.min}
+                    onBlur={() => {
+                      if (draft[field.key] === undefined) return;
+                      setDraft((prev) => ({
+                        ...prev,
+                        [field.key]: String(
+                          clampInt(
+                            prev[field.key] ?? "",
+                            field.min,
+                            field.max,
+                            fallback,
+                          ),
+                        ),
+                      }));
+                    }}
+                    onChange={(event) => {
+                      const nextValue = event.target.value;
+                      setDraft((prev) => ({
+                        ...prev,
+                        [field.key]: nextValue,
+                      }));
+                    }}
+                    step={field.step}
+                    type="number"
+                    value={rawValue}
+                  />
+                </Field>
+              );
+            })}
           </div>
 
           {saveBudget.error ? (

@@ -50,7 +50,7 @@ export type TaskDismissInput = z.infer<typeof taskDismissInputSchema>;
 export const taskSuppressionCreateSchema = z
   .object({
     scopeKind: z.enum(SUPPRESSION_SCOPE_KINDS),
-    scopeKey: z.string().trim().min(1).max(300),
+    scopeKey: z.string().trim().min(1).max(1000),
     label: z.string().trim().min(1).max(200),
     action: z.enum(SUPPRESSION_ACTIONS),
     untilAt: z.string().datetime({ offset: true }).nullable().optional(),
@@ -185,6 +185,19 @@ export function extractRepoScopeKey(input: {
   return match?.[1] ? `github:${match[1].toLowerCase()}` : null;
 }
 
+export function normalizeFingerprintKey(sourceRef: string): string {
+  const trimmed = String(sourceRef ?? "").trim();
+  if (trimmed.length <= 1000) return trimmed;
+  let h1 = 0x811c9dc5;
+  let h2 = 0x811c9dc5;
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const code = trimmed.charCodeAt(i);
+    h1 = Math.imul(h1 ^ code, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ (code + i), 0x01000193) >>> 0;
+  }
+  return `fp:${h1.toString(16).padStart(8, "0")}${h2.toString(16).padStart(8, "0")}:${trimmed.slice(0, 200)}`;
+}
+
 export function deriveTaskSuppressionTarget(
   task: {
     title: string;
@@ -219,7 +232,7 @@ export function deriveTaskSuppressionTarget(
     label = `仓库 · ${repoKey}`;
   } else if (requestedScope === "fingerprint" && sourceRef) {
     scopeKind = "fingerprint";
-    scopeKey = sourceRef.slice(0, 300);
+    scopeKey = normalizeFingerprintKey(sourceRef);
     label = cleanTitle || sourceRef.slice(0, 120);
   }
 
@@ -265,8 +278,9 @@ export function matchActiveSuppression(
   );
   if (!active.length) return null;
 
+  const rawSourceRef = candidate.sourceRef?.trim();
   const keys: Record<TaskSuppressionScopeKind, string | null> = {
-    fingerprint: candidate.sourceRef?.trim() || null,
+    fingerprint: rawSourceRef ? normalizeFingerprintKey(rawSourceRef) : null,
     topic: normalizeTopicKey(candidate.title, candidate.category),
     repo: extractRepoScopeKey(candidate),
     source: candidate.sourceId?.trim() || null,
