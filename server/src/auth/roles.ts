@@ -59,7 +59,8 @@ export async function setRole(
   userId: string,
   role: ChisaBotRole,
 ): Promise<ChisaBotRole> {
-  return database.transaction((tx) => setRoleInTx(tx, userId, role));
+  await database.transaction((tx) => setRoleInTx(tx, userId, role));
+  return role;
 }
 
 /**
@@ -169,7 +170,9 @@ export async function syncExistingUserRole(
     await clearRoles(database, userId);
     return true;
   }
-  return database.transaction((tx) =>
-    syncExistingUserRoleInTx(tx, userId, role),
-  );
+  let synced = false;
+  await database.transaction(async (tx) => {
+    synced = await syncExistingUserRoleInTx(tx, userId, role);
+  });
+  return synced;
 }

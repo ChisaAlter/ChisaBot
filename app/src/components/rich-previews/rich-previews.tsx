@@ -65,7 +65,7 @@ import {
   imagePartialFailedMessage,
   imageUnavailableMessage,
 } from "./image-state";
-import type { LightboxImage } from "./lightbox";
+import { Lightbox, type LightboxImage } from "./lightbox";
 import { LinkCardStack } from "./link-card";
 import {
   hostOf,
@@ -79,9 +79,6 @@ import { PdfPreviewFrame } from "./pdf-preview";
 const LazyDocxPreviewBody = lazyPart(() =>
   import("./docx-preview").then((m) => m.DocxPreviewBody),
 );
-const LazyLightbox = lazyPart(() =>
-  import("./lightbox").then((m) => m.Lightbox),
-);
 
 /**
  * 聊天富预览（2026-10-13；DESIGN.md §31）：
@@ -92,7 +89,7 @@ const LazyLightbox = lazyPart(() =>
  *   数据来自 `GET /api/link-preview`（服务器只连公网、图片也由服务器转存，浏览器不直接访问第三方）。
  *   取的时候是同尺寸骨架；取不到就画「图标 + 域名」的兜底卡，照样能点。
  * - 图片：一张就是一张图卡；两张以上叠成一摞（每张轻微倾斜），悬停 / 聚焦 / 第一次轻点时摊开，点哪张
- *   就从哪张打开看大图（按需加载的 Lightbox）。
+ *   就从哪张打开看大图（Lightbox）。
  * - 文件：图标 + 文件名 + 类型 · 大小 + 下载。
  *
  * 流式回复时：写完的行（后面已经有换行）立刻出卡；最后一行要等文字停下约 0.9 秒（或后面来了换行）才算写完，
@@ -628,7 +625,7 @@ export function ImagePile({
           resolvingExternal={resolvingExternal}
         />
         {open !== null ? (
-          <LazyLightbox
+          <Lightbox
             images={shown}
             onClose={() => setOpen(null)}
             startIndex={open}
@@ -766,7 +763,7 @@ export function ImagePile({
         resolvingExternal={resolvingExternal}
       />
       {open !== null ? (
-        <LazyLightbox
+        <Lightbox
           images={shown}
           onClose={() => setOpen(null)}
           startIndex={open}
@@ -1111,7 +1108,7 @@ function FileCardInner({
         <IconDownload className="size-4" />
       </a>
       {viewing && isImage ? (
-        <LazyLightbox
+        <Lightbox
           images={[{ src: url, name: label, alt: label }]}
           onClose={() => setViewing(false)}
           startIndex={0}
