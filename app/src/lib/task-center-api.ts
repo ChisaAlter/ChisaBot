@@ -27,6 +27,13 @@ import type {
   TaskSourceInput,
   TaskTrace,
 } from "../../../shared/task-center";
+import type {
+  TaskDismissInput,
+  TaskProactiveBudgetPolicy,
+  TaskProactiveBudgetStatus,
+  TaskSuppression,
+  TaskTriageAuditEntry,
+} from "../../../shared/task-center-proactive";
 
 export const taskCenterKeys = {
   all: ["task-center"] as const,
@@ -34,6 +41,8 @@ export const taskCenterKeys = {
   detail: (id: string) => ["task-center", "task", id] as const,
   trace: (id: string) => ["task-center", "trace", id] as const,
   roots: ["task-center", "roots"] as const,
+  suppressions: ["task-center", "suppressions"] as const,
+  budget: ["task-center", "budget"] as const,
   context: ["task-center", "context"] as const,
   capabilities: ["task-center", "capabilities"] as const,
   tasks: (filter: TaskListFilter) => ["task-center", "tasks", filter] as const,
@@ -94,6 +103,11 @@ export const taskCenterApi = {
       `/tasks/${encodeURIComponent(id)}/${action}`,
       { method: "POST" },
     ),
+  dismissTask: (id: string, input: TaskDismissInput) =>
+    request<{ task: TaskCenterTask; suppression: TaskSuppression | null }>(
+      `/tasks/${encodeURIComponent(id)}/dismiss`,
+      { method: "POST", body: input },
+    ),
   /**
    * 同步任务调度优先级（置顶 / 上下移时调用）。
    * 走 tryClient 静默容错，避免离线或仅测前端视图时阻断本地卡片排序。
@@ -108,11 +122,31 @@ export const taskCenterApi = {
       // 忽略网络或测试桩未挂 priority 路由的情况；前端视图顺序仍立即生效。
     }
   },
-  decide: (id: string, approved: boolean) =>
+  decide: (id: string, approved: boolean, suppress?: TaskDismissInput) =>
     request<{ decision: TaskCenterDecision }>(
       `/outbox/${encodeURIComponent(id)}/decide`,
-      { method: "POST", body: { approved } },
+      {
+        method: "POST",
+        body: { approved, ...(suppress ? { suppress } : {}) },
+      },
     ),
+  listSuppressions: (signal?: AbortSignal) =>
+    request<{ suppressions: TaskSuppression[] }>("/suppressions", { signal }),
+  removeSuppression: (id: string) =>
+    request<{ suppressions: TaskSuppression[] }>(
+      `/suppressions/${encodeURIComponent(id)}`,
+      { method: "DELETE" },
+    ),
+  getBudget: (signal?: AbortSignal) =>
+    request<{
+      budget: TaskProactiveBudgetStatus;
+      triageLog: TaskTriageAuditEntry[];
+    }>("/budget", { signal }),
+  updateBudget: (patch: Partial<TaskProactiveBudgetPolicy>) =>
+    request<{ budget: TaskProactiveBudgetStatus }>("/budget", {
+      method: "PUT",
+      body: patch,
+    }),
   createSource: (input: TaskSourceInput) =>
     request<{ source: TaskCenterSource }>("/sources", {
       method: "POST",
@@ -338,6 +372,18 @@ export function taskCenterRootsOptions() {
   return queryOptions({
     queryKey: taskCenterKeys.roots,
     queryFn: ({ signal }) => taskCenterApi.listRoots(signal),
+  });
+}
+export function taskCenterSuppressionsOptions() {
+  return queryOptions({
+    queryKey: taskCenterKeys.suppressions,
+    queryFn: ({ signal }) => taskCenterApi.listSuppressions(signal),
+  });
+}
+export function taskCenterBudgetOptions() {
+  return queryOptions({
+    queryKey: taskCenterKeys.budget,
+    queryFn: ({ signal }) => taskCenterApi.getBudget(signal),
   });
 }
 

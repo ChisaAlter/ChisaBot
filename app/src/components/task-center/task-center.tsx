@@ -31,7 +31,10 @@ import { AgentsRailCard } from "@/components/panels/agents-rail-card";
 import { useAsyncAction } from "@/components/ui/async-action";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { ContentEnter, SmoothCollapse } from "@/components/ui/motion-primitives";
+import {
+  ContentEnter,
+  SmoothCollapse,
+} from "@/components/ui/motion-primitives";
 import { smoothScrollIntoView } from "@/lib/motion";
 import {
   decisionListOptions,
@@ -51,6 +54,7 @@ import {
   type TaskCenterTask,
   type TaskListView,
 } from "../../../../shared/task-center";
+import type { TaskDismissInput } from "../../../../shared/task-center-proactive";
 import { ContextSettings } from "./context-settings";
 import { CreateTask } from "./create-task";
 import {
@@ -95,7 +99,8 @@ const titles: Record<TaskCenterView, string> = {
 };
 const descriptions: Partial<Record<TaskCenterView, string>> = {
   inbox: "主动发现的待办和你交付的目标，统一在这里安排。",
-  board: "在四列看板上统筹个人任务与本机 Markdown 路线图，点击即可交给机器人推进并自动回写成果。",
+  board:
+    "在四列看板上统筹个人任务与本机 Markdown 路线图，点击即可交给机器人推进并自动回写成果。",
   outbox: "查看拟执行的具体内容，批准后继续，拒绝则停止这项操作。",
   active: "跟踪执行、等待和暂停的任务，随时查看进度或介入。",
   history: "查看已交付成果、失败原因和取消记录。",
@@ -215,7 +220,11 @@ export function TaskCenter({
               : "正在连接任务中心"}
           </Popover.Trigger>
           <Popover.Portal>
-            <Popover.Positioner align="start" className="isolate z-[60]" sideOffset={8}>
+            <Popover.Positioner
+              align="start"
+              className="isolate z-[60]"
+              sideOffset={8}
+            >
               <Popover.Popup
                 className="tc-service-note"
                 data-slot="popover-content"
@@ -624,8 +633,8 @@ function Decision({
     capabilities: TaskCapability[];
   }>(taskCenterKeys.capabilities)?.capabilities;
   const decide = useMutation({
-    mutationFn: (approved: boolean) =>
-      taskCenterApi.decide(decision.id, approved),
+    mutationFn: (input: { approved: boolean; suppress?: TaskDismissInput }) =>
+      taskCenterApi.decide(decision.id, input.approved, input.suppress),
     onSuccess: onChanged,
   });
   return (
@@ -657,21 +666,48 @@ function Decision({
       ) : null}
       <div className="tc-actions">
         <Button
-          onClick={() => decide.mutate(true)}
+          onClick={() => decide.mutate({ approved: true })}
           disabled={decide.isPending}
-          state={decide.isPending && decide.variables ? "pending" : "idle"}
+          state={
+            decide.isPending && decide.variables?.approved ? "pending" : "idle"
+          }
         >
           <IconCheck />
           批准并继续
         </Button>
         <Button
           variant="outline"
-          onClick={() => decide.mutate(false)}
+          onClick={() => decide.mutate({ approved: false })}
           disabled={decide.isPending}
-          state={decide.isPending && !decide.variables ? "pending" : "idle"}
+          state={
+            decide.isPending &&
+            !decide.variables?.approved &&
+            !decide.variables?.suppress
+              ? "pending"
+              : "idle"
+          }
         >
           <IconX />
           拒绝
+        </Button>
+        <Button
+          variant="outline"
+          onClick={() =>
+            decide.mutate({
+              approved: false,
+              suppress: { action: "muted", scopeKind: "topic" },
+            })
+          }
+          disabled={decide.isPending}
+          state={
+            decide.isPending &&
+            !decide.variables?.approved &&
+            decide.variables?.suppress
+              ? "pending"
+              : "idle"
+          }
+        >
+          拒绝并屏蔽此类
         </Button>
         <Button variant="ghost" onClick={onTask}>
           任务详情

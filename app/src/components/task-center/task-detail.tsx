@@ -28,6 +28,7 @@ import {
   type TaskCenterTask,
   type TaskTraceEvent,
 } from "../../../../shared/task-center";
+import type { TaskDismissInput } from "../../../../shared/task-center-proactive";
 import {
   ACTIVE_STATUSES,
   CATEGORY_LABELS,
@@ -62,6 +63,12 @@ export function TaskDetail({
   const heading = useRef<HTMLHeadingElement>(null);
   const control = useMutation({
     mutationFn: (action: TaskControl) => taskCenterApi.controlTask(id, action),
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: taskCenterKeys.all }),
+  });
+  const dismiss = useMutation({
+    mutationFn: (input: TaskDismissInput) =>
+      taskCenterApi.dismissTask(id, input),
     onSuccess: () =>
       queryClient.invalidateQueries({ queryKey: taskCenterKeys.all }),
   });
@@ -145,7 +152,7 @@ export function TaskDetail({
                       ? "pending"
                       : "idle"
                   }
-                  disabled={control.isPending}
+                  disabled={control.isPending || dismiss.isPending}
                   onClick={() => control.mutate(action)}
                 >
                   {action === "pause" ? (
@@ -160,11 +167,60 @@ export function TaskDetail({
                   {label}
                 </Button>
               ))}
+              {task.status === "inbox" ? (
+                <>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={control.isPending || dismiss.isPending}
+                    state={
+                      dismiss.isPending &&
+                      dismiss.variables?.action === "resolved"
+                        ? "pending"
+                        : "idle"
+                    }
+                    onClick={() => dismiss.mutate({ action: "resolved" })}
+                  >
+                    已解决
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={control.isPending || dismiss.isPending}
+                    state={
+                      dismiss.isPending &&
+                      dismiss.variables?.action === "snoozed"
+                        ? "pending"
+                        : "idle"
+                    }
+                    onClick={() =>
+                      dismiss.mutate({ action: "snoozed", snoozeDays: 7 })
+                    }
+                  >
+                    延后 7 天
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={control.isPending || dismiss.isPending}
+                    state={
+                      dismiss.isPending && dismiss.variables?.action === "muted"
+                        ? "pending"
+                        : "idle"
+                    }
+                    onClick={() =>
+                      dismiss.mutate({ action: "muted", scopeKind: "topic" })
+                    }
+                  >
+                    不再关注
+                  </Button>
+                </>
+              ) : null}
             </div>
           ) : null}
-          {control.error ? (
+          {control.error || dismiss.error ? (
             <p className="tc-error" role="alert">
-              {control.error.message}
+              {control.error?.message ?? dismiss.error?.message}
             </p>
           ) : null}
           {task.error ? (
