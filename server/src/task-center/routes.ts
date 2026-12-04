@@ -18,8 +18,13 @@ import {
   TASK_CATEGORIES,
   taskInputSchema,
 } from "../../../shared/task-center";
+import {
+  proactiveBudgetPolicyPatchSchema,
+  taskDismissInputSchema,
+} from "../../../shared/task-center-proactive";
 import type { AppVariables } from "../auth/guards";
 import type { MarkdownBoardService } from "./markdown-board";
+import type { TaskCenterProactiveGate } from "./proactive-gate";
 import type { TaskCenterRoots } from "./roots";
 import { TaskCenterError, type TaskCenterService } from "./service";
 import type { TaskCenterTrace } from "./trace";
@@ -31,7 +36,12 @@ const boardDocQuery = z
     relFile: z.string().trim().min(1).max(260),
   })
   .strict();
-const decisionInput = z.object({ approved: z.boolean() }).strict();
+const decisionInput = z
+  .object({
+    approved: z.boolean(),
+    suppress: taskDismissInputSchema.optional(),
+  })
+  .strict();
 const sourcePatchInput = sourceInputSchema.partial().strict();
 const rootPathInput = z.object({ path: z.string().min(1).max(1000) }).strict();
 const priorityInput = z
@@ -60,6 +70,7 @@ export type TaskCenterRouteDeps = {
   roots?: TaskCenterRoots;
   trace?: TaskCenterTrace;
   boards?: MarkdownBoardService;
+  proactiveGate?: TaskCenterProactiveGate;
 };
 
 /** The authenticated actor owns every read, mutation and decision in this API. */
@@ -154,6 +165,15 @@ export function createTaskCenterRoutes(
     );
     return context.json({ task });
   });
+  app.post("/tasks/:id/dismiss", async (context) => {
+    const input = taskDismissInputSchema.parse(await context.req.json());
+    const dismissed = await service.dismissTask(
+      context.var.actor.id,
+      resourceId.parse(context.req.param("id")),
+      input,
+    );
+    return context.json(dismissed);
+  });
 
   app.get("/outbox", async (context) => {
     const query = context.req.query();
@@ -170,13 +190,57 @@ export function createTaskCenterRoutes(
     );
   });
   app.post("/outbox/:id/decide", async (context) => {
-    const { approved } = decisionInput.parse(await context.req.json());
+    const { approved, suppress } = decisionInput.parse(
+      await context.req.json(),
+    );
     const decision = await service.decide(
       context.var.actor.id,
       resourceId.parse(context.req.param("id")),
       approved,
+      suppress ? { suppress } : undefined,
     );
     return context.json({ decision });
+  });
+
+  const proactiveGate = () => {
+    if (!deps.proactiveGate) {
+      throw new TaskCenterError("主动研判与静音规则尚未在此部署启用。", 404);
+    }
+    return deps.proactiveGate;
+  };
+  app.get("/suppressions", async (context) =>
+    context.json({
+      suppressions: await proactiveGate().listSuppressions(
+        context.var.actor.id,
+      ),
+    }),
+  );
+  app.delete("/suppressions/:id", async (context) =>
+    context.json({
+      suppressions: await proactiveGate().removeSuppression(
+        context.var.actor.id,
+        resourceId.parse(context.req.param("id")),
+      ),
+    }),
+  );
+  app.get("/budget", async (context) => {
+    const owner = context.var.actor.id;
+    const [budget, triageLog] = await Promise.all([
+      proactiveGate().getBudgetStatus(owner),
+      proactiveGate().listTriageLog(owner, 30),
+    ]);
+    return context.json({ budget, triageLog });
+  });
+  app.put("/budget", async (context) => {
+    const patch = proactiveBudgetPolicyPatchSchema.parse(
+      await context.req.json(),
+    );
+    return context.json({
+      budget: await proactiveGate().setBudgetPolicy(
+        context.var.actor.id,
+        patch,
+      ),
+    });
   });
 
   app.get("/sources", async (context) =>

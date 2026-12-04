@@ -501,6 +501,7 @@ export function createTaskCenterProactiveGate(
   }
 
   return {
+    now,
     ensure,
     listSuppressions,
     upsertSuppression,

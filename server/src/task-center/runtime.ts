@@ -16,15 +16,23 @@
  *   （local-agents 子系统做审批 / 隔离 / 并发），任务侧心跳续租约，等它终态。
  */
 
+import { createHash } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Message } from "@ag-ui/client";
 import { parseBoardSourceRef } from "../../../shared/task-board-core";
+import {
+  normalizeTopicKey,
+  parseTriageOutcome,
+  type TaskTriageOutcome,
+} from "../../../shared/task-center-proactive";
 import type {
   TaskArtifact,
   TaskCapability,
   TaskCenterDecision,
+  TaskCenterSource,
   TaskCenterTask,
   TaskContext,
+  TaskDiscovery,
   TaskExecutionContext,
   TaskExecutionResult,
   TaskPlan,
@@ -60,6 +68,7 @@ import {
   verifyTaskTurn,
 } from "./outcome";
 import { createTaskCenterRoots } from "./roots";
+import { createTaskCenterProactiveGate } from "./proactive-gate";
 import { createTaskCenterRoutes } from "./routes";
 import {
   createTaskCenter,
@@ -267,6 +276,103 @@ export function createTaskCenterRuntime(
       : undefined,
     localConversationsAvailable: options.localConversationsAvailable,
   });
+  const proactiveGate = createTaskCenterProactiveGate(options.database);
+
+  const TRIAGE_PROMPT = `你是任务中心的机会研判器。只读评估这条巡检发现是否值得进入用户的 Inbox，不要调用任何工具，只输出一个 JSON 对象：
+{"decision":"surface"|"watch"|"silent_drop","reason":"<一句话判断依据>","topicKey":"<简短主题键>","confidence":0.8,"cooldownMinutes":360}
+判定标准：
+- surface：确实尚未解决、与用户当前工作目标相关、值得进入 Inbox 安排处理。
+- watch：当前信息不足或时机未到，需暂缓观察（附 cooldownMinutes，范围 15..10080）。
+- silent_drop：低价值噪音、已过时、重复播报或无明确后续价值，静默丢弃不打扰。`;
+
+  async function triage(
+    ownerUserId: string,
+    source: TaskCenterSource,
+    discovery: TaskDiscovery,
+    context: TaskContext,
+  ): Promise<{ verdict: TaskTriageOutcome; tokensUsed?: number }> {
+    const fallbackTopicKey = normalizeTopicKey(
+      discovery.title,
+      discovery.category ?? "other",
+    );
+    const agentId =
+      discovery.agentId ??
+      source.agentId ??
+      (await options.defaultAgentFor(ownerUserId));
+    if (!agentId) {
+      return {
+        verdict: {
+          decision: "surface",
+          reason: "未指定默认机器人，保留进入收件箱。",
+          topicKey: fallbackTopicKey,
+          confidence: 0.5,
+        },
+        tokensUsed: 0,
+      };
+    }
+    const digest = createHash("sha256")
+      .update(discovery.sourceRef)
+      .digest("hex")
+      .slice(0, 12);
+    const threadId = `task-center:triage:${source.id}:${digest}`;
+    const brief = taskContextBrief(context);
+    const instruction = [
+      TRIAGE_PROMPT,
+      `来源：${source.kind}（${source.label}）`,
+      `标题：${discovery.title}`,
+      `默认主题键：${fallbackTopicKey}`,
+      brief ? `\n用户工作上下文：\n${clip(brief, 4000)}` : "",
+      `\n候选项详情：\n${clip(discovery.description, 6000)}`,
+    ]
+      .filter(Boolean)
+      .join("\n");
+    const ac = new AbortController();
+    const timer = setTimeout(() => {
+      ac.abort(new Error("机会研判超时。"));
+    }, 30_000);
+    timer.unref?.();
+    try {
+      const outcome = await options.runTurn({
+        ownerUserId,
+        routineId: `task-triage:${source.id}`,
+        agentId,
+        threadId,
+        runId: threadId,
+        instruction,
+        initiator: { kind: "routine", id: `task-triage:${source.id}` },
+        signal: ac.signal,
+        userMessage: {
+          id: `triage:${source.id}:${digest}`,
+          role: "user",
+          content: instruction,
+        } as Message,
+      });
+      const parsed = extractJson(outcome.replyText ?? "");
+      const verdict = parseTriageOutcome(parsed, fallbackTopicKey);
+      const usage = await readTurnUsage(threadId);
+      const tokensUsed = (usage?.inputTokens ?? 0) + (usage?.outputTokens ?? 0);
+      return { verdict, tokensUsed };
+    } catch (error) {
+      console.warn(
+        JSON.stringify({
+          type: "task-center-triage-fallback",
+          source: source.id,
+          reason: reasonWithoutStatement(error).slice(0, 300),
+        }),
+      );
+      return {
+        verdict: {
+          decision: "surface",
+          reason: "研判不可用，保留进入收件箱。",
+          topicKey: fallbackTopicKey,
+          confidence: 0.5,
+        },
+        tokensUsed: 0,
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
 
   async function resolveAgent(task: TaskCenterTask): Promise<string> {
     const agentId =
@@ -602,6 +708,8 @@ export function createTaskCenterRuntime(
       );
     },
     collect: collectors.collect,
+    triage,
+    proactiveGate,
     execute,
     plan,
     notify,
@@ -691,8 +799,14 @@ export function createTaskCenterRuntime(
   service.ensure = async () => {
     await innerEnsure();
     await roots.ensure();
+    await proactiveGate.ensure();
   };
   service.routes = (requireUser) =>
-    createTaskCenterRoutes(service, requireUser, { roots, trace, boards });
+    createTaskCenterRoutes(service, requireUser, {
+      roots,
+      trace,
+      boards,
+      proactiveGate,
+    });
   return service;
 }

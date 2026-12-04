@@ -1,4 +1,9 @@
 import { describe, expect, test } from "bun:test";
+import { Hono } from "hono";
+import type {
+  TaskCenterDecision,
+  TaskCenterTask,
+} from "../../shared/task-center";
 import {
   buildBudgetStatus,
   DEFAULT_PROACTIVE_BUDGET_POLICY,
@@ -9,13 +14,24 @@ import {
   normalizeTopicKey,
   parseTriageOutcome,
   proactiveDayKey,
+  type TaskDismissInput,
   type TaskProactiveBudgetPolicy,
   type TaskSuppression,
   type TaskTriageDecision,
   type TaskTriageLogDecision,
 } from "../../shared/task-center-proactive";
+import type { AppVariables } from "../src/auth/guards";
 import type { Database } from "../src/db/client";
-import { createTaskCenterProactiveGate } from "../src/task-center/proactive-gate";
+import {
+  createTaskCenterProactiveGate,
+  type TaskCenterProactiveGate,
+} from "../src/task-center/proactive-gate";
+import { createTaskCenterRoutes } from "../src/task-center/routes";
+import { createTaskCenterRuntime } from "../src/task-center/runtime";
+import {
+  createTaskCenter,
+  type TaskCenterService,
+} from "../src/task-center/service";
 
 type StoredSuppression = {
   id: string;
@@ -58,11 +74,81 @@ type StoredTriage = {
   created_at: string;
 };
 
+type StoredTask = {
+  id: string;
+  owner_user_id: string;
+  payload: Record<string, unknown>;
+  status: TaskCenterTask["status"];
+  parent_id: string | null;
+  source_id: string | null;
+  source_ref: string | null;
+  source_url: string | null;
+  dependencies: string[];
+  priority: number;
+  attempts: number;
+  plan_prepared: boolean;
+  summary: string | null;
+  artifacts: unknown[];
+  usage: Record<string, unknown>;
+  error: string | null;
+  created_at: string;
+  updated_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+  next_attempt_at: string;
+  lease_expires_at: string | null;
+  version: number;
+};
+
+type StoredSource = {
+  id: string;
+  owner_user_id: string;
+  payload: Record<string, unknown>;
+  config: Record<string, unknown>;
+  enabled: boolean;
+  next_run_at: string;
+  last_run_at: string | null;
+  last_status: "idle" | "running" | "succeeded" | "failed";
+  last_error: string | null;
+  failures: number;
+  lease_owner: string | null;
+  lease_expires_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+type StoredDecision = {
+  id: string;
+  task_id: string;
+  owner_user_id: string;
+  task_version: number;
+  summary: string;
+  proposed_action: Record<string, unknown>;
+  status: TaskCenterDecision["status"];
+  created_at: string;
+  decided_at: string | null;
+  notification_error: string | null;
+};
+
+type StoredEvent = {
+  id: string;
+  owner_user_id: string;
+  task_id: string;
+  type: string;
+  message: string;
+  data: Record<string, unknown>;
+  created_at: string;
+};
+
 function createMockProactiveDb(clock: () => number) {
   const suppressions: StoredSuppression[] = [];
   const policies = new Map<string, TaskProactiveBudgetPolicy>();
   const usages = new Map<string, StoredUsage>();
   const triageLogs: StoredTriage[] = [];
+  const tasks: StoredTask[] = [];
+  const sources: StoredSource[] = [];
+  const decisions: StoredDecision[] = [];
+  const events: StoredEvent[] = [];
   let seq = 0;
 
   const nowIso = () => new Date(clock()).toISOString();
@@ -72,7 +158,8 @@ function createMockProactiveDb(clock: () => number) {
     if (
       sql.startsWith("CREATE TABLE") ||
       sql.startsWith("CREATE INDEX") ||
-      sql.startsWith("CREATE UNIQUE INDEX")
+      sql.startsWith("CREATE UNIQUE INDEX") ||
+      sql.startsWith("ALTER TABLE")
     ) {
       return [];
     }
@@ -357,13 +444,328 @@ function createMockProactiveDb(clock: () => number) {
         .slice(0, limit);
     }
 
+    if (sql.startsWith("SELECT * FROM chisabot_task_center_context")) {
+      return [];
+    }
+
+    if (sql.startsWith("INSERT INTO chisabot_task_center_sources")) {
+      const [id, owner, payloadStr, configStr, enabled] = params as [
+        string,
+        string,
+        string,
+        string,
+        boolean,
+      ];
+      const ts = nowIso();
+      const row: StoredSource = {
+        id,
+        owner_user_id: owner,
+        payload: JSON.parse(payloadStr) as Record<string, unknown>,
+        config: JSON.parse(configStr) as Record<string, unknown>,
+        enabled,
+        next_run_at: ts,
+        last_run_at: null,
+        last_status: "idle",
+        last_error: null,
+        failures: 0,
+        lease_owner: null,
+        lease_expires_at: null,
+        created_at: ts,
+        updated_at: ts,
+      };
+      sources.push(row);
+      return [{ ...row }];
+    }
+
+    if (sql.startsWith("SELECT * FROM chisabot_task_center_sources")) {
+      const [owner] = params as [string];
+      return sources.filter((r) => r.owner_user_id === owner);
+    }
+
+    if (
+      sql.startsWith(
+        "UPDATE chisabot_task_center_sources SET next_run_at=now(),updated_at=now()",
+      )
+    ) {
+      const [owner, id] = params as [string, string];
+      const src = sources.find(
+        (r) =>
+          r.owner_user_id === owner &&
+          r.id === id &&
+          r.last_status !== "running",
+      );
+      if (!src) return [];
+      src.next_run_at = nowIso();
+      src.updated_at = nowIso();
+      return [{ ...src }];
+    }
+
+    if (
+      sql.startsWith(
+        "UPDATE chisabot_task_center_sources SET last_status='running'",
+      )
+    ) {
+      const [owner, id, instance] = params as [string, string, string, boolean];
+      const src = sources.find((r) => r.owner_user_id === owner && r.id === id);
+      if (!src) return [];
+      src.last_status = "running";
+      src.last_run_at = nowIso();
+      src.lease_owner = instance;
+      return [{ ...src }];
+    }
+
+    if (
+      sql.startsWith(
+        "UPDATE chisabot_task_center_sources SET last_status='succeeded'",
+      )
+    ) {
+      const [owner, id] = params as [string, string];
+      const src = sources.find((r) => r.owner_user_id === owner && r.id === id);
+      if (src) {
+        src.last_status = "succeeded";
+        src.last_error = null;
+        src.failures = 0;
+        src.lease_owner = null;
+      }
+      return [];
+    }
+
+    if (
+      sql.startsWith(
+        "UPDATE chisabot_task_center_sources SET last_status='failed'",
+      )
+    ) {
+      const [owner, id, , err] = params as [string, string, string, string];
+      const src = sources.find((r) => r.owner_user_id === owner && r.id === id);
+      if (src) {
+        src.last_status = "failed";
+        src.last_error = err;
+        src.failures += 1;
+        src.lease_owner = null;
+      }
+      return [];
+    }
+
+    if (
+      sql.startsWith(
+        "SELECT source_ref FROM chisabot_task_center_tasks WHERE owner_user_id=$1 AND source_id=$2",
+      )
+    ) {
+      const [owner, sourceId] = params as [string, string];
+      return tasks
+        .filter(
+          (r) =>
+            r.owner_user_id === owner &&
+            r.source_id === sourceId &&
+            r.source_ref !== null,
+        )
+        .map((r) => ({ source_ref: r.source_ref }));
+    }
+
+    if (
+      sql.startsWith(
+        "SELECT id FROM chisabot_task_center_tasks WHERE owner_user_id=$1 AND source_id=$2 AND source_ref=$3",
+      )
+    ) {
+      const [owner, sourceId, sourceRef] = params as [string, string, string];
+      return tasks
+        .filter(
+          (r) =>
+            r.owner_user_id === owner &&
+            r.source_id === sourceId &&
+            r.source_ref === sourceRef,
+        )
+        .map((r) => ({ id: r.id }));
+    }
+
+    if (sql.startsWith("INSERT INTO chisabot_task_center_tasks")) {
+      const [
+        id,
+        owner,
+        payloadStr,
+        status,
+        parentId,
+        sourceId,
+        sourceRef,
+        sourceUrl,
+        depsStr,
+        priority,
+      ] = params as [
+        string,
+        string,
+        string,
+        TaskCenterTask["status"],
+        string | null,
+        string | null,
+        string | null,
+        string | null,
+        string,
+        number,
+      ];
+      if (
+        sourceId !== null &&
+        sourceRef !== null &&
+        tasks.some(
+          (r) =>
+            r.owner_user_id === owner &&
+            r.source_id === sourceId &&
+            r.source_ref === sourceRef,
+        )
+      ) {
+        return [];
+      }
+      const ts = nowIso();
+      const row: StoredTask = {
+        id,
+        owner_user_id: owner,
+        payload: JSON.parse(payloadStr) as Record<string, unknown>,
+        status,
+        parent_id: parentId,
+        source_id: sourceId,
+        source_ref: sourceRef,
+        source_url: sourceUrl,
+        dependencies: depsStr ? depsStr.split("\x1f") : [],
+        priority,
+        attempts: 0,
+        plan_prepared: false,
+        summary: null,
+        artifacts: [],
+        usage: {},
+        error: null,
+        created_at: ts,
+        updated_at: ts,
+        started_at: null,
+        finished_at: null,
+        next_attempt_at: ts,
+        lease_expires_at: null,
+        version: 1,
+      };
+      tasks.push(row);
+      return [{ ...row }];
+    }
+
+    if (sql.startsWith("SELECT * FROM chisabot_task_center_tasks")) {
+      if (sql.includes("id=$2")) {
+        const [owner, id] = params as [string, string];
+        return tasks.filter((r) => r.owner_user_id === owner && r.id === id);
+      }
+      const [owner] = params as [string];
+      return tasks.filter((r) => r.owner_user_id === owner);
+    }
+
+    if (sql.startsWith("WITH RECURSIVE descendants AS")) {
+      const [owner, id] = params as [string, string];
+      for (const r of tasks) {
+        if (
+          r.owner_user_id === owner &&
+          r.id === id &&
+          r.status !== "succeeded" &&
+          r.status !== "cancelled"
+        ) {
+          r.status = "cancelled";
+          r.finished_at = nowIso();
+          r.updated_at = nowIso();
+        }
+      }
+      return [];
+    }
+
+    if (
+      sql.startsWith(
+        "UPDATE chisabot_task_center_decisions SET status='superseded'",
+      )
+    ) {
+      const [owner] = params as [string];
+      for (const d of decisions) {
+        if (
+          d.owner_user_id === owner &&
+          d.status === "pending" &&
+          tasks.some((t) => t.id === d.task_id && t.status === "cancelled")
+        ) {
+          d.status = "superseded";
+          d.decided_at = nowIso();
+        }
+      }
+      return [];
+    }
+
+    if (sql.startsWith("SELECT * FROM chisabot_task_center_decisions")) {
+      const [owner, id] = params as [string, string];
+      return decisions.filter((r) => r.owner_user_id === owner && r.id === id);
+    }
+
+    if (sql.startsWith("UPDATE chisabot_task_center_decisions SET status=$3")) {
+      const [owner, id, status] = params as [
+        string,
+        string,
+        TaskCenterDecision["status"],
+      ];
+      const row = decisions.find(
+        (r) => r.owner_user_id === owner && r.id === id,
+      );
+      if (!row) return [];
+      row.status = status;
+      row.decided_at = nowIso();
+      return [{ ...row }];
+    }
+
+    if (sql.startsWith("UPDATE chisabot_task_center_tasks SET status=$3")) {
+      const [owner, id, status] = params as [
+        string,
+        string,
+        TaskCenterTask["status"],
+      ];
+      const row = tasks.find((r) => r.owner_user_id === owner && r.id === id);
+      if (row) {
+        row.status = status;
+        row.updated_at = nowIso();
+        if (status === "cancelled") row.finished_at = nowIso();
+      }
+      return [];
+    }
+
+    if (sql.startsWith("INSERT INTO chisabot_task_center_events")) {
+      const [id, owner, taskId, type, message, dataStr] = params as [
+        string,
+        string,
+        string,
+        string,
+        string,
+        string,
+      ];
+      events.push({
+        id,
+        owner_user_id: owner,
+        task_id: taskId,
+        type,
+        message,
+        data: JSON.parse(dataStr) as Record<string, unknown>,
+        created_at: nowIso(),
+      });
+      return [];
+    }
+
+    if (sql.includes("FROM chisabot_local_events")) {
+      return [{ calls: 0, input: null, output: null }];
+    }
+
     throw new Error(`Unexpected SQL in mock proactive DB: ${sql}`);
   };
 
+  const dbClient = {
+    unsafe,
+    begin: async <T>(fn: (tx: { unsafe: typeof unsafe }) => Promise<T>) =>
+      fn({ unsafe }),
+  };
+
   return {
-    database: { $client: { unsafe } } as unknown as Database,
+    database: { $client: dbClient } as unknown as Database,
     suppressions,
     triageLogs,
+    tasks,
+    sources,
+    decisions,
+    events,
   };
 }
 
@@ -868,5 +1270,539 @@ describe("createTaskCenterProactiveGate store", () => {
     expect(status.usage.surfacedCount).toBe(1);
     expect(status.usage.silentDrops).toBe(1);
     expect(status.usage.suppressedHits).toBe(1);
+  });
+});
+
+describe("task-center service proactive gate integration", () => {
+  test("collectSource gates duplicates, silent_drop, watch, suppressions, and daily budget while leaving manual createTask unblocked", async () => {
+    let nowMs = Date.parse("2026-12-04T02:00:00.000Z");
+    const db = createMockProactiveDb(() => nowMs);
+    const gate = createTaskCenterProactiveGate(db.database, {
+      now: () => new Date(nowMs),
+    });
+    await gate.ensure();
+
+    let triageCallCount = 0;
+    let watchShouldSurface = false;
+    let discoveries = [
+      {
+        sourceRef: "item:drop",
+        title: "闲聊寒暄",
+        description: "你好",
+        category: "other" as const,
+      },
+      {
+        sourceRef: "item:watch",
+        title: "跟进：CI 检查",
+        description: "等待流水线",
+        category: "development" as const,
+      },
+      {
+        sourceRef: "item:surface",
+        title: "修护权限边界",
+        description: "需要修权限检查",
+        category: "development" as const,
+      },
+    ];
+
+    const service = createTaskCenter(db.database, {
+      proactiveGate: gate,
+      collect: async () => discoveries,
+      execute: async () => ({ summary: "完成" }),
+      triage: async (_owner, _source, discovery) => {
+        triageCallCount += 1;
+        if (discovery.sourceRef === "item:drop") {
+          return {
+            verdict: {
+              decision: "silent_drop",
+              reason: "无实际后续动作",
+              topicKey: "other:chat",
+              confidence: 0.95,
+            },
+            tokensUsed: 120,
+          };
+        }
+        if (discovery.sourceRef === "item:watch") {
+          return watchShouldSurface
+            ? {
+                verdict: {
+                  decision: "surface",
+                  reason: "流水线持续失败需介入",
+                  topicKey: "development:ci",
+                  confidence: 0.9,
+                },
+                tokensUsed: 110,
+              }
+            : {
+                verdict: {
+                  decision: "watch",
+                  reason: "等待 30 分钟后再看",
+                  topicKey: "development:ci",
+                  confidence: 0.7,
+                  cooldownMinutes: 30,
+                },
+                tokensUsed: 100,
+              };
+        }
+        return {
+          verdict: {
+            decision: "surface",
+            reason: "明确的权限缺陷待修",
+            topicKey: "development:perm",
+            confidence: 0.92,
+          },
+          tokensUsed: 150,
+        };
+      },
+    });
+    await service.ensure();
+
+    const src = await service.createSource("owner-1", {
+      kind: "tasks",
+      label: "本地巡检",
+      enabled: false,
+    });
+    await service.scanSource("owner-1", src.id);
+
+    expect(triageCallCount).toBe(3);
+    expect(db.tasks).toHaveLength(1);
+    expect(db.tasks[0]?.source_ref).toBe("item:surface");
+
+    await service.scanSource("owner-1", src.id);
+    expect(triageCallCount).toBe(3);
+    expect(db.tasks).toHaveLength(1);
+
+    nowMs += 31 * 60_000;
+    watchShouldSurface = true;
+    await service.scanSource("owner-1", src.id);
+    expect(triageCallCount).toBe(4);
+    expect(db.tasks).toHaveLength(2);
+
+    const surfacedId = db.tasks[0]?.id ?? "";
+    const dismissed = await service.dismissTask("owner-1", surfacedId, {
+      action: "muted",
+      scopeKind: "topic",
+      reason: "不再关注同类",
+    });
+    expect(dismissed.task.status).toBe("cancelled");
+    expect(dismissed.suppression?.scopeKind).toBe("topic");
+    await expect(
+      service.dismissTask("owner-1", surfacedId, { action: "resolved" }),
+    ).rejects.toThrow("结束");
+
+    discoveries = [
+      {
+        sourceRef: "item:surface-2",
+        title: "修护权限边界",
+        description: "相同主题新事件",
+        category: "development",
+      },
+    ];
+    await service.scanSource("owner-1", src.id);
+    expect(triageCallCount).toBe(4);
+    expect(db.tasks).toHaveLength(2);
+
+    await gate.setBudgetPolicy("owner-1", { maxSurfacedPerDay: 2 });
+    discoveries = [
+      {
+        sourceRef: "item:over-cap",
+        title: "超额候选项",
+        description: "应该被每日上限拦住",
+        category: "project",
+      },
+    ];
+    await service.scanSource("owner-1", src.id);
+    expect(db.tasks).toHaveLength(2);
+    expect(
+      db.triageLogs.some(
+        (l) =>
+          l.source_ref === "item:over-cap" && l.decision === "budget_blocked",
+      ),
+    ).toBe(true);
+
+    const manual = await service.createTask("owner-1", {
+      title: "手动新建不受限",
+      description: "用户显式发起",
+    });
+    expect(manual.id).toBeDefined();
+  });
+
+  test("decide(false) auto-snoozes discovered tasks but leaves manual tasks unsuppressed unless explicit suppress is passed", async () => {
+    const nowMs = Date.parse("2026-12-04T02:00:00.000Z");
+    const db = createMockProactiveDb(() => nowMs);
+    const gate = createTaskCenterProactiveGate(db.database, {
+      now: () => new Date(nowMs),
+    });
+    await gate.ensure();
+
+    const service = createTaskCenter(db.database, {
+      proactiveGate: gate,
+      collect: async () => [],
+      execute: async () => ({ summary: "ok" }),
+    });
+    await service.ensure();
+
+    const ts = new Date(nowMs).toISOString();
+    db.tasks.push(
+      {
+        id: "t-auto",
+        owner_user_id: "owner-1",
+        payload: {
+          title: "自动外发邮件",
+          description: "send",
+          agentId: null,
+          category: "communication",
+          level: 4,
+          assessment: "",
+          risk: "external",
+          executor: "bot",
+          workspace: null,
+          maxAttempts: 3,
+          timeoutSeconds: 900,
+        },
+        status: "waiting_approval",
+        parent_id: null,
+        source_id: "src-mail",
+        source_ref: "email:uid:1",
+        source_url: null,
+        dependencies: [],
+        priority: 50,
+        attempts: 0,
+        plan_prepared: false,
+        summary: null,
+        artifacts: [],
+        usage: {},
+        error: null,
+        created_at: ts,
+        updated_at: ts,
+        started_at: null,
+        finished_at: null,
+        next_attempt_at: ts,
+        lease_expires_at: null,
+        version: 1,
+      },
+      {
+        id: "t-manual",
+        owner_user_id: "owner-1",
+        payload: {
+          title: "手动外发任务",
+          description: "send",
+          agentId: null,
+          category: "communication",
+          level: 4,
+          assessment: "",
+          risk: "external",
+          executor: "bot",
+          workspace: null,
+          maxAttempts: 3,
+          timeoutSeconds: 900,
+        },
+        status: "waiting_approval",
+        parent_id: null,
+        source_id: null,
+        source_ref: null,
+        source_url: null,
+        dependencies: [],
+        priority: 50,
+        attempts: 0,
+        plan_prepared: false,
+        summary: null,
+        artifacts: [],
+        usage: {},
+        error: null,
+        created_at: ts,
+        updated_at: ts,
+        started_at: null,
+        finished_at: null,
+        next_attempt_at: ts,
+        lease_expires_at: null,
+        version: 1,
+      },
+    );
+    db.decisions.push(
+      {
+        id: "d-auto",
+        task_id: "t-auto",
+        owner_user_id: "owner-1",
+        task_version: 1,
+        summary: "confirm",
+        proposed_action: {
+          title: "自动外发邮件",
+          description: "send",
+          executor: "bot",
+          risk: "external",
+        },
+        status: "pending",
+        created_at: ts,
+        decided_at: null,
+        notification_error: null,
+      },
+      {
+        id: "d-manual",
+        task_id: "t-manual",
+        owner_user_id: "owner-1",
+        task_version: 1,
+        summary: "confirm",
+        proposed_action: {
+          title: "手动外发任务",
+          description: "send",
+          executor: "bot",
+          risk: "external",
+        },
+        status: "pending",
+        created_at: ts,
+        decided_at: null,
+        notification_error: null,
+      },
+    );
+
+    await service.decide("owner-1", "d-manual", false);
+    expect(await gate.listSuppressions("owner-1")).toHaveLength(0);
+
+    await service.decide("owner-1", "d-auto", false);
+    const afterAuto = await gate.listSuppressions("owner-1");
+    expect(afterAuto).toHaveLength(1);
+    expect(afterAuto[0]?.action).toBe("snoozed");
+    expect(afterAuto[0]?.scopeKind).toBe("topic");
+
+    const manualTask = db.tasks[1];
+    if (!manualTask) throw new Error("missing manual task");
+    manualTask.status = "waiting_approval";
+    db.decisions.push({
+      id: "d-manual-2",
+      task_id: "t-manual",
+      owner_user_id: "owner-1",
+      task_version: 1,
+      summary: "confirm",
+      proposed_action: {
+        title: "手动外发任务",
+        description: "send",
+        executor: "bot",
+        risk: "external",
+      },
+      status: "pending",
+      created_at: ts,
+      decided_at: null,
+      notification_error: null,
+    });
+    await service.decide("owner-1", "d-manual-2", false, {
+      suppress: { action: "muted", scopeKind: "topic" },
+    });
+    const afterExplicit = await gate.listSuppressions("owner-1");
+    expect(afterExplicit.some((s) => s.action === "muted")).toBe(true);
+  });
+});
+
+describe("task-center proactive routes and runtime fallback", () => {
+  test("HTTP routes enforce validation, actor scoping, and missing gate 404", async () => {
+    const calls: string[] = [];
+    const stubService = {
+      dismissTask: async (
+        owner: string,
+        id: string,
+        input: TaskDismissInput,
+      ) => {
+        calls.push(`dismiss:${owner}:${id}:${input.action}`);
+        return {
+          task: { id, status: "cancelled" },
+          suppression: { id: "sup-1", scopeKind: "topic" },
+        };
+      },
+      decide: async (
+        owner: string,
+        id: string,
+        approved: boolean,
+        opts?: { suppress?: TaskDismissInput },
+      ) => {
+        calls.push(
+          `decide:${owner}:${id}:${approved}:${opts?.suppress?.action ?? "none"}`,
+        );
+        return { id, status: approved ? "approved" : "rejected" };
+      },
+    } as unknown as TaskCenterService;
+
+    const stubGate = {
+      listSuppressions: async (owner: string) => {
+        calls.push(`listSup:${owner}`);
+        return [];
+      },
+      removeSuppression: async (owner: string, id: string) => {
+        calls.push(`delSup:${owner}:${id}`);
+        return [];
+      },
+      getBudgetStatus: async (owner: string) => {
+        calls.push(`getBudget:${owner}`);
+        return { policy: DEFAULT_PROACTIVE_BUDGET_POLICY };
+      },
+      listTriageLog: async (owner: string, limit?: number) => {
+        calls.push(`listLog:${owner}:${limit}`);
+        return [];
+      },
+      setBudgetPolicy: async (owner: string, patch: unknown) => {
+        calls.push(`setBudget:${owner}:${JSON.stringify(patch)}`);
+        return { policy: DEFAULT_PROACTIVE_BUDGET_POLICY };
+      },
+    } as unknown as TaskCenterProactiveGate;
+
+    const app = new Hono<{ Variables: AppVariables }>();
+    app.route(
+      "/api/task-center",
+      createTaskCenterRoutes(
+        stubService,
+        async (c, next) => {
+          c.set("actor", { id: "actor-1", role: "user" } as never);
+          await next();
+        },
+        { proactiveGate: stubGate },
+      ),
+    );
+
+    const dismissOk = await app.request("/api/task-center/tasks/t1/dismiss", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "muted", scopeKind: "topic" }),
+    });
+    expect(dismissOk.status).toBe(200);
+
+    const dismissBad = await app.request("/api/task-center/tasks/t1/dismiss", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "invalid" }),
+    });
+    expect(dismissBad.status).toBe(400);
+
+    const decideSuppress = await app.request(
+      "/api/task-center/outbox/d1/decide",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          approved: false,
+          suppress: { action: "muted", scopeKind: "topic" },
+        }),
+      },
+    );
+    expect(decideSuppress.status).toBe(200);
+
+    expect((await app.request("/api/task-center/suppressions")).status).toBe(
+      200,
+    );
+    expect(
+      (
+        await app.request("/api/task-center/suppressions/s1", {
+          method: "DELETE",
+        })
+      ).status,
+    ).toBe(200);
+    expect((await app.request("/api/task-center/budget")).status).toBe(200);
+    expect(
+      (
+        await app.request("/api/task-center/budget", {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ maxSurfacedPerDay: 8 }),
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await app.request("/api/task-center/budget", {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ maxSurfacedPerDay: -1 }),
+        })
+      ).status,
+    ).toBe(400);
+
+    expect(calls).toEqual([
+      "dismiss:actor-1:t1:muted",
+      "decide:actor-1:d1:false:muted",
+      "listSup:actor-1",
+      "delSup:actor-1:s1",
+      "getBudget:actor-1",
+      "listLog:actor-1:30",
+      'setBudget:actor-1:{"maxSurfacedPerDay":8}',
+    ]);
+
+    const appNoGate = new Hono<{ Variables: AppVariables }>();
+    appNoGate.route(
+      "/api/task-center",
+      createTaskCenterRoutes(stubService, async (c, next) => {
+        c.set("actor", { id: "actor-1", role: "user" } as never);
+        await next();
+      }),
+    );
+    expect((await appNoGate.request("/api/task-center/budget")).status).toBe(
+      404,
+    );
+  });
+
+  test("runtime triage executes runTurn and falls back to surface on error", async () => {
+    const db = createMockProactiveDb(() => Date.now());
+    let failTurn = true;
+    let calendarItems = [
+      {
+        uid: "evt-1",
+        summary: "周会准备",
+        startIso: "2026-12-05T02:00:00.000Z",
+        endIso: "2026-12-05T03:00:00.000Z",
+        allDay: false,
+      },
+    ];
+    const runtime = createTaskCenterRuntime({
+      database: db.database,
+      runTurn: async () => {
+        if (failTurn) throw new Error("model offline");
+        return {
+          replyText: JSON.stringify({
+            decision: "silent_drop",
+            reason: "常规例会无需主动建单",
+            topicKey: "schedule:weekly",
+            confidence: 0.9,
+          }),
+        };
+      },
+      personalSources: {
+        scanCalendar: async () => calendarItems,
+        scanEmails: async () => [],
+        status: async () => ({
+          calendar: null,
+          email: null,
+          weatherCity: "",
+        }),
+      },
+      github: {
+        listOpenItems: async () => [],
+        status: async () => null,
+      },
+      botAvailable: async () => true,
+      defaultAgentFor: async () => "bot-default",
+      localRoots: () => [],
+    });
+    await runtime.ensure();
+    expect(typeof runtime.dismissTask).toBe("function");
+    const src = await runtime.createSource("owner-rt", {
+      kind: "calendar",
+      label: "日程",
+      enabled: false,
+    });
+    const first = await runtime.scanSource("owner-rt", src.id);
+    expect(first.lastStatus).toBe("succeeded");
+    expect(db.tasks).toHaveLength(1);
+
+    failTurn = false;
+    calendarItems = [
+      {
+        uid: "evt-2",
+        summary: "常规例会",
+        startIso: "2026-12-06T02:00:00.000Z",
+        endIso: "2026-12-06T03:00:00.000Z",
+        allDay: false,
+      },
+    ];
+    const second = await runtime.scanSource("owner-rt", src.id);
+    expect(second.lastStatus).toBe("succeeded");
+    expect(db.tasks).toHaveLength(1);
+    expect(db.triageLogs.some((l) => l.decision === "silent_drop")).toBe(true);
   });
 });
