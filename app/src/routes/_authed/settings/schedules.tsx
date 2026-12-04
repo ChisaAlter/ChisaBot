@@ -12,12 +12,7 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useId, useState } from "react";
-import {
-  PageEmpty,
-  PageSection,
-  PageShell,
-  PageSkeleton,
-} from "@/components/layout/page-shell";
+import { PageEmpty, PageRows, PageSection, PageShell, PageSkeleton } from "@/components/layout/page-shell";
 import { ScheduleEditDialog } from "@/components/schedules/edit-dialog";
 import {
   SCHEDULE_PRESETS,
@@ -25,18 +20,11 @@ import {
   ScheduleRuns,
   statusTone,
 } from "@/components/schedules/schedule-runs";
+import { SettingsDialog, StatusPill } from "@/components/settings/settings-primitives";
 import { WebhooksPanel } from "@/components/settings/webhooks-panel";
 import { useAsyncAction } from "@/components/ui/async-action";
-import { Button, T } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import { confirmDialog } from "@/components/ui/confirm";
-import {
-  Dialog,
-  DialogBody,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -44,7 +32,16 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Card, ErrorCard, ListRow } from "@/components/ui/skyglass";
+import {
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemDescription,
+  ItemMedia,
+  ItemTitle,
+} from "@/components/ui/item";
+import { Separator } from "@/components/ui/separator";
+import { ErrorCard } from "@/components/ui/skyglass";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
 import { agentKeys, agentListQueryOptions } from "@/lib/agents/queries";
@@ -156,27 +153,29 @@ function SchedulesPage() {
     }
   };
   const rows = (group: ScheduleView[]) => (
-    <Card className="mem-card sch-card">
-      {group.map((s) => (
-        <ScheduleRow
-          botName={botName.get(s.agentId) ?? "已删除的机器人"}
-          instanceLabel={instanceLabelOf(s)}
-          key={s.id}
-          onHide={(id) => setHidden((h) => new Set([...h, id]))}
-          onUnhide={(id) =>
-            setHidden((h) => {
-              if (!h.has(id)) return h;
-              const next = new Set(h);
-              next.delete(id);
-              return next;
-            })
-          }
-          onEdit={() => setEditing(s.id)}
-          onOpen={() => setDetail(s.id)}
-          schedule={s}
-        />
+    <PageRows>
+      {group.map((s, index) => (
+        <div key={s.id}>
+          {index > 0 ? <Separator /> : null}
+          <ScheduleRow
+            botName={botName.get(s.agentId) ?? "已删除的机器人"}
+            instanceLabel={instanceLabelOf(s)}
+            onHide={(id) => setHidden((h) => new Set([...h, id]))}
+            onUnhide={(id) =>
+              setHidden((h) => {
+                if (!h.has(id)) return h;
+                const next = new Set(h);
+                next.delete(id);
+                return next;
+              })
+            }
+            onEdit={() => setEditing(s.id)}
+            onOpen={() => setDetail(s.id)}
+            schedule={s}
+          />
+        </div>
       ))}
-    </Card>
+    </PageRows>
   );
   return (
     <>
@@ -386,95 +385,71 @@ function ScheduleRow({
   const last = scheduleLastLineZh(s, s.lastRunAt ? agoText(s.lastRunAt) : null);
   const lastTone = scheduleLastTone(s);
   return (
-    <div
-      className={cn("im-row sch-row", ended && "is-ended")}
-      data-testid="schedule-row"
-    >
-      <button
-        aria-label={`查看「${s.title}」的详情`}
-        className="im-row-main"
-        onClick={onOpen}
-        type="button"
-      >
-        <ListRow
-          icon={
-            <span
-              className={cn(
-                "mem-ico sch-ico",
-                s.status === "active" ? "is-on" : "is-off",
-              )}
-            >
-              <IconAlarm className="size-5" />
+    <Item className={cn(ended && "opacity-70")} data-testid="schedule-row" size="sm">
+      <ItemMedia variant="icon">
+        <IconAlarm className="size-4" />
+      </ItemMedia>
+      <ItemContent>
+        <button
+          aria-label={`查看「${s.title}」的详情`}
+          className="block w-full rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          onClick={onOpen}
+          type="button"
+        >
+          <ItemTitle className="flex flex-wrap items-center gap-2">
+            <span>{s.title}</span>
+            <StatusPill tone="neutral">{s.schedule}</StatusPill>
+            <StatusPill data-testid="schedule-tz" tone="neutral">
+              {scheduleZone(s)}
+            </StatusPill>
+            {s.status === "paused" ? (
+              // 审查模块 13 O8：行内直接写「已暂停」，不用只靠开关和分组标题看。
+              <StatusPill data-testid="schedule-paused" tone="warn">
+                {"已暂停"}
+              </StatusPill>
+            ) : null}
+            <StatusPill tone="neutral">{botName}</StatusPill>
+            {instanceLabel ? (
+              <StatusPill
+                data-testid="schedule-agent-instance"
+                title="到点直接派发给该子代理执行"
+                tone="accent"
+              >
+                {instanceLabel}
+              </StatusPill>
+            ) : null}
+            {s.source === "im" ? (
+              <StatusPill tone="accent">
+                <IconBrandWechat className="mr-1 inline size-3" />
+                {"IM"}
+              </StatusPill>
+            ) : null}
+            {s.threadDeleted ? (
+              <StatusPill
+                data-testid="schedule-thread-deleted"
+                title="原来那段对话已删除，这个任务已自动取消，不会发到别的对话"
+                tone="danger"
+              >
+                {"原对话已删除"}
+              </StatusPill>
+            ) : null}
+          </ItemTitle>
+          <ItemDescription className="line-clamp-none space-y-0.5">
+            <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+              {shownNextRun(s) ? (
+                <span>{`下次 ${formatWhen(shownNextRun(s) ?? "", s.timezone)} ${scheduleZone(s)}`}</span>
+              ) : null}
+              <span className={statusTone(lastTone)}>{last}</span>
             </span>
-          }
-          sub={
-            <>
-              <span className="device-row-meta">
-                <span className="sch-when">{s.schedule}</span>
-                <span
-                  className="device-cap-chip sch-tz"
-                  data-testid="schedule-tz"
-                >
-                  {scheduleZone(s)}
-                </span>
-                {s.status === "paused" ? (
-                  // 审查模块 13 O8：行内直接写「已暂停」，不用只靠开关和分组标题看。
-                  <span
-                    className="device-cap-chip"
-                    data-testid="schedule-paused"
-                  >
-                    {"已暂停"}
-                  </span>
-                ) : null}
-                <span className="device-cap-chip">
-                  <T>{botName}</T>
-                </span>
-                {instanceLabel ? (
-                  <span
-                    className="device-cap-chip"
-                    data-testid="schedule-agent-instance"
-                    title="到点直接派发给该子代理执行"
-                  >
-                    <T>{instanceLabel}</T>
-                  </span>
-                ) : null}
-                {s.source === "im" ? (
-                  <span className="device-cap-chip">
-                    <IconBrandWechat className="size-3" />
-                    {"IM"}
-                  </span>
-                ) : null}
-                {s.threadDeleted ? (
-                  <span
-                    className="device-cap-chip sch-thread-gone"
-                    data-testid="schedule-thread-deleted"
-                    title={
-                      "原来那段对话已删除，这个任务已自动取消，不会发到别的对话"
-                    }
-                  >
-                    {"原对话已删除"}
-                  </span>
-                ) : null}
+            {s.lastResult && !running ? (
+              <span className="block truncate text-xs text-muted-foreground">
+                {s.lastResult.replace(/\s+/g, " ")}
               </span>
-              <span className="sch-line">
-                {shownNextRun(s) ? (
-                  <span className="sch-next">{`下次 ${formatWhen(shownNextRun(s) ?? "", s.timezone)} ${scheduleZone(s)}`}</span>
-                ) : null}
-                <span className={cn("sch-last", statusTone(lastTone))}>
-                  {last}
-                </span>
-                {s.lastResult && !running ? (
-                  <span className="sch-result">
-                    {s.lastResult.replace(/\s+/g, " ")}
-                  </span>
-                ) : null}
-              </span>
-            </>
-          }
-          title={s.title}
-        />
-      </button>
-      <div className="sch-actions">
+            ) : null}
+          </ItemDescription>
+        </button>
+      </ItemContent>
+      <ItemActions className="shrink-0">
         {!ended && !(s.status === "paused" && s.lastStatus === "waiting") ? (
           <>
             <Button
@@ -482,7 +457,6 @@ function ScheduleRow({
               aria-label={
                 running ? `「${s.title}」正在运行` : `立即运行「${s.title}」`
               }
-              className="sch-run"
               data-testid="schedule-run-now"
               // 审查模块 13 O8：这次还没跑完时置灰（服务端也会挡），原因写在下面的说明里。
               disabled={running}
@@ -518,11 +492,12 @@ function ScheduleRow({
         <DropdownMenu>
           <DropdownMenuTrigger
             render={
-              <button
+              <Button
                 aria-label={`「${s.title}」的更多操作`}
-                className="device-row-more"
+                size="icon-sm"
                 title={"更多操作"}
                 type="button"
+                variant="ghost"
               />
             }
           >
@@ -580,8 +555,8 @@ function ScheduleRow({
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
-      </div>
-    </div>
+      </ItemActions>
+    </Item>
   );
 }
 
@@ -601,45 +576,64 @@ function ScheduleDialog({
   const retained = useRetainedValue(s);
   const ended = retained?.status === "done" || retained?.status === "cancelled";
   return (
-    <Dialog onOpenChange={onOpenChange} open={Boolean(s)}>
-      <DialogContent className="im-dialog max-w-lg">
-        {retained ? (
-          <>
-            <DialogHeader>
-              <DialogTitle>{retained.title}</DialogTitle>
-              <DialogDescription>{`${retained.schedule} · ${scheduleZone(retained)} · ${botName}${instanceLabel ? ` · ${instanceLabel}` : ""}${retained.source === "im" ? " · 来自 IM" : ""}`}</DialogDescription>
-            </DialogHeader>
-            <DialogBody className="im-form mt-2">
-              {!ended ? (
-                <div>
-                  <Button
-                    data-testid="schedule-detail-edit"
-                    onClick={() => onEdit(retained.id)}
-                    size="sm"
-                    variant="outline"
-                  >
-                    <IconPencil />
-                    {"编辑"}
-                  </Button>
-                </div>
-              ) : null}
-              <div className="sch-detail">
-                <div className="sch-detail-l">{"到点时做什么"}</div>
-                <div className="sch-detail-v">{retained.instruction}</div>
-              </div>
-              {shownNextRun(retained) ? (
-                <div className="sch-detail">
-                  <div className="sch-detail-l">{"下次运行"}</div>
-                  <div className="sch-detail-v">
-                    {`${formatWhen(shownNextRun(retained) ?? "", retained.timezone)} ${scheduleZone(retained)}`}
-                  </div>
-                </div>
-              ) : null}
-              <ScheduleRuns schedule={retained} />
-            </DialogBody>
-          </>
-        ) : null}
-      </DialogContent>
-    </Dialog>
+    <SettingsDialog
+      className="max-w-lg"
+      description={
+        retained
+          ? `${retained.schedule} · ${scheduleZone(retained)} · ${botName}${instanceLabel ? ` · ${instanceLabel}` : ""}${retained.source === "im" ? " · 来自 IM" : ""}`
+          : undefined
+      }
+      footer={
+        <>
+          <Button onClick={() => onOpenChange(false)} type="button" variant="ghost">
+            {"关闭"}
+          </Button>
+          {retained && !ended ? (
+            <Button
+              data-testid="schedule-detail-edit"
+              onClick={() => onEdit(retained.id)}
+              size="sm"
+              type="button"
+              variant="outline"
+            >
+              <IconPencil />
+              {"编辑"}
+            </Button>
+          ) : null}
+        </>
+      }
+      onOpenChange={onOpenChange}
+      open={Boolean(s)}
+      title={retained?.title ?? "定时任务详情"}
+    >
+      {retained ? (
+        <div className="space-y-4">
+          <PageRows>
+            <Item size="sm">
+              <ItemContent>
+                <ItemTitle>{"到点时做什么"}</ItemTitle>
+                <ItemDescription className="line-clamp-none whitespace-pre-wrap text-foreground/90">
+                  {retained.instruction}
+                </ItemDescription>
+              </ItemContent>
+            </Item>
+            {shownNextRun(retained) ? (
+              <>
+                <Separator />
+                <Item size="sm">
+                  <ItemContent>
+                    <ItemTitle>{"下次运行"}</ItemTitle>
+                    <ItemDescription>
+                      {`${formatWhen(shownNextRun(retained) ?? "", retained.timezone)} ${scheduleZone(retained)}`}
+                    </ItemDescription>
+                  </ItemContent>
+                </Item>
+              </>
+            ) : null}
+          </PageRows>
+          <ScheduleRuns schedule={retained} />
+        </div>
+      ) : null}
+    </SettingsDialog>
   );
 }

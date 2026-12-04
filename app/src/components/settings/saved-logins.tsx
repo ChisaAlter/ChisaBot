@@ -19,6 +19,7 @@ import {
   ItemTitle,
 } from "@/components/ui/item";
 import { Separator } from "@/components/ui/separator";
+import { ErrorCard } from "@/components/ui/skyglass";
 import { deleteSavedLoginMutationOptions } from "@/lib/passwords/mutations";
 import { savedLoginsQueryOptions } from "@/lib/passwords/queries";
 import { queryClient } from "@/query-client";
@@ -34,9 +35,20 @@ export function SavedLoginsSection() {
         title={"已保存的登录"}
       >
         {logins.isPending ? <PageSkeleton /> : logins.error ? (
-          <p className="text-destructive text-sm" role="alert">
-            {"无法加载您的密码。"}
-          </p>
+          <ErrorCard
+            action={
+              <Button
+                className="mt-2"
+                onClick={() => void logins.refetch()}
+                size="sm"
+                variant="outline"
+              >
+                {"重试"}
+              </Button>
+            }
+            description={logins.error instanceof Error ? logins.error.message : "无法加载您的密码。"}
+            title="无法加载已保存的登录"
+          />
         ) : !logins.data.passwordManager ? (
           <PageEmpty>
             {"此工作区已关闭保存密码。现有登录被保留但不提供。"}
@@ -93,9 +105,11 @@ export function SavedLoginsSection() {
           </PageRows>
         )}
         {remove.error ? (
-          <p className="mt-2 text-destructive text-sm" role="alert">
-            {remove.error.message}
-          </p>
+          <ErrorCard
+            className="mt-2"
+            description={remove.error.message}
+            title="删除失败"
+          />
         ) : null}
     </PageSection>
   );

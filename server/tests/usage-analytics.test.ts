@@ -239,6 +239,26 @@ describe("CB-146 服务端点", () => {
     expect(text).toContain("gpt-4o");
     expect(text).toContain("http_429");
   });
+
+  test("GET /export.csv 支持 since/until 自定义日期过滤并设置文件名", async () => {
+    const adminApp = await setup("admin");
+    const res = await adminApp.request(
+      "/api/usage/export.csv?since=2026-11-28&until=2026-11-28",
+    );
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-disposition")).toContain(
+      "usage-2026-11-28_2026-11-28.csv",
+    );
+    const hitText = await res.text();
+    expect(hitText).toContain("gpt-4o");
+
+    const emptyRes = await adminApp.request(
+      "/api/usage/export.csv?since=2026-11-20&until=2026-11-21",
+    );
+    expect(emptyRes.status).toBe(200);
+    const emptyText = await emptyRes.text();
+    expect(emptyText).not.toContain("gpt-4o");
+  });
 });
 
 const pgUrl = process.env.TEST_DATABASE_URL;

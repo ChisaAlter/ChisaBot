@@ -171,6 +171,7 @@
 | [163](#163-面板级模型覆盖无-als-透传审计与不可用自动回退2026-12-02cb-088)                                         | 面板级独立模型、无 ALS 显式透传、审计落库、不可用自动回退与完整模型目录菜单                                       | 2026-12-02，CB-088                                                         |
 | [164](#164-深度体验治理pc-窗口边界状态直驱渲染与仓库解耦守护2026-12-04)                                              | PC 窗口边界与异步小窗保护、预览重试流控、状态直驱选模与 Dock 缓存、前后端信号共享、后台任务仓库拆分及维护守护     | 2026-12-04                                                                 |
 | [165](#165-任务中心主动治理门暂缓观察与晨报摘要2026-12-04cb-161)                                               | 任务中心主动治理门、暂缓观察与晨报摘要：沉默权研判、反馈静音、预算上限、Watch Items、晨报摘要与本地会话后置说明    | 2026-12-04，CB-161                                                         |
+| [166](#166-全量设置与管理台架构及界面重设计2026-12-04)                                                     | 全量设置与管理台架构与界面重设计：统一 `PageRows`/`Item`/`SettingsRow` 规范、模型 4-Tab 收敛、常驻弹窗、统一原语与废除类清零 | 2026-12-04                                                                 |
 
 ## 0. 总原则
 
@@ -3463,3 +3464,22 @@ PG 全链路（建表幂等 / append / list / prune）。设置搜索锚点契�
   - 当前任务中心 `messages` 来源仅在本地会话运行时读取服务端 `chisabot_local_threads`（排除 `task-center:` / `tc_` 自触发线程）。
   - 针对用户**本机个人会话**（桌面端或配对设备上外部工具/客户端的本地个人会话日志）的自动采集涉及跨端路径白名单、敏感内容脱敏、设备在线同步与隐私授权边界，**明确后置**至后续独立阶段设计评审与实现，不纳入本轮 Stage 1 / Stage 2 交付范围。
 - **回归验证**：`shared/task-center-proactive.ts`、`server/tests/task-center-proactive-gate.test.ts`、`server/tests/morning-brief-proactive.test.ts`、`server/src/personal-sources/service.test.ts`、`server/tests/route-auth-inventory.test.ts`、`server/tests/docs-truth-guards.test.ts`、`app/tests/task-center-proactive.test.tsx`、`app/tests/task-center-lists.test.tsx` 及全部静态与风格门禁。
+
+---
+
+## 166. 全量设置与管理台架构及界面重设计（2026-12-04）
+
+问题：此前设置与管理台页面长期累积了「直接把大表单平铺在卡片里」「原生 `<select>` / `<input>` / `<textarea>` 与 shadcn 控件混用」「`<Card><SettingRow>` 与 `<PageRows><Item>` 混搭」「条件挂载弹窗导致退出动画与未保存拦截断裂」「跨页状态徽章各写 `.magpie-badge` / `.device-cap-chip` / `.mem-card` / `.im-*`」等问题；同时模型设置、企业网关、白盒工作台、能力与记忆、设备与连接、账号与分享页面信息密度参差，缺少统一视觉层级与查找锚点稳定性。
+
+- **统一设置基础设施与视觉规范（`app/src/components/settings/{settings-primitives,tab-hash}.ts(x)`、`app/src/components/layout/page-shell.tsx`、`app/src/lib/settings/registry.ts`、`app/src/styles.css`）**：
+  - **结构骨架唯一口径**：设置与管理台分组容器统一采用 `PageShell` → `PageSection` → `PageRows` → `Item size="sm"`（带 `ItemMedia variant="icon"`）与 `<Separator />`（外加 `SettingsRow` 导航 / 开关 / 信息 / 控件四态变体）；`PageRows` 透传全部 HTML `div` 属性，加载/空态/错误统一采用 `PageSkeleton` / `PageEmpty` / `ErrorCard`。
+  - **统一原语收口**：新增并全站推广 `StatusPill`（闭集五态 `neutral | ok | warn | danger | accent`，可选状态点）、`SettingsTabs`（基于 `.sg-segmented` 与 `useSegmentedKeys`，支持 URL hash 与键盘方向键导航）、`SettingsDialog`（内置未保存离开拦截与弹性收缩体）、`SecretInput`（统一明密切换与隐私遮罩属性 `data-private=""`）及 `ModelIdCombobox`（目录检索 + 自由输入）。
+  - **HTML 嵌套与常驻挂载不变量**：严禁在包含 `<ItemActions><Button>` 的行上使用 `<Item render={<button ... />}>`，避免生成嵌套 `<button>`；弹窗一律保持挂载状态，通过 `open` 控制显隐以保留退出过渡动画与未保存草稿状态。
+  - **旧样式类全仓清零**：全面移除 `.im-row*`、`.im-dialog`、`.im-form`、`.im-grid`、`.im-field*`、`.device-cap-chip*`、`.device-row-more`、`.mem-card`、`.magpie-badge*` 等历史手写类名与 `model-settings/form.ts` 的 `badgeClass` 字段，改由 `.settings-status-pill`、`PageRows` 与 `shadcn` 控件统一承接。
+- **全量页面分层重设计（Wave 1–6）**：
+  - **模型、媒体、语音与网关（Wave 1）**：将 `admin/models` 从纵向长表单重构为四标签工作区（聊天模型与回退 / 图像与视觉 / 语音与搜索 / 上下文策略）及摘要行 + `SettingsDialog` 编辑流；同步重设计 `admin/media`、`admin/credentials`、`admin/magpie` 与 `settings/{models,media,speech,search}`，并为 `ModelIdCombobox` 与密钥输入补齐统一交互。
+  - **常规与更新、配额与白盒工作台（Wave 2–3）**：统一 `settings/index`、`settings/general`、`settings/appearance`、`admin/system-update` 交互行与 `SettingsDialog`；重构 `settings/quota` 与 `admin/enterprise` 消费卡片与摘要指标；在 `usage-analytics` 与 `scenario-routing` 完成路由参数与响应解包修复，统一 `adaptive-routing`、`scenario-routing`、`prompt-workbench` 与 `harness-and-observation` 工作区风格。
+  - **助手能力、记忆与定时任务（Wave 4）**：重构 `bot-permissions`、`settings/composer`、`admin/skills`、`settings/skills`（支持 `validateSearch` `?edit=`/`?new=` 联动与 `SkillVersionsPanel` 预览）、`settings/pages`、`approvals`（规则新建收进常驻 `RuleDialog`）、`memory`（常驻 `memory.memory-dream` 锚点与 `ErrorCard`）、`schedules`、`webhooks-panel` 与 `ProposedSkillCard` 深链跳转。
+  - **设备、IM 与连接配置（Wave 5）**：在 `/settings/im` 0 条连接时常驻保留 `im.im-connections` 锚点；迁移 `im`、`vault`、`github-connection`、`connected-accounts`、`saved-logins` 与 `personal-sources`（4 卡片与 4 弹窗统一走 `PageRows`/`SettingsDialog`/`SecretInput`/`Select`）；重构 `devices` 列表与 `$deviceId` 标签页（迁至 `SettingsTabs` + `PageRows`/`SettingsRow`/`StatusPill`）；升级 `plugins` 自定义 MCP 弹窗、`directory`、`execution-node-panel`、`admin/computers` 与 `agent-providers-page`。
+  - **系统管理与分享工作台（Wave 6）**：完成 `admin/accounts`（成员行与 4 弹窗）、`admin-quota-section`、`settings/share`、`sharing-workbench`（shadcn `<Select>` 与 `SettingsTabs`）、`admin/boundaries`、`admin/audit`（5 筛选迁至 `SettingsTabs`）及 `admin/components` 错误卡片与列表统一改造。
+- **门禁、查找锚点与实机视觉验收**：全仓 `settings-find-anchors` 锚点与 `no-raw-fetch` / `no-raw-use-effect` / `biome` / `typecheck` / `docs-truth-guards` / `test:app` 全部验证通过，并基于真实 `app/dist` 构建产物在独立临时目录通过真实 Chromium 双视口（桌面 `1440×900` 浅/深色、移动 `390×844` 深色）交互与截图审查，确认零控制台报错与零横向溢出。

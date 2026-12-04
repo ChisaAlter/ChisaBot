@@ -30,17 +30,9 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { useId, useMemo, useState } from "react";
 import { useInterval } from "@/hooks";
 import { useAsyncAction } from "@/components/ui/async-action";
-import { Button, T } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import { confirmDialog } from "@/components/ui/confirm";
 import { CopyButton } from "@/components/ui/copy-button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -48,19 +40,32 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { useSegmentedKeys } from "@/components/ui/segmented";
 import {
-  Card,
-  CardHeader,
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemDescription,
+  ItemMedia,
+  ItemTitle,
+} from "@/components/ui/item";
+import { useSegmentedKeys } from "@/components/ui/segmented";
+import { Separator } from "@/components/ui/separator";
+import {
   EmptyState,
   ListRow,
   SaveBar,
-  SettingRow,
 } from "@/components/ui/skyglass";
-import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
 import { useUnsavedGuard } from "@/components/ui/unsaved-guard";
+import { PageRows } from "@/components/layout/page-shell";
+import {
+  SettingsDialog,
+  SettingsRow,
+  StatusPill,
+  type StatusTone,
+} from "@/components/settings/settings-primitives";
 import {
   ACTION_LABEL,
   bytesText,
@@ -166,38 +171,31 @@ export function StatusBadge({
 }: {
   device: Pick<DeviceView, "online" | "paused" | "revoked">;
 }) {
-  if (device.revoked)
-    return (
-      <span className="device-badge is-muted">
-        <T>{"已撤销"}</T>
-      </span>
-    );
+  if (device.revoked) return <StatusPill tone="neutral">{"已撤销"}</StatusPill>;
   if (device.paused)
     return (
-      <span className="device-badge is-danger">
+      <StatusPill tone="danger">
         <IconPlayerStopFilled className="size-3" />
-        <T>{"已紧急停止"}</T>
-      </span>
+        <span>{"已紧急停止"}</span>
+      </StatusPill>
     );
   return device.online ? (
-    <span className="device-badge is-ok">
-      <span aria-hidden className="device-dot is-ok" />
-      <T>{"在线"}</T>
-    </span>
+    <StatusPill dot tone="ok">
+      {"在线"}
+    </StatusPill>
   ) : (
-    <span className="device-badge">
-      <span aria-hidden className="device-dot" />
-      <T>{"离线"}</T>
-    </span>
+    <StatusPill dot tone="neutral">
+      {"离线"}
+    </StatusPill>
   );
 }
 
 export function ThisPcBadge() {
   return (
-    <span className="device-badge is-accent">
+    <StatusPill tone="accent">
       <IconDeviceDesktop className="size-3" />
-      <T>{"这台电脑"}</T>
-    </span>
+      <span>{"这台电脑"}</span>
+    </StatusPill>
   );
 }
 
@@ -285,15 +283,12 @@ export function DeviceRow({
               {isThisPc ? <ThisPcBadge /> : null}
               {busy ? null : <FullAccessBadge device={device} size="sm" />}
               {busy ? (
-                <span
+                <StatusPill
                   aria-live="polite"
-                  className={cn(
-                    "device-badge",
-                    busy.startsWith("已") ? "is-muted" : "is-warn",
-                  )}
+                  tone={busy.startsWith("已") ? "neutral" : "warn"}
                 >
-                  <T>{busy}</T>
-                </span>
+                  {busy}
+                </StatusPill>
               ) : (
                 <StatusBadge device={device} />
               )}
@@ -305,49 +300,38 @@ export function DeviceRow({
               <span className="device-row-facts">{facts}</span>
               <span className="device-row-meta">
                 {device.revoked ? (
-                  <span className="device-cap-chip is-off">
-                    <T>{"令牌已作废"}</T>
-                  </span>
+                  <StatusPill tone="neutral">{"令牌已作废"}</StatusPill>
                 ) : extension ? (
                   <>
-                    <span className="device-cap-chip is-extension">
-                      <T>
-                        {companionTierLabel
-                          ? `本机浏览器伴侣 · ${companionTierLabel}`
-                          : "本机浏览器伴侣 · 侧栏实时接管与审计"}
-                      </T>
-                    </span>
+                    <StatusPill tone="accent">
+                      {companionTierLabel
+                        ? `本机浏览器伴侣 · ${companionTierLabel}`
+                        : "本机浏览器伴侣 · 侧栏实时接管与审计"}
+                    </StatusPill>
                     {device.companionState?.allowRemoteDispatch ? (
-                      <span className="device-cap-chip">
-                        <T>{"允许跨端调度"}</T>
-                      </span>
+                      <StatusPill tone="neutral">{"允许跨端调度"}</StatusPill>
                     ) : null}
                     {device.companionState && device.companionState.tabCount > 0 ? (
-                      <span className="device-cap-chip">
-                        <T>{`${device.companionState.tabCount} 个受控标签页`}</T>
-                      </span>
+                      <StatusPill tone="neutral">
+                        {`${device.companionState.tabCount} 个受控标签页`}
+                      </StatusPill>
                     ) : null}
                   </>
                 ) : mobile ? (
-                  <span className="device-cap-chip is-mobile">
-                    <T>{"扫码绑定 · 用于登录聊天"}</T>
-                  </span>
+                  <StatusPill tone="accent">{"扫码绑定 · 用于登录聊天"}</StatusPill>
                 ) : caps.length ? (
                   caps.map((cap) => (
-                    <span
-                      className={cn(
-                        "device-cap-chip",
-                        device.capabilities[cap] === "ask" && "is-ask",
-                      )}
+                    <StatusPill
                       key={cap}
+                      tone={
+                        device.capabilities[cap] === "ask" ? "warn" : "accent"
+                      }
                     >
-                      <T>{`${CAPABILITY_INFO[cap].label}${device.capabilities[cap] === "ask" ? "·询问" : ""}`}</T>
-                    </span>
+                      {`${CAPABILITY_INFO[cap].label}${device.capabilities[cap] === "ask" ? "·询问" : ""}`}
+                    </StatusPill>
                   ))
                 ) : (
-                  <span className="device-cap-chip is-off">
-                    <T>{"能力全部关闭"}</T>
-                  </span>
+                  <StatusPill tone="neutral">{"能力全部关闭"}</StatusPill>
                 )}
                 {device.lastUsedBy ? (
                   <span className="device-row-used">
@@ -364,11 +348,13 @@ export function DeviceRow({
       <DropdownMenu>
         <DropdownMenuTrigger
           render={
-            <button
+            <Button
               aria-label={`「${device.name}」的更多操作`}
-              className="device-row-more"
+              className="mr-3.5 shrink-0 text-muted-foreground max-sm:mr-2"
+              size="icon-sm"
               title={"更多操作"}
               type="button"
+              variant="ghost"
             />
           }
         >
@@ -488,48 +474,51 @@ export function RenameDeviceDialog({
     setTimeout(() => onOpenChange(false), 600);
   });
   return (
-    <Dialog onOpenChange={onOpenChange} open={open}>
-      <DialogContent className="max-w-md">
-        <DialogHeader>
-          <DialogTitle>{"重命名设备"}</DialogTitle>
-          <DialogDescription>
-            {"名字会显示在设备列表、审批弹窗和机器人看到的设备列表里。"}
-          </DialogDescription>
-        </DialogHeader>
-        <form
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (trimmed && trimmed !== device.name && save.state !== "pending")
-              void save.run();
-          }}
-        >
+    <SettingsDialog
+      className="max-w-md"
+      description={"名字会显示在设备列表、审批弹窗和机器人看到的设备列表里。"}
+      footer={
+        <>
+          <Button
+            onClick={() => onOpenChange(false)}
+            type="button"
+            variant="outline"
+          >
+            {"取消"}
+          </Button>
+          <Button
+            disabled={!trimmed || trimmed === device.name}
+            feedback="save"
+            state={save.state}
+            type="submit"
+          >
+            {"保存"}
+          </Button>
+        </>
+      }
+      onOpenChange={onOpenChange}
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (trimmed && trimmed !== device.name && save.state !== "pending")
+          void save.run();
+      }}
+      open={open}
+      title={"重命名设备"}
+    >
+      <FieldGroup>
+        <Field>
+          <FieldLabel htmlFor="device-rename-input">{"设备名称"}</FieldLabel>
           <Input
             aria-label="设备名称"
             autoFocus
+            id="device-rename-input"
             maxLength={64}
             onChange={(event) => setName(event.target.value)}
             value={name}
           />
-          <DialogFooter className="mt-4">
-            <Button
-              onClick={() => onOpenChange(false)}
-              type="button"
-              variant="outline"
-            >
-              {"取消"}
-            </Button>
-            <Button
-              disabled={!trimmed || trimmed === device.name}
-              feedback="save"
-              state={save.state}
-              type="submit"
-            >
-              {"保存"}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+        </Field>
+      </FieldGroup>
+    </SettingsDialog>
   );
 }
 
@@ -653,12 +642,9 @@ export function ApprovalRow({
       </div>
       <div className="device-approval-a">
         {expired ? (
-          <span
-            className="device-badge is-muted"
-            data-testid="device-approval-expired"
-          >
-            <T>{"已过期"}</T>
-          </span>
+          <StatusPill data-testid="device-approval-expired" tone="neutral">
+            {"已过期"}
+          </StatusPill>
         ) : null}
         <Button
           aria-describedby={metaId}
@@ -727,16 +713,22 @@ export function ApprovalsCard({
 }) {
   if (!approvals.length) return null;
   return (
-    <Card className="device-approvals">
-      <CardHeader
-        description="机器人请求的操作需要你确认。允许后只执行这一次。"
-        icon={<IconShieldCheck className="size-5" />}
-        title={`等待你审批（${approvals.length}）`}
-      />
+    <PageRows className="device-approvals">
+      <Item size="sm">
+        <ItemMedia variant="icon">
+          <IconShieldCheck className="size-4" />
+        </ItemMedia>
+        <ItemContent>
+          <ItemTitle>{`等待你审批（${approvals.length}）`}</ItemTitle>
+          <ItemDescription>
+            {"机器人请求的操作需要你确认。允许后只执行这一次。"}
+          </ItemDescription>
+        </ItemContent>
+      </Item>
       {approvals.map((approval) => (
         <ApprovalRow approval={approval} key={approval.id} />
       ))}
-    </Card>
+    </PageRows>
   );
 }
 
@@ -748,10 +740,21 @@ export function DownloadCard({
   const installer = download?.files.find((file) => file.kind === "installer");
   const portable = download?.files.find((file) => file.kind === "portable");
   return (
-    <Card>
-      <CardHeader
-        action={
-          installer ? (
+    <PageRows>
+      <Item size="sm">
+        <ItemMedia variant="icon">
+          <IconBrandWindows className="size-4" />
+        </ItemMedia>
+        <ItemContent>
+          <ItemTitle>{"ChisaBot 桌面客户端"}</ItemTitle>
+          <ItemDescription>
+            {download
+              ? `版本 ${download.version} · Windows 10 / 11（64 位）${installer ? ` · 安装包 ${bytesText(installer.bytes)}` : ""}`
+              : "安装包还没有发布到这台服务器。"}
+          </ItemDescription>
+        </ItemContent>
+        {installer ? (
+          <ItemActions className="shrink-0">
             <Button
               nativeButton={false}
               render={<a download href={installer.url} />}
@@ -760,41 +763,43 @@ export function DownloadCard({
               <IconDownload />
               {"下载安装包"}
             </Button>
-          ) : undefined
-        }
-        description={
-          download
-            ? `版本 ${download.version} · Windows 10 / 11（64 位）${installer ? ` · 安装包 ${bytesText(installer.bytes)}` : ""}`
-            : "安装包还没有发布到这台服务器。"
-        }
-        icon={<IconBrandWindows className="size-5" />}
-        title="ChisaBot 桌面客户端"
-      />
+          </ItemActions>
+        ) : null}
+      </Item>
       {portable ? (
-        <SettingRow
-          description={`解压即用，不写注册表 · ${bytesText(portable.bytes)}`}
-          title="免安装版（zip）"
-        >
-          <Button
-            nativeButton={false}
-            render={<a download href={portable.url} />}
-            size="sm"
-            variant="ghost"
-          >
-            <IconDownload />
-            {"下载"}
-          </Button>
-        </SettingRow>
+        <>
+          <Separator />
+          <SettingsRow
+            actions={
+              <Button
+                nativeButton={false}
+                render={<a download href={portable.url} />}
+                size="sm"
+                variant="ghost"
+              >
+                <IconDownload />
+                {"下载"}
+              </Button>
+            }
+            description={`解压即用，不写注册表 · ${bytesText(portable.bytes)}`}
+            kind="control"
+            title="免安装版（zip）"
+          />
+        </>
       ) : null}
       {installer?.sha256 ? (
-        <SettingRow
-          description={
-            <code className="device-code device-sha">{installer.sha256}</code>
-          }
-          title="SHA-256"
-        />
+        <>
+          <Separator />
+          <SettingsRow
+            description={
+              <code className="device-code device-sha">{installer.sha256}</code>
+            }
+            kind="info"
+            title="SHA-256"
+          />
+        </>
       ) : null}
-    </Card>
+    </PageRows>
   );
 }
 
@@ -853,108 +858,110 @@ export function ConnectionCard({
       ? "都不在线，机器人现在用不了你的电脑。在电脑上打开 ChisaBot，托盘图标变蓝就是在线；问机器人时它也会如实告诉你。"
       : "这台电脑还没有关联到你的账号。";
   return (
-    <Card className="device-connection">
-      <SettingRow description={summary} title="机器人能用的设备">
-        <span
-          className={cn("device-badge", online.length ? "is-ok" : "is-warn")}
-        >
-          <span
-            aria-hidden
-            className={cn("device-dot", online.length && "is-ok")}
-          />
-          <T>{online.length ? `${online.length} 台在线` : "没有在线设备"}</T>
-        </span>
-      </SettingRow>
+    <PageRows className="device-connection">
+      <SettingsRow
+        actions={
+          <StatusPill dot tone={online.length ? "ok" : "warn"}>
+            {online.length ? `${online.length} 台在线` : "没有在线设备"}
+          </StatusPill>
+        }
+        description={summary}
+        kind="control"
+        title="机器人能用的设备"
+      />
       {allOff ? (
-        <SettingRow
-          description="机器人现在只能看到电脑在线、读系统信息。要让它截图、读写文件或操作鼠标键盘，进入设备详情 → 权限，把需要的能力设为「询问」或「允许」。"
-          title="能力全部关闭"
-        >
-          {pcOnline[0] ? (
-            <Button
-              nativeButton={false}
-              render={
-                <Link
-                  params={{ deviceId: pcOnline[0].id }}
-                  search={{ tab: "permissions" }}
-                  to="/settings/devices/$deviceId"
-                />
-              }
-              size="sm"
-              variant="outline"
-            >
-              {"打开权限"}
-            </Button>
-          ) : null}
-        </SettingRow>
+        <>
+          <Separator />
+          <SettingsRow
+            actions={
+              pcOnline[0] ? (
+                <Button
+                  nativeButton={false}
+                  render={
+                    <Link
+                      params={{ deviceId: pcOnline[0].id }}
+                      search={{ tab: "permissions" }}
+                      to="/settings/devices/$deviceId"
+                    />
+                  }
+                  size="sm"
+                  variant="outline"
+                >
+                  {"打开权限"}
+                </Button>
+              ) : undefined
+            }
+            description="机器人现在只能看到电脑在线、读系统信息。要让它截图、读写文件或操作鼠标键盘，进入设备详情 → 权限，把需要的能力设为「询问」或「允许」。"
+            kind="control"
+            title="能力全部关闭"
+          />
+        </>
       ) : null}
       {local ? (
-        <SettingRow
-          description={
-            pcConnected
-              ? `已连接${thisPc ? `为「${thisPc.name}」` : ""} · 客户端 ${local.version}`
-              : local.needsEnroll
-                ? `${local.statusText}。点「登记这台电脑」用当前登录重新关联，能力默认「询问」（每次要你批准）。`
-                : `${local.statusText} · 客户端 ${local.version}${local.networkRoute ? ` · ${local.networkRoute}` : ""}`
-          }
-          title={
-            <span className="device-cap-t">
-              <IconDeviceDesktop className="size-4" />
-              {"这台电脑"}
-            </span>
-          }
-        >
-          {local.needsEnroll && bridge?.enroll ? (
-            <Button
-              feedback={{
-                pending: "登记中…",
-                success: "已登记",
-                error: "失败",
-              }}
-              onClick={() => void enroll.run()}
-              size="sm"
-              state={enroll.state}
-            >
-              {"登记这台电脑"}
-            </Button>
-          ) : !pcConnected &&
-            !local.localPaused &&
-            local.agentState !== "revoked" &&
-            bridge?.reconnect ? (
-            // 客户端离线：原因已经写在说明里（statusText 带真实原因），这里给一个立刻重连的按钮，不用等退避。
-            <Button
-              feedback={{
-                pending: "连接中…",
-                success: "已发起",
-                error: "失败",
-              }}
-              onClick={() => void reconnect.run()}
-              size="sm"
-              state={reconnect.state}
-              variant="outline"
-            >
-              {"重新连接"}
-            </Button>
-          ) : (
-            <span
-              className={cn(
-                "device-badge",
-                pcConnected
-                  ? "is-ok"
-                  : local.localPaused
-                    ? "is-danger"
-                    : "is-warn",
-              )}
-            >
-              {pcConnected ? (
-                <span aria-hidden className="device-dot is-ok" />
-              ) : null}
-              <T>{pcConnected ? "在线" : local.statusText}</T>
-            </span>
-          )}
-        </SettingRow>
+        <>
+          <Separator />
+          <SettingsRow
+            actions={
+              local.needsEnroll && bridge?.enroll ? (
+                <Button
+                  feedback={{
+                    pending: "登记中…",
+                    success: "已登记",
+                    error: "失败",
+                  }}
+                  onClick={() => void enroll.run()}
+                  size="sm"
+                  state={enroll.state}
+                >
+                  {"登记这台电脑"}
+                </Button>
+              ) : !pcConnected &&
+                !local.localPaused &&
+                local.agentState !== "revoked" &&
+                bridge?.reconnect ? (
+                // 客户端离线：原因已经写在说明里（statusText 带真实原因），这里给一个立刻重连的按钮，不用等退避。
+                <Button
+                  feedback={{
+                    pending: "连接中…",
+                    success: "已发起",
+                    error: "失败",
+                  }}
+                  onClick={() => void reconnect.run()}
+                  size="sm"
+                  state={reconnect.state}
+                  variant="outline"
+                >
+                  {"重新连接"}
+                </Button>
+              ) : (
+                <StatusPill
+                  dot={pcConnected}
+                  tone={
+                    pcConnected ? "ok" : local.localPaused ? "danger" : "warn"
+                  }
+                >
+                  {pcConnected ? "在线" : local.statusText}
+                </StatusPill>
+              )
+            }
+            description={
+              pcConnected
+                ? `已连接${thisPc ? `为「${thisPc.name}」` : ""} · 客户端 ${local.version}`
+                : local.needsEnroll
+                  ? `${local.statusText}。点「登记这台电脑」用当前登录重新关联，能力默认「询问」（每次要你批准）。`
+                  : `${local.statusText} · 客户端 ${local.version}${local.networkRoute ? ` · ${local.networkRoute}` : ""}`
+            }
+            kind="control"
+            title={
+              <span className="device-cap-t">
+                <IconDeviceDesktop className="size-4" />
+                {"这台电脑"}
+              </span>
+            }
+          />
+        </>
       ) : null}
-    </Card>
+    </PageRows>
   );
 }
 
@@ -964,7 +971,7 @@ export function AddDeviceCard() {
   return (
     <>
       <DownloadCard download={download.data} />
-      <Card className="device-steps">
+      <PageRows className="mt-3 device-steps">
         <ol>
           <li>
             <b>{"安装并打开 PC 客户端"}</b>
@@ -986,7 +993,7 @@ export function AddDeviceCard() {
             </span>
           </li>
         </ol>
-      </Card>
+      </PageRows>
     </>
   );
 }
@@ -994,7 +1001,7 @@ export function AddDeviceCard() {
 /** 「添加一台手机」：扫码绑定（DESIGN.md §33）。 */
 export function AddPhoneCard() {
   return (
-    <Card className="device-steps pair-card">
+    <PageRows className="device-steps pair-card">
       <div className="pair-card-row">
         <span aria-hidden className="pair-card-ic">
           <IconDeviceMobile className="size-5" />
@@ -1009,7 +1016,7 @@ export function AddPhoneCard() {
         </div>
         <PairPhoneButton variant="default" />
       </div>
-    </Card>
+    </PageRows>
   );
 }
 
@@ -1158,44 +1165,46 @@ export function DevicePermissions({
             "新电脑默认全部「询问」。「询问」= 每次在这台电脑的弹窗或这里确认；「允许」= 直接执行。所有操作都会记录。"
           }
         </p>
-        <Card>
-          {DEVICE_CAPABILITIES.map((capability) => {
+        <PageRows>
+          {DEVICE_CAPABILITIES.map((capability, index) => {
             const info = CAPABILITY_INFO[capability];
             const Icon = CAP_ICON[capability];
             return (
-              <SettingRow
-                description={info.description}
-                key={capability}
-                title={
-                  <span className="device-cap-t">
-                    <Icon className="size-4" />
-                    {info.label}
-                    {info.dangerous ? (
-                      <span className="device-badge is-warn is-sm">
-                        <T>{"高风险"}</T>
-                      </span>
-                    ) : null}
-                  </span>
-                }
-              >
-                <PolicySegmented
-                  disabled={locked}
-                  label={info.label}
-                  onChange={(value) =>
-                    update((current) => ({
-                      ...current,
-                      capabilities: {
-                        ...current.capabilities,
-                        [capability]: value,
-                      },
-                    }))
+              <div key={capability}>
+                {index > 0 ? <Separator /> : null}
+                <SettingsRow
+                  actions={
+                    <PolicySegmented
+                      disabled={locked}
+                      label={info.label}
+                      onChange={(value) =>
+                        update((current) => ({
+                          ...current,
+                          capabilities: {
+                            ...current.capabilities,
+                            [capability]: value,
+                          },
+                        }))
+                      }
+                      value={draft.capabilities[capability]}
+                    />
                   }
-                  value={draft.capabilities[capability]}
+                  description={info.description}
+                  kind="control"
+                  title={
+                    <span className="device-cap-t">
+                      <Icon className="size-4" />
+                      {info.label}
+                      {info.dangerous ? (
+                        <StatusPill tone="warn">{"高风险"}</StatusPill>
+                      ) : null}
+                    </span>
+                  }
                 />
-              </SettingRow>
+              </div>
             );
           })}
-        </Card>
+        </PageRows>
       </section>
 
       <section className="device-section">
@@ -1205,38 +1214,41 @@ export function DevicePermissions({
             ? "「读取文件」「写入文件」只能访问这些文件夹（含子文件夹）。在这台电脑上可以直接用「选择文件夹…」挑选。"
             : "「读取文件」「写入文件」只能访问这些文件夹（含子文件夹）。也可以在那台电脑的 PC 客户端里用文件夹选择器添加。"}
         </p>
-        <Card>
+        <PageRows>
           {draft.allowedRoots.length ? (
-            draft.allowedRoots.map((root) => (
-              <ListRow
-                actions={
-                  <Button
-                    aria-label={`移除 ${root}`}
-                    disabled={locked}
-                    onClick={() =>
-                      update((current) => ({
-                        ...current,
-                        allowedRoots: current.allowedRoots.filter(
-                          (r) => r !== root,
-                        ),
-                      }))
-                    }
-                    size="icon"
-                    variant="ghost"
-                  >
-                    <IconTrash />
-                  </Button>
-                }
-                icon={<IconFolder className="size-5" />}
-                key={root}
-                title={<code className="device-path">{root}</code>}
-              />
+            draft.allowedRoots.map((root, index) => (
+              <div key={root}>
+                {index > 0 ? <Separator /> : null}
+                <ListRow
+                  actions={
+                    <Button
+                      aria-label={`移除 ${root}`}
+                      disabled={locked}
+                      onClick={() =>
+                        update((current) => ({
+                          ...current,
+                          allowedRoots: current.allowedRoots.filter(
+                            (r) => r !== root,
+                          ),
+                        }))
+                      }
+                      size="icon"
+                      variant="ghost"
+                    >
+                      <IconTrash />
+                    </Button>
+                  }
+                  icon={<IconFolder className="size-5" />}
+                  title={<code className="device-path">{root}</code>}
+                />
+              </div>
             ))
           ) : (
             <div className="device-empty-line">
               {"还没有允许的文件夹，文件类能力暂时用不了。"}
             </div>
           )}
+          <Separator />
           <form
             className="device-root-form"
             onSubmit={(event) => {
@@ -1294,7 +1306,7 @@ export function DevicePermissions({
               {rootProblem}
             </div>
           ) : null}
-        </Card>
+        </PageRows>
       </section>
 
       <section className="device-section">
@@ -1304,47 +1316,47 @@ export function DevicePermissions({
             "设备属于你的账号，不再按机器人单独授权：你的每个机器人都能在上面开启的能力和允许的文件夹范围内使用它（只在它在线时），「询问」的操作每次先问你，紧急停止对所有机器人立即生效。"
           }
         </p>
-        <Card>
-          <SettingRow
+        <PageRows>
+          <SettingsRow
+            actions={<StatusPill tone="accent">{"共用"}</StatusPill>}
             description={
               device.lastUsedBy
                 ? `最近使用：${lastUsedText(device.lastUsedBy)}`
                 : "还没有机器人使用过这台设备。"
             }
+            kind="control"
             title={
               <span className="device-cap-t">
                 <IconRobot className="size-4" />
                 {"你的所有机器人"}
               </span>
             }
-          >
-            <span className="device-badge is-accent">
-              <T>{"共用"}</T>
-            </span>
-          </SettingRow>
-        </Card>
+          />
+        </PageRows>
       </section>
 
       <section className="device-section">
         <h2 className="device-section-t">{"名称"}</h2>
-        <Card>
-          <SettingRow
+        <PageRows>
+          <SettingsRow
+            actions={
+              <Input
+                aria-label="设备名称"
+                className="device-name-input"
+                disabled={locked}
+                maxLength={64}
+                onChange={(event) => {
+                  const name = event.target.value;
+                  update((current) => ({ ...current, name }));
+                }}
+                value={draft.name}
+              />
+            }
             description="在设备列表、审批弹窗和机器人看到的设备列表里显示的名字。"
+            kind="control"
             title="设备名称"
-          >
-            <Input
-              aria-label="设备名称"
-              className="device-name-input"
-              disabled={locked}
-              maxLength={64}
-              onChange={(event) => {
-                const name = event.target.value;
-                update((current) => ({ ...current, name }));
-              }}
-              value={draft.name}
-            />
-          </SettingRow>
-        </Card>
+          />
+        </PageRows>
       </section>
 
       <SaveBar show={dirty || save.state !== "idle"}>
@@ -1418,9 +1430,15 @@ export function AuditList({ entries }: { entries: DeviceAuditEntry[] }) {
               ) : null}
             </div>
             <div className="device-audit-r">
-              <span className={cn("device-badge is-sm", `is-${outcome.tone}`)}>
-                <T>{outcome.text}</T>
-              </span>
+              <StatusPill
+                tone={
+                  (outcome.tone === "muted"
+                    ? "neutral"
+                    : outcome.tone) as StatusTone
+                }
+              >
+                {outcome.text}
+              </StatusPill>
               {entry.durationMs !== null ? (
                 <span className="device-audit-ms">{`${entry.durationMs} ms`}</span>
               ) : null}
@@ -1488,70 +1506,74 @@ function PcUpdateRows({
     .join(" · ");
   return (
     <>
-      <SettingRow
+      <SettingsRow
+        checked={!!local.autoUpdate && update.supported}
         description={
           update.supported
             ? "实时接收服务端发版推送并定期检查，有新版本自动后台下载并在验签后提示重启安装（也可在「设置 → 版本与更新」统一管理）。"
             : "只有安装版能自动更新；免安装版请到「设置 → 设备」下载最新安装包。"
         }
+        disabled={busy || !update.supported}
+        kind="toggle"
+        onCheckedChange={async (value) => {
+          if (!bridge) return;
+          setBusy(true);
+          try {
+            onLocal(await bridge.setLocal({ autoUpdate: value }));
+          } catch (error) {
+            toast.error(error instanceof Error ? error.message : "修改失败");
+          } finally {
+            setBusy(false);
+          }
+        }}
+        switchLabel="自动更新"
         title="自动更新"
-      >
-        <Switch
-          aria-label="自动更新"
-          checked={!!local.autoUpdate && update.supported}
-          disabled={busy || !update.supported}
-          onCheckedChange={async (value) => {
-            if (!bridge) return;
-            setBusy(true);
-            try {
-              onLocal(await bridge.setLocal({ autoUpdate: value }));
-            } catch (error) {
-              toast.error(error instanceof Error ? error.message : "修改失败");
-            } finally {
-              setBusy(false);
-            }
-          }}
-        />
-      </SettingRow>
-      <SettingRow description={detail} title="客户端版本">
-        {update.status === "downloaded" ? (
-          <Button
-            feedback={{
-              pending: "等待确认…",
-              success: "正在重启",
-              error: "失败",
-            }}
-            onClick={() => void install.run()}
-            size="sm"
-            state={install.state}
-          >
-            {"立即重启以安装"}
-          </Button>
-        ) : update.status === "downloading" || update.status === "verifying" ? (
-          <Button
-            onClick={() => void install.run()}
-            size="sm"
-            variant="outline"
-          >
-            {"查看更新进度"}
-          </Button>
-        ) : (
-          <Button
-            disabled={!update.supported || update.status === "checking"}
-            feedback={{
-              pending: "检查中…",
-              success: "已检查",
-              error: "检查失败",
-            }}
-            onClick={() => void check.run()}
-            size="sm"
-            state={check.state}
-            variant="outline"
-          >
-            {"检查更新"}
-          </Button>
-        )}
-      </SettingRow>
+      />
+      <Separator />
+      <SettingsRow
+        actions={
+          update.status === "downloaded" ? (
+            <Button
+              feedback={{
+                pending: "等待确认…",
+                success: "正在重启",
+                error: "失败",
+              }}
+              onClick={() => void install.run()}
+              size="sm"
+              state={install.state}
+            >
+              {"立即重启以安装"}
+            </Button>
+          ) : update.status === "downloading" || update.status === "verifying" ? (
+            <Button
+              onClick={() => void install.run()}
+              size="sm"
+              variant="outline"
+            >
+              {"查看更新进度"}
+            </Button>
+          ) : (
+            <Button
+              disabled={!update.supported || update.status === "checking"}
+              feedback={{
+                pending: "检查中…",
+                success: "已检查",
+                error: "检查失败",
+              }}
+              onClick={() => void check.run()}
+              size="sm"
+              state={check.state}
+              variant="outline"
+            >
+              {"检查更新"}
+            </Button>
+          )
+        }
+        description={detail}
+        kind="control"
+        title="客户端版本"
+      />
     </>
   );
 }
@@ -1593,130 +1615,126 @@ export function ThisPcPanel({
             "这些设置只保存在这台电脑上，网页和手机看不到也改不了。放松安全的改动需要在这台电脑上再确认一次。"
           }
         </p>
-        <Card>
-          <SettingRow
+        <PageRows>
+          <SettingsRow
+            actions={
+              <StatusPill
+                dot={online}
+                tone={
+                  online
+                    ? "ok"
+                    : local.localPaused
+                      ? "danger"
+                      : local.agentState === "revoked"
+                        ? "neutral"
+                        : "warn"
+                }
+              >
+                {local.statusText}
+              </StatusPill>
+            }
             description={`${local.serverUrl} · 客户端 ${local.version} · ${local.hostname}`}
+            kind="control"
             title="节点连接"
-          >
-            <span
-              className={cn(
-                "device-badge",
-                online
-                  ? "is-ok"
-                  : local.localPaused
-                    ? "is-danger"
-                    : local.agentState === "revoked"
-                      ? "is-muted"
-                      : "is-warn",
-              )}
-            >
-              {online ? (
-                <span aria-hidden className="device-dot is-ok" />
-              ) : null}
-              <T>{local.statusText}</T>
-            </span>
-          </SettingRow>
-          <SettingRow
+          />
+          <Separator />
+          <SettingsRow
+            checked={local.localPaused}
             description="立即拒绝一切远程操作、取消进行中的操作和审批；断网时也有效。也可以在托盘菜单里按。"
+            disabled={busy === "localPaused"}
+            kind="toggle"
+            onCheckedChange={(value) => void set("localPaused", value)}
+            switchLabel="本机紧急停止"
             title={
               <span className="device-cap-t">
                 <IconPlayerStopFilled className="size-4 text-[var(--danger)]" />
                 {"本机紧急停止"}
               </span>
             }
-          >
-            <Switch
-              aria-label="本机紧急停止"
-              checked={local.localPaused}
-              disabled={busy === "localPaused"}
-              onCheckedChange={(value) => void set("localPaused", value)}
-            />
-          </SettingRow>
-          <SettingRow
+          />
+          <Separator />
+          <SettingsRow
+            badge={<StatusPill tone="ok">{"推荐"}</StatusPill>}
+            checked={local.forceLocalApproval}
             description="命令行、写入文件、鼠标键盘即使在权限里设为「允许」，也先在这台电脑上弹窗确认。服务器被攻破也无法静默操作这台电脑。"
+            disabled={busy === "forceLocalApproval"}
+            kind="toggle"
+            onCheckedChange={(value) => void set("forceLocalApproval", value)}
+            switchLabel="高风险操作始终在本机确认"
             title={
               <span className="device-cap-t">
                 <IconShieldCheck className="size-4" />
                 {"高风险操作始终在本机确认"}
-                <span className="device-badge is-ok is-sm">
-                  <T>{"推荐"}</T>
-                </span>
               </span>
             }
-          >
-            <Switch
-              aria-label="高风险操作始终在本机确认"
-              checked={local.forceLocalApproval}
-              disabled={busy === "forceLocalApproval"}
-              onCheckedChange={(value) => void set("forceLocalApproval", value)}
-            />
-          </SettingRow>
-          <SettingRow
+          />
+          <Separator />
+          <SettingsRow
+            checked={local.autoStart}
             description="登录 Windows 后自动启动 ChisaBot，保持节点在线。"
+            disabled={busy === "autoStart"}
+            kind="toggle"
+            onCheckedChange={(value) => void set("autoStart", value)}
+            switchLabel="开机自动启动"
             title="开机自动启动"
-          >
-            <Switch
-              aria-label="开机自动启动"
-              checked={local.autoStart}
-              disabled={busy === "autoStart"}
-              onCheckedChange={(value) => void set("autoStart", value)}
-            />
-          </SettingRow>
-          <SettingRow
+          />
+          <Separator />
+          <SettingsRow
+            checked={local.startHidden}
             description="启动时不打开窗口，只在托盘里运行。"
+            disabled={busy === "startHidden"}
+            kind="toggle"
+            onCheckedChange={(value) => void set("startHidden", value)}
+            switchLabel="启动时隐藏到托盘"
             title="启动时隐藏到托盘"
-          >
-            <Switch
-              aria-label="启动时隐藏到托盘"
-              checked={local.startHidden}
-              disabled={busy === "startHidden"}
-              onCheckedChange={(value) => void set("startHidden", value)}
-            />
-          </SettingRow>
+          />
           {local.update ? (
-            <PcUpdateRows local={local} onLocal={onLocal} />
+            <>
+              <Separator />
+              <PcUpdateRows local={local} onLocal={onLocal} />
+            </>
           ) : null}
-          <SettingRow
+          <Separator />
+          <SettingsRow
+            actions={
+              <StatusPill tone={local.tokenProtected ? "ok" : "warn"}>
+                {local.tokenProtected ? "已加密" : "未加密"}
+              </StatusPill>
+            }
             description={
               local.tokenProtected
                 ? "已用 Windows 数据保护（DPAPI）加密，只有当前 Windows 用户能解开。"
                 : "这台电脑不支持系统加密，令牌以普通文件保存。"
             }
+            kind="control"
             title="设备令牌"
-          >
-            <span
-              className={cn(
-                "device-badge",
-                local.tokenProtected ? "is-ok" : "is-warn",
-              )}
-            >
-              <T>{local.tokenProtected ? "已加密" : "未加密"}</T>
-            </span>
-          </SettingRow>
-        </Card>
+          />
+        </PageRows>
       </section>
       <section className="device-section">
         <h2 className="device-section-t is-danger">{"账号"}</h2>
-        <Card className="device-danger">
-          <SettingRow
+        <PageRows className="device-danger">
+          <SettingsRow
+            actions={
+              <Button
+                feedback={{
+                  pending: "等待确认…",
+                  success: "已退出",
+                  error: "失败",
+                }}
+                onClick={() => void logout.run()}
+                size="sm"
+                state={logout.state}
+                variant="destructive"
+              >
+                {"退出登录"}
+              </Button>
+            }
             description="作废这台电脑的设备令牌、清除登录状态，回到设置向导。可以换一台服务器或换个账号重新登录。"
+            kind="control"
             title="退出登录 / 换服务器"
-          >
-            <Button
-              feedback={{
-                pending: "等待确认…",
-                success: "已退出",
-                error: "失败",
-              }}
-              onClick={() => void logout.run()}
-              size="sm"
-              state={logout.state}
-              variant="destructive"
-            >
-              {"退出登录"}
-            </Button>
-          </SettingRow>
-        </Card>
+          />
+        </PageRows>
       </section>
     </>
   );

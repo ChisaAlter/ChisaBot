@@ -16,16 +16,8 @@ import {
   PageSkeleton,
 } from "@/components/layout/page-shell";
 import { RowMark } from "@/components/layout/row-mark";
+import { SettingsDialog } from "@/components/settings/settings-primitives";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogBody,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import {
   Item,
@@ -283,102 +275,106 @@ function ConnectDialog({
   onDevicePrompt: (entry: DirectoryItem) => void;
 }) {
   return (
-    <Dialog onOpenChange={onOpenChange} open={entry !== null}>
-      <DialogContent
-        className="im-dialog max-w-lg"
-        data-testid="directory-connect-dialog"
-      >
-        {entry ? (
+    <SettingsDialog
+      className="max-w-lg"
+      description={entry ? `${entry.vendor} · ${entry.summary}` : undefined}
+      footer={
+        entry ? (
           <>
-            <DialogHeader>
-              <DialogTitle>
-                {entry.title}
-                <BadgeText official={entry.official} />
-              </DialogTitle>
-              <DialogDescription>{`${entry.vendor} · ${entry.summary}`}</DialogDescription>
-            </DialogHeader>
-            <DialogBody className="im-form mt-2">
-              <ol className="list-decimal space-y-2 pl-4 text-sm">
-                {entry.pathway.map((line, index) => (
-                  // biome-ignore lint/suspicious/noArrayIndexKey: 步骤行是纯文本、可重复，顺序是身份
-                  <li key={index} className="whitespace-pre-wrap">
-                    {line}
-                  </li>
-                ))}
-              </ol>
-              {entry.connect.kind === "remote" ? (
-                <div className="mt-3">
-                  <p className="mb-1 text-muted-foreground text-xs">{"端点"}</p>
-                  <code className="block overflow-x-auto rounded-md bg-muted px-3 py-2 font-mono text-xs">
-                    {entry.connect.url}
-                  </code>
-                </div>
-              ) : null}
-              {entry.connect.kind === "stdio" && entry.connect.command ? (
-                <div className="mt-3">
-                  <p className="mb-1 text-muted-foreground text-xs">
-                    {"启动命令"}
-                  </p>
-                  <code className="block overflow-x-auto rounded-md bg-muted px-3 py-2 font-mono text-xs">
-                    {entry.connect.command}
-                  </code>
-                </div>
-              ) : null}
-              {entry.note ? (
-                <p className="mt-3 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-amber-700 text-xs dark:text-amber-300">
-                  {`⚠️ ${entry.note}`}
-                </p>
-              ) : null}
-            </DialogBody>
-            <DialogFooter className="mt-4">
+            <Button
+              render={
+                <a href={entry.docsUrl} rel="noreferrer" target="_blank" />
+              }
+              size="sm"
+              type="button"
+              variant="ghost"
+            >
+              <IconExternalLink className="size-3.5" />
+              {"官方文档"}
+            </Button>
+            {entry.catalogueKey ? (
               <Button
                 render={
-                  <a href={entry.docsUrl} rel="noreferrer" target="_blank" />
+                  <Link
+                    params={{ key: entry.catalogueKey }}
+                    to="/admin/plugins/$key"
+                  />
                 }
                 size="sm"
                 type="button"
-                variant="ghost"
               >
-                <IconExternalLink className="size-3.5" />
-                {"官方文档"}
+                {"去添加"}
               </Button>
-              {entry.catalogueKey ? (
-                <Button
-                  render={
-                    <Link
-                      params={{ key: entry.catalogueKey }}
-                      to="/admin/plugins/$key"
-                    />
-                  }
-                  size="sm"
-                  type="button"
-                >
-                  {"去添加"}
-                </Button>
-              ) : entry.connect.kind === "stdio" ? (
-                <Button
-                  onClick={() => onDevicePrompt(entry)}
-                  size="sm"
-                  type="button"
-                  variant="outline"
-                >
-                  <IconMessageReply className="size-3.5" />
-                  {"去对话调用"}
-                </Button>
-              ) : entry.connect.kind === "remote" ? (
-                <Button
-                  render={<Link to="/admin/plugins" />}
-                  size="sm"
-                  type="button"
-                  variant="outline"
-                >
-                  {"去插件页添加"}
-                </Button>
-              ) : null}
-            </DialogFooter>
+            ) : entry.connect.kind === "stdio" ? (
+              <Button
+                onClick={() => onDevicePrompt(entry)}
+                size="sm"
+                type="button"
+                variant="outline"
+              >
+                <IconMessageReply className="size-3.5" />
+                {"去对话调用"}
+              </Button>
+            ) : entry.connect.kind === "remote" ? (
+              <Button
+                render={<Link to="/admin/plugins" />}
+                size="sm"
+                type="button"
+                variant="outline"
+              >
+                {"去插件页添加"}
+              </Button>
+            ) : null}
           </>
-        ) : null}
-      </DialogContent>
-    </Dialog>
+        ) : undefined
+      }
+      onOpenChange={onOpenChange}
+      open={entry !== null}
+      testId="directory-connect-dialog"
+      title={
+        entry ? (
+          <>
+            {entry.title}
+            <BadgeText official={entry.official} />
+          </>
+        ) : (
+          ""
+        )
+      }
+    >
+      {entry ? (
+        <>
+          <ol className="list-decimal space-y-2 pl-4 text-sm">
+            {entry.pathway.map((line, index) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: 步骤行是纯文本、可重复，顺序是身份
+              <li key={index} className="whitespace-pre-wrap">
+                {line}
+              </li>
+            ))}
+          </ol>
+          {entry.connect.kind === "remote" ? (
+            <div className="mt-3">
+              <p className="mb-1 text-muted-foreground text-xs">{"端点"}</p>
+              <code className="block overflow-x-auto rounded-md bg-muted px-3 py-2 font-mono text-xs">
+                {entry.connect.url}
+              </code>
+            </div>
+          ) : null}
+          {entry.connect.kind === "stdio" && entry.connect.command ? (
+            <div className="mt-3">
+              <p className="mb-1 text-muted-foreground text-xs">{"启动命令"}</p>
+              <code className="block overflow-x-auto rounded-md bg-muted px-3 py-2 font-mono text-xs">
+                {entry.connect.command}
+              </code>
+            </div>
+          ) : null}
+          {entry.note ? (
+            <p className="mt-3 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-amber-700 text-xs dark:text-amber-300">
+              {`⚠️ ${entry.note}`}
+            </p>
+          ) : null}
+        </>
+      ) : null}
+    </SettingsDialog>
   );
 }

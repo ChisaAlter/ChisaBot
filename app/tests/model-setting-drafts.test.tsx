@@ -58,17 +58,22 @@ function draw(kind: "fallback" | "summary") {
   return { ...view, client };
 }
 
-function pendingSave(path: string) {
+function pendingSave(path: string, initialBody: unknown) {
   const writes: unknown[] = [];
+  let latestBody = initialBody;
   let resolve!: (response: Response) => void;
   const pending = new Promise<Response>((done) => {
     resolve = done;
   });
   globalThis.fetch = Object.assign(
     async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
-      if (String(input) !== path || init?.method !== "PUT")
-        throw new Error(`Unexpected request: ${String(input)}`);
-      writes.push(JSON.parse(String(init.body)));
+      const method = init?.method ?? "GET";
+      if (String(input) === path && method === "GET") {
+        return Response.json(latestBody);
+      }
+      if (String(input) !== path || method !== "PUT")
+        throw new Error(`Unexpected request: ${method} ${String(input)}`);
+      writes.push(JSON.parse(String(init?.body)));
       return pending;
     },
     { preconnect: originalFetch.preconnect },
@@ -77,9 +82,21 @@ function pendingSave(path: string) {
     writes,
     finish: (body: unknown) =>
       act(async () => {
+        latestBody = body;
         resolve(Response.json(body));
       }),
   };
+}
+
+function openCardDialog(
+  view: ReturnType<typeof draw>,
+  kind: "fallback" | "summary",
+) {
+  fireEvent.click(
+    view.getByRole("button", {
+      name: kind === "fallback" ? /备用模型/ : /历史摘要模型/,
+    }),
+  );
 }
 
 function fallbackOrder(view: ReturnType<typeof draw>) {
@@ -89,8 +106,11 @@ function fallbackOrder(view: ReturnType<typeof draw>) {
 }
 
 test("备用模型保存期间的后续删除保留，旧响应只更新已保存值", async () => {
-  const save = pendingSave("/api/admin/model-fallbacks");
+  const save = pendingSave("/api/admin/model-fallbacks", {
+    models: ["a", "b", "c"],
+  });
   const view = draw("fallback");
+  openCardDialog(view, "fallback");
   fireEvent.click(view.getAllByRole("button", { name: "下移" })[0]!);
   fireEvent.click(view.getByTestId("fallback-save"));
   await waitFor(() =>
@@ -108,6 +128,7 @@ test("备用模型保存期间的后续删除保留，旧响应只更新已保�
 
 test("备用模型后台重取跟随已保存值，但不覆盖未保存顺序", async () => {
   const view = draw("fallback");
+  openCardDialog(view, "fallback");
   await act(async () => {
     view.client.setQueryData(fallbackKey, { models: ["c", "a", "b"] });
   });
@@ -132,8 +153,9 @@ function summaryValue(view: ReturnType<typeof draw>) {
 }
 
 test("摘要模型保存期间新选的模型不会被旧保存结果覆盖", async () => {
-  const save = pendingSave("/api/admin/history-summary-model");
+  const save = pendingSave("/api/admin/history-summary-model", { model: "a" });
   const view = draw("summary");
+  openCardDialog(view, "summary");
   await pickSummary(view, "b");
   fireEvent.click(view.getByTestId("history-summary-model-save"));
   await waitFor(() => expect(save.writes).toEqual([{ model: "b" }]));
@@ -147,6 +169,7 @@ test("摘要模型保存期间新选的模型不会被旧保存结果覆盖", as
 
 test("摘要模型后台重取更新干净表单，编辑后继续保留选择", async () => {
   const view = draw("summary");
+  openCardDialog(view, "summary");
   await act(async () => {
     view.client.setQueryData(summaryKey, { model: "b" });
   });
@@ -159,8 +182,11 @@ test("摘要模型后台重取更新干净表单，编辑后继续保留选择",
 });
 
 test("保存后没有后续修改的表单继续跟随服务器设置", async () => {
-  const save = pendingSave("/api/admin/model-fallbacks");
+  const save = pendingSave("/api/admin/model-fallbacks", {
+    models: ["a", "b", "c"],
+  });
   const view = draw("fallback");
+  openCardDialog(view, "fallback");
   fireEvent.click(view.getAllByRole("button", { name: "下移" })[0]!);
   fireEvent.click(view.getByTestId("fallback-save"));
   await save.finish({ models: ["b", "a", "c"] });

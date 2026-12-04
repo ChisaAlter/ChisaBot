@@ -7,9 +7,10 @@ import {
   PageShell,
   PageSkeleton,
 } from "@/components/layout/page-shell";
-import { Button } from "@/components/ui/button";
+import { SettingsTabs } from "@/components/settings/settings-primitives";
 import { ContentEnter } from "@/components/ui/motion-primitives";
 import { RefreshButton } from "@/components/ui/refresh-button";
+import { ErrorCard } from "@/components/ui/skyglass";
 import { useBotNames } from "@/lib/agents/bot-names";
 import {
   auditFailureLabel,
@@ -93,27 +94,24 @@ function AuditPage() {
       width="wide"
     >
       <PageSection>
-        <div className="flex flex-wrap gap-2">
-          {FILTERS.map((filter) => (
-            <Button
-              key={filter.label}
-              onClick={() => setSearch(filter.search)}
-              size="sm"
-              type="button"
-              /* The fill is the state, as on every other set of switches in the app. */
-              variant={search === filter.search ? "default" : "outline"}
-            >
-              {filter.label}
-            </Button>
-          ))}
-        </div>
+        <SettingsTabs
+          ariaLabel="活动记录筛选"
+          items={FILTERS.map((filter) => ({
+            id: filter.search,
+            label: filter.label,
+          }))}
+          onChange={(next) => setSearch(next)}
+          value={search}
+        />
 
         {events.isPending ? (
           <PageSkeleton />
         ) : events.isError ? (
-          <p className="mt-4 text-destructive text-sm" role="alert">
-            {"活动记录暂时读不到，刷新一下再试。"}
-          </p>
+          <ErrorCard
+            className="mt-4"
+            description="活动记录暂时读不到，刷新一下再试。"
+            title="活动记录读取失败"
+          />
         ) : rows.length === 0 ? (
           <ContentEnter key={search}>
             <PageEmpty>{"这一类还没有记录。"}</PageEmpty>

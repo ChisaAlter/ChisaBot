@@ -1,8 +1,10 @@
+import { IconLayoutSidebar } from "@tabler/icons-react";
 import {
   Item,
   ItemActions,
   ItemContent,
   ItemDescription,
+  ItemMedia,
   ItemTitle,
 } from "@/components/ui/item";
 import { Switch } from "@/components/ui/switch";
@@ -19,6 +21,9 @@ export function SimpleModePreference() {
 
   return (
     <Item data-setting-item="general.simple-mode" size="sm">
+      <ItemMedia variant="icon">
+        <IconLayoutSidebar />
+      </ItemMedia>
       <ItemContent>
         <ItemTitle>{"精简模式"}</ItemTitle>
         <ItemDescription>

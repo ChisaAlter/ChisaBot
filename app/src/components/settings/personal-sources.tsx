@@ -13,7 +13,11 @@ import {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { lazy, Suspense, useState } from "react";
-import { PageSection, PageSkeleton } from "@/components/layout/page-shell";
+import {
+  PageRows,
+  PageSection,
+  PageSkeleton,
+} from "@/components/layout/page-shell";
 import { useWindowEvent } from "@/hooks";
 import { sendPromptToChat } from "@/lib/chat/quote-event";
 import {
@@ -34,21 +38,35 @@ import {
   useAsyncAction,
   useMutationFeedback,
 } from "@/components/ui/async-action";
-import { Button, T } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { confirmDialog } from "@/components/ui/confirm";
-import {
-  Dialog,
-  DialogBody,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { Card, ListRow } from "@/components/ui/skyglass";
+import {
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemDescription,
+  ItemMedia,
+  ItemTitle,
+} from "@/components/ui/item";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Separator } from "@/components/ui/separator";
+import { ErrorCard } from "@/components/ui/skyglass";
+import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
+import {
+  SecretInput,
+  SettingsDialog,
+  StatusPill,
+} from "@/components/settings/settings-primitives";
 import { agoText } from "@/lib/im";
 import { useRetainedValue } from "@/lib/motion";
 import {
@@ -259,38 +277,13 @@ export function PersonalSourcesSection() {
         }
         open={notifyOpen}
       />
-      <Dialog
-        onOpenChange={(open) => {
-          if (!open) setBriefMarkdown(null);
-        }}
-        open={Boolean(briefMarkdown)}
-      >
-        <DialogContent
-          className="im-dialog max-w-2xl"
-          data-testid="morning-brief-preview-dialog"
-        >
-          <DialogHeader>
-            <DialogTitle>{briefModalTitle}</DialogTitle>
-            <DialogDescription>
-              {
-                "在聊天中对机器人说「早安」或「巡检今日动态」，机器人也会自动调用对应工具生成这张结构化卡片。"
-              }
-            </DialogDescription>
-          </DialogHeader>
-          <DialogBody className="mt-2">
-            {retainedBriefMarkdown ? (
-              <Suspense
-                fallback={
-                  <div className="text-sm text-muted-foreground">
-                    {retainedBriefMarkdown}
-                  </div>
-                }
-              >
-                <LazyBotBubbles text={retainedBriefMarkdown} />
-              </Suspense>
-            ) : null}
-          </DialogBody>
-          <DialogFooter className="mt-4 sm:justify-between">
+      <SettingsDialog
+        className="max-w-2xl"
+        description={
+          "在聊天中对机器人说「早安」或「巡检今日动态」，机器人也会自动调用对应工具生成这张结构化卡片。"
+        }
+        footer={
+          <div className="flex w-full flex-wrap items-center justify-between gap-2">
             <Button
               data-testid="brief-dialog-send-chat-btn"
               onClick={() => {
@@ -314,62 +307,78 @@ export function PersonalSourcesSection() {
             >
               {"关闭"}
             </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+          </div>
+        }
+        onOpenChange={(open) => {
+          if (!open) setBriefMarkdown(null);
+        }}
+        open={Boolean(briefMarkdown)}
+        testId="morning-brief-preview-dialog"
+        title={briefModalTitle}
+      >
+        {retainedBriefMarkdown ? (
+          <Suspense
+            fallback={
+              <div className="text-sm text-muted-foreground">
+                {retainedBriefMarkdown}
+              </div>
+            }
+          >
+            <LazyBotBubbles text={retainedBriefMarkdown} />
+          </Suspense>
+        ) : null}
+      </SettingsDialog>
 
       {status.isPending ? (
         <PageSkeleton rows={2} />
       ) : status.isError ? (
-        <p role="alert" className="text-sm text-destructive">
-          连接状态读取失败。
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => void status.refetch()}
-          >
-            重新读取
-          </Button>
-        </p>
+        <ErrorCard
+          action={
+            <Button
+              className="mt-2"
+              onClick={() => void status.refetch()}
+              size="sm"
+              variant="outline"
+            >
+              {"重新读取"}
+            </Button>
+          }
+          description={status.error instanceof Error ? status.error.message : undefined}
+          title="连接状态读取失败"
+        />
       ) : (
         <div
           className="flex flex-col gap-3"
           data-testid="personal-sources-section"
         >
-          {/* 日历只读接入 */}
-          <Card className="mem-card" data-testid="personal-calendar-card">
-            <div className="im-row flex-wrap">
-              <div className="im-row-main is-static max-sm:!basis-full">
-                <ListRow
-                  icon={
-                    <span className="gh-mark">
-                      <IconCalendarEvent className="size-5" />
-                    </span>
-                  }
-                  sub={
-                    cal ? (
-                      <>
-                        <span className="device-row-meta">
-                          <span className="gh-state is-ok">
-                            {"已连接（只读）"}
-                          </span>
-                          <span className="device-cap-chip">
-                            <T>{`${cal.eventCount} 个日程事件`}</T>
-                          </span>
-                          <span className="device-cap-chip">
-                            <T>{cal.urlHint}</T>
-                          </span>
-                        </span>
-                        <span className="mem-by">{`${agoText(cal.checkedAt)}同步 · ${cal.timeZone || "Asia/Shanghai"} · 聊天与晨报共用`}</span>
-                      </>
-                    ) : (
-                      "未连接 · 支持 Apple iCloud / Google / Outlook / 飞书日历的 ICS 订阅链接或直接粘贴 ICS"
-                    )
-                  }
-                  title={cal ? cal.label : "个人日历（ICS / WebCal 只读）"}
-                />
-              </div>
-              <div className="flex items-center gap-2">
+          <PageRows>
+            {/* 日历只读接入 */}
+            <Item data-testid="personal-calendar-card" size="sm">
+              <ItemMedia variant="icon">
+                <IconCalendarEvent className="size-4" />
+              </ItemMedia>
+              <ItemContent>
+                <ItemTitle className="flex flex-wrap items-center gap-2">
+                  <span>{cal ? cal.label : "个人日历（ICS / WebCal 只读）"}</span>
+                  {cal ? (
+                    <>
+                      <StatusPill dot tone="ok">
+                        {"已连接（只读）"}
+                      </StatusPill>
+                      <StatusPill tone="neutral">
+                        {`${cal.eventCount} 个日程事件`}
+                      </StatusPill>
+                      <StatusPill tone="neutral">{cal.urlHint}</StatusPill>
+                    </>
+                  ) : null}
+                </ItemTitle>
+                <ItemDescription>
+                  {cal
+                    ? `${agoText(cal.checkedAt)}同步 · ${cal.timeZone || "Asia/Shanghai"} · 聊天与晨报共用`
+                    : "未连接 · 支持 Apple iCloud / Google / Outlook / 飞书日历的 ICS 订阅链接或直接粘贴 ICS"}
+                </ItemDescription>
+              </ItemContent>
+              <ItemActions className="shrink-0">
                 <Button
                   data-testid="connect-calendar-btn"
                   disabled={disconnectCalendarAction.state === "pending"}
@@ -382,76 +391,66 @@ export function PersonalSourcesSection() {
                 {cal ? (
                   <Button
                     aria-label="断开日历"
-                    className="w-10 rounded-full"
                     feedback={{
                       pending: "断开中…",
                       success: "已断开",
                       error: "断开失败",
                     }}
                     onClick={() => void disconnectCalendar()}
-                    size="icon"
+                    size="icon-sm"
                     state={disconnectCalendarAction.state}
                     variant="ghost"
                   >
                     <IconPlugConnectedX className="size-4" />
                   </Button>
                 ) : null}
-              </div>
-            </div>
-          </Card>
+              </ItemActions>
+            </Item>
 
-          {/* 邮箱 IMAP 收信 + SMTP 审批发信 */}
-          <Card className="mem-card" data-testid="personal-email-card">
-            <div className="im-row flex-wrap">
-              <div className="im-row-main is-static max-sm:!basis-full">
-                <ListRow
-                  icon={
-                    <span className="gh-mark">
-                      <IconMail className="size-5" />
-                    </span>
-                  }
-                  sub={
-                    mail ? (
-                      <>
-                        <span className="device-row-meta">
-                          <span className="gh-state is-ok">
-                            {"收件箱已验证"}
-                          </span>
-                          <span className="device-cap-chip">
-                            <T>{`未读 ${mail.unreadCount} 封`}</T>
-                          </span>
-                          <span className="device-cap-chip">
-                            <T>{`${mail.imapHost}:${mail.imapPort}`}</T>
-                          </span>
-                          <span
-                            className={
-                              mail.smtpCheckedAt
-                                ? "gh-state is-ok"
-                                : "device-cap-chip"
-                            }
-                          >
-                            {mail.smtpCheckedAt
-                              ? "SMTP 连接已验证"
-                              : "SMTP 连接未验证"}
-                          </span>
-                        </span>
-                        <span className="mem-by">{`${agoText(mail.checkedAt)}检查过 · 读取标题、发件人与时间；发信按审批偏好确认`}</span>
-                        {mail.smtpCheckedAt ? (
-                          <span className="mem-by">{`发信：${mail.smtpHost}:${mail.smtpPort}`}</span>
-                        ) : null}
-                      </>
-                    ) : (
-                      "未连接 · 用应用专用密码连接 QQ / 163 / Gmail / Outlook / iCloud（支持收件箱摘要与确认后发信）"
-                    )
-                  }
-                  title={
-                    mail
+            <Separator />
+
+            {/* 邮箱 IMAP 收信 + SMTP 审批发信 */}
+            <Item data-testid="personal-email-card" size="sm">
+              <ItemMedia variant="icon">
+                <IconMail className="size-4" />
+              </ItemMedia>
+              <ItemContent>
+                <ItemTitle className="flex flex-wrap items-center gap-2">
+                  <span>
+                    {mail
                       ? mail.email
-                      : "电子邮箱（IMAP 收件箱 + SMTP 确认发信）"
-                  }
-                />
-              </div>
-              <div className="flex items-center gap-2">
+                      : "电子邮箱（IMAP 收件箱 + SMTP 确认发信）"}
+                  </span>
+                  {mail ? (
+                    <>
+                      <StatusPill dot tone="ok">
+                        {"收件箱已验证"}
+                      </StatusPill>
+                      <StatusPill tone="neutral">
+                        {`未读 ${mail.unreadCount} 封`}
+                      </StatusPill>
+                      <StatusPill tone="neutral">
+                        {`${mail.imapHost}:${mail.imapPort}`}
+                      </StatusPill>
+                      <StatusPill tone={mail.smtpCheckedAt ? "ok" : "neutral"}>
+                        {mail.smtpCheckedAt
+                          ? "SMTP 连接已验证"
+                          : "SMTP 连接未验证"}
+                      </StatusPill>
+                    </>
+                  ) : null}
+                </ItemTitle>
+                <ItemDescription>
+                  {mail
+                    ? `${agoText(mail.checkedAt)}检查过 · 读取标题、发件人与时间；发信按审批偏好确认${
+                        mail.smtpCheckedAt
+                          ? ` · 发信：${mail.smtpHost}:${mail.smtpPort}`
+                          : ""
+                      }`
+                    : "未连接 · 用应用专用密码连接 QQ / 163 / Gmail / Outlook / iCloud（支持收件箱摘要与确认后发信）"}
+                </ItemDescription>
+              </ItemContent>
+              <ItemActions className="shrink-0">
                 <Button
                   data-testid="connect-email-btn"
                   disabled={disconnectEmailAction.state === "pending"}
@@ -464,67 +463,62 @@ export function PersonalSourcesSection() {
                 {mail ? (
                   <Button
                     aria-label="断开收件箱"
-                    className="w-10 rounded-full"
                     feedback={{
                       pending: "断开中…",
                       success: "已断开",
                       error: "断开失败",
                     }}
                     onClick={() => void disconnectEmail()}
-                    size="icon"
+                    size="icon-sm"
                     state={disconnectEmailAction.state}
                     variant="ghost"
                   >
                     <IconPlugConnectedX className="size-4" />
                   </Button>
                 ) : null}
-              </div>
-            </div>
-          </Card>
+              </ItemActions>
+            </Item>
 
-          {/* 随身通知推送 & 外部事件入站 Webhook */}
-          <Card className="mem-card" data-testid="personal-webhook-card">
-            <div className="im-row flex-wrap gap-3">
-              <div className="im-row-main is-static max-sm:!basis-full">
-                <ListRow
-                  icon={
-                    <span className="gh-mark">
-                      <IconBellRinging className="size-5" />
-                    </span>
-                  }
-                  sub={
-                    <>
-                      {notifyWh ? (
-                        <span className="device-row-meta">
-                          <span className="gh-state is-ok">{`已绑定推送 · ${notifyWh.label}`}</span>
-                          <span className="device-cap-chip">
-                            <T>{notifyWh.urlHint}</T>
-                          </span>
-                        </span>
-                      ) : (
-                        <span className="mem-body">
-                          {
-                            "支持飞书 / 钉钉 / 企业微信群机器人、Bark (iOS)、Server酱或自定义 Webhook，让机器人随时向你推送提醒。"
-                          }
-                        </span>
-                      )}
-                      {inboundWh ? (
-                        <span className="mem-by">
-                          {inboundWh.lastSummary
-                            ? `最近入站事件：${inboundWh.lastSummary}`
-                            : "入站地址含私密密钥，可通过右侧按钮复制。"}
-                        </span>
-                      ) : null}
-                    </>
-                  }
-                  title={
-                    notifyWh
+            <Separator />
+
+            {/* 随身通知推送 & 外部事件入站 Webhook */}
+            <Item data-testid="personal-webhook-card" size="sm">
+              <ItemMedia variant="icon">
+                <IconBellRinging className="size-4" />
+              </ItemMedia>
+              <ItemContent>
+                <ItemTitle className="flex flex-wrap items-center gap-2">
+                  <span>
+                    {notifyWh
                       ? notifyWh.label
-                      : "随身通知推送 & 外部 Webhook 触发器"
-                  }
-                />
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
+                      : "随身通知推送 & 外部 Webhook 触发器"}
+                  </span>
+                  {notifyWh ? (
+                    <>
+                      <StatusPill dot tone="ok">
+                        {`已绑定推送 · ${notifyWh.label}`}
+                      </StatusPill>
+                      <StatusPill tone="neutral">{notifyWh.urlHint}</StatusPill>
+                    </>
+                  ) : null}
+                </ItemTitle>
+                <ItemDescription>
+                  {notifyWh
+                    ? inboundWh
+                      ? inboundWh.lastSummary
+                        ? `最近入站事件：${inboundWh.lastSummary}`
+                        : "入站地址含私密密钥，可通过右侧按钮复制。"
+                      : "已启用随身通知推送。"
+                    : inboundWh
+                      ? `支持飞书 / 钉钉 / 企业微信群机器人、Bark (iOS)、Server酱或自定义 Webhook。${
+                          inboundWh.lastSummary
+                            ? `最近入站事件：${inboundWh.lastSummary}`
+                            : "入站地址含私密密钥，可通过右侧按钮复制。"
+                        }`
+                      : "支持飞书 / 钉钉 / 企业微信群机器人、Bark (iOS)、Server酱或自定义 Webhook，让机器人随时向你推送提醒。"}
+                </ItemDescription>
+              </ItemContent>
+              <ItemActions className="flex flex-wrap justify-end gap-2">
                 {inboundWh ? (
                   <>
                     <Button
@@ -560,7 +554,7 @@ export function PersonalSourcesSection() {
                       aria-label="重置入站 Webhook 密钥"
                       data-testid="rotate-inbound-webhook-btn"
                       onClick={() => void rotateInboundToken.run()}
-                      size="sm"
+                      size="icon-sm"
                       title="重置入站 Webhook 密钥"
                       variant="ghost"
                     >
@@ -597,23 +591,22 @@ export function PersonalSourcesSection() {
                 {notifyWh ? (
                   <Button
                     aria-label="断开通知推送"
-                    className="w-10 rounded-full"
                     feedback={{
                       pending: "断开中…",
                       success: "已断开",
                       error: "断开失败",
                     }}
                     onClick={() => void disconnectNotifyWebhook()}
-                    size="icon"
+                    size="icon-sm"
                     state={disconnectNotifyAction.state}
                     variant="ghost"
                   >
                     <IconPlugConnectedX className="size-4" />
                   </Button>
                 ) : null}
-              </div>
-            </div>
-          </Card>
+              </ItemActions>
+            </Item>
+          </PageRows>
 
           <section
             className="px-1 py-2"
@@ -676,20 +669,18 @@ export function PersonalSourcesSection() {
             )}
           </section>
           {/* 每日晨报（Morning Brief）生成与城市设置 */}
-          <Card className="mem-card" data-testid="morning-brief-config-card">
-            <div className="im-row flex-wrap gap-3">
-              <div className="im-row-main is-static max-sm:!basis-full">
-                <ListRow
-                  icon={
-                    <span className="gh-mark">
-                      <IconSun className="size-5" />
-                    </span>
-                  }
-                  sub="汇总实时天气、今日日历安排、重要未读邮件、定时任务与近期记忆，生成可交互的「每日晨报卡片」或「主动巡检动态」。"
-                  title="每日晨报卡片 & 主动动态巡检（Morning Brief）"
-                />
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
+          <PageRows>
+            <Item data-testid="morning-brief-config-card" size="sm">
+              <ItemMedia variant="icon">
+                <IconSun className="size-4" />
+              </ItemMedia>
+              <ItemContent>
+                <ItemTitle>{"每日晨报卡片 & 主动动态巡检（Morning Brief）"}</ItemTitle>
+                <ItemDescription>
+                  {"汇总实时天气、今日日历安排、重要未读邮件、定时任务与近期记忆，生成可交互的「每日晨报卡片」或「主动巡检动态」。"}
+                </ItemDescription>
+              </ItemContent>
+              <ItemActions className="flex flex-wrap justify-end gap-2">
                 <Input
                   aria-label="晨报天气城市"
                   className="h-8 w-28 text-xs"
@@ -727,9 +718,9 @@ export function PersonalSourcesSection() {
                   <IconSparkles className="mr-1 size-3.5" />
                   {"预览今日晨报"}
                 </Button>
-              </div>
-            </div>
-          </Card>
+              </ItemActions>
+            </Item>
+          </PageRows>
         </div>
       )}
     </PageSection>
@@ -801,95 +792,95 @@ export function CalendarConnectDialog({
   );
 
   return (
-    <Dialog onOpenChange={onOpenChange} open={open}>
-      <DialogContent
-        className="im-dialog max-w-lg"
-        data-testid="calendar-connect-dialog"
-      >
-        <DialogHeader>
-          <DialogTitle>{"连接个人日历（ICS 只读）"}</DialogTitle>
-          <DialogDescription>
-            {
-              "粘贴 iCloud / Google / Outlook / 飞书日历的私密 ICS/WebCal 订阅链接，或直接粘贴 .ics 日历内容。"
-            }
-          </DialogDescription>
-        </DialogHeader>
-        <form
-          className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (valid && saveState !== "pending") submit();
-          }}
-        >
-          <DialogBody className="im-form mt-2 flex flex-col gap-3">
-            <label className="im-field">
-              <span className="gh-step-t">{"日历名称"}</span>
-              <Input
-                data-testid="calendar-label-input"
-                onChange={(e) => setLabel(e.target.value)}
-                placeholder="工作与个人日程"
-                value={label}
-              />
-            </label>
-            <label className="im-field">
-              <span className="gh-step-t">{"ICS / WebCal 订阅地址"}</span>
-              <Input
-                className="font-mono text-xs"
-                data-testid="calendar-url-input"
-                onChange={(e) => setIcsUrl(e.target.value)}
-                placeholder="https://calendar.google.com/calendar/ical/.../basic.ics 或 webcal://..."
-                value={icsUrl}
-              />
-            </label>
-            <label className="im-field">
-              <span className="gh-step-t">
-                日历时区（无时区日程采用此设置）
-              </span>
-              <Input
-                data-testid="calendar-timezone-input"
-                value={timeZone}
-                onChange={(e) => setTimeZone(e.target.value)}
-                placeholder="Asia/Shanghai"
-              />
-            </label>
-            <div className="im-field">
-              <div className="flex items-center justify-between">
-                <span className="gh-step-t">{"或直接粘贴 ICS 日历内容"}</span>
-              </div>
-              <textarea
-                className="min-h-[110px] w-full rounded-lg border border-border/70 bg-background/60 p-2.5 font-mono text-xs outline-none focus:border-primary"
-                data-testid="calendar-ics-textarea"
-                onChange={(e) => setIcsText(e.target.value)}
-                placeholder="BEGIN:VCALENDAR..."
-                value={icsText}
-              />
-            </div>
-          </DialogBody>
-          <DialogFooter className="mt-3">
-            <Button
-              onClick={() => onOpenChange(false)}
-              type="button"
-              variant="ghost"
-            >
-              {"取消"}
-            </Button>
-            <Button
-              data-testid="calendar-save-btn"
-              disabled={!valid}
-              feedback={{
-                pending: "验证中…",
-                success: "已连接",
-                error: "失败",
-              }}
-              state={saveState}
-              type="submit"
-            >
-              {"保存并连接"}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+    <SettingsDialog
+      className="max-w-lg"
+      description={
+        "粘贴 iCloud / Google / Outlook / 飞书日历的私密 ICS/WebCal 订阅链接，或直接粘贴 .ics 日历内容。"
+      }
+      footer={
+        <>
+          <Button
+            onClick={() => onOpenChange(false)}
+            type="button"
+            variant="ghost"
+          >
+            {"取消"}
+          </Button>
+          <Button
+            data-testid="calendar-save-btn"
+            disabled={!valid}
+            feedback={{
+              pending: "验证中…",
+              success: "已连接",
+              error: "失败",
+            }}
+            state={saveState}
+            type="submit"
+          >
+            {"保存并连接"}
+          </Button>
+        </>
+      }
+      onOpenChange={onOpenChange}
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (valid && saveState !== "pending") submit();
+      }}
+      open={open}
+      testId="calendar-connect-dialog"
+      title={"连接个人日历（ICS 只读）"}
+    >
+      <FieldGroup>
+        <Field>
+          <FieldLabel htmlFor="calendar-label-input">{"日历名称"}</FieldLabel>
+          <Input
+            data-testid="calendar-label-input"
+            id="calendar-label-input"
+            onChange={(e) => setLabel(e.target.value)}
+            placeholder="工作与个人日程"
+            value={label}
+          />
+        </Field>
+        <Field>
+          <FieldLabel htmlFor="calendar-url-input">
+            {"ICS / WebCal 订阅地址"}
+          </FieldLabel>
+          <Input
+            className="font-mono text-xs"
+            data-testid="calendar-url-input"
+            id="calendar-url-input"
+            onChange={(e) => setIcsUrl(e.target.value)}
+            placeholder="https://calendar.google.com/calendar/ical/.../basic.ics 或 webcal://..."
+            value={icsUrl}
+          />
+        </Field>
+        <Field>
+          <FieldLabel htmlFor="calendar-timezone-input">
+            {"日历时区（无时区日程采用此设置）"}
+          </FieldLabel>
+          <Input
+            data-testid="calendar-timezone-input"
+            id="calendar-timezone-input"
+            onChange={(e) => setTimeZone(e.target.value)}
+            placeholder="Asia/Shanghai"
+            value={timeZone}
+          />
+        </Field>
+        <Field>
+          <FieldLabel htmlFor="calendar-ics-textarea">
+            {"或直接粘贴 ICS 日历内容"}
+          </FieldLabel>
+          <Textarea
+            className="min-h-[110px] font-mono text-xs"
+            data-testid="calendar-ics-textarea"
+            id="calendar-ics-textarea"
+            onChange={(e) => setIcsText(e.target.value)}
+            placeholder="BEGIN:VCALENDAR..."
+            value={icsText}
+          />
+        </Field>
+      </FieldGroup>
+    </SettingsDialog>
   );
 }
 
@@ -983,192 +974,205 @@ export function EmailConnectDialog({
     (!configureSmtp || smtpHost.trim().length > 0);
 
   return (
-    <Dialog onOpenChange={onOpenChange} open={open}>
-      <DialogContent
-        className="im-dialog max-w-lg"
-        data-testid="email-connect-dialog"
-      >
-        <DialogHeader>
-          <DialogTitle>{"连接电子邮箱"}</DialogTitle>
-          <DialogDescription>
-            {
-              "使用邮箱后台的应用专用密码或客户端授权码，密码会加密保存。收件箱读取邮件标题、发件人和时间，不读取正文或附件。"
-            }
-          </DialogDescription>
-        </DialogHeader>
-        <form
-          className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (valid && saveState !== "pending") submit();
-          }}
-        >
-          <DialogBody className="im-form mt-2 flex flex-col gap-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-1.5">
-                {[
-                  { key: "qq", label: "QQ 邮箱", domain: "qq.com" },
-                  { key: "163", label: "163 邮箱", domain: "163.com" },
-                  { key: "gmail", label: "Gmail", domain: "gmail.com" },
-                  { key: "outlook", label: "Outlook", domain: "outlook.com" },
-                  { key: "icloud", label: "iCloud", domain: "icloud.com" },
-                ].map((preset) => (
-                  <button
-                    className="rounded-md border border-border/70 bg-muted/40 px-2 py-0.5 text-[11px] font-medium text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
-                    data-testid={`email-preset-${preset.key}`}
-                    key={preset.key}
-                    onClick={() => {
-                      const info = IMAP_PRESETS[preset.domain];
-                      if (info) {
-                        setImapHost(info.host);
-                        setImapPort(String(info.port));
-                        setSmtpPreset(preset.domain);
-                        if (!email.includes("@")) {
-                          setEmail(`user@${preset.domain}`);
-                        }
-                      }
-                    }}
-                    type="button"
-                  >
-                    {preset.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <label className="im-field">
-              <span className="gh-step-t">{"邮箱地址"}</span>
-              <Input
-                data-testid="email-address-input"
-                onChange={(e) => handleEmailChange(e.target.value)}
-                placeholder="you@qq.com / you@gmail.com"
-                value={email}
-              />
-            </label>
-            <div className="grid grid-cols-3 gap-2">
-              <label className="im-field col-span-2">
-                <span className="gh-step-t">{"IMAP 服务器 (SSL)"}</span>
-                <Input
-                  className="font-mono text-xs"
-                  data-testid="email-host-input"
-                  onChange={(e) => setImapHost(e.target.value)}
-                  placeholder="imap.qq.com"
-                  value={imapHost}
-                />
-              </label>
-              <label className="im-field">
-                <span className="gh-step-t">{"端口"}</span>
-                <Input
-                  className="font-mono text-xs"
-                  data-testid="email-port-input"
-                  onChange={(e) => setImapPort(e.target.value)}
-                  placeholder="993"
-                  value={imapPort}
-                />
-              </label>
-            </div>
-            <label className="im-field">
-              <span className="gh-step-t">{"应用专用密码 / 授权码"}</span>
-              <Input
-                autoComplete="new-password"
-                className="font-mono"
-                data-testid="email-password-input"
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="•••• •••• •••• ••••"
-                type="password"
-                value={password}
-              />
-            </label>
-            <label className="flex items-center gap-2 text-sm">
-              <Checkbox
-                checked={configureSmtp}
-                onCheckedChange={(checked) => setConfigureSmtp(checked)}
-                data-testid="email-configure-smtp"
-              />
-              配置并验证 SMTP 发信连接
-            </label>
-            {configureSmtp ? (
-              <div className="flex flex-col gap-3">
-                <p className="text-sm text-muted-foreground">
-                  验证时只登录发信服务器，不发送邮件。
-                </p>
-                <div className="grid grid-cols-[minmax(0,1fr)_10rem] gap-2">
-                  <label className="im-field">
-                    <span className="gh-step-t">SMTP 发信服务器</span>
-                    <Input
-                      data-testid="email-smtp-host-input"
-                      onChange={(e) => setSmtpHost(e.target.value)}
-                      placeholder="smtp.example.com"
-                      value={smtpHost}
-                    />
-                  </label>
-                  <label className="im-field">
-                    <span className="gh-step-t">端口</span>
-                    <select
-                      className="h-10 rounded-md border border-input bg-transparent px-2 text-sm focus-visible:outline-2 focus-visible:outline-ring"
-                      value={smtpPort}
-                      onChange={(e) => setSmtpPort(e.target.value)}
-                      data-testid="email-smtp-port-input"
-                    >
-                      <option value="465">465 · TLS</option>
-                      <option value="587">587 · STARTTLS</option>
-                    </select>
-                  </label>
-                </div>
-                <label className="im-field">
-                  <span className="gh-step-t">SMTP 用户名</span>
-                  <Input
-                    data-testid="email-smtp-user-input"
-                    value={smtpUser}
-                    onChange={(e) => setSmtpUser(e.target.value)}
-                    placeholder={email || "默认使用邮箱地址"}
-                    autoComplete="username"
-                  />
-                </label>
-                <label className="im-field">
-                  <span className="gh-step-t">
-                    SMTP 专用密码 / 授权码（可选）
-                  </span>
-                  <Input
-                    data-testid="email-smtp-password-input"
-                    type="password"
-                    value={smtpPassword}
-                    onChange={(e) => setSmtpPassword(e.target.value)}
-                    placeholder="留空使用上面的收信密码"
-                    autoComplete="new-password"
-                  />
-                </label>
-              </div>
-            ) : (
-              <p className="text-sm text-muted-foreground">
-                本次只验证收件箱；需要发信时，可在这里填写 SMTP 参数并验证连接。
-              </p>
-            )}
-          </DialogBody>
-          <DialogFooter className="mt-3">
+    <SettingsDialog
+      className="max-w-lg"
+      description={
+        "使用邮箱后台的应用专用密码或客户端授权码，密码会加密保存。收件箱读取邮件标题、发件人和时间，不读取正文或附件。"
+      }
+      footer={
+        <>
+          <Button
+            onClick={() => onOpenChange(false)}
+            type="button"
+            variant="ghost"
+          >
+            {"取消"}
+          </Button>
+          <Button
+            data-testid="email-save-btn"
+            disabled={!valid}
+            feedback={{
+              pending: "验证中…",
+              success: "已连接",
+              error: "连接失败",
+            }}
+            state={saveState}
+            type="submit"
+          >
+            {"验证并连接"}
+          </Button>
+        </>
+      }
+      onOpenChange={onOpenChange}
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (valid && saveState !== "pending") submit();
+      }}
+      open={open}
+      testId="email-connect-dialog"
+      title={"连接电子邮箱"}
+    >
+      <FieldGroup>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {[
+            { key: "qq", label: "QQ 邮箱", domain: "qq.com" },
+            { key: "163", label: "163 邮箱", domain: "163.com" },
+            { key: "gmail", label: "Gmail", domain: "gmail.com" },
+            { key: "outlook", label: "Outlook", domain: "outlook.com" },
+            { key: "icloud", label: "iCloud", domain: "icloud.com" },
+          ].map((preset) => (
             <Button
-              onClick={() => onOpenChange(false)}
-              type="button"
-              variant="ghost"
-            >
-              {"取消"}
-            </Button>
-            <Button
-              data-testid="email-save-btn"
-              disabled={!valid}
-              feedback={{
-                pending: "验证中…",
-                success: "已连接",
-                error: "连接失败",
+              data-testid={`email-preset-${preset.key}`}
+              key={preset.key}
+              onClick={() => {
+                const info = IMAP_PRESETS[preset.domain];
+                if (info) {
+                  setImapHost(info.host);
+                  setImapPort(String(info.port));
+                  setSmtpPreset(preset.domain);
+                  if (!email.includes("@")) {
+                    setEmail(`user@${preset.domain}`);
+                  }
+                }
               }}
-              state={saveState}
-              type="submit"
+              size="sm"
+              type="button"
+              variant="outline"
             >
-              {"验证并连接"}
+              {preset.label}
             </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+          ))}
+        </div>
+        <Field>
+          <FieldLabel htmlFor="email-address-input">{"邮箱地址"}</FieldLabel>
+          <Input
+            data-testid="email-address-input"
+            id="email-address-input"
+            onChange={(e) => handleEmailChange(e.target.value)}
+            placeholder="you@qq.com / you@gmail.com"
+            value={email}
+          />
+        </Field>
+        <div className="grid grid-cols-3 gap-2">
+          <Field className="col-span-2">
+            <FieldLabel htmlFor="email-host-input">
+              {"IMAP 服务器 (SSL)"}
+            </FieldLabel>
+            <Input
+              className="font-mono text-xs"
+              data-testid="email-host-input"
+              id="email-host-input"
+              onChange={(e) => setImapHost(e.target.value)}
+              placeholder="imap.qq.com"
+              value={imapHost}
+            />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="email-port-input">{"端口"}</FieldLabel>
+            <Input
+              className="font-mono text-xs"
+              data-testid="email-port-input"
+              id="email-port-input"
+              onChange={(e) => setImapPort(e.target.value)}
+              placeholder="993"
+              value={imapPort}
+            />
+          </Field>
+        </div>
+        <Field>
+          <FieldLabel htmlFor="email-password-input">
+            {"应用专用密码 / 授权码"}
+          </FieldLabel>
+          <SecretInput
+            className="font-mono"
+            data-testid="email-password-input"
+            id="email-password-input"
+            onChange={(e) => setPassword(e.target.value)}
+            placeholder="•••• •••• •••• ••••"
+            value={password}
+          />
+        </Field>
+        <label className="flex items-center gap-2 text-sm">
+          <Checkbox
+            checked={configureSmtp}
+            data-testid="email-configure-smtp"
+            onCheckedChange={(checked) => setConfigureSmtp(checked)}
+          />
+          配置并验证 SMTP 发信连接
+        </label>
+        {configureSmtp ? (
+          <FieldGroup>
+            <FieldDescription>
+              验证时只登录发信服务器，不发送邮件。
+            </FieldDescription>
+            <div className="grid grid-cols-[minmax(0,1fr)_10rem] gap-2">
+              <Field>
+                <FieldLabel htmlFor="email-smtp-host-input">
+                  SMTP 发信服务器
+                </FieldLabel>
+                <Input
+                  data-testid="email-smtp-host-input"
+                  id="email-smtp-host-input"
+                  onChange={(e) => setSmtpHost(e.target.value)}
+                  placeholder="smtp.example.com"
+                  value={smtpHost}
+                />
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="email-smtp-port-input">端口</FieldLabel>
+                <Select
+                  onValueChange={(next) => {
+                    if (next) setSmtpPort(next);
+                  }}
+                  value={smtpPort}
+                >
+                  <SelectTrigger
+                    className="w-full"
+                    data-testid="email-smtp-port-input"
+                    id="email-smtp-port-input"
+                  >
+                    <SelectValue>
+                      {smtpPort === "587" ? "587 · STARTTLS" : "465 · TLS"}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="465">465 · TLS</SelectItem>
+                    <SelectItem value="587">587 · STARTTLS</SelectItem>
+                  </SelectContent>
+                </Select>
+              </Field>
+            </div>
+            <Field>
+              <FieldLabel htmlFor="email-smtp-user-input">SMTP 用户名</FieldLabel>
+              <Input
+                autoComplete="username"
+                data-testid="email-smtp-user-input"
+                id="email-smtp-user-input"
+                onChange={(e) => setSmtpUser(e.target.value)}
+                placeholder={email || "默认使用邮箱地址"}
+                value={smtpUser}
+              />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="email-smtp-password-input">
+                SMTP 专用密码 / 授权码（可选）
+              </FieldLabel>
+              <SecretInput
+                data-testid="email-smtp-password-input"
+                id="email-smtp-password-input"
+                onChange={(e) => setSmtpPassword(e.target.value)}
+                placeholder="留空使用上面的收信密码"
+                value={smtpPassword}
+              />
+            </Field>
+          </FieldGroup>
+        ) : (
+          <FieldDescription>
+            本次只验证收件箱；需要发信时，可在这里填写 SMTP 参数并验证连接。
+          </FieldDescription>
+        )}
+      </FieldGroup>
+    </SettingsDialog>
   );
 }
 
@@ -1207,76 +1211,70 @@ export function NotifyWebhookDialog({
   const valid = Boolean(url.trim().startsWith("https://"));
 
   return (
-    <Dialog onOpenChange={onOpenChange} open={open}>
-      <DialogContent
-        className="im-dialog max-w-lg"
-        data-testid="notify-webhook-dialog"
-      >
-        <DialogHeader>
-          <DialogTitle>{"绑定随身通知推送 Webhook"}</DialogTitle>
-          <DialogDescription>
-            {
-              "填入飞书群机器人、钉钉群机器人、企业微信机器人、Bark (iOS)、Server酱或任意自定义 JSON Webhook 链接。"
-            }
-          </DialogDescription>
-        </DialogHeader>
-        <form
-          className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (valid && saveState !== "pending") submit();
-          }}
-        >
-          <DialogBody className="im-form mt-2 flex flex-col gap-3">
-            <div className="flex items-center justify-between">
-              <span className="text-xs text-muted-foreground">
-                {"自动识别飞书 / 钉钉 / 企业微信 / Bark / Server酱 消息格式"}
-              </span>
-            </div>
-            <label className="im-field">
-              <span className="gh-step-t">{"通知渠道名称"}</span>
-              <Input
-                data-testid="notify-label-input"
-                onChange={(e) => setLabel(e.target.value)}
-                placeholder="飞书提醒 / Bark 手机推送"
-                value={label}
-              />
-            </label>
-            <label className="im-field">
-              <span className="gh-step-t">{"Webhook URL"}</span>
-              <Input
-                className="font-mono text-xs"
-                data-testid="notify-url-input"
-                onChange={(e) => setUrl(e.target.value)}
-                placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/... 或 https://api.day.app/..."
-                value={url}
-              />
-            </label>
-          </DialogBody>
-          <DialogFooter className="mt-3">
-            <Button
-              onClick={() => onOpenChange(false)}
-              type="button"
-              variant="ghost"
-            >
-              {"取消"}
-            </Button>
-            <Button
-              data-testid="notify-save-btn"
-              disabled={!valid}
-              feedback={{
-                pending: "保存中…",
-                success: "已绑定",
-                error: "失败",
-              }}
-              state={saveState}
-              type="submit"
-            >
-              {"保存并启用"}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+    <SettingsDialog
+      className="max-w-lg"
+      description={
+        "填入飞书群机器人、钉钉群机器人、企业微信机器人、Bark (iOS)、Server酱或任意自定义 JSON Webhook 链接。"
+      }
+      footer={
+        <>
+          <Button
+            onClick={() => onOpenChange(false)}
+            type="button"
+            variant="ghost"
+          >
+            {"取消"}
+          </Button>
+          <Button
+            data-testid="notify-save-btn"
+            disabled={!valid}
+            feedback={{
+              pending: "保存中…",
+              success: "已绑定",
+              error: "失败",
+            }}
+            state={saveState}
+            type="submit"
+          >
+            {"保存并启用"}
+          </Button>
+        </>
+      }
+      onOpenChange={onOpenChange}
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (valid && saveState !== "pending") submit();
+      }}
+      open={open}
+      testId="notify-webhook-dialog"
+      title={"绑定随身通知推送 Webhook"}
+    >
+      <FieldGroup>
+        <FieldDescription>
+          {"自动识别飞书 / 钉钉 / 企业微信 / Bark / Server酱 消息格式"}
+        </FieldDescription>
+        <Field>
+          <FieldLabel htmlFor="notify-label-input">{"通知渠道名称"}</FieldLabel>
+          <Input
+            data-testid="notify-label-input"
+            id="notify-label-input"
+            onChange={(e) => setLabel(e.target.value)}
+            placeholder="飞书提醒 / Bark 手机推送"
+            value={label}
+          />
+        </Field>
+        <Field>
+          <FieldLabel htmlFor="notify-url-input">{"Webhook URL"}</FieldLabel>
+          <Input
+            className="font-mono text-xs"
+            data-testid="notify-url-input"
+            id="notify-url-input"
+            onChange={(e) => setUrl(e.target.value)}
+            placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/... 或 https://api.day.app/..."
+            value={url}
+          />
+        </Field>
+      </FieldGroup>
+    </SettingsDialog>
   );
 }

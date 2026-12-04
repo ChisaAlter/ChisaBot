@@ -1,33 +1,26 @@
-import {
-  IconChevronRight,
-  IconFlask,
-  IconRefresh,
-  IconRoute,
-} from "@tabler/icons-react";
+import { IconFlask, IconRefresh, IconRoute } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import {
   PageEmpty,
   PageRows,
   PageSection,
   PageSkeleton,
 } from "@/components/layout/page-shell";
-import { Button } from "@/components/ui/button";
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+  SettingsDialog,
+  SettingsRow,
+  StatusPill,
+  type StatusTone,
+} from "@/components/settings/settings-primitives";
+import { Button } from "@/components/ui/button";
+import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import {
   Item,
   ItemActions,
   ItemContent,
   ItemDescription,
-  ItemMedia,
   ItemTitle,
 } from "@/components/ui/item";
 import {
@@ -81,11 +74,14 @@ const ADAPTIVE_SCENARIOS = new Set<ModelScenario>([
   "subagent",
 ]);
 
-const OUTCOME_LABELS: Record<ScenarioRouteEvent["outcome"], string> = {
-  inherited: "继承",
-  resolved: "命中",
-  fallback: "降级接管",
-  failed: "失败",
+const OUTCOME_LABELS: Record<
+  ScenarioRouteEvent["outcome"],
+  { label: string; tone: StatusTone }
+> = {
+  inherited: { label: "继承", tone: "neutral" },
+  resolved: { label: "命中", tone: "ok" },
+  fallback: { label: "降级接管", tone: "warn" },
+  failed: { label: "失败", tone: "danger" },
 };
 
 function formatDateTime(iso: string): string {
@@ -101,182 +97,10 @@ function cloneConfig(config: ModelScenarioRoutingConfig) {
   });
 }
 
-function ScenarioEditorDialog({
-  scenario,
-  draft,
-  onChange,
-  onClose,
-}: {
-  scenario: ModelScenario | null;
-  draft: ModelScenarioRoutingConfig;
-  onChange: (scenario: ModelScenario, route: ScenarioRoute | null) => void;
-  onClose: () => void;
-}) {
-  if (!scenario) return null;
-  const meta = MODEL_SCENARIO_LABELS[scenario];
-  const route = draft.scenarios[scenario] ?? defaultScenarioRoute();
-  const overrides = scenarioRouteOverrides(route);
-
-  function patch(partial: Partial<ScenarioRoute>) {
-    if (!scenario) return;
-    onChange(scenario, { ...route, ...partial });
-  }
-
-  return (
-    <Dialog onOpenChange={(open) => !open && onClose()} open>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>{meta.label}</DialogTitle>
-          <DialogDescription>
-            {meta.description}
-            {"；所有字段留空 / 继承时行为与未配置完全一致。"}
-          </DialogDescription>
-        </DialogHeader>
-        <div className="space-y-4 py-2">
-          <label className="block space-y-1.5" htmlFor="scenario-model">
-            <span className="font-medium text-sm">
-              {"主模型 ID（留空继承当前默认解析链）"}
-            </span>
-            <Input
-              className="font-mono"
-              id="scenario-model"
-              onChange={(event) => patch({ model: event.target.value.trim() })}
-              placeholder="例如 deepseek/deepseek-chat"
-              spellCheck={false}
-              value={route.model}
-            />
-          </label>
-          <label className="block space-y-1.5" htmlFor="scenario-fallbacks">
-            <span className="font-medium text-sm">
-              {
-                "备用模型链（每行一个，最多 8 个；只要有一行就整体替代全局备用链）"
-              }
-            </span>
-            <Textarea
-              className="font-mono text-xs"
-              id="scenario-fallbacks"
-              onChange={(event) =>
-                patch({
-                  fallbacks: event.target.value
-                    .split("\n")
-                    .map((line) => line.trim())
-                    .filter(Boolean)
-                    .slice(0, 8),
-                })
-              }
-              placeholder="留空继承全局备用链"
-              rows={3}
-              spellCheck={false}
-              value={route.fallbacks.join("\n")}
-            />
-          </label>
-          <label className="block space-y-1.5" htmlFor="scenario-effort">
-            <span className="font-medium text-sm">{"思考强度"}</span>
-            <Select
-              onValueChange={(value) =>
-                patch({ effort: value as RoutingEffortSetting })
-              }
-              value={route.effort}
-            >
-              <SelectTrigger className="w-full" id="scenario-effort">
-                <SelectValue>
-                  {REASONING_EFFORT_LABELS[route.effort] ?? route.effort}
-                </SelectValue>
-              </SelectTrigger>
-              <SelectContent>
-                {EFFORT_OPTIONS.map((effort) => (
-                  <SelectItem key={effort} value={effort}>
-                    {REASONING_EFFORT_LABELS[effort] ?? effort}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </label>
-          <div className="grid grid-cols-2 gap-3">
-            <label className="block space-y-1.5" htmlFor="scenario-timeout">
-              <span className="font-medium text-sm">
-                {"超时 ms（空 = 不覆盖）"}
-              </span>
-              <Input
-                id="scenario-timeout"
-                inputMode="numeric"
-                onChange={(event) => {
-                  const raw = event.target.value.trim();
-                  const value = Number(raw);
-                  patch({
-                    timeoutMs:
-                      raw && Number.isFinite(value) ? Math.round(value) : null,
-                  });
-                }}
-                placeholder="1000–600000"
-                spellCheck={false}
-                value={route.timeoutMs === null ? "" : String(route.timeoutMs)}
-              />
-            </label>
-            <label className="block space-y-1.5" htmlFor="scenario-maxtokens">
-              <span className="font-medium text-sm">
-                {"输出上限（空 = 不覆盖）"}
-              </span>
-              <Input
-                id="scenario-maxtokens"
-                inputMode="numeric"
-                onChange={(event) => {
-                  const raw = event.target.value.trim();
-                  const value = Number(raw);
-                  patch({
-                    maxTokens:
-                      raw && Number.isFinite(value) ? Math.round(value) : null,
-                  });
-                }}
-                placeholder="1–200000"
-                spellCheck={false}
-                value={route.maxTokens === null ? "" : String(route.maxTokens)}
-              />
-            </label>
-          </div>
-          {ADAPTIVE_SCENARIOS.has(scenario) ? (
-            <div className="flex items-center justify-between gap-3 rounded-lg border px-3 py-2.5">
-              <div className="space-y-0.5">
-                <div className="font-medium text-sm">
-                  {"场景内仍走自适应难度路由"}
-                </div>
-                <div className="text-muted-foreground text-xs">
-                  {"关掉后链首直接是场景主模型，不再做难度分类。"}
-                </div>
-              </div>
-              <Switch
-                aria-label="场景内仍走自适应难度路由"
-                checked={route.useAdaptive}
-                onCheckedChange={(checked) => patch({ useAdaptive: checked })}
-              />
-            </div>
-          ) : null}
-        </div>
-        <DialogFooter className="mt-2">
-          <Button
-            disabled={!overrides.length}
-            onClick={() => {
-              onChange(scenario, null);
-              onClose();
-            }}
-            size="sm"
-            variant="ghost"
-          >
-            {"清空全部覆盖"}
-          </Button>
-          <Button onClick={onClose} size="sm">
-            {"完成"}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
 function DryRunResultView({ result }: { result: ScenarioDryRunResult }) {
   return (
     <div
-      className="space-y-3 rounded-xl border bg-muted/30 p-4"
+      className="space-y-3 rounded-lg bg-muted/40 p-4"
       data-testid="scenario-dry-run-result"
     >
       <div className="flex flex-wrap items-center gap-2">
@@ -354,20 +178,38 @@ function ScenarioRoutingForm({
     });
   }
 
+  const activeScenario: ModelScenario = editing ?? "chat";
+  const activeMeta = MODEL_SCENARIO_LABELS[activeScenario];
+  const activeRoute = draft.scenarios[activeScenario] ?? defaultScenarioRoute();
+  const activeOverrides = scenarioRouteOverrides(activeRoute);
+
+  function patchActiveRoute(partial: Partial<ScenarioRoute>) {
+    if (!editing) return;
+    updateRoute(editing, { ...activeRoute, ...partial });
+  }
+
   return (
     <div className="space-y-8">
       <div className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="text-muted-foreground text-sm">
-            {dirty
-              ? "有未保存的修改——保存前可以用下方 Dry-run 先试跑这份草稿。"
-              : "配置与线上一致；空配置 = 全部场景继承当前行为。"}
+          <div className="flex items-center gap-2 text-muted-foreground text-sm">
+            {dirty ? (
+              <StatusPill tone="warn">{"待保存草稿"}</StatusPill>
+            ) : (
+              <StatusPill tone="ok">{"与线上一致"}</StatusPill>
+            )}
+            <span>
+              {dirty
+                ? "保存前可用下方 Dry-run 先试跑当前草稿。"
+                : "空配置代表全部场景继承默认解析链。"}
+            </span>
           </div>
           <div className="flex items-center gap-2">
             <Button
               disabled={!dirty || save.isPending}
               onClick={() => setDraft(cloneConfig(current))}
               size="sm"
+              type="button"
               variant="ghost"
             >
               {"放弃修改"}
@@ -376,12 +218,15 @@ function ScenarioRoutingForm({
               disabled={!dirty || save.isPending}
               onClick={() =>
                 save.mutate(draft, {
-                  onSuccess: () =>
-                    toast.success("场景路由配置已保存，下一轮对话起生效。"),
+                  onSuccess: (saved) => {
+                    setDraft(cloneConfig(saved));
+                    toast.success("场景路由配置已保存，下一轮对话起生效。");
+                  },
                   onError: (error) => toast.error(error.message),
                 })
               }
               size="sm"
+              type="button"
             >
               {save.isPending ? "保存中…" : "保存配置"}
             </Button>
@@ -393,29 +238,29 @@ function ScenarioRoutingForm({
             const route = draft.scenarios[scenario];
             const overrides = route ? scenarioRouteOverrides(route) : [];
             return (
-              <div key={scenario}>
+              <Fragment key={scenario}>
                 {index > 0 ? <Separator /> : null}
-                <Item
-                  data-testid={`scenario-row-${scenario}`}
+                <SettingsRow
+                  badge={
+                    overrides.length > 0 ? (
+                      <StatusPill tone="accent">
+                        {`覆盖 ${overrides.length} 项`}
+                      </StatusPill>
+                    ) : undefined
+                  }
+                  description={
+                    overrides.length
+                      ? `${overrides.join(" / ")}${route?.model ? ` · 主模型 ${route.model}` : ""}`
+                      : "全部继承默认行为"
+                  }
+                  icon={IconRoute}
+                  kind="action"
                   onClick={() => setEditing(scenario)}
-                  size="sm"
-                >
-                  <ItemMedia variant="icon">
-                    <IconRoute />
-                  </ItemMedia>
-                  <ItemContent>
-                    <ItemTitle>{meta.label}</ItemTitle>
-                    <ItemDescription>
-                      {overrides.length
-                        ? `覆盖 ${overrides.length} 项：${overrides.join(" / ")}${route?.model ? `，主模型 ${route.model}` : ""}`
-                        : "全部继承默认行为"}
-                    </ItemDescription>
-                  </ItemContent>
-                  <ItemActions>
-                    <IconChevronRight className="size-4 text-muted-foreground" />
-                  </ItemActions>
-                </Item>
-              </div>
+                  testId={`scenario-row-${scenario}`}
+                  title={meta.label}
+                  value={route?.model || (overrides.length ? "已覆写" : "继承")}
+                />
+              </Fragment>
             );
           })}
         </PageRows>
@@ -462,6 +307,7 @@ function ScenarioRoutingForm({
               );
             }}
             size="sm"
+            type="button"
             variant="outline"
           >
             {dryRun.isPending ? "试跑中…" : "试跑"}
@@ -482,8 +328,16 @@ function ScenarioRoutingForm({
               }
               value={logScenario}
             >
-              <SelectTrigger aria-label="日志场景过滤" className="w-52">
-                <SelectValue>{"全部场景"}</SelectValue>
+              <SelectTrigger
+                aria-label="日志场景过滤"
+                className="w-52"
+                data-testid="scenario-log-filter"
+              >
+                <SelectValue>
+                  {logScenario === "all"
+                    ? "全部场景"
+                    : MODEL_SCENARIO_LABELS[logScenario].label}
+                </SelectValue>
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">{"全部场景"}</SelectItem>
@@ -498,6 +352,7 @@ function ScenarioRoutingForm({
               disabled={logs.isFetching}
               onClick={() => void logs.refetch()}
               size="sm"
+              type="button"
               variant="ghost"
             >
               <IconRefresh className="size-4" />
@@ -519,50 +374,213 @@ function ScenarioRoutingForm({
             }
           </PageEmpty>
         ) : (
-          <div className="space-y-2">
-            {logs.data.items.map((event) => (
-              <div
-                className="rounded-xl border px-3.5 py-2.5 text-xs"
-                key={event.id}
-              >
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                  <span className="text-muted-foreground">
-                    {formatDateTime(event.createdAt)}
-                  </span>
-                  <span className="font-medium">
-                    {MODEL_SCENARIO_LABELS[event.scenario]?.label ??
-                      event.scenario}
-                  </span>
-                  <span>{OUTCOME_LABELS[event.outcome]}</span>
-                  {event.dryRun ? (
-                    <span className="rounded bg-muted px-1.5 py-0.5">
-                      {"试跑"}
-                    </span>
-                  ) : null}
-                </div>
-                <div className="mt-1 font-mono text-muted-foreground">
-                  {event.chain.join(" → ") || "（空链）"}
-                  {event.chosenModel ? `　命中 ${event.chosenModel}` : ""}
-                </div>
-                {event.detail ? (
-                  <div className="mt-1 text-muted-foreground">
-                    {event.detail}
-                  </div>
-                ) : null}
-              </div>
-            ))}
-          </div>
+          <PageRows>
+            {logs.data.items.map((event, index) => {
+              const outcomeMeta = OUTCOME_LABELS[event.outcome];
+              const scenarioLabel =
+                MODEL_SCENARIO_LABELS[event.scenario]?.label ?? event.scenario;
+              return (
+                <Fragment key={event.id}>
+                  {index > 0 ? <Separator /> : null}
+                  <Item size="sm">
+                    <ItemContent>
+                      <ItemTitle>
+                        <span>{scenarioLabel}</span>
+                        <span className="font-normal text-muted-foreground text-xs tabular-nums">
+                          {formatDateTime(event.createdAt)}
+                        </span>
+                      </ItemTitle>
+                      <ItemDescription className="font-mono">
+                        {`${event.chain.join(" → ") || "（空链）"}${event.chosenModel ? ` · 命中 ${event.chosenModel}` : ""}${event.detail ? ` · ${event.detail}` : ""}`}
+                      </ItemDescription>
+                    </ItemContent>
+                    <ItemActions className="shrink-0">
+                      {event.dryRun ? (
+                        <StatusPill tone="neutral">{"试跑"}</StatusPill>
+                      ) : null}
+                      <StatusPill tone={outcomeMeta.tone}>
+                        {outcomeMeta.label}
+                      </StatusPill>
+                    </ItemActions>
+                  </Item>
+                </Fragment>
+              );
+            })}
+          </PageRows>
         )}
       </div>
 
-      {editing ? (
-        <ScenarioEditorDialog
-          draft={draft}
-          onChange={updateRoute}
-          onClose={() => setEditing(null)}
-          scenario={editing}
-        />
-      ) : null}
+      <SettingsDialog
+        description={`${activeMeta.description}；所有字段留空 / 继承时行为与未配置完全一致。`}
+        footer={
+          <>
+            <Button
+              className="mr-auto"
+              disabled={!activeOverrides.length}
+              onClick={() => {
+                if (editing) updateRoute(editing, null);
+                setEditing(null);
+              }}
+              size="sm"
+              type="button"
+              variant="ghost"
+            >
+              {"清空全部覆盖"}
+            </Button>
+            <Button
+              onClick={() => setEditing(null)}
+              size="sm"
+              type="button"
+            >
+              {"完成"}
+            </Button>
+          </>
+        }
+        onOpenChange={(open) => {
+          if (!open) setEditing(null);
+        }}
+        open={editing !== null}
+        testId="scenario-editor-dialog"
+        title={activeMeta.label}
+      >
+        <FieldGroup>
+          <Field>
+            <FieldLabel htmlFor="scenario-model">
+              {"主模型 ID（留空继承当前默认解析链）"}
+            </FieldLabel>
+            <Input
+              className="font-mono"
+              id="scenario-model"
+              onChange={(event) =>
+                patchActiveRoute({ model: event.target.value.trim() })
+              }
+              placeholder="例如 deepseek/deepseek-chat"
+              spellCheck={false}
+              value={activeRoute.model}
+            />
+          </Field>
+
+          <Field>
+            <FieldLabel htmlFor="scenario-fallbacks">
+              {
+                "备用模型链（每行一个，最多 8 个；只要有一行就整体替代全局备用链）"
+              }
+            </FieldLabel>
+            <Textarea
+              className="font-mono text-xs"
+              id="scenario-fallbacks"
+              onChange={(event) =>
+                patchActiveRoute({
+                  fallbacks: event.target.value
+                    .split("\n")
+                    .map((line) => line.trim())
+                    .filter(Boolean)
+                    .slice(0, 8),
+                })
+              }
+              placeholder="留空继承全局备用链"
+              rows={3}
+              spellCheck={false}
+              value={activeRoute.fallbacks.join("\n")}
+            />
+          </Field>
+
+          <Field>
+            <FieldLabel htmlFor="scenario-effort">{"思考强度"}</FieldLabel>
+            <Select
+              onValueChange={(value) =>
+                patchActiveRoute({ effort: value as RoutingEffortSetting })
+              }
+              value={activeRoute.effort}
+            >
+              <SelectTrigger className="w-full" id="scenario-effort">
+                <SelectValue>
+                  {REASONING_EFFORT_LABELS[activeRoute.effort] ??
+                    activeRoute.effort}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                {EFFORT_OPTIONS.map((effort) => (
+                  <SelectItem key={effort} value={effort}>
+                    {REASONING_EFFORT_LABELS[effort] ?? effort}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </Field>
+
+          <div className="grid grid-cols-2 gap-3">
+            <Field>
+              <FieldLabel htmlFor="scenario-timeout">
+                {"超时 ms（空 = 不覆盖）"}
+              </FieldLabel>
+              <Input
+                id="scenario-timeout"
+                inputMode="numeric"
+                onChange={(event) => {
+                  const raw = event.target.value.trim();
+                  const value = Number(raw);
+                  patchActiveRoute({
+                    timeoutMs:
+                      raw && Number.isFinite(value) ? Math.round(value) : null,
+                  });
+                }}
+                placeholder="1000–600000"
+                spellCheck={false}
+                value={
+                  activeRoute.timeoutMs === null
+                    ? ""
+                    : String(activeRoute.timeoutMs)
+                }
+              />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="scenario-maxtokens">
+                {"输出上限（空 = 不覆盖）"}
+              </FieldLabel>
+              <Input
+                id="scenario-maxtokens"
+                inputMode="numeric"
+                onChange={(event) => {
+                  const raw = event.target.value.trim();
+                  const value = Number(raw);
+                  patchActiveRoute({
+                    maxTokens:
+                      raw && Number.isFinite(value) ? Math.round(value) : null,
+                  });
+                }}
+                placeholder="1–200000"
+                spellCheck={false}
+                value={
+                  activeRoute.maxTokens === null
+                    ? ""
+                    : String(activeRoute.maxTokens)
+                }
+              />
+            </Field>
+          </div>
+
+          {ADAPTIVE_SCENARIOS.has(activeScenario) ? (
+            <div className="flex items-center justify-between gap-3 rounded-lg bg-muted/40 px-3 py-2.5">
+              <div className="space-y-0.5">
+                <div className="font-medium text-sm">
+                  {"场景内仍走自适应难度路由"}
+                </div>
+                <div className="text-muted-foreground text-xs">
+                  {"关掉后链首直接是场景主模型，不再做难度分类。"}
+                </div>
+              </div>
+              <Switch
+                aria-label="场景内仍走自适应难度路由"
+                checked={activeRoute.useAdaptive}
+                onCheckedChange={(checked) =>
+                  patchActiveRoute({ useAdaptive: checked })
+                }
+              />
+            </div>
+          ) : null}
+        </FieldGroup>
+      </SettingsDialog>
     </div>
   );
 }
@@ -599,10 +617,7 @@ export function ScenarioRoutingPanel() {
           title="场景路由配置暂时不可用"
         />
       ) : (
-        <ScenarioRoutingForm
-          current={configQuery.data}
-          key={configQuery.data.updatedAt ?? "initial"}
-        />
+        <ScenarioRoutingForm current={configQuery.data} />
       )}
     </PageSection>
   );

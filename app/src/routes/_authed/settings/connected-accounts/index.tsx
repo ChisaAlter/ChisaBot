@@ -16,11 +16,13 @@ import { RowMark } from "@/components/layout/row-mark";
 import { GithubConnectionSection } from "@/components/settings/github-connection";
 import { PersonalSourcesSection } from "@/components/settings/personal-sources";
 import { SavedLoginsSection } from "@/components/settings/saved-logins";
+import { SettingsTabs, StatusPill } from "@/components/settings/settings-primitives";
 import { VaultSection } from "@/routes/_authed/settings/vault";
 import { PluginLogo } from "@/components/plugins/plugin-logo";
 import { pluginSummary, pluginTitle } from "@/lib/plugins/catalogue-zh";
-import { useSegmentedKeys } from "@/components/ui/segmented";
+import { Button } from "@/components/ui/button";
 import { ContentEnter } from "@/components/ui/motion-primitives";
+import { ErrorCard } from "@/components/ui/skyglass";
 import {
   InputGroup,
   InputGroupAddon,
@@ -114,10 +116,6 @@ function RouteComponent() {
   const { connected: outcome, tab: searchTab } = Route.useSearch();
   const navigate = useNavigate();
   const activeTab = normalizeConnectedAccountsTab(searchTab);
-  const tabValues = React.useMemo(
-    () => CONNECTED_ACCOUNTS_TABS.map((t) => t.id),
-    [],
-  );
   const setTab = React.useCallback(
     (next: ConnectedAccountsTab) => {
       void navigate({
@@ -131,11 +129,6 @@ function RouteComponent() {
     },
     [navigate, outcome],
   );
-  const segKeys = useSegmentedKeys<ConnectedAccountsTab>({
-    value: activeTab,
-    values: tabValues,
-    onChange: setTab,
-  });
   const showConnections = activeTab === "all" || activeTab === "connections";
   const showLogins = activeTab === "all" || activeTab === "logins";
   const showApiKeys = activeTab === "all" || activeTab === "api-keys";
@@ -233,31 +226,17 @@ function RouteComponent() {
       description={"GitHub、机器人代表你使用的应用、你保存的网站登录，以及服务器加密保存的 API 密钥。"}
       title={"账号连接"}
     >
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-        <div
-          aria-label={"账号连接分类"}
-          className="sg-segmented"
-          data-testid="connected-accounts-tabs"
-          ref={segKeys.groupRef}
-          role="radiogroup"
-          {...segKeys.groupProps}
-        >
-          {CONNECTED_ACCOUNTS_TABS.map((item) => (
-            // biome-ignore lint/a11y/useSemanticElements: 自绘 ARIA 控件（分段 / 分组 / 列表），样式与 roving-tabindex 键盘约定见 ui/segmented.tsx，原生元素换不了
-            <button
-              aria-checked={activeTab === item.id}
-              className="sg-segmented-item"
-              data-testid={`connected-accounts-tab-${item.id}`}
-              key={item.id}
-              onClick={() => setTab(item.id)}
-              role="radio"
-              tabIndex={segKeys.itemTabIndex(item.id)}
-              type="button"
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
+      <div className="mb-6" data-testid="connected-accounts-tabs">
+        <SettingsTabs
+          ariaLabel={"账号连接分类"}
+          items={CONNECTED_ACCOUNTS_TABS.map((item) => ({
+            id: item.id,
+            label: item.label,
+            testId: `connected-accounts-tab-${item.id}`,
+          }))}
+          onChange={setTab}
+          value={activeTab}
+        />
       </div>
       <ContentEnter key={activeTab}>
       {showConnections ? (
@@ -272,17 +251,33 @@ function RouteComponent() {
            * reads "Connected", which is the same news told by the thing it is news about.
            */}
           {outcome === "failed" ? (
-            <p className="text-destructive text-sm" role="alert">
-              {"无法连接该帐户。未保存任何内容——请重试。"}
-            </p>
+            <ErrorCard
+              className="mt-4"
+              description={"未保存任何内容，请重试。"}
+              title={"无法连接该帐户"}
+            />
           ) : null}
-          {plugins.isPending || connections.isPending ? <PageSkeleton /> : plugins.error ||
-            connections.error ? (
-            <p className="mt-12 text-destructive text-sm" role="alert">
-              {
-                "连接列表暂时读不到，刷新一下再试。"
+          {plugins.isPending || connections.isPending ? (
+            <PageSkeleton />
+          ) : plugins.error || connections.error ? (
+            <ErrorCard
+              action={
+                <Button
+                  className="mt-2"
+                  onClick={() => {
+                    void plugins.refetch();
+                    void connections.refetch();
+                  }}
+                  size="sm"
+                  variant="outline"
+                >
+                  {"重试"}
+                </Button>
               }
-            </p>
+              className="mt-6"
+              description={"连接列表暂时读不到，刷新一下再试。"}
+              title={"无法加载连接列表"}
+            />
           ) : (
             <>
               {accounts.length > 0 ? (
@@ -347,17 +342,15 @@ function RouteComponent() {
                                 </ItemContent>
                                 <ItemActions className="shrink-0">
                                   {connected.has(account.key) ? (
-                                    <span className="flex items-center gap-1 text-xs text-muted-foreground">
+                                    <StatusPill tone="ok">
                                       <IconCheck
                                         aria-hidden="true"
-                                        className="size-3.5 text-emerald-600 dark:text-emerald-400"
+                                        className="mr-1 inline size-3"
                                       />
                                       {"已连接"}
-                                    </span>
+                                    </StatusPill>
                                   ) : (
-                                    <span className="rounded-full bg-muted px-3 py-1 text-xs font-medium">
-                                      {"连接"}
-                                    </span>
+                                    <StatusPill tone="neutral">{"连接"}</StatusPill>
                                   )}
                                 </ItemActions>
                               </Item>
@@ -465,9 +458,7 @@ function RouteComponent() {
                             </ItemDescription>
                           </ItemContent>
                           <ItemActions className="shrink-0">
-                            <span className="rounded-full bg-muted px-3 py-1 text-xs font-medium">
-                              {"去开启"}
-                            </span>
+                            <StatusPill tone="neutral">{"去开启"}</StatusPill>
                           </ItemActions>
                         </Item>
                       );

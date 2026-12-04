@@ -12,10 +12,10 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
-import { PageSection } from "@/components/layout/page-shell";
+import { PageSection, PageSkeleton } from "@/components/layout/page-shell";
 import { Button } from "@/components/ui/button";
 import { CopyButton } from "@/components/ui/copy-button";
-import { Card } from "@/components/ui/skyglass";
+import { Card, ErrorCard } from "@/components/ui/skyglass";
 import { useExternalConnection } from "@/hooks";
 import { magpieKeys } from "@/lib/magpie";
 import {
@@ -187,13 +187,24 @@ export function MagpieInstallSection() {
   if (!update.data)
     return (
       <PageSection title="安装 Magpie">
-        <Card className="magpie-install">
-          <p className="magpie-install-lead">
-            {update.isError
-              ? "读不到服务器的更新程序状态，暂时不能安装。刷新页面重试。"
-              : "正在检查这台服务器…"}
-          </p>
-        </Card>
+        {update.isError ? (
+          <ErrorCard
+            action={
+              <Button
+                onClick={() => void update.refetch()}
+                size="sm"
+                type="button"
+                variant="outline"
+              >
+                {"重试"}
+              </Button>
+            }
+            description="读不到服务器的更新程序状态，暂时不能安装。"
+            title="暂时无法检查服务器更新状态"
+          />
+        ) : (
+          <PageSkeleton rows={2} />
+        )}
       </PageSection>
     );
 

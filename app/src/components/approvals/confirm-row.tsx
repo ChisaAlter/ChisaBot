@@ -6,9 +6,17 @@ import {
   IconTrash,
 } from "@tabler/icons-react";
 import { ContinuationStatus } from "@/components/chat/continuation-status";
+import { StatusPill } from "@/components/settings/settings-primitives";
 import { useAsyncAction } from "@/components/ui/async-action";
 import { Button } from "@/components/ui/button";
-import { ListRow } from "@/components/ui/skyglass";
+import {
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemDescription,
+  ItemMedia,
+  ItemTitle,
+} from "@/components/ui/item";
 import { useOpenThread } from "@/lib/channels/open-thread";
 import { continuationError } from "@/lib/chat/continuation";
 import { decideConfirmation, retryConfirmation } from "@/lib/confirmations";
@@ -33,6 +41,17 @@ const STATUS_TEXT: Record<ConfirmRequestView["status"], string> = {
   denied: "已取消",
   expired: "已过期",
   cancelled: "已停止",
+};
+
+const STATUS_TONE: Record<
+  ConfirmRequestView["status"],
+  "warn" | "ok" | "neutral"
+> = {
+  pending: "warn",
+  approved: "ok",
+  denied: "neutral",
+  expired: "neutral",
+  cancelled: "neutral",
 };
 
 /** 一张确认卡片的一行（DESIGN.md §58.3「最近的确认」、§71.1「待处理」）：等着的可以直接确认 / 取消。 */
@@ -74,89 +93,83 @@ export function ConfirmRow({
   const failure = continuationError(request.continuation);
   const busy = approve.state === "pending" || deny.state === "pending";
   return (
-    <div className="im-row ap-row" data-testid="confirm-recent">
-      <div className="im-row-main">
-        <ListRow
-          icon={
-            <span className="ap-ico" data-category={request.category}>
-              <Icon className="size-5" />
-            </span>
-          }
-          sub={
-            <span
-              className={
-                request.continuation ? "mem-by min-h-[2lh] align-top" : "mem-by"
-              }
+    <Item data-testid="confirm-recent" size="sm">
+      <ItemMedia variant="icon">
+        <Icon className="size-4" />
+      </ItemMedia>
+      <ItemContent>
+        <ItemTitle>{request.title}</ItemTitle>
+        <ItemDescription
+          className={request.continuation ? "min-h-[2lh]" : undefined}
+        >
+          {failure ??
+            `${botName} · ${CONFIRM_CATEGORY_INFO[request.category].label}${request.target ? ` · ${request.target}` : ""} · ${agoText(request.createdAt)}`}
+        </ItemDescription>
+      </ItemContent>
+      <ItemActions className="shrink-0">
+        {request.status === "pending" ? (
+          <div className="flex flex-none gap-2">
+            <Button
+              disabled={busy && approve.state !== "pending"}
+              feedback={{
+                pending: "确认中…",
+                success: "已确认",
+                error: "确认失败",
+              }}
+              onClick={() => void approve.run()}
+              size="sm"
+              state={approve.state}
             >
-              {failure ??
-                `${botName} · ${CONFIRM_CATEGORY_INFO[request.category].label}${request.target ? ` · ${request.target}` : ""} · ${agoText(request.createdAt)}`}
-            </span>
-          }
-          title={request.title}
-        />
-      </div>
-      {request.status === "pending" ? (
-        <div className="flex flex-none gap-2">
+              {"确认"}
+            </Button>
+            <Button
+              disabled={busy && deny.state !== "pending"}
+              feedback="cancel"
+              onClick={() => void deny.run()}
+              size="sm"
+              state={deny.state}
+              variant="outline"
+            >
+              {"取消"}
+            </Button>
+          </div>
+        ) : request.continuation?.state === "failed" &&
+          !request.continuation.retryable &&
+          resolvedThreadId ? (
           <Button
-            disabled={busy && approve.state !== "pending"}
             feedback={{
-              pending: "确认中…",
-              success: "已确认",
-              error: "确认失败",
+              pending: "打开中…",
+              success: "已打开",
+              error: "打开失败",
             }}
-            onClick={() => void approve.run()}
+            onClick={() => void open.run()}
             size="sm"
-            state={approve.state}
-          >
-            {"确认"}
-          </Button>
-          <Button
-            disabled={busy && deny.state !== "pending"}
-            feedback="cancel"
-            onClick={() => void deny.run()}
-            size="sm"
-            state={deny.state}
+            state={open.state}
             variant="outline"
           >
-            {"取消"}
+            {"查看对话"}
           </Button>
-        </div>
-      ) : request.continuation?.state === "failed" &&
-        !request.continuation.retryable &&
-        resolvedThreadId ? (
-        <Button
-          feedback={{
-            pending: "打开中…",
-            success: "已打开",
-            error: "打开失败",
-          }}
-          onClick={() => void open.run()}
-          size="sm"
-          state={open.state}
-          variant="outline"
-        >
-          {"查看对话"}
-        </Button>
-      ) : request.continuation ? (
-        <ContinuationStatus
-          value={request.continuation}
-          onRetry={
-            request.continuation.retryable
-              ? async () => {
-                  try {
-                    await retryConfirmation(request.id);
-                  } finally {
-                    await onDecided();
+        ) : request.continuation ? (
+          <ContinuationStatus
+            value={request.continuation}
+            onRetry={
+              request.continuation.retryable
+                ? async () => {
+                    try {
+                      await retryConfirmation(request.id);
+                    } finally {
+                      await onDecided();
+                    }
                   }
-                }
-              : undefined
-          }
-        />
-      ) : (
-        <span className="ap-status" data-status={request.status}>
-          {STATUS_TEXT[request.status]}
-        </span>
-      )}
-    </div>
+                : undefined
+            }
+          />
+        ) : (
+          <StatusPill tone={STATUS_TONE[request.status]}>
+            {STATUS_TEXT[request.status]}
+          </StatusPill>
+        )}
+      </ItemActions>
+    </Item>
   );
 }

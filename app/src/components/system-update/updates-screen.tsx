@@ -19,24 +19,36 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useElementSync } from "@/hooks";
 import {
+  PageRows,
   PageSection,
   PageShell,
   PageSkeleton,
 } from "@/components/layout/page-shell";
 import { ClientUpdateSection } from "@/components/settings/client-update-section";
 import { DiagnosticsExportSection } from "@/components/settings/diagnostics-export";
+import {
+  SettingsRow,
+  StatusPill,
+  type StatusTone,
+} from "@/components/settings/settings-primitives";
 import { useAsyncAction } from "@/components/ui/async-action";
-import { Button, T } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import { confirmDialog } from "@/components/ui/confirm";
 import { CopyButton } from "@/components/ui/copy-button";
+import {
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemDescription,
+  ItemTitle,
+} from "@/components/ui/item";
+import { Separator } from "@/components/ui/separator";
 import {
   Card,
   EmptyState,
   ErrorCard,
-  SettingRow,
   StatTile,
 } from "@/components/ui/skyglass";
-import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
 import { type AdminSmokeResult, runAdminSmoke } from "@/lib/admin-smoke";
 import { currentUserQueryOptions } from "@/lib/auth/queries";
@@ -73,14 +85,14 @@ import {
 
 const STATUS_TEXT: Record<
   SystemUpdateHistoryEntry["status"],
-  { text: string; tone: "ok" | "warn" | "danger" | "muted" | "accent" }
+  { text: string; tone: StatusTone }
 > = {
-  queued: { text: "排队中", tone: "muted" },
+  queued: { text: "排队中", tone: "neutral" },
   running: { text: "进行中", tone: "accent" },
   succeeded: { text: "成功", tone: "ok" },
   failed: { text: "失败", tone: "danger" },
   rolled_back: { text: "已自动回滚", tone: "warn" },
-  rejected: { text: "未执行", tone: "muted" },
+  rejected: { text: "未执行", tone: "neutral" },
 };
 
 const ACTION_TEXT = {
@@ -526,85 +538,93 @@ function Overview({ data }: { data: SystemUpdateOverview }) {
       ) : null}
 
       <PageSection settingItem="system-update.rollback" title="回滚">
-        <Card>
-          <SettingRow
+        <PageRows>
+          <SettingsRow
+            actions={
+              <Button
+                disabled={!data.previous || !data.updaterOnline || active}
+                feedback={{
+                  pending: "提交中…",
+                  success: "已开始",
+                  error: "未开始",
+                }}
+                onClick={() => void startRollback()}
+                size="sm"
+                state={rollback.state}
+                variant="destructive"
+              >
+                <IconArrowBackUp />
+                {"回滚"}
+              </Button>
+            }
             description={
               data.previous
                 ? `切换回上一版 ${data.previous.image}${data.previous.commit ? `（${shortSha(data.previous.commit)}）` : ""}。只换镜像，数据库不回退。`
                 : "还没有上一版可以回滚（第一次一键更新之后才有）。"
             }
+            icon={IconArrowBackUp}
+            kind="control"
             title="回滚到上一版"
-          >
-            <Button
-              disabled={!data.previous || !data.updaterOnline || active}
-              feedback={{
-                pending: "提交中…",
-                success: "已开始",
-                error: "未开始",
-              }}
-              onClick={() => void startRollback()}
-              size="sm"
-              state={rollback.state}
-              variant="destructive"
-            >
-              <IconArrowBackUp />
-              {"回滚"}
-            </Button>
-          </SettingRow>
-        </Card>
+          />
+        </PageRows>
       </PageSection>
 
       <SmokeSection />
 
       <PageSection title="历史">
         {data.history.length ? (
-          <Card>
-            <ul className="sysupd-history">
-              {data.history.map((entry) => {
-                const status = STATUS_TEXT[entry.status];
-                return (
-                  <li className="sysupd-hrow" key={entry.id}>
-                    <time className="sysupd-htime" dateTime={entry.at}>
-                      {timeText(entry.at)}
-                    </time>
-                    <div className="min-w-0 flex-1">
-                      <div className="sysupd-ht">
-                        <b>
+          <PageRows>
+            {data.history.map((entry, index) => {
+              const status = STATUS_TEXT[entry.status];
+              const meta = [
+                timeText(entry.at),
+                entry.actor,
+                entry.durationSec
+                  ? `用时 ${durationText(entry.durationSec)}`
+                  : "",
+                entry.error,
+              ]
+                .filter(Boolean)
+                .join(" · ");
+              const imageDiff =
+                entry.fromImage || entry.toImage
+                  ? [entry.fromImage, entry.toImage]
+                      .filter(Boolean)
+                      .map((i) => i?.replace(/^.*:/u, ""))
+                      .join(" → ")
+                  : "";
+              return (
+                <div key={entry.id}>
+                  {index > 0 ? <Separator /> : null}
+                  <Item size="sm">
+                    <ItemContent>
+                      <ItemTitle>
+                        <span>
                           {entry.action === "update" && entry.mode === "full"
                             ? "完整更新"
                             : ACTION_TEXT[entry.action]}
-                        </b>
-                        {entry.fromImage || entry.toImage ? (
-                          <span className="sysupd-mono">
-                            {[entry.fromImage, entry.toImage]
-                              .filter(Boolean)
-                              .map((i) => i?.replace(/^.*:/u, ""))
-                              .join(" → ")}
+                        </span>
+                        {imageDiff ? (
+                          <span className="font-mono font-normal text-muted-foreground text-xs">
+                            {imageDiff}
                           </span>
                         ) : null}
-                      </div>
-                      <div className="sysupd-hs">
-                        {[
-                          entry.actor,
-                          entry.durationSec
-                            ? `用时 ${durationText(entry.durationSec)}`
-                            : "",
-                          entry.error,
-                        ]
-                          .filter(Boolean)
-                          .join(" · ")}
-                      </div>
-                    </div>
-                    <span
-                      className={cn("device-badge is-sm", `is-${status.tone}`)}
-                    >
-                      <T>{status.text}</T>
-                    </span>
-                  </li>
-                );
-              })}
-            </ul>
-          </Card>
+                      </ItemTitle>
+                      {meta ? <ItemDescription>{meta}</ItemDescription> : null}
+                    </ItemContent>
+                    <ItemActions className="shrink-0">
+                      <StatusPill
+                        dot={entry.status === "running"}
+                        tone={status.tone}
+                      >
+                        {status.text}
+                      </StatusPill>
+                    </ItemActions>
+                  </Item>
+                </div>
+              );
+            })}
+          </PageRows>
         ) : (
           <EmptyState
             description="一键更新和回滚都会记在这里，也写进 管理后台 → 审计。"
@@ -634,8 +654,12 @@ function KernelSection() {
           ? "DSH 已连接"
           : "DSH 未连接"
         : "内置循环";
-  const tone =
-    kernel.isError || !data || !dshMode ? "muted" : connected ? "ok" : "warn";
+  const tone: StatusTone =
+    kernel.isError || !data || !dshMode
+      ? "neutral"
+      : connected
+        ? "ok"
+        : "warn";
   const details = kernel.isError
     ? "无法读取执行内核状态：需要管理员权限，或服务器暂时没有回应。"
     : !data
@@ -651,25 +675,32 @@ function KernelSection() {
       settingItem="system-update.runtime-kernel"
       title="执行内核"
     >
-      <Card>
-        <SettingRow description={details} title="运行循环">
-          <div className="flex items-center gap-2">
-            <span className={cn("device-badge is-sm", `is-${tone}`)}>
-              <T>{label}</T>
-            </span>
+      <PageRows>
+        <SettingsRow
+          actions={
             <Button
               aria-label="重新检查执行内核"
               disabled={kernel.isFetching}
               onClick={() => void kernel.refetch()}
               size="sm"
+              type="button"
               variant="outline"
             >
               <IconRefresh />
               {"检查"}
             </Button>
-          </div>
-        </SettingRow>
-      </Card>
+          }
+          badge={
+            <StatusPill dot={connected} tone={tone}>
+              {label}
+            </StatusPill>
+          }
+          description={details}
+          icon={IconServer}
+          kind="control"
+          title="运行循环"
+        />
+      </PageRows>
     </PageSection>
   );
 }
@@ -690,8 +721,28 @@ function SmokeSection() {
   );
   return (
     <PageSection settingItem="system-update.selftest" title="自检">
-      <Card>
-        <SettingRow
+      <PageRows>
+        <SettingsRow
+          actions={
+            <Button
+              feedback={{ pending: "自检中…", success: "通过", error: "未通过" }}
+              onClick={() => void smoke.run()}
+              size="sm"
+              state={smoke.state}
+              type="button"
+              variant="outline"
+            >
+              <IconStethoscope />
+              {"自检"}
+            </Button>
+          }
+          badge={
+            result ? (
+              <StatusPill dot={result.ok} tone={result.ok ? "ok" : "danger"}>
+                {result.ok ? "通过" : "未通过"}
+              </StatusPill>
+            ) : undefined
+          }
           description={
             result ? (
               <span
@@ -704,20 +755,11 @@ function SmokeSection() {
               "用聊天同一套模型配置跟模型说一句话，确认这台服务器能正常回复。不会建对话，也不写任何消息。"
             )
           }
+          icon={IconStethoscope}
+          kind="control"
           title="模型往返自检"
-        >
-          <Button
-            feedback={{ pending: "自检中…", success: "通过", error: "未通过" }}
-            onClick={() => void smoke.run()}
-            size="sm"
-            state={smoke.state}
-            variant="outline"
-          >
-            <IconStethoscope />
-            {"自检"}
-          </Button>
-        </SettingRow>
-      </Card>
+        />
+      </PageRows>
     </PageSection>
   );
 }
@@ -837,9 +879,9 @@ function JobCard({
   return (
     <PageSection
       action={
-        <span className={cn("device-badge", `is-${badge.tone}`)}>
-          <T>{badge.text}</T>
-        </span>
+        <StatusPill dot={status === "running"} tone={badge.tone}>
+          {badge.text}
+        </StatusPill>
       }
       description={
         queued
@@ -941,18 +983,16 @@ function DebugSection() {
   const visible = useToolActivityVisible();
   return (
     <PageSection settingItem="system-update.debug-tools" title="调试">
-      <Card>
-        <SettingRow
+      <PageRows>
+        <SettingsRow
+          checked={visible}
           description="默认关闭：聊天里只显示结果，不显示机器人调用了哪些工具、浏览了哪些页面。打开后仅对当前浏览器生效，审批与授权卡片始终显示。"
+          icon={IconTool}
+          kind="toggle"
+          onCheckedChange={(next) => setToolActivityVisible(next === true)}
           title="调试：显示工具调用"
-        >
-          <Switch
-            aria-label="调试：显示工具调用"
-            checked={visible}
-            onCheckedChange={(next) => setToolActivityVisible(next === true)}
-          />
-        </SettingRow>
-      </Card>
+        />
+      </PageRows>
     </PageSection>
   );
 }

@@ -36,6 +36,7 @@ import {
   EmptyHeader,
   EmptyTitle,
 } from "@/components/ui/empty";
+import { ErrorCard } from "@/components/ui/skyglass";
 import {
   Item,
   ItemActions,
@@ -116,9 +117,11 @@ function RouteComponent() {
   if (components.error) {
     return (
       <PageShell backButton={BACK} title={"组件"}>
-        <p className="mt-8 text-destructive text-sm" role="alert">
-          {"无法加载组件。"}
-        </p>
+        <ErrorCard
+          className="mt-8"
+          description="无法加载组件。"
+          title="组件读取失败"
+        />
       </PageShell>
     );
   }

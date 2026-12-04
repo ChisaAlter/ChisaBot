@@ -1,5 +1,7 @@
-import { queryOptions } from "@tanstack/react-query";
+import { mutationOptions, type QueryClient, queryOptions } from "@tanstack/react-query";
 import { client, tryClient } from "@/lib/client";
+import { deploymentKeys } from "@/lib/deployment/queries";
+import { voiceKeys } from "@/lib/voice/call-client";
 import { CHAT_FILES_MARKER } from "../../../../shared/chat-files";
 import {
   DEFAULT_OPENAI_SPEECH_VOICES,
@@ -149,6 +151,20 @@ export async function saveSpeechSettings(
     throw new Error("保存语音服务设置返回格式无效。");
   }
   return payload;
+}
+
+export function saveSpeechSettingsMutationOptions(queryClient: QueryClient) {
+  return mutationOptions({
+    mutationFn: (input: SpeechSettingsInput) => saveSpeechSettings(input),
+    onSuccess: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: speechKeys.all }),
+        queryClient.invalidateQueries({ queryKey: voiceKeys.all }),
+        queryClient.invalidateQueries({
+          queryKey: deploymentKeys.capabilities(),
+        }),
+      ]),
+  });
 }
 
 /** 按关键字拉取可用音色列表（内置 OpenAI + 已配置 Fish Audio 公共音色）。 */

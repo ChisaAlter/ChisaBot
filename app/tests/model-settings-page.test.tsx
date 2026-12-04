@@ -67,11 +67,6 @@ beforeEach(() => {
           ? Response.json({ error: "当前无法读取模型设置。" }, { status: 500 })
           : Response.json({ config: stored });
       }
-      /*
-       * 同一页下面还有「备用模型」「摘要模型」「生图模型」「识图模型」四块，各自发一次读请求。
-       * 不答这几个请求的话，每一块都会渲染自己的 role="alert"，下面那些
-       * 「页面上那一条报错」的断言就再也分不清报的是哪一条。
-       */
       if (path === "/api/admin/model-fallbacks" && method === "GET") {
         return Response.json({ models: [] });
       }
@@ -107,11 +102,7 @@ beforeEach(() => {
       }
       if (path === "/api/speech/settings" && method === "GET") {
         return Response.json({
-          asr: {
-            enabled: false,
-            baseUrl: "",
-            model: "",
-          },
+          asr: { enabled: false, baseUrl: "", model: "" },
           tts: {
             enabled: false,
             provider: "openai",
@@ -140,11 +131,31 @@ beforeEach(() => {
           timeoutMs: 12_000,
           maxResults: 6,
           providers: {
-            tavily: { baseUrl: "https://api.tavily.com/search", keySource: "none", keyHint: "" },
-            brave: { baseUrl: "https://api.search.brave.com/res/v1/web/search", keySource: "none", keyHint: "" },
-            serper: { baseUrl: "https://google.serper.dev/search", keySource: "none", keyHint: "" },
-            bocha: { baseUrl: "https://api.bochaai.com/v1/web-search", keySource: "none", keyHint: "" },
-            exa: { baseUrl: "https://api.exa.ai/search", keySource: "none", keyHint: "" },
+            tavily: {
+              baseUrl: "https://api.tavily.com/search",
+              keySource: "none",
+              keyHint: "",
+            },
+            brave: {
+              baseUrl: "https://api.search.brave.com/res/v1/web/search",
+              keySource: "none",
+              keyHint: "",
+            },
+            serper: {
+              baseUrl: "https://google.serper.dev/search",
+              keySource: "none",
+              keyHint: "",
+            },
+            bocha: {
+              baseUrl: "https://api.bochaai.com/v1/web-search",
+              keySource: "none",
+              keyHint: "",
+            },
+            exa: {
+              baseUrl: "https://api.exa.ai/search",
+              keySource: "none",
+              keyHint: "",
+            },
             custom: { baseUrl: "", keySource: "none", keyHint: "" },
           },
           modelOverrides: [],
@@ -228,6 +239,16 @@ function draw() {
   );
 }
 
+async function openChatDialog(view: ReturnType<typeof draw>) {
+  fireEvent.click(await view.findByTestId("chat-model-edit"));
+  await view.findByLabelText("模型名称");
+}
+
+async function openPoolDialog(view: ReturnType<typeof draw>) {
+  fireEvent.click(await view.findByTestId("pooled-keys-row"));
+  await view.findByTestId("pooled-keys-dialog");
+}
+
 async function fill(
   view: ReturnType<typeof draw>,
   label: string,
@@ -239,23 +260,10 @@ async function fill(
   await user.type(field, value);
 }
 
-/*
- * 「保存设置」的按钮在 DESIGN.md §2 的状态机里会把可读名字换成状态词（保存中… / 已保存 /
- * 保存失败），所以按名字找它时要认这一整族，而不是只认空闲时的那个词。锚定首尾是为了不要
- * 顺带选中下面生图 / 识图卡片上那几个只叫「保存」的按钮。
- */
 const SAVE_BUTTON_NAME = /^(保存设置|保存中…|已保存|保存失败)$/;
 
-function saveButton(view: ReturnType<typeof draw>) {
-  return view.getByRole("button", { name: SAVE_BUTTON_NAME });
-}
-
-/*
- * 按钮在 pending 期间是禁用的（第一次保存失败后还有一段最短 pending 时间），这时点它不会提交表单。
- * 等它重新可点再点，「再存一次」才真的发了第二个请求 —— 而不是测试自己把第二次点击吞掉了。
- */
 async function clickSave(view: ReturnType<typeof draw>) {
-  const button = saveButton(view);
+  const button = view.getByRole("button", { name: SAVE_BUTTON_NAME });
   await waitFor(() =>
     expect((button as HTMLButtonElement).disabled).toBe(false),
   );
@@ -264,11 +272,20 @@ async function clickSave(view: ReturnType<typeof draw>) {
 
 test("saving a new model preserves the key by omitting a blank password field", async () => {
   const view = draw();
-  await view.findByLabelText("模型名称");
+  await openChatDialog(view);
   expect((view.getByLabelText("API Key") as HTMLInputElement).value).toBe("");
+  expect((view.getByLabelText("API Key") as HTMLInputElement).type).toBe(
+    "password",
+  );
   await fill(view, "模型名称", "next-model");
   await clickSave(view);
   await view.findByText(/已保存，下一轮对话将使用/);
+  await waitFor(() =>
+    expect(view.queryByTestId("chat-model-dialog") === null).toBe(true),
+  );
+  expect(view.getByTestId("chat-model-row").textContent).toContain(
+    "next-model",
+  );
   expect(writes).toEqual([
     {
       path: "/api/admin/model-settings",
@@ -284,6 +301,7 @@ test("saving a new model preserves the key by omitting a blank password field", 
 
 test("testing uses the unsaved form and editing clears its stale result", async () => {
   const view = draw();
+  await openChatDialog(view);
   await fill(view, "模型名称", "draft-model");
   fireEvent.click(view.getByRole("button", { name: "测试连接" }));
   await view.findByText(/模型连接成功/);
@@ -298,6 +316,7 @@ test("testing uses the unsaved form and editing clears its stale result", async 
 
 test("switching interfaces requires a fresh key and clears it after a successful save", async () => {
   const view = draw();
+  await openChatDialog(view);
   await fill(view, "接口地址（Base URL）", "https://other.example.test/v1");
   await clickSave(view);
   await view.findByText(/请为此接口填写 API Key/);
@@ -306,14 +325,16 @@ test("switching interfaces requires a fresh key and clears it after a successful
   await clickSave(view);
   await view.findByText(/已保存，下一轮对话将使用/);
   expect(writes[0]?.body.apiKey).toBe("new-key");
+  await openChatDialog(view);
   expect((view.getByLabelText("API Key") as HTMLInputElement).value).toBe("");
   expect(view.container.textContent).not.toContain("new-key");
 });
 
 test("an administrator can explicitly use a local model with no API key", async () => {
   const view = draw();
+  await openChatDialog(view);
   await fill(view, "接口地址（Base URL）", "http://localhost:11434/v1");
-  fireEvent.click(view.getByRole("checkbox", { name: "此接口需要 API Key" }));
+  fireEvent.click(view.getByRole("switch", { name: "此接口需要 API Key" }));
   await clickSave(view);
   await view.findByText(/已保存，下一轮对话将使用/);
   expect(writes[0]?.body).toMatchObject({ useApiKey: false });
@@ -323,10 +344,12 @@ test("an administrator can explicitly use a local model with no API key", async 
 test("connection failure remains a visible result instead of looking successful", async () => {
   connectionOK = false;
   const view = draw();
-  await view.findByLabelText("模型名称");
+  await openChatDialog(view);
   fireEvent.click(view.getByRole("button", { name: "测试连接" }));
   await view.findByRole("alert");
-  expect(view.getByRole("alert").textContent).toContain("模型接口拒绝了请求。");
+  expect(view.getByRole("alert").textContent).toContain(
+    "模型接口拒绝了请求。",
+  );
   expect(writes).toHaveLength(1);
 });
 
@@ -338,12 +361,13 @@ test("failed settings reads show the reason and provide retry", async () => {
   );
   loadError = false;
   fireEvent.click(view.getByRole("button", { name: "重试" }));
-  await waitFor(() => expect(view.queryByLabelText("模型名称")).not.toBeNull());
+  await waitFor(() => expect(view.queryByTestId("chat-model-row")).not.toBeNull());
 });
 
 test("failed saves keep the draft available and allow a retry", async () => {
   saveError = true;
   const view = draw();
+  await openChatDialog(view);
   await fill(view, "模型名称", "retry-model");
   await clickSave(view);
   expect((await view.findByRole("alert")).textContent).toContain(
@@ -358,7 +382,7 @@ test("failed saves keep the draft available and allow a retry", async () => {
   expect(stored.model).toBe("retry-model");
 });
 
-test("pooled API keys show health/cooldown status and support adding, rotating, and removing keys", async () => {
+test("pooled API keys show health/cooldown status, mask secrets, and support adding, rotating, and removing keys", async () => {
   stored = {
     ...stored,
     pooledKeys: [
@@ -381,18 +405,21 @@ test("pooled API keys show health/cooldown status and support adding, rotating, 
   };
 
   const view = draw();
-  await view.findByText("备选 API Key 池（粘性故障转移）");
-  expect(view.container.textContent).toContain("id: pk-1");
-  expect(view.container.textContent).toContain("健康");
-  expect(view.container.textContent).toContain("id: pk-2");
-  expect(view.container.textContent).toMatch(/冷却中，剩余 \d+ 秒/);
+  await openPoolDialog(view);
+  const dialog = view.getByTestId("pooled-keys-dialog");
+  expect(dialog.textContent).toContain("pk-1");
+  expect(dialog.textContent).toContain("健康");
+  expect(dialog.textContent).toContain("pk-2");
+  expect(dialog.textContent).toMatch(/冷却中，剩余 \d+ 秒/);
 
-  // Rotate pk-1 secret while leaving label untouched.
   const user = userEvent.setup({ document: view.baseElement.ownerDocument });
   const rotateInputs = view.getAllByLabelText("更换密钥");
+  expect((rotateInputs[0] as HTMLInputElement).type).toBe("password");
+  expect((rotateInputs[0] as HTMLInputElement).hasAttribute("data-private")).toBe(
+    true,
+  );
   await user.type(rotateInputs[0] as HTMLInputElement, "sk-rotated-1");
 
-  // Mark pk-2 for removal (then undo -> re-mark to verify toggle).
   fireEvent.click(
     view.getByRole("button", { name: "移除备选 Key「备用通道 2」" }),
   );
@@ -404,17 +431,18 @@ test("pooled API keys show health/cooldown status and support adding, rotating, 
   );
   await view.findByText("保存后移除");
 
-  // Add a new plaintext key.
   fireEvent.click(view.getByRole("button", { name: "添加备选 Key" }));
   const aliasInputs = view.getAllByLabelText("别名");
   await user.type(
     aliasInputs[aliasInputs.length - 1] as HTMLInputElement,
     "备用通道 3",
   );
-  const newPlaintextInput = await view.findByLabelText("API Key（明文）");
-  await user.type(newPlaintextInput, "sk-plain-3");
+  const newSecretInput = (await view.findByLabelText("API Key")) as HTMLInputElement;
+  expect(newSecretInput.type).toBe("password");
+  expect(newSecretInput.hasAttribute("data-private")).toBe(true);
+  await user.type(newSecretInput, "sk-plain-3");
 
-  await clickSave(view);
+  fireEvent.click(view.getByTestId("pooled-keys-save"));
   await view.findByText(/已保存，下一轮对话将使用/);
 
   expect(writes[0]?.body.pooledKeys).toEqual([
@@ -422,17 +450,19 @@ test("pooled API keys show health/cooldown status and support adding, rotating, 
     { id: "pk-2", label: "备用通道 2", remove: true },
     { label: "备用通道 3", apiKey: "sk-plain-3" },
   ]);
+  await openPoolDialog(view);
   await waitFor(() => {
-    expect(view.container.textContent).not.toContain("id: pk-2");
-    expect(view.container.textContent).toContain("备用通道 3");
+    const refreshed = view.getByTestId("pooled-keys-dialog").textContent ?? "";
+    expect(refreshed).not.toContain("pk-2");
+    expect(refreshed).toContain("备用通道 3");
   });
 });
 
 test("pooled API keys reject missing alias or key before saving", async () => {
   const view = draw();
-  await view.findByText("备选 API Key 池（粘性故障转移）");
+  await openPoolDialog(view);
   fireEvent.click(view.getByRole("button", { name: "添加备选 Key" }));
-  await clickSave(view);
+  fireEvent.click(view.getByTestId("pooled-keys-save"));
   await view.findByText("请填写备选 Key 的别名。");
   await view.findByText("请填写新增备选 Key 的 API Key。");
   expect(writes).toHaveLength(0);

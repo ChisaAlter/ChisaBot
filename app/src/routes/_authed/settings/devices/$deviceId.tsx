@@ -23,13 +23,14 @@ import {
 import { DeviceActivityPanel, FullAccessBadge } from "@/components/devices/full-access";
 import { ApprovalsCard, AuditList, DeviceIcon, DevicePermissions, StatusBadge, ThisPcBadge, ThisPcPanel } from "@/components/devices/devices";
 import { DeviceCrumbs, DeviceNotFound, DeviceOfflineNote } from "@/components/devices/device-page-parts";
-import { PageShell, PageSkeleton } from "@/components/layout/page-shell";
+import { PageRows, PageShell, PageSkeleton } from "@/components/layout/page-shell";
+import { SettingsRow, SettingsTabs, StatusPill } from "@/components/settings/settings-primitives";
 import { DeviceAgentsPanel, DeviceProfileBadge } from "@/components/local-agents/device-agents-panel";
 import { useAsyncAction } from "@/components/ui/async-action";
-import { Button, T } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import { ContentEnter } from "@/components/ui/motion-primitives";
 import { confirmDialog } from "@/components/ui/confirm";
-import { Card, SettingRow } from "@/components/ui/skyglass";
+import { Separator } from "@/components/ui/separator";
 import { toast } from "@/components/ui/toast";
 import {
   deleteDevice,
@@ -45,7 +46,6 @@ import {
   testDevice,
 } from "@/lib/devices";
 import { pcBridge, usePcLocal } from "@/lib/pc-bridge";
-import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_authed/settings/devices/$deviceId")({
   component: DevicePage,
@@ -166,13 +166,13 @@ function DevicePage() {
             {isThisPc ? <ThisPcBadge /> : null}
             <StatusBadge device={d} />
             <FullAccessBadge device={d} />
-            <span className="device-badge"><T>{platformLabel(d.platform)}</T></span>
+            <StatusPill tone="neutral">{platformLabel(d.platform)}</StatusPill>
             {companionTierLabel ? (
-              <span className="device-badge is-accent">
-                <T>{companionTierLabel}</T>
-              </span>
+              <StatusPill tone="accent">{companionTierLabel}</StatusPill>
             ) : null}
-            {d.clientVersion ? <span className="device-badge"><T>{`${extension ? "扩展" : "客户端"} ${d.clientVersion}`}</T></span> : null}
+            {d.clientVersion ? (
+              <StatusPill tone="neutral">{`${extension ? "扩展" : "客户端"} ${d.clientVersion}`}</StatusPill>
+            ) : null}
             {!mobile && !extension && !d.revoked ? <DeviceProfileBadge device={d} /> : null}
           </div>
           <p className="device-hero-s">
@@ -231,14 +231,21 @@ function DevicePage() {
 
       <ApprovalsCard approvals={approvals} />
 
-      <div aria-label="设备分区" className="device-tabs" role="tablist">
-        {tabs.map(({ id, label, Icon }) => (
-          <button aria-selected={activeTab === id} className={cn("device-tab", activeTab === id && "is-active")} key={id} onClick={() => setTab(id)} role="tab" type="button">
-            <Icon className="size-4" />
-            {label}
-          </button>
-        ))}
-      </div>
+      <SettingsTabs
+        ariaLabel="设备分区"
+        className="mt-2"
+        items={tabs.map(({ id, label, Icon }) => ({
+          id,
+          label: (
+            <span className="inline-flex items-center gap-1.5">
+              <Icon className="size-4" />
+              <span>{label}</span>
+            </span>
+          ),
+        }))}
+        onChange={setTab}
+        value={activeTab}
+      />
 
       <ContentEnter key={activeTab}>
         {activeTab === "permissions" ? <DevicePermissions device={d} isThisPc={isThisPc} /> : null}
@@ -246,67 +253,95 @@ function DevicePage() {
         {activeTab === "agents" ? <DeviceAgentsPanel device={d} isThisPc={isThisPc} /> : null}
         {activeTab === "local" && local ? <ThisPcPanel local={local} onLocal={setLocal} /> : null}
         {activeTab === "audit" ? (
-          <Card className="device-audit-card">
+          <PageRows className="device-audit-card">
             {audit.isPending ? <PageSkeleton rows={4} /> : <AuditList entries={audit.data ?? []} />}
-          </Card>
+          </PageRows>
         ) : null}
         {activeTab === "settings" ? (
           <>
-            <Card>
-              <SettingRow description="登记时生成，用来区分同名电脑。" title="设备 ID">
-                <code className="device-code">{d.id}</code>
-              </SettingRow>
-              <SettingRow description={new Date(d.createdAt).toLocaleString("zh-CN")} title="关联时间" />
-              <SettingRow description={d.clientVersion ?? "未知"} title="客户端版本" />
-              <SettingRow
+            <PageRows>
+              <SettingsRow
+                actions={<code className="device-code">{d.id}</code>}
+                description="登记时生成，用来区分同名电脑。"
+                kind="control"
+                title="设备 ID"
+              />
+              <Separator />
+              <SettingsRow
+                description={new Date(d.createdAt).toLocaleString("zh-CN")}
+                kind="info"
+                title="关联时间"
+              />
+              <Separator />
+              <SettingsRow
+                description={d.clientVersion ?? "未知"}
+                kind="info"
+                title="客户端版本"
+              />
+              <Separator />
+              <SettingsRow
                 description={d.lastUsedBy ? `${lastUsedText(d.lastUsedBy)}（${new Date(d.lastUsedBy.at).toLocaleString("zh-CN")}）` : "还没有机器人使用过这台设备。"}
+                kind="info"
                 title="最近使用的机器人"
               />
-            </Card>
+            </PageRows>
             <section className="device-section">
               <h2 className="device-section-t is-danger">{"危险区"}</h2>
-              <Card className="device-danger">
+              <PageRows className="device-danger">
                 {!d.revoked ? (
-                  <SettingRow description="立即作废这台设备的令牌并断开连接，所有机器人都不能再使用它。之后它需要重新登录才能再次关联。" title="撤销关联">
+                  <>
+                    <SettingsRow
+                      actions={
+                        <Button
+                          feedback="revoke"
+                          onClick={async () => {
+                            const ok = await confirmDialog({
+                              title: `撤销「${d.name}」？`,
+                              description: "这台设备会立即断开，所有机器人都不能再使用它。客户端需要重新登录才能再次关联。",
+                              confirmLabel: "撤销",
+                              destructive: true,
+                            });
+                            if (ok) void revoke.run();
+                          }}
+                          size="sm"
+                          state={revoke.state}
+                          variant="destructive"
+                        >
+                          {"撤销"}
+                        </Button>
+                      }
+                      description="立即作废这台设备的令牌并断开连接，所有机器人都不能再使用它。之后它需要重新登录才能再次关联。"
+                      kind="control"
+                      title="撤销关联"
+                    />
+                    <Separator />
+                  </>
+                ) : null}
+                <SettingsRow
+                  actions={
                     <Button
-                      feedback="revoke"
+                      feedback="delete"
                       onClick={async () => {
                         const ok = await confirmDialog({
-                          title: `撤销「${d.name}」？`,
-                          description: "这台设备会立即断开，所有机器人都不能再使用它。客户端需要重新登录才能再次关联。",
-                          confirmLabel: "撤销",
+                          title: `删除「${d.name}」？`,
+                          description: "会同时删除这台设备的权限设置和全部操作记录，无法恢复。",
+                          confirmLabel: "删除",
                           destructive: true,
                         });
-                        if (ok) void revoke.run();
+                        if (ok) void remove.run();
                       }}
                       size="sm"
-                      state={revoke.state}
+                      state={remove.state}
                       variant="destructive"
                     >
-                      {"撤销"}
+                      {"删除"}
                     </Button>
-                  </SettingRow>
-                ) : null}
-                <SettingRow description="删除这台设备和它的全部操作记录（不可恢复）。" title="删除设备">
-                  <Button
-                    feedback="delete"
-                    onClick={async () => {
-                      const ok = await confirmDialog({
-                        title: `删除「${d.name}」？`,
-                        description: "会同时删除这台设备的权限设置和全部操作记录，无法恢复。",
-                        confirmLabel: "删除",
-                        destructive: true,
-                      });
-                      if (ok) void remove.run();
-                    }}
-                    size="sm"
-                    state={remove.state}
-                    variant="destructive"
-                  >
-                    {"删除"}
-                  </Button>
-                </SettingRow>
-              </Card>
+                  }
+                  description="删除这台设备和它的全部操作记录（不可恢复）。"
+                  kind="control"
+                  title="删除设备"
+                />
+              </PageRows>
             </section>
           </>
         ) : null}

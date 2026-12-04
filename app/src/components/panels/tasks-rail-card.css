@@ -1175,9 +1175,6 @@
   padding-right: 0;
   align-items: flex-start;
 }
-.task-rail-confirm-card .ap-row .im-row-main {
-  flex: 1 1 180px;
-}
 
 /* 后台任务精简行状态点：waiting=琥珀呼吸、running=蓝、queued=灰，全部走主题令牌。 */
 .task-rail-worker-dot {

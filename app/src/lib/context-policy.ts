@@ -1,4 +1,4 @@
-import { queryOptions } from "@tanstack/react-query";
+import { mutationOptions, type QueryClient, queryOptions } from "@tanstack/react-query";
 import { client } from "@/lib/client";
 import {
   defaultSummaryThresholdFor,
@@ -80,4 +80,20 @@ export async function deleteContextPolicy(
     policies?: ModelContextPolicyOverride[];
   } | null;
   return Array.isArray(payload?.policies) ? payload.policies : [];
+}
+
+export function saveContextPolicyMutationOptions(queryClient: QueryClient) {
+  return mutationOptions({
+    mutationFn: (input: ModelContextPolicyInput) => saveContextPolicy(input),
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: contextPolicyKeys.all }),
+  });
+}
+
+export function deleteContextPolicyMutationOptions(queryClient: QueryClient) {
+  return mutationOptions({
+    mutationFn: (modelId: string) => deleteContextPolicy(modelId),
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: contextPolicyKeys.all }),
+  });
 }

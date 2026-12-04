@@ -1,24 +1,41 @@
 import { IconAdjustments, IconPlus, IconTrash } from "@tabler/icons-react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { PageSection, PageSkeleton } from "@/components/layout/page-shell";
-import { useAsyncAction } from "@/components/ui/async-action";
+import {
+  PageEmpty,
+  PageRows,
+  PageSection,
+  PageSkeleton,
+} from "@/components/layout/page-shell";
+import { useMutationFeedback } from "@/components/ui/async-action";
 import { Button } from "@/components/ui/button";
+import { confirmDialog } from "@/components/ui/confirm";
+import {
+  Field,
+  FieldDescription,
+  FieldError,
+  FieldLabel,
+} from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { ErrorCard } from "@/components/ui/skyglass";
 import { toast } from "@/components/ui/toast";
 import {
   contextPoliciesQueryOptions,
-  contextPolicyKeys,
   defaultSummaryThresholdFor,
-  deleteContextPolicy,
+  deleteContextPolicyMutationOptions,
   formatTokenShorthand,
   type ModelContextPolicyOverride,
   parseTokenShorthand,
-  saveContextPolicy,
+  saveContextPolicyMutationOptions,
   validateContextPolicy,
 } from "@/lib/context-policy";
 import { modelCatalogQueryOptions } from "@/lib/model-selection/queries";
+import {
+  ModelIdCombobox,
+  SettingsDialog,
+  SettingsRow,
+  StatusPill,
+} from "./settings-primitives";
 
 /**
  * 按模型覆写上下文容量与摘要阈值管理面板（挂载于 `/admin/models`）。
@@ -94,17 +111,41 @@ export function evaluateContextPolicyDraft(draft: {
   };
 }
 
-function ContextPolicyEditor({
-  policies,
+function ContextPolicyDialog({
+  open,
+  onOpenChange,
+  editing,
+  catalogModels,
+  modelId,
+  setModelId,
+  contextWindowRaw,
+  setContextWindowRaw,
+  summaryThresholdRaw,
+  setSummaryThresholdRaw,
 }: {
-  policies: readonly ModelContextPolicyOverride[];
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  editing: ModelContextPolicyOverride | null;
+  catalogModels: readonly { id: string; label?: string }[];
+  modelId: string;
+  setModelId: (next: string) => void;
+  contextWindowRaw: string;
+  setContextWindowRaw: (next: string) => void;
+  summaryThresholdRaw: string;
+  setSummaryThresholdRaw: (next: string) => void;
 }) {
   const queryClient = useQueryClient();
-  const catalog = useQuery(modelCatalogQueryOptions());
-  const [modelId, setModelId] = useState("");
-  const [contextWindowRaw, setContextWindowRaw] = useState("200K");
-  const [summaryThresholdRaw, setSummaryThresholdRaw] = useState("140K");
-  const [removingId, setRemovingId] = useState<string | null>(null);
+
+  const initialWindow = editing
+    ? formatTokenShorthand(editing.contextWindowTokens)
+    : "200K";
+  const initialSummary = editing
+    ? formatTokenShorthand(editing.summaryThresholdTokens)
+    : "140K";
+  const dirty =
+    modelId !== (editing?.modelId ?? "") ||
+    contextWindowRaw !== initialWindow ||
+    summaryThresholdRaw !== initialSummary;
 
   const check = evaluateContextPolicyDraft({
     modelId,
@@ -112,239 +153,278 @@ function ContextPolicyEditor({
     summaryThresholdRaw,
   });
 
-  const saveAction = useAsyncAction(
-    async () => {
-      if (
-        !check.valid ||
-        check.contextWindowTokens === null ||
-        check.summaryThresholdTokens === null
-      ) {
-        throw new Error(check.error ?? "请先修正无效参数。");
-      }
-      await saveContextPolicy({
-        modelId: modelId.trim(),
+  const saveMutation = useMutation(saveContextPolicyMutationOptions(queryClient));
+  const deleteMutation = useMutation(
+    deleteContextPolicyMutationOptions(queryClient),
+  );
+  const saveState = useMutationFeedback(saveMutation);
+
+  async function submit() {
+    if (
+      !check.valid ||
+      check.contextWindowTokens === null ||
+      check.summaryThresholdTokens === null
+    ) {
+      return;
+    }
+    const target = modelId.trim();
+    try {
+      await saveMutation.mutateAsync({
+        modelId: target,
         contextWindowTokens: check.contextWindowTokens,
         summaryThresholdTokens: check.summaryThresholdTokens,
       });
-      toast.success(`已保存模型「${modelId.trim()}」的上下文策略。`);
-      setModelId("");
-      await queryClient.invalidateQueries({ queryKey: contextPolicyKeys.all });
-    },
-    { errorToast: (error) => error.message },
-  );
-
-  async function handleRemove(targetModelId: string) {
-    if (removingId) return;
-    setRemovingId(targetModelId);
-    try {
-      await deleteContextPolicy(targetModelId);
-      toast.success(`已移除「${targetModelId}」的上下文覆写。`);
-      await queryClient.invalidateQueries({ queryKey: contextPolicyKeys.all });
+      toast.success(`已保存模型「${target}」的上下文策略。`);
+      onOpenChange(false);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "移除失败");
-    } finally {
-      setRemovingId(null);
+      toast.error(error instanceof Error ? error.message : "保存失败，请重试");
     }
   }
 
-  function loadIntoForm(entry: ModelContextPolicyOverride) {
-    setModelId(entry.modelId);
-    setContextWindowRaw(formatTokenShorthand(entry.contextWindowTokens));
-    setSummaryThresholdRaw(formatTokenShorthand(entry.summaryThresholdTokens));
+  async function remove() {
+    if (!editing) return;
+    const ok = await confirmDialog({
+      title: `移除模型「${editing.modelId}」的上下文覆写？`,
+      description: "移除后该模型将恢复使用网关目录声明值或系统默认窗口。",
+      confirmLabel: "移除",
+      destructive: true,
+    });
+    if (!ok) return;
+    try {
+      await deleteMutation.mutateAsync(editing.modelId);
+      toast.success(`已移除「${editing.modelId}」的上下文覆写。`);
+      onOpenChange(false);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "移除失败，请重试");
+    }
   }
 
-  const catalogModels = catalog.data?.models ?? [];
-
-  const formTouched =
-    Boolean(modelId.trim()) ||
-    contextWindowRaw !== "200K" ||
-    summaryThresholdRaw !== "140K";
-
   return (
-    <div className="media-card-stack" data-testid="context-policy-panel">
-      <form
-        autoComplete="off"
-        className="media-body"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (check.valid && saveAction.state !== "pending") {
-            void saveAction.run();
-          }
-        }}
-      >
-        <div className="im-form">
-          <div className="grid gap-3 sm:grid-cols-3">
-            <label className="im-field" htmlFor="ctx-policy-model">
-              <span className="im-field-l">{"模型 ID"}</span>
-              <Input
-                className="font-mono"
-                data-testid="ctx-policy-model"
-                id="ctx-policy-model"
-                list="ctx-policy-catalog-models"
-                onChange={(event) => setModelId(event.target.value)}
-                placeholder="例如 claude-sonnet-4"
-                spellCheck={false}
-                value={modelId}
-              />
-              <datalist id="ctx-policy-catalog-models">
-                {catalogModels.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.label}
-                  </option>
-                ))}
-              </datalist>
-            </label>
-
-            <label className="im-field" htmlFor="ctx-policy-window">
-              <span className="im-field-l">
-                {"上下文容量（支持 1M / 400K）"}
-              </span>
-              <Input
-                className="font-mono"
-                data-testid="ctx-policy-window"
-                id="ctx-policy-window"
-                onChange={(event) => setContextWindowRaw(event.target.value)}
-                placeholder="例如 1M、400K、128000"
-                spellCheck={false}
-                value={contextWindowRaw}
-              />
-              {check.contextWindowTokens !== null ? (
-                <span className="im-field-h">
-                  {`= ${check.contextWindowTokens.toLocaleString("en-US")} tokens`}
-                </span>
-              ) : null}
-            </label>
-
-            <label className="im-field" htmlFor="ctx-policy-summary">
-              <span className="im-field-l">
-                {"摘要触发阈值（留空默认 70%）"}
-              </span>
-              <Input
-                className="font-mono"
-                data-testid="ctx-policy-summary"
-                id="ctx-policy-summary"
-                onChange={(event) => setSummaryThresholdRaw(event.target.value)}
-                placeholder={
-                  check.contextWindowTokens !== null
-                    ? `默认 ${formatTokenShorthand(defaultSummaryThresholdFor(check.contextWindowTokens))}`
-                    : "例如 700K、280K"
-                }
-                spellCheck={false}
-                value={summaryThresholdRaw}
-              />
-              {check.summaryThresholdTokens !== null ? (
-                <span className="im-field-h">
-                  {`= ${check.summaryThresholdTokens.toLocaleString("en-US")} tokens`}
-                </span>
-              ) : null}
-            </label>
-          </div>
-
-          {check.error && formTouched ? (
-            <p
-              className="text-destructive text-xs"
-              data-testid="ctx-policy-error"
-              role="alert"
-            >
-              {check.error}
-            </p>
-          ) : null}
-
-          <div className="media-actions">
+    <SettingsDialog
+      description="支持 1M / 400K / 128000 等 Token 简写，保存后将优先生效。"
+      dirty={dirty}
+      error={
+        saveMutation.error?.message ?? deleteMutation.error?.message ?? null
+      }
+      footer={
+        <>
+          {editing ? (
             <Button
-              data-testid="ctx-policy-save"
-              disabled={!check.valid}
-              feedback="save"
-              state={saveAction.state}
-              type="submit"
+              className="mr-auto text-destructive"
+              disabled={deleteMutation.isPending || saveMutation.isPending}
+              onClick={() => void remove()}
+              type="button"
+              variant="ghost"
             >
-              <IconPlus className="size-4" />
-              {"保存覆写"}
+              <IconTrash className="size-4" />
+              {"移除覆写"}
             </Button>
-          </div>
-        </div>
-      </form>
+          ) : null}
+          <Button
+            onClick={() => onOpenChange(false)}
+            type="button"
+            variant="ghost"
+          >
+            {"取消"}
+          </Button>
+          <Button
+            data-testid="ctx-policy-save"
+            disabled={!check.valid || saveMutation.isPending}
+            feedback="save"
+            state={saveState}
+            type="submit"
+          >
+            {"保存覆写"}
+          </Button>
+        </>
+      }
+      onOpenChange={onOpenChange}
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (check.valid && !saveMutation.isPending) {
+          void submit();
+        }
+      }}
+      open={open}
+      title={editing ? "编辑上下文容量覆写" : "添加模型上下文覆写"}
+    >
+      <div className="space-y-4">
+        <Field>
+          <FieldLabel htmlFor="ctx-policy-model">{"模型 ID"}</FieldLabel>
+          <ModelIdCombobox
+            disabled={Boolean(editing)}
+            id="ctx-policy-model"
+            onChange={setModelId}
+            options={catalogModels}
+            testId="ctx-policy-model"
+            value={modelId}
+          />
+          <FieldDescription>
+            {"可从网关目录挑选，或直接填写上游接口模型 ID。"}
+          </FieldDescription>
+        </Field>
 
-      <div className="media-body border-t">
-        {policies.length === 0 ? (
-          <p className="text-muted-foreground text-sm">
-            {
-              "暂未配置按模型上下文覆写，当前全部模型使用网关目录声明值或内置默认窗口。"
-            }
-          </p>
-        ) : (
-          <div className="space-y-2" data-testid="ctx-policy-list">
-            {policies.map((entry) => (
-              <div
-                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-sm"
-                key={entry.modelId}
-              >
-                <div className="min-w-0 flex-1 space-y-0.5">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <IconAdjustments className="size-4 shrink-0 text-muted-foreground" />
-                    <span className="truncate font-mono font-medium">
-                      {entry.modelId}
-                    </span>
-                  </div>
-                  <div className="font-mono text-muted-foreground text-xs">
-                    {`上下文容量：${formatTokenShorthand(entry.contextWindowTokens)}（${entry.contextWindowTokens.toLocaleString("en-US")}） · 摘要阈值：${formatTokenShorthand(entry.summaryThresholdTokens)}（${entry.summaryThresholdTokens.toLocaleString("en-US")}）`}
-                  </div>
-                </div>
-                <div className="flex shrink-0 items-center gap-1.5">
-                  <Button
-                    onClick={() => loadIntoForm(entry)}
-                    size="sm"
-                    type="button"
-                    variant="outline"
-                  >
-                    {"编辑"}
-                  </Button>
-                  <Button
-                    aria-label={`删除模型 ${entry.modelId} 的上下文覆写`}
-                    disabled={removingId === entry.modelId}
-                    onClick={() => void handleRemove(entry.modelId)}
-                    size="sm"
-                    type="button"
-                    variant="ghost"
-                  >
-                    <IconTrash className="size-4" />
-                    {"移除"}
-                  </Button>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field>
+            <FieldLabel htmlFor="ctx-policy-window">
+              {"上下文容量（支持 1M / 400K）"}
+            </FieldLabel>
+            <Input
+              className="font-mono"
+              data-testid="ctx-policy-window"
+              id="ctx-policy-window"
+              onChange={(event) => setContextWindowRaw(event.target.value)}
+              placeholder="例如 1M、400K、128000"
+              spellCheck={false}
+              value={contextWindowRaw}
+            />
+            {check.contextWindowTokens !== null ? (
+              <FieldDescription className="font-mono">
+                {`= ${check.contextWindowTokens.toLocaleString("en-US")} tokens`}
+              </FieldDescription>
+            ) : null}
+          </Field>
+
+          <Field>
+            <FieldLabel htmlFor="ctx-policy-summary">
+              {"摘要触发阈值（留空默认 70%）"}
+            </FieldLabel>
+            <Input
+              className="font-mono"
+              data-testid="ctx-policy-summary"
+              id="ctx-policy-summary"
+              onChange={(event) => setSummaryThresholdRaw(event.target.value)}
+              placeholder={
+                check.contextWindowTokens !== null
+                  ? `默认 ${formatTokenShorthand(defaultSummaryThresholdFor(check.contextWindowTokens))}`
+                  : "例如 700K、280K"
+              }
+              spellCheck={false}
+              value={summaryThresholdRaw}
+            />
+            {check.summaryThresholdTokens !== null ? (
+              <FieldDescription className="font-mono">
+                {`= ${check.summaryThresholdTokens.toLocaleString("en-US")} tokens`}
+              </FieldDescription>
+            ) : null}
+          </Field>
+        </div>
+
+        {check.error && dirty ? (
+          <FieldError data-testid="ctx-policy-error">{check.error}</FieldError>
+        ) : null}
       </div>
-    </div>
+    </SettingsDialog>
   );
 }
 
 /** 挂载于 `/admin/models` 的「上下文容量与摘要阈值」管理区。 */
 export function ContextPolicyPanel() {
   const query = useQuery(contextPoliciesQueryOptions());
+  const catalog = useQuery(modelCatalogQueryOptions());
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [editing, setEditing] = useState<ModelContextPolicyOverride | null>(null);
+  const [modelId, setModelId] = useState("");
+  const [contextWindowRaw, setContextWindowRaw] = useState("200K");
+  const [summaryThresholdRaw, setSummaryThresholdRaw] = useState("140K");
+
+  const catalogModels = catalog.data?.models ?? [];
+
+  function openCreate() {
+    setEditing(null);
+    setModelId("");
+    setContextWindowRaw("200K");
+    setSummaryThresholdRaw("140K");
+    setDialogOpen(true);
+  }
+
+  function openEdit(entry: ModelContextPolicyOverride) {
+    setEditing(entry);
+    setModelId(entry.modelId);
+    setContextWindowRaw(formatTokenShorthand(entry.contextWindowTokens));
+    setSummaryThresholdRaw(formatTokenShorthand(entry.summaryThresholdTokens));
+    setDialogOpen(true);
+  }
+
   return (
     <div className="media-anchor" id="context-policy">
       <PageSection
-        description="当上游网关未上报或错报模型上下文窗口时，可按模型 ID 手动覆写容量与长对话摘要触发阈值（支持 1M / 400K 简写，保存后优先生效）。"
+        action={
+          <Button
+            data-testid="ctx-policy-add"
+            onClick={openCreate}
+            size="sm"
+            type="button"
+            variant="outline"
+          >
+            <IconPlus />
+            {"添加覆写"}
+          </Button>
+        }
+        description="当上游网关未上报或错报模型上下文窗口时，可按模型 ID 手动覆写容量与长对话摘要触发阈值（保存后优先生效）。"
         settingItem="models.context-policy"
         title="上下文容量与摘要阈值"
       >
-        {query.isPending ? (
-          <PageSkeleton rows={3} />
-        ) : query.error || !query.data ? (
-          <ErrorCard
-            action={
-              <Button onClick={() => query.refetch()} variant="outline">
-                {"重试"}
-              </Button>
-            }
-            title={query.error?.message ?? "无法加载上下文容量策略"}
-          />
-        ) : (
-          <ContextPolicyEditor policies={query.data} />
-        )}
+        <div data-testid="context-policy-panel">
+          {query.isPending ? (
+            <PageSkeleton rows={2} />
+          ) : query.error || !query.data ? (
+            <ErrorCard
+              action={
+                <Button
+                  onClick={() => void query.refetch()}
+                  size="sm"
+                  type="button"
+                  variant="outline"
+                >
+                  {"重试"}
+                </Button>
+              }
+              title={query.error?.message ?? "无法加载上下文容量策略"}
+            />
+          ) : query.data.length === 0 ? (
+            <PageEmpty>
+              {"暂未配置按模型上下文覆写，当前全部模型使用网关目录声明值或内置默认窗口。"}
+            </PageEmpty>
+          ) : (
+            <PageRows data-testid="ctx-policy-list">
+              {query.data.map((entry) => (
+                <SettingsRow
+                  badge={
+                    <StatusPill>
+                      {`${formatTokenShorthand(entry.contextWindowTokens)} / ${formatTokenShorthand(entry.summaryThresholdTokens)}`}
+                    </StatusPill>
+                  }
+                  description={
+                    <span className="font-mono text-xs">
+                      {`窗口 ${entry.contextWindowTokens.toLocaleString("en-US")} · 摘要阈值 ${entry.summaryThresholdTokens.toLocaleString("en-US")} tokens`}
+                    </span>
+                  }
+                  icon={IconAdjustments}
+                  key={entry.modelId}
+                  kind="action"
+                  onClick={() => openEdit(entry)}
+                  title={<span className="font-mono">{entry.modelId}</span>}
+                  value="编辑"
+                />
+              ))}
+            </PageRows>
+          )}
+        </div>
       </PageSection>
+
+      <ContextPolicyDialog
+        catalogModels={catalogModels}
+        contextWindowRaw={contextWindowRaw}
+        editing={editing}
+        modelId={modelId}
+        onOpenChange={setDialogOpen}
+        open={dialogOpen}
+        setContextWindowRaw={setContextWindowRaw}
+        setModelId={setModelId}
+        setSummaryThresholdRaw={setSummaryThresholdRaw}
+        summaryThresholdRaw={summaryThresholdRaw}
+      />
     </div>
   );
 }

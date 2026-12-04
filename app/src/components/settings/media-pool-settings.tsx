@@ -1,15 +1,25 @@
 import {
   IconMovie,
-  IconPencil,
   IconPlus,
-  IconSparkles,
   IconTrash,
 } from "@tabler/icons-react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { PageSection } from "@/components/layout/page-shell";
-import { useAsyncAction } from "@/components/ui/async-action";
+import {
+  PageEmpty,
+  PageRows,
+  PageSection,
+  PageSkeleton,
+} from "@/components/layout/page-shell";
+import { useMutationFeedback } from "@/components/ui/async-action";
 import { Button } from "@/components/ui/button";
+import { confirmDialog } from "@/components/ui/confirm";
+import {
+  Field,
+  FieldDescription,
+  FieldError,
+  FieldLabel,
+} from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -18,14 +28,15 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { ErrorCard } from "@/components/ui/skyglass";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
+import { toast } from "@/components/ui/toast";
 import {
-  createMediaPoolEntry,
-  deleteMediaPoolEntry,
-  mediaPoolKeys,
+  createMediaPoolEntryMutationOptions,
+  deleteMediaPoolEntryMutationOptions,
   mediaPoolQueryOptions,
-  updateMediaPoolEntry,
+  updateMediaPoolEntryMutationOptions,
 } from "@/lib/media-pool";
 import {
   EMPTY_MEDIA_PARAM_SCHEMA,
@@ -40,6 +51,12 @@ import {
   type MediaPoolProvider,
   normalizeMediaParamSchema,
 } from "../../../../shared/media-pool";
+import {
+  SecretInput,
+  SettingsDialog,
+  SettingsRow,
+  StatusPill,
+} from "./settings-primitives";
 
 type DraftForm = {
   id: string | null;
@@ -50,7 +67,7 @@ type DraftForm = {
   model: string;
   costHint: string;
   styleTagsText: string;
-  maxReferenceImages: number;
+  maxReferenceImagesRaw: string;
   paramSchemaText: string;
   enabled: boolean;
   apiKey: string;
@@ -70,7 +87,7 @@ function emptyDraft(): DraftForm {
     model: "gpt-image-1",
     costHint: "",
     styleTagsText: "",
-    maxReferenceImages: 4,
+    maxReferenceImagesRaw: "4",
     paramSchemaText: DEFAULT_SCHEMA_JSON,
     enabled: true,
     apiKey: "",
@@ -89,7 +106,7 @@ function draftFromEntry(entry: MediaPoolModelEntry): DraftForm {
     model: entry.model,
     costHint: entry.costHint,
     styleTagsText: entry.styleTags.join(", "),
-    maxReferenceImages: entry.maxReferenceImages,
+    maxReferenceImagesRaw: String(entry.maxReferenceImages),
     paramSchemaText: JSON.stringify(entry.paramSchema, null, 2),
     enabled: entry.enabled,
     apiKey: "",
@@ -119,103 +136,428 @@ function parseSchemaDraft(
   }
 }
 
+function parseReferenceCount(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return 0;
+  const parsed = Number(trimmed);
+  if (
+    !Number.isInteger(parsed) ||
+    parsed < 0 ||
+    parsed > MAX_MEDIA_REFERENCE_IMAGES
+  ) {
+    return null;
+  }
+  return parsed;
+}
+
+function MediaPoolEntryDialog({
+  open,
+  onOpenChange,
+  form,
+  setForm,
+  baseline,
+  formError,
+  setFormError,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  form: DraftForm;
+  setForm: React.Dispatch<React.SetStateAction<DraftForm>>;
+  baseline: DraftForm;
+  formError: string | null;
+  setFormError: (msg: string | null) => void;
+}) {
+  const queryClient = useQueryClient();
+
+  const createMutation = useMutation(
+    createMediaPoolEntryMutationOptions(queryClient),
+  );
+  const updateMutation = useMutation(
+    updateMediaPoolEntryMutationOptions(queryClient),
+  );
+  const deleteMutation = useMutation(
+    deleteMediaPoolEntryMutationOptions(queryClient),
+  );
+  const activeSave = form.id ? updateMutation : createMutation;
+  const saveState = useMutationFeedback(activeSave);
+
+  const dirty =
+    form.label !== baseline.label ||
+    form.capability !== baseline.capability ||
+    form.provider !== baseline.provider ||
+    form.baseUrl !== baseline.baseUrl ||
+    form.model !== baseline.model ||
+    form.costHint !== baseline.costHint ||
+    form.styleTagsText !== baseline.styleTagsText ||
+    form.maxReferenceImagesRaw !== baseline.maxReferenceImagesRaw ||
+    form.paramSchemaText !== baseline.paramSchemaText ||
+    form.enabled !== baseline.enabled ||
+    form.apiKey !== "";
+
+  const schemaCheck = parseSchemaDraft(form.paramSchemaText);
+  const refCount = parseReferenceCount(form.maxReferenceImagesRaw);
+  const canSubmit = Boolean(
+    form.label.trim() &&
+      /^https?:\/\/\S+/.test(form.baseUrl.trim()) &&
+      form.model.trim() &&
+      schemaCheck.ok &&
+      refCount !== null,
+  );
+
+  async function submit() {
+    setFormError(null);
+    if (!schemaCheck.ok) {
+      setFormError(schemaCheck.message);
+      return;
+    }
+    if (refCount === null) {
+      setFormError(`最大参考图数量须为 0 到 ${MAX_MEDIA_REFERENCE_IMAGES} 的整数。`);
+      return;
+    }
+    const styleTags = form.styleTagsText
+      .split(/[,，\n]/)
+      .map((item) => item.trim())
+      .filter(Boolean);
+    const payload = {
+      label: form.label.trim(),
+      capability: form.capability,
+      provider: form.provider,
+      baseUrl: form.baseUrl.trim(),
+      model: form.model.trim(),
+      costHint: form.costHint.trim(),
+      styleTags,
+      maxReferenceImages: refCount,
+      paramSchema: schemaCheck.schema,
+      enabled: form.enabled,
+      ...(form.apiKey.trim() ? { apiKey: form.apiKey.trim() } : {}),
+    };
+
+    try {
+      if (form.id) {
+        await updateMutation.mutateAsync({ id: form.id, input: payload });
+      } else {
+        await createMutation.mutateAsync(payload);
+      }
+      toast.success(form.id ? "已更新模型池条目" : "已添加模型池条目");
+      onOpenChange(false);
+    } catch (error) {
+      const msg =
+        error instanceof Error ? error.message : "保存模型池条目失败。";
+      setFormError(msg);
+    }
+  }
+
+  async function remove() {
+    if (!form.id) return;
+    const ok = await confirmDialog({
+      title: `删除模型池条目「${form.label.trim() || form.model}」？`,
+      description: "删除后 AI 将不再从多模态创作池选用此模型。",
+      confirmLabel: "删除",
+      destructive: true,
+    });
+    if (!ok) return;
+    try {
+      await deleteMutation.mutateAsync(form.id);
+      toast.success("已删除模型池条目");
+      onOpenChange(false);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "删除失败，请重试");
+    }
+  }
+
+  return (
+    <SettingsDialog
+      className="sm:max-w-xl"
+      description="配置模型能力、协议、加密密钥与参数透传白名单；更改接口域名或协议将自动清除旧密钥。"
+      dirty={dirty}
+      error={formError}
+      footer={
+        <>
+          {form.id ? (
+            <Button
+              className="mr-auto text-destructive"
+              disabled={deleteMutation.isPending || activeSave.isPending}
+              onClick={() => void remove()}
+              type="button"
+              variant="ghost"
+            >
+              <IconTrash className="size-4" />
+              {"删除条目"}
+            </Button>
+          ) : null}
+          <Button
+            onClick={() => onOpenChange(false)}
+            type="button"
+            variant="ghost"
+          >
+            {"取消"}
+          </Button>
+          <Button
+            data-testid="media-pool-save"
+            disabled={!canSubmit || activeSave.isPending}
+            feedback="save"
+            state={saveState}
+            type="submit"
+          >
+            {"保存条目"}
+          </Button>
+        </>
+      }
+      onOpenChange={onOpenChange}
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (canSubmit && !activeSave.isPending) {
+          void submit();
+        }
+      }}
+      open={open}
+      testId="media-pool-form"
+      title={form.id ? "编辑模型池条目" : "新增模型池条目"}
+    >
+      <div className="space-y-4">
+        <div className="flex items-center justify-between gap-3 rounded-lg bg-muted/40 px-3 py-2">
+          <span className="font-medium text-sm">{"启用此条目"}</span>
+          <Switch
+            aria-label="启用此条目"
+            checked={form.enabled}
+            onCheckedChange={(checked) => setForm({ ...form, enabled: checked })}
+          />
+        </div>
+
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field>
+            <FieldLabel htmlFor="mp-label">{"显示名称"}</FieldLabel>
+            <Input
+              id="mp-label"
+              onChange={(event) =>
+                setForm({ ...form, label: event.target.value })
+              }
+              placeholder="例如：写实高精生图 / Gemini 视频理解"
+              value={form.label}
+            />
+          </Field>
+
+          <Field>
+            <FieldLabel htmlFor="mp-capability">{"能力类型"}</FieldLabel>
+            <Select
+              onValueChange={(value) =>
+                setForm({ ...form, capability: value as MediaCapability })
+              }
+              value={form.capability}
+            >
+              <SelectTrigger className="w-full" id="mp-capability">
+                <SelectValue>
+                  {MEDIA_CAPABILITY_LABELS[form.capability]}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                {MEDIA_CAPABILITIES.map((cap) => (
+                  <SelectItem key={cap} value={cap}>
+                    {MEDIA_CAPABILITY_LABELS[cap]}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </Field>
+
+          <Field>
+            <FieldLabel htmlFor="mp-provider">{"接口协议"}</FieldLabel>
+            <Select
+              onValueChange={(value) =>
+                setForm({ ...form, provider: value as MediaPoolProvider })
+              }
+              value={form.provider}
+            >
+              <SelectTrigger className="w-full" id="mp-provider">
+                <SelectValue>
+                  {MEDIA_PROVIDER_LABELS[form.provider]}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                {MEDIA_POOL_PROVIDERS.map((prov) => (
+                  <SelectItem key={prov} value={prov}>
+                    {MEDIA_PROVIDER_LABELS[prov]}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </Field>
+
+          <Field>
+            <FieldLabel htmlFor="mp-model">{"模型 ID"}</FieldLabel>
+            <Input
+              className="font-mono"
+              id="mp-model"
+              onChange={(event) =>
+                setForm({ ...form, model: event.target.value })
+              }
+              placeholder="例如：gpt-image-1 / gemini-2.5-flash"
+              spellCheck={false}
+              value={form.model}
+            />
+          </Field>
+        </div>
+
+        <Field>
+          <FieldLabel htmlFor="mp-base-url">{"接口地址（Base URL）"}</FieldLabel>
+          <Input
+            className="font-mono"
+            id="mp-base-url"
+            onChange={(event) =>
+              setForm({ ...form, baseUrl: event.target.value })
+            }
+            placeholder="https://api.openai.com/v1"
+            spellCheck={false}
+            value={form.baseUrl}
+          />
+        </Field>
+
+        <div className="grid gap-4 sm:grid-cols-3">
+          <Field>
+            <FieldLabel htmlFor="mp-cost">{"成本提示"}</FieldLabel>
+            <Input
+              id="mp-cost"
+              onChange={(event) =>
+                setForm({ ...form, costHint: event.target.value })
+              }
+              placeholder="约 ¥0.15/张"
+              value={form.costHint}
+            />
+          </Field>
+
+          <Field data-invalid={refCount === null}>
+            <FieldLabel htmlFor="mp-refs">
+              {`最大参考图（0–${MAX_MEDIA_REFERENCE_IMAGES}）`}
+            </FieldLabel>
+            <Input
+              aria-invalid={refCount === null}
+              id="mp-refs"
+              inputMode="numeric"
+              onChange={(event) =>
+                setForm({ ...form, maxReferenceImagesRaw: event.target.value })
+              }
+              value={form.maxReferenceImagesRaw}
+            />
+            {refCount === null ? (
+              <FieldError>{`请输入 0–${MAX_MEDIA_REFERENCE_IMAGES} 的整数`}</FieldError>
+            ) : null}
+          </Field>
+
+          <Field>
+            <FieldLabel htmlFor="mp-tags">{"画风/场景标签"}</FieldLabel>
+            <Input
+              id="mp-tags"
+              onChange={(event) =>
+                setForm({ ...form, styleTagsText: event.target.value })
+              }
+              placeholder="写实, 动漫, 海报"
+              value={form.styleTagsText}
+            />
+          </Field>
+        </div>
+
+        <Field>
+          <FieldLabel htmlFor="mp-api-key">{"API 密钥"}</FieldLabel>
+          <SecretInput
+            className="font-mono"
+            id="mp-api-key"
+            onChange={(event) =>
+              setForm({ ...form, apiKey: event.target.value })
+            }
+            placeholder={
+              form.keySource === "saved"
+                ? `已保存（末四位 ${form.keyHint || "****"}），留空不改`
+                : "粘贴此模型条目的密钥"
+            }
+            value={form.apiKey}
+          />
+          <FieldDescription>
+            {"更换接口域名或协议时，系统将自动丢弃旧密钥以防跨源泄露。"}
+          </FieldDescription>
+        </Field>
+
+        <details className="rounded-lg bg-muted/40 p-3">
+          <summary className="cursor-pointer font-medium text-xs select-none">
+            {"高级：参数透传白名单（paramSchema JSON）"}
+          </summary>
+          <div className="mt-3 space-y-2">
+            <Field>
+              <FieldLabel htmlFor="mp-schema">{"Schema 定义"}</FieldLabel>
+              <Textarea
+                className="min-h-28 font-mono text-xs"
+                id="mp-schema"
+                onChange={(event) =>
+                  setForm({ ...form, paramSchemaText: event.target.value })
+                }
+                rows={5}
+                value={form.paramSchemaText}
+              />
+              <FieldDescription>
+                {schemaCheck.ok
+                  ? "仅允许在 properties 中声明的字段（type/enum/minimum/maximum）透传至上游接口。"
+                  : schemaCheck.message}
+              </FieldDescription>
+            </Field>
+          </div>
+        </details>
+      </div>
+    </SettingsDialog>
+  );
+}
+
 /**
- * 多模态创作模型池管理（设置 → 模型 → 多模态创作模型池）。
- * 支持配置多个生图、多参考图编辑、视频生成与视频理解模型及其 paramSchema 白名单，
- * 让 AI 通过 media_pool_list 按画风、成本与参考图能力自主选型。
+ * 多模态创作模型池管理（挂载于 `/admin/models`）。
  */
 export function MediaPoolSettingsSection() {
   const queryClient = useQueryClient();
   const poolQuery = useQuery(mediaPoolQueryOptions());
-  const [editing, setEditing] = useState<DraftForm | null>(null);
+  const toggleMutation = useMutation(
+    updateMediaPoolEntryMutationOptions(queryClient),
+  );
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [form, setForm] = useState<DraftForm>(() => emptyDraft());
+  const [baseline, setBaseline] = useState<DraftForm>(() => emptyDraft());
   const [formError, setFormError] = useState<string | null>(null);
 
-  const saveAction = useAsyncAction(
-    async () => {
-      if (!editing) return;
-      setFormError(null);
-      const schemaResult = parseSchemaDraft(editing.paramSchemaText);
-      if (!schemaResult.ok) {
-        setFormError(schemaResult.message);
-        throw new Error(schemaResult.message);
-      }
-      const styleTags = editing.styleTagsText
-        .split(/[,，\n]/)
-        .map((item) => item.trim())
-        .filter(Boolean);
-      const payload = {
-        label: editing.label.trim(),
-        capability: editing.capability,
-        provider: editing.provider,
-        baseUrl: editing.baseUrl.trim(),
-        model: editing.model.trim(),
-        costHint: editing.costHint.trim(),
-        styleTags,
-        maxReferenceImages: Math.min(
-          MAX_MEDIA_REFERENCE_IMAGES,
-          Math.max(0, Math.trunc(editing.maxReferenceImages || 0)),
-        ),
-        paramSchema: schemaResult.schema,
-        enabled: editing.enabled,
-        ...(editing.apiKey.trim() ? { apiKey: editing.apiKey.trim() } : {}),
-      };
+  function openCreate() {
+    const fresh = emptyDraft();
+    setBaseline(fresh);
+    setForm(fresh);
+    setFormError(null);
+    setDialogOpen(true);
+  }
 
-      try {
-        if (editing.id) {
-          await updateMediaPoolEntry(editing.id, payload);
-        } else {
-          await createMediaPoolEntry(payload);
-        }
-        await queryClient.invalidateQueries({ queryKey: mediaPoolKeys.all });
-        setEditing(null);
-      } catch (failure) {
-        setFormError(
-          failure instanceof Error ? failure.message : "保存模型池条目失败。",
-        );
-        throw failure;
-      }
-    },
-    { errorToast: false },
-  );
-
-  const deleteAction = useAsyncAction(
-    async (id: string) => {
-      await deleteMediaPoolEntry(id);
-      await queryClient.invalidateQueries({ queryKey: mediaPoolKeys.all });
-      if (editing?.id === id) setEditing(null);
-    },
-    { errorToast: (error) => error.message },
-  );
-
-  const toggleEnabledAction = useAsyncAction(
-    async (entry: MediaPoolModelEntry, nextEnabled: boolean) => {
-      await updateMediaPoolEntry(entry.id, {
-        label: entry.label,
-        capability: entry.capability,
-        provider: entry.provider,
-        baseUrl: entry.baseUrl,
-        model: entry.model,
-        costHint: entry.costHint,
-        styleTags: entry.styleTags,
-        maxReferenceImages: entry.maxReferenceImages,
-        paramSchema: entry.paramSchema,
-        enabled: nextEnabled,
-      });
-      await queryClient.invalidateQueries({ queryKey: mediaPoolKeys.all });
-    },
-    { errorToast: (error) => error.message },
-  );
+  function openEdit(entry: MediaPoolModelEntry) {
+    const draft = draftFromEntry(entry);
+    setBaseline(draft);
+    setForm(draft);
+    setFormError(null);
+    setDialogOpen(true);
+  }
 
   const entries = poolQuery.data ?? [];
-  const schemaCheck = editing
-    ? parseSchemaDraft(editing.paramSchemaText)
-    : null;
-  const canSubmit = Boolean(
-    editing?.label.trim() &&
-      /^https?:\/\/\S+/.test(editing.baseUrl.trim()) &&
-      editing.model.trim() &&
-      schemaCheck?.ok,
-  );
+
+  async function toggleEnabled(entry: MediaPoolModelEntry, nextEnabled: boolean) {
+    try {
+      await toggleMutation.mutateAsync({
+        id: entry.id,
+        input: {
+          label: entry.label,
+          capability: entry.capability,
+          provider: entry.provider,
+          baseUrl: entry.baseUrl,
+          model: entry.model,
+          costHint: entry.costHint,
+          styleTags: entry.styleTags,
+          maxReferenceImages: entry.maxReferenceImages,
+          paramSchema: entry.paramSchema,
+          enabled: nextEnabled,
+        },
+      });
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "切换状态失败");
+    }
+  }
 
   return (
     <div className="media-anchor" id="media-pool">
@@ -223,369 +565,109 @@ export function MediaPoolSettingsSection() {
         action={
           <Button
             data-testid="media-pool-add"
-            onClick={() => {
-              setFormError(null);
-              setEditing(emptyDraft());
-            }}
+            onClick={openCreate}
             size="sm"
             type="button"
             variant="outline"
           >
-            <IconPlus className="size-4" />
+            <IconPlus />
             {"添加模型"}
           </Button>
         }
-        description="配置多个生图、多参考图编辑（最多 10 张）、视频生成与视频理解模型。密钥按条目加密存储，跨源更改接口地址会自动清除旧密钥；AI 可按画风、成本与 paramSchema 白名单自主选型。"
+        description="配置多个生图、多参考图编辑（最多 10 张）、视频生成与视频理解模型；AI 可按画风、成本与参数白名单自主选型。"
         settingItem="models.media-pool"
         title="多模态创作模型池"
       >
         {poolQuery.isPending ? (
-          <p className="text-muted-foreground text-sm" role="status">
-            {"正在加载多模态模型池…"}
-          </p>
+          <PageSkeleton rows={2} />
         ) : poolQuery.error ? (
-          <div className="flex items-center gap-3 text-sm">
-            <span className="text-destructive">
-              {poolQuery.error.message || "无法加载多模态模型池。"}
-            </span>
-            <Button
-              onClick={() => void poolQuery.refetch()}
-              size="sm"
-              type="button"
-              variant="outline"
-            >
-              {"重试"}
-            </Button>
-          </div>
-        ) : entries.length === 0 && !editing ? (
-          <div
-            className="flex flex-col items-start gap-2 rounded-xl border border-dashed border-border/70 p-4 text-sm text-muted-foreground"
-            data-testid="media-pool-empty"
-          >
-            <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
-              <IconSparkles className="size-4" />
-              {"还没有配置多模态模型池条目"}
-            </span>
-            <p>
-              {
-                "添加多个生图、视频生成或视频理解模型后，机器人可通过 media_pool_list 自主选型并支持多参考图与安全参数透传。"
-              }
-            </p>
+          <ErrorCard
+            action={
+              <Button
+                onClick={() => void poolQuery.refetch()}
+                size="sm"
+                type="button"
+                variant="outline"
+              >
+                {"重试"}
+              </Button>
+            }
+            title={poolQuery.error.message || "无法加载多模态模型池"}
+          />
+        ) : entries.length === 0 ? (
+          <div data-testid="media-pool-empty">
+            <PageEmpty>
+              {"还没有配置多模态模型池条目；点击右上角「添加模型」后，机器人可通过 media_pool_list 自主选型。"}
+            </PageEmpty>
           </div>
         ) : (
-          <div className="flex flex-col gap-3" data-testid="media-pool-list">
+          <PageRows data-testid="media-pool-list">
             {entries.map((entry) => {
               const paramCount = Object.keys(
                 entry.paramSchema.properties ?? {},
               ).length;
               return (
-                <div
-                  className="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-border/70 bg-background/50 p-3.5"
-                  data-testid={`media-pool-item-${entry.id}`}
-                  key={entry.id}
-                >
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="inline-flex items-center gap-1 font-medium text-sm">
-                        <IconMovie className="size-4 text-muted-foreground" />
-                        {entry.label}
-                      </span>
-                      <span className="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">
+                <SettingsRow
+                  actions={
+                    <>
+                      <Switch
+                        aria-label={`启用 ${entry.label}`}
+                        checked={entry.enabled}
+                        disabled={toggleMutation.isPending}
+                        onCheckedChange={(checked) =>
+                          void toggleEnabled(entry, checked)
+                        }
+                      />
+                      <Button
+                        aria-label={`编辑 ${entry.label}`}
+                        onClick={() => openEdit(entry)}
+                        size="sm"
+                        type="button"
+                        variant="ghost"
+                      >
+                        {"编辑"}
+                      </Button>
+                    </>
+                  }
+                  badge={
+                    <>
+                      <StatusPill>
                         {MEDIA_CAPABILITY_LABELS[entry.capability]}
-                      </span>
-                      <span className="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">
+                      </StatusPill>
+                      <StatusPill>
                         {MEDIA_PROVIDER_LABELS[entry.provider]}
-                      </span>
-                      {entry.costHint ? (
-                        <span className="text-xs text-muted-foreground">
-                          {entry.costHint}
-                        </span>
+                      </StatusPill>
+                      {!entry.enabled ? (
+                        <StatusPill tone="neutral">{"已停用"}</StatusPill>
                       ) : null}
-                    </div>
-                    <p className="truncate font-mono text-xs text-muted-foreground">
-                      {`${entry.model} · ${entry.baseUrl}`}
-                    </p>
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                      <span>{`参考图上限：${entry.maxReferenceImages}`}</span>
-                      <span>{`白名单参数：${paramCount} 项`}</span>
-                      <span>
-                        {entry.keySource === "saved"
-                          ? `密钥已加密保存${entry.keyHint ? `（末四位 ${entry.keyHint}）` : ""}`
-                          : "未配置独立密钥"}
-                      </span>
-                      {entry.styleTags.length > 0 ? (
-                        <span>{`标签：${entry.styleTags.join(" / ")}`}</span>
-                      ) : null}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Switch
-                      aria-label={`启用 ${entry.label}`}
-                      checked={entry.enabled}
-                      onCheckedChange={(checked) =>
-                        void toggleEnabledAction.run(entry, checked)
-                      }
-                    />
-                    <Button
-                      aria-label={`编辑 ${entry.label}`}
-                      onClick={() => {
-                        setFormError(null);
-                        setEditing(draftFromEntry(entry));
-                      }}
-                      size="sm"
-                      type="button"
-                      variant="ghost"
-                    >
-                      <IconPencil className="size-4" />
-                    </Button>
-                    <Button
-                      aria-label={`删除 ${entry.label}`}
-                      onClick={() => void deleteAction.run(entry.id)}
-                      size="sm"
-                      type="button"
-                      variant="ghost"
-                    >
-                      <IconTrash className="size-4" />
-                    </Button>
-                  </div>
-                </div>
+                    </>
+                  }
+                  description={
+                    <span className="font-mono text-xs">
+                      {`${entry.model} · 参考图 ≤ ${entry.maxReferenceImages} · 参数 ${paramCount} 项${entry.costHint ? ` · ${entry.costHint}` : ""}`}
+                    </span>
+                  }
+                  icon={IconMovie}
+                  key={entry.id}
+                  kind="control"
+                  testId={`media-pool-item-${entry.id}`}
+                  title={entry.label}
+                />
               );
             })}
-          </div>
+          </PageRows>
         )}
-
-        {editing ? (
-          <form
-            autoComplete="off"
-            className="mt-4 space-y-3 rounded-xl border border-border bg-background/70 p-4"
-            data-testid="media-pool-form"
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (canSubmit && saveAction.state !== "pending") {
-                void saveAction.run();
-              }
-            }}
-          >
-            <div className="flex items-center justify-between">
-              <h3 className="font-medium text-sm">
-                {editing.id ? "编辑模型池条目" : "新增模型池条目"}
-              </h3>
-              <label className="inline-flex items-center gap-2 text-xs text-muted-foreground">
-                <span>{"启用"}</span>
-                <Switch
-                  checked={editing.enabled}
-                  onCheckedChange={(checked) =>
-                    setEditing({ ...editing, enabled: checked })
-                  }
-                />
-              </label>
-            </div>
-
-            <div className="grid gap-3 sm:grid-cols-2">
-              <label className="im-field" htmlFor="mp-label">
-                <span className="im-field-l">{"显示名称"}</span>
-                <Input
-                  id="mp-label"
-                  onChange={(e) =>
-                    setEditing({ ...editing, label: e.target.value })
-                  }
-                  placeholder="例如：写实高精生图 / Gemini 视频理解"
-                  value={editing.label}
-                />
-              </label>
-              <label className="im-field" htmlFor="mp-capability">
-                <span className="im-field-l">{"能力类型"}</span>
-                <Select
-                  onValueChange={(value) =>
-                    setEditing({
-                      ...editing,
-                      capability: value as MediaCapability,
-                    })
-                  }
-                  value={editing.capability}
-                >
-                  <SelectTrigger className="w-full" id="mp-capability">
-                    <SelectValue>
-                      {MEDIA_CAPABILITY_LABELS[editing.capability]}
-                    </SelectValue>
-                  </SelectTrigger>
-                  <SelectContent>
-                    {MEDIA_CAPABILITIES.map((cap) => (
-                      <SelectItem key={cap} value={cap}>
-                        {MEDIA_CAPABILITY_LABELS[cap]}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </label>
-              <label className="im-field" htmlFor="mp-provider">
-                <span className="im-field-l">{"接口协议"}</span>
-                <Select
-                  onValueChange={(value) =>
-                    setEditing({
-                      ...editing,
-                      provider: value as MediaPoolProvider,
-                    })
-                  }
-                  value={editing.provider}
-                >
-                  <SelectTrigger className="w-full" id="mp-provider">
-                    <SelectValue>
-                      {MEDIA_PROVIDER_LABELS[editing.provider]}
-                    </SelectValue>
-                  </SelectTrigger>
-                  <SelectContent>
-                    {MEDIA_POOL_PROVIDERS.map((prov) => (
-                      <SelectItem key={prov} value={prov}>
-                        {MEDIA_PROVIDER_LABELS[prov]}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </label>
-              <label className="im-field" htmlFor="mp-model">
-                <span className="im-field-l">{"模型 ID"}</span>
-                <Input
-                  className="font-mono"
-                  id="mp-model"
-                  onChange={(e) =>
-                    setEditing({ ...editing, model: e.target.value })
-                  }
-                  placeholder="例如：gpt-image-1 / gemini-2.5-flash"
-                  value={editing.model}
-                />
-              </label>
-            </div>
-
-            <label className="im-field" htmlFor="mp-base-url">
-              <span className="im-field-l">{"接口地址（Base URL）"}</span>
-              <Input
-                className="font-mono"
-                id="mp-base-url"
-                onChange={(e) =>
-                  setEditing({ ...editing, baseUrl: e.target.value })
-                }
-                placeholder="https://api.openai.com/v1"
-                value={editing.baseUrl}
-              />
-            </label>
-
-            <div className="grid gap-3 sm:grid-cols-3">
-              <label className="im-field" htmlFor="mp-cost">
-                <span className="im-field-l">{"成本提示"}</span>
-                <Input
-                  id="mp-cost"
-                  onChange={(e) =>
-                    setEditing({ ...editing, costHint: e.target.value })
-                  }
-                  placeholder="约 ¥0.15/张"
-                  value={editing.costHint}
-                />
-              </label>
-              <label className="im-field" htmlFor="mp-refs">
-                <span className="im-field-l">{`最大参考图（0–${MAX_MEDIA_REFERENCE_IMAGES}）`}</span>
-                <Input
-                  id="mp-refs"
-                  max={MAX_MEDIA_REFERENCE_IMAGES}
-                  min={0}
-                  onChange={(e) =>
-                    setEditing({
-                      ...editing,
-                      maxReferenceImages: Number(e.target.value) || 0,
-                    })
-                  }
-                  type="number"
-                  value={editing.maxReferenceImages}
-                />
-              </label>
-              <label className="im-field" htmlFor="mp-tags">
-                <span className="im-field-l">{"画风/场景标签"}</span>
-                <Input
-                  id="mp-tags"
-                  onChange={(e) =>
-                    setEditing({ ...editing, styleTagsText: e.target.value })
-                  }
-                  placeholder="写实, 动漫, 海报"
-                  value={editing.styleTagsText}
-                />
-              </label>
-            </div>
-
-            <label className="im-field" htmlFor="mp-api-key">
-              <span className="im-field-l">
-                {"API 密钥（AES-256-GCM 加密）"}
-              </span>
-              <Input
-                autoComplete="new-password"
-                className="font-mono"
-                data-1p-ignore
-                id="mp-api-key"
-                onChange={(e) =>
-                  setEditing({ ...editing, apiKey: e.target.value })
-                }
-                placeholder={
-                  editing.keySource === "saved"
-                    ? `已保存（末四位 ${editing.keyHint || "****"}），留空不改`
-                    : "粘贴此模型条目的密钥"
-                }
-                type="password"
-                value={editing.apiKey}
-              />
-              <span className="im-field-h">
-                {"更换接口域名或协议时，系统将自动丢弃旧密钥以防跨源泄露。"}
-              </span>
-            </label>
-
-            <label className="im-field" htmlFor="mp-schema">
-              <span className="im-field-l">
-                {"参数透传白名单（paramSchema JSON）"}
-              </span>
-              <Textarea
-                className="min-h-28 font-mono text-xs"
-                id="mp-schema"
-                onChange={(e) =>
-                  setEditing({ ...editing, paramSchemaText: e.target.value })
-                }
-                rows={5}
-                value={editing.paramSchemaText}
-              />
-              <span className="im-field-h">
-                {schemaCheck && !schemaCheck.ok
-                  ? schemaCheck.message
-                  : "仅允许在 properties 中声明的字段（type/enum/minimum/maximum）透传至上游接口。"}
-              </span>
-            </label>
-
-            {formError ? (
-              <p className="text-destructive text-sm" role="alert">
-                {formError}
-              </p>
-            ) : null}
-
-            <div className="flex items-center justify-end gap-2">
-              <Button
-                onClick={() => {
-                  setFormError(null);
-                  setEditing(null);
-                }}
-                type="button"
-                variant="outline"
-              >
-                {"取消"}
-              </Button>
-              <Button
-                data-testid="media-pool-save"
-                disabled={!canSubmit}
-                feedback="save"
-                state={saveAction.state}
-                type="submit"
-              >
-                {"保存条目"}
-              </Button>
-            </div>
-          </form>
-        ) : null}
       </PageSection>
+
+      <MediaPoolEntryDialog
+        baseline={baseline}
+        form={form}
+        formError={formError}
+        onOpenChange={setDialogOpen}
+        open={dialogOpen}
+        setForm={setForm}
+        setFormError={setFormError}
+      />
     </div>
   );
 }

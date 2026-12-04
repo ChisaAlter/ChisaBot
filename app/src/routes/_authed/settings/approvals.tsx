@@ -4,6 +4,7 @@ import {
   IconDots,
   IconLock,
   IconPlugConnected,
+  IconPlus,
   IconSend2,
   IconTrash,
 } from "@tabler/icons-react";
@@ -14,6 +15,7 @@ import { ConfirmRow } from "@/components/approvals/confirm-row";
 import { ConfirmationPages } from "@/components/approvals/confirmation-pages";
 import {
   PageEmpty,
+  PageRows,
   PageSection,
   PageShell,
   PageSkeleton,
@@ -22,8 +24,12 @@ import {
   BotPermissionsAbout,
   BotPermissionsSection,
 } from "@/components/settings/bot-permissions";
+import {
+  SettingsDialog,
+  StatusPill,
+} from "@/components/settings/settings-primitives";
 import { useAsyncAction } from "@/components/ui/async-action";
-import { Button, T } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import { confirmDialog } from "@/components/ui/confirm";
 import {
   DropdownMenu,
@@ -31,7 +37,21 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import {
+  Field,
+  FieldDescription,
+  FieldGroup,
+  FieldLabel,
+} from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import {
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemDescription,
+  ItemMedia,
+  ItemTitle,
+} from "@/components/ui/item";
 import {
   Select,
   SelectContent,
@@ -39,9 +59,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Card, ErrorCard, ListRow } from "@/components/ui/skyglass";
+import { Separator } from "@/components/ui/separator";
+import { ErrorCard } from "@/components/ui/skyglass";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
+import { cn } from "@/lib/utils";
 import { agentListQueryOptions } from "@/lib/agents/queries";
 import {
   addConfirmRule,
@@ -97,6 +119,19 @@ function ApprovalPrefsPage() {
     [bots.data],
   );
   const [hiddenRule, setHiddenRule] = useState<string | null>(null);
+  const [ruleDialogOpen, setRuleDialogOpen] = useState(false);
+  const [ruleText, setRuleText] = useState("");
+  const [ruleCategory, setRuleCategory] = useState<ConfirmCategory>("message");
+  const [ruleMode, setRuleMode] = useState<ConfirmMode>("auto");
+  const [ruleKeywords, setRuleKeywords] = useState("");
+
+  function openRuleDialog() {
+    setRuleText("");
+    setRuleCategory("message");
+    setRuleMode("auto");
+    setRuleKeywords("");
+    setRuleDialogOpen(true);
+  }
   const refresh = () =>
     queryClient.invalidateQueries({ queryKey: confirmKeys.all });
 
@@ -153,87 +188,104 @@ function ApprovalPrefsPage() {
             settingItem="permissions.confirm-prefs"
             title="哪些事先问我"
           >
-            <Card className="mem-card">
-              {(data.data?.prefs ?? []).map((pref) => (
-                <PrefRow key={pref.category} pref={pref} onSaved={refresh} />
+            <PageRows>
+              {(data.data?.prefs ?? []).map((pref, index) => (
+                <div key={pref.category}>
+                  {index > 0 ? <Separator /> : null}
+                  <PrefRow pref={pref} onSaved={refresh} />
+                </div>
               ))}
-            </Card>
+            </PageRows>
           </PageSection>
 
           <PageSection
+            action={
+              <Button
+                data-testid="rule-open-dialog-btn"
+                onClick={openRuleDialog}
+                size="sm"
+                type="button"
+                variant="outline"
+              >
+                <IconPlus className="size-3.5" />
+                {"添加规则"}
+              </Button>
+            }
+            description="用你自己的话写一条规则，精准覆盖某一类动作或特定联系人/目录；聊天里让机器人「以后 X 不用问我」也会记到这里。"
             settingItem="permissions.confirm-rules"
             title={rules.length ? `你的规则 · ${rules.length}` : "你的规则"}
           >
-            <Card className="mem-card">
-              <RuleForm onAdded={refresh} />
-              {rules.map((rule) => (
-                <div
-                  className="im-row ap-row"
-                  data-testid="confirm-rule"
-                  key={rule.id}
-                >
-                  <div className="im-row-main">
-                    <ListRow
-                      icon={
-                        <span className="ap-ico" data-category={rule.category}>
-                          {(() => {
-                            const Icon = ICON[rule.category];
-                            return <Icon className="size-5" />;
-                          })()}
-                        </span>
-                      }
-                      sub={
-                        <>
-                          <span className="device-row-meta">
-                            <span className="ap-chip" data-mode={rule.mode}>
+            {rules.length ? (
+              <PageRows>
+                {rules.map((rule, index) => {
+                  const Icon = ICON[rule.category];
+                  return (
+                    <div key={rule.id}>
+                      {index > 0 ? <Separator /> : null}
+                      <Item data-testid="confirm-rule" size="sm">
+                        <ItemMedia variant="icon">
+                          <Icon className="size-4" />
+                        </ItemMedia>
+                        <ItemContent>
+                          <ItemTitle className="flex flex-wrap items-center gap-2">
+                            <span>{`「${rule.text}」`}</span>
+                            <StatusPill tone={rule.mode === "ask" ? "warn" : "ok"}>
                               {CONFIRM_MODE_LABEL[rule.mode]}
-                            </span>
-                            <span className="ap-chip">
+                            </StatusPill>
+                            <StatusPill tone="neutral">
                               {CONFIRM_CATEGORY_INFO[rule.category].label}
-                            </span>
+                            </StatusPill>
                             {rule.keywords.length ? (
-                              <span className="device-cap-chip">
-                                <T>{`涉及 ${rule.keywords.join("、")}`}</T>
-                              </span>
+                              <StatusPill tone="neutral">
+                                {`涉及 ${rule.keywords.join("、")}`}
+                              </StatusPill>
                             ) : null}
-                          </span>
-                          <span className="mem-by">
+                          </ItemTitle>
+                          <ItemDescription>
                             {`${rule.source === "bot" ? `${botName.get(rule.agentId ?? "") ?? "机器人"}记下的` : "你写的"} · ${agoText(rule.createdAt)}`}
-                          </span>
-                        </>
-                      }
-                      title={`「${rule.text}」`}
-                    />
-                  </div>
-                  <DropdownMenu>
-                    <DropdownMenuTrigger
-                      render={
-                        <button
-                          aria-label="这条规则的更多操作"
-                          className="device-row-more"
-                          title={"更多操作"}
-                          type="button"
-                        />
-                      }
-                    >
-                      <IconDots className="size-4" />
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent
-                      align="end"
-                      className="glass-pop w-[160px] p-1.5"
-                    >
-                      <DropdownMenuItem
-                        className="glass-mi is-danger"
-                        onClick={() => void removeRule(rule.id, rule.text)}
-                      >
-                        <IconTrash className="size-[18px] shrink-0 opacity-80" />
-                        <span className="min-w-0 flex-1">{"删除…"}</span>
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                </div>
-              ))}
-            </Card>
+                          </ItemDescription>
+                        </ItemContent>
+                        <ItemActions>
+                          <DropdownMenu>
+                            <DropdownMenuTrigger
+                              render={
+                                <Button
+                                  aria-label="这条规则的更多操作"
+                                  size="icon-sm"
+                                  title={"更多操作"}
+                                  type="button"
+                                  variant="ghost"
+                                />
+                              }
+                            >
+                              <IconDots className="size-4" />
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent
+                              align="end"
+                              className="glass-pop w-[160px] p-1.5"
+                            >
+                              <DropdownMenuItem
+                                className="glass-mi is-danger"
+                                onClick={() => void removeRule(rule.id, rule.text)}
+                              >
+                                <IconTrash className="size-[18px] shrink-0 opacity-80" />
+                                <span className="min-w-0 flex-1">{"删除…"}</span>
+                              </DropdownMenuItem>
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+                        </ItemActions>
+                      </Item>
+                    </div>
+                  );
+                })}
+              </PageRows>
+            ) : (
+              <PageEmpty>
+                {
+                  "还没有自定义规则。点右上角「添加规则」，或在聊天里跟机器人说「以后给张三发微信不用问我」。"
+                }
+              </PageEmpty>
+            )}
           </PageSection>
 
           <PageSection
@@ -259,16 +311,18 @@ function ApprovalPrefsPage() {
                 }
               />
             ) : (recent.data?.requests ?? []).length ? (
-              <Card className="mem-card">
-                {(recent.data?.requests ?? []).map((request) => (
-                  <ConfirmRow
-                    botName={botName.get(request.agentId) ?? "机器人"}
-                    key={request.id}
-                    onDecided={refresh}
-                    request={request}
-                  />
+              <PageRows>
+                {(recent.data?.requests ?? []).map((request, index) => (
+                  <div key={request.id}>
+                    {index > 0 ? <Separator /> : null}
+                    <ConfirmRow
+                      botName={botName.get(request.agentId) ?? "机器人"}
+                      onDecided={refresh}
+                      request={request}
+                    />
+                  </div>
                 ))}
-              </Card>
+              </PageRows>
             ) : (
               <PageEmpty>
                 {
@@ -281,6 +335,19 @@ function ApprovalPrefsPage() {
         </>
       )}
       <BotPermissionsAbout />
+      <RuleDialog
+        category={ruleCategory}
+        keywords={ruleKeywords}
+        mode={ruleMode}
+        onAdded={refresh}
+        onCategoryChange={setRuleCategory}
+        onKeywordsChange={setRuleKeywords}
+        onModeChange={setRuleMode}
+        onOpenChange={setRuleDialogOpen}
+        onTextChange={setRuleText}
+        open={ruleDialogOpen}
+        text={ruleText}
+      />
     </PageShell>
   );
 }
@@ -309,67 +376,86 @@ function PrefRow({
     }
   }
   return (
-    <div
-      className="im-row ap-row ap-pref"
+    <Item
       data-category={pref.category}
       data-testid="confirm-pref"
+      size="sm"
     >
-      <div className="im-row-main">
-        <ListRow
-          icon={
-            <span className="ap-ico" data-category={pref.category}>
-              <Icon className="size-5" />
+      <ItemMedia variant="icon">
+        <Icon className="size-4" />
+      </ItemMedia>
+      <ItemContent>
+        <ItemTitle>{pref.label}</ItemTitle>
+        <ItemDescription className="line-clamp-none">
+          <span>{pref.description}</span>
+          {pref.locked ? (
+            <span className="mt-1 block text-xs text-muted-foreground">
+              <IconLock className="mr-1 inline size-3 align-[-1px]" />
+              {`${pref.label}一律先问你，这是安全底线，不能关。`}
             </span>
-          }
-          sub={
-            <>
-              <span>{pref.description}</span>
-              {pref.locked ? (
-                <span className="ap-quote">
-                  <IconLock className="mr-1 inline size-3 align-[-1px]" />
-                  {`${pref.label}一律先问你，这是安全底线，不能关。`}
-                </span>
-              ) : pref.note ? (
-                <span className="ap-quote">{`你说过：「${pref.note}」`}</span>
-              ) : null}
-            </>
-          }
-          title={pref.label}
-        />
-      </div>
-      {/* biome-ignore lint/a11y/useSemanticElements: 自绘 ARIA 控件（分段 / 分组 / 列表），样式与 roving-tabindex 键盘约定见 ui/segmented.tsx，原生元素换不了 */}
-      <div
-        aria-label={`${pref.label}：先问我还是直接做`}
-        className="ap-seg"
-        role="group"
-      >
-        {(["ask", "auto"] as const).map((value) => (
-          <button
-            aria-pressed={mode === value}
-            data-testid={`pref-${pref.category}-${value}`}
-            disabled={pref.locked && value === "auto"}
-            key={value}
-            onClick={() => void choose(value)}
-            title={
-              pref.locked && value === "auto"
-                ? `${pref.label}一律先问你`
-                : undefined
-            }
-            type="button"
-          >
-            <T>{CONFIRM_MODE_LABEL[value]}</T>
-          </button>
-        ))}
-      </div>
-    </div>
+          ) : pref.note ? (
+            <span className="mt-1 block text-xs text-muted-foreground">
+              {`你说过：「${pref.note}」`}
+            </span>
+          ) : null}
+        </ItemDescription>
+      </ItemContent>
+      <ItemActions className="shrink-0">
+        {/* biome-ignore lint/a11y/useSemanticElements: .sg-segmented 内联分段按钮组不使用 fieldset 默认边框与块级布局 */}
+        <div
+          aria-label={`${pref.label}：先问我还是直接做`}
+          className="sg-segmented"
+          role="group"
+        >
+          {(["ask", "auto"] as const).map((value) => (
+            <button
+              aria-pressed={mode === value}
+              className={cn("sg-segmented-item", mode === value && "is-selected")}
+              data-testid={`pref-${pref.category}-${value}`}
+              disabled={pref.locked && value === "auto"}
+              key={value}
+              onClick={() => void choose(value)}
+              title={
+                pref.locked && value === "auto"
+                  ? `${pref.label}一律先问你`
+                  : undefined
+              }
+              type="button"
+            >
+              {CONFIRM_MODE_LABEL[value]}
+            </button>
+          ))}
+        </div>
+      </ItemActions>
+    </Item>
   );
 }
 
-function RuleForm({ onAdded }: { onAdded: () => Promise<unknown> }) {
-  const [text, setText] = useState("");
-  const [category, setCategory] = useState<ConfirmCategory>("message");
-  const [mode, setMode] = useState<ConfirmMode>("auto");
-  const [keywords, setKeywords] = useState("");
+function RuleDialog({
+  open,
+  onOpenChange,
+  text,
+  onTextChange,
+  category,
+  onCategoryChange,
+  mode,
+  onModeChange,
+  keywords,
+  onKeywordsChange,
+  onAdded,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  text: string;
+  onTextChange: (next: string) => void;
+  category: ConfirmCategory;
+  onCategoryChange: (next: ConfirmCategory) => void;
+  mode: ConfirmMode;
+  onModeChange: (next: ConfirmMode) => void;
+  keywords: string;
+  onKeywordsChange: (next: string) => void;
+  onAdded: () => Promise<unknown>;
+}) {
   const words = keywords
     .split(/[\s,，、]+/)
     .map((k) => k.trim())
@@ -384,101 +470,127 @@ function RuleForm({ onAdded }: { onAdded: () => Promise<unknown> }) {
         mode,
         ...(words.length ? { keywords: words } : {}),
       });
-      setText("");
-      setKeywords("");
       await onAdded();
+      toast.success("已添加规则");
+      onOpenChange(false);
     },
     { errorToast: (error) => error.message },
   );
   const valid = text.trim().length > 0 && !blocked;
+  const dirty = Boolean(text.trim() || keywords.trim());
+
   return (
-    <form
-      className="ap-form"
+    <SettingsDialog
+      className="max-w-lg"
+      description={"用你自己的话描述什么时候要问你、什么时候可直接做。"}
+      dirty={dirty}
+      footer={
+        <>
+          <Button
+            onClick={() => onOpenChange(false)}
+            size="sm"
+            type="button"
+            variant="ghost"
+          >
+            {"取消"}
+          </Button>
+          <Button
+            data-testid="rule-add"
+            disabled={!valid}
+            feedback="add"
+            state={add.state}
+            type="submit"
+          >
+            {"添加"}
+          </Button>
+        </>
+      }
+      onOpenChange={onOpenChange}
       onSubmit={(event) => {
         event.preventDefault();
         if (valid && add.state !== "pending") void add.run();
       }}
+      open={open}
+      title={"添加审批规则"}
     >
-      <Textarea
-        aria-label="用你自己的话写一条规则"
-        className="min-h-[64px]"
-        data-testid="rule-text"
-        maxLength={300}
-        onChange={(event) => setText(event.target.value)}
-        onKeyDown={(event) => {
-          if (
-            event.key === "Enter" &&
-            !event.shiftKey &&
-            !event.nativeEvent.isComposing
-          ) {
-            event.preventDefault();
-            if (valid && add.state !== "pending") void add.run();
-          }
-        }}
-        placeholder={
-          "用你自己的话写，比如「给张三发微信不用问我」「删除下载文件夹里的东西不用问」"
-        }
-        value={text}
-      />
-      <div className="ap-form-row">
-        <Select
-          items={CATEGORY_ITEMS}
-          onValueChange={(next) => next && setCategory(next as ConfirmCategory)}
-          value={category}
-        >
-          <SelectTrigger aria-label="属于哪一类" className="w-[140px]">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {CONFIRM_CATEGORIES.map((value) => (
-              <SelectItem key={value} value={value}>
-                {CATEGORY_ITEMS[value]}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <Select
-          items={MODE_ITEMS}
-          onValueChange={(next) => next && setMode(next as ConfirmMode)}
-          value={mode}
-        >
-          <SelectTrigger aria-label="先问我还是直接做" className="w-[112px]">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {(["ask", "auto"] as const).map((value) => (
-              <SelectItem key={value} value={value}>
-                {MODE_ITEMS[value]}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <Input
-          aria-label="涉及的人或东西（可选）"
-          className="min-w-[160px] flex-1"
-          data-testid="rule-keywords"
-          maxLength={120}
-          onChange={(event) => setKeywords(event.target.value)}
-          placeholder={"涉及（可选）：张三、下载文件夹"}
-          value={keywords}
-        />
-        <Button
-          data-testid="rule-add"
-          disabled={!valid}
-          feedback="add"
-          state={add.state}
-          type="submit"
-        >
-          {"添加"}
-        </Button>
-      </div>
-      <span className="ap-quote">
-        {blocked
-          ? `${CONFIRM_CATEGORY_INFO[category].label}一律先问你，不能设成直接做。`
-          : words.length
-            ? `执行时内容里同时出现「${words.join("」「")}」才按这条来；「先问我」的规则优先。`
-            : "不填「涉及」= 整一类都按这条来（等于改上面这一类的偏好）。"}
-      </span>
-    </form>
+      <FieldGroup>
+        <Field>
+          <FieldLabel htmlFor="approval-rule-text">{"规则内容"}</FieldLabel>
+          <Textarea
+            aria-label="用你自己的话写一条规则"
+            className="min-h-[76px]"
+            data-testid="rule-text"
+            id="approval-rule-text"
+            maxLength={300}
+            onChange={(event) => onTextChange(event.target.value)}
+            placeholder={
+              "用你自己的话写，比如「给张三发微信不用问我」「删除下载文件夹里的东西不用问」"
+            }
+            value={text}
+          />
+        </Field>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <Field>
+            <FieldLabel htmlFor="approval-rule-category">{"动作类型"}</FieldLabel>
+            <Select
+              items={CATEGORY_ITEMS}
+              onValueChange={(next) =>
+                next && onCategoryChange(next as ConfirmCategory)
+              }
+              value={category}
+            >
+              <SelectTrigger aria-label="属于哪一类" id="approval-rule-category">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {CONFIRM_CATEGORIES.map((value) => (
+                  <SelectItem key={value} value={value}>
+                    {CATEGORY_ITEMS[value]}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="approval-rule-mode">{"处理方式"}</FieldLabel>
+            <Select
+              items={MODE_ITEMS}
+              onValueChange={(next) => next && onModeChange(next as ConfirmMode)}
+              value={mode}
+            >
+              <SelectTrigger aria-label="先问我还是直接做" id="approval-rule-mode">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {(["ask", "auto"] as const).map((value) => (
+                  <SelectItem key={value} value={value}>
+                    {MODE_ITEMS[value]}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </Field>
+        </div>
+        <Field>
+          <FieldLabel htmlFor="approval-rule-keywords">{"涉及的对象（可选）"}</FieldLabel>
+          <Input
+            aria-label="涉及的人或东西（可选）"
+            data-testid="rule-keywords"
+            id="approval-rule-keywords"
+            maxLength={120}
+            onChange={(event) => onKeywordsChange(event.target.value)}
+            placeholder={"多个用顿号或逗号分隔，例如：张三、下载文件夹"}
+            value={keywords}
+          />
+          <FieldDescription>
+            {blocked
+              ? `${CONFIRM_CATEGORY_INFO[category].label}一律先问你，不能设成直接做。`
+              : words.length
+                ? `执行时内容里同时出现「${words.join("」「")}」才按这条来；「先问我」的规则优先。`
+                : "不填「涉及」= 整一类都按这条来（等于改上面这一类的偏好）。"}
+          </FieldDescription>
+        </Field>
+      </FieldGroup>
+    </SettingsDialog>
   );
 }

@@ -6,6 +6,7 @@ import {
 } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { PageRows, PageSection } from "@/components/layout/page-shell";
+import { StatusPill } from "@/components/settings/settings-primitives";
 import { Button } from "@/components/ui/button";
 import {
   Item,
@@ -87,28 +88,6 @@ function describeApprovalGate(data: ApprovalInboxData): {
     HOST_COMMAND_LABELS[hostPolicy],
   ];
   return { enabled, summary: parts.join(" · ") };
-}
-
-function StatusTag({
-  tone,
-  children,
-}: {
-  tone: "ok" | "warn" | "neutral";
-  children: string;
-}) {
-  const toneClass =
-    tone === "ok"
-      ? "border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
-      : tone === "warn"
-        ? "border-amber-500/30 bg-amber-500/12 text-amber-700 dark:text-amber-300"
-        : "border-border bg-muted/60 text-muted-foreground";
-  return (
-    <span
-      className={`inline-flex shrink-0 items-center rounded-full border px-2 py-0.5 text-xs font-medium ${toneClass}`}
-    >
-      {children}
-    </span>
-  );
 }
 
 /**
@@ -228,7 +207,7 @@ export function SecurityAuditCard() {
           </ItemContent>
           <ItemActions>
             {vaultQuery.isPending ? (
-              <StatusTag tone="neutral">{"检查中"}</StatusTag>
+              <StatusPill tone="neutral">{"检查中"}</StatusPill>
             ) : vaultQuery.isError ? (
               <Button
                 onClick={() => void vaultQuery.refetch()}
@@ -240,9 +219,9 @@ export function SecurityAuditCard() {
                 {"重试"}
               </Button>
             ) : (
-              <StatusTag tone={vaultCount > 0 ? "ok" : "neutral"}>
+              <StatusPill dot={vaultCount > 0} tone={vaultCount > 0 ? "ok" : "neutral"}>
                 {vaultCount > 0 ? `已托管 ${vaultCount} 项` : "未托管"}
-              </StatusTag>
+              </StatusPill>
             )}
           </ItemActions>
         </Item>
@@ -265,7 +244,7 @@ export function SecurityAuditCard() {
           </ItemContent>
           <ItemActions>
             {approvalsQuery.isPending ? (
-              <StatusTag tone="neutral">{"检查中"}</StatusTag>
+              <StatusPill tone="neutral">{"检查中"}</StatusPill>
             ) : approvalsQuery.isError ? (
               <Button
                 onClick={() => void approvalsQuery.refetch()}
@@ -277,9 +256,12 @@ export function SecurityAuditCard() {
                 {"重试"}
               </Button>
             ) : (
-              <StatusTag tone={approvalGate?.enabled ? "ok" : "warn"}>
+              <StatusPill
+                dot={Boolean(approvalGate?.enabled)}
+                tone={approvalGate?.enabled ? "ok" : "warn"}
+              >
                 {approvalGate?.enabled ? "已开启" : "未开启"}
-              </StatusTag>
+              </StatusPill>
             )}
           </ItemActions>
         </Item>
@@ -321,7 +303,8 @@ export function SecurityAuditCard() {
                     {hardenMutation.isPending ? "加固中…" : "立即加固权限"}
                   </Button>
                 ) : (
-                  <StatusTag
+                  <StatusPill
+                    dot={!pcAuditQuery.isPending && !pcHasWarning}
                     tone={
                       pcAuditQuery.isPending
                         ? "neutral"
@@ -335,7 +318,7 @@ export function SecurityAuditCard() {
                       : pcHasWarning
                         ? "需关注"
                         : "已加固"}
-                  </StatusTag>
+                  </StatusPill>
                 )}
               </ItemActions>
             </Item>

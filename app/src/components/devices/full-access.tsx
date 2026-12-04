@@ -9,14 +9,15 @@ import {
 } from "@tabler/icons-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useRef, useState } from "react";
+import { PageRows } from "@/components/layout/page-shell";
+import { SettingsRow, StatusPill } from "@/components/settings/settings-primitives";
 import { useAsyncAction } from "@/components/ui/async-action";
 import { Button, T } from "@/components/ui/button";
 import { confirmDialog } from "@/components/ui/confirm";
 import { CopyButton } from "@/components/ui/copy-button";
 import { SmoothCollapse } from "@/components/ui/motion-primitives";
 import { useSegmentedKeys } from "@/components/ui/segmented";
-import { Card, SettingRow } from "@/components/ui/skyglass";
-import { Switch } from "@/components/ui/switch";
+import { Separator } from "@/components/ui/separator";
 import { useAbortScope } from "@/hooks";
 import {
   cancelPairing,
@@ -49,17 +50,17 @@ const DURATIONS: Array<{ value: Duration; label: string }> = [
 /** 完全访问徽标（红橙色，闪电图标）：列表行和详情页头用。 */
 export function FullAccessBadge({
   device,
-  size,
+  size: _size,
 }: {
   device: Pick<DeviceView, "fullAccess">;
   size?: "sm";
 }) {
   if (!device.fullAccess) return null;
   return (
-    <span className={cn("device-badge is-full", size === "sm" && "is-sm")}>
+    <StatusPill tone="danger">
       <IconBolt className="size-3" />
-      <T>{"完全访问"}</T>
-    </span>
+      <span>{"完全访问"}</span>
+    </StatusPill>
   );
 }
 
@@ -100,7 +101,7 @@ export function FullAccessCard({ device }: { device: DeviceView }) {
   return (
     <section className="device-section">
       <h2 className="device-section-t">{"完全访问"}</h2>
-      <Card className={cn("full-access-card", on && "is-on")}>
+      <PageRows className={cn("full-access-card", on && "is-on")}>
         <div className="full-access-head">
           <span aria-hidden className="full-access-ic">
             {on ? (
@@ -209,7 +210,7 @@ export function FullAccessCard({ device }: { device: DeviceView }) {
             {"这台设备离线，等它重新连上才能开启完全访问。"}
           </p>
         ) : null}
-      </Card>
+      </PageRows>
     </section>
   );
 }
@@ -360,7 +361,7 @@ export function DeviceActivityPanel({ device }: { device: DeviceView }) {
     <>
       <section className="device-section">
         <h2 className="device-section-t">{`正在运行${running.length ? `（${running.length}）` : ""}`}</h2>
-        <Card>
+        <PageRows>
           {activity.isPending ? (
             <div className="device-job-empty">{"读取中…"}</div>
           ) : !live ? (
@@ -379,29 +380,37 @@ export function DeviceActivityPanel({ device }: { device: DeviceView }) {
             </div>
           )}
           {live?.sessions.length ? (
-            <SettingRow
-              description={live.sessions
-                .map((s) => `${s.name}：${s.cwd}（${s.commands} 条命令）`)
-                .join("；")}
-              title={
-                <span className="device-cap-t">
-                  <IconTerminal2 className="size-4" />
-                  {`命令行会话（${live.sessions.length}）`}
-                </span>
-              }
-            />
+            <>
+              <Separator />
+              <SettingsRow
+                description={live.sessions
+                  .map((s) => `${s.name}：${s.cwd}（${s.commands} 条命令）`)
+                  .join("；")}
+                kind="info"
+                title={
+                  <span className="device-cap-t">
+                    <IconTerminal2 className="size-4" />
+                    {`命令行会话（${live.sessions.length}）`}
+                  </span>
+                }
+              />
+            </>
           ) : null}
           {live?.elevatedHelper ? (
-            <SettingRow
-              description={`启动于 ${new Date(live.elevatedHelper.startedAt).toLocaleTimeString("zh-CN", { hour12: false })}，空闲 30 分钟自动退出`}
-              title="管理员助手运行中"
-            />
+            <>
+              <Separator />
+              <SettingsRow
+                description={`启动于 ${new Date(live.elevatedHelper.startedAt).toLocaleTimeString("zh-CN", { hour12: false })}，空闲 30 分钟自动退出`}
+                kind="info"
+                title="管理员助手运行中"
+              />
+            </>
           ) : null}
-        </Card>
+        </PageRows>
       </section>
       <section className="device-section">
         <h2 className="device-section-t">{"最近的改动"}</h2>
-        <Card>
+        <PageRows>
           {edits.length ? (
             edits.map((entry) => <EditRow entry={entry} key={entry.id} />)
           ) : (
@@ -409,7 +418,7 @@ export function DeviceActivityPanel({ device }: { device: DeviceView }) {
               {"还没有机器人改过这台设备上的文件。"}
             </div>
           )}
-        </Card>
+        </PageRows>
       </section>
     </>
   );
@@ -460,7 +469,7 @@ export function AddServerCard() {
     ? nodeInstallCommand(origin, ticket.code, { fullAccess })
     : "";
   return (
-    <Card className="device-steps pair-card">
+    <PageRows className="device-steps pair-card">
       <div className="pair-card-row">
         <span aria-hidden className="pair-card-ic">
           <IconServer className="size-5" />
@@ -490,15 +499,14 @@ export function AddServerCard() {
             <code className="device-code">{command}</code>
             <CopyButton size="sm" value={command} variant="ghost" />
           </div>
-          <SettingRow
+          <SettingsRow
+            checked={fullAccess}
             description="允许以后在网页上为这台服务器打开「完全访问」。关掉时，即使网页上打开，服务器也会立刻拒绝。"
+            kind="toggle"
+            onCheckedChange={(value) => setFullAccess(value)}
+            switchLabel="允许完全访问"
             title="允许完全访问"
-          >
-            <Switch
-              checked={fullAccess}
-              onCheckedChange={(value) => setFullAccess(value)}
-            />
-          </SettingRow>
+          />
           <p className="node-install-s">
             {`安装码 ${Math.round(ticket.ttlSeconds / 60)} 分钟内有效、只能用一次。用 root 运行 = 系统服务（/opt/chisabot-node），普通用户 = 用户服务（~/.chisabot-node）。只想试试不装服务：命令末尾加 --no-service。`}
           </p>
@@ -512,6 +520,6 @@ export function AddServerCard() {
           </Button>
         </div>
       ) : null}
-    </Card>
+    </PageRows>
   );
 }

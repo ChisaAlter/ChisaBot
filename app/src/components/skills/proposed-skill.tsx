@@ -212,7 +212,7 @@ function PutItOnABot({ slug }: { slug: string }) {
     <Link
       className="mt-2 inline-block text-sm underline underline-offset-4"
       search={{ edit: slug }}
-      to="/skills"
+      to="/settings/skills"
     >
       {"将其放在机器人上"}
     </Link>

@@ -11,6 +11,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -147,144 +148,149 @@ function ScheduleEditor({
       }}
       open
     >
-      <DialogContent className="im-dialog max-w-lg" showCloseButton={!saving}>
+      <DialogContent className="max-w-lg" showCloseButton={!saving}>
         <DialogHeader>
           <DialogTitle>{`编辑「${s.title}」`}</DialogTitle>
           <DialogDescription>{`时间按${scheduleZone(s)}`}</DialogDescription>
         </DialogHeader>
-        <DialogBody className="im-form mt-2">
-          <label className="im-field" htmlFor="sch-edit-title">
-            <span className="im-field-l">{"名字"}</span>
-            <Input
-              disabled={saving}
-              data-testid="sch-edit-title"
-              id="sch-edit-title"
-              maxLength={60}
-              onChange={(e) => set({ title: e.target.value })}
-              value={form.title}
-            />
-          </label>
-          <label className="im-field" htmlFor="sch-edit-repeat">
-            <span className="im-field-l">{"重复"}</span>
-            <Select
-              disabled={saving}
-              onValueChange={(value) =>
-                setForm(
-                  switchRepeat(
-                    form,
-                    value as EditRepeat,
-                    new Date(),
-                    s.timezone,
-                  ),
-                )
-              }
-              value={form.repeat}
-            >
-              <SelectTrigger
-                aria-label={"重复方式"}
-                className="w-full"
-                data-testid="sch-edit-repeat"
-                id="sch-edit-repeat"
-              >
-                <SelectValue>{REPEAT_ZH[form.repeat]}</SelectValue>
-              </SelectTrigger>
-              <SelectContent>
-                {(Object.keys(REPEAT_ZH) as EditRepeat[]).map((key) => (
-                  <SelectItem key={key} value={key}>
-                    {REPEAT_ZH[key]}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </label>
-          {form.repeat === "cron" ? (
-            <label className="im-field" htmlFor="sch-edit-cron">
-              <span className="im-field-l">{"cron 表达式"}</span>
+        <DialogBody className="mt-4">
+          <FieldGroup>
+            <Field>
+              <FieldLabel htmlFor="sch-edit-title">{"名字"}</FieldLabel>
               <Input
                 disabled={saving}
-                className="font-mono"
-                data-testid="sch-edit-cron"
-                id="sch-edit-cron"
-                onChange={(e) => set({ cron: e.target.value })}
-                placeholder="0 */3 * * *"
-                value={form.cron}
+                data-testid="sch-edit-title"
+                id="sch-edit-title"
+                maxLength={60}
+                onChange={(e) => set({ title: e.target.value })}
+                value={form.title}
               />
-              <span className="im-field-h">{`分 时 日 月 周，按${scheduleZone(s)}`}</span>
-            </label>
-          ) : (
-            <label className="im-field" htmlFor="sch-edit-at">
-              <span className="im-field-l">{`时间（${scheduleZone(s)}）`}</span>
-              <Input
-                disabled={saving}
-                data-testid="sch-edit-at"
-                id="sch-edit-at"
-                onChange={(e) => set({ at: e.target.value })}
-                type={form.repeat === "once" ? "datetime-local" : "time"}
-                value={form.at}
-              />
-            </label>
-          )}
-          <label className="im-field" htmlFor="sch-edit-instruction">
-            <span className="im-field-l">{"到点时做什么"}</span>
-            <Textarea
-              disabled={saving}
-              data-testid="sch-edit-instruction"
-              id="sch-edit-instruction"
-              maxLength={4000}
-              onChange={(e) => set({ instruction: e.target.value })}
-              rows={4}
-              value={form.instruction}
-            />
-          </label>
-          {showExecutorSelect ? (
-            <label className="im-field" htmlFor="sch-edit-agent-instance">
-              <span className="im-field-l">{"执行智能体"}</span>
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="sch-edit-repeat">{"重复"}</FieldLabel>
               <Select
                 disabled={saving}
                 onValueChange={(value) =>
-                  set({
-                    agentInstanceId:
-                      !value || value === BOT_EXECUTOR_VALUE ? "" : value,
-                  })
+                  setForm(
+                    switchRepeat(
+                      form,
+                      value as EditRepeat,
+                      new Date(),
+                      s.timezone,
+                    ),
+                  )
                 }
-                value={form.agentInstanceId || BOT_EXECUTOR_VALUE}
+                value={form.repeat}
               >
                 <SelectTrigger
-                  aria-label={"执行智能体"}
+                  aria-label={"重复方式"}
                   className="w-full"
-                  data-testid="sch-edit-agent-instance"
-                  id="sch-edit-agent-instance"
+                  data-testid="sch-edit-repeat"
+                  id="sch-edit-repeat"
                 >
-                  <SelectValue>{currentExecutorLabel}</SelectValue>
+                  <SelectValue>{REPEAT_ZH[form.repeat]}</SelectValue>
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value={BOT_EXECUTOR_VALUE}>
-                    {"由对话机器人处理（默认）"}
-                  </SelectItem>
-                  {selectableInstances.map((inst) => (
-                    <SelectItem key={inst.id} value={inst.id}>
-                      {`${inst.name}（${inst.environmentName}）`}
+                  {(Object.keys(REPEAT_ZH) as EditRepeat[]).map((key) => (
+                    <SelectItem key={key} value={key}>
+                      {REPEAT_ZH[key]}
                     </SelectItem>
                   ))}
-                  {form.agentInstanceId && !selectedInstance ? (
-                    <SelectItem value={form.agentInstanceId}>
-                      {`子代理（${form.agentInstanceId}）`}
-                    </SelectItem>
-                  ) : null}
                 </SelectContent>
               </Select>
-              <span className="im-field-h">
-                {"指定子代理实例后，到点将直接把指令派发给该智能体执行。"}
-              </span>
-            </label>
-          ) : null}
-          {error ? (
-            <p className="img-probe is-bad" role="alert">
-              {error}
-            </p>
-          ) : null}
+            </Field>
+            {form.repeat === "cron" ? (
+              <Field>
+                <FieldLabel htmlFor="sch-edit-cron">{"cron 表达式"}</FieldLabel>
+                <Input
+                  disabled={saving}
+                  className="font-mono"
+                  data-testid="sch-edit-cron"
+                  id="sch-edit-cron"
+                  onChange={(e) => set({ cron: e.target.value })}
+                  placeholder="0 */3 * * *"
+                  value={form.cron}
+                />
+                <FieldDescription>{`分 时 日 月 周，按${scheduleZone(s)}`}</FieldDescription>
+              </Field>
+            ) : (
+              <Field>
+                <FieldLabel htmlFor="sch-edit-at">{`时间（${scheduleZone(s)}）`}</FieldLabel>
+                <Input
+                  disabled={saving}
+                  data-testid="sch-edit-at"
+                  id="sch-edit-at"
+                  onChange={(e) => set({ at: e.target.value })}
+                  type={form.repeat === "once" ? "datetime-local" : "time"}
+                  value={form.at}
+                />
+              </Field>
+            )}
+            <Field>
+              <FieldLabel htmlFor="sch-edit-instruction">{"到点时做什么"}</FieldLabel>
+              <Textarea
+                disabled={saving}
+                data-testid="sch-edit-instruction"
+                id="sch-edit-instruction"
+                maxLength={4000}
+                onChange={(e) => set({ instruction: e.target.value })}
+                rows={4}
+                value={form.instruction}
+              />
+            </Field>
+            {showExecutorSelect ? (
+              <Field>
+                <FieldLabel htmlFor="sch-edit-agent-instance">{"执行智能体"}</FieldLabel>
+                <Select
+                  disabled={saving}
+                  onValueChange={(value) =>
+                    set({
+                      agentInstanceId:
+                        !value || value === BOT_EXECUTOR_VALUE ? "" : value,
+                    })
+                  }
+                  value={form.agentInstanceId || BOT_EXECUTOR_VALUE}
+                >
+                  <SelectTrigger
+                    aria-label={"执行智能体"}
+                    className="w-full"
+                    data-testid="sch-edit-agent-instance"
+                    id="sch-edit-agent-instance"
+                  >
+                    <SelectValue>{currentExecutorLabel}</SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={BOT_EXECUTOR_VALUE}>
+                      {"由对话机器人处理（默认）"}
+                    </SelectItem>
+                    {selectableInstances.map((inst) => (
+                      <SelectItem key={inst.id} value={inst.id}>
+                        {`${inst.name}（${inst.environmentName}）`}
+                      </SelectItem>
+                    ))}
+                    {form.agentInstanceId && !selectedInstance ? (
+                      <SelectItem value={form.agentInstanceId}>
+                        {`子代理（${form.agentInstanceId}）`}
+                      </SelectItem>
+                    ) : null}
+                  </SelectContent>
+                </Select>
+                <FieldDescription>
+                  {"指定子代理实例后，到点将直接把指令派发给该智能体执行。"}
+                </FieldDescription>
+              </Field>
+            ) : null}
+            {error ? (
+              <p
+                className="rounded-lg bg-destructive/10 px-3 py-2 text-destructive text-sm"
+                role="alert"
+              >
+                {error}
+              </p>
+            ) : null}
+          </FieldGroup>
         </DialogBody>
-        <DialogFooter>
+        <DialogFooter className="mt-4">
           <Button
             disabled={saving}
             onClick={() => onOpenChange(false)}

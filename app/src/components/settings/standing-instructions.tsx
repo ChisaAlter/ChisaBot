@@ -2,7 +2,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { PageSection, PageSkeleton } from "@/components/layout/page-shell";
 import { Button } from "@/components/ui/button";
-import { SaveBar } from "@/components/ui/skyglass";
+import { ErrorCard, SaveBar } from "@/components/ui/skyglass";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
 import { useUnsavedGuard } from "@/components/ui/unsaved-guard";
@@ -71,9 +71,19 @@ export function StandingInstructions() {
       title={"常驻指令"}
     >
       {stored.isPending ? <PageSkeleton rows={1} tall /> : stored.error ? (
-        <p className="mt-4 text-destructive text-sm" role="alert">
-          {stored.error.message}
-        </p>
+        <ErrorCard
+          action={
+            <Button
+              onClick={() => void stored.refetch()}
+              size="sm"
+              type="button"
+              variant="outline"
+            >
+              {"重试"}
+            </Button>
+          }
+          title={stored.error.message}
+        />
       ) : (
         <div className="mt-4 flex flex-col gap-2">
           <Textarea

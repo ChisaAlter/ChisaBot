@@ -18,6 +18,7 @@ import {
   useBrokeredAccount,
 } from "@/components/plugins/brokered-account-row";
 import { McpEnhancementsCard } from "@/components/settings/app-packages-panel";
+import { SecretInput } from "@/components/settings/settings-primitives";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -1123,7 +1124,7 @@ function RouteComponent() {
                     <FieldLabel htmlFor="client-secret">
                       {"客户端密钥"}
                     </FieldLabel>
-                    <Input
+                    <SecretInput
                       id="client-secret"
                       onChange={(event) =>
                         setClient((c) => ({
@@ -1131,7 +1132,6 @@ function RouteComponent() {
                           clientSecret: event.target.value,
                         }))
                       }
-                      type="password"
                       value={client.clientSecret}
                     />
                   </Field>
@@ -1149,10 +1149,9 @@ function RouteComponent() {
               ) : (
                 <Field>
                   <FieldLabel htmlFor="access-token">{"访问令牌"}</FieldLabel>
-                  <Input
+                  <SecretInput
                     id="access-token"
                     onChange={(event) => setToken(event.target.value)}
-                    type="password"
                     value={token}
                   />
                 </Field>

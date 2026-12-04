@@ -8,6 +8,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { PageRows, PageSection } from "@/components/layout/page-shell";
+import { StatusPill } from "@/components/settings/settings-primitives";
 import { useAsyncAction } from "@/components/ui/async-action";
 import { Button } from "@/components/ui/button";
 import {
@@ -167,13 +168,15 @@ export function ClientUpdateSection() {
             </ItemDescription>
           </ItemContent>
           <ItemActions>
-            <span className="font-mono text-xs text-muted-foreground">
-              {local
-                ? `v${local.version}`
-                : serverVersion
-                  ? `v${serverVersion}`
-                  : "—"}
-            </span>
+            <StatusPill tone={skew ? "warn" : "neutral"}>
+              <span className="font-mono">
+                {local
+                  ? `v${local.version}`
+                  : serverVersion
+                    ? `v${serverVersion}`
+                    : "—"}
+              </span>
+            </StatusPill>
           </ItemActions>
         </Item>
 

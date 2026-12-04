@@ -295,10 +295,11 @@ export function PageSection({
 export function PageRows({
   children,
   className,
+  ...props
 }: {
   children: React.ReactNode;
   className?: string;
-}) {
+} & Omit<React.ComponentPropsWithoutRef<"div">, "children" | "className">) {
   return (
     /*
      * The rows are squared off and the card clips them. `Item` carries `rounded-lg` of its own, which
@@ -312,6 +313,7 @@ export function PageRows({
         className,
       )}
       data-surface="control"
+      {...props}
     >
       {children}
     </div>

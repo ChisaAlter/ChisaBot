@@ -9,6 +9,7 @@ import {
 } from "@/components/layout/page-shell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { ErrorCard } from "@/components/ui/skyglass";
 import { isComposing } from "@/lib/composing";
 import { saveActionPolicyMutationOptions } from "@/lib/computers/mutations";
 import {
@@ -95,9 +96,16 @@ function BoundariesPage() {
   if (unreadable && !policy) {
     return (
       <PageShell title={"权限规则"}>
-        <p className="mt-4 text-destructive text-sm" role="alert">
-          {unreadable}
-        </p>
+        <ErrorCard className="mt-4" title={unreadable} />
+        <div className="mt-3">
+          <Button
+            onClick={() => void stored.refetch()}
+            size="sm"
+            variant="outline"
+          >
+            {"重试"}
+          </Button>
+        </div>
       </PageShell>
     );
   }
@@ -304,17 +312,19 @@ function BoundariesPage() {
         </ul>
       </PageSection>
 
-      <p className="mt-8 text-muted-foreground text-xs">
-        {problem ? (
-          <span className="text-destructive" role="alert">
-            {problem}
-          </span>
-        ) : saved ? (
-          "已保存。它适用于机器人执行的下一个操作。"
-        ) : (
-          "更改适用于任何机器人采取的下一个操作，并被保留：重启会重新应用这里的内容。"
-        )}
-      </p>
+      {problem ? (
+        <ErrorCard
+          className="mt-6"
+          description={problem}
+          title="权限规则保存或验证失败"
+        />
+      ) : (
+        <p className="mt-8 text-muted-foreground text-xs">
+          {saved
+            ? "已保存。它适用于机器人执行的下一个操作。"
+            : "更改适用于任何机器人采取的下一个操作，并被保留：重启会重新应用这里的内容。"}
+        </p>
+      )}
     </PageShell>
   );
 }

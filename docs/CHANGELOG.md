@@ -1,5 +1,7 @@
 ## Unreleased
 
+- **全量设置与管理台架构及界面重设计（`settings-primitives.tsx` · `tab-hash.ts` · 全部 `settings/*` 与 `admin/*` · DESIGN §166）**：收敛全量设置与后台管理页面为 `PageRows`/`Item`/`SettingsRow` + `SettingsTabs`/`SettingsDialog`/`StatusPill`/`SecretInput` 统一体系，清除历史 `.magpie-badge*` / `.device-cap-chip*` / `.mem-card` / `.im-*` 类名与平铺长表单，修复 390px 模型标签裁字与配额周期空值防护，并补齐各波次 UI 与表单门禁回归。零新增数据库迁移。
+
 ## 0.1.214 — 2026-12-04
 
 全端版本 `0.1.214`，Android `versionCode 394`（继续保持 `minSdk = 26` NSH 原生聊天入口与 Release 三架构 ABI 分包）：修复聊天「回到底部」药丸居中跟随、收起左栏零占位同轴悬浮滑出，以及顶栏忙碌状态胶囊文字光学居中与多机器人防挤压（DESIGN §139）。零新增数据库迁移；PC 安装外壳指纹 `7314f9105596bec5` 保持不变（Windows 原地自动更新，无需重装），客户端代码指纹更新为 `7b8da3a3d510c6a5`。

@@ -14,18 +14,11 @@ import {
 } from "@tabler/icons-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
+import { PageRows } from "@/components/layout/page-shell";
+import { SettingsDialog, StatusPill } from "@/components/settings/settings-primitives";
 import { useAsyncAction } from "@/components/ui/async-action";
-import { Button, T } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import { confirmDialog } from "@/components/ui/confirm";
-import {
-  Dialog,
-  DialogBody,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -33,7 +26,16 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import {
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemDescription,
+  ItemMedia,
+  ItemTitle,
+} from "@/components/ui/item";
 import {
   Select,
   SelectContent,
@@ -42,11 +44,10 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Card, ListRow } from "@/components/ui/skyglass";
+import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
-import { useGuardedOpenChange } from "@/components/ui/unsaved-guard";
 import { agentListQueryOptions } from "@/lib/agents/queries";
 import { tryClient } from "@/lib/client";
 import { agoText } from "@/lib/im";
@@ -124,95 +125,107 @@ export function NoteRow({
       note.context?.includes("知识库"),
   );
   const readOnly = Boolean(note.shared && !isAdmin);
-  return (
-    <div className="im-row mem-row">
-      <button
-        className="im-row-main"
-        disabled={readOnly}
-        onClick={readOnly ? undefined : onEdit}
-        type="button"
-      >
-        <ListRow
-          icon={<MemoryKindIcon kind={note.kind} />}
-          sub={
-            <>
-              {body ? (
-                <span className="mem-body">{body.replace(/\n+/g, " · ")}</span>
-              ) : null}
-              <span className="device-row-meta">
-                {note.shared ? (
-                  <span className="device-cap-chip">
-                    <T>{"🌐 公共知识库"}</T>
-                  </span>
-                ) : null}
-                {isKnowledge && !note.shared ? (
-                  <span className="device-cap-chip">
-                    <T>{"📚 个人知识库"}</T>
-                  </span>
-                ) : null}
-                {note.context ? (
-                  <span className="device-cap-chip">
-                    <T>{`情境：${note.context}`}</T>
-                  </span>
-                ) : null}
-                <span className="mem-by">
-                  {note.shared ? (
-                    "管理员共享"
-                  ) : note.author === "bot" ? (
-                    <>
-                      <IconRobot aria-hidden className="size-3.5" />
-                      {botName ?? "机器人"}
-                    </>
-                  ) : (
-                    "你写的"
-                  )}
-                  {` · ${agoText(note.updatedAt)}更新`}
-                </span>
-              </span>
-            </>
-          }
-          title={title}
-        />
-      </button>
-      {readOnly ? (
-        <span className="device-cap-chip shrink-0">
-          <T>{"只读"}</T>
+  const titleNode = (
+    <span className="flex flex-wrap items-center gap-2">
+      <span>{title}</span>
+      {note.shared ? <StatusPill tone="accent">{"🌐 公共知识库"}</StatusPill> : null}
+      {isKnowledge && !note.shared ? (
+        <StatusPill tone="neutral">{"📚 个人知识库"}</StatusPill>
+      ) : null}
+      {note.context ? (
+        <StatusPill tone="neutral">{`情境：${note.context}`}</StatusPill>
+      ) : null}
+    </span>
+  );
+  const descNode = (
+    <>
+      {body ? (
+        <span className="block text-foreground/80">
+          {body.replace(/\n+/g, " · ")}
         </span>
-      ) : (
-        <DropdownMenu>
-          <DropdownMenuTrigger
-            render={
-              <button
-                aria-label={`「${title}」的更多操作`}
-                className="device-row-more"
-                title={"更多操作"}
-                type="button"
-              />
-            }
+      ) : null}
+      <span className="mt-1 inline-flex items-center gap-1 text-xs text-muted-foreground">
+        {note.shared ? (
+          "管理员共享"
+        ) : note.author === "bot" ? (
+          <>
+            <IconRobot aria-hidden className="size-3.5" />
+            {botName ?? "机器人"}
+          </>
+        ) : (
+          "你写的"
+        )}
+        {` · ${agoText(note.updatedAt)}更新`}
+      </span>
+    </>
+  );
+
+  return (
+    <Item size="sm">
+      <ItemMedia>
+        <MemoryKindIcon kind={note.kind} />
+      </ItemMedia>
+      <ItemContent>
+        {readOnly ? (
+          <>
+            <ItemTitle>{titleNode}</ItemTitle>
+            <ItemDescription className="line-clamp-none">
+              {descNode}
+            </ItemDescription>
+          </>
+        ) : (
+          <button
+            className="block w-full rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            onClick={onEdit}
+            type="button"
           >
-            <IconDots className="size-4" />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent
-            align="end"
-            className="glass-pop w-[180px] p-1.5"
-          >
-            <DropdownMenuItem className="glass-mi" onClick={onEdit}>
-              <IconPencil className="size-[18px] shrink-0 opacity-80" />
-              <span className="min-w-0 flex-1">{"编辑…"}</span>
-            </DropdownMenuItem>
-            <DropdownMenuSeparator className="glass-sep" />
-            <DropdownMenuItem className="glass-mi is-danger" onClick={onDelete}>
-              <IconTrash className="size-[18px] shrink-0 opacity-80" />
-              <span className="min-w-0 flex-1">{"删除"}</span>
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-      )}
-    </div>
+            <ItemTitle>{titleNode}</ItemTitle>
+            <ItemDescription className="line-clamp-none">
+              {descNode}
+            </ItemDescription>
+          </button>
+        )}
+      </ItemContent>
+      <ItemActions className="shrink-0">
+        {readOnly ? (
+          <StatusPill tone="neutral">{"只读"}</StatusPill>
+        ) : (
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              render={
+                <Button
+                  aria-label={`「${title}」的更多操作`}
+                  size="icon-sm"
+                  title={"更多操作"}
+                  type="button"
+                  variant="ghost"
+                />
+              }
+            >
+              <IconDots className="size-4" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="end"
+              className="glass-pop w-[180px] p-1.5"
+            >
+              <DropdownMenuItem className="glass-mi" onClick={onEdit}>
+                <IconPencil className="size-[18px] shrink-0 opacity-80" />
+                <span className="min-w-0 flex-1">{"编辑…"}</span>
+              </DropdownMenuItem>
+              <DropdownMenuSeparator className="glass-sep" />
+              <DropdownMenuItem className="glass-mi is-danger" onClick={onDelete}>
+                <IconTrash className="size-[18px] shrink-0 opacity-80" />
+                <span className="min-w-0 flex-1">{"删除"}</span>
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
+      </ItemActions>
+    </Item>
   );
 }
 
-type Form = {
+export type NoteForm = {
   kind: MemoryKind;
   subject: string;
   content: string;
@@ -220,15 +233,17 @@ type Form = {
   shared: boolean;
 };
 
-function initialNoteForm(
+export type NotePreset = {
+  kind?: MemoryKind;
+  subject?: string;
+  context?: string;
+  shared?: boolean;
+};
+
+export function initialNoteForm(
   note: MemoryNoteView | null,
-  preset?: {
-    kind?: MemoryKind;
-    subject?: string;
-    context?: string;
-    shared?: boolean;
-  } | null,
-): Form {
+  preset?: NotePreset | null,
+): NoteForm {
   return note
     ? {
         kind: note.kind,
@@ -250,54 +265,22 @@ export function NoteDialog({
   open,
   note,
   preset,
+  initial,
+  form,
+  onFormChange,
   isAdmin = false,
   onOpenChange,
 }: {
   open: boolean;
   note: MemoryNoteView | null;
-  preset?: {
-    kind?: MemoryKind;
-    subject?: string;
-    context?: string;
-    shared?: boolean;
-  } | null;
+  preset?: NotePreset | null;
+  initial: NoteForm;
+  form: NoteForm;
+  onFormChange: (next: NoteForm) => void;
   isAdmin?: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
-  if (!open) return null;
-  const dialogKey = note
-    ? `edit:${note.id}`
-    : `new:${preset?.kind ?? ""}:${preset?.subject ?? ""}:${preset?.context ?? ""}:${Boolean(preset?.shared)}`;
-  return (
-    <NoteDialogOpen
-      isAdmin={isAdmin}
-      key={dialogKey}
-      note={note}
-      onOpenChange={onOpenChange}
-      preset={preset}
-    />
-  );
-}
-
-function NoteDialogOpen({
-  note,
-  preset,
-  isAdmin,
-  onOpenChange,
-}: {
-  note: MemoryNoteView | null;
-  preset?: {
-    kind?: MemoryKind;
-    subject?: string;
-    context?: string;
-    shared?: boolean;
-  } | null;
-  isAdmin: boolean;
-  onOpenChange: (open: boolean) => void;
-}) {
   const queryClient = useQueryClient();
-  const [initial] = useState<Form>(() => initialNoteForm(note, preset));
-  const [form, setForm] = useState<Form>(initial);
   const needsSubject = SUBJECT_KINDS.includes(form.kind);
   const save = useAsyncAction(
     async () => {
@@ -311,7 +294,7 @@ function NoteDialogOpen({
       if (note) await updateMemoryNote(note.id, input);
       else await createMemoryNote(input);
       await queryClient.invalidateQueries({ queryKey: memoryNoteKeys.all });
-      window.setTimeout(() => onOpenChange(false), 600);
+      onOpenChange(false);
     },
     { errorToast: (error) => error.message },
   );
@@ -321,165 +304,168 @@ function NoteDialogOpen({
   const isKnowledgePreset = Boolean(
     !note && preset?.subject?.startsWith("[知识库]"),
   );
-  /* 写了一半按 Esc / 点外面先确认（审查模块 12 第 3 条）。 */
-  const guardedOpenChange = useGuardedOpenChange(
-    save.state !== "success" && formDirty(initial, form),
-    onOpenChange,
-  );
+  const dirty = open && save.state !== "success" && formDirty(initial, form);
+
   return (
-    <Dialog onOpenChange={guardedOpenChange} open>
-      <DialogContent
-        className="im-dialog max-w-lg"
-        data-testid="memory-note-dialog"
-      >
-        <DialogHeader>
-          <DialogTitle>
-            {note
-              ? "编辑记忆"
-              : isKnowledgePreset
-                ? form.shared
-                  ? "🌐 录入公共知识库"
-                  : "📚 录入个人知识库"
-                : "添加记忆"}
-          </DialogTitle>
-          <DialogDescription>
-            {form.shared
-              ? "公共知识库条目对本实例中所有成员与所有机器人可见（普通成员只读），适合存放团队规范、公共文档与共享参考资料。"
-              : isKnowledgePreset
-                ? "将网页摘录、工作规范、读书笔记或重要参考资料存入知识库，所有机器人均可通过 knowledge_search 检索引用。"
-                : "你的所有机器人都会看到这条（关掉记忆的机器人除外）。"}
-          </DialogDescription>
-        </DialogHeader>
-        <form
-          className="flex min-h-0 flex-1 flex-col"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (valid && save.state !== "pending") void save.run();
-          }}
-        >
-          <DialogBody className="im-form mt-2">
-            <div className="im-grid">
-              <label className="im-field" htmlFor="mem-kind">
-                <span className="im-field-l">{"种类"}</span>
-                <Select
-                  onValueChange={(next) =>
-                    setForm({ ...form, kind: String(next) as MemoryKind })
-                  }
-                  value={form.kind}
-                >
-                  <SelectTrigger className="w-full" id="mem-kind">
-                    <SelectValue>{MEMORY_KIND_LABELS[form.kind]}</SelectValue>
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectGroup>
-                      {MEMORY_KINDS.map((kind) => (
-                        <SelectItem key={kind} value={kind}>
-                          {MEMORY_KIND_LABELS[kind]}
-                        </SelectItem>
-                      ))}
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
-              </label>
-              <label className="im-field" htmlFor="mem-subject">
-                <span className="im-field-l">
-                  {form.kind === "daily" ? "日期" : "主题"}
-                  <span className="im-req">
-                    {needsSubject ? "必填" : "可选"}
-                  </span>
-                </span>
-                <Input
-                  id="mem-subject"
-                  maxLength={80}
-                  onChange={(event) =>
-                    setForm({ ...form, subject: event.target.value })
-                  }
-                  placeholder={
-                    form.kind === "person"
-                      ? "名字或称呼"
-                      : form.kind === "place"
-                        ? "地名"
-                        : form.kind === "project"
-                          ? "项目名"
-                          : form.kind === "daily"
-                            ? "YYYY-MM-DD，留空 = 今天"
-                            : "留空也行"
-                  }
-                  value={form.subject}
-                />
-              </label>
-            </div>
-            <label className="im-field" htmlFor="mem-content">
-              <span className="im-field-l">
-                {"内容"}
-                <span className="im-req">{"必填"}</span>
-              </span>
-              <Textarea
-                id="mem-content"
-                maxLength={4000}
-                onChange={(event) =>
-                  setForm({ ...form, content: event.target.value })
-                }
-                rows={5}
-                value={form.content}
-              />
-            </label>
-            <label className="im-field" htmlFor="mem-context">
-              <span className="im-field-l">
-                {"情境"}
-                <span className="im-req">{"可选"}</span>
-              </span>
-              <Input
-                id="mem-context"
-                maxLength={300}
-                onChange={(event) =>
-                  setForm({ ...form, context: event.target.value })
-                }
-                placeholder={"什么时候成立，比如「工作日在公司午饭」"}
-                value={form.context}
-              />
-            </label>
-            {isAdmin ? (
-              <div className="flex items-center justify-between gap-3 rounded-lg border border-border/60 bg-muted/20 px-3 py-2.5">
-                <div className="min-w-0">
-                  <div className="font-medium text-sm">
-                    {"设为公共知识库（全员共享）"}
-                  </div>
-                  <div className="text-muted-foreground text-xs">
-                    {
-                      "开启后，所有成员的机器人都可检索并引用该条目，普通成员只读。"
-                    }
-                  </div>
-                </div>
-                <Switch
-                  checked={form.shared}
-                  onCheckedChange={(checked) =>
-                    setForm({ ...form, shared: Boolean(checked) })
-                  }
-                />
-              </div>
-            ) : null}
-          </DialogBody>
-          <DialogFooter className="mt-4">
-            <Button
-              onClick={() => onOpenChange(false)}
-              type="button"
-              variant="ghost"
+    <SettingsDialog
+      className="max-w-lg"
+      description={
+        form.shared
+          ? "公共知识库条目对本实例中所有成员与所有机器人可见（普通成员只读），适合存放团队规范、公共文档与共享参考资料。"
+          : isKnowledgePreset
+            ? "将网页摘录、工作规范、读书笔记或重要参考资料存入知识库，所有机器人均可通过 knowledge_search 检索引用。"
+            : "你的所有机器人都会看到这条（关掉记忆的机器人除外）。"
+      }
+      dirty={dirty}
+      footer={
+        <>
+          <Button
+            onClick={() => {
+              save.reset();
+              onOpenChange(false);
+            }}
+            type="button"
+            variant="ghost"
+          >
+            {"取消"}
+          </Button>
+          <Button
+            disabled={!valid}
+            feedback="save"
+            state={save.state}
+            type="submit"
+          >
+            {"保存"}
+          </Button>
+        </>
+      }
+      onOpenChange={(next) => {
+        if (!next) save.reset();
+        onOpenChange(next);
+      }}
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (valid && save.state !== "pending") void save.run();
+      }}
+      open={open}
+      testId="memory-note-dialog"
+      title={
+        note
+          ? "编辑记忆"
+          : isKnowledgePreset
+            ? form.shared
+              ? "🌐 录入公共知识库"
+              : "📚 录入个人知识库"
+            : "添加记忆"
+      }
+    >
+      <FieldGroup>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <Field>
+            <FieldLabel htmlFor="mem-kind">{"种类"}</FieldLabel>
+            <Select
+              onValueChange={(next) =>
+                onFormChange({ ...form, kind: String(next) as MemoryKind })
+              }
+              value={form.kind}
             >
-              {"取消"}
-            </Button>
-            <Button
-              disabled={!valid}
-              feedback="save"
-              state={save.state}
-              type="submit"
-            >
-              {"保存"}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+              <SelectTrigger className="w-full" id="mem-kind">
+                <SelectValue>{MEMORY_KIND_LABELS[form.kind]}</SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                <SelectGroup>
+                  {MEMORY_KINDS.map((kind) => (
+                    <SelectItem key={kind} value={kind}>
+                      {MEMORY_KIND_LABELS[kind]}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="mem-subject">
+              {form.kind === "daily" ? "日期" : "主题"}
+              <span className="ml-1.5 font-normal text-xs text-muted-foreground">
+                {needsSubject ? "必填" : "可选"}
+              </span>
+            </FieldLabel>
+            <Input
+              id="mem-subject"
+              maxLength={80}
+              onChange={(event) =>
+                onFormChange({ ...form, subject: event.target.value })
+              }
+              placeholder={
+                form.kind === "person"
+                  ? "名字或称呼"
+                  : form.kind === "place"
+                    ? "地名"
+                    : form.kind === "project"
+                      ? "项目名"
+                      : form.kind === "daily"
+                        ? "YYYY-MM-DD，留空 = 今天"
+                        : "留空也行"
+              }
+              value={form.subject}
+            />
+          </Field>
+        </div>
+        <Field>
+          <FieldLabel htmlFor="mem-content">
+            {"内容"}
+            <span className="ml-1.5 font-normal text-xs text-muted-foreground">
+              {"必填"}
+            </span>
+          </FieldLabel>
+          <Textarea
+            id="mem-content"
+            maxLength={4000}
+            onChange={(event) =>
+              onFormChange({ ...form, content: event.target.value })
+            }
+            rows={5}
+            value={form.content}
+          />
+        </Field>
+        <Field>
+          <FieldLabel htmlFor="mem-context">
+            {"情境"}
+            <span className="ml-1.5 font-normal text-xs text-muted-foreground">
+              {"可选"}
+            </span>
+          </FieldLabel>
+          <Input
+            id="mem-context"
+            maxLength={300}
+            onChange={(event) =>
+              onFormChange({ ...form, context: event.target.value })
+            }
+            placeholder={"什么时候成立，比如「工作日在公司午饭」"}
+            value={form.context}
+          />
+        </Field>
+        {isAdmin ? (
+          <Item size="sm" variant="muted">
+            <ItemContent>
+              <ItemTitle>{"设为公共知识库（全员共享）"}</ItemTitle>
+              <ItemDescription>
+                {"开启后，所有成员的机器人都可检索并引用该条目，普通成员只读。"}
+              </ItemDescription>
+            </ItemContent>
+            <ItemActions>
+              <Switch
+                aria-label={"设为公共知识库（全员共享）"}
+                checked={form.shared}
+                onCheckedChange={(checked) =>
+                  onFormChange({ ...form, shared: Boolean(checked) })
+                }
+              />
+            </ItemActions>
+          </Item>
+        ) : null}
+      </FieldGroup>
+    </SettingsDialog>
   );
 }
 
@@ -491,39 +477,49 @@ export function MemoryBots({ disabled }: { disabled: ReadonlySet<string> }) {
   const roster = useMemo(() => bots.data ?? [], [bots.data]);
   if (!roster.length) return null;
   return (
-    <Card className="mem-bots">
-      {roster.map((bot) => {
+    <PageRows>
+      {roster.map((bot, index) => {
         const on = local[bot.id] ?? !disabled.has(bot.id);
         return (
-          <div className="mem-bot" key={bot.id}>
-            <span className="min-w-0 flex-1 truncate">{bot.name}</span>
-            <span className="mem-bot-s">
-              {on ? "读写共用记忆" : "不读也不写"}
-            </span>
-            <Switch
-              aria-label={
-                on ? `关掉「${bot.name}」的记忆` : `打开「${bot.name}」的记忆`
-              }
-              checked={on}
-              onCheckedChange={async (next) => {
-                setLocal((current) => ({ ...current, [bot.id]: next }));
-                try {
-                  await setMemoryBot(bot.id, next);
-                  await queryClient.invalidateQueries({
-                    queryKey: memoryNoteKeys.all,
-                  });
-                } catch (error) {
-                  setLocal((current) => ({ ...current, [bot.id]: !next }));
-                  toast.error(
-                    error instanceof Error ? error.message : "保存失败",
-                  );
-                }
-              }}
-            />
+          <div key={bot.id}>
+            {index > 0 ? <Separator /> : null}
+            <Item size="sm">
+              <ItemMedia variant="icon">
+                <IconRobot className="size-4" />
+              </ItemMedia>
+              <ItemContent>
+                <ItemTitle>{bot.name}</ItemTitle>
+                <ItemDescription>
+                  {on ? "读写共用记忆" : "不读也不写"}
+                </ItemDescription>
+              </ItemContent>
+              <ItemActions>
+                <Switch
+                  aria-label={
+                    on ? `关掉「${bot.name}」的记忆` : `打开「${bot.name}」的记忆`
+                  }
+                  checked={on}
+                  onCheckedChange={async (next) => {
+                    setLocal((current) => ({ ...current, [bot.id]: next }));
+                    try {
+                      await setMemoryBot(bot.id, next);
+                      await queryClient.invalidateQueries({
+                        queryKey: memoryNoteKeys.all,
+                      });
+                    } catch (error) {
+                      setLocal((current) => ({ ...current, [bot.id]: !next }));
+                      toast.error(
+                        error instanceof Error ? error.message : "保存失败",
+                      );
+                    }
+                  }}
+                />
+              </ItemActions>
+            </Item>
           </div>
         );
       })}
-    </Card>
+    </PageRows>
   );
 }
 
@@ -793,15 +789,19 @@ export function SearchBox({
   placeholder?: string;
 }) {
   return (
-    <label className="mem-search">
-      <IconSearch aria-hidden className="size-4" />
-      <input
+    <div className="relative min-w-[180px] flex-1 sm:max-w-[240px]">
+      <IconSearch
+        aria-hidden
+        className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
+      />
+      <Input
         aria-label={placeholder}
+        className="pl-8"
         onChange={(event) => onChange(event.target.value)}
         placeholder={placeholder}
         type="search"
         value={value}
       />
-    </label>
+    </div>
   );
 }

@@ -11,14 +11,16 @@ const FALLBACK = "场景路由操作失败，请稍后重试。";
 
 export function saveScenarioRoutingMutationOptions(queryClient: QueryClient) {
   return mutationOptions({
-    mutationFn: (
+    mutationFn: async (
       input: ModelScenarioRoutingConfig,
-    ): Promise<ModelScenarioRoutingConfig> =>
-      client("/api/admin/scenario-routing", "scenario routing config", {
+    ): Promise<ModelScenarioRoutingConfig> => {
+      const response = await client("/api/admin/scenario-routing", {
         method: "PUT",
         body: input,
         fallback: FALLBACK,
-      }),
+      });
+      return (await response.json()) as ModelScenarioRoutingConfig;
+    },
     onSuccess: () =>
       queryClient.invalidateQueries({ queryKey: scenarioRoutingKeys.all }),
   });
@@ -30,14 +32,16 @@ export function saveScenarioRoutingMutationOptions(queryClient: QueryClient) {
  */
 export function dryRunScenarioMutationOptions() {
   return mutationOptions({
-    mutationFn: (input: {
+    mutationFn: async (input: {
       scenario: ModelScenario;
       config?: ModelScenarioRoutingConfig;
-    }): Promise<ScenarioDryRunResult> =>
-      client("/api/admin/scenario-routing/dry-run", "scenario dry-run", {
+    }): Promise<ScenarioDryRunResult> => {
+      const response = await client("/api/admin/scenario-routing/dry-run", {
         method: "POST",
         body: input,
         fallback: FALLBACK,
-      }),
+      });
+      return (await response.json()) as ScenarioDryRunResult;
+    },
   });
 }

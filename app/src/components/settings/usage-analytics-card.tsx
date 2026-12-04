@@ -1,4 +1,4 @@
-import { IconChartBar, IconDownload, IconRefresh } from "@tabler/icons-react";
+import { IconChartBar, IconDownload, IconRefresh, IconX } from "@tabler/icons-react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import {
@@ -6,15 +6,16 @@ import {
   PageSection,
   PageSkeleton,
 } from "@/components/layout/page-shell";
+import {
+  SettingsDialog,
+  SettingsTabs,
+  type SettingsTabItem,
+  StatusPill,
+} from "@/components/settings/settings-primitives";
 import { useAsyncAction } from "@/components/ui/async-action";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { Field, FieldLabel } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
 import { ContentEnter } from "@/components/ui/motion-primitives";
 import { Card, ErrorCard, StatTile } from "@/components/ui/skyglass";
 import { toast } from "@/components/ui/toast";
@@ -34,19 +35,38 @@ type DimensionKey =
   | "byModel"
   | "byKind";
 
-const DIMENSION_LABELS: Record<DimensionKey, string> = {
-  byProvider: "按提供商",
-  byAgent: "按机器人",
-  byScenario: "按场景",
-  byModel: "按模型",
-  byKind: "按用途",
+type RangePresetKey = "7" | "30" | "90" | "custom";
+
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+const DIMENSION_TABS: readonly SettingsTabItem<DimensionKey>[] = [
+  { id: "byProvider", label: "按提供商" },
+  { id: "byAgent", label: "按机器人" },
+  { id: "byScenario", label: "按场景" },
+  { id: "byModel", label: "按模型" },
+  { id: "byKind", label: "按用途" },
+];
+
+const DIMENSION_HEADERS: Record<DimensionKey, string> = {
+  byProvider: "提供商",
+  byAgent: "机器人",
+  byScenario: "场景",
+  byModel: "模型",
+  byKind: "用途",
 };
 
-const RANGE_PRESETS = [
-  { days: 7, label: "近 7 天" },
-  { days: 30, label: "近 30 天" },
-  { days: 90, label: "近 90 天" },
-] as const;
+const RANGE_TABS: readonly SettingsTabItem<RangePresetKey>[] = [
+  { id: "7", label: "近 7 天" },
+  { id: "30", label: "近 30 天" },
+  { id: "90", label: "近 90 天" },
+  { id: "custom", label: "自定义日期" },
+];
+
+function isValidIsoDate(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!DATE_RE.test(trimmed)) return false;
+  return Number.isFinite(Date.parse(trimmed));
+}
 
 function formatNumber(value: number): string {
   return value.toLocaleString("zh-CN");
@@ -74,136 +94,73 @@ function formatTime(iso: string): string {
   return new Date(parsed).toLocaleString("zh-CN", { hour12: false });
 }
 
-function DetailDialog({
-  open,
-  onOpenChange,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-}) {
-  const [events, setEvents] = useState<UsageDetailEvent[]>([]);
-  const [hasMore, setHasMore] = useState(false);
-  const [loaded, setLoaded] = useState(false);
-  const loadMutation = useMutation({
-    mutationFn: (before?: string) =>
-      fetchUsageDetailPage({ limit: 50, ...(before ? { before } : {}) }),
-    onSuccess: (page, before) => {
-      setEvents((prev) => (before ? [...prev, ...page.events] : page.events));
-      setHasMore(page.hasMore);
-      setLoaded(true);
-    },
-    onError: (error) => toast.error(error.message),
-  });
-
-  return (
-    <Dialog
-      onOpenChange={(next) => {
-        onOpenChange(next);
-        if (next && !loaded && !loadMutation.isPending)
-          loadMutation.mutate(undefined);
-      }}
-      open={open}
-    >
-      <DialogContent className="max-w-3xl">
-        <DialogHeader>
-          <DialogTitle>{"请求明细（metadata-only）"}</DialogTitle>
-          <DialogDescription>
-            {"只含元数据——本账本从不记录任何 prompt / 输入 / 输出内容。"}
-          </DialogDescription>
-        </DialogHeader>
-        <div className="max-h-[60vh] overflow-auto">
-          {events.length === 0 && loadMutation.isPending ? (
-            <PageSkeleton rows={3} />
-          ) : events.length === 0 ? (
-            <PageEmpty>{"窗口内没有用量事件。"}</PageEmpty>
-          ) : (
-            <table className="w-full text-xs tabular-nums">
-              <thead>
-                <tr className="border-b text-muted-foreground">
-                  <th className="py-1.5 text-left font-medium">时间</th>
-                  <th className="py-1.5 text-left font-medium">场景/用途</th>
-                  <th className="py-1.5 text-left font-medium">模型</th>
-                  <th className="py-1.5 text-right font-medium">Token</th>
-                  <th className="py-1.5 text-right font-medium">耗时</th>
-                  <th className="py-1.5 text-left font-medium">状态</th>
-                </tr>
-              </thead>
-              <tbody>
-                {events.map((event) => (
-                  <tr className="border-b border-border/40" key={event.id}>
-                    <td className="py-1.5 pr-2 whitespace-nowrap">
-                      {formatTime(event.createdAt)}
-                    </td>
-                    <td className="py-1.5 pr-2">
-                      {event.scenario || event.kind}
-                      {event.agentId ? ` · ${event.agentId}` : ""}
-                    </td>
-                    <td className="py-1.5 pr-2">{event.modelId}</td>
-                    <td className="py-1.5 pr-2 text-right">
-                      {formatNumber(event.inputTokens + event.outputTokens)}
-                    </td>
-                    <td className="py-1.5 pr-2 text-right">
-                      {formatMs(event.durationMs)}
-                    </td>
-                    <td className="py-1.5">
-                      {event.status === "error" ? (
-                        <span className="text-destructive">
-                          {event.errorKind || "失败"}
-                        </span>
-                      ) : (
-                        "成功"
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </div>
-        {hasMore ? (
-          <div className="flex justify-center pt-2">
-            <Button
-              disabled={loadMutation.isPending}
-              onClick={() => {
-                const last = events[events.length - 1];
-                if (last) loadMutation.mutate(last.createdAt);
-              }}
-              size="sm"
-              type="button"
-              variant="outline"
-            >
-              {loadMutation.isPending ? "加载中…" : "加载更多"}
-            </Button>
-          </div>
-        ) : null}
-      </DialogContent>
-    </Dialog>
-  );
-}
-
 /**
  * CB-146 用量分析深化卡片：provider/agent/scenario/model/kind 维度分组 +
- * 失败率与耗时分布 + 成本估算 + metadata-only 明细 + 管理员 CSV 导出。
+ * 失败率与耗时分布 + 成本估算 + metadata-only 明细弹窗 + 管理员 CSV 导出（支持自定义区间）。
  */
 export function UsageAnalyticsCard({
   settingItem,
 }: {
   settingItem?: string;
 } = {}) {
-  const [days, setDays] = useState<number>(30);
+  const [rangeMode, setRangeMode] = useState<RangePresetKey>("30");
   const [since, setSince] = useState("");
   const [until, setUntil] = useState("");
-  const customRange = since.trim() !== "";
-  const queryParams = customRange
-    ? { since: since.trim(), ...(until.trim() ? { until: until.trim() } : {}) }
-    : { days };
-  const extendedQuery = useQuery(usageExtendedQueryOptions(queryParams));
   const [dimension, setDimension] = useState<DimensionKey>("byProvider");
+
   const [detailOpen, setDetailOpen] = useState(false);
+  const [detailEvents, setDetailEvents] = useState<UsageDetailEvent[]>([]);
+  const [detailHasMore, setDetailHasMore] = useState(false);
+
   const isAdmin = useQuery(currentUserQueryOptions()).data?.role === "admin";
 
-  const exportAction = useAsyncAction(() =>
-    downloadUsageCsv(days).then(() => toast.success("CSV 已开始下载")),
+  const trimmedSince = since.trim();
+  const trimmedUntil = until.trim();
+  const sinceValid = trimmedSince === "" || isValidIsoDate(trimmedSince);
+  const untilValid = trimmedUntil === "" || isValidIsoDate(trimmedUntil);
+  const customActive =
+    rangeMode === "custom" && trimmedSince !== "" && sinceValid && untilValid;
+
+  const queryParams = customActive
+    ? {
+        since: trimmedSince,
+        ...(trimmedUntil ? { until: trimmedUntil } : {}),
+      }
+    : {
+        days: rangeMode === "7" ? 7 : rangeMode === "90" ? 90 : 30,
+      };
+
+  const extendedQuery = useQuery(usageExtendedQueryOptions(queryParams));
+
+  const detailMutation = useMutation({
+    mutationFn: (before?: string) =>
+      fetchUsageDetailPage({ limit: 50, ...(before ? { before } : {}) }),
+    onSuccess: (page, before) => {
+      setDetailEvents((prev) =>
+        before ? [...prev, ...page.events] : page.events,
+      );
+      setDetailHasMore(page.hasMore);
+    },
+    onError: (error) => toast.error(error.message),
+  });
+
+  function openDetailDialog() {
+    setDetailEvents([]);
+    setDetailHasMore(false);
+    detailMutation.reset();
+    setDetailOpen(true);
+    detailMutation.mutate(undefined);
+  }
+
+  const exportAction = useAsyncAction(
+    async () => {
+      if (rangeMode === "custom" && (!trimmedSince || !sinceValid || !untilValid)) {
+        throw new Error("请先填写合法的 YYYY-MM-DD 起始日期后再导出 CSV。");
+      }
+      await downloadUsageCsv(queryParams);
+      toast.success("CSV 已开始下载");
+    },
+    { errorToast: (error) => error.message },
   );
 
   const report = extendedQuery.data?.analytics ?? null;
@@ -227,7 +184,8 @@ export function UsageAnalyticsCard({
             </Button>
           ) : null}
           <Button
-            onClick={() => setDetailOpen(true)}
+            data-testid="usage-detail-open"
+            onClick={openDetailDialog}
             size="sm"
             type="button"
             variant="outline"
@@ -251,71 +209,111 @@ export function UsageAnalyticsCard({
       title="用量分析（维度 · 成本 · 失败率）"
     >
       <div className="space-y-4" data-testid="usage-analytics-card">
-        <div className="flex flex-wrap items-center gap-2">
-          {RANGE_PRESETS.map((preset) => (
-            <Button
-              key={preset.days}
-              onClick={() => {
-                setDays(preset.days);
+        <div className="flex flex-wrap items-center gap-3">
+          <SettingsTabs
+            ariaLabel="统计时间窗口"
+            items={RANGE_TABS}
+            onChange={(next) => {
+              setRangeMode(next);
+              if (next !== "custom") {
                 setSince("");
                 setUntil("");
-              }}
-              size="sm"
-              type="button"
-              variant={
-                !customRange && days === preset.days ? "default" : "outline"
               }
-            >
-              {preset.label}
-            </Button>
-          ))}
-          <div className="flex items-center gap-1.5 text-muted-foreground text-xs">
-            <label htmlFor="usage-analytics-since">自</label>
-            <input
-              className="h-8 rounded-md border border-input bg-transparent px-2 text-xs"
-              id="usage-analytics-since"
-              onChange={(event) => setSince(event.target.value)}
-              type="date"
-              value={since}
-            />
-            <label htmlFor="usage-analytics-until">至</label>
-            <input
-              className="h-8 rounded-md border border-input bg-transparent px-2 text-xs"
-              id="usage-analytics-until"
-              onChange={(event) => setUntil(event.target.value)}
-              type="date"
-              value={until}
-            />
-          </div>
+            }}
+            value={rangeMode}
+          />
+          {rangeMode === "custom" ? (
+            <div className="flex flex-wrap items-end gap-2">
+              <Field className="w-auto" data-invalid={!sinceValid}>
+                <FieldLabel className="text-xs" htmlFor="usage-analytics-since">
+                  {"起始日期"}
+                </FieldLabel>
+                <Input
+                  aria-invalid={!sinceValid}
+                  className="h-8 w-36 font-mono text-xs"
+                  id="usage-analytics-since"
+                  onChange={(event) => setSince(event.target.value)}
+                  placeholder="YYYY-MM-DD"
+                  spellCheck={false}
+                  value={since}
+                />
+              </Field>
+              <Field className="w-auto" data-invalid={!untilValid}>
+                <FieldLabel className="text-xs" htmlFor="usage-analytics-until">
+                  {"截止日期"}
+                </FieldLabel>
+                <Input
+                  aria-invalid={!untilValid}
+                  className="h-8 w-36 font-mono text-xs"
+                  id="usage-analytics-until"
+                  onChange={(event) => setUntil(event.target.value)}
+                  placeholder="YYYY-MM-DD"
+                  spellCheck={false}
+                  value={until}
+                />
+              </Field>
+              <Button
+                aria-label="清空自定义日期"
+                onClick={() => {
+                  setSince("");
+                  setUntil("");
+                  setRangeMode("30");
+                }}
+                size="icon-sm"
+                type="button"
+                variant="ghost"
+              >
+                <IconX className="size-3.5" />
+              </Button>
+            </div>
+          ) : null}
         </div>
+        {rangeMode === "custom" && (!sinceValid || !untilValid) ? (
+          <p className="text-destructive text-xs" role="alert">
+            {"请按 YYYY-MM-DD 格式填写合法日期（例如 2026-12-01）。"}
+          </p>
+        ) : null}
 
         {extendedQuery.isPending ? (
           <PageSkeleton rows={3} />
         ) : extendedQuery.error || !report ? (
           <ErrorCard
+            action={
+              <Button
+                onClick={() => void extendedQuery.refetch()}
+                size="sm"
+                type="button"
+                variant="outline"
+              >
+                {"重试"}
+              </Button>
+            }
             description={
               extendedQuery.error?.message ?? "暂时无法加载用量分析数据。"
             }
             title="用量分析不可用"
           />
         ) : (
-          <ContentEnter className="space-y-4" key={JSON.stringify(queryParams)}>
-            <div className="text-muted-foreground text-xs tabular-nums">
-              {`窗口事件 ${formatNumber(window_?.eventCount ?? 0)} 条`}
-              {window_?.truncated ? "（已截断至最新 1 万条）" : ""}
-              {report.summary.costUsd !== null
-                ? ` · 成本估算覆盖 ${formatPercent(report.summary.costCoverage)} 请求`
-                : ""}
-            </div>
+          <ContentEnter
+            className="space-y-4"
+            key={`${rangeMode}:${trimmedSince}:${trimmedUntil}`}
+          >
+            {window_?.truncated ? (
+              <p className="text-amber-600 text-xs dark:text-amber-400">
+                {`当前窗口超过 10,000 条上限，已按最新 ${formatNumber(window_.eventCount)} 条聚合（成本覆盖率 ${formatPercent(report.summary.costCoverage)}）。`}
+              </p>
+            ) : (
+              <p className="text-muted-foreground text-xs tabular-nums">
+                {`统计事件 ${formatNumber(window_?.eventCount ?? 0)} 条 · 单价覆盖率 ${formatPercent(report.summary.costCoverage)}`}
+              </p>
+            )}
 
             <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
               <StatTile
-                delta={`共 ${formatNumber(report.summary.requests)} 次调用`}
+                delta={`${formatNumber(report.summary.inputTokens + report.summary.outputTokens)} Token`}
                 icon={<IconChartBar className="size-4" />}
-                label="总 Token"
-                value={formatNumber(
-                  report.summary.inputTokens + report.summary.outputTokens,
-                )}
+                label="总请求"
+                value={formatNumber(report.summary.requests)}
               />
               <StatTile
                 delta={`${formatNumber(report.summary.errors)} 次失败`}
@@ -335,22 +333,13 @@ export function UsageAnalyticsCard({
               />
             </div>
 
-            <Card className="p-4 space-y-2.5">
-              <div className="flex flex-wrap gap-2">
-                {(Object.keys(DIMENSION_LABELS) as DimensionKey[]).map(
-                  (key) => (
-                    <Button
-                      key={key}
-                      onClick={() => setDimension(key)}
-                      size="sm"
-                      type="button"
-                      variant={dimension === key ? "default" : "outline"}
-                    >
-                      {DIMENSION_LABELS[key]}
-                    </Button>
-                  ),
-                )}
-              </div>
+            <Card className="space-y-3 p-4">
+              <SettingsTabs
+                ariaLabel="聚合维度"
+                items={DIMENSION_TABS}
+                onChange={setDimension}
+                value={dimension}
+              />
               {buckets.length === 0 ? (
                 <PageEmpty>
                   {
@@ -362,15 +351,17 @@ export function UsageAnalyticsCard({
                   <thead>
                     <tr className="border-b text-muted-foreground">
                       <th className="py-1.5 text-left font-medium">
-                        {DIMENSION_LABELS[dimension].slice(1)}
+                        {DIMENSION_HEADERS[dimension]}
                       </th>
-                      <th className="py-1.5 text-right font-medium">调用</th>
-                      <th className="py-1.5 text-right font-medium">失败</th>
-                      <th className="py-1.5 text-right font-medium">Token</th>
+                      <th className="py-1.5 text-right font-medium">{"调用"}</th>
+                      <th className="py-1.5 text-right font-medium">{"失败"}</th>
+                      <th className="py-1.5 text-right font-medium">{"Token"}</th>
                       <th className="py-1.5 text-right font-medium">
-                        成本估算
+                        {"成本估算"}
                       </th>
-                      <th className="py-1.5 text-right font-medium">均耗时</th>
+                      <th className="py-1.5 text-right font-medium">
+                        {"均耗时"}
+                      </th>
                     </tr>
                   </thead>
                   <tbody>
@@ -414,7 +405,129 @@ export function UsageAnalyticsCard({
           </ContentEnter>
         )}
       </div>
-      <DetailDialog onOpenChange={setDetailOpen} open={detailOpen} />
+
+      <SettingsDialog
+        className="sm:max-w-3xl"
+        description="只含元数据——本账本从不记录任何 prompt / 输入 / 输出内容。"
+        footer={
+          <>
+            {detailHasMore ? (
+              <Button
+                className="mr-auto"
+                disabled={detailMutation.isPending}
+                onClick={() => {
+                  const last = detailEvents[detailEvents.length - 1];
+                  if (last) detailMutation.mutate(last.createdAt);
+                }}
+                size="sm"
+                type="button"
+                variant="outline"
+              >
+                {detailMutation.isPending ? "加载中…" : "加载更多"}
+              </Button>
+            ) : null}
+            <Button
+              onClick={() => setDetailOpen(false)}
+              type="button"
+              variant="outline"
+            >
+              {"关闭"}
+            </Button>
+          </>
+        }
+        onOpenChange={setDetailOpen}
+        open={detailOpen}
+        testId="usage-detail-dialog"
+        title="请求明细（metadata-only）"
+      >
+        <div className="max-h-[60vh] overflow-auto">
+          {detailEvents.length === 0 && detailMutation.isPending ? (
+            <PageSkeleton rows={3} />
+          ) : detailMutation.isError && detailEvents.length === 0 ? (
+            <ErrorCard
+              action={
+                <Button
+                  onClick={() => detailMutation.mutate(undefined)}
+                  size="sm"
+                  type="button"
+                  variant="outline"
+                >
+                  {"重试"}
+                </Button>
+              }
+              description={detailMutation.error.message}
+              title="请求明细读取失败"
+            />
+          ) : detailEvents.length === 0 ? (
+            <PageEmpty>{"窗口内没有用量事件。"}</PageEmpty>
+          ) : (
+            <div className="space-y-3">
+              {detailMutation.isError ? (
+                <ErrorCard
+                  action={
+                    <Button
+                      onClick={() => {
+                        const last = detailEvents[detailEvents.length - 1];
+                        detailMutation.mutate(last?.createdAt);
+                      }}
+                      size="sm"
+                      type="button"
+                      variant="outline"
+                    >
+                      {"重试加载更多"}
+                    </Button>
+                  }
+                  description={detailMutation.error.message}
+                  title="加载更多明细失败"
+                />
+              ) : null}
+              <table className="w-full text-xs tabular-nums">
+                <thead>
+                  <tr className="border-b text-muted-foreground">
+                    <th className="py-1.5 text-left font-medium">{"时间"}</th>
+                    <th className="py-1.5 text-left font-medium">
+                      {"场景/用途"}
+                    </th>
+                    <th className="py-1.5 text-left font-medium">{"模型"}</th>
+                    <th className="py-1.5 text-right font-medium">{"Token"}</th>
+                    <th className="py-1.5 text-right font-medium">{"耗时"}</th>
+                    <th className="py-1.5 text-left font-medium">{"状态"}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {detailEvents.map((event) => (
+                    <tr className="border-b border-border/40" key={event.id}>
+                      <td className="py-1.5 pr-2 whitespace-nowrap">
+                        {formatTime(event.createdAt)}
+                      </td>
+                      <td className="py-1.5 pr-2">
+                        {event.scenario || event.kind}
+                        {event.agentId ? ` · ${event.agentId}` : ""}
+                      </td>
+                      <td className="py-1.5 pr-2">{event.modelId}</td>
+                      <td className="py-1.5 pr-2 text-right">
+                        {formatNumber(event.inputTokens + event.outputTokens)}
+                      </td>
+                      <td className="py-1.5 pr-2 text-right">
+                        {formatMs(event.durationMs)}
+                      </td>
+                      <td className="py-1.5">
+                        {event.status === "error" ? (
+                          <StatusPill tone="danger">
+                            {event.errorKind || "失败"}
+                          </StatusPill>
+                        ) : (
+                          <StatusPill tone="ok">{"成功"}</StatusPill>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      </SettingsDialog>
     </PageSection>
   );
 }

@@ -120,9 +120,9 @@ export function pooledKeysInputFromDraft(
 
 export type PooledKeyHealthView = {
   state: "healthy" | "cooldown" | "ready" | "unhealthy";
+  tone: "ok" | "warn" | "danger";
   label: string;
   detail?: string;
-  badgeClass: string;
   dotClass: string;
 };
 
@@ -137,9 +137,9 @@ export function describePooledKeyHealth(
   if (key.healthy) {
     return {
       state: "healthy",
+      tone: "ok",
       label: "健康",
       detail: statusDetail,
-      badgeClass: "magpie-badge is-ok",
       dotClass: "model-health-dot is-ok",
     };
   }
@@ -151,25 +151,25 @@ export function describePooledKeyHealth(
       );
       return {
         state: "cooldown",
+        tone: "warn",
         label: `冷却中，剩余 ${remainingSec} 秒`,
         detail: statusDetail,
-        badgeClass: "magpie-badge is-warn",
         dotClass: "model-health-dot is-off",
       };
     }
     return {
       state: "ready",
+      tone: "warn",
       label: "冷却已结束（待恢复）",
       detail: statusDetail,
-      badgeClass: "magpie-badge is-warn",
       dotClass: "model-health-dot is-off",
     };
   }
   return {
     state: "unhealthy",
+    tone: "danger",
     label: key.lastStatus ? `异常（HTTP ${key.lastStatus}）` : "异常",
     detail: statusDetail,
-    badgeClass: "magpie-badge is-danger",
     dotClass: "model-health-dot is-bad",
   };
 }

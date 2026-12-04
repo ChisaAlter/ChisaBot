@@ -23,6 +23,8 @@ const SUBMITTED_ELSEWHERE = new Set([
   // 快捷浮窗（Alt+Space）只有一个输入框：回车走 HTML 的隐式提交；表单里唯一的按钮是「关闭」（type="button"）。
   // CB-100c 核对过：这和 Ctrl K 看不到面板无关（Ctrl K 是左栏的「搜索会话」，结果就在左栏卡片里）。
   "src/components/chat/quick-spotlight.tsx",
+  // SettingsDialog 把调用方传入的 footer 放进 <form onSubmit>；组件定义本身不含字面提交按钮，改为直接校验每个 <SettingsDialog onSubmit> 调用点。
+  "src/components/settings/settings-primitives.tsx",
 ]);
 
 /** `Bun.Glob` 在 Windows 上给的是 `src\components\…`；上面那张表写的是 `/`。 */
@@ -120,6 +122,39 @@ test("every form with an onSubmit has a control that submits it", async () => {
         if (!found) {
           const id = stringAttribute(node.openingElement, "id");
           if (id !== undefined && outsideSubmit.has(id)) found = true;
+        }
+        if (!found) {
+          const { line } = source.getLineAndCharacterOfPosition(
+            node.getStart(),
+          );
+          dead.push(`${file}:${line + 1}`);
+        }
+      }
+      if (
+        (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) &&
+        node.tagName.getText() === "SettingsDialog" &&
+        attribute(node, "onSubmit")
+      ) {
+        let found = false;
+        const inside = (child: ts.Node) => {
+          if (found) return;
+          if (
+            (ts.isJsxOpeningElement(child) ||
+              ts.isJsxSelfClosingElement(child)) &&
+            submits(child)
+          ) {
+            found = true;
+          }
+          ts.forEachChild(child, inside);
+        };
+        const footerAttr = attribute(node, "footer");
+        if (footerAttr) ts.forEachChild(footerAttr, inside);
+        if (
+          !found &&
+          ts.isJsxOpeningElement(node) &&
+          ts.isJsxElement(node.parent)
+        ) {
+          ts.forEachChild(node.parent, inside);
         }
         if (!found) {
           const { line } = source.getLineAndCharacterOfPosition(

@@ -15,7 +15,7 @@ function validateSkillsSearch(search: Record<string, unknown>): SkillsSearch {
 
 export const Route = createFileRoute("/_authed/_app/skills")({
   validateSearch: validateSkillsSearch,
-  beforeLoad: () => {
-    throw redirect({ to: "/settings/skills", replace: true });
+  beforeLoad: ({ search }) => {
+    throw redirect({ to: "/settings/skills", search, replace: true });
   },
 });

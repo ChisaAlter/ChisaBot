@@ -18,12 +18,12 @@ import {
   PairPhoneDialog,
 } from "@/components/devices/pair-phone";
 import {
+  PageRows,
   PageSection,
   PageShell,
   PageSkeleton,
 } from "@/components/layout/page-shell";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/skyglass";
 import { DeviceErrorCard } from "@/components/devices/device-page-parts";
 import { AddServerCard } from "@/components/devices/full-access";
 import { DEVICE_KIND_LABEL, type DeviceKind, deviceKind, deviceListQueryOptions, pcDownloadQueryOptions } from "@/lib/devices";
@@ -130,11 +130,11 @@ function DevicesPage() {
                   return (
                     <div className="device-group" key={kind}>
                       {kinds.size > 1 ? <h3 className="device-group-t">{`${DEVICE_KIND_LABEL[kind]}（${group.length}）`}</h3> : null}
-                      <Card>
+                      <PageRows>
                         {group.map((device) => (
                           <DeviceRow device={device} isThisPc={local?.deviceId === device.id} key={device.id} />
                         ))}
-                      </Card>
+                      </PageRows>
                     </div>
                   );
                 })
@@ -147,11 +147,11 @@ function DevicesPage() {
                 description="令牌已作废，不能再连接。可以在详情里删除记录。"
                 title="已撤销"
               >
-                <Card>
+                <PageRows>
                   {revoked.map((device) => (
                     <DeviceRow device={device} key={device.id} />
                   ))}
-                </Card>
+                </PageRows>
               </PageSection>
             ) : null}
           </>

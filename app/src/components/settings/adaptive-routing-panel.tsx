@@ -5,14 +5,26 @@ import {
   IconRoute,
 } from "@tabler/icons-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import {
   PageEmpty,
+  PageRows,
   PageSection,
   PageSkeleton,
 } from "@/components/layout/page-shell";
+import {
+  SettingsDialog,
+  SettingsRow,
+  StatusPill,
+} from "@/components/settings/settings-primitives";
 import { useAsyncAction } from "@/components/ui/async-action";
 import { Button } from "@/components/ui/button";
+import {
+  Field,
+  FieldDescription,
+  FieldGroup,
+  FieldLabel,
+} from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -21,7 +33,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Card, ErrorCard, SettingRow } from "@/components/ui/skyglass";
+import { Separator } from "@/components/ui/separator";
+import { Card, ErrorCard } from "@/components/ui/skyglass";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
 import {
@@ -60,6 +73,24 @@ const SOURCE_LABELS: Record<RoutingDecisionSource, string> = {
   fallback: "故障降级规则",
 };
 
+type RoutingDialogMode =
+  | { kind: "policy" }
+  | { kind: "tier"; tier: TaskDifficulty }
+  | { kind: "dry-run" }
+  | null;
+
+type PolicyCoreDraft = {
+  mode: AdaptiveRoutingPolicy["mode"];
+  defaultEffort: ResolvedReasoningEffort;
+  classifierMode: AdaptiveRoutingPolicy["classifierMode"];
+  classifierModel: string;
+};
+
+type TierDraft = {
+  model: string;
+  effort: RoutingEffortSetting;
+};
+
 function formatDateTime(iso: string): string {
   const parsed = Date.parse(iso);
   if (!Number.isFinite(parsed)) return iso;
@@ -68,9 +99,20 @@ function formatDateTime(iso: string): string {
 
 function RoutingPolicyForm({ current }: { current: AdaptiveRoutingPolicy }) {
   const queryClient = useQueryClient();
-  const [draft, setDraft] = useState<AdaptiveRoutingPolicy>(() =>
-    structuredClone(current),
-  );
+  const [dialog, setDialog] = useState<RoutingDialogMode>(null);
+
+  const [coreDraft, setCoreDraft] = useState<PolicyCoreDraft>(() => ({
+    mode: current.mode,
+    defaultEffort: current.defaultEffort,
+    classifierMode: current.classifierMode,
+    classifierModel: current.classifierModel ?? "",
+  }));
+
+  const [tierDraft, setTierDraft] = useState<TierDraft>(() => ({
+    model: current.routes.routine.model,
+    effort: current.routes.routine.effort,
+  }));
+
   const [dryRunText, setDryRunText] = useState("");
   const [dryRunResult, setDryRunResult] = useState<DryRunRoutingResult | null>(
     null,
@@ -78,14 +120,42 @@ function RoutingPolicyForm({ current }: { current: AdaptiveRoutingPolicy }) {
 
   const logsQuery = useQuery(routingLogsQueryOptions({ limit: 50 }));
 
-  const saveAction = useAsyncAction(
+  const saveCoreAction = useAsyncAction(
     async () => {
-      const saved = await saveRoutingPolicy(draft);
-      setDraft(structuredClone(saved));
-      toast.success("自适应路由策略已保存，下一轮对话起生效。");
+      const nextPolicy: AdaptiveRoutingPolicy = {
+        ...structuredClone(current),
+        mode: coreDraft.mode,
+        defaultEffort: coreDraft.defaultEffort,
+        classifierMode: coreDraft.classifierMode,
+        classifierModel: coreDraft.classifierModel.trim() || null,
+      };
+      await saveRoutingPolicy(nextPolicy);
+      toast.success("自适应路由主策略已保存，下一轮对话起生效。");
       await queryClient.invalidateQueries({
         queryKey: workbenchKeys.routingPolicy,
       });
+      return true;
+    },
+    { errorToast: (error) => error.message },
+  );
+
+  const saveTierAction = useAsyncAction(
+    async () => {
+      if (dialog?.kind !== "tier") return false;
+      const tier = dialog.tier;
+      const nextPolicy = structuredClone(current);
+      nextPolicy.routes[tier] = {
+        model: tierDraft.model.trim(),
+        effort: tierDraft.effort,
+      };
+      await saveRoutingPolicy(nextPolicy);
+      toast.success(
+        `${TASK_DIFFICULTY_LABELS[tier].label}档位映射已保存，下一轮对话起生效。`,
+      );
+      await queryClient.invalidateQueries({
+        queryKey: workbenchKeys.routingPolicy,
+      });
+      return true;
     },
     { errorToast: (error) => error.message },
   );
@@ -105,343 +175,104 @@ function RoutingPolicyForm({ current }: { current: AdaptiveRoutingPolicy }) {
     { errorToast: (error) => error.message },
   );
 
-  function updateTier(
-    tier: TaskDifficulty,
-    patch: Partial<{ model: string; effort: RoutingEffortSetting }>,
-  ) {
-    setDraft((prev) => ({
-      ...prev,
-      routes: {
-        ...prev.routes,
-        [tier]: {
-          ...prev.routes[tier],
-          ...patch,
-        },
-      },
-    }));
+  function openCoreDialog() {
+    setCoreDraft({
+      mode: current.mode,
+      defaultEffort: current.defaultEffort,
+      classifierMode: current.classifierMode,
+      classifierModel: current.classifierModel ?? "",
+    });
+    setDialog({ kind: "policy" });
   }
+
+  function openTierDialog(tier: TaskDifficulty) {
+    const existing = current.routes[tier];
+    setTierDraft({
+      model: existing.model,
+      effort: existing.effort,
+    });
+    setDialog({ kind: "tier", tier });
+  }
+
+  function openDryRunDialog() {
+    setDryRunResult(null);
+    setDialog({ kind: "dry-run" });
+  }
+
+  const coreDirty =
+    coreDraft.mode !== current.mode ||
+    coreDraft.defaultEffort !== current.defaultEffort ||
+    coreDraft.classifierMode !== current.classifierMode ||
+    (coreDraft.classifierModel.trim() || null) !==
+      (current.classifierModel ?? null);
+
+  const activeTier: TaskDifficulty =
+    dialog?.kind === "tier" ? dialog.tier : "routine";
+  const currentTierSaved = current.routes[activeTier];
+  const tierDirty =
+    dialog?.kind === "tier" &&
+    (tierDraft.model.trim() !== currentTierSaved.model ||
+      tierDraft.effort !== currentTierSaved.effort);
 
   return (
     <div className="space-y-6" data-testid="adaptive-routing-panel">
-      <Card className="p-5 space-y-5">
-        <div className="space-y-4">
-          <SettingRow
-            description="手动模式固定使用默认模型；自适应模式按任务难度自动匹配模型与思考预算（摘要会话自动跳过）。"
-            title={
-              <span className="inline-flex items-center gap-2">
-                <IconRoute className="size-4" />
-                {"路由模式"}
-              </span>
-            }
-          >
-            <Select
-              onValueChange={(value) => {
-                if (value === "manual" || value === "adaptive") {
-                  setDraft((prev) => ({ ...prev, mode: value }));
-                }
-              }}
-              value={draft.mode}
+      <PageRows>
+        <SettingsRow
+          badge={
+            <StatusPill
+              dot={current.mode === "adaptive"}
+              tone={current.mode === "adaptive" ? "accent" : "neutral"}
             >
-              <SelectTrigger
-                aria-label="路由模式"
-                className="w-48"
-                id="routing-mode-select"
-              >
-                <SelectValue>
-                  {draft.mode === "adaptive"
-                    ? "自适应难度路由"
-                    : "手动固定模型"}
-                </SelectValue>
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="manual">手动固定模型</SelectItem>
-                <SelectItem value="adaptive">自适应难度路由</SelectItem>
-              </SelectContent>
-            </Select>
-          </SettingRow>
+              {current.mode === "adaptive" ? "自适应难度路由" : "手动固定模型"}
+            </StatusPill>
+          }
+          description={`分类方式：${current.classifierMode === "model" ? `轻量模型${current.classifierModel ? `（${current.classifierModel}）` : ""}` : "零延迟确定性规则"} · 默认思考：${REASONING_EFFORT_LABELS[current.defaultEffort]}${current.updatedAt ? ` · 保存于 ${formatDateTime(current.updatedAt)}` : ""}`}
+          icon={IconRoute}
+          kind="action"
+          onClick={openCoreDialog}
+          testId="adaptive-policy-row"
+          title="总控路由与分类策略"
+          value="编辑"
+        />
 
-          <SettingRow
-            description="手动模式或未指定思考预算时使用的默认 reasoning_effort 档位。"
-            title={
-              <span className="inline-flex items-center gap-2">
-                <IconBrain className="size-4" />
-                {"默认思考强度"}
-              </span>
-            }
-          >
-            <Select
-              onValueChange={(value) => {
-                if (
-                  DEFAULT_EFFORT_OPTIONS.includes(
-                    value as ResolvedReasoningEffort,
-                  )
-                ) {
-                  setDraft((prev) => ({
-                    ...prev,
-                    defaultEffort: value as ResolvedReasoningEffort,
-                  }));
+        {TASK_DIFFICULTIES.map((tier) => {
+          const meta = TASK_DIFFICULTY_LABELS[tier];
+          const route = current.routes[tier];
+          return (
+            <Fragment key={tier}>
+              <Separator />
+              <SettingsRow
+                badge={
+                  <StatusPill tone="neutral">
+                    {REASONING_EFFORT_LABELS[route.effort]}
+                  </StatusPill>
                 }
-              }}
-              value={draft.defaultEffort}
-            >
-              <SelectTrigger
-                aria-label="默认思考强度"
-                className="w-48"
-                id="routing-default-effort"
-              >
-                <SelectValue>
-                  {REASONING_EFFORT_LABELS[draft.defaultEffort]}
-                </SelectValue>
-              </SelectTrigger>
-              <SelectContent>
-                {DEFAULT_EFFORT_OPTIONS.map((effort) => (
-                  <SelectItem key={effort} value={effort}>
-                    {REASONING_EFFORT_LABELS[effort]}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </SettingRow>
-
-          <SettingRow
-            description="仅取最近 3 条用户纯文本，按 SHA-256 缓存；可选调用当前已配置通道中的轻量模型（10 秒超时失败自动降级规则且不缓存）。"
-            title="难度分类方式"
-          >
-            <Select
-              onValueChange={(value) => {
-                if (value === "rule" || value === "model") {
-                  setDraft((prev) => ({ ...prev, classifierMode: value }));
-                }
-              }}
-              value={draft.classifierMode}
-            >
-              <SelectTrigger
-                aria-label="难度分类方式"
-                className="w-56"
-                id="routing-classifier-mode"
-              >
-                <SelectValue>
-                  {draft.classifierMode === "model"
-                    ? "轻量模型分类（超时降级规则）"
-                    : "零延迟确定性规则"}
-                </SelectValue>
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="rule">零延迟确定性规则</SelectItem>
-                <SelectItem value="model">
-                  轻量模型分类（超时降级规则）
-                </SelectItem>
-              </SelectContent>
-            </Select>
-          </SettingRow>
-
-          {draft.classifierMode === "model" ? (
-            <label
-              className="block space-y-1.5"
-              htmlFor="routing-classifier-model"
-            >
-              <span className="font-medium text-sm">
-                {
-                  "轻量分类模型 ID（复用当前已配置模型通道，绝不直连外部专有服务）"
-                }
-              </span>
-              <Input
-                className="font-mono"
-                id="routing-classifier-model"
-                onChange={(event) =>
-                  setDraft((prev) => ({
-                    ...prev,
-                    classifierModel: event.target.value.trim() || null,
-                  }))
-                }
-                placeholder="例如 gpt-4.1-mini / deepseek-chat / qwen3-8b"
-                spellCheck={false}
-                value={draft.classifierModel ?? ""}
+                description={meta.description}
+                icon={IconBrain}
+                kind="action"
+                onClick={() => openTierDialog(tier)}
+                testId={`adaptive-tier-row-${tier}`}
+                title={`${meta.label}档位映射`}
+                value={route.model || "沿用主模型"}
               />
-            </label>
-          ) : null}
-        </div>
+            </Fragment>
+          );
+        })}
 
-        <div className="space-y-3 border-t pt-4">
-          <div className="font-medium text-sm">
-            {"难度档位 → 模型与思考强度映射"}
-          </div>
-          <div className="space-y-3">
-            {TASK_DIFFICULTIES.map((tier) => {
-              const meta = TASK_DIFFICULTY_LABELS[tier];
-              const route = draft.routes[tier];
-              const modelInputId = `routing-tier-model-${tier}`;
-              const effortSelectId = `routing-tier-effort-${tier}`;
-              return (
-                <div
-                  className="grid grid-cols-1 gap-3 rounded-xl border p-3.5 md:grid-cols-[1.2fr_1.5fr_1fr]"
-                  key={tier}
-                >
-                  <div className="space-y-0.5">
-                    <div className="font-medium text-sm">{meta.label}</div>
-                    <div className="text-muted-foreground text-xs">
-                      {meta.description}
-                    </div>
-                  </div>
-                  <label className="space-y-1" htmlFor={modelInputId}>
-                    <span className="text-muted-foreground text-xs">
-                      {"目标模型 ID（留空沿用主模型）"}
-                    </span>
-                    <Input
-                      className="font-mono text-xs"
-                      id={modelInputId}
-                      onChange={(event) =>
-                        updateTier(tier, { model: event.target.value })
-                      }
-                      placeholder="留空沿用默认主模型"
-                      spellCheck={false}
-                      value={route.model}
-                    />
-                  </label>
-                  <label className="space-y-1" htmlFor={effortSelectId}>
-                    <span className="text-muted-foreground text-xs">
-                      {"思考强度"}
-                    </span>
-                    <Select
-                      onValueChange={(value) => {
-                        if (
-                          TIER_EFFORT_OPTIONS.includes(
-                            value as RoutingEffortSetting,
-                          )
-                        ) {
-                          updateTier(tier, {
-                            effort: value as RoutingEffortSetting,
-                          });
-                        }
-                      }}
-                      value={route.effort}
-                    >
-                      <SelectTrigger className="w-full" id={effortSelectId}>
-                        <SelectValue>
-                          {REASONING_EFFORT_LABELS[route.effort]}
-                        </SelectValue>
-                      </SelectTrigger>
-                      <SelectContent>
-                        {TIER_EFFORT_OPTIONS.map((effort) => (
-                          <SelectItem key={effort} value={effort}>
-                            {REASONING_EFFORT_LABELS[effort]}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </label>
-                </div>
-              );
-            })}
-          </div>
-        </div>
+        <Separator />
 
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4">
-          <span className="text-muted-foreground text-xs">
-            {draft.updatedAt
-              ? `上次保存：${formatDateTime(draft.updatedAt)}`
-              : "当前使用默认策略，尚未手动保存。"}
-          </span>
-          <Button
-            feedback="save"
-            onClick={() => void saveAction.run()}
-            state={saveAction.state}
-            type="button"
-          >
-            {"保存路由策略"}
-          </Button>
-        </div>
-      </Card>
+        <SettingsRow
+          description="输入任意任务文本，即时验证难度判定、目标模型、思考预算与厂商参数映射（不保存对话）。"
+          icon={IconFlask}
+          kind="action"
+          onClick={openDryRunDialog}
+          testId="adaptive-dryrun-open"
+          title="Dry-Run 路由试跑器"
+          value="试跑"
+        />
+      </PageRows>
 
-      {/* Dry-Run 试跑器 */}
-      <Card className="p-5 space-y-4">
-        <div className="flex items-center gap-2 font-medium text-sm">
-          <IconFlask className="size-4" />
-          {"Dry-Run 路由试跑器"}
-        </div>
-        <label className="block space-y-1.5" htmlFor="routing-dry-run-input">
-          <span className="text-muted-foreground text-xs">
-            {
-              "输入任意用户任务文本，即时验证难度判定、目标模型、思考预算与厂商参数映射（绝不发送系统提示词或图片）。"
-            }
-          </span>
-          <Textarea
-            id="routing-dry-run-input"
-            onChange={(event) => setDryRunText(event.target.value)}
-            placeholder="例如：请对分布式事务与状态机死锁路径做 BFS 穷举验证并给出架构改进方案…"
-            rows={3}
-            value={dryRunText}
-          />
-        </label>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            disabled={!dryRunText.trim()}
-            feedback="test"
-            onClick={() => void dryRunAction.run()}
-            state={dryRunAction.state}
-            type="button"
-            variant="outline"
-          >
-            {"立即试跑"}
-          </Button>
-          <Button
-            onClick={() =>
-              setDryRunText("你好，帮我把这句话翻译成英文：今天天气很好。")
-            }
-            size="sm"
-            type="button"
-            variant="ghost"
-          >
-            {"填入日常示例"}
-          </Button>
-          <Button
-            onClick={() =>
-              setDryRunText(
-                "请做跨模块系统架构设计与分布式一致性状态机形式化验证，排查并发死锁根因。",
-              )
-            }
-            size="sm"
-            type="button"
-            variant="ghost"
-          >
-            {"填入专家示例"}
-          </Button>
-        </div>
-
-        {dryRunResult ? (
-          <div
-            className="rounded-xl border bg-muted/30 p-4 space-y-2 text-xs"
-            data-testid="routing-dry-run-result"
-          >
-            <div className="flex flex-wrap items-center gap-2 font-medium text-sm">
-              <span>{`难度：${TASK_DIFFICULTY_LABELS[dryRunResult.decision.difficulty].label}`}</span>
-              <span>{"·"}</span>
-              <span className="font-mono">
-                {dryRunResult.decision.model || "默认主模型"}
-              </span>
-              <span>{"·"}</span>
-              <span>{`思考：${REASONING_EFFORT_LABELS[dryRunResult.decision.effort]}`}</span>
-              <span className="rounded bg-background px-2 py-0.5 text-muted-foreground text-xs">
-                {`${SOURCE_LABELS[dryRunResult.decision.source]} · ${Math.round(dryRunResult.decision.confidence * 100)}% · ${dryRunResult.decision.elapsedMs} ms`}
-              </span>
-            </div>
-            <p className="text-muted-foreground">
-              {dryRunResult.ruleSignals.reason}
-            </p>
-            <div className="font-mono text-muted-foreground">
-              {`SHA-256: ${dryRunResult.inputHash.slice(0, 16)} · 厂商参数: ${JSON.stringify(dryRunResult.decision.providerParams)}`}
-            </div>
-            {dryRunResult.decision.fallbackReason ? (
-              <p className="text-destructive">
-                {`降级原因：${dryRunResult.decision.fallbackReason}`}
-              </p>
-            ) : null}
-          </div>
-        ) : null}
-      </Card>
-
-      {/* 30 天路由决策日志 */}
-      <Card className="p-5 space-y-4">
+      <Card className="space-y-4 p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <div className="font-medium text-sm">{"近 30 天路由决策日志"}</div>
@@ -472,7 +303,7 @@ function RoutingPolicyForm({ current }: { current: AdaptiveRoutingPolicy }) {
           />
         ) : (logsQuery.data?.items.length ?? 0) === 0 ? (
           <PageEmpty>
-            {"暂无路由决策记录，可先使用上方 Dry-Run 试跑器测试。"}
+            {"暂无路由决策记录，可先点击上方「Dry-Run 路由试跑器」测试。"}
           </PageEmpty>
         ) : (
           <div className="overflow-x-auto">
@@ -494,8 +325,12 @@ function RoutingPolicyForm({ current }: { current: AdaptiveRoutingPolicy }) {
                       {formatDateTime(entry.createdAt)}
                     </td>
                     <td className="whitespace-nowrap py-2.5 pr-3 font-medium">
-                      {entry.difficulty}
-                      {entry.dryRun ? " (试跑)" : ""}
+                      <span className="inline-flex items-center gap-1.5">
+                        <span>{entry.difficulty}</span>
+                        {entry.dryRun ? (
+                          <StatusPill tone="neutral">{"试跑"}</StatusPill>
+                        ) : null}
+                      </span>
                     </td>
                     <td className="py-2.5 pr-3 font-mono">{entry.model}</td>
                     <td className="whitespace-nowrap py-2.5 pr-3">
@@ -519,6 +354,345 @@ function RoutingPolicyForm({ current }: { current: AdaptiveRoutingPolicy }) {
           </div>
         )}
       </Card>
+
+      <SettingsDialog
+        description="手动模式固定使用默认模型；自适应模式按任务难度自动匹配模型与思考预算（摘要会话自动跳过）。"
+        dirty={coreDirty}
+        footer={
+          <>
+            <Button
+              onClick={() => setDialog(null)}
+              type="button"
+              variant="ghost"
+            >
+              {"取消"}
+            </Button>
+            <Button
+              disabled={saveCoreAction.state === "pending"}
+              feedback="save"
+              state={saveCoreAction.state}
+              type="submit"
+            >
+              {"保存策略"}
+            </Button>
+          </>
+        }
+        onOpenChange={(open) => {
+          if (!open) setDialog(null);
+        }}
+        onSubmit={(event) => {
+          event.preventDefault();
+          void saveCoreAction.run().then((ok) => {
+            if (ok) setDialog(null);
+          });
+        }}
+        open={dialog?.kind === "policy"}
+        testId="adaptive-policy-dialog"
+        title="总控路由与分类策略"
+      >
+        <FieldGroup>
+          <Field>
+            <FieldLabel htmlFor="routing-mode-select">{"路由模式"}</FieldLabel>
+            <Select
+              onValueChange={(value) => {
+                if (value === "manual" || value === "adaptive") {
+                  setCoreDraft((prev) => ({ ...prev, mode: value }));
+                }
+              }}
+              value={coreDraft.mode}
+            >
+              <SelectTrigger className="w-full" id="routing-mode-select">
+                <SelectValue>
+                  {coreDraft.mode === "adaptive"
+                    ? "自适应难度路由"
+                    : "手动固定模型"}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="manual">{"手动固定模型"}</SelectItem>
+                <SelectItem value="adaptive">{"自适应难度路由"}</SelectItem>
+              </SelectContent>
+            </Select>
+          </Field>
+
+          <Field>
+            <FieldLabel htmlFor="routing-default-effort">
+              {"默认思考强度"}
+            </FieldLabel>
+            <Select
+              onValueChange={(value) => {
+                if (
+                  DEFAULT_EFFORT_OPTIONS.includes(
+                    value as ResolvedReasoningEffort,
+                  )
+                ) {
+                  setCoreDraft((prev) => ({
+                    ...prev,
+                    defaultEffort: value as ResolvedReasoningEffort,
+                  }));
+                }
+              }}
+              value={coreDraft.defaultEffort}
+            >
+              <SelectTrigger className="w-full" id="routing-default-effort">
+                <SelectValue>
+                  {REASONING_EFFORT_LABELS[coreDraft.defaultEffort]}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                {DEFAULT_EFFORT_OPTIONS.map((effort) => (
+                  <SelectItem key={effort} value={effort}>
+                    {REASONING_EFFORT_LABELS[effort]}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <FieldDescription>
+              {"手动模式或未指定思考预算时使用的默认 reasoning_effort 档位。"}
+            </FieldDescription>
+          </Field>
+
+          <Field>
+            <FieldLabel htmlFor="routing-classifier-mode">
+              {"难度分类方式"}
+            </FieldLabel>
+            <Select
+              onValueChange={(value) => {
+                if (value === "rule" || value === "model") {
+                  setCoreDraft((prev) => ({ ...prev, classifierMode: value }));
+                }
+              }}
+              value={coreDraft.classifierMode}
+            >
+              <SelectTrigger className="w-full" id="routing-classifier-mode">
+                <SelectValue>
+                  {coreDraft.classifierMode === "model"
+                    ? "轻量模型分类（超时降级规则）"
+                    : "零延迟确定性规则"}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="rule">{"零延迟确定性规则"}</SelectItem>
+                <SelectItem value="model">
+                  {"轻量模型分类（超时降级规则）"}
+                </SelectItem>
+              </SelectContent>
+            </Select>
+            <FieldDescription>
+              {
+                "仅取最近 3 条用户纯文本，按 SHA-256 缓存；模型分类 10 秒超时失败自动降级规则且不缓存。"
+              }
+            </FieldDescription>
+          </Field>
+
+          {coreDraft.classifierMode === "model" ? (
+            <Field>
+              <FieldLabel htmlFor="routing-classifier-model">
+                {"轻量分类模型 ID"}
+              </FieldLabel>
+              <Input
+                className="font-mono"
+                id="routing-classifier-model"
+                onChange={(event) =>
+                  setCoreDraft((prev) => ({
+                    ...prev,
+                    classifierModel: event.target.value,
+                  }))
+                }
+                placeholder="例如 gpt-4.1-mini / deepseek-chat / qwen3-8b"
+                spellCheck={false}
+                value={coreDraft.classifierModel}
+              />
+              <FieldDescription>
+                {"复用当前已配置模型通道，绝不直连外部专有服务。"}
+              </FieldDescription>
+            </Field>
+          ) : null}
+        </FieldGroup>
+      </SettingsDialog>
+
+      <SettingsDialog
+        description={TASK_DIFFICULTY_LABELS[activeTier].description}
+        dirty={tierDirty}
+        footer={
+          <>
+            <Button
+              onClick={() => setDialog(null)}
+              type="button"
+              variant="ghost"
+            >
+              {"取消"}
+            </Button>
+            <Button
+              disabled={saveTierAction.state === "pending"}
+              feedback="save"
+              state={saveTierAction.state}
+              type="submit"
+            >
+              {"保存档位"}
+            </Button>
+          </>
+        }
+        onOpenChange={(open) => {
+          if (!open) setDialog(null);
+        }}
+        onSubmit={(event) => {
+          event.preventDefault();
+          void saveTierAction.run().then((ok) => {
+            if (ok) setDialog(null);
+          });
+        }}
+        open={dialog?.kind === "tier"}
+        testId="adaptive-tier-dialog"
+        title={`${TASK_DIFFICULTY_LABELS[activeTier].label}档位映射`}
+      >
+        <FieldGroup>
+          <Field>
+            <FieldLabel htmlFor="routing-tier-model">
+              {"目标模型 ID（留空沿用主模型）"}
+            </FieldLabel>
+            <Input
+              className="font-mono"
+              id="routing-tier-model"
+              onChange={(event) =>
+                setTierDraft((prev) => ({ ...prev, model: event.target.value }))
+              }
+              placeholder="留空沿用默认主模型"
+              spellCheck={false}
+              value={tierDraft.model}
+            />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="routing-tier-effort">{"思考强度"}</FieldLabel>
+            <Select
+              onValueChange={(value) => {
+                if (
+                  TIER_EFFORT_OPTIONS.includes(value as RoutingEffortSetting)
+                ) {
+                  setTierDraft((prev) => ({
+                    ...prev,
+                    effort: value as RoutingEffortSetting,
+                  }));
+                }
+              }}
+              value={tierDraft.effort}
+            >
+              <SelectTrigger className="w-full" id="routing-tier-effort">
+                <SelectValue>
+                  {REASONING_EFFORT_LABELS[tierDraft.effort]}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                {TIER_EFFORT_OPTIONS.map((effort) => (
+                  <SelectItem key={effort} value={effort}>
+                    {REASONING_EFFORT_LABELS[effort]}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </Field>
+        </FieldGroup>
+      </SettingsDialog>
+
+      <SettingsDialog
+        className="sm:max-w-xl"
+        description="输入任意用户任务文本，即时验证难度判定、目标模型、思考预算与厂商参数映射（绝不发送系统提示词或图片）。"
+        footer={
+          <Button
+            onClick={() => setDialog(null)}
+            type="button"
+            variant="outline"
+          >
+            {"关闭"}
+          </Button>
+        }
+        onOpenChange={(open) => {
+          if (!open) setDialog(null);
+        }}
+        open={dialog?.kind === "dry-run"}
+        testId="adaptive-dryrun-dialog"
+        title="Dry-Run 路由试跑器"
+      >
+        <div className="space-y-4">
+          <Field>
+            <FieldLabel htmlFor="routing-dry-run-input">
+              {"模拟用户提问"}
+            </FieldLabel>
+            <Textarea
+              id="routing-dry-run-input"
+              onChange={(event) => setDryRunText(event.target.value)}
+              placeholder="例如：请对分布式事务与状态机死锁路径做 BFS 穷举验证并给出架构改进方案…"
+              rows={3}
+              value={dryRunText}
+            />
+          </Field>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              disabled={!dryRunText.trim()}
+              feedback="test"
+              onClick={() => void dryRunAction.run()}
+              state={dryRunAction.state}
+              type="button"
+            >
+              {"立即试跑"}
+            </Button>
+            <Button
+              onClick={() =>
+                setDryRunText("你好，帮我把这句话翻译成英文：今天天气很好。")
+              }
+              size="sm"
+              type="button"
+              variant="ghost"
+            >
+              {"填入日常示例"}
+            </Button>
+            <Button
+              onClick={() =>
+                setDryRunText(
+                  "请做跨模块系统架构设计与分布式一致性状态机形式化验证，排查并发死锁根因。",
+                )
+              }
+              size="sm"
+              type="button"
+              variant="ghost"
+            >
+              {"填入专家示例"}
+            </Button>
+          </div>
+
+          {dryRunResult ? (
+            <div
+              className="space-y-2 rounded-lg bg-muted/40 p-3.5 text-xs"
+              data-testid="routing-dry-run-result"
+            >
+              <div className="flex flex-wrap items-center gap-2 font-medium text-sm">
+                <span>{`难度：${TASK_DIFFICULTY_LABELS[dryRunResult.decision.difficulty].label}`}</span>
+                <span>{"·"}</span>
+                <span className="font-mono">
+                  {dryRunResult.decision.model || "默认主模型"}
+                </span>
+                <StatusPill tone="accent">
+                  {REASONING_EFFORT_LABELS[dryRunResult.decision.effort]}
+                </StatusPill>
+                <StatusPill tone="neutral">
+                  {`${SOURCE_LABELS[dryRunResult.decision.source]} · ${Math.round(dryRunResult.decision.confidence * 100)}% · ${dryRunResult.decision.elapsedMs} ms`}
+                </StatusPill>
+              </div>
+              <p className="text-muted-foreground">
+                {dryRunResult.ruleSignals.reason}
+              </p>
+              <div className="font-mono text-muted-foreground">
+                {`SHA-256: ${dryRunResult.inputHash.slice(0, 16)} · 厂商参数: ${JSON.stringify(dryRunResult.decision.providerParams)}`}
+              </div>
+              {dryRunResult.decision.fallbackReason ? (
+                <p className="text-destructive">
+                  {`降级原因：${dryRunResult.decision.fallbackReason}`}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      </SettingsDialog>
     </div>
   );
 }
@@ -550,10 +724,7 @@ export function AdaptiveRoutingPanel() {
           title="自适应路由策略暂时不可用"
         />
       ) : (
-        <RoutingPolicyForm
-          current={policyQuery.data}
-          key={policyQuery.data.updatedAt ?? "initial"}
-        />
+        <RoutingPolicyForm current={policyQuery.data} />
       )}
     </PageSection>
   );

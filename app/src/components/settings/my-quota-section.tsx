@@ -7,6 +7,7 @@ import {
   PageSkeleton,
 } from "@/components/layout/page-shell";
 import { QuotaMetricBlock } from "@/components/settings/quota-progress";
+import { StatusPill } from "@/components/settings/settings-primitives";
 import { Button } from "@/components/ui/button";
 import {
   Item,
@@ -68,16 +69,16 @@ export function MyQuotaSection() {
         <PageEmpty>{"暂无用量统计。"}</PageEmpty>
       ) : (
         <div className="space-y-4">
-          <Card className="mem-card p-4 space-y-4">
+          <Card className="space-y-4 p-4">
             <div className="flex flex-wrap items-center gap-2">
               {summary.bypassed ? (
-                <span className="magpie-badge is-ok text-xs">
+                <StatusPill dot tone="ok">
                   {"管理员豁免"}
-                </span>
+                </StatusPill>
               ) : !limited ? (
-                <span className="device-cap-chip is-off text-xs">{"不限"}</span>
+                <StatusPill tone="neutral">{"不限"}</StatusPill>
               ) : (
-                <span className="magpie-badge text-xs">{"按配额限制"}</span>
+                <StatusPill tone="accent">{"按配额限制"}</StatusPill>
               )}
               <span className="min-w-0 text-muted-foreground text-xs">
                 {summary.bypassed
@@ -88,7 +89,7 @@ export function MyQuotaSection() {
               </span>
             </div>
             <div className="text-muted-foreground text-xs tabular-nums">
-              {`统计周期：${summary.day} · 本月 ${summary.month} · UTC 重置 ${formatQuotaResetUtc(summary.resetAtUtc)}`}
+              {`统计周期：${summary.day || "—"} · 本月 ${summary.month || "—"} · UTC 重置 ${formatQuotaResetUtc(summary.resetAtUtc)}`}
             </div>
 
             <div className="grid gap-4 md:grid-cols-3">

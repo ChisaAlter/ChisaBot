@@ -32,6 +32,10 @@ import {
   PageSkeleton,
 } from "@/components/layout/page-shell";
 import { Button } from "@/components/ui/button";
+import {
+  SettingsTabs,
+  StatusPill,
+} from "@/components/settings/settings-primitives";
 import { confirmDialog } from "@/components/ui/confirm";
 import {
   Dialog,
@@ -571,9 +575,9 @@ export function AgentProvidersPage() {
                         >
                           {currentEnv.name}
                         </span>
-                        <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                        <StatusPill tone="neutral">
                           {environmentKindLabel}
-                        </span>
+                        </StatusPill>
                         <span
                           className={cn(
                             "ml-1 inline-block size-2 shrink-0 rounded-full",
@@ -596,9 +600,9 @@ export function AgentProvidersPage() {
                           <IconDeviceDesktop className="size-3.5" />
                         )}
                         <span>{env.name}</span>
-                        <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                        <StatusPill tone="neutral">
                           {env.kind === "server" ? "服务器" : "已配对电脑"}
-                        </span>
+                        </StatusPill>
                         <span className="text-xs text-muted-foreground">
                           {env.online ? "在线" : "离线"}
                         </span>
@@ -753,9 +757,9 @@ export function AgentProvidersPage() {
                             </div>
                             <div className="mt-0.5 flex items-center gap-1.5 text-xs">
                               {inst.isDefaultSeed ? (
-                                <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                                <StatusPill tone="neutral">
                                   {"来自本机检测"}
-                                </span>
+                                </StatusPill>
                               ) : null}
                               {statusInfo.tone === "warn" ? (
                                 <span className="inline-block size-1.5 shrink-0 rounded-full bg-amber-500" />
@@ -874,9 +878,7 @@ export function AgentProvidersPage() {
                         <ItemContent>
                           <ItemTitle>
                             <span>{label}</span>
-                            <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-normal text-muted-foreground">
-                              {"未配置"}
-                            </span>
+                            <StatusPill tone="neutral">{"未配置"}</StatusPill>
                             {detected.version ? (
                               <span className="font-mono text-[11px] font-normal text-muted-foreground">
                                 {detected.version.startsWith("v")
@@ -1916,7 +1918,9 @@ export function InstanceDetailPane({
                     key={row.id}
                   >
                     <Input
+                      autoComplete={row.sensitive ? "new-password" : undefined}
                       className="font-mono text-xs"
+                      data-private={row.sensitive ? "" : undefined}
                       disabled={readOnly}
                       onChange={(e) => {
                         const nextName = e.target.value;
@@ -1931,7 +1935,9 @@ export function InstanceDetailPane({
                       value={row.name}
                     />
                     <Input
+                      autoComplete={row.sensitive ? "new-password" : undefined}
                       className="font-mono text-xs"
+                      data-private={row.sensitive ? "" : undefined}
                       disabled={readOnly}
                       onChange={(e) => {
                         const nextVal = e.target.value;
@@ -2175,24 +2181,15 @@ function AddProviderDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="flex items-center gap-1 border-b border-border pb-2">
-          <Button
-            onClick={() => setTab("presets")}
-            size="sm"
-            type="button"
-            variant={tab === "presets" ? "secondary" : "ghost"}
-          >
-            {"内置提供方预设"}
-          </Button>
-          <Button
-            onClick={() => setTab("acp")}
-            size="sm"
-            type="button"
-            variant={tab === "acp" ? "secondary" : "ghost"}
-          >
-            {"ACP Registry 目录"}
-          </Button>
-        </div>
+        <SettingsTabs
+          ariaLabel="提供方来源"
+          items={[
+            { id: "presets" as const, label: "内置提供方预设" },
+            { id: "acp" as const, label: "ACP Registry 目录" },
+          ]}
+          onChange={setTab}
+          value={tab}
+        />
 
         {tab === "presets" ? (
           <div className="grid max-h-[52svh] grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2">

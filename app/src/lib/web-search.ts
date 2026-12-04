@@ -1,4 +1,4 @@
-import { queryOptions } from "@tanstack/react-query";
+import { mutationOptions, type QueryClient, queryOptions } from "@tanstack/react-query";
 import { client } from "@/lib/client";
 import {
   DEFAULT_WEB_SEARCH_MAX_RESULTS,
@@ -93,6 +93,14 @@ export async function saveWebSearchSettings(
     throw new Error("保存联网搜索配置返回格式无效。");
   }
   return payload;
+}
+
+export function saveWebSearchSettingsMutationOptions(queryClient: QueryClient) {
+  return mutationOptions({
+    mutationFn: (input: WebSearchSettingsInput) => saveWebSearchSettings(input),
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: webSearchKeys.all }),
+  });
 }
 
 export async function testWebSearch(

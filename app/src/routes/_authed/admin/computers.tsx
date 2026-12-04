@@ -26,6 +26,7 @@ import {
   ItemTitle,
 } from "@/components/ui/item";
 import { Separator } from "@/components/ui/separator";
+import { ErrorCard } from "@/components/ui/skyglass";
 import { useBotNames } from "@/lib/agents/bot-names";
 import {
   forgetOrphanComputerMutationOptions,
@@ -103,12 +104,11 @@ function ComputersPage() {
       title={"云端浏览器"}
     >
       {problem ? (
-        <p
-          className="mt-4 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm"
-          role="alert"
-        >
-          {problem}
-        </p>
+        <ErrorCard
+          className="mt-4"
+          description={problem}
+          title="云端浏览器状态读取失败"
+        />
       ) : null}
 
       {isolation === "shared" ? (
@@ -127,12 +127,11 @@ function ComputersPage() {
 
       <PageSection title={"此部署中的计算机"}>
         {setState.error || (forget.error && confirmingForget === null) ? (
-          <p
-            className="mb-3 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm"
-            role="alert"
-          >
-            {(setState.error ?? forget.error)?.message}
-          </p>
+          <ErrorCard
+            className="mb-3"
+            description={(setState.error ?? forget.error)?.message}
+            title="操作失败"
+          />
         ) : null}
         {computers === null && problem ? (
           <PageEmpty>{"列表无法加载。"}</PageEmpty>
@@ -324,12 +323,7 @@ function ComputersPage() {
             </p>
           ) : null}
           {forget.error && confirmingForget !== null ? (
-            <p
-              className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm"
-              role="alert"
-            >
-              {forget.error.message}
-            </p>
+            <ErrorCard description={forget.error.message} title="删除失败" />
           ) : null}
           <DialogFooter>
             <Button

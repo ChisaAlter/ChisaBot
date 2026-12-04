@@ -13,6 +13,7 @@ import {
   ItemActions,
   ItemContent,
   ItemDescription,
+  ItemMedia,
   ItemTitle,
 } from "@/components/ui/item";
 import { Separator } from "@/components/ui/separator";
@@ -115,11 +116,11 @@ export function DiagnosticsExportSection() {
     >
       <PageRows>
         <Item data-setting-item="updates.diagnostics.export" size="sm">
+          <ItemMedia variant="icon">
+            <IconBug />
+          </ItemMedia>
           <ItemContent>
-            <ItemTitle className="flex items-center gap-1.5">
-              <IconBug className="size-4 text-muted-foreground" />
-              {"推送 / 网络 / 连接排障包"}
-            </ItemTitle>
+            <ItemTitle>{"推送 / 网络 / 连接排障包"}</ItemTitle>
             <ItemDescription>
               {entries.length > 0
                 ? `当前已记录 ${entries.length} / ${MAX_DIAGNOSTIC_ENTRIES} 条（${summaryParts.join(" · ")}）。`
@@ -177,25 +178,24 @@ export function DiagnosticsExportSection() {
               .slice(-20)
               .reverse()
               .map((entry) => (
-                <div
-                  className="flex flex-wrap items-baseline justify-between gap-2 rounded-md border px-2.5 py-1.5"
-                  key={entry.id}
-                >
-                  <div className="min-w-0 flex-1 truncate">
-                    <span className="mr-1.5 text-muted-foreground">
-                      {`[${CATEGORY_LABELS[entry.category]}]`}
-                    </span>
-                    <span className="font-medium">{entry.event}</span>
-                    {entry.message ? (
-                      <span className="ml-1.5 text-muted-foreground">
-                        {entry.message}
+                <Item key={entry.id} size="sm" variant="muted">
+                  <ItemContent>
+                    <ItemTitle className="font-mono text-xs">
+                      <span className="font-normal text-muted-foreground">
+                        {`[${CATEGORY_LABELS[entry.category]}]`}
                       </span>
+                      <span>{entry.event}</span>
+                    </ItemTitle>
+                    {entry.message ? (
+                      <ItemDescription className="font-mono text-xs">
+                        {entry.message}
+                      </ItemDescription>
                     ) : null}
-                  </div>
-                  <span className="shrink-0 text-muted-foreground tabular-nums">
+                  </ItemContent>
+                  <ItemActions className="shrink-0 font-mono text-muted-foreground text-xs tabular-nums">
                     {formatTime(entry.at)}
-                  </span>
-                </div>
+                  </ItemActions>
+                </Item>
               ))}
           </div>
         </SmoothCollapse>
