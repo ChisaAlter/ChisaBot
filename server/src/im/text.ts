@@ -71,9 +71,6 @@ export function backoffMs(
   return Math.round(base * (0.8 + random() * 0.4));
 }
 
-export const defaultSleep = (ms: number) =>
-  new Promise<void>((resolve) => setTimeout(resolve, ms));
-
 /** 把任意错误变成一行中文能读的字。 */
 export function errorText(error: unknown): string {
   if (error instanceof Error) return error.message || error.name;

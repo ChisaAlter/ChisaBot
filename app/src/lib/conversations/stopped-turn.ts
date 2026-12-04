@@ -138,16 +138,6 @@ export function friendlyStopReason(said: string): string {
  * should stay until there is something newer to look at, and the person deciding when that is is the
  * one who sends the next message.
  */
-let userStoppedAt = 0;
-/**
- * 用户自己按了停止（2026-10-13 第四轮）。停止会以「运行失败（中止）」的形式回来，以前顶上就冒一条红色
- * 「…停止了」——可那不是出错，是人让它停的；对话里那一轮末尾已经挂了「已停止」。之后 15 秒内的失败不报。
- */
-export function markUserStop(): void {
-  userStoppedAt = Date.now();
-}
-const stoppedByUser = () => Date.now() - userStoppedAt < 15_000;
-
 let approvalPausedAt = 0;
 /**
  * 一步要用户批准，这一轮先停下等审批卡（approval-tools 里 stopAgent）。这是正常的暂停，不是出错：
@@ -282,7 +272,6 @@ export function stoppedTurnSubscriber(
       event?: { code?: unknown; message?: unknown };
     }) => {
       if (
-        stoppedByUser() ||
         event?.code === "DSH_RUN_CANCELLED" ||
         event?.message === "This run was stopped."
       ) {
@@ -291,7 +280,7 @@ export function stoppedTurnSubscriber(
       setStopped(stoppedReason(event?.message));
     },
     onRunFailed: ({ error }: { error?: unknown }) => {
-      if (!stoppedByUser()) setStopped(stoppedReason(error));
+      setStopped(stoppedReason(error));
     },
   };
 }

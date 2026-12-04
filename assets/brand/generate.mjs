@@ -122,8 +122,6 @@ await writeIco("app/public/favicon.ico", [16, 32, 48], "rounded");
 await save(await icon(32, "rounded"), "app/public/favicon-32.png");
 await save(await icon(16, "rounded"), "app/public/favicon-16.png");
 await save(await icon(180, "square"), "app/public/apple-touch-icon.png");
-await save(await icon(192, "square"), "app/public/icon-192.png");
-await save(await icon(512, "square"), "app/public/icon-512.png");
 await save(await icon(96, "circle"), "app/src/assets/brand/chisa-mark.png");
 // PWA（DESIGN.md §40）：any = 圆角透明边；maskable = 满版方图（脸已在中央 80% 安全区）。
 await save(await icon(192, "rounded"), "app/public/pwa-any-192.png");

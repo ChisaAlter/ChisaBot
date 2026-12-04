@@ -6,13 +6,6 @@
  * 中文退化文案，避免各自维护零散布尔值导致的竞态、静默消失或文件名丢失。
  */
 
-export type ImageLoadState =
-  | "resolving"
-  | "loading"
-  | "loaded"
-  | "failed"
-  | "interrupted";
-
 export type SettledImageElementLike = Pick<
   HTMLImageElement,
   "complete" | "naturalWidth" | "naturalHeight" | "currentSrc"

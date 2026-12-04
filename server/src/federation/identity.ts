@@ -16,7 +16,6 @@ import { seal, unseal } from "../auth/signed-value";
 
 const FEDERATION_KEY_SEAL_LABEL = "chisabot-federation-ed25519-private-key";
 const HOST_ID_RE = /^[a-f0-9]{64}$/;
-const PEER_ADDRESS_RE = /^peer:([a-f0-9]{64}):([A-Za-z0-9_-]{1,128})$/;
 
 export class FederationError extends Error {
   constructor(
@@ -246,19 +245,4 @@ export function validateFederationUrl(
 
 export function formatPeerAddress(peerId: string, agentId: string): string {
   return `peer:${peerId}:${agentId}`;
-}
-
-export function parsePeerAddress(address: string): {
-  peerId: string;
-  agentId: string;
-} {
-  const match = PEER_ADDRESS_RE.exec(address ?? "");
-  if (!match?.[1] || !match[2]) {
-    throw new FederationError(
-      400,
-      "INVALID_PEER_ADDRESS",
-      "远端 Bot 联邦地址格式无效。",
-    );
-  }
-  return { peerId: match[1], agentId: match[2] };
 }

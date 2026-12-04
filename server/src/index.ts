@@ -157,19 +157,31 @@ import { startRetentionSweeps } from "./audit-retention";
 import { createAuth } from "./auth";
 import { DEV_ACTOR, initializeDevActorUser } from "./auth/dev-actor";
 import {
+  createGatewayRoleSyncRoutes,
+  createGatewayRoleVersionCoordinator,
+  parseGatewayRoleVersionEntry,
+} from "./auth/gateway-role-sync";
+import {
   createGatewayRequireUser,
+  GATEWAY_IDENTITY_HEADER,
   GatewayReplayCache,
   gatewaySecretFromEnvironment,
   isReplayedGatewayIdentity,
   resolveGatewayRequest,
+  verifyGatewayIdentity,
 } from "./auth/gateway-identity";
 import type { AuthenticatedActor, AuthService } from "./auth/guards";
 import { createRoleRepository, requireAdmin } from "./auth/guards";
-import { type ChisaBotRole, setRole } from "./auth/roles";
+import {
+  type ChisaBotRole,
+  setRoleInTx,
+  syncExistingUserRoleInTx,
+} from "./auth/roles";
 import { createBotAvatars } from "./bot-avatars/service";
 import { createBotThreads } from "./bot-threads";
 import { createBrowserBookmarks } from "./browser-bookmarks/service";
 import { readRunningBuild } from "./build-info";
+import { runWithConcurrency } from "./lib/concurrency";
 import {
   loadAttachmentForTurn,
   markAttachmentsSent,
@@ -314,6 +326,7 @@ import {
   channelMemberships,
   channels,
   chisabotChannelMappings,
+  enterpriseSettings,
   responsibilityRuns,
   users,
 } from "./db/schema";
@@ -365,6 +378,7 @@ import {
 import { createMemoryNotes } from "./memory-notes/service";
 import { createModelCatalogService } from "./model-catalog";
 import {
+  resolveScopedAgentModel,
   resolveScopedAgentModelConnection,
   resolveScopedModelConnection,
 } from "./model-connection-context";
@@ -556,8 +570,20 @@ async function resolveRequestActor(request: Request): Promise<{
         throw new Error(
           "A conversation runtime run requires a signed-in user.",
         );
-      await provisionGatewayUser(resolved.actor);
-      const actor = resolved.actor;
+      const rawHeader = request.headers.get(GATEWAY_IDENTITY_HEADER);
+      const issuedAt = rawHeader
+        ? verifyGatewayIdentity(gatewaySecret, rawHeader)?.issuedAt
+        : undefined;
+      const actor = await provisionGatewayUser(resolved.actor, {
+        ...(resolved.version !== undefined
+          ? { version: resolved.version }
+          : {}),
+        ...(issuedAt !== undefined ? { issuedAt } : {}),
+      });
+      if (!actor)
+        throw new Error(
+          "A conversation runtime run requires a signed-in user.",
+        );
       return {
         id: actor.id,
         name:
@@ -729,31 +755,114 @@ const gatewaySecret = config.singleUser
   : undefined;
 const provisionedGatewayUsers = new Map<
   string,
-  { role: ChisaBotRole; at: number }
+  { role: ChisaBotRole; version: number | null; at: number }
 >();
-async function provisionGatewayUser(actor: AuthenticatedActor): Promise<void> {
-  if (actor.id === DEV_ACTOR.id) return;
-  const seen = provisionedGatewayUsers.get(actor.id);
-  if (seen && seen.role === actor.role && Date.now() - seen.at < 5 * 60_000)
-    return;
-  const inserted = await database
-    .insert(users)
-    .values({
-      id: actor.id,
-      email: actor.email,
-      name: actor.name ?? actor.id,
-      emailVerified: false,
-    })
-    .onConflictDoNothing()
-    .returning({ id: users.id });
-  await setRole(database, actor.id, actor.role);
-  // 朋友第一次进来直接到聊天（自己的「助手」），不走上游的英文引导页；名字已在邀请页设好。
-  if (inserted.length)
-    await createOnboardingStore(database)
-      .complete(actor.id)
-      .catch(() => undefined);
-  if (provisionedGatewayUsers.size > 5000) provisionedGatewayUsers.clear();
-  provisionedGatewayUsers.set(actor.id, { role: actor.role, at: Date.now() });
+const gatewayRoleCoordinator = createGatewayRoleVersionCoordinator({
+  store: {
+    async withTransaction(userId, run) {
+      const stateKey = `gateway_role_state:${userId}`;
+      const postCommit: {
+        invalidate: boolean;
+        provisioned: AuthenticatedActor | null;
+        onboardingUserId: string | null;
+      } = {
+        invalidate: false,
+        provisioned: null,
+        onboardingUserId: null,
+      };
+      let currentVersion: number | null = null;
+      const result = await database.transaction(async (tx) => {
+        await tx.execute(
+          sql`SELECT pg_advisory_xact_lock(hashtext(${stateKey}))`,
+        );
+        return run({
+          async readState() {
+            const [row] = await tx
+              .select({ value: enterpriseSettings.value })
+              .from(enterpriseSettings)
+              .where(eq(enterpriseSettings.key, stateKey))
+              .limit(1);
+            const parsed = parseGatewayRoleVersionEntry(row?.value);
+            currentVersion = parsed?.version ?? null;
+            return parsed;
+          },
+          async writeState(entry) {
+            currentVersion = entry.version;
+            await tx
+              .insert(enterpriseSettings)
+              .values({
+                key: stateKey,
+                value: entry,
+                updatedBy: "gateway",
+                updatedAt: new Date(),
+              })
+              .onConflictDoUpdate({
+                target: enterpriseSettings.key,
+                set: {
+                  value: entry,
+                  updatedBy: "gateway",
+                  updatedAt: new Date(),
+                },
+              });
+          },
+          async syncRole(role) {
+            await syncExistingUserRoleInTx(tx, userId, role);
+            postCommit.invalidate = true;
+          },
+          async provisionUser(actor, provisionOptions) {
+            if (actor.id === DEV_ACTOR.id) return;
+            const seen = provisionedGatewayUsers.get(actor.id);
+            if (
+              !provisionOptions?.force &&
+              seen &&
+              seen.role === actor.role &&
+              seen.version === currentVersion &&
+              currentVersion !== null &&
+              Date.now() - seen.at < 5 * 60_000
+            ) {
+              return;
+            }
+            const inserted = await tx
+              .insert(users)
+              .values({
+                id: actor.id,
+                email: actor.email,
+                name: actor.name ?? actor.id,
+                emailVerified: false,
+              })
+              .onConflictDoNothing()
+              .returning({ id: users.id });
+            await setRoleInTx(tx, actor.id, actor.role);
+            postCommit.provisioned = actor;
+            if (inserted.length) postCommit.onboardingUserId = actor.id;
+          },
+        });
+      });
+      if (postCommit.invalidate) provisionedGatewayUsers.delete(userId);
+      // 朋友第一次进来直接到聊天（自己的「助手」），不走上游的英文引导页；名字已在邀请页设好。
+      if (postCommit.onboardingUserId) {
+        await createOnboardingStore(database)
+          .complete(postCommit.onboardingUserId)
+          .catch(() => undefined);
+      }
+      if (postCommit.provisioned && !postCommit.invalidate) {
+        if (provisionedGatewayUsers.size > 5000)
+          provisionedGatewayUsers.clear();
+        provisionedGatewayUsers.set(postCommit.provisioned.id, {
+          role: postCommit.provisioned.role,
+          version: currentVersion,
+          at: Date.now(),
+        });
+      }
+      return result;
+    },
+  },
+});
+function provisionGatewayUser(
+  actor: AuthenticatedActor,
+  meta?: { version?: number; issuedAt?: number },
+): Promise<AuthenticatedActor | null> {
+  return gatewayRoleCoordinator.applySignedRequest(actor, meta);
 }
 if (gatewaySecret)
   console.info(JSON.stringify({ type: "gateway-identity", enabled: true }));
@@ -1041,7 +1150,6 @@ const draftSweeps = startDraftSweeps(database, {
 const confirmations = createConfirmations(database, {
   auditStore: bootAuditStore,
 });
-await confirmations.ensure();
 // 机器人权限（输入框「请求批准 / 完全访问」，§97）：看得到这个机器人（自己的或共享给自己的）就能改自己那一份。
 confirmations.setBotAccess(async (actor, agentId) => {
   const profile = await agentProfileStore.get(
@@ -1173,14 +1281,12 @@ const mcpEnhancementStore = createMcpEnhancementStore({
   storage: createPgMcpEnhancementStorage(database),
   encryptionKey: config.keyEncryptionKey,
 });
-await mcpEnhancementStore.ensure();
 
 const appPackageStore = createAppPackageStore({
   storage: createPgAppPackageStorage(database),
   encryptionKey: config.keyEncryptionKey,
   auditStore: bootAuditStore,
 });
-await appPackageStore.ensure();
 
 const appSandboxRunner = createAppSandboxRunner({
   store: appPackageStore,
@@ -1478,7 +1584,6 @@ const resolveRuntimeConnection = () =>
   });
 
 const contextPolicyStore = createContextPolicyStore(database);
-await contextPolicyStore.ensure();
 const modelCatalog = createModelCatalogService({
   resolveConnection: () => modelSettings.resolve(),
   resolveContextOverrides: () => contextPolicyStore.list(),
@@ -1591,7 +1696,6 @@ const composerService = createComposerService(database, {
   aiSuggester: createComposerAiSuggester({ completer: composerSuggestModel }),
   completionSuggester: createInlineCompletionSuggester(composerCompletionModel),
 });
-await composerService.ensure();
 // 估算每轮 token 的上下文窗口来自模型目录（经 modelInfo 下发给内核）。
 // 注意：「摘要模型」设置（下方 historySummaryModel）在 DSH 内核下没有读取方——connectionSummarizer /
 // compactHistory 无调用者，是 Hermes 时代的遗留链路，待决定删除或接回。
@@ -1654,7 +1758,6 @@ const conversationInteractions = createConversationInteractions(database, {
     return savedSkillAnswer(skill.slug);
   },
 });
-await conversationInteractions.ensure();
 const imUntrustedScopeStore = new AsyncLocalStorage<boolean>();
 const isUntrustedImThread = (threadId: string | undefined | null): boolean =>
   Boolean(
@@ -1774,9 +1877,11 @@ if (config.dshKernel) {
   const bindings = createConversationBindings(database);
   const operations = createToolOperationStore(database);
   const journal = createDshRunJournal(database);
-  await journal.ensure();
-  await bindings.ensure();
-  await operations.ensure();
+  await Promise.all([
+    journal.ensure(),
+    bindings.ensure(),
+    operations.ensure(),
+  ]);
   dshToolGateway = createDshToolGateway(operations, journal);
   if (config.dshKernel.targetsFile) {
     dshTargetFor = await loadDshTargets(config.dshKernel.targetsFile);
@@ -1874,7 +1979,9 @@ const resolveRuntimeConnectionForAgent = (
         resolveRuntimeConnection(),
         normalizedOverride
           ? Promise.resolve(null)
-          : agentModels.resolveModel(agentId),
+          : resolveScopedAgentModel(agentId, () =>
+              agentModels.resolveModel(agentId),
+            ),
       ]);
       const effective = normalizedOverride ?? selected;
       if (effective !== null) {
@@ -1951,7 +2058,19 @@ const reviewModel = createScenarioCompleter({
 
 // PC 节点（docs/pc-node.md）：设备登记在数据库，在线连接在内存里的 hub。
 const deviceStore = createDeviceStore(database);
-await deviceStore.ensure();
+// 启动 DDL 第一批（<=6 并发，拓扑早于 adoptAskDefaults 与后续存储构建）。
+await runWithConcurrency(
+  [
+    () => confirmations.ensure(),
+    () => mcpEnhancementStore.ensure(),
+    () => appPackageStore.ensure(),
+    () => contextPolicyStore.ensure(),
+    () => composerService.ensure(),
+    () => conversationInteractions.ensure(),
+    () => deviceStore.ensure(),
+  ],
+  6,
+);
 const deviceHub = createDeviceHub({
   store: deviceStore,
   confirm: confirmations.deviceHook,
@@ -2023,14 +2142,15 @@ const deviceToolsFor = async (
   try {
     // 设备属于账号：这个人的任何机器人都能用他名下的在线设备（能力 / 文件夹 / 审批 / 紧急停止仍逐台生效）。
     // 例外：别人发布的团队机器人（agent_profiles 的主人是另一个人）不能碰这个人的电脑。
-    const owner = await pluginStore.agentOwner(botId).catch(() => undefined);
-    if (typeof owner === "string" && owner !== actorId) return [];
-    // 全部未撤销的设备（含离线的）：都离线时 deviceTools 仍保留能力允许的常用操作工具，
-    // 调用会立刻得到带设备名、最后在线时间和下一步的离线拒绝，而不是让机器人误以为工具没加载。
-    const devices = await deviceStore.forOwner(actorId);
-    if (!devices.length) return [];
-    const botName = await agentProfileStore
-      .get(await actorFor(actorId), botId)
+    const [owner, devices] = await Promise.all([
+      pluginStore.agentOwner(botId).catch(() => undefined),
+      deviceStore.forOwner(actorId),
+    ]);
+    if ((typeof owner === "string" && owner !== actorId) || !devices.length) {
+      return [];
+    }
+    const botName = await actorFor(actorId)
+      .then((actor) => agentProfileStore.get(actor, botId))
       .then((profile) => profile?.name ?? null)
       .catch(() => null);
     // device_upload / device_download：机器人自己的云端工作区（和聊天文件同一个通道）。
@@ -2094,10 +2214,8 @@ const deviceToolsFor = async (
 // receives only opaque grant ids and relative paths.
 /** 长期记忆（DESIGN.md §50）：每轮开头的记忆用法 + 笔记；上游 personal_memories 不再给机器人。 */
 const memoryNotes = createMemoryNotes(database, { timeZone: USER_TIME_ZONE });
-await memoryNotes.ensure();
 /** 机器人头像（DESIGN.md §81）：上传的图片 / 表情 / 首字；没有 = 花纹头像。 */
 const botAvatars = createBotAvatars(database, agentProfileStore);
-await botAvatars.ensure();
 // 浏览器收藏夹（DESIGN §95）：每个用户一份，推给机器人浏览器的起始页。
 const browserBookmarks = createBrowserBookmarks(database, {
   agents: agentProfileStore,
@@ -2115,21 +2233,17 @@ const browserBookmarks = createBrowserBookmarks(database, {
       }
     : {}),
 });
-await browserBookmarks.ensure();
 /** 密钥保险箱（DESIGN.md §52）：API 密钥 / 令牌，值不进模型；api_request 按域名替换。 */
 const vault = createVault(database, { encryptionKey: config.keyEncryptionKey });
-await vault.ensure();
 /** GitHub 账号连接（DESIGN.md §53）：令牌在保险箱（保留名 github），读直接做，写先在聊天里确认。 */
 const github = createGithub(database, {
   vault,
   apiBase: config.githubApiBase,
 });
-await github.ensure();
 /** 个人日程与收件箱只读接入（CB-013）+ 每日晨报（CB-014）。 */
 const personalSources = createPersonalSources(database, {
   encryptionKey: config.keyEncryptionKey,
 });
-await personalSources.ensure();
 const personalNotifications = createPersonalNotifications({
   database,
   sources: personalSources,
@@ -2315,8 +2429,6 @@ const chatFiles = createChatFiles(database, {
       }
     : {}),
 });
-await pages.ensure();
-await chatFiles.ensure();
 const chunkedUploads = createChunkedUploadService({
   ownsBot: async (owner, bot) => {
     const profile = await agentProfileStore
@@ -2337,13 +2449,11 @@ const botLibrary = createBotLibraryService({
   chatFiles,
   profiles: agentProfileStore,
 });
-await botLibrary.ensure();
 const webSearchSettings = createWebSearchSettingsStore(database, {
   encryptionKey: config.keyEncryptionKey,
   builtinSearch: (query, count, signal, timeoutMs) =>
     searchWeb(query, count, signal, { timeoutMs }),
 });
-await webSearchSettings.ensure();
 const webhookPanelStore = createPgWebhookPanelStore({
   database,
   responsibilities: responsibilityStore,
@@ -2356,7 +2466,6 @@ const speechSettings = createSpeechSettingsStore(database, {
   encryptionKey: config.keyEncryptionKey,
   ...(config.speech ? { envSpeechConfig: config.speech } : {}),
 });
-await speechSettings.ensure();
 const speechService = createSpeechService({
   getConfig: () => speechSettings.resolveConfig(),
   settingsStore: speechSettings,
@@ -2387,13 +2496,6 @@ deviceHub.setScopeResolver((record) =>
 const promptWorkbenchStore = createPromptWorkbenchStore(
   createPgPromptWorkbenchStorage(database),
 );
-await Promise.all([
-  routingLogStorage.ensure(),
-  scenarioRouteLogStorage.ensure(),
-  usageBreakdownService.ensure(),
-  harnessSettingsService.ensure(),
-  promptWorkbenchStore.ensure(),
-]);
 const adaptiveRouter = createAdaptiveRouter({
   getPolicy: async () =>
     routingLogStorage.readPolicy(
@@ -2558,7 +2660,6 @@ const mediaPool = createMediaPoolService(database, {
     }
   },
 });
-await mediaPool.ensure();
 /** 频道聊天的上传也存进机器人工作区 uploads/（CB-046，DESIGN.md §68），和旧 /bot 一样。 */
 setChannelUploadMirror(
   createChannelUploadMirror({
@@ -2574,7 +2675,29 @@ setChannelUploadMirror(
 );
 /** 技能（DESIGN.md §51）：用户自己的 + 部署共享的，所有机器人按需加载，不用逐个授权；接入不可变版本栈与多文件只读包。 */
 const skillVersions = createSkillVersionStore(database);
-await skillVersions.ensure();
+// 启动 DDL 第二批（<=6 并发）：保持 chatFiles 先于 botLibrary（外键 REFERENCES chisabot_chat_files）。
+await runWithConcurrency(
+  [
+    () => memoryNotes.ensure(),
+    () => botAvatars.ensure(),
+    () => browserBookmarks.ensure(),
+    () => vault.ensure(),
+    () => github.ensure(),
+    () => personalSources.ensure(),
+    () => pages.ensure(),
+    () => chatFiles.ensure().then(() => botLibrary.ensure()),
+    () => webSearchSettings.ensure(),
+    () => speechSettings.ensure(),
+    () => routingLogStorage.ensure(),
+    () => scenarioRouteLogStorage.ensure(),
+    () => usageBreakdownService.ensure(),
+    () => harnessSettingsService.ensure(),
+    () => promptWorkbenchStore.ensure(),
+    () => mediaPool.ensure(),
+    () => skillVersions.ensure(),
+  ],
+  6,
+);
 const chisaSkills = createChisaSkills({
   store: pluginStore,
   actorFor: async (userId) => {
@@ -2654,11 +2777,133 @@ const loadToolsForActor =
     const imDevices =
       !imConnection ||
       (!imUntrusted && imService?.allowsDevices(imConnection) === true);
-    // mcp_add 只对「本人是管理员」的网页对话提供：非管理员看不到工具（不是看到了再拒绝），
-    // IM / 后台面板回合没有可交互的确认卡片场景，也不放。
-    const chatActor = await actorFor(actorId).catch(() => null);
-    const offerMcpAdd =
-      !imConnection && !isPanelRefresh && chatActor?.role === "admin";
+    const shouldCheckMcpAdd = !imConnection && !isPanelRefresh;
+    const enableApps = !imUntrusted && !isPanelRefresh;
+
+    // 先同步裁决开关与作用域，再对独立异步工具装配按有界并发（<=6）加载并按原顺序拼接。
+    let offerMcpAdd = false;
+    const emptyTools = () => Promise.resolve<GrantedTool[]>([]);
+    const [
+      mcpGrantedTools,
+      webTools,
+      githubTools,
+      chatFilesTools,
+      mediaPoolTools,
+      ttsTools,
+      devices,
+      appTools,
+    ] = await runWithConcurrency<GrantedTool[]>(
+      [
+        () =>
+          grantedTools({ store: pluginStore, botId, actorId, initiator }),
+        async () => {
+          const selected = await resolveScopedAgentModel(botId, () =>
+            agentModels.resolveModel(botId),
+          ).catch(() => null);
+          const modelId =
+            selected ?? (await modelSettings.resolve().catch(() => null))?.model;
+          return webToolsForModel({ settings: webSearchSettings, modelId });
+        },
+        () =>
+          stripOwnerPrivate
+            ? emptyTools()
+            : github.tools(actorId, botId, initiator).catch(() => []),
+        () =>
+          isPanelRefresh
+            ? emptyTools()
+            : chatFiles.tools(actorId, botId, initiator).catch(() => []),
+        async () => {
+          try {
+            return isPanelRefresh || stripOwnerPrivate
+              ? []
+              : await mediaPool.tools(actorId, botId, initiator);
+          } catch {
+            return [];
+          }
+        },
+        async () =>
+          !isPanelRefresh && (await speechService.isTtsReady())
+            ? speechService.tools({ actorId, agentId: botId })
+            : [],
+        () =>
+          imDevices ? deviceToolsFor(actorId, botId, initiator) : emptyTools(),
+        () =>
+          enableApps
+            ? createApprovedAppTools({
+                store: appPackageStore,
+                runner: appSandboxRunner,
+                botId,
+                actorId,
+                canExposeApp: (app) => canActorAccessApp(actorId, app),
+                authorize: async (call) => {
+                  const detail = await appPackageStore
+                    .get(call.appId)
+                    .catch(() => null);
+                  const rejectApp = (reasonKey: string, reason: string) =>
+                    recordAuditEvent(bootAuditStore, {
+                      eventType: "mcp.call_rejected",
+                      targetType: "app_package",
+                      targetId: `${call.appId}/${call.toolName}`,
+                      actorUserId: call.actorId,
+                      initiator,
+                      payload: {
+                        bot: call.botId,
+                        appId: call.appId,
+                        digest: call.digest,
+                        tool: call.toolName,
+                        reason: reasonKey,
+                      },
+                    })
+                      .catch(() => {})
+                      .then(() => ({ allowed: false as const, reason }));
+                  if (
+                    !detail?.installed ||
+                    !detail.enabled ||
+                    detail.approvedDigest !== call.digest ||
+                    detail.currentDigest !== call.digest
+                  ) {
+                    return rejectApp(
+                      "digest_or_state_invalid",
+                      "该微应用已被停用或发生版本变更，需经管理员重新审阅当前摘要后方可调用。",
+                    );
+                  }
+                  if (!(await canActorAccessApp(call.actorId, detail))) {
+                    return rejectApp(
+                      "actor_not_authorized",
+                      "当前账号无权调用此微应用（仅管理员或该微应用创建者可调用）。",
+                    );
+                  }
+                  await recordAuditEvent(bootAuditStore, {
+                    eventType: "mcp.call_succeeded",
+                    targetType: "app_package",
+                    targetId: `${call.appId}/${call.toolName}`,
+                    actorUserId: call.actorId,
+                    initiator,
+                    payload: {
+                      bot: call.botId,
+                      appId: call.appId,
+                      digest: call.digest,
+                      tool: call.toolName,
+                      effect: call.effect,
+                    },
+                  }).catch(() => {});
+                  return { allowed: true };
+                },
+              })
+            : emptyTools(),
+        async () => {
+          if (shouldCheckMcpAdd) {
+            // mcp_add 只对「本人是管理员」的网页对话提供：非管理员看不到工具（不是看到了再拒绝），
+            // IM / 后台面板回合没有可交互的确认卡片场景，也不放。
+            offerMcpAdd =
+              (await actorFor(actorId).catch(() => null))?.role === "admin";
+          }
+          return [];
+        },
+      ],
+      6,
+    );
+
     // 有后果的工具（删除 / 付款 / 对外发消息）按审批偏好先出确认卡片（server/src/confirmations）。
     const rawTools: GrantedTool[] = [
       ...(stripOwnerPrivate
@@ -2693,40 +2938,20 @@ const loadToolsForActor =
         ? sharingService.tools(actorId, botId)
         : []),
       ...(stripOwnerPrivate ? [] : vault.tools(actorId, botId, initiator)),
-      ...(stripOwnerPrivate
-        ? []
-        : await github.tools(actorId, botId, initiator).catch(() => [])),
+      ...githubTools,
       ...(stripOwnerPrivate ? [] : personalSources.tools(actorId)),
       ...(isPanelRefresh ? [] : pages.tools(actorId, botId, initiator)),
-      ...(isPanelRefresh
-        ? []
-        : await chatFiles.tools(actorId, botId, initiator).catch(() => [])),
-      ...(isPanelRefresh || stripOwnerPrivate
-        ? []
-        : await mediaPool.tools(actorId, botId, initiator).catch(() => [])),
-      ...(!isPanelRefresh && (await speechService.isTtsReady())
-        ? speechService.tools({ actorId, agentId: botId })
-        : []),
-      ...(await grantedTools({
-        store: pluginStore,
-        botId,
-        actorId,
-        initiator,
-      })),
-      ...(imDevices ? await deviceToolsFor(actorId, botId, initiator) : []),
+      ...chatFilesTools,
+      ...mediaPoolTools,
+      ...ttsTools,
+      ...mcpGrantedTools,
+      ...devices,
       // 生成式界面（json-render，取代 A2UI）：与 /api/capabilities 的 generativeUi 同一个开关。
       ...(config.generativeUi && !imConnection
         ? renderUiTools({ replySources: config.replySources === true })
         : []),
       // 内置联网（web_search / web_fetch）：支持多供应商与按模型覆写（native 模式关闭内置搜改走模型原生联网）。
-      ...(await webToolsForModel({
-        settings: webSearchSettings,
-        modelId:
-          (await agentModels.resolveModel(botId).catch(() => null)) ??
-          (
-            await modelSettings.resolve().catch(() => null)
-          )?.model,
-      })),
+      ...webTools,
       // 「把这个服务接进来」：先查这个部署里已启用的连接器和授权，再查官方 API / MCP 的接法。
       // 26 个工具时模型会去挑 device_list / connector_call 这类近邻，只有这个对口的工具才稳定被选中。
       ...connectServiceTools({
@@ -2773,90 +2998,14 @@ const loadToolsForActor =
         offerMcpAdd,
       }),
       // 内置 app-builder 3 工具（指南 / 静态预检 / 只入目录草稿不执行）+ 已审阅批准的沙箱微应用工具（带归属/角色与摘要锚定治理及审计）。
-      ...(!imUntrusted && !isPanelRefresh
+      ...(enableApps
         ? createAppBuilderTools({
             store: appPackageStore,
             actorId,
             isAdmin: async () => (await actorFor(actorId)).role === "admin",
           })
         : []),
-      ...(!imUntrusted && !isPanelRefresh
-        ? await createApprovedAppTools({
-            store: appPackageStore,
-            runner: appSandboxRunner,
-            botId,
-            actorId,
-            canExposeApp: (app) => canActorAccessApp(actorId, app),
-            authorize: async (call) => {
-              const detail = await appPackageStore
-                .get(call.appId)
-                .catch(() => null);
-              if (
-                !detail?.installed ||
-                !detail.enabled ||
-                detail.approvedDigest !== call.digest ||
-                detail.currentDigest !== call.digest
-              ) {
-                await recordAuditEvent(bootAuditStore, {
-                  eventType: "mcp.call_rejected",
-                  targetType: "app_package",
-                  targetId: `${call.appId}/${call.toolName}`,
-                  actorUserId: call.actorId,
-                  initiator,
-                  payload: {
-                    bot: call.botId,
-                    appId: call.appId,
-                    digest: call.digest,
-                    tool: call.toolName,
-                    reason: "digest_or_state_invalid",
-                  },
-                }).catch(() => {});
-                return {
-                  allowed: false,
-                  reason:
-                    "该微应用已被停用或发生版本变更，需经管理员重新审阅当前摘要后方可调用。",
-                };
-              }
-              const permitted = await canActorAccessApp(call.actorId, detail);
-              if (!permitted) {
-                await recordAuditEvent(bootAuditStore, {
-                  eventType: "mcp.call_rejected",
-                  targetType: "app_package",
-                  targetId: `${call.appId}/${call.toolName}`,
-                  actorUserId: call.actorId,
-                  initiator,
-                  payload: {
-                    bot: call.botId,
-                    appId: call.appId,
-                    digest: call.digest,
-                    tool: call.toolName,
-                    reason: "actor_not_authorized",
-                  },
-                }).catch(() => {});
-                return {
-                  allowed: false,
-                  reason:
-                    "当前账号无权调用此微应用（仅管理员或该微应用创建者可调用）。",
-                };
-              }
-              await recordAuditEvent(bootAuditStore, {
-                eventType: "mcp.call_succeeded",
-                targetType: "app_package",
-                targetId: `${call.appId}/${call.toolName}`,
-                actorUserId: call.actorId,
-                initiator,
-                payload: {
-                  bot: call.botId,
-                  appId: call.appId,
-                  digest: call.digest,
-                  tool: call.toolName,
-                  effect: call.effect,
-                },
-              }).catch(() => {});
-              return { allowed: true };
-            },
-          })
-        : []),
+      ...appTools,
       // 实时面板（server/src/live-panels）：右栏会自己刷新的卡片，规范与 render_ui 同一套组件。
       // 后台刷新面板的无头回合（initiator 是 lp_… 的 routine）只拿 panel_update / panel_fail / panel_list，且只能动那一张：
       // 以前它也拿到 panel_refresh，刷新里又触发一次刷新，回合叠回合（2026-10-13 实测）。
@@ -3102,8 +3251,9 @@ const actorFor = async (ownerUserId: string): Promise<AgentActor> => {
   // rewritten to DEV_ACTOR's: in this mode they are the same person, and if they ever were not,
   // silently borrowing the dev actor's identity would be worse than finding nothing.
   // 多账号（CB-040）：朋友账号的定时任务按他自己的角色跑，不再一律当管理员。
-  if (config.singleUser && (!gatewaySecret || ownerUserId === DEV_ACTOR.id))
+  if (config.singleUser && (!gatewaySecret || ownerUserId === DEV_ACTOR.id)) {
     return { id: ownerUserId, role: DEV_ACTOR.role };
+  }
   const roles = await roleRepository.rolesForUser(ownerUserId);
   if (!roles.includes("admin") && !roles.includes("user")) {
     throw new Error("A routine requires an authorized owner.");
@@ -4026,7 +4176,6 @@ imService = createImService({
       .catch(() => {});
   },
 });
-await imService.ensure();
 const readyImService = imService;
 if (!readyImService) {
   throw new Error("imService unavailable");
@@ -4113,8 +4262,6 @@ const schedules = createSchedules(database, {
       }
     : {}),
 });
-await schedules.ensure();
-if (!config.isTestRuntime && config.schedulesSweepEnabled) schedules.start();
 
 /*
  * 任务中心（server/src/task-center，docs/research/task-center-core-handoff.md）：统一 Inbox / Outbox。
@@ -4187,12 +4334,20 @@ const taskCenter = createTaskCenterRuntime({
     : {}),
 });
 const taskCenterRoots = createTaskCenterRoots(database);
-await taskCenterRoots.ensure();
-await taskCenter.ensure();
+// 启动 DDL 第三批（<=6 并发）：保持 taskCenterRoots 先于 taskCenter，且在各调度器启动前完成。
+await runWithConcurrency(
+  [
+    () => imService.ensure(),
+    () => schedules.ensure(),
+    () => taskCenterRoots.ensure().then(() => taskCenter.ensure()),
+  ],
+  6,
+);
 personalNotificationSweep = async () => {
   await personalNotifications.sweep();
   await hostNotificationSweep();
 };
+if (!config.isTestRuntime && config.schedulesSweepEnabled) schedules.start();
 if (!config.isTestRuntime && config.taskCenterEnabled) taskCenter.start();
 
 const panelTaskService = createNormalPanelTaskService({
@@ -4538,6 +4693,8 @@ const actorAgentResolver = createActorAgentResolver({
   resolveConnection: resolveRuntimeConnection,
   resolveConnectionForAgent: resolveRuntimeConnectionForAgent,
   quota: {
+    resolveIsAdmin: async (userId) =>
+      (await actorFor(userId)).role === "admin",
     admit: quotaService.admit,
     recordUsage: quotaService.recordUsage,
   },
@@ -4579,218 +4736,214 @@ const actorAgentResolver = createActorAgentResolver({
       coordinationForActor(actorId, initiator, depth),
     );
     return async (botId, input) => {
-      const coordinated = await coordination(botId, input);
       const props = input.forwardedProps as
         | {
             panelAuthoring?: { sessionId?: unknown };
             chisabotWorker?: unknown;
             chisabotWorkerDelivery?: unknown;
+            chisabotSchedule?: unknown;
           }
         | undefined;
-      // 后台任务的委派工具：只给机器人私聊里人自己的回合和交付结果的回合（工人回合、群聊不给）。
-      const delegating =
-        workerService &&
-        // 人自己的回合，或者「后台结果交回来」的那一轮（用户在那一轮里插的话也可能要委派）。
-        (!initiator ||
-          initiator.kind === "person" ||
-          Boolean(props?.chisabotWorkerDelivery)) &&
-        !props?.chisabotWorker &&
-        input.threadId &&
-        !input.threadId.startsWith("worker-") &&
-        !(await isGroupChannelThread(input.threadId).catch(() => true));
-      const activeWorkerService = delegating ? workerService : undefined;
-      const delegated = activeWorkerService
-        ? [
-            ...coordinated,
-            ...(await restrictNamedToolsForWorkflow(initiator, async () =>
-              activeWorkerService.delegationTools({
-                ownerUserId: actorId,
-                agentId: botId,
-                threadId: input.threadId,
-              }),
-            )()),
-          ]
-        : coordinated;
-      // 定时任务（DESIGN.md §55）：人自己的回合、IM 回合、定时任务到点的回合、后台结果交回的回合；
-      // 后台任务本身、面板刷新、群聊不给。工具要知道「这段对话」，所以从这里给（这里有 threadId）。
+      const threadId = input.threadId;
+      const isWorkerProp = Boolean(props?.chisabotWorker);
+      const isDeliveryProp = Boolean(props?.chisabotWorkerDelivery);
+      const isPerson = !initiator || initiator.kind === "person";
       const imOf = imConnectionOf(initiator);
       const firing =
-        Boolean(
-          (props as { chisabotSchedule?: unknown } | undefined)
-            ?.chisabotSchedule,
-        ) ||
+        Boolean(props?.chisabotSchedule) ||
         (initiator?.kind === "routine" && initiator.id.startsWith("schedule:"));
-      const scheduling =
-        input.threadId &&
-        !props?.chisabotWorker &&
-        !input.threadId.startsWith("worker-") &&
-        (!initiator ||
-          initiator.kind === "person" ||
-          Boolean(imOf) ||
-          firing ||
-          Boolean(props?.chisabotWorkerDelivery)) &&
-        !(await isGroupChannelThread(input.threadId).catch(() => true));
-      const tools = scheduling
-        ? [
-            ...delegated,
-            ...(await restrictNamedToolsForWorkflow(initiator, async () =>
-              schedules.tools({
-                owner: actorId,
-                agentId: botId,
-                threadId: input.threadId,
-                imConnectionId: imOf,
-                firing,
-              }),
-            )()),
-          ]
-        : delegated;
-      // 本地 agent 与可配置子代理提供方（docs/local-agents.md）：人自己的回合、IM、定时巡检和交付回合可用。
-      const localAgentTools =
-        localAgents && (delegating || scheduling)
-          ? await restrictNamedToolsForWorkflow(initiator, async () => {
-              const botName = await agentProfileStore
-                .get(await actorFor(actorId), botId)
-                .then((profile) => profile?.name ?? null)
-                .catch(() => null);
-              const owner = await pluginStore
-                .agentOwner(botId)
-                .catch(() => undefined);
-              if (typeof owner === "string" && owner !== actorId) return [];
-              if (!localAgents) return [];
-              return localAgents.tools({
-                ownerUserId: actorId,
-                botId,
-                botName,
-                threadId: input.threadId,
-              });
-            })().catch(() => [])
-          : [];
-      const withLocal = localAgentTools.length
-        ? [...tools, ...localAgentTools]
-        : tools;
-      // 长对话取回（agents/history-recover.ts）：预算裁掉 / 摘要代替的内容按 id 取回原文。
-      // 只读这段对话自己的历史——模型在被裁前本来就逐字看过；群聊、IM、后台回合一样给。
-      const recovered = input.threadId
-        ? await restrictNamedToolsForWorkflow(initiator, async () =>
-            historyRecoverTools({ database, threadId: input.threadId }),
-          )().catch(() => [])
-        : [];
+      const canUseNonWorkerThread =
+        Boolean(threadId) && !isWorkerProp && !threadId.startsWith("worker-");
+      const canDelegateCandidate =
+        Boolean(workerService) &&
+        (isPerson || isDeliveryProp) &&
+        canUseNonWorkerThread;
+      const canScheduleCandidate =
+        canUseNonWorkerThread &&
+        (isPerson || Boolean(imOf) || firing || isDeliveryProp);
+      const isPersonPrimaryCandidate = isPerson && !isWorkerProp;
+      const needsGroupCheck =
+        Boolean(threadId) &&
+        (canDelegateCandidate ||
+          canScheduleCandidate ||
+          isPersonPrimaryCandidate);
+
+      const [coordinated, isGroupThread] = await Promise.all([
+        coordination(botId, input),
+        needsGroupCheck && threadId
+          ? isGroupChannelThread(threadId).catch(() => true)
+          : Promise.resolve(false),
+      ]);
+
+      // 后台任务的委派工具：只给机器人私聊里人自己的回合和交付结果的回合（工人回合、群聊不给）。
+      const delegating = canDelegateCandidate && !isGroupThread;
+      // 定时任务（DESIGN.md §55）：人自己的回合、IM 回合、定时任务到点的回合、后台结果交回的回合；
+      // 后台任务本身、面板刷新、群聊不给。工具要知道「这段对话」，所以从这里给（这里有 threadId）。
+      const scheduling = canScheduleCandidate && !isGroupThread;
       const isPersonPrimaryTurn =
-        (!initiator || initiator.kind === "person") &&
-        !props?.chisabotWorker &&
-        (!input.threadId ||
-          !(await isGroupChannelThread(input.threadId).catch(() => true)));
-      if (
-        isPersonPrimaryTurn &&
-        input.threadId &&
-        !props?.chisabotWorkerDelivery
-      ) {
-        deviceHub.advanceDirectionEpoch(actorId, input.threadId);
+        isPersonPrimaryCandidate && (!threadId || !isGroupThread);
+      if (isPersonPrimaryTurn && threadId && !isDeliveryProp) {
+        deviceHub.advanceDirectionEpoch(actorId, threadId);
       }
-      const sessionTools = isPersonPrimaryTurn
-        ? await restrictNamedToolsForWorkflow(initiator, async () =>
-            createSessionSearchTools({
-              database,
-              ownerUserId: actorId,
-              ...(input.threadId ? { currentThreadId: input.threadId } : {}),
-            }),
-          )().catch(() => [])
-        : [];
-      const withHistory =
-        recovered.length || sessionTools.length
-          ? [...withLocal, ...recovered, ...sessionTools]
-          : withLocal;
-      // 浏览器伴侣扩展双模路由：扩展侧栏附着优先，跨端显式点名且开启 allowRemoteDispatch 也可调度本机 Chrome。
+
       const companionProps = extractBrowserCompanionProps(input.forwardedProps);
       const imUntrustedForCompanion =
         Boolean(imOf) && imUntrustedScopeStore.getStore() === true;
       const allowCompanionRouting =
-        !props?.chisabotWorker &&
+        !isWorkerProp &&
         !imUntrustedForCompanion &&
         (!imOf || Boolean(imService?.allowsDevices(imOf))) &&
-        (!initiator ||
-          initiator.kind === "person" ||
-          Boolean(imOf) ||
-          Boolean(props?.chisabotWorkerDelivery));
-      const latestPromptText = (() => {
-        if (!Array.isArray(input.messages)) return null;
-        for (let i = input.messages.length - 1; i >= 0; i -= 1) {
-          const msg = input.messages[i];
-          if (msg?.role !== "user") continue;
-          if (typeof msg.content === "string" && msg.content.trim()) {
-            return msg.content.trim();
-          }
-          if (Array.isArray(msg.content)) {
-            const joined = msg.content
-              .map((part) =>
-                part &&
-                typeof part === "object" &&
-                typeof (part as { text?: unknown }).text === "string"
-                  ? (part as { text: string }).text
-                  : "",
-              )
-              .join(" ")
-              .trim();
-            if (joined) return joined;
-          }
-        }
-        return null;
-      })();
-      const companionTools = allowCompanionRouting
-        ? await restrictNamedToolsForWorkflow(initiator, async () => {
-            const owner = await pluginStore
-              .agentOwner(botId)
-              .catch(() => undefined);
-            if (typeof owner === "string" && owner !== actorId) return [];
-            if (input.threadId && companionProps.attachedExtensionDeviceId) {
-              browserCompanion.bindThreadAttachment({
-                ownerUserId: actorId,
-                threadId: input.threadId,
-                deviceId: companionProps.attachedExtensionDeviceId,
-                attached: companionProps.attached !== false,
-              });
-            }
-            const route = await browserCompanion.resolveRoute({
-              ownerUserId: actorId,
-              attachedExtensionDeviceId:
-                companionProps.attachedExtensionDeviceId,
-              ...(companionProps.attached !== undefined
-                ? { attached: companionProps.attached }
-                : {}),
-              ...(companionProps.attachedTab !== undefined
-                ? { attachedTab: companionProps.attachedTab }
-                : {}),
-              ...(companionProps.preferLocalChrome
-                ? { preferLocalChrome: true }
-                : {}),
-              userPromptText: latestPromptText,
-            });
-            if (route.mode !== "extension") return [];
-            const botName = await agentProfileStore
-              .get(await actorFor(actorId), botId)
-              .then((profile) => profile?.name ?? null)
-              .catch(() => null);
-            return browserCompanion.toolsForRoute({
-              route,
-              actorId,
-              botId,
-              botName,
-              ...(initiator ? { initiator } : {}),
-            });
-          })().catch(() => [])
-        : [];
-      const withCompanion = companionTools.length
-        ? [...withHistory, ...companionTools]
-        : withHistory;
+        (isPerson || Boolean(imOf) || isDeliveryProp);
+
+      let agentOwnerPromise: Promise<string | null | undefined> | undefined;
+      const getAgentOwner = () =>
+        (agentOwnerPromise ??= pluginStore
+          .agentOwner(botId)
+          .catch(() => undefined));
+      let botNamePromise: Promise<string | null> | undefined;
+      const getBotName = () =>
+        (botNamePromise ??= actorFor(actorId)
+          .then((actor) => agentProfileStore.get(actor, botId))
+          .then((profile) => profile?.name ?? null)
+          .catch(() => null));
+
+      const emptyTools = () => Promise.resolve<readonly GrantedTool[]>([]);
+      const wrapTools = (
+        fn: () => Promise<readonly GrantedTool[]> | readonly GrantedTool[],
+      ) => restrictNamedToolsForWorkflow(initiator, async () => [...(await fn())]);
       const sessionId = props?.panelAuthoring?.sessionId;
-      if (typeof sessionId !== "string" || !sessionId || sessionId.length > 128)
-        return withCompanion;
-      return [
-        ...withCompanion,
-        ...(await restrictNamedToolsForWorkflow(initiator, () =>
-          panels.authoring.tools({ actorId, botId }, sessionId),
-        )()),
-      ];
+      const validSessionId =
+        typeof sessionId === "string" && sessionId && sessionId.length <= 128
+          ? sessionId
+          : null;
+
+      const slices = await runWithConcurrency<readonly GrantedTool[]>(
+        [
+          () =>
+            delegating && workerService
+              ? wrapTools(() =>
+                  workerService.delegationTools({
+                    ownerUserId: actorId,
+                    agentId: botId,
+                    threadId,
+                  }),
+                )()
+              : emptyTools(),
+          () =>
+            scheduling
+              ? wrapTools(() =>
+                  schedules.tools({
+                    owner: actorId,
+                    agentId: botId,
+                    threadId,
+                    imConnectionId: imOf,
+                    firing,
+                  }),
+                )()
+              : emptyTools(),
+          // 本地 agent 与可配置子代理提供方（docs/local-agents.md）：人自己的回合、IM、定时巡检和交付回合可用。
+          () =>
+            localAgents && (delegating || scheduling)
+              ? wrapTools(async () => {
+                  const owner = await getAgentOwner();
+                  if (typeof owner === "string" && owner !== actorId) return [];
+                  return localAgents.tools({
+                    ownerUserId: actorId,
+                    botId,
+                    botName: await getBotName(),
+                    threadId,
+                  });
+                })().catch(() => [])
+              : emptyTools(),
+          // 长对话取回（agents/history-recover.ts）：预算裁掉 / 摘要代替的内容按 id 取回原文。
+          () =>
+            threadId
+              ? wrapTools(() =>
+                  historyRecoverTools({ database, threadId }),
+                )().catch(() => [])
+              : emptyTools(),
+          () =>
+            isPersonPrimaryTurn
+              ? wrapTools(() =>
+                  createSessionSearchTools({
+                    database,
+                    ownerUserId: actorId,
+                    ...(threadId ? { currentThreadId: threadId } : {}),
+                  }),
+                )().catch(() => [])
+              : emptyTools(),
+          // 浏览器伴侣扩展双模路由：扩展侧栏附着优先，跨端显式点名且开启 allowRemoteDispatch 也可调度本机 Chrome。
+          () =>
+            allowCompanionRouting
+              ? wrapTools(async () => {
+                  const owner = await getAgentOwner();
+                  if (typeof owner === "string" && owner !== actorId) return [];
+                  if (threadId && companionProps.attachedExtensionDeviceId) {
+                    browserCompanion.bindThreadAttachment({
+                      ownerUserId: actorId,
+                      threadId,
+                      deviceId: companionProps.attachedExtensionDeviceId,
+                      attached: companionProps.attached !== false,
+                    });
+                  }
+                  const latestPromptText = (() => {
+                    if (!Array.isArray(input.messages)) return null;
+                    for (let i = input.messages.length - 1; i >= 0; i -= 1) {
+                      const msg = input.messages[i];
+                      if (msg?.role !== "user") continue;
+                      if (typeof msg.content === "string" && msg.content.trim()) {
+                        return msg.content.trim();
+                      }
+                      if (Array.isArray(msg.content)) {
+                        const joined = msg.content
+                          .map((p) =>
+                            p && typeof p === "object" && typeof (p as { text?: unknown }).text === "string"
+                              ? (p as { text: string }).text
+                              : "",
+                          )
+                          .join(" ")
+                          .trim();
+                        if (joined) return joined;
+                      }
+                    }
+                    return null;
+                  })();
+                  const route = await browserCompanion.resolveRoute({
+                    ownerUserId: actorId,
+                    attachedExtensionDeviceId:
+                      companionProps.attachedExtensionDeviceId,
+                    ...(companionProps.attached !== undefined
+                      ? { attached: companionProps.attached }
+                      : {}),
+                    ...(companionProps.attachedTab !== undefined
+                      ? { attachedTab: companionProps.attachedTab }
+                      : {}),
+                    ...(companionProps.preferLocalChrome
+                      ? { preferLocalChrome: true }
+                      : {}),
+                    userPromptText: latestPromptText,
+                  });
+                  if (route.mode !== "extension") return [];
+                  return browserCompanion.toolsForRoute({
+                    route,
+                    actorId,
+                    botId,
+                    botName: await getBotName(),
+                    ...(initiator ? { initiator } : {}),
+                  });
+                })().catch(() => [])
+              : emptyTools(),
+          () =>
+            validSessionId
+              ? wrapTools(() =>
+                  panels.authoring.tools({ actorId, botId }, validSessionId),
+                )()
+              : emptyTools(),
+        ],
+        6,
+      );
+
+      return [coordinated, ...slices].flat();
     };
   },
   loadInstructionsForActor,
@@ -4809,7 +4962,7 @@ const conversationRuntime = mountConversationRuntime(
       void channelStore.signalBusy(input.threadId, input.busy).catch(() => {});
     },
     localBackend,
-    checkQuota: ({ id, isAdmin }) => quotaService.checkAdmission(id, isAdmin),
+    checkQuota: ({ id }) => checkTurnQuota(id),
   },
 );
 
@@ -6207,23 +6360,24 @@ sharingService = createSharingService({
     },
   },
 });
-await sharingService.ensure();
-
-// Wave 7：全链路双向实时语音通话（独立流式 PCM TTS + 复用主 Bot 上下文与工具链 + 仅已播报入史）。
-await database.$client.unsafe(`
-  CREATE TABLE IF NOT EXISTS chisabot_voice_turns (
-    turn_id text PRIMARY KEY,
-    call_id text NOT NULL,
-    user_id text NOT NULL,
-    bot_id text NOT NULL,
-    channel_id text NOT NULL,
-    user_text text NOT NULL,
-    spoken_text text NOT NULL DEFAULT '',
-    draft_text text,
-    interrupted boolean NOT NULL DEFAULT false,
-    created_at timestamptz NOT NULL DEFAULT now()
-  );
-`);
+await Promise.all([
+  sharingService.ensure(),
+  // Wave 7：全链路双向实时语音通话（独立流式 PCM TTS + 复用主 Bot 上下文与工具链 + 仅已播报入史）。
+  database.$client.unsafe(`
+    CREATE TABLE IF NOT EXISTS chisabot_voice_turns (
+      turn_id text PRIMARY KEY,
+      call_id text NOT NULL,
+      user_id text NOT NULL,
+      bot_id text NOT NULL,
+      channel_id text NOT NULL,
+      user_text text NOT NULL,
+      spoken_text text NOT NULL DEFAULT '',
+      draft_text text,
+      interrupted boolean NOT NULL DEFAULT false,
+      created_at timestamptz NOT NULL DEFAULT now()
+    );
+  `),
+]);
 const voiceStreamTts = createVoiceStreamTts({
   resolveConfig: async () => (await speechSettings.resolveConfig()).tts,
 });
@@ -7419,6 +7573,18 @@ const app = createApp(
         }),
       ],
       ["/api/admin/execution-nodes", executionNodeStore.routes(requireUser)],
+      [
+        "/api/internal/gateway",
+        createGatewayRoleSyncRoutes({
+          gatewaySecret,
+          syncAccountRole: (userId, role, version) =>
+            gatewayRoleCoordinator.applyAuthoritativeSync(
+              userId,
+              role,
+              version,
+            ),
+        }),
+      ],
       [
         "/api/internal",
         createInternalQuiesceRoutes({

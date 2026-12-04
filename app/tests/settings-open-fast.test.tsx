@@ -67,7 +67,7 @@ test("hidden chat and panel rail are memoized; idle prefetch has no loader calls
   expect(src("routes/_authed/settings/route.tsx")).not.toContain("loader");
   expect(src("routes/_authed/settings/index.tsx")).not.toContain("loader");
   // 空闲预取必须覆盖设置主页索引（/_authed/settings/）以及设置左栏，避免只预取到 0.1KB 的 Outlet 壳。
-  expect(src("routes/_authed/_app.tsx")).toContain('"/_authed/settings/"');
+  expect(shell).toContain('"/_authed/settings/"');
   expect(shell).toContain("SettingsSidebar.preload()");
 });
 

@@ -7,6 +7,7 @@
  * - 思考档位：none | low | medium | high | xhigh | max；
  * - 触达输出上限（finishReason === "length"）时返回可续写信号，绝不整轮抛不可重试异常。
  */
+import { hasControlChar } from "./user-content";
 
 export const TASK_DIFFICULTIES = ["routine", "reasoning", "expert"] as const;
 export type TaskDifficulty = (typeof TASK_DIFFICULTIES)[number];
@@ -178,20 +179,14 @@ export function isRoutingEffortSetting(
   return value === "auto" || isResolvedReasoningEffort(value);
 }
 
-export function hasControlCharacters(value: string): boolean {
-  for (let index = 0; index < value.length; index += 1) {
-    const code = value.charCodeAt(index);
-    if (code < 32 || code === 127) return true;
-  }
-  return false;
-}
+export { hasControlChar as hasControlCharacters };
 
 export function isValidRoutingModelId(value: unknown): value is string {
   if (typeof value !== "string") return false;
   const trimmed = value.trim();
   if (!trimmed || trimmed.length > 256) return false;
   if (/\s/u.test(trimmed)) return false;
-  return !hasControlCharacters(trimmed);
+  return !hasControlChar(trimmed);
 }
 
 /** 结合常见模型族推断可用思考档位（仅作默认辅助，不强绑任何专有服务）。 */

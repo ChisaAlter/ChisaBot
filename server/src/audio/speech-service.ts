@@ -20,6 +20,7 @@ import {
 } from "../../../shared/speech";
 import type { AppVariables } from "../auth/guards";
 import { currentToolAbort, TOOL_STOPPED_ZH } from "../confirmations/context";
+import { secretLast4Hint as keyHintOf } from "../lib/runtime-helpers";
 import { trustedEndpointFetch } from "../net/trusted-endpoint-fetch";
 import { type GrantedTool, REFUSAL_MARKER } from "../plugins/tools";
 import {
@@ -528,11 +529,6 @@ function buildSilentProbeWav(): Uint8Array {
 function formatAudioStamp(now = new Date()): string {
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${now.getUTCFullYear()}${pad(now.getUTCMonth() + 1)}${pad(now.getUTCDate())}-${pad(now.getUTCHours())}${pad(now.getUTCMinutes())}${pad(now.getUTCSeconds())}`;
-}
-
-function keyHintOf(secret: string | undefined): string {
-  const trimmed = secret?.trim() ?? "";
-  return trimmed.length >= 8 ? trimmed.slice(-4) : "";
 }
 
 function resolveFishTtsUrl(baseUrl: string): string {

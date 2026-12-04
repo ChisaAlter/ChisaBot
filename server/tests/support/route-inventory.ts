@@ -40,6 +40,7 @@ import type { AgentProfile } from "../../src/agents/profile-types";
 import { createRoutingAdminRoutes } from "../../src/agents/routing-log";
 import { createApp } from "../../src/app";
 import { createSpeechService } from "../../src/audio/speech-service";
+import { createGatewayRoleSyncRoutes } from "../../src/auth/gateway-role-sync";
 import type { AppVariables, AuthService } from "../../src/auth/guards";
 import { requireAdmin } from "../../src/auth/guards";
 import { createBotAvatars } from "../../src/bot-avatars/service";
@@ -572,6 +573,12 @@ export async function buildInventoryApp(
           ),
         ],
         ["/api/admin/execution-nodes", executionNodeStore.routes(requireUser)],
+        [
+          "/api/internal/gateway",
+          createGatewayRoleSyncRoutes({
+            syncAccountRole: async () => {},
+          }),
+        ],
         [
           "/api/internal",
           createInternalQuiesceRoutes(

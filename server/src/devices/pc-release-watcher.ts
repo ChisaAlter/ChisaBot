@@ -1,5 +1,6 @@
 import { guardedFetch } from "../../../shared/net/guarded-fetch";
 import { compareSemver } from "../../../shared/system-update";
+import { unrefTimer } from "../lib/runtime-helpers";
 import type { DeviceHub } from "./hub";
 
 /**
@@ -85,12 +86,6 @@ function higherVersion(
   if (!cleanA) return cleanB;
   if (!cleanB) return cleanA;
   return compareSemver(cleanA, cleanB) >= 0 ? cleanA : cleanB;
-}
-
-function unrefTimer(timer: ReturnType<typeof setTimeout>) {
-  if (typeof timer === "object" && timer && "unref" in timer) {
-    (timer as { unref: () => void }).unref();
-  }
 }
 
 export function createPcReleaseWatcher(options: {

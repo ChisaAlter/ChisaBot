@@ -113,7 +113,3 @@ export class RunTimer {
     };
   }
 }
-
-export function logRunTiming(timing: RunTiming | undefined): void {
-  if (timing) console.info(JSON.stringify(timing));
-}

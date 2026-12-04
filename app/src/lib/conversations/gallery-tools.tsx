@@ -1,8 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useMemo } from "react";
+import { memo, useCallback, useMemo, useRef } from "react";
 import { RefusedCard } from "@/components/gallery/refused";
 import { useExternalConnection } from "@/hooks";
-import { objectConnectionKey } from "@/lib/connection-key";
 import { useInteractionRenderer, useRenderTool } from "@/lib/chat/renderers";
 import {
   agentComponentsQueryOptions,
@@ -10,17 +9,27 @@ import {
   componentKeys,
   type GrantedComponent,
 } from "@/lib/components/queries";
+import { objectConnectionKey } from "@/lib/connection-key";
 import { useDeclaredBotId } from "@/lib/conversations/active-bot";
 import {
   GALLERY_COMPONENTS,
   type GalleryComponent,
   galleryManifest,
 } from "@/lib/conversations/gallery-registry";
-import { useBotOnScreen } from "@/lib/kept-visible";
+import { useBotOnScreen, useKeptVisibility } from "@/lib/kept-visible";
 import {
   NOT_SHOWN,
   NOT_SHOWN_TAIL,
 } from "../../../../shared/component-markers";
+
+export const AGENT_COMPONENTS_POLL_MS = 45_000;
+
+/** 仅提取已授权组件名列表，让 TanStack Query 结构共享过滤掉无变更轮询。 */
+export function selectGrantedComponentNames(
+  granted: GrantedComponent[],
+): string[] {
+  return granted.map((component) => component.name);
+}
 
 /**
  * Register compiled gallery components once per name, scoped to the active Bot with `available`.
@@ -41,46 +50,58 @@ export function GalleryTools() {
   // See sandboxed-tools: the placeholder Bot is not fetchable, so the grant query waits for a
   // surface to declare a real one.
   const declared = useDeclaredBotId();
-  // 这个机器人的聊天被外壳藏着时不轮询授权（DESIGN.md §98.3）；调用时服务端照样再查。
+  // 仅门控 refetchInterval，切出聊天时不重渲也不在后台继续轮询（DESIGN.md §98.3）。
+  const visibility = useKeptVisibility();
   const declaredOnScreen = useBotOnScreen(declared);
-  const { data: granted } = useQuery({
+  const declaredOnScreenRef = useRef(declaredOnScreen);
+  declaredOnScreenRef.current = declaredOnScreen;
+  const { data: grantedNames } = useQuery({
     ...agentComponentsQueryOptions(declared),
-    ...(declaredOnScreen ? {} : { refetchInterval: false as const }),
+    select: selectGrantedComponentNames,
+    refetchInterval: () =>
+      visibility.get() && declaredOnScreenRef.current
+        ? AGENT_COMPONENTS_POLL_MS
+        : false,
+    refetchIntervalInBackground: false,
   });
-  const held = useMemo(
-    () =>
-      new Map(
-        (granted ?? []).map((component: GrantedComponent) => [
-          component.name,
-          component.description,
-        ]),
-      ),
-    [granted],
-  );
+  const held = useMemo(() => new Set(grantedNames ?? []), [grantedNames]);
 
+  return <GalleryToolList held={held} />;
+}
+
+const GalleryToolList = memo(function GalleryToolList({
+  held,
+}: {
+  held: ReadonlySet<string>;
+}) {
   return (
     <>
       {GALLERY_COMPONENTS.map((spec) =>
         spec.kind === "decision" ? (
-          <GrantedDecision held={held} key={spec.name} spec={spec} />
+          <GrantedDecision
+            isHeld={held.has(spec.name)}
+            key={spec.name}
+            spec={spec}
+          />
         ) : (
-          <GrantedTool held={held} key={spec.name} spec={spec} />
+          <GrantedTool
+            isHeld={held.has(spec.name)}
+            key={spec.name}
+            spec={spec}
+          />
         ),
       )}
     </>
   );
-}
+});
 
-function GrantedTool({
+const GrantedTool = memo(function GrantedTool({
   spec,
-  held,
+  isHeld,
 }: {
   spec: GalleryComponent;
-  held: Map<string, string>;
+  isHeld: boolean;
 }) {
-  const description = held.get(spec.name);
-  const isHeld = description !== undefined;
-
   const Component = spec.Component;
 
   const render = useCallback(
@@ -123,17 +144,15 @@ function GrantedTool({
   });
 
   return null;
-}
+});
 
-function GrantedDecision({
+const GrantedDecision = memo(function GrantedDecision({
   spec,
-  held,
+  isHeld,
 }: {
   spec: GalleryComponent;
-  held: Map<string, string>;
+  isHeld: boolean;
 }) {
-  const description = held.get(spec.name);
-  const isHeld = description !== undefined;
   const Component = spec.Component;
 
   /** Stable component type so in-progress decision cards do not remount. */
@@ -160,7 +179,7 @@ function GrantedDecision({
   });
 
   return null;
-}
+});
 
 /**
  * A decision the Bot was not allowed to ask for.

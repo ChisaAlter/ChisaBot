@@ -873,6 +873,10 @@ export const ROUTE_ACCESS: Readonly<Record<string, RouteAccessEntry>> = {
     access: "machine",
     reason: "DSH runtime capability token, not a session",
   },
+  "POST /api/internal/gateway/account-role": {
+    access: "machine",
+    reason: "Gateway local-caller secret (X-ChisaBot-Local-Caller, direct non-forwarded only)",
+  },
   "POST /api/internal/quiesce": { access: "admin" },
   "POST /api/internal/quiesce/resume": { access: "admin" },
   "POST /api/live-panels/:id/live/refresh": { access: "user" },

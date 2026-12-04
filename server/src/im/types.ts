@@ -122,7 +122,3 @@ export interface ImAdapter {
 }
 
 export type TestResult = { ok: boolean; detail: string };
-
-export type AdapterFactory = (context: AdapterContext) => ImAdapter;
-
-export class ImConfigError extends Error {}

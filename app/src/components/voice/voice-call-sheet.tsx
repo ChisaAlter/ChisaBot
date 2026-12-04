@@ -7,8 +7,7 @@ import {
   IconTool,
   IconWaveSine,
 } from "@tabler/icons-react";
-import { useQuery } from "@tanstack/react-query";
-import { memo, useCallback } from "react";
+import { useCallback } from "react";
 import AgentOrb from "@/components/agents/orb/agent-orb";
 import type { AIState } from "@/components/agents/orb/ai-core";
 import { Button } from "@/components/ui/button";
@@ -26,7 +25,6 @@ import { useExternalConnection } from "@/hooks";
 import { useVoiceCall } from "@/hooks/use-voice-call";
 import { useRetainedValue } from "@/lib/motion";
 import { cn } from "@/lib/utils";
-import { voiceStatusQueryOptions } from "@/lib/voice/call-client";
 import type {
   VoiceAudioProcessing,
   VoiceCallState,
@@ -81,41 +79,6 @@ function aecBadgeLabel(mode: VoiceAudioProcessing): string {
       return "半双工保护";
   }
 }
-
-/**
- * 聊天输入框旁的实时语音通话入口按钮：
- * 仅在服务端 ASR 与 TTS 均已就绪时显示，零打扰未配置语音服务的部署。
- */
-export const VoiceCallTriggerButton = memo(function VoiceCallTriggerButton({
-  disabled = false,
-  onOpen,
-}: {
-  disabled?: boolean;
-  onOpen: () => void;
-}) {
-  const voiceStatus = useQuery(voiceStatusQueryOptions());
-  if (!voiceStatus.data?.ready) {
-    return null;
-  }
-
-  return (
-    <button
-      aria-label="发起实时语音通话"
-      className={cn(
-        "perm-chip inline-flex items-center gap-1.5 text-foreground/80 transition-colors hover:text-foreground",
-        disabled && "pointer-events-none opacity-50",
-      )}
-      data-testid="voice-call-trigger"
-      disabled={disabled}
-      onClick={onOpen}
-      title="与当前机器人发起双向实时语音通话（支持随时插话打断）"
-      type="button"
-    >
-      <IconPhoneCall className="size-3.5" />
-      <span className="perm-chip-label">{"语音通话"}</span>
-    </button>
-  );
-});
 
 export type VoiceCallSheetProps = {
   open: boolean;

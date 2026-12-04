@@ -94,13 +94,36 @@ export function AuthedShell() {
  * 其余 props 都没变，memo 让它们整棵跳过。
  */
 const KeptPanelRail = memo(PanelRail);
+const KEPT_PANEL_RAIL = <KeptPanelRail />;
 
-/** 空闲时把设置页与设置左栏的代码块先取好（jank P1-6）：设置路由没有 loader，所以只下载 JS，不发 `/api/settings/*`。 */
+const IDLE_PRELOAD_ROUTES = [
+  "/_authed/settings",
+  "/_authed/settings/",
+  "/_authed/settings/connected-accounts/",
+  "/_authed/settings/devices/",
+  "/_authed/settings/agent-providers",
+  "/_authed/settings/skills",
+  "/_authed/settings/memory",
+  "/_authed/settings/media",
+  "/_authed/admin",
+] as const;
+
+/** 空闲时把设置各高频页与设置左栏代码块合并预取（jank P1-6）：设置路由无 loader，只拉 JS 分包、零接口请求。 */
 function useIdleSettingsPrefetch(scope: string) {
   const router = useRouter();
   useIdleTask(
     () => {
-      void router.preloadRoute({ to: "/settings" }).catch(() => undefined);
+      const routes = router.routesById as unknown as Record<string, unknown>;
+      for (const id of IDLE_PRELOAD_ROUTES) {
+        const route = routes[id];
+        if (route) {
+          void router
+            .loadRouteChunk(
+              route as Parameters<typeof router.loadRouteChunk>[0],
+            )
+            ?.catch(() => undefined);
+        }
+      }
       void SettingsSidebar.preload();
     },
     scope === "app",
@@ -120,27 +143,29 @@ function ShellFrame({ pathname }: { pathname: string }) {
     scope === "app",
   );
   if (scope === "app" && !conversationMounted) setConversationMounted(true);
-  if (conversationMounted) {
+  const conversationPreloadedRef = useRef(false);
+  if (conversationMounted && !conversationPreloadedRef.current) {
     // 两块一起下载，不排队（index.html 的首屏预加载在地址是聊天时已经提前拉了）。
+    conversationPreloadedRef.current = true;
     void ChatConversation.preload();
     void ChannelPage.preload();
   }
-  const sidebar = <ShellSidebar scope={scope} />;
+  const sidebar = useMemo(() => <ShellSidebar scope={scope} />, [scope]);
   return (
     <TaskCenterProvider>
       <GlassShell
         // 右栏面板卡只属于机器人；在设置 / 管理 / 精简模式里藏起来而不是卸载，切回不重载且同步停掉轮询。
-        right={<KeptPanelRail />}
+        right={KEPT_PANEL_RAIL}
         rightHidden={scope !== "app" || simpleMode}
         scope={scope}
         sidebar={sidebar}
       >
         {conversationMounted ? (
           <ChatConversation>
-            <ChatStage pathname={pathname} />
+            <KeptChatStage pathname={pathname} />
           </ChatConversation>
         ) : (
-          <ChatStage pathname={pathname} />
+          <KeptChatStage pathname={pathname} />
         )}
       </GlassShell>
     </TaskCenterProvider>
@@ -335,3 +360,5 @@ function ChatStage({ pathname }: { pathname: string }) {
     </>
   );
 }
+
+const KeptChatStage = memo(ChatStage);

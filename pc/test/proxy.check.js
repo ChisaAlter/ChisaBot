@@ -10,7 +10,7 @@ const {
   openTunnel,
   createProxyAgent,
   createAgentFetch,
-} = require("../src/agent/proxy");
+} = require("../src/agent-runtime/proxy");
 
 test("parseProxyList parses optional credentials, URL-decodes them, and handles IPv6", () => {
   assert.deepEqual(

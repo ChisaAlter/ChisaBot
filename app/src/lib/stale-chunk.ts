@@ -21,14 +21,14 @@ export function isStaleChunkError(error: unknown): boolean {
   return CHUNK_ERROR.test(text);
 }
 
-/** 刷新一次（30 秒内第二次返回 false，不刷新）。 */
+/** 刷新一次（30 秒内第二次或 sessionStorage 不可用无法记录冷却时返回 false，避免死循环并交由局部提示处理）。 */
 export function reloadForStaleChunk(): boolean {
   try {
     const last = Number(window.sessionStorage.getItem(KEY) || 0);
     if (Date.now() - last < WINDOW_MS) return false;
     window.sessionStorage.setItem(KEY, String(Date.now()));
   } catch {
-    // sessionStorage 不可用时也只刷新这一次（页面重载后状态自然清零，不会形成循环以外的问题）。
+    return false;
   }
   window.location.reload();
   return true;

@@ -4,6 +4,7 @@ import {
   mapEffortToProviderParams,
   type ResolvedReasoningEffort,
 } from "../../../shared/model-routing";
+import { isRecordObject as isRecord } from "../../../shared/record-guards";
 import type { ModelObservationService } from "../agents/model-observation";
 import { reasonWithoutStatement } from "../db/query-failure";
 import {
@@ -22,6 +23,7 @@ import type { ModelKeyPool, ModelPoolKey } from "./key-pool";
 export type ModelProxyQuotaOptions = {
   userId: string;
   isAdmin?: boolean;
+  resolveIsAdmin?: (userId: string) => Promise<boolean>;
   admit: (input: {
     userId: string;
     isAdmin: boolean;
@@ -73,10 +75,6 @@ export type ModelConnectionProxyOptions = {
 const RETRYABLE_KEY_STATUSES = new Set([429, 402, 401, 403]);
 const MAX_JSON_USAGE_BUFFER_BYTES = 2 * 1024 * 1024;
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function pickFiniteNumber(...values: unknown[]): number | undefined {
   for (const value of values) {
     if (typeof value === "number" && Number.isFinite(value) && value >= 0) {
@@ -125,10 +123,11 @@ function createUsageTracker(input: {
   let rawTextChars = 0;
   let hasStructuredPayload = false;
   let sawSse = false;
+  let sawDone = false;
   let lineBuffer = "";
   let jsonBuffer = "";
   let jsonOverflow = false;
-  let settled = false;
+  let finalizePromise: Promise<void> | null = null;
   const decoder = new TextDecoder("utf-8");
 
   const inspectUsageObject = (usage: Record<string, unknown>) => {
@@ -241,7 +240,11 @@ function createUsageTracker(input: {
     if (trimmed.startsWith("data:")) {
       sawSse = true;
       const body = trimmed.slice(5).trim();
-      if (!body || body === "[DONE]") return;
+      if (!body) return;
+      if (body === "[DONE]") {
+        sawDone = true;
+        return;
+      }
       try {
         inspectPayload(JSON.parse(body));
       } catch {
@@ -275,9 +278,11 @@ function createUsageTracker(input: {
     feedBytes(chunk: Uint8Array) {
       appendText(decoder.decode(chunk, { stream: true }));
     },
-    finalize() {
-      if (settled) return;
-      settled = true;
+    hasSeenDone() {
+      return sawDone;
+    },
+    finalize(): Promise<void> {
+      if (finalizePromise) return finalizePromise;
       appendText(decoder.decode());
       if (lineBuffer.trim()) {
         processLine(lineBuffer);
@@ -298,53 +303,60 @@ function createUsageTracker(input: {
       const finalOutputTokens =
         outputTokens ?? Math.ceil(Math.max(0, effectiveOutputChars) / 4);
       const settledAt = input.nowFn();
+      const pending: Promise<unknown>[] = [];
       if (input.quota) {
         const quota = input.quota;
-        Promise.resolve(
-          quota.recordUsage({
-            userId: quota.userId,
-            model: input.model,
-            inputTokens: finalInputTokens,
-            outputTokens: finalOutputTokens,
-            cacheReadTokens,
-            requests: 1,
-            now: settledAt,
-            ...(input.reservation ? { reservation: input.reservation } : {}),
-          }),
-        ).catch((error) => {
-          // 流结束后异步记账失败不能打断已返回给调用方的流，但必须可观测。
-          console.warn(
-            JSON.stringify({
-              type: "quota-usage-record-failed",
+        pending.push(
+          Promise.resolve(
+            quota.recordUsage({
               userId: quota.userId,
               model: input.model,
-              reason: reasonWithoutStatement(error),
+              inputTokens: finalInputTokens,
+              outputTokens: finalOutputTokens,
+              cacheReadTokens,
+              requests: 1,
+              now: settledAt,
+              ...(input.reservation ? { reservation: input.reservation } : {}),
             }),
-          );
-        });
+          ).catch((error) => {
+            // 流结束后异步记账失败不能打断已返回给调用方的流，但必须可观测。
+            console.warn(
+              JSON.stringify({
+                type: "quota-usage-record-failed",
+                userId: quota.userId,
+                model: input.model,
+                reason: reasonWithoutStatement(error),
+              }),
+            );
+          }),
+        );
       }
       const breakdownUserId = input.ownerUserId ?? input.quota?.userId;
       if (input.onUsageBreakdown && breakdownUserId) {
-        Promise.resolve(
-          input.onUsageBreakdown({
-            ownerUserId: breakdownUserId,
-            kind: input.usageKind ?? "chat",
-            modelId: input.model,
-            effort: input.effort ?? "default",
-            inputTokens: finalInputTokens,
-            outputTokens: finalOutputTokens,
-            reasoningTokens,
-            createdAt: settledAt,
-            ...(input.provider ? { provider: input.provider } : {}),
-            ...(input.agentId ? { agentId: input.agentId } : {}),
-            ...(input.scenario ? { scenario: input.scenario } : {}),
-            ...(typeof input.startedAt === "number"
-              ? { durationMs: Math.max(0, settledAt - input.startedAt) }
-              : {}),
-            status: "ok",
-          }),
-        ).catch(() => {});
+        pending.push(
+          Promise.resolve(
+            input.onUsageBreakdown({
+              ownerUserId: breakdownUserId,
+              kind: input.usageKind ?? "chat",
+              modelId: input.model,
+              effort: input.effort ?? "default",
+              inputTokens: finalInputTokens,
+              outputTokens: finalOutputTokens,
+              reasoningTokens,
+              createdAt: settledAt,
+              ...(input.provider ? { provider: input.provider } : {}),
+              ...(input.agentId ? { agentId: input.agentId } : {}),
+              ...(input.scenario ? { scenario: input.scenario } : {}),
+              ...(typeof input.startedAt === "number"
+                ? { durationMs: Math.max(0, settledAt - input.startedAt) }
+                : {}),
+              status: "ok",
+            }),
+          ).catch(() => {}),
+        );
       }
+      finalizePromise = Promise.all(pending).then(() => undefined);
+      return finalizePromise;
     },
   };
 }
@@ -420,7 +432,12 @@ export function createModelConnectionProxy(
         { status: 401 },
       );
 
-    const combinedSignal = AbortSignal.any([runSignal, requestSignal]);
+    const streamAbort = new AbortController();
+    const combinedSignal = AbortSignal.any([
+      runSignal,
+      requestSignal,
+      streamAbort.signal,
+    ]);
     combinedSignal.throwIfAborted();
 
     const effortParams =
@@ -482,9 +499,12 @@ export function createModelConnectionProxy(
     let reservation: QuotaReservation | null = null;
     if (options?.quota) {
       try {
+        const isAdmin = options.quota.resolveIsAdmin
+          ? await options.quota.resolveIsAdmin(options.quota.userId)
+          : (options.quota.isAdmin ?? false);
         reservation = await options.quota.admit({
           userId: options.quota.userId,
-          isAdmin: options.quota.isAdmin ?? false,
+          isAdmin,
           model: request.model,
           requestChars,
           maxOutputTokens: declaredMaxOutput,
@@ -497,13 +517,13 @@ export function createModelConnectionProxy(
         throw error;
       }
     }
-    const releaseReservation = () => {
+    const releaseReservation = async (): Promise<void> => {
       const quota = options?.quota;
       if (!reservation || !quota) return;
       const released = reservation;
       reservation = null;
-      Promise.resolve(
-        quota.recordUsage({
+      try {
+        await quota.recordUsage({
           userId: quota.userId,
           model: released.model,
           inputTokens: 0,
@@ -511,8 +531,8 @@ export function createModelConnectionProxy(
           requests: 0,
           now: nowFn(),
           reservation: released,
-        }),
-      ).catch((error) => {
+        });
+      } catch (error) {
         console.warn(
           JSON.stringify({
             type: "quota-reservation-release-failed",
@@ -521,241 +541,257 @@ export function createModelConnectionProxy(
             reason: reasonWithoutStatement(error),
           }),
         );
-      });
+      }
     };
 
-    const stickyKey = options?.stickyKey ?? "default";
-
-    const sendWithKey = (key?: string) =>
-      trustedEndpointFetch("model-provider", endpoint, {
-        method: "POST",
-        redirect: "error",
-        signal: combinedSignal,
-        headers: {
-          "content-type": "application/json",
-          ...(anthropic ? { "anthropic-version": "2023-06-01" } : {}),
-          ...(key
-            ? anthropic
-              ? { "x-api-key": key }
-              : { authorization: `Bearer ${key}` }
-            : {}),
-        },
-        body: bodyText,
-      });
-
-    let response: Response | null = null;
     try {
-      if (useKeyPool && options?.keyPool) {
-        const pool = options.keyPool;
-        pool.setPool(poolId, poolCandidates);
+      const stickyKey = options?.stickyKey ?? "default";
 
-        const exhaustedResponse = () => {
-          const now = nowFn();
-          const check = pool.selectKey(poolId, stickyKey, now);
-          const retryAfterSeconds =
-            check.nextAvailableAt !== null
-              ? Math.max(1, Math.ceil((check.nextAvailableAt - now) / 1000))
-              : 60;
-          return Response.json(
-            {
-              error:
-                "当前所有模型 API Key 均处于冷却中，请稍后重试或切换备选模型。",
-              code: "key_pool_exhausted",
-              retryAfterSeconds,
-            },
-            {
-              status: 429,
-              headers: {
-                "cache-control": "no-store",
-                "retry-after": String(retryAfterSeconds),
+      const sendWithKey = (key?: string) =>
+        trustedEndpointFetch("model-provider", endpoint, {
+          method: "POST",
+          redirect: "error",
+          signal: combinedSignal,
+          headers: {
+            "content-type": "application/json",
+            ...(anthropic ? { "anthropic-version": "2023-06-01" } : {}),
+            ...(key
+              ? anthropic
+                ? { "x-api-key": key }
+                : { authorization: `Bearer ${key}` }
+              : {}),
+          },
+          body: bodyText,
+        });
+
+      let response: Response | null = null;
+      try {
+        if (useKeyPool && options?.keyPool) {
+          const pool = options.keyPool;
+          pool.setPool(poolId, poolCandidates);
+
+          const exhaustedResponse = () => {
+            const now = nowFn();
+            const check = pool.selectKey(poolId, stickyKey, now);
+            const retryAfterSeconds =
+              check.nextAvailableAt !== null
+                ? Math.max(1, Math.ceil((check.nextAvailableAt - now) / 1000))
+                : 60;
+            return Response.json(
+              {
+                error:
+                  "当前所有模型 API Key 均处于冷却中，请稍后重试或切换备选模型。",
+                code: "key_pool_exhausted",
+                retryAfterSeconds,
               },
-            },
-          );
-        };
+              {
+                status: 429,
+                headers: {
+                  "cache-control": "no-store",
+                  "retry-after": String(retryAfterSeconds),
+                },
+              },
+            );
+          };
 
-        for (let attempt = 0; attempt < poolCandidates.length; attempt++) {
-          const selection = pool.selectKey(poolId, stickyKey, nowFn());
-          if (!selection.key) {
+          for (let attempt = 0; attempt < poolCandidates.length; attempt++) {
+            const selection = pool.selectKey(poolId, stickyKey, nowFn());
+            if (!selection.key) {
+              return exhaustedResponse();
+            }
+            const candidateResponse = await sendWithKey(selection.key.apiKey);
+            if (RETRYABLE_KEY_STATUSES.has(candidateResponse.status)) {
+              await candidateResponse.body?.cancel().catch(() => {});
+              pool.reportResult(
+                poolId,
+                selection.key.id,
+                candidateResponse.status,
+                candidateResponse.headers,
+                nowFn(),
+              );
+              continue;
+            }
+            if (candidateResponse.ok) {
+              pool.reportResult(
+                poolId,
+                selection.key.id,
+                candidateResponse.status,
+                candidateResponse.headers,
+                nowFn(),
+              );
+            }
+            response = candidateResponse;
+            break;
+          }
+
+          if (!response) {
             return exhaustedResponse();
           }
-          const candidateResponse = await sendWithKey(selection.key.apiKey);
-          if (RETRYABLE_KEY_STATUSES.has(candidateResponse.status)) {
-            await candidateResponse.body?.cancel().catch(() => {});
-            pool.reportResult(
-              poolId,
-              selection.key.id,
-              candidateResponse.status,
-              candidateResponse.headers,
-              nowFn(),
-            );
-            continue;
-          }
-          if (candidateResponse.ok) {
-            pool.reportResult(
-              poolId,
-              selection.key.id,
-              candidateResponse.status,
-              candidateResponse.headers,
-              nowFn(),
-            );
-          }
-          response = candidateResponse;
-          break;
+        } else {
+          const key =
+            connection.useApiKey === false
+              ? undefined
+              : (connection.apiKey ?? poolCandidates[0]?.apiKey);
+          response = await sendWithKey(key);
         }
-
-        if (!response) {
-          return exhaustedResponse();
+      } catch (error) {
+        const errorKind =
+          error instanceof Error ? error.name || "transport_error" : "error";
+        if (options?.observer?.isEnabled()) {
+          options.observer.record({
+            provider: connection.provider,
+            model: request.model,
+            effort: options.reasoningEffort ?? null,
+            status: null,
+            durationMs: Math.max(0, nowFn() - requestStartedAt),
+            requestBody: outboundBody,
+            errorCode: errorKind,
+          });
         }
-      } else {
-        const key =
-          connection.useApiKey === false
-            ? undefined
-            : (connection.apiKey ?? poolCandidates[0]?.apiKey);
-        response = await sendWithKey(key);
+        const breakdownUserId = options?.ownerUserId ?? options?.quota?.userId;
+        if (options?.onUsageBreakdown && breakdownUserId) {
+          Promise.resolve(
+            options.onUsageBreakdown({
+              ownerUserId: breakdownUserId,
+              kind: options.usageKind ?? "chat",
+              modelId: request.model,
+              effort: options.reasoningEffort ?? "default",
+              inputTokens: 0,
+              outputTokens: 0,
+              reasoningTokens: 0,
+              createdAt: nowFn(),
+              provider: connection.provider,
+              ...(options.agentId ? { agentId: options.agentId } : {}),
+              ...(options.scenario ? { scenario: options.scenario } : {}),
+              durationMs: Math.max(0, nowFn() - requestStartedAt),
+              status: "error",
+              errorKind,
+            }),
+          ).catch(() => {});
+        }
+        throw error;
       }
-    } catch (error) {
-      releaseReservation();
-      const errorKind =
-        error instanceof Error ? error.name || "transport_error" : "error";
+
       if (options?.observer?.isEnabled()) {
         options.observer.record({
           provider: connection.provider,
           model: request.model,
           effort: options.reasoningEffort ?? null,
-          status: null,
+          status: response.status,
           durationMs: Math.max(0, nowFn() - requestStartedAt),
+          requestId:
+            response.headers.get("x-request-id") ??
+            response.headers.get("request-id"),
           requestBody: outboundBody,
-          errorCode: errorKind,
+          errorCode: response.ok ? null : `http_${response.status}`,
         });
       }
-      const breakdownUserId = options?.ownerUserId ?? options?.quota?.userId;
-      if (options?.onUsageBreakdown && breakdownUserId) {
-        Promise.resolve(
-          options.onUsageBreakdown({
-            ownerUserId: breakdownUserId,
-            kind: options.usageKind ?? "chat",
-            modelId: request.model,
-            effort: options.reasoningEffort ?? "default",
-            inputTokens: 0,
-            outputTokens: 0,
-            reasoningTokens: 0,
-            createdAt: nowFn(),
-            provider: connection.provider,
-            ...(options.agentId ? { agentId: options.agentId } : {}),
-            ...(options.scenario ? { scenario: options.scenario } : {}),
-            durationMs: Math.max(0, nowFn() - requestStartedAt),
-            status: "error",
-            errorKind,
-          }),
-        ).catch(() => {});
-      }
-      throw error;
-    }
 
-    if (options?.observer?.isEnabled()) {
-      options.observer.record({
-        provider: connection.provider,
+      const headers = new Headers({ "cache-control": "no-store" });
+      for (const name of ["content-type", "retry-after"]) {
+        const value = response.headers.get(name);
+        if (value) headers.set(name, value);
+      }
+
+      const shouldTrackUsage = Boolean(
+        options?.quota || options?.onUsageBreakdown,
+      );
+      if (!response.ok && options?.onUsageBreakdown) {
+        const breakdownUserId = options.ownerUserId ?? options.quota?.userId;
+        if (breakdownUserId) {
+          Promise.resolve(
+            options.onUsageBreakdown({
+              ownerUserId: breakdownUserId,
+              kind: options.usageKind ?? "chat",
+              modelId: request.model,
+              effort: options.reasoningEffort ?? "default",
+              inputTokens: 0,
+              outputTokens: 0,
+              reasoningTokens: 0,
+              createdAt: nowFn(),
+              provider: connection.provider,
+              ...(options.agentId ? { agentId: options.agentId } : {}),
+              ...(options.scenario ? { scenario: options.scenario } : {}),
+              durationMs: Math.max(0, nowFn() - requestStartedAt),
+              status: "error",
+              errorKind: `http_${response.status}`,
+            }),
+          ).catch(() => {});
+        }
+      }
+      if (!shouldTrackUsage || !response.ok) {
+        return new Response(response.body, {
+          status: response.status,
+          statusText: response.statusText,
+          headers,
+        });
+      }
+
+      const tracker = createUsageTracker({
         model: request.model,
-        effort: options.reasoningEffort ?? null,
-        status: response.status,
-        durationMs: Math.max(0, nowFn() - requestStartedAt),
-        requestId:
-          response.headers.get("x-request-id") ??
-          response.headers.get("request-id"),
-        requestBody: outboundBody,
-        errorCode: response.ok ? null : `http_${response.status}`,
+        requestChars,
+        ...(options?.quota ? { quota: options.quota } : {}),
+        reservation,
+        nowFn,
+        ...(options?.onUsageBreakdown
+          ? { onUsageBreakdown: options.onUsageBreakdown }
+          : {}),
+        ...(options?.usageKind ? { usageKind: options.usageKind } : {}),
+        ...(options?.ownerUserId ? { ownerUserId: options.ownerUserId } : {}),
+        ...(options?.reasoningEffort
+          ? { effort: options.reasoningEffort }
+          : {}),
+        startedAt: requestStartedAt,
+        provider: connection.provider,
+        ...(options?.agentId ? { agentId: options.agentId } : {}),
+        ...(options?.scenario ? { scenario: options.scenario } : {}),
       });
-    }
+      reservation = null;
 
-    const headers = new Headers({ "cache-control": "no-store" });
-    for (const name of ["content-type", "retry-after"]) {
-      const value = response.headers.get(name);
-      if (value) headers.set(name, value);
-    }
-
-    const shouldTrackUsage = Boolean(
-      options?.quota || options?.onUsageBreakdown,
-    );
-    if (!response.ok && options?.onUsageBreakdown) {
-      const breakdownUserId = options.ownerUserId ?? options.quota?.userId;
-      if (breakdownUserId) {
-        Promise.resolve(
-          options.onUsageBreakdown({
-            ownerUserId: breakdownUserId,
-            kind: options.usageKind ?? "chat",
-            modelId: request.model,
-            effort: options.reasoningEffort ?? "default",
-            inputTokens: 0,
-            outputTokens: 0,
-            reasoningTokens: 0,
-            createdAt: nowFn(),
-            provider: connection.provider,
-            ...(options.agentId ? { agentId: options.agentId } : {}),
-            ...(options.scenario ? { scenario: options.scenario } : {}),
-            durationMs: Math.max(0, nowFn() - requestStartedAt),
-            status: "error",
-            errorKind: `http_${response.status}`,
-          }),
-        ).catch(() => {});
+      if (!response.body) {
+        await tracker.finalize();
+        return new Response(null, {
+          status: response.status,
+          statusText: response.statusText,
+          headers,
+        });
       }
-    }
-    if (!shouldTrackUsage || !response.ok) {
-      releaseReservation();
-      return new Response(response.body, {
+
+      const upstreamReader = response.body.getReader();
+      const readable = new ReadableStream<Uint8Array>({
+        async pull(controller) {
+          try {
+            const { value, done } = await upstreamReader.read();
+            if (done) {
+              await tracker.finalize();
+              controller.close();
+              return;
+            }
+            tracker.feedBytes(value);
+            if (tracker.hasSeenDone()) {
+              await tracker.finalize();
+            }
+            controller.enqueue(value);
+          } catch (error) {
+            await tracker.finalize();
+            controller.error(error);
+          }
+        },
+        async cancel(reason) {
+          streamAbort.abort(reason);
+          const cancelUpstream = upstreamReader.cancel(reason).catch(() => {});
+          const settleUsage = tracker.finalize();
+          await Promise.all([cancelUpstream, settleUsage]);
+        },
+      });
+
+      return new Response(readable, {
         status: response.status,
         statusText: response.statusText,
         headers,
       });
+    } finally {
+      await releaseReservation();
     }
-
-    const tracker = createUsageTracker({
-      model: request.model,
-      requestChars,
-      ...(options?.quota ? { quota: options.quota } : {}),
-      reservation,
-      nowFn,
-      ...(options?.onUsageBreakdown
-        ? { onUsageBreakdown: options.onUsageBreakdown }
-        : {}),
-      ...(options?.usageKind ? { usageKind: options.usageKind } : {}),
-      ...(options?.ownerUserId ? { ownerUserId: options.ownerUserId } : {}),
-      ...(options?.reasoningEffort ? { effort: options.reasoningEffort } : {}),
-      startedAt: requestStartedAt,
-      provider: connection.provider,
-      ...(options?.agentId ? { agentId: options.agentId } : {}),
-      ...(options?.scenario ? { scenario: options.scenario } : {}),
-    });
-    reservation = null;
-
-    if (!response.body) {
-      tracker.finalize();
-      return new Response(null, {
-        status: response.status,
-        statusText: response.statusText,
-        headers,
-      });
-    }
-
-    const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>({
-      transform(chunk, controller) {
-        tracker.feedBytes(chunk);
-        controller.enqueue(chunk);
-      },
-      flush() {
-        tracker.finalize();
-      },
-    });
-    void response.body
-      .pipeTo(writable)
-      .catch(() => {})
-      .finally(() => {
-        tracker.finalize();
-      });
-
-    return new Response(readable, {
-      status: response.status,
-      statusText: response.statusText,
-      headers,
-    });
   };
 }

@@ -158,18 +158,3 @@ export const WEB_SEARCH_PROVIDER_PRESETS: Readonly<
     note: "向自定义公网 HTTPS 接口发送 { query, count } JSON POST，兼容 results / items / hits 数组响应。",
   },
 };
-
-export function isWebSearchProviderKind(
-  value: unknown,
-): value is WebSearchProviderKind {
-  return (
-    typeof value === "string" &&
-    (WEB_SEARCH_PROVIDER_KINDS as readonly string[]).includes(value)
-  );
-}
-
-export function isExternalWebSearchProvider(
-  value: WebSearchProviderKind,
-): value is WebSearchExternalProviderKind {
-  return value !== "builtin";
-}

@@ -22,13 +22,8 @@ import {
   useRef,
   useState,
 } from "react";
-import { DiagramZoom, svgNaturalWidth } from "@/components/chat/diagram-zoom";
 import { SmoothStreamdown } from "@/components/chat/smooth-markdown";
-import { useDisplayText } from "@/components/rich-previews/rich-previews";
-import {
-  formatGithubConnectedPrompt,
-  GithubTokenDialog,
-} from "@/components/settings/github-connection";
+import { useDisplayText } from "@/components/rich-previews/display-text";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { CopyButton } from "@/components/ui/copy-button";
 import {
@@ -37,14 +32,20 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { lazyDialog } from "@/components/ui/lazy-dialog";
+import { lazyPart } from "@/components/ui/lazy-part";
 import { ContentEnter } from "@/components/ui/motion-primitives";
 import {
   foldLongMessage,
   LONG_MESSAGE_FOLD_THRESHOLD,
 } from "@/lib/chat/fold-long-message";
 import { dispatchComposerQuote } from "@/lib/chat/quote-event";
+import { svgNaturalWidth } from "@/lib/chat/svg-size";
 import { useConversation } from "@/lib/conversations/conversation";
-import { githubQueryOptions } from "@/lib/github";
+import {
+  formatGithubConnectedPrompt,
+  githubQueryOptions,
+} from "@/lib/github";
 import {
   EASE_OUT,
   ENTRANCE_SECONDS,
@@ -56,6 +57,15 @@ import {
   splitBubbles,
 } from "../../../../shared/chat-bubbles";
 import { renderMermaidToSvg } from "../../../../shared/mermaid-lite";
+
+const LazyDiagramZoom = lazyPart(() =>
+  import("@/components/chat/diagram-zoom").then((m) => m.DiagramZoom),
+);
+const LazyGithubTokenDialog = lazyDialog(() =>
+  import("@/components/settings/github-connection").then(
+    (m) => m.GithubTokenDialog,
+  ),
+);
 
 export type ReplyTarget = {
   id?: string | undefined;
@@ -670,7 +680,7 @@ function GithubConnectPill({
         {icon}
         <span>{label}</span>
       </button>
-      <GithubTokenDialog
+      <LazyGithubTokenDialog
         onConnected={(next) => {
           conversation?.ask(
             formatGithubConnectedPrompt(
@@ -1427,7 +1437,7 @@ export function ArtifactCard({
     }
     if (svgImageUrl && inModal) {
       return (
-        <DiagramZoom naturalWidth={svgNaturalWidth(artifact.code)}>
+        <LazyDiagramZoom naturalWidth={svgNaturalWidth(artifact.code)}>
           <div
             className="chat-artifact-svg chat-artifact-svg-modal"
             data-testid="artifact-svg-preview"
@@ -1441,7 +1451,7 @@ export function ArtifactCard({
               style={{ width: "100%", height: "auto" }}
             />
           </div>
-        </DiagramZoom>
+        </LazyDiagramZoom>
       );
     }
     if (svgImageUrl) {
@@ -1469,7 +1479,7 @@ export function ArtifactCard({
     if (renderedSvg && inModal) {
       // 弹窗里去掉 SVG 自带的 max-width，宽度交给缩放容器。
       return (
-        <DiagramZoom naturalWidth={svgNaturalWidth(renderedSvg)}>
+        <LazyDiagramZoom naturalWidth={svgNaturalWidth(renderedSvg)}>
           <div
             className="chat-artifact-svg chat-artifact-svg-modal"
             // biome-ignore lint/security/noDangerouslySetInnerHtml: 同下——sanitizedMermaidSvg 过 DOMPurify 的输出，正则是删字不是注入
@@ -1478,7 +1488,7 @@ export function ArtifactCard({
             }}
             data-testid="artifact-svg-preview"
           />
-        </DiagramZoom>
+        </LazyDiagramZoom>
       );
     }
     if (renderedSvg) {

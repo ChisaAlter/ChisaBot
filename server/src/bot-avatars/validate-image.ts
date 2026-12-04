@@ -8,6 +8,7 @@
  */
 
 import type { AvatarMime } from "../../../shared/bot-avatars";
+import { readUint32LE } from "../../../shared/record-guards";
 
 export const MAX_AVATAR_IMAGE_DIMENSION = 8192;
 export const MAX_AVATAR_IMAGE_PIXELS = 33_554_432;
@@ -54,16 +55,6 @@ function readUint32BE(bytes: Uint8Array, offset: number): number {
       ((bytes[offset + 1] ?? 0) << 16) |
       ((bytes[offset + 2] ?? 0) << 8) |
       (bytes[offset + 3] ?? 0)) >>>
-    0
-  );
-}
-
-function readUint32LE(bytes: Uint8Array, offset: number): number {
-  return (
-    ((bytes[offset] ?? 0) |
-      ((bytes[offset + 1] ?? 0) << 8) |
-      ((bytes[offset + 2] ?? 0) << 16) |
-      ((bytes[offset + 3] ?? 0) << 24)) >>>
     0
   );
 }

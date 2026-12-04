@@ -11,7 +11,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { Input } from "@/components/ui/input";
 import { Card, ErrorCard, ListRow } from "@/components/ui/skyglass";
 import { toast } from "@/components/ui/toast";
-import { checkGithub, connectGithub, disconnectGithub, githubKeys, githubQueryOptions } from "@/lib/github";
+import { checkGithub, connectGithub, disconnectGithub, formatGithubConnectedPrompt, githubKeys, githubQueryOptions } from "@/lib/github";
 import { agoText } from "@/lib/im";
 import { DURATION_MS, usePresenceMount } from "@/lib/motion";
 
@@ -163,21 +163,7 @@ export function GithubConnectionSection() {
   );
 }
 
-/** 构造对话内连接/更新令牌成功后发回给机器人的续聊文案（只含公开用户名，绝不携带令牌）。 */
-export function formatGithubConnectedPrompt(
-  login: string,
-  replacing: boolean,
-  repo?: string,
-): string {
-  const action = replacing
-    ? `已更新 GitHub 令牌（@${login}）`
-    : `已连接 GitHub 账号 @${login}`;
-  const cleanRepo = repo?.trim();
-  const suffix = cleanRepo
-    ? `，请继续处理 ${cleanRepo}。`
-    : "，请继续刚才的 GitHub 操作。";
-  return `${action}${suffix}`;
-}
+export { formatGithubConnectedPrompt };
 
 export function GithubTokenDialog({ open, replacing, onOpenChange, onConnected }: { open: boolean; replacing: boolean; onOpenChange: (open: boolean) => void; onConnected?: (connection: GithubConnectionView) => void }) {
   const { mounted, onExited } = usePresenceMount(open, DURATION_MS.exit);

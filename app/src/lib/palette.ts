@@ -41,12 +41,6 @@ export {
 
 export const APPEARANCE_STORAGE_KEY = "chisabot-appearance";
 
-/** 默认配色的地址栏 / 状态栏颜色（兜底值）。 */
-export const DEFAULT_THEME_COLOR = {
-  light: "#9dbddc",
-  dark: "#070d1c",
-} as const;
-
 /** 把所有 meta[name=theme-color] 改成同一个颜色（应用主题优先于系统媒体查询）。 */
 export function applyThemeColor(
   color: string,

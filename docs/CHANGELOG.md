@@ -1,5 +1,7 @@
 ## Unreleased
 
+- **全端首屏减负、运行时性能优化、无用代码清理与网关/热路径安全加固。** 将模型选择器弹层、登录头像动画台、窗口角控与富预览重型组件移出首屏入口包，移除 4 项零引用前端依赖并清理死代码；消灭聊天/切换/滚动热路径同步 `RecalcStyle` 与 `MutationObserver` 回流，隐藏 `kept-page` 停轮询，为 `lazyDialog`/`lazyPart` 区分过期分包终态与瞬态重试；落地跨进程可持久化 `gateway-role-sync` 防回滚同步、`VerifiedConversationContext` 请求级上下文与 `ChisaBench` 多项热路径优化，并补齐 `perf/{summary,jank}.mjs` CLI 解析与流式一致性严格门禁。零新增数据库迁移；PC 安装外壳指纹 `7314f9105596bec5` 不变（Windows 原地自动更新），客户端代码指纹更新为 `956ad00e9792a885`。
+
 - **桌面端窗口边界、预览重试与下载流量保护、状态直驱渲染、前后端信号真源及后台任务仓库治理（DESIGN.md §164）。** 收口 PC `attachChatWindowBoundsTracker` 与 macOS 异步退场恢复锁，补齐 `pc:update-progress` 节流推送并在离开下载态或收到连接状态时清理速率与空载荷；保留 `PdfPageCanvas` 失败节点支持缩放原位重试及深色主题高对比度提示，统一 `downloadFileBlob` 字节上限取消 `docx` 超限读取；用 `ModelPickerOpenRequestContext`、`dock-prefs.ts` 与模块级 `ChatFileTools` 渲染器替换 DOM 点击桥接并修复不可管理态残留；抽离 `shared/channel-signals.ts` 并精细失效确认请求缓存；拆分 `server/src/workers/{types,repository,tools,service}.ts`，改用单次原子 `claimQueued` 与 `recoveryProbing` 互斥探测并抽出 `workers-lifecycle.test.ts`；新增 `maintenance-hygiene-guards.test.ts` 与 `app/src/hooks/` 文件白名单守护并同步 `desktop-performance-guardrails.md` 与 `AGENTS.md` §7。零新增数据库迁移；PC 安装外壳指纹 `7314f9105596bec5` 不变（Windows 原地自动更新），客户端代码指纹更新为 `4ec1b4d572271a9c`。
 
 ## 0.1.212 — 2026-12-03

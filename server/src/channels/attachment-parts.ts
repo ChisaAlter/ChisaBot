@@ -4,6 +4,7 @@ import {
   MAX_EXTRACTED_CHARACTERS,
 } from "../../../shared/attachments";
 import { CHAT_FILE_URL_PREFIX } from "../../../shared/chat-files";
+import { formatByteSize as formatAttachmentSize } from "../../../shared/record-guards";
 
 /**
  * What `load` hands back for an attachment id: the bytes and the metadata
@@ -244,11 +245,6 @@ function tooMuchToInline(
  * that nothing answers as though the file were in front of it, and names the
  * type so a person reading the transcript can tell what happened.
  */
-function formatAttachmentSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-}
 
 /**
  * 视频附件不直接把整段大视频 base64 内联到主对话上下文，而是输出结构化元数据与

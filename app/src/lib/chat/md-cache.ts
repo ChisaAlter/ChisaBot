@@ -269,8 +269,8 @@ export function withMdCache<T>(plugins: T[] | undefined, store: boolean): T[] {
 }
 
 /**
- * 由 SmoothStreamdown 提供：这次挂载里内容是否还在变长（live），以及当前一共几块。
- * 只有 live 时的最后一块不入缓存。
+ * 由 SmoothStreamdown 提供：这次挂载里内容是否还在变长（live），当前一共几块，
+ * 以及是否正在等待异步数学公式插件加载（mathPending 期间不写入缺少公式的缓存）。
  */
-export type MdTail = { live: boolean; count: number };
+export type MdTail = { live: boolean; count: number; mathPending?: boolean };
 export const MdTailContext = createContext<MdTail | null>(null);

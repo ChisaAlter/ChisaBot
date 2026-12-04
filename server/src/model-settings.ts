@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { eq, inArray, sql } from "drizzle-orm";
 import { normalizeModelBaseUrl } from "../../shared/model-base-url";
+import { isRecordObject as isObject } from "../../shared/record-guards";
+import { hasControlChar as hasControlCharacters } from "../../shared/user-content";
 import type { ModelKeyPool, ModelPoolKey } from "./conversations/key-pool";
 import {
   createCredentialStore,
@@ -152,18 +154,6 @@ export function buildConnectionPoolKeys(
     ];
   }
   return pooled;
-}
-
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function hasControlCharacters(value: string) {
-  for (let index = 0; index < value.length; index++) {
-    const code = value.charCodeAt(index);
-    if (code < 32 || code === 127) return true;
-  }
-  return false;
 }
 
 /** Base URLs deliberately permit private hosts for self-hosted Ollama and compatible gateways. */

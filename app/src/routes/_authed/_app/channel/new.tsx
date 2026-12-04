@@ -13,7 +13,7 @@ import {
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useCallback, useRef, useState } from "react";
 import { RegisterBotChat } from "@/components/agents/bot-chat-actions";
-import { BotModelSelector } from "@/components/agents/bot-model-selector";
+import { ModelPicker } from "@/components/agents/model-picker";
 import { LandingRedirect } from "@/components/agents/landing-redirect";
 import { ChannelAvatar } from "@/components/channels/avatar";
 import { canSend, type Recipient } from "@/components/channels/compose-state";
@@ -469,9 +469,7 @@ function BotChat({
       ) : null}
       <ConversationView
         {...(chosen ? { agentId: chosen.id } : {})}
-        modelControl={
-          chosen ? <BotModelSelector agentId={chosen.id} compact /> : null
-        }
+        modelControl={chosen ? <ModelPicker agentId={chosen.id} /> : null}
         leadingControl={
           chosen && !simpleMode ? <PermissionChip agentId={chosen.id} /> : null
         }

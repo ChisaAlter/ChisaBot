@@ -4,7 +4,6 @@ import {
   installAppearanceStorageSync,
   setAppearanceConfig,
   subscribeAppearance,
-  syncAppearanceFromStorage,
 } from "./appearance";
 
 /**
@@ -15,8 +14,6 @@ import {
  *  - 关闭：`material: "glass"` + `staticBackground: false`；
  *  - 仍保留 `data-perf="on"` 根属性同步与页面隐藏时暂停无限 CSS 动画的优化。
  */
-export const PERF_MODE_STORAGE_KEY = "chisabot.perf-mode";
-
 export function getPerfMode(): boolean {
   const cfg = getAppearanceConfig();
   return cfg.material === "solid" && cfg.staticBackground;
@@ -50,10 +47,6 @@ export function setPerfMode(on: boolean): void {
   } else {
     setAppearanceConfig({ material: "glass", staticBackground: false });
   }
-}
-
-export function syncPerfModeFromStorage(key: string | null): void {
-  void syncAppearanceFromStorage(key);
 }
 
 /**

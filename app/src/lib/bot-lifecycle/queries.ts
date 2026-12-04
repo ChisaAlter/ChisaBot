@@ -4,8 +4,6 @@ import { client } from "@/lib/client";
 
 /** How loudly one Bot may reach the signed-in person. Badges on the web always show. */
 export type BotNotify = "all" | "needs_input" | "none";
-export type UpdateKind = "progress" | "decision" | "question";
-export type UpdateTransport = "slack" | "teams" | "sms" | "push";
 
 /** The signed-in person's relationship with one Bot. Never anybody else's. */
 export type BotLifecycle = {
@@ -72,12 +70,9 @@ export type ResetPlan = {
   standingApprovals: number;
 };
 
-export type UpdateRouting = Record<UpdateKind, UpdateTransport[] | "all">;
-
 export const botLifecycleKeys = {
   all: ["bot-lifecycle"] as const,
   attention: ["bot-lifecycle", "attention"] as const,
-  routing: ["bot-lifecycle", "routing"] as const,
   lifecycle: (agentId: string) =>
     ["bot-lifecycle", "lifecycle", agentId] as const,
   activity: (agentId: string) =>
@@ -134,15 +129,5 @@ export function botResetPlanQueryOptions(agentId: string) {
       }),
     // A notice about what will be deleted must be current, not cached.
     staleTime: 0,
-  });
-}
-
-export function updateRoutingQueryOptions() {
-  return queryOptions({
-    queryKey: botLifecycleKeys.routing,
-    queryFn: (): Promise<UpdateRouting> =>
-      client("/api/bots/routing", "routing", {
-        fallback: "无法加载您的更新去向",
-      }),
   });
 }

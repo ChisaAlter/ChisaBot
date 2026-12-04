@@ -344,7 +344,7 @@ export function createDeviceHub(options: {
     options.resolveDeviceScopes ?? null;
   let companionHooks: DeviceCompanionHooks | null =
     options.companionHooks ?? null;
-  let confirm = options.confirm;
+  const confirm = options.confirm;
   const expiryTimers = new Map<string, ReturnType<typeof setTimeout>>();
   let extension: DeviceHubExtension | null = null;
   let getLatestClientVersion = options.getLatestClientVersion ?? null;
@@ -1148,10 +1148,6 @@ export function createDeviceHub(options: {
 
     decide(id: string, approved: boolean, by: string) {
       return decideInternal(id, approved, by);
-    },
-
-    setConfirm(link: DeviceConfirmLink) {
-      confirm = link;
     },
 
     screenshot(deviceId: string, id: string): Buffer | null {

@@ -81,102 +81,105 @@ if (isLocalPage) {
     },
   });
 } else {
-  let origin = "";
-  try {
-    origin = ipcRenderer.sendSync("pc:origin");
-  } catch {}
-  if (origin && location.origin === origin && window.top === window) {
-    exposeWindowControls();
-    const bool = (v) => (typeof v === "boolean" ? v : undefined);
-    contextBridge.exposeInMainWorld("chisabotPC", {
-      state: () => ipcRenderer.invoke("pc:state"),
-      setLocal: (patch) =>
-        ipcRenderer.invoke("pc:set", {
-          localPaused: bool(patch?.localPaused),
-          forceLocalApproval: bool(patch?.forceLocalApproval),
-          autoStart: bool(patch?.autoStart),
-          startHidden: bool(patch?.startHidden),
-          autoUpdate: bool(patch?.autoUpdate),
-          hardwareAcceleration: bool(patch?.hardwareAcceleration),
-          spellcheck: bool(patch?.spellcheck),
-          timezone:
-            typeof patch?.timezone === "string" ? patch.timezone : undefined,
-          allowedEgressDomains: Array.isArray(patch?.allowedEgressDomains)
-            ? patch.allowedEgressDomains
-            : undefined,
-        }),
-      checkUpdate: () => ipcRenderer.invoke("pc:check-update"),
-      installUpdate: () => ipcRenderer.invoke("pc:install-update"),
-      pickFolders: () => ipcRenderer.invoke("pc:pick-folders"),
-      // 已登录但这台电脑没登记 / 令牌失效时，用当前会话重新登记（和托盘「重新登记这台电脑」同一条路径）。
-      enroll: () => ipcRenderer.invoke("pc:enroll"),
-      reconnect: () => ipcRenderer.invoke("pc:reconnect"),
-      logout: () => ipcRenderer.invoke("pc:logout"),
-      focusWindow: () => ipcRenderer.invoke("pc:focus-window"),
-      consumeDeepLink: () => ipcRenderer.invoke("pc:consume-deep-link"),
-      diagnosticsExport: () => ipcRenderer.invoke("pc:diagnostics-export"),
-      browserProfiles: () => ipcRenderer.invoke("pc:browser-profiles"),
-      securityAudit: () => ipcRenderer.invoke("pc:security-audit"),
-      hardenPermissions: () => ipcRenderer.invoke("pc:harden-permissions"),
-      onDeepLink(callback) {
-        const listener = (_event, link) => callback(link);
-        ipcRenderer.on("pc:deep-link", listener);
-        return () => ipcRenderer.removeListener("pc:deep-link", listener);
-      },
-      onChange(callback) {
-        const listener = () => callback();
-        ipcRenderer.on("state:changed", listener);
-        return () => ipcRenderer.removeListener("state:changed", listener);
-      },
-      onUpdateProgress(callback) {
-        const listener = (_event, payload) => callback(payload);
-        ipcRenderer.on("pc:update-progress", listener);
-        return () => ipcRenderer.removeListener("pc:update-progress", listener);
-      },
-    });
-    contextBridge.exposeInMainWorld("chisabotVoiceAudio", {
-      getPreferredConstraints: () =>
-        ipcRenderer.invoke("voice-audio:preferred-constraints"),
-    });
-
-    // 外观：网页在 <html> 上维护 .dark + data-theme + data-material + data-canvas + data-sky，
-    // 统一经 pc:appearance 上报 { dark, theme, material, canvas, sky }（保留旧 sky 布尔兼容字段）。
-    const report = () => {
-      const root = document.documentElement;
-      const skyAttr = root.getAttribute("data-sky");
-      const canvasAttr = root.getAttribute("data-canvas");
-      const sky =
-        skyAttr === "live" ||
-        skyAttr === "time" ||
-        (skyAttr === null && canvasAttr === "sky");
-      ipcRenderer
-        .invoke("pc:appearance", {
-          dark: root.classList.contains("dark"),
-          theme: root.getAttribute("data-theme") || "sky",
-          material: root.getAttribute("data-material") || "glass",
-          canvas: canvasAttr || "sky",
-          sky,
-        })
-        .catch(() => {});
-    };
-    let timer = null;
-    const schedule = () => {
-      clearTimeout(timer);
-      timer = setTimeout(report, 200);
-    };
-    window.addEventListener("DOMContentLoaded", () => {
-      report();
-      new MutationObserver(schedule).observe(document.documentElement, {
-        attributes: true,
-        attributeFilter: [
-          "class",
-          "data-theme",
-          "data-material",
-          "data-canvas",
-          "data-sky",
-        ],
+  (() => {
+    if (window.top !== window) return;
+    let origin = "";
+    try {
+      origin = ipcRenderer.sendSync("pc:origin");
+    } catch {}
+    if (origin && location.origin === origin && window.top === window) {
+      exposeWindowControls();
+      const bool = (v) => (typeof v === "boolean" ? v : undefined);
+      contextBridge.exposeInMainWorld("chisabotPC", {
+        state: () => ipcRenderer.invoke("pc:state"),
+        setLocal: (patch) =>
+          ipcRenderer.invoke("pc:set", {
+            localPaused: bool(patch?.localPaused),
+            forceLocalApproval: bool(patch?.forceLocalApproval),
+            autoStart: bool(patch?.autoStart),
+            startHidden: bool(patch?.startHidden),
+            autoUpdate: bool(patch?.autoUpdate),
+            hardwareAcceleration: bool(patch?.hardwareAcceleration),
+            spellcheck: bool(patch?.spellcheck),
+            timezone:
+              typeof patch?.timezone === "string" ? patch.timezone : undefined,
+            allowedEgressDomains: Array.isArray(patch?.allowedEgressDomains)
+              ? patch.allowedEgressDomains
+              : undefined,
+          }),
+        checkUpdate: () => ipcRenderer.invoke("pc:check-update"),
+        installUpdate: () => ipcRenderer.invoke("pc:install-update"),
+        pickFolders: () => ipcRenderer.invoke("pc:pick-folders"),
+        // 已登录但这台电脑没登记 / 令牌失效时，用当前会话重新登记（和托盘「重新登记这台电脑」同一条路径）。
+        enroll: () => ipcRenderer.invoke("pc:enroll"),
+        reconnect: () => ipcRenderer.invoke("pc:reconnect"),
+        logout: () => ipcRenderer.invoke("pc:logout"),
+        focusWindow: () => ipcRenderer.invoke("pc:focus-window"),
+        consumeDeepLink: () => ipcRenderer.invoke("pc:consume-deep-link"),
+        diagnosticsExport: () => ipcRenderer.invoke("pc:diagnostics-export"),
+        browserProfiles: () => ipcRenderer.invoke("pc:browser-profiles"),
+        securityAudit: () => ipcRenderer.invoke("pc:security-audit"),
+        hardenPermissions: () => ipcRenderer.invoke("pc:harden-permissions"),
+        onDeepLink(callback) {
+          const listener = (_event, link) => callback(link);
+          ipcRenderer.on("pc:deep-link", listener);
+          return () => ipcRenderer.removeListener("pc:deep-link", listener);
+        },
+        onChange(callback) {
+          const listener = () => callback();
+          ipcRenderer.on("state:changed", listener);
+          return () => ipcRenderer.removeListener("state:changed", listener);
+        },
+        onUpdateProgress(callback) {
+          const listener = (_event, payload) => callback(payload);
+          ipcRenderer.on("pc:update-progress", listener);
+          return () => ipcRenderer.removeListener("pc:update-progress", listener);
+        },
       });
-    });
-    window.addEventListener("storage", schedule);
-  }
+      contextBridge.exposeInMainWorld("chisabotVoiceAudio", {
+        getPreferredConstraints: () =>
+          ipcRenderer.invoke("voice-audio:preferred-constraints"),
+      });
+
+      // 外观：网页在 <html> 上维护 .dark + data-theme + data-material + data-canvas + data-sky，
+      // 统一经 pc:appearance 上报 { dark, theme, material, canvas, sky }（保留旧 sky 布尔兼容字段）。
+      const report = () => {
+        const root = document.documentElement;
+        const skyAttr = root.getAttribute("data-sky");
+        const canvasAttr = root.getAttribute("data-canvas");
+        const sky =
+          skyAttr === "live" ||
+          skyAttr === "time" ||
+          (skyAttr === null && canvasAttr === "sky");
+        ipcRenderer
+          .invoke("pc:appearance", {
+            dark: root.classList.contains("dark"),
+            theme: root.getAttribute("data-theme") || "sky",
+            material: root.getAttribute("data-material") || "glass",
+            canvas: canvasAttr || "sky",
+            sky,
+          })
+          .catch(() => {});
+      };
+      let timer = null;
+      const schedule = () => {
+        clearTimeout(timer);
+        timer = setTimeout(report, 200);
+      };
+      window.addEventListener("DOMContentLoaded", () => {
+        report();
+        new MutationObserver(schedule).observe(document.documentElement, {
+          attributes: true,
+          attributeFilter: [
+            "class",
+            "data-theme",
+            "data-material",
+            "data-canvas",
+            "data-sky",
+          ],
+        });
+      });
+      window.addEventListener("storage", schedule);
+    }
+  })();
 }

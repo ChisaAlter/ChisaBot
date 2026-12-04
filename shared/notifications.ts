@@ -3,6 +3,8 @@
  * 前后端共用，不依赖 Node 或浏览器私有全局。
  */
 
+import { hasControlChar as hasControlChars } from "./user-content";
+
 export const NOTIFICATION_FREQUENCIES = [
   "every-reply",
   "task-complete",
@@ -91,24 +93,6 @@ export function shouldNotifyReply(input: ShouldNotifyReplyInput): boolean {
   return true;
 }
 
-export function isNotificationFrequency(
-  value: unknown,
-): value is NotificationFrequency {
-  return (
-    typeof value === "string" &&
-    (NOTIFICATION_FREQUENCIES as readonly string[]).includes(value)
-  );
-}
-
-export function isNotificationSoundId(
-  value: unknown,
-): value is NotificationSoundId {
-  return (
-    typeof value === "string" &&
-    (NOTIFICATION_SOUNDS as readonly string[]).includes(value)
-  );
-}
-
 /** 字素安全截断通知正文（保留 Emoji 组合序列与中文，不截断代理对）。 */
 export function truncateNotificationText(
   raw: string,
@@ -139,14 +123,6 @@ export function truncateNotificationText(
 
 const SAFE_ENTITY_ID_RE = /^[A-Za-z0-9._:-]{1,200}$/;
 const BARK_KEY_RE = /^[A-Za-z0-9_-]{8,256}$/;
-
-function hasControlChars(value: string): boolean {
-  for (let i = 0; i < value.length; i += 1) {
-    const code = value.charCodeAt(i);
-    if (code < 0x20 || code === 0x7f) return true;
-  }
-  return false;
-}
 
 export type ChisaDeepLink =
   | { kind: "agent"; agentId: string }

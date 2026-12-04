@@ -308,9 +308,7 @@
     .acct-mini-card,
     .glass-mini-card,
     .rail-card,
-    .glass-composer,
-    .glass-seg,
-    .glass-search
+    .glass-composer
   ) {
     --surface-bg: var(--mat-panel-bg);
     --surface-bg-solid: var(--surface-solid-panel);
@@ -393,8 +391,7 @@
     .sg-segmented,
     .rail-tabs,
     .side-search,
-    .glass-list-add,
-    .glass-mini-search
+    .glass-list-add
   ) {
     --surface-bg: var(--mat-inset-bg);
     --surface-bg-solid: var(--surface-solid-inset);
@@ -811,9 +808,7 @@ html
     .acct-mini-card,
     .glass-mini-card,
     .rail-card,
-    .glass-composer,
-    .glass-seg,
-    .glass-search
+    .glass-composer
   ) {
   background: var(--surface-bg);
   backdrop-filter: var(--surface-blur);
@@ -945,8 +940,7 @@ html
     .sg-segmented,
     .rail-tabs,
     .side-search,
-    .glass-list-add,
-    .glass-mini-search
+    .glass-list-add
   ) {
   background: var(--surface-bg);
   backdrop-filter: none;
@@ -1152,7 +1146,6 @@ html:not(.dark)[data-canvas="wallpaper"]:not([data-material="solid"])
   [data-surface="inset"],
   [data-slot="bubble-content"],
   [data-slot="button"][data-variant="default"],
-  .glass-home,
   .glass-composer-send,
   .jr-card,
   .page-rows,
@@ -1182,8 +1175,6 @@ html:not(.dark)[data-canvas="wallpaper"]:not([data-material="solid"])
     .glass-mini-card,
     .rail-card,
     .glass-composer,
-    .glass-seg,
-    .glass-search,
     .hk-drawer,
     [data-slot="dropdown-menu-content"],
     [data-slot="context-menu-content"],

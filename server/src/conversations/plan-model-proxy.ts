@@ -150,9 +150,12 @@ export function createPlanModelProxy(
     let reservation: QuotaReservation | null = null;
     if (options?.quota) {
       try {
+        const isAdmin = options.quota.resolveIsAdmin
+          ? await options.quota.resolveIsAdmin(options.quota.userId)
+          : (options.quota.isAdmin ?? false);
         reservation = await options.quota.admit({
           userId: options.quota.userId,
-          isAdmin: options.quota.isAdmin ?? false,
+          isAdmin,
           model: modelName,
           requestChars,
           maxOutputTokens: declaredMaxOutput,
@@ -165,13 +168,13 @@ export function createPlanModelProxy(
         throw error;
       }
     }
-    const releaseReservation = () => {
+    const releaseReservation = async (): Promise<void> => {
       const quota = options?.quota;
       if (!reservation || !quota) return;
       const released = reservation;
       reservation = null;
-      Promise.resolve(
-        quota.recordUsage({
+      try {
+        await quota.recordUsage({
           userId: quota.userId,
           model: released.model,
           inputTokens: 0,
@@ -179,8 +182,8 @@ export function createPlanModelProxy(
           requests: 0,
           now: nowFn(),
           reservation: released,
-        }),
-      ).catch((error) => {
+        });
+      } catch (error) {
         console.warn(
           JSON.stringify({
             type: "quota-reservation-release-failed",
@@ -189,34 +192,38 @@ export function createPlanModelProxy(
             reason: reasonWithoutStatement(error),
           }),
         );
-      });
+      }
     };
 
     const abort = new AbortController();
-    let result: Awaited<ReturnType<PlanLanguageModel["doStream"]>>;
-    try {
-      result = await model.doStream({
-        prompt,
-        tools,
-        abortSignal: AbortSignal.any([signal, requestSignal, abort.signal]),
-      });
-    } catch (error) {
-      releaseReservation();
-      throw error;
-    }
-    const reader = result.stream.getReader();
+    const reader = await (async () => {
+      try {
+        const result = await model.doStream({
+          prompt,
+          tools,
+          abortSignal: AbortSignal.any([signal, requestSignal, abort.signal]),
+        });
+        return result.stream.getReader();
+      } catch (error) {
+        await releaseReservation();
+        throw error;
+      }
+    })();
     const encoder = new TextEncoder();
     const id = crypto.randomUUID();
     const calls = new Map<string, number>();
     let outputChars = 0;
-    let recorded = false;
+    let recordPromise: Promise<void> | null = null;
     const recordOnce = (usage?: {
       inputTokens?: { total?: number; cacheRead?: number };
       outputTokens?: { total?: number };
-    }) => {
+    }): Promise<void> => {
+      if (recordPromise) return recordPromise;
       const quota = options?.quota;
-      if (recorded || !quota) return;
-      recorded = true;
+      if (!quota) {
+        recordPromise = Promise.resolve();
+        return recordPromise;
+      }
       const rawIn = usage?.inputTokens?.total;
       const rawOut = usage?.outputTokens?.total;
       const rawCache = usage?.inputTokens?.cacheRead;
@@ -236,7 +243,7 @@ export function createPlanModelProxy(
           : 0;
       const settled = reservation;
       reservation = null;
-      Promise.resolve(
+      recordPromise = Promise.resolve(
         quota.recordUsage({
           userId: quota.userId,
           model: modelName,
@@ -258,8 +265,10 @@ export function createPlanModelProxy(
           }),
         );
       });
+      return recordPromise;
     };
 
+    let cancelled = false;
     const stream = new ReadableStream<Uint8Array>({
       async start(controller) {
         const emit = (delta: unknown, finish_reason: string | null = null) =>
@@ -271,6 +280,7 @@ export function createPlanModelProxy(
         try {
           while (true) {
             const { value: part, done } = await reader.read();
+            if (cancelled) return;
             if (done) break;
             if (part.type === "text-delta") {
               outputChars += part.delta.length;
@@ -301,7 +311,8 @@ export function createPlanModelProxy(
               });
             } else if (part.type === "error") throw part.error;
             else if (part.type === "finish") {
-              recordOnce(part.usage);
+              await recordOnce(part.usage);
+              if (cancelled) return;
               emit(
                 {},
                 part.finishReason.unified === "tool-calls"
@@ -313,16 +324,20 @@ export function createPlanModelProxy(
               return;
             }
           }
+          if (cancelled) return;
           throw new Error("The plan model ended without a completion receipt.");
         } catch (error) {
-          recordOnce();
-          controller.error(error);
+          abort.abort();
+          await Promise.all([reader.cancel().catch(() => {}), recordOnce()]);
+          if (!cancelled) controller.error(error);
         }
       },
-      cancel() {
-        recordOnce();
+      async cancel(reason) {
+        cancelled = true;
         abort.abort();
-        return reader.cancel();
+        const cancelUpstream = reader.cancel(reason).catch(() => {});
+        const settleUsage = recordOnce();
+        await Promise.all([cancelUpstream, settleUsage]);
       },
     });
     return new Response(stream, {

@@ -3,6 +3,7 @@
  */
 
 import type { ChatFileView } from "./chat-files";
+import { isPlainRecord } from "./record-guards";
 
 export const MEDIA_CAPABILITIES = [
   "image-generate",
@@ -164,14 +165,6 @@ const FORBIDDEN_PARAM_KEYS = new Set([
   "n",
   "size",
 ]);
-
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    return false;
-  }
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
-}
 
 /** 校验并规范化存储用的参数 Schema（只允许白名单标量字段）。 */
 export function normalizeMediaParamSchema(raw: unknown): MediaParamSchema {

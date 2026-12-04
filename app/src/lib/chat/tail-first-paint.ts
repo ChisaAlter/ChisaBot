@@ -37,11 +37,6 @@ export const TAIL_FIRST_BATCH_MAX = 100;
  */
 export const TAIL_BACKFILL_ATTR = "data-tail-backfill";
 
-/** `node` 在一次尾屏补行的提交里（视口上挂着 TAIL_BACKFILL_ATTR）。 */
-export function isTailBackfill(node: Element | null | undefined): boolean {
-  return !!node?.closest(`[${TAIL_BACKFILL_ATTR}]`);
-}
-
 /** 批大小：随已挂条数增长，夹在 [BATCH, BATCH_MAX]。 */
 export function batchSizeFor(mounted: number): number {
   const m = Math.max(0, Math.floor(mounted));
@@ -185,7 +180,7 @@ export function visibleWindowStart(
  * 尾窗用它在 DOM 上兜底判断「挂着的行里一行看得见的都没有」。
  */
 export const HIDDEN_ACTIVITY_ROW =
-  '[data-row="activity"]:not(:has(:not(div))):not(:has([role]))';
+  '[data-row="activity"]:empty, [data-row="activity"]:has(> div:empty:not([role]):only-child)';
 
 /** 挂着的消息行里有没有看得见的（不是收起的过程行、不是 `data-folded` 的 0 高行）。选择器不支持 `:has` 时当看得见（那时规则本身也不生效）。 */
 export function hasVisibleRow(root: ParentNode | null | undefined): boolean {

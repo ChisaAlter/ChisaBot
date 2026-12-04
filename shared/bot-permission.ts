@@ -33,6 +33,3 @@ export type BotPermissionView = {
   stored: BotPermissionMode | null;
   updatedAt: string | null;
 };
-
-/** 打开完全访问时，PUT 必须带上 `acknowledged: true`（网页上的一次性确认框点过「开启」）。 */
-export type BotPermissionInput = { mode: BotPermissionMode; acknowledged?: boolean };

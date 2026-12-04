@@ -954,6 +954,18 @@ function redactPlain(value: string): string {
  *   例外：用户名本身像令牌时打码，`https://<token>@github.com` 正是把令牌放在用户名位置。
  *   判断依据是已知密钥前缀、20 位以上，或者 looksLikeSecret。
  */
+let cachedSecretPrefixRe: RegExp | null = null;
+function hasSecretPrefix(value: string): boolean {
+  cachedSecretPrefixRe ??= new RegExp((SECRET_SHAPES[2] as RegExp).source);
+  return cachedSecretPrefixRe.test(value);
+}
+
+const HAS_LOWER_RE = /[a-z]/;
+const HAS_UPPER_RE = /[A-Z]/;
+const HAS_DIGIT_RE = /\d/;
+const HAS_NON_ALNUM_RE = /[^A-Za-z0-9]/;
+const HAS_WHITESPACE_RE = /\s/;
+
 function userLooksSecret(user: string): boolean {
   let decoded = user;
   try {
@@ -963,7 +975,7 @@ function userLooksSecret(user: string): boolean {
   }
   return (
     decoded.length >= 20 ||
-    new RegExp((SECRET_SHAPES[2] as RegExp).source).test(decoded) ||
+    hasSecretPrefix(decoded) ||
     looksLikeSecret(decoded)
   );
 }
@@ -1063,11 +1075,14 @@ export function isSensitiveField(
 
 /** 没有空格、够长、混了字母数字符号：大概率是口令或 token，不显示。 */
 export function looksLikeSecret(text: string): boolean {
-  if (text.length < 8 || /\s/.test(text)) return false;
-  if (new RegExp((SECRET_SHAPES[2] as RegExp).source).test(text)) return true;
-  const classes = [/[a-z]/, /[A-Z]/, /\d/, /[^A-Za-z0-9]/].filter((re) =>
-    re.test(text),
-  ).length;
+  if (text.length < 8 || HAS_WHITESPACE_RE.test(text)) return false;
+  if (hasSecretPrefix(text)) return true;
+  let classes = 0;
+  if (HAS_LOWER_RE.test(text)) classes++;
+  if (HAS_UPPER_RE.test(text)) classes++;
+  if (HAS_DIGIT_RE.test(text)) classes++;
+  if (classes >= 3) return true;
+  if (HAS_NON_ALNUM_RE.test(text)) classes++;
   return classes >= 3;
 }
 

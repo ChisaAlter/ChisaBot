@@ -17,6 +17,7 @@ const { pathToFileURL } = require("node:url");
 const { compareVersion } = require("./updater");
 
 const META_NAME = "chisabot-web-meta.json";
+const MANIFEST_NAME = "chisabot-web-files.json";
 
 /** 这些前缀永远由服务端/网关直接处理，即使在本地前端模式下也绝不拦截到本地文件。 */
 const SERVER_ONLY_PREFIX_RE =
@@ -92,11 +93,15 @@ function readHeader(headers, name) {
 }
 
 function readBundleMeta(bundleDir, localVersion, fsImpl = fs) {
-  const indexFile = path.join(bundleDir, "index.html");
-  const hasLocalBundle =
-    Boolean(bundleDir) &&
-    fsImpl.existsSync(indexFile) &&
-    fsImpl.statSync(indexFile).isFile();
+  let hasLocalBundle = false;
+  if (bundleDir) {
+    const indexFile = path.join(bundleDir, "index.html");
+    try {
+      hasLocalBundle = Boolean(fsImpl.statSync(indexFile)?.isFile?.());
+    } catch {
+      hasLocalBundle = false;
+    }
+  }
   let metaVersion = "";
   if (hasLocalBundle) {
     try {
@@ -112,6 +117,41 @@ function readBundleMeta(bundleDir, localVersion, fsImpl = fs) {
     hasLocalBundle,
     bundledVersion: metaVersion || String(localVersion || "").trim(),
   };
+}
+
+/** 优先读取 stage-web-bundle 写入的清单索引，直接构建内存路由表，避免冷启目录扫描与首请求查盘。 */
+function loadBundleFileManifest(bundleDir, fsImpl = fs) {
+  if (!bundleDir || typeof fsImpl.readFileSync !== "function") return null;
+  let list;
+  try {
+    const raw = fsImpl.readFileSync(path.join(bundleDir, MANIFEST_NAME), "utf8");
+    list = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(list) || list.length === 0) return null;
+  const rootDir = path.resolve(bundleDir);
+  const index = new Map();
+  let hasAsset = false;
+  for (const item of list) {
+    if (typeof item !== "string" || !item || item.includes("\0") || item.includes("\\")) {
+      continue;
+    }
+    const clean = [];
+    let bad = false;
+    for (const seg of item.split("/")) {
+      if (!seg || seg === ".") continue;
+      if (seg === "..") {
+        bad = true;
+        break;
+      }
+      clean.push(seg);
+    }
+    if (bad || clean.length === 0) continue;
+    if (clean[0] === "assets" && clean.length >= 2) hasAsset = true;
+    index.set(`/${clean.join("/")}`, path.join(rootDir, ...clean));
+  }
+  return index.has("/index.html") && hasAsset ? index : null;
 }
 
 /** 启动时预建本地 bundle 文件路由索引表（规范化 POSIX 路径 → 绝对文件路径），消除请求热路径同步 stat。 */
@@ -176,8 +216,7 @@ function lookupIndexedBundleFile(bundleIndex, pathname) {
   return bundleIndex.get(`/${clean.join("/")}`) || null;
 }
 
-/** 将 URL pathname 安全映射到本地 web-bundle 目录下的普通文件，阻止 `..` 逃逸与空字节。 */
-function resolveBundleFile(bundleDir, pathname, fsImpl = fs) {
+function normalizeBundlePathname(bundleDir, pathname) {
   let decoded;
   try {
     decoded = decodeURIComponent(pathname || "/");
@@ -193,10 +232,30 @@ function resolveBundleFile(bundleDir, pathname, fsImpl = fs) {
   if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) {
     return null;
   }
+  return candidate;
+}
+
+/** 将 URL pathname 安全映射到本地 web-bundle 目录下的普通文件，阻止 `..` 逃逸与空字节。 */
+function resolveBundleFile(bundleDir, pathname, fsImpl = fs) {
+  const candidate = normalizeBundlePathname(bundleDir, pathname);
+  if (!candidate) return null;
   try {
     if (fsImpl.existsSync(candidate) && fsImpl.statSync(candidate).isFile()) {
       return candidate;
     }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+/** `asyncIndex` 尚未就绪窗口的异步文件探测，彻底避免请求热路径同步 `existsSync`/`statSync`。 */
+async function resolveBundleFileAsync(bundleDir, pathname, fspImpl = fsp) {
+  const candidate = normalizeBundlePathname(bundleDir, pathname);
+  if (!candidate) return null;
+  try {
+    const st = await fspImpl.stat(candidate);
+    if (st?.isFile?.()) return candidate;
   } catch {
     return null;
   }
@@ -251,14 +310,14 @@ function safeStatus(statusCode) {
 }
 
 /** 异步预建本地 bundle 文件路由索引表（规范化 POSIX 路径 → 绝对文件路径），消除冷启顶层同步目录遍历。 */
-async function buildBundleFileIndexAsync(bundleDir) {
-  if (!bundleDir) return null;
+async function buildBundleFileIndexAsync(bundleDir, fspImpl = fsp) {
+  if (!bundleDir || typeof fspImpl.readdir !== "function") return null;
   const rootDir = path.resolve(bundleDir);
   const index = new Map();
   const walk = async (dir, posixPrefix) => {
     let entries;
     try {
-      entries = await fsp.readdir(dir, { withFileTypes: true });
+      entries = await fspImpl.readdir(dir, { withFileTypes: true });
     } catch {
       return;
     }
@@ -288,6 +347,7 @@ function createLocalWebController({
   getServerOrigin,
   onModeChange,
   fsImpl = fs,
+  fspImpl = fsp,
   netImpl,
   asyncIndex = false,
 } = {}) {
@@ -297,16 +357,19 @@ function createLocalWebController({
     localVersion,
     fsImpl,
   );
-  let bundleIndex =
-    hasLocalBundle && !asyncIndex
-      ? buildBundleFileIndex(resolvedBundleDir, fsImpl)
-      : null;
-  if (hasLocalBundle && asyncIndex && fsImpl === fs) {
-    void buildBundleFileIndexAsync(resolvedBundleDir)
-      .then((built) => {
-        if (built) bundleIndex = built;
-      })
-      .catch(() => {});
+  let bundleIndex = hasLocalBundle
+    ? loadBundleFileManifest(resolvedBundleDir, fsImpl)
+    : null;
+  if (hasLocalBundle && !bundleIndex) {
+    if (!asyncIndex) {
+      bundleIndex = buildBundleFileIndex(resolvedBundleDir, fsImpl);
+    } else if (fsImpl === fs || fspImpl !== fsp) {
+      void buildBundleFileIndexAsync(resolvedBundleDir, fspImpl)
+        .then((built) => {
+          if (built) bundleIndex = built;
+        })
+        .catch(() => {});
+    }
   }
   const indexHtmlPath = hasLocalBundle
     ? bundleIndex?.get("/index.html") || path.join(resolvedBundleDir, "index.html")
@@ -434,7 +497,7 @@ function createLocalWebController({
     };
   }
 
-  function classifyRequest({ url, method = "GET", headers = {} }) {
+  function classifyPrefixDecision({ url, method = "GET" }) {
     let parsed;
     try {
       parsed = new URL(url);
@@ -490,32 +553,30 @@ function createLocalWebController({
         origin: parsed.origin,
       };
     }
+    return { parsed };
+  }
 
-    if (parsed.pathname !== "/") {
-      const filePath = bundleIndex
-        ? lookupIndexedBundleFile(bundleIndex, parsed.pathname)
-        : resolveBundleFile(resolvedBundleDir, parsed.pathname, fsImpl);
-      if (filePath) {
-        return {
-          action: "local-file",
-          sameServer: true,
-          pathname: parsed.pathname,
-          origin: parsed.origin,
-          filePath,
-          contentType: contentTypeFor(filePath),
-          cacheControl: parsed.pathname.startsWith("/assets/")
-            ? "public, max-age=31536000, immutable"
-            : "no-cache",
-        };
-      }
-      if (parsed.pathname.startsWith("/assets/")) {
-        return {
-          action: "passthrough",
-          sameServer: true,
-          pathname: parsed.pathname,
-          origin: parsed.origin,
-        };
-      }
+  function finalizeBundleDecision(parsed, headers, filePath) {
+    if (filePath) {
+      return {
+        action: "local-file",
+        sameServer: true,
+        pathname: parsed.pathname,
+        origin: parsed.origin,
+        filePath,
+        contentType: contentTypeFor(filePath),
+        cacheControl: parsed.pathname.startsWith("/assets/")
+          ? "public, max-age=31536000, immutable"
+          : "no-cache",
+      };
+    }
+    if (parsed.pathname.startsWith("/assets/")) {
+      return {
+        action: "passthrough",
+        sameServer: true,
+        pathname: parsed.pathname,
+        origin: parsed.origin,
+      };
     }
 
     const dest = readHeader(headers, "sec-fetch-dest").toLowerCase();
@@ -545,6 +606,36 @@ function createLocalWebController({
       pathname: parsed.pathname,
       origin: parsed.origin,
     };
+  }
+
+  function classifyRequest({ url, method = "GET", headers = {} }) {
+    const pre = classifyPrefixDecision({ url, method });
+    if (!pre.parsed) return pre;
+    const { parsed } = pre;
+    let filePath = null;
+    if (parsed.pathname !== "/") {
+      filePath = bundleIndex
+        ? lookupIndexedBundleFile(bundleIndex, parsed.pathname)
+        : resolveBundleFile(resolvedBundleDir, parsed.pathname, fsImpl);
+    }
+    return finalizeBundleDecision(parsed, headers, filePath);
+  }
+
+  async function classifyRequestAsync({ url, method = "GET", headers = {} }) {
+    const pre = classifyPrefixDecision({ url, method });
+    if (!pre.parsed) return pre;
+    const { parsed } = pre;
+    let filePath = null;
+    if (parsed.pathname !== "/") {
+      filePath = bundleIndex
+        ? lookupIndexedBundleFile(bundleIndex, parsed.pathname)
+        : await resolveBundleFileAsync(
+            resolvedBundleDir,
+            parsed.pathname,
+            fspImpl,
+          );
+    }
+    return finalizeBundleDecision(parsed, headers, filePath);
   }
 
   async function forwardWithNetRequest(request, ses, decision) {
@@ -792,7 +883,7 @@ function createLocalWebController({
     const directFetch = resolveDirectFetch(ses);
 
     const handle = async (request) => {
-      const decision = classifyRequest({
+      const decision = await classifyRequestAsync({
         url: request.url,
         method: request.method,
         headers: request.headers,
@@ -857,6 +948,7 @@ function createLocalWebController({
 }
 
 module.exports = {
+  MANIFEST_NAME,
   META_NAME,
   SERVER_ONLY_PREFIX_RE,
   contentTypeFor,

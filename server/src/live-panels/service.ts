@@ -1608,4 +1608,3 @@ export function createLivePanelService(deps: LivePanelServiceDeps) {
     },
   };
 }
-export type LivePanelService = ReturnType<typeof createLivePanelService>;

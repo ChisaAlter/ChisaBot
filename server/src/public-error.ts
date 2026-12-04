@@ -55,25 +55,37 @@ const CONNECTION_CONTEXT =
 const NOT_SERVICE_HOST =
   /^(?:max[_-]tokens|context[_-]length|rate[_-]limit|retry[_-]after|timeout[_-]ms|x[_-]request[_-]id|x-ratelimit-[a-z0-9-]+|utf-8|en-[a-z]{2}|gpt-[a-z0-9.-]+|deepseek-[a-z0-9.-]+|err[_-]?\d+|step-\d+|page[_-]count|content-type|user-agent)$/i;
 
+const SQL_HINT_RE =
+  /\b(?:failed\s+query:|params:|(?:select|insert|update|delete|create|drop|alter|truncate)\b)/i;
+const LOCALHOST_HINT_RE = /\blocalhost\b/i;
+
 /** Bare `user:password@host` without a scheme (redactText only parses full URLs). */
 const BARE_USERINFO = /(^|[\s(<"'=])[^\s:/@"'<>]+:[^\s@/"'<>]+@(?=[^\s@]+)/g;
 
 /** Redacts already-extracted failure text. Idempotent. */
 export function redactPublicText(text: string): string {
   let out = redactUserinfo(redactText(text));
-  out = out.replace(BARE_USERINFO, "$1••••:••••@");
-  for (const shape of SQL_SHAPES) out = out.replace(shape, SQL_MASK);
-  for (const shape of HOST_SHAPES) out = out.replace(shape, HOST_MASK);
-  // Hyphen/underscore Docker hosts: only inside connection-ish wording, and never param names.
-  out = out.replace(DOCKER_SERVICE_PORT, (match, offset, full) => {
-    const name = match.slice(0, match.lastIndexOf(":"));
-    if (NOT_SERVICE_HOST.test(name)) return match;
-    const before = full.slice(Math.max(0, offset - 80), offset);
-    const after = full.slice(offset, offset + match.length + 40);
-    return CONNECTION_CONTEXT.test(before) || CONNECTION_CONTEXT.test(after)
-      ? HOST_MASK
-      : match;
-  });
+  if (out.includes("@")) {
+    out = out.replace(BARE_USERINFO, "$1••••:••••@");
+  }
+  if (SQL_HINT_RE.test(out)) {
+    for (const shape of SQL_SHAPES) out = out.replace(shape, SQL_MASK);
+  }
+  if (out.includes(".") || out.includes(":") || LOCALHOST_HINT_RE.test(out)) {
+    for (const shape of HOST_SHAPES) out = out.replace(shape, HOST_MASK);
+    // Hyphen/underscore Docker hosts: only inside connection-ish wording, and never param names.
+    if (out.includes(":") && (out.includes("-") || out.includes("_"))) {
+      out = out.replace(DOCKER_SERVICE_PORT, (match, offset, full) => {
+        const name = match.slice(0, match.lastIndexOf(":"));
+        if (NOT_SERVICE_HOST.test(name)) return match;
+        const before = full.slice(Math.max(0, offset - 80), offset);
+        const after = full.slice(offset, offset + match.length + 40);
+        return CONNECTION_CONTEXT.test(before) || CONNECTION_CONTEXT.test(after)
+          ? HOST_MASK
+          : match;
+      });
+    }
+  }
   return out.trim();
 }
 

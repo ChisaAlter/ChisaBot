@@ -4,11 +4,12 @@
  * 实时用 SSE（/activity/stream，cookie 认证）；断了就退回轮询——有进行中的步骤时 3 秒一次，
  * 否则 15 秒一次。服务端没有这个接口（老部署，404）时 `legacy` 为 true，界面退回浏览器内存里的旧记录。
  */
-import { useCallback, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useRef, useState } from "react";
 import { useExternalConnection, useInterval } from "@/hooks";
 import { tryClient } from "@/lib/client";
 import { objectConnectionKey } from "@/lib/connection-key";
 import { useKeptVisible } from "@/lib/kept-visible";
+import { useDocumentVisible as usePageVisible } from "@/lib/page-visibility";
 
 export type ActivityStep = {
   id: string;
@@ -66,22 +67,6 @@ export type ComputerActivityState = {
 };
 
 const FRESH_MS = 2_400;
-
-function subscribePageVisible(callback: () => void): () => void {
-  if (typeof document === "undefined") return () => {};
-  document.addEventListener("visibilitychange", callback);
-  return () => document.removeEventListener("visibilitychange", callback);
-}
-
-function getPageVisible(): boolean {
-  return (
-    typeof document === "undefined" || document.visibilityState !== "hidden"
-  );
-}
-
-function usePageVisible(): boolean {
-  return useSyncExternalStore(subscribePageVisible, getPageVisible, () => true);
-}
 
 export function useComputerActivity(
   computerId: string,

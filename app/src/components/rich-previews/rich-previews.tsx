@@ -23,7 +23,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { useExternalConnection, useImageLoadState } from "@/hooks";
+import { useImageLoadState } from "@/hooks";
 import { SmoothStreamdown } from "@/components/chat/smooth-markdown";
 import { CopyButton } from "@/components/ui/copy-button";
 import {
@@ -32,6 +32,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { lazyPart } from "@/components/ui/lazy-part";
 import { dispatchComposerQuote } from "@/lib/chat/quote-event";
 import { workspaceDownloadUrl } from "@/lib/chat/workspace-links";
 import { useDeclaredBotId } from "@/lib/conversations/active-bot";
@@ -49,8 +50,17 @@ import {
   type LinkRef,
   splitLinkLines,
 } from "@/lib/rich-previews/extract";
-import { readFileText, remoteFileSize } from "@/lib/rich-previews/files";
-import { DocxPreviewBody, isDocxFile } from "./docx-preview";
+import {
+  isDocxFile,
+  readFileText,
+  remoteFileSize,
+} from "@/lib/rich-previews/files";
+import {
+  HAS_HTTP_URL_RE,
+  HAS_WORKSPACE_PATH_RE,
+  useDisplayText,
+  useSettledText,
+} from "./display-text";
 import {
   imagePartialFailedMessage,
   imageUnavailableMessage,
@@ -66,6 +76,10 @@ import {
 } from "./link-preview-query";
 import { PdfPreviewFrame } from "./pdf-preview";
 
+const LazyDocxPreviewBody = lazyPart(() =>
+  import("./docx-preview").then((m) => m.DocxPreviewBody),
+);
+
 /**
  * 聊天富预览（2026-10-13；DESIGN.md §31）：
  * - 链接卡（DESIGN.md §48；2026-10-29 起和 json-render 的 Link 共用 ./link-card.tsx）：单独占一行的链接（最多 3 个）
@@ -75,7 +89,7 @@ import { PdfPreviewFrame } from "./pdf-preview";
  *   数据来自 `GET /api/link-preview`（服务器只连公网、图片也由服务器转存，浏览器不直接访问第三方）。
  *   取的时候是同尺寸骨架；取不到就画「图标 + 域名」的兜底卡，照样能点。
  * - 图片：一张就是一张图卡；两张以上叠成一摞（每张轻微倾斜），悬停 / 聚焦 / 第一次轻点时摊开，点哪张
- *   就从哪张打开看大图（{@link Lightbox}）。
+ *   就从哪张打开看大图（Lightbox）。
  * - 文件：图标 + 文件名 + 类型 · 大小 + 下载。
  *
  * 流式回复时：写完的行（后面已经有换行）立刻出卡；最后一行要等文字停下约 0.9 秒（或后面来了换行）才算写完，
@@ -83,11 +97,9 @@ import { PdfPreviewFrame } from "./pdf-preview";
  */
 
 export type { LinkPreviewData } from "./link-preview-query";
+export { useDisplayText, useSettledText };
 
-const HAS_HTTP_URL_RE = /https?:\/\//i;
-const HAS_WORKSPACE_PATH_RE = /\/workspace\/|workspace\.local\//i;
 const HTTP_SCHEME_RE = /^https?:/i;
-const PARTIAL_LINK_HEAD_RE = /^[ \t]*(?:\*\*|__)*[hH<[]/;
 const EMPTY_EXTRACTED_IMAGES: readonly ExtractedImage[] = [];
 const EMPTY_FILES: readonly NonNullable<MessageMedia["files"]>[number][] = [];
 const EMPTY_LINK_LINES: LinkLines = {
@@ -96,11 +108,6 @@ const EMPTY_LINK_LINES: LinkLines = {
   pending: false,
   pendingUrl: undefined,
 };
-
-function lastLineOf(text: string): string {
-  const nl = text.lastIndexOf("\n");
-  return nl === -1 ? text : text.slice(nl + 1);
-}
 
 function mayHaveRichPreviews(
   text: string,
@@ -147,54 +154,6 @@ export function usePreviewImage(
   const loading =
     (Boolean(image) && first.isLoading) || (needPage && second.isLoading);
   return { src, loading };
-}
-
-/**
- * 文字停下 `ms` 毫秒后才返回它（流式回复时不追着半截文字跑）。
- *
- * 刚挂载时当作已经写完（历史消息、重放的记录立刻出卡）；之后每变一次都要再停 `ms` 才算写完。
- * 用单一定时器 + 截止时间戳避免流式 60fps 每帧拆装 effect/setTimeout；显式 `streaming === false` 直接返回零定时器。
- */
-export function useSettledText(
-  text: string,
-  ms = 900,
-  streaming?: boolean,
-  initiallyUnsettled = false,
-): string {
-  const [settled, setSettled] = useState(() =>
-    initiallyUnsettled && streaming !== false ? "" : text,
-  );
-  const latestRef = useRef(text);
-  const deadlineRef = useRef(
-    initiallyUnsettled && streaming !== false ? Date.now() + ms : 0,
-  );
-  if (latestRef.current !== text) {
-    latestRef.current = text;
-    if (streaming !== false) {
-      deadlineRef.current = Date.now() + ms;
-    }
-  }
-  const active = streaming !== false && settled !== text;
-  useExternalConnection(active ? `settled:${ms}` : false, () => {
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const schedule = () => {
-      const wait = Math.max(0, deadlineRef.current - Date.now());
-      timer = setTimeout(() => {
-        timer = null;
-        const remaining = deadlineRef.current - Date.now();
-        if (remaining > 0) {
-          schedule();
-          return;
-        }
-        setSettled(latestRef.current);
-      }, wait);
-    };
-    schedule();
-    return () => {
-      if (timer !== null) clearTimeout(timer);
-    };
-  });
-  return streaming === false ? text : settled;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1224,7 +1183,7 @@ function FileCardInner({
               </div>
             </DialogHeader>
             {viewPresence.mounted ? (
-              <DocxPreviewBody knownBytes={bytes} url={url} />
+              <LazyDocxPreviewBody knownBytes={bytes} url={url} />
             ) : null}
           </DialogContent>
         </Dialog>
@@ -1513,29 +1472,6 @@ function MessageRichPreviewsInner({
       pendingUrl={split.pendingUrl}
     />
   );
-}
-
-/**
- * 给 Markdown 渲染的正文：出了链接卡的那几行拿掉（和 {@link MessageRichPreviews} 用同一套判断，DESIGN.md §48）。
- * 只用于机器人消息；用户自己的消息原样显示。
- */
-export function useDisplayText(text: string, streaming?: boolean): string {
-  const botId = useDeclaredBotId();
-  const includeWorkspaceFiles = Boolean(botId);
-  const settled = useSettledText(text, 900, streaming);
-  const final = streaming === false || settled === text;
-  return useMemo(() => {
-    if (!text) return text ?? "";
-    // 快速路径：不含任何链接/工作区路径且非半截链接行开头时不可能提取卡片，跳过逐行 split 与正则扫描。
-    if (
-      !HAS_HTTP_URL_RE.test(text) &&
-      !(includeWorkspaceFiles && HAS_WORKSPACE_PATH_RE.test(text)) &&
-      (final || !PARTIAL_LINK_HEAD_RE.test(lastLineOf(text)))
-    ) {
-      return text;
-    }
-    return splitLinkLines(text, { final, includeWorkspaceFiles }).display;
-  }, [text, final, includeWorkspaceFiles]);
 }
 
 export function LinkPreviewCards(

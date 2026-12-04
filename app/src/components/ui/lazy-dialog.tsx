@@ -1,5 +1,7 @@
 import { type ComponentType, useState } from "react";
+import { toast } from "@/components/ui/toast";
 import { useExternalConnection } from "@/hooks";
+import { isStaleChunkError, reloadForStaleChunk } from "@/lib/stale-chunk";
 
 /*
  * 用到才加载、打开过才挂载的弹窗（DESIGN.md §41.3）。
@@ -19,14 +21,20 @@ export function lazyDialog<P extends DialogProps>(load: () => Promise<ComponentT
   // 这里自己记住加载好的组件：已经到了就同步渲染，没到就等它到了再挂载。
   let loaded: ComponentType<P> | null = null;
   let pending: Promise<ComponentType<P>> | null = null;
+  let staleError: unknown = null;
   const get = () => {
+    if (loaded) return Promise.resolve(loaded);
+    if (staleError) return Promise.reject(staleError);
     pending ??= load()
       .then((component) => {
         loaded = component;
         return component;
       })
       .catch((error) => {
-        pending = null; // 下载失败（断网 / 发版后旧分包）：下次打开再试；过期分包由 lib/stale-chunk.ts 处理
+        pending = null; // 下载失败（断网 / 发版后旧分包）：下次打开再试；过期分包锁定终态不再重调 load()
+        if (isStaleChunkError(error)) {
+          staleError = error;
+        }
         throw error;
       });
     return pending;
@@ -43,20 +51,75 @@ export function lazyDialog<P extends DialogProps>(load: () => Promise<ComponentT
   }
 
   function Lazy(props: P) {
+    const [prevOpen, setPrevOpen] = useState(props.open);
     const [mounted, setMounted] = useState(props.open);
+    const [attempt, setAttempt] = useState(props.open ? 1 : 0);
     const [component, setComponent] = useState<ComponentType<P> | null>(() => loaded);
-    if (props.open && !mounted) setMounted(true);
-    useExternalConnection(mounted && !component, (_key, signal) => {
+    if (props.open !== prevOpen) {
+      setPrevOpen(props.open);
+      if (props.open) {
+        setMounted(true);
+        if (!component && !loaded) {
+          setAttempt((n) => n + 1);
+        }
+      }
+    }
+    const loadKey =
+      props.open && mounted && !component && !loaded ? `load:${attempt}` : false;
+    useExternalConnection(loadKey, (_key, signal) => {
+      const closeDialog = () => {
+        setMounted(false);
+        const callbacks = props as {
+          onOpenChange?: (open: boolean) => void;
+          onClose?: () => void;
+        };
+        callbacks.onOpenChange?.(false);
+        callbacks.onClose?.();
+      };
+      const closeWithPrompt = (message: string) => {
+        toast.error(message, {
+          label: "刷新页面",
+          onClick: () => window.location.reload(),
+        });
+        closeDialog();
+      };
+
+      // 已确认属于发版后的过期分包时（包含 preload 阶段命中），重新打开不再重复请求已失效的旧分包地址，直接提示整页刷新。
+      if (staleError) {
+        if (!reloadForStaleChunk()) {
+          closeWithPrompt("页面已更新，请刷新页面后打开");
+        } else {
+          closeDialog();
+        }
+        return;
+      }
+
       get().then(
         (next) => {
           if (!signal.aborted) setComponent(() => next);
         },
-        (error) => console.warn("[ChisaBot] 弹窗代码加载失败，下次打开再试", error),
+        (error) => {
+          console.warn("[ChisaBot] 弹窗代码加载失败", error);
+          if (signal.aborted) return;
+          if (isStaleChunkError(error)) {
+            if (!reloadForStaleChunk()) {
+              closeWithPrompt("页面已更新，请刷新页面后打开");
+            } else {
+              closeDialog();
+            }
+            return;
+          }
+          closeWithPrompt("弹窗加载失败，请重试或刷新页面");
+        },
       );
     });
     const ready = component ?? (mounted ? loaded : null);
     if (!mounted || !ready) return null;
     return <Opening {...props} component={ready} />;
   }
-  return Object.assign(Lazy, { preload: () => void get().catch(() => {}) });
+  return Object.assign(Lazy, {
+    preload: () => {
+      if (!staleError) void get().catch(() => {});
+    },
+  });
 }

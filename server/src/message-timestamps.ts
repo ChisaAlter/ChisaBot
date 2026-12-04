@@ -2,6 +2,7 @@ import {
   readMessageCreatedAt,
   withMessageCreatedAt,
 } from "../../shared/message-timestamp";
+import { isRecordObject as isRecord } from "../../shared/record-guards";
 import type { Database } from "./db/client";
 
 /**
@@ -53,12 +54,6 @@ export const USER_COMMAND_TIMESTAMP_SQL = `SELECT command_id AS message_id, crea
  FROM chisabot_conversation_commands
  WHERE thread_id = $1
    AND command_id IN (SELECT jsonb_array_elements_text($2::text::jsonb))`;
-
-type MessageRecord = Record<string, unknown>;
-
-function isRecord(value: unknown): value is MessageRecord {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function toIsoString(value: Date | string | null | undefined): string | null {
   if (!value) return null;

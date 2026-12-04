@@ -69,6 +69,13 @@ test("stageWebBundle copies index & assets, excludes node-agent/maps, and writes
     assert.ok(fs.existsSync(path.join(targetDir, "index.html")));
     assert.ok(fs.existsSync(path.join(targetDir, "assets", "app.js")));
     assert.ok(fs.existsSync(path.join(targetDir, "chisabot-web-meta.json")));
+    assert.ok(fs.existsSync(path.join(targetDir, "chisabot-web-files.json")));
+    assert.deepEqual(
+      JSON.parse(
+        fs.readFileSync(path.join(targetDir, "chisabot-web-files.json"), "utf8"),
+      ),
+      ["/assets/app.js", "/index.html"],
+    );
     assert.ok(!fs.existsSync(path.join(targetDir, "assets", "app.js.map")));
     assert.ok(
       !fs.existsSync(path.join(targetDir, "node-agent", "chisabot-node.cjs")),
@@ -87,6 +94,7 @@ test("verifyAsarWebBundle validates ASAR header tree cleanly", () => {
               files: {
                 "index.html": { size: 10, offset: "0" },
                 "chisabot-web-meta.json": { size: 20, offset: "10" },
+                "chisabot-web-files.json": { size: 32, offset: "30" },
                 assets: {
                   files: {
                     "app-123.js": { size: 30, offset: "30" },
@@ -100,6 +108,24 @@ test("verifyAsarWebBundle validates ASAR header tree cleanly", () => {
     });
     const verified = verifyAsarWebBundle(good);
     assert.equal(verified.assetCount, 1);
+
+    const noManifest = path.join(root, "no-manifest.asar");
+    makeFakeAsar(noManifest, {
+      files: {
+        src: {
+          files: {
+            "web-bundle": {
+              files: {
+                "index.html": { size: 10, offset: "0" },
+                "chisabot-web-meta.json": { size: 20, offset: "10" },
+                assets: { files: { "app-123.js": { size: 30, offset: "30" } } },
+              },
+            },
+          },
+        },
+      },
+    });
+    assert.throws(() => verifyAsarWebBundle(noManifest), /chisabot-web-files\.json/);
 
     const noIndex = path.join(root, "no-index.asar");
     makeFakeAsar(noIndex, {
@@ -631,4 +657,142 @@ test("compileEgressPolicy precompiles server origin and allowed domains with ide
   assert.equal(desktopPrefs.isEgressUrlAllowed("https://evil.example.com/leak", { policy }), false);
   assert.equal(desktopPrefs.isEgressUrlAllowed("http://127.0.0.1:3001/health", { policy }), true);
   assert.equal(desktopPrefs.isEgressUrlAllowed("data:image/png;base64,AA==", { policy }), true);
+});
+
+test("asyncIndex cold first request does zero sync existsSync/statSync with manifest and without manifest", async () => {
+  await withTempDirAsync("chisabot-async-first-", async (root) => {
+    const fromDir = path.join(root, "dist");
+    const stagedDir = path.join(root, "web-bundle");
+    fs.mkdirSync(path.join(fromDir, "assets"), { recursive: true });
+    fs.writeFileSync(path.join(fromDir, "index.html"), "<html>ok</html>");
+    fs.writeFileSync(
+      path.join(fromDir, "assets", "main.js"),
+      "console.log('hi');",
+    );
+    stageWebBundle({ fromDir, targetDir: stagedDir, version: "0.1.211" });
+
+    // 1. 有 chisabot-web-files.json 清单时：构建零 readdir 遍历、首请求零同步查盘
+    let syncReaddir = 0;
+    let reqSyncFs = 0;
+    let inReq = false;
+    const trackedFs = {
+      existsSync: (...args) => {
+        if (inReq) reqSyncFs++;
+        return fs.existsSync(...args);
+      },
+      statSync: (...args) => {
+        if (inReq) reqSyncFs++;
+        return fs.statSync(...args);
+      },
+      readFileSync: (...args) => fs.readFileSync(...args),
+      readdirSync: (...args) => {
+        syncReaddir++;
+        return fs.readdirSync(...args);
+      },
+    };
+    const origin = "https://cold.example.com";
+    const ctrl1 = createLocalWebController({
+      bundleDir: stagedDir,
+      localVersion: "0.1.211",
+      getServerOrigin: () => origin,
+      asyncIndex: true,
+      fsImpl: trackedFs,
+    });
+    assert.equal(syncReaddir, 0, "有清单时初始化不遍历目录");
+    const handlers1 = {};
+    ctrl1.installSessionProtocol({
+      protocol: {
+        handle(scheme, fn) {
+          handlers1[scheme] = fn;
+        },
+      },
+    });
+    inReq = true;
+    const assetRes = await handlers1.https(
+      new Request(`${origin}/assets/main.js`, { method: "GET" }),
+    );
+    assert.equal(assetRes.status, 200);
+    assert.equal(await assetRes.text(), "console.log('hi');");
+    assert.equal(reqSyncFs, 0, "首请求窗口不触发同步 existsSync/statSync");
+
+    // 2. 即使缺少清单且异步索引尚未完成，首请求也只走异步 fsp.stat 探测，零同步查盘
+    fs.rmSync(path.join(stagedDir, "chisabot-web-files.json"));
+    let asyncStats = 0;
+    let req2SyncFs = 0;
+    let inReq2 = false;
+    const ctrl2 = createLocalWebController({
+      bundleDir: stagedDir,
+      localVersion: "0.1.211",
+      getServerOrigin: () => origin,
+      asyncIndex: true,
+      fsImpl: {
+        existsSync: (...args) => {
+          if (inReq2) req2SyncFs++;
+          return fs.existsSync(...args);
+        },
+        statSync: (...args) => {
+          if (inReq2) req2SyncFs++;
+          return fs.statSync(...args);
+        },
+        readFileSync: (...args) => fs.readFileSync(...args),
+        readdirSync: () => [],
+      },
+      fspImpl: {
+        readdir: () => new Promise(() => {}),
+        stat: async (...args) => {
+          asyncStats++;
+          return fs.promises.stat(...args);
+        },
+      },
+    });
+    const handlers2 = {};
+    ctrl2.installSessionProtocol({
+      protocol: {
+        handle(scheme, fn) {
+          handlers2[scheme] = fn;
+        },
+      },
+    });
+    inReq2 = true;
+    const assetRes2 = await handlers2.https(
+      new Request(`${origin}/assets/main.js`, { method: "GET" }),
+    );
+    assert.equal(assetRes2.status, 200);
+    assert.equal(req2SyncFs, 0, "无清单且 asyncIndex 未就绪时零同步查盘");
+    assert.equal(asyncStats, 1, "应使用异步 stat 探测首请求资源");
+
+    // 3. 仅有 /index.html 而缺 /assets/* 的残缺清单应被拒绝并回退构建完整索引
+    fs.writeFileSync(
+      path.join(stagedDir, "chisabot-web-files.json"),
+      JSON.stringify(["/index.html"]),
+    );
+    let partialReaddirCount = 0;
+    const ctrl3 = createLocalWebController({
+      bundleDir: stagedDir,
+      localVersion: "0.1.211",
+      getServerOrigin: () => origin,
+      fsImpl: {
+        existsSync: (...args) => fs.existsSync(...args),
+        statSync: (...args) => fs.statSync(...args),
+        readFileSync: (...args) => fs.readFileSync(...args),
+        readdirSync: (...args) => {
+          partialReaddirCount++;
+          return fs.readdirSync(...args);
+        },
+      },
+    });
+    const handlers3 = {};
+    ctrl3.installSessionProtocol({
+      protocol: {
+        handle(scheme, fn) {
+          handlers3[scheme] = fn;
+        },
+      },
+    });
+    const assetRes3 = await handlers3.https(
+      new Request(`${origin}/assets/main.js`, { method: "GET" }),
+    );
+    assert.equal(assetRes3.status, 200);
+    assert.ok(partialReaddirCount > 0, "残缺清单必须回退扫描目录");
+  });
 });

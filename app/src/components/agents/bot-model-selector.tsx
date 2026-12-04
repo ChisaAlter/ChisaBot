@@ -7,22 +7,19 @@ import { Combobox, ComboboxContent, ComboboxEmpty, ComboboxInput, ComboboxItem, 
 import { useModelSelectionSaving, useModelSelectionSync } from "@/lib/model-selection/hooks";
 import { refreshModelsMutationOptions, saveAgentModelMutationOptions } from "@/lib/model-selection/mutations";
 import { agentModelQueryOptions, modelCatalogQueryOptions, modelSelectionKeys } from "@/lib/model-selection/queries";
-import { ModelPicker } from "@/components/agents/model-picker";
 
 type ModelOption = ModelCatalogEntry & { missing?: boolean };
 const labelOf = (option: ModelOption) => !option.id ? option.label : option.label === option.id ? option.id : `${option.label} · ${option.id}`;
 
 /**
- * Chat and settings both edit this BOT's one saved model; no connection credential reaches here.
- * `compact` is the composer's pill + popover (`ModelPicker`); the full row is for settings screens.
+ * Settings row for editing this BOT's saved model; no connection credential reaches here.
+ * The chat composer imports `ModelPicker` directly so settings combobox UI stays out of chat bundles.
  */
-function BotModelSelectorImpl({ agentId, compact = false, disabled = false, bare = false }: { agentId: string; compact?: boolean; disabled?: boolean; /** 只要选择框（资料页的设置行自己有标题和说明，DESIGN.md §47）。 */ bare?: boolean }) {
-  if (compact) return <ModelPicker agentId={agentId} disabled={disabled} />;
+function BotModelSelectorImpl({ agentId, disabled = false, bare = false }: { agentId: string; disabled?: boolean; /** 只要选择框（资料页的设置行自己有标题和说明，DESIGN.md §47）。 */ bare?: boolean }) {
   return <BotModelSettingsRow agentId={agentId} bare={bare} disabled={disabled} />;
 }
 
 function BotModelSettingsRow({ agentId, disabled = false, bare = false }: { agentId: string; disabled?: boolean; bare?: boolean }) {
-  const compact = false;
   const queryClient = useQueryClient();
   const state = useQuery(agentModelQueryOptions(agentId));
   const catalog = useQuery(modelCatalogQueryOptions());
@@ -50,7 +47,7 @@ function BotModelSettingsRow({ agentId, disabled = false, bare = false }: { agen
   if (!state.data) return <div className="flex items-center gap-2"><p className="text-xs text-destructive" role="alert">{state.error?.message ?? "无法加载模型设置。"}</p><Button type="button" variant="ghost" size="xs" onClick={() => void state.refetch()}>重试</Button></div>;
 
   return (
-    <div className={compact ? "min-w-0 pt-2" : "min-w-0"}>
+    <div className="min-w-0">
       <div className="flex min-w-0 items-center gap-2">
         {bare ? null : <span className="shrink-0 text-xs text-muted-foreground">模型</span>}
         <Combobox
@@ -66,7 +63,7 @@ function BotModelSettingsRow({ agentId, disabled = false, bare = false }: { agen
             save.mutate(next.id || null);
           }}
         >
-          <Button aria-label="模型选择" title={selectedLabel} type="button" variant={compact ? "ghost" : "outline"} size="sm" render={<ComboboxTrigger />} nativeButton className="min-w-0 flex-1 justify-between" disabled={disabled || saving || !state.data.available || !state.data.canManage || !catalog.data}><span className="truncate">{state.data.available ? selectedLabel : "外部机器人"}</span></Button>
+          <Button aria-label="模型选择" title={selectedLabel} type="button" variant="outline" size="sm" render={<ComboboxTrigger />} nativeButton className="min-w-0 flex-1 justify-between" disabled={disabled || saving || !state.data.available || !state.data.canManage || !catalog.data}><span className="truncate">{state.data.available ? selectedLabel : "外部机器人"}</span></Button>
           <ComboboxContent className="min-w-64 max-w-[min(34rem,calc(100vw-2rem))]" side="top">
             <ComboboxInput aria-label="搜索模型" placeholder="搜索模型名称…" showTrigger={false} className="w-full" />
             <ComboboxEmpty>没有匹配的模型</ComboboxEmpty>
@@ -81,7 +78,7 @@ function BotModelSettingsRow({ agentId, disabled = false, bare = false }: { agen
       {saving ? <p className="pt-1 text-xs text-muted-foreground" role="status">正在保存模型…</p> : null}
       {modelMissing ? <p className="pt-1 text-xs text-destructive" role="alert">当前模型 {state.data.model} 已不可用，请重新选择。</p> : null}
       {save.error || refresh.error || catalog.error || state.error ? <p className="pt-1 text-xs text-destructive" role="alert">{save.error?.message ?? refresh.error?.message ?? catalog.error?.message ?? state.error?.message}</p> : null}
-      {!state.data.available ? <p className="pt-1 text-xs text-muted-foreground">此外部机器人的模型由其服务管理。</p>   : !compact && !saving && !bare ? <p className="pt-1 text-xs text-muted-foreground">{state.data.canManage ? "与聊天输入框同步，下一轮使用所选模型。" : "只有此机器人的拥有者或管理员可以更改模型。"}</p> : null}
+      {!state.data.available ? <p className="pt-1 text-xs text-muted-foreground">此外部机器人的模型由其服务管理。</p>   : !saving && !bare ? <p className="pt-1 text-xs text-muted-foreground">{state.data.canManage ? "与聊天输入框同步，下一轮使用所选模型。" : "只有此机器人的拥有者或管理员可以更改模型。"}</p> : null}
     </div>
   );
 }

@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, redirect } from "@tanstack/react-router";
-import { motion, useReducedMotion } from "motion/react";
+import { MotionConfig, motion, useReducedMotion } from "motion/react";
 import { type CSSProperties, useRef, useState } from "react";
 import AgentOrb from "@/components/agents/orb/agent-orb";
 import { ShapeAvatar } from "@/components/agents/shape-avatar";
@@ -52,7 +52,7 @@ export const Route = createFileRoute("/sign")({
  * - 单 rAF 错峰指针凝视，窗口失焦 / 页面隐藏 / 减少动态效果时自动暂停并归零；
  * - 实时联动登录态表情机：输入密码闭眼回避 (`cover-eyes`)、提交报错摇头 (`shake-error`)、登录成功眯眼笑 (`happy-squint`)。
  */
-export function SignAvatarStage({
+function SignAvatarStage({
   passwordFocused = false,
   passwordFilled = false,
   submitting = false,
@@ -245,55 +245,57 @@ function SignScreen() {
 
   return (
     // Template F (DESIGN.md §12): no shell, one centred L1 glass card on the sky.
-    <div className="flex h-dvh w-full flex-col items-center justify-center p-4">
-      <motion.div
-        animate="shown"
-        className="auth-card flex w-full max-w-[420px] flex-col items-center px-8 py-10"
-        data-surface="elevated"
-        initial="hidden"
-        variants={{
-          hidden: {},
-          shown: { transition: { staggerChildren: ENTRANCE_STAGGER_SECONDS } },
-        }}
-      >
+    <MotionConfig reducedMotion="user">
+      <div className="flex h-dvh w-full flex-col items-center justify-center p-4">
         <motion.div
-          className="flex items-center justify-center"
-          transition={{ duration: ENTRANCE_SECONDS, ease: EASE_OUT }}
-          variants={{ hidden, shown }}
+          animate="shown"
+          className="auth-card flex w-full max-w-[420px] flex-col items-center px-8 py-10"
+          data-surface="elevated"
+          initial="hidden"
+          variants={{
+            hidden: {},
+            shown: { transition: { staggerChildren: ENTRANCE_STAGGER_SECONDS } },
+          }}
         >
-          <SignAvatarStage
-            hasError={Boolean(error)}
-            submitting={opening !== null}
-            succeeded={succeeded}
-          />
+          <motion.div
+            className="flex items-center justify-center"
+            transition={{ duration: ENTRANCE_SECONDS, ease: EASE_OUT }}
+            variants={{ hidden, shown }}
+          >
+            <SignAvatarStage
+              hasError={Boolean(error)}
+              submitting={opening !== null}
+              succeeded={succeeded}
+            />
+          </motion.div>
+          <motion.h1
+            className="mt-6 text-center font-semibold text-2xl tracking-tight"
+            transition={{ duration: ENTRANCE_SECONDS, ease: EASE_OUT }}
+            variants={{ hidden, shown }}
+          >
+            {"登录到 "}
+            {appConfig.brand.productName}
+          </motion.h1>
+          <motion.div
+            className="mt-8 w-full"
+            transition={{ duration: ENTRANCE_SECONDS, ease: EASE_OUT }}
+            variants={{ hidden, shown }}
+          >
+            {providers.length > 0 ? (
+              providerButtons
+            ) : (
+              <p className="text-center text-sm text-muted-foreground">
+                {"此部署未配置登录提供者。"}
+              </p>
+            )}
+            {error ? (
+              <p className="mt-3 text-sm text-destructive" role="alert">
+                {error}
+              </p>
+            ) : null}
+          </motion.div>
         </motion.div>
-        <motion.h1
-          className="mt-6 text-center font-semibold text-2xl tracking-tight"
-          transition={{ duration: ENTRANCE_SECONDS, ease: EASE_OUT }}
-          variants={{ hidden, shown }}
-        >
-          {"登录到 "}
-          {appConfig.brand.productName}
-        </motion.h1>
-        <motion.div
-          className="mt-8 w-full"
-          transition={{ duration: ENTRANCE_SECONDS, ease: EASE_OUT }}
-          variants={{ hidden, shown }}
-        >
-          {providers.length > 0 ? (
-            providerButtons
-          ) : (
-            <p className="text-center text-sm text-muted-foreground">
-              {"此部署未配置登录提供者。"}
-            </p>
-          )}
-          {error ? (
-            <p className="mt-3 text-sm text-destructive" role="alert">
-              {error}
-            </p>
-          ) : null}
-        </motion.div>
-      </motion.div>
-    </div>
+      </div>
+    </MotionConfig>
   );
 }

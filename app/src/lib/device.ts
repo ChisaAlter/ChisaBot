@@ -35,12 +35,6 @@ export function isAndroidApp(): boolean {
 /** 窄窗口查询（与 styles.css 的 767px 断点一致）。 */
 export const NARROW_QUERY = "(max-width: 767px)";
 
-/** 现在该用窄（竖屏）布局吗：手机永远是，其它设备看窗口宽度。 */
-export function isNarrowLayout(): boolean {
-  if (typeof window === "undefined") return false;
-  return isPhone() || window.matchMedia(NARROW_QUERY).matches;
-}
-
 // ---------- 样式表媒体查询改写 ----------
 
 /** ≥ 这个 max-width 的「窄窗口」规则在手机上一律生效（767 断点，以及骨架屏的 760）。 */

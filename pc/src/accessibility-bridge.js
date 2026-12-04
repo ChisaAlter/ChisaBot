@@ -20,8 +20,15 @@ const fsp = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
 const { runProcess, encodePowerShell } = require("./agent/ops");
-const { getSharedWinPsHelper } = require("./agent/win-ps-helper");
-const { createAgentDesktopDriver } = require("./agent/agent-desktop-driver");
+const {
+  getSharedWinPsHelper,
+  psUtf8Literal,
+} = require("./agent/win-ps-helper");
+const {
+  SELF_PROCESS_NAMES,
+  isProtectedSelfTarget,
+  createAgentDesktopDriver,
+} = require("./agent/agent-desktop-driver");
 
 const DEFAULT_GRANT_TTL_MS = 10 * 60_000;
 const MAX_GRANT_TTL_MS = 30 * 60_000;
@@ -30,12 +37,6 @@ const BUNDLE_ID_RE = /^[a-z0-9._-]{1,160}$/;
 const DESKTOP_REF_RE = /^@([1-9]\d*):(e[1-9]\d*)$/;
 const HEADED_FLAG_RE = /^--headed(?:=|$)/i;
 const DEFAULT_MAX_SNAPSHOTS = 32;
-
-const SELF_PROCESS_NAMES = new Set([
-  "chisabot",
-  "chisabot-pc",
-  "cn.ayase.chisabot.pc",
-]);
 
 const ALLOWED_BG_ACTIONS = new Set([
   "click",
@@ -138,45 +139,6 @@ function normalizeBundleId(raw) {
   return value;
 }
 
-function normalizeProcessToken(raw) {
-  const trimmed = String(raw || "").trim();
-  if (!trimmed) return "";
-  const base = trimmed.split(/[\\/]/).pop() || trimmed;
-  const lower = base.trim().toLowerCase();
-  return lower.endsWith(".exe") ? lower.slice(0, -4) : lower;
-}
-
-function isProtectedSelfTarget(target = {}) {
-  if (!target || typeof target !== "object") return false;
-  const pid = Number(target.pid);
-  const selfPid = Number(target.selfPid);
-  if (
-    Number.isInteger(pid) &&
-    pid > 0 &&
-    Number.isInteger(selfPid) &&
-    selfPid > 0 &&
-    pid === selfPid
-  ) {
-    return true;
-  }
-  const procNorm = normalizeProcessToken(target.processName);
-  if (procNorm && SELF_PROCESS_NAMES.has(procNorm)) {
-    return true;
-  }
-  const bundleNorm = normalizeProcessToken(target.bundleId);
-  if (bundleNorm && SELF_PROCESS_NAMES.has(bundleNorm)) {
-    return true;
-  }
-  const titleLower = String(target.title || "").toLowerCase();
-  if (
-    titleLower.includes("chisabot 审批") ||
-    titleLower.includes("chisabot 确认")
-  ) {
-    return true;
-  }
-  return false;
-}
-
 function parseDesktopRef(raw) {
   if (typeof raw !== "string") return null;
   const match = DESKTOP_REF_RE.exec(raw.trim());
@@ -236,12 +198,6 @@ function builtinDriverNameFor(platform) {
   if (platform === "win32") return "builtin-uia";
   if (platform === "darwin") return "builtin-mac-ax";
   return "builtin-linux-stub";
-}
-
-/** 用 UTF-8 Base64 构造 PowerShell 字符串表达式，彻底杜绝 PS 5.1 弯单引号逃逸注入。 */
-function psUtf8Literal(value) {
-  const b64 = Buffer.from(String(value ?? ""), "utf8").toString("base64");
-  return `([System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${b64}')))`;
 }
 
 /**
@@ -607,7 +563,7 @@ function buildMacListWindowsScript({ query = "", excludePid = 0 } = {}) {
         .toLowerCase(),
     )};`,
     `const excludePid = ${Number.isInteger(Number(excludePid)) ? Number(excludePid) : 0};`,
-    "const selfSet = new Set(['chisabot', 'chisabot-pc', 'cn.ayase.chisabot.pc']);",
+    `const selfSet = new Set(${JSON.stringify([...SELF_PROCESS_NAMES])});`,
     "const se = Application('System Events');",
     "const procs = se.applicationProcesses.whose({ backgroundOnly: false })();",
     "const out = [];",
@@ -678,7 +634,7 @@ function buildMacSnapshotScript({
     `const excludePid = ${Number.isInteger(Number(excludePid)) ? Number(excludePid) : 0};`,
     `const limit = ${limit};`,
     `const interactiveOnly = ${Boolean(interactiveOnly)};`,
-    "const selfSet = new Set(['chisabot', 'chisabot-pc', 'cn.ayase.chisabot.pc']);",
+    `const selfSet = new Set(${JSON.stringify([...SELF_PROCESS_NAMES])});`,
     "const se = Application('System Events');",
     "const procs = se.applicationProcesses.whose({ backgroundOnly: false })();",
     "let pickedProc = null; let pickedWin = null; let pickedWinId = 0;",

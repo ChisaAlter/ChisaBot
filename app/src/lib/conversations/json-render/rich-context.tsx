@@ -311,10 +311,6 @@ export function useNow(granularitySeconds = 1): number {
   return second * granularitySeconds * 1000 || Date.now();
 }
 
-export function usePrefersReducedMotion(): boolean {
-  return useSharedReducedMotion();
-}
-
 /**
  * 刷新时的「值变了」：数字从旧值平滑滚到新值（300ms，先快后慢），同时整块短暂高亮一下
  * （.jr-flash，1.2 秒淡出）。第一次出现不滚动、不高亮；减少动态效果时直接换成新值，只留一个静态的淡底。
@@ -323,7 +319,7 @@ export function usePrefersReducedMotion(): boolean {
  * 所以这里能拿到上一次的值。
  */
 export function useLiveValue(value: string): { shown: string; flash: boolean } {
-  const reduced = usePrefersReducedMotion();
+  const reduced = useSharedReducedMotion();
   const previous = useRef<string | null>(null);
   const [shown, setShown] = useState(value);
   const [flash, setFlash] = useState(false);
@@ -392,14 +388,6 @@ export type ItemAction = {
   ask?: string | null;
   copy?: string | null;
 };
-
-export function hasAction(
-  item: ItemAction | null | undefined,
-  actions: RichActions,
-): boolean {
-  if (!item) return false;
-  return Boolean(safeHttp(item.href) || (item.ask && actions.ask) || item.copy);
-}
 
 /**
  * 把一块内容变成可点的：有 href 就是新标签页链接（右上角 ↗），有 ask 就替用户发一句话，有 copy 就复制。

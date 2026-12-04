@@ -1039,4 +1039,3 @@ export function createMediaModels(
     DESCRIBE_FRESH_MS,
   };
 }
-export type MediaModels = ReturnType<typeof createMediaModels>;

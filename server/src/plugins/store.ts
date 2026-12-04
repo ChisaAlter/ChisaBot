@@ -767,14 +767,6 @@ type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
  */
 export const toolNameFor = (ref: string) => `mcp__${ref.replace("/", "__")}`;
 
-export function refFromToolName(toolName: string): string | null {
-  if (!toolName.startsWith("mcp__")) return null;
-  const rest = toolName.slice("mcp__".length);
-  const separator = rest.indexOf("__");
-  if (separator <= 0) return null;
-  return `${rest.slice(0, separator)}/${rest.slice(separator + 2)}`;
-}
-
 /**
  * Advertised tool names this deployment's write list does not name, where that list is the whole
  * barrier.
@@ -1313,6 +1305,19 @@ export function createPluginStore(options: PluginStoreOptions) {
     return next;
   }
 
+  const pushToGroupMap = (
+    map: Map<string, string[]>,
+    key: string,
+    value: string,
+  ): void => {
+    const existing = map.get(key);
+    if (existing) {
+      existing.push(value);
+    } else {
+      map.set(key, [value]);
+    }
+  };
+
   async function grantsFor(kind: PluginKind, refs: string[]) {
     if (refs.length === 0) return new Map<string, string[]>();
     const rows = await database
@@ -1321,7 +1326,7 @@ export function createPluginStore(options: PluginStoreOptions) {
       .where(and(eq(pluginGrants.kind, kind), inArray(pluginGrants.ref, refs)));
     const byRef = new Map<string, string[]>();
     for (const row of rows) {
-      byRef.set(row.ref, [...(byRef.get(row.ref) ?? []), row.agentId]);
+      pushToGroupMap(byRef, row.ref, row.agentId);
     }
     return byRef;
   }
@@ -1350,7 +1355,7 @@ export function createPluginStore(options: PluginStoreOptions) {
       );
     const byRef = new Map<string, string[]>();
     for (const row of rows) {
-      byRef.set(row.ref, [...(byRef.get(row.ref) ?? []), row.agentId]);
+      pushToGroupMap(byRef, row.ref, row.agentId);
     }
     return byRef;
   }
@@ -1365,7 +1370,7 @@ export function createPluginStore(options: PluginStoreOptions) {
       .orderBy(asc(skillTools.ref));
     const bySkill = new Map<string, string[]>();
     for (const row of rows) {
-      bySkill.set(row.skillId, [...(bySkill.get(row.skillId) ?? []), row.ref]);
+      pushToGroupMap(bySkill, row.skillId, row.ref);
     }
     return bySkill;
   }

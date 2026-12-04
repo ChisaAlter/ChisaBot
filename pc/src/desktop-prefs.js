@@ -5,6 +5,7 @@
  */
 const fs = require("node:fs");
 const path = require("node:path");
+const { hasControlChar, readConfigFileStrictSync } = require("./safe-fs");
 
 const DESKTOP_PREFS_DEFAULTS = Object.freeze({
   hardwareAcceleration: true,
@@ -26,14 +27,6 @@ const SAFE_INTERNAL_PROTOCOLS = new Set([
   "chisabot:",
 ]);
 const NETWORK_PROTOCOLS = new Set(["http:", "https:", "ws:", "wss:"]);
-
-function hasControlChar(value) {
-  for (let i = 0; i < value.length; i += 1) {
-    const code = value.charCodeAt(i);
-    if (code < 0x20 || code === 0x7f) return true;
-  }
-  return false;
-}
 
 /** 校验 IANA 时区名称；空字符串代表跟随系统时区。 */
 function isValidTimezone(raw) {
@@ -69,28 +62,6 @@ function normalizeAllowedDomains(rawList) {
 
 const bootstrapRawConfigCache = new Map();
 
-function readConfigFileStrictBootstrap(filePath) {
-  const before = fs.lstatSync(filePath, { bigint: true });
-  if (before.isSymbolicLink() || !before.isFile()) return null;
-  if (process.platform !== "win32" && (Number(before.mode) & 0o777) !== 0o600) {
-    return null;
-  }
-  const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0);
-  const fd = fs.openSync(filePath, flags);
-  try {
-    const info = fs.fstatSync(fd, { bigint: true });
-    if (before.dev !== info.dev || before.ino !== info.ino || !info.isFile()) {
-      return null;
-    }
-    if (process.platform !== "win32" && (Number(info.mode) & 0o777) !== 0o600) {
-      return null;
-    }
-    return JSON.parse(fs.readFileSync(fd, "utf8"));
-  } finally {
-    fs.closeSync(fd);
-  }
-}
-
 /** 取出冷启阶段安全读取的原始 config.json 解析结果（一次性消费，避免冷启二次同步读盘）。 */
 function takeBootstrapRawConfig(userDataDir) {
   if (typeof userDataDir !== "string" || !userDataDir.trim()) return null;
@@ -113,7 +84,10 @@ function readBootstrapDesktopPrefs(userDataDir) {
   try {
     const file = path.join(userDataDir, "config.json");
     if (!fs.existsSync(file)) return result;
-    const strictParsed = readConfigFileStrictBootstrap(file);
+    let strictParsed = null;
+    try {
+      strictParsed = JSON.parse(readConfigFileStrictSync(file));
+    } catch {}
     const parsed = strictParsed || JSON.parse(fs.readFileSync(file, "utf8"));
     if (!parsed || typeof parsed !== "object") return result;
     if (strictParsed && typeof strictParsed === "object") {

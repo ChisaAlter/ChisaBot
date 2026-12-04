@@ -1,8 +1,8 @@
-import { createHash, timingSafeEqual } from "node:crypto";
 import { Hono, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import { type AppVariables, requireAdmin } from "../auth/guards";
+import { sameSecretDigest as sameSecret } from "../lib/runtime-helpers";
 
 /**
  * Supervisor 静默排空升级协议（Wave 10 §1.1）：
@@ -252,18 +252,6 @@ export function isQuiescing(): boolean {
 
 export function requestQuiesce(timeoutMs?: number): Promise<QuiesceResult> {
   return defaultController.requestQuiesce(timeoutMs);
-}
-
-export function runtimeHealthSnapshot(): RuntimeHealthSnapshot {
-  return defaultController.healthSnapshot();
-}
-
-function sameSecret(presented: string, expected: string): boolean {
-  if (!presented || !expected) return false;
-  // 先对双方做 SHA-256 哈希再 timingSafeEqual，消除长度差异导致的早退旁道。
-  const digestA = createHash("sha256").update(presented, "utf8").digest();
-  const digestB = createHash("sha256").update(expected, "utf8").digest();
-  return timingSafeEqual(digestA, digestB);
 }
 
 function extractInternalToken(headers: Headers): string {

@@ -614,24 +614,6 @@ export const DESKTOP_BG_ACTIONS = [
   "type",
 ] as const;
 
-export type DesktopBgAction = (typeof DESKTOP_BG_ACTIONS)[number];
-
-/** 后台无感操控的结构化错误码（服务端与 PC 端统一使用，禁止隐式前台降级）。 */
-export const DESKTOP_BG_ERROR_CODES = [
-  "POLICY_DENIED",
-  "ACTION_NOT_SUPPORTED",
-  "STALE_REF",
-  "AMBIGUOUS_TARGET",
-  "WINDOW_MINIMIZED",
-  "WINDOW_NOT_FOUND",
-  "SELF_TARGET_FORBIDDEN",
-  "NEEDS_PERMISSION",
-  "DRIVER_UNAVAILABLE",
-  "TIMEOUT",
-] as const;
-
-export type DesktopBgErrorCode = (typeof DESKTOP_BG_ERROR_CODES)[number];
-
 /** 禁止被后台操控的 ChisaBot 自身进程名 / Bundle ID 黑名单（防自审批自提权）。 */
 export const DESKTOP_SELF_PROCESS_NAMES = [
   "chisabot",

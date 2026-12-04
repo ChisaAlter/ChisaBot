@@ -52,15 +52,64 @@ const STREAM_TEXT = (
 
 const sse = (res, ev) => res.write(`data: ${JSON.stringify(ev)}\n\n`);
 
+function extractPromptText(messages) {
+  if (!Array.isArray(messages)) return "";
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const msg = messages[i];
+    if (msg?.role !== "user") continue;
+    if (typeof msg.content === "string") return msg.content;
+    if (Array.isArray(msg.content)) {
+      return msg.content
+        .map((part) => (part && typeof part.text === "string" ? part.text : ""))
+        .join("");
+    }
+  }
+  return "";
+}
+
 /** AG-UI run: ~6 chars every 25 ms. */
-async function streamRun(res, body) {
+async function streamRun(res, body, streamRuns) {
   let input = {};
   try {
-    input = JSON.parse(body);
+    input = typeof body === "string" ? JSON.parse(body) : body || {};
   } catch {}
   const threadId = input.threadId || "t";
   const runId = input.runId || `r${Date.now()}`;
   const mid = `s${Date.now()}`;
+  const completionMarker = `【完成标记-${runId}】`;
+  const fullText = `${STREAM_TEXT}${completionMarker}`;
+  const promptText =
+    typeof input.promptText === "string"
+      ? input.promptText
+      : extractPromptText(input.messages);
+  const runRecord = {
+    threadId,
+    commandId: input.commandId ?? null,
+    runId,
+    messageId: mid,
+    promptText,
+    expectedTextLen: fullText.length,
+    expectedMinAssistantTextLen: Math.max(
+      500,
+      Math.floor(fullText.length * 0.75),
+    ),
+    completionMarker,
+    chunksSent: 0,
+    textMessageEndSent: false,
+    runFinishedSent: false,
+    aborted: false,
+  };
+  if (Array.isArray(streamRuns)) {
+    streamRuns.push(runRecord);
+    if (streamRuns.length > 200) streamRuns.shift();
+  }
+  let clientClosed = false;
+  res.on("close", () => {
+    if (!runRecord.runFinishedSent && !res.writableEnded) {
+      clientClosed = true;
+      runRecord.aborted = true;
+    }
+  });
   res.writeHead(200, {
     "content-type": "text/event-stream",
     "cache-control": "no-cache",
@@ -68,17 +117,28 @@ async function streamRun(res, body) {
   });
   sse(res, { type: "RUN_STARTED", threadId, runId });
   sse(res, { type: "TEXT_MESSAGE_START", messageId: mid, role: "assistant" });
-  const chars = [...STREAM_TEXT];
+  const chars = [...fullText];
   for (let i = 0; i < chars.length; i += 6) {
+    if (clientClosed || res.destroyed) {
+      runRecord.aborted = true;
+      return;
+    }
     sse(res, {
       type: "TEXT_MESSAGE_CONTENT",
       messageId: mid,
       delta: chars.slice(i, i + 6).join(""),
     });
+    runRecord.chunksSent += 1;
     await new Promise((r) => setTimeout(r, 25));
   }
+  if (clientClosed || res.destroyed) {
+    runRecord.aborted = true;
+    return;
+  }
   sse(res, { type: "TEXT_MESSAGE_END", messageId: mid });
+  runRecord.textMessageEndSent = true;
   sse(res, { type: "RUN_FINISHED", threadId, runId });
+  runRecord.runFinishedSent = true;
   res.end();
 }
 
@@ -268,7 +328,9 @@ export async function startMockServer({
   };
   const root = path.resolve(dist);
   const seen = new Map();
+  const streamRuns = [];
   const pendingRuns = new Map();
+  const admittedReceipts = new Map();
   const toolHoldMs =
     toolTurn && typeof toolTurn === "object" ? toolTurn.holdMs || 0 : 0;
   const toolAnswer =
@@ -307,58 +369,66 @@ export async function startMockServer({
               req.method === "POST" &&
               /\/api\/conversations\/agent\/[^/]+\/run$/.test(p)
             )
-              return streamRun(res, body);
+              return streamRun(res, body, streamRuns);
             if (/\/api\/conversations\/agent\/[^/]+\/connect$/.test(p)) {
               res.writeHead(200, { "content-type": "text/event-stream" });
               return res.end();
             }
-            if (toolTurn) {
-              const commandsPost =
-                req.method === "POST" &&
-                /^\/api\/conversations\/([^/]+)\/commands$/.exec(p);
-              if (commandsPost) {
-                let parsed = {};
-                try {
-                  parsed = JSON.parse(body);
-                } catch {}
-                const input = parsed.input ?? {};
-                const lastUser = [...(input.messages ?? [])]
-                  .reverse()
-                  .find((msg) => msg.role === "user");
-                if (!lastUser?.id)
-                  return json(400, { error: "no user command" });
-                const runId = input.runId || uid("r");
-                pendingRuns.set(lastUser.id, {
-                  threadId: commandsPost[1],
-                  runId,
-                });
-                return json(200, { commandId: lastUser.id, runId });
+            const commandsPost =
+              req.method === "POST" &&
+              /^\/api\/conversations\/([^/]+)\/commands$/.exec(p);
+            if (commandsPost) {
+              let parsed = {};
+              try {
+                parsed = JSON.parse(body);
+              } catch {}
+              const input = parsed.input ?? {};
+              const lastUser = [...(input.messages ?? [])]
+                .reverse()
+                .find((msg) => msg.role === "user");
+              if (!lastUser?.id)
+                return json(400, { error: "no user command" });
+              const runId = input.runId || uid("r");
+              const runKey = `${commandsPost[1]}\0${lastUser.id}`;
+              const receipt = {
+                threadId: commandsPost[1],
+                commandId: lastUser.id,
+                runId,
+                promptText: extractPromptText(input.messages),
+              };
+              pendingRuns.set(runKey, receipt);
+              admittedReceipts.set(runKey, receipt);
+              return json(200, { commandId: lastUser.id, runId });
+            }
+            const eventsPost =
+              req.method === "POST" &&
+              /^\/api\/conversations\/([^/]+)\/events$/.exec(p);
+            if (eventsPost) {
+              let parsed = {};
+              try {
+                parsed = JSON.parse(body);
+              } catch {}
+              const runKey = `${eventsPost[1]}\0${parsed.commandId}`;
+              const run = pendingRuns.get(runKey);
+              pendingRuns.delete(runKey);
+              if (!run) {
+                res.writeHead(200, { "content-type": "text/event-stream" });
+                return res.end();
               }
-              if (
-                req.method === "POST" &&
-                /^\/api\/conversations\/[^/]+\/events$/.test(p)
-              ) {
-                let parsed = {};
-                try {
-                  parsed = JSON.parse(body);
-                } catch {}
-                const run = pendingRuns.get(parsed.commandId);
-                pendingRuns.delete(parsed.commandId);
-                if (!run) {
-                  res.writeHead(200, { "content-type": "text/event-stream" });
-                  return res.end();
-                }
-                return streamToolTurn(res, run, toolHoldMs, toolAnswer);
-              }
-              const commandsGet =
-                req.method === "GET" &&
-                /^\/api\/conversations\/[^/]+\/commands\/([^/]+)$/.exec(p);
-              if (commandsGet) {
-                const run = pendingRuns.get(commandsGet[1]);
-                return run
-                  ? json(200, { commandId: commandsGet[1], runId: run.runId })
-                  : json(404, { error: "mock" });
-              }
+              return toolTurn
+                ? streamToolTurn(res, run, toolHoldMs, toolAnswer)
+                : streamRun(res, run, streamRuns);
+            }
+            const commandsGet =
+              req.method === "GET" &&
+              /^\/api\/conversations\/([^/]+)\/commands\/([^/]+)$/.exec(p);
+            if (commandsGet) {
+              const run = admittedReceipts.get(
+                `${commandsGet[1]}\0${commandsGet[2]}`,
+              );
+              return run
+                ? json(200, { commandId: commandsGet[2], runId: run.runId })
+                : json(404, { error: "mock" });
             }
             if (req.method !== "GET") return json(200, {});
             for (const [re, v] of Object.entries(fx))
@@ -391,11 +461,31 @@ export async function startMockServer({
     });
     fs.createReadStream(f).pipe(res);
   });
-  await new Promise((r) => server.listen(port, "127.0.0.1", r));
+  await new Promise((resolve, reject) => {
+    const onError = (error) => {
+      server.off("listening", onListening);
+      reject(error);
+    };
+    const onListening = () => {
+      server.off("error", onError);
+      resolve();
+    };
+    server.once("error", onError);
+    server.once("listening", onListening);
+    server.listen(port, "127.0.0.1");
+  });
   return {
     base: `http://127.0.0.1:${server.address().port}`,
-    close: () => server.close(),
+    close: (cb) => {
+      server.closeAllConnections?.();
+      if (server.listening) {
+        server.close(cb);
+      } else {
+        cb?.();
+      }
+    },
     seen,
+    streamRuns,
     setSignedOut: (v) => {
       signedOut = v;
     },

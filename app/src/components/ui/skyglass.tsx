@@ -57,10 +57,6 @@ export function CardBody({ className, ...props }: React.ComponentProps<"div">) {
   return <div className={cn("sg-card-b", className)} {...props} />;
 }
 
-export function CardFooter({ className, ...props }: React.ComponentProps<"div">) {
-  return <div className={cn("sg-card-f", className)} {...props} />;
-}
-
 /** A 64px row inside a card: 40px icon/avatar · title (14/500) + subtitle (13) · trailing actions. */
 export function ListRow({
   icon,

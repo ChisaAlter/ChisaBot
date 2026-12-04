@@ -31,6 +31,21 @@ test("skyglass tokens are generated from the web styles", () => {
     pick(web),
     "重新运行 node scripts/sync-skyglass.mjs",
   );
+  const chrome = fs.readFileSync(path.join(UI, "chrome.css"), "utf8");
+  const defined = new Set(
+    [...`${css}\n${chrome}`.matchAll(/(--[a-zA-Z0-9_-]+)\s*:/g)].map(
+      (match) => match[1],
+    ),
+  );
+  const missing = [];
+  for (const name of fs.readdirSync(UI)) {
+    if (name === "skyglass-tokens.css" || !/\.(css|html|js)$/.test(name)) continue;
+    const text = fs.readFileSync(path.join(UI, name), "utf8");
+    for (const match of text.matchAll(/var\((--[a-zA-Z0-9_-]+)\s*[),]/g)) {
+      if (!defined.has(match[1])) missing.push(`${name}: ${match[1]}`);
+    }
+  }
+  assert.deepStrictEqual(missing, [], "pc/src/ui 引用了未定义的 CSS 令牌");
 });
 
 test("sky.js is the web computeSky", () => {

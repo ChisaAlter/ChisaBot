@@ -7,6 +7,8 @@
  * 3. WebAuthn/Passkey 强校验 `rpId` 与 `origin` 对应关系（遵循 WebAuthn Level 2 安全上下文与可注册域后缀规则），并对一次性 `challenge` 防重放。
  */
 
+import { hasControlChar as hasControlChars } from "./user-content";
+
 export const DESKTOP_BRIDGE_SCOPES = [
   "browser_bridge",
   "passkey_forward",
@@ -176,14 +178,6 @@ function isIpLiteral(hostname: string): boolean {
   if (hostname.startsWith("[") && hostname.endsWith("]")) return true;
   if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(hostname)) return true;
   return hostname.includes(":");
-}
-
-function hasControlChars(text: string): boolean {
-  for (let i = 0; i < text.length; i += 1) {
-    const code = text.charCodeAt(i);
-    if (code < 0x20 || code === 0x7f) return true;
-  }
-  return false;
 }
 
 function isEffectivePublicSuffix(domain: string): boolean {

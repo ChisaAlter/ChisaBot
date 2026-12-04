@@ -9,8 +9,11 @@
  */
 
 import { and, eq, gte, lte, sql } from "drizzle-orm";
+import { clampNonNegativeInt } from "../../../shared/record-guards";
 import type { Database } from "../db/client";
 import { usageLedger, userQuotas } from "../db/schema/admin";
+
+export { clampNonNegativeInt };
 
 export type QuotaLimitType =
   | "daily_tokens"
@@ -248,14 +251,6 @@ export class QuotaValidationError extends Error {
   }
 }
 
-/** 将任意外部输入钳位为非负整数（拒绝负数、NaN 与小数）。 */
-export function clampNonNegativeInt(value: unknown): number {
-  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
-    return 0;
-  }
-  return Math.min(Number.MAX_SAFE_INTEGER, Math.floor(value));
-}
-
 function normalizeLimit(
   value: number | null | undefined,
   maxAllowed: number,
@@ -274,13 +269,17 @@ function normalizeLimit(
   return value;
 }
 
-/** 计算给定时间戳对应的 UTC 自然日、自然月与下一次重置时刻。 */
-export function utcDateParts(nowMs: number = Date.now()): {
+const UTC_DAY_MS = 86_400_000;
+type UtcDateParts = {
   day: string;
   month: string;
   resetAtUtc: string;
   nextMonthResetAtUtc: string;
-} {
+};
+let cachedDayBucket = Number.NaN;
+let cachedDateParts: UtcDateParts | null = null;
+
+function computeUtcDateParts(nowMs: number): UtcDateParts {
   const date = new Date(nowMs);
   const year = date.getUTCFullYear();
   const monthNum = date.getUTCMonth();
@@ -296,6 +295,19 @@ export function utcDateParts(nowMs: number = Date.now()): {
   return { day, month, resetAtUtc, nextMonthResetAtUtc };
 }
 
+/** 计算给定时间戳对应的 UTC 自然日、自然月与下一次重置时刻。 */
+export function utcDateParts(nowMs: number = Date.now()): UtcDateParts {
+  if (!Number.isFinite(nowMs)) return computeUtcDateParts(nowMs);
+  const bucket = Math.floor(nowMs / UTC_DAY_MS);
+  if (bucket === cachedDayBucket && cachedDateParts !== null) {
+    return cachedDateParts;
+  }
+  const parts = computeUtcDateParts(nowMs);
+  cachedDayBucket = bucket;
+  cachedDateParts = parts;
+  return parts;
+}
+
 function emptyCounters(): UsageCounters {
   return {
     inputTokens: 0,
@@ -306,16 +318,41 @@ function emptyCounters(): UsageCounters {
   };
 }
 
-function addCounters(target: UsageCounters, row: UsageLedgerRow): void {
-  const inputTokens = clampNonNegativeInt(row.inputTokens);
-  const outputTokens = clampNonNegativeInt(row.outputTokens);
-  const cacheReadTokens = clampNonNegativeInt(row.cacheReadTokens);
-  const requests = clampNonNegativeInt(row.requests);
+function addCounters(
+  target: UsageCounters,
+  inputTokens: number,
+  outputTokens: number,
+  cacheReadTokens: number,
+  totalTokens: number,
+  requests: number,
+): void {
   target.inputTokens += inputTokens;
   target.outputTokens += outputTokens;
   target.cacheReadTokens += cacheReadTokens;
-  target.totalTokens += inputTokens + outputTokens;
+  target.totalTokens += totalTokens;
   target.requests += requests;
+}
+
+function summarizeUsageTotals(
+  rows: readonly UsageLedgerRow[],
+  day: string,
+): { dailyRequests: number; dailyTokens: number; monthlyTokens: number } {
+  let dailyRequests = 0;
+  let dailyTokens = 0;
+  let monthlyTokens = 0;
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    if (!row) continue;
+    const total =
+      clampNonNegativeInt(row.inputTokens) +
+      clampNonNegativeInt(row.outputTokens);
+    monthlyTokens += total;
+    if (row.day === day) {
+      dailyTokens += total;
+      dailyRequests += clampNonNegativeInt(row.requests);
+    }
+  }
+  return { dailyRequests, dailyTokens, monthlyTokens };
 }
 
 /** 纯聚合函数：从某月账本行汇总日/月用量与分模型明细。 */
@@ -327,11 +364,18 @@ export function aggregateUsageRows(
   const monthly = emptyCounters();
   const models = new Map<string, ModelUsageDetail>();
 
-  for (const row of rows) {
-    addCounters(monthly, row);
-    if (row.day === day) {
-      addCounters(daily, row);
-    }
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    if (!row) continue;
+    const input = clampNonNegativeInt(row.inputTokens);
+    const output = clampNonNegativeInt(row.outputTokens);
+    const cacheRead = clampNonNegativeInt(row.cacheReadTokens);
+    const total = input + output;
+    const requests = clampNonNegativeInt(row.requests);
+    const isToday = row.day === day;
+
+    addCounters(monthly, input, output, cacheRead, total, requests);
+    if (isToday) addCounters(daily, input, output, cacheRead, total, requests);
     let modelDetail = models.get(row.model);
     if (!modelDetail) {
       modelDetail = {
@@ -341,19 +385,70 @@ export function aggregateUsageRows(
       };
       models.set(row.model, modelDetail);
     }
-    addCounters(modelDetail.monthly, row);
-    if (row.day === day) {
-      addCounters(modelDetail.daily, row);
+    addCounters(modelDetail.monthly, input, output, cacheRead, total, requests);
+    if (isToday) {
+      addCounters(modelDetail.daily, input, output, cacheRead, total, requests);
     }
   }
 
-  const byModel = [...models.values()].sort(
-    (a, b) =>
-      b.monthly.totalTokens - a.monthly.totalTokens ||
-      a.model.localeCompare(b.model),
-  );
+  const byModel = [...models.values()];
+  if (byModel.length > 1) {
+    byModel.sort(
+      (a, b) =>
+        b.monthly.totalTokens - a.monthly.totalTokens ||
+        a.model.localeCompare(b.model),
+    );
+  }
 
   return { daily, monthly, byModel };
+}
+
+function evaluateQuotaTotals(
+  quota: UserQuotaRecord | null,
+  isAdmin: boolean,
+  dailyRequests: number,
+  dailyTokens: number,
+  monthlyTokens: number,
+  now?: number,
+): QuotaAdmissionDecision {
+  if (!quota) {
+    return { allowed: true, bypassed: false };
+  }
+  if (isAdmin && quota.bypassAdmin) {
+    return { allowed: true, bypassed: true };
+  }
+
+  if (quota.dailyRequestLimit !== null && dailyRequests >= quota.dailyRequestLimit) {
+    return {
+      allowed: false,
+      limitType: "daily_requests",
+      used: dailyRequests,
+      limit: quota.dailyRequestLimit,
+      resetAtUtc: utcDateParts(now).resetAtUtc,
+    };
+  }
+
+  if (quota.dailyTokenLimit !== null && dailyTokens >= quota.dailyTokenLimit) {
+    return {
+      allowed: false,
+      limitType: "daily_tokens",
+      used: dailyTokens,
+      limit: quota.dailyTokenLimit,
+      resetAtUtc: utcDateParts(now).resetAtUtc,
+    };
+  }
+
+  if (quota.monthlyTokenLimit !== null && monthlyTokens >= quota.monthlyTokenLimit) {
+    return {
+      allowed: false,
+      limitType: "monthly_tokens",
+      used: monthlyTokens,
+      limit: quota.monthlyTokenLimit,
+      resetAtUtc: utcDateParts(now).nextMonthResetAtUtc,
+    };
+  }
+
+  return { allowed: true, bypassed: false };
 }
 
 /** 纯准入判定函数（供服务执行与形式化检验复用）。 */
@@ -363,56 +458,14 @@ export function evaluateQuotaAdmission(input: {
   usage: UsageAggregate;
   now?: number;
 }): QuotaAdmissionDecision {
-  const { quota, isAdmin, usage } = input;
-  if (!quota) {
-    return { allowed: true, bypassed: false };
-  }
-  if (isAdmin && quota.bypassAdmin) {
-    return { allowed: true, bypassed: true };
-  }
-
-  const { resetAtUtc, nextMonthResetAtUtc } = utcDateParts(input.now);
-
-  if (
-    quota.dailyRequestLimit !== null &&
-    usage.daily.requests >= quota.dailyRequestLimit
-  ) {
-    return {
-      allowed: false,
-      limitType: "daily_requests",
-      used: usage.daily.requests,
-      limit: quota.dailyRequestLimit,
-      resetAtUtc,
-    };
-  }
-
-  if (
-    quota.dailyTokenLimit !== null &&
-    usage.daily.totalTokens >= quota.dailyTokenLimit
-  ) {
-    return {
-      allowed: false,
-      limitType: "daily_tokens",
-      used: usage.daily.totalTokens,
-      limit: quota.dailyTokenLimit,
-      resetAtUtc,
-    };
-  }
-
-  if (
-    quota.monthlyTokenLimit !== null &&
-    usage.monthly.totalTokens >= quota.monthlyTokenLimit
-  ) {
-    return {
-      allowed: false,
-      limitType: "monthly_tokens",
-      used: usage.monthly.totalTokens,
-      limit: quota.monthlyTokenLimit,
-      resetAtUtc: nextMonthResetAtUtc,
-    };
-  }
-
-  return { allowed: true, bypassed: false };
+  return evaluateQuotaTotals(
+    input.quota,
+    input.isAdmin,
+    input.usage.daily.requests,
+    input.usage.daily.totalTokens,
+    input.usage.monthly.totalTokens,
+    input.now,
+  );
 }
 
 function mapQuotaRow(row: typeof userQuotas.$inferSelect): UserQuotaRecord {
@@ -548,6 +601,7 @@ export function createPgQuotaStorage(database: Database): QuotaStorage {
 export function createMemoryQuotaStorage(): QuotaStorage {
   const quotas = new Map<string, UserQuotaRecord>();
   const ledger = new Map<string, UsageLedgerRow>();
+  const ledgerByUser = new Map<string, UsageLedgerRow[]>();
   const admissionLocks = new Map<string, Promise<void>>();
 
   const storage: QuotaStorage = {
@@ -582,7 +636,7 @@ export function createMemoryQuotaStorage(): QuotaStorage {
       const key = `${input.userId}\u0000${input.day}\u0000${input.model}`;
       const current = ledger.get(key);
       if (!current) {
-        ledger.set(key, {
+        const created: UsageLedgerRow = {
           userId: input.userId,
           day: input.day,
           model: input.model,
@@ -590,7 +644,11 @@ export function createMemoryQuotaStorage(): QuotaStorage {
           outputTokens: input.outputTokens,
           cacheReadTokens: input.cacheReadTokens,
           requests: input.requests,
-        });
+        };
+        ledger.set(key, created);
+        const userRows = ledgerByUser.get(input.userId);
+        if (userRows) userRows.push(created);
+        else ledgerByUser.set(input.userId, [created]);
         return;
       }
       current.inputTokens += input.inputTokens;
@@ -602,28 +660,37 @@ export function createMemoryQuotaStorage(): QuotaStorage {
     async listUsageInMonth(monthPrefix, userId) {
       const prefix = `${monthPrefix}-`;
       const result: UsageLedgerRow[] = [];
+      if (userId !== undefined) {
+        const userRows = ledgerByUser.get(userId);
+        if (!userRows) return result;
+        for (let i = 0; i < userRows.length; i++) {
+          const row = userRows[i];
+          if (row?.day.startsWith(prefix)) result.push({ ...row });
+        }
+        return result;
+      }
       for (const row of ledger.values()) {
         if (!row.day.startsWith(prefix)) continue;
-        if (userId !== undefined && row.userId !== userId) continue;
         result.push({ ...row });
       }
       return result;
     },
 
     async withUserQuotaLock(userId, fn) {
-      const previous = admissionLocks.get(userId) ?? Promise.resolve();
+      const previous = admissionLocks.get(userId);
       let release = () => {};
       const current = new Promise<void>((resolve) => {
         release = resolve;
       });
-      admissionLocks.set(
-        userId,
-        previous.then(() => current),
-      );
-      await previous;
+      const chain = previous ? previous.then(() => current) : current;
+      admissionLocks.set(userId, chain);
+      if (previous) await previous;
       try {
         return await fn(storage);
       } finally {
+        if (admissionLocks.get(userId) === chain) {
+          admissionLocks.delete(userId);
+        }
         release();
       }
     },
@@ -646,13 +713,15 @@ export function createQuotaService(storage: QuotaStorage): QuotaService {
       }
       const { day, month } = utcDateParts(now);
       const rows = await storage.listUsageInMonth(month, userId);
-      const usage = aggregateUsageRows(rows, day);
-      const decision = evaluateQuotaAdmission({
+      const totals = summarizeUsageTotals(rows, day);
+      const decision = evaluateQuotaTotals(
         quota,
         isAdmin,
-        usage,
+        totals.dailyRequests,
+        totals.dailyTokens,
+        totals.monthlyTokens,
         now,
-      });
+      );
       if (!decision.allowed) {
         throw new QuotaExceededError(decision);
       }
@@ -676,18 +745,20 @@ export function createQuotaService(storage: QuotaStorage): QuotaService {
           return null;
         }
         const rows = await locked.listUsageInMonth(month, userId);
-        const usage = aggregateUsageRows(rows, day);
+        const totals = summarizeUsageTotals(rows, day);
         /*
          * 判定口径与 checkAdmission 一致（committed ≥ 上限即拒）。在途调用的
          * 预留已作为账本行提交，committed usage 本身就含它们；同一锁内读写，
          * 并发 admit 必然看到彼此刚占走的额度，不会双双放行。
          */
-        const decision = evaluateQuotaAdmission({
+        const decision = evaluateQuotaTotals(
           quota,
-          isAdmin: input.isAdmin,
-          usage,
+          input.isAdmin,
+          totals.dailyRequests,
+          totals.dailyTokens,
+          totals.monthlyTokens,
           now,
-        });
+        );
         if (!decision.allowed) {
           throw new QuotaExceededError(decision);
         }
@@ -701,13 +772,13 @@ export function createQuotaService(storage: QuotaStorage): QuotaService {
         if (quota.dailyTokenLimit !== null) {
           headroom = Math.min(
             headroom,
-            quota.dailyTokenLimit - usage.daily.totalTokens,
+            quota.dailyTokenLimit - totals.dailyTokens,
           );
         }
         if (quota.monthlyTokenLimit !== null) {
           headroom = Math.min(
             headroom,
-            quota.monthlyTokenLimit - usage.monthly.totalTokens,
+            quota.monthlyTokenLimit - totals.monthlyTokens,
           );
         }
         headroom = Math.max(0, headroom);

@@ -401,22 +401,6 @@ export const ARTISTIC_WALLPAPER_PRESETS: readonly ArtisticWallpaperPresetMeta[] 
     }),
   ] as const;
 
-export const WALLPAPER_PRESETS: readonly WallpaperPresetMeta[] = [
-  {
-    id: "none",
-    category: null,
-    tag: null,
-    name: "动态天空（默认）",
-    subtitle: "使用实时大气散射与流云引擎",
-    previewBackground:
-      "linear-gradient(180deg, #1d57a9 0%, #3e7bd1 40%, #6da7ec 76%, #b0d5f7 100%)",
-    thumbUrl: null,
-    imageUrl: null,
-    cssImage: null,
-  },
-  ...ARTISTIC_WALLPAPER_PRESETS,
-] as const;
-
 const VALID_ARTISTIC_WALLPAPERS = new Set<string>(
   ARTISTIC_WALLPAPER_PRESETS.map((w) => w.id),
 );
@@ -565,7 +549,7 @@ function normalizeWallpaperSource(
   return null;
 }
 
-export function normalizeCanvasConfig(raw: unknown): CanvasConfig {
+function normalizeCanvasConfig(raw: unknown): CanvasConfig {
   if (!raw || typeof raw !== "object") {
     return {
       kind: "sky",
@@ -1663,7 +1647,7 @@ export async function saveUploadedWallpaperSource(
   }
 }
 
-export const ALLOWED_WALLPAPER_TYPES: readonly string[] = [
+const ALLOWED_WALLPAPER_TYPES: readonly string[] = [
   "image/png",
   "image/jpeg",
   "image/webp",

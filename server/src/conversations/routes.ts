@@ -17,6 +17,7 @@ import type { LocalConversationBackend } from "../local-conversations";
 import { publicErrorMessage } from "../public-error";
 import type { ConversationCommandRecord } from "./commands";
 import { assertConversationAdmissionOpenAsync } from "./maintenance";
+import { getVerifiedConversationContext } from "./request-context";
 import type { ToolOperationStore } from "./tool-operations";
 import { sanitizeWireEvent } from "./wire-events";
 
@@ -176,6 +177,16 @@ export function createConversationRoutes(options: {
 }) {
   const routes = new Hono();
   const { backend, resolver, identifyActor } = options;
+  const resolveActor = (request: Request) => {
+    const verified = getVerifiedConversationContext(request);
+    return verified ? Promise.resolve(verified.actor) : identifyActor(request);
+  };
+  const readJsonBody = async (context: {
+    req: { raw: Request; json: () => Promise<unknown> };
+  }) => {
+    const verified = getVerifiedConversationContext(context.req.raw);
+    return verified?.hasParsedBody ? verified.parsedBody : context.req.json();
+  };
   async function dispatch(
     record: ConversationCommandRecord,
     agent: AbstractAgent,
@@ -227,7 +238,7 @@ export function createConversationRoutes(options: {
     input: import("@ag-ui/client").RunAgentInput,
   ) {
     await assertConversationAdmissionOpenAsync({ ttlMs: 0 });
-    const actor = await identifyActor(request);
+    const actor = await resolveActor(request);
     await options.checkQuota?.({
       id: actor.id,
       isAdmin: actor.role === "admin",
@@ -249,11 +260,18 @@ export function createConversationRoutes(options: {
       // A retry of an accepted command keeps its receipt even if provisioning later changes.
       if (!accepted) await options.prepareAgent(actor.id, agent);
     }
-    await backend.client.getOrCreateThread({
-      threadId: input.threadId,
-      userId: actor.id,
-      agentId,
-    });
+    const ensured = getVerifiedConversationContext(request)?.ensuredThread;
+    if (
+      ensured?.threadId !== input.threadId ||
+      ensured.userId !== actor.id ||
+      ensured.agentId !== agentId
+    ) {
+      await backend.client.getOrCreateThread({
+        threadId: input.threadId,
+        userId: actor.id,
+        agentId,
+      });
+    }
     const admission = await backend.commands.accept(actor.id, agentId, input);
     const { record } = admission;
     if (!admission.alreadyAccepted) {
@@ -319,7 +337,7 @@ export function createConversationRoutes(options: {
     });
   });
   routes.get("/api/conversations/:threadId/operations", async (context) => {
-    const actor = await identifyActor(context.req.raw);
+    const actor = await resolveActor(context.req.raw);
     const threadId = context.req.param("threadId");
     return context.json({
       operations: options.toolOperations
@@ -330,7 +348,7 @@ export function createConversationRoutes(options: {
   routes.post(
     "/api/conversations/:threadId/operations/:operationId/resolve",
     async (context) => {
-      const actor = await identifyActor(context.req.raw);
+      const actor = await resolveActor(context.req.raw);
       const threadId = context.req.param("threadId");
       const thread = await backend.client.getThread({
         threadId,
@@ -379,7 +397,7 @@ export function createConversationRoutes(options: {
   routes.get(
     "/api/conversations/:threadId/commands/:commandId",
     async (context) => {
-      const actor = await identifyActor(context.req.raw);
+      const actor = await resolveActor(context.req.raw);
       const record = await backend.commands.get(
         actor.id,
         context.req.param("threadId"),
@@ -396,7 +414,7 @@ export function createConversationRoutes(options: {
     },
   );
   routes.post("/api/conversations/:threadId/events", async (context) => {
-    const actor = await identifyActor(context.req.raw);
+    const actor = await resolveActor(context.req.raw);
     const body = await context.req.json();
     const threadId = context.req.param("threadId");
     const record = await backend.commands.get(
@@ -431,7 +449,7 @@ export function createConversationRoutes(options: {
     );
   });
   routes.get("/api/conversations/info", async (context) => {
-    const actor = await identifyActor(context.req.raw);
+    const actor = await resolveActor(context.req.raw);
     const agents = await resolver.resolveAgentsForActor(actor);
     return context.json({
       version: "chisabot-1",
@@ -446,7 +464,7 @@ export function createConversationRoutes(options: {
     });
   });
   routes.post("/api/conversations/agent/:agentId/run", async (context) => {
-    const input = RunAgentInputSchema.parse(await context.req.json());
+    const input = RunAgentInputSchema.parse(await readJsonBody(context));
     const agentId = context.req.param("agentId");
     const receipt = await admit(context.req.raw, agentId, input);
     return eventStream(
@@ -475,16 +493,31 @@ export function createConversationRoutes(options: {
     );
   });
   routes.post("/api/conversations/agent/:agentId/connect", async (context) => {
-    const actor = await identifyActor(context.req.raw);
-    const { threadId, snapshotAfter, snapshotLimit } = await context.req.json();
+    const actor = await resolveActor(context.req.raw);
+    const { threadId, snapshotAfter, snapshotLimit } = (await readJsonBody(
+      context,
+    )) as {
+      threadId?: unknown;
+      snapshotAfter?: unknown;
+      snapshotLimit?: unknown;
+    };
     if (typeof threadId !== "string" || !threadId || threadId.length > 512)
       return context.json({ error: "Thread is required." }, 400);
     const agentId = context.req.param("agentId");
-    await backend.client.getOrCreateThread({
-      threadId,
-      userId: actor.id,
-      agentId,
-    });
+    const ensured = getVerifiedConversationContext(
+      context.req.raw,
+    )?.ensuredThread;
+    if (
+      ensured?.threadId !== threadId ||
+      ensured.userId !== actor.id ||
+      ensured.agentId !== agentId
+    ) {
+      await backend.client.getOrCreateThread({
+        threadId,
+        userId: actor.id,
+        agentId,
+      });
+    }
     const anchors = connectSnapshotAnchors(snapshotAfter);
     const limit =
       typeof snapshotLimit === "number" &&
@@ -504,14 +537,24 @@ export function createConversationRoutes(options: {
   routes.post(
     "/api/conversations/agent/:agentId/stop/:threadId",
     async (context) => {
-      const actor = await identifyActor(context.req.raw);
+      const actor = await resolveActor(context.req.raw);
       const threadId = context.req.param("threadId");
-      const thread = await backend.client.getThread({
-        threadId,
-        userId: actor.id,
-      });
-      if (thread.agentId !== context.req.param("agentId"))
-        return context.json({ error: "Thread not found." }, 404);
+      const agentId = context.req.param("agentId");
+      const verifiedStop = getVerifiedConversationContext(
+        context.req.raw,
+      )?.verifiedStopThread;
+      if (
+        verifiedStop?.threadId !== threadId ||
+        verifiedStop.userId !== actor.id ||
+        verifiedStop.agentId !== agentId
+      ) {
+        const thread = await backend.client.getThread({
+          threadId,
+          userId: actor.id,
+        });
+        if (thread.agentId !== agentId)
+          return context.json({ error: "Thread not found." }, 404);
+      }
       const body = await context.req.json().catch(() => ({}));
       return context.json({
         stopped: await backend.runner.stop({

@@ -189,14 +189,6 @@ export class CommandBudgetLedger {
     };
   }
 
-  getRemainingMs(runId: string | undefined | null): number {
-    const normalizedId = typeof runId === "string" ? runId.trim() : "";
-    if (!normalizedId) return this.defaultBudgetMs;
-    const existing = this.entries.get(normalizedId);
-    if (!existing) return this.defaultBudgetMs;
-    return Math.max(0, existing.budgetMs - existing.usedMs);
-  }
-
   clear(runId: string | undefined | null): void {
     const normalizedId = typeof runId === "string" ? runId.trim() : "";
     if (!normalizedId) return;

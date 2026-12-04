@@ -1,3 +1,4 @@
+import { prefersReducedMotion } from "@/lib/motion";
 import { isResizing } from "@/lib/resize-state";
 
 type ViewTransitionLike = {
@@ -51,13 +52,6 @@ function resolvePendingCommit(): void {
 function releaseIfCurrent(targetGen: number): void {
   if (switchGen !== targetGen || typeof document === "undefined") return;
   document.documentElement.removeAttribute(SWITCHING_ATTR);
-}
-
-function prefersReducedMotion(): boolean {
-  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
-    return false;
-  }
-  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
 /**

@@ -13,21 +13,6 @@ import {
   toolFailureOf,
 } from "./tool-failure-recovery";
 
-/**
- * 工具失败之后，这一轮一定要有一句话（Hark 对比 A4，2026-10-29）。
- *
- * 线上 #12「帮我总结这个网页」：web_fetch 读维基超时，工作卡写着「1 步失败」，之后模型一个字都没说，
- * 这一轮以 RUN_FINISHED 结束，界面只剩「这一轮没有收到回答」。模型拿到失败结果后大多会自己解释，
- * 但不是每次都会；运行链路里也没有任何兜底，于是偶发地出现整轮空回复。
- *
- * 这里管两种半截结局：工具失败后模型完全不说话，或只留下「电脑离线 / 工具没加载」这种没有下一步的话。
- * 此时在 RUN_FINISHED 之前补一条说清原因和下一步的回答，而不是让人对着「N 步失败」猜。
- * 同一工具后来成功重试时，它的旧失败从兜底候选里清掉；用户自己按停止仍走 CB-150 的停止说明，原样放行。
- */
-export function finalAnswerFor(failure: ToolFailure): string {
-  return finalAnswerForFailure(failure);
-}
-
 const MEANINGFUL_TEXT_RE = /[^\s\-*_=~.·•…。—–─━]/u;
 
 function hasMeaningfulText(delta: unknown): boolean {

@@ -67,6 +67,7 @@ import {
 import { WorkerResultRow } from "@/components/chat/worker-card";
 import { JUMP_TO_TOOL_CALL } from "@/components/computer/activity-jump";
 import { ActivityJumpButton } from "@/components/computer/activity-jump-button";
+import { useKeptSlot } from "@/components/layout/keep-alive";
 import { imageUnavailableMessage } from "@/components/rich-previews/image-state";
 import {
   FileCard,
@@ -897,13 +898,14 @@ const COMPOSER_INSET_SYNC_EVENT = "chisabot:composer-inset-sync";
  *   唯一 `ResizeObserver(content & viewport, { box: "border-box" })` 的 `pinNow` 在绘制前同步瞬时落底（`behavior: "instant"`）。
  * - 保留 `TAIL_ANCHOR_SLACK_EVENT` 对不足一屏历史补全（`tail-first-prepend-anchor`）的锚点垫高支持。
  */
-function SettleAtEnd({
+function SettleAtEndImpl({
   hydrating,
   opening = false,
   newestUserMessageId,
   viewport,
   scrollKey,
   slack,
+  settleKey,
 }: {
   /** 这一段对话正在回答。 */
   busy?: boolean;
@@ -918,6 +920,8 @@ function SettleAtEnd({
   scrollKey?: string;
   /** 最后一条下面的锚点垫高（仅用于 TAIL_ANCHOR_SLACK_EVENT）。 */
   slack: React.RefObject<HTMLDivElement | null>;
+  /** 决定什么时候同步校准贴底的尾部署名（避免空依赖每次渲染强制重排）。 */
+  settleKey?: string;
 }) {
   const { scrollToMessage } = useMessageScroller();
   const [memo] = useState(() =>
@@ -979,17 +983,105 @@ function SettleAtEnd({
     s.wasHydrating = hydrating;
   }, [hydrating, newestUserMessageId, opening]);
 
+  const lastSettleKey = useRef(settleKey);
+  const scrollMaxCacheRef = useRef<number | null>(null);
   // 流式增量或行高变更提交后，在进入下一帧 rAF / 绘制前同步校齐底部，消除 1 帧滞后。
   useLayoutEffect(() => {
+    scrollMaxCacheRef.current = null;
+    if (lastSettleKey.current === settleKey) return;
+    lastSettleKey.current = settleKey;
     const s = state.current;
     if (!s.hydrating && s.pinned && !s.restore && !s.anchorHold) {
       pinActionRef.current?.();
     }
-  });
+  }, [settleKey]);
 
   // 离开对话：最后记一次位置。用 layout 的清理——那时 DOM 还在页面上，量得出来。
   const finalWrite = useRef<(() => void) | null>(null);
   useLayoutEffect(() => () => finalWrite.current?.(), []);
+
+  const keptSlot = useKeptSlot();
+  useExternalConnection(
+    keptSlot ? `settle:${keptSlot.slotKey}` : false,
+    () => {
+      if (!keptSlot) return;
+      type KeptScrollSnapshot =
+        | { kind: "hydrating" }
+        | { kind: "pinned"; settleKey: string }
+        | { kind: "offset"; top: number; settleKey: string };
+      let restoreRaf: number | null = null;
+      const off = keptSlot.registerScroll({
+        save: (): KeptScrollSnapshot => {
+          const element = viewport.current;
+          const s = state.current;
+          if (!element?.isConnected || s.hydrating) return { kind: "hydrating" };
+          if (s.pinned) {
+            return { kind: "pinned", settleKey: lastSettleKey.current ?? "" };
+          }
+          return {
+            kind: "offset",
+            top: element.scrollTop,
+            settleKey: lastSettleKey.current ?? "",
+          };
+        },
+        restore: (saved) => {
+          const element = viewport.current;
+          if (!element?.isConnected) return;
+          const s = state.current;
+          const data = saved as KeptScrollSnapshot | null | undefined;
+          // hydrating 期间切走时历史锚点尚未落位，必须完整保留 s.restore 与 s.pinned，绝不覆盖为贴底。
+          if (!data || data.kind === "hydrating") {
+            if (!s.hydrating && s.restore) {
+              pinActionRef.current?.();
+            }
+            return;
+          }
+          if (data.kind === "pinned") {
+            s.pinned = true;
+            s.restore = null;
+            if (data.settleKey === (lastSettleKey.current ?? "")) {
+              // 隐藏期间无新消息到达：保活容器原本已贴底，跳过 useLayoutEffect 同步 pinNow 强排，
+              // 交由单次 rAF 轻校验，兼顾切换零回流与流式追底契约。
+              if (
+                restoreRaf !== null &&
+                typeof cancelAnimationFrame === "function"
+              ) {
+                cancelAnimationFrame(restoreRaf);
+              }
+              if (typeof requestAnimationFrame === "function") {
+                restoreRaf = requestAnimationFrame(() => {
+                  restoreRaf = null;
+                  pinActionRef.current?.();
+                });
+              }
+              return;
+            }
+            pinActionRef.current?.();
+            return;
+          }
+          s.pinned = false;
+          delete element.dataset.cbPinned;
+          if (Math.abs(element.scrollTop - data.top) >= 1) {
+            if (typeof element.scrollTo === "function") {
+              element.scrollTo({ top: data.top, behavior: "instant" });
+            } else {
+              element.scrollTop = data.top;
+            }
+          }
+        },
+      });
+      return () => {
+        if (
+          restoreRaf !== null &&
+          typeof cancelAnimationFrame === "function"
+        ) {
+          cancelAnimationFrame(restoreRaf);
+          restoreRaf = null;
+        }
+        off();
+      };
+    },
+  );
 
   useExternalConnection(
     `${scrollKey ?? ""}\0${objectConnectionKey(scrollToMessage)}\0${objectConnectionKey(viewport)}`,
@@ -1052,6 +1144,7 @@ function SettleAtEnd({
       };
 
       const pinNow = () => {
+        scrollMaxCacheRef.current = null;
         if (isKeptHidden()) return;
         syncPinnedAttr();
         if (held()) return;
@@ -1172,23 +1265,49 @@ function SettleAtEnd({
           });
           return;
         }
+        const rows = content.querySelectorAll<HTMLElement>("[data-message-id]");
+        if (rows.length === 0) return;
         const top = element.getBoundingClientRect().top;
-        for (const row of content.querySelectorAll<HTMLElement>(
-          "[data-message-id]",
-        )) {
+        let lo = 0;
+        let hi = rows.length;
+        let match: { row: HTMLElement; boxTop: number } | null = null;
+        while (lo < hi) {
+          const mid = (lo + hi) >> 1;
+          const row = rows[mid];
+          if (!row) break;
           const box = row.getBoundingClientRect();
-          if (box.bottom > top + 1) {
-            setThreadUi(scrollKey, {
-              scroll: {
-                atBottom: false,
-                spacer: 0,
-                anchor: row.dataset.messageId ?? null,
-                offset: Math.round(box.top - top),
-                at: Date.now(),
-              },
-            });
-            return;
+          if (box.width === 0 && box.height === 0) {
+            // 遇到隐藏占位行（display: none 等 0x0 盒）退回顺序扫描，确保与全量遍历语义一致
+            match = null;
+            for (let i = 0; i < rows.length; i += 1) {
+              const candidate = rows[i];
+              if (!candidate) continue;
+              const cBox = candidate.getBoundingClientRect();
+              if (cBox.width === 0 && cBox.height === 0) continue;
+              if (cBox.bottom > top + 1) {
+                match = { row: candidate, boxTop: cBox.top };
+                break;
+              }
+            }
+            break;
           }
+          if (box.bottom > top + 1) {
+            match = { row, boxTop: box.top };
+            hi = mid;
+          } else {
+            lo = mid + 1;
+          }
+        }
+        if (match) {
+          setThreadUi(scrollKey, {
+            scroll: {
+              atBottom: false,
+              spacer: 0,
+              anchor: match.row.dataset.messageId ?? null,
+              offset: Math.round(match.boxTop - top),
+              at: Date.now(),
+            },
+          });
         }
       };
       const save = () => {
@@ -1201,26 +1320,45 @@ function SettleAtEnd({
         write();
       };
 
+      // 保留同步条件短路：settle-reflow-instant.test.tsx 断言 scroll 事件同步回底后立即写入 data-cb-pinned，
+      // 将 gap 检查延迟到 rAF 会破坏该同步契约；改为方向判断 + 缓存上界短路，仅在 slack>0 或真实逼近底缘时读布局。
       const onScroll = () => {
+        if (isKeptHidden()) return;
         const currentTop = element.scrollTop;
-        const gap = element.scrollHeight - currentTop - element.clientHeight;
-        if (
-          s.slackPx > 0 &&
-          currentTop + element.clientHeight <
-            element.scrollHeight - s.slackPx - 1
-        ) {
-          setSlack(0);
-        }
-        if (
+        const movingDown = currentTop > seenTop + 0.5;
+        const mayRepin =
           !s.pinned &&
           !s.restore &&
           !s.anchorHold &&
-          !held() &&
-          gap <= 4 &&
-          (currentTop > seenTop + 0.5 ||
-            performance.now() - lastScrollInputAt < 1500)
-        ) {
-          s.pinned = true;
+          (movingDown ||
+            (currentTop >= seenTop - 0.5 &&
+              performance.now() - lastScrollInputAt < 1500)) &&
+          !held();
+        if (s.slackPx > 0 || mayRepin) {
+          const cachedMax = scrollMaxCacheRef.current;
+          if (
+            s.slackPx === 0 &&
+            cachedMax !== null &&
+            cachedMax - currentTop > 4
+          ) {
+            seenTop = currentTop;
+            syncPinnedAttr();
+            save();
+            return;
+          }
+          const scrollHeight = element.scrollHeight;
+          const clientHeight = element.clientHeight;
+          const maxScrollTop = scrollHeight - clientHeight;
+          scrollMaxCacheRef.current = maxScrollTop;
+          if (
+            s.slackPx > 0 &&
+            currentTop + clientHeight < scrollHeight - s.slackPx - 1
+          ) {
+            setSlack(0);
+          }
+          if (mayRepin && maxScrollTop - currentTop <= 4) {
+            s.pinned = true;
+          }
         }
         seenTop = currentTop;
         syncPinnedAttr();
@@ -1249,6 +1387,7 @@ function SettleAtEnd({
         const px = (event as CustomEvent<number>).detail;
         if (!(typeof px === "number" && px > 0)) return;
         event.preventDefault();
+        scrollMaxCacheRef.current = null;
         setSlack(s.slackPx + px);
         s.anchorHold = true;
         s.pinned = false;
@@ -1293,6 +1432,8 @@ function SettleAtEnd({
 
   return null;
 }
+
+const SettleAtEnd = memo(SettleAtEndImpl);
 
 /**
  * Decide, once per message, whether it waits its turn.
@@ -3579,12 +3720,19 @@ function ChatTranscriptImpl({
   const rowHidden = (id: string) => compact.hidden.has(id);
 
   // 正在进行的这一轮（TAIL-ONLY）：每回合最多唯一一个过程区（含思考与工具步）。
-  const liveWork = live
-    ? [...compact.work.values()].find((work) => work.live)
-    : undefined;
-  const liveAnchorId = live
-    ? [...compact.work].find(([, work]) => work.live)?.[0]
-    : undefined;
+  let liveWork:
+    | (typeof compact.work extends Map<string, infer V> ? V : never)
+    | undefined;
+  let liveAnchorId: string | undefined;
+  if (live) {
+    for (const [id, work] of compact.work) {
+      if (work.live) {
+        liveAnchorId = id;
+        liveWork = work;
+        break;
+      }
+    }
+  }
   const liveWorkInTurn =
     live &&
     liveWork !== undefined &&
@@ -3652,18 +3800,21 @@ function ChatTranscriptImpl({
       : null;
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
-  const newestUserMessageId =
-    items.findLast(
-      (item) =>
-        (item.kind === "text" && isPersonSentMessage(item.role, item.text)) ||
-        /*
-         * Same reasoning as `waitingOnFirstToken` above: an attachment is always the person's own,
-         * so a turn that is only a file still counts as them sending something. This id decides
-         * nothing but whether the viewport scrolls smoothly for a beat; where it lands is
-         * `anchoredTurns` below.
-         */
-        item.kind === "attachments",
-    )?.id ?? null;
+  const newestUserMessageId = useMemo(
+    () =>
+      items.findLast(
+        (item) =>
+          (item.kind === "text" && isPersonSentMessage(item.role, item.text)) ||
+          /*
+           * Same reasoning as `waitingOnFirstToken` above: an attachment is always the person's own,
+           * so a turn that is only a file still counts as them sending something. This id decides
+           * nothing but whether the viewport scrolls smoothly for a beat; where it lands is
+           * `anchoredTurns` below.
+           */
+          item.kind === "attachments",
+      )?.id ?? null,
+    [items],
+  );
   /*
    * 打开这段对话的这段窗口（DESIGN.md §83）：`hydrating` 加上恢复完成后的 SETTLE_AFTER_HYDRATE_MS。
    *
@@ -3673,6 +3824,19 @@ function ChatTranscriptImpl({
    * 「切个机器人 / 从设置回来，整段对话像发了一次消息一样刷新一次」。
    */
   const opening = useOpeningWindow(hydrating);
+  const liveWorkSummary = liveWork
+    ? `${liveWork.reasoning?.length ?? 0}:${liveWork.calls.length}:${liveWork.calls.filter((call) => call.done).length}`
+    : "";
+  const lastTailSummary = !lastItem
+    ? ""
+    : lastItem.kind === "text"
+      ? `${lastItem.id}:${lastItem.text.length}`
+      : lastItem.kind === "tool"
+        ? `${lastItem.id}:${lastItem.result === undefined ? 0 : 1}`
+        : lastItem.kind === "browser"
+          ? `${lastItem.id}:${lastItem.steps.length}:${lastItem.steps.filter((step) => step.result !== undefined).length}`
+          : `${lastItem.id}:${lastItem.kind}`;
+  const settleKey = `${busy || live ? 1 : 0}:${hydrating ? 1 : 0}:${opening ? 1 : 0}:${items.length}:${queued.length}:${waitingOnFirstToken ? 1 : 0}:${liveWorkSummary}:${lastTailSummary}`;
   /*
    * CB-025：长对话首屏只挂尾巴再分批往前补。补行时的贴底 / 不跳由 useTailFirstMount 自己管
    * （原生 overflow-anchor，补完钉一次底；jank P1-2）。keep-bottom 只盯真正的历史 prepend
@@ -3753,19 +3917,19 @@ function ChatTranscriptImpl({
     virtual,
   ]);
   // 正在进行的这一轮：开头那条（人发的）→ 干活卡所在的行，一定挂上（不然干活提示和问题都不在屏幕上）。
-  const livePin = live
-    ? Math.min(
-        ...[
-          // 这一轮的开头（人发的那条，或定时任务等接着跑一轮的那条）：compactTurns 的 liveKey。
-          compact.liveKey
-            ? items.findIndex((item) => item.id === compact.liveKey)
-            : -1,
-          liveAnchorId
-            ? items.findIndex((item) => item.id === liveAnchorId)
-            : -1,
-        ].filter((index) => index >= 0),
-      )
-    : Number.POSITIVE_INFINITY;
+  const livePin = useMemo(() => {
+    if (!live) return Number.POSITIVE_INFINITY;
+    let pin = Number.POSITIVE_INFINITY;
+    if (compact.liveKey) {
+      const idx = items.findIndex((item) => item.id === compact.liveKey);
+      if (idx >= 0 && idx < pin) pin = idx;
+    }
+    if (liveAnchorId) {
+      const idx = items.findIndex((item) => item.id === liveAnchorId);
+      if (idx >= 0 && idx < pin) pin = idx;
+    }
+    return pin;
+  }, [live, compact.liveKey, liveAnchorId, items]);
   const {
     startIndex: tailStart,
     pending: tailPending,
@@ -3802,12 +3966,13 @@ function ChatTranscriptImpl({
    * 不要为了它把中间几百条看不见的过程行全部挂上（那会拉长首帧任务）；只把这一轮看得见的行
    * （问题、卡片）缝在尾巴前面。进行中的一轮仍靠 pin 保证干活卡所在的行在窗口里。
    */
-  const lastTurnStart =
-    !live && newestUserMessageId
-      ? items.findIndex((item) => item.id === newestUserMessageId)
-      : -1;
-  const mountedRows: [TranscriptItem, number][] = [];
-  if (!virtual) {
+  const mountedRows = useMemo(() => {
+    const out: [TranscriptItem, number][] = [];
+    if (virtual) return out;
+    const lastTurnStart =
+      !live && newestUserMessageId
+        ? items.findIndex((item) => item.id === newestUserMessageId)
+        : -1;
     const from = Math.max(0, tailStart);
     const keepRow = (index: number) => {
       const item = items[index];
@@ -3817,16 +3982,25 @@ function ChatTranscriptImpl({
     if (lastTurnStart >= 0 && lastTurnStart < from) {
       for (let index = lastTurnStart; index < from; index++) {
         const item = items[index];
-        if (item && keepRow(index)) mountedRows.push([item, index]);
+        if (item && keepRow(index)) out.push([item, index]);
       }
     }
     for (let index = from; index < items.length; index++) {
       // 从没见过的过程行不进 DOM：它们本来就是 display:none，挂上千百条只会拉长首帧。
       // 调试「显示工具调用」时全部挂上；活的干活卡、卡片仍由 rowShows 留着。
       const item = items[index];
-      if (item && keepRow(index)) mountedRows.push([item, index]);
+      if (item && keepRow(index)) out.push([item, index]);
     }
-  }
+    return out;
+  }, [
+    virtual,
+    live,
+    newestUserMessageId,
+    items,
+    tailStart,
+    showToolActivity,
+    shownFlags,
+  ]);
   const firstMountedVisible = mountedRows.length > 0;
   const hasTranscriptRows = virtual ? items.length > 0 : firstMountedVisible;
 
@@ -3853,13 +4027,20 @@ function ChatTranscriptImpl({
     lastSentAt,
     sendMode,
   );
-  const newestAnchor =
-    freshAnchor === null ? undefined : [...anchorRowIds(items)].at(-1);
+  const newestAnchor = useMemo(() => {
+    if (freshAnchor === null) return undefined;
+    let last: string | undefined;
+    for (const id of anchorRowIds(items)) last = id;
+    return last;
+  }, [freshAnchor, items]);
   const anchorRows = newestAnchor ? new Set([newestAnchor]) : EMPTY_ANCHORS;
   const slackRef = useRef<HTMLDivElement | null>(null);
   // 重新生成挂在最后一轮最后一段看得见的回答下面；回答进行中谁都不挂（DESIGN.md §67）。
   // 在回答时按钮自己占位不显示（message-actions.tsx 的 held），所以这里只在新一轮真的开始后才不挂。
-  const regenerateId = live ? null : lastAnswerId(items, compact.hidden);
+  const regenerateId = useMemo(
+    () => (live ? null : lastAnswerId(items, compact.hidden)),
+    [live, items, compact.hidden],
+  );
 
   /*
    * One decider per mounted transcript, so opening a different channel starts the cascade over and
@@ -3974,8 +4155,11 @@ function ChatTranscriptImpl({
      * 切到设置等页面时聊天被 KeepAlive 藏起来，量到的高度是 0；回来又变回原值。两次都 setState
      * 会让整段聊天列表白白重渲染一遍（锚点偏移其实没变），所以藏起来时不记 0，保留上次的高度。
      */
-    const measure = () => {
-      const height = Math.round(element.getBoundingClientRect().height);
+    const measure = (entries?: ResizeObserverEntry[]) => {
+      const rawHeight =
+        entries?.[0]?.borderBoxSize?.[0]?.blockSize ??
+        element.getBoundingClientRect().height;
+      const height = Math.round(rawHeight);
       if (height > 0) setPaneHeight(height);
     };
     measure();
@@ -4208,9 +4392,7 @@ function ChatTranscriptImpl({
                   viewportRef={viewportRef}
                 />
               ) : null}
-              {virtual
-                ? tailNodes
-                : mountedRows.flatMap(([item, index]) => rowsFor(item, index))}
+              {virtual ? tailNodes : renderMountedRows()}
             </MessageScrollerContent>
           </MessageScrollerViewport>
           {virtual ? (
@@ -4234,6 +4416,7 @@ function ChatTranscriptImpl({
             hydrating={hydrating}
             newestUserMessageId={newestUserMessageId}
             opening={opening}
+            settleKey={settleKey}
             viewport={viewportRef}
             slack={slackRef}
             sendMode={sendMode}
@@ -4245,19 +4428,21 @@ function ChatTranscriptImpl({
     </TtsReadyContext.Provider>
   );
 
-  /** 一条消息对应的那几行（它自己 + 跟着它的「已停止」/备用说明）。旧路径和虚拟化共用。 */
-  function rowsFor(item: TranscriptItem, index: number): ReactNode[] {
+  function appendRowsFor(
+    item: TranscriptItem,
+    index: number,
+    out: ReactNode[],
+  ) {
     const stoppedHere = compact.stoppedAfter.has(item.id);
     const fallback = compact.fallbackAfter.get(item.id);
     // 「这一轮没有回答」：最后一轮已经有错误卡（带重试）时不再挂一遍。
     const noAnswer = compact.noAnswerAfter.get(item.id);
     const noAnswerHere = noAnswer !== undefined && !(noAnswer.last && tailStop);
-    const hidden = rowHidden(item.id);
-    const row = hidden ? null : renderRow(item, index);
-    if (!stoppedHere && !fallback && !noAnswerHere) return [row];
-    return [
-      row,
-      noAnswerHere ? (
+    const row = rowHidden(item.id) ? null : renderRow(item, index);
+    if (row !== null) out.push(row);
+    if (!stoppedHere && !fallback && !noAnswerHere) return;
+    if (noAnswerHere) {
+      out.push(
         <MessageScrollerItem
           key={`${item.id}:no-answer`}
           messageId={`${item.id}:no-answer`}
@@ -4267,9 +4452,11 @@ function ChatTranscriptImpl({
             onRetry={noAnswer?.last && !live ? onRetryUnanswered : undefined}
             stopped={noAnswer?.stopped}
           />
-        </MessageScrollerItem>
-      ) : null,
-      stoppedHere && !noAnswer?.stopped ? (
+        </MessageScrollerItem>,
+      );
+    }
+    if (stoppedHere && !noAnswer?.stopped) {
+      out.push(
         <MessageScrollerItem
           key={`${item.id}:stopped`}
           messageId={`${item.id}:stopped`}
@@ -4277,9 +4464,11 @@ function ChatTranscriptImpl({
           <div className="chat-stopped-mark" data-testid="turn-stopped">
             {"◼ 已停止"}
           </div>
-        </MessageScrollerItem>
-      ) : null,
-      fallback ? (
+        </MessageScrollerItem>,
+      );
+    }
+    if (fallback) {
+      out.push(
         <MessageScrollerItem
           key={`${item.id}:fallback`}
           messageId={`${item.id}:fallback`}
@@ -4287,9 +4476,24 @@ function ChatTranscriptImpl({
           <div className="chat-fallback-note" data-testid="turn-fallback">
             {fallback}
           </div>
-        </MessageScrollerItem>
-      ) : null,
-    ];
+        </MessageScrollerItem>,
+      );
+    }
+  }
+
+  function renderMountedRows(): ReactNode[] {
+    const out: ReactNode[] = [];
+    for (const [item, index] of mountedRows) {
+      appendRowsFor(item, index, out);
+    }
+    return out;
+  }
+
+  /** 一条消息对应的那几行（它自己 + 跟着它的「已停止」/备用说明）。旧路径和虚拟化共用。 */
+  function rowsFor(item: TranscriptItem, index: number): ReactNode[] {
+    const out: ReactNode[] = [];
+    appendRowsFor(item, index, out);
+    return out;
   }
 
   /** 2A 单回合唯一「思考与执行过程」槽位：Live 与 History 原地同构，永不迁移、永不压扁销毁。 */
@@ -4795,19 +4999,16 @@ export function compactTurns(
       }
     } else current.rest.push(item);
   }
+  const isPersonText = (
+    u: TranscriptItem,
+  ): u is Extract<TranscriptItem, { kind: "text" }> =>
+    u.kind === "text" &&
+    isPersonSentMessage(u.role, u.text) &&
+    u.text.trim().length > 0;
   const personTextsOf = (list: readonly TranscriptItem[]) =>
-    list.filter(
-      (u): u is Extract<TranscriptItem, { kind: "text" }> =>
-        u.kind === "text" &&
-        isPersonSentMessage(u.role, u.text) &&
-        u.text.trim().length > 0,
-    );
+    list.filter(isPersonText);
   turns.forEach((turn, index) => {
     const live = busy && index === turns.length - 1;
-    if (live)
-      for (const item of turn.rest)
-        if (item.kind === "tool" || item.kind === "browser")
-          liveTools.add(item.id);
     const isStopped =
       !live && turn.users.some((user) => stopped.has(turnOf(user)));
     // 真的在干活的一步（同干活卡 isWorkCall，再去掉记忆写入）：回答和过程话以最后一个这样的步骤为界。
@@ -4816,33 +5017,33 @@ export function compactTurns(
       (item.kind === "tool" &&
         isWorkCall(item.toolCall.function.name) &&
         !MEMORY_WRITES.has(item.toolCall.function.name));
-    const texts = turn.rest.filter(
-      (item): item is Extract<TranscriptItem, { kind: "text" }> =>
-        item.kind === "text" &&
-        item.role === "assistant" &&
-        !isBlankNote(item.text),
-    );
-    // 只有「---」这类分隔线、一个字都没有的一段不画。
-    for (const item of turn.rest)
-      if (
-        item.kind === "text" &&
-        item.role === "assistant" &&
-        item.text.trim().length > 0 &&
-        isBlankNote(item.text)
-      )
-        hidden.add(item.id);
-    let lastWorkAt = -1;
-    for (let at = turn.rest.length - 1; at >= 0; at -= 1) {
-      const candidate = turn.rest[at];
-      if (candidate && doesWork(candidate)) {
-        lastWorkAt = at;
-        break;
-      }
-    }
+    const texts: Extract<TranscriptItem, { kind: "text" }>[] = [];
     const restIndex = new Map<TranscriptItem, number>();
+    const pageCalls: Parameters<typeof supersededPageCalls>[0][number][] = [];
+    let lastWorkAt = -1;
     for (let at = 0; at < turn.rest.length; at += 1) {
-      const entry = turn.rest[at];
-      if (entry) restIndex.set(entry, at);
+      const item = turn.rest[at];
+      if (!item) continue;
+      restIndex.set(item, at);
+      if (live && (item.kind === "tool" || item.kind === "browser")) {
+        liveTools.add(item.id);
+      }
+      if (item.kind === "text" && item.role === "assistant") {
+        if (!isBlankNote(item.text)) {
+          texts.push(item);
+        } else if (item.text.trim().length > 0) {
+          // 只有「---」这类分隔线、一个字都没有的一段不画。
+          hidden.add(item.id);
+        }
+      } else if (item.kind === "tool") {
+        pageCalls.push({
+          id: item.id,
+          name: item.toolCall.function.name,
+          args: item.toolCall.function.arguments,
+          result: item.result,
+        });
+      }
+      if (doesWork(item)) lastWorkAt = at;
     }
     let final: string | null = null;
     texts.forEach((item, i) => {
@@ -4966,19 +5167,9 @@ export function compactTurns(
       }
     }
     // CB-021：同一轮里同一个页面只留一张卡（§54「同一轮同一页面一张卡」）。
-    const pageCalls = turn.rest.flatMap((item) =>
-      item.kind === "tool"
-        ? [
-            {
-              id: item.id,
-              name: item.toolCall.function.name,
-              args: item.toolCall.function.arguments,
-              result: item.result,
-            },
-          ]
-        : [],
-    );
-    for (const id of supersededPageCalls(pageCalls)) hidden.add(id);
+    if (pageCalls.length > 0) {
+      for (const id of supersededPageCalls(pageCalls)) hidden.add(id);
+    }
     const visibleBotTexts = texts.filter((t) => !hidden.has(t.id));
     if (!live && visibleBotTexts.length > 0) {
       const turnImages = new Set<string>();
@@ -5077,17 +5268,28 @@ export function compactTurns(
       );
     const entry = workAnchor === null ? undefined : work.get(workAnchor);
     if (entry) entry.answered = answered;
-    const visible = [...turn.users, ...turn.rest].filter(
-      (item) => !hidden.has(item.id),
-    );
-    const last = visible[visible.length - 1]?.id;
+    let last: string | undefined;
+    for (let at = turn.rest.length - 1; at >= 0; at -= 1) {
+      const candidate = turn.rest[at];
+      if (candidate && !hidden.has(candidate.id)) {
+        last = candidate.id;
+        break;
+      }
+    }
+    if (!last) {
+      for (let at = turn.users.length - 1; at >= 0; at -= 1) {
+        const candidate = turn.users[at];
+        if (candidate && !hidden.has(candidate.id)) {
+          last = candidate.id;
+          break;
+        }
+      }
+    }
     const nextTurn = index + 1 < turns.length ? turns[index + 1] : undefined;
     const hasFailedCall = entry?.calls.some((call) => call.failed) ?? false;
     // 旧轮被用户中途插话承接（且无工具失败）：不误挂「这一轮没有回答」。
     const interjectedByNext =
-      nextTurn !== undefined &&
-      personTextsOf(nextTurn.users).length > 0 &&
-      !hasFailedCall;
+      Boolean(nextTurn?.users.some(isPersonText)) && !hasFailedCall;
     if (isStopped && last) stoppedAfter.add(last);
     /*
      * CB-150：停止不是错误，但也不是回答。真正空着的停止轮（一个事件都没来得及产生，
@@ -5114,10 +5316,13 @@ export function compactTurns(
           : {}),
       });
     if (!live && last && fallbacks?.size) {
-      const notice = turn.users
-        .map((user) => fallbacks.get(turnOf(user)))
-        .find(Boolean);
-      if (notice) fallbackAfter.set(last, notice);
+      for (const user of turn.users) {
+        const notice = fallbacks.get(turnOf(user));
+        if (notice) {
+          fallbackAfter.set(last, notice);
+          break;
+        }
+      }
     }
     // 采集本轮的记忆写入调用（memory_save / memory_update / memory_log），挂在可见的助手回复正文下方。
     const turnMemories: MemoryPillItem[] = [];

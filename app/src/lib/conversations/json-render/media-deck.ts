@@ -91,12 +91,6 @@ function collectDeckFromElements(
   return null;
 }
 
-export function extractMediaDeckFromElements(
-  elements: readonly { type?: unknown; props?: unknown }[],
-): ExtractedMediaDeck | null {
-  return collectDeckFromElements(elements);
-}
-
 export function extractStandaloneMediaDeck(
   spec: Spec | null | undefined,
 ): ExtractedMediaDeck | null {

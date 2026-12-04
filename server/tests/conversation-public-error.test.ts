@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { publicConversationError } from "../src/conversations/routes";
+import { redactPublicText } from "../src/public-error";
 
 test("query failures never reach the browser with their statement or bound values", () => {
   const failure = Object.assign(
@@ -30,5 +31,20 @@ test("URL credentials and secret-shaped text are masked, length is capped, non-e
   expect(publicConversationError("raw string")).toBe("会话执行失败。");
   expect(publicConversationError(new Error("这段对话已被编辑。"))).toBe(
     "这段对话已被编辑。",
+  );
+});
+
+test("redactPublicText scrubs params and Failed query diagnostics without SQL keywords", () => {
+  expect(redactPublicText('params: ["sk-secret", "token"]')).not.toContain(
+    "sk-secret",
+  );
+  expect(redactPublicText('params: ["sk-secret", "token"]')).toContain(
+    "[SQL 已隐藏]",
+  );
+  expect(redactPublicText("Failed query: custom_op($1, $2)")).not.toContain(
+    "custom_op",
+  );
+  expect(redactPublicText("Failed query: custom_op($1, $2)")).toContain(
+    "[SQL 已隐藏]",
   );
 });

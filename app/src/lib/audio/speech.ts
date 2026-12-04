@@ -59,7 +59,7 @@ export type SynthesizeSpeechAudioInput = {
   signal?: AbortSignal;
 };
 
-export type SpeechTestTtsInput = {
+type SpeechTestTtsInput = {
   text?: string;
   provider?: SpeechTtsProvider;
   baseUrl?: string;
@@ -71,37 +71,12 @@ export type SpeechTestTtsInput = {
   signal?: AbortSignal;
 };
 
-export type SpeechTestAsrInput = {
+type SpeechTestAsrInput = {
   baseUrl?: string;
   model?: string;
   apiKey?: string;
   signal?: AbortSignal;
 };
-
-const EXTENSION_BY_MIME: Readonly<Record<string, string>> = {
-  "audio/webm": "webm",
-  "video/webm": "webm",
-  "audio/mp4": "mp4",
-  "video/mp4": "mp4",
-  "audio/m4a": "mp4",
-  "audio/x-m4a": "mp4",
-  "audio/wav": "wav",
-  "audio/x-wav": "wav",
-  "audio/wave": "wav",
-  "audio/mpeg": "mp3",
-  "audio/mp3": "mp3",
-  "audio/ogg": "ogg",
-  "audio/opus": "ogg",
-  "application/ogg": "ogg",
-};
-
-function defaultRecordingName(mimeType: string): string {
-  const base = mimeType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
-  const ext = Object.hasOwn(EXTENSION_BY_MIME, base)
-    ? EXTENSION_BY_MIME[base]
-    : "webm";
-  return `recording.${ext}`;
-}
 
 /** 查询当前部署 ASR / TTS 就绪状态；离线或接口未就绪时静默降级为未就绪，不阻塞聊天页渲染。 */
 export function speechStatusQueryOptions() {
@@ -414,37 +389,4 @@ export async function synthesizeSpeechAudio(
     throw new Error("语音合成返回了空音频，请重试。");
   }
   return blob;
-}
-
-/** 调用统一语音识别接口 `/api/speech/asr`，上传音频文件并返回识别文本。 */
-export async function transcribeSpeechAudio(
-  file: Blob | File,
-  signal?: AbortSignal,
-): Promise<string> {
-  if (file.size === 0) {
-    throw new Error("音频文件不能为空。");
-  }
-
-  const formData = new FormData();
-  const fileName =
-    file instanceof File && file.name.trim()
-      ? file.name.trim()
-      : defaultRecordingName(file.type);
-  formData.set("file", file, fileName);
-
-  const response = await client("/api/speech/asr", {
-    method: "POST",
-    body: formData,
-    fallback: "语音识别失败，请稍后重试。",
-    timeoutMs: SPEECH_REQUEST_TIMEOUT_MS,
-    ...(signal ? { signal } : {}),
-  });
-
-  const payload = (await response.json().catch(() => null)) as {
-    text?: unknown;
-  } | null;
-  if (!payload || typeof payload.text !== "string") {
-    throw new Error("语音识别返回格式无效，请稍后重试。");
-  }
-  return payload.text.trim();
 }

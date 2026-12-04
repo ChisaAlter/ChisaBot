@@ -50,32 +50,6 @@ export const ConversationCommandSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 export type ConversationCommand = z.infer<typeof ConversationCommandSchema>;
-export type ConversationRunStatus =
-  | "queued"
-  | "starting"
-  | "running"
-  | "waiting"
-  | "stopping"
-  | "stopped"
-  | "completed"
-  | "failed"
-  | "interrupted";
-export type ConversationReceipt = {
-  commandId: string;
-  runId: string | null;
-  bindingId: string;
-  revision: number;
-  accepted: true;
-  alreadyAccepted: boolean;
-};
-
-export type ConversationSourceEvent = {
-  type: string;
-  seq: number;
-  time: number;
-  data: Record<string, unknown>;
-  surfaceOp?: unknown;
-};
 
 export type RuntimeToolIdentity = {
   sessionId: string;

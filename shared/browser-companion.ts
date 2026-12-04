@@ -2,6 +2,7 @@
  * ChisaBot 浏览器伴侣扩展（Chrome / Edge MV3）的共享契约、权限策略与接管状态机唯一真相源。
  * 服务端（server/）、全端前端（app/）与浏览器扩展（browser-extension/）统一消费本模块。
  */
+import { hasControlChar } from "./user-content";
 
 /** 三档浏览器权限：仅观察 / 谨慎操作（默认）/ 完全访问。 */
 export const BROWSER_PERMISSION_TIERS = [
@@ -729,14 +730,6 @@ type ParsedOriginRule = {
   hostname: string;
   pathPrefix: string | null;
 };
-
-function hasControlChar(text: string): boolean {
-  for (let i = 0; i < text.length; i += 1) {
-    const code = text.charCodeAt(i);
-    if (code <= 0x1f || code === 0x7f) return true;
-  }
-  return false;
-}
 
 function normalizeHostname(rawHost: string): string | null {
   let host = rawHost.trim().toLowerCase();
@@ -1555,16 +1548,6 @@ export type CompanionAttachedTabContext = {
   groupId?: number | null;
 };
 
-export type CompanionTabInfo = {
-  tabId: number;
-  url: string;
-  title: string;
-  active: boolean;
-  controlled: boolean;
-  favIconUrl?: string | null;
-  groupId?: number | null;
-};
-
 export type CompanionBootstrapBot = {
   id: string;
   name: string;
@@ -1610,28 +1593,3 @@ export type CompanionExtensionDownloadMeta = {
   sha256: string | null;
   downloadUrl: string;
 };
-
-/** Background Service Worker -> Content Script HUD 消息协议。 */
-export type CompanionHudMessage =
-  | {
-      type: "HUD_UPDATE";
-      state: BrowserCompanionState;
-      botName: string;
-      botAvatarUrl?: string | null;
-      stepLabel: string | null;
-      yieldReason?: BrowserCompanionYieldReason | null;
-      tabCount?: number;
-    }
-  | { type: "HUD_HIDE_FOR_CAPTURE" }
-  | { type: "HUD_RESTORE_AFTER_CAPTURE" }
-  | { type: "HUD_SYNTHETIC_WINDOW"; durationMs: number }
-  | { type: "HUD_REMOVE" };
-
-/** Content Script HUD -> Background Service Worker 事件协议。 */
-export type CompanionHudEvent =
-  | { type: "HUD_USER_DETACH" }
-  | { type: "HUD_USER_RESUME" }
-  | {
-      type: "HUD_HUMAN_INPUT";
-      inputKind: "mousedown" | "keydown" | "wheel";
-    };

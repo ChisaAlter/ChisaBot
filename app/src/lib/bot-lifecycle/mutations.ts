@@ -8,8 +8,6 @@ import {
   botLifecycleKeys,
   botPath,
   type ResetPlan,
-  type UpdateKind,
-  type UpdateTransport,
 } from "./queries";
 
 const FALLBACK = "机器人操作失败，请稍后重试。";
@@ -103,22 +101,6 @@ export function cancelFollowUpMutationOptions(queryClient: QueryClient) {
         method: "POST",
         body: { id: variables.id },
         fallback: "无法取消后续",
-      });
-    },
-    onSuccess: () => invalidateLifecycle(queryClient),
-  });
-}
-
-export function setUpdateRoutingMutationOptions(queryClient: QueryClient) {
-  return mutationOptions({
-    mutationFn: async (variables: {
-      kind: UpdateKind;
-      transports: UpdateTransport[] | "all";
-    }) => {
-      await client(`/api/bots/routing/${variables.kind}`, {
-        method: "PUT",
-        body: { transports: variables.transports },
-        fallback: "无法保存更新去向",
       });
     },
     onSuccess: () => invalidateLifecycle(queryClient),

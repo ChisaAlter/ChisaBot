@@ -639,4 +639,78 @@ describe("group relay guards and /goal convergence", () => {
     expect(calls[1]?.instruction).toContain("当前第 1 跳");
     expect(calls[1]?.instruction).toContain("剩余接力预算 5 跳");
   });
+
+  test("multi-peer fan-out checks user quota fresh for every relay candidate", async () => {
+    let clock = 10_000;
+    let quotaChecks = 0;
+    const { conversations, calls } = createMemoryHarness({
+      maxDepth: 6,
+      maxPerRun: 3,
+      now: () => {
+        clock += 2_000;
+        return clock;
+      },
+      checkQuota: async () => {
+        quotaChecks += 1;
+      },
+      replies: {
+        ada: () => "@Grace @Linus 请分工检查",
+        grace: () => "Grace 完成",
+        linus: () => "Linus 完成",
+      },
+    });
+
+    await conversations.send("u-1", "ch-1", {
+      id: "m-multi-quota",
+      text: "一起看下",
+      agentId: "ada",
+    });
+    while (await conversations.sweep()) {}
+
+    expect(calls.map((c) => c.agentId)).toEqual(["ada", "grace", "linus"]);
+    // Ada 一次回复同时 @ 两名同频道 peer，每个通过准入的候选都必须独立校验一次配额。
+    expect(quotaChecks).toBe(2);
+  });
+
+  test("multi-peer fan-out stops before second candidate if quota runs out mid-relay", async () => {
+    let clock = 10_000;
+    let quotaChecks = 0;
+    const { conversations, calls, audit } = createMemoryHarness({
+      maxDepth: 6,
+      maxPerRun: 3,
+      now: () => {
+        clock += 2_000;
+        return clock;
+      },
+      checkQuota: async () => {
+        quotaChecks += 1;
+        if (quotaChecks >= 2) {
+          throw new Error("Quota exceeded");
+        }
+      },
+      replies: {
+        ada: () => "@Grace @Linus 请分工检查",
+        grace: () => "Grace 完成",
+        linus: () => "Linus 完成",
+      },
+    });
+
+    await conversations.send("u-1", "ch-1", {
+      id: "m-multi-quota-cap",
+      text: "一起看下",
+      agentId: "ada",
+    });
+    while (await conversations.sweep()) {}
+
+    expect(quotaChecks).toBe(2);
+    expect(calls.map((c) => c.agentId)).toEqual(["ada", "grace"]);
+    expect(
+      audit.some(
+        (entry) =>
+          entry.eventType === "agent.handoff_refused" &&
+          entry.payload.reason === "quota_cap" &&
+          entry.payload.target === "linus",
+      ),
+    ).toBe(true);
+  });
 });

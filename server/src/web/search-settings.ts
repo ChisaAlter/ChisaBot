@@ -23,6 +23,10 @@ import {
 } from "../../../shared/web-search";
 import { decryptSecret, encryptSecret } from "../credentials";
 import type { Database } from "../db/client";
+import {
+  secretLast4Hint as keyHintOf,
+  toIsoString as iso,
+} from "../lib/runtime-helpers";
 import type { SearchHit, SearchOutcome } from "./tools";
 
 /**
@@ -81,16 +85,6 @@ export type ResolvedWebSearchPlan =
       maxResults: number;
     };
 
-export type WebSearchTestInput = {
-  query?: string;
-  count?: number;
-  provider?: WebSearchProviderKind;
-  baseUrl?: string;
-  apiKey?: string;
-  fallbackToBuiltin?: boolean;
-  timeoutMs?: number;
-};
-
 export type WebSearchExecuteDeps = {
   builtinSearch?: (
     query: string,
@@ -123,14 +117,6 @@ export type WebSearchSettingsStore = {
     options?: { signal?: AbortSignal } & WebSearchExecuteDeps,
   ): Promise<WebSearchTestResult>;
 };
-
-const iso = (value: Date | string | null | undefined): string | null =>
-  value ? new Date(value).toISOString() : null;
-
-function keyHintOf(secret: string | undefined): string {
-  const trimmed = secret?.trim() ?? "";
-  return trimmed.length >= 8 ? trimmed.slice(-4) : "";
-}
 
 /** 校验两个搜索端点是否同源（协议 + 主机 + 端口一致），防跨源密钥泄露。 */
 export function sameSearchOrigin(

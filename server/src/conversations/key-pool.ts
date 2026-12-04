@@ -138,6 +138,10 @@ function readHeader(
   }
   const direct = headers[targetName];
   if (typeof direct === "string") return direct;
+  if (targetName === "retry-after") {
+    const capitalized = headers["Retry-After"];
+    if (typeof capitalized === "string") return capitalized;
+  }
   const lower = targetName.toLowerCase();
   for (const name in headers) {
     if (name.toLowerCase() === lower) {
@@ -152,6 +156,18 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
+function parseNonNegAsciiInt(raw: string): number {
+  const len = raw.length;
+  if (len === 0 || len > 9) return -1;
+  let value = 0;
+  for (let i = 0; i < len; i++) {
+    const code = raw.charCodeAt(i);
+    if (code < 0x30 || code > 0x39) return -1;
+    value = value * 10 + (code - 0x30);
+  }
+  return value;
+}
+
 /** 解析 Retry-After 头（支持秒数与 HTTP-date），并钳位到 [5_000, 300_000] ms。 */
 export function parseRetryAfterMs(
   headers: KeyPoolHeaders | undefined,
@@ -159,6 +175,11 @@ export function parseRetryAfterMs(
 ): number {
   const raw = readHeader(headers, "retry-after")?.trim();
   if (!raw) return RETRY_AFTER_DEFAULT_MS;
+
+  const fastSeconds = parseNonNegAsciiInt(raw);
+  if (fastSeconds >= 0) {
+    return clamp(fastSeconds * 1000, RETRY_AFTER_MIN_MS, RETRY_AFTER_MAX_MS);
+  }
 
   if (RETRY_AFTER_NUM_RE.test(raw)) {
     const seconds = Number(raw);
@@ -325,20 +346,7 @@ export function reconcilePoolKeys(
   existing: readonly ModelPoolKey[],
   next: readonly ModelPoolKey[],
 ): { keys: ModelPoolKey[]; changed: boolean } {
-  const sameShape =
-    existing.length === next.length &&
-    existing.every((prev, index) => {
-      const target = next[index];
-      return (
-        target !== undefined &&
-        prev.id === target.id &&
-        prev.label === target.label &&
-        prev.apiKey === target.apiKey &&
-        Boolean(prev.disabled) === Boolean(target.disabled)
-      );
-    });
-
-  if (sameShape) {
+  if (hasSamePoolShape(existing, next)) {
     return { keys: [...existing], changed: false };
   }
 
@@ -458,6 +466,28 @@ function buildIndexById(keys: readonly ModelPoolKey[]): Map<string, number> {
   return indexById;
 }
 
+function hasSamePoolShape(
+  existing: readonly ModelPoolKey[],
+  next: readonly ModelPoolKey[],
+): boolean {
+  if (existing.length !== next.length) return false;
+  for (let i = 0; i < existing.length; i++) {
+    const prev = existing[i];
+    const target = next[i];
+    if (
+      !prev ||
+      !target ||
+      prev.id !== target.id ||
+      prev.label !== target.label ||
+      prev.apiKey !== target.apiKey ||
+      Boolean(prev.disabled) !== Boolean(target.disabled)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function createModelKeyPool(): ModelKeyPool {
   const pools = new Map<string, PoolEntry>();
 
@@ -470,6 +500,9 @@ export function createModelKeyPool(): ModelKeyPool {
           keys: cloned,
           indexById: buildIndexById(cloned),
         });
+        return;
+      }
+      if (hasSamePoolShape(existing.keys, keys)) {
         return;
       }
       const { keys: reconciled, changed } = reconcilePoolKeys(
@@ -513,33 +546,20 @@ export function createModelKeyPool(): ModelKeyPool {
       const entry = pools.get(poolId);
       const reqLen = keys.length;
       const out = new Array<ModelKeyStatus>(reqLen);
-      if (!entry) {
-        for (let i = 0; i < reqLen; i++) {
-          const descriptor = keys[i];
-          if (descriptor) {
-            out[i] = {
-              id: descriptor.id,
-              label: descriptor.label,
-              healthy: true,
-              cooldownUntil: null,
-            };
-          }
-        }
-        return out;
-      }
-
-      const poolKeys = entry.keys;
-      const poolLen = poolKeys.length;
-      const indexById = entry.indexById;
+      const poolKeys = entry?.keys;
+      const poolLen = poolKeys?.length ?? 0;
+      const indexById = entry?.indexById;
       for (let i = 0; i < reqLen; i++) {
         const descriptor = keys[i];
         if (!descriptor) continue;
         let current: ModelPoolKey | undefined;
-        if (i < poolLen && poolKeys[i]?.id === descriptor.id) {
-          current = poolKeys[i];
-        } else {
-          const idx = indexById.get(descriptor.id);
-          if (idx !== undefined) current = poolKeys[idx];
+        if (poolKeys) {
+          if (i < poolLen && poolKeys[i]?.id === descriptor.id) {
+            current = poolKeys[i];
+          } else {
+            const idx = indexById?.get(descriptor.id);
+            if (idx !== undefined) current = poolKeys[idx];
+          }
         }
         out[i] = buildStatusEntry(descriptor, current, now);
       }

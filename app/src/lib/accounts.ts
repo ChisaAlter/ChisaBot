@@ -140,18 +140,27 @@ export async function revokeInvite(id: string) {
   });
 }
 export async function setAccountDisabled(id: string, disabled: boolean) {
-  await call(`/auth/admin/accounts/${encodeURIComponent(id)}`, {
-    method: "PATCH",
-    body: { disabled },
-  });
+  const data = await call<{ account?: GatewayAccount; synced?: boolean }>(
+    `/auth/admin/accounts/${encodeURIComponent(id)}`,
+    {
+      method: "PATCH",
+      body: { disabled },
+    },
+  );
+  return {
+    account: data?.account,
+    synced: data?.synced !== false,
+  };
 }
 export async function setAccountRole(id: string, role: "admin" | "user") {
-  return (
-    await call<{ account: GatewayAccount }>(
-      `/auth/admin/accounts/${encodeURIComponent(id)}`,
-      { method: "PATCH", body: { role } },
-    )
-  ).account;
+  const data = await call<{ account: GatewayAccount; synced?: boolean }>(
+    `/auth/admin/accounts/${encodeURIComponent(id)}`,
+    { method: "PATCH", body: { role } },
+  );
+  return {
+    account: data.account,
+    synced: data?.synced !== false,
+  };
 }
 export async function setAccountPassword(id: string, password: string) {
   return (
@@ -170,9 +179,15 @@ export async function resetAccount(id: string) {
   ).invite;
 }
 export async function deleteAccount(id: string) {
-  await call(`/auth/admin/accounts/${encodeURIComponent(id)}`, {
-    method: "DELETE",
-  });
+  const data = await call<{ synced?: boolean }>(
+    `/auth/admin/accounts/${encodeURIComponent(id)}`,
+    {
+      method: "DELETE",
+    },
+  );
+  return {
+    synced: data?.synced !== false,
+  };
 }
 
 /** 「3 天后过期」这类说明。 */

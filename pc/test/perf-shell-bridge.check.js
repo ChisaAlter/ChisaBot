@@ -547,11 +547,18 @@ test("main.js: parallel zero-flash startup, deferred updater, async .lnk scan, O
     path.join(__dirname, "..", "src", "main.js"),
     "utf8",
   );
-  // 1. requestSingleInstanceLock 提前于重型业务模块 require
-  assert.ok(
-    mainSrc.indexOf("app.requestSingleInstanceLock()") <
-      mainSrc.indexOf('require("./agent/core")'),
-  );
+  // 1. 旧版 ChisaBot PC userData 迁移先于单实例取锁，取锁先于配置读取、本地前端控制器与重型业务模块 require
+  const migrateIdx = mainSrc.indexOf('"ChisaBot PC"');
+  const lockIdx = mainSrc.indexOf("const HAS_SINGLE_INSTANCE_LOCK = app.requestSingleInstanceLock()");
+  assert.ok(migrateIdx > 0);
+  assert.ok(lockIdx > migrateIdx, "legacy userData migration must precede app.requestSingleInstanceLock()");
+  assert.ok(lockIdx < mainSrc.indexOf("desktopPrefs.readBootstrapDesktopPrefs"));
+  assert.ok(lockIdx < mainSrc.indexOf('require("./config")'));
+  assert.ok(lockIdx < mainSrc.indexOf('require("./local-web")'));
+  assert.ok(lockIdx < mainSrc.indexOf("createLocalWebController("));
+  assert.ok(lockIdx < mainSrc.indexOf('require("./agent/core")'));
+  assert.ok(!mainSrc.includes("./agent/proxy"));
+  assert.ok(mainSrc.includes("APPEARANCE_VALID_THEMES"));
   // 2. sessionStatus 并行执行 auth.probe 与 localWeb.probeVersion
   assert.match(mainSrc, /Promise\.allSettled\(\[\s*auth\.probe\(/);
   assert.ok(mainSrc.includes("prewarmedChatWindow"));
@@ -576,4 +583,33 @@ test("main.js: parallel zero-flash startup, deferred updater, async .lnk scan, O
     readySnippet.indexOf("void openApp(") <
       readySnippet.indexOf("ensureUpdaterStarted()"),
   );
+
+  // 7. 模拟 Electron 45 取锁时新建 userData 目录：迁移必须发生在取锁创建新目录之前
+  const migStart = mainSrc.lastIndexOf("(() => {", mainSrc.indexOf("const legacy = path.join("));
+  const migSnippet = mainSrc.slice(migStart, mainSrc.indexOf("if (!HAS_SINGLE_INSTANCE_LOCK)"));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "cb-mig-"));
+  try {
+    const legacy = path.join(root, "ChisaBot PC");
+    const current = path.join(root, "ChisaBot");
+    fs.mkdirSync(legacy, { recursive: true });
+    fs.writeFileSync(path.join(legacy, "config.json"), '{"token":"kept"}');
+    const mockApp = {
+      getPath(k) {
+        return k === "appData" ? root : current;
+      },
+      requestSingleInstanceLock() {
+        fs.mkdirSync(current, { recursive: true });
+        return true;
+      },
+    };
+    const fn = new Function("path", "fs", "app", migSnippet);
+    fn(path, fs, mockApp);
+    assert.equal(fs.existsSync(legacy), false);
+    assert.equal(
+      fs.readFileSync(path.join(current, "config.json"), "utf8"),
+      '{"token":"kept"}',
+    );
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });

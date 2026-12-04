@@ -2,7 +2,6 @@ import {
   createRootRouteWithContext,
   Outlet,
 } from "@tanstack/react-router";
-import { MotionConfig } from "motion/react";
 import { useDocumentEvent, useMotionRest } from "@/hooks";
 import { NotFoundRoute } from "@/components/not-found";
 import { StartupFailure } from "@/components/startup-status";
@@ -137,8 +136,6 @@ function RootComponent() {
   useMotionRest();
   return (
     <div className="min-h-dvh w-full antialiased">
-      {/* 系统「减少动态效果」打开时，所有 motion 动画只留淡入淡出（DESIGN.md §34.5）。 */}
-      <MotionConfig reducedMotion="user">
       <ThemeProvider>
         <SkyBackground />
         <DesktopStrip />
@@ -154,7 +151,6 @@ function RootComponent() {
           </AfterIdle>
         </TooltipProvider>
       </ThemeProvider>
-      </MotionConfig>
     </div>
   );
 }

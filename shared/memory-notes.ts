@@ -35,13 +35,6 @@ export const MEMORY_VISIBILITIES = [
 ] as const;
 export type MemoryVisibility = (typeof MEMORY_VISIBILITIES)[number];
 
-export const MEMORY_VISIBILITY_LABELS: Record<MemoryVisibility, string> = {
-  private: "私人",
-  bot_private: "机器人专属",
-  team: "团队共享",
-  public: "公开只读",
-};
-
 /** 主题必填的种类：同一主题只有一条，新内容并进去。 */
 export const SUBJECT_KINDS: readonly MemoryKind[] = [
   "person",
@@ -89,8 +82,10 @@ export type MemoryViewer = {
 
 export function isMemoryVisibility(value: unknown): value is MemoryVisibility {
   return (
-    typeof value === "string" &&
-    (MEMORY_VISIBILITIES as readonly string[]).includes(value)
+    value === "private" ||
+    value === "bot_private" ||
+    value === "team" ||
+    value === "public"
   );
 }
 
@@ -149,6 +144,39 @@ export function canReadMemoryNote(
       const _exhaustive: never = visibility;
       return _exhaustive;
     }
+  }
+}
+
+/** 零分配行级可读性判定（与 `canReadMemoryNote(toVisibilityNote(row), viewer)` 严格等价）。 */
+export function canReadMemoryRowFields(
+  ownerUserId: string,
+  agentId: string | null,
+  visibility: MemoryVisibility,
+  viewer: MemoryViewer,
+): boolean {
+  switch (visibility) {
+    case "private":
+      return (
+        ownerUserId.length > 0 &&
+        viewer.userId.length > 0 &&
+        ownerUserId === viewer.userId &&
+        !viewer.isGroupChat
+      );
+    case "bot_private":
+      return Boolean(
+        agentId &&
+          viewer.agentId &&
+          ownerUserId &&
+          viewer.userId &&
+          ownerUserId === viewer.userId &&
+          agentId === viewer.agentId &&
+          !viewer.isGroupChat &&
+          !viewer.deletedBotIds?.has(agentId),
+      );
+    case "team":
+      return viewer.isTeamMember !== false;
+    case "public":
+      return true;
   }
 }
 

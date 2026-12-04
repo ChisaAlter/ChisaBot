@@ -42,6 +42,7 @@ import { isMobilePlatform } from "../../../shared/devices";
 import type { AppVariables } from "../auth/guards";
 import type { DeviceHub } from "../devices/hub";
 import type { DeviceRecord, DeviceStore } from "../devices/store";
+import { unrefTimer } from "../lib/runtime-helpers";
 import { type GrantedTool, REFUSAL_MARKER } from "../tools/contract";
 
 export class DesktopBrowserBridgeError extends Error {
@@ -120,12 +121,6 @@ function hashChallenge(
   return createHash("sha256")
     .update(`${ownerUserId}\0${origin}\0${rpId}\0${challenge}`)
     .digest("hex");
-}
-
-function unrefTimer(timer: ReturnType<typeof setTimeout>) {
-  if (typeof timer === "object" && timer && "unref" in timer) {
-    (timer as { unref: () => void }).unref();
-  }
 }
 
 const cookieItemSchema = z
@@ -1462,7 +1457,3 @@ export function createDesktopBrowserBridge(
     dispose,
   };
 }
-
-export type DesktopBrowserBridge = ReturnType<
-  typeof createDesktopBrowserBridge
->;

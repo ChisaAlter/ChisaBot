@@ -33,6 +33,10 @@ import type { AgentActor, AgentProfile } from "../agents/profile-types";
 import type { AuditInitiator } from "../audit";
 import { extractVideoKeyframes } from "../audio/ffmpeg-transcode";
 import type { AppVariables } from "../auth/guards";
+import {
+  secretLast4Hint as keyHintOf,
+  toIsoString,
+} from "../lib/runtime-helpers";
 import { validateAvatarImage } from "../bot-avatars/validate-image";
 import { decryptSecret, encryptSecret } from "../credentials";
 import type { Database } from "../db/client";
@@ -191,12 +195,7 @@ export type MediaPoolDependencies = {
 };
 
 const iso = (value: Date | string | null | undefined): string =>
-  value ? new Date(value).toISOString() : new Date(0).toISOString();
-
-function keyHintOf(secret: string | undefined): string {
-  const trimmed = secret?.trim() ?? "";
-  return trimmed.length >= 8 ? trimmed.slice(-4) : "";
-}
+  toIsoString(value) ?? new Date(0).toISOString();
 
 /** 同源校验（协议 + 主机 + 端口一致）：更换模型端点域名时禁止静默复用旧密钥。 */
 export function sameMediaOrigin(
@@ -2547,5 +2546,3 @@ export function createMediaPoolService(
     botAvatarRoutes,
   };
 }
-
-export type MediaPoolService = ReturnType<typeof createMediaPoolService>;

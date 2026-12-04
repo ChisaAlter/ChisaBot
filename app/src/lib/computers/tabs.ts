@@ -153,22 +153,6 @@ export async function humanTab(
   return { ok: true, view };
 }
 
-/** 机器人工具用：开 / 切 / 关标签（新开时可以带网址）。 */
-export async function botTab(
-  computerId: string,
-  input: { action: "new" | "activate" | "close"; id?: string; url?: string; toolCallId?: string },
-  signal?: AbortSignal,
-): Promise<{ ok: boolean; status: number; body: Record<string, unknown> | null }> {
-  const response = await tryClient(`/api/computers/${encodeURIComponent(computerId)}/tabs`, {
-    method: "POST",
-    body: input,
-    ...(signal ? { signal } : {}),
-  }).catch(() => null);
-  const body = (await response?.json().catch(() => null)) as Record<string, unknown> | null;
-  if (response?.ok && body) setTabsView(computerId, body);
-  return { ok: Boolean(response?.ok), status: response?.status ?? 0, body };
-}
-
 const POLL_MS = 2_000;
 
 /**

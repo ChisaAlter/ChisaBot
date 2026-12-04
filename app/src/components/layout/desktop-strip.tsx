@@ -1,5 +1,5 @@
 import { memo } from "react";
-import { WindowControls } from "@/components/layout/glass-topbar";
+import { WindowControls } from "@/components/layout/window-controls";
 import { useDesktopWindow } from "@/lib/desktop-window";
 
 /**

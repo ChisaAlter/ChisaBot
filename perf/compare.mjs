@@ -5,6 +5,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
+import { isValidSummary } from "./summary.mjs";
 
 const { values: o, positionals } = parseArgs({
   options: {
@@ -23,14 +24,30 @@ if (positionals.length !== 2) {
   );
   process.exit(2);
 }
-const load = (p) =>
-  JSON.parse(
-    fs.readFileSync(
-      fs.statSync(p).isDirectory() ? path.join(p, "summary.json") : p,
-      "utf8",
-    ),
-  );
+const load = (p) => {
+  try {
+    return JSON.parse(
+      fs.readFileSync(
+        fs.statSync(p).isDirectory() ? path.join(p, "summary.json") : p,
+        "utf8",
+      ),
+    );
+  } catch (error) {
+    console.error(
+      `compare: failed to read ${p}: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    process.exit(1);
+  }
+};
 const [A, B] = positionals.map(load);
+for (const [index, summary] of [A, B].entries()) {
+  if (!isValidSummary(summary)) {
+    console.error(
+      `compare: summary ${positionals[index]} is invalid or has no usable valid runs (${summary?.runs ?? 0} valid)`,
+    );
+    process.exit(1);
+  }
+}
 
 // [key, header, lower-is-better]
 const COLS = [

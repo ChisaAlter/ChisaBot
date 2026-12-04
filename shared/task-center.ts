@@ -197,28 +197,6 @@ export type TaskCenterEvent = {
   data: Record<string, unknown>;
   createdAt: string;
 };
-/**
- * Events executors add to a task's history, besides the lifecycle events the queue writes
- * (created, planning, running, planned, approval_requested, approved, rejected, retry_scheduled,
- * failed, delivered, recovered, start, pause, resume, retry, cancel).
- */
-export type TaskExecutorEvent =
-  | {
-      type: "tool_call";
-      message: string;
-      data: { tool: string; phase: "start" | "end"; ok?: boolean };
-    }
-  | {
-      type: "log";
-      message: string;
-      data: { stream: "stdout" | "stderr" | "info" };
-    }
-  | {
-      type: "progress";
-      message: string;
-      data?: { done?: number; total?: number };
-    }
-  | { type: "artifact"; message: string; data: { name: string; uri?: string } };
 export type TaskCenterSnapshot = {
   tasks: TaskCenterTask[];
   outbox: TaskCenterDecision[];

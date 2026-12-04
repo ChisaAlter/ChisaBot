@@ -11,16 +11,7 @@
  * 服务器、网页、PC / 无界面节点读同一份定义（节点那份是 pc/src/agent-runtime/profile.js，逐条对应）。
  */
 
-import type {
-  AgentProbeState,
-  AntigravityInstallStage,
-  AntigravityLoginStage,
-  AntigravityRuntimeStatus,
-  RuntimeInstanceProbeSpec,
-  RuntimeInstanceSpec,
-} from "./agent-providers";
-
-export type { RuntimeInstanceProbeSpec };
+import type { RuntimeInstanceSpec } from "./agent-providers";
 
 export const AGENT_PROFILES = ["readonly", "workspace", "full"] as const;
 export type AgentProfile = (typeof AGENT_PROFILES)[number];
@@ -138,13 +129,6 @@ export const ISOLATION_INFO: Record<
   },
 };
 
-export function isIsolation(value: unknown): value is Isolation {
-  return (
-    typeof value === "string" &&
-    (ISOLATIONS as readonly string[]).includes(value)
-  );
-}
-
 export const LOCAL_AGENT_KINDS = [
   "builtin",
   "claude",
@@ -217,13 +201,6 @@ export const LOCAL_AGENT_INFO: Record<
     hint: "用户自定义命令行可执行程序或脚本。",
   },
 };
-
-export function isLocalAgentKind(value: unknown): value is LocalAgentKind {
-  return (
-    typeof value === "string" &&
-    (LOCAL_AGENT_KINDS as readonly string[]).includes(value)
-  );
-}
 
 export type DetectedAgent = {
   kind: LocalAgentKind;
@@ -463,9 +440,6 @@ export const ACTIVE_LOCAL_TASK: readonly LocalAgentTaskStatus[] = [
 /** 长轮询状态变化的最大等待时长（毫秒）。 */
 export const MAX_LOCAL_AGENT_WAIT_MS = 30_000;
 
-/** 启动前沙盒目录 `pwd -P` 预检超时（毫秒，fail-closed）。 */
-export const SANDBOX_PREFLIGHT_TIMEOUT_MS = 5_000;
-
 export type LocalAgentQuestionOption = {
   label: string;
   description?: string;
@@ -610,75 +584,6 @@ export type LocalAgentContinueMessage = Omit<LocalAgentRunMessage, "type"> & {
   sessionId?: string | null;
 };
 
-export type ServerToNodeAgent =
-  | { type: "agent_detect" }
-  | { type: "agent_probe"; reqId: string; instance: RuntimeInstanceProbeSpec }
-  | {
-      type: "agent_runtime_status";
-      reqId: string;
-      driver: "antigravity";
-      checkLatest?: boolean;
-    }
-  | {
-      type: "agent_runtime_install";
-      jobId: string;
-      driver: "antigravity";
-      force?: boolean;
-      version?: string;
-    }
-  | { type: "agent_runtime_install_cancel"; jobId: string }
-  | {
-      type: "agent_runtime_login_start";
-      sessionId: string;
-      driver: "antigravity";
-      instance: RuntimeInstanceProbeSpec;
-      authMethodId?: string;
-    }
-  | { type: "agent_runtime_login_submit"; sessionId: string; code: string }
-  | { type: "agent_runtime_login_cancel"; sessionId: string }
-  | {
-      type: "agent_runtime_logout";
-      reqId: string;
-      driver: "antigravity";
-      instance: RuntimeInstanceProbeSpec;
-    }
-  | LocalAgentRunMessage
-  | LocalAgentContinueMessage
-  | { type: "agent_stop"; taskId: string }
-  | { type: "agent_apply"; taskId: string }
-  | { type: "agent_discard"; taskId: string }
-  | {
-      type: "agent_llm_result";
-      taskId?: string;
-      reqId: string;
-      ok: boolean;
-      content?: LlmContentPart[];
-      error?: string;
-    }
-  | {
-      type: "agent_approval_result";
-      taskId?: string;
-      reqId: string;
-      approved: boolean;
-      reason?: string;
-    }
-  | {
-      type: "agent_user_input_result";
-      taskId: string;
-      reqId: string;
-      answers?: Record<string, string[]>;
-      cancelled?: boolean;
-      reason?: string;
-    }
-  | {
-      type: "agent_subcall_result";
-      taskId?: string;
-      reqId: string;
-      ok: boolean;
-      data?: unknown;
-      error?: string;
-    };
-
 export type LlmContentPart =
   | { type: "text"; text: string }
   | { type: "tool-call"; toolCallId: string; toolName: string; input: string };
@@ -688,131 +593,6 @@ export type LlmMessage =
   | { role: "user"; text: string }
   | { role: "assistant"; content: LlmContentPart[] }
   | { role: "tool"; toolCallId: string; toolName: string; output: string };
-
-export type NodeSubcallAction = "list" | "run" | "status" | "stop" | "continue";
-
-export type NodeAgentToServer =
-  | {
-      type: "agents_detected";
-      detection: Omit<DeviceAgentDetection, "checkedAt">;
-    }
-  | {
-      type: "agent_probe_result";
-      reqId: string;
-      probe: Omit<AgentProbeState, "checkedAt">;
-    }
-  | {
-      type: "agent_runtime_status_result";
-      reqId: string;
-      ok: boolean;
-      status?: AntigravityRuntimeStatus;
-      error?: string;
-    }
-  | {
-      type: "agent_runtime_install_progress";
-      jobId: string;
-      stage: AntigravityInstallStage;
-      percent?: number | null;
-      downloadedBytes?: number;
-      totalBytes?: number | null;
-      message?: string | null;
-    }
-  | {
-      type: "agent_runtime_install_result";
-      jobId: string;
-      ok: boolean;
-      version?: string | null;
-      binaryPath?: string | null;
-      status?: AntigravityRuntimeStatus | null;
-      error?: string | null;
-      cancelled?: boolean;
-    }
-  | {
-      type: "agent_runtime_login_event";
-      sessionId: string;
-      stage: AntigravityLoginStage;
-      authUrl?: string | null;
-      userCode?: string | null;
-      message?: string | null;
-    }
-  | {
-      type: "agent_runtime_login_result";
-      sessionId: string;
-      ok: boolean;
-      authenticated?: boolean;
-      authLabel?: string | null;
-      email?: string | null;
-      homePath?: string | null;
-      error?: string | null;
-      cancelled?: boolean;
-    }
-  | {
-      type: "agent_runtime_logout_result";
-      reqId: string;
-      ok: boolean;
-      homePath?: string | null;
-      message?: string | null;
-      error?: string | null;
-    }
-  | {
-      type: "agent_event";
-      taskId: string;
-      kind: LocalAgentLine["kind"];
-      text: string;
-      step?: string;
-    }
-  | {
-      type: "agent_started";
-      taskId: string;
-      workdir?: string;
-      sessionId?: string | null;
-    }
-  | {
-      type: "agent_done";
-      taskId: string;
-      ok: boolean;
-      exitCode?: number | null;
-      summary?: string;
-      diff?: LocalAgentDiff | null;
-      error?: string;
-      stopped?: boolean;
-      sessionId?: string | null;
-      continuable?: boolean;
-    }
-  | {
-      type: "agent_applied";
-      taskId: string;
-      ok: boolean;
-      discarded?: boolean;
-      error?: string;
-    }
-  | {
-      type: "agent_llm";
-      taskId: string;
-      reqId: string;
-      messages: LlmMessage[];
-      system?: string;
-    }
-  | {
-      type: "agent_approval";
-      taskId: string;
-      reqId: string;
-      operation: string;
-      summary: string;
-    }
-  | {
-      type: "agent_needs_input";
-      taskId: string;
-      reqId: string;
-      questions: LocalAgentQuestion[];
-    }
-  | {
-      type: "agent_subcall";
-      taskId: string;
-      reqId: string;
-      action: NodeSubcallAction;
-      params: Record<string, unknown>;
-    };
 
 export const LOCAL_AGENT_MESSAGE_TYPES = new Set([
   "agents_detected",

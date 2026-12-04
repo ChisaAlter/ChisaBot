@@ -7,6 +7,7 @@ import type {
 type ModelConnectionScope = {
   connection?: Promise<RuntimeModelConnection>;
   agents?: Map<string, Promise<RuntimeModelConnection>>;
+  agentModels?: Map<string, Promise<string | null>>;
 };
 const modelConnections = new AsyncLocalStorage<ModelConnectionScope>();
 
@@ -42,4 +43,20 @@ export function resolveScopedAgentModelConnection(
     scope.agents.set(cacheKey, connection);
   }
   return connection;
+}
+
+/** Reuse resolved per-bot selected model within a single request/turn scope (never across requests). */
+export function resolveScopedAgentModel(
+  agentId: string,
+  resolve: () => Promise<string | null>,
+): Promise<string | null> {
+  const scope = modelConnections.getStore();
+  if (!scope) return resolve();
+  scope.agentModels ??= new Map();
+  let selected = scope.agentModels.get(agentId);
+  if (!selected) {
+    selected = Promise.resolve().then(resolve);
+    scope.agentModels.set(agentId, selected);
+  }
+  return selected;
 }

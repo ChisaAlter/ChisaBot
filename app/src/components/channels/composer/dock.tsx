@@ -126,6 +126,12 @@ export function ComposerDock({
     const box = boxRef.current;
     const pane = paneOf(box);
     if (!box || !pane) return;
+    if (
+      pane.closest<HTMLElement>('[data-testid="kept-page"]')?.dataset
+        .visible === "false"
+    ) {
+      return;
+    }
     const paneRect = pane.getBoundingClientRect();
     // 内容顶边与底边 = box 内可见子节点上下极值（提示卡 / 附件条 / 表单谁高算谁），
     // 把手层不计入；composer-frame 本身会占满框，要取它里面的内容。
@@ -262,6 +268,9 @@ export function ComposerDock({
     };
 
     let ro: ResizeObserver | null = null;
+    const isKeptHidden = () =>
+      pane.closest<HTMLElement>('[data-testid="kept-page"]')?.dataset
+        .visible === "false";
 
     const syncDockedRect = () => {
       const p = pane.getBoundingClientRect();
@@ -290,6 +299,7 @@ export function ComposerDock({
     };
 
     const runSync = (_clamp: boolean) => {
+      if (isKeptHidden()) return;
       syncPill();
       observeContent(ro);
       if (!drag.current && !simpleModeRef.current && !coarseRef.current) {
@@ -323,6 +333,7 @@ export function ComposerDock({
       typeof ResizeObserver === "undefined"
         ? null
         : new ResizeObserver(() => {
+            if (isKeptHidden()) return;
             syncInset();
             scheduleSync(true);
           });
@@ -333,18 +344,18 @@ export function ComposerDock({
       typeof MutationObserver === "undefined"
         ? null
         : new MutationObserver(() => {
+            if (isKeptHidden()) return;
             const nextPad = pane.querySelector<HTMLElement>(".chat-scroll-pad");
             const nextPill =
               pane.querySelector<HTMLElement>(".chat-bottom-pill");
             const nextVp = pane.querySelector<HTMLElement>(
               '[data-slot="message-scroller-viewport"]',
             );
-            const nextPillH = nextPill ? Math.ceil(nextPill.offsetHeight) : 0;
             if (
               nextPad !== appliedScrollPadRef.current ||
               nextPill !== appliedBottomPillRef.current ||
               nextVp !== appliedViewportRef.current ||
-              nextPillH !== lastBottomPillClearanceRef.current
+              (Boolean(nextPill) && lastBottomPillClearanceRef.current === 0)
             ) {
               scheduleSync(false);
             }

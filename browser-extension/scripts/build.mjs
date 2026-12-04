@@ -239,11 +239,11 @@ async function bundleEntry({ entryPoint, outfile, format, jsx = false }) {
   throw new Error("未找到可用的打包器（esbuild 或 Bun.build）。");
 }
 
-// ---------- 图标生成（复用仓内 app/public/icon-192.png 与 sharp） ----------
+// ---------- 图标生成（复用仓内 app/public/pwa-maskable-192.png 与 sharp） ----------
 
 async function buildIcons(targetIconsDir) {
   mkdirSync(targetIconsDir, { recursive: true });
-  const sourceIcon = path.join(REPO_ROOT, "app", "public", "icon-192.png");
+  const sourceIcon = path.join(REPO_ROOT, "app", "public", "pwa-maskable-192.png");
   const sizes = [16, 32, 48, 128];
 
   let sharpLib = null;
@@ -271,8 +271,8 @@ async function buildIcons(targetIconsDir) {
   const fallbackMap = {
     16: path.join(REPO_ROOT, "app", "public", "favicon-16.png"),
     32: path.join(REPO_ROOT, "app", "public", "favicon-32.png"),
-    48: path.join(REPO_ROOT, "app", "public", "icon-192.png"),
-    128: path.join(REPO_ROOT, "app", "public", "icon-192.png"),
+    48: path.join(REPO_ROOT, "app", "public", "pwa-maskable-192.png"),
+    128: path.join(REPO_ROOT, "app", "public", "pwa-maskable-192.png"),
   };
   for (const size of sizes) {
     const src = fallbackMap[size];

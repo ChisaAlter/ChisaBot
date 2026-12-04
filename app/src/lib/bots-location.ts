@@ -15,10 +15,6 @@ export function rememberBotsLocation(pathname: string, search: Record<string, un
   lastBots = { pathname, search: { ...(search ?? {}) } };
 }
 
-export function lastBotsLocation(): BotsLocation | null {
-  return lastBots;
-}
-
 /** 测试用。 */
 export function resetBotsLocationMemory() {
   lastBots = null;

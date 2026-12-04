@@ -55,17 +55,13 @@ export interface ModelCheckResult<S> {
 
 const DEFAULT_MAX_STATES = 20_000;
 
-interface QueueNode<S> {
-  state: S;
-  actions: string[];
-  states: S[];
-}
-
 function checkStateInvariants<S>(
   invariants: readonly ModelInvariant<S>[],
   state: Readonly<S>,
 ): { failedInvariant: string; detail: string } | null {
-  for (const inv of invariants) {
+  for (let i = 0; i < invariants.length; i++) {
+    const inv = invariants[i];
+    if (!inv) continue;
     const verdict = inv.check(state);
     if (verdict !== true) {
       const detail =
@@ -76,6 +72,33 @@ function checkStateInvariants<S>(
     }
   }
   return null;
+}
+
+function reconstructCounterexamplePath<S>(
+  qStates: readonly S[],
+  qParents: readonly number[],
+  qActions: readonly string[],
+  nodeIndex: number,
+  extra?: { action: string; state: S },
+): { actions: string[]; states: S[] } {
+  const actionsRev: string[] = [];
+  const statesRev: S[] = [];
+  if (extra) {
+    actionsRev.push(extra.action);
+    statesRev.push(extra.state);
+  }
+  let cursor = nodeIndex;
+  while (cursor >= 0) {
+    if (cursor in qStates) statesRev.push(qStates[cursor] as S);
+    const parent = qParents[cursor] ?? -1;
+    if (parent >= 0 && cursor in qActions) {
+      actionsRev.push(qActions[cursor] as string);
+    }
+    cursor = parent;
+  }
+  actionsRev.reverse();
+  statesRev.reverse();
+  return { actions: actionsRev, states: statesRev };
 }
 
 /** 对给定状态机执行确定性广度优先可达性分析，返回是否全部通过及最短反例。 */
@@ -103,37 +126,40 @@ export function exploreModel<S>(
     };
   }
 
-  const queue: QueueNode<S>[] = [
-    { state: initState, actions: [], states: [initState] },
-  ];
+  const qStates: S[] = [initState];
+  const qParents: number[] = [-1];
+  const qActions: string[] = [""];
+  const transitions = model.transitions;
+  const invariants = model.invariants;
   let exploredTransitions = 0;
 
-  for (let head = 0; head < queue.length; head++) {
-    const current = queue[head];
-    if (!current) continue;
+  const failTrace = (head: number, extra?: { action: string; state: S }) =>
+    reconstructCounterexamplePath(qStates, qParents, qActions, head, extra);
+
+  for (let head = 0; head < qStates.length; head++) {
+    if (!(head in qStates)) continue;
+    const currentState = qStates[head] as S;
 
     let enabledCount = 0;
-    for (const transition of model.transitions) {
-      if (!transition.guard(current.state)) continue;
+    for (let t = 0; t < transitions.length; t++) {
+      const transition = transitions[t];
+      if (!transition?.guard(currentState)) continue;
       enabledCount++;
       exploredTransitions++;
 
-      const nextState = transition.apply(current.state);
-      const nextActions = [...current.actions, transition.name];
-      const nextStates = [...current.states, nextState];
-
-      const failure = checkStateInvariants(model.invariants, nextState);
+      const nextState = transition.apply(currentState);
+      const failure = checkStateInvariants(invariants, nextState);
       if (failure) {
         return {
           ok: false,
-          exploredStates: visited.size + (visited.has(model.canonicalize(nextState)) ? 0 : 1),
+          exploredStates:
+            visited.size + (visited.has(model.canonicalize(nextState)) ? 0 : 1),
           exploredTransitions,
           counterexample: {
             kind: "invariant",
             failedInvariant: failure.failedInvariant,
             detail: failure.detail,
-            actions: nextActions,
-            states: nextStates,
+            ...failTrace(head, { action: transition.name, state: nextState }),
           },
         };
       }
@@ -149,17 +175,18 @@ export function exploreModel<S>(
           counterexample: {
             kind: "state_limit",
             detail: `可达状态数超过上限 ${maxStates}`,
-            actions: nextActions,
-            states: nextStates,
+            ...failTrace(head, { action: transition.name, state: nextState }),
           },
         };
       }
 
       visited.add(key);
-      queue.push({ state: nextState, actions: nextActions, states: nextStates });
+      qStates.push(nextState);
+      qParents.push(head);
+      qActions.push(transition.name);
     }
 
-    const isTerminal = model.isTerminal?.(current.state) ?? false;
+    const isTerminal = model.isTerminal?.(currentState) ?? false;
     if (
       enabledCount === 0 &&
       !isTerminal &&
@@ -172,8 +199,7 @@ export function exploreModel<S>(
         counterexample: {
           kind: "deadlock",
           detail: "状态机在非终止状态下没有任何可执行迁移动作（死锁）",
-          actions: current.actions,
-          states: current.states,
+          ...failTrace(head),
         },
       };
     }

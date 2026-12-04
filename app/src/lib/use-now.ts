@@ -1,4 +1,5 @@
 import { useRef, useState, useSyncExternalStore } from "react";
+import { isPageVisible, subscribePageVisibility } from "@/lib/page-visibility";
 
 /**
  * 卡片上「已用 12 秒」这类每秒走的时间共用一个时钟：整页只有一个 1 秒的 interval，
@@ -7,11 +8,7 @@ import { useRef, useState, useSyncExternalStore } from "react";
 const listeners = new Set<() => void>();
 let now = Date.now();
 let timer: ReturnType<typeof setInterval> | undefined;
-let visibilityBound = false;
-
-function isDocumentHidden(): boolean {
-  return typeof document !== "undefined" && document.hidden === true;
-}
+let unbindVisibility: (() => void) | null = null;
 
 function tick() {
   now = Date.now();
@@ -26,10 +23,10 @@ function stopTimer() {
 }
 
 function startTimer() {
-  if (timer !== undefined || listeners.size === 0 || isDocumentHidden()) return;
+  if (timer !== undefined || listeners.size === 0 || !isPageVisible()) return;
   now = Date.now();
   timer = setInterval(() => {
-    if (isDocumentHidden()) {
+    if (!isPageVisible()) {
       stopTimer();
       return;
     }
@@ -38,7 +35,7 @@ function startTimer() {
 }
 
 function onVisibilityChange() {
-  if (isDocumentHidden()) {
+  if (!isPageVisible()) {
     stopTimer();
     return;
   }
@@ -47,22 +44,15 @@ function onVisibilityChange() {
   startTimer();
 }
 
-function ensureVisibilityListener() {
-  if (visibilityBound || typeof document === "undefined") return;
-  document.addEventListener("visibilitychange", onVisibilityChange);
-  visibilityBound = true;
-}
-
 function teardownVisibilityListener() {
-  if (!visibilityBound || typeof document === "undefined") return;
-  document.removeEventListener("visibilitychange", onVisibilityChange);
-  visibilityBound = false;
+  unbindVisibility?.();
+  unbindVisibility = null;
 }
 
 export function subscribeClock(listener: () => void): () => void {
   listeners.add(listener);
-  ensureVisibilityListener();
-  if (!isDocumentHidden()) {
+  unbindVisibility ??= subscribePageVisibility(onVisibilityChange);
+  if (isPageVisible()) {
     startTimer();
   }
   return () => {

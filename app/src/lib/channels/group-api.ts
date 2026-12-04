@@ -3,7 +3,7 @@ import {
   type QueryClient,
   queryOptions,
 } from "@tanstack/react-query";
-import { client, tryClient } from "@/lib/client";
+import { client } from "@/lib/client";
 
 export type GroupMessageStatus =
   | "queued"
@@ -17,14 +17,14 @@ export type GroupBotMember = {
   name: string;
 };
 
-export type GroupPersonMember = {
+type GroupPersonMember = {
   userId: string;
   email: string;
   name: string | null;
   creator: boolean;
 };
 
-export type GroupConsentNotice = {
+type GroupConsentNotice = {
   botId: string;
   serverId: string;
 };
@@ -43,18 +43,13 @@ export type GroupTranscriptMessage = {
   reason?: string;
 };
 
-export type GroupConversationDetail = {
+type GroupConversationDetail = {
   bots: GroupBotMember[];
   people: GroupPersonMember[];
   messages: GroupTranscriptMessage[];
 };
 
-export type GroupMembersSummary = {
-  bots: GroupBotMember[];
-  people: GroupPersonMember[];
-};
-
-export type SendGroupMessageInput = {
+type SendGroupMessageInput = {
   channelId: string;
   id: string;
   text: string;
@@ -62,14 +57,10 @@ export type SendGroupMessageInput = {
   goalMode?: boolean;
 };
 
-export type SendGroupMessageResult = {
+type SendGroupMessageResult = {
   id: string;
   queued: boolean;
 };
-
-export type GroupAccessProbe =
-  | { available: true; detail: GroupConversationDetail }
-  | { available: false; status: number };
 
 const FALLBACK = "群聊操作失败";
 
@@ -175,7 +166,7 @@ function parseGroupDetail(raw: unknown): GroupConversationDetail | null {
  * Format outgoing group message text, automatically prefixing `/goal ` when goal-convergence mode
  * is active unless the author already started with `/goal`.
  */
-export function formatGroupMessagePayload(input: {
+function formatGroupMessagePayload(input: {
   text: string;
   goalMode?: boolean;
 }): string {
@@ -619,7 +610,7 @@ export function formatGroupTranscriptMarkdown(
   return `# ${title}\n\n${blocks.join("\n\n---\n\n")}`;
 }
 
-export async function fetchGroupDetail(
+async function fetchGroupDetail(
   channelId: string,
   signal?: AbortSignal,
 ): Promise<GroupConversationDetail> {
@@ -637,28 +628,6 @@ export async function fetchGroupDetail(
   return parsed;
 }
 
-/**
- * Non-throwing probe for whether the current member can view this group via `/api/groups/:id`.
- * Uses `tryClient` so 403/404 refusals return as typed status answers rather than exceptions.
- */
-export async function checkGroupAccess(
-  channelId: string,
-  signal?: AbortSignal,
-): Promise<GroupAccessProbe> {
-  const response = await tryClient(
-    `/api/groups/${encodeURIComponent(channelId)}`,
-    { signal },
-  );
-  if (!response.ok) {
-    return { available: false, status: response.status };
-  }
-  const parsed = parseGroupDetail(await response.json().catch(() => null));
-  if (!parsed) {
-    return { available: false, status: 500 };
-  }
-  return { available: true, detail: parsed };
-}
-
 export function groupDetailQueryOptions(channelId: string) {
   return queryOptions({
     queryKey: groupKeys.detail(channelId),
@@ -667,17 +636,7 @@ export function groupDetailQueryOptions(channelId: string) {
   });
 }
 
-export function groupMembersQueryOptions(channelId: string) {
-  return queryOptions({
-    queryKey: groupKeys.members(channelId),
-    queryFn: async ({ signal }): Promise<GroupMembersSummary> => {
-      const detail = await fetchGroupDetail(channelId, signal);
-      return { bots: detail.bots, people: detail.people };
-    },
-  });
-}
-
-export async function sendGroupMessage(
+async function sendGroupMessage(
   input: SendGroupMessageInput,
 ): Promise<SendGroupMessageResult> {
   const formattedText = formatGroupMessagePayload({
@@ -715,52 +674,6 @@ export function sendGroupMessageMutationOptions(queryClient: QueryClient) {
     mutationFn: (
       input: SendGroupMessageInput,
     ): Promise<SendGroupMessageResult> => sendGroupMessage(input),
-    onSuccess: (_data, variables) => {
-      invalidateGroup(queryClient, variables.channelId);
-    },
-  });
-}
-
-export function addGroupMemberMutationOptions(queryClient: QueryClient) {
-  return mutationOptions({
-    mutationFn: async (variables: {
-      channelId: string;
-      email: string;
-    }): Promise<{ userId: string }> => {
-      const response = await client(
-        `/api/groups/${encodeURIComponent(variables.channelId)}/members`,
-        {
-          method: "POST",
-          body: { email: variables.email },
-          fallback: FALLBACK,
-        },
-      );
-      const body = (await response.json().catch(() => null)) as unknown;
-      if (isRecord(body) && typeof body.userId === "string") {
-        return { userId: body.userId };
-      }
-      throw new Error(FALLBACK);
-    },
-    onSuccess: (_data, variables) => {
-      invalidateGroup(queryClient, variables.channelId);
-    },
-  });
-}
-
-export function removeGroupMemberMutationOptions(queryClient: QueryClient) {
-  return mutationOptions({
-    mutationFn: async (variables: {
-      channelId: string;
-      userId: string;
-    }): Promise<void> => {
-      await client(
-        `/api/groups/${encodeURIComponent(variables.channelId)}/members/${encodeURIComponent(variables.userId)}`,
-        {
-          method: "DELETE",
-          fallback: FALLBACK,
-        },
-      );
-    },
     onSuccess: (_data, variables) => {
       invalidateGroup(queryClient, variables.channelId);
     },

@@ -1,5 +1,5 @@
 import { useNavigate } from "@tanstack/react-router";
-import { CreateAgentDialog } from "@/components/agents/create-agent-dialog";
+import { lazyDialog } from "@/components/ui/lazy-dialog";
 import {
   closeCreateBot,
   openCreateBot,
@@ -8,6 +8,12 @@ import {
 import { togglePrivacyMask } from "@/lib/privacy-mask";
 import { toggleSimpleMode } from "@/lib/simple-mode";
 import { useHotkey } from "./use-hotkey";
+
+const CreateAgentDialog = lazyDialog(() =>
+  import("@/components/agents/create-agent-dialog").then(
+    (m) => m.CreateAgentDialog,
+  ),
+);
 
 /**
  * The app-wide shortcuts, bound once for the whole signed-in app — and the one create-bot dialog

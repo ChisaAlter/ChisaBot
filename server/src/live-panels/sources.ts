@@ -929,5 +929,3 @@ export function createSourceRunner(input: CreateSourceRunnerInput) {
 
   return { readings };
 }
-
-export type LivePanelSourceRunner = ReturnType<typeof createSourceRunner>;

@@ -1,9 +1,4 @@
-import {
-  createHash,
-  randomBytes,
-  randomUUID,
-  timingSafeEqual,
-} from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { and, desc, eq, inArray, isNull, lt, notInArray } from "drizzle-orm";
 import {
   BROWSER_EXTENSION_PLATFORM,
@@ -18,6 +13,7 @@ import {
   MOBILE_PLATFORMS,
   normalizeCapabilities,
 } from "../../../shared/devices";
+import { sameTimingSafeString as sameHash } from "../lib/runtime-helpers";
 
 /** 有人（网页 / 手机 / PC 本机）改过这台电脑配置时写的审计动作。系统自动迁移不算。 */
 export const USER_CONFIG_ACTIONS = [
@@ -55,12 +51,6 @@ export function hashDeviceToken(token: string): string {
 
 export function newDeviceToken(): string {
   return DEVICE_TOKEN_PREFIX + randomBytes(32).toString("base64url");
-}
-
-function sameHash(a: string, b: string) {
-  const left = Buffer.from(a);
-  const right = Buffer.from(b);
-  return left.length === right.length && timingSafeEqual(left, right);
 }
 
 export function cleanName(value: unknown, fallback = "我的电脑"): string {

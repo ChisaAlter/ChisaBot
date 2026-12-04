@@ -207,7 +207,6 @@ export const workflowStepGateSchema = z
     maxLoops: z.number().int().min(1).max(5).optional(),
   })
   .strict();
-export type WorkflowStepGate = z.infer<typeof workflowStepGateSchema>;
 
 export const workflowStepSchema = z
   .object({
@@ -314,12 +313,8 @@ export const workflowDefinitionSchema = z
   .strict();
 
 export type WorkflowDefinition = z.infer<typeof workflowDefinitionSchema>;
-export type WorkflowDefinitionInput = z.input<typeof workflowDefinitionSchema>;
 export type WorkflowStep = z.infer<typeof workflowStepSchema>;
-export type WorkflowBot = z.infer<typeof workflowBotSchema>;
 export type WorkflowInput = z.infer<typeof workflowInputSchema>;
-export type WorkflowSkill = z.infer<typeof workflowSkillSchema>;
-export type WorkflowConstraints = z.infer<typeof workflowConstraintsSchema>;
 
 export const DEFAULT_LIMITS = {
   maxTokens: 60_000,
@@ -621,18 +616,6 @@ export type WorkflowStepState = {
   feedback?: WorkflowStepFeedback;
   /** 结构化验证门（Gate）提交的裁决结果。 */
   gateResult?: WorkflowGateResult;
-};
-
-export type WorkflowPreflightItem = {
-  kind:
-    | "missing_role_bot"
-    | "missing_skill"
-    | "computer_unavailable"
-    | "device_unpaired";
-  severity: "blocking" | "warning";
-  message: string;
-  stepId?: string;
-  roleKey?: string;
 };
 
 export type WorkflowRunEventView = {

@@ -34,6 +34,12 @@ function encodePowerShell(script) {
   return Buffer.from(script, "utf16le").toString("base64");
 }
 
+/** 用 UTF-8 Base64 构造 PowerShell 字符串表达式，防 PS 5.1 Unicode 弯单引号逃逸注入。 */
+function psUtf8Literal(value) {
+  const b64 = Buffer.from(String(value ?? ""), "utf8").toString("base64");
+  return `([System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${b64}')))`;
+}
+
 function killPidTree(pid, { sync = false } = {}) {
   if (!pid || !Number.isInteger(pid) || pid <= 0) return;
   try {
@@ -1723,6 +1729,8 @@ module.exports = {
   DEFAULT_MAX_STDOUT_BYTES,
   HelperTransportError,
   HelperCommandError,
+  encodePowerShell,
+  psUtf8Literal,
   buildResidentHelperScript,
   createWinPsHelper,
   getSharedWinPsHelper,

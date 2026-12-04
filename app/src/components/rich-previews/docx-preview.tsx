@@ -1,6 +1,11 @@
 import { useRef, useState } from "react";
 import { useExternalConnection } from "@/hooks";
-import { downloadFileBlob, FileTooLargeError } from "@/lib/rich-previews/files";
+import {
+  DOCX_MIME,
+  downloadFileBlob,
+  FileTooLargeError,
+  isDocxFile,
+} from "@/lib/rich-previews/files";
 
 /**
  * Word（.docx）文件在线预览（CB-089，DESIGN.md §111）。
@@ -10,15 +15,9 @@ import { downloadFileBlob, FileTooLargeError } from "@/lib/rich-previews/files";
  * 分页符近似排出来，和 Word 里不一定一页不差——说明里不承诺真实分页。
  */
 
-export const DOCX_MIME =
-  "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+export { DOCX_MIME, isDocxFile };
 /** 超过这么大就不在浏览器里解析（解压 + 排版都在主线程），直接请人下载。 */
 export const DOCX_PREVIEW_MAX_BYTES = 10 * 1024 * 1024;
-
-/** 只认 .docx（老的 .doc 是二进制格式，docx-preview 读不了）。 */
-export function isDocxFile(ext: string, mimeType: string | undefined): boolean {
-  return ext === "docx" || mimeType === DOCX_MIME;
-}
 
 export function docxTooLarge(bytes: number | null | undefined): boolean {
   return typeof bytes === "number" && bytes > DOCX_PREVIEW_MAX_BYTES;

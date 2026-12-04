@@ -81,29 +81,10 @@ export const agentKeys = {
   botRouteDetail: (agentId: string) =>
     ["agents", "bot-route-detail", agentId] as const,
   handoff: (agentId: string) => ["agents", "handoff", agentId] as const,
-  capabilities: () => ["agents", "capabilities"] as const,
 };
-
-/** What kinds of coworker this deployment can create. */
-export type AgentCapabilities = {
-  /** Whether a coworker can run on the deployment's own Bot, with no endpoint of its own. */
-  builtInAvailable: boolean;
-};
-
-export function agentCapabilitiesQueryOptions() {
-  return queryOptions({
-    queryKey: agentKeys.capabilities(),
-    queryFn: (): Promise<AgentCapabilities> =>
-      client("/api/agents/capabilities", "capabilities", {
-        fallback: "无法加载此部署支持的内容",
-      }),
-    // Deployment configuration, not data: it cannot change without the server restarting.
-    staleTime: Number.POSITIVE_INFINITY,
-  });
-}
 
 /** Which Bots one Bot may hand work to, and whether this deployment lets it. */
-export type HandoffGrants = {
+type HandoffGrants = {
   /**
    * Whether the capability is switched on at all.
    *
@@ -183,7 +164,7 @@ export function agentHandoffQueryOptions(agentId: string) {
 }
 
 /** What the server said when it tried the endpoint. */
-export type ConnectionVerdict =
+type ConnectionVerdict =
   | { ok: true; events: string[] }
   | { ok: false; reason: string };
 

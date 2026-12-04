@@ -480,17 +480,6 @@ export type RuntimeInstanceSpec = {
   env: Record<string, string>;
 };
 
-/** 节点侧探活 / 登录 / 登出所需的实例规格（完整 RuntimeInstanceSpec 天然兼容）。 */
-export type RuntimeInstanceProbeSpec = {
-  id?: string;
-  slug?: string;
-  name?: string;
-  driver: AgentDriverKind;
-  config?: AgentDriverConfig;
-  /** 仅服务端在派发任务、探活或登录时解密填入，绝不回传前端 */
-  env?: Record<string, string>;
-};
-
 export const BOT_AGENT_GRANT_MODES = ["all", "selected", "none"] as const;
 export type BotAgentGrantMode = (typeof BOT_AGENT_GRANT_MODES)[number];
 
@@ -670,7 +659,3 @@ export function agentToolName(slug: string): string {
     .replace(/[^a-z0-9_]/g, "");
   return `agent_${safe || "instance"}`;
 }
-
-export type SubagentInvocationMode = "wait" | "async";
-
-export const SUBAGENT_DIRECT_META_PREFIX = "⟦chisabot:subagent-target:";

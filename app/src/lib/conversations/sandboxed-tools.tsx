@@ -5,11 +5,12 @@ import { ToolLine } from "@/components/channels/tool-line";
 import { RefusedCard } from "@/components/gallery/refused";
 import { useRenderTool } from "@/lib/chat/renderers";
 import { SandboxSurface } from "@/lib/chat/sandbox-surface";
-import {
-  agentComponentsQueryOptions,
-  type GrantedComponent,
-} from "@/lib/components/queries";
+import { agentComponentsQueryOptions } from "@/lib/components/queries";
 import { useDeclaredBotId } from "@/lib/conversations/active-bot";
+import {
+  AGENT_COMPONENTS_POLL_MS,
+  selectGrantedComponentNames,
+} from "@/lib/conversations/gallery-tools";
 import { useBotOnScreen, useKeptVisibility } from "@/lib/kept-visible";
 import {
   type PublishedSandboxed,
@@ -21,7 +22,6 @@ import {
 } from "../../../../shared/component-markers";
 
 const PUBLISHED_SANDBOXED_POLL_MS = 30_000;
-const AGENT_COMPONENTS_POLL_MS = 45_000;
 
 /**
  * Browser-authored components use the same component grants as compiled gallery components, but
@@ -44,8 +44,9 @@ export function SandboxedTools() {
         : false,
     refetchIntervalInBackground: false,
   });
-  const { data: granted } = useQuery({
+  const { data: grantedNames } = useQuery({
     ...agentComponentsQueryOptions(declared),
+    select: selectGrantedComponentNames,
     refetchInterval: () =>
       visibility.get() && declaredOnScreenRef.current
         ? AGENT_COMPONENTS_POLL_MS
@@ -53,29 +54,31 @@ export function SandboxedTools() {
     refetchIntervalInBackground: false,
   });
 
-  const held = useMemo(
-    () =>
-      new Map(
-        (granted ?? []).map((component: GrantedComponent) => [
-          component.name,
-          component.description,
-        ]),
-      ),
-    [granted],
-  );
+  const held = useMemo(() => new Set(grantedNames ?? []), [grantedNames]);
 
+  if (!published || published.length === 0) return null;
+  return <SandboxedToolList held={held} published={published} />;
+}
+
+const SandboxedToolList = memo(function SandboxedToolList({
+  published,
+  held,
+}: {
+  published: PublishedSandboxed[];
+  held: ReadonlySet<string>;
+}) {
   return (
     <>
-      {(published ?? []).map((component) => (
+      {published.map((component) => (
         <SandboxedTool
           component={component}
-          description={held.get(component.name)}
+          isHeld={held.has(component.name)}
           key={component.name}
         />
       ))}
     </>
   );
-}
+});
 
 const parametersCache = new WeakMap<Record<string, unknown>, z.ZodObject>();
 
@@ -100,12 +103,11 @@ function parametersFor(schema: Record<string, unknown>) {
 
 const SandboxedTool = memo(function SandboxedTool({
   component,
-  description,
+  isHeld,
 }: {
   component: PublishedSandboxed;
-  description: string | undefined;
+  isHeld: boolean;
 }) {
-  const isHeld = description !== undefined;
   const parameters = useMemo(
     () => parametersFor(component.argumentSchema),
     [component.argumentSchema],
@@ -142,6 +144,7 @@ const SandboxedTool = memo(function SandboxedTool({
         return <ToolLine label={"绘制"} detail={component.name} running />;
       }
 
+      const serializedArgs = JSON.stringify(props.args ?? {});
       return (
         <div className="my-2">
           <SandboxSurface
@@ -150,11 +153,11 @@ const SandboxedTool = memo(function SandboxedTool({
               cssComplete: true,
               html: [component.html],
               htmlComplete: true,
-              jsFunctions: `window.__args = ${JSON.stringify(props.args ?? {})};\n${component.jsFunctions}`,
+              jsFunctions: `window.__args = ${serializedArgs};\n${component.jsFunctions}`,
               jsFunctionsComplete: true,
               generating: false,
             }}
-            key={JSON.stringify(props.args ?? {})}
+            key={serializedArgs}
           />
         </div>
       );
