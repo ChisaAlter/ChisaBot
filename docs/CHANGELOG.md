@@ -1,10 +1,16 @@
 ## Unreleased
 
+## 0.1.213 — 2026-12-04
+
+全端版本 `0.1.213`，Android `versionCode 393`（继续保持 `minSdk = 26` NSH 原生聊天入口与 Release 三架构 ABI 分包）：合并 PR #678–#681，涵盖任务中心主动治理门与暂缓观察/晨报摘要（CB-161，PR #681，DESIGN §165）、全端首屏减负与性能优化及网关角色防回滚同步（PR #679）、桌面窗口边界/预览容错/状态直驱/后台任务仓库治理（PR #678，DESIGN §164）以及 `dompurify` `3.5.0` 升级（PR #680）。无手工数据库迁移（5 张任务中心主动治理表开机 `ensure()` 懒建表初始化）；PC 安装外壳指纹 `7314f9105596bec5` 保持不变（Windows 原地自动更新，无需重装），客户端代码指纹更新为 `c930e64b6fca8d80`。
+
 - **任务中心主动治理门、暂缓观察与晨报主动摘要（CB-161，PR #681，分支 `feat/task-center-proactive-gate`，DESIGN §165）**：新增 `chisabot_task_center_{suppressions,budget_policies,budget_usage,triage_log,watch_items}` 5 张开机懒建表（`ensure()` 自动初始化，无需手工迁移）与 `/api/task-center/{tasks/:id/dismiss,suppressions,budget,watch-items}` 路由；不拦截手动 `createTask`；每日晨报新增平滑降级的「主动发现与关注」小节；PC 安装外壳指纹 `7314f9105596bec5` 不变（Windows 原地自动更新，无需重装），客户端代码指纹随内嵌网页与共享契约更新为 `c930e64b6fca8d80`；Android 无需重装（本地个人会话采集后置）。
 
-- **全端首屏减负、运行时性能优化、无用代码清理与网关/热路径安全加固。** 将模型选择器弹层、登录头像动画台、窗口角控与富预览重型组件移出首屏入口包，移除 4 项零引用前端依赖并清理死代码；消灭聊天/切换/滚动热路径同步 `RecalcStyle` 与 `MutationObserver` 回流，隐藏 `kept-page` 停轮询，为 `lazyDialog`/`lazyPart` 区分过期分包终态与瞬态重试；落地跨进程可持久化 `gateway-role-sync` 防回滚同步、`VerifiedConversationContext` 请求级上下文与 `ChisaBench` 多项热路径优化，并补齐 `perf/{summary,jank}.mjs` CLI 解析与流式一致性严格门禁。零新增数据库迁移；PC 安装外壳指纹 `7314f9105596bec5` 不变（Windows 原地自动更新），客户端代码指纹更新为 `956ad00e9792a885`。
+- **全端首屏减负、运行时性能优化、无用代码清理与网关/热路径安全加固（PR #679）**：将模型选择器弹层、登录头像动画台、窗口角控与富预览重型组件移出首屏入口包，移除 4 项零引用前端依赖并清理死代码；消灭聊天/切换/滚动热路径同步 `RecalcStyle` 与 `MutationObserver` 回流，隐藏 `kept-page` 停轮询，为 `lazyDialog`/`lazyPart` 区分过期分包终态与瞬态重试；落地跨进程可持久化 `gateway-role-sync` 防回滚同步、`VerifiedConversationContext` 请求级上下文与 `ChisaBench` 多项热路径优化，并补齐 `perf/{summary,jank}.mjs` CLI 解析与流式一致性严格门禁。零新增数据库迁移；PC 安装外壳指纹 `7314f9105596bec5` 不变（Windows 原地自动更新），客户端代码指纹更新为 `956ad00e9792a885`。
 
-- **桌面端窗口边界、预览重试与下载流量保护、状态直驱渲染、前后端信号真源及后台任务仓库治理（DESIGN.md §164）。** 收口 PC `attachChatWindowBoundsTracker` 与 macOS 异步退场恢复锁，补齐 `pc:update-progress` 节流推送并在离开下载态或收到连接状态时清理速率与空载荷；保留 `PdfPageCanvas` 失败节点支持缩放原位重试及深色主题高对比度提示，统一 `downloadFileBlob` 字节上限取消 `docx` 超限读取；用 `ModelPickerOpenRequestContext`、`dock-prefs.ts` 与模块级 `ChatFileTools` 渲染器替换 DOM 点击桥接并修复不可管理态残留；抽离 `shared/channel-signals.ts` 并精细失效确认请求缓存；拆分 `server/src/workers/{types,repository,tools,service}.ts`，改用单次原子 `claimQueued` 与 `recoveryProbing` 互斥探测并抽出 `workers-lifecycle.test.ts`；新增 `maintenance-hygiene-guards.test.ts` 与 `app/src/hooks/` 文件白名单守护并同步 `desktop-performance-guardrails.md` 与 `AGENTS.md` §7。零新增数据库迁移；PC 安装外壳指纹 `7314f9105596bec5` 不变（Windows 原地自动更新），客户端代码指纹更新为 `4ec1b4d572271a9c`。
+- **桌面端窗口边界、预览重试与下载流量保护、状态直驱渲染、前后端信号真源及后台任务仓库治理（PR #678，DESIGN.md §164）**：收口 PC `attachChatWindowBoundsTracker` 与 macOS 异步退场恢复锁，补齐 `pc:update-progress` 节流推送并在离开下载态或收到连接状态时清理速率与空载荷；保留 `PdfPageCanvas` 失败节点支持缩放原位重试及深色主题高对比度提示，统一 `downloadFileBlob` 字节上限取消 `docx` 超限读取；用 `ModelPickerOpenRequestContext`、`dock-prefs.ts` 与模块级 `ChatFileTools` 渲染器替换 DOM 点击桥接并修复不可管理态残留；抽离 `shared/channel-signals.ts` 并精细失效确认请求缓存；拆分 `server/src/workers/{types,repository,tools,service}.ts`，改用单次原子 `claimQueued` 与 `recoveryProbing` 互斥探测并抽出 `workers-lifecycle.test.ts`；新增 `maintenance-hygiene-guards.test.ts` 与 `app/src/hooks/` 文件白名单守护并同步 `desktop-performance-guardrails.md` 与 `AGENTS.md` §7。零新增数据库迁移；PC 安装外壳指纹 `7314f9105596bec5` 不变（Windows 原地自动更新），客户端代码指纹更新为 `4ec1b4d572271a9c`。
+
+- **依赖安全更新（PR #680）**：升级 `app` 依赖 `dompurify` 至 `3.5.0` 并同步刷新 `bun.lock`。
 
 ## 0.1.212 — 2026-12-03
 
