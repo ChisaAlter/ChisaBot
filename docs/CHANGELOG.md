@@ -1,7 +1,11 @@
 ## Unreleased
 
-- **左边栏一体化整卡与收起态顶栏融合浮岛（`sidebar-island.tsx` · `mini-rail.css` · `app-sidebar.tsx` · `section-rail.tsx` · `account-menu.tsx` · `glass-topbar.tsx` · `roster-toggle.tsx` · `styles.css` · DESIGN §167）**：展开态收敛为贴顶一体单卡（集成品牌字标/折叠钮、统一无框内嵌检索槽及底部发丝线 `<AccountDock />`），收起态改为顶栏融合浮岛与 `reduceSidebarPeek` 三态快速切换抽屉；全部 Tooltip 改为朝下防遮挡，并同步 macOS 避让、手机抽屉留距与门禁测试。零新增数据库迁移。
-- **全量设置与管理台架构及界面重设计（`settings-primitives.tsx` · `tab-hash.ts` · 全部 `settings/*` 与 `admin/*` · DESIGN §166）**：收敛全量设置与后台管理页面为 `PageRows`/`Item`/`SettingsRow` + `SettingsTabs`/`SettingsDialog`/`StatusPill`/`SecretInput` 统一体系，清除历史 `.magpie-badge*` / `.device-cap-chip*` / `.mem-card` / `.im-*` 类名与平铺长表单，修复 390px 模型标签裁字与配额周期空值防护，并补齐各波次 UI 与表单门禁回归。零新增数据库迁移。
+## 0.1.215 — 2026-12-05
+
+全端版本 `0.1.215`，Android `versionCode 395`（继续保持 `minSdk = 26` NSH 原生聊天入口与 Release 三架构 ABI 分包）：合并 PR #684–#685（同步随客户端推送 `0.1.214` / PR #683 修复），包含左边栏一体化整卡与收起态顶栏融合浮岛（PR #685，DESIGN §167）以及全量设置与管理台架构及界面重设计（PR #684，DESIGN §166）。零新增数据库迁移；PC 安装外壳指纹 `7314f9105596bec5` 保持不变（Windows 原地自动更新，无需重装），客户端代码指纹更新为 `4e6c817c85d9064a`。
+
+- **左边栏一体化整卡与收起态顶栏融合浮岛（PR #685，`sidebar-island.tsx` · `mini-rail.css` · `app-sidebar.tsx` · `section-rail.tsx` · `account-menu.tsx` · `glass-topbar.tsx` · `roster-toggle.tsx` · `styles.css` · DESIGN §167）**：展开态收敛为贴顶一体单卡（集成品牌字标/折叠钮、统一无框内嵌检索槽及底部发丝线 `<AccountDock />`），收起态改为顶栏融合浮岛与 `reduceSidebarPeek` 三态快速切换抽屉；全部 Tooltip 改为朝下防遮挡，并同步 macOS 避让、手机抽屉留距与门禁测试。零新增数据库迁移。
+- **全量设置与管理台架构及界面重设计（PR #684，`settings-primitives.tsx` · `tab-hash.ts` · 全部 `settings/*` 与 `admin/*` · DESIGN §166）**：收敛全量设置与后台管理页面为 `PageRows`/`Item`/`SettingsRow` + `SettingsTabs`/`SettingsDialog`/`StatusPill`/`SecretInput` 统一体系，清除历史 `.magpie-badge*` / `.device-cap-chip*` / `.mem-card` / `.im-*` 类名与平铺长表单，修复 390px 模型标签裁字与配额周期空值防护，并补齐各波次 UI 与表单门禁回归。零新增数据库迁移。
 
 ## 0.1.214 — 2026-12-04
 
