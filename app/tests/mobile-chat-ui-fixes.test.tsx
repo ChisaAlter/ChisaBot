@@ -83,10 +83,14 @@ test("问题 2：手机窄屏输入框工具栏允许整齐换行且模型药丸
 
 test("问题 3：手机端开启触控路由预加载、轻量无位移切页与合成层优化", () => {
   expect(sectionRailTsx).toContain("useRouter");
-  expect(sectionRailTsx).toMatch(/onPointerDown=\{\(\) => void router\.preloadRoute/);
-  expect(accountMenuTsx).toContain('router.preloadRoute({ to: "/approvals" })');
-  expect(accountMenuTsx).toContain(
-    'router.preloadRoute({ to: "/settings/schedules" })',
+  expect(sectionRailTsx).toMatch(
+    /onPointerDown=\{\(\) => void router\.preloadRoute/,
+  );
+  expect(accountMenuTsx).toMatch(
+    /router\s*\.\s*preloadRoute\(\{\s*to:\s*"\/approvals"\s*\}\)/,
+  );
+  expect(accountMenuTsx).toMatch(
+    /router\s*\.\s*preloadRoute\(\{\s*to:\s*"\/settings\/schedules"\s*\}\)/,
   );
 
   expect(css).toMatch(

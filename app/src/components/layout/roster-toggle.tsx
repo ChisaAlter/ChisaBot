@@ -62,11 +62,7 @@ export function RosterToggle({
     ? IconLayoutSidebarLeftCollapse
     : IconLayoutSidebarLeftExpand;
   return (
-    <ToggleTip
-      keys={MOD_LABEL}
-      label={label}
-      side={expanded ? "bottom" : "right"}
-    >
+    <ToggleTip keys={MOD_LABEL} label={label} side="bottom">
       <button
         aria-controls={ROSTER_ID}
         aria-expanded={expanded}

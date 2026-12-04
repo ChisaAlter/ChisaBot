@@ -87,10 +87,8 @@ export function GlassAvatar({
 export type ShellScope = "app" | "settings" | "admin";
 
 /**
- * 顶栏：电脑上只有左上角的品牌文字（ChisaBot）和 PC 无边框窗口的 — □ ✕。
- *
- * 电脑与手机的身份入口统一只在左栏最底下的账号卡（手机抽屉底部同样是 `AccountCard`，不在右上角重复画头像）；
- * 搜索会话在左栏卡片顶部；左栏开关在左栏卡片右上角（收起时在 80px 列顶），和右栏「面板」开关对称（#374 回退，DESIGN.md §9.1）。
+ * 顶栏：桌面端在有左栏时把品牌字标交给左栏顶头 / 收起浮岛，顶栏仅保留居中忙碌条与 PC 窗口按钮；
+ * 无左栏页面保留左上角品牌字标兜底。
  * 手机顶栏：左 ☰ 打开抽屉（有待处理审批 / 问题 / 确认时带红点）｜ 右 搜索按钮（打开抽屉并聚焦抽屉顶部的搜索框）。
  */
 /**
@@ -166,18 +164,22 @@ export function GlassTopBar({ scope = "app" }: { scope?: ShellScope }) {
             <IconMenu2 className="hk-circle-ico" />
             <MobileDrawerPendingDot />
           </button>
-        ) : (
-          <span className="glass-brand">
-            <BrandMark />
-          </span>
-        )}
-        {PROTO_PREVIEW && !mobile && !simpleMode ? (
-          <span
-            className="proto-badge"
-            title={"这是独立的原型沙箱，使用线上数据的副本；改动不会影响线上。"}
-          >
-            {"原型预览"}
-          </span>
+        ) : !sidebar ? (
+          <>
+            <span className="glass-brand">
+              <BrandMark />
+            </span>
+            {PROTO_PREVIEW && !simpleMode ? (
+              <span
+                className="proto-badge"
+                title={
+                  "这是独立的原型沙箱，使用线上数据的副本；改动不会影响线上。"
+                }
+              >
+                {"原型预览"}
+              </span>
+            ) : null}
+          </>
         ) : null}
       </div>
       <div className="glass-topbar-mid absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2">

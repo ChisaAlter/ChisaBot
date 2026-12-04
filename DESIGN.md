@@ -172,6 +172,7 @@
 | [164](#164-深度体验治理pc-窗口边界状态直驱渲染与仓库解耦守护2026-12-04)                                              | PC 窗口边界与异步小窗保护、预览重试流控、状态直驱选模与 Dock 缓存、前后端信号共享、后台任务仓库拆分及维护守护     | 2026-12-04                                                                 |
 | [165](#165-任务中心主动治理门暂缓观察与晨报摘要2026-12-04cb-161)                                               | 任务中心主动治理门、暂缓观察与晨报摘要：沉默权研判、反馈静音、预算上限、Watch Items、晨报摘要与本地会话后置说明    | 2026-12-04，CB-161                                                         |
 | [166](#166-全量设置与管理台架构及界面重设计2026-12-04)                                                     | 全量设置与管理台架构与界面重设计：统一 `PageRows`/`Item`/`SettingsRow` 规范、模型 4-Tab 收敛、常驻弹窗、统一原语与废除类清零 | 2026-12-04                                                                 |
+| [167](#167-左边栏一体化整卡与收起态顶栏融合浮岛2026-12-04)                                                 | 左边栏一体化整卡与收起态顶栏融合浮岛：展开单卡统一顶栏/无框检索/底停靠账号、收起 `0px` 浮岛胶囊与快速切换状态机 | 2026-12-04                                                                 |
 
 ## 0. 总原则
 
@@ -3483,3 +3484,16 @@ PG 全链路（建表幂等 / append / list / prune）。设置搜索锚点契�
   - **设备、IM 与连接配置（Wave 5）**：在 `/settings/im` 0 条连接时常驻保留 `im.im-connections` 锚点；迁移 `im`、`vault`、`github-connection`、`connected-accounts`、`saved-logins` 与 `personal-sources`（4 卡片与 4 弹窗统一走 `PageRows`/`SettingsDialog`/`SecretInput`/`Select`）；重构 `devices` 列表与 `$deviceId` 标签页（迁至 `SettingsTabs` + `PageRows`/`SettingsRow`/`StatusPill`）；升级 `plugins` 自定义 MCP 弹窗、`directory`、`execution-node-panel`、`admin/computers` 与 `agent-providers-page`。
   - **系统管理与分享工作台（Wave 6）**：完成 `admin/accounts`（成员行与 4 弹窗）、`admin-quota-section`、`settings/share`、`sharing-workbench`（shadcn `<Select>` 与 `SettingsTabs`）、`admin/boundaries`、`admin/audit`（5 筛选迁至 `SettingsTabs`）及 `admin/components` 错误卡片与列表统一改造。
 - **门禁、查找锚点与实机视觉验收**：全仓 `settings-find-anchors` 锚点与 `no-raw-fetch` / `no-raw-use-effect` / `biome` / `typecheck` / `docs-truth-guards` / `test:app` 全部验证通过，并基于真实 `app/dist` 构建产物在独立临时目录通过真实 Chromium 双视口（桌面 `1440×900` 浅/深色、移动 `390×844` 深色）交互与截图审查，确认零控制台报错与零横向溢出。
+
+---
+
+## 167. 左边栏一体化整卡与收起态顶栏融合浮岛（2026-12-04）
+
+问题：此前左边栏展开态拆成三块分离控件（顶栏漂浮的 `BrandMark`、圆角 `.glass-side-card` 与底部独立 `.acct-card`），搜索框/新建钮/折叠钮边框混杂且 `+` 钮右侧 Tooltip 易遮挡折叠键；收起态在顶栏品牌下方单独悬着一颗折叠钮与旧 64px 竖列，与顶栏脱离且缺少高效切机器人入口。
+
+- **展开态整卡一体化（`app-sidebar.tsx`、`section-rail.tsx`、`account-menu.tsx`、`glass-topbar.tsx`、`styles.css`）**：
+  - **独立贴顶单卡**：桌面端 `.glass-sidebar-container` 从 `top: 0` 起算（`height: 100svh; z-index: 32`，macOS `darwin` 为红绿灯保留 `40px` 顶让位），将品牌字标与 `<RosterToggle />` 收进整卡顶行 `.side-brand-head`；顶部顶栏存在侧栏时不再重复渲染桌面 `<BrandMark />`（通过 `.glass-topbar-start:empty` 保持三列网格中心稳定，无侧栏页面保留顶栏兜底）。
+  - **无框内嵌检索与底停靠账号**：`.glass-side-card` 内统一将 `.side-search` 与 `.glass-list-add` 设为无边内嵌槽（`--surface-border: transparent`，高对比与实色材质由 `perf-noblur.css` 保留显性边框），`+` 钮与折叠钮的提示统一朝下弹出（`side="bottom"`）；移除独立 `.acct-card`，改由同一整卡底部发丝线分隔的 `<AccountDock />`（`.side-acct-dock`）承担，使用虚实结合锚点将菜单对齐卡边在停靠区上方弹出。
+- **收起态顶栏融合浮岛与快速切换抽屉（`sidebar-island.tsx`、`mini-rail.css`、`roster-toggle.tsx`）**：
+  - **零横向占位浮岛胶囊**：收起态 `[data-collapsible="icon"]` 保持 `sidebar-gap: 0px` 让对话居正中，左上浮岛 `.glass-mini-island[data-surface="panel"]` 与顶栏垂直中心对齐（`40px` 高），集成 `<BrandMark />`、分隔线、`<RosterToggle />`、快捷操作（搜索/新建或分区切换）与当前对象快速切换触发钮。
+  - **单一闭集状态机**：通过 `reduceSidebarPeek` 建模 `SidebarPeekState`（`"closed" | "hover-open" | "pinned-open"`）与 `POINTER_ENTER` / `POINTER_LEAVE_TIMEOUT` / `TOGGLE_CLICK` / `DISMISS` 事件，悬停抽屉 `.glass-mini-peek[data-surface="elevated"]` 在关闭态加 `inert` 与 `data-state="closed"` 剥离模糊与聚焦；移出设 `140ms` 延迟并靠 `::before` 桥接胶囊缝隙，期间若行菜单、弹窗或账号菜单打开则自动升格为 `pinned-open`；支持外部 `pointerdown`（放行 Base UI Portal 弹层）与非输入法 `Escape` 关闭。

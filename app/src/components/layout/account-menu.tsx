@@ -13,7 +13,15 @@ import {
 } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useRouter } from "@tanstack/react-router";
-import { type ReactNode, type RefObject, useRef, useState } from "react";
+import {
+  type ComponentProps,
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { GlassAvatar } from "@/components/layout/glass-topbar";
 import { useOpenTaskCenter } from "@/components/task-center/task-center-provider";
 import { useTheme } from "@/components/theme-provider";
@@ -29,7 +37,12 @@ import {
 import { useOptionalSidebar } from "@/components/ui/sidebar";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
+import { useExternalConnection } from "@/hooks";
 import { signOutMutationOptions } from "@/lib/auth/mutations";
 import { currentUserQueryOptions } from "@/lib/auth/queries";
 import { usePendingActionCount } from "@/lib/pending-actions";
@@ -59,21 +72,27 @@ function nextAppearanceMode(mode: AppearanceMode): AppearanceMode {
   return "system";
 }
 
+type AccountAnchor = ComponentProps<typeof DropdownMenuContent>["anchor"];
 
 /**
- * 账号（DESIGN-v4）：左栏最底下一张小玻璃卡 —— 头像 + 名字，点开账号菜单（向上弹出）。
- * 聊天、偏好设置、管理后台三个区域都在同一个位置。左栏收起后只剩头像，菜单向右弹出。
+ * 账号入口：左栏底部停靠区（展开整卡底边或收起浮岛快速切换底边），点击弹出账号菜单。
  *
- * 菜单只放「我」的高频入口（DESIGN.md §57 导航收敛）：个人资料 · 设置 · 任务中心 · 定时任务 · 待处理（审批角标）‖ 绑定手机 ‖ 暗色外观 ‖ 退出登录。
- * 版本号、桌面端更新与服务端更新统一收束至「设置 → 版本与更新」，不占用账号卡与账号菜单。
+ * 菜单只放「我」的高频入口（DESIGN.md §57 导航收敛）：个人资料 · 设置 · 任务中心 · 定时任务 · 待处理（审批角标）‖ 绑定手机 ‖ 精简模式 · 外观 ‖ 退出登录。
+ * 版本号、桌面端更新与服务端更新统一收束至「设置 → 版本与更新」，不占用账号入口与账号菜单。
  */
 export function AccountMenu({
   compact = false,
   anchorRef,
+  side,
+  onMenuOpenChange,
+  onNavigate,
 }: {
   compact?: boolean;
-  /** 展开时菜单贴着这张账号卡：左右边与卡片齐平、同宽（DESIGN.md §34.2）。 */
-  anchorRef?: RefObject<HTMLElement | null>;
+  /** 展开时菜单贴着左栏卡片：左右边与卡片齐平、同宽（DESIGN.md §34.2）。 */
+  anchorRef?: AccountAnchor;
+  side?: "top" | "right";
+  onMenuOpenChange?: (open: boolean) => void;
+  onNavigate?: () => void;
 }) {
   const { data: user } = useQuery(currentUserQueryOptions());
   const { mode, setMode } = useTheme();
@@ -86,23 +105,54 @@ export function AccountMenu({
   const simpleMode = useSimpleMode();
   const [open, setOpen] = useState(false);
   const openTaskCenter = useOpenTaskCenter();
+  const resolvedSide = side ?? (compact ? "right" : "top");
 
   /*
    * 点菜单项去别的页（jank P1-6）：菜单立刻收起、不播退出动画，收起那一帧画出来后马上切页——
    * 不再等代码块加载完（菜单打开时、外壳空闲时就已经在预取），也不把整页渲染塞进点击那一下。
    */
   const [leaving, setLeaving] = useState(false);
+  const openRef = useRef(false);
+  const onMenuOpenChangeRef = useRef(onMenuOpenChange);
+  onMenuOpenChangeRef.current = onMenuOpenChange;
+  const setMenuOpen = useCallback(
+    (next: boolean) => {
+      if (next) {
+        setLeaving(false);
+        // 菜单打开时只预取最高频的设置主入口与设置左栏；其余菜单项在悬停/聚焦/按压时按需预取，
+        // 避免一开头像菜单就并发拉起审批/定时任务/弹窗等十余个无关分包拖垮主线程与连接池。
+        void router.preloadRoute({ to: "/settings" }).catch(() => undefined);
+        void import("@/components/settings/settings-sidebar").catch(
+          () => undefined,
+        );
+      }
+      if (openRef.current !== next) {
+        openRef.current = next;
+        onMenuOpenChangeRef.current?.(next);
+      }
+      setOpen(next);
+    },
+    [router],
+  );
+  useExternalConnection(open, () => () => {
+    if (openRef.current) {
+      openRef.current = false;
+      onMenuOpenChangeRef.current?.(false);
+    }
+  });
+
   const go = (to: string) => {
     setLeaving(true);
-    setOpen(false);
+    setMenuOpen(false);
     if (sidebar?.isMobile) sidebar.setOpenMobile(false);
+    onNavigate?.();
     requestAnimationFrame(() => setTimeout(() => void navigate({ to }), 0));
   };
 
   const handleSignOut = async () => {
     if (PROTO_PREVIEW) {
       // 沙箱和线上共用一个登录会话：真的退出会把线上也退掉。
-      setOpen(false);
+      setMenuOpen(false);
       toast.info("原型预览：退出登录已停用（会话与线上共用）");
       return;
     }
@@ -146,34 +196,38 @@ export function AccountMenu({
     <DropdownMenu
       // 非模态（jank P1-6）：不铺全屏遮罩，打开 / 关闭不为它量整页布局。
       modal={false}
-      onOpenChange={(next) => {
-        if (next) {
-          setLeaving(false);
-          // 菜单打开时只预取最高频的设置主入口与设置左栏；其余菜单项在悬停/聚焦/按压时按需预取，
-          // 避免一开头像菜单就并发拉起审批/定时任务/弹窗等十余个无关分包拖垮主线程与连接池。
-          void router.preloadRoute({ to: "/settings" }).catch(() => undefined);
-          void import("@/components/settings/settings-sidebar").catch(() => undefined);
-        }
-        setOpen(next);
-      }}
+      onOpenChange={setMenuOpen}
       open={open}
     >
       {compact ? (
         <Tooltip>
-          <TooltipTrigger render={<DropdownMenuTrigger render={trigger} />}>{triggerBody}</TooltipTrigger>
+          <TooltipTrigger render={<DropdownMenuTrigger render={trigger} />}>
+            {triggerBody}
+          </TooltipTrigger>
           <TooltipContent side={"right"} sideOffset={10}>
             {name || "账号"}
           </TooltipContent>
         </Tooltip>
       ) : (
-        <DropdownMenuTrigger render={trigger}>{triggerBody}</DropdownMenuTrigger>
+        <DropdownMenuTrigger render={trigger}>
+          {triggerBody}
+        </DropdownMenuTrigger>
       )}
       <DropdownMenuContent
-        align={compact ? "end" : "start"}
-        anchor={compact ? undefined : anchorRef}
-        className={cn("glass-pop acct-pop", leaving && "is-leaving", compact ? "w-[264px]" : "is-flush")}
-        side={compact ? "right" : "top"}
-        sideOffset={compact ? 12 : 8}
+        align={resolvedSide === "right" ? "end" : "start"}
+        anchor={anchorRef}
+        className={cn(
+          "glass-pop acct-pop",
+          leaving && "is-leaving",
+          resolvedSide === "right" ? "w-[264px]" : "is-flush",
+        )}
+        collisionPadding={
+          resolvedSide === "right"
+            ? { top: 56, bottom: 16, left: 16, right: 16 }
+            : undefined
+        }
+        side={resolvedSide}
+        sideOffset={8}
       >
         <DropdownMenuGroup>
           <DropdownMenuLabel className="acct-pop-head">
@@ -193,8 +247,9 @@ export function AccountMenu({
             icon={<IconUserCircle className={icon} />}
             label={"个人资料"}
             onClick={() => {
-              setOpen(false);
+              setMenuOpen(false);
               if (sidebar?.isMobile) sidebar.setOpenMobile(false);
+              onNavigate?.();
               openAccountDialog("profile");
             }}
             onPrefetch={() => preloadAccountDialog("profile")}
@@ -204,8 +259,12 @@ export function AccountMenu({
             label={"设置"}
             onClick={() => go("/settings")}
             onPrefetch={() => {
-              void router.preloadRoute({ to: "/settings" }).catch(() => undefined);
-              void import("@/components/settings/settings-sidebar").catch(() => undefined);
+              void router
+                .preloadRoute({ to: "/settings" })
+                .catch(() => undefined);
+              void import("@/components/settings/settings-sidebar").catch(
+                () => undefined,
+              );
             }}
           />
           {!simpleMode ? (
@@ -213,8 +272,9 @@ export function AccountMenu({
               icon={<IconListCheck className={icon} />}
               label={"任务中心"}
               onClick={() => {
-                setOpen(false);
+                setMenuOpen(false);
                 if (sidebar?.isMobile) sidebar.setOpenMobile(false);
+                onNavigate?.();
                 openTaskCenter();
               }}
             />
@@ -224,7 +284,11 @@ export function AccountMenu({
               icon={<IconAlarm className={icon} />}
               label={"定时任务"}
               onClick={() => go("/settings/schedules")}
-              onPrefetch={() => void router.preloadRoute({ to: "/settings/schedules" }).catch(() => undefined)}
+              onPrefetch={() =>
+                void router
+                  .preloadRoute({ to: "/settings/schedules" })
+                  .catch(() => undefined)
+              }
             />
           ) : null}
           {!simpleMode || pending > 0 ? (
@@ -233,7 +297,11 @@ export function AccountMenu({
               icon={<IconInbox className={icon} />}
               label={"待处理"}
               onClick={() => go("/approvals")}
-              onPrefetch={() => void router.preloadRoute({ to: "/approvals" }).catch(() => undefined)}
+              onPrefetch={() =>
+                void router
+                  .preloadRoute({ to: "/approvals" })
+                  .catch(() => undefined)
+              }
             />
           ) : null}
         </DropdownMenuGroup>
@@ -244,8 +312,9 @@ export function AccountMenu({
             icon={<IconQrcode className={icon} />}
             label={"绑定手机"}
             onClick={() => {
-              setOpen(false);
+              setMenuOpen(false);
               if (sidebar?.isMobile) sidebar.setOpenMobile(false);
+              onNavigate?.();
               openAccountDialog("pair-phone");
             }}
             onPrefetch={() => preloadAccountDialog("pair-phone")}
@@ -362,12 +431,48 @@ function Row({
   );
 }
 
-/** 左栏底部的账号卡（展开时）。 */
-export function AccountCard() {
-  const card = useRef<HTMLDivElement>(null);
+/** 左栏与快速切换抽屉底部的账号停靠区。 */
+export function AccountDock({
+  anchorRef,
+  menuSide = "top",
+  onOpenChange,
+  onAction,
+}: {
+  anchorRef?: RefObject<HTMLElement | null>;
+  menuSide?: "top" | "right";
+  onOpenChange?: (open: boolean) => void;
+  onAction?: () => void;
+}) {
+  const dockRef = useRef<HTMLDivElement>(null);
+  const resolvedAnchor = useMemo<AccountAnchor>(
+    () => ({
+      getBoundingClientRect() {
+        const dock = dockRef.current;
+        const xTarget = anchorRef?.current ?? dock;
+        const yTarget = dock ?? anchorRef?.current;
+        if (!xTarget || !yTarget) return new DOMRect();
+        const xr = xTarget.getBoundingClientRect();
+        const yr = yTarget.getBoundingClientRect();
+        return new DOMRect(xr.left, yr.top, xr.width, yr.height);
+      },
+      get contextElement() {
+        return dockRef.current ?? anchorRef?.current ?? undefined;
+      },
+    }),
+    [anchorRef],
+  );
   return (
-    <div className="glass-card acct-card" data-surface="panel" ref={card}>
-      <AccountMenu anchorRef={card} />
+    <div
+      className="side-acct-dock"
+      data-testid="sidebar-account-dock"
+      ref={dockRef}
+    >
+      <AccountMenu
+        anchorRef={resolvedAnchor}
+        onMenuOpenChange={onOpenChange}
+        onNavigate={onAction}
+        side={menuSide}
+      />
     </div>
   );
 }

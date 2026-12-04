@@ -11,8 +11,10 @@ import {
 } from "@tanstack/react-router";
 import type * as React from "react";
 import { memo, useCallback, useRef, useState } from "react";
-import { AccountCard, AccountMenu } from "@/components/layout/account-menu";
+import { AccountDock } from "@/components/layout/account-menu";
+import { BrandMark } from "@/components/layout/brand-mark";
 import { RosterToggle } from "@/components/layout/roster-toggle";
+import { SidebarIsland } from "@/components/layout/sidebar-island";
 import { SmoothCollapse } from "@/components/ui/motion-primitives";
 import {
   Sidebar,
@@ -120,6 +122,8 @@ export function SectionRail({
     (group) => group.collapsible && inGroup(group, pathname),
   );
   const scrollRef = useRef<HTMLDivElement>(null);
+  const cardRef = useRef<HTMLElement>(null);
+  const router = useRouter();
   // 当前页那一行在可视区外（矮屏、组都展开着）时，打开设置先把它滚进来。
   useExternalConnection(pathname || "/", () => {
     // 只滚左栏自己（§98.5）：原生 scrollIntoView 会连藏在下面的聊天一起挪。
@@ -132,73 +136,69 @@ export function SectionRail({
   if (collapsed) {
     return (
       <Sidebar collapsible="icon" variant="floating" {...props}>
-        <nav
-          aria-label={ariaLabel}
-          className="glass-mini"
-          id="chisabot-bot-list"
-        >
-          <div className="glass-mini-home" data-surface="control">
-            <RosterToggle className="glass-mini-toggle" scope={scope} />
-          </div>
-          <div className="glass-card glass-mini-card" data-surface="panel">
-            <span aria-hidden className="glass-mini-div" />
-            <div className="glass-mini-scroll">
-              {groups.map((group, gi) => (
-                <div className="rail-mini-group" key={group.label ?? gi}>
-                  {gi > 0 ? (
-                    <span aria-hidden className="rail-mini-sep" />
-                  ) : null}
-                  {group.items.map((item) => (
-                    <RailTip key={item.title} label={item.title}>
-                      {item.href ? (
-                        <a
-                          aria-label={item.title}
-                          className="glass-mini-bot rail-mini-item"
-                          href={item.href}
-                          rel="noopener noreferrer"
-                          target="_blank"
-                        >
-                          <item.icon className="size-[18px]" />
-                        </a>
-                      ) : (
-                        <Link
-                          {...item.linkOptions}
-                          activeOptions={{ exact: item.exact ?? false }}
-                          activeProps={{ className: "is-on" }}
-                          aria-label={item.title}
-                          className="glass-mini-bot rail-mini-item"
-                        >
-                          <item.icon className="size-[18px]" />
-                        </Link>
-                      )}
-                    </RailTip>
-                  ))}
-                </div>
-              ))}
-            </div>
-            {footerLink ? (
-              <>
-                <span aria-hidden className="glass-mini-div" />
-                <div className="glass-mini-links">
-                  <RailTip label={footerLink.label}>
+        <SidebarIsland
+          actions={
+            footerLink ? (
+              <Tooltip>
+                <TooltipTrigger
+                  render={
                     <Link
                       aria-label={footerLink.label}
-                      className="glass-mini-link"
+                      className="glass-mini-act"
+                      onPointerDown={() =>
+                        void router
+                          .preloadRoute({
+                            to: footerLink.to,
+                            search: footerLink.search as never,
+                          } as never)
+                          .catch(() => undefined)
+                      }
                       search={footerLink.search as never}
                       to={footerLink.to}
-                    >
-                      <footerLink.icon className="size-[18px]" />
-                    </Link>
-                  </RailTip>
+                    />
+                  }
+                >
+                  <footerLink.icon className="size-[18px]" />
+                </TooltipTrigger>
+                <TooltipContent side="bottom" sideOffset={8}>
+                  {footerLink.label}
+                </TooltipContent>
+              </Tooltip>
+            ) : undefined
+          }
+          ariaLabel={ariaLabel}
+          peekContent={({ closePeek }) => (
+            <>
+              {groups.map((group, gi) => (
+                <div
+                  className={cn("rail-group", gi > 0 && "mt-2")}
+                  key={group.label ?? gi}
+                >
+                  {group.label ? (
+                    <div className="glass-sec">
+                      <span>{group.label}</span>
+                    </div>
+                  ) : null}
+                  <div className="rail-list">
+                    {group.items.map((item) => (
+                      <NavRow
+                        item={item}
+                        key={item.title}
+                        onSelect={closePeek}
+                      />
+                    ))}
+                  </div>
                 </div>
-              </>
-            ) : null}
-            <span aria-hidden className="glass-mini-div" />
-            <div className="glass-mini-foot">
-              <AccountMenu compact />
-            </div>
-          </div>
-        </nav>
+              ))}
+              <RailFooter link={footerLink} onSelect={closePeek} />
+            </>
+          )}
+          peekTitle={title}
+          peekTriggerContent={
+            <span className="glass-mini-peek-name">{title}</span>
+          }
+          scope={scope}
+        />
       </Sidebar>
     );
   }
@@ -206,19 +206,23 @@ export function SectionRail({
   return (
     <Sidebar collapsible="icon" variant="floating" {...props}>
       <SidebarContent
-        className="glass-side-full gap-3 overflow-hidden"
+        className="glass-side-full overflow-hidden"
         id="chisabot-bot-list"
       >
         <nav
           aria-label={ariaLabel}
           className="glass-card glass-side-card min-h-0 flex-1"
           data-surface="panel"
+          ref={cardRef}
         >
-          {/* DESIGN-v3 §6.1：没有「返回应用」胶囊（顶栏主导航就是回去的路），卡片顶部是区域名。 */}
-          <div className="rail-title rail-title-row">
-            <span className="rail-title-text">{title}</span>
+          <div className="side-brand-head">
+            <span className="glass-brand">
+              <BrandMark />
+            </span>
             <RosterToggle scope={scope} />
           </div>
+          {/* DESIGN-v3 §6.1：没有「返回应用」胶囊（顶栏主导航就是回去的路），卡片顶部是区域名。 */}
+          <div className="rail-title">{title}</div>
           {header}
           <div className="glass-side-scroll rail-scroll" ref={scrollRef}>
             <div className="ch-view-enter" key={body ? "search" : "groups"}>
@@ -254,9 +258,8 @@ export function SectionRail({
             </div>
           </div>
           <RailFooter link={footerLink} />
+          <AccountDock anchorRef={cardRef} />
         </nav>
-        {/* DESIGN-v4：账号在每个区域都在左栏最底下同一个位置。 */}
-        <AccountCard />
       </SidebarContent>
       <SidebarRail />
     </Sidebar>
@@ -328,9 +331,19 @@ const CollapsibleGroup = memo(function CollapsibleGroup({
   );
 });
 
-const NavRow = memo(function NavRow({ item }: { item: RailItem }) {
+const NavRow = memo(function NavRow({
+  item,
+  onSelect,
+}: {
+  item: RailItem;
+  onSelect?: () => void;
+}) {
   const closeDrawer = useCloseMobileDrawer();
   const router = useRouter();
+  const handleSelect = () => {
+    closeDrawer();
+    onSelect?.();
+  };
   const body = (
     <>
       <span className="nav-row-ico">
@@ -348,7 +361,7 @@ const NavRow = memo(function NavRow({ item }: { item: RailItem }) {
       <a
         className="nav-row"
         href={item.href}
-        onClick={closeDrawer}
+        onClick={handleSelect}
         rel="noopener noreferrer"
         target="_blank"
       >
@@ -363,7 +376,7 @@ const NavRow = memo(function NavRow({ item }: { item: RailItem }) {
       activeOptions={{ exact: item.exact ?? false }}
       activeProps={{ className: "is-on" }}
       className="nav-row"
-      onClick={closeDrawer}
+      onClick={handleSelect}
       onPointerDown={() => void router.preloadRoute(opts).catch(() => {})}
     >
       {body}
@@ -371,12 +384,9 @@ const NavRow = memo(function NavRow({ item }: { item: RailItem }) {
   );
 });
 
-/**
- * 卡片底部只留一条「切换到另一个区域」（偏好设置 ⇄ 管理后台，只有管理员有）。账号在卡片下面单独的账号卡里
- * （DESIGN-v4，三个区域同一位置）。
- */
 const RailFooter = memo(function RailFooter({
   link,
+  onSelect,
 }: {
   link?: {
     label: string;
@@ -384,13 +394,19 @@ const RailFooter = memo(function RailFooter({
     search?: Record<string, unknown>;
     icon: React.ComponentType<{ className?: string }>;
   };
+  onSelect?: () => void;
 }) {
+  const closeDrawer = useCloseMobileDrawer();
   const router = useRouter();
   if (!link) return null;
   return (
     <div className="rail-foot">
       <Link
         className="rail-switch"
+        onClick={() => {
+          closeDrawer();
+          onSelect?.();
+        }}
         onPointerDown={() =>
           void router
             .preloadRoute({
@@ -409,23 +425,6 @@ const RailFooter = memo(function RailFooter({
     </div>
   );
 });
-
-function RailTip({
-  label,
-  children,
-}: {
-  label: string;
-  children: React.ReactElement;
-}) {
-  return (
-    <Tooltip>
-      <TooltipTrigger render={children} />
-      <TooltipContent side="right" sideOffset={10}>
-        {label}
-      </TooltipContent>
-    </Tooltip>
-  );
-}
 
 /** 行是否（部分）在滚动容器的可视区之外。 */
 export function rowOutOfView(row: HTMLElement, box: HTMLElement): boolean {

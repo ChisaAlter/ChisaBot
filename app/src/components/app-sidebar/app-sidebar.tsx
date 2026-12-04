@@ -26,10 +26,14 @@ import {
 } from "@/components/agents/bot-chat-actions";
 import { LazyBotThreadHistoryDialog } from "@/components/agents/bot-thread-history-lazy";
 import { ChannelAvatar } from "@/components/channels/avatar";
-import { AccountCard, AccountMenu } from "@/components/layout/account-menu";
+import { BrandMark } from "@/components/layout/brand-mark";
+import { AccountDock } from "@/components/layout/account-menu";
 import { RailSidebar, RailSidebarEdge } from "@/components/layout/rail-sidebar";
 import { RosterToggle } from "@/components/layout/roster-toggle";
+import { SidebarIsland } from "@/components/layout/sidebar-island";
 import { SidebarSearchField } from "@/components/layout/sidebar-search-field";
+import { useExternalConnection } from "@/hooks";
+import { PROTO_PREVIEW } from "@/lib/proto-preview";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -197,7 +201,9 @@ export function matchingBots<T extends { name: string; title?: string | null }>(
     return [];
   }
   return bots.filter((bot) =>
-    [bot.name, bot.title].some((field) => field?.toLowerCase().includes(needle)),
+    [bot.name, bot.title].some((field) =>
+      field?.toLowerCase().includes(needle),
+    ),
   );
 }
 
@@ -508,6 +514,8 @@ const BotRow = memo(function BotRow({
   attention,
   onToggleMain,
   canReplaceMain = false,
+  onSelect,
+  onMenuOpenChange,
 }: {
   bot: RosterBot;
   selected: boolean;
@@ -517,6 +525,8 @@ const BotRow = memo(function BotRow({
   onToggleMain: (botId: string, isMain: boolean) => void;
   /** 左栏里还有别的机器人可以接任主机器人。 */
   canReplaceMain?: boolean;
+  onSelect?: () => void;
+  onMenuOpenChange?: (open: boolean) => void;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const simpleMode = useSimpleMode();
@@ -524,6 +534,15 @@ const BotRow = memo(function BotRow({
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [computerOpen, setComputerOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const anyOverlayOpen = menuOpen || deleteOpen || pickerOpen || computerOpen;
+  const onMenuOpenChangeRef = useRef(onMenuOpenChange);
+  onMenuOpenChangeRef.current = onMenuOpenChange;
+  useExternalConnection(anyOverlayOpen, () => {
+    onMenuOpenChangeRef.current?.(true);
+    return () => {
+      onMenuOpenChangeRef.current?.(false);
+    };
+  });
   const handleMenuOpenChange = useCallback((nextOpen: boolean) => {
     if (nextOpen) preloadBotDialogs();
     setMenuOpen(nextOpen);
@@ -551,7 +570,9 @@ const BotRow = memo(function BotRow({
       closeDrawer();
       return;
     }
-    if (!conversation || selected || !isPlainClick(event)) return;
+    if (!isPlainClick(event)) return;
+    onSelect?.();
+    if (!conversation || selected) return;
     event.preventDefault();
     markPendingBot(bot.id);
     const channelId = conversation.channelId;
@@ -675,6 +696,7 @@ const BotRow = memo(function BotRow({
             onComputer={() => setComputerOpen(true)}
             onDelete={() => setDeleteOpen(true)}
             onResume={() => resume.mutate({ agentId: bot.id, paused: false })}
+            onSelect={onSelect}
             onToggleMain={() => onToggleMain(bot.id, main)}
             onTogglePinned={() =>
               togglePinned.mutate({ agentId: bot.id, pinned: !bot.pinned })
@@ -727,6 +749,7 @@ function BotMenuContent({
   onResume,
   onDelete,
   onComputer,
+  onSelect,
 }: {
   bot: RosterBot;
   chat: ReturnType<typeof useBotChat>;
@@ -741,6 +764,7 @@ function BotMenuContent({
   onDelete: () => void;
   /** 「电脑操作…」：账号下关联的设备（所有机器人共用）。null = 不显示（例如隐藏的浏览器机器人）。 */
   onComputer: (() => void) | null;
+  onSelect?: () => void;
 }) {
   const icon = "size-[18px] shrink-0 opacity-80";
   const simpleMode = useSimpleMode();
@@ -750,11 +774,16 @@ function BotMenuContent({
   const anchor = useMemo(
     () =>
       snapAnchor(openTriggerByLabel(`${bot.name} 机器人菜单`), {
-        x: ".glass-side-card, .glass-mini-card",
-        y: ".glass-bot-row, .glass-mini-slot",
+        x: ".glass-side-card, .glass-mini-peek",
+        y: ".glass-bot-row",
       }),
     [bot.name],
   );
+  const closeDrawer = useCloseMobileDrawer();
+  const finishNavigation = useCallback(() => {
+    closeDrawer();
+    onSelect?.();
+  }, [closeDrawer, onSelect]);
   // 面板跟着「当前机器人」走：不是当前的就先进入它应打开的会话（未读优先），再打开面板。
   const openPanels = async () => {
     if (panelBotId !== bot.id) {
@@ -766,13 +795,12 @@ function BotMenuContent({
       else await navigate({ to: "/channel/new", search: { agent: bot.id } });
     }
     showPanels();
-    closeDrawer();
+    finishNavigation();
   };
   // 窄窗口（左栏是抽屉、几乎占满窗口）右边放不下：改成贴着机器人行下方弹出、右边与卡片齐平，菜单留在窗口里（DESIGN.md §36.3）。
   const drawer = Boolean(useOptionalSidebar()?.isMobile);
-  // M3-11：资料 · 历史对话 · 新话题 · 面板会换页或在聊天页上开窗格，做完收起手机抽屉，否则抽屉盖在上面。
-  // 电脑操作… / 设为主 / 更换主 / 恢复运行 / 删除 的对话框挂在机器人行里（抽屉里面），收起抽屉会把它们一起卸掉，所以不关。
-  const closeDrawer = useCloseMobileDrawer();
+  // M3-11：资料 · 历史对话 · 新话题 · 面板会换页或在聊天页上开窗格，做完收起手机抽屉或浮岛快速切换，否则遮在上面。
+  // 电脑操作… / 设为主 / 更换主 / 恢复运行 / 删除 的对话框挂在机器人行里，收起会把它们一起卸掉，所以不关。
   return (
     <DropdownMenuContent
       align={drawer ? "end" : "start"}
@@ -785,7 +813,7 @@ function BotMenuContent({
         className="glass-mi"
         render={
           <Link
-            onClick={closeDrawer}
+            onClick={finishNavigation}
             params={{ agentId: bot.id }}
             to="/bots/$agentId"
           />
@@ -794,9 +822,16 @@ function BotMenuContent({
         <IconUserCircle className={icon} />
         <span className="min-w-0 flex-1">{"机器人资料"}</span>
       </DropdownMenuItem>
-      <BotChatMenuItems agentId={bot.id} chat={chat} onDone={closeDrawer} />
+      <BotChatMenuItems
+        agentId={bot.id}
+        chat={chat}
+        onDone={finishNavigation}
+      />
       {simpleMode ? null : (
-        <DropdownMenuItem className="glass-mi" onClick={() => void openPanels()}>
+        <DropdownMenuItem
+          className="glass-mi"
+          onClick={() => void openPanels()}
+        >
           <IconLayoutDashboard className={icon} />
           <span className="min-w-0 flex-1">
             <span className="block">{"面板"}</span>
@@ -876,7 +911,15 @@ function BotMenuContent({
  * 当前对话的机器人不在列表里（隐藏的机器人，例如浏览器机器人）时，在列表顶部临时给它一行，
  * 这样它的「⋯」和计算机提示仍然够得着。
  */
-function HiddenChatBotRow({ known }: { known: Set<string> }) {
+function HiddenChatBotRow({
+  known,
+  onSelect,
+  onMenuOpenChange,
+}: {
+  known: Set<string>;
+  onSelect?: () => void;
+  onMenuOpenChange?: (open: boolean) => void;
+}) {
   const current = useCurrentBotChat();
   const agents = useQuery(agentListQueryOptions());
   if (!current || known.has(current.agentId)) return null;
@@ -892,7 +935,12 @@ function HiddenChatBotRow({ known }: { known: Set<string> }) {
         <span>{"当前对话"}</span>
       </div>
       <div className="glass-bot-list mb-2">
-        <HiddenBotRow bot={bot} chat={current} />
+        <HiddenBotRow
+          bot={bot}
+          chat={current}
+          onMenuOpenChange={onMenuOpenChange}
+          onSelect={onSelect}
+        />
       </div>
     </>
   );
@@ -901,13 +949,25 @@ function HiddenChatBotRow({ known }: { known: Set<string> }) {
 function HiddenBotRow({
   bot,
   chat,
+  onSelect,
+  onMenuOpenChange,
 }: {
   bot: RosterBot;
   chat: NonNullable<ReturnType<typeof useBotChat>>;
+  onSelect?: () => void;
+  onMenuOpenChange?: (open: boolean) => void;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const simpleMode = useSimpleMode();
   const menuMount = usePresenceMount(menuOpen);
+  const onMenuOpenChangeRef = useRef(onMenuOpenChange);
+  onMenuOpenChangeRef.current = onMenuOpenChange;
+  useExternalConnection(menuOpen, () => {
+    onMenuOpenChangeRef.current?.(true);
+    return () => {
+      onMenuOpenChangeRef.current?.(false);
+    };
+  });
   return (
     <div className={cn("glass-bot-row is-on", menuOpen && "menu-open")}>
       <span className="glass-bot-link">
@@ -954,6 +1014,7 @@ function HiddenBotRow({
             onComputer={null}
             onDelete={() => {}}
             onResume={() => {}}
+            onSelect={onSelect}
             onToggleMain={null}
             paused={false}
           />
@@ -965,12 +1026,14 @@ function HiddenBotRow({
 
 export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   const emphasis = useMessageListEmphasis();
+  const simpleMode = useSimpleMode();
   const channels = useInfiniteQuery(channelListQueryOptions());
   // One socket for the app, opened where the roster is kept live.
   useChannelEvents();
   const search = useSidebarSearch();
   const sidebar = useOptionalSidebar();
   const scrollRoot = useRef<HTMLDivElement>(null);
+  const cardRef = useRef<HTMLElement>(null);
   const agents = useQuery(agentListQueryOptions());
   const roster = useMemo(
     () => (agents.data ?? []).filter((bot) => !bot.hidden),
@@ -1014,7 +1077,8 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
     [agents.data],
   );
   const channelById = useMemo(
-    () => new Map((channels.data ?? []).map((channel) => [channel.id, channel])),
+    () =>
+      new Map((channels.data ?? []).map((channel) => [channel.id, channel])),
     [channels.data],
   );
   const trimmedSearch = search.trim();
@@ -1095,15 +1159,24 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   return (
     <RailSidebar collapsible="icon" variant="floating" {...props}>
       <SidebarContent
-        className="glass-side-full gap-3 overflow-hidden"
+        className="glass-side-full overflow-hidden"
         id="chisabot-bot-list"
       >
         <section
           aria-label={searching ? "搜索结果" : "机器人"}
           className="glass-card glass-side-card min-h-0 flex-1"
           data-surface="panel"
+          ref={cardRef}
         >
-          {/* 卡片顶部：搜索会话 + 新建，左栏开关在右上角（手机抽屉里没有开关）。Ctrl K 聚焦搜索。 */}
+          <div className="side-brand-head">
+            <span className="glass-brand">
+              <BrandMark />
+              {PROTO_PREVIEW && !simpleMode ? (
+                <span className="proto-badge">{"原型预览"}</span>
+              ) : null}
+            </span>
+            <RosterToggle scope="app" />
+          </div>
           <div className="side-search-row">
             <SidebarSearchField />
             <Tooltip>
@@ -1120,11 +1193,10 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
               >
                 <IconPlus className="size-4" />
               </TooltipTrigger>
-              <TooltipContent side="right" sideOffset={6}>
+              <TooltipContent side="bottom" sideOffset={6}>
                 {"新建机器人"}
               </TooltipContent>
             </Tooltip>
-            <RosterToggle scope="app" />
           </div>
           {searching ? (
             <div
@@ -1368,38 +1440,17 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
               </div>
             </div>
           )}
+          <AccountDock anchorRef={cardRef} />
         </section>
-        {/* 账号永远在左栏最底下，单独一张小卡：「我是谁」和「我在用什么」分开。 */}
-        <AccountCard />
       </SidebarContent>
       <RailSidebarEdge />
     </RailSidebar>
   );
 }
 
-function RailTip({
-  label,
-  children,
-}: {
-  label: string;
-  children: React.ReactElement;
-}) {
-  return (
-    <Tooltip>
-      <TooltipTrigger render={children} />
-      <TooltipContent side="right" sideOffset={10}>
-        {label}
-      </TooltipContent>
-    </Tooltip>
-  );
-}
-
 /**
- * The roster collapsed (Ctrl+B / the toggle at the top of the card): one full-height glass column (DESIGN.md §139).
- * Top a ghost-icon cluster (expand · search · new Bot), middle the scrollable Bot avatars, bottom the account
- * avatar — hairline dividers between the zones, so the rail reads as a single object instead of five floating
- * pieces. The selected Bot carries the same tint/edge as its full row, the main Bot its star, and unread /
- * waiting states a dot.
+ * 收起态左上角一体化浮岛（DESIGN.md §167）：品牌、展开开关、搜索与新建集成在顶栏同高胶囊里，
+ * 悬停或点击右侧机器人芯片拉出快速切换抽屉（内含完整 BotRow 列表与底部账号停靠区）。
  */
 function BotMiniRail({
   bots,
@@ -1426,389 +1477,214 @@ function BotMiniRail({
   retrying: boolean;
   onRetry: () => void;
 }) {
-  return (
-    <nav aria-label={"机器人"} className="glass-mini" id="chisabot-bot-list">
-      <div className="glass-mini-home" data-surface="control">
-        <RosterToggle className="glass-mini-toggle" scope="app" />
-      </div>
-      <div className="glass-card glass-mini-card" data-surface="panel">
-        <div className="glass-mini-head">
-          <MiniSearchButton />
-          <RailTip label={"新建机器人"}>
-            <button
-              aria-label={"新建机器人"}
-              className="glass-mini-act is-primary"
-              onClick={openCreateBot}
-              type="button"
-            >
-              <IconPlus className="size-5" />
-            </button>
-          </RailTip>
-        </div>
-        <span aria-hidden className="glass-mini-div" />
-        <div className="glass-mini-scroll">
-          <HiddenChatMiniBot known={knownIds} />
-          {loading ? (
-            <div
-              aria-busy="true"
-              aria-label={"正在加载机器人列表"}
-              className="flex flex-col items-center gap-2 py-1"
-              data-testid="sidebar-mini-skeleton"
-              role="status"
-            >
-              {[0, 1, 2, 3].map((slot) => (
-                <Skeleton className="size-9 rounded-full" key={slot} />
-              ))}
-            </div>
-          ) : error ? (
-            <div
-              className="flex flex-col items-center py-2"
-              data-testid="sidebar-mini-error"
-              role="alert"
-            >
-              <RailTip label={"机器人列表加载失败，点击重试"}>
-                <button
-                  aria-label={"重新加载机器人列表"}
-                  className="glass-mini-act text-destructive"
-                  data-testid="sidebar-mini-retry"
-                  disabled={retrying}
-                  onClick={onRetry}
-                  type="button"
-                >
-                  <IconRefresh className="size-4" />
-                </button>
-              </RailTip>
-            </div>
-          ) : (
-            bots.map((bot) => (
-              <MiniBot
-                attention={attentionById.get(bot.id)}
-                bot={bot}
-                canReplaceMain={bot.id === mainBotId && bots.length > 1}
-                key={bot.id}
-                conversation={conversationTargetByBot.get(bot.id)}
-                main={bot.id === mainBotId}
-                onToggleMain={onToggleMain}
-                selected={selectedBotId === bot.id}
-              />
-            ))
-          )}
-        </div>
-        <span aria-hidden className="glass-mini-div" />
-        <div className="glass-mini-foot">
-          <AccountMenu compact />
-        </div>
-      </div>
-    </nav>
-  );
-}
+  const mainBot = mainBotId
+    ? bots.find((bot) => bot.id === mainBotId)
+    : undefined;
+  const otherBots = mainBot
+    ? bots.filter((bot) => bot.id !== mainBot.id)
+    : bots;
+  const activeBot =
+    bots.find((bot) => bot.id === selectedBotId) ?? mainBot ?? bots[0];
 
-/**
- * 收起的左栏里的一个机器人头像（DESIGN v4.2）：右键或悬停 / 聚焦时出现的小「⋯」打开和展开行同一个
- * 菜单（BotMenuContent）；选中的机器人「⋯」常显（头像左下角的小徽标）。计算机打开 / 需要你时，
- * 选中的头像左上角有一个圆点（蓝 = 已打开，琥珀 = 需要你）。
- */
-const MiniBot = memo(function MiniBot({
-  bot,
-  selected,
-  main,
-  conversation,
-  attention,
-  onToggleMain,
-  canReplaceMain = false,
-}: {
-  bot: RosterBot;
-  selected: boolean;
-  main: boolean;
-  conversation: BotConversationTarget | undefined;
-  attention: BotAttention | undefined;
-  onToggleMain: (botId: string, isMain: boolean) => void;
-  canReplaceMain?: boolean;
-}) {
-  const [menuOpen, setMenuOpen] = useState(false);
-  const simpleMode = useSimpleMode();
-  const menuMount = usePresenceMount(menuOpen);
-  const [deleteOpen, setDeleteOpen] = useState(false);
-  const [computerOpen, setComputerOpen] = useState(false);
-  const [pickerOpen, setPickerOpen] = useState(false);
-  const handleMenuOpenChange = useCallback((nextOpen: boolean) => {
-    if (nextOpen) preloadBotDialogs();
-    setMenuOpen(nextOpen);
-  }, []);
-  const resume = useMutation(setBotPausedMutationOptions(queryClient));
-  const togglePinned = useMutation(setAgentPinnedMutationOptions(queryClient));
-  const chat = useBotChat(bot.id);
-  // 正在切到别的机器人时，旧对话登记的控件不再让这一行亮着（FIX-PLAN F0）。
-  const pendingBot = usePendingBot();
-  const lit =
-    selected ||
-    (Boolean(chat) && (pendingBot === null || pendingBot === bot.id));
-  const navigate = useNavigate();
-  const openChat = (event: React.MouseEvent) => {
-    if (!conversation || selected || !isPlainClick(event)) return;
-    event.preventDefault();
-    markPendingBot(bot.id);
-    const channelId = conversation.channelId;
-    afterNextPaint(
-      () => void navigate({ to: "/channel/$channelId", params: { channelId } }),
-    );
-  };
-  const waiting = attention ? needsInput(attention) : 0;
-  const unread = !selected && attention ? attention.unread > 0 : false;
-  const paused = attention?.paused ?? false;
-  const label = main
-    ? `${bot.name}（主机器人）`
-    : bot.pinned
-      ? `${bot.name}（已固定）`
-      : bot.name;
-  const computer =
-    chat?.canComputer && (chat.needsYou || chat.computerOpen)
-      ? chat.needsYou
-        ? "needs"
-        : "open"
-      : null;
-  const inner = (
+  let totalWaiting = 0;
+  let hasUnread = false;
+  for (const bot of bots) {
+    const att = attentionById.get(bot.id);
+    if (!att) continue;
+    totalWaiting += needsInput(att);
+    if (bot.id !== selectedBotId && att.unread > 0) hasUnread = true;
+  }
+
+  const actions = (
     <>
-      <ChannelAvatar
-        participantIds={[bot.id]}
-        selected={selected}
-        size={36}
-        working={conversation?.channel?.busy ?? false}
-      />
-      {main ? (
-        <span aria-hidden className="glass-bot-star">
-          <IconStarFilled className="size-2.5" />
-        </span>
-      ) : null}
-      {waiting > 0 ? (
-        <span className="glass-mini-badge">{waiting}</span>
-      ) : unread ? (
-        <span aria-hidden className="glass-mini-dot" />
-      ) : null}
-    </>
-  );
-  const linkClass = cn("glass-mini-bot", lit && "is-on");
-  return (
-    // biome-ignore lint/a11y/noStaticElementInteractions: 容器只代理指针 / 右键 / 双击事件，键盘入口在内部的链接和按钮上
-    <div
-      className={cn("glass-mini-slot", lit && "is-on", menuOpen && "menu-open")}
-      onContextMenu={(event) => {
-        event.preventDefault();
-        handleMenuOpenChange(true);
-      }}
-    >
-      <RailTip label={label}>
-        {conversation ? (
-          <Link
-            aria-current={selected ? "page" : undefined}
-            aria-label={label}
-            className={linkClass}
-            onClick={openChat}
-            onFocus={() => prefetchBotChat(bot.id, conversation.channel)}
-            onPointerEnter={() => prefetchBotChat(bot.id, conversation.channel)}
-            onTouchStart={() => prefetchBotChat(bot.id, conversation.channel)}
-            params={{ channelId: conversation.channelId }}
-            to="/channel/$channelId"
-          >
-            {inner}
-          </Link>
-        ) : (
-          <Link
-            aria-current={selected ? "page" : undefined}
-            aria-label={label}
-            className={linkClass}
-            onClick={openChat}
-            search={{ agent: bot.id }}
-            to="/channel/new"
-          >
-            {inner}
-          </Link>
-        )}
-      </RailTip>
-      {!simpleMode && computer ? (
-        <span
-          className={cn("glass-mini-comp", computer === "needs" && "is-needs")}
-          role="img"
-          aria-label={computer === "needs" ? "计算机需要你" : "计算机已打开"}
-          title={computer === "needs" ? "计算机需要你" : "计算机已打开"}
-        />
-      ) : null}
-      <DropdownMenu
-        onOpenChange={handleMenuOpenChange}
-        onOpenChangeComplete={(next) => {
-          if (!next) menuMount.onExited();
-        }}
-        open={menuOpen}
-      >
-        <DropdownMenuTrigger
+      <MiniSearchButton />
+      <Tooltip>
+        <TooltipTrigger
           render={
             <button
-              aria-label={`${bot.name} 机器人菜单`}
-              className="glass-mini-more"
-              title={"机器人菜单"}
+              aria-label={"新建机器人"}
+              className="glass-mini-act"
+              onClick={openCreateBot}
               type="button"
             />
           }
         >
-          <IconDots className="size-3" />
-        </DropdownMenuTrigger>
-        {menuMount.mounted ? (
-          <BotMenuContent
-            bot={bot}
-            chat={chat}
-            conversationChannelId={conversation?.channelId}
-            main={main}
-            onComputer={() => setComputerOpen(true)}
-            onDelete={() => setDeleteOpen(true)}
-            onResume={() => resume.mutate({ agentId: bot.id, paused: false })}
-            onToggleMain={() => onToggleMain(bot.id, main)}
-            onTogglePinned={() =>
-              togglePinned.mutate({ agentId: bot.id, pinned: !bot.pinned })
-            }
-            onReplaceMain={
-              main && canReplaceMain ? () => setPickerOpen(true) : null
-            }
-            paused={paused}
-          />
-        ) : null}
-      </DropdownMenu>
-      {canDeleteBot(bot) ? (
-        <DeleteBotDialog
-          bot={{ id: bot.id, name: bot.name }}
-          onOpenChange={setDeleteOpen}
-          open={deleteOpen}
-          selectedBotId={selected ? bot.id : undefined}
-        />
-      ) : null}
-      {main && canReplaceMain ? (
-        <MainBotPickerDialog
-          currentName={bot.name}
-          onOpenChange={setPickerOpen}
-          open={pickerOpen}
-        />
-      ) : null}
-      <BotComputerAccessDialog
-        agentId={bot.id}
-        botName={bot.name}
-        onOpenChange={setComputerOpen}
-        open={computerOpen}
-      />
-    </div>
-  );
-});
-
-/**
- * 收起的左栏里「当前对话」的隐藏机器人（例如浏览器机器人）：和展开时的 HiddenChatBotRow 对应，放在头像列最上面，
- * 下面一道细分隔线和普通机器人隔开。和 MiniBot 一样右键或「⋯」徽标打开同一个菜单（BotMenuContent），
- * 计算机打开 / 需要你时左上角有圆点。它就是当前对话，所以头像本身不是链接。
- */
-function HiddenChatMiniBot({ known }: { known: Set<string> }) {
-  const current = useCurrentBotChat();
-  const agents = useQuery(agentListQueryOptions());
-  const [menuOpen, setMenuOpen] = useState(false);
-  const simpleMode = useSimpleMode();
-  const menuMount = usePresenceMount(menuOpen);
-  if (!current || known.has(current.agentId)) return null;
-  const profile = agents.data?.find((a) => a.id === current.agentId);
-  const bot: RosterBot = {
-    id: current.agentId,
-    name: profile?.name ?? current.fallbackName ?? "",
-    title: profile?.title ?? null,
-  };
-  const label = `当前对话：${bot.name}`;
-  const computer =
-    current.canComputer && (current.needsYou || current.computerOpen)
-      ? current.needsYou
-        ? "needs"
-        : "open"
-      : null;
-  return (
-    <>
-      {/* biome-ignore lint/a11y/noStaticElementInteractions: 容器只代理指针 / 右键 / 双击事件，键盘入口在内部的链接和按钮上 */}
-      <div
-        className={cn("glass-mini-slot is-on", menuOpen && "menu-open")}
-        data-hidden-chat-bot=""
-        onContextMenu={(event) => {
-          event.preventDefault();
-          setMenuOpen(true);
-        }}
-      >
-        <RailTip label={label}>
-          <span
-            aria-current="page"
-            aria-label={label}
-            className="glass-mini-bot is-on"
-            role="img"
-          >
-            <ChannelAvatar participantIds={[bot.id]} selected size={36} />
-          </span>
-        </RailTip>
-        {!simpleMode && computer ? (
-          <span
-            className={cn(
-              "glass-mini-comp",
-              computer === "needs" && "is-needs",
-            )}
-            role="img"
-            aria-label={computer === "needs" ? "计算机需要你" : "计算机已打开"}
-            title={computer === "needs" ? "计算机需要你" : "计算机已打开"}
-          />
-        ) : null}
-        <DropdownMenu
-          onOpenChange={setMenuOpen}
-          onOpenChangeComplete={(next) => {
-            if (!next) menuMount.onExited();
-          }}
-          open={menuOpen}
-        >
-          <DropdownMenuTrigger
-            render={
-              <button
-                aria-label={`${bot.name} 机器人菜单`}
-                className="glass-mini-more"
-                title={"机器人菜单"}
-                type="button"
-              />
-            }
-          >
-            <IconDots className="size-3" />
-          </DropdownMenuTrigger>
-          {menuMount.mounted ? (
-            <BotMenuContent
-              bot={bot}
-              chat={current}
-              conversationChannelId={undefined}
-              main={null}
-              onComputer={null}
-              onDelete={() => {}}
-              onResume={() => {}}
-              onToggleMain={null}
-              paused={false}
-            />
-          ) : null}
-        </DropdownMenu>
-      </div>
-      <span aria-hidden className="glass-mini-sep" />
+          <IconPlus className="size-[18px]" />
+        </TooltipTrigger>
+        <TooltipContent side="bottom" sideOffset={8}>
+          {"新建机器人"}
+        </TooltipContent>
+      </Tooltip>
     </>
+  );
+
+  const peekTriggerContent = loading ? (
+    <>
+      <Skeleton className="size-5 shrink-0 rounded-full" />
+      <span className="glass-mini-peek-name">{"加载中…"}</span>
+    </>
+  ) : error && !activeBot ? (
+    <span className="glass-mini-peek-name text-destructive">{"加载失败"}</span>
+  ) : activeBot ? (
+    <>
+      <ChannelAvatar
+        participantIds={[activeBot.id]}
+        size={20}
+        working={
+          conversationTargetByBot.get(activeBot.id)?.channel?.busy ?? false
+        }
+      />
+      <span className="glass-mini-peek-name" data-private="">
+        {activeBot.name}
+      </span>
+      {totalWaiting > 0 ? (
+        <span className="glass-mini-peek-badge">{totalWaiting}</span>
+      ) : hasUnread ? (
+        <span aria-hidden className="glass-mini-peek-dot" />
+      ) : null}
+    </>
+  ) : (
+    <span className="glass-mini-peek-name">{"机器人"}</span>
+  );
+
+  return (
+    <SidebarIsland
+      actions={actions}
+      ariaLabel={"机器人"}
+      peekContent={({ closePeek, onChildOverlayChange }) => (
+        <>
+          <HiddenChatBotRow
+            known={knownIds}
+            onMenuOpenChange={(open) =>
+              onChildOverlayChange("__hidden__", open)
+            }
+            onSelect={closePeek}
+          />
+          <div className="glass-bot-list relative">
+            {loading ? (
+              <div
+                aria-busy="true"
+                aria-label={"正在加载机器人列表"}
+                className="flex flex-col gap-1.5 px-1 py-1"
+                data-testid="sidebar-mini-skeleton"
+                role="status"
+              >
+                {[0, 1, 2, 3].map((slot) => (
+                  <div
+                    className="flex h-11 items-center gap-2.5 px-2"
+                    key={slot}
+                  >
+                    <Skeleton className="size-7 shrink-0 rounded-full" />
+                    <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                      <Skeleton className="h-3.5 w-24 rounded" />
+                      <Skeleton className="h-2.5 w-16 rounded" />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : error ? (
+              <div
+                className="flex flex-col items-center gap-2 rounded-xl border border-destructive/25 bg-destructive/5 px-3 py-4 text-center"
+                data-testid="sidebar-mini-error"
+                role="alert"
+              >
+                <p className="text-[12.5px] text-destructive">
+                  {"机器人列表暂时无法加载"}
+                </p>
+                <Button
+                  data-testid="sidebar-mini-retry"
+                  disabled={retrying}
+                  onClick={onRetry}
+                  size="xs"
+                  type="button"
+                  variant="outline"
+                >
+                  <IconRefresh className="size-3.5" />
+                  {retrying ? "重试中…" : "重试"}
+                </Button>
+              </div>
+            ) : bots.length === 0 ? (
+              <button
+                className="glass-list-empty"
+                onClick={() => {
+                  closePeek();
+                  openCreateBot();
+                }}
+                type="button"
+              >
+                <IconPlus className="size-4" />
+                {"新建一个机器人"}
+              </button>
+            ) : (
+              <>
+                {mainBot ? (
+                  <BotRow
+                    attention={attentionById.get(mainBot.id)}
+                    bot={mainBot}
+                    canReplaceMain={otherBots.length > 0}
+                    conversation={conversationTargetByBot.get(mainBot.id)}
+                    main
+                    onMenuOpenChange={(open) =>
+                      onChildOverlayChange(`bot:${mainBot.id}`, open)
+                    }
+                    onSelect={closePeek}
+                    onToggleMain={onToggleMain}
+                    selected={selectedBotId === mainBot.id}
+                  />
+                ) : null}
+                {mainBot && otherBots.length > 0 ? (
+                  <span aria-hidden className="glass-bot-sep" />
+                ) : null}
+                {otherBots.map((bot) => (
+                  <BotRow
+                    attention={attentionById.get(bot.id)}
+                    bot={bot}
+                    canReplaceMain={false}
+                    conversation={conversationTargetByBot.get(bot.id)}
+                    key={bot.id}
+                    main={false}
+                    onMenuOpenChange={(open) =>
+                      onChildOverlayChange(`bot:${bot.id}`, open)
+                    }
+                    onSelect={closePeek}
+                    onToggleMain={onToggleMain}
+                    selected={selectedBotId === bot.id}
+                  />
+                ))}
+              </>
+            )}
+          </div>
+        </>
+      )}
+      peekTitle={"切换机器人"}
+      peekTriggerContent={peekTriggerContent}
+      scope="app"
+    />
   );
 }
 
-/** 收起的左栏：搜索变成顶部图标组里的一格，点它（或 Ctrl K）先展开左栏再聚焦搜索框。 */
 function MiniSearchButton() {
   const sidebar = useOptionalSidebar();
   return (
-    <RailTip label={"搜索会话（Ctrl K）"}>
-      <button
-        aria-label={"搜索会话"}
-        className="glass-mini-act"
-        onClick={() => {
-          sidebar?.setOpen(true);
-          requestSidebarSearchFocus();
-        }}
-        type="button"
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <button
+            aria-label={"搜索会话"}
+            className="glass-mini-act"
+            onClick={() => {
+              sidebar?.setOpen(true);
+              requestSidebarSearchFocus();
+            }}
+            type="button"
+          />
+        }
       >
         <IconSearch className="size-[18px]" />
-      </button>
-    </RailTip>
+      </TooltipTrigger>
+      <TooltipContent side="bottom" sideOffset={8}>
+        {"搜索会话（Ctrl K）"}
+      </TooltipContent>
+    </Tooltip>
   );
 }
