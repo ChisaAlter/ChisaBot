@@ -8,7 +8,7 @@ import {
   IconRefresh,
   IconTrash,
 } from "@tabler/icons-react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { type FormEvent, type ReactNode, useId, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -20,8 +20,11 @@ import { agentListQueryOptions } from "@/lib/agents/queries";
 import { useRetainedValue } from "@/lib/motion";
 import {
   taskCenterApi,
+  taskCenterBudgetOptions,
   taskCenterCapabilityOptions,
+  taskCenterKeys,
   taskCenterRootsOptions,
+  taskCenterSuppressionsOptions,
 } from "@/lib/task-center-api";
 import {
   SOURCE_KINDS,
@@ -29,6 +32,13 @@ import {
   type TaskSourceInput,
   type TaskSourceKind,
 } from "../../../../shared/task-center";
+import type {
+  TaskProactiveBudgetPolicy,
+  TaskSuppressionAction,
+  TaskSuppressionScopeKind,
+  TaskTriageLogDecision,
+} from "../../../../shared/task-center-proactive";
+import { WatchItemsSection } from "./watch-items-section";
 
 export const SOURCE_LABELS: Record<TaskSourceKind, string> = {
   calendar: "日历",
@@ -188,7 +198,364 @@ export function SourceSettings({
         </div>
       </section>
       <RootsSection onChanged={onChanged} />
+      <ProactiveGovernanceSection onChanged={onChanged} />
     </>
+  );
+}
+
+const SCOPE_LABELS: Record<TaskSuppressionScopeKind, string> = {
+  source: "信息源",
+  topic: "话题",
+  repo: "仓库",
+  fingerprint: "单条事项",
+};
+const SUPPRESSION_ACTION_LABELS: Record<TaskSuppressionAction, string> = {
+  resolved: "已解决",
+  snoozed: "延后中",
+  muted: "已屏蔽",
+};
+const TRIAGE_DECISION_LABELS: Record<TaskTriageLogDecision, string> = {
+  surface: "已入箱",
+  watch: "观察中",
+  silent_drop: "已静默",
+  suppressed: "规则拦截",
+  budget_blocked: "预算拦截",
+};
+
+type BudgetNumberFieldKey =
+  | "maxTriageCallsPerDay"
+  | "maxTokensPerDay"
+  | "maxSurfacedPerDay";
+
+type BudgetDraft = Partial<{
+  triageEnabled: boolean;
+  maxTriageCallsPerDay: string;
+  maxTokensPerDay: string;
+  maxSurfacedPerDay: string;
+}>;
+
+const BUDGET_NUMBER_FIELDS: ReadonlyArray<{
+  key: BudgetNumberFieldKey;
+  id: string;
+  label: string;
+  min: number;
+  max: number;
+  step?: number;
+}> = [
+  {
+    key: "maxTriageCallsPerDay",
+    id: "budget-max-calls",
+    label: "每日研判调用上限",
+    min: 0,
+    max: 500,
+  },
+  {
+    key: "maxTokensPerDay",
+    id: "budget-max-tokens",
+    label: "每日研判 Token 上限",
+    min: 0,
+    max: 2_000_000,
+    step: 1000,
+  },
+  {
+    key: "maxSurfacedPerDay",
+    id: "budget-max-surfaced",
+    label: "每日主动入箱上限",
+    min: 0,
+    max: 100,
+  },
+];
+
+function clampInt(value: string, min: number, max: number, fallback: number) {
+  const parsed = Number.parseInt(value, 10);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.max(min, Math.min(max, parsed));
+}
+
+function ProactiveGovernanceSection({ onChanged }: { onChanged: () => void }) {
+  const queryClient = useQueryClient();
+  const budgetQuery = useQuery(taskCenterBudgetOptions());
+  const suppressionsQuery = useQuery(taskCenterSuppressionsOptions());
+  const [draft, setDraft] = useState<BudgetDraft>({});
+  const [logOpen, setLogOpen] = useState(false);
+
+  const serverStatus = budgetQuery.data?.budget;
+  const serverPolicy = serverStatus?.policy;
+  const effectivePolicy: TaskProactiveBudgetPolicy | null = serverPolicy
+    ? {
+        triageEnabled: draft.triageEnabled ?? serverPolicy.triageEnabled,
+        maxTriageCallsPerDay: clampInt(
+          draft.maxTriageCallsPerDay ??
+            String(serverPolicy.maxTriageCallsPerDay),
+          0,
+          500,
+          serverPolicy.maxTriageCallsPerDay,
+        ),
+        maxTokensPerDay: clampInt(
+          draft.maxTokensPerDay ?? String(serverPolicy.maxTokensPerDay),
+          0,
+          2_000_000,
+          serverPolicy.maxTokensPerDay,
+        ),
+        maxSurfacedPerDay: clampInt(
+          draft.maxSurfacedPerDay ?? String(serverPolicy.maxSurfacedPerDay),
+          0,
+          100,
+          serverPolicy.maxSurfacedPerDay,
+        ),
+      }
+    : null;
+
+  const saveBudget = useMutation({
+    mutationFn: (patch: Partial<TaskProactiveBudgetPolicy>) =>
+      taskCenterApi.updateBudget(patch),
+    onSuccess: () => {
+      setDraft({});
+      void queryClient.invalidateQueries({ queryKey: taskCenterKeys.budget });
+      onChanged();
+    },
+  });
+
+  const removeSuppression = useMutation({
+    mutationFn: (id: string) => taskCenterApi.removeSuppression(id),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({
+        queryKey: taskCenterKeys.suppressions,
+      });
+      void queryClient.invalidateQueries({ queryKey: taskCenterKeys.budget });
+      onChanged();
+    },
+  });
+
+  const submitBudget = (event: FormEvent) => {
+    event.preventDefault();
+    if (!effectivePolicy) return;
+    saveBudget.mutate(effectivePolicy);
+  };
+
+  const suppressions = suppressionsQuery.data?.suppressions ?? [];
+  const triageLog = budgetQuery.data?.triageLog ?? [];
+
+  return (
+    <section className="mt-12 space-y-6" aria-label="主动预算与静音规则">
+      <div className="max-w-2xl space-y-2">
+        <h2 className="text-lg font-semibold">主动预算与机会研判</h2>
+        <p className="text-sm leading-relaxed text-muted-foreground">
+          控制每日后台研判次数、Token
+          上限与主动入箱数量；未通过研判的条目会静默归档，不打扰 Inbox。
+        </p>
+      </div>
+
+      {budgetQuery.error ? (
+        <p className="text-sm text-destructive" role="alert">
+          {budgetQuery.error.message}
+        </p>
+      ) : null}
+
+      {serverStatus && effectivePolicy ? (
+        <form
+          className="space-y-4 rounded-2xl border border-border p-5"
+          onSubmit={submitBudget}
+        >
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="rounded-xl border border-border/70 px-4 py-3">
+              <p className="text-xs text-muted-foreground">今日研判调用</p>
+              <p className="mt-1 text-base font-medium">
+                {serverStatus.usage.triageCalls} /{" "}
+                {serverStatus.policy.maxTriageCallsPerDay}
+              </p>
+              <p className="text-xs text-muted-foreground">
+                剩余 {serverStatus.remainingTriageCalls} 次
+              </p>
+            </div>
+            <div className="rounded-xl border border-border/70 px-4 py-3">
+              <p className="text-xs text-muted-foreground">今日研判 Token</p>
+              <p className="mt-1 text-base font-medium">
+                {serverStatus.usage.tokensUsed} /{" "}
+                {serverStatus.policy.maxTokensPerDay}
+              </p>
+              <p className="text-xs text-muted-foreground">
+                剩余 {serverStatus.remainingTokens}
+              </p>
+            </div>
+            <div className="rounded-xl border border-border/70 px-4 py-3">
+              <p className="text-xs text-muted-foreground">今日主动入箱</p>
+              <p className="mt-1 text-base font-medium">
+                {serverStatus.usage.surfacedCount} /{" "}
+                {serverStatus.policy.maxSurfacedPerDay}
+              </p>
+              <p className="text-xs text-muted-foreground">
+                剩余 {serverStatus.remainingSurfaced} 条
+              </p>
+            </div>
+            <div className="rounded-xl border border-border/70 px-4 py-3">
+              <p className="text-xs text-muted-foreground">今日已过滤</p>
+              <p className="mt-1 text-base font-medium">
+                静默 {serverStatus.usage.silentDrops} · 规则{" "}
+                {serverStatus.usage.suppressedHits}
+              </p>
+              <p className="text-xs text-muted-foreground">
+                日期 {serverStatus.usage.dayKey}
+              </p>
+            </div>
+          </div>
+
+          <Toggle
+            id="proactive-triage-enabled"
+            label="启用机会研判（允许自动静默）"
+            hint="关闭后仍保留反馈屏蔽与每日入箱上限，但跳过大模型机会研判。"
+            checked={effectivePolicy.triageEnabled}
+            onChange={(checked) =>
+              setDraft((prev) => ({ ...prev, triageEnabled: checked }))
+            }
+          />
+
+          <div className="grid gap-4 sm:grid-cols-3">
+            {BUDGET_NUMBER_FIELDS.map((field) => {
+              const fallback = serverPolicy
+                ? serverPolicy[field.key]
+                : effectivePolicy[field.key];
+              const rawValue = draft[field.key] ?? String(fallback);
+              return (
+                <Field id={field.id} key={field.key} label={field.label}>
+                  <Input
+                    id={field.id}
+                    max={field.max}
+                    min={field.min}
+                    onBlur={() => {
+                      if (draft[field.key] === undefined) return;
+                      setDraft((prev) => ({
+                        ...prev,
+                        [field.key]: String(
+                          clampInt(
+                            prev[field.key] ?? "",
+                            field.min,
+                            field.max,
+                            fallback,
+                          ),
+                        ),
+                      }));
+                    }}
+                    onChange={(event) => {
+                      const nextValue = event.target.value;
+                      setDraft((prev) => ({
+                        ...prev,
+                        [field.key]: nextValue,
+                      }));
+                    }}
+                    step={field.step}
+                    type="number"
+                    value={rawValue}
+                  />
+                </Field>
+              );
+            })}
+          </div>
+
+          {saveBudget.error ? (
+            <p className="text-sm text-destructive" role="alert">
+              {saveBudget.error.message}
+            </p>
+          ) : null}
+
+          <div className="flex justify-end">
+            <Button
+              feedback="save"
+              mutation={saveBudget}
+              type="submit"
+              variant="outline"
+            >
+              保存预算
+            </Button>
+          </div>
+        </form>
+      ) : null}
+
+      <WatchItemsSection onChanged={onChanged} />
+
+      <div className="space-y-3">
+        <h3 className="text-base font-medium">已静音与反馈规则</h3>
+        {suppressionsQuery.error || removeSuppression.error ? (
+          <p className="text-sm text-destructive" role="alert">
+            {suppressionsQuery.error?.message ??
+              removeSuppression.error?.message}
+          </p>
+        ) : null}
+        {suppressions.length ? (
+          <div className="divide-y divide-border rounded-2xl border border-border">
+            {suppressions.map((item) => (
+              <div
+                className="flex flex-wrap items-center justify-between gap-3 px-5 py-3"
+                key={item.id}
+              >
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-medium">{item.label}</span>
+                    <span className="rounded-md bg-muted px-2 py-0.5 text-xs text-muted-foreground">
+                      {SCOPE_LABELS[item.scopeKind]}
+                    </span>
+                    <span className="rounded-md bg-muted px-2 py-0.5 text-xs text-muted-foreground">
+                      {SUPPRESSION_ACTION_LABELS[item.action]}
+                    </span>
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    已拦截 {item.hitCount} 次
+                    {item.untilAt ? ` · 到期 ${formatTime(item.untilAt)}` : ""}
+                    {item.reason ? ` · ${item.reason}` : ""}
+                  </p>
+                </div>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={removeSuppression.isPending}
+                  onClick={() => removeSuppression.mutate(item.id)}
+                >
+                  恢复关注
+                </Button>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="text-sm text-muted-foreground">
+            暂无活跃的屏蔽或延后规则；在任务详情点「不再关注」或拒绝建议后会自动出现在这里。
+          </p>
+        )}
+      </div>
+
+      <div className="space-y-3">
+        <Button
+          size="sm"
+          variant="ghost"
+          aria-expanded={logOpen}
+          onClick={() => setLogOpen((prev) => !prev)}
+        >
+          {logOpen
+            ? `收起近期研判与静默记录（${triageLog.length}）`
+            : `查看近期研判与静默记录（${triageLog.length}）`}
+        </Button>
+        {logOpen ? (
+          triageLog.length ? (
+            <div className="divide-y divide-border rounded-2xl border border-border">
+              {triageLog.map((entry) => (
+                <div className="space-y-1 px-5 py-3 text-sm" key={entry.id}>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-medium">{entry.title}</span>
+                    <span className="rounded-md bg-muted px-2 py-0.5 text-xs text-muted-foreground">
+                      {TRIAGE_DECISION_LABELS[entry.decision]}
+                    </span>
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    {entry.reason} · {formatTime(entry.createdAt)}
+                  </p>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="text-sm text-muted-foreground">暂无研判记录。</p>
+          )
+        ) : null}
+      </div>
+    </section>
   );
 }
 

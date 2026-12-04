@@ -5,10 +5,23 @@ import {
   TASK_HORIZON_LABELS,
 } from "../../../shared/task-board-core";
 import {
+  deriveTaskSuppressionTarget,
+  normalizeTopicKey,
+  type ProactiveBudgetBlockReason,
+  type TaskDismissInput,
+  type TaskSuppression,
+  type TaskTriageOutcome,
+  type TaskWatchItem,
+  type TaskWatchItemResolveInput,
+  taskDismissInputSchema,
+  taskWatchItemResolveSchema,
+} from "../../../shared/task-center-proactive";
+import {
   contextInputSchema,
   type DecisionListPage,
   needsTaskApproval,
   sourceInputSchema,
+  TASK_CATEGORIES,
   TASK_LIST_STATUSES,
   TASK_STATUSES,
   type TaskCapability,
@@ -44,6 +57,7 @@ import type { Database } from "../db/client";
 import { reasonWithoutStatement } from "../db/query-failure";
 import { BackgroundTurnNeedsReview } from "../turns/durable-outcome";
 import { assertTaskEvidence, TaskResultNeedsReview } from "./outcome";
+import type { TaskCenterProactiveGate } from "./proactive-gate";
 import { createTaskCenterRoutes } from "./routes";
 
 export class TaskCenterError extends Error {
@@ -53,6 +67,11 @@ export class TaskCenterError extends Error {
   ) {
     super(message);
     this.name = "TaskCenterError";
+  }
+}
+class SurfaceBudgetAbort extends Error {
+  constructor(readonly reason: ProactiveBudgetBlockReason) {
+    super(reason);
   }
 }
 export type TaskCenterOptions = {
@@ -92,6 +111,15 @@ export type TaskCenterOptions = {
   sweepDelaysMs?: readonly number[];
   /** 可选自定义 recover 最小间隔（毫秒），默认 30000。 */
   recoverIntervalMs?: number;
+  /** 沉默权、反馈屏蔽与每日主动预算门。 */
+  proactiveGate?: TaskCenterProactiveGate;
+  /** 只读机会研判：返回 surface / watch / silent_drop 及本次消耗 token。 */
+  triage?: (
+    ownerUserId: string,
+    source: TaskCenterSource,
+    discovery: TaskDiscovery,
+    context: TaskContext,
+  ) => Promise<{ verdict: TaskTriageOutcome; tokensUsed?: number }>;
 };
 type Sql = Pick<Database["$client"], "unsafe">;
 type TaskPayload = Pick<
@@ -190,6 +218,15 @@ const iso = (value: Date | string | null) =>
 const isoReq = (value: Date | string) => new Date(value).toISOString();
 const json = <T>(value: T | string): T =>
   typeof value === "string" ? JSON.parse(value) : value;
+const budgetBlockedMessage = (reason: ProactiveBudgetBlockReason): string => {
+  if (reason === "triage_calls_exhausted") {
+    return "今日机会研判次数已达上限，已跳过后台研判。";
+  }
+  if (reason === "tokens_exhausted") {
+    return "今日主动研判 Token 预算已耗尽，已跳过后台研判。";
+  }
+  return "今日主动入箱条数已达上限，剩余候选项已暂缓入箱。";
+};
 const terminal = new Set<TaskStatus>(["succeeded", "failed", "cancelled"]);
 const leaseSeconds = 90;
 const eventLimit = 12000;
@@ -768,6 +805,148 @@ export function createTaskCenter(
     }
     return mustTask(owner, id);
   }
+  async function dismissTask(
+    owner: string,
+    id: string,
+    rawInput: TaskDismissInput,
+  ): Promise<{ task: TaskCenterTask; suppression: TaskSuppression | null }> {
+    const input = taskDismissInputSchema.parse(rawInput);
+    const result = await sql.begin(async (tx) => {
+      const [row] = await tx.unsafe<TaskRow[]>(
+        "SELECT * FROM chisabot_task_center_tasks WHERE owner_user_id=$1 AND id=$2 FOR UPDATE",
+        [owner, id],
+      );
+      if (!row) throw new TaskCenterError("找不到这个任务。", 404);
+      const current = taskView(row);
+      if (current.status === "succeeded" || current.status === "cancelled") {
+        throw new TaskCenterError("任务已经结束。", 409);
+      }
+      await tx.unsafe(
+        `WITH RECURSIVE descendants AS (
+          SELECT id FROM chisabot_task_center_tasks WHERE owner_user_id=$1 AND id=$2
+          UNION ALL SELECT t.id FROM chisabot_task_center_tasks t JOIN descendants d ON t.parent_id=d.id WHERE t.owner_user_id=$1
+        ) UPDATE chisabot_task_center_tasks SET status='cancelled', lease_owner=NULL, lease_expires_at=NULL, updated_at=now(), finished_at=now()
+        WHERE owner_user_id=$1 AND id IN (SELECT id FROM descendants) AND status NOT IN ('succeeded','cancelled')`,
+        [owner, id],
+      );
+      await tx.unsafe(
+        "UPDATE chisabot_task_center_decisions SET status='superseded',decided_at=now() WHERE owner_user_id=$1 AND status='pending' AND task_id IN (SELECT id FROM chisabot_task_center_tasks WHERE owner_user_id=$1 AND status='cancelled')",
+        [owner],
+      );
+      const [updatedRow] = await tx.unsafe<TaskRow[]>(
+        "SELECT * FROM chisabot_task_center_tasks WHERE owner_user_id=$1 AND id=$2",
+        [owner, id],
+      );
+      const target = deriveTaskSuppressionTarget(
+        current,
+        input,
+        options.proactiveGate?.now(),
+      );
+      const suppression = options.proactiveGate
+        ? await options.proactiveGate.upsertSuppression(owner, target, tx)
+        : null;
+      const message =
+        input.action === "resolved"
+          ? "已标记为已解决，后续不再重复提醒该事项。"
+          : input.action === "snoozed"
+            ? `已延后 ${input.snoozeDays ?? 7} 天并静音同类话题。`
+            : "已屏蔽此类话题，后续巡检将自动跳过。";
+      await event(
+        owner,
+        id,
+        "dismissed",
+        message,
+        {
+          action: input.action,
+          scopeKind: target.scopeKind,
+          scopeKey: target.scopeKey,
+          ...(suppression ? { suppressionId: suppression.id } : {}),
+        },
+        tx,
+      );
+      return {
+        task: updatedRow
+          ? taskView(updatedRow)
+          : { ...current, status: "cancelled" as const },
+        suppression,
+      };
+    });
+    for (const [taskId, controller] of controllers) {
+      const current = await getTask(owner, taskId);
+      if (current && current.status === "cancelled") {
+        controller.abort();
+      }
+    }
+    return result;
+  }
+  async function promoteWatchItem(
+    owner: string,
+    id: string,
+  ): Promise<{ watchItem: TaskWatchItem; task: TaskCenterTask }> {
+    const gate = options.proactiveGate;
+    if (!gate) {
+      throw new TaskCenterError("主动研判与静音规则尚未在此部署启用。", 404);
+    }
+    return sql.begin(async (tx) => {
+      const current = await gate.lockWatchingItem(owner, id, tx);
+      const colonIdx = current.topicKey.indexOf(":");
+      const prefix = colonIdx > 0 ? current.topicKey.slice(0, colonIdx) : "";
+      const category = (TASK_CATEGORIES as readonly string[]).includes(prefix)
+        ? (prefix as TaskCenterTask["category"])
+        : "other";
+      const taskInput: TaskInput = {
+        title: current.title,
+        description: current.reason,
+        category,
+      };
+      let task =
+        current.sourceId && current.sourceRef
+          ? await insertTask(tx, owner, taskInput, {
+              sourceId: current.sourceId,
+              sourceRef: current.sourceRef,
+            })
+          : null;
+      if (!task) {
+        task = await insertTask(tx, owner, taskInput);
+      }
+      if (!task) {
+        throw new TaskCenterError("从关注项转入任务失败，请重试。", 409);
+      }
+      await event(
+        owner,
+        task.id,
+        "watch_promoted",
+        "已从暂缓观察关注项手动转入 Inbox。",
+        {
+          watchItemId: current.id,
+          topicKey: current.topicKey,
+        },
+        tx,
+      );
+      const watchItem = await gate.markWatchItemPromoted(
+        owner,
+        current.id,
+        task.id,
+        tx,
+      );
+      return { watchItem, task };
+    });
+  }
+  async function resolveWatchItem(
+    owner: string,
+    id: string,
+    rawInput: TaskWatchItemResolveInput,
+  ): Promise<{
+    watchItem: TaskWatchItem;
+    suppression: TaskSuppression | null;
+  }> {
+    const gate = options.proactiveGate;
+    if (!gate) {
+      throw new TaskCenterError("主动研判与静音规则尚未在此部署启用。", 404);
+    }
+    const input = taskWatchItemResolveSchema.parse(rawInput);
+    return sql.begin((tx) => gate.resolveWatchItem(owner, id, input, tx));
+  }
   async function setTaskPriority(
     owner: string,
     id: string,
@@ -879,7 +1058,11 @@ export function createTaskCenter(
     owner: string,
     id: string,
     approved: boolean,
+    optionsArg?: { suppress?: TaskDismissInput },
   ): Promise<TaskCenterDecision> {
+    const explicitSuppress = optionsArg?.suppress
+      ? taskDismissInputSchema.parse(optionsArg.suppress)
+      : null;
     const decided = await sql.begin(async (tx) => {
       const [decision] = await tx.unsafe<DecisionRow[]>(
         "SELECT * FROM chisabot_task_center_decisions WHERE owner_user_id=$1 AND id=$2 FOR UPDATE",
@@ -916,6 +1099,35 @@ export function createTaskCenter(
         { decisionId: id },
         tx,
       );
+      if (!approved && options.proactiveGate) {
+        const taskModel = taskView(task);
+        if (explicitSuppress) {
+          await options.proactiveGate.upsertSuppression(
+            owner,
+            deriveTaskSuppressionTarget(
+              taskModel,
+              explicitSuppress,
+              options.proactiveGate.now(),
+            ),
+            tx,
+          );
+        } else if (task.source_id) {
+          await options.proactiveGate.tryUpsertSuppression(
+            owner,
+            deriveTaskSuppressionTarget(
+              taskModel,
+              {
+                action: "snoozed",
+                scopeKind: "topic",
+                snoozeDays: 7,
+                reason: "用户在发件箱拒绝了同类建议",
+              },
+              options.proactiveGate.now(),
+            ),
+            tx,
+          );
+        }
+      }
       if (!result) throw new TaskCenterError("这条确认请求已经处理。", 409);
       return decisionView(result);
     });
@@ -1062,6 +1274,10 @@ export function createTaskCenter(
       const discoveries = await options.collect(owner, source);
       if (!Array.isArray(discoveries) || discoveries.length > 100)
         throw new TaskCenterError("单次巡检最多接收 100 条事项。");
+      const taskContext =
+        discoveries.length > 0 && options.proactiveGate && options.triage
+          ? await getContext(owner)
+          : null;
       for (const discovery of discoveries) {
         const { sourceRef, sourceUrl, ...input } = discovery;
         if (
@@ -1075,20 +1291,221 @@ export function createTaskCenter(
           (!/^https?:\/\//i.test(sourceUrl) || !URL.canParse(sourceUrl))
         )
           throw new TaskCenterError("来源链接必须是 HTTP 或 HTTPS 地址。");
-        await checkBot(owner, input.agentId ?? source.agentId);
-        const task = await sql.begin((tx) =>
-          insertTask(
-            tx,
-            owner,
-            {
-              ...input,
-              agentId: input.agentId ?? source.agentId,
-              executor: input.executor ?? source.executor,
-              workspace: input.workspace ?? source.workspace,
-            },
-            { sourceId: id, sourceRef, sourceUrl },
-          ),
+        const [knownTask] = await sql.unsafe<{ id: string }[]>(
+          "SELECT id FROM chisabot_task_center_tasks WHERE owner_user_id=$1 AND source_id=$2 AND source_ref=$3 LIMIT 1",
+          [owner, id, sourceRef],
         );
+        if (knownTask) continue;
+
+        const targetAgent = input.agentId ?? source.agentId;
+        const targetWorkspace = input.workspace ?? source.workspace;
+        const validatedInput = taskInputSchema.parse({
+          ...input,
+          agentId: targetAgent,
+          executor: input.executor ?? source.executor,
+          workspace: targetWorkspace,
+        });
+        await checkBot(owner, targetAgent);
+        const targetCategory = validatedInput.category;
+        const fallbackTopicKey = normalizeTopicKey(
+          validatedInput.title,
+          targetCategory,
+        );
+
+        let triageVerdict: TaskTriageOutcome | null = null;
+        let triageTokens = 0;
+        let task: TaskCenterTask | null = null;
+
+        if (options.proactiveGate) {
+          const gate = options.proactiveGate;
+          const hit = await gate.matchAndRecordSuppression(owner, {
+            sourceId: id,
+            sourceRef,
+            title: validatedInput.title,
+            category: targetCategory,
+            workspace: targetWorkspace,
+          });
+          if (hit) {
+            await gate.recordTriageLog(owner, {
+              sourceId: id,
+              sourceRef,
+              title: validatedInput.title,
+              topicKey: fallbackTopicKey,
+              decision: "suppressed",
+              reason: hit.reason || `命中屏蔽规则（${hit.label}）`,
+              suppressionId: hit.id,
+            });
+            continue;
+          }
+          if (await gate.isRecentlyTriagedAway(owner, id, sourceRef)) {
+            continue;
+          }
+          const budgetStatus = await gate.getBudgetStatus(owner);
+          if (budgetStatus.remainingSurfaced <= 0) {
+            await gate.recordTriageLog(owner, {
+              sourceId: id,
+              sourceRef,
+              title: validatedInput.title,
+              topicKey: fallbackTopicKey,
+              decision: "budget_blocked",
+              reason: budgetBlockedMessage("surfaced_exhausted"),
+            });
+            continue;
+          }
+          if (
+            options.triage &&
+            taskContext &&
+            budgetStatus.policy.triageEnabled
+          ) {
+            const triageBudget = await gate.reserveTriageBudget(owner);
+            if (!triageBudget.allowed) {
+              await gate.recordTriageLog(owner, {
+                sourceId: id,
+                sourceRef,
+                title: validatedInput.title,
+                topicKey: fallbackTopicKey,
+                decision: "budget_blocked",
+                reason: budgetBlockedMessage(triageBudget.reason),
+              });
+              continue;
+            }
+            const triaged = await options.triage(
+              owner,
+              source,
+              discovery,
+              taskContext,
+            );
+            triageVerdict = triaged.verdict;
+            const rawTokens = triaged.tokensUsed ?? 0;
+            triageTokens = Number.isFinite(rawTokens)
+              ? Math.max(0, Math.round(rawTokens))
+              : 0;
+            if (triageTokens > 0) {
+              await gate.recordTriageTokens(owner, triageTokens);
+            }
+            if (triageVerdict.decision === "silent_drop") {
+              await gate.recordSilentDrop(owner);
+              await gate.recordTriageLog(owner, {
+                sourceId: id,
+                sourceRef,
+                title: validatedInput.title,
+                topicKey: triageVerdict.topicKey || fallbackTopicKey,
+                decision: "silent_drop",
+                reason: triageVerdict.reason,
+                confidence: triageVerdict.confidence,
+                tokensUsed: triageTokens,
+                untilAt: null,
+              });
+              await gate.markWatchItemDismissedBySource(
+                owner,
+                id,
+                sourceRef,
+                triageVerdict.reason,
+              );
+              continue;
+            }
+            if (triageVerdict.decision === "watch") {
+              const nowMs = gate.now().getTime();
+              const untilAt = new Date(
+                nowMs + (triageVerdict.cooldownMinutes ?? 360) * 60_000,
+              );
+              const watchTopicKey = triageVerdict.topicKey || fallbackTopicKey;
+              await gate.recordTriageLog(owner, {
+                sourceId: id,
+                sourceRef,
+                title: validatedInput.title,
+                topicKey: watchTopicKey,
+                decision: "watch",
+                reason: triageVerdict.reason,
+                confidence: triageVerdict.confidence,
+                tokensUsed: triageTokens,
+                untilAt,
+              });
+              try {
+                await gate.upsertWatchItemFromTriage(owner, {
+                  sourceId: id,
+                  sourceRef,
+                  title: validatedInput.title,
+                  topicKey: watchTopicKey,
+                  reason: triageVerdict.reason,
+                  nextCheckAt: untilAt,
+                });
+              } catch (error) {
+                if (
+                  !(error instanceof TaskCenterError && error.status === 400)
+                ) {
+                  throw error;
+                }
+              }
+              continue;
+            }
+          }
+
+          let blockedAfterTriage: ProactiveBudgetBlockReason | null = null;
+          try {
+            task = await sql.begin(async (tx) => {
+              const created = await insertTask(tx, owner, validatedInput, {
+                sourceId: id,
+                sourceRef,
+                sourceUrl,
+              });
+              if (!created) return null;
+              const surfaceBudget = await gate.reserveSurfaceBudget(owner, tx);
+              if (!surfaceBudget.allowed) {
+                throw new SurfaceBudgetAbort(surfaceBudget.reason);
+              }
+              await gate.markWatchItemPromotedBySource(
+                owner,
+                id,
+                sourceRef,
+                created.id,
+                tx,
+              );
+              return created;
+            });
+          } catch (error) {
+            if (error instanceof SurfaceBudgetAbort) {
+              blockedAfterTriage = error.reason;
+            } else {
+              throw error;
+            }
+          }
+          if (blockedAfterTriage) {
+            await gate.recordTriageLog(owner, {
+              sourceId: id,
+              sourceRef,
+              title: validatedInput.title,
+              topicKey: triageVerdict?.topicKey || fallbackTopicKey,
+              decision: "budget_blocked",
+              reason: budgetBlockedMessage(blockedAfterTriage),
+              ...(triageVerdict
+                ? { confidence: triageVerdict.confidence }
+                : {}),
+              tokensUsed: triageTokens,
+            });
+            continue;
+          }
+          if (task && triageVerdict) {
+            await gate.recordTriageLog(owner, {
+              sourceId: id,
+              sourceRef,
+              title: validatedInput.title,
+              topicKey: triageVerdict.topicKey || fallbackTopicKey,
+              decision: "surface",
+              reason: triageVerdict.reason,
+              confidence: triageVerdict.confidence,
+              tokensUsed: triageTokens,
+            });
+          }
+        } else {
+          task = await sql.begin((tx) =>
+            insertTask(tx, owner, validatedInput, {
+              sourceId: id,
+              sourceRef,
+              sourceUrl,
+            }),
+          );
+        }
         if (task && source.autoStart)
           await controlTask(owner, task.id, "start");
       }
@@ -1764,6 +2181,9 @@ export function createTaskCenter(
     getTask,
     createTask,
     controlTask,
+    dismissTask,
+    promoteWatchItem,
+    resolveWatchItem,
     setTaskPriority,
     scheduleTask,
     recordTaskEvent,

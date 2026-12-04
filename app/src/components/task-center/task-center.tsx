@@ -26,12 +26,15 @@ import {
 } from "@tanstack/react-query";
 import { type ReactNode, useRef, useState } from "react";
 import { PageShell, PageSkeleton } from "@/components/layout/page-shell";
-import { useExternalConnection, useResizeObserver } from "@/hooks";
 import { AgentsRailCard } from "@/components/panels/agents-rail-card";
 import { useAsyncAction } from "@/components/ui/async-action";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { ContentEnter, SmoothCollapse } from "@/components/ui/motion-primitives";
+import {
+  ContentEnter,
+  SmoothCollapse,
+} from "@/components/ui/motion-primitives";
+import { useExternalConnection, useResizeObserver } from "@/hooks";
 import { smoothScrollIntoView } from "@/lib/motion";
 import {
   decisionListOptions,
@@ -39,6 +42,7 @@ import {
   taskCenterCapabilityOptions,
   taskCenterKeys,
   taskCenterSnapshotOptions,
+  taskCenterWatchItemsOptions,
   taskListOptions,
 } from "@/lib/task-center-api";
 import { cn } from "@/lib/utils";
@@ -51,6 +55,10 @@ import {
   type TaskCenterTask,
   type TaskListView,
 } from "../../../../shared/task-center";
+import type {
+  TaskDismissInput,
+  TaskWatchItem,
+} from "../../../../shared/task-center-proactive";
 import { ContextSettings } from "./context-settings";
 import { CreateTask } from "./create-task";
 import {
@@ -95,7 +103,8 @@ const titles: Record<TaskCenterView, string> = {
 };
 const descriptions: Partial<Record<TaskCenterView, string>> = {
   inbox: "主动发现的待办和你交付的目标，统一在这里安排。",
-  board: "在四列看板上统筹个人任务与本机 Markdown 路线图，点击即可交给机器人推进并自动回写成果。",
+  board:
+    "在四列看板上统筹个人任务与本机 Markdown 路线图，点击即可交给机器人推进并自动回写成果。",
   outbox: "查看拟执行的具体内容，批准后继续，拒绝则停止这项操作。",
   active: "跟踪执行、等待和暂停的任务，随时查看进度或介入。",
   history: "查看已交付成果、失败原因和取消记录。",
@@ -134,6 +143,13 @@ export function TaskCenter({
   );
   const resolved = useInfiniteQuery(
     decisionListOptions("resolved", view === "outbox"),
+  );
+  const watchItemsQuery = useQuery({
+    ...taskCenterWatchItemsOptions(view === "inbox"),
+    retry: false,
+  });
+  const activeWatchItems = (watchItemsQuery.data?.watchItems ?? []).filter(
+    (item) => item.status === "watching",
   );
   const navigation = useRef<HTMLElement>(null);
   const revealSelection = () => {
@@ -215,7 +231,11 @@ export function TaskCenter({
               : "正在连接任务中心"}
           </Popover.Trigger>
           <Popover.Portal>
-            <Popover.Positioner align="start" className="isolate z-[60]" sideOffset={8}>
+            <Popover.Positioner
+              align="start"
+              className="isolate z-[60]"
+              sideOffset={8}
+            >
               <Popover.Popup
                 className="tc-service-note"
                 data-slot="popover-content"
@@ -310,6 +330,13 @@ export function TaskCenter({
                   <p className="tc-muted">{descriptions[view]}</p>
                 ) : null}
               </div>
+            ) : null}
+            {view === "inbox" && activeWatchItems.length > 0 ? (
+              <InboxWatchSummary
+                items={activeWatchItems}
+                onManageSources={() => onNavigate("sources")}
+                onPromoted={refresh}
+              />
             ) : null}
             {taskView ? (
               <>
@@ -517,6 +544,110 @@ export function TaskCenter({
   );
 }
 
+function InboxWatchSummary({
+  items,
+  onManageSources,
+  onPromoted,
+}: {
+  items: TaskWatchItem[];
+  onManageSources: () => void;
+  onPromoted: () => void;
+}) {
+  const queryClient = useQueryClient();
+  const [open, setOpen] = useState(true);
+  const promoteMutation = useMutation({
+    mutationFn: (id: string) => taskCenterApi.promoteWatchItem(id),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({
+        queryKey: taskCenterKeys.watchItems,
+      });
+      void queryClient.invalidateQueries({ queryKey: taskCenterKeys.budget });
+      void queryClient.invalidateQueries({ queryKey: taskCenterKeys.snapshot });
+      void queryClient.invalidateQueries({
+        queryKey: ["task-center", "tasks"],
+      });
+      onPromoted();
+    },
+  });
+  const previewItems = items.slice(0, 3);
+  const remainingCount = items.length - previewItems.length;
+
+  return (
+    <section
+      aria-label="暂缓观察摘要"
+      className="mb-4 rounded-2xl border border-border bg-[var(--glass-1)] px-4 py-3"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <button
+          aria-expanded={open}
+          className="inline-flex cursor-pointer items-center gap-1.5 py-1 text-sm font-medium text-foreground transition-colors hover:text-primary"
+          onClick={() => setOpen((prev) => !prev)}
+          type="button"
+        >
+          <IconChevronDown
+            aria-hidden
+            className={`size-3.5 shrink-0 transition-transform duration-200 ${open ? "rotate-180" : ""}`}
+          />
+          <span>暂缓观察（{items.length}）</span>
+        </button>
+        <Button
+          onClick={onManageSources}
+          size="sm"
+          type="button"
+          variant="ghost"
+        >
+          前往来源设置管理
+          <IconArrowUpRight />
+        </Button>
+      </div>
+      <SmoothCollapse open={open}>
+        <div className="mt-2 space-y-2 border-t border-border/70 pt-2">
+          {promoteMutation.error ? (
+            <p className="text-xs text-destructive" role="alert">
+              {promoteMutation.error.message}
+            </p>
+          ) : null}
+          <ul className="divide-y divide-border/60">
+            {previewItems.map((item) => {
+              const promoting =
+                promoteMutation.isPending &&
+                promoteMutation.variables === item.id;
+              return (
+                <li
+                  className="flex flex-wrap items-center justify-between gap-3 py-2 first:pt-0 last:pb-0"
+                  key={item.id}
+                >
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <p className="truncate text-sm font-medium">{item.title}</p>
+                    <p className="truncate text-xs text-muted-foreground">
+                      {item.reason} · 已核实 {item.checkCount} 次
+                    </p>
+                  </div>
+                  <Button
+                    disabled={promoteMutation.isPending}
+                    onClick={() => promoteMutation.mutate(item.id)}
+                    size="sm"
+                    state={promoting ? "pending" : "idle"}
+                    type="button"
+                    variant="outline"
+                  >
+                    转入 Inbox
+                  </Button>
+                </li>
+              );
+            })}
+          </ul>
+          {remainingCount > 0 ? (
+            <p className="text-xs text-muted-foreground">
+              另有 {remainingCount} 条暂缓观察事项，可在来源设置页查看全部。
+            </p>
+          ) : null}
+        </div>
+      </SmoothCollapse>
+    </section>
+  );
+}
+
 function ListError({
   error,
   retry,
@@ -624,8 +755,8 @@ function Decision({
     capabilities: TaskCapability[];
   }>(taskCenterKeys.capabilities)?.capabilities;
   const decide = useMutation({
-    mutationFn: (approved: boolean) =>
-      taskCenterApi.decide(decision.id, approved),
+    mutationFn: (input: { approved: boolean; suppress?: TaskDismissInput }) =>
+      taskCenterApi.decide(decision.id, input.approved, input.suppress),
     onSuccess: onChanged,
   });
   return (
@@ -657,21 +788,48 @@ function Decision({
       ) : null}
       <div className="tc-actions">
         <Button
-          onClick={() => decide.mutate(true)}
+          onClick={() => decide.mutate({ approved: true })}
           disabled={decide.isPending}
-          state={decide.isPending && decide.variables ? "pending" : "idle"}
+          state={
+            decide.isPending && decide.variables?.approved ? "pending" : "idle"
+          }
         >
           <IconCheck />
           批准并继续
         </Button>
         <Button
           variant="outline"
-          onClick={() => decide.mutate(false)}
+          onClick={() => decide.mutate({ approved: false })}
           disabled={decide.isPending}
-          state={decide.isPending && !decide.variables ? "pending" : "idle"}
+          state={
+            decide.isPending &&
+            !decide.variables?.approved &&
+            !decide.variables?.suppress
+              ? "pending"
+              : "idle"
+          }
         >
           <IconX />
           拒绝
+        </Button>
+        <Button
+          variant="outline"
+          onClick={() =>
+            decide.mutate({
+              approved: false,
+              suppress: { action: "muted", scopeKind: "topic" },
+            })
+          }
+          disabled={decide.isPending}
+          state={
+            decide.isPending &&
+            !decide.variables?.approved &&
+            decide.variables?.suppress
+              ? "pending"
+              : "idle"
+          }
+        >
+          拒绝并屏蔽此类
         </Button>
         <Button variant="ghost" onClick={onTask}>
           任务详情

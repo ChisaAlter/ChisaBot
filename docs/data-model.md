@@ -77,6 +77,18 @@ ChisaBot 的产品数据保存在 PostgreSQL；登录网关另有一个 SQLite�
 | `chisabot_personal_sources` · `chisabot_personal_deliveries`                                   | 个人日历（ICS）、邮箱（IMAP/SMTP）数据源与本人通知持久去重交付账本（迁移 0065）                                                                                | `personal-sources/`            | §128    |
 | `chisabot_browser_bookmarks` · `chisabot_browser_bookmark_seeds`                               | 每账号的浏览器收藏夹；种子行记录「已用起始页默认链接初始化过」（第一次 GET 会写入）                                                                            | `browser-bookmarks/service.ts` | §95     |
 
+### 任务中心与主动治理（开机幂等自建，CB-161 · DESIGN §165）
+
+既有任务中心基础表（`chisabot_task_center_tasks`、`chisabot_task_center_events`、`chisabot_task_center_decisions`、`chisabot_task_center_sources`、`chisabot_task_center_context`、`chisabot_task_center_roots`）与以下 5 张主动治理表均由 `taskCenter.ensure()`（经 `createTaskCenterProactiveGate().ensure()`）在服务启动期幂等懒建表，无需手工执行 SQL 迁移，全部查询严格按 `owner_user_id = $1` 隔离：
+
+| 表                                      | 用途                                                                                                                                                                                          | 代码                                          | DESIGN |
+| --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- | ------ |
+| `chisabot_task_center_suppressions`     | 主动发现反馈屏蔽与延后规则（`scope_kind`: `source/topic/repo/fingerprint`；`action`: `resolved/snoozed/muted`；`until_at` 有效期与 `hit_count`；每账号活跃上限 200 条）                        | `task-center/proactive-gate.ts`               | §165   |
+| `chisabot_task_center_budget_policies`  | 每用户主动治理预算策略 JSONB（含机会研判开关 `triageEnabled`、每日研判调用上限、每日 Token 上限、每日主动入箱上限）                                                                           | `task-center/proactive-gate.ts`               | §165   |
+| `chisabot_task_center_budget_usage`     | 按 `(owner_user_id, day_key)`（`Asia/Shanghai` `en-CA` 日历日）统计每日研判调用、Token 消耗、主动入箱数、静默丢弃数与屏蔽命中数                                                               | `task-center/proactive-gate.ts`               | §165   |
+| `chisabot_task_center_triage_log`       | 后台机会研判与拦截审计记录（`decision`: `surface/watch/silent_drop/suppressed/budget_blocked`、主题键、置信度、消耗 Token 与冷却截止时间）                                                  | `task-center/proactive-gate.ts`               | §165   |
+| `chisabot_task_center_watch_items`      | 长期关注项池（`status`: `watching/promoted/resolved/dismissed`、`check_count`、`next_check_at`、`last_checked_at`、`promoted_task_id`；部分唯一索引约束活跃同源项；每账号 `watching` 上限 100 条） | `task-center/proactive-gate.ts`、`service.ts` | §165   |
+
 ### 模型与图片
 
 | 表                            | 用途                                                 | 代码                         | DESIGN   |
