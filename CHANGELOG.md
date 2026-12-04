@@ -2,8 +2,12 @@
 
 ## Unreleased
 
-- **左边栏一体化整卡与收起态顶栏融合浮岛（`sidebar-island.tsx` · `mini-rail.css` · `app-sidebar.tsx` · `section-rail.tsx` · `account-menu.tsx` · `glass-topbar.tsx` · `roster-toggle.tsx` · `styles.css` · DESIGN §167）**：将桌面端展开左栏合并为贴顶单卡（整卡顶行集成 `BrandMark` 与折叠钮、无框内嵌搜索与新建钮、底部发丝线停靠 `<AccountDock />` 取代独立 `.acct-card`），并在存在侧栏时省去顶栏重复品牌头；收起态改为顶栏同高左上融合浮岛（`0px` 横向占位、`reduceSidebarPeek` 三态快速切换抽屉与右弹账号菜单），同步对齐 `+` / 折叠提示朝下防遮挡、macOS 红绿灯避让及手机端抽屉顶部留距。零新增数据库迁移。
-- **全量设置与管理台架构及界面重设计（`settings-primitives.tsx` · `tab-hash.ts` · 全部 `settings/*` 与 `admin/*` 页面 · DESIGN §166）**：建立统一设置基础原语（`StatusPill`、`SettingsTabs`、`SettingsRow`、`SettingsDialog`、`SecretInput`、`ModelIdCombobox`）与 URL Hash 标签锚点同步，重构模型 / 媒体 / 语音 / 搜索 / 网关 / 凭据 / 配额 / 白盒调优台 / 通用与更新 / 助手能力（输入助手、记忆、技能、定时任务、权限审批）/ 设备与连接 / IM / 提供方 / 插件与执行节点 / 系统管理等全量界面为清晰分级摘要行 + 常驻弹窗编辑流；全面清零 `.magpie-badge*`、`.device-cap-chip*`、`.device-row-more`、`.mem-card`、`.im-*` 等废除类名，补齐移动端窄屏分类标签排版与配额统计周期空值防护，并将 `<SettingsDialog onSubmit>` 纳入表单提交门禁。零新增数据库迁移。
+## 0.1.215 — 2026-12-05
+
+全端版本 `0.1.215`，Android `versionCode 395`（继续保持 `minSdk = 26` NSH 原生聊天入口与 Release 三架构 ABI 分包）：合并 PR #684–#685（同步随客户端推送 `0.1.214` / PR #683 修复），包含左边栏一体化整卡与收起态顶栏融合浮岛（PR #685，DESIGN §167）以及全量设置与管理台架构及界面重设计（PR #684，DESIGN §166）。零新增数据库迁移；PC 安装外壳指纹 `7314f9105596bec5` 保持不变（Windows 原地自动更新，无需重装），客户端代码指纹更新为 `4e6c817c85d9064a`。
+
+- **左边栏一体化整卡与收起态顶栏融合浮岛（PR #685，`sidebar-island.tsx` · `mini-rail.css` · `app-sidebar.tsx` · `section-rail.tsx` · `account-menu.tsx` · `glass-topbar.tsx` · `roster-toggle.tsx` · `styles.css` · DESIGN §167）**：将桌面端展开左栏合并为贴顶单卡（整卡顶行集成 `BrandMark` 与折叠钮、无框内嵌搜索与新建钮、底部发丝线停靠 `<AccountDock />` 取代独立 `.acct-card`），并在存在侧栏时省去顶栏重复品牌头；收起态改为顶栏同高左上融合浮岛（`0px` 横向占位、`reduceSidebarPeek` 三态快速切换抽屉与右弹账号菜单），同步对齐 `+` / 折叠提示朝下防遮挡、macOS 红绿灯避让及手机端抽屉顶部留距。零新增数据库迁移。
+- **全量设置与管理台架构及界面重设计（PR #684，`settings-primitives.tsx` · `tab-hash.ts` · 全部 `settings/*` 与 `admin/*` 页面 · DESIGN §166）**：建立统一设置基础原语（`StatusPill`、`SettingsTabs`、`SettingsRow`、`SettingsDialog`、`SecretInput`、`ModelIdCombobox`）与 URL Hash 标签锚点同步，重构模型 / 媒体 / 语音 / 搜索 / 网关 / 凭据 / 配额 / 白盒调优台 / 通用与更新 / 助手能力（输入助手、记忆、技能、定时任务、权限审批）/ 设备与连接 / IM / 提供方 / 插件与执行节点 / 系统管理等全量界面为清晰分级摘要行 + 常驻弹窗编辑流；全面清零 `.magpie-badge*`、`.device-cap-chip*`、`.device-row-more`、`.mem-card`、`.im-*` 等废除类名，补齐移动端窄屏分类标签排版与配额统计周期空值防护，并将 `<SettingsDialog onSubmit>` 纳入表单提交门禁。零新增数据库迁移。
 
 ## 0.1.214 — 2026-12-04
 
