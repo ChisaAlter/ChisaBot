@@ -745,9 +745,21 @@ html {
   transition-duration: var(--glass-collapse-ms);
   transition-timing-function: var(--glass-collapse-ease);
 }
-.glass-shell [data-slot="sidebar"][data-collapsible="icon"] > [data-slot="sidebar-gap"],
+.glass-shell [data-slot="sidebar"][data-collapsible="icon"] > [data-slot="sidebar-gap"] {
+  width: 0;
+}
 .glass-shell [data-slot="sidebar"][data-collapsible="icon"] > [data-slot="sidebar-container"].glass-sidebar-container {
-  width: var(--sidebar-width-icon, 80px);
+  width: 80px;
+  padding: 0 0 16px 10px;
+  z-index: 20;
+  pointer-events: none;
+}
+.glass-shell [data-slot="sidebar"][data-collapsible="icon"] [data-slot="sidebar-rail"] {
+  display: none;
+}
+/* 收起左栏零占位后，中窄屏设置/管理页自动让开左上展开钮，宽屏保持居中。 */
+body[data-has-collapsed-sidebar] .glass-main [data-slot="page-shell"] {
+  padding-left: max(0px, calc(74px - max(0px, (100% - 1080px) / 2)));
 }
 .glass-shell [data-slot="sidebar-container"].glass-sidebar-container > [data-slot="sidebar-inner"] {
   /* Clip the full roster while the column grows back, without cutting off card shadows. */
@@ -762,7 +774,7 @@ html {
   flex-direction: column;
   align-items: stretch;
   height: 100%;
-  width: calc(var(--sidebar-width-icon, 80px) - 16px);
+  width: 64px;
 }
 /* §139：收起的左栏是一条通顶玻璃列 —— 顶部动作图标组、中间头像滚动区、底部账号，细分隔线分开，
    不再是一列互不相同的悬浮零件。 */
@@ -1879,28 +1891,8 @@ html[data-auth-loop-open] #chisabot-startup-loading { display: none; }
 }
 .dark .chat-msg-action:hover { background: rgba(255, 255, 255, 0.08); }
 
-.chat-top-fade {
-  position: absolute;
-  inset: 0 0 auto 0;
-  height: 22px;
-  z-index: 2;
-  pointer-events: none;
-  background: linear-gradient(
-    to bottom,
-    color-mix(in srgb, var(--canvas-pure-base) 82%, transparent),
-    transparent
-  );
-}
-html[data-canvas="sky"] .chat-top-fade,
-html[data-canvas="wallpaper"] .chat-top-fade {
-  opacity: 0.42;
-}
-
 button.chat-bottom-pill {
   z-index: 3;
-  inset-inline-start: auto;
-  inset-inline-end: max(20px, var(--rail-tab-clear, 20px));
-  --tw-translate-x: 0px;
   width: auto;
   height: 34px;
   padding: 0 14px 0 11px;
@@ -1916,6 +1908,11 @@ button.chat-bottom-pill {
 }
 button.chat-bottom-pill:hover {
   background: rgba(255, 255, 255, 0.95);
+}
+.chat-bottom-pill-t {
+  display: inline-block;
+  line-height: 1;
+  text-box: trim-both cap alphabetic;
 }
 /* §78.4 手机上只留一个圆形的 ↓（36px），不再是一条压在最后一个气泡上的长药丸；读屏仍念「回到底部」。 */
 @media (max-width: 520px) {
@@ -10138,6 +10135,8 @@ html[data-desktop] .glass-topbar :is(.hk-circle, .brand-mark-btn) {
 }
 .working-crew-presence {
   display: flex;
+  flex: 0 1 auto;
+  min-width: 0;
   align-items: center;
   line-height: 0;
 }
@@ -10145,11 +10144,13 @@ html[data-desktop] .glass-topbar :is(.hk-circle, .brand-mark-btn) {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  max-width: 156px;
-  padding: 2px 8px 2px 4px;
+  height: 24px;
+  min-width: 0;
+  max-width: min(168px, 100%);
+  padding: 0 8px 0 4px;
   border-radius: 999px;
   font-size: 12px;
-  line-height: 1.2;
+  line-height: 1;
   color: var(--ink-1, inherit);
   background: transparent;
   border: none;
@@ -10162,25 +10163,45 @@ html[data-desktop] .glass-topbar :is(.hk-circle, .brand-mark-btn) {
   background: var(--glass-hover, rgba(128, 128, 128, 0.12));
 }
 .working-crew-name {
-  overflow: hidden;
+  display: inline-block;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: visible;
+  overflow-x: clip;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-weight: 500;
+  line-height: 1;
+  text-box: trim-both cap alphabetic;
 }
 .working-crew-mood {
+  display: inline-block;
   flex: none;
-  font-size: 11px;
+  font-size: 12px;
+  line-height: 1;
   color: var(--ink-2, currentColor);
-  opacity: 0.8;
+  opacity: 0.72;
+  text-box: trim-both cap alphabetic;
 }
 .working-crew-more {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex: none;
-  padding: 2px 7px;
+  height: 20px;
+  padding: 0 7px;
   border-radius: 999px;
   font-size: 11px;
   font-weight: 600;
+  line-height: 1;
+  text-box: trim-both cap alphabetic;
   color: var(--ink-2, currentColor);
   background: color-mix(in srgb, currentColor 10%, transparent);
+}
+@media (max-width: 767px) {
+  .working-crew-mood {
+    display: none;
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   .sign-avatar-stage[data-sign-mood="shake-error"] {

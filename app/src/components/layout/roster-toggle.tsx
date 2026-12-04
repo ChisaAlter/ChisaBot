@@ -72,8 +72,10 @@ export function RosterToggle({
         aria-expanded={expanded}
         aria-label={label}
         className={cn("glass-ghost-btn glass-roster-toggle", className)}
-        onClick={() => {
-          focusRequested = true;
+        onClick={(event) => {
+          if (event.detail === 0) {
+            focusRequested = true;
+          }
           sidebar.toggleSidebar();
           // 没有开关接手（例如切换没有发生）就作废，免得之后 Ctrl+B 切换时抢焦点。
           setTimeout(() => {

@@ -137,7 +137,7 @@ export function SectionRail({
           className="glass-mini"
           id="chisabot-bot-list"
         >
-          <div className="glass-mini-home">
+          <div className="glass-mini-home" data-surface="control">
             <RosterToggle className="glass-mini-toggle" scope={scope} />
           </div>
           <div className="glass-card glass-mini-card" data-surface="panel">

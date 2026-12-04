@@ -1,4 +1,6 @@
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { act, cleanup, render } from "@testing-library/react";
 import { ComposerDock } from "@/components/channels/composer/dock";
@@ -141,5 +143,122 @@ describe("ComposerDock bottom viewport clip & bottom pill sync", () => {
     expect(pill.style.getPropertyValue("--chat-composer-h")).toBe("100px");
     expect(scrollPad.style.paddingBottom).toBe("calc(24px + 150px)");
     expect(viewport.style.clipPath).toBe("inset(0px 0px 22px 0px)");
+  });
+
+  test("隐藏或零高度子节点不污染 --chat-composer-h，且停靠横向拖拽时药丸跟随输入框中心并在还原/卸载时清理", async () => {
+    const view = render(
+      <div data-testid="pane" style={{ position: "relative" }}>
+        <div data-slot="message-scroller">
+          <div data-slot="message-scroller-viewport">
+            <div className="chat-scroll-pad" />
+          </div>
+          <button type="button" className="chat-bottom-pill">
+            回到底部
+          </button>
+        </div>
+        <ComposerDock>
+          <div className="composer-frame">
+            <div data-testid="ghost" />
+            <form className="glass-composer" data-testid="card" />
+          </div>
+        </ComposerDock>
+      </div>,
+    );
+
+    const pane = view.getByTestId("pane");
+    const ghost = view.getByTestId("ghost");
+    const card = view.getByTestId("card");
+    const bottomPill = pane.querySelector<HTMLElement>(".chat-bottom-pill");
+    const box = pane.querySelector<HTMLElement>(".chat-composer-box");
+    expect(bottomPill).not.toBeNull();
+    expect(box).not.toBeNull();
+    if (!bottomPill || !box) return;
+
+    pane.getBoundingClientRect = () =>
+      ({
+        x: 0,
+        y: 0,
+        top: 0,
+        bottom: 800,
+        left: 0,
+        right: 1200,
+        width: 1200,
+        height: 800,
+        toJSON: () => ({}),
+      }) as DOMRect;
+    // 零高占位的隐藏/折叠节点，即使 top=0 也不应把输入框高度撑爆
+    ghost.getBoundingClientRect = () => rect(0, 0, 0);
+    card.getBoundingClientRect = () =>
+      ({
+        x: 120,
+        y: 720,
+        top: 720,
+        bottom: 784,
+        left: 120,
+        right: 520,
+        width: 400,
+        height: 64,
+        toJSON: () => ({}),
+      }) as DOMRect;
+    Object.defineProperty(bottomPill, "offsetHeight", {
+      configurable: true,
+      get: () => 34,
+    });
+
+    await act(async () => {
+      box.click();
+      await new Promise((r) => setTimeout(r, 32));
+    });
+
+    expect(bottomPill.style.getPropertyValue("--chat-composer-h")).toBe("80px");
+    expect(bottomPill.style.insetInlineStart).toBe("");
+
+    // 横向停靠后药丸中心跟随停靠框中心（(120 + 520) / 2 = 320px）
+    box.dataset.docked = "true";
+    await act(async () => {
+      box.click();
+      await new Promise((r) => setTimeout(r, 32));
+    });
+    expect(bottomPill.style.insetInlineStart).toBe("320px");
+
+    // 取消停靠还原时清除 insetInlineStart
+    delete box.dataset.docked;
+    await act(async () => {
+      box.click();
+      await new Promise((r) => setTimeout(r, 32));
+    });
+    expect(bottomPill.style.insetInlineStart).toBe("");
+
+    // 再次停靠后卸载组件，确保清理所有直接写入 DOM 的内联属性
+    box.dataset.docked = "true";
+    await act(async () => {
+      box.click();
+      await new Promise((r) => setTimeout(r, 32));
+    });
+    expect(bottomPill.style.insetInlineStart).toBe("320px");
+
+    view.unmount();
+    expect(bottomPill.style.insetInlineStart).toBe("");
+    expect(bottomPill.style.getPropertyValue("--chat-composer-h")).toBe("");
+  });
+
+  test("桌面端回到底部药丸恢复中心对齐（仅 @media (max-width: 520px) 固定右下圆钮）", () => {
+    const stylesCss = readFileSync(
+      path.join(import.meta.dir, "../src/styles.css"),
+      "utf8",
+    );
+    const pillStart = stylesCss.indexOf("button.chat-bottom-pill {");
+    expect(pillStart).toBeGreaterThan(-1);
+    const pillSection = stylesCss.slice(pillStart);
+    const desktopPill =
+      pillSection.match(/button\.chat-bottom-pill\s*\{([^}]*)\}/)?.[1] ?? "";
+    expect(desktopPill).not.toContain("inset-inline-end");
+    expect(desktopPill).not.toContain("--tw-translate-x: 0px");
+    const mobileBlock =
+      pillSection.match(
+        /@media\s*\(max-width:\s*520px\)\s*\{[\s\S]*?button\.chat-bottom-pill\s*\{([^}]*)\}/,
+      )?.[1] ?? "";
+    expect(mobileBlock).toContain("inset-inline-end");
+    expect(mobileBlock).toContain("width: 36px");
   });
 });

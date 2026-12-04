@@ -1428,7 +1428,7 @@ function BotMiniRail({
 }) {
   return (
     <nav aria-label={"机器人"} className="glass-mini" id="chisabot-bot-list">
-      <div className="glass-mini-home">
+      <div className="glass-mini-home" data-surface="control">
         <RosterToggle className="glass-mini-toggle" scope="app" />
       </div>
       <div className="glass-card glass-mini-card" data-surface="panel">

@@ -93,6 +93,7 @@ export function ComposerDock({
   simpleModeRef.current = simpleMode;
   const lastInsetRef = useRef<number | null>(null);
   const lastBottomPillClearanceRef = useRef<number | null>(null);
+  const lastBottomPillCenterXRef = useRef<number | null>(null);
   const lastClipBottomRef = useRef<number | null>(null);
   const appliedScrollPadRef = useRef<HTMLElement | null>(null);
   const appliedBottomPillRef = useRef<HTMLElement | null>(null);
@@ -137,14 +138,30 @@ export function ComposerDock({
     // 把手层不计入；composer-frame 本身会占满框，要取它里面的内容。
     let top = paneRect.bottom;
     let bottom = paneRect.top;
+    let left = paneRect.right;
+    let right = paneRect.left;
     let hasContentRect = false;
     const visit = (el: Element) => {
       const r = el.getBoundingClientRect();
-      top = Math.min(top, r.top);
-      if (Number.isFinite(r.bottom) && r.bottom > r.top) {
-        bottom = Math.max(bottom, r.bottom);
-        hasContentRect = true;
+      if (
+        !Number.isFinite(r.top) ||
+        !Number.isFinite(r.bottom) ||
+        r.bottom <= r.top ||
+        r.width <= 0
+      ) {
+        return;
       }
+      top = Math.min(top, r.top);
+      bottom = Math.max(bottom, r.bottom);
+      if (
+        Number.isFinite(r.left) &&
+        Number.isFinite(r.right) &&
+        r.right > r.left
+      ) {
+        left = Math.min(left, r.left);
+        right = Math.max(right, r.right);
+      }
+      hasContentRect = true;
     };
     for (const child of Array.from(box.children)) {
       if ((child as HTMLElement).dataset.dockHandles !== undefined) continue;
@@ -178,9 +195,21 @@ export function ComposerDock({
       ? Math.ceil(bottomPill.offsetHeight)
       : 0;
     const pillGap = bottomPillClearance > 0 ? 16 : 0;
+    const pillOriginLeft =
+      bottomPill?.offsetParent instanceof HTMLElement
+        ? bottomPill.offsetParent.getBoundingClientRect().left
+        : paneRect.left;
+    const nextCenterX =
+      box.dataset.docked === "true" &&
+      paneRect.width > 520 &&
+      hasContentRect &&
+      right > left
+        ? Math.round((left + right) / 2 - pillOriginLeft)
+        : null;
     if (
       lastInsetRef.current === nextInset &&
       lastBottomPillClearanceRef.current === bottomPillClearance &&
+      lastBottomPillCenterXRef.current === nextCenterX &&
       lastClipBottomRef.current === nextClipBottom &&
       appliedScrollPadRef.current === scrollPad &&
       appliedBottomPillRef.current === bottomPill &&
@@ -190,6 +219,7 @@ export function ComposerDock({
     }
     lastInsetRef.current = nextInset;
     lastBottomPillClearanceRef.current = bottomPillClearance;
+    lastBottomPillCenterXRef.current = nextCenterX;
     lastClipBottomRef.current = nextClipBottom;
     // 不在包裹 4,500+ 消息节点的 pane 上写继承型 --chat-composer-h（单次触发 ~200ms 全树 RecalcStyle）；
     // 直接给 .chat-scroll-pad 写非继承 padding-bottom、给视口写非继承 clip-path，给叶子按钮 .chat-bottom-pill 写 --chat-composer-h。
@@ -220,9 +250,15 @@ export function ComposerDock({
       appliedBottomPillRef.current !== bottomPill
     ) {
       appliedBottomPillRef.current.style.removeProperty("--chat-composer-h");
+      appliedBottomPillRef.current.style.removeProperty("inset-inline-start");
     }
     if (bottomPill) {
       bottomPill.style.setProperty("--chat-composer-h", `${nextInset}px`);
+      if (nextCenterX !== null) {
+        bottomPill.style.insetInlineStart = `${nextCenterX}px`;
+      } else {
+        bottomPill.style.removeProperty("inset-inline-start");
+      }
     }
     appliedBottomPillRef.current = bottomPill;
   }, []);
@@ -379,12 +415,14 @@ export function ComposerDock({
       observed.clear();
       lastInsetRef.current = null;
       lastBottomPillClearanceRef.current = null;
+      lastBottomPillCenterXRef.current = null;
       lastClipBottomRef.current = null;
       appliedScrollPadRef.current?.style.removeProperty("padding-bottom");
       appliedScrollPadRef.current = null;
       appliedViewportRef.current?.style.removeProperty("clip-path");
       appliedViewportRef.current = null;
       appliedBottomPillRef.current?.style.removeProperty("--chat-composer-h");
+      appliedBottomPillRef.current?.style.removeProperty("inset-inline-start");
       appliedBottomPillRef.current = null;
       pane.style.removeProperty("--chat-composer-h");
     };

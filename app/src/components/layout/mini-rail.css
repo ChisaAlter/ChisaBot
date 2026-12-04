@@ -1,5 +1,6 @@
 .glass-mini {
   position: relative;
+  pointer-events: none;
 }
 
 .glass-mini-home {
@@ -11,13 +12,19 @@
   height: 36px;
   display: grid;
   place-items: center;
+  border-radius: var(--r-md);
+  pointer-events: auto;
   translate: -50% 0;
+  transition:
+    background-color var(--dur-1) var(--ease-std),
+    border-color var(--dur-1) var(--ease-std),
+    box-shadow var(--dur-1) var(--ease-std);
 }
 
 .glass-mini-home .glass-mini-toggle {
-  width: 40px;
-  height: 36px;
-  border-radius: var(--r-md);
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
 }
 
 .glass-mini-card {
@@ -35,6 +42,17 @@
   will-change: translate, clip-path, opacity;
 }
 
+html:not(#chisabot-no-blur) .glass-mini:hover .glass-mini-home[data-surface="control"],
+html:not(#chisabot-no-blur) .glass-mini:focus-within .glass-mini-home[data-surface="control"] {
+  --surface-bg: transparent;
+  --surface-border: transparent;
+  --surface-highlight: none;
+  --surface-shadow: none;
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+
 .glass-mini:hover .glass-mini-card,
 .glass-mini:focus-within .glass-mini-card {
   opacity: 1;
@@ -46,6 +64,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .glass-mini-home {
+    transition: none;
+  }
+
   .glass-mini-card {
     translate: none;
     clip-path: none;
