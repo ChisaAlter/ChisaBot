@@ -16,7 +16,13 @@ import {
   createRouter,
   RouterProvider,
 } from "@tanstack/react-router";
-import { cleanup, render, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  waitFor,
+} from "@testing-library/react";
 import { AppSidebar } from "@/components/app-sidebar/app-sidebar";
 import { BotAttentionList } from "@/components/bot-profile/attention";
 import { TaskCenterProvider } from "@/components/task-center/task-center-provider";
@@ -328,9 +334,13 @@ describe("CB-151 侧栏未读导航", () => {
   test("收起的迷你侧栏里，同一个未读机器人也打开已有未读会话", async () => {
     const view = renderSidebar(false);
 
-    const mini = await waitFor(() =>
-      view.getByRole("link", { name: "工程师" }),
+    const trigger = await waitFor(() =>
+      view.getByTestId("sidebar-island-peek-trigger"),
     );
+    await act(async () => {
+      fireEvent.click(trigger);
+    });
+    const mini = await waitFor(() => view.getByTitle("工程师"));
     expect(mini.getAttribute("href")).toBe(`/channel/${GROUP_UNREAD.id}`);
     expect(mini.getAttribute("href")).not.toBe("/channel/new");
   });

@@ -1,5 +1,6 @@
 ## Unreleased
 
+- **左边栏一体化整卡与收起态顶栏融合浮岛（`sidebar-island.tsx` · `mini-rail.css` · `app-sidebar.tsx` · `section-rail.tsx` · `account-menu.tsx` · `glass-topbar.tsx` · `roster-toggle.tsx` · `styles.css` · DESIGN §167）**：展开态收敛为贴顶一体单卡（集成品牌字标/折叠钮、统一无框内嵌检索槽及底部发丝线 `<AccountDock />`），收起态改为顶栏融合浮岛与 `reduceSidebarPeek` 三态快速切换抽屉；全部 Tooltip 改为朝下防遮挡，并同步 macOS 避让、手机抽屉留距与门禁测试。零新增数据库迁移。
 - **全量设置与管理台架构及界面重设计（`settings-primitives.tsx` · `tab-hash.ts` · 全部 `settings/*` 与 `admin/*` · DESIGN §166）**：收敛全量设置与后台管理页面为 `PageRows`/`Item`/`SettingsRow` + `SettingsTabs`/`SettingsDialog`/`StatusPill`/`SecretInput` 统一体系，清除历史 `.magpie-badge*` / `.device-cap-chip*` / `.mem-card` / `.im-*` 类名与平铺长表单，修复 390px 模型标签裁字与配额周期空值防护，并补齐各波次 UI 与表单门禁回归。零新增数据库迁移。
 
 ## 0.1.214 — 2026-12-04

@@ -18,6 +18,10 @@ const sectionRail = readFileSync(
   path.join(import.meta.dir, "../src/components/layout/section-rail.tsx"),
   "utf8",
 );
+const sidebarIsland = readFileSync(
+  path.join(import.meta.dir, "../src/components/layout/sidebar-island.tsx"),
+  "utf8",
+);
 const topbar = readFileSync(
   path.join(import.meta.dir, "../src/components/layout/glass-topbar.tsx"),
   "utf8",
@@ -31,44 +35,41 @@ const messageScroller = readFileSync(
   "utf8",
 );
 const conversationView = readFileSync(
-  path.join(import.meta.dir, "../src/components/channels/conversation-view.tsx"),
+  path.join(
+    import.meta.dir,
+    "../src/components/channels/conversation-view.tsx",
+  ),
   "utf8",
 );
 
-test("收起左栏把展开按钮留在 flyout 外面，带控件表面且零占位不阻塞对话交互", () => {
+test("收起左栏走顶栏融合浮岛，零横向占位不阻塞对话交互", () => {
   for (const source of [appSidebar, sectionRail]) {
-    expect(source).toContain('className="glass-mini-home" data-surface="control"');
-    expect(source).toMatch(
-      /glass-mini-home[\s\S]*?RosterToggle[\s\S]*?glass-card glass-mini-card/,
-    );
+    expect(source).toContain("<SidebarIsland");
+    expect(source).not.toContain("glass-mini-home");
+    expect(source).not.toContain("glass-mini-card");
   }
-  expect(miniRailCss).toMatch(/\.glass-mini\s*\{[\s\S]*?pointer-events:\s*none/);
-  expect(miniRailCss).toMatch(
-    /\.glass-mini-home\s*\{[\s\S]*?pointer-events:\s*auto/,
-  );
-  expect(miniRailCss).toMatch(
-    /\.glass-mini-card\s*\{[\s\S]*visibility:\s*hidden/,
-  );
-  expect(miniRailCss).toMatch(
-    /\.glass-mini-card\s*\{[\s\S]*pointer-events:\s*none/,
-  );
+  expect(sidebarIsland).toContain('className="glass-mini-island"');
+  expect(sidebarIsland).toContain('data-surface="panel"');
+  expect(sidebarIsland).toContain('className="glass-mini-peek"');
+  expect(sidebarIsland).toContain('data-surface="elevated"');
+  expect(sidebarIsland).toContain("inert={peekOpen ? undefined : true}");
   expect(stylesCss).toMatch(
     /\[data-slot="sidebar"\]\[data-collapsible="icon"\]\s*>\s*\[data-slot="sidebar-gap"\]\s*\{\s*width:\s*0;\s*\}/,
   );
   expect(stylesCss).toMatch(
-    /\[data-slot="sidebar"\]\[data-collapsible="icon"\]\s*>\s*\[data-slot="sidebar-container"\]\.glass-sidebar-container\s*\{[\s\S]*?padding:\s*0 0 16px 10px;[\s\S]*?pointer-events:\s*none;/,
+    /\[data-slot="sidebar"\]\[data-collapsible="icon"\]\s*>\s*\[data-slot="sidebar-container"\]\.glass-sidebar-container\s*\{[\s\S]*?pointer-events:\s*none;/,
   );
   expect(stylesCss).toMatch(
     /\[data-slot="sidebar"\]\[data-collapsible="icon"\]\s*\[data-slot="sidebar-rail"\]\s*\{\s*display:\s*none;\s*\}/,
   );
+  expect(miniRailCss).not.toContain("backdrop-filter");
+  expect(miniRailCss).not.toContain(":has(");
 });
 
-test("条带只在悬停或键盘焦点进入左栏时滑出，且减少动态时退化为淡入", () => {
-  expect(miniRailCss).toContain(".glass-mini:hover .glass-mini-card");
-  expect(miniRailCss).toContain(".glass-mini:focus-within .glass-mini-card");
-  expect(miniRailCss).toContain(".glass-mini:hover .glass-mini-home");
-  expect(miniRailCss).toMatch(/translate:\s*-12px 0/);
-  expect(miniRailCss).toMatch(/clip-path:\s*inset\(0 100% 0 0 round 24px\)/);
+test("浮岛快速切换抽屉受状态机与 data-open 控制，并在减少动态时禁用过渡", () => {
+  expect(miniRailCss).toContain('.glass-mini-peek[data-open="true"]');
+  expect(miniRailCss).toContain('data-peek-state="hover-open"');
+  expect(miniRailCss).toContain('data-peek-state="pinned-open"');
   expect(miniRailCss).toContain("@media (prefers-reduced-motion: reduce)");
 });
 
@@ -102,7 +103,11 @@ test("顶栏忙碌状态胶囊文字裁切行盒并禁用纵向裁剪，保持�
   expect(crewChip).toContain("min-width: 0;");
 });
 
-test("桌面顶栏品牌字标带 Chisa 圆形 Logo", () => {
-  expect(topbar).toContain("<BrandMark />");
-  expect(topbar).not.toContain("<BrandMark avatar={false} />");
+test("品牌字标带 Chisa 圆形 Logo，并由左栏（整卡与浮岛）承担默认归属，顶栏仅作无侧栏兜底", () => {
+  for (const source of [appSidebar, sectionRail, sidebarIsland, topbar]) {
+    expect(source).toContain("<BrandMark />");
+    expect(source).not.toContain("<BrandMark avatar={false} />");
+  }
+  expect(topbar).toContain("mobile ? (");
+  expect(topbar).toContain(": !sidebar ? (");
 });

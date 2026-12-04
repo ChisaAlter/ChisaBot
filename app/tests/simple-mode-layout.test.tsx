@@ -514,12 +514,13 @@ describe("精简模式布局、右栏封堵与交互回归", () => {
     try {
       const view = await renderWithRouter(
         <SidebarProvider open>
+          <AppSidebar />
           <GlassTopBar scope="app" />
         </SidebarProvider>,
         queryClient,
       );
 
-      // 标准模式：品牌字标、PC 窗口按钮、WorkingCrewStrip 均可见
+      // 标准模式：展开左栏整卡拥有品牌字标，顶栏持有 PC 窗口按钮与 WorkingCrewStrip
       expect(view?.container.querySelector(".glass-brand")).not.toBeNull();
       expect(view?.container.querySelector(".win-ctrls")).not.toBeNull();
       await waitFor(() => {
@@ -575,7 +576,9 @@ describe("精简模式布局、右栏封堵与交互回归", () => {
     expect(view?.getByText("已暂停")).toBeTruthy();
     await waitFor(() => {
       expect(document.body.textContent).not.toContain("电脑操作…");
-      expect(document.body.textContent).not.toContain("它做的仪表盘、列表和小工具");
+      expect(document.body.textContent).not.toContain(
+        "它做的仪表盘、列表和小工具",
+      );
       expect(document.body.textContent).toContain("机器人资料");
       expect(document.body.textContent).toContain("新话题");
     });
@@ -583,7 +586,10 @@ describe("精简模式布局、右栏封堵与交互回归", () => {
 
   test("ComposerDock：有历史拖偏存储时，切精简模式清除 data-docked / inline 定位并隐藏把手，切回标准模式恢复", async () => {
     const saved = { v: 2, wide: { dx: -120, b: 80, w: 520, h: 160 } };
-    window.localStorage.setItem("chisabot.composer-dock", JSON.stringify(saved));
+    window.localStorage.setItem(
+      "chisabot.composer-dock",
+      JSON.stringify(saved),
+    );
 
     const view = render(
       <div

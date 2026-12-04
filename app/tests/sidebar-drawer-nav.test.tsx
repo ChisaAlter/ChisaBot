@@ -214,13 +214,16 @@ test("M3-11 接线：资料 / 历史对话 / 新话题 / 面板 收起抽屉；�
     .slice(start, src.indexOf("\n}\n", start))
     .replace(/\s+/g, " ");
   expect(menu).toContain("const closeDrawer = useCloseMobileDrawer();");
-  expect(menu).toContain(
-    '<Link onClick={closeDrawer} params={{ agentId: bot.id }} to="/bots/$agentId" />',
+  expect(menu).toMatch(
+    /const finishNavigation = useCallback\(\(\) => \{\s*closeDrawer\(\);\s*onSelect\?\.\(\);/,
   );
   expect(menu).toContain(
-    "<BotChatMenuItems agentId={bot.id} chat={chat} onDone={closeDrawer} />",
+    '<Link onClick={finishNavigation} params={{ agentId: bot.id }} to="/bots/$agentId" />',
   );
-  expect(menu).toMatch(/showPanels\(\);\s*closeDrawer\(\);/);
+  expect(menu).toContain(
+    "<BotChatMenuItems agentId={bot.id} chat={chat} onDone={finishNavigation} />",
+  );
+  expect(menu).toMatch(/showPanels\(\);\s*finishNavigation\(\);/);
   // 对话框挂在机器人行里（抽屉里面），收起抽屉会把它们一起卸掉。
   expect(menu).toContain("onClick={onComputer}");
   expect(menu).toContain("onClick={onDelete}");

@@ -74,7 +74,9 @@ test("hidden chat and panel rail are memoized; idle prefetch has no loader calls
 test("opening account menu only prefetches settings entry, not heavy secondary routes or dialogs", () => {
   const menu = src("components/layout/account-menu.tsx");
   const openHandler =
-    menu.match(/onOpenChange=\{\(next\) => \{([\s\S]*?)\}\}/)?.[1] ?? "";
+    menu.match(
+      /const setMenuOpen = useCallback\(\s*\(next: boolean\) => \{([\s\S]*?)\n\s*\},\s*\[/,
+    )?.[1] ?? "";
   expect(openHandler).toContain('router.preloadRoute({ to: "/settings" })');
   expect(openHandler).toContain("settings-sidebar");
   expect(openHandler).not.toContain("/approvals");

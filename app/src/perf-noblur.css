@@ -67,6 +67,8 @@
       .install-hint,
       .glass-seg,
       .glass-search,
+      .side-search,
+      .glass-list-add,
       .glass-composer,
       .glass-pill,
       .glass-newchat,
@@ -115,7 +117,7 @@
   /* 抽屉内嵌子卡与嵌套 .jr-card 保持透明无重底 */
   html:not(#chisabot-no-blur)
     [data-slot="sidebar"].hk-drawer
-    :is(.glass-side-card, .acct-card, .acct-mini-card),
+    :is(.glass-side-card, .acct-card, .acct-mini-card, .side-acct-dock),
   html:not(#chisabot-no-blur) :is(.jr-card, .live-panel-body) .jr-card {
     --surface-bg: transparent;
     background: transparent;
@@ -200,6 +202,8 @@ html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
     .install-hint,
     .glass-seg,
     .glass-search,
+    .side-search,
+    .glass-list-add,
     .glass-composer,
     .glass-pill,
     .glass-newchat,
@@ -246,7 +250,7 @@ html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
 
 html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
   [data-slot="sidebar"].hk-drawer
-  :is(.glass-side-card, .acct-card, .acct-mini-card),
+  :is(.glass-side-card, .acct-card, .acct-mini-card, .side-acct-dock),
 html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
   :is(.jr-card, .live-panel-body)
   .jr-card {

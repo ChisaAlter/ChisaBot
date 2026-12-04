@@ -207,12 +207,13 @@ html {
 .glass-main {
   background: transparent;
 }
-/* The left roster: shadcn's fixed container, moved below the top bar and stripped to transparent. */
+/* 左栏整卡贴顶独立起势，不再下压给顶栏留条。 */
 [data-slot="sidebar-container"].glass-sidebar-container {
-  top: var(--glass-top);
+  top: 0;
   bottom: auto;
-  height: calc(100svh - var(--glass-top));
-  padding: 0 0 16px 16px;
+  height: 100svh;
+  padding: 12px 0 16px 16px;
+  z-index: 32;
 }
 .glass-shell [data-slot="sidebar-container"].glass-sidebar-container > [data-slot="sidebar-inner"] {
   background: transparent;
@@ -356,10 +357,11 @@ html {
   background: rgba(40, 54, 76, 0.9);
 }
 .glass-side-card {
-  padding: 12px 10px;
+  padding: 12px 10px 0;
   display: flex;
   flex-direction: column;
   min-height: 0;
+  overflow: hidden;
 }
 .glass-sec {
   display: flex;
@@ -428,7 +430,7 @@ html {
 /* Bot roster: the whole left card. A selected Bot keeps a tinted tile, an accent bar and a bold name. */
 .glass-bot-scroll {
   margin: 0 -4px;
-  padding: 0 4px 6px;
+  padding: 0 4px 8px;
 }
 /* §139：主机器人和其余机器人之间的细分隔线（替代旧的「主机器人 / 其他」分组标签）。 */
 .glass-bot-sep {
@@ -749,211 +751,35 @@ html {
   width: 0;
 }
 .glass-shell [data-slot="sidebar"][data-collapsible="icon"] > [data-slot="sidebar-container"].glass-sidebar-container {
-  width: 80px;
-  padding: 0 0 16px 10px;
-  z-index: 20;
+  width: auto;
+  height: auto;
+  padding: calc((var(--glass-top, 64px) - 40px) / 2) 0 0 16px;
+  z-index: 32;
   pointer-events: none;
+  overflow: visible;
 }
 .glass-shell [data-slot="sidebar"][data-collapsible="icon"] [data-slot="sidebar-rail"] {
   display: none;
-}
-/* 收起左栏零占位后，中窄屏设置/管理页自动让开左上展开钮，宽屏保持居中。 */
-body[data-has-collapsed-sidebar] .glass-main [data-slot="page-shell"] {
-  padding-left: max(0px, calc(74px - max(0px, (100% - 1080px) / 2)));
 }
 .glass-shell [data-slot="sidebar-container"].glass-sidebar-container > [data-slot="sidebar-inner"] {
   /* Clip the full roster while the column grows back, without cutting off card shadows. */
   overflow: clip;
   overflow-clip-margin: 24px;
 }
+.glass-shell [data-slot="sidebar"][data-collapsible="icon"] > [data-slot="sidebar-container"].glass-sidebar-container > [data-slot="sidebar-inner"] {
+  overflow: visible;
+}
 .glass-side-full {
   min-width: calc(var(--sidebar-width) - 16px);
 }
 .glass-mini {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  height: 100%;
-  width: 64px;
-}
-/* §139：收起的左栏是一条通顶玻璃列 —— 顶部动作图标组、中间头像滚动区、底部账号，细分隔线分开，
-   不再是一列互不相同的悬浮零件。 */
-.glass-mini-card {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  padding: 8px 0;
-}
-.glass-mini-head {
-  flex: none;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
-}
-.glass-mini-act {
-  width: 40px;
-  height: 36px;
-  flex: none;
-  display: grid;
-  place-items: center;
-  border-radius: var(--r-md);
-  color: var(--ink-2);
-  outline: none;
-  transition: background var(--dur-1), color var(--dur-1), transform var(--dur-1);
-}
-.glass-mini-act:hover {
-  background: var(--glass-hover);
-  color: var(--ink-1);
-}
-.glass-mini-act:active {
-  transform: scale(0.94);
-}
-.glass-mini-act:focus-visible {
-  box-shadow: 0 0 0 2px var(--focus);
-}
-/* 图标组里唯一的填充面：新建机器人是主操作。 */
-.glass-mini-act.is-primary {
-  background: var(--fill-tertiary);
-  color: var(--ink-1);
-}
-.glass-mini-act.is-primary:hover {
-  background: var(--glass-2);
-}
-.glass-mini-div {
-  flex: none;
-  width: 32px;
-  height: 1px;
-  margin: 6px 0;
-  background: var(--line-strong);
-  border-radius: 1px;
-}
-.glass-mini-foot {
-  flex: none;
-  display: grid;
-  place-items: center;
-}
-.glass-mini-scroll {
-  flex: 1;
-  min-height: 0;
-  align-self: stretch;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  padding: 2px 0 8px;
-  scrollbar-width: none;
-}
-.glass-mini-scroll::-webkit-scrollbar {
-  display: none;
-}
-.glass-mini-bot {
   position: relative;
-  flex: none;
-  width: 48px;
-  height: 48px;
-  border-radius: 16px;
-  display: grid;
-  place-items: center;
-  outline: none;
-  transition: background-color var(--dur-1) var(--ease-std), scale var(--dur-1) var(--ease-std);
-}
-.glass-mini-bot > :first-child {
-  border-radius: 12px;
-  overflow: hidden;
-}
-.glass-mini-bot .glass-bot-star {
-  right: 2px;
-  bottom: 2px;
-}
-.glass-mini-bot:hover {
-  background: rgba(255, 255, 255, 0.5);
-}
-.dark .glass-mini-bot:hover {
-  background: rgba(255, 255, 255, 0.07);
-}
-.glass-mini-bot.is-on {
-  background: rgba(255, 255, 255, 0.75);
-  box-shadow: var(--glass-shadow-sm), inset 0 0 0 1.5px color-mix(in srgb, var(--pal-accent, rgb(47, 124, 246)) 55%, transparent);
-}
-.dark .glass-mini-bot.is-on {
-  background: rgba(76, 141, 255, 0.18);
-  box-shadow: inset 0 0 0 1.5px rgba(110, 165, 255, 0.6);
-}
-.glass-mini-bot.is-on::before {
-  content: "";
-  position: absolute;
-  left: -8px;
-  top: 12px;
-  bottom: 12px;
-  width: 3px;
-  border-radius: 0 3px 3px 0;
-  background: var(--pal-accent, #2f7cf6);
-}
-.dark .glass-mini-bot.is-on::before {
-  background: var(--pal-accent, #4c8dff);
-}
-.glass-mini-bot:focus-visible {
-  box-shadow: 0 0 0 2px var(--focus);
-}
-.glass-mini-dot {
-  position: absolute;
-  top: 3px;
-  right: 3px;
-  width: 9px;
-  height: 9px;
-  border-radius: 999px;
-  background: var(--pal-accent, #2f7cf6);
-  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.9);
-}
-.glass-mini-badge {
-  position: absolute;
-  top: -2px;
-  right: -2px;
-  min-width: 17px;
-  height: 17px;
-  padding: 0 4px;
-  border-radius: 999px;
-  background: #2f7cf6;
-  color: #fff;
-  font-size: 10px;
-  font-weight: 600;
-  display: grid;
-  place-items: center;
-  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.9);
-}
-.dark .glass-mini-dot,
-.dark .glass-mini-badge {
-  box-shadow: 0 0 0 2px rgba(22, 30, 44, 0.95);
-}
-/* §139：收起态只剩一条玻璃列，区域切换链接直接是列底的一组图标，不再自带边框。 */
-.glass-mini-links {
-  flex: none;
   display: flex;
   flex-direction: column;
-  align-items: center;
-  gap: 2px;
-}
-.glass-mini-link {
-  width: 40px;
-  height: 36px;
-  border-radius: 10px;
-  display: grid;
-  place-items: center;
-  color: var(--glass-ink-3);
-  transition: background 0.15s ease, color 0.15s ease;
-}
-.glass-mini-link:hover,
-.glass-mini-link.is-on {
-  background: rgba(255, 255, 255, 0.55);
-  color: var(--glass-ink);
-}
-.dark .glass-mini-link:hover,
-.dark .glass-mini-link.is-on {
-  background: rgba(255, 255, 255, 0.08);
+  align-items: flex-start;
+  width: fit-content;
+  max-width: min(380px, calc(100vw - 32px));
+  pointer-events: auto;
 }
 
 /* Right panel column: single-frame layout slot + pure GPU card glide (zero per-frame width reflow). */
@@ -2426,8 +2252,8 @@ button.chat-bottom-pill:hover {
   display: flex;
   align-items: center;
   gap: 10px;
-  margin: 8px -10px -12px;
-  padding: 12px 14px 14px;
+  margin: 6px 0 0;
+  padding: 8px 2px 6px;
   border-top: 1px solid var(--line);
 }
 .rail-foot .glass-avatar { flex: none; }
@@ -3221,11 +3047,7 @@ th { font-size: 12px; font-weight: 500; color: var(--ink-3); }
 /* ---------- Left column: selected = quiet L3 highlight, no accent bar ---------- */
 .glass-bot-row.is-on::before,
 .dark .glass-bot-row.is-on::before,
-.nav-row.is-on::before,
-.glass-mini-bot.is-on::before,
-.dark .glass-mini-bot.is-on::before { display: none; }
-.glass-mini-bot.is-on { background: var(--glass-3); box-shadow: var(--shadow-1); }
-.dark .glass-mini-bot.is-on { background: rgba(255, 255, 255, 0.1); box-shadow: none; }
+.nav-row.is-on::before { display: none; }
 .glass-newchat { height: 40px; box-shadow: var(--shadow-1); border: 1px solid var(--stroke); }
 /* Section rails (偏好设置 / 管理后台): one-line rows, plain icons, no icon chips. */
 .rail-list .nav-row { min-height: 40px; padding: 8px 10px; gap: 12px; }
@@ -3297,9 +3119,15 @@ th { font-size: 12px; font-weight: 500; color: var(--ink-3); }
    最大化、贴靠、拖边调整大小都是系统行为。Windows 10 上是方角。 */
 html[data-desktop] .glass-topbar { -webkit-app-region: drag; app-region: drag; pointer-events: auto; }
 html[data-desktop] .glass-topbar :is(a, button, input, label, kbd, [role="menu"], [role="toolbar"] > *) { -webkit-app-region: no-drag; app-region: no-drag; }
-/* macOS：原生红绿灯在窗口左上角（hiddenInset），顶栏内容右移让位。 */
+/* macOS：原生红绿灯在窗口左上角（hiddenInset），顶栏与左栏（展开/收起浮岛）让位。 */
 html[data-desktop="darwin"] .glass-topbar { padding-left: 84px; }
 html[data-desktop="darwin"] .glass-topbar-start { width: auto; }
+html[data-desktop="darwin"] .glass-shell [data-slot="sidebar"]:not([data-collapsible="icon"]) > [data-slot="sidebar-container"].glass-sidebar-container {
+  padding-top: 40px;
+}
+html[data-desktop="darwin"] .glass-shell [data-slot="sidebar"][data-collapsible="icon"] > [data-slot="sidebar-container"].glass-sidebar-container {
+  padding: calc((var(--glass-top, 64px) - 40px) / 2) 0 0 84px;
+}
 /* darwin 右上只剩「小窗模式」一个按钮（46px / 窄窗 36px）。 */
 @media (min-width: 768px) {
   html[data-desktop="darwin"] .glass-topbar[data-winctrls="1"] { padding-right: calc(46px + 12px); }
@@ -3546,7 +3374,7 @@ html[data-desktop] .glass-topbar { padding-right: calc(46px * 3 + 12px); }
 
 /* ---------- 偏好设置 / 管理后台左栏（DESIGN-v3 §6.1）：区域名在卡片顶，底部只留区域切换 ---------- */
 .rail-title { padding: 4px 10px 10px; font-size: 16px; font-weight: 600; line-height: 1.3; color: var(--ink-1); flex: none; }
-.rail-foot { margin: 8px -10px -12px; padding: 8px 10px 10px; }
+.rail-foot { margin: 6px 0 0; padding: 8px 2px 6px; }
 .rail-switch {
   display: flex;
   align-items: center;
@@ -3615,7 +3443,21 @@ html[data-desktop] .glass-topbar { padding-right: calc(46px * 3 + 12px); }
 }
 .dark .proto-badge { color: #ffd27a; background: rgba(255, 196, 77, 0.12); border-color: rgba(255, 196, 77, 0.28); }
 
-/* ---------- 左栏：搜索框和新建按钮在卡片顶部 ---------- */
+/* ---------- 左栏：整卡顶栏（字标 + 折叠钮）、搜索框/新建无框内嵌槽、底部发丝线账号停靠区 ---------- */
+.side-brand-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 36px;
+  padding: 0 2px 10px 6px;
+  flex: none;
+}
+.side-brand-head .glass-roster-toggle {
+  width: 30px;
+  height: 30px;
+  border-radius: var(--r-sm);
+}
 .side-search-row {
   display: flex;
   align-items: center;
@@ -3626,6 +3468,23 @@ html[data-desktop] .glass-topbar { padding-right: calc(46px * 3 + 12px); }
 .side-search-row .side-search { flex: 1; min-width: 0; margin: 0; }
 .side-search-row .glass-list-add { width: 36px; height: 36px; flex: none; border-radius: var(--r-md); }
 .side-search-row .glass-list-add:disabled { opacity: 0.45; cursor: default; }
+html .glass-side-card :is(.side-search, .glass-list-add) {
+  --surface-border: transparent;
+  border-color: var(--surface-border);
+}
+html .glass-side-card .side-search:focus-within {
+  background: var(--glass-3);
+  border-color: var(--line);
+}
+html .glass-side-card .glass-list-add:focus-visible {
+  box-shadow: 0 0 0 2px var(--focus);
+}
+.side-acct-dock {
+  flex: none;
+  margin: 4px -10px 0;
+  padding: 6px 10px 8px;
+  border-top: 1px solid var(--line);
+}
 .side-search {
   display: flex;
   align-items: center;
@@ -3800,48 +3659,6 @@ html[data-phone] .rail-sheet[data-slot="sheet-content"] {
   .rail-head-icon:active, .acct-mini { scale: 1; }
 }
 @keyframes rail-tab-fade { from { opacity: 0; } to { opacity: 1; } }
-
-/* ---------- v4.2：收起左栏的头像也有「⋯」菜单 + 计算机圆点 ---------- */
-.glass-mini-slot { position: relative; flex: none; width: 48px; height: 48px; }
-.glass-mini-more {
-  position: absolute;
-  left: -3px;
-  bottom: -3px;
-  width: 18px;
-  height: 18px;
-  border-radius: 999px;
-  display: grid;
-  place-items: center;
-  color: var(--ink-2);
-  background: var(--glass-3);
-  box-shadow: var(--glass-shadow-sm), 0 0 0 1px var(--line-strong);
-  opacity: 0;
-  scale: 0.85;
-  transition: opacity var(--dur-1) var(--ease-std), scale var(--dur-1) var(--ease-std), color var(--dur-1);
-}
-.glass-mini-slot:hover .glass-mini-more,
-.glass-mini-slot:focus-within .glass-mini-more,
-.glass-mini-slot.is-on .glass-mini-more,
-.glass-mini-slot.menu-open .glass-mini-more { opacity: 1; scale: 1; }
-.glass-mini-more:hover,
-.glass-mini-slot.menu-open .glass-mini-more { color: var(--ink-1); }
-.glass-mini-more:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--focus); opacity: 1; }
-.glass-mini-comp {
-  position: absolute;
-  top: 3px;
-  left: 3px;
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  background: var(--accent-blue);
-  box-shadow: 0 0 0 2px var(--glass-3);
-  animation: topbar-dot-in var(--dur-2) var(--ease-spring) both;
-}
-.glass-mini-comp.is-needs { background: var(--warn); }
-/* 收起左栏「当前对话」的隐藏机器人和普通机器人之间的分隔线 */
-.glass-mini-sep { flex: none; width: 28px; height: 1px; margin: 2px 0; background: var(--line-strong); border-radius: 1px; }
-@media (hover: none) { .glass-mini-more { opacity: 0.8; scale: 1; } }
-@media (prefers-reduced-motion: reduce) { .glass-mini-more { transition: none; } .glass-mini-comp { animation: none; } }
 
 /* ---------- 在线更新：新版本提示 + 管理后台 → 系统更新 (DESIGN.md §22, docs/online-update.md) ---------- */
 .update-banner {
@@ -6246,8 +6063,9 @@ html[data-resizing] :is(
   .glass-rail,
   .glass-side-card,
   .acct-card,
-  .acct-mini-card,
-  .glass-mini-card,
+  .side-acct-dock,
+  .glass-mini-island,
+  .glass-mini-peek,
   .rail-card,
   .glass-composer,
   .win-ctrls,
@@ -8212,7 +8030,7 @@ button.chat-bottom-pill[data-direction="end"],
   gap: 8px;
   flex: none;
   height: 36px;
-  margin: 0 2px 8px;
+  margin: 0 0 8px;
   padding: 0 10px;
   border-radius: 12px;
   background: rgba(22, 24, 29, 0.05);
@@ -9240,7 +9058,7 @@ html[data-phone] [data-slot="sidebar"][data-mobile="true"] {
   width: var(--sidebar-width) !important;
 }
 [data-slot="sidebar"][data-mobile="true"] * { min-width: 0; }
-[data-slot="sidebar"][data-mobile="true"] :is(.glass-card, .glass-side-card, .acct-card) { max-width: 100%; box-sizing: border-box; }
+[data-slot="sidebar"][data-mobile="true"] :is(.glass-card, .glass-side-card, .acct-card, .side-acct-dock) { max-width: 100%; box-sizing: border-box; }
 /* 抽屉头：只有一个关闭按钮，靠右。 */
 .sidebar-mobile-head { display: flex; justify-content: flex-end; flex: none; margin: -6px -6px 6px 0; }
 .sidebar-mobile-close {
@@ -9302,8 +9120,8 @@ html[data-desktop] [data-slot="sidebar"].hk-drawer { --hk-drawer-top: 44px; }
   translate: none;
   transform: translateX(-100%);
 }
-/* 里面不再有第二层：列表卡片、账号卡去掉底色、模糊、描边与投影。 */
-[data-slot="sidebar"].hk-drawer :is(.glass-side-card, .acct-card, .acct-mini-card) {
+/* 里面不再有第二层：列表卡片、账号停靠区去掉底色、模糊、描边与投影。 */
+[data-slot="sidebar"].hk-drawer :is(.glass-side-card, .acct-card, .acct-mini-card, .side-acct-dock) {
   --surface-bg: transparent;
   --surface-blur: none;
   --surface-border: transparent;
@@ -9313,13 +9131,13 @@ html[data-desktop] [data-slot="sidebar"].hk-drawer { --hk-drawer-top: 44px; }
 }
 [data-slot="sidebar"].hk-drawer :is(.left-rail-shell, .glass-side-full) { gap: 0; }
 [data-slot="sidebar"].hk-drawer .glass-side-full { min-width: 0; }
-[data-slot="sidebar"].hk-drawer .glass-side-card { flex: 1 1 auto; padding: var(--hk-drawer-top) 12px 8px; }
-[data-slot="sidebar"].hk-drawer :is(.side-search-row, .rail-title) {
+[data-slot="sidebar"].hk-drawer .glass-side-card { flex: 1 1 auto; padding: var(--hk-drawer-top) 12px 0; }
+[data-slot="sidebar"].hk-drawer .side-brand-head {
   min-height: 44px;
-  margin-bottom: 8px;
-  padding-right: calc(var(--hk-drawer-close) + 8px);
+  margin-bottom: 6px;
+  padding: 0 calc(var(--hk-drawer-close) + 8px) 0 4px;
 }
-[data-slot="sidebar"].hk-drawer .rail-title { display: flex; align-items: center; padding-top: 0; padding-bottom: 0; }
+[data-slot="sidebar"].hk-drawer .rail-title { display: flex; align-items: center; padding-top: 0; padding-bottom: 6px; }
 [data-slot="sidebar"].hk-drawer .sidebar-mobile-head {
   position: absolute;
   z-index: 1;
@@ -9331,9 +9149,11 @@ html[data-desktop] [data-slot="sidebar"].hk-drawer { --hk-drawer-top: 44px; }
 }
 [data-slot="sidebar"].hk-drawer .sidebar-mobile-close { width: var(--hk-drawer-close); height: var(--hk-drawer-close); }
 /* 账号：同一块面板的最下面，顶上一条 1px 分隔线。 */
-[data-slot="sidebar"].hk-drawer .acct-card {
+[data-slot="sidebar"].hk-drawer :is(.acct-card, .side-acct-dock) {
   --surface-shadow: inset 0 1px 0 var(--hk-drawer-line);
+  margin: 0 -12px;
   padding: 8px 12px calc(8px + var(--safe-b));
+  border-top: 1px solid var(--hk-drawer-line);
 }
 /* 遮罩：只压暗，不模糊，暗色 alpha <= 0.22。 */
 [data-slot="sheet-overlay"].hk-drawer-overlay {
@@ -10001,6 +9821,12 @@ html[data-theme="claude"] [data-slot="bubble-content"] {
 .hk-top-ico:active { background: var(--glass-hover); color: var(--ink-1); }
 .hk-top-ico .glass-avatar-dot { top: 6px; right: 6px; width: 8px; height: 8px; box-shadow: 0 0 0 1.5px var(--glass-bg-solid); }
 .glass-topbar[data-sidebar="collapsed"] .glass-topbar-start { width: auto; }
+.glass-topbar-start:empty {
+  display: block;
+  width: 0;
+  padding: 0;
+  pointer-events: none;
+}
 @media (max-width: 767px) {
   .glass-topbar[data-scope] { grid-template-columns: auto minmax(0, 1fr) auto; }
   .glass-topbar[data-scope] .glass-topbar-start { width: auto; }
@@ -10018,7 +9844,6 @@ html[data-desktop] .glass-topbar :is(.hk-circle, .brand-mark-btn) {
 .rail-title-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .rail-title-row .rail-title-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rail-title-row .glass-roster-toggle { margin: -4px -6px -4px 0; }
-.glass-mini-head .glass-mini-toggle { width: 40px; height: 36px; border-radius: var(--r-md); }
 
 @media (min-width: 768px) {
   html[data-desktop] .glass-topbar[data-winctrls="4"] { padding-right: calc(46px * 4 + 12px); }
@@ -10300,7 +10125,8 @@ html[data-resizing] :is(
   .rail-tab,
   .chat-bottom-pill,
   .glass-side-full,
-  .glass-mini
+  .glass-mini,
+  .glass-mini-peek
 ) {
   transition: none;
 }
@@ -10313,6 +10139,7 @@ html[data-resizing] :is(
   .glass-bot-comp-dot,
   .glass-side-full,
   .glass-mini,
+  .glass-mini-peek,
   .ch-content-enter,
   .ch-view-enter
 ) {

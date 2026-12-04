@@ -13,6 +13,7 @@ const shell = read("components/layout/glass-shell.tsx");
 const account = read("components/layout/account-menu.tsx");
 const sidebar = read("components/app-sidebar/app-sidebar.tsx");
 const sectionRail = read("components/layout/section-rail.tsx");
+const sidebarIsland = read("components/layout/sidebar-island.tsx");
 const search = read("components/layout/sidebar-search-field.tsx");
 const css = read("styles.css");
 
@@ -23,31 +24,37 @@ test("顶栏不放头像、账号菜单、搜索框或左栏开关", () => {
   expect(topbar).not.toContain("RosterToggle");
 });
 
-test("顶栏（电脑与手机）都不再渲染头像与账号菜单，身份统一在左栏 / 手机抽屉底部账号卡", () => {
+test("顶栏（电脑与手机）都不再渲染头像与账号菜单，身份统一在整卡与浮岛底部账号停靠区", () => {
   expect(shell).toMatch(/<GlassTopBar\s+scope=\{scope\}\s*\/>/);
   expect(shell).not.toContain("AccountMenu");
   expect(shell).not.toContain("placement");
-  expect(topbar).toMatch(/\{mobile \? <MobileSearchButton scope=\{scope\} \/> : null\}/);
+  expect(topbar).toMatch(
+    /\{mobile \? <MobileSearchButton scope=\{scope\} \/> : null\}/,
+  );
   expect(topbar).not.toContain("account");
   expect(topbar).not.toContain("hk-avatar-btn");
   expect(topbar).toContain("<MobileDrawerPendingDot />");
   expect(account).not.toContain("hk-avatar-btn");
   expect(account).not.toContain("placement");
-  expect(sidebar).toContain("<AccountCard />");
-  expect(sectionRail).toContain("<AccountCard />");
+  expect(account).toContain("export function AccountDock");
+  expect(account).not.toContain("AccountCard");
+  expect(sidebar).toContain("<AccountDock");
+  expect(sectionRail).toContain("<AccountDock");
+  expect(sidebarIsland).toContain("<AccountDock");
 });
 
-test("电脑上左栏卡片顶部有搜索会话，左栏开关在卡片和 80px 列上", () => {
+test("电脑上左栏整卡拥有顶部品牌头与搜索行，左栏开关在展开整卡和收起浮岛上", () => {
+  expect(sidebar).toMatch(
+    /<div className="side-brand-head">[\s\S]*?<BrandMark \/>[\s\S]*?<RosterToggle scope="app" \/>/,
+  );
   expect(sidebar).toMatch(
     /<div className="side-search-row">\s*<SidebarSearchField \/>/,
   );
-  expect(sidebar).toContain('<RosterToggle scope="app" />');
-  expect(sidebar).toContain(
-    '<RosterToggle className="glass-mini-toggle" scope="app" />',
-  );
-  expect(sectionRail).toContain("<RosterToggle scope={scope} />");
-  expect(sectionRail).toContain(
+  expect(sidebarIsland).toContain(
     '<RosterToggle className="glass-mini-toggle" scope={scope} />',
+  );
+  expect(sectionRail).toMatch(
+    /<div className="side-brand-head">[\s\S]*?<BrandMark \/>[\s\S]*?<RosterToggle scope=\{scope\} \/>/,
   );
   expect(search).not.toContain("topbar");
 });
