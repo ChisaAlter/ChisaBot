@@ -1,6 +1,6 @@
 ## Unreleased
 
-- **任务中心主动治理门、暂缓观察与晨报主动摘要（CB-161，分支 `feat/task-center-proactive-gate`，DESIGN §165）**：新增 `chisabot_task_center_{suppressions,budget_policies,budget_usage,triage_log,watch_items}` 5 张开机懒建表（`ensure()` 自动初始化，无需手工迁移）与 `/api/task-center/{tasks/:id/dismiss,suppressions,budget,watch-items}` 路由；不拦截手动 `createTask`；每日晨报新增平滑降级的「主动发现与关注」小节；无客户端强制升级要求，PC / Android 可选随 Web 刷新同步界面更新（本地个人会话采集后置）。
+- **任务中心主动治理门、暂缓观察与晨报主动摘要（CB-161，PR #681，分支 `feat/task-center-proactive-gate`，DESIGN §165）**：新增 `chisabot_task_center_{suppressions,budget_policies,budget_usage,triage_log,watch_items}` 5 张开机懒建表（`ensure()` 自动初始化，无需手工迁移）与 `/api/task-center/{tasks/:id/dismiss,suppressions,budget,watch-items}` 路由；不拦截手动 `createTask`；每日晨报新增平滑降级的「主动发现与关注」小节；PC 安装外壳指纹 `7314f9105596bec5` 不变（Windows 原地自动更新，无需重装），客户端代码指纹随内嵌网页与共享契约更新为 `c930e64b6fca8d80`；Android 无需重装（本地个人会话采集后置）。
 
 - **全端首屏减负、运行时性能优化、无用代码清理与网关/热路径安全加固。** 将模型选择器弹层、登录头像动画台、窗口角控与富预览重型组件移出首屏入口包，移除 4 项零引用前端依赖并清理死代码；消灭聊天/切换/滚动热路径同步 `RecalcStyle` 与 `MutationObserver` 回流，隐藏 `kept-page` 停轮询，为 `lazyDialog`/`lazyPart` 区分过期分包终态与瞬态重试；落地跨进程可持久化 `gateway-role-sync` 防回滚同步、`VerifiedConversationContext` 请求级上下文与 `ChisaBench` 多项热路径优化，并补齐 `perf/{summary,jank}.mjs` CLI 解析与流式一致性严格门禁。零新增数据库迁移；PC 安装外壳指纹 `7314f9105596bec5` 不变（Windows 原地自动更新），客户端代码指纹更新为 `956ad00e9792a885`。
 

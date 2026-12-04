@@ -32,7 +32,7 @@ ChisaBot 主线已完成以下核心工程闭环：
 
 ## 现在（进行中）
 
-- [CB-161](BACKLOG.md#cb-161)：分支 `feat/task-center-proactive-gate`（基线 `cef6e4da`，PR 待关联）——已完成 Stage 1（沉默权研判、反馈屏蔽、Inbox 三键处置、Outbox 拒绝静音与 `Asia/Shanghai` 每日预算门）与 Stage 2（`chisabot_task_center_watch_items` 关注池、前后端闭环及每日晨报「主动发现与关注」汇总），`DESIGN.md` §165 与 5 张开机自建表已登记，待独立验收与 PR 合入；本地个人会话采集明确后置。
+- [CB-161](BACKLOG.md#cb-161)：PR #681（分支 `feat/task-center-proactive-gate`）——已完成 Stage 1（沉默权研判、反馈屏蔽、Inbox 三键处置、Outbox 拒绝静音与 `Asia/Shanghai` 每日预算门）与 Stage 2（`chisabot_task_center_watch_items` 关注池、前后端闭环及每日晨报「主动发现与关注」汇总），`DESIGN.md` §165 与 5 张开机自建表已登记，待 CI 全绿后合入；本地个人会话采集明确后置。
 - [CB-026](BACKLOG.md#cb-026)：`#663` 已合并纳入 `v0.1.209`，级联迁移 `0073`、写路径清理与 `sweepOrphans()` 已上线；待在生产库运行 `conversation-inventory.ts` 只读统计后闭环。
 - [CB-148](BACKLOG.md#cb-148)：`#628` 已合并纳入 `v0.1.203`，Bot 删除自己创建的 Bot 审批门禁与完整 purge 生命周期已上线；正式登录环境端到端验收待完成。
 - [CB-122](BACKLOG.md#cb-122)：#535 已合并并纳入 `v0.1.148` 发版，全页面 UI 布局稳定性整改与 CI 门禁通过；正式登录环境实机验收待完成。

@@ -15,7 +15,7 @@
 
 | ID                | 标题                                                                              | 里程碑                | 标签                                                                                          |
 | ----------------- | --------------------------------------------------------------------------------- | --------------------- | --------------------------------------------------------------------------------------------- |
-| [CB-161](#cb-161) | 任务中心主动治理门（沉默权 / 反馈静音 / 每日预算）、长期关注项与晨报主动摘要（Stage 1 + Stage 2） | 成熟度 Maturity | `type: feat` · `area: agents` · `area: web` · `P1` · `status: in-progress`（`feat/task-center-proactive-gate`，PR 待关联） |
+| [CB-161](#cb-161) | 任务中心主动治理门（沉默权 / 反馈静音 / 每日预算）、长期关注项与晨报主动摘要（Stage 1 + Stage 2） | 成熟度 Maturity | `type: feat` · `area: agents` · `area: web` · `P1` · `status: in-progress`（#681 · `feat/task-center-proactive-gate`） |
 | [CB-160](#cb-160) | 一对一聊天消息时间戳、零迁移精确回填与零跳动底部元信息条 | 成熟度 Maturity       | `type: feat` · `area: chat` · `area: web` · `P1` · `status: done`（#654 · `v0.1.208`） |
 | [CB-159](#cb-159) | 示例 / 起手句与不可编辑引用块信任收口 | 成熟度 Maturity       | `type: bug` · `area: chat` · `area: web` · `area: settings` · `P1` · `status: done`（#652 · `v0.1.208`） |
 | [CB-158](#cb-158) | 聊天与生成式界面图片占位与退化统一状态机：外链转存骨架/退化、缓存与预失败竞态、生成式 UI 禁开空灯箱与生图中断收敛 | 成熟度 Maturity | `type: bug` · `area: web` · `area: chat` · `P1` · `status: done`（#653 · `v0.1.208`） |
@@ -194,11 +194,11 @@
 
 **任务中心主动治理门（沉默权 / 反馈静音 / 每日预算）、长期关注项与晨报主动摘要（Stage 1 + Stage 2）**
 
-标签：`type: feat` · `area: agents` · `area: web` · `P1` · `status: in-progress`（分支 `feat/task-center-proactive-gate`，Stage 1 已合入 `cef6e4da`，PR 待关联）
+标签：`type: feat` · `area: agents` · `area: web` · `P1` · `status: in-progress`（PR #681 · 分支 `feat/task-center-proactive-gate`）
 
 - 来源：任务中心主动发现接入沉默权、正负反馈闭环、每日开销熔断与长期观察池治理规划（[DESIGN.md §165](../DESIGN.md#165-任务中心主动治理门暂缓观察与晨报摘要2026-12-04cb-161)）。其中桌面/配对设备上的**本地个人会话采集**涉及跨端授权与隐私脱敏边界，明确后置至后续阶段。
-- [x] **Stage 1：共享契约与主动治理门（已于 `cef6e4da` 落地）**：`shared/task-center-proactive.ts` 与 `server/src/task-center/{proactive-gate,runtime,service,routes}.ts` 落地 4 张核心治理表（`suppressions` / `budget_policies` / `budget_usage` / `triage_log`，开机 `ensure()` 懒建表）；`collectSource` 依次执行已知去重 → `fingerprint/topic/repo/source` 屏蔽匹配 → 冷却跳过 → `30_000` ms 超时安全回退只读机会研判（`surface` / `watch` / `silent_drop`）→ 事务级每日预算原子预占（`Asia/Shanghai` 日历日，默认 `40` 次 / `120,000` Token / `12` 条入箱，含 `triageEnabled` 策略开关）；手动 `createTask` 不受自动预算门限制。
-- [x] **Stage 1：Inbox 三键处置、Outbox 拒绝静音与治理设置面板（已于 `cef6e4da` 落地）**：`POST /api/task-center/tasks/:id/dismiss` 与 `TaskDetail` 提供「已解决 / 延后 7 天 / 不再关注」并在单事务取消未终态后代与待审批决策；Outbox 支持「拒绝并屏蔽此类」及来源任务拒绝自动 7 天静音；`ProactiveGovernanceSection` 接入 `GET/PUT /api/task-center/budget`、`GET/DELETE /api/task-center/suppressions`（含「恢复关注」与近 30 条可折叠 `triageLog`）。
+- [x] **Stage 1：共享契约与主动治理门**：`shared/task-center-proactive.ts` 与 `server/src/task-center/{proactive-gate,runtime,service,routes}.ts` 落地 4 张核心治理表（`suppressions` / `budget_policies` / `budget_usage` / `triage_log`，开机 `ensure()` 懒建表）；`collectSource` 依次执行已知去重 → `fingerprint/topic/repo/source` 屏蔽匹配 → 冷却跳过 → `30_000` ms 超时安全回退只读机会研判（`surface` / `watch` / `silent_drop`）→ 事务级每日预算原子预占（`Asia/Shanghai` 日历日，默认 `40` 次 / `120,000` Token / `12` 条入箱，含 `triageEnabled` 策略开关）；手动 `createTask` 不受自动预算门限制。
+- [x] **Stage 1：Inbox 三键处置、Outbox 拒绝静音与治理设置面板**：`POST /api/task-center/tasks/:id/dismiss` 与 `TaskDetail` 提供「已解决 / 延后 7 天 / 不再关注」并在单事务取消未终态后代与待审批决策；Outbox 支持「拒绝并屏蔽此类」及来源任务拒绝自动 7 天静音；`ProactiveGovernanceSection` 接入 `GET/PUT /api/task-center/budget`、`GET/DELETE /api/task-center/suppressions`（含「恢复关注」与近 30 条可折叠 `triageLog`）。
 - [x] **Stage 2：长期关注项 `Watch Items` 存储、调度与路由**：`chisabot_task_center_watch_items` 建表与部分唯一索引 `chisabot_task_center_watch_active_source`（每用户 `watching` 上限 `100` 条，`status` 覆盖 `watching` / `promoted` / `resolved` / `dismissed`）；`collectSource` 联动 `watch`/`surface`/`silent_drop` 自动流转；新增 `GET/POST /api/task-center/watch-items`、`/promote`（事务锁行并经 `insertTask` 绕过自动入箱每日上限转入 Inbox）、`/resolve`（支持同事务 `suppress: true` 写静音规则）并登记 `route-access-registry.ts`。
 - [x] **Stage 2：前端 Watch Items 与 Inbox 观察摘要条**：`app/src/lib/task-center-api.ts` 与 `watch-items-section.tsx` 实现活跃关注列表、行内添加表单与「转入 Inbox / 已解决 / 不再关注」闭环，置于 `ProactiveGovernanceSection`「已静音与反馈规则」上方；`TaskCenter` Inbox 顶部在存在活跃项时展示可收展「暂缓观察（N）」摘要条（前 3 条、一键转入、跳转来源设置，缺失接口容错）。
 - [x] **Stage 2：每日晨报「主动发现与关注」汇总**：`server/src/personal-sources/service.ts` `generateMorningBrief` 并行增加 4 项按 `owner_user_id = $1` 隔离且 `.catch(() => null)` 平滑降级的只读查询，返回结构化 `proactive`（兼容 `TaskMorningBriefProactiveDigest`）并在 `brief` 中追加「### 🧭 主动发现与关注」小节；补齐 `server/tests/morning-brief-proactive.test.ts` 与既有测试回归。
