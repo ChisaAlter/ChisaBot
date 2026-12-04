@@ -6,6 +6,8 @@ import {
   evaluateProactiveBudget,
   isSuppressionActive,
   matchActiveSuppression,
+  normalizeFingerprintKey,
+  normalizeTopicKey,
   proactiveBudgetPolicyPatchSchema,
   proactiveBudgetPolicySchema,
   proactiveDayKey,
@@ -19,7 +21,13 @@ import {
   type TaskSuppressionScopeKind,
   type TaskTriageAuditEntry,
   type TaskTriageLogDecision,
+  type TaskWatchItem,
+  type TaskWatchItemCreateInput,
+  type TaskWatchItemResolveInput,
+  type TaskWatchItemStatus,
   taskSuppressionCreateSchema,
+  taskWatchItemCreateSchema,
+  taskWatchItemResolveSchema,
 } from "../../../shared/task-center-proactive";
 import type { Database } from "../db/client";
 import { TaskCenterError } from "./service";
@@ -27,6 +35,7 @@ import { TaskCenterError } from "./service";
 type Sql = Pick<Database["$client"], "unsafe">;
 
 const MAX_SUPPRESSIONS_PER_OWNER = 200;
+const MAX_WATCH_ITEMS_PER_OWNER = 100;
 
 type SuppressionRow = {
   id: string;
@@ -72,6 +81,23 @@ type TriageLogRow = {
   suppression_id: string | null;
   until_at: Date | string | null;
   created_at: Date | string;
+};
+
+type WatchItemRow = {
+  id: string;
+  owner_user_id: string;
+  source_id: string | null;
+  source_ref: string | null;
+  title: string;
+  topic_key: string;
+  reason: string;
+  status: TaskWatchItemStatus;
+  check_count: number;
+  next_check_at: Date | string | null;
+  last_checked_at: Date | string | null;
+  promoted_task_id: string | null;
+  created_at: Date | string;
+  updated_at: Date | string;
 };
 
 const iso = (value: Date | string | null | undefined) =>
@@ -137,6 +163,34 @@ function triageLogView(row: TriageLogRow): TaskTriageAuditEntry {
     createdAt: isoReq(row.created_at),
   };
 }
+
+function watchItemView(row: WatchItemRow): TaskWatchItem {
+  return {
+    id: row.id,
+    ownerUserId: row.owner_user_id,
+    sourceId: row.source_id,
+    sourceRef: row.source_ref,
+    title: row.title,
+    topicKey: row.topic_key,
+    reason: row.reason,
+    status: row.status,
+    checkCount: Number(row.check_count ?? 1),
+    nextCheckAt: iso(row.next_check_at),
+    lastCheckedAt: iso(row.last_checked_at),
+    promotedTaskId: row.promoted_task_id,
+    createdAt: isoReq(row.created_at),
+    updatedAt: isoReq(row.updated_at),
+  };
+}
+
+export type UpsertWatchItemFromTriageInput = {
+  sourceId: string | null;
+  sourceRef: string | null;
+  title: string;
+  topicKey: string;
+  reason: string;
+  nextCheckAt?: Date | string | null;
+};
 
 export function createTaskCenterProactiveGate(
   database: Database,
@@ -207,6 +261,28 @@ export function createTaskCenterProactiveGate(
     );
     await sql.unsafe(
       "CREATE INDEX IF NOT EXISTS chisabot_task_center_triage_owner ON chisabot_task_center_triage_log(owner_user_id, created_at DESC)",
+    );
+    await sql.unsafe(`CREATE TABLE IF NOT EXISTS chisabot_task_center_watch_items (
+      id text PRIMARY KEY,
+      owner_user_id text NOT NULL,
+      source_id text,
+      source_ref text,
+      title text NOT NULL,
+      topic_key text NOT NULL,
+      reason text NOT NULL,
+      status text NOT NULL DEFAULT 'watching' CHECK (status IN ('watching','promoted','resolved','dismissed')),
+      check_count integer NOT NULL DEFAULT 1,
+      next_check_at timestamptz,
+      last_checked_at timestamptz,
+      promoted_task_id text,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      updated_at timestamptz NOT NULL DEFAULT now()
+    )`);
+    await sql.unsafe(
+      "CREATE UNIQUE INDEX IF NOT EXISTS chisabot_task_center_watch_active_source ON chisabot_task_center_watch_items(owner_user_id, source_id, source_ref) WHERE source_id IS NOT NULL AND source_ref IS NOT NULL AND status = 'watching'",
+    );
+    await sql.unsafe(
+      "CREATE INDEX IF NOT EXISTS chisabot_task_center_watch_owner_status ON chisabot_task_center_watch_items(owner_user_id, status, next_check_at ASC, updated_at DESC)",
     );
   }
 
@@ -562,6 +638,306 @@ export function createTaskCenterProactiveGate(
     return rows.map(triageLogView);
   }
 
+  async function assertWatchItemCapacity(owner: string, dbTx: Sql) {
+    const [countRow] = await dbTx.unsafe<{ count: number }[]>(
+      "SELECT count(*)::int AS count FROM chisabot_task_center_watch_items WHERE owner_user_id=$1 AND status='watching'",
+      [owner],
+    );
+    if ((countRow?.count ?? 0) >= MAX_WATCH_ITEMS_PER_OWNER) {
+      throw new TaskCenterError(
+        `暂缓观察关注项最多保留 ${MAX_WATCH_ITEMS_PER_OWNER} 条，请先清理或转入现有关注项。`,
+        400,
+      );
+    }
+  }
+
+  async function listWatchItems(
+    owner: string,
+    opts: { includeClosed?: boolean } = {},
+  ): Promise<TaskWatchItem[]> {
+    const rows = opts.includeClosed
+      ? await sql.unsafe<WatchItemRow[]>(
+          "SELECT * FROM chisabot_task_center_watch_items WHERE owner_user_id=$1 ORDER BY CASE WHEN status='watching' THEN 0 ELSE 1 END ASC, next_check_at ASC NULLS LAST, updated_at DESC, id DESC",
+          [owner],
+        )
+      : await sql.unsafe<WatchItemRow[]>(
+          "SELECT * FROM chisabot_task_center_watch_items WHERE owner_user_id=$1 AND status='watching' ORDER BY next_check_at ASC NULLS LAST, updated_at DESC, id DESC",
+          [owner],
+        );
+    return rows.map(watchItemView);
+  }
+
+  async function upsertWatchItemFromTriage(
+    owner: string,
+    input: UpsertWatchItemFromTriageInput,
+    tx?: Sql,
+  ): Promise<TaskWatchItem> {
+    const title = input.title.trim().slice(0, 200) || "未命名关注项";
+    const topicKey =
+      input.topicKey.trim().slice(0, 120) || normalizeTopicKey(title);
+    const reason = input.reason.trim().slice(0, 400) || "暂缓观察";
+    const sourceId = input.sourceId?.trim() || null;
+    const sourceRef = input.sourceRef?.trim()
+      ? input.sourceRef.slice(0, 1000)
+      : null;
+    const nextCheckAt = iso(input.nextCheckAt);
+    const ts = now().toISOString();
+
+    const run = async (dbTx: Sql) => {
+      if (sourceId && sourceRef) {
+        const existing = await dbTx.unsafe<{ id: string }[]>(
+          "SELECT id FROM chisabot_task_center_watch_items WHERE owner_user_id=$1 AND source_id=$2 AND source_ref=$3 AND status='watching' LIMIT 1",
+          [owner, sourceId, sourceRef],
+        );
+        if (!existing.length) {
+          await assertWatchItemCapacity(owner, dbTx);
+        }
+        const [row] = await dbTx.unsafe<WatchItemRow[]>(
+          `INSERT INTO chisabot_task_center_watch_items
+           (id,owner_user_id,source_id,source_ref,title,topic_key,reason,status,check_count,next_check_at,last_checked_at,promoted_task_id,created_at,updated_at)
+           VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+           ON CONFLICT (owner_user_id,source_id,source_ref) WHERE source_id IS NOT NULL AND source_ref IS NOT NULL AND status = 'watching'
+           DO UPDATE SET
+             title=EXCLUDED.title,
+             topic_key=EXCLUDED.topic_key,
+             reason=EXCLUDED.reason,
+             check_count=chisabot_task_center_watch_items.check_count+1,
+             next_check_at=EXCLUDED.next_check_at,
+             last_checked_at=EXCLUDED.last_checked_at,
+             updated_at=EXCLUDED.updated_at
+           RETURNING *`,
+          [
+            randomUUID(),
+            owner,
+            sourceId,
+            sourceRef,
+            title,
+            topicKey,
+            reason,
+            "watching",
+            1,
+            nextCheckAt,
+            ts,
+            null,
+            ts,
+            ts,
+          ],
+        );
+        if (!row) {
+          throw new TaskCenterError("保存关注项失败，请重试。", 409);
+        }
+        return watchItemView(row);
+      }
+
+      await assertWatchItemCapacity(owner, dbTx);
+      const [row] = await dbTx.unsafe<WatchItemRow[]>(
+        `INSERT INTO chisabot_task_center_watch_items
+         (id,owner_user_id,source_id,source_ref,title,topic_key,reason,status,check_count,next_check_at,last_checked_at,promoted_task_id,created_at,updated_at)
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+         RETURNING *`,
+        [
+          randomUUID(),
+          owner,
+          sourceId,
+          sourceRef,
+          title,
+          topicKey,
+          reason,
+          "watching",
+          1,
+          nextCheckAt,
+          ts,
+          null,
+          ts,
+          ts,
+        ],
+      );
+      if (!row) {
+        throw new TaskCenterError("保存关注项失败，请重试。", 409);
+      }
+      return watchItemView(row);
+    };
+    return tx ? run(tx) : sql.begin(run);
+  }
+
+  async function createWatchItem(
+    owner: string,
+    rawInput: TaskWatchItemCreateInput,
+    tx?: Sql,
+  ): Promise<TaskWatchItem> {
+    const parsed = taskWatchItemCreateSchema.parse(rawInput);
+    const topicKey = (
+      parsed.topicKey?.trim() || normalizeTopicKey(parsed.title)
+    ).slice(0, 120);
+    const nextCheckAt = iso(parsed.nextCheckAt);
+    const ts = now().toISOString();
+
+    const run = async (dbTx: Sql) => {
+      await assertWatchItemCapacity(owner, dbTx);
+      const [row] = await dbTx.unsafe<WatchItemRow[]>(
+        `INSERT INTO chisabot_task_center_watch_items
+         (id,owner_user_id,source_id,source_ref,title,topic_key,reason,status,check_count,next_check_at,last_checked_at,promoted_task_id,created_at,updated_at)
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+         RETURNING *`,
+        [
+          randomUUID(),
+          owner,
+          null,
+          null,
+          parsed.title,
+          topicKey,
+          parsed.reason,
+          "watching",
+          1,
+          nextCheckAt,
+          null,
+          null,
+          ts,
+          ts,
+        ],
+      );
+      if (!row) {
+        throw new TaskCenterError("保存关注项失败，请重试。", 409);
+      }
+      return watchItemView(row);
+    };
+    return tx ? run(tx) : sql.begin(run);
+  }
+
+  async function lockWatchingItem(
+    owner: string,
+    id: string,
+    tx: Sql = sql,
+  ): Promise<TaskWatchItem> {
+    const [row] = await tx.unsafe<WatchItemRow[]>(
+      "SELECT * FROM chisabot_task_center_watch_items WHERE owner_user_id=$1 AND id=$2 FOR UPDATE",
+      [owner, id],
+    );
+    if (!row) {
+      throw new TaskCenterError("找不到这个关注项。", 404);
+    }
+    if (row.status !== "watching") {
+      throw new TaskCenterError("这个关注项已经处理或关闭。", 409);
+    }
+    return watchItemView(row);
+  }
+
+  async function markWatchItemPromoted(
+    owner: string,
+    id: string,
+    taskId: string,
+    tx: Sql = sql,
+  ): Promise<TaskWatchItem> {
+    const ts = now().toISOString();
+    const [row] = await tx.unsafe<WatchItemRow[]>(
+      `UPDATE chisabot_task_center_watch_items
+       SET status='promoted', promoted_task_id=$3, last_checked_at=$4, updated_at=$4
+       WHERE owner_user_id=$1 AND id=$2 AND status='watching'
+       RETURNING *`,
+      [owner, id, taskId, ts],
+    );
+    if (!row) {
+      throw new TaskCenterError("这个关注项已经处理或关闭。", 409);
+    }
+    return watchItemView(row);
+  }
+
+  async function markWatchItemPromotedBySource(
+    owner: string,
+    sourceId: string,
+    sourceRef: string,
+    taskId: string,
+    tx: Sql = sql,
+  ): Promise<TaskWatchItem | null> {
+    const ts = now().toISOString();
+    const [row] = await tx.unsafe<WatchItemRow[]>(
+      `UPDATE chisabot_task_center_watch_items
+       SET status='promoted', promoted_task_id=$4, last_checked_at=$5, updated_at=$5
+       WHERE owner_user_id=$1 AND source_id=$2 AND source_ref=$3 AND status='watching'
+       RETURNING *`,
+      [owner, sourceId, sourceRef, taskId, ts],
+    );
+    return row ? watchItemView(row) : null;
+  }
+
+  async function markWatchItemDismissedBySource(
+    owner: string,
+    sourceId: string,
+    sourceRef: string,
+    reason?: string,
+    tx: Sql = sql,
+  ): Promise<TaskWatchItem | null> {
+    const cleanReason = reason?.trim() ? reason.trim().slice(0, 400) : null;
+    const ts = now().toISOString();
+    const [row] = await tx.unsafe<WatchItemRow[]>(
+      `UPDATE chisabot_task_center_watch_items
+       SET status='dismissed', reason=COALESCE($4, reason), last_checked_at=$5, updated_at=$5
+       WHERE owner_user_id=$1 AND source_id=$2 AND source_ref=$3 AND status='watching'
+       RETURNING *`,
+      [owner, sourceId, sourceRef, cleanReason, ts],
+    );
+    return row ? watchItemView(row) : null;
+  }
+
+  async function resolveWatchItem(
+    owner: string,
+    id: string,
+    rawInput: TaskWatchItemResolveInput,
+    tx?: Sql,
+  ): Promise<{
+    watchItem: TaskWatchItem;
+    suppression: TaskSuppression | null;
+  }> {
+    const input = taskWatchItemResolveSchema.parse(rawInput);
+    const ts = now().toISOString();
+    const run = async (dbTx: Sql) => {
+      const current = await lockWatchingItem(owner, id, dbTx);
+      const nextReason = input.reason?.trim()
+        ? input.reason.trim().slice(0, 400)
+        : current.reason;
+      const [updated] = await dbTx.unsafe<WatchItemRow[]>(
+        `UPDATE chisabot_task_center_watch_items
+         SET status=$3, reason=$4, last_checked_at=$5, updated_at=$5
+         WHERE owner_user_id=$1 AND id=$2 AND status='watching'
+         RETURNING *`,
+        [owner, id, input.outcome, nextReason, ts],
+      );
+      if (!updated) {
+        throw new TaskCenterError("这个关注项已经处理或关闭。", 409);
+      }
+      let suppression: TaskSuppression | null = null;
+      if (input.suppress) {
+        const action: TaskSuppressionAction =
+          input.outcome === "dismissed" ? "muted" : "resolved";
+        const rawRef = updated.source_ref?.trim();
+        const scopeKind: TaskSuppressionScopeKind = rawRef
+          ? "fingerprint"
+          : "topic";
+        const scopeKey = rawRef
+          ? normalizeFingerprintKey(rawRef)
+          : updated.topic_key.trim() || normalizeTopicKey(updated.title);
+        suppression = await upsertSuppression(
+          owner,
+          {
+            scopeKind,
+            scopeKey,
+            label: updated.title.slice(0, 200),
+            action,
+            untilAt: null,
+            reason:
+              (input.reason?.trim() || updated.reason).slice(0, 300) || null,
+          },
+          dbTx,
+        );
+      }
+      return {
+        watchItem: watchItemView(updated),
+        suppression,
+      };
+    };
+    return tx ? run(tx) : sql.begin(run);
+  }
+
   return {
     now,
     ensure,
@@ -580,6 +956,14 @@ export function createTaskCenterProactiveGate(
     recordSilentDrop,
     recordTriageLog,
     listTriageLog,
+    listWatchItems,
+    upsertWatchItemFromTriage,
+    createWatchItem,
+    lockWatchingItem,
+    markWatchItemPromoted,
+    markWatchItemPromotedBySource,
+    markWatchItemDismissedBySource,
+    resolveWatchItem,
   };
 }
 

@@ -20,6 +20,8 @@ import {
   type TaskSuppression,
   type TaskTriageDecision,
   type TaskTriageLogDecision,
+  type TaskWatchItem,
+  type TaskWatchItemResolveInput,
 } from "../../shared/task-center-proactive";
 import type { AppVariables } from "../src/auth/guards";
 import type { Database } from "../src/db/client";
@@ -141,6 +143,23 @@ type StoredEvent = {
   created_at: string;
 };
 
+type StoredWatchItem = {
+  id: string;
+  owner_user_id: string;
+  source_id: string | null;
+  source_ref: string | null;
+  title: string;
+  topic_key: string;
+  reason: string;
+  status: TaskWatchItem["status"];
+  check_count: number;
+  next_check_at: string | null;
+  last_checked_at: string | null;
+  promoted_task_id: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
 function createMockProactiveDb(clock: () => number) {
   const suppressions: StoredSuppression[] = [];
   const policies = new Map<string, TaskProactiveBudgetPolicy>();
@@ -150,7 +169,29 @@ function createMockProactiveDb(clock: () => number) {
   const sources: StoredSource[] = [];
   const decisions: StoredDecision[] = [];
   const events: StoredEvent[] = [];
+  const watchItems: StoredWatchItem[] = [];
   let seq = 0;
+
+  const compareWatchItems = (
+    a: StoredWatchItem,
+    b: StoredWatchItem,
+    includeClosed: boolean,
+  ) => {
+    if (includeClosed) {
+      const aRank = a.status === "watching" ? 0 : 1;
+      const bRank = b.status === "watching" ? 0 : 1;
+      if (aRank !== bRank) return aRank - bRank;
+    }
+    if (a.next_check_at !== b.next_check_at) {
+      if (a.next_check_at === null) return 1;
+      if (b.next_check_at === null) return -1;
+      const cmp = a.next_check_at.localeCompare(b.next_check_at);
+      if (cmp !== 0) return cmp;
+    }
+    const updatedCmp = b.updated_at.localeCompare(a.updated_at);
+    if (updatedCmp !== 0) return updatedCmp;
+    return b.id.localeCompare(a.id);
+  };
 
   const nowIso = () => new Date(clock()).toISOString();
 
@@ -755,6 +796,231 @@ function createMockProactiveDb(clock: () => number) {
       return [{ calls: 0, input: null, output: null }];
     }
 
+    if (sql.startsWith("SELECT * FROM chisabot_task_center_watch_items")) {
+      if (sql.includes("id=$2 FOR UPDATE")) {
+        const [owner, id] = params as [string, string];
+        return watchItems
+          .filter((r) => r.owner_user_id === owner && r.id === id)
+          .map((r) => ({ ...r }));
+      }
+      const [owner] = params as [string];
+      const includeClosed = !sql.includes("AND status='watching'");
+      return watchItems
+        .filter(
+          (r) =>
+            r.owner_user_id === owner &&
+            (includeClosed || r.status === "watching"),
+        )
+        .sort((a, b) => compareWatchItems(a, b, includeClosed))
+        .map((r) => ({ ...r }));
+    }
+
+    if (sql.startsWith("SELECT id FROM chisabot_task_center_watch_items")) {
+      const [owner, sourceId, sourceRef] = params as [string, string, string];
+      return watchItems
+        .filter(
+          (r) =>
+            r.owner_user_id === owner &&
+            r.source_id === sourceId &&
+            r.source_ref === sourceRef &&
+            r.status === "watching",
+        )
+        .slice(0, 1)
+        .map((r) => ({ id: r.id }));
+    }
+
+    if (
+      sql.startsWith(
+        "SELECT count(*)::int AS count FROM chisabot_task_center_watch_items",
+      )
+    ) {
+      const [owner] = params as [string];
+      return [
+        {
+          count: watchItems.filter(
+            (r) => r.owner_user_id === owner && r.status === "watching",
+          ).length,
+        },
+      ];
+    }
+
+    if (sql.startsWith("INSERT INTO chisabot_task_center_watch_items")) {
+      const [
+        id,
+        owner,
+        sourceId,
+        sourceRef,
+        title,
+        topicKey,
+        reason,
+        status,
+        checkCount,
+        nextCheckAt,
+        lastCheckedAt,
+        promotedTaskId,
+        createdAt,
+        updatedAt,
+      ] = params as [
+        string,
+        string,
+        string | null,
+        string | null,
+        string,
+        string,
+        string,
+        TaskWatchItem["status"],
+        number,
+        string | null,
+        string | null,
+        string | null,
+        string,
+        string,
+      ];
+      if (sourceId !== null && sourceRef !== null && status === "watching") {
+        const existing = watchItems.find(
+          (r) =>
+            r.owner_user_id === owner &&
+            r.source_id === sourceId &&
+            r.source_ref === sourceRef &&
+            r.status === "watching",
+        );
+        if (existing) {
+          if (!sql.includes("ON CONFLICT")) {
+            throw new Error(
+              "duplicate key value violates unique constraint chisabot_task_center_watch_active_source",
+            );
+          }
+          existing.title = title;
+          existing.topic_key = topicKey;
+          existing.reason = reason;
+          existing.check_count += 1;
+          existing.next_check_at = nextCheckAt;
+          existing.last_checked_at = lastCheckedAt;
+          existing.updated_at = updatedAt;
+          return [{ ...existing }];
+        }
+      }
+      const created: StoredWatchItem = {
+        id,
+        owner_user_id: owner,
+        source_id: sourceId,
+        source_ref: sourceRef,
+        title,
+        topic_key: topicKey,
+        reason,
+        status,
+        check_count: checkCount,
+        next_check_at: nextCheckAt,
+        last_checked_at: lastCheckedAt,
+        promoted_task_id: promotedTaskId,
+        created_at: createdAt,
+        updated_at: updatedAt,
+      };
+      watchItems.push(created);
+      return [{ ...created }];
+    }
+
+    if (
+      sql.startsWith(
+        "UPDATE chisabot_task_center_watch_items SET status='promoted', promoted_task_id=$3",
+      )
+    ) {
+      const [owner, id, taskId, ts] = params as [
+        string,
+        string,
+        string,
+        string,
+      ];
+      const row = watchItems.find(
+        (r) =>
+          r.owner_user_id === owner && r.id === id && r.status === "watching",
+      );
+      if (!row) return [];
+      row.status = "promoted";
+      row.promoted_task_id = taskId;
+      row.last_checked_at = ts;
+      row.updated_at = ts;
+      return [{ ...row }];
+    }
+
+    if (
+      sql.startsWith(
+        "UPDATE chisabot_task_center_watch_items SET status='promoted', promoted_task_id=$4",
+      )
+    ) {
+      const [owner, sourceId, sourceRef, taskId, ts] = params as [
+        string,
+        string,
+        string,
+        string,
+        string,
+      ];
+      const row = watchItems.find(
+        (r) =>
+          r.owner_user_id === owner &&
+          r.source_id === sourceId &&
+          r.source_ref === sourceRef &&
+          r.status === "watching",
+      );
+      if (!row) return [];
+      row.status = "promoted";
+      row.promoted_task_id = taskId;
+      row.last_checked_at = ts;
+      row.updated_at = ts;
+      return [{ ...row }];
+    }
+
+    if (
+      sql.startsWith(
+        "UPDATE chisabot_task_center_watch_items SET status='dismissed', reason=COALESCE($4, reason)",
+      )
+    ) {
+      const [owner, sourceId, sourceRef, reason, ts] = params as [
+        string,
+        string,
+        string,
+        string | null,
+        string,
+      ];
+      const row = watchItems.find(
+        (r) =>
+          r.owner_user_id === owner &&
+          r.source_id === sourceId &&
+          r.source_ref === sourceRef &&
+          r.status === "watching",
+      );
+      if (!row) return [];
+      row.status = "dismissed";
+      if (reason !== null) row.reason = reason;
+      row.last_checked_at = ts;
+      row.updated_at = ts;
+      return [{ ...row }];
+    }
+
+    if (
+      sql.startsWith(
+        "UPDATE chisabot_task_center_watch_items SET status=$3, reason=$4",
+      )
+    ) {
+      const [owner, id, status, reason, ts] = params as [
+        string,
+        string,
+        TaskWatchItem["status"],
+        string,
+        string,
+      ];
+      const row = watchItems.find(
+        (r) =>
+          r.owner_user_id === owner && r.id === id && r.status === "watching",
+      );
+      if (!row) return [];
+      row.status = status;
+      row.reason = reason;
+      row.last_checked_at = ts;
+      row.updated_at = ts;
+      return [{ ...row }];
+    }
+
     throw new Error(`Unexpected SQL in mock proactive DB: ${sql}`);
   };
 
@@ -773,6 +1039,7 @@ function createMockProactiveDb(clock: () => number) {
       const snapSources = sources.map((x) => structuredClone(x));
       const snapDecisions = decisions.map((x) => structuredClone(x));
       const snapEvents = events.map((x) => structuredClone(x));
+      const snapWatchItems = watchItems.map((x) => structuredClone(x));
       try {
         return await fn({ unsafe });
       } catch (error) {
@@ -786,6 +1053,7 @@ function createMockProactiveDb(clock: () => number) {
         sources.splice(0, sources.length, ...snapSources);
         decisions.splice(0, decisions.length, ...snapDecisions);
         events.splice(0, events.length, ...snapEvents);
+        watchItems.splice(0, watchItems.length, ...snapWatchItems);
         throw error;
       }
     },
@@ -800,6 +1068,7 @@ function createMockProactiveDb(clock: () => number) {
     sources,
     decisions,
     events,
+    watchItems,
   };
 }
 
@@ -2286,5 +2555,586 @@ describe("proactive gate review-hardening regressions", () => {
     const plainRejected = await service.decide("owner-cap", "dec-cap-1", false);
     expect(plainRejected.status).toBe("rejected");
     expect(await gate.listSuppressions("owner-cap")).toHaveLength(200);
+  });
+});
+
+describe("task-center watch items store, service, and routes", () => {
+  test("watch items enforce partial unique upsert, owner isolation, 100-item cap, and tx rollback on suppress failure", async () => {
+    let nowMs = Date.parse("2026-12-04T02:00:00.000Z");
+    const db = createMockProactiveDb(() => nowMs);
+    const gate = createTaskCenterProactiveGate(db.database, {
+      now: () => new Date(nowMs),
+    });
+    await gate.ensure();
+
+    const w1 = await gate.upsertWatchItemFromTriage("owner-a", {
+      sourceId: "src-gh",
+      sourceRef: "github:org/repo:101",
+      title: "等待 PR #101 CI 完成",
+      topicKey: "development:pr-101",
+      reason: "检查尚在进行中",
+      nextCheckAt: new Date(nowMs + 1_800_000),
+    });
+    expect(w1.status).toBe("watching");
+    expect(w1.checkCount).toBe(1);
+
+    nowMs += 1_900_000;
+    const w1Again = await gate.upsertWatchItemFromTriage("owner-a", {
+      sourceId: "src-gh",
+      sourceRef: "github:org/repo:101",
+      title: "等待 PR #101 CI 完成",
+      topicKey: "development:pr-101",
+      reason: "第二次复核仍在进行中",
+      nextCheckAt: new Date(nowMs + 1_800_000),
+    });
+    expect(w1Again.id).toBe(w1.id);
+    expect(w1Again.checkCount).toBe(2);
+    expect(w1Again.reason).toBe("第二次复核仍在进行中");
+
+    // Different owner can hold the same sourceRef independently
+    const wOwnerB = await gate.upsertWatchItemFromTriage("owner-b", {
+      sourceId: "src-gh",
+      sourceRef: "github:org/repo:101",
+      title: "B 的关注项",
+      topicKey: "development:pr-101",
+      reason: "隔离检查",
+    });
+    expect(wOwnerB.id).not.toBe(w1.id);
+    expect(await gate.listWatchItems("owner-a")).toHaveLength(1);
+    expect(await gate.listWatchItems("owner-b")).toHaveLength(1);
+    await expect(
+      gate.resolveWatchItem("owner-b", w1.id, { outcome: "resolved" }),
+    ).rejects.toThrow("找不到这个关注项");
+
+    // Closing w1 frees the partial unique active slot so the same sourceRef can be watched again later
+    const closedW1 = await gate.resolveWatchItem("owner-a", w1.id, {
+      outcome: "resolved",
+    });
+    expect(closedW1.watchItem.status).toBe("resolved");
+    expect(closedW1.suppression).toBeNull();
+    expect(await gate.listWatchItems("owner-a")).toHaveLength(0);
+    expect(
+      await gate.listWatchItems("owner-a", { includeClosed: true }),
+    ).toHaveLength(1);
+
+    const w1Reopened = await gate.upsertWatchItemFromTriage("owner-a", {
+      sourceId: "src-gh",
+      sourceRef: "github:org/repo:101",
+      title: "重新关注的 PR #101",
+      topicKey: "development:pr-101",
+      reason: "新一轮变更",
+    });
+    expect(w1Reopened.id).not.toBe(w1.id);
+    expect(w1Reopened.checkCount).toBe(1);
+
+    // 100-item watching cap per owner (closed items do not consume slots)
+    for (let i = 1; i < 100; i += 1) {
+      await gate.createWatchItem("owner-a", {
+        title: `手动关注 ${i}`,
+        reason: `观察原因 ${i}`,
+      });
+    }
+    expect(await gate.listWatchItems("owner-a")).toHaveLength(100);
+    await expect(
+      gate.createWatchItem("owner-a", {
+        title: "超额关注项",
+        reason: "应被 100 条上限拦截",
+      }),
+    ).rejects.toThrow("100");
+
+    // Updating an already-active watching item via triage succeeds even at the 100 cap
+    const updatedAtCap = await gate.upsertWatchItemFromTriage("owner-a", {
+      sourceId: "src-gh",
+      sourceRef: "github:org/repo:101",
+      title: "满额下更新既有关注项",
+      topicKey: "development:pr-101",
+      reason: "第三次核实",
+    });
+    expect(updatedAtCap.id).toBe(w1Reopened.id);
+    expect(updatedAtCap.checkCount).toBe(2);
+
+    // Rollback check: if suppress:true hits the 200 suppression cap inside resolveWatchItem, watch item stays watching
+    for (let i = 0; i < 200; i += 1) {
+      await gate.upsertSuppression("owner-a", {
+        scopeKind: "fingerprint",
+        scopeKey: `cap-sup:${i}`,
+        label: `Sup ${i}`,
+        action: "resolved",
+      });
+    }
+    await expect(
+      gate.resolveWatchItem("owner-a", w1Reopened.id, {
+        outcome: "dismissed",
+        suppress: true,
+        reason: "应回滚",
+      }),
+    ).rejects.toThrow("200");
+    const afterRollback = (await gate.listWatchItems("owner-a")).find(
+      (item) => item.id === w1Reopened.id,
+    );
+    expect(afterRollback?.status).toBe("watching");
+  });
+
+  test("service transitions watch -> promoted (bypassing daily cap) and watch -> dismissed + suppress", async () => {
+    let nowMs = Date.parse("2026-12-04T02:00:00.000Z");
+    const db = createMockProactiveDb(() => nowMs);
+    const gate = createTaskCenterProactiveGate(db.database, {
+      now: () => new Date(nowMs),
+    });
+    await gate.ensure();
+
+    let mode: "watch" | "surface" | "silent_drop" = "watch";
+    let discoveries = [
+      {
+        sourceRef: "gh:item:1",
+        title: "PR #55 等待评审",
+        description: "需要等待 reviewers",
+        category: "development" as const,
+      },
+      {
+        sourceRef: "gh:item:2",
+        title: "周会记录草稿",
+        description: "观察是否有补充",
+        category: "documents" as const,
+      },
+    ];
+    let triageCalls = 0;
+
+    const service = createTaskCenter(db.database, {
+      proactiveGate: gate,
+      collect: async () => discoveries,
+      execute: async () => ({ summary: "ok" }),
+      triage: async (_owner, _source, discovery) => {
+        triageCalls += 1;
+        if (mode === "watch") {
+          return {
+            verdict: {
+              decision: "watch",
+              reason: "等待 20 分钟后复核",
+              topicKey: `${discovery.category}:${discovery.sourceRef}`,
+              confidence: 0.72,
+              cooldownMinutes: 20,
+            },
+            tokensUsed: 60,
+          };
+        }
+        if (mode === "surface") {
+          return {
+            verdict: {
+              decision: "surface",
+              reason: "条件已满足，进入 Inbox",
+              topicKey: `${discovery.category}:${discovery.sourceRef}`,
+              confidence: 0.91,
+            },
+            tokensUsed: 70,
+          };
+        }
+        return {
+          verdict: {
+            decision: "silent_drop",
+            reason: "已过期无需跟进",
+            topicKey: `${discovery.category}:${discovery.sourceRef}`,
+            confidence: 0.95,
+          },
+          tokensUsed: 40,
+        };
+      },
+    });
+    await service.ensure();
+
+    const src = await service.createSource("owner-svc", {
+      kind: "github",
+      label: "GitHub",
+      enabled: false,
+    });
+    await service.scanSource("owner-svc", src.id);
+    expect(triageCalls).toBe(2);
+    expect(await gate.listWatchItems("owner-svc")).toHaveLength(2);
+    expect(db.tasks).toHaveLength(0);
+
+    // Expire cooldown: gh:item:1 surfaces (auto-promotes watch item), gh:item:2 silent_drops (auto-dismisses watch item)
+    nowMs += 25 * 60_000;
+    discoveries = [
+      {
+        sourceRef: "gh:item:1",
+        title: "PR #55 等待评审",
+        description: "需要处理评审意见",
+        category: "development",
+      },
+    ];
+    mode = "surface";
+    await service.scanSource("owner-svc", src.id);
+
+    discoveries = [
+      {
+        sourceRef: "gh:item:2",
+        title: "周会记录草稿",
+        description: "观察是否有补充",
+        category: "documents",
+      },
+    ];
+    mode = "silent_drop";
+    await service.scanSource("owner-svc", src.id);
+
+    expect(await gate.listWatchItems("owner-svc")).toHaveLength(0);
+    const closedItems = await gate.listWatchItems("owner-svc", {
+      includeClosed: true,
+    });
+    const wItem1 = closedItems.find((w) => w.sourceRef === "gh:item:1");
+    const wItem2 = closedItems.find((w) => w.sourceRef === "gh:item:2");
+    expect(wItem1?.status).toBe("promoted");
+    expect(wItem1?.promotedTaskId).toBe(db.tasks[0]?.id ?? null);
+    expect(wItem2?.status).toBe("dismissed");
+    expect(wItem2?.reason).toBe("已过期无需跟进");
+
+    // Manual watch -> promote bypasses exhausted daily surface budget and rejects concurrent/repeat promote with 409
+    await gate.setBudgetPolicy("owner-svc", { maxSurfacedPerDay: 1 });
+    expect((await gate.getBudgetStatus("owner-svc")).remainingSurfaced).toBe(0);
+
+    const manualWatch = await gate.createWatchItem("owner-svc", {
+      title: "手工重点观察事项",
+      topicKey: "project:manual-watch",
+      reason: "确认客户回复后手动推进",
+    });
+    const promoted = await service.promoteWatchItem(
+      "owner-svc",
+      manualWatch.id,
+    );
+    expect(promoted.watchItem.status).toBe("promoted");
+    expect(promoted.watchItem.promotedTaskId).toBe(promoted.task.id);
+    expect(promoted.task.status).toBe("inbox");
+    expect(promoted.task.category).toBe("project");
+    expect(
+      db.events.some(
+        (ev) => ev.task_id === promoted.task.id && ev.type === "watch_promoted",
+      ),
+    ).toBe(true);
+    // Surface budget usage remains untouched by manual promotion
+    expect((await gate.getBudgetStatus("owner-svc")).usage.surfacedCount).toBe(
+      1,
+    );
+
+    await expect(
+      service.promoteWatchItem("owner-svc", manualWatch.id),
+    ).rejects.toThrow("已经处理或关闭");
+    await expect(
+      service.promoteWatchItem("owner-svc", "non-existent"),
+    ).rejects.toThrow("找不到这个关注项");
+    await expect(
+      service.promoteWatchItem("other-owner", manualWatch.id),
+    ).rejects.toThrow("找不到这个关注项");
+
+    // watch -> resolve + suppress blocks future source discoveries for the same sourceRef
+    await gate.setBudgetPolicy("owner-svc", { maxSurfacedPerDay: 10 });
+    discoveries = [
+      {
+        sourceRef: "gh:item:3",
+        title: "可屏蔽的构建告警",
+        description: "暂时观察",
+        category: "development",
+      },
+    ];
+    mode = "watch";
+    await service.scanSource("owner-svc", src.id);
+    const activeWatch3 = (await gate.listWatchItems("owner-svc"))[0];
+    if (!activeWatch3) throw new Error("expected active watch item");
+
+    const resolvedSuppressed = await service.resolveWatchItem(
+      "owner-svc",
+      activeWatch3.id,
+      {
+        outcome: "dismissed",
+        suppress: true,
+        reason: "非关键分支告警，忽略",
+      },
+    );
+    expect(resolvedSuppressed.watchItem.status).toBe("dismissed");
+    expect(resolvedSuppressed.suppression?.scopeKind).toBe("fingerprint");
+    expect(resolvedSuppressed.suppression?.action).toBe("muted");
+
+    // Re-scanning after cooldown hits suppression instead of calling triage
+    const triageBeforeRescan = triageCalls;
+    nowMs += 30 * 60_000;
+    mode = "surface";
+    await service.scanSource("owner-svc", src.id);
+    expect(triageCalls).toBe(triageBeforeRescan);
+    expect(
+      db.triageLogs.some(
+        (l) => l.source_ref === "gh:item:3" && l.decision === "suppressed",
+      ),
+    ).toBe(true);
+
+    // Repeat resolve throws 409
+    await expect(
+      service.resolveWatchItem("owner-svc", activeWatch3.id, {
+        outcome: "resolved",
+      }),
+    ).rejects.toThrow("已经处理或关闭");
+
+    // Concurrent promoteWatchItem race: one succeeds and the second fails with 409
+    const raceWatch = await gate.createWatchItem("owner-svc", {
+      title: "并发转入测试",
+      reason: "验证并发只有一个能成功转入",
+    });
+    const raceResults = await Promise.allSettled([
+      service.promoteWatchItem("owner-svc", raceWatch.id),
+      service.promoteWatchItem("owner-svc", raceWatch.id),
+    ]);
+    const fulfilledCount = raceResults.filter(
+      (r) => r.status === "fulfilled",
+    ).length;
+    const rejectedErrors = raceResults
+      .filter((r): r is PromiseRejectedResult => r.status === "rejected")
+      .map((r) => String(r.reason));
+    expect(fulfilledCount).toBe(1);
+    expect(rejectedErrors).toHaveLength(1);
+    expect(rejectedErrors[0]).toContain("已经处理或关闭");
+
+    // At 100 watching cap, background collectSource receiving watch does not fail the source scan
+    for (let i = 0; i < 100; i += 1) {
+      await gate.createWatchItem("owner-cap-scan", {
+        title: `满额关注 ${i}`,
+        reason: "占位",
+      });
+    }
+    const capService = createTaskCenter(db.database, {
+      proactiveGate: gate,
+      collect: async () => [
+        {
+          sourceRef: "gh:cap:101",
+          title: "第 101 条观察项",
+          description: "观察中",
+          category: "development",
+        },
+      ],
+      execute: async () => ({ summary: "ok" }),
+      triage: async () => ({
+        verdict: {
+          decision: "watch",
+          reason: "暂缓",
+          topicKey: "development:cap",
+          confidence: 0.7,
+        },
+        tokensUsed: 10,
+      }),
+    });
+    await capService.ensure();
+    const capSrc = await capService.createSource("owner-cap-scan", {
+      kind: "github",
+      label: "Cap Source",
+      enabled: false,
+    });
+    const capScan = await capService.scanSource("owner-cap-scan", capSrc.id);
+    expect(capScan.lastStatus).toBe("succeeded");
+    expect(await gate.listWatchItems("owner-cap-scan")).toHaveLength(100);
+  });
+
+  test("HTTP watch-items routes validate inputs, scope by actor, surface 404/409, and return 404 without gate", async () => {
+    const nowMs = Date.parse("2026-12-04T02:00:00.000Z");
+    const db = createMockProactiveDb(() => nowMs);
+    const gate = createTaskCenterProactiveGate(db.database, {
+      now: () => new Date(nowMs),
+    });
+    await gate.ensure();
+    const service = createTaskCenter(db.database, {
+      proactiveGate: gate,
+      collect: async () => [],
+      execute: async () => ({ summary: "ok" }),
+    });
+    await service.ensure();
+
+    let currentActor = "actor-a";
+    const app = new Hono<{ Variables: AppVariables }>();
+    app.route(
+      "/api/task-center",
+      createTaskCenterRoutes(
+        service,
+        async (c, next) => {
+          c.set("actor", { id: currentActor, role: "user" } as never);
+          await next();
+        },
+        { proactiveGate: gate },
+      ),
+    );
+
+    const badCreate = await app.request("/api/task-center/watch-items", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ title: "", reason: "missing title", extra: 1 }),
+    });
+    expect(badCreate.status).toBe(400);
+
+    const createdRes = await app.request("/api/task-center/watch-items", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        title: "核实上游接口发布窗口",
+        reason: "等对方本周发布说明",
+        nextCheckAt: "2026-12-05T02:00:00.000Z",
+      }),
+    });
+    expect(createdRes.status).toBe(201);
+    const { watchItem } = (await createdRes.json()) as {
+      watchItem: TaskWatchItem;
+    };
+    expect(watchItem.ownerUserId).toBe("actor-a");
+    expect(watchItem.status).toBe("watching");
+
+    // Actor isolation on GET and POST actions
+    currentActor = "actor-b";
+    const listB = await app.request("/api/task-center/watch-items");
+    expect(listB.status).toBe(200);
+    expect(
+      ((await listB.json()) as { watchItems: TaskWatchItem[] }).watchItems,
+    ).toHaveLength(0);
+
+    const crossPromote = await app.request(
+      `/api/task-center/watch-items/${watchItem.id}/promote`,
+      { method: "POST" },
+    );
+    expect(crossPromote.status).toBe(404);
+
+    currentActor = "actor-a";
+    const promoteRes = await app.request(
+      `/api/task-center/watch-items/${watchItem.id}/promote`,
+      { method: "POST" },
+    );
+    expect(promoteRes.status).toBe(200);
+    const promotedJson = (await promoteRes.json()) as {
+      watchItem: TaskWatchItem;
+      task: TaskCenterTask;
+    };
+    expect(promotedJson.watchItem.status).toBe("promoted");
+    expect(promotedJson.watchItem.promotedTaskId).toBe(promotedJson.task.id);
+
+    // Repeat promote returns 409; whitespace id returns 400
+    const repeatPromote = await app.request(
+      `/api/task-center/watch-items/${watchItem.id}/promote`,
+      { method: "POST" },
+    );
+    expect(repeatPromote.status).toBe(409);
+
+    const blankIdPromote = await app.request(
+      "/api/task-center/watch-items/%20%20/promote",
+      { method: "POST" },
+    );
+    expect(blankIdPromote.status).toBe(400);
+
+    const blankIdResolve = await app.request(
+      "/api/task-center/watch-items/%20%20/resolve",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ outcome: "resolved" }),
+      },
+    );
+    expect(blankIdResolve.status).toBe(400);
+
+    // Default GET hides closed; ?includeClosed=1 includes closed
+    const listActive = await app.request("/api/task-center/watch-items");
+    expect(
+      ((await listActive.json()) as { watchItems: TaskWatchItem[] }).watchItems,
+    ).toHaveLength(0);
+    const listClosed = await app.request(
+      "/api/task-center/watch-items?includeClosed=1",
+    );
+    expect(
+      ((await listClosed.json()) as { watchItems: TaskWatchItem[] }).watchItems,
+    ).toHaveLength(1);
+
+    // Resolve route validation + suppress
+    const created2Res = await app.request("/api/task-center/watch-items", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        title: "定期巡检日志清理",
+        reason: "观察一周后决定是否不再提醒",
+      }),
+    });
+    const created2 = (
+      (await created2Res.json()) as { watchItem: TaskWatchItem }
+    ).watchItem;
+
+    const badResolve = await app.request(
+      `/api/task-center/watch-items/${created2.id}/resolve`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ outcome: "invalid_outcome" }),
+      },
+    );
+    expect(badResolve.status).toBe(400);
+
+    const resolveRes = await app.request(
+      `/api/task-center/watch-items/${created2.id}/resolve`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          outcome: "dismissed",
+          suppress: true,
+          reason: "确认无需持续关注",
+        } satisfies TaskWatchItemResolveInput),
+      },
+    );
+    expect(resolveRes.status).toBe(200);
+    const resolveJson = (await resolveRes.json()) as {
+      watchItem: TaskWatchItem;
+      suppression: TaskSuppression | null;
+    };
+    expect(resolveJson.watchItem.status).toBe("dismissed");
+    expect(resolveJson.suppression?.action).toBe("muted");
+
+    const repeatResolve = await app.request(
+      `/api/task-center/watch-items/${created2.id}/resolve`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ outcome: "resolved" }),
+      },
+    );
+    expect(repeatResolve.status).toBe(409);
+
+    // Missing proactiveGate returns 404 on all 4 watch-items routes
+    const appNoGate = new Hono<{ Variables: AppVariables }>();
+    const serviceNoGate = createTaskCenter(db.database, {
+      collect: async () => [],
+      execute: async () => ({ summary: "ok" }),
+    });
+    appNoGate.route(
+      "/api/task-center",
+      createTaskCenterRoutes(serviceNoGate, async (c, next) => {
+        c.set("actor", { id: "actor-a", role: "user" } as never);
+        await next();
+      }),
+    );
+    expect(
+      (await appNoGate.request("/api/task-center/watch-items")).status,
+    ).toBe(404);
+    expect(
+      (
+        await appNoGate.request("/api/task-center/watch-items", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ title: "a", reason: "b" }),
+        })
+      ).status,
+    ).toBe(404);
+    expect(
+      (
+        await appNoGate.request("/api/task-center/watch-items/w1/promote", {
+          method: "POST",
+        })
+      ).status,
+    ).toBe(404);
+    expect(
+      (
+        await appNoGate.request("/api/task-center/watch-items/w1/resolve", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ outcome: "resolved" }),
+        })
+      ).status,
+    ).toBe(404);
   });
 });

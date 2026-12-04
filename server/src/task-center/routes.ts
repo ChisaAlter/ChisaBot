@@ -21,6 +21,8 @@ import {
 import {
   proactiveBudgetPolicyPatchSchema,
   taskDismissInputSchema,
+  taskWatchItemCreateSchema,
+  taskWatchItemResolveSchema,
 } from "../../../shared/task-center-proactive";
 import type { AppVariables } from "../auth/guards";
 import type { MarkdownBoardService } from "./markdown-board";
@@ -241,6 +243,37 @@ export function createTaskCenterRoutes(
         patch,
       ),
     });
+  });
+  app.get("/watch-items", async (context) => {
+    const includeClosedRaw = context.req.query("includeClosed");
+    const includeClosed =
+      includeClosedRaw === "1" || includeClosedRaw === "true";
+    return context.json({
+      watchItems: await proactiveGate().listWatchItems(context.var.actor.id, {
+        includeClosed,
+      }),
+    });
+  });
+  app.post("/watch-items", async (context) => {
+    const gate = proactiveGate();
+    const input = taskWatchItemCreateSchema.parse(await context.req.json());
+    const watchItem = await gate.createWatchItem(context.var.actor.id, input);
+    return context.json({ watchItem }, 201);
+  });
+  app.post("/watch-items/:id/promote", async (context) => {
+    proactiveGate();
+    const id = resourceId.parse(context.req.param("id"));
+    return context.json(
+      await service.promoteWatchItem(context.var.actor.id, id),
+    );
+  });
+  app.post("/watch-items/:id/resolve", async (context) => {
+    proactiveGate();
+    const id = resourceId.parse(context.req.param("id"));
+    const input = taskWatchItemResolveSchema.parse(await context.req.json());
+    return context.json(
+      await service.resolveWatchItem(context.var.actor.id, id, input),
+    );
   });
 
   app.get("/sources", async (context) =>

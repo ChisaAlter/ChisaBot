@@ -11,13 +11,17 @@ import {
   type TaskDismissInput,
   type TaskSuppression,
   type TaskTriageOutcome,
+  type TaskWatchItem,
+  type TaskWatchItemResolveInput,
   taskDismissInputSchema,
+  taskWatchItemResolveSchema,
 } from "../../../shared/task-center-proactive";
 import {
   contextInputSchema,
   type DecisionListPage,
   needsTaskApproval,
   sourceInputSchema,
+  TASK_CATEGORIES,
   TASK_LIST_STATUSES,
   TASK_STATUSES,
   type TaskCapability,
@@ -875,6 +879,74 @@ export function createTaskCenter(
     }
     return result;
   }
+  async function promoteWatchItem(
+    owner: string,
+    id: string,
+  ): Promise<{ watchItem: TaskWatchItem; task: TaskCenterTask }> {
+    const gate = options.proactiveGate;
+    if (!gate) {
+      throw new TaskCenterError("主动研判与静音规则尚未在此部署启用。", 404);
+    }
+    return sql.begin(async (tx) => {
+      const current = await gate.lockWatchingItem(owner, id, tx);
+      const colonIdx = current.topicKey.indexOf(":");
+      const prefix = colonIdx > 0 ? current.topicKey.slice(0, colonIdx) : "";
+      const category = (TASK_CATEGORIES as readonly string[]).includes(prefix)
+        ? (prefix as TaskCenterTask["category"])
+        : "other";
+      const taskInput: TaskInput = {
+        title: current.title,
+        description: current.reason,
+        category,
+      };
+      let task =
+        current.sourceId && current.sourceRef
+          ? await insertTask(tx, owner, taskInput, {
+              sourceId: current.sourceId,
+              sourceRef: current.sourceRef,
+            })
+          : null;
+      if (!task) {
+        task = await insertTask(tx, owner, taskInput);
+      }
+      if (!task) {
+        throw new TaskCenterError("从关注项转入任务失败，请重试。", 409);
+      }
+      await event(
+        owner,
+        task.id,
+        "watch_promoted",
+        "已从暂缓观察关注项手动转入 Inbox。",
+        {
+          watchItemId: current.id,
+          topicKey: current.topicKey,
+        },
+        tx,
+      );
+      const watchItem = await gate.markWatchItemPromoted(
+        owner,
+        current.id,
+        task.id,
+        tx,
+      );
+      return { watchItem, task };
+    });
+  }
+  async function resolveWatchItem(
+    owner: string,
+    id: string,
+    rawInput: TaskWatchItemResolveInput,
+  ): Promise<{
+    watchItem: TaskWatchItem;
+    suppression: TaskSuppression | null;
+  }> {
+    const gate = options.proactiveGate;
+    if (!gate) {
+      throw new TaskCenterError("主动研判与静音规则尚未在此部署启用。", 404);
+    }
+    const input = taskWatchItemResolveSchema.parse(rawInput);
+    return sql.begin((tx) => gate.resolveWatchItem(owner, id, input, tx));
+  }
   async function setTaskPriority(
     owner: string,
     id: string,
@@ -1324,6 +1396,12 @@ export function createTaskCenter(
                 tokensUsed: triageTokens,
                 untilAt: null,
               });
+              await gate.markWatchItemDismissedBySource(
+                owner,
+                id,
+                sourceRef,
+                triageVerdict.reason,
+              );
               continue;
             }
             if (triageVerdict.decision === "watch") {
@@ -1331,17 +1409,34 @@ export function createTaskCenter(
               const untilAt = new Date(
                 nowMs + (triageVerdict.cooldownMinutes ?? 360) * 60_000,
               );
+              const watchTopicKey = triageVerdict.topicKey || fallbackTopicKey;
               await gate.recordTriageLog(owner, {
                 sourceId: id,
                 sourceRef,
                 title: validatedInput.title,
-                topicKey: triageVerdict.topicKey || fallbackTopicKey,
+                topicKey: watchTopicKey,
                 decision: "watch",
                 reason: triageVerdict.reason,
                 confidence: triageVerdict.confidence,
                 tokensUsed: triageTokens,
                 untilAt,
               });
+              try {
+                await gate.upsertWatchItemFromTriage(owner, {
+                  sourceId: id,
+                  sourceRef,
+                  title: validatedInput.title,
+                  topicKey: watchTopicKey,
+                  reason: triageVerdict.reason,
+                  nextCheckAt: untilAt,
+                });
+              } catch (error) {
+                if (
+                  !(error instanceof TaskCenterError && error.status === 400)
+                ) {
+                  throw error;
+                }
+              }
               continue;
             }
           }
@@ -1359,6 +1454,13 @@ export function createTaskCenter(
               if (!surfaceBudget.allowed) {
                 throw new SurfaceBudgetAbort(surfaceBudget.reason);
               }
+              await gate.markWatchItemPromotedBySource(
+                owner,
+                id,
+                sourceRef,
+                created.id,
+                tx,
+              );
               return created;
             });
           } catch (error) {
@@ -2080,6 +2182,8 @@ export function createTaskCenter(
     createTask,
     controlTask,
     dismissTask,
+    promoteWatchItem,
+    resolveWatchItem,
     setTaskPriority,
     scheduleTask,
     recordTaskEvent,

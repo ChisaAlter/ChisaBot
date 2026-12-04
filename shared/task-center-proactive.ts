@@ -23,6 +23,66 @@ export const TRIAGE_LOG_DECISIONS = [
 ] as const;
 export type TaskTriageLogDecision = (typeof TRIAGE_LOG_DECISIONS)[number];
 
+export const WATCH_ITEM_STATUSES = [
+  "watching",
+  "promoted",
+  "resolved",
+  "dismissed",
+] as const;
+export type TaskWatchItemStatus = (typeof WATCH_ITEM_STATUSES)[number];
+
+export type TaskWatchItem = {
+  id: string;
+  ownerUserId: string;
+  sourceId: string | null;
+  sourceRef: string | null;
+  title: string;
+  topicKey: string;
+  reason: string;
+  status: TaskWatchItemStatus;
+  checkCount: number;
+  nextCheckAt: string | null;
+  lastCheckedAt: string | null;
+  promotedTaskId: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export const taskWatchItemCreateSchema = z
+  .object({
+    title: z.string().trim().min(1).max(200),
+    topicKey: z.string().trim().min(1).max(120).optional(),
+    reason: z.string().trim().min(1).max(400),
+    nextCheckAt: z.string().datetime({ offset: true }).nullable().optional(),
+  })
+  .strict();
+export type TaskWatchItemCreateInput = z.input<
+  typeof taskWatchItemCreateSchema
+>;
+
+export const taskWatchItemResolveSchema = z
+  .object({
+    outcome: z.enum(["resolved", "dismissed"]).default("resolved"),
+    suppress: z.boolean().optional(),
+    reason: z.string().trim().max(300).optional(),
+  })
+  .strict();
+export type TaskWatchItemResolveInput = z.input<
+  typeof taskWatchItemResolveSchema
+>;
+
+export type TaskMorningBriefProactiveDigest = {
+  inboxCount: number;
+  inboxHighlights: string[];
+  pendingApprovalCount: number;
+  pendingApprovalHighlights: string[];
+  watchCount: number;
+  watchHighlights: string[];
+  todaySurfaced: number;
+  todaySilentDrops: number;
+  todaySuppressedHits: number;
+};
+
 export type TaskSuppression = {
   id: string;
   ownerUserId: string;
