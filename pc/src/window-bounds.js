@@ -1,25 +1,20 @@
 "use strict";
-/**
- * 桌面端主聊天窗口位置与尺寸记忆（v1）：
- * 支持多显示器（含负坐标）、DPI 缩放与外接屏拔出后的工作区裁剪，避免小窗模式（compact）污染正常主窗体记忆。
- */
 
 const DEFAULT_CHAT_BOUNDS = Object.freeze({ width: 1280, height: 840 });
 const MIN_CHAT_BOUNDS = Object.freeze({ minWidth: 380, minHeight: 560 });
-// 高 DPI 屏幕（如 1080p@200% 工作区高度约 500 DIP）下允许低于 560 的有效尺寸持久化与恢复，仍拦截畸形极小值。
-const ABSOLUTE_MIN_CHAT_BOUNDS = Object.freeze({ minWidth: 320, minHeight: 360 });
-// 极端窄屏（如 300x350 工作区）允许与 effectiveMinBounds 对齐持久化，同时仍拦截 120x120 等畸形极小值。
+const HIDPI_MIN_CHAT_BOUNDS = Object.freeze({ minWidth: 320, minHeight: 360 });
 const HARD_MIN_CHAT_BOUNDS = Object.freeze({ minWidth: 160, minHeight: 160 });
+const WIN_MINIMIZED_SENTINEL_COORD = -30000;
 
 function captureMinBounds(area) {
-  if (!area) return ABSOLUTE_MIN_CHAT_BOUNDS;
+  if (!area) return HIDPI_MIN_CHAT_BOUNDS;
   return {
     minWidth: Math.min(
-      ABSOLUTE_MIN_CHAT_BOUNDS.minWidth,
+      HIDPI_MIN_CHAT_BOUNDS.minWidth,
       Math.max(HARD_MIN_CHAT_BOUNDS.minWidth, area.width),
     ),
     minHeight: Math.min(
-      ABSOLUTE_MIN_CHAT_BOUNDS.minHeight,
+      HIDPI_MIN_CHAT_BOUNDS.minHeight,
       Math.max(HARD_MIN_CHAT_BOUNDS.minHeight, area.height),
     ),
   };
@@ -27,14 +22,15 @@ function captureMinBounds(area) {
 
 function effectiveMinBounds(area) {
   if (!area) return { ...MIN_CHAT_BOUNDS };
-  const absMinW = Math.min(ABSOLUTE_MIN_CHAT_BOUNDS.minWidth, area.width);
-  const absMinH = Math.min(ABSOLUTE_MIN_CHAT_BOUNDS.minHeight, area.height);
   return {
-    minWidth: Math.max(absMinW, Math.min(MIN_CHAT_BOUNDS.minWidth, area.width)),
-    minHeight: Math.max(
-      absMinH,
-      Math.min(MIN_CHAT_BOUNDS.minHeight, area.height),
-    ),
+    minWidth:
+      area.width >= MIN_CHAT_BOUNDS.minWidth
+        ? MIN_CHAT_BOUNDS.minWidth
+        : Math.min(HIDPI_MIN_CHAT_BOUNDS.minWidth, area.width),
+    minHeight:
+      area.height >= MIN_CHAT_BOUNDS.minHeight
+        ? MIN_CHAT_BOUNDS.minHeight
+        : Math.min(HIDPI_MIN_CHAT_BOUNDS.minHeight, area.height),
   };
 }
 
@@ -44,12 +40,11 @@ function finiteInt(value) {
 }
 
 function isSentinelOffscreen(x, y) {
-  // Windows 最小化窗口会在部分版本短暂上报 (-32000, -32000)，绝不能写入配置覆盖正常位置；
-  // 阈值收紧至 -30000，避免误伤超宽左副屏（如 -16800）的合法负坐标。
-  return x <= -30000 || y <= -30000;
+  // Windows Win32 最小化窗口会短暂上报 (-32000, -32000)；阈值设在 -30000，放行超宽左副屏的合法负坐标。
+  return x <= WIN_MINIMIZED_SENTINEL_COORD || y <= WIN_MINIMIZED_SENTINEL_COORD;
 }
 
-function sanitizeWindowBounds(raw, minBounds = ABSOLUTE_MIN_CHAT_BOUNDS) {
+function sanitizeWindowBounds(raw, minBounds = HIDPI_MIN_CHAT_BOUNDS) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   if (raw.v !== undefined && raw.v !== 1) return null;
   const rect = raw.normalBounds;
@@ -64,11 +59,11 @@ function sanitizeWindowBounds(raw, minBounds = ABSOLUTE_MIN_CHAT_BOUNDS) {
   if (isSentinelOffscreen(x, y)) return null;
   const minW = Math.max(
     1,
-    finiteInt(minBounds?.minWidth) ?? ABSOLUTE_MIN_CHAT_BOUNDS.minWidth,
+    finiteInt(minBounds?.minWidth) ?? HIDPI_MIN_CHAT_BOUNDS.minWidth,
   );
   const minH = Math.max(
     1,
-    finiteInt(minBounds?.minHeight) ?? ABSOLUTE_MIN_CHAT_BOUNDS.minHeight,
+    finiteInt(minBounds?.minHeight) ?? HIDPI_MIN_CHAT_BOUNDS.minHeight,
   );
   if (width < minW || height < minH) {
     return null;
@@ -118,7 +113,6 @@ function resolveInitialChatBounds(savedRaw, displaysInput = []) {
   const displays = (Array.isArray(displaysInput) ? displaysInput : [])
     .map(normalizeDisplay)
     .filter(Boolean);
-  // 历史记录先按硬下限过滤，保留极小副屏拔出后的合法记录与最大化标记，后续再按目标显示器 workArea 裁剪。
   const saved = sanitizeWindowBounds(savedRaw, HARD_MIN_CHAT_BOUNDS);
 
   if (!saved) {
@@ -182,7 +176,6 @@ function resolveInitialChatBounds(savedRaw, displaysInput = []) {
   let x;
   let y;
   if (bestArea <= 0) {
-    // 原显示器不可用或完全落出屏幕外：收拢并居中到目标工作区，避免窗体丢在屏外。
     x = area.x + Math.round(Math.max(0, area.width - width) / 2);
     y = area.y + Math.round(Math.max(0, area.height - height) / 2);
   } else {
@@ -209,7 +202,7 @@ function resolveInitialChatBounds(savedRaw, displaysInput = []) {
 }
 
 function captureWindowBounds(win, screenApi) {
-  if (!win || win.isDestroyed?.()) return null;
+  if (!win || win.isDestroyed?.() || win.isMinimized?.()) return null;
   const raw =
     typeof win.getNormalBounds === "function"
       ? win.getNormalBounds()
@@ -218,7 +211,7 @@ function captureWindowBounds(win, screenApi) {
         : null;
   if (!raw) return null;
   const maximized = Boolean(win.isMaximized?.());
-  let minBounds = ABSOLUTE_MIN_CHAT_BOUNDS;
+  let minBounds = HIDPI_MIN_CHAT_BOUNDS;
   let displayId;
   try {
     const matched = screenApi?.getDisplayMatching?.(raw);
@@ -250,11 +243,112 @@ function sameWindowBounds(a, b) {
   );
 }
 
+function attachChatWindowBoundsTracker(
+  win,
+  { config, screen, isSuppressed, debounceMs = 250 } = {},
+) {
+  let revealed = false;
+  let disposed = false;
+  let lastNormalBounds = null;
+  let saveTimer = null;
+
+  const clearTimer = () => {
+    if (saveTimer && typeof clearTimeout === "function") {
+      clearTimeout(saveTimer);
+      saveTimer = null;
+    }
+  };
+
+  const isBlocked = () =>
+    Boolean(
+      disposed ||
+        !revealed ||
+        !win ||
+        win.isDestroyed?.() ||
+        win.isMinimized?.() ||
+        isSuppressed?.(win),
+    );
+
+  const refreshSnapshot = () => {
+    if (isBlocked()) return false;
+    const captured = captureWindowBounds(win, screen);
+    if (!captured) return false;
+    lastNormalBounds = captured;
+    return true;
+  };
+
+  const flushNow = () => {
+    clearTimer();
+    if (!isBlocked()) refreshSnapshot();
+    if (!lastNormalBounds) return;
+    const current = sanitizeWindowBounds(
+      config?.peek?.().chatWindowBounds,
+      HARD_MIN_CHAT_BOUNDS,
+    );
+    if (sameWindowBounds(current, lastNormalBounds)) return;
+    config?.set?.({ chatWindowBounds: lastNormalBounds });
+  };
+
+  const scheduleSave = () => {
+    if (isBlocked()) return;
+    refreshSnapshot();
+    clearTimer();
+    if (debounceMs > 0 && typeof setTimeout === "function") {
+      saveTimer = setTimeout(flushNow, debounceMs);
+      saveTimer?.unref?.();
+    } else {
+      flushNow();
+    }
+  };
+
+  const markRevealed = () => {
+    if (disposed || win?.isDestroyed?.()) return;
+    revealed = true;
+    refreshSnapshot();
+  };
+
+  const trackedEvents = ["resize", "move", "maximize", "unmaximize"];
+  const onClose = () => {
+    flushNow();
+  };
+  const onClosed = () => {
+    flushNow();
+    dispose();
+  };
+
+  const dispose = () => {
+    if (disposed) return;
+    disposed = true;
+    clearTimer();
+    for (const evt of trackedEvents) {
+      win?.removeListener?.(evt, scheduleSave);
+    }
+    win?.removeListener?.("close", onClose);
+    win?.removeListener?.("closed", onClosed);
+  };
+
+  if (win && typeof win.on === "function") {
+    for (const evt of trackedEvents) {
+      win.on(evt, scheduleSave);
+    }
+    win.on("close", onClose);
+    win.on("closed", onClosed);
+  }
+
+  return {
+    markRevealed,
+    refreshSnapshot,
+    flushNow,
+    dispose,
+  };
+}
+
 module.exports = {
-  ABSOLUTE_MIN_CHAT_BOUNDS,
   DEFAULT_CHAT_BOUNDS,
   HARD_MIN_CHAT_BOUNDS,
+  HIDPI_MIN_CHAT_BOUNDS,
   MIN_CHAT_BOUNDS,
+  attachChatWindowBoundsTracker,
   captureMinBounds,
   captureWindowBounds,
   effectiveMinBounds,

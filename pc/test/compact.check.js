@@ -467,3 +467,37 @@ test("Windows 最大化态进/出小窗：同步几何变更期间 isTransitioni
     { source: "compact", compact: false, maximized: true, transitioning: true },
   ]);
 });
+
+test("macOS 异步 leave 动画期间 isTransitioning 保持为 true，动画结束 maximize 后释放", async () => {
+  const { animateWindowBounds } = require("../src/compact-window");
+  const win = fakeWindow(
+    { x: 100, y: 80, width: 1280, height: 840 },
+    { maximized: true },
+  );
+  win.setBounds = (b) => {
+    win._b = { ...b };
+    win._normal = { ...b };
+  };
+  const c = createCompactController({
+    screen: fakeScreen,
+    onChange: () => {},
+    animate: (w, target, done, meta) =>
+      animateWindowBounds(w, target, {
+        platform: "darwin",
+        reducedMotion: false,
+        phase: meta?.phase,
+        durationMs: 25,
+        onDone: done,
+      }),
+  });
+  c.watch(win);
+
+  assert.equal(c.toggle(win), true);
+  assert.equal(c.toggle(win), false);
+  assert.equal(c.isTransitioning(win), true);
+  assert.equal(win.isMaximized(), false);
+
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  assert.equal(c.isTransitioning(win), false);
+  assert.equal(win.isMaximized(), true);
+});

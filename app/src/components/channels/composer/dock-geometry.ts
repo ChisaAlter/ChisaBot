@@ -19,17 +19,14 @@ export type DockDir = "n" | "e" | "s" | "w" | "ne" | "nw" | "se" | "sw";
 export type DockMode = "wide" | "narrow";
 
 export const DOCK_WIDE_MIN_PANE_W = 860;
-const DOCK_LEGACY_WIDE_MIN_W = 560;
+const LEGACY_V1_NARROW_DISCARD_THRESHOLD_W = 560;
 const DOCK_CENTER_SNAP_PX = 6;
 
 export type DockEntry = {
   /** 相对面板水平中心的偏移（px）。 */
   dx: number;
-  /** 下边缘距面板底边（px）。 */
   b: number;
-  /** 外框宽（px）。 */
   w: number;
-  /** 外框高（px）；null = 内容自然高。 */
   h: number | null;
 };
 
@@ -85,7 +82,6 @@ export function applyDockDrag(
   return { x, b, w, h };
 }
 
-/** 窗口 / 面板改大小后把悬浮框夹回可见范围；h 为 null 时按内容高夹住底边防止顶部控件被裁切。 */
 export function clampDockRect(
   rect: DockRect,
   pane: { w: number; h: number },
@@ -105,12 +101,10 @@ export function clampDockRect(
   return { x, b, w, h };
 }
 
-/** 按面板宽度划分宽/窄双布局模式，避免窄屏尺寸覆盖宽屏悬浮框。 */
 export function dockModeForPane(paneW: number): DockMode {
   return paneW >= DOCK_WIDE_MIN_PANE_W ? "wide" : "narrow";
 }
 
-/** 将面板内绝对矩形折算为相对中心偏移 `dx` 与整数尺寸，中心 ±6px 自动归零吸附。 */
 export function dockRectToEntry(rect: DockRect, paneW: number): DockEntry {
   const rawDx = rect.x + rect.w / 2 - paneW / 2;
   const dx = Math.abs(rawDx) <= DOCK_CENTER_SNAP_PX ? 0 : Math.round(rawDx);
@@ -122,7 +116,6 @@ export function dockRectToEntry(rect: DockRect, paneW: number): DockEntry {
   };
 }
 
-/** 根据当前面板尺寸将相对中心条目还原并夹入可见范围。 */
 export function dockEntryToRect(
   entry: DockEntry,
   pane: { w: number; h: number },
@@ -165,12 +158,6 @@ function normalizeDockEntry(value: unknown): DockEntry | undefined {
   };
 }
 
-/**
- * 解析并迁移 `chisabot.composer-dock`：
- * - v2：独立保存 `wide` 与 `narrow` 模式；
- * - 旧版 v1 窄条（w < 560px）：直接丢弃，消除「缩窗后卡在左侧小方块」历史脏数据；
- * - 旧版 v1 宽条（w >= 560px）：迁移为居中的 `wide` 偏好。
- */
 export function parseDockPrefs(raw: string | null): DockPrefsV2 {
   if (!raw) return { v: 2 };
   try {
@@ -195,7 +182,7 @@ export function parseDockPrefs(raw: string | null): DockPrefsV2 {
       typeof parsed.w === "number" &&
       Number.isFinite(parsed.w)
     ) {
-      if (parsed.w < DOCK_LEGACY_WIDE_MIN_W) {
+      if (parsed.w < LEGACY_V1_NARROW_DISCARD_THRESHOLD_W) {
         return { v: 2 };
       }
       const h =
@@ -218,7 +205,6 @@ export function parseDockPrefs(raw: string | null): DockPrefsV2 {
   }
 }
 
-/** 按当前面板宽高计算实际应用的悬浮矩形（未配置当前模式时返回 null）。 */
 export function resolveDockRect(
   prefs: DockPrefsV2,
   pane: { w: number; h: number },

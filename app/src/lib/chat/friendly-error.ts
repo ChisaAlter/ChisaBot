@@ -33,25 +33,25 @@ const RULES: Array<{
     title: "当前模型网关开启了本地隐私脱敏，不能直接发送图片",
     hint: "本地隐私脱敏仅处理文字，这张图片没有发出去。请点「撤回这条消息」移除图片后再继续对话，或在网关设置（Settings → Privacy）中调整隐私策略。",
     retryable: false,
+    suggestModelSwitch: false,
   },
   {
     test: /不能读取这段对话中的图片/,
     title: "当前所选模型不支持读取图片",
     hint: "点击下方「切换模型」，或展开输入框左下角工具栏点击模型名换一个模型再试，也可以点「撤回这条消息」改用文字描述。",
     retryable: false,
-    suggestModelSwitch: true,
   },
   {
     test: /fallback model call failed:|备用模型「[^」]+」请求失败：/i,
     title: "备用模型也未能完成回答",
     hint: "主模型未能继续，切换备用模型后仍然失败。请重试或切换模型；管理员可在模型设置中检查备用模型。",
-    suggestModelSwitch: true,
   },
   {
     test: /host gateway outcome is unknown|run is no longer authorized|工具调用没拿到确定结果|这一步可能已经执行|结果尚待核对/i,
     title: "这一步操作未能确认结果",
     hint: "工具连接中断或本轮授权已结束。已有操作可能已经执行，请先核对结果，再决定是否重试。",
     retryable: false,
+    suggestModelSwitch: false,
   },
   {
     // CB-100：服务器在流开始前就连不上智能体运行时（DSH / 远程 AG-UI），发来的 RUN_ERROR。
@@ -59,13 +59,13 @@ const RULES: Array<{
     test: /智能体运行时无法连接|智能体运行时在开始回答前出错|AGENT_RUNTIME_UNREACHABLE/,
     title: "智能体运行时无法连接",
     hint: "服务器连不上智能体运行时。请管理员检查运行时服务后点「重试」。",
+    suggestModelSwitch: false,
   },
   {
     test: /实名|real[-_ ]?name|identity verification|realname|未认证|身份认证/i,
     title: "模型服务商要求先完成实名认证",
     hint: "请到该模型服务商的控制台完成实名认证，或在下方切换到其他模型后重试。",
     retryable: false,
-    suggestModelSwitch: true,
   },
   {
     // #416 返修（历史备注，出自已移除的 Hermes 适配器）：403 不一定是密钥问题，服务商也用 403 表示「不向这个国家 / 地区提供服务」，看错误 body 认出来后发这句。
@@ -73,7 +73,6 @@ const RULES: Array<{
     title: "模型服务商不支持服务器所在地区",
     hint: "该服务商不向服务器所在的国家或地区提供这个模型。请在下方切换到其他模型，或请管理员换用可用的服务商或线路。",
     retryable: false,
-    suggestModelSwitch: true,
   },
   {
     /*
@@ -83,13 +82,11 @@ const RULES: Array<{
     test: /ClinePass[\s\S]*(not subscribed|required model plan)|(not subscribed|required model plan)[\s\S]*ClinePass/i,
     title: "这个模型需要 ClinePass 对应套餐",
     hint: "当前 ClinePass 账号没有订阅这个模型所需的套餐。点击下方「切换模型」，或展开输入框左下角工具栏点击模型名换一个模型，也可以开通对应套餐后点「重试」。",
-    suggestModelSwitch: true,
   },
   {
     test: /not subscribed|required (model )?plan|subscription (is )?required|未订阅|需要订阅/i,
     title: "这个模型需要对应的订阅套餐",
     hint: "当前账号没有订阅这个模型所需的套餐。换一个模型，或开通对应套餐后点「重试」。",
-    suggestModelSwitch: true,
   },
   {
     // 服务商撤掉了登录态（如「sign-in was revoked; sign in again」或 Magpie OAuth「refresh_token_invalidated / Your session has ended」）：换 key 没用，要重新登录。
@@ -97,52 +94,44 @@ const RULES: Array<{
     title: "模型登录已失效",
     hint: "服务商登录已过期或被撤销，请到管理后台（模型 / Magpie）重新登录后再试，或先切换到其他模型。",
     retryable: false,
-    suggestModelSwitch: true,
   },
   {
     test: /\b401\b|unauthori[sz]ed|invalid[_ ]?api[_ ]?key|incorrect api key|authentication|api key|密钥无效|鉴权/i,
     title: "模型密钥无效或已过期",
     hint: "请检查管理后台中的模型凭据，或切换到其他模型。",
     retryable: false,
-    suggestModelSwitch: true,
   },
   {
     test: /\b402\b|insufficient|balance|quota|余额|额度|欠费|billing|credit/i,
     title: "模型额度不足",
     hint: "账户余额或额度已用完。充值后重试，或切换到其他模型。",
     retryable: false,
-    suggestModelSwitch: true,
   },
   {
     // 其余的 403：凭据没有这个模型的权限（套餐 / 地区 / 实名各有自己的规则，在前面）。
     test: /\b403\b|forbidden|permission[_ ]?(denied|error)/i,
     title: "模型服务商拒绝了这次请求（403）",
     hint: "当前凭据没有使用这个模型的权限。换一个模型，或请管理员检查模型凭据和套餐。",
-    suggestModelSwitch: true,
   },
   {
     test: /\b429\b|rate[_ ]?limit|too many requests|频率|限流/i,
     title: "请求太频繁，被模型服务商限流",
     hint: "稍等片刻再重试，或切换到其他模型。",
-    suggestModelSwitch: true,
   },
   {
     test: /content[_ ]?filter|safety|moderation|sensitive|违规|敏感|审核/i,
     title: "请求被模型的内容安全策略拦截",
     hint: "换个说法再试，或切换到其他模型。",
-    suggestModelSwitch: true,
   },
   {
     test: /context compaction failed|no safe compaction range|上下文压缩未能完成/i,
     title: "上下文压缩未能完成",
     hint: "已保存的对话仍然保留。请换用上下文更大的模型后重试。",
-    suggestModelSwitch: true,
   },
   {
     test: /context[_ ]?length|too long|maximum context|token limit|超出.*长度|上下文/i,
     title: "对话太长，超出了模型的上下文上限",
     hint: "换用上下文更长的模型后重试。",
-    suggestModelSwitch: true,
   },
   {
     // QA1102-14：适配器把 HTTP 400/422（参数非法、格式或附件不被支持）归成 invalid_request——
@@ -150,43 +139,40 @@ const RULES: Array<{
     test: /invalid[_ ]?(request|input|param)|bad request|malformed|\b(400|422)\b/i,
     title: "请求被主模型拒绝",
     hint: "这一轮的请求内容模型不接受（可能是附件或格式不被支持）。换个模型或换种问法再试。",
-    suggestModelSwitch: true,
   },
   {
     test: /timeout|timed out|超时|stopped responding|停止响应|停止了输出|no longer streaming/i,
     title: "模型响应超时",
     hint: "可能是网络或服务商繁忙，稍后重试或切换模型。",
-    suggestModelSwitch: true,
   },
   {
     test: /\b5\d\d\b|bad gateway|service unavailable|overloaded|internal server error|服务不可用|过载/i,
     title: "模型服务暂时不可用",
     hint: "服务商出现故障或过载，稍后重试或切换模型。",
-    suggestModelSwitch: true,
   },
   {
     // 模型服务商回答到一半断开（ClinePass「connection lost mid-reply … GOAWAY」，AI SDK 只剩一句「AI SDK stream error」）。成熟度扫查 F7。
     test: /AI SDK stream error|stream error|connection lost|GOAWAY|server_shutting_down|terminated|premature close|aborted mid/i,
     title: "模型的连接中途断开了",
     hint: "这一轮的回答没写完。点「重试」再来一次；经常这样就换一个模型。",
-    suggestModelSwitch: true,
   },
   {
     test: /连不上 ChisaBot 服务器|这句可能没发出去|和 ChisaBot 服务器的连接断了/i,
     title: "连不上服务器",
     hint: "消息可能还没发出去。检查网络后重新发送。",
+    suggestModelSwitch: false,
   },
   {
     test: /failed to fetch|network|ECONN|ENOTFOUND|socket|fetch failed|网络|ERR_TUNNEL|tunnel_connection/i,
     title: "网络连接中断",
     hint: "请检查网络后重试。",
+    suggestModelSwitch: false,
   },
   {
     test: /not found|model.*(does not exist|unavailable)|模型不存在|404/i,
     title: "找不到所选模型",
     hint: "该模型可能已下线，请在下方切换模型。",
     retryable: false,
-    suggestModelSwitch: true,
   },
   {
     /*
@@ -198,7 +184,6 @@ const RULES: Array<{
     title: "这个模型已经下线了",
     hint: "服务商不再提供这个模型。点击下方「切换模型」，或展开输入框左下角工具栏点击模型名换一个模型再发。",
     retryable: false,
-    suggestModelSwitch: true,
   },
 ];
 
@@ -232,12 +217,13 @@ export function friendlyError(raw: string): FriendlyError {
   }
   for (const rule of RULES) {
     if (rule.test.test(detail)) {
+      const suggestModelSwitch = rule.suggestModelSwitch !== false;
       return {
         title: rule.title,
         ...(rule.hint ? { hint: rule.hint } : {}),
         detail,
         retryable: rule.retryable ?? true,
-        ...(rule.suggestModelSwitch ? { suggestModelSwitch: true } : {}),
+        ...(suggestModelSwitch ? { suggestModelSwitch: true } : {}),
       };
     }
   }

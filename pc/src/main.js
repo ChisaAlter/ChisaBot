@@ -654,37 +654,20 @@ function focusMainWindow(win) {
   win.focus();
 }
 
-let lastNormalChatBounds = null;
-let lastNormalChatBoundsWin = null;
-
-function refreshNormalChatBoundsSnapshot(win) {
-  if (!win || win.isDestroyed?.()) return;
-  if (
-    compactWindows?.().isCompact?.(win) ||
-    compactWindows?.().isTransitioning?.(win)
-  ) {
-    return;
-  }
-  const captured = windowBounds.captureWindowBounds(win, screen);
-  if (!captured) return;
-  lastNormalChatBounds = captured;
-  lastNormalChatBoundsWin = win;
-}
-
-function flushChatWindowBoundsToConfig(win) {
-  refreshNormalChatBoundsSnapshot(win);
-  const nextBounds = lastNormalChatBounds;
-  if (!nextBounds) return;
-  const current = windowBounds.sanitizeWindowBounds(
-    config?.peek?.().chatWindowBounds,
-    windowBounds.HARD_MIN_CHAT_BOUNDS,
-  );
-  if (windowBounds.sameWindowBounds(current, nextBounds)) return;
-  config?.set?.({ chatWindowBounds: nextBounds });
-}
+let activeChatBoundsTracker = null;
 
 function persistActiveChatWindowBoundsNow() {
-  flushChatWindowBoundsToConfig(windows.chat);
+  activeChatBoundsTracker?.flushNow();
+}
+
+function boundsOptionsOf(initial) {
+  return {
+    width: initial.width,
+    height: initial.height,
+    ...(Number.isFinite(initial.x) && Number.isFinite(initial.y)
+      ? { x: initial.x, y: initial.y }
+      : {}),
+  };
 }
 
 function flushPendingDeepLink() {
@@ -759,12 +742,7 @@ function openChat(pathname, options) {
     options?.prewarmedWin && !options.prewarmedWin.isDestroyed()
       ? options.prewarmedWin
       : new BrowserWindow({
-          width: initialChatBounds.width,
-          height: initialChatBounds.height,
-          ...(Number.isFinite(initialChatBounds.x) &&
-          Number.isFinite(initialChatBounds.y)
-            ? { x: initialChatBounds.x, y: initialChatBounds.y }
-            : {}),
+          ...boundsOptionsOf(initialChatBounds),
           minWidth: initialChatBounds.minWidth,
           minHeight: initialChatBounds.minHeight,
           show: false,
@@ -788,6 +766,7 @@ function openChat(pathname, options) {
             spellcheck: config.get().spellcheck !== false,
           },
         });
+  let boundsTracker = null;
   try {
     win.setMenu(null);
     if (options?.prewarmOnly) {
@@ -805,23 +784,26 @@ function openChat(pathname, options) {
       });
       return win;
     }
+    boundsTracker = windowBounds.attachChatWindowBoundsTracker(win, {
+      config,
+      screen,
+      isSuppressed: (w) =>
+        Boolean(
+          compactWindows?.().isCompact?.(w) ||
+            compactWindows?.().isTransitioning?.(w),
+        ),
+    });
+    activeChatBoundsTracker = boundsTracker;
     if (
       options?.prewarmedWin &&
-      !compactWindows().isCompact(win) &&
+      !compactWindows?.().isCompact?.(win) &&
       typeof win.setBounds === "function"
     ) {
       win.setMinimumSize?.(
         initialChatBounds.minWidth,
         initialChatBounds.minHeight,
       );
-      win.setBounds({
-        width: initialChatBounds.width,
-        height: initialChatBounds.height,
-        ...(Number.isFinite(initialChatBounds.x) &&
-        Number.isFinite(initialChatBounds.y)
-          ? { x: initialChatBounds.x, y: initialChatBounds.y }
-          : {}),
-      });
+      win.setBounds(boundsOptionsOf(initialChatBounds));
     }
     const effectivePath = pathname || pendingDeepLink?.pathname || null;
     const target = effectivePath ? `${serverOrigin()}${effectivePath}` : null;
@@ -847,13 +829,13 @@ function openChat(pathname, options) {
       }
       if (
         initialChatBounds.maximized &&
-        !compactWindows().isCompact(win) &&
+        !compactWindows?.().isCompact?.(win) &&
         !win.isMaximized?.()
       ) {
         win.maximize?.();
       }
       win.show();
-      refreshNormalChatBoundsSnapshot(win);
+      boundsTracker?.markRevealed();
     };
     if (typeof setTimeout === "function") {
       chatShowTimer = setTimeout(revealChatWindow, 1500);
@@ -1029,7 +1011,7 @@ function openChat(pathname, options) {
         return;
       if (String(input.key).toLowerCase() !== "m") return;
       event.preventDefault();
-      refreshNormalChatBoundsSnapshot(win);
+      boundsTracker?.refreshSnapshot();
       compactWindows().toggle(win);
     });
     let hidingFromFullScreen = false;
@@ -1040,39 +1022,8 @@ function openChat(pathname, options) {
         fullScreenHideTimer = null;
       }
     };
-    let saveBoundsTimer = null;
-    const clearSaveBoundsTimer = () => {
-      if (saveBoundsTimer && typeof clearTimeout === "function") {
-        clearTimeout(saveBoundsTimer);
-        saveBoundsTimer = null;
-      }
-    };
-    const persistChatWindowBoundsNow = () => {
-      clearSaveBoundsTimer();
-      flushChatWindowBoundsToConfig(win);
-    };
-    const scheduleSaveChatWindowBounds = () => {
-      if (
-        win.isDestroyed() ||
-        compactWindows().isCompact(win) ||
-        compactWindows().isTransitioning(win)
-      ) {
-        return;
-      }
-      refreshNormalChatBoundsSnapshot(win);
-      clearSaveBoundsTimer();
-      if (typeof setTimeout === "function") {
-        saveBoundsTimer = setTimeout(persistChatWindowBoundsNow, 250);
-        saveBoundsTimer?.unref?.();
-      } else {
-        persistChatWindowBoundsNow();
-      }
-    };
-    for (const evt of ["resize", "move", "maximize", "unmaximize"]) {
-      win.on(evt, scheduleSaveChatWindowBounds);
-    }
     win.on("close", (event) => {
-      persistChatWindowBoundsNow();
+      boundsTracker?.flushNow();
       if (!quitting) {
         event.preventDefault();
         if (
@@ -1103,11 +1054,8 @@ function openChat(pathname, options) {
       }
     });
     win.on("closed", () => {
-      clearSaveBoundsTimer();
-      flushChatWindowBoundsToConfig(win);
-      if (lastNormalChatBoundsWin === win) {
-        lastNormalChatBounds = null;
-        lastNormalChatBoundsWin = null;
+      if (activeChatBoundsTracker === boundsTracker) {
+        activeChatBoundsTracker = null;
       }
       chatDomReady = false;
       hidingFromFullScreen = false;
@@ -1127,6 +1075,10 @@ function openChat(pathname, options) {
     windows.chat = win;
     return win;
   } catch (error) {
+    boundsTracker?.dispose();
+    if (activeChatBoundsTracker === boundsTracker) {
+      activeChatBoundsTracker = null;
+    }
     if (win && !win.isDestroyed() && win !== windows.chat) {
       try {
         win.destroy();
@@ -1993,10 +1945,56 @@ function currentUpdatePayload() {
   };
 }
 
+const CHAT_UPDATE_PROGRESS_THROTTLE_MS = 1000;
+let lastChatUpdateProgressAt = 0;
+let chatUpdateProgressTimer = null;
+
+function clearChatUpdateProgressTimer() {
+  if (chatUpdateProgressTimer) {
+    clearTimeout(chatUpdateProgressTimer);
+    chatUpdateProgressTimer = null;
+  }
+}
+
+function emitChatUpdateProgressNow() {
+  clearChatUpdateProgressTimer();
+  const win = windows.chat;
+  if (!win || win.isDestroyed()) return;
+  if (typeof win.isVisible === "function" && !win.isVisible()) return;
+  if (chatOffline || !isServerUrl(win.webContents?.getURL?.() || "")) return;
+  const payload = currentUpdatePayload();
+  if (!payload) return;
+  lastChatUpdateProgressAt = Date.now();
+  win.webContents.send("pc:update-progress", payload);
+}
+
+function sendChatUpdateProgress() {
+  if (updater?.state?.status !== "downloading") {
+    emitChatUpdateProgressNow();
+    return;
+  }
+  const win = windows.chat;
+  if (!win || win.isDestroyed()) return;
+  if (typeof win.isVisible === "function" && !win.isVisible()) return;
+  const elapsed = Date.now() - lastChatUpdateProgressAt;
+  if (elapsed >= CHAT_UPDATE_PROGRESS_THROTTLE_MS) {
+    emitChatUpdateProgressNow();
+    return;
+  }
+  if (!chatUpdateProgressTimer) {
+    chatUpdateProgressTimer = setTimeout(
+      emitChatUpdateProgressNow,
+      CHAT_UPDATE_PROGRESS_THROTTLE_MS - elapsed,
+    );
+    chatUpdateProgressTimer.unref?.();
+  }
+}
+
 function sendUpdateState() {
   if (updateWindow && !updateWindow.isDestroyed()) {
     updateWindow.webContents.send("update:state", currentUpdatePayload());
   }
+  sendChatUpdateProgress();
 }
 
 function startUpdater() {
@@ -2890,7 +2888,7 @@ function registerIpc() {
   ipcMain.on("window:toggle-compact", (event) => {
     const win = chatWin(event);
     if (win) {
-      refreshNormalChatBoundsSnapshot(win);
+      activeChatBoundsTracker?.refreshSnapshot();
       compactWindows().toggle(win);
     }
   });
@@ -3177,6 +3175,7 @@ app.on("before-quit", (event) => {
   }
   quitCleanupStarted = true;
   disposePrewarmedChatWindow();
+  clearChatUpdateProgressTimer();
   updater?.stop?.();
   if (updateRemindTimer) {
     clearInterval(updateRemindTimer);

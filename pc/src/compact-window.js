@@ -132,15 +132,19 @@ function createCompactController({ screen, onChange, animate }) {
   const anims = new WeakMap();
   /** 同步执行 enter/leave 几何变更期间置位，用于屏蔽中间态 unmaximize/maximize 触发的冗余 IPC。 */
   const transitioning = new WeakSet();
+  /** macOS 等异步 leave({ restore: true }) 动画期间置位，先于 done()/maximize() 释放，保证 maximize 状态同步不受阻断。 */
+  const restoring = new WeakSet();
   /** 本次运行里用户最后一次摆放的小窗（显示器 id + 位置）。 */
   let lastCompact = null;
 
   const isCompact = (win) => Boolean(win && states.has(win));
-  const isTransitioning = (win) => Boolean(win && transitioning.has(win));
+  const isTransitioning = (win) =>
+    Boolean(win && (transitioning.has(win) || restoring.has(win)));
 
   const cancelAnim = (win) => {
     const cancel = anims.get(win);
     anims.delete(win);
+    restoring.delete(win);
     if (typeof cancel === "function") cancel();
   };
 
@@ -152,12 +156,32 @@ function createCompactController({ screen, onChange, animate }) {
       done?.();
       return;
     }
-    try {
-      const cancel = animate(win, target, done, meta);
-      anims.set(win, typeof cancel === "function" ? cancel : () => {});
-    } catch {
-      win.setBounds(target);
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      restoring.delete(win);
       done?.();
+    };
+    if (meta?.phase === "leave") {
+      restoring.add(win);
+    }
+    try {
+      const cancel = animate(win, target, finish, meta);
+      if (settled) {
+        restoring.delete(win);
+      } else {
+        anims.set(win, () => {
+          restoring.delete(win);
+          if (typeof cancel === "function") cancel();
+        });
+      }
+    } catch {
+      restoring.delete(win);
+      if (!settled) {
+        win.setBounds(target);
+        finish();
+      }
     }
   };
 
@@ -279,6 +303,7 @@ function createCompactController({ screen, onChange, animate }) {
     win.on("closed", () => {
       cancelAnim(win);
       transitioning.delete(win);
+      restoring.delete(win);
       states.delete(win);
     });
   }

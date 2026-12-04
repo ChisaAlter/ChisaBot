@@ -1,9 +1,21 @@
 import postgres from "postgres";
+import {
+  type AccountSignalEvent,
+  type AccountSignalKind,
+  type ChannelAccountSignalEnvelope,
+  toAccountSignalEvent,
+} from "../../../shared/channel-signals";
 import type { ReplyNotificationEvent } from "../../../shared/notifications";
 import {
   liveConnections,
   type LiveDisconnectKind,
 } from "../security/http-hardening";
+
+export type {
+  AccountSignalEvent,
+  AccountSignalKind,
+  ChannelAccountSignalEnvelope,
+};
 
 /**
  * Live channel activity, from whoever ran an agent to everybody else in the channel.
@@ -55,20 +67,6 @@ export type ChannelActivityEvent = {
 /** "The roster you hold may be wrong." Carries no delta, because what was lost is not recoverable. */
 export type ChannelResyncEvent = { resync: true };
 
-/** 账号维度实时信号：通知前端确认审批或后台任务集合变化，替代高频轮询。 */
-export type AccountSignalKind = "confirmationsChanged" | "workersChanged";
-
-export type AccountSignalEvent =
-  | { confirmationsChanged: true }
-  | { workersChanged: true };
-
-export type ChannelAccountSignalEnvelope = {
-  accountSignal: {
-    userId: string;
-    kind: AccountSignalKind;
-  };
-};
-
 const RESYNC_PAYLOAD = JSON.stringify({
   resync: true,
 } satisfies ChannelResyncEvent);
@@ -97,12 +95,25 @@ export type ChannelEventHub = {
     userId: string,
     notification: ReplyNotificationEvent,
   ): void;
-  /** 向某用户的活跃连接派发账号级状态变化信号（确认审批 / 后台任务）。 */
   deliverAccountSignal?(userId: string, signal: AccountSignalEvent): void;
   /** Tell every connection to refetch. Everybody, because the lost events named their own members. */
   resyncAll(): void;
   connectionCount(userId: string): number;
 };
+
+function sendToAll(
+  sends: Iterable<Send> | undefined,
+  payload: string,
+): void {
+  if (!sends) return;
+  for (const send of sends) {
+    try {
+      // A connection that cannot be written to is closing and detaches via its own close handler.
+      send(payload);
+    } catch {
+    }
+  }
+}
 
 export function createChannelEventHub(
   options: ChannelEventHubOptions = {},
@@ -154,14 +165,7 @@ export function createChannelEventHub(
         const sends = connections.get(userId);
         if (!sends || sends.size === 0) continue;
         payload ??= JSON.stringify(event);
-        for (const send of sends) {
-          try {
-            send(payload);
-          } catch {
-            // A connection that cannot be written to is one that is closing. Its own close handler
-            // detaches it; failing here would deny the event to everybody after it in the set.
-          }
-        }
+        sendToAll(sends, payload);
       }
       try {
         options.onActivity?.(event);
@@ -175,37 +179,18 @@ export function createChannelEventHub(
         channelId: notification.channelId,
         replyNotification: notification,
       });
-      for (const send of connections.get(userId) ?? []) {
-        try {
-          send(payload);
-        } catch {
-          // Closing connection; detached by its own close handler.
-        }
-      }
+      sendToAll(connections.get(userId), payload);
     },
 
     deliverAccountSignal(userId, signal) {
       const sends = connections.get(userId);
       if (!sends || sends.size === 0) return;
-      const payload = JSON.stringify(signal);
-      for (const send of sends) {
-        try {
-          send(payload);
-        } catch {
-          // Closing connection; detached by its own close handler.
-        }
-      }
+      sendToAll(sends, JSON.stringify(signal));
     },
 
     resyncAll() {
       for (const sends of connections.values()) {
-        for (const send of sends) {
-          try {
-            send(RESYNC_PAYLOAD);
-          } catch {
-            // Closing, and detached by its own close handler. See `deliver`.
-          }
-        }
+        sendToAll(sends, RESYNC_PAYLOAD);
       }
     },
 
@@ -217,7 +202,7 @@ export function createChannelEventHub(
 
 export type ChannelActivityListener = { stop: () => Promise<void> };
 
-/** 分发 LISTEN/NOTIFY 收到的原始负载（支持频道活动与账号级信号信封）。 */
+/** 将账号实时信号封装为 LISTEN/NOTIFY 信封负载。 */
 export function buildAccountSignalPayload(
   userId: string,
   kind: AccountSignalKind,
@@ -242,14 +227,11 @@ export async function publishChannelAccountSignal(
   try {
     await notify(CHANNEL_ACTIVITY_TOPIC, payload);
   } catch {
-    const signal: AccountSignalEvent =
-      kind === "confirmationsChanged"
-        ? { confirmationsChanged: true }
-        : { workersChanged: true };
-    fallbackHub.deliverAccountSignal?.(userId, signal);
+    fallbackHub.deliverAccountSignal?.(userId, toAccountSignalEvent(kind));
   }
 }
 
+/** 分发 LISTEN/NOTIFY 收到的原始负载（支持频道活动与账号级信号信封）。 */
 export function dispatchChannelActivityPayload(
   hub: ChannelEventHub,
   payload: string,
@@ -265,10 +247,8 @@ export function dispatchChannelActivityPayload(
     typeof parsed.accountSignal.userId === "string"
   ) {
     const { userId, kind } = parsed.accountSignal;
-    if (kind === "confirmationsChanged") {
-      hub.deliverAccountSignal?.(userId, { confirmationsChanged: true });
-    } else if (kind === "workersChanged") {
-      hub.deliverAccountSignal?.(userId, { workersChanged: true });
+    if (kind === "confirmationsChanged" || kind === "workersChanged") {
+      hub.deliverAccountSignal?.(userId, toAccountSignalEvent(kind));
     }
     return;
   }

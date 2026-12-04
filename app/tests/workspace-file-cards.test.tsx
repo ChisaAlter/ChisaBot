@@ -5,12 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { ChatTranscript } from "@/components/channels/chat-transcript";
-import {
-  computePdfCanvasMetrics,
-  createRenderLimiter,
-  PDF_MAX_CANVAS_DIM,
-  PDF_MAX_PAGE_CANVAS_PIXELS,
-} from "@/components/rich-previews/pdf-preview";
+import { DocxPreviewBody } from "@/components/rich-previews/docx-preview";
 import {
   MessageRichPreviews,
   splitFileNameExt,
@@ -23,11 +18,18 @@ import {
   useActiveBot,
 } from "@/lib/conversations/active-bot";
 import { ChatFileTools } from "@/lib/conversations/chat-file-tools";
-import { canonicalChatFilePath } from "@/lib/conversations/tool-renderers";
 import {
+  canonicalChatFilePath,
   downloadFileBytes,
   FileTooLargeError,
 } from "@/lib/rich-previews/files";
+import {
+  computePdfCanvasMetrics,
+  createRenderLimiter,
+  PDF_MAX_CANVAS_DIM,
+  PDF_MAX_PAGE_CANVAS_PIXELS,
+  PDF_PREVIEW_MAX_BYTES,
+} from "@/lib/rich-previews/pdf";
 import { CHAT_FILES_MARKER } from "../../shared/chat-files";
 import { settleReactWork } from "./settle-react-work";
 
@@ -281,11 +283,14 @@ test("workspace and chat-files PDF preview dialog renders canvas pages via pdfjs
       'a[aria-label="下载 quarterly.pdf"]',
     );
     expect(headerDownload?.getAttribute("href")).toBe(pdfHref);
-    // 弹窗右上角关闭按钮可见且未被全局样式隐藏（LongDocCard 之外均应显示）
-    expect(dialog?.querySelector('[data-slot="dialog-close"]')).toBeTruthy();
+    const closeBtn = dialog?.querySelector<HTMLElement>(
+      '[data-slot="dialog-close"]',
+    );
+    expect(closeBtn).toBeTruthy();
+    expect(closeBtn?.hasAttribute("hidden")).toBe(false);
+    expect(closeBtn ? getComputedStyle(closeBtn).display : "").not.toBe("none");
   } finally {
     cleanup();
-    await settleReactWork();
     globalThis.fetch = prevFetch;
   }
 });
@@ -324,7 +329,6 @@ test("chat-files PDF also uses pdfjs canvas preview instead of raw iframe", asyn
     expect(fetchedUrls.some((u) => u.endsWith(chatPdfUrl))).toBe(true);
   } finally {
     cleanup();
-    await settleReactWork();
     globalThis.fetch = prevFetch;
   }
 });
@@ -425,7 +429,6 @@ test("same-turn file_share suppresses duplicate image already rendered by ImageP
   await waitFor(() => {
     expect(queryByLabelText("下载 notes.pdf")).toBeTruthy();
   });
-  // scene.png 已被同轮 ImagePile 渲染，FileToolCard 中不再重复绘制同名文件卡
   expect(queryByLabelText("下载 scene.png")).toBeNull();
   expect(queryByLabelText("查看 scene.png")).toBeNull();
 });
@@ -444,18 +447,17 @@ test("workspace paths containing '?' keep their basename and extension intact", 
   expect(queryByLabelText("预览 a?b.md")).toBeTruthy();
 });
 
-test("workspace PDF preview handles >25MB limit, HTML/error fallback, single download across size settle, and abort on unmount", async () => {
+test("PDF preview rejects >25MB files before downloading", async () => {
   const pdfHref = workspaceDownloadUrl("agent_1", "reports/large.pdf");
   const prevFetch = globalThis.fetch;
+  let fetchCalls = 0;
+  globalThis.fetch = ((_input: RequestInfo | URL) => {
+    fetchCalls += 1;
+    return Promise.resolve(new Response(null, { status: 200 }));
+  }) as typeof fetch;
 
   try {
-    // 1. > 25 MB 不发起下载直接提示太大
-    let fetchCalls = 0;
-    globalThis.fetch = ((_input: RequestInfo | URL) => {
-      fetchCalls += 1;
-      return Promise.resolve(new Response(null, { status: 200 }));
-    }) as typeof fetch;
-    const tooLargeView = renderInBotSurface(
+    const view = renderInBotSurface(
       <MessageRichPreviews
         align="start"
         media={{
@@ -471,24 +473,30 @@ test("workspace PDF preview handles >25MB limit, HTML/error fallback, single dow
         text=""
       />,
     );
-    fireEvent.click(tooLargeView.getByLabelText("预览 large.pdf"));
+    fireEvent.click(view.getByLabelText("预览 large.pdf"));
     await waitFor(() => {
       expect(document.body.textContent).toContain("文件超过 25 MB");
     });
     expect(fetchCalls).toBe(0);
-    tooLargeView.unmount();
+  } finally {
     cleanup();
-    await settleReactWork();
+    globalThis.fetch = prevFetch;
+  }
+});
 
-    // 2. 非 PDF（HTML 登录页）回落错误提示，不生成 PDF canvas
-    globalThis.fetch = ((_input: RequestInfo | URL) =>
-      Promise.resolve(
-        new Response("<!doctype html><html>login</html>", {
-          status: 200,
-          headers: { "content-type": "text/html" },
-        }),
-      )) as typeof fetch;
-    const htmlView = renderInBotSurface(
+test("PDF preview falls back to error note when server returns HTML instead of PDF", async () => {
+  const pdfHref = workspaceDownloadUrl("agent_1", "reports/gate.pdf");
+  const prevFetch = globalThis.fetch;
+  globalThis.fetch = ((_input: RequestInfo | URL) =>
+    Promise.resolve(
+      new Response("<!doctype html><html>login</html>", {
+        status: 200,
+        headers: { "content-type": "text/html" },
+      }),
+    )) as typeof fetch;
+
+  try {
+    const view = renderInBotSurface(
       <MessageRichPreviews
         align="start"
         media={{
@@ -497,24 +505,28 @@ test("workspace PDF preview handles >25MB limit, HTML/error fallback, single dow
         text=""
       />,
     );
-    fireEvent.click(htmlView.getByLabelText("预览 gate.pdf"));
+    fireEvent.click(view.getByLabelText("预览 gate.pdf"));
     await waitFor(() => {
       expect(document.body.textContent).toContain("无法预览该文件");
     });
-    expect(
-      document.body.querySelector('[data-testid="rp-pdf-viewer"]'),
-    ).toBeNull();
-    htmlView.unmount();
+    expect(document.body.querySelector('[data-testid="rp-pdf-viewer"]')).toBeNull();
+  } finally {
     cleanup();
-    await settleReactWork();
+    globalThis.fetch = prevFetch;
+  }
+});
 
-    // 3. 下载尚未完成即卸载弹窗：AbortSignal 中止
-    let capturedSignal: AbortSignal | undefined;
-    globalThis.fetch = ((_input: RequestInfo | URL, init?: RequestInit) => {
-      capturedSignal = init?.signal ?? undefined;
-      return new Promise<Response>(() => {});
-    }) as typeof fetch;
-    const abortView = renderInBotSurface(
+test("PDF preview aborts in-flight download when dialog unmounts", async () => {
+  const pdfHref = workspaceDownloadUrl("agent_1", "reports/pending.pdf");
+  const prevFetch = globalThis.fetch;
+  let capturedSignal: AbortSignal | undefined;
+  globalThis.fetch = ((_input: RequestInfo | URL, init?: RequestInit) => {
+    capturedSignal = init?.signal ?? undefined;
+    return new Promise<Response>(() => {});
+  }) as typeof fetch;
+
+  try {
+    const view = renderInBotSurface(
       <MessageRichPreviews
         align="start"
         media={{
@@ -523,57 +535,61 @@ test("workspace PDF preview handles >25MB limit, HTML/error fallback, single dow
         text=""
       />,
     );
-    fireEvent.click(abortView.getByLabelText("预览 pending.pdf"));
+    fireEvent.click(view.getByLabelText("预览 pending.pdf"));
     await waitFor(() => {
       expect(capturedSignal).toBeDefined();
     });
     expect(capturedSignal?.aborted).toBe(false);
-    abortView.unmount();
+    view.unmount();
     cleanup();
-    await settleReactWork();
     expect(capturedSignal?.aborted).toBe(true);
+  } finally {
+    cleanup();
+    globalThis.fetch = prevFetch;
+  }
+});
 
-    // 4. HEAD 大小探测回写 <=25MB 时仅触发一次 PDF GET，不因 knownBytes 从 null 变数字而二次下载
-    let getCalls = 0;
-    let resolveHead!: (res: Response) => void;
-    globalThis.fetch = ((_input: RequestInfo | URL, init?: RequestInit) => {
-      if ((init?.method ?? "GET").toUpperCase() === "HEAD") {
-        return new Promise<Response>((res) => {
-          resolveHead = res;
-        });
-      }
-      getCalls += 1;
-      return Promise.resolve(
-        new Response(minimalValidPdfBytes(), {
-          status: 200,
-          headers: { "content-type": "application/pdf" },
-        }),
-      );
-    }) as typeof fetch;
-    const settleView = renderInBotSurface(
+test("PDF preview downloads only once when HEAD size probe settles after open", async () => {
+  const pdfHref = workspaceDownloadUrl("agent_1", "reports/settled.pdf");
+  const prevFetch = globalThis.fetch;
+  let getCalls = 0;
+  let resolveHead!: (res: Response) => void;
+  globalThis.fetch = ((_input: RequestInfo | URL, init?: RequestInit) => {
+    if ((init?.method ?? "GET").toUpperCase() === "HEAD") {
+      return new Promise<Response>((res) => {
+        resolveHead = res;
+      });
+    }
+    getCalls += 1;
+    return Promise.resolve(
+      new Response(minimalValidPdfBytes(), {
+        status: 200,
+        headers: { "content-type": "application/pdf" },
+      }),
+    );
+  }) as typeof fetch;
+
+  try {
+    const view = renderInBotSurface(
       <MessageRichPreviews
         align="start"
         media={{ files: [{ url: pdfHref, name: "settled.pdf", probeSize: true }] }}
         text=""
       />,
     );
-    fireEvent.click(settleView.getByLabelText("预览 settled.pdf"));
+    fireEvent.click(view.getByLabelText("预览 settled.pdf"));
     await waitFor(() => {
-      expect(
-        document.body.querySelector('[data-testid="rp-pdf-viewer"]'),
-      ).toBeTruthy();
+      expect(document.body.querySelector('[data-testid="rp-pdf-viewer"]')).toBeTruthy();
     });
     resolveHead(
       new Response(null, { status: 200, headers: { "content-length": "2048" } }),
     );
     await waitFor(() => {
-      expect(settleView.container.textContent).toContain("2 KB");
+      expect(view.container.textContent).toContain("2 KB");
     });
     expect(getCalls).toBe(1);
-    settleView.unmount();
   } finally {
     cleanup();
-    await settleReactWork();
     globalThis.fetch = prevFetch;
   }
 });
@@ -606,200 +622,343 @@ function multiPagePdfBytes(pageCount: number): Uint8Array<ArrayBuffer> {
   return copy;
 }
 
-test("same-origin canonicalChatFilePath rejects external/relative URLs, broken ImagePile restores FileToolCard, body.cancel runs on declared overflow, PDF loads incrementally, and media cards split ext", async () => {
-  // 1. canonicalChatFilePath 只认站内同源 /api/chat-files/<id>
-  expect(canonicalChatFilePath("/api/chat-files/cf_1?w=400")).toBe(
-    "/api/chat-files/cf_1",
+test("PDF page failure preserves slot/canvas DOM nodes and renders cleanly on zoom retry", async () => {
+  const prevFetch = globalThis.fetch;
+  const origGetContext = HTMLCanvasElement.prototype.getContext;
+  let contextCalls = 0;
+  let retryTransformCalls = 0;
+  const noop = () => {};
+  const fakeReadyCtx = new Proxy(
+    {
+      canvas: null as HTMLCanvasElement | null,
+      setTransform() {
+        retryTransformCalls += 1;
+      },
+      getTransform: () => ({ a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 }),
+      save: noop,
+      restore: noop,
+      scale: noop,
+      translate: noop,
+      transform: noop,
+      beginPath: noop,
+      closePath: noop,
+      moveTo: noop,
+      lineTo: noop,
+      rect: noop,
+      clip: noop,
+      fill: noop,
+      stroke: noop,
+      fillRect: noop,
+      clearRect: noop,
+      measureText: () => ({ width: 10 }),
+      createImageData: (w: number, h: number) => ({
+        width: w,
+        height: h,
+        data: new Uint8ClampedArray(w * h * 4),
+      }),
+      putImageData: noop,
+      drawImage: noop,
+    },
+    {
+      get(target, prop) {
+        if (prop in target) return target[prop as keyof typeof target];
+        return noop;
+      },
+    },
   );
-  expect(
-    canonicalChatFilePath(`${window.location.origin}/api/chat-files/cf_2?download=1`),
-  ).toBe("/api/chat-files/cf_2");
-  expect(
-    canonicalChatFilePath("https://evil.example/api/chat-files/cf_1"),
-  ).toBe("");
-  expect(canonicalChatFilePath("//evil.example/api/chat-files/cf_1")).toBe("");
-  expect(canonicalChatFilePath("api/chat-files/cf_1")).toBe("");
+  HTMLCanvasElement.prototype.getContext = function patchedGetContext(
+    this: HTMLCanvasElement,
+    contextId: string,
+  ) {
+    if (contextId === "2d") {
+      contextCalls += 1;
+      if (contextCalls === 1) {
+        return {
+          setTransform() {
+            throw new Error("simulated gpu failure");
+          },
+        } as unknown as CanvasRenderingContext2D;
+      }
+      fakeReadyCtx.canvas = this;
+      return fakeReadyCtx as unknown as CanvasRenderingContext2D;
+    }
+    return origGetContext.call(this, contextId as "2d") as never;
+  } as typeof HTMLCanvasElement.prototype.getContext;
 
-  // 2. 响应头声明超过上限时在抛错前主动 cancel 响应体
+  globalThis.fetch = ((_input: RequestInfo | URL) =>
+    Promise.resolve(
+      new Response(minimalValidPdfBytes(), {
+        status: 200,
+        headers: { "content-type": "application/pdf" },
+      }),
+    )) as typeof fetch;
+
+  try {
+    const view = renderInBotSurface(
+      <MessageRichPreviews
+        align="start"
+        media={{
+          files: [
+            {
+              url: "/api/chat-files/retry.pdf",
+              name: "retry.pdf",
+              probeSize: false,
+            },
+          ],
+        }}
+        text=""
+      />,
+    );
+    fireEvent.click(view.getByLabelText("预览 retry.pdf"));
+    await waitFor(() => {
+      expect(document.body.textContent).toContain("第 1 页无法渲染。");
+    });
+
+    const slotBefore = document.body.querySelector(".rp-pdf-page-slot");
+    const canvasBefore =
+      document.body.querySelector<HTMLCanvasElement>("canvas.rp-pdf-page-canvas");
+    expect(slotBefore).toBeTruthy();
+    expect(canvasBefore).toBeTruthy();
+    expect(canvasBefore?.hasAttribute("hidden")).toBe(true);
+
+    const zoomInBtn = document.body.querySelector<HTMLButtonElement>(
+      'button[aria-label="放大"]',
+    );
+    if (!zoomInBtn) throw new Error("missing zoom in button");
+    fireEvent.click(zoomInBtn);
+
+    await waitFor(() => {
+      expect(document.body.textContent).not.toContain("第 1 页无法渲染。");
+      expect(retryTransformCalls).toBeGreaterThanOrEqual(1);
+    });
+
+    const slotAfter = document.body.querySelector(".rp-pdf-page-slot");
+    const canvasAfter =
+      document.body.querySelector<HTMLCanvasElement>("canvas.rp-pdf-page-canvas");
+    expect(slotAfter).toBe(slotBefore);
+    expect(canvasAfter).toBe(canvasBefore);
+    expect(canvasAfter?.hasAttribute("hidden")).toBe(false);
+    expect(canvasAfter?.width).toBeGreaterThan(0);
+  } finally {
+    HTMLCanvasElement.prototype.getContext = origGetContext;
+    cleanup();
+    globalThis.fetch = prevFetch;
+  }
+});
+
+test("downloadFileBytes cancels response body when content-length exceeds limit", async () => {
   const prevFetch = globalThis.fetch;
   let streamCancelled = false;
-  try {
-    globalThis.fetch = ((_input: RequestInfo | URL) => {
-      const body = new ReadableStream({
-        cancel() {
-          streamCancelled = true;
-        },
-      });
-      return Promise.resolve(
-        new Response(body, {
-          status: 200,
-          headers: { "content-length": String(26 * 1024 * 1024) },
-        }),
-      );
-    }) as typeof fetch;
+  globalThis.fetch = ((_input: RequestInfo | URL) => {
+    const body = new ReadableStream({
+      cancel() {
+        streamCancelled = true;
+      },
+    });
+    return Promise.resolve(
+      new Response(body, {
+        status: 200,
+        headers: { "content-length": String(PDF_PREVIEW_MAX_BYTES + 1024) },
+      }),
+    );
+  }) as typeof fetch;
 
+  try {
     let caught: unknown;
     try {
-      await downloadFileBytes("/api/chat-files/oversized.pdf", 25 * 1024 * 1024);
+      await downloadFileBytes(
+        "/api/chat-files/oversized.pdf",
+        PDF_PREVIEW_MAX_BYTES,
+      );
     } catch (err) {
       caught = err;
     }
     expect(caught).toBeInstanceOf(FileTooLargeError);
     expect(streamCancelled).toBe(true);
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+});
 
-    // 3. 音视频文件卡同样拆分 .rp-file-stem + .rp-file-ext
-    const mediaResult = `${CHAT_FILES_MARKER}${JSON.stringify([
-      {
-        id: "cf_vid_1",
-        name: "very-long-demo-recording-export-2026.mp4",
-        mimeType: "video/mp4",
-        size: 102400,
-        kind: "shared",
-        url: "/api/chat-files/cf_vid_1",
-        workspacePath: "demo.mp4",
-        createdAt: "2026-12-03T12:00:00Z",
+test("DocxPreviewBody shares streaming byte-cap enforcement and cancels oversized streams", async () => {
+  const prevFetch = globalThis.fetch;
+  let streamCancelled = false;
+  globalThis.fetch = ((_input: RequestInfo | URL) => {
+    const body = new ReadableStream({
+      cancel() {
+        streamCancelled = true;
       },
-      {
-        id: "cf_aud_1",
-        name: "very-long-podcast-audio-master-mix.mp3",
-        mimeType: "audio/mpeg",
-        size: 51200,
-        kind: "shared",
-        url: "/api/chat-files/cf_aud_1",
-        workspacePath: "mix.mp3",
-        createdAt: "2026-12-03T12:00:00Z",
-      },
-    ])}`;
-    const mediaView = renderInBotSurface(
-      <ToolRendererProvider>
-        <ChatFileTools />
-        <ChatTranscript
-          messages={[
-            { id: "u-m", role: "user", content: "发音视频" },
-            {
-              id: "t-m",
-              role: "assistant",
-              content: "",
-              toolCalls: [
-                {
-                  id: "tc-m",
-                  type: "function",
-                  function: { name: "file_share", arguments: "{}" },
-                },
-              ],
-            } as unknown as Message,
-            { id: "tr-m", role: "tool", toolCallId: "tc-m", content: mediaResult },
-          ]}
-        />
-      </ToolRendererProvider>,
-    );
-    const exts = Array.from(
-      mediaView.container.querySelectorAll(".rp-file-ext"),
-    ).map((n) => n.textContent);
-    expect(exts).toContain(".mp4");
-    expect(exts).toContain(".mp3");
-    mediaView.unmount();
-
-    // 4. ImagePile 中的同回合图片加载失败时，自动解除抑制并恢复对应的 FileToolCard 下载入口
-    const brokenResult = `${CHAT_FILES_MARKER}${JSON.stringify([
-      {
-        id: "cf_broken_img",
-        name: "broken-scene.png",
-        mimeType: "image/png",
-        size: 4096,
-        kind: "shared",
-        url: "/api/chat-files/cf_broken_img",
-        workspacePath: "broken-scene.png",
-        createdAt: "2026-12-03T12:00:00Z",
-      },
-    ])}`;
-    const brokenView = renderInBotSurface(
-      <ToolRendererProvider>
-        <ChatFileTools />
-        <ChatTranscript
-          messages={[
-            { id: "u-b", role: "user", content: "看图" },
-            {
-              id: "t-b",
-              role: "assistant",
-              content: "",
-              toolCalls: [
-                {
-                  id: "tc-b",
-                  type: "function",
-                  function: { name: "file_share", arguments: "{}" },
-                },
-              ],
-            } as unknown as Message,
-            { id: "tr-b", role: "tool", toolCallId: "tc-b", content: brokenResult },
-            {
-              id: "a-b",
-              role: "assistant",
-              content: "如图：\n![故障图](/api/chat-files/cf_broken_img)",
-            },
-          ]}
-        />
-      </ToolRendererProvider>,
-    );
-    expect(brokenView.queryByLabelText("下载 broken-scene.png")).toBeNull();
-    const renderedImg = brokenView.container.querySelector(
-      'img[src^="/api/chat-files/cf_broken_img"]',
-    );
-    if (!renderedImg) throw new Error("expected ImagePile image element");
-    fireEvent.error(renderedImg);
-    await waitFor(() => {
-      expect(brokenView.queryByLabelText("下载 broken-scene.png")).toBeTruthy();
     });
-    brokenView.unmount();
+    return Promise.resolve(
+      new Response(body, {
+        status: 200,
+        headers: { "content-length": String(11 * 1024 * 1024) },
+      }),
+    );
+  }) as typeof fetch;
 
-    // 5. 多页 PDF 初始渲染 12 页并按批增量加载，而非一次性展开全部
-    const manyPdf = multiPagePdfBytes(15);
-    globalThis.fetch = ((_input: RequestInfo | URL, init?: RequestInit) => {
-      if ((init?.method ?? "GET").toUpperCase() === "HEAD") {
-        return Promise.resolve(
-          new Response(null, { status: 200, headers: { "content-length": "1024" } }),
-        );
-      }
+  try {
+    const view = renderInBotSurface(
+      <DocxPreviewBody knownBytes={null} url="/api/chat-files/big.docx" />,
+    );
+    await waitFor(() => {
+      expect(view.container.textContent).toContain("文件超过 10 MB");
+    });
+    expect(streamCancelled).toBe(true);
+  } finally {
+    cleanup();
+    globalThis.fetch = prevFetch;
+  }
+});
+
+test("audio and video file cards split filename extensions for truncation", () => {
+  const mediaResult = `${CHAT_FILES_MARKER}${JSON.stringify([
+    {
+      id: "cf_vid_1",
+      name: "very-long-demo-recording-export-2026.mp4",
+      mimeType: "video/mp4",
+      size: 102400,
+      kind: "shared",
+      url: "/api/chat-files/cf_vid_1",
+      workspacePath: "demo.mp4",
+      createdAt: "2026-12-03T12:00:00Z",
+    },
+    {
+      id: "cf_aud_1",
+      name: "very-long-podcast-audio-master-mix.mp3",
+      mimeType: "audio/mpeg",
+      size: 51200,
+      kind: "shared",
+      url: "/api/chat-files/cf_aud_1",
+      workspacePath: "mix.mp3",
+      createdAt: "2026-12-03T12:00:00Z",
+    },
+  ])}`;
+  const view = renderInBotSurface(
+    <ToolRendererProvider>
+      <ChatFileTools />
+      <ChatTranscript
+        messages={[
+          { id: "u-m", role: "user", content: "发音视频" },
+          {
+            id: "t-m",
+            role: "assistant",
+            content: "",
+            toolCalls: [
+              {
+                id: "tc-m",
+                type: "function",
+                function: { name: "file_share", arguments: "{}" },
+              },
+            ],
+          } as unknown as Message,
+          { id: "tr-m", role: "tool", toolCallId: "tc-m", content: mediaResult },
+        ]}
+      />
+    </ToolRendererProvider>,
+  );
+  const exts = Array.from(view.container.querySelectorAll(".rp-file-ext")).map(
+    (n) => n.textContent,
+  );
+  expect(exts).toContain(".mp4");
+  expect(exts).toContain(".mp3");
+});
+
+test("broken ImagePile image restores suppressed FileToolCard download entry", async () => {
+  const brokenResult = `${CHAT_FILES_MARKER}${JSON.stringify([
+    {
+      id: "cf_broken_img",
+      name: "broken-scene.png",
+      mimeType: "image/png",
+      size: 4096,
+      kind: "shared",
+      url: "/api/chat-files/cf_broken_img",
+      workspacePath: "broken-scene.png",
+      createdAt: "2026-12-03T12:00:00Z",
+    },
+  ])}`;
+  const view = renderInBotSurface(
+    <ToolRendererProvider>
+      <ChatFileTools />
+      <ChatTranscript
+        messages={[
+          { id: "u-b", role: "user", content: "看图" },
+          {
+            id: "t-b",
+            role: "assistant",
+            content: "",
+            toolCalls: [
+              {
+                id: "tc-b",
+                type: "function",
+                function: { name: "file_share", arguments: "{}" },
+              },
+            ],
+          } as unknown as Message,
+          { id: "tr-b", role: "tool", toolCallId: "tc-b", content: brokenResult },
+          {
+            id: "a-b",
+            role: "assistant",
+            content: "如图：\n![故障图](/api/chat-files/cf_broken_img)",
+          },
+        ]}
+      />
+    </ToolRendererProvider>,
+  );
+  expect(view.queryByLabelText("下载 broken-scene.png")).toBeNull();
+  const renderedImg = view.container.querySelector(
+    'img[src^="/api/chat-files/cf_broken_img"]',
+  );
+  if (!renderedImg) throw new Error("expected ImagePile image element");
+  fireEvent.error(renderedImg);
+  await waitFor(() => {
+    expect(view.queryByLabelText("下载 broken-scene.png")).toBeTruthy();
+  });
+});
+
+test("multi-page PDF renders initial 12 pages and expands by batch on demand", async () => {
+  const prevFetch = globalThis.fetch;
+  const manyPdf = multiPagePdfBytes(15);
+  globalThis.fetch = ((_input: RequestInfo | URL, init?: RequestInit) => {
+    if ((init?.method ?? "GET").toUpperCase() === "HEAD") {
       return Promise.resolve(
-        new Response(manyPdf, {
-          status: 200,
-          headers: { "content-type": "application/pdf" },
-        }),
+        new Response(null, { status: 200, headers: { "content-length": "1024" } }),
       );
-    }) as typeof fetch;
-    const pdfView = renderInBotSurface(
+    }
+    return Promise.resolve(
+      new Response(manyPdf, {
+        status: 200,
+        headers: { "content-type": "application/pdf" },
+      }),
+    );
+  }) as typeof fetch;
+
+  try {
+    const view = renderInBotSurface(
       <MessageRichPreviews
         align="start"
         media={{ files: [{ url: "/api/chat-files/many.pdf", name: "many.pdf", probeSize: false }] }}
         text=""
       />,
     );
-    fireEvent.click(pdfView.getByLabelText("预览 many.pdf"));
+    fireEvent.click(view.getByLabelText("预览 many.pdf"));
     await waitFor(() => {
-      expect(
-        document.body.querySelectorAll(".rp-pdf-page-slot").length,
-      ).toBe(12);
+      expect(document.body.querySelectorAll(".rp-pdf-page-slot").length).toBe(12);
     });
-    const moreBtn = document.body.querySelector(
-      '[data-testid="rp-pdf-more-pages"]',
-    );
+    const moreBtn = document.body.querySelector('[data-testid="rp-pdf-more-pages"]');
     if (!moreBtn) throw new Error("missing incremental page load button");
     expect(moreBtn.textContent).toContain("再加载 3 页");
     fireEvent.click(moreBtn);
     await waitFor(() => {
-      expect(
-        document.body.querySelectorAll(".rp-pdf-page-slot").length,
-      ).toBe(15);
+      expect(document.body.querySelectorAll(".rp-pdf-page-slot").length).toBe(15);
     });
-    pdfView.unmount();
   } finally {
     cleanup();
-    await settleReactWork();
     globalThis.fetch = prevFetch;
   }
 });
 
-test("PDF 渲染限流器在唤醒后被取消时不会饿死后续等待者", async () => {
+test("PDF render limiter passes slot to next waiter when awakened waiter aborts", async () => {
   const limiter = createRenderLimiter(2);
   const c1 = new AbortController();
   const c2 = new AbortController();
@@ -814,7 +973,6 @@ test("PDF 渲染限流器在唤醒后被取消时不会饿死后续等待者", a
   const p3 = limiter.acquire(c3.signal);
   const p4 = limiter.acquire(c4.signal);
 
-  // 释放第一个名额唤醒 p3 后、在微任务恢复前立即取消 c3；p4 必须接力拿到名额
   rel1?.();
   c3.abort();
 
@@ -825,7 +983,7 @@ test("PDF 渲染限流器在唤醒后被取消时不会饿死后续等待者", a
   rel2?.();
 });
 
-test("computePdfCanvasMetrics 对常规页保持清晰度并对超大尺寸强制单页像素与边长上限", () => {
+test("computePdfCanvasMetrics keeps crisp scaling and enforces pixel/dimension caps", () => {
   const normal = computePdfCanvasMetrics(595, 842, 1, 2);
   expect(normal.width).toBe(1190);
   expect(normal.height).toBe(1684);
@@ -849,15 +1007,16 @@ test("computePdfCanvasMetrics 对常规页保持清晰度并对超大尺寸强�
   );
 });
 
-test("canonicalChatFilePath 拒绝含反斜杠或外站的欺骗性路径", () => {
+test("canonicalChatFilePath accepts same-origin /api/chat-files paths and rejects spoofs", () => {
+  expect(canonicalChatFilePath("/api/chat-files/cf_1?w=400")).toBe(
+    "/api/chat-files/cf_1",
+  );
+  expect(
+    canonicalChatFilePath(`${window.location.origin}/api/chat-files/cf_2?download=1`),
+  ).toBe("/api/chat-files/cf_2");
   expect(canonicalChatFilePath("/\\\\evil.com/api/chat-files/x")).toBe("");
   expect(canonicalChatFilePath("/\\evil.com/api/chat-files/x")).toBe("");
   expect(canonicalChatFilePath("//evil.com/api/chat-files/x")).toBe("");
   expect(canonicalChatFilePath("https://evil.com/api/chat-files/x")).toBe("");
-  expect(canonicalChatFilePath("/api/chat-files/x?w=400")).toBe(
-    "/api/chat-files/x",
-  );
-  expect(
-    canonicalChatFilePath(`${window.location.origin}/api/chat-files/y?download=1`),
-  ).toBe("/api/chat-files/y");
+  expect(canonicalChatFilePath("api/chat-files/cf_1")).toBe("");
 });

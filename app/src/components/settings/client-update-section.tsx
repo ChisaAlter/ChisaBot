@@ -39,6 +39,27 @@ const PC_UPDATE_TEXT: Record<PcUpdateState["status"], string> = {
   error: "检查更新失败",
 };
 
+function formatDownloadStats(item: PcUpdateState): string {
+  const parts: string[] = [];
+  if (
+    typeof item.transferred === "number" &&
+    item.transferred >= 0 &&
+    typeof item.total === "number" &&
+    item.total > 0
+  ) {
+    const toMb = (bytes: number) => (bytes / (1024 * 1024)).toFixed(1);
+    parts.push(`${toMb(item.transferred)} / ${toMb(item.total)} MB`);
+  }
+  if (typeof item.bytesPerSecond === "number" && item.bytesPerSecond > 0) {
+    parts.push(
+      item.bytesPerSecond >= 1024 * 1024
+        ? `${(item.bytesPerSecond / (1024 * 1024)).toFixed(1)} MB/s`
+        : `${Math.max(1, Math.round(item.bytesPerSecond / 1024))} KB/s`,
+    );
+  }
+  return parts.join("，");
+}
+
 /**
  * 统一「版本与更新」中的客户端与版本区块（全员可见）。
  *
@@ -76,31 +97,12 @@ export function ClientUpdateSection() {
   const skew = serverSkewBehindBundled(serverVersion);
   const update = local?.update;
 
-  const formatDownloadStats = (item: PcUpdateState): string => {
-    const parts: string[] = [];
-    if (
-      typeof item.transferred === "number" &&
-      item.transferred >= 0 &&
-      typeof item.total === "number" &&
-      item.total > 0
-    ) {
-      const toMb = (bytes: number) => (bytes / (1024 * 1024)).toFixed(1);
-      parts.push(`${toMb(item.transferred)} / ${toMb(item.total)} MB`);
-    }
-    if (typeof item.bytesPerSecond === "number" && item.bytesPerSecond > 0) {
-      parts.push(
-        item.bytesPerSecond >= 1024 * 1024
-          ? `${(item.bytesPerSecond / (1024 * 1024)).toFixed(1)} MB/s`
-          : `${Math.max(1, Math.round(item.bytesPerSecond / 1024))} KB/s`,
-      );
-    }
-    return parts.join("，");
-  };
-
   const pcStatusText = update
     ? update.feedStale
       ? `更新源已失效（源上最高 ${update.feedStale.version}）${update.feedUrl && update.feedUrl !== update.feedStale.url ? "，已改用内置更新源" : ""}`
-      : update.status === "downloading" && typeof update.percent === "number"
+      : update.status === "downloading" && update.connecting
+        ? "正在连接下载…"
+        : update.status === "downloading" && typeof update.percent === "number"
         ? (() => {
             const stats = formatDownloadStats(update);
             return stats

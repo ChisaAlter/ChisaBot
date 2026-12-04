@@ -138,17 +138,14 @@ describe("DockPrefsV2 双模式与相对中心坐标", () => {
   });
 
   test("dockRectToEntry 自动吸附 ±6px 居中偏移并可按不同面板宽度无损还原", () => {
-    // 1200 宽面板下接近居中（偏 4px -> 归零）
     const entry = dockRectToEntry({ x: 304, b: 20, w: 600, h: null }, 1200);
     expect(entry).toEqual({ dx: 0, b: 20, w: 600, h: null });
-    // 拉宽到 1600 时依然自动居中（x = 500）
     expect(dockEntryToRect(entry, { w: 1600, h: 900 })).toEqual({
       x: 500,
       b: 20,
       w: 600,
       h: null,
     });
-    // 超出吸附阈值则保留相对中心偏移
     const offsetEntry = dockRectToEntry(
       { x: 400, b: 12, w: 500, h: 240 },
       1200,
@@ -157,12 +154,10 @@ describe("DockPrefsV2 双模式与相对中心坐标", () => {
   });
 
   test("parseDockPrefs 丢弃旧版窄框（w < 560），居中迁移旧版宽框，保留 v2 双模式互不干扰", () => {
-    // 旧版窄条（如曾在小窗或错位状态下存成的 420px）在 v2 彻底丢弃
     expect(
       parseDockPrefs(JSON.stringify({ x: 24, b: 16, w: 420, h: null })),
     ).toEqual({ v: 2 });
 
-    // 旧版宽框（w >= 560）居中迁移进 wide
     expect(
       parseDockPrefs(JSON.stringify({ x: 80, b: 24, w: 720, h: 260 })),
     ).toEqual({
@@ -170,10 +165,8 @@ describe("DockPrefsV2 双模式与相对中心坐标", () => {
       wide: { dx: 0, b: 24, w: 720, h: 260 },
     });
 
-    // 非法 JSON 安全兜底
     expect(parseDockPrefs("{bad json")).toEqual({ v: 2 });
 
-    // v2 独立解析 wide 与 narrow
     const prefs = parseDockPrefs(
       JSON.stringify({
         v: 2,
@@ -193,7 +186,6 @@ describe("DockPrefsV2 双模式与相对中心坐标", () => {
       w: 480,
       h: null,
     });
-    // 只有 wide 时切进 narrow 返回 null（不把 wide 强套进 narrow）
     const wideOnly = parseDockPrefs(
       JSON.stringify({ v: 2, wide: { dx: 0, b: 20, w: 760, h: null } }),
     );

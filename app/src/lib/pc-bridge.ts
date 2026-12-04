@@ -62,11 +62,9 @@ export type PcUpdateState = {
   version?: string;
   /** 下载进度 0–100。 */
   percent?: number;
-  /** 已下载字节数。 */
+  connecting?: boolean;
   transferred?: number;
-  /** 安装包总字节数。 */
   total?: number;
-  /** 当前下载速率（字节/秒）。 */
   bytesPerSecond?: number;
   checkedAt?: string;
   error?: string;
@@ -148,6 +146,7 @@ export type PcBridge = {
   /** 监听主进程转发的 chisabot:// 深链导航事件。 */
   onDeepLink?(callback: (link: PcDeepLink) => void): () => void;
   onChange(callback: () => void): () => void;
+  onUpdateProgress?(callback: (update: Partial<PcUpdateState>) => void): () => void;
 };
 
 declare global {
@@ -179,7 +178,41 @@ export function usePcLocal(): [
         })
         .catch(() => {});
     void load();
-    return bridge.onChange(() => void load());
+    const offChange = bridge.onChange(() => void load());
+    const offProgress = bridge.onUpdateProgress?.((update) => {
+      if (signal.aborted || !update || typeof update !== "object") return;
+      setState((prev) => {
+        if (!prev?.update) return prev;
+        const nextStatus = update.status ?? prev.update.status;
+        const downloading = nextStatus === "downloading";
+        const merged: PcUpdateState = {
+          ...prev.update,
+          ...update,
+          status: nextStatus,
+          ...(update.version
+            ? { version: update.version }
+            : { version: prev.update.version }),
+          ...(update.error
+            ? { error: update.error }
+            : {
+                error:
+                  downloading || update.error === ""
+                    ? undefined
+                    : prev.update.error,
+              }),
+        };
+        if (!downloading) {
+          delete merged.transferred;
+          delete merged.total;
+          delete merged.bytesPerSecond;
+        }
+        return { ...prev, update: merged };
+      });
+    });
+    return () => {
+      offChange();
+      offProgress?.();
+    };
   });
   return [state, setState];
 }

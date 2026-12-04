@@ -118,8 +118,7 @@ export function dispatchComposerPrefill(text: string): void {
     enqueue({ kind: "prefill", text: trimmed });
 }
 
-/** 仅在当前激活且可写的对话页存在时即时展开工具栏并打开模型选择器（不滞留后台队列）。 */
-export function dispatchOpenModelPicker(): void {
+export function tryOpenActiveModelPicker(): void {
   if (typeof window === "undefined") return;
   const current = currentChatTargetPath();
   if (!isBotsChatPath(current)) return;

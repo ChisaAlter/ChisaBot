@@ -28,14 +28,14 @@ export async function readFileText(url: string): Promise<string> {
   return response.text();
 }
 
-/** 文件二进制（docx 预览用，可能几 MB，不设请求超时）。失败抛带状态码的 Error。 */
+/** 二进制预览统一流式下载：支持体积上限并在超限时主动取消响应体。 */
 export async function downloadFileBlob(
   url: string,
   signal?: AbortSignal,
+  maxBytes = Number.POSITIVE_INFINITY,
 ): Promise<Blob> {
-  const response = await tryClient(url, { signal, timeoutMs: 0 });
-  if (!response.ok) throw new Error(String(response.status));
-  return response.blob();
+  const { bytes, contentType } = await downloadFileBytes(url, maxBytes, signal);
+  return new Blob([bytes as BlobPart], { type: contentType });
 }
 
 export class FileTooLargeError extends Error {
@@ -45,7 +45,6 @@ export class FileTooLargeError extends Error {
   }
 }
 
-/** 流式下载受体积上限保护的二进制文件（如 PDF 预览，超过 `maxBytes` 立即取消读取并抛 `FileTooLargeError`）。 */
 export async function downloadFileBytes(
   url: string,
   maxBytes: number,
@@ -93,4 +92,38 @@ export async function downloadFileBytes(
     offset += chunk.byteLength;
   }
   return { bytes, contentType };
+}
+
+const RELATIVE_BASE_ORIGIN = "https://chisabot.invalid";
+
+/** 提取同源 `/api/chat-files/<id>` 规范根路径（忽略查询参数），拒绝外站、协议相对及非斜杠开头路径。 */
+export function canonicalChatFilePath(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.startsWith("//") || trimmed.startsWith("/\\")) {
+    return "";
+  }
+  if (trimmed.startsWith("/")) {
+    try {
+      const parsed = new URL(trimmed, RELATIVE_BASE_ORIGIN);
+      if (parsed.origin !== RELATIVE_BASE_ORIGIN) return "";
+      return parsed.pathname.startsWith("/api/chat-files/")
+        ? parsed.pathname
+        : "";
+    } catch {
+      return "";
+    }
+  }
+  if (!/^[a-zA-Z][a-zA-Z\d+\-.]*:/.test(trimmed)) return "";
+  try {
+    const parsed = new URL(trimmed);
+    const currentOrigin =
+      typeof window !== "undefined" ? window.location?.origin : undefined;
+    if (!currentOrigin || currentOrigin === "null") return "";
+    if (parsed.origin !== currentOrigin) return "";
+    return parsed.pathname.startsWith("/api/chat-files/")
+      ? parsed.pathname
+      : "";
+  } catch {
+    return "";
+  }
 }

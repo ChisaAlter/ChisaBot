@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import {
   clearComposerInputs,
-  dispatchOpenModelPicker,
   receiveComposerInputs,
+  tryOpenActiveModelPicker,
 } from "../src/lib/chat/quote-event";
 import {
   stoppedReason,
@@ -139,7 +139,7 @@ describe("the stopped notice across a replayed history", () => {
   });
 });
 
-describe("dispatchOpenModelPicker instant dispatch without stale pending queue", () => {
+describe("tryOpenActiveModelPicker instant dispatch without stale pending queue", () => {
   test("triggers active writable target synchronously and never queues when inactive or readonly", () => {
     const prevWindow = (globalThis as { window?: unknown }).window;
     clearComposerInputs();
@@ -156,11 +156,9 @@ describe("dispatchOpenModelPicker instant dispatch without stale pending queue",
         consume: (input) => inactiveReceived.push(input.kind),
       });
 
-      // 只读 / 未激活时触发：不进入 pending 队列，也不立即触发
-      dispatchOpenModelPicker();
+      tryOpenActiveModelPicker();
       expect(inactiveReceived).toEqual([]);
 
-      // 之后切换为可写并新挂 consumer：绝不补发刚才被丢弃的 open-model-picker
       writable = true;
       const laterReceived: string[] = [];
       const r2 = receiveComposerInputs({
@@ -170,9 +168,8 @@ describe("dispatchOpenModelPicker instant dispatch without stale pending queue",
       });
       expect(laterReceived).toEqual([]);
 
-      // 再次主动点击切换模型：立即命中当前活跃 consumer
       r1.dispose();
-      dispatchOpenModelPicker();
+      tryOpenActiveModelPicker();
       expect(laterReceived).toEqual(["open-model-picker"]);
       r2.dispose();
     } finally {

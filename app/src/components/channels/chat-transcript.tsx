@@ -128,7 +128,7 @@ import {
 import { supersededPageCalls } from "@/lib/chat/page-cards";
 import {
   dispatchComposerQuote,
-  dispatchOpenModelPicker,
+  tryOpenActiveModelPicker,
 } from "@/lib/chat/quote-event";
 import {
   useRenderActivityMessage,
@@ -175,7 +175,6 @@ import {
 } from "@/lib/conversations/thread-inbox";
 import {
   type CardChecks,
-  canonicalChatFilePath,
   getCardCheck,
   isLineOnlyRender,
   pickToolRenderer,
@@ -213,6 +212,7 @@ import {
   useRelativeNow,
 } from "@/lib/relative-time";
 import { extractRichContent } from "@/lib/rich-previews/extract";
+import { canonicalChatFilePath } from "@/lib/rich-previews/files";
 import { probeRemoteFile } from "@/lib/rich-previews/files";
 import { collapseScheduleRuns } from "@/lib/schedule-fired";
 import { cn } from "@/lib/utils";
@@ -608,7 +608,7 @@ function Stopped({
             <button
               className="chat-error-withdraw"
               data-testid="transcript-switch-model"
-              onClick={dispatchOpenModelPicker}
+              onClick={tryOpenActiveModelPicker}
               type="button"
             >
               <IconSparkles className="size-3.5" />
@@ -2929,7 +2929,6 @@ const TranscriptToolCall = memo(function TranscriptToolCall({
   result?: string;
   /** 这个调用所在的那一轮已经结束（不再 live）。 */
   turnEnded?: boolean;
-  /** 同回合正文已渲染为 ImagePile 的 `/api/chat-files/...` 图片路径。 */
   suppressedFileUrls?: ReadonlySet<string>;
 }) {
   const renderToolCall = useRenderToolCall();
@@ -3537,6 +3536,22 @@ function ChatTranscriptImpl({
     scopeAgentId,
     confirmed,
   ]);
+  const suppressedUrlsByTool = useMemo(() => {
+    if (brokenChatImagePaths.size === 0 || compact.turnImageUrls.size === 0) {
+      return compact.turnImageUrls;
+    }
+    const next = new Map<string, ReadonlySet<string>>();
+    for (const [toolItemId, raw] of compact.turnImageUrls) {
+      let changed = false;
+      const filtered = new Set<string>();
+      for (const url of raw) {
+        if (brokenChatImagePaths.has(url)) changed = true;
+        else filtered.add(url);
+      }
+      next.set(toolItemId, changed ? filtered : raw);
+    }
+    return next;
+  }, [compact.turnImageUrls, brokenChatImagePaths]);
   const liveSince = live
     ? compact.liveKey
       ? turnStartedAt(compact.liveKey)
@@ -4230,18 +4245,6 @@ function ChatTranscriptImpl({
     </TtsReadyContext.Provider>
   );
 
-  function suppressedUrlsForTool(toolItemId: string): ReadonlySet<string> | undefined {
-    const raw = compact.turnImageUrls.get(toolItemId);
-    if (!raw || brokenChatImagePaths.size === 0) return raw;
-    let changed = false;
-    const filtered = new Set<string>();
-    for (const url of raw) {
-      if (brokenChatImagePaths.has(url)) changed = true;
-      else filtered.add(url);
-    }
-    return changed ? filtered : raw;
-  }
-
   /** 一条消息对应的那几行（它自己 + 跟着它的「已停止」/备用说明）。旧路径和虚拟化共用。 */
   function rowsFor(item: TranscriptItem, index: number): ReactNode[] {
     const stoppedHere = compact.stoppedAfter.has(item.id);
@@ -4351,7 +4354,7 @@ function ChatTranscriptImpl({
           delay={delays.delayFor(item.id, index, items.length)}
           name={item.toolCall.function.name}
           result={item.result}
-          suppressedFileUrls={suppressedUrlsForTool(item.id)}
+          suppressedFileUrls={suppressedUrlsByTool.get(item.id)}
           toolCallId={item.toolCall.id}
           turnEnded={!compact.liveTools.has(item.id)}
         />
@@ -4743,7 +4746,6 @@ export function compactTurns(
   footerAnchors: Set<string>;
   /** 每回合终段操作栏复制时使用的完整正文（合并该回合可见回答段）。 */
   turnCopyText: Map<string, string>;
-  /** 同回合正文中已被 Markdown ImagePile 展示的 `/api/chat-files/...` 图片集合（按工具行 id 映射）。 */
   turnImageUrls: Map<string, ReadonlySet<string>>;
 } {
   const tone = new Map<string, "lead" | "step" | "final">();

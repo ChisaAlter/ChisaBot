@@ -1,10 +1,15 @@
 import { describe, expect, test } from "bun:test";
+import { QueryClient } from "@tanstack/react-query";
 import {
   isAccountSignal,
   isChannelSocketMessage,
   isResync,
   parseChannelSocketMessage,
 } from "../src/lib/channels/use-channel-events";
+import {
+  confirmKeys,
+  invalidateConfirmationRequests,
+} from "../src/lib/confirmations";
 
 const activity = {
   channelId: "a",
@@ -95,14 +100,35 @@ describe("parseChannelSocketMessage", () => {
       parseChannelSocketMessage('{"confirmationsChanged":false}'),
     ).toBeNull();
 
-    // 混合布尔字段（confirmationsChanged: true, workersChanged: false）可解析，
-    // 且消费端仅对 === true 字段执行失效，不误伤 false 字段。
     const mixed = parseChannelSocketMessage(
       '{"confirmationsChanged":true,"workersChanged":false}',
     );
     expect(mixed).toEqual({
       confirmationsChanged: true,
-      workersChanged: false,
     });
+  });
+
+  test("invalidateConfirmationRequests invalidates request caches while keeping prefs fresh", () => {
+    const queryClient = new QueryClient();
+    queryClient.setQueryData(confirmKeys.pages, { pages: [] });
+    queryClient.setQueryData(confirmKeys.recent, { requests: [] });
+    queryClient.setQueryData(confirmKeys.thread("t1"), { requests: [] });
+    queryClient.setQueryData(confirmKeys.prefs, { prefs: [], rules: [] });
+
+    invalidateConfirmationRequests(queryClient);
+
+    expect(queryClient.getQueryState(confirmKeys.pages)?.isInvalidated).toBe(
+      true,
+    );
+    expect(queryClient.getQueryState(confirmKeys.recent)?.isInvalidated).toBe(
+      true,
+    );
+    expect(
+      queryClient.getQueryState(confirmKeys.thread("t1"))?.isInvalidated,
+    ).toBe(true);
+    expect(queryClient.getQueryState(confirmKeys.prefs)?.isInvalidated).toBe(
+      false,
+    );
+    queryClient.clear();
   });
 });

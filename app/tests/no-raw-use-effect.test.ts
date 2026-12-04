@@ -14,6 +14,36 @@ const FORBIDDEN_WRAPPER_NAMES = [
   "useIsomorphicLayoutEffect",
 ];
 
+export const HOOKS_ALLOWLIST = new Set([
+  "index.ts",
+  "use-defer-while-resizing.ts",
+  "use-dom-events.ts",
+  "use-dom-sync.ts",
+  "use-external-connection.ts",
+  "use-image-load-state.ts",
+  "use-mobile.ts",
+  "use-motion-rest.ts",
+  "use-observers.ts",
+  "use-reply-notifications.ts",
+  "use-speech-playback.ts",
+  "use-timers.ts",
+  "use-voice-call.ts",
+]);
+
+export function findHookAllowlistViolations(files: readonly string[]): {
+  extra: string[];
+  missing: string[];
+} {
+  const present = new Set(files);
+  const extra = [...present]
+    .filter((file) => !HOOKS_ALLOWLIST.has(file))
+    .sort();
+  const missing = [...HOOKS_ALLOWLIST]
+    .filter((file) => !present.has(file))
+    .sort();
+  return { extra, missing };
+}
+
 function collectTsFiles(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
     const full = path.join(dir, name);
@@ -94,6 +124,17 @@ describe("no-raw-use-effect architecture guard", () => {
     expect(offenders).toEqual([]);
   });
 
+  test("app/src/hooks 文件范围白名单固定为基础设施钩子，禁止业务钩子落入并防清单腐烂", () => {
+    const hooksRoot = path.join(import.meta.dir, "../src/hooks");
+    const files = collectTsFiles(hooksRoot).map((file) =>
+      path.relative(hooksRoot, file).replaceAll("\\", "/"),
+    );
+    expect(findHookAllowlistViolations(files)).toEqual({
+      extra: [],
+      missing: [],
+    });
+  });
+
   test("app/src/hooks 内禁止生命周期透传包装器或 DependencyList 逃生参数", () => {
     const hooksRoot = path.join(import.meta.dir, "../src/hooks");
     const offenders = collectTsFiles(hooksRoot)
@@ -144,6 +185,15 @@ describe("no-raw-use-effect architecture guard", () => {
         "export function useSafeEffect(cb: () => void) {}",
       ),
     ).toEqual(["forbidden-effect-hook-name:useSafeEffect"]);
+    expect(
+      findHookAllowlistViolations([
+        ...HOOKS_ALLOWLIST,
+        "use-magpie-iframe-chrome.ts",
+      ]),
+    ).toEqual({
+      extra: ["use-magpie-iframe-chrome.ts"],
+      missing: [],
+    });
   });
 
   test("正向校验：忽略注释与字符串中的字面量", () => {

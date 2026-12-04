@@ -962,7 +962,6 @@ const READABLE_TEXT_EXTS = new Set([
   "sql",
 ]);
 
-/** 将文件名拆分为「主体 + .扩展名」（扩展名 1–10 字符），截断时始终保留扩展名后缀可读。 */
 export function splitFileNameExt(
   name: string,
 ): { stem: string; ext: string } | null {
@@ -971,6 +970,28 @@ export function splitFileNameExt(
   const ext = name.slice(lastDot);
   if (!/^\.[A-Za-z0-9]{1,10}$/.test(ext)) return null;
   return { stem: name.slice(0, lastDot), ext };
+}
+
+export function FileNameLabel({
+  name,
+  withTitle = false,
+}: {
+  name: string;
+  withTitle?: boolean;
+}) {
+  const parts = splitFileNameExt(name);
+  return (
+    <span className="rp-file-name" title={withTitle ? name : undefined}>
+      {parts ? (
+        <>
+          <span className="rp-file-stem">{parts.stem}</span>
+          <span className="rp-file-ext">{parts.ext}</span>
+        </>
+      ) : (
+        <span className="rp-file-stem">{name}</span>
+      )}
+    </span>
+  );
 }
 
 function FileCardInner({
@@ -1087,19 +1108,7 @@ function FileCardInner({
         target="_blank"
         title={label}
       >
-        <span className="rp-file-name">
-          {(() => {
-            const parts = splitFileNameExt(label);
-            return parts ? (
-              <>
-                <span className="rp-file-stem">{parts.stem}</span>
-                <span className="rp-file-ext">{parts.ext}</span>
-              </>
-            ) : (
-              <span className="rp-file-stem">{label}</span>
-            );
-          })()}
-        </span>
+        <FileNameLabel name={label} />
         <span className="rp-file-meta">{meta}</span>
       </a>
       {isPdf || isDocx || isTextDoc ? (

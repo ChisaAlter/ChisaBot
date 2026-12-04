@@ -5,8 +5,10 @@ import { useState } from "react";
 import { PageHeader } from "@/components/layout/page-shell";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/skyglass";
-import { useHideEmbeddedIframeLogout } from "@/hooks";
+import { useExternalConnection } from "@/hooks";
+import { objectConnectionKey } from "@/lib/connection-key";
 import { MAGPIE_CONSOLE_PATH, magpieOverviewQueryOptions } from "@/lib/magpie";
+import { bindEmbeddedIframeLogoutHider } from "./iframe-chrome";
 
 export const Route = createFileRoute("/_authed/admin/magpie/console")({
   component: MagpieConsolePage,
@@ -23,7 +25,10 @@ function MagpieConsolePage() {
   const [loaded, setLoaded] = useState(false);
   const [nonce, setNonce] = useState(0);
   const available = overview.data?.managementAvailable !== false;
-  useHideEmbeddedIframeLogout(frame, available);
+  useExternalConnection(
+    available && frame ? objectConnectionKey(frame) : null,
+    () => (frame ? bindEmbeddedIframeLogoutHider(frame) : undefined),
+  );
 
   return (
     <div className="magpie-console flex min-h-0 flex-1 flex-col" data-slot="page-shell">

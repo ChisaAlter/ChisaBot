@@ -44,8 +44,8 @@
 - **根因（文件与机制）**：`pc/src/main.js` 中 `updater.onState` 在 `download-progress` 高频回调里无条件调用 `refreshTray()`（反复从磁盘读图新建托盘图标与菜单）并向全部窗口群发 `state:changed`。
 - **硬红线**：
   - 托盘 `nativeImage` 必须缓存，`refreshTray()` 必须按状态签名去重，状态未变化时**禁止**重复更新托盘图标、Tooltip 或重建菜单。
-  - `download-progress` 期间仅广播更新进度（`sendUpdateState()`），状态键未变时**禁止**触发 `refreshTray()` 或全窗口广播 `state:changed`。
-- **防复发自动门禁**：`pc/test/update-window.check.js`、`pc/test/update.check.js`、`pc/test/shell.check.js`。
+  - `download-progress` 期间仅广播更新进度（`sendUpdateState()`），状态键未变时**禁止**触发 `refreshTray()` 或全窗口广播 `state:changed`；设置页实时字节与速率由主进程按 `CHAT_UPDATE_PROGRESS_THROTTLE_MS = 1000` 节流经专用 `pc:update-progress` 通道推送（并在 `before-quit` 清理定时器）。
+- **防复发自动门禁**：`pc/test/update-window.check.js`、`pc/test/update.check.js`、`pc/test/window-bounds.check.js`、`pc/test/shell.check.js`、`app/tests/pc-local-web-version.test.tsx`。
 
 ### 1.5 前端双份 `useDesktopWindow()` 订阅与 250ms 轮询双写 `<html>`
 
@@ -54,6 +54,17 @@
 - **硬红线**：
   - `useDesktopWindow()` 必须保持模块级 `useSyncExternalStore` 单例（零裸 `useEffect`），多个消费组件共享唯一一份 IPC 订阅、`resize` 监听、边缘裁切定时器和 `<html>` 属性写入；末消费方卸载时自动拆除并清理 `--edge-clip-r`。
 - **防复发自动门禁**：`app/tests/desktop-window-edge-clip.test.tsx`、`app/tests/no-raw-use-effect.test.ts`。
+
+### 1.6 PC 窗口边界持久化、HiDPI 最小高度与 macOS 小窗异步退场保护
+
+- **现象与触发路径**：HiDPI 缩放下窄高窗口重启被抬高、最小化或首显前窗口坐标污染配置，以及 macOS 退出小窗 240ms 动画退场期间 `isTransitioning(win)` 提前归零导致中间帧被记为正常尺寸。
+- **根因（文件与机制）**：
+  - `pc/src/window-bounds.js` 的 `effectiveMinBounds` 曾与 `captureMinBounds` 下限不一致；`captureWindowBounds` 未拦截最小化与 `-30000` 哨兵坐标，且边界追踪分散在 `pc/src/main.js` 全局计时器中。
+  - `pc/src/compact-window.js` 对 macOS `leave({ restore: true })` 执行异步 240ms 动画，此前在 `toggle()` 返回前即退出过渡态，早于 `onDone` 的 `win.maximize()`。
+- **硬红线**：
+  - 聊天窗口边界追踪必须收口至 `attachChatWindowBoundsTracker`（通过 `markRevealed()` 在首次显示后再持久化，并跳过 `isMinimized()` 与哨兵坐标）；`effectiveMinBounds` 与 `captureMinBounds` 对齐 `HIDPI_MIN_CHAT_BOUNDS`。
+  - `compact-window.js` 必须用 `restoring` WeakSet 持续覆盖 macOS 异步退场动画全程，直到恢复最大化完成后再释放 `isTransitioning(win)`。
+- **防复发自动门禁**：`pc/test/window-bounds.check.js`、`pc/test/compact.check.js`。
 
 ---
 
@@ -234,7 +245,8 @@
 - **硬红线**：
   - `ChatTranscript` 必须保持 `memo`（含针对 AG-UI `agent.messages` 就地修改的内容快照比对），消息管线/确认集/`compactTurns`/`shownFlags` 必须记忆化且 `compactTurns` 保持 $O(N)$ 线性扫描。
   - `speechStatusQueryOptions()` 必须在 `ChatTranscript` 顶层按 `enabled: hasAssistantText` 单次查询并经 Context 下发，**禁止**在单条消息气泡组件内重复挂载。
-- **防复发自动门禁**：`app/tests/settle-reflow-instant.test.tsx`、`app/tests/transcript-attachments.test.tsx`。
+  - `ChatTranscript` 过滤破图 URL 必须通过 `useMemo` 构造 `suppressedUrlsByTool` 复用未变化条目的 `ReadonlySet` 引用；`ChatFileTools` 传给 `useRenderTool` 的渲染回调必须为模块级稳定函数引用，防止父级重渲染反复注销重建 `RenderRegistry` 并击穿 `TranscriptToolCall` `memo`。
+- **防复发自动门禁**：`app/tests/settle-reflow-instant.test.tsx`、`app/tests/transcript-attachments.test.tsx`、`app/tests/runtime-render-stability.test.tsx`。
 
 ### 4.7 `ToggleTip` 首次悬停与按键调用 `ReactDOM.flushSync`
 
@@ -250,8 +262,9 @@
 - **根因（文件与机制）**：`app/src/components/channels/composer/dock.tsx` 挂载了全子树 `MutationObserver`，且拖拽手柄在 `pointermove` 中每帧调用 `setRect` 触发 React 渲染和写入，高度未变也写 CSS 变量。
 - **硬红线**：
   - 输入框尺寸观测必须改用 `ResizeObserver` + rAF 合并并按 `lastInsetRef` 脏检查去重写 `--chat-composer-h`，**禁止**在输入框容器挂全子树 `MutationObserver`。
+  - `ComposerDock` 尺寸偏好通过模块级 `dock-prefs.ts` 单例跨面板共享，避免 `localStorage` 写入失败时丢态或互踩；`Composer` 唤起模型选择器必须走受控 `ModelPickerOpenRequestContext` 状态通道，**禁止**在 `composer.tsx` 中用 `MutationObserver`、定时轮询或 `data-model-picker-trigger` 模拟 DOM 点击。
   - 拖拽交互期间只直写 DOM `style`（零 React `setState`），仅在 `pointerup` / `pointercancel` 提交一次状态并持久化。
-- **防复发自动门禁**：`app/tests/runtime-render-stability.test.tsx`、`app/tests/composer-dock.test.ts`。
+- **防复发自动门禁**：`app/tests/runtime-render-stability.test.tsx`、`app/tests/composer-dock.test.ts`、`server/tests/maintenance-hygiene-guards.test.ts`。
 
 ### 4.9 `ui-memory.ts` 150ms 高频全量剪枝并同步写 `localStorage`
 

@@ -6,112 +6,21 @@ import {
   downloadFileBytes,
   FileTooLargeError,
 } from "@/lib/rich-previews/files";
+import {
+  clampPdfScale,
+  computePdfCanvasMetrics,
+  createRenderLimiter,
+  looksLikePdfBytes,
+  PDF_MAX_SCALE,
+  PDF_MIN_SCALE,
+  PDF_PREVIEW_MAX_BYTES,
+  PDF_SCALE_STEP,
+  pdfTooLarge,
+  type RenderLimiter,
+} from "@/lib/rich-previews/pdf";
 
-export const PDF_PREVIEW_MAX_BYTES = 25 * 1024 * 1024;
-export const PDF_MAX_PAGE_CANVAS_PIXELS = 4_194_304;
-export const PDF_MAX_CANVAS_DIM = 4096;
 const INITIAL_PAGE_LIMIT = 12;
 const PAGE_BATCH_SIZE = 12;
-const MAX_CONCURRENT_RENDERS = 2;
-const MIN_SCALE = 0.5;
-const MAX_SCALE = 2;
-const SCALE_STEP = 0.25;
-
-type RenderLimiter = {
-  acquire: (signal: AbortSignal) => Promise<(() => void) | null>;
-};
-
-export function createRenderLimiter(
-  maxConcurrency = MAX_CONCURRENT_RENDERS,
-): RenderLimiter {
-  let active = 0;
-  const waiters: Array<() => void> = [];
-  const wakeNext = () => {
-    while (active < maxConcurrency && waiters.length > 0) {
-      const wake = waiters.shift();
-      if (wake) {
-        wake();
-        return;
-      }
-    }
-  };
-  return {
-    async acquire(signal: AbortSignal) {
-      if (signal.aborted) return null;
-      while (active >= maxConcurrency) {
-        await new Promise<void>((resolve) => {
-          let settled = false;
-          const wake = () => {
-            if (settled) return;
-            settled = true;
-            signal.removeEventListener("abort", onAbort);
-            resolve();
-          };
-          const onAbort = () => {
-            const idx = waiters.indexOf(wake);
-            if (idx !== -1) waiters.splice(idx, 1);
-            wake();
-          };
-          signal.addEventListener("abort", onAbort, { once: true });
-          waiters.push(wake);
-        });
-        if (signal.aborted) {
-          wakeNext();
-          return null;
-        }
-      }
-      active += 1;
-      let released = false;
-      return () => {
-        if (released) return;
-        released = true;
-        active = Math.max(0, active - 1);
-        wakeNext();
-      };
-    },
-  };
-}
-
-export function computePdfCanvasMetrics(
-  viewportWidth: number,
-  viewportHeight: number,
-  scale: number,
-  dpr: number,
-): { width: number; height: number; transformScale: number } {
-  const safeW = Math.max(1, viewportWidth);
-  const safeH = Math.max(1, viewportHeight);
-  const clampedDpr = Math.max(1, Math.min(dpr || 1, 2));
-  const baseDpr = Math.min(clampedDpr, 2 / Math.max(1, scale));
-  const pixelRatioCap = Math.sqrt(PDF_MAX_PAGE_CANVAS_PIXELS / (safeW * safeH));
-  const dimCap = Math.min(
-    PDF_MAX_CANVAS_DIM / safeW,
-    PDF_MAX_CANVAS_DIM / safeH,
-  );
-  const transformScale = Math.min(baseDpr, pixelRatioCap, dimCap);
-  const width = Math.max(1, Math.floor(safeW * transformScale));
-  const height = Math.max(1, Math.floor(safeH * transformScale));
-  return { width, height, transformScale };
-}
-
-function pdfTooLarge(bytes: number | null | undefined): boolean {
-  return typeof bytes === "number" && bytes > PDF_PREVIEW_MAX_BYTES;
-}
-
-function looksLikePdfBytes(bytes: Uint8Array, contentType: string): boolean {
-  const mime = contentType.toLowerCase().split(";")[0]?.trim() ?? "";
-  if (mime.includes("html") || mime.startsWith("text/")) return false;
-  const headLen = Math.min(bytes.byteLength, 1024);
-  if (headLen < 5) return false;
-  let head = "";
-  for (let i = 0; i < headLen; i += 1) {
-    head += String.fromCharCode(bytes[i] ?? 0);
-  }
-  return head.includes("%PDF-");
-}
-
-function clampScale(scale: number): number {
-  return Math.max(MIN_SCALE, Math.min(MAX_SCALE, Math.round(scale * 100) / 100));
-}
 
 function PdfPageCanvas({
   pdf,
@@ -153,23 +62,23 @@ function PdfPageCanvas({
     inView ? `${pageNumber}:${scale}` : null,
     async (_activeKey, signal) => {
       setFailed(false);
+      let disposed = false;
       let renderTask: { cancel: () => void; promise: Promise<void> } | null =
         null;
-      const clearCanvas = () => {
+      const dispose = () => {
+        if (disposed) return;
+        disposed = true;
+        renderTask?.cancel();
         const canvas = canvasRef.current;
         if (canvas) {
           canvas.width = 0;
           canvas.height = 0;
         }
       };
-      const onAbort = () => {
-        renderTask?.cancel();
-        clearCanvas();
-      };
-      signal.addEventListener("abort", onAbort, { once: true });
+      signal.addEventListener("abort", dispose, { once: true });
       const release = await limiter.acquire(signal);
       if (!release) {
-        signal.removeEventListener("abort", onAbort);
+        signal.removeEventListener("abort", dispose);
         return undefined;
       }
       try {
@@ -205,27 +114,23 @@ function PdfPageCanvas({
         ctx.setTransform(transformScale, 0, 0, transformScale, 0, 0);
         renderTask = page.render({ canvas, canvasContext: ctx, viewport });
         await renderTask.promise;
+        return () => {
+          signal.removeEventListener("abort", dispose);
+          dispose();
+        };
       } catch (err) {
         const name = (err as { name?: string } | null)?.name;
         if (!signal.aborted && name !== "RenderingCancelledException") {
           setFailed(true);
         }
+        return undefined;
       } finally {
         release();
-        signal.removeEventListener("abort", onAbort);
+        signal.removeEventListener("abort", dispose);
       }
-      return () => {
-        renderTask?.cancel();
-        clearCanvas();
-      };
     },
   );
 
-  if (failed) {
-    return (
-      <p className="rp-docx-note">{`第 ${pageNumber} 页无法渲染。`}</p>
-    );
-  }
   const slotW = Math.max(1, Math.round((baseSize?.w ?? 600) * scale));
   const slotStyle = {
     "--pdf-page-w": `${slotW}px`,
@@ -238,8 +143,14 @@ function PdfPageCanvas({
       <canvas
         aria-label={`第 ${pageNumber} 页`}
         className="rp-pdf-page-canvas"
+        hidden={failed}
         ref={canvasRef}
       />
+      {failed ? (
+        <p className="rp-docx-note" role="alert">
+          {`第 ${pageNumber} 页无法渲染。`}
+        </p>
+      ) : null}
     </div>
   );
 }
@@ -251,8 +162,8 @@ type State =
   | { kind: "failed" };
 
 /**
- * 使用 pdfjs-dist 在弹窗内逐页渲染 `<canvas>`：摆脱 Electron 下 `<iframe src="blob:...">`
- * 受禁用 Chromium 内置 PDF 插件影响造成的黑灰空白问题，同时按需加载 worker 与 25 MiB 字节流上限保护。
+ * 使用 pdfjs-dist 在弹窗内逐页渲染 `<canvas>`，避免桌面端内嵌 `<iframe src="blob:...">`
+ * 受禁用或子帧限制导致的空白预览问题。
  */
 export function PdfPreviewFrame({
   url,
@@ -278,19 +189,19 @@ export function PdfPreviewFrame({
       setState({ kind: "loading" });
       setScale(1);
       setVisibleLimit(INITIAL_PAGE_LIMIT);
+      let disposed = false;
       let loadedPdf: PDFDocumentProxy | null = null;
       let loadingTask: {
         promise: Promise<PDFDocumentProxy>;
         destroy: () => Promise<void>;
       } | null = null;
       const destroyDoc = () => {
+        if (disposed) return;
+        disposed = true;
         void loadedPdf?.cleanup?.(false).catch(() => {});
         void loadingTask?.destroy().catch(() => {});
       };
-      const onAbort = () => {
-        destroyDoc();
-      };
-      signal.addEventListener("abort", onAbort, { once: true });
+      signal.addEventListener("abort", destroyDoc, { once: true });
       try {
         const { bytes, contentType } = await downloadFileBytes(
           activeUrl,
@@ -328,7 +239,10 @@ export function PdfPreviewFrame({
           pdf: loadedPdf,
           numPages: loadedPdf.numPages,
         });
-        return destroyDoc;
+        return () => {
+          signal.removeEventListener("abort", destroyDoc);
+          destroyDoc();
+        };
       } catch (err) {
         if (err instanceof FileTooLargeError) {
           if (!signal.aborted) setState({ kind: "too-large" });
@@ -338,7 +252,7 @@ export function PdfPreviewFrame({
         if (!signal.aborted) setState({ kind: "failed" });
         return undefined;
       } finally {
-        signal.removeEventListener("abort", onAbort);
+        signal.removeEventListener("abort", destroyDoc);
       }
     },
   );
@@ -383,8 +297,8 @@ export function PdfPreviewFrame({
           <button
             aria-label="缩小"
             className="rp-pdf-tool-btn"
-            disabled={scale <= MIN_SCALE}
-            onClick={() => setScale((s) => clampScale(s - SCALE_STEP))}
+            disabled={scale <= PDF_MIN_SCALE}
+            onClick={() => setScale((s) => clampPdfScale(s - PDF_SCALE_STEP))}
             title="缩小"
             type="button"
           >
@@ -402,8 +316,8 @@ export function PdfPreviewFrame({
           <button
             aria-label="放大"
             className="rp-pdf-tool-btn"
-            disabled={scale >= MAX_SCALE}
-            onClick={() => setScale((s) => clampScale(s + SCALE_STEP))}
+            disabled={scale >= PDF_MAX_SCALE}
+            onClick={() => setScale((s) => clampPdfScale(s + PDF_SCALE_STEP))}
             title="放大"
             type="button"
           >

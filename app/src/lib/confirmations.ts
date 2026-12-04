@@ -1,4 +1,9 @@
-import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  type QueryClient,
+  queryOptions,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { useExternalConnection } from "@/hooks";
 import { continuationIsActive } from "@/lib/chat/continuation";
@@ -22,8 +27,15 @@ export const confirmKeys = {
   pages: ["confirmations", "page"] as const,
   prefs: ["confirmations", "prefs"] as const,
   recent: ["confirmations", "recent"] as const,
+  threads: ["confirmations", "thread"] as const,
   thread: (threadId: string) => ["confirmations", "thread", threadId] as const,
 };
+
+export function invalidateConfirmationRequests(queryClient: QueryClient): void {
+  void queryClient.invalidateQueries({ queryKey: confirmKeys.pages });
+  void queryClient.invalidateQueries({ queryKey: confirmKeys.recent });
+  void queryClient.invalidateQueries({ queryKey: confirmKeys.threads });
+}
 
 export function confirmPrefsQueryOptions() {
   return queryOptions({

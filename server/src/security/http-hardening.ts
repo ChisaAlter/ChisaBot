@@ -424,16 +424,16 @@ type TrackedEntry = {
   closed: boolean;
 };
 
-/**
- * 将注册表断开语义映射为 WebSocket 关闭码与原因，区分真实吊销（4401）与服务重启停机（1001）。
- */
+const WS_CLOSE_GOING_AWAY = 1001;
+const WS_CLOSE_REVOKED = 4401;
+
 export function liveDisconnectWsClose(
   reason?: string,
   disconnectKind: LiveDisconnectKind = "revoked",
 ): { code: number; reason: string } {
   const isShutdown = disconnectKind === "shutdown";
   return {
-    code: isShutdown ? 1001 : 4401,
+    code: isShutdown ? WS_CLOSE_GOING_AWAY : WS_CLOSE_REVOKED,
     reason: reason ?? (isShutdown ? "shutdown" : "revoked"),
   };
 }

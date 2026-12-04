@@ -1,6 +1,5 @@
 "use strict";
 
-/** 将字节数格式化为紧凑的 MB / KB 文本。 */
 function formatMegabytes(bytes) {
   if (!Number.isFinite(bytes) || bytes < 0) return "";
   const mb = bytes / (1024 * 1024);

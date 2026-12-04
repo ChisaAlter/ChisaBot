@@ -12,13 +12,14 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { createContext, useContext, useMemo, useState } from "react";
 import {
   FEEDBACK_PRESETS,
   useMutationFeedback,
 } from "@/components/ui/async-action";
 import { AsyncContent } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
+import { useExternalConnection } from "@/hooks";
 import {
   useModelSelectionSaving,
   useModelSelectionSync,
@@ -124,6 +125,19 @@ export function ProviderMark({
   );
 }
 
+export type ModelPickerOpenRequest = {
+  readonly requestId: number;
+  readonly consume: () => void;
+};
+
+export const IDLE_MODEL_PICKER_OPEN_REQUEST: ModelPickerOpenRequest = {
+  requestId: 0,
+  consume: () => {},
+};
+
+export const ModelPickerOpenRequestContext =
+  createContext<ModelPickerOpenRequest>(IDLE_MODEL_PICKER_OPEN_REQUEST);
+
 /**
  * The composer's model control (right side of the toolbar, next to the context ring; DESIGN.md §25):
  * one short pill — provider mark, truncated name, chevron; no 「默认」 badge on the trigger — that opens a frosted popover listing the BOT's
@@ -147,7 +161,31 @@ export function ModelPicker({
   const refreshing =
     useIsMutating({ mutationKey: modelSelectionKeys.refresh }) > 0;
   const [open, setOpen] = useState(false);
+  const openRequest = useContext(ModelPickerOpenRequestContext);
   useModelSelectionSync();
+
+  const requestAction: "open" | "discard" | null =
+    openRequest.requestId <= 0
+      ? null
+      : disabled ||
+          saving ||
+          state.isError ||
+          catalog.isError ||
+          (state.data !== undefined &&
+            (!state.data.available || !state.data.canManage))
+        ? "discard"
+        : state.data && catalog.data
+          ? "open"
+          : null;
+  useExternalConnection(
+    requestAction
+      ? `${agentId}:${openRequest.requestId}:${requestAction}`
+      : null,
+    () => {
+      if (requestAction === "open") setOpen(true);
+      openRequest.consume();
+    },
+  );
 
   const models = catalog.data?.models ?? [];
   const groups = useMemo((): Group[] => {
@@ -295,7 +333,6 @@ export function ModelPicker({
           modelMissing && "model-pill-warn",
           saving && "model-pill-busy",
         )}
-        data-model-picker-trigger="true"
         title={pillTitle}
         type="button"
       >

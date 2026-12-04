@@ -6,7 +6,7 @@ import {
   isChannelDeleted,
   markChannelDeleted,
 } from "@/lib/agents/deleted-guard";
-import { confirmKeys } from "@/lib/confirmations";
+import { invalidateConfirmationRequests } from "@/lib/confirmations";
 import { workerKeys } from "@/lib/conversations/workers";
 import { objectConnectionKey } from "@/lib/connection-key";
 import {
@@ -14,6 +14,11 @@ import {
   getClientDeviceId,
 } from "@/lib/notifications/api";
 import { socketUrl as buildSocketUrl } from "@/lib/socket-url";
+import {
+  type AccountSignalEvent,
+  isAccountSignalEvent,
+  parseAccountSignalEvent,
+} from "../../../../shared/channel-signals";
 import type { ReplyNotificationEvent } from "../../../../shared/notifications";
 import { type ChannelPage, type ChannelSummary, channelKeys } from "./queries";
 
@@ -31,13 +36,9 @@ import { type ChannelPage, type ChannelSummary, channelKeys } from "./queries";
 /** The server saying it may have missed announcements, so the roster we hold may be wrong. */
 export type ChannelResyncEvent = { resync: true };
 
-/** 账号级实时刷新信号（确认审批 / 后台任务状态变更），替代高频轮询。 */
-export type ChannelAccountSignalEvent = {
-  confirmationsChanged?: boolean;
-  workersChanged?: boolean;
-};
+export type ChannelAccountSignalEvent = AccountSignalEvent;
 
-/** What arrives on the socket. `resync` is the discriminant; an activity event never carries it. */
+/** What arrives on the socket. A resync, an account signal, or a channel activity event. */
 export type ChannelSocketMessage =
   | ChannelActivityEvent
   | ChannelResyncEvent
@@ -54,15 +55,7 @@ export function isResync(message: unknown): message is ChannelResyncEvent {
 export function isAccountSignal(
   message: unknown,
 ): message is ChannelAccountSignalEvent {
-  if (typeof message !== "object" || message === null) return false;
-  const candidate = message as {
-    confirmationsChanged?: unknown;
-    workersChanged?: unknown;
-  };
-  return (
-    candidate.confirmationsChanged === true ||
-    candidate.workersChanged === true
-  );
+  return isAccountSignalEvent(message);
 }
 
 /**
@@ -99,8 +92,11 @@ export function parseChannelSocketMessage(
   }
   if (!isChannelSocketMessage(parsed)) return null;
   if (isResync(parsed)) return parsed;
-  if (isAccountSignal(parsed)) return parsed;
-  if (typeof parsed.channelId !== "string") return null;
+  const accountSignal = parseAccountSignalEvent(parsed);
+  if (accountSignal) return accountSignal;
+  if (!("channelId" in parsed) || typeof parsed.channelId !== "string") {
+    return null;
+  }
   return parsed;
 }
 
@@ -266,7 +262,7 @@ export function useChannelEvents() {
           retryDelay = FIRST_RETRY_MS;
           // Recover events missed while the socket was disconnected.
           void queryClient.invalidateQueries({ queryKey: channelKeys.list() });
-          void queryClient.invalidateQueries({ queryKey: confirmKeys.all });
+          invalidateConfirmationRequests(queryClient);
           void queryClient.invalidateQueries({ queryKey: workerKeys.owner });
         };
 
@@ -280,16 +276,19 @@ export function useChannelEvents() {
             void queryClient.invalidateQueries({
               queryKey: channelKeys.list(),
             });
-            void queryClient.invalidateQueries({ queryKey: confirmKeys.all });
+            invalidateConfirmationRequests(queryClient);
             void queryClient.invalidateQueries({ queryKey: workerKeys.owner });
             return;
           }
 
           if (isAccountSignal(parsed)) {
-            if (parsed.confirmationsChanged === true) {
-              void queryClient.invalidateQueries({ queryKey: confirmKeys.all });
+            if (
+              "confirmationsChanged" in parsed &&
+              parsed.confirmationsChanged === true
+            ) {
+              invalidateConfirmationRequests(queryClient);
             }
-            if (parsed.workersChanged === true) {
+            if ("workersChanged" in parsed && parsed.workersChanged === true) {
               void queryClient.invalidateQueries({
                 queryKey: workerKeys.owner,
               });

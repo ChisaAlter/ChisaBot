@@ -2031,7 +2031,6 @@ html[data-auth-loop-open] #chisabot-startup-loading { display: none; }
 }
 .dark .chat-msg-action:hover { background: rgba(255, 255, 255, 0.08); }
 
-/* 对话列顶缘柔光渐隐遮罩：非滚动父层叠加（零 scroll mask-image、零额外 backdrop-filter），柔化 y=56px 顶栏边界切断感。 */
 .chat-top-fade {
   position: absolute;
   inset: 0 0 auto 0;
@@ -7761,6 +7760,9 @@ a.page-card-media:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var
   box-shadow: var(--shadow-1);
   overflow: hidden;
 }
+.rp-pdf-page-slot .rp-docx-note {
+  color: #334155;
+}
 .rp-pdf-pages[data-zoomed="true"] .rp-pdf-page-slot {
   width: var(--pdf-page-w, 600px);
   max-width: none;
@@ -7768,6 +7770,9 @@ a.page-card-media:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var
 }
 .rp-pdf-page-canvas {
   display: block; width: 100%; height: 100%;
+}
+.rp-pdf-page-canvas[hidden] {
+  display: none;
 }
 .rp-pdf-more-pages {
   padding: 6px 14px; border-radius: var(--r-pill); border: 1px solid var(--line);

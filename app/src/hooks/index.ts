@@ -33,7 +33,3 @@ export {
   useTimeout,
 } from "./use-timers";
 export { useDeferWhileResizing } from "./use-defer-while-resizing";
-export {
-  hideLogoutControlsInDocument,
-  useHideEmbeddedIframeLogout,
-} from "./use-magpie-iframe-chrome";

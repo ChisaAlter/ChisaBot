@@ -389,7 +389,6 @@ export function createConfirmations(
     try {
       onChanged?.(userId);
     } catch {
-      // 右栏事件推送回调异常不影响主确认链路
     }
   }
 

@@ -172,7 +172,6 @@ describe("tasks-rail-card 空值与缺失字段防护", () => {
     });
     await settleReactWork();
 
-    // 状态 1：workers 仍在首屏 pending -> 仅展示骨架屏，严禁提前闪空态
     expect(Boolean(view?.container.querySelector(".task-rail-loading"))).toBe(
       true,
     );
@@ -180,7 +179,6 @@ describe("tasks-rail-card 空值与缺失字段防护", () => {
       false,
     );
 
-    // 状态 2：workers 落空，confirmations 仍在 pending -> 依然保持骨架屏
     await act(async () => {
       view?.rerender(
         renderWithSummary(
@@ -196,7 +194,6 @@ describe("tasks-rail-card 空值与缺失字段防护", () => {
       false,
     );
 
-    // 状态 3：4 路均完成且全部为空 -> 骨架屏退出，正常展示空态
     await act(async () => {
       view?.rerender(
         renderWithSummary(

@@ -190,13 +190,12 @@ describe("deriveCustomAccentVars 纯函数派生与 WCAG AA 对比度保障", ()
       path.join(import.meta.dir, "../src/styles.css"),
       "utf8",
     );
-    expect(css).toContain(
-      '.dark [data-slot="switch"][data-checked] [data-slot="switch-thumb"]',
+    const ruleMatch = css.match(
+      /\.dark\s+\[data-slot="switch"\]\[data-checked\]\s+\[data-slot="switch-thumb"\]\s*\{([^}]*)\}/,
     );
-    expect(css).toContain("background: var(--ink-on-accent, #fff);");
-    expect(css).not.toContain(
-      '.dark [data-slot="switch"][data-checked] [data-slot="switch-thumb"] { background: #fff; }',
-    );
+    expect(ruleMatch?.[1]).toBeDefined();
+    expect(ruleMatch?.[1]).toMatch(/background\s*:\s*var\(--ink-on-accent/);
+    expect(ruleMatch?.[1]).not.toMatch(/background\s*:\s*#fff\b/i);
   });
 });
 

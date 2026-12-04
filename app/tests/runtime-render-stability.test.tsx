@@ -8,15 +8,22 @@ import {
 } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { Message } from "@ag-ui/core";
 import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { memo, type ReactNode, useState } from "react";
-import { ModelPicker } from "@/components/agents/model-picker";
+import {
+  ModelPicker,
+  ModelPickerOpenRequestContext,
+} from "@/components/agents/model-picker";
+import { ChatTranscript } from "@/components/channels/chat-transcript";
 import { ComposerDock } from "@/components/channels/composer/dock";
+import { resetDockPrefsCache } from "@/components/channels/composer/dock-prefs";
 import { ThemeProvider, useTheme } from "@/components/theme-provider";
 import {
   ConversationScopeProvider,
   useConversationScope,
 } from "@/lib/chat/conversation-scope";
+import { ToolRendererProvider, useRenderTool } from "@/lib/chat/renderers";
 import {
   flushUiMemory,
   resetUiMemory,
@@ -29,6 +36,7 @@ import {
   useActiveBotId,
   useDeclaredBotId,
 } from "@/lib/conversations/active-bot";
+import { ChatFileTools } from "@/lib/conversations/chat-file-tools";
 import {
   RichUiProvider,
   useRichActions,
@@ -38,6 +46,7 @@ import {
   modelCatalogQueryOptions,
 } from "@/lib/model-selection/queries";
 import { useThreadActivity } from "@/lib/conversations/thread-activity";
+import { CHAT_FILES_MARKER } from "../../shared/chat-files";
 import { settleReactWork } from "./settle-react-work";
 
 /**
@@ -54,6 +63,7 @@ beforeAll(() => {
 
 beforeEach(() => {
   resetUiMemory();
+  resetDockPrefsCache();
   window.localStorage.clear();
 });
 
@@ -391,14 +401,12 @@ test("ComposerDock：双保活会话并发挂载时，分别保存 wide 与 narr
   narrowBox.getBoundingClientRect = () =>
     ({ left: 80, top: 680, right: 520, bottom: 780, width: 440, height: 100, x: 80, y: 680, toJSON: () => ({}) }) as DOMRect;
 
-  // 先在会话 A 保存 wide (dx: 0, w: 680)
   act(() => {
     fireEvent.pointerDown(wideHandle, { button: 0, pointerId: 1, clientX: 900, clientY: 730 });
     fireEvent.pointerMove(wideHandle, { pointerId: 1, clientX: 980, clientY: 730 });
     fireEvent.pointerUp(wideHandle, { pointerId: 1, clientX: 980, clientY: 730 });
   });
 
-  // 再在已保持挂载（持有旧 prefs 快照）的会话 B 保存 narrow (w: 500)
   act(() => {
     fireEvent.pointerDown(narrowHandle, { button: 0, pointerId: 2, clientX: 520, clientY: 730 });
     fireEvent.pointerMove(narrowHandle, { pointerId: 2, clientX: 580, clientY: 730 });
@@ -412,7 +420,6 @@ test("ComposerDock：双保活会话并发挂载时，分别保存 wide 与 narr
   expect(savedAfterBoth.wide?.w).toBe(680);
   expect(savedAfterBoth.narrow?.w).toBe(500);
 
-  // 在会话 B 双击重置 narrow：只清 narrow，保留会话 A 刚写进来的 wide
   act(() => {
     fireEvent.doubleClick(narrowHandle);
   });
@@ -423,7 +430,7 @@ test("ComposerDock：双保活会话并发挂载时，分别保存 wide 与 narr
   expect(savedAfterReset.narrow).toBeUndefined();
 });
 
-test("ComposerDock：localStorage 写入失败时不撤销内存中刚拖拽的新尺寸，恢复可写后正常持久化", () => {
+test("ComposerDock：localStorage 写入失败时不撤销内存中刚拖拽的新尺寸且多标签共享，恢复可写后正常持久化", async () => {
   const storageProto = Object.getPrototypeOf(window.localStorage) as Storage;
   const origSetItem = storageProto.setItem;
   let failPersist = true;
@@ -437,16 +444,39 @@ test("ComposerDock：localStorage 写入失败时不撤销内存中刚拖拽的�
   let view: ReturnType<typeof render> | null = null;
   try {
     view = render(
-      <div className="pane-fail" style={{ position: "relative" }}>
-        <ComposerDock>
-          <div>fail-persist child</div>
-        </ComposerDock>
+      <div>
+        <div className="pane-fail" style={{ position: "relative" }}>
+          <ComposerDock>
+            <div>fail-persist child</div>
+          </ComposerDock>
+        </div>
+        <div className="pane-peer" style={{ position: "relative" }}>
+          <ComposerDock>
+            <div>peer child</div>
+          </ComposerDock>
+        </div>
       </div>,
     );
     const pane = view.container.querySelector(".pane-fail") as HTMLDivElement;
-    const box = view.container.querySelector(".chat-composer-box") as HTMLDivElement;
+    const panePeer = view.container.querySelector(".pane-peer") as HTMLDivElement;
+    const boxes = view.container.querySelectorAll<HTMLDivElement>(".chat-composer-box");
+    const box = boxes[0];
+    const peerBox = boxes[1];
+    if (!box || !peerBox) throw new Error("missing dock boxes");
     const handle = box.querySelector(".chat-dock-e") as HTMLSpanElement;
 
+    const mockRect = (w: number, left = 300) =>
+      ({
+        left,
+        top: 680,
+        right: left + w,
+        bottom: 780,
+        width: w,
+        height: 100,
+        x: left,
+        y: 680,
+        toJSON: () => ({}),
+      }) as DOMRect;
     pane.getBoundingClientRect = () =>
       ({
         left: 0,
@@ -459,18 +489,9 @@ test("ComposerDock：localStorage 写入失败时不撤销内存中刚拖拽的�
         y: 0,
         toJSON: () => ({}),
       }) as DOMRect;
-    box.getBoundingClientRect = () =>
-      ({
-        left: 300,
-        top: 680,
-        right: 900,
-        bottom: 780,
-        width: 600,
-        height: 100,
-        x: 300,
-        y: 680,
-        toJSON: () => ({}),
-      }) as DOMRect;
+    panePeer.getBoundingClientRect = pane.getBoundingClientRect;
+    box.getBoundingClientRect = () => mockRect(600, 300);
+    peerBox.getBoundingClientRect = () => mockRect(600, 300);
 
     act(() => {
       fireEvent.pointerDown(handle, {
@@ -492,27 +513,18 @@ test("ComposerDock：localStorage 写入失败时不撤销内存中刚拖拽的�
     });
     expect(box.style.width).toBe("680px");
 
-    // 触发同步回调，不能因 localStorage 仍为旧值/空值把内存态拽回去
     act(() => {
       fireEvent.click(box);
+      fireEvent.click(peerBox);
       fireEvent(window, new Event("resize"));
     });
-    expect(box.style.width).toBe("680px");
+    await waitFor(() => {
+      expect(box.style.width).toBe("680px");
+      expect(peerBox.style.width).toBe("680px");
+    });
 
-    // 恢复可写并更新 mock box rect 后再拖拽，应正常持久化最新宽度
     failPersist = false;
-    box.getBoundingClientRect = () =>
-      ({
-        left: 260,
-        top: 680,
-        right: 940,
-        bottom: 780,
-        width: 680,
-        height: 100,
-        x: 260,
-        y: 680,
-        toJSON: () => ({}),
-      }) as DOMRect;
+    box.getBoundingClientRect = () => mockRect(680, 260);
     act(() => {
       fireEvent.pointerDown(handle, {
         button: 0,
@@ -542,107 +554,87 @@ test("ComposerDock：localStorage 写入失败时不撤销内存中刚拖拽的�
   }
 });
 
-test("ComposerDock：跨模式写失败恢复后清除全部已落盘覆盖不覆盖外部新值，removeItem 失败重置不回弹", async () => {
+function renderSingleDockHarness() {
+  let paneWidth = 1200;
+  let boxRect = { left: 300, right: 900, width: 600 };
+  const view = render(
+    <div className="pane-cross" style={{ position: "relative" }}>
+      <ComposerDock>
+        <div>cross-mode child</div>
+      </ComposerDock>
+    </div>,
+  );
+  const pane = view.container.querySelector(".pane-cross") as HTMLDivElement;
+  const box = view.container.querySelector(".chat-composer-box") as HTMLDivElement;
+  const handle = box.querySelector(".chat-dock-e") as HTMLSpanElement;
+
+  pane.getBoundingClientRect = () =>
+    ({
+      left: 0,
+      top: 0,
+      right: paneWidth,
+      bottom: 800,
+      width: paneWidth,
+      height: 800,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    }) as DOMRect;
+  box.getBoundingClientRect = () =>
+    ({
+      left: boxRect.left,
+      top: 680,
+      right: boxRect.right,
+      bottom: 780,
+      width: boxRect.width,
+      height: 100,
+      x: boxRect.left,
+      y: 680,
+      toJSON: () => ({}),
+    }) as DOMRect;
+
+  return {
+    view,
+    box,
+    handle,
+    setGeometry(pw: number, rect: { left: number; right: number; width: number }) {
+      paneWidth = pw;
+      boxRect = rect;
+    },
+  };
+}
+
+test("ComposerDock：写失败后切模式恢复可写合并双模式，且外部新值不被过时内存覆盖", async () => {
   const storageProto = Object.getPrototypeOf(window.localStorage) as Storage;
   const origSetItem = storageProto.setItem;
-  const origRemoveItem = storageProto.removeItem;
   let failSet = true;
-  let failRemove = false;
   storageProto.setItem = function setItemMock(key: string, value: string) {
     if (failSet) throw new DOMException("QuotaExceededError");
     return origSetItem.call(this, key, value);
   };
-  storageProto.removeItem = function removeItemMock(key: string) {
-    if (failRemove) throw new DOMException("SecurityError");
-    return origRemoveItem.call(this, key);
-  };
 
   let view: ReturnType<typeof render> | null = null;
   try {
-    let paneWidth = 1200;
-    let boxRect = { left: 300, right: 900, width: 600 };
-    view = render(
-      <div className="pane-cross" style={{ position: "relative" }}>
-        <ComposerDock>
-          <div>cross-mode child</div>
-        </ComposerDock>
-      </div>,
-    );
-    const pane = view.container.querySelector(".pane-cross") as HTMLDivElement;
-    const box = view.container.querySelector(".chat-composer-box") as HTMLDivElement;
-    const handle = box.querySelector(".chat-dock-e") as HTMLSpanElement;
+    const h = renderSingleDockHarness();
+    view = h.view;
 
-    pane.getBoundingClientRect = () =>
-      ({
-        left: 0,
-        top: 0,
-        right: paneWidth,
-        bottom: 800,
-        width: paneWidth,
-        height: 800,
-        x: 0,
-        y: 0,
-        toJSON: () => ({}),
-      }) as DOMRect;
-    box.getBoundingClientRect = () =>
-      ({
-        left: boxRect.left,
-        top: 680,
-        right: boxRect.right,
-        bottom: 780,
-        width: boxRect.width,
-        height: 100,
-        x: boxRect.left,
-        y: 680,
-        toJSON: () => ({}),
-      }) as DOMRect;
-
-    // 1) wide=580 写盘失败：保留内存态
     act(() => {
-      fireEvent.pointerDown(handle, {
-        button: 0,
-        pointerId: 1,
-        clientX: 900,
-        clientY: 730,
-      });
-      fireEvent.pointerMove(handle, {
-        pointerId: 1,
-        clientX: 880,
-        clientY: 730,
-      });
-      fireEvent.pointerUp(handle, {
-        pointerId: 1,
-        clientX: 880,
-        clientY: 730,
-      });
+      fireEvent.pointerDown(h.handle, { button: 0, pointerId: 1, clientX: 900, clientY: 730 });
+      fireEvent.pointerMove(h.handle, { pointerId: 1, clientX: 880, clientY: 730 });
+      fireEvent.pointerUp(h.handle, { pointerId: 1, clientX: 880, clientY: 730 });
     });
-    expect(box.style.width).toBe("580px");
+    expect(h.box.style.width).toBe("580px");
 
-    // 2) 切到 narrow（窗口变窄触发同步重算，wide 不再留在 rectRef）并恢复可写后拖 narrow (440 -> 500)，双模式一并落盘
     failSet = false;
-    paneWidth = 640;
-    boxRect = { left: 80, right: 520, width: 440 };
-    fireEvent.click(box);
+    h.setGeometry(640, { left: 80, right: 520, width: 440 });
+    fireEvent.click(h.box);
     await waitFor(() => {
-      expect(box.style.width).toBe("");
+      expect(h.box.style.width).toBe("");
     });
     act(() => {
-      fireEvent.pointerDown(handle, {
-        button: 0,
-        pointerId: 2,
-        clientX: 520,
-        clientY: 730,
-      });
-      fireEvent.pointerMove(handle, {
-        pointerId: 2,
-        clientX: 580,
-        clientY: 730,
-      });
-      fireEvent.pointerUp(handle, {
-        pointerId: 2,
-        clientX: 580,
-        clientY: 730,
-      });
+      fireEvent.pointerDown(h.handle, { button: 0, pointerId: 2, clientX: 520, clientY: 730 });
+      fireEvent.pointerMove(h.handle, { pointerId: 2, clientX: 580, clientY: 730 });
+      fireEvent.pointerUp(h.handle, { pointerId: 2, clientX: 580, clientY: 730 });
     });
     const afterRecover = JSON.parse(
       window.localStorage.getItem("chisabot.composer-dock") ?? "{}",
@@ -650,7 +642,6 @@ test("ComposerDock：跨模式写失败恢复后清除全部已落盘覆盖不�
     expect(afterRecover.wide?.w).toBe(580);
     expect(afterRecover.narrow?.w).toBe(500);
 
-    // 3) 模拟另一会话把 wide 更新为 650；本组件再操作 narrow 时绝不能把过时 wide=580 写回去
     origSetItem.call(
       window.localStorage,
       "chisabot.composer-dock",
@@ -660,60 +651,69 @@ test("ComposerDock：跨模式写失败恢复后清除全部已落盘覆盖不�
         narrow: { dx: 0, b: 20, w: 500, h: null },
       }),
     );
-    boxRect = { left: 70, right: 570, width: 500 };
+    h.setGeometry(640, { left: 70, right: 570, width: 500 });
     act(() => {
-      fireEvent.pointerDown(handle, {
-        button: 0,
-        pointerId: 3,
-        clientX: 570,
-        clientY: 730,
-      });
-      fireEvent.pointerMove(handle, {
-        pointerId: 3,
-        clientX: 590,
-        clientY: 730,
-      });
-      fireEvent.pointerUp(handle, {
-        pointerId: 3,
-        clientX: 590,
-        clientY: 730,
-      });
+      fireEvent.pointerDown(h.handle, { button: 0, pointerId: 3, clientX: 570, clientY: 730 });
+      fireEvent.pointerMove(h.handle, { pointerId: 3, clientX: 590, clientY: 730 });
+      fireEvent.pointerUp(h.handle, { pointerId: 3, clientX: 590, clientY: 730 });
     });
     const afterExternalUpdate = JSON.parse(
       window.localStorage.getItem("chisabot.composer-dock") ?? "{}",
     ) as { wide?: { w?: number }; narrow?: { w?: number } };
     expect(afterExternalUpdate.wide?.w).toBe(650);
     expect(afterExternalUpdate.narrow?.w).toBe(520);
+  } finally {
+    storageProto.setItem = origSetItem;
+    view?.unmount();
+  }
+});
 
-    // 4) 双击重置时 removeItem 失败：只留 single mode 后清空，内存立刻回落自然定位且同步不复活旧宽框
+test("ComposerDock：removeItem 失败时重置立即生效且不复活旧尺寸，恢复后清除存储", async () => {
+  const storageProto = Object.getPrototypeOf(window.localStorage) as Storage;
+  const origSetItem = storageProto.setItem;
+  const origRemoveItem = storageProto.removeItem;
+  let failRemove = true;
+  storageProto.removeItem = function removeItemMock(key: string) {
+    if (failRemove) throw new DOMException("SecurityError");
+    return origRemoveItem.call(this, key);
+  };
+
+  let view: ReturnType<typeof render> | null = null;
+  try {
     origSetItem.call(
       window.localStorage,
       "chisabot.composer-dock",
       JSON.stringify({ v: 2, narrow: { dx: 0, b: 20, w: 520, h: null } }),
     );
-    failRemove = true;
-    act(() => {
-      fireEvent.doubleClick(handle);
+    const h = renderSingleDockHarness();
+    view = h.view;
+    h.setGeometry(640, { left: 60, right: 580, width: 520 });
+    fireEvent.click(h.box);
+    await waitFor(() => {
+      expect(h.box.style.width).toBe("520px");
     });
-    expect(box.style.width).toBe("");
-    fireEvent.click(box);
+
+    act(() => {
+      fireEvent.doubleClick(h.handle);
+    });
+    expect(h.box.style.width).toBe("");
+    fireEvent.click(h.box);
     await new Promise((resolve) => setTimeout(resolve, 35));
-    expect(box.style.width).toBe("");
+    expect(h.box.style.width).toBe("");
     expect(window.localStorage.getItem("chisabot.composer-dock")).toBeTruthy();
 
     failRemove = false;
     act(() => {
-      fireEvent.doubleClick(handle);
+      fireEvent.doubleClick(h.handle);
     });
     expect(window.localStorage.getItem("chisabot.composer-dock")).toBeNull();
   } finally {
-    storageProto.setItem = origSetItem;
     storageProto.removeItem = origRemoveItem;
     view?.unmount();
   }
 });
 
-test("ModelPicker 专属标记仅挂在主触发器，失败重试按钮不匹配 data-model-picker-trigger", async () => {
+test("ModelPicker 由受控打开请求状态直接打开弹层并消费请求，异常加载态不自动重连", async () => {
   const errClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -737,31 +737,40 @@ test("ModelPicker 专属标记仅挂在主触发器，失败重试按钮不匹�
   });
 
   const originalFetch = globalThis.fetch;
+  let fetchCount = 0;
   globalThis.fetch = Object.assign(
-    (_input: RequestInfo | URL) =>
-      Promise.resolve(
+    (_input: RequestInfo | URL) => {
+      fetchCount += 1;
+      return Promise.resolve(
         new Response(JSON.stringify({ error: "load failed" }), {
           status: 500,
           headers: { "content-type": "application/json" },
         }),
-      ),
+      );
+    },
     { preconnect: originalFetch.preconnect },
   );
 
+  let consumedInError = 0;
+  let consumedInOk = 0;
   let errView: ReturnType<typeof render> | null = null;
   let okView: ReturnType<typeof render> | null = null;
   try {
     errView = render(
       <QueryClientProvider client={errClient}>
-        <ModelPicker agentId="a1" />
+        <ModelPickerOpenRequestContext.Provider
+          value={{ requestId: 1, consume: () => { consumedInError += 1; } }}
+        >
+          <ModelPicker agentId="a1" />
+        </ModelPickerOpenRequestContext.Provider>
       </QueryClientProvider>,
     );
     await waitFor(() => {
-      expect(errView?.container.querySelector("button.model-pill")).not.toBeNull();
+      expect(consumedInError).toBe(1);
     });
-    expect(
-      errView.container.querySelector('button[data-model-picker-trigger="true"]'),
-    ).toBeNull();
+    expect(errView?.container.querySelector("button.model-pill")).not.toBeNull();
+    expect(fetchCount).toBe(1);
+    expect(document.body.querySelector('input[aria-label="搜索模型"]')).toBeNull();
     errView.unmount();
     errView = null;
 
@@ -771,7 +780,7 @@ test("ModelPicker 专属标记仅挂在主触发器，失败重试按钮不匹�
       model: "gpt-5",
       defaultModel: "gpt-5",
       overrideModel: null,
-      canManage: true,
+      canManage: false,
     });
     okClient.setQueryData(catalogKey, {
       source: "magpie",
@@ -780,21 +789,190 @@ test("ModelPicker 专属标记仅挂在主触发器，失败重试按钮不匹�
       models: [{ id: "gpt-5", label: "GPT 5", provider: "openai" }],
       providers: [],
     });
-    okView = render(
+
+    let discardedReadOnly = 0;
+    const roView = render(
       <QueryClientProvider client={okClient}>
-        <ModelPicker agentId="a1" />
+        <ModelPickerOpenRequestContext.Provider
+          value={{
+            requestId: 1,
+            consume: () => {
+              discardedReadOnly += 1;
+            },
+          }}
+        >
+          <ModelPicker agentId="a1" />
+        </ModelPickerOpenRequestContext.Provider>
       </QueryClientProvider>,
     );
-    const trigger = okView.container.querySelector<HTMLButtonElement>(
-      'button[data-model-picker-trigger="true"]',
-    );
-    expect(trigger).not.toBeNull();
-    expect(trigger?.disabled).toBe(false);
+    await waitFor(() => {
+      expect(discardedReadOnly).toBe(1);
+    });
+    expect(document.body.querySelector('input[aria-label="搜索模型"]')).toBeNull();
+    roView.unmount();
+
+    okClient.setQueryData(modelKey, {
+      agentId: "a1",
+      available: true,
+      model: "gpt-5",
+      defaultModel: "gpt-5",
+      overrideModel: null,
+      canManage: true,
+    });
+
+    function Harness() {
+      const [requestId, setRequestId] = useState(0);
+      return (
+        <QueryClientProvider client={okClient}>
+          <button
+            data-testid="trigger-request"
+            onClick={() => setRequestId((n) => n + 1)}
+            type="button"
+          >
+            open
+          </button>
+          <ModelPickerOpenRequestContext.Provider
+            value={{
+              requestId,
+              consume: () => {
+                consumedInOk += 1;
+                setRequestId(0);
+              },
+            }}
+          >
+            <ModelPicker agentId="a1" />
+          </ModelPickerOpenRequestContext.Provider>
+        </QueryClientProvider>
+      );
+    }
+
+    okView = render(<Harness />);
+    expect(document.body.querySelector('input[aria-label="搜索模型"]')).toBeNull();
+
+    fireEvent.click(okView.getByTestId("trigger-request"));
+    await waitFor(() => {
+      expect(
+        document.body.querySelector('input[aria-label="搜索模型"]'),
+      ).not.toBeNull();
+    });
+    expect(consumedInOk).toBe(1);
   } finally {
     globalThis.fetch = originalFetch;
     errView?.unmount();
     okView?.unmount();
     errClient.clear();
     okClient.clear();
+  }
+});
+
+test("ChatTranscript 破图恢复后父级连续重渲不再生成新 Set 击穿工具行 memo", async () => {
+  let toolRenderCount = 0;
+  const renderSpy = () => {
+    toolRenderCount += 1;
+    return <span data-testid="spy-tool">done</span>;
+  };
+  function SpyToolRegistrar() {
+    useRenderTool({ name: "file_share_perf_spy", render: renderSpy });
+    return null;
+  }
+
+  const toolResult = `${CHAT_FILES_MARKER}${JSON.stringify([
+    {
+      id: "cf_stable",
+      name: "stable.png",
+      mimeType: "image/png",
+      size: 2048,
+      kind: "shared",
+      url: "/api/chat-files/cf_stable",
+      workspacePath: "stable.png",
+      createdAt: "2026-12-03T12:00:00Z",
+    },
+    {
+      id: "cf_broken",
+      name: "broken.png",
+      mimeType: "image/png",
+      size: 2048,
+      kind: "shared",
+      url: "/api/chat-files/cf_broken",
+      workspacePath: "broken.png",
+      createdAt: "2026-12-03T12:00:00Z",
+    },
+  ])}`;
+  const messages: Message[] = [
+    { id: "u1", role: "user", content: "看图" },
+    {
+      id: "a1",
+      role: "assistant",
+      content: "",
+      toolCalls: [
+        {
+          id: "tc_spy",
+          type: "function",
+          function: { name: "file_share", arguments: "{}" },
+        },
+        {
+          id: "tc_other",
+          type: "function",
+          function: { name: "file_share_perf_spy", arguments: "{}" },
+        },
+      ],
+    } as unknown as Message,
+    { id: "t1", role: "tool", toolCallId: "tc_spy", content: toolResult },
+    { id: "t2", role: "tool", toolCallId: "tc_other", content: "ok" },
+    {
+      id: "a2",
+      role: "assistant",
+      content: "![破图](/api/chat-files/cf_broken)\n![好图](/api/chat-files/cf_stable)",
+    },
+  ];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = Object.assign(
+    () => Promise.resolve(new Response(null, { status: 200 })),
+    { preconnect: originalFetch.preconnect },
+  );
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+
+  function Wrapper({ tick }: { tick: number }) {
+    return (
+      <QueryClientProvider client={queryClient}>
+        <ActiveBotProvider>
+          <ToolRendererProvider>
+            <ChatFileTools />
+            <SpyToolRegistrar />
+            <div data-tick={tick}>
+              <ChatTranscript
+                commandNames={tick > 0 ? `tick-${tick}` : undefined}
+                messages={messages}
+              />
+            </div>
+          </ToolRendererProvider>
+        </ActiveBotProvider>
+      </QueryClientProvider>
+    );
+  }
+
+  let view: ReturnType<typeof render> | null = null;
+  try {
+    view = render(<Wrapper tick={0} />);
+    const brokenImg = view.container.querySelector(
+      'img[src^="/api/chat-files/cf_broken"]',
+    );
+    if (!brokenImg) throw new Error("expected broken img element");
+    fireEvent.error(brokenImg);
+    await waitFor(() => {
+      expect(view?.queryByLabelText("下载 broken.png")).toBeTruthy();
+    });
+
+    const settledRenders = toolRenderCount;
+    for (let tick = 1; tick <= 4; tick++) {
+      view.rerender(<Wrapper tick={tick} />);
+    }
+    expect(toolRenderCount).toBe(settledRenders);
+  } finally {
+    globalThis.fetch = originalFetch;
+    view?.unmount();
+    queryClient.clear();
   }
 });

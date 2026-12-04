@@ -14,29 +14,18 @@ import {
   applyDockDrag,
   DOCK_MIN_H,
   type DockDir,
-  type DockPrefsV2,
   type DockRect,
   dockModeForPane,
   dockRectToEntry,
-  parseDockPrefs,
   resolveDockRect,
 } from "./dock-geometry";
-
-const STORAGE_KEY = "chisabot.composer-dock";
+import {
+  readDockPrefs,
+  resetDockModePref,
+  saveDockModePref,
+} from "./dock-prefs";
 
 const DIRS: readonly DockDir[] = ["n", "e", "s", "w", "ne", "nw", "se", "sw"];
-
-type LocalModeOverride =
-  | { kind: "set"; entry: NonNullable<DockPrefsV2["wide"]> }
-  | { kind: "reset" };
-
-function readDockPrefs(): DockPrefsV2 {
-  try {
-    return parseDockPrefs(window.localStorage.getItem(STORAGE_KEY));
-  } catch {
-    return { v: 2 };
-  }
-}
 
 function paneOf(box: HTMLElement | null): HTMLElement | null {
   return (
@@ -89,23 +78,6 @@ export function ComposerDock({
   children: ReactNode;
 }) {
   const boxRef = useRef<HTMLDivElement | null>(null);
-  const prefsRef = useRef<DockPrefsV2>(readDockPrefs());
-  const localOverridesRef = useRef<
-    Partial<Record<"wide" | "narrow", LocalModeOverride>>
-  >({});
-  const resolveLatestPrefs = useCallback((): DockPrefsV2 => {
-    const stored = readDockPrefs();
-    const overrides = localOverridesRef.current;
-    if (!overrides.wide && !overrides.narrow) return stored;
-    const merged: DockPrefsV2 = { ...stored, v: 2 };
-    for (const mode of ["wide", "narrow"] as const) {
-      const ov = overrides[mode];
-      if (!ov) continue;
-      if (ov.kind === "set") merged[mode] = ov.entry;
-      else delete merged[mode];
-    }
-    return merged;
-  }, []);
   const [rect, setRect] = useState<DockRect | null>(null);
   const rectRef = useRef(rect);
   rectRef.current = rect;
@@ -114,6 +86,8 @@ export function ComposerDock({
   const pillRef = useRef(pill);
   pillRef.current = pill;
   const coarse = useCoarsePointer();
+  const coarseRef = useRef(coarse);
+  coarseRef.current = coarse;
   const simpleMode = useSimpleMode();
   const simpleModeRef = useRef(simpleMode);
   simpleModeRef.current = simpleMode;
@@ -289,36 +263,37 @@ export function ComposerDock({
 
     let ro: ResizeObserver | null = null;
 
+    const syncDockedRect = () => {
+      const p = pane.getBoundingClientRect();
+      if (p.width <= 0 || p.height <= 0) return;
+      const contentH =
+        Math.ceil(box.getBoundingClientRect().height) || DOCK_MIN_H;
+      const next = resolveDockRect(
+        readDockPrefs(),
+        { w: p.width, h: p.height },
+        contentH,
+      );
+      const prev = rectRef.current;
+      const changed =
+        (next === null) !== (prev === null) ||
+        (next !== null &&
+          prev !== null &&
+          (next.x !== prev.x ||
+            next.b !== prev.b ||
+            next.w !== prev.w ||
+            next.h !== prev.h));
+      if (changed) {
+        rectRef.current = next;
+        applyDockStyle(box, next, pillRef.current);
+        setRect(next);
+      }
+    };
+
     const runSync = (_clamp: boolean) => {
       syncPill();
       observeContent(ro);
-      if (!drag.current && !simpleModeRef.current && !coarse) {
-        const p = pane.getBoundingClientRect();
-        if (p.width > 0 && p.height > 0) {
-          const latestPrefs = resolveLatestPrefs();
-          prefsRef.current = latestPrefs;
-          const contentH =
-            Math.ceil(box.getBoundingClientRect().height) || DOCK_MIN_H;
-          const next = resolveDockRect(
-            latestPrefs,
-            { w: p.width, h: p.height },
-            contentH,
-          );
-          const prev = rectRef.current;
-          const changed =
-            (next === null) !== (prev === null) ||
-            (next !== null &&
-              prev !== null &&
-              (next.x !== prev.x ||
-                next.b !== prev.b ||
-                next.w !== prev.w ||
-                next.h !== prev.h));
-          if (changed) {
-            rectRef.current = next;
-            applyDockStyle(box, next, pillRef.current);
-            setRect(next);
-          }
-        }
+      if (!drag.current && !simpleModeRef.current && !coarseRef.current) {
+        syncDockedRect();
       }
       syncInset();
     };
@@ -415,13 +390,11 @@ export function ComposerDock({
       if (box) applyDockStyle(box, null, pillRef.current);
     } else if (box && pane && !coarse) {
       const p = pane.getBoundingClientRect();
-      const latestPrefs = resolveLatestPrefs();
-      prefsRef.current = latestPrefs;
       const contentH =
         Math.ceil(box.getBoundingClientRect().height) || DOCK_MIN_H;
       const next =
         p.width > 0 && p.height > 0
-          ? resolveDockRect(latestPrefs, { w: p.width, h: p.height }, contentH)
+          ? resolveDockRect(readDockPrefs(), { w: p.width, h: p.height }, contentH)
           : null;
       rectRef.current = next;
       setRect(next);
@@ -496,63 +469,25 @@ export function ComposerDock({
       if (d.moved) {
         const mode = dockModeForPane(d.paneW);
         const nextEntry = dockRectToEntry(d.current, d.paneW);
-        const latestPrefs = resolveLatestPrefs();
-        const nextPrefs: DockPrefsV2 = {
-          ...latestPrefs,
-          v: 2,
-          [mode]: nextEntry,
-        };
-        prefsRef.current = nextPrefs;
+        saveDockModePref(mode, nextEntry);
         rectRef.current = d.current;
         setRect(d.current);
-        try {
-          window.localStorage.setItem(STORAGE_KEY, JSON.stringify(nextPrefs));
-          // nextPrefs 已包含完整合并后的双模式状态，落盘成功即可整体清零未持久化覆盖。
-          localOverridesRef.current = {};
-        } catch {
-          // 存储不可用只保留当前会话内存态，避免下次同步用旧存储撤销本次拖拽。
-          localOverridesRef.current[mode] = { kind: "set", entry: nextEntry };
-        }
       }
     },
-    [resolveLatestPrefs],
+    [],
   );
 
   const resetDock = useCallback(() => {
     const box = boxRef.current;
     const pane = paneOf(box);
     const paneW = pane?.getBoundingClientRect().width ?? 0;
-    const latestPrefs = resolveLatestPrefs();
-    let nextPrefs: DockPrefsV2 = { v: 2 };
     const mode = paneW > 0 ? dockModeForPane(paneW) : null;
-    if (mode) {
-      const otherMode = mode === "wide" ? "narrow" : "wide";
-      const preserved = latestPrefs[otherMode];
-      nextPrefs = preserved ? { v: 2, [otherMode]: preserved } : { v: 2 };
-    }
-    prefsRef.current = nextPrefs;
+    resetDockModePref(mode);
     rectRef.current = null;
     setRect(null);
     if (box) applyDockStyle(box, null, pillRef.current);
     scheduleSyncRef.current();
-    try {
-      if (nextPrefs.wide || nextPrefs.narrow) {
-        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(nextPrefs));
-      } else {
-        window.localStorage.removeItem(STORAGE_KEY);
-      }
-      localOverridesRef.current = {};
-    } catch {
-      if (mode) {
-        localOverridesRef.current[mode] = { kind: "reset" };
-      } else {
-        localOverridesRef.current = {
-          wide: { kind: "reset" },
-          narrow: { kind: "reset" },
-        };
-      }
-    }
-  }, [resolveLatestPrefs]);
+  }, []);
 
   const docked = rect !== null && !coarse && !simpleMode;
   const effectiveH = pill ? null : (rect?.h ?? null);

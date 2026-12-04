@@ -11,7 +11,7 @@ import {
   Outlet,
   RouterProvider,
 } from "@tanstack/react-router";
-import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { AccountMenu } from "@/components/layout/account-menu";
 import { ClientUpdateSection } from "@/components/settings/client-update-section";
 import { TaskCenterProvider } from "@/components/task-center/task-center-provider";
@@ -20,7 +20,7 @@ import { approvalInboxOptions } from "@/lib/approvals";
 import { authKeys } from "@/lib/auth/keys";
 import { ClientError, client } from "@/lib/client";
 import { recentConfirmationsQueryOptions } from "@/lib/confirmations";
-import type { PcBridge, PcLocalState } from "@/lib/pc-bridge";
+import type { PcBridge, PcLocalState, PcUpdateState } from "@/lib/pc-bridge";
 import {
   formatAccountVersionLabel,
   recordServedVersion,
@@ -397,4 +397,96 @@ test("ClientUpdateSection opens the update progress window while downloading", a
   await waitFor(() => {
     expect(openedProgress).toBe(1);
   });
+});
+
+test("ClientUpdateSection updates live download bytes and speed via onUpdateProgress without state:changed", async () => {
+  setBundledPcVersionForTest("0.1.179");
+  let emitProgress: ((update: Partial<PcUpdateState>) => void) | null = null;
+  const localState: PcLocalState = {
+    version: "0.1.179",
+    platform: "win32",
+    hostname: "dev-pc",
+    serverUrl: `http://127.0.0.1:${serverPort}`,
+    deviceId: "dev-1",
+    agentState: "online",
+    statusText: "在线",
+    tokenProtected: true,
+    localPaused: false,
+    forceLocalApproval: false,
+    autoStart: true,
+    startHidden: false,
+    autoUpdate: true,
+    update: {
+      supported: true,
+      status: "downloading",
+      version: "0.1.180",
+      percent: 0,
+      signing: true,
+    },
+  };
+  (window as { chisabotPC?: PcBridge }).chisabotPC = {
+    state: async () => localState,
+    setLocal: async () => localState,
+    pickFolders: async () => [],
+    logout: async () => true,
+    onChange: () => () => {},
+    onUpdateProgress: (cb) => {
+      emitProgress = cb;
+      return () => {
+        emitProgress = null;
+      };
+    },
+  };
+
+  const queryClient = new QueryClient({
+    defaultOptions: {
+      queries: { retry: false, staleTime: Number.POSITIVE_INFINITY },
+    },
+  });
+  queryClient.setQueryData(["app-version"], {
+    version: "0.1.180",
+    buildId: "srv-0.1.180",
+  });
+
+  const rootRoute = createRootRoute({
+    component: () => (
+      <QueryClientProvider client={queryClient}>
+        <ClientUpdateSection />
+      </QueryClientProvider>
+    ),
+  });
+  const router = createRouter({
+    routeTree: rootRoute,
+    history: createMemoryHistory({ initialEntries: ["/"] }),
+  });
+  await router.load();
+  const view = render(<RouterProvider router={router} />);
+
+  expect(await view.findByText(/正在后台下载 0%/)).toBeTruthy();
+
+  act(() => {
+    emitProgress?.(null as never);
+    emitProgress?.({
+      status: "downloading",
+      connecting: true,
+      percent: 0,
+    });
+  });
+
+  expect(await view.findByText(/正在连接下载…/)).toBeTruthy();
+
+  act(() => {
+    emitProgress?.({
+      status: "downloading",
+      connecting: false,
+      percent: 42,
+      transferred: 21 * 1024 * 1024,
+      total: 50 * 1024 * 1024,
+      bytesPerSecond: 3.5 * 1024 * 1024,
+    });
+  });
+
+  expect(
+    await view.findByText(/正在后台下载 42%（21\.0 \/ 50\.0 MB，3\.5 MB\/s）/),
+  ).toBeTruthy();
 });

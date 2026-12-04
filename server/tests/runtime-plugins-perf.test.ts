@@ -732,7 +732,6 @@ describe("channels/events accountSignal real-time delivery & routing", () => {
     const u1Frames: string[] = [];
     const u2Frames: string[] = [];
 
-    // Zero connected members -> no-op, never throws
     hub.deliverAccountSignal?.("u-offline", { confirmationsChanged: true });
 
     const detach1 = hub.register("u1", (p) => u1Frames.push(p));
@@ -747,7 +746,6 @@ describe("channels/events accountSignal real-time delivery & routing", () => {
     ]);
     expect(u2Frames).toEqual([]);
 
-    // dispatchChannelActivityPayload routes accountSignal envelopes while preserving normal activity events
     dispatchChannelActivityPayload(
       hub,
       JSON.stringify({
@@ -790,7 +788,6 @@ describe("channels/events accountSignal real-time delivery & routing", () => {
     await publishChannelAccountSignal(
       async (topic, payload) => {
         notified.push({ topic, payload });
-        // Simulate PG LISTEN fanout across instances
         dispatchChannelActivityPayload(hub, payload);
       },
       hub,
@@ -808,7 +805,6 @@ describe("channels/events accountSignal real-time delivery & routing", () => {
     ]);
     expect(u1Frames).toEqual([JSON.stringify({ workersChanged: true })]);
 
-    // When NOTIFY fails (e.g. disconnected DB), fall back to direct local hub delivery once
     await publishChannelAccountSignal(
       async () => {
         throw new Error("pg notify failed");
