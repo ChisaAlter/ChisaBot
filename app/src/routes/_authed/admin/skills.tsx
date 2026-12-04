@@ -8,16 +8,9 @@ import {
   PageRows,
   PageSection,
   PageShell, PageSkeleton } from "@/components/layout/page-shell";
+import { SettingsDialog } from "@/components/settings/settings-primitives";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogBody,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { confirmDialog } from "@/components/ui/confirm";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import {
@@ -30,6 +23,7 @@ import {
   ItemTitle,
 } from "@/components/ui/item";
 import { Separator } from "@/components/ui/separator";
+import { ErrorCard } from "@/components/ui/skyglass";
 import { Textarea } from "@/components/ui/textarea";
 import { useBotNames } from "@/lib/agents/bot-names";
 import { agentListQueryOptions } from "@/lib/agents/queries";
@@ -90,10 +84,32 @@ function RouteComponent() {
   }));
   const skills = plugins.data?.skills ?? [];
 
+  const dirty = Boolean(
+    draft.slug || draft.title || draft.summary || draft.instructions,
+  );
+
+  async function confirmRemove(slug: string, title: string) {
+    const ok = await confirmDialog({
+      title: `移除共享技能「${title || slug}」？`,
+      description: "移除后，所有人将无法再通过 / 调用这个共享技能。",
+      confirmLabel: "移除",
+      destructive: true,
+    });
+    if (!ok) return;
+    removeSkill.mutate(slug);
+  }
+
   return (
     <PageShell
       action={
-        <Button onClick={() => setWriting(true)} type="button">
+        <Button
+          onClick={() => {
+            setDraft(EMPTY_DRAFT);
+            setError(null);
+            setWriting(true);
+          }}
+          type="button"
+        >
           <IconPlus />
           {"编写技能"}
         </Button>
@@ -105,9 +121,20 @@ function RouteComponent() {
       title={"共享技能管理"}
     >
       {error ? (
-        <p className="text-destructive text-sm" role="alert">
-          {error}
-        </p>
+        <ErrorCard
+          action={
+            <Button
+              className="mt-2"
+              onClick={() => setError(null)}
+              size="sm"
+              variant="outline"
+            >
+              {"关闭"}
+            </Button>
+          }
+          description={error}
+          title="操作未能完成"
+        />
       ) : null}
 
       <PageSection
@@ -115,10 +142,27 @@ function RouteComponent() {
         title={"已安装"}
       >
         {/* A read that failed says so; `isPending` goes false on it too, and it is not "none". */}
-        {plugins.isPending ? <PageSkeleton /> : !plugins.data ? (
-          <p className="mt-4 text-destructive text-sm" role="alert">
-            {"无法加载技能。"}
-          </p>
+        {plugins.isPending ? (
+          <PageSkeleton />
+        ) : !plugins.data ? (
+          <ErrorCard
+            action={
+              <Button
+                className="mt-2"
+                onClick={() => void plugins.refetch()}
+                size="sm"
+                variant="outline"
+              >
+                {"重试"}
+              </Button>
+            }
+            description={
+              plugins.error instanceof Error
+                ? plugins.error.message
+                : "无法加载技能。"
+            }
+            title="共享技能暂时无法读取"
+          />
         ) : skills.length === 0 ? (
           <PageEmpty>{"暂无技能。"}</PageEmpty>
         ) : (
@@ -166,7 +210,9 @@ function RouteComponent() {
                   </ItemContent>
                   <ItemActions>
                     <Button
-                      onClick={() => removeSkill.mutate(skill.slug)}
+                      onClick={() =>
+                        void confirmRemove(skill.slug, skill.title)
+                      }
                       size="sm"
                       type="button"
                       variant="ghost"
@@ -182,18 +228,60 @@ function RouteComponent() {
         )}
       </PageSection>
 
-      <Dialog onOpenChange={setWriting} open={writing}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{"为部署编写技能"}</DialogTitle>
-            <DialogDescription>
-              {
-                "slug 是人斜杠后输入的内容，指令在输入时添加到运行中。这里每个人都可以使用它，您决定哪些机器人可以使用它。"
+      <SettingsDialog
+        description={
+          "slug 是人斜杠后输入的内容，指令在输入时添加到运行中。这里每个人都可以使用它，您决定哪些机器人可以使用它。"
+        }
+        dirty={dirty}
+        error={error}
+        footer={
+          <>
+            <Button
+              onClick={() => {
+                setWriting(false);
+                setDraft(EMPTY_DRAFT);
+                setError(null);
+              }}
+              size="sm"
+              type="button"
+              variant="ghost"
+            >
+              {"取消"}
+            </Button>
+            <Button
+              disabled={
+                !(draft.slug && draft.title && draft.instructions) ||
+                saveSkill.isPending
               }
-            </DialogDescription>
-          </DialogHeader>
-          <DialogBody className="mt-4">
-            <FieldGroup>
+              size="sm"
+              type="submit"
+            >
+              {saveSkill.isPending ? "安装中…" : "安装技能"}
+            </Button>
+          </>
+        }
+        onOpenChange={(open) => {
+          setWriting(open);
+          if (!open) {
+            setDraft(EMPTY_DRAFT);
+            setError(null);
+          }
+        }}
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (
+            !(draft.slug && draft.title && draft.instructions) ||
+            saveSkill.isPending
+          )
+            return;
+          // Admin-authored skills are the deployment's; a person's own are made elsewhere.
+          // 只有保存成功才清空草稿、关窗（失败时整篇指令必须留下来）。
+          saveSkill.mutate({ ...draft, global: true });
+        }}
+        open={writing}
+        title={"为部署编写技能"}
+      >
+        <FieldGroup>
               <Field>
                 <FieldLabel htmlFor="skill-slug">{"标识名"}</FieldLabel>
                 <Input
@@ -252,25 +340,7 @@ function RouteComponent() {
                 />
               </Field>
             </FieldGroup>
-          </DialogBody>
-          <DialogFooter className="mt-4">
-            <Button onClick={() => setWriting(false)} size="sm" variant="ghost">
-              {"取消"}
-            </Button>
-            <Button
-              disabled={!(draft.slug && draft.title && draft.instructions)}
-              onClick={() => {
-                // Admin-authored skills are the deployment's; a person's own are made elsewhere.
-                // 只有保存成功才清空草稿、关窗（失败时整篇指令必须留下来）。
-                saveSkill.mutate({ ...draft, global: true });
-              }}
-              size="sm"
-            >
-              {"安装技能"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      </SettingsDialog>
     </PageShell>
   );
 }

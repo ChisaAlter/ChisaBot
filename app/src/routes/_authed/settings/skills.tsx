@@ -11,19 +11,25 @@ import {
   IconWand,
 } from "@tabler/icons-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useState } from "react";
+import {
+  createFileRoute,
+  Link,
+  useNavigate,
+  useSearch,
+} from "@tanstack/react-router";
+import { useRef, useState } from "react";
 import {
   PageEmpty,
+  PageRows,
   PageSection,
   PageShell,
   PageSkeleton,
 } from "@/components/layout/page-shell";
 import { SearchBox } from "@/components/memory/memory-notes";
+import { StatusPill } from "@/components/settings/settings-primitives";
 import { SkillVersionsPanel } from "@/components/skills/skill-versions-panel";
 import { useAsyncAction } from "@/components/ui/async-action";
-import { Button, T } from "@/components/ui/button";
-import { ContentEnter } from "@/components/ui/motion-primitives";
+import { Button } from "@/components/ui/button";
 import { confirmDialog } from "@/components/ui/confirm";
 import {
   Dialog,
@@ -41,8 +47,24 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import {
+  Field,
+  FieldDescription,
+  FieldGroup,
+  FieldLabel,
+} from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { Card, ErrorCard, ListRow, Toolbar } from "@/components/ui/skyglass";
+import {
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemDescription,
+  ItemMedia,
+  ItemTitle,
+} from "@/components/ui/item";
+import { ContentEnter } from "@/components/ui/motion-primitives";
+import { Separator } from "@/components/ui/separator";
+import { ErrorCard, Toolbar } from "@/components/ui/skyglass";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
@@ -69,7 +91,22 @@ import {
 import { formDirty } from "@/lib/unsaved";
 import { cn } from "@/lib/utils";
 
+type SkillsSearch = {
+  new?: boolean;
+  edit?: string;
+};
+
+function validateSkillsSearch(search: Record<string, unknown>): SkillsSearch {
+  const out: SkillsSearch = {};
+  if (typeof search.new === "boolean") out.new = search.new;
+  if (typeof search.edit === "string" && search.edit.trim()) {
+    out.edit = search.edit.trim();
+  }
+  return out;
+}
+
 export const Route = createFileRoute("/_authed/settings/skills")({
+  validateSearch: validateSkillsSearch,
   component: SkillsPage,
 });
 
@@ -81,6 +118,7 @@ const SLUG = SKILL_SLUG;
 function SkillsPage() {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  const search = useSearch({ strict: false }) as SkillsSearch;
   const list = useQuery(chisaSkillsQueryOptions());
   const hub = useQuery(chisaSkillHubQueryOptions());
   const isAdmin = useQuery(currentUserQueryOptions()).data?.role === "admin";
@@ -92,6 +130,32 @@ function SkillsPage() {
   }>({ open: false, skill: null });
   const [importOpen, setImportOpen] = useState(false);
   const [installingSlug, setInstallingSlug] = useState<string | null>(null);
+  const handledSearch = useRef<string | null>(null);
+  useExternalConnection(
+    search.edit && list.data
+      ? `edit:${search.edit}:${objectConnectionKey(list.data)}:${objectConnectionKey(navigate)}`
+      : search.new
+        ? `new:${objectConnectionKey(navigate)}`
+        : false,
+    () => {
+      if (search.edit && list.data) {
+        const key = `edit:${search.edit}`;
+        if (handledSearch.current === key) return;
+        const found = list.data.find((item) => item.slug === search.edit);
+        if (found) {
+          handledSearch.current = key;
+          setDialog({ open: true, skill: found });
+          void navigate({ to: "/settings/skills", search: {}, replace: true });
+        }
+        return;
+      }
+      if (search.new && handledSearch.current !== "new") {
+        handledSearch.current = "new";
+        setDialog({ open: true, skill: null });
+        void navigate({ to: "/settings/skills", search: {}, replace: true });
+      }
+    },
+  );
   const q = query.trim().toLocaleLowerCase();
   const skills = (list.data ?? []).filter(
     (skill) =>
@@ -180,53 +244,54 @@ function SkillsPage() {
       }
     });
   }
-  const row = (skill: ChisaSkill) => (
-    <div className="im-row" key={skill.slug}>
-      <button
-        className="im-row-main"
-        onClick={() => setDialog({ open: true, skill })}
-        type="button"
-      >
-        <ListRow
-          icon={
-            <span className={cn("mem-ico", !skill.mine && "is-note")}>
-              {skill.mine ? (
-                <IconSparkles className="size-5" />
-              ) : (
-                <IconUsers className="size-5" />
-              )}
-            </span>
-          }
-          sub={
-            <>
-              {skill.summary ? (
-                <span className="mem-body">{skill.summary}</span>
-              ) : null}
-              <span className="device-row-meta">
-                <span className="skill-slug">{`/${skill.slug}`}</span>
-                {skill.mine ? null : (
-                  <span className="device-cap-chip">
-                    <T>{isAdmin ? "全局共享 · 管理员可改" : "共享 · 只读"}</T>
-                  </span>
-                )}
-                {skill.requiresTools?.length ? (
-                  <span className="device-cap-chip">{`依赖 ${skill.requiresTools.length} 个工具`}</span>
-                ) : null}
-                {skill.fileCount ? (
-                  <span className="device-cap-chip">{`${skill.fileCount} 个附属文件`}</span>
-                ) : null}
-              </span>
-            </>
-          }
-          title={skill.title}
-        />
-      </button>
-      <div className="flex shrink-0 items-center gap-1.5">
+  const renderSkillRow = (skill: ChisaSkill) => (
+    <Item size="sm">
+      <ItemMedia variant="icon">
+        {skill.mine ? (
+          <IconSparkles className="size-4" />
+        ) : (
+          <IconUsers className="size-4" />
+        )}
+      </ItemMedia>
+      <ItemContent>
+        <button
+          className="block w-full rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          onClick={() => setDialog({ open: true, skill })}
+          type="button"
+        >
+          <ItemTitle className="flex flex-wrap items-center gap-2">
+            <span>{skill.title}</span>
+            <StatusPill tone="neutral">{`/${skill.slug}`}</StatusPill>
+            {skill.mine ? null : (
+              <StatusPill tone="accent">
+                {isAdmin ? "全局共享 · 管理员可改" : "共享 · 只读"}
+              </StatusPill>
+            )}
+            {skill.requiresTools?.length ? (
+              <StatusPill tone="neutral">
+                {`依赖 ${skill.requiresTools.length} 个工具`}
+              </StatusPill>
+            ) : null}
+            {skill.fileCount ? (
+              <StatusPill tone="neutral">
+                {`${skill.fileCount} 个附属文件`}
+              </StatusPill>
+            ) : null}
+          </ItemTitle>
+          {skill.summary ? (
+            <ItemDescription className="line-clamp-2">
+              {skill.summary}
+            </ItemDescription>
+          ) : null}
+        </button>
+      </ItemContent>
+      <ItemActions className="shrink-0">
         <Button
           data-testid={`skill-use-${skill.slug}`}
           onClick={() => openSkillInChat(skill)}
           size="sm"
           title={`去对话里调用 /${skill.slug}`}
+          type="button"
           variant="ghost"
         >
           <IconMessageCircle className="size-3.5" />
@@ -236,11 +301,12 @@ function SkillsPage() {
           <DropdownMenu>
             <DropdownMenuTrigger
               render={
-                <button
+                <Button
                   aria-label={`「${skill.title}」的更多操作`}
-                  className="device-row-more"
+                  size="icon-sm"
                   title={"更多操作"}
                   type="button"
+                  variant="ghost"
                 />
               }
             >
@@ -268,8 +334,8 @@ function SkillsPage() {
             </DropdownMenuContent>
           </DropdownMenu>
         ) : null}
-      </div>
-    </div>
+      </ItemActions>
+    </Item>
   );
 
   const hubSection = hub.data?.length ? (
@@ -304,71 +370,71 @@ function SkillsPage() {
       settingItem="skills.curated-hub"
       title={`✨ 精选技能库（一键安装） · ${hub.data.length}`}
     >
-      <Card className="mem-card" data-testid="skill-hub-card">
-        {hub.data.map((item) => {
+      <PageRows data-testid="skill-hub-card">
+        {hub.data.map((item, index) => {
           const isInstalled = installedSlugs.has(item.slug) || item.installed;
           const existing = (list.data ?? []).find((s) => s.slug === item.slug);
           return (
-            <div className="im-row" key={item.slug}>
-              <div className="im-row-main is-static">
-                <ListRow
-                  icon={
-                    <span className="mem-ico">
-                      <IconSparkles className="size-5" />
-                    </span>
-                  }
-                  sub={
+            <div key={item.slug}>
+              {index > 0 ? <Separator /> : null}
+              <Item size="sm">
+                <ItemMedia variant="icon">
+                  <IconSparkles className="size-4" />
+                </ItemMedia>
+                <ItemContent>
+                  <ItemTitle className="flex flex-wrap items-center gap-2">
+                    <span>{item.title}</span>
+                    <StatusPill tone="neutral">{`/${item.slug}`}</StatusPill>
+                    <StatusPill tone="neutral">{item.category}</StatusPill>
+                  </ItemTitle>
+                  <ItemDescription className="line-clamp-2">
+                    {item.summary}
+                  </ItemDescription>
+                </ItemContent>
+                <ItemActions className="shrink-0">
+                  {isInstalled ? (
                     <>
-                      <span className="mem-body">{item.summary}</span>
-                      <span className="device-row-meta">
-                        <span className="skill-slug">{`/${item.slug}`}</span>
-                        <span className="device-cap-chip">{item.category}</span>
-                      </span>
+                      <Button
+                        data-testid={`skill-hub-use-${item.slug}`}
+                        onClick={() => openSkillInChat(item)}
+                        size="sm"
+                        type="button"
+                        variant="outline"
+                      >
+                        <IconMessageCircle className="size-3.5" />
+                        {"去对话使用"}
+                      </Button>
+                      <Button
+                        data-testid={`skill-hub-installed-${item.slug}`}
+                        onClick={() =>
+                          existing && setDialog({ open: true, skill: existing })
+                        }
+                        size="sm"
+                        type="button"
+                        variant="ghost"
+                      >
+                        <IconCheck className="mr-1 size-3.5 text-emerald-500" />
+                        {"已安装 · 查看"}
+                      </Button>
                     </>
-                  }
-                  title={item.title}
-                />
-              </div>
-              <div className="flex shrink-0 items-center gap-2">
-                {isInstalled ? (
-                  <>
+                  ) : (
                     <Button
-                      data-testid={`skill-hub-use-${item.slug}`}
-                      onClick={() => openSkillInChat(item)}
+                      data-testid={`skill-hub-install-${item.slug}`}
+                      disabled={installingSlug === item.slug}
+                      onClick={() => void installFromHub(item.slug, item.title)}
                       size="sm"
+                      type="button"
                       variant="outline"
                     >
-                      <IconMessageCircle className="size-3.5" />
-                      {"去对话使用"}
+                      {installingSlug === item.slug ? "安装中…" : "一键安装"}
                     </Button>
-                    <Button
-                      data-testid={`skill-hub-installed-${item.slug}`}
-                      onClick={() =>
-                        existing && setDialog({ open: true, skill: existing })
-                      }
-                      size="sm"
-                      variant="ghost"
-                    >
-                      <IconCheck className="mr-1 size-3.5 text-emerald-500" />
-                      {"已安装 · 查看"}
-                    </Button>
-                  </>
-                ) : (
-                  <Button
-                    data-testid={`skill-hub-install-${item.slug}`}
-                    disabled={installingSlug === item.slug}
-                    onClick={() => void installFromHub(item.slug, item.title)}
-                    size="sm"
-                    variant="outline"
-                  >
-                    {installingSlug === item.slug ? "安装中…" : "一键安装"}
-                  </Button>
-                )}
-              </div>
+                  )}
+                </ItemActions>
+              </Item>
             </div>
           );
         })}
-      </Card>
+      </PageRows>
     </PageSection>
   ) : null;
 
@@ -456,7 +522,14 @@ function SkillsPage() {
             {mine.length === 0 && !q ? hubSection : null}
             <PageSection title={`我的技能 · ${mine.length}`}>
               {mine.length ? (
-                <Card className="mem-card">{mine.map(row)}</Card>
+                <PageRows>
+                  {mine.map((skill, index) => (
+                    <div key={skill.slug}>
+                      {index > 0 ? <Separator /> : null}
+                      {renderSkillRow(skill)}
+                    </div>
+                  ))}
+                </PageRows>
               ) : (
                 <PageEmpty>
                   {q
@@ -470,7 +543,14 @@ function SkillsPage() {
                 description="管理员给所有人准备的技能，只读。"
                 title={`共享技能 · ${shared.length}`}
               >
-                <Card className="mem-card">{shared.map(row)}</Card>
+                <PageRows>
+                  {shared.map((skill, index) => (
+                    <div key={skill.slug}>
+                      {index > 0 ? <Separator /> : null}
+                      {renderSkillRow(skill)}
+                    </div>
+                  ))}
+                </PageRows>
               </PageSection>
             ) : null}
             {mine.length > 0 || q ? hubSection : null}
@@ -549,10 +629,7 @@ export function SkillImportDialog({
 
   return (
     <Dialog onOpenChange={guardedOpenChange} open={open}>
-      <DialogContent
-        className="im-dialog max-w-xl"
-        data-testid="skill-import-dialog"
-      >
+      <DialogContent className="max-w-xl" data-testid="skill-import-dialog">
         <DialogHeader>
           <DialogTitle>{"从 GitHub / SKILL.md 导入技能"}</DialogTitle>
           <DialogDescription>
@@ -569,76 +646,82 @@ export function SkillImportDialog({
               void importAction.run();
           }}
         >
-          <DialogBody className="im-form mt-2 flex flex-col gap-3">
-            <label className="im-field">
-              <span className="im-field-l">
-                {"GitHub SKILL.md 链接 / Raw URL"}
-                <span className="im-req">
-                  {"支持 github.com/.../blob/.../SKILL.md"}
-                </span>
-              </span>
-              <Input
-                className="font-mono text-xs"
-                data-testid="skill-import-url-input"
-                onChange={(e) => setUrl(e.target.value)}
-                placeholder="https://github.com/owner/repo/blob/main/skills/my-skill/SKILL.md"
-                value={url}
-              />
-            </label>
-            <label className="im-field">
-              <span className="im-field-l">
-                {"或直接粘贴 SKILL.md 内容"}
-                <span className="im-req">{"支持 --- Frontmatter ---"}</span>
-              </span>
-              <Textarea
-                className="font-mono text-xs"
-                data-testid="skill-import-markdown-input"
-                onChange={(e) => setMarkdown(e.target.value)}
-                placeholder={
-                  "---\nname: my-skill\ndescription: 一句话说明什么时候用\n---\n\n# 技能标题\n1. 第一步..."
-                }
-                rows={7}
-                value={markdown}
-              />
-            </label>
-            <label className="im-field">
-              <span className="im-field-l">
-                {"自定义英文名字（可选）"}
-                <span className="im-req">{"留空自动从文件提取"}</span>
-              </span>
-              <Input
-                className="font-mono text-xs"
-                data-testid="skill-import-slug-input"
-                maxLength={40}
-                onChange={(e) =>
-                  setSlug(
-                    e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, "-"),
-                  )
-                }
-                placeholder="my-skill"
-                value={slug}
-              />
-            </label>
-            {isAdmin ? (
-              <div className="flex items-center justify-between gap-3 rounded-lg border border-border/60 bg-muted/20 px-3 py-2.5">
-                <div className="min-w-0">
-                  <div className="font-medium text-sm">
-                    {"设为全局共享技能（全员可用）"}
-                  </div>
-                  <div className="text-muted-foreground text-xs">
-                    {
-                      "开启后，实例中所有用户的机器人都可加载此技能，成员也能直接用 /名字 调用。"
-                    }
-                  </div>
-                </div>
-                <Switch
-                  checked={shared}
-                  onCheckedChange={(checked) => setShared(Boolean(checked))}
+          <DialogBody className="mt-4">
+            <FieldGroup>
+              <Field>
+                <FieldLabel htmlFor="skill-import-url">
+                  {"GitHub SKILL.md 链接 / Raw URL"}
+                </FieldLabel>
+                <Input
+                  className="font-mono text-xs"
+                  data-testid="skill-import-url-input"
+                  id="skill-import-url"
+                  onChange={(e) => setUrl(e.target.value)}
+                  placeholder="https://github.com/owner/repo/blob/main/skills/my-skill/SKILL.md"
+                  value={url}
                 />
-              </div>
-            ) : null}
+                <FieldDescription>
+                  {"支持 github.com/.../blob/.../SKILL.md"}
+                </FieldDescription>
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="skill-import-markdown">
+                  {"或直接粘贴 SKILL.md 内容"}
+                </FieldLabel>
+                <Textarea
+                  className="font-mono text-xs"
+                  data-testid="skill-import-markdown-input"
+                  id="skill-import-markdown"
+                  onChange={(e) => setMarkdown(e.target.value)}
+                  placeholder={
+                    "---\nname: my-skill\ndescription: 一句话说明什么时候用\n---\n\n# 技能标题\n1. 第一步..."
+                  }
+                  rows={7}
+                  value={markdown}
+                />
+                <FieldDescription>{"支持 --- Frontmatter ---"}</FieldDescription>
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="skill-import-slug">
+                  {"自定义英文名字（可选）"}
+                </FieldLabel>
+                <Input
+                  className="font-mono text-xs"
+                  data-testid="skill-import-slug-input"
+                  id="skill-import-slug"
+                  maxLength={40}
+                  onChange={(e) =>
+                    setSlug(
+                      e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, "-"),
+                    )
+                  }
+                  placeholder="my-skill"
+                  value={slug}
+                />
+                <FieldDescription>{"留空自动从文件提取"}</FieldDescription>
+              </Field>
+              {isAdmin ? (
+                <Item size="sm" variant="muted">
+                  <ItemContent>
+                    <ItemTitle>{"设为全局共享技能（全员可用）"}</ItemTitle>
+                    <ItemDescription>
+                      {
+                        "开启后，实例中所有用户的机器人都可加载此技能，成员也能直接用 /名字 调用。"
+                      }
+                    </ItemDescription>
+                  </ItemContent>
+                  <ItemActions>
+                    <Switch
+                      aria-label={"设为全局共享技能（全员可用）"}
+                      checked={shared}
+                      onCheckedChange={(checked) => setShared(Boolean(checked))}
+                    />
+                  </ItemActions>
+                </Item>
+              ) : null}
+            </FieldGroup>
           </DialogBody>
-          <DialogFooter className="mt-3 sm:justify-between">
+          <DialogFooter className="mt-4 sm:justify-between">
             <Button
               data-testid="skill-import-fill-demo-btn"
               onClick={() => {
@@ -783,7 +866,7 @@ function SkillDialog({
   const guardedOpenChange = useGuardedOpenChange(dirty, onOpenChange);
   return (
     <Dialog onOpenChange={guardedOpenChange} open={open}>
-      <DialogContent className="im-dialog max-w-3xl">
+      <DialogContent className="max-w-3xl">
         <DialogHeader>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -835,7 +918,7 @@ function SkillDialog({
             className="flex min-h-0 flex-1 flex-col"
             key="governance"
           >
-            <DialogBody className="mt-2">
+            <DialogBody className="mt-4">
               <SkillVersionsPanel
                 onRestored={(restored) => {
                   const synced = {
@@ -876,158 +959,167 @@ function SkillDialog({
                 void save.run();
             }}
           >
-            <DialogBody className="im-form mt-2">
-              <div className="im-grid">
-                <label className="im-field" htmlFor="skill-title">
-                  <span className="im-field-l">
-                    {"标题"}
-                    <span className="im-req">{"必填"}</span>
-                  </span>
-                  <Input
-                    disabled={readOnly}
-                    id="skill-title"
-                    maxLength={60}
-                    onChange={(event) => {
-                      const title = event.target.value;
-                      setForm({
-                        ...form,
-                        title,
-                        ...(!skill && !slugTouched
-                          ? { slug: slugFromTitle(title) }
-                          : {}),
-                      });
-                    }}
-                    placeholder={"如「写周报」"}
-                    value={form.title}
-                  />
-                </label>
-                <label className="im-field" htmlFor="skill-slug">
-                  <span className="im-field-l">
-                    {"名字"}
-                    <span className="im-req">
-                      {skill
-                        ? "不能改"
-                        : "必填，小写字母、数字、连字符；按标题自动生成"}
-                    </span>
-                  </span>
-                  <Input
-                    className="font-mono"
-                    disabled={Boolean(skill)}
-                    id="skill-slug"
-                    maxLength={40}
-                    onChange={(event) => {
-                      const slug = normalizeSlugInput(event.target.value);
-                      setSlugTouched(slug !== "");
-                      setForm({
-                        ...form,
-                        slug: slug || slugFromTitle(form.title),
-                      });
-                    }}
-                    placeholder={"weekly-report"}
-                    value={form.slug}
-                  />
-                  {!skill && form.slug && !slugOk ? (
-                    <span className="im-field-h">
-                      {"2–40 个字符，首尾不能是连字符。"}
-                    </span>
-                  ) : null}
-                </label>
-              </div>
-              <label className="im-field" htmlFor="skill-summary">
-                <span className="im-field-l">
-                  {"什么时候用"}
-                  <span className="im-req">
-                    {"一句话，机器人靠它判断要不要加载"}
-                  </span>
-                </span>
-                <Input
-                  disabled={readOnly}
-                  id="skill-summary"
-                  maxLength={200}
-                  onChange={(event) =>
-                    setForm({ ...form, summary: event.target.value })
-                  }
-                  placeholder={"用户让我写本周工作周报时"}
-                  value={form.summary}
-                />
-              </label>
-              <label className="im-field" htmlFor="skill-instructions">
-                <span className="im-field-l">
-                  {"方法说明"}
-                  <span className="im-req">{"必填，支持 Markdown"}</span>
-                </span>
-                <Textarea
-                  className="skill-instructions"
-                  disabled={readOnly}
-                  id="skill-instructions"
-                  maxLength={20000}
-                  onChange={(event) =>
-                    setForm({ ...form, instructions: event.target.value })
-                  }
-                  rows={10}
-                  value={form.instructions}
-                />
-              </label>
-              <div className="im-grid">
-                <label className="im-field" htmlFor="skill-requires-tools">
-                  <span className="im-field-l">
-                    {"依赖工具（requiresTools）"}
-                    <span className="im-req">
-                      {"可选，逗号分隔；缺工具时自动对模型隐身"}
-                    </span>
-                  </span>
-                  <Input
-                    className="font-mono text-xs"
-                    disabled={readOnly}
-                    id="skill-requires-tools"
-                    onChange={(event) =>
-                      setForm({
-                        ...form,
-                        requiresToolsText: event.target.value,
-                      })
-                    }
-                    placeholder={"如 web_search, email_send"}
-                    value={form.requiresToolsText}
-                  />
-                </label>
-                {!readOnly ? (
-                  <label className="im-field" htmlFor="skill-reason">
-                    <span className="im-field-l">
-                      {"本次版本备注"}
-                      <span className="im-req">{"可选，写入不可变历史栈"}</span>
-                    </span>
+            <DialogBody className="mt-4">
+              <FieldGroup>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <Field>
+                    <FieldLabel htmlFor="skill-title">
+                      {"标题"}
+                      <span className="ml-1.5 font-normal text-xs text-muted-foreground">
+                        {"必填"}
+                      </span>
+                    </FieldLabel>
                     <Input
-                      id="skill-reason"
-                      maxLength={200}
-                      onChange={(event) =>
-                        setForm({ ...form, reason: event.target.value })
-                      }
-                      placeholder={"例如：补充异常重试步骤"}
-                      value={form.reason}
+                      disabled={readOnly}
+                      id="skill-title"
+                      maxLength={60}
+                      onChange={(event) => {
+                        const title = event.target.value;
+                        setForm({
+                          ...form,
+                          title,
+                          ...(!skill && !slugTouched
+                            ? { slug: slugFromTitle(title) }
+                            : {}),
+                        });
+                      }}
+                      placeholder={"如「写周报」"}
+                      value={form.title}
                     />
-                  </label>
-                ) : null}
-              </div>
-              {isAdmin ? (
-                <div className="flex items-center justify-between gap-3 rounded-lg border border-border/60 bg-muted/20 px-3 py-2.5">
-                  <div className="min-w-0">
-                    <div className="font-medium text-sm">
-                      {"设为全局共享技能（全员可用）"}
-                    </div>
-                    <div className="text-muted-foreground text-xs">
-                      {
-                        "开启后，实例中所有用户的机器人都可加载此技能，成员也能直接用 /名字 调用。"
-                      }
-                    </div>
-                  </div>
-                  <Switch
-                    checked={form.shared}
-                    onCheckedChange={(checked) =>
-                      setForm({ ...form, shared: Boolean(checked) })
-                    }
-                  />
+                  </Field>
+                  <Field>
+                    <FieldLabel htmlFor="skill-slug">
+                      {"名字"}
+                      <span className="ml-1.5 font-normal text-xs text-muted-foreground">
+                        {skill
+                          ? "不能改"
+                          : "必填，小写字母、数字、连字符；按标题自动生成"}
+                      </span>
+                    </FieldLabel>
+                    <Input
+                      className="font-mono"
+                      disabled={Boolean(skill)}
+                      id="skill-slug"
+                      maxLength={40}
+                      onChange={(event) => {
+                        const slug = normalizeSlugInput(event.target.value);
+                        setSlugTouched(slug !== "");
+                        setForm({
+                          ...form,
+                          slug: slug || slugFromTitle(form.title),
+                        });
+                      }}
+                      placeholder={"weekly-report"}
+                      value={form.slug}
+                    />
+                    {!skill && form.slug && !slugOk ? (
+                      <FieldDescription>
+                        {"2–40 个字符，首尾不能是连字符。"}
+                      </FieldDescription>
+                    ) : null}
+                  </Field>
                 </div>
-              ) : null}
+                <Field>
+                  <FieldLabel htmlFor="skill-summary">
+                    {"什么时候用"}
+                    <span className="ml-1.5 font-normal text-xs text-muted-foreground">
+                      {"一句话，机器人靠它判断要不要加载"}
+                    </span>
+                  </FieldLabel>
+                  <Input
+                    disabled={readOnly}
+                    id="skill-summary"
+                    maxLength={200}
+                    onChange={(event) =>
+                      setForm({ ...form, summary: event.target.value })
+                    }
+                    placeholder={"用户让我写本周工作周报时"}
+                    value={form.summary}
+                  />
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="skill-instructions">
+                    {"方法说明"}
+                    <span className="ml-1.5 font-normal text-xs text-muted-foreground">
+                      {"必填，支持 Markdown"}
+                    </span>
+                  </FieldLabel>
+                  <Textarea
+                    className="skill-instructions"
+                    disabled={readOnly}
+                    id="skill-instructions"
+                    maxLength={20000}
+                    onChange={(event) =>
+                      setForm({ ...form, instructions: event.target.value })
+                    }
+                    rows={10}
+                    value={form.instructions}
+                  />
+                </Field>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <Field>
+                    <FieldLabel htmlFor="skill-requires-tools">
+                      {"依赖工具（requiresTools）"}
+                    </FieldLabel>
+                    <Input
+                      className="font-mono text-xs"
+                      disabled={readOnly}
+                      id="skill-requires-tools"
+                      onChange={(event) =>
+                        setForm({
+                          ...form,
+                          requiresToolsText: event.target.value,
+                        })
+                      }
+                      placeholder={"如 web_search, email_send"}
+                      value={form.requiresToolsText}
+                    />
+                    <FieldDescription>
+                      {"可选，逗号分隔；缺工具时自动对模型隐身"}
+                    </FieldDescription>
+                  </Field>
+                  {!readOnly ? (
+                    <Field>
+                      <FieldLabel htmlFor="skill-reason">
+                        {"本次版本备注"}
+                      </FieldLabel>
+                      <Input
+                        id="skill-reason"
+                        maxLength={200}
+                        onChange={(event) =>
+                          setForm({ ...form, reason: event.target.value })
+                        }
+                        placeholder={"例如：补充异常重试步骤"}
+                        value={form.reason}
+                      />
+                      <FieldDescription>
+                        {"可选，写入不可变历史栈"}
+                      </FieldDescription>
+                    </Field>
+                  ) : null}
+                </div>
+                {isAdmin ? (
+                  <Item size="sm" variant="muted">
+                    <ItemContent>
+                      <ItemTitle>{"设为全局共享技能（全员可用）"}</ItemTitle>
+                      <ItemDescription>
+                        {
+                          "开启后，实例中所有用户的机器人都可加载此技能，成员也能直接用 /名字 调用。"
+                        }
+                      </ItemDescription>
+                    </ItemContent>
+                    <ItemActions>
+                      <Switch
+                        aria-label={"设为全局共享技能（全员可用）"}
+                        checked={form.shared}
+                        onCheckedChange={(checked) =>
+                          setForm({ ...form, shared: Boolean(checked) })
+                        }
+                      />
+                    </ItemActions>
+                  </Item>
+                ) : null}
+              </FieldGroup>
             </DialogBody>
             <DialogFooter className="mt-4">
               <Button

@@ -1,10 +1,20 @@
-import { IconAlertCircle, IconHandStop } from "@tabler/icons-react";
+import { IconAlertCircle, IconHandStop, IconShieldCheck } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
 import { BOT_PERMISSION_INFO, BOT_PERMISSION_MODES, type BotPermissionMode } from "../../../../shared/bot-permission";
 import { BotAvatar } from "@/components/agents/bot-avatar";
-import { PageSection } from "@/components/layout/page-shell";
-import { Card, ListRow } from "@/components/ui/skyglass";
+import { PageEmpty, PageRows, PageSection, PageSkeleton } from "@/components/layout/page-shell";
+import { Button } from "@/components/ui/button";
+import {
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemDescription,
+  ItemMedia,
+  ItemTitle,
+} from "@/components/ui/item";
 import { useSegmentedKeys } from "@/components/ui/segmented";
+import { Separator } from "@/components/ui/separator";
+import { ErrorCard } from "@/components/ui/skyglass";
 import { toast } from "@/components/ui/toast";
 import { type AgentProfile, agentListQueryOptions } from "@/lib/agents/queries";
 import { botPermissionQueryOptions, useSetBotPermission } from "@/lib/bot-permission";
@@ -23,21 +33,32 @@ export function BotPermissionsSection() {
       settingItem="permissions.bot-permission"
       title="每个机器人的权限"
     >
-      <Card className="mem-card">
-        {bots.isPending ? (
-          <p className="px-4 py-3 text-sm text-muted-foreground" role="status">
-            加载机器人…
-          </p>
-        ) : bots.isError ? (
-          <p className="px-4 py-3 text-sm text-destructive" role="alert">
-            {bots.error.message}
-          </p>
-        ) : list.length ? (
-          list.map((bot) => <BotPermissionRow bot={bot} key={bot.id} />)
-        ) : (
-          <p className="px-4 py-3 text-sm text-muted-foreground">还没有机器人。</p>
-        )}
-      </Card>
+      {bots.isPending ? (
+        <PageRows>
+          <PageSkeleton rows={2} />
+        </PageRows>
+      ) : bots.isError ? (
+        <ErrorCard
+          action={
+            <Button className="mt-2" onClick={() => void bots.refetch()} size="sm" variant="outline">
+              {"重试"}
+            </Button>
+          }
+          description={bots.error.message}
+          title="机器人权限暂时无法读取"
+        />
+      ) : list.length ? (
+        <PageRows>
+          {list.map((bot, index) => (
+            <div key={bot.id}>
+              {index > 0 ? <Separator /> : null}
+              <BotPermissionRow bot={bot} />
+            </div>
+          ))}
+        </PageRows>
+      ) : (
+        <PageEmpty>{"还没有机器人。"}</PageEmpty>
+      )}
     </PageSection>
   );
 }
@@ -62,8 +83,21 @@ function BotPermissionRow({ bot }: { bot: AgentProfile }) {
     }
   }
   return (
-    <ListRow
-      actions={
+    <Item size="sm">
+      <ItemMedia>
+        <BotAvatar agentId={bot.id} name={bot.name} size={40} />
+      </ItemMedia>
+      <ItemContent>
+        <ItemTitle>{bot.name}</ItemTitle>
+        <ItemDescription>
+          {state.isError
+            ? (state.error?.message ?? "读不到权限")
+            : state.data && !state.data.stored
+              ? `沿用下面「操作你的电脑」：${BOT_PERMISSION_INFO[mode].label}`
+              : BOT_PERMISSION_INFO[mode].description}
+        </ItemDescription>
+      </ItemContent>
+      <ItemActions className="shrink-0">
         <div aria-label={`「${bot.name}」的权限`} className="sg-segmented perm-seg" data-testid="bot-permission-seg" {...keys.groupProps} ref={keys.groupRef} role="radiogroup">
           {BOT_PERMISSION_MODES.map((option) => {
             const Icon = ICON[option];
@@ -85,17 +119,8 @@ function BotPermissionRow({ bot }: { bot: AgentProfile }) {
             );
           })}
         </div>
-      }
-      icon={<BotAvatar agentId={bot.id} name={bot.name} size={40} />}
-      sub={
-        state.isError
-          ? (state.error?.message ?? "读不到权限")
-          : state.data && !state.data.stored
-            ? `沿用下面「操作你的电脑」：${BOT_PERMISSION_INFO[mode].label}`
-            : BOT_PERMISSION_INFO[mode].description
-      }
-      title={bot.name}
-    />
+      </ItemActions>
+    </Item>
   );
 }
 
@@ -103,37 +128,49 @@ function BotPermissionRow({ bot }: { bot: AgentProfile }) {
 export function BotPermissionsAbout() {
   return (
     <PageSection id="about" title="请求批准和完全访问是什么">
-      <Card className="mem-card perm-about">
-        <div className="perm-about-row">
-          <IconHandStop className="perm-about-ico" />
-          <div>
-            <p className="perm-about-t">请求批准（默认）</p>
-            <p className="perm-about-s">
-              机器人要在你的电脑上运行命令、改写文件、安装软件、读写允许的文件夹以外的路径时，先在聊天里出一张确认卡片（电脑上也会弹窗），你点「确认」才做。
-              设备上设成「直接执行」的能力本来就不问。
-            </p>
-          </div>
-        </div>
-        <div className="perm-about-row is-full">
-          <IconAlertCircle className="perm-about-ico" />
-          <div>
-            <p className="perm-about-t">完全访问</p>
-            <p className="perm-about-s">
-              上面这些不再问你，机器人直接做；允许的文件夹以外的路径会自动加进去（活动记录里能看到）。只对这一个机器人生效，打开时要你确认一次，改动会记进活动记录。
-            </p>
-          </div>
-        </div>
-        <div className="perm-about-row">
-          <div className="perm-about-ico" />
-          <div>
-            <p className="perm-about-t">完全访问也放不开的</p>
-            <p className="perm-about-s">
-              付款购买一律先问；设备上「关闭」的能力、紧急停止、已撤销的设备、管理员身份运行（要设备自己的完全访问）、权限规则里禁止的事、PC 上的「强制本机审批」、你写的「先问我」规则，都照旧。
-              对外发消息、删除按下面的偏好处理，不受这个开关影响。
-            </p>
-          </div>
-        </div>
-      </Card>
+      <PageRows>
+        <Item size="sm">
+          <ItemMedia variant="icon">
+            <IconHandStop />
+          </ItemMedia>
+          <ItemContent>
+            <ItemTitle>{"请求批准（默认）"}</ItemTitle>
+            <ItemDescription className="line-clamp-none">
+              {
+                "机器人要在你的电脑上运行命令、改写文件、安装软件、读写允许的文件夹以外的路径时，先在聊天里出一张确认卡片（电脑上也会弹窗），你点「确认」才做。设备上设成「直接执行」的能力本来就不问。"
+              }
+            </ItemDescription>
+          </ItemContent>
+        </Item>
+        <Separator />
+        <Item size="sm">
+          <ItemMedia variant="icon">
+            <IconAlertCircle className="text-amber-500" />
+          </ItemMedia>
+          <ItemContent>
+            <ItemTitle>{"完全访问"}</ItemTitle>
+            <ItemDescription className="line-clamp-none">
+              {
+                "上面这些不再问你，机器人直接做；允许的文件夹以外的路径会自动加进去（活动记录里能看到）。只对这一个机器人生效，打开时要你确认一次，改动会记进活动记录。"
+              }
+            </ItemDescription>
+          </ItemContent>
+        </Item>
+        <Separator />
+        <Item size="sm">
+          <ItemMedia variant="icon">
+            <IconShieldCheck />
+          </ItemMedia>
+          <ItemContent>
+            <ItemTitle>{"完全访问也放不开的"}</ItemTitle>
+            <ItemDescription className="line-clamp-none">
+              {
+                "付款购买一律先问；设备上「关闭」的能力、紧急停止、已撤销的设备、管理员身份运行（要设备自己的完全访问）、权限规则里禁止的事、PC 上的「强制本机审批」、你写的「先问我」规则，都照旧。对外发消息、删除按下面的偏好处理，不受这个开关影响。"
+              }
+            </ItemDescription>
+          </ItemContent>
+        </Item>
+      </PageRows>
     </PageSection>
   );
 }

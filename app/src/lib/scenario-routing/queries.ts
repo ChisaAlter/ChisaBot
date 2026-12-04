@@ -25,10 +25,12 @@ export const scenarioRoutingKeys = {
 export function scenarioRoutingConfigQueryOptions() {
   return queryOptions({
     queryKey: scenarioRoutingKeys.config(),
-    queryFn: (): Promise<ModelScenarioRoutingConfig> =>
-      client("/api/admin/scenario-routing", "scenario routing config", {
+    queryFn: async (): Promise<ModelScenarioRoutingConfig> => {
+      const response = await client("/api/admin/scenario-routing", {
         fallback: "无法加载场景路由配置。",
-      }),
+      });
+      return (await response.json()) as ModelScenarioRoutingConfig;
+    },
   });
 }
 
@@ -39,15 +41,15 @@ export function scenarioRouteLogsQueryOptions(input?: {
   const scenario = input?.scenario ?? null;
   return queryOptions({
     queryKey: scenarioRoutingKeys.logs(scenario),
-    queryFn: (): Promise<ScenarioRouteLogsResponse> => {
+    queryFn: async (): Promise<ScenarioRouteLogsResponse> => {
       const params = new URLSearchParams();
       if (scenario) params.set("scenario", scenario);
       params.set("limit", String(input?.limit ?? 50));
-      return client(
+      const response = await client(
         `/api/admin/scenario-routing/logs?${params.toString()}`,
-        "scenario routing logs",
         { fallback: "无法加载场景路由日志。" },
       );
+      return (await response.json()) as ScenarioRouteLogsResponse;
     },
   });
 }

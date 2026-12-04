@@ -407,18 +407,28 @@ export async function fetchUsageDetailPage(params?: {
   };
 }
 
-/** CSV 导出：经 client 拉文本再 blob 下载（凭据走 client 一致路径）。 */
-export async function downloadUsageCsv(days: number): Promise<void> {
-  const response = await client(
-    `/api/usage/export.csv?days=${Math.floor(days)}`,
-    { fallback: "无法导出用量 CSV", cache: "no-store" },
-  );
+/** CSV 导出：经 client 拉文本再 blob 下载（支持 preset days 或自定义 since/until 区间）。 */
+export async function downloadUsageCsv(
+  params: number | { days?: number; since?: string; until?: string },
+): Promise<void> {
+  const opts = typeof params === "number" ? { days: params } : params;
+  const search = new URLSearchParams();
+  if (opts.since) search.set("since", opts.since);
+  if (opts.until) search.set("until", opts.until);
+  if (!opts.since) search.set("days", String(Math.floor(opts.days ?? 30)));
+  const qs = search.toString();
+  const response = await client(`/api/usage/export.csv?${qs}`, {
+    fallback: "无法导出用量 CSV",
+    cache: "no-store",
+  });
   const text = await response.text();
-  const blob = new Blob(["﻿", text], { type: "text/csv;charset=utf-8" });
+  const blob = new Blob(["\ufeff", text], { type: "text/csv;charset=utf-8" });
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
   anchor.href = url;
-  anchor.download = `usage-${Math.floor(days)}d.csv`;
+  anchor.download = opts.since
+    ? `usage-${opts.since}${opts.until ? `_${opts.until}` : ""}.csv`
+    : `usage-${Math.floor(opts.days ?? 30)}d.csv`;
   anchor.click();
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }

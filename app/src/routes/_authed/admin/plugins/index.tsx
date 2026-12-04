@@ -19,16 +19,12 @@ import {
 } from "@/components/layout/page-shell";
 import { RowMark } from "@/components/layout/row-mark";
 import { AppPackagesPanel } from "@/components/settings/app-packages-panel";
-import { Button } from "@/components/ui/button";
 import {
-  Dialog,
-  DialogBody,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+  SecretInput,
+  SettingsDialog,
+} from "@/components/settings/settings-primitives";
+import { Button } from "@/components/ui/button";
+import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import {
   Item,
@@ -476,99 +472,89 @@ function CustomMcpDialog({
   };
 
   return (
-    <Dialog onOpenChange={onOpenChange} open={open}>
-      <DialogContent
-        className="im-dialog max-w-lg"
-        data-testid="custom-mcp-dialog"
-      >
-        <DialogHeader>
-          <DialogTitle>{"添加自定义 HTTP MCP 服务器"}</DialogTitle>
-          <DialogDescription>
-            {
-              "填入遵循 Model Context Protocol (Streamable HTTP / SSE) 的远程服务器地址。如果是本地 npx / uvx 命令行 MCP，无需在此添加，配对电脑后直接在对话中让机器人调用本地 MCP 服务即可。"
-            }
-          </DialogDescription>
-        </DialogHeader>
-        <form className="flex flex-col" onSubmit={(e) => void handleSubmit(e)}>
-          <DialogBody className="im-form mt-2">
-            {error ? (
-              <p className="text-destructive text-xs" role="alert">
-                {error}
-              </p>
-            ) : null}
-            <label className="im-field" htmlFor="custom-mcp-title">
-              <span className="im-field-l">{"显示名称"}</span>
-              <Input
-                id="custom-mcp-title"
-                onChange={(e) => {
-                  setTitle(e.target.value);
-                  if (!id) {
-                    setId(
-                      e.target.value
-                        .toLowerCase()
-                        .replace(/[^a-z0-9-_]/g, "-")
-                        .replace(/-+/g, "-")
-                        .replace(/^-|-$/g, ""),
-                    );
-                  }
-                }}
-                placeholder="例如：内部知识库 MCP / Jira MCP"
-                value={title}
-              />
-            </label>
-            <label className="im-field" htmlFor="custom-mcp-id">
-              <span className="im-field-l">
-                {"唯一标识（ID）"}
-                <span className="im-req">{"英文小写字母、数字与连字符"}</span>
-              </span>
-              <Input
-                id="custom-mcp-id"
-                onChange={(e) => setId(e.target.value)}
-                placeholder="例如：company-kb"
-                value={id}
-              />
-            </label>
-            <label className="im-field" htmlFor="custom-mcp-url">
-              <span className="im-field-l">{"MCP Endpoint URL (HTTPS)"}</span>
-              <Input
-                id="custom-mcp-url"
-                onChange={(e) => setUrl(e.target.value)}
-                placeholder="https://mcp.example.com/mcp"
-                value={url}
-              />
-            </label>
-            <label className="im-field" htmlFor="custom-mcp-token">
-              <span className="im-field-l">
-                {"Bearer 令牌"}
-                <span className="im-req">{"可选，加密存入密钥保险箱"}</span>
-              </span>
-              <Input
-                id="custom-mcp-token"
-                onChange={(e) => setToken(e.target.value)}
-                placeholder="sk-..."
-                type="password"
-                value={token}
-              />
-            </label>
-          </DialogBody>
-          <DialogFooter className="mt-4">
-            <Button
-              onClick={() => onOpenChange(false)}
-              type="button"
-              variant="ghost"
-            >
-              {"取消"}
-            </Button>
-            <Button
-              data-testid="submit-custom-mcp-btn"
-              disabled={addCustom.isPending || !id.trim() || !url.trim()}
-              type="submit"
-            >
-              {addCustom.isPending ? "连接并读取工具…" : "添加服务器"}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+    <SettingsDialog
+      className="max-w-lg"
+      description={
+        "填入遵循 Model Context Protocol (Streamable HTTP / SSE) 的远程服务器地址。如果是本地 npx / uvx 命令行 MCP，无需在此添加，配对电脑后直接在对话中让机器人调用本地 MCP 服务即可。"
+      }
+      error={error}
+      footer={
+        <>
+          <Button
+            onClick={() => onOpenChange(false)}
+            type="button"
+            variant="ghost"
+          >
+            {"取消"}
+          </Button>
+          <Button
+            data-testid="submit-custom-mcp-btn"
+            disabled={addCustom.isPending || !id.trim() || !url.trim()}
+            type="submit"
+          >
+            {addCustom.isPending ? "连接并读取工具…" : "添加服务器"}
+          </Button>
+        </>
+      }
+      onOpenChange={onOpenChange}
+      onSubmit={(e) => void handleSubmit(e)}
+      open={open}
+      testId="custom-mcp-dialog"
+      title={"添加自定义 HTTP MCP 服务器"}
+    >
+      <FieldGroup>
+        <Field>
+          <FieldLabel htmlFor="custom-mcp-title">{"显示名称"}</FieldLabel>
+          <Input
+            id="custom-mcp-title"
+            onChange={(e) => {
+              setTitle(e.target.value);
+              if (!id) {
+                setId(
+                  e.target.value
+                    .toLowerCase()
+                    .replace(/[^a-z0-9-_]/g, "-")
+                    .replace(/-+/g, "-")
+                    .replace(/^-|-$/g, ""),
+                );
+              }
+            }}
+            placeholder="例如：内部知识库 MCP / Jira MCP"
+            value={title}
+          />
+        </Field>
+        <Field>
+          <FieldLabel htmlFor="custom-mcp-id">{"唯一标识（ID）"}</FieldLabel>
+          <Input
+            id="custom-mcp-id"
+            onChange={(e) => setId(e.target.value)}
+            placeholder="例如：company-kb"
+            value={id}
+          />
+          <FieldDescription>{"英文小写字母、数字与连字符"}</FieldDescription>
+        </Field>
+        <Field>
+          <FieldLabel htmlFor="custom-mcp-url">
+            {"MCP Endpoint URL (HTTPS)"}
+          </FieldLabel>
+          <Input
+            id="custom-mcp-url"
+            onChange={(e) => setUrl(e.target.value)}
+            placeholder="https://mcp.example.com/mcp"
+            value={url}
+          />
+        </Field>
+        <Field>
+          <FieldLabel htmlFor="custom-mcp-token">{"Bearer 令牌"}</FieldLabel>
+          <SecretInput
+            id="custom-mcp-token"
+            onChange={(e) => setToken(e.target.value)}
+            placeholder="sk-..."
+            value={token}
+          />
+          <FieldDescription>{"可选，加密存入密钥保险箱"}</FieldDescription>
+        </Field>
+      </FieldGroup>
+    </SettingsDialog>
   );
 }

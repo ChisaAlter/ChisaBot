@@ -15,18 +15,20 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import { useExternalConnection } from "@/hooks";
-import { objectConnectionKey } from "@/lib/connection-key";
 import type { PageView } from "../../../../../shared/pages";
 import { sendPromptToChat } from "@/lib/chat/quote-event";
-import { PageEmpty, PageSection, PageShell, PageSkeleton } from "@/components/layout/page-shell";
+import { PageEmpty, PageRows, PageSection, PageShell, PageSkeleton } from "@/components/layout/page-shell";
 import { PageThumb } from "@/components/pages/page-card";
+import { SettingsDialog, StatusPill } from "@/components/settings/settings-primitives";
 import { useAsyncAction } from "@/components/ui/async-action";
-import { Button, T } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import { confirmDialog } from "@/components/ui/confirm";
-import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { Card, ErrorCard } from "@/components/ui/skyglass";
+import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "@/components/ui/item";
+import { Separator } from "@/components/ui/separator";
+import { ErrorCard } from "@/components/ui/skyglass";
 import { toast } from "@/components/ui/toast";
 import { writeClipboard } from "@/components/ui/copy-button";
 import { agoText } from "@/lib/im";
@@ -81,11 +83,17 @@ function PagesPage() {
   const queryClient = useQueryClient();
   const [hidden, setHidden] = useState<Set<string>>(new Set());
   const [dialog, setDialog] = useState<{ kind: "rename" | "versions" | "assets"; page: PageView } | null>(null);
+  const [renameForm, setRenameForm] = useState({ title: "", description: "" });
   useExternalConnection(true, () => {
     reportPageOrigin();
   });
   const pages = (list.data ?? []).filter((page) => !hidden.has(page.id));
   const refresh = () => queryClient.invalidateQueries({ queryKey: pageKeys.all });
+
+  function openRename(page: PageView) {
+    setRenameForm({ title: page.title, description: page.description ?? "" });
+    setDialog({ kind: "rename", page });
+  }
 
   async function togglePublished(page: PageView) {
     if (page.published) {
@@ -150,7 +158,12 @@ function PagesPage() {
 
   return (
     <>
-      <RenameDialog onOpenChange={(open) => !open && setDialog(null)} page={dialog?.kind === "rename" ? dialog.page : null} />
+      <RenameDialog
+        form={renameForm}
+        onFormChange={setRenameForm}
+        onOpenChange={(open) => !open && setDialog(null)}
+        page={dialog?.kind === "rename" ? dialog.page : null}
+      />
       <VersionsDialog onOpenChange={(open) => !open && setDialog(null)} page={dialog?.kind === "versions" ? dialog.page : null} />
       <AssetsDialog onOpenChange={(open) => !open && setDialog(null)} page={dialog?.kind === "assets" ? dialog.page : null} />
       <PageShell
@@ -184,68 +197,102 @@ function PagesPage() {
           />
         ) : pages.length ? (
           <PageSection title={`我的页面 · ${pages.length}`}>
-            <Card className="mem-card">
-              {pages.map((page) => (
-                <div className="im-row page-row" data-off={page.published ? undefined : ""} key={page.id}>
-                  <a
-                    aria-label={page.published ? `打开「${page.title}」` : `「${page.title}」已下线`}
-                    className="page-row-main"
-                    href={page.published ? pageUrl(page) : undefined}
-                    rel="noopener noreferrer"
-                    target="_blank"
-                  >
-                    <PageThumb className="page-row-thumb" page={page} scale={0.1} />
-                    <span className="min-w-0 flex-1">
-                      <span className="page-row-t">{page.title}</span>
-                      <span className="device-row-meta">
-                        <span className={page.published ? "device-cap-chip" : "device-cap-chip is-off"}>{page.published ? "已发布" : "已下线"}</span>
-                        <span className="mem-by">{`第 ${page.version} 版 · ${agoText(page.updatedAt) ?? ""}更新${page.assets ? ` · ${page.assets} 个素材` : ""}`}</span>
-                      </span>
-                      {page.published ? <span className="page-row-url">{pageUrl(page).replace(/^https?:\/\//, "")}</span> : null}
-                    </span>
-                  </a>
-                  {page.published ? (
-                    <button aria-label={`复制「${page.title}」的链接`} className="device-row-more" onClick={() => void copy(page)} title={"复制链接"} type="button">
-                      <IconCopy className="size-4" />
-                    </button>
-                  ) : null}
-                  <DropdownMenu>
-                    <DropdownMenuTrigger render={<button aria-label={`「${page.title}」的更多操作`} className="device-row-more" title={"更多操作"} type="button" />}>
-                      <IconDots className="size-4" />
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" className="glass-pop w-[188px] p-1.5">
+            <PageRows>
+              {pages.map((page, index) => (
+                <div key={page.id}>
+                  {index > 0 ? <Separator /> : null}
+                  <Item data-off={page.published ? undefined : ""} size="sm">
+                    <ItemMedia>
+                      <PageThumb className="page-row-thumb" page={page} scale={0.1} />
+                    </ItemMedia>
+                    <ItemContent>
+                      <ItemTitle className="flex flex-wrap items-center gap-2">
+                        {page.published ? (
+                          <a
+                            aria-label={`打开「${page.title}」`}
+                            className="truncate font-medium hover:underline"
+                            href={pageUrl(page)}
+                            rel="noopener noreferrer"
+                            target="_blank"
+                          >
+                            {page.title}
+                          </a>
+                        ) : (
+                          <span className="truncate font-medium">
+                            {page.title}
+                          </span>
+                        )}
+                        <StatusPill tone={page.published ? "ok" : "neutral"}>
+                          {page.published ? "已发布" : "已下线"}
+                        </StatusPill>
+                      </ItemTitle>
+                      <ItemDescription className="line-clamp-2">
+                        {`第 ${page.version} 版 · ${agoText(page.updatedAt) ?? ""}更新${page.assets ? ` · ${page.assets} 个素材` : ""}`}
+                        {page.published ? ` · ${pageUrl(page).replace(/^https?:\/\//, "")}` : ""}
+                      </ItemDescription>
+                    </ItemContent>
+                    <ItemActions>
                       {page.published ? (
-                        <DropdownMenuItem className="glass-mi" onClick={() => window.open(pageUrl(page), "_blank", "noopener,noreferrer")}>
-                          <IconExternalLink className="size-[18px] shrink-0 opacity-80" />
-                          <span className="min-w-0 flex-1">{"打开"}</span>
-                        </DropdownMenuItem>
+                        <Button
+                          aria-label={`复制「${page.title}」的链接`}
+                          onClick={() => void copy(page)}
+                          size="icon-sm"
+                          title={"复制链接"}
+                          type="button"
+                          variant="ghost"
+                        >
+                          <IconCopy className="size-4" />
+                        </Button>
                       ) : null}
-                      <DropdownMenuItem className="glass-mi" onClick={() => setDialog({ kind: "rename", page })}>
-                        <IconPencil className="size-[18px] shrink-0 opacity-80" />
-                        <span className="min-w-0 flex-1">{"改标题…"}</span>
-                      </DropdownMenuItem>
-                      <DropdownMenuItem className="glass-mi" onClick={() => setDialog({ kind: "versions", page })}>
-                        <IconHistory className="size-[18px] shrink-0 opacity-80" />
-                        <span className="min-w-0 flex-1">{"版本历史…"}</span>
-                      </DropdownMenuItem>
-                      <DropdownMenuItem className="glass-mi" onClick={() => setDialog({ kind: "assets", page })}>
-                        <IconPhoto className="size-[18px] shrink-0 opacity-80" />
-                        <span className="min-w-0 flex-1">{"素材…"}</span>
-                      </DropdownMenuItem>
-                      <DropdownMenuItem className="glass-mi" onClick={() => void togglePublished(page)}>
-                        {page.published ? <IconEyeOff className="size-[18px] shrink-0 opacity-80" /> : <IconEye className="size-[18px] shrink-0 opacity-80" />}
-                        <span className="min-w-0 flex-1">{page.published ? "下线…" : "重新发布"}</span>
-                      </DropdownMenuItem>
-                      <DropdownMenuSeparator className="glass-sep" />
-                      <DropdownMenuItem className="glass-mi is-danger" onClick={() => void remove(page)}>
-                        <IconTrash className="size-[18px] shrink-0 opacity-80" />
-                        <span className="min-w-0 flex-1">{"删除…"}</span>
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
+                      <DropdownMenu>
+                        <DropdownMenuTrigger
+                          render={
+                            <Button
+                              aria-label={`「${page.title}」的更多操作`}
+                              size="icon-sm"
+                              title={"更多操作"}
+                              type="button"
+                              variant="ghost"
+                            />
+                          }
+                        >
+                          <IconDots className="size-4" />
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end" className="glass-pop w-[188px] p-1.5">
+                          {page.published ? (
+                            <DropdownMenuItem className="glass-mi" onClick={() => window.open(pageUrl(page), "_blank", "noopener,noreferrer")}>
+                              <IconExternalLink className="size-[18px] shrink-0 opacity-80" />
+                              <span className="min-w-0 flex-1">{"打开"}</span>
+                            </DropdownMenuItem>
+                          ) : null}
+                          <DropdownMenuItem className="glass-mi" onClick={() => openRename(page)}>
+                            <IconPencil className="size-[18px] shrink-0 opacity-80" />
+                            <span className="min-w-0 flex-1">{"改标题…"}</span>
+                          </DropdownMenuItem>
+                          <DropdownMenuItem className="glass-mi" onClick={() => setDialog({ kind: "versions", page })}>
+                            <IconHistory className="size-[18px] shrink-0 opacity-80" />
+                            <span className="min-w-0 flex-1">{"版本历史…"}</span>
+                          </DropdownMenuItem>
+                          <DropdownMenuItem className="glass-mi" onClick={() => setDialog({ kind: "assets", page })}>
+                            <IconPhoto className="size-[18px] shrink-0 opacity-80" />
+                            <span className="min-w-0 flex-1">{"素材…"}</span>
+                          </DropdownMenuItem>
+                          <DropdownMenuItem className="glass-mi" onClick={() => void togglePublished(page)}>
+                            {page.published ? <IconEyeOff className="size-[18px] shrink-0 opacity-80" /> : <IconEye className="size-[18px] shrink-0 opacity-80" />}
+                            <span className="min-w-0 flex-1">{page.published ? "下线…" : "重新发布"}</span>
+                          </DropdownMenuItem>
+                          <DropdownMenuSeparator className="glass-sep" />
+                          <DropdownMenuItem className="glass-mi is-danger" onClick={() => void remove(page)}>
+                            <IconTrash className="size-[18px] shrink-0 opacity-80" />
+                            <span className="min-w-0 flex-1">{"删除…"}</span>
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    </ItemActions>
+                  </Item>
                 </div>
               ))}
-            </Card>
+            </PageRows>
           </PageSection>
         ) : (
           <PageEmpty>
@@ -278,65 +325,66 @@ function PagesPage() {
   );
 }
 
-function RenameDialog({ page, onOpenChange }: { page: PageView | null; onOpenChange: (open: boolean) => void }) {
+function RenameDialog({
+  page,
+  form,
+  onFormChange,
+  onOpenChange,
+}: {
+  page: PageView | null;
+  form: { title: string; description: string };
+  onFormChange: (next: { title: string; description: string }) => void;
+  onOpenChange: (open: boolean) => void;
+}) {
   const queryClient = useQueryClient();
-  const [form, setForm] = useState({ title: "", description: "" });
   const save = useAsyncAction(
     async () => {
       if (!page) return;
       await patchPage(page.id, { title: form.title.trim(), description: form.description.trim() || null });
       await queryClient.invalidateQueries({ queryKey: pageKeys.all });
-      window.setTimeout(() => onOpenChange(false), 600);
+      onOpenChange(false);
     },
     { errorToast: (error) => error.message },
   );
-  const resetSave = save.reset;
-  useExternalConnection(
-    page ? `${objectConnectionKey(page)}:${objectConnectionKey(resetSave)}` : false,
-    () => {
-      if (!page) return;
-      setForm({ title: page.title, description: page.description ?? "" });
-      resetSave();
-    },
-  );
+  const dirty = page !== null && (form.title !== page.title || form.description !== (page.description ?? ""));
   return (
-    <Dialog onOpenChange={onOpenChange} open={Boolean(page)}>
-      <DialogContent className="im-dialog max-w-lg">
-        <DialogHeader>
-          <DialogTitle>{"改标题"}</DialogTitle>
-          <DialogDescription>{"标题显示在浏览器标签和分享预览上。改标题会存成新的一版。"}</DialogDescription>
-        </DialogHeader>
-        <form
-          className="flex min-h-0 flex-1 flex-col"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (form.title.trim() && save.state !== "pending") void save.run();
-          }}
-        >
-          <DialogBody className="im-form mt-2">
-            <label className="im-field" htmlFor="page-title">
-              <span className="im-field-l">{"标题"}</span>
-              <Input id="page-title" maxLength={80} onChange={(event) => setForm({ ...form, title: event.target.value })} value={form.title} />
-            </label>
-            <label className="im-field" htmlFor="page-desc">
-              <span className="im-field-l">
-                {"简介"}
-                <span className="im-req">{"可选，分享预览里的一句话"}</span>
-              </span>
-              <Input id="page-desc" maxLength={200} onChange={(event) => setForm({ ...form, description: event.target.value })} value={form.description} />
-            </label>
-          </DialogBody>
-          <DialogFooter className="mt-4">
-            <Button onClick={() => onOpenChange(false)} type="button" variant="ghost">
-              {"取消"}
-            </Button>
-            <Button disabled={!form.title.trim()} feedback="save" state={save.state} type="submit">
-              {"保存"}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+    <SettingsDialog
+      className="max-w-lg"
+      description={"标题显示在浏览器标签和分享预览上。改标题会存成新的一版。"}
+      dirty={dirty}
+      footer={
+        <>
+          <Button onClick={() => onOpenChange(false)} type="button" variant="ghost">
+            {"取消"}
+          </Button>
+          <Button disabled={!form.title.trim()} feedback="save" state={save.state} type="submit">
+            {"保存"}
+          </Button>
+        </>
+      }
+      onOpenChange={(open) => {
+        if (!open) save.reset();
+        onOpenChange(open);
+      }}
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (form.title.trim() && save.state !== "pending") void save.run();
+      }}
+      open={Boolean(page)}
+      title={"改标题"}
+    >
+      <FieldGroup>
+        <Field>
+          <FieldLabel htmlFor="page-title">{"标题"}</FieldLabel>
+          <Input id="page-title" maxLength={80} onChange={(event) => onFormChange({ ...form, title: event.target.value })} value={form.title} />
+        </Field>
+        <Field>
+          <FieldLabel htmlFor="page-desc">{"简介"}</FieldLabel>
+          <Input id="page-desc" maxLength={200} onChange={(event) => onFormChange({ ...form, description: event.target.value })} value={form.description} />
+          <FieldDescription>{"可选，分享预览里的一句话。"}</FieldDescription>
+        </Field>
+      </FieldGroup>
+    </SettingsDialog>
   );
 }
 
@@ -359,46 +407,66 @@ function VersionsDialog({ page, onOpenChange }: { page: PageView | null; onOpenC
     }
   }
   return (
-    <Dialog onOpenChange={onOpenChange} open={Boolean(page)}>
-      <DialogContent className="im-dialog max-w-lg">
-        <DialogHeader>
-          <DialogTitle>{`版本历史 · ${retainedPage?.title ?? ""}`}</DialogTitle>
-          <DialogDescription>{"每次改动一版，保留最近 50 版。恢复旧版不会删掉后来的版本，而是把旧版复制成最新的一版。"}</DialogDescription>
-        </DialogHeader>
-        <DialogBody className="mt-2">
-          {versions.isPending ? (
-            <PageSkeleton rows={3} />
-          ) : versions.isError ? (
-            <p className="page-empty">{versions.error.message}</p>
-          ) : (
-            <div className="page-versions">
-              {(versions.data ?? []).map((v) => (
-                <div className="page-version" key={v.version}>
-                  <span className="page-version-n">{`第 ${v.version} 版`}</span>
-                  <span className="min-w-0 flex-1">
-                    <span className="page-version-t">{v.note || v.title}</span>
-                    <span className="mem-by">{`${agoText(v.createdAt) ?? ""} · ${sizeText(v.bytes)}`}</span>
-                  </span>
-                  {v.current ? (
-                    <span className="device-cap-chip"><T>{"当前"}</T></span>
-                  ) : (
+    <SettingsDialog
+      className="max-w-lg"
+      description={"每次改动一版，保留最近 50 版。恢复旧版不会删掉后来的版本，而是把旧版复制成最新的一版。"}
+      footer={
+        <Button onClick={() => onOpenChange(false)} type="button" variant="ghost">
+          {"关闭"}
+        </Button>
+      }
+      onOpenChange={onOpenChange}
+      open={Boolean(page)}
+      title={`版本历史 · ${retainedPage?.title ?? ""}`}
+    >
+      {versions.isPending ? (
+        <PageSkeleton rows={3} />
+      ) : versions.isError ? (
+        <ErrorCard
+          action={
+            <Button className="mt-2" onClick={() => void versions.refetch()} size="sm" variant="outline">
+              {"重试"}
+            </Button>
+          }
+          description={versions.error.message}
+          title="版本历史暂时无法读取"
+        />
+      ) : (versions.data ?? []).length ? (
+        <PageRows>
+          {(versions.data ?? []).map((v, index) => (
+            <div key={v.version}>
+              {index > 0 ? <Separator /> : null}
+              <Item size="sm">
+                <ItemContent>
+                  <ItemTitle className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono text-xs text-muted-foreground">{`第 ${v.version} 版`}</span>
+                    <span className="truncate">{v.note || v.title}</span>
+                    {v.current ? <StatusPill tone="ok">{"当前"}</StatusPill> : null}
+                  </ItemTitle>
+                  <ItemDescription>{`${agoText(v.createdAt) ?? ""} · ${sizeText(v.bytes)}`}</ItemDescription>
+                </ItemContent>
+                {v.current ? null : (
+                  <ItemActions>
                     <Button
                       disabled={restoring !== null}
                       onClick={() => void restore(v.version)}
                       size="sm"
                       state={restoring === v.version ? "pending" : undefined}
+                      type="button"
                       variant="outline"
                     >
                       {"恢复"}
                     </Button>
-                  )}
-                </div>
-              ))}
+                  </ItemActions>
+                )}
+              </Item>
             </div>
-          )}
-        </DialogBody>
-      </DialogContent>
-    </Dialog>
+          ))}
+        </PageRows>
+      ) : (
+        <PageEmpty>{"暂无版本记录。"}</PageEmpty>
+      )}
+    </SettingsDialog>
   );
 }
 
@@ -429,34 +497,11 @@ function AssetsDialog({ page, onOpenChange }: { page: PageView | null; onOpenCha
     }
   }
   return (
-    <Dialog onOpenChange={onOpenChange} open={Boolean(page)}>
-      <DialogContent className="im-dialog max-w-lg">
-        <DialogHeader>
-          <DialogTitle>{`素材 · ${retainedPage?.title ?? ""}`}</DialogTitle>
-          <DialogDescription>{"页面里用 assets/名字 引用的图片等文件（每个 ≤ 8MB）。上传后告诉机器人用在哪里。"}</DialogDescription>
-        </DialogHeader>
-        <DialogBody className="mt-2">
-          {assets.isPending ? (
-            <PageSkeleton rows={2} />
-          ) : assets.data?.length ? (
-            <div className="page-versions">
-              {assets.data.map((asset) => (
-                <div className="page-version" key={asset.name}>
-                  <span className="min-w-0 flex-1">
-                    <span className="page-version-t page-mono">{`assets/${asset.name}`}</span>
-                    <span className="mem-by">{`${sizeText(asset.bytes)} · ${agoText(asset.createdAt) ?? ""}`}</span>
-                  </span>
-                  <button aria-label={`删除素材 ${asset.name}`} className="device-row-more" onClick={() => void remove(asset.name)} title={"删除"} type="button">
-                    <IconTrash className="size-4" />
-                  </button>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <p className="page-empty">{"还没有素材。"}</p>
-          )}
-        </DialogBody>
-        <DialogFooter className="mt-4">
+    <SettingsDialog
+      className="max-w-lg"
+      description={"页面里用 assets/名字 引用的图片等文件（每个 ≤ 8MB）。上传后告诉机器人用在哪里。"}
+      footer={
+        <>
           <input
             accept="image/*,audio/*,video/mp4,video/webm,application/pdf"
             className="hidden"
@@ -476,8 +521,53 @@ function AssetsDialog({ page, onOpenChange }: { page: PageView | null; onOpenCha
             <IconUpload />
             {"上传素材"}
           </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        </>
+      }
+      onOpenChange={onOpenChange}
+      open={Boolean(page)}
+      title={`素材 · ${retainedPage?.title ?? ""}`}
+    >
+      {assets.isPending ? (
+        <PageSkeleton rows={2} />
+      ) : assets.isError ? (
+        <ErrorCard
+          action={
+            <Button className="mt-2" onClick={() => void assets.refetch()} size="sm" variant="outline">
+              {"重试"}
+            </Button>
+          }
+          description={assets.error.message}
+          title="素材列表暂时无法读取"
+        />
+      ) : assets.data?.length ? (
+        <PageRows>
+          {assets.data.map((asset, index) => (
+            <div key={asset.name}>
+              {index > 0 ? <Separator /> : null}
+              <Item size="sm">
+                <ItemContent>
+                  <ItemTitle className="font-mono text-xs">{`assets/${asset.name}`}</ItemTitle>
+                  <ItemDescription>{`${sizeText(asset.bytes)} · ${agoText(asset.createdAt) ?? ""}`}</ItemDescription>
+                </ItemContent>
+                <ItemActions>
+                  <Button
+                    aria-label={`删除素材 ${asset.name}`}
+                    onClick={() => void remove(asset.name)}
+                    size="icon-sm"
+                    title={"删除"}
+                    type="button"
+                    variant="ghost"
+                  >
+                    <IconTrash className="size-4" />
+                  </Button>
+                </ItemActions>
+              </Item>
+            </div>
+          ))}
+        </PageRows>
+      ) : (
+        <PageEmpty>{"还没有素材。"}</PageEmpty>
+      )}
+    </SettingsDialog>
   );
 }

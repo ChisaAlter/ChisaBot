@@ -4,10 +4,11 @@ import { Link } from "@tanstack/react-router";
 import { useMemo, useRef, useState } from "react";
 import { ConfirmRow } from "@/components/approvals/confirm-row";
 import { ConfirmationPages } from "@/components/approvals/confirmation-pages";
-import { PageSection, PageSkeleton } from "@/components/layout/page-shell";
+import { PageRows, PageSection, PageSkeleton } from "@/components/layout/page-shell";
 import { useAsyncAction } from "@/components/ui/async-action";
 import { Button } from "@/components/ui/button";
 import { confirmDialog } from "@/components/ui/confirm";
+import { Separator } from "@/components/ui/separator";
 import { Card, EmptyState, ErrorCard } from "@/components/ui/skyglass";
 import { Textarea } from "@/components/ui/textarea";
 import { agentListQueryOptions } from "@/lib/agents/queries";
@@ -98,16 +99,18 @@ export function PendingInbox() {
         <>
           {confirms.length ? (
             <PageSection title={`待跟进的确认 · ${confirms.length}`}>
-              <Card className="mem-card">
-                {confirms.map((request) => (
-                  <ConfirmRow
-                    botName={botName(request.agentId)}
-                    key={request.id}
-                    onDecided={refresh}
-                    request={request}
-                  />
+              <PageRows>
+                {confirms.map((request, index) => (
+                  <div key={request.id}>
+                    {index > 0 ? <Separator /> : null}
+                    <ConfirmRow
+                      botName={botName(request.agentId)}
+                      onDecided={refresh}
+                      request={request}
+                    />
+                  </div>
                 ))}
-              </Card>
+              </PageRows>
             </PageSection>
           ) : null}
           {requests.length ? (

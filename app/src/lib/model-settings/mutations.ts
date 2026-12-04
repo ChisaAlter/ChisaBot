@@ -19,30 +19,33 @@ export function saveModelSettingsMutationOptions(queryClient: QueryClient) {
         body: input,
         fallback: "无法保存模型设置。",
       }),
-    onSuccess: (config) => {
-      queryClient.setQueryData(modelSettingsKeys.current, config);
-      return queryClient.invalidateQueries({ queryKey: credentialKeys.all });
-    },
+    onSuccess: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: modelSettingsKeys.current }),
+        queryClient.invalidateQueries({ queryKey: credentialKeys.all }),
+      ]),
   });
+}
+
+export async function testModelConnection(
+  input: ModelSettingsInput,
+): Promise<ModelConnectionResult> {
+  const response = await client("/api/admin/model-settings/test", {
+    method: "POST",
+    body: input,
+    fallback: "无法测试模型连接。",
+  });
+  return response.json();
 }
 
 export function testModelConnectionMutationOptions() {
   return mutationOptions({
     gcTime: 0,
-    mutationFn: async (
-      input: ModelSettingsInput,
-    ): Promise<ModelConnectionResult> => {
-      const response = await client("/api/admin/model-settings/test", {
-        method: "POST",
-        body: input,
-        fallback: "无法测试模型连接。",
-      });
-      return response.json();
-    },
+    mutationFn: (input: ModelSettingsInput) => testModelConnection(input),
   });
 }
 
-/** 保存「备用模型」顺序。响应就是存下的那份，缓存直接吃响应。 */
+/** 保存「备用模型」顺序并通过 invalidateQueries 刷新服务器视图。 */
 export function saveFallbackModelsMutationOptions(queryClient: QueryClient) {
   return mutationOptions({
     mutationFn: async (models: string[]): Promise<{ models: string[] }> => {
@@ -58,12 +61,12 @@ export function saveFallbackModelsMutationOptions(queryClient: QueryClient) {
         throw new Error("保存失败，请重试");
       return { models: parsed.models };
     },
-    onSuccess: (result) =>
-      queryClient.setQueryData(modelSettingsKeys.fallbacks, result),
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: modelSettingsKeys.fallbacks }),
   });
 }
 
-/** 保存「摘要模型」（null = 跟随主模型）。响应就是存下的那份，缓存直接吃响应。 */
+/** 保存「摘要模型」（null = 跟随主模型）并通过 invalidateQueries 刷新服务器视图。 */
 export function saveHistorySummaryModelMutationOptions(
   queryClient: QueryClient,
 ) {
@@ -86,7 +89,9 @@ export function saveHistorySummaryModelMutationOptions(
         throw new Error("保存失败，请重试");
       return { model: parsed.model ?? null };
     },
-    onSuccess: (result) =>
-      queryClient.setQueryData(modelSettingsKeys.historySummary, result),
+    onSuccess: () =>
+      queryClient.invalidateQueries({
+        queryKey: modelSettingsKeys.historySummary,
+      }),
   });
 }

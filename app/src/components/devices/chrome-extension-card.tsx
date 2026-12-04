@@ -6,10 +6,20 @@ import {
 } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
 import { useRef, useState } from "react";
+import { PageRows } from "@/components/layout/page-shell";
+import { SettingsRow } from "@/components/settings/settings-primitives";
 import { useAsyncAction } from "@/components/ui/async-action";
 import { Button } from "@/components/ui/button";
 import { CopyButton } from "@/components/ui/copy-button";
-import { Card, CardHeader, SettingRow } from "@/components/ui/skyglass";
+import {
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemDescription,
+  ItemMedia,
+  ItemTitle,
+} from "@/components/ui/item";
+import { Separator } from "@/components/ui/separator";
 import { useAbortScope } from "@/hooks";
 import {
   type BrowserExtensionDownloadMeta,
@@ -107,56 +117,63 @@ export function ChromeExtensionCard({
 
   return (
     <div data-testid="chrome-extension-card">
-      <Card>
-        <CardHeader
-          action={
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                data-testid="chrome-extension-pair-btn"
-                feedback={{
-                  pending: "生成中…",
-                  success: "已生成",
-                  error: "生成失败",
-                }}
-                onClick={() => void issuePairing.run()}
-                size="sm"
-                state={issuePairing.state}
-                type="button"
-                variant="outline"
-              >
-                <IconKey />
-                {ticket ? "换一个绑定码" : "生成扩展绑定码"}
-              </Button>
-              <Button
-                data-testid="chrome-extension-download-btn"
-                disabled={!available}
-                feedback={{
-                  pending: "下载中…",
-                  success: "已开始下载",
-                  error: "下载失败",
-                }}
-                onClick={() => void downloadAction.run()}
-                size="sm"
-                state={downloadAction.state}
-                type="button"
-              >
-                <IconDownload />
-                {"下载扩展包（ZIP）"}
-              </Button>
-            </div>
-          }
-          description={metaDescription}
-          icon={<IconBrandChrome className="size-5" />}
-          title="Chrome / Edge 浏览器扩展"
-        />
+      <PageRows>
+        <Item size="sm">
+          <ItemMedia variant="icon">
+            <IconBrandChrome className="size-4" />
+          </ItemMedia>
+          <ItemContent>
+            <ItemTitle>{"Chrome / Edge 浏览器扩展"}</ItemTitle>
+            <ItemDescription>{metaDescription}</ItemDescription>
+          </ItemContent>
+          <ItemActions className="flex flex-wrap justify-end gap-2">
+            <Button
+              data-testid="chrome-extension-pair-btn"
+              feedback={{
+                pending: "生成中…",
+                success: "已生成",
+                error: "生成失败",
+              }}
+              onClick={() => void issuePairing.run()}
+              size="sm"
+              state={issuePairing.state}
+              type="button"
+              variant="outline"
+            >
+              <IconKey />
+              {ticket ? "换一个绑定码" : "生成扩展绑定码"}
+            </Button>
+            <Button
+              data-testid="chrome-extension-download-btn"
+              disabled={!available}
+              feedback={{
+                pending: "下载中…",
+                success: "已开始下载",
+                error: "下载失败",
+              }}
+              onClick={() => void downloadAction.run()}
+              size="sm"
+              state={downloadAction.state}
+              type="button"
+            >
+              <IconDownload />
+              {"下载扩展包（ZIP）"}
+            </Button>
+          </ItemActions>
+        </Item>
         {meta?.sha256 ? (
-          <SettingRow
-            description={
-              <code className="device-code device-sha">{meta.sha256}</code>
-            }
-            title="SHA-256"
-          />
+          <>
+            <Separator />
+            <SettingsRow
+              description={
+                <code className="device-code device-sha">{meta.sha256}</code>
+              }
+              kind="info"
+              title="SHA-256"
+            />
+          </>
         ) : null}
+        <Separator />
         {ticket ? (
           <div className="ext-pair-box" data-testid="chrome-extension-pair-box">
             <div className="ext-pair-code-row">
@@ -188,13 +205,14 @@ export function ChromeExtensionCard({
             </p>
           </div>
         ) : (
-          <SettingRow
+          <SettingsRow
             description="在已登录当前网页的同一浏览器里打开扩展侧栏，可直接一键免密登录；在其他 Chrome / Edge 配置文件中可使用上方「生成扩展绑定码」。"
+            kind="info"
             title="免密认领与配对码"
           />
         )}
-      </Card>
-      <Card className="device-steps">
+      </PageRows>
+      <PageRows className="mt-3 device-steps">
         <ol data-testid="chrome-extension-install-steps">
           <li>
             <b>{"打开浏览器扩展管理页"}</b>
@@ -224,7 +242,7 @@ export function ChromeExtensionCard({
             </span>
           </li>
         </ol>
-      </Card>
+      </PageRows>
     </div>
   );
 }

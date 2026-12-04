@@ -1,4 +1,4 @@
-import { queryOptions } from "@tanstack/react-query";
+import { mutationOptions, type QueryClient, queryOptions } from "@tanstack/react-query";
 import { tryClient } from "@/lib/client";
 import type { BotAvatar } from "../../../shared/bot-avatars";
 import type {
@@ -85,6 +85,31 @@ export async function deleteMediaPoolEntry(id: string): Promise<void> {
     { method: "DELETE" },
     "删除模型池条目失败",
   );
+}
+
+export function createMediaPoolEntryMutationOptions(queryClient: QueryClient) {
+  return mutationOptions({
+    mutationFn: (input: MediaPoolModelInput) => createMediaPoolEntry(input),
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: mediaPoolKeys.all }),
+  });
+}
+
+export function updateMediaPoolEntryMutationOptions(queryClient: QueryClient) {
+  return mutationOptions({
+    mutationFn: ({ id, input }: { id: string; input: MediaPoolModelInput }) =>
+      updateMediaPoolEntry(id, input),
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: mediaPoolKeys.all }),
+  });
+}
+
+export function deleteMediaPoolEntryMutationOptions(queryClient: QueryClient) {
+  return mutationOptions({
+    mutationFn: (id: string) => deleteMediaPoolEntry(id),
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: mediaPoolKeys.all }),
+  });
 }
 
 /** 调用 `POST /api/bots/:agentId/avatar/generate` 使用已配生图模型生成并落库 Bot 头像。 */

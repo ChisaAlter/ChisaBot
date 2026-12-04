@@ -752,15 +752,36 @@ export function createUsageBreakdownService(
           Number.isFinite(daysRaw) && daysRaw > 0
             ? Math.min(Math.floor(daysRaw), 365)
             : 30;
-        const sinceIso = new Date(nowFn() - days * 86_400_000).toISOString();
+        const sinceRaw = context.req.query("since")?.trim();
+        const untilRaw = context.req.query("until")?.trim();
+        const sinceParsed = sinceRaw ? Date.parse(sinceRaw) : Number.NaN;
+        const untilParsed = untilRaw ? Date.parse(untilRaw) : Number.NaN;
+        const hasCustomSince = Number.isFinite(sinceParsed);
+        const effSinceMs = hasCustomSince
+          ? sinceParsed
+          : nowFn() - days * 86_400_000;
+        const sinceIso = new Date(effSinceMs).toISOString();
         try {
-          const events = await storage.listEventsSince(targetUserId, sinceIso);
+          let events = await storage.listEventsSince(targetUserId, sinceIso);
+          if (Number.isFinite(untilParsed)) {
+            const endMs =
+              untilRaw && untilRaw.length <= 10
+                ? untilParsed + 86_400_000 - 1
+                : untilParsed;
+            events = events.filter(
+              (event) => Date.parse(event.createdAt) <= endMs,
+            );
+          }
           const capped = events.slice(0, 20_000);
+          const safeSlug = (raw: string) => raw.replace(/[^a-zA-Z0-9_-]/g, "");
+          const filename = hasCustomSince
+            ? `usage-${safeSlug(sinceRaw ?? "") || "custom"}${untilRaw ? `_${safeSlug(untilRaw)}` : ""}.csv`
+            : `usage-${days}d.csv`;
           context.header("Cache-Control", "no-store");
           context.header("Content-Type", "text/csv; charset=utf-8");
           context.header(
             "Content-Disposition",
-            `attachment; filename="usage-${days}d.csv"`,
+            `attachment; filename="${filename}"`,
           );
           return context.body(buildUsageCsv(capped));
         } catch {

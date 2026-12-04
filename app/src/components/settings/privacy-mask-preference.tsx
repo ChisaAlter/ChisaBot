@@ -1,8 +1,10 @@
+import { IconEyeOff } from "@tabler/icons-react";
 import {
   Item,
   ItemActions,
   ItemContent,
   ItemDescription,
+  ItemMedia,
   ItemTitle,
 } from "@/components/ui/item";
 import { Switch } from "@/components/ui/switch";
@@ -16,6 +18,9 @@ export function PrivacyMaskPreference() {
   const enabled = usePrivacyMask();
   return (
     <Item data-setting-item="general.privacy-mask" size="sm">
+      <ItemMedia variant="icon">
+        <IconEyeOff />
+      </ItemMedia>
       <ItemContent>
         <ItemTitle>{"隐私遮罩模式"}</ItemTitle>
         <ItemDescription>

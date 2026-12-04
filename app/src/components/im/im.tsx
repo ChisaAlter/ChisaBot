@@ -29,20 +29,25 @@ import {
   imPlatform,
 } from "../../../../shared/im";
 import { PairQr } from "@/components/devices/pair-phone";
+import { PageEmpty, PageRows, PageSkeleton } from "@/components/layout/page-shell";
+import { SecretInput, StatusPill } from "@/components/settings/settings-primitives";
 import { useAsyncAction } from "@/components/ui/async-action";
-import { Button, T } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import { confirmDialog } from "@/components/ui/confirm";
 import { CopyButton } from "@/components/ui/copy-button";
-import { SmoothCollapse } from "@/components/ui/motion-primitives";
-import { useRetainedValue } from "@/lib/motion";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "@/components/ui/item";
+import { SmoothCollapse } from "@/components/ui/motion-primitives";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Card, ListRow } from "@/components/ui/skyglass";
+import { Separator } from "@/components/ui/separator";
+import { ErrorCard } from "@/components/ui/skyglass";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
+import { useRetainedValue } from "@/lib/motion";
 import { agentListQueryOptions } from "@/lib/agents/queries";
 import { type AuthenticatedUser, authKeys } from "@/lib/auth/keys";
 import {
@@ -91,12 +96,11 @@ export function PlatformIcon({ platform, className }: { platform: ImPlatform; cl
 
 export function ImStatusBadge({ connection }: { connection: Pick<ImConnectionView, "status"> }) {
   const tone =
-    connection.status === "connected" ? "is-ok" : connection.status === "error" ? "is-danger" : connection.status === "disabled" ? "is-muted" : "is-warn";
+    connection.status === "connected" ? "ok" : connection.status === "error" ? "danger" : connection.status === "disabled" ? "neutral" : "warn";
   return (
-    <span aria-live="polite" className={cn("device-badge", tone)}>
-      <span aria-hidden className={cn("device-dot", connection.status === "connected" && "is-ok")} />
-      <T>{IM_STATUS_LABEL[connection.status]}</T>
-    </span>
+    <StatusPill aria-live="polite" dot tone={tone}>
+      {IM_STATUS_LABEL[connection.status]}
+    </StatusPill>
   );
 }
 
@@ -110,8 +114,8 @@ export function PlatformGrid({ onPick }: { onPick: (platform: ImPlatform) => voi
           <span className="min-w-0 flex-1">
             <span className="im-platform-t">
               {platform.name}
-              <span className={cn("im-chip", platform.official ? "is-official" : "is-risk")}><T>{platform.official ? "官方" : "非官方"}</T></span>
-              {platform.qrAuth ? <span className="im-chip is-official"><T>扫码绑定</T></span> : null}
+              <StatusPill tone={platform.official ? "ok" : "warn"}>{platform.official ? "官方" : "非官方"}</StatusPill>
+              {platform.qrAuth ? <StatusPill tone="accent">{"扫码绑定"}</StatusPill> : null}
             </span>
             <span className="im-platform-s">{platform.summary}</span>
           </span>
@@ -168,86 +172,91 @@ export function ConnectionRow({ connection, botName, onEdit, onLogs }: { connect
     .filter(Boolean)
     .join(" · ");
   return (
-    <div className={cn("im-row", remove.state === "pending" && "is-busy")}>
-      <button className="im-row-main" onClick={onEdit} type="button">
-        <ListRow
-          actions={<ImStatusBadge connection={{ status: enabled ? (connection.enabled ? connection.status : "connecting") : "disabled" }} />}
-          icon={<PlatformIcon platform={connection.platform} />}
-          sub={
-            <>
-              <span className="device-row-facts">{facts}</span>
-              <span className="device-row-meta">
-                <span className="im-bot-chip">
-                  <IconRobot aria-hidden className="size-3.5" />
-                  {botName ?? "机器人已不在"}
-                </span>
-                {connection.ownerUsers.length ? (
-                  <span className="device-cap-chip"><T>{`主人 ${connection.ownerUsers.length} 人`}</T></span>
-                ) : (
-                  <span className="device-cap-chip is-ask"><T>{"未绑定主人"}</T></span>
-                )}
-                {connection.allowUsers.length ? <span className="device-cap-chip"><T>{`白名单 ${connection.allowUsers.length} 人`}</T></span> : null}
-                {connection.allowDevices ? <span className="device-cap-chip is-ask"><T>{"可用电脑和设备"}</T></span> : null}
-                {connection.allowPrivate ? <span className="device-cap-chip is-ask"><T>{"允许内网地址"}</T></span> : null}
+    <Item className={cn(remove.state === "pending" && "pointer-events-none opacity-60")} size="sm">
+      <ItemMedia>
+        <PlatformIcon platform={connection.platform} />
+      </ItemMedia>
+      <ItemContent>
+        <button className="block w-full rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={onEdit} type="button">
+          <ItemTitle className="flex flex-wrap items-center gap-2">
+            <span>{connection.name}</span>
+            <StatusPill tone="neutral">
+              <IconRobot aria-hidden className="mr-1 inline size-3" />
+              {botName ?? "机器人已不在"}
+            </StatusPill>
+            {connection.ownerUsers.length ? (
+              <StatusPill tone="neutral">{`主人 ${connection.ownerUsers.length} 人`}</StatusPill>
+            ) : (
+              <StatusPill tone="warn">{"未绑定主人"}</StatusPill>
+            )}
+            {connection.allowUsers.length ? (
+              <StatusPill tone="neutral">{`白名单 ${connection.allowUsers.length} 人`}</StatusPill>
+            ) : null}
+            {connection.allowDevices ? <StatusPill tone="warn">{"可用电脑和设备"}</StatusPill> : null}
+            {connection.allowPrivate ? <StatusPill tone="warn">{"允许内网地址"}</StatusPill> : null}
+          </ItemTitle>
+          <ItemDescription className="line-clamp-none space-y-1">
+            <span className="block">{facts}</span>
+            {!connection.ownerUsers.length ? (
+              <span className="block text-amber-600 text-xs dark:text-amber-400">
+                {connection.allowUsers.length
+                  ? "未绑定主人：白名单里的人能聊天，但没人能在 IM 里审批。在平台里给机器人发 /id 拿到你的 id，编辑连接填到「主人」里。"
+                  : "未绑定主人：机器人不会回复任何人。在平台里给机器人发 /id 拿到你的 id，编辑连接填到「主人」里。"}
               </span>
-              {!connection.ownerUsers.length ? (
-                <span className="im-row-warn">
-                  {connection.allowUsers.length
-                    ? "未绑定主人：白名单里的人能聊天，但没人能在 IM 里审批。在平台里给机器人发 /id 拿到你的 id，编辑连接填到「主人」里。"
-                    : "未绑定主人：机器人不会回复任何人。在平台里给机器人发 /id 拿到你的 id，编辑连接填到「主人」里。"}
-                </span>
-              ) : null}
-              {connection.enabled && connection.status === "error" && connection.statusDetail ? (
-                <span className="im-row-error">{connection.statusDetail}</span>
-              ) : null}
-            </>
-          }
-          title={connection.name}
+            ) : null}
+            {connection.enabled && connection.status === "error" && connection.statusDetail ? (
+              <span className="block text-destructive text-xs">{connection.statusDetail}</span>
+            ) : null}
+          </ItemDescription>
+        </button>
+      </ItemContent>
+      <ItemActions className="shrink-0">
+        <ImStatusBadge connection={{ status: enabled ? (connection.enabled ? connection.status : "connecting") : "disabled" }} />
+        <Switch
+          aria-label={enabled ? `停用「${connection.name}」` : `启用「${connection.name}」`}
+          checked={enabled}
+          disabled={toggle.state === "pending"}
+          onCheckedChange={(next) => void toggle.run(next)}
         />
-      </button>
-      <Switch
-        aria-label={enabled ? `停用「${connection.name}」` : `启用「${connection.name}」`}
-        checked={enabled}
-        className="im-row-switch"
-        disabled={toggle.state === "pending"}
-        onCheckedChange={(next) => void toggle.run(next)}
-      />
-      <DropdownMenu>
-        <DropdownMenuTrigger render={<button aria-label={`「${connection.name}」的更多操作`} className="device-row-more" title={"更多操作"} type="button" />}>
-          <IconDots className="size-4" />
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="glass-pop w-[220px] p-1.5">
-          <DropdownMenuItem className="glass-mi" onClick={onEdit}>
-            <IconPencil className="size-[18px] shrink-0 opacity-80" />
-            <span className="min-w-0 flex-1">{"编辑…"}</span>
-          </DropdownMenuItem>
-          <DropdownMenuItem className="glass-mi" disabled={test.state === "pending"} onClick={() => void test.run()}>
-            <IconPlugConnected className="size-[18px] shrink-0 opacity-80" />
-            <span className="min-w-0 flex-1">{test.state === "pending" ? "测试中…" : "测试连接"}</span>
-          </DropdownMenuItem>
-          <DropdownMenuItem className="glass-mi" onClick={onLogs}>
-            <IconFileText className="size-[18px] shrink-0 opacity-80" />
-            <span className="min-w-0 flex-1">{"查看日志…"}</span>
-          </DropdownMenuItem>
-          <DropdownMenuSeparator className="glass-sep" />
-          <DropdownMenuItem
-            className="glass-mi is-danger"
-            onClick={async () => {
-              const ok = await confirmDialog({
-                title: `删除「${connection.name}」？`,
-                description: "会断开这个平台账号，删掉保存的凭据和日志。机器人在网页上的对话记录会保留。",
-                confirmLabel: "删除",
-                destructive: true,
-              });
-              if (ok) void remove.run();
-            }}
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            render={<Button aria-label={`「${connection.name}」的更多操作`} size="icon-sm" title={"更多操作"} type="button" variant="ghost" />}
           >
-            <IconTrash className="size-[18px] shrink-0 opacity-80" />
-            <span className="min-w-0 flex-1">{"删除…"}</span>
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
-    </div>
+            <IconDots className="size-4" />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="glass-pop w-[220px] p-1.5">
+            <DropdownMenuItem className="glass-mi" onClick={onEdit}>
+              <IconPencil className="size-[18px] shrink-0 opacity-80" />
+              <span className="min-w-0 flex-1">{"编辑…"}</span>
+            </DropdownMenuItem>
+            <DropdownMenuItem className="glass-mi" disabled={test.state === "pending"} onClick={() => void test.run()}>
+              <IconPlugConnected className="size-[18px] shrink-0 opacity-80" />
+              <span className="min-w-0 flex-1">{test.state === "pending" ? "测试中…" : "测试连接"}</span>
+            </DropdownMenuItem>
+            <DropdownMenuItem className="glass-mi" onClick={onLogs}>
+              <IconFileText className="size-[18px] shrink-0 opacity-80" />
+              <span className="min-w-0 flex-1">{"查看日志…"}</span>
+            </DropdownMenuItem>
+            <DropdownMenuSeparator className="glass-sep" />
+            <DropdownMenuItem
+              className="glass-mi is-danger"
+              onClick={async () => {
+                const ok = await confirmDialog({
+                  title: `删除「${connection.name}」？`,
+                  description: "会断开这个平台账号，删掉保存的凭据和日志。机器人在网页上的对话记录会保留。",
+                  confirmLabel: "删除",
+                  destructive: true,
+                });
+                if (ok) void remove.run();
+              }}
+            >
+              <IconTrash className="size-[18px] shrink-0 opacity-80" />
+              <span className="min-w-0 flex-1">{"删除…"}</span>
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </ItemActions>
+    </Item>
   );
 }
 
@@ -255,11 +264,11 @@ export function ConnectionRow({ connection, botName, onEdit, onLogs }: { connect
 function FieldInput({ field, value, saved, onChange }: { field: ImField; value: string; saved: boolean; onChange: (value: string) => void }) {
   const id = `im-field-${field.key}`;
   return (
-    <label className="im-field" htmlFor={id}>
-      <span className="im-field-l">
+    <Field>
+      <FieldLabel htmlFor={id}>
         {field.label}
-        {field.required ? <span className="im-req">{"必填"}</span> : null}
-      </span>
+        {field.required ? <span className="ml-1.5 font-normal text-xs text-muted-foreground">{"必填"}</span> : null}
+      </FieldLabel>
       {field.type === "select" ? (
         <Select onValueChange={(next) => onChange(String(next))} value={value || field.default || field.options?.[0]?.value || ""}>
           <SelectTrigger className="w-full" id={id}>
@@ -275,19 +284,26 @@ function FieldInput({ field, value, saved, onChange }: { field: ImField; value: 
             </SelectGroup>
           </SelectContent>
         </Select>
+      ) : field.type === "secret" ? (
+        <SecretInput
+          id={id}
+          onChange={(event) => onChange(event.target.value)}
+          placeholder={saved ? "已保存，留空不改" : field.placeholder ?? field.default ?? ""}
+          value={value}
+        />
       ) : (
         <Input
           autoComplete="off"
           id={id}
           onChange={(event) => onChange(event.target.value)}
-          placeholder={field.type === "secret" && saved ? "已保存，留空不改" : field.placeholder ?? field.default ?? ""}
+          placeholder={field.placeholder ?? field.default ?? ""}
           spellCheck={false}
-          type={field.type === "secret" ? "password" : "text"}
+          type="text"
           value={value}
         />
       )}
-      {field.help ? <span className="im-field-h">{field.help}</span> : null}
-    </label>
+      {field.help ? <FieldDescription>{field.help}</FieldDescription> : null}
+    </Field>
   );
 }
 
@@ -370,9 +386,9 @@ function PlatformQrLogin({
           </span>
         </div>
       ) : (
-        <span className="im-field-h">{hint ?? "支持直接扫码一键创建并绑定机器人凭据"}</span>
+        <span className="text-muted-foreground text-xs">{hint ?? "支持直接扫码一键创建并绑定机器人凭据"}</span>
       )}
-      {error ? <span className="im-row-error">{error}</span> : null}
+      {error ? <span className="text-destructive text-xs">{error}</span> : null}
       {!qr || status === "expired" || status === "error" ? (
         <Button disabled={status === "loading"} onClick={() => void start()} size="sm" type="button">
           {status === "expired" ? <IconRefresh /> : <IconQrcode />}
@@ -537,7 +553,7 @@ export function ConnectionDialog({
 
   return (
     <Dialog onOpenChange={onOpenChange} open={open}>
-      <DialogContent className="im-dialog max-w-xl">
+      <DialogContent className="max-w-xl">
         <DialogHeader>
           <DialogTitle>{connection ? `编辑「${connection.name}」` : info ? `接入${info.name}` : "添加 IM 连接"}</DialogTitle>
           <DialogDescription>
@@ -545,172 +561,178 @@ export function ConnectionDialog({
           </DialogDescription>
         </DialogHeader>
         {!info ? (
-          <DialogBody className="mt-2">
+          <DialogBody className="mt-4">
             <PlatformGrid onPick={setPlatform} />
           </DialogBody>
         ) : form ? (
           <form
-            className="flex min-h-0 flex-1 flex-col"
+            className="flex min-h-0 flex-1 flex-col overflow-hidden"
             onSubmit={(event) => {
               event.preventDefault();
               if (save.state !== "pending" && !saved) void save.run();
             }}
           >
-            <DialogBody className="im-form mt-2">
-              {info.risk ? (
-                <div className={cn("im-note", !info.official && "is-risk")}>
-                  <IconAlertTriangle className="size-4 shrink-0" />
-                  <span>{info.risk}</span>
-                </div>
-              ) : null}
-              <div className="im-steps">
-                <button aria-expanded={stepsOpen} className="im-steps-h" onClick={() => setStepsOpen(!stepsOpen)} type="button">
-                  <span className="flex-1">{"怎么获取这些信息"}</span>
-                  <IconChevronDown className={cn("size-4 transition-transform", stepsOpen && "rotate-180")} />
-                </button>
-                {stepsOpen ? (
-                  <ol>
-                    {info.steps.map((step) => (
-                      <li key={step}>{step}</li>
-                    ))}
-                    <li className="is-link">
-                      <a href={`${DOCS_URL}#${info.docAnchor}`} rel="noreferrer" target="_blank">
-                        {"完整说明（docs/im.md）"}
-                      </a>
-                    </li>
-                  </ol>
+            <DialogBody className="mt-4">
+              <FieldGroup>
+                {info.risk ? (
+                  <div className={cn("im-note", !info.official && "is-risk")}>
+                    <IconAlertTriangle className="size-4 shrink-0" />
+                    <span>{info.risk}</span>
+                  </div>
                 ) : null}
-              </div>
-              <div className="im-grid">
-                <label className="im-field" htmlFor="im-name">
-                  <span className="im-field-l">{"名称"}</span>
-                  <Input id="im-name" maxLength={40} onChange={(event) => setForm({ ...form, name: event.target.value })} value={form.name} />
-                </label>
-                <label className="im-field" htmlFor="im-bot">
-                  <span className="im-field-l">
-                    {"绑定机器人（与网页端共享对话）"}
-                    <span className="im-req">{"必填"}</span>
-                  </span>
-                  <Select onValueChange={(next) => setForm({ ...form, agentId: String(next) })} value={form.agentId}>
-                    <SelectTrigger className="w-full" id="im-bot">
-                      <SelectValue>{(current: string) => roster.find((bot) => bot.id === current)?.name ?? (bots.isPending ? "加载中…" : "选择机器人")}</SelectValue>
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectGroup>
-                        {roster.map((bot) => (
-                          <SelectItem key={bot.id} value={bot.id}>
-                            {bot.name}
-                          </SelectItem>
-                        ))}
-                      </SelectGroup>
-                    </SelectContent>
-                  </Select>
-                </label>
-                {primaryFields.map((field) => (
-                  <FieldInput
-                    field={field}
-                    key={field.key}
-                    onChange={(value) =>
-                      field.type === "secret"
-                        ? setForm({ ...form, secrets: { ...form.secrets, [field.key]: value } })
-                        : setForm({ ...form, config: { ...form.config, [field.key]: value } })
+                <div className="im-steps">
+                  <button aria-expanded={stepsOpen} className="im-steps-h" onClick={() => setStepsOpen(!stepsOpen)} type="button">
+                    <span className="flex-1">{"怎么获取这些信息"}</span>
+                    <IconChevronDown className={cn("size-4 transition-transform", stepsOpen && "rotate-180")} />
+                  </button>
+                  {stepsOpen ? (
+                    <ol>
+                      {info.steps.map((step) => (
+                        <li key={step}>{step}</li>
+                      ))}
+                      <li className="is-link">
+                        <a href={`${DOCS_URL}#${info.docAnchor}`} rel="noreferrer" target="_blank">
+                          {"完整说明（docs/im.md）"}
+                        </a>
+                      </li>
+                    </ol>
+                  ) : null}
+                </div>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <Field>
+                    <FieldLabel htmlFor="im-name">{"名称"}</FieldLabel>
+                    <Input id="im-name" maxLength={40} onChange={(event) => setForm({ ...form, name: event.target.value })} value={form.name} />
+                  </Field>
+                  <Field>
+                    <FieldLabel htmlFor="im-bot">
+                      {"绑定机器人（与网页端共享对话）"}
+                      <span className="ml-1.5 font-normal text-xs text-muted-foreground">{"必填"}</span>
+                    </FieldLabel>
+                    <Select onValueChange={(next) => setForm({ ...form, agentId: String(next) })} value={form.agentId}>
+                      <SelectTrigger className="w-full" id="im-bot">
+                        <SelectValue>{(current: string) => roster.find((bot) => bot.id === current)?.name ?? (bots.isPending ? "加载中…" : "选择机器人")}</SelectValue>
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectGroup>
+                          {roster.map((bot) => (
+                            <SelectItem key={bot.id} value={bot.id}>
+                              {bot.name}
+                            </SelectItem>
+                          ))}
+                        </SelectGroup>
+                      </SelectContent>
+                    </Select>
+                  </Field>
+                  {primaryFields.map((field) => (
+                    <FieldInput
+                      field={field}
+                      key={field.key}
+                      onChange={(value) =>
+                        field.type === "secret"
+                          ? setForm({ ...form, secrets: { ...form.secrets, [field.key]: value } })
+                          : setForm({ ...form, config: { ...form.config, [field.key]: value } })
+                      }
+                      saved={Boolean(connection?.secrets[field.key])}
+                      value={field.type === "secret" ? form.secrets[field.key] ?? "" : form.config[field.key] ?? ""}
+                    />
+                  ))}
+                </div>
+                {info.qrAuth && platform ? (
+                  <PlatformQrLogin
+                    account={form.qrAccount ?? connection?.account}
+                    baseUrl={form.config.baseUrl}
+                    domain={form.config.domain}
+                    done={Boolean(form.qrLogin || hasSavedSecrets)}
+                    hint={info.qrHint}
+                    onDone={(loginKey, account, nextConfig) =>
+                      setForm({
+                        ...form,
+                        qrLogin: loginKey,
+                        qrAccount: account,
+                        config: nextConfig ? { ...form.config, ...nextConfig } : form.config,
+                      })
                     }
-                    saved={Boolean(connection?.secrets[field.key])}
-                    value={field.type === "secret" ? form.secrets[field.key] ?? "" : form.config[field.key] ?? ""}
+                    platform={platform}
                   />
-                ))}
-              </div>
-              {info.qrAuth && platform ? (
-                <PlatformQrLogin
-                  account={form.qrAccount ?? connection?.account}
-                  baseUrl={form.config.baseUrl}
-                  domain={form.config.domain}
-                  done={Boolean(form.qrLogin || hasSavedSecrets)}
-                  hint={info.qrHint}
-                  onDone={(loginKey, account, nextConfig) =>
-                    setForm({
-                      ...form,
-                      qrLogin: loginKey,
-                      qrAccount: account,
-                      config: nextConfig ? { ...form.config, ...nextConfig } : form.config,
-                    })
-                  }
-                  platform={platform}
-                />
-              ) : null}
-              {manualFields.length > 0 ? (
-                <ImDisclosure summary={"手动填写凭据（已有应用时可选）"}>
-                  <div className="im-grid">
-                    {manualFields.map((field) => (
-                      <FieldInput
-                        field={{ ...field, required: false }}
-                        key={field.key}
-                        onChange={(value) =>
-                          field.type === "secret"
-                            ? setForm({ ...form, secrets: { ...form.secrets, [field.key]: value } })
-                            : setForm({ ...form, config: { ...form.config, [field.key]: value } })
-                        }
-                        saved={Boolean(connection?.secrets[field.key])}
-                        value={field.type === "secret" ? form.secrets[field.key] ?? "" : form.config[field.key] ?? ""}
-                      />
-                    ))}
-                  </div>
-                </ImDisclosure>
-              ) : null}
-              {reverse?.reversePath ? (
-                <div className="im-reverse">
-                  <div className="im-field-l">{"在协议端新建「WebSocket 客户端」，填："}</div>
-                  <div className="im-reverse-row">
-                    <span>{"地址"}</span>
-                    <code className="device-code">{`${location.origin.replace(/^http/, "ws")}${reverse.reversePath}`}</code>
-                    <CopyButton size="sm" value={`${location.origin.replace(/^http/, "ws")}${reverse.reversePath}`} />
-                  </div>
-                  <div className="im-reverse-row">
-                    <span>{"Token"}</span>
-                    <code className="device-code">{reverse.reverseToken ?? ""}</code>
-                    <CopyButton size="sm" value={reverse.reverseToken ?? ""} />
-                  </div>
-                </div>
-              ) : null}
-              <ImDisclosure summary={"谁能用 · 权限"}>
-                <label className="im-field" htmlFor="im-owner">
-                  <span className="im-field-l">{"主人的平台用户 id（一行一个）"}</span>
-                  <Textarea id="im-owner" onChange={(event) => setForm({ ...form, ownerUsers: event.target.value })} placeholder={"在平台里给机器人发 /id 可以看到自己的 id"} rows={2} value={form.ownerUsers} />
-                  <span className="im-field-h">{"主人本人的平台账号：能聊天，也是唯一能在私聊里回复「允许 / 拒绝」审批待确认操作的人。"}</span>
-                </label>
-                <label className="im-field" htmlFor="im-allow">
-                  <span className="im-field-l">{"白名单（平台用户 id，一行一个；除主人外还能聊天的人）"}</span>
-                  <Textarea id="im-allow" onChange={(event) => setForm({ ...form, allowUsers: event.target.value })} placeholder={"在平台里给机器人发 /id 可以看到自己的 id"} rows={3} value={form.allowUsers} />
-                  <span className="im-field-h">{"白名单里的人可以聊天，但不能在 IM 里审批。主人和白名单都不填 = 机器人不理任何人（不是所有人可用）。"}</span>
-                </label>
-                <div className="im-switch-row">
-                  <div className="min-w-0 flex-1">
-                    <div className="im-field-l">{"允许使用电脑和设备"}</div>
-                    <div className="im-field-h">
-                      {"打开后，在这里和机器人聊天的人也能让它操作云端浏览器和你关联的设备（仍按设备的「询问」规则）。机器人以你的身份运行，请确认名单里都是信得过的人。"}
+                ) : null}
+                {manualFields.length > 0 ? (
+                  <ImDisclosure summary={"手动填写凭据（已有应用时可选）"}>
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      {manualFields.map((field) => (
+                        <FieldInput
+                          field={{ ...field, required: false }}
+                          key={field.key}
+                          onChange={(value) =>
+                            field.type === "secret"
+                              ? setForm({ ...form, secrets: { ...form.secrets, [field.key]: value } })
+                              : setForm({ ...form, config: { ...form.config, [field.key]: value } })
+                          }
+                          saved={Boolean(connection?.secrets[field.key])}
+                          value={field.type === "secret" ? form.secrets[field.key] ?? "" : form.config[field.key] ?? ""}
+                        />
+                      ))}
                     </div>
-                  </div>
-                  <Switch aria-label="允许使用电脑和设备" checked={form.allowDevices} onCheckedChange={(next) => setForm({ ...form, allowDevices: next })} />
-                </div>
-                {isAdmin ? (
-                  <div className="im-switch-row">
-                    <div className="min-w-0 flex-1">
-                      <div className="im-field-l">{"允许内网地址（仅管理员可改）"}</div>
-                      <div className="im-field-h">
-                        {"打开后，这个连接里管理员配置的协议端地址可以指向本机 / 内网 / Docker 容器（例如 NapCat 就在同一台机器上），云元数据地址照样拦截；用户和模型给的网址永远不放行。协议端在内网又开不了这个开关时，请用反向 WebSocket。"}
-                      </div>
+                  </ImDisclosure>
+                ) : null}
+                {reverse?.reversePath ? (
+                  <div className="im-reverse">
+                    <div className="font-medium text-xs text-muted-foreground">{"在协议端新建「WebSocket 客户端」，填："}</div>
+                    <div className="im-reverse-row">
+                      <span>{"地址"}</span>
+                      <code className="device-code">{`${location.origin.replace(/^http/, "ws")}${reverse.reversePath}`}</code>
+                      <CopyButton size="sm" value={`${location.origin.replace(/^http/, "ws")}${reverse.reversePath}`} />
                     </div>
-                    <Switch aria-label="允许内网地址" checked={form.allowPrivate} onCheckedChange={(next) => setForm({ ...form, allowPrivate: next, allowPrivateTouched: true })} />
+                    <div className="im-reverse-row">
+                      <span>{"Token"}</span>
+                      <code className="device-code">{reverse.reverseToken ?? ""}</code>
+                      <CopyButton size="sm" value={reverse.reverseToken ?? ""} />
+                    </div>
                   </div>
                 ) : null}
-              </ImDisclosure>
-              <p className="im-field-h">{`群聊：${info.groupNote} 在平台里发 /new 开始新话题，/id 查看自己的 id。`}</p>
-              {testResult ? (
-                <div className={cn("im-test", testResult.ok ? "is-ok" : "is-bad")} role="status">
-                  {testResult.ok ? <IconCheck className="size-4 shrink-0" /> : <IconAlertTriangle className="size-4 shrink-0" />}
-                  <span>{testResult.detail}</span>
-                </div>
-              ) : null}
+                <ImDisclosure summary={"谁能用 · 权限"}>
+                  <Field>
+                    <FieldLabel htmlFor="im-owner">{"主人的平台用户 id（一行一个）"}</FieldLabel>
+                    <Textarea id="im-owner" onChange={(event) => setForm({ ...form, ownerUsers: event.target.value })} placeholder={"在平台里给机器人发 /id 可以看到自己的 id"} rows={2} value={form.ownerUsers} />
+                    <FieldDescription>{"主人本人的平台账号：能聊天，也是唯一能在私聊里回复「允许 / 拒绝」审批待确认操作的人。"}</FieldDescription>
+                  </Field>
+                  <Field>
+                    <FieldLabel htmlFor="im-allow">{"白名单（平台用户 id，一行一个；除主人外还能聊天的人）"}</FieldLabel>
+                    <Textarea id="im-allow" onChange={(event) => setForm({ ...form, allowUsers: event.target.value })} placeholder={"在平台里给机器人发 /id 可以看到自己的 id"} rows={3} value={form.allowUsers} />
+                    <FieldDescription>{"白名单里的人可以聊天，但不能在 IM 里审批。主人和白名单都不填 = 机器人不理任何人（不是所有人可用）。"}</FieldDescription>
+                  </Field>
+                  <Item size="sm" variant="muted">
+                    <ItemContent>
+                      <ItemTitle>{"允许使用电脑和设备"}</ItemTitle>
+                      <ItemDescription className="line-clamp-none">
+                        {"打开后，在这里和机器人聊天的人也能让它操作云端浏览器和你关联的设备（仍按设备的「询问」规则）。机器人以你的身份运行，请确认名单里都是信得过的人。"}
+                      </ItemDescription>
+                    </ItemContent>
+                    <ItemActions>
+                      <Switch aria-label="允许使用电脑和设备" checked={form.allowDevices} onCheckedChange={(next) => setForm({ ...form, allowDevices: next })} />
+                    </ItemActions>
+                  </Item>
+                  {isAdmin ? (
+                    <Item size="sm" variant="muted">
+                      <ItemContent>
+                        <ItemTitle>{"允许内网地址（仅管理员可改）"}</ItemTitle>
+                        <ItemDescription className="line-clamp-none">
+                          {"打开后，这个连接里管理员配置的协议端地址可以指向本机 / 内网 / Docker 容器（例如 NapCat 就在同一台机器上），云元数据地址照样拦截；用户和模型给的网址永远不放行。协议端在内网又开不了这个开关时，请用反向 WebSocket。"}
+                        </ItemDescription>
+                      </ItemContent>
+                      <ItemActions>
+                        <Switch aria-label="允许内网地址" checked={form.allowPrivate} onCheckedChange={(next) => setForm({ ...form, allowPrivate: next, allowPrivateTouched: true })} />
+                      </ItemActions>
+                    </Item>
+                  ) : null}
+                </ImDisclosure>
+                <p className="text-muted-foreground text-xs">{`群聊：${info.groupNote} 在平台里发 /new 开始新话题，/id 查看自己的 id。`}</p>
+                {testResult ? (
+                  <div className={cn("im-test", testResult.ok ? "is-ok" : "is-bad")} role="status">
+                    {testResult.ok ? <IconCheck className="size-4 shrink-0" /> : <IconAlertTriangle className="size-4 shrink-0" />}
+                    <span>{testResult.detail}</span>
+                  </div>
+                ) : null}
+              </FieldGroup>
             </DialogBody>
             <DialogFooter className="mt-4">
               {!connection && !saved ? (
@@ -748,11 +770,19 @@ export function LogsDialog({ connection, open, onOpenChange }: { connection: ImC
           <DialogTitle>{retainedConnection ? `「${retainedConnection.name}」的日志` : "日志"}</DialogTitle>
           <DialogDescription>{"最近 100 条：连接、收发消息和出错原因。消息只记前 80 个字。"}</DialogDescription>
         </DialogHeader>
-        <DialogBody className="mt-2">
+        <DialogBody className="mt-4">
           {logs.isPending ? (
-            <div className="im-logs is-empty">{"加载中…"}</div>
+            <PageSkeleton rows={3} />
           ) : logs.isError ? (
-            <div className="im-logs is-empty">{logs.error.message}</div>
+            <ErrorCard
+              action={
+                <Button className="mt-2" onClick={() => void logs.refetch()} size="sm" variant="outline">
+                  {"重试"}
+                </Button>
+              }
+              description={logs.error.message}
+              title="连接日志暂时无法读取"
+            />
           ) : logs.data.length ? (
             <ol className="im-logs">
               {logs.data.map((entry, index) => (
@@ -764,7 +794,7 @@ export function LogsDialog({ connection, open, onOpenChange }: { connection: ImC
               ))}
             </ol>
           ) : (
-            <div className="im-logs is-empty">{"还没有日志"}</div>
+            <PageEmpty>{"还没有日志"}</PageEmpty>
           )}
         </DialogBody>
       </DialogContent>
@@ -776,16 +806,18 @@ export function ConnectionList({ connections, onEdit, onLogs }: { connections: I
   const bots = useQuery(agentListQueryOptions());
   const names = new Map((bots.data ?? []).map((bot) => [bot.id, bot.name]));
   return (
-    <Card>
-      {connections.map((connection) => (
-        <ConnectionRow
-          botName={bots.isPending ? "…" : names.get(connection.agentId) ?? null}
-          connection={connection}
-          key={connection.id}
-          onEdit={() => onEdit(connection)}
-          onLogs={() => onLogs(connection)}
-        />
+    <PageRows>
+      {connections.map((connection, index) => (
+        <div key={connection.id}>
+          {index > 0 ? <Separator /> : null}
+          <ConnectionRow
+            botName={bots.isPending ? "…" : names.get(connection.agentId) ?? null}
+            connection={connection}
+            onEdit={() => onEdit(connection)}
+            onLogs={() => onLogs(connection)}
+          />
+        </div>
       ))}
-    </Card>
+    </PageRows>
   );
 }

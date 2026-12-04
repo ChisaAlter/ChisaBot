@@ -55,7 +55,9 @@ export function useSegmentedKeys<T extends string>(options: {
     if (target === undefined) return;
     if (target !== value) onChange(target);
     // 焦点跟到新选中项：读屏要听到选中变了，键盘也得停在那儿接着按。
-    const radios = groupRef.current?.querySelectorAll<HTMLElement>('[role="radio"]');
+    const radios = groupRef.current?.querySelectorAll<HTMLElement>(
+      '[role="radio"], [role="tab"]',
+    );
     radios?.[next]?.focus();
   };
   // 选中的那个值不在列表里（数据还没到 / 旧值）时，让第一项可 Tab，别整组都进不去。

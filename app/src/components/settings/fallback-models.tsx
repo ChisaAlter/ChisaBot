@@ -1,9 +1,22 @@
-import { IconArrowDown, IconArrowUp, IconX } from "@tabler/icons-react";
+import {
+  IconArrowDown,
+  IconArrowUp,
+  IconRoute,
+  IconX,
+} from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
-import { PageSkeleton } from "@/components/layout/page-shell";
+import { PageRows, PageSkeleton } from "@/components/layout/page-shell";
 import { useMutationFeedback } from "@/components/ui/async-action";
 import { Button } from "@/components/ui/button";
+import {
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemDescription,
+  ItemMedia,
+  ItemTitle,
+} from "@/components/ui/item";
 import {
   Select,
   SelectContent,
@@ -11,11 +24,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Card, ListRow } from "@/components/ui/skyglass";
+import { ErrorCard } from "@/components/ui/skyglass";
 import { toast } from "@/components/ui/toast";
 import { modelCatalogQueryOptions } from "@/lib/model-selection/queries";
 import { saveFallbackModelsMutationOptions } from "@/lib/model-settings/mutations";
 import { fallbackModelsQueryOptions } from "@/lib/model-settings/queries";
+import { SettingsDialog, SettingsRow, StatusPill } from "./settings-primitives";
 
 /**
  * 设置 → 模型 →「备用模型」（DESIGN.md §61）：主模型额度用完或暂时不可用时，按这个顺序换下一个。
@@ -46,9 +60,11 @@ export function FallbackModelsCard({ mainModel }: { mainModel: string }) {
   const queryClient = useQueryClient();
   const saved = useQuery(fallbackModelsQueryOptions());
   const catalog = useQuery(modelCatalogQueryOptions());
+  const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<string[] | null>(null);
-  const list = draft ?? saved.data?.models ?? [];
   const [pick, setPick] = useState<string>("");
+
+  const list = draft ?? saved.data?.models ?? [];
   const labels = useMemo(
     () =>
       new Map((catalog.data?.models ?? []).map((m) => [m.id, m.label || m.id])),
@@ -68,6 +84,7 @@ export function FallbackModelsCard({ mainModel }: { mainModel: string }) {
     JSON.stringify(list) !== JSON.stringify(saved.data?.models ?? []);
   const save = useMutation(saveFallbackModelsMutationOptions(queryClient));
   const saveState = useMutationFeedback(save);
+
   const submit = () => {
     const sent = list;
     save.mutate(sent, {
@@ -78,120 +95,182 @@ export function FallbackModelsCard({ mainModel }: { mainModel: string }) {
     });
   };
 
-  if (saved.isPending) return <PageSkeleton rows={2} />;
-  if (saved.error)
+  if (saved.isPending) return <PageSkeleton rows={1} />;
+  if (saved.error) {
     return (
-      <p className="mt-4 text-destructive text-sm" role="alert">
-        {saved.error.message}
-      </p>
+      <ErrorCard
+        action={
+          <Button
+            onClick={() => void saved.refetch()}
+            size="sm"
+            type="button"
+            variant="outline"
+          >
+            {"重试"}
+          </Button>
+        }
+        title={saved.error.message}
+      />
     );
+  }
+
+  const allUnavailable =
+    checked && list.length > 0 && list.every((id) => !available.has(id));
+  const summaryValue =
+    list.length === 0
+      ? "自动"
+      : `${list.length} 个（${list.slice(0, 2).join(" → ")}${list.length > 2 ? " …" : ""}）`;
 
   return (
     <div className="fb-models" data-testid="fallback-models">
-      {checked && list.length > 0 && list.every((id) => !available.has(id)) ? (
-        <p className="mb-3 text-muted-foreground text-sm" role="status">
-          {"当前指定的备用模型都不可用，暂时只使用主模型。请移除后重新选择。"}
-        </p>
-      ) : null}
-      <Card className="fb-list">
-        {list.length === 0 ? (
-          <p className="fb-empty">
-            {"还没有指定。主模型用不了时，自动挑同一平台的其它模型。"}
-          </p>
-        ) : (
-          list.map((id, index) => (
-            <ListRow
-              actions={
-                <>
-                  <Button
-                    aria-label="上移"
-                    className="max-sm:size-9"
-                    disabled={index === 0}
-                    onClick={() => setDraft(moveModel(list, index, -1))}
-                    size="icon-sm"
-                    type="button"
-                    variant="ghost"
-                  >
-                    <IconArrowUp />
-                  </Button>
-                  <Button
-                    aria-label="下移"
-                    className="max-sm:size-9"
-                    disabled={index === list.length - 1}
-                    onClick={() => setDraft(moveModel(list, index, 1))}
-                    size="icon-sm"
-                    type="button"
-                    variant="ghost"
-                  >
-                    <IconArrowDown />
-                  </Button>
-                  <Button
-                    aria-label="移除"
-                    className="max-sm:size-9"
-                    onClick={() => setDraft(list.filter((m) => m !== id))}
-                    size="icon-sm"
-                    type="button"
-                    variant="ghost"
-                  >
-                    <IconX />
-                  </Button>
-                </>
-              }
-              data-testid="fallback-row"
-              icon={<span className="fb-rank">{index + 1}</span>}
-              key={id}
-              sub={
-                checked && !available.has(id) ? (
-                  <span>{`${id} · 当前不可用，已跳过`}</span>
-                ) : (
-                  <span className="font-mono">{id}</span>
-                )
-              }
-              title={labels.get(id) ?? id}
-            />
-          ))
-        )}
-      </Card>
-      <div className="fb-actions">
-        <Select
-          disabled={list.length >= MAX_FALLBACK_MODELS || addable.length === 0}
-          onValueChange={(value) => {
-            if (typeof value === "string" && value && !list.includes(value))
-              setDraft([...list, value]);
-            setPick("");
-          }}
-          value={pick}
-        >
-          <SelectTrigger
-            aria-label="添加备用模型"
-            className="fb-add"
-            data-testid="fallback-add"
+      <PageRows>
+        <SettingsRow
+          badge={
+            allUnavailable ? (
+              <StatusPill tone="warn">{"全部不可用"}</StatusPill>
+            ) : undefined
+          }
+          description={
+            allUnavailable
+              ? "当前指定的备用模型都不可用，暂时只使用主模型，请移除后重选。"
+              : "主模型额度耗尽或异常时依次切换；未指定时自动挑选同一平台的可用模型。"
+          }
+          icon={IconRoute}
+          kind="action"
+          onClick={() => setOpen(true)}
+          title="备用模型"
+          value={summaryValue}
+        />
+      </PageRows>
+
+      <SettingsDialog
+        description="主模型用不了时按从上到下的顺序换用；最多 8 个，留空则自动选择同一平台可用模型。"
+        dirty={dirty}
+        error={save.error?.message ?? null}
+        footer={
+          <>
+            <Button
+              onClick={() => setOpen(false)}
+              type="button"
+              variant="ghost"
+            >
+              {"关闭"}
+            </Button>
+            <Button
+              data-testid="fallback-save"
+              disabled={!dirty && saveState === "idle"}
+              feedback="save"
+              onClick={submit}
+              state={saveState}
+              type="button"
+            >
+              {"保存"}
+            </Button>
+          </>
+        }
+        onOpenChange={setOpen}
+        open={open}
+        title="备用模型顺序"
+      >
+        <div className="space-y-4">
+          {allUnavailable ? (
+            <p className="text-muted-foreground text-sm" role="status">
+              {"当前指定的备用模型都不可用，暂时只使用主模型。请移除后重新选择。"}
+            </p>
+          ) : null}
+
+          {list.length === 0 ? (
+            <p className="py-2 text-muted-foreground text-sm">
+              {"还没有指定。主模型用不了时，自动挑同一平台的其它模型。"}
+            </p>
+          ) : (
+            <div className="space-y-2">
+              {list.map((id, index) => (
+                <Item
+                  data-testid="fallback-row"
+                  key={id}
+                  size="sm"
+                  variant="muted"
+                >
+                  <ItemMedia variant="icon">
+                    <span className="fb-rank">{index + 1}</span>
+                  </ItemMedia>
+                  <ItemContent>
+                    <ItemTitle>{labels.get(id) ?? id}</ItemTitle>
+                    <ItemDescription>
+                      {checked && !available.has(id) ? (
+                        <span>{`${id} · 当前不可用，已跳过`}</span>
+                      ) : (
+                        <span className="font-mono">{id}</span>
+                      )}
+                    </ItemDescription>
+                  </ItemContent>
+                  <ItemActions className="shrink-0">
+                    <Button
+                      aria-label="上移"
+                      disabled={index === 0}
+                      onClick={() => setDraft(moveModel(list, index, -1))}
+                      size="icon-sm"
+                      type="button"
+                      variant="ghost"
+                    >
+                      <IconArrowUp />
+                    </Button>
+                    <Button
+                      aria-label="下移"
+                      disabled={index === list.length - 1}
+                      onClick={() => setDraft(moveModel(list, index, 1))}
+                      size="icon-sm"
+                      type="button"
+                      variant="ghost"
+                    >
+                      <IconArrowDown />
+                    </Button>
+                    <Button
+                      aria-label="移除"
+                      onClick={() => setDraft(list.filter((m) => m !== id))}
+                      size="icon-sm"
+                      type="button"
+                      variant="ghost"
+                    >
+                      <IconX />
+                    </Button>
+                  </ItemActions>
+                </Item>
+              ))}
+            </div>
+          )}
+
+          <Select
+            disabled={list.length >= MAX_FALLBACK_MODELS || addable.length === 0}
+            onValueChange={(value) => {
+              if (typeof value === "string" && value && !list.includes(value))
+                setDraft([...list, value]);
+              setPick("");
+            }}
+            value={pick}
           >
-            <SelectValue>
-              {list.length >= MAX_FALLBACK_MODELS
-                ? `最多 ${MAX_FALLBACK_MODELS} 个`
-                : "＋ 添加备用模型"}
-            </SelectValue>
-          </SelectTrigger>
-          <SelectContent>
-            {addable.map((m) => (
-              <SelectItem key={m.id} value={m.id}>
-                {m.label && m.label !== m.id ? `${m.label} · ${m.id}` : m.id}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <Button
-          data-testid="fallback-save"
-          disabled={!dirty && saveState === "idle"}
-          feedback="save"
-          onClick={submit}
-          state={saveState}
-          type="button"
-        >
-          {"保存"}
-        </Button>
-      </div>
+            <SelectTrigger
+              aria-label="添加备用模型"
+              className="w-full"
+              data-testid="fallback-add"
+            >
+              <SelectValue>
+                {list.length >= MAX_FALLBACK_MODELS
+                  ? `最多 ${MAX_FALLBACK_MODELS} 个`
+                  : "＋ 添加备用模型"}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              {addable.map((m) => (
+                <SelectItem key={m.id} value={m.id}>
+                  {m.label && m.label !== m.id ? `${m.label} · ${m.id}` : m.id}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      </SettingsDialog>
     </div>
   );
 }

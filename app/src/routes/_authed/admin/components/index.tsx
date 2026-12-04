@@ -9,6 +9,7 @@ import {
   EmptyHeader,
   EmptyTitle,
 } from "@/components/ui/empty";
+import { ErrorCard } from "@/components/ui/skyglass";
 import { componentListQueryOptions } from "@/lib/components/queries";
 import { LazyConversationToolsProvider } from "@/lib/conversations/lazy-provider";
 import { requireExtra } from "@/lib/deployment/extras";
@@ -48,9 +49,11 @@ function RouteComponent() {
       {components.isPending ? (
         <PageSkeleton />
       ) : components.error ? (
-        <p className="mt-12 text-destructive text-sm" role="alert">
-          {"无法加载组件。"}
-        </p>
+        <ErrorCard
+          className="mt-12"
+          description="无法加载组件。"
+          title="组件读取失败"
+        />
       ) : components.data?.length === 0 ? (
         <Empty className="mt-12 min-h-[30dvh] border border-dashed">
           <EmptyHeader>

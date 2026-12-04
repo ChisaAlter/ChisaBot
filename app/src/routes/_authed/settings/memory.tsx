@@ -1,17 +1,20 @@
 import { IconArrowBackUp, IconBook, IconDots, IconPlus, IconSparkles, IconWorld } from "@tabler/icons-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, useNavigate, useSearch } from "@tanstack/react-router";
 import { useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useExternalConnection } from "@/hooks";
 import { objectConnectionKey } from "@/lib/connection-key";
 import { MEMORY_KIND_LABELS, MEMORY_KINDS, type MemoryKind, type MemoryNoteView } from "../../../../../shared/memory-notes";
-import { PageEmpty, PageSection, PageShell, PageSkeleton } from "@/components/layout/page-shell";
+import { PageEmpty, PageRows, PageSection, PageShell, PageSkeleton } from "@/components/layout/page-shell";
 import {
   confirmBulkDelete,
   confirmNoteDelete,
   deleteWithUndo,
+  initialNoteForm,
   matches,
   MemoryBots,
+  type NoteForm,
+  type NotePreset,
   NoteDialog,
   NoteRow,
   pendingMemoryDeletes,
@@ -19,12 +22,14 @@ import {
   visibleNotes,
 } from "@/components/memory/memory-notes";
 import { runMemoryTidy, undoTidy, undoTidyFromLink } from "@/components/memory/memory-tidy";
+import { SettingsRow } from "@/components/settings/settings-primitives";
 import { useAsyncAction } from "@/components/ui/async-action";
 import { Button, T } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { Card, ErrorCard, Toolbar } from "@/components/ui/skyglass";
 import { ContentEnter } from "@/components/ui/motion-primitives";
 import { useSegmentedKeys } from "@/components/ui/segmented";
+import { Separator } from "@/components/ui/separator";
+import { ErrorCard, Toolbar } from "@/components/ui/skyglass";
 import { agentListQueryOptions } from "@/lib/agents/queries";
 import { currentUserQueryOptions } from "@/lib/auth/queries";
 import { memoryNoteKeys, memoryNotesQueryOptions, previewMemoryTidy } from "@/lib/memory-notes";
@@ -53,8 +58,18 @@ function MemoryPage() {
   const [dialog, setDialog] = useState<{
     open: boolean;
     note: MemoryNoteView | null;
-    preset?: { kind?: MemoryKind; subject?: string; context?: string; shared?: boolean } | null;
-  }>({ open: false, note: null, preset: null });
+    preset: NotePreset | null;
+    initial: NoteForm;
+    form: NoteForm;
+  }>(() => {
+    const empty = initialNoteForm(null, null);
+    return { open: false, note: null, preset: null, initial: empty, form: empty };
+  });
+
+  function openNoteDialog(note: MemoryNoteView | null, preset: NotePreset | null = null) {
+    const nextInitial = initialNoteForm(note, preset);
+    setDialog({ open: true, note, preset, initial: nextInitial, form: nextInitial });
+  }
   const botName = useMemo(() => new Map((bots.data ?? []).map((bot) => [bot.id, bot.name])), [bots.data]);
   const notes = useMemo(() => (list.data?.notes ?? []).filter((note) => !hidden.has(note.id)), [list.data?.notes, hidden]);
   const counts = useMemo(() => {
@@ -107,11 +122,12 @@ function MemoryPage() {
   const lastTidy = useQuery({
     queryKey: [...memoryNoteKeys.all, "tidy-last"],
     queryFn: async () => (await previewMemoryTidy()).last,
-    enabled: moreOpen,
     staleTime: 0,
   });
   // 从聊天里的撤销链接进来：先问一句再撤销，然后把 ?undoTidy 去掉（刷新页面不会再问）。
-  const { undoTidy: undoLink } = Route.useSearch();
+  const { undoTidy: undoLink } = useSearch({ strict: false }) as {
+    undoTidy?: string;
+  };
   const navigate = useNavigate({ from: "/settings/memory" });
   const handledLink = useRef<string | null>(null);
   useExternalConnection(
@@ -135,8 +151,11 @@ function MemoryPage() {
   return (
     <>
       <NoteDialog
+        form={dialog.form}
+        initial={dialog.initial}
         isAdmin={isAdmin}
         note={dialog.note}
+        onFormChange={(form) => setDialog((current) => ({ ...current, form }))}
         onOpenChange={(open) => setDialog((current) => ({ ...current, open }))}
         open={dialog.open}
         preset={dialog.preset}
@@ -148,15 +167,11 @@ function MemoryPage() {
               <Button
                 data-testid="memory-add-shared-knowledge-btn"
                 onClick={() =>
-                  setDialog({
-                    open: true,
-                    note: null,
-                    preset: {
-                      kind: "note",
-                      subject: "[知识库] ",
-                      context: "公共知识库 · 管理员统一配置",
-                      shared: true,
-                    },
+                  openNoteDialog(null, {
+                    kind: "note",
+                    subject: "[知识库] ",
+                    context: "公共知识库 · 管理员统一配置",
+                    shared: true,
                   })
                 }
                 size="sm"
@@ -170,15 +185,11 @@ function MemoryPage() {
               data-setting-item="memory.knowledge-base"
               data-testid="memory-add-knowledge-btn"
               onClick={() =>
-                setDialog({
-                  open: true,
-                  note: null,
-                  preset: {
-                    kind: "note",
-                    subject: "[知识库] ",
-                    context: "个人知识库 · 手动录入",
-                    shared: false,
-                  },
+                openNoteDialog(null, {
+                  kind: "note",
+                  subject: "[知识库] ",
+                  context: "个人知识库 · 手动录入",
+                  shared: false,
                 })
               }
               size="sm"
@@ -189,7 +200,7 @@ function MemoryPage() {
             </Button>
             <Button
               data-testid="memory-add-note-btn"
-              onClick={() => setDialog({ open: true, note: null, preset: null })}
+              onClick={() => openNoteDialog(null, null)}
               size="sm"
             >
               <IconPlus />
@@ -205,7 +216,7 @@ function MemoryPage() {
                 }
               />
               <DropdownMenuContent align="end">
-                <DropdownMenuItem data-setting-item="memory.memory-dream" data-testid="memory-dream-btn" disabled={tidyAction.state === "pending"} onClick={() => void tidyAction.run()}>
+                <DropdownMenuItem data-testid="memory-dream-btn" disabled={tidyAction.state === "pending"} onClick={() => void tidyAction.run()}>
                   <IconSparkles />
                   {"整理记忆…"}
                 </DropdownMenuItem>
@@ -280,20 +291,22 @@ function MemoryPage() {
                   const visible = visibleNotes(group.notes, expanded.has(group.kind) || query.trim() !== "");
                   return (
                     <PageSection key={group.kind} title={`${MEMORY_KIND_LABELS[group.kind]} · ${group.notes.length}`}>
-                      <Card className="mem-card">
-                        {visible.map((note) => (
-                          <NoteRow
-                            botName={note.agentId ? (botName.get(note.agentId) ?? null) : null}
-                            isAdmin={isAdmin}
-                            key={note.id}
-                            note={note}
-                            onDelete={async () => {
-                              if (await confirmNoteDelete(note)) deleteWithUndo([note], refresh);
-                            }}
-                            onEdit={() => setDialog({ open: true, note })}
-                          />
+                      <PageRows>
+                        {visible.map((note, index) => (
+                          <div key={note.id}>
+                            {index > 0 ? <Separator /> : null}
+                            <NoteRow
+                              botName={note.agentId ? (botName.get(note.agentId) ?? null) : null}
+                              isAdmin={isAdmin}
+                              note={note}
+                              onDelete={async () => {
+                                if (await confirmNoteDelete(note)) deleteWithUndo([note], refresh);
+                              }}
+                              onEdit={() => openNoteDialog(note, null)}
+                            />
+                          </div>
                         ))}
-                      </Card>
+                      </PageRows>
                       {visible.length < group.notes.length ? (
                         <Button
                           className="mt-2"
@@ -316,6 +329,45 @@ function MemoryPage() {
                   : "还没有记忆。和机器人聊天时，它会安静地记下值得记住的事；你也可以说「记住…」，或点右上角「添加」。"}
               </PageEmpty>
             )}
+            <PageSection description="合并重复笔记并去掉冗余条目；整理后 7 天内支持整批撤销。" title="整理与恢复">
+              <PageRows>
+                <SettingsRow
+                  actions={
+                    <div className="flex flex-wrap gap-2">
+                      {lastTidy.data ? (
+                        <Button
+                          onClick={() => {
+                            const batchId = lastTidy.data?.batchId;
+                            if (batchId) void undoTidy(batchId, refresh);
+                          }}
+                          size="sm"
+                          type="button"
+                          variant="outline"
+                        >
+                          <IconArrowBackUp className="size-3.5" />
+                          {"撤销上次整理"}
+                        </Button>
+                      ) : null}
+                      <Button
+                        disabled={tidyAction.state === "pending"}
+                        onClick={() => void tidyAction.run()}
+                        size="sm"
+                        type="button"
+                        variant="outline"
+                      >
+                        <IconSparkles className="size-3.5" />
+                        {tidyAction.state === "pending" ? "整理中…" : "整理记忆…"}
+                      </Button>
+                    </div>
+                  }
+                  description="按主题扫描重复或可合并的记忆，确认后再执行合并，不会静默覆盖。"
+                  icon={IconSparkles}
+                  kind="control"
+                  settingItem="memory.memory-dream"
+                  title="整理记忆"
+                />
+              </PageRows>
+            </PageSection>
             <PageSection description="关掉的机器人不读也不写共用记忆。" settingItem="memory.memory-bots" title="哪些机器人用记忆">
               <MemoryBots disabled={disabledBots} />
             </PageSection>

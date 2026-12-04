@@ -8,6 +8,7 @@ import {
 } from "@tabler/icons-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
+import { StatusPill } from "@/components/settings/settings-primitives";
 import { Button } from "@/components/ui/button";
 import { confirmDialog } from "@/components/ui/confirm";
 import { Input } from "@/components/ui/input";
@@ -312,12 +313,12 @@ export function SkillVersionsPanel({
                         {shortSha}
                       </code>
                       {isCurrent ? (
-                        <span className="device-cap-chip">{"当前版本"}</span>
+                        <StatusPill tone="ok">{"当前版本"}</StatusPill>
                       ) : null}
                       {rev.requiresTools.length > 0 ? (
-                        <span className="device-cap-chip">
+                        <StatusPill tone="neutral">
                           {`工具依赖：${rev.requiresTools.join(", ")}`}
-                        </span>
+                        </StatusPill>
                       ) : null}
                     </div>
                     <div className="mt-0.5 text-muted-foreground">

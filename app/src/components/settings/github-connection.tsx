@@ -2,18 +2,18 @@ import { IconBrandGithub, IconDots, IconExternalLink, IconKey, IconPlugConnected
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { GITHUB_NEW_TOKEN_URL, type GithubConnectionView } from "../../../../shared/github";
-import { PageSection, PageSkeleton } from "@/components/layout/page-shell";
+import { PageRows, PageSection, PageSkeleton } from "@/components/layout/page-shell";
+import { SecretInput, SettingsDialog, StatusPill } from "@/components/settings/settings-primitives";
 import { useAsyncAction } from "@/components/ui/async-action";
-import { Button, T } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import { confirmDialog } from "@/components/ui/confirm";
-import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { Input } from "@/components/ui/input";
-import { Card, ErrorCard, ListRow } from "@/components/ui/skyglass";
+import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "@/components/ui/item";
+import { ErrorCard } from "@/components/ui/skyglass";
 import { toast } from "@/components/ui/toast";
 import { checkGithub, connectGithub, disconnectGithub, formatGithubConnectedPrompt, githubKeys, githubQueryOptions } from "@/lib/github";
 import { agoText } from "@/lib/im";
-import { DURATION_MS, usePresenceMount } from "@/lib/motion";
 
 const KIND_TEXT: Record<GithubConnectionView["tokenKind"], string> = {
   "fine-grained": "Fine-grained 令牌",
@@ -73,91 +73,92 @@ export function GithubConnectionSection() {
           title="GitHub 连接暂时无法读取"
         />
       ) : connection ? (
-        <Card className="mem-card" data-testid="github-connection">
-          <div className="im-row">
-            <div className="im-row-main is-static">
-              <ListRow
-                icon={
-                  connection.avatarUrl ? (
-                    <img alt="" className="gh-avatar" decoding="async" height={40} referrerPolicy="no-referrer" src={connection.avatarUrl} width={40} />
-                  ) : (
-                    <span className="gh-mark">
-                      <IconBrandGithub className="size-5" />
-                    </span>
-                  )
-                }
-                sub={
-                  <>
-                    <span className="device-row-meta">
-                      <span className={connection.status === "ok" ? "gh-state is-ok" : "gh-state is-bad"}>{connection.status === "ok" ? "已连接" : "令牌已失效"}</span>
-                      <span className="device-cap-chip"><T>{KIND_TEXT[connection.tokenKind]}</T></span>
-                      {connection.hint ? <span className="device-cap-chip"><T>{`末四位 ${connection.hint}`}</T></span> : null}
-                    </span>
-                    <span className="mem-by">{`${agoText(connection.checkedAt)}检查过 · 写操作每次都先问你`}</span>
-                  </>
-                }
-                title={
-                  <>
-                    {connection.name || connection.login}
-                    <span className="gh-login">{`@${connection.login}`}</span>
-                  </>
-                }
-              />
-            </div>
-            {connection.status === "invalid" ? (
-              <Button onClick={() => setOpen(true)} size="sm">
-                {"更换令牌"}
-              </Button>
-            ) : (
-              <Button className="gh-check" feedback={{ pending: "检查中…", success: "正常", error: "检查失败" }} onClick={() => void check.run()} size="sm" state={check.state} variant="outline">
-                {"检查"}
-              </Button>
-            )}
-            <DropdownMenu>
-              <DropdownMenuTrigger render={<button aria-label="GitHub 连接的更多操作" className="device-row-more" title="更多操作" type="button" />}>
-                <IconDots className="size-4" />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="glass-pop w-[200px] p-1.5">
-                <DropdownMenuItem className="glass-mi" onClick={() => void check.run()}>
-                  <IconRefresh className="size-[18px] shrink-0 opacity-80" />
-                  <span className="min-w-0 flex-1">{"检查令牌"}</span>
-                </DropdownMenuItem>
-                <DropdownMenuItem className="glass-mi" onClick={() => setOpen(true)}>
-                  <IconKey className="size-[18px] shrink-0 opacity-80" />
-                  <span className="min-w-0 flex-1">{"更换令牌…"}</span>
-                </DropdownMenuItem>
-                <DropdownMenuItem className="glass-mi" onClick={() => window.open(connection.htmlUrl, "_blank", "noopener,noreferrer")}>
-                  <IconExternalLink className="size-[18px] shrink-0 opacity-80" />
-                  <span className="min-w-0 flex-1">{"在 GitHub 打开"}</span>
-                </DropdownMenuItem>
-                <DropdownMenuSeparator className="glass-sep" />
-                <DropdownMenuItem className="glass-mi is-danger" onClick={() => void disconnect()}>
-                  <IconPlugConnectedX className="size-[18px] shrink-0 opacity-80" />
-                  <span className="min-w-0 flex-1">{"断开连接…"}</span>
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
-        </Card>
+        <PageRows data-testid="github-connection">
+          <Item size="sm">
+            <ItemMedia>
+              {connection.avatarUrl ? (
+                <img alt="" className="gh-avatar" decoding="async" height={40} referrerPolicy="no-referrer" src={connection.avatarUrl} width={40} />
+              ) : (
+                <span className="gh-mark">
+                  <IconBrandGithub className="size-5" />
+                </span>
+              )}
+            </ItemMedia>
+            <ItemContent>
+              <ItemTitle className="flex flex-wrap items-center gap-2">
+                <span>{connection.name || connection.login}</span>
+                <span className="font-mono text-xs text-muted-foreground">{`@${connection.login}`}</span>
+                <StatusPill dot tone={connection.status === "ok" ? "ok" : "danger"}>
+                  {connection.status === "ok" ? "已连接" : "令牌已失效"}
+                </StatusPill>
+                <StatusPill tone="neutral">{KIND_TEXT[connection.tokenKind]}</StatusPill>
+                {connection.hint ? <StatusPill tone="neutral">{`末四位 ${connection.hint}`}</StatusPill> : null}
+              </ItemTitle>
+              <ItemDescription>
+                {`${agoText(connection.checkedAt)}检查过 · 写操作每次都先问你`}
+              </ItemDescription>
+            </ItemContent>
+            <ItemActions className="shrink-0">
+              {connection.status === "invalid" ? (
+                <Button onClick={() => setOpen(true)} size="sm" type="button">
+                  {"更换令牌"}
+                </Button>
+              ) : (
+                <Button className="gh-check" feedback={{ pending: "检查中…", success: "正常", error: "检查失败" }} onClick={() => void check.run()} size="sm" state={check.state} type="button" variant="outline">
+                  {"检查"}
+                </Button>
+              )}
+              <DropdownMenu>
+                <DropdownMenuTrigger render={<Button aria-label="GitHub 连接的更多操作" size="icon-sm" title="更多操作" type="button" variant="ghost" />}>
+                  <IconDots className="size-4" />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="glass-pop w-[200px] p-1.5">
+                  <DropdownMenuItem className="glass-mi" onClick={() => void check.run()}>
+                    <IconRefresh className="size-[18px] shrink-0 opacity-80" />
+                    <span className="min-w-0 flex-1">{"检查令牌"}</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem className="glass-mi" onClick={() => setOpen(true)}>
+                    <IconKey className="size-[18px] shrink-0 opacity-80" />
+                    <span className="min-w-0 flex-1">{"更换令牌…"}</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem className="glass-mi" onClick={() => window.open(connection.htmlUrl, "_blank", "noopener,noreferrer")}>
+                    <IconExternalLink className="size-[18px] shrink-0 opacity-80" />
+                    <span className="min-w-0 flex-1">{"在 GitHub 打开"}</span>
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator className="glass-sep" />
+                  <DropdownMenuItem className="glass-mi is-danger" onClick={() => void disconnect()}>
+                    <IconPlugConnectedX className="size-[18px] shrink-0 opacity-80" />
+                    <span className="min-w-0 flex-1">{"断开连接…"}</span>
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </ItemActions>
+          </Item>
+        </PageRows>
       ) : (
-        <Card className="mem-card" data-testid="github-connection">
-          <div className="im-row">
-            <div className="im-row-main is-static">
-              <ListRow
-                icon={
-                  <span className="gh-mark">
-                    <IconBrandGithub className="size-5" />
-                  </span>
-                }
-                sub="未连接 · 用一个 GitHub 访问令牌连接，加密保存，机器人看不到"
-                title="GitHub"
-              />
-            </div>
-            <Button onClick={() => setOpen(true)} size="sm">
-              {"连接"}
-            </Button>
-          </div>
-        </Card>
+        <PageRows data-testid="github-connection">
+          <Item size="sm">
+            <ItemMedia>
+              <span className="gh-mark">
+                <IconBrandGithub className="size-5" />
+              </span>
+            </ItemMedia>
+            <ItemContent>
+              <ItemTitle className="flex flex-wrap items-center gap-2">
+                <span>{"GitHub"}</span>
+                <StatusPill tone="neutral">{"未连接"}</StatusPill>
+              </ItemTitle>
+              <ItemDescription>
+                {"用一个 GitHub 访问令牌连接，加密保存，机器人看不到"}
+              </ItemDescription>
+            </ItemContent>
+            <ItemActions className="shrink-0">
+              <Button onClick={() => setOpen(true)} size="sm" type="button">
+                {"连接"}
+              </Button>
+            </ItemActions>
+          </Item>
+        </PageRows>
       )}
     </PageSection>
   );
@@ -165,28 +166,17 @@ export function GithubConnectionSection() {
 
 export { formatGithubConnectedPrompt };
 
-export function GithubTokenDialog({ open, replacing, onOpenChange, onConnected }: { open: boolean; replacing: boolean; onOpenChange: (open: boolean) => void; onConnected?: (connection: GithubConnectionView) => void }) {
-  const { mounted, onExited } = usePresenceMount(open, DURATION_MS.exit);
-  return (
-    <Dialog
-      onOpenChange={onOpenChange}
-      onOpenChangeComplete={(nextOpen) => {
-        if (!nextOpen) onExited();
-      }}
-      open={open}
-    >
-      <DialogContent className="im-dialog max-w-lg">
-        <DialogHeader>
-          <DialogTitle>{replacing ? "更换 GitHub 令牌" : "连接 GitHub"}</DialogTitle>
-          <DialogDescription>{"令牌只发往 api.github.com，加密保存；保存后谁也看不到，包括你自己。"}</DialogDescription>
-        </DialogHeader>
-        {mounted ? <GithubTokenForm onClose={() => onOpenChange(false)} onConnected={onConnected} replacing={replacing} /> : null}
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-function GithubTokenForm({ replacing, onClose, onConnected }: { replacing: boolean; onClose: () => void; onConnected?: (connection: GithubConnectionView) => void }) {
+export function GithubTokenDialog({
+  open,
+  replacing,
+  onOpenChange,
+  onConnected,
+}: {
+  open: boolean;
+  replacing: boolean;
+  onOpenChange: (open: boolean) => void;
+  onConnected?: (connection: GithubConnectionView) => void;
+}) {
   const queryClient = useQueryClient();
   const [token, setToken] = useState("");
   const save = useAsyncAction(
@@ -196,21 +186,54 @@ function GithubTokenForm({ replacing, onClose, onConnected }: { replacing: boole
       queryClient.setQueryData(githubKeys.all, next);
       void queryClient.invalidateQueries({ queryKey: ["vault"] });
       onConnected?.(next);
-      window.setTimeout(onClose, 700);
+      window.setTimeout(() => {
+        save.reset();
+        onOpenChange(false);
+      }, 700);
     },
     { errorToast: (error) => error.message },
   );
   const valid = token.trim().length >= 20 && !/\s/.test(token.trim());
+  const dirty = Boolean(open && token.trim() && save.state !== "success");
+
   return (
-    <form
-      autoComplete="off"
-      className="flex min-h-0 flex-1 flex-col"
+    <SettingsDialog
+      className="max-w-lg"
+      description={"令牌只发往 api.github.com，加密保存；保存后谁也看不到，包括你自己。"}
+      dirty={dirty}
+      footer={
+        <>
+          <Button
+            onClick={() => {
+              setToken("");
+              save.reset();
+              onOpenChange(false);
+            }}
+            type="button"
+            variant="ghost"
+          >
+            {"取消"}
+          </Button>
+          <Button disabled={!valid} feedback={{ pending: "验证中…", success: "已连接", error: "连接失败" }} state={save.state} type="submit">
+            {replacing ? "更换" : "连接"}
+          </Button>
+        </>
+      }
+      onOpenChange={(next) => {
+        if (!next) {
+          setToken("");
+          save.reset();
+        }
+        onOpenChange(next);
+      }}
       onSubmit={(event) => {
         event.preventDefault();
         if (valid && save.state !== "pending") void save.run();
       }}
+      open={open}
+      title={replacing ? "更换 GitHub 令牌" : "连接 GitHub"}
     >
-      <DialogBody className="im-form mt-2">
+      <FieldGroup>
         <ol className="gh-steps">
           <li>
             <span className="gh-step-n">{"1"}</span>
@@ -226,32 +249,21 @@ function GithubTokenForm({ replacing, onClose, onConnected }: { replacing: boole
           </li>
           <li>
             <span className="gh-step-n">{"2"}</span>
-            <label className="im-field min-w-0 flex-1" htmlFor="github-token">
-              <span className="gh-step-t">{"粘贴令牌"}</span>
-              <Input
-                autoComplete="new-password"
+            <Field className="min-w-0 flex-1">
+              <FieldLabel htmlFor="github-token">{"粘贴令牌"}</FieldLabel>
+              <SecretInput
                 className="font-mono"
                 data-1p-ignore
                 id="github-token"
                 onChange={(event) => setToken(event.target.value)}
                 placeholder="github_pat_…"
-                spellCheck={false}
-                type="password"
                 value={token}
               />
-              <span className="im-field-h">{"也可以用 Classic 令牌（勾 repo），但 Fine-grained 只开放选中的仓库，更安全。"}</span>
-            </label>
+              <FieldDescription>{"也可以用 Classic 令牌（勾 repo），但 Fine-grained 只开放选中的仓库，更安全。"}</FieldDescription>
+            </Field>
           </li>
         </ol>
-      </DialogBody>
-      <DialogFooter className="mt-4">
-        <Button onClick={onClose} type="button" variant="ghost">
-          {"取消"}
-        </Button>
-        <Button disabled={!valid} feedback={{ pending: "验证中…", success: "已连接", error: "连接失败" }} state={save.state} type="submit">
-          {replacing ? "更换" : "连接"}
-        </Button>
-      </DialogFooter>
-    </form>
+      </FieldGroup>
+    </SettingsDialog>
   );
 }

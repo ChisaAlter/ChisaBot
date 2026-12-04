@@ -17,16 +17,11 @@ import {
   PageShell,
   PageSkeleton,
 } from "@/components/layout/page-shell";
+import { SettingsDialog } from "@/components/settings/settings-primitives";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogBody,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { confirmDialog } from "@/components/ui/confirm";
+import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
 import {
   Item,
   ItemActions,
@@ -36,7 +31,9 @@ import {
   ItemTitle,
 } from "@/components/ui/item";
 import { Separator } from "@/components/ui/separator";
+import { ErrorCard } from "@/components/ui/skyglass";
 import { Switch } from "@/components/ui/switch";
+import { toast } from "@/components/ui/toast";
 import {
   clearComposerHabitsMutationOptions,
   createQuickPhraseMutationOptions,
@@ -104,6 +101,21 @@ function ComposerSettingsPage() {
     );
   };
 
+  async function removePhrase(id: string, text: string) {
+    const ok = await confirmDialog({
+      title: "删除这条快捷短语？",
+      description: `「${text}」删除后，输入框不再自动提示。`,
+      confirmLabel: "删除",
+      destructive: true,
+    });
+    if (!ok) return;
+    deletePhrase.mutate(id, {
+      onSuccess: () => toast.success("已删除快捷短语"),
+      onError: (error) =>
+        toast.error(error instanceof Error ? error.message : "删除失败"),
+    });
+  }
+
   return (
     <PageShell
       description={
@@ -116,14 +128,32 @@ function ComposerSettingsPage() {
         settingItem="composer.composer-enabled"
         title={"输入候选"}
       >
-        <PageRows>
-          {settings.isPending ? (
+        {settings.isPending ? (
+          <PageRows>
             <PageSkeleton rows={3} />
-          ) : settings.error || !settings.data ? (
-            <PageEmpty>{"无法加载输入助手设置。"}</PageEmpty>
-          ) : (
-            <>
-              <Item size="sm">
+          </PageRows>
+        ) : settings.error || !settings.data ? (
+          <ErrorCard
+            action={
+              <Button
+                className="mt-2"
+                onClick={() => void settings.refetch()}
+                size="sm"
+                variant="outline"
+              >
+                {"重试"}
+              </Button>
+            }
+            description={
+              settings.error instanceof Error
+                ? settings.error.message
+                : "无法加载输入助手设置。"
+            }
+            title="输入助手设置暂时无法读取"
+          />
+        ) : (
+          <PageRows>
+            <Item size="sm">
                 <ItemMedia variant="icon">
                   <IconKeyboard />
                 </ItemMedia>
@@ -242,9 +272,8 @@ function ComposerSettingsPage() {
                   />
                 </ItemActions>
               </Item>
-            </>
-          )}
-        </PageRows>
+          </PageRows>
+        )}
       </PageSection>
 
       <PageSection
@@ -253,112 +282,129 @@ function ComposerSettingsPage() {
         }
         title={"快捷短语"}
       >
-        <PageRows>
-          {phrases.isPending ? (
+        {phrases.isPending ? (
+          <PageRows>
             <PageSkeleton rows={2} />
-          ) : phrases.error ? (
-            <PageEmpty>{"无法加载快捷短语。"}</PageEmpty>
-          ) : (
-            <>
-              {(phrases.data ?? []).length === 0 ? (
-                <PageEmpty>{"还没有快捷短语。"}</PageEmpty>
-              ) : (
-                (phrases.data ?? []).map((phrase, index, list) => (
-                  <div key={phrase.id}>
-                    {index > 0 ? <Separator /> : null}
-                    <Item
-                      data-setting-item={`composer.phrase.${phrase.id}`}
-                      render={
-                        <button
-                          onClick={() => {
-                            setEditing(phrase);
-                            setEditText(phrase.text);
-                          }}
-                          type="button"
-                        />
-                      }
-                      size="sm"
-                    >
-                      <ItemContent>
+          </PageRows>
+        ) : phrases.error ? (
+          <ErrorCard
+            action={
+              <Button
+                className="mt-2"
+                onClick={() => void phrases.refetch()}
+                size="sm"
+                variant="outline"
+              >
+                {"重试"}
+              </Button>
+            }
+            description={
+              phrases.error instanceof Error
+                ? phrases.error.message
+                : "无法加载快捷短语。"
+            }
+            title="快捷短语暂时无法读取"
+          />
+        ) : (
+          <PageRows>
+            {(phrases.data ?? []).length === 0 ? (
+              <PageEmpty>{"还没有快捷短语。"}</PageEmpty>
+            ) : (
+              (phrases.data ?? []).map((phrase, index, list) => (
+                <div key={phrase.id}>
+                  {index > 0 ? <Separator /> : null}
+                  <Item
+                    data-setting-item={`composer.phrase.${phrase.id}`}
+                    size="sm"
+                  >
+                    <ItemContent>
+                      <button
+                        className="block w-full rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        onClick={() => {
+                          setEditing(phrase);
+                          setEditText(phrase.text);
+                        }}
+                        type="button"
+                      >
                         <ItemTitle className="line-clamp-1">
                           {phrase.text}
                         </ItemTitle>
-                      </ItemContent>
-                      <ItemActions>
-                        <Button
-                          aria-label={"上移"}
-                          disabled={index === 0 || reorder.isPending}
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            move(list, phrase.id, -1);
-                          }}
-                          size="icon-sm"
-                          variant="ghost"
-                        >
-                          <IconArrowUp />
-                        </Button>
-                        <Button
-                          aria-label={"下移"}
-                          disabled={
-                            index === list.length - 1 || reorder.isPending
-                          }
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            move(list, phrase.id, 1);
-                          }}
-                          size="icon-sm"
-                          variant="ghost"
-                        >
-                          <IconArrowDown />
-                        </Button>
-                        <Button
-                          aria-label={"删除"}
-                          disabled={deletePhrase.isPending}
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            deletePhrase.mutate(phrase.id);
-                          }}
-                          size="icon-sm"
-                          variant="ghost"
-                        >
-                          <IconTrash />
-                        </Button>
-                      </ItemActions>
-                    </Item>
-                  </div>
-                ))
-              )}
-              {(phrases.data ?? []).length > 0 ? <Separator /> : null}
-              <Item size="sm">
-                <ItemMedia variant="icon">
-                  <IconPlus />
-                </ItemMedia>
-                <ItemContent>
-                  <input
-                    aria-label={"新快捷短语"}
-                    className="w-full bg-transparent text-sm outline-none placeholder:text-muted-foreground"
-                    onChange={(event) => setNewPhrase(event.target.value)}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter") submitNewPhrase();
-                    }}
-                    placeholder={"添加一句常用的话，回车保存"}
-                    value={newPhrase}
-                  />
-                </ItemContent>
-                <ItemActions>
-                  <Button
-                    disabled={!newPhrase.trim() || createPhrase.isPending}
-                    onClick={submitNewPhrase}
-                    size="sm"
-                    variant="outline"
-                  >
-                    {createPhrase.isPending ? "保存中…" : "添加"}
-                  </Button>
-                </ItemActions>
-              </Item>
-            </>
-          )}
-        </PageRows>
+                      </button>
+                    </ItemContent>
+                    <ItemActions>
+                      <Button
+                        aria-label={"上移"}
+                        disabled={index === 0 || reorder.isPending}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          move(list, phrase.id, -1);
+                        }}
+                        size="icon-sm"
+                        variant="ghost"
+                      >
+                        <IconArrowUp />
+                      </Button>
+                      <Button
+                        aria-label={"下移"}
+                        disabled={
+                          index === list.length - 1 || reorder.isPending
+                        }
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          move(list, phrase.id, 1);
+                        }}
+                        size="icon-sm"
+                        variant="ghost"
+                      >
+                        <IconArrowDown />
+                      </Button>
+                      <Button
+                        aria-label={"删除"}
+                        disabled={deletePhrase.isPending}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          void removePhrase(phrase.id, phrase.text);
+                        }}
+                        size="icon-sm"
+                        variant="ghost"
+                      >
+                        <IconTrash />
+                      </Button>
+                    </ItemActions>
+                  </Item>
+                </div>
+              ))
+            )}
+            {(phrases.data ?? []).length > 0 ? <Separator /> : null}
+            <Item size="sm">
+              <ItemMedia variant="icon">
+                <IconPlus />
+              </ItemMedia>
+              <ItemContent>
+                <Input
+                  aria-label={"新快捷短语"}
+                  className="h-8 border-transparent bg-transparent px-1 shadow-none focus-visible:border-border"
+                  onChange={(event) => setNewPhrase(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") submitNewPhrase();
+                  }}
+                  placeholder={"添加一句常用的话，回车保存"}
+                  value={newPhrase}
+                />
+              </ItemContent>
+              <ItemActions>
+                <Button
+                  disabled={!newPhrase.trim() || createPhrase.isPending}
+                  onClick={submitNewPhrase}
+                  size="sm"
+                  variant="outline"
+                >
+                  {createPhrase.isPending ? "保存中…" : "添加"}
+                </Button>
+              </ItemActions>
+            </Item>
+          </PageRows>
+        )}
       </PageSection>
 
       <PageSection
@@ -393,45 +439,54 @@ function ComposerSettingsPage() {
         </PageRows>
       </PageSection>
 
-      <Dialog
-        onOpenChange={(open) => !open && setEditing(null)}
-        open={editing !== null}
-      >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{"编辑快捷短语"}</DialogTitle>
-            <DialogDescription>
-              {"改完保存后立即对新的输入生效。"}
-            </DialogDescription>
-          </DialogHeader>
-          <DialogBody className="mt-4">
-            <input
-              aria-label={"短语内容"}
-              className="w-full rounded-md border bg-transparent px-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              onChange={(event) => setEditText(event.target.value)}
-              value={editText}
-            />
-          </DialogBody>
-          <DialogFooter className="mt-4">
-            <Button onClick={() => setEditing(null)} size="sm" variant="ghost">
+      <SettingsDialog
+        description={"改完保存后立即对新的输入生效。"}
+        dirty={editing !== null && editText !== editing.text}
+        footer={
+          <>
+            <Button
+              onClick={() => setEditing(null)}
+              size="sm"
+              type="button"
+              variant="ghost"
+            >
               {"取消"}
             </Button>
             <Button
               disabled={!editText.trim() || updatePhrase.isPending}
-              onClick={() => {
-                if (!editing) return;
-                updatePhrase.mutate(
-                  { id: editing.id, input: { text: editText.trim() } },
-                  { onSuccess: () => setEditing(null) },
-                );
-              }}
               size="sm"
+              type="submit"
             >
               {updatePhrase.isPending ? "保存中…" : "保存"}
             </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+          </>
+        }
+        onOpenChange={(open) => {
+          if (!open) setEditing(null);
+        }}
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!editing || !editText.trim() || updatePhrase.isPending) return;
+          updatePhrase.mutate(
+            { id: editing.id, input: { text: editText.trim() } },
+            { onSuccess: () => setEditing(null) },
+          );
+        }}
+        open={editing !== null}
+        title={"编辑快捷短语"}
+      >
+        <FieldGroup>
+          <Field>
+            <FieldLabel htmlFor="composer-phrase-edit">{"短语内容"}</FieldLabel>
+            <Input
+              aria-label={"短语内容"}
+              id="composer-phrase-edit"
+              onChange={(event) => setEditText(event.target.value)}
+              value={editText}
+            />
+          </Field>
+        </FieldGroup>
+      </SettingsDialog>
     </PageShell>
   );
 }

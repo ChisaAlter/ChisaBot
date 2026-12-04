@@ -18,24 +18,21 @@ import { useExternalConnection } from "@/hooks";
 import { objectConnectionKey } from "@/lib/connection-key";
 import {
   PageEmpty,
+  PageRows,
   PageSection,
   PageShell,
   PageSkeleton,
 } from "@/components/layout/page-shell";
 import { AdminQuotaSection } from "@/components/settings/admin-quota-section";
+import {
+  SecretInput,
+  SettingsDialog,
+  StatusPill,
+} from "@/components/settings/settings-primitives";
 import { useAsyncAction } from "@/components/ui/async-action";
-import { Button, T } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import { confirmDialog } from "@/components/ui/confirm";
 import { CopyButton } from "@/components/ui/copy-button";
-import {
-  Dialog,
-  DialogBody,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -43,8 +40,23 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import {
+  Field,
+  FieldDescription,
+  FieldGroup,
+  FieldLabel,
+} from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { Card, ErrorCard, ListRow } from "@/components/ui/skyglass";
+import {
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemDescription,
+  ItemMedia,
+  ItemTitle,
+} from "@/components/ui/item";
+import { Separator } from "@/components/ui/separator";
+import { ErrorCard } from "@/components/ui/skyglass";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
 import {
@@ -316,200 +328,189 @@ function AccountsPage() {
         ) : (
           <>
             <PageSection settingItem="accounts.create-account" title="新成员">
-              <Card className="mem-card">
-                <div className="im-row">
-                  <div className="im-row-main">
-                    <ListRow
-                      icon={
-                        <span className="mem-ico">
-                          <IconUserPlus className="size-5" />
-                        </span>
-                      }
-                      sub={
-                        <span className="mem-by">
-                          {invitesEnabled
-                            ? "已开启：可以新建账号和发邀请链接。不用时建议关掉。"
-                            : "已关闭（默认）：不能新建账号，也不能发邀请链接，已有成员照常使用。"}
-                        </span>
-                      }
-                      title="允许添加新成员"
+              <PageRows>
+                <Item size="sm">
+                  <ItemMedia variant="icon">
+                    <IconUserPlus className="size-4" />
+                  </ItemMedia>
+                  <ItemContent>
+                    <ItemTitle>{"允许添加新成员"}</ItemTitle>
+                    <ItemDescription>
+                      {invitesEnabled
+                        ? "已开启：可以新建账号和发邀请链接。不用时建议关掉。"
+                        : "已关闭（默认）：不能新建账号，也不能发邀请链接，已有成员照常使用。"}
+                    </ItemDescription>
+                  </ItemContent>
+                  <ItemActions className="shrink-0">
+                    <Switch
+                      aria-label="允许添加新成员"
+                      checked={invitesEnabled}
+                      onCheckedChange={(value) => void changeInvites(!!value)}
                     />
-                  </div>
-                  <Switch
-                    aria-label="允许添加新成员"
-                    checked={invitesEnabled}
-                    onCheckedChange={(value) => void changeInvites(!!value)}
-                  />
-                </div>
-              </Card>
+                  </ItemActions>
+                </Item>
+              </PageRows>
             </PageSection>
             <PageSection title={`账号 · ${accounts.length}`}>
-              <Card className="mem-card">
-                {accounts.map((account) => (
-                  <div className="im-row" key={account.id}>
-                    <div className="im-row-main">
-                      <ListRow
-                        icon={
-                          <span className="mem-ico is-project">
-                            {account.role === "admin" ? (
-                              <IconUserShield className="size-5" />
-                            ) : (
-                              <IconUser className="size-5" />
-                            )}
+              <PageRows>
+                {accounts.map((account, index) => (
+                  <div key={account.id}>
+                    {index > 0 ? <Separator /> : null}
+                    <Item size="sm">
+                      <ItemMedia variant="icon">
+                        {account.role === "admin" ? (
+                          <IconUserShield className="size-4" />
+                        ) : (
+                          <IconUser className="size-4" />
+                        )}
+                      </ItemMedia>
+                      <ItemContent>
+                        <ItemTitle className="flex flex-wrap items-center gap-2">
+                          <span>{account.displayName}</span>
+                          <span className="font-mono text-xs text-muted-foreground">
+                            {account.username}
                           </span>
-                        }
-                        sub={
-                          <>
-                            <span className="device-row-meta">
-                              <span className="skill-slug">
-                                {account.username}
-                              </span>
-                              <span className="device-cap-chip">
-                                <T>
+                          <StatusPill
+                            tone={
+                              account.role === "admin" ? "accent" : "neutral"
+                            }
+                          >
+                            {account.role === "admin" ? "管理员" : "普通成员"}
+                          </StatusPill>
+                          {account.disabled ? (
+                            <StatusPill tone="neutral">{"已停用"}</StatusPill>
+                          ) : null}
+                          {account.id === data.me ? (
+                            <StatusPill tone="accent">{"你"}</StatusPill>
+                          ) : null}
+                        </ItemTitle>
+                        <ItemDescription>
+                          {account.builtin
+                            ? "内置管理员 · 在服务器配置里改密码"
+                            : lastSeenText(account.lastLoginAt)}
+                        </ItemDescription>
+                      </ItemContent>
+                      {account.builtin ? null : (
+                        <ItemActions className="shrink-0">
+                          <DropdownMenu>
+                            <DropdownMenuTrigger
+                              render={
+                                <Button
+                                  aria-label={`「${account.displayName}」的更多操作`}
+                                  size="icon-sm"
+                                  title={"更多操作"}
+                                  type="button"
+                                  variant="ghost"
+                                />
+                              }
+                            >
+                              <IconDots className="size-4" />
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent
+                              align="end"
+                              className="glass-pop w-[210px] p-1.5"
+                            >
+                              <DropdownMenuItem
+                                className="glass-mi"
+                                onClick={() => setPasswordTarget(account)}
+                              >
+                                <IconLock className="size-[18px] shrink-0 opacity-80" />
+                                <span className="min-w-0 flex-1">
+                                  {"直接修改密码…"}
+                                </span>
+                              </DropdownMenuItem>
+                              <DropdownMenuItem
+                                className="glass-mi"
+                                onClick={() => void reset(account)}
+                              >
+                                <IconKey className="size-[18px] shrink-0 opacity-80" />
+                                <span className="min-w-0 flex-1">
+                                  {"重置密码链接…"}
+                                </span>
+                              </DropdownMenuItem>
+                              <DropdownMenuItem
+                                className="glass-mi"
+                                onClick={() => void toggleRole(account)}
+                              >
+                                {account.role === "admin" ? (
+                                  <IconUser className="size-[18px] shrink-0 opacity-80" />
+                                ) : (
+                                  <IconUserShield className="size-[18px] shrink-0 opacity-80" />
+                                )}
+                                <span className="min-w-0 flex-1">
                                   {account.role === "admin"
-                                    ? "管理员"
-                                    : "普通成员"}
-                                </T>
-                              </span>
-                              {account.disabled ? (
-                                <span className="device-cap-chip is-off">
-                                  <T>{"已停用"}</T>
+                                    ? "改为普通成员…"
+                                    : "设为管理员…"}
                                 </span>
-                              ) : null}
-                              {account.id === data.me ? (
-                                <span className="device-cap-chip">
-                                  <T>{"你"}</T>
+                              </DropdownMenuItem>
+                              <DropdownMenuItem
+                                className="glass-mi"
+                                onClick={() => void toggle(account)}
+                              >
+                                {account.disabled ? (
+                                  <IconPlayerPlay className="size-[18px] shrink-0 opacity-80" />
+                                ) : (
+                                  <IconPlayerPause className="size-[18px] shrink-0 opacity-80" />
+                                )}
+                                <span className="min-w-0 flex-1">
+                                  {account.disabled ? "恢复" : "停用…"}
                                 </span>
-                              ) : null}
-                            </span>
-                            <span className="mem-by">
-                              {account.builtin
-                                ? "内置管理员 · 在服务器配置里改密码"
-                                : lastSeenText(account.lastLoginAt)}
-                            </span>
-                          </>
-                        }
-                        title={account.displayName}
-                      />
-                    </div>
-                    {account.builtin ? null : (
-                      <DropdownMenu>
-                        <DropdownMenuTrigger
-                          render={
-                            <button
-                              aria-label={`「${account.displayName}」的更多操作`}
-                              className="device-row-more"
-                              title={"更多操作"}
-                              type="button"
-                            />
-                          }
-                        >
-                          <IconDots className="size-4" />
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent
-                          align="end"
-                          className="glass-pop w-[210px] p-1.5"
-                        >
-                          <DropdownMenuItem
-                            className="glass-mi"
-                            onClick={() => setPasswordTarget(account)}
-                          >
-                            <IconLock className="size-[18px] shrink-0 opacity-80" />
-                            <span className="min-w-0 flex-1">
-                              {"直接修改密码…"}
-                            </span>
-                          </DropdownMenuItem>
-                          <DropdownMenuItem
-                            className="glass-mi"
-                            onClick={() => void reset(account)}
-                          >
-                            <IconKey className="size-[18px] shrink-0 opacity-80" />
-                            <span className="min-w-0 flex-1">
-                              {"重置密码链接…"}
-                            </span>
-                          </DropdownMenuItem>
-                          <DropdownMenuItem
-                            className="glass-mi"
-                            onClick={() => void toggleRole(account)}
-                          >
-                            {account.role === "admin" ? (
-                              <IconUser className="size-[18px] shrink-0 opacity-80" />
-                            ) : (
-                              <IconUserShield className="size-[18px] shrink-0 opacity-80" />
-                            )}
-                            <span className="min-w-0 flex-1">
-                              {account.role === "admin"
-                                ? "改为普通成员…"
-                                : "设为管理员…"}
-                            </span>
-                          </DropdownMenuItem>
-                          <DropdownMenuItem
-                            className="glass-mi"
-                            onClick={() => void toggle(account)}
-                          >
-                            {account.disabled ? (
-                              <IconPlayerPlay className="size-[18px] shrink-0 opacity-80" />
-                            ) : (
-                              <IconPlayerPause className="size-[18px] shrink-0 opacity-80" />
-                            )}
-                            <span className="min-w-0 flex-1">
-                              {account.disabled ? "恢复" : "停用…"}
-                            </span>
-                          </DropdownMenuItem>
-                          <DropdownMenuSeparator className="glass-sep" />
-                          <DropdownMenuItem
-                            className="glass-mi is-danger"
-                            onClick={() => void remove(account)}
-                          >
-                            <IconTrash className="size-[18px] shrink-0 opacity-80" />
-                            <span className="min-w-0 flex-1">
-                              {"删除账号…"}
-                            </span>
-                          </DropdownMenuItem>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                    )}
+                              </DropdownMenuItem>
+                              <DropdownMenuSeparator className="glass-sep" />
+                              <DropdownMenuItem
+                                className="glass-mi is-danger"
+                                onClick={() => void remove(account)}
+                              >
+                                <IconTrash className="size-[18px] shrink-0 opacity-80" />
+                                <span className="min-w-0 flex-1">
+                                  {"删除账号…"}
+                                </span>
+                              </DropdownMenuItem>
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+                        </ItemActions>
+                      )}
+                    </Item>
                   </div>
                 ))}
-              </Card>
+              </PageRows>
             </PageSection>
             <PageSection
               description="链接只能用一次，过期自动失效。还没用的可以在这里作废。"
               title={`未使用的链接 · ${invites.length}`}
             >
               {invites.length ? (
-                <Card className="mem-card">
-                  {invites.map((invite) => (
-                    <div className="im-row" key={invite.id}>
-                      <div className="im-row-main">
-                        <ListRow
-                          icon={
-                            <span className="mem-ico">
-                              <IconLink className="size-5" />
-                            </span>
-                          }
-                          sub={
-                            <span className="mem-by">
-                              {expiresText(invite.expiresAt)}
-                            </span>
-                          }
-                          title={
-                            invite.kind === "reset"
+                <PageRows>
+                  {invites.map((invite, index) => (
+                    <div key={invite.id}>
+                      {index > 0 ? <Separator /> : null}
+                      <Item size="sm">
+                        <ItemMedia variant="icon">
+                          <IconLink className="size-4" />
+                        </ItemMedia>
+                        <ItemContent>
+                          <ItemTitle>
+                            {invite.kind === "reset"
                               ? `重置密码 · ${nameOf(invite.accountId)}`
-                              : `${invite.role === "admin" ? "邀请管理员" : "邀请成员"}${invite.note ? ` · ${invite.note}` : ""}`
-                          }
-                        />
-                      </div>
-                      <Button
-                        onClick={() => void revoke(invite)}
-                        size="sm"
-                        variant="ghost"
-                      >
-                        {"作废"}
-                      </Button>
+                              : `${invite.role === "admin" ? "邀请管理员" : "邀请成员"}${invite.note ? ` · ${invite.note}` : ""}`}
+                          </ItemTitle>
+                          <ItemDescription>
+                            {expiresText(invite.expiresAt)}
+                          </ItemDescription>
+                        </ItemContent>
+                        <ItemActions className="shrink-0">
+                          <Button
+                            onClick={() => void revoke(invite)}
+                            size="sm"
+                            variant="ghost"
+                          >
+                            {"作废"}
+                          </Button>
+                        </ItemActions>
+                      </Item>
                     </div>
                   ))}
-                </Card>
+                </PageRows>
               ) : (
                 <PageEmpty>{"没有未使用的链接。"}</PageEmpty>
               )}
@@ -556,111 +557,103 @@ function CreateAccountDialog({
     resetCreate();
   });
   return (
-    <Dialog onOpenChange={onOpenChange} open={open}>
-      <DialogContent className="im-dialog max-w-lg">
-        <DialogHeader>
-          <DialogTitle>{"新建账号"}</DialogTitle>
-          <DialogDescription>
-            {
-              "直接为团队成员或管理员创建登录账号。创建后对方即可使用账号名与密码登录。"
-            }
-          </DialogDescription>
-        </DialogHeader>
-        <form
-          className="flex min-h-0 flex-1 flex-col"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (create.state !== "pending") void create.run();
-          }}
-        >
-          <DialogBody className="im-form mt-2">
-            <label className="im-field" htmlFor="create-account-username">
-              <span className="im-field-l">
-                {"账号名"}
-                <span className="im-req">{"必填，2–32 个字符"}</span>
-              </span>
-              <Input
-                autoComplete="off"
-                id="create-account-username"
-                maxLength={32}
-                onChange={(event) => setUsername(event.target.value)}
-                placeholder={"例如：xiaoming"}
-                required
-                value={username}
-              />
-            </label>
-            <label className="im-field" htmlFor="create-account-display-name">
-              <span className="im-field-l">
-                {"显示名称"}
-                <span className="im-req">{"可选，留空同账号名"}</span>
-              </span>
-              <Input
-                autoComplete="off"
-                id="create-account-display-name"
-                maxLength={32}
-                onChange={(event) => setDisplayName(event.target.value)}
-                placeholder={"例如：小明"}
-                value={displayName}
-              />
-            </label>
-            <label className="im-field" htmlFor="create-account-password">
-              <span className="im-field-l">
-                {"初始密码"}
-                <span className="im-req">{"必填，至少 8 位"}</span>
-              </span>
-              <Input
-                autoComplete="new-password"
-                id="create-account-password"
-                minLength={8}
-                onChange={(event) => setPassword(event.target.value)}
-                placeholder={"至少 8 位密码"}
-                required
-                type="password"
-                value={password}
-              />
-            </label>
-            <div className="im-field">
-              <span className="im-field-l">{"角色权限"}</span>
-              <div className="flex flex-wrap gap-2">
-                {(
-                  [
-                    ["user", "普通成员"],
-                    ["admin", "管理员"],
-                  ] as const
-                ).map(([value, label]) => (
-                  <Button
-                    key={value}
-                    onClick={() => setRole(value)}
-                    size="sm"
-                    type="button"
-                    variant={role === value ? "default" : "outline"}
-                  >
-                    {label}
-                  </Button>
-                ))}
-              </div>
-            </div>
-          </DialogBody>
-          <DialogFooter className="mt-4">
-            <Button
-              onClick={() => onOpenChange(false)}
-              type="button"
-              variant="ghost"
-            >
-              {"取消"}
-            </Button>
-            <Button
-              disabled={!username.trim() || password.length < 8}
-              feedback="create"
-              state={create.state}
-              type="submit"
-            >
-              {"创建账号"}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+    <SettingsDialog
+      className="max-w-lg"
+      description={
+        "直接为团队成员或管理员创建登录账号。创建后对方即可使用账号名与密码登录。"
+      }
+      footer={
+        <>
+          <Button
+            onClick={() => onOpenChange(false)}
+            type="button"
+            variant="ghost"
+          >
+            {"取消"}
+          </Button>
+          <Button
+            disabled={!username.trim() || password.length < 8}
+            feedback="create"
+            state={create.state}
+            type="submit"
+          >
+            {"创建账号"}
+          </Button>
+        </>
+      }
+      onOpenChange={onOpenChange}
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (create.state !== "pending") void create.run();
+      }}
+      open={open}
+      title={"新建账号"}
+    >
+      <FieldGroup>
+        <Field>
+          <FieldLabel htmlFor="create-account-username">{"账号名"}</FieldLabel>
+          <Input
+            autoComplete="off"
+            id="create-account-username"
+            maxLength={32}
+            onChange={(event) => setUsername(event.target.value)}
+            placeholder={"例如：xiaoming"}
+            required
+            value={username}
+          />
+          <FieldDescription>{"必填，2–32 个字符"}</FieldDescription>
+        </Field>
+        <Field>
+          <FieldLabel htmlFor="create-account-display-name">
+            {"显示名称"}
+          </FieldLabel>
+          <Input
+            autoComplete="off"
+            id="create-account-display-name"
+            maxLength={32}
+            onChange={(event) => setDisplayName(event.target.value)}
+            placeholder={"例如：小明"}
+            value={displayName}
+          />
+          <FieldDescription>{"可选，留空同账号名"}</FieldDescription>
+        </Field>
+        <Field>
+          <FieldLabel htmlFor="create-account-password">
+            {"初始密码"}
+          </FieldLabel>
+          <SecretInput
+            id="create-account-password"
+            minLength={8}
+            onChange={(event) => setPassword(event.target.value)}
+            placeholder={"至少 8 位密码"}
+            required
+            value={password}
+          />
+          <FieldDescription>{"必填，至少 8 位"}</FieldDescription>
+        </Field>
+        <Field>
+          <FieldLabel>{"角色权限"}</FieldLabel>
+          <div className="flex flex-wrap gap-2">
+            {(
+              [
+                ["user", "普通成员"],
+                ["admin", "管理员"],
+              ] as const
+            ).map(([value, label]) => (
+              <Button
+                key={value}
+                onClick={() => setRole(value)}
+                size="sm"
+                type="button"
+                variant={role === value ? "default" : "outline"}
+              >
+                {label}
+              </Button>
+            ))}
+          </div>
+        </Field>
+      </FieldGroup>
+    </SettingsDialog>
   );
 }
 
@@ -694,65 +687,57 @@ function PasswordDialog({
     },
   );
   return (
-    <Dialog onOpenChange={onOpenChange} open={!!account}>
-      <DialogContent className="im-dialog max-w-md">
-        <DialogHeader>
-          <DialogTitle>
-            {retainedAccount
-              ? `修改「${retainedAccount.displayName}」的密码`
-              : "修改密码"}
-          </DialogTitle>
-          <DialogDescription>
-            {
-              "直接为该账号设置新密码。保存后，该账号在所有已登录设备上的会话将立即失效。"
-            }
-          </DialogDescription>
-        </DialogHeader>
-        <form
-          className="flex min-h-0 flex-1 flex-col"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (save.state !== "pending") void save.run();
-          }}
-        >
-          <DialogBody className="im-form mt-2">
-            <label className="im-field" htmlFor="account-new-password">
-              <span className="im-field-l">
-                {"新密码"}
-                <span className="im-req">{"至少 8 位"}</span>
-              </span>
-              <Input
-                autoComplete="new-password"
-                id="account-new-password"
-                minLength={8}
-                onChange={(event) => setPassword(event.target.value)}
-                placeholder={"输入新密码（至少 8 位）"}
-                required
-                type="password"
-                value={password}
-              />
-            </label>
-          </DialogBody>
-          <DialogFooter className="mt-4">
-            <Button
-              onClick={() => onOpenChange(false)}
-              type="button"
-              variant="ghost"
-            >
-              {"取消"}
-            </Button>
-            <Button
-              disabled={password.length < 8}
-              feedback="save"
-              state={save.state}
-              type="submit"
-            >
-              {"保存密码"}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+    <SettingsDialog
+      className="max-w-md"
+      description={
+        "直接为该账号设置新密码。保存后，该账号在所有已登录设备上的会话将立即失效。"
+      }
+      footer={
+        <>
+          <Button
+            onClick={() => onOpenChange(false)}
+            type="button"
+            variant="ghost"
+          >
+            {"取消"}
+          </Button>
+          <Button
+            disabled={password.length < 8}
+            feedback="save"
+            state={save.state}
+            type="submit"
+          >
+            {"保存密码"}
+          </Button>
+        </>
+      }
+      onOpenChange={onOpenChange}
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (save.state !== "pending") void save.run();
+      }}
+      open={!!account}
+      title={
+        retainedAccount
+          ? `修改「${retainedAccount.displayName}」的密码`
+          : "修改密码"
+      }
+    >
+      <FieldGroup>
+        <Field>
+          <FieldLabel htmlFor="account-new-password">{"新密码"}</FieldLabel>
+          <SecretInput
+            id="account-new-password"
+            minLength={8}
+            onChange={(event) => setPassword(event.target.value)}
+            placeholder={"输入新密码（至少 8 位）"}
+            required
+            value={password}
+          />
+          <FieldDescription>{"至少 8 位"}</FieldDescription>
+        </Field>
+      </FieldGroup>
+    </SettingsDialog>
   );
 }
 
@@ -791,94 +776,88 @@ function InviteDialog({
     resetCreate();
   });
   return (
-    <Dialog onOpenChange={onOpenChange} open={open}>
-      <DialogContent className="im-dialog max-w-lg">
-        <DialogHeader>
-          <DialogTitle>{"邀请成员"}</DialogTitle>
-          <DialogDescription>
-            {
-              "生成一个一次性链接发给对方。他打开后自己设账号名和密码，登录后会有一个自己的「助手」机器人。"
-            }
-          </DialogDescription>
-        </DialogHeader>
-        <form
-          className="flex min-h-0 flex-1 flex-col"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (create.state !== "pending") void create.run();
-          }}
-        >
-          <DialogBody className="im-form mt-2">
-            <label className="im-field" htmlFor="invite-note">
-              <span className="im-field-l">
-                {"备注"}
-                <span className="im-req">{"可选，只有你看得到"}</span>
-              </span>
-              <Input
-                id="invite-note"
-                maxLength={32}
-                onChange={(event) => setNote(event.target.value)}
-                placeholder={"例如：小明"}
-                value={note}
-              />
-            </label>
-            <div className="im-field">
-              <span className="im-field-l">{"角色权限"}</span>
-              <div className="flex flex-wrap gap-2">
-                {(
-                  [
-                    ["user", "普通成员"],
-                    ["admin", "管理员"],
-                  ] as const
-                ).map(([value, label]) => (
-                  <Button
-                    key={value}
-                    onClick={() => setRole(value)}
-                    size="sm"
-                    type="button"
-                    variant={role === value ? "default" : "outline"}
-                  >
-                    {label}
-                  </Button>
-                ))}
-              </div>
-            </div>
-            <div className="im-field">
-              <span className="im-field-l">{"有效期"}</span>
-              <div className="flex flex-wrap gap-2">
-                {[
-                  [24, "1 天"],
-                  [72, "3 天"],
-                  [168, "7 天"],
-                ].map(([value, label]) => (
-                  <Button
-                    key={value}
-                    onClick={() => setHours(value as number)}
-                    size="sm"
-                    type="button"
-                    variant={hours === value ? "default" : "outline"}
-                  >
-                    {label}
-                  </Button>
-                ))}
-              </div>
-            </div>
-          </DialogBody>
-          <DialogFooter className="mt-4">
-            <Button
-              onClick={() => onOpenChange(false)}
-              type="button"
-              variant="ghost"
-            >
-              {"取消"}
-            </Button>
-            <Button feedback="create" state={create.state} type="submit">
-              {"生成链接"}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+    <SettingsDialog
+      className="max-w-lg"
+      description={
+        "生成一个一次性链接发给对方。他打开后自己设账号名和密码，登录后会有一个自己的「助手」机器人。"
+      }
+      footer={
+        <>
+          <Button
+            onClick={() => onOpenChange(false)}
+            type="button"
+            variant="ghost"
+          >
+            {"取消"}
+          </Button>
+          <Button feedback="create" state={create.state} type="submit">
+            {"生成链接"}
+          </Button>
+        </>
+      }
+      onOpenChange={onOpenChange}
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (create.state !== "pending") void create.run();
+      }}
+      open={open}
+      title={"邀请成员"}
+    >
+      <FieldGroup>
+        <Field>
+          <FieldLabel htmlFor="invite-note">{"备注"}</FieldLabel>
+          <Input
+            id="invite-note"
+            maxLength={32}
+            onChange={(event) => setNote(event.target.value)}
+            placeholder={"例如：小明"}
+            value={note}
+          />
+          <FieldDescription>{"可选，只有你看得到"}</FieldDescription>
+        </Field>
+        <Field>
+          <FieldLabel>{"角色权限"}</FieldLabel>
+          <div className="flex flex-wrap gap-2">
+            {(
+              [
+                ["user", "普通成员"],
+                ["admin", "管理员"],
+              ] as const
+            ).map(([value, label]) => (
+              <Button
+                key={value}
+                onClick={() => setRole(value)}
+                size="sm"
+                type="button"
+                variant={role === value ? "default" : "outline"}
+              >
+                {label}
+              </Button>
+            ))}
+          </div>
+        </Field>
+        <Field>
+          <FieldLabel>{"有效期"}</FieldLabel>
+          <div className="flex flex-wrap gap-2">
+            {[
+              [24, "1 天"],
+              [72, "3 天"],
+              [168, "7 天"],
+            ].map(([value, label]) => (
+              <Button
+                key={value}
+                onClick={() => setHours(value as number)}
+                size="sm"
+                type="button"
+                variant={hours === value ? "default" : "outline"}
+              >
+                {label}
+              </Button>
+            ))}
+          </div>
+        </Field>
+      </FieldGroup>
+    </SettingsDialog>
   );
 }
 
@@ -891,22 +870,11 @@ function LinkDialog({
 }) {
   const retainedLink = useRetainedValue(link);
   return (
-    <Dialog onOpenChange={onOpenChange} open={Boolean(link)}>
-      <DialogContent className="im-dialog max-w-lg">
-        <DialogHeader>
-          <DialogTitle>{retainedLink?.title ?? ""}</DialogTitle>
-          <DialogDescription>{`复制下面的链接发给他（微信、QQ 都行）。只能用一次，${retainedLink ? expiresText(retainedLink.expiresAt) : ""}。关掉这个窗口后就看不到完整链接了。`}</DialogDescription>
-        </DialogHeader>
-        <DialogBody className="im-form mt-2">
-          <Input
-            aria-label={"链接"}
-            className="font-mono"
-            onFocus={(event) => event.currentTarget.select()}
-            readOnly
-            value={retainedLink?.url ?? ""}
-          />
-        </DialogBody>
-        <DialogFooter className="mt-4">
+    <SettingsDialog
+      className="max-w-lg"
+      description={`复制下面的链接发给他（微信、QQ 都行）。只能用一次，${retainedLink ? expiresText(retainedLink.expiresAt) : ""}。关掉这个窗口后就看不到完整链接了。`}
+      footer={
+        <>
           <Button
             onClick={() => onOpenChange(false)}
             type="button"
@@ -915,8 +883,25 @@ function LinkDialog({
             {"完成"}
           </Button>
           <CopyButton value={retainedLink?.url ?? ""}>{"复制链接"}</CopyButton>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        </>
+      }
+      onOpenChange={onOpenChange}
+      open={Boolean(link)}
+      title={retainedLink?.title ?? ""}
+    >
+      <FieldGroup>
+        <Field>
+          <FieldLabel htmlFor="invite-link-readonly">{"一次性链接"}</FieldLabel>
+          <Input
+            aria-label={"链接"}
+            className="font-mono"
+            id="invite-link-readonly"
+            onFocus={(event) => event.currentTarget.select()}
+            readOnly
+            value={retainedLink?.url ?? ""}
+          />
+        </Field>
+      </FieldGroup>
+    </SettingsDialog>
   );
 }

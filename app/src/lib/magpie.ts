@@ -1,4 +1,4 @@
-import { queryOptions } from "@tanstack/react-query";
+import { mutationOptions, type QueryClient, queryOptions } from "@tanstack/react-query";
 import type { MagpieOverview } from "../../../shared/model-selection";
 import { client } from "@/lib/client";
 
@@ -42,6 +42,14 @@ export function magpieOverviewQueryOptions() {
     staleTime: 15_000,
     refetchInterval: 60_000,
     refetchOnWindowFocus: "always",
+  });
+}
+
+export function refreshMagpieOverviewMutationOptions(queryClient: QueryClient) {
+  return mutationOptions({
+    mutationFn: () => loadMagpieOverview(true),
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: magpieKeys.overview }),
   });
 }
 

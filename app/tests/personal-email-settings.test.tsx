@@ -105,6 +105,12 @@ async function mount(
     const field = view.getByTestId(id);
     if (field.tagName === "SELECT") {
       await user.selectOptions(field, value);
+    } else if (field.getAttribute("role") === "combobox") {
+      await user.click(field);
+      const option = await view.findByRole("option", {
+        name: new RegExp(`^${value}\\b`),
+      });
+      await user.click(option);
     } else {
       await user.clear(field);
       await user.type(field, value);

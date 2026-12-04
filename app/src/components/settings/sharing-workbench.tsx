@@ -13,11 +13,27 @@ import {
 } from "@tabler/icons-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
-import { PageSection } from "@/components/layout/page-shell";
+import { PageRows, PageSection } from "@/components/layout/page-shell";
+import { SettingsTabs, StatusPill } from "@/components/settings/settings-primitives";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Card, CardBody, CardHeader, ListRow } from "@/components/ui/skyglass";
+import {
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemDescription,
+  ItemMedia,
+  ItemTitle,
+} from "@/components/ui/item";
 import { ContentEnter } from "@/components/ui/motion-primitives";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Separator } from "@/components/ui/separator";
 import { toast } from "@/components/ui/toast";
 import { agentKeys, agentListQueryOptions } from "@/lib/agents/queries";
 import { chisaSkillKeys } from "@/lib/chisa-skills";
@@ -278,72 +294,93 @@ export function SharingWorkbench() {
       settingItem="share.share-recipes"
       title="路径三 · Bot 配方与多文件技能包导入 / 导出"
     >
-      <Card className="mem-card" data-testid="sharing-workbench-card">
-        <CardHeader
-          action={
-            <div
-              aria-label="分享配方模式"
-              className="sg-segmented"
-              role="tablist"
-            >
-              <button
-                aria-selected={mode === "export"}
-                className={cn(mode === "export" && "is-on")}
-                data-testid="sharing-mode-export"
-                onClick={() => setMode("export")}
-                role="tab"
-                type="button"
-              >
-                {"导出脱敏 ZIP"}
-              </button>
-              <button
-                aria-selected={mode === "import"}
-                className={cn(mode === "import" && "is-on")}
-                data-testid="sharing-mode-import"
-                onClick={() => setMode("import")}
-                role="tab"
-                type="button"
-              >
-                {"导入 ZIP 配方"}
-              </button>
-            </div>
-          }
-          description="密钥零出境 · 记忆逐条勾选 · 定时任务强制暂停 · 断点续导不重复"
-          icon={<IconFileZip className="size-5" />}
-          title="Bot 配方与技能包工作台"
-        />
+      <PageRows data-testid="sharing-workbench-card">
+        <Item size="sm">
+          <ItemMedia variant="icon">
+            <IconFileZip className="size-4" />
+          </ItemMedia>
+          <ItemContent>
+            <ItemTitle>{"Bot 配方与技能包工作台"}</ItemTitle>
+            <ItemDescription>
+              {"密钥零出境 · 记忆逐条勾选 · 定时任务强制暂停 · 断点续导不重复"}
+            </ItemDescription>
+          </ItemContent>
+          <ItemActions className="shrink-0">
+            <SettingsTabs
+              ariaLabel="分享配方模式"
+              items={[
+                {
+                  id: "export" as const,
+                  label: "导出脱敏 ZIP",
+                  testId: "sharing-mode-export",
+                },
+                {
+                  id: "import" as const,
+                  label: "导入 ZIP 配方",
+                  testId: "sharing-mode-import",
+                },
+              ]}
+              onChange={setMode}
+              value={mode}
+            />
+          </ItemActions>
+        </Item>
 
-        <CardBody className="flex flex-col gap-4">
+        <Separator />
+
+        <div className="flex flex-col gap-4 p-4">
           <ContentEnter className="flex flex-col gap-4" key={mode}>
           {mode === "export" ? (
             <>
               <div className="flex flex-wrap items-end gap-3">
-                <label className="flex min-w-[220px] flex-1 flex-col gap-1.5">
-                  <span className="font-medium text-xs text-muted-foreground">
+                <div className="flex min-w-[220px] flex-1 flex-col gap-1.5">
+                  <label
+                    className="font-medium text-xs text-muted-foreground"
+                    htmlFor="sharing-export-bot-select"
+                  >
                     {"选择要打包分享的机器人"}
-                  </span>
-                  <select
-                    className="h-9 rounded-lg border border-input bg-background px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40"
-                    data-testid="sharing-export-bot-select"
+                  </label>
+                  <Select
                     disabled={botsQuery.isPending || bots.length === 0}
-                    onChange={(event) => {
-                      setSelectedBotId(event.target.value);
+                    onValueChange={(next) => {
+                      if (!next) return;
+                      setSelectedBotId(next);
                       setDraft(null);
                       setExportMemories([]);
                     }}
-                    value={effectiveBotId}
+                    value={effectiveBotId || null}
                   >
-                    {bots.length === 0 ? (
-                      <option value="">{"暂无可导出的机器人"}</option>
-                    ) : (
-                      bots.map((bot) => (
-                        <option key={bot.id} value={bot.id}>
+                    <SelectTrigger
+                      className="w-full"
+                      data-testid="sharing-export-bot-select"
+                      id="sharing-export-bot-select"
+                    >
+                      <SelectValue
+                        placeholder={
+                          bots.length === 0 ? "暂无可导出的机器人" : "选择机器人"
+                        }
+                      >
+                        {(() => {
+                          const picked = bots.find(
+                            (b) => b.id === effectiveBotId,
+                          );
+                          return picked
+                            ? `${picked.name}${picked.title && picked.title !== picked.name ? ` · ${picked.title}` : ""}`
+                            : bots.length === 0
+                              ? "暂无可导出的机器人"
+                              : "选择机器人";
+                        })()}
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectContent>
+                      {bots.map((bot) => (
+                        <SelectItem key={bot.id} value={bot.id}>
                           {`${bot.name}${bot.title && bot.title !== bot.name ? ` · ${bot.title}` : ""}`}
-                        </option>
-                      ))
-                    )}
-                  </select>
-                </label>
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
                 <Button
                   data-testid="sharing-build-draft-btn"
                   disabled={!effectiveBotId || draftLoading}
@@ -415,14 +452,14 @@ export function SharingWorkbench() {
                                     {`/${skill.slug}`}
                                   </span>
                                   {skill.files?.length ? (
-                                    <span className="device-cap-chip">
+                                    <StatusPill tone="accent">
                                       {`${skill.files.length} 个附属文件`}
-                                    </span>
+                                    </StatusPill>
                                   ) : null}
                                   {skill.requiresTools?.length ? (
-                                    <span className="device-cap-chip">
+                                    <StatusPill tone="neutral">
                                       {`依赖 ${skill.requiresTools.length} 个工具`}
-                                    </span>
+                                    </StatusPill>
                                   ) : null}
                                 </div>
                                 {skill.summary ? (
@@ -466,9 +503,7 @@ export function SharingWorkbench() {
                               <div className="min-w-0 flex-1">
                                 <div className="flex flex-wrap items-center gap-1.5 font-medium">
                                   <span>{sched.title}</span>
-                                  <span className="device-cap-chip is-off">
-                                    {"导出暂停"}
-                                  </span>
+                                  <StatusPill tone="neutral">{"导出暂停"}</StatusPill>
                                   {sched.cron ? (
                                     <span className="font-mono text-[11px] text-muted-foreground">
                                       {sched.cron}
@@ -494,10 +529,10 @@ export function SharingWorkbench() {
                       </div>
                       <div className="flex flex-wrap gap-1.5">
                         {draft.dependencies.map((dep) => (
-                          <span className="device-cap-chip" key={dep.pluginId}>
-                            <IconPlugConnected className="mr-1 inline size-3" />
-                            {`${dep.name} (${dep.tools.length})`}
-                          </span>
+                          <StatusPill key={dep.pluginId} tone="neutral">
+                            <IconPlugConnected className="size-3" />
+                            <span>{`${dep.name} (${dep.tools.length})`}</span>
+                          </StatusPill>
                         ))}
                       </div>
                     </div>
@@ -544,9 +579,7 @@ export function SharingWorkbench() {
                               />
                               <div className="min-w-0 flex-1">
                                 <div className="flex items-center gap-1.5">
-                                  <span className="device-cap-chip">
-                                    {mem.kind}
-                                  </span>
+                                  <StatusPill tone="accent">{mem.kind}</StatusPill>
                                   {mem.subject ? (
                                     <span className="font-medium">
                                       {mem.subject}
@@ -653,14 +686,14 @@ export function SharingWorkbench() {
                   />
 
                   {preview.bot ? (
-                    <ListRow
-                      sub={
-                        <span className="mem-body">
+                    <Item className="px-0" size="sm">
+                      <ItemContent>
+                        <ItemTitle>{`将创建新机器人：${preview.bot.name}`}</ItemTitle>
+                        <ItemDescription className="line-clamp-none">
                           {preview.bot.roleDescription || preview.bot.title}
-                        </span>
-                      }
-                      title={`将创建新机器人：${preview.bot.name}`}
-                    />
+                        </ItemDescription>
+                      </ItemContent>
+                    </Item>
                   ) : null}
 
                   {/* 依赖体检 */}
@@ -686,14 +719,9 @@ export function SharingWorkbench() {
                                 </div>
                               ) : null}
                             </div>
-                            <span
-                              className={cn(
-                                "device-cap-chip",
-                                !dep.installed && "is-off",
-                              )}
-                            >
+                            <StatusPill tone={dep.installed ? "ok" : "warn"}>
                               {dep.installed ? "已安装" : "缺失依赖"}
-                            </span>
+                            </StatusPill>
                           </div>
                         ))}
                       </div>
@@ -720,14 +748,14 @@ export function SharingWorkbench() {
                               {preview.conflictingSkillSlugs.includes(
                                 skill.slug,
                               ) ? (
-                                <span className="device-cap-chip is-off">
+                                <StatusPill tone="warn">
                                   {"同名技能将更新/自动防冲突"}
-                                </span>
+                                </StatusPill>
                               ) : null}
                               {skill.files?.length ? (
-                                <span className="device-cap-chip">
+                                <StatusPill tone="accent">
                                   {`${skill.files.length} 个只读辅助文件`}
-                                </span>
+                                </StatusPill>
                               ) : null}
                             </div>
                             {skill.strippedFrontmatterKeys?.length ? (
@@ -749,12 +777,12 @@ export function SharingWorkbench() {
                       </div>
                       <div className="flex flex-wrap gap-1.5">
                         {preview.schedules.map((sched) => (
-                          <span
-                            className="device-cap-chip is-off"
+                          <StatusPill
                             key={`${sched.title}:${sched.cron ?? sched.kind}`}
+                            tone="neutral"
                           >
                             {`${sched.title}${sched.cron ? ` (${sched.cron})` : ""} · 暂停`}
-                          </span>
+                          </StatusPill>
                         ))}
                       </div>
                     </div>
@@ -784,9 +812,7 @@ export function SharingWorkbench() {
                               />
                               <div className="min-w-0 flex-1">
                                 <div className="flex items-center gap-1.5">
-                                  <span className="device-cap-chip">
-                                    {mem.kind}
-                                  </span>
+                                  <StatusPill tone="accent">{mem.kind}</StatusPill>
                                   {mem.subject ? (
                                     <span className="font-medium">
                                       {mem.subject}
@@ -859,8 +885,8 @@ export function SharingWorkbench() {
             </>
           )}
           </ContentEnter>
-        </CardBody>
-      </Card>
+        </div>
+      </PageRows>
     </PageSection>
   );
 }

@@ -13,8 +13,20 @@ import {
   PageSection,
   PageSkeleton,
 } from "@/components/layout/page-shell";
+import {
+  SettingsTabs,
+  StatusPill,
+} from "@/components/settings/settings-primitives";
 import { useAsyncAction } from "@/components/ui/async-action";
 import { Button } from "@/components/ui/button";
+import { confirmDialog } from "@/components/ui/confirm";
+import {
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemDescription,
+  ItemTitle,
+} from "@/components/ui/item";
 import {
   Select,
   SelectContent,
@@ -58,7 +70,13 @@ function formatDateTime(iso: string | null): string {
   return new Date(parsed).toLocaleString("zh-CN", { hour12: false });
 }
 
-function PromptRoleEditor({ detail }: { detail: PromptRoleDetail }) {
+function PromptRoleEditor({
+  detail,
+  onDirtyChange,
+}: {
+  detail: PromptRoleDetail;
+  onDirtyChange: (dirty: boolean) => void;
+}) {
   const queryClient = useQueryClient();
   const [draft, setDraft] = useState(detail.content);
   const [compareTarget, setCompareTarget] = useState<CompareTarget>("original");
@@ -117,6 +135,7 @@ function PromptRoleEditor({ detail }: { detail: PromptRoleDetail }) {
         ...(restore ? { restore } : { content: draft }),
       });
       setDraft(updated.content);
+      onDirtyChange(false);
       toast.success(
         restore === "original"
           ? "已恢复为原版提示词。"
@@ -171,7 +190,7 @@ function PromptRoleEditor({ detail }: { detail: PromptRoleDetail }) {
 
       {/* 双栏对照与编辑区 */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <Card className="p-4 space-y-3">
+        <Card className="space-y-3 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <label
               className="font-medium text-sm"
@@ -197,20 +216,20 @@ function PromptRoleEditor({ detail }: { detail: PromptRoleDetail }) {
                 </SelectValue>
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="original">原版提示词</SelectItem>
-                <SelectItem value="current">当前已保存版本</SelectItem>
+                <SelectItem value="original">{"原版提示词"}</SelectItem>
+                <SelectItem value="current">{"当前已保存版本"}</SelectItem>
                 <SelectItem disabled={!detail.previous} value="previous">
-                  上一个修订版
+                  {"上一个修订版"}
                 </SelectItem>
               </SelectContent>
             </Select>
           </div>
-          <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-lg border bg-muted/30 p-3 font-mono text-xs leading-relaxed">
+          <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-muted/40 p-3 font-mono text-xs leading-relaxed">
             {comparisonText}
           </pre>
         </Card>
 
-        <Card className="p-4 space-y-3">
+        <Card className="space-y-3 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <label
               className="font-medium text-sm"
@@ -226,7 +245,11 @@ function PromptRoleEditor({ detail }: { detail: PromptRoleDetail }) {
             className="min-h-72 max-h-96 font-mono text-xs leading-relaxed"
             disabled={busy}
             id="prompt-draft-textarea"
-            onChange={(event) => setDraft(event.target.value)}
+            onChange={(event) => {
+              const next = event.target.value;
+              setDraft(next);
+              onDirtyChange(next !== detail.content);
+            }}
             spellCheck={false}
             value={draft}
           />
@@ -273,7 +296,7 @@ function PromptRoleEditor({ detail }: { detail: PromptRoleDetail }) {
       </div>
 
       {/* 实时 LCS 行级 Diff */}
-      <Card className="p-4 space-y-3" data-testid="prompt-lcs-diff">
+      <Card className="space-y-3 p-4" data-testid="prompt-lcs-diff">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="inline-flex items-center gap-2 font-medium text-sm">
             <IconFileDiff className="size-4" />
@@ -294,7 +317,7 @@ function PromptRoleEditor({ detail }: { detail: PromptRoleDetail }) {
             {"当前编辑内容与所选对照版本完全一致。"}
           </p>
         ) : (
-          <div className="max-h-72 overflow-auto rounded-lg border font-mono text-xs">
+          <div className="max-h-72 overflow-auto rounded-lg bg-muted/30 font-mono text-xs">
             {diffRows.map(({ key, entry }) => {
               if (entry.kind === "gap") {
                 return (
@@ -340,7 +363,7 @@ function PromptRoleEditor({ detail }: { detail: PromptRoleDetail }) {
 
       {/* 最近一轮脱敏组装与生效工具透视 */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <Card className="p-4 space-y-3" data-testid="prompt-assembly-preview">
+        <Card className="space-y-3 p-4" data-testid="prompt-assembly-preview">
           <div className="flex items-center justify-between gap-2">
             <div className="inline-flex items-center gap-2 font-medium text-sm">
               <IconEye className="size-4" />
@@ -353,7 +376,7 @@ function PromptRoleEditor({ detail }: { detail: PromptRoleDetail }) {
             </span>
           </div>
           {detail.assembly ? (
-            <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-lg border bg-muted/30 p-3 font-mono text-xs leading-relaxed">
+            <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-muted/40 p-3 font-mono text-xs leading-relaxed">
               {detail.assembly.assembledPreview}
             </pre>
           ) : (
@@ -365,7 +388,7 @@ function PromptRoleEditor({ detail }: { detail: PromptRoleDetail }) {
           )}
         </Card>
 
-        <Card className="p-4 space-y-3" data-testid="prompt-toolset-preview">
+        <Card className="space-y-3 p-4" data-testid="prompt-toolset-preview">
           <div className="flex items-center justify-between gap-2">
             <div className="inline-flex items-center gap-2 font-medium text-sm">
               <IconTool className="size-4" />
@@ -380,29 +403,30 @@ function PromptRoleEditor({ detail }: { detail: PromptRoleDetail }) {
           {detail.toolset && detail.toolset.tools.length > 0 ? (
             <div className="max-h-64 space-y-1.5 overflow-auto pr-1">
               {detail.toolset.tools.map((tool) => (
-                <div
-                  className="flex items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-xs"
+                <Item
                   key={`${tool.source}:${tool.name}`}
+                  size="sm"
+                  variant="muted"
                 >
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate font-mono font-medium">
+                  <ItemContent>
+                    <ItemTitle className="font-mono text-xs">
                       {tool.name}
-                    </div>
+                    </ItemTitle>
                     {tool.identifier ? (
-                      <div className="truncate text-muted-foreground">
+                      <ItemDescription className="text-xs">
                         {tool.identifier}
-                      </div>
+                      </ItemDescription>
                     ) : null}
-                  </div>
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    <span className="rounded bg-muted px-1.5 py-0.5 font-medium">
-                      {tool.source}
-                    </span>
-                    <span className="rounded border px-1.5 py-0.5 text-muted-foreground">
+                  </ItemContent>
+                  <ItemActions className="shrink-0">
+                    <StatusPill tone="neutral">{tool.source}</StatusPill>
+                    <StatusPill
+                      tone={tool.placement === "dynamic" ? "accent" : "neutral"}
+                    >
                       {tool.placement === "dynamic" ? "动态装配" : "静态内置"}
-                    </span>
-                  </div>
-                </div>
+                    </StatusPill>
+                  </ItemActions>
+                </Item>
               ))}
             </div>
           ) : (
@@ -413,27 +437,28 @@ function PromptRoleEditor({ detail }: { detail: PromptRoleDetail }) {
 
       {/* 历史修订记录（最多 30 版） */}
       {detail.revisions.length > 0 ? (
-        <Card className="p-4 space-y-2">
+        <Card className="space-y-2 p-4">
           <div className="font-medium text-sm">
             {`修订历史（保留最近 30 版，当前共 ${detail.revisions.length} 条）`}
           </div>
           <div className="max-h-48 space-y-1.5 overflow-auto text-xs">
             {[...detail.revisions].reverse().map((rev) => (
-              <div
-                className="flex flex-wrap items-center justify-between gap-2 rounded border px-3 py-1.5"
-                key={`rev-${rev.number}`}
-              >
-                <div className="flex items-center gap-2">
-                  <span className="font-mono font-semibold">{`v${rev.number}`}</span>
-                  <span>{ACTION_LABELS[rev.action] ?? rev.action}</span>
-                  <span className="font-mono text-muted-foreground">
-                    {rev.digest.slice(0, 10)}
-                  </span>
-                </div>
-                <span className="text-muted-foreground tabular-nums">
+              <Item key={`rev-${rev.number}`} size="sm" variant="muted">
+                <ItemContent>
+                  <ItemTitle className="text-xs">
+                    <StatusPill tone="neutral">
+                      <span className="font-mono">{`v${rev.number}`}</span>
+                    </StatusPill>
+                    <span>{ACTION_LABELS[rev.action] ?? rev.action}</span>
+                    <span className="font-mono font-normal text-muted-foreground">
+                      {rev.digest.slice(0, 10)}
+                    </span>
+                  </ItemTitle>
+                </ItemContent>
+                <ItemActions className="shrink-0 text-muted-foreground text-xs tabular-nums">
                   {formatDateTime(rev.createdAt)}
-                </span>
-              </div>
+                </ItemActions>
+              </Item>
             ))}
           </div>
         </Card>
@@ -445,7 +470,23 @@ function PromptRoleEditor({ detail }: { detail: PromptRoleDetail }) {
 export function PromptWorkbench() {
   const rolesQuery = useQuery(promptRolesQueryOptions());
   const [selectedRole, setSelectedRole] = useState<PromptRole>("parent");
+  const [editorDirty, setEditorDirty] = useState(false);
   const detailQuery = useQuery(promptDetailQueryOptions(selectedRole));
+
+  async function handleRoleChange(nextRole: PromptRole) {
+    if (nextRole === selectedRole) return;
+    if (editorDirty) {
+      const discard = await confirmDialog({
+        title: "放弃当前角色的未保存草稿？",
+        description: "切换角色会丢失编辑区尚未保存的新版本草稿。",
+        confirmLabel: "放弃并切换",
+        destructive: true,
+      });
+      if (!discard) return;
+    }
+    setEditorDirty(false);
+    setSelectedRole(nextRole);
+  }
 
   return (
     <PageSection
@@ -487,23 +528,19 @@ export function PromptWorkbench() {
         />
       ) : (
         <div className="space-y-4" data-testid="prompt-workbench">
-          <div className="flex flex-wrap gap-2">
-            {rolesQuery.data.map((item) => {
-              const active = item.role === selectedRole;
-              return (
-                <Button
-                  key={item.role}
-                  onClick={() => setSelectedRole(item.role)}
-                  size="sm"
-                  type="button"
-                  variant={active ? "default" : "outline"}
-                >
-                  {item.label}
-                  {item.modified ? ` · v${item.revision}` : ""}
-                </Button>
-              );
-            })}
-          </div>
+          <SettingsTabs
+            ariaLabel="内置系统提示词角色"
+            items={rolesQuery.data.map((item) => ({
+              id: item.role,
+              label: item.label,
+              badge: item.modified ? (
+                <StatusPill tone="accent">{`v${item.revision}`}</StatusPill>
+              ) : undefined,
+              testId: `prompt-role-${item.role}`,
+            }))}
+            onChange={(nextRole) => void handleRoleChange(nextRole)}
+            value={selectedRole}
+          />
 
           {detailQuery.isPending ? (
             <PageSkeleton rows={4} tall />
@@ -518,6 +555,7 @@ export function PromptWorkbench() {
             <PromptRoleEditor
               detail={detailQuery.data}
               key={`${detailQuery.data.role}:${detailQuery.data.revision}:${detailQuery.data.originalDigest}`}
+              onDirtyChange={setEditorDirty}
             />
           )}
         </div>

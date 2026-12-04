@@ -5,14 +5,17 @@ import { useState } from "react";
 import { useExternalConnection } from "@/hooks";
 import { objectConnectionKey } from "@/lib/connection-key";
 import { VAULT_DOMAIN, VAULT_NAME, type VaultSecretView } from "../../../../../shared/vault";
-import { PageEmpty, PageSection, PageShell, PageSkeleton } from "@/components/layout/page-shell";
+import { PageEmpty, PageRows, PageSection, PageShell, PageSkeleton } from "@/components/layout/page-shell";
+import { SecretInput, SettingsDialog, StatusPill } from "@/components/settings/settings-primitives";
 import { useAsyncAction } from "@/components/ui/async-action";
-import { Button, T } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import { confirmDialog } from "@/components/ui/confirm";
-import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { Card, ErrorCard, ListRow } from "@/components/ui/skyglass";
+import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "@/components/ui/item";
+import { Separator } from "@/components/ui/separator";
+import { ErrorCard } from "@/components/ui/skyglass";
 import { toast } from "@/components/ui/toast";
 import { agoText } from "@/lib/im";
 import { deleteVaultSecret, saveVaultSecret, vaultKeys, vaultQueryOptions } from "@/lib/vault";
@@ -73,71 +76,69 @@ export function VaultSection({ embedded = false }: { embedded?: boolean }) {
     />
   ) : secrets.length ? (
     <PageSection title={`我的密钥 · ${secrets.length}`}>
-      <Card className="mem-card">
-        {secrets.map((secret) => (
-          <div className="im-row" key={secret.id}>
-            <button
-              className="im-row-main"
-              onClick={() =>
-                secret.managedBy
-                  ? void navigate({ to: "/settings/connected-accounts" })
-                  : setDialog({ open: true, secret })
-              }
-              title={secret.managedBy ? "在 账号连接 → GitHub 里管理" : undefined}
-              type="button"
-            >
-              <ListRow
-                icon={
-                  <span className="mem-ico is-project">
-                    {secret.managedBy ? <IconBrandGithub className="size-5" /> : <IconKey className="size-5" />}
-                  </span>
-                }
-                sub={
-                  <>
-                    <span className="device-row-meta">
-                      <span className="skill-slug">{`{{secret:${secret.name}}}`}</span>
-                      {secret.hint ? (
-                        <span className="device-cap-chip">
-                          <T>{`末四位 ${secret.hint}`}</T>
-                        </span>
-                      ) : null}
-                    </span>
-                    <span className="mem-by">{`${secret.managedBy ? "由 账号连接 → GitHub 管理 · " : ""}可用于 ${secret.domains.join("、")} · ${secret.lastUsedAt ? `${agoText(secret.lastUsedAt)}用过` : "还没用过"}`}</span>
-                  </>
-                }
-                title={secret.label}
-              />
-            </button>
-            {secret.managedBy ? null : (
-              <DropdownMenu>
-                <DropdownMenuTrigger
-                  render={
-                    <button
-                      aria-label={`「${secret.label}」的更多操作`}
-                      className="device-row-more"
-                      title={"更多操作"}
-                      type="button"
-                    />
+      <PageRows>
+        {secrets.map((secret, index) => (
+          <div key={secret.id}>
+            {index > 0 ? <Separator /> : null}
+            <Item size="sm">
+              <ItemMedia variant="icon">
+                {secret.managedBy ? <IconBrandGithub className="size-4" /> : <IconKey className="size-4" />}
+              </ItemMedia>
+              <ItemContent>
+                <button
+                  className="block w-full rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  onClick={() =>
+                    secret.managedBy
+                      ? void navigate({ to: "/settings/connected-accounts" })
+                      : setDialog({ open: true, secret })
                   }
+                  title={secret.managedBy ? "在 账号连接 → GitHub 里管理" : undefined}
+                  type="button"
                 >
-                  <IconDots className="size-4" />
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="glass-pop w-[180px] p-1.5">
-                  <DropdownMenuItem className="glass-mi" onClick={() => setDialog({ open: true, secret })}>
-                    <IconPencil className="size-[18px] shrink-0 opacity-80" />
-                    <span className="min-w-0 flex-1">{"编辑…"}</span>
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator className="glass-sep" />
-                  <DropdownMenuItem className="glass-mi is-danger" onClick={() => void remove(secret)}>
-                    <IconTrash className="size-[18px] shrink-0 opacity-80" />
-                    <span className="min-w-0 flex-1">{"删除…"}</span>
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            )}
+                  <ItemTitle className="flex flex-wrap items-center gap-2">
+                    <span>{secret.label}</span>
+                    <StatusPill tone="neutral">{`{{secret:${secret.name}}}`}</StatusPill>
+                    {secret.hint ? <StatusPill tone="neutral">{`末四位 ${secret.hint}`}</StatusPill> : null}
+                  </ItemTitle>
+                  <ItemDescription>
+                    {`${secret.managedBy ? "由 账号连接 → GitHub 管理 · " : ""}可用于 ${secret.domains.join("、")} · ${secret.lastUsedAt ? `${agoText(secret.lastUsedAt)}用过` : "还没用过"}`}
+                  </ItemDescription>
+                </button>
+              </ItemContent>
+              {secret.managedBy ? null : (
+                <ItemActions className="shrink-0">
+                  <DropdownMenu>
+                    <DropdownMenuTrigger
+                      render={
+                        <Button
+                          aria-label={`「${secret.label}」的更多操作`}
+                          size="icon-sm"
+                          title={"更多操作"}
+                          type="button"
+                          variant="ghost"
+                        />
+                      }
+                    >
+                      <IconDots className="size-4" />
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="glass-pop w-[180px] p-1.5">
+                      <DropdownMenuItem className="glass-mi" onClick={() => setDialog({ open: true, secret })}>
+                        <IconPencil className="size-[18px] shrink-0 opacity-80" />
+                        <span className="min-w-0 flex-1">{"编辑…"}</span>
+                      </DropdownMenuItem>
+                      <DropdownMenuSeparator className="glass-sep" />
+                      <DropdownMenuItem className="glass-mi is-danger" onClick={() => void remove(secret)}>
+                        <IconTrash className="size-[18px] shrink-0 opacity-80" />
+                        <span className="min-w-0 flex-1">{"删除…"}</span>
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </ItemActions>
+              )}
+            </Item>
           </div>
         ))}
-      </Card>
+      </PageRows>
     </PageSection>
   ) : (
     <PageEmpty>{"保险箱是空的。点右上角「添加密钥」，或者等机器人需要时在聊天里填。"}</PageEmpty>
@@ -222,81 +223,92 @@ function SecretDialog({ open, secret, onOpenChange }: { open: boolean; secret: V
       resetSave();
     },
   );
+  const dirty = Boolean(
+    open &&
+      save.state !== "success" &&
+      (secret
+        ? form.label !== secret.label ||
+          form.domains !== secret.domains.join(", ") ||
+          form.value.trim().length > 0
+        : form.name.trim() ||
+          form.label.trim() ||
+          form.domains.trim() ||
+          form.value.trim()),
+  );
   return (
-    <Dialog onOpenChange={onOpenChange} open={open}>
-      <DialogContent className="im-dialog max-w-lg">
-        <DialogHeader>
-          <DialogTitle>{secret ? `编辑「${secret.label}」` : "添加密钥"}</DialogTitle>
-          <DialogDescription>{"值保存后谁也看不到，包括你自己；要换就填一个新值。"}</DialogDescription>
-        </DialogHeader>
-        <form
-          autoComplete="off"
-          className="flex min-h-0 flex-1 flex-col"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (valid && save.state !== "pending") void save.run();
-          }}
-        >
-          <DialogBody className="im-form mt-2">
-            <div className="im-grid">
-              <label className="im-field" htmlFor="vault-label">
-                <span className="im-field-l">
-                  {"名称"}
-                  <span className="im-req">{"必填"}</span>
-                </span>
-                <Input id="vault-label" maxLength={60} onChange={(event) => setForm({ ...form, label: event.target.value })} placeholder={"OpenAI API 密钥"} value={form.label} />
-              </label>
-              <label className="im-field" htmlFor="vault-name">
-                <span className="im-field-l">
-                  {"引用名"}
-                  <span className="im-req">{secret ? "不能改" : "小写字母、数字、_ -"}</span>
-                </span>
-                <Input
-                  className="font-mono"
-                  disabled={Boolean(secret)}
-                  id="vault-name"
-                  maxLength={40}
-                  onChange={(event) => setForm({ ...form, name: event.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, "_") })}
-                  placeholder={"openai_key"}
-                  value={form.name}
-                />
-              </label>
-            </div>
-            <label className="im-field" htmlFor="vault-domains">
-              <span className="im-field-l">
-                {"只允许发往"}
-                <span className="im-req">{"域名，多个用逗号隔开；子域名写 *.example.com"}</span>
-              </span>
-              <Input className="font-mono" id="vault-domains" onChange={(event) => setForm({ ...form, domains: event.target.value })} placeholder={"api.openai.com"} value={form.domains} />
-              {form.domains && !domainsOk ? <span className="im-field-h">{"域名格式不对，例如 api.openai.com 或 *.example.com。"}</span> : null}
-            </label>
-            <label className="im-field" htmlFor="vault-value">
-              <span className="im-field-l">
-                {"值"}
-                <span className="im-req">{secret ? "已保存，留空不改" : "必填"}</span>
-              </span>
-              <Input
-                autoComplete="new-password"
-                className="font-mono"
-                data-1p-ignore
-                id="vault-value"
-                onChange={(event) => setForm({ ...form, value: event.target.value })}
-                placeholder={secret ? `已保存${secret.hint ? `（末四位 ${secret.hint}）` : ""}` : "粘贴密钥"}
-                type="password"
-                value={form.value}
-              />
-            </label>
-          </DialogBody>
-          <DialogFooter className="mt-4">
-            <Button onClick={() => onOpenChange(false)} type="button" variant="ghost">
-              {"取消"}
-            </Button>
-            <Button disabled={!valid} feedback="save" state={save.state} type="submit">
-              {"保存"}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+    <SettingsDialog
+      className="max-w-lg"
+      description={"值保存后谁也看不到，包括你自己；要换就填一个新值。"}
+      dirty={dirty}
+      footer={
+        <>
+          <Button onClick={() => onOpenChange(false)} type="button" variant="ghost">
+            {"取消"}
+          </Button>
+          <Button disabled={!valid} feedback="save" state={save.state} type="submit">
+            {"保存"}
+          </Button>
+        </>
+      }
+      onOpenChange={(next) => {
+        if (!next) resetSave();
+        onOpenChange(next);
+      }}
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (valid && save.state !== "pending") void save.run();
+      }}
+      open={open}
+      title={secret ? `编辑「${secret.label}」` : "添加密钥"}
+    >
+      <FieldGroup>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <Field>
+            <FieldLabel htmlFor="vault-label">
+              {"名称"}
+              <span className="ml-1.5 font-normal text-xs text-muted-foreground">{"必填"}</span>
+            </FieldLabel>
+            <Input id="vault-label" maxLength={60} onChange={(event) => setForm({ ...form, label: event.target.value })} placeholder={"OpenAI API 密钥"} value={form.label} />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="vault-name">
+              {"引用名"}
+              <span className="ml-1.5 font-normal text-xs text-muted-foreground">{secret ? "不能改" : "小写字母、数字、_ -"}</span>
+            </FieldLabel>
+            <Input
+              className="font-mono"
+              disabled={Boolean(secret)}
+              id="vault-name"
+              maxLength={40}
+              onChange={(event) => setForm({ ...form, name: event.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, "_") })}
+              placeholder={"openai_key"}
+              value={form.name}
+            />
+          </Field>
+        </div>
+        <Field>
+          <FieldLabel htmlFor="vault-domains">
+            {"只允许发往"}
+            <span className="ml-1.5 font-normal text-xs text-muted-foreground">{"域名，多个用逗号隔开；子域名写 *.example.com"}</span>
+          </FieldLabel>
+          <Input className="font-mono" id="vault-domains" onChange={(event) => setForm({ ...form, domains: event.target.value })} placeholder={"api.openai.com"} value={form.domains} />
+          {form.domains && !domainsOk ? <FieldDescription>{"域名格式不对，例如 api.openai.com 或 *.example.com。"}</FieldDescription> : null}
+        </Field>
+        <Field>
+          <FieldLabel htmlFor="vault-value">
+            {"值"}
+            <span className="ml-1.5 font-normal text-xs text-muted-foreground">{secret ? "已保存，留空不改" : "必填"}</span>
+          </FieldLabel>
+          <SecretInput
+            className="font-mono"
+            data-1p-ignore
+            id="vault-value"
+            onChange={(event) => setForm({ ...form, value: event.target.value })}
+            placeholder={secret ? `已保存${secret.hint ? `（末四位 ${secret.hint}）` : ""}` : "粘贴密钥"}
+            value={form.value}
+          />
+        </Field>
+      </FieldGroup>
+    </SettingsDialog>
   );
 }

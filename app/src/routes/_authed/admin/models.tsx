@@ -1,5 +1,6 @@
 import {
   IconAdjustmentsHorizontal,
+  IconBrain,
   IconCheck,
   IconKey,
   IconNetwork,
@@ -8,6 +9,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import {
+  PageRows,
   PageSection,
   PageShell,
   PageSkeleton,
@@ -20,7 +22,14 @@ import {
   VisionDefaultCard,
 } from "@/components/settings/media-models";
 import { MediaPoolSettingsSection } from "@/components/settings/media-pool-settings";
-import { PooledApiKeysSection } from "@/components/settings/pooled-api-keys";
+import { PooledApiKeysDialog } from "@/components/settings/pooled-api-keys";
+import {
+  SecretInput,
+  SettingsDialog,
+  SettingsRow,
+  SettingsTabs,
+  StatusPill,
+} from "@/components/settings/settings-primitives";
 import { SpeechSettingsSection } from "@/components/settings/speech-settings";
 import { WebSearchSettingsSection } from "@/components/settings/web-search-settings";
 import { useAsyncAction } from "@/components/ui/async-action";
@@ -41,6 +50,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { ErrorCard } from "@/components/ui/skyglass";
+import { Switch } from "@/components/ui/switch";
 import { mediaAdminQueryOptions } from "@/lib/media-models";
 import {
   type ModelSettingsCurrent,
@@ -57,17 +67,51 @@ import {
   testModelConnectionMutationOptions,
 } from "@/lib/model-settings/mutations";
 import { modelSettingsQueryOptions } from "@/lib/model-settings/queries";
+import { useRouteTab } from "@/lib/settings/tab-hash";
 
 export const Route = createFileRoute("/_authed/admin/models")({
   component: ModelSettingsPage,
 });
 
+type ModelTab = "chat" | "multimodal" | "speech" | "search";
+
+const MODEL_TAB_ANCHORS: Record<string, ModelTab> = {
+  "models.chat-model": "chat",
+  "models.fallback-models": "chat",
+  "fallback-models": "chat",
+  "models.history-summary": "chat",
+  "models.context-policy": "chat",
+  "context-policy": "chat",
+  "models.image-model": "multimodal",
+  "image-model": "multimodal",
+  "models.vision-model": "multimodal",
+  "vision-model": "multimodal",
+  "models.media-pool": "multimodal",
+  "media-pool": "multimodal",
+  "models.speech-service": "speech",
+  "speech-service": "speech",
+  "models.web-search": "search",
+  "web-search": "search",
+};
+
+function draftFromConfig(config: ModelSettingsCurrent): ModelSettingsDraft {
+  return {
+    provider: config.provider,
+    model: config.model,
+    baseUrl: config.baseUrl,
+    useApiKey: config.useApiKey,
+    apiKey: "",
+    pooledKeys: pooledKeyDraftsFromCurrent(config.pooledKeys),
+  };
+}
+
 function ModelSettingsPage() {
   const settings = useQuery(modelSettingsQueryOptions());
+  const [activeTab, setActiveTab] = useRouteTab(MODEL_TAB_ANCHORS, "chat");
+
   return (
     <PageShell
       action={
-        /* Magpie 网关页已从左栏移除（2026-10-12 精简），从这里进入；凭据并入模型（DESIGN.md §57 导航收敛），也从这里进入。 */
         <div className="flex flex-wrap gap-2">
           <Button
             nativeButton={false}
@@ -98,57 +142,86 @@ function ModelSettingsPage() {
           </Button>
         </div>
       }
-      description="聊天使用的模型和接口。保存后从下一轮对话开始使用，无需重启。"
+      description="配置聊天、多模态、语音与联网搜索模型；保存后从下一轮对话生效，无需重启。"
       title="模型"
     >
-      {settings.isPending ? (
-        <PageSkeleton rows={4} />
-      ) : settings.error || !settings.data ? (
-        <div className="mt-8 space-y-3">
-          <p className="text-destructive text-sm" role="alert">
-            {settings.error?.message ?? "无法加载模型设置。"}
-          </p>
-          <Button
-            disabled={settings.isFetching}
-            onClick={() => settings.refetch()}
-            type="button"
-            variant="outline"
-          >
-            重试
-          </Button>
-        </div>
-      ) : (
-        <ModelSettingsForm config={settings.data} />
-      )}
-      {settings.data ? (
-        <div className="media-anchor" id="fallback-models">
+      <div className="mt-4">
+        <SettingsTabs
+          ariaLabel="模型设置分类"
+          items={[
+            { id: "chat", label: "对话与上下文", testId: "models-tab-chat" },
+            {
+              id: "multimodal",
+              label: "生图与多模态",
+              testId: "models-tab-multimodal",
+            },
+            { id: "speech", label: "语音服务", testId: "models-tab-speech" },
+            { id: "search", label: "联网搜索", testId: "models-tab-search" },
+          ]}
+          onChange={setActiveTab}
+          value={activeTab}
+        />
+      </div>
+
+      {activeTab === "chat" ? (
+        <>
+          <PageSection settingItem="models.chat-model" title="聊天模型">
+            {settings.isPending ? (
+              <PageSkeleton rows={3} />
+            ) : settings.error || !settings.data ? (
+              <ErrorCard
+                action={
+                  <Button
+                    onClick={() => void settings.refetch()}
+                    size="sm"
+                    variant="outline"
+                  >
+                    {"重试"}
+                  </Button>
+                }
+                title={settings.error?.message ?? "无法加载模型设置。"}
+              />
+            ) : (
+              <ChatModelSection config={settings.data} />
+            )}
+          </PageSection>
+
           <PageSection
-            description="主模型额度用完或暂时不可用时，按这个顺序换下一个，对话里会有一行小字说明。"
+            description="主模型额度用完或连接异常时按顺位依次切换。"
+            id="fallback-models"
             settingItem="models.fallback-models"
             title="备用模型"
           >
-            <FallbackModelsCard mainModel={settings.data.model} />
+            <FallbackModelsCard mainModel={settings.data?.model ?? ""} />
           </PageSection>
+
           <PageSection
-            description="对话很长时，较早的轮次由这个模型写成摘要再发给主模型；不选就用主模型。摘要失败只会裁剪旧内容，不影响回答。"
-            title="摘要模型"
+            description="长对话压缩前文时使用的摘要模型，未指定时跟随主模型。"
+            title="历史摘要"
           >
             <HistorySummaryModelCard />
           </PageSection>
-        </div>
+
+          <ContextPolicyPanel />
+        </>
       ) : null}
-      <ContextPolicyPanel />
-      <MediaDefaults />
-      <MediaPoolSettingsSection />
-      <SpeechSettingsSection />
-      <WebSearchSettingsSection />
+
+      {activeTab === "multimodal" ? (
+        <>
+          <MediaDefaults />
+          <MediaPoolSettingsSection />
+        </>
+      ) : null}
+
+      {activeTab === "speech" ? <SpeechSettingsSection /> : null}
+
+      {activeTab === "search" ? <WebSearchSettingsSection /> : null}
     </PageShell>
   );
 }
 
 /**
- * 生图模型 / 识图模型（DESIGN.md §59）：所有人的默认。原来的 设置 → 图片生成（/admin/images）并到这里，
- * 旧地址跳到 #image-model。每个人可以在 设置 → 生图与识图 里换成自己的。
+ * 生图模型 / 识图模型（DESIGN.md §59）：所有人的默认。
  */
 function MediaDefaults() {
   const media = useQuery(mediaAdminQueryOptions());
@@ -157,63 +230,93 @@ function MediaDefaults() {
       {"只给自己换？去 生图与识图"}
     </Link>
   );
-  if (media.isPending) return <PageSkeleton rows={3} />;
-  if (media.error || !media.data)
-    return (
-      <ErrorCard
-        action={
-          <Button onClick={() => media.refetch()} variant="outline">
-            {"重试"}
-          </Button>
-        }
-        title={media.error?.message ?? "无法加载生图 / 识图设置"}
-      />
-    );
+
   return (
     <>
       <div className="media-anchor" id="image-model">
         <PageSection
           action={personal}
-          description="机器人画图、改图（image_generate / image_edit）用的模型，所有人的默认。每张图按模型价格计费。"
+          description="机器人画图、改图（image_generate / image_edit）用的模型，所有人的默认。"
           settingItem="models.image-model"
           title="生图模型"
         >
-          <ImageDefaultCard current={media.data.image} />
+          {media.isPending ? (
+            <PageSkeleton rows={2} />
+          ) : media.error || !media.data ? (
+            <ErrorCard
+              action={
+                <Button
+                  onClick={() => void media.refetch()}
+                  size="sm"
+                  variant="outline"
+                >
+                  {"重试"}
+                </Button>
+              }
+              title={media.error?.message ?? "无法加载生图设置"}
+            />
+          ) : (
+            <ImageDefaultCard current={media.data.image} />
+          )}
         </PageSection>
       </div>
+
       <div className="media-anchor" id="vision-model">
         <PageSection
-          description="聊天里上传的图片怎么让机器人看懂，所有人的默认。"
+          description="聊天里上传的图片如何让机器人理解，所有人的默认。"
           settingItem="models.vision-model"
           title="识图模型"
         >
-          <VisionDefaultCard current={media.data.vision} />
+          {media.isPending ? (
+            <PageSkeleton rows={1} />
+          ) : media.error || !media.data ? (
+            <ErrorCard
+              action={
+                <Button
+                  onClick={() => void media.refetch()}
+                  size="sm"
+                  variant="outline"
+                >
+                  {"重试"}
+                </Button>
+              }
+              title={media.error?.message ?? "无法加载识图设置"}
+            />
+          ) : (
+            <VisionDefaultCard current={media.data.vision} />
+          )}
         </PageSection>
       </div>
     </>
   );
 }
 
-function ModelSettingsForm({ config }: { config: ModelSettingsCurrent }) {
+function ChatModelSection({ config }: { config: ModelSettingsCurrent }) {
   const queryClient = useQueryClient();
   const save = useMutation(saveModelSettingsMutationOptions(queryClient));
   const testConnection = useMutation(testModelConnectionMutationOptions());
+
   const [current, setCurrent] = useState(config);
-  const nextPooledKeyRef = useRef(0);
-  const [draft, setDraft] = useState<ModelSettingsDraft>(() => ({
-    provider: config.provider,
-    model: config.model,
-    baseUrl: config.baseUrl,
-    useApiKey: config.useApiKey,
-    apiKey: "",
-    pooledKeys: pooledKeyDraftsFromCurrent(config.pooledKeys),
-  }));
+  const [draft, setDraft] = useState<ModelSettingsDraft>(() =>
+    draftFromConfig(config),
+  );
   const [errors, setErrors] = useState<ModelSettingsErrors>({});
   const [feedback, setFeedback] = useState<{
     ok: boolean;
     message: string;
   } | null>(null);
+  const [savedNotice, setSavedNotice] = useState<string | null>(null);
+  const [chatDialogOpen, setChatDialogOpen] = useState(false);
+  const [poolDialogOpen, setPoolDialogOpen] = useState(false);
+  const nextPooledKeyRef = useRef(0);
+
   const busy = save.isPending || testConnection.isPending;
+
+  function syncDraftToCurrent() {
+    setDraft(draftFromConfig(current));
+    setErrors({});
+    setFeedback(null);
+  }
 
   function change<Key extends keyof ModelSettingsDraft>(
     key: Key,
@@ -226,6 +329,7 @@ function ModelSettingsForm({ config }: { config: ModelSettingsCurrent }) {
     }));
     setErrors({});
     setFeedback(null);
+    setSavedNotice(null);
   }
 
   function addPooledKey() {
@@ -265,12 +369,14 @@ function ModelSettingsForm({ config }: { config: ModelSettingsCurrent }) {
     errorToast: false,
   });
 
-  async function submit(action: "save" | "test") {
-    if (busy) return;
+  async function submit(action: "save" | "test"): Promise<boolean> {
+    if (busy) return false;
     const validation = modelSettingsValidation(draft, current);
     setErrors(validation);
     setFeedback(null);
-    if (Object.keys(validation).length) throw new Error("请先修正标出的字段");
+    if (Object.keys(validation).length) {
+      throw new Error("请先修正标出的字段");
+    }
     const input = modelSettingsInput(draft);
     try {
       if (action === "test") {
@@ -279,24 +385,15 @@ function ModelSettingsForm({ config }: { config: ModelSettingsCurrent }) {
           ok: result.ok,
           message: `${result.message}${result.ok ? `（${Math.round(result.latencyMs)} 毫秒）` : ""}`,
         });
-        // A reachable endpoint that answered "not ok" is still a failed test for the button.
         if (!result.ok) throw new Error(result.message);
-      } else {
-        const saved = await save.mutateAsync(input);
-        setCurrent(saved);
-        setDraft({
-          provider: saved.provider,
-          model: saved.model,
-          baseUrl: saved.baseUrl,
-          useApiKey: saved.useApiKey,
-          apiKey: "",
-          pooledKeys: pooledKeyDraftsFromCurrent(saved.pooledKeys),
-        });
-        setFeedback({
-          ok: true,
-          message: "已保存，下一轮对话将使用新的模型设置。",
-        });
+        return true;
       }
+      const saved = await save.mutateAsync(input);
+      setCurrent(saved);
+      setDraft(draftFromConfig(saved));
+      setFeedback(null);
+      setSavedNotice("已保存，下一轮对话将使用新的模型设置。");
+      return true;
     } catch (error) {
       setFeedback({
         ok: false,
@@ -307,46 +404,169 @@ function ModelSettingsForm({ config }: { config: ModelSettingsCurrent }) {
               ? "无法保存模型设置。"
               : "无法测试模型连接。",
       });
-      // Rethrown so the button that started it lands on ✕; the message is shown inline above.
       throw error;
     } finally {
-      // Mutation variables contain a write-only key; release them after the request.
       save.reset();
       testConnection.reset();
     }
   }
 
+  const projections = config.pooledKeys ?? current.pooledKeys ?? [];
+  const healthyPoolCount = projections.filter((k) => k.healthy).length;
+  const pooledCount = projections.length;
+
+  const chatDirty =
+    draft.provider !== current.provider ||
+    draft.model !== current.model ||
+    draft.baseUrl !== current.baseUrl ||
+    draft.useApiKey !== current.useApiKey ||
+    draft.apiKey !== "";
+
+  const poolDirty =
+    JSON.stringify(draft.pooledKeys ?? []) !==
+    JSON.stringify(pooledKeyDraftsFromCurrent(current.pooledKeys));
+
   return (
-    <>
-      <div className="mt-6 flex flex-wrap items-center gap-x-4 gap-y-2 border-b pb-5 text-muted-foreground text-sm">
-        <span>
-          {current.source === "saved" ? "已保存网页配置" : "正在使用部署配置"}
-        </span>
-        <span className="inline-flex items-center gap-1.5">
-          {current.useApiKey && current.hasApiKey ? (
-            <>
-              <IconCheck className="size-4" />
-              API Key 已配置
-            </>
-          ) : current.useApiKey ? (
-            "API Key 未配置"
-          ) : (
-            "此接口无需 API Key"
-          )}
-        </span>
-      </div>
-      <PageSection settingItem="models.chat-model" title="聊天模型">
-        <form
-          className="mt-5"
-          noValidate
-          onSubmit={(event) => {
-            event.preventDefault();
-            void saveAction.run();
+    <div className="space-y-4">
+      <div className="flex items-center justify-end">
+        <Button
+          data-testid="chat-model-edit"
+          onClick={() => {
+            syncDraftToCurrent();
+            setChatDialogOpen(true);
           }}
+          size="sm"
+          type="button"
+          variant="outline"
         >
+          {"编辑主模型"}
+        </Button>
+      </div>
+      <PageRows>
+        <SettingsRow
+          badge={
+            <StatusPill
+              tone={current.source === "saved" ? "accent" : "neutral"}
+            >
+              {current.source === "saved" ? "网页配置" : "部署配置"}
+            </StatusPill>
+          }
+          description={`${current.provider === "openai" ? "OpenAI 兼容" : "Anthropic"} · ${current.baseUrl || "未填写接口地址"}`}
+          icon={IconBrain}
+          kind="action"
+          onClick={() => {
+            syncDraftToCurrent();
+            setChatDialogOpen(true);
+          }}
+          testId="chat-model-row"
+          title={current.model || "未设置默认模型"}
+          value="编辑"
+        />
+
+        <SettingsRow
+          badge={
+            <StatusPill
+              dot={current.useApiKey && current.hasApiKey}
+              tone={
+                !current.useApiKey
+                  ? "neutral"
+                  : current.hasApiKey
+                    ? "ok"
+                    : "warn"
+              }
+            >
+              {!current.useApiKey ? (
+                "无需密钥"
+              ) : current.hasApiKey ? (
+                <>
+                  <IconCheck className="size-3" />
+                  {"API Key 已配置"}
+                </>
+              ) : (
+                "API Key 未配置"
+              )}
+            </StatusPill>
+          }
+          description={
+            pooledCount > 0
+              ? `已配 ${pooledCount} 个备选 Key，其中 ${healthyPoolCount} 个当前健康（限流或异常时自动轮换）`
+              : "配置多个备选 API Key 实现粘性故障转移，触发限流或异常时自动切换。"
+          }
+          icon={IconKey}
+          kind="action"
+          onClick={() => {
+            syncDraftToCurrent();
+            setPoolDialogOpen(true);
+          }}
+          testId="pooled-keys-row"
+          title="主鉴权与备选 API Key 池"
+          value={pooledCount > 0 ? `${pooledCount} 个备选` : "管理密钥池"}
+        />
+      </PageRows>
+
+      {savedNotice ? (
+        <p className="mt-3 text-muted-foreground text-sm" role="status">
+          {savedNotice}
+        </p>
+      ) : null}
+
+      <SettingsDialog
+        className="sm:max-w-xl"
+        description="测试当前填写的配置不会自动保存；测试会向模型发送一条简短验证请求。"
+        dirty={chatDirty}
+        error={
+          feedback && !feedback.ok ? feedback.message : null
+        }
+        footer={
+          <>
+            <Button
+              className="mr-auto"
+              disabled={busy || saveAction.state === "pending"}
+              feedback="test"
+              onClick={() => void testAction.run()}
+              state={testAction.state}
+              type="button"
+              variant="outline"
+            >
+              {"测试连接"}
+            </Button>
+            <Button
+              disabled={busy}
+              onClick={() => setChatDialogOpen(false)}
+              type="button"
+              variant="ghost"
+            >
+              {"取消"}
+            </Button>
+            <Button
+              data-testid="chat-model-save"
+              disabled={busy || testAction.state === "pending"}
+              feedback="save"
+              state={saveAction.state}
+              type="submit"
+            >
+              {"保存设置"}
+            </Button>
+          </>
+        }
+        onOpenChange={(open) => {
+          setChatDialogOpen(open);
+          if (!open) syncDraftToCurrent();
+        }}
+        onSubmit={(event) => {
+          event.preventDefault();
+          void saveAction.run().then((ok) => {
+            if (ok) setChatDialogOpen(false);
+          });
+        }}
+        open={chatDialogOpen}
+        testId="chat-model-dialog"
+        title="聊天模型配置"
+      >
+        <div className="space-y-4">
           <FieldGroup>
             <Field>
-              <FieldLabel htmlFor="model-provider">接口协议</FieldLabel>
+              <FieldLabel htmlFor="model-provider">{"接口协议"}</FieldLabel>
               <Select
                 disabled={busy}
                 onValueChange={(value) =>
@@ -354,22 +574,23 @@ function ModelSettingsForm({ config }: { config: ModelSettingsCurrent }) {
                 }
                 value={draft.provider}
               >
-                <SelectTrigger id="model-provider">
+                <SelectTrigger className="w-full" id="model-provider">
                   <SelectValue>
                     {draft.provider === "openai" ? "OpenAI 兼容" : "Anthropic"}
                   </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="openai">OpenAI 兼容</SelectItem>
-                  <SelectItem value="anthropic">Anthropic</SelectItem>
+                  <SelectItem value="openai">{"OpenAI 兼容"}</SelectItem>
+                  <SelectItem value="anthropic">{"Anthropic"}</SelectItem>
                 </SelectContent>
               </Select>
               <FieldDescription>
-                MiniMax、DeepSeek、Ollama 等兼容接口选择 OpenAI 兼容。
+                {"MiniMax、DeepSeek、Ollama 等兼容接口选择 OpenAI 兼容。"}
               </FieldDescription>
             </Field>
+
             <Field data-invalid={Boolean(errors.model)}>
-              <FieldLabel htmlFor="model-name">模型名称</FieldLabel>
+              <FieldLabel htmlFor="model-name">{"模型名称"}</FieldLabel>
               <Input
                 aria-describedby="model-name-help"
                 aria-invalid={Boolean(errors.model)}
@@ -382,13 +603,14 @@ function ModelSettingsForm({ config }: { config: ModelSettingsCurrent }) {
                 value={draft.model}
               />
               <FieldDescription id="model-name-help">
-                填写接口支持的完整模型 ID。
+                {"填写接口支持的完整模型 ID。"}
               </FieldDescription>
               <FieldError>{errors.model}</FieldError>
             </Field>
+
             <Field data-invalid={Boolean(errors.baseUrl)}>
               <FieldLabel htmlFor="model-base-url">
-                接口地址（Base URL）
+                {"接口地址（Base URL）"}
               </FieldLabel>
               <Input
                 aria-describedby="model-base-url-help"
@@ -407,40 +629,36 @@ function ModelSettingsForm({ config }: { config: ModelSettingsCurrent }) {
                 value={draft.baseUrl}
               />
               <FieldDescription id="model-base-url-help">
-                通常以 /v1 结尾，不包含 /chat/completions 或
-                /messages。仅填写域名时会自动补上 /v1。Step Plan
-                可直接填写官方的 /step_plan 地址，会自动补齐 /v1。
+                {
+                  "通常以 /v1 结尾，不包含 /chat/completions 或 /messages；仅填写域名时会自动补上 /v1。"
+                }
               </FieldDescription>
               <FieldError>{errors.baseUrl}</FieldError>
             </Field>
-            <Field>
-              <FieldLabel
-                className="cursor-pointer"
-                htmlFor="model-use-api-key"
-              >
-                <input
-                  checked={draft.useApiKey}
-                  className="size-4 accent-primary"
-                  disabled={busy}
-                  id="model-use-api-key"
-                  onChange={(event) =>
-                    change("useApiKey", event.target.checked)
-                  }
-                  type="checkbox"
-                />
-                此接口需要 API Key
-              </FieldLabel>
-              <FieldDescription>
-                无需鉴权的自建模型接口可以关闭此项。
-              </FieldDescription>
-            </Field>
+
+            <div className="flex items-center justify-between gap-3 rounded-lg bg-muted/40 px-3 py-2.5">
+              <div className="min-w-0">
+                <div className="font-medium text-sm">{"此接口需要 API Key"}</div>
+                <div className="text-muted-foreground text-xs">
+                  {"无需鉴权的自建模型接口可以关闭此项。"}
+                </div>
+              </div>
+              <Switch
+                aria-label="此接口需要 API Key"
+                checked={draft.useApiKey}
+                disabled={busy}
+                id="model-use-api-key"
+                onCheckedChange={(checked) => change("useApiKey", checked)}
+              />
+            </div>
+
             {draft.useApiKey ? (
               <Field data-invalid={Boolean(errors.apiKey)}>
-                <FieldLabel htmlFor="model-api-key">API Key</FieldLabel>
-                <Input
+                <FieldLabel htmlFor="model-api-key">{"API Key"}</FieldLabel>
+                <SecretInput
                   aria-describedby="model-api-key-help"
                   aria-invalid={Boolean(errors.apiKey)}
-                  autoComplete="new-password"
+                  className="font-mono"
                   disabled={busy}
                   id="model-api-key"
                   onChange={(event) => change("apiKey", event.target.value)}
@@ -449,75 +667,63 @@ function ModelSettingsForm({ config }: { config: ModelSettingsCurrent }) {
                       ? "留空保留当前密钥"
                       : "填写此接口的 API Key"
                   }
-                  spellCheck={false}
-                  type="password"
                   value={draft.apiKey}
                 />
                 <FieldDescription id="model-api-key-help">
-                  密钥加密保存，保存后不再显示。更换协议或接口地址时请填写新密钥。
+                  {
+                    "密钥加密保存，保存后不再显示。更换协议或接口地址时请填写新密钥。"
+                  }
                 </FieldDescription>
                 <FieldError>{errors.apiKey}</FieldError>
               </Field>
             ) : null}
-            {draft.useApiKey ? (
-              <PooledApiKeysSection
-                disabled={busy}
-                entries={draft.pooledKeys ?? []}
-                errors={errors.pooledKeys}
-                onAdd={addPooledKey}
-                onChangeLabel={(key, label) =>
-                  updatePooledKey(key, (entry) => ({ ...entry, label }))
-                }
-                onChangeSecret={(key, value) =>
-                  updatePooledKey(key, (entry) =>
-                    entry.kind === "existing"
-                      ? { ...entry, newApiKey: value }
-                      : { ...entry, apiKey: value },
-                  )
-                }
-                onRemoveNew={removeNewPooledKey}
-                onToggleRemove={(id, removed) =>
-                  updatePooledKey(id, (entry) =>
-                    entry.kind === "existing" ? { ...entry, removed } : entry,
-                  )
-                }
-                projections={config.pooledKeys ?? current.pooledKeys ?? []}
-              />
-            ) : null}
           </FieldGroup>
-          <div className="mt-7 flex flex-wrap items-center gap-3">
-            <Button
-              disabled={busy || testAction.state === "pending"}
-              feedback="save"
-              state={saveAction.state}
-              type="submit"
-            >
-              {"保存设置"}
-            </Button>
-            <Button
-              disabled={busy || saveAction.state === "pending"}
-              feedback="test"
-              onClick={() => void testAction.run()}
-              state={testAction.state}
-              type="button"
-              variant="outline"
-            >
-              {"测试连接"}
-            </Button>
-          </div>
-          <p className="mt-3 text-muted-foreground text-sm">
-            测试当前填写的配置，不会保存设置；测试会发送一条简短请求。
-          </p>
-          {feedback ? (
-            <p
-              className={`mt-4 text-sm ${feedback.ok ? "text-foreground" : "text-destructive"}`}
-              role={feedback.ok ? "status" : "alert"}
-            >
+
+          {feedback?.ok ? (
+            <p className="img-probe is-ok" role="status">
               {feedback.message}
             </p>
           ) : null}
-        </form>
-      </PageSection>
-    </>
+        </div>
+      </SettingsDialog>
+
+      <PooledApiKeysDialog
+        dirty={poolDirty}
+        disabled={busy}
+        entries={draft.pooledKeys ?? []}
+        error={
+          feedback && !feedback.ok ? feedback.message : null
+        }
+        errors={errors.pooledKeys}
+        onAdd={addPooledKey}
+        onChangeLabel={(key, label) =>
+          updatePooledKey(key, (entry) => ({ ...entry, label }))
+        }
+        onChangeSecret={(key, value) =>
+          updatePooledKey(key, (entry) =>
+            entry.kind === "existing"
+              ? { ...entry, newApiKey: value }
+              : { ...entry, apiKey: value },
+          )
+        }
+        onOpenChange={(open) => {
+          setPoolDialogOpen(open);
+          if (!open) syncDraftToCurrent();
+        }}
+        onRemoveNew={removeNewPooledKey}
+        onSave={async () => {
+          const ok = await saveAction.run();
+          if (ok) setPoolDialogOpen(false);
+        }}
+        onToggleRemove={(id, removed) =>
+          updatePooledKey(id, (entry) =>
+            entry.kind === "existing" ? { ...entry, removed } : entry,
+          )
+        }
+        open={poolDialogOpen}
+        projections={projections}
+        saving={save.isPending}
+      />
+    </div>
   );
 }

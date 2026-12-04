@@ -1,8 +1,8 @@
-import { IconArrowBackUp, IconPlus, IconTrash } from "@tabler/icons-react";
-import { useState } from "react";
+import { IconArrowBackUp, IconKey, IconPlus, IconTrash } from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
 import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { Item, ItemActions, ItemContent, ItemDescription, ItemTitle } from "@/components/ui/item";
 import {
   describePooledKeyHealth,
   type PooledApiKeyProjection,
@@ -12,8 +12,9 @@ import {
 } from "@/lib/model-settings/form";
 import { useNow } from "@/lib/use-now";
 import { cn } from "@/lib/utils";
+import { SecretInput, SettingsDialog, StatusPill } from "./settings-primitives";
 
-type PooledApiKeysSectionProps = {
+export type PooledApiKeysSectionProps = {
   entries: PooledKeyDraft[];
   projections: readonly PooledApiKeyProjection[];
   errors?: Record<string, PooledKeyFieldErrors>;
@@ -30,36 +31,23 @@ function PooledKeyHealthBadge({
 }: {
   projection: PooledApiKeyProjection;
 }) {
-  const [settledCooldown, setSettledCooldown] = useState<number | null>(null);
   const cooldownTarget = !projection.healthy ? projection.cooldownUntil : null;
-  const needsTick =
-    cooldownTarget !== null && settledCooldown !== cooldownTarget;
-  const now = useNow(needsTick);
-
-  if (needsTick && cooldownTarget !== null && now >= cooldownTarget) {
-    setSettledCooldown(cooldownTarget);
-  }
-
+  const now = useNow(cooldownTarget !== null && cooldownTarget > Date.now());
   const health = describePooledKeyHealth(
     projection,
-    needsTick ? now : Date.now(),
+    cooldownTarget !== null ? now : Date.now(),
   );
 
   return (
-    <span
-      className={cn(
-        health.badgeClass,
-        "inline-flex items-center gap-1.5 text-xs",
-      )}
-      title={health.detail}
-    >
-      <span aria-hidden="true" className={health.dotClass} />
-      <span>{health.label}</span>
+    <span title={health.detail}>
+      <StatusPill dot tone={health.tone}>
+        {health.label}
+      </StatusPill>
     </span>
   );
 }
 
-/** 模型主连接配置旁的备选 API Key 池（粘性故障转移）管理区域。 */
+/** 模型主连接配置旁的备选 API Key 池（粘性故障转移）管理列表，所有密钥默认掩码保护。 */
 export function PooledApiKeysSection({
   entries,
   projections,
@@ -76,18 +64,13 @@ export function PooledApiKeysSection({
   );
 
   return (
-    <div className="rounded-xl border border-border/70 bg-muted/20 p-4 space-y-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="space-y-1">
-          <div className="font-medium text-sm">
-            {"备选 API Key 池（粘性故障转移）"}
-          </div>
-          <p className="text-muted-foreground text-xs leading-relaxed">
-            {
-              "当前密钥触发限流（429）或鉴权/服务异常时自动切换至健康备选 Key，并在冷却期结束后恢复；不添加则仅使用上方主 API Key。"
-            }
-          </p>
-        </div>
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-muted-foreground text-xs leading-relaxed">
+          {
+            "当前密钥触发限流（429）或鉴权/服务异常时自动切换至健康备选 Key，冷却期结束后恢复；不添加则仅使用主 API Key。"
+          }
+        </p>
         <Button
           disabled={disabled}
           onClick={onAdd}
@@ -101,8 +84,8 @@ export function PooledApiKeysSection({
       </div>
 
       {entries.length === 0 ? (
-        <p className="text-muted-foreground text-xs">
-          {"暂未配置备选 API Key，需要故障转移时可点击“添加备选 Key”。"}
+        <p className="py-2 text-muted-foreground text-xs">
+          {"暂未配置备选 API Key，需要故障转移时可点击「添加备选 Key」。"}
         </p>
       ) : (
         <div className="space-y-3">
@@ -118,92 +101,92 @@ export function PooledApiKeysSection({
             const secretInputId = `pooled-key-secret-${entryKey}`;
 
             return (
-              <div
+              <Item
                 className={cn(
-                  "rounded-lg border border-border/70 bg-background/70 p-3.5 space-y-3",
-                  removed && "opacity-65 bg-muted/30",
+                  "flex-col items-stretch gap-3",
+                  removed && "opacity-65",
                 )}
                 key={entryKey}
+                size="sm"
+                variant="muted"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-2 min-w-0">
-                    {entry.kind === "existing" ? (
-                      <>
-                        <span className="font-medium text-sm truncate">
-                          {entry.label.trim() || "未命名备选 Key"}
-                        </span>
-                        <span
-                          className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground"
-                          data-private=""
-                        >
-                          {`id: ${entry.id}`}
-                        </span>
-                        {projection ? (
-                          <PooledKeyHealthBadge projection={projection} />
-                        ) : null}
-                        {removed ? (
-                          <span className="magpie-badge is-danger text-xs">
-                            {"保存后移除"}
+                  <ItemContent>
+                    <ItemTitle className="flex-wrap">
+                      <IconKey aria-hidden className="size-4 text-muted-foreground" />
+                      {entry.kind === "existing" ? (
+                        <>
+                          <span>{entry.label.trim() || "未命名备选 Key"}</span>
+                          <span
+                            className="font-mono text-muted-foreground text-xs"
+                            data-private=""
+                          >
+                            {entry.id}
                           </span>
-                        ) : null}
-                      </>
-                    ) : (
-                      <>
-                        <span className="magpie-badge text-xs">
-                          {"新增备选 Key"}
-                        </span>
-                        <span className="font-medium text-sm truncate">
-                          {entry.label.trim() || "待填写"}
-                        </span>
-                      </>
-                    )}
-                  </div>
+                          {projection ? (
+                            <PooledKeyHealthBadge projection={projection} />
+                          ) : null}
+                          {removed ? (
+                            <StatusPill tone="danger">{"保存后移除"}</StatusPill>
+                          ) : null}
+                        </>
+                      ) : (
+                        <>
+                          <StatusPill tone="accent">{"新增"}</StatusPill>
+                          <span>{entry.label.trim() || "未命名备选 Key"}</span>
+                        </>
+                      )}
+                    </ItemTitle>
+                    {removed ? (
+                      <ItemDescription>
+                        {"将在保存设置后从密钥池中移除。"}
+                      </ItemDescription>
+                    ) : null}
+                  </ItemContent>
 
-                  {entry.kind === "existing" ? (
-                    removed ? (
-                      <Button
-                        disabled={disabled}
-                        onClick={() => onToggleRemove(entry.id, false)}
-                        size="sm"
-                        type="button"
-                        variant="ghost"
-                      >
-                        <IconArrowBackUp />
-                        {"撤销移除"}
-                      </Button>
+                  <ItemActions className="shrink-0">
+                    {entry.kind === "existing" ? (
+                      removed ? (
+                        <Button
+                          disabled={disabled}
+                          onClick={() => onToggleRemove(entry.id, false)}
+                          size="sm"
+                          type="button"
+                          variant="ghost"
+                        >
+                          <IconArrowBackUp />
+                          {"撤销移除"}
+                        </Button>
+                      ) : (
+                        <Button
+                          aria-label={`移除备选 Key「${entry.label.trim() || entry.id}」`}
+                          disabled={disabled}
+                          onClick={() => onToggleRemove(entry.id, true)}
+                          size="sm"
+                          type="button"
+                          variant="ghost"
+                        >
+                          <IconTrash />
+                          {"移除"}
+                        </Button>
+                      )
                     ) : (
                       <Button
-                        aria-label={`移除备选 Key「${entry.label.trim() || entry.id}」`}
+                        aria-label={`删除新增备选 Key「${entry.label.trim() || entry.clientKey}」`}
                         disabled={disabled}
-                        onClick={() => onToggleRemove(entry.id, true)}
+                        onClick={() => onRemoveNew(entry.clientKey)}
                         size="sm"
                         type="button"
                         variant="ghost"
                       >
                         <IconTrash />
-                        {"移除"}
+                        {"删除"}
                       </Button>
-                    )
-                  ) : (
-                    <Button
-                      aria-label={`删除新增备选 Key「${entry.label.trim() || entry.clientKey}」`}
-                      disabled={disabled}
-                      onClick={() => onRemoveNew(entry.clientKey)}
-                      size="sm"
-                      type="button"
-                      variant="ghost"
-                    >
-                      <IconTrash />
-                      {"删除"}
-                    </Button>
-                  )}
+                    )}
+                  </ItemActions>
                 </div>
 
-                {removed ? (
-                  <p className="text-muted-foreground text-xs">
-                    {"将在点击“保存设置”后从密钥池中移除。"}
-                  </p>
-                ) : (
+                {removed ? null : (
                   <div className="grid gap-3 sm:grid-cols-2">
                     <Field data-invalid={Boolean(entryErrors?.label)}>
                       <FieldLabel htmlFor={labelInputId}>{"别名"}</FieldLabel>
@@ -221,13 +204,11 @@ export function PooledApiKeysSection({
                     </Field>
                     <Field data-invalid={Boolean(entryErrors?.apiKey)}>
                       <FieldLabel htmlFor={secretInputId}>
-                        {entry.kind === "existing"
-                          ? "更换密钥"
-                          : "API Key（明文）"}
+                        {entry.kind === "existing" ? "更换密钥" : "API Key"}
                       </FieldLabel>
-                      <Input
+                      <SecretInput
                         aria-invalid={Boolean(entryErrors?.apiKey)}
-                        autoComplete="off"
+                        className="font-mono"
                         disabled={disabled}
                         id={secretInputId}
                         onChange={(event) =>
@@ -240,8 +221,6 @@ export function PooledApiKeysSection({
                               : "尚未保存密钥，请填写 API Key"
                             : "输入此备选 Key 的 API Key"
                         }
-                        spellCheck={false}
-                        type="text"
                         value={
                           entry.kind === "existing"
                             ? entry.newApiKey
@@ -252,11 +231,64 @@ export function PooledApiKeysSection({
                     </Field>
                   </div>
                 )}
-              </div>
+              </Item>
             );
           })}
         </div>
       )}
     </div>
+  );
+}
+
+/** 备选 API Key 池弹窗：汇总展示已保存条目与健康状态，按需展开新增或更换密钥。 */
+export function PooledApiKeysDialog({
+  open,
+  onOpenChange,
+  dirty,
+  saving,
+  error,
+  onSave,
+  ...sectionProps
+}: PooledApiKeysSectionProps & {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  dirty: boolean;
+  saving: boolean;
+  error?: string | null;
+  onSave: () => Promise<void>;
+}) {
+  return (
+    <SettingsDialog
+      className="sm:max-w-xl"
+      description="配置粘性故障转移密钥池；所有密钥仅加密落库并在输入时默认掩码保护。"
+      dirty={dirty}
+      error={error}
+      footer={
+        <>
+          <Button
+            disabled={saving}
+            onClick={() => onOpenChange(false)}
+            type="button"
+            variant="ghost"
+          >
+            {"取消"}
+          </Button>
+          <Button
+            data-testid="pooled-keys-save"
+            disabled={saving || sectionProps.disabled}
+            onClick={() => void onSave()}
+            type="button"
+          >
+            {saving ? "保存中…" : "保存密钥池"}
+          </Button>
+        </>
+      }
+      onOpenChange={onOpenChange}
+      open={open}
+      testId="pooled-keys-dialog"
+      title="备选 API Key 池（粘性故障转移）"
+    >
+      <PooledApiKeysSection {...sectionProps} />
+    </SettingsDialog>
   );
 }

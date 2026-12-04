@@ -2,7 +2,10 @@ import { IconExternalLink, IconRefresh } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
-import { PageHeader } from "@/components/layout/page-shell";
+import {
+  PageHeader,
+  PageSkeleton,
+} from "@/components/layout/page-shell";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/skyglass";
 import { useExternalConnection } from "@/hooks";
@@ -15,23 +18,27 @@ export const Route = createFileRoute("/_authed/admin/magpie/console")({
 });
 
 /**
- * The Magpie console embedded in 管理后台. Same origin (ChisaBot's server proxies it under
- * MAGPIE_CONSOLE_PATH, admin-only), so the frame shares the ChisaBot sign-in and never sees the
- * Magpie key. Fills the centre pane under the unified page header; a skeleton covers the load.
+ * The Magpie console embedded in 管理后台.
  */
 function MagpieConsolePage() {
   const overview = useQuery(magpieOverviewQueryOptions());
   const [frame, setFrame] = useState<HTMLIFrameElement | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [nonce, setNonce] = useState(0);
-  const available = overview.data?.managementAvailable !== false;
+
+  const ready = !overview.isPending && !overview.isError;
+  const available = ready && overview.data?.managementAvailable !== false;
+
   useExternalConnection(
     available && frame ? objectConnectionKey(frame) : null,
     () => (frame ? bindEmbeddedIframeLogoutHider(frame) : undefined),
   );
 
   return (
-    <div className="magpie-console flex min-h-0 flex-1 flex-col" data-slot="page-shell">
+    <div
+      className="magpie-console flex min-h-0 flex-1 flex-col"
+      data-slot="page-shell"
+    >
       <div className="magpie-console-head">
         <PageHeader
           action={
@@ -51,13 +58,30 @@ function MagpieConsolePage() {
                 <IconRefresh />
                 {"重新载入"}
               </Button>
-              <Button nativeButton={false} render={<a href={MAGPIE_CONSOLE_PATH} rel="noopener" target="_blank" />} size="sm" variant="ghost">
-                <IconExternalLink />
-                {"新窗口打开"}
-              </Button>
+              {available ? (
+                <Button
+                  nativeButton={false}
+                  render={
+                    <a
+                      href={MAGPIE_CONSOLE_PATH}
+                      rel="noopener noreferrer"
+                      target="_blank"
+                    />
+                  }
+                  size="sm"
+                  variant="ghost"
+                >
+                  <IconExternalLink />
+                  {"新窗口打开"}
+                </Button>
+              ) : null}
             </div>
           }
-          description={overview.data?.version ? `Magpie ${overview.data.version} · 仅管理员可见 · 沿用 ChisaBot 登录` : "仅管理员可见 · 沿用 ChisaBot 登录"}
+          description={
+            overview.data?.version
+              ? `Magpie ${overview.data.version} · 仅管理员可见 · 沿用 ChisaBot 登录`
+              : "仅管理员可见 · 沿用 ChisaBot 登录"
+          }
           eyebrow={
             <>
               <Link to="/admin/models">{"模型"}</Link>
@@ -72,10 +96,19 @@ function MagpieConsolePage() {
           title="Magpie 管理"
         />
       </div>
-      {available ? (
+
+      {overview.isPending ? (
+        <div className="px-6 py-4">
+          <PageSkeleton rows={3} tall />
+        </div>
+      ) : available ? (
         <div className="magpie-frame-wrap sg-card" data-surface="control">
           {!loaded ? (
-            <div aria-label="正在载入 Magpie 控制台" className="magpie-frame-skeleton" role="status">
+            <div
+              aria-label="正在载入 Magpie 控制台"
+              className="magpie-frame-skeleton"
+              role="status"
+            >
               <span className="model-pill-shimmer" />
               <span>{"正在载入 Magpie 控制台…"}</span>
             </div>
@@ -95,7 +128,12 @@ function MagpieConsolePage() {
         <div className="px-6">
           <EmptyState
             action={
-              <Button nativeButton={false} render={<Link to="/admin/magpie" />} size="sm" variant="outline">
+              <Button
+                nativeButton={false}
+                render={<Link to="/admin/magpie" />}
+                size="sm"
+                variant="outline"
+              >
                 {"返回模型平台"}
               </Button>
             }

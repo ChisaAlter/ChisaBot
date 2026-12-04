@@ -12,20 +12,8 @@ import { PrivacyMaskPreference } from "@/components/settings/privacy-mask-prefer
 import { SecurityAuditCard } from "@/components/settings/security-audit-card";
 import { SimpleModePreference } from "@/components/settings/simple-mode-preference";
 import { StandingInstructions } from "@/components/settings/standing-instructions";
+import { SettingsDialog, SettingsRow } from "@/components/settings/settings-primitives";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import {
-  Item,
-  ItemActions,
-  ItemContent,
-  ItemDescription,
-  ItemTitle,
-} from "@/components/ui/item";
 import { Separator } from "@/components/ui/separator";
 import { formatHotkey, HOTKEYS, SHELL_HOTKEYS } from "@/lib/hotkeys/hotkeys";
 
@@ -60,59 +48,59 @@ function RouteComponent() {
       {/* 快捷键只读、不可改，收进一行，点开看全部（2026-10-12 精简）。 */}
       <PageSection description={"在 ChisaBot 任意位置可用。"} title={"快捷键"}>
         <PageRows>
-          <Item data-setting-item="general.hotkeys" size="sm">
-            <ItemContent>
-              <ItemTitle>{"键盘快捷键"}</ItemTitle>
-              <ItemDescription>{`共 ${ALL_HOTKEYS.length} 个，不可修改。`}</ItemDescription>
-            </ItemContent>
-            <ItemActions>
-              <Button
-                onClick={() => setKeysOpen(true)}
-                size="sm"
-                variant="outline"
-              >
-                <IconKeyboard />
-                {"查看"}
-              </Button>
-            </ItemActions>
-          </Item>
+          <SettingsRow
+            description={`共 ${ALL_HOTKEYS.length} 个，不可修改。`}
+            icon={IconKeyboard}
+            kind="action"
+            onClick={() => setKeysOpen(true)}
+            settingItem="general.hotkeys"
+            title="键盘快捷键"
+            value="查看"
+          />
         </PageRows>
       </PageSection>
-      <Dialog onOpenChange={setKeysOpen} open={keysOpen}>
-        <DialogContent className="glass-modal max-h-[80dvh] max-w-[480px] overflow-y-auto">
-          <DialogTitle className="font-semibold text-lg">
-            {"键盘快捷键"}
-          </DialogTitle>
-          <DialogDescription className="text-xs">
-            {"在 ChisaBot 任意位置可用。"}
-          </DialogDescription>
-          <div className="mt-2">
-            {ALL_HOTKEYS.map((hotkey, index) => (
-              <React.Fragment key={hotkey.id}>
-                <div className="flex items-center gap-3 py-2.5">
-                  <div className="min-w-0 flex-1">
-                    <div className="text-sm">{hotkey.label}</div>
-                    <div className="text-xs text-muted-foreground">
-                      {hotkey.description}
-                    </div>
+      <SettingsDialog
+        className="sm:max-w-lg"
+        description="在 ChisaBot 任意位置可用，不支持自定义修改。"
+        footer={
+          <Button
+            onClick={() => setKeysOpen(false)}
+            type="button"
+            variant="outline"
+          >
+            {"关闭"}
+          </Button>
+        }
+        onOpenChange={setKeysOpen}
+        open={keysOpen}
+        title="键盘快捷键"
+      >
+        <div>
+          {ALL_HOTKEYS.map((hotkey, index) => (
+            <React.Fragment key={hotkey.id}>
+              <div className="flex items-center gap-3 py-2.5">
+                <div className="min-w-0 flex-1">
+                  <div className="text-sm">{hotkey.label}</div>
+                  <div className="text-muted-foreground text-xs">
+                    {hotkey.description}
                   </div>
-                  <span className="flex shrink-0 gap-1">
-                    {formatHotkey(hotkey.combo).map((part) => (
-                      <kbd
-                        className="rounded-md border bg-muted px-1.5 py-0.5 font-sans text-xs text-muted-foreground"
-                        key={part}
-                      >
-                        {part}
-                      </kbd>
-                    ))}
-                  </span>
                 </div>
-                {index !== ALL_HOTKEYS.length - 1 && <Separator />}
-              </React.Fragment>
-            ))}
-          </div>
-        </DialogContent>
-      </Dialog>
+                <span className="flex shrink-0 gap-1">
+                  {formatHotkey(hotkey.combo).map((part) => (
+                    <kbd
+                      className="rounded-md border bg-muted px-1.5 py-0.5 font-sans text-muted-foreground text-xs"
+                      key={part}
+                    >
+                      {part}
+                    </kbd>
+                  ))}
+                </span>
+              </div>
+              {index !== ALL_HOTKEYS.length - 1 && <Separator />}
+            </React.Fragment>
+          ))}
+        </div>
+      </SettingsDialog>
     </PageShell>
   );
 }

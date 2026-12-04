@@ -7,15 +7,29 @@ import {
   IconTrash,
 } from "@tabler/icons-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import {
   PageEmpty,
+  PageRows,
   PageSection,
   PageSkeleton,
 } from "@/components/layout/page-shell";
+import {
+  SettingsRow,
+  SettingsTabs,
+  type SettingsTabItem,
+  StatusPill,
+} from "@/components/settings/settings-primitives";
 import { UsageAnalyticsCard } from "@/components/settings/usage-analytics-card";
 import { useAsyncAction } from "@/components/ui/async-action";
 import { Button } from "@/components/ui/button";
+import {
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemDescription,
+  ItemTitle,
+} from "@/components/ui/item";
 import { ContentEnter } from "@/components/ui/motion-primitives";
 import {
   Select,
@@ -24,12 +38,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import {
-  Card,
-  ErrorCard,
-  SettingRow,
-  StatTile,
-} from "@/components/ui/skyglass";
+import { Separator } from "@/components/ui/separator";
+import { Card, ErrorCard, StatTile } from "@/components/ui/skyglass";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
 import {
@@ -48,11 +58,11 @@ import {
 
 type UsageWindowKey = "today" | "last7Days" | "last30Days";
 
-const WINDOW_LABELS: Record<UsageWindowKey, string> = {
-  today: "今日",
-  last7Days: "近 7 天",
-  last30Days: "近 30 天",
-};
+const WINDOW_TABS: readonly SettingsTabItem<UsageWindowKey>[] = [
+  { id: "today", label: "今日" },
+  { id: "last7Days", label: "近 7 天" },
+  { id: "last30Days", label: "近 30 天" },
+];
 
 const COMMON_TIMEZONES = [
   "Asia/Shanghai",
@@ -140,19 +150,12 @@ export function UsageBreakdownCard({
       title="本地时区与思考 Token 细分用量"
     >
       <div className="space-y-4" data-testid="usage-breakdown-card">
-        <div className="flex flex-wrap gap-2">
-          {(["today", "last7Days", "last30Days"] as const).map((key) => (
-            <Button
-              key={key}
-              onClick={() => setWindowKey(key)}
-              size="sm"
-              type="button"
-              variant={windowKey === key ? "default" : "outline"}
-            >
-              {WINDOW_LABELS[key]}
-            </Button>
-          ))}
-        </div>
+        <SettingsTabs
+          ariaLabel="统计时间窗口"
+          items={WINDOW_TABS}
+          onChange={setWindowKey}
+          value={windowKey}
+        />
 
         {breakdownQuery.isPending ? (
           <PageSkeleton rows={3} />
@@ -195,55 +198,65 @@ export function UsageBreakdownCard({
             </div>
 
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-              <Card className="p-4 space-y-2.5">
+              <div className="space-y-2">
                 <div className="font-medium text-sm">
                   {"按用途（kind）拆分"}
                 </div>
-                <div className="space-y-1.5 text-xs">
-                  {USAGE_KINDS.map((kind) => {
+                <PageRows>
+                  {USAGE_KINDS.map((kind, index) => {
                     const bucket = activeWindow.byKind[kind];
                     return (
-                      <div
-                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2"
-                        key={kind}
-                      >
-                        <div className="font-medium">
-                          {USAGE_KIND_LABELS[kind]}
-                          <span className="ml-1.5 font-mono text-muted-foreground">
-                            {kind}
-                          </span>
-                        </div>
-                        <div className="text-muted-foreground tabular-nums">
-                          {`${formatNumber(bucket.totalTokens)} tok（思考 ${formatNumber(bucket.reasoningTokens)}）· ${bucket.requests} 次`}
-                        </div>
-                      </div>
+                      <Fragment key={kind}>
+                        {index > 0 ? <Separator /> : null}
+                        <Item size="sm">
+                          <ItemContent>
+                            <ItemTitle>
+                              <span>{USAGE_KIND_LABELS[kind]}</span>
+                              <span className="font-mono font-normal text-muted-foreground text-xs">
+                                {kind}
+                              </span>
+                            </ItemTitle>
+                            <ItemDescription className="tabular-nums">
+                              {`思考 ${formatNumber(bucket.reasoningTokens)} · ${bucket.requests} 次`}
+                            </ItemDescription>
+                          </ItemContent>
+                          <ItemActions className="shrink-0 font-mono text-muted-foreground text-xs tabular-nums">
+                            {`${formatNumber(bucket.totalTokens)} tok`}
+                          </ItemActions>
+                        </Item>
+                      </Fragment>
                     );
                   })}
-                </div>
-              </Card>
+                </PageRows>
+              </div>
 
-              <Card className="p-4 space-y-2.5">
+              <div className="space-y-2">
                 <div className="font-medium text-sm">{"按模型拆分"}</div>
                 {activeWindow.byModel.length === 0 ? (
                   <PageEmpty>{"当前时间窗口暂无模型调用记录。"}</PageEmpty>
                 ) : (
-                  <div className="space-y-1.5 text-xs">
-                    {activeWindow.byModel.map((row) => (
-                      <div
-                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2"
-                        key={row.modelId}
-                      >
-                        <span className="truncate font-mono font-medium">
-                          {row.modelId}
-                        </span>
-                        <span className="text-muted-foreground tabular-nums">
-                          {`入 ${formatNumber(row.inputTokens)} / 出 ${formatNumber(row.outputTokens)} / 思 ${formatNumber(row.reasoningTokens)} · ${row.requests} 次`}
-                        </span>
-                      </div>
+                  <PageRows>
+                    {activeWindow.byModel.map((row, index) => (
+                      <Fragment key={row.modelId}>
+                        {index > 0 ? <Separator /> : null}
+                        <Item size="sm">
+                          <ItemContent>
+                            <ItemTitle className="font-mono text-xs sm:text-sm">
+                              {row.modelId}
+                            </ItemTitle>
+                            <ItemDescription className="tabular-nums">
+                              {`入 ${formatNumber(row.inputTokens)} / 出 ${formatNumber(row.outputTokens)} / 思 ${formatNumber(row.reasoningTokens)}`}
+                            </ItemDescription>
+                          </ItemContent>
+                          <ItemActions className="shrink-0 text-muted-foreground text-xs tabular-nums">
+                            {`${row.requests} 次`}
+                          </ItemActions>
+                        </Item>
+                      </Fragment>
                     ))}
-                  </div>
+                  </PageRows>
                 )}
-              </Card>
+              </div>
             </div>
           </ContentEnter>
         )}
@@ -308,7 +321,7 @@ export function HarnessAndObservationPanel() {
         title="Harness 能力开关台与脱敏观测"
       >
         <div className="space-y-6">
-          <Card className="p-5 space-y-3" data-testid="harness-switches-card">
+          <div className="space-y-2" data-testid="harness-switches-card">
             <div className="flex items-center gap-2 font-medium text-sm">
               <IconAdjustmentsHorizontal className="size-4" />
               {"内置高影响能力热开关"}
@@ -323,53 +336,47 @@ export function HarnessAndObservationPanel() {
                 title="能力开关暂时不可用"
               />
             ) : (
-              <div className="divide-y">
-                {harnessQuery.data.descriptors.map((descriptor) => {
+              <PageRows>
+                {harnessQuery.data.descriptors.map((descriptor, index) => {
                   const checked = harnessQuery.data.flags[descriptor.key];
                   return (
-                    <div
-                      className="py-3 first:pt-1 last:pb-1"
-                      key={descriptor.key}
-                    >
-                      <SettingRow
-                        description={descriptor.description}
-                        title={
-                          <span className="inline-flex flex-wrap items-center gap-2">
-                            <span>{descriptor.title}</span>
-                            {descriptor.consumesTokens ? (
-                              <span className="rounded bg-amber-500/15 px-1.5 py-0.5 font-medium text-amber-700 text-xs dark:text-amber-300">
-                                {"消耗 Token"}
-                              </span>
-                            ) : null}
-                          </span>
+                    <Fragment key={descriptor.key}>
+                      {index > 0 ? <Separator /> : null}
+                      <SettingsRow
+                        badge={
+                          descriptor.consumesTokens ? (
+                            <StatusPill tone="warn">{"消耗 Token"}</StatusPill>
+                          ) : undefined
                         }
-                      >
-                        <Switch
-                          aria-label={descriptor.title}
-                          checked={checked}
-                          disabled={pendingKey === descriptor.key}
-                          onCheckedChange={(next) =>
-                            void handleToggleFlag(descriptor.key, next)
-                          }
-                        />
-                      </SettingRow>
-                    </div>
+                        checked={checked}
+                        description={descriptor.description}
+                        disabled={pendingKey === descriptor.key}
+                        icon={IconAdjustmentsHorizontal}
+                        kind="toggle"
+                        onCheckedChange={(next) =>
+                          void handleToggleFlag(descriptor.key, next)
+                        }
+                        title={descriptor.title}
+                      />
+                    </Fragment>
                   );
                 })}
-              </div>
+              </PageRows>
             )}
-          </Card>
+          </div>
 
           {/* 按需脱敏抓包观测器 */}
-          <Card className="p-5 space-y-4" data-testid="model-observation-card">
+          <Card className="space-y-4 p-5" data-testid="model-observation-card">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="space-y-1">
                 <div className="inline-flex items-center gap-2 font-medium text-sm">
                   <IconActivity className="size-4" />
                   {"按需脱敏模型请求观测器"}
-                  <span className="rounded border px-2 py-0.5 font-mono text-muted-foreground text-xs">
-                    {`${observationQuery.data?.count ?? 0} / ${observationQuery.data?.capacity ?? 100}`}
-                  </span>
+                  <StatusPill tone="neutral">
+                    <span className="font-mono">
+                      {`${observationQuery.data?.count ?? 0} / ${observationQuery.data?.capacity ?? 100}`}
+                    </span>
+                  </StatusPill>
                 </div>
                 <p className="inline-flex items-center gap-1.5 text-muted-foreground text-xs">
                   <IconShieldCheck className="size-3.5 shrink-0" />

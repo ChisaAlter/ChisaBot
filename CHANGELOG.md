@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **全量设置与管理台架构及界面重设计（`settings-primitives.tsx` · `tab-hash.ts` · 全部 `settings/*` 与 `admin/*` 页面 · DESIGN §166）**：建立统一设置基础原语（`StatusPill`、`SettingsTabs`、`SettingsRow`、`SettingsDialog`、`SecretInput`、`ModelIdCombobox`）与 URL Hash 标签锚点同步，重构模型 / 媒体 / 语音 / 搜索 / 网关 / 凭据 / 配额 / 白盒调优台 / 通用与更新 / 助手能力（输入助手、记忆、技能、定时任务、权限审批）/ 设备与连接 / IM / 提供方 / 插件与执行节点 / 系统管理等全量界面为清晰分级摘要行 + 常驻弹窗编辑流；全面清零 `.magpie-badge*`、`.device-cap-chip*`、`.device-row-more`、`.mem-card`、`.im-*` 等废除类名，补齐移动端窄屏分类标签排版与配额统计周期空值防护，并将 `<SettingsDialog onSubmit>` 纳入表单提交门禁。零新增数据库迁移。
+
 ## 0.1.214 — 2026-12-04
 
 全端版本 `0.1.214`，Android `versionCode 394`（继续保持 `minSdk = 26` NSH 原生聊天入口与 Release 三架构 ABI 分包）：修复一处聊天悬浮药丸定位、收起态左栏零占位悬浮滑出同轴对齐，以及顶栏忙碌状态胶囊文字光学居中与多机器人防挤压（DESIGN §139）。零新增数据库迁移；PC 安装外壳指纹 `7314f9105596bec5` 保持不变（Windows 原地自动更新，无需重装），客户端代码指纹更新为 `7b8da3a3d510c6a5`。
