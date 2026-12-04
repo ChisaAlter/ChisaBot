@@ -85,12 +85,14 @@ export function AccountMenu({
   anchorRef,
   side,
   onMenuOpenChange,
+  onNavigate,
 }: {
   compact?: boolean;
   /** 展开时菜单贴着左栏卡片：左右边与卡片齐平、同宽（DESIGN.md §34.2）。 */
   anchorRef?: AccountAnchor;
   side?: "top" | "right";
   onMenuOpenChange?: (open: boolean) => void;
+  onNavigate?: () => void;
 }) {
   const { data: user } = useQuery(currentUserQueryOptions());
   const { mode, setMode } = useTheme();
@@ -143,6 +145,7 @@ export function AccountMenu({
     setLeaving(true);
     setMenuOpen(false);
     if (sidebar?.isMobile) sidebar.setOpenMobile(false);
+    onNavigate?.();
     requestAnimationFrame(() => setTimeout(() => void navigate({ to }), 0));
   };
 
@@ -246,6 +249,7 @@ export function AccountMenu({
             onClick={() => {
               setMenuOpen(false);
               if (sidebar?.isMobile) sidebar.setOpenMobile(false);
+              onNavigate?.();
               openAccountDialog("profile");
             }}
             onPrefetch={() => preloadAccountDialog("profile")}
@@ -270,6 +274,7 @@ export function AccountMenu({
               onClick={() => {
                 setMenuOpen(false);
                 if (sidebar?.isMobile) sidebar.setOpenMobile(false);
+                onNavigate?.();
                 openTaskCenter();
               }}
             />
@@ -309,6 +314,7 @@ export function AccountMenu({
             onClick={() => {
               setMenuOpen(false);
               if (sidebar?.isMobile) sidebar.setOpenMobile(false);
+              onNavigate?.();
               openAccountDialog("pair-phone");
             }}
             onPrefetch={() => preloadAccountDialog("pair-phone")}
@@ -430,10 +436,12 @@ export function AccountDock({
   anchorRef,
   menuSide = "top",
   onOpenChange,
+  onAction,
 }: {
   anchorRef?: RefObject<HTMLElement | null>;
   menuSide?: "top" | "right";
   onOpenChange?: (open: boolean) => void;
+  onAction?: () => void;
 }) {
   const dockRef = useRef<HTMLDivElement>(null);
   const resolvedAnchor = useMemo<AccountAnchor>(
@@ -462,6 +470,7 @@ export function AccountDock({
       <AccountMenu
         anchorRef={resolvedAnchor}
         onMenuOpenChange={onOpenChange}
+        onNavigate={onAction}
         side={menuSide}
       />
     </div>

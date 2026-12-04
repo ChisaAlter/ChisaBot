@@ -9,7 +9,11 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { useTimeout } from "@/hooks";
 import { usePresenceMount } from "@/lib/motion";
 import {
@@ -39,7 +43,13 @@ export function useBrandName() {
   return { accent, rest };
 }
 
-export function BrandWordmark({ accent, rest }: { accent: string; rest: string }) {
+export function BrandWordmark({
+  accent,
+  rest,
+}: {
+  accent: string;
+  rest: string;
+}) {
   return (
     <span className="brand-mark" aria-label={`${accent}${rest}`} role="img">
       {accent ? (
@@ -90,7 +100,9 @@ export function BrandMark({ avatar = true }: { avatar?: boolean } = {}) {
         {avatar ? <BrandAvatar /> : null}
         <BrandWordmark accent={accent} rest={rest} />
       </TooltipTrigger>
-      <TooltipContent>{"点击修改名称"}</TooltipContent>
+      <TooltipContent side="bottom" sideOffset={8}>
+        {"点击修改名称"}
+      </TooltipContent>
     </Tooltip>
   );
 }
@@ -112,9 +124,13 @@ export function BrandDialog({
       open={open}
     >
       <DialogContent className="glass-modal brand-dialog max-w-[400px]">
-        <DialogTitle className="font-semibold text-lg">{"修改名称"}</DialogTitle>
+        <DialogTitle className="font-semibold text-lg">
+          {"修改名称"}
+        </DialogTitle>
         <DialogDescription className="text-xs">
-          {"左上角显示的名字。前一段是品牌红粗体，后一段是细体。只对你自己生效。"}
+          {
+            "左上角显示的名字。前一段是品牌红粗体，后一段是细体。只对你自己生效。"
+          }
         </DialogDescription>
         {formMount.mounted ? (
           <BrandForm onSaved={() => onOpenChange(false)} />
@@ -130,16 +146,22 @@ function BrandForm({ onSaved }: { onSaved: () => void }) {
   const current = useBrandName();
   const [accent, setAccent] = useState(current.accent);
   const [rest, setRest] = useState(current.rest);
-  const save = useMutation(saveUserPreferencesMutationOptions(queryClient, userId));
+  const save = useMutation(
+    saveUserPreferencesMutationOptions(queryClient, userId),
+  );
 
   // 保存成功后让按钮先显示「已保存」再关闭。
   useTimeout(onSaved, save.isSuccess ? 700 : null);
 
   const empty = !accent.trim() && !rest.trim();
   const preview = empty
-    ? { accent: DEFAULT_USER_PREFERENCES.brandAccent, rest: DEFAULT_USER_PREFERENCES.brandRest }
+    ? {
+        accent: DEFAULT_USER_PREFERENCES.brandAccent,
+        rest: DEFAULT_USER_PREFERENCES.brandRest,
+      }
     : { accent: accent.trim(), rest: rest.trim() };
-  const dirty = accent.trim() !== current.accent || rest.trim() !== current.rest;
+  const dirty =
+    accent.trim() !== current.accent || rest.trim() !== current.rest;
 
   const submit = (event: FormEvent) => {
     event.preventDefault();

@@ -19,6 +19,7 @@ import {
 } from "@tanstack/react-router";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { useState } from "react";
+import { RailParked } from "@/components/layout/rail-sidebar";
 import {
   isSidebarPeekOpen,
   reduceSidebarPeek,
@@ -80,50 +81,73 @@ function createSeededClient() {
 }
 
 function IslandHarness() {
+  const [parked, setParked] = useState(false);
   const [childMenuFlag, setChildMenuFlag] = useState(false);
+  const [secondMenuFlag, setSecondMenuFlag] = useState(false);
   return (
     <div>
-      <SidebarProvider defaultOpen={false}>
-        <SidebarIsland
-          actions={
-            <button aria-label="快捷动作" type="button">
-              {"+"}
-            </button>
-          }
-          ariaLabel="机器人"
-          peekContent={({ closePeek, onChildMenuOpenChange }) => (
-            <div>
-              <button
-                data-testid="peek-select-item"
-                onClick={closePeek}
-                type="button"
-              >
-                {"选择机器人"}
+      <button
+        data-testid="toggle-parked"
+        onClick={() => setParked((prev) => !prev)}
+        type="button"
+      >
+        {parked ? "恢复左栏" : "挂起左栏"}
+      </button>
+      <RailParked.Provider value={parked}>
+        <SidebarProvider defaultOpen={false}>
+          <SidebarIsland
+            actions={
+              <button aria-label="快捷动作" type="button">
+                {"+"}
               </button>
-              <button
-                data-testid="peek-toggle-child-menu"
-                onClick={() => {
-                  const next = !childMenuFlag;
-                  setChildMenuFlag(next);
-                  onChildMenuOpenChange(next);
-                }}
-                type="button"
-              >
-                {childMenuFlag ? "关闭子菜单" : "打开子菜单"}
-              </button>
-            </div>
-          )}
-          peekTitle="切换机器人"
-          peekTriggerContent={
-            <span className="glass-mini-peek-name">{"千纱"}</span>
-          }
-          scope="app"
-        />
-      </SidebarProvider>
+            }
+            ariaLabel="机器人"
+            peekContent={({ closePeek, onChildOverlayChange }) => (
+              <div>
+                <button
+                  data-testid="peek-select-item"
+                  onClick={closePeek}
+                  type="button"
+                >
+                  {"选择机器人"}
+                </button>
+                <button
+                  data-testid="peek-toggle-child-menu"
+                  onClick={() => {
+                    const next = !childMenuFlag;
+                    setChildMenuFlag(next);
+                    onChildOverlayChange("child-a", next);
+                  }}
+                  type="button"
+                >
+                  {childMenuFlag ? "关闭子菜单" : "打开子菜单"}
+                </button>
+                <button
+                  data-testid="peek-toggle-second-menu"
+                  onClick={() => {
+                    const next = !secondMenuFlag;
+                    setSecondMenuFlag(next);
+                    onChildOverlayChange("child-b", next);
+                  }}
+                  type="button"
+                >
+                  {secondMenuFlag ? "关闭第二个子菜单" : "打开第二个子菜单"}
+                </button>
+              </div>
+            )}
+            peekTitle="切换机器人"
+            peekTriggerContent={
+              <span className="glass-mini-peek-name">{"千纱"}</span>
+            }
+            scope="app"
+          />
+        </SidebarProvider>
+      </RailParked.Provider>
       <div data-testid="outside-area">{"外部区域"}</div>
       <div data-slot="dropdown-menu-content" data-testid="portal-menu">
         {"弹层内容"}
       </div>
+      <div data-slot="dialog-overlay" data-testid="dialog-overlay" />
     </div>
   );
 }
@@ -158,7 +182,7 @@ async function renderHarness() {
   });
   await settleReactWork();
   if (!view) throw new Error("Render failed");
-  return view;
+  return { view, client, router };
 }
 
 async function waitMs(ms: number) {
@@ -259,7 +283,7 @@ describe("SidebarIsland 状态机与交互回归", () => {
   });
 
   test("鼠标悬停打开、移入抽屉保持、移出超时收起，触控悬停不触发", async () => {
-    const view = await renderHarness();
+    const { view } = await renderHarness();
     const nav = mustQuery<HTMLElement>(view.container, "nav.glass-mini");
     const trigger = mustQuery<HTMLButtonElement>(
       view.container,
@@ -303,7 +327,7 @@ describe("SidebarIsland 状态机与交互回归", () => {
   });
 
   test("点击钉住 / 解钉，子菜单打开期间离开自动升格为 pinned-open", async () => {
-    const view = await renderHarness();
+    const { view } = await renderHarness();
     const nav = mustQuery<HTMLElement>(view.container, "nav.glass-mini");
     const trigger = mustQuery<HTMLButtonElement>(
       view.container,
@@ -352,7 +376,7 @@ describe("SidebarIsland 状态机与交互回归", () => {
   });
 
   test("外部 pointerdown、普通 Escape 与选中项收起；Portal 弹层及输入法 Escape 不误关闭", async () => {
-    const view = await renderHarness();
+    const { view } = await renderHarness();
     const nav = mustQuery<HTMLElement>(view.container, "nav.glass-mini");
     const trigger = mustQuery<HTMLButtonElement>(
       view.container,
@@ -366,6 +390,10 @@ describe("SidebarIsland 状态机与交互回归", () => {
       view.container,
       '[data-testid="portal-menu"]',
     );
+    const dialogOverlay = mustQuery<HTMLElement>(
+      view.container,
+      '[data-testid="dialog-overlay"]',
+    );
     const selectItem = mustQuery<HTMLButtonElement>(
       view.container,
       '[data-testid="peek-select-item"]',
@@ -378,6 +406,7 @@ describe("SidebarIsland 状态机与交互回归", () => {
 
     await act(async () => {
       fireEvent.pointerDown(portalMenu, { pointerType: "mouse" });
+      fireEvent.pointerDown(dialogOverlay, { pointerType: "mouse" });
     });
     expect(nav.getAttribute("data-peek-state")).toBe("pinned-open");
 
@@ -397,6 +426,74 @@ describe("SidebarIsland 状态机与交互回归", () => {
     expect(nav.getAttribute("data-peek-state")).toBe("pinned-open");
     await act(async () => {
       fireEvent.click(selectItem);
+    });
+    expect(nav.getAttribute("data-peek-state")).toBe("closed");
+  });
+
+  test("多子浮层独立计数不互相覆盖，且 RailParked 隐藏时自动复位并不拦 Escape", async () => {
+    const { view } = await renderHarness();
+    const nav = mustQuery<HTMLElement>(view.container, "nav.glass-mini");
+    const trigger = mustQuery<HTMLButtonElement>(
+      view.container,
+      '[data-testid="sidebar-island-peek-trigger"]',
+    );
+    const toggleA = mustQuery<HTMLButtonElement>(
+      view.container,
+      '[data-testid="peek-toggle-child-menu"]',
+    );
+    const toggleB = mustQuery<HTMLButtonElement>(
+      view.container,
+      '[data-testid="peek-toggle-second-menu"]',
+    );
+    const toggleParked = mustQuery<HTMLButtonElement>(
+      view.container,
+      '[data-testid="toggle-parked"]',
+    );
+
+    await act(async () => {
+      fireEvent.click(trigger);
+      fireEvent.click(toggleA);
+      fireEvent.click(toggleB);
+    });
+    expect(nav.getAttribute("data-peek-state")).toBe("pinned-open");
+
+    await act(async () => {
+      fireEvent.click(toggleA);
+    });
+    await act(async () => {
+      fireEvent.keyDown(document, { key: "Escape" });
+    });
+    expect(nav.getAttribute("data-peek-state")).toBe("pinned-open");
+
+    await act(async () => {
+      fireEvent.click(toggleB);
+    });
+    expect(nav.getAttribute("data-peek-state")).toBe("pinned-open");
+
+    await act(async () => {
+      fireEvent.click(toggleParked);
+    });
+    expect(nav.getAttribute("data-peek-state")).toBe("closed");
+
+    let escDefaultPrevented = false;
+    await act(async () => {
+      const ev = new KeyboardEvent("keydown", {
+        key: "Escape",
+        cancelable: true,
+        bubbles: true,
+      });
+      document.dispatchEvent(ev);
+      escDefaultPrevented = ev.defaultPrevented;
+    });
+    expect(escDefaultPrevented).toBe(false);
+
+    await act(async () => {
+      fireEvent.click(toggleParked);
+    });
+    expect(nav.getAttribute("data-peek-state")).toBe("closed");
+
+    await act(async () => {
+      fireEvent.keyDown(document, { key: "Escape" });
     });
     expect(nav.getAttribute("data-peek-state")).toBe("closed");
   });

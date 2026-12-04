@@ -3,20 +3,22 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
   useCallback,
+  useContext,
   useRef,
   useState,
 } from "react";
 import { AccountDock } from "@/components/layout/account-menu";
 import { BrandMark } from "@/components/layout/brand-mark";
 import { ROSTER_ID, type ShellScope } from "@/components/layout/glass-topbar";
+import { RailParked } from "@/components/layout/rail-sidebar";
 import { RosterToggle } from "@/components/layout/roster-toggle";
 import { isImeEscape } from "@/components/ui/sidebar";
-import { useDocumentEvent, useTimeout } from "@/hooks";
+import { useDocumentEvent, useExternalConnection, useTimeout } from "@/hooks";
 import "./mini-rail.css";
 
 const HOVER_LEAVE_DELAY_MS = 140;
 const PORTAL_OVERLAY_SELECTOR =
-  '[data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"], [data-slot="dialog-content"], [data-slot="popover-content"], [data-slot="select-content"]';
+  '[data-slot="dropdown-menu-content"], [data-slot="dropdown-menu-sub-content"], [data-slot="dialog-content"], [data-slot="dialog-overlay"], [data-slot="popover-content"], [data-slot="select-content"]';
 
 export type SidebarPeekState = "closed" | "hover-open" | "pinned-open";
 
@@ -49,7 +51,7 @@ export function isSidebarPeekOpen(state: SidebarPeekState): boolean {
 
 export type SidebarIslandPeekContext = {
   closePeek: () => void;
-  onChildMenuOpenChange: (open: boolean) => void;
+  onChildOverlayChange: (key: string, open: boolean) => void;
 };
 
 /**
@@ -71,11 +73,24 @@ export function SidebarIsland({
   peekTitle?: string;
   peekContent: (ctx: SidebarIslandPeekContext) => ReactNode;
 }) {
+  const parked = useContext(RailParked);
+  const [prevParked, setPrevParked] = useState(parked);
   const [peekState, setPeekState] = useState<SidebarPeekState>("closed");
   const [leaveToken, setLeaveToken] = useState(0);
-  const childMenuOpenRef = useRef(false);
+  const openChildKeysRef = useRef(new Set<string>());
   const wrapRef = useRef<HTMLElement>(null);
-  const peekOpen = isSidebarPeekOpen(peekState);
+  if (prevParked !== parked) {
+    setPrevParked(parked);
+    if (parked && peekState !== "closed") {
+      setPeekState("closed");
+      setLeaveToken(0);
+    }
+  }
+  useExternalConnection(parked, () => {
+    openChildKeysRef.current.clear();
+  });
+  const effectivePeekState: SidebarPeekState = parked ? "closed" : peekState;
+  const peekOpen = isSidebarPeekOpen(effectivePeekState);
   const resolvedTitle = peekTitle ?? "快速切换";
 
   const closePeek = useCallback(() => {
@@ -83,8 +98,10 @@ export function SidebarIsland({
     setPeekState((prev) => reduceSidebarPeek(prev, { type: "DISMISS" }));
   }, []);
 
-  const handleChildMenuOpenChange = useCallback((open: boolean) => {
-    childMenuOpenRef.current = open;
+  const handleChildOverlayChange = useCallback((key: string, open: boolean) => {
+    const keys = openChildKeysRef.current;
+    if (open) keys.add(key);
+    else keys.delete(key);
   }, []);
 
   const handlePointerEnter = (event: ReactPointerEvent<HTMLElement>) => {
@@ -109,11 +126,13 @@ export function SidebarIsland({
       setPeekState((prev) =>
         reduceSidebarPeek(prev, {
           type: "POINTER_LEAVE_TIMEOUT",
-          childMenuOpen: childMenuOpenRef.current,
+          childMenuOpen: openChildKeysRef.current.size > 0,
         }),
       );
     },
-    leaveToken > 0 && peekState === "hover-open" ? HOVER_LEAVE_DELAY_MS : null,
+    leaveToken > 0 && effectivePeekState === "hover-open"
+      ? HOVER_LEAVE_DELAY_MS
+      : null,
     leaveToken,
   );
 
@@ -122,7 +141,7 @@ export function SidebarIsland({
     peekOpen
       ? (event) => {
           if (event.key !== "Escape" || isImeEscape(event)) return;
-          if (childMenuOpenRef.current) return;
+          if (openChildKeysRef.current.size > 0) return;
           event.preventDefault();
           closePeek();
         }
@@ -148,7 +167,7 @@ export function SidebarIsland({
     <nav
       aria-label={ariaLabel}
       className="glass-mini"
-      data-peek-state={peekState}
+      data-peek-state={effectivePeekState}
       id={ROSTER_ID}
       ref={wrapRef}
     >
@@ -186,12 +205,13 @@ export function SidebarIsland({
         <div className="glass-mini-peek-body glass-side-scroll">
           {peekContent({
             closePeek,
-            onChildMenuOpenChange: handleChildMenuOpenChange,
+            onChildOverlayChange: handleChildOverlayChange,
           })}
         </div>
         <AccountDock
           menuSide="right"
-          onOpenChange={handleChildMenuOpenChange}
+          onAction={closePeek}
+          onOpenChange={(open) => handleChildOverlayChange("__account__", open)}
         />
       </div>
     </nav>

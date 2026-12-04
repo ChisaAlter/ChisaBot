@@ -310,7 +310,7 @@ function check(ok, message) {
         page.locator(".glass-mini-toggle").click(),
       );
       await record("collapse-sidebar", () =>
-        page.locator(".side-search-row .glass-roster-toggle").click(),
+        page.locator(".side-brand-head .glass-roster-toggle").click(),
       );
     },
   );

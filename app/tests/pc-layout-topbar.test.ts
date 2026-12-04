@@ -59,6 +59,13 @@ test("电脑上左栏整卡拥有顶部品牌头与搜索行，左栏开关在�
   expect(search).not.toContain("topbar");
 });
 
+test("styles.css 为桌面端整卡顶部与收起浮岛显式声明 no-drag，不被无边框标题栏吞点击", () => {
+  expect(css).toMatch(
+    /html\[data-desktop\]\s*:is\(\s*\.glass-side-card,[\s\S]*?\.glass-mini-island,[\s\S]*?\.glass-mini-peek[\s\S]*?\),[\s\S]*?\.glass-mini-peek::before\s*\{\s*-webkit-app-region:\s*no-drag;\s*app-region:\s*no-drag;/,
+  );
+  expect(css).not.toContain(".side-search-row .glass-roster-toggle");
+});
+
 test("styles.css 没有顶栏搜索胶囊 / 主页圆钮 / 顶栏头像的残留样式", () => {
   for (const dead of [
     ".hk-topbar",

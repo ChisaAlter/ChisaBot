@@ -3474,7 +3474,8 @@ html .glass-side-card :is(.side-search, .glass-list-add) {
 }
 html .glass-side-card .side-search:focus-within {
   background: var(--glass-3);
-  border-color: var(--line);
+  --surface-border: var(--line);
+  border-color: var(--surface-border);
 }
 html .glass-side-card .glass-list-add:focus-visible {
   box-shadow: 0 0 0 2px var(--focus);
@@ -9839,8 +9840,19 @@ html[data-desktop] .glass-topbar :is(.hk-circle, .brand-mark-btn) {
   -webkit-app-region: no-drag;
   app-region: no-drag;
 }
+html[data-desktop] :is(
+  .glass-side-card,
+  .glass-side-card :is(a, button, input, label, kbd, [role="button"], [role="menu"]),
+  .glass-mini-island,
+  .glass-mini-island :is(a, button, [role="button"]),
+  .glass-mini-peek,
+  .glass-mini-peek :is(a, button, [role="button"], [role="menu"])
+),
+html[data-desktop] .glass-mini-peek::before {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
 
-.side-search-row .glass-roster-toggle { width: 36px; height: 36px; border-radius: var(--r-md); }
 .rail-title-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .rail-title-row .rail-title-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rail-title-row .glass-roster-toggle { margin: -4px -6px -4px 0; }

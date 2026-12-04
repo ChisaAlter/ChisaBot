@@ -1477,15 +1477,6 @@ function BotMiniRail({
   retrying: boolean;
   onRetry: () => void;
 }) {
-  const openMenuBotsRef = useRef(new Set<string>());
-  const childMenuNotifyRef = useRef<((open: boolean) => void) | null>(null);
-  const handleRowOverlay = useCallback((id: string, open: boolean) => {
-    const set = openMenuBotsRef.current;
-    if (open) set.add(id);
-    else set.delete(id);
-    childMenuNotifyRef.current?.(set.size > 0);
-  }, []);
-
   const mainBot = mainBotId
     ? bots.find((bot) => bot.id === mainBotId)
     : undefined;
@@ -1560,112 +1551,111 @@ function BotMiniRail({
     <SidebarIsland
       actions={actions}
       ariaLabel={"机器人"}
-      peekContent={({ closePeek, onChildMenuOpenChange }) => {
-        childMenuNotifyRef.current = onChildMenuOpenChange;
-        return (
-          <>
-            <HiddenChatBotRow
-              known={knownIds}
-              onMenuOpenChange={(open) => handleRowOverlay("__hidden__", open)}
-              onSelect={closePeek}
-            />
-            <div className="glass-bot-list relative">
-              {loading ? (
-                <div
-                  aria-busy="true"
-                  aria-label={"正在加载机器人列表"}
-                  className="flex flex-col gap-1.5 px-1 py-1"
-                  data-testid="sidebar-mini-skeleton"
-                  role="status"
-                >
-                  {[0, 1, 2, 3].map((slot) => (
-                    <div
-                      className="flex h-11 items-center gap-2.5 px-2"
-                      key={slot}
-                    >
-                      <Skeleton className="size-7 shrink-0 rounded-full" />
-                      <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-                        <Skeleton className="h-3.5 w-24 rounded" />
-                        <Skeleton className="h-2.5 w-16 rounded" />
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              ) : error ? (
-                <div
-                  className="flex flex-col items-center gap-2 rounded-xl border border-destructive/25 bg-destructive/5 px-3 py-4 text-center"
-                  data-testid="sidebar-mini-error"
-                  role="alert"
-                >
-                  <p className="text-[12.5px] text-destructive">
-                    {"机器人列表暂时无法加载"}
-                  </p>
-                  <Button
-                    data-testid="sidebar-mini-retry"
-                    disabled={retrying}
-                    onClick={onRetry}
-                    size="xs"
-                    type="button"
-                    variant="outline"
+      peekContent={({ closePeek, onChildOverlayChange }) => (
+        <>
+          <HiddenChatBotRow
+            known={knownIds}
+            onMenuOpenChange={(open) =>
+              onChildOverlayChange("__hidden__", open)
+            }
+            onSelect={closePeek}
+          />
+          <div className="glass-bot-list relative">
+            {loading ? (
+              <div
+                aria-busy="true"
+                aria-label={"正在加载机器人列表"}
+                className="flex flex-col gap-1.5 px-1 py-1"
+                data-testid="sidebar-mini-skeleton"
+                role="status"
+              >
+                {[0, 1, 2, 3].map((slot) => (
+                  <div
+                    className="flex h-11 items-center gap-2.5 px-2"
+                    key={slot}
                   >
-                    <IconRefresh className="size-3.5" />
-                    {retrying ? "重试中…" : "重试"}
-                  </Button>
-                </div>
-              ) : bots.length === 0 ? (
-                <button
-                  className="glass-list-empty"
-                  onClick={() => {
-                    closePeek();
-                    openCreateBot();
-                  }}
+                    <Skeleton className="size-7 shrink-0 rounded-full" />
+                    <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                      <Skeleton className="h-3.5 w-24 rounded" />
+                      <Skeleton className="h-2.5 w-16 rounded" />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : error ? (
+              <div
+                className="flex flex-col items-center gap-2 rounded-xl border border-destructive/25 bg-destructive/5 px-3 py-4 text-center"
+                data-testid="sidebar-mini-error"
+                role="alert"
+              >
+                <p className="text-[12.5px] text-destructive">
+                  {"机器人列表暂时无法加载"}
+                </p>
+                <Button
+                  data-testid="sidebar-mini-retry"
+                  disabled={retrying}
+                  onClick={onRetry}
+                  size="xs"
                   type="button"
+                  variant="outline"
                 >
-                  <IconPlus className="size-4" />
-                  {"新建一个机器人"}
-                </button>
-              ) : (
-                <>
-                  {mainBot ? (
-                    <BotRow
-                      attention={attentionById.get(mainBot.id)}
-                      bot={mainBot}
-                      canReplaceMain={otherBots.length > 0}
-                      conversation={conversationTargetByBot.get(mainBot.id)}
-                      main
-                      onMenuOpenChange={(open) =>
-                        handleRowOverlay(mainBot.id, open)
-                      }
-                      onSelect={closePeek}
-                      onToggleMain={onToggleMain}
-                      selected={selectedBotId === mainBot.id}
-                    />
-                  ) : null}
-                  {mainBot && otherBots.length > 0 ? (
-                    <span aria-hidden className="glass-bot-sep" />
-                  ) : null}
-                  {otherBots.map((bot) => (
-                    <BotRow
-                      attention={attentionById.get(bot.id)}
-                      bot={bot}
-                      canReplaceMain={false}
-                      conversation={conversationTargetByBot.get(bot.id)}
-                      key={bot.id}
-                      main={false}
-                      onMenuOpenChange={(open) =>
-                        handleRowOverlay(bot.id, open)
-                      }
-                      onSelect={closePeek}
-                      onToggleMain={onToggleMain}
-                      selected={selectedBotId === bot.id}
-                    />
-                  ))}
-                </>
-              )}
-            </div>
-          </>
-        );
-      }}
+                  <IconRefresh className="size-3.5" />
+                  {retrying ? "重试中…" : "重试"}
+                </Button>
+              </div>
+            ) : bots.length === 0 ? (
+              <button
+                className="glass-list-empty"
+                onClick={() => {
+                  closePeek();
+                  openCreateBot();
+                }}
+                type="button"
+              >
+                <IconPlus className="size-4" />
+                {"新建一个机器人"}
+              </button>
+            ) : (
+              <>
+                {mainBot ? (
+                  <BotRow
+                    attention={attentionById.get(mainBot.id)}
+                    bot={mainBot}
+                    canReplaceMain={otherBots.length > 0}
+                    conversation={conversationTargetByBot.get(mainBot.id)}
+                    main
+                    onMenuOpenChange={(open) =>
+                      onChildOverlayChange(`bot:${mainBot.id}`, open)
+                    }
+                    onSelect={closePeek}
+                    onToggleMain={onToggleMain}
+                    selected={selectedBotId === mainBot.id}
+                  />
+                ) : null}
+                {mainBot && otherBots.length > 0 ? (
+                  <span aria-hidden className="glass-bot-sep" />
+                ) : null}
+                {otherBots.map((bot) => (
+                  <BotRow
+                    attention={attentionById.get(bot.id)}
+                    bot={bot}
+                    canReplaceMain={false}
+                    conversation={conversationTargetByBot.get(bot.id)}
+                    key={bot.id}
+                    main={false}
+                    onMenuOpenChange={(open) =>
+                      onChildOverlayChange(`bot:${bot.id}`, open)
+                    }
+                    onSelect={closePeek}
+                    onToggleMain={onToggleMain}
+                    selected={selectedBotId === bot.id}
+                  />
+                ))}
+              </>
+            )}
+          </div>
+        </>
+      )}
       peekTitle={"切换机器人"}
       peekTriggerContent={peekTriggerContent}
       scope="app"
