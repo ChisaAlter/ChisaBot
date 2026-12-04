@@ -170,6 +170,7 @@
 | [162](#162-一对一聊天消息时间戳零迁移精确回填与零跳动底部元信息条2026-12-01cb-160)                             | 一对一聊天消息时间戳、零迁移精确回填与零跳动底部元信息条                                                         | 2026-12-01，CB-160                                                         |
 | [163](#163-面板级模型覆盖无-als-透传审计与不可用自动回退2026-12-02cb-088)                                         | 面板级独立模型、无 ALS 显式透传、审计落库、不可用自动回退与完整模型目录菜单                                       | 2026-12-02，CB-088                                                         |
 | [164](#164-深度体验治理pc-窗口边界状态直驱渲染与仓库解耦守护2026-12-04)                                              | PC 窗口边界与异步小窗保护、预览重试流控、状态直驱选模与 Dock 缓存、前后端信号共享、后台任务仓库拆分及维护守护     | 2026-12-04                                                                 |
+| [165](#165-任务中心主动治理门暂缓观察与晨报摘要2026-12-04cb-161)                                               | 任务中心主动治理门、暂缓观察与晨报摘要：沉默权研判、反馈静音、预算上限、Watch Items、晨报摘要与本地会话后置说明    | 2026-12-04，CB-161                                                         |
 
 ## 0. 总原则
 
@@ -3441,3 +3442,23 @@ PG 全链路（建表幂等 / append / list / prune）。设置搜索锚点契�
 - **后台任务模块拆解与仓库契约化单测（`server/src/workers/{types,repository,tools,service}.ts`、`server/tests/workers-lifecycle.test.ts`）**：
   - 拆分 `workers` 领域类型与视图叠加（`toWorkerView` 在 DB 瞬时异常时直接显现 `pendingSettlements` 终态）、PostgreSQL 仓库（单次原子 `claimQueued` 取消多余二次 `UPDATE`）及工具定义；提取 `workers-lifecycle.test.ts` 面向 `WorkerRepository` 接口测试，`bg-loops-io-perf.test.ts` 回落至 1100 行以内。
 - **防复发自动门禁与回归验证**：新增 `server/tests/maintenance-hygiene-guards.test.ts` 与 `app/tests/no-raw-use-effect.test.ts` hooks 文件白名单校验，并更新 `docs/desktop-performance-guardrails.md` 与 `AGENTS.md` §7 索引。
+
+---
+
+## 165. 任务中心主动治理门、暂缓观察与晨报摘要（2026-12-04，CB-161）
+
+问题：此前任务中心信息源巡检发现的候选项会不经价值判断直接灌入 Inbox，缺少「沉默权」过滤机制、用户正向负反馈闭环与每日主动调用/Token/入箱预算上限；需要暂缓确认的事项也没有独立观察池与持续汇总出口。同时必须确保后台主动治理完全不影响用户手动创建任务，且不阻塞本地数据库缺少新表时的晨报降级渲染。
+
+- **Stage 1：沉默权研判、反馈静音、Inbox/Outbox 处置与每日预算门（`shared/task-center-proactive.ts`、`server/src/task-center/{proactive-gate,runtime,service,routes}.ts`）**：
+  - **巡检发现四重过滤漏斗（`collectSource`）**：对来自信息源的新发现依次执行：① `chisabot_task_center_tasks` 按 `(owner_user_id, source_id, source_ref)` 已知去重；② `matchAndRecordSuppression` 按 `fingerprint` → `topic` → `repo` → `source` 优先级匹配未过期的反馈屏蔽规则，命中后累计 `hit_count` 与 `suppressed_hits` 并记录 `suppressed` 审计日志；③ `isRecentlyTriagedAway` 跳过已判为 `silent_drop` 或尚在冷却窗口内的 `watch` 项；④ 核验当日主动预算后，仅在 `triageEnabled` 开启且存在 `taskContext` 时发起只读无工具机会研判（`TRIAGE_PROMPT`，`30_000` ms `AbortController` 超时回退，解析失败经 `parseTriageOutcome` 安全兜底为 `surface`，绝不因研判故障静默丢弃真实待办）。
+  - **沉默权三态裁决与原子入箱**：`surface` 在事务内同时执行 `insertTask` 与 `reserveSurfaceBudget`，额度耗尽通过 `SurfaceBudgetAbort` 回滚入箱并记 `budget_blocked`；`watch` 记入冷却窗口（`cooldownMinutes` 范围 `15..10080`，默认 `360` 分钟）与研判日志；`silent_drop` 静默丢弃并累计 `silent_drops`。人工经 `createTask` 手动创建任务不经过研判与主动入箱上限拦截。
+  - **Inbox 三键处置与 Outbox 拒绝静音**：`TaskDetail` 对 `status === "inbox"` 任务提供「已解决」（`resolved`，默认 `fingerprint`）、「延后 7 天」（`snoozed`，`snoozeDays: 7`，支持 `1..90` 天，默认 `topic`）与「不再关注」（`muted`，默认 `topic`），通过 `POST /api/task-center/tasks/:id/dismiss` 在单事务内递归取消未终态子孙任务、将关联 `pending` 决策置为 `superseded` 并原子写入屏蔽规则（单用户活跃规则上限 `200` 条）。`Outbox` 卡片在「拒绝」之外新增「拒绝并屏蔽此类」（`POST /api/task-center/outbox/:id/decide` 传 `suppress`）；对来自信息源的任务执行普通拒绝时也会自动写入 `7` 天 `topic` 临时静音（规则满额时 `tryUpsertSuppression` 不阻断拒绝）。
+  - **每日预算控制（`Asia/Shanghai` 窗口）与设置面**：`proactiveDayKey` 按 `Asia/Shanghai` `en-CA` 日历日隔离计数，默认策略 `DEFAULT_PROACTIVE_BUDGET_POLICY` 为 `triageEnabled: true`、`maxTriageCallsPerDay: 40`（`0..500`）、`maxTokensPerDay: 120_000`（`0..2_000_000`）、`maxSurfacedPerDay: 12`（`0..100`），通过条件 `UPDATE ... WHERE <used> < <limit>` 原子预占防并发超发；关闭 `triageEnabled` 后仅跳过大模型研判，保留反馈屏蔽拦截与每日入箱上限。任务中心「信息源」页底部挂载 `ProactiveGovernanceSection`（`GET/PUT /api/task-center/budget`、`GET/DELETE /api/task-center/suppressions`），展示当日用量与拦截统计卡片、预算与 `triageEnabled` 表单、活跃屏蔽规则列表（「恢复关注」即删除规则）及近 30 条可折叠 `triageLog`；所有治理路由按 `owner_user_id = $1` 隔离，未挂载 `proactiveGate` 时返回 `404`。
+- **Stage 2：长期关注项 Watch Items 与每日晨报「主动发现与关注」汇总**：
+  - **Watch Items 生命周期与存储（`chisabot_task_center_watch_items`）**：状态机闭集 `WATCH_ITEM_STATUSES = ["watching", "promoted", "resolved", "dismissed"]`，单用户 `status = 'watching'` 上限 `100` 条，部分唯一索引 `chisabot_task_center_watch_active_source` 保证同用户同活跃来源不重复建行。`collectSource` 裁决 `watch` 时调用 `upsertWatchItemFromTriage` 递增 `check_count` 并刷新 `next_check_at` / `last_checked_at`（达 100 条上限时优雅跳过，不阻断巡检）；后续巡检若转为 `surface` 入箱则同事务 `markWatchItemPromotedBySource` 迁至 `promoted` 并关联 `promoted_task_id`，若转为 `silent_drop` 则 `markWatchItemDismissedBySource` 标为 `dismissed`。
+  - **手动操作路由与前端闭环（`routes.ts`、`service.ts`、`watch-items-section.tsx`、`source-settings.tsx`、`task-center.tsx`）**：新增 `GET /api/task-center/watch-items`（支持 `?includeClosed=1`）、`POST /api/task-center/watch-items`（`201` 手动创建）、`POST /api/task-center/watch-items/:id/promote`（事务锁校验 `watching`，经 `insertTask` 创建手动 Inbox 任务并写 `watch_promoted` 事件，**绕过自动入箱每日上限**；已关闭返 `409`、不存在返 `404`）与 `POST /api/task-center/watch-items/:id/resolve`（改为 `resolved` / `dismissed`，`suppress: true` 时在同事务按 `fingerprint`（有 `sourceRef`）或 `topic`（无 `sourceRef`）写入静音规则）。前端在 `ProactiveGovernanceSection` 的「已静音与反馈规则」上方渲染 `WatchItemsSection`（展示活跃列表、`已核实 N 次`、下次核实时间、行内折叠「添加关注项」表单及「转入 Inbox / 已解决 / 不再关注」三按钮），并在 `TaskCenter` Inbox 视图顶部于存在活跃关注项时渲染可收展「暂缓观察（N）」摘要条（展示前 3 条，支持一键「转入 Inbox」与跳转「前往来源设置管理」，独立 query 容错不干扰常规列表）。
+  - **每日晨报主动发现与关注小节（`server/src/personal-sources/service.ts`）**：`generateMorningBrief` 并行增加 4 条按 `owner_user_id = $1` 隔离且各自 `.catch(() => null)` 容错的只读 SQL 查询，返回结构化 `proactive` 摘要字段（兼容 `TaskMorningBriefProactiveDigest`），并在 `brief` Markdown 的「### ⏰ 提醒与定时任务」与「### 💡 重点关注与记忆」之间追加「### 🧭 主动发现与关注」小节，汇总 Inbox 自动发现数与高亮（前 3）、Outbox 待审批确认数与重点（前 2）、正在观察（Watch）条目及原因（前 3）与今日（`Asia/Shanghai` `en-CA`）已入箱 / 静默过滤 / 屏蔽命中概览；无内容或缺少治理表时平滑降级提示，不影响原有晨报结构。
+- **本地个人会话采集后置说明**：
+  - 当前任务中心 `messages` 来源仅在本地会话运行时读取服务端 `chisabot_local_threads`（排除 `task-center:` / `tc_` 自触发线程）。
+  - 针对用户**本机个人会话**（桌面端或配对设备上外部工具/客户端的本地个人会话日志）的自动采集涉及跨端路径白名单、敏感内容脱敏、设备在线同步与隐私授权边界，**明确后置**至后续独立阶段设计评审与实现，不纳入本轮 Stage 1 / Stage 2 交付范围。
+- **回归验证**：`shared/task-center-proactive.ts`、`server/tests/task-center-proactive-gate.test.ts`、`server/tests/morning-brief-proactive.test.ts`、`server/src/personal-sources/service.test.ts`、`server/tests/route-auth-inventory.test.ts`、`server/tests/docs-truth-guards.test.ts`、`app/tests/task-center-proactive.test.tsx`、`app/tests/task-center-lists.test.tsx` 及全部静态与风格门禁。
