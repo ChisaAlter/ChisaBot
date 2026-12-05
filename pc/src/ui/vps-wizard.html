@@ -1,0 +1,321 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:" />
+<title>部署 ChisaBot 到云端 VPS</title>
+<link rel="stylesheet" href="skyglass-tokens.css" />
+<link rel="stylesheet" href="ui.css" />
+<link rel="stylesheet" href="vps-wizard.css" />
+<link rel="stylesheet" href="chrome.css" />
+<script src="chrome.js"></script>
+</head>
+<body class="wizard-page">
+<!--
+  一键部署新 VPS 引导向导（src/ui/vps-wizard.html）。
+  四步引导：1. SSH 连接与主机指纹确认（含手动复制一键命令切换）→ 2. 访问模式与可选模型 → 3. 实时部署进度与折叠日志 → 4. 完成与可选本地数据迁移。
+-->
+<main class="wizard-shell">
+  <div class="auth-card wizard-card">
+    <header class="wizard-head">
+      <h1 class="t-h1">部署 ChisaBot 到云端 VPS</h1>
+      <p class="t-sub" id="wizardSub">引导式通过 SSH 自动安装并配置安全访问，无需手敲繁琐命令</p>
+      <ol class="stepper" id="stepper" aria-label="部署步骤">
+        <li class="step-pill is-active" data-step="1"><span>1</span>连接服务器</li>
+        <li class="step-pill" data-step="2"><span>2</span>访问方式</li>
+        <li class="step-pill" data-step="3"><span>3</span>自动部署</li>
+        <li class="step-pill" data-step="4"><span>4</span>完成使用</li>
+      </ol>
+    </header>
+
+    <!-- STEP 1: SSH 连接与 TOFU / 手动一键命令 -->
+    <section id="step1" class="wizard-step" aria-label="步骤一：连接服务器">
+      <div class="seg-tabs" role="tablist" aria-label="部署方式">
+        <button id="tabAuto" class="seg-tab is-active" type="button" role="tab" aria-selected="true">自动 SSH 部署</button>
+        <button id="tabManual" class="seg-tab" type="button" role="tab" aria-selected="false">手动复制一键命令</button>
+      </div>
+
+      <div id="autoSshPane" class="pane">
+        <div class="field-grid-2">
+          <div class="field">
+            <label for="sshHost">服务器 IP 或主机名</label>
+            <input id="sshHost" class="input" placeholder="203.0.113.10" spellcheck="false" autocapitalize="none" />
+          </div>
+          <div class="field">
+            <label for="sshPort">SSH 端口</label>
+            <input id="sshPort" class="input" type="number" min="1" max="65535" value="22" />
+          </div>
+        </div>
+
+        <div class="field-grid-2">
+          <div class="field">
+            <label for="sshUser">SSH 用户名</label>
+            <input id="sshUser" class="input" value="root" spellcheck="false" autocapitalize="none" />
+          </div>
+          <div class="field">
+            <label for="profileName">环境显示名称（可选）</label>
+            <input id="profileName" class="input" placeholder="例如：东京主力 VPS" />
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="sshAuthMethod">认证方式</label>
+          <select id="sshAuthMethod" class="input">
+            <option value="key">SSH 私钥文件（推荐）</option>
+            <option value="password">SSH 密码</option>
+            <option value="agent">本机 SSH Agent</option>
+          </select>
+        </div>
+
+        <div id="keyFields" class="sub-fields">
+          <div class="field">
+            <label for="sshKeyPath">私钥文件路径</label>
+            <div class="row-input">
+              <input id="sshKeyPath" class="input" placeholder="~/.ssh/id_ed25519" spellcheck="false" autocapitalize="none" />
+              <button id="pickKeyBtn" class="btn outline sm" type="button">选择文件…</button>
+            </div>
+          </div>
+          <div class="field">
+            <label for="sshPassphrase">私钥口令（无口令可留空）</label>
+            <input id="sshPassphrase" class="input" type="password" autocomplete="off" />
+          </div>
+        </div>
+
+        <div id="passwordFields" class="sub-fields hidden">
+          <div class="field">
+            <label for="sshPassword">SSH 登录密码</label>
+            <input id="sshPassword" class="input" type="password" autocomplete="off" />
+          </div>
+        </div>
+
+        <label class="check-inline" for="saveSshSecret">
+          <input id="saveSshSecret" type="checkbox" checked />
+          <span>将 SSH 认证凭证使用系统安全存储加密保存（便于后续自动重连隧道）</span>
+        </label>
+
+        <!-- TOFU 主机指纹首次确认 -->
+        <section id="tofuCard" class="info-box is-warn hidden" aria-label="确认主机指纹">
+          <div class="info-box-title">首次连接该主机，请核对 SSH 公钥指纹（TOFU）</div>
+          <code id="tofuFingerprint" class="mono code-block"></code>
+          <p class="hint">确认指纹与你的 VPS 控制台一致后，点击信任并继续；之后重连若指纹变化将立即阻断。</p>
+          <div class="info-box-actions">
+            <button id="trustHostBtn" class="btn sm" type="button">信任此主机指纹并继续</button>
+          </div>
+        </section>
+
+        <!-- 预检通过摘要 -->
+        <div id="preflightCard" class="info-box is-ok hidden" role="status">
+          <div class="info-box-title">服务器预检通过</div>
+          <div id="preflightSummary" class="preflight-grid"></div>
+          <p id="preflightExisting" class="hint hidden"></p>
+        </div>
+
+        <div id="step1Err" class="alert hidden" role="alert"></div>
+
+        <div class="wizard-actions">
+          <button id="preflightBtn" class="btn outline" type="button">连接并预检</button>
+          <button id="toStep2Btn" class="btn" type="button" disabled>下一步：访问方式</button>
+        </div>
+      </div>
+
+      <!-- 手动复制一键命令 -->
+      <div id="manualPane" class="pane hidden">
+        <p class="t-sub">如果你不想在桌面端输入 SSH 凭证，可以在自己的 VPS 终端里运行下方安全的一键安装命令（命令本身不含任何密码或 API 密钥，运行时会在终端内交互输入）：</p>
+        <div class="field-grid-2">
+          <div class="field">
+            <label for="manualMode">访问模式</label>
+            <select id="manualMode" class="input">
+              <option value="ssh-tunnel">无域名纯 IP（SSH 安全隧道）</option>
+              <option value="domain">有域名（自动 HTTPS 网关）</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="manualDir">部署目录</label>
+            <input id="manualDir" class="input" value="/opt/chisabot" spellcheck="false" />
+          </div>
+        </div>
+        <div id="manualDomainFields" class="field-grid-2 hidden">
+          <div class="field">
+            <label for="manualDomain">域名（FQDN）</label>
+            <input id="manualDomain" class="input" placeholder="bot.example.com" spellcheck="false" />
+          </div>
+          <div class="field">
+            <label for="manualHttpsPort">HTTPS 端口</label>
+            <input id="manualHttpsPort" class="input" type="number" min="1" max="65535" value="8443" />
+          </div>
+        </div>
+        <div class="code-box">
+          <pre id="manualCmdText" class="mono"></pre>
+        </div>
+        <div class="wizard-actions">
+          <button id="copyManualBtn" class="btn" type="button">复制一键部署命令</button>
+          <span id="copyManualHint" class="hint"></span>
+        </div>
+      </div>
+    </section>
+
+    <!-- STEP 2: 访问模式与可选模型配置 -->
+    <section id="step2" class="wizard-step hidden" aria-label="步骤二：访问方式与可选配置">
+      <div class="choice-stack" role="radiogroup" aria-label="访问模式">
+        <label class="choice-card is-selected" id="modeTunnelCard">
+          <input type="radio" name="accessMode" value="ssh-tunnel" checked />
+          <span class="choice-body">
+            <span class="choice-title">无域名纯 IP（SSH 安全隧道）<span class="badge is-ok">推荐</span></span>
+            <span class="choice-desc">VPS 不暴露公网 Web 端口，服务仅监听 127.0.0.1:3001；桌面端自动维护加密 SSH 隧道直连。</span>
+          </span>
+        </label>
+        <label class="choice-card" id="modeDomainCard">
+          <input type="radio" name="accessMode" value="domain" />
+          <span class="choice-body">
+            <span class="choice-title">有域名（自动 HTTPS 登录网关）</span>
+            <span class="choice-desc">自动申请 Let's Encrypt 证书并启用登录网关，支持电脑、手机与浏览器随时访问。</span>
+          </span>
+        </label>
+      </div>
+
+      <div id="domainConfigFields" class="sub-fields hidden">
+        <div class="field-grid-2">
+          <div class="field">
+            <label for="deployDomain">域名（需已解析到此 VPS IP）</label>
+            <input id="deployDomain" class="input" placeholder="bot.example.com" spellcheck="false" autocapitalize="none" />
+          </div>
+          <div class="field">
+            <label for="deployHttpsPort">HTTPS 端口</label>
+            <input id="deployHttpsPort" class="input" type="number" min="1" max="65535" value="8443" />
+          </div>
+        </div>
+        <div class="field-grid-2">
+          <div class="field">
+            <label for="deployTls">证书来源</label>
+            <select id="deployTls" class="input">
+              <option value="letsencrypt">自动申请 Let's Encrypt 证书</option>
+              <option value="existing">复用服务器已有证书目录</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="deployAdminUser">管理员登录账号</label>
+            <input id="deployAdminUser" class="input" value="admin" spellcheck="false" autocapitalize="none" />
+          </div>
+        </div>
+        <div class="field">
+          <label for="deployAdminPass">管理员登录密码（至少 8 位，仅经加密通道 stdin 传入）</label>
+          <input id="deployAdminPass" class="input" type="password" autocomplete="new-password" />
+        </div>
+      </div>
+
+      <details class="optional-box">
+        <summary>可选：部署时一并写入默认模型与目录配置</summary>
+        <div class="optional-body">
+          <div class="field-grid-2">
+            <div class="field">
+              <label for="deployDir">VPS 部署目录</label>
+              <input id="deployDir" class="input" value="/opt/chisabot" spellcheck="false" />
+            </div>
+            <div class="field">
+              <label for="deployProvider">默认模型提供商</label>
+              <select id="deployProvider" class="input">
+                <option value="">稍后在网页设置中配置</option>
+                <option value="openai">OpenAI / 兼容接口</option>
+                <option value="anthropic">Anthropic Claude</option>
+              </select>
+            </div>
+          </div>
+          <div id="modelConfigFields" class="sub-fields hidden">
+            <div class="field-grid-2">
+              <div class="field">
+                <label for="deployBaseUrl">Base URL</label>
+                <input id="deployBaseUrl" class="input" placeholder="https://api.openai.com/v1" spellcheck="false" />
+              </div>
+              <div class="field">
+                <label for="deployModel">模型 ID</label>
+                <input id="deployModel" class="input" placeholder="gpt-4o / claude-sonnet-4-5" spellcheck="false" />
+              </div>
+            </div>
+            <div class="field">
+              <label for="deployApiKey">API Key（可选，仅经 stdin 传入，绝不写入日志）</label>
+              <input id="deployApiKey" class="input" type="password" autocomplete="off" />
+            </div>
+          </div>
+        </div>
+      </details>
+
+      <div id="step2Err" class="alert hidden" role="alert"></div>
+
+      <div class="wizard-actions">
+        <button id="backToStep1Btn" class="btn outline" type="button">上一步</button>
+        <button id="startDeployBtn" class="btn" type="button">开始自动部署</button>
+      </div>
+    </section>
+
+    <!-- STEP 3: 实时进度与折叠日志 -->
+    <section id="step3" class="wizard-step hidden" aria-label="步骤三：自动部署进度">
+      <div class="progress-head">
+        <span id="deployHeadline" class="t-h2">正在部署 ChisaBot…</span>
+        <span id="deployPercent" class="badge">0%</span>
+      </div>
+      <div class="progress-track"><span id="deployBar" class="progress-fill"></span></div>
+
+      <ul id="stageList" class="stage-list" aria-label="部署阶段"></ul>
+
+      <details id="logDetails" class="log-box">
+        <summary>查看实时脱敏部署日志</summary>
+        <pre id="deployLog" class="deploy-log mono"></pre>
+      </details>
+
+      <div id="step3Err" class="alert hidden" role="alert"></div>
+
+      <div class="wizard-actions">
+        <button id="cancelDeployBtn" class="btn destructive" type="button">取消部署</button>
+        <button id="retryStep2Btn" class="btn outline hidden" type="button">返回修改配置</button>
+      </div>
+    </section>
+
+    <!-- STEP 4: 完成与可选本地数据迁移 -->
+    <section id="step4" class="wizard-step hidden" aria-label="步骤四：部署完成">
+      <div class="info-box is-ok">
+        <div class="info-box-title">云端 VPS 部署成功</div>
+        <div id="successSummary" class="preflight-grid"></div>
+      </div>
+
+      <div id="migrationBox" class="migration-box hidden">
+        <div class="migration-head">
+          <span class="t-h2">同步迁移本地数据到这台 VPS（可选）</span>
+          <button id="loadMigrationBtn" class="btn sm outline" type="button">扫描本地数据</button>
+        </div>
+        <p class="hint">可将本机已配置的模型连接、全局指令及机器人迁移至新部署的云端 VPS。导出模型 API 密钥前会弹出本机安全确认窗。</p>
+        <div id="migrationChecklist" class="migration-checklist hidden"></div>
+        <div id="migrationProgressBox" class="migration-progress hidden">
+          <div id="migrationProgressText" class="hint"></div>
+          <div id="migrationResultText" class="hint"></div>
+        </div>
+        <div id="migrationActions" class="info-box-actions hidden">
+          <button id="runMigrationBtn" class="btn sm outline" type="button">开始迁移选中项</button>
+        </div>
+      </div>
+
+      <div id="step4Err" class="alert hidden" role="alert"></div>
+
+      <div class="wizard-actions">
+        <button id="closeWizardBtn" class="btn outline" type="button">稍后切换</button>
+        <button id="connectNowBtn" class="btn" type="button">立即连接使用</button>
+      </div>
+    </section>
+  </div>
+</main>
+
+<div class="win-bar">
+  <section class="win-ctrls" aria-label="窗口">
+    <button class="win-ctrl" data-win="minimize" type="button" aria-label="最小化" title="最小化">
+      <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1 5.5h8" stroke="currentColor" stroke-linecap="round" stroke-width="1.2"/></svg>
+    </button>
+    <button class="win-ctrl is-close" data-win="close" type="button" aria-label="关闭" title="关闭">
+      <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7" stroke="currentColor" stroke-linecap="round" stroke-width="1.2"/></svg>
+    </button>
+  </section>
+</div>
+<script src="sky.js"></script>
+<script src="ui.js"></script>
+<script src="vps-wizard.js"></script>
+</body>
+</html>

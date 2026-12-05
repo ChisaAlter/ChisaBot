@@ -1,5 +1,7 @@
 ## Unreleased
 
+- **桌面端本地模式、VPS 一键自动部署、多环境切换与本地数据迁移（`server/src/{desktop-entry,local-migration}.ts` · `server/src/db/{pglite-client,listener}.ts` · `server/src/auth/desktop-local-guard.ts` · `deploy/vps-bootstrap.sh` · `pc/src/{config,main,local-server/manager}.js` · `pc/src/vps/{ssh-deployer,ssh-tunnel,migrator}.js` · `pc/src/ui/{login,vps-wizard}.*` · `pc/scripts/stage-local-server.js` · `app/src/routes/_authed/settings/connection.tsx` · `.github/workflows/release.yml` · DESIGN §170）**：PC 桌面端新增免服务器开箱即用的本地模式（复用 Electron 内置 Node 22 + PGlite WASM PostgreSQL，回环端口 `18431..18460` + 每启动 256-bit `CHISABOT_DESKTOP_LOCAL_TOKEN` 鉴权并自动注册本机设备节点）；上线四步 VPS 一键部署向导（SSH TOFU 主机指纹确认、纯 IP SSH 安全隧道 vs 域名自动 HTTPS 网关与零密钥手动命令兜底）、多环境配置与无损存量迁移（托盘快切、`/settings/connection` 设置页与左栏桌面环境胶囊）以及带原生二次确认的一键本地到云端迁移；发布流水线新增 `local-server-bundle` 并在 Windows/macOS 打包后校验 `resources/local-server`。零新增数据库迁移；需重新打包 PC 客户端以携带内置本地服务端。
+
 ## 0.1.216 — 2026-12-05
 
 全端版本 `0.1.216`，Android `versionCode 396`（继续保持 `minSdk = 26` NSH 原生聊天入口与 Release 三架构 ABI 分包）：合并 PR #687–#688 与 Windows 图标修复（`8769113`），包含主工作区空间玻璃重设计、透明无底窗控与顶部灵动伙伴岛（PR #688，DESIGN §169）以及聊天双轨气泡、出版级 Markdown 排版与页脚按需展开思考过程（PR #687，DESIGN §168）。零新增数据库迁移；PC 安装外壳指纹由 `7314f9105596bec5` 变更至 `c64ae67f15a8810b`（Windows 客户端从 `v0.1.215` 及更早版本升级时将提示「此更新需要重新安装，以更新图标/组件」，点击「重新安装」刷新快捷方式与图标缓存，个人数据完整保留；macOS 自动整包替换 `.app`），客户端代码指纹更新为 `cd28bd66ba6121aa`。
@@ -7,6 +9,7 @@
 - **主工作区空间玻璃重设计、透明无底窗控与顶部灵动伙伴岛（PR #688，`window-controls.tsx` · `working-crew-strip.tsx` · `panel-rail.tsx` · `tokens.css` · `canvas.css` · `materials.css` · `chat-prose.css` · `perf-noblur.css` · `styles.css` · DESIGN §169）**：PC 右上窗控改为 `bare` 透明无框并统一 `48px` 顶栏轴线；顶栏中央升级为结合 `ShapeAvatar` 形变与微表情的黑曜石灵动伙伴岛（分身气泡、2.4 秒完成态、待命/待确认及 Portal 化 `elevated` 悬浮详情卡），输入栏保持窄条 ↔ 展开栏承接模型与权限设置；精修画布/玻璃/气泡与右栏无虚线空态工作台。零新增数据库迁移。
 - **聊天双轨气泡、出版级 Markdown 排版与页脚按需展开思考过程（PR #687，`chat-prose.css` · `tokens.css` · `perf-noblur.css` · `a11y-modes.css` · `styles.css` · `main.tsx` · `chat-transcript.tsx` · DESIGN §168）**：按画布分轨呈现用户轻染色胶囊与净色无框 AI 正文流，修正 Streamdown `space-y-4` / `list-inside` / 中文斜体引用与双层表格代码框，并将已完成有回答回合的过程详情收至页脚操作栏按需展开。零新增数据库迁移。
 - **Windows 桌面图标帧序与 BMP AND 掩码修复（`8769113`，`pc/scripts/win-icon.mjs` · `pc/build/icon.ico` · `pc/build/icons/chisabot-c95fa4bac447.ico`）**：图标帧改为 `256→16` 降序并补全 `16–48px` BMP `biSizeImage` 与 1 位 AND 掩码，外壳指纹刷新为 `c64ae67f15a8810b`。
+
 
 ## 0.1.215 — 2026-12-05
 

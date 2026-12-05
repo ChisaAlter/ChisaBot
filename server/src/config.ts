@@ -15,6 +15,7 @@ import {
   type TranscriptionConfig,
   transcriptionConfig,
 } from "./dictation/config";
+import { isPgliteUrl, parsePgliteDataDir } from "./db/pglite-client";
 
 export type RuntimeCapabilities = {
   mode: "local";
@@ -406,8 +407,71 @@ export type DeploymentConfig = {
     timeoutMs: number;
     llmCalls: number;
   };
+  /** Embedded Electron desktop local mode (PGlite + Node HTTP + loopback session token). */
+  desktopLocal?: boolean;
+  /** Per-launch loopback session token (>= 32 chars) required when `desktopLocal` is true. */
+  desktopLocalToken?: string;
+  /** Optional override path to Drizzle SQL migrations folder (`CHISABOT_MIGRATIONS_DIR`). */
+  migrationsDir?: string;
+  /** Optional override path for ops budget metrics file (`CHISABOT_OPS_METRICS_PATH`). */
+  opsMetricsPath?: string;
   environment: Readonly<Record<string, string | undefined>>;
 };
+
+export function readOpsMetricsPath(
+  env: Environment = process.env,
+): string | undefined {
+  const raw = env.CHISABOT_OPS_METRICS_PATH?.trim();
+  return raw && raw.length > 0 ? raw : undefined;
+}
+
+export function hasDesktopLocalSecretsInEnv(
+  env: Environment = process.env,
+): boolean {
+  return Boolean(
+    env.KEY_ENCRYPTION_KEY?.trim() && env.CHISABOT_DESKTOP_LOCAL_TOKEN?.trim(),
+  );
+}
+
+export function buildDesktopLocalConfig(
+  overrides: {
+    keyEncryptionKey?: string;
+    localSessionToken?: string;
+    port?: number;
+    databaseUrl?: string;
+    migrationsDir?: string;
+    opsMetricsPath?: string;
+  } = {},
+  baseEnv: Environment = process.env,
+): DeploymentConfig {
+  const merged: Environment = {
+    ...baseEnv,
+    CHISABOT_DESKTOP_LOCAL: "true",
+    CHISABOT_SINGLE_USER: baseEnv.CHISABOT_SINGLE_USER ?? "true",
+    CHISABOT_BIND_HOST: baseEnv.CHISABOT_BIND_HOST ?? "127.0.0.1",
+    CHISABOT_AGENT_KERNEL: baseEnv.CHISABOT_AGENT_KERNEL ?? "builtin",
+  };
+  if (overrides.keyEncryptionKey !== undefined) {
+    merged.KEY_ENCRYPTION_KEY = overrides.keyEncryptionKey;
+  }
+  if (overrides.localSessionToken !== undefined) {
+    merged.CHISABOT_DESKTOP_LOCAL_TOKEN = overrides.localSessionToken;
+  }
+  if (overrides.port !== undefined) {
+    merged.PORT = String(overrides.port);
+    delete merged.SERVER_PORT;
+  }
+  if (overrides.databaseUrl !== undefined) {
+    merged.DATABASE_URL = overrides.databaseUrl;
+  }
+  if (overrides.migrationsDir !== undefined) {
+    merged.CHISABOT_MIGRATIONS_DIR = overrides.migrationsDir;
+  }
+  if (overrides.opsMetricsPath !== undefined) {
+    merged.CHISABOT_OPS_METRICS_PATH = overrides.opsMetricsPath;
+  }
+  return loadConfig(merged);
+}
 
 export function defaultRuntimeEnvironment(): NodeJS.ProcessEnv {
   return process.env;
@@ -1563,11 +1627,36 @@ export function loadConfig(
   }
 
   const transcription = transcriptionConfig(environment);
+  const desktopLocal = ["1", "true"].includes(
+    (optional(environment, "CHISABOT_DESKTOP_LOCAL") ?? "").toLowerCase(),
+  );
+  const desktopLocalToken = optional(
+    environment,
+    "CHISABOT_DESKTOP_LOCAL_TOKEN",
+  );
+  if (desktopLocal) {
+    if (!desktopLocalToken || desktopLocalToken.length < 32) {
+      throw new Error(
+        "CHISABOT_DESKTOP_LOCAL_TOKEN must be at least 32 characters when CHISABOT_DESKTOP_LOCAL=true",
+      );
+    }
+  }
+  const databaseUrl = required(environment, "DATABASE_URL");
+  if (isPgliteUrl(databaseUrl)) {
+    parsePgliteDataDir(databaseUrl);
+  }
+  const migrationsDir = optional(environment, "CHISABOT_MIGRATIONS_DIR");
+  const opsMetricsPath = readOpsMetricsPath(environment);
+  const singleUserEnv =
+    desktopLocal && !optional(environment, "CHISABOT_SINGLE_USER")
+      ? { ...environment, CHISABOT_SINGLE_USER: "true" }
+      : environment;
+
   return {
     port: serverPort(environment),
     transcription,
     speech: speechConfigFromEnv(environment),
-    databaseUrl: required(environment, "DATABASE_URL"),
+    databaseUrl,
     databasePoolMax: databasePoolMax(environment),
     keyEncryptionKey: keyEncryptionKey(environment),
     ...(kernel === "dsh"
@@ -1608,7 +1697,7 @@ export function loadConfig(
     oauth: { google },
     auth,
     singleUser: singleUserAllowed(
-      environment,
+      singleUserEnv,
       configuredAuthProviders(auth).length > 0,
     ),
     accessibility: accessibilityEnabled(environment),
@@ -1632,7 +1721,9 @@ export function loadConfig(
     ...(optional(environment, "CHISABOT_PUBLIC_URL")
       ? { rawPublicUrl: optional(environment, "CHISABOT_PUBLIC_URL") }
       : {}),
-    bindHost: optional(environment, "CHISABOT_BIND_HOST") || "0.0.0.0",
+    bindHost:
+      optional(environment, "CHISABOT_BIND_HOST") ||
+      (desktopLocal ? "127.0.0.1" : "0.0.0.0"),
     isTestRuntime: environment.NODE_ENV === "test",
     ...(environment.CHISABOT_UPDATER_DIR !== undefined
       ? { updaterDir: environment.CHISABOT_UPDATER_DIR }
@@ -1727,6 +1818,10 @@ export function loadConfig(
         : {}),
       ...readLocalAgentLimits(environment),
     },
+    desktopLocal,
+    ...(desktopLocalToken ? { desktopLocalToken } : {}),
+    ...(migrationsDir ? { migrationsDir } : {}),
+    ...(opsMetricsPath ? { opsMetricsPath } : {}),
     environment: { ...environment },
   };
 }

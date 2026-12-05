@@ -8,6 +8,19 @@ const CHANNELS = new Set([
   "login:submit",
   "login:forget",
   "login:open",
+  "mode:start-local",
+  "profiles:list",
+  "profiles:switch",
+  "profiles:delete",
+  "vps:open-wizard",
+  "vps:pick-key-file",
+  "vps:preflight",
+  "vps:deploy-start",
+  "vps:deploy-cancel",
+  "vps:manual-command",
+  "vps:save-profile",
+  "migration:summary",
+  "migration:run",
   "paused:set",
   "chat:retry",
   "approval:current",
@@ -24,7 +37,8 @@ const CHANNELS = new Set([
 
 contextBridge.exposeInMainWorld("chisa", {
   invoke(channel, payload) {
-    if (!CHANNELS.has(channel)) return Promise.reject(new Error(`未知操作 ${channel}`));
+    if (!CHANNELS.has(channel))
+      return Promise.reject(new Error(`未知操作 ${channel}`));
     return ipcRenderer.invoke(channel, payload);
   },
   onState(callback) {
@@ -41,5 +55,20 @@ contextBridge.exposeInMainWorld("chisa", {
     const listener = (_event, value) => callback(Boolean(value));
     ipcRenderer.on("window:local-maximized", listener);
     return () => ipcRenderer.removeListener("window:local-maximized", listener);
+  },
+  onLocalStatus(callback) {
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on("local:status", listener);
+    return () => ipcRenderer.removeListener("local:status", listener);
+  },
+  onVpsDeployEvent(callback) {
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on("vps:deploy-event", listener);
+    return () => ipcRenderer.removeListener("vps:deploy-event", listener);
+  },
+  onMigrationProgress(callback) {
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on("migration:progress", listener);
+    return () => ipcRenderer.removeListener("migration:progress", listener);
   },
 });

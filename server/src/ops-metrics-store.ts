@@ -8,7 +8,7 @@
  * See docs/ops/monitoring.md §「错误预算时序」.
  */
 import { readFile } from "node:fs/promises";
-import { defaultRuntimeEnvironment } from "./config";
+import { defaultRuntimeEnvironment, readOpsMetricsPath } from "./config";
 import { reasonWithoutStatement } from "./db/query-failure";
 import { atomicWriteFileUnique } from "./security/file-hygiene";
 import {
@@ -32,8 +32,7 @@ let dirty = false;
 export function resolveOpsMetricsPath(
   env: NodeJS.ProcessEnv = defaultRuntimeEnvironment(),
 ): string {
-  const raw = env.CHISABOT_OPS_METRICS_PATH?.trim();
-  return raw && raw.length > 0 ? raw : DEFAULT_OPS_METRICS_PATH;
+  return readOpsMetricsPath(env) ?? DEFAULT_OPS_METRICS_PATH;
 }
 
 async function writeAtomic(path: string, body: string): Promise<void> {

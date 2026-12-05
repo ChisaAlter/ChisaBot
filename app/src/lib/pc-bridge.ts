@@ -43,6 +43,98 @@ export type PcLocalState = {
     bundledVersion: string;
     serverVersion?: string;
   };
+  /** 当前激活的环境配置 ID（如 "local" 或 "vps:<id>"）。 */
+  activeProfileId?: string;
+  /** 当前运行模式：本地模式 / 云端 VPS HTTPS / 云端 VPS SSH 隧道。 */
+  deploymentKind?: "local" | "cloud-https" | "cloud-ssh";
+  /** 当前环境的显示名称。 */
+  profileName?: string;
+  /** 嵌入式本地服务端运行状态。 */
+  localServer?: {
+    status: "stopped" | "starting" | "migrating" | "ready" | "error";
+    port?: number;
+    dataDir?: string;
+    diskBytes?: number;
+    error?: string;
+  };
+  /** 云端 VPS SSH 隧道状态。 */
+  sshTunnel?: {
+    state:
+      | "disconnected"
+      | "connecting"
+      | "connected"
+      | "reconnecting"
+      | "error";
+    host?: string;
+    localPort?: number;
+    error?: string;
+  };
+};
+
+export type PcEnvironmentProfile = {
+  id: string;
+  kind: "local" | "cloud-https" | "cloud-ssh";
+  name: string;
+  serverUrl?: string;
+  username?: string;
+  sshHost?: string;
+  sshPort?: number;
+  sshUsername?: string;
+  preferredLocalPort?: number;
+  deviceId?: string;
+  lastUsedAt?: string;
+  isActive: boolean;
+};
+
+export type LocalMigrationSummary = {
+  bots: Array<{
+    id: string;
+    name: string;
+    title?: string;
+    skillCount: number;
+    memoryCount: number;
+    scheduleCount: number;
+  }>;
+  modelConfigured: boolean;
+  modelProvider?: string;
+  modelName?: string;
+  pooledKeyCount: number;
+  hasUserInstructions: boolean;
+};
+
+export type LocalMigrationSelection = {
+  migrateModel: boolean;
+  migrateInstructions: boolean;
+  bots: Array<{
+    botId: string;
+    name?: string;
+    selectedSkillSlugs?: string[];
+    selectedMemoryIndices?: number[];
+    selectedScheduleIndices?: number[];
+  }>;
+};
+
+export type LocalMigrationProgressEvent = {
+  phase: string;
+  itemId?: string;
+  label: string;
+  status: "running" | "done" | "error";
+  error?: string;
+  completed: number;
+  total: number;
+};
+
+export type LocalMigrationResult = {
+  ok: boolean;
+  migratedModel: boolean;
+  migratedInstructions: boolean;
+  bots: Array<{
+    botId: string;
+    ok: boolean;
+    importedBotId?: string;
+    error?: string;
+  }>;
+  errors: string[];
 };
 
 export type PcUpdateState = {
@@ -143,10 +235,38 @@ export type PcBridge = {
   securityAudit?(): Promise<PcSecurityAudit>;
   /** 一键收敛本机配置目录与 config.json / audit.jsonl 权限。 */
   hardenPermissions?(): Promise<PcSecurityAudit>;
+  /** 列出所有已保存的环境配置（含本地模式与云端 VPS）。 */
+  listProfiles?(): Promise<{
+    activeProfileId: string;
+    profiles: PcEnvironmentProfile[];
+  }>;
+  /** 切换到指定运行环境（本地模式或已保存的云端 VPS）。 */
+  switchProfile?(profileId: string): Promise<{ ok: boolean; error?: string }>;
+  /** 删除已保存的非活动云端环境配置。 */
+  deleteProfile?(profileId: string): Promise<{ ok: boolean; error?: string }>;
+  /** 打开桌面端启动器（选择运行模式、连接已有服务器或部署 VPS）。 */
+  openLauncher?(mode?: "choose" | "cloud" | "vps"): Promise<boolean>;
+  /** 打开 VPS 一键部署向导窗口。 */
+  openVpsWizard?(opts?: { fromLocal?: boolean }): Promise<boolean>;
+  /** 在系统文件管理器中打开本地模式数据目录。 */
+  openLocalDataDir?(): Promise<boolean>;
+  /** 读取本地模式可迁移的配置与机器人摘要。 */
+  migrationSummary?(): Promise<LocalMigrationSummary>;
+  /** 将勾选的本地配置与机器人迁移到目标云端 VPS。 */
+  runMigration?(input: {
+    targetProfileId: string;
+    selection: LocalMigrationSelection;
+  }): Promise<LocalMigrationResult>;
+  /** 订阅本地到云端迁移的实时进度事件。 */
+  onMigrationProgress?(
+    callback: (ev: LocalMigrationProgressEvent) => void,
+  ): () => void;
   /** 监听主进程转发的 chisabot:// 深链导航事件。 */
   onDeepLink?(callback: (link: PcDeepLink) => void): () => void;
   onChange(callback: () => void): () => void;
-  onUpdateProgress?(callback: (update: Partial<PcUpdateState>) => void): () => void;
+  onUpdateProgress?(
+    callback: (update: Partial<PcUpdateState>) => void,
+  ): () => void;
 };
 
 declare global {

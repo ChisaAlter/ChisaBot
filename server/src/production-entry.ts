@@ -5,4 +5,9 @@
  */
 import "eventsource";
 
-await import("./index");
+const [{ startChisaBotServer }, { createBunServerHost }] = await Promise.all([
+  import("./index"),
+  import("./runtime/bun-host"),
+]);
+
+await startChisaBotServer(createBunServerHost());

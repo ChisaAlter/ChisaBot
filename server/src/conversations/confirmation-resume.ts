@@ -1,5 +1,4 @@
 import type { AbstractAgent } from "@ag-ui/client";
-import { DshRuntimeAgent } from "../agents/dsh-runtime";
 import { CHISABOT_WAITING_METADATA } from "../approvals/native-context";
 import type { AuditInitiator } from "../audit";
 import { HeadlessToolSuspension } from "../computer/headless-tools";
@@ -96,6 +95,7 @@ export function createConfirmationResumer(options: {
       agentId: decision.agentId,
       initiator: snapshot.initiator ?? { kind: "person" },
     });
+    const { DshRuntimeAgent } = await import("../agents/dsh-runtime");
     if (!(agent instanceof DshRuntimeAgent))
       throw new Error(
         "The saved confirmation requires its DSH execution owner.",

@@ -2,6 +2,7 @@ import { constants } from "node:fs";
 import { lstat, mkdir, open } from "node:fs/promises";
 import { join } from "node:path";
 import { buildSubprocessEnvironment } from "./config";
+import { sleepMs, spawnProcess } from "./runtime/compat";
 
 export class CredentialLockUnavailable extends Error {}
 
@@ -67,7 +68,7 @@ async function unixLock(path: string): Promise<() => Promise<void>> {
         Date.now() >= deadline
       )
         throw new Error("Could not acquire credential lock.");
-      await Bun.sleep(25);
+      await sleepMs(25);
     }
     return async () => {
       // Closing releases flock even if this process is killed before explicit cleanup.
@@ -89,7 +90,7 @@ async function unixLock(path: string): Promise<() => Promise<void>> {
 
 // Bun 1.3 has no Windows ARM64 FFI. Windows PowerShell ships with the OS and
 // owns the same share-mode lock as Rust. EOF on this pipe also releases it when
-// the Bun parent dies. The path is environment data, never interpolated code.
+// the parent dies. The path is environment data, never interpolated code.
 const windowsLockScript = `
 $ErrorActionPreference='Stop'
 Add-Type -TypeDefinition @'
@@ -132,7 +133,7 @@ async function windowsLock(path: string): Promise<() => Promise<void>> {
   const env = buildSubprocessEnvironment({ CHISABOT_CREDENTIAL_LOCK: path }, [
     "PSModulePath",
   ]);
-  const child = Bun.spawn(
+  const child = spawnProcess(
     [
       "powershell.exe",
       "-NoProfile",
@@ -148,6 +149,10 @@ async function windowsLock(path: string): Promise<() => Promise<void>> {
       windowsHide: true,
     },
   );
+  if (!child.stdout || !child.stdin) {
+    child.kill();
+    throw new Error("Could not acquire credential lock.");
+  }
   const reader = child.stdout.getReader();
   const timeout = setTimeout(() => child.kill(), 15_000);
   try {
@@ -167,8 +172,9 @@ async function windowsLock(path: string): Promise<() => Promise<void>> {
     clearTimeout(timeout);
     reader.releaseLock();
   }
+  const childStdin = child.stdin;
   return async () => {
-    child.stdin.end();
+    await childStdin.end();
     if ((await child.exited) !== 0)
       throw new Error("Could not release credential lock.");
   };

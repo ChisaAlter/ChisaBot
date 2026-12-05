@@ -1,3 +1,4 @@
+import { IconCloudUpload, IconDeviceDesktop } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
@@ -6,9 +7,11 @@ import {
   PageRows,
   PageSection,
   PageShell,
+  PageSkeleton,
 } from "@/components/layout/page-shell";
 import { StaggerItem } from "@/components/layout/stagger";
 import { ExecutionNodePanel } from "@/components/settings/execution-node-panel";
+import { StatusPill } from "@/components/settings/settings-primitives";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -23,6 +26,7 @@ import {
   ItemActions,
   ItemContent,
   ItemDescription,
+  ItemMedia,
   ItemTitle,
 } from "@/components/ui/item";
 import { Separator } from "@/components/ui/separator";
@@ -37,13 +41,13 @@ import {
   computerFleetQueryOptions,
   sortComputers,
 } from "@/lib/computers/queries";
+import { deploymentCapabilitiesQueryOptions } from "@/lib/deployment/queries";
 
 export const Route = createFileRoute("/_authed/admin/computers")({
   component: ComputersPage,
 });
 
-
-function ComputersPage() {
+export function ComputersPage() {
   /** Bot id currently running a stop/reset request. */
   const [busy, setBusy] = useState<string | null>(null);
   /** Reset deletes the browser profile, so it requires confirmation. */
@@ -55,11 +59,80 @@ function ComputersPage() {
   const queryClient = useQueryClient();
   const nameFor = useBotNames();
 
-  const fleet = useQuery(computerFleetQueryOptions());
+  const capabilities = useQuery(deploymentCapabilitiesQueryOptions());
+  const isDesktopLocal = capabilities.data?.deploymentMode === "desktop-local";
+
+  const fleet = useQuery({
+    ...computerFleetQueryOptions(),
+    enabled: !capabilities.isPending && !isDesktopLocal,
+  });
   const setState = useMutation(setComputerStateMutationOptions(queryClient));
   const forget = useMutation(forgetOrphanComputerMutationOptions(queryClient));
 
-  const computers = fleet.data?.computers ? sortComputers(fleet.data.computers) : null;
+  if (capabilities.isPending) {
+    return (
+      <PageShell
+        description="每个机器人的浏览器和它保存的配置文件。"
+        title="云端浏览器"
+      >
+        <PageSkeleton rows={3} />
+      </PageShell>
+    );
+  }
+
+  if (isDesktopLocal) {
+    return (
+      <PageShell
+        description="云端浏览器容器面向云端 VPS 部署；当前桌面本地模式直接通过本机 PC 设备节点操作浏览器与桌面环境。"
+        title="云端浏览器"
+      >
+        <PageSection title="桌面本地模式说明">
+          <PageRows>
+            <Item data-testid="computers-local-notice" size="sm">
+              <ItemMedia variant="icon">
+                <IconDeviceDesktop className="size-4" />
+              </ItemMedia>
+              <ItemContent>
+                <ItemTitle>
+                  <span>{"此功能仅适用于云端 VPS 部署"}</span>
+                  <StatusPill dot tone="ok">
+                    {"本地模式"}
+                  </StatusPill>
+                </ItemTitle>
+                <ItemDescription className="line-clamp-none">
+                  {
+                    "在本地模式下，助手会直接通过本机 PC 设备节点受控访问你的本地浏览器、文件与终端，无需额外云端容器。如需 7×24 小时云端托管与独立云端浏览器，可一键部署自己的 VPS。"
+                  }
+                </ItemDescription>
+              </ItemContent>
+              <ItemActions>
+                <Button
+                  nativeButton={false}
+                  render={<Link to="/settings/devices" />}
+                  size="sm"
+                  variant="outline"
+                >
+                  {"本机设备"}
+                </Button>
+                <Button
+                  nativeButton={false}
+                  render={<Link to="/settings/connection" />}
+                  size="sm"
+                >
+                  <IconCloudUpload />
+                  {"部署到 VPS"}
+                </Button>
+              </ItemActions>
+            </Item>
+          </PageRows>
+        </PageSection>
+      </PageShell>
+    );
+  }
+
+  const computers = fleet.data?.computers
+    ? sortComputers(fleet.data.computers)
+    : null;
   /** 名字：机器人的名字；默认浏览器；已删除的机器人。服务器没说的时候退回旧的按 id 查名字。 */
   const titleOf = (computer: ComputerProfile) =>
     computer.owner === "deleted"
@@ -113,7 +186,9 @@ function ComputersPage() {
 
       {isolation === "shared" ? (
         <p className="mt-4 rounded-md border border-border bg-muted/40 px-3 py-2 text-muted-foreground text-sm">
-          {"所有机器人共用这一台云端电脑：登录状态、文件和浏览器配置文件是同一份。一个人自用的部署这样就够了。"}
+          {
+            "所有机器人共用这一台云端电脑：登录状态、文件和浏览器配置文件是同一份。一个人自用的部署这样就够了。"
+          }
         </p>
       ) : isolation === "per-bot" ? (
         <p className="mt-4 rounded-md border border-border bg-muted/40 px-3 py-2 text-muted-foreground text-sm">
@@ -150,8 +225,12 @@ function ComputersPage() {
                     </ItemTitle>
                     {computer.owner === "deleted" ? (
                       <ItemDescription>
-                        <span className="font-mono text-xs">{computer.botId}</span>
-                        {" · 机器人已经删除，这个浏览器还留着它的配置文件和登录状态。"}
+                        <span className="font-mono text-xs">
+                          {computer.botId}
+                        </span>
+                        {
+                          " · 机器人已经删除，这个浏览器还留着它的配置文件和登录状态。"
+                        }
                       </ItemDescription>
                     ) : null}
                     <ItemDescription>
@@ -182,32 +261,36 @@ function ComputersPage() {
                       </Button>
                     ) : (
                       <>
-                    {computer.updateAvailable ? (
-                      <Button
-                        disabled={busy === computer.botId}
-                        onClick={() => setConfirmingUpdate(computer.botId)}
-                        size="sm"
-                        variant="outline"
-                      >
-                        {"更新计算机"}
-                      </Button>
-                    ) : null}
-                    <Button
-                      disabled={busy === computer.botId || !computer.running}
-                      onClick={() => void run(computer.botId, "stop")}
-                      size="sm"
-                      variant="outline"
-                    >
-                      {busy === computer.botId ? "正在处理中…" : "停止浏览器"}
-                    </Button>
-                    <Button
-                      disabled={busy === computer.botId}
-                      onClick={() => setConfirming(computer.botId)}
-                      size="sm"
-                      variant="outline"
-                    >
-                      {"重置"}
-                    </Button>
+                        {computer.updateAvailable ? (
+                          <Button
+                            disabled={busy === computer.botId}
+                            onClick={() => setConfirmingUpdate(computer.botId)}
+                            size="sm"
+                            variant="outline"
+                          >
+                            {"更新计算机"}
+                          </Button>
+                        ) : null}
+                        <Button
+                          disabled={
+                            busy === computer.botId || !computer.running
+                          }
+                          onClick={() => void run(computer.botId, "stop")}
+                          size="sm"
+                          variant="outline"
+                        >
+                          {busy === computer.botId
+                            ? "正在处理中…"
+                            : "停止浏览器"}
+                        </Button>
+                        <Button
+                          disabled={busy === computer.botId}
+                          onClick={() => setConfirming(computer.botId)}
+                          size="sm"
+                          variant="outline"
+                        >
+                          {"重置"}
+                        </Button>
                       </>
                     )}
                   </ItemActions>
@@ -356,7 +439,9 @@ function ComputersPage() {
         <strong>{"重置"}</strong>{" "}
         {"删除配置文件，这样机器人退出所有内容并干净开始。"}
         <strong>{"删除"}</strong>{" "}
-        {"只出现在已删除的机器人留下的浏览器上：连同它的登录状态一起删掉。删除机器人时它的浏览器会自动删除。"}
+        {
+          "只出现在已删除的机器人留下的浏览器上：连同它的登录状态一起删掉。删除机器人时它的浏览器会自动删除。"
+        }
         <strong>{"更新计算机"}</strong>{" "}
         {
           "当计算机运行比此部署更旧的镜像时出现，并将其移动到新版本，保留其文件和登录记录。三者都记录在"

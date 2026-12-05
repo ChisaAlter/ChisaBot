@@ -1,19 +1,38 @@
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
-import { BotAvatar } from "@/components/agents/bot-avatar";
 import { AnimatePresence, MotionConfig, motion } from "motion/react";
 import * as React from "react";
 import useMeasure from "react-use-measure";
+import { BotAvatar } from "@/components/agents/bot-avatar";
 import AgentOrb from "@/components/agents/orb/agent-orb";
 import { Composer } from "@/components/channels/composer";
 import { DesktopIllustration } from "@/components/computer/desktop-illustration";
 import { ComputerPlaceholder } from "@/components/computer/placeholder";
+import { SecretInput } from "@/components/settings/settings-primitives";
 import { Button } from "@/components/ui/button";
+import {
+  Field,
+  FieldError,
+  FieldGroup,
+  FieldLabel,
+} from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
 import { type AgentProfile, agentListQueryOptions } from "@/lib/agents/queries";
 import { currentUserQueryOptions, needsOnboarding } from "@/lib/auth/queries";
+import { deploymentCapabilitiesQueryOptions } from "@/lib/deployment/queries";
 import { appConfig } from "@/lib/generated/application-config";
+import {
+  type ModelSettingsDraft,
+  type ModelSettingsErrors,
+  modelSettingsInput,
+  modelSettingsValidation,
+} from "@/lib/model-settings/form";
+import {
+  saveModelSettingsMutationOptions,
+  testModelConnectionMutationOptions,
+} from "@/lib/model-settings/mutations";
 import { completeOnboardingMutationOptions } from "@/lib/onboarding/mutations";
-import { queryClient } from "@/query-client";
 
 export const Route = createFileRoute("/_authed/onboarding")({
   beforeLoad: async ({ context }) => {
@@ -24,9 +43,73 @@ export const Route = createFileRoute("/_authed/onboarding")({
     if (!user || !needsOnboarding(user)) {
       throw redirect({ to: "/" });
     }
+    await context.queryClient
+      .ensureQueryData(deploymentCapabilitiesQueryOptions())
+      .catch(() => undefined);
   },
-  component: RouteComponent,
+  component: OnboardingPage,
 });
+
+type ModelPreset = {
+  id: string;
+  label: string;
+  provider: ModelSettingsDraft["provider"];
+  baseUrl: string;
+  model: string;
+  useApiKey: boolean;
+};
+
+const MODEL_PRESETS: readonly ModelPreset[] = [
+  {
+    id: "openai",
+    label: "OpenAI",
+    provider: "openai",
+    baseUrl: "https://api.openai.com/v1",
+    model: "gpt-4o",
+    useApiKey: true,
+  },
+  {
+    id: "anthropic",
+    label: "Anthropic",
+    provider: "anthropic",
+    baseUrl: "https://api.anthropic.com",
+    model: "claude-sonnet-4-20250514",
+    useApiKey: true,
+  },
+  {
+    id: "deepseek",
+    label: "DeepSeek",
+    provider: "openai",
+    baseUrl: "https://api.deepseek.com/v1",
+    model: "deepseek-chat",
+    useApiKey: true,
+  },
+  {
+    id: "openai-compat",
+    label: "OpenAI 兼容",
+    provider: "openai",
+    baseUrl: "https://api.example.com/v1",
+    model: "",
+    useApiKey: true,
+  },
+  {
+    id: "ollama",
+    label: "本机 Ollama",
+    provider: "openai",
+    baseUrl: "http://127.0.0.1:11434/v1",
+    model: "qwen2.5:14b",
+    useApiKey: false,
+  },
+];
+
+const EMPTY_CURRENT_MODEL = {
+  provider: "openai" as const,
+  model: "",
+  baseUrl: "",
+  useApiKey: false,
+  hasApiKey: false,
+  source: "environment" as const,
+};
 
 function WelcomeStep() {
   return (
@@ -64,16 +147,263 @@ function WelcomeStep() {
   );
 }
 
-function ComputerUseStep() {
+function ComputerUseStep({ desktopLocal }: { desktopLocal: boolean }) {
   return (
     <div className="w-full flex flex-col items-center justify-center">
       <h1 className="text-3xl font-semibold tracking-tight max-w-md text-center">
-        {"每个机器人都有自己的计算机"}
+        {desktopLocal ? "助手已连接你的本机电脑" : "每个机器人都有自己的计算机"}
       </h1>
+      {desktopLocal ? (
+        <p className="mt-3 max-w-md text-center text-muted-foreground text-sm">
+          {
+            "助手可在你授权的范围内受控访问本机文件、终端、浏览器与编程工具；高风险操作均会先经你确认。"
+          }
+        </p>
+      ) : null}
       <div className="h-8" />
       <div className="relative aspect-5/3 w-full max-w-lg rounded-2xl overflow-hidden border border-border">
         <ComputerPlaceholder className="absolute inset-0 h-full w-full" />
         <DesktopIllustration />
+      </div>
+    </div>
+  );
+}
+
+function LocalModelSetupStep({
+  onBack,
+  onNext,
+}: {
+  onBack: () => void;
+  onNext: () => void;
+}) {
+  const queryClient = useQueryClient();
+  const saveModel = useMutation(saveModelSettingsMutationOptions(queryClient));
+  const testModel = useMutation(testModelConnectionMutationOptions());
+
+  const firstPreset = MODEL_PRESETS[0];
+  const [presetId, setPresetId] = React.useState(firstPreset.id);
+  const [draft, setDraft] = React.useState<ModelSettingsDraft>({
+    provider: firstPreset.provider,
+    baseUrl: firstPreset.baseUrl,
+    model: firstPreset.model,
+    useApiKey: firstPreset.useApiKey,
+    apiKey: "",
+  });
+  const [errors, setErrors] = React.useState<ModelSettingsErrors>({});
+  const [feedback, setFeedback] = React.useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
+
+  const busy = saveModel.isPending || testModel.isPending;
+
+  const applyPreset = (preset: ModelPreset) => {
+    setPresetId(preset.id);
+    setDraft((prev) => ({
+      provider: preset.provider,
+      baseUrl: preset.baseUrl,
+      model: preset.model,
+      useApiKey: preset.useApiKey,
+      apiKey: preset.useApiKey ? prev.apiKey : "",
+    }));
+    setErrors({});
+    setFeedback(null);
+  };
+
+  const updateField = <K extends keyof ModelSettingsDraft>(
+    key: K,
+    value: ModelSettingsDraft[K],
+  ) => {
+    setDraft((prev) => ({
+      ...prev,
+      [key]: value,
+      ...(key === "useApiKey" && !value ? { apiKey: "" } : {}),
+    }));
+    setErrors({});
+    setFeedback(null);
+  };
+
+  const validate = () => {
+    const nextErrors = modelSettingsValidation(draft, EMPTY_CURRENT_MODEL);
+    setErrors(nextErrors);
+    return Object.keys(nextErrors).length === 0;
+  };
+
+  const handleTest = async () => {
+    if (busy || !validate()) return;
+    setFeedback(null);
+    try {
+      const result = await testModel.mutateAsync(modelSettingsInput(draft));
+      setFeedback({
+        ok: result.ok,
+        message: `${result.message}${result.ok ? `（${Math.round(result.latencyMs)} 毫秒）` : ""}`,
+      });
+    } catch (error) {
+      setFeedback({
+        ok: false,
+        message: error instanceof Error ? error.message : "无法测试模型连接。",
+      });
+    }
+  };
+
+  const handleSaveAndContinue = async () => {
+    if (busy || !validate()) return;
+    setFeedback(null);
+    try {
+      await saveModel.mutateAsync(modelSettingsInput(draft));
+      onNext();
+    } catch (error) {
+      setFeedback({
+        ok: false,
+        message: error instanceof Error ? error.message : "无法保存模型设置。",
+      });
+    }
+  };
+
+  return (
+    <div className="w-full flex flex-col items-center justify-center">
+      <h1 className="text-3xl font-semibold tracking-tight max-w-md text-center">
+        {"配置你的第一个模型"}
+      </h1>
+      <p className="mt-3 max-w-md text-center text-muted-foreground text-sm">
+        {
+          "选择一个常见预设或填写自定义兼容接口，测试通过后即可保存；也可以稍后在「设置 → 模型」中配置。"
+        }
+      </p>
+      <div className="mt-6 flex w-full max-w-lg flex-wrap items-center justify-center gap-2">
+        {MODEL_PRESETS.map((preset) => (
+          <Button
+            data-testid={`onboarding-preset-${preset.id}`}
+            disabled={busy}
+            key={preset.id}
+            onClick={() => applyPreset(preset)}
+            size="sm"
+            type="button"
+            variant={presetId === preset.id ? "default" : "outline"}
+          >
+            {preset.label}
+          </Button>
+        ))}
+      </div>
+
+      <div className="mt-4 w-full max-w-lg rounded-2xl border border-border bg-card p-5">
+        <FieldGroup>
+          <Field>
+            <FieldLabel htmlFor="onboarding-base-url">
+              {"接口地址（Base URL）"}
+            </FieldLabel>
+            <Input
+              disabled={busy}
+              id="onboarding-base-url"
+              onChange={(event) => updateField("baseUrl", event.target.value)}
+              placeholder="https://api.openai.com/v1"
+              spellCheck={false}
+              value={draft.baseUrl}
+            />
+            {errors.baseUrl ? <FieldError>{errors.baseUrl}</FieldError> : null}
+          </Field>
+
+          <Field>
+            <FieldLabel htmlFor="onboarding-model-id">{"模型 ID"}</FieldLabel>
+            <Input
+              disabled={busy}
+              id="onboarding-model-id"
+              onChange={(event) => updateField("model", event.target.value)}
+              placeholder="例如 gpt-4o、claude-sonnet-4-20250514、deepseek-chat"
+              spellCheck={false}
+              value={draft.model}
+            />
+            {errors.model ? <FieldError>{errors.model}</FieldError> : null}
+          </Field>
+
+          <Field>
+            <div className="flex items-center justify-between gap-2">
+              <FieldLabel htmlFor="onboarding-api-key">{"API Key"}</FieldLabel>
+              <label className="flex cursor-pointer items-center gap-2 text-muted-foreground text-xs">
+                <span>{"需要 API Key"}</span>
+                <Switch
+                  aria-label="需要 API Key"
+                  checked={draft.useApiKey}
+                  disabled={busy}
+                  onCheckedChange={(checked) =>
+                    updateField("useApiKey", checked)
+                  }
+                  size="sm"
+                />
+              </label>
+            </div>
+            <SecretInput
+              disabled={busy || !draft.useApiKey}
+              id="onboarding-api-key"
+              onChange={(event) => updateField("apiKey", event.target.value)}
+              placeholder={
+                draft.useApiKey
+                  ? "填写服务商提供的 API Key"
+                  : "本机 Ollama 默认无需 API Key"
+              }
+              value={draft.apiKey}
+            />
+            {errors.apiKey ? <FieldError>{errors.apiKey}</FieldError> : null}
+          </Field>
+        </FieldGroup>
+
+        {feedback ? (
+          <p
+            className={`mt-4 rounded-lg px-3 py-2 text-sm ${
+              feedback.ok
+                ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                : "bg-destructive/10 text-destructive"
+            }`}
+            data-testid="onboarding-model-feedback"
+            role={feedback.ok ? "status" : "alert"}
+          >
+            {feedback.message}
+          </p>
+        ) : null}
+
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-2">
+          <Button
+            disabled={busy}
+            onClick={() => void handleTest()}
+            size="sm"
+            type="button"
+            variant="outline"
+          >
+            {testModel.isPending ? "测试中…" : "测试连接"}
+          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              disabled={busy}
+              onClick={onNext}
+              size="sm"
+              type="button"
+              variant="ghost"
+            >
+              {"稍后在设置中配置"}
+            </Button>
+            <Button
+              disabled={busy}
+              onClick={() => void handleSaveAndContinue()}
+              size="sm"
+              type="button"
+            >
+              {saveModel.isPending ? "保存中…" : "保存并继续"}
+            </Button>
+          </div>
+        </div>
+      </div>
+
+      <div className="mt-6 w-full max-w-xs">
+        <Button
+          className="w-full"
+          disabled={busy}
+          onClick={onBack}
+          size="lg"
+          type="button"
+          variant="secondary"
+        >
+          {"返回"}
+        </Button>
       </div>
     </div>
   );
@@ -160,11 +490,7 @@ function RosterStep() {
   );
 }
 
-const STEPS: Array<() => React.ReactNode> = [
-  () => <WelcomeStep />,
-  () => <ComputerUseStep />,
-  () => <RosterStep />,
-];
+type StepKind = "welcome" | "computer" | "model" | "roster";
 
 /** A pane arrives from the side the journey is moving toward, and leaves out the other. */
 const variants = {
@@ -173,9 +499,16 @@ const variants = {
   exit: (direction: number) => ({ x: `${-110 * direction}%`, opacity: 0 }),
 };
 
-function RouteComponent() {
+export function OnboardingPage() {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const complete = useMutation(completeOnboardingMutationOptions(queryClient));
+  const { data: capabilities } = useQuery(deploymentCapabilitiesQueryOptions());
+  const desktopLocal = capabilities?.deploymentMode === "desktop-local";
+
+  const steps: readonly StepKind[] = desktopLocal
+    ? ["welcome", "computer", "model", "roster"]
+    : ["welcome", "computer", "roster"];
 
   // Browser state on purpose: the step is not persisted while the wizard is being designed.
   const [step, setStep] = React.useState(0);
@@ -184,11 +517,32 @@ function RouteComponent() {
   const [leaving, setLeaving] = React.useState(false);
   const [ref, bounds] = useMeasure();
 
-  const last = step === STEPS.length - 1;
+  const safeStep = Math.min(step, steps.length - 1);
+  const currentStep = steps[safeStep];
+  const last = safeStep === steps.length - 1;
 
   const go = (to: number) => {
-    setDirection(to > step ? 1 : -1);
-    setStep(to);
+    const clamped = Math.max(0, Math.min(to, steps.length - 1));
+    setDirection(clamped > safeStep ? 1 : -1);
+    setStep(clamped);
+  };
+
+  const renderStep = () => {
+    switch (currentStep) {
+      case "welcome":
+        return <WelcomeStep />;
+      case "computer":
+        return <ComputerUseStep desktopLocal={desktopLocal} />;
+      case "model":
+        return (
+          <LocalModelSetupStep
+            onBack={() => go(safeStep - 1)}
+            onNext={() => go(safeStep + 1)}
+          />
+        );
+      case "roster":
+        return <RosterStep />;
+    }
   };
 
   return (
@@ -226,10 +580,10 @@ function RouteComponent() {
                   custom={direction}
                   exit="exit"
                   initial="initial"
-                  key={step}
+                  key={currentStep}
                   variants={variants}
                 >
-                  {STEPS[step]()}
+                  {renderStep()}
                 </motion.div>
               </AnimatePresence>
 
@@ -239,37 +593,48 @@ function RouteComponent() {
                 </p>
               ) : null}
 
-              <motion.div
-                className="mt-20 flex flex-col items-center justify-center max-w-xs gap-4 w-full mx-auto"
-                layout
-              >
-                <Button mutation={complete}
-                  feedback={last ? { pending: "保存中…", success: "准备就绪", error: "保存失败" } : undefined}
-                  className="w-full"
-                  onClick={() => {
-                    if (last) {
-                      complete.mutate(undefined, {
-                        onSuccess: () => setLeaving(true),
-                      });
-                    } else {
-                      go(step + 1);
-                    }
-                  }}
-                  size="lg"
+              {currentStep !== "model" ? (
+                <motion.div
+                  className="mt-20 flex flex-col items-center justify-center max-w-xs gap-4 w-full mx-auto"
+                  layout
                 >
-                  {last ? "开始使用" : "继续"}
-                </Button>
-                {step !== 0 && (
                   <Button
                     className="w-full"
-                    onClick={() => go(step - 1)}
-                    variant="secondary"
+                    feedback={
+                      last
+                        ? {
+                            pending: "保存中…",
+                            success: "准备就绪",
+                            error: "保存失败",
+                          }
+                        : undefined
+                    }
+                    mutation={complete}
+                    onClick={() => {
+                      if (last) {
+                        complete.mutate(undefined, {
+                          onSuccess: () => setLeaving(true),
+                        });
+                      } else {
+                        go(safeStep + 1);
+                      }
+                    }}
                     size="lg"
                   >
-                    {"返回"}
+                    {last ? "开始使用" : "继续"}
                   </Button>
-                )}
-              </motion.div>
+                  {safeStep !== 0 && (
+                    <Button
+                      className="w-full"
+                      onClick={() => go(safeStep - 1)}
+                      size="lg"
+                      variant="secondary"
+                    >
+                      {"返回"}
+                    </Button>
+                  )}
+                </motion.div>
+              ) : null}
             </div>
           </motion.div>
         </MotionConfig>

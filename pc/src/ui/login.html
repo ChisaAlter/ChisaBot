@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:" />
-<title>登录 ChisaBot</title>
+<title>ChisaBot</title>
 <link rel="stylesheet" href="skyglass-tokens.css" />
 <link rel="stylesheet" href="ui.css" />
 <link rel="stylesheet" href="login.css" />
@@ -13,18 +13,78 @@
 </head>
 <body class="login-page">
 <!--
-  PC 本机登录页（src/ui/login.html）。
-  不是服务器发来的网页：服务器地址在这里填写并保存在本机。模板 F（DESIGN.md §12）：天空上居中一张 L1 玻璃卡片。
+  PC 本机启动器与云端登录页（src/ui/login.html）。
+  模板 F（DESIGN.md §12）：天空上居中一张 L1 玻璃卡片；支持「本地直接使用」「连接已有云端服务器」「一键部署新 VPS」三种入口。
 -->
 <main class="login">
-  <form id="form" class="auth-card login-card" autocomplete="on" novalidate>
+  <div class="auth-card login-card">
     <div class="mark enter" aria-hidden="true"><img src="logo.png" alt="" width="64" height="64" draggable="false" /></div>
-    <h1 class="t-h1 center enter enter-2">登录 ChisaBot</h1>
-    <p class="t-sub center enter enter-2" id="sub">连接到你的 ChisaBot 服务器</p>
+    <h1 class="t-h1 center enter enter-2" id="pageTitle">欢迎使用 ChisaBot</h1>
+    <p class="t-sub center enter enter-2" id="sub">选择你的运行方式，随时可在设置中切换或迁移</p>
 
     <div id="notice" class="notice hidden" role="status" aria-live="polite"></div>
 
-    <div class="fields enter enter-3">
+    <!-- 模式选择启动器视图 -->
+    <section id="launcherView" class="launcher enter enter-3" aria-label="选择运行方式">
+      <button id="startLocalBtn" class="mode-card is-primary" type="button">
+        <span class="mode-card-ico" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
+        </span>
+        <span class="mode-card-body">
+          <span class="mode-card-head">
+            <span class="mode-card-title">在本地直接使用</span>
+            <span class="mode-pill">推荐</span>
+          </span>
+          <span class="mode-card-desc">无需服务器与域名，开箱即用，数据与密钥完全留在你的电脑。</span>
+        </span>
+      </button>
+
+      <div id="localProgress" class="local-progress hidden" role="status" aria-live="polite">
+        <div class="local-progress-row">
+          <i class="spin" aria-hidden="true"></i>
+          <span id="localProgressText">正在启动本地服务…</span>
+        </div>
+        <div class="local-progress-bar"><span class="local-progress-fill" id="localProgressFill"></span></div>
+      </div>
+      <div id="launcherErr" class="alert hidden" role="alert"></div>
+
+      <button id="openCloudBtn" class="mode-card" type="button">
+        <span class="mode-card-ico" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.5 19H9a7 7 0 1 1 6.7-9h1.8a4.5 4.5 0 1 1 0 9Z"/></svg>
+        </span>
+        <span class="mode-card-body">
+          <span class="mode-card-head">
+            <span class="mode-card-title">连接已有云端服务器</span>
+          </span>
+          <span class="mode-card-desc">输入域名与账号密码，登录已部署好的 ChisaBot 服务器。</span>
+        </span>
+      </button>
+
+      <button id="openVpsBtn" class="mode-card" type="button">
+        <span class="mode-card-ico" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><path d="M7 7h.01M7 17h.01"/></svg>
+        </span>
+        <span class="mode-card-body">
+          <span class="mode-card-head">
+            <span class="mode-card-title">一键部署新 VPS 到云端</span>
+          </span>
+          <span class="mode-card-desc">通过 SSH 引导式自动部署，支持纯 IP 安全隧道或域名 HTTPS。</span>
+        </span>
+      </button>
+
+      <div id="savedProfilesSection" class="saved-profiles hidden">
+        <div class="saved-profiles-head">已保存的环境</div>
+        <ul id="savedProfilesList" class="saved-profiles-list" aria-label="已保存的环境"></ul>
+      </div>
+    </section>
+
+    <!-- 云端服务器账号登录表单（保持所有既有字段 ID 不变） -->
+    <form id="form" class="fields enter enter-3 hidden" autocomplete="on" novalidate>
+      <button id="backToLauncherBtn" class="back-link" type="button">
+        <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M12.5 5 7.5 10l5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span>返回选择运行方式</span>
+      </button>
+
       <div class="field" id="serverField">
         <label for="server">服务器地址</label>
         <div class="combo" id="combo">
@@ -62,8 +122,8 @@
 
       <button id="submit" class="btn lg block" type="submit">登录</button>
       <p class="step hint center" id="step" aria-live="polite">&nbsp;</p>
-    </div>
-  </form>
+    </form>
+  </div>
   <p class="foot hint center" id="foot"></p>
 </main>
 <!-- 无边框窗口的拖动带和窗口按钮（DESIGN.md §91）：只有最小化 + 关闭（登录窗不能最大化 / 改大小）。放在表单后面，Tab 顺序不变。 -->

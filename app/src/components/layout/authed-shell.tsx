@@ -99,6 +99,7 @@ const KEPT_PANEL_RAIL = <KeptPanelRail />;
 const IDLE_PRELOAD_ROUTES = [
   "/_authed/settings",
   "/_authed/settings/",
+  "/_authed/settings/connection",
   "/_authed/settings/connected-accounts/",
   "/_authed/settings/devices/",
   "/_authed/settings/agent-providers",

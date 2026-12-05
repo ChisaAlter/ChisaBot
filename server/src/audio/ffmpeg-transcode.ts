@@ -10,6 +10,8 @@
  * - 本机未安装 `ffmpeg`（ENOENT）或转码异常时优雅降级返回原始字节，绝不中断业务主链路。
  */
 
+import { spawnProcess } from "../runtime/compat";
+
 export const FFMPEG_PROTOCOL_WHITELIST = "pipe";
 export const DEFAULT_FFMPEG_TIMEOUT_MS = 15_000;
 export const MAX_FFMPEG_INPUT_BYTES = 20 * 1024 * 1024;
@@ -131,7 +133,7 @@ export function buildFfmpegKeyframeArgs(frameCount: number): string[] {
 }
 
 const defaultSpawn: FfmpegSpawnFn = (cmd, options) =>
-  Bun.spawn(cmd, options) as unknown as FfmpegSpawnProcess;
+  spawnProcess(cmd, options);
 
 async function readBoundedStream(
   stream: ReadableStream<Uint8Array> | null | undefined,

@@ -514,11 +514,12 @@ describe("release.yml invariants", () => {
       "config",
       "pc-test",
       "web-bundle",
+      "local-server-bundle",
       "pc-mac",
     ]);
     expect(String(fallbackJob.if)).toBe(
       ghaExpr(
-        "!cancelled() && needs.config.result == 'success' && needs.pc-test.result == 'success' && needs.web-bundle.result == 'success' && needs.pc-mac.result != 'success'",
+        "!cancelled() && needs.config.result == 'success' && needs.pc-test.result == 'success' && needs.web-bundle.result == 'success' && needs.local-server-bundle.result == 'success' && needs.pc-mac.result != 'success'",
       ),
     );
 
@@ -736,5 +737,115 @@ describe("release.yml invariants", () => {
     );
     expect(signedRequiredRun).toContain("ls release-assets/*-unsigned.apk");
     expect(signedRequiredRun).not.toContain("grep -vq unsigned");
+  });
+
+  test("local-server-bundle 独立暂存内置服务端，并在 Windows 与 macOS 打包后校验 resources/local-server", () => {
+    const bundleJob = jobs["local-server-bundle"];
+    expect(bundleJob).toBeDefined();
+    expect(bundleJob["runs-on"]).toBe("ubuntu-latest");
+    expect(needsOf(bundleJob)).toEqual(["config"]);
+
+    const bundleSteps = bundleJob.steps ?? [];
+    const setupBun = bundleSteps.find((s) =>
+      String(s.uses ?? "").startsWith("oven-sh/setup-bun@"),
+    );
+    expect((setupBun?.with as Record<string, unknown>)?.["bun-version"]).toBe(
+      "1.3.14",
+    );
+    expect((setupBun?.with as Record<string, unknown>)?.["no-cache"]).toBe(
+      true,
+    );
+
+    const setupNode = bundleSteps.find((s) =>
+      String(s.uses ?? "").startsWith("actions/setup-node@"),
+    );
+    expect(
+      (setupNode?.with as Record<string, unknown>)?.["package-manager-cache"],
+    ).toBe(false);
+
+    const buildStep = bundleSteps.find(
+      (s) =>
+        typeof s.run === "string" &&
+        s.run.includes("pc/scripts/stage-local-server.js"),
+    );
+    const buildRun = String(buildStep?.run ?? "");
+    expect(buildRun).toContain(
+      "bun install --frozen-lockfile --omit=peer --linker hoisted",
+    );
+    expect(buildRun).toContain(
+      'node pc/scripts/stage-local-server.js --version "$VERSION"',
+    );
+    expect(buildRun).toContain(
+      "node pc/scripts/stage-local-server.js --verify-dir pc/build-stage/local-server",
+    );
+
+    const uploadStep = bundleSteps.find((s) =>
+      String(s.uses ?? "").startsWith("actions/upload-artifact@"),
+    );
+    expect((uploadStep?.with as Record<string, unknown>)?.name).toBe(
+      "local-server-bundle-dist",
+    );
+    expect((uploadStep?.with as Record<string, unknown>)?.path).toBe(
+      "pc/build-stage/local-server",
+    );
+    expect(
+      (uploadStep?.with as Record<string, unknown>)?.["if-no-files-found"],
+    ).toBe("error");
+
+    expect(needsOf(jobs.pc)).toContain("local-server-bundle");
+    expect(needsOf(jobs["pc-mac"])).toContain("local-server-bundle");
+
+    const winSteps = jobs.pc.steps ?? [];
+    const winDownload = winSteps.find(
+      (s) =>
+        String(s.uses ?? "").startsWith("actions/download-artifact@") &&
+        (s.with as Record<string, unknown>)?.name ===
+          "local-server-bundle-dist",
+    );
+    expect((winDownload?.with as Record<string, unknown>)?.path).toBe(
+      "pc/build-stage/local-server",
+    );
+    const winBuildIdx = winSteps.findIndex(
+      (s) => s.name === "electron-builder",
+    );
+    const winVerifyIdx = winSteps.findIndex((s) =>
+      String(s.run ?? "").includes(
+        "stage-local-server.js --verify-dir dist/win-unpacked/resources/local-server",
+      ),
+    );
+    expect(winBuildIdx).toBeGreaterThanOrEqual(0);
+    expect(winVerifyIdx).toBeGreaterThan(winBuildIdx);
+
+    const macSteps = macBuildAction.runs?.steps ?? [];
+    const macDownload = macSteps.find(
+      (s) =>
+        String(s.uses ?? "").startsWith("actions/download-artifact@") &&
+        (s.with as Record<string, unknown>)?.name ===
+          "local-server-bundle-dist",
+    );
+    expect((macDownload?.with as Record<string, unknown>)?.path).toBe(
+      "pc/build-stage/local-server",
+    );
+    const macBuildIdx = macSteps.findIndex(
+      (s) => s.name === "electron-builder",
+    );
+    const macVerifyStep = macSteps.find(
+      (s) =>
+        typeof s.run === "string" &&
+        s.run.includes("stage-local-server.js --verify-dir"),
+    );
+    const macVerifyIdx = macSteps.indexOf(macVerifyStep as WorkflowStep);
+    const macUploadIdx = macSteps.findIndex((s) =>
+      String(s.uses ?? "").startsWith("actions/upload-artifact@"),
+    );
+    expect(macBuildIdx).toBeGreaterThanOrEqual(0);
+    expect(macVerifyIdx).toBeGreaterThan(macBuildIdx);
+    expect(macVerifyIdx).toBeLessThan(macUploadIdx);
+    expect(String(macVerifyStep?.run ?? "")).toContain(
+      "dist/mac-arm64/ChisaBot.app/Contents/Resources/local-server",
+    );
+    expect(String(macVerifyStep?.run ?? "")).toContain(
+      "dist/mac/ChisaBot.app/Contents/Resources/local-server",
+    );
   });
 });

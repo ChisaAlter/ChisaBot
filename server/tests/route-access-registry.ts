@@ -119,6 +119,7 @@ export const ROUTE_ACCESS: Readonly<Record<string, RouteAccessEntry>> = {
   "ALL /api/link-preview/*": { access: "middleware" },
   "ALL /api/live-panels/*": { access: "middleware" },
   "ALL /api/local-agents/*": { access: "middleware" },
+  "ALL /api/local/migration/*": { access: "middleware" },
   "ALL /api/mcp-enhancements/*": {
     access: "admin",
     reason: "use() mount enforces administrator",
@@ -482,6 +483,10 @@ export const ROUTE_ACCESS: Readonly<Record<string, RouteAccessEntry>> = {
     access: "user",
     reason:
       "per-environment authorization: paired user devices are scoped to actor; server-host access gated by canUseServerHost (local-agents-server-host.test.ts)",
+  },
+  "GET /api/local/migration/summary": {
+    access: "user",
+    reason: "desktop-local only migration summary behind requireUser",
   },
   "GET /api/mcp-enhancements": { access: "admin" },
   "GET /api/mcp-enhancements/:serverId": { access: "admin" },
@@ -962,6 +967,10 @@ export const ROUTE_ACCESS: Readonly<Record<string, RouteAccessEntry>> = {
     access: "user",
     reason:
       "per-environment authorization: paired user devices are scoped to actor; server-host access gated by canUseServerHost (local-agents-server-host.test.ts)",
+  },
+  "POST /api/local/migration/export-model": {
+    access: "user",
+    reason: "desktop-local only model secret export behind requireUser and confirmTransferSecrets",
   },
   "POST /api/me/onboarding": { access: "user" },
   "POST /api/media-models/test/image": { access: "user" },

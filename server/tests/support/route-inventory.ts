@@ -73,6 +73,7 @@ import { createImService } from "../../src/im/service";
 import { createLinkPreviews } from "../../src/link-preview/service";
 import { createLivePanelService } from "../../src/live-panels/service";
 import { createLocalAgentService } from "../../src/local-agents/service";
+import { createLocalMigrationRoutes } from "../../src/local-migration";
 import { createMemoryNotes } from "../../src/memory-notes/service";
 import { createOpsBudgetRoutes } from "../../src/ops-budget";
 import { createOpsHealthRoutes } from "../../src/ops-health";
@@ -593,6 +594,36 @@ export async function buildInventoryApp(
           "/api/federation",
           createFederationRoutes(
             depsOf({ service: federationService, requireUser }),
+          ),
+        ],
+        [
+          "/api/local/migration",
+          createLocalMigrationRoutes(
+            depsOf({
+              listBots: async () => [],
+              countSkills: async () => 0,
+              countMemories: async () => 0,
+              countSchedules: async () => 0,
+              modelSettings: {
+                get: async () => ({
+                  provider: "openai" as const,
+                  model: "gpt-4o",
+                  baseUrl: "https://api.openai.com/v1",
+                  useApiKey: true,
+                  hasApiKey: false,
+                  source: "environment" as const,
+                }),
+                resolve: async () => ({
+                  provider: "openai" as const,
+                  model: "gpt-4o",
+                  baseUrl: "https://api.openai.com/v1",
+                  useApiKey: true,
+                  apiKey: null,
+                }),
+              },
+              readUserInstructions: async () => null,
+            }),
+            requireUser,
           ),
         ],
       ],

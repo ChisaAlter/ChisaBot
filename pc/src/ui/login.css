@@ -1,4 +1,4 @@
-/* 本机登录页（login.html）。只用 skyglass-tokens.css 的令牌和 ui.css 的组件；亮色 / 暗色都由令牌切换。 */
+/* 本机启动器与云端登录页（login.html）。只用 skyglass-tokens.css 与 chrome.css 令牌和 ui.css 组件。 */
 /* 滚动放在 .login 里而不是视口上：视口滚动条画在 body 的圆角裁切之外（透明窗口里会在窗口右缘外露出一条，§91.2）。 */
 body.login-page { overflow: hidden; }
 .login {
@@ -7,18 +7,14 @@ body.login-page { overflow: hidden; }
   display: flex; flex-direction: column; align-items: center; justify-content: safe center;
   padding: 0;
 }
-/* 卡片铺满窗口：窗沿那道细线（chrome.css body::after）就是唯一的边，不再「卡片外再套一圈天空框」。
-   .win-bar 拖动带和窗口按钮是透明浮层，直接压在卡面上（顶部留白让出来）。卡片没有自己的边，
-   圆角由 body 的 clip-path 裁出来。 */
 .login-card {
   width: 100%; max-width: none; flex: 1; min-height: 100%;
-  padding: 52px 28px 52px; display: flex; flex-direction: column; align-items: center; justify-content: safe center;
+  padding: 50px 28px 48px; display: flex; flex-direction: column; align-items: center; justify-content: safe center;
   border-radius: 0;
 }
 .login-card.auth-card { border: 0; }
 
-/* 标志：品牌头像（logo.png，由 assets/brand/generate.mjs 生成；PC / Android 同一份文件）。
-   发带红细环点缀，只用在品牌位置（DESIGN.md §28）。 */
+/* 标志：品牌头像（logo.png）+ 发带红细环点缀（DESIGN.md §28）。 */
 .mark {
   width: 64px; height: 64px; border-radius: 50%; overflow: hidden; flex: none;
   box-shadow: 0 0 0 2px rgba(255, 255, 255, .9), 0 0 0 4px rgba(212, 32, 44, .32), var(--shadow-2);
@@ -30,13 +26,102 @@ body.login-page { overflow: hidden; }
 
 /* 顶部提示（会话过期 / 已退出 / 切换服务器）：就近、柔和，淡入 */
 .notice {
-  width: 100%; margin-top: 16px; padding: 10px 14px; border-radius: var(--r-md);
+  width: 100%; margin-top: 14px; padding: 10px 14px; border-radius: var(--r-md);
   font-size: var(--fs-13); line-height: 1.5; color: var(--ink-2);
   background: var(--accent-blue-soft); border: 1px solid color-mix(in oklch, var(--accent-blue) 22%, transparent);
   animation: enter var(--dur-2) var(--ease-out) both;
 }
 
-.fields { width: 100%; margin-top: 20px; display: flex; flex-direction: column; }
+/* ---------- 模式启动器 ---------- */
+.launcher {
+  width: 100%; margin-top: 20px; display: flex; flex-direction: column; gap: 10px;
+}
+.mode-card {
+  width: 100%; display: flex; align-items: flex-start; gap: 12px; padding: 14px 14px;
+  border-radius: var(--r-lg); border: 1px solid var(--stroke); background: var(--glass-2);
+  text-align: left; cursor: pointer; color: var(--ink-1);
+  transition: background-color var(--dur-1) var(--ease-out), border-color var(--dur-1) var(--ease-out), box-shadow var(--dur-1) var(--ease-out), translate var(--dur-1);
+}
+.mode-card:hover { background: var(--glass-3); border-color: var(--line-strong); }
+.mode-card:active { translate: 0 1px; }
+.mode-card:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--focus); }
+.mode-card:disabled { opacity: .6; pointer-events: none; }
+.mode-card.is-primary {
+  background: color-mix(in oklch, var(--accent-blue) 12%, var(--glass-2));
+  border-color: color-mix(in oklch, var(--accent-blue) 38%, transparent);
+  box-shadow: var(--shadow-1);
+}
+.mode-card.is-primary:hover {
+  background: color-mix(in oklch, var(--accent-blue) 18%, var(--glass-2));
+  border-color: color-mix(in oklch, var(--accent-blue) 52%, transparent);
+}
+.mode-card-ico {
+  width: 36px; height: 36px; border-radius: 10px; flex: none; display: grid; place-items: center;
+  background: var(--glass-1); border: 1px solid var(--line); color: var(--ink-2);
+}
+.mode-card.is-primary .mode-card-ico {
+  background: var(--accent-blue); border-color: transparent; color: #fff;
+}
+.mode-card-ico svg { width: 18px; height: 18px; }
+.mode-card-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.mode-card-head { display: flex; align-items: center; gap: 8px; }
+.mode-card-title { font-size: var(--fs-14); font-weight: 600; color: var(--ink-1); }
+.mode-pill {
+  display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: var(--r-pill);
+  font-size: 11px; font-weight: 600; color: var(--accent-blue); background: var(--accent-blue-soft);
+}
+.mode-card-desc { font-size: var(--fs-12); line-height: 1.45; color: var(--ink-3); }
+
+/* 本地服务启动进度条 */
+.local-progress {
+  padding: 12px 14px; border-radius: var(--r-md);
+  border: 1px solid var(--line); background: var(--glass-2);
+  display: flex; flex-direction: column; gap: 8px;
+}
+.local-progress-row { display: flex; align-items: center; gap: 8px; font-size: var(--fs-13); color: var(--ink-2); }
+.local-progress-bar {
+  width: 100%; height: 4px; border-radius: var(--r-pill); overflow: hidden; background: var(--line);
+}
+.local-progress-fill {
+  display: block; height: 100%; width: 35%; border-radius: var(--r-pill); background: var(--accent-blue);
+  transition: width var(--dur-3) var(--ease-out);
+}
+.local-progress-fill.is-migrating { width: 65%; }
+.local-progress-fill.is-ready { width: 100%; background: var(--success); }
+
+/* 已保存的环境快捷列表 */
+.saved-profiles {
+  margin-top: 8px; padding-top: 12px; border-top: 1px solid var(--line);
+  display: flex; flex-direction: column; gap: 8px;
+}
+.saved-profiles-head { font-size: var(--fs-12); font-weight: 500; color: var(--ink-3); }
+.saved-profiles-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+.saved-profile-row {
+  display: flex; align-items: center; gap: 8px; padding: 8px 10px;
+  border-radius: var(--r-md); border: 1px solid var(--line); background: var(--glass-2);
+}
+.saved-profile-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.saved-profile-name {
+  font-size: var(--fs-13); font-weight: 500; color: var(--ink-1);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.saved-profile-sub {
+  font-size: 11px; color: var(--ink-3);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+
+.back-link {
+  align-self: flex-start; display: inline-flex; align-items: center; gap: 4px;
+  margin-bottom: 12px; padding: 4px 8px 4px 4px; border: 0; border-radius: var(--r-pill);
+  background: transparent; color: var(--ink-3); font-size: var(--fs-13); cursor: pointer;
+  transition: color var(--dur-1), background-color var(--dur-1);
+}
+.back-link:hover { color: var(--ink-1); background: var(--glass-hover); }
+.back-link:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--focus); }
+.back-link svg { width: 16px; height: 16px; }
+
+/* ---------- 云端登录表单 ---------- */
+.fields { width: 100%; margin-top: 18px; display: flex; flex-direction: column; }
 .field + .field { margin-top: 14px; }
 
 /* 服务器地址 + 历史下拉 */
@@ -103,9 +188,8 @@ body.login-page { overflow: hidden; }
 .check-text small { margin-top: 2px; font-size: var(--fs-12); color: var(--ink-3); }
 
 .fields .alert { margin-top: 16px; line-height: 1.5; animation: enter var(--dur-2) var(--ease-out) both; }
-.fields .btn { margin-top: 20px; }
+.fields .btn { margin-top: 18px; }
 .step { min-height: 18px; margin: 10px 0 0; transition: opacity var(--dur-2) var(--ease-out); }
-/* 版本脚标钉在窗口底缘、浮在卡面上（卡片已铺满，没有天空带放它了）。 */
 .foot { position: fixed; left: 0; right: 0; bottom: 10px; margin: 0; opacity: .85; pointer-events: none; }
 
 @media (max-width: 440px) {
@@ -113,18 +197,18 @@ body.login-page { overflow: hidden; }
   .login-card { padding: 44px 20px 40px; }
 }
 
-/* 矮屏幕（1366×768 @125% 工作区只有 ~614px，登录窗贴着工作区，DESIGN.md §91.2）：收紧间距；还放不下时页面内滚动，
-   滚动条是细的半透明胶囊，不是系统那条带底槽的白色滚动条。 */
 .login::-webkit-scrollbar { width: 10px; }
 .login::-webkit-scrollbar-track { background: transparent; margin: 40px 0 8px; }
 .login::-webkit-scrollbar-thumb { border: 3px solid transparent; border-radius: 99px; background: rgba(17, 26, 43, 0.22) padding-box; }
 .dark .login::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.2) padding-box; }
 .login::-webkit-scrollbar-button { display: none; height: 0; }
 @media (max-height: 720px) {
-  .login-card { padding: 44px 24px 36px; }
+  .login-card { padding: 42px 24px 36px; }
   .mark { width: 52px; height: 52px; }
   .login-card .t-h1 { margin-top: 10px; font-size: 22px; }
-  .fields { margin-top: 14px; }
+  .launcher { margin-top: 14px; gap: 8px; }
+  .mode-card { padding: 11px 12px; }
+  .fields { margin-top: 12px; }
   .field + .field { margin-top: 10px; }
   .check { margin-top: 12px; }
   .fields .btn { margin-top: 14px; }

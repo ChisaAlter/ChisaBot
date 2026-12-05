@@ -3,3 +3,4 @@ dist/
 *.token
 src/sync/bin/
 src/web-bundle/
+build-stage/

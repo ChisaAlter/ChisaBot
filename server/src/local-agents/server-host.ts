@@ -24,15 +24,44 @@ type RuntimeInstance = {
   stopAll: () => void;
 };
 
-const { createAgentRuntime } = requireCjs(
-  "../../../pc/src/agent-runtime/index.js",
-) as {
-  createAgentRuntime: (options: {
-    send: (message: { type: string } & Record<string, unknown>) => boolean;
-    log?: (line: string) => void;
-    isPaused?: () => boolean;
-  }) => RuntimeInstance;
-};
+type CreateAgentRuntimeFn = (options: {
+  send: (message: { type: string } & Record<string, unknown>) => boolean;
+  log?: (line: string) => void;
+  isPaused?: () => boolean;
+}) => RuntimeInstance;
+
+let cachedCreateAgentRuntime: CreateAgentRuntimeFn | null | undefined;
+
+function loadCreateAgentRuntime(): CreateAgentRuntimeFn | null {
+  if (cachedCreateAgentRuntime !== undefined) {
+    return cachedCreateAgentRuntime;
+  }
+  try {
+    const mod = requireCjs("../../../pc/src/agent-runtime/index.js") as {
+      createAgentRuntime?: CreateAgentRuntimeFn;
+    };
+    cachedCreateAgentRuntime =
+      typeof mod.createAgentRuntime === "function"
+        ? mod.createAgentRuntime
+        : null;
+  } catch {
+    // Standalone desktop-local bundle does not ship a server-host copy of pc/src/agent-runtime
+    // because the Electron PC node already connects locally as the user's device.
+    cachedCreateAgentRuntime = null;
+  }
+  return cachedCreateAgentRuntime;
+}
+
+function createInertAgentRuntime(): RuntimeInstance {
+  return {
+    handle: () => false,
+    onOnline: () => {},
+    detect: async () => {},
+    detection: null,
+    running: 0,
+    stopAll: () => {},
+  };
+}
 
 export function parseEnvServerRoots(
   rawInput = readServerAgentRootsRaw(),
@@ -93,23 +122,26 @@ export function createServerAgentHost(options: {
   onMessage: (message: { type: string } & Record<string, unknown>) => void;
 }) {
   let paused = false;
-  const runtime = createAgentRuntime({
-    send: (message) => {
-      queueMicrotask(() => {
-        options.onMessage(message);
-      });
-      return true;
-    },
-    log: (line) => {
-      console.warn(
-        JSON.stringify({
-          type: "server-agent-host",
-          message: line.slice(0, 300),
-        }),
-      );
-    },
-    isPaused: () => paused,
-  });
+  const createAgentRuntime = loadCreateAgentRuntime();
+  const runtime = createAgentRuntime
+    ? createAgentRuntime({
+        send: (message) => {
+          queueMicrotask(() => {
+            options.onMessage(message);
+          });
+          return true;
+        },
+        log: (line) => {
+          console.warn(
+            JSON.stringify({
+              type: "server-agent-host",
+              message: line.slice(0, 300),
+            }),
+          );
+        },
+        isPaused: () => paused,
+      })
+    : createInertAgentRuntime();
 
   return {
     id: SERVER_ENVIRONMENT_ID,

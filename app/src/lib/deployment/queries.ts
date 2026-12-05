@@ -10,6 +10,12 @@ import { client } from "@/lib/client";
  */
 export type DeploymentCapabilities = {
   mode?: "local";
+  /** 部署运行模式：桌面端本地嵌入式服务端 (`desktop-local`) 或标准服务端 (`server`，默认)。 */
+  deploymentMode?: "desktop-local" | "server";
+  /** 当前部署是否启用了云端浏览器容器 (`agent-computer`)。 */
+  computerAvailable?: boolean;
+  /** 当前部署是否支持服务端在线系统更新 (`updaterDir`)。 */
+  updaterAvailable?: boolean;
   durableHistory?: boolean;
   learning?: boolean;
   /**
@@ -61,6 +67,9 @@ export function deploymentCapabilitiesQueryOptions() {
         })
       ).json()) as {
         mode?: "local";
+        deploymentMode?: "desktop-local" | "server";
+        computerAvailable?: boolean;
+        updaterAvailable?: boolean;
         durableHistory?: boolean;
         learning?: boolean;
         generativeUi?: boolean;
@@ -71,6 +80,14 @@ export function deploymentCapabilitiesQueryOptions() {
 
       return {
         mode: body.mode === "local" ? "local" : undefined,
+        deploymentMode:
+          body.deploymentMode === "desktop-local" ? "desktop-local" : "server",
+        ...(typeof body.computerAvailable === "boolean"
+          ? { computerAvailable: body.computerAvailable }
+          : {}),
+        ...(typeof body.updaterAvailable === "boolean"
+          ? { updaterAvailable: body.updaterAvailable }
+          : {}),
         durableHistory: body.durableHistory === true,
         learning:
           typeof body.learning === "boolean" ? body.learning : undefined,

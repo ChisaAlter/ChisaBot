@@ -1,12 +1,11 @@
 import type { Message } from "@ag-ui/client";
-import { drizzle } from "drizzle-orm/bun-sql";
 import { attachmentIdsIn } from "../channels/attachment-parts";
 import {
   loadAttachmentForTurn,
   recordAttachmentsSent,
 } from "../channels/attachments";
 import type { Database } from "../db/client";
-import * as schema from "../db/schema";
+import { wrapSqlClientAsDrizzle } from "../db/tx-drizzle";
 
 type InboxContext = { skillIds: string[]; skillInstructions: string[] };
 type WithContext = Message & {
@@ -75,7 +74,7 @@ export async function retainInboxAttachments(
 ) {
   const ids = attachmentIdsIn(message.content);
   if (!ids.length) return;
-  const database = drizzle({ client, schema });
+  const database = wrapSqlClientAsDrizzle(client);
   const channelIds: string[] = [];
   for (const id of ids) {
     if (id.startsWith("cf:")) {

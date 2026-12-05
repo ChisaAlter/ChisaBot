@@ -1,7 +1,8 @@
+import { readFile, realpath, stat } from "node:fs/promises";
+import { extname, isAbsolute, join, relative, resolve } from "node:path";
 import type { Hono as HonoApp, MiddlewareHandler } from "hono";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { serveStatic } from "hono/bun";
 import { compress } from "hono/compress";
 import { MAX_IMAGE_BYTES } from "../../shared/attachments";
 import {
@@ -91,6 +92,10 @@ import { createTranscriptionProvider } from "./dictation/provider";
 import { createDictationRoutes } from "./dictation/routes";
 import { markEventStreamUnbuffered } from "./event-stream-headers";
 import type { LocalConversationBackend } from "./local-conversations";
+import {
+  createLocalMigrationRoutes,
+  type LocalMigrationDeps,
+} from "./local-migration";
 import { MAGPIE_MOUNT, type MagpieService } from "./magpie";
 import { ModelCatalogError, type ModelCatalogService } from "./model-catalog";
 import { withModelConnectionScope } from "./model-connection-context";
@@ -439,6 +444,7 @@ export function createApp(
       isReady: () => Promise<boolean>;
       transcribe: (file: File, signal: AbortSignal) => Promise<string>;
     };
+    localMigration?: LocalMigrationDeps;
   } = {},
 ) {
   const app = new Hono<{ Variables: AppVariables }>();
@@ -486,7 +492,9 @@ export function createApp(
     // gatewayIdentity：登录网关据此确认应用认得签名身份（CB-040）；旧版本没有这个字段，网关就不放朋友账号进来。
     return context.json({
       ...versionPayload(readRunningBuild()),
-      ...(options.singleUserGuard ? { gatewayIdentity: true } : {}),
+      ...(options.singleUserGuard && !config.desktopLocal
+        ? { gatewayIdentity: true }
+        : {}),
     });
   });
   // Projected, never the raw config object: this endpoint is reachable before sign-in, so only
@@ -498,6 +506,9 @@ export function createApp(
     context.header("Cache-Control", "no-store");
     return context.json({
       mode: config.runtime.mode,
+      deploymentMode: config.desktopLocal ? "desktop-local" : "server",
+      computerAvailable: Boolean(config.computer),
+      updaterAvailable: !config.desktopLocal && Boolean(config.updaterDir),
       durableHistory: config.runtime.durableHistory,
       learning: false,
       /*
@@ -1964,12 +1975,57 @@ export function createApp(
    * Absent in development: Vite serves the app and proxies `/api` here, so `APP_DIST_DIR` is unset
    * and none of this mounts.
    */
+  if (config.desktopLocal && options.localMigration) {
+    app.route(
+      "/api/local/migration",
+      createLocalMigrationRoutes(options.localMigration, requireUser),
+    );
+  }
+
   for (const [path, routes] of options.extraRoutes?.({ requireUser }) ?? []) {
     app.route(path, routes);
   }
 
   if (config.appDistDir) {
     const root = config.appDistDir;
+    const resolvedRoot = resolve(root);
+    let realRootPromise: Promise<string | null> | undefined;
+    const resolveRealRoot = () => {
+      if (!realRootPromise) {
+        realRootPromise = realpath(resolvedRoot).catch(() => null);
+      }
+      return realRootPromise;
+    };
+    const staticMimeTypes: Record<string, string> = {
+      ".html": "text/html; charset=utf-8",
+      ".js": "text/javascript; charset=utf-8",
+      ".mjs": "text/javascript; charset=utf-8",
+      ".cjs": "text/javascript; charset=utf-8",
+      ".css": "text/css; charset=utf-8",
+      ".json": "application/json; charset=utf-8",
+      ".webmanifest": "application/manifest+json; charset=utf-8",
+      ".svg": "image/svg+xml",
+      ".png": "image/png",
+      ".jpg": "image/jpeg",
+      ".jpeg": "image/jpeg",
+      ".webp": "image/webp",
+      ".gif": "image/gif",
+      ".ico": "image/x-icon",
+      ".woff": "font/woff",
+      ".woff2": "font/woff2",
+      ".ttf": "font/ttf",
+      ".otf": "font/otf",
+      ".wasm": "application/wasm",
+      ".map": "application/json; charset=utf-8",
+      ".txt": "text/plain; charset=utf-8",
+      ".xml": "application/xml; charset=utf-8",
+      ".mp3": "audio/mpeg",
+      ".wav": "audio/wav",
+      ".ogg": "audio/ogg",
+      ".mp4": "video/mp4",
+      ".webm": "video/webm",
+      ".pdf": "application/pdf",
+    };
     // 应用页面的 CSP（先 Report-Only，见 shared/content-security-policy.ts）；/p/ 等自带 CSP 的路由在上面就已经答完了。
     const appCsp = createAppCspReader(`${root}/index.html`);
     /*
@@ -2000,7 +2056,66 @@ export function createApp(
       )
         context.res.headers.set("Cache-Control", "no-cache");
     });
-    app.use("/*", serveStatic({ root }));
+    app.use("/*", async (context, next) => {
+      const method = context.req.method;
+      if (method !== "GET" && method !== "HEAD") return next();
+      const rawPath = context.req.path;
+      if (rawPath === "/api" || rawPath.startsWith("/api/")) return next();
+      let decodedPath: string;
+      try {
+        decodedPath = decodeURIComponent(rawPath);
+      } catch {
+        return context.notFound();
+      }
+      if (decodedPath.includes("\0") || decodedPath.includes("\\")) {
+        return context.notFound();
+      }
+      const relativeTarget = decodedPath.replace(/^\/+/, "");
+      const candidate = resolve(resolvedRoot, relativeTarget);
+      const rel = relative(resolvedRoot, candidate);
+      if (rel.startsWith("..") || isAbsolute(rel)) {
+        return context.notFound();
+      }
+      let filePath = candidate;
+      let info = await stat(filePath).catch(() => null);
+      if (info?.isDirectory()) {
+        filePath = join(filePath, "index.html");
+        info = await stat(filePath).catch(() => null);
+      }
+      if (!info?.isFile()) {
+        return next();
+      }
+      const realRoot = await resolveRealRoot();
+      const realFile = await realpath(filePath).catch(() => null);
+      if (!realRoot || !realFile) {
+        return context.notFound();
+      }
+      const realRel = relative(realRoot, realFile);
+      if (realRel.startsWith("..") || isAbsolute(realRel)) {
+        return context.notFound();
+      }
+      const contentType =
+        staticMimeTypes[extname(filePath).toLowerCase()] ??
+        "application/octet-stream";
+      if (method === "HEAD") {
+        return new Response(null, {
+          status: 200,
+          headers: {
+            "content-type": contentType,
+            "content-length": String(info.size),
+          },
+        });
+      }
+      const body = await readFile(realFile).catch(() => null);
+      if (!body) return context.notFound();
+      return new Response(body, {
+        status: 200,
+        headers: {
+          "content-type": contentType,
+          "content-length": String(body.byteLength),
+        },
+      });
+    });
     /*
      * A single-page app owns its routing, so a path with no file behind it is not missing: it is a
      * route the browser resolves once index.html has loaded. Without this, every deep link and every
@@ -2017,9 +2132,11 @@ export function createApp(
       // 缺失的打包文件不是前端路由：回 404。以前回 index.html，部署后旧页面加载旧分包时把 HTML 当 JS，
       // 整页报错（2026-10-13「模型设置崩了」）；404 让前端识别成「分包过期」并自动刷新（app/src/lib/stale-chunk.ts）。
       if (context.req.path.startsWith("/assets/")) return context.notFound();
-      const index = Bun.file(`${root}/index.html`);
-      if (!(await index.exists())) return context.notFound();
-      return new Response(index, {
+      const indexBytes = await readFile(join(resolvedRoot, "index.html")).catch(
+        () => null,
+      );
+      if (!indexBytes) return context.notFound();
+      return new Response(indexBytes, {
         headers: {
           "content-type": "text/html; charset=utf-8",
           "cache-control": "no-cache",

@@ -1,4 +1,5 @@
 import type { MiddlewareHandler } from "hono";
+import { fastHash36 } from "./runtime/compat";
 
 /**
  * 线程消息的增量读取：GET /api/conversations/threads/:id/messages?since=<version>&cursor=<cursor>。
@@ -60,7 +61,7 @@ export function sliceTailMessages(
 }
 
 function hashText(text: string): string {
-  return Bun.hash(text).toString(36);
+  return fastHash36(text);
 }
 
 /** prefix[k] 是前 k 条消息的指纹；prefix[0] 是空前缀。 */
@@ -274,7 +275,7 @@ export const threadMessagesDelta: MiddlewareHandler = async (context, next) => {
     !since && !cursor && before === null
       ? parseTailLimit(url.searchParams.get("tail"))
       : null;
-  const key = `${Bun.hash(raw).toString(36)}.${raw.length}`;
+  const key = `${fastHash36(raw)}.${raw.length}`;
   if (tail !== null) {
     const tailKey = `${key}:from:${from ?? ""}:${tail}`;
     const cachedTail = knownTail.get(tailKey);

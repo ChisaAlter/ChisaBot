@@ -1,4 +1,3 @@
-import postgres from "postgres";
 import {
   type AccountSignalEvent,
   type AccountSignalKind,
@@ -6,6 +5,10 @@ import {
   toAccountSignalEvent,
 } from "../../../shared/channel-signals";
 import type { ReplyNotificationEvent } from "../../../shared/notifications";
+import {
+  createPostgresNotificationDriver,
+  type DatabaseNotificationDriver,
+} from "../db/listener";
 import {
   liveConnections,
   type LiveDisconnectKind,
@@ -264,8 +267,10 @@ export function dispatchChannelActivityPayload(
 export async function startChannelActivityListener(
   databaseUrl: string,
   hub: ChannelEventHub,
+  options: { notificationDriver?: DatabaseNotificationDriver } = {},
 ): Promise<ChannelActivityListener> {
-  const connection = postgres(databaseUrl, { max: 1 });
+  const driver =
+    options.notificationDriver ?? createPostgresNotificationDriver(databaseUrl);
 
   /*
    * `onlisten` fires on every establish, reconnects included — the same hook `policy-listener.ts`
@@ -285,7 +290,7 @@ export async function startChannelActivityListener(
     hub.resyncAll();
   };
 
-  await connection.listen(
+  const subscription = await driver.listen(
     CHANNEL_ACTIVITY_TOPIC,
     (payload) => {
       try {
@@ -300,7 +305,7 @@ export async function startChannelActivityListener(
 
   return {
     stop: async () => {
-      await connection.end();
+      await subscription.stop();
     },
   };
 }

@@ -15,10 +15,12 @@
     "dist:mac": "node scripts/shell-fingerprint.js --write && electron-builder --mac dmg zip --arm64 --x64 && node scripts/shell-fingerprint.js --stamp dist/latest-mac.yml",
     "dist:dir": "node scripts/shell-fingerprint.js --write && electron-builder --win dir --x64",
     "fingerprint": "node scripts/shell-fingerprint.js --write",
-    "stage:web": "node scripts/stage-web-bundle.js"
+    "stage:web": "node scripts/stage-web-bundle.js",
+    "stage:server": "node scripts/stage-local-server.js"
   },
   "dependencies": {
     "electron-updater": "6.8.11",
+    "ssh2": "^1.17.0",
     "ws": "8.23.1"
   },
   "devDependencies": {
@@ -46,6 +48,10 @@
         "filter": [
           "*.ico"
         ]
+      },
+      {
+        "from": "build-stage/local-server",
+        "to": "local-server"
       }
     ],
     "win": {

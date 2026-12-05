@@ -451,7 +451,10 @@ test("build/icon.ico: 256→16 降序、小尺寸 32 位 BMP 含掩码、大尺�
   assert.notStrictEqual(names[0], "chisabot-810490cc1a52.ico", "必须避开旧版触发左上角 16×16 脏缓存的路径哈希");
   assert.ok(fs.readFileSync(path.join(PC, "build", "icons", names[0])).equals(ico));
   const pkg = JSON.parse(fs.readFileSync(path.join(PC, "package.json"), "utf8"));
-  assert.deepStrictEqual(pkg.build.extraResources, [{ from: "build/icons", to: "icons", filter: ["*.ico"] }]);
+  assert.deepStrictEqual(pkg.build.extraResources, [
+    { from: "build/icons", to: "icons", filter: ["*.ico"] },
+    { from: "build-stage/local-server", to: "local-server" },
+  ]);
   assert.strictEqual(pkg.build.win.icon, "build/icon.ico");
 });
 

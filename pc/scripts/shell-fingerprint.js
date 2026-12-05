@@ -104,7 +104,7 @@ function walkClientFiles(dir, prefix, out, { skipTestFiles = false, skipRel = nu
   if (!fs.existsSync(dir)) return;
   for (const entry of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
     const rel = `${prefix}/${entry.name}`;
-    if (rel === "src/web-bundle") continue;
+    if (rel === "src/web-bundle" || entry.name === "build-stage") continue;
     if (skipRel?.has(rel)) continue;
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {

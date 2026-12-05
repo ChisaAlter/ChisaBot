@@ -47,6 +47,7 @@ import { Route as AuthedSettingsAgentProvidersRouteImport } from './routes/_auth
 import { Route as AuthedSettingsApprovalsRouteImport } from './routes/_authed/settings/approvals'
 import { Route as AuthedSettingsComponentsGalleryRouteImport } from './routes/_authed/settings/components-gallery'
 import { Route as AuthedSettingsComposerRouteImport } from './routes/_authed/settings/composer'
+import { Route as AuthedSettingsConnectionRouteImport } from './routes/_authed/settings/connection'
 import { Route as AuthedSettingsImRouteImport } from './routes/_authed/settings/im'
 import { Route as AuthedSettingsMediaRouteImport } from './routes/_authed/settings/media'
 import { Route as AuthedSettingsMemoryRouteImport } from './routes/_authed/settings/memory'
@@ -277,6 +278,12 @@ const AuthedSettingsComposerRoute = AuthedSettingsComposerRouteImport.update({
   path: '/composer',
   getParentRoute: () => AuthedSettingsRouteRoute,
 } as any)
+const AuthedSettingsConnectionRoute =
+  AuthedSettingsConnectionRouteImport.update({
+    id: '/connection',
+    path: '/connection',
+    getParentRoute: () => AuthedSettingsRouteRoute,
+  } as any)
 const AuthedSettingsImRoute = AuthedSettingsImRouteImport.update({
   id: '/im',
   path: '/im',
@@ -512,6 +519,7 @@ export interface FileRoutesByFullPath {
   '/settings/approvals': typeof AuthedSettingsApprovalsRoute
   '/settings/components-gallery': typeof AuthedSettingsComponentsGalleryRoute
   '/settings/composer': typeof AuthedSettingsComposerRoute
+  '/settings/connection': typeof AuthedSettingsConnectionRoute
   '/settings/im': typeof AuthedSettingsImRoute
   '/settings/media': typeof AuthedSettingsMediaRoute
   '/settings/memory': typeof AuthedSettingsMemoryRoute
@@ -585,6 +593,7 @@ export interface FileRoutesByTo {
   '/settings/approvals': typeof AuthedSettingsApprovalsRoute
   '/settings/components-gallery': typeof AuthedSettingsComponentsGalleryRoute
   '/settings/composer': typeof AuthedSettingsComposerRoute
+  '/settings/connection': typeof AuthedSettingsConnectionRoute
   '/settings/im': typeof AuthedSettingsImRoute
   '/settings/media': typeof AuthedSettingsMediaRoute
   '/settings/memory': typeof AuthedSettingsMemoryRoute
@@ -662,6 +671,7 @@ export interface FileRoutesById {
   '/_authed/settings/approvals': typeof AuthedSettingsApprovalsRoute
   '/_authed/settings/components-gallery': typeof AuthedSettingsComponentsGalleryRoute
   '/_authed/settings/composer': typeof AuthedSettingsComposerRoute
+  '/_authed/settings/connection': typeof AuthedSettingsConnectionRoute
   '/_authed/settings/im': typeof AuthedSettingsImRoute
   '/_authed/settings/media': typeof AuthedSettingsMediaRoute
   '/_authed/settings/memory': typeof AuthedSettingsMemoryRoute
@@ -740,6 +750,7 @@ export interface FileRouteTypes {
     | '/settings/approvals'
     | '/settings/components-gallery'
     | '/settings/composer'
+    | '/settings/connection'
     | '/settings/im'
     | '/settings/media'
     | '/settings/memory'
@@ -813,6 +824,7 @@ export interface FileRouteTypes {
     | '/settings/approvals'
     | '/settings/components-gallery'
     | '/settings/composer'
+    | '/settings/connection'
     | '/settings/im'
     | '/settings/media'
     | '/settings/memory'
@@ -889,6 +901,7 @@ export interface FileRouteTypes {
     | '/_authed/settings/approvals'
     | '/_authed/settings/components-gallery'
     | '/_authed/settings/composer'
+    | '/_authed/settings/connection'
     | '/_authed/settings/im'
     | '/_authed/settings/media'
     | '/_authed/settings/memory'
@@ -1202,6 +1215,13 @@ declare module '@tanstack/react-router' {
       path: '/composer'
       fullPath: '/settings/composer'
       preLoaderRoute: typeof AuthedSettingsComposerRouteImport
+      parentRoute: typeof AuthedSettingsRouteRoute
+    }
+    '/_authed/settings/connection': {
+      id: '/_authed/settings/connection'
+      path: '/connection'
+      fullPath: '/settings/connection'
+      preLoaderRoute: typeof AuthedSettingsConnectionRouteImport
       parentRoute: typeof AuthedSettingsRouteRoute
     }
     '/_authed/settings/im': {
@@ -1532,6 +1552,7 @@ interface AuthedSettingsRouteRouteChildren {
   AuthedSettingsApprovalsRoute: typeof AuthedSettingsApprovalsRoute
   AuthedSettingsComponentsGalleryRoute: typeof AuthedSettingsComponentsGalleryRoute
   AuthedSettingsComposerRoute: typeof AuthedSettingsComposerRoute
+  AuthedSettingsConnectionRoute: typeof AuthedSettingsConnectionRoute
   AuthedSettingsImRoute: typeof AuthedSettingsImRoute
   AuthedSettingsMediaRoute: typeof AuthedSettingsMediaRoute
   AuthedSettingsMemoryRoute: typeof AuthedSettingsMemoryRoute
@@ -1555,6 +1576,7 @@ const AuthedSettingsRouteRouteChildren: AuthedSettingsRouteRouteChildren = {
   AuthedSettingsApprovalsRoute: AuthedSettingsApprovalsRoute,
   AuthedSettingsComponentsGalleryRoute: AuthedSettingsComponentsGalleryRoute,
   AuthedSettingsComposerRoute: AuthedSettingsComposerRoute,
+  AuthedSettingsConnectionRoute: AuthedSettingsConnectionRoute,
   AuthedSettingsImRoute: AuthedSettingsImRoute,
   AuthedSettingsMediaRoute: AuthedSettingsMediaRoute,
   AuthedSettingsMemoryRoute: AuthedSettingsMemoryRoute,

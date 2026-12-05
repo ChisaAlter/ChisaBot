@@ -120,6 +120,36 @@ if (isLocalPage) {
         browserProfiles: () => ipcRenderer.invoke("pc:browser-profiles"),
         securityAudit: () => ipcRenderer.invoke("pc:security-audit"),
         hardenPermissions: () => ipcRenderer.invoke("pc:harden-permissions"),
+        listProfiles: () => ipcRenderer.invoke("pc:profiles-list"),
+        switchProfile: (profileId) =>
+          ipcRenderer.invoke("pc:profiles-switch", {
+            profileId: typeof profileId === "string" ? profileId : "",
+          }),
+        deleteProfile: (profileId) =>
+          ipcRenderer.invoke("pc:profiles-delete", {
+            profileId: typeof profileId === "string" ? profileId : "",
+          }),
+        openLauncher: (mode) =>
+          ipcRenderer.invoke("pc:open-launcher", {
+            mode: typeof mode === "string" ? mode : undefined,
+          }),
+        openVpsWizard: (opts) =>
+          ipcRenderer.invoke("pc:open-vps-wizard", {
+            fromLocal: opts?.fromLocal === true,
+          }),
+        openLocalDataDir: () => ipcRenderer.invoke("pc:open-local-data-dir"),
+        migrationSummary: () => ipcRenderer.invoke("pc:migration-summary"),
+        runMigration: (input) =>
+          ipcRenderer.invoke("pc:migration-run", {
+            targetProfileId:
+              typeof input?.targetProfileId === "string"
+                ? input.targetProfileId
+                : "",
+            selection:
+              input?.selection && typeof input.selection === "object"
+                ? input.selection
+                : {},
+          }),
         onDeepLink(callback) {
           const listener = (_event, link) => callback(link);
           ipcRenderer.on("pc:deep-link", listener);
@@ -133,7 +163,14 @@ if (isLocalPage) {
         onUpdateProgress(callback) {
           const listener = (_event, payload) => callback(payload);
           ipcRenderer.on("pc:update-progress", listener);
-          return () => ipcRenderer.removeListener("pc:update-progress", listener);
+          return () =>
+            ipcRenderer.removeListener("pc:update-progress", listener);
+        },
+        onMigrationProgress(callback) {
+          const listener = (_event, payload) => callback(payload);
+          ipcRenderer.on("pc:migration-progress", listener);
+          return () =>
+            ipcRenderer.removeListener("pc:migration-progress", listener);
         },
       });
       contextBridge.exposeInMainWorld("chisabotVoiceAudio", {

@@ -5,6 +5,8 @@ import {
   IconBrandGithub,
   IconCheck,
   IconCloudDownload,
+  IconCloudUpload,
+  IconDeviceDesktop,
   IconGitCommit,
   IconHammer,
   IconHistory,
@@ -16,8 +18,8 @@ import {
   IconX,
 } from "@tabler/icons-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { useState } from "react";
-import { useElementSync } from "@/hooks";
 import {
   PageRows,
   PageSection,
@@ -40,6 +42,7 @@ import {
   ItemActions,
   ItemContent,
   ItemDescription,
+  ItemMedia,
   ItemTitle,
 } from "@/components/ui/item";
 import { Separator } from "@/components/ui/separator";
@@ -50,12 +53,14 @@ import {
   StatTile,
 } from "@/components/ui/skyglass";
 import { toast } from "@/components/ui/toast";
+import { useElementSync } from "@/hooks";
 import { type AdminSmokeResult, runAdminSmoke } from "@/lib/admin-smoke";
 import { currentUserQueryOptions } from "@/lib/auth/queries";
 import {
   setToolActivityVisible,
   useToolActivityVisible,
 } from "@/lib/chat/tool-activity";
+import { deploymentCapabilitiesQueryOptions } from "@/lib/deployment/queries";
 import { runtimeKernelQueryOptions } from "@/lib/runtime-kernel";
 import {
   durationText,
@@ -132,15 +137,20 @@ function sourceText(data: SystemUpdateOverview) {
  * 设置 → 版本与更新（兼承接旧路由 /admin/system-update，docs/online-update.md）。
  *
  * - 全员可见：客户端与服务端版本号、桌面端自动更新与一键检查/安装、端侧诊断日志；
- * - 管理员额外可见：服务端系统更新（一键更新/完整构建/回滚）、推送桌面端更新、Magpie 网关、执行内核与自检调试。
+ * - 管理员额外可见：服务端系统更新（一键更新/完整构建/回滚）、推送桌面端更新、Magpie 网关、执行内核与自检调试；
+ * - 桌面本地模式：保留桌面端更新与端侧诊断日志，云端服务端系统更新区收敛为本地模式提示卡。
  */
 export function UpdatesScreen() {
   const { data: user } = useQuery(currentUserQueryOptions());
+  const capabilities = useQuery(deploymentCapabilitiesQueryOptions());
   const isAdmin = user?.role === "admin";
+  const isDesktopLocal = capabilities.data?.deploymentMode === "desktop-local";
+  const showCloudServerUpdate =
+    isAdmin && !capabilities.isPending && !isDesktopLocal;
   const queryClient = useQueryClient();
   const overview = useQuery({
     ...systemUpdateQueryOptions(),
-    enabled: isAdmin,
+    enabled: showCloudServerUpdate,
   });
   const data = overview.data;
 
@@ -172,7 +182,9 @@ export function UpdatesScreen() {
       const result = await pushDesktopUpdateCheck();
       const ver = result.version ? ` v${result.version}` : "";
       if (result.totalOnline === 0) {
-        toast.info(`当前没有在线的桌面端${ver ? `（已记录最新${ver}）` : ""}。`);
+        toast.info(
+          `当前没有在线的桌面端${ver ? `（已记录最新${ver}）` : ""}。`,
+        );
         return;
       }
       if (result.notified > 0) {
@@ -191,7 +203,7 @@ export function UpdatesScreen() {
   return (
     <PageShell
       action={
-        isAdmin ? (
+        showCloudServerUpdate ? (
           <div className="flex flex-wrap items-center gap-2">
             <Button
               feedback={{
@@ -226,15 +238,50 @@ export function UpdatesScreen() {
         ) : undefined
       }
       description={
-        isAdmin
-          ? "统一管理桌面端与服务端版本：查看版本号、检查安装桌面端更新，以及对服务端执行一键升级、回滚与自检。"
-          : "查看当前客户端与服务端版本、管理桌面端自动更新，并导出本机诊断日志。"
+        isDesktopLocal
+          ? "当前运行在桌面本地模式，客户端与内置本地服务会通过 PC 桌面端更新程序统一升级，并支持导出本机诊断日志。"
+          : isAdmin
+            ? "统一管理桌面端与服务端版本：查看版本号、检查安装桌面端更新，以及对服务端执行一键升级、回滚与自检。"
+            : "查看当前客户端与服务端版本、管理桌面端自动更新，并导出本机诊断日志。"
       }
       title="版本与更新"
     >
       <ClientUpdateSection />
-      {isAdmin ? (
-        overview.isPending ? (
+      {isDesktopLocal ? (
+        <PageSection title="服务端系统更新">
+          <PageRows>
+            <Item data-testid="system-update-local-notice" size="sm">
+              <ItemMedia variant="icon">
+                <IconDeviceDesktop className="size-4" />
+              </ItemMedia>
+              <ItemContent>
+                <ItemTitle>
+                  <span>{"此功能仅适用于云端 VPS 部署"}</span>
+                  <StatusPill dot tone="ok">
+                    {"本地模式"}
+                  </StatusPill>
+                </ItemTitle>
+                <ItemDescription className="line-clamp-none">
+                  {
+                    "服务端在线升级、完整构建与回滚仅面向云端 VPS 部署。在桌面本地模式下，请通过上方 PC 桌面端更新程序同步获取最新客户端与内置服务。如需独立云端服务端，可一键部署 VPS。"
+                  }
+                </ItemDescription>
+              </ItemContent>
+              <ItemActions>
+                <Button
+                  nativeButton={false}
+                  render={<Link to="/settings/connection" />}
+                  size="sm"
+                >
+                  <IconCloudUpload />
+                  {"部署到 VPS"}
+                </Button>
+              </ItemActions>
+            </Item>
+          </PageRows>
+        </PageSection>
+      ) : isAdmin ? (
+        capabilities.isPending || overview.isPending ? (
           <PageSkeleton rows={4} tall />
         ) : !data ? (
           <ErrorCard
@@ -256,7 +303,7 @@ export function UpdatesScreen() {
           <Overview data={data} />
         )
       ) : null}
-      {isAdmin ? <DebugSection /> : null}
+      {isAdmin && !capabilities.isPending ? <DebugSection /> : null}
       <DiagnosticsExportSection />
     </PageShell>
   );
@@ -655,11 +702,7 @@ function KernelSection() {
           : "DSH 未连接"
         : "内置循环";
   const tone: StatusTone =
-    kernel.isError || !data || !dshMode
-      ? "neutral"
-      : connected
-        ? "ok"
-        : "warn";
+    kernel.isError || !data || !dshMode ? "neutral" : connected ? "ok" : "warn";
   const details = kernel.isError
     ? "无法读取执行内核状态：需要管理员权限，或服务器暂时没有回应。"
     : !data
@@ -725,7 +768,11 @@ function SmokeSection() {
         <SettingsRow
           actions={
             <Button
-              feedback={{ pending: "自检中…", success: "通过", error: "未通过" }}
+              feedback={{
+                pending: "自检中…",
+                success: "通过",
+                error: "未通过",
+              }}
               onClick={() => void smoke.run()}
               size="sm"
               state={smoke.state}

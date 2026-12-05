@@ -18,6 +18,10 @@ const {
 
 const AUDIT_MAX_BYTES = 2 * 1024 * 1024;
 const AUDIT_KEEP_LINES = 2000;
+const DEFAULT_LOCAL_PORT = 18431;
+const DEFAULT_TUNNEL_PORT_START = 18501;
+const DEFAULT_TUNNEL_PORT_END = 18599;
+const VALID_PROFILE_KINDS = new Set(["local", "cloud-https", "cloud-ssh"]);
 
 const DEFAULTS = {
   serverUrl: "",
@@ -30,6 +34,16 @@ const DEFAULTS = {
   deviceName: "",
   tokenEnc: "",
   tokenPlain: "",
+  /** 当前激活的运行环境 ID：""（首次启动未选择）| "local" | "vps:<id>"。 */
+  activeProfileId: "",
+  /** 本机内置服务端配置（端口偏好 + 256-bit 主加密密钥，优先 safeStorage 密文存储）。 */
+  localServer: {
+    preferredPort: DEFAULT_LOCAL_PORT,
+    encryptionKeyEnc: "",
+    encryptionKeyPlain: "",
+  },
+  /** 多环境配置列表（本地模式 + 多个云端 HTTPS / SSH 隧道 VPS）。 */
+  profiles: [],
   autoStart: false,
   forceLocalApproval: true,
   localPaused: false,
@@ -57,6 +71,108 @@ const DEFAULTS = {
   allowedEgressDomains: [],
 };
 
+function deriveProfileName(serverUrl, fallback = "云端服务器") {
+  try {
+    const parsed = new URL(String(serverUrl || ""));
+    if (parsed.host) return parsed.host;
+  } catch {}
+  return fallback;
+}
+
+function normalizeSshConfig(raw, existing = null) {
+  const prev = existing && typeof existing === "object" ? existing : {};
+  const src = raw && typeof raw === "object" ? raw : {};
+  const merged = { ...prev, ...src };
+  const portNum = Number(merged.port);
+  const remotePortNum = Number(merged.remotePort);
+  const authMethod =
+    merged.authMethod === "key" ||
+    merged.authMethod === "password" ||
+    merged.authMethod === "agent"
+      ? merged.authMethod
+      : "key";
+  return {
+    host: String(merged.host || "").trim(),
+    port:
+      Number.isInteger(portNum) && portNum >= 1 && portNum <= 65535
+        ? portNum
+        : 22,
+    username: String(merged.username || "root").trim() || "root",
+    authMethod,
+    privateKeyPath: String(merged.privateKeyPath || "").trim(),
+    secretEnc: String(merged.secretEnc || ""),
+    secretPlain: String(merged.secretPlain || ""),
+    hostKeySha256: String(merged.hostKeySha256 || "").trim(),
+    remotePort:
+      Number.isInteger(remotePortNum) &&
+      remotePortNum >= 1 &&
+      remotePortNum <= 65535
+        ? remotePortNum
+        : 3001,
+    deploymentDir:
+      String(merged.deploymentDir || "/opt/chisabot").trim() || "/opt/chisabot",
+  };
+}
+
+function cloneProfile(profile) {
+  if (!profile || typeof profile !== "object") return null;
+  return {
+    ...profile,
+    ...(profile.ssh ? { ssh: { ...profile.ssh } } : {}),
+  };
+}
+
+function normalizeLocalServerConfig(raw) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  const preferredPort = Number(src.preferredPort);
+  return {
+    preferredPort:
+      Number.isInteger(preferredPort) &&
+      preferredPort >= 1024 &&
+      preferredPort <= 65535
+        ? preferredPort
+        : DEFAULT_LOCAL_PORT,
+    encryptionKeyEnc: String(src.encryptionKeyEnc || ""),
+    encryptionKeyPlain: String(src.encryptionKeyPlain || ""),
+  };
+}
+
+function normalizeStoredProfile(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const kind = VALID_PROFILE_KINDS.has(raw.kind) ? raw.kind : null;
+  const id = String(raw.id || "").trim();
+  if (!kind || !id) return null;
+  const base = {
+    id,
+    kind,
+    name:
+      String(raw.name || "").trim() ||
+      (kind === "local"
+        ? "本机运行"
+        : kind === "cloud-ssh"
+          ? String(raw.ssh?.host || "云端 VPS")
+          : deriveProfileName(raw.serverUrl)),
+    serverUrl: String(raw.serverUrl || "").trim(),
+    username: String(raw.username || "").trim(),
+    remember: raw.remember !== false,
+    ...(raw.legacyPartition === true ? { legacyPartition: true } : {}),
+    ...(Number.isInteger(Number(raw.preferredLocalPort)) &&
+    Number(raw.preferredLocalPort) >= 1024 &&
+    Number(raw.preferredLocalPort) <= 65535
+      ? { preferredLocalPort: Number(raw.preferredLocalPort) }
+      : {}),
+    deviceId: String(raw.deviceId || ""),
+    deviceName: String(raw.deviceName || ""),
+    tokenEnc: String(raw.tokenEnc || ""),
+    tokenPlain: String(raw.tokenPlain || ""),
+    lastUsedAt: String(raw.lastUsedAt || ""),
+  };
+  if (kind === "cloud-ssh" || raw.ssh) {
+    base.ssh = normalizeSshConfig(raw.ssh);
+  }
+  return base;
+}
+
 function createConfig({
   dir,
   safeStorage,
@@ -65,23 +181,69 @@ function createConfig({
 }) {
   const file = path.join(dir, "config.json");
   const auditFile = path.join(dir, "audit.jsonl");
-  let data = { ...DEFAULTS };
+  let data = {
+    ...DEFAULTS,
+    localServer: { ...DEFAULTS.localServer },
+    profiles: [],
+  };
   if (
     initialConfig &&
     typeof initialConfig === "object" &&
     !Array.isArray(initialConfig)
   ) {
-    data = { ...DEFAULTS, ...initialConfig };
+    data = { ...data, ...initialConfig };
   } else {
     try {
-      data = { ...DEFAULTS, ...JSON.parse(readConfigFileStrictSync(file)) };
+      data = { ...data, ...JSON.parse(readConfigFileStrictSync(file)) };
     } catch {}
+  }
+
+  data.localServer = normalizeLocalServerConfig(data.localServer);
+  data.profiles = Array.isArray(data.profiles)
+    ? data.profiles.map(normalizeStoredProfile).filter(Boolean)
+    : [];
+  data.activeProfileId =
+    typeof data.activeProfileId === "string" ? data.activeProfileId.trim() : "";
+
+  // 旧版单服务器 config.json 自动迁移为 legacyPartition cloud-https 环境，保留全部令牌与会话分区。
+  if (
+    data.profiles.length === 0 &&
+    typeof data.serverUrl === "string" &&
+    data.serverUrl.trim()
+  ) {
+    const legacyProfile = normalizeStoredProfile({
+      id: "vps:default",
+      kind: "cloud-https",
+      name: deriveProfileName(data.serverUrl),
+      serverUrl: data.serverUrl.trim(),
+      username: data.username || "",
+      remember: data.remember !== false,
+      legacyPartition: true,
+      deviceId: data.deviceId || "",
+      deviceName: data.deviceName || "",
+      tokenEnc: data.tokenEnc || "",
+      tokenPlain: data.tokenPlain || "",
+      lastUsedAt: new Date().toISOString(),
+    });
+    if (legacyProfile) {
+      data.profiles = [legacyProfile];
+      if (!data.activeProfileId) {
+        data.activeProfileId = legacyProfile.id;
+      }
+    }
+  }
+  if (
+    data.activeProfileId &&
+    !data.profiles.some((p) => p.id === data.activeProfileId)
+  ) {
+    data.activeProfileId = "";
   }
 
   /** 内存解密缓存：仅随当前加密密文命中，不落盘，令牌变更或清空时即时失效。 */
   let hasCachedToken = false;
   let cachedTokenEnc = "";
   let cachedTokenValue = null;
+  const secretDecryptCache = new Map();
 
   /** 配置变更监听器（供主进程按变更刷新预编译出网策略等派生缓存）。 */
   const changeListeners = new Set();
@@ -426,6 +588,101 @@ function createConfig({
     } catch {}
   }
 
+  function encryptSecret(secret) {
+    if (!secret) return { enc: "", plain: "" };
+    const text = String(secret);
+    if (encryptionAvailable()) {
+      const enc = safeStorage.encryptString(text).toString("base64");
+      secretDecryptCache.set(enc, text);
+      return { enc, plain: "" };
+    }
+    return { enc: "", plain: text };
+  }
+
+  function decryptSecret(enc, plain) {
+    if (enc && canDecryptStorage()) {
+      if (secretDecryptCache.has(enc)) {
+        return secretDecryptCache.get(enc);
+      }
+      try {
+        const decrypted = safeStorage.decryptString(Buffer.from(enc, "base64"));
+        secretDecryptCache.set(enc, decrypted);
+        return decrypted;
+      } catch {
+        return plain || null;
+      }
+    }
+    return plain || null;
+  }
+
+  function findProfileRaw(id) {
+    if (typeof id !== "string" || !id) return null;
+    return data.profiles.find((p) => p.id === id) || null;
+  }
+
+  function syncTopLevelFromProfile(profile) {
+    if (!profile) {
+      data.serverUrl = "";
+      data.deviceId = "";
+      data.deviceName = "";
+      data.tokenEnc = "";
+      data.tokenPlain = "";
+      invalidateTokenCache();
+      return;
+    }
+    data.serverUrl =
+      profile.kind === "cloud-https" ? profile.serverUrl || "" : "";
+    if (profile.kind === "cloud-https") {
+      data.username = profile.username || "";
+      data.remember = profile.remember !== false;
+    }
+    data.deviceId = profile.deviceId || "";
+    data.deviceName = profile.deviceName || "";
+    data.tokenEnc = profile.tokenEnc || "";
+    data.tokenPlain = profile.tokenPlain || "";
+    invalidateTokenCache();
+  }
+
+  function syncActiveProfileFromPatch(patch) {
+    const active = findProfileRaw(data.activeProfileId);
+    if (!active || !patch || typeof patch !== "object") return;
+    if ("deviceId" in patch) active.deviceId = String(patch.deviceId || "");
+    if ("deviceName" in patch)
+      active.deviceName = String(patch.deviceName || "");
+    if ("tokenEnc" in patch) active.tokenEnc = String(patch.tokenEnc || "");
+    if ("tokenPlain" in patch)
+      active.tokenPlain = String(patch.tokenPlain || "");
+    if (active.kind === "cloud-https") {
+      if ("serverUrl" in patch) {
+        active.serverUrl = String(patch.serverUrl || "");
+        if (!active.name && active.serverUrl) {
+          active.name = deriveProfileName(active.serverUrl);
+        }
+      }
+      if ("username" in patch) active.username = String(patch.username || "");
+      if ("remember" in patch) active.remember = patch.remember !== false;
+    }
+  }
+
+  function allocateTunnelPort() {
+    const used = new Set([
+      data.localServer?.preferredPort || DEFAULT_LOCAL_PORT,
+    ]);
+    for (const p of data.profiles) {
+      if (Number.isInteger(p.preferredLocalPort)) {
+        used.add(p.preferredLocalPort);
+      }
+    }
+    for (
+      let port = DEFAULT_TUNNEL_PORT_START;
+      port <= DEFAULT_TUNNEL_PORT_END;
+      port += 1
+    ) {
+      if (!used.has(port)) return port;
+    }
+    return DEFAULT_TUNNEL_PORT_START + data.profiles.length;
+  }
+
   function setToken(token) {
     if (!token) {
       data.tokenEnc = "";
@@ -438,13 +695,205 @@ function createConfig({
       cachedTokenEnc = enc;
       cachedTokenValue = String(token);
       hasCachedToken = true;
+      secretDecryptCache.set(enc, String(token));
     } else {
       data.tokenEnc = "";
       data.tokenPlain = token;
       invalidateTokenCache();
     }
+    const active = findProfileRaw(data.activeProfileId);
+    if (active) {
+      active.tokenEnc = data.tokenEnc;
+      active.tokenPlain = data.tokenPlain;
+    }
     save();
     notifyChange();
+  }
+
+  function listProfiles() {
+    return data.profiles.map(cloneProfile);
+  }
+
+  function getActiveProfile() {
+    return cloneProfile(findProfileRaw(data.activeProfileId));
+  }
+
+  function upsertProfile(profileInput) {
+    if (!profileInput || typeof profileInput !== "object") {
+      throw new Error("无效的环境配置。");
+    }
+    const existingById =
+      typeof profileInput.id === "string" && profileInput.id.trim()
+        ? findProfileRaw(profileInput.id.trim())
+        : null;
+    const kind = profileInput.kind || existingById?.kind;
+    if (!VALID_PROFILE_KINDS.has(kind)) {
+      throw new Error(`不支持的运行环境类型：${String(kind || "")}`);
+    }
+    const id =
+      kind === "local"
+        ? "local"
+        : String(profileInput.id || "").trim() ||
+          `vps:${crypto.randomBytes(6).toString("hex")}`;
+    const existing = findProfileRaw(id);
+    const mergedRaw = {
+      ...(existing || {}),
+      ...profileInput,
+      id,
+      kind,
+      tokenEnc:
+        "tokenEnc" in profileInput
+          ? String(profileInput.tokenEnc || "")
+          : existing?.tokenEnc || "",
+      tokenPlain:
+        "tokenPlain" in profileInput
+          ? String(profileInput.tokenPlain || "")
+          : existing?.tokenPlain || "",
+      deviceId:
+        "deviceId" in profileInput
+          ? String(profileInput.deviceId || "")
+          : existing?.deviceId || "",
+      deviceName:
+        "deviceName" in profileInput
+          ? String(profileInput.deviceName || "")
+          : existing?.deviceName || "",
+      legacyPartition:
+        "legacyPartition" in profileInput
+          ? profileInput.legacyPartition === true
+          : existing?.legacyPartition === true,
+      lastUsedAt:
+        profileInput.lastUsedAt ||
+        existing?.lastUsedAt ||
+        new Date().toISOString(),
+    };
+    if (kind === "cloud-ssh") {
+      mergedRaw.ssh = normalizeSshConfig(profileInput.ssh, existing?.ssh);
+      if (!Number.isInteger(Number(mergedRaw.preferredLocalPort))) {
+        mergedRaw.preferredLocalPort =
+          existing?.preferredLocalPort || allocateTunnelPort();
+      }
+    } else if (profileInput.ssh || existing?.ssh) {
+      mergedRaw.ssh = normalizeSshConfig(profileInput.ssh, existing?.ssh);
+    }
+    const normalized = normalizeStoredProfile(mergedRaw);
+    if (!normalized) throw new Error("环境配置字段无效。");
+
+    const idx = data.profiles.findIndex((p) => p.id === id);
+    if (idx >= 0) data.profiles[idx] = normalized;
+    else data.profiles.push(normalized);
+
+    if (data.activeProfileId === id) {
+      syncTopLevelFromProfile(normalized);
+    }
+    save();
+    notifyChange();
+    return cloneProfile(normalized);
+  }
+
+  function deleteProfile(id) {
+    if (typeof id !== "string" || !id || id === "local") return false;
+    const idx = data.profiles.findIndex((p) => p.id === id);
+    if (idx < 0) return false;
+    data.profiles.splice(idx, 1);
+    if (data.activeProfileId === id) {
+      data.activeProfileId = "";
+      syncTopLevelFromProfile(null);
+    }
+    save();
+    notifyChange();
+    return true;
+  }
+
+  function setActiveProfile(id) {
+    if (!id) {
+      data.activeProfileId = "";
+      syncTopLevelFromProfile(null);
+      save();
+      notifyChange();
+      return null;
+    }
+    const profile = findProfileRaw(id);
+    if (!profile) {
+      throw new Error(`找不到运行环境：${id}`);
+    }
+    data.activeProfileId = profile.id;
+    profile.lastUsedAt = new Date().toISOString();
+    syncTopLevelFromProfile(profile);
+    save();
+    notifyChange();
+    return cloneProfile(profile);
+  }
+
+  function getProfileToken(id) {
+    const profile = findProfileRaw(id);
+    if (!profile) return null;
+    return decryptSecret(profile.tokenEnc, profile.tokenPlain);
+  }
+
+  function setProfileToken(id, token) {
+    const profile = findProfileRaw(id);
+    if (!profile) return false;
+    const { enc, plain } = encryptSecret(token);
+    profile.tokenEnc = enc;
+    profile.tokenPlain = plain;
+    if (data.activeProfileId === id) {
+      data.tokenEnc = enc;
+      data.tokenPlain = plain;
+      if (enc) {
+        cachedTokenEnc = enc;
+        cachedTokenValue = String(token);
+        hasCachedToken = true;
+      } else {
+        invalidateTokenCache();
+      }
+    }
+    save();
+    notifyChange();
+    return true;
+  }
+
+  function getProfileSshSecret(id) {
+    const profile = findProfileRaw(id);
+    if (!profile?.ssh) return null;
+    return decryptSecret(profile.ssh.secretEnc, profile.ssh.secretPlain);
+  }
+
+  function setProfileSshSecret(id, secret) {
+    const profile = findProfileRaw(id);
+    if (!profile) return false;
+    if (!profile.ssh) profile.ssh = normalizeSshConfig({});
+    const { enc, plain } = encryptSecret(secret);
+    profile.ssh.secretEnc = enc;
+    profile.ssh.secretPlain = plain;
+    save();
+    notifyChange();
+    return true;
+  }
+
+  function isValidBase64Key32(raw) {
+    if (typeof raw !== "string") return false;
+    const trimmed = raw.trim();
+    if (!trimmed || !/^[A-Za-z0-9+/]+=*$/.test(trimmed)) return false;
+    const buf = Buffer.from(trimmed, "base64");
+    return buf.length === 32 && buf.toString("base64") === trimmed;
+  }
+
+  function getOrCreateLocalMasterKey() {
+    data.localServer = normalizeLocalServerConfig(data.localServer);
+    const existing = decryptSecret(
+      data.localServer.encryptionKeyEnc,
+      data.localServer.encryptionKeyPlain,
+    );
+    if (isValidBase64Key32(existing)) {
+      return existing.trim();
+    }
+    const generated = crypto.randomBytes(32).toString("base64");
+    const { enc, plain } = encryptSecret(generated);
+    data.localServer.encryptionKeyEnc = enc;
+    data.localServer.encryptionKeyPlain = plain;
+    save();
+    notifyChange();
+    return generated;
   }
 
   async function securityAudit(opts = {}) {
@@ -509,7 +958,11 @@ function createConfig({
   }
 
   return {
-    get: () => ({ ...data }),
+    get: () => ({
+      ...data,
+      localServer: { ...data.localServer },
+      profiles: data.profiles.map(cloneProfile),
+    }),
     /** 内部只读访问当前配置对象（避免热路径整对象浅拷贝；调用方严禁修改返回对象）。 */
     peek: () => data,
     onChange(listener) {
@@ -522,9 +975,22 @@ function createConfig({
         invalidateTokenCache();
       }
       data = { ...data, ...patch };
+      if (patch && "localServer" in patch) {
+        data.localServer = normalizeLocalServerConfig(data.localServer);
+      }
+      if (patch && "profiles" in patch && Array.isArray(patch.profiles)) {
+        data.profiles = patch.profiles
+          .map(normalizeStoredProfile)
+          .filter(Boolean);
+      }
+      syncActiveProfileFromPatch(patch);
       save();
       notifyChange();
-      return { ...data };
+      return {
+        ...data,
+        localServer: { ...data.localServer },
+        profiles: data.profiles.map(cloneProfile),
+      };
     },
     getToken() {
       if (data.tokenEnc && canDecryptStorage()) {
@@ -551,6 +1017,17 @@ function createConfig({
     clearToken() {
       setToken(null);
     },
+    listProfiles,
+    getActiveProfile,
+    upsertProfile,
+    deleteProfile,
+    setActiveProfile,
+    getProfileToken,
+    setProfileToken,
+    getProfileSshSecret,
+    setProfileSshSecret,
+    getOrCreateLocalMasterKey,
+    allocateTunnelPort,
     tokenProtected: () => !!data.tokenEnc,
     encryptionAvailable,
     encryptionBackend,
@@ -679,4 +1156,10 @@ function createConfig({
   };
 }
 
-module.exports = { createConfig, DEFAULTS };
+module.exports = {
+  createConfig,
+  DEFAULTS,
+  DEFAULT_LOCAL_PORT,
+  DEFAULT_TUNNEL_PORT_START,
+  deriveProfileName,
+};

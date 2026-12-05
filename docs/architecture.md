@@ -29,6 +29,10 @@ ChisaBot 采用**DSH 执行内核 + 自有会话服务 + 用户设备节点**。
 
 ```
 
+除上述云端部署形态外，PC 桌面端（`pc/`）还支持两类轻量入口（§170）：
+- **桌面端本地模式**：无需服务器与域名，由 Electron 主进程以 `ELECTRON_RUN_AS_NODE=1` 拉起打包内置的 `resources/local-server/server.mjs` + PGlite WASM PostgreSQL（`127.0.0.1:18431..18460` 回环监听 + 每启动随机 256-bit `CHISABOT_DESKTOP_LOCAL_TOKEN` 鉴权），并自动注册本机设备节点。
+- **纯 IP VPS 安全隧道**：VPS 端仅将应用容器绑定至 `127.0.0.1:3001`（不暴露公网 Web 端口），桌面端经 `pc/src/vps/ssh-tunnel.js` 建立带主机指纹（TOFU）校验的本地端口转发直连。
+
 ## 2. 组件
 
 ### 2.1 服务器上的 agent（`server/`）
@@ -77,9 +81,9 @@ React + TanStack Router + 自有会话客户端与呈现注册表（`app/src/lib
 
 当前前端发送新消息走 commands/events；AG-UI 兼容调用、停止与重新接入仍由同一会话边界处理。旧协议映射集中在 `server/src/legacy/protocol.ts`，不作为新增功能的第二套入口。
 
-### 2.5 设备节点（`pc/`、`server/src/devices/`）
+### 2.5 设备节点与 PC 桌面端本地模式（`pc/`、`server/src/devices/`）
 
-- ChisaBot（Electron，Windows 桌面客户端）：一个窗口加载服务器网页 + 一个设备节点。节点主动发起 WSS 连到服务器（经系统代理），
+- ChisaBot（Electron，Windows / macOS 桌面客户端）：一个窗口加载服务器网页 + 一个设备节点。节点主动发起 WSS 连到服务器（经系统代理），
   用每台设备自己的令牌；70 s 静默看门狗，休眠唤醒 / 解锁时重连。
 - 设备属于**账号**，不属于某个机器人：用户的每个机器人都能拿到在线设备的 `device_*` 工具
   （[ADR-0002](adr/0002-devices-belong-to-account.md)）。能力分「关闭 / 询问 / 允许」，新设备默认「询问」；命令行、写文件、
@@ -87,6 +91,8 @@ React + TanStack Router + 自有会话客户端与呈现注册表（`app/src/lib
 - 已上线（0.1.8，§62，[ADR-0009](adr/0009-device-full-access.md)）：无界面 Linux / macOS 节点 `chisabot-node`、设备编码工具
   （搜索、按行读、精确替换带 diff 和备份、打补丁、git、后台命令、持久 shell）、按设备的「完全访问」（1h / 24h / 永久）。
   允许的文件夹之外的路径必问，批准即加入（`server/src/devices/roots.ts`）。
+- **桌面端本地模式（§170）**：`pc/scripts/stage-local-server.js` 将 `server/src/desktop-entry.ts`（配合 `server/src/runtime/{node-http,compat}.ts`、`server/src/db/{pglite-client,listener}.ts`、`server/src/auth/desktop-local-guard.ts`）与 `@electric-sql/pglite` / `@electric-sql/pglite-pgvector`、`server/drizzle/`、`examples/zh-CN/`、`deploy/vps-bootstrap.sh` 暂存并打包至 `resources/local-server/`。运行时由 `pc/src/local-server/manager.js` 复用 Electron 内置 Node 22（`ELECTRON_RUN_AS_NODE=1`）在 `127.0.0.1:18431..18460` 启动内置服务，数据持久化于 `userData/local-server/{pgdata,profiles}`（`DATABASE_URL=pglite://...`），主加密密钥与每次启动生成的 256-bit `localSessionToken` 仅经父子 IPC `init` 下发，API 与 WS 升级校验 `X-ChisaBot-Local-Token` / `chisabot_local_token` Cookie 及回环 `Origin`，零登录自动注册本机设备节点。
+- **多环境切换、VPS 一键部署与本地迁移（§170）**：`pc/src/config.js` 支持 `local` / `cloud-https` / `cloud-ssh` 多环境配置与存量单 `serverUrl` 无损迁移（保留 `persist:chisabot` 分区），按环境隔离 Session Partition；`pc/src/ui/vps-wizard.{html,js,css}` + `pc/src/vps/{ssh-deployer,ssh-tunnel}.js` + `deploy/vps-bootstrap.sh` 提供四步引导式 SSH 自动部署（TOFU 主机指纹校验、纯 IP SSH 安全隧道直连远端 `127.0.0.1:3001`、域名自动 HTTPS 网关及零密钥手动命令兜底）；`server/src/local-migration.ts` + `pc/src/vps/migrator.js` 结合原生 `confirmLocal` 确认，在内存安全迁移模型配置、常驻指令与机器人到目标 VPS。
 
 ### 2.6 Android（`android/`）
 
@@ -154,6 +160,7 @@ Kotlin 壳用全屏 WebView 加载桌面端同一套 React 前端，气泡、卡
 | AI 微应用 · 远端 MCP 增强 · 执行节点 · 端侧桥接                  | §144                     | [prokbot-comparison.md](prokbot-comparison.md)                         | `server/src/plugins/{app-builder,app-package,app-sandbox-runner,mcp-enhancements,provenance}.ts`、`server/src/computer/{execution-node-store,desktop-browser-bridge}.ts`、`pc/src/`    | `chisabot_app_packages*`、`chisabot_mcp_enhancements`、`chisabot_execution_nodes`                        |
 | 排空升级 · 可靠性账本 · 安全边界 · 联邦基础协议                  | §144                     | [prokbot-comparison.md](prokbot-comparison.md)                         | `server/src/runtime/quiesce.ts`、`server/src/reliability/{paid-job-ledger,turn-reliability}.ts`、`server/src/security/{file-hygiene,http-hardening}.ts`、`server/src/federation/`        | `chisabot_paid_jobs`                                                                                     |
 | 任务中心 · 队列、看板与主动治理门（沉默权 / 静音 / 预算 / Watch Items） | §134、§165               | [features.md](features.md#6-hark-同款能力) · [data-model.md](data-model.md#任务中心与主动治理开机幂等自建cb-161--design-165) | `shared/task-center-proactive.ts`、`server/src/task-center/{proactive-gate,runtime,service,routes}.ts`（`/api/task-center/{tasks/:id/dismiss,suppressions,budget,watch-items}`、策略开关 `triageEnabled`）、`server/src/personal-sources/service.ts`、`app/src/components/task-center/{watch-items-section,source-settings,task-detail,task-center}.tsx` | `chisabot_task_center_{tasks,events,decisions,sources,context,roots}`；新增 5 张主动治理表：`chisabot_task_center_suppressions`、`chisabot_task_center_budget_policies`、`chisabot_task_center_budget_usage`、`chisabot_task_center_triage_log`、`chisabot_task_center_watch_items`（`ensure()` 懒建表） |
+| 桌面端本地模式 · VPS 一键部署 · 多环境切换 · 本地数据迁移        | §170                     | —                                                                      | `server/src/{desktop-entry,local-migration}.ts`、`server/src/runtime/{node-http,compat}.ts`、`server/src/db/{pglite-client,listener}.ts`、`server/src/auth/desktop-local-guard.ts`、`deploy/vps-bootstrap.sh`、`pc/src/local-server/manager.js`、`pc/src/vps/{ssh-tunnel,ssh-deployer,migrator}.js`、`pc/src/ui/{login,vps-wizard}.{html,js,css}`、`pc/scripts/stage-local-server.js`、`app/src/routes/_authed/settings/connection.tsx` | Electron `userData/local-server/{pgdata,profiles}`（PGlite WASM PostgreSQL，复用全部 `server/drizzle/` 迁移）与本机 `config.json`（多环境 `profiles`，`safeStorage` 加密令牌/密钥） |
 
 ## 4. 运行时开关（常用）
 
@@ -176,3 +183,5 @@ Kotlin 壳用全屏 WebView 加载桌面端同一套 React 前端，气泡、卡
 | `CHISABOT_INTERNAL_TOKEN` / `CHISABOT_QUIESCE_TOKEN`                                           | 内部静默排空与健康探针（`/api/internal/health`、`/api/internal/quiesce`）认证令牌；公网 nginx 屏蔽外部访问并清空转发头 |
 | `CHISABOT_TRUST_PROXY=1`                                                                       | 显式信任反代写入的 `X-Forwarded-For` / `X-Real-IP`（配合右向左扫描用于按源限流）                                    |
 | `CHISABOT_TASK_CENTER=0`                                                                       | 关闭任务中心后台周期巡检与调度执行；每用户的机会研判总开关由数据库策略字段 `triageEnabled`（默认 `true`，经 `PUT /api/task-center/budget` 配置）控制 |
+| `CHISABOT_DESKTOP_LOCAL` / `CHISABOT_DESKTOP_LOCAL_TOKEN`                                      | 启用桌面端本地嵌入式服务端模式（默认 `false`）；开启时强制校验 ≥32 字符每启动会话令牌并默认 `127.0.0.1` 回环单用户绑定（支持 `DATABASE_URL=pglite://...`），开启本地迁移导出端点（§170） |
+| `CHISABOT_MIGRATIONS_DIR` / `CHISABOT_OPS_METRICS_PATH`                                        | 桌面端本地模式下覆盖 Drizzle 迁移 SQL 目录与运维预算指标落盘路径（避免硬编码容器 `/workspace`）                   |

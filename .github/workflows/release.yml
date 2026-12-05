@@ -162,8 +162,40 @@ jobs:
           if-no-files-found: error
           path: app/dist
 
+  # 本地内置服务端只构建一次（Linux），供 Windows / macOS 各 flavor 通过 extraResources 复用，
+  # 避免重复 bun install + 打包 desktop-entry / PGlite WASM / Drizzle 迁移 / 默认租户包 / VPS 引导脚本。
+  # 注意：发版工作流按 zizmor cache-poisoning（commit 8fd5de8a / 5780deed）保持各构建 job 禁缓存。
+  local-server-bundle:
+    needs: config
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.3.14
+          no-cache: true
+      - name: Build and stage local embedded server
+        env:
+          VERSION: ${{ needs.config.outputs.version }}
+        run: |
+          bun install --frozen-lockfile --omit=peer --linker hoisted
+          node pc/scripts/stage-local-server.js --version "$VERSION"
+          node pc/scripts/stage-local-server.js --verify-dir pc/build-stage/local-server
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: local-server-bundle-dist
+          if-no-files-found: error
+          path: pc/build-stage/local-server
+
   pc:
-    needs: [config, pc-test, web-bundle]
+    needs: [config, pc-test, web-bundle, local-server-bundle]
     runs-on: windows-latest
     timeout-minutes: 40
     strategy:
@@ -191,6 +223,10 @@ jobs:
         env:
           VERSION: ${{ needs.config.outputs.version }}
         run: node scripts/stage-web-bundle.js --from ../app/dist --version "$VERSION"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: local-server-bundle-dist
+          path: pc/build-stage/local-server
       - name: Build config
         env:
           FLAVOR: ${{ matrix.flavor }}
@@ -229,6 +265,8 @@ jobs:
         run: npx electron-builder --win nsis zip --x64 --publish never
       - name: Verify bundled web UI in app.asar
         run: node scripts/stage-web-bundle.js --verify-asar dist/win-unpacked/resources/app.asar
+      - name: Verify bundled local server in resources
+        run: node scripts/stage-local-server.js --verify-dir dist/win-unpacked/resources/local-server
       - name: Stamp latest.yml
         run: node scripts/shell-fingerprint.js --stamp dist/latest.yml
       - name: Check latest.yml sha512
@@ -260,7 +298,7 @@ jobs:
   # 默认固定在独立 Intel x64 硬件池 macos-15-intel，迁离拥挤的浮动标签 macos-latest（macos-26-arm64）；
   # 打包步骤统一收口至本地 Composite Action $/.github/actions/build-pc-mac，避免主/备双池漂移。
   pc-mac:
-    needs: [config, pc-test, web-bundle]
+    needs: [config, pc-test, web-bundle, local-server-bundle]
     runs-on: ${{ needs.config.outputs.mac_primary_runner }}
     timeout-minutes: 40
     strategy:
@@ -285,8 +323,8 @@ jobs:
   # 主池成功时自动 skipped（零额外耗时）；主池因 runner 排队 15 分钟被取消或偶发失败时自动接管；
   # 人工取消整条 run 时由 !cancelled() 阻断，产物名独立为 pc-mac-fallback-*-unsigned 杜绝 409 冲突。
   pc-mac-fallback:
-    needs: [config, pc-test, web-bundle, pc-mac]
-    if: ${{ !cancelled() && needs.config.result == 'success' && needs.pc-test.result == 'success' && needs.web-bundle.result == 'success' && needs.pc-mac.result != 'success' }}
+    needs: [config, pc-test, web-bundle, local-server-bundle, pc-mac]
+    if: ${{ !cancelled() && needs.config.result == 'success' && needs.pc-test.result == 'success' && needs.web-bundle.result == 'success' && needs.local-server-bundle.result == 'success' && needs.pc-mac.result != 'success' }}
     runs-on: ${{ needs.config.outputs.mac_fallback_runner }}
     timeout-minutes: 40
     strategy:

@@ -16,6 +16,7 @@
 import { randomUUID } from "node:crypto";
 import { checkPublicUrl } from "../../../shared/net/ssrf";
 import { defaultRuntimeEnvironment } from "../config";
+import { spawnProcess } from "../runtime/compat";
 import {
   MAX_SOURCE_INTERVAL_SEC,
   MAX_SOURCES_PER_PANEL,
@@ -594,7 +595,7 @@ async function spawnCommand(
     process.platform === "win32"
       ? ["cmd.exe", "/d", "/s", "/c", command]
       : ["sh", "-c", command];
-  const child = Bun.spawn(args, {
+  const child = spawnProcess(args, {
     env,
     stdin: "ignore",
     stdout: "pipe",
@@ -622,11 +623,11 @@ async function spawnCommand(
   signal.addEventListener("abort", onAbort, { once: true });
   try {
     const [stdout, stderr] = await Promise.all([
-      readCapped(child.stdout as ReadableStream<Uint8Array>, () => {
+      readCapped(child.stdout ?? undefined, () => {
         outputCapped = true;
         kill();
       }),
-      readCapped(child.stderr as ReadableStream<Uint8Array>, () => {
+      readCapped(child.stderr ?? undefined, () => {
         outputCapped = true;
         kill();
       }),

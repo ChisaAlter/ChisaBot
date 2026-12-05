@@ -142,6 +142,10 @@ let agentRuntimeMod = null;
 let updaterMod = null;
 let updatePlacementMod = null;
 let winPsHelperMod = null;
+let localServerMod = null;
+let sshTunnelMod = null;
+let sshDeployerMod = null;
+let migratorMod = null;
 let accessibilityBridgeInstance = null;
 let browserBridgeInstance = null;
 
@@ -168,6 +172,26 @@ function getUpdaterMod() {
 function getUpdatePlacementMod() {
   if (!updatePlacementMod) updatePlacementMod = require("./update-placement");
   return updatePlacementMod;
+}
+
+function getLocalServerMod() {
+  if (!localServerMod) localServerMod = require("./local-server/manager");
+  return localServerMod;
+}
+
+function getSshTunnelMod() {
+  if (!sshTunnelMod) sshTunnelMod = require("./vps/ssh-tunnel");
+  return sshTunnelMod;
+}
+
+function getSshDeployerMod() {
+  if (!sshDeployerMod) sshDeployerMod = require("./vps/ssh-deployer");
+  return sshDeployerMod;
+}
+
+function getMigratorMod() {
+  if (!migratorMod) migratorMod = require("./vps/migrator");
+  return migratorMod;
 }
 
 function disposeResidentWinHelper(opts = {}) {
@@ -306,6 +330,9 @@ let chatDomReady = false;
 let config;
 let agent = null;
 let activeAgentRuntime = null;
+let localServerManager = null;
+let sshTunnelManager = null;
+let activeVpsDeploy = null;
 /** 节点最近一次状态说明（例如「设备令牌无效」「设备已被撤销」），托盘和网页设备页用。 */
 let agentDetail = "";
 /** 为什么这台电脑还没成为在线设备（登记失败 / 会话过期 / 连不上）；登记成功后清空。 */
@@ -313,7 +340,7 @@ let enrollIssue = "";
 let enrollRetryTimer = null;
 let enrolling = null;
 let tray = null;
-const windows = { login: null, chat: null };
+const windows = { login: null, chat: null, vpsWizard: null };
 const UI_URL = pathToFileURL(UI).href; // 只用于 will-navigate 放行本机离线页
 let quitting = false;
 const approvalQueue = [];
@@ -324,6 +351,76 @@ let updateWindow = null;
 const diagnosticsLog = HAS_SINGLE_INSTANCE_LOCK
   ? createDiagnosticsRingBuffer()
   : null;
+
+const configuredPartitions = new Set();
+let activeEgressPolicy = null;
+let cachedEgressOrigin = "";
+let cachedEgressDomainsKey = "\0__uninit__";
+
+function partitionForProfile(profile) {
+  if (!profile) return PARTITION;
+  if (profile.kind === "local") return "persist:chisabot-local";
+  if (profile.legacyPartition === true) return PARTITION;
+  const safeId = String(profile.id || "")
+    .replace(/[^A-Za-z0-9_-]/g, "_")
+    .slice(0, 64);
+  return safeId ? `persist:chisabot-p-${safeId}` : PARTITION;
+}
+
+function activePartition() {
+  const profile =
+    typeof config?.getActiveProfile === "function"
+      ? config.getActiveProfile()
+      : null;
+  return partitionForProfile(profile);
+}
+
+function refreshEgressPolicy() {
+  if (!desktopPrefs) return;
+  const origin = serverOrigin();
+  const raw = config?.peek ? config.peek() : config?.get?.();
+  const domains = Array.isArray(raw?.allowedEgressDomains)
+    ? raw.allowedEgressDomains
+    : [];
+  const domainsKey = domains.join("\0");
+  if (
+    activeEgressPolicy &&
+    origin === cachedEgressOrigin &&
+    domainsKey === cachedEgressDomainsKey
+  ) {
+    return;
+  }
+  cachedEgressOrigin = origin;
+  cachedEgressDomainsKey = domainsKey;
+  activeEgressPolicy = desktopPrefs.compileEgressPolicy({
+    serverOrigin: origin,
+    allowedDomains: domains,
+  });
+}
+
+function ensureSessionConfigured(partition = activePartition()) {
+  const part = partition || PARTITION;
+  const ses = session.fromPartition(part);
+  localWeb?.installSessionProtocol(ses);
+  if (!configuredPartitions.has(part)) {
+    configuredPartitions.add(part);
+    if (!activeEgressPolicy) refreshEgressPolicy();
+    // 出口域名白名单：仅放行已配 server origin、loopback 与显式放行域名，防恶意渲染脚本外泄。
+    // 热路径直接读取配置变更时预编译的策略引用，零 config.get() 拷贝与零 URL 重复构造。
+    ses.webRequest.onBeforeRequest((details, callback) => {
+      const allowed = desktopPrefs.isEgressUrlAllowed(details.url, {
+        policy: activeEgressPolicy,
+      });
+      callback({ cancel: !allowed });
+    });
+  }
+  try {
+    if (config) {
+      ses.setSpellCheckerEnabled?.(config.peek().spellcheck !== false);
+    }
+  } catch {}
+  return ses;
+}
 
 function getAccessibilityBridge() {
   if (!accessibilityBridgeInstance) {
@@ -459,8 +556,19 @@ function windowBackground() {
   return nativeTheme.shouldUseDarkColors ? "#12203a" : "#9dbddc";
 }
 
-/** 本机登录页。notice：expired（会话过期）| logout（已退出）| switch（切换服务器）。 */
-function openLogin(notice = "") {
+/** 本机启动器 / 登录页。参数可为 notice 字符串或 { notice?, mode? }（mode: choose | cloud）。 */
+function openLogin(noticeOrOpts = "") {
+  const opts =
+    typeof noticeOrOpts === "string"
+      ? { notice: noticeOrOpts, mode: "" }
+      : noticeOrOpts && typeof noticeOrOpts === "object"
+        ? noticeOrOpts
+        : { notice: "", mode: "" };
+  const notice = typeof opts.notice === "string" ? opts.notice : "";
+  const mode = typeof opts.mode === "string" ? opts.mode : "";
+  const query = {};
+  if (notice) query.notice = notice;
+  if (mode) query.mode = mode;
   const existing = windows.login && !windows.login.isDestroyed();
   // 无边框、圆角、固定大小（DESIGN.md §91）：右上角只有最小化 + 关闭，页面顶部是拖动带。
   const win = localWindow("login", "login.html", {
@@ -468,10 +576,12 @@ function openLogin(notice = "") {
       background: windowBackground(),
       workAreaHeight: screen.getPrimaryDisplay().workArea.height,
     }),
-    query: notice ? { notice } : undefined,
+    query: Object.keys(query).length > 0 ? query : undefined,
   });
-  if (existing && notice)
-    win.webContents.send("state:changed", `notice:${notice}`);
+  if (existing) {
+    if (notice) win.webContents.send("state:changed", `notice:${notice}`);
+    if (mode) win.webContents.send("state:changed", `mode:${mode}`);
+  }
   return win;
 }
 
@@ -495,15 +605,54 @@ function sessionExpired() {
   openLogin("expired");
 }
 
+/** 一键部署 VPS 向导窗口（复用 localWindow，无边框圆角）。 */
+function openVpsWizard(opts = {}) {
+  const workAreaHeight = screen.getPrimaryDisplay().workArea.height;
+  const height = Math.max(540, Math.min(760, Math.floor(workAreaHeight - 24)));
+  const query = opts?.fromLocal ? { fromLocal: "1" } : undefined;
+  const existing = windows.vpsWizard && !windows.vpsWizard.isDestroyed();
+  const win = localWindow("vpsWizard", "vps-wizard.html", {
+    ...windowChrome.chromeOptions(FRAME, {
+      background: windowBackground(),
+    }),
+    width: 600,
+    height,
+    minimizable: true,
+    title: "部署 ChisaBot 到云端 VPS",
+    query,
+  });
+  if (existing) {
+    win.webContents.send("state:changed", "wizard:focus");
+  }
+  return win;
+}
+
 // ---------- 主进程网络走系统代理（agent-runtime/proxy.js） ----------
 // 聊天窗口（Chromium）自动用系统代理；节点 WebSocket 和登记请求在 Node 里，以前直连，直连不通时窗口能聊天、
 // 设备却一直离线。这里问 Chromium 对这个地址用什么代理，再让 Node 走同一条路。DIRECT 时行为和以前一样。
 const proxyAgents = new Map();
 let proxyRoute = "";
+
+function isLoopbackUrl(rawUrl) {
+  try {
+    const host = new URL(String(rawUrl)).hostname.toLowerCase();
+    return host === "127.0.0.1" || host === "localhost" || host === "::1" || host === "[::1]";
+  } catch {
+    return false;
+  }
+}
+
 async function proxyAgentFor(url) {
+  // 本机内置服务与本机 SSH 隧道回环地址永远直连，不被系统 VPN/HTTP 代理劫持。
+  if (isLoopbackUrl(url)) {
+    proxyRoute = "直连（本机回环）";
+    return undefined;
+  }
   let answer = "DIRECT";
   try {
-    answer = await session.fromPartition(PARTITION).resolveProxy(String(url));
+    answer = await session
+      .fromPartition(activePartition())
+      .resolveProxy(String(url));
   } catch (error) {
     diagnosticsLog.record({
       category: "network",
@@ -539,9 +688,13 @@ const netFetch = HAS_SINGLE_INSTANCE_LOCK
     })
   : null;
 
-async function cookieHeaderFor(origin) {
+function loopbackFetch(input, init) {
+  return net.fetch(input, init);
+}
+
+async function cookieHeaderFor(origin, partition = activePartition()) {
   const cookies = await session
-    .fromPartition(PARTITION)
+    .fromPartition(partition)
     .cookies.get({ url: `${origin}/` });
   return cookies.map((c) => `${c.name}=${c.value}`).join("; ");
 }
@@ -550,6 +703,19 @@ async function cookieHeaderFor(origin) {
 async function sessionStatus() {
   const origin = serverOrigin();
   if (!origin) return "login";
+  const activeProfile = config?.getActiveProfile?.();
+  if (activeProfile?.kind === "local") {
+    try {
+      const res = await loopbackFetch(`${origin}/health`, {
+        method: "GET",
+        cache: "no-store",
+        signal: AbortSignal.timeout(2500),
+      });
+      return res.ok ? "ok" : "offline";
+    } catch {
+      return "offline";
+    }
+  }
   try {
     const cookieHeader = await cookieHeaderFor(origin);
     const [authOutcome] = await Promise.allSettled([
@@ -587,9 +753,38 @@ function disposePrewarmedChatWindow() {
   prewarmedChatWindow = null;
 }
 
+function hasConfiguredEnvironment() {
+  const active = config?.getActiveProfile?.();
+  if (active) return true;
+  return Boolean(config?.peek?.().serverUrl);
+}
+
 function openApp(pathname) {
   if (windows.chat && !windows.chat.isDestroyed()) return openChat(pathname);
-  if (!config.peek().serverUrl) return openLogin();
+  if (!hasConfiguredEnvironment()) return openLogin({ mode: "choose" });
+  const active = config?.getActiveProfile?.();
+  if (active?.kind === "local") {
+    if (!entering) {
+      entering = startLocalMode({ openWindow: false })
+        .then(() => openChat(pathname))
+        .catch(() => openLogin({ mode: "choose" }))
+        .finally(() => {
+          entering = null;
+        });
+    }
+    return entering;
+  }
+  if (active?.kind === "cloud-ssh" && !serverOrigin()) {
+    if (!entering) {
+      entering = activateSshProfile(active)
+        .then(() => openChat(pathname))
+        .catch(() => openChat(pathname, { offline: true }))
+        .finally(() => {
+          entering = null;
+        });
+    }
+    return entering;
+  }
   if (!entering) {
     // 并行预建隐藏 BrowserWindow（绝不 show），提前启动渲染进程壳；探测完再决定加载或销毁。
     if (!prewarmedChatWindow || prewarmedChatWindow.isDestroyed()) {
@@ -651,8 +846,24 @@ let cachedServerUrlRaw = "";
 let cachedServerOriginValue = "";
 
 function serverOrigin() {
+  const activeProfile =
+    typeof config?.getActiveProfile === "function"
+      ? config.getActiveProfile()
+      : null;
+  if (activeProfile?.kind === "local") {
+    return typeof localServerManager !== "undefined" && localServerManager
+      ? localServerManager.getOrigin()
+      : "";
+  }
+  if (activeProfile?.kind === "cloud-ssh") {
+    return typeof sshTunnelManager !== "undefined" && sshTunnelManager
+      ? sshTunnelManager.localOrigin(activeProfile.id) || ""
+      : "";
+  }
   const raw =
-    (config.peek ? config.peek().serverUrl : config.get().serverUrl) || "";
+    activeProfile?.serverUrl ||
+    (config.peek ? config.peek().serverUrl : config.get().serverUrl) ||
+    "";
   if (raw === cachedServerUrlRaw) return cachedServerOriginValue;
   cachedServerUrlRaw = raw;
   try {
@@ -716,7 +927,11 @@ function handleDeepLinkUrl(rawUrl) {
   if (!target) return false;
   pendingDeepLink = target;
   if (!app.isReady() || !config) return true;
-  if (!(config.peek ? config.peek() : config.get()).serverUrl) {
+  if (
+    !(typeof hasConfiguredEnvironment === "function"
+      ? hasConfiguredEnvironment()
+      : (config.peek ? config.peek() : config.get()).serverUrl)
+  ) {
     openLogin();
     return true;
   }
@@ -745,7 +960,8 @@ function openChat(pathname, options) {
       } catch {}
     }
   };
-  const { serverUrl } = config.peek ? config.peek() : config.get();
+  const cfgSnapshot = config.peek ? config.peek() : config.get();
+  const serverUrl = serverOrigin() || cfgSnapshot.serverUrl || "";
   if (!serverUrl) {
     disposeUnusedPrewarm();
     return openLogin();
@@ -758,6 +974,11 @@ function openChat(pathname, options) {
     else if (effectivePath) lastWebPath = effectivePath;
     focusMainWindow(windows.chat);
     return windows.chat;
+  }
+  const partition =
+    typeof activePartition === "function" ? activePartition() : PARTITION;
+  if (typeof ensureSessionConfigured === "function") {
+    ensureSessionConfigured(partition);
   }
   const initialChatBounds = windowBounds.resolveInitialChatBounds(
     config.get().chatWindowBounds,
@@ -783,12 +1004,12 @@ function openChat(pathname, options) {
           thickFrame: true,
           backgroundColor: windowBackground(),
           webPreferences: {
-            partition: PARTITION,
+            partition,
             preload: path.join(__dirname, "web-preload.js"),
             contextIsolation: true,
             sandbox: true,
             nodeIntegration: false,
-            spellcheck: (config.peek ? config.peek() : config.get()).spellcheck !== false,
+            spellcheck: cfgSnapshot.spellcheck !== false,
           },
         });
   let boundsTracker = null;
@@ -1212,9 +1433,31 @@ function statusKind() {
   return agent && agent.state === "online" ? "online" : "offline";
 }
 
+function deploymentKindLabel(kind) {
+  if (kind === "local") return "本地模式";
+  if (kind === "cloud-ssh") return "SSH 隧道";
+  if (kind === "cloud-https") return "云端 HTTPS";
+  return "";
+}
+
 function statusText() {
   const local = config.peek();
-  if (!local.serverUrl) return "未登录";
+  const activeProfile = config.getActiveProfile?.();
+  if (!activeProfile && !local.serverUrl) return "未选择运行环境";
+  if (activeProfile?.kind === "local") {
+    const st = localServerManager?.status?.();
+    if (st?.status === "starting") return "本地服务启动中…";
+    if (st?.status === "migrating") return "本地数据库初始化中…";
+    if (st?.status === "error")
+      return `本地服务异常：${String(st.error || "").slice(0, 80)}`;
+  }
+  if (activeProfile?.kind === "cloud-ssh") {
+    const tst = sshTunnelManager?.status?.(activeProfile.id);
+    if (tst?.state === "connecting") return "正在建立 SSH 隧道…";
+    if (tst?.state === "reconnecting") return "SSH 隧道重连中…";
+    if (tst?.state === "error")
+      return `SSH 隧道异常：${String(tst.error || "").slice(0, 80)}`;
+  }
   if (!config.getToken())
     return enrollIssue || "已登录，但这台电脑还没登记为设备";
   if (local.localPaused) return "紧急停止中";
@@ -1239,20 +1482,72 @@ function statusText() {
   }
 }
 
+function sanitizeProfileForUi(profile, activeId) {
+  if (!profile) return null;
+  return {
+    id: profile.id,
+    kind: profile.kind,
+    name: profile.name,
+    ...(profile.serverUrl ? { serverUrl: profile.serverUrl } : {}),
+    ...(profile.username ? { username: profile.username } : {}),
+    ...(profile.ssh?.host ? { sshHost: profile.ssh.host } : {}),
+    ...(profile.ssh?.port ? { sshPort: profile.ssh.port } : {}),
+    ...(profile.ssh?.username ? { sshUsername: profile.ssh.username } : {}),
+    ...(profile.preferredLocalPort
+      ? { preferredLocalPort: profile.preferredLocalPort }
+      : {}),
+    ...(profile.deviceId ? { deviceId: profile.deviceId } : {}),
+    ...(profile.lastUsedAt ? { lastUsedAt: profile.lastUsedAt } : {}),
+    isActive: profile.id === activeId,
+  };
+}
+
+function listProfilesForUi() {
+  const activeId = config?.peek?.().activeProfileId || "";
+  const stored =
+    typeof config?.listProfiles === "function" ? config.listProfiles() : [];
+  const localStored = stored.find((p) => p.id === "local");
+  const localEntry = sanitizeProfileForUi(
+    localStored || { id: "local", kind: "local", name: "本机运行" },
+    activeId,
+  );
+  const others = stored
+    .filter((p) => p.id !== "local")
+    .map((p) => sanitizeProfileForUi(p, activeId))
+    .filter(Boolean);
+  return {
+    activeProfileId: activeId,
+    profiles: [localEntry, ...others],
+  };
+}
+
 function refreshTray({ forceBroadcast = false } = {}) {
   if (!tray) return;
   const kind = statusKind();
   const text = statusText();
   const local = config.peek();
+  const activeProfile = config.getActiveProfile?.();
+  const envName = activeProfile?.name || "";
+  const envKindLabel = deploymentKindLabel(activeProfile?.kind);
+  const envLabel = envName
+    ? `${envName}${envKindLabel ? ` · ${envKindLabel}` : ""}`
+    : "未选择";
   const paused = Boolean(local.localPaused);
-  const hasServer = Boolean(local.serverUrl);
+  const hasServer = hasConfiguredEnvironment();
+  const isCloudHttps =
+    activeProfile?.kind === "cloud-https" ||
+    (!activeProfile && Boolean(local.serverUrl));
   const enroll = needsEnroll();
   const fullAccess = Boolean(agent?.fullAccess);
   const updStatus = updater?.state.status || "idle";
   const updVersion = updater?.state.version || "";
   const updManual = Boolean(updater?.state.manualInstall);
+  const uiProfiles = listProfilesForUi();
+  const profilesKey = uiProfiles.profiles
+    .map((p) => `${p.id}:${p.name}:${p.isActive ? 1 : 0}`)
+    .join(",");
   // 托盘菜单不跟随 download-progress 逐小数点重建：实时百分比由独立更新进度窗口展示。
-  const nextTrayKey = `${kind}|${text}|${paused ? 1 : 0}|${hasServer ? 1 : 0}|${enroll ? 1 : 0}|${fullAccess ? 1 : 0}|${updStatus}|${updVersion}|${updManual ? 1 : 0}`;
+  const nextTrayKey = `${kind}|${text}|${envLabel}|${profilesKey}|${paused ? 1 : 0}|${hasServer ? 1 : 0}|${isCloudHttps ? 1 : 0}|${enroll ? 1 : 0}|${fullAccess ? 1 : 0}|${updStatus}|${updVersion}|${updManual ? 1 : 0}`;
   const changed = nextTrayKey !== lastTrayKey;
   if (changed) {
     lastTrayKey = nextTrayKey;
@@ -1260,9 +1555,10 @@ function refreshTray({ forceBroadcast = false } = {}) {
       lastTrayIconKind = kind;
       tray.setImage(trayIcon(kind));
     }
-    tray.setToolTip(`ChisaBot · ${text}`);
+    tray.setToolTip(`ChisaBot（${envLabel}）· ${text}`);
     tray.setContextMenu(
       Menu.buildFromTemplate([
+        { label: `环境：${envLabel}`, enabled: false },
         { label: `状态：${text}`, enabled: false },
         { type: "separator" },
         { label: "打开 ChisaBot", click: () => void openApp() },
@@ -1335,8 +1631,24 @@ function refreshTray({ forceBroadcast = false } = {}) {
           click: () => void requestPaused(!paused),
         },
         { type: "separator" },
+        {
+          label: "切换运行环境",
+          submenu: uiProfiles.profiles.map((p) => ({
+            label: `${p.name}（${deploymentKindLabel(p.kind)}）`,
+            type: "radio",
+            checked: p.isActive,
+            click: () => {
+              if (!p.isActive) void switchProfile(p.id);
+            },
+          })),
+        },
+        {
+          label: "部署新 VPS…",
+          click: () =>
+            openVpsWizard({ fromLocal: activeProfile?.kind === "local" }),
+        },
         { label: "切换服务器…", click: () => openLogin("switch") },
-        ...(hasServer
+        ...(isCloudHttps
           ? [{ label: "退出登录…", click: () => void confirmLogout() }]
           : []),
         { type: "separator" },
@@ -1352,6 +1664,482 @@ function refreshTray({ forceBroadcast = false } = {}) {
   }
   if (changed || forceBroadcast) {
     broadcast();
+  }
+}
+
+// ---------- 本地服务端 / SSH 隧道 / 环境切换 / 数据迁移 ----------
+
+function resolveVpsBootstrapPath() {
+  const candidates = [];
+  if (app.isPackaged && process.resourcesPath) {
+    candidates.push(
+      path.join(
+        process.resourcesPath,
+        "local-server",
+        "deploy",
+        "vps-bootstrap.sh",
+      ),
+    );
+  }
+  candidates.push(
+    path.join(
+      __dirname,
+      "..",
+      "build-stage",
+      "local-server",
+      "deploy",
+      "vps-bootstrap.sh",
+    ),
+  );
+  candidates.push(path.join(__dirname, "..", "..", "deploy", "vps-bootstrap.sh"));
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return candidates[candidates.length - 1];
+}
+
+function sendLocalStatus(payload) {
+  for (const win of [windows.login, windows.vpsWizard]) {
+    if (win && !win.isDestroyed()) {
+      win.webContents.send("local:status", payload);
+    }
+  }
+}
+
+function sendVpsDeployEvent(payload) {
+  if (windows.vpsWizard && !windows.vpsWizard.isDestroyed()) {
+    windows.vpsWizard.webContents.send("vps:deploy-event", payload);
+  }
+}
+
+function sendMigrationProgress(payload) {
+  for (const win of [windows.vpsWizard, windows.login]) {
+    if (win && !win.isDestroyed()) {
+      win.webContents.send("migration:progress", payload);
+    }
+  }
+  if (
+    windows.chat &&
+    !windows.chat.isDestroyed() &&
+    !chatOffline &&
+    isServerUrl(windows.chat.webContents.getURL())
+  ) {
+    windows.chat.webContents.send("pc:migration-progress", payload);
+  }
+}
+
+async function injectLocalSessionCookie(origin, sessionToken) {
+  const ses = ensureSessionConfigured("persist:chisabot-local");
+  await ses.cookies.set({
+    url: `${origin}/`,
+    name: "chisabot_local_token",
+    value: sessionToken,
+    path: "/",
+    secure: false,
+    httpOnly: true,
+    sameSite: "lax",
+  });
+  await ses.cookies.flushStore();
+}
+
+let lastReadyLocalOrigin = "";
+let lastReadyLocalToken = "";
+
+function ensureLocalServerManager() {
+  if (localServerManager) return localServerManager;
+  const { createLocalServerManager } = getLocalServerMod();
+  localServerManager = createLocalServerManager({
+    userDataDir: app.getPath("userData"),
+    resourcesPath: app.isPackaged ? process.resourcesPath : "",
+    devRoot: path.resolve(__dirname, ".."),
+    execPath: process.execPath,
+    fetchImpl: loopbackFetch,
+    preferredPort: config.peek().localServer?.preferredPort || 18431,
+    getMasterKey: () => config.getOrCreateLocalMasterKey(),
+    onStatusChange: (status) => {
+      refreshEgressPolicy();
+      sendLocalStatus(status);
+      // 本地服务崩溃自重启后重新注入新的随机 localSessionToken Cookie，并同步主窗口与节点连接。
+      if (
+        status?.status === "ready" &&
+        status?.origin &&
+        config?.getActiveProfile?.()?.kind === "local"
+      ) {
+        const token = localServerManager?.getSessionToken?.() || "";
+        const prevOrigin = lastReadyLocalOrigin;
+        const prevToken = lastReadyLocalToken;
+        const originChanged = Boolean(prevOrigin && prevOrigin !== status.origin);
+        const restarted = Boolean(
+          prevToken && (originChanged || token !== prevToken),
+        );
+        lastReadyLocalOrigin = status.origin;
+        lastReadyLocalToken = token;
+        if (restarted && token) {
+          void (async () => {
+            await injectLocalSessionCookie(status.origin, token);
+            refreshEgressPolicy();
+            if (originChanged) {
+              await ensureLocalDeviceEnrolled(status.origin, token).catch(
+                () => {},
+              );
+            }
+            startAgent();
+            const win = windows.chat;
+            if (win && !win.isDestroyed() && !chatOffline) {
+              if (originChanged) {
+                void win.loadURL(`${status.origin}${lastWebPath || "/"}`);
+              } else {
+                win.webContents.reload();
+              }
+            }
+          })().catch(() => {});
+        }
+      } else if (status?.status === "stopped") {
+        lastReadyLocalOrigin = "";
+        lastReadyLocalToken = "";
+      }
+      refreshTray({ forceBroadcast: true });
+    },
+  });
+  return localServerManager;
+}
+
+function ensureSshTunnelManager() {
+  if (sshTunnelManager) return sshTunnelManager;
+  const { createSshTunnelManager } = getSshTunnelMod();
+  sshTunnelManager = createSshTunnelManager({
+    onStateChange: () => {
+      refreshEgressPolicy();
+      refreshTray({ forceBroadcast: true });
+    },
+  });
+  return sshTunnelManager;
+}
+
+async function enrollWithLocalToken({ serverUrl, localToken, info }) {
+  const response = await loopbackFetch(`${serverUrl}/api/devices/enroll`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Origin: serverUrl,
+      Accept: "application/json",
+      "X-ChisaBot-Local-Token": localToken,
+    },
+    body: JSON.stringify(info || {}),
+    redirect: "manual",
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    throw new Error(
+      body?.error || body?.message || `本地设备登记失败（${response.status}）。`,
+    );
+  }
+  const body = await response.json();
+  if (!body?.token || !body?.device) {
+    throw new Error("本地服务端返回的设备登记结果无效。");
+  }
+  return body;
+}
+
+async function ensureLocalDeviceEnrolled(origin, sessionToken) {
+  const existingToken = config.getToken();
+  if (existingToken) {
+    const check = await auth
+      .checkToken({
+        fetchImpl: loopbackFetch,
+        serverUrl: origin,
+        token: existingToken,
+      })
+      .catch(() => ({ ok: false }));
+    if (check.ok) return check.device;
+    if (check.revoked || check.invalid) config.setToken(null);
+  }
+  if (!config.getToken()) {
+    const result = await enrollWithLocalToken({
+      serverUrl: origin,
+      localToken: sessionToken,
+      info: {
+        ...clientInfo(),
+        name: config.peek().deviceName || os.hostname(),
+      },
+    });
+    config.set({
+      deviceId: result.device.id,
+      deviceName: result.device.name,
+      localPaused: false,
+    });
+    config.setToken(result.token);
+    return result.device;
+  }
+  return null;
+}
+
+async function startLocalMode({ openWindow = true } = {}) {
+  // 先确保本地内置服务启动成功，再切换 activeProfileId 与销毁旧窗口，避免启动失败时卡死在坏环境。
+  const mgr = ensureLocalServerManager();
+  const started = await mgr.start();
+  lastReadyLocalOrigin = started.origin;
+  lastReadyLocalToken = started.sessionToken;
+
+  config.upsertProfile({
+    id: "local",
+    kind: "local",
+    name: "本机运行",
+  });
+  const prevProfile = config.getActiveProfile();
+  if (prevProfile && prevProfile.id !== "local") {
+    agent?.stop();
+    agent = null;
+    activeAgentRuntime = null;
+    clearTimeout(enrollRetryTimer);
+    await sshTunnelManager?.disconnect?.().catch(() => {});
+    if (typeof persistActiveChatWindowBoundsNow === "function") {
+      persistActiveChatWindowBoundsNow();
+    }
+    if (windows.chat && !windows.chat.isDestroyed()) windows.chat.destroy();
+    windows.chat = null;
+    disposePrewarmedChatWindow();
+  }
+  config.setActiveProfile("local");
+  await injectLocalSessionCookie(started.origin, started.sessionToken);
+  refreshEgressPolicy();
+  await localWeb
+    .probeVersion({
+      origin: started.origin,
+      fetchImpl: loopbackFetch,
+      cookieHeader: `chisabot_local_token=${started.sessionToken}`,
+      timeoutMs: 2500,
+    })
+    .catch(() => null);
+  try {
+    await ensureLocalDeviceEnrolled(started.origin, started.sessionToken);
+    enrollIssue = "";
+  } catch (err) {
+    enrollIssue = `本地设备自动登记失败：${err?.message || err}`;
+  }
+  agentDetail = "";
+  startAgent();
+  refreshTray({ forceBroadcast: true });
+  if (openWindow) {
+    if (windows.login && !windows.login.isDestroyed()) windows.login.close();
+    openChat();
+  }
+  return started;
+}
+
+async function activateSshProfile(profile) {
+  const mgr = ensureSshTunnelManager();
+  const secret = config.getProfileSshSecret(profile.id) || "";
+  const connected = await mgr.connect(profile, secret);
+  ensureSessionConfigured(partitionForProfile(profile));
+  refreshEgressPolicy();
+  await localWeb
+    .probeVersion({
+      origin: connected.localOrigin,
+      fetchImpl: loopbackFetch,
+      cookieHeader: await cookieHeaderFor(
+        connected.localOrigin,
+        partitionForProfile(profile),
+      ).catch(() => ""),
+      timeoutMs: 2500,
+    })
+    .catch(() => null);
+  if (config.getToken()) startAgent();
+  else void repairDevice();
+  refreshTray({ forceBroadcast: true });
+  return connected;
+}
+
+async function switchProfile(
+  profileId,
+  { openWindow = true, keepLocalRunning = false } = {},
+) {
+  const id = String(profileId || "").trim();
+  if (!id) return { ok: false, error: "未指定目标运行环境。" };
+  if (id === "local") {
+    try {
+      await startLocalMode({ openWindow });
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err?.message ? err.message : String(err) };
+    }
+  }
+  const target = config.listProfiles().find((p) => p.id === id);
+  if (!target) {
+    return { ok: false, error: `找不到运行环境：${id}` };
+  }
+  try {
+    clearInterval(chatRetryTimer);
+    cancelChatRetry();
+    clearTimeout(enrollRetryTimer);
+    enrollIssue = "";
+    agentDetail = "";
+    agent?.stop();
+    agent = null;
+    activeAgentRuntime = null;
+    if (typeof persistActiveChatWindowBoundsNow === "function") {
+      persistActiveChatWindowBoundsNow();
+    }
+    disposePrewarmedChatWindow();
+    if (windows.chat && !windows.chat.isDestroyed()) windows.chat.destroy();
+    windows.chat = null;
+
+    await sshTunnelManager?.disconnect?.().catch(() => {});
+    if (!keepLocalRunning && localServerManager) {
+      await localServerManager.stop().catch(() => {});
+    }
+
+    config.setActiveProfile(target.id);
+    ensureSessionConfigured(partitionForProfile(target));
+    refreshEgressPolicy();
+
+    if (target.kind === "cloud-ssh") {
+      await activateSshProfile(target);
+      if (openWindow) {
+        if (windows.login && !windows.login.isDestroyed())
+          windows.login.close();
+        openChat();
+      }
+    } else {
+      refreshTray({ forceBroadcast: true });
+      if (config.getToken()) startAgent();
+      else void repairDevice();
+      if (openWindow) {
+        if (windows.login && !windows.login.isDestroyed())
+          windows.login.close();
+        void openApp();
+      }
+    }
+    return { ok: true };
+  } catch (err) {
+    refreshTray({ forceBroadcast: true });
+    return { ok: false, error: err?.message ? err.message : String(err) };
+  }
+}
+
+async function ensureLocalServerRunningForMigration() {
+  const mgr = ensureLocalServerManager();
+  const st = mgr.status();
+  if (st.status === "ready" && mgr.getOrigin() && mgr.getSessionToken()) {
+    return {
+      localOrigin: mgr.getOrigin(),
+      localToken: mgr.getSessionToken(),
+      startedTemporarily: false,
+    };
+  }
+  const started = await mgr.start();
+  return {
+    localOrigin: started.origin,
+    localToken: started.sessionToken,
+    startedTemporarily: config.getActiveProfile()?.kind !== "local",
+  };
+}
+
+async function handleMigrationSummary() {
+  const { localOrigin, localToken, startedTemporarily } =
+    await ensureLocalServerRunningForMigration();
+  try {
+    const { fetchLocalMigrationSummary } = getMigratorMod();
+    return await fetchLocalMigrationSummary({
+      localOrigin,
+      localToken,
+      fetchImpl: loopbackFetch,
+    });
+  } finally {
+    if (startedTemporarily && config.getActiveProfile()?.kind !== "local") {
+      await localServerManager?.stop?.().catch(() => {});
+    }
+  }
+}
+
+async function handleRunMigration({
+  targetProfileId,
+  selection = {},
+  fromWeb = false,
+} = {}) {
+  const target = config
+    .listProfiles()
+    .find((p) => p.id === String(targetProfileId || "").trim());
+  if (!target || target.kind === "local") {
+    return {
+      ok: false,
+      migratedModel: false,
+      migratedInstructions: false,
+      bots: [],
+      errors: ["请选择有效的云端 VPS 目标环境。"],
+    };
+  }
+  if (selection?.migrateModel || fromWeb) {
+    if (selection?.migrateModel) {
+      const ok = await confirmLocal({
+        title: "确认迁移模型 API 密钥到云端？",
+        description: `即将把本机加密保存的模型配置与 API 密钥传输到云端环境「${target.name}」。请确认该服务器归你本人控制。`,
+        confirmLabel: "确认迁移",
+      });
+      if (!ok) {
+        return {
+          ok: false,
+          migratedModel: false,
+          migratedInstructions: false,
+          bots: [],
+          errors: ["已取消迁移。"],
+        };
+      }
+    }
+  }
+
+  const { localOrigin, localToken, startedTemporarily } =
+    await ensureLocalServerRunningForMigration();
+  let targetOrigin = "";
+  let targetCookieHeader = "";
+  let tempTunnelOpened = false;
+
+  try {
+    if (target.kind === "cloud-ssh") {
+      const tunnelMgr = ensureSshTunnelManager();
+      const existingOrigin = tunnelMgr.localOrigin(target.id);
+      if (existingOrigin) {
+        targetOrigin = existingOrigin;
+      } else {
+        const secret = config.getProfileSshSecret(target.id) || "";
+        const connected = await tunnelMgr.connect(target, secret);
+        targetOrigin = connected.localOrigin;
+        tempTunnelOpened = config.getActiveProfile()?.id !== target.id;
+      }
+    } else {
+      targetOrigin = target.serverUrl;
+      targetCookieHeader = await cookieHeaderFor(
+        targetOrigin,
+        partitionForProfile(target),
+      ).catch(() => "");
+    }
+
+    const migrationFetch = (input, init) => {
+      const urlStr = typeof input === "string" ? input : input?.url || "";
+      return isLoopbackUrl(urlStr)
+        ? loopbackFetch(input, init)
+        : netFetch(input, init);
+    };
+
+    const { runLocalToCloudMigration } = getMigratorMod();
+    return await runLocalToCloudMigration({
+      localOrigin,
+      localToken,
+      targetOrigin,
+      targetCookieHeader,
+      targetAuthHeader: "",
+      selection,
+      onProgress: (ev) => sendMigrationProgress(ev),
+      fetchImpl: migrationFetch,
+    });
+  } finally {
+    if (tempTunnelOpened) {
+      await sshTunnelManager?.disconnect?.(target.id).catch(() => {});
+    }
+    if (startedTemporarily && config.getActiveProfile()?.kind !== "local") {
+      await localServerManager?.stop?.().catch(() => {});
+    }
   }
 }
 
@@ -1390,7 +2178,7 @@ function screenshotHook({ maxWidth }) {
 
 /** 已登录服务器，但这台电脑没有可用的设备令牌（没登记 / 令牌无效 / 被撤销）。 */
 function needsEnroll() {
-  if (!config.peek().serverUrl) return false;
+  if (!hasConfiguredEnvironment()) return false;
   return !config.getToken() || agent?.state === "revoked";
 }
 
@@ -1412,13 +2200,34 @@ function repairDevice({ force = false, manual = false } = {}) {
   }
   clearTimeout(enrollRetryTimer);
   enrollingOpts = { force, manual };
+  const liveOrigin = serverOrigin();
+  const activeProfile = config.getActiveProfile?.();
+  const isLocal = activeProfile?.kind === "local";
+  const enrollConfigView = {
+    get: () => ({
+      ...config.get(),
+      serverUrl: liveOrigin || config.get().serverUrl,
+    }),
+    set: (patch) => config.set(patch),
+    getToken: () => config.getToken(),
+    setToken: (token) => config.setToken(token),
+  };
+  const activeFetch = isLoopbackUrl(liveOrigin) ? loopbackFetch : netFetch;
   enrolling = ensureEnrolled({
-    config,
+    config: enrollConfigView,
     force,
     sessionStatus,
     cookieHeader: () => cookieHeaderFor(serverOrigin()),
-    enroll: (input) => auth.enroll({ ...input, fetchImpl: netFetch }),
-    checkToken: (input) => auth.checkToken({ ...input, fetchImpl: netFetch }),
+    enroll: (input) =>
+      isLocal && localServerManager?.getSessionToken?.()
+        ? enrollWithLocalToken({
+            serverUrl: input.serverUrl,
+            localToken: localServerManager.getSessionToken(),
+            info: input.info,
+          })
+        : auth.enroll({ ...input, fetchImpl: activeFetch }),
+    checkToken: (input) =>
+      auth.checkToken({ ...input, fetchImpl: activeFetch }),
     info: { ...clientInfo(), name: config.peek().deviceName || os.hostname() },
   })
     .then((result) => {
@@ -1470,7 +2279,8 @@ function repairDevice({ force = false, manual = false } = {}) {
 function startAgent() {
   if (agent) agent.stop();
   const local = config.peek();
-  if (!local.serverUrl || !config.getToken()) return refreshTray();
+  const effectiveOrigin = serverOrigin() || local.serverUrl;
+  if (!effectiveOrigin || !config.getToken()) return refreshTray();
   const { createOps } = getOpsMod();
   const { attachAgentRuntime } = getAgentRuntimeMod();
   const { createNodeAgent } = getNodeAgentMod();
@@ -1598,7 +2408,7 @@ function startAgent() {
   };
   agent = createNodeAgent({
     onExtra: handleExtra,
-    serverUrl: local.serverUrl,
+    serverUrl: effectiveOrigin,
     getToken: () => config.getToken(),
     ops,
     clientInfo: { ...clientInfo(), suggestedRoots: suggestedRoots() },
@@ -2295,6 +3105,8 @@ function installUpdateNow() {
     updateRemindTimer = null;
   }
   agent?.stop();
+  void localServerManager?.stop?.().catch(() => {});
+  void sshTunnelManager?.disconnect?.().catch(() => {});
   persistActiveChatWindowBoundsNow();
   disposeResidentWinHelper();
   config?.flushSync?.();
@@ -2306,20 +3118,62 @@ function installUpdateNow() {
 
 // ---------- 渲染进程接口 ----------
 
+function buildLocalServerStateSummary() {
+  if (localServerManager) {
+    const st = localServerManager.status();
+    return {
+      status: st.status,
+      ...(st.port ? { port: st.port } : {}),
+      dataDir: st.dataDir,
+      diskBytes: st.diskBytes,
+      ...(st.stageMessage ? { stageMessage: st.stageMessage } : {}),
+      ...(st.error ? { error: st.error } : {}),
+    };
+  }
+  return {
+    status: "stopped",
+    dataDir: path.join(app.getPath("userData"), "local-server"),
+    diskBytes: 0,
+  };
+}
+
+function buildSshTunnelStateSummary(activeProfile) {
+  if (sshTunnelManager) {
+    const st = sshTunnelManager.status(
+      activeProfile?.kind === "cloud-ssh" ? activeProfile.id : undefined,
+    );
+    return {
+      state: st.state || "disconnected",
+      ...(st.host ? { host: st.host } : {}),
+      ...(st.localPort ? { localPort: st.localPort } : {}),
+      ...(st.error ? { error: st.error } : {}),
+    };
+  }
+  return { state: "disconnected" };
+}
+
 function publicState() {
   const local = config.peek();
+  const activeProfile = config.getActiveProfile?.();
+  const uiProfiles = listProfilesForUi();
   return {
     version: pkg.version,
     platform: process.platform,
     hostname: os.hostname(),
-    serverUrl: local.serverUrl,
+    serverUrl: serverOrigin() || local.serverUrl,
     defaultServerUrl: BUILD.serverUrl,
     recentServers: Array.isArray(local.recentServers)
       ? local.recentServers.slice(0, 6)
       : [],
     remember: local.remember !== false,
     username: local.username,
-    loggedIn: !!(local.serverUrl && config.getToken()),
+    loggedIn: !!(hasConfiguredEnvironment() && config.getToken()),
+    activeProfileId: uiProfiles.activeProfileId,
+    deploymentKind: activeProfile?.kind || (local.serverUrl ? "cloud-https" : ""),
+    profileName: activeProfile?.name || "",
+    profiles: uiProfiles.profiles,
+    localServer: buildLocalServerStateSummary(),
+    sshTunnel: buildSshTunnelStateSummary(activeProfile),
     tokenProtected: config.tokenProtected(),
     status: statusKind(),
     statusText: statusText(),
@@ -2340,12 +3194,19 @@ function publicState() {
 /** 给网页本机桥的状态（只有网页「本机」标签需要的字段，没有令牌、没有账号）。 */
 function webLocalState() {
   const local = config.peek();
+  const activeProfile = config.getActiveProfile?.();
   return {
     version: pkg.version,
     platform: process.platform,
     hostname: os.hostname(),
-    serverUrl: local.serverUrl,
+    serverUrl: serverOrigin() || local.serverUrl,
     deviceId: local.deviceId,
+    activeProfileId: local.activeProfileId || "",
+    deploymentKind:
+      activeProfile?.kind || (local.serverUrl ? "cloud-https" : undefined),
+    profileName: activeProfile?.name || "",
+    localServer: buildLocalServerStateSummary(),
+    sshTunnel: buildSshTunnelStateSummary(activeProfile),
     agentState: agent?.state ?? "offline",
     statusText: statusText(),
     networkRoute: proxyRoute,
@@ -2374,6 +3235,7 @@ function webLocalState() {
 function broadcast(kind = "state") {
   for (const win of [
     windows.login,
+    windows.vpsWizard,
     windows.chat,
     approvalWindow,
     confirmWindow,
@@ -2383,8 +3245,8 @@ function broadcast(kind = "state") {
   }
 }
 
-async function injectCookies(origin, cookies) {
-  const ses = session.fromPartition(PARTITION);
+async function injectCookies(origin, cookies, partition = activePartition()) {
+  const ses = session.fromPartition(partition);
   for (const cookie of cookies) {
     // 跟服务器给的寿命走：有 Max-Age / Expires 就是持久 Cookie（记住登录 = 30 天），没有就是会话 Cookie
     // （没勾记住登录：退出客户端后失效，下次启动回到本机登录页）。
@@ -2558,17 +3420,25 @@ async function logout() {
   clearInterval(chatRetryTimer);
   cancelChatRetry();
   const local = config.peek();
-  if (local.serverUrl) {
-    const origin = serverOrigin();
+  const activeProfile = config.getActiveProfile?.();
+  const origin = serverOrigin() || local.serverUrl;
+  const partition = activePartition();
+  if (origin && (!activeProfile || activeProfile.kind === "cloud-https")) {
     await auth
       .logoutSession({
         fetchImpl: netFetch,
         serverUrl: origin,
-        cookieHeader: await cookieHeaderFor(origin).catch(() => ""),
+        cookieHeader: await cookieHeaderFor(origin, partition).catch(() => ""),
       })
       .catch(() => false);
   }
-  await dropDevice(local.serverUrl);
+  await dropDevice(origin);
+  if (localServerManager) {
+    await localServerManager.stop().catch(() => {});
+  }
+  if (sshTunnelManager) {
+    await sshTunnelManager.disconnect().catch(() => {});
+  }
   config.appendAudit({
     at: new Date().toISOString(),
     actor: "本机",
@@ -2577,7 +3447,7 @@ async function logout() {
     summary: "已退出本机登录并清除设备记录",
   });
   await session
-    .fromPartition(PARTITION)
+    .fromPartition(partition)
     .clearStorageData({ storages: ["cookies"] });
   if (typeof persistActiveChatWindowBoundsNow === "function") {
     persistActiveChatWindowBoundsNow();
@@ -2616,12 +3486,74 @@ async function submitLogin(input) {
     remember,
   });
   const prev = config.peek ? config.peek() : config.get();
-  const ses = session.fromPartition(PARTITION);
-  if (
+  const hasProfiles = typeof config.upsertProfile === "function";
+  const prevProfile =
+    hasProfiles && typeof config.getActiveProfile === "function"
+      ? config.getActiveProfile()
+      : null;
+
+  let shouldDropCurrentProfile = false;
+  let dropOrigin = prev.serverUrl;
+  if (hasProfiles) {
+    const existing = config
+      .listProfiles()
+      .find((p) => p.kind === "cloud-https" && p.serverUrl === serverUrl);
+    const existingUsername = existing?.username || "";
+    const savedProfile = config.upsertProfile({
+      ...(existing ? { id: existing.id } : {}),
+      kind: "cloud-https",
+      name: existing?.name || new URL(serverUrl).host || serverUrl,
+      serverUrl,
+      username,
+      remember,
+    });
+    const switchedProfile = Boolean(
+      prevProfile && prevProfile.id !== savedProfile.id,
+    );
+    if (switchedProfile) {
+      // 切换到另一个已保存/新建环境：只停掉旧环境的运行时连接，绝不销毁目标环境或旧环境的独立令牌与 Cookie。
+      if (typeof agent !== "undefined" && agent) {
+        agent.stop();
+        agent = null;
+      }
+      if (typeof activeAgentRuntime !== "undefined") activeAgentRuntime = null;
+      if (typeof localServerManager !== "undefined" && localServerManager) {
+        await localServerManager.stop().catch(() => {});
+      }
+      if (typeof sshTunnelManager !== "undefined" && sshTunnelManager) {
+        await sshTunnelManager.disconnect().catch(() => {});
+      }
+      if (typeof persistActiveChatWindowBoundsNow === "function") {
+        persistActiveChatWindowBoundsNow();
+      }
+      if (windows.chat && !windows.chat.isDestroyed()) windows.chat.destroy();
+      windows.chat = null;
+    }
+    config.setActiveProfile(savedProfile.id);
+    if (typeof ensureSessionConfigured === "function") {
+      ensureSessionConfigured(
+        typeof activePartition === "function" ? activePartition() : PARTITION,
+      );
+    }
+    if (typeof refreshEgressPolicy === "function") refreshEgressPolicy();
+    // 仅在同一 cloud-https 环境内更换登录账号时，才作废该环境的旧设备令牌并清理其分区 Cookie。
+    if (existing && existingUsername && existingUsername !== username) {
+      shouldDropCurrentProfile = true;
+      dropOrigin = serverUrl;
+    }
+  } else if (
     prev.serverUrl &&
     (prev.serverUrl !== serverUrl || prev.username !== username)
   ) {
-    await dropDevice(prev.serverUrl);
+    shouldDropCurrentProfile = true;
+    dropOrigin = prev.serverUrl;
+  }
+
+  const partition =
+    typeof activePartition === "function" ? activePartition() : PARTITION;
+  const ses = session.fromPartition(partition);
+  if (shouldDropCurrentProfile) {
+    await dropDevice(dropOrigin);
     if (typeof persistActiveChatWindowBoundsNow === "function") {
       persistActiveChatWindowBoundsNow();
     }
@@ -2629,7 +3561,7 @@ async function submitLogin(input) {
     windows.chat = null;
     await ses.clearStorageData({ storages: ["cookies"] });
   }
-  await injectCookies(serverUrl, sessionInfo.cookies);
+  await injectCookies(serverUrl, sessionInfo.cookies, partition);
   const recent = [
     serverUrl,
     ...(Array.isArray(prev.recentServers) ? prev.recentServers : []).filter(
@@ -2756,11 +3688,13 @@ async function setLocal(patch) {
   if (Object.keys(desktopPatch).length > 0) {
     config.set(desktopPatch);
     if (typeof desktopPatch.spellcheck === "boolean") {
-      try {
-        session
-          .fromPartition(PARTITION)
-          .setSpellCheckerEnabled?.(desktopPatch.spellcheck);
-      } catch {}
+      for (const part of new Set([PARTITION, activePartition(), ...configuredPartitions])) {
+        try {
+          session
+            .fromPartition(part)
+            .setSpellCheckerEnabled?.(desktopPatch.spellcheck);
+        } catch {}
+      }
     }
     if (typeof desktopPatch.timezone === "string") {
       if (desktopPatch.timezone) process.env.TZ = desktopPatch.timezone;
@@ -2812,6 +3746,200 @@ function registerIpc() {
     if (windows.login && !windows.login.isDestroyed()) windows.login.close();
     openChat();
   });
+  handleLocal("mode:start-local", async () => {
+    const started = await startLocalMode({ openWindow: true });
+    return {
+      ok: true,
+      origin: started.origin,
+      port: started.port,
+      dataDir: started.dataDir,
+    };
+  });
+  handleLocal("profiles:list", () => listProfilesForUi());
+  handleLocal("profiles:switch", async ({ profileId } = {}) =>
+    switchProfile(profileId, { openWindow: true }),
+  );
+  handleLocal("profiles:delete", async ({ profileId } = {}) => {
+    const id = String(profileId || "").trim();
+    if (!id || id === "local") {
+      return { ok: false, error: "不能删除本地模式环境。" };
+    }
+    if (id === config.peek().activeProfileId) {
+      return { ok: false, error: "请先切换到其他环境再删除当前环境。" };
+    }
+    const existing = config.listProfiles().find((p) => p.id === id);
+    if (!existing) return { ok: false, error: "找不到该运行环境。" };
+    const part = partitionForProfile(existing);
+    const deleted = config.deleteProfile(id);
+    if (deleted && part !== PARTITION && part !== "persist:chisabot-local") {
+      await session
+        .fromPartition(part)
+        .clearStorageData({ storages: ["cookies", "localstorage"] })
+        .catch(() => {});
+    }
+    refreshTray({ forceBroadcast: true });
+    return { ok: deleted };
+  });
+  handleLocal("vps:open-wizard", (opts = {}) => {
+    openVpsWizard(opts && typeof opts === "object" ? opts : {});
+    return true;
+  });
+  handleLocal("vps:pick-key-file", async () => {
+    const parent =
+      (windows.vpsWizard && !windows.vpsWizard.isDestroyed()
+        ? windows.vpsWizard
+        : null) ||
+      (windows.login && !windows.login.isDestroyed() ? windows.login : null);
+    const result = await dialog.showOpenDialog(parent || undefined, {
+      title: "选择 SSH 私钥文件",
+      defaultPath: path.join(os.homedir(), ".ssh"),
+      properties: ["openFile", "showHiddenFiles", "dontAddToRecent"],
+    });
+    return result.canceled ? "" : result.filePaths[0] || "";
+  });
+  handleLocal("vps:preflight", async (conn = {}) => {
+    const { preflightVps } = getSshDeployerMod();
+    return preflightVps(conn && typeof conn === "object" ? conn : {});
+  });
+  handleLocal("vps:deploy-start", async ({ conn, plan } = {}) => {
+    if (activeVpsDeploy) {
+      try {
+        activeVpsDeploy.cancel();
+      } catch {}
+      activeVpsDeploy = null;
+    }
+    const { deployVps } = getSshDeployerMod();
+    const run = deployVps(
+      conn && typeof conn === "object" ? conn : {},
+      plan && typeof plan === "object" ? plan : {},
+      (ev) => sendVpsDeployEvent(ev),
+      { bootstrapScriptPath: resolveVpsBootstrapPath() },
+    );
+    activeVpsDeploy = run;
+    try {
+      return await run.promise;
+    } finally {
+      if (activeVpsDeploy === run) activeVpsDeploy = null;
+    }
+  });
+  handleLocal("vps:deploy-cancel", () => {
+    if (activeVpsDeploy) {
+      try {
+        activeVpsDeploy.cancel();
+      } catch {}
+      activeVpsDeploy = null;
+      return true;
+    }
+    return false;
+  });
+  handleLocal("vps:manual-command", (plan = {}) => {
+    const { buildManualCommand } = getSshDeployerMod();
+    return {
+      command: buildManualCommand(plan && typeof plan === "object" ? plan : {}),
+    };
+  });
+  handleLocal("vps:save-profile", async (input = {}) => {
+    const dataIn = input && typeof input === "object" ? input : {};
+    const kind = dataIn.kind === "cloud-https" ? "cloud-https" : "cloud-ssh";
+    if (kind === "cloud-ssh") {
+      const sshHost = String(dataIn.ssh?.host || "").trim();
+      const sshFingerprint = String(dataIn.ssh?.hostKeySha256 || "").trim();
+      if (!sshHost) {
+        return { ok: false, error: "缺少 SSH 主机地址。" };
+      }
+      if (!sshFingerprint) {
+        return {
+          ok: false,
+          error: "缺少已验证的 SSH 主机公钥指纹，请先完成服务器预检并确认指纹。",
+        };
+      }
+    }
+    const normalizedServerUrl =
+      kind === "cloud-https" && dataIn.serverUrl
+        ? auth.normalizeServerUrl(dataIn.serverUrl)
+        : "";
+    if (kind === "cloud-https" && !normalizedServerUrl) {
+      return { ok: false, error: "缺少有效的云端 HTTPS 服务器地址。" };
+    }
+    const saved = config.upsertProfile({
+      ...(dataIn.id ? { id: String(dataIn.id).trim() } : {}),
+      kind,
+      name:
+        String(dataIn.name || "").trim() ||
+        (kind === "cloud-https"
+          ? new URL(normalizedServerUrl).host || normalizedServerUrl
+          : String(dataIn.ssh?.host || "云端 VPS")),
+      ...(normalizedServerUrl ? { serverUrl: normalizedServerUrl } : {}),
+      ...(dataIn.username ? { username: String(dataIn.username).trim() } : {}),
+      ...(dataIn.ssh ? { ssh: dataIn.ssh } : {}),
+    });
+    if (typeof dataIn.sshSecret === "string" && dataIn.sshSecret) {
+      config.setProfileSshSecret(saved.id, dataIn.sshSecret);
+    }
+
+    // 域名 HTTPS 新部署完成后使用瞬态管理员密码自动建立目标分区的会话 Cookie（密码绝不落盘），
+    // 确保第 4 步本地→云端迁移与「立即连接使用」无需重复登录或误报过期。
+    let authenticated = kind === "cloud-ssh";
+    let authWarning = "";
+    const transientPassword =
+      typeof dataIn.adminPassword === "string" ? dataIn.adminPassword : "";
+    if (
+      kind === "cloud-https" &&
+      transientPassword &&
+      saved.serverUrl &&
+      saved.username
+    ) {
+      const targetPart = partitionForProfile(saved);
+      ensureSessionConfigured(targetPart);
+      try {
+        const sessionInfo = await auth.login({
+          fetchImpl: netFetch,
+          serverUrl: saved.serverUrl,
+          username: saved.username,
+          password: transientPassword,
+          remember: true,
+        });
+        await injectCookies(saved.serverUrl, sessionInfo.cookies, targetPart);
+        authenticated = true;
+      } catch (loginErr) {
+        authWarning = loginErr?.message
+          ? loginErr.message
+          : String(loginErr || "自动登录云端网关失败");
+      }
+    }
+
+    if (dataIn.activate === true) {
+      const switched = await switchProfile(saved.id, {
+        openWindow: dataIn.openWindow !== false,
+        keepLocalRunning: dataIn.keepLocalRunning === true,
+      });
+      if (!switched.ok) {
+        return {
+          ok: false,
+          authenticated,
+          ...(authWarning ? { authWarning } : {}),
+          error: switched.error,
+          profile: sanitizeProfileForUi(saved, config.peek().activeProfileId),
+        };
+      }
+    } else {
+      refreshTray({ forceBroadcast: true });
+    }
+    return {
+      ok: true,
+      authenticated,
+      ...(authWarning ? { authWarning } : {}),
+      profile: sanitizeProfileForUi(saved, config.peek().activeProfileId),
+    };
+  });
+  handleLocal("migration:summary", () => handleMigrationSummary());
+  handleLocal("migration:run", (input = {}) =>
+    handleRunMigration({
+      targetProfileId: input?.targetProfileId,
+      selection: input?.selection,
+      fromWeb: false,
+    }),
+  );
   handleLocal("paused:set", async (paused) => {
     await requestPaused(!!paused);
     return publicState();
@@ -3122,6 +4250,61 @@ function registerIpc() {
     }),
   );
   handleWeb("pc:browser-profiles", () => getBrowserBridge().discoverProfiles());
+  handleWeb("pc:profiles-list", () => listProfilesForUi());
+  handleWeb("pc:profiles-switch", async ({ profileId } = {}) =>
+    switchProfile(profileId, { openWindow: true }),
+  );
+  handleWeb("pc:profiles-delete", async ({ profileId } = {}) => {
+    const id = String(profileId || "").trim();
+    if (!id || id === "local") {
+      return { ok: false, error: "不能删除本地模式环境。" };
+    }
+    if (id === config.peek().activeProfileId) {
+      return { ok: false, error: "请先切换到其他环境再删除当前环境。" };
+    }
+    const existing = config.listProfiles().find((p) => p.id === id);
+    if (!existing) return { ok: false, error: "找不到该运行环境。" };
+    const part = partitionForProfile(existing);
+    const deleted = config.deleteProfile(id);
+    if (deleted && part !== PARTITION && part !== "persist:chisabot-local") {
+      await session
+        .fromPartition(part)
+        .clearStorageData({ storages: ["cookies", "localstorage"] })
+        .catch(() => {});
+    }
+    refreshTray({ forceBroadcast: true });
+    return { ok: deleted };
+  });
+  handleWeb("pc:open-launcher", ({ mode } = {}) => {
+    if (mode === "vps") {
+      openVpsWizard({ fromLocal: config.getActiveProfile()?.kind === "local" });
+      return true;
+    }
+    openLogin({ mode: mode === "cloud" ? "cloud" : "choose" });
+    return true;
+  });
+  handleWeb("pc:open-vps-wizard", (opts = {}) => {
+    openVpsWizard({
+      fromLocal:
+        opts?.fromLocal === true ||
+        config.getActiveProfile()?.kind === "local",
+    });
+    return true;
+  });
+  handleWeb("pc:open-local-data-dir", async () => {
+    const dir = path.join(app.getPath("userData"), "local-server");
+    await fsp.mkdir(dir, { recursive: true, mode: 0o700 }).catch(() => {});
+    const errText = await shell.openPath(dir);
+    return !errText;
+  });
+  handleWeb("pc:migration-summary", () => handleMigrationSummary());
+  handleWeb("pc:migration-run", (input = {}) =>
+    handleRunMigration({
+      targetProfileId: input?.targetProfileId,
+      selection: input?.selection,
+      fromWeb: true,
+    }),
+  );
   voiceAudio.registerVoiceAudioIpc(ipcMain, {
     verifySender: fromServerPage,
   });
@@ -3129,13 +4312,27 @@ function registerIpc() {
 
 // ---------- 生命周期 ----------
 
-const QUIT_CLEANUP_TIMEOUT_MS = 2500;
+const QUIT_CLEANUP_TIMEOUT_MS = 5500;
 let quitCleanupDone = false;
 let quitCleanupStarted = false;
 let quitHoldActive = false;
 
 function runAsyncQuitCleanup() {
   const tasks = [];
+  if (localServerManager) {
+    tasks.push(
+      Promise.resolve()
+        .then(() => localServerManager.stop())
+        .catch(() => {}),
+    );
+  }
+  if (sshTunnelManager) {
+    tasks.push(
+      Promise.resolve()
+        .then(() => sshTunnelManager.disconnect())
+        .catch(() => {}),
+    );
+  }
   if (activeAgentRuntime?.runtime) {
     try {
       activeAgentRuntime.runtime.stopAll?.();
@@ -3215,6 +4412,12 @@ if (HAS_SINGLE_INSTANCE_LOCK) {
       globalShortcut?.unregisterAll?.();
     } catch {}
     agent?.stop();
+    if (activeVpsDeploy) {
+      try {
+        activeVpsDeploy.cancel();
+      } catch {}
+      activeVpsDeploy = null;
+    }
     disposeResidentWinHelper();
     // 下载好（并验签通过）的更新而用户选了「稍后」：退出这一刻静默安装。需要重新安装（换了图标 / 组件）的走重新安装；
     // 普通更新在启用验签时也由这里安装（electron-updater 自己的退出安装没挂，见 updater.js）。
@@ -3240,6 +4443,8 @@ if (HAS_SINGLE_INSTANCE_LOCK) {
       return;
     }
     if (
+      !localServerManager &&
+      !sshTunnelManager &&
       !activeAgentRuntime?.runtime &&
       typeof config?.flush !== "function" &&
       typeof config?.flushAudit !== "function"
@@ -3468,41 +4673,8 @@ if (HAS_SINGLE_INSTANCE_LOCK) {
   });
 
   app.whenReady().then(() => {
-    const ses = session.fromPartition(PARTITION);
-    localWeb.installSessionProtocol(ses);
-    let activeEgressPolicy = desktopPrefs.compileEgressPolicy({
-      serverOrigin: "",
-      allowedDomains: [],
-    });
-    let cachedEgressOrigin = "";
-    let cachedEgressDomainsKey = "\0__uninit__";
-    const refreshEgressPolicy = () => {
-      const origin = serverOrigin();
-      const raw = config?.peek ? config.peek() : config?.get();
-      const domains = Array.isArray(raw?.allowedEgressDomains)
-        ? raw.allowedEgressDomains
-        : [];
-      const domainsKey = domains.join("\0");
-      if (
-        origin === cachedEgressOrigin &&
-        domainsKey === cachedEgressDomainsKey
-      )
-        return;
-      cachedEgressOrigin = origin;
-      cachedEgressDomainsKey = domainsKey;
-      activeEgressPolicy = desktopPrefs.compileEgressPolicy({
-        serverOrigin: origin,
-        allowedDomains: domains,
-      });
-    };
-    // 出口域名白名单：仅放行已配 server origin、loopback 与显式放行域名，防恶意渲染脚本外泄。
-    // 热路径直接读取配置变更时预编译的策略引用，零 config.get() 拷贝与零 URL 重复构造。
-    ses.webRequest.onBeforeRequest((details, callback) => {
-      const allowed = desktopPrefs.isEgressUrlAllowed(details.url, {
-        policy: activeEgressPolicy,
-      });
-      callback({ cancel: !allowed });
-    });
+    refreshEgressPolicy();
+    ensureSessionConfigured(PARTITION);
     // macOS 应用菜单：没有它 ⌘C/⌘V/⌘Q 都不生效（窗口 setMenu 在 mac 上是空的，菜单是应用级的）。
     // 编辑 / 视图 / 窗口用系统 role；退出走 role:"quit"→ before-quit（隐藏语义的「关闭窗口」归 ⌘W）。
     if (process.platform === "darwin") {
@@ -3541,6 +4713,7 @@ if (HAS_SINGLE_INSTANCE_LOCK) {
     }
     // 休眠唤醒 / 解锁后网络往往刚恢复，旧连接可能已经半死：立刻重连，不等退避和看门狗；顺手节流补查一次更新。
     powerMonitor.on("resume", () => {
+      sshTunnelManager?.reconnectNow?.();
       agent?.reconnectNow();
       if (updater)
         void updater.nudge({
@@ -3549,6 +4722,7 @@ if (HAS_SINGLE_INSTANCE_LOCK) {
         });
     });
     powerMonitor.on("unlock-screen", () => {
+      sshTunnelManager?.reconnectNow?.();
       agent?.reconnectNow();
       if (updater)
         void updater.nudge({
@@ -3564,10 +4738,8 @@ if (HAS_SINGLE_INSTANCE_LOCK) {
       initialConfig: desktopPrefs.takeBootstrapRawConfig(userDataDir),
     });
     refreshEgressPolicy();
+    ensureSessionConfigured(activePartition());
     config.onChange(() => refreshEgressPolicy());
-    try {
-      ses.setSpellCheckerEnabled?.(config.peek().spellcheck !== false);
-    } catch {}
     const appearance = config.peek().appearance || {};
     nativeTheme.themeSource =
       typeof appearance.dark === "boolean"
@@ -3600,14 +4772,35 @@ if (HAS_SINGLE_INSTANCE_LOCK) {
     tray.on("double-click", () => void openApp());
     refreshTray();
     const initialCfg = config.peek();
-    if (initialCfg.serverUrl) {
+    const activeProfile = config.getActiveProfile();
+    if (activeProfile?.kind === "local") {
+      const shouldOpen = Boolean(pendingDeepLink) || (!HIDDEN && !initialCfg.startHidden);
+      void startLocalMode({ openWindow: false })
+        .then(() => {
+          if (pendingDeepLink) void openApp(pendingDeepLink.pathname);
+          else if (shouldOpen) openChat();
+        })
+        .catch(() => {
+          if (shouldOpen) openLogin({ mode: "choose" });
+        });
+    } else if (activeProfile?.kind === "cloud-ssh") {
+      const shouldOpen = Boolean(pendingDeepLink) || (!HIDDEN && !initialCfg.startHidden);
+      void activateSshProfile(activeProfile)
+        .then(() => {
+          if (pendingDeepLink) void openApp(pendingDeepLink.pathname);
+          else if (shouldOpen) openChat();
+        })
+        .catch(() => {
+          if (shouldOpen) openChat(pendingDeepLink?.pathname, { offline: true });
+        });
+    } else if (initialCfg.serverUrl) {
       if (config.getToken()) startAgent();
       // 已登录但没有设备令牌（重装、令牌解不开、旧版配置）：用还有效的会话补登记，不再永远「看不到这台电脑」。
       else void repairDevice();
       if (pendingDeepLink) void openApp(pendingDeepLink.pathname);
       else if (!HIDDEN && !initialCfg.startHidden) void openApp();
     } else {
-      openLogin();
+      openLogin({ mode: "choose" });
     }
     // 将更新器初始化延后至主窗口开始加载之后，避免阻塞冷启动首帧；macOS 先异步预热 codesign 签名缓存。
     setTimeout(() => {

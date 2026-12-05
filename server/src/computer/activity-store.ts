@@ -7,8 +7,12 @@
 
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, lt, or, type SQL, sql } from "drizzle-orm";
-import postgres from "postgres";
 import type { Database } from "../db/client";
+import {
+  createPostgresNotificationDriver,
+  type DatabaseNotificationDriver,
+  type NotificationSubscription,
+} from "../db/listener";
 import { computerActivitySteps } from "../db/schema";
 import { toIsoString as iso } from "../lib/runtime-helpers";
 import { redactDetail, redactText } from "./activity-redact";
@@ -313,16 +317,20 @@ export function messageText(message: unknown): string {
 export function createActivityStore(
   database: Database,
   databaseUrl?: string,
+  options: { notificationDriver?: DatabaseNotificationDriver } = {},
 ): ActivityStore {
   const listeners = new Set<(event: ActivityEvent) => void>();
   const prompts = new Map<string, string | null>();
-  let connection: ReturnType<typeof postgres> | undefined;
+  let subscription: NotificationSubscription | undefined;
   let listening: Promise<void> | undefined;
 
   function ensureListening() {
-    if (listening || !databaseUrl) return;
-    connection = postgres(databaseUrl, { max: 1, onnotice: () => {} });
-    listening = connection
+    if (listening) return;
+    const driver =
+      options.notificationDriver ??
+      (databaseUrl ? createPostgresNotificationDriver(databaseUrl) : undefined);
+    if (!driver) return;
+    listening = driver
       .listen(ACTIVITY_TOPIC, (payload) => {
         let event: ActivityEvent;
         try {
@@ -332,7 +340,9 @@ export function createActivityStore(
         }
         for (const listener of listeners) listener(event);
       })
-      .then(() => undefined)
+      .then((sub) => {
+        subscription = sub;
+      })
       .catch((error) => {
         console.error(
           JSON.stringify({
@@ -346,7 +356,7 @@ export function createActivityStore(
 
   async function announce(event: ActivityEvent) {
     try {
-      if (databaseUrl) {
+      if (databaseUrl || options.notificationDriver) {
         await database.execute(
           sql`select pg_notify(${ACTIVITY_TOPIC}, ${JSON.stringify(event)})`,
         );
@@ -696,7 +706,7 @@ export function createActivityStore(
 
     async stop() {
       listeners.clear();
-      await connection?.end({ timeout: 5 }).catch(() => undefined);
+      await subscription?.stop().catch(() => undefined);
     },
   };
 
@@ -760,14 +770,34 @@ export function createActivityStore(
 
 /** 进程里唯一的一份。index.ts 启动时装上；没装（测试、没有计算机的部署）时一切记录都是空操作。 */
 let installed: ActivityStore | undefined;
+let firstSweepTimer: ReturnType<typeof setTimeout> | undefined;
 let sweepTimer: ReturnType<typeof setInterval> | undefined;
+
+export function clearActivityStoreSweeps() {
+  if (firstSweepTimer) {
+    clearTimeout(firstSweepTimer);
+    firstSweepTimer = undefined;
+  }
+  if (sweepTimer) {
+    clearInterval(sweepTimer);
+    sweepTimer = undefined;
+  }
+}
 
 export function installActivityStore(
   store: ActivityStore,
   options: { sweepMs?: number; firstSweepMs?: number } = {},
 ) {
   installed = store;
-  if (sweepTimer) clearInterval(sweepTimer);
+  clearActivityStoreSweeps();
+  const originalStop = store.stop.bind(store);
+  store.stop = async () => {
+    if (installed === store) {
+      clearActivityStoreSweeps();
+      installed = undefined;
+    }
+    await originalStop();
+  };
   const sweep = () => {
     void Promise.all([
       store.purge(ACTIVITY_RETENTION_MS),
@@ -794,7 +824,8 @@ export function installActivityStore(
       );
   };
   if (options.sweepMs !== 0) {
-    setTimeout(sweep, options.firstSweepMs ?? 90_000).unref?.();
+    firstSweepTimer = setTimeout(sweep, options.firstSweepMs ?? 90_000);
+    firstSweepTimer.unref?.();
     sweepTimer = setInterval(sweep, options.sweepMs ?? 60 * 60_000);
     sweepTimer.unref?.();
   }

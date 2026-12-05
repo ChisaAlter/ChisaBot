@@ -5,8 +5,18 @@ import {
   DEFAULT_DATABASE_POOL_MAX,
   scrubInheritedDatabaseUrlFromProcessEnv,
 } from "../config";
+import {
+  createPgliteDatabase,
+  isPgliteUrl,
+  parsePgliteDataDir,
+} from "./pglite-client";
 import { recoveringSql } from "./recovery";
 import * as schema from "./schema";
+import { registerSqlClientDrizzleWrapper } from "./tx-drizzle";
+
+registerSqlClientDrizzleWrapper((client) => drizzle({ client, schema }));
+
+export { createPgliteDatabase, isPgliteUrl, parsePgliteDataDir };
 
 /**
  * One percent-decoded part of the address, or a refusal that names it.
@@ -232,6 +242,11 @@ export function createDatabase(
       "createDatabase needs a connection string as its first argument. Pool options go second.",
     );
   }
+  if (isPgliteUrl(databaseUrl)) {
+    throw new TypeError(
+      "pglite:// DATABASE_URL requires async initialization via createPgliteDatabase() or createDatabaseAsync().",
+    );
+  }
   /*
    * `$DATABASE_URL` is taken out of the environment first, and stays out.
    *
@@ -273,6 +288,19 @@ export function createDatabase(
   );
 
   return drizzle({ client, schema });
+}
+
+export async function createDatabaseAsync(
+  databaseUrl: string,
+  options: { max?: number; queryTimeoutMs?: number; migrationsDir?: string } = {},
+): Promise<Database> {
+  if (isPgliteUrl(databaseUrl)) {
+    const handle = await createPgliteDatabase(databaseUrl, {
+      ...(options.migrationsDir ? { migrationsDir: options.migrationsDir } : {}),
+    });
+    return handle.db;
+  }
+  return createDatabase(databaseUrl, options);
 }
 
 export type Database = ReturnType<typeof createDatabase>;

@@ -25,6 +25,8 @@ import {
   FRAME_RETENTION_MS,
   type PageFrameStore,
 } from "./computer/page-frames";
+import type { Database } from "./db/client";
+import { isPgliteUrl } from "./db/pglite-client";
 import {
   applyResolvedMessageTimestamps,
   collectMissingMessageTimestampIds,
@@ -118,6 +120,8 @@ export type LocalEventsSweepOptions = {
   maxBatches?: number;
   maxThreads?: number;
   connect?: (databaseUrl: string) => LocalEventsSweepConnection;
+  /** Injected database handle used when running against embedded PGlite instead of opening a TCP socket. */
+  database?: Database;
 };
 
 function parseThreadMessages(raw: unknown): unknown[] | null {
@@ -132,6 +136,303 @@ function parseThreadMessages(raw: unknown): unknown[] | null {
     }
   }
   return null;
+}
+
+function databaseLocalEventsConnection(
+  database: Database,
+): LocalEventsSweepConnection {
+  let reserved: Awaited<ReturnType<Database["$client"]["reserve"]>> | undefined;
+  let heldLockId: number | null = null;
+  const getReserved = async () => {
+    if (!reserved) reserved = await database.$client.reserve();
+    return reserved;
+  };
+  return {
+    async tryAdvisoryLock(lockId: number): Promise<boolean> {
+      const conn = await getReserved();
+      const [lock] = await conn.unsafe<{ held: boolean }[]>(
+        "select pg_try_advisory_lock($1) as held",
+        [lockId],
+      );
+      if (lock?.held) {
+        heldLockId = lockId;
+        return true;
+      }
+      return false;
+    },
+    async listCandidateThreads({
+      retentionDays,
+      keepRuns,
+      afterThreadId,
+      limit,
+    }): Promise<string[]> {
+      const rows =
+        afterThreadId === null
+          ? await database.$client.unsafe<{ thread_id: string }[]>(
+              `select c.thread_id
+               from (
+                 select distinct e.thread_id
+                 from chisabot_local_events e
+                 where e.created_at < now() - make_interval(days => $1::int)
+                   and coalesce(e.event->>'type', '') not in ('RUN_STARTED', 'RUN_FINISHED', 'RUN_ERROR')
+               ) c
+               where exists (
+                 select 1
+                 from chisabot_local_events e2
+                 where e2.thread_id = c.thread_id
+                   and e2.created_at < now() - make_interval(days => $1::int)
+                   and coalesce(e2.event->>'type', '') not in ('RUN_STARTED', 'RUN_FINISHED', 'RUN_ERROR')
+                   and e2.run_id <> all(
+                     array(
+                       select r.run_id
+                       from chisabot_local_events r
+                       where r.thread_id = c.thread_id
+                       group by r.run_id
+                       order by max(r.sequence) desc
+                       limit $2
+                     )
+                   )
+               )
+               order by c.thread_id asc
+               limit $3`,
+              [retentionDays, keepRuns, limit],
+            )
+          : await database.$client.unsafe<{ thread_id: string }[]>(
+              `select c.thread_id
+               from (
+                 select distinct e.thread_id
+                 from chisabot_local_events e
+                 where e.created_at < now() - make_interval(days => $1::int)
+                   and coalesce(e.event->>'type', '') not in ('RUN_STARTED', 'RUN_FINISHED', 'RUN_ERROR')
+                   and e.thread_id > $2
+               ) c
+               where exists (
+                 select 1
+                 from chisabot_local_events e2
+                 where e2.thread_id = c.thread_id
+                   and e2.created_at < now() - make_interval(days => $1::int)
+                   and coalesce(e2.event->>'type', '') not in ('RUN_STARTED', 'RUN_FINISHED', 'RUN_ERROR')
+                   and e2.run_id <> all(
+                     array(
+                       select r.run_id
+                       from chisabot_local_events r
+                       where r.thread_id = c.thread_id
+                       group by r.run_id
+                       order by max(r.sequence) desc
+                       limit $3
+                     )
+                   )
+               )
+               order by c.thread_id asc
+               limit $4`,
+              [retentionDays, afterThreadId, keepRuns, limit],
+            );
+      return rows.map((row) => row.thread_id);
+    },
+    async sweepThreadBatch({
+      threadId,
+      retentionDays,
+      keepRuns,
+      batchSize,
+    }): Promise<LocalEventsThreadSweepResult> {
+      return await database.$client.begin(async (tx) => {
+        const [thread] = await tx.unsafe<
+          {
+            id: string;
+            messages: unknown;
+            snapshot_sequence: string | number | bigint | null;
+            run_id: string | null;
+            lease_active: boolean;
+          }[]
+        >(
+          `select
+             id,
+             messages,
+             snapshot_sequence,
+             run_id,
+             (lock_expires_at is not null and lock_expires_at > now()) as lease_active
+           from chisabot_local_threads
+           where id = $1
+           for update skip locked`,
+          [threadId],
+        );
+        if (!thread) {
+          return {
+            deleted: 0,
+            materializedTimestamps: 0,
+            skippedReason: "locked_or_missing" as const,
+          };
+        }
+        if (
+          thread.snapshot_sequence === null ||
+          thread.snapshot_sequence === undefined
+        ) {
+          return {
+            deleted: 0,
+            materializedTimestamps: 0,
+            skippedReason: "missing_snapshot" as const,
+          };
+        }
+        if (thread.run_id !== null || thread.lease_active) {
+          return {
+            deleted: 0,
+            materializedTimestamps: 0,
+            skippedReason: "active_lease" as const,
+          };
+        }
+        const snapshotSeq = String(thread.snapshot_sequence);
+        const [guards] = await tx.unsafe<
+          {
+            has_active_local_run: boolean;
+            has_active_dsh_run: boolean;
+            has_active_command: boolean;
+            has_unsnapshotted_tail: boolean;
+          }[]
+        >(
+          `select
+             exists (
+               select 1 from chisabot_local_runs
+               where thread_id = $1
+                 and status in ('running', 'reserved', 'capacity_wait')
+             ) as has_active_local_run,
+             exists (
+               select 1 from chisabot_dsh_runs
+               where thread_id = $1
+                 and status in ('admitting', 'observing', 'projecting', 'waiting')
+             ) as has_active_dsh_run,
+             exists (
+               select 1 from chisabot_conversation_commands
+               where thread_id = $1
+                 and status in ('accepted', 'queued', 'dispatched')
+             ) as has_active_command,
+             exists (
+               select 1 from chisabot_local_events
+               where thread_id = $1
+                 and sequence > $2::bigint
+             ) as has_unsnapshotted_tail`,
+          [threadId, snapshotSeq],
+        );
+        if (guards?.has_active_local_run) {
+          return {
+            deleted: 0,
+            materializedTimestamps: 0,
+            skippedReason: "active_local_run" as const,
+          };
+        }
+        if (guards?.has_active_dsh_run) {
+          return {
+            deleted: 0,
+            materializedTimestamps: 0,
+            skippedReason: "active_dsh_run" as const,
+          };
+        }
+        if (guards?.has_active_command) {
+          return {
+            deleted: 0,
+            materializedTimestamps: 0,
+            skippedReason: "active_command" as const,
+          };
+        }
+        if (guards?.has_unsnapshotted_tail) {
+          return {
+            deleted: 0,
+            materializedTimestamps: 0,
+            skippedReason: "unsnapshotted_tail" as const,
+          };
+        }
+
+        const messages = parseThreadMessages(thread.messages);
+        if (messages === null) {
+          return {
+            deleted: 0,
+            materializedTimestamps: 0,
+            skippedReason: "invalid_messages" as const,
+          };
+        }
+        let materializedTimestamps = 0;
+        if (messages.length > 0) {
+          const { missingAssistantIds, missingUserIds } =
+            collectMissingMessageTimestampIds(messages);
+          if (missingAssistantIds.length > 0 || missingUserIds.length > 0) {
+            const resolved = await resolveAuthoritativeMessageTimestamps({
+              threadId,
+              missingAssistantIds,
+              missingUserIds,
+              query: (sqlText, params) =>
+                tx.unsafe<TimestampRow[]>(sqlText, [...params]),
+              hasInboxTable: async () => {
+                const [reg] = await tx.unsafe<{ present: boolean }[]>(
+                  `select to_regclass('public.chisabot_thread_inbox') is not null as present`,
+                );
+                return Boolean(reg?.present);
+              },
+            });
+            const applied = applyResolvedMessageTimestamps(messages, resolved);
+            if (applied.materializedCount > 0) {
+              const messagesJson = JSON.stringify(applied.messages);
+              await tx.unsafe(
+                `update chisabot_local_threads
+                 set messages = $1::text::jsonb
+                 where id = $2`,
+                [messagesJson, threadId],
+              );
+              materializedTimestamps = applied.materializedCount;
+            }
+          }
+        }
+
+        const protectedRunRows = await tx.unsafe<{ run_id: string }[]>(
+          `select run_id
+           from chisabot_local_events
+           where thread_id = $1
+           group by run_id
+           order by max(sequence) desc
+           limit $2`,
+          [threadId, keepRuns],
+        );
+        const keepRunIdsJson = JSON.stringify(
+          protectedRunRows.map((row) => row.run_id),
+        );
+        const removed = await tx.unsafe(
+          `delete from chisabot_local_events
+           where sequence in (
+             select e.sequence
+             from chisabot_local_events e
+             where e.thread_id = $1
+               and e.sequence <= $2::bigint
+               and e.created_at < now() - make_interval(days => $3::int)
+               and e.run_id <> all(
+                 array(select jsonb_array_elements_text($4::text::jsonb))
+               )
+               and coalesce(e.event->>'type', '') not in ('RUN_STARTED', 'RUN_FINISHED', 'RUN_ERROR')
+             order by e.sequence asc
+             limit $5
+           )`,
+          [threadId, snapshotSeq, retentionDays, keepRunIdsJson, batchSize],
+        );
+        return {
+          deleted: removed.count ?? 0,
+          materializedTimestamps,
+        };
+      });
+    },
+    async end(): Promise<void> {
+      if (!reserved) return;
+      const conn = reserved;
+      reserved = undefined;
+      try {
+        if (heldLockId !== null) {
+          const lockId = heldLockId;
+          heldLockId = null;
+          await conn
+            .unsafe("select pg_advisory_unlock($1)", [lockId])
+            .catch(() => undefined);
+        }
+      } finally {
+        await conn.release();
+      }
+    },
+  };
 }
 
 function defaultLocalEventsConnection(
@@ -449,9 +750,14 @@ export async function sweepLocalEvents(
     options.maxThreads > 0
       ? options.maxThreads
       : DEFAULT_MAX_THREADS;
-  const connection = (options.connect ?? defaultLocalEventsConnection)(
-    databaseUrl,
-  );
+  if (!options.connect && isPgliteUrl(databaseUrl) && !options.database) {
+    return { deleted: null };
+  }
+  const connection = options.connect
+    ? options.connect(databaseUrl)
+    : options.database && isPgliteUrl(databaseUrl)
+      ? databaseLocalEventsConnection(options.database)
+      : defaultLocalEventsConnection(databaseUrl);
   try {
     const held = await connection.tryAdvisoryLock(LOCAL_EVENTS_SWEEP_LOCK);
     if (!held) return { deleted: null };
@@ -521,9 +827,57 @@ export async function sweepLocalEvents(
 export async function sweepAuditTrail(
   databaseUrl: string,
   retentionDays: number,
+  options: { database?: Database } = {},
 ): Promise<RetentionResult> {
   if (!Number.isInteger(retentionDays) || retentionDays < 1) {
     return { deleted: null };
+  }
+
+  if (isPgliteUrl(databaseUrl)) {
+    if (!options.database) return { deleted: null };
+    const database = options.database;
+    const reserved = await database.$client.reserve();
+    let held = false;
+    try {
+      const [lock] = await reserved.unsafe<{ held: boolean }[]>(
+        "select pg_try_advisory_lock($1) as held",
+        [SWEEP_LOCK],
+      );
+      held = Boolean(lock?.held);
+      if (!held) return { deleted: null };
+
+      let deleted = 0;
+      for (let batch = 0; batch < MAX_BATCHES; batch += 1) {
+        const removed = await database.$client.begin(async (tx) => {
+          await tx.unsafe(
+            "select set_config('chisabot.audit_retention_days', $1, true)",
+            [String(retentionDays)],
+          );
+          return await tx.unsafe(
+            `delete from audit_events where ctid in (
+               select ctid from audit_events
+               where created_at < now() - ($1::text || ' days')::interval
+               limit $2
+             )`,
+            [String(retentionDays), BATCH],
+          );
+        });
+        const count = removed.count ?? 0;
+        deleted += count;
+        if (count < BATCH) break;
+      }
+      return { deleted };
+    } finally {
+      try {
+        if (held) {
+          await reserved
+            .unsafe("select pg_advisory_unlock($1)", [SWEEP_LOCK])
+            .catch(() => undefined);
+        }
+      } finally {
+        await reserved.release();
+      }
+    }
   }
 
   const connection = postgres(databaseUrl, { max: 1 });
@@ -594,6 +948,8 @@ export function startRetentionSweeps(
     localEventRetentionDays?: number | null;
     localEventRetentionKeepRuns?: number;
     localEventConnect?: (databaseUrl: string) => LocalEventsSweepConnection;
+    /** Injected database handle used when running against embedded PGlite. */
+    database?: Database;
   } = {},
 ): RetentionSweeper {
   const sweepsAudit = Boolean(retentionDays && retentionDays >= 1);
@@ -639,6 +995,7 @@ export function startRetentionSweeps(
         ...(options.localEventConnect
           ? { connect: options.localEventConnect }
           : {}),
+        ...(options.database ? { database: options.database } : {}),
       })
         .then((result) => {
           if (
@@ -670,7 +1027,9 @@ export function startRetentionSweeps(
         });
     }
     if (!sweepsAudit || !retentionDays) return;
-    void sweepAuditTrail(databaseUrl, retentionDays)
+    void sweepAuditTrail(databaseUrl, retentionDays, {
+      ...(options.database ? { database: options.database } : {}),
+    })
       .then(({ deleted }) => {
         if (deleted === null || deleted === 0) return;
         console.info(

@@ -1,5 +1,7 @@
 import {
   IconAlarm,
+  IconChevronRight,
+  IconCloud,
   IconDeviceDesktop,
   IconInbox,
   IconLayoutSidebar,
@@ -8,13 +10,15 @@ import {
   IconMoon,
   IconQrcode,
   IconSettings,
+  IconShieldLock,
   IconSun,
   IconUserCircle,
 } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate, useRouter } from "@tanstack/react-router";
+import { Link, useNavigate, useRouter } from "@tanstack/react-router";
 import {
   type ComponentProps,
+  memo,
   type ReactNode,
   type RefObject,
   useCallback,
@@ -45,6 +49,7 @@ import {
 import { useExternalConnection } from "@/hooks";
 import { signOutMutationOptions } from "@/lib/auth/mutations";
 import { currentUserQueryOptions } from "@/lib/auth/queries";
+import { usePcLocal } from "@/lib/pc-bridge";
 import { usePendingActionCount } from "@/lib/pending-actions";
 import { PROTO_PREVIEW } from "@/lib/proto-preview";
 import {
@@ -431,6 +436,60 @@ function Row({
   );
 }
 
+/**
+ * PC 桌面端运行环境小胶囊：仅当 `usePcLocal()` 报告 `deploymentKind` 时渲染，
+ * 订阅下沉到此 memo 子组件，避免普通浏览器或主壳因本机状态更新而重渲。
+ */
+export const PcEnvironmentPill = memo(function PcEnvironmentPill({
+  onNavigate,
+}: {
+  onNavigate?: () => void;
+}) {
+  const [pcLocal] = usePcLocal();
+  const sidebar = useOptionalSidebar();
+  if (!pcLocal?.deploymentKind) return null;
+  const isLocal = pcLocal.deploymentKind === "local";
+  const isSsh = pcLocal.deploymentKind === "cloud-ssh";
+  const label = isLocal
+    ? "本地模式"
+    : pcLocal.profileName?.trim() || (isSsh ? "云端 VPS · SSH" : "云端 VPS");
+  const dotClass = isLocal
+    ? "bg-emerald-500"
+    : isSsh &&
+        pcLocal.sshTunnel?.state &&
+        pcLocal.sshTunnel.state !== "connected"
+      ? "bg-amber-500"
+      : "bg-sky-500";
+  return (
+    <Link
+      aria-label={`当前运行环境：${label}，点击查看或切换`}
+      className="mb-1.5 flex w-full items-center gap-2 rounded-lg border border-border/60 bg-muted/40 px-2.5 py-1.5 text-muted-foreground text-xs transition-colors duration-150 hover:bg-muted/80 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      data-testid="pc-env-pill"
+      onClick={() => {
+        if (sidebar?.isMobile) sidebar.setOpenMobile(false);
+        onNavigate?.();
+      }}
+      to="/settings/connection"
+    >
+      <span
+        aria-hidden
+        className={cn("size-1.5 shrink-0 rounded-full", dotClass)}
+      />
+      {isLocal ? (
+        <IconDeviceDesktop aria-hidden className="size-3.5 shrink-0" />
+      ) : isSsh ? (
+        <IconShieldLock aria-hidden className="size-3.5 shrink-0" />
+      ) : (
+        <IconCloud aria-hidden className="size-3.5 shrink-0" />
+      )}
+      <span className="min-w-0 flex-1 truncate font-medium text-foreground/90">
+        {label}
+      </span>
+      <IconChevronRight aria-hidden className="size-3.5 shrink-0 opacity-60" />
+    </Link>
+  );
+});
+
 /** 左栏与快速切换抽屉底部的账号停靠区。 */
 export function AccountDock({
   anchorRef,
@@ -467,6 +526,7 @@ export function AccountDock({
       data-testid="sidebar-account-dock"
       ref={dockRef}
     >
+      <PcEnvironmentPill onNavigate={onAction} />
       <AccountMenu
         anchorRef={resolvedAnchor}
         onMenuOpenChange={onOpenChange}

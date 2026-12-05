@@ -3,7 +3,6 @@ import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { AbstractAgent, BaseEvent, Message } from "@ag-ui/client";
 import { RunAgentInputSchema } from "@ag-ui/core/schemas";
-import { serve } from "bun";
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { Observable } from "rxjs";
 import { z } from "zod";
@@ -155,6 +154,11 @@ import {
 } from "./audit";
 import { startRetentionSweeps } from "./audit-retention";
 import { createAuth } from "./auth";
+import {
+  buildDesktopLocalAllowedOrigins,
+  createDesktopLocalRequireUser,
+  verifyDesktopLocalRequest,
+} from "./auth/desktop-local-guard";
 import { DEV_ACTOR, initializeDevActorUser } from "./auth/dev-actor";
 import {
   createGatewayRoleSyncRoutes,
@@ -258,7 +262,11 @@ import {
   describeComputerIsolation,
 } from "./computer/provider";
 import { createSnapshotStore } from "./computer/snapshot-store";
-import { loadConfig, readConversationRuntimeEnvDefaults } from "./config";
+import {
+  type DeploymentConfig,
+  loadConfig,
+  readConversationRuntimeEnvDefaults,
+} from "./config";
 import {
   isTurnTainted,
   markTurnTainted,
@@ -318,7 +326,7 @@ import {
   createCredentialStore,
   resolveModelApiKey,
 } from "./credentials";
-import { createDatabase } from "./db/client";
+import type { Database } from "./db/client";
 import { reasonWithoutStatement } from "./db/query-failure";
 import {
   agents,
@@ -477,6 +485,8 @@ import {
   createWebhookPanelRoutes,
 } from "./responsibilities/webhook-panel-routes";
 import { createModelCompleter, runtimeModelEndpoint } from "./routing/model";
+import { sleepMs } from "./runtime/compat";
+import type { ChisaBotServerHost } from "./runtime/host";
 import {
   createInternalQuiesceRoutes,
   getRuntimeQuiesceController,
@@ -551,201 +561,246 @@ import {
   workflowChatTools,
 } from "./workflows/tools";
 
-/**
- * Who is asking, for a conversation runtime request.
- *
- * One resolver, because a run has two questions to answer about the same person: whose threads and
- * memory these are, and which coworkers they may run. Answering them from different places is how
- * one person ends up running another's private coworker, or reading their thread.
- */
-async function resolveRequestActor(request: Request): Promise<{
-  id: string;
-  name: string;
-  role: ChisaBotRole;
-}> {
-  if (config.singleUser) {
-    if (gatewaySecret) {
-      const resolved = resolveGatewayRequest(gatewaySecret, request.headers);
-      if (resolved.kind === "refuse")
-        throw new Error(
-          "A conversation runtime run requires a signed-in user.",
-        );
-      const rawHeader = request.headers.get(GATEWAY_IDENTITY_HEADER);
-      const issuedAt = rawHeader
-        ? verifyGatewayIdentity(gatewaySecret, rawHeader)?.issuedAt
-        : undefined;
-      const actor = await provisionGatewayUser(resolved.actor, {
-        ...(resolved.version !== undefined
-          ? { version: resolved.version }
-          : {}),
-        ...(issuedAt !== undefined ? { issuedAt } : {}),
-      });
-      if (!actor)
-        throw new Error(
-          "A conversation runtime run requires a signed-in user.",
-        );
-      return {
-        id: actor.id,
-        name:
-          actor.id === DEV_ACTOR.id
-            ? DEV_ACTOR.email
-            : (actor.name ?? actor.id),
-        role: actor.role,
-      };
-    }
-    return { id: DEV_ACTOR.id, name: DEV_ACTOR.email, role: DEV_ACTOR.role };
-  }
-  const session = await auth?.api.getSession({ headers: request.headers });
-  const user = session?.user;
-  if (!user) {
-    throw new Error("A conversation runtime run requires a signed-in user.");
-  }
-  const roles = user.role
-    ? [user.role]
-    : await roleRepository.rolesForUser(user.id);
-  if (!roles.includes("admin") && !roles.includes("user")) {
-    throw new Error("A conversation runtime run requires an authorized user.");
-  }
-  return {
-    id: user.id,
-    name: user.name ?? user.email ?? user.id,
-    role: roles.includes("admin") ? "admin" : "user",
-  };
-}
-
-/** The Intelligence projection of {@link resolveRequestActor}: threads are scoped to this person. */
-const identifyUser: IdentifyUser = async (request) => {
-  const { id, name } = await resolveRequestActor(request);
-  return { id, name };
+export type StartedChisaBotServer = {
+  app: ReturnType<typeof createApp>;
+  port: number;
+  config: DeploymentConfig;
+  database: Database;
+  desktopLocalAllowedOrigins: ReadonlySet<string>;
+  shutdown: () => Promise<void>;
 };
 
-/**
- * The authorization projection of the same person: agent visibility is decided from this.
- *
- * An unauthenticated request resolves to a person who owns nothing rather than an error, so the
- * runtime can still describe itself, `/info` reports the licence and the public roster, which is
- * what a deployment check reads to tell "the licence is invalid" apart from "chat is silently
- * broken". It grants nothing: this actor matches no private profile and is not an administrator,
- * and a run still fails in `identifyUser`, which has no anonymous case because a thread must belong
- * to somebody.
- */
-const ANONYMOUS_ACTOR = { id: "", role: "user" } as const;
-
-const identifyActor: IdentifyActor = async (request) => {
-  try {
-    const { id, role } = await resolveRequestActor(request);
-    return { id, role };
-  } catch {
-    return ANONYMOUS_ACTOR;
-  }
-};
-
-const config = loadConfig();
-// The environment seeds local policy once. The SDK fallback must not reapply an old revision
-// after an administrator clears a pin to follow the latest published Skills.
-// Read with the rest of the configuration, where an empty variable is an absent one. See
-// `serverPort` in config.ts for what `process.env.PORT ?? …` did with `PORT=` instead.
-const port = config.port;
-const database = createDatabase(config.databaseUrl, {
-  max: config.databasePoolMax,
-});
-const localBackend = await createLocalConversations(database);
-// Every dispatch point asks this database whether its person paused the Bot. See agents/lifecycle.ts.
-configureBotLifecycle({ database });
-await initializeDevActorUser(database, config.singleUser);
-// The vault, built before the agent store because a customer's agent may sit behind a key and that
-// key belongs here rather than on the agent row. See agents/auth-header.ts.
-const credentialStore = createCredentialStore(database);
-const agentVault = {
-  store: credentialStore,
-  reader: credentialStore,
-  encryptionKey: config.keyEncryptionKey,
-};
-const agentProfileStore = createAgentProfileStore(
-  database,
-  config.managedAgent?.endpoint,
-  agentVault,
-);
-// Read here rather than beside the synchronise below, because the package names the deployment and
-// the channel store needs that name before it can mint a thread id.
-const tenantPackage = await loadTenantPackage(config.tenantPackageDirectory);
-const threadIdentity = createThreadIdentity(
-  config.deploymentId ?? tenantPackage.tenantId,
-);
-const channelStore = createChannelStore(
-  database,
-  agentProfileStore,
-  threadIdentity,
-  { localConversations: config.runtime.mode === "local" },
-);
-let replyNotifierRef: ReplyNotifier | undefined;
-const dispatchChannelActivityToNotifier = (event: ChannelActivityEvent) => {
-  if (
-    !replyNotifierRef ||
-    !event.lastMessageAgentId ||
-    !event.lastMessage ||
-    !event.lastMessageAt ||
-    event.deleted ||
-    event.pinned !== undefined ||
-    event.busy !== undefined ||
-    event.summary !== undefined
-  ) {
-    return;
-  }
-  const messageId = `${event.channelId}:${event.lastMessageAt}`;
-  for (const userId of event.memberIds) {
-    void replyNotifierRef
-      .notifyReply({
-        userId,
-        channelId: event.channelId,
-        agentId: event.lastMessageAgentId,
-        messageId,
-        text: event.lastMessage,
-        kind: "reply",
-        createdAt: event.lastMessageAt,
-      })
-      .catch(() => {});
-  }
-};
-const foregroundRegistry = createForegroundRegistry({
-  hasUserLiveConnection: (userId) => channelEvents.connectionCount(userId) > 0,
-});
-const channelEvents = createChannelEventHub({
-  onConnection: (userId, deviceId) =>
-    foregroundRegistry.trackConnection(userId, deviceId),
-  onActivity: dispatchChannelActivityToNotifier,
-});
-const publishAccountSignal = (userId: string, kind: AccountSignalKind) => {
-  void publishChannelAccountSignal(
-    (topic, payload) =>
-      database.execute(sql`select pg_notify(${topic}, ${payload})`),
-    channelEvents,
-    userId,
-    kind,
+export async function startChisaBotServer(
+  host: ChisaBotServerHost,
+): Promise<StartedChisaBotServer> {
+  const config = host.config ?? loadConfig();
+  const { serve } = host;
+  const desktopLocalAllowedOrigins = new Set<string>(
+    config.desktopLocal
+      ? buildDesktopLocalAllowedOrigins(
+          config.port,
+          (config.environment.TRUSTED_ORIGINS ?? "")
+            .split(",")
+            .map((entry) => entry.trim())
+            .filter(Boolean),
+        )
+      : [],
   );
-};
-// One reset for the profile screen's "重置" and for deleting a Bot, which starts with the same reset.
-const botReset = createBotReset({
-  database,
-  softDeleteChannel: (actor, channelId) =>
-    channelStore.softDelete(actor, channelId),
-});
-/**
- * Which components each Bot may answer with.
- *
- * Nothing is seeded here. The catalogue is a fact about the build; a fork that ships four components
- * of its own should start with four rows, and the only thing that can enumerate them is
- * the app that compiled them. It announces itself on load; this process learns what exists from that,
- * and owns only what may be done with it.
- */
-const componentStore = createComponentStore(database);
-// Its own connection is held for the life of the process; announced activity from any instance
-// arrives here and is fanned out to connected members.
-const channelActivityListener = await startChannelActivityListener(
-  config.databaseUrl,
-  channelEvents,
-);
-const roleRepository = createRoleRepository(database);
+
+  /**
+   * Who is asking, for a conversation runtime request.
+   *
+   * One resolver, because a run has two questions to answer about the same person: whose threads and
+   * memory these are, and which coworkers they may run. Answering them from different places is how
+   * one person ends up running another's private coworker, or reading their thread.
+   */
+  async function resolveRequestActor(request: Request): Promise<{
+    id: string;
+    name: string;
+    role: ChisaBotRole;
+  }> {
+    if (config.singleUser) {
+      if (config.desktopLocal && config.desktopLocalToken) {
+        const verdict = verifyDesktopLocalRequest(
+          request,
+          config.desktopLocalToken,
+          desktopLocalAllowedOrigins,
+        );
+        if (!verdict.ok) {
+          throw new Error(
+            "A conversation runtime run requires a signed-in user.",
+          );
+        }
+        return {
+          id: DEV_ACTOR.id,
+          name: DEV_ACTOR.email,
+          role: DEV_ACTOR.role,
+        };
+      }
+      if (gatewaySecret) {
+        const resolved = resolveGatewayRequest(gatewaySecret, request.headers);
+        if (resolved.kind === "refuse")
+          throw new Error(
+            "A conversation runtime run requires a signed-in user.",
+          );
+        const rawHeader = request.headers.get(GATEWAY_IDENTITY_HEADER);
+        const issuedAt = rawHeader
+          ? verifyGatewayIdentity(gatewaySecret, rawHeader)?.issuedAt
+          : undefined;
+        const actor = await provisionGatewayUser(resolved.actor, {
+          ...(resolved.version !== undefined
+            ? { version: resolved.version }
+            : {}),
+          ...(issuedAt !== undefined ? { issuedAt } : {}),
+        });
+        if (!actor)
+          throw new Error(
+            "A conversation runtime run requires a signed-in user.",
+          );
+        return {
+          id: actor.id,
+          name:
+            actor.id === DEV_ACTOR.id
+              ? DEV_ACTOR.email
+              : (actor.name ?? actor.id),
+          role: actor.role,
+        };
+      }
+      return { id: DEV_ACTOR.id, name: DEV_ACTOR.email, role: DEV_ACTOR.role };
+    }
+    const session = await auth?.api.getSession({ headers: request.headers });
+    const user = session?.user;
+    if (!user) {
+      throw new Error("A conversation runtime run requires a signed-in user.");
+    }
+    const roles = user.role
+      ? [user.role]
+      : await roleRepository.rolesForUser(user.id);
+    if (!roles.includes("admin") && !roles.includes("user")) {
+      throw new Error("A conversation runtime run requires an authorized user.");
+    }
+    return {
+      id: user.id,
+      name: user.name ?? user.email ?? user.id,
+      role: roles.includes("admin") ? "admin" : "user",
+    };
+  }
+
+  /** The Intelligence projection of {@link resolveRequestActor}: threads are scoped to this person. */
+  const identifyUser: IdentifyUser = async (request) => {
+    const { id, name } = await resolveRequestActor(request);
+    return { id, name };
+  };
+
+  /**
+   * The authorization projection of the same person: agent visibility is decided from this.
+   *
+   * An unauthenticated request resolves to a person who owns nothing rather than an error, so the
+   * runtime can still describe itself, `/info` reports the licence and the public roster, which is
+   * what a deployment check reads to tell "the licence is invalid" apart from "chat is silently
+   * broken". It grants nothing: this actor matches no private profile and is not an administrator,
+   * and a run still fails in `identifyUser`, which has no anonymous case because a thread must belong
+   * to somebody.
+   */
+  const ANONYMOUS_ACTOR = { id: "", role: "user" } as const;
+
+  const identifyActor: IdentifyActor = async (request) => {
+    try {
+      const { id, role } = await resolveRequestActor(request);
+      return { id, role };
+    } catch {
+      return ANONYMOUS_ACTOR;
+    }
+  };
+
+  // The environment seeds local policy once. The SDK fallback must not reapply an old revision
+  // after an administrator clears a pin to follow the latest published Skills.
+  // Read with the rest of the configuration, where an empty variable is an absent one. See
+  // `serverPort` in config.ts for what `process.env.PORT ?? …` did with `PORT=` instead.
+  const port = config.port;
+  const {
+    db: database,
+    notificationDriver,
+    close: closeDatabase,
+  } = await host.createDatabase(config);
+  const localBackend = await createLocalConversations(database);
+  // Every dispatch point asks this database whether its person paused the Bot. See agents/lifecycle.ts.
+  configureBotLifecycle({ database });
+  await initializeDevActorUser(database, config.singleUser);
+  // The vault, built before the agent store because a customer's agent may sit behind a key and that
+  // key belongs here rather than on the agent row. See agents/auth-header.ts.
+  const credentialStore = createCredentialStore(database);
+  const agentVault = {
+    store: credentialStore,
+    reader: credentialStore,
+    encryptionKey: config.keyEncryptionKey,
+  };
+  const agentProfileStore = createAgentProfileStore(
+    database,
+    config.managedAgent?.endpoint,
+    agentVault,
+  );
+  // Read here rather than beside the synchronise below, because the package names the deployment and
+  // the channel store needs that name before it can mint a thread id.
+  const tenantPackage = await loadTenantPackage(config.tenantPackageDirectory);
+  const threadIdentity = createThreadIdentity(
+    config.deploymentId ?? tenantPackage.tenantId,
+  );
+  const channelStore = createChannelStore(
+    database,
+    agentProfileStore,
+    threadIdentity,
+    { localConversations: config.runtime.mode === "local" },
+  );
+  let replyNotifierRef: ReplyNotifier | undefined;
+  const dispatchChannelActivityToNotifier = (event: ChannelActivityEvent) => {
+    if (
+      !replyNotifierRef ||
+      !event.lastMessageAgentId ||
+      !event.lastMessage ||
+      !event.lastMessageAt ||
+      event.deleted ||
+      event.pinned !== undefined ||
+      event.busy !== undefined ||
+      event.summary !== undefined
+    ) {
+      return;
+    }
+    const messageId = `${event.channelId}:${event.lastMessageAt}`;
+    for (const userId of event.memberIds) {
+      void replyNotifierRef
+        .notifyReply({
+          userId,
+          channelId: event.channelId,
+          agentId: event.lastMessageAgentId,
+          messageId,
+          text: event.lastMessage,
+          kind: "reply",
+          createdAt: event.lastMessageAt,
+        })
+        .catch(() => {});
+    }
+  };
+  const foregroundRegistry = createForegroundRegistry({
+    hasUserLiveConnection: (userId) => channelEvents.connectionCount(userId) > 0,
+  });
+  const channelEvents = createChannelEventHub({
+    onConnection: (userId, deviceId) =>
+      foregroundRegistry.trackConnection(userId, deviceId),
+    onActivity: dispatchChannelActivityToNotifier,
+  });
+  const publishAccountSignal = (userId: string, kind: AccountSignalKind) => {
+    void publishChannelAccountSignal(
+      (topic, payload) =>
+        database.execute(sql`select pg_notify(${topic}, ${payload})`),
+      channelEvents,
+      userId,
+      kind,
+    );
+  };
+  // One reset for the profile screen's "重置" and for deleting a Bot, which starts with the same reset.
+  const botReset = createBotReset({
+    database,
+    softDeleteChannel: (actor, channelId) =>
+      channelStore.softDelete(actor, channelId),
+  });
+  /**
+   * Which components each Bot may answer with.
+   *
+   * Nothing is seeded here. The catalogue is a fact about the build; a fork that ships four components
+   * of its own should start with four rows, and the only thing that can enumerate them is
+   * the app that compiled them. It announces itself on load; this process learns what exists from that,
+   * and owns only what may be done with it.
+   */
+  const componentStore = createComponentStore(database);
+  // Its own connection is held for the life of the process; announced activity from any instance
+  // arrives here and is fanned out to connected members.
+  const channelActivityListener = await startChannelActivityListener(
+    config.databaseUrl,
+    channelEvents,
+    notificationDriver ? { notificationDriver } : {},
+  );
+  const roleRepository = createRoleRepository(database);
 /**
  * 多账号（CB-040，docs/adr/0009-gateway-accounts.md）：单用户部署前面的登录网关签名告诉应用「这是谁」。
  * 第一次见到的朋友账号在 users / user_roles 建行；角色以网关为准（管理员在网关里改）。
@@ -964,6 +1019,7 @@ const policySource = await policyStore.load();
 const policyListener = await startPolicyListener(
   config.databaseUrl,
   policyStore,
+  notificationDriver ? { notificationDriver } : {},
 );
 
 /*
@@ -1092,7 +1148,7 @@ const approvalService = createApprovalService(
         .flatMap((message) => message.toolCalls ?? [])
         .find((call) => call.id === snapshot.toolCallId);
     for (let attempt = 0; !findCall() && attempt < 10; attempt++) {
-      await Bun.sleep(500);
+      await sleepMs(500);
       signal.throwIfAborted();
       history = await conversationClient.getThreadMessages({
         threadId: snapshot.threadId,
@@ -1137,6 +1193,7 @@ const retentionSweeps = startRetentionSweeps(
   {
     localEventRetentionDays: config.localEventRetentionDays,
     localEventRetentionKeepRuns: config.localEventRetentionKeepRuns,
+    database,
   },
 );
 // 新话题页提前建的草稿对话（A1）：24 小时还没说过话的空草稿每小时清一次。见 channels/drafts.ts。
@@ -1169,7 +1226,12 @@ const confirmAwareGate: typeof approvalService.gate = createComputerConfirmGate(
   },
 );
 // CB-101：计算机活动记录。gateway 外包一层，每个动作写一条；每小时清 90 天前的记录。
-installActivityStore(createComputerActivityStore(database, config.databaseUrl));
+const computerActivityStore = createComputerActivityStore(
+  database,
+  config.databaseUrl,
+  notificationDriver ? { notificationDriver } : {},
+);
+installActivityStore(computerActivityStore);
 const computerGateway = withComputerActivity(
   createComputerGateway({
     provider: computerProvider,
@@ -5774,6 +5836,7 @@ const personResponseSweep = repeatAfterEach(async () => {
  * deployment with the capability off, which is a deployment that never started one.
  */
 let workOfferedListener: WorkOfferedListener | undefined;
+let handoffSweep: { stop: () => void } | undefined;
 
 if (config.handoff.maxDepth > 0 && config.handoff.maxPerRun > 0) {
   const runner = createHandoffRunner({
@@ -5913,8 +5976,9 @@ if (config.handoff.maxDepth > 0 && config.handoff.maxPerRun > 0) {
     (kind) => {
       if (kind === HANDOFF_KIND) void kick();
     },
+    notificationDriver ? { notificationDriver } : {},
   );
-  repeatAfterEach(kick, 2_000);
+  handoffSweep = repeatAfterEach(kick, 2_000);
 }
 
 /*
@@ -5941,7 +6005,7 @@ const reaper = createHandoffRunner({
     },
   },
 });
-repeatAfterEach(
+const handoffReapSweep = repeatAfterEach(
   async () => {
     try {
       const purged = await reaper.reap();
@@ -5978,7 +6042,7 @@ const channelSummaries = {
   }),
   owner: workOwner("summariser"),
 };
-repeatAfterEach(async () => {
+const channelSummarySweep = repeatAfterEach(async () => {
   try {
     await offerChannelsAwaitingSummary(channelSummaries);
     const report = await summariseClaimedChannels(channelSummaries);
@@ -6814,14 +6878,49 @@ const app = createApp(
         return result.text;
       },
     },
-    ...(gatewaySecret
+    ...(config.desktopLocal && config.desktopLocalToken
       ? {
-          singleUserGuard: createGatewayRequireUser(
-            gatewaySecret,
-            provisionGatewayUser,
+          singleUserGuard: createDesktopLocalRequireUser(
+            config.desktopLocalToken,
+            desktopLocalAllowedOrigins,
           ),
+          localMigration: {
+            listBots: async (actor) => {
+              const rows = await agentProfileStore.list(actor);
+              return rows.map((row) => ({
+                id: row.id,
+                name: row.name,
+                title: row.title,
+              }));
+            },
+            countSkills: async (actor) =>
+              (await chisaSkills.visible(actor.id)).length,
+            countMemories: async (ownerUserId, botId) =>
+              (
+                await memoryNotes.search(ownerUserId, "", undefined, 200, {
+                  agentId: botId,
+                })
+              ).length,
+            countSchedules: async (ownerUserId, botId) =>
+              (
+                await schedules.list(ownerUserId, {
+                  agentId: botId,
+                  includeEnded: false,
+                })
+              ).length,
+            modelSettings,
+            readUserInstructions: (ownerUserId) =>
+              userInstructionsStore.read(ownerUserId),
+          },
         }
-      : {}),
+      : gatewaySecret
+        ? {
+            singleUserGuard: createGatewayRequireUser(
+              gatewaySecret,
+              provisionGatewayUser,
+            ),
+          }
+        : {}),
     resolveSessionUserId: resolveOAuthSessionUserId,
     extraRoutes: ({ requireUser }) => [
       ...(dshToolGateway
@@ -7665,7 +7764,7 @@ const asChannelSocket = (ws: { data: SocketData }) =>
 // 审计 #5：网关身份头一次性（每个进来的 HTTP 请求在这里消费一次）。
 const gatewayReplayCache = new GatewayReplayCache();
 
-serve<SocketData>({
+const runningServer = await serve<SocketData>({
   port,
   hostname: config.bindHost,
   async fetch(request, server) {
@@ -7715,7 +7814,8 @@ serve<SocketData>({
     const hasSessionOrToken = Boolean(
       request.headers.get("cookie") ||
         request.headers.get("authorization") ||
-        request.headers.get("x-chisabot-gateway-sig"),
+        request.headers.get("x-chisabot-gateway-sig") ||
+        request.headers.get("x-chisabot-local-token"),
     );
     if (
       isConversationPath(url.pathname) ||
@@ -7876,7 +7976,14 @@ serve<SocketData>({
   },
 });
 
-if (config.singleUser) {
+const boundPort = runningServer.port;
+if (config.desktopLocal && boundPort > 0 && boundPort !== port) {
+  for (const origin of buildDesktopLocalAllowedOrigins(boundPort)) {
+    desktopLocalAllowedOrigins.add(origin);
+  }
+}
+
+if (config.singleUser && !config.desktopLocal) {
   // Loud, every boot. A server that is not checking who is asking should never be a quiet default.
   console.warn(
     "No identity provider is configured, so every request is treated as " +
@@ -7885,64 +7992,10 @@ if (config.singleUser) {
   );
 }
 
-// Each listener holds a connection of its own for the life of the process. Released on the way out,
-// so a watch-mode restart does not leave two behind on every reload.
-for (const signal of ["SIGINT", "SIGTERM"] as const) {
-  process.on(signal, () => {
-    getRuntimeQuiesceController().markQuiescing();
-    liveConnections.closeAll("shutdown");
-    void flushOpsMetrics().catch(() => {});
-    responsibilitySweep.stop();
-    pcReleaseWatcher.stop();
-    livePanelService.stop();
-    wakeUpSweep.stop();
-    schedules.stop();
-    void taskCenter.stop();
-    wakeUpReaper.stop();
-    approvalSweep.stop();
-    interactionSweep.stop();
-    confirmationSweep.stop();
-    dshRecoverySweep?.stop();
-    personResponseSweep.stop();
-    groupSweep.stop();
-    void Promise.allSettled([
-      voiceCallService.closeAll(),
-      Promise.resolve(voiceStreamTts.close()),
-      appSandboxRunner.shutdown(),
-      imService?.stopAll() ?? Promise.resolve(),
-      channelActivityListener.stop(),
-      policyListener.stop(),
-      // Started only where handing work between Bots is switched on, so it is often not there.
-      workOfferedListener?.stop() ?? Promise.resolve(),
-      Promise.resolve(retentionSweeps.stop()),
-      Promise.resolve(draftSweeps.stop()),
-      chunkedUploads.dispose().catch(() => {}),
-      Promise.resolve(desktopBrowserBridge.dispose()),
-    ]).finally(() => process.exit(0));
-  });
-}
-
-console.info(`ChisaBot server listening on http://127.0.0.1:${port}`);
-
-void startOpsMetricsStore()
-  .then(({ path: metricsPath, loaded }) => {
-    console.info(
-      JSON.stringify({
-        type: "ops-metrics",
-        path: metricsPath,
-        loaded,
-      }),
-    );
-  })
-  .catch((error) => {
-    console.warn(
-      `[ops-metrics] start failed: ${reasonWithoutStatement(error)}`,
-    );
-  });
-
 // IM 接入：服务起来以后再连各平台（适配器自己断线重连）。CHISABOT_IM=0 关掉（不连任何平台）。
+let imStartTimer: ReturnType<typeof setTimeout> | undefined;
 if (config.imEnabled) {
-  setTimeout(() => {
+  imStartTimer = setTimeout(() => {
     void imService
       ?.startAll()
       .then(
@@ -7958,4 +8011,98 @@ if (config.imEnabled) {
         ),
       );
   }, 3000);
+  imStartTimer.unref?.();
+}
+
+let shutdownPromise: Promise<void> | undefined;
+const shutdown = async (): Promise<void> => {
+  if (shutdownPromise) return shutdownPromise;
+  shutdownPromise = (async () => {
+    if (imStartTimer) {
+      clearTimeout(imStartTimer);
+      imStartTimer = undefined;
+    }
+    getRuntimeQuiesceController().markQuiescing();
+    liveConnections.closeAll("shutdown");
+    responsibilitySweep.stop();
+    pcReleaseWatcher.stop();
+    livePanelService.stop();
+    wakeUpSweep.stop();
+    schedules.stop();
+    wakeUpReaper.stop();
+    approvalSweep.stop();
+    interactionSweep.stop();
+    confirmationSweep.stop();
+    dshRecoverySweep?.stop();
+    personResponseSweep.stop();
+    groupSweep.stop();
+    handoffSweep?.stop();
+    handoffReapSweep.stop();
+    channelSummarySweep.stop();
+    await Promise.allSettled([
+      Promise.resolve(runningServer.stop()),
+      flushOpsMetrics().catch(() => {}),
+      Promise.resolve(taskCenter.stop()),
+      voiceCallService.closeAll(),
+      Promise.resolve(voiceStreamTts.close()),
+      appSandboxRunner.shutdown(),
+      imService?.stopAll() ?? Promise.resolve(),
+      channelActivityListener.stop(),
+      policyListener.stop(),
+      computerActivityStore.stop(),
+      // Started only where handing work between Bots is switched on, so it is often not there.
+      workOfferedListener?.stop() ?? Promise.resolve(),
+      Promise.resolve(retentionSweeps.stop()),
+      Promise.resolve(draftSweeps.stop()),
+      chunkedUploads.dispose().catch(() => {}),
+      Promise.resolve(desktopBrowserBridge.dispose()),
+    ]);
+    await closeDatabase?.().catch(() => {});
+  })();
+  return shutdownPromise;
+};
+
+// Each listener holds a connection of its own for the life of the process. Released on the way out,
+// so a watch-mode restart does not leave two behind on every reload.
+if (host.registerProcessSignals !== false) {
+  for (const signal of ["SIGINT", "SIGTERM"] as const) {
+    process.on(signal, () => {
+      void shutdown().finally(() => process.exit(0));
+    });
+  }
+}
+
+console.info(`ChisaBot server listening on http://${config.bindHost}:${boundPort}`);
+
+void startOpsMetricsStore(
+  config.opsMetricsPath ? { path: config.opsMetricsPath } : undefined,
+)
+  .then(({ path: metricsPath, loaded }) => {
+    console.info(
+      JSON.stringify({
+        type: "ops-metrics",
+        path: metricsPath,
+        loaded,
+      }),
+    );
+  })
+  .catch((error) => {
+    console.warn(
+      `[ops-metrics] start failed: ${reasonWithoutStatement(error)}`,
+    );
+  });
+
+return {
+  app,
+  port: boundPort,
+  config,
+  database,
+  desktopLocalAllowedOrigins,
+  shutdown,
+};
+}
+
+if (import.meta.main) {
+  const { createBunServerHost } = await import("./runtime/bun-host");
+  await startChisaBotServer(createBunServerHost());
 }

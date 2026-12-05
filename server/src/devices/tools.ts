@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import sharp from "sharp";
 import { z } from "zod";
+import { sniffImageMediaType, tryLoadSharp } from "../runtime/compat";
 import {
   CAPABILITY_INFO,
   capabilityFor,
@@ -886,15 +886,29 @@ export function deviceTools(options: {
           const rawImage = hub.screenshot?.(device.id, shot.screenshotId);
           if (rawImage) {
             try {
-              const jpeg = await sharp(rawImage)
-                .resize({ width: 960, withoutEnlargement: true })
-                .jpeg({ quality: 76 })
-                .toBuffer();
-              if (jpeg.length > 0 && jpeg.length <= 400 * 1024) {
-                emitToolImage({
-                  mediaType: "image/jpeg",
-                  data: jpeg.toString("base64"),
-                });
+              const sharpFn = await tryLoadSharp();
+              if (sharpFn) {
+                const jpeg = await sharpFn(rawImage)
+                  .resize({ width: 960, withoutEnlargement: true })
+                  .jpeg({ quality: 76 })
+                  .toBuffer();
+                if (jpeg.length > 0 && jpeg.length <= 400 * 1024) {
+                  emitToolImage({
+                    mediaType: "image/jpeg",
+                    data: jpeg.toString("base64"),
+                  });
+                }
+              } else if (
+                rawImage.length > 0 &&
+                rawImage.length <= 400 * 1024
+              ) {
+                const mediaType = sniffImageMediaType(rawImage);
+                if (mediaType) {
+                  emitToolImage({
+                    mediaType,
+                    data: rawImage.toString("base64"),
+                  });
+                }
               }
             } catch {
               // 非法或损坏图片数据时保留纯文本返回，不阻断桌面截图工具调用

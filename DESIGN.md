@@ -175,6 +175,7 @@
 | [167](#167-左边栏一体化整卡与收起态顶栏融合浮岛2026-12-04)                                                 | 左边栏一体化整卡与收起态顶栏融合浮岛：展开单卡统一顶栏/无框检索/底停靠账号、收起 `0px` 浮岛胶囊与快速切换状态机 | 2026-12-04                                                                 |
 | [168](#168-聊天双轨气泡出版级-markdown-排版与页脚按需展开思考过程2026-12-05)                                   | 聊天双轨气泡与出版级 Markdown 正文排版：用户轻染色胶囊、净色 AI 无框流、列表悬挂缩进/表格代码去重框、有回答回合「已思考」转页脚按需展开 | 2026-12-05                                                                 |
 | [169](#169-工作区空间玻璃重设计透明顶栏与顶部灵动伙伴岛2026-12-05)                                                   | 工作区空间玻璃重设计：透明无底 PC 窗控与 48px 顶栏轴、顶部有机灵动伙伴岛（分身气泡/欢呼/待机陪伴/悬浮清单）、空间玻璃画布气泡与浮层 | 2026-12-05                                                                 |
+| [170](#170-桌面端本地模式vps-一键自动部署多环境切换与本地数据迁移2026-12-05)                                     | 桌面端本地模式（内嵌 Node + PGlite + 回环令牌）、VPS 一键自动部署向导（TOFU / SSH 隧道 / HTTPS 网关）、多环境切换与一键本地到云端迁移 | 2026-12-05                                                                 |
 
 ## 0. 总原则
 
@@ -3530,4 +3531,30 @@ PG 全链路（建表幂等 / append / list / prune）。设置搜索锚点契�
 - **空间玻璃质感、画布气泡与工作台打磨（`tokens.css`、`canvas.css`、`materials.css`、`chat-prose.css`、`styles.css`、`panel-rail.tsx`）**：
   - 精修浅/深 Sky、Aurora 与 Claude 净色渐变画布，引入瓷白晴空云晕与 Claude 暖杏微光；保持轻色用户胶囊微染色与顶部高光catchlight，抬高 `elevated` 浮层光学通透可读性，为 `.model-popover`、`.perm-popover`、`.context-popover` 与 `.glass-composer:focus-within` 统一高光与发丝分隔，并将右栏 `.rail-empty` 从生硬虚线框升级为带 `.rail-empty-emblem` 徽章卡面与预设模板药丸的实时工作台空态。
 - **回归验证**：`app/tests/{theme-glass-perf,workspace-living-island,mini-rail-flyout,pc-layout-topbar,simple-mode-layout,a11y-contrast,palette-theme,bubble-and-panel-surface,perf-noblur-filter,no-raw-use-effect,no-container-has}.test.ts(x)` 与 `server/tests/docs-truth-guards.test.ts`、`bun run check` 全部通过。
+
+---
+
+## 170. 桌面端本地模式、VPS 一键自动部署、多环境切换与本地数据迁移（2026-12-05）
+
+问题：此前使用 ChisaBot 桌面端必须先自行购买并手工部署云端服务器与域名 HTTPS 网关，新用户无法零门槛在本机开箱试用；没有域名的纯 IP VPS 也缺乏免暴露端口的安全接入路径；单 `serverUrl` 配置无法在本地环境与多个云端 VPS 间切换，且本机试用后缺少将模型配置、常驻指令与机器人平滑迁上云端的闭环。
+
+- **桌面端本地模式（内嵌 Node + PGlite WASM + 回环令牌守卫）（`server/src/desktop-entry.ts`、`server/src/runtime/{node-http,compat}.ts`、`server/src/db/{pglite-client,listener}.ts`、`server/src/auth/desktop-local-guard.ts`、`pc/src/local-server/manager.js`、`pc/scripts/stage-local-server.js`）**：
+  - **零额外运行时分发**：桌面端复用 Electron 内置 Node 22 运行时（`ELECTRON_RUN_AS_NODE=1`），由主进程 `createLocalServerManager` 托管打包在 `resources/local-server/server.mjs` 的内置服务端与 `@electric-sql/pglite` + `@electric-sql/pglite-pgvector` WASM PostgreSQL；数据落盘至 Electron `userData` 目录（`DATABASE_URL=pglite://...`），开机幂等执行全部 `server/drizzle/` 迁移与 `examples/zh-CN/` 默认租户包初始化，使用 `builtin` 代理内核、同进程 `pg.listen` 通知驱动与内存互斥咨询锁兼容 `pg_try_advisory_lock`。
+  - **进程托管与回环安全边界**：本地服务端严格只绑定 `127.0.0.1`（优先确定性端口 `18431`，占用则顺延 `18432..18460` 后回退 OS 临时端口），支持有界崩溃自重启（最多 3 次，稳定 30s 清零）与退出前 IPC `shutdown` 刷盘；主加密密钥（`KEY_ENCRYPTION_KEY`，优先经 `safeStorage` 加密持久化）与每次启动生成的 256-bit `localSessionToken` 严格仅通过父子 IPC `init` 下发，绝不进入 CLI argv 或明文临时文件。
+  - **`CHISABOT_DESKTOP_LOCAL_TOKEN` 鉴权与零登录首屏**：`CHISABOT_DESKTOP_LOCAL=true` 时强制校验 ≥32 字符 `CHISABOT_DESKTOP_LOCAL_TOKEN`；所有业务 API 与 WebSocket 升级（除自带设备令牌的 `/api/devices/agent/ws`）由 `createDesktopLocalRequireUser` 执行常量时间（`timingSafeEqual`）校验（`X-ChisaBot-Local-Token` 请求头或 `chisabot_local_token` `HttpOnly` `SameSite=Lax` Cookie），并对写方法（`POST`/`PUT`/`PATCH`/`DELETE`）校验 `Origin` 仅允许当前回环来源（跨源返回 403、未授权返回 401）。Electron 注入会话 Cookie 后自动完成本机设备注册（`POST /api/devices/enroll`）与节点上线，零登录弹窗直达聊天。
+  - **能力声明与本地模式引导适配（`server/src/app.ts`、`app/src/lib/deployment/queries.ts`、`app/src/routes/_authed/onboarding.tsx`、`admin/{computers,system-update}.tsx`）**：`GET /api/capabilities` 扩展返回 `deploymentMode: "desktop-local" | "server"`、`computerAvailable` 与 `updaterAvailable`。`onboarding.tsx` 在 `desktop-local` 下将步骤文案调整为「助手已连接你的本机电脑」，并新增「配置你的第一个模型」步骤（内置 OpenAI / Anthropic / DeepSeek / OpenAI 兼容 / 本机 Ollama 预设、连接测试与跳过）；`admin/computers` 与 `admin/system-update` 展示温和内联提示卡（`system-update` 保留 PC 客户端更新区块）并引导至 `/settings/connection`。
+- **VPS 一键自动部署向导（SSH TOFU + 纯 IP SSH 隧道 vs 域名 HTTPS 网关 + 手动命令兜底）（`deploy/vps-bootstrap.sh`、`pc/src/vps/{ssh-deployer,ssh-tunnel}.js`、`pc/src/ui/vps-wizard.{html,js,css}`）**：
+  - **四步 Skyglass L1 向导**：
+    1. **连接服务器**：支持「自动 SSH 部署」（私钥文件 / 密码 / 本机 SSH Agent）与「手动复制一键命令」双标签切换；手动模式由 `buildManualCommand` 生成零密钥的 `curl -fsSL .../deploy/vps-bootstrap.sh | sh -s -- ...`（用户在 VPS 终端内以 `stty -echo` 交互输入敏感项）。自动模式通过 `preflightVps` 先行握手，首次连接必须展示主机公钥 SHA-256 指纹并要求显式点击信任（TOFU），后续重连若指纹变化立即以 `HOST_KEY_MISMATCH` 阻断；预检通过后汇总 OS / 架构 / 内存 / 磁盘 / Docker 与既有安装检测。
+    2. **访问方式与可选模型**：提供「无域名纯 IP（SSH 安全隧道）」（推荐：VPS 严禁对外开放 3001，仅监听 `127.0.0.1:3001`，桌面端由 `createSshTunnelManager` 在本机 `127.0.0.1:18501+` 维持加密端口转发与 1s→30s 指数退避断线重连）与「有域名（自动 HTTPS 登录网关）」（自动申请 Let's Encrypt 或复用既有证书，初始化 Argon2id `auth/config.json` 并经 `render-nginx.sh` 启动 8443 网关支持多端访问）两档模式，可折叠预填默认模型参数。
+    3. **实时部署进度与脱敏日志**：通过短命令 + stdin 流式传输 `deploy/vps-bootstrap.sh` 与 `CHISA_SECRET_*` 敏感字段（绝不进入 argv 或远端临时脚本），按 7 阶段（`preflight` / `docker` / `repo` / `env` / `app` / `gateway` / `health`）解析 `::CHISA_STEP::` / `::CHISA_RESULT::` 展示进度条、可折叠脱敏日志（`redactDeployLog`）与取消按钮；脚本严格保护既有 `KEY_ENCRYPTION_KEY`、`auth/config.json` 与 Docker 数据卷且不改动容器业务权限。
+    4. **完成与一键使用**：保存对应环境配置，支持原地勾选迁移本地数据或「立即连接使用」。
+- **多环境配置与无缝切换（`pc/src/config.js`、`pc/src/main.js`、`pc/src/preload.js`、`pc/src/web-preload.js`、`pc/src/ui/login.{html,js,css}`、`app/src/lib/{pc-bridge,settings/registry}.ts`、`app/src/routes/_authed/settings/connection.tsx`、`app/src/components/layout/account-menu.tsx`）**：
+  - `config.json` 升级为 `activeProfileId` + `localServer` + `profiles[]`（支持 `local` / `cloud-https` / `cloud-ssh`），存量单 `serverUrl` 用户自动无损迁移为 `legacyPartition: true` 的 `cloud-https` 环境并保留设备令牌与既有 `persist:chisabot` 会话分区；各环境使用独立 Session Partition（`persist:chisabot-local`、`persist:chisabot`、`persist:chisabot-p-<id>`）并在全部活动分区安装本地网页协议与出口白名单。
+  - 启动器（`login.html`）升级为三入口模式卡片（「在本地直接使用（推荐）」「连接已有云端服务器」「一键部署新 VPS 到云端」）与已保存环境快切，`?notice=expired|logout|switch` 保留直达云端登录表单；托盘菜单提供「切换运行环境」子菜单与「部署新 VPS…」；网页端在「设置 → 设备与连接 → 运行模式与云端」（`/settings/connection`，严格采用 `PageShell` → `PageSection` → `PageRows` → `Item size="sm"` + `<Separator />` 骨架，普通浏览器展示说明与下载引导）统一管理环境，并在左栏底部账号停靠区新增仅桌面端渲染的记忆化 `<PcEnvironmentPill />`（零 `group-has-*` / 容器 `:has()` / 裸 `useEffect` / 裸 `fetch`）。
+- **一键本地到云端迁移（`server/src/local-migration.ts`、`pc/src/vps/migrator.js`、`pc/src/main.js`、`app/src/routes/_authed/settings/connection.tsx`）**：
+  - 仅在 `CHISABOT_DESKTOP_LOCAL=true` 挂载 `GET /api/local/migration/summary` 与 `POST /api/local/migration/export-model`（强制 `{ confirmTransferSecrets: true }` 且输出 `Cache-Control: no-store`）。
+  - 「本地数据迁移到云端」弹窗（`DialogHeader` / `DialogBody` / `DialogFooter`）支持选择目标 VPS、独立勾选模型配置、常驻用户指令（`GET/PUT /api/settings/instructions`）与单个机器人（展示技能 / 记忆 / 定时任务计数）；勾选迁移模型 API 密钥时主进程先弹原生 `confirmLocal` 二次确认对话框，密钥仅在内存中传输至目标 `PUT /api/admin/model-settings`（不落盘、错误路径强制脱敏）；机器人迁移复用 `/api/sharing/export/zip` → `import/preview` → `import/commit`（带确定性幂等 `importId`），经 `onMigrationProgress` 实时汇报进度与错误隔离摘要。
+- **发布流水线集成与回归验证（`.github/workflows/release.yml`、`.github/actions/build-pc-mac/action.yml`、`scripts/check-release-assets.test.ts`）**：
+  - 新增与 `web-bundle` 并行的 `local-server-bundle`（`ubuntu-latest`、禁缓存、`stage-local-server.js` + `--verify-dir`），由 Windows `pc` 与 macOS `build-pc-mac` 下载至 `pc/build-stage/local-server` 打入 `extraResources` 并在 `electron-builder` 后自动校验 `resources/local-server` 完整性；覆盖 `scripts/check-release-assets.test.ts`、`server/tests/docs-truth-guards.test.ts`、`server/tests/{pglite-adapter,desktop-local-mode}.test.ts`、`deploy/vps-bootstrap.test.sh`、`pc/test/{profiles,local-server-manager,ssh-tunnel,vps-deployer,migrator}.check.js` 与 `app/tests/connection-settings.test.tsx`。
 

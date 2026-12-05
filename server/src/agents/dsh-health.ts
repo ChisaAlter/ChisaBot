@@ -1,4 +1,3 @@
-import { inspectDshRuntime } from "../../../runtime/dsh/src/readiness.mjs";
 import type { DshRuntimeTarget } from "./dsh-runtime";
 
 export type DshHealthCheck = {
@@ -20,7 +19,8 @@ export function createDshHealthProbe(options: {
   return async (actorId: string): Promise<DshHealthCheck> => {
     try {
       const signal = AbortSignal.timeout(7000);
-      const [target, sessionId] = await Promise.all([
+      const [{ inspectDshRuntime }, target, sessionId] = await Promise.all([
+        import("../../../runtime/dsh/src/readiness.mjs"),
         options.targetFor(actorId),
         options.recentSessionFor(actorId),
       ]);

@@ -14,7 +14,10 @@
  * pool it would be a connection the rest of the server never gets back. Same shape, and the same
  * reason, as the channel activity listener.
  */
-import postgres from "postgres";
+import {
+  createPostgresNotificationDriver,
+  type DatabaseNotificationDriver,
+} from "../db/listener";
 import { ACTION_POLICY_TOPIC, type PolicyStore } from "./policy-store";
 
 export type PolicyListener = { stop: () => Promise<void> };
@@ -22,8 +25,10 @@ export type PolicyListener = { stop: () => Promise<void> };
 export async function startPolicyListener(
   databaseUrl: string,
   store: PolicyStore,
+  options: { notificationDriver?: DatabaseNotificationDriver } = {},
 ): Promise<PolicyListener> {
-  const connection = postgres(databaseUrl, { max: 1 });
+  const driver =
+    options.notificationDriver ?? createPostgresNotificationDriver(databaseUrl);
 
   /*
    * The payload is ignored on purpose. It says the boundary moved, not what it moved to: a rule list
@@ -54,11 +59,11 @@ export async function startPolicyListener(
    * is re-read at exactly the moments this server could have missed something. Thanks to
    * @NathanTarbert, whose #94 caught this.
    */
-  await connection.listen(ACTION_POLICY_TOPIC, reread, reread);
+  const subscription = await driver.listen(ACTION_POLICY_TOPIC, reread, reread);
 
   return {
     stop: async () => {
-      await connection.end();
+      await subscription.stop();
     },
   };
 }

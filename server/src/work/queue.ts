@@ -16,8 +16,11 @@
  * from under the first. Both then ran it. Every time this file names a moment it names it in SQL.
  */
 import { and, eq, gte, isNull, like, lt, or, sql } from "drizzle-orm";
-import postgres from "postgres";
 import type { Database } from "../db/client";
+import {
+  createPostgresNotificationDriver,
+  type DatabaseNotificationDriver,
+} from "../db/listener";
 import { workItems } from "../db/schema";
 
 /**
@@ -44,10 +47,12 @@ export type WorkOfferedListener = { stop: () => Promise<void> };
 export async function startWorkOfferedListener(
   databaseUrl: string,
   onOffered: (kind: string) => void,
+  options: { notificationDriver?: DatabaseNotificationDriver } = {},
 ): Promise<WorkOfferedListener> {
-  const connection = postgres(databaseUrl, { max: 1 });
+  const driver =
+    options.notificationDriver ?? createPostgresNotificationDriver(databaseUrl);
 
-  await connection.listen(WORK_OFFERED_TOPIC, (payload) => {
+  const subscription = await driver.listen(WORK_OFFERED_TOPIC, (payload) => {
     try {
       onOffered(payload);
     } catch {
@@ -58,7 +63,7 @@ export async function startWorkOfferedListener(
 
   return {
     stop: async () => {
-      await connection.end();
+      await subscription.stop();
     },
   };
 }

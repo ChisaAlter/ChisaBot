@@ -1,9 +1,9 @@
 import type { MiddlewareHandler } from "hono";
 import { Hono } from "hono";
-import sharp from "sharp";
 import type { AppVariables } from "./auth/guards";
 import { emitToolImage } from "./conversations/tool-images";
 import type { Database } from "./db/client";
+import { sniffImageMediaType, tryLoadSharp } from "./runtime/compat";
 
 /**
  * 对话里的截图缩略图（computer_screenshot，2026-10-13 第四轮）。
@@ -76,13 +76,16 @@ export async function createChatShots(database: Database) {
       let storedBytes: Buffer = bytes;
       if (storedBytes.length > MAX_BYTES) {
         try {
-          const compressed = await sharp(bytes)
-            .resize({ width: 960, withoutEnlargement: true })
-            .jpeg({ quality: 76 })
-            .toBuffer();
-          if (compressed.length > 0 && compressed.length <= MAX_BYTES) {
-            storedMime = "image/jpeg";
-            storedBytes = compressed;
+          const sharpFn = await tryLoadSharp();
+          if (sharpFn) {
+            const compressed = await sharpFn(bytes)
+              .resize({ width: 960, withoutEnlargement: true })
+              .jpeg({ quality: 76 })
+              .toBuffer();
+            if (compressed.length > 0 && compressed.length <= MAX_BYTES) {
+              storedMime = "image/jpeg";
+              storedBytes = compressed;
+            }
           }
         } catch {
           // 原始负载不可解析为图片时保持原有大小校验并返回 413
@@ -150,21 +153,30 @@ export async function createChatShots(database: Database) {
     frame: { base64: string; url?: string },
   ) {
     if (!ID.test(id)) throw new Error("Invalid screenshot call identity.");
-    const data = await sharp(Buffer.from(frame.base64, "base64"))
-      .resize({ width: 960, withoutEnlargement: true })
-      .jpeg({ quality: 76 })
-      .toBuffer();
+    const raw = Buffer.from(frame.base64, "base64");
+    const sharpFn = await tryLoadSharp();
+    let mime: "image/jpeg" | "image/png" | "image/webp" = "image/jpeg";
+    let data: Buffer;
+    if (sharpFn) {
+      data = await sharpFn(raw)
+        .resize({ width: 960, withoutEnlargement: true })
+        .jpeg({ quality: 76 })
+        .toBuffer();
+    } else {
+      mime = sniffImageMediaType(raw) ?? "image/jpeg";
+      data = raw;
+    }
     if (data.length > MAX_BYTES)
       throw new Error("Screenshot exceeds the storage limit.");
     await database.$client.unsafe(
-      `INSERT INTO chisabot_chat_shots(id,owner_user_id,bot_id,url,mime,data) VALUES($1,$2,$3,$4,'image/jpeg',$5)
+      `INSERT INTO chisabot_chat_shots(id,owner_user_id,bot_id,url,mime,data) VALUES($1,$2,$3,$4,$5,$6)
       ON CONFLICT(owner_user_id,id) DO UPDATE SET data=EXCLUDED.data,url=EXCLUDED.url,mime=EXCLUDED.mime`,
-      [id, ownerUserId, botId, frame.url ?? null, data],
+      [id, ownerUserId, botId, frame.url ?? null, mime, data],
     );
     await prune(ownerUserId);
     // 压缩并落库后再交给当前工具收集器，确保非工具上下文调用时静默无副作用。
     emitToolImage({
-      mediaType: "image/jpeg",
+      mediaType: mime,
       data: data.toString("base64"),
     });
     return { ok: true, shown: true, url: frame.url ?? null };
