@@ -56,6 +56,8 @@ jobs:
         run: >-
           bun test
           app/tests/no-raw-fetch.test.ts
+          app/tests/data-access-guards.test.ts
+          app/tests/screen-layout-guards.test.ts
           app/tests/no-group-has.test.ts
           app/tests/no-container-has.test.ts
           app/tests/no-mock-module.test.ts
@@ -64,19 +66,16 @@ jobs:
           server/tests/no-raw-env.test.ts
           server/tests/no-unapproved-schema-drop.test.ts
           server/tests/biome-ignore-hygiene.test.ts
+          server/tests/repo-hygiene-guards.test.ts
+          server/tests/formal-verification-guards.test.ts
           server/tests/docs-truth-guards.test.ts
-          server/tests/formal-conversation-locks.test.ts
-          server/tests/formal-plugin-grants.test.ts
-          server/tests/formal-approval-gate.test.ts
-          server/tests/formal-quota-keypool.test.ts
-          server/tests/formal-computer-takeover.test.ts
-          server/tests/formal-group-relays.test.ts
-          server/tests/formal-memory-visibility.test.ts
+          server/tests/maintenance-hygiene-guards.test.ts
           server/tests/no-cross-surface-imports.test.ts
-          app/tests/formal-chat-ledger.test.ts
           server/tests/verify-ui-driver.test.ts
           scripts/check-release-assets.test.ts
           scripts/test-ci.test.ts
+      - name: Formal state-machine verification suites (dynamic discovery)
+        run: bun run test:formal
       - name: ChisaBench hot-path budget baseline
         run: bun run bench
       # The DSH → AG-UI projection imports runtime/dsh (its own Node project), so install it first.

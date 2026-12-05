@@ -1,3 +1,4 @@
+import { isValidElement } from "react";
 import type * as React from "react";
 import { mergeProps } from "@base-ui/react/merge-props";
 import { useRender } from "@base-ui/react/use-render";
@@ -34,6 +35,14 @@ function Item({
   render,
   ...props
 }: useRender.ComponentProps<"div"> & VariantProps<typeof itemVariants>) {
+  if (
+    isValidElement<{ children?: unknown }>(render) &&
+    render.props.children !== undefined
+  ) {
+    throw new Error(
+      "Item `render` element must not have children; pass a childless element so it does not replace the row's own content.",
+    );
+  }
   return useRender({
     defaultTagName: "div",
     props: mergeProps<"div">(

@@ -34,7 +34,7 @@ import { useConversationScope } from "@/lib/chat/conversation-scope";
 import type { SentAtReading } from "@/lib/chat/send-scroll";
 import { deleteChatFile } from "@/lib/chat-files";
 import { useQueuedMessages } from "@/lib/conversations/thread-inbox";
-import { newId } from "../../lib/new-id";
+import { newId } from "@/lib/new-id";
 
 /** 默认值用同一个空数组：每次渲染新建 `[]` 会让 memo 过的 Composer 跟着每个 token 重渲。 */
 const NO_AGENTS: readonly AgentOption[] = [];

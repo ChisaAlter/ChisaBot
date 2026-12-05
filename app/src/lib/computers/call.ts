@@ -1,4 +1,4 @@
-import { tryClient } from "@/lib/client";
+import { type ClientRequestBody, tryClient } from "@/lib/client";
 import {
   describeComputerCall,
   reportComputerActivity,
@@ -23,7 +23,7 @@ export async function callComputer(
    * A body, not a `RequestInit`. The client serialises it, so a caller that stringified first would
    * send a JSON string of a JSON string — which is what happened, briefly, when this moved over.
    */
-  init?: { method?: string; body?: unknown },
+  init?: { method?: string; body?: ClientRequestBody },
   signal?: AbortSignal,
 ): Promise<ToolOutcome> {
   // Announce before the call so the screen can open while the action is running.
@@ -40,7 +40,7 @@ export async function callComputer(
 async function callComputerInner(
   botId: string,
   path: string,
-  init?: { method?: string; body?: unknown },
+  init?: { method?: string; body?: ClientRequestBody },
   signal?: AbortSignal,
 ): Promise<ToolOutcome> {
   let response: Response;

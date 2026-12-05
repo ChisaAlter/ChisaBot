@@ -1,5 +1,5 @@
 import { queryOptions } from "@tanstack/react-query";
-import { client, tryClient } from "@/lib/client";
+import { type ClientRequestBody, client, tryClient } from "@/lib/client";
 import type {
   WorkflowDefinition,
   WorkflowDetail,
@@ -98,7 +98,7 @@ export class WorkflowSaveError extends Error {
 async function send<T>(
   path: string,
   method: string,
-  body?: unknown,
+  body?: ClientRequestBody,
 ): Promise<T> {
   let response: Response;
   try {

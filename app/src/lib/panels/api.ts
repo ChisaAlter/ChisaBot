@@ -1,4 +1,4 @@
-import { client } from "@/lib/client";
+import { type ClientRequestBody, client } from "@/lib/client";
 import type { PanelSession } from "../../../../shared/panels/types";
 
 /**
@@ -10,7 +10,7 @@ const path = (botId: string, rest = "") =>
 function call<T>(
   botId: string,
   rest = "",
-  options: { method?: string; body?: unknown; signal?: AbortSignal } = {},
+  options: { method?: string; body?: ClientRequestBody; signal?: AbortSignal } = {},
 ): Promise<T> {
   return client<T>(path(botId, rest), "result", {
     fallback: "面板操作失败，请重试。",

@@ -175,7 +175,7 @@ import {
   withMessageCreatedAt,
 } from "../../../../shared/message-timestamp";
 import { modelMissingFromCatalog } from "../../../../shared/model-selection";
-import { newId } from "../../lib/new-id";
+import { newId } from "@/lib/new-id";
 
 const VoiceCallSheet = lazyDialog(() =>
   import("@/components/voice/voice-call-sheet").then((m) => m.VoiceCallSheet),

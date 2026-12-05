@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { client, tryClient } from "../src/lib/client";
+import { type ClientRequestBody, client, tryClient } from "../src/lib/client";
 
 // Real fetch rather than a mock: the deadline must remain attached to a response after headers.
 let server: ReturnType<typeof Bun.serve>;
@@ -127,7 +127,7 @@ describe("request lifetime", () => {
 
 describe("body passthrough", () => {
   type Echo = { contentType: string | null; body: string };
-  const echo = (body: unknown) =>
+  const echo = (body: ClientRequestBody) =>
     client<Echo>(url("/echo"), "echo", { method: "POST", body });
 
   test("a plain value is JSON-serialised with the JSON content type", async () => {

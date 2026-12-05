@@ -14,6 +14,13 @@ import { serverSkewBehindBundled } from "@/lib/version-skew";
  * guessed the envelope would be a client that had to be argued with.
  */
 
+/**
+ * Request body accepted by `client` / `tryClient`.
+ * `string` is intentionally excluded: `client` serializes objects as JSON itself, so passing
+ * `JSON.stringify(x)` would double-encode the payload.
+ */
+export type ClientRequestBody = FormData | Blob | object;
+
 export type ClientOptions = {
   /** Absent means GET. */
   method?: string;
@@ -21,7 +28,7 @@ export type ClientOptions = {
    * Serialised as JSON, which is also what sets the content type. A `FormData` or `Blob` is sent
    * as-is with no content type of ours — the browser writes the multipart boundary / blob type.
    */
-  body?: unknown;
+  body?: ClientRequestBody;
   /** Extra request headers (CB-101: the computer activity attribution). */
   headers?: Record<string, string>;
   /**
@@ -64,6 +71,11 @@ function requestSignal(options: ClientOptions): AbortSignal | undefined {
 /** Every request in this app is authenticated; bodies are JSON, or a FormData/Blob sent raw. */
 async function send(path: string, options: ClientOptions): Promise<Response> {
   const body = options.body;
+  if (typeof body === "string") {
+    throw new TypeError(
+      "client() serializes objects as JSON; pass an object, FormData, or Blob instead of a string.",
+    );
+  }
   const passthrough = body instanceof FormData || body instanceof Blob;
   return fetch(path, {
     method: options.method,

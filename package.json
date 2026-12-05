@@ -25,6 +25,7 @@
     "typecheck": "bun run --cwd server typecheck && bun run --cwd agent-computer typecheck && bun run --cwd app typecheck",
     "test:ci": "bun scripts/test-ci.ts",
     "test:dsh": "bun scripts/run-dsh-tests.ts",
+    "test:formal": "bun scripts/run-formal-tests.ts",
     "test:server": "bun scripts/run-server-tests.ts",
     "bench": "bun scripts/chisa-bench.ts",
     "check": "bun run typecheck && bun run lint",

@@ -1,4 +1,4 @@
-import { tryClient } from "@/lib/client";
+import { type ClientRequestBody, tryClient } from "@/lib/client";
 
 /**
  * Handing control of a Bot's computer to a person, and back.
@@ -30,7 +30,7 @@ function noteOk(computerId: string) {
 async function callControl(
   computerId: string,
   path: string,
-  body?: unknown,
+  body?: ClientRequestBody,
   signal?: AbortSignal,
 ): Promise<ControlState | null> {
   const response = await tryClient(

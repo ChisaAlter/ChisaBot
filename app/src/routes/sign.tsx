@@ -24,7 +24,7 @@ import {
   type AuthProviderId,
   authProvidersQueryOptions,
   currentUserQueryOptions,
-} from "../lib/auth/queries";
+} from "@/lib/auth/queries";
 
 import { EASE_OUT } from "@/lib/motion";
 

@@ -62,7 +62,7 @@ import { restampOverlayMarker } from "@/lib/overlay-back";
 import { useSkillCommands } from "@/lib/plugins/skill-commands";
 import { useMainBot } from "@/lib/settings/message-list";
 import { useSimpleMode } from "@/lib/simple-mode";
-import { newId } from "../../../../lib/new-id";
+import { newId } from "@/lib/new-id";
 
 /**
  * A Bot's chat before its first conversation exists. There is no "new chat" any more: without

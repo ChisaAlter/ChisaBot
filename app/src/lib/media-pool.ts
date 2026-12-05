@@ -1,5 +1,5 @@
 import { mutationOptions, type QueryClient, queryOptions } from "@tanstack/react-query";
-import { tryClient } from "@/lib/client";
+import { type ClientRequestBody, tryClient } from "@/lib/client";
 import type { BotAvatar } from "../../../shared/bot-avatars";
 import type {
   MediaCapability,
@@ -17,7 +17,7 @@ async function callPool<T>(
   path: string,
   init: {
     method?: string;
-    body?: unknown;
+    body?: ClientRequestBody;
     signal?: AbortSignal;
     timeoutMs?: number;
   } = {},

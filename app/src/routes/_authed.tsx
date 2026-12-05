@@ -6,11 +6,11 @@ import { AfterIdle, lazyPart } from "../components/ui/lazy-part";
 import {
   isGoingToLogin,
   isLoginLoopDetected,
-} from "../lib/auth/login-redirect";
-import { currentUserQueryOptions, needsOnboarding } from "../lib/auth/queries";
-import { setDraftFileAccount } from "../lib/chat/ui-memory";
-import { setControlAccount } from "../lib/computers/use-control";
-import { AppHotkeys } from "../lib/hotkeys/app-hotkeys";
+} from "@/lib/auth/login-redirect";
+import { currentUserQueryOptions, needsOnboarding } from "@/lib/auth/queries";
+import { setDraftFileAccount } from "@/lib/chat/ui-memory";
+import { setControlAccount } from "@/lib/computers/use-control";
+import { AppHotkeys } from "@/lib/hotkeys/app-hotkeys";
 
 /*
  * 首屏用不到的三样（Alt+Space 速记带着整个 Markdown 渲染、定时任务提醒、补资料弹窗）等首屏画完、浏览器空下来再下载挂上
