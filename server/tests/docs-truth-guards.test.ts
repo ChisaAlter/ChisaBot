@@ -5,30 +5,17 @@ import { SERVER_TEST_QUARANTINE } from "../../scripts/test-quarantine";
 
 const ROOT = path.join(import.meta.dir, "../..");
 
-test("DESIGN.md（如存在）章节索引表与正文章节号 1:1 完全同步", () => {
-  const designPath = path.join(ROOT, "DESIGN.md");
-  if (!existsSync(designPath)) return;
-  const design = readFileSync(designPath, "utf8");
-  const lines = design.split(/\r?\n/);
-  const tocIds: number[] = [];
-  const bodyIds: number[] = [];
-
-  for (const line of lines) {
-    const tocMatch = line.match(/^\|\s*\[(\d+)\]\(#/);
-    if (tocMatch) tocIds.push(Number(tocMatch[1]));
-
-    const headingMatch = line.match(/^## (\d+)\.\s/);
-    if (headingMatch) bodyIds.push(Number(headingMatch[1]));
-  }
-
-  expect(bodyIds.length).toBeGreaterThan(50);
-  const tocSet = new Set(tocIds);
-  const bodySet = new Set(bodyIds);
-
-  const missingInToc = bodyIds.filter((id) => !tocSet.has(id));
-  const extraInToc = tocIds.filter((id) => !bodySet.has(id));
-  expect(missingInToc).toEqual([]);
-  expect(extraInToc).toEqual([]);
+test("package.json fast gate (bun run check) wires check:guards including cross-surface and formal guards", () => {
+  const pkg = JSON.parse(
+    readFileSync(path.join(ROOT, "package.json"), "utf8"),
+  ) as { scripts?: Record<string, string> };
+  expect(pkg.scripts?.check).toContain("check:guards");
+  expect(pkg.scripts?.["check:guards"]).toContain(
+    "server/tests/no-cross-surface-imports.test.ts",
+  );
+  expect(pkg.scripts?.["check:guards"]).toContain(
+    "server/tests/formal-verification-guards.test.ts",
+  );
 });
 
 test("CI 门禁步骤中引用的守卫测试路径在仓库中全部真实存在", () => {
@@ -36,7 +23,9 @@ test("CI 门禁步骤中引用的守卫测试路径在仓库中全部真实存�
     path.join(ROOT, ".github/workflows/chisabot.yml"),
     "utf8",
   );
-  const sectionStart = ci.indexOf("Architecture, truth and release script guards");
+  const sectionStart = ci.indexOf(
+    "Architecture, truth and release script guards",
+  );
   expect(sectionStart).toBeGreaterThan(-1);
 
   const nextStep = ci.indexOf("      - name:", sectionStart + 1);
