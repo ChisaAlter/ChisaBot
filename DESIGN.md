@@ -174,6 +174,7 @@
 | [166](#166-全量设置与管理台架构及界面重设计2026-12-04)                                                     | 全量设置与管理台架构与界面重设计：统一 `PageRows`/`Item`/`SettingsRow` 规范、模型 4-Tab 收敛、常驻弹窗、统一原语与废除类清零 | 2026-12-04                                                                 |
 | [167](#167-左边栏一体化整卡与收起态顶栏融合浮岛2026-12-04)                                                 | 左边栏一体化整卡与收起态顶栏融合浮岛：展开单卡统一顶栏/无框检索/底停靠账号、收起 `0px` 浮岛胶囊与快速切换状态机 | 2026-12-04                                                                 |
 | [168](#168-聊天双轨气泡出版级-markdown-排版与页脚按需展开思考过程2026-12-05)                                   | 聊天双轨气泡与出版级 Markdown 正文排版：用户轻染色胶囊、净色 AI 无框流、列表悬挂缩进/表格代码去重框、有回答回合「已思考」转页脚按需展开 | 2026-12-05                                                                 |
+| [169](#169-工作区空间玻璃重设计透明顶栏与顶部灵动伙伴岛2026-12-05)                                                   | 工作区空间玻璃重设计：透明无底 PC 窗控与 48px 顶栏轴、顶部有机灵动伙伴岛（分身气泡/欢呼/待机陪伴/悬浮清单）、空间玻璃画布气泡与浮层 | 2026-12-05                                                                 |
 
 ## 0. 总原则
 
@@ -3513,3 +3514,20 @@ PG 全链路（建表幂等 / append / list / prune）。设置搜索锚点契�
   - **进行中 / 无回答保留顶部，有回答后收进页脚按钮**：仅当回合仍在运行（`live`）或已结束却无可见正文回答（`!answered` / 无回复文本）时保留顶部 `WorkRow`；一旦回合结束并产出可见正文回答，`compactTurns` 将顶部 `WorkEntry.quiet` 置为 `true`、在 `shownFlags` 隐藏纯推理占位行（零空行留白），并将聚合后的推理与工具调用写入 `compact.turnWork`。
   - **页脚悬浮操作栏按需回看**：由 `BotMessageFooter` 在 `.chat-msg-actions` 挂上「思考 / 过程」切换钮（`data-testid="chat-turn-process-toggle"`），点击通过 `SmoothCollapse` 原地展开/收起 `.chat-turn-process-panel`（`data-testid="chat-turn-process-panel"`）查看完整思考正文与工具步骤；运行中活动行带 `data-live-work="true"` 收缩底距以贴近正在流式生成的回复。
 - **回归验证**：`app/tests/{bubble-and-panel-surface,hark-token-dark,a11y-contrast,quiet-turn,reconnect-folded-row,reply-steps,transcript-1a-2a-spinner,chat-prose-and-bubbles}.test.ts(x)`、`tests/chat-layout/cb149.mjs` 与多主题实机截图检查。
+
+---
+
+## 169. 工作区空间玻璃重设计、透明顶栏与顶部灵动伙伴岛（2026-12-05）
+
+问题：桌面端主工作区长期存在右上角窗口控制区带着一块生硬的 `1.25px` 描边折角玻璃方块、顶栏高达 `56px` 且中央长时留空、右侧栏空态仅用生硬虚线框提示，以及净色画布/浮层弹窗/用户气泡质感不够通透、层级不够立体的问题。同时交互分工须保持清晰：模型选择、权限模式、上下文用量与语音听写必须留在底部的可收展输入栏中（窄条 ↔ 展开条），顶部中央只承接有机的 Bot 状态与陪伴。
+
+- **透明无底 PC 窗控与 `48px` 顶栏中轴（`window-controls.tsx`、`materials.css`、`perf-noblur.css`、`styles.css`）**：
+  - 将 `WindowControls` 迁入 `[data-surface="bare"]` 并移出 `bubble` 与 `perf-noblur` 实色回落列表，彻底消除右上角块状底色与 `1.25px` 角框；全局桌面顶栏收敛为 `--glass-top: 48px`，4 颗紧凑按键（`34×32px`，小窗 `32×30px`）在顶栏水平线上垂直居中，保留暗色/壁纸 `--win-ctrl-shadow` 图标投影与关闭键 `#e5484d` 红底白字悬停反馈。
+- **顶部有机灵动伙伴岛（`working-crew-strip.tsx`、`styles.css`）**：
+  - 在保留 `WORKING_CREW_VISIBLE_LIMIT = 3` 与原有测试契约的前提下，将 `WorkingCrewStrip` 升级为光学钢琴黑曜石「灵动伙伴岛」：有 Bot 思考/执行时呈现主聚焦伙伴 `ShapeAvatar` 32 锚点果冻形变 + 互异微表情 + 三柱轻柔声波，多 Bot 并行时伴随独立圆形分身气泡与 `+N` 溢出收纳。
+  - 正常完成一轮回复后短暂停留 `2.4s`（`useTimeout`，零裸 `useEffect`）呈现 `happy-squint`「已完成」欢呼态（若被中断 `interrupted` 则跳过）；全员待命且处于 Bot 对话中时收敛为轻量化在线陪伴胶囊，并在有待处理审批/提问时亮起计数角标。
+  - 点击展开悬浮详情卡 `.living-island-popover[data-surface="elevated"]`（无任何模型/权限输入控件，严守输入职责在底部），展示 Hero 状态舞台、电脑预览直达以及无缝发丝线分隔的并行伙伴/待处理跳转列表；支持 `Escape` 与外部指针点击自动收起。
+- **空间玻璃质感、画布气泡与工作台打磨（`tokens.css`、`canvas.css`、`materials.css`、`chat-prose.css`、`styles.css`、`panel-rail.tsx`）**：
+  - 精修浅/深 Sky、Aurora 与 Claude 净色渐变画布，引入瓷白晴空云晕与 Claude 暖杏微光；保持轻色用户胶囊微染色与顶部高光catchlight，抬高 `elevated` 浮层光学通透可读性，为 `.model-popover`、`.perm-popover`、`.context-popover` 与 `.glass-composer:focus-within` 统一高光与发丝分隔，并将右栏 `.rail-empty` 从生硬虚线框升级为带 `.rail-empty-emblem` 徽章卡面与预设模板药丸的实时工作台空态。
+- **回归验证**：`app/tests/{theme-glass-perf,workspace-living-island,mini-rail-flyout,pc-layout-topbar,simple-mode-layout,a11y-contrast,palette-theme,bubble-and-panel-surface,perf-noblur-filter,no-raw-use-effect,no-container-has}.test.ts(x)` 与 `server/tests/docs-truth-guards.test.ts`、`bun run check` 全部通过。
+

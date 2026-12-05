@@ -809,16 +809,20 @@ const PanelRailBody = memo(function PanelRailBody({
                 />
               ) : null}
               {liveList.isSuccess && (liveList.data?.length ?? 0) === 0 ? (
-                <div className="rail-empty flex flex-col items-center gap-2.5">
-                  <p>
+                <div className="rail-empty flex flex-col items-center gap-3">
+                  <span aria-hidden className="rail-empty-emblem">
+                    <IconLayoutGrid className="size-5" stroke={1.65} />
+                  </span>
+                  <div className="rail-empty-title">{"实时工作台空闲中"}</div>
+                  <p className="rail-empty-desc">
                     {
-                      "还没有面板。在对话里说一句，比如「帮我做一个比特币价格面板」，机器人会做好放在这里并按时刷新。"
+                      "在对话里说一句，比如「帮我做一个比特币价格面板」，机器人会做好放在这里并按时刷新。"
                     }
                   </p>
-                  <div className="flex flex-wrap items-center justify-center gap-1.5 pt-1">
+                  <div className="flex flex-wrap items-center justify-center gap-1.5 pt-0.5">
                     {panelPresetBatch(0).map((preset) => (
                       <button
-                        className="ch-press rounded-full border border-border/60 bg-background/60 px-2.5 py-1 text-[11.5px] font-medium text-foreground/85 transition-colors duration-150 hover:bg-muted hover:text-foreground"
+                        className="rail-empty-preset ch-press"
                         data-testid={`rail-empty-preset-${preset.label.slice(0, 2)}`}
                         key={preset.label}
                         onClick={() => {

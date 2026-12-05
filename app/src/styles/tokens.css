@@ -84,12 +84,12 @@
 @property --mat-glass-elevated-1 {
   syntax: "<color>";
   inherits: true;
-  initial-value: rgba(255, 255, 255, 0.68);
+  initial-value: rgba(255, 255, 255, 0.78);
 }
 @property --mat-glass-elevated-2 {
   syntax: "<color>";
   inherits: true;
-  initial-value: rgba(255, 255, 255, 0.6);
+  initial-value: rgba(255, 255, 255, 0.7);
 }
 @property --mat-glass-bubble-1 {
   syntax: "<color>";
@@ -119,12 +119,12 @@
 @property --mat-clear-elevated-1 {
   syntax: "<color>";
   inherits: true;
-  initial-value: rgba(255, 255, 255, 0.54);
+  initial-value: rgba(255, 255, 255, 0.68);
 }
 @property --mat-clear-elevated-2 {
   syntax: "<color>";
   inherits: true;
-  initial-value: rgba(255, 255, 255, 0.46);
+  initial-value: rgba(255, 255, 255, 0.6);
 }
 @property --mat-clear-bubble-1 {
   syntax: "<color>";
@@ -264,13 +264,13 @@
 
   /* ── Layer 3: 主题色调参数（供画布层 & 表面层按材质档位组装） ── */
   --canvas-pure-bg: linear-gradient(
-    165deg,
-    #9dbddc 0%,
-    #c9dbeb 50%,
-    #e4ecf3 100%
+    162deg,
+    #d7e5f7 0%,
+    #e8eff8 50%,
+    #f4f7fc 100%
   );
-  --canvas-pure-base: #c9dbeb;
-  --canvas-scrim-rgb: 236 244 252;
+  --canvas-pure-base: #e8eff8;
+  --canvas-scrim-rgb: 241 245 251;
   --sky-veil-bg: linear-gradient(
     180deg,
     rgba(224, 239, 255, 0.36) 0%,
@@ -285,8 +285,8 @@
   --surface-solid-inset: #e5eef8;
   --surface-solid-control: #ecf3fb;
   --surface-edge-rgb: 15 23 42;
-  --surface-hl-top: rgba(255, 255, 255, 0.36);
-  --surface-hl-ring: rgba(255, 255, 255, 0.12);
+  --surface-hl-top: rgba(255, 255, 255, 0.54);
+  --surface-hl-ring: rgba(255, 255, 255, 0.14);
 
   /* 浅色材质色标预合成（在 <html> 一次求值，自动响应 6 套主题与 customAccent） */
   --mat-glass-panel-1: color-mix(
@@ -301,12 +301,12 @@
   );
   --mat-glass-elevated-1: color-mix(
     in srgb,
-    rgb(var(--surface-tint-rgb) / 0.68) 97%,
+    rgb(var(--surface-tint-rgb) / 0.78) 97%,
     var(--accent) 3%
   );
   --mat-glass-elevated-2: color-mix(
     in srgb,
-    rgb(var(--surface-tint-rgb) / 0.6) 98%,
+    rgb(var(--surface-tint-rgb) / 0.7) 98%,
     var(--accent) 2%
   );
   --mat-glass-bubble-1: color-mix(
@@ -336,12 +336,12 @@
   );
   --mat-clear-elevated-1: color-mix(
     in srgb,
-    rgb(var(--surface-tint-rgb) / 0.54) 97%,
+    rgb(var(--surface-tint-rgb) / 0.68) 97%,
     var(--accent) 3%
   );
   --mat-clear-elevated-2: color-mix(
     in srgb,
-    rgb(var(--surface-tint-rgb) / 0.46) 98%,
+    rgb(var(--surface-tint-rgb) / 0.6) 98%,
     var(--accent) 2%
   );
   --mat-clear-bubble-1: color-mix(
@@ -393,14 +393,14 @@
 
   /* 阴影层级 */
   --shadow-1:
-    0 1px 2px rgba(15, 23, 42, 0.05), 0 6px 20px rgba(15, 23, 42, 0.07);
+    0 1px 2px rgba(15, 23, 42, 0.045), 0 6px 20px rgba(15, 23, 42, 0.065);
   --shadow-2:
-    0 2px 6px rgba(15, 23, 42, 0.06), 0 14px 36px rgba(15, 23, 42, 0.12);
+    0 2px 8px rgba(15, 23, 42, 0.055), 0 16px 38px rgba(15, 23, 42, 0.11);
   --shadow-3:
-    0 14px 36px rgba(15, 23, 42, 0.2), 0 4px 12px rgba(15, 23, 42, 0.09);
+    0 18px 44px -8px rgba(15, 23, 42, 0.18), 0 4px 12px rgba(15, 23, 42, 0.07);
   --card-shadow:
-    0 8px 28px rgba(15, 23, 42, 0.08), 0 2px 6px rgba(15, 23, 42, 0.04);
-  --inset-hl: inset 0 1px 0 rgba(255, 255, 255, 0.72);
+    0 10px 30px -6px rgba(15, 23, 42, 0.08), 0 2px 6px rgba(15, 23, 42, 0.04);
+  --inset-hl: inset 0 1px 0 rgba(255, 255, 255, 0.78);
 
   /* ── 薄别名桥接（单向指向新 5 层核心令牌，消灭历史 6 套打架通道） ── */
   --text: var(--ink-1);
@@ -457,10 +457,12 @@
 
   --bubble-user-bg: rgba(255, 255, 255, 0.72);
   --bubble-agent-bg: rgba(255, 255, 255, 0.76);
-  --chat-user-bg: rgba(230, 240, 255, 0.88);
-  --chat-user-bg-solid: #e6f0ff;
-  --chat-user-border: rgba(37, 99, 235, 0.1);
-  --chat-user-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --chat-user-bg: rgba(232, 242, 255, 0.86);
+  --chat-user-bg-solid: #e3edff;
+  --chat-user-border: rgba(37, 99, 235, 0.14);
+  --chat-user-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.72),
+    0 2px 10px rgba(37, 99, 235, 0.06);
   --r-user-bubble: 20px;
   --r-user-bubble-tail: 6px;
 
@@ -535,13 +537,13 @@ html.dark {
 
   /* Layer 3: 主题色调参数 (sky · dark) */
   --canvas-pure-bg: linear-gradient(
-    165deg,
-    #070d1c 0%,
-    #0c1730 52%,
-    #13213f 100%
+    162deg,
+    #070b14 0%,
+    #0c1324 52%,
+    #121d35 100%
   );
-  --canvas-pure-base: #0c1730;
-  --canvas-scrim-rgb: 7 13 28;
+  --canvas-pure-base: #0c1324;
+  --canvas-scrim-rgb: 7 11 20;
   --sky-veil-bg: linear-gradient(
     180deg,
     rgba(6, 10, 20, 0.34) 0%,
@@ -556,8 +558,8 @@ html.dark {
   --surface-solid-inset: #1d2b45;
   --surface-solid-control: #1a273f;
   --surface-edge-rgb: 248 250 252;
-  --surface-hl-top: rgba(255, 255, 255, 0.15);
-  --surface-hl-ring: rgba(255, 255, 255, 0.08);
+  --surface-hl-top: rgba(255, 255, 255, 0.18);
+  --surface-hl-ring: rgba(255, 255, 255, 0.09);
 
   /* 深色材质色标预合成（在 <html> 一次求值，自动响应 6 套主题与 customAccent） */
   --mat-glass-panel-1: color-mix(
@@ -572,12 +574,12 @@ html.dark {
   );
   --mat-glass-elevated-1: color-mix(
     in srgb,
-    rgb(var(--surface-tint-rgb) / 0.7) 96%,
+    rgb(var(--surface-tint-rgb) / 0.78) 96%,
     var(--accent) 4%
   );
   --mat-glass-elevated-2: color-mix(
     in srgb,
-    rgb(var(--surface-tint-rgb) / 0.62) 98%,
+    rgb(var(--surface-tint-rgb) / 0.7) 98%,
     var(--accent) 2%
   );
   --mat-glass-bubble-1: color-mix(
@@ -607,12 +609,12 @@ html.dark {
   );
   --mat-clear-elevated-1: color-mix(
     in srgb,
-    rgb(var(--surface-tint-rgb) / 0.56) 96%,
+    rgb(var(--surface-tint-rgb) / 0.68) 96%,
     var(--accent) 4%
   );
   --mat-clear-elevated-2: color-mix(
     in srgb,
-    rgb(var(--surface-tint-rgb) / 0.48) 98%,
+    rgb(var(--surface-tint-rgb) / 0.6) 98%,
     var(--accent) 2%
   );
   --mat-clear-bubble-1: color-mix(
@@ -661,11 +663,11 @@ html.dark {
   --accent-fill-paper: rgba(255, 255, 255, 0.15);
 
   /* 阴影 */
-  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.26), 0 8px 24px rgba(0, 0, 0, 0.22);
-  --shadow-2: 0 2px 8px rgba(0, 0, 0, 0.32), 0 16px 40px rgba(0, 0, 0, 0.32);
-  --shadow-3: 0 16px 38px rgba(0, 0, 0, 0.48), 0 4px 12px rgba(0, 0, 0, 0.28);
-  --card-shadow: 0 10px 32px rgba(0, 0, 0, 0.38), 0 2px 8px rgba(0, 0, 0, 0.22);
-  --inset-hl: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.28), 0 8px 24px rgba(0, 0, 0, 0.24);
+  --shadow-2: 0 2px 8px rgba(0, 0, 0, 0.34), 0 16px 40px rgba(0, 0, 0, 0.34);
+  --shadow-3: 0 20px 48px -10px rgba(0, 0, 0, 0.56), 0 4px 12px rgba(0, 0, 0, 0.28);
+  --card-shadow: 0 12px 34px -6px rgba(0, 0, 0, 0.4), 0 2px 8px rgba(0, 0, 0, 0.22);
+  --inset-hl: inset 0 1px 0 rgba(255, 255, 255, 0.1);
 
   /* 深色玻璃薄别名 */
   --glass-1: rgba(16, 23, 38, 0.62);
@@ -675,10 +677,12 @@ html.dark {
   --glass-hover: rgba(255, 255, 255, 0.08);
   --bubble-user-bg: rgba(22, 31, 50, 0.72);
   --bubble-agent-bg: rgba(18, 26, 42, 0.72);
-  --chat-user-bg: rgba(30, 51, 87, 0.88);
-  --chat-user-bg-solid: #1e3357;
-  --chat-user-border: rgba(116, 174, 255, 0.16);
-  --chat-user-shadow: 0 2px 6px rgba(0, 0, 0, 0.18);
+  --chat-user-bg: rgba(30, 52, 92, 0.86);
+  --chat-user-bg-solid: #1e345c;
+  --chat-user-border: rgba(116, 174, 255, 0.2);
+  --chat-user-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 4px 14px rgba(0, 0, 0, 0.24);
   --r-user-bubble: 20px;
   --r-user-bubble-tail: 6px;
 
@@ -737,10 +741,12 @@ html[data-theme="sky"] {
   --accent-ink: #103486;
   --accent-soft: rgba(37, 99, 235, 0.13);
   --accent-ring: rgba(37, 99, 235, 0.34);
-  --chat-user-bg: rgba(230, 240, 255, 0.88);
-  --chat-user-bg-solid: #e6f0ff;
-  --chat-user-border: rgba(37, 99, 235, 0.1);
-  --chat-user-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --chat-user-bg: rgba(232, 242, 255, 0.86);
+  --chat-user-bg-solid: #e3edff;
+  --chat-user-border: rgba(37, 99, 235, 0.14);
+  --chat-user-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.72),
+    0 2px 10px rgba(37, 99, 235, 0.06);
   --r-user-bubble: 20px;
   --r-user-bubble-tail: 6px;
 }
@@ -749,10 +755,12 @@ html.dark[data-theme="sky"] {
   --accent-ink: #c2ddff;
   --accent-soft: rgba(116, 174, 255, 0.18);
   --accent-ring: rgba(116, 174, 255, 0.42);
-  --chat-user-bg: rgba(30, 51, 87, 0.88);
-  --chat-user-bg-solid: #1e3357;
-  --chat-user-border: rgba(116, 174, 255, 0.16);
-  --chat-user-shadow: 0 2px 6px rgba(0, 0, 0, 0.18);
+  --chat-user-bg: rgba(30, 52, 92, 0.86);
+  --chat-user-bg-solid: #1e345c;
+  --chat-user-border: rgba(116, 174, 255, 0.2);
+  --chat-user-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 4px 14px rgba(0, 0, 0, 0.24);
   --r-user-bubble: 20px;
   --r-user-bubble-tail: 6px;
 }
@@ -778,11 +786,11 @@ html[data-theme="aurora"] {
   --accent-ring: rgba(13, 148, 136, 0.34);
   --canvas-pure-bg: linear-gradient(
     155deg,
-    #c9f0e8 0%,
-    #e4f5f5 50%,
-    #ede8fa 100%
+    #d4f2ec 0%,
+    #e8f6f6 50%,
+    #f0ebfb 100%
   );
-  --canvas-pure-base: #e4f5f5;
+  --canvas-pure-base: #e8f6f6;
   --canvas-scrim-rgb: 236 248 247;
   --surface-tint-rgb: 249 255 254;
   --surface-solid-panel: #eff9f7;
@@ -792,8 +800,10 @@ html[data-theme="aurora"] {
   --surface-solid-control: #e7f5f3;
   --chat-user-bg: rgba(221, 243, 239, 0.88);
   --chat-user-bg-solid: #ddf3ef;
-  --chat-user-border: rgba(13, 148, 136, 0.1);
-  --chat-user-shadow: 0 1px 2px rgba(9, 26, 29, 0.04);
+  --chat-user-border: rgba(13, 148, 136, 0.14);
+  --chat-user-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.7),
+    0 2px 8px rgba(13, 148, 136, 0.06);
   --r-user-bubble: 20px;
   --r-user-bubble-tail: 6px;
   --chart-1: #5eead4;
@@ -1100,12 +1110,12 @@ html[data-theme="claude"] {
   --accent-ring: rgba(198, 97, 63, 0.34);
   --canvas-pure-bg: linear-gradient(
     165deg,
-    #eeeae0 0%,
-    #f5f4ee 50%,
-    #faf9f5 100%
+    #ede7dc 0%,
+    #f4f0e8 50%,
+    #faf8f3 100%
   );
-  --canvas-pure-base: #f5f4ee;
-  --canvas-scrim-rgb: 250 249 245;
+  --canvas-pure-base: #f4f0e8;
+  --canvas-scrim-rgb: 250 248 243;
   --surface-tint-rgb: 253 252 248;
   --surface-solid-panel: #f6f4ec;
   --surface-solid-elevated: #fcfbf7;
@@ -1114,8 +1124,10 @@ html[data-theme="claude"] {
   --surface-solid-control: #f1eee4;
   --chat-user-bg: rgba(235, 230, 219, 0.94);
   --chat-user-bg-solid: #ebe6db;
-  --chat-user-border: transparent;
-  --chat-user-shadow: 0 1px 2px rgba(42, 32, 20, 0.03);
+  --chat-user-border: rgba(68, 54, 38, 0.1);
+  --chat-user-shadow:
+    inset 0 1px 0 rgba(255, 252, 244, 0.72),
+    0 2px 8px rgba(42, 32, 20, 0.04);
   --r-user-bubble: 18px;
   --r-user-bubble-tail: 6px;
   --line: rgba(68, 54, 38, 0.1);

@@ -9,8 +9,8 @@ import {
 const COMPACT_KEYS = /Mac/.test(navigator.userAgent) ? "⌘⇧M" : "Ctrl+Shift+M";
 
 /**
- * PC 无边框窗口右上角：Windows 11 传统标题按钮（46×40，贴在窗口右上角，无胶囊底）；关闭悬停 #c42b1c 红底白字。
- * 最左边是「小窗模式 / 恢复窗口」（DESIGN.md §36，PC 客户端支持时才有）；小窗里四个按钮收窄到 36px。
+ * PC 无边框窗口右上角：透明无底无框窗口控制键，与 48px 顶栏和顶部灵动伙伴岛垂直居中对齐；关闭悬停 #e5484d 红底白字。
+ * 最左边是「小窗模式 / 恢复窗口」（DESIGN.md §36，PC 客户端支持时才有）；小窗里四个按钮略收窄到 32px。
  */
 export const WindowControls = memo(function WindowControls({
   bridge,
@@ -31,7 +31,7 @@ export const WindowControls = memo(function WindowControls({
       aria-label={"窗口"}
       className="win-ctrls"
       data-count={isMac ? 1 : canCompact(bridge) ? 4 : 3}
-      data-surface="bubble"
+      data-surface="bare"
       role="group"
     >
       {canCompact(bridge) ? (

@@ -56,7 +56,8 @@ html[data-canvas="pure"]
   padding: 16px 20px;
   box-shadow:
     var(--surface-highlight),
-    0 2px 14px rgba(15, 23, 42, 0.045);
+    0 6px 24px -6px rgba(15, 23, 42, 0.065),
+    0 2px 6px rgba(15, 23, 42, 0.03);
 }
 
 html.dark
@@ -65,11 +66,11 @@ html.dark
   .chat-bubbles
   [data-slot="bubble"].chat-doc-flow
   > [data-slot="bubble-content"] {
-  --surface-border: rgba(255, 255, 255, 0.07);
-  border-color: rgba(255, 255, 255, 0.07);
+  --surface-border: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.08);
   box-shadow:
     var(--surface-highlight),
-    0 4px 18px rgba(0, 0, 0, 0.22);
+    0 8px 26px -6px rgba(0, 0, 0, 0.34);
 }
 
 html[data-canvas="pure"]
@@ -314,9 +315,10 @@ html.dark .chat-doc-flow [data-slot="bubble-content"] blockquote {
   margin: 1em 0;
   padding: 0;
   gap: 0;
-  border-radius: 12px;
+  border-radius: 14px;
   border: 1px solid var(--line);
   background: var(--surface-solid-elevated);
+  box-shadow: var(--inset-hl);
   overflow: hidden;
 }
 
@@ -333,7 +335,7 @@ html.dark .chat-doc-flow [data-slot="bubble-content"] blockquote {
   [data-slot="bubble-content"]
   [data-streamdown="table-wrapper"]
   > div:first-child:not(:last-child) {
-  padding: 4px 8px;
+  padding: 4px 10px;
   border-bottom: 1px solid var(--line);
   background: color-mix(in srgb, var(--ink-1) 2.5%, transparent);
 }
@@ -350,6 +352,7 @@ html.dark
   width: 100%;
   border-collapse: collapse;
   margin: 0;
+  font-variant-numeric: tabular-nums;
 }
 
 .chat-doc-flow [data-slot="bubble-content"] [data-streamdown="table-header"] {
@@ -359,8 +362,9 @@ html.dark
 .chat-doc-flow [data-slot="bubble-content"] th {
   padding: 9px 14px;
   text-align: left;
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 600;
+  letter-spacing: 0.01em;
   color: var(--ink-2);
   background: color-mix(in srgb, var(--ink-1) 3.5%, transparent);
   border-bottom: 1px solid var(--line);
@@ -375,7 +379,7 @@ html.dark .chat-doc-flow [data-slot="bubble-content"] th {
   font-size: 13.5px;
   line-height: 1.55;
   color: var(--ink-1);
-  border-bottom: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 68%, transparent);
 }
 
 .chat-doc-flow [data-slot="bubble-content"] tbody tr:last-child td {
@@ -395,10 +399,10 @@ html.dark .chat-doc-flow [data-slot="bubble-content"] tbody tr:hover td {
   margin: 0.95em 0;
   padding: 0;
   gap: 0;
-  border-radius: 12px;
+  border-radius: 14px;
   border: 1px solid var(--line);
   background: var(--surface-solid-elevated);
-  box-shadow: none;
+  box-shadow: var(--inset-hl);
   overflow: hidden;
 }
 

@@ -91,7 +91,6 @@
       .chat-history-more,
       .to-card,
       .hr-card,
-      .win-ctrls,
       .rs-capsule,
       .chat-thinking
     ) {
@@ -101,10 +100,11 @@
     background: var(--surface-bg-solid);
   }
 
-  /* bare 表面与透明灯箱保持无底透明 */
+  /* bare 表面与透明灯箱、PC 窗口按钮组保持无底透明 */
   html:not(#chisabot-no-blur)
     :is(
       [data-surface="bare"],
+      .win-ctrls,
       .chat-bubble-bare > [data-slot="bubble-content"],
       [data-slot="dialog-content"].bg-transparent,
       .chat-work-card.chat-work-done
@@ -243,7 +243,6 @@ html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
     .chat-history-more,
     .to-card,
     .hr-card,
-    .win-ctrls,
     .rs-capsule,
     .chat-thinking
   ) {
@@ -256,6 +255,7 @@ html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
 html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
   :is(
     [data-surface="bare"],
+    .win-ctrls,
     .chat-bubble-bare > [data-slot="bubble-content"],
     [data-slot="dialog-content"].bg-transparent,
     .chat-work-card.chat-work-done

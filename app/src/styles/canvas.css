@@ -99,24 +99,29 @@ html[data-canvas="pure"] #sky-root::after {
   display: none;
 }
 
-/* 默认（sky）浅色：鲸屿启动加载页同款 3 朵柔和白云径向光晕 */
+/* 默认（sky）浅色：瓷白晴空柔和白云径向光晕与暖调天光 */
 html:not(.dark)[data-theme="sky"][data-canvas="pure"] #sky-root::before,
 html:not(.dark)[data-theme="sky"][data-canvas="pure"] #sky-root #skyph::before {
   display: block;
   background:
     radial-gradient(
-      900px 380px at 18% 22%,
-      rgba(255, 255, 255, 0.75),
-      transparent 70%
+      960px 440px at 14% 16%,
+      rgba(255, 255, 255, 0.85),
+      transparent 72%
     ),
     radial-gradient(
-      700px 300px at 72% 12%,
-      rgba(255, 255, 255, 0.55),
-      transparent 70%
+      760px 340px at 78% 12%,
+      rgba(255, 255, 255, 0.65),
+      transparent 72%
     ),
     radial-gradient(
-      1100px 420px at 60% 78%,
-      rgba(255, 255, 255, 0.7),
+      1120px 480px at 58% 82%,
+      rgba(255, 255, 255, 0.72),
+      transparent 72%
+    ),
+    radial-gradient(
+      680px 360px at 88% 48%,
+      rgba(224, 236, 255, 0.42),
       transparent 70%
     );
 }
@@ -304,6 +309,38 @@ html.dark[data-theme="deepseek"][data-canvas="pure"] #sky-root #skyph::before {
     radial-gradient(
       860px 480px at 78% 86%,
       rgba(139, 118, 246, 0.095),
+      transparent 72%
+    );
+}
+
+/* Claude（claude）浅/深：暖杏宣纸与深焙琥珀柔光（零动画） */
+html:not(.dark)[data-theme="claude"][data-canvas="pure"] #sky-root::before,
+html:not(.dark)[data-theme="claude"][data-canvas="pure"] #sky-root #skyph::before {
+  display: block;
+  background:
+    radial-gradient(
+      860px 420px at 18% 14%,
+      rgba(217, 119, 87, 0.075),
+      transparent 70%
+    ),
+    radial-gradient(
+      920px 460px at 84% 84%,
+      rgba(198, 138, 86, 0.06),
+      transparent 72%
+    );
+}
+html.dark[data-theme="claude"][data-canvas="pure"] #sky-root::before,
+html.dark[data-theme="claude"][data-canvas="pure"] #sky-root #skyph::before {
+  display: block;
+  background:
+    radial-gradient(
+      860px 420px at 18% 16%,
+      rgba(217, 119, 87, 0.1),
+      transparent 70%
+    ),
+    radial-gradient(
+      900px 460px at 82% 84%,
+      rgba(168, 120, 74, 0.08),
       transparent 72%
     );
 }
