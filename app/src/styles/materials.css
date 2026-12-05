@@ -7,10 +7,10 @@
  * 表面维度（[data-surface]）：
  *   panel    — 左/右栏、收起列、聊天输入框、顶栏搜索/分段（glass 20px / clear 16px / solid none）
  *   elevated — 全部 Base UI 弹窗、菜单、抽屉、Spotlight、Toast、浮层（glass 12px / clear 12px / solid none）
- *   bubble   — 普通 AI/用户气泡、对话卡片、思考胶囊 .rs-capsule/.chat-thinking、PC .win-ctrls（glass 8px / clear 6px / solid none）
+ *   bubble   — 普通 AI/用户气泡、对话卡片、思考胶囊 .rs-capsule/.chat-thinking（glass 8px / clear 6px / solid none）
  *   inset    — 侧栏行衬底、内嵌任务卡、分段槽、左栏搜索槽（零模糊，纯半透明衬底 + 1px 描边）
  *   control  — 顶栏小按钮、药丸、右栏把手 .rail-tab、设置卡 .sg-card/.page-rows（零模糊，轻填充 + 描边）
- *   bare     — 裸代码块气泡、透明灯箱（透明无底无模糊）
+ *   bare     — 裸代码块气泡、透明灯箱、PC .win-ctrls（透明无底无模糊）
  *
  * 性能与门禁红线：
  * - 零 !important、零 :has() 祖先查询、零 -webkit-backdrop-filter；
@@ -33,9 +33,9 @@
       var(--mat-glass-panel-2) 100%
     );
     --mat-panel-bg-hold: var(--mat-glass-panel-hold);
-    --mat-panel-blur: blur(20px) saturate(160%);
+    --mat-panel-blur: blur(20px) saturate(165%);
     --mat-panel-border: transparent;
-    --mat-panel-hl: inset 0 1px 0 rgba(255, 255, 255, 0.32);
+    --mat-panel-hl: inset 0 1px 0 rgba(255, 255, 255, 0.54);
     --mat-panel-shadow: var(--card-shadow);
 
     --mat-elevated-bg: linear-gradient(
@@ -44,9 +44,9 @@
       var(--mat-glass-elevated-2) 100%
     );
     --mat-elevated-bg-hold: var(--mat-glass-elevated-hold);
-    --mat-elevated-blur: blur(12px) saturate(160%);
+    --mat-elevated-blur: blur(12px) saturate(165%);
     --mat-elevated-border: transparent;
-    --mat-elevated-hl: inset 0 1px 0 rgba(255, 255, 255, 0.4);
+    --mat-elevated-hl: inset 0 1px 0 rgba(255, 255, 255, 0.68);
     --mat-elevated-shadow: var(--shadow-3);
 
     --mat-bubble-bg: linear-gradient(
@@ -56,36 +56,36 @@
     );
     --mat-bubble-blur: blur(8px) saturate(155%);
     --mat-bubble-border: transparent;
-    --mat-bubble-hl: inset 0 1px 0 rgba(255, 255, 255, 0.28);
+    --mat-bubble-hl: inset 0 1px 0 rgba(255, 255, 255, 0.46);
     --mat-bubble-shadow: var(--shadow-1);
 
-    --mat-inset-bg: rgba(15, 23, 42, 0.05);
+    --mat-inset-bg: rgba(15, 23, 42, 0.045);
     --mat-inset-border: var(--line);
     --mat-inset-hl: none;
 
     --mat-control-bg: var(--mat-glass-control);
     --mat-control-border: transparent;
-    --mat-control-hl: inset 0 1px 0 rgba(255, 255, 255, 0.28);
-    --mat-control-shadow: 0 4px 14px rgba(15, 23, 42, 0.06);
+    --mat-control-hl: inset 0 1px 0 rgba(255, 255, 255, 0.46);
+    --mat-control-shadow: 0 4px 14px rgba(15, 23, 42, 0.055);
   }
 
   :where(html.dark[data-material="glass"], html.dark:not([data-material])) {
-    --mat-panel-border: rgba(255, 255, 255, 0.08);
-    --mat-panel-hl: inset 0 1px 0 rgba(255, 255, 255, 0.1);
+    --mat-panel-border: rgba(255, 255, 255, 0.09);
+    --mat-panel-hl: inset 0 1px 0 rgba(255, 255, 255, 0.12);
 
-    --mat-elevated-border: rgba(255, 255, 255, 0.1);
-    --mat-elevated-hl: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+    --mat-elevated-border: rgba(255, 255, 255, 0.12);
+    --mat-elevated-hl: inset 0 1px 0 rgba(255, 255, 255, 0.15);
 
-    --mat-bubble-border: rgba(255, 255, 255, 0.07);
-    --mat-bubble-hl: inset 0 1px 0 rgba(255, 255, 255, 0.09);
+    --mat-bubble-border: rgba(255, 255, 255, 0.08);
+    --mat-bubble-hl: inset 0 1px 0 rgba(255, 255, 255, 0.11);
 
-    --mat-inset-bg: rgba(255, 255, 255, 0.065);
+    --mat-inset-bg: rgba(255, 255, 255, 0.06);
     --mat-inset-border: var(--line);
     --mat-inset-hl: none;
 
-    --mat-control-border: rgba(255, 255, 255, 0.08);
-    --mat-control-hl: inset 0 1px 0 rgba(255, 255, 255, 0.09);
-    --mat-control-shadow: 0 6px 18px rgba(0, 0, 0, 0.26);
+    --mat-control-border: rgba(255, 255, 255, 0.09);
+    --mat-control-hl: inset 0 1px 0 rgba(255, 255, 255, 0.11);
+    --mat-control-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
   }
 
   :where(html[data-material="clear"]) {
@@ -97,8 +97,8 @@
     --mat-panel-bg-hold: var(--mat-clear-panel-hold);
     --mat-panel-blur: blur(16px) saturate(180%);
     --mat-panel-border: transparent;
-    --mat-panel-hl: inset 0 1px 0 rgba(255, 255, 255, 0.42);
-    --mat-panel-shadow: 0 8px 28px rgba(15, 23, 42, 0.08);
+    --mat-panel-hl: inset 0 1px 0 rgba(255, 255, 255, 0.56);
+    --mat-panel-shadow: 0 8px 28px rgba(15, 23, 42, 0.075);
 
     --mat-elevated-bg: linear-gradient(
       160deg,
@@ -108,7 +108,7 @@
     --mat-elevated-bg-hold: var(--mat-clear-elevated-hold);
     --mat-elevated-blur: blur(12px) saturate(175%);
     --mat-elevated-border: transparent;
-    --mat-elevated-hl: inset 0 1px 0 rgba(255, 255, 255, 0.48);
+    --mat-elevated-hl: inset 0 1px 0 rgba(255, 255, 255, 0.64);
     --mat-elevated-shadow: var(--shadow-3);
 
     --mat-bubble-bg: linear-gradient(
@@ -118,37 +118,37 @@
     );
     --mat-bubble-blur: blur(6px) saturate(170%);
     --mat-bubble-border: transparent;
-    --mat-bubble-hl: inset 0 1px 0 rgba(255, 255, 255, 0.36);
-    --mat-bubble-shadow: 0 6px 20px rgba(15, 23, 42, 0.07);
+    --mat-bubble-hl: inset 0 1px 0 rgba(255, 255, 255, 0.48);
+    --mat-bubble-shadow: 0 6px 20px rgba(15, 23, 42, 0.065);
 
-    --mat-inset-bg: rgba(255, 255, 255, 0.42);
+    --mat-inset-bg: rgba(255, 255, 255, 0.44);
     --mat-inset-border: rgba(15, 23, 42, 0.06);
-    --mat-inset-hl: inset 0 1px 0 rgba(255, 255, 255, 0.24);
+    --mat-inset-hl: inset 0 1px 0 rgba(255, 255, 255, 0.28);
 
     --mat-control-bg: var(--mat-clear-control);
     --mat-control-border: transparent;
-    --mat-control-hl: inset 0 1px 0 rgba(255, 255, 255, 0.36);
-    --mat-control-shadow: 0 4px 14px rgba(15, 23, 42, 0.06);
+    --mat-control-hl: inset 0 1px 0 rgba(255, 255, 255, 0.44);
+    --mat-control-shadow: 0 4px 14px rgba(15, 23, 42, 0.055);
   }
 
   :where(html.dark[data-material="clear"]) {
-    --mat-panel-border: rgba(255, 255, 255, 0.12);
-    --mat-panel-hl: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+    --mat-panel-border: rgba(255, 255, 255, 0.13);
+    --mat-panel-hl: inset 0 1px 0 rgba(255, 255, 255, 0.16);
     --mat-panel-shadow: 0 10px 32px rgba(0, 0, 0, 0.34);
 
-    --mat-elevated-border: rgba(255, 255, 255, 0.13);
-    --mat-elevated-hl: inset 0 1px 0 rgba(255, 255, 255, 0.16);
+    --mat-elevated-border: rgba(255, 255, 255, 0.15);
+    --mat-elevated-hl: inset 0 1px 0 rgba(255, 255, 255, 0.18);
 
-    --mat-bubble-border: rgba(255, 255, 255, 0.1);
-    --mat-bubble-hl: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+    --mat-bubble-border: rgba(255, 255, 255, 0.11);
+    --mat-bubble-hl: inset 0 1px 0 rgba(255, 255, 255, 0.14);
     --mat-bubble-shadow: var(--shadow-1);
 
     --mat-inset-bg: rgba(16, 23, 38, 0.42);
     --mat-inset-border: rgba(255, 255, 255, 0.11);
-    --mat-inset-hl: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    --mat-inset-hl: inset 0 1px 0 rgba(255, 255, 255, 0.09);
 
-    --mat-control-border: rgba(255, 255, 255, 0.11);
-    --mat-control-hl: inset 0 1px 0 rgba(255, 255, 255, 0.11);
+    --mat-control-border: rgba(255, 255, 255, 0.12);
+    --mat-control-hl: inset 0 1px 0 rgba(255, 255, 255, 0.13);
     --mat-control-shadow: 0 6px 18px rgba(0, 0, 0, 0.26);
   }
 
@@ -372,7 +372,6 @@
     .chat-history-more,
     .to-card,
     .hr-card,
-    .win-ctrls,
     .rs-capsule,
     .chat-thinking
   ) {
@@ -780,6 +779,7 @@
   /* ── 3. bare 表面（透明无底无模糊，三档材质统一） ─────────────────────────────────────── */
   :where(
     [data-surface="bare"],
+    .win-ctrls,
     .chat-bubble-bare > [data-slot="bubble-content"],
     [data-slot="dialog-content"].bg-transparent
   ) {
@@ -853,7 +853,7 @@ html
   color: var(--surface-ink);
 }
 
-/* bubble：聊天气泡（BubbleContent 已直标 data-surface="bubble"）、对话卡、状态胶囊、PC 窗口角托 */
+/* bubble：聊天气泡（BubbleContent 已直标 data-surface="bubble"）、对话卡、状态胶囊 */
 html
   :is(
     [data-surface="bubble"],
@@ -870,7 +870,6 @@ html
     .chat-history-more,
     .to-card,
     .hr-card,
-    .win-ctrls,
     .rs-capsule,
     .chat-thinking
   ) {
@@ -879,13 +878,6 @@ html
   border: 1px solid var(--surface-border);
   box-shadow: var(--surface-highlight), var(--surface-shadow);
   color: var(--surface-ink);
-}
-
-/* PC 窗口角托保持 1.25px 清晰描边与高对比保护（DESIGN.md §150） */
-html .win-ctrls {
-  border-width: 1.25px;
-  border-top-width: 0;
-  border-right-width: 0;
 }
 
 /* DeepSeek（DSH）标志性 0.5px 发丝边与超椭圆曲线（superellipse(1.5)） */

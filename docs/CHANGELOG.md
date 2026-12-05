@@ -1,5 +1,6 @@
 ## Unreleased
 
+- **主工作区空间玻璃重设计、透明无底窗控与顶部灵动伙伴岛（`window-controls.tsx` · `working-crew-strip.tsx` · `panel-rail.tsx` · `tokens.css` · `canvas.css` · `materials.css` · `chat-prose.css` · `perf-noblur.css` · `styles.css` · DESIGN §169）**：PC 右上窗控改为 `bare` 透明无框并统一 `48px` 顶栏轴线；顶栏中央升级为结合 `ShapeAvatar` 形变与微表情的黑曜石灵动伙伴岛（分身气泡、2.4 秒完成态、待命/待确认及 Portal 化 `elevated` 悬浮详情卡），输入栏保持窄条 ↔ 展开栏承接模型与权限设置；精修画布/玻璃/气泡与右栏无虚线空态工作台。零新增数据库迁移。
 - **聊天双轨气泡、出版级 Markdown 排版与页脚按需展开思考过程（`chat-prose.css` · `tokens.css` · `perf-noblur.css` · `a11y-modes.css` · `styles.css` · `main.tsx` · `chat-transcript.tsx` · DESIGN §168）**：按画布分轨呈现用户轻染色胶囊与净色无框 AI 正文流，修正 Streamdown `space-y-4` / `list-inside` / 中文斜体引用与双层表格代码框，并将已完成有回答回合的过程详情收至页脚操作栏按需展开。零新增数据库迁移。
 
 ## 0.1.215 — 2026-12-05

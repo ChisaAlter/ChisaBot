@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **主工作区空间玻璃重设计、透明无底 PC 窗控与顶部灵动伙伴岛（`window-controls.tsx` · `working-crew-strip.tsx` · `panel-rail.tsx` · `tokens.css` · `canvas.css` · `materials.css` · `chat-prose.css` · `perf-noblur.css` · `styles.css` · DESIGN §169）**：移除 PC 右上角窗口控制块状遮罩与 `1.25px` 硬角描边（切至 `data-surface="bare"` 并在 `--glass-top: 48px` 轴线垂直居中，保留深色/壁纸字影保护）；将顶栏中央升级为融合 `ShapeAvatar` 32 锚点形变与互异微表情的黑曜石灵动伙伴岛（支持多 Bot 分离圆形分身气泡、2.4 秒完成收束、在线陪伴、待确认提示及经 `document.body` Portal 独立挂载的 `elevated` 悬浮详情卡，模型与权限设置严格保留在底部可展开输入栏）；精修浅/深色净色画布光晕、浮层玻璃透明度与不对称用户气泡，并将右栏空态去虚线升级为实时工作台徽章与预设胶囊。零新增数据库迁移；PC 外壳指纹 `c64ae67f15a8810b` 不变，客户端代码指纹同步刷新。
 - **聊天双轨气泡、出版级 Markdown 排版与页脚按需展开思考过程（`chat-prose.css` · `tokens.css` · `perf-noblur.css` · `a11y-modes.css` · `styles.css` · `main.tsx` · `chat-transcript.tsx` · DESIGN §168）**：为全部 6 套主题浅/深色新增用户胶囊令牌（`--chat-user-*` / `--r-user-bubble*`），在净色画布去框铺开 AI 正文并保留天空/壁纸柔和卡片；收口 `15px / 1.75` 正文韵律、悬挂缩进（`list-style-position: outside`）、非斜体引用与单层表格/代码卡；已完成并有回答回合从顶部收起「已思考」行，由末尾悬浮操作栏「思考 / 过程」按钮通过 `SmoothCollapse` 按需展开。零新增数据库迁移。
 
 ## 0.1.215 — 2026-12-05

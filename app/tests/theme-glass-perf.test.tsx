@@ -598,7 +598,6 @@ describe("7) 聊天浮动面、PC 窗口角托与全站弹层统一走 materials
     ".chat-history-more",
     ".to-card",
     ".hr-card",
-    ".win-ctrls",
     ".rs-capsule",
     ".chat-thinking",
   ];
@@ -630,14 +629,21 @@ describe("7) 聊天浮动面、PC 窗口角托与全站弹层统一走 materials
     ".install-hint",
   ];
 
-  test("全部聊天浮动卡与 .win-ctrls 纳入 bubble 表面并覆盖 perf-noblur 降级", () => {
+  test("全部聊天浮动卡纳入 bubble 表面并覆盖 perf-noblur 降级，.win-ctrls 保持透明 bare 无底框与深色/壁纸高对比字影", () => {
     for (const cls of FLOATING) {
       expect(materialsCss).toContain(cls);
       expect(perfNoBlurCss).toContain(cls);
     }
-    expect(materialsCss).toMatch(
+    const windowControlsTsx = readFileSync(
+      path.join(srcDir, "components/layout/window-controls.tsx"),
+      "utf8",
+    );
+    expect(windowControlsTsx).toContain('data-surface="bare"');
+    expect(materialsCss).not.toMatch(
       /html \.win-ctrls\s*\{\s*border-width:\s*1\.25px;/,
     );
+    expect(materialsCss).toContain(".win-ctrls,");
+    expect(perfNoBlurCss).toContain(".win-ctrls,");
     expect(stylesCss).toMatch(
       /\.dark\s+\.win-ctrl\s*\{[^}]*--win-ctrl-shadow:\s*drop-shadow\(/,
     );
