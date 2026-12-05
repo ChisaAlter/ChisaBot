@@ -1,0 +1,1 @@
+全端同步更新至 v0.1.216（Android versionCode 396）：上线主工作区空间玻璃重设计与顶部灵动伙伴岛（DESIGN §169）、聊天双轨气泡与出版级 Markdown 排版及页脚思考抽屉（DESIGN §168），并修复 Windows 桌面图标帧序与掩码。
