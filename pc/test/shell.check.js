@@ -382,34 +382,87 @@ function icoEntries(buf) {
     const bytes = buf.readUInt32LE(at + 8);
     const offset = buf.readUInt32LE(at + 12);
     const png = buf.subarray(offset, offset + 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47]));
-    out.push({ size, png, bytes, headerOk: png || buf.readUInt32LE(offset) === 40 });
+    if (png) {
+      out.push({ size, png: true, bytes, headerOk: true });
+      continue;
+    }
+    const biSize = buf.readUInt32LE(offset);
+    const biWidth = buf.readInt32LE(offset + 4);
+    const biHeight = buf.readInt32LE(offset + 8);
+    const biBitCount = buf.readUInt16LE(offset + 14);
+    const biSizeImage = buf.readUInt32LE(offset + 20);
+    const maskRow = Math.floor((size + 31) / 32) * 4;
+    const expectedImageBytes = size * size * 4 + maskRow * size;
+    const maskStart = offset + 40 + size * size * 4;
+    const maskBytes = buf.subarray(maskStart, maskStart + maskRow * size);
+    let maskNonZero = 0;
+    for (const b of maskBytes) if (b !== 0) maskNonZero++;
+    const sample = (x, y) => {
+      const dy = size - 1 - y;
+      const alpha = buf[offset + 40 + (dy * size + x) * 4 + 3];
+      const maskBit = (maskBytes[dy * maskRow + (x >> 3)] >> (7 - (x & 7))) & 1;
+      return { alpha, maskBit };
+    };
+    out.push({
+      size,
+      png: false,
+      bytes,
+      headerOk: biSize === 40,
+      biSize,
+      biWidth,
+      biHeight,
+      biBitCount,
+      biSizeImage,
+      expectedImageBytes,
+      maskNonZero,
+      corners: [sample(0, 0), sample(size - 1, 0), sample(0, size - 1), sample(size - 1, size - 1)],
+      center: sample(size >> 1, size >> 1),
+    });
   }
   return out;
 }
 
-test("build/icon.ico: brand icon 16–256, small sizes as 32-bit BMP, big as PNG; build/icons has the same bytes under its content hash", () => {
+test("build/icon.ico: 256→16 降序、小尺寸 32 位 BMP 含掩码、大尺寸 PNG，build/icons 同字节且避开旧脏哈希", () => {
   const ico = fs.readFileSync(path.join(PC, "build", "icon.ico"));
   const entries = icoEntries(ico);
-  assert.deepStrictEqual(entries.map((e) => e.size), [16, 20, 24, 32, 40, 48, 64, 96, 128, 256]);
+  assert.deepStrictEqual(entries.map((e) => e.size), [256, 128, 96, 64, 48, 40, 32, 24, 20, 16]);
+  assert.strictEqual(entries[0].size, 256, "256 必须置首，防止 LoadImageW(0,0) 与按第 0 帧取图抽到 16×16");
   for (const e of entries) {
     assert.ok(e.headerOk, `${e.size}px 帧头不对`);
     assert.strictEqual(e.png, e.size > 48, `${e.size}px 应该是 ${e.size > 48 ? "PNG" : "BMP"}`);
+    if (!e.png) {
+      assert.strictEqual(e.biWidth, e.size, `${e.size}px biWidth 不一致`);
+      assert.strictEqual(e.biHeight, e.size * 2, `${e.size}px biHeight 必须为高度×2`);
+      assert.strictEqual(e.biBitCount, 32, `${e.size}px 必须为 32bpp`);
+      assert.strictEqual(e.biSizeImage, e.expectedImageBytes, `${e.size}px 必须显式写 biSizeImage`);
+      assert.ok(e.maskNonZero > 0, `${e.size}px 1 位 AND 掩码不能全 0`);
+      for (const c of e.corners) {
+        assert.ok(c.alpha < 128, `${e.size}px 圆角外四角应透明`);
+        assert.strictEqual(c.maskBit, 1, `${e.size}px 透明角 AND 掩码位应为 1`);
+      }
+      assert.ok(e.center.alpha >= 128, `${e.size}px 中心像素应不透明`);
+      assert.strictEqual(e.center.maskBit, 0, `${e.size}px 中心不透明像素 AND 掩码位应为 0`);
+    }
   }
   const names = fs.readdirSync(path.join(PC, "build", "icons")).filter((n) => n.endsWith(".ico"));
   assert.strictEqual(names.length, 1, "build/icons 里只放当前这一份");
   const hash = require("node:crypto").createHash("sha256").update(ico).digest("hex").slice(0, 12);
   assert.strictEqual(names[0], `chisabot-${hash}.ico`, "换了 build/icon.ico 要重跑 node pc/scripts/win-icon.mjs");
+  assert.notStrictEqual(names[0], "chisabot-810490cc1a52.ico", "必须避开旧版触发左上角 16×16 脏缓存的路径哈希");
   assert.ok(fs.readFileSync(path.join(PC, "build", "icons", names[0])).equals(ico));
   const pkg = JSON.parse(fs.readFileSync(path.join(PC, "package.json"), "utf8"));
   assert.deepStrictEqual(pkg.build.extraResources, [{ from: "build/icons", to: "icons", filter: ["*.ico"] }]);
   assert.strictEqual(pkg.build.win.icon, "build/icon.ico");
 });
 
-test("fingerprint covers build/icons and differs from 0.1.11 (a37303ffb08b9d60) → old clients reinstall", () => {
+test("fingerprint covers build/icons and differs from 0.1.11 (a37303ffb08b9d60) and broken 0.1.215 (7314f9105596bec5) → old clients reinstall", () => {
   const inputs = fp.collectInputs ? fp.collectInputs() : fp.compute().inputs;
   assert.ok(Object.keys(inputs).some((k) => k.startsWith("build/icons/")));
-  assert.notStrictEqual(fp.compute().hash, "a37303ffb08b9d60");
-  assert.strictEqual(requiresFullInstall({ version: "0.1.12", chisabotShell: fp.compute().hash }, "a37303ffb08b9d60"), true);
+  const currentHash = fp.compute().hash;
+  assert.notStrictEqual(currentHash, "a37303ffb08b9d60");
+  assert.notStrictEqual(currentHash, "7314f9105596bec5");
+  assert.strictEqual(requiresFullInstall({ version: "0.1.12", chisabotShell: currentHash }, "a37303ffb08b9d60"), true);
+  assert.strictEqual(requiresFullInstall({ version: "0.1.216", chisabotShell: currentHash }, "7314f9105596bec5"), true);
 });
 
 test("installer.nsh points shortcuts at resources\\icons\\chisabot-*.ico and notifies the shell per file", () => {

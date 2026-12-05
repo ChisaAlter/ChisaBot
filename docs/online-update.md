@@ -96,7 +96,7 @@ electron-updater 一定以 `--updated /S` 运行安装包，electron-builder 的
 - **快捷方式图标指向按内容哈希命名的 .ico（0.1.12）**：0.1.11 在 Windows 11 上手动重新安装后，桌面 / 开始菜单 / 任务栏仍是旧图标
   ——exe 里是新图标（已解出 v0.1.11 安装包和旧名 ChisaBotPC.exe 的图标资源核对），但资源管理器按「图标文件路径 + 序号」缓存，
   exe 路径没变就继续用缓存里的旧图，`ie4uinit -show` 并不总能清掉。现在 `pc/scripts/win-icon.mjs` 生成 `build/icon.ico`
-  （16 20 24 32 40 48 存 32 位 BMP，64 96 128 256 存 PNG）并按内容哈希复制一份 `build/icons/chisabot-<12 位哈希>.ico`，
+  （帧按 256→16 降序排列、256 置首；16 20 24 32 40 48 存带 `biSizeImage` 与 1 位 AND 掩码的 32 位 BMP，64 96 128 256 存 PNG）并按内容哈希复制一份 `build/icons/chisabot-<12 位哈希>.ico`，
   `build.extraResources` 打到 `resources/icons/`。安装脚本（`chisabotFindIcon`）和 `shell-refresh.js`（`findIcon`）把快捷方式的
   图标指向这个文件——新路径缓存里没有，必然重新读；换图标后哈希变、路径也变。安装脚本对每个快捷方式和 exe 再发
   `SHChangeNotify(SHCNE_UPDATEITEM)`。客户端每次启动都检查（`staleShortcuts`）：桌面、开始菜单 Programs（含一层子文件夹）、

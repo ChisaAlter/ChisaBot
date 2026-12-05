@@ -1,10 +1,12 @@
 // Windows 图标（pc/build/icon.ico + pc/build/icons/chisabot-<哈希>.ico），docs/online-update.md §2.1。
 //
 // 为什么单独一个脚本：
-//   1. 小尺寸（16–48）存成 32 位 BMP（DIB + 透明通道），64 以上存 PNG——这是 Windows 自己的图标格式建议；
+//   1. 尺寸按 256→16 降序排列（256 置首）：Win32 LoadImageW(0, 0, LR_LOADFROMFILE) 与按第 0 帧取图的
+//      Windows 外壳/缓存路径在 16 置首时会抽到 16×16 贴在 24×24 任务栏槽左上角；256 置首可避免默认抽到最小帧。
+//   2. 小尺寸（16–48）存成 32 位 BMP（DIB + 显式 biSizeImage + 按 alpha 生成 1 位 AND 掩码），64 以上存 PNG——这是 Windows 自己的图标格式建议；
 //      全是 PNG 的 .ico 在部分资源管理器 / 旧控件的小图标路径上会退回默认图标或用缓存里的旧图。
-//   2. 尺寸补全 Windows 缩放会用到的 20 / 40 / 96（125% / 150% / 200% 的小图标、任务栏、开始菜单）。
-//   3. 同一份图标再按内容哈希命名一份放进 build/icons/（打包到 resources/icons/）：快捷方式的图标指向这个
+//   3. 尺寸补全 Windows 缩放会用到的 20 / 40 / 96（125% / 150% / 200% 的小图标、任务栏、开始菜单）。
+//   4. 同一份图标再按内容哈希命名一份放进 build/icons/（打包到 resources/icons/）：快捷方式的图标指向这个
 //      新文件名，资源管理器的图标缓存里从来没有这个路径，换了图标就一定按新文件读，不会继续显示旧图标。
 //
 // 用法：node pc/scripts/win-icon.mjs   （源图 assets/brand/source.webp。
@@ -19,7 +21,7 @@ import sharp from "sharp";
 const PC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const ROOT = path.resolve(PC, "..");
 const SRC = path.join(ROOT, "assets", "brand", "source.webp");
-const SIZES = [16, 20, 24, 32, 40, 48, 64, 96, 128, 256];
+const SIZES = [256, 128, 96, 64, 48, 40, 32, 24, 20, 16];
 const BMP_MAX = 48;
 
 const srcBuf = await sharp(SRC).png().toBuffer();
@@ -37,7 +39,7 @@ async function sized(buf, s) {
 async function roundedMask(s) {
   const S = s * 4;
   const r = Math.round(S * (s > 32 ? 0.225 : 0.18));
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${S}" height="${S}"><rect width="${S - 1}" height="${S - 1}" rx="${r}" fill="#fff"/></svg>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${S}" height="${S}"><rect width="${S}" height="${S}" rx="${r}" fill="#fff"/></svg>`;
   return sharp(Buffer.from(svg)).resize(s, s, { kernel: "lanczos3" }).png().toBuffer();
 }
 
@@ -47,25 +49,38 @@ async function frame(s) {
   return base.composite([{ input: mask, blend: "dest-in" }]).png().toBuffer();
 }
 
-// 32 位 BMP 图标帧：BITMAPINFOHEADER（高度 ×2）+ 自下而上的 BGRA + 全 0 的 1 位 AND 掩码。
+// 32 位 BMP 图标帧：BITMAPINFOHEADER（高度 ×2，显式 biSizeImage）+ 自下而上的 BGRA + 按 alpha 生成 1 位 AND 掩码。
 async function dib(pngBuf) {
-  const { data, info } = await sharp(pngBuf).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
-  const w = info.width, h = info.height;
+  const { data, info } = await sharp(pngBuf)
+    .ensureAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  const w = info.width;
+  const h = info.height;
   const bgra = Buffer.alloc(w * h * 4);
+  const maskRow = Math.floor((w + 31) / 32) * 4;
+  const mask = Buffer.alloc(maskRow * h);
   for (let y = 0; y < h; y++) {
+    const dy = h - 1 - y;
     for (let x = 0; x < w; x++) {
-      const si = (y * w + x) * 4, di = ((h - 1 - y) * w + x) * 4;
-      bgra[di] = data[si + 2]; bgra[di + 1] = data[si + 1];
-      bgra[di + 2] = data[si]; bgra[di + 3] = data[si + 3];
+      const si = (y * w + x) * 4;
+      const di = (dy * w + x) * 4;
+      const a = data[si + 3];
+      bgra[di] = data[si + 2];
+      bgra[di + 1] = data[si + 1];
+      bgra[di + 2] = data[si];
+      bgra[di + 3] = a;
+      if (a < 128) mask[dy * maskRow + (x >> 3)] |= 0x80 >> (x & 7);
     }
   }
   const header = Buffer.alloc(40);
   header.writeUInt32LE(40, 0);
   header.writeInt32LE(w, 4);
   header.writeInt32LE(h * 2, 8);
-  header.writeUInt16LE(1, 12); header.writeUInt16LE(32, 14);
-  const maskRow = Math.floor((w + 31) / 32) * 4;
-  return Buffer.concat([header, bgra, Buffer.alloc(maskRow * h)]);
+  header.writeUInt16LE(1, 12);
+  header.writeUInt16LE(32, 14);
+  header.writeUInt32LE(bgra.length + mask.length, 20);
+  return Buffer.concat([header, bgra, mask]);
 }
 
 async function build() {
