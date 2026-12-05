@@ -492,7 +492,8 @@ describe("没有看得见的回答", () => {
       new Set(["u1"]),
     );
     expect(answered.noAnswerAfter.size).toBe(0);
-    expect(answered.work.get("t1")?.quiet).toBe(false);
+    expect(answered.work.get("t1")?.quiet).toBe(true);
+    expect(answered.turnWork.get("a1")?.calls).toHaveLength(1);
     const stopped = compactTurns(
       [user("u1", "查"), tool("t1", FAIL)],
       false,
@@ -1334,7 +1335,7 @@ describe("2A 单回合唯一过程槽（运行中原地承接，结束后平滑�
       view.container.querySelectorAll("[data-testid='chat-work-card']"),
     ).toHaveLength(1);
 
-    // 回合结束并产出最终回答：2A 过程槽在原位平滑转为可点开回看的 done 摘要行，绝不消失！
+    // 回合结束并产出最终回答：顶部不再挂着「已思考 / 搜索 2 次」占高行，过程摘要转入页脚按钮按需展开。
     view.rerender(
       wrap(
         <ChatTranscript
@@ -1347,11 +1348,16 @@ describe("2A 单回合唯一过程槽（运行中原地承接，结束后平滑�
     expect(
       view.container.querySelector("[data-testid='chat-work-card']"),
     ).toBeNull();
-    const doneRow = view.container.querySelector(
-      "[data-testid='chat-work-done']",
-    );
-    expect(doneRow).not.toBeNull();
-    expect(doneRow?.textContent).toContain("搜索 2 次");
+    expect(
+      view.container.querySelector("[data-testid='chat-work-done']"),
+    ).toBeNull();
+    const processToggle = view.getByTestId("chat-turn-process-toggle");
+    expect(processToggle.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(processToggle);
+    expect(processToggle.getAttribute("aria-expanded")).toBe("true");
+    const processPanel = view.getByTestId("chat-turn-process-panel");
+    expect(processPanel.textContent).toContain("东京天气");
+    expect(processPanel.textContent).toContain("大阪天气");
     expect(view.getByText("东京和大阪今天都晴。")).not.toBeNull();
   });
 });

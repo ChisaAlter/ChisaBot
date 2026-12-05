@@ -99,13 +99,16 @@ test("2A：实时态与刷新历史完全同构，不再出现先弹出再折叠
   await waitFor(() =>
     expect(rows(live.container).visible.join("\n")).toContain(lead),
   );
-  // 重连补齐后这一轮写完：已读正文稳定保留、不事后折叠撤回，且过程槽平滑转为 done 摘要行。
+  // 重连补齐后这一轮写完：已读正文稳定保留、不事后折叠撤回；有回答的回合顶部不常驻已思考卡，过程收进页脚按需展开。
   await act(async () => {
     live.rerender(tree(client, finished, false, "folded-live"));
   });
   const reconnected = rows(live.container);
   expect(
     live.container.querySelector('[data-testid="chat-work-done"]'),
+  ).toBeNull();
+  expect(
+    live.container.querySelector('[data-testid="chat-turn-process-toggle"]'),
   ).not.toBeNull();
   live.unmount();
 
@@ -119,6 +122,9 @@ test("2A：实时态与刷新历史完全同构，不再出现先弹出再折叠
   const fresh = rows(reloaded.container);
   expect(
     reloaded.container.querySelector('[data-testid="chat-work-done"]'),
+  ).toBeNull();
+  expect(
+    reloaded.container.querySelector('[data-testid="chat-turn-process-toggle"]'),
   ).not.toBeNull();
 
   // 实时态与刷新历史完全同构：零 data-folded 残留、可见行与总行数完全一致。

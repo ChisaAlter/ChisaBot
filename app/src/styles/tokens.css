@@ -457,6 +457,12 @@
 
   --bubble-user-bg: rgba(255, 255, 255, 0.72);
   --bubble-agent-bg: rgba(255, 255, 255, 0.76);
+  --chat-user-bg: rgba(230, 240, 255, 0.88);
+  --chat-user-bg-solid: #e6f0ff;
+  --chat-user-border: rgba(37, 99, 235, 0.1);
+  --chat-user-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --r-user-bubble: 20px;
+  --r-user-bubble-tail: 6px;
 
   /* shadcn 语义桥接 */
   --background: var(--glass-1);
@@ -669,6 +675,12 @@ html.dark {
   --glass-hover: rgba(255, 255, 255, 0.08);
   --bubble-user-bg: rgba(22, 31, 50, 0.72);
   --bubble-agent-bg: rgba(18, 26, 42, 0.72);
+  --chat-user-bg: rgba(30, 51, 87, 0.88);
+  --chat-user-bg-solid: #1e3357;
+  --chat-user-border: rgba(116, 174, 255, 0.16);
+  --chat-user-shadow: 0 2px 6px rgba(0, 0, 0, 0.18);
+  --r-user-bubble: 20px;
+  --r-user-bubble-tail: 6px;
 
   /* 显式压过第三方未分层 .dark（如 prompt-area/tailwind.css 的 0,1,0 默认值），特异度 (0,1,1) */
   --radius: 14px;
@@ -725,12 +737,24 @@ html[data-theme="sky"] {
   --accent-ink: #103486;
   --accent-soft: rgba(37, 99, 235, 0.13);
   --accent-ring: rgba(37, 99, 235, 0.34);
+  --chat-user-bg: rgba(230, 240, 255, 0.88);
+  --chat-user-bg-solid: #e6f0ff;
+  --chat-user-border: rgba(37, 99, 235, 0.1);
+  --chat-user-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --r-user-bubble: 20px;
+  --r-user-bubble-tail: 6px;
 }
 html.dark[data-theme="sky"] {
   --accent: #74aeff;
   --accent-ink: #c2ddff;
   --accent-soft: rgba(116, 174, 255, 0.18);
   --accent-ring: rgba(116, 174, 255, 0.42);
+  --chat-user-bg: rgba(30, 51, 87, 0.88);
+  --chat-user-bg-solid: #1e3357;
+  --chat-user-border: rgba(116, 174, 255, 0.16);
+  --chat-user-shadow: 0 2px 6px rgba(0, 0, 0, 0.18);
+  --r-user-bubble: 20px;
+  --r-user-bubble-tail: 6px;
 }
 
 /* 2. 极光（aurora）：极地冰川青绿与幻彩紫罗兰流光，流畅圆润弧度 */
@@ -766,6 +790,12 @@ html[data-theme="aurora"] {
   --surface-solid-bubble: #f2faf9;
   --surface-solid-inset: #dff0ee;
   --surface-solid-control: #e7f5f3;
+  --chat-user-bg: rgba(221, 243, 239, 0.88);
+  --chat-user-bg-solid: #ddf3ef;
+  --chat-user-border: rgba(13, 148, 136, 0.1);
+  --chat-user-shadow: 0 1px 2px rgba(9, 26, 29, 0.04);
+  --r-user-bubble: 20px;
+  --r-user-bubble-tail: 6px;
   --chart-1: #5eead4;
   --chart-2: #2dd4bf;
   --chart-3: #0d9488;
@@ -804,6 +834,12 @@ html.dark[data-theme="aurora"] {
   --surface-solid-bubble: #122730;
   --surface-solid-inset: #1a323d;
   --surface-solid-control: #172d37;
+  --chat-user-bg: rgba(21, 54, 61, 0.88);
+  --chat-user-bg-solid: #15363d;
+  --chat-user-border: rgba(45, 212, 191, 0.16);
+  --chat-user-shadow: 0 2px 6px rgba(0, 0, 0, 0.18);
+  --r-user-bubble: 20px;
+  --r-user-bubble-tail: 6px;
   --chart-1: #99f6e4;
   --chart-2: #2dd4bf;
   --chart-3: #14b8a6;
@@ -846,6 +882,12 @@ html[data-theme="porcelain"] {
   --surface-solid-control: #edf1f9;
   --surface-hl-top: rgba(255, 255, 255, 0.42);
   --surface-hl-ring: rgba(255, 255, 255, 0.14);
+  --chat-user-bg: rgba(228, 236, 250, 0.9);
+  --chat-user-bg-solid: #e4ecfa;
+  --chat-user-border: rgba(29, 78, 216, 0.1);
+  --chat-user-shadow: 0 1px 2px rgba(12, 22, 43, 0.04);
+  --r-user-bubble: 18px;
+  --r-user-bubble-tail: 6px;
   --chart-1: #93c5fd;
   --chart-2: #60a5fa;
   --chart-3: #2563eb;
@@ -886,6 +928,12 @@ html.dark[data-theme="porcelain"] {
   --surface-solid-control: #192c50;
   --surface-hl-top: rgba(180, 210, 255, 0.18);
   --surface-hl-ring: rgba(180, 210, 255, 0.1);
+  --chat-user-bg: rgba(27, 47, 84, 0.9);
+  --chat-user-bg-solid: #1b2f54;
+  --chat-user-border: rgba(110, 168, 255, 0.16);
+  --chat-user-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
+  --r-user-bubble: 18px;
+  --r-user-bubble-tail: 6px;
   --chart-1: #bfdbfe;
   --chart-2: #93c5fd;
   --chart-3: #60a5fa;
@@ -933,6 +981,12 @@ html[data-theme="deepseek"] {
   --surface-solid-bubble: #edf3fe;
   --surface-solid-inset: #ebeef2;
   --surface-solid-control: #f5f6f7;
+  --chat-user-bg: rgba(232, 240, 254, 0.92);
+  --chat-user-bg-solid: #e8f0fe;
+  --chat-user-border: transparent;
+  --chat-user-shadow: 0 1px 2px rgba(15, 17, 21, 0.03);
+  --r-user-bubble: 20px;
+  --r-user-bubble-tail: 6px;
   --line: rgba(0, 0, 0, 0.08);
   --line-strong: rgba(0, 0, 0, 0.16);
   --stroke: rgba(0, 0, 0, 0.12);
@@ -992,6 +1046,12 @@ html.dark[data-theme="deepseek"] {
   --surface-solid-bubble: #242528;
   --surface-solid-inset: #28292c;
   --surface-solid-control: #232324;
+  --chat-user-bg: rgba(42, 52, 71, 0.92);
+  --chat-user-bg-solid: #2a3447;
+  --chat-user-border: rgba(130, 165, 255, 0.14);
+  --chat-user-shadow: 0 2px 6px rgba(0, 0, 0, 0.18);
+  --r-user-bubble: 20px;
+  --r-user-bubble-tail: 6px;
   --line: rgba(255, 255, 255, 0.08);
   --line-strong: rgba(255, 255, 255, 0.16);
   --stroke: rgba(255, 255, 255, 0.12);
@@ -1052,6 +1112,12 @@ html[data-theme="claude"] {
   --surface-solid-bubble: #f8f6f0;
   --surface-solid-inset: #eae6da;
   --surface-solid-control: #f1eee4;
+  --chat-user-bg: rgba(235, 230, 219, 0.94);
+  --chat-user-bg-solid: #ebe6db;
+  --chat-user-border: transparent;
+  --chat-user-shadow: 0 1px 2px rgba(42, 32, 20, 0.03);
+  --r-user-bubble: 18px;
+  --r-user-bubble-tail: 6px;
   --line: rgba(68, 54, 38, 0.1);
   --line-strong: rgba(68, 54, 38, 0.18);
   --stroke: rgba(68, 54, 38, 0.12);
@@ -1103,6 +1169,12 @@ html.dark[data-theme="claude"] {
   --surface-solid-bubble: #201f1b;
   --surface-solid-inset: #292723;
   --surface-solid-control: #252420;
+  --chat-user-bg: rgba(46, 44, 40, 0.94);
+  --chat-user-bg-solid: #2e2c28;
+  --chat-user-border: rgba(235, 224, 206, 0.1);
+  --chat-user-shadow: 0 2px 6px rgba(10, 8, 6, 0.2);
+  --r-user-bubble: 18px;
+  --r-user-bubble-tail: 6px;
   --line: rgba(235, 224, 206, 0.1);
   --line-strong: rgba(235, 224, 206, 0.18);
   --stroke: rgba(235, 224, 206, 0.12);
@@ -1152,6 +1224,12 @@ html[data-theme="cossui"] {
   --surface-solid-bubble: #fcfcfd;
   --surface-solid-inset: #ececef;
   --surface-solid-control: #f4f4f5;
+  --chat-user-bg: rgba(235, 235, 239, 0.94);
+  --chat-user-bg-solid: #ebebef;
+  --chat-user-border: transparent;
+  --chat-user-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+  --r-user-bubble: 16px;
+  --r-user-bubble-tail: 5px;
   --line: rgba(9, 9, 11, 0.12);
   --line-strong: rgba(9, 9, 11, 0.2);
   --stroke: rgba(9, 9, 11, 0.13);
@@ -1199,6 +1277,12 @@ html.dark[data-theme="cossui"] {
   --surface-solid-bubble: #151519;
   --surface-solid-inset: #1f1f24;
   --surface-solid-control: #1c1c21;
+  --chat-user-bg: rgba(39, 39, 42, 0.94);
+  --chat-user-bg-solid: #27272a;
+  --chat-user-border: rgba(255, 255, 255, 0.08);
+  --chat-user-shadow: 0 2px 6px rgba(0, 0, 0, 0.22);
+  --r-user-bubble: 16px;
+  --r-user-bubble-tail: 5px;
   --line: rgba(255, 255, 255, 0.12);
   --line-strong: rgba(255, 255, 255, 0.2);
   --stroke: rgba(255, 255, 255, 0.13);

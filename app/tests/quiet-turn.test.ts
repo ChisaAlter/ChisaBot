@@ -4,8 +4,9 @@ import { compactTurns } from "../src/components/channels/chat-transcript";
 import { workCallFailed } from "../src/lib/chat/work-steps";
 
 /**
- * DESIGN.md §93 / §123：干活胶囊只在思考和干活时出现——这一轮一结束，干活那一行整行收起（做完的、被停的、
- * 没回答的都一样）；开场一句收进卡片；只有图片的段不画空气泡。
+ * DESIGN.md §93 / §123 / §168：思考与干活胶囊只在思考、干活或无回答失败时出现于对话顶部——
+ * 一旦该轮产出可见回答并结束，顶部 `WorkRow` 收起（`quiet: true`），过程细节转入 `turnWork` 由页脚按钮按需展开；
+ * 只有图片的段不画空气泡。
  * 复现 2026-10-16 18:39 用户那一轮：「k看我当前的电脑」→ 开场一句 → device_list → device_screenshot → 「这是你当前在线的 …屏幕：」+ 截图。
  */
 type Item = Parameters<typeof compactTurns>[0][number];
@@ -65,15 +66,19 @@ const userTurn = (extra: Item[] = []): Item[] => [
   ...extra,
 ];
 
-describe("2A 单回合过程槽持久化（Live 与 History 同构，永不撤回销毁）", () => {
-  test("用户那一轮：做完后过程槽保持可见（quiet=false），正文与开场话稳定不撤回，仅终段挂操作栏", () => {
+describe("2A / §168 单回合过程槽归宿（进行中/无回答留顶部，有回答后转页脚按需展开）", () => {
+  test("用户那一轮：做完有正文回答后过程槽从顶部收起（quiet=true）并转入 turnWork，正文与开场话稳定不撤回，仅终段挂操作栏", () => {
     const compact = compactTurns(
       [...userTurn(), bot("a2", ANSWER)],
       false,
       new Set(),
     );
-    expect(compact.work.get("t1")?.quiet).toBe(false);
+    expect(compact.work.get("t1")?.quiet).toBe(true);
     expect(compact.work.get("t1")?.live).toBe(false);
+    expect(compact.turnWork.get("a2")?.calls.map((c) => c.name)).toEqual([
+      "device_list",
+      "device_screenshot",
+    ]);
     expect(compact.hidden.has("a1")).toBe(false);
     expect(compact.tone.get("a2")).toBe("final");
     expect(compact.hidden.has("a2")).toBe(false);
@@ -108,20 +113,23 @@ describe("2A 单回合过程槽持久化（Live 与 History 同构，永不撤�
     expect(compact.noAnswerAfter.get("t2")).toEqual({ last: true });
   });
 
-  test("被停掉的一轮过程槽同样保留可回看（「已停止」是另外一行）", () => {
+  test("被停掉的一轮过程槽在无回答时保留于顶部，已有完整回答则转入页脚按钮", () => {
+    const withAnswer = compactTurns(
+      [...userTurn(), bot("a2", ANSWER)],
+      false,
+      new Set(["u1"]),
+    );
+    expect(withAnswer.work.get("t1")?.quiet).toBe(true);
+    expect(withAnswer.turnWork.get("a2")?.calls).toHaveLength(2);
     expect(
-      compactTurns(
-        [...userTurn(), bot("a2", ANSWER)],
-        false,
-        new Set(["u1"]),
-      ).work.get("t1")?.quiet,
+      compactTurns(userTurn(), false, new Set(["u1"])).work.get("t1")?.quiet,
     ).toBe(false);
     expect(
       compactTurns(userTurn(), true, new Set()).work.get("t1")?.quiet,
     ).toBe(false);
   });
 
-  test("做完有回答：无论成功或曾失败，过程槽均平滑收成摘要行（quiet=false）供随时点开回看", () => {
+  test("做完有回答：无论成功或曾失败，过程槽均从顶部收起（quiet=true）并转入 turnWork 供页脚按需展开", () => {
     for (const bad of [
       '"Refused. 设备离线 可用设备：…"',
       '"This call produced no result: the surface was interrupted before it could answer. Do not assume it succeeded."',
@@ -134,22 +142,22 @@ describe("2A 单回合过程槽持久化（Live 与 History 同构，永不撤�
         call("t2", "device_screenshot", bad),
         bot("a2", ANSWER),
       ];
-      expect(compactTurns(items, false, new Set()).work.get("t1")?.quiet).toBe(
-        false,
-      );
+      const compact = compactTurns(items, false, new Set());
+      expect(compact.work.get("t1")?.quiet).toBe(true);
+      expect(compact.turnWork.get("a2")?.calls).toHaveLength(2);
     }
   });
 
-  test("多步搜索、命令与文件操作：结束后统一保留单槽摘要行", () => {
+  test("多步搜索、命令与文件操作：结束后统一收起顶部槽并转入页脚 turnWork", () => {
     const web = [
       user("u1", "查"),
       call("t1", "web_search"),
       call("t2", "web_fetch"),
       bot("a2", "好了"),
     ];
-    expect(compactTurns(web, false, new Set()).work.get("t1")?.quiet).toBe(
-      false,
-    );
+    const webCompact = compactTurns(web, false, new Set());
+    expect(webCompact.work.get("t1")?.quiet).toBe(true);
+    expect(webCompact.turnWork.get("a2")?.calls).toHaveLength(2);
     for (const name of [
       "device_run_shell",
       "device_write_file",
@@ -162,13 +170,13 @@ describe("2A 单回合过程槽持久化（Live 与 History 同构，永不撤�
         call("t2", name),
         bot("a2", "好了"),
       ];
-      expect(compactTurns(items, false, new Set()).work.get("t1")?.quiet).toBe(
-        false,
-      );
+      const compact = compactTurns(items, false, new Set());
+      expect(compact.work.get("t1")?.quiet).toBe(true);
+      expect(compact.turnWork.get("a2")).toBeDefined();
     }
   });
 
-  test("超过 3 步：运行中与结束后均保留唯一过程槽", () => {
+  test("超过 3 步：运行中与无回答保留顶部槽，做完有回答后收进 turnWork", () => {
     const items = [
       user("u1", "看"),
       call("t1", "device_list"),
@@ -177,9 +185,9 @@ describe("2A 单回合过程槽持久化（Live 与 History 同构，永不撤�
       call("t4", "device_read_file"),
       bot("a2", "好了"),
     ];
-    expect(compactTurns(items, false, new Set()).work.get("t1")?.quiet).toBe(
-      false,
-    );
+    const done = compactTurns(items, false, new Set());
+    expect(done.work.get("t1")?.quiet).toBe(true);
+    expect(done.turnWork.get("a2")?.calls).toHaveLength(4);
     expect(compactTurns(items, true, new Set()).work.get("t1")?.quiet).toBe(
       false,
     );
@@ -188,19 +196,21 @@ describe("2A 单回合过程槽持久化（Live 与 History 同构，永不撤�
     ).toBe(false);
   });
 
-  test("准备动作（看技能）不算锚点，过程槽挂在首个真实干活工具上", () => {
+  test("准备动作（看技能）不算锚点，过程槽挂在首个真实干活工具上并在回答后收进 turnWork", () => {
     const items = [
       user("u1", "看"),
       call("s1", "skill_list"),
       call("t1", "device_screenshot", SHOT),
       bot("a2", ANSWER),
     ];
-    expect(compactTurns(items, false, new Set()).work.get("t1")?.quiet).toBe(
-      false,
+    const compact = compactTurns(items, false, new Set());
+    expect(compact.work.get("t1")?.quiet).toBe(true);
+    expect(compact.turnWork.get("a2")?.calls.map((c) => c.name)).toContain(
+      "device_screenshot",
     );
   });
 
-  test("跑命令的一轮与有失败的一轮：步骤完整记录在单槽中且永不销毁", () => {
+  test("跑命令的一轮与有失败的一轮：步骤完整记录在单槽与 turnWork 中", () => {
     const command = [
       user("u1", "装 Claude Code"),
       call(
@@ -216,8 +226,12 @@ describe("2A 单回合过程槽持久化（Live 与 History 同构，永不撤�
       bot("a2", "装好了：版本 2.1.303"),
     ];
     const compact = compactTurns(command, false, new Set());
-    expect(compact.work.get("c1")?.quiet).toBe(false);
+    expect(compact.work.get("c1")?.quiet).toBe(true);
     expect(compact.work.get("c1")?.calls.map((c) => c.name)).toEqual([
+      "computer_run_command",
+      "computer_run_command",
+    ]);
+    expect(compact.turnWork.get("a2")?.calls.map((c) => c.name)).toEqual([
       "computer_run_command",
       "computer_run_command",
     ]);
@@ -235,9 +249,9 @@ describe("2A 单回合过程槽持久化（Live 与 History 同构，永不撤�
       ),
       bot("a2", "没装成。"),
     ];
-    expect(compactTurns(failed, false, new Set()).work.get("c1")?.quiet).toBe(
-      false,
-    );
+    const failedCompact = compactTurns(failed, false, new Set());
+    expect(failedCompact.work.get("c1")?.quiet).toBe(true);
+    expect(failedCompact.turnWork.get("a2")?.calls).toHaveLength(2);
   });
 
   test("workCallFailed", () => {

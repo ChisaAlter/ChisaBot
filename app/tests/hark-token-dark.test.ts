@@ -82,6 +82,9 @@ test("所有核心颜色令牌在 html.dark 中均有深色值，6 套主题均�
     "--glass-3",
     "--bubble-user-bg",
     "--bubble-agent-bg",
+    "--chat-user-bg",
+    "--chat-user-bg-solid",
+    "--chat-user-border",
   ];
   const missing = mustHaveDark.filter(
     (name) => !lightRoot.has(name) || !darkRoot.has(name),

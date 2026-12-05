@@ -195,7 +195,7 @@ describe("2A：单回合唯一思考与执行过程槽位（Live 与 History 同
       "max-h-80",
     );
 
-    // 回合结束：原地平滑切为 done 摘要行，保留展开态，绝不消失或出现 data-folded
+    // 回合结束并已产出回答：顶部已思考行收起，过程转入页脚「过程」按钮按需展开（不出现 data-folded）
     liveView.rerender(
       wrapTranscript(
         <ChatTranscript
@@ -205,10 +205,18 @@ describe("2A：单回合唯一思考与执行过程槽位（Live 与 History 同
         />,
       ),
     );
-    const doneBtn = liveView.getByTestId("chat-work-done");
-    expect(doneBtn.textContent).toContain("已思考并完成 2 步");
-    expect(doneBtn.getAttribute("aria-expanded")).toBe("true");
+    expect(liveView.queryByTestId("chat-work-card")).toBeNull();
+    expect(liveView.queryByTestId("chat-work-done")).toBeNull();
     expect(liveView.container.querySelector("[data-folded]")).toBeNull();
+    const liveToggle = liveView.getByTestId("chat-turn-process-toggle");
+    expect(liveToggle.textContent).toContain("过程");
+    fireEvent.click(liveToggle);
+    const livePanel = liveView.getByTestId("chat-turn-process-panel");
+    expect(livePanel.textContent).toContain("第一步先看配置");
+    expect(livePanel.textContent).toContain("第二步归纳瓶颈");
+    expect(
+      livePanel.querySelectorAll(".chat-work-steps-list li").length,
+    ).toBeGreaterThanOrEqual(1);
     liveView.unmount();
 
     // 刷新历史态：DOM 结构完全同构
@@ -221,8 +229,13 @@ describe("2A：单回合唯一思考与执行过程槽位（Live 与 History 同
         />,
       ),
     );
-    const historyBtn = historyView.getByTestId("chat-work-done");
-    expect(historyBtn.textContent).toContain("已思考并完成 2 步");
+    expect(historyView.queryByTestId("chat-work-done")).toBeNull();
+    const historyToggle = historyView.getByTestId("chat-turn-process-toggle");
+    expect(historyToggle.textContent).toContain("过程");
+    fireEvent.click(historyToggle);
+    expect(historyView.getByTestId("chat-turn-process-panel").textContent).toContain(
+      "第一步先看配置",
+    );
   });
 
   test("纯思考回合（无工具步）：结束后展示「已思考」并可点开查看完整推理", () => {

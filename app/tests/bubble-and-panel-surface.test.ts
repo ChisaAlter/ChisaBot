@@ -14,33 +14,65 @@ const tokensCss = stripComments(
 const materialsCss = stripComments(
   readFileSync(path.join(srcDir, "styles/materials.css"), "utf8"),
 );
+const chatProseCss = stripComments(
+  readFileSync(path.join(srcDir, "styles/chat-prose.css"), "utf8"),
+);
+const perfNoBlurCss = stripComments(
+  readFileSync(path.join(srcDir, "perf-noblur.css"), "utf8"),
+);
 
 function extractRuleBody(css: string, selectorPrefix: string): string {
-  const escaped = selectorPrefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const escaped = selectorPrefix
+    .replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+    .replace(/\s+/g, "\\s+");
   const match = css.match(new RegExp(`${escaped}\\s*\\{([^{}]*)\\}`));
   expect(match).toBeTruthy();
   return match?.[1] ?? "";
 }
 
-test("styles.css 统一用户与 AI 聊天气泡，不引用 --glass-user 且不覆盖 background/box-shadow", () => {
+test("chat-prose.css 实现净色无框 AI 文档流与轻染色用户胶囊，不引用 --glass-user 且 perf-noblur 同步放行", () => {
   expect(stylesCss).not.toContain("--glass-user");
+  expect(chatProseCss).not.toContain("--glass-user");
 
-  const aiBubbleBody = extractRuleBody(
-    stylesCss,
-    '.glass-main [data-slot="message"][data-align="start"] [data-slot="bubble"][data-variant="ghost"] > [data-slot="bubble-content"]',
-  );
   const userBubbleBody = extractRuleBody(
-    stylesCss,
+    chatProseCss,
     '.glass-main [data-slot="bubble"][data-align="end"] > [data-slot="bubble-content"]',
   );
+  expect(userBubbleBody).toContain("var(--chat-user-bg)");
+  expect(userBubbleBody).toContain("var(--chat-user-border)");
+  expect(userBubbleBody).toContain("var(--r-user-bubble, 20px)");
+  expect(userBubbleBody).toContain("var(--r-user-bubble-tail, 6px)");
 
-  for (const body of [aiBubbleBody, userBubbleBody]) {
-    expect(body).toContain("padding: 12px 16px;");
-    expect(body).toContain("border-radius: var(--r-bubble);");
-    expect(body).not.toMatch(/(?:^|[;\s])background(?:-color)?\s*:/);
-    expect(body).not.toMatch(/(?:^|[;\s])box-shadow\s*:/);
-  }
-  expect(userBubbleBody).not.toMatch(/(?:^|[;\s])color\s*:/);
+  const pureUserBubbleBody = extractRuleBody(
+    chatProseCss,
+    'html[data-canvas="pure"] .glass-main [data-slot="bubble"][data-align="end"] > [data-slot="bubble-content"]',
+  );
+  expect(pureUserBubbleBody).toContain("--surface-blur: none;");
+  expect(pureUserBubbleBody).toContain("background: var(--chat-user-bg-solid);");
+  expect(pureUserBubbleBody).toContain("box-shadow: none;");
+
+  const pureAiFlowBody = extractRuleBody(
+    chatProseCss,
+    'html[data-canvas="pure"] .glass-main [data-slot="message"][data-align="start"] .chat-bubbles [data-slot="bubble"].chat-doc-flow > [data-slot="bubble-content"]',
+  );
+  expect(pureAiFlowBody).toContain("--surface-bg: transparent;");
+  expect(pureAiFlowBody).toContain("--surface-border: transparent;");
+  expect(pureAiFlowBody).toContain("border: 0;");
+  expect(pureAiFlowBody).toContain("background: transparent;");
+  expect(pureAiFlowBody).toContain("box-shadow: none;");
+
+  const cardAiFlowBody = extractRuleBody(
+    chatProseCss,
+    '.glass-main [data-slot="message"][data-align="start"] .chat-bubbles [data-slot="bubble"].chat-doc-flow > [data-slot="bubble-content"]',
+  );
+  expect(cardAiFlowBody).toContain("--surface-border: transparent;");
+  expect(cardAiFlowBody).toContain("border-radius: 20px;");
+  expect(cardAiFlowBody).toContain("padding: 16px 20px;");
+
+  expect(perfNoBlurCss).toContain(
+    'html[data-canvas="pure"]:not(#chisabot-no-blur) .glass-main .chat-doc-flow > [data-slot="bubble-content"]',
+  );
+  expect(perfNoBlurCss).toContain("var(--chat-user-bg-solid)");
 });
 
 test("tokens.css 注册 @property --surface-bg-hold (inherits: false) 与 4 个 --mat-*-hold 令牌", () => {
