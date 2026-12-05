@@ -74,6 +74,10 @@
     outline-offset: -1px;
   }
 
+  html:not(#chisabot-no-blur)[data-canvas="pure"] .glass-main .chat-doc-flow > [data-slot="bubble-content"] {
+    outline: none;
+  }
+
   html:not(#chisabot-no-blur) :focus-visible {
     outline: 2px solid var(--focus-line);
     outline-offset: 2px;
@@ -120,6 +124,10 @@
     ) {
     outline: 1px solid CanvasText;
     outline-offset: -1px;
+  }
+
+  html:not(#chisabot-no-blur)[data-canvas="pure"] .glass-main .chat-doc-flow > [data-slot="bubble-content"] {
+    outline: none;
   }
 
   /* 选中项用 Highlight 描边 */

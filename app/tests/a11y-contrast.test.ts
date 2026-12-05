@@ -102,6 +102,13 @@ describe("6 主题 × 浅/深 × 3 材质 × 净色/黑白极值壁纸 全矩阵
         const primaryBg = tokenColor(themeId, scheme, "--ink-primary");
         const onPrimary = tokenColor(themeId, scheme, "--on-primary");
         expect(contrast(primaryBg, onPrimary)).toBeGreaterThanOrEqual(AA);
+
+        const userBubbleBg = tokenColor(themeId, scheme, "--chat-user-bg-solid");
+        const userBubbleContrast = contrast(
+          tokenColor(themeId, scheme, "--ink-1"),
+          userBubbleBg,
+        );
+        expect(userBubbleContrast).toBeGreaterThanOrEqual(AA);
       });
     }
   }

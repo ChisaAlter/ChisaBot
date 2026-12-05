@@ -24,6 +24,7 @@ import "./styles/tokens.css";
 import "./styles/canvas.css";
 import "./styles/materials.css";
 import "./styles.css";
+import "./styles/chat-prose.css";
 import "./styles/simple-mode.css";
 // 实色材质 / 性能模式 / 减少透明度：全局关掉 backdrop-filter 并落到实底。放在 styles.css 之后。
 import "./perf-noblur.css";

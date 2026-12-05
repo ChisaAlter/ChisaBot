@@ -3,6 +3,7 @@ import {
   IconAlertTriangle,
   IconArrowBackUp,
   IconBox,
+  IconBulb,
   IconChevronDown,
   IconClock,
   IconCopy,
@@ -162,6 +163,7 @@ import {
   type WorkNote,
   workCallFailed,
   workCallInterrupted,
+  workTimeline,
 } from "@/lib/chat/work-steps";
 import { useThreadConfirmations } from "@/lib/confirmations";
 import { objectConnectionKey } from "@/lib/connection-key";
@@ -1986,6 +1988,8 @@ type TranscriptMessageProps = {
   showTimestamp?: boolean | undefined;
   /** 复制按钮使用的整回合正文（多段回复合并复制）。 */
   copyText?: string | undefined;
+  /** 已结束且有回答回合的思考/过程摘要，收在页脚操作按钮下按需展开。 */
+  turnWork?: TurnWorkSummary | undefined;
   /** compactTurns：开场一句 / 过程话 / 结果。 */
   tone?: "lead" | "step" | "final" | undefined;
 };
@@ -2052,6 +2056,39 @@ function sameMemories(
   });
 }
 
+function sameWorkCalls(
+  a: readonly WorkCall[],
+  b: readonly WorkCall[],
+): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  return a.every((call, index) => {
+    const other = b[index];
+    return (
+      other !== undefined &&
+      call.id === other.id &&
+      call.name === other.name &&
+      call.arguments === other.arguments &&
+      call.done === other.done &&
+      call.failed === other.failed &&
+      call.stopped === other.stopped
+    );
+  });
+}
+
+function sameTurnWork(
+  a: TurnWorkSummary | undefined,
+  b: TurnWorkSummary | undefined,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.key === b.key &&
+    a.reasoning === b.reasoning &&
+    sameWorkCalls(a.calls, b.calls)
+  );
+}
+
 export function sameTranscriptMessage(
   prev: TranscriptMessageProps,
   next: TranscriptMessageProps,
@@ -2073,7 +2110,8 @@ export function sameTranscriptMessage(
     prev.text === next.text &&
     prev.tone === next.tone &&
     sameSentAttachments(prev.attachments, next.attachments) &&
-    sameMemories(prev.memories, next.memories)
+    sameMemories(prev.memories, next.memories) &&
+    sameTurnWork(prev.turnWork, next.turnWork)
   );
 }
 
@@ -2128,6 +2166,7 @@ export const TranscriptMessage = memo(function TranscriptMessage({
   showTimestamp = false,
   text,
   tone,
+  turnWork,
 }: TranscriptMessageProps) {
   const [editing, setEditing] = useState(false);
   const isUser = role === "user";
@@ -2304,18 +2343,15 @@ export const TranscriptMessage = memo(function TranscriptMessage({
             );
             if (!showBotActions && !showBotTimestamp) return null;
             return (
-              <div className="chat-msg-footer" data-align="start">
-                {showBotTimestamp ? (
-                  <MessageTimestamp createdAt={createdAt} />
-                ) : null}
-                {showBotActions ? (
-                  <CopyMessage
-                    messageId={messageId}
-                    text={copyText ?? text}
-                    extra={canRegenerate ? <RegenerateAction /> : null}
-                  />
-                ) : null}
-              </div>
+              <BotMessageFooter
+                canRegenerate={canRegenerate}
+                copyText={copyText ?? text}
+                createdAt={createdAt}
+                messageId={messageId}
+                showBotActions={showBotActions}
+                showBotTimestamp={showBotTimestamp}
+                turnWork={turnWork}
+              />
             );
           })()}
         </Arriving>
@@ -2390,6 +2426,109 @@ function CopyMessage({
       ) : null}
       {extra}
     </div>
+  );
+}
+
+/** 助手消息末段页脚：时间戳、悬浮操作栏，以及默认收起的「思考 / 过程」按需回看抽屉。 */
+function BotMessageFooter({
+  canRegenerate,
+  copyText,
+  createdAt,
+  messageId,
+  showBotActions,
+  showBotTimestamp,
+  turnWork,
+}: {
+  canRegenerate: boolean;
+  copyText: string;
+  createdAt?: string | undefined;
+  messageId?: string | undefined;
+  showBotActions: boolean;
+  showBotTimestamp: boolean;
+  turnWork?: TurnWorkSummary | undefined;
+}) {
+  const [processOpen, setProcessOpen] = useState(false);
+  const reasoning = turnWork?.reasoning?.trim() ?? "";
+  const workSteps = useMemo(() => {
+    if (!turnWork) return [];
+    const raw = workTimeline(turnWork.calls, [], false);
+    const counts = new Map<string, number>();
+    return raw.map((step) => {
+      const base = step.call?.id ?? `${step.kind}:${step.text}`;
+      const seen = counts.get(base) ?? 0;
+      counts.set(base, seen + 1);
+      return {
+        key: seen === 0 ? base : `${base}#${seen}`,
+        step,
+      };
+    });
+  }, [turnWork]);
+  const hasTurnWork = Boolean(
+    showBotActions && turnWork && (reasoning.length > 0 || workSteps.length > 0),
+  );
+  const hasTools = workSteps.length > 0;
+  const toggleButton = hasTurnWork ? (
+    <button
+      aria-expanded={processOpen}
+      aria-label={processOpen ? "收起思考与执行过程" : "查看思考与执行过程"}
+      className="chat-msg-action"
+      data-testid="chat-turn-process-toggle"
+      onClick={() => setProcessOpen((open) => !open)}
+      type="button"
+    >
+      <IconBulb className="size-3.5" />
+      <span>{hasTools ? "过程" : "思考"}</span>
+    </button>
+  ) : null;
+  const footerRow = (
+    <div className="chat-msg-footer" data-align="start">
+      {showBotTimestamp ? <MessageTimestamp createdAt={createdAt} /> : null}
+      {showBotActions ? (
+        <CopyMessage
+          messageId={messageId}
+          text={copyText}
+          extra={
+            canRegenerate || toggleButton ? (
+              <>
+                {toggleButton}
+                {canRegenerate ? <RegenerateAction /> : null}
+              </>
+            ) : null
+          }
+        />
+      ) : null}
+    </div>
+  );
+  if (!hasTurnWork) return footerRow;
+  return (
+    <>
+      {footerRow}
+      <SmoothCollapse open={processOpen} unmountOnExit>
+        <div
+          className="chat-turn-process-panel max-h-80 overflow-y-auto"
+          data-testid="chat-turn-process-panel"
+        >
+          {reasoning ? (
+            <p className="whitespace-pre-wrap text-[12.5px] leading-relaxed text-[color:var(--ink-2)]">
+              {reasoning}
+            </p>
+          ) : null}
+          {workSteps.length > 0 ? (
+            <ol className="chat-work-steps-list">
+              {workSteps.map(({ key, step }) => (
+                <li data-kind={step.kind} data-state={step.state} key={key}>
+                  {step.text}
+                  <ActivityJumpButton
+                    name={step.call?.name}
+                    toolCallId={step.call?.id}
+                  />
+                </li>
+              ))}
+            </ol>
+          ) : null}
+        </div>
+      </SmoothCollapse>
+    </>
   );
 }
 
@@ -3878,10 +4017,15 @@ function ChatTranscriptImpl({
         } else if (item.kind === "text" || item.kind === "attachments") {
           visible = true;
         } else if (item.kind === "reasoning") {
-          visible = compact.work.has(item.id);
+          visible = Boolean(
+            compact.work.get(item.id) && !compact.work.get(item.id)?.quiet,
+          );
         } else if (showToolActivity) {
           visible = true;
-        } else if (compact.work.has(item.id)) {
+        } else if (
+          compact.work.get(item.id) &&
+          !compact.work.get(item.id)?.quiet
+        ) {
           visible = true;
         } else if (item.kind === "browser") {
           visible = compact.browserCards.has(item.id);
@@ -4499,7 +4643,7 @@ function ChatTranscriptImpl({
   /** 2A 单回合唯一「思考与执行过程」槽位：Live 与 History 原地同构，永不迁移、永不压扁销毁。 */
   function workRowFor(id: string) {
     const work = compact.work.get(id);
-    if (!work) return null;
+    if (!work || work.quiet) return null;
     if (showToolActivity && !work.reasoning) return null;
     return (
       <WorkRow
@@ -4519,6 +4663,7 @@ function ChatTranscriptImpl({
   function renderRow(item: TranscriptItem, index: number) {
     return item.kind === "reasoning" ? (
       <MessageScrollerItem
+        data-live-work={compact.work.get(item.id)?.live ? "true" : undefined}
         data-row="activity"
         key={item.id}
         messageId={item.id}
@@ -4527,6 +4672,7 @@ function ChatTranscriptImpl({
       </MessageScrollerItem>
     ) : item.kind === "browser" ? (
       <MessageScrollerItem
+        data-live-work={compact.work.get(item.id)?.live ? "true" : undefined}
         data-row="activity"
         key={item.id}
         messageId={item.id}
@@ -4549,6 +4695,7 @@ function ChatTranscriptImpl({
       </MessageScrollerItem>
     ) : item.kind === "tool" ? (
       <MessageScrollerItem
+        data-live-work={compact.work.get(item.id)?.live ? "true" : undefined}
         data-row="activity"
         key={item.id}
         messageId={item.id}
@@ -4621,6 +4768,7 @@ function ChatTranscriptImpl({
           showTimestamp={compact.footerAnchors.has(item.id)}
           text={item.text}
           tone={compact.tone.get(item.id)}
+          turnWork={compact.turnWork.get(item.id)}
         />
       </MessageScrollerItem>
     ) : item.kind === "attachments" ? (
@@ -4822,15 +4970,21 @@ export function lastAnswerId(
  *    后面又调了工具的那段马上收；这一轮结束了（有结果 / 出错 / 停止 / 中断）剩下的过程话也收。
  *    还在跑、后面还没调工具的最后一段照旧露在外面（它可能就是正在写的结果）。
  */
+export type TurnWorkSummary = {
+  calls: readonly WorkCall[];
+  key: string;
+  reasoning?: string;
+};
+
 /** 一轮的干活卡（§75.1 / §90 / §93）。 */
 export type WorkEntry = {
   calls: WorkCall[];
   key: string;
   live: boolean;
   notes: WorkNote[];
-  /** 2A 同 Turn 聚合后的真实推理思考正文（所有 step 合并渲染于唯一过程槽）。 */
+  /** 同 Turn 聚合后的真实推理思考正文（所有 step 合并渲染）。 */
   reasoning?: string;
-  /** 2A：回合结束后平滑收为一行可点开回看的轻量摘要，永不压扁销毁（恒为 false）。 */
+  /** §123 / §168：有可见正文回答且已结束的回合顶部不再常驻「已思考」，转入 `turnWork` 页脚按钮按需展开；无回答/报错回合仍留在原位提示。 */
   quiet: boolean;
   /** 这一轮有看得见的回答（结果正文或卡片）。没有时挂「这一轮没有回答」。 */
   answered: boolean;
@@ -4951,6 +5105,8 @@ export function compactTurns(
   /** 每回合终段操作栏复制时使用的完整正文（合并该回合可见回答段）。 */
   turnCopyText: Map<string, string>;
   turnImageUrls: Map<string, ReadonlySet<string>>;
+  /** §168：已结束且有回答的回合过程摘要，挂到回复末段操作栏的「思考 / 过程」按钮。 */
+  turnWork: Map<string, TurnWorkSummary>;
 } {
   const tone = new Map<string, "lead" | "step" | "final">();
   const hidden = new Set<string>();
@@ -4969,6 +5125,7 @@ export function compactTurns(
   const footerAnchors = new Set<string>();
   const turnCopyText = new Map<string, string>();
   const turnImageUrls = new Map<string, ReadonlySet<string>>();
+  const turnWork = new Map<string, TurnWorkSummary>();
   let liveKey: string | null = null;
   const formatQuoteText = (raw: string): string => {
     const clean = (splitChatOrigin(raw)?.text ?? raw)
@@ -5111,15 +5268,21 @@ export function compactTurns(
     if (browserCard) browserCards.add(browserCard.id);
     if (live) liveKey = turn.users[turn.users.length - 1]?.id ?? null;
     let workAnchor: string | null = null;
-    // 2A 单回合唯一「思考与执行过程」槽位：聚合本回合全部真实 reasoning 与工具步，挂在首个过程项上。
+    let workAnchorKind: TranscriptItem["kind"] | null = null;
+    // 单回合唯一「思考与执行过程」槽位：运行中挂在首个过程项，已结束有正文回答时收进末尾页脚按钮。
     {
       const calls: WorkCall[] = [];
       const reasoningParts: string[] = [];
       let anchor: string | null = null;
+      let anchorKind: TranscriptItem["kind"] | null = null;
       for (const item of turn.rest) {
         if (item.kind === "reasoning") {
-          if (anchor === null) anchor = item.id;
-          else hidden.add(item.id);
+          if (anchor === null) {
+            anchor = item.id;
+            anchorKind = item.kind;
+          } else {
+            hidden.add(item.id);
+          }
           if (item.text.trim()) reasoningParts.push(item.text.trim());
           continue;
         }
@@ -5143,7 +5306,10 @@ export function compactTurns(
               workCallFailed(tool.result),
             ...(stoppedCall ? { stopped: true } : {}),
           });
-          if (anchor === null && isWorkCall(name)) anchor = item.id;
+          if (anchor === null && isWorkCall(name)) {
+            anchor = item.id;
+            anchorKind = item.kind;
+          }
         }
       }
       for (const item of browsers.slice(0, -1)) {
@@ -5154,6 +5320,7 @@ export function compactTurns(
       const key = turn.users[turn.users.length - 1]?.id ?? anchor;
       if (anchor !== null && key && (hasWork || reasoning.length > 0)) {
         workAnchor = anchor;
+        workAnchorKind = anchorKind;
         work.set(anchor, {
           calls,
           key,
@@ -5267,7 +5434,23 @@ export function compactTurns(
             (item.kind === "browser" && browserItemDrawsCard(item))),
       );
     const entry = workAnchor === null ? undefined : work.get(workAnchor);
-    if (entry) entry.answered = answered;
+    if (entry) {
+      entry.answered = answered;
+      if (!live && answered && visibleAnswerTexts.length > 0) {
+        entry.quiet = true;
+        if (workAnchor !== null && workAnchorKind === "reasoning") {
+          hidden.add(workAnchor);
+        }
+        const answerEndItem = visibleBotTexts[visibleBotTexts.length - 1];
+        if (answerEndItem) {
+          turnWork.set(answerEndItem.id, {
+            key: entry.key,
+            calls: entry.calls,
+            ...(entry.reasoning ? { reasoning: entry.reasoning } : {}),
+          });
+        }
+      }
+    }
     let last: string | undefined;
     for (let at = turn.rest.length - 1; at >= 0; at -= 1) {
       const candidate = turn.rest[at];
@@ -5397,5 +5580,6 @@ export function compactTurns(
     footerAnchors,
     turnCopyText,
     turnImageUrls,
+    turnWork,
   };
 }

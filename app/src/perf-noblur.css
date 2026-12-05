@@ -114,6 +114,23 @@
     background: transparent;
   }
 
+  html[data-canvas="pure"]:not(#chisabot-no-blur) .glass-main .chat-doc-flow > [data-slot="bubble-content"] {
+    --surface-bg: transparent;
+    --surface-border: transparent;
+    --surface-highlight: none;
+    background: transparent;
+    border-color: transparent;
+    box-shadow: none;
+  }
+
+  html:not(#chisabot-no-blur) .glass-main [data-slot="bubble"][data-align="end"] > [data-slot="bubble-content"] {
+    --surface-bg: var(--chat-user-bg-solid);
+    --surface-border: var(--chat-user-border);
+    --surface-highlight: none;
+    background: var(--chat-user-bg-solid);
+    border-color: var(--chat-user-border);
+  }
+
   /* 抽屉内嵌子卡与嵌套 .jr-card 保持透明无重底 */
   html:not(#chisabot-no-blur)
     [data-slot="sidebar"].hk-drawer
@@ -246,6 +263,26 @@ html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
   --surface-bg: transparent;
   --surface-border: transparent;
   background: transparent;
+}
+
+html[data-canvas="pure"]:not(#chisabot-no-blur) .glass-main .chat-doc-flow > [data-slot="bubble-content"] {
+  --surface-bg: transparent;
+  --surface-border: transparent;
+  --surface-highlight: none;
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
+  .glass-main
+  [data-slot="bubble"][data-align="end"]
+  > [data-slot="bubble-content"] {
+  --surface-bg: var(--chat-user-bg-solid);
+  --surface-border: var(--chat-user-border);
+  --surface-highlight: none;
+  background: var(--chat-user-bg-solid);
+  border-color: var(--chat-user-border);
 }
 
 html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)

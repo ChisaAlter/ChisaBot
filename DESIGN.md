@@ -173,6 +173,7 @@
 | [165](#165-任务中心主动治理门暂缓观察与晨报摘要2026-12-04cb-161)                                               | 任务中心主动治理门、暂缓观察与晨报摘要：沉默权研判、反馈静音、预算上限、Watch Items、晨报摘要与本地会话后置说明    | 2026-12-04，CB-161                                                         |
 | [166](#166-全量设置与管理台架构及界面重设计2026-12-04)                                                     | 全量设置与管理台架构与界面重设计：统一 `PageRows`/`Item`/`SettingsRow` 规范、模型 4-Tab 收敛、常驻弹窗、统一原语与废除类清零 | 2026-12-04                                                                 |
 | [167](#167-左边栏一体化整卡与收起态顶栏融合浮岛2026-12-04)                                                 | 左边栏一体化整卡与收起态顶栏融合浮岛：展开单卡统一顶栏/无框检索/底停靠账号、收起 `0px` 浮岛胶囊与快速切换状态机 | 2026-12-04                                                                 |
+| [168](#168-聊天双轨气泡出版级-markdown-排版与页脚按需展开思考过程2026-12-05)                                   | 聊天双轨气泡与出版级 Markdown 正文排版：用户轻染色胶囊、净色 AI 无框流、列表悬挂缩进/表格代码去重框、有回答回合「已思考」转页脚按需展开 | 2026-12-05                                                                 |
 
 ## 0. 总原则
 
@@ -3497,3 +3498,18 @@ PG 全链路（建表幂等 / append / list / prune）。设置搜索锚点契�
 - **收起态顶栏融合浮岛与快速切换抽屉（`sidebar-island.tsx`、`mini-rail.css`、`roster-toggle.tsx`）**：
   - **零横向占位浮岛胶囊**：收起态 `[data-collapsible="icon"]` 保持 `sidebar-gap: 0px` 让对话居正中，左上浮岛 `.glass-mini-island[data-surface="panel"]` 与顶栏垂直中心对齐（`40px` 高），集成 `<BrandMark />`、分隔线、`<RosterToggle />`、快捷操作（搜索/新建或分区切换）与当前对象快速切换触发钮。
   - **单一闭集状态机**：通过 `reduceSidebarPeek` 建模 `SidebarPeekState`（`"closed" | "hover-open" | "pinned-open"`）与 `POINTER_ENTER` / `POINTER_LEAVE_TIMEOUT` / `TOGGLE_CLICK` / `DISMISS` 事件，悬停抽屉 `.glass-mini-peek[data-surface="elevated"]` 在关闭态加 `inert` 与 `data-state="closed"` 剥离模糊与聚焦；移出设 `140ms` 延迟并靠 `::before` 桥接胶囊缝隙，期间若行菜单、弹窗或账号菜单打开则自动升格为 `pinned-open`；支持外部 `pointerdown`（放行 Base UI Portal 弹层）与非输入法 `Escape` 关闭。
+
+---
+
+## 168. 聊天双轨气泡、出版级 Markdown 排版与页脚按需展开思考过程（2026-12-05）
+
+问题：此前在净色画布（`pure`）与常规对话流中，用户消息与 AI 正文共用同一套白底灰边大框 `[data-surface="bubble"]` 导致视觉呆板难辨；Streamdown 默认 `space-y-4`、`list-inside`、`text-3xl/2xl` 标题、中文斜体 `blockquote` 及表格/代码块双层嵌套边框使长回复排版散乱；已完成并给出回答的回合仍在 AI 正文上方悬着一颗孤立的 `✓ 已思考 N 秒 ⌄`，拉开对话节奏。
+
+- **双轨聊天气泡令牌与画布自适应呈现（`app/src/styles/tokens.css`、`chat-prose.css`、`perf-noblur.css`、`a11y-modes.css`、`styles.css`、`main.tsx`）**：
+  - **用户侧专属主题气泡令牌**：在 `tokens.css` 全部 6 套主题的浅/深色块统一定义 `--chat-user-bg`、`--chat-user-bg-solid`、`--chat-user-border`、`--chat-user-shadow` 与不对称圆角 `--r-user-bubble` / `--r-user-bubble-tail`（保留 `ink-1` ≥ 4.5:1 对比度）；用户气泡采用微染色不对称圆角胶囊，净色画布下平涂零模糊零阴影，不再使用旧灰框样式。
+  - **AI 侧画布自适应双轨文档流**：保留 `.chat-doc-flow > [data-slot="bubble-content"][data-surface="bubble"]` 契约并在独立无分层样式文件 `chat-prose.css` 中收口排版；在 `html[data-canvas="pure"]`（覆盖 `glass` / `clear` / `solid` 与 `perf-noblur` / `a11y-modes` 降级）完全去除 AI 正文外框、底色、内边距与阴影，让回复直接铺在净色画布上；在天空/壁纸画布保留无硬描边柔和透底卡片以维持复杂背景可读性。
+  - **出版级 Markdown 正文韵律**：正文统一 `15px` / `1.75` 行高（`claude` 主题走 `--font-claude-serif`），块间距由 `0.85em` 覆盖 Streamdown `space-y-4`；收敛 `h1`–`h6` 字号并设紧邻正文 `0.38em` 窄间距；强制 `ul`/`ol` 使用 `list-style-position: outside` 与 `li > p { display: block; margin: 0; }` 修复列表折行退回圆点正下方的错位；消除中文 `blockquote` 伪斜体并收敛行内代码与链接表现；`[data-streamdown="table-wrapper"]` 与 `[data-streamdown="code-block"]` 合并为单层卡片并移除 `styles.css` 旧的非布局 `!important`；全程零 `!important`、零 `:has()`、零新增 `backdrop-filter: blur(...)`。
+- **已完成有回答回合的过程按需下沉与实时胶囊贴近（`app/src/components/channels/chat-transcript.tsx`）**：
+  - **进行中 / 无回答保留顶部，有回答后收进页脚按钮**：仅当回合仍在运行（`live`）或已结束却无可见正文回答（`!answered` / 无回复文本）时保留顶部 `WorkRow`；一旦回合结束并产出可见正文回答，`compactTurns` 将顶部 `WorkEntry.quiet` 置为 `true`、在 `shownFlags` 隐藏纯推理占位行（零空行留白），并将聚合后的推理与工具调用写入 `compact.turnWork`。
+  - **页脚悬浮操作栏按需回看**：由 `BotMessageFooter` 在 `.chat-msg-actions` 挂上「思考 / 过程」切换钮（`data-testid="chat-turn-process-toggle"`），点击通过 `SmoothCollapse` 原地展开/收起 `.chat-turn-process-panel`（`data-testid="chat-turn-process-panel"`）查看完整思考正文与工具步骤；运行中活动行带 `data-live-work="true"` 收缩底距以贴近正在流式生成的回复。
+- **回归验证**：`app/tests/{bubble-and-panel-surface,hark-token-dark,a11y-contrast,quiet-turn,reconnect-folded-row,reply-steps,transcript-1a-2a-spinner,chat-prose-and-bubbles}.test.ts(x)`、`tests/chat-layout/cb149.mjs` 与多主题实机截图检查。

@@ -1,5 +1,7 @@
 ## Unreleased
 
+- **聊天双轨气泡、出版级 Markdown 排版与页脚按需展开思考过程（`chat-prose.css` · `tokens.css` · `perf-noblur.css` · `a11y-modes.css` · `styles.css` · `main.tsx` · `chat-transcript.tsx` · DESIGN §168）**：按画布分轨呈现用户轻染色胶囊与净色无框 AI 正文流，修正 Streamdown `space-y-4` / `list-inside` / 中文斜体引用与双层表格代码框，并将已完成有回答回合的过程详情收至页脚操作栏按需展开。零新增数据库迁移。
+
 ## 0.1.215 — 2026-12-05
 
 全端版本 `0.1.215`，Android `versionCode 395`（继续保持 `minSdk = 26` NSH 原生聊天入口与 Release 三架构 ABI 分包）：合并 PR #684–#685（同步随客户端推送 `0.1.214` / PR #683 修复），包含左边栏一体化整卡与收起态顶栏融合浮岛（PR #685，DESIGN §167）以及全量设置与管理台架构及界面重设计（PR #684，DESIGN §166）。零新增数据库迁移；PC 安装外壳指纹 `7314f9105596bec5` 保持不变（Windows 原地自动更新，无需重装），客户端代码指纹更新为 `4e6c817c85d9064a`。
