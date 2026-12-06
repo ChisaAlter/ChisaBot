@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "hash": "18f4d310a461bebb",
-  "clientHash": "ac09b62de155bf92",
+  "hash": "86e75dc1aaa427cc",
+  "clientHash": "8b9e8aa02b1955a4",
   "inputs": {
     "build/icon.ico": "c95fa4bac447eb2f31ef449e4adccab3034acbe222d69ce302c83a26a8e54923",
     "build/installer.nsh": "6ffde3df308ff1d4ebd20b4b4df3c06157c7c60139345b697e4961b4d66dd921",
@@ -10,6 +10,6 @@
     "assets/tray-offline.png": "532dc3ae28cfb23f4d7fbfbe5ea1ec46ef5a18499d978958ba7df7a335aa4647",
     "assets/tray-online.png": "588933e0a0cecdb64cc38a82261abb88f52fe2b02076fe9fed931ed64a5714dd",
     "assets/tray-paused.png": "daf8158d4aa270c67188a2a9209c5a8fa171d5096f6c0b45d384a38a39fcd9d8",
-    "package.json#shell": "9c8cc294368e047796fb9aa24c1f2712f10d8cf4dadaf28cc08203173e1bd600"
+    "package.json#shell": "14b8be2b89d2039f9a36fa1bc6142562eecd318c0cb4939db26bd1789dfc1ad2"
   }
 }
