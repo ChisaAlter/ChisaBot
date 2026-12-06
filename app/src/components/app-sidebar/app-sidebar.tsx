@@ -1204,6 +1204,12 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
           ) : null}
           <div className="side-search-wrap side-search-row">
             <SidebarSearchField />
+            {!isMobileDrawer ? (
+              <RosterToggle
+                className="side-collapse-btn ico-btn"
+                scope="app"
+              />
+            ) : null}
           </div>
           {!searching ? (
             <div className="side-sec-label">
@@ -1565,7 +1571,7 @@ function BotMiniRail({
       data-testid="bot-mini-rail"
       id="chisabot-bot-list"
     >
-      {/* 顶部 40px 垂直水晶动作胶囊：展开左栏 / 搜索会话 / 新建 AI 伙伴 */}
+      {/* 顶部 40px 垂直水晶动作胶囊：仅保留高频「展开左栏 / 搜索会话」（隐藏低频新建） */}
       <div className="mini-tool-group" data-testid="mini-tool-group">
         <button
           aria-controls={ROSTER_ID}
@@ -1611,24 +1617,6 @@ function BotMiniRail({
           type="button"
         >
           <IconSearch aria-hidden className="size-[14.5px]" />
-        </button>
-        <button
-          aria-label={"新建 AI 伙伴"}
-          className="mini-tool-btn"
-          data-testid="mini-rail-new"
-          onBlur={hideTip}
-          onClick={() => {
-            hideTip();
-            openCreateBot();
-          }}
-          onFocus={(event) => showTip(event.currentTarget, "新建 AI 伙伴")}
-          onPointerEnter={(event) =>
-            showTip(event.currentTarget, "新建 AI 伙伴")
-          }
-          onPointerLeave={hideTip}
-          type="button"
-        >
-          <IconPlus aria-hidden className="size-[15px]" />
         </button>
       </div>
 

@@ -11235,7 +11235,7 @@ html.dark .a-monolith .brand-mark-accent {
 .a-top-right {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 2px;
 }
 .a-top-mobile-bar {
   width: 100%;
@@ -11302,6 +11302,21 @@ html.dark .ico-btn.is-active {
   box-shadow: 0 0 0 2px var(--monolith-elevated);
 }
 
+/* 移动端顶栏工作台抽屉开关（桌面端已移至 .a-stage 右上角 .stage-rail-toggle） */
+.a-monolith .a-top-mobile-bar .topbar-rail-toggle {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  color: var(--ink-3);
+}
+.a-monolith .a-top-mobile-bar .topbar-rail-toggle.is-active {
+  background: transparent;
+  color: var(--ink-1);
+}
+.a-monolith .a-top-mobile-bar .topbar-rail-toggle:hover {
+  background: var(--hover-wash);
+  color: var(--ink-1);
+}
 /* PC 窗口控制键：在顶带右侧入流排布，无底透明 bare，32×30px */
 .a-monolith .a-topbar .win-ctrls {
   position: static;
@@ -11363,6 +11378,41 @@ html[data-desktop] .a-monolith .a-mini-rail :is(a, button) {
 .a-monolith.rail-closed .glass-main.a-stage {
   border-top-right-radius: 0;
   border-right-width: 0;
+}
+/* 桌面端白色聊天舞台右上角「展开工作台」按钮（右栏/抽屉收起时渲染，与展开态右栏收起键原地重合 ΔX=0, ΔY=0） */
+.a-monolith .a-stage .stage-rail-toggle {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  z-index: 25;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink-3);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 130ms var(--ease-out), color 130ms var(--ease-out), transform 120ms;
+}
+.a-monolith .a-stage .stage-rail-toggle:hover {
+  background: var(--hover-wash);
+  color: var(--ink-1);
+}
+.a-monolith .a-stage .stage-rail-toggle:active {
+  transform: scale(0.95);
+}
+.a-monolith .a-stage .stage-rail-toggle:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--focus);
+}
+.a-monolith .a-stage .stage-rail-toggle svg {
+  width: 16px;
+  height: 16px;
+  display: block;
 }
 
 /* 左栏在桌面端无缝共享连续外框底色（展开 248px / 收起 58px B 方案水晶微轨，零右边框分割线） */
@@ -11429,11 +11479,28 @@ html[data-desktop] .a-monolith .a-mini-rail :is(a, button) {
   }
 }
 
-/* 左栏搜索框与分组标题行 */
+/* 左栏搜索框与分组标题行（padding-top: 8px + 34px 高 => 中心 Y=25px，与折叠微轨展开键中心 Y=25px 齐平） */
 .a-monolith .side-search-wrap {
-  padding: 10px 10px 0;
+  padding: 8px 10px 0;
   margin-bottom: 0;
-  gap: 0;
+  gap: 6px;
+}
+.a-monolith .side-search-wrap .side-collapse-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  border: 0;
+  background: transparent;
+  color: var(--ink-3);
+  flex: none;
+}
+.a-monolith .side-search-wrap .side-collapse-btn:hover {
+  background: var(--hover-wash);
+  color: var(--ink-1);
+}
+.a-monolith .side-search-wrap .side-collapse-btn .glass-ghost-btn-ico {
+  width: 15px;
+  height: 15px;
 }
 .a-monolith .side-search-wrap .side-search {
   height: 34px;
@@ -11989,6 +12056,7 @@ html .a-monolith .side-sec-label .side-sec-add:hover {
 @media (prefers-reduced-motion: reduce) {
   .a-top-brand-slot,
   .a-monolith .glass-main.a-stage,
+  .a-monolith .a-stage .stage-rail-toggle,
   .a-monolith .a-body [data-slot="sidebar"]:not([data-mobile="true"]),
   .mini-lens,
   .mini-bot,

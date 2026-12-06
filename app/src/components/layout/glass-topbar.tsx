@@ -1,5 +1,5 @@
 import {
-  IconLayoutSidebarRight,
+  IconLayoutSidebarRightExpand,
   IconMenu2,
   IconSearch,
 } from "@tabler/icons-react";
@@ -129,7 +129,7 @@ const TopBarWorkbenchToggle = memo(function TopBarWorkbenchToggle() {
   const sheetOpen = usePanelSheetOpen();
   const pending = usePendingActionCount();
   const active = wide ? railOpen : sheetOpen;
-  const label = active ? "收起工作台" : "展开工作台";
+  const label = active ? "关闭工作台" : "打开工作台";
   const handleToggle = () => {
     if (wide) {
       togglePanelRail();
@@ -154,10 +154,64 @@ const TopBarWorkbenchToggle = memo(function TopBarWorkbenchToggle() {
         onClick={handleToggle}
         type="button"
       >
-        <IconLayoutSidebarRight aria-hidden className="size-4" />
+        <svg
+          aria-hidden
+          fill="none"
+          height="14"
+          stroke="currentColor"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          strokeWidth="1.35"
+          viewBox="0 0 14 14"
+          width="14"
+        >
+          <rect height="9.5" rx="1.8" width="10.5" x="1.75" y="2.25" />
+          <path d="M8.75 2.5v9" />
+        </svg>
         {!active && pending > 0 ? (
           <span aria-hidden className="topbar-rail-dot" />
         ) : null}
+      </button>
+    </ToggleTip>
+  );
+});
+
+/**
+ * 桌面端白色聊天舞台 `.a-stage` 右上角「展开工作台」按钮：
+ * 仅在右栏/抽屉处于收起状态（`!active`）时渲染，图标 `IconLayoutSidebarRightExpand` (16px)；
+ * 展开时返回 `null`（彻底隐藏），由右栏右上角 `IconLayoutSidebarRightCollapse` 在同一像素坐标承接收起（ΔX=0, ΔY=0）。
+ */
+export const StageWorkbenchOpenButton = memo(function StageWorkbenchOpenButton() {
+  const wide = useWideForRail();
+  const railOpen = usePanelRailOpen();
+  const sheetOpen = usePanelSheetOpen();
+  const pending = usePendingActionCount();
+  const active = wide ? railOpen : sheetOpen;
+  if (active) return null;
+  const handleOpen = () => {
+    if (wide) {
+      togglePanelRail();
+    } else {
+      openPanelSheet("user");
+    }
+  };
+  return (
+    <ToggleTip
+      keys={wide ? PANEL_RAIL_HOTKEY_LABEL : undefined}
+      label="展开工作台"
+      side="bottom"
+    >
+      <button
+        aria-controls={wide ? "chisabot-panel-rail" : "chisabot-panel-sheet"}
+        aria-expanded={false}
+        aria-label="展开工作台"
+        className="stage-rail-toggle"
+        data-testid="stage-rail-toggle"
+        onClick={handleOpen}
+        type="button"
+      >
+        <IconLayoutSidebarRightExpand aria-hidden className="size-4" />
+        {pending > 0 ? <span aria-hidden className="topbar-rail-dot" /> : null}
       </button>
     </ToggleTip>
   );
@@ -247,7 +301,7 @@ export function GlassTopBar({ scope = "app" }: { scope?: ShellScope }) {
                 </span>
               ) : null}
             </span>
-            {sidebar && !collapsed ? (
+            {sidebar && !collapsed && scope !== "app" ? (
               <RosterToggle
                 className="a-top-collapse-btn ico-btn"
                 scope={scope}
@@ -257,7 +311,6 @@ export function GlassTopBar({ scope = "app" }: { scope?: ShellScope }) {
           <div className="a-top-stage-bar">
             <div className="a-top-stage-left" />
             <div className="a-top-right glass-topbar-end">
-              {scope === "app" ? <TopBarWorkbenchToggle /> : null}
               {bridge ? <TopBarWindowControls /> : null}
             </div>
           </div>

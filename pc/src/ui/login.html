@@ -17,12 +17,25 @@
   模板 F（DESIGN.md §12）：天空上居中一张 L1 玻璃卡片；支持「本地直接使用」「连接已有云端服务器」「一键部署新 VPS」三种入口。
 -->
 <main class="login">
-  <div class="auth-card login-card">
+  <div class="auth-card login-card" id="loginCard">
     <div class="mark enter" aria-hidden="true"><img src="logo.png" alt="" width="64" height="64" draggable="false" /></div>
     <h1 class="t-h1 center enter enter-2" id="pageTitle">欢迎使用 ChisaBot</h1>
     <p class="t-sub center enter enter-2" id="sub">选择你的运行方式，随时可在设置中切换或迁移</p>
 
     <div id="notice" class="notice hidden" role="status" aria-live="polite"></div>
+
+    <!-- 上次云端/服务不可达时的紧凑离线提示条（仅 offline 模式展示，平时隐藏） -->
+    <div id="offlineBanner" class="offline-banner hidden" role="status" aria-live="polite">
+      <div class="offline-banner-head">
+        <span class="offline-banner-dot" aria-hidden="true"></span>
+        <span id="offlineBannerTitle"></span>
+      </div>
+      <p class="offline-banner-reason" id="offlineBannerReason"></p>
+      <div class="offline-banner-actions">
+        <button id="offlineRetryBtn" class="btn xs outline" type="button">重试连接</button>
+        <button id="offlinePauseBtn" class="btn xs destructive hidden" type="button">紧急停止远程控制</button>
+      </div>
+    </div>
 
     <!-- 模式选择启动器视图 -->
     <section id="launcherView" class="launcher enter enter-3" aria-label="选择运行方式">

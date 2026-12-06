@@ -557,18 +557,59 @@ function windowBackground() {
 }
 
 /** 本机启动器 / 登录页。参数可为 notice 字符串或 { notice?, mode? }（mode: choose | cloud）。 */
+let lastOfflineInfo = null;
+
+function setOfflineInfo({ targetName = "", serverUrl = "", reason = "" } = {}) {
+  const cleanReason = String(reason || "").trim().slice(0, 180);
+  const cleanTarget = String(targetName || "").trim();
+  const cleanUrl = String(serverUrl || "").trim();
+  lastOfflineInfo = {
+    targetName:
+      cleanTarget ||
+      (cleanUrl ? cleanUrl.replace(/^https?:\/\//i, "") : "") ||
+      "当前服务器",
+    serverUrl: cleanUrl,
+    reason: cleanReason || "网络连接超时或服务器暂时不可用。",
+  };
+}
+
+function clearOfflineInfo() {
+  lastOfflineInfo = null;
+}
+
+function formatProbeOfflineReason(error, timeoutSec = 6) {
+  const name = String(error?.name || "");
+  const code = String(error?.code || error?.cause?.code || "");
+  const message = String(error?.message || "").trim();
+  if (
+    name === "TimeoutError" ||
+    name === "AbortError" ||
+    code === "ETIMEDOUT" ||
+    /超时|timed?\s*out/i.test(message)
+  ) {
+    return `聊天页面请求超时（${timeoutSec} 秒无响应）。`;
+  }
+  if (error?.kind === "cert" || error?.kind === "server") {
+    return message || "服务器暂时不可用。";
+  }
+  if (message) return message;
+  return "无法连接到当前服务器，请检查网络或切换运行环境。";
+}
+
 function openLogin(noticeOrOpts = "") {
   const opts =
     typeof noticeOrOpts === "string"
-      ? { notice: noticeOrOpts, mode: "" }
+      ? { notice: noticeOrOpts, mode: "", error: "" }
       : noticeOrOpts && typeof noticeOrOpts === "object"
         ? noticeOrOpts
-        : { notice: "", mode: "" };
+        : { notice: "", mode: "", error: "" };
   const notice = typeof opts.notice === "string" ? opts.notice : "";
   const mode = typeof opts.mode === "string" ? opts.mode : "";
+  const error = typeof opts.error === "string" ? opts.error.slice(0, 180) : "";
   const query = {};
   if (notice) query.notice = notice;
   if (mode) query.mode = mode;
+  if (error) query.error = error;
   const existing = windows.login && !windows.login.isDestroyed();
   // 无边框、圆角、固定大小（DESIGN.md §91）：右上角只有最小化 + 关闭，页面顶部是拖动带。
   const win = localWindow("login", "login.html", {
@@ -580,7 +621,7 @@ function openLogin(noticeOrOpts = "") {
   });
   if (existing) {
     if (notice) win.webContents.send("state:changed", `notice:${notice}`);
-    if (mode) win.webContents.send("state:changed", `mode:${mode}`);
+    else if (mode) win.webContents.send("state:changed", `mode:${mode}`);
   }
   return win;
 }
@@ -699,21 +740,31 @@ async function cookieHeaderFor(origin, partition = activePartition()) {
   return cookies.map((c) => `${c.name}=${c.value}`).join("; ");
 }
 
-/** 启动 / 托盘打开时：会话探测与版本探测并行执行，过期去本机登录页，断网走离线页（零闪屏）。 */
-async function sessionStatus() {
+const SESSION_PROBE_TIMEOUT_MS = 6000;
+
+/** 启动 / 托盘打开 / 启动页重试时：返回结构化探测结果及真实失败原因。 */
+async function probeSessionDetail() {
   const origin = serverOrigin();
-  if (!origin) return "login";
+  if (!origin) return { status: "login", reason: "" };
   const activeProfile = config?.getActiveProfile?.();
   if (activeProfile?.kind === "local") {
     try {
       const res = await loopbackFetch(`${origin}/health`, {
         method: "GET",
         cache: "no-store",
-        signal: AbortSignal.timeout(2500),
+        signal: AbortSignal.timeout(3500),
       });
-      return res.ok ? "ok" : "offline";
-    } catch {
-      return "offline";
+      return res.ok
+        ? { status: "ok", reason: "" }
+        : {
+            status: "offline",
+            reason: `内置本地服务返回异常状态（${res.status}）。`,
+          };
+    } catch (error) {
+      return {
+        status: "offline",
+        reason: formatProbeOfflineReason(error, 4),
+      };
     }
   }
   try {
@@ -723,22 +774,104 @@ async function sessionStatus() {
         fetchImpl: netFetch,
         serverUrl: origin,
         cookieHeader,
-        timeoutMs: 3000,
+        timeoutMs: SESSION_PROBE_TIMEOUT_MS,
       }),
       localWeb.probeVersion({
         origin,
         fetchImpl: netFetch,
         cookieHeader,
-        timeoutMs: 2500,
+        timeoutMs: 3000,
       }),
     ]);
-    if (authOutcome.status !== "fulfilled") return "offline";
+    if (authOutcome.status !== "fulfilled") {
+      return {
+        status: "offline",
+        reason: formatProbeOfflineReason(
+          authOutcome.reason,
+          Math.round(SESSION_PROBE_TIMEOUT_MS / 1000),
+        ),
+      };
+    }
     if (authOutcome.value.gateway && !authOutcome.value.authenticated)
-      return "login";
-    return "ok";
-  } catch {
-    return "offline";
+      return { status: "login", reason: "" };
+    return { status: "ok", reason: "" };
+  } catch (error) {
+    return {
+      status: "offline",
+      reason: formatProbeOfflineReason(
+        error,
+        Math.round(SESSION_PROBE_TIMEOUT_MS / 1000),
+      ),
+    };
   }
+}
+
+/** 启动 / 托盘打开时：会话探测与版本探测并行执行，过期去本机登录页，不可达直接进启动页。 */
+async function sessionStatus() {
+  const detail = await probeSessionDetail();
+  return detail.status;
+}
+
+function openOfflineLauncher({ targetName = "", serverUrl = "", reason = "" } = {}) {
+  const active = config?.getActiveProfile?.();
+  const origin = serverUrl || serverOrigin() || config?.peek?.()?.serverUrl || "";
+  const resolvedName =
+    targetName ||
+    active?.name ||
+    (origin ? origin.replace(/^https?:\/\//i, "") : "") ||
+    "当前服务器";
+  setOfflineInfo({ targetName: resolvedName, serverUrl: origin, reason });
+  return openLogin({
+    mode: "choose",
+    notice: "offline",
+    error: lastOfflineInfo.reason,
+  });
+}
+
+async function retryFromLauncher() {
+  const active = config?.getActiveProfile?.();
+  if (active?.kind === "local") {
+    await startLocalMode({ openWindow: true });
+    return { ok: true };
+  }
+  if (active?.kind === "cloud-ssh") {
+    try {
+      await activateSshProfile(active);
+      clearOfflineInfo();
+      if (windows.login && !windows.login.isDestroyed()) windows.login.close();
+      openChat();
+      return { ok: true };
+    } catch (error) {
+      const reason = error?.message
+        ? `SSH 隧道连接失败：${error.message}`
+        : "SSH 隧道连接失败，请检查网络或配置。";
+      setOfflineInfo({
+        targetName: active.name || active.ssh?.host || "SSH 隧道",
+        reason,
+      });
+      broadcast();
+      throw new Error(reason);
+    }
+  }
+  const detail = await probeSessionDetail();
+  if (detail.status === "ok") {
+    clearOfflineInfo();
+    if (windows.login && !windows.login.isDestroyed()) windows.login.close();
+    openChat();
+    return { ok: true };
+  }
+  if (detail.status === "login") {
+    clearOfflineInfo();
+    openLogin("expired");
+    return { ok: false, expired: true };
+  }
+  setOfflineInfo({
+    targetName: active?.name || serverOrigin() || config?.peek?.()?.serverUrl,
+    serverUrl: serverOrigin() || config?.peek?.()?.serverUrl || "",
+    reason: detail.reason,
+  });
+  broadcast();
+  throw new Error(detail.reason || "仍然连不上服务器。");
 }
 
 let entering = null;
@@ -766,8 +899,18 @@ function openApp(pathname) {
   if (active?.kind === "local") {
     if (!entering) {
       entering = startLocalMode({ openWindow: false })
-        .then(() => openChat(pathname))
-        .catch(() => openLogin({ mode: "choose" }))
+        .then(() => {
+          clearOfflineInfo();
+          if (windows.login && !windows.login.isDestroyed())
+            windows.login.close();
+          return openChat(pathname);
+        })
+        .catch((error) =>
+          openOfflineLauncher({
+            targetName: "本地模式",
+            reason: error?.message || "内置本地服务启动失败。",
+          }),
+        )
         .finally(() => {
           entering = null;
         });
@@ -777,8 +920,20 @@ function openApp(pathname) {
   if (active?.kind === "cloud-ssh" && !serverOrigin()) {
     if (!entering) {
       entering = activateSshProfile(active)
-        .then(() => openChat(pathname))
-        .catch(() => openChat(pathname, { offline: true }))
+        .then(() => {
+          clearOfflineInfo();
+          if (windows.login && !windows.login.isDestroyed())
+            windows.login.close();
+          return openChat(pathname);
+        })
+        .catch((error) =>
+          openOfflineLauncher({
+            targetName: active.name || active.ssh?.host || "SSH 隧道",
+            reason: error?.message
+              ? `SSH 隧道连接失败：${error.message}`
+              : "SSH 隧道连接失败。",
+          }),
+        )
         .finally(() => {
           entering = null;
         });
@@ -794,16 +949,24 @@ function openApp(pathname) {
         prewarmedChatWindow = null;
       }
     }
-    entering = sessionStatus()
-      .then((status) => {
+    entering = probeSessionDetail()
+      .then((detail) => {
         const prewarmed = prewarmedChatWindow;
         prewarmedChatWindow = null;
-        if (status === "login") {
+        if (detail.status === "login") {
+          clearOfflineInfo();
           if (prewarmed && !prewarmed.isDestroyed()) prewarmed.destroy();
           return openLogin("expired");
         }
+        if (detail.status === "offline") {
+          if (prewarmed && !prewarmed.isDestroyed()) prewarmed.destroy();
+          return openOfflineLauncher({ reason: detail.reason });
+        }
+        clearOfflineInfo();
+        if (windows.login && !windows.login.isDestroyed())
+          windows.login.close();
         return openChat(pathname, {
-          offline: status === "offline",
+          offline: false,
           prewarmedWin:
             prewarmed && !prewarmed.isDestroyed() ? prewarmed : null,
         });
@@ -1384,12 +1547,14 @@ function retryChat() {
     )
       return false;
     if (!reachable) throw new Error("仍然连不上服务器。");
-    await localWeb.probeVersion({
-      origin: request.origin,
-      fetchImpl: netFetch,
-      cookieHeader: await cookieHeaderFor(request.origin).catch(() => ""),
-      timeoutMs: 2500,
-    });
+    await localWeb
+      .probeVersion({
+        origin: request.origin,
+        fetchImpl: netFetch,
+        cookieHeader: await cookieHeaderFor(request.origin).catch(() => ""),
+        timeoutMs: 2500,
+      })
+      .catch(() => null);
     if (
       chatRetry !== request ||
       win.isDestroyed() ||
@@ -1902,6 +2067,7 @@ async function startLocalMode({ openWindow = true } = {}) {
     disposePrewarmedChatWindow();
   }
   config.setActiveProfile("local");
+  clearOfflineInfo();
   await injectLocalSessionCookie(started.origin, started.sessionToken);
   refreshEgressPolicy();
   await localWeb
@@ -1991,6 +2157,7 @@ async function switchProfile(
     }
 
     config.setActiveProfile(target.id);
+    clearOfflineInfo();
     ensureSessionConfigured(partitionForProfile(target));
     refreshEgressPolicy();
 
@@ -3178,6 +3345,7 @@ function publicState() {
     status: statusKind(),
     statusText: statusText(),
     agentState: agent?.state ?? "offline",
+    offlineInfo: lastOfflineInfo ? { ...lastOfflineInfo } : null,
     /** 节点这次连接走的路线（直连 / HTTP 代理 127.0.0.1:7890 …），排查「窗口能用、设备离线」用。 */
     networkRoute: proxyRoute,
     device: agent?.device ?? null,
@@ -3569,6 +3737,7 @@ async function submitLogin(input) {
     ),
   ].slice(0, 6);
   config.set({ serverUrl, username, remember, recentServers: recent });
+  if (typeof clearOfflineInfo === "function") clearOfflineInfo();
   const versionProbe = localWeb.probeVersion({
     origin: serverUrl,
     fetchImpl: netFetch,
@@ -3945,6 +4114,7 @@ function registerIpc() {
     return publicState();
   });
   handleLocal("chat:retry", () => retryChat());
+  handleLocal("launcher:retry", () => retryFromLauncher());
   handleLocal("approval:current", () => currentApproval?.request ?? null);
   handleLocal("approval:decide", ({ id, decision }) => {
     if (currentApproval && currentApproval.request.id === id) {
@@ -4780,8 +4950,12 @@ if (HAS_SINGLE_INSTANCE_LOCK) {
           if (pendingDeepLink) void openApp(pendingDeepLink.pathname);
           else if (shouldOpen) openChat();
         })
-        .catch(() => {
-          if (shouldOpen) openLogin({ mode: "choose" });
+        .catch((error) => {
+          if (shouldOpen)
+            openOfflineLauncher({
+              targetName: "本地模式",
+              reason: error?.message || "内置本地服务启动失败。",
+            });
         });
     } else if (activeProfile?.kind === "cloud-ssh") {
       const shouldOpen = Boolean(pendingDeepLink) || (!HIDDEN && !initialCfg.startHidden);
@@ -4790,8 +4964,14 @@ if (HAS_SINGLE_INSTANCE_LOCK) {
           if (pendingDeepLink) void openApp(pendingDeepLink.pathname);
           else if (shouldOpen) openChat();
         })
-        .catch(() => {
-          if (shouldOpen) openChat(pendingDeepLink?.pathname, { offline: true });
+        .catch((error) => {
+          if (shouldOpen)
+            openOfflineLauncher({
+              targetName: activeProfile.name || activeProfile.ssh?.host || "SSH 隧道",
+              reason: error?.message
+                ? `SSH 隧道连接失败：${error.message}`
+                : "SSH 隧道连接失败。",
+            });
         });
     } else if (initialCfg.serverUrl) {
       if (config.getToken()) startAgent();

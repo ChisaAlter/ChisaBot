@@ -117,3 +117,57 @@ test("styles.css 没有顶栏搜索胶囊 / 主页圆钮 / 顶栏头像的残留
     expect(css).not.toContain(dead);
   }
 });
+
+test("双栏/顶栏控件与灵动岛点击修复契约（v7 锁定）", () => {
+  const panelRail = read("components/panels/panel-rail.tsx");
+  const winCtrls = read("components/layout/window-controls.tsx");
+  const railCss = read("styles/composer-rail-v93.css");
+
+  // 1. 灵动岛必须在 <GlassTopBar /> 之后挂载，确保 Electron 桌面端 no-drag 区域覆盖在顶栏 drag 之上
+  const topbarIdx = shell.indexOf("<GlassTopBar scope={scope} />");
+  const islandIdx = shell.indexOf("<WorkingCrewStrip />");
+  expect(topbarIdx).toBeGreaterThan(-1);
+  expect(islandIdx).toBeGreaterThan(topbarIdx);
+
+  // 2. 聊天左栏收起键移到搜索框右侧且无边框无默认底色，折叠微轨隐藏低频「+」创建键
+  expect(topbar).toContain('sidebar && !collapsed && scope !== "app"');
+  expect(sidebar).toContain('className="side-collapse-btn ico-btn"');
+  expect(sidebar).not.toContain('data-testid="mini-rail-new"');
+  expect(css).toMatch(
+    /\.a-monolith\s+\.side-search-wrap\s+\.side-collapse-btn\s*\{[^}]*border:\s*0;[^}]*background:\s*transparent;/,
+  );
+  expect(css).toMatch(
+    /\.a-monolith\s+\.side-search-wrap\s+\.side-collapse-btn:hover\s*\{[^}]*background:\s*var\(--hover-wash\);[^}]*color:\s*var\(--ink-1\);\s*\}/,
+  );
+
+  // 3. 桌面顶栏 .a-top-right 仅留纯净 4 枚 14×14 窗控键；移动端 .a-top-mobile-bar 保留 TopBarWorkbenchToggle
+  const mobileBarBlock = topbar.slice(
+    topbar.indexOf("a-top-mobile-bar"),
+    topbar.indexOf("a-top-brand-slot"),
+  );
+  const desktopRightBlock = topbar.slice(topbar.indexOf("a-top-right"));
+  expect(mobileBarBlock).toContain("<TopBarWorkbenchToggle />");
+  expect(desktopRightBlock).not.toContain("<TopBarWorkbenchToggle />");
+  expect(desktopRightBlock).toContain("<TopBarWindowControls />");
+  expect(winCtrls).toContain('viewBox="0 0 14 14"');
+  expect(winCtrls).not.toContain('viewBox="0 0 10 10"');
+  expect(css).not.toContain(".a-monolith .a-topbar .topbar-rail-toggle");
+  expect(css).toContain(".a-monolith .a-top-mobile-bar .topbar-rail-toggle");
+
+  // 4. 白色聊天舞台 .a-stage 承载右栏收起态展开键，展开态返回 null 隐藏；右栏收起键使用 IconLayoutSidebarRightCollapse 且 ΔX=0/ΔY=0 原地对齐
+  expect(topbar).toContain("export const StageWorkbenchOpenButton");
+  expect(topbar).toContain("if (active) return null;");
+  expect(topbar).toContain("<IconLayoutSidebarRightExpand");
+  expect(topbar).toContain('label="展开工作台"');
+  expect(shell).toContain("<StageWorkbenchOpenButton />");
+  expect(panelRail).toContain(
+    '<IconLayoutSidebarRightCollapse className="size-4" />',
+  );
+  expect(panelRail).toContain('drawer ? "关闭面板" : "收起工作台"');
+  expect(css).toMatch(
+    /\.a-monolith\s+\.a-stage\s+\.stage-rail-toggle\s*\{[^}]*position:\s*absolute;[^}]*top:\s*10px;[^}]*right:\s*12px;[^}]*z-index:\s*25;[^}]*width:\s*30px;[^}]*height:\s*30px;[^}]*border:\s*0;[^}]*background:\s*transparent;/,
+  );
+  expect(railCss).toMatch(
+    /:is\(\.a-monolith\s+\.a-rail,\s*\.rail-sheet\)\s+\.rail-head\s*\{[^}]*height:\s*43px;[^}]*padding:\s*9px\s+12px\s+0;/,
+  );
+});

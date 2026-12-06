@@ -1005,9 +1005,11 @@ html.dark .a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) 
   border-left: 0;
 }
 
+/* 顶部 padding 9px + 34px 内容区（总高 43px）让 30×30px 收起键落在 top: 11px / right: 12px，
+   与带 1px 顶边框的 .a-stage 内 .stage-rail-toggle（top: 10px / right: 12px）在窗口坐标系下 ΔX=0, ΔY=0 原地重合。 */
 :is(.a-monolith .a-rail, .rail-sheet) .rail-head {
-  height: 44px;
-  padding: 0 12px;
+  height: 43px;
+  padding: 9px 12px 0;
   gap: 8px;
   border-bottom: 0;
 }
