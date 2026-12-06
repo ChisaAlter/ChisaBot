@@ -19,6 +19,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import WebSocket from "ws";
+import { resetBotLifecycleForTests } from "../src/agents/lifecycle";
 import { createApp } from "../src/app";
 import { buildDesktopLocalConfig, loadConfig } from "../src/config";
 import { startDesktopLocalServer } from "../src/desktop-entry";
@@ -569,6 +570,7 @@ describe("desktop-local live Node HTTP + PGlite server", () => {
       );
     } finally {
       await server.shutdown();
+      resetBotLifecycleForTests();
       getRuntimeQuiesceController().resumeAdmission();
       rmSync(tempDir, { recursive: true, force: true });
     }
