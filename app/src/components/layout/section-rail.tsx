@@ -557,6 +557,7 @@ function SectionMiniRail({
               </a>
             ) : (
               <Link
+                key={item.title}
                 {...item.linkOptions}
                 activeOptions={{ exact: item.exact ?? false }}
                 activeProps={{ className: "on is-on" }}
@@ -565,7 +566,6 @@ function SectionMiniRail({
                   "mini-bot mini-rail-bot glass-mini-bot",
                   isActive && "on is-on",
                 )}
-                key={item.title}
                 onBlur={hideTip}
                 onClick={hideTip}
                 onFocus={(event) => showTip(event.currentTarget, item.title)}

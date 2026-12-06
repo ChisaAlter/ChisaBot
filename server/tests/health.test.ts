@@ -43,6 +43,9 @@ describe("runtime capabilities", () => {
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toEqual({
       mode: "local",
+      deploymentMode: "server",
+      computerAvailable: false,
+      updaterAvailable: false,
       durableHistory: true,
       learning: false,
       // Default-on. The browser reads this to decide whether to offer the tool that generates an
@@ -71,6 +74,9 @@ describe("runtime capabilities", () => {
     // The settings object itself must not be projected, whatever it happens to hold today.
     expect(Object.keys(parsed)).toEqual([
       "mode",
+      "deploymentMode",
+      "computerAvailable",
+      "updaterAvailable",
       "durableHistory",
       "learning",
       "generativeUi",
@@ -134,6 +140,9 @@ describe("runtime capabilities", () => {
     expect(offParsed.transcription).toBe(false);
     expect(Object.keys(offParsed)).toEqual([
       "mode",
+      "deploymentMode",
+      "computerAvailable",
+      "updaterAvailable",
       "durableHistory",
       "learning",
       "generativeUi",

@@ -2,27 +2,50 @@ import { describe, expect, test } from "bun:test";
 import { execFileSync, fork } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { createRequire } from "node:module";
 import {
   connect as createNetConnection,
   createServer as createNetServer,
 } from "node:net";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import WebSocket from "ws";
 import { createApp } from "../src/app";
 import { buildDesktopLocalConfig, loadConfig } from "../src/config";
 import { startDesktopLocalServer } from "../src/desktop-entry";
+import { getRuntimeQuiesceController } from "../src/runtime/quiesce";
 
 const REPO_ROOT = resolve(import.meta.dir, "..", "..");
 const SERVER_ROOT = resolve(import.meta.dir, "..");
 const MIGRATIONS_DIR = join(SERVER_ROOT, "drizzle");
 const TENANT_PACKAGE_DIR = join(REPO_ROOT, "examples", "zh-CN");
+const nodeRequire = createRequire(import.meta.url);
+
+function resolveInstalledPackageDir(pkgName: string): string {
+  const segments = pkgName.split("/");
+  const candidates = [
+    join(SERVER_ROOT, "node_modules", ...segments),
+    join(REPO_ROOT, "node_modules", ...segments),
+  ];
+  for (const dir of candidates) {
+    if (existsSync(join(dir, "package.json"))) {
+      return realpathSync(dir);
+    }
+  }
+  const pkgJson = nodeRequire.resolve(`${pkgName}/package.json`, {
+    paths: [SERVER_ROOT, REPO_ROOT],
+  });
+  return dirname(realpathSync(pkgJson));
+}
 
 function randomKeyEncryptionKey(): string {
   return randomBytes(32).toString("base64");
@@ -546,6 +569,7 @@ describe("desktop-local live Node HTTP + PGlite server", () => {
       );
     } finally {
       await server.shutdown();
+      getRuntimeQuiesceController().resumeAdmission();
       rmSync(tempDir, { recursive: true, force: true });
     }
   }, 45_000);
@@ -588,24 +612,31 @@ describe("desktop-local live Node HTTP + PGlite server", () => {
         JSON.stringify({ version: "0.1.215-test" }),
       );
 
-      // Symlink externalized packages (matching pc/scripts/stage-local-server.js layout).
+      // Symlink externalized packages (matching pc/scripts/stage-local-server.js layout),
+      // resolving across both workspace server/node_modules and hoisted repo root node_modules.
+      const linkType = process.platform === "win32" ? "junction" : "dir";
       mkdirSync(join(tempDir, "node_modules", "@electric-sql"), {
         recursive: true,
       });
       symlinkSync(
-        join(SERVER_ROOT, "node_modules", "@electric-sql", "pglite"),
+        resolveInstalledPackageDir("@electric-sql/pglite"),
         join(tempDir, "node_modules", "@electric-sql", "pglite"),
-        "dir",
+        linkType,
       );
       symlinkSync(
-        join(SERVER_ROOT, "node_modules", "@electric-sql", "pglite-pgvector"),
+        resolveInstalledPackageDir("@electric-sql/pglite-pgvector"),
         join(tempDir, "node_modules", "@electric-sql", "pglite-pgvector"),
-        "dir",
+        linkType,
       );
       symlinkSync(
-        join(REPO_ROOT, "node_modules", "css-tree"),
+        resolveInstalledPackageDir("css-tree"),
         join(tempDir, "node_modules", "css-tree"),
-        "dir",
+        linkType,
+      );
+      symlinkSync(
+        resolveInstalledPackageDir("mdn-data"),
+        join(tempDir, "node_modules", "mdn-data"),
+        linkType,
       );
 
       const port = await allocateFreePort();
@@ -625,7 +656,7 @@ describe("desktop-local live Node HTTP + PGlite server", () => {
           CHISABOT_DESKTOP_LOCAL: "true",
           CHISABOT_SINGLE_USER: "true",
           CHISABOT_AGENT_KERNEL: "builtin",
-          DATABASE_URL: `pglite://${pgDir}`,
+          DATABASE_URL: pathToFileURL(pgDir).href.replace(/^file:/, "pglite:"),
           TENANT_PACKAGE_DIR,
           CHISABOT_MIGRATIONS_DIR: MIGRATIONS_DIR,
           CHISABOT_OPS_METRICS_PATH: join(tempDir, "ops-budgets.json"),
