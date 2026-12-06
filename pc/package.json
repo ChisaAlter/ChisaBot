@@ -52,6 +52,10 @@
       {
         "from": "build-stage/local-server",
         "to": "local-server"
+      },
+      {
+        "from": "build-stage/local-server/node_modules",
+        "to": "local-server/node_modules"
       }
     ],
     "win": {

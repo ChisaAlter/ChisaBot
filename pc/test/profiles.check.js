@@ -308,8 +308,9 @@ test("stageLocalServer stages and verifies both PGlite 0.6.x and legacy WASM lay
       JSON.stringify({ name: "source-map-js", version: "1.2.2" }),
     );
     fs.symlinkSync(
-      path.join(".bun", "css-tree@3.2.1", "node_modules", "css-tree"),
+      path.join(repo, "node_modules", ".bun", "css-tree@3.2.1", "node_modules", "css-tree"),
       path.join(repo, "node_modules", "css-tree"),
+      process.platform === "win32" ? "junction" : "dir",
     );
 
     const targetDir = path.join(root, "build-stage", "local-server");
@@ -472,4 +473,30 @@ test("vps-wizard and main.js enforce pinned TOFU, start-before-commit local mode
     saveBlock.indexOf("if (typeof dataIn.sshSecret"),
   );
   assert.ok(!upsertSlice.includes("adminPassword"));
+});
+
+test("pc/package.json extraResources maps local-server/node_modules explicitly past electron-builder root node_modules filter", () => {
+  const pkg = JSON.parse(
+    fs.readFileSync(path.resolve(__dirname, "..", "package.json"), "utf8"),
+  );
+  const extra = Array.isArray(pkg?.build?.extraResources)
+    ? pkg.build.extraResources
+    : [];
+  const hasServerRoot = extra.some(
+    (entry) =>
+      entry &&
+      entry.from === "build-stage/local-server" &&
+      entry.to === "local-server",
+  );
+  const hasServerNodeModules = extra.some(
+    (entry) =>
+      entry &&
+      entry.from === "build-stage/local-server/node_modules" &&
+      entry.to === "local-server/node_modules",
+  );
+  assert.ok(hasServerRoot, "extraResources 必须包含 build-stage/local-server");
+  assert.ok(
+    hasServerNodeModules,
+    "extraResources 必须显式映射 build-stage/local-server/node_modules，绕开 electron-builder 对根 node_modules 的过滤",
+  );
 });
