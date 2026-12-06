@@ -1,4 +1,8 @@
-import { IconMenu2, IconSearch } from "@tabler/icons-react";
+import {
+  IconLayoutSidebarRight,
+  IconMenu2,
+  IconSearch,
+} from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import {
@@ -14,7 +18,7 @@ import {
   useState,
 } from "react";
 import { BrandMark } from "@/components/layout/brand-mark";
-import { WorkingCrewStrip } from "@/components/layout/working-crew-strip";
+import { RosterToggle } from "@/components/layout/roster-toggle";
 import { useOptionalSidebar } from "@/components/ui/sidebar";
 import {
   Tooltip,
@@ -29,11 +33,19 @@ import {
   triggerMaximizeToggle,
   useDesktopWindow,
 } from "@/lib/desktop-window";
+import {
+  openPanelSheet,
+  PANEL_RAIL_HOTKEY_LABEL,
+  setPanelSheetOpen,
+  togglePanelRail,
+  usePanelRailOpen,
+  usePanelSheetOpen,
+  useWideForRail,
+} from "@/lib/panels/rail-open";
 import { usePendingActionCount } from "@/lib/pending-actions";
 import { presenceRef } from "@/lib/presence-flag";
 import { PROTO_PREVIEW } from "@/lib/proto-preview";
 import { requestSidebarSearchFocus } from "@/lib/sidebar-search";
-import { useSimpleMode } from "@/lib/simple-mode";
 import { cn } from "@/lib/utils";
 import { WindowControls } from "./window-controls";
 
@@ -107,10 +119,54 @@ const TopBarWindowControls = memo(function TopBarWindowControls() {
   );
 });
 
+/**
+ * 顶栏右侧「工作台开关」按钮（◨）：订阅右栏开合与待处理角标，独立 memo 隔离重渲。
+ * 宽屏（≥1280px）切换常驻右栏，窄屏切换右侧抽屉；收起且有待审批项时右上显示琥珀点。
+ */
+const TopBarWorkbenchToggle = memo(function TopBarWorkbenchToggle() {
+  const wide = useWideForRail();
+  const railOpen = usePanelRailOpen();
+  const sheetOpen = usePanelSheetOpen();
+  const pending = usePendingActionCount();
+  const active = wide ? railOpen : sheetOpen;
+  const label = active ? "收起工作台" : "展开工作台";
+  const handleToggle = () => {
+    if (wide) {
+      togglePanelRail();
+    } else if (sheetOpen) {
+      setPanelSheetOpen(false);
+    } else {
+      openPanelSheet("user");
+    }
+  };
+  return (
+    <ToggleTip
+      keys={wide ? PANEL_RAIL_HOTKEY_LABEL : undefined}
+      label={label}
+      side="bottom"
+    >
+      <button
+        aria-controls={wide ? "chisabot-panel-rail" : "chisabot-panel-sheet"}
+        aria-expanded={active}
+        aria-label={label}
+        className={cn("ico-btn topbar-rail-toggle", active && "is-active")}
+        data-testid="topbar-rail-toggle"
+        onClick={handleToggle}
+        type="button"
+      >
+        <IconLayoutSidebarRight aria-hidden className="size-4" />
+        {!active && pending > 0 ? (
+          <span aria-hidden className="topbar-rail-dot" />
+        ) : null}
+      </button>
+    </ToggleTip>
+  );
+});
+
 export function GlassTopBar({ scope = "app" }: { scope?: ShellScope }) {
   const sidebar = useOptionalSidebar();
   const mobile = Boolean(sidebar?.isMobile);
-  const simpleMode = useSimpleMode();
+  const collapsed = Boolean(sidebar && !mobile && sidebar.state === "collapsed");
   const bridge = desktopWindow();
   const drawerLabel =
     scope === "app"
@@ -121,7 +177,7 @@ export function GlassTopBar({ scope = "app" }: { scope?: ShellScope }) {
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: 容器只代理指针 / 右键 / 双击事件，键盘入口在内部的链接和按钮上
     <header
-      className="glass-topbar"
+      className="glass-topbar a-topbar"
       ref={presenceRef("has-topbar")}
       data-scope={scope}
       // 左栏收起 / PC 标题按钮个数直接写在顶栏上，CSS 不用挂在整个外壳上的 :has()（流式输出时会触发整页样式重算）。
@@ -153,44 +209,60 @@ export function GlassTopBar({ scope = "app" }: { scope?: ShellScope }) {
           : undefined
       }
     >
-      <div className="glass-topbar-start">
-        {mobile ? (
-          <button
-            aria-label={`打开${drawerLabel}`}
-            className="hk-circle hk-top-ico"
-            onClick={() => sidebar?.setOpenMobile(true)}
-            type="button"
-          >
-            <IconMenu2 className="hk-circle-ico" />
-            <MobileDrawerPendingDot />
-          </button>
-        ) : !sidebar ? (
-          <>
+      {mobile ? (
+        <div className="a-top-mobile-bar">
+          <div className="glass-topbar-start">
+            <button
+              aria-label={`打开${drawerLabel}`}
+              className="hk-circle hk-top-ico"
+              onClick={() => sidebar?.setOpenMobile(true)}
+              type="button"
+            >
+              <IconMenu2 className="hk-circle-ico" />
+              <MobileDrawerPendingDot />
+            </button>
             <span className="glass-brand">
               <BrandMark />
             </span>
-            {PROTO_PREVIEW && !simpleMode ? (
-              <span
-                className="proto-badge"
-                title={
-                  "这是独立的原型沙箱，使用线上数据的副本；改动不会影响线上。"
-                }
-              >
-                {"原型预览"}
-              </span>
+          </div>
+          <div className="glass-topbar-end">
+            <MobileSearchButton scope={scope} />
+            {scope === "app" ? <TopBarWorkbenchToggle /> : null}
+            {bridge ? <TopBarWindowControls /> : null}
+          </div>
+        </div>
+      ) : (
+        <>
+          <div className="a-top-brand-slot glass-topbar-start">
+            <span className="glass-brand">
+              <BrandMark />
+              {PROTO_PREVIEW && !collapsed ? (
+                <span
+                  className="proto-badge"
+                  title={
+                    "这是独立的原型沙箱，使用线上数据的副本；改动不会影响线上。"
+                  }
+                >
+                  {"原型预览"}
+                </span>
+              ) : null}
+            </span>
+            {sidebar && !collapsed ? (
+              <RosterToggle
+                className="a-top-collapse-btn ico-btn"
+                scope={scope}
+              />
             ) : null}
-          </>
-        ) : null}
-      </div>
-      <div className="glass-topbar-mid absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2">
-        {scope === "app" && !mobile && !simpleMode ? (
-          <WorkingCrewStrip />
-        ) : null}
-      </div>
-      <div className="glass-topbar-end">
-        {mobile ? <MobileSearchButton scope={scope} /> : null}
-      </div>
-      {bridge ? <TopBarWindowControls /> : null}
+          </div>
+          <div className="a-top-stage-bar">
+            <div className="a-top-stage-left" />
+            <div className="a-top-right glass-topbar-end">
+              {scope === "app" ? <TopBarWorkbenchToggle /> : null}
+              {bridge ? <TopBarWindowControls /> : null}
+            </div>
+          </div>
+        </>
+      )}
     </header>
   );
 }

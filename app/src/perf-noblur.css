@@ -19,6 +19,10 @@
   html:not(#chisabot-no-blur) {
     --glass-filter: none;
     --glass-pop-filter: none;
+    --filter-pill: none;
+    --filter-card: none;
+    --filter-btn: none;
+    --filter-lens: none;
   }
 
   html:not(#chisabot-no-blur) *,
@@ -100,6 +104,35 @@
     background: var(--surface-bg-solid);
   }
 
+  /* v9.3 液态玻璃原语与组件实底降级：统一消费可继承的 --lg-solid-bg，绝不回落至非继承 --surface-bg-solid 初值 */
+  html:not(#chisabot-no-blur)
+    :is(
+      .lg-btn:not(.primary),
+      .lg-btn-group,
+      .lg-lens,
+      .lg-card,
+      .lg-select-menu,
+      .lg-slide-thumb,
+      .lg-dialog,
+      .lg-toast,
+      .mini-lens,
+      .acct-popover,
+      .glass-composer,
+      .page-rows,
+      .sg-card,
+      .page-card,
+      .side-search,
+      .glass-seg,
+      .computer-bot-pill,
+      .computer-preview-card
+    ) {
+    --surface-bg: var(--lg-solid-bg);
+    --surface-bg-solid: var(--lg-solid-bg);
+    --surface-border: var(--line-strong);
+    --surface-highlight: none;
+    background: var(--lg-solid-bg);
+  }
+
   /* bare 表面与透明灯箱、PC 窗口按钮组保持无底透明 */
   html:not(#chisabot-no-blur)
     :is(
@@ -140,7 +173,7 @@
     background: transparent;
   }
 
-  /* 其余零星带模糊的容器（移动端滚动顶栏、Streamdown 代码操作条、Tailwind backdrop 类） */
+  /* 其余零星带模糊的容器（移动端滚动顶栏、连体壳、灵动岛、Streamdown 代码操作条、Tailwind backdrop 类） */
   html:not(#chisabot-no-blur)
     :is(
       body[data-page-scrolled] .glass-topbar,
@@ -148,6 +181,22 @@
       [class*="supports-[backdrop-filter]:bg-"]
     ) {
     background: var(--glass-bg-opaque);
+  }
+  html:not(#chisabot-no-blur) .a-monolith:is([data-surface], .a-monolith.a-monolith) {
+    --surface-bg: var(--chrome-bg, var(--surface-solid-panel));
+    --surface-bg-solid: var(--chrome-bg, var(--surface-solid-panel));
+    background: var(--chrome-bg, var(--surface-solid-panel));
+    backdrop-filter: none;
+  }
+  html:not(#chisabot-no-blur) .dyn-shell {
+    background: var(--island-bg-solid);
+    backdrop-filter: none;
+  }
+  html:not(#chisabot-no-blur) .lg-surface::before {
+    opacity: 0;
+  }
+  html:not(#chisabot-no-blur) .lg-sweep-overlay {
+    display: none;
   }
 
   /* 关掉普通 filter: blur(...) */
@@ -170,6 +219,10 @@
 html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur) {
   --glass-filter: none;
   --glass-pop-filter: none;
+  --filter-pill: none;
+  --filter-card: none;
+  --filter-btn: none;
+  --filter-lens: none;
 }
 
 html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur) *,
@@ -252,6 +305,35 @@ html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
   background: var(--surface-bg-solid);
 }
 
+/* v9.3 液态玻璃原语与组件实底降级：统一消费可继承的 --lg-solid-bg，全 6 主题浅/深零串色 */
+html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
+  :is(
+    .lg-btn:not(.primary),
+    .lg-btn-group,
+    .lg-lens,
+    .lg-card,
+    .lg-select-menu,
+    .lg-slide-thumb,
+    .lg-dialog,
+    .lg-toast,
+    .mini-lens,
+    .acct-popover,
+    .glass-composer,
+    .page-rows,
+    .sg-card,
+    .page-card,
+    .side-search,
+    .glass-seg,
+    .computer-bot-pill,
+    .computer-preview-card
+  ) {
+  --surface-bg: var(--lg-solid-bg);
+  --surface-bg-solid: var(--lg-solid-bg);
+  --surface-border: var(--line-strong);
+  --surface-highlight: none;
+  background: var(--lg-solid-bg);
+}
+
 html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
   :is(
     [data-surface="bare"],
@@ -302,6 +384,26 @@ html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
     [class*="supports-[backdrop-filter]:bg-"]
   ) {
   background: var(--glass-bg-opaque);
+}
+html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
+  .a-monolith:is([data-surface], .a-monolith.a-monolith) {
+  --surface-bg: var(--chrome-bg, var(--surface-solid-panel));
+  --surface-bg-solid: var(--chrome-bg, var(--surface-solid-panel));
+  background: var(--chrome-bg, var(--surface-solid-panel));
+  backdrop-filter: none;
+}
+html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
+  .dyn-shell {
+  background: var(--island-bg-solid);
+  backdrop-filter: none;
+}
+html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
+  .lg-surface::before {
+  opacity: 0;
+}
+html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
+  .lg-sweep-overlay {
+  display: none;
 }
 
 /* 性能模式下额外停用普通 filter: blur(...)，释放光栅开销（实色材质下允许壁纸保持用户自选模糊） */

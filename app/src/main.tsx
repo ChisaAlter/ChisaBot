@@ -5,6 +5,7 @@ import { RouterProvider } from "@tanstack/react-router";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { AuthLoopNotice } from "./components/auth/auth-loop-notice";
+import { VasoOpticsDefs } from "./components/ui/vaso-optics";
 import { installLoginRedirect } from "./lib/auth/login-redirect";
 import { BootCommitMarker, reportBootStage } from "./lib/boot-status";
 import { installPhoneLayout } from "./lib/device";
@@ -15,7 +16,6 @@ import { installPreviewWindowBridge } from "./lib/proto-preview";
 import { installPwa } from "./lib/pwa";
 import { initResizeState } from "./lib/resize-state";
 import { installPrimaryAgentSync } from "./lib/settings/queries";
-import { installSimpleMode } from "./lib/simple-mode";
 import { installStaleChunkReload } from "./lib/stale-chunk";
 import { queryClient } from "./query-client";
 import { router } from "./router";
@@ -25,7 +25,7 @@ import "./styles/canvas.css";
 import "./styles/materials.css";
 import "./styles.css";
 import "./styles/chat-prose.css";
-import "./styles/simple-mode.css";
+import "./styles/composer-rail-v93.css";
 // 实色材质 / 性能模式 / 减少透明度：全局关掉 backdrop-filter 并落到实底。放在 styles.css 之后。
 import "./perf-noblur.css";
 // 增加对比度 / 强制颜色：文字、边框和焦点环。放在 perf-noblur.css 之后。
@@ -35,7 +35,6 @@ reportBootStage("entry-executing");
 installPhoneLayout();
 installPerfMode();
 installPrivacyMask();
-installSimpleMode();
 installHaltProbe();
 installPwa();
 installPreviewWindowBridge();
@@ -53,6 +52,7 @@ if (!rootElement) {
 createRoot(rootElement).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
+      <VasoOpticsDefs />
       <BootCommitMarker />
       <AuthLoopNotice />
       <RouterProvider router={router} context={{ queryClient }} />

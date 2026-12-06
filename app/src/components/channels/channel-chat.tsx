@@ -28,7 +28,11 @@ import { toast } from "@/components/ui/toast";
 import { VoiceCallTriggerButton } from "@/components/voice/voice-call-trigger";
 import { useExternalConnection, useTimeout, useWindowEvent } from "@/hooks";
 import { useReportBusy } from "@/lib/activity";
-import { activityOf, publishBotActivity } from "@/lib/agents/bot-activity";
+import {
+  activityOf,
+  publishBotActivity,
+  registerBotStopHandler,
+} from "@/lib/agents/bot-activity";
 import { agentListQueryOptions } from "@/lib/agents/queries";
 import { type ApprovalInboxData, dismissPersonQuestion } from "@/lib/approvals";
 import { botLifecycleKeys } from "@/lib/bot-lifecycle/queries";
@@ -168,14 +172,13 @@ import {
 } from "@/lib/model-selection/queries";
 import { panelAuthoringForwardedProps, panelKeys } from "@/lib/panels/api";
 import { useSkillCommands } from "@/lib/plugins/skill-commands";
-import { useSimpleMode } from "@/lib/simple-mode";
 import { queryClient } from "@/query-client";
 import {
   readMessageCreatedAt,
   withMessageCreatedAt,
 } from "../../../../shared/message-timestamp";
 import { modelMissingFromCatalog } from "../../../../shared/model-selection";
-import { newId } from "../../lib/new-id";
+import { newId } from "@/lib/new-id";
 
 const VoiceCallSheet = lazyDialog(() =>
   import("@/components/voice/voice-call-sheet").then((m) => m.VoiceCallSheet),
@@ -2773,8 +2776,14 @@ export function ChannelChat({
     // 手动停止或出错结束的一轮不跳「做完了」（DESIGN.md §81）。
     stopping || runError !== null,
   );
+  const stopTaskRef = useRef(stopTask);
+  stopTaskRef.current = stopTask;
   useExternalConnection(`${runtimeAgentId}\0${liveActivity ?? ""}`, () =>
     publishBotActivity(runtimeAgentId, liveActivity),
+  );
+  useExternalConnection(
+    chatBusy ? `stop:${runtimeAgentId}` : false,
+    () => registerBotStopHandler(runtimeAgentId, () => stopTaskRef.current()),
   );
   const canResend = !agentLive && channel.active && !restoring && !modelSaving;
   const canWithdrawLast =
@@ -2790,7 +2799,6 @@ export function ChannelChat({
    * 元素和数组在这里按值缓存，配合 Composer / ContextMeter 等的 memo，token 不再穿过输入框
    * （jank FIX-PLAN §5 / P2-1）。
    */
-  const simpleMode = useSimpleMode();
   const channelActive = channel.active;
   const channelThreadId = channel.threadId;
   const modelControl = useMemo(
@@ -2800,28 +2808,26 @@ export function ChannelChat({
   const [voiceCallOpen, setVoiceCallOpen] = useState(false);
   const voiceCallPresence = usePresenceMount(voiceCallOpen, DURATION_MS.exit);
   const leadingControl = useMemo(
-    () =>
-      simpleMode ? null : (
-        <span className="inline-flex items-center gap-1">
-          <PermissionChip agentId={runtimeAgentId} disabled={!channelActive} />
-          <VoiceCallTriggerButton
-            disabled={!channelActive}
-            onOpen={() => setVoiceCallOpen(true)}
-          />
-        </span>
-      ),
-    [simpleMode, runtimeAgentId, channelActive],
+    () => (
+      <span className="inline-flex items-center gap-1">
+        <PermissionChip agentId={runtimeAgentId} disabled={!channelActive} />
+        <VoiceCallTriggerButton
+          disabled={!channelActive}
+          onOpen={() => setVoiceCallOpen(true)}
+        />
+      </span>
+    ),
+    [runtimeAgentId, channelActive],
   );
   const contextControl = useMemo(
-    () =>
-      simpleMode ? null : (
-        <ContextMeter
-          agentId={runtimeAgentId}
-          running={chatBusy}
-          threadId={channelThreadId}
-        />
-      ),
-    [simpleMode, runtimeAgentId, chatBusy, channelThreadId],
+    () => (
+      <ContextMeter
+        agentId={runtimeAgentId}
+        running={chatBusy}
+        threadId={channelThreadId}
+      />
+    ),
+    [runtimeAgentId, chatBusy, channelThreadId],
   );
   const agentOptions = useMemo(
     () => toAgentOptions(agentProfiles, channel.agentIds),
@@ -2845,9 +2851,14 @@ export function ChannelChat({
                * 不再播入场动画——它已经在新话题页上播过了。
                */
               <div className="chat-intro" style={{ animation: "none" }}>
-                <ChannelAvatar participantIds={[draftProfile.id]} size={48} />
+                <div
+                  className="chat-intro-ava-frame lg-card lg-surface"
+                  data-surface="panel"
+                >
+                  <ChannelAvatar participantIds={[draftProfile.id]} size={48} />
+                </div>
                 <p className="chat-intro-name">{draftProfile.name}</p>
-                {!simpleMode && draftProfile.title ? (
+                {draftProfile.title ? (
                   <p className="chat-intro-sub">{draftProfile.title}</p>
                 ) : null}
               </div>
@@ -3129,7 +3140,11 @@ function HistoryNotice({
     { errorToast: false },
   );
   return (
-    <div className="chat-history-notice" data-surface="bubble" role="status">
+    <div
+      className="chat-history-notice lg-surface"
+      data-surface="bubble"
+      role="status"
+    >
       <span>{text}</span>
       {onRetry ? (
         <Button

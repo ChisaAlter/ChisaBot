@@ -632,7 +632,10 @@ function createLocalServerManager({
             proc.kill("SIGTERM");
           } catch {}
         }
-        const termDelay = Math.max(200, Math.floor(stopTimeoutMs * 0.6));
+        const termDelay = Math.min(
+          stopTimeoutMs,
+          Math.max(20, Math.floor(stopTimeoutMs * 0.6)),
+        );
         termTimer = setTimeout(() => {
           if (!done && proc.exitCode === null) {
             try {
@@ -640,7 +643,6 @@ function createLocalServerManager({
             } catch {}
           }
         }, termDelay);
-        termTimer.unref?.();
         killTimer = setTimeout(() => {
           if (!done && proc.exitCode === null) {
             try {
@@ -649,7 +651,6 @@ function createLocalServerManager({
           }
           finish();
         }, stopTimeoutMs);
-        killTimer.unref?.();
       });
     }
     activePort = 0;

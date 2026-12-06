@@ -1,5 +1,5 @@
 import { mutationOptions, type QueryClient } from "@tanstack/react-query";
-import { client } from "@/lib/client";
+import { type ClientRequestBody, client } from "@/lib/client";
 import { passwordKeys, type SignInRequest } from "./queries";
 
 const FALLBACK = "The sign-in could not be completed";
@@ -10,7 +10,7 @@ const invalidate = (queryClient: QueryClient) =>
 const path = (id: string, action: string) =>
   `/api/sign-in-requests/${encodeURIComponent(id)}/${action}`;
 
-async function post(id: string, action: string, body?: unknown) {
+async function post(id: string, action: string, body?: ClientRequestBody) {
   return (await client(path(id, action), {
     method: "POST",
     ...(body === undefined ? {} : { body }),

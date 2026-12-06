@@ -47,10 +47,6 @@ const ALLOWED: Record<string, Record<string, string>> = {
     "../../agent-computer/src/control":
       "BFS 形式化模型检验直接驱动真 createControl 与 canBotAct 对齐状态机",
   },
-  "server/tests/untrusted-content.test.ts": {
-    "../../app/src/lib/plugins/tool-result":
-      "信封格式双端各自声明（tool-result.ts 头注），靠这个测试对齐两份",
-  },
   "shared/reply-sources.test.ts": {
     "../server/src/generative-ui/render-ui":
       "验证 reply-sources 指引与 server 工具定义一致",

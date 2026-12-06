@@ -1,5 +1,5 @@
 import { queryOptions } from "@tanstack/react-query";
-import { tryClient } from "@/lib/client";
+import { type ClientRequestBody, tryClient } from "@/lib/client";
 
 /**
  * 设置 → 管理 → 账号（CB-040，DESIGN.md §65）：朋友账号与邀请链接。
@@ -37,7 +37,7 @@ export type AccountsState =
 
 async function call<T>(
   path: string,
-  init?: { method?: string; body?: unknown },
+  init?: { method?: string; body?: ClientRequestBody },
 ): Promise<T> {
   const response = await tryClient(path, {
     method: init?.method,

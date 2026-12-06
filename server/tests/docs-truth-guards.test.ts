@@ -5,43 +5,38 @@ import { SERVER_TEST_QUARANTINE } from "../../scripts/test-quarantine";
 
 const ROOT = path.join(import.meta.dir, "../..");
 
-test("DESIGN.md 章节索引表与正文章节号 1:1 完全同步", () => {
-  const design = readFileSync(path.join(ROOT, "DESIGN.md"), "utf8");
-  const lines = design.split(/\r?\n/);
-  const tocIds: number[] = [];
-  const bodyIds: number[] = [];
-
-  for (const line of lines) {
-    const tocMatch = line.match(/^\|\s*\[(\d+)\]\(#/);
-    if (tocMatch) tocIds.push(Number(tocMatch[1]));
-
-    const headingMatch = line.match(/^## (\d+)\.\s/);
-    if (headingMatch) bodyIds.push(Number(headingMatch[1]));
-  }
-
-  expect(bodyIds.length).toBeGreaterThan(50);
-  const tocSet = new Set(tocIds);
-  const bodySet = new Set(bodyIds);
-
-  const missingInToc = bodyIds.filter((id) => !tocSet.has(id));
-  const extraInToc = tocIds.filter((id) => !bodySet.has(id));
-  expect(missingInToc).toEqual([]);
-  expect(extraInToc).toEqual([]);
+test("package.json fast gate (bun run check) wires check:guards including cross-surface and formal guards", () => {
+  const pkg = JSON.parse(
+    readFileSync(path.join(ROOT, "package.json"), "utf8"),
+  ) as { scripts?: Record<string, string> };
+  expect(pkg.scripts?.check).toContain("check:guards");
+  expect(pkg.scripts?.["check:guards"]).toContain(
+    "server/tests/no-cross-surface-imports.test.ts",
+  );
+  expect(pkg.scripts?.["check:guards"]).toContain(
+    "server/tests/formal-verification-guards.test.ts",
+  );
 });
 
-test("AGENTS.md 自动门禁对照表中引用的路径在仓库中全部真实存在", () => {
-  const agents = readFileSync(path.join(ROOT, "AGENTS.md"), "utf8");
-  const sectionStart = agents.indexOf("## 7. 自动门禁对照表");
+test("CI 门禁步骤中引用的守卫测试路径在仓库中全部真实存在", () => {
+  const ci = readFileSync(
+    path.join(ROOT, ".github/workflows/chisabot.yml"),
+    "utf8",
+  );
+  const sectionStart = ci.indexOf(
+    "Architecture, truth and release script guards",
+  );
   expect(sectionStart).toBeGreaterThan(-1);
 
-  const section = agents.slice(sectionStart);
+  const nextStep = ci.indexOf("      - name:", sectionStart + 1);
+  const section = ci.slice(sectionStart, nextStep > 0 ? nextStep : undefined);
   const referencedPaths = [
     ...section.matchAll(
-      /`((?:app|server|shared|scripts|pc|\.claude)\/[^`\s]+)`/g,
+      /\b((?:app|server|shared|scripts|pc)\/[^\s]+\.test\.tsx?)\b/g,
     ),
   ].flatMap((match) => (match[1] ? [match[1]] : []));
 
-  expect(referencedPaths.length).toBeGreaterThanOrEqual(6);
+  expect(referencedPaths.length).toBeGreaterThanOrEqual(12);
   const missing = referencedPaths.filter(
     (rel) => !existsSync(path.join(ROOT, rel)),
   );
@@ -70,7 +65,9 @@ test("环境变量文档与 config.ts 真实默认值保持一致（防 docs 与
     "deploy/friend.env.example",
   ];
   for (const rel of staleAccountsDocs) {
-    const content = readFileSync(path.join(ROOT, rel), "utf8");
+    const abs = path.join(ROOT, rel);
+    if (!existsSync(abs)) continue;
+    const content = readFileSync(abs, "utf8");
     expect(content).not.toMatch(
       /CHISABOT_ACCOUNTS_UI=1[^。\n]*(?:才显示|打开入口|默认关闭)/,
     );

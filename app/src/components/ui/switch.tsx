@@ -2,6 +2,12 @@ import { Switch as SwitchPrimitive } from "@base-ui/react/switch";
 
 import { cn } from "@/lib/utils";
 
+/**
+ * 全站唯一液态凝胶开关（对齐 v9.3 `.lg-switch` 视觉与按压拉伸规范）：
+ * - `size="default"`：`44×24px` 胶囊轨道 + `18×18px` 拇指（按下凝胶拉伸至 `24px`，开启位移 `20px`）；
+ * - `size="sm"`：`36×20px` 紧凑胶囊轨道 + `14×14px` 拇指；
+ * - 完整保留 `@base-ui/react/switch` 的 `role="switch"`、`aria-checked`、`data-checked` 与键盘 `:focus-visible` 外环。
+ */
 function Switch({
   className,
   size = "default",
@@ -11,17 +17,17 @@ function Switch({
 }) {
   return (
     <SwitchPrimitive.Root
-      data-slot="switch"
-      data-size={size}
       className={cn(
-        "peer group/switch relative inline-flex shrink-0 items-center rounded-full border border-transparent transition-[background-color,border-color,box-shadow,transform] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] outline-none after:absolute after:-inset-x-3 after:-inset-y-2 active:scale-[0.97] focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 data-[size=default]:h-[18.4px] data-[size=default]:w-[32px] data-[size=sm]:h-[14px] data-[size=sm]:w-[24px] dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 data-checked:bg-primary data-unchecked:bg-input dark:data-unchecked:bg-input/80 data-disabled:cursor-not-allowed data-disabled:opacity-50 motion-reduce:active:scale-100",
+        "lg-switch peer group/switch relative inline-flex shrink-0 cursor-pointer items-center rounded-full border outline-none transition-[background-color,border-color,box-shadow] duration-200 ease-[var(--ease-out)] after:absolute after:-inset-x-3 after:-inset-y-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-line)] aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 data-[size=default]:h-[24px] data-[size=default]:w-[44px] data-[size=sm]:h-[20px] data-[size=sm]:w-[36px] dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 data-disabled:cursor-not-allowed data-disabled:opacity-50",
         className,
       )}
+      data-size={size}
+      data-slot="switch"
       {...props}
     >
       <SwitchPrimitive.Thumb
+        className="lg-switch-thumb pointer-events-none block rounded-full ring-0 motion-reduce:transition-none"
         data-slot="switch-thumb"
-        className="pointer-events-none block rounded-full bg-background ring-0 transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] group-active/switch:scale-95 group-data-[size=default]/switch:size-4 group-data-[size=sm]/switch:size-3 group-data-[size=default]/switch:data-checked:translate-x-[calc(100%-2px)] group-data-[size=sm]/switch:data-checked:translate-x-[calc(100%-2px)] dark:data-checked:bg-primary-foreground group-data-[size=default]/switch:data-unchecked:translate-x-0 group-data-[size=sm]/switch:data-unchecked:translate-x-0 dark:data-unchecked:bg-foreground motion-reduce:transition-none"
       />
     </SwitchPrimitive.Root>
   );

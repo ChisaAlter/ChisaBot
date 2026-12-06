@@ -26,7 +26,9 @@ import {
   waitFor,
 } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { PcEnvironmentPill } from "@/components/layout/account-menu";
+import { AccountDock } from "@/components/layout/account-menu";
+import { TaskCenterProvider } from "@/components/task-center/task-center-provider";
+import { ThemeProvider } from "@/components/theme-provider";
 import { UpdatesScreen } from "@/components/system-update/updates-screen";
 import { resetToastsForTest } from "@/components/ui/toast";
 import { authKeys } from "@/lib/auth/keys";
@@ -476,7 +478,7 @@ describe("ConnectionSettingsPage (/settings/connection)", () => {
       expect(view.getAllByText("云端 VPS · HTTPS").length).toBeGreaterThan(0);
     });
     expect(view.getAllByText("东京生产服").length).toBeGreaterThan(0);
-    expect(view.getByText(/https:\/\/bot\.example\.com/)).toBeTruthy();
+    expect(view.getByText("服务器地址 https://bot.example.com")).toBeTruthy();
 
     fireEvent.click(view.getByRole("button", { name: "一键部署新 VPS" }));
     await waitFor(() => {
@@ -855,14 +857,8 @@ describe("ConnectionSettingsPage (/settings/connection)", () => {
   });
 });
 
-describe("PcEnvironmentPill in sidebar footer", () => {
-  test("renders compact pill linking to /settings/connection only when deploymentKind is present", async () => {
-    const browserView = await renderInRouter(<PcEnvironmentPill />, {
-      initialPath: "/pill-host",
-    });
-    expect(browserView.queryByTestId("pc-env-pill")).toBeNull();
-    cleanup();
-
+describe("Sidebar AccountDock stays clean without environment pill row", () => {
+  test("does not render pc-env-pill in sidebar footer even when desktop deploymentKind is present", async () => {
     const { bridge } = createBridgeMock({
       state: basePcState({
         activeProfileId: "local",
@@ -872,38 +868,16 @@ describe("PcEnvironmentPill in sidebar footer", () => {
     });
     window.chisabotPC = bridge;
 
-    const localView = await renderInRouter(<PcEnvironmentPill />, {
-      initialPath: "/pill-host",
-    });
-    await waitFor(() => {
-      const pill = localView.getByTestId("pc-env-pill");
-      expect(pill.textContent).toContain("本地模式");
-      expect(pill.getAttribute("href")).toBe("/settings/connection");
-    });
-    cleanup();
-
-    const { bridge: sshBridge } = createBridgeMock({
-      state: basePcState({
-        activeProfileId: "vps:tokyo",
-        deploymentKind: "cloud-ssh",
-        profileName: "东京 SSH 节点",
-        sshTunnel: {
-          state: "connected",
-          host: "203.0.113.5",
-          localPort: 19431,
-        },
-      }),
-    });
-    window.chisabotPC = sshBridge;
-
-    const sshView = await renderInRouter(<PcEnvironmentPill />, {
-      initialPath: "/pill-host",
-    });
-    await waitFor(() => {
-      const pill = sshView.getByTestId("pc-env-pill");
-      expect(pill.textContent).toContain("东京 SSH 节点");
-      expect(pill.getAttribute("href")).toBe("/settings/connection");
-    });
+    const dockView = await renderInRouter(
+      <ThemeProvider>
+        <TaskCenterProvider>
+          <AccountDock />
+        </TaskCenterProvider>
+      </ThemeProvider>,
+      { initialPath: "/pill-host" },
+    );
+    expect(dockView.getByTestId("sidebar-account-dock")).toBeTruthy();
+    expect(dockView.queryByTestId("pc-env-pill")).toBeNull();
   });
 });
 

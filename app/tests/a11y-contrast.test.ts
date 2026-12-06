@@ -155,9 +155,9 @@ describe("侧栏小字与字母头像令牌化及全矩阵 ≥ 4.5:1", () => {
     for (const scheme of SCHEMES) {
       test(`${themeId} / ${scheme}：侧栏分组标题、副标题（含悬停/选中行）与头像字母 ≥ 4.5:1`, () => {
         const avatarFg = tokenColor(themeId, scheme, "--avatar-ink");
-        expect(contrastRange(avatarFg, avatarStops()).min).toBeGreaterThanOrEqual(
-          AA,
-        );
+        expect(
+          contrastRange(avatarFg, avatarStops(themeId, scheme)).min,
+        ).toBeGreaterThanOrEqual(AA);
 
         const secMainFg = tokenColor(themeId, scheme, "--side-sec-main-ink");
         const subFg = tokenColor(themeId, scheme, "--side-sub-ink");

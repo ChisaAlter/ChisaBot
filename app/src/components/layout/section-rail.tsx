@@ -2,6 +2,7 @@ import {
   IconArrowRight,
   IconChevronRight,
   IconExternalLink,
+  IconLayoutSidebarLeftExpand,
 } from "@tabler/icons-react";
 import {
   Link,
@@ -10,11 +11,24 @@ import {
   useRouterState,
 } from "@tanstack/react-router";
 import type * as React from "react";
-import { memo, useCallback, useRef, useState } from "react";
-import { AccountDock } from "@/components/layout/account-menu";
+import {
+  memo,
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import {
+  AccountDock,
+  AccountMenu,
+  computeMiniTipPos,
+  MiniTipPortal,
+  type MiniTipState,
+} from "@/components/layout/account-menu";
 import { BrandMark } from "@/components/layout/brand-mark";
+import { ROSTER_ID } from "@/components/layout/glass-topbar";
 import { RosterToggle } from "@/components/layout/roster-toggle";
-import { SidebarIsland } from "@/components/layout/sidebar-island";
+import { GlassLens } from "@/components/ui/liquid-glass";
 import { SmoothCollapse } from "@/components/ui/motion-primitives";
 import {
   Sidebar,
@@ -24,11 +38,10 @@ import {
   useOptionalSidebar,
 } from "@/components/ui/sidebar";
 import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
-import { useExternalConnection } from "@/hooks";
+  useExternalConnection,
+  useResizeObserver,
+  useWindowEvent,
+} from "@/hooks";
 import { scrollIntoViewWithinAsync } from "@/lib/scroll-within";
 import { cn } from "@/lib/utils";
 import "./mini-rail.css";
@@ -123,7 +136,6 @@ export function SectionRail({
   );
   const scrollRef = useRef<HTMLDivElement>(null);
   const cardRef = useRef<HTMLElement>(null);
-  const router = useRouter();
   // 当前页那一行在可视区外（矮屏、组都展开着）时，打开设置先把它滚进来。
   useExternalConnection(pathname || "/", () => {
     // 只滚左栏自己（§98.5）：原生 scrollIntoView 会连藏在下面的聊天一起挪。
@@ -134,74 +146,21 @@ export function SectionRail({
   });
 
   if (collapsed) {
+    const allItems = groups.flatMap((group) => group.items);
     return (
       <Sidebar collapsible="icon" variant="floating" {...props}>
-        <SidebarIsland
-          actions={
-            footerLink ? (
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <Link
-                      aria-label={footerLink.label}
-                      className="glass-mini-act"
-                      onPointerDown={() =>
-                        void router
-                          .preloadRoute({
-                            to: footerLink.to,
-                            search: footerLink.search as never,
-                          } as never)
-                          .catch(() => undefined)
-                      }
-                      search={footerLink.search as never}
-                      to={footerLink.to}
-                    />
-                  }
-                >
-                  <footerLink.icon className="size-[18px]" />
-                </TooltipTrigger>
-                <TooltipContent side="bottom" sideOffset={8}>
-                  {footerLink.label}
-                </TooltipContent>
-              </Tooltip>
-            ) : undefined
-          }
+        <SectionMiniRail
           ariaLabel={ariaLabel}
-          peekContent={({ closePeek }) => (
-            <>
-              {groups.map((group, gi) => (
-                <div
-                  className={cn("rail-group", gi > 0 && "mt-2")}
-                  key={group.label ?? gi}
-                >
-                  {group.label ? (
-                    <div className="glass-sec">
-                      <span>{group.label}</span>
-                    </div>
-                  ) : null}
-                  <div className="rail-list">
-                    {group.items.map((item) => (
-                      <NavRow
-                        item={item}
-                        key={item.title}
-                        onSelect={closePeek}
-                      />
-                    ))}
-                  </div>
-                </div>
-              ))}
-              <RailFooter link={footerLink} onSelect={closePeek} />
-            </>
-          )}
-          peekTitle={title}
-          peekTriggerContent={
-            <span className="glass-mini-peek-name">{title}</span>
-          }
+          footerLink={footerLink}
+          items={allItems}
+          pathname={pathname}
           scope={scope}
         />
       </Sidebar>
     );
   }
+
+  const isMobileDrawer = Boolean(sidebar?.isMobile);
 
   return (
     <Sidebar collapsible="icon" variant="floating" {...props}>
@@ -211,16 +170,18 @@ export function SectionRail({
       >
         <nav
           aria-label={ariaLabel}
-          className="glass-card glass-side-card min-h-0 flex-1"
-          data-surface="panel"
+          className="glass-card glass-side-card a-sidebar-card min-h-0 flex-1"
+          data-surface={isMobileDrawer ? "panel" : "bare"}
           ref={cardRef}
         >
-          <div className="side-brand-head">
-            <span className="glass-brand">
-              <BrandMark />
-            </span>
-            <RosterToggle scope={scope} />
-          </div>
+          {isMobileDrawer ? (
+            <div className="side-brand-head">
+              <span className="glass-brand">
+                <BrandMark />
+              </span>
+              <RosterToggle scope={scope} />
+            </div>
+          ) : null}
           {/* DESIGN-v3 §6.1：没有「返回应用」胶囊（顶栏主导航就是回去的路），卡片顶部是区域名。 */}
           <div className="rail-title">{title}</div>
           {header}
@@ -425,6 +386,214 @@ const RailFooter = memo(function RailFooter({
     </div>
   );
 });
+
+/** 设置/管理收起态 B 方案 58px 纵轴对齐水晶微轨（与聊天微轨统一几何与 GlassLens 透镜轨道）。 */
+function SectionMiniRail({
+  ariaLabel,
+  items,
+  pathname,
+  scope,
+  footerLink,
+}: {
+  ariaLabel: string;
+  items: RailItem[];
+  pathname: string;
+  scope: "settings" | "admin";
+  footerLink?: {
+    label: string;
+    to: string;
+    search?: Record<string, unknown>;
+    icon: React.ComponentType<{ className?: string }>;
+  };
+}) {
+  const sidebar = useOptionalSidebar();
+  const router = useRouter();
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const itemRefs = useRef<Map<string, HTMLAnchorElement>>(new Map());
+  const hasMeasuredRef = useRef(false);
+
+  const activeTitle =
+    items.find((item) => {
+      const to = item.linkOptions?.to;
+      if (typeof to !== "string") return false;
+      return item.exact
+        ? pathname === to
+        : pathname === to || pathname.startsWith(`${to}/`);
+    })?.title ?? null;
+
+  const prevActiveRef = useRef<string | null>(activeTitle);
+  const [lens, setLens] = useState<{
+    offset: number;
+    ready: boolean;
+    animate: boolean;
+  }>({ offset: 0, ready: false, animate: false });
+  const [tip, setTip] = useState<MiniTipState | null>(null);
+
+  const showTip = useCallback((el: HTMLElement, text: string) => {
+    const pos = computeMiniTipPos(el.getBoundingClientRect());
+    setTip({ text, ...pos });
+  }, []);
+  const hideTip = useCallback(() => setTip(null), []);
+
+  const measureLens = useCallback(
+    (animate: boolean) => {
+      const activeEl = activeTitle
+        ? itemRefs.current.get(activeTitle)
+        : undefined;
+      if (!activeEl) {
+        setLens((prev) =>
+          prev.ready ? { ...prev, ready: false, animate: false } : prev,
+        );
+        return;
+      }
+      const nextOffset = Math.max(0, activeEl.offsetTop - 3);
+      setLens((prev) =>
+        prev.ready && prev.offset === nextOffset && prev.animate === animate
+          ? prev
+          : { offset: nextOffset, ready: true, animate },
+      );
+    },
+    [activeTitle],
+  );
+
+  useLayoutEffect(() => {
+    const changed = prevActiveRef.current !== activeTitle;
+    prevActiveRef.current = activeTitle;
+    measureLens(hasMeasuredRef.current && changed);
+    hasMeasuredRef.current = true;
+  }, [activeTitle, measureLens]);
+
+  useResizeObserver(trackRef, () => measureLens(false));
+  useWindowEvent("resize", () => measureLens(false));
+
+  const expandLabel = scope === "admin" ? "展开管理导航" : "展开设置分区";
+
+  return (
+    <nav
+      aria-label={ariaLabel}
+      className="a-mini-rail mini-rail glass-mini-rail"
+      id="chisabot-bot-list"
+    >
+      <div className="mini-tool-group">
+        <button
+          aria-controls={ROSTER_ID}
+          aria-expanded={false}
+          aria-label={expandLabel}
+          className="mini-tool-btn"
+          onBlur={hideTip}
+          onClick={() => {
+            hideTip();
+            sidebar?.toggleSidebar();
+          }}
+          onFocus={(event) => showTip(event.currentTarget, "展开左栏")}
+          onPointerEnter={(event) => showTip(event.currentTarget, "展开左栏")}
+          onPointerLeave={hideTip}
+          type="button"
+        >
+          <IconLayoutSidebarLeftExpand aria-hidden className="size-[15px]" />
+        </button>
+        {footerLink ? (
+          <Link
+            aria-label={footerLink.label}
+            className="mini-tool-btn"
+            onBlur={hideTip}
+            onClick={hideTip}
+            onFocus={(event) => showTip(event.currentTarget, footerLink.label)}
+            onPointerDown={() =>
+              void router
+                .preloadRoute({
+                  to: footerLink.to,
+                  search: footerLink.search as never,
+                } as never)
+                .catch(() => undefined)
+            }
+            onPointerEnter={(event) =>
+              showTip(event.currentTarget, footerLink.label)
+            }
+            onPointerLeave={hideTip}
+            search={footerLink.search as never}
+            to={footerLink.to}
+          >
+            <footerLink.icon className="size-[15px]" />
+          </Link>
+        ) : null}
+      </div>
+
+      <div aria-hidden className="mini-divider" />
+
+      <div className="mini-rail-list" onScroll={hideTip}>
+        <div className="mini-bot-track" ref={trackRef}>
+          <GlassLens
+            animate={lens.animate}
+            className="mini-lens"
+            offset={lens.offset}
+            orientation="vertical"
+            visible={lens.ready}
+          />
+          {items.map((item) => {
+            const setItemRef = (el: HTMLAnchorElement | null) => {
+              if (el) itemRefs.current.set(item.title, el);
+              else itemRefs.current.delete(item.title);
+            };
+            const isActive = item.title === activeTitle;
+            return item.href ? (
+              <a
+                aria-label={item.title}
+                className="mini-bot mini-rail-bot glass-mini-bot"
+                href={item.href}
+                key={item.title}
+                onBlur={hideTip}
+                onClick={hideTip}
+                onFocus={(event) => showTip(event.currentTarget, item.title)}
+                onPointerEnter={(event) =>
+                  showTip(event.currentTarget, item.title)
+                }
+                onPointerLeave={hideTip}
+                ref={setItemRef}
+                rel="noopener noreferrer"
+                target="_blank"
+              >
+                <item.icon className="size-[17px]" />
+              </a>
+            ) : (
+              <Link
+                key={item.title}
+                {...item.linkOptions}
+                activeOptions={{ exact: item.exact ?? false }}
+                activeProps={{ className: "on is-on" }}
+                aria-label={item.title}
+                className={cn(
+                  "mini-bot mini-rail-bot glass-mini-bot",
+                  isActive && "on is-on",
+                )}
+                onBlur={hideTip}
+                onClick={hideTip}
+                onFocus={(event) => showTip(event.currentTarget, item.title)}
+                onPointerDown={() =>
+                  void router
+                    .preloadRoute(item.linkOptions as never)
+                    .catch(() => {})
+                }
+                onPointerEnter={(event) =>
+                  showTip(event.currentTarget, item.title)
+                }
+                onPointerLeave={hideTip}
+                ref={setItemRef}
+              >
+                <item.icon className="size-[17px]" />
+              </Link>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="mini-rail-foot">
+        <AccountMenu compact />
+      </div>
+      <MiniTipPortal tip={tip} />
+    </nav>
+  );
+}
 
 /** 行是否（部分）在滚动容器的可视区之外。 */
 export function rowOutOfView(row: HTMLElement, box: HTMLElement): boolean {

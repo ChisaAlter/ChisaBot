@@ -42,9 +42,14 @@ describe("1) 重型液态玻璃 SVG 透镜与 JS 光栅采样已彻底下线", (
     expect(existsSync(path.join(srcDir, "lib/sky-snapshot.ts"))).toBe(false);
   });
 
-  test("app/src 全目录无 liquid-glass / sky-snapshot / data-lg-lens / data-lg-ink 等历史残留", () => {
+  test("app/src 全目录无旧 liquid-glass / sky-snapshot / data-lg-lens / data-lg-ink 残留，且 feDisplacementMap 严格收口于 vaso-optics.tsx", () => {
     const files = listSourceFiles(srcDir);
-    const forbidden: Array<{ name: string; pattern: RegExp }> = [
+    const VASO_ALLOWED_FILE = "components/ui/vaso-optics.tsx";
+    const forbidden: Array<{
+      name: string;
+      pattern: RegExp;
+      allowFile?: string;
+    }> = [
       { name: "liquid-glass import", pattern: /lib\/liquid-glass/ },
       { name: "sky-snapshot import", pattern: /lib\/sky-snapshot/ },
       { name: "installLiquidGlass", pattern: /\binstallLiquidGlass\b/ },
@@ -56,14 +61,19 @@ describe("1) 重型液态玻璃 SVG 透镜与 JS 光栅采样已彻底下线", (
       { name: "--lg-lens-url", pattern: /--lg-lens-url/ },
       { name: "--lg-aa-boost", pattern: /--lg-aa-boost/ },
       { name: "--lg-density-k", pattern: /--lg-density-k/ },
-      { name: "feDisplacementMap", pattern: /feDisplacementMap/ },
+      {
+        name: "feDisplacementMap",
+        pattern: /feDisplacementMap/,
+        allowFile: VASO_ALLOWED_FILE,
+      },
     ];
 
     const hits: string[] = [];
     for (const file of files) {
       const rel = path.relative(srcDir, file).replace(/\\/g, "/");
       const content = stripComments(readFileSync(file, "utf8"));
-      for (const { name, pattern } of forbidden) {
+      for (const { name, pattern, allowFile } of forbidden) {
+        if (allowFile === rel) continue;
         if (pattern.test(content)) {
           hits.push(`${rel}: ${name}`);
         }

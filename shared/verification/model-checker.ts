@@ -50,6 +50,10 @@ export interface ModelCheckResult<S> {
   ok: boolean;
   exploredStates: number;
   exploredTransitions: number;
+  /** Count of how many times each declared transition fired during exploration. */
+  firedTransitions: Record<string, number>;
+  /** Declared transition names whose guard never fired (detects dead model branches). */
+  deadTransitions: string[];
   counterexample?: Counterexample<S>;
 }
 
@@ -111,11 +115,22 @@ export function exploreModel<S>(
   const visited = new Set<string>([model.canonicalize(initState)]);
 
   const initFailure = checkStateInvariants(model.invariants, initState);
+  const firedTransitions: Record<string, number> = {};
+  for (const transition of model.transitions) {
+    firedTransitions[transition.name] = 0;
+  }
+  const deadList = (): string[] =>
+    model.transitions
+      .filter((t) => (firedTransitions[t.name] ?? 0) === 0)
+      .map((t) => t.name);
+
   if (initFailure) {
     return {
       ok: false,
       exploredStates: 1,
       exploredTransitions: 0,
+      firedTransitions,
+      deadTransitions: deadList(),
       counterexample: {
         kind: "invariant",
         failedInvariant: initFailure.failedInvariant,
@@ -146,6 +161,8 @@ export function exploreModel<S>(
       if (!transition?.guard(currentState)) continue;
       enabledCount++;
       exploredTransitions++;
+      firedTransitions[transition.name] =
+        (firedTransitions[transition.name] ?? 0) + 1;
 
       const nextState = transition.apply(currentState);
       const failure = checkStateInvariants(invariants, nextState);
@@ -155,6 +172,8 @@ export function exploreModel<S>(
           exploredStates:
             visited.size + (visited.has(model.canonicalize(nextState)) ? 0 : 1),
           exploredTransitions,
+          firedTransitions,
+          deadTransitions: deadList(),
           counterexample: {
             kind: "invariant",
             failedInvariant: failure.failedInvariant,
@@ -172,6 +191,8 @@ export function exploreModel<S>(
           ok: false,
           exploredStates: visited.size,
           exploredTransitions,
+          firedTransitions,
+          deadTransitions: deadList(),
           counterexample: {
             kind: "state_limit",
             detail: `可达状态数超过上限 ${maxStates}`,
@@ -196,6 +217,8 @@ export function exploreModel<S>(
         ok: false,
         exploredStates: visited.size,
         exploredTransitions,
+        firedTransitions,
+        deadTransitions: deadList(),
         counterexample: {
           kind: "deadlock",
           detail: "状态机在非终止状态下没有任何可执行迁移动作（死锁）",
@@ -209,6 +232,8 @@ export function exploreModel<S>(
     ok: true,
     exploredStates: visited.size,
     exploredTransitions,
+    firedTransitions,
+    deadTransitions: deadList(),
   };
 }
 

@@ -3,7 +3,6 @@ import {
   IconDeviceDesktop,
   IconLayoutGrid,
   IconLayoutSidebarRightCollapse,
-  IconLayoutSidebarRightExpand,
   IconPlus,
   IconRefresh,
 } from "@tabler/icons-react";
@@ -30,7 +29,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { lazyPart } from "@/components/ui/lazy-part";
-import { useSegmentedKeys } from "@/components/ui/segmented";
+import { type GlassTabItem, GlassTabs } from "@/components/ui/liquid-glass";
 import {
   Sheet,
   SheetContent,
@@ -88,9 +87,9 @@ import {
 const WIDTH_KEY = "chisabot-panel-rail-width";
 const MIN_WIDTH = 320;
 const MAX_WIDTH = 600;
-const DEFAULT_WIDTH = 380;
-/** 常驻栏两侧的内边距合计：卡片宽度 = 栏宽 − 它（拖动期两格一起写）。 */
-const CARD_INSET = 24;
+const DEFAULT_WIDTH = 356;
+/** 方案 A 连体窗格：常驻右栏无外圈浮动留边，卡片宽度即栏宽。 */
+const CARD_INSET = 0;
 const PANEL_CARD_CLASS =
   "glass-card glass-rail-inner rail-card flex h-full min-h-0 flex-col";
 
@@ -293,10 +292,9 @@ export function PanelRail({ className }: { className?: string }) {
     },
     [],
   );
-  // 窄窗口（< 1280px）且右栏可见时全程保持 body[data-has-narrow-rail]：以前绑在条件渲染的 .rail-tab.is-narrow 上，
-  // 开关面板抽屉会反复卸载/重挂该属性，改写 [data-testid="chat-transcript"] 的 padding-right，
-  // 抑制浏览器 overflow-anchor 并触发整列重折行与回跳下滑。精简模式或设置页（!onScreen）下移除，保持消息列居中对称。
-  usePresenceFlag("has-narrow-rail", "body", !wide && onScreen);
+  // 方案 A v6：窄窗口与小窗均由顶栏唯一工作台钮（◨）开合抽屉，不再挂右边缘突出 .rail-tab 把手，
+  // 也不再对消息列与输入框施加 body[data-has-narrow-rail] 右偏挤压，保持严格居中对称。
+  usePresenceFlag("has-narrow-rail", "body", false);
   // 谁打开的抽屉：关掉后把焦点还给它。右边缘把手打开时它自己已被卸载，这里会是 null，回落到把手。
   const sheetOpener = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
@@ -425,172 +423,103 @@ export function PanelRail({ className }: { className?: string }) {
   );
 
   if (!wide) {
-    // 窄窗口（< 1280px）：没有右侧栏的位置，面板改成右边缘把手 + 滑出的抽屉，未展开时显示入口。
+    // 窄窗口（< 1280px）：工作台切换为侧滑抽屉，入口统一收口到顶栏 ◨ 按钮，不再渲染右缘突出把手。
     return (
-      <>
-        {sheetOpen ? null : (
-          <PanelRailHandle
-            className="rail-tab is-narrow"
-            controlsId="chisabot-panel-sheet"
-            label="打开面板"
-            onOpen={() => openPanelSheet("user")}
-          />
-        )}
-        <Sheet
-          onOpenChange={(next) =>
-            next ? openPanelSheet("user") : closeSheet("user")
-          }
-          open={sheetOpen && onScreen}
+      <Sheet
+        onOpenChange={(next) =>
+          next ? openPanelSheet("user") : closeSheet("user")
+        }
+        open={sheetOpen && onScreen}
+      >
+        <SheetContent
+          className={cn(PANEL_CARD_CLASS, "rail-sheet lg-surface")}
+          id="chisabot-panel-sheet"
+          finalFocus={sheetFinalFocus}
+          initialFocus={panelSheetInitialFocus}
+          showCloseButton={false}
+          side="right"
+          style={{ width: cardWidth }}
         >
-          <SheetContent
-            className={cn(PANEL_CARD_CLASS, "rail-sheet")}
-            id="chisabot-panel-sheet"
-            finalFocus={sheetFinalFocus}
-            initialFocus={panelSheetInitialFocus}
-            showCloseButton={false}
-            side="right"
-            style={{ width: cardWidth }}
-          >
-            <SheetTitle className="sr-only">
-              {computerOn ? "计算机" : "自定义面板"}
-            </SheetTitle>
-            <SheetDescription className="sr-only">
-              {"当前机器人的自定义面板和计算机"}
-            </SheetDescription>
-            {panelBody}
-          </SheetContent>
-        </Sheet>
-      </>
+          <SheetTitle className="sr-only">
+            {computerOn ? "计算机" : "自定义面板"}
+          </SheetTitle>
+          <SheetDescription className="sr-only">
+            {"当前机器人的自定义面板和计算机"}
+          </SheetDescription>
+          {panelBody}
+        </SheetContent>
+      </Sheet>
     );
   }
 
   const keepLayoutBox = open || railMotion === "closing";
 
   return (
-    <>
-      {!open ? (
-        <PanelRailHandle
-          className="rail-tab hidden xl:flex"
-          controlsId="chisabot-panel-rail"
-          keys={PANEL_RAIL_HOTKEY_LABEL}
-          label="展开面板"
-          onOpen={() => setPanelRailOpen(true)}
-        />
+    <aside
+      aria-hidden={open ? undefined : true}
+      aria-label={"自定义面板栏"}
+      className={cn(
+        "glass-rail a-rail relative hidden h-full min-h-0 shrink-0 flex-col xl:flex",
+        dragging && "select-none is-dragging",
+        !open && "is-collapsed",
+        className,
+      )}
+      data-rail-motion={railMotion !== "idle" ? railMotion : undefined}
+      data-state={open ? "expanded" : "collapsed"}
+      id="chisabot-panel-rail"
+      inert={!open}
+      ref={railRef}
+      style={
+        keepLayoutBox
+          ? { width }
+          : { width: 0, paddingLeft: 0, paddingRight: 0 }
+      }
+    >
+      {/* biome-ignore lint/a11y/useSemanticElements: a draggable splitter has no native element. */}
+      <div
+        aria-label={"拖动调整面板栏宽度"}
+        aria-orientation="vertical"
+        aria-valuemax={MAX_WIDTH}
+        aria-valuemin={MIN_WIDTH}
+        aria-valuenow={width}
+        className={cn("glass-rail-handle", dragging && "is-dragging")}
+        onDoubleClick={() => {
+          setWidth(DEFAULT_WIDTH);
+          keepWidth(DEFAULT_WIDTH);
+        }}
+        onKeyDown={(event) => {
+          if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+          const next = Math.min(
+            MAX_WIDTH,
+            Math.max(
+              MIN_WIDTH,
+              width + (event.key === "ArrowLeft" ? 20 : -20),
+            ),
+          );
+          setWidth(next);
+          keepWidth(next);
+        }}
+        onPointerCancel={onPointerUp}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        role="separator"
+        tabIndex={0}
+      />
+      {dragging ? (
+        <div className="fixed inset-0 z-40 cursor-col-resize" />
       ) : null}
-      <aside
-        aria-hidden={open ? undefined : true}
-        aria-label={"自定义面板栏"}
-        className={cn(
-          "glass-rail relative hidden h-full min-h-0 shrink-0 flex-col pr-4 pb-4 pl-2 xl:flex",
-          dragging && "select-none is-dragging",
-          !open && "is-collapsed",
-          className,
-        )}
-        data-rail-motion={railMotion !== "idle" ? railMotion : undefined}
-        data-state={open ? "expanded" : "collapsed"}
-        id="chisabot-panel-rail"
-        inert={!open}
-        ref={railRef}
-        style={
-          keepLayoutBox
-            ? { width }
-            : { width: 0, paddingLeft: 0, paddingRight: 0 }
-        }
+      {/* 方案 A 连体窗格：右栏直接归属于外层单体玻璃壳，无二次 blur 叠层，靠细分隔线与底色梯度区分层次。 */}
+      <section
+        className={PANEL_CARD_CLASS}
+        data-surface="bare"
+        onAnimationEnd={handleCardAnimationEnd}
+        ref={cardRef}
+        style={{ width: cardWidth }}
       >
-        {/* biome-ignore lint/a11y/useSemanticElements: a draggable splitter has no native element. */}
-        <div
-          aria-label={"拖动调整面板栏宽度"}
-          aria-orientation="vertical"
-          aria-valuemax={MAX_WIDTH}
-          aria-valuemin={MIN_WIDTH}
-          aria-valuenow={width}
-          className={cn("glass-rail-handle", dragging && "is-dragging")}
-          onDoubleClick={() => {
-            setWidth(DEFAULT_WIDTH);
-            keepWidth(DEFAULT_WIDTH);
-          }}
-          onKeyDown={(event) => {
-            if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-            const next = Math.min(
-              MAX_WIDTH,
-              Math.max(
-                MIN_WIDTH,
-                width + (event.key === "ArrowLeft" ? 20 : -20),
-              ),
-            );
-            setWidth(next);
-            keepWidth(next);
-          }}
-          onPointerCancel={onPointerUp}
-          onPointerDown={onPointerDown}
-          onPointerMove={onPointerMove}
-          onPointerUp={onPointerUp}
-          role="separator"
-          tabIndex={0}
-        />
-        {dragging ? (
-          <div className="fixed inset-0 z-40 cursor-col-resize" />
-        ) : null}
-        {/* DESIGN-v4：面板栏是一张独立的玻璃卡；标题和收起在卡片自己的头部里。 */}
-        <section
-          className={PANEL_CARD_CLASS}
-          data-surface="panel"
-          onAnimationEnd={handleCardAnimationEnd}
-          ref={cardRef}
-          style={{ width: cardWidth }}
-        >
-          {wideBodyReady ? panelBody : null}
-        </section>
-      </aside>
-    </>
-  );
-}
-
-/**
- * 面板卡收起后留在右边缘的小把手（宽屏常驻把手与窄屏抽屉把手共用）：
- * 仅在收起时挂载，且仅被动读取缓存角标，绝不在折叠态或隐藏态启动后台轮询。
- */
-function PanelRailHandle({
-  controlsId,
-  keys,
-  label,
-  className,
-  onOpen,
-}: {
-  controlsId: string;
-  keys?: string;
-  label: string;
-  className: string;
-  onOpen: () => void;
-}) {
-  const summary = useRailTasksSummary(false);
-  const count = summary.badgeCount;
-  const tone = summary.approvalCount > 0 ? "warning" : "info";
-  return (
-    <ToggleTip keys={keys} label={label} side="left">
-      <button
-        aria-controls={controlsId}
-        aria-expanded={false}
-        aria-label={label}
-        className={className}
-        data-surface="control"
-        onClick={onOpen}
-        type="button"
-      >
-        <IconLayoutSidebarRightExpand className="size-4" />
-        <span className="rail-tab-t">{"面板"}</span>
-        {count > 0 ? (
-          <span
-            aria-label={`${count} 项待处理`}
-            className="rail-tabs-count rail-handle-count"
-            data-tone={tone}
-            role="img"
-          >
-            {count > 99 ? "99+" : count}
-          </span>
-        ) : null}
-      </button>
-    </ToggleTip>
+        {wideBodyReady ? panelBody : null}
+      </section>
+    </aside>
   );
 }
 
@@ -727,12 +656,14 @@ const PanelRailBody = memo(function PanelRailBody({
         />
         <div className="rail-head-actions">
           {tab === "panels" && botId ? (
-            <RailAddPanelMenu
-              drawer={drawer}
-              onCloseDrawer={drawer ? onCollapse : undefined}
-            />
+            <>
+              <RailAddPanelMenu
+                drawer={drawer}
+                onCloseDrawer={drawer ? onCollapse : undefined}
+              />
+              <span aria-hidden className="rail-head-div" />
+            </>
           ) : null}
-          <span aria-hidden className="rail-head-div" />
           <ToggleTip
             keys={showHotkey ? PANEL_RAIL_HOTKEY_LABEL : undefined}
             label={drawer ? "关闭面板" : "收起右栏"}
@@ -809,7 +740,10 @@ const PanelRailBody = memo(function PanelRailBody({
                 />
               ) : null}
               {liveList.isSuccess && (liveList.data?.length ?? 0) === 0 ? (
-                <div className="rail-empty flex flex-col items-center gap-3">
+                <div
+                  className="rail-empty lg-card lg-surface flex flex-col items-center gap-3"
+                  data-surface="panel"
+                >
                   <span aria-hidden className="rail-empty-emblem">
                     <IconLayoutGrid className="size-5" stroke={1.65} />
                   </span>
@@ -908,7 +842,7 @@ export function panelSheetFinalFocus(
 
 type RailTab = "panels" | "tasks" | "computer";
 
-/** 右栏顶部的「面板 | 任务 | 计算机」分段切换（sg-segmented，与设置页同一套）。 */
+/** 右栏顶部的「面板 | 任务 | 计算机」分段切换（v9.3 GlassTabs + GlassLens 弹性滑动折射透镜）。 */
 function RailSwitch({
   tab,
   canComputer,
@@ -926,15 +860,6 @@ function RailSwitch({
   tasksCount?: number;
   tasksCountTone?: "warning" | "info";
 }) {
-  const values: readonly RailTab[] = canComputer
-    ? ["panels", "tasks", "computer"]
-    : ["panels", "tasks"];
-  // 键盘约定走共用的 `useSegmentedKeys`（2026-10-20）：以前这里手写了一份，方向键换了项但焦点留在原处。
-  const keys = useSegmentedKeys<RailTab>({
-    value: tab,
-    values,
-    onChange,
-  });
   const item = (
     value: RailTab,
     label: string,
@@ -942,63 +867,59 @@ function RailSwitch({
     dot?: boolean,
     count?: number,
     countTone: "warning" | "info" = "warning",
-  ) => (
-    // biome-ignore lint/a11y/useSemanticElements: 自绘 ARIA 控件（分段 / 分组 / 列表），样式与 roving-tabindex 键盘约定见 ui/segmented.tsx，原生元素换不了
-    <button
-      aria-checked={tab === value}
-      className="sg-segmented-item rail-tabs-item"
-      data-testid={`rail-tab-${value}`}
-      onClick={() => onChange(value)}
-      role="radio"
-      tabIndex={keys.itemTabIndex(value)}
-      type="button"
-    >
-      {icon}
-      {label}
-      {count !== undefined && count > 0 ? (
-        <span
-          aria-label={`${count} 项待处理`}
-          className="rail-tabs-count"
-          data-tone={countTone}
-          role="img"
-        >
-          {count > 99 ? "99+" : count}
-        </span>
-      ) : dot ? (
-        <span aria-label={"需要你"} className="rail-tabs-dot" role="img" />
-      ) : null}
-    </button>
-  );
+  ): GlassTabItem<RailTab> => ({
+    value,
+    testId: `rail-tab-${value}`,
+    label: (
+      <>
+        {icon}
+        <span>{label}</span>
+        {count !== undefined && count > 0 ? (
+          <span
+            aria-label={`${count} 项待处理`}
+            className="rail-tabs-count"
+            data-tone={countTone}
+            role="img"
+          >
+            {count > 99 ? "99+" : count}
+          </span>
+        ) : dot ? (
+          <span aria-label={"需要你"} className="rail-tabs-dot" role="img" />
+        ) : null}
+      </>
+    ),
+  });
+
   return (
-    <div
-      aria-label={"右栏内容"}
-      className="sg-segmented rail-tabs"
-      data-count={values.length}
-      data-surface="inset"
-      data-tab={tab}
-      {...keys.groupProps}
-      ref={keys.groupRef}
-      role="radiogroup"
-    >
-      <span aria-hidden className="rail-tabs-thumb" />
-      {item("panels", "面板", <IconLayoutGrid className="size-[15px]" />)}
-      {item(
+    <GlassTabs<RailTab>
+      ariaLabel={"右栏内容"}
+      className="rail-tabs"
+      items={[
+        item("panels", "面板", <IconLayoutGrid className="size-[15px]" />),
+        item(
         "tasks",
         "任务",
-        <IconChecklist className="size-[15px]" />,
-        tasksNeedsYou,
-        tab === "tasks" ? undefined : tasksCount,
-        tasksCountTone,
-      )}
-      {canComputer
-        ? item(
-            "computer",
-            "计算机",
-            <IconDeviceDesktop className="size-[15px]" />,
-            needsYou,
-          )
-        : null}
-    </div>
+          <IconChecklist className="size-[15px]" />,
+          tasksNeedsYou,
+          tab === "tasks" ? undefined : tasksCount,
+          tasksCountTone,
+        ),
+        ...(canComputer
+          ? [
+              item(
+                "computer",
+                "计算机",
+                <IconDeviceDesktop className="size-[15px]" />,
+                needsYou,
+              ),
+            ]
+          : []),
+      ]}
+      onValueChange={onChange}
+      role="radiogroup"
+      tabClassName="rail-tabs-item"
+      value={tab}
+    />
   );
 }
 

@@ -42,9 +42,13 @@ const conversationView = readFileSync(
   "utf8",
 );
 
-test("收起左栏走顶栏融合浮岛，零横向占位不阻塞对话交互", () => {
+test("方案 A v9.3 收起左栏走 B 方案 58px 水晶微轨（零左侧黑竖杠），同时保留 SidebarIsland 独立模块零滤镜契约", () => {
   for (const source of [appSidebar, sectionRail]) {
-    expect(source).toContain("<SidebarIsland");
+    expect(source).toContain("a-mini-rail");
+    expect(source).toContain("mini-rail-bot");
+    expect(source).toContain("mini-tool-group");
+    expect(source).toContain("mini-bot-track");
+    expect(source).toContain("mini-lens");
     expect(source).not.toContain("glass-mini-home");
     expect(source).not.toContain("glass-mini-card");
   }
@@ -53,15 +57,12 @@ test("收起左栏走顶栏融合浮岛，零横向占位不阻塞对话交互",
   expect(sidebarIsland).toContain('className="glass-mini-peek"');
   expect(sidebarIsland).toContain('data-surface="elevated"');
   expect(sidebarIsland).toContain("inert={peekOpen ? undefined : true}");
-  expect(stylesCss).toMatch(
-    /\[data-slot="sidebar"\]\[data-collapsible="icon"\]\s*>\s*\[data-slot="sidebar-gap"\]\s*\{\s*width:\s*0;\s*\}/,
-  );
-  expect(stylesCss).toMatch(
-    /\[data-slot="sidebar"\]\[data-collapsible="icon"\]\s*>\s*\[data-slot="sidebar-container"\]\.glass-sidebar-container\s*\{[\s\S]*?pointer-events:\s*none;/,
-  );
-  expect(stylesCss).toMatch(
-    /\[data-slot="sidebar"\]\[data-collapsible="icon"\]\s*\[data-slot="sidebar-rail"\]\s*\{\s*display:\s*none;\s*\}/,
-  );
+  expect(stylesCss).toContain(".a-mini-rail");
+  expect(stylesCss).toContain(".mini-rail-bot");
+  expect(stylesCss).toContain(".mini-tool-group");
+  expect(stylesCss).toContain(".mini-bot-track");
+  expect(stylesCss).toContain(".mini-lens");
+  expect(stylesCss).not.toContain(".mini-rail-bot.is-on::before");
   expect(miniRailCss).not.toContain("backdrop-filter");
   expect(miniRailCss).not.toContain(":has(");
 });
@@ -79,13 +80,16 @@ test("对话视口取消焦点描边并移除顶缘渐变遮罩，避免左缘�
   expect(stylesCss).not.toContain("chat-top-fade");
 });
 
-test("顶栏忙碌状态胶囊文字裁切行盒并禁用纵向裁剪，保持上下光学居中", () => {
+test("顶部灵动岛紧凑态文字裁切行盒并禁用纵向裁剪，保持严格上下光学对称居中", () => {
   const crewName =
-    stylesCss.match(/\.working-crew-name\s*\{([^}]*)\}/)?.[1] ?? "";
+    stylesCss.match(/\.dyn-name,\s*\n\.working-crew-name\s*\{([^}]*)\}/)?.[1] ??
+    "";
   const crewMood =
-    stylesCss.match(/\.working-crew-mood\s*\{([^}]*)\}/)?.[1] ?? "";
+    stylesCss.match(
+      /\.dyn-activity,\s*\n\.working-crew-mood\s*\{([^}]*)\}/,
+    )?.[1] ?? "";
   const crewMore =
-    stylesCss.match(/\.working-crew-more\s*\{([^}]*)\}/)?.[1] ?? "";
+    stylesCss.match(/\.dyn-multi-count\s*\{([^}]*)\}/)?.[1] ?? "";
   for (const ruleBody of [crewName, crewMood, crewMore]) {
     expect(ruleBody).toContain("text-box: trim-both cap alphabetic;");
     expect(ruleBody).toMatch(/line-height:\s*1;/);
@@ -95,19 +99,18 @@ test("顶栏忙碌状态胶囊文字裁切行盒并禁用纵向裁剪，保持�
   expect(workingCrewStripTsx).toContain(
     "export const WORKING_CREW_VISIBLE_LIMIT = 3;",
   );
-  const crewPresence =
-    stylesCss.match(/\.working-crew-presence\s*\{([^}]*)\}/)?.[1] ?? "";
   const crewChip =
-    stylesCss.match(/\.working-crew-chip\s*\{([^}]*)\}/)?.[1] ?? "";
-  expect(crewPresence).toContain("min-width: 0;");
+    stylesCss.match(
+      /\.dyn-compact-view,\s*\n\.working-crew-chip\s*\{([^}]*)\}/,
+    )?.[1] ?? "";
   expect(crewChip).toContain("min-width: 0;");
 });
 
-test("品牌字标带 Chisa 圆形 Logo，并由左栏（整卡与浮岛）承担默认归属，顶栏仅作无侧栏兜底", () => {
+test("品牌字标带 Chisa 圆形 Logo，由 48px 通体顶带左槽统一呈现并在移动端抽屉保留兜底", () => {
   for (const source of [appSidebar, sectionRail, sidebarIsland, topbar]) {
     expect(source).toContain("<BrandMark />");
     expect(source).not.toContain("<BrandMark avatar={false} />");
   }
   expect(topbar).toContain("mobile ? (");
-  expect(topbar).toContain(": !sidebar ? (");
+  expect(topbar).toContain("a-top-brand-slot");
 });

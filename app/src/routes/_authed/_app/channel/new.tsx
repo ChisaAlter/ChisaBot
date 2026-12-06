@@ -61,8 +61,7 @@ import { assertModelSelectionNotSaving } from "@/lib/model-selection/mutations";
 import { restampOverlayMarker } from "@/lib/overlay-back";
 import { useSkillCommands } from "@/lib/plugins/skill-commands";
 import { useMainBot } from "@/lib/settings/message-list";
-import { useSimpleMode } from "@/lib/simple-mode";
-import { newId } from "../../../../lib/new-id";
+import { newId } from "@/lib/new-id";
 
 /**
  * A Bot's chat before its first conversation exists. There is no "new chat" any more: without
@@ -78,6 +77,13 @@ export const INTRO_TRIES = [
   "帮我查一下今天的科技新闻要点",
   "怎么把我的电脑连上，让你帮我改文件？",
   "我想让你记住一些我的习惯，该怎么说？",
+] as const;
+
+const INTRO_TRY_TAGS = [
+  "能力概览",
+  "实时资讯",
+  "电脑协同",
+  "习惯记忆",
 ] as const;
 
 /** What `GET /api/agents/:id` answers for a Bot this person cannot see. */
@@ -126,7 +132,6 @@ function BotChat({
   useState(() => reclaimDraftText(`new:${agent}`));
   const modelQueryClient = useQueryClient();
   const navigate = useNavigate();
-  const simpleMode = useSimpleMode();
   const channels = useInfiniteQuery(channelListQueryOptions());
   const { startChosen, startDraft, pending } = useStartChannel();
   const { data: profiles, isError: rosterError } = useQuery(
@@ -381,12 +386,17 @@ function BotChat({
       {chosen && !sent ? (
         // Quiet identity of the Bot picked in the left column, until the first message replaces it.
         <div className="chat-intro">
-          <ChannelAvatar participantIds={[chosen.id]} size={48} />
+          <div
+            className="chat-intro-ava-frame lg-card lg-surface"
+            data-surface="panel"
+          >
+            <ChannelAvatar participantIds={[chosen.id]} size={48} />
+          </div>
           <p className="chat-intro-name flex items-center justify-center gap-1.5">
             <span>{chosen.name}</span>
-            {!simpleMode && isMain ? (
+            {isMain ? (
               <span
-                className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-500/15 px-1.5 py-px font-medium text-[11px] text-amber-700 dark:text-amber-300"
+                className="lg-badge warn shrink-0"
                 data-testid="new-channel-primary-badge"
               >
                 <IconStarFilled aria-hidden className="size-2.5" />
@@ -394,10 +404,10 @@ function BotChat({
               </span>
             ) : null}
           </p>
-          {!simpleMode && chosen.title ? (
+          {chosen.title ? (
             <p className="chat-intro-sub">{chosen.title}</p>
           ) : null}
-          {!simpleMode && otherSwitchCandidates.length > 0 ? (
+          {otherSwitchCandidates.length > 0 ? (
             <DropdownMenu>
               <DropdownMenuTrigger
                 render={
@@ -444,35 +454,35 @@ function BotChat({
               {"新话题 · 之前的对话不会发给它"}
             </p>
           ) : null}
-          {/* 新朋友不知道能问什么（成熟度扫查 F2）：几句不带副作用的开场，点了直接发。精简模式下隐藏以保持纯净开场。 */}
-          {simpleMode ? null : (
-            // biome-ignore lint/a11y/useSemanticElements: 自绘 ARIA 控件（分段 / 分组 / 列表），样式与 roving-tabindex 键盘约定见 ui/segmented.tsx，原生元素换不了
-            <div
-              className="chat-intro-tries"
-              role="group"
-              aria-label="试试这样问"
-            >
-              {INTRO_TRIES.map((text) => (
-                <button
-                  className="chat-intro-try"
-                  disabled={pending || Boolean(loadError) || waitingForUrlAgent}
-                  key={text}
-                  onClick={() => void start(text).catch(() => undefined)}
-                  type="button"
-                >
-                  {text}
-                </button>
-              ))}
-            </div>
-          )}
+          {/* 新朋友不知道能问什么（成熟度扫查 F2）：2×2 卡片开场，点了直接发。 */}
+          {/* biome-ignore lint/a11y/useSemanticElements: 自绘 ARIA 控件（分段 / 分组 / 列表），样式与 roving-tabindex 键盘约定见 ui/segmented.tsx，原生元素换不了 */}
+          <div
+            className="chat-intro-tries"
+            role="group"
+            aria-label="试试这样问"
+          >
+            {INTRO_TRIES.map((text, index) => (
+              <button
+                className="chat-intro-try lg-card interactive lg-surface"
+                data-surface="panel"
+                disabled={pending || Boolean(loadError) || waitingForUrlAgent}
+                key={text}
+                onClick={() => void start(text).catch(() => undefined)}
+                type="button"
+              >
+                <span className="chat-intro-try-tag">
+                  {INTRO_TRY_TAGS[index] ?? "快速开始"}
+                </span>
+                <span className="chat-intro-try-text">{text}</span>
+              </button>
+            ))}
+          </div>
         </div>
       ) : null}
       <ConversationView
         {...(chosen ? { agentId: chosen.id } : {})}
         modelControl={chosen ? <ModelPicker agentId={chosen.id} /> : null}
-        leadingControl={
-          chosen && !simpleMode ? <PermissionChip agentId={chosen.id} /> : null
-        }
+        leadingControl={chosen ? <PermissionChip agentId={chosen.id} /> : null}
         sendBlocked={modelSaving}
         // Choosing a coworker answers the "To:" field, so the message is what remains: the caret
         // lands in the composer the moment a recipient exists, whether picked here or in the URL.

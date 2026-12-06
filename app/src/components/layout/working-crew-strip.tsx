@@ -1,47 +1,73 @@
+import { IconBellRinging } from "@tabler/icons-react";
 import {
-  IconArrowRight,
-  IconBellRinging,
-  IconChevronDown,
-  IconDeviceDesktop,
-} from "@tabler/icons-react";
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import {
   type CSSProperties,
   type MouseEvent,
   memo,
+  useCallback,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
-import { createPortal } from "react-dom";
 import { BotAvatar } from "@/components/agents/bot-avatar";
-import { PresenceItem, PresenceList } from "@/components/ui/presence";
-import { useDocumentEvent, useTimeout } from "@/hooks";
+import {
+  GlassSlideToConfirm,
+  GlassSweepOverlay,
+  type GlassTabItem,
+  GlassTabs,
+  useGlassSweep,
+} from "@/components/ui/liquid-glass";
+import { toast } from "@/components/ui/toast";
+import {
+  useDocumentEvent,
+  useExternalConnection,
+  useTimeout,
+  useWindowEvent,
+} from "@/hooks";
 import {
   assignDistinctBusyExpressions,
   BUSY_EXPRESSION_LABELS,
   type BusyExpression,
 } from "@/lib/agents/avatar-expressions";
-import { useActiveBotIds, useBotActivity } from "@/lib/agents/bot-activity";
+import {
+  stopBotActivity,
+  useActiveBotIds,
+  useBotActivity,
+  useCanStopBot,
+} from "@/lib/agents/bot-activity";
 import { useCurrentBotChat } from "@/lib/agents/bot-chat-context";
 import { agentListQueryOptions } from "@/lib/agents/queries";
+import {
+  type ApprovalDecision,
+  approvalInboxOptions,
+  decideApproval,
+} from "@/lib/approvals";
 import { latestChannelFor } from "@/lib/channels/latest";
 import { channelListQueryOptions } from "@/lib/channels/queries";
 import { usePendingActionCount } from "@/lib/pending-actions";
 import { cn } from "@/lib/utils";
 
-/** 顶栏同屏最多直接展开的忙碌 Bot 数量（主岛 + 2 分身气泡 + `+N` 在宽中屏 560px 内均可完整展示不挤扁），超出折叠为 `+N` 提示胶囊。 */
+/** 单胶囊内展开横向伙伴轨时的推荐上限常量，保留导出以兼容历史引用。 */
 export const WORKING_CREW_VISIBLE_LIMIT = 3;
 
 const DONE_ISLAND_MS = 2400;
+const EXPANDED_MAX_WIDTH = 420;
+const IDLE_HEIGHT = 32;
+const LIVE_HEIGHT = 32;
 
 const ISLAND_AURAS = [
-  "rgba(96, 165, 250, 0.38)",
-  "rgba(52, 211, 153, 0.34)",
-  "rgba(167, 139, 250, 0.34)",
-  "rgba(251, 146, 60, 0.34)",
-  "rgba(244, 114, 182, 0.32)",
+  "rgba(96, 165, 250, 0.44)",
+  "rgba(52, 211, 153, 0.44)",
+  "rgba(167, 139, 250, 0.44)",
+  "rgba(251, 191, 36, 0.42)",
+  "rgba(244, 114, 182, 0.44)",
 ] as const;
 
 function auraForSeed(seed: string): string {
@@ -50,6 +76,43 @@ function auraForSeed(seed: string): string {
     hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
   }
   return ISLAND_AURAS[hash % ISLAND_AURAS.length] ?? ISLAND_AURAS[0];
+}
+
+function summarizeApprovalTarget(
+  action: {
+    toolRef: string;
+    effect: string;
+    scope: string;
+    target: unknown;
+    args: unknown;
+  },
+): string {
+  if (typeof action.target === "string" && action.target.trim()) {
+    return action.target.trim();
+  }
+  if (action.target && typeof action.target === "object") {
+    const record = action.target as Record<string, unknown>;
+    const candidate =
+      record.summary ??
+      record.command ??
+      record.url ??
+      record.path ??
+      record.label ??
+      record.title;
+    if (typeof candidate === "string" && candidate.trim()) {
+      return candidate.trim();
+    }
+  }
+  if (action.args && typeof action.args === "object") {
+    const record = action.args as Record<string, unknown>;
+    const candidate =
+      record.command ?? record.summary ?? record.url ?? record.path;
+    if (typeof candidate === "string" && candidate.trim()) {
+      return candidate.trim();
+    }
+  }
+  const parts = [action.toolRef, action.effect].filter(Boolean);
+  return parts.length > 0 ? parts.join(" · ") : "需要你的批准以继续执行";
 }
 
 export type WorkingCrewEntry = {
@@ -64,12 +127,10 @@ export type WorkingCrewEntry = {
 type IslandState = "live" | "done" | "attention" | "idle";
 
 /**
- * 顶部居中灵动伙伴岛（DESIGN.md §169，演化自 WorkingCrewStrip）：
- * - 有 Bot 在思考或执行工具时：主岛呈现聚焦伙伴 + 互异微表情果冻形变 + 轻柔声波，
- *   多 Bot 并行时分离出圆形分身气泡（最多展示 3 个，`+N` 溢出收纳）；
- * - 本轮正常完成后短暂停留 2.4 秒欢呼完成态（`happy-squint`）；中断停止则直接回落；
- * - 正在查看某个 Bot 对话且全员待命时，收敛为轻量在线陪伴胶囊；若有待确认请求则提示橙点；
- * - 点击展开悬浮伙伴详情卡，直接查看实时进度或跳转对话；绝不在顶岛塞入模型 / 权限等输入设置。
+ * 顶部居中流态灵动伙伴岛（方案 A · v9.3 锁定实现）：
+ * - 直接挂载于 `.a-monolith` 顶层（z-index: 65），永不被 `.a-stage { overflow: hidden }` 裁切；
+ * - 通过 `ResizeObserver` 监听 `.a-monolith` 与 `.a-stage`，始终严格共轴于中央舞台 50% 水平中点（无论左栏展开/收起、右栏开合）；
+ * - 紧缩态为 32px 纯净 Vaso 清透微折射胶囊（999px 圆角），展开态弹性形变为 420px Vaso 玻璃控制卡（22px 圆角 + GlassSweep 扫光 + GlassTabs 伙伴透镜 + GlassSlideToConfirm 防误触停止）。
  */
 export const WorkingCrewStrip = memo(function WorkingCrewStrip({
   className,
@@ -77,11 +138,15 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
   className?: string;
 }) {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const rootRef = useRef<HTMLElement | null>(null);
-  const popoverRef = useRef<HTMLElement | null>(null);
+  const shellRef = useRef<HTMLElement | null>(null);
+  const compactRef = useRef<HTMLButtonElement | null>(null);
+  const expandedRef = useRef<HTMLDivElement | null>(null);
   const activeBotIds = useActiveBotIds();
   const currentBotChat = useCurrentBotChat();
   const pendingCount = usePendingActionCount();
+  const { sweeping, triggerSweep } = useGlassSweep();
   const agentsQuery = useQuery({
     ...agentListQueryOptions(),
     staleTime: 60_000,
@@ -89,9 +154,34 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
   const channelsQuery = useInfiniteQuery(channelListQueryOptions());
 
   const [expanded, setExpanded] = useState(false);
+  const [selectedBusyId, setSelectedBusyId] = useState<string | null>(null);
   const [lastBusy, setLastBusy] = useState<WorkingCrewEntry | null>(null);
   const [doneEntry, setDoneEntry] = useState<WorkingCrewEntry | null>(null);
   const [doneEpoch, setDoneEpoch] = useState(0);
+
+  const approvalsQuery = useQuery({
+    ...approvalInboxOptions({ poll: false }),
+    enabled: expanded && pendingCount > 0,
+  });
+
+  const decideMutation = useMutation({
+    mutationFn: ({
+      id,
+      decision,
+    }: {
+      id: string;
+      decision: ApprovalDecision;
+    }) => decideApproval(id, decision),
+    onSuccess: (_res, vars) => {
+      void queryClient.invalidateQueries({ queryKey: ["approvals"] });
+      toast.success(
+        vars.decision === "deny" ? "已拒绝本次操作" : "已批准本次操作",
+      );
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : "操作失败，请重试");
+    },
+  });
 
   const entries = useMemo<WorkingCrewEntry[]>(() => {
     const channels = channelsQuery.data ?? [];
@@ -142,6 +232,11 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
   }, [activeBotIds, agentsQuery.data, channelsQuery.data]);
 
   const primaryBusy = entries[0] ?? null;
+  const focusedBusy =
+    (selectedBusyId
+      ? entries.find((item) => item.botId === selectedBusyId)
+      : null) ?? primaryBusy;
+  const canStopFocused = useCanStopBot(focusedBusy?.botId);
   const lastBusyActivity = useBotActivity(
     lastBusy?.botId ?? doneEntry?.botId,
   );
@@ -181,7 +276,9 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
     const latest = latestChannelFor(currentBotChat.agentId, channels);
     return {
       botId: currentBotChat.agentId,
-      name: profile?.name ?? currentBotChat.fallbackName ?? currentBotChat.agentId,
+      name:
+        profile?.name ?? currentBotChat.fallbackName ?? currentBotChat.agentId,
+      title: profile?.title?.trim() || null,
       seed: profile?.avatarSeed ?? currentBotChat.agentId,
       channelId: latest?.id ?? null,
     };
@@ -196,6 +293,101 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
   if (!hasIsland && expanded) {
     setExpanded(false);
   }
+
+  const islandState: IslandState =
+    entries.length > 0
+      ? "live"
+      : doneEntry !== null
+        ? "done"
+        : pendingCount > 0
+          ? "attention"
+          : "idle";
+
+  const measureAndMorph = useCallback(() => {
+    const shell = shellRef.current;
+    const compact = compactRef.current;
+    const expandedEl = expandedRef.current;
+    if (!shell || !compact || !expandedEl) return;
+    if (expanded) {
+      const vw =
+        typeof window !== "undefined" ? window.innerWidth : EXPANDED_MAX_WIDTH + 28;
+      const targetW = Math.min(EXPANDED_MAX_WIDTH, Math.max(260, vw - 28));
+      expandedEl.style.width = `${targetW}px`;
+      const measuredH = Math.ceil(expandedEl.scrollHeight);
+      shell.style.width = `${targetW}px`;
+      shell.style.height = measuredH > 0 ? `${measuredH + 2}px` : "auto";
+    } else {
+      const h = islandState === "idle" ? IDLE_HEIGHT : LIVE_HEIGHT;
+      const measuredW = Math.ceil(compact.scrollWidth);
+      shell.style.width = measuredW > 0 ? `${measuredW + 2}px` : "auto";
+      shell.style.height = `${h}px`;
+    }
+  }, [expanded, islandState]);
+
+  const primaryBotId = primaryBusy?.botId ?? doneEntry?.botId ?? idleBot?.botId ?? "";
+  const primaryLabel = primaryBusy?.expressionLabel ?? "";
+  const entriesCount = entries.length;
+
+  // 通过 ResizeObserver 实时锁定灵动岛于中央舞台 .a-stage 的精确水平 50% 中点（无论左栏展开/收起、右栏开合）
+  const syncIslandAxis = useCallback(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    const monolith = root.closest<HTMLElement>(".a-monolith");
+    const stage = monolith?.querySelector<HTMLElement>(".a-stage");
+    if (!monolith || !stage) return;
+    const mRect = monolith.getBoundingClientRect();
+    const sRect = stage.getBoundingClientRect();
+    if (!mRect.width || !sRect.width) return;
+    const centerX = sRect.left - mRect.left + sRect.width / 2;
+    root.style.left = `${centerX.toFixed(1)}px`;
+  }, []);
+
+  useExternalConnection(hasIsland, () => {
+    const root = rootRef.current;
+    const monolith = root?.closest<HTMLElement>(".a-monolith");
+    const stage = monolith?.querySelector<HTMLElement>(".a-stage");
+    if (!monolith || !stage) return;
+
+    syncIslandAxis();
+    const rafId = window.requestAnimationFrame(syncIslandAxis);
+
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(syncIslandAxis);
+      ro.observe(monolith);
+      ro.observe(stage);
+    }
+
+    const onTransitionEnd = (event: TransitionEvent) => {
+      if (event.propertyName === "width" || event.propertyName === "flex-basis") {
+        syncIslandAxis();
+      }
+    };
+    monolith.addEventListener("transitionend", onTransitionEnd);
+    window.addEventListener("resize", syncIslandAxis);
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      ro?.disconnect();
+      monolith.removeEventListener("transitionend", onTransitionEnd);
+      window.removeEventListener("resize", syncIslandAxis);
+    };
+  });
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 依赖内容信号变化时重新测量目标宽高，驱动单容器平滑形变
+  useLayoutEffect(() => {
+    measureAndMorph();
+  }, [
+    measureAndMorph,
+    primaryBotId,
+    primaryLabel,
+    focusedBusy?.botId,
+    entriesCount,
+    pendingCount,
+    approvalsQuery.dataUpdatedAt,
+  ]);
+
+  useWindowEvent("resize", hasIsland ? measureAndMorph : null);
 
   useDocumentEvent(
     "keydown",
@@ -213,11 +405,7 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
     expanded
       ? (event) => {
           const target = event.target as Node | null;
-          if (
-            target &&
-            (rootRef.current?.contains(target) ||
-              popoverRef.current?.contains(target))
-          ) {
+          if (target && rootRef.current?.contains(target)) {
             return;
           }
           setExpanded(false);
@@ -225,20 +413,37 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
       : null,
   );
 
+  const crewTabItems = useMemo<readonly GlassTabItem<string>[]>(
+    () =>
+      entries.map((entry) => ({
+        value: entry.botId,
+        testId: `living-island-crew-chip-${entry.botId}`,
+        className: cn(
+          "dyn-crew-chip",
+          currentBotChat?.agentId === entry.botId && "is-active",
+        ),
+        label: (
+          <>
+            <BotAvatar
+              agentId={entry.botId}
+              decorative
+              expression={entry.expression}
+              name={entry.name}
+              seed={entry.seed}
+              size={19}
+              working
+            />
+            <span className="dyn-crew-chip-name">{entry.name}</span>
+          </>
+        ),
+      })),
+    [currentBotChat?.agentId, entries],
+  );
+
   if (!hasIsland) return null;
 
-  const islandState: IslandState =
-    entries.length > 0
-      ? "live"
-      : doneEntry !== null
-        ? "done"
-        : idleBot !== null
-          ? pendingCount > 0
-            ? "attention"
-            : "idle"
-          : "attention";
-
   const heroBot =
+    focusedBusy ??
     primaryBusy ??
     doneEntry ??
     (idleBot
@@ -248,21 +453,15 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
           seed: idleBot.seed,
           channelId: idleBot.channelId,
           expression: undefined,
-          expressionLabel:
-            pendingCount > 0 ? `${pendingCount} 项待确认` : "在线陪伴",
+          expressionLabel: "在线待命",
         }
       : null);
 
+  const extraCount = Math.max(0, entries.length - 1);
   const auraSeed = heroBot?.seed ?? heroBot?.botId ?? "chisabot-attention";
   const islandStyle = {
     "--island-aura": auraForSeed(auraSeed),
   } as CSSProperties;
-
-  const shownSplits =
-    entries.length > 1
-      ? entries.slice(1, WORKING_CREW_VISIBLE_LIMIT)
-      : [];
-  const overflow = entries.slice(WORKING_CREW_VISIBLE_LIMIT);
 
   const navigateToEntry = (entry: {
     botId: string;
@@ -282,94 +481,149 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
     }
   };
 
-  const toggleExpanded = (event: MouseEvent) => {
+  const handleCompactClick = (event: MouseEvent) => {
     event.stopPropagation();
-    setExpanded((prev) => !prev);
+    setExpanded(true);
+    triggerSweep();
   };
 
-  const primaryMoodText = primaryBusy
-    ? primaryBusy.expressionLabel
+  const handleConfirmStop = () => {
+    if (entries.length === 0) return;
+    let stoppedAny = false;
+    for (const entry of entries) {
+      if (stopBotActivity(entry.botId)) {
+        stoppedAny = true;
+      }
+    }
+    if (stoppedAny) {
+      setExpanded(false);
+      return;
+    }
+    if (focusedBusy) {
+      navigateToEntry(focusedBusy);
+    }
+  };
+
+  const pendingRequests = (approvalsQuery.data?.requests ?? []).filter(
+    (req) => req.status === "pending",
+  );
+  const topRequest = pendingRequests[0] ?? null;
+  const topQuestion = approvalsQuery.data?.questions?.[0] ?? null;
+  const agentNameById = new Map(
+    (agentsQuery.data ?? []).map((item) => [item.id, item.name]),
+  );
+  const approvalBotName = topRequest
+    ? (agentNameById.get(topRequest.action.botId) ?? topRequest.action.botId)
+    : topQuestion
+      ? (agentNameById.get(topQuestion.botId) ?? topQuestion.botId)
+      : heroBot?.name ?? "助手";
+  const approvalTitle = topRequest
+    ? `${approvalBotName} · 等待批准`
+    : topQuestion
+      ? `${approvalBotName} · 向你提问`
+      : `有 ${pendingCount} 项待确认操作`;
+  const approvalDesc = topRequest
+    ? summarizeApprovalTarget(topRequest.action)
+    : topQuestion
+      ? topQuestion.question
+      : "点击前往待处理中心查看并确认";
+
+  const compactAriaLabel = primaryBusy
+    ? `${primaryBusy.name}（${primaryBusy.expressionLabel}），点击展开实时控制面`
     : doneEntry
-      ? "已完成"
-      : pendingCount > 0
-        ? `${pendingCount} 项待确认`
-        : "在线陪伴";
+      ? `${doneEntry.name} 已完成本轮回复，点击查看`
+      : islandState === "attention"
+        ? `有 ${pendingCount} 项待确认操作，点击展开处理`
+        : `${heroBot?.name ?? "助手"} 在线待命，点击展开实时控制面`;
 
   return (
     <nav
-      aria-label="正在工作的机器人"
-      className={cn("working-crew-strip ch-content-enter relative", className)}
-      data-expanded={expanded ? "true" : undefined}
+      aria-label="顶部灵动伙伴岛"
+      className={cn(
+        "working-crew-strip island-mount",
+        expanded && "expanded",
+        className,
+      )}
+      data-expanded={expanded ? "true" : "false"}
       data-island-state={islandState}
       data-surface="bare"
       data-testid="working-crew-strip"
       ref={rootRef}
     >
-      <div className="living-island-dock">
-        <div
-          className="living-island-main"
-          data-state={islandState}
-          style={islandStyle}
+      <section
+        aria-label="实时活动灵动岛"
+        className={cn(
+          "dyn-shell living-island-main lg-surface",
+          expanded && "expanded",
+          sweeping && "is-sweeping",
+        )}
+        data-expanded={expanded ? "true" : "false"}
+        data-state={islandState}
+        data-surface="elevated"
+        data-testid="living-island-shell"
+        ref={shellRef}
+        style={islandStyle}
+      >
+        <GlassSweepOverlay />
+        {/* 收起 / 实时活动横向条：32px 紧凑水晶胶囊，height: 100% 严格光学居中，绝无下拉箭头与右侧分身圆泡 */}
+        <button
+          aria-expanded={expanded}
+          aria-label={compactAriaLabel}
+          className="dyn-compact-view working-crew-chip"
+          data-bot-id={primaryBusy?.botId ?? heroBot?.botId}
+          data-expression={
+            primaryBusy
+              ? primaryBusy.expression
+              : doneEntry
+                ? "happy-squint"
+                : undefined
+          }
+          data-testid={
+            primaryBusy
+              ? `working-crew-chip-${primaryBusy.botId}`
+              : heroBot
+                ? `working-crew-chip-${heroBot.botId}`
+                : "living-island-compact"
+          }
+          onClick={handleCompactClick}
+          ref={compactRef}
+          tabIndex={expanded ? -1 : 0}
+          type="button"
         >
-          {primaryBusy ? (
-            <div className="living-island-main-inner">
-              <PresenceList>
-                <PresenceItem
-                  className="working-crew-presence"
-                  key={primaryBusy.botId}
-                  layoutKey={0}
+          {islandState === "live" && primaryBusy ? (
+            <>
+              <BotAvatar
+                agentId={primaryBusy.botId}
+                decorative
+                expression={primaryBusy.expression}
+                name={primaryBusy.name}
+                seed={primaryBusy.seed}
+                size={19}
+                working
+              />
+              <span aria-hidden className="pulse-dot" />
+              <span className="dyn-name working-crew-name">
+                {primaryBusy.name}
+              </span>
+              <span className="dyn-activity working-crew-mood">
+                {primaryBusy.expressionLabel}
+              </span>
+              <span aria-hidden className="dyn-wave living-island-wave">
+                <span />
+                <span />
+                <span />
+              </span>
+              {extraCount > 0 ? (
+                <span
+                  className="lg-badge dyn-multi-count"
+                  data-testid="working-crew-more"
                 >
-                  <button
-                    aria-label={`${primaryBusy.name}（${primaryBusy.expressionLabel}），点击直达对话或查看详情`}
-                    className="working-crew-chip living-island-primary ch-press"
-                    data-bot-id={primaryBusy.botId}
-                    data-expression={primaryBusy.expression}
-                    data-testid={`working-crew-chip-${primaryBusy.botId}`}
-                    onClick={(event) => {
-                      if (currentBotChat?.agentId === primaryBusy.botId) {
-                        toggleExpanded(event);
-                      } else {
-                        navigateToEntry(primaryBusy);
-                      }
-                    }}
-                    title={`${primaryBusy.name} · ${primaryBusy.expressionLabel}`}
-                    type="button"
-                  >
-                    <BotAvatar
-                      agentId={primaryBusy.botId}
-                      decorative
-                      expression={primaryBusy.expression}
-                      name={primaryBusy.name}
-                      seed={primaryBusy.seed}
-                      size={22}
-                      working
-                    />
-                    <span className="working-crew-name">
-                      {primaryBusy.name}
-                    </span>
-                    <span className="working-crew-mood">
-                      {primaryBusy.expressionLabel}
-                    </span>
-                    <span aria-hidden className="living-island-wave">
-                      <span />
-                      <span />
-                      <span />
-                    </span>
-                  </button>
-                </PresenceItem>
-              </PresenceList>
-            </div>
-          ) : doneEntry ? (
-            <button
-              aria-label={`${doneEntry.name} 已完成本轮回复`}
-              className="working-crew-chip living-island-primary ch-press"
-              data-bot-id={doneEntry.botId}
-              data-expression="happy-squint"
-              data-testid={`working-crew-chip-${doneEntry.botId}`}
-              onClick={toggleExpanded}
-              title={`${doneEntry.name} · 已完成`}
-              type="button"
-            >
+                  {`+${extraCount}`}
+                </span>
+              ) : null}
+            </>
+          ) : islandState === "done" && doneEntry ? (
+            <>
               <BotAvatar
                 agentId={doneEntry.botId}
                 decorative
@@ -377,313 +631,300 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
                 name={doneEntry.name}
                 seed={doneEntry.seed}
                 selected
-                size={22}
+                size={19}
               />
-              <span className="working-crew-name">{doneEntry.name}</span>
-              <span className="working-crew-mood">{"已完成"}</span>
-            </button>
+              <span className="dyn-name working-crew-name">
+                {doneEntry.name}
+              </span>
+              <span className="dyn-activity working-crew-mood">{"已完成"}</span>
+            </>
+          ) : islandState === "attention" ? (
+            <>
+              {heroBot ? (
+                <BotAvatar
+                  agentId={heroBot.botId}
+                  decorative
+                  name={heroBot.name}
+                  seed={heroBot.seed}
+                  selected
+                  size={19}
+                />
+              ) : (
+                <IconBellRinging
+                  aria-hidden
+                  className="living-island-alert-ico size-3.5 shrink-0"
+                />
+              )}
+              <span className="dyn-name working-crew-name">
+                {heroBot ? heroBot.name : "待确认操作"}
+              </span>
+              <span
+                className="dyn-badge living-island-badge"
+                data-testid="living-island-badge"
+              >
+                {pendingCount}
+              </span>
+            </>
           ) : heroBot ? (
-            <button
-              aria-expanded={expanded}
-              aria-label={`${heroBot.name}（${primaryMoodText}），点击展开伙伴面板`}
-              className="working-crew-chip living-island-primary ch-press"
-              data-bot-id={heroBot.botId}
-              onClick={toggleExpanded}
-              title={`${heroBot.name} · ${primaryMoodText}`}
-              type="button"
-            >
+            <>
               <BotAvatar
                 agentId={heroBot.botId}
                 decorative
                 name={heroBot.name}
                 seed={heroBot.seed}
                 selected
-                size={20}
+                size={19}
               />
-              <span className="working-crew-name">{heroBot.name}</span>
-              <span className="working-crew-mood">{primaryMoodText}</span>
-              {pendingCount > 0 ? (
-                <span className="living-island-badge" data-testid="living-island-badge">
-                  {pendingCount}
-                </span>
-              ) : (
-                <span aria-hidden className="living-island-presence-dot" />
-              )}
-            </button>
-          ) : (
+              <span className="dyn-name working-crew-name">{heroBot.name}</span>
+              <span aria-hidden className="dyn-dot living-island-presence-dot" />
+            </>
+          ) : null}
+        </button>
+
+        {/* 原地弹性放大 Vaso 玻璃控制卡（420px / r:22px / pad:15px 16px / gap:13px） */}
+        <div
+          aria-hidden={!expanded || undefined}
+          className="dyn-expanded-view"
+          data-testid="living-island-expanded"
+          inert={!expanded ? true : undefined}
+          ref={expandedRef}
+        >
+          <div className="dyn-ctrl-hero">
             <button
-              aria-expanded={expanded}
-              aria-label={`有 ${pendingCount} 项待确认请求，点击查看`}
-              className="working-crew-chip living-island-primary ch-press"
-              onClick={toggleExpanded}
+              className="dyn-ctrl-id"
+              disabled={!heroBot}
+              onClick={() => {
+                if (heroBot) navigateToEntry(heroBot);
+              }}
               type="button"
             >
-              <IconBellRinging
-                aria-hidden
-                className="living-island-alert-ico size-3.5 shrink-0"
-              />
-              <span className="working-crew-name">{"待处理确认"}</span>
-              <span className="living-island-badge" data-testid="living-island-badge">
-                {pendingCount}
-              </span>
-            </button>
-          )}
-
-          <button
-            aria-controls={expanded ? "living-island-popover" : undefined}
-            aria-expanded={expanded}
-            aria-label={expanded ? "收起伙伴灵动岛详情" : "展开伙伴灵动岛详情"}
-            className="living-island-expand-btn ch-press"
-            data-testid="living-island-expand"
-            onClick={toggleExpanded}
-            title={expanded ? "收起" : "查看详情"}
-            type="button"
-          >
-            <IconChevronDown aria-hidden className="living-island-chev size-3.5" />
-          </button>
-        </div>
-
-        {shownSplits.length > 0 ? (
-          <PresenceList>
-            {shownSplits.map((entry, index) => (
-              <PresenceItem
-                className="working-crew-presence"
-                key={entry.botId}
-                layoutKey={index + 1}
-              >
-                <button
-                  aria-label={`${entry.name}（${entry.expressionLabel}），点击直达对话`}
-                  className="working-crew-chip living-island-split ch-press"
-                  data-bot-id={entry.botId}
-                  data-expression={entry.expression}
-                  data-testid={`working-crew-chip-${entry.botId}`}
-                  onClick={() => navigateToEntry(entry)}
-                  title={`${entry.name} · ${entry.expressionLabel}`}
-                  type="button"
-                >
-                  <BotAvatar
-                    agentId={entry.botId}
-                    decorative
-                    expression={entry.expression}
-                    name={entry.name}
-                    seed={entry.seed}
-                    size={22}
-                    working
-                  />
-                  <span className="sr-only">
-                    <span className="working-crew-name">{entry.name}</span>
-                    <span className="working-crew-mood">
-                      {entry.expressionLabel}
-                    </span>
-                  </span>
-                </button>
-              </PresenceItem>
-            ))}
-          </PresenceList>
-        ) : null}
-
-        {overflow.length > 0 ? (
-          <button
-            aria-label={`展开查看全部 ${entries.length} 个正在工作的机器人`}
-            className="working-crew-more ch-content-enter ch-press"
-            data-testid="working-crew-more"
-            onClick={toggleExpanded}
-            title={overflow
-              .map((item) => `${item.name} · ${item.expressionLabel}`)
-              .join("\n")}
-            type="button"
-          >
-            {`+${overflow.length}`}
-            <span className="sr-only">
-              {`（还有 ${overflow.length} 个机器人正在工作：${overflow.map((item) => item.name).join("、")}）`}
-            </span>
-          </button>
-        ) : null}
-      </div>
-
-      {expanded && typeof document !== "undefined"
-        ? createPortal(
-            <section
-              aria-label="灵动伙伴岛详情"
-              className="living-island-popover"
-              data-surface="elevated"
-              data-testid="living-island-popover"
-              id="living-island-popover"
-              ref={popoverRef}
-            >
-          <div className="living-island-hero" style={islandStyle}>
-            <div className="living-island-hero-id">
               {heroBot ? (
                 <BotAvatar
                   agentId={heroBot.botId}
                   decorative
                   expression={
-                    primaryBusy
-                      ? primaryBusy.expression
+                    focusedBusy
+                      ? focusedBusy.expression
                       : doneEntry
                         ? "happy-squint"
                         : undefined
                   }
                   name={heroBot.name}
                   seed={heroBot.seed}
-                  selected={!primaryBusy && !doneEntry}
-                  size={38}
-                  working={Boolean(primaryBusy)}
+                  selected={!focusedBusy && !doneEntry}
+                  size={40}
+                  working={Boolean(focusedBusy)}
                 />
               ) : (
-                <span className="living-island-hero-alert" aria-hidden>
+                <span aria-hidden className="dyn-ctrl-alert-icon">
                   <IconBellRinging className="size-4" />
                 </span>
               )}
-              <div className="living-island-hero-meta">
-                <div className="living-island-hero-title">
-                  {heroBot ? heroBot.name : "待处理确认"}
-                </div>
-                <div className="living-island-hero-sub">
-                  {primaryBusy
-                    ? `正在运行 · ${primaryBusy.expressionLabel}`
+              <div className="dyn-ctrl-meta">
+                <span className="dyn-ctrl-title-row">
+                  <strong className="dyn-ctrl-title">
+                    {heroBot ? heroBot.name : "待确认操作"}
+                  </strong>
+                  <span
+                    className={cn(
+                      "lg-badge dyn-hero-badge",
+                      focusedBusy || doneEntry || islandState === "idle"
+                        ? "ok"
+                        : "warn",
+                    )}
+                  >
+                    {focusedBusy
+                      ? "运行中"
+                      : doneEntry
+                        ? "已完成"
+                        : pendingCount > 0
+                          ? "待确认"
+                          : "就绪"}
+                  </span>
+                </span>
+                <span className="dyn-ctrl-sub">
+                  {focusedBusy
+                    ? `${focusedBusy.expressionLabel} · 运行中`
                     : doneEntry
-                      ? "已完成本轮回复"
+                      ? "本轮回复已完成"
                       : pendingCount > 0
-                        ? `随时待命 · ${pendingCount} 项待确认`
-                        : "随时待命 · 在线陪伴"}
-                </div>
+                        ? `${pendingCount} 项操作等待你的确认`
+                        : "在线待命 · 随时开始对话"}
+                </span>
               </div>
-            </div>
+            </button>
 
-            {currentBotChat?.canComputer ? (
+            <div className="dyn-ctrl-actions">
               <button
-                className="living-island-pill-act ch-press"
-                onClick={() => {
-                  currentBotChat.toggleComputer();
+                className="lg-btn sm lg-surface"
+                data-surface="elevated"
+                data-testid="living-island-collapse"
+                onClick={(event) => {
+                  event.stopPropagation();
                   setExpanded(false);
                 }}
                 type="button"
               >
-                <IconDeviceDesktop aria-hidden className="size-3.5" />
-                <span>
-                  {currentBotChat.computerOpen ? "收起电脑" : "查看电脑"}
-                </span>
+                {"收起"}
               </button>
-            ) : null}
+            </div>
           </div>
 
-          {entries.length > 0 ? (
-            <div className="living-island-section">
-              <div className="living-island-sec-head">
-                <span>{"并行协作伙伴"}</span>
-                <span>{`${entries.length} 位活跃`}</span>
-              </div>
-              <div className="living-island-rows">
-                {entries.map((entry) => (
-                  <button
-                    className="living-island-row"
-                    data-current={
-                      currentBotChat?.agentId === entry.botId
-                        ? "true"
-                        : undefined
-                    }
-                    key={entry.botId}
-                    onClick={() => navigateToEntry(entry)}
-                    type="button"
-                  >
-                    <BotAvatar
-                      agentId={entry.botId}
-                      decorative
-                      expression={entry.expression}
-                      name={entry.name}
-                      seed={entry.seed}
-                      size={24}
-                      working
-                    />
-                    <span className="living-island-row-info">
-                      <span className="living-island-row-name">
-                        {entry.name}
-                      </span>
-                      <span className="living-island-row-sub">
-                        {entry.expressionLabel}
-                      </span>
-                    </span>
-                    <IconArrowRight
-                      aria-hidden
-                      className="living-island-row-arrow size-3.5 shrink-0"
-                    />
-                  </button>
-                ))}
-              </div>
+          {entries.length > 1 && focusedBusy ? (
+            <div
+              className="dyn-crew-tabs-wrap"
+              data-testid="living-island-crew-rail"
+            >
+              <GlassTabs
+                ariaLabel="并行工作伙伴切换"
+                className="dyn-crew-rail"
+                items={crewTabItems}
+                onValueChange={(botId) => {
+                  setSelectedBusyId(botId);
+                }}
+                tabClassName="dyn-crew-chip"
+                value={focusedBusy.botId}
+              />
             </div>
-          ) : doneEntry ? (
-            <div className="living-island-section">
-              <div className="living-island-rows">
+          ) : null}
+
+          {entries.length > 0 && focusedBusy ? (
+            <div data-testid="living-island-stop">
+              <GlassSlideToConfirm
+                ariaLabel={
+                  entries.length > 1
+                    ? "滑动停止全部后台任务"
+                    : canStopFocused
+                      ? `滑动停止 ${focusedBusy.name}`
+                      : `滑动进入 ${focusedBusy.name} 对话`
+                }
+                busyLabel="正在安全停止…"
+                doneLabel={
+                  entries.length > 1 ? "✓ 已暂停全部伙伴" : "✓ 已停止当前任务"
+                }
+                idleLabel={
+                  entries.length > 1
+                    ? "滑动停止全部后台任务"
+                    : canStopFocused
+                      ? `滑动停止 ${focusedBusy.name}`
+                      : `滑动进入 ${focusedBusy.name} 对话`
+                }
+                onConfirm={handleConfirmStop}
+                variant="danger"
+              />
+            </div>
+          ) : null}
+
+          {entries.length === 0 && pendingCount === 0 && heroBot ? (
+            <div
+              className="dyn-idle-bar"
+              data-testid="living-island-idle-actions"
+            >
+              <span className="dyn-idle-meta">
+                {idleBot?.title || "当前对话伙伴 · 在线待命"}
+              </span>
+              <div className="dyn-idle-btns">
                 <button
-                  className="living-island-row"
-                  onClick={() => navigateToEntry(doneEntry)}
+                  className="lg-btn sm lg-surface"
+                  data-surface="elevated"
+                  data-testid="living-island-enter-chat"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    navigateToEntry(heroBot);
+                  }}
                   type="button"
                 >
-                  <BotAvatar
-                    agentId={doneEntry.botId}
-                    decorative
-                    expression="happy-squint"
-                    name={doneEntry.name}
-                    seed={doneEntry.seed}
-                    selected
-                    size={24}
-                  />
-                  <span className="living-island-row-info">
-                    <span className="living-island-row-name">
-                      {doneEntry.name}
-                    </span>
-                    <span className="living-island-row-sub">
-                      {"刚刚完成本轮回答"}
-                    </span>
-                  </span>
-                  <IconArrowRight
-                    aria-hidden
-                    className="living-island-row-arrow size-3.5 shrink-0"
-                  />
+                  {"进入对话"}
+                </button>
+                <button
+                  className="lg-btn sm lg-surface"
+                  data-surface="elevated"
+                  data-testid="living-island-new-topic"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    setExpanded(false);
+                    if (
+                      currentBotChat?.agentId === heroBot.botId &&
+                      currentBotChat.canNewTopic
+                    ) {
+                      currentBotChat.newTopic();
+                    } else {
+                      void navigate({
+                        to: "/channel/new",
+                        search: { agent: heroBot.botId },
+                      });
+                    }
+                  }}
+                  type="button"
+                >
+                  {"新建话题"}
                 </button>
               </div>
             </div>
           ) : null}
 
           {pendingCount > 0 ? (
-            <div className="living-island-section">
-              <div className="living-island-rows">
-                <button
-                  className="living-island-row is-attention"
-                  onClick={() => {
-                    setExpanded(false);
-                    void navigate({ to: "/approvals" });
-                  }}
-                  type="button"
-                >
-                  <span aria-hidden className="living-island-row-dot" />
-                  <span className="living-island-row-info">
-                    <span className="living-island-row-name">
-                      {`${pendingCount} 项待确认请求`}
-                    </span>
-                    <span className="living-island-row-sub">
-                      {"前往待处理中心查看审批或提问"}
-                    </span>
-                  </span>
-                  <IconArrowRight
-                    aria-hidden
-                    className="living-island-row-arrow size-3.5 shrink-0"
-                  />
-                </button>
+            <div
+              className="dyn-approval-bar"
+              data-testid="living-island-approval-bar"
+            >
+              <div className="dyn-approval-copy">
+                <span className="dyn-approval-title">{approvalTitle}</span>
+                <span className="dyn-approval-desc">{approvalDesc}</span>
+              </div>
+              <div className="dyn-approval-btns">
+                {topRequest ? (
+                  <>
+                    <button
+                      className="dyn-act-reject"
+                      data-testid="living-island-reject"
+                      disabled={decideMutation.isPending}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        decideMutation.mutate({
+                          id: topRequest.id,
+                          decision: "deny",
+                        });
+                      }}
+                      type="button"
+                    >
+                      {"拒绝"}
+                    </button>
+                    <button
+                      className="dyn-act-approve"
+                      data-testid="living-island-approve"
+                      disabled={decideMutation.isPending}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        decideMutation.mutate({
+                          id: topRequest.id,
+                          decision: "allow_once",
+                        });
+                      }}
+                      type="button"
+                    >
+                      {"批准"}
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    className="dyn-act-approve"
+                    data-testid="living-island-open-approvals"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      setExpanded(false);
+                      void navigate({ to: "/approvals" });
+                    }}
+                    type="button"
+                  >
+                    {"去处理"}
+                  </button>
+                )}
               </div>
             </div>
           ) : null}
-
-          {entries.length === 0 && !doneEntry && pendingCount === 0 && idleBot ? (
-            <div className="living-island-foot">
-              <span>{"点击下方输入栏随时开始对话，模型与权限在展开栏中设置"}</span>
-            </div>
-          ) : null}
-        </section>,
-            document.body,
-          )
-        : null}
+        </div>
+      </section>
     </nav>
   );
 });

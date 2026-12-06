@@ -1,5 +1,5 @@
 import { createFileRoute, Outlet, redirect } from "@tanstack/react-router";
-import { currentUserQueryOptions } from "../../../lib/auth/queries";
+import { currentUserQueryOptions } from "@/lib/auth/queries";
 
 export const Route = createFileRoute("/_authed/admin")({
   beforeLoad: async ({ context }) => {

@@ -485,15 +485,31 @@ export function rowFills(scheme: Scheme): RGBA[] {
   return [parseColor(hover), parseColor(on)];
 }
 
-/** 字母头像的渐变底色（含中点，不透明）。 */
-export function avatarStops(): RGBA[] {
+/** 字母头像的底色（支持中性主题令牌 `var(--avatar-bg)` 或双色渐变停靠点）。 */
+export function avatarStops(
+  themeId: ThemeId = "sky",
+  scheme: Scheme = "light",
+): RGBA[] {
   const bg = lastDecl(stylesCss, ".glass-avatar", "background") ?? "";
-  const stops = [...bg.matchAll(/#[0-9a-f]{6}/gi)].map((m) => parseColor(m[0]));
-  if (stops.length < 2) throw new Error("avatar gradient missing");
-  const first = stops[0];
-  const last = stops[stops.length - 1];
-  if (!first || !last) throw new Error("avatar gradient incomplete");
-  return [...stops, mix(first, last, 0.5)];
+  const tokens = themeTokenMap(themeId, scheme, "pure");
+  const expanded = expandVars(bg, tokens).trim();
+  const stops = [...expanded.matchAll(/#[0-9a-f]{6}/gi)].map((m) =>
+    parseColor(m[0]),
+  );
+  if (stops.length >= 2) {
+    const first = stops[0];
+    const last = stops[stops.length - 1];
+    if (!first || !last) throw new Error("avatar gradient incomplete");
+    return [...stops, mix(first, last, 0.5)];
+  }
+  if (expanded) {
+    return [parseColor(expanded, tokens)];
+  }
+  const fallback = tokens["--avatar-bg"];
+  if (fallback) {
+    return [parseColor(fallback, tokens)];
+  }
+  throw new Error("avatar background missing");
 }
 
 /** 给定前景色与一组不透明底色的最小/最大对比度。 */

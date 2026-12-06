@@ -51,7 +51,6 @@ import {
   PANEL_RAIL_WIDE_QUERY,
   setPanelRailOpen,
 } from "@/lib/panels/rail-open";
-import { isSimpleModeEnabled } from "@/lib/simple-mode";
 import { cn } from "@/lib/utils";
 import { monogramOf } from "../../../../shared/bot-avatars";
 import type {
@@ -513,7 +512,7 @@ function BrowserLiveCardImpl({
       window.open(safeUrl, "_blank", "noopener,noreferrer");
       return;
     }
-    if (router && !isSimpleModeEnabled()) {
+    if (router) {
       const wide =
         typeof window !== "undefined" &&
         typeof window.matchMedia === "function" &&
@@ -533,9 +532,7 @@ function BrowserLiveCardImpl({
     }
   }, [displayPageTitle, onOpenTab, router, safeUrl, source, tabId]);
 
-  const canOpenTab = Boolean(
-    onOpenTab || safeUrl || (router && !isSimpleModeEnabled()),
-  );
+  const canOpenTab = Boolean(onOpenTab || safeUrl || router);
   const resolvedPhase =
     phaseBadge?.trim() ||
     (running
@@ -561,7 +558,7 @@ function BrowserLiveCardImpl({
     >
       {/* 卡片上方悬浮「角色头像动作徽章」 */}
       <div
-        className="browser-live-badge"
+        className="browser-live-badge lg-surface"
         data-surface="control"
         data-testid="browser-live-badge"
       >
@@ -594,7 +591,7 @@ function BrowserLiveCardImpl({
       {/* 卡片主体（bubble 单通道轻模糊） */}
       <section
         aria-label={`浏览器实时预览：${stepLabel}`}
-        className="browser-live-card"
+        className="browser-live-card lg-card lg-surface"
         data-running={running ? "true" : "false"}
         data-source={source}
         data-surface="bubble"

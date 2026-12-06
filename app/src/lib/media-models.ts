@@ -1,5 +1,5 @@
 import { mutationOptions, type QueryClient, queryOptions } from "@tanstack/react-query";
-import { tryClient } from "@/lib/client";
+import { type ClientRequestBody, tryClient } from "@/lib/client";
 import type { ImageSettingsView } from "../../../shared/chat-files";
 import type {
   MediaAdminView,
@@ -19,7 +19,7 @@ async function call<T>(
   path: string,
   init: {
     method?: string;
-    body?: unknown;
+    body?: ClientRequestBody;
     signal?: AbortSignal;
     timeoutMs?: number;
   } = {},

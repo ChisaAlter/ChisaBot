@@ -67,7 +67,7 @@ export function BrandWordmark({
 }
 
 /** 品牌头像：红发带黑长发的圆形头像，顶栏和登录页用同一张。 */
-export function BrandAvatar({ size = 28 }: { size?: number }) {
+export function BrandAvatar({ size = 24 }: { size?: number }) {
   return (
     <img
       alt=""

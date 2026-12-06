@@ -11,6 +11,7 @@ import { useSyncExternalStore } from "react";
 export type BotActivity = "thinking" | "working" | "interrupted";
 
 const current = new Map<string, BotActivity>();
+const stopHandlers = new Map<string, () => void>();
 const listeners = new Set<() => void>();
 let snapshotVersion = 0;
 let cachedWorkingIds: readonly string[] = [];
@@ -43,6 +44,38 @@ export function publishBotActivity(
       notifyListeners();
     }
   };
+}
+
+/** 登记当前活动机器人的真实停止回调，供顶部灵动岛一键中止回合。 */
+export function registerBotStopHandler(
+  agentId: string,
+  stop: () => void,
+): () => void {
+  stopHandlers.set(agentId, stop);
+  notifyListeners();
+  return () => {
+    if (stopHandlers.get(agentId) === stop) {
+      stopHandlers.delete(agentId);
+      notifyListeners();
+    }
+  };
+}
+
+/** 触发指定机器人的停止回调；若当前标签页已挂载其对话则返回 true。 */
+export function stopBotActivity(agentId: string): boolean {
+  const stop = stopHandlers.get(agentId);
+  if (!stop) return false;
+  stop();
+  return true;
+}
+
+export function useCanStopBot(agentId: string | undefined): boolean {
+  void snapshotVersion;
+  return useSyncExternalStore(
+    subscribe,
+    () => (agentId ? stopHandlers.has(agentId) : false),
+    () => false,
+  );
 }
 
 function subscribe(listener: () => void) {
