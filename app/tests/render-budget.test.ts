@@ -20,6 +20,7 @@ const SHEETS = {
   "styles/tokens.css": readSheet("styles/tokens.css"),
   "styles/canvas.css": readSheet("styles/canvas.css"),
   "styles/materials.css": readSheet("styles/materials.css"),
+  "styles/composer-rail-v93.css": readSheet("styles/composer-rail-v93.css"),
   "styles.css": readSheet("styles.css"),
   "perf-noblur.css": readSheet("perf-noblur.css"),
   "a11y-modes.css": readSheet("a11y-modes.css"),
@@ -233,11 +234,12 @@ test("滚动区不挂渐隐 mask-image", () => {
   }
 });
 
-test("新样式表核心文件（tokens / canvas / materials / perf-noblur / a11y-modes）全部 0 !important", () => {
+test("新样式表核心文件（tokens / canvas / materials / composer-rail-v93 / perf-noblur / a11y-modes）全部 0 !important", () => {
   for (const file of [
     "styles/tokens.css",
     "styles/canvas.css",
     "styles/materials.css",
+    "styles/composer-rail-v93.css",
     "perf-noblur.css",
     "a11y-modes.css",
   ] as const) {

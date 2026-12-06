@@ -10,7 +10,7 @@
 
 /* ── 1. 用户侧：轻染色不对称圆角气泡 ────────────────────────────────────────────────────── */
 .glass-main [data-slot="bubble"][data-align="end"] {
-  max-width: min(78%, 540px);
+  max-width: min(76%, 540px);
 }
 
 .glass-main [data-slot="bubble"][data-align="end"] > [data-slot="bubble-content"] {
@@ -20,7 +20,7 @@
   --surface-highlight: none;
   --surface-shadow: var(--chat-user-shadow);
   min-width: 44px;
-  padding: 10px 16px;
+  padding: 11px 16px;
   border-radius:
     var(--r-user-bubble, 20px)
     var(--r-user-bubble, 20px)
@@ -30,8 +30,8 @@
   border: 1px solid var(--chat-user-border);
   box-shadow: var(--chat-user-shadow);
   color: var(--ink-1);
-  font-size: 15px;
-  line-height: 1.6;
+  font-size: 14.5px;
+  line-height: 1.55;
 }
 
 html[data-canvas="pure"]
@@ -94,10 +94,32 @@ html[data-canvas="pure"]
   box-shadow: none;
 }
 
+/* 方案 A 连体窗格内 AI 回复统一为编辑态无框文档流（避免在半透明主舞台上二次套卡与叠模糊） */
+.a-monolith
+  .glass-main
+  [data-slot="message"][data-align="start"]
+  .chat-bubbles
+  [data-slot="bubble"].chat-doc-flow
+  > [data-slot="bubble-content"] {
+  --surface-bg: transparent;
+  --surface-bg-solid: transparent;
+  --surface-blur: none;
+  --surface-border: transparent;
+  --surface-highlight: none;
+  --surface-shadow: none;
+  width: 100%;
+  padding: 2px 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  backdrop-filter: none;
+  box-shadow: none;
+}
+
 /* ── 3. AI 正文 Markdown 排版系统 ────────────────────────────────────────────────────────── */
 .chat-doc-flow [data-slot="bubble-content"] {
-  font-size: 15px;
-  line-height: 1.75;
+  font-size: 14.5px;
+  line-height: 1.74;
   letter-spacing: 0.005em;
   color: var(--ink-1);
   text-rendering: optimizeLegibility;
@@ -105,7 +127,8 @@ html[data-canvas="pure"]
 
 html[data-theme="claude"] .chat-doc-flow [data-slot="bubble-content"] {
   font-family: var(--font-claude-serif);
-  line-height: 1.78;
+  font-size: 15.2px;
+  line-height: 1.76;
 }
 
 /* 覆盖 Streamdown 根容器的 space-y-4（margin-block-end: 1rem），由排版韵律统一接管间距。 */
@@ -142,17 +165,17 @@ html[data-theme="claude"] .chat-doc-flow [data-slot="bubble-content"] {
     [data-streamdown="code-block"],
     [data-streamdown="table-wrapper"]
   ) {
-  margin-top: 0.85em;
+  margin-top: 12px;
 }
 
-/* 标题尺度收敛：与 15px 正文建立清晰但克制的层级 */
+/* 标题尺度收敛：与 14.5px 正文建立清晰但克制的层级（上 18px / 下 8px） */
 .chat-doc-flow [data-slot="bubble-content"] h1 {
   font-size: 1.25em;
   font-weight: 650;
   line-height: 1.38;
   letter-spacing: -0.015em;
   color: var(--ink-1);
-  margin: 1.3em 0 0;
+  margin: 18px 0 0;
 }
 
 .chat-doc-flow [data-slot="bubble-content"] h2 {
@@ -161,15 +184,16 @@ html[data-theme="claude"] .chat-doc-flow [data-slot="bubble-content"] {
   line-height: 1.42;
   letter-spacing: -0.01em;
   color: var(--ink-1);
-  margin: 1.2em 0 0;
+  margin: 18px 0 0;
 }
 
 .chat-doc-flow [data-slot="bubble-content"] h3 {
-  font-size: 1.033em;
-  font-weight: 600;
-  line-height: 1.46;
+  font-size: 16px;
+  font-weight: 660;
+  line-height: 1.4;
+  letter-spacing: -0.015em;
   color: var(--ink-1);
-  margin: 1.05em 0 0;
+  margin: 18px 0 0;
 }
 
 .chat-doc-flow [data-slot="bubble-content"] :is(h4, h5, h6) {
@@ -177,7 +201,7 @@ html[data-theme="claude"] .chat-doc-flow [data-slot="bubble-content"] {
   font-weight: 600;
   line-height: 1.5;
   color: var(--ink-1);
-  margin: 0.9em 0 0;
+  margin: 14px 0 0;
 }
 
 .chat-doc-flow [data-slot="bubble-content"] > div > :is(h1, h2, h3, h4, h5, h6):first-child {
@@ -195,7 +219,7 @@ html[data-theme="claude"] .chat-doc-flow [data-slot="bubble-content"] {
     [data-streamdown="code-block"],
     [data-streamdown="table-wrapper"]
   ) {
-  margin-top: 0.38em;
+  margin-top: 8px;
 }
 
 .chat-doc-flow
@@ -315,9 +339,9 @@ html.dark .chat-doc-flow [data-slot="bubble-content"] blockquote {
   margin: 1em 0;
   padding: 0;
   gap: 0;
-  border-radius: 14px;
-  border: 1px solid var(--line);
-  background: var(--surface-solid-elevated);
+  border-radius: 13px;
+  border: 1px solid var(--line-strong);
+  background: var(--stage-bg, var(--surface-solid-elevated));
   box-shadow: var(--inset-hl);
   overflow: hidden;
 }
@@ -360,7 +384,7 @@ html.dark
 }
 
 .chat-doc-flow [data-slot="bubble-content"] th {
-  padding: 9px 14px;
+  padding: 10px 12px;
   text-align: left;
   font-size: 12px;
   font-weight: 600;
@@ -375,11 +399,15 @@ html.dark .chat-doc-flow [data-slot="bubble-content"] th {
 }
 
 .chat-doc-flow [data-slot="bubble-content"] td {
-  padding: 9px 14px;
-  font-size: 13.5px;
-  line-height: 1.55;
+  padding: 10px 12px;
+  font-size: 13px;
+  line-height: 1.5;
   color: var(--ink-1);
   border-bottom: 1px solid color-mix(in srgb, var(--line) 68%, transparent);
+}
+
+.chat-doc-flow [data-slot="bubble-content"] :is(th, td):first-child {
+  white-space: nowrap;
 }
 
 .chat-doc-flow [data-slot="bubble-content"] tbody tr:last-child td {
@@ -457,17 +485,17 @@ html.dark
 
 .chat-turn-process-panel {
   margin: 8px 0 2px;
-  padding: 10px 14px;
+  padding: 10px 13px 12px;
   border: 1px solid var(--line);
-  border-left: 2px solid color-mix(in srgb, var(--accent) 42%, transparent);
-  border-radius: 12px;
-  background: var(--surface-solid-inset);
+  border-radius: 13px;
+  background: var(--stage-bg, var(--surface-solid-elevated));
+  box-shadow: var(--glass-shadow-sm);
   display: flex;
   flex-direction: column;
   gap: 8px;
   font-size: 12.5px;
-  line-height: 1.6;
-  color: var(--ink-2);
+  line-height: 1.65;
+  color: var(--ink-3);
   width: 100%;
   max-width: 100%;
 }

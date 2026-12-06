@@ -1,24 +1,20 @@
 import {
   IconAlarm,
-  IconChevronRight,
-  IconCloud,
   IconDeviceDesktop,
+  IconDots,
   IconInbox,
-  IconLayoutSidebar,
   IconListCheck,
   IconLogout,
   IconMoon,
   IconQrcode,
   IconSettings,
-  IconShieldLock,
   IconSun,
   IconUserCircle,
 } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate, useRouter } from "@tanstack/react-router";
+import { useNavigate, useRouter } from "@tanstack/react-router";
 import {
   type ComponentProps,
-  memo,
   type ReactNode,
   type RefObject,
   useCallback,
@@ -26,6 +22,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import { GlassAvatar } from "@/components/layout/glass-topbar";
 import { useOpenTaskCenter } from "@/components/task-center/task-center-provider";
 import { useTheme } from "@/components/theme-provider";
@@ -38,25 +35,14 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { type GlassTabItem, GlassTabs } from "@/components/ui/liquid-glass";
 import { useOptionalSidebar } from "@/components/ui/sidebar";
-import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
 import { useExternalConnection } from "@/hooks";
 import { signOutMutationOptions } from "@/lib/auth/mutations";
 import { currentUserQueryOptions } from "@/lib/auth/queries";
-import { usePcLocal } from "@/lib/pc-bridge";
 import { usePendingActionCount } from "@/lib/pending-actions";
 import { PROTO_PREVIEW } from "@/lib/proto-preview";
-import {
-  setSimpleMode,
-  toggleSimpleMode,
-  useSimpleMode,
-} from "@/lib/simple-mode";
 import type { AppearanceMode } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 import { openAccountDialog, preloadAccountDialog } from "./account-dialogs";
@@ -71,6 +57,58 @@ const ACCOUNT_MODE_OPTIONS: readonly {
   { value: "dark", shortLabel: "深色", label: "深色" },
 ];
 
+const ACCOUNT_MODE_TAB_ITEMS: readonly GlassTabItem<AppearanceMode>[] =
+  ACCOUNT_MODE_OPTIONS.map((opt) => ({
+    value: opt.value,
+    label: opt.shortLabel,
+    ariaLabel: opt.label,
+    title: opt.label,
+    testId: `account-mode-${opt.value}`,
+  }));
+
+const MINI_TIP_TOP_MIN = 48;
+const MINI_TIP_BOTTOM_PAD = 12;
+const MINI_TIP_HALF_H = 14;
+const MINI_TIP_GAP = 10;
+
+export type MiniTipState = {
+  text: string;
+  left: number;
+  top: number;
+};
+
+/** 计算 58px 水晶微轨右侧弹出黑胶囊的视口坐标（顶部避让 48px 顶栏，底部留 12px 边距）。 */
+export function computeMiniTipPos(rect: DOMRect): {
+  left: number;
+  top: number;
+} {
+  const rawTop = rect.top + rect.height / 2;
+  const vh = typeof window !== "undefined" ? window.innerHeight : 900;
+  const minTop = MINI_TIP_TOP_MIN + MINI_TIP_HALF_H;
+  const maxTop = Math.max(minTop, vh - MINI_TIP_BOTTOM_PAD - MINI_TIP_HALF_H);
+  return {
+    left: Math.round(rect.right + MINI_TIP_GAP),
+    top: Math.round(Math.max(minTop, Math.min(maxTop, rawTop))),
+  };
+}
+
+/** 微轨 Fixed Portal 提示黑胶囊：脱离滚动容器裁切，且始终被钳位在安全视口高度内。 */
+export function MiniTipPortal({ tip }: { tip: MiniTipState | null }) {
+  if (!tip || typeof document === "undefined") return null;
+  return createPortal(
+    <div
+      aria-hidden="true"
+      className="mini-tip mini-tip-fixed"
+      data-private=""
+      data-testid="mini-rail-tip"
+      style={{ left: tip.left, top: tip.top }}
+    >
+      {tip.text}
+    </div>,
+    document.body,
+  );
+}
+
 function nextAppearanceMode(mode: AppearanceMode): AppearanceMode {
   if (mode === "system") return "light";
   if (mode === "light") return "dark";
@@ -82,7 +120,7 @@ type AccountAnchor = ComponentProps<typeof DropdownMenuContent>["anchor"];
 /**
  * 账号入口：左栏底部停靠区（展开整卡底边或收起浮岛快速切换底边），点击弹出账号菜单。
  *
- * 菜单只放「我」的高频入口（DESIGN.md §57 导航收敛）：个人资料 · 设置 · 任务中心 · 定时任务 · 待处理（审批角标）‖ 绑定手机 ‖ 精简模式 · 外观 ‖ 退出登录。
+ * 菜单只放「我」的高频入口（DESIGN.md §57 导航收敛）：个人资料 · 设置 · 任务中心 · 定时任务 · 待处理（审批角标）‖ 绑定手机 ‖ 外观 ‖ 退出登录。
  * 版本号、桌面端更新与服务端更新统一收束至「设置 → 版本与更新」，不占用账号入口与账号菜单。
  */
 export function AccountMenu({
@@ -107,7 +145,6 @@ export function AccountMenu({
   const sidebar = useOptionalSidebar();
   const signOut = useMutation(signOutMutationOptions(queryClient));
   const pending = usePendingActionCount();
-  const simpleMode = useSimpleMode();
   const [open, setOpen] = useState(false);
   const openTaskCenter = useOpenTaskCenter();
   const resolvedSide = side ?? (compact ? "right" : "top");
@@ -172,28 +209,48 @@ export function AccountMenu({
   // 只显示头像 + 名称；版本号与升级入口统一收束在「设置 → 版本与更新」。
   const name = user?.name || user?.email || "";
   const icon = "size-[18px] shrink-0";
+  const [compactTip, setCompactTip] = useState<MiniTipState | null>(null);
+  const compactTipText = name ? `${name} · 设置与账号` : "账号与设置";
+
+  const showCompactTip = (el: HTMLElement) => {
+    if (open) return;
+    const pos = computeMiniTipPos(el.getBoundingClientRect());
+    setCompactTip({ text: compactTipText, ...pos });
+  };
+  const hideCompactTip = () => setCompactTip(null);
 
   const trigger = compact ? (
-    <button aria-label={"账号与设置"} className="acct-mini" type="button" />
+    <button
+      aria-label={"账号与设置"}
+      className="mini-acct-btn acct-mini"
+      onBlur={hideCompactTip}
+      onClick={hideCompactTip}
+      onFocus={(event) => showCompactTip(event.currentTarget)}
+      onPointerEnter={(event) => showCompactTip(event.currentTarget)}
+      onPointerLeave={hideCompactTip}
+      type="button"
+    />
   ) : (
     <button aria-label={"账号与设置"} className="acct-row" type="button" />
   );
   const triggerBody = compact ? (
     <>
-      <GlassAvatar ring={false} size={36} />
+      <GlassAvatar ring={false} size={28} />
       {pending > 0 ? <span aria-hidden className="glass-avatar-dot" /> : null}
     </>
   ) : (
     <>
       <span className="acct-ava">
-        <GlassAvatar ring={false} size={32} />
+        <GlassAvatar ring={false} size={28} />
         {pending > 0 ? <span aria-hidden className="glass-avatar-dot" /> : null}
       </span>
       <span className="acct-text">
         <span className="acct-name" data-private="">
           {name}
         </span>
+        <span className="acct-sub">{"设置 · 任务中心 · 外观"}</span>
       </span>
+      <IconDots aria-hidden className="acct-more-ico size-[15px] shrink-0" />
     </>
   );
 
@@ -201,30 +258,22 @@ export function AccountMenu({
     <DropdownMenu
       // 非模态（jank P1-6）：不铺全屏遮罩，打开 / 关闭不为它量整页布局。
       modal={false}
-      onOpenChange={setMenuOpen}
+      onOpenChange={(next) => {
+        if (next) hideCompactTip();
+        setMenuOpen(next);
+      }}
       open={open}
     >
-      {compact ? (
-        <Tooltip>
-          <TooltipTrigger render={<DropdownMenuTrigger render={trigger} />}>
-            {triggerBody}
-          </TooltipTrigger>
-          <TooltipContent side={"right"} sideOffset={10}>
-            {name || "账号"}
-          </TooltipContent>
-        </Tooltip>
-      ) : (
-        <DropdownMenuTrigger render={trigger}>
-          {triggerBody}
-        </DropdownMenuTrigger>
-      )}
+      <DropdownMenuTrigger render={trigger}>{triggerBody}</DropdownMenuTrigger>
+      {compact ? <MiniTipPortal tip={open ? null : compactTip} /> : null}
       <DropdownMenuContent
         align={resolvedSide === "right" ? "end" : "start"}
+        alignOffset={resolvedSide === "top" ? 10 : 0}
         anchor={anchorRef}
         className={cn(
-          "glass-pop acct-pop",
+          "glass-pop acct-pop acct-popover lg-surface",
           leaving && "is-leaving",
-          resolvedSide === "right" ? "w-[264px]" : "is-flush",
+          resolvedSide === "right" ? "w-[236px]" : "w-[224px]",
         )}
         collisionPadding={
           resolvedSide === "right"
@@ -272,43 +321,37 @@ export function AccountMenu({
               );
             }}
           />
-          {!simpleMode ? (
-            <Row
-              icon={<IconListCheck className={icon} />}
-              label={"任务中心"}
-              onClick={() => {
-                setMenuOpen(false);
-                if (sidebar?.isMobile) sidebar.setOpenMobile(false);
-                onNavigate?.();
-                openTaskCenter();
-              }}
-            />
-          ) : null}
-          {!simpleMode ? (
-            <Row
-              icon={<IconAlarm className={icon} />}
-              label={"定时任务"}
-              onClick={() => go("/settings/schedules")}
-              onPrefetch={() =>
-                void router
-                  .preloadRoute({ to: "/settings/schedules" })
-                  .catch(() => undefined)
-              }
-            />
-          ) : null}
-          {!simpleMode || pending > 0 ? (
-            <Row
-              hint={pending > 0 ? `${pending} 项` : undefined}
-              icon={<IconInbox className={icon} />}
-              label={"待处理"}
-              onClick={() => go("/approvals")}
-              onPrefetch={() =>
-                void router
-                  .preloadRoute({ to: "/approvals" })
-                  .catch(() => undefined)
-              }
-            />
-          ) : null}
+          <Row
+            icon={<IconListCheck className={icon} />}
+            label={"任务中心"}
+            onClick={() => {
+              setMenuOpen(false);
+              if (sidebar?.isMobile) sidebar.setOpenMobile(false);
+              onNavigate?.();
+              openTaskCenter();
+            }}
+          />
+          <Row
+            icon={<IconAlarm className={icon} />}
+            label={"定时任务"}
+            onClick={() => go("/settings/schedules")}
+            onPrefetch={() =>
+              void router
+                .preloadRoute({ to: "/settings/schedules" })
+                .catch(() => undefined)
+            }
+          />
+          <Row
+            hint={pending > 0 ? `${pending} 项` : undefined}
+            icon={<IconInbox className={icon} />}
+            label={"待处理"}
+            onClick={() => go("/approvals")}
+            onPrefetch={() =>
+              void router
+                .preloadRoute({ to: "/approvals" })
+                .catch(() => undefined)
+            }
+          />
         </DropdownMenuGroup>
         <DropdownMenuSeparator className="glass-sep" />
         <DropdownMenuGroup className="py-1">
@@ -330,26 +373,6 @@ export function AccountMenu({
           <DropdownMenuItem
             className="glass-mi"
             closeOnClick={false}
-            data-testid="account-simple-mode-row"
-            onClick={() => toggleSimpleMode()}
-          >
-            <span className="mi-lead">
-              <IconLayoutSidebar className={icon} />
-            </span>
-            <span className="t-line min-w-0 flex-1">{"精简模式"}</span>
-            <Switch
-              aria-label={"精简模式"}
-              checked={simpleMode}
-              data-testid="account-simple-mode-switch"
-              onCheckedChange={(checked) => setSimpleMode(checked)}
-              onClick={(event) => event.stopPropagation()}
-              onKeyDown={(event) => event.stopPropagation()}
-              size="sm"
-            />
-          </DropdownMenuItem>
-          <DropdownMenuItem
-            className="glass-mi"
-            closeOnClick={false}
             data-testid="account-mode-row"
             onClick={() => setMode(nextAppearanceMode(mode))}
           >
@@ -363,32 +386,20 @@ export function AccountMenu({
               )}
             </span>
             <span className="t-line min-w-0 flex-1">{"外观"}</span>
-            <fieldset
-              aria-label={"外观模式"}
-              className="sg-segmented m-0 border-0 p-0.5"
-              data-surface="inset"
+            {/* biome-ignore lint/a11y/noStaticElementInteractions: 容器仅阻止冒泡到外层菜单项，交互控件在内部 GlassTabs */}
+            <div
               onClick={(event) => event.stopPropagation()}
               onKeyDown={(event) => event.stopPropagation()}
             >
-              {ACCOUNT_MODE_OPTIONS.map((opt) => (
-                <button
-                  aria-label={opt.label}
-                  aria-pressed={mode === opt.value}
-                  className="sg-segmented-item"
-                  data-testid={`account-mode-${opt.value}`}
-                  key={opt.value}
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    setMode(opt.value);
-                  }}
-                  style={{ height: 24, padding: "0 8px", fontSize: 12 }}
-                  title={opt.label}
-                  type="button"
-                >
-                  {opt.shortLabel}
-                </button>
-              ))}
-            </fieldset>
+              <GlassTabs
+                ariaLabel={"外观模式"}
+                className="acct-mode-tabs"
+                items={ACCOUNT_MODE_TAB_ITEMS}
+                onValueChange={setMode}
+                tabClassName="acct-mode-tab"
+                value={mode}
+              />
+            </div>
           </DropdownMenuItem>
         </DropdownMenuGroup>
         <DropdownMenuSeparator className="glass-sep" />
@@ -436,61 +447,7 @@ function Row({
   );
 }
 
-/**
- * PC 桌面端运行环境小胶囊：仅当 `usePcLocal()` 报告 `deploymentKind` 时渲染，
- * 订阅下沉到此 memo 子组件，避免普通浏览器或主壳因本机状态更新而重渲。
- */
-export const PcEnvironmentPill = memo(function PcEnvironmentPill({
-  onNavigate,
-}: {
-  onNavigate?: () => void;
-}) {
-  const [pcLocal] = usePcLocal();
-  const sidebar = useOptionalSidebar();
-  if (!pcLocal?.deploymentKind) return null;
-  const isLocal = pcLocal.deploymentKind === "local";
-  const isSsh = pcLocal.deploymentKind === "cloud-ssh";
-  const label = isLocal
-    ? "本地模式"
-    : pcLocal.profileName?.trim() || (isSsh ? "云端 VPS · SSH" : "云端 VPS");
-  const dotClass = isLocal
-    ? "bg-emerald-500"
-    : isSsh &&
-        pcLocal.sshTunnel?.state &&
-        pcLocal.sshTunnel.state !== "connected"
-      ? "bg-amber-500"
-      : "bg-sky-500";
-  return (
-    <Link
-      aria-label={`当前运行环境：${label}，点击查看或切换`}
-      className="mb-1.5 flex w-full items-center gap-2 rounded-lg border border-border/60 bg-muted/40 px-2.5 py-1.5 text-muted-foreground text-xs transition-colors duration-150 hover:bg-muted/80 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      data-testid="pc-env-pill"
-      onClick={() => {
-        if (sidebar?.isMobile) sidebar.setOpenMobile(false);
-        onNavigate?.();
-      }}
-      to="/settings/connection"
-    >
-      <span
-        aria-hidden
-        className={cn("size-1.5 shrink-0 rounded-full", dotClass)}
-      />
-      {isLocal ? (
-        <IconDeviceDesktop aria-hidden className="size-3.5 shrink-0" />
-      ) : isSsh ? (
-        <IconShieldLock aria-hidden className="size-3.5 shrink-0" />
-      ) : (
-        <IconCloud aria-hidden className="size-3.5 shrink-0" />
-      )}
-      <span className="min-w-0 flex-1 truncate font-medium text-foreground/90">
-        {label}
-      </span>
-      <IconChevronRight aria-hidden className="size-3.5 shrink-0 opacity-60" />
-    </Link>
-  );
-});
-
-/** 左栏与快速切换抽屉底部的账号停靠区。 */
+/** 左栏底部的纯净单行账号停靠区（移除环境模式胶囊行，连接管理保留于设置页）。 */
 export function AccountDock({
   anchorRef,
   menuSide = "top",
@@ -526,7 +483,6 @@ export function AccountDock({
       data-testid="sidebar-account-dock"
       ref={dockRef}
     >
-      <PcEnvironmentPill onNavigate={onAction} />
       <AccountMenu
         anchorRef={resolvedAnchor}
         onMenuOpenChange={onOpenChange}

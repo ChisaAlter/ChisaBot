@@ -8,7 +8,6 @@ import {
   useState,
 } from "react";
 import { useExternalConnection } from "@/hooks";
-import { useSimpleMode } from "@/lib/simple-mode";
 import { useCoarsePointer } from "@/lib/use-coarse-pointer";
 import {
   applyDockDrag,
@@ -88,9 +87,6 @@ export function ComposerDock({
   const coarse = useCoarsePointer();
   const coarseRef = useRef(coarse);
   coarseRef.current = coarse;
-  const simpleMode = useSimpleMode();
-  const simpleModeRef = useRef(simpleMode);
-  simpleModeRef.current = simpleMode;
   const lastInsetRef = useRef<number | null>(null);
   const lastBottomPillClearanceRef = useRef<number | null>(null);
   const lastBottomPillCenterXRef = useRef<number | null>(null);
@@ -338,7 +334,7 @@ export function ComposerDock({
       if (isKeptHidden()) return;
       syncPill();
       observeContent(ro);
-      if (!drag.current && !simpleModeRef.current && !coarseRef.current) {
+      if (!drag.current && !coarseRef.current) {
         syncDockedRect();
       }
       syncInset();
@@ -428,33 +424,9 @@ export function ComposerDock({
     };
   });
 
-  // 精简模式切入时中止残留拖拽、清除直接写进 DOM 的 inline 定位并重算底部留白；保留 localStorage，切回标准模式无缝还原。
-  useExternalConnection(simpleMode ? "simple" : "standard", () => {
-    const box = boxRef.current;
-    const pane = paneOf(box);
-    if (simpleMode) {
-      drag.current = null;
-      rectRef.current = null;
-      setRect(null);
-      if (box) applyDockStyle(box, null, pillRef.current);
-    } else if (box && pane && !coarse) {
-      const p = pane.getBoundingClientRect();
-      const contentH =
-        Math.ceil(box.getBoundingClientRect().height) || DOCK_MIN_H;
-      const next =
-        p.width > 0 && p.height > 0
-          ? resolveDockRect(readDockPrefs(), { w: p.width, h: p.height }, contentH)
-          : null;
-      rectRef.current = next;
-      setRect(next);
-      applyDockStyle(box, next, pillRef.current);
-    }
-    scheduleSyncRef.current();
-  });
-
   const onHandleDown = useCallback(
     (dir: DockDir) => (event: PointerEvent<HTMLSpanElement>) => {
-      if (event.button !== 0 || simpleModeRef.current) return;
+      if (event.button !== 0) return;
       const box = boxRef.current;
       const pane = paneOf(box);
       if (!box || !pane) return;
@@ -538,7 +510,7 @@ export function ComposerDock({
     scheduleSyncRef.current();
   }, []);
 
-  const docked = rect !== null && !coarse && !simpleMode;
+  const docked = rect !== null && !coarse;
   const effectiveH = pill ? null : (rect?.h ?? null);
   const sized = docked && effectiveH !== null;
 
@@ -546,6 +518,7 @@ export function ComposerDock({
     <div
       className="chat-composer-box"
       data-docked={docked || undefined}
+      data-floating="true"
       data-sized={sized || undefined}
       ref={setRefs}
       style={
@@ -564,7 +537,7 @@ export function ComposerDock({
       }
     >
       {children}
-      {coarse || simpleMode ? null : (
+      {coarse ? null : (
         <div
           aria-hidden="true"
           className="chat-dock-handles"

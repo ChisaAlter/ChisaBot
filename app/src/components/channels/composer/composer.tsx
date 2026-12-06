@@ -34,6 +34,10 @@ import {
   ModelPickerOpenRequestContext,
 } from "@/components/agents/model-picker";
 import { attachmentModality } from "@/components/channels/chat-messages";
+import {
+  GlassSweepOverlay,
+  useGlassSweep,
+} from "@/components/ui/liquid-glass";
 import { SmoothCollapse } from "@/components/ui/motion-primitives";
 import { toast } from "@/components/ui/toast";
 import {
@@ -102,7 +106,6 @@ import { useKeptVisibility } from "@/lib/kept-visible";
 import { DURATION_MS, useRetainedValue } from "@/lib/motion";
 import { newId } from "@/lib/new-id";
 import { presenceRef } from "@/lib/presence-flag";
-import { useSimpleMode } from "@/lib/simple-mode";
 import { useCoarsePointer } from "@/lib/use-coarse-pointer";
 import { cn } from "@/lib/utils";
 import { chatFileUrl } from "../../../../../shared/chat-files";
@@ -522,7 +525,6 @@ function ComposerImpl({
   draftKeyRef.current = draftKey;
   const disabledRef = useRef(disabled);
   disabledRef.current = disabled;
-  const simpleMode = useSimpleMode();
   const conversationScope = useConversationScope();
   const fileDraft = useRef(new Map<string, PersistedDraftFile>());
   const localPreviewUrls = useRef(
@@ -690,6 +692,7 @@ function ComposerImpl({
     [modelPickerOpenRequestId, consumeModelPickerOpenRequest],
   );
   const reduceMotion = useReducedMotion();
+  const { sweeping, triggerSweep } = useGlassSweep();
   useTimeout(() => setMorphing(false), morphing ? DURATION_MS.normal : null);
   const setExpanded = useCallback(
     (next: boolean) => {
@@ -1488,6 +1491,7 @@ function ComposerImpl({
       draftKey,
       uploadIdentity,
       saveFileDraft,
+      triggerSweep,
     ],
   );
   const stageFilesRef = useRef(stageFiles);
@@ -2616,6 +2620,7 @@ function ComposerImpl({
         for (const attachment of submitted.attachments) {
           removeAttachment(attachment.id);
         }
+        triggerSweep();
         onQueue(submitted);
         return;
       }
@@ -2625,6 +2630,7 @@ function ComposerImpl({
       }
 
       submitInFlight.current = true;
+      triggerSweep();
       clearSubmittedQuote();
       setIsSubmitting(true);
       // Clear only the submitted draft prefix; preserve concurrent typing if any.
@@ -2769,6 +2775,7 @@ function ComposerImpl({
       draftKey,
       uploadIdentity,
       saveFileDraft,
+      triggerSweep,
     ],
   );
 
@@ -2972,7 +2979,7 @@ function ComposerImpl({
     ) : canStop ? (
       <Button
         aria-label={"停止机器人"}
-        className={actionClassName}
+        className={cn(actionClassName, "is-streaming")}
         data-testid="composer-stop"
         onClick={onStop}
         onMouseDown={preventFocusLoss}
@@ -3175,14 +3182,14 @@ function ComposerImpl({
 
   if (compact) {
     /*
-     * 「+」在收起横条与展开工具栏里是同一颗按钮，抽出来两态共用：有频道就能收文件，没有就只留
-     * 一颗说清原因的灰按钮。
+     * 「+」在收起横条与展开工具栏里共用：有频道就能收文件，没有就只留
+     * 一颗说清原因的灰按钮。展开工具栏态使用 30×30 轻底圆钮对齐 v9.3 原型。
      */
-    const attachButton =
+    const renderAttachButton = (inToolbar: boolean) =>
       attachmentsEnabled || handsOff ? (
         <Button
           aria-label={"附加文件"}
-          className="glass-composer-icon"
+          className={cn("glass-composer-icon", inToolbar && "cmp-attach-btn")}
           // Disabled with the conversation, but still labelled: the message is what is gone.
           disabled={disabled}
           onClick={openFilePicker}
@@ -3190,18 +3197,21 @@ function ComposerImpl({
           type="button"
           variant="ghost"
         >
-          <IconPlus className="size-[18px]" />
+          <IconPlus className={inToolbar ? "size-[16px]" : "size-[17px]"} />
         </Button>
       ) : (
         <Button
           aria-label={"更多消息选项不可用"}
-          className="glass-composer-icon disabled:opacity-40"
+          className={cn(
+            "glass-composer-icon disabled:opacity-40",
+            inToolbar && "cmp-attach-btn",
+          )}
           disabled
           size="icon"
           type="button"
           variant="ghost"
         >
-          <IconPlus className="size-[18px]" />
+          <IconPlus className={inToolbar ? "size-[16px]" : "size-[17px]"} />
         </Button>
       );
     /**
@@ -3221,7 +3231,7 @@ function ComposerImpl({
       >
         <IconChevronUp
           className={cn(
-            "size-[18px] transition-transform duration-200 ease-out motion-reduce:transition-none",
+            "size-[16px] transition-transform duration-200 ease-out motion-reduce:transition-none",
             expanded && "rotate-180",
           )}
         />
@@ -3264,13 +3274,15 @@ function ComposerImpl({
           data-surface="panel"
           onKeyDown={handleEscapeStop}
           className={cn(
-            "glass-composer flex flex-col",
+            "glass-composer lg-surface flex flex-col",
             !expanded && "glass-composer-pill",
+            sweeping && "is-sweeping",
             className,
           )}
           ref={composerFormRef}
           onSubmit={handleFormSubmit}
         >
+          <GlassSweepOverlay />
           <DictationSurface dictation={dictation} canSend={canSendRecording}>
             {filePicker}
             {replyQuoteBar}
@@ -3285,7 +3297,7 @@ function ComposerImpl({
               />
             )}
             <div className={expanded ? "min-w-0" : "glass-composer-bar"}>
-              {!expanded ? attachButton : null}
+              {!expanded ? renderAttachButton(false) : null}
               <PromptArea
                 aria-label={"消息"}
                 /*
@@ -3329,6 +3341,9 @@ function ComposerImpl({
                 value={value}
               />
               {!expanded ? uploadHint : null}
+              {!expanded ? (
+                <DictationButton dictation={dictation} disabled={disabled} />
+              ) : null}
               {!expanded ? expandToggle : null}
               {!expanded ? primaryAction : null}
             </div>
@@ -3336,30 +3351,28 @@ function ComposerImpl({
             <Collapse open={expanded}>
               {expanded ? (
                 <div className="glass-composer-toolbar">
-                  <div className="glass-composer-toolbar-start flex items-center gap-1.5">
-                    {attachButton}
+                  <div className="glass-composer-toolbar-start flex items-center gap-1">
+                    {renderAttachButton(true)}
                     {leadingControl}
-                    {simpleMode ? null : (
-                      <Button
-                        aria-label={"助理快捷指令与随手问 (Alt+Space)"}
-                        className="glass-composer-icon"
-                        data-testid="composer-spotlight-btn"
-                        disabled={disabled}
-                        onClick={() =>
-                          window.dispatchEvent(
-                            new CustomEvent("chisabot-spotlight"),
-                          )
-                        }
-                        size="icon"
-                        title={"助理快捷指令与随手问 (Alt+Space)"}
-                        type="button"
-                        variant="ghost"
-                      >
-                        <IconSparkles className="size-[16px]" />
-                      </Button>
-                    )}
+                    <Button
+                      aria-label={"助理快捷指令与随手问 (Alt+Space)"}
+                      className="glass-composer-icon cmp-tool-icon"
+                      data-testid="composer-spotlight-btn"
+                      disabled={disabled}
+                      onClick={() =>
+                        window.dispatchEvent(
+                          new CustomEvent("chisabot-spotlight"),
+                        )
+                      }
+                      size="icon"
+                      title={"助理快捷指令与随手问 (Alt+Space)"}
+                      type="button"
+                      variant="ghost"
+                    >
+                      <IconSparkles className="size-[15px]" />
+                    </Button>
                   </div>
-                  <div className="glass-composer-toolbar-end flex shrink-0 items-center gap-1.5">
+                  <div className="glass-composer-toolbar-end flex shrink-0 items-center gap-1">
                     {modelControl ? (
                       <div className="flex shrink-0 items-center">
                         <ModelPickerOpenRequestContext.Provider
@@ -3401,11 +3414,15 @@ function ComposerImpl({
         aria-busy={isBusy}
         data-drag-over={canAttach && dragOver ? "true" : undefined}
         onKeyDown={handleEscapeStop}
-        className="glass-composer glass-composer-hero"
+        className={cn(
+          "glass-composer glass-composer-hero lg-surface",
+          sweeping && "is-sweeping",
+        )}
         data-surface="panel"
         ref={presenceRef("has-composer")}
         onSubmit={handleFormSubmit}
       >
+        <GlassSweepOverlay />
         <DictationSurface dictation={dictation} canSend={canSendRecording}>
           {filePicker}
 
@@ -3477,23 +3494,21 @@ function ComposerImpl({
                 </Button>
               ) : null}
               {leadingControl}
-              {simpleMode ? null : (
-                <Button
-                  aria-label={"助理快捷指令与随手问 (Alt+Space)"}
-                  className="glass-composer-icon"
-                  data-testid="composer-spotlight-btn"
-                  disabled={disabled}
-                  onClick={() =>
-                    window.dispatchEvent(new CustomEvent("chisabot-spotlight"))
-                  }
-                  size="icon"
-                  title={"助理快捷指令与随手问 (Alt+Space)"}
-                  type="button"
-                  variant="ghost"
-                >
-                  <IconSparkles className="size-[16px]" />
-                </Button>
-              )}
+              <Button
+                aria-label={"助理快捷指令与随手问 (Alt+Space)"}
+                className="glass-composer-icon"
+                data-testid="composer-spotlight-btn"
+                disabled={disabled}
+                onClick={() =>
+                  window.dispatchEvent(new CustomEvent("chisabot-spotlight"))
+                }
+                size="icon"
+                title={"助理快捷指令与随手问 (Alt+Space)"}
+                type="button"
+                variant="ghost"
+              >
+                <IconSparkles className="size-[16px]" />
+              </Button>
               {modelControl ? (
                 <div className="flex shrink-0 items-center">
                   <ModelPickerOpenRequestContext.Provider

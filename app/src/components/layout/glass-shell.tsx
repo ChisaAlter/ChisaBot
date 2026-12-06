@@ -4,13 +4,16 @@ import { GlassTopBar, type ShellScope } from "@/components/layout/glass-topbar";
 import { PhoneGestures } from "@/components/layout/phone-gestures";
 import { SidebarShell } from "@/components/layout/sidebar-shell";
 import { TopBarOwnsSidebarToggle } from "@/components/layout/sidebar-toggle";
+import { WorkingCrewStrip } from "@/components/layout/working-crew-strip";
 import { ShellBoundary } from "@/components/startup-status";
 import { AfterIdle, lazyPart } from "@/components/ui/lazy-part";
 import { useOptionalSidebar } from "@/components/ui/sidebar";
 import { useExternalConnection, useWindowEvent } from "@/hooks";
 import { KeptVisibleContext } from "@/lib/kept-visible";
+import { usePanelRailOpen, useWideForRail } from "@/lib/panels/rail-open";
 import { usePresenceFlag } from "@/lib/presence-flag";
 import { requestSidebarSearchFocus } from "@/lib/sidebar-search";
+import { cn } from "@/lib/utils";
 
 /* 安装提示不进首屏同步包；挂在主列布局流里（见下方 glass-main），由胶囊本身占掉高度。 */
 const InstallHint = lazyPart(() =>
@@ -18,11 +21,10 @@ const InstallHint = lazyPart(() =>
 );
 
 /**
- * The one App Shell (DESIGN.md §9.1, DESIGN-v4): top bar (品牌文字 + 窗口按钮) + left column
- * (开关 · 搜索 → 机器人 / 分区 → 账号) + centre + optional right column (面板卡), for chat, settings and admin
- * alike. One viewport that never scrolls; panes scroll inside it. The left column is 276px,
- * collapsing to the 80px rail, and shares its open state (Ctrl+B) across all three. Page actions
- * live in each page's own header; nothing is portalled into the top bar any more.
+ * 方案 A v9.3 · 连续 L 形外框 + 14px 内圆角中央舞台（Architectural Unified Monolith）：
+ * 顶栏 48px + 左栏 248px/58px + 右栏 356px/0px 无缝共享连续外框底色（零十字切割线），
+ * 中央舞台嵌入其中并带 14px 上内圆角与 1px 极细外轮廓（右栏收起或窄屏时右上角平滑平贴窗边）；
+ * 顶部居中灵动伙伴岛直接挂载于 .a-monolith 顶层，永不被裁切且通过 ResizeObserver 严格共轴于中央舞台 50% 中点。
  */
 export function GlassShell({
   scope,
@@ -43,46 +45,95 @@ export function GlassShell({
   return (
     <TopBarOwnsSidebarToggle.Provider value={true}>
       <SidebarShell
-        className="glass-shell h-svh overflow-hidden"
-        iconWidth="80px"
-        width="276px"
+        className="glass-shell a-outer h-svh overflow-hidden"
+        iconWidth="58px"
+        width="248px"
       >
-        <GlassTopBar scope={scope} />
-        <SearchHotkey scope={scope} />
-        <DrawerCloser />
-        <CloseDrawerOnScope scope={scope} />
-        <PhoneGestures />
-        {sidebar}
-        <div
-          className="glass-body relative flex min-h-0 min-w-0 flex-1 overflow-hidden"
-          data-scope={scope}
+        <MonolithFrame
+          right={right}
+          rightHidden={rightHidden}
+          scope={scope}
+          sidebar={sidebar}
         >
-          <main className="glass-main flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-            {/*
-             * 「安装 ChisaBot 应用」必须是主列的第一个普通流元素：它自己占掉高度，
-             * 对话 / 设置内容自然从它下面开始，不再靠 body 属性给别的节点补 padding。
-             */}
-            <AfterIdle>
-              <InstallHint />
-            </AfterIdle>
-            <div className="glass-main-content flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-              <ShellBoundary>{children}</ShellBoundary>
-            </div>
-          </main>
-          {right ? (
-            <div
-              className={rightHidden ? "hidden" : "contents"}
-              data-right-hidden={rightHidden ? "true" : undefined}
-            >
-              {/* 藏着的右栏不轮询、不放画面（DESIGN.md §98.3）。 */}
-              <KeptVisibleContext.Provider value={!rightHidden}>
-                {right}
-              </KeptVisibleContext.Provider>
-            </div>
-          ) : null}
-        </div>
+          {children}
+        </MonolithFrame>
       </SidebarShell>
     </TopBarOwnsSidebarToggle.Provider>
+  );
+}
+
+function MonolithFrame({
+  scope,
+  sidebar,
+  right,
+  rightHidden,
+  children,
+}: {
+  scope: ShellScope;
+  sidebar: ReactNode;
+  right?: ReactNode;
+  rightHidden: boolean;
+  children: ReactNode;
+}) {
+  const sidebarCtx = useOptionalSidebar();
+  const wideForRail = useWideForRail();
+  const railOpen = usePanelRailOpen();
+  const mobile = Boolean(sidebarCtx?.isMobile);
+  const sideCollapsed = Boolean(
+    sidebarCtx && !mobile && sidebarCtx.state === "collapsed",
+  );
+  const railClosed = rightHidden || !right || !wideForRail || !railOpen;
+  return (
+    <div
+      className={cn(
+        "a-monolith flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden relative",
+        sideCollapsed && "side-collapsed",
+        railClosed && "rail-closed",
+      )}
+      data-collapse-style="rail"
+      data-rail-closed={railClosed ? "true" : undefined}
+      data-scope={scope}
+      data-side-collapsed={sideCollapsed ? "true" : undefined}
+      data-surface="panel"
+      data-testid="workspace-monolith"
+    >
+      {/* 顶部灵动伙伴岛直接挂载于 .a-monolith 顶层，永不被 .a-stage overflow:hidden 裁切，由 ResizeObserver 动态共轴于 .a-stage 水平 50% 中点。 */}
+      {scope === "app" && !mobile ? <WorkingCrewStrip /> : null}
+      <GlassTopBar scope={scope} />
+      <SearchHotkey scope={scope} />
+      <DrawerCloser />
+      <CloseDrawerOnScope scope={scope} />
+      <PhoneGestures />
+      <div
+        className="glass-body a-body relative flex min-h-0 min-w-0 flex-1"
+        data-scope={scope}
+      >
+        {sidebar}
+        <main className="glass-main a-stage relative flex min-h-0 min-w-0 flex-1 flex-col">
+          {/*
+           * 「安装 ChisaBot 应用」必须是主列的第一个普通流元素：它自己占掉高度，
+           * 对话 / 设置内容自然从它下面开始，不再靠 body 属性给别的节点补 padding。
+           */}
+          <AfterIdle>
+            <InstallHint />
+          </AfterIdle>
+          <div className="glass-main-content flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+            <ShellBoundary>{children}</ShellBoundary>
+          </div>
+        </main>
+        {right ? (
+          <div
+            className={rightHidden ? "hidden" : "contents"}
+            data-right-hidden={rightHidden ? "true" : undefined}
+          >
+            {/* 藏着的右栏不轮询、不放画面（DESIGN.md §98.3）。 */}
+            <KeptVisibleContext.Provider value={!rightHidden}>
+              {right}
+            </KeptVisibleContext.Provider>
+          </div>
+        ) : null}
+      </div>
+    </div>
   );
 }
 

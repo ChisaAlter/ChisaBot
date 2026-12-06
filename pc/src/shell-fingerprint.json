@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "hash": "18f4d310a461bebb",
-  "clientHash": "ab4aaeb55937b249",
+  "clientHash": "6fc7d5383006ba74",
   "inputs": {
     "build/icon.ico": "c95fa4bac447eb2f31ef449e4adccab3034acbe222d69ce302c83a26a8e54923",
     "build/installer.nsh": "6ffde3df308ff1d4ebd20b4b4df3c06157c7c60139345b697e4961b4d66dd921",

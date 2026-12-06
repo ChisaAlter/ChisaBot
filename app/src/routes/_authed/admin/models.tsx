@@ -27,13 +27,13 @@ import {
   SecretInput,
   SettingsDialog,
   SettingsRow,
-  SettingsTabs,
   StatusPill,
 } from "@/components/settings/settings-primitives";
 import { SpeechSettingsSection } from "@/components/settings/speech-settings";
 import { WebSearchSettingsSection } from "@/components/settings/web-search-settings";
 import { useAsyncAction } from "@/components/ui/async-action";
 import { Button } from "@/components/ui/button";
+import { GlassTabs } from "@/components/ui/liquid-glass";
 import {
   Field,
   FieldDescription,
@@ -146,29 +146,31 @@ function ModelSettingsPage() {
       title="模型"
     >
       <div className="mt-4">
-        <SettingsTabs
+        <GlassTabs<ModelTab>
           ariaLabel="模型设置分类"
           items={[
-            { id: "chat", label: "对话与上下文", testId: "models-tab-chat" },
+            { value: "chat", label: "对话与上下文", testId: "models-tab-chat" },
             {
-              id: "multimodal",
+              value: "multimodal",
               label: "生图与多模态",
               testId: "models-tab-multimodal",
             },
-            { id: "speech", label: "语音服务", testId: "models-tab-speech" },
-            { id: "search", label: "联网搜索", testId: "models-tab-search" },
+            { value: "speech", label: "语音服务", testId: "models-tab-speech" },
+            { value: "search", label: "联网搜索", testId: "models-tab-search" },
           ]}
-          onChange={setActiveTab}
+          onValueChange={setActiveTab}
           value={activeTab}
         />
       </div>
 
       {activeTab === "chat" ? (
         <>
-          <PageSection settingItem="models.chat-model" title="聊天模型">
-            {settings.isPending ? (
+          {settings.isPending ? (
+            <PageSection title="聊天模型">
               <PageSkeleton rows={3} />
-            ) : settings.error || !settings.data ? (
+            </PageSection>
+          ) : settings.error || !settings.data ? (
+            <PageSection title="聊天模型">
               <ErrorCard
                 action={
                   <Button
@@ -181,10 +183,10 @@ function ModelSettingsPage() {
                 }
                 title={settings.error?.message ?? "无法加载模型设置。"}
               />
-            ) : (
-              <ChatModelSection config={settings.data} />
-            )}
-          </PageSection>
+            </PageSection>
+          ) : (
+            <ChatModelSection config={settings.data} />
+          )}
 
           <PageSection
             description="主模型额度用完或连接异常时按顺位依次切换。"
@@ -427,8 +429,8 @@ function ChatModelSection({ config }: { config: ModelSettingsCurrent }) {
     JSON.stringify(pooledKeyDraftsFromCurrent(current.pooledKeys));
 
   return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-end">
+    <PageSection
+      action={
         <Button
           data-testid="chat-model-edit"
           onClick={() => {
@@ -441,8 +443,12 @@ function ChatModelSection({ config }: { config: ModelSettingsCurrent }) {
         >
           {"编辑主模型"}
         </Button>
-      </div>
-      <PageRows>
+      }
+      settingItem="models.chat-model"
+      title="聊天模型"
+    >
+      <div className="space-y-4">
+        <PageRows>
         <SettingsRow
           badge={
             <StatusPill
@@ -724,6 +730,7 @@ function ChatModelSection({ config }: { config: ModelSettingsCurrent }) {
         projections={projections}
         saving={save.isPending}
       />
-    </div>
+      </div>
+    </PageSection>
   );
 }

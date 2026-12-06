@@ -1,4 +1,5 @@
 import { useCallback, useRef, useState } from "react";
+import { GlassTabs } from "@/components/ui/liquid-glass";
 import { useWindowEvent } from "@/hooks";
 import { markComputerEngaged } from "@/lib/computers/auto-watch";
 import { useComputerControl } from "@/lib/computers/use-control";
@@ -106,39 +107,31 @@ export function ComputerViewPanel({
           ) : null}
         </div>
       ) : null}
-      <div
-        aria-label={"画面或活动"}
+      <GlassTabs<"screen" | "activity">
+        ariaLabel={"画面或活动"}
         className="computer-mobile-tabs"
-        role="tablist"
-      >
-        <button
-          aria-selected={tab === "screen"}
-          className="computer-mobile-tab"
-          data-tab="screen"
-          onClick={() => showTab("screen")}
-          role="tab"
-          type="button"
-        >
-          {"画面"}
-        </button>
-        <button
-          aria-selected={tab === "activity"}
-          className="computer-mobile-tab"
-          data-tab="activity"
-          data-unread={unread || undefined}
-          onClick={() => showTab("activity")}
-          role="tab"
-          type="button"
-        >
-          {"活动"}
-          {unread ? (
-            <>
-              <span aria-hidden className="computer-mobile-unread" />
-              <span className="sr-only">{"（有新活动）"}</span>
-            </>
-          ) : null}
-        </button>
-      </div>
+        items={[
+          { value: "screen", label: "画面", testId: "computer-mobile-tab-screen" },
+          {
+            value: "activity",
+            testId: "computer-mobile-tab-activity",
+            label: (
+              <>
+                <span>{"活动"}</span>
+                {unread ? (
+                  <>
+                    <span aria-hidden className="computer-mobile-unread" />
+                    <span className="sr-only">{"（有新活动）"}</span>
+                  </>
+                ) : null}
+              </>
+            ),
+          },
+        ]}
+        onValueChange={showTab}
+        tabClassName="computer-mobile-tab"
+        value={tab}
+      />
       <div className="computer-mobile-screen">
         <ComputerView
           active
@@ -151,7 +144,8 @@ export function ComputerViewPanel({
         />
       </div>
       <div
-        className={`computer-mobile-activity ${variant === "rail" ? "computer-rail-activity" : "mt-8"}`}
+        className={`computer-mobile-activity computer-activity-card lg-card lg-surface ${variant === "rail" ? "computer-rail-activity" : "mt-8"}`}
+        data-surface="panel"
       >
         <h3 className="activity-heading">{"活动"}</h3>
         <ActivityLog computerId={agentId} onNewest={onNewest} />

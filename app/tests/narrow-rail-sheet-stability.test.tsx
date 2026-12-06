@@ -33,10 +33,10 @@ import { workflowKeys, workflowLibraryQueryOptions } from "@/lib/workflows";
 import { settleReactWork } from "./settle-react-work";
 
 /**
- * 竖屏 / 窄窗（< 1280px）打开与关闭右侧面板抽屉时，`body[data-has-narrow-rail]` 必须保持恒定：
- * 以前该属性通过 ref={presenceRef("has-narrow-rail")} 绑在条件渲染的 .rail-tab.is-narrow 按钮上，
- * 开合抽屉反复删加属性导致 [data-testid="chat-transcript"] 的 padding-right 跳变 14–22px，
- * 抑制 Blink overflow-anchor 并触发整列回跳与平滑下滑。
+ * v6 全断点统一工作台抽屉开关（顶栏 ◨）：
+ * 窄窗（< 1280px）不再挂载右侧突出悬浮把手 .rail-tab.is-narrow，也不再置位 body[data-has-narrow-rail]，
+ * 从而消除底部输入框左偏约 35px 与右侧卡片重叠；抽屉开关由顶栏 ◨（setPanelSheetOpen）统一触发，
+ * 打开时仅挂载 #chisabot-panel-sheet 并置位 body[data-has-sheet] 供顶栏同步桌面窗口控制区。
  */
 
 let wideMatches = false;
@@ -138,7 +138,7 @@ function createTestClient() {
 }
 
 describe("窄窗面板抽屉与右栏轮询门控", () => {
-  test("窄窗开关面板抽屉全程保持 body[data-has-narrow-rail]，仅切宽屏或卸载时移除", async () => {
+  test("窄窗由顶栏统一开关抽屉：全程零 .rail-tab.is-narrow 且不置位 body[data-has-narrow-rail]，打开抽屉时挂起 data-has-sheet", async () => {
     globalThis.fetch = Object.assign(
       async () =>
         Response.json({
@@ -174,52 +174,51 @@ describe("窄窗面板抽屉与右栏轮询门控", () => {
     });
     await settleReactWork();
 
-    // 1. 窄窗初始挂载：挂着把手与 body[data-has-narrow-rail]
-    expect(document.body.hasAttribute("data-has-narrow-rail")).toBe(true);
-    const opener = view?.container.querySelector(".rail-tab.is-narrow");
-    expect(opener).not.toBeNull();
+    // 1. 窄窗初始挂载：无突出把手 .rail-tab.is-narrow，不置位 body[data-has-narrow-rail]
+    expect(document.body.hasAttribute("data-has-narrow-rail")).toBe(false);
+    expect(view?.container.querySelector(".rail-tab.is-narrow")).toBeNull();
+    expect(document.body.hasAttribute("data-has-sheet")).toBe(false);
 
-    // 2. 点击把手打开抽屉：展开态卸载「面板」把手，body[data-has-narrow-rail] 必须保持 true，且顶栏关闭键存在
+    // 2. 通过统一入口（顶栏工作台钮 setPanelSheetOpen(true)）打开抽屉：关闭键出现且挂起 body[data-has-sheet]
     await act(async () => {
-      if (opener) fireEvent.click(opener);
+      setPanelSheetOpen(true);
     });
     await settleReactWork();
     expect(view?.container.querySelector(".rail-tab.is-narrow")).toBeNull();
     expect(
       document.querySelector('[data-testid="panel-sheet-close"]'),
     ).not.toBeNull();
-    expect(document.body.hasAttribute("data-has-narrow-rail")).toBe(true);
+    expect(document.body.hasAttribute("data-has-narrow-rail")).toBe(false);
+    expect(document.body.hasAttribute("data-has-sheet")).toBe(true);
 
-    // 3. 关闭抽屉：把手重新挂载可见，body[data-has-narrow-rail] 依然保持 true
+    // 3. 关闭抽屉：移除 body[data-has-sheet]，依旧不挂载 .rail-tab.is-narrow 或 data-has-narrow-rail
     await act(async () => {
       setPanelSheetOpen(false);
     });
     await settleReactWork();
-    const openerAfterClose = view?.container.querySelector(
-      ".rail-tab.is-narrow",
-    );
-    expect(openerAfterClose).not.toBeNull();
-    expect(document.body.hasAttribute("data-has-narrow-rail")).toBe(true);
+    expect(view?.container.querySelector(".rail-tab.is-narrow")).toBeNull();
+    expect(document.body.hasAttribute("data-has-narrow-rail")).toBe(false);
+    expect(document.body.hasAttribute("data-has-sheet")).toBe(false);
 
-    // 4. 窗口拉宽至 >= 1280px：进入常驻栏模式，此时才移除 body[data-has-narrow-rail]
+    // 4. 窗口拉宽至 >= 1280px 再缩回并卸载：全程保持干净状态
     await act(async () => {
       setWideViewport(true);
     });
     await settleReactWork();
     expect(document.body.hasAttribute("data-has-narrow-rail")).toBe(false);
 
-    // 5. 再缩回窄窗并卸载：恢复后再卸载干净移除
     await act(async () => {
       setWideViewport(false);
     });
     await settleReactWork();
-    expect(document.body.hasAttribute("data-has-narrow-rail")).toBe(true);
+    expect(document.body.hasAttribute("data-has-narrow-rail")).toBe(false);
 
     await act(async () => {
       view?.unmount();
     });
     await settleReactWork();
     expect(document.body.hasAttribute("data-has-narrow-rail")).toBe(false);
+    expect(document.body.hasAttribute("data-has-sheet")).toBe(false);
   });
 
   test("任务快照与工作流库查询在 poll=false 时暂停后台轮询，默认按活跃/空闲自适应节奏", () => {
@@ -344,19 +343,17 @@ describe("窄窗面板抽屉与右栏轮询门控", () => {
     );
     expect(closeBtn).not.toBeNull();
 
-    // 点击收起键：切入 closing 动效、卸载展开态后立即出现右缘「面板」把手
+    // 点击收起键：切入 closing 动效；方案 A 桌面宽窗由顶栏工作台钮控制开合，不再挂突出右边缘 .rail-tab
     await act(async () => {
       if (closeBtn) fireEvent.click(closeBtn);
     });
     expect(rail?.getAttribute("data-state")).toBe("collapsed");
     expect(rail?.getAttribute("data-rail-motion")).toBe("closing");
-    const tab =
-      view?.container.querySelector<HTMLButtonElement>("button.rail-tab");
-    expect(tab).not.toBeNull();
+    expect(view?.container.querySelector(".rail-tab")).toBeNull();
 
-    // 点击右缘「面板」把手展开：立即卸载把手并进入 opening 动效
+    // 重新展开右栏：立即进入 opening 动效
     await act(async () => {
-      if (tab) fireEvent.click(tab);
+      setPanelRailOpen(true);
     });
     expect(view?.container.querySelector(".rail-tab")).toBeNull();
     expect(rail?.getAttribute("data-state")).toBe("expanded");
@@ -633,8 +630,8 @@ describe("窄窗面板抽屉与右栏轮询门控", () => {
       }
     };
 
-    // 1. 宽窗收起态（可见）绝不启动 4 路查询后台轮询
-    expect(view?.container.querySelector(".rail-tab")).not.toBeNull();
+    // 1. 宽窗收起态（可见）不渲染突出 .rail-tab 且绝不启动 4 路查询后台轮询
+    expect(view?.container.querySelector(".rail-tab")).toBeNull();
     assertAllSummaryQueriesPaused();
 
     // 2. 即使展开标识设为 true 但处于 KeptVisibleContext = false（隐藏在设置页等），同样绝不轮询

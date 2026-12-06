@@ -5,4 +5,4 @@ export const Route = createFileRoute("/_authed/admin/system-update")({
   component: UpdatesScreen,
 });
 
-export const SystemUpdatePage = UpdatesScreen;
+export { UpdatesScreen as SystemUpdatePage } from "@/components/system-update/updates-screen";

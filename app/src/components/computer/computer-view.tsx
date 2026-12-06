@@ -233,7 +233,8 @@ function NothingToSee({
           {onRetry ? (
             <button
               type="button"
-              className="mt-2 underline text-foreground"
+              className="lg-btn sm lg-surface mt-2"
+              data-surface="elevated"
               onClick={(event) => {
                 event.stopPropagation();
                 onRetry();
@@ -961,7 +962,11 @@ export function ComputerView({
   return (
     <>
       {/* 右栏小画面上面不放标签栏：标签只在放大的浏览器里出现（用户 2026-10-16「外面不需要标签」，DESIGN §96）。 */}
-      <figure ref={previewRef} className="overflow-hidden rounded-2xl border">
+      <figure
+        ref={previewRef}
+        className="computer-preview-card lg-card lg-surface overflow-hidden rounded-2xl border"
+        data-surface="panel"
+      >
         {/* Inline preview remains in transcript; click opens a readable full-size view. */}
         {/*
          * DF-30：外框是 div role=button，不是 <button>。截图失败时里面有「重试」<button>，
@@ -1003,9 +1008,12 @@ export function ComputerView({
           {name || wheelHere ? (
             <span className="absolute right-2 bottom-2 flex items-center gap-1.5">
               {name ? (
-                <span className="flex items-center gap-1.5 rounded-full bg-black/72 py-1 pr-2.5 pl-1.5 font-medium text-white text-xs">
+                <span
+                  className="computer-bot-pill lg-surface"
+                  data-surface="elevated"
+                >
                   <ChannelAvatar participantIds={[computerId]} size={16} />
-                  {name}
+                  <span>{name}</span>
                 </span>
               ) : null}
               {wheelHere ? (
@@ -1125,7 +1133,7 @@ export function ComputerView({
         {!expanded ? demonstrationBanner : null}
 
         {!settled ? (
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t px-3 py-2">
+          <div className="computer-card-foot flex flex-wrap items-center justify-between gap-3 border-t px-3 py-2.5">
             <span className="text-xs text-muted-foreground">
               {cardPresence}
             </span>

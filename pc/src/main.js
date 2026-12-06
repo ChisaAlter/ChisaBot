@@ -862,7 +862,7 @@ function serverOrigin() {
   }
   const raw =
     activeProfile?.serverUrl ||
-    (config.peek ? config.peek().serverUrl : config.get().serverUrl) ||
+    (config?.peek ? config.peek().serverUrl : config?.get?.()?.serverUrl) ||
     "";
   if (raw === cachedServerUrlRaw) return cachedServerOriginValue;
   cachedServerUrlRaw = raw;
