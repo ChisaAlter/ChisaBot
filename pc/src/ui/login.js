@@ -24,8 +24,12 @@
         version: s.version || "",
         activeProfileId: s.activeProfileId || "",
         deploymentKind: s.deploymentKind || "",
+        profileName: s.profileName || "",
         profiles: Array.isArray(s.profiles) ? s.profiles : [],
         localServer: s.localServer || null,
+        agentState: s.agentState || "offline",
+        localPaused: Boolean(s.local?.localPaused),
+        offlineInfo: s.offlineInfo || null,
       })),
     probe: (serverUrl) => window.chisa.invoke("login:probe", { serverUrl }),
     login: (input) => window.chisa.invoke("login:submit", input),
@@ -34,6 +38,8 @@
     startLocal: () => window.chisa.invoke("mode:start-local"),
     switchProfile: (profileId) =>
       window.chisa.invoke("profiles:switch", { profileId }),
+    retryOffline: () => window.chisa.invoke("launcher:retry"),
+    setPaused: (paused) => window.chisa.invoke("paused:set", paused),
     openVpsWizard: (opts) => window.chisa.invoke("vps:open-wizard", opts || {}),
     onStateChange(callback) {
       window.chisa.onState((kind) => callback(kind));
@@ -58,10 +64,16 @@
     "cloud-ssh": "SSH 隧道",
   };
 
+  const loginCard = $("loginCard");
   const launcherView = $("launcherView");
   const form = $("form");
   const pageTitle = $("pageTitle");
   const sub = $("sub");
+  const offlineBanner = $("offlineBanner");
+  const offlineBannerTitle = $("offlineBannerTitle");
+  const offlineBannerReason = $("offlineBannerReason");
+  const offlineRetryBtn = $("offlineRetryBtn");
+  const offlinePauseBtn = $("offlinePauseBtn");
   const startLocalBtn = $("startLocalBtn");
   const openCloudBtn = $("openCloudBtn");
   const openVpsBtn = $("openVpsBtn");
@@ -84,6 +96,8 @@
   let lastServer = "";
   let currentView = "launcher"; // launcher | cloud
   let launcherBusy = false;
+  let offlineActive = false;
+  let offlineErrorOverride = "";
   let state = {
     server: "",
     recent: [],
@@ -92,8 +106,12 @@
     version: "",
     activeProfileId: "",
     deploymentKind: "",
+    profileName: "",
     profiles: [],
     localServer: null,
+    agentState: "offline",
+    localPaused: false,
+    offlineInfo: null,
   };
 
   /** 和客户端里的规范化一致：补 https://、去掉路径和末尾 /。返回 "" 表示格式不对。 */
@@ -152,6 +170,41 @@
           : "正在启动本地服务…");
   }
 
+  function renderOfflineBanner() {
+    const visible = offlineActive && currentView === "launcher";
+    offlineBanner.classList.toggle("hidden", !visible);
+    loginCard.classList.toggle("has-offline-banner", visible);
+    if (!visible) return;
+
+    const targetName =
+      state.offlineInfo?.targetName ||
+      state.profileName ||
+      (state.server ? state.server.replace(/^https?:\/\//i, "") : "") ||
+      "当前服务器";
+    offlineBannerTitle.textContent = `暂时连不上 ${targetName}`;
+
+    const rawReason = String(
+      offlineErrorOverride ||
+        state.offlineInfo?.reason ||
+        "网络连接超时或服务器暂时不可用。",
+    ).trim();
+    const baseReason = /[。！？.!?]$/.test(rawReason)
+      ? rawReason
+      : `${rawReason}。`;
+    offlineBannerReason.textContent = state.localPaused
+      ? `${baseReason} 本机已拒绝一切远程操作。`
+      : `${baseReason} 可直接点下方进入本地模式，或稍后重试。`;
+
+    const showPause = state.agentState === "online" || state.localPaused;
+    offlinePauseBtn.classList.toggle("hidden", !showPause);
+    if (showPause) {
+      offlinePauseBtn.textContent = state.localPaused
+        ? "已拒绝远程控制 · 解除"
+        : "紧急停止远程控制";
+      offlinePauseBtn.className = `btn xs ${state.localPaused ? "outline" : "destructive"}`;
+    }
+  }
+
   function setView(view, { focusTarget = "" } = {}) {
     currentView = view === "cloud" ? "cloud" : "launcher";
     const isCloud = currentView === "cloud";
@@ -161,6 +214,7 @@
     sub.textContent = isCloud
       ? "连接到你的 ChisaBot 服务器"
       : "选择你的运行方式，随时可在设置中切换或迁移";
+    renderOfflineBanner();
     if (isCloud) {
       if (focusTarget === "server") {
         server.focus();
@@ -171,11 +225,22 @@
     }
   }
 
-  function showNotice(kind) {
+  function showNotice(kind, errorDetail = "") {
+    if (kind === "offline") {
+      offlineActive = true;
+      if (errorDetail) offlineErrorOverride = errorDetail;
+      $("notice").textContent = "";
+      $("notice").classList.add("hidden");
+      setView("launcher");
+      renderSavedProfiles(state.profiles);
+      return;
+    }
     const text = NOTICES[kind];
     $("notice").textContent = text || "";
     $("notice").classList.toggle("hidden", !text);
     if (text) {
+      offlineActive = false;
+      offlineErrorOverride = "";
       setView("cloud", { focusTarget: kind === "switch" ? "server" : "" });
     }
   }
@@ -208,11 +273,20 @@
 
       const actionBtn = document.createElement("button");
       actionBtn.type = "button";
+      const isOfflineActiveRow = Boolean(profile.isActive && offlineActive);
       actionBtn.className = profile.isActive ? "btn sm outline" : "btn sm";
-      actionBtn.textContent = profile.isActive ? "继续使用" : "切换进入";
+      actionBtn.textContent = isOfflineActiveRow
+        ? "重试连接"
+        : profile.isActive
+          ? "继续使用"
+          : "切换进入";
       actionBtn.disabled = launcherBusy;
       actionBtn.addEventListener("click", async () => {
         if (launcherBusy) return;
+        if (isOfflineActiveRow) {
+          offlineRetryBtn.click();
+          return;
+        }
         showLauncherError("");
         setLauncherBusy(true);
         try {
@@ -233,6 +307,48 @@
       savedProfilesList.append(li);
     }
   }
+
+  // ---------- 离线提示条动作 ----------
+  const runOfflineRetry = asyncButton(offlineRetryBtn, {
+    pending: "连接中…",
+    success: "已连接",
+    error: "仍连不上",
+  });
+  offlineRetryBtn.addEventListener("click", () => {
+    if (launcherBusy) return;
+    showLauncherError("");
+    runOfflineRetry(async () => {
+      const res = await Host.retryOffline();
+      if (res && res.ok === false && !res.expired) {
+        throw new Error(res.error || "仍然连不上服务器。");
+      }
+      return res;
+    }).catch((err) => {
+      const msg =
+        typeof cleanError === "function"
+          ? cleanError(err)
+          : String(err?.message || err);
+      if (msg) {
+        offlineErrorOverride = msg;
+        renderOfflineBanner();
+      }
+    });
+  });
+
+  offlinePauseBtn.addEventListener("click", async () => {
+    offlinePauseBtn.disabled = true;
+    try {
+      await Host.setPaused(!state.localPaused);
+      state = await Host.state();
+      renderOfflineBanner();
+    } catch (err) {
+      showLauncherError(
+        typeof cleanError === "function" ? cleanError(err) : String(err),
+      );
+    } finally {
+      offlinePauseBtn.disabled = false;
+    }
+  });
 
   // ---------- 启动器动作 ----------
   startLocalBtn.addEventListener("click", async () => {
@@ -470,9 +586,10 @@
 
   const params = new URLSearchParams(location.search);
   const notice = params.get("notice") || "";
+  const errorParam = params.get("error") || "";
   const modeParam = params.get("mode") || "";
   if (notice) {
-    showNotice(notice);
+    showNotice(notice, errorParam);
   } else if (modeParam === "cloud") {
     setView("cloud");
   } else {
@@ -481,16 +598,34 @@
 
   Host.onStateChange((kind) => {
     if (typeof kind === "string" && kind.startsWith("notice:")) {
-      showNotice(kind.slice(7));
+      const nextNotice = kind.slice(7);
+      if (nextNotice === "offline") {
+        Host.state()
+          .then((next) => {
+            state = next;
+            offlineErrorOverride = next.offlineInfo?.reason || "";
+            showNotice("offline", offlineErrorOverride);
+          })
+          .catch(() => showNotice("offline"));
+      } else {
+        showNotice(nextNotice);
+      }
     } else if (kind === "mode:cloud") {
       setView("cloud");
     } else if (kind === "mode:choose") {
+      offlineActive = false;
+      offlineErrorOverride = "";
       $("notice").classList.add("hidden");
       setView("launcher");
+      renderSavedProfiles(state.profiles);
     } else {
       Host.state()
         .then((next) => {
           state = next;
+          if (!next.offlineInfo && offlineActive && !errorParam) {
+            offlineErrorOverride = "";
+          }
+          renderOfflineBanner();
           renderSavedProfiles(next.profiles);
         })
         .catch(() => {});

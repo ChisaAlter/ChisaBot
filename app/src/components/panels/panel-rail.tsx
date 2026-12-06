@@ -666,19 +666,19 @@ const PanelRailBody = memo(function PanelRailBody({
           ) : null}
           <ToggleTip
             keys={showHotkey ? PANEL_RAIL_HOTKEY_LABEL : undefined}
-            label={drawer ? "关闭面板" : "收起右栏"}
+            label={drawer ? "关闭面板" : "收起工作台"}
             side="bottom"
           >
             <button
               aria-controls={controlsId}
               aria-expanded={true}
-              aria-label={drawer ? "关闭面板" : "收起右栏"}
+              aria-label={drawer ? "关闭面板" : "收起工作台"}
               className="rail-head-icon"
               data-testid={drawer ? "panel-sheet-close" : "panel-rail-close"}
               onClick={onCollapse}
               type="button"
             >
-              <IconLayoutSidebarRightCollapse className="size-[18px]" />
+              <IconLayoutSidebarRightCollapse className="size-4" />
             </button>
           </ToggleTip>
         </div>

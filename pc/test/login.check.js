@@ -152,3 +152,51 @@ for (const username of ["first-user", "second-user"]) {
     assert.equal(token, changed ? "new-token" : "old-token");
   });
 }
+
+test("offline startup routes directly to launcher with compact offline banner and launcher:retry", () => {
+  const UI = path.join(__dirname, "..", "src", "ui");
+  const html = fs.readFileSync(path.join(UI, "login.html"), "utf8");
+  for (const id of [
+    'id="loginCard"',
+    'id="offlineBanner"',
+    'id="offlineBannerTitle"',
+    'id="offlineBannerReason"',
+    'id="offlineRetryBtn"',
+    'id="offlinePauseBtn"',
+  ]) {
+    assert.ok(html.includes(id), id);
+  }
+  const css = fs.readFileSync(path.join(UI, "login.css"), "utf8");
+  for (const cls of [
+    ".offline-banner",
+    ".offline-banner-actions",
+    ".login-card.has-offline-banner",
+  ]) {
+    assert.ok(css.includes(cls), cls);
+  }
+  const preload = fs.readFileSync(path.join(__dirname, "..", "src", "preload.js"), "utf8");
+  assert.ok(preload.includes('"launcher:retry"'), "preload exposes launcher:retry");
+  const main = fs.readFileSync(path.join(__dirname, "..", "src", "main.js"), "utf8");
+  assert.match(main, /handleLocal\(\s*"launcher:retry"/);
+  assert.ok(main.includes("SESSION_PROBE_TIMEOUT_MS = 6000"), "startup probe timeout raised to 6s");
+  assert.ok(main.includes('openOfflineLauncher({ reason: detail.reason })'), "openApp offline routes to launcher");
+
+  const start = main.indexOf("function formatProbeOfflineReason(");
+  const end = main.indexOf("\nfunction openLogin(", start);
+  const formatProbeOfflineReason = vm.runInNewContext(
+    `${main.slice(start, end)}\nformatProbeOfflineReason`,
+    {},
+  );
+  assert.match(
+    formatProbeOfflineReason(Object.assign(new Error("aborted"), { name: "TimeoutError" }), 6),
+    /6 秒无响应/,
+  );
+  assert.match(
+    formatProbeOfflineReason({ kind: "cert", message: "服务器证书错误，无法安全连接。" }, 6),
+    /证书错误/,
+  );
+  assert.match(
+    formatProbeOfflineReason({ kind: "server", message: "服务器暂时不可用（502），请稍后再试。" }, 6),
+    /502/,
+  );
+});

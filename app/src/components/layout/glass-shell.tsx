@@ -1,6 +1,10 @@
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { type ReactNode, useRef } from "react";
-import { GlassTopBar, type ShellScope } from "@/components/layout/glass-topbar";
+import {
+  GlassTopBar,
+  type ShellScope,
+  StageWorkbenchOpenButton,
+} from "@/components/layout/glass-topbar";
 import { PhoneGestures } from "@/components/layout/phone-gestures";
 import { SidebarShell } from "@/components/layout/sidebar-shell";
 import { TopBarOwnsSidebarToggle } from "@/components/layout/sidebar-toggle";
@@ -97,9 +101,9 @@ function MonolithFrame({
       data-surface="panel"
       data-testid="workspace-monolith"
     >
-      {/* 顶部灵动伙伴岛直接挂载于 .a-monolith 顶层，永不被 .a-stage overflow:hidden 裁切，由 ResizeObserver 动态共轴于 .a-stage 水平 50% 中点。 */}
-      {scope === "app" && !mobile ? <WorkingCrewStrip /> : null}
       <GlassTopBar scope={scope} />
+      {/* 顶部灵动伙伴岛挂载于 <GlassTopBar /> 之后，确保桌面端 no-drag 区域覆盖在顶栏 drag 区域之上，永不被拖拽区吞点击；并由 ResizeObserver 共轴于 .a-stage 水平 50% 中点。 */}
+      {scope === "app" && !mobile ? <WorkingCrewStrip /> : null}
       <SearchHotkey scope={scope} />
       <DrawerCloser />
       <CloseDrawerOnScope scope={scope} />
@@ -120,6 +124,9 @@ function MonolithFrame({
           <div className="glass-main-content flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
             <ShellBoundary>{children}</ShellBoundary>
           </div>
+          {scope === "app" && !mobile && right && !rightHidden ? (
+            <StageWorkbenchOpenButton />
+          ) : null}
         </main>
         {right ? (
           <div

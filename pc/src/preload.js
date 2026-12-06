@@ -23,6 +23,7 @@ const CHANNELS = new Set([
   "migration:run",
   "paused:set",
   "chat:retry",
+  "launcher:retry",
   "approval:current",
   "approval:decide",
   "confirm:current",

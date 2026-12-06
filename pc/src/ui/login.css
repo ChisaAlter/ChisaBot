@@ -32,6 +32,36 @@ body.login-page { overflow: hidden; }
   animation: enter var(--dur-2) var(--ease-out) both;
 }
 
+/* 顶部紧凑离线提示条（上次云端或服务连不上时展示，平时隐藏） */
+.offline-banner {
+  width: 100%; margin-top: 14px; padding: 11px 12px; border-radius: var(--r-md);
+  border: 1px solid color-mix(in oklch, var(--warn) 30%, transparent);
+  background: color-mix(in oklch, var(--warn) 10%, var(--glass-2));
+  text-align: left;
+  animation: enter var(--dur-2) var(--ease-out) both;
+}
+.offline-banner-head {
+  display: flex; align-items: center; gap: 7px;
+  font-size: var(--fs-13); font-weight: 600; color: var(--ink-1); line-height: 1.35;
+}
+.offline-banner-dot {
+  width: 7px; height: 7px; border-radius: 99px; background: var(--warn); flex: none;
+}
+.offline-banner-reason {
+  margin: 4px 0 0; font-size: var(--fs-12); line-height: 1.45; color: var(--ink-3);
+}
+.offline-banner-actions {
+  margin-top: 9px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+}
+.offline-banner-actions .btn.xs {
+  height: 28px; padding: 0 11px; font-size: var(--fs-12);
+}
+.login-card.has-offline-banner { padding: 42px 26px 38px; }
+.login-card.has-offline-banner .mark { width: 56px; height: 56px; }
+.login-card.has-offline-banner .t-h1 { margin-top: 12px; font-size: 22px; }
+.login-card.has-offline-banner .launcher { margin-top: 14px; gap: 9px; }
+.login-card.has-offline-banner .mode-card { padding: 12px 13px; }
+
 /* ---------- 模式启动器 ---------- */
 .launcher {
   width: 100%; margin-top: 20px; display: flex; flex-direction: column; gap: 10px;
