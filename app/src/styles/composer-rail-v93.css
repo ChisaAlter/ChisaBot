@@ -1026,6 +1026,379 @@ html.dark .a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) 
   }
 }
 
+/* ==========================================================================================
+ * 2b. 聊天输入框 Bot 核心引擎快切胶囊与磨砂弹层（对齐 visual-spec.md §2.3，零裸 backdrop-filter）
+ * ========================================================================================== */
+
+.core-pill {
+  height: 30px;
+  padding: 0 9px 0 6px;
+  border-radius: 999px;
+  border: 1px solid var(--glass-border);
+  background: var(--glass-bg);
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.035),
+    inset 0 1px 0 var(--glass-rim);
+  color: var(--ink-1);
+  font-size: 12px;
+  font-weight: 520;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 170px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background 140ms,
+    border-color 140ms,
+    transform 180ms var(--ease-gel);
+}
+
+.core-pill:hover:not(:disabled),
+.core-pill[data-popup-open],
+.core-pill[aria-expanded="true"] {
+  background: var(--glass-bg-hover);
+  border-color: var(--glass-border-strong);
+}
+
+.core-pill:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.core-pill:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.core-pill:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.core-pill.is-warn {
+  border-color: color-mix(in srgb, var(--sem-warn) 45%, transparent);
+}
+
+.core-pill.is-danger {
+  border-color: color-mix(in srgb, var(--sem-danger) 45%, transparent);
+}
+
+.core-pill-loading {
+  cursor: default;
+  opacity: 0.78;
+}
+
+.core-pill-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.core-pill-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  flex: none;
+  background: var(--ink-4);
+}
+
+.core-pill-dot.is-ok {
+  background: var(--sem-success);
+}
+
+.core-pill-dot.is-warn {
+  background: var(--sem-warn);
+}
+
+.core-pill-dot.is-danger {
+  background: var(--sem-danger);
+}
+
+.core-pill-dot.is-neutral {
+  background: var(--ink-4);
+}
+
+.core-pill-spinner {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  color: var(--accent);
+}
+
+.core-pill-chev {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  opacity: 0.6;
+  transition: transform 180ms var(--ease-out);
+}
+
+.core-pill:hover:not(:disabled) .core-pill-chev,
+.core-pill:is([data-popup-open], [aria-expanded="true"]) .core-pill-chev {
+  transform: rotate(180deg);
+}
+
+@media (max-width: 480px) {
+  .core-pill {
+    max-width: 112px;
+  }
+}
+
+/* 弹层表面由 data-surface="elevated" 在 materials.css 中统一接管三档材质与模糊 */
+.core-popover {
+  width: min(364px, calc(100vw - 24px));
+  padding: 8px;
+  border-radius: 20px;
+  color: var(--ink-1);
+  transform-origin: var(--transform-origin);
+  transition:
+    opacity 160ms var(--ease-out),
+    transform 160ms var(--ease-out);
+}
+
+.core-popover[data-starting-style],
+.core-popover[data-ending-style] {
+  opacity: 0;
+  transform: translateY(4px) scale(0.98);
+}
+
+.core-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 10px 9px;
+  border-bottom: 1px solid var(--line);
+}
+
+.core-pop-title {
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.core-pop-link {
+  flex: none;
+  font-size: 12px;
+  color: var(--accent-ink);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  transition: opacity 140ms;
+}
+
+.core-pop-link:hover {
+  opacity: 0.8;
+}
+
+.core-pop-link:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.core-pop-alert {
+  margin: 6px 2px 2px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--sem-warn) 34%, transparent);
+  background: var(--sem-warn-soft);
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--ink-1);
+}
+
+.core-pop-alert-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.core-pop-sec {
+  padding: 8px 10px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-4);
+  letter-spacing: 0.02em;
+}
+
+.core-pop-sec-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.core-pop-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.core-pop-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  color: var(--ink-1);
+  cursor: pointer;
+  transition: background 140ms;
+}
+
+.core-pop-item:hover:not(:disabled),
+.core-pop-item:focus-visible {
+  background: var(--hover-wash);
+  outline: none;
+}
+
+.core-pop-item:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--focus);
+}
+
+.core-pop-item.is-selected {
+  background: var(--accent-soft);
+}
+
+.core-pop-item:disabled {
+  opacity: 0.56;
+  cursor: not-allowed;
+}
+
+.core-pop-item-body {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.core-pop-item-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.core-pop-item-title {
+  font-size: 13px;
+  font-weight: 560;
+  color: var(--ink-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.core-pop-item-sub {
+  font-size: 11.5px;
+  color: var(--ink-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.core-pop-check {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  color: var(--accent);
+}
+
+.core-pop-substrip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px 8px;
+}
+
+.core-pop-empty {
+  font-size: 11.5px;
+  color: var(--ink-4);
+}
+
+.core-pop-inline-error {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--sem-warn) 34%, transparent);
+  background: var(--sem-warn-soft);
+  font-size: 11.5px;
+  color: var(--ink-1);
+}
+
+.core-pop-foot {
+  margin: 4px 0 0;
+  padding: 8px 10px 4px;
+  border-top: 1px solid var(--line);
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--ink-3);
+}
+
+/* ==========================================================================================
+ * 2c. Bot 资料页状态行换行与派任务子代理列表（对齐 visual-spec.md §2.2）
+ * ========================================================================================== */
+
+.bot-profile .bp-status {
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  margin-top: 5px;
+  white-space: normal;
+}
+
+.bot-profile .bp-status-item + .bp-status-item::before {
+  margin: 0 6px 0 0;
+}
+
+.subagent-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 20px 18px;
+}
+
+.subagent-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 13px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--stage-bg);
+}
+
+.subagent-row.is-dim {
+  opacity: 0.62;
+}
+
+@media (max-width: 640px) {
+  .subagent-list {
+    padding: 12px 14px;
+  }
+
+  .subagent-row {
+    flex-wrap: wrap;
+  }
+}
+
 @media (max-width: 767px) {
   .a-monolith .chat-composer-box:not([data-docked]) {
     padding: 0 12px 12px;
@@ -1662,6 +2035,10 @@ html.dark
   .lg-card,
   .lg-switch-thumb,
   .lg-slider-thumb,
+  .core-pill,
+  .core-pill-chev,
+  .core-popover,
+  .core-pop-item,
   .a-monolith .glass-composer,
   .a-monolith .glass-composer .glass-composer-icon,
   .a-monolith .glass-composer .glass-composer-send,

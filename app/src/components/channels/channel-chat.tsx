@@ -1,8 +1,16 @@
 import type { Message } from "@ag-ui/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ModelPicker } from "@/components/agents/model-picker";
+import {
+  type BotCoreAdmissionHandle,
+  BotCorePill,
+  beginBotCoreAdmission,
+  takeSeedBotCoreAdmission,
+  useBotCoreSaving,
+  waitForBotCoreSave,
+} from "@/components/agents/bot-core-pill";
 import { ContextMeter } from "@/components/agents/context-meter";
+import { ModelPicker } from "@/components/agents/model-picker";
 import { PendingQuestion } from "@/components/approvals/pending-question";
 import { ChannelAvatar } from "@/components/channels/avatar";
 import { attachmentModality } from "@/components/channels/chat-messages";
@@ -639,6 +647,8 @@ export function ChannelChat({
   const keptVisibility = useKeptVisibility();
   const modelQueryClient = useQueryClient();
   const modelSaving = useModelSelectionSaving(runtimeAgentId);
+  const coreSaving = useBotCoreSaving(runtimeAgentId);
+  const sendLocked = modelSaving || coreSaving;
   /*
    * 选中的模型还在不在模型列表里（P1，2026-10-20）。space-bunny-free 被下线那天，药丸只是变个颜色，
    * 发出去必然 410、失败卡还说不出原因。现在发送前直接挡下来并说清楚，别浪费一轮。
@@ -1540,7 +1550,9 @@ export function ChannelChat({
     /** 重新生成 / 编辑后重发（§67）：原样发这份内容（带着原来的附件段），不再从文字和附件拼。 */
     contentOverride?: Message["content"],
     inboxSourceId?: string,
+    admission?: BotCoreAdmissionHandle,
   ) => {
+    const admissionSeq = admission?.seq;
     // 模型已经不在列表里：这一轮必失败，先挡下来并弹出 toast + 展开工具栏露出模型选择器，别让消息静默回填（P1，2026-10-20）。
     if (modelMissingRef.current) {
       const message =
@@ -1582,8 +1594,12 @@ export function ChannelChat({
 
     // Every wait is behind us, so this is the agent the screen is actually rendering. Read once and
     // used throughout, so the message, the repair and the run cannot land on two different agents.
-    // A model write may have started while readiness or history was being awaited.
+    // A model or core engine write may have started while readiness or history was being awaited.
     assertModelSelectionNotSaving(modelQueryClient, runtimeAgentId);
+    await waitForBotCoreSave(modelQueryClient, runtimeAgentId, {
+      sinceSeq: admissionSeq,
+    });
+    if (stopRequestedRef.current) return "";
     const target = agentRef.current;
     const existingMessageIds = new Set(
       target.messages.map((message) => message.id),
@@ -1631,6 +1647,7 @@ export function ChannelChat({
     try {
       panelAuthoring = await panelAuthoringRead;
     } catch (error) {
+      awaitingReply.current = false;
       target.setMessages(
         target.messages.filter((message) => existingMessageIds.has(message.id)),
       );
@@ -1639,10 +1656,28 @@ export function ChannelChat({
     // 人在这段等待里按了停止：撤回刚加入列表的消息、也不要开 run，把字交回输入框（composer 收到失败会还原）。
     if (stopRequestedRef.current) {
       stopRequestedRef.current = false;
+      awaitingReply.current = false;
       target.setMessages(
         target.messages.filter((message) => existingMessageIds.has(message.id)),
       );
       throw new Error("已停止发送。");
+    }
+    // 面板会话读取期间若触发了核心或模型切换，必须在真正调用 runAgent 发包前再次等待落盘并通过 fail-closed 校验。
+    try {
+      assertModelSelectionNotSaving(modelQueryClient, runtimeAgentId);
+      await waitForBotCoreSave(modelQueryClient, runtimeAgentId, {
+        sinceSeq: admissionSeq,
+      });
+      if (stopRequestedRef.current) {
+        stopRequestedRef.current = false;
+        throw new Error("已停止发送。");
+      }
+    } catch (error) {
+      awaitingReply.current = false;
+      target.setMessages(
+        target.messages.filter((message) => existingMessageIds.has(message.id)),
+      );
+      throw error;
     }
     // 草稿对话（A1）说了第一句：从这里起它是一段普通对话，离开时不删；服务端记下这条后它进列表。
     settleDraftChannel(channel.id);
@@ -1681,6 +1716,9 @@ export function ChannelChat({
             }
           : {}),
       });
+      // 本轮已正式发包，立即释放接纳租约与重发截断标记，避免占用至长流式结束。
+      serverTruncatedIdRef.current = null;
+      admission?.release();
       /**
        * 看门狗问的「最近一次有进展」的三类证词：这一轮的 run 事件（模型在写、工具结果在回来…）；
        * 浏览器里正在跑的前端工具（`computer_run_command` 那种，执行期间没有任何事件，15 分钟额度）；
@@ -1974,6 +2012,7 @@ export function ChannelChat({
     attachments: Attachment[] = [],
     contentOverride?: Message["content"],
     inboxSourceId?: string,
+    inheritedAdmission?: BotCoreAdmissionHandle,
   ) => {
     const trimmed = text.trim();
     // A pasted screenshot with no caption is still a message to send: `canSendDraft` already
@@ -1983,54 +2022,66 @@ export function ChannelChat({
       return "";
 
     stopRequestedRef.current = false;
-
-    // Seeds and component actions share the same gate as the composer.
-    assertModelSelectionNotSaving(modelQueryClient, runtimeAgentId);
-
-    /*
-     * sync 自己开的闲置接入（补消息 / 核对顺序，不是在跟一轮回答）不算「在处理另一个请求」：先断开它、
-     * 等它收尾再发。以前这里直接抛错，重试按钮的 catch 又把错吞了——长对话里 sync 重接一刻不停时，
-     * 点「重试」截断成功、消息却永远发不出去（2026-11-09）。
-     */
-    if (
-      turnsRef.current === 0 &&
-      joinGateSettledRef.current &&
-      agentRef.current.isRunning &&
-      syncControl.current.idleJoinInFlight()
-    )
-      await syncControl.current.yieldForSend();
-    // Every request shares this turn boundary, including gaps between frontend tools.
-    if (
-      turnsRef.current > 0 ||
-      (joinGateSettledRef.current && agentRef.current.isRunning)
-    ) {
-      throw new Error("代理仍在处理另一个请求。请等待或先停止该任务。");
-    }
-
-    turnsRef.current += 1;
-    setTurnsInFlight(turnsRef.current);
-    sendInFlightRef.current = true;
-    if (turnsRef.current === 1) {
-      void setChannelBusy({ channelId: channel.id, busy: true });
-    }
+    const ownedAdmission = inheritedAdmission === undefined;
+    const activeAdmission =
+      inheritedAdmission ??
+      beginBotCoreAdmission(modelQueryClient, runtimeAgentId);
     try {
-      return await deliver(
-        trimmed,
-        skillInstructions,
-        attachments,
-        contentOverride,
-        inboxSourceId,
-      );
-    } finally {
-      // 停止会把计数直接清零，这里无条件减会变成负数，导致 sendInFlight 永远卡住（CHAT-02）。
-      turnsRef.current = Math.max(0, turnsRef.current - 1);
-      setTurnsInFlight(turnsRef.current);
-      if (turnsRef.current === 0) sendInFlightRef.current = false;
-      // Sent from here rather than from an effect on `turnsInFlight`: this runs after unmount, that
-      // does not, and the last turn out is what takes the roster's working indicator down.
-      if (turnsRef.current === 0) {
-        void setChannelBusy({ channelId: channel.id, busy: false });
+      // Seeds and component actions share the same gate as the composer.
+      assertModelSelectionNotSaving(modelQueryClient, runtimeAgentId);
+      await waitForBotCoreSave(modelQueryClient, runtimeAgentId, {
+        sinceSeq: activeAdmission.seq,
+      });
+      if (stopRequestedRef.current) return "";
+
+      /*
+       * sync 自己开的闲置接入（补消息 / 核对顺序，不是在跟一轮回答）不算「在处理另一个请求」：先断开它、
+       * 等它收尾再发。以前这里直接抛错，重试按钮的 catch 又把错吞了——长对话里 sync 重接一刻不停时，
+       * 点「重试」截断成功、消息却永远发不出去（2026-11-09）。
+       */
+      if (
+        turnsRef.current === 0 &&
+        joinGateSettledRef.current &&
+        agentRef.current.isRunning &&
+        syncControl.current.idleJoinInFlight()
+      )
+        await syncControl.current.yieldForSend();
+      // Every request shares this turn boundary, including gaps between frontend tools.
+      if (
+        turnsRef.current > 0 ||
+        (joinGateSettledRef.current && agentRef.current.isRunning)
+      ) {
+        throw new Error("代理仍在处理另一个请求。请等待或先停止该任务。");
       }
+
+      turnsRef.current += 1;
+      setTurnsInFlight(turnsRef.current);
+      sendInFlightRef.current = true;
+      if (turnsRef.current === 1) {
+        void setChannelBusy({ channelId: channel.id, busy: true });
+      }
+      try {
+        return await deliver(
+          trimmed,
+          skillInstructions,
+          attachments,
+          contentOverride,
+          inboxSourceId,
+          activeAdmission,
+        );
+      } finally {
+        // 停止会把计数直接清零，这里无条件减会变成负数，导致 sendInFlight 永远卡住（CHAT-02）。
+        turnsRef.current = Math.max(0, turnsRef.current - 1);
+        setTurnsInFlight(turnsRef.current);
+        if (turnsRef.current === 0) sendInFlightRef.current = false;
+        // Sent from here rather than from an effect on `turnsInFlight`: this runs after unmount, that
+        // does not, and the last turn out is what takes the roster's working indicator down.
+        if (turnsRef.current === 0) {
+          void setChannelBusy({ channelId: channel.id, busy: false });
+        }
+      }
+    } finally {
+      if (ownedAdmission) activeAdmission.release();
     }
   };
 
@@ -2271,6 +2322,12 @@ export function ChannelChat({
     sendStop();
   };
 
+  /**
+   * 若服务端已完成截断但随后的核心写入校验阻断了重发，记录已截断消息 ID：
+   * 本地界面完整保留原始回合与重试入口，用户再次点击「重新生成」时跳过重复截断避免 404。
+   */
+  const serverTruncatedIdRef = useRef<string | null>(null);
+
   /*
    * 重新生成 / 编辑后重发（DESIGN.md §67，CB-042）：服务器先从那条用户消息起截掉（只认本人的对话、没在回答），
    * 本机截到同一处，再照常发一轮——重新生成原样发原来的内容（新 id），编辑发改过的文字（附件留着）。
@@ -2281,31 +2338,64 @@ export function ChannelChat({
     mode: TruncateMode,
     content: Message["content"],
   ) => {
-    if (turnsRef.current > 0) throw new Error("机器人正在回答，等它说完再试。");
-    // 从这里到 say 接手：sync 不许再开接入；正在跑的闲置接入先让路（见 say）。
-    resendingRef.current = true;
+    const admission = beginBotCoreAdmission(modelQueryClient, runtimeAgentId);
     try {
-      await syncControl.current.yieldForSend();
-      if (turnsRef.current > 0 || agentRef.current.isRunning)
-        throw new Error("机器人正在回答，等它说完再试。");
-      await resendAfterYield(fromMessageId, mode, content);
+      assertModelSelectionNotSaving(modelQueryClient, runtimeAgentId);
+      await waitForBotCoreSave(modelQueryClient, runtimeAgentId, {
+        sinceSeq: admission.seq,
+      });
+      if (turnsRef.current > 0) throw new Error("机器人正在回答，等它说完再试。");
+      // 从这里到 say 接手：sync 不许再开接入；正在跑的闲置接入先让路（见 say）。
+      resendingRef.current = true;
+      try {
+        await syncControl.current.yieldForSend();
+        if (turnsRef.current > 0 || agentRef.current.isRunning)
+          throw new Error("机器人正在回答，等它说完再试。");
+        assertModelSelectionNotSaving(modelQueryClient, runtimeAgentId);
+        await waitForBotCoreSave(modelQueryClient, runtimeAgentId, {
+          sinceSeq: admission.seq,
+        });
+        await resendAfterYield(fromMessageId, mode, content, admission);
+      } finally {
+        resendingRef.current = false;
+      }
     } finally {
-      resendingRef.current = false;
+      admission.release();
     }
   };
   const resendAfterYield = async (
     fromMessageId: string,
     mode: TruncateMode,
     content: Message["content"],
+    admission: BotCoreAdmissionHandle,
   ) => {
-    await truncateConversation(channel.threadId, fromMessageId, mode);
+    if (serverTruncatedIdRef.current !== fromMessageId) {
+      await truncateConversation(channel.threadId, fromMessageId, mode);
+      serverTruncatedIdRef.current = fromMessageId;
+    }
+    // 重发接纳与本地历史替换共享同一提交边界：截断期间若核心切换在途或已失败，
+    // 先等待并校验通过再替换本地回合，失败时完整保留原用户消息与重试入口并明确提示原因。
+    try {
+      assertModelSelectionNotSaving(modelQueryClient, runtimeAgentId);
+      await waitForBotCoreSave(modelQueryClient, runtimeAgentId, {
+        sinceSeq: admission.seq,
+      });
+    } catch (error) {
+      setRunError(
+        error instanceof Error && error.message
+          ? error.message
+          : "核心引擎切换未完成，未重新发送，请重试。",
+      );
+      throw error;
+    }
     const target = agentRef.current;
-    const at = target.messages.findIndex(
+    const previousMessages = target.messages;
+    const at = previousMessages.findIndex(
       (message) => message.id === fromMessageId,
     );
     if (at >= 0)
       target.setMessages(
-        target.messages.slice(0, at) as typeof target.messages,
+        previousMessages.slice(0, at) as typeof target.messages,
       );
     setRunError(null);
     setLocalStops((previous) => {
@@ -2314,8 +2404,27 @@ export function ChannelChat({
       next.delete(fromMessageId);
       return next;
     });
-    // 发送失败时 say 会抛：按钮 ✕，对话里照常显示失败原因（runError），用户那条留着可以再点重新生成。
-    await sayRef.current(contentText(content), [], [], content);
+    // 发送失败时若尚未进入 run（例如面板读取期再次核心切换失败），还原原始回合保留重试入口。
+    try {
+      await sayRef.current(
+        contentText(content),
+        [],
+        [],
+        content,
+        undefined,
+        admission,
+      );
+    } catch (error) {
+      if (!turnFailure.current && at >= 0) {
+        target.setMessages(previousMessages as typeof target.messages);
+        setRunError(
+          error instanceof Error && error.message
+            ? error.message
+            : "重试没有发出去，请再点一次。",
+        );
+      }
+      throw error;
+    }
   };
   const resendRef = useRef(resendFrom);
   resendRef.current = resendFrom;
@@ -2916,14 +3025,37 @@ export function ChannelChat({
     const pending = seedRef.current;
     if (!pending) return;
     seedRef.current = null;
+    const pendingText =
+      typeof pending.content === "string" ? pending.content : "";
+    const inheritedAdmission = takeSeedBotCoreAdmission(
+      modelQueryClient,
+      runtimeAgentId,
+      pendingText,
+    );
 
-    // Swallowed for the reason `askFromComponent` above records: `say` throws on a failed turn, and
-    // the seed has no box to go back into — it was typed on a screen that has already navigated
-    // away. The transcript keeps the seeded message and the notice under it says what happened.
+    // 继承 /channel/new 建会话前建立的接纳租约：建会话期间若核心 PUT 先失败，此处严格拦截并展示明确原因。
     void sayRef
-      .current(typeof pending.content === "string" ? pending.content : "")
-      .catch(() => undefined)
-      .finally(() => setSeedSending(false));
+      .current(
+        pendingText,
+        [],
+        [],
+        undefined,
+        undefined,
+        inheritedAdmission ?? undefined,
+      )
+      .catch((error) => {
+        if (!turnFailure.current) {
+          setRunError(
+            error instanceof Error && error.message
+              ? error.message
+              : "消息未能发送，请重试。",
+          );
+        }
+      })
+      .finally(() => {
+        inheritedAdmission?.release();
+        setSeedSending(false);
+      });
 
     // Keep `seed` in state; transcriptMessages gives it up once the agent holds a user turn.
   });
@@ -3276,7 +3408,7 @@ export function ChannelChat({
     chatBusy ? `stop:${runtimeAgentId}` : false,
     () => registerBotStopHandler(runtimeAgentId, () => stopTaskRef.current()),
   );
-  const canResend = !agentLive && channel.active && !restoring && !modelSaving;
+  const canResend = !agentLive && channel.active && !restoring && !sendLocked;
   const canWithdrawLast =
     canResend &&
     !turnAnswered(heldView.messages) &&
@@ -3293,7 +3425,12 @@ export function ChannelChat({
   const channelActive = channel.active;
   const channelThreadId = channel.threadId;
   const modelControl = useMemo(
-    () => <ModelPicker agentId={runtimeAgentId} disabled={!channelActive} />,
+    () => (
+      <span className="inline-flex min-w-0 shrink-0 items-center gap-1.5">
+        <BotCorePill agentId={runtimeAgentId} disabled={!channelActive} />
+        <ModelPicker agentId={runtimeAgentId} disabled={!channelActive} />
+      </span>
+    ),
     [runtimeAgentId, channelActive],
   );
   const [voiceCallOpen, setVoiceCallOpen] = useState(false);
@@ -3364,7 +3501,7 @@ export function ChannelChat({
               modelControl={modelControl}
               leadingControl={leadingControl}
               contextControl={contextControl}
-              sendBlocked={modelSaving}
+              sendBlocked={sendLocked}
               agents={agentOptions}
               channelId={channel.id}
               draftKey={channel.id}
@@ -3461,53 +3598,74 @@ export function ChannelChat({
                   onOpenSideChatRef.current?.(initialQuestion || undefined);
                   return;
                 }
-                assertModelSelectionNotSaving(modelQueryClient, runtimeAgentId);
-                // `draft.agentId` carries the @mentioned coworker, but nothing routes on it yet: this
-                // channel is pinned to one `runtimeAgentId` for the life of its thread, so honouring a
-                // per-message mention is a change to that binding, not to the composer.
-                //
-                // `commandIds` are the `/` chips that survived into the send, in the order they were
-                // typed. Resolved against the same list the menu was built from, so a chip left over from
-                // a skill that has since been revoked resolves to nothing rather than to a stale
-                // instruction — the menu is refetched, and this reads from it.
-                const skillInstructions = draft.commandIds
-                  .map(
-                    (id) =>
-                      skillCommands.find((command) => command.id === id)
-                        ?.prompt,
-                  )
-                  .filter((instruction): instruction is string =>
-                    Boolean(instruction),
-                  );
-
-                // §94.7：提交这一刻机器人还在回答 → 这一句是接着聊，不翻页。busy 在按下发送的同时就变 true，
-                // 等这条消息落地、出现在列表里时它已经是 true 了，那时候再判会把每一次发送都当成「回答中」。
-                noteSendWhileBusy(agentLive);
-                const openQuestions = (
-                  modelQueryClient.getQueryData<ApprovalInboxData>([
-                    "approvals",
-                  ])?.questions ?? []
-                ).filter(
-                  (q) =>
-                    (q.channelId === channel.id ||
-                      q.threadId === channel.threadId) &&
-                    q.initiatorKind !== "responsibility",
+                const admission = beginBotCoreAdmission(
+                  modelQueryClient,
+                  runtimeAgentId,
                 );
-                if (openQuestions.length > 0) {
-                  void Promise.all(
-                    openQuestions.map((q) =>
-                      dismissPersonQuestion(q.id).catch(() => null),
-                    ),
-                  ).then(() => {
-                    void modelQueryClient.invalidateQueries({
-                      queryKey: ["approvals"],
-                    });
-                    void modelQueryClient.invalidateQueries({
-                      queryKey: botLifecycleKeys.all,
-                    });
+                try {
+                  assertModelSelectionNotSaving(
+                    modelQueryClient,
+                    runtimeAgentId,
+                  );
+                  await waitForBotCoreSave(modelQueryClient, runtimeAgentId, {
+                    sinceSeq: admission.seq,
                   });
+                  // `draft.agentId` carries the @mentioned coworker, but nothing routes on it yet: this
+                  // channel is pinned to one `runtimeAgentId` for the life of its thread, so honouring a
+                  // per-message mention is a change to that binding, not to the composer.
+                  //
+                  // `commandIds` are the `/` chips that survived into the send, in the order they were
+                  // typed. Resolved against the same list the menu was built from, so a chip left over from
+                  // a skill that has since been revoked resolves to nothing rather than to a stale
+                  // instruction — the menu is refetched, and this reads from it.
+                  const skillInstructions = draft.commandIds
+                    .map(
+                      (id) =>
+                        skillCommands.find((command) => command.id === id)
+                          ?.prompt,
+                    )
+                    .filter((instruction): instruction is string =>
+                      Boolean(instruction),
+                    );
+
+                  // §94.7：提交这一刻机器人还在回答 → 这一句是接着聊，不翻页。busy 在按下发送的同时就变 true，
+                  // 等这条消息落地、出现在列表里时它已经是 true 了，那时候再判会把每一次发送都当成「回答中」。
+                  noteSendWhileBusy(agentLive);
+                  const openQuestions = (
+                    modelQueryClient.getQueryData<ApprovalInboxData>([
+                      "approvals",
+                    ])?.questions ?? []
+                  ).filter(
+                    (q) =>
+                      (q.channelId === channel.id ||
+                        q.threadId === channel.threadId) &&
+                      q.initiatorKind !== "responsibility",
+                  );
+                  if (openQuestions.length > 0) {
+                    void Promise.all(
+                      openQuestions.map((q) =>
+                        dismissPersonQuestion(q.id).catch(() => null),
+                      ),
+                    ).then(() => {
+                      void modelQueryClient.invalidateQueries({
+                        queryKey: ["approvals"],
+                      });
+                      void modelQueryClient.invalidateQueries({
+                        queryKey: botLifecycleKeys.all,
+                      });
+                    });
+                  }
+                  await say(
+                    draft.text,
+                    skillInstructions,
+                    draft.attachments,
+                    undefined,
+                    undefined,
+                    admission,
+                  );
+                } finally {
+                  admission.release();
                 }
-                await say(draft.text, skillInstructions, draft.attachments);
               }}
               /**
                * Stop through the core so the abort signal reaches frontend tools; `say` repairs any

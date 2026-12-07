@@ -1,4 +1,5 @@
 import {
+  IconExternalLink,
   IconMessage,
   IconPencil,
   IconRefresh,
@@ -6,17 +7,25 @@ import {
   IconStarFilled,
   IconTrash,
 } from "@tabler/icons-react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { Fragment, useRef, useState } from "react";
 import { AbstractAvatar } from "@/components/agents/abstract-avatar";
+import {
+  BotCoreReadinessAlert,
+  BotCoreSelector,
+  resolveBotModelMode,
+} from "@/components/agents/bot-core-selector";
 import { BotModelSelector } from "@/components/agents/bot-model-selector";
 import { BotProfileForm } from "@/components/agents/bot-profile-form";
+import { BotSubagentsSection } from "@/components/agents/bot-subagents-section";
 import { DeleteBotDialog } from "@/components/agents/delete-bot-dialog";
 import {
   PageSection,
   PageShell,
   PageSkeleton,
 } from "@/components/layout/page-shell";
+import { StatusPill } from "@/components/settings/settings-primitives";
 import { useAsyncAction } from "@/components/ui/async-action";
 import { Button } from "@/components/ui/button";
 import { ContentEnter } from "@/components/ui/motion-primitives";
@@ -39,7 +48,11 @@ import {
 } from "@/components/ui/select";
 import { Card, ErrorCard, SettingRow } from "@/components/ui/skyglass";
 import { Switch } from "@/components/ui/switch";
-import type { AgentProfile } from "@/lib/agents/queries";
+import {
+  botCoreQueryOptions,
+  coreReadinessTone,
+} from "@/lib/agent-core/queries";
+import { type AgentProfile, agentKeys } from "@/lib/agents/queries";
 import {
   resetBotMutationOptions,
   setBotNotifyMutationOptions,
@@ -207,7 +220,7 @@ function ResetDialog({
   );
 }
 
-/** 头部那一行状态：模型 · 运行中 / 已暂停（职责就在下面「资料」卡里，不重复）。 */
+/** 头部那一行状态：核心引擎 · 模型 · 运行中 / 已暂停（职责就在下面「资料」卡里，不重复）。 */
 function StatusLine({
   agent,
   isMain,
@@ -215,19 +228,70 @@ function StatusLine({
   agent: AgentProfile;
   isMain: boolean;
 }) {
+  const isLocalManagedBot = agent.builtIn || !agent.endpoint;
+  const queryClient = useQueryClient();
   const lifecycle = useQuery(botLifecycleQueryOptions(agent.id));
+  const core = useQuery({
+    ...botCoreQueryOptions(agent.id),
+    enabled: Boolean(agent.id) && isLocalManagedBot,
+  });
   const model = useQuery(agentModelQueryOptions(agent.id));
   const catalog = useQuery(modelCatalogQueryOptions());
+  const summaryUpdatedAt =
+    queryClient.getQueryState(agentKeys.detail(agent.id))?.dataUpdatedAt ??
+    queryClient.getQueryState(agentKeys.botRouteDetail(agent.id))
+      ?.dataUpdatedAt;
+
+  const coreBadge =
+    !core.isError && core.data?.available
+      ? {
+          name: core.data.effectiveName,
+          tone: coreReadinessTone(core.data.readiness.status),
+          modelMode: core.data.modelMode,
+          providerModelLabel: core.data.providerModelLabel,
+        }
+      : agent.coreEngine
+        ? {
+            name: agent.coreEngine.effectiveName,
+            tone: core.isError
+              ? ("warn" as const)
+              : coreReadinessTone(agent.coreEngine.readinessStatus),
+            modelMode: agent.coreEngine.modelMode,
+            providerModelLabel: null,
+          }
+        : null;
+
+  const modelMode = resolveBotModelMode(
+    isLocalManagedBot,
+    core,
+    agent.coreEngine,
+    summaryUpdatedAt,
+  );
   const modelId = model.data?.available ? model.data.model : null;
-  const modelLabel = modelId
-    ? (catalog.data?.models.find((entry) => entry.id === modelId)?.label ??
-      modelId)
-    : model.data && !model.data.available
-      ? "外部机器人"
-      : null;
+  const modelLabel =
+    modelMode.kind === "provider_managed"
+      ? (modelMode.providerModelLabel ?? "由提供方管理")
+      : modelMode.kind === "loading" || modelMode.kind === "error"
+        ? null
+        : modelId
+          ? (catalog.data?.models.find((entry) => entry.id === modelId)
+              ?.label ?? modelId)
+          : model.data && !model.data.available
+            ? "外部机器人"
+            : null;
   const paused = lifecycle.data?.paused;
   return (
     <span className="bp-status">
+      {coreBadge ? (
+        <StatusPill
+          className="h-[22px] shrink-0 text-[11.5px]"
+          data-testid="profile-core-badge"
+          dot
+          tone={coreBadge.tone}
+        >
+          {`核心：${coreBadge.name}`}
+        </StatusPill>
+      ) : null}
       {modelLabel ? (
         <span className="bp-status-item" title={modelId ?? undefined}>
           {modelLabel}
@@ -247,11 +311,7 @@ function StatusLine({
       )}
       {isMain ? (
         <span
-          className={
-            modelLabel || paused !== undefined
-              ? "ml-2 inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-500/15 px-1.5 py-px font-medium text-[11px] text-amber-700 dark:text-amber-300"
-              : "inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-500/15 px-1.5 py-px font-medium text-[11px] text-amber-700 dark:text-amber-300"
-          }
+          className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-500/15 px-1.5 py-px font-medium text-[11px] text-amber-700 dark:text-amber-300"
           data-testid="profile-primary-badge"
         >
           <IconStarFilled aria-hidden className="size-2.5" />
@@ -338,9 +398,15 @@ export function IdentityCard({
   );
 }
 
-/** 运行：模型 · 暂停 · 通知（· 浏览器通知还没开时）。 */
+/** 运行：核心引擎 · 模型 · 暂停 · 通知（· 浏览器通知还没开时）。 */
 function RunCard({ agent }: { agent: AgentProfile }) {
+  const isLocalManagedBot = agent.builtIn || !agent.endpoint;
+  const queryClient = useQueryClient();
   const lifecycle = useQuery(botLifecycleQueryOptions(agent.id));
+  const core = useQuery({
+    ...botCoreQueryOptions(agent.id),
+    enabled: Boolean(agent.id) && isLocalManagedBot,
+  });
   const pause = useMutation(setBotPausedMutationOptions(sharedQueryClient));
   const notify = useMutation(setBotNotifyMutationOptions(sharedQueryClient));
   const [permission, setPermission] = useState<string>(() => {
@@ -352,13 +418,100 @@ function RunCard({ agent }: { agent: AgentProfile }) {
       return "unsupported";
     }
   });
+  const summaryUpdatedAt =
+    queryClient.getQueryState(agentKeys.detail(agent.id))?.dataUpdatedAt ??
+    queryClient.getQueryState(agentKeys.botRouteDetail(agent.id))
+      ?.dataUpdatedAt;
+  const modelMode = resolveBotModelMode(
+    isLocalManagedBot,
+    core,
+    agent.coreEngine,
+    summaryUpdatedAt,
+  );
   return (
     <Card className="bp-card">
-      <SettingRow className="bp-srow" title={"模型"}>
-        <div className="bp-model">
-          <BotModelSelector agentId={agent.id} bare />
-        </div>
-      </SettingRow>
+      {isLocalManagedBot ? (
+        <SettingRow
+          className="bp-srow"
+          description={
+            "决定驱动此机器人对话的主执行引擎；切换后下一轮生效，历史对话与记忆自动衔接。"
+          }
+          title={"核心引擎"}
+        >
+          <div className="bp-model">
+            <BotCoreSelector agentId={agent.id} bare showAlert={false} />
+          </div>
+        </SettingRow>
+      ) : null}
+      {modelMode.kind === "provider_managed" ? (
+        <SettingRow
+          className="bp-srow"
+          description={`由当前核心引擎「${modelMode.effectiveName}」的配置管理，可在智能体提供方页覆盖。`}
+          title={"模型"}
+        >
+          <div
+            className="flex flex-wrap items-center justify-end gap-2"
+            data-testid="bot-model-provider-managed"
+          >
+            <StatusPill className="font-mono text-[11.5px]" tone="neutral">
+              {modelMode.providerModelLabel || "由提供方管理"}
+            </StatusPill>
+            <Button
+              nativeButton={false}
+              render={<Link to="/settings/agent-providers" />}
+              size="sm"
+              variant="ghost"
+            >
+              {"去提供方配置 →"}
+            </Button>
+          </div>
+        </SettingRow>
+      ) : modelMode.kind === "loading" ? (
+        <SettingRow
+          className="bp-srow"
+          description={"正在确认当前核心引擎的模型管理方式…"}
+          title={"模型"}
+        >
+          <div className="bp-model" data-testid="bot-model-mode-loading">
+            <p className="py-1 text-xs text-muted-foreground" role="status">
+              {"加载模型配置…"}
+            </p>
+          </div>
+        </SettingRow>
+      ) : modelMode.kind === "error" ? (
+        <SettingRow
+          className="bp-srow"
+          description={"核心引擎状态加载失败，暂无法确认模型是否由提供方管理。"}
+          title={"模型"}
+        >
+          <div
+            className="flex flex-wrap items-center justify-end gap-2"
+            data-testid="bot-model-mode-error"
+          >
+            <p className="text-xs text-muted-foreground">
+              {"暂无法确认模型配置。"}
+            </p>
+            <Button
+              onClick={() => void core.refetch()}
+              size="xs"
+              type="button"
+              variant="ghost"
+            >
+              {"重新加载"}
+            </Button>
+          </div>
+        </SettingRow>
+      ) : (
+        <SettingRow
+          className="bp-srow"
+          description={"与聊天输入框同步，下一轮使用所选模型。"}
+          title={"模型"}
+        >
+          <div className="bp-model">
+            <BotModelSelector agentId={agent.id} bare />
+          </div>
+        </SettingRow>
+      )}
       {lifecycle.isPending ? (
         <div className="bp-srow-skel">
           <PageSkeleton rows={2} />
@@ -565,6 +718,7 @@ export function BotProfilePage({ agent }: { agent: AgentProfile }) {
   const identityRef = useRef<HTMLDivElement | null>(null);
   const canEdit = agent.canManage;
   const canDelete = agent.canDelete ?? agent.canManage;
+  const isLocalManagedBot = agent.builtIn || !agent.endpoint;
 
   const startEdit = () => {
     setEditing(true);
@@ -657,6 +811,9 @@ export function BotProfilePage({ agent }: { agent: AgentProfile }) {
       }
       title={agent.name}
     >
+      {isLocalManagedBot ? (
+        <BotCoreReadinessAlert agentId={agent.id} className="mb-4" />
+      ) : null}
       <div ref={identityRef}>
         <PageSection title={"资料"}>
           <IdentityCard
@@ -673,6 +830,32 @@ export function BotProfilePage({ agent }: { agent: AgentProfile }) {
       <PageSection title={"运行"}>
         <RunCard agent={agent} />
       </PageSection>
+      {isLocalManagedBot ? (
+        <PageSection
+          action={
+            <Button
+              nativeButton={false}
+              render={<Link to="/settings/agent-providers" />}
+              size="sm"
+              variant="outline"
+            >
+              <IconExternalLink className="size-3.5" />
+              {"管理提供方 ↗"}
+            </Button>
+          }
+          description={
+            "授权此机器人把代码实现、深度推理或自动化任务委派给指定子代理（含 DSH、Codex、Claude Code、Antigravity），支持同步拿回结果或后台并行。"
+          }
+          title={"派任务子代理"}
+        >
+          <BotSubagentsSection
+            agentId={agent.id}
+            canManage={canEdit}
+            showManageLink={false}
+            variant="card"
+          />
+        </PageSection>
+      ) : null}
       <HandoffPanel agentId={agent.id} />
       <TasksSection agentId={agent.id} />
       <BotLibrarySection agentId={agent.id} />

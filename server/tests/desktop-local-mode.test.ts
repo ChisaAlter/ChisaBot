@@ -31,9 +31,18 @@ const MIGRATIONS_DIR = join(SERVER_ROOT, "drizzle");
 const TENANT_PACKAGE_DIR = join(REPO_ROOT, "examples", "zh-CN");
 const nodeRequire = createRequire(import.meta.url);
 
-function resolveInstalledPackageDir(pkgName: string): string {
+function resolveInstalledPackageDir(
+  pkgName: string,
+  fromDir?: string,
+): string {
   const segments = pkgName.split("/");
   const candidates = [
+    ...(fromDir
+      ? [
+          join(fromDir, "node_modules", ...segments),
+          resolve(fromDir, "..", ...segments),
+        ]
+      : []),
     join(SERVER_ROOT, "node_modules", ...segments),
     join(REPO_ROOT, "node_modules", ...segments),
   ];
@@ -43,7 +52,9 @@ function resolveInstalledPackageDir(pkgName: string): string {
     }
   }
   const pkgJson = nodeRequire.resolve(`${pkgName}/package.json`, {
-    paths: [SERVER_ROOT, REPO_ROOT],
+    paths: [fromDir, SERVER_ROOT, REPO_ROOT].filter((p): p is string =>
+      Boolean(p),
+    ),
   });
   return dirname(realpathSync(pkgJson));
 }
@@ -580,6 +591,9 @@ describe("desktop-local live Node HTTP + PGlite server", () => {
     const tempDir = mkdtempSync(join(tmpdir(), "chisabot-node-bundle-"));
     const bundlePath = join(tempDir, "server.mjs");
     try {
+      const { EXTERNAL_PACKAGES } = nodeRequire(
+        join(REPO_ROOT, "pc", "scripts", "stage-local-server.js"),
+      ) as { EXTERNAL_PACKAGES: readonly string[] };
       execFileSync(
         process.execPath,
         [
@@ -589,18 +603,7 @@ describe("desktop-local live Node HTTP + PGlite server", () => {
           "--format=esm",
           "--outfile",
           bundlePath,
-          "--external",
-          "@electric-sql/pglite",
-          "--external",
-          "@electric-sql/pglite-pgvector",
-          "--external",
-          "css-tree",
-          "--external",
-          "sharp",
-          "--external",
-          "bufferutil",
-          "--external",
-          "utf-8-validate",
+          ...EXTERNAL_PACKAGES.flatMap((pkg) => ["--external", pkg]),
         ],
         { cwd: REPO_ROOT, stdio: "pipe" },
       );
@@ -630,13 +633,14 @@ describe("desktop-local live Node HTTP + PGlite server", () => {
         join(tempDir, "node_modules", "@electric-sql", "pglite-pgvector"),
         linkType,
       );
+      const cssTreeDir = resolveInstalledPackageDir("css-tree");
       symlinkSync(
-        resolveInstalledPackageDir("css-tree"),
+        cssTreeDir,
         join(tempDir, "node_modules", "css-tree"),
         linkType,
       );
       symlinkSync(
-        resolveInstalledPackageDir("mdn-data"),
+        resolveInstalledPackageDir("mdn-data", cssTreeDir),
         join(tempDir, "node_modules", "mdn-data"),
         linkType,
       );

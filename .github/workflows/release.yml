@@ -175,7 +175,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 22
+          node-version: 24
           package-manager-cache: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
@@ -186,8 +186,9 @@ jobs:
           VERSION: ${{ needs.config.outputs.version }}
         run: |
           bun install --frozen-lockfile --omit=peer --linker hoisted
+          npm --prefix runtime/dsh ci --omit=dev --no-audit --no-fund --os=linux --cpu=x64
           node pc/scripts/stage-local-server.js --version "$VERSION"
-          node pc/scripts/stage-local-server.js --verify-dir pc/build-stage/local-server
+          node pc/scripts/stage-local-server.js --verify-dir pc/build-stage/local-server --target-platform linux --target-arch x64
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: local-server-bundle-dist
@@ -212,7 +213,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 22
+          node-version: 24
           package-manager-cache: false
       - run: npm ci --no-audit --no-fund
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -227,6 +228,10 @@ jobs:
         with:
           name: local-server-bundle-dist
           path: pc/build-stage/local-server
+      - name: Refresh Windows x64 DSH runtime dependencies
+        run: |
+          npm --prefix ../runtime/dsh ci --omit=dev --no-audit --no-fund --os=win32 --cpu=x64
+          node scripts/stage-local-server.js --stage-dsh-only --target build-stage/local-server --target-platform win32 --target-arch x64
       - name: Build config
         env:
           FLAVOR: ${{ matrix.flavor }}
@@ -266,7 +271,7 @@ jobs:
       - name: Verify bundled web UI in app.asar
         run: node scripts/stage-web-bundle.js --verify-asar dist/win-unpacked/resources/app.asar
       - name: Verify bundled local server in resources
-        run: node scripts/stage-local-server.js --verify-dir dist/win-unpacked/resources/local-server
+        run: node scripts/stage-local-server.js --verify-dir dist/win-unpacked/resources/local-server --target-platform win32 --target-arch x64
       - name: Stamp latest.yml
         run: node scripts/shell-fingerprint.js --stamp dist/latest.yml
       - name: Check latest.yml sha512

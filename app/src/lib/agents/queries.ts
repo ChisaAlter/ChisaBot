@@ -1,4 +1,5 @@
 import { queryOptions } from "@tanstack/react-query";
+import type { BotCoreSummaryView } from "@/lib/agent-core/queries";
 import { isBotDeleted } from "@/lib/agents/deleted-guard";
 import { client, tryClient } from "@/lib/client";
 import { settingsKeys } from "@/lib/settings/queries";
@@ -62,6 +63,8 @@ export type AgentProfile = {
    * a name). Null when a person made it; absent on a server older than the bot factory.
    */
   createdByAgentId?: string | null;
+  /** 当前机器人的核心执行引擎轻量摘要（由服务端单批解析，旧服务端可缺省）。 */
+  coreEngine?: BotCoreSummaryView;
 };
 
 /**

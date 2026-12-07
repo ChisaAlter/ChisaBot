@@ -26,6 +26,8 @@ export type DshBindingInput = {
   initialContext?: string;
   toolCapability?: string;
   steering?: boolean;
+  /** 标记为一次性子代理会话（允许 `dispose` 持久化销毁，并写入持久归属记录）。 */
+  disposable?: boolean;
   connection?: {
     api: string;
     baseURL: string;
@@ -140,6 +142,11 @@ export class DshHostClient {
     runId: string,
     signal?: AbortSignal,
   ): Promise<{ released: true }>;
+  dispose(
+    sessionId: string,
+    runId: string,
+    signal?: AbortSignal,
+  ): Promise<{ disposed: true; released: true; removedDisk: boolean }>;
   checkpoint(
     sessionId: string,
     signal?: AbortSignal,

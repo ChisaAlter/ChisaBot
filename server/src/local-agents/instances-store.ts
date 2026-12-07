@@ -2,7 +2,12 @@
  * 智能体提供方实例存储、敏感环境变量加解密与 Bot 子代理授权管理。
  */
 
-import { createHash, randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
+import {
+  type CoreFailureCode,
+  isReservedInstanceId,
+  isReservedInstanceSlug,
+} from "../../../shared/agent-core";
 import {
   AGENT_DRIVER_SPECS,
   type AgentDriverConfig,
@@ -24,9 +29,33 @@ import type { DetectedAgent } from "../../../shared/local-agents";
 import { decryptSecret, encryptSecret } from "../credentials";
 import type { Database } from "../db/client";
 
+export class AgentInstanceValidationError extends Error {
+  constructor(
+    message: string,
+    readonly status: 400 | 409 = 400,
+    readonly code?: CoreFailureCode,
+  ) {
+    super(message);
+    this.name = "AgentInstanceValidationError";
+  }
+}
+
+export class AgentInstanceConfigCorruptError extends Error {
+  readonly status = 409 as const;
+  readonly code: CoreFailureCode = "core_config_corrupt";
+
+  constructor(
+    message = "该智能体实例的环境变量配置无法解密或已损坏，请重新保存环境变量配置。",
+  ) {
+    super(message);
+    this.name = "AgentInstanceConfigCorruptError";
+  }
+}
+
 type StoredEnvVar = {
   name: string;
   sensitive: boolean;
+  /** 历史遗留明文字段；新写入一律加密存入 `encryptedValue`，读取时按需幂等迁移。 */
   plainValue?: string;
   encryptedValue?: string;
 };
@@ -40,6 +69,8 @@ export type InstanceRow = {
   name: string;
   description: string;
   enabled: boolean;
+  allow_as_core?: boolean;
+  allow_as_subagent?: boolean;
   expose_as_tool: boolean;
   is_default_seed: boolean;
   sort_order: number;
@@ -61,12 +92,59 @@ type GrantRow = {
   updated_at: Date | string | null;
 };
 
-const FALLBACK_KEY = createHash("sha256")
-  .update("chisabot-agent-instance-fallback-key")
-  .digest("base64");
+function isTestProcess(): boolean {
+  return process.argv.some((arg) => arg.toLowerCase().includes("test"));
+}
+
+function resolveStoreEncryptionKey(explicitKey: string | undefined): string {
+  const trimmed = explicitKey?.trim();
+  if (trimmed) return trimmed;
+  if (isTestProcess()) {
+    return randomBytes(32).toString("base64");
+  }
+  throw new Error(
+    "Agent instances store requires an explicit encryptionKey outside test runtime.",
+  );
+}
 
 const iso = (val: Date | string | null | undefined) =>
   val ? new Date(val).toISOString() : null;
+
+/**
+ * 仅投影 Bot 核心摘要所需的轻量实例 DTO：
+ * SQL 查询显式排除 `env_vars` 列，绝不触发环境变量解密或历史明文迁移写入。
+ */
+export type AgentInstanceCoreSummary = Pick<
+  AgentInstanceView,
+  | "id"
+  | "environmentId"
+  | "environmentName"
+  | "environmentOnline"
+  | "driver"
+  | "name"
+  | "slug"
+  | "enabled"
+  | "allowAsCore"
+  | "allowAsSubagent"
+  | "config"
+  | "probe"
+>;
+
+type InstanceSummaryRow = {
+  id: string;
+  owner_user_id: string;
+  environment_id: string;
+  driver: string;
+  name: string;
+  slug: string;
+  enabled: boolean;
+  allow_as_core: boolean | null;
+  allow_as_subagent: boolean | null;
+  config: AgentDriverConfig | null;
+  probe: AgentProbeState | null;
+};
+
+type SqlUnsafeExecutor = Pick<Database["$client"], "unsafe">;
 
 export type EnvironmentMetaResolver = (
   ownerUserId: string,
@@ -79,7 +157,7 @@ export function createAgentInstancesStore(options: {
   resolveEnvMeta: EnvironmentMetaResolver;
 }) {
   const sql = options.database.$client;
-  const key = options.encryptionKey || FALLBACK_KEY;
+  const key = resolveStoreEncryptionKey(options.encryptionKey);
 
   async function ensure() {
     await sql.unsafe(`
@@ -92,6 +170,8 @@ export function createAgentInstancesStore(options: {
         name text NOT NULL,
         description text NOT NULL DEFAULT '',
         enabled boolean NOT NULL DEFAULT true,
+        allow_as_core boolean NOT NULL DEFAULT false,
+        allow_as_subagent boolean NOT NULL DEFAULT true,
         expose_as_tool boolean NOT NULL DEFAULT true,
         is_default_seed boolean NOT NULL DEFAULT false,
         sort_order integer NOT NULL DEFAULT 0,
@@ -102,6 +182,10 @@ export function createAgentInstancesStore(options: {
         updated_at timestamptz NOT NULL DEFAULT now(),
         UNIQUE (owner_user_id, environment_id, slug)
       );
+      ALTER TABLE chisabot_agent_instances
+        ADD COLUMN IF NOT EXISTS allow_as_core boolean NOT NULL DEFAULT false;
+      ALTER TABLE chisabot_agent_instances
+        ADD COLUMN IF NOT EXISTS allow_as_subagent boolean NOT NULL DEFAULT true;
       CREATE INDEX IF NOT EXISTS chisabot_agent_instances_owner_env
         ON chisabot_agent_instances (owner_user_id, environment_id, sort_order, created_at);
 
@@ -119,22 +203,144 @@ export function createAgentInstancesStore(options: {
     `);
   }
 
-  function toEnvVarViews(
-    stored: StoredEnvVar[] | null | undefined,
-  ): AgentEnvVarView[] {
-    if (!Array.isArray(stored)) return [];
-    return stored
-      .filter(
-        (item) => item && typeof item.name === "string" && item.name.trim(),
-      )
-      .map((item) => ({
+  async function migrateLegacyPlainEnvRow(
+    row: InstanceRow,
+    attempt = 0,
+  ): Promise<StoredEnvVar[]> {
+    const stored = Array.isArray(row.env_vars) ? row.env_vars : [];
+    let dirty = false;
+    const migrated: StoredEnvVar[] = [];
+    for (const item of stored) {
+      if (!item || typeof item.name !== "string" || !item.name.trim()) continue;
+      if (item.encryptedValue) {
+        if (item.plainValue !== undefined) dirty = true;
+        migrated.push({
+          name: item.name,
+          sensitive: Boolean(item.sensitive),
+          encryptedValue: item.encryptedValue,
+        });
+        continue;
+      }
+      if (item.plainValue !== undefined) {
+        dirty = true;
+        if (item.plainValue.length === 0) {
+          migrated.push({
+            name: item.name,
+            sensitive: Boolean(item.sensitive),
+          });
+        } else {
+          migrated.push({
+            name: item.name,
+            sensitive: Boolean(item.sensitive),
+            encryptedValue: await encryptSecret(key, item.plainValue),
+          });
+        }
+        continue;
+      }
+      migrated.push({
         name: item.name,
-        value: item.sensitive ? "" : String(item.plainValue ?? ""),
         sensitive: Boolean(item.sensitive),
-        hasValue: item.sensitive
-          ? Boolean(item.encryptedValue)
-          : Boolean(item.plainValue && item.plainValue.length > 0),
-      }));
+      });
+    }
+    if (!dirty) {
+      return migrated;
+    }
+
+    const expectedJson = JSON.stringify(stored);
+    const nextJson = JSON.stringify(migrated);
+    let updatedRows: { env_vars: StoredEnvVar[] | null }[];
+    try {
+      // 基于原 JSONB 做条件 CAS 更新，防止并发 PATCH/PUT 写入的新值被旧读触发的迁移覆盖。
+      updatedRows = await sql.unsafe<{ env_vars: StoredEnvVar[] | null }[]>(
+        `UPDATE chisabot_agent_instances
+         SET env_vars = $3::text::jsonb, updated_at = now()
+         WHERE id = $1
+           AND owner_user_id = $2
+           AND env_vars = $4::text::jsonb
+         RETURNING env_vars`,
+        [row.id, row.owner_user_id, nextJson, expectedJson],
+      );
+    } catch {
+      throw new AgentInstanceConfigCorruptError(
+        "该智能体实例的环境变量加密迁移失败，请稍后重试或重新保存环境变量配置。",
+      );
+    }
+
+    if (updatedRows.length > 0) {
+      const committed = Array.isArray(updatedRows[0]?.env_vars)
+        ? updatedRows[0].env_vars
+        : migrated;
+      row.env_vars = committed;
+      return committed;
+    }
+
+    // 发生并发更新冲突：重读最新行，绝不以旧迁移结果覆盖新值。
+    const fresh = await getRow(row.owner_user_id, row.id);
+    if (!fresh) {
+      throw new AgentInstanceConfigCorruptError(
+        "该智能体实例已不存在或配置冲突，请刷新后重试。",
+      );
+    }
+    row.env_vars = fresh.env_vars;
+    const stillLegacy = (fresh.env_vars ?? []).some(
+      (item) => item && item.plainValue !== undefined,
+    );
+    if (stillLegacy && attempt < 1) {
+      return migrateLegacyPlainEnvRow(fresh, attempt + 1);
+    }
+    if (stillLegacy) {
+      throw new AgentInstanceConfigCorruptError(
+        "该智能体实例环境变量并发更新冲突，请重新保存配置。",
+      );
+    }
+    return Array.isArray(fresh.env_vars) ? fresh.env_vars : [];
+  }
+
+  async function toEnvVarViews(
+    stored: StoredEnvVar[] | null | undefined,
+  ): Promise<AgentEnvVarView[]> {
+    if (!Array.isArray(stored)) return [];
+    const views: AgentEnvVarView[] = [];
+    for (const item of stored) {
+      if (!item || typeof item.name !== "string" || !item.name.trim()) continue;
+      if (item.sensitive) {
+        views.push({
+          name: item.name,
+          value: "",
+          sensitive: true,
+          hasValue: Boolean(item.encryptedValue || item.plainValue),
+        });
+        continue;
+      }
+      if (item.encryptedValue) {
+        try {
+          const plain = await decryptSecret(key, item.encryptedValue);
+          views.push({
+            name: item.name,
+            value: plain,
+            sensitive: false,
+            hasValue: plain.length > 0,
+          });
+        } catch {
+          // 列表/详情视图保持可读以便用户进入设置修复；真正执行与探活仍 fail-closed 抛 core_config_corrupt。
+          views.push({
+            name: item.name,
+            value: "",
+            sensitive: false,
+            hasValue: true,
+          });
+        }
+        continue;
+      }
+      const fallbackPlain = String(item.plainValue ?? "");
+      views.push({
+        name: item.name,
+        value: fallbackPlain,
+        sensitive: false,
+        hasValue: fallbackPlain.length > 0,
+      });
+    }
+    return views;
   }
 
   async function encodeEnvVars(
@@ -155,40 +361,36 @@ export function createAgentInstancesStore(options: {
       const prev = prevByName.get(name);
       const sensitive = item.sensitive === true;
       if (item.keepExisting && prev) {
-        if (sensitive && prev.encryptedValue) {
+        if (prev.encryptedValue) {
           result.push({
             name,
-            sensitive: true,
+            sensitive,
             encryptedValue: prev.encryptedValue,
           });
           continue;
         }
-        if (sensitive && prev.plainValue !== undefined) {
-          result.push({
-            name,
-            sensitive: true,
-            encryptedValue: await encryptSecret(key, prev.plainValue),
-          });
-          continue;
-        }
-        if (!sensitive && prev.plainValue !== undefined) {
-          result.push({ name, sensitive: false, plainValue: prev.plainValue });
+        if (prev.plainValue !== undefined) {
+          result.push(
+            prev.plainValue.length > 0
+              ? {
+                  name,
+                  sensitive,
+                  encryptedValue: await encryptSecret(key, prev.plainValue),
+                }
+              : { name, sensitive },
+          );
           continue;
         }
       }
       const rawVal = String(item.value ?? "");
-      if (sensitive) {
-        if (!rawVal) {
-          result.push({ name, sensitive: true });
-        } else {
-          result.push({
-            name,
-            sensitive: true,
-            encryptedValue: await encryptSecret(key, rawVal),
-          });
-        }
+      if (!rawVal) {
+        result.push({ name, sensitive });
       } else {
-        result.push({ name, sensitive: false, plainValue: rawVal });
+        result.push({
+          name,
+          sensitive,
+          encryptedValue: await encryptSecret(key, rawVal),
+        });
       }
     }
     return result;
@@ -197,15 +399,16 @@ export function createAgentInstancesStore(options: {
   async function decryptEnvMap(
     row: InstanceRow,
   ): Promise<Record<string, string>> {
+    const stored = await migrateLegacyPlainEnvRow(row);
     const out: Record<string, string> = {};
-    for (const item of row.env_vars ?? []) {
+    for (const item of stored) {
       if (!item?.name) continue;
-      if (item.sensitive) {
-        if (!item.encryptedValue) continue;
+      if (item.encryptedValue) {
         try {
           out[item.name] = await decryptSecret(key, item.encryptedValue);
         } catch {
-          // 密钥轮换无法解密旧条目时跳过，不泄露密文
+          // 严禁静默丢弃损坏或密钥失配的环境变量，明确以脱敏错误码阻断执行。
+          throw new AgentInstanceConfigCorruptError();
         }
       } else if (item.plainValue !== undefined) {
         out[item.name] = item.plainValue;
@@ -214,10 +417,21 @@ export function createAgentInstancesStore(options: {
     return out;
   }
 
+  async function verifyEnvDecryptable(row: InstanceRow): Promise<boolean> {
+    try {
+      await decryptEnvMap(row);
+      return true;
+    } catch (error) {
+      if (error instanceof AgentInstanceConfigCorruptError) return false;
+      throw error;
+    }
+  }
+
   async function toView(
     row: InstanceRow,
     envMetaCache?: Map<string, { name: string; online: boolean }>,
   ): Promise<AgentInstanceView> {
+    const storedEnv = await migrateLegacyPlainEnvRow(row);
     let meta = envMetaCache?.get(row.environment_id);
     if (!meta) {
       meta = await options.resolveEnvMeta(
@@ -237,12 +451,14 @@ export function createAgentInstancesStore(options: {
       name: row.name,
       description: row.description || "",
       enabled: row.enabled,
+      allowAsCore: row.allow_as_core === true,
+      allowAsSubagent: row.allow_as_subagent !== false,
       exposeAsTool: row.expose_as_tool,
       toolName: agentToolName(row.slug),
       isDefaultSeed: row.is_default_seed,
       sortOrder: row.sort_order,
       config: row.config ?? {},
-      envVars: toEnvVarViews(row.env_vars),
+      envVars: await toEnvVarViews(storedEnv),
       probe: row.probe ?? null,
       createdAt: iso(row.created_at) ?? new Date().toISOString(),
       updatedAt: iso(row.updated_at) ?? new Date().toISOString(),
@@ -267,7 +483,10 @@ export function createAgentInstancesStore(options: {
     desired: string,
     excludeId?: string,
   ): Promise<string> {
-    const base = normalizeInstanceSlug(desired);
+    const rawBase = normalizeInstanceSlug(desired);
+    const base = isReservedInstanceSlug(rawBase)
+      ? `${rawBase.slice(0, 40)}-custom`
+      : rawBase;
     const rows = await sql.unsafe<{ id: string; slug: string }[]>(
       "SELECT id, slug FROM chisabot_agent_instances WHERE owner_user_id = $1 AND environment_id = $2",
       [ownerUserId, environmentId],
@@ -275,10 +494,12 @@ export function createAgentInstancesStore(options: {
     const taken = new Set(
       rows.filter((r) => r.id !== excludeId).map((r) => r.slug),
     );
-    if (!taken.has(base)) return base;
+    if (!taken.has(base) && !isReservedInstanceSlug(base)) return base;
     for (let i = 2; i < 100; i++) {
       const candidate = `${base.slice(0, 44)}-${i}`;
-      if (!taken.has(candidate)) return candidate;
+      if (!taken.has(candidate) && !isReservedInstanceSlug(candidate)) {
+        return candidate;
+      }
     }
     return `${base.slice(0, 40)}-${randomUUID().slice(0, 6)}`;
   }
@@ -315,12 +536,72 @@ export function createAgentInstancesStore(options: {
   async function getRow(
     ownerUserId: string,
     id: string,
+    executor: SqlUnsafeExecutor = sql,
   ): Promise<InstanceRow | null> {
-    const rows = await sql.unsafe<InstanceRow[]>(
+    const rows = await executor.unsafe<InstanceRow[]>(
       "SELECT * FROM chisabot_agent_instances WHERE id = $1 AND owner_user_id = $2",
       [id, ownerUserId],
     );
     return rows[0] ?? null;
+  }
+
+  async function getRowsByIds(
+    ownerUserId: string,
+    ids: readonly string[],
+    executor: SqlUnsafeExecutor = sql,
+  ): Promise<InstanceRow[]> {
+    const unique = [...new Set(ids.map((id) => id.trim()).filter(Boolean))];
+    if (unique.length === 0) return [];
+    return executor.unsafe<InstanceRow[]>(
+      "SELECT * FROM chisabot_agent_instances WHERE owner_user_id = $1 AND id = ANY(string_to_array($2, ','))",
+      [ownerUserId, unique.join(",")],
+    );
+  }
+
+  /**
+   * 按 ID 批量投影核心摘要专用列（显式不查 `env_vars`、不调 `toView`、零解密、零迁移写入）。
+   */
+  async function getSummariesByIds(
+    ownerUserId: string,
+    ids: readonly string[],
+    executor: SqlUnsafeExecutor = sql,
+  ): Promise<AgentInstanceCoreSummary[]> {
+    const unique = [...new Set(ids.map((id) => id.trim()).filter(Boolean))];
+    if (unique.length === 0) return [];
+    const rows = await executor.unsafe<InstanceSummaryRow[]>(
+      `SELECT id, owner_user_id, environment_id, driver, name, slug,
+              enabled, allow_as_core, allow_as_subagent, config, probe
+       FROM chisabot_agent_instances
+       WHERE owner_user_id = $1 AND id = ANY(string_to_array($2, ','))`,
+      [ownerUserId, unique.join(",")],
+    );
+    const envCache = new Map<string, { name: string; online: boolean }>();
+    const result: AgentInstanceCoreSummary[] = [];
+    for (const row of rows) {
+      let envMeta = envCache.get(row.environment_id);
+      if (!envMeta) {
+        envMeta = await options.resolveEnvMeta(
+          row.owner_user_id,
+          row.environment_id,
+        );
+        envCache.set(row.environment_id, envMeta);
+      }
+      result.push({
+        id: row.id,
+        environmentId: row.environment_id,
+        environmentName: envMeta.name,
+        environmentOnline: envMeta.online,
+        driver: row.driver as AgentDriverKind,
+        name: row.name,
+        slug: row.slug,
+        enabled: Boolean(row.enabled),
+        allowAsCore: row.allow_as_core === true,
+        allowAsSubagent: row.allow_as_subagent !== false,
+        config: row.config ?? {},
+        probe: row.probe ?? null,
+      });
+    }
+    return result;
   }
 
   async function getInstance(
@@ -381,6 +662,26 @@ export function createAgentInstancesStore(options: {
     return candidates[0] ?? null;
   }
 
+  function assertAllowedSlugAndId(slugInput: string, rawId?: string) {
+    if (rawId && isReservedInstanceId(rawId)) {
+      throw new AgentInstanceValidationError(
+        `标识「${rawId}」属于系统保留命名空间，不能作为用户实例标识。`,
+        400,
+      );
+    }
+    const trimmed = slugInput.trim();
+    if (
+      trimmed &&
+      (isReservedInstanceSlug(trimmed) ||
+        isReservedInstanceSlug(normalizeInstanceSlug(trimmed)))
+    ) {
+      throw new AgentInstanceValidationError(
+        `标识「${trimmed}」属于系统保留名称（builtin / dsh / classic / builtin:*），请更换其他标识。`,
+        400,
+      );
+    }
+  }
+
   async function createInstance(input: {
     ownerUserId: string;
     environmentId: string;
@@ -389,19 +690,28 @@ export function createAgentInstancesStore(options: {
     slug?: string;
     description?: string;
     enabled?: boolean;
+    allowAsCore?: boolean;
+    allowAsSubagent?: boolean;
     exposeAsTool?: boolean;
     isDefaultSeed?: boolean;
     config?: AgentDriverConfig;
     envVars?: AgentEnvVarInput[];
     probe?: AgentProbeState | null;
   }): Promise<AgentInstanceView> {
+    if (input.slug?.trim()) {
+      assertAllowedSlugAndId(input.slug);
+    }
     const id = `agi_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
     const spec = AGENT_DRIVER_SPECS[input.driver];
     const name = input.name.trim().slice(0, 80) || spec.label;
+    const rawSlugSeed = input.slug || name || input.driver;
+    const safeSeed = isReservedInstanceSlug(normalizeInstanceSlug(rawSlugSeed))
+      ? `${normalizeInstanceSlug(rawSlugSeed)}-custom`
+      : rawSlugSeed;
     const slug = await uniqueSlug(
       input.ownerUserId,
       input.environmentId,
-      input.slug || name || input.driver,
+      safeSeed,
     );
     const encodedEnv = await encodeEnvVars(input.envVars ?? [], []);
     const countRes = await sql.unsafe<{ n: number }[]>(
@@ -413,10 +723,12 @@ export function createAgentInstancesStore(options: {
     const rows = await sql.unsafe<InstanceRow[]>(
       `INSERT INTO chisabot_agent_instances (
          id, owner_user_id, environment_id, slug, driver, name, description,
-         enabled, expose_as_tool, is_default_seed, sort_order, config, env_vars, probe
+         enabled, expose_as_tool, is_default_seed, sort_order, config, env_vars, probe,
+         allow_as_core, allow_as_subagent
        ) VALUES (
          $1, $2, $3, $4, $5, $6, $7,
-         $8, $9, $10, $11, $12::text::jsonb, $13::text::jsonb, $14::text::jsonb
+         $8, $9, $10, $11, $12::text::jsonb, $13::text::jsonb, $14::text::jsonb,
+         $15, $16
        ) RETURNING *`,
       [
         id,
@@ -433,6 +745,8 @@ export function createAgentInstancesStore(options: {
         JSON.stringify(input.config ?? {}),
         JSON.stringify(encodedEnv),
         input.probe ? JSON.stringify(input.probe) : null,
+        input.allowAsCore === true,
+        input.allowAsSubagent !== false,
       ],
     );
     const created = rows[0];
@@ -448,24 +762,32 @@ export function createAgentInstancesStore(options: {
       slug?: string;
       description?: string;
       enabled?: boolean;
+      allowAsCore?: boolean;
+      allowAsSubagent?: boolean;
       exposeAsTool?: boolean;
+      environmentId?: string;
       sortOrder?: number;
       config?: AgentDriverConfig;
       envVars?: AgentEnvVarInput[];
     },
   ): Promise<AgentInstanceView | null> {
+    assertAllowedSlugAndId(patch.slug ?? "", id);
     const current = await getRow(ownerUserId, id);
     if (!current) return null;
+    const nextEnvironmentId = patch.environmentId?.trim()
+      ? patch.environmentId.trim()
+      : current.environment_id;
     const nextName =
       patch.name !== undefined
         ? patch.name.trim().slice(0, 80) || current.name
         : current.name;
     const nextSlug =
-      patch.slug !== undefined && patch.slug.trim() !== current.slug
+      (patch.slug !== undefined && patch.slug.trim() !== current.slug) ||
+      nextEnvironmentId !== current.environment_id
         ? await uniqueSlug(
             ownerUserId,
-            current.environment_id,
-            patch.slug,
+            nextEnvironmentId,
+            patch.slug ?? current.slug,
             current.id,
           )
         : current.slug;
@@ -475,6 +797,14 @@ export function createAgentInstancesStore(options: {
         : current.description;
     const nextEnabled =
       patch.enabled !== undefined ? patch.enabled : current.enabled;
+    const nextAllowAsCore =
+      patch.allowAsCore !== undefined
+        ? patch.allowAsCore
+        : current.allow_as_core === true;
+    const nextAllowAsSubagent =
+      patch.allowAsSubagent !== undefined
+        ? patch.allowAsSubagent
+        : current.allow_as_subagent !== false;
     const nextExpose =
       patch.exposeAsTool !== undefined
         ? patch.exposeAsTool
@@ -493,7 +823,8 @@ export function createAgentInstancesStore(options: {
     const rows = await sql.unsafe<InstanceRow[]>(
       `UPDATE chisabot_agent_instances
        SET slug = $3, name = $4, description = $5, enabled = $6, expose_as_tool = $7,
-           sort_order = $8, config = $9::text::jsonb, env_vars = $10::text::jsonb, updated_at = now()
+           sort_order = $8, config = $9::text::jsonb, env_vars = $10::text::jsonb,
+           allow_as_core = $11, allow_as_subagent = $12, environment_id = $13, updated_at = now()
        WHERE id = $1 AND owner_user_id = $2
        RETURNING *`,
       [
@@ -507,6 +838,9 @@ export function createAgentInstancesStore(options: {
         nextSort,
         JSON.stringify(nextConfig),
         JSON.stringify(nextEnv),
+        nextAllowAsCore,
+        nextAllowAsSubagent,
+        nextEnvironmentId,
       ],
     );
     return rows[0] ? toView(rows[0]) : null;
@@ -682,6 +1016,7 @@ export function createAgentInstancesStore(options: {
       grant.mode === "selected" ? new Set(grant.instanceIds) : null;
     const filtered = all.filter((inst) => {
       if (!inst.enabled) return false;
+      if (inst.allowAsSubagent === false) return false;
       if (options?.onlineOnly && !inst.environmentOnline) return false;
       if (allowedSet && !allowedSet.has(inst.id)) return false;
       return true;
@@ -694,9 +1029,12 @@ export function createAgentInstancesStore(options: {
     listRows,
     listInstances,
     getRow,
+    getRowsByIds,
+    getSummariesByIds,
     getInstance,
     resolveInstanceRow,
     toRuntimeSpec,
+    verifyEnvDecryptable,
     toView,
     createInstance,
     updateInstance,

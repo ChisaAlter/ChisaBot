@@ -1,8 +1,20 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { constants as fsConstants } from "node:fs";
+import { lstat, mkdir, open, realpath, stat } from "node:fs/promises";
+import path from "node:path";
 import type { Message } from "@ag-ui/client";
 import { Hono, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
+import {
+  BUILTIN_DSH_TARGET_ID,
+  type CanonicalTargetId,
+  type CoreFailureCode,
+  canonicalTargetFromSubagentId,
+  DEFAULT_DSH_SUBAGENT_DESCRIPTION,
+  type DshPassiveHealthView,
+  type DshSubagentConfig,
+} from "../../../shared/agent-core";
 import {
   AGENT_DRIVER_KINDS,
   AGENT_DRIVER_SPECS,
@@ -19,7 +31,10 @@ import {
   type AntigravityRuntimeStatus,
   agentToolName,
   BOT_AGENT_GRANT_MODES,
+  type BotAgentGrant,
+  type BotSubagentCatalogItem,
   canUseServerHost,
+  instanceAllowsSubagent,
   isAgentDriverKind,
   type RuntimeInstanceSpec,
   SERVER_ENVIRONMENT_ID,
@@ -28,7 +43,6 @@ import {
   type DeviceOperation,
   isMobilePlatform,
 } from "../../../shared/devices";
-import { toIsoString as iso } from "../lib/runtime-helpers";
 import {
   ACTIVE_LOCAL_TASK,
   AGENT_PROFILES,
@@ -65,6 +79,33 @@ import {
   profileAllows,
   profileLine,
 } from "../../../shared/local-agents";
+import {
+  AgentCoreError,
+  type AgentCoreLocalAgentsBridge,
+  assertPinnedCoreSnapshotMatchesLive,
+} from "../agents/core-engine-service";
+import {
+  type CoreRunPhase,
+  decideSubagentDelegation,
+  validatePendingInputAnswer,
+} from "../agents/core-switching-state";
+import {
+  DshSubagentError,
+  type DshSubagentRunner,
+  wrapSubagentOutputForParent,
+} from "../agents/dsh-subagent-runner";
+import type {
+  CoreTaskStreamEvent,
+  DispatchCoreAttemptInput,
+  DispatchCoreAttemptResult,
+  StopCoreAttemptResult,
+} from "../agents/provider-core-runtime";
+import {
+  buildSubagentTargetsCatalog,
+  sanitizePublicAgentProbe,
+  type TargetEnvironmentSnapshot,
+} from "../agents/target-catalog";
+import type { AuditInitiator } from "../audit";
 import type { AppVariables } from "../auth/guards";
 import type { ChisaBotRole } from "../auth/roles";
 import { readLocalAgentLimits } from "../config";
@@ -88,12 +129,19 @@ import {
   fullAccessActive,
 } from "../devices/store";
 import { resolveDevice } from "../devices/tools";
+import { toIsoString as iso } from "../lib/runtime-helpers";
 import type { LocalRunControl } from "../local-conversations";
 import { type GrantedTool, REFUSAL_MARKER } from "../plugins/tools";
 import type { ThreadInbox } from "../thread-inbox";
 import type { TurnRunner } from "../turns/types";
+import { markUntrusted } from "../untrusted-content";
 import { listAcpRegistryEntries } from "./acp-registry";
-import { createAgentInstancesStore, type InstanceRow } from "./instances-store";
+import {
+  AgentInstanceConfigCorruptError,
+  AgentInstanceValidationError,
+  createAgentInstancesStore,
+  type InstanceRow,
+} from "./instances-store";
 import {
   buildServerDeviceRecord,
   createServerAgentHost,
@@ -288,6 +336,75 @@ type SettingsRow = {
   updated_at: Date | string | null;
 };
 
+type FrozenInstanceConfigSnapshot = {
+  id: string;
+  slug: string;
+  name: string;
+  driver: AgentDriverKind;
+  environmentId: string;
+  config: AgentDriverConfig;
+  /** 不含任何秘密环境变量的配置规范摘要，供重启恢复校验配置漂移。 */
+  configDigest: string;
+  updatedAt: string | null;
+};
+
+type TaskDispatchIntent = {
+  resumeSessionId?: string | null;
+  strictResume?: boolean;
+  timeoutMs?: number;
+  effectiveMaxDepth?: number;
+  inheritedToolNames?: string[] | null;
+  initiator?: AuditInitiator | null;
+  /** 标记该行已由新版落库并包含严格续接/冻结配置证据，用于识别旧版缺证据排队行。 */
+  hasStrictResumeEvidence?: boolean;
+  /** 冻结的非敏感实例配置快照（绝不含明文 env 秘密）。 */
+  frozenInstance?: FrozenInstanceConfigSnapshot | null;
+  /** 核心回合绑定的预期 config_fingerprint，重放时与父 pin 再次核对。 */
+  expectedConfigFingerprint?: string | null;
+};
+
+function canonicalJson(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  const record = value as Record<string, unknown>;
+  const keys = Object.keys(record).sort();
+  return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalJson(record[k])}`).join(",")}}`;
+}
+
+function buildFrozenInstanceSnapshot(
+  row: InstanceRow,
+): FrozenInstanceConfigSnapshot {
+  const driver: AgentDriverKind = isAgentDriverKind(row.driver)
+    ? row.driver
+    : "custom";
+  const config = row.config ?? {};
+  const digest = createHash("sha256")
+    .update(
+      canonicalJson({
+        id: row.id,
+        driver,
+        environmentId: row.environment_id,
+        config,
+      }),
+    )
+    .digest("hex");
+  return {
+    id: row.id,
+    slug: row.slug,
+    name: row.name,
+    driver,
+    environmentId: row.environment_id,
+    config,
+    configDigest: digest,
+    updatedAt:
+      row.updated_at instanceof Date
+        ? row.updated_at.toISOString()
+        : typeof row.updated_at === "string"
+          ? row.updated_at
+          : null,
+  };
+}
+
 type TaskRow = {
   id: string;
   owner_user_id: string;
@@ -325,26 +442,137 @@ type TaskRow = {
   session_id?: string | null;
   turn_count?: number | null;
   pending_input?: LocalAgentPendingInput | null;
+  execution_role?: "subagent" | "core" | string | null;
+  parent_run_id?: string | null;
+  core_attempt?: number | null;
+  ancestor_targets?: CanonicalTargetId[] | null;
+  pending_input_request_id?: string | null;
+  strict_resume?: boolean | null;
+  effective_max_depth?: number | null;
+  dispatch_intent?: TaskDispatchIntent | null;
 };
+
+function wrapPendingInputForModel(
+  pending: LocalAgentPendingInput | null | undefined,
+  source: string,
+): LocalAgentPendingInput | null {
+  if (!pending) return null;
+  return {
+    reqId: pending.reqId,
+    askedAt: pending.askedAt,
+    questions: pending.questions.map((q) => ({
+      ...q,
+      ...(q.header
+        ? { header: markUntrusted(q.header, `${source}:question-header`) }
+        : {}),
+      question: markUntrusted(q.question, `${source}:question`),
+      ...(q.options
+        ? {
+            options: q.options.map((opt) => ({
+              label: markUntrusted(opt.label, `${source}:option-label`),
+              ...(opt.description
+                ? {
+                    description: markUntrusted(
+                      opt.description,
+                      `${source}:option-description`,
+                    ),
+                  }
+                : {}),
+            })),
+          }
+        : {}),
+    })),
+  };
+}
+
+function wrapSubagentRecentForModel(
+  lines: readonly LocalAgentLine[],
+  source: string,
+): string[] {
+  return lines.map((line) => markUntrusted(line.text, `${source}:log`));
+}
+
+function wrapSubagentErrorForModel(
+  error: string | null | undefined,
+  source: string,
+): string | null {
+  return wrapSubagentOutputForParent(error, `${source}:error`);
+}
+
+function wrapSubagentStepForModel(
+  step: string | null | undefined,
+  source: string,
+): string | null {
+  return wrapSubagentOutputForParent(step, `${source}:step`);
+}
 
 const clip = (text: string, max: number) =>
   text.length > max ? `${text.slice(0, max - 1)}…` : text;
 
+const MAX_TASK_EVENT_BUFFER = 2000;
+const MAX_TERMINAL_EVENT_CACHE = 128;
+const NEEDS_INPUT_TIMEOUT_MS = 10 * 60_000;
+
+function isDshSubagentRef(raw: string | null | undefined): boolean {
+  if (!raw) return false;
+  const trimmed = raw.trim().toLowerCase();
+  return (
+    trimmed === BUILTIN_DSH_TARGET_ID ||
+    trimmed === "native:dsh" ||
+    trimmed === "dsh" ||
+    trimmed === "agent_dsh"
+  );
+}
+
+function parseAncestorsColumn(raw: unknown): CanonicalTargetId[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter(
+    (item): item is CanonicalTargetId =>
+      typeof item === "string" &&
+      (item === "native:dsh" ||
+        item === "native:builtin" ||
+        item.startsWith("instance:")),
+  );
+}
+
 export class LocalAgentError extends Error {
   constructor(
     message: string,
-    readonly status: 400 | 403 | 404 | 409 = 400,
+    readonly status: 400 | 403 | 404 | 409 | 503 = 400,
+    readonly code?: CoreFailureCode,
   ) {
     super(message);
     this.name = "LocalAgentError";
   }
 }
 
+export type LocalAgentCoreContext = {
+  dshSubagentRunner?: DshSubagentRunner | null;
+  getDshSubagentConfig?: () => Promise<DshSubagentConfig>;
+  getDshHealthPassive?: (actorId?: string) => Promise<DshPassiveHealthView>;
+  getEffectiveBotCanonicalTarget?: (
+    actor: { id: string; role: ChisaBotRole },
+    botId: string,
+  ) => Promise<CanonicalTargetId | null>;
+  listSubagentTargetsForBot?: (
+    actor: { id: string; role: ChisaBotRole },
+    botId: string,
+    opts?: { includeDisabledDsh?: boolean },
+  ) => Promise<BotSubagentCatalogItem[]>;
+  getPinnedRunTarget?: (runId: string) => Promise<CanonicalTargetId | null>;
+};
+
 export type LocalAgentServiceOptions = {
   database: Database;
   hub: DeviceHub;
   deviceStore: Pick<DeviceStore, "get" | "forOwner" | "audit">;
   encryptionKey?: string;
+  /** 一键授权默认沙箱工作区的基准数据目录（如 `<localDataDir>`，由配置层注入）。 */
+  defaultWorkspaceBaseDir?: string;
+  /** 可选：需要严格禁止默认工作区落入或重叠的额外敏感根目录（如 DB/profile 真实路径）。 */
+  excludedWorkspaceRoots?: readonly string[];
+  /** 可选注入核心引擎与 DSH 子代理上下文（也可通过 `attachCoreContext` 延迟挂载）。 */
+  coreContext?: LocalAgentCoreContext;
   /** 是否启用服务端本机智能体宿主（environmentId = "server"）。 */
   enableServerHost?: boolean;
   /** 测试用：直接注入宿主实例（给了就不再按 enableServerHost 自建）。 */
@@ -387,6 +615,10 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
   const { database, hub, deviceStore } = options;
   const sql = database.$client;
   const settingsCache = new Map<string, DeviceAgentSettings>();
+  let coreContext: LocalAgentCoreContext = { ...(options.coreContext ?? {}) };
+  function attachCoreContext(patch: LocalAgentCoreContext) {
+    coreContext = { ...coreContext, ...patch };
+  }
   type Live = {
     lines: LocalAgentLine[];
     count: number;
@@ -400,8 +632,19 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
     timer?: ReturnType<typeof setTimeout>;
     deadline?: ReturnType<typeof executionDeadline>;
     dispatching?: boolean;
+    events: CoreTaskStreamEvent[];
+    nextEventSeq: number;
+    resumeFailed?: boolean;
+    promptSubmitted?: boolean;
+    unknownRemoteState?: boolean;
   };
   const live = new Map<string, Live>();
+  const taskEventSubscribers = new Map<
+    string,
+    Set<(event: CoreTaskStreamEvent) => void>
+  >();
+  const recentTerminalEventLogs = new Map<string, CoreTaskStreamEvent[]>();
+  const consumedInputRequests = new Set<string>();
   const modelCalls = new Map<
     string,
     { controller: AbortController; done: Promise<unknown> }
@@ -760,6 +1003,14 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
       ALTER TABLE chisabot_local_agent_tasks ADD COLUMN IF NOT EXISTS session_id text;
       ALTER TABLE chisabot_local_agent_tasks ADD COLUMN IF NOT EXISTS turn_count integer NOT NULL DEFAULT 1;
       ALTER TABLE chisabot_local_agent_tasks ADD COLUMN IF NOT EXISTS pending_input jsonb;
+      ALTER TABLE chisabot_local_agent_tasks ADD COLUMN IF NOT EXISTS execution_role text NOT NULL DEFAULT 'subagent';
+      ALTER TABLE chisabot_local_agent_tasks ADD COLUMN IF NOT EXISTS parent_run_id text;
+      ALTER TABLE chisabot_local_agent_tasks ADD COLUMN IF NOT EXISTS core_attempt integer;
+      ALTER TABLE chisabot_local_agent_tasks ADD COLUMN IF NOT EXISTS ancestor_targets jsonb NOT NULL DEFAULT '[]'::jsonb;
+      ALTER TABLE chisabot_local_agent_tasks ADD COLUMN IF NOT EXISTS pending_input_request_id text;
+      ALTER TABLE chisabot_local_agent_tasks ADD COLUMN IF NOT EXISTS strict_resume boolean NOT NULL DEFAULT false;
+      ALTER TABLE chisabot_local_agent_tasks ADD COLUMN IF NOT EXISTS effective_max_depth integer;
+      ALTER TABLE chisabot_local_agent_tasks ADD COLUMN IF NOT EXISTS dispatch_intent jsonb;
       ALTER TABLE chisabot_device_agent_settings ADD COLUMN IF NOT EXISTS member_access boolean NOT NULL DEFAULT false;
     `);
     await instancesStore.ensure();
@@ -771,6 +1022,166 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
         );
       });
     }
+  }
+
+  type PinLockRow = {
+    run_id: string;
+    state: CoreRunPhase;
+    attempt: number;
+    canonical_target: string;
+    config_fingerprint?: string | null;
+  };
+
+  /** 父回合已被明确停止、取消或失败（需级联拦截或中止所有关联执行）。 */
+  function isPinAbortedOrStopping(state: string): boolean {
+    return state === "stopping" || state === "cancelled" || state === "failed";
+  }
+
+  /** 父回合已不再处于活动期（含正常 `completed`；用于核心 attempt 自身及新任务接纳）。 */
+  function isPinStoppedOrTerminal(state: string): boolean {
+    return isPinAbortedOrStopping(state) || state === "completed";
+  }
+
+  /**
+   * 单任务控制面串行互斥锁（序列化 `answerPendingInput` / `stopAttempt` / `stop`，
+   * 即使在无真实 PostgreSQL 行锁的轻量测试/mock 环境下也彻底消除答复发包与 Stop 的交错窗口）。
+   */
+  const taskControlLocks = new Map<string, Promise<void>>();
+  async function withTaskControlLock<T>(
+    taskId: string,
+    work: () => Promise<T>,
+  ): Promise<T> {
+    const prev = taskControlLocks.get(taskId) ?? Promise.resolve();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const tail = prev.catch(() => {}).then(() => gate);
+    taskControlLocks.set(taskId, tail);
+    await prev.catch(() => {});
+    try {
+      return await work();
+    } finally {
+      release();
+      if (taskControlLocks.get(taskId) === tail) {
+        taskControlLocks.delete(taskId);
+      }
+    }
+  }
+
+  const runInTx = async <T>(
+    work: (tx: Pick<Database["$client"], "unsafe">) => Promise<T>,
+  ): Promise<T> => {
+    if (typeof sql.begin === "function") {
+      return sql.begin((tx) => work(tx));
+    }
+    return work(sql);
+  };
+
+  async function lockAndReadParentPinTx(
+    tx: Pick<Database["$client"], "unsafe">,
+    runId: string | null | undefined,
+  ): Promise<PinLockRow | null> {
+    if (!runId) return null;
+    const [present] = await tx.unsafe<{ exists: boolean }[]>(
+      "SELECT to_regclass('public.chisabot_run_core_bindings') IS NOT NULL AS exists",
+    );
+    if (!present?.exists) return null;
+    const [pin] = await tx.unsafe<PinLockRow[]>(
+      "SELECT run_id, state, attempt, canonical_target, config_fingerprint FROM chisabot_run_core_bindings WHERE run_id = $1 FOR UPDATE",
+      [runId],
+    );
+    return pin ?? null;
+  }
+
+  /**
+   * 全局统一行锁顺序（根治 PostgreSQL AB/BA 死锁）：
+   * 1. `chisabot_run_core_bindings`（`parentRunId`）— FIRST
+   * 2. `chisabot_local_agent_tasks`（`parentTaskId`，祖先任务）— SECOND
+   * 3. `chisabot_local_agent_tasks`（`taskId`，当前任务）— THIRD
+   * 全部事务（接纳、发包、`agent_needs_input`、`answerPendingInput`、`stopAttempt`、`stop`、`continueTask`）
+   * 必须严格遵守该层级锁序。
+   */
+  async function lockExecutionChainTx(
+    tx: Pick<Database["$client"], "unsafe">,
+    input: {
+      parentRunId?: string | null;
+      parentTaskId?: string | null;
+      taskId?: string | null;
+    },
+  ): Promise<{
+    pin: PinLockRow | null;
+    parentTask: TaskRow | null;
+    task: TaskRow | null;
+  }> {
+    const pin = await lockAndReadParentPinTx(tx, input.parentRunId);
+    let parentTask: TaskRow | null = null;
+    if (input.parentTaskId && input.parentTaskId !== input.taskId) {
+      const [p] = await tx.unsafe<TaskRow[]>(
+        "SELECT * FROM chisabot_local_agent_tasks WHERE id = $1 FOR UPDATE",
+        [input.parentTaskId],
+      );
+      parentTask = p ?? null;
+    }
+    let task: TaskRow | null = null;
+    if (input.taskId) {
+      const [t] = await tx.unsafe<TaskRow[]>(
+        "SELECT * FROM chisabot_local_agent_tasks WHERE id = $1 FOR UPDATE",
+        [input.taskId],
+      );
+      task = t ?? null;
+    }
+    return { pin, parentTask, task };
+  }
+
+  async function assertParentChainActiveTx(
+    tx: Pick<Database["$client"], "unsafe">,
+    input: {
+      parentRunId?: string | null;
+      expectedAttempt?: number;
+      parentTaskId?: string | null;
+      allowCompletedParentPin?: boolean;
+    },
+  ): Promise<PinLockRow | null> {
+    const { pin, parentTask } = await lockExecutionChainTx(tx, {
+      parentRunId: input.parentRunId,
+      parentTaskId: input.parentTaskId,
+    });
+    if (pin) {
+      const rejected = input.allowCompletedParentPin
+        ? isPinAbortedOrStopping(pin.state)
+        : isPinStoppedOrTerminal(pin.state);
+      if (rejected) {
+        throw new LocalAgentError(
+          "父回合已停止或已结束，拒绝接纳新的子任务或核心派发。",
+          409,
+          "core_cancelled",
+        );
+      }
+      if (
+        input.expectedAttempt !== undefined &&
+        Number(pin.attempt) !== input.expectedAttempt
+      ) {
+        throw new LocalAgentError(
+          "核心回合 attempt 已过期，拒绝派发。",
+          409,
+          "core_cancelled",
+        );
+      }
+    }
+    if (input.parentTaskId) {
+      if (
+        !parentTask ||
+        !ACTIVE_LOCAL_TASK.includes(parentTask.status as LocalAgentTaskStatus)
+      ) {
+        throw new LocalAgentError(
+          "父子代理任务已停止或已结束，拒绝派生新的子任务。",
+          409,
+          "core_cancelled",
+        );
+      }
+    }
+    return pin;
   }
 
   /** Never resend an already dispatched task. Its device receipt releases uncertain occupancy. */
@@ -1128,10 +1539,139 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
         pendingInput: null,
         sessionId: null,
         revision: 0,
+        events: [],
+        nextEventSeq: 1,
       };
       live.set(id, state);
     }
     return state;
+  }
+
+  function rememberTerminalEventLog(id: string, events: CoreTaskStreamEvent[]) {
+    recentTerminalEventLogs.delete(id);
+    recentTerminalEventLogs.set(id, events.slice(-MAX_TASK_EVENT_BUFFER));
+    while (recentTerminalEventLogs.size > MAX_TERMINAL_EVENT_CACHE) {
+      const oldestKey = recentTerminalEventLogs.keys().next().value;
+      if (!oldestKey) break;
+      recentTerminalEventLogs.delete(oldestKey);
+    }
+  }
+
+  function emitTaskStreamEvent(
+    id: string,
+    payload:
+      | Omit<Extract<CoreTaskStreamEvent, { type: "started" }>, "seq" | "at">
+      | Omit<Extract<CoreTaskStreamEvent, { type: "text" }>, "seq" | "at">
+      | Omit<Extract<CoreTaskStreamEvent, { type: "tool" }>, "seq" | "at">
+      | Omit<
+          Extract<
+            CoreTaskStreamEvent,
+            { type: "status" | "stderr" | "approval" | "question" }
+          >,
+          "seq" | "at"
+        >
+      | Omit<
+          Extract<CoreTaskStreamEvent, { type: "session_resume_failed" }>,
+          "seq" | "at"
+        >
+      | Omit<
+          Extract<CoreTaskStreamEvent, { type: "needs_input" }>,
+          "seq" | "at"
+        >
+      | Omit<
+          Extract<CoreTaskStreamEvent, { type: "input_answered" }>,
+          "seq" | "at"
+        >
+      | Omit<Extract<CoreTaskStreamEvent, { type: "terminal" }>, "seq" | "at">,
+  ): CoreTaskStreamEvent {
+    const state = liveOf(id);
+    const event = {
+      ...payload,
+      seq: state.nextEventSeq++,
+      at: new Date().toISOString(),
+    } as CoreTaskStreamEvent;
+    state.events.push(event);
+    if (state.events.length > MAX_TASK_EVENT_BUFFER) {
+      state.events.splice(0, state.events.length - MAX_TASK_EVENT_BUFFER);
+    }
+    const subs = taskEventSubscribers.get(id);
+    if (subs && subs.size > 0) {
+      for (const fn of [...subs]) {
+        try {
+          fn(event);
+        } catch {}
+      }
+    }
+    return event;
+  }
+
+  /**
+   * 订阅指定任务的有序事件流：同步执行有界重放并原子切入实时流，
+   * 即使首包或终态先于订阅到达，也不会漏事件或串流。
+   */
+  function subscribeTaskEvents(
+    taskId: string,
+    subOptions: {
+      afterSeq?: number;
+      onEvent: (event: CoreTaskStreamEvent) => void;
+    },
+  ): () => void {
+    const afterSeq = Math.max(0, Math.floor(subOptions.afterSeq ?? 0));
+    let lastDeliveredSeq = afterSeq;
+    let sawTerminal = false;
+    let closed = false;
+
+    const deliver = (event: CoreTaskStreamEvent) => {
+      if (closed || event.seq <= lastDeliveredSeq) return;
+      lastDeliveredSeq = event.seq;
+      if (event.type === "terminal") sawTerminal = true;
+      try {
+        subOptions.onEvent(event);
+      } catch {}
+    };
+
+    // 先原子挂载实时订阅器，再同步重放当前已缓冲事件；序号去重保证零遗漏、零重复。
+    let set = taskEventSubscribers.get(taskId);
+    if (!set) {
+      set = new Set();
+      taskEventSubscribers.set(taskId, set);
+    }
+    set.add(deliver);
+
+    const buffered =
+      live.get(taskId)?.events ?? recentTerminalEventLogs.get(taskId) ?? [];
+    for (const event of buffered) {
+      deliver(event);
+    }
+
+    if (!sawTerminal && !live.has(taskId)) {
+      void taskRow(taskId)
+        .then((row) => {
+          if (closed || sawTerminal || !row) return;
+          if (!ACTIVE_LOCAL_TASK.includes(row.status)) {
+            deliver({
+              seq: lastDeliveredSeq + 1,
+              at: iso(row.finished_at) ?? new Date().toISOString(),
+              type: "terminal",
+              status: row.status as "done" | "failed" | "cancelled",
+              summary: row.summary,
+              error: row.error,
+              diff: row.diff,
+              sessionId: row.session_id ?? null,
+            });
+          }
+        })
+        .catch(() => {});
+    }
+
+    return () => {
+      closed = true;
+      const cur = taskEventSubscribers.get(taskId);
+      if (cur) {
+        cur.delete(deliver);
+        if (cur.size === 0) taskEventSubscribers.delete(taskId);
+      }
+    };
   }
 
   function scheduleFlush(id: string) {
@@ -1218,7 +1758,7 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
     state?.deadline?.cancel();
     const rows = await sql.unsafe<TaskRow[]>(
       `UPDATE chisabot_local_agent_tasks SET status = $2, summary = $3, error = $4, diff = coalesce($5::text::jsonb, diff), finished_at = now(), updated_at = now(),
-         transcript = coalesce($6::text::jsonb, transcript), line_count = coalesce($7, line_count), step = NULL, pending_input = NULL,
+         transcript = coalesce($6::text::jsonb, transcript), line_count = coalesce($7, line_count), step = NULL, pending_input = NULL, pending_input_request_id = NULL,
          session_id = coalesce($9, session_id),
          capacity_active = CASE WHEN $8 THEN false ELSE capacity_active END
        WHERE id = $1 AND status IN ('pending_approval','starting','running','needs_input') RETURNING *`,
@@ -1241,8 +1781,28 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
         type: "agent_stop",
         taskId: id,
       });
-    live.delete(id);
     const row = rows[0] ?? null;
+    if (row || state) {
+      const terminalEvent = emitTaskStreamEvent(id, {
+        type: "terminal",
+        status,
+        summary: row?.summary ?? fields.summary ?? null,
+        error: row?.error ?? fields.error ?? null,
+        diff: row?.diff ?? fields.diff ?? null,
+        sessionId:
+          row?.session_id ?? fields.sessionId ?? state?.sessionId ?? null,
+        ...(state?.resumeFailed ? { resumeFailed: true } : {}),
+        ...(state?.promptSubmitted !== undefined
+          ? { promptSubmitted: state.promptSubmitted }
+          : {}),
+        ...(fields.deviceConfirmed !== undefined
+          ? { deviceConfirmed: fields.deviceConfirmed }
+          : {}),
+      });
+      const finalEvents = live.get(id)?.events ?? [terminalEvent];
+      rememberTerminalEventLog(id, finalEvents);
+    }
+    live.delete(id);
     if (fields.deviceConfirmed && (model || !row)) {
       if (model) await model.done.catch(() => {});
       await sql.unsafe(
@@ -1280,7 +1840,12 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
             : null,
         })
         .catch(() => {});
-      if (!deliveredInline.has(id) && !row.parent_task_id) {
+      // execution_role = 'core' 严禁触发 deliverTurn() 写回 worker 站内消息，唯一出口是对应 runId 的 AG-UI 流。
+      if (
+        row.execution_role !== "core" &&
+        !deliveredInline.has(id) &&
+        !row.parent_task_id
+      ) {
         await deliver(row).catch((error) =>
           console.warn("local agent delivery failed", error),
         );
@@ -1328,7 +1893,11 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
         ? row.summary || "（没有文字结果）"
         : [row.error, row.summary].filter(Boolean).join("\n\n") ||
           "（没有说明原因）";
-    const content = `${LOCAL_AGENT_RESULT_MARKER}${row.id}:${row.status}⟧\n本地 agent「${agentLabel}」在「${row.device_name}」上${statusZh}：${row.title}\n\n${clip(body, RESULT_LIMIT)}\n\n${diffLine(row.diff)}`;
+    const untrustedBody = markUntrusted(
+      `${clip(body, RESULT_LIMIT)}\n\n${diffLine(row.diff)}`,
+      `local-agent-result:${row.instance_id ?? row.agent}`,
+    );
+    const content = `${LOCAL_AGENT_RESULT_MARKER}${row.id}:${row.status}⟧\n本地 agent「${agentLabel}」在「${row.device_name}」上${statusZh}：${clip(row.title, 80)}\n\n${untrustedBody}`;
     const message = { id: messageId, role: "user", content } as Message;
     await sql.unsafe(
       "UPDATE chisabot_local_agent_tasks SET result_message_id = $2 WHERE id = $1",
@@ -1884,38 +2453,111 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
             typeof message.sessionId === "string" && message.sessionId.trim()
               ? message.sessionId.trim().slice(0, 200)
               : null;
+          const workdir =
+            typeof message.workdir === "string" && message.workdir.trim()
+              ? message.workdir.trim().slice(0, 600)
+              : null;
           if (sid) liveOf(taskId).sessionId = sid;
           await setStatus(taskId, "running", {
             started_at: new Date().toISOString(),
             ...(sid ? { session_id: sid } : {}),
           });
+          emitTaskStreamEvent(taskId, {
+            type: "started",
+            sessionId: sid,
+            workdir,
+          });
         }
         return;
-      case "agent_event":
+      case "agent_event": {
         if (!active || !row.capacity_active) return;
         if (row.status === "starting")
           await setStatus(taskId, "running", {
             started_at: new Date().toISOString(),
           });
-        pushLine(
-          taskId,
-          ([
-            "text",
-            "tool",
-            "status",
-            "stderr",
-            "approval",
-            "question",
-          ].includes(String(message.kind))
-            ? message.kind
-            : "text") as LocalAgentLine["kind"],
-          String(message.text ?? ""),
-          typeof message.step === "string" ? message.step : null,
-        );
+        const rawKind = String(message.kind ?? "");
+        const rawText = String(message.text ?? "");
+        const step = typeof message.step === "string" ? message.step : null;
+        if (rawKind === "session_resume_failed") {
+          let parsed: {
+            sessionId?: unknown;
+            promptSubmitted?: unknown;
+            reason?: unknown;
+          } = {};
+          try {
+            const decoded = JSON.parse(rawText);
+            if (decoded && typeof decoded === "object") {
+              parsed = decoded as typeof parsed;
+            }
+          } catch {}
+          const state = liveOf(taskId);
+          state.resumeFailed = true;
+          // 安全 fail-closed：仅当驱动显式给出结构化 `promptSubmitted === false` 才认定未提交；缺省一律按 true 处理。
+          const explicitNotSubmitted = parsed.promptSubmitted === false;
+          state.promptSubmitted = !explicitNotSubmitted;
+          const reason =
+            typeof parsed.reason === "string" && parsed.reason.trim()
+              ? parsed.reason.trim()
+              : rawText || "会话续接失败";
+          const failedSid =
+            typeof parsed.sessionId === "string" ? parsed.sessionId : null;
+          pushLine(taskId, "status", `会话续接失败：${reason}`, step);
+          emitTaskStreamEvent(taskId, {
+            type: "session_resume_failed",
+            sessionId: failedSid,
+            promptSubmitted: !explicitNotSubmitted,
+            reason,
+          });
+          if (waiters.get(taskId)?.size) {
+            notifyTaskWaiters(row);
+          }
+          return;
+        }
+        const kind = (
+          ["text", "tool", "status", "stderr", "approval", "question"].includes(
+            rawKind,
+          )
+            ? rawKind
+            : "text"
+        ) as LocalAgentLine["kind"];
+        pushLine(taskId, kind, rawText, step);
+        if (kind === "text") {
+          emitTaskStreamEvent(taskId, {
+            type: "text",
+            text: rawText,
+          });
+        } else if (kind === "tool") {
+          const toolCallId =
+            typeof message.toolCallId === "string"
+              ? message.toolCallId
+              : undefined;
+          const toolName =
+            typeof message.toolName === "string" ? message.toolName : undefined;
+          const args =
+            typeof message.args === "string" ? message.args : undefined;
+          const result =
+            typeof message.result === "string" ? message.result : undefined;
+          emitTaskStreamEvent(taskId, {
+            type: "tool",
+            text: rawText,
+            step,
+            ...(toolCallId ? { toolCallId } : {}),
+            ...(toolName ? { toolName } : {}),
+            ...(args ? { args } : {}),
+            ...(result ? { result } : {}),
+          });
+        } else {
+          emitTaskStreamEvent(taskId, {
+            type: kind,
+            text: rawText,
+            step,
+          });
+        }
         if (waiters.get(taskId)?.size) {
           notifyTaskWaiters(row);
         }
         return;
+      }
       case "agent_done": {
         const diff =
           message.diff && typeof message.diff === "object"
@@ -1927,6 +2569,13 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
           typeof message.sessionId === "string" && message.sessionId.trim()
             ? message.sessionId.trim().slice(0, 200)
             : null;
+        const liveState = live.get(taskId);
+        if (liveState) {
+          if (message.resumeFailed === true) liveState.resumeFailed = true;
+          if (typeof message.promptSubmitted === "boolean") {
+            liveState.promptSubmitted = message.promptSubmitted;
+          }
+        }
         await finish(taskId, ok ? "done" : stopped ? "cancelled" : "failed", {
           summary:
             typeof message.summary === "string"
@@ -2182,23 +2831,119 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
         if (!questions.length) {
           return void rejectInput("追问缺少有效问题内容。");
         }
-        const pending: LocalAgentPendingInput = {
-          reqId,
-          questions,
-          askedAt: new Date().toISOString(),
-        };
+        const askedAt = new Date().toISOString();
+        const admittedInput = await runInTx(async (tx) => {
+          // 严格沿用全局统一锁序：pin -> parentTask -> task（杜绝与子任务接纳/Stop 的锁序反转死锁）
+          const { pin, parentTask, task: lockedTask } =
+            await lockExecutionChainTx(tx, {
+              parentRunId: row.parent_run_id ?? null,
+              parentTaskId: row.parent_task_id ?? null,
+              taskId,
+            });
+          if (
+            !lockedTask ||
+            !ACTIVE_LOCAL_TASK.includes(lockedTask.status) ||
+            !lockedTask.capacity_active
+          ) {
+            return { ok: false as const, reason: "任务未在运行状态。" };
+          }
+          if (
+            (lockedTask.parent_run_id ?? null) !== (row.parent_run_id ?? null)
+          ) {
+            return { ok: false as const, reason: "任务绑定已变更，未受理追问。" };
+          }
+          if (pin) {
+            const pinBlocked =
+              lockedTask.execution_role === "core"
+                ? isPinStoppedOrTerminal(pin.state)
+                : isPinAbortedOrStopping(pin.state);
+            if (pinBlocked) {
+              return { ok: false as const, reason: "所属回合已停止，未受理追问。" };
+            }
+            if (
+              lockedTask.execution_role === "core" &&
+              lockedTask.core_attempt !== null &&
+              lockedTask.core_attempt !== undefined &&
+              Number(pin.attempt) !== Number(lockedTask.core_attempt)
+            ) {
+              return {
+                ok: false as const,
+                reason: "核心回合 attempt 已过期，未受理追问。",
+              };
+            }
+          }
+          if (
+            lockedTask.parent_task_id &&
+            (!parentTask ||
+              parentTask.status === "cancelled" ||
+              parentTask.status === "failed")
+          ) {
+            return { ok: false as const, reason: "父任务已停止，未受理追问。" };
+          }
+          const activeAttempt =
+            lockedTask.execution_role === "core"
+              ? lockedTask.core_attempt !== null &&
+                lockedTask.core_attempt !== undefined
+                ? Number(lockedTask.core_attempt)
+                : pin
+                  ? Number(pin.attempt)
+                  : 1
+              : Math.max(1, Number(lockedTask.turn_count ?? 1));
+          const pendingWithAttempt: LocalAgentPendingInput = {
+            reqId,
+            attempt: activeAttempt,
+            questions,
+            askedAt,
+          };
+          const [updatedTask] = await tx.unsafe<TaskRow[]>(
+            `UPDATE chisabot_local_agent_tasks SET status = $2, step = $3, pending_input = $4::text::jsonb, pending_input_request_id = $5, updated_at = now()
+             WHERE id = $1 AND status IN ('starting','running','needs_input') AND capacity_active
+             RETURNING *`,
+            [
+              taskId,
+              "needs_input",
+              "等待你回答追问",
+              JSON.stringify(pendingWithAttempt),
+              reqId,
+            ],
+          );
+          if (!updatedTask) {
+            return { ok: false as const, reason: "任务状态已变更，未受理追问。" };
+          }
+          if (lockedTask.execution_role === "core" && pin) {
+            await tx.unsafe(
+              `UPDATE chisabot_run_core_bindings
+               SET state = 'awaiting_input', updated_at = now()
+               WHERE run_id = $1 AND attempt = $2 AND state IN ('admitted','running','awaiting_input')`,
+              [pin.run_id, pin.attempt],
+            );
+          }
+          return {
+            ok: true as const,
+            task: updatedTask,
+            pending: pendingWithAttempt,
+          };
+        });
+        if (!admittedInput.ok) {
+          return void rejectInput(admittedInput.reason);
+        }
+        const pending = admittedInput.pending;
         const state = liveOf(taskId);
         state.pendingInput = pending;
         state.step = "等待你回答追问";
+        state.revision++;
         pushLine(
           taskId,
           "question",
           `需要你确认：${questions.map((q) => q.question).join("；")}`,
           "等待你回答追问",
         );
-        await setStatus(taskId, "needs_input", {
-          step: "等待你回答追问",
-          pending_input: JSON.stringify(pending),
+        notifyTaskWaiters(admittedInput.task);
+        emitTaskStreamEvent(taskId, {
+          type: "needs_input",
+          reqId,
+          questions,
+          askedAt: pending.askedAt,
         });
         return;
       }
@@ -2231,25 +2976,51 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
             grantedRows,
           );
           const parentDepth = Number(row.depth ?? 0);
+          const derivedAncestors = await deriveAncestorsFromTaskRow(row);
+          const effectiveMaxDepth = Math.min(
+            grant.maxDepth,
+            typeof row.effective_max_depth === "number"
+              ? row.effective_max_depth
+              : grant.maxDepth,
+          );
           if (!grant.allowNestedSubagents) {
             return void reply({
               ok: false,
               error: "当前机器人未允许外部智能体嵌套调用子代理。",
             });
           }
-          if (parentDepth >= grant.maxDepth) {
+          if (parentDepth >= effectiveMaxDepth) {
             return void reply({
               ok: false,
-              error: `已达到子代理嵌套上限（maxDepth = ${grant.maxDepth}）。`,
+              error: `已达到子代理嵌套上限（maxDepth = ${effectiveMaxDepth}）。`,
             });
           }
+          const dshAvailable = await resolveGrantedDshSubagent(
+            row.owner_user_id,
+            grant,
+          );
           if (action === "list") {
-            return void reply({
-              ok: true,
-              data: {
-                depth: parentDepth,
-                maxDepth: grant.maxDepth,
-                instances: instances.map((inst) => ({
+            const listed = [
+              ...(dshAvailable && !derivedAncestors.includes("native:dsh")
+                ? [
+                    {
+                      id: BUILTIN_DSH_TARGET_ID,
+                      slug: "dsh",
+                      name: "DSH 执行内核",
+                      driver: "dsh",
+                      environmentId: "builtin",
+                      environmentName: "ChisaBot 内核",
+                      description: dshAvailable.config.description,
+                    },
+                  ]
+                : []),
+              ...instances
+                .filter(
+                  (inst) =>
+                    instanceAllowsSubagent(inst) &&
+                    !derivedAncestors.includes(`instance:${inst.id}`),
+                )
+                .map((inst) => ({
                   id: inst.id,
                   slug: inst.slug,
                   name: inst.name,
@@ -2258,6 +3029,13 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
                   environmentName: inst.environmentName,
                   description: inst.description,
                 })),
+            ];
+            return void reply({
+              ok: true,
+              data: {
+                depth: parentDepth,
+                maxDepth: effectiveMaxDepth,
+                instances: listed,
               },
             });
           }
@@ -2294,9 +3072,16 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
               profile: subProfile,
               mode: subMode,
               parentTaskId: row.id,
-              depth: parentDepth + 1,
+              parentRunId: row.parent_run_id ?? null,
+              parentDepth,
+              parentAncestors: derivedAncestors,
+              ancestorMaxDepths: [effectiveMaxDepth],
+              // 外部智能体经由 MCP 嵌套调用子代理时绝不继承个人服务端插件/连接器权限。
+              parentInitiator: { kind: "routine", id: `mcp-subcall:${row.id}` },
+              parentAllowedToolNames: [],
             });
             const t = outcome.task;
+            const subSource = `subagent:${t.instanceId ?? t.agent}`;
             return void reply({
               ok: true,
               data: {
@@ -2304,7 +3089,11 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
                 status: t.status,
                 instanceName: t.instanceName,
                 device: t.deviceName,
-                summary: t.summary,
+                summary: wrapSubagentOutputForParent(t.summary, subSource),
+                pendingInput: wrapPendingInputForModel(
+                  t.pendingInput,
+                  subSource,
+                ),
                 diff: t.diff
                   ? {
                       files: t.diff.files.map((f) => f.path),
@@ -2313,7 +3102,7 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
                       pending: t.diff.pending,
                     }
                   : null,
-                error: t.error,
+                error: wrapSubagentErrorForModel(t.error, subSource),
                 timedOut: outcome.timedOut,
               },
             });
@@ -2323,25 +3112,39 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
             if (!subId) {
               return void reply({ ok: false, error: "需要提供 taskId。" });
             }
+            // MCP subagent bridge 严格校验父子任务链路归属，禁止越权探测无关任务。
+            if (!(await isDescendantOrSiblingSubtask(row, subId))) {
+              return void reply({
+                ok: false,
+                error: "无权查询非当前执行链派生的子代理任务。",
+              });
+            }
             const waitMs = Number(params.waitMs ?? 0) || 0;
             const t = await waitForStatusChange(
               row.owner_user_id,
               subId,
               waitMs,
             );
+            const subSource = `subagent:${t.instanceId ?? t.agent}`;
             return void reply({
               ok: true,
               data: {
                 taskId: t.id,
                 sessionId: t.sessionId ?? null,
                 status: t.status,
-                step: t.step,
-                summary: t.summary,
-                pendingInput: t.pendingInput ?? null,
+                step: wrapSubagentStepForModel(t.step, subSource),
+                summary: wrapSubagentOutputForParent(t.summary, subSource),
+                pendingInput: wrapPendingInputForModel(
+                  t.pendingInput,
+                  subSource,
+                ),
                 continuable: t.continuable ?? false,
                 turnCount: t.turnCount ?? 1,
-                recent: t.lines.slice(-10).map((l) => l.text),
-                error: t.error,
+                recent: wrapSubagentRecentForModel(
+                  t.lines.slice(-10),
+                  subSource,
+                ),
+                error: wrapSubagentErrorForModel(t.error, subSource),
               },
             });
           }
@@ -2350,29 +3153,47 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
             if (!subId) {
               return void reply({ ok: false, error: "需要提供 taskId。" });
             }
+            if (!(await isDescendantOrSiblingSubtask(row, subId))) {
+              return void reply({
+                ok: false,
+                error: "无权续接非当前执行链派生的子代理任务。",
+              });
+            }
+            if (params.answers !== undefined && params.answers !== null) {
+              return void reply({
+                ok: false,
+                error:
+                  "子代理追问（needs_input）必须由人类用户在界面中通过已认证答复入口提交，模型与外部智能体严禁代答。",
+              });
+            }
             const subMode = params.mode === "async" ? "async" : "wait";
             const outcome = await continueTask({
               ownerUserId: row.owner_user_id,
               taskId: subId,
               prompt:
                 typeof params.prompt === "string" ? params.prompt : undefined,
-              answers:
-                params.answers && typeof params.answers === "object"
-                  ? (params.answers as Record<string, string[]>)
-                  : undefined,
               mode: subMode,
+              callerParentRunId: row.parent_run_id ?? null,
+              callerParentTaskId: row.id,
+              callerAllowedToolNames: [],
+              callerInitiator: { kind: "routine", id: `mcp-subcall:${row.id}` },
+              callerMaxDepth: effectiveMaxDepth,
             });
             const t = outcome.task;
+            const subSource = `subagent:${t.instanceId ?? t.agent}`;
             return void reply({
               ok: true,
               data: {
                 taskId: t.id,
                 sessionId: t.sessionId ?? null,
                 status: t.status,
-                summary: t.summary,
-                pendingInput: t.pendingInput ?? null,
+                summary: wrapSubagentOutputForParent(t.summary, subSource),
+                pendingInput: wrapPendingInputForModel(
+                  t.pendingInput,
+                  subSource,
+                ),
                 turnCount: t.turnCount ?? 1,
-                error: t.error,
+                error: wrapSubagentErrorForModel(t.error, subSource),
                 timedOut: outcome.timedOut,
               },
             });
@@ -2381,6 +3202,12 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
             const subId = String(params.taskId ?? "").trim();
             if (!subId) {
               return void reply({ ok: false, error: "需要提供 taskId。" });
+            }
+            if (!(await isDescendantOrSiblingSubtask(row, subId))) {
+              return void reply({
+                ok: false,
+                error: "无权停止非当前执行链派生的子代理任务。",
+              });
             }
             const t = await stop(row.owner_user_id, subId, "bot");
             return void reply({
@@ -2426,6 +3253,194 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
 
   const pendingApply = new Map<string, (error: string | null) => void>();
 
+  async function deriveAncestorsFromTaskRow(
+    row: TaskRow,
+  ): Promise<CanonicalTargetId[]> {
+    const ancestors = parseAncestorsColumn(row.ancestor_targets);
+    if (ancestors.length > 0) return ancestors;
+    const derived: CanonicalTargetId[] = [];
+    if (row.parent_run_id && coreContext.getPinnedRunTarget) {
+      const pinned = await coreContext
+        .getPinnedRunTarget(row.parent_run_id)
+        .catch(() => null);
+      if (pinned && !derived.includes(pinned)) derived.push(pinned);
+    }
+    if (row.instance_id) {
+      const selfCanonical = canonicalTargetFromSubagentId(row.instance_id);
+      if (selfCanonical && !derived.includes(selfCanonical)) {
+        derived.push(selfCanonical);
+      }
+    }
+    return derived;
+  }
+
+  /**
+   * 校验 `targetTaskId` 是否归属 `parentRow` 派生的父子执行链，
+   * 防止外部智能体经由 MCP subagent bridge 越权查询/续接/中止无关任务。
+   */
+  async function isDescendantOrSiblingSubtask(
+    parentRow: TaskRow,
+    targetTaskId: string,
+  ): Promise<boolean> {
+    if (!targetTaskId || targetTaskId === parentRow.id) return false;
+    const target = await taskRow(targetTaskId);
+    if (!target || target.owner_user_id !== parentRow.owner_user_id) {
+      return false;
+    }
+    if (target.execution_role === "core") return false;
+    if (target.parent_task_id === parentRow.id) return true;
+    if (
+      parentRow.parent_run_id &&
+      target.parent_run_id === parentRow.parent_run_id &&
+      target.parent_task_id === parentRow.id
+    ) {
+      return true;
+    }
+    // 沿 parent_task_id 向上回溯（有界 8 层），验证目标确为当前父任务的后代。
+    let cursor: TaskRow | null = target;
+    const visited = new Set<string>([target.id]);
+    for (let hop = 0; hop < 8 && cursor?.parent_task_id; hop++) {
+      if (cursor.parent_task_id === parentRow.id) return true;
+      if (visited.has(cursor.parent_task_id)) break;
+      visited.add(cursor.parent_task_id);
+      cursor = await taskRow(cursor.parent_task_id);
+      if (!cursor || cursor.owner_user_id !== parentRow.owner_user_id) {
+        return false;
+      }
+    }
+    return false;
+  }
+
+  async function resolveGrantedDshSubagent(
+    ownerUserId: string,
+    grant: { mode: string; instanceIds: string[] },
+  ): Promise<{
+    config: DshSubagentConfig;
+    health: DshPassiveHealthView;
+  } | null> {
+    if (!coreContext.dshSubagentRunner || !coreContext.getDshSubagentConfig) {
+      return null;
+    }
+    const config = await coreContext.getDshSubagentConfig().catch(() => null);
+    if (!config?.enabled) return null;
+    if (
+      grant.mode === "none" ||
+      (grant.mode === "selected" &&
+        !grant.instanceIds.includes(BUILTIN_DSH_TARGET_ID))
+    ) {
+      return null;
+    }
+    const health: DshPassiveHealthView = coreContext.getDshHealthPassive
+      ? await coreContext.getDshHealthPassive(ownerUserId).catch(() => ({
+          status: "unavailable" as const,
+          nodeVersion: null,
+          nodeSupported: false,
+          runtimeEntryFound: false,
+          running: false,
+          checkedAt: null,
+        }))
+      : {
+          status: "standby",
+          nodeVersion: null,
+          nodeSupported: true,
+          runtimeEntryFound: true,
+          running: false,
+          checkedAt: null,
+        };
+    if (health.status === "unavailable") return null;
+    return { config, health };
+  }
+
+  async function deriveParentExecutionContext(input: {
+    ownerUserId: string;
+    botId: string;
+    parentTaskId?: string | null;
+    parentRunId?: string | null;
+    parentDepth?: number;
+    parentAncestors?: readonly CanonicalTargetId[];
+    parentMaxDepth?: number | null;
+    parentAllowedToolNames?: readonly string[] | null;
+    parentInitiator?: AuditInitiator | null;
+  }): Promise<{
+    parentDepth: number;
+    parentAncestors: CanonicalTargetId[];
+    parentRunId: string | null;
+    parentMaxDepth: number | null;
+    parentAllowedToolNames: readonly string[] | null;
+    parentInitiator: AuditInitiator | null;
+  }> {
+    if (input.parentTaskId) {
+      const parentRow = await taskRow(input.parentTaskId);
+      if (parentRow && parentRow.owner_user_id === input.ownerUserId) {
+        const ancestors = await deriveAncestorsFromTaskRow(parentRow);
+        const persistedMax =
+          typeof parentRow.effective_max_depth === "number"
+            ? parentRow.effective_max_depth
+            : typeof parentRow.dispatch_intent?.effectiveMaxDepth === "number"
+              ? parentRow.dispatch_intent.effectiveMaxDepth
+              : null;
+        const effectiveParentMax =
+          persistedMax !== null &&
+          typeof input.parentMaxDepth === "number"
+            ? Math.min(persistedMax, input.parentMaxDepth)
+            : (persistedMax ?? input.parentMaxDepth ?? null);
+        const persistedTools = Array.isArray(
+          parentRow.dispatch_intent?.inheritedToolNames,
+        )
+          ? parentRow.dispatch_intent.inheritedToolNames
+          : null;
+        const intersectedTools =
+          persistedTools && input.parentAllowedToolNames
+            ? persistedTools.filter((name) =>
+                input.parentAllowedToolNames?.includes(name),
+              )
+            : (persistedTools ?? input.parentAllowedToolNames ?? null);
+        return {
+          parentDepth: Math.max(0, Number(parentRow.depth ?? 0)),
+          parentAncestors: ancestors,
+          parentRunId: parentRow.parent_run_id ?? input.parentRunId ?? null,
+          parentMaxDepth: effectiveParentMax,
+          parentAllowedToolNames: intersectedTools,
+          parentInitiator:
+            parentRow.dispatch_intent?.initiator ??
+            input.parentInitiator ??
+            null,
+        };
+      }
+    }
+    const ancestors: CanonicalTargetId[] = [...(input.parentAncestors ?? [])];
+    if (
+      ancestors.length === 0 &&
+      input.parentRunId &&
+      coreContext.getPinnedRunTarget
+    ) {
+      const pinned = await coreContext
+        .getPinnedRunTarget(input.parentRunId)
+        .catch(() => null);
+      if (pinned) ancestors.push(pinned);
+    }
+    if (ancestors.length === 0 && coreContext.getEffectiveBotCanonicalTarget) {
+      const role =
+        (await roleForUser(input.ownerUserId).catch(() => null)) ?? "user";
+      const effective = await coreContext
+        .getEffectiveBotCanonicalTarget(
+          { id: input.ownerUserId, role },
+          input.botId,
+        )
+        .catch(() => null);
+      if (effective) ancestors.push(effective);
+    }
+    return {
+      parentDepth: Math.max(0, Math.floor(input.parentDepth ?? 0)),
+      parentAncestors: ancestors,
+      parentRunId: input.parentRunId ?? null,
+      parentMaxDepth:
+        typeof input.parentMaxDepth === "number" ? input.parentMaxDepth : null,
+      parentAllowedToolNames: input.parentAllowedToolNames ?? null,
+      parentInitiator: input.parentInitiator ?? null,
+    };
+  }
+
   type StartInput = {
     ownerUserId: string;
     botId: string;
@@ -2435,6 +3450,12 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
     agent?: LocalAgentKind;
     instance?: string;
     parentTaskId?: string | null;
+    parentRunId?: string | null;
+    parentDepth?: number;
+    parentAncestors?: readonly CanonicalTargetId[];
+    ancestorMaxDepths?: readonly number[];
+    parentInitiator?: AuditInitiator | null;
+    parentAllowedToolNames?: readonly string[] | null;
     depth?: number;
     invocationMode?: "wait" | "async" | "direct";
     bypassBotGrant?: boolean;
@@ -2446,11 +3467,795 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
     network?: boolean;
   };
 
+  /** 在独立私有 DSH child session 中运行 `builtin:dsh` 子代理，零父线程租约占用。 */
+  async function startDshSubagent(
+    input: StartInput,
+  ): Promise<LocalAgentTaskView> {
+    const runner = coreContext.dshSubagentRunner;
+    if (!runner) {
+      throw new LocalAgentError(
+        "当前部署尚未启用 DSH 子代理执行器。",
+        503,
+        "core_dsh_unavailable",
+      );
+    }
+    const dshConfig = coreContext.getDshSubagentConfig
+      ? await coreContext.getDshSubagentConfig()
+      : {
+          enabled: true,
+          exposeAsTool: true,
+          description: DEFAULT_DSH_SUBAGENT_DESCRIPTION,
+          maxDepth: 2,
+        };
+    if (!dshConfig.enabled) {
+      throw new LocalAgentError(
+        "DSH 子代理开关尚未开启，请在 设置 → 智能体提供方 中启用。",
+        403,
+        "core_forbidden",
+      );
+    }
+    const grant = await instancesStore.getBotGrant(
+      input.ownerUserId,
+      input.botId,
+    );
+    if (
+      !input.bypassBotGrant &&
+      (grant.mode === "none" ||
+        (grant.mode === "selected" &&
+          !grant.instanceIds.includes(BUILTIN_DSH_TARGET_ID)))
+    ) {
+      throw new LocalAgentError(
+        "当前机器人未被授权调用 DSH 子代理。可在机器人设置 → 子代理中开启授权。",
+        403,
+        "core_forbidden",
+      );
+    }
+    const parentCtx = await deriveParentExecutionContext({
+      ownerUserId: input.ownerUserId,
+      botId: input.botId,
+      parentTaskId: input.parentTaskId,
+      parentRunId: input.parentRunId,
+      parentDepth: input.parentDepth ?? input.depth,
+      parentAncestors: input.parentAncestors,
+      parentAllowedToolNames: input.parentAllowedToolNames,
+      parentInitiator: input.parentInitiator,
+    });
+    const dshAncestorMaxDepths = [
+      grant.maxDepth,
+      dshConfig.maxDepth,
+      ...(parentCtx.parentMaxDepth !== null ? [parentCtx.parentMaxDepth] : []),
+      ...(input.ancestorMaxDepths ?? []),
+    ];
+    const verdict = runner.validateDelegation({
+      ownerUserId: input.ownerUserId,
+      parentDepth: parentCtx.parentDepth,
+      parentAncestors: parentCtx.parentAncestors,
+      allowNestedSubagents: grant.allowNestedSubagents,
+      ancestorMaxDepths: dshAncestorMaxDepths,
+    });
+    if (!verdict.allowed) {
+      throw new LocalAgentError(
+        verdict.message,
+        verdict.reason === "nesting_forbidden" ? 403 : 409,
+      );
+    }
+
+    const id = randomUUID();
+    const title = clip(
+      (input.title || input.task).replace(/\s+/g, " ").trim(),
+      60,
+    );
+    const nowIso = new Date().toISOString();
+    const dispatchIntent: TaskDispatchIntent = {
+      effectiveMaxDepth: verdict.effectiveMaxDepth,
+      inheritedToolNames: parentCtx.parentAllowedToolNames
+        ? [...parentCtx.parentAllowedToolNames]
+        : null,
+      initiator: parentCtx.parentInitiator ?? null,
+    };
+
+    await runInTx(async (tx) => {
+      await assertParentChainActiveTx(tx, {
+        parentRunId: parentCtx.parentRunId,
+        parentTaskId: input.parentTaskId ?? null,
+      });
+      await tx.unsafe(
+        `INSERT INTO chisabot_local_agent_tasks (
+           id, owner_user_id, device_id, device_name, agent_id, bot_name, thread_id,
+           agent, instance_id, instance_name, environment_id, parent_task_id, depth, invocation_mode,
+           title, task, profile, isolation, network, cwd, status, step,
+           execution_role, parent_run_id, core_attempt, ancestor_targets,
+           effective_max_depth, dispatch_intent, started_at
+         ) VALUES (
+           $1,$2,$3,$4,$5,$6,$7,
+           $8,$9,$10,$11,$12,$13,$14,
+           $15,$16,$17,$18,$19,$20,$21,$22,
+           $23,$24,$25,$26::text::jsonb,
+           $27,$28::text::jsonb,$29
+         )`,
+        [
+          id,
+          input.ownerUserId,
+          "builtin",
+          "ChisaBot 内核",
+          input.botId,
+          input.botName,
+          input.threadId,
+          "dsh",
+          BUILTIN_DSH_TARGET_ID,
+          "DSH 执行内核",
+          "builtin",
+          input.parentTaskId ?? null,
+          verdict.childDepth,
+          input.invocationMode ?? "wait",
+          title,
+          input.task,
+          input.profile ?? "workspace",
+          "none",
+          true,
+          null,
+          "running",
+          "正在启动 DSH 子代理",
+          "subagent",
+          parentCtx.parentRunId,
+          null,
+          JSON.stringify(verdict.childAncestors),
+          verdict.effectiveMaxDepth,
+          JSON.stringify(dispatchIntent),
+          nowIso,
+        ],
+      );
+    });
+
+    const state = liveOf(id);
+    state.step = "正在启动 DSH 子代理";
+    pushLine(id, "status", `交给 DSH 执行内核（独立子会话）：${title}`);
+    emitTaskStreamEvent(id, {
+      type: "started",
+      sessionId: null,
+      workdir: null,
+    });
+
+    void runner
+      .execute({
+        taskId: id,
+        ownerUserId: input.ownerUserId,
+        botId: input.botId,
+        botName: input.botName,
+        parentRunId: parentCtx.parentRunId,
+        parentTaskId: input.parentTaskId ?? null,
+        parentInitiator: parentCtx.parentInitiator,
+        parentAllowedToolNames: parentCtx.parentAllowedToolNames,
+        parentDepth: parentCtx.parentDepth,
+        parentAncestors: parentCtx.parentAncestors,
+        allowNestedSubagents: grant.allowNestedSubagents,
+        ancestorMaxDepths: dshAncestorMaxDepths,
+        task: input.task,
+        title,
+        onLine: (kind, text, step) => {
+          pushLine(id, kind, text, step);
+          if (kind === "text") {
+            emitTaskStreamEvent(id, { type: "text", text });
+          } else if (kind === "tool") {
+            emitTaskStreamEvent(id, { type: "tool", text, step });
+          } else {
+            emitTaskStreamEvent(id, { type: kind, text, step });
+          }
+          const latestWaiters = waiters.get(id);
+          if (latestWaiters?.size) {
+            void taskRow(id).then((cur) => {
+              if (cur) notifyTaskWaiters(cur);
+            });
+          }
+        },
+      })
+      .then(async (outcome) => {
+        const succeeded = outcome.ok && outcome.released;
+        await finish(
+          id,
+          succeeded ? "done" : outcome.aborted ? "cancelled" : "failed",
+          {
+            summary: outcome.summary ? clip(outcome.summary, 8000) : null,
+            error:
+              outcome.error ??
+              (!outcome.released
+                ? "DSH 一次性子会话未能确认持久化销毁，已保留回收重试并阻止标记完成。"
+                : null),
+            sessionId: outcome.sessionId,
+            deviceConfirmed: true,
+          },
+        );
+      })
+      .catch(async (error) => {
+        const message =
+          error instanceof DshSubagentError
+            ? error.message
+            : reasonWithoutStatement(error);
+        await finish(id, "failed", {
+          error: clip(message || "DSH 子代理执行失败。", 1500),
+          deviceConfirmed: true,
+        });
+      });
+
+    return view(await savedTaskRow(id));
+  }
+
+  /**
+   * 为外部提供方 Core 回合（`execution_role = 'core'`）派发单次 attempt：
+   * 绝不触发 `deliverTurn()`，并通过 `subscribeTaskEvents(taskId)` 向 `ProviderCoreRuntimeAgent` 输出实时流。
+   */
+  async function dispatchCoreAttempt(
+    input: DispatchCoreAttemptInput,
+  ): Promise<DispatchCoreAttemptResult> {
+    const instanceRow = await instancesStore.getRow(
+      input.ownerUserId,
+      input.instanceId,
+    );
+    if (!instanceRow) {
+      throw new LocalAgentError(
+        "绑定的外部智能体实例不存在。",
+        404,
+        "core_instance_missing",
+      );
+    }
+    if (!instanceRow.enabled) {
+      throw new LocalAgentError(
+        `智能体实例「${instanceRow.name}」当前已禁用，请先在设置中启用。`,
+        409,
+        "core_forbidden",
+      );
+    }
+    if (instanceRow.allow_as_core !== true) {
+      throw new LocalAgentError(
+        `智能体实例「${instanceRow.name}」尚未开启「作为 Bot 核心」开关。`,
+        403,
+        "core_forbidden",
+      );
+    }
+    if (
+      instanceRow.environment_id === SERVER_ENVIRONMENT_ID &&
+      !(await serverHostAllowedFor(input.ownerUserId))
+    ) {
+      throw new LocalAgentError(
+        "服务器本机智能体当前只对管理员开放。",
+        403,
+        "core_forbidden",
+      );
+    }
+    const device = await resolveTargetDevice(
+      input.ownerUserId,
+      instanceRow.environment_id,
+    );
+    if (!device) {
+      throw new LocalAgentError(
+        `智能体「${instanceRow.name}」所属的运行环境不可用。`,
+        409,
+        "core_offline",
+      );
+    }
+    if (
+      device.id !== SERVER_ENVIRONMENT_ID &&
+      isMobilePlatform(device.platform)
+    ) {
+      throw new LocalAgentError(
+        "手机不能作为 Bot 核心运行外部智能体。",
+        400,
+        "core_forbidden",
+      );
+    }
+    if (!isEnvironmentOnline(device.id)) {
+      throw new LocalAgentError(
+        `「${device.name}」当前离线，无法启动核心引擎。`,
+        409,
+        "core_offline",
+      );
+    }
+    if (device.paused) {
+      throw new LocalAgentError(
+        `「${device.name}」已处于紧急停止状态。`,
+        409,
+        "core_offline",
+      );
+    }
+    if (device.capabilities.shell === "off") {
+      throw new LocalAgentError(
+        `「${device.name}」已关闭「命令行」能力，请先在设备权限中开启。`,
+        403,
+        "core_forbidden",
+      );
+    }
+
+    const settings = await settingsFor(device.id);
+    const agent: LocalAgentKind = (
+      isAgentDriverKind(instanceRow.driver) ? instanceRow.driver : "custom"
+    ) as LocalAgentKind;
+    const roots = effectiveRoots(settings, device.allowedRoots);
+    const envProfile = effectiveProfile(settings, device);
+
+    // 若调用方传入了入队固绑的 configSnapshot（A#4），在派发边界统一经单一真相源复核实时实例、
+    // 权限上限、工作区与解密状态，并严格沿用固绑解析出的 effectiveProfile，杜绝旧指纹运行新配置。
+    let profile: AgentProfile;
+    if (input.pinnedConfigSnapshot) {
+      const envDecryptable =
+        await instancesStore.verifyEnvDecryptable(instanceRow);
+      const liveSummary = {
+        id: instanceRow.id,
+        environmentId: instanceRow.environment_id,
+        environmentName: device.name,
+        environmentOnline: isEnvironmentOnline(device.id),
+        driver: agent,
+        name: instanceRow.name,
+        slug: instanceRow.slug,
+        enabled: Boolean(instanceRow.enabled),
+        allowAsCore: instanceRow.allow_as_core === true,
+        allowAsSubagent: instanceRow.allow_as_subagent !== false,
+        config: instanceRow.config ?? {},
+        probe: instanceRow.probe ?? null,
+      };
+      const liveEnvSnapshot: TargetEnvironmentSnapshot = {
+        id: device.id,
+        name: device.name,
+        online: isEnvironmentOnline(device.id),
+        paused: device.paused,
+        shellCapability: device.capabilities.shell,
+        effectiveRoots: roots,
+        profile: envProfile,
+        platform: device.platform,
+      };
+      try {
+        assertPinnedCoreSnapshotMatchesLive({
+          snapshot: input.pinnedConfigSnapshot,
+          liveInstance: liveSummary,
+          liveEnvironment: liveEnvSnapshot,
+          envDecryptable,
+        });
+      } catch (err) {
+        if (err instanceof AgentCoreError) {
+          throw new LocalAgentError(err.message, err.status, err.code);
+        }
+        throw err;
+      }
+      const pinnedProfile = input.pinnedConfigSnapshot.effectiveProfile;
+      if (pinnedProfile && isAgentProfile(pinnedProfile)) {
+        profile = pinnedProfile;
+      } else {
+        profile = narrowerProfile(
+          envProfile,
+          input.profileOverride ?? undefined,
+        );
+        if (instanceRow.config?.maxProfile) {
+          profile = narrowerProfile(profile, instanceRow.config.maxProfile);
+        }
+      }
+    } else {
+      profile = narrowerProfile(envProfile, input.profileOverride ?? undefined);
+      if (instanceRow.config?.maxProfile) {
+        profile = narrowerProfile(profile, instanceRow.config.maxProfile);
+      }
+    }
+    const sandboxes = settings.detected?.sandboxes ?? {};
+    let isolation = instanceRow.config?.defaultIsolation ?? settings.isolation;
+    if (
+      !instanceRow.config?.defaultIsolation &&
+      isolation === "worktree" &&
+      settings.detected &&
+      sandboxes.worktree !== true
+    ) {
+      isolation = "copy";
+    }
+    const network = settings.network;
+    const cwd =
+      input.pinnedConfigSnapshot?.workspaceRoot?.trim() ||
+      input.cwd?.trim() ||
+      roots[0] ||
+      null;
+    if (!cwd) {
+      throw new LocalAgentError(
+        `运行环境「${device.name}」尚未授权工作区文件夹。`,
+        409,
+        "core_workspace_required",
+      );
+    }
+    if (profile !== "full" && !isInsideRoots(cwd, roots, device.platform)) {
+      throw new LocalAgentError(
+        `工作目录不在「${device.name}」允许的工作区范围内。`,
+        409,
+        "core_workspace_required",
+      );
+    }
+    const [deviceActive, userActive] = await Promise.all([
+      sql.unsafe<{ n: number }[]>(
+        "SELECT count(*)::int AS n FROM chisabot_local_agent_tasks WHERE device_id = $1 AND status IN ('pending_approval','starting','running','needs_input')",
+        [device.id],
+      ),
+      sql.unsafe<{ n: number }[]>(
+        "SELECT count(*)::int AS n FROM chisabot_local_agent_tasks WHERE owner_user_id = $1 AND status IN ('pending_approval','starting','running','needs_input')",
+        [input.ownerUserId],
+      ),
+    ]);
+    if ((deviceActive[0]?.n ?? 0) >= PER_DEVICE_ACTIVE) {
+      throw new LocalAgentError(
+        `「${device.name}」上已经有 ${PER_DEVICE_ACTIVE} 个任务在运行，请稍后重试。`,
+        409,
+        "core_offline",
+      );
+    }
+    if ((userActive[0]?.n ?? 0) >= PER_USER_ACTIVE) {
+      throw new LocalAgentError(
+        `当前已有 ${PER_USER_ACTIVE} 个任务在运行，请稍后重试。`,
+        409,
+        "core_offline",
+      );
+    }
+
+    let runtimeInstance: RuntimeInstanceSpec;
+    try {
+      runtimeInstance = await instancesStore.toRuntimeSpec(instanceRow);
+    } catch (err) {
+      if (err instanceof AgentInstanceConfigCorruptError) {
+        throw new LocalAgentError(err.message, 409, "core_config_corrupt");
+      }
+      throw err;
+    }
+
+    const grant = await instancesStore.getBotGrant(
+      input.ownerUserId,
+      input.botId,
+    );
+    const taskId = randomUUID();
+    const title = clip(
+      (input.title || input.prompt).replace(/\s+/g, " ").trim(),
+      60,
+    );
+    const sandboxed = ISOLATION_INFO[isolation].sandbox;
+    const disposable = ISOLATION_INFO[isolation].disposable;
+    const skipPermissions = profile === "full" || sandboxed || disposable;
+
+    const effectiveTimeoutMs = input.timeoutMs ?? timeoutMs;
+    const coreDispatchIntent: TaskDispatchIntent = {
+      resumeSessionId: input.resumeSessionId ?? null,
+      strictResume: input.strictResume === true,
+      timeoutMs: effectiveTimeoutMs,
+      effectiveMaxDepth: grant.maxDepth,
+      hasStrictResumeEvidence: true,
+      frozenInstance: buildFrozenInstanceSnapshot(instanceRow),
+      expectedConfigFingerprint:
+        input.pinnedConfigSnapshot?.configFingerprint ?? null,
+    };
+
+    // 与父核心绑定在同一事务串行化接纳，并原子持久化 session_id / strict_resume / dispatch_intent，
+    // 既杜绝停止竞态滑过派发，也保证重启 recover() 完整重放严格续接意图。
+    await runInTx(async (tx) => {
+      await assertParentChainActiveTx(tx, {
+        parentRunId: input.runId,
+        expectedAttempt: input.attempt,
+      });
+      await tx.unsafe(
+        `INSERT INTO chisabot_local_agent_tasks (
+           id, owner_user_id, device_id, device_name, agent_id, bot_name, thread_id,
+           agent, instance_id, instance_name, environment_id, parent_task_id, depth, invocation_mode,
+           title, task, profile, isolation, network, cwd, status, step,
+           execution_role, parent_run_id, core_attempt, ancestor_targets,
+           session_id, strict_resume, effective_max_depth, dispatch_intent
+         ) VALUES (
+           $1,$2,$3,$4,$5,$6,$7,
+           $8,$9,$10,$11,$12,$13,$14,
+           $15,$16,$17,$18,$19,$20,$21,$22,
+           $23,$24,$25,$26::text::jsonb,
+           $27,$28,$29,$30::text::jsonb
+         )`,
+        [
+          taskId,
+          input.ownerUserId,
+          device.id,
+          device.name,
+          input.botId,
+          input.botName,
+          input.threadId,
+          agent,
+          instanceRow.id,
+          instanceRow.name,
+          device.id,
+          null,
+          0,
+          "direct",
+          title,
+          input.prompt,
+          profile,
+          isolation,
+          network,
+          cwd,
+          "starting",
+          "正在启动核心引擎",
+          "core",
+          input.runId,
+          input.attempt,
+          JSON.stringify(input.ancestors),
+          input.resumeSessionId ?? null,
+          input.strictResume === true,
+          grant.maxDepth,
+          JSON.stringify(coreDispatchIntent),
+        ],
+      );
+    });
+
+    const state = liveOf(taskId);
+    state.step = "正在启动核心引擎";
+    if (input.resumeSessionId) state.sessionId = input.resumeSessionId;
+
+    const wireMessage: LocalAgentRunMessage & {
+      sessionId?: string | null;
+      strictResume?: boolean;
+    } = {
+      type: "agent_run",
+      taskId,
+      agent,
+      prompt: input.prompt,
+      cwd,
+      profile,
+      isolation,
+      network,
+      roots,
+      skipPermissions,
+      builtinModel: settings.builtinModel,
+      containerImage: settings.containerImage,
+      timeoutMs: effectiveTimeoutMs,
+      instance: runtimeInstance,
+      ...(input.resumeSessionId ? { sessionId: input.resumeSessionId } : {}),
+      ...(input.strictResume ? { strictResume: true } : {}),
+      subagentBridge: {
+        enabled: grant.allowNestedSubagents && grant.maxDepth >= 1,
+        depth: 0,
+        maxDepth: grant.maxDepth,
+      },
+    };
+
+    const row = await savedTaskRow(taskId);
+    void dispatchQueued(row, wireMessage).catch((error) => {
+      console.warn(
+        "core attempt dispatch failed",
+        reasonWithoutStatement(error),
+      );
+      void finish(taskId, "failed", { error: "外部核心派发失败。" });
+    });
+
+    return {
+      taskId,
+      deviceId: device.id,
+      environmentId: device.id,
+      instanceName: instanceRow.name,
+      driver: agent,
+      cwd,
+      profile,
+    };
+  }
+
+  /**
+   * 停止单个核心 attempt：先发送 `agent_stop` 并等待设备确认退出（上限 graceMs）；
+   * 若超宽限未获确认，则保持底层 `capacity_active` 占用并以 `unknownRemoteState: true` 返回，
+   * 供对话侧按既有 finalizer 有界收尾并隔离会话缓存。
+   */
+  async function stopAttempt(input: {
+    ownerUserId: string;
+    taskId: string;
+    reason?: string;
+    graceMs?: number;
+  }): Promise<StopCoreAttemptResult> {
+    const row = await taskRow(input.taskId);
+    if (!row || row.owner_user_id !== input.ownerUserId) {
+      return {
+        confirmed: true,
+        unknownRemoteState: false,
+        status: "cancelled",
+      };
+    }
+
+    const stopOutcome = await withTaskControlLock(row.id, async () => {
+      const state = live.get(row.id);
+      if (state?.approvalId) hub.decide(state.approvalId, false, "system");
+      // 先按全局统一锁序（pin -> parentTask -> task）在同一事务落盘 stopping、清空挂起追问，
+      // 并在持锁期间同步发送取消/停止指令，彻底阻止 answerPendingInput 在提交与发包之间插入，
+      // 且在持久化 stopping 后再级联扫描中止后代任务，消除并发子任务接纳竞态。
+      const txResult = await runInTx(async (tx) => {
+        const { pin, task: lockedTask } = await lockExecutionChainTx(tx, {
+          parentRunId: row.parent_run_id ?? null,
+          parentTaskId: row.parent_task_id ?? null,
+          taskId: row.id,
+        });
+        if (lockedTask?.execution_role === "core" && pin) {
+          if (!isPinStoppedOrTerminal(pin.state)) {
+            await tx.unsafe(
+              `UPDATE chisabot_run_core_bindings
+               SET state = 'stopping', updated_at = now()
+               WHERE run_id = $1 AND attempt = $2 AND state IN ('admitted','running','awaiting_input')`,
+              [pin.run_id, pin.attempt],
+            );
+          }
+        }
+        if (!lockedTask || !ACTIVE_LOCAL_TASK.includes(lockedTask.status)) {
+          if (lockedTask?.capacity_active) {
+            sendToEnvironment(lockedTask.device_id, {
+              type: "agent_stop",
+              taskId: lockedTask.id,
+            });
+          }
+          return {
+            alreadyTerminal: true as const,
+            status: (lockedTask?.status ?? row.status) as LocalAgentTaskStatus,
+            capacityActive: Boolean(lockedTask?.capacity_active),
+          };
+        }
+        const pendingBefore =
+          lockedTask.pending_input ?? state?.pendingInput ?? null;
+        if (lockedTask.pending_input || lockedTask.status === "needs_input") {
+          await tx.unsafe(
+            `UPDATE chisabot_local_agent_tasks
+             SET pending_input = NULL, pending_input_request_id = NULL,
+                 status = CASE WHEN status = 'needs_input' THEN 'running' ELSE status END,
+                 updated_at = now()
+             WHERE id = $1`,
+            [row.id],
+          );
+        }
+        if (pendingBefore) {
+          sendToEnvironment(lockedTask.device_id, {
+            type: "agent_user_input_result",
+            taskId: row.id,
+            reqId: pendingBefore.reqId,
+            cancelled: true,
+            reason: input.reason ?? "用户已停止这一轮。",
+          });
+        }
+        sendToEnvironment(lockedTask.device_id, {
+          type: "agent_stop",
+          taskId: row.id,
+        });
+        return {
+          alreadyTerminal: false as const,
+          status: lockedTask.status,
+          capacityActive: Boolean(lockedTask.capacity_active),
+        };
+      });
+      if (state) state.pendingInput = null;
+      return txResult;
+    });
+
+    // stopping 已持久化落库，此时再级联收敛全部活跃后代任务，确保扫描窗口后绝无新子任务滑入。
+    await stopChildrenForParentTask(row.id).catch(() => 0);
+    if (row.parent_run_id) {
+      await stopChildrenForParentRun(row.parent_run_id).catch(() => 0);
+    }
+
+    if (stopOutcome.alreadyTerminal) {
+      return {
+        confirmed: !stopOutcome.capacityActive,
+        unknownRemoteState: stopOutcome.capacityActive,
+        status: stopOutcome.status,
+      };
+    }
+
+    const state = live.get(row.id);
+    const graceMs = Math.max(100, Math.min(10_000, input.graceMs ?? 2_500));
+    const confirmed = await new Promise<boolean>((resolve) => {
+      let settled = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let unsubscribe: (() => void) | undefined;
+      const done = (ok: boolean) => {
+        if (settled) return;
+        settled = true;
+        if (timer !== undefined) {
+          clearTimeout(timer);
+          timer = undefined;
+        }
+        const unsub = unsubscribe;
+        unsubscribe = undefined;
+        unsub?.();
+        resolve(ok);
+      };
+      unsubscribe = subscribeTaskEvents(row.id, {
+        afterSeq: 0,
+        onEvent: (ev) => {
+          if (ev.type === "terminal") {
+            done(ev.deviceConfirmed === true);
+          }
+        },
+      });
+      if (settled) {
+        const unsub = unsubscribe;
+        unsubscribe = undefined;
+        unsub?.();
+        return;
+      }
+      timer = setTimeout(() => done(false), graceMs);
+      timer.unref?.();
+    });
+
+    const latest = await taskRow(row.id);
+    if (latest && !ACTIVE_LOCAL_TASK.includes(latest.status)) {
+      return {
+        confirmed: confirmed || !latest.capacity_active,
+        unknownRemoteState: latest.capacity_active,
+        status: latest.status,
+      };
+    }
+
+    if (state) state.unknownRemoteState = true;
+    await stopChildrenForParentTask(row.id).catch(() => 0);
+    await finish(row.id, "cancelled", {
+      error: input.reason ?? "用户已停止这一轮。",
+      deviceConfirmed: false,
+      requestDeviceStop: row.device_id,
+    });
+    return {
+      confirmed: false,
+      unknownRemoteState: true,
+      status: "cancelled",
+    };
+  }
+
+  /** 级联中止归属同一 `parentRunId` 的全部活跃子代理任务（含 DSH 子会话与设备任务）。 */
+  async function stopChildrenForParentRun(
+    parentRunId: string,
+  ): Promise<number> {
+    if (!parentRunId) return 0;
+    let stoppedCount =
+      coreContext.dshSubagentRunner?.stopByParentRun(parentRunId) ?? 0;
+    const rows = await sql
+      .unsafe<TaskRow[]>(
+        `SELECT * FROM chisabot_local_agent_tasks
+         WHERE parent_run_id = $1
+           AND execution_role = 'subagent'
+           AND status IN ('pending_approval','starting','running','needs_input')`,
+        [parentRunId],
+      )
+      .catch(() => []);
+    for (const child of rows) {
+      await stop(child.owner_user_id, child.id, "bot").catch(() => {});
+      stoppedCount++;
+    }
+    return stoppedCount;
+  }
+
+  /** 级联中止指定父任务派生的所有活跃子任务。 */
+  async function stopChildrenForParentTask(
+    parentTaskId: string,
+  ): Promise<number> {
+    if (!parentTaskId) return 0;
+    let stoppedCount =
+      coreContext.dshSubagentRunner?.stopByParentTask(parentTaskId) ?? 0;
+    const rows = await sql
+      .unsafe<TaskRow[]>(
+        `SELECT * FROM chisabot_local_agent_tasks
+         WHERE parent_task_id = $1
+           AND status IN ('pending_approval','starting','running','needs_input')`,
+        [parentTaskId],
+      )
+      .catch(() => []);
+    for (const child of rows) {
+      await stop(child.owner_user_id, child.id, "bot").catch(() => {});
+      stoppedCount++;
+    }
+    return stoppedCount;
+  }
+
   /** 交一个任务给宿主上的 agent。返回任务（启动在后台继续：审批 → 发给宿主）。被拒绝时抛 LocalAgentError。 */
   async function start(input: StartInput): Promise<LocalAgentTaskView> {
+    if (isDshSubagentRef(input.instance)) {
+      return startDshSubagent(input);
+    }
+
     let instanceRow: InstanceRow | null = null;
     let device: DeviceRecord;
-    const depth = Math.max(0, Math.floor(input.depth ?? 0));
+    let derivedParentDepth = Math.max(
+      0,
+      Math.floor(input.parentDepth ?? input.depth ?? 0),
+    );
+    let derivedParentAncestors: CanonicalTargetId[] = [
+      ...(input.parentAncestors ?? []),
+    ];
+    let derivedParentRunId = input.parentRunId ?? null;
+    let derivedParentMaxDepth: number | null = null;
+    let derivedEffectiveMaxDepth: number | null = null;
 
     if (input.instance?.trim()) {
       instanceRow = await instancesStore.resolveInstanceRow(
@@ -2470,22 +4275,63 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
           400,
         );
       }
-      if (!input.bypassBotGrant) {
-        const grant = await instancesStore.getBotGrant(
-          input.ownerUserId,
-          input.botId,
+      if (instanceRow.allow_as_subagent === false) {
+        throw new LocalAgentError(
+          `智能体实例「${instanceRow.name}」未开启「作为派任务子代理」开关。`,
+          403,
         );
-        if (
-          grant.mode === "none" ||
-          (grant.mode === "selected" &&
-            !grant.instanceIds.includes(instanceRow.id))
-        ) {
-          throw new LocalAgentError(
-            `当前机器人未被授权调用子代理「${instanceRow.name}」。可在机器人设置 → 子代理中开启授权。`,
-            403,
-          );
-        }
       }
+      const grant = await instancesStore.getBotGrant(
+        input.ownerUserId,
+        input.botId,
+      );
+      if (
+        !input.bypassBotGrant &&
+        (grant.mode === "none" ||
+          (grant.mode === "selected" &&
+            !grant.instanceIds.includes(instanceRow.id)))
+      ) {
+        throw new LocalAgentError(
+          `当前机器人未被授权调用子代理「${instanceRow.name}」。可在机器人设置 → 子代理中开启授权。`,
+          403,
+        );
+      }
+      const parentCtx = await deriveParentExecutionContext({
+        ownerUserId: input.ownerUserId,
+        botId: input.botId,
+        parentTaskId: input.parentTaskId,
+        parentRunId: input.parentRunId,
+        parentDepth: input.parentDepth ?? input.depth,
+        parentAncestors: input.parentAncestors,
+        parentAllowedToolNames: input.parentAllowedToolNames,
+        parentInitiator: input.parentInitiator,
+      });
+      derivedParentDepth = parentCtx.parentDepth;
+      derivedParentAncestors = parentCtx.parentAncestors;
+      derivedParentRunId = parentCtx.parentRunId;
+      derivedParentMaxDepth = parentCtx.parentMaxDepth;
+      const ancestorMaxDepths = [
+        grant.maxDepth,
+        ...(derivedParentMaxDepth !== null ? [derivedParentMaxDepth] : []),
+        ...(input.ancestorMaxDepths ?? []),
+      ];
+      const delegation = decideSubagentDelegation({
+        parentDepth: derivedParentDepth,
+        parentAncestors: derivedParentAncestors,
+        targetCanonicalId: `instance:${instanceRow.id}`,
+        allowNestedSubagents: grant.allowNestedSubagents,
+        ancestorMaxDepths,
+        capacityAvailable: true,
+      });
+      if (!delegation.allowed) {
+        throw new LocalAgentError(
+          delegation.message,
+          delegation.reason === "nesting_forbidden" ? 403 : 409,
+        );
+      }
+      derivedParentDepth = delegation.childDepth;
+      derivedParentAncestors = delegation.childAncestors;
+      derivedEffectiveMaxDepth = delegation.effectiveMaxDepth;
       const target = await resolveTargetDevice(
         input.ownerUserId,
         instanceRow.environment_id,
@@ -2507,6 +4353,7 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
       if (typeof picked === "string") throw new LocalAgentError(picked);
       device = picked;
     }
+    const depth = derivedParentDepth;
 
     if (
       device.id === SERVER_ENVIRONMENT_ID &&
@@ -2684,47 +4531,84 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
     const runtimeInstance: RuntimeInstanceSpec | undefined = instanceRow
       ? await instancesStore.toRuntimeSpec(instanceRow)
       : undefined;
+    const effectiveMaxDepth =
+      derivedEffectiveMaxDepth ??
+      Math.min(
+        grant.maxDepth,
+        ...(derivedParentMaxDepth !== null ? [derivedParentMaxDepth] : []),
+        ...(input.ancestorMaxDepths ?? []),
+      );
     const subagentBridge = {
-      enabled: grant.allowNestedSubagents && depth < grant.maxDepth,
+      enabled: grant.allowNestedSubagents && depth < effectiveMaxDepth,
       depth,
-      maxDepth: grant.maxDepth,
+      maxDepth: effectiveMaxDepth,
+    };
+    const subagentDispatchIntent: TaskDispatchIntent = {
+      effectiveMaxDepth,
+      timeoutMs,
+      inheritedToolNames: input.parentAllowedToolNames
+        ? [...input.parentAllowedToolNames]
+        : null,
+      initiator: input.parentInitiator ?? null,
+      hasStrictResumeEvidence: true,
+      frozenInstance: instanceRow
+        ? buildFrozenInstanceSnapshot(instanceRow)
+        : null,
     };
 
-    await sql.unsafe(
-      `INSERT INTO chisabot_local_agent_tasks (
-         id, owner_user_id, device_id, device_name, agent_id, bot_name, thread_id,
-         agent, instance_id, instance_name, environment_id, parent_task_id, depth, invocation_mode,
-         title, task, profile, isolation, network, cwd, status, step
-       ) VALUES (
-         $1,$2,$3,$4,$5,$6,$7,
-         $8,$9,$10,$11,$12,$13,$14,
-         $15,$16,$17,$18,$19,$20,$21,$22
-       )`,
-      [
-        id,
-        input.ownerUserId,
-        device.id,
-        device.name,
-        input.botId,
-        input.botName,
-        input.threadId,
-        agent,
-        instanceRow?.id ?? null,
-        instanceRow?.name ?? null,
-        device.id,
-        input.parentTaskId ?? null,
-        depth,
-        input.invocationMode ?? null,
-        title,
-        input.task,
-        profile,
-        isolation,
-        network,
-        cwd,
-        needsApproval ? "pending_approval" : "starting",
-        needsApproval ? "等待你批准" : "等待后台执行位",
-      ],
-    );
+    await runInTx(async (tx) => {
+      if (derivedParentRunId || input.parentTaskId) {
+        await assertParentChainActiveTx(tx, {
+          parentRunId: derivedParentRunId,
+          parentTaskId: input.parentTaskId ?? null,
+        });
+      }
+      await tx.unsafe(
+        `INSERT INTO chisabot_local_agent_tasks (
+           id, owner_user_id, device_id, device_name, agent_id, bot_name, thread_id,
+           agent, instance_id, instance_name, environment_id, parent_task_id, depth, invocation_mode,
+           title, task, profile, isolation, network, cwd, status, step,
+           execution_role, parent_run_id, core_attempt, ancestor_targets,
+           effective_max_depth, dispatch_intent
+         ) VALUES (
+           $1,$2,$3,$4,$5,$6,$7,
+           $8,$9,$10,$11,$12,$13,$14,
+           $15,$16,$17,$18,$19,$20,$21,$22,
+           $23,$24,$25,$26::text::jsonb,
+           $27,$28::text::jsonb
+         )`,
+        [
+          id,
+          input.ownerUserId,
+          device.id,
+          device.name,
+          input.botId,
+          input.botName,
+          input.threadId,
+          agent,
+          instanceRow?.id ?? null,
+          instanceRow?.name ?? null,
+          device.id,
+          input.parentTaskId ?? null,
+          depth,
+          input.invocationMode ?? null,
+          title,
+          input.task,
+          profile,
+          isolation,
+          network,
+          cwd,
+          needsApproval ? "pending_approval" : "starting",
+          needsApproval ? "等待你批准" : "等待后台执行位",
+          "subagent",
+          derivedParentRunId,
+          null,
+          JSON.stringify(derivedParentAncestors),
+          effectiveMaxDepth,
+          JSON.stringify(subagentDispatchIntent),
+        ],
+      );
+    });
     const state = liveOf(id);
     state.step = needsApproval ? "等待你批准" : "等待后台执行位";
     pushLine(
@@ -3002,32 +4886,190 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
         });
         return;
       }
-      let recoveredInstance: RuntimeInstanceSpec | undefined;
-      if (!supplied && row.instance_id) {
-        const instRow = await instancesStore.getRow(
-          row.owner_user_id,
-          row.instance_id,
+      const failRecovery = async (errorMsg: string) => {
+        await sql.unsafe(
+          "UPDATE chisabot_local_agent_tasks SET capacity_active=false WHERE id=$1",
+          [row.id],
         );
-        if (instRow) {
-          recoveredInstance = await instancesStore.toRuntimeSpec(instRow);
-        }
-      }
+        await finish(row.id, "failed", {
+          error: errorMsg,
+          deviceConfirmed: true,
+        });
+      };
+      const intent = row.dispatch_intent ?? null;
       const grant = !supplied
         ? await instancesStore.getBotGrant(row.owner_user_id, row.agent_id)
         : null;
+      let recoveredInstance: RuntimeInstanceSpec | undefined;
+      if (!supplied) {
+        // 先检查父核心 pin 是否已进入停止/终态，避免已停止回合被误标为 failed 而非 cancelled。
+        if (row.execution_role === "core" && row.parent_run_id) {
+          const pinStatus = await runInTx(async (tx) => {
+            const pin = await lockAndReadParentPinTx(tx, row.parent_run_id);
+            if (!pin) return null;
+            if (isPinStoppedOrTerminal(pin.state)) return "parent_stopped";
+            if (
+              row.core_attempt !== null &&
+              row.core_attempt !== undefined &&
+              Number(pin.attempt) !== Number(row.core_attempt)
+            ) {
+              return "parent_stopped";
+            }
+            return "ok";
+          });
+          if (pinStatus === "parent_stopped") {
+            await sql.unsafe(
+              "UPDATE chisabot_local_agent_tasks SET capacity_active=false WHERE id=$1",
+              [row.id],
+            );
+            await finish(row.id, "cancelled", {
+              error: "所属核心回合或父任务已停止，未派发挂起任务。",
+              deviceConfirmed: true,
+            });
+            return;
+          }
+        }
+        // 旧版排队核心行缺少严格续接与配置快照证据时，拒绝盲目重放。
+        if (
+          row.execution_role === "core" &&
+          intent?.hasStrictResumeEvidence !== true
+        ) {
+          await failRecovery(
+            "旧版排队核心任务缺少严格续接与冻结配置快照证据，重启后拒绝重放。",
+          );
+          return;
+        }
+        if (row.instance_id) {
+          const instRow = await instancesStore.getRow(
+            row.owner_user_id,
+            row.instance_id,
+          );
+          if (!instRow) {
+            await failRecovery(
+              "原任务绑定的智能体实例已被删除，拒绝在缺失实例配置下重放任务。",
+            );
+            return;
+          }
+          if (!instRow.enabled) {
+            await failRecovery(
+              `智能体实例「${instRow.name}」当前已禁用，原排队任务没有发出。`,
+            );
+            return;
+          }
+          if (instRow.environment_id !== row.device_id) {
+            await failRecovery(
+              `智能体实例「${instRow.name}」已迁移至其他运行环境，原排队任务没有发出。`,
+            );
+            return;
+          }
+          if (
+            instRow.environment_id === SERVER_ENVIRONMENT_ID &&
+            !(await serverHostAllowedFor(row.owner_user_id))
+          ) {
+            await failRecovery("服务器本机智能体授权已收回，原排队任务没有发出。");
+            return;
+          }
+          if (row.execution_role === "core") {
+            if (instRow.allow_as_core !== true) {
+              await failRecovery(
+                `智能体实例「${instRow.name}」已关闭核心引擎角色，原排队任务没有发出。`,
+              );
+              return;
+            }
+          } else {
+            if (instRow.allow_as_subagent === false) {
+              await failRecovery(
+                `智能体实例「${instRow.name}」已关闭子代理角色，原排队任务没有发出。`,
+              );
+              return;
+            }
+            if (
+              grant &&
+              (grant.mode === "none" ||
+                (grant.mode === "selected" &&
+                  !grant.instanceIds.includes(instRow.id)))
+            ) {
+              await failRecovery(
+                `当前机器人对子代理「${instRow.name}」的授权已收回，原排队任务没有发出。`,
+              );
+              return;
+            }
+          }
+          if (
+            instRow.config?.maxProfile &&
+            narrowerProfile(
+              row.profile as AgentProfile,
+              instRow.config.maxProfile,
+            ) !== row.profile
+          ) {
+            await failRecovery(
+              `智能体实例「${instRow.name}」的最大权限档位已收窄，原排队任务没有发出。`,
+            );
+            return;
+          }
+          const liveSnapshot = buildFrozenInstanceSnapshot(instRow);
+          if (intent?.frozenInstance) {
+            if (
+              liveSnapshot.configDigest !== intent.frozenInstance.configDigest
+            ) {
+              await failRecovery(
+                `智能体实例「${instRow.name}」的执行配置已变更，与排队时冻结版本不符，拒绝重放。`,
+              );
+              return;
+            }
+          } else if (row.execution_role === "core") {
+            await failRecovery(
+              "核心排队任务缺少冻结实例配置快照，重启后拒绝重放。",
+            );
+            return;
+          }
+          try {
+            recoveredInstance = await instancesStore.toRuntimeSpec(instRow);
+          } catch (err) {
+            await failRecovery(
+              err instanceof AgentInstanceConfigCorruptError
+                ? err.message
+                : "无法解密智能体实例运行时配置，原排队任务没有发出。",
+            );
+            return;
+          }
+        }
+      }
       const rowDepth = Number(row.depth ?? 0);
-      let run: LocalAgentRunMessage | LocalAgentContinueMessage;
+      const effectiveMaxDepth =
+        typeof row.effective_max_depth === "number"
+          ? row.effective_max_depth
+          : typeof intent?.effectiveMaxDepth === "number"
+            ? intent.effectiveMaxDepth
+            : (grant?.maxDepth ?? 2);
+      const persistedStrictResume =
+        row.strict_resume === true || intent?.strictResume === true;
+      const persistedResumeSessionId =
+        typeof intent?.resumeSessionId === "string" &&
+        intent.resumeSessionId.trim()
+          ? intent.resumeSessionId.trim()
+          : row.session_id?.trim() || null;
+      const persistedTimeoutMs =
+        typeof intent?.timeoutMs === "number" && intent.timeoutMs > 0
+          ? intent.timeoutMs
+          : timeoutMs;
+      let run:
+        | (LocalAgentRunMessage & {
+            sessionId?: string | null;
+            strictResume?: boolean;
+          })
+        | LocalAgentContinueMessage;
       if (supplied) {
         run = { ...supplied, roots };
       } else {
         if (!row.cwd) {
-          await sql.unsafe(
-            "UPDATE chisabot_local_agent_tasks SET capacity_active=false WHERE id=$1",
-            [row.id],
+          await failRecovery("设备权限或允许目录已更改，原任务没有发出。");
+          return;
+        }
+        if (persistedStrictResume && !persistedResumeSessionId) {
+          await failRecovery(
+            "严格续接任务缺少持久化会话标识，拒绝退化为新建会话。",
           );
-          await finish(row.id, "failed", {
-            error: "设备权限或允许目录已更改，原任务没有发出。",
-          });
           return;
         }
         run = {
@@ -3049,26 +5091,33 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
             ),
           builtinModel: settings.builtinModel,
           containerImage: settings.containerImage,
-          timeoutMs,
+          timeoutMs: persistedTimeoutMs,
           ...(recoveredInstance ? { instance: recoveredInstance } : {}),
+          ...(persistedResumeSessionId
+            ? { sessionId: persistedResumeSessionId }
+            : {}),
+          ...(persistedStrictResume ? { strictResume: true } : {}),
           ...(grant
             ? {
                 subagentBridge: {
                   enabled:
-                    grant.allowNestedSubagents && rowDepth < grant.maxDepth,
+                    grant.allowNestedSubagents && rowDepth < effectiveMaxDepth,
                   depth: rowDepth,
-                  maxDepth: grant.maxDepth,
+                  maxDepth: effectiveMaxDepth,
                 },
               }
             : {}),
         };
       }
-      const dispatched = await sql.begin(async (tx) => {
-        const [current] = await tx.unsafe<
-          { status: string; capacity_active: boolean }[]
-        >(
-          "SELECT status,capacity_active FROM chisabot_local_agent_tasks WHERE id=$1 FOR UPDATE",
-          [row.id],
+      const dispatched = await runInTx(async (tx) => {
+        // 严格遵守全局统一锁序：pin -> parentTask -> task（杜绝锁序反转死锁）
+        const { pin, parentTask, task: current } = await lockExecutionChainTx(
+          tx,
+          {
+            parentRunId: row.parent_run_id ?? null,
+            parentTaskId: row.parent_task_id ?? null,
+            taskId: row.id,
+          },
         );
         if (
           !current ||
@@ -3076,6 +5125,49 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
           !current.capacity_active
         )
           return "stopped";
+        // 在最终发包前核验父绑定与父任务状态：
+        // - `execution_role === 'core'` 拒绝 stopping/cancelled/failed/completed、attempt 或指纹失配；
+        // - 已接纳的子代理任务仅在父回合被中止（stopping/cancelled/failed）时取消，放行正常 completed！
+        if (current.parent_run_id) {
+          if (pin) {
+            const blocked =
+              current.execution_role === "core"
+                ? isPinStoppedOrTerminal(pin.state)
+                : isPinAbortedOrStopping(pin.state);
+            if (blocked) return "parent_stopped";
+            if (current.execution_role === "core") {
+              if (
+                current.core_attempt !== null &&
+                current.core_attempt !== undefined &&
+                Number(pin.attempt) !== Number(current.core_attempt)
+              ) {
+                return "parent_stopped";
+              }
+              if (
+                intent?.expectedConfigFingerprint &&
+                pin.config_fingerprint &&
+                pin.config_fingerprint !== intent.expectedConfigFingerprint
+              ) {
+                return "config_drifted";
+              }
+            }
+          } else if (current.execution_role === "core" && !supplied) {
+            // 核心恢复场景若 pin 已不存在，不得盲目重放。
+            const [hasTable] = await tx.unsafe<{ exists: boolean }[]>(
+              "SELECT to_regclass('public.chisabot_run_core_bindings') IS NOT NULL AS exists",
+            );
+            if (hasTable?.exists) return "parent_stopped";
+          }
+        }
+        if (current.parent_task_id) {
+          if (
+            !parentTask ||
+            parentTask.status === "cancelled" ||
+            parentTask.status === "failed"
+          ) {
+            return "parent_stopped";
+          }
+        }
         return sendToEnvironment(
           row.device_id,
           run as unknown as { type: string } & Record<string, unknown>,
@@ -3089,6 +5181,20 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
           [row.id],
         );
         if (dispatched === "stopped") return;
+        if (dispatched === "config_drifted") {
+          await finish(row.id, "failed", {
+            error: "所属核心回合的固定配置指纹已变更，拒绝重放排队任务。",
+            deviceConfirmed: true,
+          });
+          return;
+        }
+        if (dispatched === "parent_stopped") {
+          await finish(row.id, "cancelled", {
+            error: "所属核心回合或父任务已停止，未派发挂起任务。",
+            deviceConfirmed: true,
+          });
+          return;
+        }
         await finish(row.id, "failed", {
           error: "宿主离线，没能把任务发过去。",
         });
@@ -3214,12 +5320,15 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
   }
 
   /**
-   * 回答运行中本机 Coding Agent 发出的结构化追问（needs_input 双向通道）。
+   * 回答运行中本机 Coding Agent / 外部 Core 发出的结构化追问（needs_input 双向通道）。
+   * 强制执行一次性原子 CAS `(task_id, attempt, request_id, owner_user_id)`，先落库清状态再发往节点，
+   * 且严禁将用户答案明文写入 task transcript。
    */
   async function answerPendingInput(
     actorId: string,
     id: string,
     rawAnswers: Record<string, string[] | string>,
+    answerOptions?: { requestId?: string; attempt?: number },
   ): Promise<LocalAgentTaskView> {
     const row = await owned(actorId, id);
     if (
@@ -3227,61 +5336,249 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
       !(await serverHostAllowedFor(actorId))
     )
       throw new LocalAgentError("服务器本机智能体当前只对管理员开放。", 403);
+    const incomingRequestId = answerOptions?.requestId?.trim() ?? "";
+    if (!incomingRequestId) {
+      throw new LocalAgentError(
+        "追问提交缺少请求标识 requestId，请刷新卡片后重试。",
+        400,
+      );
+    }
     const state = liveOf(id);
-    const pending = state.pendingInput ?? row.pending_input ?? null;
-    if (row.status !== "needs_input" || !pending) {
-      throw new LocalAgentError("当前任务没有待回答的追问。", 409);
-    }
-    const normalized: Record<string, string[]> = {};
-    for (const q of pending.questions) {
-      const value = rawAnswers[q.id];
-      const list = Array.isArray(value)
-        ? value.map((item) => String(item ?? "").trim()).filter(Boolean)
-        : typeof value === "string" && value.trim()
-          ? [value.trim()]
-          : [];
-      if (q.required !== false && list.length === 0) {
-        throw new LocalAgentError(
-          `问题「${q.header || q.id}」需要用户给出至少一项答复。`,
-          400,
-        );
-      }
-      normalized[q.id] = list;
-    }
-
-    const sent = sendToEnvironment(row.device_id, {
-      type: "agent_user_input_result",
-      taskId: id,
-      reqId: pending.reqId,
-      answers: normalized,
-    });
-    if (!sent) {
+    if (!isEnvironmentOnline(row.device_id)) {
       throw new LocalAgentError(
         `「${row.device_name}」现在离线，暂时无法把答复送达给挂起的本地 agent。`,
         409,
       );
     }
+
+    class DeviceOfflineDuringAnswerSendError extends Error {}
+
+    // 一次性原子 CAS + 同步发包：经单任务控制锁与全局统一行锁序（pin -> parentTask -> task）
+    // 与 Stop 严格串行化，在释放行锁前完成持久化消费并同步送达设备，彻底杜绝 Stop 插入提交与发包间隙。
+    let txResult: {
+      updatedRow: TaskRow;
+      normalized: Record<string, string[]>;
+      pendingReqId: string;
+    };
+    try {
+      txResult = await withTaskControlLock(id, () =>
+        runInTx(async (tx) => {
+          const { pin, parentTask, task: lockedRow } =
+            await lockExecutionChainTx(tx, {
+              parentRunId: row.parent_run_id ?? null,
+              parentTaskId: row.parent_task_id ?? null,
+              taskId: id,
+            });
+          if (!lockedRow || lockedRow.owner_user_id !== actorId) {
+            throw new LocalAgentError("没有这个任务。", 404);
+          }
+          if (
+            (lockedRow.parent_run_id ?? null) !== (row.parent_run_id ?? null)
+          ) {
+            throw new LocalAgentError(
+              "任务所属回合绑定已变更，请刷新后重试。",
+              409,
+            );
+          }
+          const lockedPending =
+            lockedRow.pending_input ?? state.pendingInput ?? null;
+          if (lockedRow.status !== "needs_input" || !lockedPending) {
+            throw new LocalAgentError("当前任务没有待回答的追问。", 409);
+          }
+
+          let actualRunPhase: CoreRunPhase = "awaiting_input";
+          if (pin) {
+            const blocked =
+              lockedRow.execution_role === "core"
+                ? isPinStoppedOrTerminal(pin.state)
+                : isPinAbortedOrStopping(pin.state);
+            if (blocked) {
+              actualRunPhase = pin.state;
+            } else if (
+              lockedRow.execution_role === "core" &&
+              pin.state !== "awaiting_input" &&
+              pin.state !== "running"
+            ) {
+              actualRunPhase = pin.state;
+            }
+          }
+          if (lockedRow.parent_task_id) {
+            if (
+              !parentTask ||
+              parentTask.status === "cancelled" ||
+              parentTask.status === "failed"
+            ) {
+              actualRunPhase = "stopping";
+            }
+          }
+
+          const activeAttempt =
+            lockedRow.execution_role === "core"
+              ? pin
+                ? Number(pin.attempt)
+                : lockedRow.core_attempt !== null &&
+                    lockedRow.core_attempt !== undefined
+                  ? Number(lockedRow.core_attempt)
+                  : 1
+              : typeof lockedPending.attempt === "number"
+                ? lockedPending.attempt
+                : Math.max(1, Number(lockedRow.turn_count ?? 1));
+          const incomingAttempt = answerOptions?.attempt;
+          if (
+            incomingAttempt === undefined ||
+            !Number.isSafeInteger(incomingAttempt) ||
+            incomingAttempt < 1
+          ) {
+            throw new LocalAgentError(
+              "追问提交缺少有效的活动代次 attempt，请刷新卡片后重试。",
+              400,
+            );
+          }
+          const askedAtMs = Date.parse(lockedPending.askedAt);
+          const expiresAtMs = Number.isFinite(askedAtMs)
+            ? askedAtMs + NEEDS_INPUT_TIMEOUT_MS
+            : Date.now() + NEEDS_INPUT_TIMEOUT_MS;
+          const consumeKey = `${id}:${activeAttempt}:${lockedPending.reqId}`;
+
+          const casVerdict = validatePendingInputAnswer({
+            runPhase: actualRunPhase,
+            pending: {
+              runId: lockedRow.parent_run_id ?? id,
+              attempt: activeAttempt,
+              requestId: lockedPending.reqId,
+              ownerUserId: lockedRow.owner_user_id,
+              expiresAtMs,
+              consumed: consumedInputRequests.has(consumeKey),
+            },
+            incomingRunId: lockedRow.parent_run_id ?? id,
+            incomingAttempt,
+            incomingRequestId,
+            actorUserId: actorId,
+            nowMs: Date.now(),
+          });
+          if (!casVerdict.allowed) {
+            throw new LocalAgentError(
+              casVerdict.reason === "expired"
+                ? "该追问请求已过期，无法再提交答复。"
+                : casVerdict.reason === "run_not_awaiting_input"
+                  ? "当前回合已进入停止或终态，无法再提交追问答复。"
+                  : casVerdict.reason === "request_mismatch" ||
+                      casVerdict.reason === "attempt_mismatch"
+                    ? "追问请求标识或活动代次与当前追问不匹配，已拒绝提交。"
+                    : "该追问已被处理，请勿重复提交。",
+              409,
+            );
+          }
+
+          const normalizedAnswers: Record<string, string[]> = {};
+          for (const q of lockedPending.questions) {
+            const value = rawAnswers[q.id];
+            const list = Array.isArray(value)
+              ? value.map((item) => String(item ?? "").trim()).filter(Boolean)
+              : typeof value === "string" && value.trim()
+                ? [value.trim()]
+                : [];
+            if (q.required !== false && list.length === 0) {
+              throw new LocalAgentError(
+                `问题「${q.header || q.id}」需要用户给出至少一项答复。`,
+                400,
+              );
+            }
+            normalizedAnswers[q.id] = list;
+          }
+
+          const updatedRows = await tx.unsafe<TaskRow[]>(
+            `UPDATE chisabot_local_agent_tasks SET status = $2, step = $3, pending_input = NULL, pending_input_request_id = NULL, updated_at = now()
+             WHERE id = $1
+               AND owner_user_id = $4
+               AND status = 'needs_input'
+               AND (pending_input_request_id = $5 OR (pending_input_request_id IS NULL AND pending_input->>'reqId' = $5))
+               AND ($6::integer IS NULL OR core_attempt = $6)
+             RETURNING *`,
+            [
+              id,
+              "running",
+              "已收到答复，继续执行",
+              actorId,
+              lockedPending.reqId,
+              lockedRow.core_attempt !== null &&
+              lockedRow.core_attempt !== undefined
+                ? incomingAttempt
+                : null,
+            ],
+          );
+          const updated = updatedRows[0];
+          if (!updated) {
+            throw new LocalAgentError(
+              "该追问已被其他请求回答或任务已结束，请勿重复提交。",
+              409,
+            );
+          }
+          if (lockedRow.execution_role === "core" && pin) {
+            await tx.unsafe(
+              `UPDATE chisabot_run_core_bindings
+               SET state = 'running', updated_at = now()
+               WHERE run_id = $1 AND attempt = $2 AND state IN ('running', 'awaiting_input')`,
+              [pin.run_id, pin.attempt],
+            );
+          }
+          // 在释放 pin/task 行锁前同步发往设备，使 Stop 与答复投递严格受同一持久化锁序约束。
+          const sent = sendToEnvironment(lockedRow.device_id, {
+            type: "agent_user_input_result",
+            taskId: id,
+            reqId: lockedPending.reqId,
+            attempt: activeAttempt,
+            answers: normalizedAnswers,
+          });
+          if (!sent) {
+            throw new DeviceOfflineDuringAnswerSendError();
+          }
+          consumedInputRequests.add(consumeKey);
+          return {
+            updatedRow: updated,
+            normalized: normalizedAnswers,
+            pendingReqId: lockedPending.reqId,
+          };
+        }),
+      );
+    } catch (error) {
+      if (error instanceof DeviceOfflineDuringAnswerSendError) {
+        await finish(id, "failed", {
+          error: `「${row.device_name}」在回传答复时离线，任务已中止。`,
+        });
+        throw new LocalAgentError(
+          `「${row.device_name}」现在离线，暂时无法把答复送达给挂起的本地 agent。`,
+          409,
+        );
+      }
+      throw error;
+    }
+
+    const { updatedRow, normalized, pendingReqId } = txResult;
     state.pendingInput = null;
     state.step = "已收到答复，继续执行";
+    state.revision++;
+    notifyTaskWaiters(updatedRow);
+
+    // 安全要求：绝不将用户追答明文写入 task transcript 日志。
+    const answeredCount = Object.keys(normalized).length;
     pushLine(
       id,
       "status",
-      `已回传用户答复：${Object.entries(normalized)
-        .map(([k, v]) => `${k}=${v.join("/")}`)
-        .join("；")}`,
+      `已回传用户答复（已脱敏，共 ${answeredCount} 项）`,
       "已收到答复，继续执行",
     );
-    await setStatus(id, "running", {
-      step: "已收到答复，继续执行",
-      pending_input: null,
+    emitTaskStreamEvent(id, {
+      type: "input_answered",
+      reqId: pendingReqId,
     });
-    return view(await savedTaskRow(id));
+    return view(updatedRow);
   }
 
   /**
    * 同上下文多轮续接（`local_agent_continue` / `thread/resume`）：
-   * - 若任务正处于 `needs_input` 且携带 `answers`，直接回传答复并恢复运行；
-   * - 若任务已结束（done/failed/cancelled），在同一 worktree 与 sessionId 上下文续派后续指令。
+   * - 仅允许对已结束（done/failed/cancelled）的子代理任务在同一 worktree 与 sessionId 上下文续派后续指令；
+   * - 严禁通过模型工具替用户回答 `needs_input`（必须由人类用户经已认证 HTTP 答复入口提交）。
    */
   async function continueTask(input: {
     ownerUserId: string;
@@ -3291,41 +5588,34 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
     answers?: Record<string, string[] | string>;
     mode?: "wait" | "async";
     waitTimeoutMs?: number;
+    /** 当前发起续接的新回合 runId（人类 HTTP 入口显式传 null 以脱离旧回合；工具调用传当前回合 runId）。 */
+    callerParentRunId?: string | null;
+    /** 当前发起续接的活动父任务 ID（MCP 嵌套续接时传入）。 */
+    callerParentTaskId?: string | null;
+    callerAllowedToolNames?: readonly string[] | null;
+    callerInitiator?: AuditInitiator | null;
+    callerMaxDepth?: number | null;
   }): Promise<{ task: LocalAgentTaskView; timedOut: boolean }> {
+    if (input.answers && Object.keys(input.answers).length > 0) {
+      throw new LocalAgentError(
+        "子代理追问（needs_input）必须由人类用户在界面追问卡片中直接提交答复，模型工具无权代答。",
+        403,
+      );
+    }
     const row = await ownedByTaskOrSession(input.ownerUserId, {
       taskId: input.taskId,
       sessionId: input.sessionId,
     });
+    if (row.execution_role === "core") {
+      throw new LocalAgentError("不能通过子代理续接工具操作核心引擎回合。", 403);
+    }
     const mode = input.mode === "wait" ? "wait" : "async";
 
-    // 场景 A：回答挂起中的 needs_input 追问
     if (row.status === "needs_input") {
-      if (!input.answers || Object.keys(input.answers).length === 0) {
-        throw new LocalAgentError(
-          "任务正在等待用户回答追问（needs_input），请传入 answers 后继续。",
-          409,
-        );
-      }
-      const resumed = await answerPendingInput(
-        input.ownerUserId,
-        row.id,
-        input.answers,
+      throw new LocalAgentError(
+        "任务正在等待人类用户在界面追问卡片中回答追问（needs_input），请等待用户提交答复，模型工具无权代答。",
+        403,
       );
-      if (mode !== "wait") {
-        return { task: resumed, timedOut: false };
-      }
-      const waited = await waitForStatusChange(
-        input.ownerUserId,
-        row.id,
-        Math.min(
-          MAX_LOCAL_AGENT_WAIT_MS,
-          input.waitTimeoutMs ?? MAX_LOCAL_AGENT_WAIT_MS,
-        ),
-      );
-      return {
-        task: waited,
-        timedOut: waited.status === "running" || waited.status === "starting",
-      };
     }
 
     if (ACTIVE_LOCAL_TASK.includes(row.status)) {
@@ -3345,6 +5635,105 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
     const followUpPrompt = String(input.prompt ?? "").trim();
     if (!followUpPrompt) {
       throw new LocalAgentError("续接任务必须提供后续指令 prompt。", 400);
+    }
+
+    // 无论原任务是否带有 parent_task_id，均先从原任务行提取持久限制（工具交集、发起身份、深度上限），
+    // 再与当前调用者权限求交，绝不在续接时放宽任何历史约束。
+    const priorEffectiveMaxDepth =
+      typeof row.effective_max_depth === "number"
+        ? row.effective_max_depth
+        : typeof row.dispatch_intent?.effectiveMaxDepth === "number"
+          ? row.dispatch_intent.effectiveMaxDepth
+          : null;
+    const priorInheritedTools = Array.isArray(
+      row.dispatch_intent?.inheritedToolNames,
+    )
+      ? row.dispatch_intent.inheritedToolNames
+      : null;
+    const callerTools = Array.isArray(input.callerAllowedToolNames)
+      ? [...input.callerAllowedToolNames]
+      : null;
+    const intersectedToolNames: string[] | null =
+      priorInheritedTools !== null && callerTools !== null
+        ? priorInheritedTools.filter((name) => callerTools.includes(name))
+        : (priorInheritedTools ?? callerTools);
+    const priorInitiator = row.dispatch_intent?.initiator ?? null;
+    const callerInitiator = input.callerInitiator ?? null;
+    // 若原任务或当前调用者任一方为非 person（如 routine/mcp-subcall），绝不提权回 person。
+    const effectiveInitiator: AuditInitiator | null =
+      priorInitiator && priorInitiator.kind !== "person"
+        ? priorInitiator
+        : callerInitiator && callerInitiator.kind !== "person"
+          ? callerInitiator
+          : (priorInitiator ?? callerInitiator);
+
+    // 解析续接归属的 parentRunId：显式提供则绑定新回合（或 null）；
+    // 未提供时若原 parent_run_id 所属回合已正常 completed，则脱离旧回合避免被误拦。
+    let nextParentRunId: string | null;
+    if (input.callerParentRunId !== undefined) {
+      nextParentRunId = input.callerParentRunId;
+    } else if (row.parent_run_id) {
+      const priorPinState = await runInTx(async (tx) => {
+        const pin = await lockAndReadParentPinTx(tx, row.parent_run_id);
+        return pin?.state ?? null;
+      });
+      if (priorPinState === "completed") {
+        nextParentRunId = null;
+      } else if (priorPinState && isPinAbortedOrStopping(priorPinState)) {
+        throw new LocalAgentError(
+          "原所属回合已停止或取消，无法在原回合下继续执行。",
+          409,
+          "core_cancelled",
+        );
+      } else {
+        nextParentRunId = row.parent_run_id;
+      }
+    } else {
+      nextParentRunId = null;
+    }
+
+    const nextParentTaskId =
+      input.callerParentTaskId !== undefined
+        ? input.callerParentTaskId
+        : (row.parent_task_id ?? null);
+
+    if (row.instance_id === BUILTIN_DSH_TARGET_ID) {
+      const priorSummary = row.summary
+        ? wrapSubagentOutputForParent(
+            row.summary,
+            `subagent:${BUILTIN_DSH_TARGET_ID}`,
+          )
+        : null;
+      const combinedTask = priorSummary
+        ? `请基于上一轮 DSH 子代理任务（${row.title}）的结论继续处理。\n\n上一轮结论参考：\n${priorSummary}\n\n本轮后续要求：\n${followUpPrompt}`
+        : followUpPrompt;
+      const priorAncestors = parseAncestorsColumn(row.ancestor_targets).filter(
+        (id) => id !== "native:dsh",
+      );
+      const ancestorMaxDepths = [
+        ...(priorEffectiveMaxDepth !== null ? [priorEffectiveMaxDepth] : []),
+        ...(typeof input.callerMaxDepth === "number"
+          ? [input.callerMaxDepth]
+          : []),
+      ];
+      return runSubagent({
+        ownerUserId: input.ownerUserId,
+        botId: row.agent_id,
+        botName: row.bot_name,
+        threadId: row.thread_id,
+        instance: BUILTIN_DSH_TARGET_ID,
+        task: combinedTask,
+        title: row.title,
+        parentTaskId: nextParentTaskId,
+        parentRunId: nextParentRunId,
+        parentDepth: Math.max(0, Number(row.depth ?? 1) - 1),
+        parentAncestors: priorAncestors,
+        ...(ancestorMaxDepths.length ? { ancestorMaxDepths } : {}),
+        parentAllowedToolNames: intersectedToolNames,
+        parentInitiator: effectiveInitiator,
+        mode,
+        waitTimeoutMs: input.waitTimeoutMs,
+      });
     }
 
     const device = await resolveTargetDevice(input.ownerUserId, row.device_id);
@@ -3384,6 +5773,7 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
       row.agent_id,
     );
     let runtimeInstance: RuntimeInstanceSpec | undefined;
+    let continuedInstRow: InstanceRow | null = null;
     if (row.instance_id) {
       const instRow = await instancesStore.getRow(
         input.ownerUserId,
@@ -3395,6 +5785,7 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
           404,
         );
       }
+      continuedInstRow = instRow;
       if (!instRow.enabled) {
         throw new LocalAgentError(
           `智能体实例「${instRow.name}」当前已禁用，无法续接。`,
@@ -3451,17 +5842,53 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
     }
 
     const nextTurnCount = Number(row.turn_count ?? 1) + 1;
-
-    const claimed = await sql.unsafe<{ id: string }[]>(
-      `UPDATE chisabot_local_agent_tasks
-         SET status = 'starting', step = '正在续接上下文', error = NULL, pending_input = NULL,
-             finished_at = NULL, turn_count = $2, capacity_active = false, updated_at = now()
-       WHERE id = $1
-         AND started_at IS NOT NULL
-         AND status NOT IN ('pending_approval','starting','running','needs_input')
-       RETURNING id`,
-      [row.id, nextTurnCount],
+    const effectiveContinueMaxDepth = Math.min(
+      grant.maxDepth,
+      ...(priorEffectiveMaxDepth !== null ? [priorEffectiveMaxDepth] : []),
+      ...(typeof input.callerMaxDepth === "number"
+        ? [input.callerMaxDepth]
+        : []),
     );
+    const nextDispatchIntent: TaskDispatchIntent = {
+      ...(row.dispatch_intent ?? {}),
+      effectiveMaxDepth: effectiveContinueMaxDepth,
+      timeoutMs,
+      inheritedToolNames: intersectedToolNames
+        ? [...intersectedToolNames]
+        : null,
+      initiator: effectiveInitiator,
+      hasStrictResumeEvidence: true,
+      frozenInstance: continuedInstRow
+        ? buildFrozenInstanceSnapshot(continuedInstRow)
+        : (row.dispatch_intent?.frozenInstance ?? null),
+    };
+
+    const claimed = await runInTx(async (tx) => {
+      if (nextParentRunId || nextParentTaskId) {
+        await assertParentChainActiveTx(tx, {
+          parentRunId: nextParentRunId,
+          parentTaskId: nextParentTaskId,
+        });
+      }
+      return tx.unsafe<{ id: string }[]>(
+        `UPDATE chisabot_local_agent_tasks
+           SET status = 'starting', step = '正在续接上下文', error = NULL, pending_input = NULL,
+               pending_input_request_id = NULL, finished_at = NULL, turn_count = $2,
+               parent_run_id = $3, effective_max_depth = $4, dispatch_intent = $5::text::jsonb,
+               capacity_active = false, updated_at = now()
+         WHERE id = $1
+           AND started_at IS NOT NULL
+           AND status NOT IN ('pending_approval','starting','running','needs_input')
+         RETURNING id`,
+        [
+          row.id,
+          nextTurnCount,
+          nextParentRunId,
+          effectiveContinueMaxDepth,
+          JSON.stringify(nextDispatchIntent),
+        ],
+      );
+    });
     if (!claimed.length) {
       throw new LocalAgentError(
         "任务状态已变化或正在被其他续接请求占用，请稍后重试。",
@@ -3502,9 +5929,10 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
       timeoutMs,
       ...(runtimeInstance ? { instance: runtimeInstance } : {}),
       subagentBridge: {
-        enabled: grant.allowNestedSubagents && rowDepth < grant.maxDepth,
+        enabled:
+          grant.allowNestedSubagents && rowDepth < effectiveContinueMaxDepth,
         depth: rowDepth,
-        maxDepth: grant.maxDepth,
+        maxDepth: effectiveContinueMaxDepth,
       },
     };
 
@@ -3577,32 +6005,532 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
     by: "user" | "bot" = "user",
   ) {
     const row = await owned(actorId, id);
-    if (!ACTIVE_LOCAL_TASK.includes(row.status)) {
-      if (row.capacity_active)
-        sendToEnvironment(row.device_id, { type: "agent_stop", taskId: id });
-      return view(row);
-    }
-    const state = live.get(id);
-    if (state?.approvalId) hub.decide(state.approvalId, false, "system");
-    const pending = state?.pendingInput ?? row.pending_input ?? null;
-    if (pending) {
-      sendToEnvironment(row.device_id, {
-        type: "agent_user_input_result",
-        taskId: id,
-        reqId: pending.reqId,
-        cancelled: true,
-        reason: "任务已停止。",
+    const stopError =
+      by === "user"
+        ? "你在任务卡片上停止了这个任务。"
+        : "机器人停止了这个任务。";
+
+    // B1#3：先持久化父任务停止/终态（与子任务接纳及答复消费在同一行锁上严格串行化），
+    // 再扫描级联中止已接纳的后代任务，彻底消除“扫描后并发接纳漏网子任务”的竞态窗口。
+    const resultRow = await withTaskControlLock(id, async () => {
+      if (row.instance_id === BUILTIN_DSH_TARGET_ID) {
+        coreContext.dshSubagentRunner?.stopTask(
+          id,
+          by === "user"
+            ? "用户在任务卡片上停止了 DSH 子代理。"
+            : "机器人停止了 DSH 子代理。",
+        );
+        if (!ACTIVE_LOCAL_TASK.includes(row.status)) {
+          return row;
+        }
+        const done = await finish(id, "cancelled", {
+          error: stopError,
+          deviceConfirmed: true,
+        });
+        return done ?? (await savedTaskRow(id));
+      }
+
+      const state = live.get(id);
+      if (state?.approvalId) hub.decide(state.approvalId, false, "system");
+
+      // 在释放行锁前先清空 pending_input 并同步发取消，阻断并发 answerPendingInput
+      const preStop = await runInTx(async (tx) => {
+        const { task: lockedTask } = await lockExecutionChainTx(tx, {
+          parentRunId: row.parent_run_id ?? null,
+          parentTaskId: row.parent_task_id ?? null,
+          taskId: id,
+        });
+        if (!lockedTask || !ACTIVE_LOCAL_TASK.includes(lockedTask.status)) {
+          if (lockedTask?.capacity_active) {
+            sendToEnvironment(lockedTask.device_id, {
+              type: "agent_stop",
+              taskId: id,
+            });
+          }
+          return {
+            alreadyTerminal: true as const,
+            latest: lockedTask ?? row,
+          };
+        }
+        const pending = lockedTask.pending_input ?? state?.pendingInput ?? null;
+        if (pending) {
+          await tx.unsafe(
+            "UPDATE chisabot_local_agent_tasks SET pending_input = NULL, pending_input_request_id = NULL, updated_at = now() WHERE id = $1",
+            [id],
+          );
+          sendToEnvironment(lockedTask.device_id, {
+            type: "agent_user_input_result",
+            taskId: id,
+            reqId: pending.reqId,
+            cancelled: true,
+            reason: "任务已停止。",
+          });
+        }
+        return { alreadyTerminal: false as const, latest: lockedTask };
       });
-    }
-    // 电脑会回 agent_done（stopped）；它离线或没回就在这里收尾。
-    const done = await finish(id, "cancelled", {
-      error:
-        by === "user"
-          ? "你在任务卡片上停止了这个任务。"
-          : "机器人停止了这个任务。",
-      requestDeviceStop: row.device_id,
+      if (state) state.pendingInput = null;
+      if (preStop.alreadyTerminal) {
+        return preStop.latest;
+      }
+
+      // 电脑会回 agent_done（stopped）；它离线或没回就在这里收尾。
+      const done = await finish(id, "cancelled", {
+        error: stopError,
+        requestDeviceStop: row.device_id,
+      });
+      return done ?? (await savedTaskRow(id));
     });
-    return view(done ?? (await savedTaskRow(id)));
+
+    // 父任务此时已持久化为终态，扫描并中止全部活跃后代任务（含递归孙任务）。
+    await stopChildrenForParentTask(id).catch(() => 0);
+    return view(resultRow);
+  }
+
+  /**
+   * 一键创建并显式授权 `<localDataDir>/workspaces/default` 沙箱工作区（desktop-local 零静默扩权）：
+   * - 从文件系统根起逐级 `lstat` 核验所有祖先与末级目录（严禁任何符号链接/目录联接重定向）；
+   * - 以目录身份（`dev`/`ino`）+ POSIX `O_NOFOLLOW` 文件描述符 `fchmod(0o700)` 消除 TOCTOU；
+   * - 核对实际数据根、profile 与数据库目录排除边界后显式写入 `workspaceRoots` 并记录审计日志。
+   */
+  async function authorizeDefaultWorkspace(
+    actor: { id: string; role: ChisaBotRole },
+    envId: string,
+  ): Promise<{
+    ok: true;
+    workspaceRoot: string;
+    settings: DeviceAgentSettings;
+  }> {
+    if (envId === SERVER_ENVIRONMENT_ID && actor.role !== "admin") {
+      throw new LocalAgentError(
+        "只有管理员可以修改服务器本机的受控工作区目录。",
+        403,
+        "core_forbidden",
+      );
+    }
+    const target = await resolveTargetDevice(actor.id, envId);
+    if (!target) {
+      throw new LocalAgentError("没有这个运行环境。", 404);
+    }
+    if (
+      target.id !== SERVER_ENVIRONMENT_ID &&
+      isMobilePlatform(target.platform)
+    ) {
+      throw new LocalAgentError("手机不能配置本地智能体工作区。", 400);
+    }
+    const baseDir = path.resolve(
+      options.defaultWorkspaceBaseDir?.trim() || path.resolve(".data"),
+    );
+    const sameCanonicalPath = (a: string, b: string) =>
+      process.platform === "win32"
+        ? a.toLowerCase() === b.toLowerCase()
+        : a === b;
+    const isDarwinSystemRootAlias = (fullPath: string): boolean =>
+      process.platform === "darwin" &&
+      (fullPath === "/var" || fullPath === "/tmp" || fullPath === "/etc");
+
+    // 逐级从根核验 baseDir 的全部祖先目录，严禁任何上游或末级符号链接/目录联接绕过边界。
+    const parsedBase = path.parse(baseDir);
+    const baseSegments = baseDir
+      .slice(parsedBase.root.length)
+      .split(path.sep)
+      .filter(Boolean);
+    let walked = parsedBase.root;
+    let firstMissingIdx = -1;
+    for (let i = 0; i < baseSegments.length; i += 1) {
+      const seg = baseSegments[i];
+      if (!seg) continue;
+      walked = path.join(walked, seg);
+      try {
+        const st = await lstat(walked);
+        if (st.isSymbolicLink()) {
+          if (isDarwinSystemRootAlias(walked)) {
+            continue;
+          }
+          throw new LocalAgentError(
+            "默认沙箱基准目录或其祖先路径包含符号链接或目录联接，已拒绝授权。",
+            400,
+            "core_workspace_required",
+          );
+        }
+        if (!st.isDirectory()) {
+          throw new LocalAgentError(
+            "默认沙箱基准目录或其祖先路径包含非目录项，已拒绝授权。",
+            400,
+            "core_workspace_required",
+          );
+        }
+      } catch (error) {
+        if (error instanceof LocalAgentError) throw error;
+        if ((error as NodeJS.ErrnoException)?.code === "ENOENT") {
+          firstMissingIdx = i;
+          break;
+        }
+        throw error;
+      }
+    }
+    if (firstMissingIdx >= 0) {
+      let createCur = path.join(
+        parsedBase.root,
+        ...baseSegments.slice(0, firstMissingIdx),
+      );
+      for (let i = firstMissingIdx; i < baseSegments.length; i += 1) {
+        const seg = baseSegments[i];
+        if (!seg) continue;
+        createCur = path.join(createCur, seg);
+        try {
+          await mkdir(createCur, { mode: 0o700 });
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException)?.code !== "EEXIST") throw error;
+        }
+        const createdSt = await lstat(createCur);
+        if (createdSt.isSymbolicLink() || !createdSt.isDirectory()) {
+          throw new LocalAgentError(
+            "默认沙箱基准目录未通过受控边界校验。",
+            400,
+            "core_workspace_required",
+          );
+        }
+      }
+    }
+
+    const baseLstat = await lstat(baseDir);
+    if (baseLstat.isSymbolicLink() || !baseLstat.isDirectory()) {
+      throw new LocalAgentError(
+        "默认沙箱基准目录不能是符号链接或非目录路径。",
+        400,
+        "core_workspace_required",
+      );
+    }
+    const realBase = await realpath(baseDir);
+    const expectedRealBase =
+      process.platform === "darwin" &&
+      (baseDir.startsWith("/var/") ||
+        baseDir.startsWith("/tmp/") ||
+        baseDir.startsWith("/etc/"))
+        ? `/private${baseDir}`
+        : baseDir;
+    if (!sameCanonicalPath(realBase, expectedRealBase)) {
+      throw new LocalAgentError(
+        "默认沙箱基准目录实际解析路径发生重定向偏移，已拒绝授权。",
+        400,
+        "core_workspace_required",
+      );
+    }
+    const realBaseStat = await stat(realBase);
+    if (
+      Number(realBaseStat.dev) !== Number(baseLstat.dev) ||
+      Number(realBaseStat.ino) !== Number(baseLstat.ino)
+    ) {
+      throw new LocalAgentError(
+        "默认沙箱基准目录身份校验不一致，已拒绝授权。",
+        400,
+        "core_workspace_required",
+      );
+    }
+
+    const ensureSafeSegment = async (
+      parentReal: string,
+      segment: string,
+    ): Promise<{ realPath: string; dev: number; ino: number }> => {
+      const candidate = path.join(parentReal, segment);
+      let exists = false;
+      try {
+        const st = await lstat(candidate);
+        if (st.isSymbolicLink() || !st.isDirectory()) {
+          throw new LocalAgentError(
+            "默认沙箱工作区路径包含符号链接、目录联接或非目录项，已拒绝授权。",
+            400,
+            "core_workspace_required",
+          );
+        }
+        exists = true;
+      } catch (error) {
+        if (error instanceof LocalAgentError) throw error;
+        if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") throw error;
+      }
+      if (!exists) {
+        try {
+          await mkdir(candidate, { mode: 0o700 });
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException)?.code !== "EEXIST") throw error;
+        }
+      }
+      const beforeLstat = await lstat(candidate);
+      if (beforeLstat.isSymbolicLink() || !beforeLstat.isDirectory()) {
+        throw new LocalAgentError(
+          "默认沙箱工作区路径包含符号链接或目录联接，已拒绝授权。",
+          400,
+          "core_workspace_required",
+        );
+      }
+      const expectedDev = Number(beforeLstat.dev);
+      const expectedIno = Number(beforeLstat.ino);
+
+      if (process.platform !== "win32") {
+        // 以 O_DIRECTORY | O_NOFOLLOW 打开已验证目录句柄并直接执行 fchmod，根治校验与 chmod 间 TOCTOU。
+        const dirFlags =
+          fsConstants.O_RDONLY |
+          (fsConstants.O_DIRECTORY ?? 0) |
+          (fsConstants.O_NOFOLLOW ?? 0);
+        const fh = await open(candidate, dirFlags);
+        try {
+          const fhStat = await fh.stat();
+          if (
+            !fhStat.isDirectory() ||
+            Number(fhStat.dev) !== expectedDev ||
+            Number(fhStat.ino) !== expectedIno
+          ) {
+            throw new LocalAgentError(
+              "默认沙箱工作区目录身份在权限收紧期间发生变更，已拒绝授权。",
+              400,
+              "core_workspace_required",
+            );
+          }
+          await fh.chmod(0o700);
+          const afterFhStat = await fh.stat();
+          if (
+            Number(afterFhStat.dev) !== expectedDev ||
+            Number(afterFhStat.ino) !== expectedIno ||
+            (afterFhStat.mode & 0o077) !== 0
+          ) {
+            throw new LocalAgentError(
+              "默认沙箱工作区目录权限未能收敛至 0700，已拒绝授权。",
+              400,
+              "core_workspace_required",
+            );
+          }
+        } finally {
+          await fh.close();
+        }
+      }
+
+      const postLstat = await lstat(candidate);
+      if (
+        postLstat.isSymbolicLink() ||
+        !postLstat.isDirectory() ||
+        Number(postLstat.dev) !== expectedDev ||
+        Number(postLstat.ino) !== expectedIno
+      ) {
+        throw new LocalAgentError(
+          "默认沙箱工作区目录身份复核失败，已拒绝授权。",
+          400,
+          "core_workspace_required",
+        );
+      }
+      const realSeg = await realpath(candidate);
+      const expectedCanonical = path.join(parentReal, segment);
+      if (
+        !sameCanonicalPath(realSeg, expectedCanonical) ||
+        sameCanonicalPath(realSeg, parentReal)
+      ) {
+        throw new LocalAgentError(
+          "默认沙箱工作区路径发生重定向逃逸，已拒绝授权。",
+          400,
+          "core_workspace_required",
+        );
+      }
+      const realSegStat = await stat(realSeg);
+      if (
+        !realSegStat.isDirectory() ||
+        Number(realSegStat.dev) !== expectedDev ||
+        Number(realSegStat.ino) !== expectedIno
+      ) {
+        throw new LocalAgentError(
+          "默认沙箱工作区真实路径身份不匹配，已拒绝授权。",
+          400,
+          "core_workspace_required",
+        );
+      }
+      return { realPath: realSeg, dev: expectedDev, ino: expectedIno };
+    };
+
+    const workspacesSeg = await ensureSafeSegment(realBase, "workspaces");
+    const defaultSeg = await ensureSafeSegment(
+      workspacesSeg.realPath,
+      "default",
+    );
+    const realWorkspaces = workspacesSeg.realPath;
+    const realWorkspace = defaultSeg.realPath;
+
+    // 显式核对与数据根、实际 profile、数据库与密钥目录的排除边界。
+    const sensitiveSubdirs = [
+      "db",
+      "pglite",
+      "postgres",
+      "pgdata",
+      "profiles",
+      "profile",
+      "dsh",
+      "local-server",
+      "secrets",
+      "keys",
+      "uploads",
+      "backups",
+      "sessions",
+    ];
+    const excludedCandidates: string[] = [
+      realBase,
+      realWorkspaces,
+      ...sensitiveSubdirs.map((sub) => path.join(realBase, sub)),
+      ...(options.excludedWorkspaceRoots ?? []).map((p) => path.resolve(p)),
+    ];
+    const resolvedExclusions: string[] = [];
+    for (const rawExcl of excludedCandidates) {
+      resolvedExclusions.push(rawExcl);
+      try {
+        resolvedExclusions.push(await realpath(rawExcl));
+      } catch {
+        // 不存在时按词法路径保留排除边界
+      }
+    }
+    const overlapsExcluded = resolvedExclusions.some((excl) => {
+      if (
+        sameCanonicalPath(excl, realBase) ||
+        sameCanonicalPath(excl, realWorkspaces)
+      ) {
+        // realWorkspace 本身位于 realBase/workspaces/default，禁止等于祖先本身
+        return sameCanonicalPath(realWorkspace, excl);
+      }
+      return (
+        sameCanonicalPath(realWorkspace, excl) ||
+        isInsideRoots(realWorkspace, [excl], process.platform) ||
+        isInsideRoots(excl, [realWorkspace], process.platform)
+      );
+    });
+
+    if (
+      overlapsExcluded ||
+      !sameCanonicalPath(
+        realWorkspace,
+        path.join(realBase, "workspaces", "default"),
+      ) ||
+      !isInsideRoots(realWorkspace, [realWorkspaces], process.platform)
+    ) {
+      throw new LocalAgentError(
+        "默认沙箱工作区路径未通过受控排除边界校验。",
+        400,
+        "core_workspace_required",
+      );
+    }
+    const current = await settingsFor(target.id);
+    const nextRoots = [...new Set([...current.workspaceRoots, realWorkspace])];
+    const updated = await saveSettings(actor.id, target.id, {
+      workspaceRoots: nextRoots,
+    });
+    await deviceStore
+      .audit({
+        deviceId: target.id,
+        ownerUserId: target.ownerUserId,
+        actorType: "user",
+        actorId: actor.id,
+        actorName: null,
+        action: "default_workspace_authorized",
+        summary: `一键授权默认沙箱工作区：${realWorkspace}`,
+        outcome: "succeeded",
+        detail: null,
+        durationMs: null,
+      })
+      .catch(() => {});
+    return {
+      ok: true,
+      workspaceRoot: realWorkspace,
+      settings: updated,
+    };
+  }
+
+  /** 供 `AgentCoreEngineService` 使用的只读环境/实例桥（统一走 `canUseServerHost` / `visibleInstances`）。 */
+  function createCoreAgentsBridge(): AgentCoreLocalAgentsBridge {
+    const buildEnvironmentSnapshots = async (
+      ownerUserId: string,
+    ): Promise<Map<string, TargetEnvironmentSnapshot>> => {
+      const map = new Map<string, TargetEnvironmentSnapshot>();
+      if (await serverHostAllowedFor(ownerUserId)) {
+        const sSettings = await settingsFor(SERVER_ENVIRONMENT_ID);
+        const sRoots = serverAllowedRoots(sSettings);
+        const sRecord = buildServerDeviceRecord(ownerUserId, sRoots);
+        map.set(SERVER_ENVIRONMENT_ID, {
+          id: SERVER_ENVIRONMENT_ID,
+          name: "服务器本机",
+          online: Boolean(serverHost),
+          paused: false,
+          shellCapability: "allow",
+          effectiveRoots: sRoots,
+          profile: effectiveProfile(sSettings, sRecord),
+          platform: process.platform,
+        });
+      }
+      const devices = await deviceStore.forOwner(ownerUserId);
+      for (const dev of devices) {
+        if (isMobilePlatform(dev.platform) || dev.revoked) continue;
+        const dSettings = await settingsFor(dev.id);
+        map.set(dev.id, {
+          id: dev.id,
+          name: dev.name,
+          online: hub.isOnline(dev.id),
+          paused: dev.paused,
+          shellCapability: dev.capabilities.shell,
+          effectiveRoots: effectiveRoots(dSettings, dev.allowedRoots),
+          profile: effectiveProfile(dSettings, dev),
+          platform: dev.platform,
+        });
+      }
+      return map;
+    };
+
+    return {
+      listVisibleInstances: async (actor) => listInstances(actor.id),
+      getVisibleInstanceSummariesByIds: async (actor, instanceIds) => {
+        if (!instanceIds.length) return [];
+        const summaries = await instancesStore.getSummariesByIds(
+          actor.id,
+          instanceIds,
+        );
+        const allowServer = await serverHostAllowedFor(actor.id);
+        return allowServer
+          ? summaries
+          : summaries.filter(
+              (item) => item.environmentId !== SERVER_ENVIRONMENT_ID,
+            );
+      },
+      getVisibleInstancesByIds: async (actor, instanceIds) => {
+        if (!instanceIds.length) return [];
+        const rows = await instancesStore.getRowsByIds(actor.id, instanceIds);
+        const views = await Promise.all(
+          rows.map((row) => instancesStore.toView(row)),
+        );
+        return visibleInstances(actor.id, views);
+      },
+      listEnvironments: async (actor) => buildEnvironmentSnapshots(actor.id),
+      getVisibleInstance: async (actor, instanceId, executor) => {
+        const row = await instancesStore.getRow(
+          actor.id,
+          instanceId,
+          executor as Parameters<typeof instancesStore.getRow>[2],
+        );
+        if (!row) return null;
+        if (
+          row.environment_id === SERVER_ENVIRONMENT_ID &&
+          !(await serverHostAllowedFor(actor.id))
+        ) {
+          return null;
+        }
+        const [instance, envDecryptable, envs] = await Promise.all([
+          instancesStore.toView(row),
+          instancesStore.verifyEnvDecryptable(row),
+          buildEnvironmentSnapshots(actor.id),
+        ]);
+        return {
+          instance,
+          environment: envs.get(row.environment_id) ?? null,
+          envDecryptable,
+        };
+      },
+      verifyInstanceDecryptable: async (ownerUserId, instanceId) => {
+        const row = await instancesStore.getRow(ownerUserId, instanceId);
+        if (!row) return false;
+        return instancesStore.verifyEnvDecryptable(row);
+      },
+    };
   }
 
   async function applyChanges(actorId: string, id: string, discard: boolean) {
@@ -3867,6 +6795,7 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
   function guidanceText(
     devices: Array<{ device: DeviceRecord; settings: DeviceAgentSettings }>,
     grantedInstances: readonly AgentInstanceView[],
+    dshSubagent?: DshSubagentConfig | null,
   ) {
     const lines = devices.map(({ device, settings }) => {
       const agents = (
@@ -3876,15 +6805,22 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
         .join("、");
       return `- 电脑「${device.name}」：档位 ${PROFILE_INFO[effectiveProfile(settings, device)].label}，默认隔离 ${ISOLATION_INFO[settings.isolation].label}，已检测：${agents}`;
     });
-    const instLines = grantedInstances.map(
-      (inst) =>
-        `- 子代理实例「${inst.name}」（标识 \`${inst.slug}\`，宿主「${inst.environmentName}」${inst.exposeAsTool ? `，专属工具 \`${inst.toolName}\`` : ""}）：${inst.description || AGENT_DRIVER_SPECS[inst.driver].description}`,
-    );
+    const instLines = [
+      ...(dshSubagent
+        ? [
+            `- 子代理实例「DSH 执行内核」（标识 \`${BUILTIN_DSH_TARGET_ID}\` / \`dsh\`，宿主「ChisaBot 内核」${dshSubagent.exposeAsTool ? "，专属工具 `agent_dsh`" : ""}）：${dshSubagent.description}`,
+          ]
+        : []),
+      ...grantedInstances.map(
+        (inst) =>
+          `- 子代理实例「${inst.name}」（标识 \`${inst.slug}\`，宿主「${inst.environmentName}」${inst.exposeAsTool ? `，专属工具 \`${inst.toolName}\`` : ""}）：${inst.description || AGENT_DRIVER_SPECS[inst.driver].description}`,
+      ),
+    ];
     return [
       "Subagents & Configured Agent Providers (可调用的子代理与本地智能体)：",
       "- 当需要把代码检索、工程实现、重构修复、专项审查或独立子任务委派给已配置好的智能体时，优先使用 `subagent_run` 或对应的 `agent_<slug>` 专属工具。",
       "- 调用模式：`mode = 'wait'`（默认推荐用于分析、问答、中短耗时编程任务）会等待子代理执行完毕并在当前回合直接返回 `{ summary, diff, error }`，拿到结果后直接向用户汇报，无需再等后台消息；`mode = 'async'` 用于耗时较长的大型任务，会立即返回并在聊天里展示实时任务卡片，结束后作为 `⟦chisabot:local-agent-result:...⟧` 消息回到对话。",
-      "- 当对已完成的子代理任务追加修改、继续调查，或回答处于 `needs_input` 状态的子代理追问时，优先调用 `local_agent_continue`（传入原 `taskId` 或 `sessionId`）复用原有工作区与会话，不要重复新建任务丢失已有上下文和未应用改动。",
+      "- 当对已完成的子代理任务追加修改或继续调查时，优先调用 `local_agent_continue`（传入原 `taskId` 或 `sessionId`）复用原有工作区与会话，不要重复新建任务丢失已有上下文和未应用改动；若子代理处于 `needs_input` 状态，必须由人类用户在界面追问卡片中直接提交答复，模型工具严禁代答。",
       "- 子代理看不到当前聊天上下文，调用时务必在 `task` 参数中写清楚完整背景、目标文件、约束条件与验收标准。",
       ...(instLines.length
         ? ["当前已授权在线的子代理实例：", ...instLines]
@@ -3898,6 +6834,13 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
     botId: string;
     botName: string | null;
     threadId: string;
+    parentTaskId?: string | null;
+    parentRunId?: string | null;
+    parentDepth?: number;
+    parentAncestors?: readonly CanonicalTargetId[];
+    effectiveMaxDepth?: number | null;
+    parentInitiator?: AuditInitiator | null;
+    parentAllowedToolNames?: readonly string[] | null;
   }): Promise<GrantedTool[]> {
     const { grant, instances: granted } =
       await instancesStore.listGrantedInstances(
@@ -3911,11 +6854,61 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
     const grantedInstances = await visibleInstances(input.ownerUserId, granted);
     if (grant.mode === "none") return [];
 
+    const dshAvailable = await resolveGrantedDshSubagent(
+      input.ownerUserId,
+      grant,
+    );
+    const parentCtx = await deriveParentExecutionContext({
+      ownerUserId: input.ownerUserId,
+      botId: input.botId,
+      parentTaskId: input.parentTaskId,
+      parentRunId: input.parentRunId,
+      parentDepth: input.parentDepth,
+      parentAncestors: input.parentAncestors,
+      parentMaxDepth: input.effectiveMaxDepth ?? null,
+      parentAllowedToolNames: input.parentAllowedToolNames ?? null,
+      parentInitiator: input.parentInitiator ?? null,
+    });
+    const scopedParentRow = input.parentTaskId
+      ? await taskRow(input.parentTaskId)
+      : null;
+    const assertToolTargetAllowed = async (
+      targetTaskId: string,
+      actionLabel: string,
+    ): Promise<void> => {
+      const target = await taskRow(targetTaskId);
+      if (!target || target.owner_user_id !== input.ownerUserId) {
+        throw new LocalAgentError("没有这个任务。", 404);
+      }
+      if (target.execution_role === "core") {
+        throw new LocalAgentError(`无权${actionLabel}核心引擎任务。`, 403);
+      }
+      if (input.parentTaskId) {
+        if (
+          !scopedParentRow ||
+          scopedParentRow.owner_user_id !== input.ownerUserId ||
+          !(await isDescendantOrSiblingSubtask(scopedParentRow, targetTaskId))
+        ) {
+          throw new LocalAgentError(
+            `无权${actionLabel}非当前子代理执行链派生的任务。`,
+            403,
+          );
+        }
+      }
+    };
+    const inheritedMaxDepths =
+      parentCtx.parentMaxDepth !== null ? [parentCtx.parentMaxDepth] : [];
+    const dshSelfCycle = parentCtx.parentAncestors.includes("native:dsh");
+    const dshSubagent =
+      dshAvailable && !dshSelfCycle ? dshAvailable.config : null;
+
     const devices = (await deviceStore.forOwner(input.ownerUserId)).filter(
       (d) => !isMobilePlatform(d.platform) && !d.revoked,
     );
-    const online = devices.filter((d) => hub.isOnline(d.id));
-    if (!online.length && !grantedInstances.length) return [];
+    const online = input.parentTaskId
+      ? []
+      : devices.filter((d) => hub.isOnline(d.id));
+    if (!online.length && !grantedInstances.length && !dshSubagent) return [];
 
     const withSettings = await Promise.all(
       online.map(async (device) => ({
@@ -3923,7 +6916,7 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
         settings: await settingsFor(device.id),
       })),
     );
-    const guidance = guidanceText(withSettings, grantedInstances);
+    const guidance = guidanceText(withSettings, grantedInstances, dshSubagent);
     const refuse = (error: unknown) =>
       `${REFUSAL_MARKER} ${reasonWithoutStatement(error)}`;
 
@@ -3934,6 +6927,7 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
       const { task, timedOut } = outcome;
       const label =
         task.instanceName || LOCAL_AGENT_INFO[task.agent]?.label || task.agent;
+      const source = `subagent:${task.instanceId ?? task.agent}`;
       if (
         task.status === "done" ||
         task.status === "failed" ||
@@ -3949,7 +6943,7 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
           device: task.deviceName,
           profile: profileLine(task),
           cwd: task.cwd,
-          summary: task.summary,
+          summary: wrapSubagentOutputForParent(task.summary, source),
           diff: task.diff
             ? {
                 files: task.diff.files,
@@ -3958,7 +6952,7 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
                 pending: task.diff.pending,
               }
             : null,
-          error: task.error,
+          error: wrapSubagentErrorForModel(task.error, source),
         });
       }
       if (task.status === "needs_input" && task.pendingInput) {
@@ -3970,8 +6964,8 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
           device: task.deviceName,
           profile: profileLine(task),
           cwd: task.cwd,
-          pendingInput: task.pendingInput,
-          note: "本机 Coding Agent 发出了结构化追问，请把这些问题转述给用户，拿到用户明确答复后调用 local_agent_continue(taskId, answers) 回传。",
+          pendingInput: wrapPendingInputForModel(task.pendingInput, source),
+          note: "子代理发出了结构化追问，必须由用户在任务卡片中直接提交答复；请把问题清晰转述给用户，不要尝试通过工具代答。",
         });
       }
       return JSON.stringify({
@@ -3994,15 +6988,19 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
 
     const result: GrantedTool[] = [];
 
-    if (grantedInstances.length > 0) {
+    if (grantedInstances.length > 0 || dshSubagent) {
+      const candidateLabels = [
+        ...(dshSubagent ? [`${BUILTIN_DSH_TARGET_ID}（DSH 执行内核）`] : []),
+        ...grantedInstances.map(
+          (i) => `${i.slug}（${i.name}@${i.environmentName}）`,
+        ),
+      ];
       const subRunSchema = z.object({
         instance: z
           .string()
           .min(1)
           .describe(
-            `目标子代理实例标识（slug 或 id），可选：${grantedInstances
-              .map((i) => `${i.slug}（${i.name}@${i.environmentName}）`)
-              .join("、")}`,
+            `目标子代理实例标识（slug 或 id），可选：${candidateLabels.join("、")}`,
           ),
         task: z
           .string()
@@ -4043,7 +7041,7 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
           ref: "local-agents/subagent-list",
           effect: "read",
           description:
-            "列出当前已配置且获授权在线的所有子代理实例（Codex、Claude、Antigravity、Codebuddy 等）、所属运行环境与各自擅长的职责。",
+            "列出当前已配置且获授权在线的所有子代理实例（DSH、Codex、Claude、Antigravity、Codebuddy 等）、所属运行环境与各自擅长的职责。",
           parameters: z.object({}),
           guidance,
           execute: async () => {
@@ -4056,18 +7054,45 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
               input.ownerUserId,
               latest.instances,
             );
+            const latestDsh = await resolveGrantedDshSubagent(
+              input.ownerUserId,
+              latest.grant,
+            );
             return JSON.stringify({
-              instances: visible.map((i) => ({
-                id: i.id,
-                slug: i.slug,
-                name: i.name,
-                driver: i.driver,
-                toolName: i.exposeAsTool ? i.toolName : null,
-                environmentId: i.environmentId,
-                environmentName: i.environmentName,
-                description: i.description,
-                version: i.probe?.version ?? null,
-              })),
+              instances: [
+                ...(latestDsh
+                  ? [
+                      {
+                        id: BUILTIN_DSH_TARGET_ID,
+                        slug: "dsh",
+                        name: "DSH 执行内核",
+                        driver: "dsh",
+                        toolName: latestDsh.config.exposeAsTool
+                          ? "agent_dsh"
+                          : null,
+                        environmentId: "builtin",
+                        environmentName: "ChisaBot 内核",
+                        description: latestDsh.config.description,
+                        version: latestDsh.health.version ?? null,
+                        isCurrentBotCore: dshSelfCycle,
+                      },
+                    ]
+                  : []),
+                ...visible.map((i) => ({
+                  id: i.id,
+                  slug: i.slug,
+                  name: i.name,
+                  driver: i.driver,
+                  toolName: i.exposeAsTool ? i.toolName : null,
+                  environmentId: i.environmentId,
+                  environmentName: i.environmentName,
+                  description: i.description,
+                  version: i.probe?.version ?? null,
+                  isCurrentBotCore: parentCtx.parentAncestors.includes(
+                    `instance:${i.id}`,
+                  ),
+                })),
+              ],
             });
           },
         },
@@ -4075,7 +7100,7 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
           name: "subagent_run",
           ref: "local-agents/subagent-run",
           description:
-            "调用指定的已配置智能体实例作为子代理执行任务。支持同步等待结果（mode='wait'）或后台异步执行（mode='async'）。",
+            "调用指定的已配置智能体实例（含 builtin:dsh）作为子代理执行任务。支持同步等待结果（mode='wait'）或后台异步执行（mode='async'）。",
           parameters: subRunSchema,
           ...(online.length === 0 ? { guidance } : {}),
           execute: async (raw) => {
@@ -4093,6 +7118,13 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
                 profile: args.profile,
                 isolation: args.isolation,
                 mode: args.mode ?? "wait",
+                parentTaskId: input.parentTaskId ?? null,
+                parentRunId: parentCtx.parentRunId,
+                parentDepth: parentCtx.parentDepth,
+                parentAncestors: parentCtx.parentAncestors,
+                ancestorMaxDepths: inheritedMaxDepths,
+                parentInitiator: parentCtx.parentInitiator,
+                parentAllowedToolNames: parentCtx.parentAllowedToolNames,
               });
               return formatOutcome(outcome);
             } catch (error) {
@@ -4129,40 +7161,59 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
                     .optional(),
                 })
                 .parse(raw);
-              const list = taskId
-                ? [
-                    await waitForStatusChange(
-                      input.ownerUserId,
-                      taskId,
-                      waitMs ?? 0,
-                    ),
-                  ]
-                : (await forThread(input.ownerUserId, input.threadId)).slice(
-                    -3,
-                  );
+              let list: LocalAgentTaskView[];
+              if (taskId) {
+                await assertToolTargetAllowed(taskId, "查询");
+                list = [
+                  await waitForStatusChange(
+                    input.ownerUserId,
+                    taskId,
+                    waitMs ?? 0,
+                  ),
+                ];
+              } else if (input.parentTaskId) {
+                const children = await sql.unsafe<TaskRow[]>(
+                  "SELECT * FROM chisabot_local_agent_tasks WHERE owner_user_id = $1 AND parent_task_id = $2 ORDER BY created_at DESC LIMIT 3",
+                  [input.ownerUserId, input.parentTaskId],
+                );
+                list = children.reverse().map((r) => view(r));
+              } else {
+                list = (
+                  await forThread(input.ownerUserId, input.threadId)
+                ).slice(-3);
+              }
               return JSON.stringify(
-                list.map((t) => ({
-                  taskId: t.id,
-                  sessionId: t.sessionId ?? null,
-                  instanceName: t.instanceName,
-                  title: t.title,
-                  status: t.status,
-                  step: t.step,
-                  summary: t.summary,
-                  pendingInput: t.pendingInput ?? null,
-                  continuable: t.continuable ?? false,
-                  turnCount: t.turnCount ?? 1,
-                  recent: t.lines.slice(-8).map((l) => l.text),
-                  diff: t.diff
-                    ? {
-                        files: t.diff.files.length,
-                        added: t.diff.added,
-                        removed: t.diff.removed,
-                        pending: t.diff.pending,
-                      }
-                    : null,
-                  error: t.error,
-                })),
+                list.map((t) => {
+                  const source = `subagent:${t.instanceId ?? t.agent}`;
+                  return {
+                    taskId: t.id,
+                    sessionId: t.sessionId ?? null,
+                    instanceName: t.instanceName,
+                    title: t.title,
+                    status: t.status,
+                    step: wrapSubagentStepForModel(t.step, source),
+                    summary: wrapSubagentOutputForParent(t.summary, source),
+                    pendingInput: wrapPendingInputForModel(
+                      t.pendingInput,
+                      source,
+                    ),
+                    continuable: t.continuable ?? false,
+                    turnCount: t.turnCount ?? 1,
+                    recent: wrapSubagentRecentForModel(
+                      t.lines.slice(-8),
+                      source,
+                    ),
+                    diff: t.diff
+                      ? {
+                          files: t.diff.files.length,
+                          added: t.diff.added,
+                          removed: t.diff.removed,
+                          pending: t.diff.pending,
+                        }
+                      : null,
+                    error: wrapSubagentErrorForModel(t.error, source),
+                  };
+                }),
               );
             } catch (error) {
               return refuse(error);
@@ -4179,6 +7230,7 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
               const { taskId } = z
                 .object({ taskId: z.string().min(1) })
                 .parse(raw);
+              await assertToolTargetAllowed(taskId, "停止");
               const task = await stop(input.ownerUserId, taskId, "bot");
               return JSON.stringify({ taskId: task.id, status: task.status });
             } catch (error) {
@@ -4216,6 +7268,43 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
             .describe("权限档位覆盖（如 readonly）"),
         });
 
+        if (dshSubagent?.exposeAsTool && !usedNames.has("agent_dsh")) {
+          usedNames.add("agent_dsh");
+          result.push({
+            name: "agent_dsh",
+            ref: "local-agents/instance/dsh",
+            description: `将任务派发给内置子代理「DSH 执行内核」（独立子会话）。${dshSubagent.description}`,
+            parameters: namedSchema,
+            execute: async (raw) => {
+              try {
+                const args = namedSchema.parse(raw);
+                const outcome = await runSubagent({
+                  ownerUserId: input.ownerUserId,
+                  botId: input.botId,
+                  botName: input.botName,
+                  threadId: input.threadId,
+                  instance: BUILTIN_DSH_TARGET_ID,
+                  task: args.task,
+                  title: args.title,
+                  cwd: args.cwd,
+                  profile: args.profile,
+                  mode: args.mode ?? "wait",
+                  parentTaskId: input.parentTaskId ?? null,
+                  parentRunId: parentCtx.parentRunId,
+                  parentDepth: parentCtx.parentDepth,
+                  parentAncestors: parentCtx.parentAncestors,
+                  ancestorMaxDepths: inheritedMaxDepths,
+                  parentInitiator: parentCtx.parentInitiator,
+                  parentAllowedToolNames: parentCtx.parentAllowedToolNames,
+                });
+                return formatOutcome(outcome);
+              } catch (error) {
+                return refuse(error);
+              }
+            },
+          });
+        }
+
         for (const inst of grantedInstances) {
           if (!inst.exposeAsTool) continue;
           let fnName = agentToolName(inst.slug);
@@ -4248,6 +7337,13 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
                   cwd: args.cwd,
                   profile: args.profile,
                   mode: args.mode ?? "wait",
+                  parentTaskId: input.parentTaskId ?? null,
+                  parentRunId: parentCtx.parentRunId,
+                  parentDepth: parentCtx.parentDepth,
+                  parentAncestors: parentCtx.parentAncestors,
+                  ancestorMaxDepths: inheritedMaxDepths,
+                  parentInitiator: parentCtx.parentInitiator,
+                  parentAllowedToolNames: parentCtx.parentAllowedToolNames,
                 });
                 return formatOutcome(outcome);
               } catch (error) {
@@ -4411,6 +7507,9 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
                     .optional(),
                 })
                 .parse(raw);
+              if (taskId) {
+                await assertToolTargetAllowed(taskId, "查询");
+              }
               const list = taskId
                 ? [
                     await waitForStatusChange(
@@ -4423,26 +7522,35 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
                     -3,
                   );
               return JSON.stringify(
-                list.map((t) => ({
-                  taskId: t.id,
-                  sessionId: t.sessionId ?? null,
-                  title: t.title,
-                  status: t.status,
-                  step: t.step,
-                  pendingInput: t.pendingInput ?? null,
-                  continuable: t.continuable ?? false,
-                  turnCount: t.turnCount ?? 1,
-                  recent: t.lines.slice(-8).map((l) => l.text),
-                  diff: t.diff
-                    ? {
-                        files: t.diff.files.length,
-                        added: t.diff.added,
-                        removed: t.diff.removed,
-                        pending: t.diff.pending,
-                      }
-                    : null,
-                  error: t.error,
-                })),
+                list.map((t) => {
+                  const source = `local-agent:${t.instanceId ?? t.agent}`;
+                  return {
+                    taskId: t.id,
+                    sessionId: t.sessionId ?? null,
+                    title: t.title,
+                    status: t.status,
+                    step: wrapSubagentStepForModel(t.step, source),
+                    pendingInput: wrapPendingInputForModel(
+                      t.pendingInput,
+                      source,
+                    ),
+                    continuable: t.continuable ?? false,
+                    turnCount: t.turnCount ?? 1,
+                    recent: wrapSubagentRecentForModel(
+                      t.lines.slice(-8),
+                      source,
+                    ),
+                    diff: t.diff
+                      ? {
+                          files: t.diff.files.length,
+                          added: t.diff.added,
+                          removed: t.diff.removed,
+                          pending: t.diff.pending,
+                        }
+                      : null,
+                    error: wrapSubagentErrorForModel(t.error, source),
+                  };
+                }),
               );
             } catch (error) {
               return refuse(error);
@@ -4459,6 +7567,7 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
               const { taskId } = z
                 .object({ taskId: z.string().min(1) })
                 .parse(raw);
+              await assertToolTargetAllowed(taskId, "停止");
               const task = await stop(input.ownerUserId, taskId, "bot");
               return JSON.stringify({ taskId: task.id, status: task.status });
             } catch (error) {
@@ -4469,14 +7578,14 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
       );
     }
 
-    // 同上下文多轮续接 & 回答 needs_input 追问（子代理与设备本地 agent 通用）
-    if (online.length > 0 || grantedInstances.length > 0) {
+    // 同上下文多轮续接（仅限已结束子代理任务的后续指令；needs_input 追问只能由人类用户通过界面答复入口提交）
+    if (online.length > 0 || grantedInstances.length > 0 || dshSubagent) {
       const continueSchema = z.object({
         taskId: z
           .string()
           .min(1)
           .optional()
-          .describe("要续接或回答追问的任务 ID（与 sessionId 至少提供一个）"),
+          .describe("要续接的任务 ID（与 sessionId 至少提供一个）"),
         sessionId: z
           .string()
           .min(1)
@@ -4486,14 +7595,7 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
           .string()
           .min(1)
           .max(20_000)
-          .optional()
           .describe("在同一 worktree 与上下文中续派的后续指令"),
-        answers: z
-          .record(z.string(), z.union([z.array(z.string()), z.string()]))
-          .optional()
-          .describe(
-            "仅当任务处于 needs_input 状态时传入用户给出的结构化答复，键为问题 id",
-          ),
         mode: z
           .enum(["wait", "async"])
           .optional()
@@ -4504,19 +7606,37 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
         name: "local_agent_continue",
         ref: "local-agents/continue",
         description:
-          "基于已完成/已暂停任务的 taskId 或 sessionId 在同一 worktree 与上下文中续派后续指令（thread/resume），或回传用户对 needs_input 追问卡的答复让挂起中的本机 Agent 继续执行。",
+          "基于已完成/已停止子代理任务的 taskId 或 sessionId 在同一 worktree 与上下文中续派后续指令（thread/resume）。严禁用于代答 needs_input 追问。",
         parameters: continueSchema,
         execute: async (raw) => {
           try {
+            if (
+              raw &&
+              typeof raw === "object" &&
+              "answers" in raw &&
+              (raw as Record<string, unknown>).answers !== undefined
+            ) {
+              throw new LocalAgentError(
+                "子代理追问（needs_input）必须由人类用户在界面追问卡片中直接提交答复，模型工具无权代答。",
+                403,
+              );
+            }
             const args = continueSchema.parse(raw);
-            const outcome = await continueTask({
-              ownerUserId: input.ownerUserId,
+            const targetRow = await ownedByTaskOrSession(input.ownerUserId, {
               taskId: args.taskId,
               sessionId: args.sessionId,
+            });
+            await assertToolTargetAllowed(targetRow.id, "续接");
+            const outcome = await continueTask({
+              ownerUserId: input.ownerUserId,
+              taskId: targetRow.id,
               prompt: args.prompt,
-              answers: args.answers,
               mode: args.mode ?? "wait",
               waitTimeoutMs: args.waitTimeoutMs,
+              callerParentRunId: input.parentRunId ?? null,
+              callerParentTaskId: input.parentTaskId ?? null,
+              callerAllowedToolNames: input.parentAllowedToolNames ?? null,
+              callerInitiator: input.parentInitiator ?? null,
             });
             return formatOutcome(outcome);
           } catch (error) {
@@ -4571,6 +7691,8 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
       slug: z.string().max(60).optional(),
       description: z.string().max(1000).optional(),
       enabled: z.boolean().optional(),
+      allowAsCore: z.boolean().optional(),
+      allowAsSubagent: z.boolean().optional(),
       exposeAsTool: z.boolean().optional(),
       config: driverConfigSchema.optional(),
       envVars: z.array(envVarInputSchema).max(50).optional(),
@@ -4579,10 +7701,13 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
 
   const instancePatchSchema = z
     .object({
+      environmentId: z.string().min(1).max(120).optional(),
       name: z.string().min(1).max(80).optional(),
       slug: z.string().max(60).optional(),
       description: z.string().max(1000).optional(),
       enabled: z.boolean().optional(),
+      allowAsCore: z.boolean().optional(),
+      allowAsSubagent: z.boolean().optional(),
       exposeAsTool: z.boolean().optional(),
       sortOrder: z.number().int().min(0).max(10_000).optional(),
       config: driverConfigSchema.optional(),
@@ -4721,7 +7846,17 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
     app.use("*", requireUser, bodyLimit({ maxSize: 65_536 }));
     app.onError((error, c) => {
       if (error instanceof LocalAgentError)
-        return c.json({ error: error.message }, error.status);
+        return c.json(
+          { error: error.message, ...(error.code ? { code: error.code } : {}) },
+          error.status,
+        );
+      if (error instanceof AgentInstanceValidationError)
+        return c.json(
+          { error: error.message, ...(error.code ? { code: error.code } : {}) },
+          error.status,
+        );
+      if (error instanceof AgentInstanceConfigCorruptError)
+        return c.json({ error: error.message, code: error.code }, error.status);
       if (error instanceof z.ZodError)
         return c.json({ error: error.issues[0]?.message ?? "参数不对。" }, 400);
       console.error(
@@ -4825,6 +7960,12 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
       const envId = c.req.param("id");
       const instances = await probeEnvironment(c.var.actor.id, envId);
       return c.json({ instances });
+    });
+
+    app.post("/environments/:envId/default-workspace", async (c) => {
+      const envId = c.req.param("envId");
+      const result = await authorizeDefaultWorkspace(c.var.actor, envId);
+      return c.json(result);
     });
 
     app.get("/environments/:id/antigravity/runtime", async (c) => {
@@ -5017,12 +8158,35 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
       if (!existing) throw new LocalAgentError("没有这个智能体实例。", 404);
       assertServerAdminIfNeeded(c.var.actor, existing.environment_id);
       const patch = instancePatchSchema.parse(await c.req.json());
+      const rebindingEnvironment =
+        patch.environmentId !== undefined &&
+        patch.environmentId.trim() !== existing.environment_id;
+      if (rebindingEnvironment && patch.environmentId) {
+        const nextEnvId = patch.environmentId.trim();
+        assertServerAdminIfNeeded(c.var.actor, nextEnvId);
+        await ownEnvironment(c.var.actor.id, nextEnvId);
+      }
       const updated = await instancesStore.updateInstance(
         c.var.actor.id,
         id,
         patch,
       );
       if (!updated) throw new LocalAgentError("没有这个智能体实例。", 404);
+      if (rebindingEnvironment) {
+        // 重绑运行环境后清空该实例旧工作区覆盖，强制按新宿主允许工作区边界重新校验。
+        await sql
+          .unsafe(
+            "UPDATE chisabot_user_bot_core_overrides SET workspace_root = NULL, updated_at = now() WHERE owner_user_id = $1 AND core_target = $2",
+            [c.var.actor.id, `instance:${id}`],
+          )
+          .catch(() => {});
+        if (isEnvironmentOnline(updated.environmentId)) {
+          const probed = await probeInstance(c.var.actor.id, updated.id).catch(
+            () => updated,
+          );
+          return c.json({ instance: probed });
+        }
+      }
       return c.json({ instance: updated });
     };
 
@@ -5310,16 +8474,89 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
       });
     });
 
+    async function buildBotGrantsResponse(
+      actor: { id: string; role: ChisaBotRole },
+      botId: string,
+      savedGrant?: BotAgentGrant,
+    ): Promise<{
+      grant: BotAgentGrant;
+      instances: AgentInstanceView[];
+      targets: BotSubagentCatalogItem[];
+    }> {
+      const [grant, allInstances] = await Promise.all([
+        savedGrant
+          ? Promise.resolve(savedGrant)
+          : instancesStore.getBotGrant(actor.id, botId),
+        instancesStore.listInstances(actor.id),
+      ]);
+      const visible = await visibleInstances(actor.id, allInstances);
+      const includeDisabledDsh = grant.instanceIds.includes(
+        BUILTIN_DSH_TARGET_ID,
+      );
+      let targets: BotSubagentCatalogItem[];
+      if (coreContext.listSubagentTargetsForBot) {
+        targets = await coreContext.listSubagentTargetsForBot(actor, botId, {
+          includeDisabledDsh,
+        });
+      } else {
+        const [dshHealth, dshSubagent, effectiveCore] = await Promise.all([
+          coreContext.getDshHealthPassive
+            ? coreContext.getDshHealthPassive(actor.id).catch(() => ({
+                status: "unavailable" as const,
+                nodeVersion: null,
+                nodeSupported: false,
+                runtimeEntryFound: false,
+                running: false,
+                checkedAt: null,
+              }))
+            : Promise.resolve<DshPassiveHealthView>({
+                status: "unavailable",
+                nodeVersion: null,
+                nodeSupported: false,
+                runtimeEntryFound: false,
+                running: false,
+                checkedAt: null,
+              }),
+          coreContext.getDshSubagentConfig
+            ? coreContext.getDshSubagentConfig().catch(() => ({
+                enabled: false,
+                exposeAsTool: true,
+                description: DEFAULT_DSH_SUBAGENT_DESCRIPTION,
+                maxDepth: 2,
+              }))
+            : Promise.resolve<DshSubagentConfig>({
+                enabled: false,
+                exposeAsTool: true,
+                description: DEFAULT_DSH_SUBAGENT_DESCRIPTION,
+                maxDepth: 2,
+              }),
+          coreContext.getEffectiveBotCanonicalTarget
+            ? coreContext
+                .getEffectiveBotCanonicalTarget(actor, botId)
+                .catch(() => null)
+            : Promise.resolve(null),
+        ]);
+        targets = buildSubagentTargetsCatalog({
+          dshHealth,
+          dshSubagent,
+          instances: visible,
+          effectiveBotCanonicalTarget: effectiveCore,
+          includeDisabledDsh,
+        });
+      }
+      return {
+        grant,
+        instances: visible.map((inst) => ({
+          ...inst,
+          probe: sanitizePublicAgentProbe(inst.probe, inst.driver),
+        })),
+        targets,
+      };
+    }
+
     app.get("/bots/:botId/grants", async (c) => {
       const botId = c.req.param("botId");
-      const [grant, instances] = await Promise.all([
-        instancesStore.getBotGrant(c.var.actor.id, botId),
-        instancesStore.listInstances(c.var.actor.id),
-      ]);
-      return c.json({
-        grant,
-        instances: await visibleInstances(c.var.actor.id, instances),
-      });
+      return c.json(await buildBotGrantsResponse(c.var.actor, botId));
     });
 
     app.put("/bots/:botId/grants", async (c) => {
@@ -5344,7 +8581,7 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
         botId,
         patch,
       );
-      return c.json({ grant });
+      return c.json(await buildBotGrantsResponse(c.var.actor, botId, grant));
     });
 
     app.get("/devices/:id", async (c) => {
@@ -5407,6 +8644,8 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
         answers: body.answers,
         mode: body.mode ?? "async",
         waitTimeoutMs: body.waitTimeoutMs,
+        callerParentRunId: null,
+        callerParentTaskId: null,
       });
       return c.json(outcome);
     });
@@ -5417,6 +8656,8 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
             z.string(),
             z.union([z.array(z.string()), z.string()]),
           ),
+          requestId: z.string().min(1).max(200),
+          attempt: z.number().int().min(1).max(1000),
         })
         .strict()
         .parse(await c.req.json());
@@ -5424,6 +8665,10 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
         c.var.actor.id,
         c.req.param("id"),
         body.answers,
+        {
+          requestId: body.requestId,
+          attempt: body.attempt,
+        },
       );
       return c.json({ task });
     });
@@ -5448,10 +8693,17 @@ export function createLocalAgentService(options: LocalAgentServiceOptions) {
     recover,
     extension,
     instances: instancesStore,
+    attachCoreContext,
+    createCoreAgentsBridge,
     settingsFor,
     saveSettings,
+    authorizeDefaultWorkspace,
     start,
     runSubagent,
+    dispatchCoreAttempt,
+    stopAttempt,
+    subscribeTaskEvents,
+    stopChildrenForParentRun,
     continueTask,
     answerPendingInput,
     waitForStatusChange,

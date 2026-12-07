@@ -2016,7 +2016,9 @@ function ensureLocalServerManager() {
     execPath: process.execPath,
     fetchImpl: loopbackFetch,
     preferredPort: config.peek().localServer?.preferredPort || 18431,
-    getMasterKey: () => config.getOrCreateLocalMasterKey(),
+    legacyMasterKeyProvider: () => config.inspectLegacyLocalMasterKey(),
+    onLegacyMasterKeyMigrated: (migratedKey) =>
+      config.clearLegacyLocalMasterKeyAsync({ expectedKey: migratedKey }),
     onStatusChange: (status) => {
       refreshEgressPolicy();
       sendLocalStatus(status);

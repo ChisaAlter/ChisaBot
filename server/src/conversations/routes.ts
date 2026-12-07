@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { AbstractAgent, BaseEvent } from "@ag-ui/client";
 import { RunAgentInputSchema } from "@ag-ui/core/schemas";
 import { Hono } from "hono";
@@ -8,6 +9,7 @@ import {
 } from "../../../shared/connect-snapshot";
 import { ToolOutcomeResolutionSchema } from "../../../shared/conversations";
 import type { ActorAgentResolver } from "../agents/agent-resolver";
+import { AgentCoreError } from "../agents/core-engine-service";
 import {
   type HeadlessTool,
   HeadlessToolsMiddleware,
@@ -162,7 +164,26 @@ export function createConversationRoutes(options: {
   prepareAgent?: (
     actorId: string,
     agent: import("@ag-ui/client").AbstractAgent,
+    input?: import("@ag-ui/client").RunAgentInput,
   ) => Promise<void>;
+  prepareAdmissionPin?: (input: {
+    actorId: string;
+    agentId: string;
+    agent: import("@ag-ui/client").AbstractAgent;
+    threadId: string;
+    runId: string;
+  }) => Promise<unknown>;
+  commitAdmissionPin?: (
+    prepared: unknown,
+    tx: { unsafe: <T = unknown[]>(sql: string, params?: unknown[]) => Promise<T> },
+  ) => Promise<void>;
+  pinOnAdmission?: (input: {
+    actorId: string;
+    agentId: string;
+    agent: import("@ag-ui/client").AbstractAgent;
+    runInput: import("@ag-ui/client").RunAgentInput;
+  }) => Promise<void>;
+  cancelUnacceptedPin?: (runId: string) => Promise<void>;
   overrideAgent?: (
     actorId: string,
     botId: string,
@@ -250,15 +271,20 @@ export function createConversationRoutes(options: {
       ? await options.overrideAgent(actor.id, agentId, input)
       : null;
     const agent = customAgent ?? baseAgent;
-    if (options.prepareAgent && !customAgent) {
-      const messageId = input.messages.findLast(
-        (message) => message.role === "user",
-      )?.id;
-      const accepted = messageId
+    const messageId = input.messages.findLast(
+      (message) => message.role === "user",
+    )?.id;
+    const accepted =
+      !customAgent &&
+      messageId &&
+      (options.prepareAgent ||
+        options.prepareAdmissionPin ||
+        options.pinOnAdmission)
         ? await backend.commands.get(actor.id, input.threadId, messageId)
         : undefined;
+    if (options.prepareAgent && !customAgent) {
       // A retry of an accepted command keeps its receipt even if provisioning later changes.
-      if (!accepted) await options.prepareAgent(actor.id, agent);
+      if (!accepted) await options.prepareAgent(actor.id, agent, input);
     }
     const ensured = getVerifiedConversationContext(request)?.ensuredThread;
     if (
@@ -272,7 +298,55 @@ export function createConversationRoutes(options: {
         agentId,
       });
     }
-    const admission = await backend.commands.accept(actor.id, agentId, input);
+    // 入队即固定执行核心：先在事务外以服务端唯一 runId 预解析核心目标与快照，
+    // 再于 commands.accept() 同一数据库事务内与命令记录原子落库，杜绝 runId 错位或无绑定命令。
+    let admission: Awaited<ReturnType<typeof backend.commands.accept>>;
+    if (
+      !customAgent &&
+      !accepted &&
+      options.prepareAdmissionPin &&
+      options.commitAdmissionPin
+    ) {
+      const serverRunId = randomUUID();
+      const preparedPin = await options.prepareAdmissionPin({
+        actorId: actor.id,
+        agentId,
+        agent,
+        threadId: input.threadId,
+        runId: serverRunId,
+      });
+      const commitPin = options.commitAdmissionPin;
+      admission = await backend.commands.accept(
+        actor.id,
+        agentId,
+        input,
+        preparedPin
+          ? {
+              runId: serverRunId,
+              onAcceptedInTx: async (_record, tx) => {
+                await commitPin(preparedPin, tx);
+              },
+            }
+          : { runId: serverRunId },
+      );
+    } else if (!customAgent && !accepted && options.pinOnAdmission) {
+      const serverRunId = randomUUID();
+      const pinnedInput = { ...input, runId: serverRunId };
+      await options.pinOnAdmission({
+        actorId: actor.id,
+        agentId,
+        agent,
+        runInput: pinnedInput,
+      });
+      admission = await backend.commands.accept(actor.id, agentId, input, {
+        runId: serverRunId,
+      });
+      if (admission.alreadyAccepted && admission.record.run_id !== serverRunId) {
+        await options.cancelUnacceptedPin?.(serverRunId).catch(() => {});
+      }
+    } else {
+      admission = await backend.commands.accept(actor.id, agentId, input);
+    }
     const { record } = admission;
     if (!admission.alreadyAccepted) {
       // Subscribe independently of the response. Losing the admission HTTP reply cannot cancel it.
@@ -295,7 +369,21 @@ export function createConversationRoutes(options: {
     });
     if (typeof body.agentId !== "string" || !body.agentId)
       return context.json({ error: "Bot is required." }, 400);
-    const receipt = await admit(context.req.raw, body.agentId, input);
+    let receipt: Awaited<ReturnType<typeof admit>>;
+    try {
+      receipt = await admit(context.req.raw, body.agentId, input);
+    } catch (error) {
+      if (error instanceof AgentCoreError) {
+        return context.json(
+          {
+            error: error.message,
+            ...(error.code ? { code: error.code } : {}),
+          },
+          error.status,
+        );
+      }
+      throw error;
+    }
     const wantsStream = (context.req.header("accept") ?? "").includes(
       "text/event-stream",
     );
@@ -369,6 +457,8 @@ export function createConversationRoutes(options: {
             initiator: { kind: "person" },
           })
         : undefined;
+      let continuationRunId: string | undefined;
+      let preparedContinuationPin: unknown;
       if (agent) {
         await assertConversationAdmissionOpenAsync({ ttlMs: 0 });
         await options.checkQuota?.({
@@ -376,15 +466,53 @@ export function createConversationRoutes(options: {
           isAdmin: actor.role === "admin",
         });
         await options.prepareAgent?.(actor.id, agent);
+        if (options.prepareAdmissionPin && options.commitAdmissionPin) {
+          continuationRunId = randomUUID();
+          try {
+            preparedContinuationPin = await options.prepareAdmissionPin({
+              actorId: actor.id,
+              agentId: thread.agentId,
+              agent,
+              threadId,
+              runId: continuationRunId,
+            });
+          } catch (error) {
+            if (error instanceof AgentCoreError) {
+              return context.json(
+                {
+                  error: error.message,
+                  ...(error.code ? { code: error.code } : {}),
+                },
+                error.status,
+              );
+            }
+            throw error;
+          }
+        }
       }
+      const commitPin = options.commitAdmissionPin;
       const { record, alreadyAccepted } =
         await options.toolOperations.resolveOutcome(
           actor.id,
           threadId,
           context.req.param("operationId"),
           parsed.data,
+          continuationRunId
+            ? {
+                runId: continuationRunId,
+                ...(preparedContinuationPin && commitPin
+                  ? {
+                      onAcceptedInTx: async (_rec, tx) => {
+                        await commitPin(preparedContinuationPin, tx);
+                      },
+                    }
+                  : {}),
+              }
+            : undefined,
         );
-      if (record && agent && !alreadyAccepted) await dispatch(record, agent);
+      if (record && agent && !alreadyAccepted) {
+        await dispatch(record, agent);
+      }
       return context.json({
         resolved: true,
         continued: Boolean(record),
@@ -466,7 +594,21 @@ export function createConversationRoutes(options: {
   routes.post("/api/conversations/agent/:agentId/run", async (context) => {
     const input = RunAgentInputSchema.parse(await readJsonBody(context));
     const agentId = context.req.param("agentId");
-    const receipt = await admit(context.req.raw, agentId, input);
+    let receipt: Awaited<ReturnType<typeof admit>>;
+    try {
+      receipt = await admit(context.req.raw, agentId, input);
+    } catch (error) {
+      if (error instanceof AgentCoreError) {
+        return context.json(
+          {
+            error: error.message,
+            ...(error.code ? { code: error.code } : {}),
+          },
+          error.status,
+        );
+      }
+      throw error;
+    }
     return eventStream(
       new Observable<BaseEvent>((observer) => {
         const subscription = backend.runner

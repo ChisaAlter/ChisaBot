@@ -444,15 +444,53 @@ export type AgentInstanceView = {
   name: string;
   description: string;
   enabled: boolean;
+  /** 是否允许该实例作为 Bot 核心执行引擎（默认 false，需显式开启）。 */
+  allowAsCore?: boolean;
+  /** 是否允许该实例作为可派任务子代理（默认 true，向后兼容存量实例）。 */
+  allowAsSubagent?: boolean;
   exposeAsTool: boolean;
   toolName: string;
   isDefaultSeed: boolean;
   sortOrder: number;
+  /** 绑定到该实例作为核心的可见 Bot 数量（可选附加）。 */
+  boundBotCount?: number;
   config: AgentDriverConfig;
   envVars: AgentEnvVarView[];
   probe: AgentProbeState | null;
   createdAt: string;
   updatedAt: string;
+};
+
+export function instanceAllowsCore(
+  inst: Pick<AgentInstanceView, "allowAsCore">,
+): boolean {
+  return inst.allowAsCore === true;
+}
+
+export function instanceAllowsSubagent(
+  inst: Pick<AgentInstanceView, "allowAsSubagent">,
+): boolean {
+  return inst.allowAsSubagent !== false;
+}
+
+/** 统一子代理目录条目（包含虚拟内置子代理 `builtin:dsh` 与用户实例）。 */
+export type BotSubagentCatalogItem = {
+  id: string;
+  slug: string;
+  kind: "native" | "instance";
+  driver: "dsh" | AgentDriverKind;
+  name: string;
+  description: string;
+  environmentId: string;
+  environmentName: string;
+  environmentOnline: boolean;
+  enabled: boolean;
+  exposeAsTool: boolean;
+  toolName: string;
+  version: string | null;
+  /** 若该目标同时是当前 Bot 的生效核心，UI 展示防自循环提示且运行时自动拒绝自委派。 */
+  isCurrentBotCore: boolean;
+  probe?: AgentProbeState | null;
 };
 
 export type AgentEnvironmentSummary = {
@@ -627,17 +665,9 @@ export const AGENT_PROVIDER_PRESETS: readonly AgentProviderPreset[] = [
     description: "运行自定义脚本或第三方 CLI 智能体。",
     config: { stdinPrompt: true, outputFormat: "text", extraArgs: [] },
   },
-  {
-    key: "builtin",
-    name: "ChisaBot 内置代理",
-    slug: "builtin",
-    driver: "builtin",
-    vendor: "ChisaBot",
-    description:
-      "无需额外安装外部 CLI，直接使用 ChisaBot 内置文件与命令循环完成任务。",
-    config: {},
-  },
 ];
+
+const RESERVED_TOOL_SLUGS = new Set(["dsh", "builtin", "classic"]);
 
 /** 规范化实例唯一标识 slug（仅保留小写字母、数字与连字符，首尾无连字符）。 */
 export function normalizeInstanceSlug(raw: string, fallback = "agent"): string {
@@ -652,10 +682,17 @@ export function normalizeInstanceSlug(raw: string, fallback = "agent"): string {
   return cleaned || fallback;
 }
 
-/** 将实例 slug 转为合法的 LLM 工具函数名（agent_<slug>）。 */
+/**
+ * 将实例 slug 转为合法的 LLM 工具函数名（`agent_<slug>`）。
+ * 对历史遗留冲突 slug（`dsh` / `builtin` / `classic`）自动隔离至 `agent_inst_<slug>`，
+ * 绝不生成伪 `agent_builtin` 或劫持 `builtin:dsh` 的 `agent_dsh`。
+ */
 export function agentToolName(slug: string): string {
   const safe = normalizeInstanceSlug(slug)
     .replace(/-/g, "_")
     .replace(/[^a-z0-9_]/g, "");
-  return `agent_${safe || "instance"}`;
+  if (!safe || RESERVED_TOOL_SLUGS.has(safe)) {
+    return `agent_inst_${safe || "instance"}`;
+  }
+  return `agent_${safe}`;
 }

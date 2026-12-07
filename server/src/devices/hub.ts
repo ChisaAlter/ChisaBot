@@ -20,6 +20,7 @@ import {
 import { compareSemver } from "../../../shared/system-update";
 import { getHarnessFlags } from "../admin/harness-settings";
 import { redactText } from "../computer/activity-redact";
+import { defaultRuntimeEnvironment } from "../config";
 import { TOOL_STOPPED_ZH } from "../confirmations/context";
 import {
   createDesktopSnapshotStore,
@@ -330,8 +331,18 @@ export function createDeviceHub(options: {
   resolveDeviceScopes?: (record: DeviceRecord) => readonly string[];
   /** 可选：浏览器伴侣扩展状态同步与生命周期回调。 */
   companionHooks?: DeviceCompanionHooks;
+  /** 可选：桌面本地模式标记。开启时禁止借 `hello.suggestedRoots` 静默写入桌面/文档/下载目录。 */
+  desktopLocal?: boolean;
+  /** 可选：测试注入环境变量（默认 `defaultRuntimeEnvironment()`）。 */
+  environment?: Record<string, string | undefined>;
 }) {
   const { store } = options;
+  const env = options.environment ?? defaultRuntimeEnvironment();
+  const isDesktopLocal =
+    options.desktopLocal ??
+    ["1", "true"].includes(
+      (env.CHISABOT_DESKTOP_LOCAL ?? "").trim().toLowerCase(),
+    );
   const now = options.now ?? Date.now;
   const approvalTtlMs = options.approvalTtlMs ?? 120_000;
   const defaultTimeoutMs = options.defaultTimeoutMs ?? 60_000;
@@ -806,7 +817,14 @@ export function createDeviceHub(options: {
                 arch: facts.arch,
               });
               // PC 0.1.7 起带上默认文件夹（桌面 / 文档 / 下载）；浏览器扩展没有本机文件夹概念。
-              if (!isExt && Array.isArray(suggestedRoots) && store.seedRoots)
+              // desktop-local 模式下禁止静默写入 suggestedRoots，保持新初始化设备 allowedRoots = []，
+              // 同时完整保留用户此前已显式批准的工作区目录（零静默扩权）。
+              if (
+                !isExt &&
+                !isDesktopLocal &&
+                Array.isArray(suggestedRoots) &&
+                store.seedRoots
+              )
                 await store
                   .seedRoots(record.id, suggestedRoots)
                   .catch(() => false);

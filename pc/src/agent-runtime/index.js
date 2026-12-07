@@ -613,9 +613,7 @@ function createAgentRuntime(options) {
         clearTimeout(timer);
         map.delete(reqId);
         reject(
-          signal?.reason instanceof Error
-            ? signal.reason
-            : new Error("已停止"),
+          signal?.reason instanceof Error ? signal.reason : new Error("已停止"),
         );
       };
       if (signal) signal.addEventListener("abort", onAbort, { once: true });
@@ -693,7 +691,11 @@ function createAgentRuntime(options) {
           })
         : null;
     let resolvedModel = cfg.model;
-    if (name === "codex" && codexPlan?.baseUrl && !String(cfg.model || "").trim()) {
+    if (
+      name === "codex" &&
+      codexPlan?.baseUrl &&
+      !String(cfg.model || "").trim()
+    ) {
       const discovered = await resolveCodexModel({
         baseUrl: codexPlan.baseUrl,
         model: cfg.model,
@@ -771,6 +773,47 @@ function createAgentRuntime(options) {
         FORCE_COLOR: "0",
       };
     }
+    // CLI 启动参数/stdin 在拉起进程瞬间即携带 prompt，无法事后凭 stderr 正则证明 prompt 未提交。
+    // 仅在调用方提供了确定性的启动前预检钩子且明确判定未提交前失败时，才允许返回 promptSubmitted: false。
+    if (
+      ctx.strictResume === true &&
+      ctx.resumeSessionId &&
+      typeof ctx.preflightResume === "function"
+    ) {
+      const preflight = await ctx.preflightResume({
+        driver: name,
+        sessionId: ctx.resumeSessionId,
+        workdir: prep.workdir,
+        env: mergedEnv,
+      });
+      if (preflight && preflight.ok === false) {
+        const reason =
+          typeof preflight.reason === "string" && preflight.reason.trim()
+            ? preflight.reason.trim()
+            : "CLI 会话启动前预检未通过";
+        const payload = {
+          type: "session_resume_failed",
+          sessionId: ctx.resumeSessionId,
+          promptSubmitted: false,
+          reason,
+        };
+        emit(
+          "session_resume_failed",
+          JSON.stringify(payload),
+          "会话续接失败",
+          payload,
+        );
+        return {
+          exitCode: 1,
+          summary: "",
+          isError: true,
+          resumeFailed: true,
+          promptSubmitted: false,
+          stderrTail: reason,
+          sessionId: null,
+        };
+      }
+    }
     return new Promise((resolve, reject) => {
       let child;
       try {
@@ -788,6 +831,16 @@ function createAgentRuntime(options) {
       }
       const taskState = tasks.get(message.taskId);
       if (taskState) taskState.child = child;
+      let spawned = Boolean(child.pid);
+      if (spawned) {
+        ctx.onPromptSubmitted?.();
+      }
+      child.once("spawn", () => {
+        if (!spawned) {
+          spawned = true;
+          ctx.onPromptSubmitted?.();
+        }
+      });
       child.stdin?.on("error", () => {});
       if (command.stdin !== null && command.stdin !== undefined) {
         try {
@@ -826,10 +879,13 @@ function createAgentRuntime(options) {
         stdout.end();
         stderr.end();
         const result = command.parser.result();
+        const isError = result.isError || (code !== 0 && code !== null);
+        // 进程一旦携带 prompt 启动，CLI 路径不再猜测未提交；一律诚实标记 promptSubmitted: true。
         resolve({
           exitCode: code,
           summary: result.summary,
-          isError: result.isError || (code !== 0 && code !== null),
+          isError,
+          promptSubmitted: true,
           stderrTail,
           sessionId: result.sessionId || ctx.resumeSessionId || null,
         });
@@ -849,7 +905,8 @@ function createAgentRuntime(options) {
         ++lines > MAX_LINES &&
         kind !== "tool" &&
         kind !== "approval" &&
-        kind !== "question"
+        kind !== "question" &&
+        kind !== "session_resume_failed"
       )
         return;
       const value = String(text);
@@ -871,6 +928,10 @@ function createAgentRuntime(options) {
     let reusedPrep = Boolean(prep);
     let bridge = null;
     let started = false;
+    let promptSubmittedState;
+    const markPromptSubmitted = () => {
+      promptSubmittedState = true;
+    };
     try {
       const validatedInputSessionId =
         message.sessionId !== undefined && message.sessionId !== null
@@ -1148,12 +1209,7 @@ function createAgentRuntime(options) {
         if (driver === "antigravity") {
           lookupEnv = sanitizeAntigravityEnv(lookupEnv, cfg.fixProxy !== false);
         }
-        const resolved = resolveAcpCommand(
-          driver,
-          cfg,
-          lookupEnv,
-          agyInstance,
-        );
+        const resolved = resolveAcpCommand(driver, cfg, lookupEnv, agyInstance);
         const sessionEnv =
           driver === "antigravity" && resolved.isolation
             ? resolved.isolation.env
@@ -1184,11 +1240,13 @@ function createAgentRuntime(options) {
             authMethodId: cfg.authMethodId || null,
             mcpServers: bridge ? bridge.acpMcpServers : [],
             resumeSessionId,
+            strictResume: message.strictResume === true,
             timeoutMs: message.timeoutMs,
             signal: controller.signal,
             approve: approveStep,
             askUser,
             emit,
+            onPromptSubmitted: markPromptSubmitted,
           });
         } else {
           result = await runCli(message, prep, emit, controller, {
@@ -1197,8 +1255,10 @@ function createAgentRuntime(options) {
             env: mergedCustomEnv,
             bridge,
             resumeSessionId,
+            strictResume: message.strictResume === true,
             instance: agyInstance,
             antigravityIsolation: resolved.isolation || null,
+            onPromptSubmitted: markPromptSubmitted,
           });
         }
       } else {
@@ -1208,7 +1268,9 @@ function createAgentRuntime(options) {
           env: mergedCustomEnv,
           bridge,
           resumeSessionId,
+          strictResume: message.strictResume === true,
           codexGateway: codexGatewayPlan,
+          onPromptSubmitted: markPromptSubmitted,
         });
       }
       if (controller.signal.aborted)
@@ -1218,14 +1280,17 @@ function createAgentRuntime(options) {
       emit("status", "正在统计改动", "正在统计改动");
       const diff = await sandbox.diff(prep).catch(() => null);
       if (diff?.pending && diff.files.length) rememberPrepared(taskId, prep);
-      const finalSessionId = isBuiltin
-        ? normalizeResumeSessionId(result.sessionId) || startedSessionId
-        : supportsExternalResume
-          ? normalizeExternalSessionId(result.sessionId, taskId) ||
-            normalizeExternalSessionId(resumeSessionId, taskId) ||
-            null
-          : null;
-      const continuable = isBuiltin || Boolean(finalSessionId);
+      const finalSessionId = result.resumeFailed
+        ? null
+        : isBuiltin
+          ? normalizeResumeSessionId(result.sessionId) || startedSessionId
+          : supportsExternalResume
+            ? normalizeExternalSessionId(result.sessionId, taskId) ||
+              normalizeExternalSessionId(resumeSessionId, taskId) ||
+              null
+            : null;
+      const continuable =
+        !result.resumeFailed && (isBuiltin || Boolean(finalSessionId));
       if (continuable) {
         sessions.set(taskId, {
           prep,
@@ -1240,6 +1305,10 @@ function createAgentRuntime(options) {
           await prep.cleanup().catch(() => {});
         }
       }
+      const finalPromptSubmitted =
+        typeof result.promptSubmitted === "boolean"
+          ? result.promptSubmitted
+          : promptSubmittedState;
       out({
         type: "agent_done",
         taskId,
@@ -1249,6 +1318,10 @@ function createAgentRuntime(options) {
         diff,
         sessionId: finalSessionId,
         continuable,
+        ...(result.resumeFailed === true ? { resumeFailed: true } : {}),
+        ...(typeof finalPromptSubmitted === "boolean"
+          ? { promptSubmitted: finalPromptSubmitted }
+          : {}),
         ...(result.isError
           ? {
               error: (
@@ -1309,6 +1382,9 @@ function createAgentRuntime(options) {
         stopped,
         sessionId: fallbackSessionId,
         continuable,
+        ...(typeof promptSubmittedState === "boolean"
+          ? { promptSubmitted: promptSubmittedState }
+          : {}),
       });
     } finally {
       if (bridge) await bridge.close().catch(() => {});

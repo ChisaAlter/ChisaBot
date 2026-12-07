@@ -13,6 +13,7 @@ import {
   prunePriorTurnPreambles,
   prunePriorTurnPreamblesWithStats,
 } from "../src/agents/preamble-prune";
+import { markUntrusted } from "../src/untrusted-content";
 
 function call(id: string, name: string, args = "{}") {
   return {
@@ -260,7 +261,14 @@ describe("CB-028 preamble-prune (server AG-UI boundary)", () => {
     expect(contextJson).toContain(finalText);
     expect(parsed.messages[1]?.content).toBe("");
     expect(parsed.messages[1]?.toolCalls).toEqual([
-      { id: "git-1", name: "shell_exec", args: '{"cmd":"git log -n 5"}' },
+      {
+        id: "git-1",
+        name: "shell_exec",
+        args: markUntrusted(
+          '{"cmd":"git log -n 5"}',
+          "prior assistant tool call",
+        ),
+      },
     ]);
     expect(parsed.messages[2]?.toolCallId).toBe("git-1");
 

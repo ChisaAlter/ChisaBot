@@ -19,6 +19,7 @@ import {
   type RunAssertion,
 } from "./agents/callback-token";
 import { computerAccessCheck } from "./agents/computer-access";
+import type { AgentCoreEngineService } from "./agents/core-engine-service";
 import {
   type BotLifecycleServices,
   createBotLifecycleRoutes,
@@ -133,6 +134,12 @@ import { createGithubResponsibilityRoutes } from "./responsibilities/github";
 import { createResponsibilityRoutes } from "./responsibilities/routes";
 import type { TriggerStore } from "./responsibilities/triggers";
 import type { ResponsibilityStore } from "./responsibilities/types";
+import {
+  createAgentCoreRoutes,
+  handleGetBotCore,
+  handlePutBotCore,
+  noStoreAgentCoreHeader,
+} from "./settings/agent-core-routes";
 import { createPrimaryAgentRoutes } from "./settings/primary-agent-routes";
 import type { PackageStatusReader } from "./tenant-package";
 import { threadMessagesDelta } from "./thread-messages-delta";
@@ -438,6 +445,7 @@ export function createApp(
     /** 从请求头解析当前会话用户 ID（用于 OAuth 回调防 Login CSRF，兼容 Better Auth 与网关签名身份）。 */
     resolveSessionUserId?: (headers: Headers) => Promise<string | null>;
     primaryAgentService?: PrimaryAgentService;
+    agentCoreService?: AgentCoreEngineService;
     quotaService?: QuotaService;
     demonstrationStore?: DemonstrationStore;
     dictation?: {
@@ -717,6 +725,15 @@ export function createApp(
         ? { managedAgentEndpoint: config.managedAgent.endpoint.toString() }
         : {}),
       ...(auditStore ? { auditStore } : {}),
+    }),
+  );
+  app.route(
+    "/api/settings/agent-core",
+    createAgentCoreRoutes({
+      requireUser,
+      ...(options.agentCoreService
+        ? { agentCoreService: options.agentCoreService }
+        : {}),
     }),
   );
 
@@ -1010,6 +1027,25 @@ export function createApp(
       return context.json({ error: "BOT 模型暂时无法读取，请稍后重试。" }, 503);
     }
   });
+
+  app.put(
+    "/api/agents/:agentId/core",
+    noStoreAgentCoreHeader,
+    requireUser,
+    bodyLimit({
+      maxSize: 4096,
+      onError: (context) =>
+        context.json({ error: "BOT 核心引擎请求过大。" }, 413),
+    }),
+    async (context) => handlePutBotCore(context, options.agentCoreService),
+  );
+
+  app.get(
+    "/api/agents/:agentId/core",
+    noStoreAgentCoreHeader,
+    requireUser,
+    async (context) => handleGetBotCore(context, options.agentCoreService),
+  );
 
   for (const [method, path, action] of [
     ["GET", "/api/admin/model-settings", "get"],
@@ -1548,6 +1584,20 @@ export function createApp(
         config.managedAgent?.endpoint?.toString(),
         // Deleting a Bot removes its private data and, when nothing shared still needs it, the Bot.
         coworker?.lifecycle?.purge,
+        // Batched lightweight Bot core summary for list/detail DTOs without N+1 queries.
+        (() => {
+          const coreService = options.agentCoreService;
+          return coreService
+            ? (
+                actor: Parameters<
+                  AgentCoreEngineService["summarizeBotsForActor"]
+                >[0],
+                bots: Parameters<
+                  AgentCoreEngineService["summarizeBotsForActor"]
+                >[1],
+              ) => coreService.summarizeBotsForActor(actor, bots)
+            : undefined;
+        })(),
       ),
     );
   }

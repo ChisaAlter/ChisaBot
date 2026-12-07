@@ -6,6 +6,10 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { useCallback } from "react";
+import {
+  agentCoreKeys,
+  broadcastAgentCoreChange,
+} from "@/lib/agent-core/queries";
 import { client } from "@/lib/client";
 import {
   type AcpRegistryEntry,
@@ -28,6 +32,9 @@ import {
   type AntigravityRuntimeStatus,
   type BotAgentGrant,
   type BotAgentGrantMode,
+  type BotSubagentCatalogItem,
+  instanceAllowsCore,
+  instanceAllowsSubagent,
   SERVER_ENVIRONMENT_ID,
 } from "../../../shared/agent-providers";
 import {
@@ -57,8 +64,15 @@ export type {
   AntigravityRuntimeStatus,
   BotAgentGrant,
   BotAgentGrantMode,
+  BotSubagentCatalogItem,
 };
-export { AGENT_DRIVER_SPECS, AGENT_PROVIDER_PRESETS, SERVER_ENVIRONMENT_ID };
+export {
+  AGENT_DRIVER_SPECS,
+  AGENT_PROVIDER_PRESETS,
+  instanceAllowsCore,
+  instanceAllowsSubagent,
+  SERVER_ENVIRONMENT_ID,
+};
 
 /**
  * 本地 agent 与智能体提供方（docs/local-agents.md；server/src/local-agents/service.ts）在界面上的数据：
@@ -211,13 +225,18 @@ export function useAnswerLocalTask(threadId: string | null | undefined) {
     async (
       taskId: string,
       answers: Record<string, string | string[]>,
+      meta: { requestId: string; attempt?: number },
     ): Promise<LocalAgentTaskView> => {
       const task = await client<LocalAgentTaskView>(
         `/api/local-agents/tasks/${encodeURIComponent(taskId)}/answer`,
         "task",
         {
           method: "POST",
-          body: { answers },
+          body: {
+            answers,
+            requestId: meta.requestId,
+            ...(meta.attempt !== undefined ? { attempt: meta.attempt } : {}),
+          },
           fallback: FALLBACK,
         },
       );
@@ -367,8 +386,9 @@ export type EnvironmentSettingsState = {
 export function agentEnvironmentsQueryOptions() {
   return queryOptions({
     queryKey: localAgentKeys.environments(),
-    queryFn: (): Promise<AgentEnvironmentSummary[]> =>
+    queryFn: ({ signal }): Promise<AgentEnvironmentSummary[]> =>
       client("/api/local-agents/environments", "environments", {
+        signal,
         fallback: PROVIDER_FALLBACK,
       }),
     staleTime: 5000,
@@ -382,11 +402,11 @@ export function useAgentEnvironments() {
 export function environmentSettingsQueryOptions(envId: string) {
   return queryOptions({
     queryKey: localAgentKeys.environmentSettings(envId),
-    queryFn: async (): Promise<EnvironmentSettingsState> =>
+    queryFn: async ({ signal }): Promise<EnvironmentSettingsState> =>
       (
         await client(
           `/api/local-agents/environments/${encodeURIComponent(envId)}/settings`,
-          { fallback: PROVIDER_FALLBACK },
+          { signal, fallback: PROVIDER_FALLBACK },
         )
       ).json(),
     staleTime: 3000,
@@ -421,14 +441,37 @@ export async function probeAllEnvironmentInstances(
   );
 }
 
+export type DefaultWorkspaceAuthorizationResult = {
+  ok: boolean;
+  workspaceRoot: string;
+  settings: DeviceAgentSettings;
+};
+
+/** 一键创建并显式授权 `<localDataDir>/workspaces/default` 受控工作区（desktop-local 零静默扩权引导）。 */
+export async function authorizeDefaultEnvironmentWorkspace(
+  envId: string,
+): Promise<DefaultWorkspaceAuthorizationResult> {
+  return (
+    await client(
+      `/api/local-agents/environments/${encodeURIComponent(envId)}/default-workspace`,
+      {
+        method: "POST",
+        body: {},
+        fallback: "无法授权默认沙箱工作区，请重试或手动添加目录。",
+      },
+    )
+  ).json();
+}
+
 export function agentInstancesQueryOptions(environmentId?: string) {
   const qs = environmentId
     ? `?environmentId=${encodeURIComponent(environmentId)}`
     : "";
   return queryOptions({
     queryKey: localAgentKeys.instances(environmentId),
-    queryFn: (): Promise<AgentInstanceView[]> =>
+    queryFn: ({ signal }): Promise<AgentInstanceView[]> =>
       client(`/api/local-agents/instances${qs}`, "instances", {
+        signal,
         fallback: PROVIDER_FALLBACK,
       }),
     staleTime: 4000,
@@ -446,16 +489,21 @@ export type CreateAgentInstanceInput = {
   slug?: string;
   description?: string;
   enabled?: boolean;
+  allowAsCore?: boolean;
+  allowAsSubagent?: boolean;
   exposeAsTool?: boolean;
   config?: AgentDriverConfig;
   envVars?: AgentEnvVarInput[];
 };
 
 export type UpdateAgentInstancePatch = {
+  environmentId?: string;
   name?: string;
   slug?: string;
   description?: string;
   enabled?: boolean;
+  allowAsCore?: boolean;
+  allowAsSubagent?: boolean;
   exposeAsTool?: boolean;
   sortOrder?: number;
   config?: AgentDriverConfig;
@@ -527,16 +575,17 @@ export function acpRegistryQueryOptions(query: string, refresh = false) {
 export type BotAgentGrantState = {
   grant: BotAgentGrant;
   instances: AgentInstanceView[];
+  targets?: BotSubagentCatalogItem[];
 };
 
 export function botAgentGrantQueryOptions(botId: string) {
   return queryOptions({
     queryKey: localAgentKeys.botGrant(botId),
-    queryFn: async (): Promise<BotAgentGrantState> =>
+    queryFn: async ({ signal }): Promise<BotAgentGrantState> =>
       (
         await client(
           `/api/local-agents/bots/${encodeURIComponent(botId)}/grants`,
-          { fallback: PROVIDER_FALLBACK },
+          { signal, fallback: PROVIDER_FALLBACK },
         )
       ).json(),
     staleTime: 4000,
@@ -550,24 +599,90 @@ export function useBotAgentGrant(botId: string | null | undefined) {
   });
 }
 
-export async function saveBotAgentGrant(
+export type SaveBotAgentGrantPatch = Partial<
+  Pick<
+    BotAgentGrant,
+    | "mode"
+    | "instanceIds"
+    | "exposeNamedTools"
+    | "allowNestedSubagents"
+    | "maxDepth"
+  >
+>;
+
+/** 保存 Bot 子代理授权，消费服务端返回的完整 `{ grant, instances, targets }` 并发布跨标签页同步。 */
+export async function saveBotAgentGrantState(
   botId: string,
-  patch: Partial<
-    Pick<
-      BotAgentGrant,
-      | "mode"
-      | "instanceIds"
-      | "exposeNamedTools"
-      | "allowNestedSubagents"
-      | "maxDepth"
-    >
-  >,
-): Promise<BotAgentGrant> {
-  return client<BotAgentGrant>(
+  patch: SaveBotAgentGrantPatch,
+): Promise<{
+  grant: BotAgentGrant;
+  instances?: AgentInstanceView[];
+  targets?: BotSubagentCatalogItem[];
+}> {
+  const response = await client(
     `/api/local-agents/bots/${encodeURIComponent(botId)}/grants`,
-    "grant",
     { method: "PUT", body: patch, fallback: PROVIDER_FALLBACK },
   );
+  const body = (await response.json().catch(() => null)) as {
+    grant?: BotAgentGrant;
+    instances?: AgentInstanceView[];
+    targets?: BotSubagentCatalogItem[];
+  } | null;
+  if (!body || typeof body !== "object" || !body.grant) {
+    throw new Error(PROVIDER_FALLBACK);
+  }
+  broadcastAgentCoreChange("grants", botId);
+  return {
+    grant: body.grant,
+    ...(Array.isArray(body.instances) ? { instances: body.instances } : {}),
+    ...(Array.isArray(body.targets) ? { targets: body.targets } : {}),
+  };
+}
+
+export async function saveBotAgentGrant(
+  botId: string,
+  patch: SaveBotAgentGrantPatch,
+): Promise<BotAgentGrant> {
+  const saved = await saveBotAgentGrantState(botId, patch);
+  return saved.grant;
+}
+
+export function saveBotAgentGrantMutationOptions(
+  queryClient: QueryClient,
+  botId: string,
+) {
+  return mutationOptions({
+    mutationFn: async (patch: SaveBotAgentGrantPatch) => {
+      await queryClient.cancelQueries({
+        queryKey: localAgentKeys.botGrant(botId),
+      });
+      const saved = await saveBotAgentGrantState(botId, patch);
+      await queryClient.cancelQueries({
+        queryKey: localAgentKeys.botGrant(botId),
+      });
+      queryClient.setQueryData<BotAgentGrantState>(
+        localAgentKeys.botGrant(botId),
+        (prev) => ({
+          grant: saved.grant,
+          instances: saved.instances ?? prev?.instances ?? [],
+          ...(saved.targets !== undefined
+            ? { targets: saved.targets }
+            : prev?.targets !== undefined
+              ? { targets: prev.targets }
+              : {}),
+        }),
+      );
+      return saved;
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({
+        queryKey: localAgentKeys.botGrant(botId),
+      });
+      void queryClient.invalidateQueries({
+        queryKey: agentCoreKeys.bot(botId),
+      });
+    },
+  });
 }
 
 export async function invalidateAgentProviderQueries(
@@ -578,6 +693,7 @@ export async function invalidateAgentProviderQueries(
     queryClient.invalidateQueries({ queryKey: localAgentKeys.instancesAll() }),
     queryClient.invalidateQueries({ queryKey: localAgentKeys.environments() }),
     queryClient.invalidateQueries({ queryKey: localAgentKeys.botGrantsAll() }),
+    queryClient.invalidateQueries({ queryKey: ["agent-core"] }),
     ...(environmentId
       ? [
           queryClient.invalidateQueries({

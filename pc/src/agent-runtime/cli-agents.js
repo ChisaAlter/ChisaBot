@@ -78,6 +78,7 @@ function describeToolUse(name, input) {
 function claudeParser() {
   let summary = "";
   let isError = false;
+  let errorMessage = "";
   let sessionId = null;
   return {
     line(raw, emit) {
@@ -115,6 +116,16 @@ function claudeParser() {
         summary = typeof event.result === "string" ? event.result : summary;
         isError =
           !!event.is_error || (event.subtype && event.subtype !== "success");
+        if (isError) {
+          const errFromArray = Array.isArray(event.errors)
+            ? event.errors.filter((e) => typeof e === "string").join("；")
+            : "";
+          errorMessage =
+            errFromArray ||
+            (typeof event.error === "string" ? event.error : "") ||
+            (typeof event.result === "string" ? event.result : "") ||
+            errorMessage;
+        }
         const cost =
           typeof event.total_cost_usd === "number"
             ? ` · 约 $${event.total_cost_usd.toFixed(3)}`
@@ -126,7 +137,12 @@ function claudeParser() {
       }
     },
     result() {
-      return { summary, isError, sessionId };
+      return {
+        summary,
+        isError,
+        sessionId,
+        ...(errorMessage ? { error: errorMessage } : {}),
+      };
     },
   };
 }
@@ -192,7 +208,12 @@ function codexParser() {
       }
     },
     result() {
-      return { summary, isError: !!failed && !summary, sessionId };
+      return {
+        summary,
+        isError: !!failed && !summary,
+        sessionId,
+        ...(failed ? { error: failed } : {}),
+      };
     },
   };
 }

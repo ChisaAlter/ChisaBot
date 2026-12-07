@@ -1,5 +1,8 @@
 import type { AbstractAgent } from "@ag-ui/client";
+import type { CanonicalTargetId } from "../../../shared/agent-core";
+import type { AgentCoreStore } from "../agents/core-store";
 import type { AuditInitiator } from "../audit";
+import { isCoreRoutedAgent } from "../conversation-runtime";
 import { reasonWithoutStatement } from "../db/query-failure";
 import type { LocalConversationBackend } from "../local-conversations";
 import { isGroupChatProps } from "../memory/tools";
@@ -17,7 +20,7 @@ const recoveryFailures = new Map<string, number>();
 /** 15s 一轮的 sweep 连续失败约 5 分钟后按 interrupted 收尾。 */
 const RECOVERY_FAILURE_LIMIT = 20;
 
-type PendingRunRecord = {
+export type PendingRunRecord = {
   thread_id: string;
   run_id: string;
   owner_user_id: string;
@@ -28,7 +31,9 @@ type PendingRunRecord = {
 /** Recover execution owners first; queued sends may only start after their predecessors settle. */
 export async function recoverConversations(options: {
   backend: LocalConversationBackend;
-  journal: DshRunJournal;
+  journal?: DshRunJournal;
+  /** 按 runId 固定的核心绑定存储；恢复阶段优先遵循入队时的固定核心，不受全局配置变更影响。 */
+  coreStore?: Pick<AgentCoreStore, "getRunBinding" | "transitionRunState">;
   /** run 被按 interrupted 收尾时，把还在 dispatching 的操作落 outcome_unknown。 */
   settleInterrupted?: (record: PendingRunRecord) => Promise<void>;
   buildAgentFor(input: {
@@ -37,11 +42,15 @@ export async function recoverConversations(options: {
     initiator: AuditInitiator;
     /** 恢复群聊回合时保持私密记忆隔离。 */
     isGroupChat?: boolean;
+    /** 固定执行核心恢复提示（可选）。 */
+    runId?: string;
+    threadId?: string;
+    pinnedTarget?: CanonicalTargetId;
   }): Promise<AbstractAgent>;
 }) {
   const { backend } = options;
   await backend.commands.reconcile();
-  const pending = await options.journal.pending();
+  const pending = options.journal ? await options.journal.pending() : [];
   const occupied = new Set(pending.map((record) => record.thread_id));
   const pendingIds = new Set(pending.map((record) => record.run_id));
   for (const runId of recoveryFailures.keys())
@@ -65,8 +74,20 @@ export async function recoverConversations(options: {
     }
     recoveryFailures.delete(record.run_id);
     await options.journal
-      .status(record.thread_id, record.run_id, "interrupted")
+      ?.status(record.thread_id, record.run_id, "interrupted")
       .catch(() => {});
+    const failedPin = await options.coreStore
+      ?.getRunBinding(record.run_id)
+      .catch(() => null);
+    if (failedPin) {
+      await options.coreStore
+        ?.transitionRunState({
+          runId: record.run_id,
+          attempt: failedPin.attempt,
+          nextState: "failed",
+        })
+        .catch(() => {});
+    }
     await options.settleInterrupted?.(record).catch(() => {});
     if (!backend.control.isActive(record.thread_id)) {
       await backend.client
@@ -77,17 +98,35 @@ export async function recoverConversations(options: {
         .catch(() => {});
     }
   };
-  const start = async (record: PendingRunRecord, initiator: AuditInitiator) => {
+  const start = async (
+    record: PendingRunRecord,
+    initiator: AuditInitiator,
+    chatSurface = false,
+    fallbackPinnedTarget?: CanonicalTargetId,
+  ) => {
     if (backend.control.isActive(record.thread_id)) return;
     try {
+      const pinned = await options.coreStore
+        ?.getRunBinding(record.run_id)
+        .catch(() => null);
+      const effectivePinnedTarget =
+        pinned?.canonicalTarget ?? fallbackPinnedTarget;
       const agent = await options.buildAgentFor({
         ownerUserId: record.owner_user_id,
         agentId: record.bot_id,
         initiator,
+        runId: record.run_id,
+        threadId: record.thread_id,
+        ...(effectivePinnedTarget
+          ? { pinnedTarget: effectivePinnedTarget }
+          : {}),
         ...(isGroupChatProps(record.input?.forwardedProps)
           ? { isGroupChat: true }
           : {}),
       });
+      if (chatSurface && isCoreRoutedAgent(agent)) {
+        agent.enableChatSurfaceTools();
+      }
       backend.runner
         .run({
           threadId: record.thread_id,
@@ -105,20 +144,31 @@ export async function recoverConversations(options: {
       await fail(record, "conversation-recovery-pending", error);
     }
   };
-  for (const record of pending) await start(record, record.initiator);
+  for (const record of pending) {
+    await start(record, record.initiator, false, "native:dsh");
+  }
   if (await conversationAdmissionClosedAsync({ ttlMs: 0 })) return;
   for (const record of await backend.capacity.queued()) {
     if (occupied.has(record.thread_id)) continue;
     const saved = record.execution;
     try {
+      const pinned = await options.coreStore
+        ?.getRunBinding(record.run_id)
+        .catch(() => null);
       const agent = await options.buildAgentFor({
         ownerUserId: record.owner_user_id,
         agentId: record.bot_id,
         initiator: saved.initiator,
+        runId: record.run_id,
+        threadId: record.thread_id,
+        ...(pinned ? { pinnedTarget: pinned.canonicalTarget } : {}),
         ...(isGroupChatProps(saved.input?.forwardedProps)
           ? { isGroupChat: true }
           : {}),
       });
+      if (saved.initiator.kind === "person" && isCoreRoutedAgent(agent)) {
+        agent.enableChatSurfaceTools();
+      }
       backend.runner
         .run({
           threadId: record.thread_id,
@@ -151,6 +201,6 @@ export async function recoverConversations(options: {
   }
   for (const command of await backend.commands.pending()) {
     if (!occupied.has(command.thread_id))
-      await start(command, { kind: "person" });
+      await start(command, { kind: "person" }, true);
   }
 }

@@ -456,6 +456,8 @@ export type LocalAgentQuestion = {
 
 export type LocalAgentPendingInput = {
   reqId: string;
+  /** 追问对应的活动代次（核心任务为 `core_attempt`，子代理任务为 `turn_count`），提交答复时原样回传校验。 */
+  attempt?: number;
   questions: LocalAgentQuestion[];
   askedAt: string;
 };

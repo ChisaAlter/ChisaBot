@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { Message, RunAgentInput } from "@ag-ui/client";
+import type { PreparedAdmissionPin } from "../agents/core-engine-service";
 import type { AuditInitiator } from "../audit";
 import type { Database } from "../db/client";
 
@@ -79,6 +80,35 @@ export function executionClass(
 }
 
 type Sql = Pick<Database["$client"], "unsafe">;
+
+export type ExecutionCapacityCorePinner = {
+  prepareForThread: (input: {
+    threadId: string;
+    runId: string;
+    ownerUserId: string;
+    botId: string;
+  }) => Promise<PreparedAdmissionPin | null>;
+  commitInTx: (
+    prepared: PreparedAdmissionPin,
+    tx: Sql,
+  ) => Promise<unknown>;
+  cancelRunPin?: (runId: string, tx: Sql) => Promise<void>;
+};
+
+let processCapacityCorePinner: ExecutionCapacityCorePinner | null = null;
+
+/** 注册进程级入队核心固定器，使所有 `capacity_wait` 入队与核心绑定在同一事务落库。 */
+export function setExecutionCapacityCorePinner(
+  pinner: ExecutionCapacityCorePinner | null,
+): void {
+  processCapacityCorePinner = pinner;
+}
+
+/** 读取当前进程级入队核心固定器（供 shutdown 按引用安全清理）。 */
+export function currentExecutionCapacityCorePinner(): ExecutionCapacityCorePinner | null {
+  return processCapacityCorePinner;
+}
+
 /** Shared by thread admission and device-agent dispatch; held only during the atomic claim. */
 export async function lockBackgroundAccount(tx: Sql, owner: string) {
   await tx.unsafe(
@@ -117,8 +147,15 @@ export async function backgroundCount(tx: Sql, owner: string): Promise<number> {
   return row?.count ?? 0;
 }
 
-export function createExecutionCapacity(database: Database) {
+export function createExecutionCapacity(
+  database: Database,
+  options?: { corePinner?: ExecutionCapacityCorePinner | null },
+) {
   const sql = database.$client;
+  const resolvePinner = () =>
+    options?.corePinner !== undefined
+      ? options.corePinner
+      : processCapacityCorePinner;
   return {
     async queued() {
       return sql.unsafe<
@@ -133,16 +170,39 @@ export function createExecutionCapacity(database: Database) {
         FROM chisabot_local_runs r JOIN chisabot_local_threads t ON t.id=r.thread_id WHERE r.status='capacity_wait' ORDER BY r.created_at`);
     },
     async enqueue(threadId: string, runId: string, execution: QueuedExecution) {
-      const [row] = await sql.unsafe<{ status: string }[]>(
-        `INSERT INTO chisabot_local_runs(thread_id,run_id,status,execution)
-        VALUES($1,$2,'capacity_wait',$3::text::jsonb) ON CONFLICT(thread_id,run_id) DO UPDATE SET execution=chisabot_local_runs.execution
-        WHERE chisabot_local_runs.status='capacity_wait' AND chisabot_local_runs.execution=$3::text::jsonb RETURNING status`,
-        [threadId, runId, JSON.stringify(execution)],
-      );
-      if (!row)
-        throw new Error(
-          "This execution was already admitted or stopped; it cannot be queued again.",
+      const pinner = resolvePinner();
+      let preparedPin: PreparedAdmissionPin | null = null;
+      if (pinner) {
+        const [thread] = await sql.unsafe<
+          { owner_user_id: string; bot_id: string }[]
+        >(
+          "SELECT owner_user_id, agent_id AS bot_id FROM chisabot_local_threads WHERE id = $1",
+          [threadId],
         );
+        if (thread) {
+          preparedPin = await pinner.prepareForThread({
+            threadId,
+            runId,
+            ownerUserId: thread.owner_user_id,
+            botId: thread.bot_id,
+          });
+        }
+      }
+      await sql.begin(async (tx) => {
+        const [row] = await tx.unsafe<{ status: string }[]>(
+          `INSERT INTO chisabot_local_runs(thread_id,run_id,status,execution)
+          VALUES($1,$2,'capacity_wait',$3::text::jsonb) ON CONFLICT(thread_id,run_id) DO UPDATE SET execution=chisabot_local_runs.execution
+          WHERE chisabot_local_runs.status='capacity_wait' AND chisabot_local_runs.execution=$3::text::jsonb RETURNING status`,
+          [threadId, runId, JSON.stringify(execution)],
+        );
+        if (!row)
+          throw new Error(
+            "This execution was already admitted or stopped; it cannot be queued again.",
+          );
+        if (preparedPin && pinner) {
+          await pinner.commitInTx(preparedPin, tx);
+        }
+      });
     },
     async claim(
       owner: string,
@@ -189,10 +249,19 @@ export function createExecutionCapacity(database: Database) {
       });
     },
     async stop(threadId: string, runId?: string) {
-      const rows = await sql.unsafe<{ run_id: string }[]>(
-        "UPDATE chisabot_local_runs SET status='stopped',finished_at=now() WHERE thread_id=$1 AND ($2::text IS NULL OR run_id=$2) AND status='capacity_wait' RETURNING run_id",
-        [threadId, runId ?? null],
-      );
+      const pinner = resolvePinner();
+      const rows = await sql.begin(async (tx) => {
+        const stopped = await tx.unsafe<{ run_id: string }[]>(
+          "UPDATE chisabot_local_runs SET status='stopped',finished_at=now() WHERE thread_id=$1 AND ($2::text IS NULL OR run_id=$2) AND status='capacity_wait' RETURNING run_id",
+          [threadId, runId ?? null],
+        );
+        if (stopped.length && pinner?.cancelRunPin) {
+          for (const item of stopped) {
+            await pinner.cancelRunPin(item.run_id, tx).catch(() => {});
+          }
+        }
+        return stopped;
+      });
       return rows.length > 0;
     },
   };

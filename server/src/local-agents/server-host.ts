@@ -52,17 +52,6 @@ function loadCreateAgentRuntime(): CreateAgentRuntimeFn | null {
   return cachedCreateAgentRuntime;
 }
 
-function createInertAgentRuntime(): RuntimeInstance {
-  return {
-    handle: () => false,
-    onOnline: () => {},
-    detect: async () => {},
-    detection: null,
-    running: 0,
-    stopAll: () => {},
-  };
-}
-
 export function parseEnvServerRoots(
   rawInput = readServerAgentRootsRaw(),
 ): string[] {
@@ -116,32 +105,42 @@ export function buildServerDeviceRecord(
   };
 }
 
-export type ServerAgentHost = ReturnType<typeof createServerAgentHost>;
+export type ServerAgentHost = {
+  readonly id: typeof SERVER_ENVIRONMENT_ID;
+  sendRaw(message: { type: string } & Record<string, unknown>): boolean;
+  detect(): Promise<void>;
+  setPaused(next: boolean): void;
+  stopAll(): void;
+  readonly running: number;
+};
 
 export function createServerAgentHost(options: {
   onMessage: (message: { type: string } & Record<string, unknown>) => void;
-}) {
+  /** 测试用：覆盖 runtime 加载函数，验证加载失败时返回 null（无假在线宿主）。 */
+  loadRuntime?: () => CreateAgentRuntimeFn | null;
+}): ServerAgentHost | null {
   let paused = false;
-  const createAgentRuntime = loadCreateAgentRuntime();
-  const runtime = createAgentRuntime
-    ? createAgentRuntime({
-        send: (message) => {
-          queueMicrotask(() => {
-            options.onMessage(message);
-          });
-          return true;
-        },
-        log: (line) => {
-          console.warn(
-            JSON.stringify({
-              type: "server-agent-host",
-              message: line.slice(0, 300),
-            }),
-          );
-        },
-        isPaused: () => paused,
-      })
-    : createInertAgentRuntime();
+  const createAgentRuntime = (options.loadRuntime ?? loadCreateAgentRuntime)();
+  if (!createAgentRuntime) {
+    return null;
+  }
+  const runtime = createAgentRuntime({
+    send: (message) => {
+      queueMicrotask(() => {
+        options.onMessage(message);
+      });
+      return true;
+    },
+    log: (line) => {
+      console.warn(
+        JSON.stringify({
+          type: "server-agent-host",
+          message: line.slice(0, 300),
+        }),
+      );
+    },
+    isPaused: () => paused,
+  });
 
   return {
     id: SERVER_ENVIRONMENT_ID,

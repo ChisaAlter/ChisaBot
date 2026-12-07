@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { readFile, rename, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { lstat, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { createUserMessage } from "@deepseek-ai/dsh-llm";
 import * as PiAi from "@deepseek-ai/dsh-llm-pi-ai";
@@ -117,6 +117,126 @@ export async function apply(ctx, config) {
     await rm(keyJournal, { force: true });
   }
   const ephemeralKeys = new Map();
+  const disposableRegistryFile = join(config.home, "disposable-sessions.json");
+  const disposableRegistry = new Map();
+  let disposableRegistryLoaded = false;
+  let disposableRegistryQueue = Promise.resolve();
+
+  const sameCanonicalPath = (a, b) =>
+    process.platform === "win32"
+      ? a.toLowerCase() === b.toLowerCase()
+      : a === b;
+
+  const ensureDisposableRegistryLoaded = async () => {
+    if (disposableRegistryLoaded) return;
+    disposableRegistryLoaded = true;
+    try {
+      const raw = JSON.parse(await readFile(disposableRegistryFile, "utf8"));
+      if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+        for (const [sid, entry] of Object.entries(raw)) {
+          if (
+            entry &&
+            typeof entry === "object" &&
+            entry.purpose === "disposable" &&
+            typeof entry.runId === "string" &&
+            typeof entry.ownerUserId === "string"
+          ) {
+            disposableRegistry.set(sid, entry);
+          }
+        }
+      }
+    } catch (error) {
+      if (error?.code !== "ENOENT") {
+        // 损坏或无法读取时重置加载标志，避免静默忽略 I/O 错误
+        disposableRegistryLoaded = false;
+        throw error;
+      }
+    }
+  };
+
+  const persistDisposableRegistry = () => {
+    const run = disposableRegistryQueue
+      .catch(() => {})
+      .then(async () => {
+        const snapshot = Object.fromEntries(disposableRegistry.entries());
+        const tmpFile = `${disposableRegistryFile}.${process.pid}.${randomUUID()}.tmp`;
+        await writeFile(tmpFile, JSON.stringify(snapshot, null, 2), {
+          encoding: "utf8",
+          mode: 0o600,
+        });
+        await rename(tmpFile, disposableRegistryFile);
+      });
+    disposableRegistryQueue = run;
+    return run;
+  };
+
+  const verifySafeSessionDir = async (candidatePath, sessionsRootPath) => {
+    let rootLstat;
+    try {
+      rootLstat = await lstat(sessionsRootPath);
+    } catch (error) {
+      if (error?.code === "ENOENT") return { status: "absent" };
+      throw error;
+    }
+    if (rootLstat.isSymbolicLink() || !rootLstat.isDirectory()) {
+      throw new Error(
+        "Refusing to delete session directory: sessions root is not a real directory.",
+      );
+    }
+    const realSessionsRoot = await realpath(sessionsRootPath);
+
+    const resolvedCandidate = resolve(candidatePath);
+    let candLstat;
+    try {
+      candLstat = await lstat(resolvedCandidate);
+    } catch (error) {
+      if (error?.code === "ENOENT") return { status: "absent" };
+      throw error;
+    }
+    if (candLstat.isSymbolicLink() || !candLstat.isDirectory()) {
+      throw new Error(
+        "Refusing to delete session directory: target path is a symlink or non-directory.",
+      );
+    }
+
+    const realCandidateDir = await realpath(resolvedCandidate);
+    const rel = relative(realSessionsRoot, realCandidateDir);
+    if (
+      !rel ||
+      rel.startsWith("..") ||
+      isAbsolute(rel) ||
+      sameCanonicalPath(realCandidateDir, realSessionsRoot)
+    ) {
+      throw new Error(
+        "Refusing to delete session directory outside the sessions root.",
+      );
+    }
+
+    // 逐级核验从 realSessionsRoot 到目标目录的每一个中间目录段均非符号链接/联接
+    const segments = rel.split(sep).filter(Boolean);
+    let walked = realSessionsRoot;
+    for (const seg of segments) {
+      walked = join(walked, seg);
+      const segStat = await lstat(walked);
+      if (segStat.isSymbolicLink() || !segStat.isDirectory()) {
+        throw new Error(
+          "Refusing to delete session directory: intermediate path contains a symlink.",
+        );
+      }
+    }
+    const finalLstat = await lstat(realCandidateDir);
+    if (finalLstat.isSymbolicLink() || !finalLstat.isDirectory()) {
+      throw new Error(
+        "Refusing to delete session directory: canonical target is not a directory.",
+      );
+    }
+    return {
+      status: "present",
+      realDir: realCandidateDir,
+      dev: Number(finalLstat.dev),
+      ino: Number(finalLstat.ino),
+    };
+  };
   const baseCredentials = ctx.credentials;
   const overlayCredentials = {
     resolve: (ref) => {
@@ -1110,7 +1230,56 @@ export async function apply(ctx, config) {
         state.modelProxy = input.connection?.modelProxy === true;
         state.released = false;
         state.lastUsedAt = Date.now();
+        if (binding.disposable === true) {
+          appendPluginRecord(
+            state.handle.agent.session,
+            "plugin:chisabot/disposable-session",
+            {
+              purpose: "disposable",
+              sessionId: binding.sessionId,
+              runId: binding.runId,
+              ownerUserId: binding.actorId,
+              threadId: binding.threadId,
+              botId: binding.botId,
+            },
+          );
+        }
         await ctx.sessions.flush(state.handle.agent.session);
+        if (binding.disposable === true) {
+          await ensureDisposableRegistryLoaded();
+          let sessionDirReal = null;
+          let dirDev = null;
+          let dirIno = null;
+          if (typeof ctx.sessionPersistence?.stat === "function") {
+            try {
+              const info = await ctx.sessionPersistence.stat(binding.sessionId);
+              if (typeof info?.location?.path === "string" && info.location.path.trim()) {
+                const verified = await verifySafeSessionDir(
+                  dirname(info.location.path),
+                  resolve(config.home, "sessions"),
+                );
+                if (verified.status === "present") {
+                  sessionDirReal = verified.realDir;
+                  dirDev = verified.dev;
+                  dirIno = verified.ino;
+                }
+              }
+            } catch {
+              // 持久化 stat 瞬时失败仍保留基础归属记录，dispose 时复核实际目录边界
+            }
+          }
+          disposableRegistry.set(binding.sessionId, {
+            purpose: "disposable",
+            sessionId: binding.sessionId,
+            runId: binding.runId,
+            ownerUserId: binding.actorId,
+            sessionDirReal,
+            dirDev,
+            dirIno,
+            recordedAt: Date.now(),
+          });
+          await persistDisposableRegistry();
+        }
         if (maxIdleSessions > 0 && sessions.size > maxIdleSessions) {
           void sweepSessions().catch(() => {});
         }
@@ -1446,6 +1615,199 @@ export async function apply(ctx, config) {
         void sweepSessions().catch(() => {});
       }
       return { released: true };
+    }),
+  );
+  /**
+   * 一次性子会话专用持久化销毁：
+   * 1. 严格校验一次性用途与持久 `(ownerUserId, runId, dirIdentity)` 归属（即使内存已驱逐或重启后仍校验）；
+   * 2. 经 `realpath` 与逐级祖先 `lstat` 确认目标目录真实位于 `<home>/sessions` 内，绝不跟随任何链接；
+   * 3. 仅将 `ENOENT` 视作磁盘已不存在，任何非 `ENOENT` 错误或路径缺失一律 fail-closed 报错，绝不误报 `disposed: true`。
+   */
+  route("dispose", (input) =>
+    serialized(requiredText(input.sessionId, "sessionId"), async () => {
+      const sessionId = input.sessionId;
+      const runId = requiredText(input.runId, "runId");
+      const sessionsRoot = resolve(config.home, "sessions");
+      await ensureDisposableRegistryLoaded();
+
+      const inspectPersistedDir = async () => {
+        if (typeof ctx.sessionPersistence?.stat !== "function") {
+          throw new Error(
+            "Session persistence stat is unavailable; cannot verify disposal.",
+          );
+        }
+        let info;
+        try {
+          info = await ctx.sessionPersistence.stat(sessionId);
+        } catch (error) {
+          if (error?.code === "ENOENT") return { status: "absent" };
+          throw error;
+        }
+        if (info === null || info === undefined) {
+          return { status: "absent" };
+        }
+        const locPath = info?.location?.path;
+        if (typeof locPath !== "string" || !locPath.trim()) {
+          throw new Error(
+            "Session persistence stat returned an invalid path; cannot verify disposal.",
+          );
+        }
+        return verifySafeSessionDir(dirname(locPath), sessionsRoot);
+      };
+
+      const verifyJournalOwnership = async () => {
+        if (typeof ctx.sessionPersistence?.open !== "function") return false;
+        let stored;
+        try {
+          stored = await ctx.sessionPersistence.open(sessionId, "read");
+          const data = await stored.read();
+          const events = Array.isArray(data?.events) ? data.events : [];
+          return events.some(
+            (ev) =>
+              ev?.type === "plugin:chisabot/disposable-session" &&
+              ev?.data?.purpose === "disposable" &&
+              ev?.data?.sessionId === sessionId &&
+              ev?.data?.runId === runId &&
+              ev?.data?.ownerUserId === config.ownerUserId,
+          );
+        } catch (error) {
+          if (error?.code === "ENOENT") return false;
+          throw error;
+        } finally {
+          await stored?.close?.().catch?.(() => {});
+        }
+      };
+
+      const regEntry = disposableRegistry.get(sessionId);
+      const state = sessions.get(sessionId);
+      let ownershipVerified = false;
+
+      if (state) {
+        if (
+          state.binding.runId !== runId ||
+          state.binding.actorId !== config.ownerUserId
+        ) {
+          throw new Error("The requested run does not own this session.");
+        }
+        if (
+          state.binding.disposable !== true &&
+          regEntry?.purpose !== "disposable"
+        ) {
+          throw new Error(
+            "Refusing to dispose a non-disposable DSH session.",
+          );
+        }
+        if (state.handle.agent.status !== "idle") {
+          throw new Error("The session still owns active work.");
+        }
+        ownershipVerified = true;
+        await ctx.sessions.flush(state.handle.agent.session).catch(() => {});
+        for (const dispose of state.disposers.splice(0)) await dispose();
+        if (state.keyRef) ephemeralKeys.delete(state.keyRef);
+        await state.routeFiber?.dispose();
+        state.routeFiber = undefined;
+        state.keyRef = undefined;
+        state.providerId = undefined;
+        state.connectionFingerprint = undefined;
+        delete state.binding.toolCapability;
+        if (state.routeId) router.routes.delete(state.routeId);
+        router.clearSession(sessionId);
+        state.released = true;
+        sessions.delete(sessionId);
+        await state.handle.dispose();
+        evictedSessionCount += 1;
+      }
+
+      let diskState = await inspectPersistedDir();
+      if (diskState.status === "absent" && regEntry?.sessionDirReal) {
+        diskState = await verifySafeSessionDir(
+          regEntry.sessionDirReal,
+          sessionsRoot,
+        );
+      }
+
+      if (!ownershipVerified) {
+        if (regEntry) {
+          if (
+            regEntry.purpose !== "disposable" ||
+            regEntry.ownerUserId !== config.ownerUserId ||
+            regEntry.runId !== runId
+          ) {
+            throw new Error(
+              "The requested run does not own this disposable session.",
+            );
+          }
+          ownershipVerified = true;
+        } else if (diskState.status === "present") {
+          ownershipVerified = await verifyJournalOwnership();
+          if (!ownershipVerified) {
+            throw new Error(
+              "Refusing to dispose session without verified disposable ownership for this run.",
+            );
+          }
+        }
+      }
+
+      let removedDisk = false;
+      if (diskState.status === "present") {
+        if (regEntry?.sessionDirReal) {
+          if (!sameCanonicalPath(regEntry.sessionDirReal, diskState.realDir)) {
+            throw new Error(
+              "Disposable session directory path does not match recorded canonical identity.",
+            );
+          }
+          if (
+            typeof regEntry.dirIno === "number" &&
+            regEntry.dirIno > 0 &&
+            diskState.ino > 0 &&
+            (regEntry.dirDev !== diskState.dev ||
+              regEntry.dirIno !== diskState.ino)
+          ) {
+            throw new Error(
+              "Disposable session directory inode identity changed; refusing to delete.",
+            );
+          }
+        }
+        try {
+          await rm(diskState.realDir, {
+            recursive: true,
+            force: false,
+            maxRetries: 6,
+            retryDelay: 60,
+          });
+        } catch (error) {
+          if (error?.code !== "ENOENT") throw error;
+        }
+        // 严格通过 lstat === ENOENT 与 persistence.stat 缺失双重确证磁盘已彻底删除
+        let stillExists = true;
+        try {
+          await lstat(diskState.realDir);
+        } catch (error) {
+          if (error?.code === "ENOENT") {
+            stillExists = false;
+          } else {
+            throw error;
+          }
+        }
+        if (stillExists) {
+          throw new Error(
+            "Failed to verify removal of disposable DSH session directory.",
+          );
+        }
+        const postInspect = await inspectPersistedDir();
+        if (postInspect.status !== "absent") {
+          throw new Error(
+            "Disposable DSH session is still visible in persistence after deletion.",
+          );
+        }
+        removedDisk = true;
+      }
+
+      if (regEntry) {
+        disposableRegistry.delete(sessionId);
+        await persistDisposableRegistry();
+      }
+      return { disposed: true, released: true, removedDisk };
     }),
   );
   ctx.effect(() =>

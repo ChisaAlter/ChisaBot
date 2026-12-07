@@ -1,6 +1,93 @@
 import { type BaseEvent, EventType, type Message } from "@ag-ui/client";
 import type { DshEvent } from "../../../runtime/dsh/src/client.mjs";
-import { expandActiveAttempt } from "../../../runtime/dsh/src/client.mjs";
+import { getLoadedDshClientModule } from "./dsh-module-loader";
+
+type ExpandedActiveAttempt = {
+  attemptId: string;
+  turn: number;
+  step: number;
+  startedAfterSeq: number;
+  nextIndex: number;
+  chunks: Record<string, unknown>[];
+};
+
+/**
+ * 同步展开 DSH 重连基线里的紧凑 assistantStream（零 `@deepseek-ai/dsh-llm` 静态依赖）：
+ * - 若动态加载器已加载 `client.mjs`，优先复用其原生 `expandActiveAttempt`；
+ * - 未加载时（如纯单测或尚未拉起 DSH）按相同协议展开 `chunk` / `text-chunks` / `reasoning-chunks` / `tool-call-chunks`。
+ */
+function expandActiveAttemptCompat(
+  baseline: unknown,
+): ExpandedActiveAttempt | undefined {
+  const loaded = getLoadedDshClientModule();
+  if (loaded) {
+    return loaded.expandActiveAttempt(baseline) as
+      | ExpandedActiveAttempt
+      | undefined;
+  }
+  if (!baseline || typeof baseline !== "object") return undefined;
+  const active = (baseline as { activeAttempt?: unknown }).activeAttempt;
+  if (!active || typeof active !== "object") return undefined;
+  const record = active as Record<string, unknown> & {
+    attemptId?: unknown;
+    turn?: unknown;
+    step?: unknown;
+    startedAfterSeq?: unknown;
+    nextIndex?: unknown;
+    stream?: unknown;
+  };
+  if (
+    typeof record.attemptId !== "string" ||
+    typeof record.turn !== "number" ||
+    typeof record.step !== "number" ||
+    typeof record.nextIndex !== "number" ||
+    !Array.isArray(record.stream)
+  ) {
+    return undefined;
+  }
+  const chunks: Record<string, unknown>[] = [];
+  for (const entry of record.stream) {
+    if (!entry || typeof entry !== "object") continue;
+    const item = entry as Record<string, unknown>;
+    if (item.type === "chunk" && item.chunk && typeof item.chunk === "object") {
+      chunks.push(item.chunk as Record<string, unknown>);
+      continue;
+    }
+    if (item.type === "text-chunks" && Array.isArray(item.texts)) {
+      for (const text of item.texts) {
+        chunks.push({ type: "text-delta", index: item.index, text });
+      }
+      continue;
+    }
+    if (item.type === "reasoning-chunks" && Array.isArray(item.texts)) {
+      for (const text of item.texts) {
+        chunks.push({ type: "reasoning-delta", index: item.index, text });
+      }
+      continue;
+    }
+    if (item.type === "tool-call-chunks" && Array.isArray(item.args)) {
+      for (const argumentsDelta of item.args) {
+        chunks.push({
+          type: "tool-call-delta",
+          index: item.index,
+          id: item.id,
+          ...(Object.hasOwn(item, "name") ? { name: item.name } : {}),
+          argumentsDelta,
+        });
+      }
+    }
+  }
+  return {
+    ...record,
+    attemptId: record.attemptId,
+    turn: record.turn,
+    step: record.step,
+    startedAfterSeq:
+      typeof record.startedAfterSeq === "number" ? record.startedAfterSeq : -1,
+    nextIndex: record.nextIndex,
+    chunks,
+  };
+}
 
 /** Content blocks of a settled assistant message, as far as this projection reads them. */
 type TextBlock = { type: "text" | "reasoning"; text: string };
@@ -318,7 +405,7 @@ export class DshEventProjection {
   }
 
   restoreLive(baseline: unknown) {
-    const active = expandActiveAttempt(baseline);
+    const active = expandActiveAttemptCompat(baseline);
     if (!active) return;
     const attempt = this.liveAttempt(active);
     if (this.settled.has(attempt.id)) return;

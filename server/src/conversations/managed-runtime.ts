@@ -1,52 +1,384 @@
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdir, open, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
-import { DshHostClient } from "../../../runtime/dsh/src/client.mjs";
+import type { DshHostClient } from "../../../runtime/dsh/src/client.mjs";
+import type { DshPassiveHealthView } from "../../../shared/agent-core";
 import type { DshRuntimeTarget } from "../agents/dsh-runtime";
-import { pickSubprocessEnvironment } from "../config";
+import {
+  defaultRuntimeEnvironment,
+  pickSubprocessEnvironment,
+} from "../config";
+import {
+  type DshInstallationResult,
+  inspectDshInstallation,
+  loadDshClientModule,
+  loadDshReadinessModule,
+  resolveDshRuntimeEntry,
+} from "./dsh-module-loader";
+
+export { inspectDshInstallation, resolveDshRuntimeEntry };
+
+export const MIN_DSH_NODE_VERSION = "24.9.0" as const;
+
+export class DshUnavailableError extends Error {
+  readonly code = "core_dsh_unavailable" as const;
+
+  constructor(message: string) {
+    super(message);
+    this.name = "DshUnavailableError";
+  }
+}
+
+export type ManagedDshNodeProbe = {
+  binary: string;
+  version: string | null;
+  supported: boolean;
+  checkedAt: string;
+  error?: string;
+};
+
+export type ManagedDshProbeResult = DshPassiveHealthView & {
+  ok: boolean;
+  historyReadable?: boolean;
+  checkedSessions?: number;
+  code?: "core_dsh_unavailable";
+};
+
+export type DshExpectedManifest = {
+  protocol: number;
+  runtimeVersion: string;
+};
+
+export function parseNodeVersion(
+  raw: string | null | undefined,
+): { major: number; minor: number; patch: number; version: string } | null {
+  if (!raw) return null;
+  const match = /^v?(\d+)\.(\d+)\.(\d+)/.exec(raw.trim());
+  if (!match) return null;
+  const major = Number(match[1]);
+  const minor = Number(match[2]);
+  const patch = Number(match[3]);
+  if (
+    !Number.isFinite(major) ||
+    !Number.isFinite(minor) ||
+    !Number.isFinite(patch)
+  ) {
+    return null;
+  }
+  return { major, minor, patch, version: `v${major}.${minor}.${patch}` };
+}
+
+export function isSupportedDshNodeVersion(
+  raw: string | null | undefined,
+): boolean {
+  const parsed = parseNodeVersion(raw);
+  if (!parsed) return false;
+  if (parsed.major !== 24) return parsed.major > 24;
+  if (parsed.minor !== 9) return parsed.minor > 9;
+  return parsed.patch >= 0;
+}
+
+export function resolveDshNodeBinary(
+  options: {
+    node?: string;
+    environment?: Record<string, string | undefined>;
+  } = {},
+): string {
+  const env = options.environment ?? defaultRuntimeEnvironment();
+  const explicit = options.node?.trim();
+  if (explicit) return explicit;
+  const fromEnv = env.CHISABOT_DSH_NODE?.trim();
+  if (fromEnv) return fromEnv;
+  return "node";
+}
+
+export async function readExpectedDshManifest(
+  entryPath: string | null,
+): Promise<DshExpectedManifest | undefined> {
+  if (!entryPath) return undefined;
+  try {
+    const pkgPath = resolve(dirname(entryPath), "../package.json");
+    const parsed = JSON.parse(await readFile(pkgPath, "utf8")) as {
+      dependencies?: Record<string, unknown>;
+    };
+    const runtimeVersion = parsed.dependencies?.["@deepseek-ai/dsh"];
+    if (typeof runtimeVersion === "string" && runtimeVersion.trim()) {
+      return { protocol: 1, runtimeVersion: runtimeVersion.trim() };
+    }
+  } catch {
+    // Ignore unreadable manifest and let readiness fall back when available.
+  }
+  return undefined;
+}
+
+async function withAbortTimeout<T>(
+  timeoutMs: number,
+  run: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => {
+    controller.abort(new Error(`Timed out after ${timeoutMs}ms.`));
+  }, timeoutMs);
+  timer.unref?.();
+  try {
+    return await run(controller.signal);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function defaultExecNodeVersion(
+  nodeBin: string,
+): Promise<{ version: string | null; error?: string }> {
+  return new Promise((resolveProbe) => {
+    execFile(
+      nodeBin,
+      ["-v"],
+      { timeout: 5000, windowsHide: true },
+      (err, stdout) => {
+        if (err) {
+          resolveProbe({
+            version: null,
+            error: `未检测到可用的 Node.js 运行时（DSH 执行内核需要 Node.js >= ${MIN_DSH_NODE_VERSION}）。`,
+          });
+          return;
+        }
+        const raw = String(stdout ?? "").trim();
+        resolveProbe({ version: raw || null });
+      },
+    );
+  });
+}
 
 /** One persistent Host home per account. Model credentials arrive only with an authenticated run. */
 export function createManagedDshRuntimes(options: {
   root: string;
   gatewayUrl: string;
   node?: string;
+  runtimeEntry?: string;
+  baseDir?: string;
+  environment?: Record<string, string | undefined>;
+  /** 仅限单测自定义目录注入模块加载器，与 dsh-module-loader 共享同一验证边界。 */
+  loadModule?: (filePath: string) => Promise<unknown>;
+  probeNode?: (
+    nodeBin: string,
+  ) => Promise<{ version: string | null; error?: string }>;
 }) {
   const pending = new Map<string, Promise<DshRuntimeTarget>>();
-  const source = resolve(
-    dirname(fileURLToPath(import.meta.url)),
-    "../../../runtime/dsh/src/start.mjs",
-  );
-  async function check(connectionFile: string, ownerUserId: string) {
+  const env = options.environment ?? defaultRuntimeEnvironment();
+  const nodeBin = resolveDshNodeBinary({
+    node: options.node,
+    environment: env,
+  });
+  const nodeProbeImpl = options.probeNode ?? defaultExecNodeVersion;
+  let cachedNodeProbe: ManagedDshNodeProbe | null = null;
+  let inflightNodeProbe: Promise<ManagedDshNodeProbe> | null = null;
+
+  function inspectInstallation(): DshInstallationResult {
+    return inspectDshInstallation({
+      baseDir: options.baseDir,
+      runtimeEntry: options.runtimeEntry,
+      environment: env,
+      loadModule: options.loadModule,
+    });
+  }
+
+  function resolveEntry(): string | null {
+    const installation = inspectInstallation();
+    return installation.ok ? installation.entryPath : null;
+  }
+
+  function isCurrentProcessNodeBinary(): boolean {
+    if (!process.execPath || !process.versions?.node) return false;
+    const isWin = process.platform === "win32";
+    const norm = (value: string) => (isWin ? value.toLowerCase() : value);
+    if (norm(nodeBin) === norm(process.execPath)) return true;
+    const looksLikePath =
+      nodeBin.includes("/") || nodeBin.includes("\\") || nodeBin.includes(":");
+    return (
+      looksLikePath && norm(resolve(nodeBin)) === norm(resolve(process.execPath))
+    );
+  }
+
+  /**
+   * 纯内存读取已有 Node 版本证据（绝不 spawn 子进程）：
+   * - 若已由 `probe()` 或真实启动缓存过，直接复用缓存；
+   * - 若 `nodeBin === process.execPath`，直接读取当前进程 `process.versions.node`；
+   * - 否则返回 `null`（外部 Node 版本留待显式 `probe()` 或首次 DSH 启动校验）。
+   */
+  function readPassiveNodeProbe(): ManagedDshNodeProbe | null {
+    if (cachedNodeProbe) return cachedNodeProbe;
+    if (!isCurrentProcessNodeBinary()) return null;
+    const parsed = parseNodeVersion(process.versions.node);
+    if (!parsed) return null;
+    const supported = isSupportedDshNodeVersion(parsed.version);
+    return {
+      binary: nodeBin,
+      version: parsed.version,
+      supported,
+      checkedAt: new Date().toISOString(),
+      ...(supported
+        ? {}
+        : {
+            error: `当前 Node.js 版本（${parsed.version}）低于 DSH 执行内核所需的 ${MIN_DSH_NODE_VERSION}，请升级 Node.js 后重试。`,
+          }),
+    };
+  }
+
+  async function checkNodeVersion(
+    opts: { refresh?: boolean } = {},
+  ): Promise<ManagedDshNodeProbe> {
+    if (!opts.refresh && cachedNodeProbe) return cachedNodeProbe;
+    if (!opts.refresh && inflightNodeProbe) return inflightNodeProbe;
+    const task = (async (): Promise<ManagedDshNodeProbe> => {
+      const checkedAt = new Date().toISOString();
+      const rawResult = await nodeProbeImpl(nodeBin).catch(() => ({
+        version: null,
+        error: `未检测到可用的 Node.js 运行时（DSH 执行内核需要 Node.js >= ${MIN_DSH_NODE_VERSION}）。`,
+      }));
+      const parsed = parseNodeVersion(rawResult.version);
+      if (!parsed) {
+        const result: ManagedDshNodeProbe = {
+          binary: nodeBin,
+          version: null,
+          supported: false,
+          checkedAt,
+          error:
+            rawResult.error ??
+            `未检测到可用的 Node.js 运行时（DSH 执行内核需要 Node.js >= ${MIN_DSH_NODE_VERSION}）。`,
+        };
+        cachedNodeProbe = result;
+        return result;
+      }
+      const supported = isSupportedDshNodeVersion(parsed.version);
+      const result: ManagedDshNodeProbe = {
+        binary: nodeBin,
+        version: parsed.version,
+        supported,
+        checkedAt,
+        ...(supported
+          ? {}
+          : {
+              error: `当前 Node.js 版本（${parsed.version}）低于 DSH 执行内核所需的 ${MIN_DSH_NODE_VERSION}，请升级 Node.js 后重试。`,
+            }),
+      };
+      cachedNodeProbe = result;
+      return result;
+    })().finally(() => {
+      if (inflightNodeProbe === task) inflightNodeProbe = null;
+    });
+    inflightNodeProbe = task;
+    return task;
+  }
+
+  function homeFor(ownerUserId: string) {
+    const folder = Buffer.from(ownerUserId, "utf8").toString("base64url");
+    const home = resolve(options.root, folder);
+    const connectionFile = join(home, "connection.json");
+    return { folder, home, connectionFile };
+  }
+
+  async function inspectRunningConnection(
+    connectionFile: string,
+    ownerUserId: string,
+  ): Promise<{
+    version: string;
+    protocol: number;
+    sessions: number;
+    runningTurns: number;
+  } | null> {
+    if (!existsSync(connectionFile)) return null;
     let client: DshHostClient | undefined;
     try {
-      const connection = JSON.parse(await readFile(connectionFile, "utf8"));
-      client = await DshHostClient.connect(connection.endpoint, {
-        signal: AbortSignal.timeout(2000),
+      const connection = JSON.parse(await readFile(connectionFile, "utf8")) as {
+        endpoint?: unknown;
+      };
+      if (typeof connection.endpoint !== "string" || !connection.endpoint) {
+        return null;
+      }
+      const endpoint = connection.endpoint;
+      const health = await withAbortTimeout(2000, async (signal) => {
+        const { DshHostClient: Client } = await loadDshClientModule({
+          baseDir: options.baseDir,
+          runtimeEntry: options.runtimeEntry,
+          environment: env,
+          loadModule: options.loadModule,
+        });
+        client = await Client.connect(endpoint, { signal });
+        return client.health(signal);
       });
-      const health = await client.health(AbortSignal.timeout(2000));
-      if (health.ownerUserId !== ownerUserId || health.protocol !== 1)
+      if (
+        !health.ok ||
+        health.ownerUserId !== ownerUserId ||
+        health.protocol !== 1
+      ) {
         throw new Error("Managed DSH runtime identity mismatch.");
-      return true;
+      }
+      const sessions = Array.isArray(health.sessions) ? health.sessions : [];
+      return {
+        version: health.version,
+        protocol: health.protocol,
+        sessions: sessions.length,
+        runningTurns: sessions.filter((session) => session.state !== "idle")
+          .length,
+      };
     } catch (error) {
       if (
         error instanceof Error &&
         error.message === "Managed DSH runtime identity mismatch."
-      )
+      ) {
         throw error;
-      return false;
+      }
+      return null;
     } finally {
       await client?.close();
     }
   }
+
+  async function check(connectionFile: string, ownerUserId: string) {
+    const running = await inspectRunningConnection(connectionFile, ownerUserId);
+    return running !== null;
+  }
+
   async function start(ownerUserId: string): Promise<DshRuntimeTarget> {
-    const folder = Buffer.from(ownerUserId, "utf8").toString("base64url");
-    const home = resolve(options.root, folder);
-    const connectionFile = join(home, "connection.json");
+    const { folder, home, connectionFile } = homeFor(ownerUserId);
     const target = { id: `managed:${folder}`, ownerUserId, connectionFile };
     await mkdir(home, { recursive: true, mode: 0o700 });
     if (await check(connectionFile, ownerUserId)) return target;
+
+    const installation = inspectInstallation();
+    if (!installation.ok) {
+      throw new DshUnavailableError(installation.error);
+    }
+    const source = installation.entryPath;
+    let nodeProbe = await checkNodeVersion({ refresh: false });
+    if (!nodeProbe.supported) {
+      nodeProbe = await checkNodeVersion({ refresh: true });
+    }
+    if (!nodeProbe.supported) {
+      throw new DshUnavailableError(
+        nodeProbe.error ??
+          `DSH 执行内核需要 Node.js >= ${MIN_DSH_NODE_VERSION}。`,
+      );
+    }
+    // 启动 Host 子进程前先校验并装载客户端模块导出，杜绝模块损坏时遗留孤儿 Host 进程。
+    try {
+      await loadDshClientModule({
+        baseDir: options.baseDir,
+        runtimeEntry: options.runtimeEntry,
+        environment: env,
+        loadModule: options.loadModule,
+      });
+    } catch (loadErr) {
+      throw new DshUnavailableError(
+        loadErr instanceof Error
+          ? loadErr.message
+          : "DSH 运行时客户端模块无法加载，请检查安装包完整性。",
+      );
+    }
+
     await writeFile(
       join(home, "chisabot.json"),
       JSON.stringify({
@@ -74,7 +406,7 @@ export function createManagedDshRuntimes(options: {
     );
     // Runtime lifetime outlives a web-server observer. The private home/token is the reconnect path.
     const log = await open(join(home, "host.log"), "a", 0o600);
-    const child = spawn(options.node ?? "node", [source], {
+    const child = spawn(nodeBin, [source], {
       cwd: home,
       env: environment,
       detached: true,
@@ -98,16 +430,204 @@ export function createManagedDshRuntimes(options: {
     child.kill();
     throw new Error("DSH Host did not become ready within 30 seconds.");
   }
-  return {
-    targetFor(ownerUserId: string) {
-      if (!ownerUserId || ownerUserId.length > 256)
-        return Promise.reject(new Error("Invalid runtime owner."));
-      let task = pending.get(ownerUserId);
-      if (!task) {
-        task = start(ownerUserId).finally(() => pending.delete(ownerUserId));
-        pending.set(ownerUserId, task);
+
+  function targetFor(ownerUserId: string): Promise<DshRuntimeTarget> {
+    if (!ownerUserId || ownerUserId.length > 256)
+      return Promise.reject(new Error("Invalid runtime owner."));
+    let task = pending.get(ownerUserId);
+    if (!task) {
+      task = start(ownerUserId).finally(() => pending.delete(ownerUserId));
+      pending.set(ownerUserId, task);
+    }
+    return task;
+  }
+
+  /**
+   * 被动健康检查：绝不调用 `targetFor()`、绝不 `execFile(nodeBin, ["-v"])` 或拉起任何子进程。
+   * 仅读取已验证安装布局、内存缓存（或同进程 `process.versions.node`）与已有 `connection.json`，
+   * 可安全用于 `GET /api/settings/agent-core` 与 `/api/admin/health`。
+   */
+  async function inspectPassive(
+    ownerUserId?: string,
+  ): Promise<DshPassiveHealthView> {
+    const installation = inspectInstallation();
+    const runtimeEntryFound = installation.ok;
+    const passiveNode = readPassiveNodeProbe();
+
+    if (runtimeEntryFound && ownerUserId && ownerUserId.length <= 256) {
+      const { connectionFile } = homeFor(ownerUserId);
+      try {
+        const running = await inspectRunningConnection(
+          connectionFile,
+          ownerUserId,
+        );
+        if (running) {
+          return {
+            status: "ready",
+            nodeVersion: passiveNode?.version ?? null,
+            nodeSupported: passiveNode ? passiveNode.supported : true,
+            runtimeEntryFound: true,
+            running: true,
+            version: running.version,
+            protocol: running.protocol,
+            sessions: running.sessions,
+            runningTurns: running.runningTurns,
+            checkedAt: new Date().toISOString(),
+          };
+        }
+      } catch {
+        return {
+          status: "unavailable",
+          nodeVersion: passiveNode?.version ?? null,
+          nodeSupported: passiveNode ? passiveNode.supported : false,
+          runtimeEntryFound: true,
+          running: false,
+          checkedAt: new Date().toISOString(),
+          error: "检测到异常的 DSH 运行时身份，请检查对应账号的 Host 日志。",
+        };
       }
-      return task;
-    },
+    }
+
+    if (!installation.ok) {
+      return {
+        status: "unavailable",
+        nodeVersion: passiveNode?.version ?? null,
+        nodeSupported: passiveNode ? passiveNode.supported : false,
+        runtimeEntryFound: false,
+        running: false,
+        checkedAt: passiveNode?.checkedAt ?? null,
+        error: installation.error,
+      };
+    }
+
+    if (passiveNode && !passiveNode.supported) {
+      return {
+        status: "unavailable",
+        nodeVersion: passiveNode.version,
+        nodeSupported: false,
+        runtimeEntryFound: true,
+        running: false,
+        checkedAt: passiveNode.checkedAt,
+        error:
+          passiveNode.error ??
+          `DSH 执行内核需要 Node.js >= ${MIN_DSH_NODE_VERSION}。`,
+      };
+    }
+
+    return {
+      status: "standby",
+      nodeVersion: passiveNode?.version ?? null,
+      nodeSupported: passiveNode ? passiveNode.supported : true,
+      runtimeEntryFound: true,
+      running: false,
+      checkedAt: passiveNode?.checkedAt ?? null,
+    };
+  }
+
+  /**
+   * 显式主动探测（仅由 `POST /api/settings/agent-core/dsh/probe` 触发）：
+   * 校验单一安装描述符、刷新 Node 版本校验、先装载 readiness 模块再按需通过 `targetFor()` 拉起并校验 DSH Host。
+   */
+  async function probe(
+    ownerUserId: string,
+    probeOptions: { recentSessionId?: string | null } = {},
+  ): Promise<ManagedDshProbeResult> {
+    const installation = inspectInstallation();
+    const nodeProbe = await checkNodeVersion({ refresh: true });
+
+    if (!installation.ok) {
+      return {
+        ok: false,
+        status: "unavailable",
+        code: "core_dsh_unavailable",
+        nodeVersion: nodeProbe.version,
+        nodeSupported: nodeProbe.supported,
+        runtimeEntryFound: false,
+        running: false,
+        checkedAt: nodeProbe.checkedAt,
+        error: installation.error,
+      };
+    }
+
+    if (!nodeProbe.supported) {
+      return {
+        ok: false,
+        status: "unavailable",
+        code: "core_dsh_unavailable",
+        nodeVersion: nodeProbe.version,
+        nodeSupported: false,
+        runtimeEntryFound: true,
+        running: false,
+        checkedAt: nodeProbe.checkedAt,
+        error:
+          nodeProbe.error ??
+          `DSH 执行内核需要 Node.js >= ${MIN_DSH_NODE_VERSION}。`,
+      };
+    }
+
+    try {
+      // 先校验并装载 readiness 模块，再启动/连接 DSH Host，杜绝模块加载失败前提前拉起子进程。
+      const [{ inspectDshRuntime }, expected] = await Promise.all([
+        loadDshReadinessModule({
+          baseDir: options.baseDir,
+          runtimeEntry: options.runtimeEntry,
+          environment: env,
+          loadModule: options.loadModule,
+        }),
+        readExpectedDshManifest(installation.entryPath),
+      ]);
+      const target = await targetFor(ownerUserId);
+      const health = await withAbortTimeout(7000, (signal) =>
+        inspectDshRuntime({
+          target,
+          ownerUserId,
+          sessionIds: probeOptions.recentSessionId
+            ? [probeOptions.recentSessionId]
+            : [],
+          expected,
+          signal,
+        }),
+      );
+      return {
+        ok: true,
+        status: "ready",
+        nodeVersion: nodeProbe.version,
+        nodeSupported: true,
+        runtimeEntryFound: true,
+        running: true,
+        version: health.version,
+        protocol: health.protocol,
+        sessions: health.sessions,
+        runningTurns: health.running,
+        historyReadable: true,
+        checkedSessions: health.watermarks.length,
+        checkedAt: new Date().toISOString(),
+      };
+    } catch (error) {
+      return {
+        ok: false,
+        status: "unavailable",
+        code: "core_dsh_unavailable",
+        nodeVersion: nodeProbe.version,
+        nodeSupported: nodeProbe.supported,
+        runtimeEntryFound: true,
+        running: false,
+        checkedAt: new Date().toISOString(),
+        error:
+          error instanceof DshUnavailableError
+            ? error.message
+            : "DSH 执行内核或会话存储暂时不可用，请检查对应账号的 Host 日志。",
+      };
+    }
+  }
+
+  return {
+    targetFor,
+    resolveEntry,
+    checkNodeVersion,
+    inspectPassive,
+    probe,
   };
 }
+
+export type ManagedDshRuntimes = ReturnType<typeof createManagedDshRuntimes>;

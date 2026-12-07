@@ -9,6 +9,7 @@ import {
 } from "@electric-sql/pglite";
 import { vector } from "@electric-sql/pglite-pgvector";
 import { drizzle } from "drizzle-orm/pglite";
+import { AGENT_CORE_SCHEMA_SQL } from "../agents/core-store";
 import type { Database } from "./client";
 import * as schema from "./schema";
 
@@ -390,6 +391,9 @@ export async function runPgliteMigrations(
         : Math.max(maxCreatedAt, Number(entry.when));
     applied += 1;
   }
+
+  // Idempotently ensure ChisaBot agent-core settings, execution pinning & session continuity tables.
+  await pg.exec(AGENT_CORE_SCHEMA_SQL);
 
   return { applied, total: entries.length };
 }

@@ -8,6 +8,7 @@
  */
 const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 
 const PC_ROOT = path.resolve(__dirname, "..");
@@ -23,6 +24,8 @@ const EXTERNAL_PACKAGES = [
   "sharp",
   "bufferutil",
   "utf-8-validate",
+  "*/runtime/dsh/src/client.mjs",
+  "*/runtime/dsh/src/readiness.mjs",
 ];
 
 function copyTree(srcDir, destDir, { skip } = {}) {
@@ -50,6 +53,127 @@ function shouldSkipDistFile(name) {
     name.endsWith(".d.cts") ||
     name.endsWith(".tsbuildinfo")
   );
+}
+
+/** 校验并读取 `runtime/dsh` 源目录结构；失败时抛出明确诊断而不改动目标暂存目录。 */
+function inspectDshRuntimeSource(resolvedRepo) {
+  const dshRoot = path.join(resolvedRepo, "runtime", "dsh");
+  const dshSrc = path.join(dshRoot, "src");
+  const dshStart = path.join(dshSrc, "start.mjs");
+  const dshPkgPath = path.join(dshRoot, "package.json");
+  const dshNodeModules = path.join(dshRoot, "node_modules");
+
+  if (!fs.existsSync(dshStart) || !fs.statSync(dshStart).isFile()) {
+    throw new Error(`找不到 DSH 运行时入口文件：${dshStart}`);
+  }
+  if (!fs.existsSync(dshPkgPath) || !fs.statSync(dshPkgPath).isFile()) {
+    throw new Error(`找不到 DSH 运行时 package.json：${dshPkgPath}`);
+  }
+  if (
+    !fs.existsSync(dshNodeModules) ||
+    !fs.statSync(dshNodeModules).isDirectory()
+  ) {
+    throw new Error(
+      `缺少 DSH 运行时依赖目录（请先在 runtime/dsh 执行 npm ci）：${dshNodeModules}`,
+    );
+  }
+
+  const dshPkg = JSON.parse(fs.readFileSync(dshPkgPath, "utf8"));
+  const prodDeps = Object.keys(dshPkg.dependencies || {});
+  for (const depName of prodDeps) {
+    const depPkg = path.join(
+      dshNodeModules,
+      ...depName.split("/"),
+      "package.json",
+    );
+    if (!fs.existsSync(depPkg)) {
+      throw new Error(
+        `DSH 运行时缺少必需生产依赖 ${depName}（预期位置：${depPkg}），请先在 runtime/dsh 执行 npm ci。`,
+      );
+    }
+  }
+
+  const devOnlyTopPackages = new Set();
+  const lockPath = path.join(dshRoot, "package-lock.json");
+  if (fs.existsSync(lockPath)) {
+    try {
+      const lock = JSON.parse(fs.readFileSync(lockPath, "utf8"));
+      const prodSet = new Set(prodDeps);
+      for (const [pkgKey, meta] of Object.entries(lock.packages || {})) {
+        if (meta?.dev !== true) continue;
+        const match = /^node_modules\/(@[^/]+\/[^/]+|[^/]+)$/.exec(pkgKey);
+        if (match && !prodSet.has(match[1])) {
+          devOnlyTopPackages.add(match[1]);
+        }
+      }
+    } catch {
+      // 锁文件解析异常时回退到 package.json devDependencies 差集。
+    }
+  }
+  if (devOnlyTopPackages.size === 0) {
+    const prodSet = new Set(prodDeps);
+    for (const devDep of Object.keys(dshPkg.devDependencies || {})) {
+      if (!prodSet.has(devDep)) devOnlyTopPackages.add(devDep);
+    }
+  }
+
+  return {
+    dshRoot,
+    dshSrc,
+    dshPkgPath,
+    dshNodeModules,
+    dshPkg,
+    prodDeps,
+    devOnlyTopPackages,
+  };
+}
+
+function stageDshRuntimeTree(source, destRoot) {
+  const destDsh = path.join(destRoot, "runtime", "dsh");
+  fs.mkdirSync(destDsh, { recursive: true });
+  copyTree(source.dshSrc, path.join(destDsh, "src"), {
+    skip: (name) => name === ".git" || shouldSkipDistFile(name),
+  });
+  fs.copyFileSync(source.dshPkgPath, path.join(destDsh, "package.json"));
+  copyTree(source.dshNodeModules, path.join(destDsh, "node_modules"), {
+    skip: (name, currentDir) => {
+      if (
+        name === ".bin" ||
+        name === ".package-lock.json" ||
+        name === ".cache" ||
+        name === ".git" ||
+        name === "test" ||
+        name === "tests" ||
+        name === "__tests__" ||
+        shouldSkipDistFile(name)
+      ) {
+        return true;
+      }
+      if (
+        currentDir === source.dshNodeModules &&
+        source.devOnlyTopPackages.has(name)
+      ) {
+        return true;
+      }
+      if (
+        path.dirname(currentDir) === source.dshNodeModules &&
+        path.basename(currentDir).startsWith("@") &&
+        source.devOnlyTopPackages.has(`${path.basename(currentDir)}/${name}`)
+      ) {
+        return true;
+      }
+      return false;
+    },
+  });
+
+  return {
+    entry: "runtime/dsh/src/start.mjs",
+    version: String(source.dshPkg.version || "").trim(),
+    dshVersion: String(
+      source.dshPkg.dependencies?.["@deepseek-ai/dsh"] || "",
+    ).trim(),
+    minNodeVersion: "24.9.0",
+  };
 }
 
 function isInsideRoot(targetPath, rootReal) {
@@ -128,8 +252,157 @@ function copyNodePackageTree(
   return String(pkgJson.version || "").trim();
 }
 
+/**
+ * 解析当前宿主的 Bun 可执行文件（兼容 Windows npm 全局安装仅暴露 bun.cmd 的场景）。
+ * 返回 `{ file, useCmdShim }`：优先解析真实 `bun.exe`，仅在找不到 `.exe` 时回退 `comspec /d /c bun.cmd`。
+ */
+function resolveBunCommand({
+  env = process.env,
+  platform = process.platform,
+  fsImpl = fs,
+  execFileSyncImpl = execFileSync,
+  homeDir = os.homedir(),
+} = {}) {
+  const isFile = (candidate) => {
+    try {
+      return Boolean(candidate) && fsImpl.statSync(candidate).isFile();
+    } catch {
+      return false;
+    }
+  };
+  const explicit = String(env.CHISABOT_BUN_BIN || "").trim();
+  if (explicit) {
+    return {
+      file: explicit,
+      useCmdShim: platform === "win32" && /\.(?:cmd|bat)$/i.test(explicit),
+    };
+  }
+  if (platform !== "win32") {
+    return { file: "bun", useCmdShim: false };
+  }
+
+  let firstCmdShim = "";
+  const inspectDir = (dir) => {
+    const cleanDir = String(dir || "")
+      .trim()
+      .replace(/^"+|"+$/g, "");
+    if (!cleanDir) return "";
+    const directExe = path.join(cleanDir, "bun.exe");
+    if (isFile(directExe)) return directExe;
+    const cmdShim = path.join(cleanDir, "bun.cmd");
+    if (isFile(cmdShim)) {
+      if (!firstCmdShim) firstCmdShim = cmdShim;
+      const npmBundledExe = path.join(
+        cleanDir,
+        "node_modules",
+        "bun",
+        "bin",
+        "bun.exe",
+      );
+      if (isFile(npmBundledExe)) return npmBundledExe;
+    }
+    return "";
+  };
+
+  const rawPath = String(env.PATH || env.Path || "");
+  for (const dir of rawPath.split(path.delimiter)) {
+    const found = inspectDir(dir);
+    if (found) return { file: found, useCmdShim: false };
+  }
+
+  try {
+    const whereOut = String(
+      execFileSyncImpl("where.exe", ["bun"], {
+        encoding: "utf8",
+        windowsHide: true,
+        stdio: ["ignore", "pipe", "ignore"],
+      }) || "",
+    );
+    for (const rawLine of whereOut.split(/\r?\n/)) {
+      const candidate = rawLine.trim();
+      if (!candidate) continue;
+      if (/\.exe$/i.test(candidate) && isFile(candidate)) {
+        return { file: candidate, useCmdShim: false };
+      }
+      if (/\.(?:cmd|bat)$/i.test(candidate) && isFile(candidate)) {
+        if (!firstCmdShim) firstCmdShim = candidate;
+        const npmBundledExe = path.join(
+          path.dirname(candidate),
+          "node_modules",
+          "bun",
+          "bin",
+          "bun.exe",
+        );
+        if (isFile(npmBundledExe)) {
+          return { file: npmBundledExe, useCmdShim: false };
+        }
+      }
+    }
+  } catch {
+    // `where.exe` 不可用或未命中时继续查固定安装路径。
+  }
+
+  const knownCandidates = [
+    env.APPDATA
+      ? path.join(env.APPDATA, "npm", "node_modules", "bun", "bin", "bun.exe")
+      : "",
+    homeDir ? path.join(homeDir, ".bun", "bin", "bun.exe") : "",
+  ];
+  for (const candidate of knownCandidates) {
+    if (isFile(candidate)) {
+      return { file: candidate, useCmdShim: false };
+    }
+  }
+
+  if (firstCmdShim) {
+    return { file: firstCmdShim, useCmdShim: true };
+  }
+  return { file: "bun.exe", useCmdShim: false };
+}
+
+const WIN_CMD_META_RE = /([()\][%!^"`<>&|;, *?])/g;
+const WIN_ARG_META_RE = /([()!%^&<>"|])/g;
+const WIN_SAFE_ARG_RE = /^[A-Za-z0-9._:+/@\\-]+$/;
+
+function escapeWinCmdCommand(filePath) {
+  return String(filePath ?? "")
+    .replace(/[\r\n]+/g, " ")
+    .replace(WIN_CMD_META_RE, "^$1");
+}
+
+function quoteWinCmdToken(value) {
+  const text = String(value ?? "").replace(/[\r\n]+/g, " ");
+  if (text.length > 0 && WIN_SAFE_ARG_RE.test(text)) {
+    return text;
+  }
+  let escaped = text.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\*)$/, "$1$1");
+  escaped = `"${escaped}"`;
+  escaped = escaped.replace(WIN_ARG_META_RE, "^$1");
+  escaped = escaped.replace(WIN_ARG_META_RE, "^$1");
+  return escaped;
+}
+
+/**
+ * Windows `.cmd` / `.bat` shim 安全调用构造（复用 acp-client 的 cmd /d /s /c + 外层引号 + windowsVerbatimArguments 规则），
+ * 解决 shim 路径与工作树路径同时含空格时 `cmd /c` 剥离首尾引号导致路径截断的问题。
+ */
+function buildWinCmdInvocation(file, args = [], env = process.env) {
+  const comspec = env.ComSpec || env.COMSPEC || "cmd.exe";
+  const argList = Array.isArray(args) ? args.map(String) : [];
+  const cmdTokens = [
+    escapeWinCmdCommand(file),
+    ...argList.map(quoteWinCmdToken),
+  ];
+  const commandLine = `"${cmdTokens.join(" ")}"`;
+  return {
+    file: comspec,
+    args: ["/d", "/s", "/c", commandLine],
+    windowsVerbatimArguments: true,
+  };
+}
+
 function defaultBuildServerBundle({ entryPath, outfile, cwd }) {
-  const bunBin = process.platform === "win32" ? "bun.exe" : "bun";
+  const bunCmd = resolveBunCommand();
   const args = [
     "build",
     entryPath,
@@ -139,9 +412,20 @@ function defaultBuildServerBundle({ entryPath, outfile, cwd }) {
     outfile,
     ...EXTERNAL_PACKAGES.flatMap((pkg) => ["--external", pkg]),
   ];
-  execFileSync(bunBin, args, {
+  if (bunCmd.useCmdShim && process.platform === "win32") {
+    const winCmd = buildWinCmdInvocation(bunCmd.file, args);
+    execFileSync(winCmd.file, winCmd.args, {
+      cwd,
+      stdio: "inherit",
+      windowsHide: true,
+      windowsVerbatimArguments: winCmd.windowsVerbatimArguments,
+    });
+    return;
+  }
+  execFileSync(bunCmd.file, args, {
     cwd,
     stdio: "inherit",
+    windowsHide: true,
   });
 }
 
@@ -151,6 +435,7 @@ function stageLocalServer({
   entryPath = DEFAULT_ENTRY,
   targetDir = DEFAULT_TARGET,
   version,
+  includeDshRuntime,
   buildImpl = defaultBuildServerBundle,
 } = {}) {
   const resolvedRepo = path.resolve(repoRoot);
@@ -174,6 +459,12 @@ function stageLocalServer({
   if (!fs.existsSync(bootstrapSrc)) {
     throw new Error(`VPS 引导脚本不存在：${bootstrapSrc}`);
   }
+  const shouldStageDsh =
+    includeDshRuntime ??
+    fs.existsSync(path.join(resolvedRepo, "runtime", "dsh"));
+  const dshSource = shouldStageDsh
+    ? inspectDshRuntimeSource(resolvedRepo)
+    : null;
 
   const effectiveVersion =
     typeof version === "string" && version.trim()
@@ -236,6 +527,9 @@ function stageLocalServer({
     bootstrapSrc,
     path.join(destRoot, "deploy", "vps-bootstrap.sh"),
   );
+  const dshRuntimeMeta = dshSource
+    ? stageDshRuntimeTree(dshSource, destRoot)
+    : null;
 
   const migrationCount = fs
     .readdirSync(path.join(destRoot, "drizzle"))
@@ -250,6 +544,7 @@ function stageLocalServer({
     cssTreeVersion,
     migrationCount,
     hasBootstrapScript: true,
+    ...(dshRuntimeMeta ? { dshRuntime: dshRuntimeMeta } : {}),
   };
   fs.writeFileSync(
     path.join(destRoot, META_NAME),
@@ -257,7 +552,7 @@ function stageLocalServer({
     "utf8",
   );
 
-  verifyLocalServerDir(destRoot);
+  verifyLocalServerDir(destRoot, { requireDshRuntime: shouldStageDsh });
   return {
     targetDir: destRoot,
     outfile,
@@ -265,8 +560,140 @@ function stageLocalServer({
   };
 }
 
+/**
+ * 校验目标平台（OS + Arch）对应的原生可选依赖（如 `koffi` 的 `@koromix/koffi-<os>-<arch>`）是否已实际打进 `runtime/dsh/node_modules`。
+ */
+function collectRequiredNativeOptionalDeps(
+  dshNodeModules,
+  targetPlatform,
+  targetArch,
+) {
+  const suffix = `-${targetPlatform}-${targetArch}`;
+  const required = new Set();
+  const inspectPkgDir = (pkgDir) => {
+    const pkgJson = path.join(pkgDir, "package.json");
+    if (!fs.existsSync(pkgJson) || !fs.statSync(pkgJson).isFile()) return;
+    let parsed;
+    try {
+      parsed = JSON.parse(fs.readFileSync(pkgJson, "utf8"));
+    } catch {
+      return;
+    }
+    const optDeps = parsed?.optionalDependencies;
+    if (!optDeps || typeof optDeps !== "object") return;
+    for (const optName of Object.keys(optDeps)) {
+      if (optName.endsWith(suffix)) {
+        required.add(optName);
+      }
+    }
+  };
+  for (const entry of fs.readdirSync(dshNodeModules, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const entryDir = path.join(dshNodeModules, entry.name);
+    if (entry.name.startsWith("@")) {
+      for (const scoped of fs.readdirSync(entryDir, { withFileTypes: true })) {
+        if (scoped.isDirectory()) {
+          inspectPkgDir(path.join(entryDir, scoped.name));
+        }
+      }
+    } else {
+      inspectPkgDir(entryDir);
+    }
+  }
+  return [...required].sort();
+}
+
+/**
+ * 仅刷新/合并已暂存 `local-server` 目录中的 `runtime/dsh`（供 Windows / macOS 目标 OS runner 替换或叠加原生依赖）。
+ */
+function stageDshRuntimeOnly({
+  repoRoot = REPO_ROOT,
+  targetDir = DEFAULT_TARGET,
+  targetPlatform = process.platform,
+  targetArch = process.arch,
+  mergeNativeOnly = false,
+} = {}) {
+  const resolvedRepo = path.resolve(repoRoot);
+  const destRoot = path.resolve(targetDir);
+  if (path.basename(destRoot) !== "local-server") {
+    throw new Error(`拒绝修改非 local-server 目录：${destRoot}`);
+  }
+  const serverEntry = path.join(destRoot, "server.mjs");
+  if (!fs.existsSync(serverEntry)) {
+    throw new Error(`目标目录缺少 server.mjs，请先完成基础暂存：${destRoot}`);
+  }
+  const dshSource = inspectDshRuntimeSource(resolvedRepo);
+  const destDsh = path.join(destRoot, "runtime", "dsh");
+  const destNodeModules = path.join(destDsh, "node_modules");
+
+  if (mergeNativeOnly) {
+    if (!fs.existsSync(destNodeModules)) {
+      throw new Error(
+        `合并目标原生依赖前缺少 runtime/dsh/node_modules：${destNodeModules}`,
+      );
+    }
+    const nativeDeps = collectRequiredNativeOptionalDeps(
+      dshSource.dshNodeModules,
+      targetPlatform,
+      targetArch,
+    );
+    for (const depName of nativeDeps) {
+      const srcDep = path.join(dshSource.dshNodeModules, ...depName.split("/"));
+      if (!fs.existsSync(path.join(srcDep, "package.json"))) {
+        throw new Error(
+          `源 runtime/dsh/node_modules 缺少目标原生包 ${depName}（${targetPlatform}/${targetArch}）：${srcDep}`,
+        );
+      }
+      const dstDep = path.join(destNodeModules, ...depName.split("/"));
+      fs.rmSync(dstDep, { recursive: true, force: true });
+      copyTree(srcDep, dstDep, {
+        skip: (name) => name === ".git" || shouldSkipDistFile(name),
+      });
+    }
+  } else {
+    fs.rmSync(destDsh, { recursive: true, force: true });
+    stageDshRuntimeTree(dshSource, destRoot);
+  }
+
+  const verified = verifyLocalServerDir(destRoot, {
+    requireDshRuntime: true,
+    targetPlatform,
+    targetArch,
+  });
+
+  const metaPath = path.join(destRoot, META_NAME);
+  if (fs.existsSync(metaPath)) {
+    const meta = JSON.parse(fs.readFileSync(metaPath, "utf8"));
+    const prevTargets = Array.isArray(meta?.dshRuntime?.targets)
+      ? meta.dshRuntime.targets
+      : [];
+    const targetTag = `${targetPlatform}-${targetArch}`;
+    const targets = mergeNativeOnly
+      ? [...new Set([...prevTargets, targetTag])]
+      : [targetTag];
+    meta.dshRuntime = {
+      ...(meta.dshRuntime || {}),
+      version: dshSource.dshPkg.version || "",
+      dshVersion:
+        dshSource.dshPkg.dependencies?.["@deepseek-ai/dsh"] ||
+        verified.dshVersion ||
+        "",
+      targets,
+    };
+    fs.writeFileSync(metaPath, `${JSON.stringify(meta, null, 2)}\n`, "utf8");
+  }
+  return verified;
+}
+
 /** 校验暂存目录或已打包 resources/local-server 目录的完整性。 */
-function verifyLocalServerDir(dirPath) {
+function verifyLocalServerDir(
+  dirPath,
+  {
+    requireDshRuntime = false,
+    targetPlatform = process.platform,
+    targetArch = process.arch,
+  } = {},
+) {
   const root = path.resolve(dirPath);
   if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) {
     throw new Error(`local-server 目录不存在：${root}`);
@@ -361,11 +788,72 @@ function verifyLocalServerDir(dirPath) {
     throw new Error(`缺少 deploy/vps-bootstrap.sh：${bootstrapPath}`);
   }
 
+  let hasDshRuntime = false;
+  let dshVersion = "";
+  if (requireDshRuntime || meta?.dshRuntime) {
+    const dshRoot = path.join(root, "runtime", "dsh");
+    const dshStart = path.join(dshRoot, "src", "start.mjs");
+    const dshPkgPath = path.join(dshRoot, "package.json");
+    const dshNodeModules = path.join(dshRoot, "node_modules");
+    if (!fs.existsSync(dshStart) || fs.statSync(dshStart).size === 0) {
+      throw new Error(
+        `缺少 DSH 运行时入口 runtime/dsh/src/start.mjs：${dshStart}`,
+      );
+    }
+    if (!fs.existsSync(dshPkgPath)) {
+      throw new Error(`缺少 DSH 运行时 package.json：${dshPkgPath}`);
+    }
+    if (
+      !fs.existsSync(dshNodeModules) ||
+      !fs.statSync(dshNodeModules).isDirectory()
+    ) {
+      throw new Error(
+        `缺少 DSH 运行时依赖目录 runtime/dsh/node_modules：${dshNodeModules}`,
+      );
+    }
+    const dshPkg = JSON.parse(fs.readFileSync(dshPkgPath, "utf8"));
+    for (const depName of Object.keys(dshPkg.dependencies || {})) {
+      const depPkg = path.join(
+        dshNodeModules,
+        ...depName.split("/"),
+        "package.json",
+      );
+      if (!fs.existsSync(depPkg)) {
+        throw new Error(`暂存的 DSH 运行时缺少生产依赖 ${depName}：${depPkg}`);
+      }
+    }
+    const requiredNativeDeps = collectRequiredNativeOptionalDeps(
+      dshNodeModules,
+      targetPlatform,
+      targetArch,
+    );
+    for (const nativeDep of requiredNativeDeps) {
+      const nativePkg = path.join(
+        dshNodeModules,
+        ...nativeDep.split("/"),
+        "package.json",
+      );
+      if (!fs.existsSync(nativePkg)) {
+        throw new Error(
+          `暂存的 DSH 运行时缺少目标平台（${targetPlatform}/${targetArch}）原生可选依赖 ${nativeDep}：${nativePkg}`,
+        );
+      }
+    }
+    hasDshRuntime = true;
+    dshVersion = String(
+      dshPkg.dependencies?.["@deepseek-ai/dsh"] ||
+        meta?.dshRuntime?.dshVersion ||
+        "",
+    ).trim();
+  }
+
   return {
     dir: root,
     version: meta.version,
     migrationCount: sqlFiles.length,
     pgliteLayout: hasNewPglite ? "pglite-0.6" : "pglite-legacy",
+    hasDshRuntime,
+    ...(dshVersion ? { dshVersion } : {}),
   };
 }
 
@@ -376,20 +864,45 @@ function argValue(argv, flag) {
 }
 
 function main(argv) {
+  const targetPlatform = argValue(argv, "--target-platform") || process.platform;
+  const targetArch = argValue(argv, "--target-arch") || process.arch;
   const verifyTarget = argValue(argv, "--verify-dir");
   if (verifyTarget) {
-    const res = verifyLocalServerDir(verifyTarget);
+    const res = verifyLocalServerDir(verifyTarget, {
+      targetPlatform,
+      targetArch,
+    });
     console.log(
-      `local-server 校验通过：${res.dir}（v${res.version}，${res.pgliteLayout}，迁移 ${res.migrationCount} 份）`,
+      `local-server 校验通过：${res.dir}（v${res.version}，${res.pgliteLayout}，迁移 ${res.migrationCount} 份，目标 ${targetPlatform}/${targetArch}）`,
+    );
+    return 0;
+  }
+  const stageDshOnly = argv.includes("--stage-dsh-only");
+  const mergeDshNative = argv.includes("--merge-dsh-native");
+  if (stageDshOnly || mergeDshNative) {
+    const targetDir = argValue(argv, "--target") || DEFAULT_TARGET;
+    const res = stageDshRuntimeOnly({
+      targetDir,
+      targetPlatform,
+      targetArch,
+      mergeNativeOnly: mergeDshNative,
+    });
+    console.log(
+      `已${mergeDshNative ? "合并" : "刷新"} DSH 运行时（${targetPlatform}/${targetArch}，DSH ${res.dshVersion || "unknown"}）→ ${res.dir}`,
     );
     return 0;
   }
   const entryPath = argValue(argv, "--entry") || DEFAULT_ENTRY;
   const targetDir = argValue(argv, "--target") || DEFAULT_TARGET;
   const version = argValue(argv, "--version") || undefined;
-  const res = stageLocalServer({ entryPath, targetDir, version });
+  const res = stageLocalServer({
+    entryPath,
+    targetDir,
+    version,
+    includeDshRuntime: true,
+  });
   console.log(
-    `已暂存本地内置服务端（${res.meta.buildId}，迁移 ${res.meta.migrationCount} 份）→ ${res.targetDir}`,
+    `已暂存本地内置服务端（${res.meta.buildId}，迁移 ${res.meta.migrationCount} 份${res.meta.dshRuntime ? `，DSH ${res.meta.dshRuntime.dshVersion || res.meta.dshRuntime.version}` : ""}）→ ${res.targetDir}`,
   );
   return 0;
 }
@@ -406,6 +919,10 @@ if (require.main === module) {
 module.exports = {
   META_NAME,
   EXTERNAL_PACKAGES,
+  buildWinCmdInvocation,
+  collectRequiredNativeOptionalDeps,
+  resolveBunCommand,
+  stageDshRuntimeOnly,
   stageLocalServer,
   verifyLocalServerDir,
 };
