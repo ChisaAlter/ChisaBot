@@ -255,6 +255,7 @@ export const ROUTE_ACCESS: Readonly<Record<string, RouteAccessEntry>> = {
   "GET /api/admin/system-update": { access: "admin" },
   "GET /api/agents": { access: "user" },
   "GET /api/agents/:agentId": { access: "user" },
+  "GET /api/agents/:agentId/core": { access: "user" },
   "GET /api/agents/:agentId/handoff": { access: "user" },
   "GET /api/agents/:agentId/model": { access: "user" },
   "GET /api/agents/capabilities": { access: "user" },
@@ -538,6 +539,7 @@ export const ROUTE_ACCESS: Readonly<Record<string, RouteAccessEntry>> = {
   "GET /api/schedules": { access: "user" },
   "GET /api/schedules/:id": { access: "user" },
   "GET /api/schedules/events": { access: "user" },
+  "GET /api/settings/agent-core": { access: "user" },
   "GET /api/settings/instructions": { access: "user" },
   "GET /api/settings/preferences": { access: "user" },
   "GET /api/settings/primary-agent": { access: "user" },
@@ -884,7 +886,8 @@ export const ROUTE_ACCESS: Readonly<Record<string, RouteAccessEntry>> = {
   },
   "POST /api/internal/gateway/account-role": {
     access: "machine",
-    reason: "Gateway local-caller secret (X-ChisaBot-Local-Caller, direct non-forwarded only)",
+    reason:
+      "Gateway local-caller secret (X-ChisaBot-Local-Caller, direct non-forwarded only)",
   },
   "POST /api/internal/quiesce": { access: "admin" },
   "POST /api/internal/quiesce/resume": { access: "admin" },
@@ -894,6 +897,11 @@ export const ROUTE_ACCESS: Readonly<Record<string, RouteAccessEntry>> = {
   "POST /api/live-panels/:id/undo-edit": { access: "user" },
   "POST /api/live-panels/order": { access: "user" },
   "POST /api/local-agents/devices/:id/detect": {
+    access: "user",
+    reason:
+      "per-environment authorization: paired user devices are scoped to actor; server-host access gated by canUseServerHost (local-agents-server-host.test.ts)",
+  },
+  "POST /api/local-agents/environments/:envId/default-workspace": {
     access: "user",
     reason:
       "per-environment authorization: paired user devices are scoped to actor; server-host access gated by canUseServerHost (local-agents-server-host.test.ts)",
@@ -970,7 +978,8 @@ export const ROUTE_ACCESS: Readonly<Record<string, RouteAccessEntry>> = {
   },
   "POST /api/local/migration/export-model": {
     access: "user",
-    reason: "desktop-local only model secret export behind requireUser and confirmTransferSecrets",
+    reason:
+      "desktop-local only model secret export behind requireUser and confirmTransferSecrets",
   },
   "POST /api/me/onboarding": { access: "user" },
   "POST /api/media-models/test/image": { access: "user" },
@@ -1105,6 +1114,11 @@ export const ROUTE_ACCESS: Readonly<Record<string, RouteAccessEntry>> = {
   "POST /api/workflows/runs/:runId/resume": { access: "user" },
   "POST /api/workflows/runs/:runId/retry": { access: "user" },
   "POST /api/workflows/validate": { access: "user" },
+  "POST /api/settings/agent-core/dsh/probe": {
+    access: "user",
+    reason:
+      "allowed in desktop-local mode or for admin; non-admin server probe returns 403 (agent-core-switching.test.ts)",
+  },
   "PUT /api/admin/context-policies": { access: "admin" },
   "PUT /api/admin/execution-nodes/:id": { access: "admin" },
   "PUT /api/admin/harness": { access: "admin" },
@@ -1117,6 +1131,7 @@ export const ROUTE_ACCESS: Readonly<Record<string, RouteAccessEntry>> = {
   "PUT /api/admin/routing/policy": { access: "admin" },
   "PUT /api/admin/scenario-routing": { access: "admin" },
   "PUT /api/composer/settings": { access: "user" },
+  "PUT /api/agents/:agentId/core": { access: "user" },
   "PUT /api/agents/:agentId/model": { access: "user" },
   "PUT /api/apps/:id/config": { access: "admin" },
   "PUT /api/apps/:id/oauth": { access: "admin" },
@@ -1179,6 +1194,11 @@ export const ROUTE_ACCESS: Readonly<Record<string, RouteAccessEntry>> = {
   "PUT /api/personal-sources/weather-city": { access: "user" },
   "PUT /api/plugins/servers/:id/auto-grant": { access: "admin" },
   "PUT /api/responsibilities/triggers/:triggerId/enabled": { access: "user" },
+  "PUT /api/settings/agent-core": {
+    access: "user",
+    reason:
+      "personal defaults scoped to actor; deployment default and dshSubagent require admin (agent-core-switching.test.ts)",
+  },
   "PUT /api/settings/instructions": { access: "user" },
   "PUT /api/settings/primary-agent": { access: "user" },
   "PUT /api/speech/settings": { access: "admin" },

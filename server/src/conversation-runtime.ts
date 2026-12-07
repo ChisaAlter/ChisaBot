@@ -1,9 +1,18 @@
+import { createHash } from "node:crypto";
 import type { BaseEvent, Message, RunAgentInput } from "@ag-ui/client";
-import { AbstractAgent, HttpAgent } from "@ag-ui/client";
+import { AbstractAgent, EventType, HttpAgent } from "@ag-ui/client";
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { createOpenAI } from "@ai-sdk/openai";
-import type { Observable } from "rxjs";
-import { defer, finalize, from, fromEvent, switchMap, takeUntil } from "rxjs";
+import {
+  defer,
+  finalize,
+  from,
+  fromEvent,
+  Observable,
+  type Subscription,
+  switchMap,
+  takeUntil,
+} from "rxjs";
 import { z } from "zod";
 import {
   ACTION_GUIDANCE,
@@ -26,7 +35,14 @@ import {
   ClassicRuntimeAgent as BuiltInAgent,
   type ClassicAgentConfiguration as BuiltInAgentConfiguration,
 } from "./agents/classic-runtime";
+import {
+  type AgentCoreEngineService,
+  AgentCoreError,
+} from "./agents/core-engine-service";
+import type { CoreSessionLedger } from "./agents/core-session-ledger";
+import type { AgentCoreStore } from "./agents/core-store";
 import type {
+  DshRuntimeAgent,
   DshRuntimeBinding,
   RuntimeToolBinding,
 } from "./agents/dsh-runtime";
@@ -53,9 +69,12 @@ import {
 } from "./agents/plan-model";
 import { FailFastTransport } from "./agents/pre-stream-failure";
 import type { AgentActor } from "./agents/profile-types";
+import {
+  type ProviderCoreLocalAgentsAdapter,
+  ProviderCoreRuntimeAgent,
+} from "./agents/provider-core-runtime";
 import { thinkTagLanguageModel } from "./agents/think-tags";
 import { withToolFailureRecovery } from "./agents/tool-failure-recovery";
-import { mapWithConcurrency } from "./lib/concurrency";
 import {
   executeNativeApprovalTool,
   nativeApprovalRun,
@@ -88,6 +107,7 @@ import { runAssertionValue } from "./conversations/protocol";
 import { createConversationRoutes } from "./conversations/routes";
 import type { ToolImagePart } from "./conversations/tool-images";
 import { observeModelConnection } from "./desktop-connection-failure";
+import { mapWithConcurrency } from "./lib/concurrency";
 import { LIVE_PANEL_GUIDANCE } from "./live-panels/service";
 import type { LocalConversationBackend } from "./local-conversations";
 import {
@@ -110,6 +130,7 @@ import {
   toolCarriedGuidance,
 } from "./plugins/tools";
 import type { PromptWorkbenchStore } from "./prompts/workbench-store";
+import { redactPublicText } from "./public-error";
 import type { UsageBreakdownService } from "./quotas/usage-breakdown";
 import { steerLanguageModel } from "./thread-inbox";
 import { UNTRUSTED_GUIDANCE } from "./untrusted-content";
@@ -255,6 +276,32 @@ export function setAgentKernel(kernel: AgentKernel): void {
 /** 测试和健康检查读它；不要用它改状态。 */
 export function currentAgentKernel(): AgentKernel {
   return agentKernel;
+}
+
+/**
+ * 生产每回合动态核心执行绑定：取代全局单一 `agentKernel` 假设，
+ * 允许按 `runId` 固定并路由至 DSH、ChisaBot 内置循环或任意外部智能体提供方实例。
+ */
+export type AgentCoreRuntime = {
+  coreEngineService: AgentCoreEngineService;
+  /** 共享 DSH 运行时绑定（与默认内核解耦；只要部署有 DSH root/targetsFile 即初始化）。 */
+  dshBinding?: DshRuntimeBinding;
+  /** 供内置核心加载会话表面工具及验证 run 签名。 */
+  toolBinding?: RuntimeToolBinding;
+  /** 供外部提供方核心执行、停止及流式订阅。 */
+  localAgents?: ProviderCoreLocalAgentsAdapter;
+  /** 由 actorId 解析完整 AgentActor，用于核心解析权限与个人覆盖计算。 */
+  actorFor: (actorId: string) => Promise<AgentActor>;
+};
+
+let agentCoreRuntime: AgentCoreRuntime | undefined;
+export function setAgentCoreRuntime(
+  runtime: AgentCoreRuntime | undefined,
+): void {
+  agentCoreRuntime = runtime;
+}
+export function currentAgentCoreRuntime(): AgentCoreRuntime | undefined {
+  return agentCoreRuntime;
 }
 
 export function connectionLanguageModel(
@@ -1084,8 +1131,7 @@ export async function buildAgents(
               ...(runtimePolicy?.quota ? { quota: runtimePolicy.quota } : {}),
               ...(runtimePolicy?.describeImageForAgent
                 ? {
-                    describeImageForAgent:
-                      runtimePolicy.describeImageForAgent,
+                    describeImageForAgent: runtimePolicy.describeImageForAgent,
                   }
                 : {}),
               ...(runtimePolicy?.adaptiveRouter
@@ -1492,12 +1538,86 @@ async function buildAgent(
     return chosen.offered;
   };
 
-  if (agentKernel.kind === "dsh" && agent.type === "built_in") {
+  if (agent.type === "remote_ag_ui") {
+    /*
+     * The remote path narrows inside its own middleware rather than by being wrapped.
+     *
+     * `.use()` middleware is applied by `runAgent`, not by `run`, so an outer agent delegating to
+     * `remote.run(input)` skips it: the endpoint would get a run with no standing role, no holdings
+     * message, no tools and no signed assertion, and every one of those failures is silent.
+     *
+     * Coordination tools are resolved for this exact run by the same loader built-in Bots use.
+     * Their executable half stays in the signed deployment callback, where current grants, source
+     * ownership and handoff lease ownership are checked again.
+     *
+     * AND THE PERSON'S STANDING INSTRUCTIONS ARE NOT SENT HERE EITHER. `standingInstructions` is
+     * built-in only, deliberately: a remote Bot composes its own prompt at somebody else's endpoint,
+     * so this deployment would be sending one person's prose to a server it does not run, with no
+     * way to know whether it is read or how it ranks against the role. See
+     * `standingInstructionsGuidance`.
+     */
+    return remoteAgentWithStandingRole(
+      agent,
+      remoteTransport(agent, stallGuard, agentFetch, initiator),
+      granted,
+      signRun,
+      connectedVendors,
+      narrowing ? offeredFor : undefined,
+      loadAttachment,
+      markAttachmentsSent,
+      handoff,
+      initiator,
+    );
+  }
+
+  const prepareInputForRun = async (
+    input: RunAgentInput,
+  ): Promise<RunAgentInput> => ({
+    ...input,
+    messages: loadAttachment
+      ? await inlineAttachments(
+          input.messages,
+          loadAttachment,
+          input.threadId,
+          markAttachmentsSent,
+        )
+      : input.messages,
+  });
+
+  const buildSystemPromptText = (tools: readonly GrantedTool[]): string => {
+    const configured = builtInAgentConfiguration(
+      agent,
+      { ...model, useApiKey: false },
+      null,
+      [...tools],
+      computerGuidance,
+      connectedVendors,
+      standingInstructions,
+      undefined,
+      undefined,
+      audience,
+    );
+    if (!("prompt" in configured) || typeof configured.prompt !== "string")
+      throw new Error("The ChisaBot prompt is unavailable.");
+    return configured.prompt;
+  };
+
+  const buildDshAgent = async (
+    binding: DshRuntimeBinding,
+    coreMeta?: {
+      coreAttempt: number;
+      coreConfigFingerprint: string;
+      coreSessionLedger: CoreSessionLedger;
+      coreStore: AgentCoreStore;
+    },
+  ): Promise<DshRuntimeAgent> => {
     if (!signRun) throw new Error("DSH requires an authenticated run binding.");
-    const { DshRuntimeAgent } = await import("./agents/dsh-runtime");
-    return new DshRuntimeAgent({
+    const { DshRuntimeAgent: DshAgentClass } = await import(
+      "./agents/dsh-runtime"
+    );
+    return new DshAgentClass({
       botId: agent.id,
-      binding: agentKernel.binding,
+      binding,
       tools: granted,
       selectTools: narrowing ? offeredFor : undefined,
       ...(model.plan ? { plan: model.plan } : {}),
@@ -1506,17 +1626,7 @@ async function buildAgent(
         signal.throwIfAborted();
         return tools;
       },
-      prepareInput: async (input) => ({
-        ...input,
-        messages: loadAttachment
-          ? await inlineAttachments(
-              input.messages,
-              loadAttachment,
-              input.threadId,
-              markAttachmentsSent,
-            )
-          : input.messages,
-      }),
+      prepareInput: prepareInputForRun,
       signRun: (input) =>
         signRun(
           agent.id,
@@ -1568,23 +1678,15 @@ async function buildAgent(
       ...(runtimePolicy?.promptWorkbench
         ? { promptWorkbench: runtimePolicy.promptWorkbench }
         : {}),
-      prompt: (tools) => {
-        const configured = builtInAgentConfiguration(
-          agent,
-          { ...model, useApiKey: false },
-          null,
-          [...tools],
-          computerGuidance,
-          connectedVendors,
-          standingInstructions,
-          undefined,
-          undefined,
-          audience,
-        );
-        if (!("prompt" in configured) || typeof configured.prompt !== "string")
-          throw new Error("The ChisaBot prompt is unavailable.");
-        return configured.prompt;
-      },
+      ...(coreMeta
+        ? {
+            coreAttempt: coreMeta.coreAttempt,
+            coreConfigFingerprint: coreMeta.coreConfigFingerprint,
+            coreSessionLedger: coreMeta.coreSessionLedger,
+            coreStore: coreMeta.coreStore,
+          }
+        : {}),
+      prompt: buildSystemPromptText,
       modelInfo: async (modelId) => {
         const [
           maxOutputTokens,
@@ -1611,38 +1713,7 @@ async function buildAgent(
           () => fallbackConfigured(),
         )(model.defaultModel),
     });
-  }
-  if (agent.type === "remote_ag_ui") {
-    /*
-     * The remote path narrows inside its own middleware rather than by being wrapped.
-     *
-     * `.use()` middleware is applied by `runAgent`, not by `run`, so an outer agent delegating to
-     * `remote.run(input)` skips it: the endpoint would get a run with no standing role, no holdings
-     * message, no tools and no signed assertion, and every one of those failures is silent.
-     *
-     * Coordination tools are resolved for this exact run by the same loader built-in Bots use.
-     * Their executable half stays in the signed deployment callback, where current grants, source
-     * ownership and handoff lease ownership are checked again.
-     *
-     * AND THE PERSON'S STANDING INSTRUCTIONS ARE NOT SENT HERE EITHER. `standingInstructions` is
-     * built-in only, deliberately: a remote Bot composes its own prompt at somebody else's endpoint,
-     * so this deployment would be sending one person's prose to a server it does not run, with no
-     * way to know whether it is read or how it ranks against the role. See
-     * `standingInstructionsGuidance`.
-     */
-    return remoteAgentWithStandingRole(
-      agent,
-      remoteTransport(agent, stallGuard, agentFetch, initiator),
-      granted,
-      signRun,
-      connectedVendors,
-      narrowing ? offeredFor : undefined,
-      loadAttachment,
-      markAttachmentsSent,
-      handoff,
-      initiator,
-    );
-  }
+  };
 
   /*
    * A built-in Bot takes its tools in its configuration, so narrowing means building it again once
@@ -1685,34 +1756,64 @@ async function buildAgent(
     );
 
   const whole = withTools(granted);
-  if (!narrowing && !handoff && !model.plan) return whole;
+  const builtinAgent: AbstractAgent =
+    !narrowing && !handoff && !model.plan
+      ? whole
+      : new RunBuiltAgent(
+          { agentId: agent.id, description: agent.name },
+          whole,
+          async (input, signal) => {
+            const offered = narrowing
+              ? await offeredFor(input, signal)
+              : granted;
+            signal.throwIfAborted();
+            /*
+             * The tool for handing work to another Bot is made per run, not per request.
+             *
+             * It has to know which run is asking: how deep the chain already is, and which conversation an
+             * answer belongs in. Both live on the run rather than on the request, and both have to be this
+             * deployment's own statement rather than anything the model can edit. A request is earlier
+             * than a run and knows neither.
+             */
+            const passing = (await handoff?.(agent.id, input)) ?? [];
+            signal.throwIfAborted();
+            const tools =
+              passing.length > 0 ? [...offered, ...passing] : offered;
+            // Nothing added and nothing narrowed means nothing to rebuild, and reusing the agent already
+            // built for this request keeps that path allocation-for-allocation what it was.
+            return !model.plan &&
+              tools.length === granted.length &&
+              passing.length === 0
+              ? whole
+              : withTools(tools, input, signal);
+          },
+        );
 
-  return new RunBuiltAgent(
-    { agentId: agent.id, description: agent.name },
-    whole,
-    async (input, signal) => {
-      const offered = narrowing ? await offeredFor(input, signal) : granted;
-      signal.throwIfAborted();
-      /*
-       * The tool for handing work to another Bot is made per run, not per request.
-       *
-       * It has to know which run is asking: how deep the chain already is, and which conversation an
-       * answer belongs in. Both live on the run rather than on the request, and both have to be this
-       * deployment's own statement rather than anything the model can edit. A request is earlier
-       * than a run and knows neither.
-       */
-      const passing = (await handoff?.(agent.id, input)) ?? [];
-      signal.throwIfAborted();
-      const tools = passing.length > 0 ? [...offered, ...passing] : offered;
-      // Nothing added and nothing narrowed means nothing to rebuild, and reusing the agent already
-      // built for this request keeps that path allocation-for-allocation what it was.
-      return !model.plan &&
-        tools.length === granted.length &&
-        passing.length === 0
-        ? whole
-        : withTools(tools, input, signal);
-    },
-  );
+  if (agentCoreRuntime && signRun) {
+    return new CoreRoutedAgent({
+      botId: agent.id,
+      botName: agent.name,
+      runtime: agentCoreRuntime,
+      whole,
+      builtinAgent,
+      buildDshAgent,
+      signRun: (input) =>
+        signRun(
+          agent.id,
+          input.runId,
+          input.threadId,
+          runAssertionValue(input.forwardedProps),
+        ),
+      prepareInput: prepareInputForRun,
+      systemPromptPreview: () => buildSystemPromptText(granted),
+    });
+  }
+
+  if (agentKernel.kind === "dsh") {
+    return buildDshAgent(agentKernel.binding);
+  }
+
+  return builtinAgent;
 }
 
 /**
@@ -2323,6 +2424,480 @@ class RunBuiltAgent extends AbstractAgent {
   }
 }
 
+type CoreRoutedAgentConfig = {
+  botId: string;
+  botName: string;
+  runtime: AgentCoreRuntime;
+  whole: AbstractAgent;
+  builtinAgent: AbstractAgent;
+  buildDshAgent: (
+    binding: DshRuntimeBinding,
+    coreMeta?: {
+      coreAttempt: number;
+      coreConfigFingerprint: string;
+      coreSessionLedger: CoreSessionLedger;
+      coreStore: AgentCoreStore;
+    },
+  ) => Promise<DshRuntimeAgent>;
+  signRun: (input: RunAgentInput) => string;
+  prepareInput: (input: RunAgentInput) => Promise<RunAgentInput>;
+  systemPromptPreview: () => string;
+};
+
+/**
+ * 每回合动态核心路由器：在 `run(input)` 阶段按 `chisabot_run_core_bindings` 固定目标
+ * 路由至 `DshRuntimeAgent`、`ProviderCoreRuntimeAgent` 或 ChisaBot 内置循环；
+ * 严格 fail-closed，永不静默降级至 `builtin`。
+ */
+export class CoreRoutedAgent extends AbstractAgent {
+  private config: CoreRoutedAgentConfig;
+  private chatSurfaceToolsEnabled = false;
+  private pinnedTargetHint?: {
+    canonicalTarget: import("../../shared/agent-core").CanonicalTargetId;
+    runId?: string;
+  };
+  private active?: {
+    controller: AbortController;
+    runId: string;
+    stopped: boolean;
+    resolvedKind?: "dsh" | "builtin" | "instance";
+    inner?: AbstractAgent;
+  };
+
+  constructor(config: CoreRoutedAgentConfig) {
+    super({ agentId: config.botId, description: config.botName });
+    this.config = config;
+  }
+
+  /** 标记由聊天路由发起的回合，在路由到 `builtin` 时按需装载会话表面工具。 */
+  enableChatSurfaceTools(): void {
+    this.chatSurfaceToolsEnabled = true;
+  }
+
+  /** 绑定恢复阶段显式指定的固定核心提示（如来自 `chisabot_run_core_bindings` 或 `chisabot_dsh_runs`）。 */
+  setPinnedTargetHint(
+    canonicalTarget: import("../../shared/agent-core").CanonicalTargetId,
+    runId?: string,
+  ): void {
+    this.pinnedTargetHint = { canonicalTarget, ...(runId ? { runId } : {}) };
+  }
+
+  /** 事务外预解析入队固定计划，供入队事务内经 `commitAdmissionPin(prepared, tx)` 原子落库。 */
+  async prepareAdmissionPin(input: {
+    actorId: string;
+    threadId: string;
+    runId: string;
+  }): Promise<import("./agents/core-engine-service").PreparedAdmissionPin | null> {
+    const runtime = this.config.runtime;
+    const actor = await runtime.actorFor(input.actorId);
+    const systemPrompt = this.config.systemPromptPreview();
+    const systemPromptSha256 = createHash("sha256")
+      .update(systemPrompt)
+      .digest("hex");
+    return runtime.coreEngineService.prepareAdmissionPin({
+      actor,
+      botId: this.config.botId,
+      threadId: input.threadId,
+      runId: input.runId,
+      systemPromptSha256,
+    });
+  }
+
+  /** 入队即固定执行核心：按当下有效配置写入 `chisabot_run_core_bindings`，不提前拉起 DSH。 */
+  async pinForAdmission(input: {
+    actorId: string;
+    threadId: string;
+    runId: string;
+  }): Promise<void> {
+    const runtime = this.config.runtime;
+    const actor = await runtime.actorFor(input.actorId);
+    const systemPrompt = this.config.systemPromptPreview();
+    const systemPromptSha256 = createHash("sha256")
+      .update(systemPrompt)
+      .digest("hex");
+    await runtime.coreEngineService.pinOnAdmission({
+      actor,
+      botId: this.config.botId,
+      threadId: input.threadId,
+      runId: input.runId,
+      systemPromptSha256,
+    });
+  }
+
+  /** 为已持久化的 DSH 确认卡片恢复构造真正的 `DshRuntimeAgent`。 */
+  async createDshAgentForConfirmation(): Promise<DshRuntimeAgent> {
+    const dshBinding = this.config.runtime.dshBinding;
+    if (!dshBinding) {
+      throw new AgentCoreError(
+        "DSH 执行内核当前未启用，无法恢复 DSH 确认操作。",
+        409,
+        "core_dsh_unavailable",
+      );
+    }
+    return this.config.buildDshAgent(dshBinding);
+  }
+
+  get acknowledgesStop(): boolean {
+    const inner = this.active?.inner;
+    return Boolean(
+      inner && "acknowledgesStop" in inner && inner.acknowledgesStop === true,
+    );
+  }
+
+  get executionSettled(): boolean {
+    const inner = this.active?.inner;
+    return Boolean(
+      inner && "executionSettled" in inner && inner.executionSettled === true,
+    );
+  }
+
+  async pushMidTurn(input: {
+    text: string;
+    messageId?: string;
+    mode?: "steer" | "followup";
+  }): Promise<boolean> {
+    const inner = this.active?.inner as
+      | (AbstractAgent & {
+          pushMidTurn?: (payload: typeof input) => Promise<boolean>;
+        })
+      | undefined;
+    if (typeof inner?.pushMidTurn === "function") {
+      return inner.pushMidTurn(input);
+    }
+    return false;
+  }
+
+  async updateMidTurnQueue(input: {
+    action: "replace" | "remove" | "reorder";
+    messageId?: string;
+    text?: string;
+    order?: string[];
+  }): Promise<boolean> {
+    const inner = this.active?.inner as
+      | (AbstractAgent & {
+          updateMidTurnQueue?: (payload: typeof input) => Promise<boolean>;
+        })
+      | undefined;
+    if (typeof inner?.updateMidTurnQueue === "function") {
+      return inner.updateMidTurnQueue(input);
+    }
+    return false;
+  }
+
+  getCapabilities() {
+    return this.config.whole.getCapabilities?.() ?? Promise.resolve({});
+  }
+
+  override clone(): CoreRoutedAgent {
+    const cloned = super.clone() as CoreRoutedAgent;
+    cloned.config = this.config;
+    cloned.chatSurfaceToolsEnabled = this.chatSurfaceToolsEnabled;
+    cloned.pinnedTargetHint = this.pinnedTargetHint
+      ? { ...this.pinnedTargetHint }
+      : undefined;
+    cloned.active = undefined;
+    return cloned;
+  }
+
+  override abortRun(): void {
+    const active = this.active;
+    if (active) {
+      active.stopped = true;
+      if (active.inner) {
+        active.inner.abortRun();
+        if (active.resolvedKind === "builtin") {
+          active.controller.abort();
+          void this.config.runtime.localAgents
+            ?.stopChildrenForParentRun?.(active.runId)
+            .catch(() => {});
+        }
+      } else {
+        active.controller.abort();
+      }
+    }
+    super.abortRun();
+  }
+
+  run(input: RunAgentInput): Observable<BaseEvent> {
+    return new Observable<BaseEvent>((subscriber) => {
+      const active: NonNullable<CoreRoutedAgent["active"]> = {
+        controller: new AbortController(),
+        runId: input.runId,
+        stopped: false,
+      };
+      this.active = active;
+      let innerSub: Subscription | undefined;
+
+      const emitFailClosed = (code: string, message: string) => {
+        if (subscriber.closed) return;
+        subscriber.next({
+          type: EventType.RUN_STARTED,
+          threadId: input.threadId,
+          runId: input.runId,
+        } as BaseEvent);
+        subscriber.next({
+          type: EventType.RUN_ERROR,
+          code,
+          message: redactPublicText(message),
+        } as BaseEvent);
+        subscriber.complete();
+      };
+
+      const start = async () => {
+        const runtime = this.config.runtime;
+        const readRun = (runtime.toolBinding ?? runtime.dshBinding)?.readRun;
+        if (!readRun) {
+          throw new Error(
+            "Core runtime requires a verified run assertion reader.",
+          );
+        }
+        const scope = readRun(this.config.signRun(input));
+        if (!scope) {
+          throw new Error("Core runtime could not verify run assertion.");
+        }
+        const actor = await runtime.actorFor(scope.actorId);
+        const systemPrompt = this.config.systemPromptPreview();
+        const systemPromptSha256 = createHash("sha256")
+          .update(systemPrompt)
+          .digest("hex");
+
+        let resolved: Awaited<
+          ReturnType<AgentCoreEngineService["resolveForTurn"]>
+        >;
+        try {
+          // 若恢复路径显式传入 pinnedTarget（例如旧版 chisabot_dsh_runs 无绑定行），
+          // 在尚无持久化 pin 时先按该恢复目标补写 pin，防止恢复误用已变更的新默认核心。
+          if (
+            this.pinnedTargetHint &&
+            (!this.pinnedTargetHint.runId ||
+              this.pinnedTargetHint.runId === input.runId)
+          ) {
+            const existing = await runtime.coreEngineService.getPinnedRun(
+              input.runId,
+            );
+            if (!existing) {
+              const targetHint = this.pinnedTargetHint.canonicalTarget;
+              const instanceId = targetHint.startsWith("instance:")
+                ? targetHint.slice("instance:".length)
+                : null;
+              await runtime.coreEngineService.store.pinRun({
+                runId: input.runId,
+                threadId: input.threadId,
+                ownerUserId: actor.id,
+                botId: this.config.botId,
+                canonicalTarget: targetHint,
+                instanceId,
+                configFingerprint: createHash("sha256")
+                  .update(`${targetHint}:${systemPromptSha256}`)
+                  .digest("hex"),
+              });
+            }
+          }
+          resolved = await runtime.coreEngineService.resolveForTurn({
+            actor,
+            botId: this.config.botId,
+            threadId: input.threadId,
+            runId: input.runId,
+            systemPromptSha256,
+          });
+        } catch (error) {
+          if (error instanceof AgentCoreError) {
+            emitFailClosed(error.code ?? "CORE_UNAVAILABLE", error.message);
+            return;
+          }
+          throw error;
+        }
+
+        if (
+          active.stopped ||
+          active.controller.signal.aborted ||
+          subscriber.closed
+        ) {
+          if (!subscriber.closed) {
+            subscriber.next({
+              type: EventType.RUN_STARTED,
+              threadId: input.threadId,
+              runId: input.runId,
+            } as BaseEvent);
+            subscriber.next({
+              type: EventType.RUN_FINISHED,
+              threadId: input.threadId,
+              runId: input.runId,
+            } as BaseEvent);
+            subscriber.complete();
+          }
+          return;
+        }
+
+        if (resolved.kind === "dsh") {
+          const dshBinding = runtime.dshBinding;
+          if (!dshBinding) {
+            emitFailClosed(
+              "core_dsh_unavailable",
+              "DSH 执行内核当前未启用或未就绪，请先前往「设置 → 智能体提供方」检查并探活 DSH。",
+            );
+            return;
+          }
+          const dshAgent = await this.config.buildDshAgent(dshBinding, {
+            coreAttempt: resolved.binding.attempt,
+            coreConfigFingerprint: resolved.configFingerprint,
+            coreSessionLedger: runtime.coreEngineService.ledger,
+            coreStore: runtime.coreEngineService.store,
+          });
+          active.resolvedKind = "dsh";
+          active.inner = dshAgent;
+          innerSub = dshAgent.run(input).subscribe({
+            next: (event) => subscriber.next(event),
+            error: (err) => subscriber.error(err),
+            complete: () => subscriber.complete(),
+          });
+          if (active.stopped) dshAgent.abortRun();
+          return;
+        }
+
+        if (resolved.kind === "instance") {
+          if (!resolved.instance || !runtime.localAgents) {
+            emitFailClosed(
+              "core_instance_missing",
+              "绑定的外部智能体核心不可用，请前往「设置 → 智能体提供方」检查实例状态。",
+            );
+            return;
+          }
+          const providerAgent = new ProviderCoreRuntimeAgent({
+            botId: this.config.botId,
+            botName: this.config.botName,
+            ownerUserId: actor.id,
+            instance: resolved.instance,
+            workspaceRoot: resolved.workspaceRoot,
+            profileOverride: resolved.profileOverride,
+            configFingerprint: resolved.configFingerprint,
+            configSnapshot: resolved.configSnapshot,
+            pinnedRun: resolved.binding,
+            systemPrompt,
+            coreStore: runtime.coreEngineService.store,
+            coreSessionLedger: runtime.coreEngineService.ledger,
+            localAgents: runtime.localAgents,
+            prepareInput: this.config.prepareInput,
+          });
+          active.resolvedKind = "instance";
+          active.inner = providerAgent;
+          innerSub = providerAgent.run(input).subscribe({
+            next: (event) => subscriber.next(event),
+            error: (err) => subscriber.error(err),
+            complete: () => subscriber.complete(),
+          });
+          if (active.stopped) providerAgent.abortRun();
+          return;
+        }
+
+        // resolved.kind === "builtin": 跨核切回前失效其它引擎残留会话缓存，避免陈旧水位误提升。
+        await runtime.coreEngineService.store
+          .invalidateOtherEngineSessions({
+            threadId: input.threadId,
+            ownerUserId: actor.id,
+            botId: this.config.botId,
+            keepCanonicalTarget: "native:builtin",
+          })
+          .catch(() => {});
+        await runtime.coreEngineService.store
+          .transitionRunState({
+            runId: input.runId,
+            attempt: resolved.binding.attempt,
+            nextState: "running",
+          })
+          .catch(() => {});
+
+        const builtinAgent = this.config.builtinAgent.clone();
+        active.resolvedKind = "builtin";
+        active.inner = builtinAgent;
+
+        let source$: Observable<BaseEvent>;
+        const loadSurfaceTools = this.chatSurfaceToolsEnabled
+          ? (runtime.toolBinding ?? runtime.dshBinding)?.loadSurfaceTools
+          : undefined;
+        if (loadSurfaceTools) {
+          const surfaceTools = await loadSurfaceTools({
+            actorId: actor.id,
+            botId: this.config.botId,
+            threadId: input.threadId,
+            runId: input.runId,
+            depth: 0,
+            initiator: PERSON_INITIATOR,
+          });
+          source$ =
+            surfaceTools.length > 0
+              ? new HeadlessToolsMiddleware(
+                  [...surfaceTools],
+                  PERSON_INITIATOR,
+                ).run(input, builtinAgent)
+              : builtinAgent.run(input);
+        } else {
+          source$ = builtinAgent.run(input);
+        }
+
+        if (active.stopped || active.controller.signal.aborted) {
+          await runtime.coreEngineService.store
+            .transitionRunState({
+              runId: input.runId,
+              attempt: resolved.binding.attempt,
+              nextState: "cancelled",
+            })
+            .catch(() => {});
+          if (!subscriber.closed) subscriber.complete();
+          return;
+        }
+
+        let sawError = false;
+        innerSub = source$
+          .pipe(
+            takeUntil(fromEvent(active.controller.signal, "abort")),
+            finalize(() => {
+              const finalState = active.stopped
+                ? "cancelled"
+                : sawError
+                  ? "failed"
+                  : "completed";
+              void runtime.coreEngineService.store
+                .transitionRunState({
+                  runId: input.runId,
+                  attempt: resolved.binding.attempt,
+                  nextState: finalState,
+                })
+                .catch(() => {});
+            }),
+          )
+          .subscribe({
+            next: (event) => {
+              if (event.type === EventType.RUN_ERROR) sawError = true;
+              subscriber.next(event);
+            },
+            error: (err) => {
+              sawError = true;
+              subscriber.error(err);
+            },
+            complete: () => subscriber.complete(),
+          });
+      };
+
+      void start().catch((error) => {
+        if (!subscriber.closed) subscriber.error(error);
+      });
+
+      return () => {
+        innerSub?.unsubscribe();
+        if (this.active === active) this.active = undefined;
+        active.controller.abort(PLAN_RUN_COMPLETED);
+      };
+    });
+  }
+}
+
+export function isCoreRoutedAgent(
+  agent: AbstractAgent,
+): agent is CoreRoutedAgent {
+  return agent instanceof CoreRoutedAgent;
+}
+
 class UnavailableAgent extends AbstractAgent {
   private reason: string;
 
@@ -2602,18 +3177,41 @@ export function mountConversationRuntime(
       overrideAgent: options.overrideAgent,
       ...(options.checkQuota ? { checkQuota: options.checkQuota } : {}),
       toolOperations:
-        agentKernel.kind === "dsh"
+        agentCoreRuntime?.dshBinding?.gateway.operations ??
+        (agentKernel.kind === "dsh"
           ? agentKernel.binding.gateway.operations
-          : undefined,
+          : undefined),
       prepareAgent: async (actorId, agent) => {
+        if (agent instanceof CoreRoutedAgent) {
+          agent.enableChatSurfaceTools();
+          // 按需懒启动：严禁在消息入队或准备阶段提前拉起 DSH。
+          return;
+        }
         if (agentKernel.kind !== "dsh" || !config.dshKernel?.targetsFile)
           return;
         const { DshRuntimeAgent } = await import("./agents/dsh-runtime");
         if (agent instanceof DshRuntimeAgent)
           await agentKernel.binding.targetFor(actorId);
       },
-      toolsFor: async (actorId, botId, input) =>
-        agentKernel.kind === "dsh"
+      prepareAdmissionPin: async ({ actorId, agent, threadId, runId }) => {
+        if (agent instanceof CoreRoutedAgent) {
+          return agent.prepareAdmissionPin({ actorId, threadId, runId });
+        }
+        return null;
+      },
+      commitAdmissionPin: async (prepared, tx) => {
+        if (!prepared || !agentCoreRuntime) return;
+        await agentCoreRuntime.coreEngineService.commitAdmissionPin(
+          prepared as import("./agents/core-engine-service").PreparedAdmissionPin,
+          tx,
+        );
+      },
+      toolsFor: async (actorId, botId, input) => {
+        if (agentCoreRuntime) {
+          // CoreRoutedAgent 在 per-turn 路由解析后仅对 builtin 核心挂载表面工具。
+          return [];
+        }
+        return agentKernel.kind === "dsh"
           ? []
           : ((await agentKernel.binding?.loadSurfaceTools?.({
               actorId,
@@ -2622,7 +3220,8 @@ export function mountConversationRuntime(
               runId: input.runId,
               depth: 0,
               initiator: PERSON_INITIATOR,
-            })) ?? []),
+            })) ?? []);
+      },
     }),
     runner: backend.runner,
     threadLock: {

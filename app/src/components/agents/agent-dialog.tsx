@@ -6,13 +6,18 @@ import {
   IconUser,
 } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import { AbstractAvatar } from "@/components/agents/abstract-avatar";
+import {
+  BotCoreSelector,
+  resolveBotModelMode,
+} from "@/components/agents/bot-core-selector";
 import { BotModelSelector } from "@/components/agents/bot-model-selector";
 import { BotSubagentsSection } from "@/components/agents/bot-subagents-section";
 import { DeleteBotDialog } from "@/components/agents/delete-bot-dialog";
 import { IdentityCard } from "@/components/bot-profile/profile";
+import { StatusPill } from "@/components/settings/settings-primitives";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import {
@@ -40,6 +45,7 @@ import {
   SidebarProvider,
 } from "@/components/ui/sidebar";
 import { Skeleton } from "@/components/ui/skeleton";
+import { botCoreQueryOptions } from "@/lib/agent-core/queries";
 import {
   duplicateAgentMutationOptions,
   setAgentHiddenMutationOptions,
@@ -205,7 +211,12 @@ function AgentDialogBody({
           </header>
           <div className="flex flex-1 flex-col gap-6 overflow-y-auto px-6 pb-6">
             {section === "general" ? (
-              <GeneralSection agentId={agentId} profile={profile} />
+              <GeneralSection
+                agentId={agentId}
+                onClose={onClose}
+                profile={profile}
+                profileUpdatedAt={agent.dataUpdatedAt}
+              />
             ) : section === "access" ? (
               <AccessSection agentId={agentId} />
             ) : section === "subagents" ? (
@@ -228,14 +239,29 @@ function AgentDialogBody({
 
 function GeneralSection({
   agentId,
+  onClose,
   profile,
+  profileUpdatedAt,
 }: {
   agentId: string;
+  onClose: () => void;
   profile: AgentProfile;
+  profileUpdatedAt?: number;
 }) {
   const openChat = useBotChat();
   const [editingIdentity, setEditingIdentity] = useState(false);
   const identityFieldRef = useRef<HTMLInputElement | null>(null);
+  const isLocalManagedBot = profile.builtIn || !profile.endpoint;
+  const coreState = useQuery({
+    ...botCoreQueryOptions(agentId),
+    enabled: Boolean(agentId) && isLocalManagedBot,
+  });
+  const modelMode = resolveBotModelMode(
+    isLocalManagedBot,
+    coreState,
+    profile.coreEngine,
+    profileUpdatedAt,
+  );
 
   return (
     <>
@@ -264,10 +290,68 @@ function GeneralSection({
           key={`${profile.name}\u0000${profile.title}\u0000${profile.roleDescription}`}
           setEditing={setEditingIdentity}
         />
+        {isLocalManagedBot ? (
+          <Item variant="muted">
+            <ItemContent>
+              <ItemTitle>{"核心引擎"}</ItemTitle>
+              <BotCoreSelector agentId={agentId} onNavigateAway={onClose} />
+            </ItemContent>
+          </Item>
+        ) : null}
         <Item variant="muted">
           <ItemContent>
-            <ItemTitle>模型设置</ItemTitle>
-            <BotModelSelector agentId={agentId} />
+            <ItemTitle>{"模型设置"}</ItemTitle>
+            {modelMode.kind === "provider_managed" ? (
+              <div
+                className="mt-1 flex flex-wrap items-center justify-between gap-2"
+                data-testid="agent-dialog-model-provider-managed"
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  <StatusPill className="font-mono text-[11.5px]" tone="neutral">
+                    {modelMode.providerModelLabel || "由提供方管理"}
+                  </StatusPill>
+                  <span className="text-xs text-muted-foreground">
+                    {`由「${modelMode.effectiveName}」管理`}
+                  </span>
+                </div>
+                <Button
+                  nativeButton={false}
+                  onClick={onClose}
+                  render={<Link to="/settings/agent-providers" />}
+                  size="xs"
+                  variant="ghost"
+                >
+                  {"去提供方配置 →"}
+                </Button>
+              </div>
+            ) : modelMode.kind === "loading" ? (
+              <p
+                className="py-1 text-xs text-muted-foreground"
+                data-testid="agent-dialog-model-mode-loading"
+                role="status"
+              >
+                {"加载模型配置…"}
+              </p>
+            ) : modelMode.kind === "error" ? (
+              <div
+                className="mt-1 flex flex-wrap items-center gap-2"
+                data-testid="agent-dialog-model-mode-error"
+              >
+                <p className="text-xs text-muted-foreground">
+                  {"暂无法确认模型配置。"}
+                </p>
+                <Button
+                  onClick={() => void coreState.refetch()}
+                  size="xs"
+                  type="button"
+                  variant="ghost"
+                >
+                  {"重新加载"}
+                </Button>
+              </div>
+            ) : (
+              <BotModelSelector agentId={agentId} />
+            )}
           </ItemContent>
         </Item>
         {profile.systemOwned ? (

@@ -458,7 +458,12 @@ describe("local-agents enhancements", () => {
 
   test("agent_subcall tightens child profile when workspace parent requests readonly", async () => {
     const harness = createHarness({ deviceProfile: "workspace" });
-    const parent = makeTask({ id: "parent_ws_1", profile: "workspace" });
+    const parent = makeTask({
+      id: "parent_ws_1",
+      instance_id: "agi_parent_orch",
+      instance_name: "Parent Orchestrator",
+      profile: "workspace",
+    });
     harness.tasks.set(parent.id, parent);
 
     await harness.service.handleNodeMessage(harness.device, {
@@ -498,7 +503,12 @@ describe("local-agents enhancements", () => {
       }),
       deviceProfile: "workspace",
     });
-    const parent = makeTask({ id: "parent_ro_1", profile: "readonly" });
+    const parent = makeTask({
+      id: "parent_ro_1",
+      instance_id: "agi_parent_orch",
+      instance_name: "Parent Orchestrator",
+      profile: "readonly",
+    });
     harness.tasks.set(parent.id, parent);
 
     await harness.service.handleNodeMessage(harness.device, {
@@ -552,7 +562,12 @@ describe("local-agents enhancements", () => {
 
   test("agent_subcall inherits parent profile when profile is omitted or invalid", async () => {
     const harness = createHarness({ deviceProfile: "workspace" });
-    const parent = makeTask({ id: "parent_ws_inherit", profile: "workspace" });
+    const parent = makeTask({
+      id: "parent_ws_inherit",
+      instance_id: "agi_parent_orch",
+      instance_name: "Parent Orchestrator",
+      profile: "workspace",
+    });
     harness.tasks.set(parent.id, parent);
 
     await harness.service.handleNodeMessage(harness.device, {

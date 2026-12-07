@@ -1,11 +1,13 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomUUID } from "node:crypto";
+import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { AbstractAgent, BaseEvent, Message } from "@ag-ui/client";
 import { RunAgentInputSchema } from "@ag-ui/core/schemas";
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { Observable } from "rxjs";
 import { z } from "zod";
+import type { CanonicalTargetId, NativeCoreKind } from "../../shared/agent-core";
 import { COMPUTER_GUIDANCE } from "../../shared/bot-prompt";
 import { isBrowserCompanionOperation } from "../../shared/browser-companion";
 import { connectSnapshotAnchors } from "../../shared/connect-snapshot";
@@ -50,8 +52,15 @@ import {
 } from "./agents/callback-token";
 import { canUseComputer } from "./agents/computer-access";
 import { createContextPolicyStore } from "./agents/context-policy-store";
+import {
+  AgentCoreError,
+  createAgentCoreEngineService,
+} from "./agents/core-engine-service";
+import { createCoreSessionLedger } from "./agents/core-session-ledger";
+import { createAgentCoreStore } from "./agents/core-store";
 import { currentDateContext, USER_TIME_ZONE } from "./agents/current-date";
-import { createDshHealthProbe } from "./agents/dsh-health";
+import { createDshHealthMonitor } from "./agents/dsh-health";
+import { createDshSubagentRunner } from "./agents/dsh-subagent-runner";
 import { createAgentFetch } from "./agents/endpoint";
 import { createHandoffDesk, HANDOFF_KIND } from "./agents/handoff";
 import { createHandoffDelivery } from "./agents/handoff-delivery";
@@ -277,12 +286,15 @@ import {
   createConfirmations,
 } from "./confirmations/service";
 import {
+  currentAgentKernel,
   type IdentifyActor,
   type IdentifyUser,
+  isCoreRoutedAgent,
   mountConversationRuntime,
   normalizeModelBaseUrls,
   type RuntimeModelResolver,
   runtimeModelForEnvironment,
+  setAgentCoreRuntime,
   setAgentKernel,
   setHistorySummaries,
   setModelContextWindowResolver,
@@ -296,6 +308,7 @@ import {
   type ToolSelection,
 } from "./conversation-runtime";
 import { createConversationBindings } from "./conversations/bindings";
+import { setExecutionCapacityCorePinner } from "./conversations/capacity";
 import { createConfirmationResumer } from "./conversations/confirmation-resume";
 import { dispatchContinuationWork } from "./conversations/continuation-work";
 import { createConversationInteractions } from "./conversations/interactions";
@@ -327,6 +340,7 @@ import {
   resolveModelApiKey,
 } from "./credentials";
 import type { Database } from "./db/client";
+import { isPgliteUrl, parsePgliteDataDir } from "./db/pglite-client";
 import { reasonWithoutStatement } from "./db/query-failure";
 import {
   agents,
@@ -1826,10 +1840,24 @@ const isUntrustedImThread = (threadId: string | undefined | null): boolean =>
     threadId &&
       (threadId.startsWith("im-grp-") || threadId.startsWith("im-ext-")),
   );
+const bootDefaultCore: NativeCoreKind = config.dshKernel ? "dsh" : "builtin";
+const dshTargetsFile =
+  config.dshKernel?.targetsFile ??
+  (config.environment.CHISABOT_DSH_TARGETS_FILE?.trim() || undefined);
+const dshRoot =
+  config.dshKernel?.root ??
+  (config.environment.CHISABOT_DSH_ROOT?.trim() ||
+    (!dshTargetsFile && !config.isTestRuntime ? ".data/dsh" : undefined));
+const dshGatewayUrl =
+  config.dshKernel?.gatewayUrl ??
+  (config.environment.CHISABOT_DSH_TOOL_GATEWAY_URL?.trim().replace(
+    /\/+$/,
+    "",
+  ) ||
+    `http://127.0.0.1:${config.port}/api/internal/dsh-tools`);
+
 const runtimeToolBinding: import("./agents/dsh-runtime").RuntimeToolBinding = {
-  toolGatewayUrl:
-    config.dshKernel?.gatewayUrl ??
-    `http://127.0.0.1:${config.port}/api/internal/dsh-tools`,
+  toolGatewayUrl: dshGatewayUrl,
   readRun: (value) => readRunAssertion(value, config.keyEncryptionKey),
   loadSurfaceTools: async (scope) => {
     const actor = await actorFor(scope.actorId);
@@ -1932,10 +1960,26 @@ const runtimeToolBinding: import("./agents/dsh-runtime").RuntimeToolBinding = {
   },
 };
 let dshToolGateway: ReturnType<typeof createDshToolGateway> | undefined;
-let dshTargetFor:
+let dshBinding: import("./agents/dsh-runtime").DshRuntimeBinding | undefined;
+let managedDsh:
+  | import("./conversations/managed-runtime").ManagedDshRuntimes
+  | undefined;
+let staticDshTargetFor:
   | import("./agents/dsh-runtime").DshRuntimeBinding["targetFor"]
   | undefined;
-if (config.dshKernel) {
+
+const agentCoreStore = createAgentCoreStore({
+  database,
+  bootDefaultCore,
+});
+await agentCoreStore.ensure();
+const coreSessionLedger = createCoreSessionLedger({
+  database,
+  store: agentCoreStore,
+});
+
+// 轻量 DSH 基础设施与默认引擎解耦：只要具备 DSH root 或 targetsFile 即挂载网关与懒托管器，零闲置拉起。
+if (dshTargetsFile || dshRoot) {
   const bindings = createConversationBindings(database);
   const operations = createToolOperationStore(database);
   const journal = createDshRunJournal(database);
@@ -1945,59 +1989,63 @@ if (config.dshKernel) {
     operations.ensure(),
   ]);
   dshToolGateway = createDshToolGateway(operations, journal);
-  if (config.dshKernel.targetsFile) {
-    dshTargetFor = await loadDshTargets(config.dshKernel.targetsFile);
+  let dshTargetFor: import("./agents/dsh-runtime").DshRuntimeBinding["targetFor"];
+  if (dshTargetsFile) {
+    staticDshTargetFor = await loadDshTargets(dshTargetsFile);
+    dshTargetFor = staticDshTargetFor;
   } else {
-    if (!config.dshKernel.root) {
+    if (!dshRoot) {
       throw new Error(
         "DSH kernel root is required when targetsFile is not configured.",
       );
     }
-    dshTargetFor = (
+    managedDsh = (
       await import("./conversations/managed-runtime")
     ).createManagedDshRuntimes({
-      root: config.dshKernel.root,
-      gatewayUrl:
-        config.dshKernel.gatewayUrl ??
-        `http://127.0.0.1:${config.port}/api/internal/dsh-tools`,
-    }).targetFor;
+      root: dshRoot,
+      gatewayUrl: dshGatewayUrl,
+    });
+    dshTargetFor = managedDsh.targetFor;
   }
-  setAgentKernel({
-    kind: "dsh",
-    binding: {
-      ...runtimeToolBinding,
-      bindings,
-      journal,
-      gateway: dshToolGateway,
-      toolGatewayUrl:
-        config.dshKernel.gatewayUrl ??
-        `http://127.0.0.1:${config.port}/api/internal/dsh-tools`,
-      revisionFor: async (threadId) => {
-        const [row] = await database.$client.unsafe<{ revision: number }[]>(
-          "SELECT (count(*)+1)::integer AS revision FROM chisabot_thread_truncations WHERE thread_id=$1",
-          [threadId],
-        );
-        // count(*) always returns one row; a fresh thread is revision 1.
-        return row?.revision ?? 1;
-      },
-      targetFor: dshTargetFor,
+  dshBinding = {
+    ...runtimeToolBinding,
+    bindings,
+    journal,
+    gateway: dshToolGateway,
+    toolGatewayUrl: dshGatewayUrl,
+    coreSessionLedger,
+    coreStore: agentCoreStore,
+    revisionFor: async (threadId) => {
+      const [row] = await database.$client.unsafe<{ revision: number }[]>(
+        "SELECT (count(*)+1)::integer AS revision FROM chisabot_thread_truncations WHERE thread_id=$1",
+        [threadId],
+      );
+      // count(*) always returns one row; a fresh thread is revision 1.
+      return row?.revision ?? 1;
     },
-  });
+    targetFor: dshTargetFor,
+  };
+}
+if (config.dshKernel && dshBinding) {
+  setAgentKernel({ kind: "dsh", binding: dshBinding });
 } else {
   setAgentKernel({ kind: "builtin", binding: runtimeToolBinding });
 }
-const probeConfiguredDsh = dshTargetFor
-  ? createDshHealthProbe({
-      targetFor: dshTargetFor,
-      recentSessionFor: async (actorId) => {
-        const [row] = await database.$client.unsafe<{ session_id: string }[]>(
-          "SELECT session_id FROM chisabot_runtime_bindings WHERE owner_user_id=$1 AND active=true ORDER BY created_at DESC LIMIT 1",
-          [actorId],
-        );
-        return row?.session_id ?? null;
-      },
-    })
-  : undefined;
+const dshHealthMonitor = createDshHealthMonitor({
+  managed: managedDsh,
+  staticTargetFor: staticDshTargetFor,
+  recentSessionFor: async (actorId) => {
+    const [row] = await database.$client.unsafe<{ session_id: string }[]>(
+      "SELECT session_id FROM chisabot_runtime_bindings WHERE owner_user_id=$1 AND active=true ORDER BY created_at DESC LIMIT 1",
+      [actorId],
+    );
+    return row?.session_id ?? null;
+  },
+});
+const probeConfiguredDsh =
+  managedDsh || staticDshTargetFor
+    ? (actorId: string) => dshHealthMonitor.opsHealthCheck(actorId)
+    : undefined;
 /*
  * Magpie, the model gateway. MAGPIE_ADMIN_URL (e.g. http://magpie:3430) plus its web key
  * (MAGPIE_WEB_KEY_FILE, readable only by the API user) turn on 管理后台 → 模型平台 Magpie and the
@@ -3691,6 +3739,8 @@ const buildAgentFor = async ({
   depth,
   isGroupChat,
   model,
+  runId,
+  pinnedTarget,
 }: {
   ownerUserId: string;
   agentId: string;
@@ -3698,6 +3748,9 @@ const buildAgentFor = async ({
   depth?: number;
   isGroupChat?: boolean;
   model?: string | null;
+  runId?: string;
+  threadId?: string;
+  pinnedTarget?: CanonicalTargetId;
 }) => {
   const actor = await actorFor(ownerUserId);
   let agent: AbstractAgent | undefined;
@@ -3725,6 +3778,9 @@ const buildAgentFor = async ({
     error.name = "RoutineBotNotRegistered";
     throw error;
   }
+  if (pinnedTarget && isCoreRoutedAgent(agent)) {
+    agent.setPinnedTargetHint(pinnedTarget, runId);
+  }
   return agent;
 };
 
@@ -3732,30 +3788,31 @@ const buildAgentFor = async ({
 const conversationClient = localBackend.client;
 const routineAgentRunner = localBackend.runner;
 
-const dshRecoverySweep =
-  config.dshKernel && localBackend
-    ? repeatAfterEach(async () => {
-        try {
-          await recoverConversations({
-            backend: localBackend,
-            journal: createDshRunJournal(database),
-            settleInterrupted: async (record) => {
-              await dshToolGateway?.abandonRun(record.run_id);
-            },
-            buildAgentFor,
-          });
-        } finally {
-          await personalNotificationSweep?.().catch(() => {
-            console.warn(
-              JSON.stringify({
-                type: "personal-notification-sweep",
-                state: "failed",
-              }),
-            );
-          });
-        }
-      }, 15_000)
-    : undefined;
+const dshRecoverySweep = localBackend
+  ? repeatAfterEach(async () => {
+      try {
+        await recoverConversations({
+          backend: localBackend,
+          ...(dshBinding ? { journal: dshBinding.journal } : {}),
+          coreStore: agentCoreStore,
+          settleInterrupted: async (record) => {
+            await dshToolGateway?.abandonRun(record.run_id);
+            await localAgents?.stopChildrenForParentRun(record.run_id);
+          },
+          buildAgentFor,
+        });
+      } finally {
+        await personalNotificationSweep?.().catch(() => {
+          console.warn(
+            JSON.stringify({
+              type: "personal-notification-sweep",
+              state: "failed",
+            }),
+          );
+        });
+      }
+    }, 15_000)
+  : undefined;
 
 const governedTurnRunner = createTurnRunner({
   conversations: conversationClient,
@@ -3952,6 +4009,12 @@ confirmations.setOnChanged((userId) => {
  * 设备 hub 上（档位之外的 device_* 操作改成先审批）；机器人用 device_agent_run 把任务交给电脑上的 Claude Code /
  * Codex / 内置循环，进度回到聊天卡片，结果回到对话。
  */
+const defaultWorkspaceBaseDir = isPgliteUrl(config.databaseUrl)
+  ? path.dirname(parsePgliteDataDir(config.databaseUrl))
+  : dshRoot
+    ? path.dirname(path.resolve(dshRoot))
+    : undefined;
+
 let localAgents: LocalAgentService | undefined;
 try {
   localAgents = createLocalAgentService({
@@ -3959,7 +4022,9 @@ try {
     hub: deviceHub,
     deviceStore,
     encryptionKey: config.keyEncryptionKey,
-    enableServerHost: !config.isTestRuntime,
+    // 桌面本地模式仅走本机桌面设备通道，绝不额外拉起重复的 server host。
+    enableServerHost: !config.isTestRuntime && !config.desktopLocal,
+    ...(defaultWorkspaceBaseDir ? { defaultWorkspaceBaseDir } : {}),
     roleForUser: async (userId) => (await actorFor(userId)).role,
     botAccessible: async (actorId, botId) =>
       agentProfileStore
@@ -4008,6 +4073,173 @@ try {
     },
   });
 }
+
+const dshSubagentRunner = dshBinding
+  ? createDshSubagentRunner({
+      targetFor: dshBinding.targetFor,
+      gateway: dshBinding.gateway,
+      toolGatewayUrl: dshBinding.toolGatewayUrl,
+      resolveConnectionForAgent: resolveRuntimeConnectionForAgent,
+      modelInfo: async (modelId) => {
+        const [override, catalog] = await Promise.all([
+          contextPolicyStore.get(modelId).catch(() => null),
+          modelCatalog.list().catch(() => ({ models: [] })),
+        ]);
+        const entry = catalog.models.find((m) => m.id === modelId);
+        return {
+          ...(override?.contextWindowTokens
+            ? { contextWindow: override.contextWindowTokens }
+            : entry?.contextWindow
+              ? { contextWindow: entry.contextWindow }
+              : {}),
+          ...(entry?.supportsImages !== undefined
+            ? { supportsImages: entry.supportsImages }
+            : {}),
+        };
+      },
+      resolveChildTools: async ({
+        ownerUserId,
+        botId,
+        taskId,
+        parentRunId,
+        childDepth,
+        childAncestors,
+        effectiveMaxDepth,
+        allowNestedSubagents,
+        parentInitiator,
+        parentAllowedToolNames,
+      }) => {
+        // 严禁按 PERSON_INITIATOR 无条件重装工具导致提权：
+        // 仅沿用经验证的父 initiator（缺省降级为最小权限 routine），并与父回合工具集合严格取交集。
+        const effectiveInitiator: AuditInitiator = parentInitiator ?? {
+          kind: "routine",
+          id: `dsh-sub:${taskId}`,
+        };
+        let baseTools: readonly GrantedTool[] = [];
+        if (
+          parentAllowedToolNames === null ||
+          parentAllowedToolNames.length > 0
+        ) {
+          const loaded = await restrictToolsForWorkflow(
+            effectiveInitiator,
+            loadToolsForActor(ownerUserId, effectiveInitiator),
+          )(botId).catch(() => []);
+          if (parentAllowedToolNames !== null) {
+            const allowedSet = new Set(parentAllowedToolNames);
+            baseTools = loaded.filter((tool) => allowedSet.has(tool.name));
+          } else {
+            baseTools = loaded;
+          }
+        }
+        const inheritedBaseNames = baseTools.map((tool) => tool.name);
+        if (
+          !localAgents ||
+          !allowNestedSubagents ||
+          childDepth >= effectiveMaxDepth
+        ) {
+          return baseTools;
+        }
+        const actor = await actorFor(ownerUserId);
+        const profile = await agentProfileStore
+          .get(actor, botId)
+          .catch(() => null);
+        const nestedTools = await localAgents
+          .tools({
+            ownerUserId,
+            botId,
+            botName: profile?.name ?? null,
+            threadId: `dsh-subagent-nested:${botId}`,
+            parentTaskId: taskId,
+            parentRunId,
+            parentDepth: childDepth,
+            parentAncestors: childAncestors,
+            effectiveMaxDepth,
+            parentInitiator: effectiveInitiator,
+            parentAllowedToolNames: inheritedBaseNames,
+          })
+          .catch(() => []);
+        return [...baseTools, ...nestedTools];
+      },
+    })
+  : undefined;
+
+const agentCoreService = createAgentCoreEngineService({
+  database,
+  store: agentCoreStore,
+  ledger: coreSessionLedger,
+  profiles: agentProfileStore,
+  bootDefaultCore,
+  desktopLocal: Boolean(config.desktopLocal),
+  dshHealth: dshHealthMonitor,
+  ...(localAgents ? { localAgents: localAgents.createCoreAgentsBridge() } : {}),
+  auditStore: bootAuditStore,
+});
+
+if (localAgents) {
+  localAgents.attachCoreContext({
+    ...(dshSubagentRunner ? { dshSubagentRunner } : {}),
+    getDshSubagentConfig: () => agentCoreService.getDshSubagentConfig(),
+    getDshHealthPassive: (actorId) => dshHealthMonitor.inspectPassive(actorId),
+    getEffectiveBotCanonicalTarget: async (actor, botId) => {
+      const view = await agentCoreService.getBotCore(actor, botId);
+      return agentCoreService.toCanonicalTargetId(view.effectiveTarget);
+    },
+    listSubagentTargetsForBot: async (actor, botId, opts) =>
+      agentCoreService.listSubagentTargetsForBot(actor, botId, opts),
+    getPinnedRunTarget: async (runId) => {
+      const pin = await agentCoreService.getPinnedRun(runId);
+      return pin?.canonicalTarget ?? null;
+    },
+  });
+}
+
+if (dshBinding && localAgents) {
+  const activeLocalAgents = localAgents;
+  dshBinding.onParentStop = async (runId) => {
+    await activeLocalAgents.stopChildrenForParentRun(runId);
+  };
+}
+
+setExecutionCapacityCorePinner({
+  prepareForThread: async ({ threadId, runId, ownerUserId, botId }) => {
+    const actor = await actorFor(ownerUserId);
+    return agentCoreService.prepareAdmissionPin({
+      actor,
+      botId,
+      threadId,
+      runId,
+    });
+  },
+  commitInTx: (prepared, tx) => agentCoreService.commitAdmissionPin(prepared, tx),
+  cancelRunPin: async (runId, tx) => {
+    await tx.unsafe(
+      `UPDATE chisabot_run_core_bindings
+       SET state = 'cancelled', failure_code = 'core_cancelled', updated_at = now()
+       WHERE run_id = $1 AND state = 'admitted'`,
+      [runId],
+    );
+  },
+});
+
+setAgentCoreRuntime({
+  coreEngineService: agentCoreService,
+  ...(dshBinding ? { dshBinding } : {}),
+  toolBinding: runtimeToolBinding,
+  ...(localAgents
+    ? {
+        localAgents: {
+          dispatchCoreAttempt: (input) =>
+            localAgents.dispatchCoreAttempt(input),
+          stopAttempt: (input) => localAgents.stopAttempt(input),
+          stopChildrenForParentRun: (parentRunId) =>
+            localAgents.stopChildrenForParentRun(parentRunId),
+          subscribeTaskEvents: (taskId, opts) =>
+            localAgents.subscribeTaskEvents(taskId, opts),
+        },
+      }
+    : {}),
+  actorFor,
+});
 /** 群聊（频道）的对话不给委派：交回结果要走频道的记录，这一版只做机器人私聊。 */
 /**
  * 群聊（一个频道里不止一个机器人）的对话：不给委派、定时任务、本地 agent。
@@ -4909,11 +5141,22 @@ const actorAgentResolver = createActorAgentResolver({
               ? wrapTools(async () => {
                   const owner = await getAgentOwner();
                   if (typeof owner === "string" && owner !== actorId) return [];
+                  const effectiveInitiator = initiator ?? PERSON_INITIATOR;
+                  const parentBaseTools = await restrictToolsForWorkflow(
+                    effectiveInitiator,
+                    loadToolsForActor(actorId, effectiveInitiator),
+                  )(botId).catch(() => []);
                   return localAgents.tools({
                     ownerUserId: actorId,
                     botId,
                     botName: await getBotName(),
                     threadId,
+                    parentRunId: input.runId,
+                    parentDepth: depth ?? 0,
+                    parentInitiator: effectiveInitiator,
+                    parentAllowedToolNames: parentBaseTools.map(
+                      (tool) => tool.name,
+                    ),
                   });
                 })().catch(() => [])
               : emptyTools(),
@@ -5259,7 +5502,12 @@ const resumeConfirmation = localBackend
       database,
       backend: localBackend,
       confirmations,
-      buildAgentFor,
+      buildAgentFor: async (input) => {
+        const agent = await buildAgentFor(input);
+        return isCoreRoutedAgent(agent)
+          ? agent.createDshAgentForConfirmation()
+          : agent;
+      },
       runTurn: approvalContinuationRunner,
       refreshRunAssertion: (signed, ownerUserId, agentId) =>
         refreshApprovedHandoffRun(
@@ -5343,17 +5591,15 @@ const approvalSweep = repeatAfterEach(async () => {
           approvalId: z.string().min(1),
         })
         .parse(item.payload);
+      const dshJournal = dshBinding?.journal;
       const resumeDependencies: ApprovalResumeDependencies = {
         refusal: async (action) =>
-          config.dshKernel
-            ? createDshRunJournal(database).continuationRefusal(
-                action.threadId,
-                action.runId,
-              )
+          dshJournal
+            ? dshJournal.continuationRefusal(action.threadId, action.runId)
             : null,
         validate: async (action) => {
-          const refusal = config.dshKernel
-            ? await createDshRunJournal(database).continuationRefusal(
+          const refusal = dshJournal
+            ? await dshJournal.continuationRefusal(
                 action.threadId,
                 action.runId,
               )
@@ -5364,8 +5610,8 @@ const approvalSweep = repeatAfterEach(async () => {
           );
         },
         execute: async (action) => {
-          const refusal = config.dshKernel
-            ? await createDshRunJournal(database).continuationRefusal(
+          const refusal = dshJournal
+            ? await dshJournal.continuationRefusal(
                 action.threadId,
                 action.runId,
               )
@@ -5379,14 +5625,14 @@ const approvalSweep = repeatAfterEach(async () => {
           messageId,
           approvalId,
         }) => {
-          if (config.dshKernel) {
+          if (dshJournal) {
             await database.$client.unsafe(
               `UPDATE chisabot_tool_operations SET status='completed',result=$2::text::jsonb,updated_at=now()
               WHERE owner_user_id=$1 AND status='waiting_approval' AND (session_id||':'||turn_number||':'||step_number||':'||call_id)=$3`,
               [input.ownerUserId, JSON.stringify(result), snapshot.toolCallId],
             );
             if (
-              await createDshRunJournal(database).continuationRefusal(
+              await dshJournal.continuationRefusal(
                 snapshot.threadId,
                 snapshot.runId,
               )
@@ -6864,6 +7110,7 @@ const app = createApp(
   {
     modelCatalogRefreshMinutes,
     primaryAgentService,
+    agentCoreService,
     quotaService,
     demonstrationStore,
     dictation: {
@@ -7012,7 +7259,7 @@ const app = createApp(
         "/api/admin/runtime-kernel",
         createRuntimeKernelRoutes({
           requireUser,
-          kernel: config.dshKernel ? "dsh" : "builtin",
+          kernel: bootDefaultCore,
           ...(probeConfiguredDsh ? { probeDsh: probeConfiguredDsh } : {}),
         }),
       ],
@@ -7404,8 +7651,11 @@ const app = createApp(
                   profile.id,
                   { initiator: PERSON_INITIATOR },
                 );
-                if (
-                  !config.dshKernel &&
+                if (isCoreRoutedAgent(agent)) {
+                  // CoreRoutedAgent 在 per-turn 路由确定为 builtin 核心时自动按需装载表面与电脑工具。
+                  agent.enableChatSurfaceTools();
+                } else if (
+                  currentAgentKernel().kind !== "dsh" &&
                   hasConfiguredComputer() &&
                   canUseComputer(profile, actor)
                 ) {
@@ -7434,11 +7684,64 @@ const app = createApp(
                   userId: actor.id,
                   agentId: profile.id,
                 });
-                const admission = await localBackend.commands.accept(
-                  actor.id,
-                  profile.id,
-                  runInput,
-                );
+                const companionMsgId = runInput.messages.findLast(
+                  (m) => m.role === "user",
+                )?.id;
+                const existingCompanionCommand =
+                  isCoreRoutedAgent(agent) && companionMsgId
+                    ? await localBackend.commands.get(
+                        actor.id,
+                        channel.threadId,
+                        companionMsgId,
+                      )
+                    : undefined;
+                let admission: Awaited<
+                  ReturnType<typeof localBackend.commands.accept>
+                >;
+                if (isCoreRoutedAgent(agent) && !existingCompanionCommand) {
+                  const companionRunId = randomUUID();
+                  let preparedPin: Awaited<
+                    ReturnType<typeof agent.prepareAdmissionPin>
+                  > = null;
+                  try {
+                    preparedPin = await agent.prepareAdmissionPin({
+                      actorId: actor.id,
+                      threadId: channel.threadId,
+                      runId: companionRunId,
+                    });
+                  } catch (error) {
+                    if (error instanceof AgentCoreError) {
+                      return {
+                        ok: false,
+                        status: error.status,
+                        error: error.message,
+                      };
+                    }
+                    throw error;
+                  }
+                  admission = await localBackend.commands.accept(
+                    actor.id,
+                    profile.id,
+                    runInput,
+                    preparedPin
+                      ? {
+                          runId: companionRunId,
+                          onAcceptedInTx: async (_rec, tx) => {
+                            await agentCoreService.commitAdmissionPin(
+                              preparedPin,
+                              tx,
+                            );
+                          },
+                        }
+                      : { runId: companionRunId },
+                  );
+                } else {
+                  admission = await localBackend.commands.accept(
+                    actor.id,
+                    profile.id,
+                    runInput,
+                  );
+                }
                 const { record } = admission;
                 if (!admission.alreadyAccepted) {
                   localBackend.runner

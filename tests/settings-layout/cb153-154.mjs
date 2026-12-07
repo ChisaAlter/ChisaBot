@@ -189,6 +189,8 @@ function createInitialState() {
       name: "Codex 自定义网关",
       description: "通过自定义 OpenAI 兼容 Responses 网关运行 Codex 编程任务。",
       enabled: true,
+      allowAsCore: true,
+      allowAsSubagent: true,
       exposeAsTool: true,
       toolName: "agent_codex_gateway",
       isDefaultSeed: false,
@@ -229,6 +231,8 @@ function createInitialState() {
       name: "Claude Code",
       description: "历史默认种子实例，保留「来自本机检测」标识。",
       enabled: true,
+      allowAsCore: true,
+      allowAsSubagent: true,
       exposeAsTool: true,
       toolName: "agent_claude_seed",
       isDefaultSeed: true,
@@ -317,6 +321,13 @@ function createInitialState() {
 
   return {
     checkedAt,
+    defaultCore: "dsh",
+    dshSubagent: {
+      enabled: true,
+      exposeAsTool: true,
+      description: "由 DSH 执行内核驱动的通用深度研究与工具编排子代理。",
+      maxDepth: 2,
+    },
     instances,
     envSettings,
     createRequests: [],
@@ -408,6 +419,129 @@ function startServer() {
           });
         }
 
+        if (method === "GET" && pathname === "/api/workers") {
+          return json(200, { workers: [] });
+        }
+
+        // 0) GET/PUT /api/settings/agent-core & POST /dsh/probe（核心引擎摘要卡离线契约）
+        const buildGlobalCoreResponse = () => ({
+          defaultCore: state.defaultCore,
+          personalDefaultCore: null,
+          deploymentDefaultCore:
+            state.defaultCore === "builtin" ? "builtin" : "dsh",
+          failurePolicy: "fail_closed",
+          canManageDeployment: true,
+          desktopLocal: true,
+          dshHealth: {
+            status: "ready",
+            nodeVersion: "v24.11.0",
+            nodeSupported: true,
+            runtimeEntryFound: true,
+            running: true,
+            version: "0.2.2",
+            sessions: 1,
+            runningTurns: 0,
+            checkedAt: state.checkedAt,
+          },
+          dshSubagent: state.dshSubagent,
+          engines: [
+            {
+              target: "dsh",
+              canonicalId: "native:dsh",
+              kind: "native",
+              driver: "dsh",
+              name: "DSH 执行内核",
+              description: "DeepSeek Harness 原生会话内核",
+              version: "0.2.2",
+              enabled: true,
+              allowAsCore: true,
+              allowAsSubagent: state.dshSubagent.enabled,
+              exposeAsTool: state.dshSubagent.exposeAsTool,
+              toolName: "agent_dsh",
+              isDefaultCore: state.defaultCore === "dsh",
+              boundBotCount: 1,
+              modelMode: "chisabot_catalog",
+              readiness: {
+                status: "ready",
+                ready: true,
+                message: "已连接 · 1 个会话",
+              },
+            },
+            {
+              target: "builtin",
+              canonicalId: "native:builtin",
+              kind: "native",
+              driver: "classic",
+              name: "ChisaBot 内置",
+              description: "轻量零外部依赖经典执行循环",
+              enabled: true,
+              allowAsCore: true,
+              allowAsSubagent: false,
+              exposeAsTool: false,
+              toolName: null,
+              isDefaultCore: state.defaultCore === "builtin",
+              boundBotCount: 0,
+              modelMode: "chisabot_catalog",
+              readiness: {
+                status: "ready",
+                ready: true,
+                message: "始终就绪 · 经典循环",
+              },
+            },
+            ...state.instances.map((inst) => ({
+              target: `instance:${inst.id}`,
+              canonicalId: `instance:${inst.id}`,
+              kind: "instance",
+              driver: inst.driver,
+              name: inst.name,
+              description: inst.description,
+              instanceId: inst.id,
+              slug: inst.slug,
+              environmentId: inst.environmentId,
+              environmentName: inst.environmentName,
+              environmentOnline: inst.environmentOnline,
+              version: inst.probe?.version ?? null,
+              enabled: inst.enabled,
+              allowAsCore: inst.allowAsCore === true,
+              allowAsSubagent: inst.allowAsSubagent !== false,
+              exposeAsTool: inst.exposeAsTool,
+              toolName: inst.toolName,
+              isDefaultCore: state.defaultCore === `instance:${inst.id}`,
+              boundBotCount: 0,
+              modelMode: "provider_managed",
+              providerModelLabel: inst.config?.model ?? null,
+              readiness: {
+                status: inst.enabled ? "ready" : "unavailable",
+                ready: inst.enabled && inst.allowAsCore === true,
+                message: inst.enabled
+                  ? inst.probe?.authLabel || "已认证"
+                  : "已禁用",
+              },
+            })),
+          ],
+        });
+
+        if (method === "GET" && pathname === "/api/settings/agent-core") {
+          return json(200, buildGlobalCoreResponse());
+        }
+        if (method === "PUT" && pathname === "/api/settings/agent-core") {
+          const body = await readJsonBody(req);
+          if (typeof body.defaultCore === "string") {
+            state.defaultCore =
+              body.defaultCore === "default" ? "dsh" : body.defaultCore;
+          }
+          if (body.dshSubagent && typeof body.dshSubagent === "object") {
+            state.dshSubagent = { ...state.dshSubagent, ...body.dshSubagent };
+          }
+          return json(200, buildGlobalCoreResponse());
+        }
+        if (
+          method === "POST" &&
+          pathname === "/api/settings/agent-core/dsh/probe"
+        ) {
+          return json(200, { dshHealth: buildGlobalCoreResponse().dshHealth });
+        }
+
         // 1) GET /api/local-agents/environments
         if (method === "GET" && pathname === "/api/local-agents/environments") {
           const pcInstances = state.instances.filter(
@@ -490,6 +624,8 @@ function startServer() {
             name: String(body.name || slug),
             description: String(body.description || ""),
             enabled: Boolean(body.enabled),
+            allowAsCore: Boolean(body.allowAsCore),
+            allowAsSubagent: body.allowAsSubagent !== false,
             exposeAsTool: Boolean(body.exposeAsTool),
             toolName: `agent_${slug.replace(/[^a-z0-9]+/gi, "_")}`,
             isDefaultSeed: false,
@@ -526,6 +662,12 @@ function startServer() {
             target.description = body.description;
           }
           if (typeof body.enabled === "boolean") target.enabled = body.enabled;
+          if (typeof body.allowAsCore === "boolean") {
+            target.allowAsCore = body.allowAsCore;
+          }
+          if (typeof body.allowAsSubagent === "boolean") {
+            target.allowAsSubagent = body.allowAsSubagent;
+          }
           if (typeof body.exposeAsTool === "boolean") {
             target.exposeAsTool = body.exposeAsTool;
           }
@@ -946,14 +1088,14 @@ async function verifyViewport(browser, testCase, failures) {
       await scrollPageShellTo(page, 0);
 
       // (A) 点击历史种子实例 Claude Code，确认详情头也保留「来自本机检测」徽章
-      await page.getByRole("button", { name: /Claude Code/ }).click();
+      const workbenchLoc = page.locator(
+        '[data-setting-item="agent-providers.agent-provider-instances"]',
+      );
+      await workbenchLoc.getByRole("button", { name: /Claude Code/ }).click();
       await page
         .getByRole("heading", { name: "Claude Code", exact: true })
         .waitFor({ state: "visible", timeout: 10_000 });
-      const detailSeedCount = await page
-        .locator(
-          '[data-setting-item="agent-providers.agent-provider-instances"]',
-        )
+      const detailSeedCount = await workbenchLoc
         .getByText("来自本机检测", { exact: true })
         .count();
       if (detailSeedCount < 2) {
@@ -963,7 +1105,9 @@ async function verifyViewport(browser, testCase, failures) {
       }
 
       // 切回 Codex 自定义网关
-      await page.getByRole("button", { name: /Codex 自定义网关/ }).click();
+      await workbenchLoc
+        .getByRole("button", { name: /Codex 自定义网关/ })
+        .click();
       await page
         .getByRole("heading", { name: "Codex 自定义网关", exact: true })
         .waitFor({ state: "visible", timeout: 10_000 });

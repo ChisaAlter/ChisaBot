@@ -111,8 +111,7 @@ function spawnCommand(file, args = [], options = {}) {
  * 合并子进程环境变量：若调用方已传入 env 对象，则尊重其中的删除语义（不把 process.env 中被删除的键重新注回）。
  */
 function resolveSpawnEnv(env, extra = {}) {
-  const base =
-    env && typeof env === "object" ? { ...env } : { ...process.env };
+  const base = env && typeof env === "object" ? { ...env } : { ...process.env };
   return { ...base, ...extra };
 }
 
@@ -158,7 +157,10 @@ function createJsonRpcConnection(
   let seq = 0;
   const pending = new Map();
   let closed = false;
-  const stdoutCap = Math.max(1024, Number(maxStdoutBytes) || ACP_STDOUT_BUF_CAP);
+  const stdoutCap = Math.max(
+    1024,
+    Number(maxStdoutBytes) || ACP_STDOUT_BUF_CAP,
+  );
   const stderrCap = Math.max(512, Number(maxStderrBytes) || ACP_STDERR_BUF_CAP);
 
   child.stdin?.on("error", () => {});
@@ -272,7 +274,10 @@ function createJsonRpcConnection(
       if (nl < 0) break;
       const seg = text.slice(start, nl);
       start = nl + 1;
-      if (Buffer.byteLength(outBuf, "utf8") + Buffer.byteLength(seg, "utf8") > stdoutCap) {
+      if (
+        Buffer.byteLength(outBuf, "utf8") + Buffer.byteLength(seg, "utf8") >
+        stdoutCap
+      ) {
         outBuf = "";
         continue;
       }
@@ -495,12 +500,14 @@ async function runAcpSession({
   authMethodId = null,
   mcpServers = [],
   resumeSessionId = null,
+  strictResume = false,
   timeoutMs = 600_000,
   maxFullTextChars = ACP_FULLTEXT_CAP,
   signal,
   approve,
   askUser,
   emit,
+  onPromptSubmitted,
 }) {
   const win = process.platform === "win32";
   const scope = disposable ? [workdir] : [workdir, ...(roots || [])];
@@ -744,11 +751,14 @@ async function runAcpSession({
           const locations = Array.isArray(toolCall.locations)
             ? toolCall.locations
             : [];
-          const allInScope = locations.every(
-            (loc) =>
-              !loc?.path ||
-              isInside(real(path.resolve(workdir, loc.path)), scope),
-          );
+          const allInScope =
+            locations.length > 0 &&
+            locations.every(
+              (loc) =>
+                typeof loc?.path === "string" &&
+                loc.path.trim().length > 0 &&
+                isInside(real(path.resolve(workdir, loc.path)), scope),
+            );
           if (allInScope && !(disposable && origin && title.includes(origin))) {
             allowed = true;
           }
@@ -930,6 +940,8 @@ async function runAcpSession({
     else signal.addEventListener("abort", onAbort, { once: true });
   }
 
+  let promptSubmitted = false;
+
   try {
     const init = await rpc.request(
       "initialize",
@@ -958,6 +970,7 @@ async function runAcpSession({
 
     if (resumeSessionId) {
       let resumed = false;
+      let lastResumeError = null;
       for (const methodName of ["session/load", "thread/resume"]) {
         try {
           const loaded = await rpc.request(
@@ -975,11 +988,38 @@ async function runAcpSession({
           resumed = true;
           emit("status", `已续接 ACP 上下文（${sessionId}）`, "已续接上下文");
           break;
-        } catch {
-          // 当前 ACP 实现不支持该续接方法时尝试下一个或新建会话
+        } catch (err) {
+          lastResumeError = err;
+          // 当前 ACP 实现不支持该续接方法时尝试下一个或按严格模式中止
         }
       }
       if (!resumed) {
+        if (strictResume) {
+          const reason =
+            lastResumeError?.message ||
+            String(lastResumeError || "ACP 会话续接失败");
+          const failurePayload = {
+            type: "session_resume_failed",
+            sessionId: resumeSessionId,
+            promptSubmitted: false,
+            reason,
+          };
+          emit(
+            "session_resume_failed",
+            JSON.stringify(failurePayload),
+            "会话续接失败",
+            failurePayload,
+          );
+          return {
+            exitCode: 1,
+            summary: "",
+            isError: true,
+            resumeFailed: true,
+            promptSubmitted: false,
+            stderrTail: stderrTail || reason,
+            sessionId: null,
+          };
+        }
         const created = await rpc.request(
           "session/new",
           {
@@ -1009,6 +1049,8 @@ async function runAcpSession({
         .catch(() => {});
     }
 
+    promptSubmitted = true;
+    onPromptSubmitted?.();
     const promptResult = await rpc.request(
       "session/prompt",
       {
@@ -1029,6 +1071,7 @@ async function runAcpSession({
       exitCode: 0,
       summary: summaryText,
       isError: false,
+      promptSubmitted: true,
       stderrTail,
       sessionId,
     };
@@ -1043,6 +1086,7 @@ async function runAcpSession({
       exitCode: 1,
       summary: fullText.trim(),
       isError: true,
+      promptSubmitted,
       stderrTail:
         stderrTail || (error?.message ? error.message : String(error)),
       sessionId,

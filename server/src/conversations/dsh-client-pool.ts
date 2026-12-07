@@ -1,4 +1,5 @@
-import { DshHostClient } from "../../../runtime/dsh/src/client.mjs";
+import type { DshHostClient } from "../../../runtime/dsh/src/client.mjs";
+import { loadDshClientModule } from "./dsh-module-loader";
 
 type PooledEntry = {
   endpoint: string;
@@ -31,7 +32,11 @@ export class DshClientPool {
     idleTtlMs?: number;
   }) {
     this.connectFn =
-      options?.connect ?? ((endpoint) => DshHostClient.connect(endpoint));
+      options?.connect ??
+      (async (endpoint) => {
+        const { DshHostClient: Client } = await loadDshClientModule();
+        return Client.connect(endpoint);
+      });
     this.maxIdlePerEndpoint =
       options?.maxIdlePerEndpoint ?? DEFAULT_DSH_POOL_MAX_IDLE_PER_ENDPOINT;
     this.maxTotalIdle =

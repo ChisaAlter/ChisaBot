@@ -393,11 +393,11 @@ export function AntigravityManagedCard({
 
   return (
     <div
-      className="flex flex-col divide-y divide-border/60 rounded-xl border border-border/70 bg-card/60"
+      className="flex flex-col divide-y divide-[var(--line)] overflow-hidden rounded-[14px] border border-[var(--glass-border)] bg-[var(--inset-soft)]"
       data-testid="antigravity-managed-card"
     >
       {writeDisabled ? (
-        <div className="flex items-center gap-2 bg-amber-500/10 px-4 py-2 text-xs text-amber-700 dark:text-amber-300">
+        <div className="flex items-center gap-2 bg-[var(--sem-warn-soft)] px-4 py-2 text-xs text-[var(--sem-warn)]">
           <IconAlertCircle className="size-3.5 shrink-0" />
           <span>
             {readOnly
@@ -409,7 +409,7 @@ export function AntigravityManagedCard({
 
       {/* 分区 1：ChisaBot 托管运行时 */}
       <div className="flex flex-col gap-3 p-4">
-        <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="flex flex-col gap-2.5 sm:flex-row sm:items-start sm:justify-between sm:gap-2">
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-sm font-medium">
@@ -528,20 +528,20 @@ export function AntigravityManagedCard({
         {/* 安装进度条 */}
         {isInstalling && installJob ? (
           <div
-            className="flex flex-col gap-2 rounded-lg border border-border/60 bg-background/70 p-3"
+            className="flex flex-col gap-2 rounded-[10px] border border-[var(--line)] bg-[var(--stage-bg)] p-3"
             data-testid="antigravity-install-progress"
           >
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <span className="flex items-center gap-1.5 font-medium">
-                <IconLoader2 className="size-3.5 animate-spin text-primary" />
+              <span className="flex items-center gap-1.5 font-medium text-[var(--ink-1)]">
+                <IconLoader2 className="size-3.5 animate-spin text-[var(--accent)]" />
                 <span>{installStageLabel}</span>
                 {installJob.version ? (
-                  <span className="font-mono text-muted-foreground">
+                  <span className="font-mono text-[var(--ink-3)]">
                     {formatVersion(installJob.version)}
                   </span>
                 ) : null}
               </span>
-              <span className="font-mono text-[11px] text-muted-foreground">
+              <span className="font-mono text-[11px] text-[var(--ink-3)]">
                 {[
                   clampedPercent !== null ? `${clampedPercent}%` : null,
                   installJob.totalBytes && installJob.totalBytes > 0
@@ -559,12 +559,12 @@ export function AntigravityManagedCard({
               aria-valuemax={100}
               aria-valuemin={0}
               aria-valuenow={clampedPercent ?? undefined}
-              className="h-1.5 w-full overflow-hidden rounded-full bg-muted"
+              className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--inset)]"
               role="progressbar"
             >
               <div
                 className={cn(
-                  "h-full rounded-full bg-primary transition-[width] duration-200",
+                  "h-full rounded-full bg-[var(--accent)] transition-[width] duration-200",
                   clampedPercent === null && "animate-pulse",
                 )}
                 style={{
@@ -615,7 +615,7 @@ export function AntigravityManagedCard({
 
       {/* 分区 2：ChisaBot 独立账号登录 */}
       <div className="flex flex-col gap-3 p-4">
-        <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="flex flex-col gap-2.5 sm:flex-row sm:items-start sm:justify-between sm:gap-2">
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-sm font-medium">
@@ -718,9 +718,9 @@ export function AntigravityManagedCard({
 
         {/* 登录进行中（启动 / 提交 / 验证） */}
         {isLoginRunning && loginSession ? (
-          <div className="flex items-center justify-between gap-2 rounded-lg border border-border/60 bg-background/70 px-3 py-2.5 text-xs">
-            <div className="flex items-center gap-2 text-muted-foreground">
-              <IconLoader2 className="size-3.5 animate-spin text-primary" />
+          <div className="flex items-center justify-between gap-2 rounded-[10px] border border-[var(--line)] bg-[var(--stage-bg)] px-3 py-2.5 text-xs">
+            <div className="flex items-center gap-2 text-[var(--ink-3)]">
+              <IconLoader2 className="size-3.5 animate-spin text-[var(--accent)]" />
               <span>
                 {loginSession.stage
                   ? LOGIN_STAGE_LABELS[loginSession.stage]
@@ -747,7 +747,7 @@ export function AntigravityManagedCard({
         {/* 等待浏览器 OOB 授权与提交授权码 */}
         {isAwaitingAuth && loginSession ? (
           <div
-            className="flex flex-col gap-3 rounded-lg border border-primary/25 bg-background/80 p-3.5"
+            className="flex flex-col gap-3 rounded-[10px] border border-[color-mix(in_srgb,var(--accent)_30%,transparent)] bg-[var(--stage-bg)] p-3.5"
             data-testid="antigravity-login-awaiting"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">

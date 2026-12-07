@@ -27,7 +27,18 @@ export function createConversationCommands(database: Database) {
         "ALTER TABLE chisabot_conversation_commands ADD COLUMN IF NOT EXISTS execution_run_id text",
       );
     },
-    async accept(owner: string, botId: string, input: RunAgentInput) {
+    async accept(
+      owner: string,
+      botId: string,
+      input: RunAgentInput,
+      options?: {
+        runId?: string;
+        onAcceptedInTx?: (
+          record: ConversationCommandRecord,
+          tx: Pick<Database["$client"], "unsafe">,
+        ) => Promise<void>;
+      },
+    ) {
       const latest = input.messages.findLast(
         (message) => message.role === "user",
       );
@@ -37,38 +48,49 @@ export function createConversationCommands(database: Database) {
         message: latest,
         forwardedProps: input.forwardedProps ?? null,
       });
-      const runId = randomUUID();
+      const runId = options?.runId?.trim() || randomUUID();
       // The saved run input is replayable admission data, never a model credential or tool grant.
       const saved = { ...input, runId, tools: [] };
-      const inserted = await sql.unsafe<ConversationCommandRecord[]>(
-        `INSERT INTO chisabot_conversation_commands(thread_id,command_id,run_id,owner_user_id,bot_id,payload,input)
-        VALUES($1,$2,$3,$4,$5,$6::text::jsonb,$7::text::jsonb) ON CONFLICT(thread_id,command_id) DO NOTHING RETURNING *`,
-        [
-          input.threadId,
-          commandId,
-          runId,
-          owner,
-          botId,
-          payload,
-          JSON.stringify(saved),
-        ],
-      );
-      if (inserted[0]) return { record: inserted[0], alreadyAccepted: false };
-      const [existing] = await sql.unsafe<
-        (ConversationCommandRecord & { matches: boolean })[]
-      >(
-        `SELECT *,payload=$4::text::jsonb AS matches FROM chisabot_conversation_commands
-        WHERE thread_id=$1 AND command_id=$2 AND owner_user_id=$3 AND bot_id=$5`,
-        [input.threadId, commandId, owner, payload, botId],
-      );
-      if (!existing?.matches)
-        throw Object.assign(
-          new Error(
-            "This message id was already accepted with different content.",
-          ),
-          { status: 409 },
+      const executeAccept = async (tx: Pick<Database["$client"], "unsafe">) => {
+        const inserted = await tx.unsafe<ConversationCommandRecord[]>(
+          `INSERT INTO chisabot_conversation_commands(thread_id,command_id,run_id,owner_user_id,bot_id,payload,input)
+          VALUES($1,$2,$3,$4,$5,$6::text::jsonb,$7::text::jsonb) ON CONFLICT(thread_id,command_id) DO NOTHING RETURNING *`,
+          [
+            input.threadId,
+            commandId,
+            runId,
+            owner,
+            botId,
+            payload,
+            JSON.stringify(saved),
+          ],
         );
-      return { record: existing, alreadyAccepted: true };
+        if (inserted[0]) {
+          if (options?.onAcceptedInTx) {
+            await options.onAcceptedInTx(inserted[0], tx);
+          }
+          return { record: inserted[0], alreadyAccepted: false };
+        }
+        const [existing] = await tx.unsafe<
+          (ConversationCommandRecord & { matches: boolean })[]
+        >(
+          `SELECT *,payload=$4::text::jsonb AS matches FROM chisabot_conversation_commands
+          WHERE thread_id=$1 AND command_id=$2 AND owner_user_id=$3 AND bot_id=$5`,
+          [input.threadId, commandId, owner, payload, botId],
+        );
+        if (!existing?.matches)
+          throw Object.assign(
+            new Error(
+              "This message id was already accepted with different content.",
+            ),
+            { status: 409 },
+          );
+        return { record: existing, alreadyAccepted: true };
+      };
+      if (options?.onAcceptedInTx && typeof sql.begin === "function") {
+        return sql.begin((tx) => executeAccept(tx));
+      }
+      return executeAccept(sql);
     },
     async get(owner: string, threadId: string, commandId: string) {
       const [row] = await sql.unsafe<ConversationCommandRecord[]>(

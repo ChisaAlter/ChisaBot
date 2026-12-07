@@ -161,6 +161,7 @@ describe("LocalAgentCard 增强功能", () => {
       step: "等待用户确认迁移策略",
       pendingInput: {
         reqId: "req-1",
+        attempt: 2,
         askedAt: "2026-11-25T06:01:00.000Z",
         questions: [
           {
@@ -255,6 +256,8 @@ describe("LocalAgentCard 增强功能", () => {
             checks: ["单测", "类型检查"],
             note: ["发版前先通知值班人"],
           },
+          requestId: "req-1",
+          attempt: 2,
         });
       });
     } finally {

@@ -56,6 +56,10 @@
       {
         "from": "build-stage/local-server/node_modules",
         "to": "local-server/node_modules"
+      },
+      {
+        "from": "build-stage/local-server/runtime/dsh/node_modules",
+        "to": "local-server/runtime/dsh/node_modules"
       }
     ],
     "win": {

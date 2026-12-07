@@ -3,9 +3,11 @@
  * 本机配置与本机审计日志（userData 目录）。
  * 设备令牌用 Electron safeStorage（Windows 上是 DPAPI）加密后保存；不可用时才明文保存并在设置页提示。
  */
+const { execFileSync } = require("node:child_process");
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const fsp = require("node:fs/promises");
+const os = require("node:os");
 const path = require("node:path");
 const {
   hardenFilePermissions,
@@ -181,6 +183,7 @@ function createConfig({
 }) {
   const file = path.join(dir, "config.json");
   const auditFile = path.join(dir, "audit.jsonl");
+  const localKeyFile = path.join(dir, "local-server", "key-encryption.key");
   let data = {
     ...DEFAULTS,
     localServer: { ...DEFAULTS.localServer },
@@ -380,6 +383,29 @@ function createConfig({
     try {
       saveSync(text);
     } catch {}
+  }
+
+  /** 可确认、不吞错的持久化落盘（供安全敏感的旧密钥清理等迁移步骤等待确认）。 */
+  async function saveConfirmed() {
+    const serialized = JSON.stringify(data, null, 2);
+    if (!asyncSave) {
+      saveSync(serialized);
+      return;
+    }
+    pendingConfigText = null;
+    if (configFlushPromise) {
+      await configFlushPromise;
+    }
+    if (!configDirReady) {
+      await fsp.mkdir(dir, { recursive: true, mode: 0o700 });
+      await hardenFilePermissions(dir, 0o700);
+      configDirReady = true;
+    }
+    await writeFileAtomicSafe(file, serialized, {
+      mode: 0o600,
+      fsync: true,
+    });
+    await hardenFilePermissions(file, 0o600).catch(() => {});
   }
 
   const encryptionBackend = () => {
@@ -878,22 +904,304 @@ function createConfig({
     return buf.length === 32 && buf.toString("base64") === trimmed;
   }
 
-  function getOrCreateLocalMasterKey() {
-    data.localServer = normalizeLocalServerConfig(data.localServer);
-    const existing = decryptSecret(
-      data.localServer.encryptionKeyEnc,
-      data.localServer.encryptionKeyPlain,
+  function hardenWindowsFileAclSync(targetPath) {
+    if (process.platform !== "win32") return;
+    let principal = os.userInfo().username;
+    try {
+      const out = execFileSync("whoami.exe", ["/user", "/fo", "csv", "/nh"], {
+        encoding: "utf8",
+        windowsHide: true,
+        timeout: 5000,
+      });
+      const match = /S-1-[0-9-]+/.exec(String(out || ""));
+      if (match) principal = `*${match[0]}`;
+    } catch {}
+    execFileSync(
+      "icacls.exe",
+      [targetPath, "/inheritance:r", "/grant:r", `${principal}:(F)`],
+      { encoding: "utf8", windowsHide: true, timeout: 10_000 },
     );
-    if (isValidBase64Key32(existing)) {
-      return existing.trim();
+  }
+
+  function assertSafeLocalKeyDirSync() {
+    const resolvedRoot = path.resolve(dir);
+    const keyDir = path.dirname(localKeyFile);
+    const checkDir = (p) => {
+      try {
+        const st = fs.lstatSync(p);
+        if (st.isSymbolicLink() || !st.isDirectory()) {
+          throw new Error(`本地密钥目录路径非法（拒绝符号链接或目录联接：${p}）。`);
+        }
+        return true;
+      } catch (err) {
+        if (err?.code === "ENOENT") return false;
+        throw err;
+      }
+    };
+    if (!checkDir(resolvedRoot)) {
+      fs.mkdirSync(resolvedRoot, { recursive: true, mode: 0o700 });
+      checkDir(resolvedRoot);
     }
-    const generated = crypto.randomBytes(32).toString("base64");
-    const { enc, plain } = encryptSecret(generated);
-    data.localServer.encryptionKeyEnc = enc;
-    data.localServer.encryptionKeyPlain = plain;
+    if (!checkDir(keyDir)) {
+      fs.mkdirSync(keyDir, { mode: 0o700 });
+      checkDir(keyDir);
+    }
+    hardenFilePermissionsSync(keyDir, 0o700);
+  }
+
+  function readLocalKeyFileSync() {
+    assertSafeLocalKeyDirSync();
+    let before;
+    try {
+      before = fs.lstatSync(localKeyFile, { bigint: true });
+    } catch (err) {
+      if (err?.code === "ENOENT") return null;
+      throw err;
+    }
+    if (before.isSymbolicLink() || !before.isFile()) {
+      throw new Error(
+        `本地加密密钥文件非法（拒绝符号链接或非普通文件：${localKeyFile}）。`,
+      );
+    }
+    const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0);
+    const fd = fs.openSync(localKeyFile, flags);
+    let raw;
+    try {
+      const info = fs.fstatSync(fd, { bigint: true });
+      if (
+        !info.isFile() ||
+        (before.ino !== 0n &&
+          info.ino !== 0n &&
+          (before.dev !== info.dev || before.ino !== info.ino))
+      ) {
+        throw new Error(
+          `本地加密密钥文件在打开期间发生替换，已拒绝读取（${localKeyFile}）。`,
+        );
+      }
+      if (process.platform !== "win32") {
+        fs.fchmodSync(fd, 0o600);
+      }
+      raw = fs.readFileSync(fd, "utf8");
+    } finally {
+      fs.closeSync(fd);
+    }
+    if (process.platform === "win32") {
+      hardenWindowsFileAclSync(localKeyFile);
+    }
+    const trimmed = String(raw || "").trim();
+    if (!isValidBase64Key32(trimmed)) {
+      throw new Error(
+        `本地加密密钥文件已损坏或格式无效（${localKeyFile}），请检查或重置后再启动。`,
+      );
+    }
+    return trimmed;
+  }
+
+  function writeLocalKeyFileSync(keyValue) {
+    assertSafeLocalKeyDirSync();
+    const keyDir = path.dirname(localKeyFile);
+    const tmp = path.join(
+      keyDir,
+      `.key-encryption.${process.pid}.${crypto.randomBytes(6).toString("hex")}.tmp`,
+    );
+    let tmpExists = false;
+    try {
+      const flags =
+        fs.constants.O_WRONLY |
+        fs.constants.O_CREAT |
+        fs.constants.O_EXCL |
+        (fs.constants.O_NOFOLLOW || 0);
+      const fd = fs.openSync(tmp, flags, 0o600);
+      tmpExists = true;
+      try {
+        fs.writeFileSync(fd, `${keyValue}\n`, "utf8");
+        fs.fsyncSync(fd);
+        if (process.platform !== "win32") {
+          fs.fchmodSync(fd, 0o600);
+        }
+      } finally {
+        fs.closeSync(fd);
+      }
+      if (process.platform === "win32") {
+        hardenWindowsFileAclSync(tmp);
+      }
+      try {
+        fs.linkSync(tmp, localKeyFile);
+      } catch (err) {
+        if (err?.code === "EEXIST") {
+          const existing = readLocalKeyFileSync();
+          if (existing) return existing;
+        }
+        if (err?.code === "EXDEV" || err?.code === "ENOTSUP") {
+          renameWithRetrySync(tmp, localKeyFile);
+          tmpExists = false;
+        } else {
+          throw err;
+        }
+      }
+    } finally {
+      if (tmpExists) {
+        try {
+          fs.unlinkSync(tmp);
+        } catch {}
+      }
+    }
+    return readLocalKeyFileSync() || keyValue;
+  }
+
+  /**
+   * 检查旧版 config.json 中的本地主密钥状态，严格区分三态：
+   * - `none`：从未初始化旧密钥；
+   * - `ok`：成功读取到合法 32 字节 base64 主密钥；
+   * - `unreadable`：存在旧密文/旧字段但当前无法解密（如 safeStorage 临时不可用或损坏），严禁替换或清空！
+   */
+  function inspectLegacyLocalMasterKey() {
+    data.localServer = normalizeLocalServerConfig(data.localServer);
+    const enc = String(data.localServer.encryptionKeyEnc || "").trim();
+    const plain = String(data.localServer.encryptionKeyPlain || "").trim();
+    if (!enc && !plain) {
+      return { status: "none", key: null };
+    }
+    if (enc) {
+      if (!canDecryptStorage()) {
+        return {
+          status: "unreadable",
+          key: null,
+          error:
+            "系统安全存储当前不可用，无法解密历史本地加密主密钥；已中止启动以防已有本地加密数据丢失，请解锁系统密钥链后重试。",
+        };
+      }
+      try {
+        const decrypted = safeStorage.decryptString(Buffer.from(enc, "base64"));
+        if (isValidBase64Key32(decrypted)) {
+          return { status: "ok", key: decrypted.trim(), source: "enc" };
+        }
+        return {
+          status: "unreadable",
+          key: null,
+          error:
+            "历史本地加密主密钥密文解密结果格式无效；已中止启动以防已有本地加密数据丢失。",
+        };
+      } catch {
+        return {
+          status: "unreadable",
+          key: null,
+          error:
+            "无法通过系统安全存储解密历史本地加密主密钥；已中止启动以防已有本地加密数据丢失。",
+        };
+      }
+    }
+    if (isValidBase64Key32(plain)) {
+      return { status: "ok", key: plain, source: "plain" };
+    }
+    return {
+      status: "unreadable",
+      key: null,
+      error:
+        "历史 config.json 中的本地加密主密钥格式损坏；已中止启动以防已有本地加密数据丢失。",
+    };
+  }
+
+  /** 只读提取旧版 config.json 中保存的 32 字节主密钥；若旧密文暂不可解则 fail-closed 抛错。 */
+  function readLegacyLocalMasterKey() {
+    const inspected = inspectLegacyLocalMasterKey();
+    if (inspected.status === "unreadable") {
+      throw new Error(inspected.error);
+    }
+    return inspected.status === "ok" ? inspected.key : null;
+  }
+
+  function validateLegacyClearPrecondition(expectedKey) {
+    const inspected = inspectLegacyLocalMasterKey();
+    if (inspected.status === "none") return false;
+    if (inspected.status === "unreadable") {
+      throw new Error(
+        inspected.error ||
+          "历史主密钥当前不可解密，拒绝清理旧 config.json 字段。",
+      );
+    }
+    if (
+      typeof expectedKey === "string" &&
+      expectedKey.trim() &&
+      inspected.key !== expectedKey.trim()
+    ) {
+      throw new Error(
+        "独立密钥文件与历史 config.json 主密钥不一致，拒绝清理旧字段。",
+      );
+    }
+    return true;
+  }
+
+  /** 同步清理旧版 config.json 中遗留的主密钥字段（仅当可解密且与独立密钥文件一致时放行）。 */
+  function clearLegacyLocalMasterKey({ expectedKey } = {}) {
+    if (!validateLegacyClearPrecondition(expectedKey)) {
+      return false;
+    }
+    data.localServer.encryptionKeyEnc = "";
+    data.localServer.encryptionKeyPlain = "";
     save();
     notifyChange();
-    return generated;
+    return true;
+  }
+
+  /** 异步可确认清理旧版 config.json 主密钥字段（等待原子落盘与 fsync 确认，写盘失败抛错可重试）。 */
+  async function clearLegacyLocalMasterKeyAsync({ expectedKey } = {}) {
+    if (!validateLegacyClearPrecondition(expectedKey)) {
+      return false;
+    }
+    const prevEnc = data.localServer.encryptionKeyEnc;
+    const prevPlain = data.localServer.encryptionKeyPlain;
+    data.localServer.encryptionKeyEnc = "";
+    data.localServer.encryptionKeyPlain = "";
+    try {
+      await saveConfirmed();
+    } catch (err) {
+      data.localServer.encryptionKeyEnc = prevEnc;
+      data.localServer.encryptionKeyPlain = prevPlain;
+      throw err;
+    }
+    notifyChange();
+    return true;
+  }
+
+  function getOrCreateLocalMasterKey() {
+    data.localServer = normalizeLocalServerConfig(data.localServer);
+    const fromKeyFile = readLocalKeyFileSync();
+    let resolved = fromKeyFile;
+    if (!resolved) {
+      const legacy = inspectLegacyLocalMasterKey();
+      if (legacy.status === "unreadable") {
+        throw new Error(legacy.error);
+      }
+      resolved =
+        legacy.status === "ok"
+          ? legacy.key
+          : crypto.randomBytes(32).toString("base64");
+    }
+    const persisted = fromKeyFile || writeLocalKeyFileSync(resolved);
+
+    // 杜绝在 config.json 中落入 encryptionKeyPlain；仅在系统安全存储可用时按需同步密文镜像。
+    if (encryptionAvailable()) {
+      const currentDecrypted = decryptSecret(
+        data.localServer.encryptionKeyEnc,
+        "",
+      );
+      if (
+        currentDecrypted !== persisted ||
+        data.localServer.encryptionKeyPlain !== ""
+      ) {
+        const { enc } = encryptSecret(persisted);
+        data.localServer.encryptionKeyEnc = enc;
+        data.localServer.encryptionKeyPlain = "";
+        save();
+        notifyChange();
+      }
+    } else if (data.localServer.encryptionKeyPlain !== "") {
+      data.localServer.encryptionKeyPlain = "";
+      save();
+      notifyChange();
+    }
+    return persisted;
   }
 
   async function securityAudit(opts = {}) {
@@ -954,6 +1262,11 @@ function createConfig({
     await hardenFilePermissions(dir, 0o700, { platform: targetPlatform });
     await hardenFilePermissions(file, 0o600, { platform: targetPlatform });
     await hardenFilePermissions(auditFile, 0o600, { platform: targetPlatform });
+    if (fs.existsSync(localKeyFile)) {
+      await hardenFilePermissions(localKeyFile, 0o600, {
+        platform: targetPlatform,
+      });
+    }
     return securityAudit({ platform: targetPlatform });
   }
 
@@ -1027,6 +1340,10 @@ function createConfig({
     getProfileSshSecret,
     setProfileSshSecret,
     getOrCreateLocalMasterKey,
+    inspectLegacyLocalMasterKey,
+    readLegacyLocalMasterKey,
+    clearLegacyLocalMasterKey,
+    clearLegacyLocalMasterKeyAsync,
     allocateTunnelPort,
     tokenProtected: () => !!data.tokenEnc,
     encryptionAvailable,

@@ -14,6 +14,7 @@
       "!server/src/workflows/presets/*.md",
       "!app/public/wallpaper_core.html",
       "!pc/node_modules",
+      "!pc/build-stage",
       "!pc/dist",
       "!pc/out",
       "!pc/release",

@@ -343,10 +343,12 @@ function collectQuestionAnswer(
 
 function PendingInputForm({
   taskId,
+  attempt,
   pendingInput,
   threadId,
 }: {
   taskId: string;
+  attempt: number;
   pendingInput: LocalAgentPendingInput;
   threadId: string | null;
 }) {
@@ -355,7 +357,11 @@ function PendingInputForm({
   const [textMap, setTextMap] = useState<Record<string, string>>({});
 
   const submit = useAsyncAction(
-    async (answers: Record<string, string[]>) => answerTask(taskId, answers),
+    async (answers: Record<string, string[]>) =>
+      answerTask(taskId, answers, {
+        requestId: pendingInput.reqId,
+        attempt,
+      }),
     { errorToast: (error) => `提交回答失败：${error.message}` },
   );
 
@@ -488,9 +494,11 @@ function PendingInputBar({
   if (task.status !== "needs_input" || !task.pendingInput?.questions.length) {
     return null;
   }
+  const attempt = task.pendingInput.attempt ?? task.turnCount ?? 1;
   return (
     <PendingInputForm
-      key={task.pendingInput.reqId}
+      attempt={attempt}
+      key={`${task.pendingInput.reqId}:${attempt}`}
       pendingInput={task.pendingInput}
       taskId={task.id}
       threadId={threadId}

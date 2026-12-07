@@ -222,6 +222,13 @@ export function createToolOperationStore(database: Database) {
       threadId: string,
       id: string,
       resolution: ToolOutcomeResolution,
+      options?: {
+        runId?: string;
+        onAcceptedInTx?: (
+          record: ConversationCommandRecord,
+          tx: Pick<Database["$client"], "unsafe">,
+        ) => Promise<void>;
+      },
     ) {
       return sql.begin(async (tx) => {
         const [operation] = await tx.unsafe<
@@ -308,9 +315,10 @@ export function createToolOperationStore(database: Database) {
           role: "user",
           content: `${content}\n请根据这个核对结果继续本次任务。不要重新执行刚核对的操作；若确实需要重试，先向我确认。`,
         };
+        const runId = options?.runId?.trim() || randomUUID();
         const input: RunAgentInput = {
           threadId,
-          runId: randomUUID(),
+          runId,
           messages: [...operation.messages, message],
           tools: [],
           context: [],
@@ -330,6 +338,9 @@ export function createToolOperationStore(database: Database) {
             JSON.stringify(input),
           ],
         );
+        if (record && options?.onAcceptedInTx) {
+          await options.onAcceptedInTx(record, tx);
+        }
         await tx.unsafe(
           "UPDATE chisabot_dsh_runs SET status='settled',updated_at=now() WHERE thread_id=$1 AND run_id=$2 AND status='waiting'",
           [threadId, operation.run_id],

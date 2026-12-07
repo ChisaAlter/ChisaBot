@@ -33,7 +33,7 @@ runs:
   steps:
     - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
       with:
-        node-version: 22
+        node-version: 24
         package-manager-cache: false
     - name: Install PC dependencies
       shell: bash
@@ -53,6 +53,14 @@ runs:
       with:
         name: local-server-bundle-dist
         path: pc/build-stage/local-server
+    - name: Refresh macOS arm64 + x64 DSH runtime dependencies
+      shell: bash
+      working-directory: pc
+      run: |
+        npm --prefix ../runtime/dsh ci --omit=dev --no-audit --no-fund --os=darwin --cpu=arm64
+        node scripts/stage-local-server.js --stage-dsh-only --target build-stage/local-server --target-platform darwin --target-arch arm64
+        npm --prefix ../runtime/dsh ci --omit=dev --no-audit --no-fund --os=darwin --cpu=x64
+        node scripts/stage-local-server.js --merge-dsh-native --target build-stage/local-server --target-platform darwin --target-arch x64
     - name: Build config
       shell: bash
       working-directory: pc
@@ -103,8 +111,8 @@ runs:
       shell: bash
       working-directory: pc
       run: |
-        node scripts/stage-local-server.js --verify-dir dist/mac-arm64/ChisaBot.app/Contents/Resources/local-server
-        node scripts/stage-local-server.js --verify-dir dist/mac/ChisaBot.app/Contents/Resources/local-server
+        node scripts/stage-local-server.js --verify-dir dist/mac-arm64/ChisaBot.app/Contents/Resources/local-server --target-platform darwin --target-arch arm64
+        node scripts/stage-local-server.js --verify-dir dist/mac/ChisaBot.app/Contents/Resources/local-server --target-platform darwin --target-arch x64
     - name: Stamp latest-mac.yml
       shell: bash
       working-directory: pc

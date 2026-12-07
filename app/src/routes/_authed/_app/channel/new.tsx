@@ -11,10 +11,18 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { RegisterBotChat } from "@/components/agents/bot-chat-actions";
-import { ModelPicker } from "@/components/agents/model-picker";
+import {
+  BotCorePill,
+  beginBotCoreAdmission,
+  stashSeedBotCoreAdmission,
+  takeSeedBotCoreAdmission,
+  useBotCoreSaving,
+  waitForBotCoreSave,
+} from "@/components/agents/bot-core-pill";
 import { LandingRedirect } from "@/components/agents/landing-redirect";
+import { ModelPicker } from "@/components/agents/model-picker";
 import { ChannelAvatar } from "@/components/channels/avatar";
 import { canSend, type Recipient } from "@/components/channels/compose-state";
 import { ConversationView } from "@/components/channels/conversation-view";
@@ -244,31 +252,81 @@ function BotChat({
     : [];
   const skillCommands = useSkillCommands(chosen?.id ?? "");
   const modelSaving = useModelSelectionSaving(chosen?.id ?? "");
+  const coreSaving = useBotCoreSaving(chosen?.id ?? "");
+  const sendLocked = modelSaving || coreSaving;
+  const chosenId = chosen?.id;
+  const modelControl = useMemo(
+    () =>
+      chosenId ? (
+        <span className="inline-flex min-w-0 shrink-0 items-center gap-1.5">
+          <BotCorePill agentId={chosenId} />
+          <ModelPicker agentId={chosenId} />
+        </span>
+      ) : null,
+    [chosenId],
+  );
 
   const start = async (text: string) => {
     const recipient = recipients[0];
     // 正在建草稿对话（加了附件）：这段字会跟着草稿过去，不另建一段对话。
     if (attachingRef.current) return;
     if (!recipient || !canSend(recipients, text)) return;
-    assertModelSelectionNotSaving(modelQueryClient, recipient.id);
-
-    setError(null);
-    setPausedAgentError(null);
-    setSent(seedMessage(text, newId()));
-
+    const admission = beginBotCoreAdmission(modelQueryClient, recipient.id);
+    let handedOff = false;
     try {
-      // Recorded, then started: a coworker picked here is as much a choice as an `@` on the
-      // home screen, and the trail has to say so for both.
-      await startChosen(recipient.id, text, { watch: isWatching });
-    } catch (caught) {
-      // Preserve the unsent draft when channel creation fails.
-      setSent(null);
-      if (caught instanceof ClientError && caught.code === "AGENT_PAUSED") {
-        setPausedAgentError(caught.message || "该机器人已暂停运行。");
-      } else {
-        setError(caught instanceof Error ? caught.message : "无法开始会话。");
+      assertModelSelectionNotSaving(modelQueryClient, recipient.id);
+
+      setError(null);
+      setPausedAgentError(null);
+      try {
+        await waitForBotCoreSave(modelQueryClient, recipient.id, {
+          sinceSeq: admission.seq,
+        });
+      } catch (caught) {
+        setError(
+          caught instanceof Error
+            ? caught.message
+            : "核心引擎切换未完成，请重试。",
+        );
+        throw caught;
       }
-      throw caught;
+      setSent(seedMessage(text, newId()));
+
+      try {
+        // 把原接纳租约移交给新频道的 ChannelChat 首条消息消费，防止建会话期间核心 PUT 先失败后被重置序号漏过。
+        stashSeedBotCoreAdmission(
+          modelQueryClient,
+          recipient.id,
+          text,
+          admission,
+        );
+        handedOff = true;
+        // Recorded, then started: a coworker picked here is as much a choice as an `@` on the
+        // home screen, and the trail has to say so for both.
+        await startChosen(recipient.id, text, { watch: isWatching });
+      } catch (caught) {
+        if (handedOff) {
+          const reclaimed = takeSeedBotCoreAdmission(
+            modelQueryClient,
+            recipient.id,
+            text,
+          );
+          reclaimed?.release();
+          handedOff = false;
+        }
+        // Preserve the unsent draft when channel creation fails.
+        setSent(null);
+        if (caught instanceof ClientError && caught.code === "AGENT_PAUSED") {
+          setPausedAgentError(caught.message || "该机器人已暂停运行。");
+        } else {
+          setError(caught instanceof Error ? caught.message : "无法开始会话。");
+        }
+        throw caught;
+      }
+    } finally {
+      if (!handedOff) {
+        admission.release();
+      }
     }
   };
 
@@ -465,7 +523,12 @@ function BotChat({
               <button
                 className="chat-intro-try lg-card interactive lg-surface"
                 data-surface="panel"
-                disabled={pending || Boolean(loadError) || waitingForUrlAgent}
+                disabled={
+                  pending ||
+                  sendLocked ||
+                  Boolean(loadError) ||
+                  waitingForUrlAgent
+                }
                 key={text}
                 onClick={() => void start(text).catch(() => undefined)}
                 type="button"
@@ -481,9 +544,9 @@ function BotChat({
       ) : null}
       <ConversationView
         {...(chosen ? { agentId: chosen.id } : {})}
-        modelControl={chosen ? <ModelPicker agentId={chosen.id} /> : null}
+        modelControl={modelControl}
         leadingControl={chosen ? <PermissionChip agentId={chosen.id} /> : null}
-        sendBlocked={modelSaving}
+        sendBlocked={sendLocked}
         // Choosing a coworker answers the "To:" field, so the message is what remains: the caret
         // lands in the composer the moment a recipient exists, whether picked here or in the URL.
         autoFocus

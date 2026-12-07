@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import {
   AbstractAgent,
@@ -9,12 +9,13 @@ import {
 } from "@ag-ui/client";
 import { Observable } from "rxjs";
 import { z } from "zod";
-import {
-  type DshBindingInput,
+import type {
+  DshBindingInput,
   DshHostClient,
 } from "../../../runtime/dsh/src/client.mjs";
 import { filesFromToolResult } from "../../../shared/chat-files";
 import { RENDER_UI_SHOWN } from "../../../shared/json-render/catalog";
+import { LOCAL_AGENT_RESULT_MARKER } from "../../../shared/local-agents";
 import type { ResolvedReasoningEffort } from "../../../shared/model-routing";
 import {
   applyChatScenarioRoute,
@@ -35,10 +36,8 @@ import {
 } from "../confirmations/context";
 import { readStepUsage } from "../context-usage";
 import type { ConversationBindings } from "../conversations/bindings";
-import { sharedDshClientPool } from "../conversations/dsh-client-pool";
 import {
   DshEventProjection,
-  type DshLiveFrame,
   type DshTurnReason,
   isSteerCutReason,
 } from "../conversations/dsh-events";
@@ -61,13 +60,37 @@ import {
 } from "../prompts/workbench-store";
 import type { UsageBreakdownService } from "../quotas/usage-breakdown";
 import { buildMidTurnSteerContext, currentSteerSession } from "../thread-inbox";
+import { markUntrusted } from "../untrusted-content";
 import type { AdaptiveRouter } from "./adaptive-router";
 import type { RunAssertion } from "./callback-token";
+import {
+  type CoreSessionLedger,
+  computeCoreConfigFingerprint,
+} from "./core-session-ledger";
+import type { AgentCoreStore } from "./core-store";
+import {
+  acquireVerifiedDshHost,
+  buildDshModelConnectionConfig,
+  consumeDshFollowStream,
+  createDshTimeoutSignal,
+  DEFAULT_DSH_FIRST_OUTPUT_MS,
+  type DshExtendedHealthSession,
+  type DshRuntimeTarget,
+  dshSessionHasActiveWork,
+  reconnectVerifiedDshHost,
+  registerDshGatewayCapability,
+  releaseDshSessionAndClient,
+  sendDshStop,
+  toDshToolDefinitions,
+  toDshUserContent,
+} from "./dsh-session-executor";
 import { guaranteeFinalAnswer } from "./final-answer-guard";
 import type { ModelObservationService } from "./model-observation";
 import { PLAN_RUN_COMPLETED, type PlanModelConfig } from "./plan-model";
 import { prunePriorTurnPreambles } from "./preamble-prune";
 import { currentRuntimeSurfaceTools } from "./runtime-tool-context";
+
+export type { DshRuntimeTarget };
 
 export type RuntimeToolBinding = {
   toolGatewayUrl: string;
@@ -75,17 +98,16 @@ export type RuntimeToolBinding = {
   loadSurfaceTools?: (scope: RunAssertion) => Promise<readonly HeadlessTool[]>;
 };
 
-export type DshRuntimeTarget = {
-  id: string;
-  ownerUserId: string;
-  connectionFile: string;
-};
 export type DshRuntimeBinding = RuntimeToolBinding & {
   targetFor(actorId: string): Promise<DshRuntimeTarget>;
   bindings: ConversationBindings;
   gateway: ReturnType<typeof createDshToolGateway>;
   revisionFor?: (threadId: string) => Promise<number>;
   journal?: DshRunJournal;
+  coreSessionLedger?: CoreSessionLedger;
+  coreStore?: AgentCoreStore;
+  /** 父回合触发 Stop 时级联中止活跃子代理任务（由运行时接线注入）。 */
+  onParentStop?: (runId: string) => Promise<void> | void;
 };
 export type DshRuntimeConfiguration = {
   botId: string;
@@ -130,48 +152,76 @@ export type DshRuntimeConfiguration = {
   modelObserver?: Pick<ModelObservationService, "isEnabled" | "record">;
   usageBreakdown?: Pick<UsageBreakdownService, "record">;
   promptWorkbench?: PromptWorkbenchStore;
+  /** 可选覆盖：本次固定回合的 attempt（来自 `chisabot_run_core_bindings`）。 */
+  coreAttempt?: number;
+  /** 可选覆盖：跨核心会话续接账本（默认回落到 `binding.coreSessionLedger`）。 */
+  coreSessionLedger?: CoreSessionLedger;
+  /** 可选覆盖：核心存储（默认回落到 `binding.coreStore`）。 */
+  coreStore?: AgentCoreStore;
+  /** 可选覆盖：当前核心配置指纹。 */
+  coreConfigFingerprint?: string;
 };
 
 type Configuration = DshRuntimeConfiguration;
 
-function dshUserContent(
-  messages: readonly Message[],
-): Parameters<DshHostClient["prompt"]>[0]["content"] {
-  const content: Parameters<DshHostClient["prompt"]>[0]["content"] = [];
-  for (const message of messages) {
-    if (typeof message.content === "string")
-      content.push({ type: "text", text: message.content });
-    else
-      for (const part of Array.isArray(message.content)
-        ? message.content
-        : []) {
-        if (part.type === "text")
-          content.push({ type: "text", text: part.text });
-        else if (part.type === "image") {
-          const source = part.source as unknown as Record<string, unknown>;
-          const data =
-            typeof source.data === "string"
-              ? source.data
-              : source.type === "data" && typeof source.value === "string"
-                ? source.value
-                : undefined;
-          if (!data)
-            throw new Error(
-              "Image attachment was not resolved by the authorized host loader.",
-            );
-          const match = /^data:([^;]+);base64,(.*)$/s.exec(data);
-          content.push({
-            type: "image",
-            mediaType: match?.[1] ?? String(source.mimeType ?? "image/png"),
-            data: match?.[2] ?? data,
-          });
-        } else
-          throw new Error(
-            `The attachment type ${part.type} requires a host content projection before DSH admission.`,
-          );
-      }
-  }
-  return content;
+function priorCanonicalMessages(messages: readonly Message[]): Message[] {
+  const users = messages.filter((x) => x.role === "user");
+  const latest = users.at(-1);
+  if (!latest) return [...messages];
+  const lastAssistant = messages.findLastIndex(
+    (message) => message.role === "assistant",
+  );
+  const currentInputs = messages
+    .slice(lastAssistant + 1)
+    .filter((message) => message.role === "user");
+  const cut = messages.indexOf(currentInputs[0] ?? latest);
+  return cut > 0 ? messages.slice(0, cut) : [];
+}
+
+function schedulePostCommitPromotion(input: {
+  ledger: CoreSessionLedger;
+  store?: AgentCoreStore;
+  threadId: string;
+  ownerUserId: string;
+  botId: string;
+  runId: string;
+  attempt: number;
+  configFingerprint: string;
+}): void {
+  const delaysMs = [30, 120, 400, 1200];
+  let idx = 0;
+  const poll = () => {
+    void input.ledger
+      .confirmRunCommitted({
+        threadId: input.threadId,
+        ownerUserId: input.ownerUserId,
+        botId: input.botId,
+        canonicalTarget: "native:dsh",
+        runId: input.runId,
+        attempt: input.attempt,
+        configFingerprint: input.configFingerprint,
+      })
+      .then((promoted) => {
+        if (promoted) {
+          void input.store
+            ?.transitionRunState({
+              runId: input.runId,
+              attempt: input.attempt,
+              nextState: "completed",
+            })
+            .catch(() => {});
+          return;
+        }
+        if (idx < delaysMs.length) {
+          const wait = delaysMs[idx++] ?? 500;
+          const timer = setTimeout(poll, wait);
+          timer.unref?.();
+        }
+      })
+      .catch(() => {});
+  };
+  const firstTimer = setTimeout(poll, delaysMs[idx++] ?? 30);
+  firstTimer.unref?.();
 }
 
 function textOf(message: Message): string {
@@ -233,7 +283,11 @@ export function migrationContext(
   const retained: unknown[] = [];
   let size = 0;
   for (const message of [...pruned].reverse()) {
-    const content =
+    const clipPlain = (text: string, max = 8000): string =>
+      text.length > max
+        ? `${text.slice(0, Math.min(6000, max - 1200))}\n[长内容节选；完整原文保留在旧对话]\n${text.slice(-1000)}`
+        : text;
+    const rawPlainText =
       typeof message.content === "string"
         ? message.content
         : Array.isArray(message.content)
@@ -241,24 +295,83 @@ export function migrationContext(
               .map(
                 (part: { type: string; text?: string; filename?: string }) =>
                   part.type === "text"
-                    ? part.text
-                    : `[历史附件 ${part.filename ?? part.type}]`,
+                    ? (part.text ?? "")
+                    : `[历史附件 ${String(part.filename ?? part.type).slice(0, 200)}]`,
               )
               .join("\n")
           : "";
+    const isSubagentDelivery =
+      message.role === "user" &&
+      ((typeof message.id === "string" &&
+        (message.id.startsWith("local-agent-result-") ||
+          message.id.startsWith("worker-result-"))) ||
+        rawPlainText.includes(LOCAL_AGENT_RESULT_MARKER) ||
+        rawPlainText.includes("⟦chisabot:worker-result:"));
+
+    // 严格先截断原始字段再封装不可信边界，严禁截断操作切穿 `<untrusted_data>` 标签。
+    let safeContent: string;
+    if (
+      message.role === "assistant" ||
+      message.role === "tool" ||
+      isSubagentDelivery
+    ) {
+      const clipped = clipPlain(rawPlainText, 8000);
+      safeContent = !clipped
+        ? ""
+        : message.role === "assistant"
+          ? markUntrusted(clipped, "prior assistant output")
+          : message.role === "tool"
+            ? markUntrusted(clipped, "prior tool result")
+            : markUntrusted(clipped, "prior subagent delivery");
+    } else if (typeof message.content === "string") {
+      safeContent = clipPlain(message.content, 8000);
+    } else if (Array.isArray(message.content)) {
+      let remainingTextBudget = 8000;
+      const parts: string[] = [];
+      for (const part of message.content as Array<{
+        type: string;
+        text?: string;
+        filename?: string;
+      }>) {
+        if (part.type === "text") {
+          const raw = part.text ?? "";
+          if (!raw) continue;
+          if (remainingTextBudget <= 0) continue;
+          const clipped =
+            raw.length > remainingTextBudget
+              ? remainingTextBudget > 1600
+                ? clipPlain(raw, remainingTextBudget)
+                : `${raw.slice(0, remainingTextBudget)}\n[长内容节选；完整原文保留在旧对话]`
+              : raw;
+          remainingTextBudget = Math.max(0, remainingTextBudget - raw.length);
+          parts.push(clipped);
+        } else {
+          const safeName = String(part.filename ?? part.type).slice(0, 200);
+          parts.push(
+            markUntrusted(
+              `[历史附件 ${safeName}]`,
+              "prior attachment metadata",
+            ),
+          );
+        }
+      }
+      safeContent = parts.join("\n");
+    } else {
+      safeContent = "";
+    }
     const entry = {
       id: message.id,
       role: message.role,
-      content:
-        content.length > 8000
-          ? `${content.slice(0, 6000)}\n[长内容节选；完整原文保留在旧对话]\n${content.slice(-1000)}`
-          : content,
+      content: safeContent,
       ...(message.role === "assistant" && message.toolCalls
         ? {
             toolCalls: message.toolCalls.map((call) => ({
               id: call.id,
               name: call.function.name,
-              args: call.function.arguments.slice(0, 2000),
+              args: markUntrusted(
+                call.function.arguments.slice(0, 2000),
+                "prior assistant tool call",
+              ),
             })),
           }
         : {}),
@@ -277,44 +390,8 @@ export function migrationContext(
   });
 }
 
-const SETTLEMENT_EVENT_TYPES = new Set([
-  "assistant/message",
-  "assistant/attempt",
-  "tool/call",
-  "tool/result",
-  "turn/end",
-  "user/message",
-  "plugin:chisabot/waiting",
-  "plugin:chisabot/loop-stop",
-]);
-
-/** 首包看门狗默认值（多模型 2 分钟切备，单模型 ×4 = 8 分钟上限），不影响正常长推理且避免半开静默挂死 25 分钟。 */
-const DEFAULT_FIRST_OUTPUT_MS = 120_000;
 const STEER_CUT_HEALTH_RETRIES = 5;
 const STEER_CUT_HEALTH_RETRY_MS = 50;
-
-type ExtendedHealthSession = {
-  sessionId: string;
-  runId: string;
-  state: string;
-  stopped: boolean;
-  waiting?: Record<string, unknown>;
-  pendingInbox?: number;
-  steerCutPending?: boolean;
-};
-
-function sessionHasActiveWork(
-  session: ExtendedHealthSession | undefined,
-): boolean {
-  return Boolean(
-    session &&
-      !session.stopped &&
-      (session.state !== "idle" ||
-        Boolean(session.waiting) ||
-        (session.pendingInbox ?? 0) > 0 ||
-        session.steerCutPending === true),
-  );
-}
 
 /** Transitional AG-UI adapter: the existing clients consume events; DSH owns persistent execution. */
 export class DshRuntimeAgent extends AbstractAgent {
@@ -432,6 +509,17 @@ export class DshRuntimeAgent extends AbstractAgent {
       let capability: { capability: string; close(): void } | undefined;
       let followAbort: AbortController | undefined;
       let promptSubmitted = false;
+      const coreLedger =
+        this.configuration.coreSessionLedger ??
+        this.configuration.binding.coreSessionLedger;
+      const coreStore =
+        this.configuration.coreStore ?? this.configuration.binding.coreStore;
+      const coreAttempt = this.configuration.coreAttempt ?? 1;
+      let ledgerActorId: string | undefined;
+      let ledgerBotId: string | undefined;
+      let ledgerClaimed = false;
+      let ledgerConfigFingerprint = "";
+      let activeDshRevision = 1;
       const emit = (event: BaseEvent) => {
         if (!subscriber.closed) subscriber.next(event);
       };
@@ -446,20 +534,19 @@ export class DshRuntimeAgent extends AbstractAgent {
           scope.runId !== input.runId
         )
           throw new Error("DSH run identity could not be authenticated.");
+        ledgerActorId = scope.actorId;
+        ledgerBotId = scope.botId;
         const target = await this.configuration.binding.targetFor(
           scope.actorId,
         );
-        if (target.ownerUserId !== scope.actorId)
-          throw new Error("DSH runtime owner does not match the request.");
-        const endpoint = JSON.parse(
-          await readFile(target.connectionFile, "utf8"),
-        ) as { endpoint: string };
-        let client = await sharedDshClientPool.acquire(endpoint.endpoint);
+        const host = await acquireVerifiedDshHost({
+          target,
+          actorId: scope.actorId,
+        });
+        let client = host.client;
         active.client = client;
-        active.endpoint = endpoint.endpoint;
-        const health = client.lastHealth ?? (await client.health());
-        if (health.ownerUserId !== scope.actorId || health.protocol !== 1)
-          throw new Error("DSH owner or plugin protocol does not match.");
+        active.endpoint = host.endpoint;
+        const health = host.health;
         const resolved =
           input.resume?.filter((x) => x.status === "resolved") ?? [];
         const requestId = resolved.length
@@ -519,16 +606,98 @@ export class DshRuntimeAgent extends AbstractAgent {
             "执行内核已重启，已恢复保存的输出。已完成的操作保留；未确认的操作需要核对后再继续。",
           );
         }
-        const revision =
+        const truncationFloor =
           (await this.configuration.binding.revisionFor?.(input.threadId)) ?? 1;
-        if (recovered && recovered.binding_revision !== revision) {
-          await this.configuration.binding.journal?.status(
-            input.threadId,
-            input.runId,
-            "interrupted",
-          );
-          await this.configuration.binding.gateway.abandonRun(input.runId);
-          throw new Error("这段对话已被编辑，旧版本的执行不能写入当前对话。");
+        let revision = truncationFloor;
+        if (coreLedger && !recovered) {
+          const priorCanonical = priorCanonicalMessages(input.messages);
+          const promptHash = createHash("sha256")
+            .update(this.configuration.prompt(this.configuration.tools))
+            .digest("hex");
+          ledgerConfigFingerprint =
+            this.configuration.coreConfigFingerprint ??
+            computeCoreConfigFingerprint({
+              canonicalTarget: "native:dsh",
+              model: this.configuration.connection.model,
+              baseUrl: this.configuration.connection.baseUrl,
+              systemPromptSha256: promptHash,
+            });
+          const prepared = await coreLedger.prepareSessionForTurn({
+            threadId: input.threadId,
+            ownerUserId: scope.actorId,
+            botId: scope.botId,
+            canonicalTarget: "native:dsh",
+            runId: input.runId,
+            attempt: coreAttempt,
+            priorMessages: priorCanonical,
+            configFingerprint: ledgerConfigFingerprint,
+          });
+          ledgerClaimed = true;
+          revision = Math.max(truncationFloor, prepared.dshRevision ?? 1);
+          if (prepared.decision.action === "fresh") {
+            const existingBinding = await this.configuration.binding.bindings
+              .get(input.threadId)
+              .catch(() => null);
+            if (existingBinding && revision <= existingBinding.revision) {
+              revision = existingBinding.revision + 1;
+            }
+          }
+        } else if (recovered) {
+          revision = recovered.binding_revision;
+        }
+        activeDshRevision = revision;
+        if (recovered) {
+          // 分别校验截断水位、当前活跃绑定（session/revision）与核心绑定状态：
+          // 合法的跨核心切回（如 dsh → 外部 → dsh 分配 revision 2）在未截断时 active binding 仍匹配，
+          // 绝不因 binding_revision > truncationFloor 被误判为对话编辑。
+          const activeBinding = await this.configuration.binding.bindings
+            .get(input.threadId)
+            .catch(() => null);
+          let editedOrSuperseded =
+            recovered.binding_revision < truncationFloor ||
+            !activeBinding ||
+            activeBinding.sessionId !== recovered.session_id ||
+            activeBinding.revision !== recovered.binding_revision;
+          if (!editedOrSuperseded && coreLedger && coreStore) {
+            const [currentTruncations, threadSession, runPin] =
+              await Promise.all([
+                coreLedger.readTruncationCount(input.threadId).catch(() => 0),
+                coreStore
+                  .getThreadSession({
+                    threadId: input.threadId,
+                    ownerUserId: scope.actorId,
+                    botId: scope.botId,
+                    canonicalTarget: "native:dsh",
+                  })
+                  .catch(() => null),
+                coreStore.getRunBinding(input.runId).catch(() => null),
+              ]);
+            if (
+              threadSession &&
+              threadSession.claimedByRunId === input.runId &&
+              threadSession.watermark.truncationCount !== currentTruncations
+            ) {
+              editedOrSuperseded = true;
+            }
+            if (
+              runPin &&
+              (runPin.canonicalTarget !== "native:dsh" ||
+                runPin.state === "cancelled" ||
+                runPin.state === "failed" ||
+                runPin.state === "completed")
+            ) {
+              editedOrSuperseded = true;
+            }
+          }
+          if (editedOrSuperseded) {
+            await this.configuration.binding.journal?.status(
+              input.threadId,
+              input.runId,
+              "interrupted",
+            );
+            await this.configuration.binding.gateway.abandonRun(input.runId);
+            throw new Error("这段对话已被编辑，旧版本的执行不能写入当前对话。");
+          }
         }
         const binding = await this.configuration.binding.bindings.getOrCreate({
           threadId: input.threadId,
@@ -537,7 +706,16 @@ export class DshRuntimeAgent extends AbstractAgent {
           runtimeId: target.id,
           revision,
         });
+        activeDshRevision = binding.revision;
         active.sessionId = binding.sessionId;
+        await coreStore
+          ?.transitionRunState({
+            runId: input.runId,
+            attempt: coreAttempt,
+            fromStates: ["admitted", "running"],
+            nextState: "running",
+          })
+          .catch(() => {});
         const tools = await this.toolsForRun(
           input,
           active.toolAbort.signal,
@@ -775,49 +953,53 @@ export class DshRuntimeAgent extends AbstractAgent {
                   : {}),
               },
             );
-        capability = this.configuration.binding.gateway.register({
-          bindingId: binding.bindingId,
-          identity,
-          input,
-          tools: [...tools.values()],
-          signal: active.toolAbort.signal,
-          supportsImages: primarySupportsImages,
-          ...(this.configuration.describeImage
-            ? { describeImage: this.configuration.describeImage }
-            : {}),
-          steering,
-          prepareSteering: async (messages) => {
-            const prepared = this.configuration.prepareInput
-              ? await this.configuration.prepareInput({ ...input, messages })
-              : { ...input, messages };
-            const steerContext = buildMidTurnSteerContext(messages);
-            const instructions = [
-              ...inboxInstructions(messages),
-              ...(steerContext ? [steerContext] : []),
-            ];
-            return {
-              messages: prepared.messages.map((message) => ({
-                id: message.id,
-                content: dshUserContent([message]),
-              })),
-              instructions,
-            };
+        capability = registerDshGatewayCapability(
+          this.configuration.binding.gateway,
+          {
+            bindingId: binding.bindingId,
+            identity,
+            input,
+            tools: [...tools.values()],
+            signal: active.toolAbort.signal,
+            supportsImages: primarySupportsImages,
+            ...(this.configuration.describeImage
+              ? { describeImage: this.configuration.describeImage }
+              : {}),
+            steering,
+            prepareSteering: async (messages) => {
+              const prepared = this.configuration.prepareInput
+                ? await this.configuration.prepareInput({ ...input, messages })
+                : { ...input, messages };
+              const steerContext = buildMidTurnSteerContext(messages);
+              const instructions = [
+                ...inboxInstructions(messages),
+                ...(steerContext ? [steerContext] : []),
+              ];
+              return {
+                messages: prepared.messages.map((message) => ({
+                  id: message.id,
+                  content: toDshUserContent([message]),
+                })),
+                instructions,
+              };
+            },
+            modelProxy,
+            continuationMessages: async (throughSeq) => {
+              if (!projection)
+                throw new Error("The DSH observer is not ready.");
+              const missing = await client.eventsAfter(
+                binding.sessionId,
+                projection.cursor,
+                throughSeq,
+                active.toolAbort.signal,
+              );
+              for (const record of missing.records)
+                projection.durable(record.event);
+              return projection.snapshot();
+            },
+            ...(scope.initiator ? { initiator: scope.initiator } : {}),
           },
-          modelProxy,
-          continuationMessages: async (throughSeq) => {
-            if (!projection) throw new Error("The DSH observer is not ready.");
-            const missing = await client.eventsAfter(
-              binding.sessionId,
-              projection.cursor,
-              throughSeq,
-              active.toolAbort.signal,
-            );
-            for (const record of missing.records)
-              projection.durable(record.event);
-            return projection.snapshot();
-          },
-          ...(scope.initiator ? { initiator: scope.initiator } : {}),
-        });
+        );
         const users = preparedInput.messages.filter((x) => x.role === "user");
         const latest = users.at(-1);
         if (!latest) throw new Error("DSH requires a new user input.");
@@ -871,32 +1053,18 @@ export class DshRuntimeAgent extends AbstractAgent {
             primary,
             fallbacks,
             // 首包空闲看门狗：既容纳深度推理模型的长思考，又防止上游半开静默挂死 25 分钟。
-            firstOutputMs: DEFAULT_FIRST_OUTPUT_MS,
+            firstOutputMs: DEFAULT_DSH_FIRST_OUTPUT_MS,
             contextWindow,
           },
-          connection: {
-            api:
-              connection.provider === "anthropic" && !this.configuration.plan
-                ? "anthropic-messages"
-                : "openai-completions",
-            // Anthropic's SDK appends /v1/messages; OpenAI's SDK appends /chat/completions.
-            baseURL: `${this.configuration.binding.toolGatewayUrl.replace(/\/$/, "")}/model${connection.provider === "anthropic" && !this.configuration.plan ? "" : "/v1"}`,
-            apiKey: capability.capability,
-            modelProxy: true,
-            target: {
-              provider:
-                this.configuration.plan?.provider ?? connection.provider,
-              baseUrl: this.configuration.plan
-                ? `${this.configuration.plan.endpoint.origin}${this.configuration.plan.endpoint.pathname}`
-                : connection.baseUrl,
-            },
+          connection: buildDshModelConnectionConfig({
+            toolGatewayUrl: this.configuration.binding.toolGatewayUrl,
+            capability: capability.capability,
+            provider: connection.provider,
+            baseUrl: connection.baseUrl,
+            plan: this.configuration.plan,
             models: definitions,
-          },
-          tools: [...tools.values()].map((tool) => ({
-            name: tool.name,
-            description: tool.description,
-            parameters: z.toJSONSchema(tool.parameters, { io: "input" }),
-          })),
+          }),
+          tools: toDshToolDefinitions([...tools.values()]),
         };
         if (active.abort.signal.aborted && !recovered)
           throw new Error("This run was stopped before admission.");
@@ -962,28 +1130,32 @@ export class DshRuntimeAgent extends AbstractAgent {
           openedReject = reject;
         });
         let streamError: unknown;
-        let projectionFailures = 0;
         let reconnecting: Promise<void> | undefined;
         let awaitingCatchup = false;
         const reconnect = () =>
           (reconnecting ??= (async () => {
-            if (!awaitingCatchup) {
-              awaitingCatchup = true;
-              emit({
-                type: EventType.CUSTOM,
-                name: "chisabot.connection",
-                value: { status: "reconnecting" },
-              } as BaseEvent);
-            }
-            let backoffMs = 250;
-            const reconnectStartedAt = Date.now();
-            while (!follow.signal.aborted) {
-              /*
-               * 恢复接管的回合等不到完成事件就是死信：宿主机 5 分钟都不可达
-               * 时按 interrupted 收尾，否则观察位会永远占着、排空被卡死。
-               * 前台回合不受此限——它的执行主人可以随时手动停止。
-               */
-              if (recovered && Date.now() - reconnectStartedAt > 5 * 60_000) {
+            await reconnectVerifiedDshHost({
+              target,
+              actorId: scope.actorId,
+              expectedGeneration: health.generation,
+              getCurrentClient: () => client,
+              setCurrentClient: (nextClient, nextEndpoint) => {
+                client = active.client = nextClient;
+                active.endpoint = nextEndpoint;
+              },
+              signal: follow.signal,
+              ...(recovered ? { maxDurationMs: 5 * 60_000 } : {}),
+              onReconnecting: () => {
+                if (!awaitingCatchup) {
+                  awaitingCatchup = true;
+                  emit({
+                    type: EventType.CUSTOM,
+                    name: "chisabot.connection",
+                    value: { status: "reconnecting" },
+                  } as BaseEvent);
+                }
+              },
+              onReconnectTimeout: async () => {
                 this.executionSettled = true;
                 await this.configuration.binding.journal?.status(
                   input.threadId,
@@ -993,160 +1165,62 @@ export class DshRuntimeAgent extends AbstractAgent {
                 await this.configuration.binding.gateway.abandonRun(
                   input.runId,
                 );
-                throw new Error(
-                  "执行内核持续不可达，本轮按未完成收尾。已完成的操作保留；未确认的操作需要核对后再继续。",
-                );
-              }
-              try {
-                // The launch token may change when the Host restarts; never reuse its old cookie.
-                const address = JSON.parse(
-                  await readFile(target.connectionFile, "utf8"),
-                ) as { endpoint: string };
-                const next = await DshHostClient.connect(address.endpoint);
-                let current: Awaited<ReturnType<typeof next.health>>;
-                try {
-                  current = await next.health();
-                } catch (healthError) {
-                  await next.close().catch(() => {});
-                  throw healthError;
-                }
-                if (
-                  current.generation !== health.generation ||
-                  current.ownerUserId !== scope.actorId
-                ) {
-                  await sharedDshClientPool.invalidate(next);
-                  // The old generation can no longer execute this run. Settle its observation
-                  // just as the startup-recovery path does; pending approval/effect rows stay
-                  // intact and are resumed only by their durable decision.
-                  if (current.ownerUserId === scope.actorId) {
-                    this.executionSettled = true;
-                    await this.configuration.binding.journal?.status(
-                      input.threadId,
-                      input.runId,
-                      "interrupted",
-                    );
-                    await this.configuration.binding.gateway.abandonRun(
-                      input.runId,
-                    );
-                  }
-                  throw new Error(
-                    "DSH_HOST_RESTARTED: 运行内核已重启，这一轮需要恢复核对。",
+              },
+              onHostRestarted: async (current) => {
+                if (current.ownerUserId === scope.actorId) {
+                  this.executionSettled = true;
+                  await this.configuration.binding.journal?.status(
+                    input.threadId,
+                    input.runId,
+                    "interrupted",
+                  );
+                  await this.configuration.binding.gateway.abandonRun(
+                    input.runId,
                   );
                 }
-                const old = client;
-                client = active.client = next;
-                active.endpoint = address.endpoint;
-                await sharedDshClientPool.invalidate(old);
-                return;
-              } catch (error) {
-                if (
-                  error instanceof Error &&
-                  error.message.startsWith("DSH_HOST_RESTARTED:")
-                )
-                  throw error;
-                try {
-                  await delay(backoffMs, undefined, { signal: follow.signal });
-                } catch {
-                  return;
-                }
-                backoffMs = Math.min(backoffMs * 2, 5000);
-              }
-            }
+              },
+            });
           })().finally(() => {
             reconnecting = undefined;
           }));
-        const observing = (async () => {
-          while (!follow.signal.aborted) {
-            try {
-              const followedClient = client;
-              for await (const frame of followedClient.follow(
-                binding.sessionId,
-                follow.signal,
-              )) {
-                if (frame.type === "snapshot") {
-                  if (frame.cursor > projection.cursor) {
-                    const missing = await followedClient.eventsAfter(
-                      binding.sessionId,
-                      projection.cursor,
-                      frame.cursor,
-                      follow.signal,
-                    );
-                    for (const record of missing.records)
-                      projection.durable(record.event);
-                  }
-                  projection.restoreLive(frame.assistantStream);
-                  if (replaying) {
-                    emit({
-                      type: EventType.MESSAGES_SNAPSHOT,
-                      messages: projection.snapshot(),
-                    } as BaseEvent);
-                    for (const opening of recoveredLifecycles.openings())
-                      emit(opening);
-                    replaying = false;
-                  }
-                  // A live transport alone is not a recovered transcript. Announce recovery
-                  // only after this connection's persisted prefix and live snapshot are applied.
-                  if (awaitingCatchup && followedClient === client) {
-                    awaitingCatchup = false;
-                    emit({
-                      type: EventType.CUSTOM,
-                      name: "chisabot.connection",
-                      value: { status: "online" },
-                    } as BaseEvent);
-                  }
-                  openedResolve();
-                } else if (frame.type === "event") {
-                  // Session event notifications precede persistence's bounded flush. Project
-                  // contiguous non-settlement events immediately, while checkpointing settlements.
-                  if (frame.event.seq > projection.cursor) {
-                    if (
-                      frame.event.seq === projection.cursor + 1 &&
-                      !SETTLEMENT_EVENT_TYPES.has(frame.event.type)
-                    ) {
-                      projection.durable(frame.event);
-                    } else {
-                      const missing = await followedClient.eventsAfter(
-                        binding.sessionId,
-                        projection.cursor,
-                        frame.event.seq,
-                        follow.signal,
-                      );
-                      for (const record of missing.records)
-                        projection.durable(record.event);
-                    }
-                  }
-                } else projection.live(frame.frame as DshLiveFrame);
-              }
-              if (!follow.signal.aborted)
-                throw new Error("DSH observation disconnected.");
-            } catch (error) {
-              if (follow.signal.aborted) return;
-              if (
-                error instanceof Error &&
-                /DSH.*(gap|chunk|stream|settlement|prefix|baseline)|settled DSH/i.test(
-                  error.message,
-                )
-              ) {
-                projectionFailures++;
-                if (projectionFailures >= 3) {
-                  streamError = new Error(
-                    "DSH 输出协议无法恢复，已停止这一轮。已完成的操作保留，请查看运行记录。",
-                  );
-                  await this.stopActive(active);
-                  openedReject(streamError);
-                  return;
-                }
-              }
-              try {
-                await reconnect();
-              } catch (failure) {
-                streamError = failure;
-                openedReject(failure);
-                return;
-              }
+        const observing = consumeDshFollowStream({
+          sessionId: binding.sessionId,
+          projection,
+          signal: follow.signal,
+          getClient: () => client,
+          reconnect,
+          onSnapshotApplied: (followedClient) => {
+            if (replaying) {
+              emit({
+                type: EventType.MESSAGES_SNAPSHOT,
+                messages: projection.snapshot(),
+              } as BaseEvent);
+              for (const opening of recoveredLifecycles.openings())
+                emit(opening);
+              replaying = false;
             }
-          }
-        })();
+            // A live transport alone is not a recovered transcript. Announce recovery
+            // only after this connection's persisted prefix and live snapshot are applied.
+            if (awaitingCatchup && followedClient === client) {
+              awaitingCatchup = false;
+              emit({
+                type: EventType.CUSTOM,
+                name: "chisabot.connection",
+                value: { status: "online" },
+              } as BaseEvent);
+            }
+            openedResolve();
+          },
+          onProjectionUnrecoverable: async (fatal) => {
+            streamError = fatal;
+            await this.stopActive(active);
+            openedReject(fatal);
+          },
+          onFatalError: (failure) => {
+            streamError = failure;
+            openedReject(failure);
+          },
+        });
         await opened;
         const admittedUserIds = new Set<string>();
         for (const record of page.records) {
@@ -1161,7 +1235,7 @@ export class DshRuntimeAgent extends AbstractAgent {
         const pendingInputs = inputs.filter(
           (message) => !admittedUserIds.has(message.id),
         );
-        const content = dshUserContent(
+        const content = toDshUserContent(
           pendingInputs.length ? pendingInputs : [latest],
         );
         if (resolved.length)
@@ -1179,6 +1253,14 @@ export class DshRuntimeAgent extends AbstractAgent {
         }
         if (!receipt.accepted && !recovered?.stop_requested) {
           promptSubmitted = true;
+          await coreStore
+            ?.invalidateOtherEngineSessions({
+              threadId: input.threadId,
+              ownerUserId: scope.actorId,
+              botId: scope.botId,
+              keepCanonicalTarget: "native:dsh",
+            })
+            .catch(() => {});
           await client.prompt({
             sessionId: binding.sessionId,
             requestId,
@@ -1249,8 +1331,8 @@ export class DshRuntimeAgent extends AbstractAgent {
                 const status = await client.health();
                 const session = status.sessions.find(
                   (x) => x.sessionId === binding.sessionId,
-                ) as ExtendedHealthSession | undefined;
-                alive = sessionHasActiveWork(session);
+                ) as DshExtendedHealthSession | undefined;
+                alive = dshSessionHasActiveWork(session);
               } catch {
                 // 探活失败按存活处理；下一次 wait 超时会重新检查。
               }
@@ -1300,7 +1382,7 @@ export class DshRuntimeAgent extends AbstractAgent {
                 const steerCheck = await client.health();
                 const activeSession = steerCheck.sessions.find(
                   (x) => x.sessionId === binding.sessionId,
-                ) as ExtendedHealthSession | undefined;
+                ) as DshExtendedHealthSession | undefined;
                 if (
                   activeSession &&
                   !activeSession.stopped &&
@@ -1339,7 +1421,7 @@ export class DshRuntimeAgent extends AbstractAgent {
               const postTurnHealth = await client.health().catch(() => null);
               const activeSession = postTurnHealth?.sessions.find(
                 (x) => x.sessionId === binding.sessionId,
-              ) as ExtendedHealthSession | undefined;
+              ) as DshExtendedHealthSession | undefined;
               if (
                 activeSession &&
                 !activeSession.stopped &&
@@ -1398,7 +1480,27 @@ export class DshRuntimeAgent extends AbstractAgent {
           active.abort.signal.aborted ||
           (projection.lastReason?.kind === "aborted" &&
             !isSteerCutReason(projection.lastReason))
-        )
+        ) {
+          if (coreLedger && ledgerClaimed && ledgerActorId && ledgerBotId) {
+            await coreLedger
+              .abortRunSession({
+                threadId: input.threadId,
+                ownerUserId: ledgerActorId,
+                botId: ledgerBotId,
+                canonicalTarget: "native:dsh",
+                runId: input.runId,
+                attempt: coreAttempt,
+              })
+              .catch(() => {});
+          }
+          await coreStore
+            ?.transitionRunState({
+              runId: input.runId,
+              attempt: coreAttempt,
+              nextState: "cancelled",
+              failureCode: "core_cancelled",
+            })
+            .catch(() => {});
           emit({
             type: EventType.RUN_ERROR,
             threadId: input.threadId,
@@ -1406,7 +1508,7 @@ export class DshRuntimeAgent extends AbstractAgent {
             code: "DSH_RUN_CANCELLED",
             message: "用户已停止这一轮。",
           } as BaseEvent);
-        else if (
+        } else if (
           (projection.lastReason?.kind === "error" ||
             projection.lastReason?.kind === "interrupted") &&
           !emptyReplyAfterDelivery(
@@ -1419,7 +1521,31 @@ export class DshRuntimeAgent extends AbstractAgent {
             projection.lastReason.error?.message ??
               "DSH execution was interrupted.",
           );
-        else
+        else {
+          if (coreLedger && ledgerClaimed && ledgerActorId && ledgerBotId) {
+            await coreLedger
+              .stageRunCompletion({
+                threadId: input.threadId,
+                ownerUserId: ledgerActorId,
+                botId: ledgerBotId,
+                canonicalTarget: "native:dsh",
+                runId: input.runId,
+                attempt: coreAttempt,
+                externalSessionId: binding.sessionId,
+                dshRevision: activeDshRevision,
+              })
+              .catch(() => {});
+            schedulePostCommitPromotion({
+              ledger: coreLedger,
+              store: coreStore,
+              threadId: input.threadId,
+              ownerUserId: ledgerActorId,
+              botId: ledgerBotId,
+              runId: input.runId,
+              attempt: coreAttempt,
+              configFingerprint: ledgerConfigFingerprint,
+            });
+          }
           emit({
             type: EventType.RUN_FINISHED,
             threadId: input.threadId,
@@ -1448,6 +1574,7 @@ export class DshRuntimeAgent extends AbstractAgent {
                 : {}),
             },
           } as BaseEvent);
+        }
       };
       void work()
         .catch(async (error) => {
@@ -1457,20 +1584,21 @@ export class DshRuntimeAgent extends AbstractAgent {
           if (!this.executionSettled) {
             let canSettleInterrupted = !promptSubmitted;
             if (!canSettleInterrupted && active.client && active.sessionId) {
+              const probeTimeout = createDshTimeoutSignal(5000);
               try {
-                const health = await active.client.health(
-                  AbortSignal.timeout(5000),
-                );
+                const health = await active.client.health(probeTimeout.signal);
                 const owned = health.sessions.find(
                   (session) =>
                     session.sessionId === active.sessionId &&
                     session.runId === active.runId,
-                ) as ExtendedHealthSession | undefined;
-                if (!owned || !sessionHasActiveWork(owned)) {
+                ) as DshExtendedHealthSession | undefined;
+                if (!owned || !dshSessionHasActiveWork(owned)) {
                   canSettleInterrupted = true;
                 }
               } catch {
                 /* The durable pending run remains the recovery owner's responsibility. */
+              } finally {
+                probeTimeout.dispose();
               }
             }
             if (canSettleInterrupted) {
@@ -1483,6 +1611,28 @@ export class DshRuntimeAgent extends AbstractAgent {
                 .catch(() => {});
             }
           }
+          if (coreLedger && ledgerClaimed && ledgerActorId && ledgerBotId) {
+            await coreLedger
+              .abortRunSession({
+                threadId: input.threadId,
+                ownerUserId: ledgerActorId,
+                botId: ledgerBotId,
+                canonicalTarget: "native:dsh",
+                runId: input.runId,
+                attempt: coreAttempt,
+              })
+              .catch(() => {});
+          }
+          await coreStore
+            ?.transitionRunState({
+              runId: input.runId,
+              attempt: coreAttempt,
+              nextState: active.abort.signal.aborted ? "cancelled" : "failed",
+              failureCode: active.abort.signal.aborted
+                ? "core_cancelled"
+                : "core_dsh_unavailable",
+            })
+            .catch(() => {});
           emit({
             type: EventType.RUN_ERROR,
             code: "DSH_RUNTIME_ERROR",
@@ -1497,29 +1647,14 @@ export class DshRuntimeAgent extends AbstractAgent {
             this.executionSettled ? PLAN_RUN_COMPLETED : undefined,
           );
           outerSignal?.removeEventListener("abort", onAbort);
-          if (this.executionSettled && active.client && active.sessionId) {
-            try {
-              await active.client.release(
-                active.sessionId,
-                active.runId,
-                AbortSignal.timeout(10_000),
-              );
-            } catch {
-              /* An active or unreachable Host retains its execution; recovery reconciles it. */
-            }
-          }
-          if (active.client) {
-            if (
-              this.executionSettled &&
-              !active.abort.signal.aborted &&
-              active.endpoint &&
-              active.client.isConnected
-            ) {
-              sharedDshClientPool.release(active.endpoint, active.client);
-            } else {
-              await sharedDshClientPool.invalidate(active.client);
-            }
-          }
+          await releaseDshSessionAndClient({
+            client: active.client,
+            endpoint: active.endpoint,
+            sessionId: active.sessionId,
+            runId: active.runId,
+            settled: this.executionSettled,
+            aborted: active.abort.signal.aborted,
+          });
           if (this.active === active) this.active = undefined;
           subscriber.complete();
         });
@@ -1531,13 +1666,26 @@ export class DshRuntimeAgent extends AbstractAgent {
   private stopActive(active: NonNullable<DshRuntimeAgent["active"]>) {
     active.abort.abort();
     active.toolAbort.abort();
+    const coreStore =
+      this.configuration.coreStore ?? this.configuration.binding.coreStore;
+    void coreStore
+      ?.transitionRunState({
+        runId: active.runId,
+        attempt: this.configuration.coreAttempt ?? 1,
+        fromStates: ["admitted", "running", "awaiting_input"],
+        nextState: "stopping",
+      })
+      .catch(() => {});
+    void this.configuration.binding.onParentStop?.(active.runId);
     if (active.client && active.sessionId)
-      active.stopping ??= active.client
-        .stop(active.sessionId, active.runId)
-        .catch((error) => {
-          active.stopping = undefined;
-          throw error;
-        });
+      active.stopping ??= sendDshStop({
+        client: active.client,
+        sessionId: active.sessionId,
+        runId: active.runId,
+      }).catch((error) => {
+        active.stopping = undefined;
+        throw error;
+      });
     return active.stopping;
   }
   async pushMidTurn(input: {
@@ -1560,7 +1708,7 @@ export class DshRuntimeAgent extends AbstractAgent {
             messages: [input.message],
           })
         : { ...active.input, messages: [input.message] };
-      const content = dshUserContent(prepared.messages);
+      const content = toDshUserContent(prepared.messages);
       if (!content.length) return { delivered: false };
       const steerContext = buildMidTurnSteerContext([input.message]);
       const instructions = [

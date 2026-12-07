@@ -1,6 +1,7 @@
 import type { Context, MiddlewareHandler } from "hono";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import type { BotCoreSummaryView } from "../../../shared/agent-core";
 import type { AuditStore } from "../audit";
 import { recordAuditEvent } from "../audit";
 import type { AppVariables } from "../auth/guards";
@@ -153,13 +154,28 @@ export function createAgentRoutes(
    * row itself. Absent in tests, where a delete is the profile's soft delete alone.
    */
   purge?: AgentPurge,
+  /**
+   * Batch reader for lightweight per-Bot core engine summary attached to `GET /api/agents` & `/:id`
+   * without N+1 queries.
+   */
+  summarizeBotCores?: (
+    actor: AgentActor,
+    bots: readonly { id: string; builtIn: boolean }[],
+  ) => Promise<Map<string, BotCoreSummaryView>>,
 ) {
+  const isManagedBuiltIn = (agent: AgentProfile): boolean =>
+    typeof agent.endpoint === "string" && agent.endpoint === managedEndpoint;
+
   /** The dto with the one fact only this closure knows: whether the coworker runs on our own Bot. */
-  const dto = (actor: AgentActor, agent: AgentProfile) => ({
+  const dto = (
+    actor: AgentActor,
+    agent: AgentProfile,
+    coreEngine?: BotCoreSummaryView,
+  ) => ({
     ...agentDto(actor, agent),
     // A string comparison on purpose: two absent values must not read as "runs on our Bot".
-    builtIn:
-      typeof agent.endpoint === "string" && agent.endpoint === managedEndpoint,
+    builtIn: isManagedBuiltIn(agent),
+    ...(coreEngine ? { coreEngine } : {}),
   });
   /*
    * Create, update and delete are shared with the bot factory (a Bot's factory tools go through
@@ -173,6 +189,12 @@ export function createAgentRoutes(
     ...(auditStore ? { auditStore } : {}),
   });
   const routes = new Hono<{ Variables: AppVariables }>();
+  // 所有 /api/agents 响应均携带按操作者隔离的视图与核心摘要，统一在鉴权与 bodyLimit 之前强制禁止缓存。
+  routes.use("*", async (context, next) => {
+    context.header("Cache-Control", "no-store");
+    await next();
+    context.header("Cache-Control", "no-store");
+  });
   routes.use(
     "*",
     bodyLimit({
@@ -275,8 +297,19 @@ export function createAgentRoutes(
             agent.systemOwned ||
             agent.assignedToMe,
         );
+      const coreSummaries = summarizeBotCores
+        ? await summarizeBotCores(
+            context.var.actor,
+            agents.map((agent) => ({
+              id: agent.id,
+              builtIn: !agent.endpoint || isManagedBuiltIn(agent),
+            })),
+          ).catch(() => new Map<string, BotCoreSummaryView>())
+        : null;
       return context.json({
-        agents: agents.map((agent) => dto(context.var.actor, agent)),
+        agents: agents.map((agent) =>
+          dto(context.var.actor, agent, coreSummaries?.get(agent.id)),
+        ),
         // 刚建了默认「助手」（同时可能写了偏好里的 mainBotId）：前端据此刷新偏好，主机器人星标立刻出现。
         ...(seededDefault ? { seededDefault: true } : {}),
       });
@@ -309,7 +342,17 @@ export function createAgentRoutes(
       if (!agent) {
         return context.json({ error: "Agent not found." }, 404);
       }
-      return context.json({ agent: dto(context.var.actor, agent) });
+      const coreSummaries = summarizeBotCores
+        ? await summarizeBotCores(context.var.actor, [
+            {
+              id: agent.id,
+              builtIn: !agent.endpoint || isManagedBuiltIn(agent),
+            },
+          ]).catch(() => new Map<string, BotCoreSummaryView>())
+        : null;
+      return context.json({
+        agent: dto(context.var.actor, agent, coreSummaries?.get(agent.id)),
+      });
     } catch (error) {
       return mapStoreError(context, error);
     }

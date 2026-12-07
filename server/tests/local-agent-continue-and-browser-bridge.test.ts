@@ -716,22 +716,52 @@ describe("Wave 9: Coding Agent 预检 / 多轮续接 / needs_input / status(wait
     expect(viewAfterAsk.pendingInput?.reqId).toBe("req-ask-1");
     expect(viewAfterAsk.pendingInput?.questions[0]?.id).toBe("db_choice");
 
+    // 缺少请求标识或活动代次时必须拒绝，杜绝旧卡片误消费新追问
+    await expect(
+      service.answerPendingInput("user-a", taskId, {
+        db_choice: ["PostgreSQL"],
+      }),
+    ).rejects.toThrow(/requestId/);
+    await expect(
+      service.answerPendingInput(
+        "user-a",
+        taskId,
+        { db_choice: ["PostgreSQL"] },
+        { requestId: "req-stale", attempt: 1 },
+      ),
+    ).rejects.toThrow(/不匹配/);
+
     // 缺少必填项答案时应拒绝
     await expect(
-      service.answerPendingInput("user-a", taskId, {}),
+      service.answerPendingInput(
+        "user-a",
+        taskId,
+        {},
+        { requestId: "req-ask-1", attempt: 1 },
+      ),
     ).rejects.toThrow(/至少一项答复/);
 
     // 跨用户越权回答必须 404 拒绝
     await expect(
-      service.answerPendingInput("user-b", taskId, {
-        db_choice: ["PostgreSQL"],
-      }),
+      service.answerPendingInput(
+        "user-b",
+        taskId,
+        {
+          db_choice: ["PostgreSQL"],
+        },
+        { requestId: "req-ask-1", attempt: 1 },
+      ),
     ).rejects.toThrow(/没有这个任务/);
 
     // 本人回答追问后立即向设备回传 agent_user_input_result 并切回 running
-    const resumed = await service.answerPendingInput("user-a", taskId, {
-      db_choice: ["PostgreSQL"],
-    });
+    const resumed = await service.answerPendingInput(
+      "user-a",
+      taskId,
+      {
+        db_choice: ["PostgreSQL"],
+      },
+      { requestId: "req-ask-1", attempt: 1 },
+    );
     expect(resumed.status).toBe("running");
     expect(resumed.pendingInput).toBeNull();
     expect(

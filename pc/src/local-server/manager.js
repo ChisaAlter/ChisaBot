@@ -9,11 +9,12 @@
  *  3. 仅监听 127.0.0.1 回环地址，优先确定性端口 18431（18432..18460 顺延，最后交 OS 分配）；
  *  4. 有界崩溃自重启（最多 3 次，稳定运行 30s 清零计数）；优雅关闭先发 IPC `shutdown` 等待 PGlite 落盘。
  */
-const { fork } = require("node:child_process");
+const { execFileSync, fork } = require("node:child_process");
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const fsp = require("node:fs/promises");
 const net = require("node:net");
+const os = require("node:os");
 const path = require("node:path");
 
 const DEFAULT_PREFERRED_PORT = 18431;
@@ -24,6 +25,344 @@ const DEFAULT_STOP_TIMEOUT_MS = 5000;
 const DEFAULT_RESTART_DELAY_MS = 800;
 const HEALTHY_RESET_MS = 30_000;
 const MAX_STDERR_LINES = 40;
+
+function isValidBase64Key32(raw) {
+  if (typeof raw !== "string") return false;
+  const trimmed = raw.trim();
+  if (!trimmed || !/^[A-Za-z0-9+/]+=*$/.test(trimmed)) return false;
+  const buf = Buffer.from(trimmed, "base64");
+  return buf.length === 32 && buf.toString("base64") === trimmed;
+}
+
+const BLOCKED_SECRET_ENV_NAMES = new Set([
+  "KEY_ENCRYPTION_KEY",
+  "CHISABOT_KEY_ENCRYPTION_KEY",
+  "CHISABOT_DESKTOP_LOCAL_TOKEN",
+]);
+
+let cachedWinUserSid;
+
+function resolveWindowsCurrentUserSid() {
+  if (cachedWinUserSid !== undefined) return cachedWinUserSid;
+  try {
+    const out = execFileSync("whoami.exe", ["/user", "/fo", "csv", "/nh"], {
+      encoding: "utf8",
+      windowsHide: true,
+      timeout: 5000,
+    });
+    const match = /S-1-[0-9-]+/.exec(String(out || ""));
+    cachedWinUserSid = match ? `*${match[0]}` : os.userInfo().username;
+  } catch {
+    cachedWinUserSid = os.userInfo().username;
+  }
+  return cachedWinUserSid;
+}
+
+const hardenedWinKeyStamp = new Map();
+
+function readWinKeyIdentity(filePath) {
+  try {
+    const st = fs.lstatSync(filePath, { bigint: true });
+    if (!st.isFile() || st.isSymbolicLink()) return null;
+    return `${st.dev}:${st.ino}:${st.ctimeNs}`;
+  } catch {
+    return null;
+  }
+}
+
+function hardenWindowsKeyAcl(filePath, { force = false } = {}) {
+  if (process.platform !== "win32") return;
+  const normalized = path.resolve(filePath).toLowerCase();
+  if (!force) {
+    const currentStamp = readWinKeyIdentity(filePath);
+    if (currentStamp && hardenedWinKeyStamp.get(normalized) === currentStamp) {
+      return;
+    }
+  }
+  const principal = resolveWindowsCurrentUserSid();
+  execFileSync(
+    "icacls.exe",
+    [filePath, "/inheritance:r", "/grant:r", `${principal}:(F)`],
+    { encoding: "utf8", windowsHide: true, timeout: 10_000 },
+  );
+  const afterStamp = readWinKeyIdentity(filePath);
+  if (afterStamp) {
+    if (hardenedWinKeyStamp.size >= 64) {
+      hardenedWinKeyStamp.clear();
+    }
+    hardenedWinKeyStamp.set(normalized, afterStamp);
+  }
+}
+
+function isInsideNormalized(childPath, rootPath) {
+  const rc = path.resolve(childPath);
+  const rr = path.resolve(rootPath);
+  const fc = process.platform === "win32" ? rc.toLowerCase() : rc;
+  const fr = process.platform === "win32" ? rr.toLowerCase() : rr;
+  const sep = path.sep;
+  return fc === fr || fc.startsWith(fr.endsWith(sep) ? fr : `${fr}${sep}`);
+}
+
+/**
+ * 逐级校验并创建目录链（从 anchorRoot 到 targetDir），拒绝父目录或任意中间段的符号链接/Windows junction 重定向。
+ */
+async function ensureSafeDirectoryChain(targetDir, anchorRoot, fspImpl) {
+  const resolvedTarget = path.resolve(targetDir);
+  const resolvedAnchor = anchorRoot
+    ? path.resolve(anchorRoot)
+    : path.dirname(resolvedTarget);
+
+  const checkDirLstat = async (dirPath) => {
+    if (typeof fspImpl.lstat !== "function") return null;
+    try {
+      const st = await fspImpl.lstat(dirPath);
+      if (st.isSymbolicLink() || !st.isDirectory()) {
+        throw new Error(
+          `本地密钥目录路径非法（拒绝符号链接或目录联接：${dirPath}）。`,
+        );
+      }
+      return st;
+    } catch (err) {
+      if (err?.code === "ENOENT") return null;
+      throw err;
+    }
+  };
+
+  if (isInsideNormalized(resolvedTarget, resolvedAnchor)) {
+    const anchorStat = await checkDirLstat(resolvedAnchor);
+    if (!anchorStat) {
+      await fspImpl.mkdir(resolvedAnchor, { recursive: true, mode: 0o700 });
+      await checkDirLstat(resolvedAnchor);
+    }
+    const rel = path.relative(resolvedAnchor, resolvedTarget);
+    const segments = rel ? rel.split(path.sep).filter(Boolean) : [];
+    let current = resolvedAnchor;
+    for (const seg of segments) {
+      current = path.join(current, seg);
+      const st = await checkDirLstat(current);
+      if (!st) {
+        await fspImpl.mkdir(current, { mode: 0o700 });
+        await checkDirLstat(current);
+      }
+    }
+    if (typeof fspImpl.realpath === "function") {
+      const [realAnchor, realTarget] = await Promise.all([
+        fspImpl.realpath(resolvedAnchor),
+        fspImpl.realpath(resolvedTarget),
+      ]);
+      if (!isInsideNormalized(realTarget, realAnchor)) {
+        throw new Error(
+          `本地密钥目录真实路径越界（疑似联接重定向：${resolvedTarget}）。`,
+        );
+      }
+    }
+  } else {
+    const st = await checkDirLstat(resolvedTarget);
+    if (!st) {
+      await fspImpl.mkdir(resolvedTarget, { recursive: true, mode: 0o700 });
+      await checkDirLstat(resolvedTarget);
+    }
+  }
+}
+
+/**
+ * 确保持久化高熵本地加密密钥文件（32 字节随机 base64，POSIX 0o600 / Windows 当前用户专属 ACL）存在：
+ * - 逐级 `lstat` 拒绝 `local-server` 父目录与末级路径的符号链接/junction 重定向，并在同一打开句柄上核对 `fstat` 身份与读取；
+ * - 首次创建采用同目录临时文件 `O_EXCL|O_NOFOLLOW` + `fsync` + 权限收紧 + 排他原子发布（`link`），杜绝写中断留空文件；
+ * - 无损迁移旧配置时严格区分“从未初始化 / 已解密 / 旧密文暂不可解”三态，旧密文暂不可解时 fail-closed 中止启动绝不覆盖或清空；
+ * - 确认独立文件可读验证后再 `await onLegacyMigrated(verified)` 落盘清理旧字段并透传清理错误。
+ */
+async function ensureLocalKeyEncryptionKey(
+  keyFilePath,
+  fspImplOrOptions = fsp,
+) {
+  const isFspLike =
+    fspImplOrOptions &&
+    typeof fspImplOrOptions.readFile === "function" &&
+    typeof fspImplOrOptions.writeFile === "function";
+  const opts = isFspLike
+    ? { fspImpl: fspImplOrOptions }
+    : fspImplOrOptions || {};
+  const fspImpl = opts.fspImpl || fsp;
+  const anchorRoot = opts.anchorRoot || null;
+  const legacyKeyProvider =
+    typeof opts.legacyKeyProvider === "function"
+      ? opts.legacyKeyProvider
+      : null;
+  const onLegacyMigrated =
+    typeof opts.onLegacyMigrated === "function" ? opts.onLegacyMigrated : null;
+  const hardenWinAcl =
+    typeof opts.hardenWindowsAcl === "function"
+      ? opts.hardenWindowsAcl
+      : fspImpl === fsp
+        ? hardenWindowsKeyAcl
+        : null;
+
+  const dir = path.dirname(path.resolve(keyFilePath));
+  await ensureSafeDirectoryChain(dir, anchorRoot, fspImpl);
+
+  const readVerifiedExisting = async () => {
+    let beforeStat = null;
+    if (typeof fspImpl.lstat === "function") {
+      beforeStat = await fspImpl.lstat(keyFilePath, { bigint: true });
+      if (beforeStat.isSymbolicLink() || !beforeStat.isFile()) {
+        throw new Error(
+          `本地加密密钥文件非法（拒绝符号链接或非普通文件：${keyFilePath}）。`,
+        );
+      }
+    }
+    let raw;
+    if (typeof fspImpl.open === "function") {
+      const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0);
+      const fh = await fspImpl.open(keyFilePath, flags);
+      try {
+        const fhStat = await fh.stat({ bigint: true });
+        if (!fhStat.isFile()) {
+          throw new Error(
+            `本地加密密钥文件非法（非普通文件：${keyFilePath}）。`,
+          );
+        }
+        if (
+          beforeStat &&
+          beforeStat.ino !== 0n &&
+          fhStat.ino !== 0n &&
+          (beforeStat.dev !== fhStat.dev || beforeStat.ino !== fhStat.ino)
+        ) {
+          throw new Error(
+            `本地加密密钥文件在打开期间发生替换，已拒绝读取（${keyFilePath}）。`,
+          );
+        }
+        if (process.platform !== "win32" && typeof fh.chmod === "function") {
+          await fh.chmod(0o600);
+        }
+        raw = await fh.readFile({ encoding: "utf8" });
+      } finally {
+        await fh.close();
+      }
+    } else {
+      raw = await fspImpl.readFile(keyFilePath, "utf8");
+      if (process.platform !== "win32" && typeof fspImpl.chmod === "function") {
+        await fspImpl.chmod(keyFilePath, 0o600);
+      }
+    }
+    if (process.platform === "win32" && hardenWinAcl) {
+      hardenWinAcl(keyFilePath);
+    }
+    const trimmed = String(raw || "").trim();
+    if (!isValidBase64Key32(trimmed)) {
+      throw new Error(
+        `本地加密密钥文件已损坏或格式无效（${keyFilePath}），请检查或重置后再启动。`,
+      );
+    }
+    return trimmed;
+  };
+
+  try {
+    const existing = await readVerifiedExisting();
+    if (onLegacyMigrated) {
+      await onLegacyMigrated(existing);
+    }
+    return existing;
+  } catch (err) {
+    if (err?.code !== "ENOENT") throw err;
+  }
+
+  let candidate = "";
+  if (legacyKeyProvider) {
+    const legacy = await legacyKeyProvider();
+    if (legacy && typeof legacy === "object") {
+      if (legacy.status === "unreadable") {
+        throw new Error(
+          legacy.error ||
+            "历史本地加密主密钥暂时无法解密，已中止启动以防已有加密数据丢失。",
+        );
+      }
+      if (legacy.status === "ok" && isValidBase64Key32(legacy.key)) {
+        candidate = String(legacy.key).trim();
+      } else if (legacy.status === "ok") {
+        throw new Error("历史本地加密主密钥格式无效，已中止迁移。");
+      }
+    } else if (isValidBase64Key32(legacy)) {
+      candidate = String(legacy).trim();
+    }
+  }
+  const finalKey = candidate || crypto.randomBytes(32).toString("base64");
+
+  const tmpPath = path.join(
+    dir,
+    `.key-encryption.${process.pid}.${crypto.randomBytes(6).toString("hex")}.tmp`,
+  );
+  let tmpCreated = false;
+  try {
+    if (typeof fspImpl.open === "function") {
+      const writeFlags =
+        fs.constants.O_WRONLY |
+        fs.constants.O_CREAT |
+        fs.constants.O_EXCL |
+        (fs.constants.O_NOFOLLOW || 0);
+      const fh = await fspImpl.open(tmpPath, writeFlags, 0o600);
+      tmpCreated = true;
+      try {
+        await fh.writeFile(`${finalKey}\n`, "utf8");
+        if (typeof fh.sync === "function") {
+          await fh.sync();
+        }
+        if (process.platform !== "win32" && typeof fh.chmod === "function") {
+          await fh.chmod(0o600);
+        }
+      } finally {
+        await fh.close();
+      }
+    } else {
+      await fspImpl.writeFile(tmpPath, `${finalKey}\n`, {
+        encoding: "utf8",
+        flag: "wx",
+        mode: 0o600,
+      });
+      tmpCreated = true;
+    }
+    if (process.platform === "win32" && hardenWinAcl) {
+      hardenWinAcl(tmpPath);
+    }
+
+    if (typeof fspImpl.link === "function") {
+      try {
+        await fspImpl.link(tmpPath, keyFilePath);
+      } catch (linkErr) {
+        if (linkErr?.code === "EEXIST") {
+          const existing = await readVerifiedExisting();
+          if (onLegacyMigrated) {
+            await onLegacyMigrated(existing);
+          }
+          return existing;
+        }
+        if (
+          linkErr?.code === "EXDEV" ||
+          linkErr?.code === "ENOTSUP" ||
+          linkErr?.code === "EPERM"
+        ) {
+          await fspImpl.rename(tmpPath, keyFilePath);
+          tmpCreated = false;
+        } else {
+          throw linkErr;
+        }
+      }
+    } else {
+      await fspImpl.rename(tmpPath, keyFilePath);
+      tmpCreated = false;
+    }
+  } finally {
+    if (tmpCreated && typeof fspImpl.unlink === "function") {
+      await fspImpl.unlink(tmpPath).catch(() => {});
+    }
+  }
+
+  const verified = await readVerifiedExisting();
+  if (onLegacyMigrated) {
+    await onLegacyMigrated(verified);
+  }
+  return verified;
+}
 
 function probeBindPort(port, netImpl = net) {
   return new Promise((resolve) => {
@@ -115,6 +454,26 @@ function resolveLocalServerPaths({
       ? repoTenant
       : stagedTenant;
 
+  const stagedDshEntry = path.join(
+    baseDir,
+    "runtime",
+    "dsh",
+    "src",
+    "start.mjs",
+  );
+  const repoDshEntry = path.join(
+    repoRoot,
+    "runtime",
+    "dsh",
+    "src",
+    "start.mjs",
+  );
+  const dshEntryPath = fsImpl.existsSync(stagedDshEntry)
+    ? stagedDshEntry
+    : fsImpl.existsSync(repoDshEntry)
+      ? repoDshEntry
+      : "";
+
   let appDistDir = "";
   const devAppDist = path.join(repoRoot, "app", "dist");
   if (
@@ -129,6 +488,7 @@ function resolveLocalServerPaths({
     entryPath,
     migrationsDir,
     tenantPackageDir,
+    dshEntryPath,
     appDistDir,
   };
 }
@@ -192,6 +552,8 @@ function createLocalServerManager({
   fspImpl = fsp,
   onStatusChange,
   getMasterKey,
+  legacyMasterKeyProvider,
+  onLegacyMasterKeyMigrated,
   preferredPort = DEFAULT_PREFERRED_PORT,
   portRangeEnd = DEFAULT_PORT_RANGE_END,
   maxRestarts = DEFAULT_MAX_RESTARTS,
@@ -206,6 +568,8 @@ function createLocalServerManager({
   const dataDir = path.join(path.resolve(userDataDir), "local-server");
   const pgdataDir = path.join(dataDir, "pgdata");
   const profilesDir = path.join(dataDir, "profiles");
+  const dshRoot = path.join(dataDir, "dsh");
+  const keyEncryptionKeyPath = path.join(dataDir, "key-encryption.key");
   const opsMetricsPath = path.join(dataDir, "ops-metrics.json");
 
   let state = "stopped"; // stopped | starting | migrating | ready | error
@@ -329,9 +693,10 @@ function createLocalServerManager({
       throw new Error(msg);
     }
 
-    await fspImpl.mkdir(dataDir, { recursive: true, mode: 0o700 });
+    await ensureSafeDirectoryChain(dataDir, path.resolve(userDataDir), fspImpl);
     await fspImpl.mkdir(pgdataDir, { recursive: true, mode: 0o700 });
     await fspImpl.mkdir(profilesDir, { recursive: true, mode: 0o700 });
+    await fspImpl.mkdir(dshRoot, { recursive: true, mode: 0o700 });
 
     const port = await pickAvailablePort({
       preferredPort,
@@ -342,9 +707,23 @@ function createLocalServerManager({
       throw new Error("本地服务启动已取消。");
     }
 
-    const masterKey =
-      typeof getMasterKey === "function" ? await getMasterKey() : "";
-    if (!masterKey || String(masterKey).trim().length < 32) {
+    let masterKey = "";
+    try {
+      masterKey =
+        typeof getMasterKey === "function"
+          ? String((await getMasterKey()) || "").trim()
+          : await ensureLocalKeyEncryptionKey(keyEncryptionKeyPath, {
+              fspImpl,
+              anchorRoot: path.resolve(userDataDir),
+              legacyKeyProvider: legacyMasterKeyProvider,
+              onLegacyMigrated: onLegacyMasterKeyMigrated,
+            });
+    } catch (keyErr) {
+      const msg = keyErr?.message ? keyErr.message : "本地加密主密钥不可用。";
+      setState("error", { error: msg });
+      throw keyErr instanceof Error ? keyErr : new Error(msg);
+    }
+    if (!masterKey || masterKey.length < 32) {
       const msg = "本地加密主密钥不可用。";
       setState("error", { error: msg });
       throw new Error(msg);
@@ -370,6 +749,10 @@ function createLocalServerManager({
       CHISABOT_DESKTOP_LOCAL: "true",
       CHISABOT_SINGLE_USER: "true",
       CHISABOT_AGENT_KERNEL: "builtin",
+      CHISABOT_DSH_ROOT: dshRoot,
+      ...(paths.dshEntryPath
+        ? { CHISABOT_DSH_RUNTIME_ENTRY: paths.dshEntryPath }
+        : {}),
       DATABASE_URL: formatPgliteUrl(pgdataDir),
       PROFILES_DIR: profilesDir,
       TENANT_PACKAGE_DIR: paths.tenantPackageDir,
@@ -378,9 +761,12 @@ function createLocalServerManager({
       ...(paths.appDistDir ? { APP_DIST_DIR: paths.appDistDir } : {}),
       TRUSTED_ORIGINS: `http://127.0.0.1:${port},http://localhost:${port}`,
     };
-    // 绝不从父进程继承旧密钥或令牌环境变量，秘密只走 IPC init。
-    delete childEnv.KEY_ENCRYPTION_KEY;
-    delete childEnv.CHISABOT_DESKTOP_LOCAL_TOKEN;
+    // 绝不从父进程继承旧密钥或令牌环境变量（按大小写不敏感过滤，兼容 Windows 环境变量大小写规则），秘密只走 IPC init。
+    for (const envKey of Object.keys(childEnv)) {
+      if (BLOCKED_SECRET_ENV_NAMES.has(envKey.toUpperCase())) {
+        delete childEnv[envKey];
+      }
+    }
 
     const proc = forkImpl(paths.entryPath, [], {
       execPath,
@@ -679,5 +1065,6 @@ module.exports = {
   resolveLocalServerPaths,
   formatPgliteUrl,
   computeDirectoryBytes,
+  ensureLocalKeyEncryptionKey,
   createLocalServerManager,
 };
