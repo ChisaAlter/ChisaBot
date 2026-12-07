@@ -522,7 +522,7 @@ a.lc-card[href]:hover {
   transform: translate3d(22px, 10px, 0) rotate(7deg) scale(0.9);
   opacity: 0.72;
 }
-@container (max-width: 480px) {
+@container (max-width: 420px) {
   .lc-stack[data-deck] > .lc-stack-track.gallery-deck.is-links {
     display: flex;
     flex-direction: column;
@@ -584,7 +584,7 @@ a.lc-card[href]:hover {
     visibility: visible;
   }
 }
-@media (max-width: 480px) {
+@media (max-width: 420px) {
   .lc-stack[data-deck] > .lc-stack-track.gallery-deck.is-links {
     display: flex;
     flex-direction: column;

@@ -244,6 +244,21 @@ export function mergeConversationMessages(
   for (const message of incoming) {
     if (known.has(message.id)) continue;
     known.add(message.id);
+    // 保持 assistant(toolCalls) 与其 tool(toolCallId) 严格紧邻，避免运行中直插落库的用户消息插在工具调用与结果之间导致上游 API 400 或重发调用。
+    if (message.role === "tool" && "toolCallId" in message && message.toolCallId) {
+      const toolCallId = message.toolCallId;
+      const callIndex = messages.findIndex(
+        (candidate) =>
+          candidate.role === "assistant" &&
+          candidate.toolCalls?.some((call) => call.id === toolCallId),
+      );
+      if (callIndex >= 0) {
+        let insertAt = callIndex + 1;
+        while (messages[insertAt]?.role === "tool") insertAt++;
+        messages.splice(insertAt, 0, message);
+        continue;
+      }
+    }
     messages.push(message);
   }
   return messages;
