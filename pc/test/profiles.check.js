@@ -482,7 +482,7 @@ test("pc/package.json extraResources maps local-server/node_modules explicitly p
   const extra = Array.isArray(pkg?.build?.extraResources)
     ? pkg.build.extraResources
     : [];
-  const hasServerRoot = extra.some(
+  const serverRoot = extra.find(
     (entry) =>
       entry &&
       entry.from === "build-stage/local-server" &&
@@ -494,9 +494,25 @@ test("pc/package.json extraResources maps local-server/node_modules explicitly p
       entry.from === "build-stage/local-server/node_modules" &&
       entry.to === "local-server/node_modules",
   );
-  assert.ok(hasServerRoot, "extraResources 必须包含 build-stage/local-server");
+  const hasDshNodeModules = extra.some(
+    (entry) =>
+      entry &&
+      entry.from === "build-stage/local-server/runtime/dsh/node_modules" &&
+      entry.to === "local-server/runtime/dsh/node_modules",
+  );
+  assert.ok(serverRoot, "extraResources 必须包含 build-stage/local-server");
+  const rootFilters = Array.isArray(serverRoot.filter) ? serverRoot.filter : [];
+  assert.ok(
+    rootFilters.includes("!node_modules/**") &&
+      rootFilters.includes("!runtime/dsh/node_modules/**"),
+    "build-stage/local-server 必须显式排除 node_modules 与 runtime/dsh/node_modules，避免 Windows 下并发重复拷贝引发 EBUSY",
+  );
   assert.ok(
     hasServerNodeModules,
     "extraResources 必须显式映射 build-stage/local-server/node_modules，绕开 electron-builder 对根 node_modules 的过滤",
+  );
+  assert.ok(
+    hasDshNodeModules,
+    "extraResources 必须显式映射 build-stage/local-server/runtime/dsh/node_modules",
   );
 });
