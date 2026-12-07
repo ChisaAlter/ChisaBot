@@ -1,11 +1,18 @@
 import type { Message } from "@ag-ui/client";
 import type { Database } from "../db/client";
 import { type DurableTurn, readDurableTurn } from "../turns/durable-outcome";
-import { textOfContent, type WorkerPlanStep, type WorkerRow, type WorkerStatus } from "./types";
+import {
+  textOfContent,
+  type WorkerPlanStep,
+  type WorkerRow,
+  type WorkerStatus,
+  type WorkerTaskInput,
+} from "./types";
 
 export type WorkerRepository = {
   ensureTables(): Promise<void>;
   findById(id: string): Promise<WorkerRow | null>;
+  findByDispatchKey?(dispatchKey: string): Promise<WorkerRow | null>;
   countActiveForOwner(ownerUserId: string): Promise<number>;
   insertQueued(input: {
     id: string;
@@ -16,6 +23,10 @@ export type WorkerRepository = {
     title: string;
     task: string;
     plan: WorkerPlanStep[];
+    originMessageId?: string | null;
+    originMessageExcerpt?: string | null;
+    dispatchKey?: string | null;
+    taskInput?: WorkerTaskInput | null;
   }): Promise<WorkerRow | null>;
   listQueued(limit: number): Promise<WorkerRow[]>;
   countActiveByOwner(): Promise<{ owner_user_id: string; n: number }[]>;
@@ -69,9 +80,25 @@ export function createPgWorkerRepository(database: Database): WorkerRepository {
         id text PRIMARY KEY, owner_user_id text NOT NULL, parent_thread_id text NOT NULL, agent_id text NOT NULL,
         thread_id text NOT NULL, title text NOT NULL, task text NOT NULL, status text NOT NULL,
         plan jsonb NOT NULL DEFAULT '[]'::jsonb, step text, result text, error text, result_message_id text,
+        origin_message_id text, origin_message_excerpt text, dispatch_key text, task_input jsonb,
         created_at timestamptz NOT NULL DEFAULT now(), started_at timestamptz, finished_at timestamptz,
         updated_at timestamptz NOT NULL DEFAULT now()
       )`);
+      await sql.unsafe(
+        "ALTER TABLE chisabot_workers ADD COLUMN IF NOT EXISTS origin_message_id text",
+      );
+      await sql.unsafe(
+        "ALTER TABLE chisabot_workers ADD COLUMN IF NOT EXISTS origin_message_excerpt text",
+      );
+      await sql.unsafe(
+        "ALTER TABLE chisabot_workers ADD COLUMN IF NOT EXISTS dispatch_key text",
+      );
+      await sql.unsafe(
+        "ALTER TABLE chisabot_workers ADD COLUMN IF NOT EXISTS task_input jsonb",
+      );
+      await sql.unsafe(
+        "CREATE UNIQUE INDEX IF NOT EXISTS chisabot_workers_dispatch_key ON chisabot_workers(dispatch_key) WHERE dispatch_key IS NOT NULL AND status <> 'cancelled'",
+      );
       await sql.unsafe(
         "CREATE INDEX IF NOT EXISTS chisabot_workers_parent ON chisabot_workers(parent_thread_id, created_at)",
       );
@@ -91,6 +118,14 @@ export function createPgWorkerRepository(database: Database): WorkerRepository {
       return rows[0] ?? null;
     },
 
+    async findByDispatchKey(dispatchKey) {
+      const rows = await sql.unsafe<WorkerRow[]>(
+        "SELECT * FROM chisabot_workers WHERE dispatch_key = $1 AND status <> 'cancelled' ORDER BY created_at DESC LIMIT 1",
+        [dispatchKey],
+      );
+      return rows[0] ?? null;
+    },
+
     async countActiveForOwner(ownerUserId) {
       const rows = await sql.unsafe<{ n: number }[]>(
         "SELECT count(*)::int AS n FROM chisabot_workers WHERE owner_user_id = $1 AND status IN ('queued', 'running', 'waiting')",
@@ -100,20 +135,46 @@ export function createPgWorkerRepository(database: Database): WorkerRepository {
     },
 
     async insertQueued(input) {
-      const rows = await sql.unsafe<WorkerRow[]>(
-        `INSERT INTO chisabot_workers (id, owner_user_id, parent_thread_id, agent_id, thread_id, title, task, status, plan)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, 'queued', $8::text::jsonb) RETURNING *`,
-        [
-          input.id,
-          input.ownerUserId,
-          input.parentThreadId,
-          input.agentId,
-          input.threadId,
-          input.title,
-          input.task,
-          JSON.stringify(input.plan),
-        ],
-      );
+      const dispatchKey = input.dispatchKey?.trim() || null;
+      const rows = dispatchKey
+        ? await sql.unsafe<WorkerRow[]>(
+            `INSERT INTO chisabot_workers (id, owner_user_id, parent_thread_id, agent_id, thread_id, title, task, status, plan, origin_message_id, origin_message_excerpt, dispatch_key, task_input)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, 'queued', $8::text::jsonb, $9, $10, $11, $12::text::jsonb)
+             ON CONFLICT (dispatch_key) WHERE dispatch_key IS NOT NULL AND status <> 'cancelled' DO NOTHING
+             RETURNING *`,
+            [
+              input.id,
+              input.ownerUserId,
+              input.parentThreadId,
+              input.agentId,
+              input.threadId,
+              input.title,
+              input.task,
+              JSON.stringify(input.plan),
+              input.originMessageId ?? null,
+              input.originMessageExcerpt ?? null,
+              dispatchKey,
+              input.taskInput ? JSON.stringify(input.taskInput) : null,
+            ],
+          )
+        : await sql.unsafe<WorkerRow[]>(
+            `INSERT INTO chisabot_workers (id, owner_user_id, parent_thread_id, agent_id, thread_id, title, task, status, plan, origin_message_id, origin_message_excerpt, dispatch_key, task_input)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, 'queued', $8::text::jsonb, $9, $10, NULL, $11::text::jsonb)
+             RETURNING *`,
+            [
+              input.id,
+              input.ownerUserId,
+              input.parentThreadId,
+              input.agentId,
+              input.threadId,
+              input.title,
+              input.task,
+              JSON.stringify(input.plan),
+              input.originMessageId ?? null,
+              input.originMessageExcerpt ?? null,
+              input.taskInput ? JSON.stringify(input.taskInput) : null,
+            ],
+          );
       return rows[0] ?? null;
     },
 

@@ -29,6 +29,7 @@ import {
 import type { ReactNode } from "react";
 import { WindowControls } from "@/components/layout/window-controls";
 import { WorkingCrewStrip } from "@/components/layout/working-crew-strip";
+import { workerKeys } from "@/lib/conversations/workers";
 import { ThemeProvider } from "@/components/theme-provider";
 import {
   publishBotActivity,
@@ -432,6 +433,49 @@ describe("方案 A · 连体窗格与原地变形顶部灵动岛回归", () => {
     } finally {
       for (const stop of disposers) stop();
     }
+  });
+
+  test("同一 Bot 运行 2 个及以上活跃后台并行任务时，灵动岛摘要显示「N 个并行任务运行中」", async () => {
+    const client = createSeededClient();
+    client.setQueryData(workerKeys.owner, [
+      {
+        id: "w-1",
+        title: "检查服务器监控",
+        parentThreadId: "thread-1",
+        agentId: "bot-a",
+        status: "running",
+        step: "读取告警日志",
+        plan: [],
+        summary: null,
+        error: null,
+        resultMessageId: null,
+        createdAt: new Date().toISOString(),
+        startedAt: new Date().toISOString(),
+        finishedAt: null,
+      },
+      {
+        id: "w-2",
+        title: "整理周报数据",
+        parentThreadId: "thread-1",
+        agentId: "bot-a",
+        status: "running",
+        step: "汇总提交记录",
+        plan: [],
+        summary: null,
+        error: null,
+        resultMessageId: null,
+        createdAt: new Date().toISOString(),
+        startedAt: new Date().toISOString(),
+        finishedAt: null,
+      },
+    ]);
+
+    const view = await renderWithRouter(<WorkingCrewStrip />, client);
+    await waitFor(() => {
+      const chip = view?.getByTestId("working-crew-chip-bot-a");
+      expect(chip).not.toBeNull();
+      expect(chip?.textContent).toContain("2 个并行任务运行中");
+    });
   });
 
   test("CSS 静态契约：v9.3 连续 L 形外框几何令牌、14px 圆角舞台、58px 微轨、透明 .win-ctrls 与去虚线 .rail-empty", () => {

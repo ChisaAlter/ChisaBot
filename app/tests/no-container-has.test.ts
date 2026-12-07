@@ -17,14 +17,27 @@ const FORBIDDEN = [
 // 全部旧的大容器 :has() 均已清零，不允许再新增。
 const LEGACY: string[] = [];
 
-const css = readFileSync(
-  path.join(import.meta.dir, "../src/styles.css"),
-  "utf8",
-)
-  .replace(/\/\*[\s\S]*?\*\//g, "")
-  .replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g, (s) =>
-    s.replace(/[{}]/g, " "),
-  );
+const SCANNED_CSS_FILES = [
+  "../src/styles.css",
+  "../src/styles/composer-rail-v93.css",
+  "../src/components/chat/turn-timeline.css",
+] as const;
+
+function stripCssNoise(raw: string): string {
+  return raw
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g, (s) =>
+      s.replace(/[{}]/g, " "),
+    );
+}
+
+const rawCssFiles = SCANNED_CSS_FILES.map((rel) => ({
+  rel,
+  raw: readFileSync(path.join(import.meta.dir, rel), "utf8"),
+}));
+
+const css = stripCssNoise(rawCssFiles[0].raw);
+const allCss = rawCssFiles.map((item) => stripCssNoise(item.raw)).join("\n");
 
 /** 按括号深度切分：只在最外层遇到分隔符时切。 */
 function splitTop(text: string, isSep: (ch: string) => boolean): string[] {
@@ -64,7 +77,7 @@ function outsideParens(compound: string): string {
 const BIG =
   /^(?:html|body|:root)(?![\w-])|\.glass-(?:shell|topbar|main)(?![\w-])/;
 
-function containerHasSelectors(source = css): string[] {
+function containerHasSelectors(source = allCss): string[] {
   const found = new Set<string>();
   for (const m of source.matchAll(/([^{};]+)\{/g)) {
     const prelude = m[1].trim();
@@ -90,20 +103,17 @@ test("能检出大容器 :has()，说明检查本身在工作", () => {
 });
 
 test("已删掉的旧 :has() 不许再出现", () => {
-  const raw = readFileSync(
-    path.join(import.meta.dir, "../src/styles.css"),
-    "utf8",
-  );
+  const rawAll = rawCssFiles.map((item) => item.raw).join("\n");
   for (const sel of FORBIDDEN) {
-    expect(raw.includes(sel)).toBe(false);
+    expect(rawAll.includes(sel)).toBe(false);
     expect(containerHasSelectors()).not.toContain(sel);
     expect(LEGACY).not.toContain(sel);
   }
   // 换一种写法也不行：.glass-shell 上按左栏收起状态的 :has()。
-  expect(css).not.toMatch(/\.glass-shell:has\([^{]*collapsed/);
+  expect(allCss).not.toMatch(/\.glass-shell:has\([^{]*collapsed/);
 });
 
-test("styles.css 不新增挂在大容器上的 :has()", () => {
+test("styles.css / composer-rail-v93.css / turn-timeline.css 不新增挂在大容器上的 :has()", () => {
   // 多出来的是新加的（改用 data 属性）；少了的是旧规则已经删掉（把它从 LEGACY 里去掉）。
   expect(containerHasSelectors()).toEqual([...LEGACY].sort());
 });

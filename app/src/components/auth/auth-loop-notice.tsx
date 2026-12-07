@@ -1,8 +1,9 @@
-import { useRef, useState, useSyncExternalStore } from "react";
-import { useAutoFocus, useDocumentSync } from "@/hooks";
+import { IconAlertCircle, IconLoader2 } from "@tabler/icons-react";
+import { useRef, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-
+import { useAsyncAction } from "@/components/ui/async-action";
 import { Button } from "@/components/ui/button";
+import { useAutoFocus, useDocumentSync } from "@/hooks";
 import {
   isLoginLoopDetected,
   signOutAndReLogin,
@@ -37,7 +38,10 @@ export function AuthLoopCard({
 }: {
   onSignOut?: () => Promise<void>;
 }) {
-  const [pending, setPending] = useState(false);
+  const signOut = useAsyncAction(() => onSignOut(), {
+    errorToast: (error) => error.message || "退出登录失败，请稍后再试。",
+  });
+  const pending = signOut.state === "pending";
   const buttonRef = useRef<HTMLButtonElement>(null);
   useAutoFocus(buttonRef, true);
   return (
@@ -46,13 +50,21 @@ export function AuthLoopCard({
         aria-describedby="auth-loop-desc"
         aria-labelledby="auth-loop-title"
         aria-modal="true"
-        className="page-loader-card"
-        data-surface="elevated"
+        className="page-loader-card border border-[color-mix(in_srgb,var(--sem-danger)_32%,transparent)]"
         data-btn-state="error"
+        data-surface="elevated"
+        data-tone="danger"
         role="alertdialog"
       >
-        <div className="page-loader-title" id="auth-loop-title">
-          {"登录状态异常"}
+        <div
+          className="page-loader-title flex items-center justify-center gap-2"
+          id="auth-loop-title"
+        >
+          <IconAlertCircle
+            aria-hidden="true"
+            className="size-4 shrink-0 text-[var(--sem-danger)]"
+          />
+          <span>{"登录状态异常"}</span>
         </div>
         <div className="page-loader-desc" id="auth-loop-desc">
           {
@@ -61,13 +73,18 @@ export function AuthLoopCard({
         </div>
         <div className="page-loader-actions">
           <Button
+            aria-busy={pending || undefined}
+            data-state={signOut.state}
             disabled={pending}
-            onClick={() => {
-              setPending(true);
-              void onSignOut().catch(() => setPending(false));
-            }}
+            onClick={() => void signOut.run()}
             ref={buttonRef}
           >
+            {pending ? (
+              <IconLoader2
+                aria-hidden="true"
+                className="size-4 shrink-0 animate-spin"
+              />
+            ) : null}
             {pending ? "正在退出…" : "退出重新登录"}
           </Button>
         </div>

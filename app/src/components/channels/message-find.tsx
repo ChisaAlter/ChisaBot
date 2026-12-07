@@ -16,6 +16,9 @@ import { REVEAL_MESSAGE_EVENT } from "@/lib/chat/virtual-transcript";
 /** 与 channel-page / $channelId 路由 id 一致（此处不 import channel-page，避免环依赖）。 */
 const CHANNEL_ROUTE_ID = "/_authed/_app/channel/$channelId";
 
+/** 失效 `?message=` 锚点轮询的终止上限（毫秒）：覆盖慢连/历史补齐窗口后自动停止，避免无限空转。 */
+export const MESSAGE_FIND_MAX_WAIT_MS = 20_000;
+
 /**
  * 挂在 ChannelPage 里：只在「这段对话正露着」且 URL 的 channelId 对得上时找消息。
  * message 不进 KeepAlive 地址键，换 ?message= 不会整页重挂。
@@ -71,6 +74,7 @@ export function MessageFind({
           new CustomEvent(REVEAL_MESSAGE_EVENT, { detail: { messageId } }),
         );
         const elapsed = Date.now() - started;
+        if (elapsed >= MESSAGE_FIND_MAX_WAIT_MS) return;
         const delay = elapsed < MESSAGE_FIND_WAIT_MS ? 150 : 1000;
         timer = setTimeout(attempt, delay);
       };

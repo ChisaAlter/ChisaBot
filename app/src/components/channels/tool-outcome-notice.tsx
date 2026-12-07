@@ -1,7 +1,19 @@
+import { IconAlertTriangle, IconClipboardCheck } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
+import {
+  DecisionCard,
+  DecisionInsetSlot,
+} from "@/components/chat/decision-card";
 import { Button } from "@/components/ui/button";
 import { SmoothCollapse } from "@/components/ui/motion-primitives";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
 import { useExternalConnection } from "@/hooks";
@@ -25,7 +37,18 @@ function instanceKey(value: object): number {
   return created;
 }
 
-/** Uses persisted operations, so the same decision remains available after reopening a chat. */
+const OUTCOME_OPTIONS: readonly {
+  value: ToolOutcomeResolution["outcome"];
+  label: string;
+}[] = [
+  { value: "completed", label: "操作已经完成" },
+  { value: "not_executed", label: "操作没有执行" },
+  { value: "failed", label: "操作未完成（说明已产生的影响）" },
+];
+
+/**
+ * 待核对操作结果的阻塞决策卡（收编至唯一 `DecisionCard` 原语，使用项目 `<Select>` 替换原生 `<select>`）。
+ */
 export function ToolOutcomeNotice({
   agent,
   ready,
@@ -86,37 +109,42 @@ export function ToolOutcomeNotice({
   const hasOperation = Boolean(operation);
   const retainedOperation = useRetainedValue(operation ?? null);
   const presence = usePresenceMount(hasOperation, DURATION_MS.collapse);
-  if (query.isError && !operation)
+  if (query.isError && !operation) {
     return (
-      <div
-        className="to-card ch-content-enter mb-3 flex items-center justify-between gap-3 rounded-xl border border-[var(--line-strong)] p-3 text-sm"
-        data-surface="bubble"
+      <DecisionCard
+        className="to-card ch-content-enter mb-3"
+        fullWidth
+        icon={<IconAlertTriangle className="size-4" />}
         role="alert"
-      >
-        <span>无法读取待核对操作。</span>
-        <Button
-          variant="outline"
-          size="sm"
-          loading={query.isFetching}
-          onClick={() => void query.refetch()}
-        >
-          重试
-        </Button>
-      </div>
+        testId="tool-outcome-error"
+        title="无法读取待核对操作。"
+        tone="danger"
+        trailing={
+          <Button
+            loading={query.isFetching}
+            onClick={() => void query.refetch()}
+            size="sm"
+            variant="outline"
+          >
+            {"重试"}
+          </Button>
+        }
+      />
     );
+  }
   const shown = operation ?? retainedOperation;
   if (!presence.mounted || !shown) return null;
   return (
     <SmoothCollapse open={hasOperation} unmountOnExit>
       <OutcomeForm
         active={hasOperation}
-        key={shown.id}
-        operation={shown}
         endpoint={endpoint}
+        key={shown.id}
         onResolved={(continued) => {
           void cache.invalidateQueries({ queryKey: key });
           onResolved(continued);
         }}
+        operation={shown}
       />
     </SmoothCollapse>
   );
@@ -133,6 +161,8 @@ function OutcomeForm({
   endpoint: string;
   onResolved: (continued: boolean) => void;
 }) {
+  const selectId = useId();
+  const noteId = useId();
   const [outcome, setOutcome] = useState<ToolOutcomeResolution["outcome"] | "">(
     "",
   );
@@ -158,90 +188,129 @@ function OutcomeForm({
     },
     onError: (error) => toast.error(error.message),
   });
+
+  const selectedLabel =
+    OUTCOME_OPTIONS.find((item) => item.value === outcome)?.label ??
+    "请选择核对结果";
+
   return (
-    <section
-      className="to-card mb-3 rounded-xl border border-[var(--line-strong)] p-3 text-sm"
-      data-surface="bubble"
-      aria-label={active ? "核对操作结果" : undefined}
+    <DecisionCard
+      ariaLabel={active ? "核对操作结果" : undefined}
+      className="to-card mb-3"
+      eyebrow="需要你核对 · 未知结果"
+      fullWidth
+      icon={<IconClipboardCheck className="size-4" />}
+      role="region"
+      subtitle="查看目标服务或文件的实际状态，再记录结果。"
+      testId="tool-outcome-card"
+      title="这一步的结果需要你核对"
+      tone="warn"
     >
-      <h3 className="font-medium">这一步的结果需要你核对</h3>
-      <p className="mt-1 text-muted-foreground">
-        查看目标服务或文件的实际状态，再记录结果。
-      </p>
-      <details
-        className="mt-2"
-        onToggle={(event) => setDetailsOpen(event.currentTarget.open)}
-      >
-        <summary className="cursor-pointer py-1">查看操作内容</summary>
-        <SmoothCollapse open={detailsOpen}>
-          <p className="mt-1 break-all">{operation.toolName}</p>
-          <dl className="mt-2 space-y-2">
-            {operation.details.map((detail) => (
-              <div key={detail.label}>
-                <dt className="text-muted-foreground">{detail.label}</dt>
-                <dd className="whitespace-pre-wrap break-words">
-                  {detail.value}
-                </dd>
-              </div>
-            ))}
-          </dl>
-          {operation.error ? (
-            <p className="mt-2 break-words text-muted-foreground">
-              {operation.error}
-            </p>
-          ) : null}
-        </SmoothCollapse>
-      </details>
-      <form
-        className="mt-3 flex flex-col gap-3"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (outcome && note.trim())
-            resolve.mutate({
-              outcome,
-              note: note.trim(),
-              continue: operation.canContinue,
-            });
-        }}
-      >
-        <label className="flex flex-col gap-1">
-          <span>实际结果</span>
-          <select
-            className="min-h-10 rounded-lg border border-input bg-[var(--glass-2)] px-2"
-            value={outcome}
-            onChange={(event) =>
-              setOutcome(event.target.value as typeof outcome)
-            }
-            required
-            disabled={resolve.isPending}
-          >
-            <option value="">请选择核对结果</option>
-            <option value="completed">操作已经完成</option>
-            <option value="not_executed">操作没有执行</option>
-            <option value="failed">操作未完成（说明已产生的影响）</option>
-          </select>
-        </label>
-        <label className="flex flex-col gap-1">
-          <span>核对说明</span>
-          <Textarea
-            value={note}
-            onChange={(event) => setNote(event.target.value)}
-            maxLength={2000}
-            required
-            disabled={resolve.isPending}
-            placeholder="例如：已在目标系统看到发送成功的记录。"
-          />
-        </label>
-        <Button
-          className="self-start"
-          type="submit"
-          disabled={!outcome || !note.trim()}
-          mutation={resolve}
-          feedback="save"
+      <DecisionInsetSlot>
+        <details
+          onToggle={(event) => setDetailsOpen(event.currentTarget.open)}
         >
-          {operation.canContinue ? "记录并继续" : "记录结果"}
-        </Button>
-      </form>
-    </section>
+          <summary className="cursor-pointer text-xs font-medium text-[var(--ink-2)]">
+            {"查看操作内容"}
+          </summary>
+          <SmoothCollapse open={detailsOpen}>
+            <p className="mt-1.5 break-all font-mono text-xs text-[var(--ink-1)]">
+              {operation.toolName}
+            </p>
+            <dl className="mt-2 space-y-1.5 text-xs">
+              {operation.details.map((detail) => (
+                <div key={detail.label}>
+                  <dt className="text-[var(--ink-4)]">{detail.label}</dt>
+                  <dd className="whitespace-pre-wrap break-words text-[var(--ink-1)]">
+                    {detail.value}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+            {operation.error ? (
+              <p className="mt-2 break-words text-xs text-[var(--ink-3)]">
+                {operation.error}
+              </p>
+            ) : null}
+          </SmoothCollapse>
+        </details>
+
+        <form
+          className="flex flex-col gap-3 border-t border-[var(--line)] pt-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (outcome && note.trim()) {
+              resolve.mutate({
+                outcome,
+                note: note.trim(),
+                continue: operation.canContinue,
+              });
+            }
+          }}
+        >
+          <div className="flex flex-col gap-1">
+            <label
+              className="text-xs font-medium text-[var(--ink-2)]"
+              htmlFor={selectId}
+            >
+              {"实际结果"}
+            </label>
+            <Select
+              disabled={resolve.isPending}
+              onValueChange={(value) =>
+                setOutcome((value ?? "") as typeof outcome)
+              }
+              value={outcome}
+            >
+              <SelectTrigger
+                aria-label="实际结果"
+                className="w-full"
+                id={selectId}
+              >
+                <SelectValue placeholder="请选择核对结果">
+                  {outcome ? selectedLabel : undefined}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                {OUTCOME_OPTIONS.map((item) => (
+                  <SelectItem key={item.value} value={item.value}>
+                    {item.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="flex flex-col gap-1">
+            <label
+              className="text-xs font-medium text-[var(--ink-2)]"
+              htmlFor={noteId}
+            >
+              {"核对说明"}
+            </label>
+            <Textarea
+              aria-label="核对说明"
+              disabled={resolve.isPending}
+              id={noteId}
+              maxLength={2000}
+              onChange={(event) => setNote(event.target.value)}
+              placeholder="例如：已在目标系统看到发送成功的记录。"
+              required
+              value={note}
+            />
+          </div>
+          <div className="decision-actions">
+            <Button
+              disabled={!outcome || !note.trim()}
+              feedback="save"
+              mutation={resolve}
+              size="sm"
+              type="submit"
+            >
+              {operation.canContinue ? "记录并继续" : "记录结果"}
+            </Button>
+          </div>
+        </form>
+      </DecisionInsetSlot>
+    </DecisionCard>
   );
 }

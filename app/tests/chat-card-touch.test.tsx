@@ -47,21 +47,22 @@ function declarations(block: string, selector: string): string {
 }
 
 describe("触屏卡片头按钮常显", () => {
-  test("默认只在悬停时显示（所以触屏需要单独规则）", () => {
-    expect(declarations(css, ".chat-doc-head-actions")).toMatch(
-      /opacity:\s*0;\s*pointer-events:\s*none/,
-    );
+  test("默认即位于卡片头正常文档流常显（不悬浮遮挡标题，不靠悬停隐藏）", () => {
+    const decl = declarations(css, ".chat-doc-head-actions");
+    expect(decl).toContain("display: flex");
+    expect(decl).not.toMatch(/opacity:\s*0/);
+    expect(decl).not.toMatch(/pointer-events:\s*none/);
+    expect(decl).not.toMatch(/position:\s*absolute/);
   });
 
-  test("@media (hover: none) 里按钮组常显、可点，并且不再浮在标题上", () => {
+  test("@media (hover: none) 里卡片头允许折行且按钮组靠右自然排列，不浮在标题上", () => {
     const block = hoverNoneBlocks(css).find((b) =>
       b.body.includes(".chat-doc-head-actions"),
     );
     expect(block).toBeDefined();
     const decl = declarations(block?.body ?? "", ".chat-doc-head-actions");
-    expect(decl).toMatch(/opacity:\s*1/);
-    expect(decl).toMatch(/pointer-events:\s*auto/);
-    expect(decl).toMatch(/position:\s*static/);
+    expect(decl).toMatch(/flex-wrap:\s*wrap/);
+    expect(decl).toMatch(/margin-left:\s*auto/);
     expect(declarations(block?.body ?? "", ".chat-doc-head")).toMatch(
       /flex-wrap:\s*wrap/,
     );

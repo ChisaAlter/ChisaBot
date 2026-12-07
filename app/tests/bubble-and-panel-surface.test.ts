@@ -66,7 +66,7 @@ test("chat-prose.css 实现净色无框 AI 文档流与轻染色用户胶囊，�
     '.glass-main [data-slot="message"][data-align="start"] .chat-bubbles [data-slot="bubble"].chat-doc-flow > [data-slot="bubble-content"]',
   );
   expect(cardAiFlowBody).toContain("--surface-border: transparent;");
-  expect(cardAiFlowBody).toContain("border-radius: 20px;");
+  expect(cardAiFlowBody).toContain("border-radius: 18px;");
   expect(cardAiFlowBody).toContain("padding: 16px 20px;");
 
   expect(perfNoBlurCss).toContain(

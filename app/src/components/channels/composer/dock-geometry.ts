@@ -205,6 +205,70 @@ export function parseDockPrefs(raw: string | null): DockPrefsV2 {
   }
 }
 
+export type ComposerShape = "pill" | "card";
+
+export type RectLike = {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+  width: number;
+  height: number;
+};
+
+export type HandlesOverlayBounds = {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+};
+
+/**
+ * 依据真实可见框体（.composer-frame）相对面板（pane）的矩形计算起拖矩形，
+ * 避免宽屏下 .chat-composer-box 占满 100% 宽度导致起拖瞬间跳成全屏宽。
+ */
+export function measureVisibleDockStartRect(
+  targetRect: RectLike,
+  paneRect: RectLike,
+  pill: boolean,
+  vertical: boolean,
+  current: DockRect | null,
+): { start: DockRect; contentH: number } {
+  const effH = pill ? null : (current?.h ?? null);
+  const start: DockRect = {
+    x: current?.x ?? Math.round(targetRect.left - paneRect.left),
+    b: current?.b ?? Math.max(0, Math.round(paneRect.bottom - targetRect.bottom)),
+    w: current?.w ?? Math.round(targetRect.width),
+    // 横条永远自然高；展开卡片第一次竖向拖时把当前可见框体高固化为起点。
+    h: pill ? null : (effH ?? (vertical ? Math.round(targetRect.height) : null)),
+  };
+  return { start, contentH: Math.max(0, Math.round(targetRect.height)) };
+}
+
+/**
+ * 将 .chat-dock-handles 精确贴合到 .composer-frame 真实可见框体边界（相对 .chat-composer-box），
+ * 解决宽屏未停靠时把手悬空在透明左右留白处的问题。
+ */
+export function computeHandlesOverlayBounds(
+  targetRect: RectLike,
+  boxRect: RectLike,
+): HandlesOverlayBounds | null {
+  if (
+    !Number.isFinite(targetRect.width) ||
+    !Number.isFinite(targetRect.height) ||
+    targetRect.width <= 0 ||
+    targetRect.height <= 0
+  ) {
+    return null;
+  }
+  return {
+    left: Math.round(targetRect.left - boxRect.left),
+    top: Math.round(targetRect.top - boxRect.top),
+    width: Math.round(targetRect.width),
+    height: Math.round(targetRect.height),
+  };
+}
+
 export function resolveDockRect(
   prefs: DockPrefsV2,
   pane: { w: number; h: number },

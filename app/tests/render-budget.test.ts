@@ -21,6 +21,10 @@ const SHEETS = {
   "styles/canvas.css": readSheet("styles/canvas.css"),
   "styles/materials.css": readSheet("styles/materials.css"),
   "styles/composer-rail-v93.css": readSheet("styles/composer-rail-v93.css"),
+  "styles/chat-prose.css": readSheet("styles/chat-prose.css"),
+  "components/chat/turn-timeline.css": readSheet(
+    "components/chat/turn-timeline.css",
+  ),
   "styles.css": readSheet("styles.css"),
   "perf-noblur.css": readSheet("perf-noblur.css"),
   "a11y-modes.css": readSheet("a11y-modes.css"),
@@ -234,16 +238,95 @@ test("滚动区不挂渐隐 mask-image", () => {
   }
 });
 
-test("新样式表核心文件（tokens / canvas / materials / composer-rail-v93 / perf-noblur / a11y-modes）全部 0 !important", () => {
+function collectBudgetViolations(sheets: Record<string, string>): string[] {
+  const violations: string[] = [];
+  const merged = Object.values(sheets).join("\n");
+  const parsed = Object.entries(sheets).flatMap(([file, text]) =>
+    rules(file, text),
+  );
+  for (const m of merged.matchAll(/blur\((\d+(?:\.\d+)?)px\)/g)) {
+    if (Number(m[1]) > 20) {
+      violations.push(`blur-radius:${m[1]}`);
+    }
+  }
+  if (merged.includes("-webkit-backdrop-filter")) {
+    violations.push("webkit-backdrop-filter");
+  }
+  if (/backdrop-filter\s*:[^;{}]*!important/.test(merged)) {
+    violations.push("backdrop-filter-important");
+  }
+  const blurRules = parsed.filter(blurs);
+  if (blurRules.length > 4) {
+    violations.push(`backdrop-filter-count:${blurRules.length}`);
+  }
+  for (const r of parsed) {
+    if (
+      /scroll|carousel-track|btabs-track/.test(r.selector) &&
+      /mask-image:\s*(?!\s|none)/.test(r.body)
+    ) {
+      violations.push(`scroll-mask:${r.file}:${r.selector}`);
+    }
+    if (
+      /(?:^|[\s,])(?:html|body|\.glass-shell|\.glass-main|\.chat-bubbles)[^,{]*:has\(/.test(
+        r.selector,
+      )
+    ) {
+      violations.push(`container-has:${r.file}:${r.selector}`);
+    }
+  }
+  return violations;
+}
+
+test("新样式表核心文件（tokens / canvas / materials / composer-rail-v93 / chat-prose / turn-timeline / perf-noblur / a11y-modes）全部 0 !important，且 .jr-alert-act 无 !important", () => {
   for (const file of [
     "styles/tokens.css",
     "styles/canvas.css",
     "styles/materials.css",
     "styles/composer-rail-v93.css",
+    "styles/chat-prose.css",
+    "components/chat/turn-timeline.css",
     "perf-noblur.css",
     "a11y-modes.css",
   ] as const) {
     expect(SHEETS[file]).not.toContain("!important");
   }
+  expect(stylesCss).not.toMatch(/\.jr-alert-act[^{]*\{[^}]*!important/);
   expect(stylesCss.length).toBeGreaterThan(0);
+});
+
+test("负向校验：将违规规则迁入 turn-timeline.css 或 composer-rail-v93.css 时门禁必拦截", () => {
+  expect(collectBudgetViolations(SHEETS)).toEqual([]);
+
+  const withTurnTimelineViolations: Record<string, string> = {
+    ...SHEETS,
+    "components/chat/turn-timeline.css": `${SHEETS["components/chat/turn-timeline.css"]}
+.tl-leak { backdrop-filter: blur(28px); }
+.tl-scroll { mask-image: linear-gradient(to bottom, #000, transparent); }
+.glass-main:has(.tl-leak) { opacity: 0.9; }`,
+  };
+  const caughtTimeline = collectBudgetViolations(withTurnTimelineViolations);
+  expect(caughtTimeline).toContain("blur-radius:28");
+  expect(caughtTimeline.some((v) => v.startsWith("backdrop-filter-count:"))).toBe(
+    true,
+  );
+  expect(
+    caughtTimeline.some((v) =>
+      v.startsWith("scroll-mask:components/chat/turn-timeline.css:"),
+    ),
+  ).toBe(true);
+  expect(
+    caughtTimeline.some((v) =>
+      v.startsWith("container-has:components/chat/turn-timeline.css:"),
+    ),
+  ).toBe(true);
+
+  const withComposerViolations: Record<string, string> = {
+    ...SHEETS,
+    "styles/composer-rail-v93.css": `${SHEETS["styles/composer-rail-v93.css"]}
+.composer-leak { backdrop-filter: blur(24px) !important; -webkit-backdrop-filter: blur(24px); }`,
+  };
+  const caughtComposer = collectBudgetViolations(withComposerViolations);
+  expect(caughtComposer).toContain("blur-radius:24");
+  expect(caughtComposer).toContain("backdrop-filter-important");
+  expect(caughtComposer).toContain("webkit-backdrop-filter");
 });

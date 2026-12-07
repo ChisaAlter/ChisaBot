@@ -1,6 +1,13 @@
+import type { Message } from "@ag-ui/client";
 import { z } from "zod";
 import type { HeadlessTool } from "../computer/headless-tools";
 import type { GrantedTool } from "../plugins/tools";
+import {
+  buildOriginMessageCatalog,
+  currentTurnOriginContext,
+  normalizeOriginExcerpt,
+  resolveOriginMessageRef,
+} from "./origin-context";
 import {
   PER_USER_BACKLOG,
   PER_USER_RUNNING,
@@ -60,9 +67,40 @@ export function createDelegationTools(
     ownerUserId: string;
     agentId: string;
     threadId: string;
+    messages?: readonly Message[];
+    originMessageId?: string | null;
+    originMessageExcerpt?: string | null;
   },
 ): GrantedTool[] {
   const { ownerUserId, agentId, threadId } = input;
+  const fallbackCatalog = input.messages?.length
+    ? buildOriginMessageCatalog(input.messages)
+    : null;
+  const resolveOrigin = (explicitHint?: string | null) => {
+    const liveContext = currentTurnOriginContext();
+    const activeCatalog = liveContext
+      ? liveContext.catalog()
+      : fallbackCatalog;
+    if (activeCatalog && activeCatalog.refs.length > 0) {
+      const resolved = resolveOriginMessageRef(activeCatalog, explicitHint);
+      if (resolved) {
+        return {
+          originMessageId: resolved.id,
+          originMessageExcerpt: resolved.excerpt || null,
+        };
+      }
+    }
+    const fallbackId =
+      (typeof explicitHint === "string" && explicitHint.trim()) ||
+      (typeof input.originMessageId === "string" &&
+        input.originMessageId.trim()) ||
+      null;
+    const fallbackExcerpt = normalizeOriginExcerpt(input.originMessageExcerpt);
+    return {
+      originMessageId: fallbackId,
+      originMessageExcerpt: fallbackExcerpt,
+    };
+  };
   const tool = (
     name: string,
     description: string,
@@ -101,8 +139,20 @@ export function createDelegationTools(
             .describe(
               "建议给：初步步骤 3–5 步（每步十个字左右）。卡片会立刻显示第一步，用户不用干等「准备中」。",
             ),
+          originMessageId: z
+            .string()
+            .optional()
+            .describe(
+              "可选：触发该后台任务的用户消息短号（如 M1、M2）或消息 ID；不传则自动绑定当前最新一条真实用户消息。",
+            ),
         }),
-        async (args: { title: string; task: string; plan?: string[] }) => {
+        async (args: {
+          title: string;
+          task: string;
+          plan?: string[];
+          originMessageId?: string;
+        }) => {
+          const origin = resolveOrigin(args.originMessageId);
           const started = await actions.start({
             ownerUserId,
             agentId,
@@ -110,11 +160,15 @@ export function createDelegationTools(
             title: args.title,
             task: args.task,
             plan: args.plan,
+            originMessageId: origin.originMessageId,
+            originMessageExcerpt: origin.originMessageExcerpt,
           });
           return JSON.stringify({
             workerId: started.id,
             title: started.title,
             status: started.status,
+            originMessageId: started.originMessageId,
+            originMessageExcerpt: started.originMessageExcerpt,
             note: "已交给后台。用一句话告诉用户你已经开始在后台做、做完会把结果发到这里；不要等待它，也不要编造结果。",
           });
         },

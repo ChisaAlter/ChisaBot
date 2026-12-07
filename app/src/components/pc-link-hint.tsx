@@ -1,8 +1,15 @@
-import { IconDeviceDesktopDown, IconPlugConnected, IconX } from "@tabler/icons-react";
+import {
+  IconAlertTriangle,
+  IconDeviceDesktopDown,
+  IconLoader2,
+  IconPlugConnected,
+  IconX,
+} from "@tabler/icons-react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
-import { useTimeout } from "@/hooks";
+import { useAsyncAction } from "@/components/ui/async-action";
 import { SmoothCollapse } from "@/components/ui/motion-primitives";
+import { useTimeout } from "@/hooks";
 import { type PcLocalState, pcBridge, usePcLocal } from "@/lib/pc-bridge";
 
 /**
@@ -55,7 +62,6 @@ export function PcLinkHint() {
   const navigate = useNavigate();
   const [offlineLongEnough, setOfflineLongEnough] = useState(false);
   const [open, setOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
   const [closing, setClosing] = useState(false);
   const [gone, setGone] = useState(dismissedThisSession);
 
@@ -66,6 +72,39 @@ export function PcLinkHint() {
     offline && !offlineLongEnough ? OFFLINE_GRACE_MS : null,
   );
   const problem = pcLinkProblem(local, offlineLongEnough);
+
+  const goDevices = () => void navigate({ to: "/settings/devices" });
+
+  const linkAction = useAsyncAction(
+    async () => {
+      const bridge = pcBridge();
+      if (problem === "enroll" && bridge?.enroll) {
+        try {
+          const result = await bridge.enroll();
+          setLocal(result.state);
+        } catch {
+          goDevices();
+        }
+        return;
+      }
+      if (problem === "offline" && bridge?.reconnect) {
+        try {
+          const result = await bridge.reconnect();
+          setLocal(result.state);
+          setOfflineLongEnough(false);
+        } catch {
+          goDevices();
+        }
+        return;
+      }
+      goDevices();
+    },
+    {
+      errorToast: (error) => error.message || "设备连接操作失败，请前往设备页查看。",
+    },
+  );
+  const busy = linkAction.state === "pending";
+
   const onDevicesPage = pathname.startsWith("/settings/devices");
   if (!problem || gone || onDevicesPage || pathname.startsWith("/onboarding")) return null;
   if (problem === "outdated" && outdatedSnoozed()) return null;
@@ -81,41 +120,12 @@ export function PcLinkHint() {
     window.setTimeout(() => setGone(true), 160);
   };
 
-  const goDevices = () => void navigate({ to: "/settings/devices" });
-
-  const act = async () => {
-    const bridge = pcBridge();
+  const act = () => {
     if (problem === "outdated") {
       setOpen((value) => !value);
       return;
     }
-    if (busy) return;
-    if (problem === "enroll" && bridge?.enroll) {
-      setBusy(true);
-      try {
-        const result = await bridge.enroll();
-        setLocal(result.state);
-      } catch {
-        goDevices();
-      } finally {
-        setBusy(false);
-      }
-      return;
-    }
-    if (problem === "offline" && bridge?.reconnect) {
-      setBusy(true);
-      try {
-        const result = await bridge.reconnect();
-        setLocal(result.state);
-        setOfflineLongEnough(false);
-      } catch {
-        goDevices();
-      } finally {
-        setBusy(false);
-      }
-      return;
-    }
-    goDevices();
+    void linkAction.run();
   };
 
   // 关键的半句放前面：窄窗口（小窗模式 420px）胶囊会截断后半句。
@@ -132,24 +142,33 @@ export function PcLinkHint() {
   return (
     <div
       aria-live="polite"
-      className="install-hint pc-link-hint"
+      className="install-hint pc-link-hint border-[color-mix(in_srgb,var(--sem-warn)_34%,transparent)]"
       data-state={closing ? "closed" : "open"}
       data-surface="elevated"
+      data-tone="warn"
       role="status"
     >
       <div className="install-hint-row">
         <button
+          aria-busy={busy || undefined}
           aria-expanded={problem === "outdated" ? open : undefined}
           className="install-hint-main"
+          data-state={linkAction.state}
           disabled={busy}
-          onClick={() => void act()}
+          onClick={act}
           title={problem === "offline" && local?.statusText ? local.statusText : undefined}
           type="button"
         >
-          <img alt="" className="install-hint-logo" height={24} src="/pwa-any-192.png" width={24} />
+          <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-[var(--sem-warn-soft)] text-[var(--sem-warn)]">
+            <IconAlertTriangle aria-hidden="true" className="size-3.5" />
+          </span>
           <span className="install-hint-t">{title}</span>
-          <span className="install-hint-go">
-            <Icon aria-hidden className="size-4" />
+          <span className="install-hint-go text-[var(--sem-warn)]">
+            {busy ? (
+              <IconLoader2 aria-hidden="true" className="size-4 animate-spin" />
+            ) : (
+              <Icon aria-hidden="true" className="size-4" />
+            )}
             {action}
           </span>
         </button>

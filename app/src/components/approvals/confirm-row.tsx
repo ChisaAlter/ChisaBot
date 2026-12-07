@@ -60,12 +60,15 @@ export function ConfirmRow({
   botName,
   onDecided,
   threadTarget,
+  originTaskTitle,
 }: {
   request: ConfirmRequestView;
   botName: string;
   onDecided: () => Promise<unknown>;
   /** 可选覆盖「查看对话」的跳转目标线程（例如后台任务确认应跳回父对话 `parentThreadId`）。 */
   threadTarget?: string | null;
+  /** 可选多后台来源任务名提示。 */
+  originTaskTitle?: string | null;
 }) {
   const Icon = CONFIRM_ICON[request.category];
   const openThread = useOpenThread();
@@ -103,7 +106,7 @@ export function ConfirmRow({
           className={request.continuation ? "min-h-[2lh]" : undefined}
         >
           {failure ??
-            `${botName} · ${CONFIRM_CATEGORY_INFO[request.category].label}${request.target ? ` · ${request.target}` : ""} · ${agoText(request.createdAt)}`}
+            `${originTaskTitle ? `来自后台任务「${originTaskTitle}」 · ` : ""}${botName} · ${CONFIRM_CATEGORY_INFO[request.category].label}${request.target ? ` · ${request.target}` : ""} · ${agoText(request.createdAt)}`}
         </ItemDescription>
       </ItemContent>
       <ItemActions className="shrink-0">

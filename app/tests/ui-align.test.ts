@@ -6,12 +6,20 @@ import path from "node:path";
  * DESIGN.md §82 UI 文字对齐 / 间距的静态护栏。真浏览器里的测量在 tests/ui-align/（每个页面量文字中心、墨迹、
  * 干活卡上下间距）；这里只锁住那几个根因，防止以后改样式时又回来。
  */
+const CSS_FILES = [
+  "../src/styles.css",
+  "../src/styles/composer-rail-v93.css",
+  "../src/components/chat/turn-timeline.css",
+] as const;
 const css = readFileSync(path.join(import.meta.dir, "../src/styles.css"), "utf8");
+const allCss = CSS_FILES.map((rel) =>
+  readFileSync(path.join(import.meta.dir, rel), "utf8"),
+).join("\n");
 
 test("container rules that style every descendant <span> never reach inside a Button (§82.1)", () => {
   // `.x span { display:block }` 曾经把「生成安装命令」按钮里的 btn-stack / btn-face 也变成块，字被挤出按钮。
   const offenders: string[] = [];
-  for (const m of css.matchAll(/(^|\})\s*([^{}@]+?)\{([^{}]*)\}/g)) {
+  for (const m of allCss.matchAll(/(^|\})\s*([^{}@]+?)\{([^{}]*)\}/g)) {
     const selectors = m[2].split(",").map((s) => s.trim());
     const body = m[3];
     if (!/\b(display|font-size|flex|color|margin)\s*:/.test(body)) continue;

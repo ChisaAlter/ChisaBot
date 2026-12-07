@@ -57,6 +57,17 @@ import {
 } from "./conversations/inbox-message";
 import { createConversationInteractions } from "./conversations/interactions";
 import { assertConversationAdmissionOpen } from "./conversations/maintenance";
+import {
+  deriveWorkerTitleFromMessage,
+  evaluateMidTurnTriage,
+  executeTriageOverride,
+  type MidTurnTriageClassifier,
+  resolveCommittedTriageContract,
+  TRIAGE_CLASSIFIER_BUDGET_MS,
+  type TriageExecutionPhase,
+  TriageOverrideError,
+  type TriageOverrideAction,
+} from "./conversations/mid-turn-triage";
 import { createDshRunJournal } from "./conversations/run-journal";
 import {
   type AgentRunnerConnectRequest,
@@ -113,6 +124,16 @@ import {
   truncateThread,
   workersSince,
 } from "./thread-truncate";
+import {
+  createTurnOriginContext,
+  extractOriginExcerptFromMessage,
+  withTurnOriginContext,
+} from "./workers/origin-context";
+import {
+  extractWorkerTaskInput,
+  type WorkerCancelOutcome,
+  type WorkerTaskInput,
+} from "./workers/types";
 
 /**
  * 接入回放瘦身（DESIGN.md §83）。存下的每一轮 RUN_STARTED 都带着那一刻完整的 input：系统上下文（context）、
@@ -291,6 +312,328 @@ export function applyAssistantTimestamps(
     return stamped;
   });
   return changed ? next : (messages as Message[]);
+}
+
+export type AssistantDeliveryOriginItem = {
+  deliveryId: string;
+  workerId: string;
+  title: string;
+  originMessageId: string | null;
+  originMessageExcerpt: string | null;
+  replyToMessageId: string | null;
+  replyToExcerpt: string | null;
+};
+
+export type AssistantOriginMetadata = {
+  deliveryId?: string;
+  replyToMessageId?: string;
+  replyToExcerpt?: string;
+  originTaskId?: string;
+  originTaskTitle?: string;
+  originDeliveries?: AssistantDeliveryOriginItem[];
+};
+
+function parseDeliveryOriginRecord(
+  record: Record<string, unknown> | undefined,
+  fallbackDeliveryId?: string,
+): AssistantDeliveryOriginItem | null {
+  if (!record) return null;
+  const nested =
+    record.chisabotWorkerResult &&
+    typeof record.chisabotWorkerResult === "object" &&
+    !Array.isArray(record.chisabotWorkerResult)
+      ? (record.chisabotWorkerResult as Record<string, unknown>)
+      : record.chisabotBackgroundToolResult &&
+          typeof record.chisabotBackgroundToolResult === "object" &&
+          !Array.isArray(record.chisabotBackgroundToolResult)
+        ? (record.chisabotBackgroundToolResult as Record<string, unknown>)
+        : undefined;
+  const pickStr = (
+    ...candidates: (unknown | undefined)[]
+  ): string | undefined => {
+    for (const candidate of candidates) {
+      if (typeof candidate === "string" && candidate.trim()) {
+        return candidate.trim();
+      }
+    }
+    return undefined;
+  };
+  const replyToMessageId = pickStr(
+    record.replyToMessageId,
+    record.originMessageId,
+    nested?.replyToMessageId,
+    nested?.originMessageId,
+  );
+  const replyToExcerpt = pickStr(
+    record.replyToExcerpt,
+    record.originMessageExcerpt,
+    nested?.replyToExcerpt,
+    nested?.originMessageExcerpt,
+  );
+  const workerId = pickStr(
+    record.originTaskId,
+    record.workerId,
+    nested?.workerId,
+    record.id,
+    fallbackDeliveryId,
+  );
+  const title = pickStr(
+    record.originTaskTitle,
+    record.title,
+    nested?.title,
+    nested?.toolName ? `后台工具「${String(nested.toolName)}」` : undefined,
+  );
+  const deliveryId = pickStr(
+    record.deliveryId,
+    nested?.deliveryId,
+    fallbackDeliveryId,
+    workerId ? `worker-result-${workerId}` : undefined,
+  );
+  if (!replyToMessageId && !replyToExcerpt && !workerId && !title) {
+    return null;
+  }
+  return {
+    deliveryId: deliveryId ?? workerId ?? "delivery",
+    workerId: workerId ?? deliveryId ?? "worker",
+    title: title ?? "后台任务",
+    originMessageId: replyToMessageId ?? null,
+    originMessageExcerpt: replyToExcerpt ?? null,
+    replyToMessageId: replyToMessageId ?? null,
+    replyToExcerpt: replyToExcerpt ?? null,
+  };
+}
+
+function toAssistantOriginMetadata(
+  item: AssistantDeliveryOriginItem,
+  extras?: readonly AssistantDeliveryOriginItem[],
+): AssistantOriginMetadata {
+  return {
+    deliveryId: item.deliveryId,
+    ...(item.replyToMessageId
+      ? { replyToMessageId: item.replyToMessageId }
+      : {}),
+    ...(item.replyToExcerpt ? { replyToExcerpt: item.replyToExcerpt } : {}),
+    originTaskId: item.workerId,
+    originTaskTitle: item.title,
+    ...(extras && extras.length > 1
+      ? { originDeliveries: extras.map((entry) => ({ ...entry })) }
+      : {}),
+  };
+}
+
+/**
+ * 提取本批全部后台任务 / 后台只读工具回流的独立交付来源列表（按交付顺序），
+ * 严禁把批量回流的多个 worker 合并覆盖成最后一条用户消息。
+ */
+export function extractDeliveryOrigins(
+  forwardedProps: unknown,
+  messages?: readonly Message[],
+): AssistantDeliveryOriginItem[] {
+  const out: AssistantDeliveryOriginItem[] = [];
+  const seen = new Set<string>();
+  const push = (item: AssistantDeliveryOriginItem | null) => {
+    if (!item || seen.has(item.deliveryId)) return;
+    seen.add(item.deliveryId);
+    out.push(item);
+  };
+
+  if (
+    forwardedProps &&
+    typeof forwardedProps === "object" &&
+    !Array.isArray(forwardedProps)
+  ) {
+    const props = forwardedProps as Record<string, unknown>;
+    const delivery =
+      props.chisabotWorkerDelivery &&
+      typeof props.chisabotWorkerDelivery === "object" &&
+      !Array.isArray(props.chisabotWorkerDelivery)
+        ? (props.chisabotWorkerDelivery as Record<string, unknown>)
+        : undefined;
+    push(parseDeliveryOriginRecord(delivery));
+  }
+
+  if (messages?.length) {
+    // 收集末尾连续的后台交付消息（遇到普通用户消息即停），按原始入队顺序输出。
+    const trailingDeliveries: Message[] = [];
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      const message = messages[index];
+      if (message?.role !== "user") continue;
+      if (!isWorkerResult(message)) break;
+      trailingDeliveries.push(message);
+    }
+    trailingDeliveries.reverse();
+    for (const message of trailingDeliveries) {
+      const meta = (message as Message & { metadata?: unknown }).metadata;
+      if (meta && typeof meta === "object" && !Array.isArray(meta)) {
+        push(
+          parseDeliveryOriginRecord(
+            meta as Record<string, unknown>,
+            message.id,
+          ),
+        );
+      }
+    }
+  }
+  return out;
+}
+
+export function extractDeliveryOriginMetadata(
+  forwardedProps: unknown,
+  messages?: readonly Message[],
+): AssistantOriginMetadata | null {
+  const origins = extractDeliveryOrigins(forwardedProps, messages);
+  const primary = origins[0];
+  if (!primary) return null;
+  return toAssistantOriginMetadata(primary, origins);
+}
+
+/**
+ * 按独立交付 ID 管理单次运行中的后台回流归属账本，彻底替代共享单一 `activeDeliveryOrigin`：
+ * - 单条回流时精准 1:1 绑定该交付的 `deliveryId` / `originTaskId` / `replyToMessageId`；
+ * - 批量多条回流时按交付队列依次精准挂载，或为汇总消息完整保留 `originDeliveries` 绝不串台覆盖；
+ * - 收到新的普通用户消息时立即清空旧回流上下文，避免污染后续普通回复。
+ */
+export function createDeliveryOriginLedger(
+  initialForwardedProps?: unknown,
+  initialMessages?: readonly Message[],
+) {
+  const byDeliveryId = new Map<string, AssistantDeliveryOriginItem>();
+  const pendingQueue: AssistantDeliveryOriginItem[] = [];
+  const boundByAssistantId = new Map<string, AssistantOriginMetadata>();
+
+  const ingest = (
+    forwardedProps: unknown,
+    messages?: readonly Message[],
+  ): void => {
+    if (
+      messages?.some(
+        (message) => message.role === "user" && !isWorkerResult(message),
+      ) &&
+      !messages.some(
+        (message) => message.role === "user" && isWorkerResult(message),
+      )
+    ) {
+      pendingQueue.length = 0;
+      return;
+    }
+    const items = extractDeliveryOrigins(forwardedProps, messages);
+    for (const entry of items) {
+      if (!byDeliveryId.has(entry.deliveryId)) {
+        byDeliveryId.set(entry.deliveryId, entry);
+        pendingQueue.push(entry);
+      }
+    }
+  };
+
+  ingest(initialForwardedProps, initialMessages);
+
+  return {
+    recordBatch(forwardedProps: unknown, messages?: readonly Message[]) {
+      ingest(forwardedProps, messages);
+    },
+    clearForUserTurn() {
+      pendingQueue.length = 0;
+    },
+    bindAssistantMessage(
+      messageId: string,
+      explicitDeliveryId?: string,
+    ): AssistantOriginMetadata | null {
+      const existing = boundByAssistantId.get(messageId);
+      if (existing) return existing;
+      if (explicitDeliveryId) {
+        const matched = byDeliveryId.get(explicitDeliveryId);
+        if (matched) {
+          const idx = pendingQueue.findIndex(
+            (entry) => entry.deliveryId === explicitDeliveryId,
+          );
+          if (idx >= 0) pendingQueue.splice(idx, 1);
+          const meta = toAssistantOriginMetadata(matched);
+          boundByAssistantId.set(messageId, meta);
+          return meta;
+        }
+      }
+      const next = pendingQueue.shift();
+      if (!next) return null;
+      const meta = toAssistantOriginMetadata(next);
+      boundByAssistantId.set(messageId, meta);
+      return meta;
+    },
+    pendingCount() {
+      return pendingQueue.length;
+    },
+    boundMap(): ReadonlyMap<string, AssistantOriginMetadata> {
+      return boundByAssistantId;
+    },
+  };
+}
+
+export function applyAssistantOriginMetadata(
+  messages: readonly Message[],
+  originById: ReadonlyMap<string, AssistantOriginMetadata>,
+): Message[] {
+  if (originById.size === 0) return messages as Message[];
+  let changed = false;
+  const next = messages.map((message) => {
+    if (message.role !== "assistant") return message;
+    const origin = originById.get(message.id);
+    if (!origin) return message;
+    const record = message as Message & { metadata?: unknown };
+    const existing =
+      record.metadata &&
+      typeof record.metadata === "object" &&
+      !Array.isArray(record.metadata)
+        ? (record.metadata as Record<string, unknown>)
+        : undefined;
+    const merged: Record<string, unknown> = {
+      ...existing,
+      ...(origin.deliveryId ? { deliveryId: origin.deliveryId } : {}),
+      ...(origin.replyToMessageId
+        ? { replyToMessageId: origin.replyToMessageId }
+        : {}),
+      ...(origin.replyToExcerpt
+        ? { replyToExcerpt: origin.replyToExcerpt }
+        : {}),
+      ...(origin.originTaskId ? { originTaskId: origin.originTaskId } : {}),
+      ...(origin.originTaskTitle
+        ? { originTaskTitle: origin.originTaskTitle }
+        : {}),
+      ...(origin.originDeliveries?.length
+        ? { originDeliveries: origin.originDeliveries }
+        : {}),
+    };
+    if (
+      existing &&
+      existing.deliveryId === merged.deliveryId &&
+      existing.replyToMessageId === merged.replyToMessageId &&
+      existing.replyToExcerpt === merged.replyToExcerpt &&
+      existing.originTaskId === merged.originTaskId &&
+      existing.originTaskTitle === merged.originTaskTitle
+    ) {
+      return message;
+    }
+    changed = true;
+    return { ...message, metadata: merged } as Message;
+  });
+  return changed ? next : (messages as Message[]);
+}
+
+function eventWithMetadata(
+  event: BaseEvent,
+  extra: Record<string, unknown>,
+): BaseEvent {
+  const keys = Object.keys(extra);
+  if (keys.length === 0) return event;
+  const record = event as BaseEvent & { metadata?: unknown };
+  const existingMeta =
+    record.metadata &&
+    typeof record.metadata === "object" &&
+    !Array.isArray(record.metadata)
+      ? (record.metadata as Record<string, unknown>)
+      : undefined;
+  return {
+    ...event,
+    metadata: { ...existingMeta, ...extra },
+  } as BaseEvent;
 }
 
 function eventWithCreatedAt(event: BaseEvent, createdAt: string): BaseEvent {
@@ -616,6 +959,75 @@ class ConversationStore {
         "Thread run no longer owns its lock",
         409,
       );
+  }
+
+  /** 将直插用户消息以正式对话消息持久化到线程历史（按 id 幂等去重，严禁携带服务端私有 chisabotInbox 上下文）。 */
+  async appendUserMessageInTx(
+    sql: Database["$client"],
+    threadId: string,
+    message: Message,
+  ): Promise<void> {
+    const clean = stripInboxContext(message);
+    await sql.unsafe(
+      `UPDATE chisabot_local_threads
+       SET messages = CASE
+         WHEN EXISTS (
+           SELECT 1
+           FROM jsonb_array_elements(
+             CASE WHEN jsonb_typeof(messages) = 'array' THEN messages ELSE '[]'::jsonb END
+           ) AS elem
+           WHERE elem->>'id' = $2
+         ) THEN messages
+         ELSE (CASE WHEN jsonb_typeof(messages) = 'array' THEN messages ELSE '[]'::jsonb END) || jsonb_build_array($3::text::jsonb)
+       END,
+       updated_at = now()
+       WHERE id = $1`,
+      [threadId, clean.id, JSON.stringify(clean)],
+    );
+  }
+
+  /** 更新尚未被主回合消费的已持久化用户消息内容（PATCH edit 同步正式历史）。 */
+  async updatePersistedUserMessage(
+    threadId: string,
+    message: Message,
+  ): Promise<void> {
+    const clean = stripInboxContext(message);
+    await this.database.$client.unsafe(
+      `UPDATE chisabot_local_threads
+       SET messages = COALESCE(
+         (SELECT jsonb_agg(
+           CASE WHEN elem->>'id' = $2 THEN $3::text::jsonb ELSE elem END
+         )
+         FROM jsonb_array_elements(
+           CASE WHEN jsonb_typeof(messages) = 'array' THEN messages ELSE '[]'::jsonb END
+         ) AS elem),
+         '[]'::jsonb
+       ),
+       updated_at = now()
+       WHERE id = $1`,
+      [threadId, clean.id, JSON.stringify(clean)],
+    );
+  }
+
+  /** 撤回尚未被消费的已持久化直插消息（remove/DELETE 同步正式历史）。 */
+  async removePersistedUserMessage(
+    threadId: string,
+    messageId: string,
+  ): Promise<void> {
+    await this.database.$client.unsafe(
+      `UPDATE chisabot_local_threads
+       SET messages = COALESCE(
+         (SELECT jsonb_agg(elem)
+          FROM jsonb_array_elements(
+            CASE WHEN jsonb_typeof(messages) = 'array' THEN messages ELSE '[]'::jsonb END
+          ) AS elem
+          WHERE elem->>'id' IS DISTINCT FROM $2),
+         '[]'::jsonb
+       ),
+       updated_at = now()
+       WHERE id = $1`,
+      [threadId, messageId],
+    );
   }
 
   async append(
@@ -1077,6 +1489,10 @@ type ActiveRun = {
   segmentInterrupted?: boolean;
   /** 这一轮里读进来的插话（排队消息 / 后台任务结果），存档和推给界面前织进消息列表。 */
   injections: TranscriptInjection[];
+  /** 已通过 POST /inbox 正式落库的直插用户消息（含自动派生并行任务），snapshot 必须保留但不强塞进主模型输入。 */
+  persistedTranscriptMessages: Message[];
+  /** 直接经 steerActive 推入 DSH 的后台交付消息回流通知，确保交付归属账本及时登记。 */
+  onDeliveryInjected?: (message: Message) => void;
   /** Inbox claims belong to the logical turn, including earlier frontend handoffs. */
   inboxRunIds: string[];
   inputMessageIds: Set<string>;
@@ -1109,7 +1525,7 @@ function quietAgUiFailure(error: Error): boolean {
     String(error) === "component unmounted"
   );
 }
-const MAX_SEGMENTS = 8;
+const MAX_SEGMENTS = 12;
 
 /** Events remain durable individually (50ms delta flush); the full transcript is checkpointed every 1s to cut PG WAL write amplification. */
 export const SNAPSHOT_CHECKPOINT_MS = 1_000;
@@ -1426,13 +1842,44 @@ class PostgresAgentRunner implements ConversationRunner {
     return true;
   }
 
+  /** 在活跃回合内存态登记一条已正式落库的直插用户消息，防止运行中 checkpoint/finalize 将其覆盖丢失。 */
+  recordPersistedUserMessage(threadId: string, message: Message): void {
+    const entry = this.active.get(threadId);
+    if (!entry) return;
+    const clean = stripInboxContext(message);
+    const idx = entry.persistedTranscriptMessages.findIndex(
+      (item) => item.id === clean.id,
+    );
+    if (idx >= 0) {
+      entry.persistedTranscriptMessages[idx] = clean;
+    } else {
+      entry.persistedTranscriptMessages.push(clean);
+    }
+  }
+
+  removePersistedUserMessage(threadId: string, messageId: string): void {
+    const entry = this.active.get(threadId);
+    if (!entry) return;
+    const idx = entry.persistedTranscriptMessages.findIndex(
+      (item) => item.id === messageId,
+    );
+    if (idx >= 0) {
+      entry.persistedTranscriptMessages.splice(idx, 1);
+    }
+  }
+
   /** 将一条补充指令即时引导进正在运行的回合（DSH 走阶段感知抢占且绝不裸切分段；Classic 仅极窄硬急停才切分段）。 */
   async steerActive(
     threadId: string,
     message: Message,
+    options?: { mode?: "steer" | "queue" },
   ): Promise<{ action: "cut" | "next-step" | "segment-cut" | "queued" }> {
     const entry = this.active.get(threadId);
     if (!entry || entry.stopped) return { action: "queued" };
+    const mode = options?.mode ?? "steer";
+    if (isWorkerResult(message)) {
+      entry.onDeliveryInjected?.(message);
+    }
     const pushMidTurn = (
       entry.agent as AbstractAgent & {
         pushMidTurn?: (input: {
@@ -1449,7 +1896,7 @@ class PostgresAgentRunner implements ConversationRunner {
       const result = await pushMidTurn.call(entry.agent, {
         id: message.id,
         message,
-        mode: "steer",
+        mode,
       });
       if (result.delivered) {
         await this.inbox
@@ -1459,6 +1906,9 @@ class PostgresAgentRunner implements ConversationRunner {
       }
       // DSH 下绝不裸调 interruptSegment()（否则会 abortRun 破坏 chisabot_dsh_runs 状态），
       // 保留在收件箱由 pre-step /steer 或后续分段安全消费。
+      return { action: "queued" };
+    }
+    if (mode === "queue") {
       return { action: "queued" };
     }
     // Classic 内核仅对极窄无歧义硬急停切分分段；其余插话留给 steerLanguageModel 软注入。
@@ -1504,6 +1954,55 @@ class PostgresAgentRunner implements ConversationRunner {
       return updateMidTurnQueue.call(entry.agent, input);
     }
     return { updated: false };
+  }
+
+  /** 查询当前活跃回合的执行阶段，供阶段自适应分诊使用（绝不触碰租约）。 */
+  inspectActivePhase(threadId: string): TriageExecutionPhase {
+    const entry = this.active.get(threadId);
+    if (!entry || entry.stopped) return "boundary";
+    const inspect = (
+      entry.agent as AbstractAgent & {
+        inspectExecutionPhase?: () => TriageExecutionPhase;
+      }
+    ).inspectExecutionPhase;
+    if (typeof inspect === "function") {
+      try {
+        return inspect.call(entry.agent);
+      } catch {
+        return "boundary";
+      }
+    }
+    return "boundary";
+  }
+
+  /** 向父对话广播后台任务等待审批的来源归属通知（纯事件，零锁、零 DB 写）。 */
+  notifyWorkerWaiting(
+    parentThreadId: string,
+    info: WorkerWaitingNotice,
+  ): void {
+    const event = {
+      type: EventType.CUSTOM,
+      name: "chisabot.worker.waiting",
+      value: info,
+    } as BaseEvent;
+    const listeners = this.observers.get(parentThreadId);
+    if (listeners) {
+      for (const listener of listeners) {
+        try {
+          listener(event);
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+    const active = this.active.get(parentThreadId);
+    if (active && !active.stopped) {
+      active.live.next({
+        sequence: null,
+        liveOrder: ++active.liveOrder,
+        event,
+      });
+    }
   }
 
   /** 在进程内旁听一个对话的事件（后台任务卡片读它的步骤）。返回取消函数。 */
@@ -1675,6 +2174,7 @@ class PostgresAgentRunner implements ConversationRunner {
         inputReady,
         markInputReady,
         injections: [],
+        persistedTranscriptMessages: [],
         inboxRunIds: [...(relay?.inboxRunIds ?? []), request.input.runId],
         inputMessageIds: new Set(),
       };
@@ -1902,6 +2402,7 @@ class PostgresAgentRunner implements ConversationRunner {
       messages: Message[];
       state: unknown;
       injections: TranscriptInjection[];
+      persistedTranscriptMessages: Message[];
     };
     const pendingCaptures: CaptureWatermark[] = [];
     let latestCommitted:
@@ -1910,12 +2411,26 @@ class PostgresAgentRunner implements ConversationRunner {
           state: unknown;
           sequence: bigint;
           injections: TranscriptInjection[];
+          persistedTranscriptMessages: Message[];
         }
       | undefined;
     let maxCommittedOrder = 0;
     const finalizer = createRunEventFinalizer();
     const newMessages: Message[] = [];
     const assistantCreatedAt = new Map<string, string>();
+    const deliveryOrigins = createDeliveryOriginLedger(
+      input.forwardedProps,
+      input.messages,
+    );
+    entry.onDeliveryInjected = (message) => {
+      deliveryOrigins.recordBatch(undefined, [message]);
+    };
+    const turnOriginContext = createTurnOriginContext(input.messages);
+    const enrichAssistantMessages = (messages: readonly Message[]) =>
+      applyAssistantOriginMetadata(
+        applyAssistantTimestamps(messages, assistantCreatedAt),
+        deliveryOrigins.boundMap(),
+      );
     let prepared = prepareConversationMessages([], [], []);
     let inputPrepared = false;
     /** 段与段之间扣下的 RUN_FINISHED：还要接着跑就丢掉，最后一段的才发出去。 */
@@ -1948,6 +2463,16 @@ class PostgresAgentRunner implements ConversationRunner {
     let pendingNotices: string[][] = [];
     const woven = (messages: readonly Message[]) =>
       weaveMessages(messages, entry.injections);
+    const persistVisible = (
+      messages: readonly Message[],
+      injections: readonly TranscriptInjection[] = entry.injections,
+      persistedExtra: readonly Message[] = entry.persistedTranscriptMessages,
+    ) => {
+      const merged = weaveMessages(messages, injections);
+      return persistedExtra.length
+        ? mergeConversationMessages(merged, persistedExtra)
+        : merged;
+    };
     const notify = (event: BaseEvent) => {
       for (const listener of this.observers.get(threadId) ?? []) {
         try {
@@ -2014,6 +2539,7 @@ class PostgresAgentRunner implements ConversationRunner {
             state: promoted.state,
             sequence: seq,
             injections: promoted.injections,
+            persistedTranscriptMessages: promoted.persistedTranscriptMessages,
           };
           armCheckpointTimer();
         }
@@ -2084,7 +2610,10 @@ class PostgresAgentRunner implements ConversationRunner {
       // Every RUN_ERROR — runtime, provider, interruption — is redacted before it is stored or sent.
       let deferredStopSummaryBase: string | undefined;
       if (event.type === EventType.TEXT_MESSAGE_START) {
-        const start = event as BaseEvent & { messageId?: unknown };
+        const start = event as BaseEvent & {
+          messageId?: unknown;
+          metadata?: { deliveryId?: unknown };
+        };
         if (typeof start.messageId === "string" && start.messageId.length > 0) {
           const createdAt =
             assistantCreatedAt.get(start.messageId) ??
@@ -2092,16 +2621,26 @@ class PostgresAgentRunner implements ConversationRunner {
             new Date().toISOString();
           assistantCreatedAt.set(start.messageId, createdAt);
           event = eventWithCreatedAt(event, createdAt);
+          const explicitDeliveryId =
+            typeof start.metadata?.deliveryId === "string"
+              ? start.metadata.deliveryId
+              : undefined;
+          const boundOrigin = deliveryOrigins.bindAssistantMessage(
+            start.messageId,
+            explicitDeliveryId,
+          );
+          if (boundOrigin) {
+            event = eventWithMetadata(event, boundOrigin);
+          }
         }
       } else if (
         event.type === EventType.MESSAGES_SNAPSHOT &&
-        assistantCreatedAt.size > 0
+        (assistantCreatedAt.size > 0 || deliveryOrigins.boundMap().size > 0)
       ) {
         const snapshotEvent = event as BaseEvent & { messages?: unknown };
         if (Array.isArray(snapshotEvent.messages)) {
-          const stamped = applyAssistantTimestamps(
+          const stamped = enrichAssistantMessages(
             snapshotEvent.messages as Message[],
-            assistantCreatedAt,
           );
           if (stamped !== snapshotEvent.messages) {
             event = { ...snapshotEvent, messages: stamped } as BaseEvent;
@@ -2273,9 +2812,12 @@ class PostgresAgentRunner implements ConversationRunner {
               threadId,
               entry.runId,
               prepared.project(
-                applyAssistantTimestamps(
-                  weaveMessages(checkpoint.messages, checkpoint.injections),
-                  assistantCreatedAt,
+                enrichAssistantMessages(
+                  persistVisible(
+                    checkpoint.messages,
+                    checkpoint.injections,
+                    checkpoint.persistedTranscriptMessages,
+                  ),
                 ),
               ),
               prepared.sanitize(checkpoint.state),
@@ -2287,7 +2829,7 @@ class PostgresAgentRunner implements ConversationRunner {
     /** 推一张带插话的完整快照给界面（幂等：同 id 的消息替换，不会重复）。 */
     const pushSnapshot = (messages: readonly Message[]) => {
       const snapshot = structuredClone(
-        applyAssistantTimestamps(woven(messages), assistantCreatedAt),
+        enrichAssistantMessages(persistVisible(messages)),
       ) as Message[];
       return emit({
         type: EventType.MESSAGES_SNAPSHOT,
@@ -2323,6 +2865,7 @@ class PostgresAgentRunner implements ConversationRunner {
           messages: snapshotMessages,
           state: latestState,
           injections: [...entry.injections],
+          persistedTranscriptMessages: [...entry.persistedTranscriptMessages],
         };
         if (order <= maxCommittedOrder) {
           pendingCaptures.length = 0;
@@ -2331,6 +2874,7 @@ class PostgresAgentRunner implements ConversationRunner {
             state: watermark.state,
             sequence: lastSequence,
             injections: watermark.injections,
+            persistedTranscriptMessages: watermark.persistedTranscriptMessages,
           };
           armCheckpointTimer();
         } else {
@@ -2357,10 +2901,15 @@ class PostgresAgentRunner implements ConversationRunner {
         async () => {
           if (entry.stopped || !canCommit()) return [];
           return (
-            await this.inbox.claim(threadId, entry.runId, { mode: "steer" })
+            await this.inbox.claim(threadId, entry.runId, {
+              mode: "steer",
+              isolateWorkerResult: true,
+            })
           ).map((claimed) => claimed.message);
         },
         (messages, anchors) => {
+          turnOriginContext.record(messages);
+          deliveryOrigins.recordBatch(undefined, messages);
           for (const message of messages)
             entry.injections.push({ message, anchors });
           if (anchorsPresent(latest, anchors)) void pushSnapshot(latest);
@@ -2377,10 +2926,29 @@ class PostgresAgentRunner implements ConversationRunner {
             delivery.status === "completed"
               ? `${WORKER_RESULT_MARKER}bgtool:${delivery.toolCallId}:done⟧\n后台只读工具「${delivery.toolName}」已完成，真实结果如下：\n${trimmed}`
               : `${WORKER_RESULT_MARKER}bgtool:${delivery.toolCallId}:failed⟧\n后台只读工具「${delivery.toolName}」执行失败：${delivery.error ?? trimmed}`;
+          const originTaskId = `bgtool:${delivery.toolCallId}`;
+          const originTaskTitle = `后台工具「${delivery.toolName}」`;
           const message = stampMessageCreatedAt({
-            id: `bgtool:${delivery.toolCallId}`,
+            id: originTaskId,
             role: "user",
             content: text,
+            metadata: {
+              ...(delivery.originMessageId
+                ? { replyToMessageId: delivery.originMessageId }
+                : {}),
+              ...(delivery.originMessageExcerpt
+                ? { replyToExcerpt: delivery.originMessageExcerpt }
+                : {}),
+              originTaskId,
+              originTaskTitle,
+              chisabotBackgroundToolResult: {
+                toolCallId: delivery.toolCallId,
+                toolName: delivery.toolName,
+                status: delivery.status,
+                originMessageId: delivery.originMessageId ?? null,
+                originMessageExcerpt: delivery.originMessageExcerpt ?? null,
+              },
+            },
           } as Message);
           const inserted = await this.inbox
             .enqueue({
@@ -2511,10 +3079,7 @@ class PostgresAgentRunner implements ConversationRunner {
           threadId,
           entry.runId,
           prepared.project(
-            applyAssistantTimestamps(
-              woven(closed ?? agent.messages),
-              assistantCreatedAt,
-            ),
+            enrichAssistantMessages(persistVisible(closed ?? agent.messages)),
           ),
           prepared.sanitize(
             entry.stopped ? structuredClone(latestState) : agent.state,
@@ -2628,10 +3193,21 @@ class PostgresAgentRunner implements ConversationRunner {
           .filter((message) => message.role === "user")
           .map((message) => message.id),
       );
-      incoming = incoming.map(
-        (message) =>
-          canonicalInbox.get(message.id) ?? stripInboxContext(message),
-      );
+      const serverOwnedWorkerTurn =
+        request.persistedInputMessages !== undefined &&
+        Boolean(
+          (input.forwardedProps as { chisabotWorker?: unknown } | undefined)
+            ?.chisabotWorker,
+        );
+      incoming = incoming.map((message) => {
+        const canonical = canonicalInbox.get(message.id);
+        if (canonical) return canonical;
+        // 服务端内部派发的后台任务保留已鉴权技能上下文（chisabotInbox），公开视图 visible 仍剥离。
+        if (serverOwnedWorkerTurn && message.id.startsWith("worker-task-")) {
+          return message;
+        }
+        return stripInboxContext(message);
+      });
       let visible = request.persistedInputMessages
         ? dropTombstoned(request.persistedInputMessages, dead)
             .filter((message) => !held.has(message.id))
@@ -2794,11 +3370,19 @@ class PostgresAgentRunner implements ConversationRunner {
           .map((message) => message.id),
       );
       // Paused supplements stay held; only newly queued messages can enter this turn.
-      const early = await this.inbox.claim(threadId, entry.runId);
+      const early = await this.inbox.claim(threadId, entry.runId, {
+        isolateWorkerResult: true,
+      });
       const execution = [...prepared.execution];
       for (const claimed of early) {
-        if (execution.some((message) => message.id === claimed.message.id))
+        const existingIdx = execution.findIndex(
+          (message) => message.id === claimed.message.id,
+        );
+        if (existingIdx >= 0) {
+          // 消息已在 POST /inbox 预落库到正式历史：原地补回服务端授权的 chisabotInbox 技能上下文，避免重复气泡。
+          execution[existingIdx] = claimed.message;
           continue;
+        }
         execution.push(claimed.message);
         newMessages.push(claimed.message);
         entry.injections.push({
@@ -2818,10 +3402,12 @@ class PostgresAgentRunner implements ConversationRunner {
       );
       lastRawStateRef = agent.state;
       latestState = structuredClone(agent.state);
+      turnOriginContext.record(prepared.visible);
+      deliveryOrigins.recordBatch(input.forwardedProps, execution);
       await this.store.snapshot(
         threadId,
         entry.runId,
-        prepared.project(woven(prepared.visible)),
+        prepared.project(persistVisible(prepared.visible)),
         prepared.sanitize(agent.state),
         snapshotSequence,
       );
@@ -2905,57 +3491,59 @@ class PostgresAgentRunner implements ConversationRunner {
                   entry.stopped || Boolean(entry.segmentInterrupted),
               },
               () =>
-                withToolAbort(segAbort.signal, () =>
-                  withSteering(steering(), () =>
-                    agent
-                      .runAgent(segmentInput, {
-                        onEvent: ({ event }) => {
-                          if (dropLate(event.type)) return;
-                          const fields = event as BaseEvent & {
-                            messageId?: string;
-                            parentMessageId?: string;
-                            toolCallId?: string;
-                          };
-                          lastEventHint = {
-                            type: event.type,
-                            ...(typeof fields.messageId === "string"
-                              ? { messageId: fields.messageId }
-                              : typeof fields.parentMessageId === "string"
-                                ? { messageId: fields.parentMessageId }
+                withTurnOriginContext(turnOriginContext, () =>
+                  withToolAbort(segAbort.signal, () =>
+                    withSteering(steering(), () =>
+                      agent
+                        .runAgent(segmentInput, {
+                          onEvent: ({ event }) => {
+                            if (dropLate(event.type)) return;
+                            const fields = event as BaseEvent & {
+                              messageId?: string;
+                              parentMessageId?: string;
+                              toolCallId?: string;
+                            };
+                            lastEventHint = {
+                              type: event.type,
+                              ...(typeof fields.messageId === "string"
+                                ? { messageId: fields.messageId }
+                                : typeof fields.parentMessageId === "string"
+                                  ? { messageId: fields.parentMessageId }
+                                  : {}),
+                              ...(typeof fields.toolCallId === "string"
+                                ? { toolCallId: fields.toolCallId }
                                 : {}),
-                            ...(typeof fields.toolCallId === "string"
-                              ? { toolCallId: fields.toolCallId }
-                              : {}),
-                          };
-                          void emit(event);
-                        },
-                        onMessagesChanged: ({ messages, state }) =>
-                          capture(messages, state, {
-                            messagesChanged: true,
-                            stateChanged: false,
-                          }),
-                        onStateChanged: ({ messages, state }) =>
-                          capture(messages, state, {
-                            messagesChanged: false,
-                            stateChanged: true,
-                          }),
-                        onRunFinalized: () => {
-                          finalized();
-                        },
-                        // @ag-ui/client would console.error the raw failure ("Agent execution
-                        // failed: …") before rethrowing it. Keep it, rethrow it below, log nothing raw.
-                        // Its runtime honours stopPropagation here although the type omits it;
-                        // conversation-redaction.test.ts fails if that ever stops being true.
-                        onRunFailed: (({ error }: { error: Error }) => {
-                          if (quietAgUiFailure(error)) return;
-                          agentFailure = error;
-                          return { stopPropagation: true };
-                        }) as unknown as AgentSubscriber["onRunFailed"],
-                      })
-                      .then((result) => {
-                        if (agentFailure) throw agentFailure;
-                        return result;
-                      }),
+                            };
+                            void emit(event);
+                          },
+                          onMessagesChanged: ({ messages, state }) =>
+                            capture(messages, state, {
+                              messagesChanged: true,
+                              stateChanged: false,
+                            }),
+                          onStateChanged: ({ messages, state }) =>
+                            capture(messages, state, {
+                              messagesChanged: false,
+                              stateChanged: true,
+                            }),
+                          onRunFinalized: () => {
+                            finalized();
+                          },
+                          // @ag-ui/client would console.error the raw failure ("Agent execution
+                          // failed: …") before rethrowing it. Keep it, rethrow it below, log nothing raw.
+                          // Its runtime honours stopPropagation here although the type omits it;
+                          // conversation-redaction.test.ts fails if that ever stops being true.
+                          onRunFailed: (({ error }: { error: Error }) => {
+                            if (quietAgUiFailure(error)) return;
+                            agentFailure = error;
+                            return { stopPropagation: true };
+                          }) as unknown as AgentSubscriber["onRunFailed"],
+                        })
+                        .then((result) => {
+                          if (agentFailure) throw agentFailure;
+                          return result;
+                        }),
+                    ),
                   ),
                 ),
             );
@@ -3041,13 +3629,15 @@ class PostgresAgentRunner implements ConversationRunner {
         // 这一段正常结束（或被用户新指令打断）了，收件箱里还有没读的：同一次运行接着开下一段，把它们读进去。
         const more =
           segment + 1 < MAX_SEGMENTS
-            ? await this.inbox.claim(threadId, entry.runId)
+            ? await this.inbox.claim(threadId, entry.runId, {
+                isolateWorkerResult: true,
+              })
             : [];
         if (!more.length) break;
-        const base = applyAssistantTimestamps(
-          woven(agent.messages),
-          assistantCreatedAt,
-        );
+        const base = enrichAssistantMessages(woven(agent.messages));
+        const claimedMessages = more.map((claimed) => claimed.message);
+        turnOriginContext.record(claimedMessages);
+        deliveryOrigins.recordBatch(undefined, claimedMessages);
         for (const claimed of more) {
           entry.injections.push({
             message: claimed.message,
@@ -3066,7 +3656,7 @@ class PostgresAgentRunner implements ConversationRunner {
           this.store.snapshot(
             threadId,
             entry.runId,
-            prepared.project(base),
+            prepared.project(persistVisible(base)),
             prepared.sanitize(agent.state),
             lastSequence,
           ),
@@ -3681,9 +4271,35 @@ class PostgresAgentRunner implements ConversationRunner {
   }
 }
 
-/** 后台任务（workers/service.ts）挂到对话接口上的那部分：列出、补充说明、停止。 */
+export type WorkerWaitingNotice = {
+  workerId: string;
+  title: string;
+  originTaskId: string;
+  originTaskTitle: string;
+  originMessageId: string | null;
+  originMessageExcerpt: string | null;
+  replyToMessageId: string | null;
+  replyToExcerpt: string | null;
+  requestId?: string;
+  kind?: string;
+  message?: string;
+};
+
+/** 后台任务（workers/service.ts）挂到对话接口上的那部分：列出、启动、补充说明、停止。 */
 export type ThreadWorkerRoutes = {
   list(threadId: string, actorId: string): Promise<unknown[]>;
+  start?(input: {
+    ownerUserId: string;
+    agentId: string;
+    parentThreadId: string;
+    title: string;
+    task: string;
+    plan?: string[];
+    originMessageId?: string | null;
+    originMessageExcerpt?: string | null;
+    dispatchKey?: string | null;
+    taskInput?: WorkerTaskInput | null;
+  }): Promise<{ id: string; title: string; status: string }>;
   steer(
     threadId: string,
     workerId: string,
@@ -3695,8 +4311,8 @@ export type ThreadWorkerRoutes = {
     threadId: string,
     workerId: string,
     actorId: string,
-    options?: { quiet?: boolean },
-  ): Promise<void>;
+    options?: { quiet?: boolean; strict?: boolean },
+  ): Promise<WorkerCancelOutcome | undefined>;
 };
 
 /** 进程内能直接问运行器的事（后台任务用）。 */
@@ -3708,6 +4324,10 @@ export type LocalRunControl = {
     threadId: string,
     message: Message,
   ): Promise<{ action: "cut" | "next-step" | "segment-cut" | "queued" }>;
+  notifyWorkerWaiting?(
+    parentThreadId: string,
+    info: WorkerWaitingNotice,
+  ): void;
 };
 
 export type LocalConversationBackend = {
@@ -3726,11 +4346,14 @@ export type LocalConversationBackend = {
   };
   /** 后台任务服务建好以后挂上来（index.ts）。 */
   setWorkers(routes: ThreadWorkerRoutes): void;
+  /** 写工具/审批阻塞期的预算旁路轻分类器（≤300ms 超时降级）。 */
+  setTriageClassifier(classifier: MidTurnTriageClassifier | undefined): void;
   handle(request: Request, actorId: string): Promise<Response | undefined>;
 };
 
 export async function createLocalConversations(
   database: Database,
+  options?: { triageClassifier?: MidTurnTriageClassifier },
 ): Promise<LocalConversationBackend> {
   const commands = createConversationCommands(database);
   await commands.ensure();
@@ -4009,6 +4632,8 @@ export async function createLocalConversations(
   };
   const runner = new PostgresAgentRunner(store, client, inbox);
   let workers: ThreadWorkerRoutes | undefined;
+  let triageClassifier: MidTurnTriageClassifier | undefined =
+    options?.triageClassifier;
 
   /**
    * Inbox reads and writes carry queued and paused message bodies: never cached by the browser or a
@@ -4390,15 +5015,80 @@ export async function createLocalConversations(
         )
           throw new LocalConversationError("Invalid selected skills", 400);
         const existing = await inbox.get(threadId, id);
-        if (existing)
+        if (existing) {
+          const hasTriageMeta =
+            existing.triageStatus !== null ||
+            existing.triageWorkerId !== null ||
+            existing.status === "delegated";
+          if (!hasTriageMeta) {
+            return Response.json({
+              queued: true,
+              status: existing.status,
+              ...(explicitMode !== undefined
+                ? { mode: existing.deliveryMode }
+                : {}),
+              ...(fullMessage ? { message: existing.message } : {}),
+            });
+          }
+          const replayTriageStatus = existing.triageStatus ?? "supplement";
+          const replayConfidence = existing.triageConfidence ?? 0.56;
+          const replayContract = resolveCommittedTriageContract({
+            messageId: id,
+            inboxStatus: existing.status,
+            triage: {
+              status: replayTriageStatus,
+              lowConfidence: replayConfidence < 0.78,
+              safeBoundaryRequired: false,
+              suggestedOverride:
+                existing.status === "delegated"
+                  ? "switch_to_revision"
+                  : replayConfidence < 0.78
+                    ? "switch_to_parallel"
+                    : null,
+            },
+            ...(existing.status === "delegated"
+              ? { steerAction: "delegated" as const }
+              : {}),
+            workerId: existing.triageWorkerId,
+            canDelegateParallel: Boolean(workers?.start),
+          });
           return Response.json({
             queued: true,
             status: existing.status,
+            messageId: id,
+            committedAction: replayContract.committedAction,
+            overrideEligible: replayContract.overrideEligible,
+            ...(replayContract.overrideAction
+              ? { overrideAction: replayContract.overrideAction }
+              : {}),
+            ...(replayContract.overrideExpiresAt !== undefined
+              ? { overrideExpiresAt: replayContract.overrideExpiresAt }
+              : {}),
+            ...(replayContract.workerId
+              ? { workerId: replayContract.workerId }
+              : {}),
             ...(explicitMode !== undefined
               ? { mode: existing.deliveryMode }
               : {}),
+            triage: {
+              status: replayTriageStatus,
+              confidence: replayConfidence,
+              lowConfidence: replayConfidence < 0.78,
+              suggestedOverride: replayContract.overrideAction ?? null,
+              committedAction: replayContract.committedAction,
+              overrideEligible: replayContract.overrideEligible,
+              ...(replayContract.overrideAction
+                ? { overrideAction: replayContract.overrideAction }
+                : {}),
+              ...(replayContract.overrideExpiresAt !== undefined
+                ? { overrideExpiresAt: replayContract.overrideExpiresAt }
+                : {}),
+              workerId: existing.triageWorkerId,
+              messageId: id,
+            },
             ...(fullMessage ? { message: existing.message } : {}),
           });
+        }
         // CB-104: a message typed after Stop is explicit intent. Idle (even with held items) → send
         // it as a fresh turn; still winding down from Stop → tell the client to wait, never park it.
         if (!runner.isActive(threadId)) return Response.json({ queued: false });
@@ -4418,8 +5108,19 @@ export async function createLocalConversations(
           [threadId, id],
         );
         if (alreadyInTranscript?.found)
-          return Response.json({ queued: true, status: "read" });
+          return Response.json({ queued: true, status: "read", messageId: id });
         const deliveryMode = explicitMode ?? "steer";
+        const activePhase = runner.inspectActivePhase(threadId);
+        const triage = await evaluateMidTurnTriage({
+          text,
+          phase: activePhase,
+          ...(triageClassifier
+            ? {
+                classifier: triageClassifier,
+                budgetMs: TRIAGE_CLASSIFIER_BUDGET_MS,
+              }
+            : {}),
+        });
         const resolvedInbox = await resolveInboxMessage(
           database,
           actorId,
@@ -4431,56 +5132,230 @@ export async function createLocalConversations(
           resolvedInbox,
           new Date().toISOString(),
         );
+        const canAutoDelegate =
+          deliveryMode !== "queue" &&
+          triage.autoDelegateParallel &&
+          typeof workers?.start === "function";
+        let inserted = false;
         try {
-          await inbox.enqueue({
+          inserted = await inbox.enqueue({
             threadId,
             ownerUserId: actorId,
             message,
             deliveryMode,
-            beforeInsert: (sql) =>
-              retainInboxAttachments(sql, { actorId, threadId }, message),
+            triageStatus: triage.status,
+            triageConfidence: triage.confidence,
+            ...(canAutoDelegate ? { initialStatus: "delegated" as const } : {}),
+            beforeInsert: async (sql) => {
+              await retainInboxAttachments(sql, { actorId, threadId }, message);
+              // 先将直插消息以正式线程对话消息持久化落库，再用独立收件箱/任务状态记录执行归属。
+              await store.appendUserMessageInTx(sql, threadId, message);
+              runner.recordPersistedUserMessage(threadId, message);
+            },
           });
         } catch (error) {
+          runner.removePersistedUserMessage(threadId, id);
           throw new LocalConversationError(
             error instanceof Error ? error.message : "Queue is full",
             429,
           );
         }
-        const saved = await inbox.get(threadId, id);
-        const status = saved?.status ?? "queued";
+        let saved = await inbox.get(threadId, id);
+        let status = saved?.status ?? (canAutoDelegate ? "delegated" : "queued");
         let steerAction:
           | "cut"
           | "next-step"
           | "segment-cut"
           | "queued"
+          | "delegated"
           | undefined;
-        const shouldSteerNow = status === "queued" && deliveryMode !== "queue";
+        let triageWorkerId: string | null = saved?.triageWorkerId ?? null;
+        const effectiveMessage = saved?.message ?? message;
+        if (canAutoDelegate && status === "delegated" && workers?.start) {
+          if (triageWorkerId && !inserted) {
+            steerAction = "delegated";
+          } else {
+            try {
+              const taskInput = extractWorkerTaskInput(effectiveMessage);
+              const started = await workers.start({
+                ownerUserId: actorId,
+                agentId: row.agent_id,
+                parentThreadId: threadId,
+                title: deriveWorkerTitleFromMessage(effectiveMessage),
+                task:
+                  text.trim() ||
+                  (taskInput?.attachments?.length
+                    ? "处理用户发来的附件任务"
+                    : "处理用户发来的任务"),
+                originMessageId: effectiveMessage.id,
+                originMessageExcerpt:
+                  extractOriginExcerptFromMessage(effectiveMessage),
+                dispatchKey: `inbox:${threadId}:${id}`,
+                taskInput,
+              });
+              triageWorkerId = started.id;
+              saved =
+                (await inbox.attachDelegatedWorker(
+                  threadId,
+                  id,
+                  actorId,
+                  started.id,
+                )) ?? saved;
+              steerAction = "delegated";
+            } catch {
+              if (inserted) {
+                saved =
+                  (await inbox.rollbackDelegation(threadId, id, actorId)) ??
+                  saved;
+                status = saved?.status ?? "queued";
+              } else {
+                saved = (await inbox.get(threadId, id)) ?? saved;
+                status = saved?.status ?? status;
+                triageWorkerId = saved?.triageWorkerId ?? triageWorkerId;
+              }
+            }
+          }
+        }
+        const shouldSteerNow =
+          inserted && status === "queued" && deliveryMode !== "queue";
         if (shouldSteerNow) {
+          // 低置信模型流式直插保留在可安全移除的队列窗口，避免立即不可逆 STEER_CUT 后纠偏按钮必返 409。
+          const holdRemovableForOverride =
+            triage.phase === "model_streaming" &&
+            triage.lowConfidence &&
+            typeof workers?.start === "function";
           const steered = await runner.steerActive(
             threadId,
-            saved?.message ?? message,
+            effectiveMessage,
+            holdRemovableForOverride ? { mode: "queue" } : undefined,
           );
           steerAction = steered.action;
         }
+        const contract = resolveCommittedTriageContract({
+          messageId: id,
+          inboxStatus: status,
+          triage,
+          steerAction,
+          workerId: triageWorkerId,
+          canDelegateParallel: typeof workers?.start === "function",
+          removableInActiveQueue:
+            steerAction === "queued" || steerAction === "next-step",
+        });
         return Response.json({
           queued: true,
           status,
+          messageId: id,
+          committedAction: contract.committedAction,
+          overrideEligible: contract.overrideEligible,
+          ...(contract.overrideAction
+            ? { overrideAction: contract.overrideAction }
+            : {}),
+          ...(contract.overrideExpiresAt !== undefined
+            ? { overrideExpiresAt: contract.overrideExpiresAt }
+            : {}),
+          ...(contract.workerId ? { workerId: contract.workerId } : {}),
           ...(explicitMode !== undefined || steerAction !== undefined
             ? { mode: deliveryMode }
             : {}),
           ...(steerAction ? { steerAction } : {}),
-          ...(fullMessage ? { message: saved?.message ?? message } : {}),
+          triage: {
+            status: triage.status,
+            confidence: triage.confidence,
+            lowConfidence: triage.lowConfidence,
+            suggestedOverride: contract.overrideAction ?? null,
+            phase: triage.phase,
+            safeBoundaryRequired: triage.safeBoundaryRequired,
+            committedAction: contract.committedAction,
+            overrideEligible: contract.overrideEligible,
+            ...(contract.overrideAction
+              ? { overrideAction: contract.overrideAction }
+              : {}),
+            ...(contract.overrideExpiresAt !== undefined
+              ? { overrideExpiresAt: contract.overrideExpiresAt }
+              : {}),
+            workerId: triageWorkerId,
+            messageId: id,
+          },
+          ...(fullMessage ? { message: effectiveMessage } : {}),
         });
       }
       if (operation === "inbox" && request.method === "PATCH") {
         const body = (await request.json()) as {
           id?: unknown;
           action?: unknown;
+          override?: unknown;
           text?: unknown;
         };
         const id = typeof body.id === "string" ? body.id.trim() : "";
         if (!id || id.length > 128)
           throw new LocalConversationError("Message id is required", 400);
+        const triageOverride: TriageOverrideAction | null =
+          body.action === "switch_to_parallel" ||
+          body.action === "switch_to_revision"
+            ? body.action
+            : body.action === "triage_override" &&
+                (body.override === "switch_to_parallel" ||
+                  body.override === "switch_to_revision")
+              ? body.override
+              : null;
+        if (triageOverride) {
+          try {
+            const outcome = await executeTriageOverride(
+              {
+                inbox,
+                runner,
+                ...(workers?.start
+                  ? {
+                      workers: {
+                        start: workers.start.bind(workers),
+                        cancel: workers.cancel.bind(workers),
+                      },
+                    }
+                  : {}),
+              },
+              {
+                threadId,
+                actorId,
+                agentId: row.agent_id,
+                messageId: id,
+                override: triageOverride,
+              },
+            );
+            return Response.json({
+              ok: true,
+              override: outcome.override,
+              committedAction: outcome.committedAction,
+              overrideEligible: false,
+              messageId: id,
+              item: outcome.item,
+              triage: {
+                status: outcome.triageStatus,
+                confidence: outcome.triageConfidence,
+                lowConfidence: false,
+                suggestedOverride: null,
+                committedAction: outcome.committedAction,
+                overrideEligible: false,
+                workerId: outcome.workerId ?? null,
+                messageId: id,
+              },
+              ...(outcome.workerId !== undefined
+                ? { workerId: outcome.workerId }
+                : {}),
+              ...(outcome.workerTitle
+                ? { workerTitle: outcome.workerTitle }
+                : {}),
+              ...(outcome.steerAction
+                ? { steerAction: outcome.steerAction }
+                : {}),
+              ...(outcome.alreadyApplied ? { alreadyApplied: true } : {}),
+            });
+          } catch (error) {
+            if (error instanceof TriageOverrideError) {
+              throw new LocalConversationError(error.message, error.status);
+            }
+            throw error;
+          }
+        }
         if (body.action === "remove") {
           const removedFromActive = await runner.updateActiveQueueItem(
             threadId,
@@ -4492,6 +5367,10 @@ export async function createLocalConversations(
           const withdrawn = await inbox.withdrawPending(threadId, id, actorId, {
             allowRead: removedFromActive.updated,
           });
+          if (withdrawn) {
+            runner.removePersistedUserMessage(threadId, id);
+            await store.removePersistedUserMessage(threadId, id).catch(() => {});
+          }
           return Response.json({ ok: withdrawn, withdrawn });
         }
         if (body.action === "edit") {
@@ -4549,6 +5428,10 @@ export async function createLocalConversations(
                 "Queue item is no longer pending",
                 409,
               );
+            runner.recordPersistedUserMessage(threadId, updated.message);
+            await store
+              .updatePersistedUserMessage(threadId, updated.message)
+              .catch(() => {});
             return Response.json({ ok: true, item: updated });
           }
           const updated = await inbox.updatePending(threadId, id, actorId, {
@@ -4559,6 +5442,10 @@ export async function createLocalConversations(
               "Queue item is no longer pending",
               409,
             );
+          runner.recordPersistedUserMessage(threadId, updated.message);
+          await store
+            .updatePersistedUserMessage(threadId, updated.message)
+            .catch(() => {});
           await runner.updateActiveQueueItem(threadId, {
             itemId: id,
             action: { kind: "edit", text: nextText },
@@ -4593,11 +5480,14 @@ export async function createLocalConversations(
           itemId: id,
           action: { kind: "remove" },
         });
-        return Response.json({
-          withdrawn: await inbox.withdrawPending(threadId, id, actorId, {
-            allowRead: removedFromActive.updated,
-          }),
+        const withdrawn = await inbox.withdrawPending(threadId, id, actorId, {
+          allowRead: removedFromActive.updated,
         });
+        if (withdrawn) {
+          runner.removePersistedUserMessage(threadId, id);
+          await store.removePersistedUserMessage(threadId, id).catch(() => {});
+        }
+        return Response.json({ withdrawn });
       }
       if (operation === "workers" && request.method === "POST") {
         if (!workers)
@@ -4736,6 +5626,8 @@ export async function createLocalConversations(
     observe: (threadId, listener) => runner.observe(threadId, listener),
     stop: (request) => runner.stop(request),
     steerActive: (threadId, message) => runner.steerActive(threadId, message),
+    notifyWorkerWaiting: (parentThreadId, info) =>
+      runner.notifyWorkerWaiting(parentThreadId, info),
   };
   return {
     commands,
@@ -4751,6 +5643,9 @@ export async function createLocalConversations(
     },
     setWorkers: (routes) => {
       workers = routes;
+    },
+    setTriageClassifier: (classifier) => {
+      triageClassifier = classifier;
     },
     handle,
   };

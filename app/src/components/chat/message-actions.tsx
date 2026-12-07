@@ -13,10 +13,10 @@ import {
   useRef,
   useState,
 } from "react";
-import { useElementSync } from "@/hooks";
+import { useElementSync, useExternalConnection } from "@/hooks";
 import { useSpeechPlayback } from "@/hooks/use-speech-playback";
 import { useAsyncAction } from "@/components/ui/async-action";
-import { Button, StatusGlyph } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
 import {
@@ -24,10 +24,12 @@ import {
   stripMarkdownForSpeech,
   truncateForSpeech,
 } from "@/lib/audio/speech";
+import { objectConnectionKey } from "@/lib/connection-key";
 import {
   type EditableAttachment,
   useMessageActions,
 } from "@/lib/conversations/regenerate";
+import { cn } from "@/lib/utils";
 
 /**
  * 消息下面的「重新生成」「编辑」和原地编辑框（DESIGN.md §67，CB-042）。频道聊天用。
@@ -38,7 +40,7 @@ import {
 
 const FAILED = (error: Error) => error.message || "没能重发，稍后再试。";
 
-/** 一个淡色小胶囊动作；`run` 返回 Promise 时走状态机。 */
+/** 一个无框轻操作钮；固定 14px 图标槽原位变形，文字按自然宽渲染，失败一律走 errorToast。 */
 function PillAction({
   icon,
   label,
@@ -62,41 +64,28 @@ function PillAction({
     { errorToast: FAILED },
   );
   const state = action.state;
+  const isPending = state === "pending";
   return (
     <button
-      aria-label={state === "pending" ? pending : label}
+      aria-label={isPending ? pending : label}
       aria-hidden={held || undefined}
       className="chat-msg-action"
       data-btn-state={state}
       data-held={held || undefined}
       data-testid={held ? undefined : testId}
-      disabled={held || state === "pending"}
+      disabled={held || isPending}
       tabIndex={held ? -1 : undefined}
       onClick={() => void action.run()}
       type="button"
     >
-      <span className="btn-stack" data-state={state}>
-        <span className="btn-face" data-face="idle">
-          {icon}
-        </span>
-        <span className="btn-face" data-face="status">
-          <StatusGlyph />
-        </span>
+      <span aria-hidden="true" className="icon-slot-14">
+        {isPending ? (
+          <IconLoader2 className="size-3.5 motion-safe:animate-spin" />
+        ) : (
+          icon
+        )}
       </span>
-      {/* Visual stack only — accessible name is the single live aria-label on the button. */}
-      <span aria-hidden="true" className="btn-labels">
-        {(["idle", "pending", "error"] as const).map((key) => (
-          <span
-            data-for={key}
-            key={key}
-            style={{
-              opacity: (state === "success" ? "idle" : state) === key ? 1 : 0,
-            }}
-          >
-            {{ idle: label, pending, error: "失败" }[key]}
-          </span>
-        ))}
-      </span>
+      <span>{isPending ? pending : label}</span>
     </button>
   );
 }
@@ -121,34 +110,50 @@ export function RegenerateAction() {
 export function SpeakAction({
   messageId,
   text,
+  onActiveChange,
 }: {
   messageId: string;
   text: string;
+  /** 朗读加载或播放活跃态变化回调，用于页脚操作行打标 `data-pinned="true"` 常显。 */
+  onActiveChange?: ((active: boolean) => void) | undefined;
 }) {
   const playback = useSpeechPlayback({
     onError: (message) => toast.error(message),
   });
+  const isLoading = playback.status === "loading";
+  const isPlaying = playback.status === "playing";
+  const isActive = isLoading || isPlaying;
+  const activeChangeRef = useRef(onActiveChange);
+  activeChangeRef.current = onActiveChange;
+  useExternalConnection(
+    onActiveChange
+      ? `${messageId}:${isActive ? 1 : 0}:${objectConnectionKey(onActiveChange)}`
+      : false,
+    () => {
+      activeChangeRef.current?.(isActive);
+      return () => {
+        activeChangeRef.current?.(false);
+      };
+    },
+  );
   const readableText = truncateForSpeech(
     stripMarkdownForSpeech(text),
     MAX_SPEECH_TTS_CHARS,
   );
   if (!readableText) return null;
 
-  const isLoading = playback.status === "loading";
-  const isPlaying = playback.status === "playing";
-  const isActive = isLoading || isPlaying;
-  const visualState = isLoading ? "loading" : isPlaying ? "playing" : "idle";
   const ariaLabel = isLoading
     ? "取消语音合成"
     : isPlaying
       ? "停止朗读"
       : "朗读回答";
+  const label = isLoading ? "合成中…" : isPlaying ? "停止" : "朗读";
 
   return (
     <button
       aria-label={ariaLabel}
       aria-pressed={isActive}
-      className="chat-msg-action"
+      className={cn("chat-msg-action", isActive && "is-active")}
       data-active={isActive || undefined}
       data-speech-state={playback.status}
       data-testid="msg-speak"
@@ -162,29 +167,16 @@ export function SpeakAction({
       title={playback.error ?? ariaLabel}
       type="button"
     >
-      <span className="btn-stack" data-state={isActive ? "pending" : "idle"}>
-        <span className="btn-face" data-face="idle">
+      <span aria-hidden="true" className="icon-slot-14">
+        {isLoading ? (
+          <IconLoader2 className="size-3.5 motion-safe:animate-spin" />
+        ) : isPlaying ? (
+          <IconPlayerStop className="size-3.5" />
+        ) : (
           <IconVolume className="size-3.5" />
-        </span>
-        <span className="btn-face" data-face="status">
-          {isLoading ? (
-            <IconLoader2 className="size-3.5 motion-safe:animate-spin" />
-          ) : (
-            <IconPlayerStop className="size-3.5" />
-          )}
-        </span>
+        )}
       </span>
-      <span aria-hidden="true" className="btn-labels">
-        {(["idle", "loading", "playing"] as const).map((key) => (
-          <span
-            data-for={key}
-            key={key}
-            style={{ opacity: visualState === key ? 1 : 0 }}
-          >
-            {{ idle: "朗读", loading: "合成中…", playing: "停止" }[key]}
-          </span>
-        ))}
-      </span>
+      <span>{label}</span>
     </button>
   );
 }
@@ -207,7 +199,9 @@ export function EditAction({ onEdit }: { onEdit: () => void }) {
       tabIndex={held ? -1 : undefined}
       type="button"
     >
-      <IconPencil className="size-3.5" />
+      <span aria-hidden="true" className="icon-slot-14">
+        <IconPencil className="size-3.5" />
+      </span>
       <span>{"编辑"}</span>
     </button>
   );

@@ -21,6 +21,11 @@ export type ApprovalInboxData = {
     id: string;
     status: string;
     createdAt: string;
+    /** 后台并行任务触发审批时的来源归属（供 DecisionCard `.decision-origin-row` 展示）。 */
+    originTaskId?: string | null;
+    originTaskTitle?: string | null;
+    replyToMessageId?: string | null;
+    replyToExcerpt?: string | null;
     action: {
       botId: string;
       toolRef: string;
@@ -65,6 +70,11 @@ export type ApprovalInboxData = {
     fields?: import("../../../shared/user-form").UserFormField[] | null;
     /** CB-147：超时终态——过期问题不可答，UI 呈「已过期」。 */
     expiresAt?: string | null;
+    /** 后台并行任务触发提问时的来源归属（供 DecisionCard `.decision-origin-row` 展示）。 */
+    originTaskId?: string | null;
+    originTaskTitle?: string | null;
+    replyToMessageId?: string | null;
+    replyToExcerpt?: string | null;
   }[];
 };
 export const APPROVALS_ACTIVE_POLL_MS = 10_000;

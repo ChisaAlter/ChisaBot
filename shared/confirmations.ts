@@ -60,6 +60,11 @@ export type ConfirmRequestView = {
   status: ConfirmStatus;
   /** 后台任务里产生的审批：worker id（threadId 形如 worker-<id> 时派生）。 */
   workerId?: string;
+  /** 后台任务来源归属（持久化到读取模型，供前端确认卡片直接渲染 .decision-origin-row）。 */
+  originTaskId?: string | null;
+  originTaskTitle?: string | null;
+  replyToMessageId?: string | null;
+  replyToExcerpt?: string | null;
   /** 在哪里决定的：网页卡片、电脑上的弹窗、或按偏好自动通过。 */
   decidedVia: "web" | "device" | "preference" | null;
   createdAt: string;

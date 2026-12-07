@@ -297,7 +297,7 @@ export function MagpieInstallCard({
         {view.kind === "ready" ? (
           <dl className="magpie-install-facts">
             {SOURCE_FACTS.map((fact) => (
-              <div key={fact.title}>
+              <div data-surface="inset" key={fact.title}>
                 <dt>
                   {fact.title === "校验" ? (
                     <IconShieldCheck aria-hidden className="size-4" />
@@ -347,7 +347,7 @@ export function MagpieInstallCard({
         ) : null}
 
         {view.kind === "no-updater" ? (
-          <div className="sysupd-cmd">
+          <div className="sysupd-cmd" data-surface="inset">
             <code className="sysupd-mono">{view.command}</code>
             <CopyButton size="sm" value={view.command} variant="outline" />
           </div>

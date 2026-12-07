@@ -8,8 +8,6 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { useState } from "react";
-import { ConversationScopeProvider } from "@/lib/chat/conversation-scope";
-import { QueuedMessages } from "../src/components/chat/queued-messages";
 import {
   hideHeldSupplements,
   shouldStopOnEscape,
@@ -19,6 +17,7 @@ import {
   markRead,
   queuedFor,
   queueMessage,
+  sendPausedMessage,
   takeQueued,
   useReadMark,
 } from "../src/lib/conversations/thread-inbox";
@@ -154,7 +153,7 @@ test("a follow-up the stopped turn read loses 「已读取」 once it is held, a
   expect(takeQueued(threadId)).toEqual([]);
 });
 
-test("「全部发送」 sends every held item in order", async () => {
+test("sendPausedMessage dispatches held items in order without legacy queue slot", async () => {
   const threadId = crypto.randomUUID();
   act(() =>
     applyInboxState(threadId, {
@@ -190,43 +189,12 @@ test("「全部发送」 sends every held item in order", async () => {
   };
   window.addEventListener("chisabot-send-paused", onSend);
   try {
-    const view = render(
-      <ConversationScopeProvider agentId="bot" threadId={threadId}>
-        <QueuedMessages />
-      </ConversationScopeProvider>,
-    );
-    const button = view.getByTestId("queued-send-all");
-    expect(button.textContent).toBe("全部发送");
-    fireEvent.click(button);
-    await waitFor(() => expect(sent).toEqual(["h1", "h2"]));
+    await sendPausedMessage(threadId, "h1");
+    await sendPausedMessage(threadId, "h2");
+    expect(sent).toEqual(["h1", "h2"]);
   } finally {
     window.removeEventListener("chisabot-send-paused", onSend);
   }
-});
-
-test("a single held item has no 「全部发送」", () => {
-  const threadId = crypto.randomUUID();
-  act(() =>
-    applyInboxState(threadId, {
-      running: false,
-      paused: true,
-      items: [
-        {
-          id: "only",
-          status: "paused",
-          kind: "message",
-          message: { content: "only" },
-        },
-      ],
-    }),
-  );
-  const view = render(
-    <ConversationScopeProvider agentId="bot" threadId={threadId}>
-      <QueuedMessages />
-    </ConversationScopeProvider>,
-  );
-  expect(view.queryByTestId("queued-send-all")).toBeNull();
-  expect(view.getByText("发送这条")).toBeTruthy();
 });
 
 test("rich inbox admission and failed retry keep attachment parts and selected skills", async () => {
@@ -252,16 +220,19 @@ test("rich inbox admission and failed retry keep attachment parts and selected s
   expect(
     await queueMessage(threadId, { message, skillIds: ["review-plan"] }),
   ).toBe("failed");
-  const view = render(
-    <ConversationScopeProvider agentId="bot" threadId={threadId}>
-      <QueuedMessages />
-    </ConversationScopeProvider>,
-  );
+  const failed = queuedFor(threadId)[0]!;
+  expect(failed.status).toBe("failed");
+  expect(failed.message).toEqual(message);
+  expect(failed.skillIds).toEqual(["review-plan"]);
   expect(
-    view.getByRole("link", { name: "计划.txt" }).getAttribute("href"),
-  ).toBe("/api/attachments/queued-file");
-  fireEvent.click(view.getByText("重试"));
-  await waitFor(() => expect(queuedFor(threadId)[0]?.status).toBe("queued"));
+    await queueMessage(
+      threadId,
+      { message: failed.message!, skillIds: failed.skillIds },
+      failed.id,
+      { mode: "steer" },
+    ),
+  ).toBe("queued");
+  expect(queuedFor(threadId)[0]?.status).toBe("queued");
   expect(posted).toEqual(
     [1, 2].map(() => ({
       id: message.id,
@@ -302,14 +273,8 @@ test("a fresh browser restores attachment-only and skill payloads as paused with
   expect(queuedFor(threadId)).toHaveLength(1);
   expect(queuedFor(threadId)[0]?.message).toEqual(message);
   expect(queuedFor(threadId)[0]?.skillIds).toEqual(["summarize"]);
+  expect(queuedFor(threadId)[0]?.status).toBe("paused");
   expect(takeQueued(threadId)).toEqual([]);
-  const view = render(
-    <ConversationScopeProvider agentId="bot" threadId={threadId}>
-      <QueuedMessages />
-    </ConversationScopeProvider>,
-  );
-  expect(view.getByRole("link", { name: "保留.txt" })).toBeTruthy();
-  expect(view.getByText("发送这条")).toBeTruthy();
 });
 
 test("Esc does not stop while the IME is processing the key (keyCode 229)", () => {

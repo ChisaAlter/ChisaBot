@@ -2,12 +2,12 @@ import { IconAlarm } from "@tabler/icons-react";
 import { Link } from "@tanstack/react-router";
 import { memo } from "react";
 import { z } from "zod";
+import "@/components/chat/turn-timeline.css";
 import { useRenderTool } from "@/lib/chat/renderers";
 import { type CardCheck, registerCardCheck } from "./tool-renderers";
 
 /**
- * `schedule_create` 的确认卡（DESIGN.md §55）。RENDER ONLY：工具在服务器上执行，这里只把结果画成一张小卡：
- * ⏰ 名字 · 什么时候 · 下次 ·「管理」。被拒绝（时间过了、太密）就不画，机器人会用文字说明。
+ * `schedule_create` 确认内容卡（收口至 `min(100%, 560px)` 单层 `16px` `data-surface="bubble"`）。
  */
 const parameters = z.object({ title: z.string().optional() }).passthrough();
 
@@ -24,7 +24,6 @@ type Created = {
 };
 
 function parse(result: unknown): Created | null {
-  // 服务器工具的结果有时被再包一层 JSON 字符串（"\"{…}\""），最多拆两层（同 worker-tool）。
   let value: unknown = result;
   for (let depth = 0; depth < 3 && typeof value === "string"; depth++) {
     try {
@@ -42,7 +41,7 @@ function parse(result: unknown): Created | null {
     : null;
 }
 
-/** schedule_create 完成后画不画卡片：建成了才画；被拒绝 / 报错时 ScheduleCard 返回 null（同一个 parse）。 */
+/** schedule_create 完成后画不画卡片：建成了才画；被拒绝 / 报错时 ScheduleCard 返回 null。 */
 export const scheduleDrawsCard: CardCheck = registerCardCheck(
   ["schedule_create"],
   ({ result }) => parse(result) !== null,
@@ -76,17 +75,23 @@ const ScheduleCard = memo(function ScheduleCard({
   const s = result?.schedule;
   return (
     <div
-      className="schedule-card"
-      data-surface="bubble"
+      className="schedule-card schedule-card-v2"
       data-state={pending ? "pending" : "done"}
+      data-surface="bubble"
       data-testid="schedule-card"
     >
-      <span className="schedule-card-ico">
-        <IconAlarm className="size-5" />
+      <span
+        aria-hidden="true"
+        className="decision-icon"
+        data-tone={pending ? "default" : "accent"}
+      >
+        <IconAlarm className="size-4" />
       </span>
       <div className="min-w-0 flex-1">
-        <div className="schedule-card-t">{s?.title || title || "定时任务"}</div>
-        <div className="schedule-card-s">
+        <div className="schedule-card-t truncate text-sm font-semibold text-[var(--ink-1)]">
+          {s?.title || title || "定时任务"}
+        </div>
+        <div className="schedule-card-s truncate text-xs text-[var(--ink-3)]">
           {pending
             ? "正在设置…"
             : s?.kind === "once"
@@ -95,7 +100,10 @@ const ScheduleCard = memo(function ScheduleCard({
         </div>
       </div>
       {!pending ? (
-        <Link className="schedule-card-a" to="/settings/schedules">
+        <Link
+          className="schedule-card-a shrink-0 rounded-lg border border-[var(--control-border)] bg-[var(--control-bg)] px-2.5 py-1 text-xs font-medium text-[var(--ink-1)] transition-colors hover:border-[var(--line-strong)] focus-visible:outline-2 focus-visible:outline-[var(--focus-line)] focus-visible:outline-offset-2"
+          to="/settings/schedules"
+        >
           {"管理"}
         </Link>
       ) : null}

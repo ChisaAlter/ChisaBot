@@ -14,6 +14,12 @@ export type VisibleChatItem =
       role: "user" | "assistant";
       text: string;
       createdAt?: string | undefined;
+      replyToMessageId?: string | undefined;
+      replyToExcerpt?: string | undefined;
+      originTaskId?: string | undefined;
+      originTaskTitle?: string | undefined;
+      /** 服务端结构化下发的版本化交互区块信封列表（经 `isInteractionBlockSpec` 校验后渲染）。 */
+      interactionBlocks?: readonly unknown[] | undefined;
     }
   | { kind: "reasoning"; id: string; text: string }
   | {
@@ -57,7 +63,8 @@ export type SentAttachment = {
   attachmentId: string;
   url: string;
   filename?: string;
-  modality: "image" | "document";
+  modality: "image" | "audio" | "video" | "document";
+  mimeType?: string;
   /** 图片的像素宽高（part 的 metadata，DESIGN.md §83.2）；没有就画的时候不留框。 */
   width?: number;
   height?: number;
@@ -282,11 +289,18 @@ function readUrlSource(part: { type: string }): {
 export function attachmentModality(
   declaredType: string,
   mimeType?: string,
-): "image" | "document" {
+): "image" | "audio" | "video" | "document" {
   if (mimeType === undefined) {
-    return declaredType === "image" ? "image" : "document";
+    if (declaredType === "image") return "image";
+    if (declaredType === "audio") return "audio";
+    if (declaredType === "video") return "video";
+    return "document";
   }
-  return classifyAttachment(mimeType) === "image" ? "image" : "document";
+  if (classifyAttachment(mimeType) === "image") return "image";
+  const normalized = mimeType.toLowerCase().split(";")[0]?.trim() ?? "";
+  if (normalized.startsWith("audio/")) return "audio";
+  if (normalized.startsWith("video/")) return "video";
+  return "document";
 }
 
 /**
@@ -398,6 +412,45 @@ export function visibleReasoningText(raw: unknown): string {
   return cleaned;
 }
 
+function readMessageReplyMetadata(message: Readonly<Message>): {
+  replyToMessageId?: string;
+  replyToExcerpt?: string;
+  originTaskId?: string;
+  originTaskTitle?: string;
+} {
+  const raw = (message as { metadata?: unknown }).metadata;
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return {};
+  const record = raw as Record<string, unknown>;
+  const replyToMessageId =
+    typeof record.replyToMessageId === "string" && record.replyToMessageId.trim()
+      ? record.replyToMessageId.trim()
+      : typeof record.originMessageId === "string" &&
+          record.originMessageId.trim()
+        ? record.originMessageId.trim()
+        : undefined;
+  const replyToExcerpt =
+    typeof record.replyToExcerpt === "string" && record.replyToExcerpt.trim()
+      ? record.replyToExcerpt.trim()
+      : typeof record.originMessageExcerpt === "string" &&
+          record.originMessageExcerpt.trim()
+        ? record.originMessageExcerpt.trim()
+        : undefined;
+  const originTaskId =
+    typeof record.originTaskId === "string" && record.originTaskId.trim()
+      ? record.originTaskId.trim()
+      : undefined;
+  const originTaskTitle =
+    typeof record.originTaskTitle === "string" && record.originTaskTitle.trim()
+      ? record.originTaskTitle.trim()
+      : undefined;
+  return {
+    ...(replyToMessageId ? { replyToMessageId } : {}),
+    ...(replyToExcerpt ? { replyToExcerpt } : {}),
+    ...(originTaskId ? { originTaskId } : {}),
+    ...(originTaskTitle ? { originTaskTitle } : {}),
+  };
+}
+
 function isToolResult(
   message: Readonly<Message>,
 ): message is Readonly<Message> & ToolResultMessage {
@@ -426,6 +479,17 @@ export function toVisibleChatItems(
     if (message.role === "assistant") {
       const items: VisibleChatItem[] = [];
       const createdAt = readMessageCreatedAt(message);
+      const replyMeta = readMessageReplyMetadata(message);
+      const rawBlocks = (
+        message as { metadata?: { interactionBlocks?: unknown } }
+      ).metadata?.interactionBlocks;
+      const interactionBlocks =
+        Array.isArray(rawBlocks) && rawBlocks.length > 0
+          ? (rawBlocks as readonly unknown[])
+          : undefined;
+      const hasText =
+        typeof message.content === "string" &&
+        message.content.trim().length > 0;
       /*
        * `typeof`, NOT TRUTHINESS, and for the same reason the user branch below checks its own
        * content: a live turn is whatever the run produced, not whatever the type says. `[]` and
@@ -433,14 +497,17 @@ export function toVisibleChatItems(
        * to the markdown renderer, which reads a string and throws on anything else — one flatMap
        * away from the throw the user branch was already defended against, and with the same cost:
        * the transcript renders this, so the exception unmounts the channel.
+       * 过滤纯空白 assistant 文本（仅含空格/换行），但保留携带结构化 `interactionBlocks` 的消息。
        */
-      if (typeof message.content === "string" && message.content) {
+      if (hasText || interactionBlocks) {
         items.push({
           kind: "text",
           id: message.id,
           role: "assistant",
-          text: message.content,
+          text: typeof message.content === "string" ? message.content : "",
           ...(createdAt ? { createdAt } : {}),
+          ...replyMeta,
+          ...(interactionBlocks ? { interactionBlocks } : {}),
         });
       }
       // A `toolCalls` that is not a list is not iterable, and `for...of` reports that by throwing.
@@ -586,26 +653,7 @@ export function toVisibleChatItems(
         ...(metadata.width && metadata.height
           ? { width: metadata.width, height: metadata.height }
           : {}),
-        /*
-         * `source.mimeType` IS ALWAYS ABSENT HERE, AND THAT IS NO LONGER THE PROBLEM IT WAS.
-         *
-         * A sent message's part is built by `toAttachmentPart` in `channel-chat.tsx`, which writes
-         * `source: { type: "url", value }` and carries no `mimeType` — so this call always falls
-         * through to `part.type`. What changed is what `part.type` MEANS: that function now derives
-         * it with this same `attachmentModality`, off the `mimeType` the server sniffed from the
-         * bytes, instead of casting the browser's claim. The stored `type` is the corroborated
-         * answer, so falling back to it is right rather than merely tolerable.
-         *
-         * The call keeps both arguments anyway. It costs nothing, it is the same rule the parked
-         * tiles apply, and if a stored part ever does carry a `mimeType` — see the paragraph below,
-         * which is the obvious way to fix history — this reads it without another change here.
-         *
-         * WHAT IS STILL WRONG IS HISTORY, AND ONLY HISTORY. A thread stored before that change kept
-         * whatever the browser claimed, and no amount of client work will correct a row that is
-         * already written. Putting it right means whoever serves a stored thread to the browser
-         * supplying the type the attachment row already holds — a server change, written down here
-         * rather than quietly half-done.
-         */
+        ...(source.mimeType ? { mimeType: source.mimeType } : {}),
         modality: attachmentModality(part.type, source.mimeType),
       });
     });

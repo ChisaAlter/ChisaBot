@@ -1,5 +1,12 @@
 import type { Message } from "@ag-ui/core";
 import { useCallback, useSyncExternalStore } from "react";
+import {
+  isMidTurnTriageStatus,
+  isTriageOverrideAction,
+  type MidTurnTriageInfo,
+  type MidTurnTriageStatus,
+  type TriageOverrideAction,
+} from "../../../../shared/interaction-protocol";
 import { draftFilesAccepted, draftFilesSubmitting } from "../chat/ui-memory";
 import { type ClientOptions, tryClient } from "../client";
 
@@ -30,7 +37,12 @@ export function inboxMessageText(message: { content?: unknown }): string {
  * 运行结束时还在排队的（入队和结束撞上了），由客户端按普通消息发出去，不会丢。
  */
 export type QueuedStatus = "sending" | "queued" | "paused" | "failed";
-export type QueuedSteerAction = "cut" | "next-step" | "segment-cut" | "queued";
+export type QueuedSteerAction =
+  | "cut"
+  | "next-step"
+  | "segment-cut"
+  | "queued"
+  | "delegated";
 export type QueuedMessage = {
   id: string;
   text: string;
@@ -77,11 +89,192 @@ function rememberOwn(id: string) {
 }
 
 const queues = new Map<string, QueuedMessage[]>();
+/** 收件箱恢复出的非终态分诊 / 纠偏元数据（按 threadId -> messageId 叠加到正式历史气泡，绝不凭空拼装 delegated 气泡）。 */
+const restoredTriage = new Map<string, ReadonlyMap<string, RestoredInboxTriage>>();
 /** 刚被读进去的消息 id → 读到的时间（「已读取」标记几秒后淡出）。 */
 const readAt = new Map<string, number>();
 const readMarkListeners = new Map<string, Set<() => void>>();
 const listeners = new Set<() => void>();
 const EMPTY: QueuedMessage[] = [];
+const EMPTY_TRIAGE_MAP: ReadonlyMap<string, RestoredInboxTriage> = new Map();
+
+export type CommittedTriageAction =
+  | "steer_cut"
+  | "safe_boundary_revision"
+  | "delegated_parallel"
+  | "supplement"
+  | "cancelled";
+
+export type InboxTriagePayload = {
+  status?: unknown;
+  committedAction?: unknown;
+  confidence?: unknown;
+  lowConfidence?: unknown;
+  overrideEligible?: unknown;
+  overrideAction?: unknown;
+  suggestedOverride?: unknown;
+  overrideExpiresAt?: unknown;
+  safeBoundaryRequired?: unknown;
+  workerId?: unknown;
+  workerTitle?: unknown;
+  messageId?: unknown;
+  reason?: unknown;
+};
+
+export type RestoredInboxTriage = MidTurnTriageInfo & {
+  committedAction?: CommittedTriageAction;
+  overrideExpiresAt?: number;
+};
+
+const COMMITTED_TRIAGE_ACTIONS = new Set<string>([
+  "steer_cut",
+  "safe_boundary_revision",
+  "delegated_parallel",
+  "supplement",
+  "cancelled",
+]);
+
+export function isCommittedTriageAction(
+  value: unknown,
+): value is CommittedTriageAction {
+  return typeof value === "string" && COMMITTED_TRIAGE_ACTIONS.has(value);
+}
+
+function parseOverrideExpiresAt(value: unknown): number | undefined {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string" && value.trim()) {
+    const parsed = Date.parse(value);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return undefined;
+}
+
+export function triageLabelForCommittedAction(
+  committedAction: CommittedTriageAction,
+  taskTitle?: string,
+): string {
+  switch (committedAction) {
+    case "steer_cut":
+      return "已切入当前回复 · 修订当前任务";
+    case "safe_boundary_revision":
+      return "已切入当前步骤边界 · 修订当前任务";
+    case "delegated_parallel":
+      return taskTitle
+        ? `已派发后台并行任务「${taskTitle}」`
+        : "已派发独立后台任务并行推进";
+    case "supplement":
+      return "已补充至当前对话";
+    case "cancelled":
+      return "已取消";
+  }
+}
+
+function statusForCommittedAction(
+  committedAction: CommittedTriageAction,
+): MidTurnTriageStatus {
+  switch (committedAction) {
+    case "steer_cut":
+    case "safe_boundary_revision":
+      return "revision";
+    case "delegated_parallel":
+      return "parallel";
+    case "supplement":
+      return "supplement";
+    case "cancelled":
+      return "cancelled";
+  }
+}
+
+/**
+ * 统一规范化服务端 `POST /inbox`、`PATCH /inbox` 与 `GET /inbox` 返回的分诊元数据：
+ * - 文案与状态严格按 `committedAction` 映射（绝不把 `delegated_parallel` 误标为步骤边界修订）；
+ * - 纠偏胶囊严格受 `overrideEligible === true` 且未过期门控。
+ */
+export function normalizeInboxTriage(
+  messageId: string,
+  payload?: InboxTriagePayload | null,
+  fallback?: {
+    status?: string;
+    steerAction?: string;
+    workerId?: string;
+    workerTitle?: string;
+    now?: number;
+  },
+): RestoredInboxTriage | null {
+  const now = fallback?.now ?? Date.now();
+  const committedAction = isCommittedTriageAction(payload?.committedAction)
+    ? payload.committedAction
+    : undefined;
+  const rawTaskId =
+    typeof payload?.workerId === "string" && payload.workerId.trim()
+      ? payload.workerId.trim()
+      : fallback?.workerId?.trim() || undefined;
+  const rawTaskTitle =
+    typeof payload?.workerTitle === "string" && payload.workerTitle.trim()
+      ? payload.workerTitle.trim()
+      : fallback?.workerTitle?.trim() || undefined;
+
+  let triageStatus: MidTurnTriageStatus | undefined;
+  if (committedAction) {
+    triageStatus = statusForCommittedAction(committedAction);
+  } else if (isMidTurnTriageStatus(payload?.status)) {
+    triageStatus = payload.status;
+  } else if (
+    fallback?.steerAction === "delegated" ||
+    fallback?.status === "delegated"
+  ) {
+    triageStatus = "parallel";
+  } else if (payload || fallback?.steerAction) {
+    triageStatus = "revision";
+  }
+
+  if (!triageStatus) return null;
+
+  const overrideActionCandidate =
+    payload?.overrideAction ?? payload?.suggestedOverride;
+  const recommendedOverride: TriageOverrideAction | undefined =
+    isTriageOverrideAction(overrideActionCandidate)
+      ? overrideActionCandidate
+      : undefined;
+  const overrideExpiresAt = parseOverrideExpiresAt(payload?.overrideExpiresAt);
+  const notExpired = overrideExpiresAt === undefined || overrideExpiresAt > now;
+  const canOverride =
+    payload?.overrideEligible === true &&
+    Boolean(recommendedOverride) &&
+    notExpired;
+
+  let reason: string | undefined;
+  if (committedAction) {
+    reason = triageLabelForCommittedAction(committedAction, rawTaskTitle);
+  } else if (typeof payload?.reason === "string" && payload.reason.trim()) {
+    reason = payload.reason.trim();
+  } else if (triageStatus === "revision" && payload?.safeBoundaryRequired) {
+    reason = "已切入当前步骤边界 · 修订当前任务";
+  }
+
+  const targetMessageId =
+    typeof payload?.messageId === "string" && payload.messageId.trim()
+      ? payload.messageId.trim()
+      : messageId;
+
+  return {
+    messageId: targetMessageId,
+    status: triageStatus,
+    ...(committedAction ? { committedAction } : {}),
+    ...(typeof payload?.confidence === "number"
+      ? { confidence: payload.confidence }
+      : {}),
+    canOverride,
+    ...(canOverride && recommendedOverride ? { recommendedOverride } : {}),
+    ...(canOverride && overrideExpiresAt !== undefined
+      ? { overrideExpiresAt }
+      : {}),
+    ...(rawTaskId ? { taskId: rawTaskId } : {}),
+    ...(rawTaskTitle ? { taskTitle: rawTaskTitle } : {}),
+    ...(reason ? { reason } : {}),
+    updatedAt: new Date(now).toISOString(),
+  };
+}
 
 function emit() {
   for (const listener of listeners) listener();
@@ -154,6 +347,12 @@ export function queuedFor(
   return (threadId && queues.get(threadId)) || EMPTY;
 }
 
+export function restoredInboxTriageFor(
+  threadId: string | null | undefined,
+): ReadonlyMap<string, RestoredInboxTriage> {
+  return (threadId && restoredTriage.get(threadId)) || EMPTY_TRIAGE_MAP;
+}
+
 export function useQueuedMessages(
   threadId: string | null | undefined,
 ): QueuedMessage[] {
@@ -161,6 +360,16 @@ export function useQueuedMessages(
     subscribe,
     () => queuedFor(threadId),
     () => EMPTY,
+  );
+}
+
+export function useRestoredInboxTriage(
+  threadId: string | null | undefined,
+): ReadonlyMap<string, RestoredInboxTriage> {
+  return useSyncExternalStore(
+    subscribe,
+    () => restoredInboxTriageFor(threadId),
+    () => EMPTY_TRIAGE_MAP,
   );
 }
 
@@ -188,6 +397,22 @@ const api = (threadId: string) =>
  * 机器人正在回答时发一条：进收件箱。返回 "queued" = 已排队；"send" = 那一轮刚好已经结束，调用方照常发送。
  * 失败（网络、排队满）时气泡标成失败，可以重试或撤回。
  */
+export type QueueMessageResponse = {
+  queued?: boolean;
+  status?: string;
+  stopping?: boolean;
+  mode?: "steer" | "queue";
+  steerAction?: QueuedSteerAction;
+  committedAction?: CommittedTriageAction | string;
+  overrideEligible?: boolean;
+  overrideAction?: TriageOverrideAction | string;
+  overrideExpiresAt?: number | string;
+  workerId?: string;
+  workerTitle?: string;
+  messageId?: string;
+  triage?: InboxTriagePayload;
+};
+
 export async function queueMessage(
   threadId: string,
   draft: string | InboxDraft,
@@ -196,6 +421,7 @@ export async function queueMessage(
     : draft.message.id,
   options: Pick<ClientOptions, "signal" | "timeoutMs"> & {
     mode?: "steer" | "queue";
+    onResponse?: (body: QueueMessageResponse) => void;
   } = {},
 ): Promise<"queued" | "send" | "failed"> {
   const mode = options.mode ?? "steer";
@@ -263,13 +489,7 @@ export async function queueMessage(
                 : `发送失败（HTTP ${response.status}）`;
         throw new Error(serverMessage);
       }
-      const body = (await response.json()) as {
-        queued?: boolean;
-        status?: string;
-        stopping?: boolean;
-        mode?: "steer" | "queue";
-        steerAction?: QueuedSteerAction;
-      } | null;
+      const body = (await response.json()) as QueueMessageResponse | null;
       if (!body || typeof body.queued !== "boolean")
         throw new Error("服务端返回了无效的收件箱响应");
       return body;
@@ -295,8 +515,19 @@ export async function queueMessage(
       );
       return "send";
     }
+    const isDelegated =
+      body.status === "delegated" ||
+      body.steerAction === "delegated" ||
+      body.committedAction === "delegated_parallel" ||
+      body.triage?.committedAction === "delegated_parallel";
     if (["read", "answered", "withdrawn", "merged"].includes(body.status ?? ""))
       markRead(threadId, id);
+    else if (isDelegated)
+      // 后端已将直插输入持久化为正式对话消息并派发后台任务：不留在待补发队列中，防止主回合结束后重复发送或出现双影。
+      set(
+        threadId,
+        queuedFor(threadId).filter((other) => other.id !== id),
+      );
     else
       update(
         ["paused", "owed", "stopped"].includes(body.status ?? "")
@@ -308,6 +539,7 @@ export async function queueMessage(
         },
       );
     draftFilesAccepted(item.message?.content);
+    options.onResponse?.(body);
     return "queued";
   } catch (reason) {
     const message =
@@ -526,9 +758,13 @@ export type InboxState = {
   paused?: boolean;
   items: {
     id: string;
+    messageId?: string;
     status: string;
     kind: string;
     deliveryMode?: "steer" | "queue";
+    workerId?: string;
+    workerTitle?: string;
+    triage?: InboxTriagePayload;
     message: { content?: unknown; metadata?: InboxMessage["metadata"] };
   }[];
 };
@@ -556,10 +792,49 @@ function visibleMessage(item: InboxState["items"][number]): {
     : { message: item.message as InboxMessage };
 }
 
+const TERMINAL_INBOX_STATUSES = new Set([
+  "answered",
+  "withdrawn",
+  "merged",
+  "done",
+  "failed",
+  "cancelled",
+]);
+
+function sameRestoredTriageMap(
+  a: ReadonlyMap<string, RestoredInboxTriage> | undefined,
+  b: ReadonlyMap<string, RestoredInboxTriage>,
+): boolean {
+  const sizeA = a?.size ?? 0;
+  if (sizeA !== b.size) return false;
+  if (!a) return b.size === 0;
+  for (const [key, left] of a) {
+    const right = b.get(key);
+    if (!right) return false;
+    if (
+      left.messageId !== right.messageId ||
+      left.status !== right.status ||
+      left.committedAction !== right.committedAction ||
+      left.confidence !== right.confidence ||
+      left.canOverride !== right.canOverride ||
+      left.recommendedOverride !== right.recommendedOverride ||
+      left.overrideExpiresAt !== right.overrideExpiresAt ||
+      left.taskId !== right.taskId ||
+      left.taskTitle !== right.taskTitle ||
+      left.reason !== right.reason
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /** Reconcile local and remote ownership without promoting a durable pause back to queued. */
 export function applyInboxState(threadId: string, state: InboxState) {
   const current = queuedFor(threadId);
   const own = new Set(ownIds());
+  // `delegated` 项已由后端落库为正式对话消息：绝不放入本地收件箱气泡队列（避免刷新后双影或主回合结束重复补发），
+  // 仅在下方提取尚未终态的分诊与纠偏能力元数据并叠加到对应 `messageId`。
   const active = new Map(
     state.items
       .filter(
@@ -631,7 +906,45 @@ export function applyInboxState(threadId: string, state: InboxState) {
   for (const item of next)
     if (item.status === "paused" && readAt.delete(item.id))
       notifyReadMark(item.id);
-  if (JSON.stringify(next) !== JSON.stringify(current)) set(threadId, next);
+
+  // 叠加尚未终态的分诊状态与可纠偏窗口元数据到对应正式消息 ID（绝不制造重复用户气泡）。
+  const nextTriage = new Map<string, RestoredInboxTriage>();
+  for (const item of state.items) {
+    if (item.kind !== "message") continue;
+    if (TERMINAL_INBOX_STATUSES.has(item.status)) continue;
+    const hasTriageSignal =
+      item.triage !== undefined ||
+      item.status === "delegated" ||
+      Boolean(item.workerId);
+    if (!hasTriageSignal) continue;
+    if (item.status === "read" && item.triage?.overrideEligible !== true) {
+      continue;
+    }
+    const targetMessageId =
+      item.messageId?.trim() ||
+      (typeof item.triage?.messageId === "string" &&
+      item.triage.messageId.trim()
+        ? item.triage.messageId.trim()
+        : item.id);
+    const normalized = normalizeInboxTriage(targetMessageId, item.triage, {
+      status: item.status,
+      workerId: item.workerId,
+      workerTitle: item.workerTitle,
+    });
+    if (normalized) {
+      nextTriage.set(normalized.messageId, normalized);
+    }
+  }
+  const prevTriage = restoredTriage.get(threadId);
+  const triageChanged = !sameRestoredTriageMap(prevTriage, nextTriage);
+  if (triageChanged) {
+    if (nextTriage.size > 0) restoredTriage.set(threadId, nextTriage);
+    else restoredTriage.delete(threadId);
+  }
+
+  const queueChanged = JSON.stringify(next) !== JSON.stringify(current);
+  if (queueChanged) set(threadId, next);
+  else if (triageChanged) emit();
 }
 
 /**

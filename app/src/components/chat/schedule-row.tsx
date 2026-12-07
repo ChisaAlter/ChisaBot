@@ -1,8 +1,7 @@
-import { IconAlarm, IconChevronDown } from "@tabler/icons-react";
+import { IconAlarm } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { useState } from "react";
-import { parseScheduleMessage } from "../../../../shared/schedules";
+import { TurnTimeline, TurnTimelineNode } from "@/components/chat/turn-timeline";
 import {
   firedGroupParts,
   firedHeadline,
@@ -11,7 +10,7 @@ import {
   splitFiredHeadline,
 } from "@/lib/schedule-fired";
 import { scheduleRunsQueryOptions } from "@/lib/schedules";
-import { cn } from "@/lib/utils";
+import { parseScheduleMessage } from "../../../../shared/schedules";
 
 /** 运行记录默认只带最近 20 条；折叠了更多条时按条数要（CB-105b），服务端封顶 RUNS_MAX。 */
 const RUNS_DEFAULT = 20;
@@ -24,99 +23,143 @@ function useRunTimes(
   const runs = Math.max(RUNS_DEFAULT, count);
   const { data } = useQuery(scheduleRunsQueryOptions(scheduleId, runs));
   const times = new Map<string, string>();
-  for (const run of data?.recentRuns ?? [])
+  for (const run of data?.recentRuns ?? []) {
     times.set(run.id, run.scheduledFor ?? run.startedAt);
+  }
   return times;
 }
 
 /**
- * 定时任务到点时放进对话的那条消息（DESIGN.md §55）：不是用户气泡，是一行「⏰ 定时任务「x」到点了（10月16日 07:00）」，
- * 点开看到点时要做的事；机器人的回复照常在下面。同一任务连着到点的几条折成一行（CB-105），可以展开。
+ * 定时任务到点触发行（收编至 `TurnTimeline` 统一 30px 摘要行 + 单层 `inset` 展开槽）。
  */
-export function ScheduleFiredRow({ messageId, text }: { messageId: string; text: string }) {
+export function ScheduleFiredRow({
+  messageId,
+  text,
+}: {
+  messageId: string;
+  text: string;
+}) {
   const parsed = parseScheduleMessage(text);
   const group = scheduleGroupOf(messageId);
   const times = useRunTimes(parsed?.scheduleId ?? "", group?.length ?? 1);
-  const [open, setOpen] = useState(false);
   if (!parsed) return null;
+
   if (group && group.length > 1) {
     const runs = group
-      .map((message) => parseScheduleMessage(typeof message.content === "string" ? message.content : ""))
+      .map((message) =>
+        parseScheduleMessage(
+          typeof message.content === "string" ? message.content : "",
+        ),
+      )
       .filter((run): run is NonNullable<typeof run> => run !== null);
-    const known = runs.map((run) => times.get(run.runId)).filter((at): at is string => Boolean(at));
+    const known = runs
+      .map((run) => times.get(run.runId))
+      .filter((at): at is string => Boolean(at));
     const { title } = splitFiredHeadline(parsed.headline);
     const summary = firedGroupParts(title, runs.length, known);
     return (
-      <div className="worker-result schedule-fired" data-message-id={messageId} data-testid="schedule-fired-group">
-        <button aria-expanded={open} className="worker-result-line" onClick={() => setOpen((value) => !value)} type="button">
-          <span className="worker-icon schedule-fired-icon">
-            <IconAlarm className="size-3.5" stroke={2.2} />
-          </span>
-          <span className="worker-result-head schedule-fired-group-head">
-            <span className="schedule-fired-group-name">{summary.name}</span>
-            <span className="schedule-fired-group-tail" data-testid="schedule-fired-group-tail">
-              {/* CB-105b：「次数，」和日期范围各自不换行；整段放不下时在逗号后换行，而不是被裁 */}
-              {summary.tail.split(/(?<=，)/).map((piece) => (
-                <span key={piece}>{piece}</span>
-              ))}
+      <div
+        className="worker-result schedule-fired"
+        data-message-id={messageId}
+        data-testid="schedule-fired-group"
+      >
+        <TurnTimeline
+          summary={
+            <span className="inline-flex min-w-0 items-center gap-1.5">
+              <IconAlarm
+                aria-hidden="true"
+                className="size-3.5 shrink-0 text-[var(--ink-4)]"
+                stroke={2}
+              />
+              <span className="schedule-fired-group-name">{summary.name}</span>
+              <span
+                className="schedule-fired-group-tail"
+                data-testid="schedule-fired-group-tail"
+              >
+                {summary.tail.split(/(?<=，)/).map((piece) => (
+                  <span key={piece}>{piece}</span>
+                ))}
+              </span>
             </span>
-          </span>
-          <span className="worker-result-hint">{open ? "收起" : "展开"}</span>
-          <IconChevronDown className={cn("size-3.5 transition-transform", open && "rotate-180")} />
-        </button>
-        <div className="worker-plan-collapse" data-open={open || undefined}>
-          <div className="worker-result-body">
-            <ul className="schedule-fired-list" data-testid="schedule-fired-group-list">
-              {runs.map((run) => (
-                <li key={run.runId}>{firedHeadline(run.headline, times.get(run.runId))}</li>
-              ))}
-            </ul>
-            {parsed.instruction}
-            <Link className="schedule-fired-link" to="/settings/schedules">
-              {"管理定时任务"}
-            </Link>
-          </div>
-        </div>
+          }
+          testId="schedule-fired-group-timeline"
+          turnKey={`schedule-group:${messageId}`}
+        >
+          <TurnTimelineNode state="done" title="定时触发记录">
+            <div className="tl-inset-node" data-surface="inset">
+              <ul
+                className="schedule-fired-list flex flex-col gap-1 text-xs text-[var(--ink-2)]"
+                data-testid="schedule-fired-group-list"
+              >
+                {runs.map((run) => (
+                  <li key={run.runId}>
+                    {firedHeadline(run.headline, times.get(run.runId))}
+                  </li>
+                ))}
+              </ul>
+              {parsed.instruction ? (
+                <p className="text-xs text-[var(--ink-3)]">
+                  {parsed.instruction}
+                </p>
+              ) : null}
+              <Link
+                className="schedule-fired-link text-xs text-[var(--accent-ink)] underline underline-offset-2"
+                to="/settings/schedules"
+              >
+                {"管理定时任务"}
+              </Link>
+            </div>
+          </TurnTimelineNode>
+        </TurnTimeline>
       </div>
     );
   }
-  return (
-    <div className="worker-result schedule-fired" data-message-id={messageId} data-testid="schedule-fired">
-      <button aria-expanded={open} className="worker-result-line" onClick={() => setOpen((value) => !value)} type="button">
-        <span className="worker-icon schedule-fired-icon">
-          <IconAlarm className="size-3.5" stroke={2.2} />
-        </span>
-        <SingleHead
-          parts={firedHeadlineParts(parsed.headline, times.get(parsed.runId))}
-        />
-        <span className="worker-result-hint">{open ? "收起" : "详情"}</span>
-        <IconChevronDown className={cn("size-3.5 transition-transform", open && "rotate-180")} />
-      </button>
-      <div className="worker-plan-collapse" data-open={open || undefined}>
-        <div className="worker-result-body">
-          {parsed.instruction}
-          <Link className="schedule-fired-link" to="/settings/schedules">
-            {"管理定时任务"}
-          </Link>
-        </div>
-      </div>
-    </div>
-  );
-}
 
-/** CB-105b：单条行只省略名字，时间独立一段不缩不换行（同 schedule-fired-group-tail）。 */
-function SingleHead({ parts }: { parts: { name: string; time: string } }) {
+  const singleParts = firedHeadlineParts(parsed.headline, times.get(parsed.runId));
   return (
-    <span className="worker-result-head schedule-fired-group-head">
-      <span className="schedule-fired-group-name">{parts.name}</span>
-      {parts.time ? (
-        <span
-          className="schedule-fired-group-tail"
-          data-testid="schedule-fired-time"
-        >
-          {parts.time}
-        </span>
-      ) : null}
-    </span>
+    <div
+      className="worker-result schedule-fired"
+      data-message-id={messageId}
+      data-testid="schedule-fired"
+    >
+      <TurnTimeline
+        summary={
+          <span className="inline-flex min-w-0 items-center gap-1.5">
+            <IconAlarm
+              aria-hidden="true"
+              className="size-3.5 shrink-0 text-[var(--ink-4)]"
+              stroke={2}
+            />
+            <span className="schedule-fired-group-name">
+              {singleParts.name}
+            </span>
+            {singleParts.time ? (
+              <span
+                className="schedule-fired-group-tail"
+                data-testid="schedule-fired-time"
+              >
+                {singleParts.time}
+              </span>
+            ) : null}
+          </span>
+        }
+        testId="schedule-fired-timeline"
+        turnKey={`schedule:${messageId}`}
+      >
+        <TurnTimelineNode state="done" title="定时任务指令">
+          <div className="tl-inset-node" data-surface="inset">
+            {parsed.instruction ? (
+              <p className="text-xs text-[var(--ink-2)]">{parsed.instruction}</p>
+            ) : null}
+            <Link
+              className="schedule-fired-link text-xs text-[var(--accent-ink)] underline underline-offset-2"
+              to="/settings/schedules"
+            >
+              {"管理定时任务"}
+            </Link>
+          </div>
+        </TurnTimelineNode>
+      </TurnTimeline>
+    </div>
   );
 }

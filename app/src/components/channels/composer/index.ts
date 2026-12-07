@@ -1,9 +1,12 @@
 export {
   Composer,
   type ComposerProps,
+  ComposerShell,
+  type ComposerShellProps,
   type DroppedAttachmentCause,
   type DroppedAttachments,
 } from "./composer";
+export type { ComposerShape } from "./dock-geometry";
 export {
   AGENT_TRIGGER,
   canSendDraft,

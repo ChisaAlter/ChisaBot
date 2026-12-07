@@ -1,9 +1,13 @@
-import { IconChevronDown, IconRobot } from "@tabler/icons-react";
+import { IconRobot } from "@tabler/icons-react";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { useRef, useState } from "react";
+import { useId, useRef } from "react";
 import { z } from "zod";
 import { ToolLine } from "@/components/channels/tool-line";
+import {
+  TurnTimeline,
+  TurnTimelineNode,
+} from "@/components/chat/turn-timeline";
 import { useExternalConnection } from "@/hooks";
 import { invalidateAgents } from "@/lib/agents/mutations";
 import { agentListQueryOptions } from "@/lib/agents/queries";
@@ -281,48 +285,64 @@ export function FactoryCard({
   /** 只读列表卡不会改变机器人名册，设为 false 避免无效刷新。 */
   refreshAgents?: boolean | undefined;
 }) {
-  const [open, setOpen] = useState(false);
+  const instanceId = useId();
   useAgentsInvalidated(refreshAgents && state === "done");
+  const running = state === "running";
   return (
     <div
       className="bot-exchange-card"
-      data-surface="bubble"
       data-state={state}
       data-testid="bot-factory-card"
     >
-      <button
-        aria-expanded={open}
-        className="bot-exchange-head"
-        onClick={() => setOpen((v) => !v)}
-        type="button"
+      <TurnTimeline
+        bodyTestId="bot-factory-body"
+        meta={badge}
+        preview={sub || undefined}
+        streaming={running}
+        summary={
+          <span className="inline-flex min-w-0 items-center gap-1.5">
+            <IconRobot
+              aria-hidden="true"
+              className="size-3.5 shrink-0 text-[var(--ink-4)]"
+            />
+            <span className="truncate font-medium text-[var(--ink-2)]">
+              {title}
+            </span>
+          </span>
+        }
+        testId="bot-factory-timeline"
+        tone={running ? "branch" : state === "refused" ? "failed" : "default"}
+        turnKey={`factory:${instanceId}`}
       >
-        <span aria-hidden className="bot-exchange-ico">
-          <IconRobot className="size-4" />
-        </span>
-        <span className="bot-exchange-main">
-          <span className="bot-exchange-title">{title}</span>
-          {sub ? <span className="bot-exchange-sub">{sub}</span> : null}
-        </span>
-        <span className="bot-exchange-badge">{badge}</span>
-        <IconChevronDown
-          aria-hidden
-          className={`bot-exchange-chev size-4 ${open ? "is-open" : ""}`}
-        />
-      </button>
-      {open ? (
-        <div className="bot-exchange-body" data-testid="bot-factory-body">
-          {(rows ?? [])
-            .filter((row) => row.value)
-            .map((row) => (
-              <div className="bot-exchange-row" key={row.label}>
-                <span className="bot-exchange-k">{row.label}</span>
-                <span className="bot-exchange-v">{row.value}</span>
-              </div>
-            ))}
-          {note ? <p className="bot-exchange-note">{note}</p> : null}
-          {linkBot ? <BotChatLink bot={linkBot} /> : null}
-        </div>
-      ) : null}
+        <TurnTimelineNode
+          meta={badge}
+          state={
+            running ? "running" : state === "refused" ? "failed" : "done"
+          }
+          title={title}
+        >
+          <div className="tl-inset-node" data-surface="inset">
+            {(rows ?? [])
+              .filter((row) => row.value)
+              .map((row) => (
+                <div className="bot-exchange-row flex gap-2 text-xs" key={row.label}>
+                  <span className="bot-exchange-k shrink-0 text-[var(--ink-4)]">
+                    {row.label}
+                  </span>
+                  <span className="bot-exchange-v min-w-0 break-words text-[var(--ink-1)]">
+                    {row.value}
+                  </span>
+                </div>
+              ))}
+            {note ? (
+              <p className="bot-exchange-note text-xs text-[var(--ink-3)]">
+                {note}
+              </p>
+            ) : null}
+            {linkBot ? <BotChatLink bot={linkBot} /> : null}
+          </div>
+        </TurnTimelineNode>
+      </TurnTimeline>
     </div>
   );
 }

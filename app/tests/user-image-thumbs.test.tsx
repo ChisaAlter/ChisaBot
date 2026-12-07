@@ -91,7 +91,11 @@ describe("发出去的那一份", () => {
       { type: "text", text: "看图" },
       {
         type: "image",
-        source: { type: "url", value: attachmentUrl(ids[0]!) },
+        source: {
+          type: "url",
+          value: attachmentUrl(ids[0]!),
+          mimeType: "image/png",
+        },
         metadata: {
           attachmentId: ids[0],
           filename: "shot.png",

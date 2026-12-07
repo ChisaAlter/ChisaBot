@@ -4,14 +4,15 @@ import {
   IconArrowBackUp,
   IconBox,
   IconBulb,
+  IconCheck,
   IconChevronDown,
   IconClock,
   IconCopy,
+  IconLoader2,
   IconMessageReply,
   IconRefresh,
   IconSparkles,
   IconTrash,
-  IconX,
 } from "@tabler/icons-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -29,15 +30,11 @@ import {
 } from "react";
 import type { VirtualizerHandle } from "virtua";
 import {
+  TranscriptFindControls,
   type VirtualCell,
-  VirtualTranscriptControls,
   VirtualTranscriptRows,
 } from "@/components/channels/virtual-transcript";
-import {
-  BotBubbles,
-  ReplyQuote,
-  type ReplyTarget,
-} from "@/components/chat/bot-bubbles";
+import { BotBubbles, type ReplyTarget } from "@/components/chat/bot-bubbles";
 import {
   ConfirmResumeRow,
   confirmResumeId,
@@ -53,13 +50,17 @@ import {
   SpeakAction,
   WithdrawAction,
 } from "@/components/chat/message-actions";
-import { QueuedMessages } from "@/components/chat/queued-messages";
+import {
+  jumpToQuotedMessage,
+  ReplyQuote,
+} from "@/components/chat/reply-quote";
 import { ScheduleFiredRow } from "@/components/chat/schedule-row";
 import {
   NoAnswerRow,
   PausedCapsule,
   StatusCapsule,
 } from "@/components/chat/status-capsule";
+import { useTimelineOpen } from "@/components/chat/turn-timeline";
 import {
   markTurnRunEnded,
   turnStartedAt,
@@ -70,27 +71,19 @@ import { JUMP_TO_TOOL_CALL } from "@/components/computer/activity-jump";
 import { ActivityJumpButton } from "@/components/computer/activity-jump-button";
 import { useKeptSlot } from "@/components/layout/keep-alive";
 import { imageUnavailableMessage } from "@/components/rich-previews/image-state";
+import { LightboxTrigger } from "@/components/rich-previews/lightbox";
 import {
   FileCard,
   HiddenMarkdownImage,
   ImagePile,
   MessageRichPreviews,
-  RichBotStreamdown,
 } from "@/components/rich-previews/rich-previews";
 import { useAsyncAction } from "@/components/ui/async-action";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
-import { StatusGlyph } from "@/components/ui/button";
 import { writeClipboard } from "@/components/ui/copy-button";
-import {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import {
   MessageContent,
-  MessageFooter,
   Message as MessageRow,
 } from "@/components/ui/message";
 import {
@@ -108,6 +101,7 @@ import {
   useElementEvent,
   useExternalConnection,
   useImageLoadState,
+  useTimeout,
   useWindowEvent,
 } from "@/hooks";
 import { approvalInboxOptions } from "@/lib/approvals";
@@ -121,7 +115,6 @@ import { isMessageHeld } from "@/lib/channels/focus-message";
 import { readWakeUpTurn } from "@/lib/channels/follow-up-turn";
 import { readResponsibilityTurn } from "@/lib/channels/responsibility-turn";
 import { readFiring } from "@/lib/channels/routine-firing";
-import type { Attachment } from "@/lib/chat/attachment-state";
 import { useConversationScope } from "@/lib/chat/conversation-scope";
 import {
   friendlyError,
@@ -163,19 +156,16 @@ import {
   type WorkNote,
   workCallFailed,
   workCallInterrupted,
-  workTimeline,
 } from "@/lib/chat/work-steps";
 import { useThreadConfirmations } from "@/lib/confirmations";
 import { objectConnectionKey } from "@/lib/connection-key";
+import { InlineMediaCard } from "@/lib/conversations/chat-file-tools";
 import {
   type EditableAttachment,
   isEditableUserText,
 } from "@/lib/conversations/regenerate";
 import { useRenderUiPreload } from "@/lib/conversations/render-ui-preload";
-import {
-  useQueuedMessages,
-  useReadMark,
-} from "@/lib/conversations/thread-inbox";
+import { useReadMark } from "@/lib/conversations/thread-inbox";
 import {
   type CardChecks,
   getCardCheck,
@@ -215,12 +205,18 @@ import {
   useRelativeNow,
 } from "@/lib/relative-time";
 import { extractRichContent } from "@/lib/rich-previews/extract";
-import { canonicalChatFilePath } from "@/lib/rich-previews/files";
-import { probeRemoteFile } from "@/lib/rich-previews/files";
+import {
+  canonicalChatFilePath,
+  probeRemoteFile,
+} from "@/lib/rich-previews/files";
 import { collapseScheduleRuns } from "@/lib/schedule-fired";
 import { cn } from "@/lib/utils";
 import { CHAT_FILE_URL_PREFIX } from "../../../../shared/chat-files";
 import { splitChatOrigin } from "../../../../shared/chat-origin";
+import type {
+  MidTurnTriageInfo,
+  TriageOverrideAction,
+} from "../../../../shared/interaction-protocol";
 import { LOCAL_AGENT_RESULT_MARKER } from "../../../../shared/local-agents";
 import { SCHEDULE_MARKER } from "../../../../shared/schedules";
 import { isStoppedEmptyReplyId } from "../../../../shared/stopped-reply";
@@ -231,12 +227,7 @@ import {
   groupBrowserSteps,
   type TranscriptItem,
 } from "./browser-activity";
-import {
-  attachmentModality,
-  type SentAttachment,
-  toVisibleChatItems,
-} from "./chat-messages";
-import type { QueuedMessage } from "./composer";
+import { type SentAttachment, toVisibleChatItems } from "./chat-messages";
 import { ToolRenderBoundary } from "./tool-boundary";
 import { ToolLine } from "./tool-line";
 
@@ -262,20 +253,17 @@ type ChatTranscriptProps = {
   /** Comma-separated `/` command names, used to tell a skill chip from a leading slash. */
   commandNames?: string;
   messages: ReadonlyArray<Readonly<Message>>;
-  /**
-   * Typed while the Bot had the turn, and waiting for it to finish. Empty on a screen that does not
-   * offer queueing at all.
-   */
-  queued?: readonly QueuedMessage[];
-  /** Take one back before it runs. Without it a queued line is shown but cannot be undone. */
-  onRemoveQueued?: (id: string) => void;
-  /**
-   * The drain the queue waited on failed and its messages came back. `held` marks every parked row
-   * 没发出去 instead of 排队 — a queue that only ever says "waiting" would sit on screen promising
-   * a send that has already been tried and lost — and `onRetryQueued` is the way to ask again.
-   */
-  queuedHeld?: boolean;
-  onRetryQueued?: () => void;
+  /** 运行中直插用户消息的阶段自适应分诊状态映射（按 messageId 索引）。 */
+  triageByMessageId?: ReadonlyMap<string, MidTurnTriageInfo>;
+  /** 未落库直插 / 失败 / 暂停用户消息的原位状态与重试/撤回操作映射（彻底替代旧虚线排队槽）。 */
+  directDeliveryByMessageId?: ReadonlyMap<string, DirectDeliveryState>;
+  /** 低置信分诊 1 键纠偏回调（调用后端 `PATCH .../inbox` `triage_override`）。 */
+  onTriageOverride?: (
+    messageId: string,
+    override: TriageOverrideAction,
+  ) => Promise<void> | void;
+  /** 点击引用锚点跳转定位后的可选通知回调。 */
+  onJumpToMessage?: (messageId: string) => void;
   /** History has been asked for and has not arrived. Drawn only when there is nothing else to draw. */
   restoring?: boolean;
   /**
@@ -421,8 +409,136 @@ function ReadMark({ messageId }: { messageId: string }) {
   ) : null;
 }
 
-/** One shared empty array, so a screen without a queue does not hand down a new one per render. */
-const EMPTY_QUEUE: readonly QueuedMessage[] = [];
+/** 未落库直插用户消息的原位发送状态（替代旧虚线排队槽，贴合于用户气泡正下方）。 */
+export type DirectDeliveryState = {
+  status: "pending" | "failed" | "paused";
+  error?: string;
+  retryLabel?: string;
+  retryAriaLabel?: string;
+  withdrawLabel?: string;
+  withdrawAriaLabel?: string;
+  onRetry?: () => void;
+  onWithdraw?: () => void;
+};
+
+/** 直插用户气泡下方原位送达状态提示与重试/撤回操作（零虚线排队槽）。 */
+function DirectDeliveryHint({ delivery }: { delivery: DirectDeliveryState }) {
+  const dotClass =
+    delivery.status === "failed"
+      ? "triage-dot bg-[var(--sem-danger)]"
+      : delivery.status === "paused"
+        ? "triage-dot bg-[var(--sem-warn)]"
+        : "triage-dot is-pulsing";
+  const label =
+    delivery.status === "failed"
+      ? delivery.error
+        ? `没发出去 · ${delivery.error}`
+        : "没发出去"
+      : delivery.status === "paused"
+        ? "已暂停 · 等待继续发送"
+        : "待发出";
+  return (
+    <div
+      className="user-triage-hint self-end"
+      data-delivery-status={delivery.status}
+      data-testid="direct-delivery-hint"
+      role="status"
+    >
+      <span aria-hidden="true" className={dotClass} />
+      <span>{label}</span>
+      {delivery.onRetry ? (
+        <button
+          aria-label={delivery.retryAriaLabel}
+          className="triage-switch-pill"
+          onClick={delivery.onRetry}
+          type="button"
+        >
+          {delivery.retryLabel ??
+            (delivery.status === "paused" ? "发送这条" : "重试")}
+        </button>
+      ) : null}
+      {delivery.onWithdraw ? (
+        <button
+          aria-label={delivery.withdrawAriaLabel}
+          className="triage-switch-pill"
+          onClick={delivery.onWithdraw}
+          type="button"
+        >
+          {delivery.withdrawLabel ?? "撤回"}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+/** 直插用户气泡下方极轻分诊过渡提示与低置信 1 键纠偏轻胶囊（彻底替代旧虚线排队槽）。 */
+function UserTriageHint({
+  triage,
+  onOverride,
+}: {
+  triage: MidTurnTriageInfo;
+  onOverride?: (
+    messageId: string,
+    override: TriageOverrideAction,
+  ) => Promise<void> | void;
+}) {
+  const switchAction = useAsyncAction(
+    async (override: TriageOverrideAction) => {
+      await onOverride?.(triage.messageId, override);
+    },
+    { errorToast: (error) => error.message || "切换路由失败，请稍后重试。" },
+  );
+  const dotClass =
+    triage.status === "detecting"
+      ? "triage-dot is-pulsing"
+      : triage.status === "revision"
+        ? "triage-dot is-revision"
+        : triage.status === "supplement"
+          ? "triage-dot is-done"
+          : "triage-dot";
+  const label =
+    triage.reason?.trim() ||
+    (triage.status === "detecting"
+      ? "正在辨别意图…"
+      : triage.status === "revision"
+        ? "已切入当前回复 · 修订当前任务"
+        : triage.status === "parallel"
+          ? triage.taskTitle
+            ? `已派发后台并行任务「${triage.taskTitle}」`
+            : "已派发独立后台任务并行推进"
+          : triage.status === "supplement"
+            ? "已补充至当前对话"
+            : "已取消");
+  const override = triage.canOverride ? triage.recommendedOverride : undefined;
+  const overrideLabel =
+    override === "switch_to_parallel"
+      ? "转为独立后台任务"
+      : override === "switch_to_revision"
+        ? "改为打断当前任务"
+        : null;
+  return (
+    <div
+      className="user-triage-hint self-end"
+      data-testid="user-triage-hint"
+      data-triage-status={triage.status}
+      role="status"
+    >
+      <span aria-hidden="true" className={dotClass} />
+      <span>{label}</span>
+      {override && overrideLabel && onOverride ? (
+        <button
+          className="triage-switch-pill"
+          data-testid="triage-switch-pill"
+          disabled={switchAction.state === "pending"}
+          onClick={() => void switchAction.run(override)}
+          type="button"
+        >
+          {switchAction.state === "pending" ? "切换中…" : overrideLabel}
+        </button>
+      ) : null}
+    </div>
+  );
+}
 
 /**
  * 「回到底部」整个元素放模块级：transcript 每个 token 重渲，元素不变 React 就跳过它；按钮自己的滚动状态照常更新
@@ -478,13 +594,13 @@ function RestoringTranscript() {
   return (
     // One announcement, with every bar hidden from it: nine empty shapes read aloud is worse.
     <div aria-label={"正在加载此会话"} role="status">
-      <div aria-hidden="true" className="flex justify-end pb-7">
-        <Skeleton className="h-10 w-64 rounded-xl bg-muted/40 motion-reduce:animate-none" />
+      <div aria-hidden="true" className="flex justify-end pb-5">
+        <Skeleton className="h-10 w-64 rounded-[18px] rounded-br-[6px] bg-muted/40 motion-reduce:animate-none" />
       </div>
-      <div aria-hidden="true" className="flex flex-col gap-3">
+      <div aria-hidden="true" className="flex flex-col gap-2.5">
         {RESTORING_ANSWER_LINES.map((line) => (
           <Skeleton
-            className={`h-4 bg-muted/40 motion-reduce:animate-none ${line.width}`}
+            className={`h-4 rounded-md bg-muted/40 motion-reduce:animate-none ${line.width}`}
             key={line.id}
           />
         ))}
@@ -512,31 +628,100 @@ function Thinking({ since, label }: { since: number; label: string }) {
   );
 }
 
-/** 固定 38px 状态槽的轻量退场淡出替身：仅当真实可见胶囊退出且快照非空时原地 150ms 淡出，消除回合结束回闪幽灵「思考中」。 */
-function StatusSlotExitGhost({
-  active,
-  snapshot,
+/** 底部状态槽：仅在活跃、等待确认、暂停或尾停（以及退场 150ms 过渡期）挂载占位；空闲态返回 null，零高度消除 136px 死空洞。 */
+function TranscriptStatusSlot({
+  tailStop,
+  stopped,
+  onRetry,
+  onRetryUnanswered,
+  onWithdraw,
+  awaitingPerson,
+  live,
+  waitingOnFirstToken,
+  liveSince,
+  connectionLabel,
+  pausedAfterText,
+  chatThreadId,
+  liveWorkInTurn,
+  toolNarratesWait,
 }: {
-  active: boolean;
-  snapshot: { label: string; since: number; variant?: "pause" } | null;
+  tailStop?: string | undefined;
+  stopped?: string | undefined;
+  onRetry?: (() => void) | undefined;
+  onRetryUnanswered?: (() => void) | undefined;
+  onWithdraw?: (() => Promise<void> | void) | undefined;
+  awaitingPerson: boolean;
+  live: boolean;
+  waitingOnFirstToken: boolean;
+  liveSince: number;
+  connectionLabel?: string | undefined;
+  pausedAfterText: { id: string; text: string } | null;
+  chatThreadId: string | null;
+  liveWorkInTurn: boolean;
+  toolNarratesWait: boolean;
 }) {
-  const lastSnapshot = useRef(snapshot);
-  if (active) {
-    lastSnapshot.current = snapshot;
+  const ghostSnapshot = waitingOnFirstToken
+    ? { label: connectionLabel ?? "思考中", since: liveSince }
+    : null;
+  const lastSnapshot = useRef(ghostSnapshot);
+  if (waitingOnFirstToken) {
+    lastSnapshot.current = ghostSnapshot;
   }
-  const retained = snapshot ?? lastSnapshot.current;
-  const { mounted } = usePresenceMount(
-    active && snapshot !== null,
+  const ghostAllowed =
+    !tailStop &&
+    !(awaitingPerson && !live) &&
+    !liveWorkInTurn &&
+    !toolNarratesWait;
+  const { mounted: ghostMounted } = usePresenceMount(
+    ghostAllowed && waitingOnFirstToken,
     DURATION_MS.exit,
   );
-  if (active || !mounted || !retained) return null;
+  const showGhost =
+    ghostAllowed &&
+    !waitingOnFirstToken &&
+    ghostMounted &&
+    lastSnapshot.current !== null;
+  const hasVisibleSlot =
+    Boolean(tailStop) ||
+    (awaitingPerson && !live) ||
+    waitingOnFirstToken ||
+    pausedAfterText !== null ||
+    showGhost;
+  if (!hasVisibleSlot) return null;
   return (
-    <StatusCapsule
-      label={retained.label}
-      leaving
-      since={retained.since}
-      {...(retained.variant ? { variant: retained.variant } : {})}
-    />
+    <div className="chat-status-slot">
+      {tailStop ? (
+        <Stopped
+          onRetry={stopped ? onRetry : onRetryUnanswered}
+          onWithdraw={onWithdraw}
+          reason={tailStop}
+        />
+      ) : awaitingPerson && !live ? (
+        <StatusCapsule
+          label="等待你确认"
+          since={0}
+          testId="transcript-awaiting-approval"
+          variant="waiting"
+        />
+      ) : waitingOnFirstToken ? (
+        <Thinking since={liveSince} label={connectionLabel ?? "思考中"} />
+      ) : pausedAfterText !== null ? (
+        <PausedCapsule
+          since={liveSince}
+          watch={pausedAfterText.text}
+          messageId={pausedAfterText.id}
+          threadId={chatThreadId ?? undefined}
+          label={connectionLabel}
+        />
+      ) : null}
+      {showGhost && lastSnapshot.current ? (
+        <StatusCapsule
+          label={lastSnapshot.current.label}
+          leaving
+          since={lastSnapshot.current.since}
+        />
+      ) : null}
+    </div>
   );
 }
 
@@ -644,242 +829,6 @@ function Stopped({
       ) : null}
     </div>
   );
-}
-
-/**
- * A file staged on the composer, described the way a sent one is.
- *
- * So that a parked message draws the SAME tiles the turn will draw once it runs, rather than a
- * second rendering of an attachment that has to be kept in step with this one. The composer's
- * `onUpload` has already put the row on the server and handed back its url — `canSendDraft` refuses
- * to send, and therefore to park, anything still uploading — so there is always something to point
- * at by the time one of these reaches here.
- *
- * Anything that is not a picture becomes a document tile, which is what the sent row does with the
- * modalities it has no preview for: a card naming the file is the honest drawing of "this came
- * along", and the alternative is a broken thumbnail.
- *
- * WHICH ONES ARE PICTURES IS ASKED OF THE SERVER'S ANSWER, NOT OF `attachment.type`, and this is
- * the one surface in the browser where that answer is actually in hand. `attachment.type` is the
- * SDK's `getModalityFromMimeType(file.type)` from before the upload, never revisited when the
- * upload replies; `attachment.source.mimeType` is what OUR `onUpload` put there, and that is
- * `body.mimeType` — the type the server earned from `sniffMimeType` over the bytes
- * (`composer/attachments.ts`). A PNG the browser called `text/plain` has `type: "document"` and
- * `source.mimeType: "image/png"`, and this used to draw a grey card over it.
- *
- * A PARKED MESSAGE HOLDS THE LIVE `Attachment`, WHICH IS WHY THIS CAN BE PUT RIGHT AND THE SENT ROW
- * CANNOT. `QueuedMessage.attachments` is `Attachment[]` — the staged object itself, source and all
- * — whereas a sent turn has been through `toAttachmentPart` (`channel-chat.tsx`), which rebuilds
- * the source as `{ type: "url", value }` and drops the `mimeType` on the floor. So the two tiles
- * genuinely can disagree for as long as that line stands: a mislabelled picture draws correctly
- * here and reverts to a file card the moment the turn runs.
- *
- * That flip is a real cost and it is still the right way round. It is the symptom of the missing
- * line rather than a reason to keep this tile wrong on purpose, and the alternative — throwing away
- * an answer we hold so that both surfaces are wrong together — is the kind of consistency that
- * hides the defect instead of paying it down. `attachmentModality` is shared with the sent path
- * precisely so that fixing the source there needs no second change here.
- */
-export function parkedTiles(
-  attachments: readonly Attachment[],
-): SentAttachment[] {
-  return attachments.map((attachment) => {
-    const metadata = attachment.metadata as
-      | { attachmentId?: unknown; chatFileId?: unknown }
-      | undefined;
-    const attachmentId = metadata?.attachmentId;
-    const chatFileId = metadata?.chatFileId;
-    const resolvedId =
-      typeof attachmentId === "string" && attachmentId
-        ? attachmentId
-        : typeof chatFileId === "string" && chatFileId
-          ? chatFileId
-          : attachment.id;
-    /*
-     * Narrowed rather than read straight through, for the reason the sent path narrows the same
-     * field: `Attachment["source"]` is a union whose `data` member REQUIRES `mimeType` and whose
-     * `url` member does not, and a `data` source here carries `file.type` — the browser's claim,
-     * which is the very thing this is refusing to trust. Only a url source has been near the
-     * server. A staged attachment still uploading is exactly that case (`{ type: "data", value: "",
-     * mimeType: file.type }`), and while `canSendDraft` refuses to park one, this costs nothing and
-     * means the guard does not depend on that staying true.
-     */
-    const { source } = attachment;
-    const mimeType =
-      source.type === "url" && source.mimeType ? source.mimeType : undefined;
-
-    return {
-      id: attachment.id,
-      attachmentId: resolvedId,
-      url: source.value,
-      ...(attachment.filename ? { filename: attachment.filename } : {}),
-      modality: attachmentModality(attachment.type, mimeType),
-    };
-  });
-}
-
-/** What a parked message is called, for somebody who cannot see it: its words, or else its files. */
-function describeParked(
-  text: string,
-  files: readonly SentAttachment[],
-): string {
-  if (text) {
-    return text;
-  }
-  const named = files
-    .map((file) => file.filename)
-    .filter((filename) => filename !== undefined);
-
-  return named.length > 0 ? named.join(", ") : "附件";
-}
-
-/**
- * Something the person said while the Bot was working, waiting its turn.
- *
- * IT IS DRAWN AS THEIR MESSAGE, NOT AS A NOTICE ABOUT ONE. The whole point of letting somebody type
- * mid-turn is that they can see their words landed, and a status line saying "1 message queued"
- * does not do that — they would still be wondering whether the sentence they typed is the sentence
- * that will run. So it is the same bubble, in the same column, with the same wrapping, and only two
- * things say it has not run yet: it is faded, and it says so underneath.
- *
- * The footer carries the taking-back too, because that is where the reader's eye already is once
- * they have decided this was a mistake, and because a control on the bubble itself would have to
- * hover over the words it is offering to delete.
- */
-function Queued({
-  attachments,
-  held,
-  text,
-  onRemove,
-}: {
-  attachments: readonly Attachment[];
-  /** The send this row was waiting on failed. Still parked — but「排队」would be a lie. */
-  held?: boolean;
-  text: string;
-  onRemove?: (() => void) | undefined;
-}) {
-  /*
-   * THE FILES COME WITH IT, and until they did they were on NO SURFACE IN THE APP AT ALL. Parking
-   * consumes the draft, so the composer's strip empties in the same beat this line appears; drawing
-   * only `text` meant somebody who attached a screenshot mid-turn watched it vanish from the
-   * composer and never show up anywhere else. Same tiles as a sent turn, in the same order —
-   * pictures above the words — because this IS their message, just not yet run.
-   */
-  const files = parkedTiles(attachments);
-
-  return (
-    <MessageRow align="end">
-      <MessageContent>
-        {files.length > 0 ? (
-          <AttachmentTiles attachments={files} className="opacity-60" />
-        ) : null}
-        {/*
-         * NO WORDS, NO BUBBLE. A screenshot pasted mid-turn with nothing typed is the ordinary way
-         * this gets used, and it drew an empty muted bubble above the footer — which reads as a
-         * message sent by mistake rather than as a file waiting its turn.
-         */}
-        {text ? (
-          <Bubble align="end" className="opacity-60" variant="muted">
-            <BubbleContent>
-              {/* Shown exactly as typed, for the same reason a sent message is. */}
-              <span className="whitespace-pre-wrap">{text}</span>
-            </BubbleContent>
-          </Bubble>
-        ) : null}
-        <MessageFooter>
-          {/*
-           * `status` rather than `alert`, matching the thinking line: a person who has just chosen
-           * to queue something is not being interrupted by the news that it is queued.
-           */}
-          <span role="status">{held ? "没发出去" : "排队"}</span>
-          {onRemove ? (
-            <button
-              /*
-               * The sentence it deletes, in the name. Three parked corrections put three buttons
-               * called "Remove" in a row, and somebody reading by name alone is told what they can
-               * do and nothing about which one it would happen to. The visible word stays short
-               * because the bubble it sits under is the answer for everybody who can see it.
-               *
-               * With no sentence to name it by, the FILES are what it deletes — see
-               * `describeParked`. An attachment-only message named the label after an empty string
-               * and read as "Remove queued message:", which is the same nothing three times over.
-               */
-              aria-label={`移除队列消息：${describeParked(text, files)}`}
-              className="ml-2 underline underline-offset-2 hover:text-foreground focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
-              onClick={onRemove}
-              type="button"
-            >
-              {"移除"}
-            </button>
-          ) : null}
-        </MessageFooter>
-      </MessageContent>
-    </MessageRow>
-  );
-}
-
-/**
- * Put the newest queued message where the person who just typed it can see it.
- *
- * WITHOUT THIS THE AFFORDANCE IS INVISIBLE EXACTLY WHEN IT MATTERS. The scroller holds its anchor on
- * the turn being answered rather than following the bottom, so during a long streamed answer the
- * transcript sits a screen or so above the end — and a line appended below it lands off screen.
- * Measured at the point somebody would actually use this: eighty-odd pixels under the fold, with
- * the composer emptying at the same moment. They would have watched their correction vanish.
- *
- * Keyed on the newest queued id rather than on the list, so it does not fire again for every chunk
- * of the answer still streaming above it. It does fire when the bottom-most queued line is taken
- * back, which is a scroll nobody asked for and which lands on the end of the conversation anyway,
- * and it stays quiet on a drain, when the id goes to null.
- *
- * IT COSTS THE ANCHOR, AND THAT IS THE PRICE OF THE SCROLL RATHER THAN A SIDE EFFECT OF IT.
- * `scrollToEnd` drops whatever turn the scroller was holding its position against and starts
- * following the bottom instead, so the rest of that answer streams past under the reader rather
- * than staying put beneath the question. Somebody who has just typed at the bottom of the
- * conversation has asked to be at the bottom of the conversation, so following it is the reading
- * they chose; but they chose it for the whole turn and not only for the moment, and the button
- * back to the anchored view is the scroller's own, not ours to restore.
- *
- * Rendering nothing and living inside the provider is what buys access to the scroller at all; the
- * alternative is threading a ref out through three components with no other reason to know a
- * scroller exists.
- */
-function ScrollNewestQueuedIntoView({
-  newest,
-  viewport,
-}: {
-  newest: string | null;
-  viewport?: React.RefObject<HTMLDivElement | null>;
-}) {
-  const { scrollToEnd } = useMessageScroller();
-  const scope = useConversationScope();
-  const inboxQueued = useQueuedMessages(scope?.threadId);
-  const effectiveNewest = inboxQueued.at(-1)?.id ?? newest;
-
-  useExternalConnection(
-    effectiveNewest !== null
-      ? `${effectiveNewest}\0${objectConnectionKey(scrollToEnd)}\0${viewport ? objectConnectionKey(viewport) : ""}`
-      : false,
-    () => {
-      if (effectiveNewest === null) {
-        return;
-      }
-      /*
-       * 只有本来就在底部（或几乎在底部）才跟下去：往上翻着读的人排了一句补充，不该被拽回底部——
-       * 那一行在列表末尾，翻回去看得到，而且「它已经排上了」由输入框清空 + 末尾那一行一起说清楚。
-       * 关掉也走这里（`newest` 换成上一条 / null）：同样不拽人。
-       */
-      const element = viewport?.current;
-      if (element) {
-        const fromBottom =
-          element.scrollHeight - element.scrollTop - element.clientHeight;
-        if (fromBottom > 80) return;
-      }
-      scrollToEnd({ behavior: "instant" });
-    },
-  );
-
-  return null;
 }
 
 /** 恢复完成后还钉在底部多久（毫秒）：晚到的「已停止」行、图片撑高、存储补进来的几轮都在这段时间里。 */
@@ -1782,7 +1731,9 @@ function QuoteReplyAction({
       title="引用此消息继续追问"
       type="button"
     >
-      <IconMessageReply className="size-3.5" />
+      <span aria-hidden="true" className="icon-slot-14">
+        <IconMessageReply className="size-3.5" />
+      </span>
       <span>{"引用"}</span>
     </button>
   );
@@ -1967,19 +1918,33 @@ export const MessageTimestamp = memo(function MessageTimestamp({
 
 type TranscriptMessageProps = {
   animate?: boolean | undefined;
-  /** 这是最后一轮的回答：下面带「重新生成」（DESIGN.md §67）。 */
+  /** 这是最后一轮的回答：下面带「重新生成」与低噪常显操作行（DESIGN.md §67）。 */
   canRegenerate?: boolean;
   commandNames?: string;
   createdAt?: string | undefined;
   delay: number;
   /** 用户自己发的一条：下面带「编辑」，点了气泡原地变编辑框（DESIGN.md §67）。 */
   editable?: boolean;
+  /** 同轮紧耦聚合的用户附件（6px 间距）。 */
   attachments?: readonly SentAttachment[] | undefined;
   memories?: readonly MemoryPillItem[] | undefined;
   messageId?: string;
-  /** Hark 式回复引用（`╭─` + 原话胶囊）：多条消息插话或跨步骤回应时指向对应的用户消息。 */
+  /** 确定性回复引用（无彩条 `╭─` 胶囊）：含后台并行任务完成汇报与 `bgtool` 回投。 */
   replyToId?: string | undefined;
   replyToText?: string | undefined;
+  replyToLabel?: string | undefined;
+  onJumpToMessage?:
+    | ((messageId: string, fallbackExcerpt?: string) => void)
+    | undefined;
+  /** 服务端结构化下发的版本化交互区块信封列表。 */
+  interactionBlocks?: readonly unknown[] | undefined;
+  /** 直插用户气泡的分诊状态与低置信 1 键纠偏回调。 */
+  triage?: MidTurnTriageInfo | undefined;
+  /** 未落库直插用户消息的原位送达/失败状态与操作。 */
+  delivery?: DirectDeliveryState | undefined;
+  onTriageOverride?:
+    | ((messageId: string, override: TriageOverrideAction) => Promise<void> | void)
+    | undefined;
   role: "user" | "assistant";
   text: string;
   /** 1A 单回合唯一操作栏：仅回合最后一段助手正文为 true。 */
@@ -1988,7 +1953,7 @@ type TranscriptMessageProps = {
   showTimestamp?: boolean | undefined;
   /** 复制按钮使用的整回合正文（多段回复合并复制）。 */
   copyText?: string | undefined;
-  /** 已结束且有回答回合的思考/过程摘要，收在页脚操作按钮下按需展开。 */
+  /** 已结束且有回答回合的思考/过程摘要，供页脚「过程」按钮双向联动同一 `TurnTimeline`。 */
   turnWork?: TurnWorkSummary | undefined;
   /** compactTurns：开场一句 / 过程话 / 结果。 */
   tone?: "lead" | "step" | "final" | undefined;
@@ -2010,6 +1975,7 @@ function sameSentAttachments(
       attachment.url === other.url &&
       attachment.filename === other.filename &&
       attachment.modality === other.modality &&
+      attachment.mimeType === other.mimeType &&
       attachment.width === other.width &&
       attachment.height === other.height
     );
@@ -2029,7 +1995,13 @@ function toEditableAttachments(
       partIndex,
       label:
         attachment.filename ??
-        (attachment.modality === "image" ? "图片附件" : "文件附件"),
+        (attachment.modality === "image"
+          ? "图片附件"
+          : attachment.modality === "audio"
+            ? "音频附件"
+            : attachment.modality === "video"
+              ? "视频附件"
+              : "文件附件"),
     });
   }
   return items.length > 0 ? items : undefined;
@@ -2089,6 +2061,43 @@ function sameTurnWork(
   );
 }
 
+function sameTriage(
+  a: MidTurnTriageInfo | undefined,
+  b: MidTurnTriageInfo | undefined,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.messageId === b.messageId &&
+    a.status === b.status &&
+    a.confidence === b.confidence &&
+    a.canOverride === b.canOverride &&
+    a.recommendedOverride === b.recommendedOverride &&
+    a.taskId === b.taskId &&
+    a.taskTitle === b.taskTitle &&
+    a.reason === b.reason &&
+    a.updatedAt === b.updatedAt
+  );
+}
+
+function sameDelivery(
+  a: DirectDeliveryState | undefined,
+  b: DirectDeliveryState | undefined,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.status === b.status &&
+    a.error === b.error &&
+    a.retryLabel === b.retryLabel &&
+    a.retryAriaLabel === b.retryAriaLabel &&
+    a.withdrawLabel === b.withdrawLabel &&
+    a.withdrawAriaLabel === b.withdrawAriaLabel &&
+    a.onRetry === b.onRetry &&
+    a.onWithdraw === b.onWithdraw
+  );
+}
+
 export function sameTranscriptMessage(
   prev: TranscriptMessageProps,
   next: TranscriptMessageProps,
@@ -2102,22 +2111,29 @@ export function sameTranscriptMessage(
     prev.delay === next.delay &&
     prev.editable === next.editable &&
     prev.messageId === next.messageId &&
+    prev.onJumpToMessage === next.onJumpToMessage &&
+    prev.onTriageOverride === next.onTriageOverride &&
     prev.replyToId === next.replyToId &&
+    prev.replyToLabel === next.replyToLabel &&
     prev.replyToText === next.replyToText &&
     prev.role === next.role &&
     prev.showActions === next.showActions &&
     prev.showTimestamp === next.showTimestamp &&
     prev.text === next.text &&
     prev.tone === next.tone &&
+    prev.interactionBlocks === next.interactionBlocks &&
     sameSentAttachments(prev.attachments, next.attachments) &&
     sameMemories(prev.memories, next.memories) &&
-    sameTurnWork(prev.turnWork, next.turnWork)
+    sameTurnWork(prev.turnWork, next.turnWork) &&
+    sameTriage(prev.triage, next.triage) &&
+    sameDelivery(prev.delivery, next.delivery)
   );
 }
 
 const LiveBotBubbles = memo(function LiveBotBubbles({
   animate,
   delay,
+  interactionBlocks,
   messageId,
   replyToId,
   replyToText,
@@ -2126,6 +2142,7 @@ const LiveBotBubbles = memo(function LiveBotBubbles({
 }: {
   animate?: boolean | undefined;
   delay?: number | undefined;
+  interactionBlocks?: readonly unknown[] | undefined;
   messageId?: string | undefined;
   replyToId?: string | undefined;
   replyToText?: string | undefined;
@@ -2139,6 +2156,7 @@ const LiveBotBubbles = memo(function LiveBotBubbles({
       animate={animate}
       components={richMarkdownComponents}
       delay={delay}
+      interactionBlocks={interactionBlocks}
       replyToId={replyToId}
       replyToText={replyToText}
       streaming={live.streaming}
@@ -2156,16 +2174,22 @@ export const TranscriptMessage = memo(function TranscriptMessage({
   copyText,
   createdAt,
   delay,
+  delivery,
   editable = false,
+  interactionBlocks,
   memories,
   messageId,
+  onJumpToMessage,
+  onTriageOverride,
   replyToId,
+  replyToLabel,
   replyToText,
   role,
   showActions = false,
   showTimestamp = false,
   text,
   tone,
+  triage,
   turnWork,
 }: TranscriptMessageProps) {
   const [editing, setEditing] = useState(false);
@@ -2237,69 +2261,69 @@ export const TranscriptMessage = memo(function TranscriptMessage({
             清单 / 草稿整列宽。下面这个 Bubble 现在只画人的消息。
           */}
           {!isUser ? (
-            <LiveBotBubbles
-              animate={animate}
-              delay={delay}
-              messageId={messageId}
-              replyToId={replyToId}
-              replyToText={replyToText}
-              text={text}
-              tone={tone === "lead" ? "lead" : "final"}
-            />
-          ) : (
             <>
-              {userQuoteSplit.quote ? (
-                <ReplyQuote align="end" text={userQuoteSplit.quote} />
+              {replyToText &&
+              !(/^\s*>\s*\S/.test(text) && /\r?\n\s*\r?\n\s*\S/.test(text)) ? (
+                <ReplyQuote
+                  excerpt={replyToText}
+                  label={replyToLabel ?? "回复"}
+                  onJump={onJumpToMessage}
+                  targetMessageId={replyToId}
+                />
               ) : null}
-              <Bubble
-                data-cb-turn={isUser ? undefined : tone}
-                align={align}
-                variant={isUser ? "muted" : "ghost"}
-                className={isUser ? undefined : "w-full"}
-              >
-                <BubbleContent className={isUser ? undefined : "w-full"}>
-                  {isUser ? (
-                    // A person's own message is shown exactly as they typed it. Rendering it as markdown
-                    // would silently reformat what they said, and an asterisk in a sentence is not
-                    // emphasis. The chip is the one exception, and it is not reformatting: it is drawing
-                    // the thing that was already a chip in the composer as a chip here too, so the
-                    // transcript shows a skill was used rather than a slash that was typed.
-                    // "Exactly as typed" includes the glyphs: Inter's contextual alternates (calt) would
-                    // draw the "x" in an id like BV1GJ411x7h7 as a multiplication sign.
-                    <span className="whitespace-pre-wrap [font-feature-settings:'calt'_0]">
-                      {origin && (
-                        <span className="mr-1.5 inline-flex items-center rounded bg-foreground/10 px-1.5 py-0.5 align-middle text-foreground/70 text-xs">
-                          {"通过"}
-                          {origin.via}
+              <LiveBotBubbles
+                animate={animate}
+                delay={delay}
+                interactionBlocks={interactionBlocks}
+                messageId={messageId}
+                text={text}
+                tone={tone === "lead" ? "lead" : "final"}
+              />
+            </>
+          ) : (
+            <div
+              className="flex w-full flex-col items-end gap-[6px]"
+              data-user-coupled={
+                attachments && attachments.length > 0 ? "true" : undefined
+              }
+            >
+              {attachments && attachments.length > 0 ? (
+                <AttachmentTiles attachments={attachments} />
+              ) : null}
+              {userQuoteSplit.quote ? (
+                <ReplyQuote
+                  className="self-end"
+                  excerpt={userQuoteSplit.quote}
+                  label="引用"
+                  onJump={onJumpToMessage}
+                  targetMessageId={replyToId}
+                />
+              ) : null}
+              <Bubble align={align} variant="muted">
+                <BubbleContent>
+                  {/* A person's own message is shown exactly as they typed it. */}
+                  <span className="whitespace-pre-wrap [font-feature-settings:'calt'_0]">
+                    {origin && (
+                      <span className="mr-1.5 inline-flex items-center rounded bg-foreground/10 px-1.5 py-0.5 align-middle text-foreground/70 text-xs">
+                        {"通过"}
+                        {origin.via}
+                      </span>
+                    )}
+                    {invoked ? (
+                      <>
+                        <span className="mr-1 inline-flex items-center gap-1 rounded bg-foreground/10 px-1.5 py-0.5 align-middle font-mono text-foreground/80 text-xs">
+                          <IconBox className="size-3 shrink-0" />/
+                          {invoked.chip}
                         </span>
-                      )}
-                      {invoked ? (
-                        <>
-                          {/*
-                           * The same icon the sidebar uses for Skills, so the badge says WHAT KIND of
-                           * thing was invoked before it says which one. `inline-flex` with
-                           * `align-middle` rather than a block: this sits mid-sentence, and a badge that
-                           * breaks the line it is in reads as a separate message.
-                           */}
-                          <span className="mr-1 inline-flex items-center gap-1 rounded bg-foreground/10 px-1.5 py-0.5 align-middle font-mono text-foreground/80 text-xs">
-                            <IconBox className="size-3 shrink-0" />/
-                            {invoked.chip}
-                          </span>
-                          {invoked.rest}
-                        </>
-                      ) : (
-                        said
-                      )}
-                    </span>
-                  ) : (
-                    <RichBotStreamdown
-                      components={richMarkdownComponents}
-                      text={text}
-                    />
-                  )}
+                        {invoked.rest}
+                      </>
+                    ) : (
+                      said
+                    )}
+                  </span>
                 </BubbleContent>
               </Bubble>
-            </>
+            </div>
           )}
           {/*
             链接卡 / 图片一摞（DESIGN.md §31）。开场一句也要带：正文里出卡的链接行已经拿掉了（useDisplayText），
@@ -2309,13 +2333,21 @@ export const TranscriptMessage = memo(function TranscriptMessage({
           {!isUser && memories && memories.length > 0 ? (
             <MemoryPills items={memories} />
           ) : null}
-          {isUser && messageId ? <ReadMark messageId={messageId} /> : null}
+          {isUser && delivery && (delivery.status !== "pending" || !triage) ? (
+            <DirectDeliveryHint delivery={delivery} />
+          ) : isUser && triage ? (
+            <UserTriageHint onOverride={onTriageOverride} triage={triage} />
+          ) : isUser && messageId ? (
+            <ReadMark messageId={messageId} />
+          ) : null}
           {(() => {
             const hasTimestamp = Boolean(
               createdAt && formatAbsoluteTime(createdAt),
             );
             if (isUser) {
-              const showUserActions = Boolean(editable && messageId);
+              const showUserActions = Boolean(
+                editable && messageId && !delivery,
+              );
               if (!showUserActions && !hasTimestamp) return null;
               return (
                 <div className="chat-msg-footer" data-align="end">
@@ -2347,6 +2379,7 @@ export const TranscriptMessage = memo(function TranscriptMessage({
                 canRegenerate={canRegenerate}
                 copyText={copyText ?? text}
                 createdAt={createdAt}
+                isLatestCompleted={canRegenerate}
                 messageId={messageId}
                 showBotActions={showBotActions}
                 showBotTimestamp={showBotTimestamp}
@@ -2363,77 +2396,82 @@ export const TranscriptMessage = memo(function TranscriptMessage({
 /** 由 ChatTranscript 顶层单次查询下发 TTS 可用态，避免每条助手消息各自挂独立 QueryObserver。 */
 const TtsReadyContext = createContext(false);
 
-/** A quiet copy action under a Bot's answer; shows on hover, always reachable by keyboard. */
+/** 无框轻操作行（visual_spec.md §六）：固定 14px 图标槽原位变形（复制→✓ 1.8s），失败走 errorToast。 */
 function CopyMessage({
   text,
   messageId,
   extra,
+  pinned,
+  onSpeechActiveChange,
 }: {
   text: string;
   messageId?: string | undefined;
   extra?: React.ReactNode;
+  pinned?: boolean | undefined;
+  onSpeechActiveChange?: ((active: boolean) => void) | undefined;
 }) {
   const ttsReady = useContext(TtsReadyContext);
-  const copy = useAsyncAction(() => writeClipboard(text), {
-    errorToast: "复制失败，请手动选择文本复制。",
-  });
-  const label = {
-    idle: "复制",
-    pending: "复制",
-    success: "已复制",
-    error: "复制失败",
-  }[copy.state];
+  const [copied, setCopied] = useState(false);
+  useTimeout(() => setCopied(false), copied ? 1800 : null);
+  const copy = useAsyncAction(
+    async () => {
+      await writeClipboard(text);
+      setCopied(true);
+    },
+    {
+      errorToast: "复制失败，请手动选择文本复制。",
+    },
+  );
+  const isPending = copy.state === "pending" && !copied;
+  const label = copied ? "已复制" : "复制";
   return (
-    <div className="chat-msg-actions">
+    <div
+      className="chat-msg-actions"
+      data-pinned={pinned ? "true" : undefined}
+    >
       <button
-        aria-label={copy.state === "idle" ? "复制回答" : label}
-        className="chat-msg-action"
-        data-btn-state={copy.state}
+        aria-label={copied ? "已复制" : "复制回答"}
+        className={cn("chat-msg-action", copied && "is-copied")}
+        data-btn-state={copied ? "success" : copy.state}
         onClick={() => void copy.run()}
         type="button"
       >
-        {/* Same morphing glyph as Button: the copy icon gives way to ring → ✓ / ✕. */}
-        <span className="btn-stack" data-state={copy.state}>
-          <span className="btn-face" data-face="idle">
+        <span aria-hidden="true" className="icon-slot-14">
+          {copied ? (
+            <IconCheck className="size-3.5" />
+          ) : isPending ? (
+            <IconLoader2 className="size-3.5 motion-safe:animate-spin" />
+          ) : (
             <IconCopy className="size-3.5" />
-          </span>
-          <span className="btn-face" data-face="status">
-            <StatusGlyph />
-          </span>
+          )}
         </span>
-        {/* Visual stack only — accessible name is the single live aria-label above. */}
-        <span aria-hidden="true" className="btn-labels">
-          {(["idle", "success", "error"] as const).map((key) => (
-            <span
-              data-for={key}
-              key={key}
-              style={{
-                opacity:
-                  (copy.state === "pending" ? "idle" : copy.state) === key
-                    ? 1
-                    : 0,
-              }}
-            >
-              {{ idle: "复制", success: "已复制", error: "复制失败" }[key]}
-            </span>
-          ))}
-        </span>
+        <span>{label}</span>
       </button>
       {/* biome-ignore lint/a11y/useValidAriaRole: role 是组件自己的 prop（消息作者），不是 ARIA role */}
       <QuoteReplyAction messageId={messageId} role="assistant" text={text} />
       {ttsReady ? (
-        <SpeakAction messageId={messageId ?? "msg"} text={text} />
+        <SpeakAction
+          messageId={messageId ?? "msg"}
+          onActiveChange={onSpeechActiveChange}
+          text={text}
+        />
       ) : null}
       {extra}
     </div>
   );
 }
 
-/** 助手消息末段页脚：时间戳、悬浮操作栏，以及默认收起的「思考 / 过程」按需回看抽屉。 */
+/**
+ * 助手消息末段页脚（visual_spec.md §六）：
+ * - 彻底废除页脚重复截断抽屉 `.chat-turn-process-panel`；
+ * - 「过程 / 思考」按钮经 `useTimelineOpen(turnWork.key)` 双向受控展开/折叠同一 `TurnTimeline`；
+ * - 最新已完成 AI 回复、过程展开态、朗读活跃态打标 `data-pinned="true"` 低噪常显。
+ */
 function BotMessageFooter({
   canRegenerate,
   copyText,
   createdAt,
+  isLatestCompleted,
   messageId,
   showBotActions,
   showBotTimestamp,
@@ -2442,51 +2480,47 @@ function BotMessageFooter({
   canRegenerate: boolean;
   copyText: string;
   createdAt?: string | undefined;
+  isLatestCompleted: boolean;
   messageId?: string | undefined;
   showBotActions: boolean;
   showBotTimestamp: boolean;
   turnWork?: TurnWorkSummary | undefined;
 }) {
-  const [processOpen, setProcessOpen] = useState(false);
+  const [processOpen, setProcessOpen] = useTimelineOpen(turnWork?.key ?? "");
+  const [speechActive, setSpeechActive] = useState(false);
   const reasoning = turnWork?.reasoning?.trim() ?? "";
-  const workSteps = useMemo(() => {
-    if (!turnWork) return [];
-    const raw = workTimeline(turnWork.calls, [], false);
-    const counts = new Map<string, number>();
-    return raw.map((step) => {
-      const base = step.call?.id ?? `${step.kind}:${step.text}`;
-      const seen = counts.get(base) ?? 0;
-      counts.set(base, seen + 1);
-      return {
-        key: seen === 0 ? base : `${base}#${seen}`,
-        step,
-      };
-    });
-  }, [turnWork]);
-  const hasTurnWork = Boolean(
-    showBotActions && turnWork && (reasoning.length > 0 || workSteps.length > 0),
+  const hasTools = Boolean(
+    turnWork?.calls.some((call) => isWorkCall(call.name)),
   );
-  const hasTools = workSteps.length > 0;
+  const hasTurnWork = Boolean(
+    showBotActions && turnWork && (reasoning.length > 0 || hasTools),
+  );
+  const pinned = Boolean(
+    isLatestCompleted || (hasTurnWork && processOpen) || speechActive,
+  );
   const toggleButton = hasTurnWork ? (
     <button
       aria-expanded={processOpen}
       aria-label={processOpen ? "收起思考与执行过程" : "查看思考与执行过程"}
-      className="chat-msg-action"
+      className={cn("chat-msg-action", processOpen && "is-active")}
       data-testid="chat-turn-process-toggle"
       onClick={() => setProcessOpen((open) => !open)}
       type="button"
     >
-      <IconBulb className="size-3.5" />
+      <span aria-hidden="true" className="icon-slot-14">
+        <IconBulb className="size-3.5" />
+      </span>
       <span>{hasTools ? "过程" : "思考"}</span>
     </button>
   ) : null;
-  const footerRow = (
-    <div className="chat-msg-footer" data-align="start">
-      {showBotTimestamp ? <MessageTimestamp createdAt={createdAt} /> : null}
+  return (
+    <div
+      className="chat-msg-footer"
+      data-align="start"
+      data-pinned={pinned ? "true" : undefined}
+    >
       {showBotActions ? (
         <CopyMessage
-          messageId={messageId}
-          text={copyText}
           extra={
             canRegenerate || toggleButton ? (
               <>
@@ -2495,40 +2529,14 @@ function BotMessageFooter({
               </>
             ) : null
           }
+          messageId={messageId}
+          onSpeechActiveChange={setSpeechActive}
+          pinned={pinned}
+          text={copyText}
         />
       ) : null}
+      {showBotTimestamp ? <MessageTimestamp createdAt={createdAt} /> : null}
     </div>
-  );
-  if (!hasTurnWork) return footerRow;
-  return (
-    <>
-      {footerRow}
-      <SmoothCollapse open={processOpen} unmountOnExit>
-        <div
-          className="chat-turn-process-panel max-h-80 overflow-y-auto"
-          data-testid="chat-turn-process-panel"
-        >
-          {reasoning ? (
-            <p className="whitespace-pre-wrap text-[12.5px] leading-relaxed text-[color:var(--ink-2)]">
-              {reasoning}
-            </p>
-          ) : null}
-          {workSteps.length > 0 ? (
-            <ol className="chat-work-steps-list">
-              {workSteps.map(({ key, step }) => (
-                <li data-kind={step.kind} data-state={step.state} key={key}>
-                  {step.text}
-                  <ActivityJumpButton
-                    name={step.call?.name}
-                    toolCallId={step.call?.id}
-                  />
-                </li>
-              ))}
-            </ol>
-          ) : null}
-        </div>
-      </SmoothCollapse>
-    </>
   );
 }
 
@@ -2555,29 +2563,15 @@ type AttachmentRowProps = {
   attachments: readonly SentAttachment[];
   createdAt?: string | undefined;
   delay: number;
+  delivery?: DirectDeliveryState | undefined;
   messageId?: string | undefined;
   standalone?: boolean | undefined;
+  triage?: MidTurnTriageInfo | undefined;
+  onTriageOverride?:
+    | ((messageId: string, override: TriageOverrideAction) => Promise<void> | void)
+    | undefined;
 };
 
-/**
- * Whether two renders of this row are the same row, compared BY VALUE because identity says no
- * every time.
- *
- * `toVisibleChatItems` runs on every render of the transcript — deliberately, and the comment on
- * that call says why: the agent hands back the same array and mutates it, so a `useMemo` over it
- * never invalidates and a reply never appears. The price is that `attachments` is a fresh array of
- * fresh objects on every chunk of a streaming answer, and `memo`'s default `Object.is` on two
- * different arrays is false however identical they are. So this memo missed EVERY time, and every
- * tile in a channel's history — each one carrying an image `Dialog` — re-rendered on every token
- * of an answer being typed further down. The memoised message rows above it were paying for this
- * one's misses.
- *
- * Field by field, because the fields are what the tiles draw: a row whose files have the same ids,
- * urls, names and kinds in the same order draws exactly the same pixels.
- *
- * Exported so it can be checked without mounting anything, the same reason `isPersonSentMessage`
- * is.
- */
 export function sameAttachmentRow(
   previous: AttachmentRowProps,
   next: AttachmentRowProps,
@@ -2586,7 +2580,10 @@ export function sameAttachmentRow(
     previous.createdAt !== next.createdAt ||
     previous.delay !== next.delay ||
     previous.messageId !== next.messageId ||
-    previous.standalone !== next.standalone
+    previous.standalone !== next.standalone ||
+    previous.onTriageOverride !== next.onTriageOverride ||
+    !sameTriage(previous.triage, next.triage) ||
+    !sameDelivery(previous.delivery, next.delivery)
   ) {
     return false;
   }
@@ -2597,8 +2594,11 @@ export const TranscriptAttachments = memo(function TranscriptAttachments({
   attachments,
   createdAt,
   delay,
+  delivery,
   messageId,
+  onTriageOverride,
   standalone = false,
+  triage,
 }: AttachmentRowProps) {
   const [editing, setEditing] = useState(false);
   const hasTimestamp = Boolean(createdAt && formatAbsoluteTime(createdAt));
@@ -2621,20 +2621,28 @@ export const TranscriptAttachments = memo(function TranscriptAttachments({
       <MessageContent>
         <Arriving delay={delay}>
           <AttachmentTiles attachments={attachments} />
-          {standalone && (messageId || hasTimestamp) ? (
+          {standalone && (messageId || hasTimestamp || triage || delivery) ? (
             <>
-              {messageId ? <ReadMark messageId={messageId} /> : null}
-              <div className="chat-msg-footer" data-align="end">
-                {messageId ? (
-                  <div className="chat-msg-actions" data-align="end">
-                    <EditAction onEdit={() => setEditing(true)} />
-                    <WithdrawAction messageId={messageId} />
-                  </div>
-                ) : null}
-                {hasTimestamp ? (
-                  <MessageTimestamp createdAt={createdAt} />
-                ) : null}
-              </div>
+              {delivery && (delivery.status !== "pending" || !triage) ? (
+                <DirectDeliveryHint delivery={delivery} />
+              ) : triage ? (
+                <UserTriageHint onOverride={onTriageOverride} triage={triage} />
+              ) : messageId ? (
+                <ReadMark messageId={messageId} />
+              ) : null}
+              {!delivery || hasTimestamp ? (
+                <div className="chat-msg-footer" data-align="end">
+                  {messageId && !delivery ? (
+                    <div className="chat-msg-actions" data-align="end">
+                      <EditAction onEdit={() => setEditing(true)} />
+                      <WithdrawAction messageId={messageId} />
+                    </div>
+                  ) : null}
+                  {hasTimestamp ? (
+                    <MessageTimestamp createdAt={createdAt} />
+                  ) : null}
+                </div>
+              ) : null}
             </>
           ) : null}
         </Arriving>
@@ -2891,7 +2899,8 @@ function SentAttachmentTile({ attachment }: { attachment: SentAttachment }) {
    */
   const { gone, size } = useDocumentIsGone(
     url,
-    servable && modality === "document",
+    servable &&
+      (modality === "document" || modality === "audio" || modality === "video"),
   );
   const {
     state: imageState,
@@ -2901,27 +2910,8 @@ function SentAttachmentTile({ attachment }: { attachment: SentAttachment }) {
   } = useImageLoadState(servable && modality === "image" ? url : null);
   const unavailable = imageState === "failed" || gone || !servable;
 
-  /*
-   * ABSENCE IS DECIDED BEFORE MODALITY IS, and that ordering is the whole point of this block
-   * sitting above the document card rather than below it. A document whose url is not ours to
-   * serve, or whose row `useDocumentIsGone` found deleted, drew as an intact card naming a file
-   * that is not there. A missing picture at least looked missing; a missing document looked
-   * present. Whether the file can be shown at all is the first question either kind asks.
-   */
   if (unavailable) {
     return (
-      /*
-       * `note`, NOT `alert`, AND THE DIFFERENCE IS WHO IS INTERRUPTED. An alert is an assertive
-       * live region: it cuts across whatever a screen reader is saying the moment it appears. That
-       * is right for `Stopped`, which reports something that just happened in answer to what
-       * somebody did, and wrong for every one of these — a transcript with three deleted files
-       * fired three interruptions on mount, before the reader had heard a word of the conversation,
-       * to report absences that predate their opening the channel.
-       *
-       * `note` is not a live region at all, so nothing is announced over anything; it still marks
-       * the tile as a thing to stop on, and the sentence inside it — unchanged, in the file's own
-       * name — is what says the file is gone when the reader reaches it.
-       */
       <div
         className="flex h-32 w-44 flex-col justify-center gap-2 rounded-xl border border-destructive border-dashed p-3 text-destructive"
         role="note"
@@ -2932,13 +2922,30 @@ function SentAttachmentTile({ attachment }: { attachment: SentAttachment }) {
     );
   }
 
+  if (modality === "audio" || modality === "video") {
+    return (
+      <InlineMediaCard
+        kind={modality}
+        mimeType={attachment.mimeType}
+        name={filename ?? (modality === "video" ? "视频附件" : "音频附件")}
+        size={size}
+        testId={modality === "video" ? "user-video-card" : "user-audio-card"}
+        url={url}
+      />
+    );
+  }
+
   if (modality === "document") {
     // 文件卡：图标 + 文件名 + 类型 · 大小 + 下载（DESIGN.md §31）。
     return <FileCard name={filename} probeSize={false} size={size} url={url} />;
   }
 
   return (
-    <AttachmentLightbox filename={filename} url={url}>
+    <LightboxTrigger
+      filename={filename}
+      unavailableFallback={unavailableSentence(filename)}
+      url={url}
+    >
       <span
         aria-busy={imageState === "loading" ? true : undefined}
         className="rp-sent-thumb relative block size-32 overflow-hidden rounded-xl"
@@ -2955,186 +2962,12 @@ function SentAttachmentTile({ attachment }: { attachment: SentAttachment }) {
           src={url}
         />
       </span>
-    </AttachmentLightbox>
+    </LightboxTrigger>
   );
 }
 
-/**
- * What an absent file is called, in one place, because two surfaces now say it.
- *
- * The tile said it and the lightbox behind the tile said nothing at all. Sharing the wording rather
- * than writing it twice is what keeps them from drifting into two different accounts of the same
- * absence — the tile naming the file and the dialog saying something vaguer, or worse, later.
- *
- * A file with no name still gets a sentence rather than a blank: the reader clicked on something,
- * and "this attachment" is the honest way to refer to a thing whose name we never had.
- */
 function unavailableSentence(filename?: string): string {
   return imageUnavailableMessage([filename], 1, "此附件不可用。");
-}
-
-/**
- * The full-size picture inside the lightbox, and what it draws when the file will not load.
- *
- * IT NEEDED A FAILURE STATE AND HAD NONE. The tile in front of it has had one from the start — an
- * `onError` swapping the broken-image box for a sentence, with a comment above it about why the
- * browser's own placeholder "says nothing to the reader" — and this `<img>`, the one drawn at full
- * size against a dark backdrop with the reader's whole attention on it, had no `onError` at all. A
- * file deleted between the tile painting and the reader clicking it opened a dialog containing
- * exactly the placeholder the tile path exists to avoid.
- *
- * THE TILE CANNOT COVER THIS ONE. Its own `<img>` has already loaded by the time there is anything
- * to click, and a loaded image does not fire `error` again because the file behind it went away; the
- * request that finds out is this one. Nor can the probe beside it: `useDocumentIsGone` deliberately
- * never asks about a picture, because a picture's own load is supposed to be the answer — and this
- * is the load it meant.
- *
- * IT STAYS OPEN AND SAYS SO, rather than closing itself. The reader opened this deliberately, and a
- * dialog that vanishes on its own leaves them looking at the transcript with no idea what happened
- * and their focus wherever the close put it. The sentence in place answers the question they
- * actually asked. Escape and the close button still work, and the state resets when the popup
- * unmounts, so reopening genuinely tries again rather than remembering a failure.
- *
- * ITS OWN COMPONENT, AND EXPORTED, SO THE FAILURE CAN BE TESTED AT ALL: Base UI portals this popup
- * and under happy-dom the portal never mounts — checked, and recorded in the test named "a thumbnail
- * is a crop" — so there is no way to reach this `<img>` through the trigger. Same reason
- * `sameAttachmentRow` is exported: the behaviour is worth pinning and the thing it lives inside
- * cannot be mounted here.
- */
-export function LightboxPicture({
-  filename,
-  url,
-}: {
-  filename?: string;
-  url: string;
-}) {
-  const { state, imgRef, onLoad, onError } = useImageLoadState(url);
-
-  if (state === "failed") {
-    return (
-      /*
-       * `note` rather than `alert`, for the reason the tile's own missing card gives at length: an
-       * assertive live region cuts across whatever a screen reader is saying, and this is an answer
-       * to something the reader just did rather than an emergency. Light-on-dark because it is
-       * drawn against the lightbox's own backdrop, where `text-destructive` is unreadable.
-       */
-      <div
-        className="flex flex-col items-center gap-3 p-8 text-center text-white"
-        role="note"
-      >
-        <IconAlertTriangle className="size-8" />
-        <p className="text-sm">{unavailableSentence(filename)}</p>
-      </div>
-    );
-  }
-
-  return (
-    <span
-      aria-busy={state === "loading" ? true : undefined}
-      className="rp-lightbox-picture"
-      data-load-state={state}
-    >
-      {state === "loading" ? (
-        <span aria-hidden className="rp-lightbox-loading">
-          {"正在加载原图…"}
-        </span>
-      ) : null}
-      <img
-        alt={filename ?? "附件"}
-        className="max-h-[88svh] max-w-[92vw] rounded-lg object-contain"
-        decoding="async"
-        onError={onError}
-        onLoad={onLoad}
-        ref={imgRef}
-        src={url}
-      />
-    </span>
-  );
-}
-
-/**
- * The square, opened.
- *
- * The tile is a crop — that is the price of a tidy row — so there has to be a way to see the whole
- * picture, and it used to be `target="_blank"`. A new tab is a worse answer than it looks: it drops
- * the reader out of the conversation they were reading, the browser shows the raw file against its
- * own chrome with no way back but the back button, and on a phone it is a context switch away from
- * the channel entirely. A dialog closes on Escape and puts them back exactly where they were.
- *
- * Built on the app's `Dialog` so focus trapping, scroll locking and Escape behave the way they do
- * everywhere else, but with its card stripped off: `max-w-none border-0 bg-transparent p-0
- * shadow-none` leaves the picture as the only lit thing against a dark backdrop.
- *
- * THE CLOSE BUTTON IS FIXED TO THE VIEWPORT, not to the popup, which is why `showCloseButton` is
- * off and this draws its own. Pinned to the popup it would sit on the picture — invisible over a
- * pale one, and moving with every image's shape.
- */
-function AttachmentLightbox({
-  children,
-  filename,
-  url,
-}: {
-  children: React.ReactNode;
-  filename?: string;
-  url: string;
-}) {
-  const label = filename ?? "附件";
-  /*
-   * Controlled only so that clicking the dark space around the picture closes it, the way every
-   * lightbox a reader has used does. The popup covers the viewport (see below), so it — not the
-   * backdrop underneath — is what receives that click, and Base UI's own dismiss never fires.
-   */
-  const [open, setOpen] = useState(false);
-
-  return (
-    <Dialog onOpenChange={setOpen} open={open}>
-      <DialogTrigger
-        // A button, not a link: it opens something on this page, and a middle-click offering a new
-        // tab to a raw image file is not the promise this makes. `block` so the tile is not sitting
-        // on a text baseline with a stray gap under it.
-        className="block cursor-zoom-in overflow-hidden rounded-xl"
-        render={<button aria-label={`打开 ${label}`} type="button" />}
-      >
-        {children}
-      </DialogTrigger>
-      <DialogContent
-        /*
-         * THE CARD IS STRIPPED OFF AND THE POPUP IS MADE FULL-SCREEN, and the second half is not
-         * cosmetic. `DialogContent` centres itself with `-translate-x-1/2 -translate-y-1/2`, and a
-         * transform on an ancestor is what `position: fixed` resolves against — so a close button
-         * "fixed to the viewport" inside it landed 72px down and 30px in from the corner instead of
-         * at it. Measured, not guessed. A popup that already IS the viewport has no transform, and
-         * `absolute` in it means the corner it looks like it means.
-         *
-         * Centring by flex rather than by width also lets the picture keep its own shape: as a
-         * stretched flex child it was drawn 1012px wide for a 644px image, letterboxed inside a box
-         * far bigger than itself.
-         */
-        className="inset-0 top-0 left-0 h-full max-h-none w-full max-w-none translate-x-0 translate-y-0 items-center justify-center rounded-none border-0 bg-transparent p-0 shadow-none"
-        data-surface="bare"
-        onClick={(event) => {
-          if (event.target === event.currentTarget) setOpen(false);
-        }}
-        overlayClassName="bg-black/80"
-        showCloseButton={false}
-      >
-        {/* Named for a screen reader; the picture carries the same name in its alt text. */}
-        <DialogTitle className="sr-only">{label}</DialogTitle>
-        <LightboxPicture filename={filename} url={url} />
-        <DialogClose
-          render={
-            <button
-              aria-label={"关闭"}
-              className="absolute top-4 right-4 grid size-9 place-items-center rounded-full bg-white/10 text-white transition-colors hover:bg-white/20"
-              type="button"
-            />
-          }
-        >
-          <IconX className="size-5" />
-        </DialogClose>
-      </DialogContent>
-    </Dialog>
-  );
 }
 
 /**
@@ -3394,11 +3227,34 @@ function turnOf(item: TranscriptItem): string {
  * end to hold: the picture is the top of what the person sent, and anchoring on the caption
  * underneath it would scroll the picture off the top of the pane.
  */
+function isCoupledAttachmentAt(
+  items: readonly TranscriptItem[],
+  index: number,
+): boolean {
+  const item = items[index];
+  if (item?.kind !== "attachments" || !item.id.endsWith(":attachments")) {
+    return false;
+  }
+  const parentId = item.id.slice(0, -":attachments".length);
+  const next = items[index + 1];
+  return Boolean(
+    parentId &&
+      next?.kind === "text" &&
+      next.role === "user" &&
+      next.id === parentId &&
+      isPersonSentMessage(next.role, next.text),
+  );
+}
+
 export function anchorRowIds(items: readonly TranscriptItem[]): Set<string> {
   const anchors = new Set<string>();
   const claimed = new Set<string>();
 
-  for (const item of items) {
+  for (let index = 0; index < items.length; index += 1) {
+    const item = items[index];
+    if (!item) continue;
+    // 同轮图文已紧耦聚合在正文行内，跳过独立附件占位行，直接把锚点落在用户正文行上。
+    if (isCoupledAttachmentAt(items, index)) continue;
     const sent =
       item.kind === "attachments" ||
       (item.kind === "text" && isPersonSentMessage(item.role, item.text));
@@ -3481,9 +3337,27 @@ type MessageEntrySnapshot = {
 };
 
 function readMessageExtra(message: Readonly<Message>): unknown {
-  if ("error" in message) return message.error;
-  if ("activityType" in message) return message.activityType;
-  return undefined;
+  const parts: string[] = [];
+  if ("error" in message && message.error !== undefined) {
+    parts.push(`err:${String(message.error)}`);
+  }
+  if ("activityType" in message && message.activityType !== undefined) {
+    parts.push(`act:${String(message.activityType)}`);
+  }
+  const meta = (message as { metadata?: unknown }).metadata;
+  if (typeof meta === "object" && meta !== null && !Array.isArray(meta)) {
+    const record = meta as Record<string, unknown>;
+    if (typeof record.replyToMessageId === "string") {
+      parts.push(`rId:${record.replyToMessageId}`);
+    }
+    if (typeof record.replyToExcerpt === "string") {
+      parts.push(`rEx:${record.replyToExcerpt}`);
+    }
+    if (typeof record.originTaskTitle === "string") {
+      parts.push(`oTitle:${record.originTaskTitle}`);
+    }
+  }
+  return parts.length > 0 ? parts.join("|") : undefined;
 }
 
 function captureMessagesSnapshot(
@@ -3583,10 +3457,10 @@ function areChatTranscriptPropsEqual(
     prev.reconnecting !== next.reconnecting ||
     prev.scrollKey !== next.scrollKey ||
     prev.commandNames !== next.commandNames ||
-    prev.onRemoveQueued !== next.onRemoveQueued ||
-    prev.onRetryQueued !== next.onRetryQueued ||
-    prev.queued !== next.queued ||
-    prev.queuedHeld !== next.queuedHeld ||
+    prev.triageByMessageId !== next.triageByMessageId ||
+    prev.directDeliveryByMessageId !== next.directDeliveryByMessageId ||
+    prev.onTriageOverride !== next.onTriageOverride ||
+    prev.onJumpToMessage !== next.onJumpToMessage ||
     prev.restoring !== next.restoring ||
     prev.hydrating !== next.hydrating ||
     prev.stopped !== next.stopped ||
@@ -3620,10 +3494,10 @@ function ChatTranscriptImpl({
   scrollKey,
   commandNames = "",
   messages,
-  onRemoveQueued,
-  onRetryQueued,
-  queued = EMPTY_QUEUE,
-  queuedHeld = false,
+  triageByMessageId,
+  directDeliveryByMessageId,
+  onTriageOverride,
+  onJumpToMessage,
   restoring = false,
   hydrating = false,
   hasEarlierHistory = false,
@@ -3761,7 +3635,7 @@ function ChatTranscriptImpl({
           items,
           busy,
           stoppedTurns,
-          queued.length,
+          0,
           awaitingPerson || asking,
         )
       : null;
@@ -3975,7 +3849,7 @@ function ChatTranscriptImpl({
         : lastItem.kind === "browser"
           ? `${lastItem.id}:${lastItem.steps.length}:${lastItem.steps.filter((step) => step.result !== undefined).length}`
           : `${lastItem.id}:${lastItem.kind}`;
-  const settleKey = `${busy || live ? 1 : 0}:${hydrating ? 1 : 0}:${opening ? 1 : 0}:${items.length}:${queued.length}:${waitingOnFirstToken ? 1 : 0}:${liveWorkSummary}:${lastTailSummary}`;
+  const settleKey = `${busy || live ? 1 : 0}:${hydrating ? 1 : 0}:${opening ? 1 : 0}:${items.length}:${waitingOnFirstToken ? 1 : 0}:${liveWorkSummary}:${lastTailSummary}`;
   /*
    * CB-025：长对话首屏只挂尾巴再分批往前补。补行时的贴底 / 不跳由 useTailFirstMount 自己管
    * （原生 overflow-anchor，补完钉一次底；jank P1-2）。keep-bottom 只盯真正的历史 prepend
@@ -3998,68 +3872,77 @@ function ChatTranscriptImpl({
    * 画卡片的工具（toolDrawsCard，确认还没读到时不先当卡片）；判漏了由 useTailFirstMount 在 DOM 上兜底。
    * 预计算 `shownFlags` 供 windowMarks / nextShown / firstVisible / keepRow 四处 O(1) 复用。
    */
-  const { shownFlags, firstVisibleIndex, tailMarks } = useMemo(() => {
-    const flags = new Array<boolean>(items.length);
-    let firstVisible = -1;
-    for (let index = 0; index < items.length; index++) {
-      const item = items[index];
-      let visible = false;
-      if (item) {
-        const hidden = compact.hidden.has(item.id);
-        if (
-          compact.stoppedAfter.has(item.id) ||
-          compact.fallbackAfter.has(item.id) ||
-          compact.noAnswerAfter.has(item.id)
-        ) {
-          visible = true;
-        } else if (hidden) {
-          visible = false;
-        } else if (item.kind === "text" || item.kind === "attachments") {
-          visible = true;
-        } else if (item.kind === "reasoning") {
-          visible = Boolean(
-            compact.work.get(item.id) && !compact.work.get(item.id)?.quiet,
-          );
-        } else if (showToolActivity) {
-          visible = true;
-        } else if (
-          compact.work.get(item.id) &&
-          !compact.work.get(item.id)?.quiet
-        ) {
-          visible = true;
-        } else if (item.kind === "browser") {
-          visible = compact.browserCards.has(item.id);
-        } else {
-          visible = toolDrawsCard(item, {
-            renderers: toolRenderers,
-            activities: activityRenderers,
-            ...(scopeAgentId ? { agentId: scopeAgentId } : {}),
-            asked: confirmed,
-            live: item.kind !== "tool" || compact.liveTools.has(item.id),
-          });
+  const { coupledAttachmentIds, shownFlags, firstVisibleIndex, tailMarks } =
+    useMemo(() => {
+      const coupled = new Set<string>();
+      const flags = new Array<boolean>(items.length);
+      let firstVisible = -1;
+      for (let index = 0; index < items.length; index++) {
+        const item = items[index];
+        let visible = false;
+        if (item) {
+          const isCoupled = isCoupledAttachmentAt(items, index);
+          if (isCoupled) {
+            coupled.add(item.id);
+            visible = false;
+          } else {
+            const hidden = compact.hidden.has(item.id);
+            if (
+              compact.stoppedAfter.has(item.id) ||
+              compact.fallbackAfter.has(item.id) ||
+              compact.noAnswerAfter.has(item.id)
+            ) {
+              visible = true;
+            } else if (hidden) {
+              visible = false;
+            } else if (item.kind === "text" || item.kind === "attachments") {
+              visible = true;
+            } else if (item.kind === "reasoning") {
+              visible = Boolean(
+                compact.work.get(item.id) && !compact.work.get(item.id)?.quiet,
+              );
+            } else if (showToolActivity) {
+              visible = true;
+            } else if (
+              compact.work.get(item.id) &&
+              !compact.work.get(item.id)?.quiet
+            ) {
+              visible = true;
+            } else if (item.kind === "browser") {
+              visible = compact.browserCards.has(item.id);
+            } else {
+              visible = toolDrawsCard(item, {
+                renderers: toolRenderers,
+                activities: activityRenderers,
+                ...(scopeAgentId ? { agentId: scopeAgentId } : {}),
+                asked: confirmed,
+                live: item.kind !== "tool" || compact.liveTools.has(item.id),
+              });
+            }
+          }
         }
+        flags[index] = visible;
+        if (visible && firstVisible < 0) firstVisible = index;
       }
-      flags[index] = visible;
-      if (visible && firstVisible < 0) firstVisible = index;
-    }
-    const marks = virtual
-      ? EMPTY_MARKS
-      : windowMarks(items.length, (index) => flags[index] === true);
-    return {
-      shownFlags: flags,
-      firstVisibleIndex: firstVisible,
-      tailMarks: marks,
-    };
-  }, [
-    items,
-    compact,
-    showToolActivity,
-    toolRenderers,
-    activityRenderers,
-    scopeAgentId,
-    confirmed,
-    virtual,
-  ]);
+      const marks = virtual
+        ? EMPTY_MARKS
+        : windowMarks(items.length, (index) => flags[index] === true);
+      return {
+        coupledAttachmentIds: coupled,
+        shownFlags: flags,
+        firstVisibleIndex: firstVisible,
+        tailMarks: marks,
+      };
+    }, [
+      items,
+      compact,
+      showToolActivity,
+      toolRenderers,
+      activityRenderers,
+      scopeAgentId,
+      confirmed,
+      virtual,
+    ]);
   // 正在进行的这一轮：开头那条（人发的）→ 干活卡所在的行，一定挂上（不然干活提示和问题都不在屏幕上）。
   const livePin = useMemo(() => {
     if (!live) return Number.POSITIVE_INFINITY;
@@ -4269,15 +4152,87 @@ function ChatTranscriptImpl({
   });
 
   /*
-   * jank P3-3 虚拟化：除了末尾常驻的几行（流式中的回答、刚发的那条），其余按「每条消息一格」交给 virtua。
-   * 每格里是这条消息自己那一行加上跟着它的「已停止」/备用说明，和旧路径同一份 rowsFor。
+   * jank P3-3 虚拟化：复用 `shownFlags` 过滤静默 activity/tool 行，消除幽灵空白格；
+   * 末尾常驻几行（流式回答、刚发的消息），其余交给 virtua。
    */
   const virtualHandle = useRef<VirtualizerHandle | null>(null);
+  const dataLayerRef = useRef<TranscriptDataLayer<TranscriptItem> | null>(null);
+  const virtualRef = useRef(virtual);
+  virtualRef.current = virtual;
+
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
+
+  const findLegacyQuotedMessageId = useCallback(
+    (excerpt: string, beforeIndex?: number): string | undefined => {
+      const stripped = excerpt.replace(/^\[[^\]]+\]\s*/, "").trim();
+      const needle = (stripped || excerpt).replace(/\s+/g, " ").trim();
+      if (!needle) return undefined;
+      const list = itemsRef.current;
+      const limit =
+        beforeIndex !== undefined
+          ? Math.min(beforeIndex, list.length)
+          : list.length;
+      for (let i = limit - 1; i >= 0; i -= 1) {
+        const candidate = list[i];
+        if (candidate?.kind !== "text") continue;
+        const normalized = candidate.text.replace(/\s+/g, " ").trim();
+        if (
+          normalized &&
+          (normalized.includes(needle) || needle.includes(normalized))
+        ) {
+          return candidate.id;
+        }
+      }
+      return undefined;
+    },
+    [],
+  );
+
+  const handleJumpToMessage = useCallback(
+    (targetId: string, fallbackExcerpt?: string) => {
+      const normalizedId =
+        targetId.trim() ||
+        (fallbackExcerpt?.trim()
+          ? (findLegacyQuotedMessageId(fallbackExcerpt) ?? "")
+          : "");
+      if (!normalizedId) return;
+      viewportRef.current?.dispatchEvent(new Event(DETACH_PIN_EVENT));
+      if (jumpToQuotedMessage(normalizedId)) {
+        onJumpToMessage?.(normalizedId);
+        return;
+      }
+      if (virtualRef.current) {
+        dataLayerRef.current?.scrollToMessage(normalizedId, {
+          align: "center",
+          behavior: "smooth",
+        });
+      } else {
+        mountAllRef.current();
+      }
+      const started = performance.now();
+      const retry = () => {
+        if (jumpToQuotedMessage(normalizedId)) {
+          onJumpToMessage?.(normalizedId);
+          return;
+        }
+        if (performance.now() - started < 1500) {
+          jumpFrameRef.current = requestAnimationFrame(retry);
+        }
+      };
+      cancelAnimationFrame(jumpFrameRef.current);
+      jumpFrameRef.current = requestAnimationFrame(retry);
+    },
+    [findLegacyQuotedMessageId, onJumpToMessage],
+  );
+
   const virtualCells: VirtualCell[] = [];
   const tailNodes: ReactNode[] = [];
   if (virtual) {
     const all: VirtualCell[] = [];
     items.forEach((item, index) => {
+      if (coupledAttachmentIds.has(item.id)) return;
+      if (!showToolActivity && shownFlags[index] !== true) return;
       const nodes = rowsFor(item, index).filter((node) => node != null);
       if (nodes.length > 0) all.push({ id: item.id, node: nodes });
     });
@@ -4286,43 +4241,18 @@ function ChatTranscriptImpl({
     for (const cell of all.slice(head))
       for (const node of cell.node as ReactNode[]) tailNodes.push(node);
   }
-  // 数据层只能在 MessageScrollerProvider 里面拿（#446），由 VirtualTranscriptControls 填进来。
-  const dataLayerRef = useRef<TranscriptDataLayer<TranscriptItem> | null>(null);
-  const virtualRef = useRef(virtual);
-  virtualRef.current = virtual;
-
-  const [paneHeight, setPaneHeight] = useState(0);
-  useExternalConnection(true, () => {
-    const element = viewportRef.current;
-    if (!element) return;
-    /*
-     * 切到设置等页面时聊天被 KeepAlive 藏起来，量到的高度是 0；回来又变回原值。两次都 setState
-     * 会让整段聊天列表白白重渲染一遍（锚点偏移其实没变），所以藏起来时不记 0，保留上次的高度。
-     */
-    const measure = (entries?: ResizeObserverEntry[]) => {
-      const rawHeight =
-        entries?.[0]?.borderBoxSize?.[0]?.blockSize ??
-        element.getBoundingClientRect().height;
-      const height = Math.round(rawHeight);
-      if (height > 0) setPaneHeight(height);
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => observer.disconnect();
-  });
-  const anchorOffset =
-    paneHeight > 0 ? Math.max(0, Math.round(paneHeight / 3) - 48) : 0;
 
   return (
     <TtsReadyContext.Provider value={ttsReady}>
       <ReportBrokenChatImageContext.Provider value={reportBrokenChatImage}>
         <MessageScrollerProvider
           autoScroll={false}
-          scrollMargin={anchorOffset}
+          scrollMargin={0}
           scrollPreviousItemPeek={48}
         >
         <MessageScroller>
+          {/* 纯色画布非滚动顶渐隐护幕（24px，零 mask-image，壁纸画布由 CSS 自动隐藏） */}
+          <div aria-hidden="true" className="top-fade-veil" />
           <MessageScrollerViewport
             ref={viewportRef}
             preserveScrollOnPrepend={false}
@@ -4334,179 +4264,11 @@ function ChatTranscriptImpl({
               data-testid="chat-transcript"
               data-tail-first-pending={tailPending ? "" : undefined}
               data-tail-first-truncated={tailTruncated ? "" : undefined}
-              className="mx-auto w-full max-w-2xl px-4 pt-6 chat-scroll-pad"
-              spacerClassName="order-2"
+              className="mx-auto w-full max-w-[calc(var(--chat-content-w,736px)+2*var(--chat-gutter,16px))] px-[var(--chat-gutter,16px)] pt-6 chat-scroll-pad"
             >
-              {/*
-               * DRAWN LAST, WRITTEN FIRST, AND THE SCROLLER IS WHY. Three reviewers have now arrived
-               * at this block, worked the mechanism out from the library's bundle, and reached the
-               * same place; it had no comment for any of them to read. This is that comment.
-               *
-               * `MessageScrollerContent` is `flex flex-col`, so `order` is live: the spacer takes
-               * `order-2`, these children take `order-1`, and the transcript rows below keep the
-               * default `0`. Visual order is therefore items, then anything parked or in flight, then
-               * the spacer — while DOM order puts this block first.
-               *
-               * IT CANNOT SIMPLY BE MOVED DOWN. The scroller finds a newly appended row POSITIONALLY.
-               * On every content change it takes `Array.from(content.children)` minus the spacer,
-               * compares the length against the previous length, and when it grew scans FROM THE OLD
-               * LENGTH FORWARD for the next `data-scroll-anchor="true"` (`je(a, T)` in
-               * `@shadcn/react/dist/message-scroller`). A new row is only found when it lands at the
-               * very end of that list. Put this block after `items.map` and every appended row lands
-               * one slot short of the end, the scan finds this div instead, returns null, and the
-               * caller falls through to its follow-the-bottom branch — so a new turn stops aligning
-               * to the top of the viewport with a peek of the previous one, silently, with no test
-               * failing.
-               *
-               * `display: contents` IS LOAD-BEARING FOR THE SAME REASON, and not a layout trick. It
-               * promotes these children to flex items of the column so they can carry `order`, while
-               * the div itself stays a single, always-present entry in `content.children` — one
-               * stable slot the row count can be offset by. Wrapping `items.map` the same way would
-               * be the natural symmetry and is fatal: the rows would leave `content.children`
-               * entirely and the scroller would see a transcript of two elements, neither carrying a
-               * `data-message-id`, so nothing would register, be tracked as visible, or anchor.
-               *
-               * WHAT THIS COSTS, STATED RATHER THAN LEFT TO BE REDISCOVERED. `order` moves paint and
-               * not the DOM, so it moves neither focus order nor the reading order of the enclosing
-               * `role="log"`. A keyboard user tabbing in reaches the "Remove queued message: …"
-               * button of every parked message before any control in the conversation, though those
-               * lines are drawn at the very bottom (WCAG 2.4.3); a screen reader reading the log
-               * linearly hears the parked messages, and `Stopped`, ahead of the conversation they
-               * follow on screen (WCAG 1.3.2).
-               *
-               * THAT IS A KNOWN, UNPAID DEBT AND NOT AN OVERSIGHT. The fixes available from inside
-               * this file were each tried on paper and each breaks something worse: `aria-owns` needs
-               * a generated id per row and re-sequences only the accessibility tree, leaving tab
-               * order inverted; positive `tabIndex` hijacks the tab sequence of the whole page;
-               * hoisting the queue out of `MessageScrollerContent` into a sibling region — the
-               * cleanest END STATE, since a parked message is genuinely not a log entry — puts it
-               * outside a column that is `min-h-full`, so it lands below the fold on a short
-               * transcript, outside the `gap-6` rhythm, and outside the spacer's height arithmetic.
-               * Paying it properly means the scroller identifying new rows by identity rather than by
-               * position, which is the library's to change and is worth asking for.
-               */}
-              {/*
-               * chat-tail：这一格在 DOM 里排在所有消息前面、画在最下面（order-1）。浏览器的滚动锚定（overflow-anchor）按 DOM 顺序
-               * 挑第一个看得见的元素当锚——总挑中这里的留白 /「思考中」。上面的行一长，浏览器为了让锚不动先把 scrollTop 往下推，
-               * 下一帧留白吃掉了再夹回来 = 往回挪一下（§94.6，1280 实测 5–8px）。这一格不参与锚定，锚落在看得见的第一条消息上。
-               */}
-              <div className="chat-tail contents [&>*]:order-1">
-                <span
-                  className="sr-only"
-                  data-testid="transcript-live-status"
-                  role="status"
-                >
-                  {liveStatus}
-                </span>
-                {/*
-                 * 状态行固定槽（§94.7）：「思考中」/ 干活胶囊 / 暂停 /「已停止」在 38px 高的格子里出现、换样、收起，
-                 * 格子一直占着那 38px，列高不变。以前这一行从 0 长出来，钉在底部时 scrollTop 跟着整列 +38px，
-                 * 每一轮开始整段对话都往上挪一下；§88.1 的留白只能吃「变矮」，吃不下「从 0 长高」。
-                 * 38px = 胶囊实际高（status-capsule.css：9 + 20 行高 + 9）；「已停止」更高的部分仍会长列，
-                 * 但最常见的「每轮开始出胶囊」完全不画面。
-                 */}
-                <div className="chat-status-slot">
-                  {tailStop ? (
-                    <Stopped
-                      onRetry={stopped ? onRetry : onRetryUnanswered}
-                      onWithdraw={onWithdraw}
-                      reason={tailStop}
-                    />
-                  ) : awaitingPerson && !live ? (
-                    <StatusCapsule
-                      label="等待你确认"
-                      since={0}
-                      testId="transcript-awaiting-approval"
-                      variant="waiting"
-                    />
-                  ) : waitingOnFirstToken ? (
-                    <Thinking
-                      since={liveSince}
-                      label={connectionLabel ?? "思考中"}
-                    />
-                  ) : pausedAfterText !== null ? (
-                    <PausedCapsule
-                      since={liveSince}
-                      watch={pausedAfterText.text}
-                      messageId={pausedAfterText.id}
-                      threadId={chatThreadId ?? undefined}
-                      label={connectionLabel}
-                    />
-                  ) : null}
-                  {!tailStop &&
-                  !(awaitingPerson && !live) &&
-                  !liveWorkInTurn &&
-                  !toolNarratesWait ? (
-                    <StatusSlotExitGhost
-                      active={Boolean(waitingOnFirstToken)}
-                      snapshot={
-                        waitingOnFirstToken
-                          ? {
-                              label: connectionLabel ?? "思考中",
-                              since: liveSince,
-                            }
-                          : null
-                      }
-                    />
-                  ) : null}
-                </div>
-                <LooseConfirmCards
-                  resumed={resumedCards}
-                  version={items.length}
-                />
-                {queued.map((message) => (
-                  <Queued
-                    attachments={message.attachments}
-                    held={queuedHeld}
-                    key={message.id}
-                    onRemove={
-                      onRemoveQueued
-                        ? () => onRemoveQueued(message.id)
-                        : undefined
-                    }
-                    text={message.text}
-                  />
-                ))}
-                {/*
-                 * The retry is one row for the whole stack: `settle` sends every parked message as one
-                 * turn, so a button per row would offer several names for the same send.
-                 */}
-                {queuedHeld && onRetryQueued && queued.length > 0 ? (
-                  <MessageRow align="end">
-                    <MessageContent>
-                      <MessageFooter>
-                        <button
-                          aria-label={"重试发送排队的消息"}
-                          className="underline underline-offset-2 hover:text-foreground focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
-                          onClick={onRetryQueued}
-                          type="button"
-                        >
-                          {"重试"}
-                        </button>
-                      </MessageFooter>
-                    </MessageContent>
-                  </MessageRow>
-                ) : null}
-                {/* 回答期间发的、进了服务器收件箱的（DESIGN.md §38.1）：读到之前画在这里，读到后出现在它被读到的位置。 */}
-                <QueuedMessages />
-                {/* 最后一条下面的留白（§88.1）：在这一格里，不算一行；高度由 SettleAtEnd 直接改。 */}
-                <div
-                  aria-hidden
-                  className="chat-slack"
-                  data-chat-slack=""
-                  ref={slackRef}
-                  style={{ display: "none" }}
-                />
-              </div>
               {topNotice ? (
                 <div className="chat-top-notice">{topNotice}</div>
               ) : null}
-              {/*
-               * 「显示更早的消息」（聊天记录消失，2026-11-10）：上面还有没挂的历史时一直在。滚到顶附近不再自动补：自动前插会把这唯一一颗按钮顶离指针，
-               * 长会话里普通点击总落在空白的 log 层；翻页只由这颗按钮显式触发。外层 `contents` 的 div 一直在
-               * （content.children 里固定占一格，滚动容器按位置找新行，见上面 chat-tail 的说明）；
-               * 按钮自己不参与滚动锚定，补上来的行出现在它下面、看着的那一行不动。
-               */}
               <div className="contents" data-testid="transcript-history-more">
                 {((tailTruncated && !virtual) || hasEarlierHistory) &&
                 hasTranscriptRows ? (
@@ -4537,23 +4299,57 @@ function ChatTranscriptImpl({
                 />
               ) : null}
               {virtual ? tailNodes : renderMountedRows()}
+              {/* 真实 DOM 尾部状态槽与垫高：恢复自然 Tab 与屏幕阅读器线性顺序（WCAG 2.4.3 / 1.3.2），空闲零高度。 */}
+              <div className="chat-tail contents">
+                <span
+                  className="sr-only"
+                  data-testid="transcript-live-status"
+                  role="status"
+                >
+                  {liveStatus}
+                </span>
+                <TranscriptStatusSlot
+                  awaitingPerson={awaitingPerson}
+                  chatThreadId={chatThreadId}
+                  connectionLabel={connectionLabel}
+                  live={live}
+                  liveSince={liveSince}
+                  liveWorkInTurn={liveWorkInTurn}
+                  onRetry={onRetry}
+                  onRetryUnanswered={onRetryUnanswered}
+                  onWithdraw={onWithdraw}
+                  pausedAfterText={pausedAfterText}
+                  stopped={stopped}
+                  tailStop={tailStop}
+                  toolNarratesWait={toolNarratesWait}
+                  waitingOnFirstToken={waitingOnFirstToken}
+                />
+                <LooseConfirmCards
+                  resumed={resumedCards}
+                  version={items.length}
+                />
+                {/* 历史补全锚点垫高（仅 TAIL_ANCHOR_SLACK_EVENT 使用；默认 display: none 零高度）。 */}
+                <div
+                  aria-hidden
+                  className="chat-slack"
+                  data-chat-slack=""
+                  ref={slackRef}
+                  style={{ display: "none" }}
+                />
+              </div>
             </MessageScrollerContent>
           </MessageScrollerViewport>
-          {virtual ? (
-            <VirtualTranscriptControls
-              handleRef={virtualHandle}
-              items={items}
-              layerRef={dataLayerRef}
-              textOf={findTextOf}
-              viewportRef={viewportRef}
-              virtualIds={virtualCells.map((cell) => cell.id)}
-            />
-          ) : null}
-          {BOTTOM_PILL}
-          <ScrollNewestQueuedIntoView
-            newest={queued.at(-1)?.id ?? null}
-            viewport={viewportRef}
+          <TranscriptFindControls
+            handleRef={virtualHandle}
+            items={items}
+            layerRef={dataLayerRef}
+            onRequestAllHistory={mountAll}
+            textOf={findTextOf}
+            viewportRef={viewportRef}
+            virtual={virtual}
+            virtualIds={virtualCells.map((cell) => cell.id)}
           />
+          {BOTTOM_PILL}
           <VisibleApprovalPoll enabled={approvalsEnabled} />
           <SettleAtEnd
             busy={busy || live}
@@ -4732,6 +4528,11 @@ function ChatTranscriptImpl({
       </MessageScrollerItem>
     ) : item.kind === "text" ? (
       <MessageScrollerItem
+        data-direct-delivery={
+          item.role === "user"
+            ? directDeliveryByMessageId?.get(item.id)?.status
+            : undefined
+        }
         key={item.id}
         messageId={item.id}
         scrollAnchor={anchorRows.has(item.id)}
@@ -4755,47 +4556,86 @@ function ChatTranscriptImpl({
           copyText={compact.turnCopyText.get(item.id)}
           createdAt={item.createdAt}
           delay={delays.delayFor(item.id, index, items.length)}
+          delivery={
+            item.role === "user"
+              ? directDeliveryByMessageId?.get(item.id)
+              : undefined
+          }
           editable={
             isPersonSentMessage(item.role, item.text) &&
             isEditableUserText(item.text)
           }
+          interactionBlocks={item.interactionBlocks}
           memories={compact.memories.get(item.id)}
           messageId={item.id}
-          replyToId={compact.replyTo.get(item.id)?.id}
+          onJumpToMessage={handleJumpToMessage}
+          onTriageOverride={onTriageOverride}
+          replyToId={(() => {
+            const explicitId = compact.replyTo.get(item.id)?.id;
+            if (explicitId) return explicitId;
+            if (item.role === "user") {
+              const split = splitUserQuote(item.text);
+              if (split.quote) {
+                return findLegacyQuotedMessageId(split.quote, index);
+              }
+            }
+            return undefined;
+          })()}
+          replyToLabel={compact.replyTo.get(item.id)?.label}
           replyToText={compact.replyTo.get(item.id)?.text}
           role={item.role}
           showActions={compact.endsResponse.has(item.id)}
           showTimestamp={compact.footerAnchors.has(item.id)}
           text={item.text}
           tone={compact.tone.get(item.id)}
+          triage={
+            item.role === "user" ? triageByMessageId?.get(item.id) : undefined
+          }
           turnWork={compact.turnWork.get(item.id)}
         />
       </MessageScrollerItem>
     ) : item.kind === "attachments" ? (
-      <MessageScrollerItem
-        key={item.id}
-        messageId={item.id}
-        scrollAnchor={anchorRows.has(item.id)}
-      >
-        {(() => {
-          const parentId = item.id.endsWith(":attachments")
-            ? item.id.slice(0, -":attachments".length)
-            : undefined;
-          const next = items[index + 1];
-          const standalone = Boolean(
-            parentId && !(next?.kind === "text" && next.id === parentId),
-          );
-          return (
-            <TranscriptAttachments
-              attachments={item.attachments}
-              createdAt={item.createdAt}
-              delay={delays.delayFor(item.id, index, items.length)}
-              messageId={parentId}
-              standalone={standalone}
-            />
-          );
-        })()}
-      </MessageScrollerItem>
+      coupledAttachmentIds.has(item.id) ? null : (
+        <MessageScrollerItem
+          data-direct-delivery={(() => {
+            const parentId = item.id.endsWith(":attachments")
+              ? item.id.slice(0, -":attachments".length)
+              : undefined;
+            return parentId
+              ? directDeliveryByMessageId?.get(parentId)?.status
+              : undefined;
+          })()}
+          key={item.id}
+          messageId={item.id}
+          scrollAnchor={anchorRows.has(item.id)}
+        >
+          {(() => {
+            const parentId = item.id.endsWith(":attachments")
+              ? item.id.slice(0, -":attachments".length)
+              : undefined;
+            const next = items[index + 1];
+            const standalone = Boolean(
+              parentId && !(next?.kind === "text" && next.id === parentId),
+            );
+            return (
+              <TranscriptAttachments
+                attachments={item.attachments}
+                createdAt={item.createdAt}
+                delay={delays.delayFor(item.id, index, items.length)}
+                delivery={
+                  parentId
+                    ? directDeliveryByMessageId?.get(parentId)
+                    : undefined
+                }
+                messageId={parentId}
+                onTriageOverride={onTriageOverride}
+                standalone={standalone}
+                triage={parentId ? triageByMessageId?.get(parentId) : undefined}
+              />
+            );
+          })()}
+        </MessageScrollerItem>
+      )
     ) : (
       // Every member of the union is handled above. `assertNever` types `item` as
       // `never` here, so a future addition to `VisibleChatItem` fails to typecheck at
@@ -5082,8 +4922,8 @@ export function compactTurns(
    * 还在跑时画实时卡；这一轮一结束，那一行整行收起（§123：胶囊只在思考和干活时出现）。
    */
   work: Map<string, WorkEntry>;
-  /** Hark 式回复引用（`╭─`）：当用户连发多条或中途插话时，助手回复自动挂上所回应的用户原话与消息 id。 */
-  replyTo: Map<string, ReplyTarget>;
+  /** 确定性回复引用（无彩条 `╭─` 胶囊）：服务端透传 `replyToMessageId`/`replyToExcerpt` 优先，其次多条插话推断。 */
+  replyTo: Map<string, ReplyTarget & { label?: string }>;
   /** 记忆写入微胶囊提示（Memory Pill）：本轮调用了 memory_save / memory_update / memory_log 时挂在回复气泡下方。 */
   memories: Map<string, MemoryPillItem[]>;
   /**
@@ -5114,7 +4954,7 @@ export function compactTurns(
   const stoppedAfter = new Set<string>();
   const fallbackAfter = new Map<string, string>();
   const work = new Map<string, WorkEntry>();
-  const replyTo = new Map<string, ReplyTarget>();
+  const replyTo = new Map<string, ReplyTarget & { label?: string }>();
   const memories = new Map<string, MemoryPillItem[]>();
   const noAnswerAfter = new Map<
     string,
@@ -5133,6 +4973,17 @@ export function compactTurns(
       .trim();
     return clean.length > 64 ? `${clean.slice(0, 63)}…` : clean;
   };
+  const userExcerptById = new Map<string, string>();
+  for (const item of items) {
+    if (
+      item.kind === "text" &&
+      item.role === "user" &&
+      isPersonSentMessage(item.role, item.text)
+    ) {
+      const formatted = formatQuoteText(item.text);
+      if (formatted) userExcerptById.set(item.id, formatted);
+    }
+  }
   // 一轮的开头：人发的消息，或服务器放进来、接着跑一轮的那几种（定时任务 / 任务结果 / 后来确认，CB-046）。
   const sent = (item: TranscriptItem) =>
     item.kind === "attachments" ||
@@ -5188,8 +5039,8 @@ export function compactTurns(
       if (item.kind === "text" && item.role === "assistant") {
         if (!isBlankNote(item.text)) {
           texts.push(item);
-        } else if (item.text.trim().length > 0) {
-          // 只有「---」这类分隔线、一个字都没有的一段不画。
+        } else {
+          // 全量收敛纯空白与「---」等无字分隔行，彻底消除幽灵空行。
           hidden.add(item.id);
         }
       } else if (item.kind === "tool") {
@@ -5268,18 +5119,15 @@ export function compactTurns(
     if (browserCard) browserCards.add(browserCard.id);
     if (live) liveKey = turn.users[turn.users.length - 1]?.id ?? null;
     let workAnchor: string | null = null;
-    let workAnchorKind: TranscriptItem["kind"] | null = null;
-    // 单回合唯一「思考与执行过程」槽位：运行中挂在首个过程项，已结束有正文回答时收进末尾页脚按钮。
+    // 单回合唯一「思考与执行过程」槽位：已完成回合默认收起为 30px 摘要行，与页脚「过程」按钮双向联动。
     {
       const calls: WorkCall[] = [];
       const reasoningParts: string[] = [];
       let anchor: string | null = null;
-      let anchorKind: TranscriptItem["kind"] | null = null;
       for (const item of turn.rest) {
         if (item.kind === "reasoning") {
           if (anchor === null) {
             anchor = item.id;
-            anchorKind = item.kind;
           } else {
             hidden.add(item.id);
           }
@@ -5308,7 +5156,6 @@ export function compactTurns(
           });
           if (anchor === null && isWorkCall(name)) {
             anchor = item.id;
-            anchorKind = item.kind;
           }
         }
       }
@@ -5320,7 +5167,6 @@ export function compactTurns(
       const key = turn.users[turn.users.length - 1]?.id ?? anchor;
       if (anchor !== null && key && (hasWork || reasoning.length > 0)) {
         workAnchor = anchor;
-        workAnchorKind = anchorKind;
         work.set(anchor, {
           calls,
           key,
@@ -5372,6 +5218,26 @@ export function compactTurns(
         }
       }
     }
+    // 确定性服务端引用透传优先（含后台并行任务完成汇报与 bgtool 回投）。
+    for (const botItem of visibleBotTexts) {
+      if (botItem.replyToMessageId || botItem.replyToExcerpt) {
+        const excerpt = formatQuoteText(
+          botItem.replyToExcerpt ??
+            (botItem.replyToMessageId
+              ? (userExcerptById.get(botItem.replyToMessageId) ?? "")
+              : ""),
+        );
+        if (excerpt) {
+          replyTo.set(botItem.id, {
+            id: botItem.replyToMessageId,
+            text: excerpt,
+            ...(botItem.originTaskTitle
+              ? { label: `来自后台任务「${botItem.originTaskTitle}」` }
+              : {}),
+          });
+        }
+      }
+    }
     if (multiReplyTurn && visibleBotTexts.length >= 2) {
       const firstUser = prevInterjected
         ? prevUsers[prevUsers.length - 1]
@@ -5379,11 +5245,11 @@ export function compactTurns(
       const lastUser = personUsers[personUsers.length - 1];
       const firstBot = visibleBotTexts[0];
       const lastBot = visibleBotTexts[visibleBotTexts.length - 1];
-      if (firstUser && firstBot) {
+      if (firstUser && firstBot && !replyTo.has(firstBot.id)) {
         const q1 = formatQuoteText(firstUser.text);
         if (q1) replyTo.set(firstBot.id, { id: firstUser.id, text: q1 });
       }
-      if (lastUser && lastBot) {
+      if (lastUser && lastBot && !replyTo.has(lastBot.id)) {
         const q2 = formatQuoteText(lastUser.text);
         if (q2) replyTo.set(lastBot.id, { id: lastUser.id, text: q2 });
       }
@@ -5391,6 +5257,7 @@ export function compactTurns(
       const replyTargetId = final ?? visibleBotTexts[0]?.id ?? null;
       if (
         replyTargetId &&
+        !replyTo.has(replyTargetId) &&
         personUsers.length > 0 &&
         (personUsers.length > 1 || prevInterjected)
       ) {
@@ -5437,10 +5304,7 @@ export function compactTurns(
     if (entry) {
       entry.answered = answered;
       if (!live && answered && visibleAnswerTexts.length > 0) {
-        entry.quiet = true;
-        if (workAnchor !== null && workAnchorKind === "reasoning") {
-          hidden.add(workAnchor);
-        }
+        // 已完成回合保留顶部默认收起的 30px TurnTimeline 摘要行，并向页脚透传 turnKey 实现双向受控展开/折叠。
         const answerEndItem = visibleBotTexts[visibleBotTexts.length - 1];
         if (answerEndItem) {
           turnWork.set(answerEndItem.id, {

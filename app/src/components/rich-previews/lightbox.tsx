@@ -2,14 +2,22 @@ import {
   IconChevronLeft,
   IconChevronRight,
   IconDownload,
+  IconPhotoOff,
   IconX,
   IconZoomIn,
   IconZoomOut,
 } from "@tabler/icons-react";
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
 import { useImageLoadState, useWindowEvent } from "@/hooks";
 import { DURATION_MS, prefersReducedMotion } from "@/lib/motion";
+import { cn } from "@/lib/utils";
 import { imageUnavailableMessage } from "./image-state";
 
 /**
@@ -25,6 +33,8 @@ export type LightboxImage = {
   src: string;
   alt?: string;
   name?: string;
+  /** 可选显式下载地址（默认复用 src；`/api/chat-files/` 场景可传 `?download=1`）。 */
+  downloadUrl?: string;
   /** 像素宽高（服务器给的，DESIGN.md §83.2）：单张图先按比例留框。 */
   width?: number;
   height?: number;
@@ -34,6 +44,25 @@ export type LightboxImage = {
 
 const MIN_ZOOM = 1;
 const MAX_ZOOM = 4;
+
+const FOCUSABLE_SELECTOR =
+  'button:not(:disabled), a[href]:not([aria-disabled="true"]), [tabindex]:not([tabindex="-1"]):not(:disabled)';
+
+function isFocusableElementVisible(el: HTMLElement): boolean {
+  if (el.hidden || el.getAttribute("aria-hidden") === "true") return false;
+  if (typeof window === "undefined" || typeof getComputedStyle !== "function") {
+    return true;
+  }
+  const style = getComputedStyle(el);
+  return style.display !== "none" && style.visibility !== "hidden";
+}
+
+function isMacDesktop(): boolean {
+  return (
+    typeof document !== "undefined" &&
+    document.documentElement?.dataset?.desktop === "darwin"
+  );
+}
 
 function downloadNameOf(image: LightboxImage, index: number): string {
   if (image.name) return image.name;
@@ -47,23 +76,28 @@ function downloadNameOf(image: LightboxImage, index: number): string {
 
 export function Lightbox({
   images,
-  startIndex,
+  startIndex = 0,
   onClose,
+  unavailableFallback = "这张图片打不开了",
 }: {
   images: readonly LightboxImage[];
-  startIndex: number;
+  startIndex?: number;
   onClose: () => void;
+  /** 图片加载失败且无文件名时的退化提示句（承接附件预览与多图画廊全部场景）。 */
+  unavailableFallback?: string;
 }) {
   const [index, setIndex] = useState(() =>
-    Math.min(Math.max(0, startIndex), images.length - 1),
+    Math.min(Math.max(0, startIndex), Math.max(0, images.length - 1)),
   );
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [closing, setClosing] = useState(false);
+  const rootRef = useRef<HTMLDivElement | null>(null);
   const closeRef = useRef<HTMLButtonElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
   const opener = useRef<Element | null>(null);
+  const closeTimerRef = useRef<number | null>(null);
   const hasSwitched = useRef(false);
   const drag = useRef<{
     x: number;
@@ -94,8 +128,13 @@ export function Lightbox({
   );
 
   const close = useCallback(() => {
+    if (closeTimerRef.current !== null) return;
     setClosing(true);
-    window.setTimeout(onClose, prefersReducedMotion() ? 0 : DURATION_MS.exit);
+    const delay = prefersReducedMotion() ? 0 : DURATION_MS.exit;
+    closeTimerRef.current = window.setTimeout(() => {
+      closeTimerRef.current = null;
+      onClose();
+    }, delay);
   }, [onClose]);
 
   const go = useCallback(
@@ -121,6 +160,10 @@ export function Lightbox({
     const overflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     return () => {
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
       document.body.style.overflow = overflow;
       if (opener.current instanceof HTMLElement)
         opener.current.focus({ preventScroll: true });
@@ -139,18 +182,22 @@ export function Lightbox({
       else if (event.key === "-") zoomTo(zoom - 0.5);
       else if (event.key === "0") zoomTo(1);
       else if (event.key === "Tab") {
-        // 焦点锁在看图层里。
-        const root = document.querySelector(".rp-lightbox");
+        // 焦点锁严格限定在当前灯箱内，并过滤掉 :disabled 与隐藏控件。
+        const root = rootRef.current;
         const focusable = Array.from(
-          root?.querySelectorAll<HTMLElement>("button, a[href]") ?? [],
-        );
+          root?.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR) ?? [],
+        ).filter(isFocusableElementVisible);
         const first = focusable[0];
         const last = focusable[focusable.length - 1];
         if (!first || !last) return;
-        if (event.shiftKey && document.activeElement === first) {
+        const active = document.activeElement as HTMLElement | null;
+        if (!active || !focusable.includes(active)) {
+          event.preventDefault();
+          (event.shiftKey ? last : first).focus();
+        } else if (event.shiftKey && active === first) {
           event.preventDefault();
           last.focus();
-        } else if (!event.shiftKey && document.activeElement === last) {
+        } else if (!event.shiftKey && active === last) {
           event.preventDefault();
           first.focus();
         }
@@ -223,6 +270,13 @@ export function Lightbox({
     }
   };
 
+  const macDesktop = isMacDesktop();
+  const downloadHref =
+    image.downloadUrl ??
+    (image.src.startsWith("/api/chat-files/")
+      ? `${image.src}${image.src.includes("?") ? "&" : "?"}download=1`
+      : image.src);
+
   return createPortal(
     // biome-ignore lint/a11y/useKeyWithClickEvents: 点遮罩关闭只是鼠标的捷径；键盘用 Esc（上面的 keydown）和关闭键
     <div
@@ -233,15 +287,22 @@ export function Lightbox({
       onClick={(event) => {
         if (event.target === event.currentTarget) close();
       }}
+      ref={rootRef}
       role="dialog"
     >
-      <div className="rp-lightbox-bar">
+      <div
+        className="rp-lightbox-bar"
+        style={
+          macDesktop ? { paddingLeft: "84px", paddingRight: "84px" } : undefined
+        }
+      >
         <div className="rp-lightbox-bar-left">
           <button
             aria-label="关闭"
-            className="rp-lb-btn rp-lb-close"
+            className="rp-lb-btn rp-lb-close touch-target"
             onClick={close}
             ref={closeRef}
+            style={{ border: "1px solid rgba(255, 255, 255, 0.32)" }}
             title="关闭（Esc）"
             type="button"
           >
@@ -259,6 +320,7 @@ export function Lightbox({
             className="rp-lb-btn rp-lb-zoom"
             disabled={zoom <= MIN_ZOOM}
             onClick={() => zoomTo(zoom - 0.5)}
+            style={{ border: "1px solid rgba(255, 255, 255, 0.24)" }}
             title="缩小（-）"
             type="button"
           >
@@ -269,6 +331,7 @@ export function Lightbox({
             className="rp-lb-btn rp-lb-zoom"
             disabled={zoom >= MAX_ZOOM}
             onClick={() => zoomTo(zoom + 0.5)}
+            style={{ border: "1px solid rgba(255, 255, 255, 0.24)" }}
             title="放大（+）"
             type="button"
           >
@@ -276,9 +339,10 @@ export function Lightbox({
           </button>
           <a
             aria-label="下载"
-            className="rp-lb-btn rp-lb-download"
+            className="rp-lb-btn rp-lb-download touch-target"
             download={downloadNameOf(image, index)}
-            href={image.src}
+            href={downloadHref}
+            style={{ border: "1px solid rgba(255, 255, 255, 0.32)" }}
             title="下载"
           >
             <IconDownload className="size-4" />
@@ -312,13 +376,16 @@ export function Lightbox({
         ref={stageRef}
       >
         {loadState === "failed" ? (
-          <p
-            className="rp-lightbox-failed"
+          <div
+            className="rp-lightbox-failed flex flex-col items-center gap-3 p-6 text-center"
             data-testid="rp-lightbox-failed"
             role="note"
           >
-            {imageUnavailableMessage([image.name], 1, "这张图片打不开了")}
-          </p>
+            <IconPhotoOff aria-hidden className="size-7 opacity-85" />
+            <p className="m-0">
+              {imageUnavailableMessage([image.name], 1, unavailableFallback)}
+            </p>
+          </div>
         ) : (
           <>
             {loadState === "loading" ? (
@@ -357,6 +424,7 @@ export function Lightbox({
             aria-label="上一张"
             className="rp-lb-nav rp-lb-prev"
             onClick={() => go(-1)}
+            style={{ border: "1px solid rgba(255, 255, 255, 0.32)" }}
             title="上一张（←）"
             type="button"
           >
@@ -366,6 +434,7 @@ export function Lightbox({
             aria-label="下一张"
             className="rp-lb-nav rp-lb-next"
             onClick={() => go(1)}
+            style={{ border: "1px solid rgba(255, 255, 255, 0.32)" }}
             title="下一张（→）"
             type="button"
           >
@@ -384,5 +453,51 @@ export function Lightbox({
       ) : null}
     </div>,
     document.body,
+  );
+}
+
+/**
+ * 单图/附件触发式灯箱包装器：供用户上传图片缩略图等单图入口直接复用全站唯一 `Lightbox`，
+ * 完整承接原 `AttachmentLightbox` 的所有场景（缩放、平移、下载、焦点锁、Esc 关闭、失败退化）。
+ */
+export function LightboxTrigger({
+  url,
+  filename,
+  alt,
+  unavailableFallback = "此附件不可用。",
+  className,
+  children,
+}: {
+  url: string;
+  filename?: string;
+  alt?: string;
+  unavailableFallback?: string;
+  className?: string;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const label = filename ?? alt ?? "附件";
+  return (
+    <>
+      <button
+        aria-label={`打开 ${label}`}
+        className={cn(
+          "block cursor-zoom-in overflow-hidden rounded-xl",
+          className,
+        )}
+        onClick={() => setOpen(true)}
+        type="button"
+      >
+        {children}
+      </button>
+      {open ? (
+        <Lightbox
+          images={[{ src: url, name: filename, alt: alt ?? filename }]}
+          onClose={() => setOpen(false)}
+          startIndex={0}
+          unavailableFallback={unavailableFallback}
+        />
+      ) : null}
+    </>
   );
 }

@@ -493,7 +493,7 @@ describe("memo comparators & ChatTranscript 1:1 timestamp layout (CB-160)", () =
       /\.chat-msg-footer\s+\.chat-msg-actions\s*\{\s*margin-top:\s*0;\s*\}/,
     );
     expect(css).toMatch(
-      /\.chat-msg-time\s*\{[^}]*color:\s*var\(--ink-3\);[^}]*font-variant-numeric:\s*tabular-nums;/,
+      /\.chat-msg-time\s*\{[^}]*color:\s*var\(--ink-4\);[^}]*font-variant-numeric:\s*tabular-nums;/,
     );
   });
 });

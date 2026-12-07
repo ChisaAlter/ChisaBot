@@ -16,15 +16,31 @@ export function BotPausedBanner({ agentId }: { agentId: string }) {
   const resume = useMutation(setBotPausedMutationOptions(queryClient));
   if (!lifecycle.data?.paused) return null;
   return (
-    <Button
-      className="w-full justify-center gap-2"
-      feedback="resume"
-      mutation={resume}
-      onClick={() => resume.mutate({ agentId, paused: false })}
-      variant="secondary"
+    <div
+      className="flex w-full items-center justify-between gap-3 rounded-2xl border border-[color-mix(in_srgb,var(--sem-warn)_34%,transparent)] bg-[var(--sem-warn-soft)] px-3.5 py-2.5 text-[13px] text-[var(--ink-1)]"
+      data-surface="bubble"
+      data-tone="warn"
+      role="status"
     >
-      <IconPlayerPause />
-      {"已暂停，轻点以恢复"}
-    </Button>
+      <div className="flex min-w-0 items-center gap-2">
+        <IconPlayerPause
+          aria-hidden="true"
+          className="size-4 shrink-0 text-[var(--sem-warn)]"
+        />
+        <span className="min-w-0 leading-5">
+          {"已暂停，当前不会处理新消息"}
+        </span>
+      </div>
+      <Button
+        className="shrink-0"
+        feedback="resume"
+        mutation={resume}
+        onClick={() => resume.mutate({ agentId, paused: false })}
+        size="sm"
+        variant="outline"
+      >
+        {"恢复运行"}
+      </Button>
+    </div>
   );
 }

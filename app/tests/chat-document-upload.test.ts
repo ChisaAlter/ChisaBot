@@ -2,10 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { Message } from "@ag-ui/core";
 import { toMessageContent } from "@/components/channels/channel-chat";
 import { toVisibleChatItems } from "@/components/channels/chat-messages";
-import {
-  isServableAttachmentUrl,
-  parkedTiles,
-} from "@/components/channels/chat-transcript";
+import { isServableAttachmentUrl } from "@/components/channels/chat-transcript";
 import {
   attachmentsConfigFor,
   chatFileRowId,
@@ -102,7 +99,7 @@ describe("toMessageContent（chat-file 文档引用）", () => {
     expect(parts[0]).toEqual({ type: "text", text: "请总结第三章要点" });
     expect(parts[1]).toEqual({
       type: "document",
-      source: { type: "url", value: chatFileUrl("cf-doc-1") },
+      source: { type: "url", value: chatFileUrl("cf-doc-1"), mimeType: PDF_MIME },
       metadata: {
         chatFileId: "cf-doc-1",
         filename: "architecture.pdf",
@@ -147,12 +144,20 @@ describe("toMessageContent（chat-file 文档引用）", () => {
     expect(content).toEqual([
       {
         type: "image",
-        source: { type: "url", value: "/api/attachments/att-img-9" },
+        source: {
+          type: "url",
+          value: "/api/attachments/att-img-9",
+          mimeType: "image/png",
+        },
         metadata: { attachmentId: "att-img-9", filename: "diagram.png" },
       },
       {
         type: "document",
-        source: { type: "url", value: "/api/chat-files/cf-docx-9" },
+        source: {
+          type: "url",
+          value: "/api/chat-files/cf-docx-9",
+          mimeType: DOCX_MIME,
+        },
         metadata: { chatFileId: "cf-docx-9", filename: "proposal.docx" },
       },
     ]);
@@ -174,6 +179,7 @@ describe("toMessageContent（chat-file 文档引用）", () => {
         attachmentId: "cf-docx-9",
         url: "/api/chat-files/cf-docx-9",
         filename: "proposal.docx",
+        mimeType: DOCX_MIME,
         modality: "document",
       });
     }
@@ -351,35 +357,10 @@ describe("attachmentsConfigFor & uploadChatDocumentToBot", () => {
     await expect(deleteChatFile("cf-net-err")).resolves.toBeUndefined();
   });
 
-  test("chat-transcript 放行 /api/chat-files/ 卡片并兼容排队消息的 metadata.chatFileId", () => {
+  test("chat-transcript 放行 /api/chat-files/ 与 /api/attachments/ 并拦截外链或非法路径", () => {
     expect(isServableAttachmentUrl(chatFileUrl("cf-pdf-1"))).toBe(true);
     expect(isServableAttachmentUrl(attachmentUrl("att-img-1"))).toBe(true);
     expect(isServableAttachmentUrl("https://evil.example/a.pdf")).toBe(false);
     expect(isServableAttachmentUrl("/other/path/a.pdf")).toBe(false);
-
-    const parked: Attachment[] = [
-      {
-        id: "local-1",
-        type: "document",
-        filename: "spec.pdf",
-        status: "ready",
-        source: {
-          type: "url",
-          value: chatFileUrl("cf-pdf-9"),
-          mimeType: PDF_MIME,
-        },
-        metadata: { chatFileId: "cf-pdf-9", filename: "spec.pdf" },
-      },
-    ];
-    const tiles = parkedTiles(parked);
-    expect(tiles).toEqual([
-      {
-        id: "local-1",
-        attachmentId: "cf-pdf-9",
-        url: "/api/chat-files/cf-pdf-9",
-        filename: "spec.pdf",
-        modality: "document",
-      },
-    ]);
   });
 });

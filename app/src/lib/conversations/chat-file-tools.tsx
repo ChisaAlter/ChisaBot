@@ -1,4 +1,5 @@
 import {
+  IconAlertCircle,
   IconDownload,
   IconFileOff,
   IconMovie,
@@ -6,7 +7,7 @@ import {
   IconPhoto,
   IconPhotoOff,
 } from "@tabler/icons-react";
-import { memo, useContext } from "react";
+import { memo, useContext, useState } from "react";
 import { z } from "zod";
 import {
   FileCard,
@@ -17,6 +18,7 @@ import { type ToolRenderProps, useRenderTool } from "@/lib/chat/renderers";
 import { readImageDims } from "@/lib/image-dims";
 import { formatBytes } from "@/lib/rich-previews/extract";
 import { canonicalChatFilePath } from "@/lib/rich-previews/files";
+import { cn } from "@/lib/utils";
 import {
   type ChatFileView,
   filesFromToolResult,
@@ -89,55 +91,157 @@ export const fileToolDrawsCard: CardCheck = registerCardCheck(
   ({ result }) => filesFromToolResult(result).length > 0,
 );
 
+export type InlineMediaCardProps = {
+  kind: "video" | "audio";
+  url: string;
+  name: string;
+  mimeType?: string | undefined;
+  size?: number | null | undefined;
+  downloadUrl?: string | undefined;
+  testId?: string | undefined;
+  className?: string | undefined;
+};
+
+/**
+ * 独立音视频媒体卡（`.rp-media-card`，`16px` 圆角、`data-surface="control"`）：
+ * 彻底脱离 `.rp-file` 胶囊圆角，支持原生音视频播放、下载与 `onError` 失败退化；
+ * 供 AI 工具产物（`VideoFileCard` / `AudioFileCard`）与用户上传音视频气泡直接复用。
+ */
+export const InlineMediaCard = memo(function InlineMediaCard({
+  kind,
+  url,
+  name,
+  mimeType,
+  size,
+  downloadUrl,
+  testId,
+  className,
+}: InlineMediaCardProps) {
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const failed = failedUrl === url;
+  const isVideo = kind === "video";
+  const resolvedDownloadHref =
+    downloadUrl ??
+    (url.startsWith("/api/chat-files/")
+      ? `${url}${url.includes("?") ? "&" : "?"}download=1`
+      : url);
+  const formatLabel = mimeType
+    ? mimeType
+        .replace(isVideo ? /^video\//i : /^audio\//i, "")
+        .split(";")[0]
+        ?.toUpperCase()
+    : isVideo
+      ? "VIDEO"
+      : "AUDIO";
+  const meta = [formatLabel, formatBytes(size)].filter(Boolean).join(" · ");
+
+  const headerRow = (
+    <div className="rp-media-meta">
+      <div className="flex min-w-0 flex-1 items-center gap-2.5">
+        <span aria-hidden className="rp-file-icon shrink-0">
+          {isVideo ? (
+            <IconMovie className="size-5" />
+          ) : (
+            <IconMusic className="size-5" />
+          )}
+        </span>
+        <div className="rp-file-text min-w-0 flex-1">
+          <FileNameLabel name={name} withTitle />
+          {meta ? <span className="rp-file-meta">{meta}</span> : null}
+        </div>
+      </div>
+      <a
+        aria-label={`下载 ${name}`}
+        className="rp-file-dl touch-target shrink-0"
+        download={name}
+        href={resolvedDownloadHref}
+        title={isVideo ? "下载视频" : "下载音频"}
+      >
+        <IconDownload className="size-4" />
+      </a>
+    </div>
+  );
+
+  return (
+    <div
+      className={cn("rp-media-card", className)}
+      data-error={failed ? "true" : undefined}
+      data-preview={kind}
+      data-surface="control"
+      data-testid={testId ?? (isVideo ? "video-tool-card" : "audio-tool-card")}
+    >
+      {isVideo ? (
+        <>
+          {failed ? (
+            <div
+              className="flex items-center gap-2 border-b border-[var(--line)] bg-[var(--inset-bg)] px-3 py-4 text-xs text-[var(--ink-3)]"
+              data-testid="video-media-error"
+              role="note"
+            >
+              <IconAlertCircle aria-hidden className="size-4 shrink-0" />
+              <span>{"视频无法播放，请点击下载查看。"}</span>
+            </div>
+          ) : (
+            <video
+              aria-label={`播放 ${name}`}
+              className="w-full bg-black/85"
+              controls
+              onError={() => setFailedUrl(url)}
+              playsInline
+              preload="metadata"
+              src={url}
+            >
+              <track kind="captions" />
+            </video>
+          )}
+          {headerRow}
+        </>
+      ) : (
+        <>
+          {headerRow}
+          <div className="rp-audio-row border-t border-[var(--line)]">
+            {failed ? (
+              <div
+                className="flex w-full items-center gap-2 text-xs text-[var(--ink-3)]"
+                data-testid="audio-media-error"
+                role="note"
+              >
+                <IconAlertCircle aria-hidden className="size-4 shrink-0" />
+                <span>{"音频无法播放，请点击下载查看。"}</span>
+              </div>
+            ) : (
+              <audio
+                aria-label={`播放 ${name}`}
+                className="h-9 w-full min-w-[200px]"
+                controls
+                onError={() => setFailedUrl(url)}
+                preload="none"
+                src={url}
+              >
+                <track kind="captions" />
+              </audio>
+            )}
+          </div>
+        </>
+      )}
+    </div>
+  );
+});
+
 const VideoFileCard = memo(function VideoFileCard({
   file,
 }: {
   file: ChatFileView;
 }) {
-  const downloadHref = file.url.startsWith("/api/chat-files/")
-    ? `${file.url}?download=1`
-    : file.url;
-  const meta = [
-    file.mimeType.replace(/^video\//, "").toUpperCase(),
-    formatBytes(file.size),
-  ]
-    .filter(Boolean)
-    .join(" · ");
   return (
-    <div
-      className="rp-file flex flex-col gap-2.5 p-3"
-      data-preview="video"
-      data-testid="video-tool-card"
-    >
-      <div className="flex w-full items-center gap-2.5">
-        <span aria-hidden className="rp-file-icon shrink-0">
-          <IconMovie className="size-5" />
-        </span>
-        <div className="rp-file-text min-w-0 flex-1">
-          <FileNameLabel name={file.name} withTitle />
-          <span className="rp-file-meta">{meta}</span>
-        </div>
-        <a
-          aria-label={`下载 ${file.name}`}
-          className="rp-file-dl shrink-0"
-          download={file.name}
-          href={downloadHref}
-          title="下载视频"
-        >
-          <IconDownload className="size-4" />
-        </a>
-      </div>
-      <video
-        aria-label={`播放 ${file.name}`}
-        className="max-h-[360px] w-full rounded-lg bg-black/80"
-        controls
-        playsInline
-        preload="metadata"
-        src={file.url}
-      >
-        <track kind="captions" />
-      </video>
-    </div>
+    <InlineMediaCard
+      kind="video"
+      mimeType={file.mimeType}
+      name={file.name}
+      size={file.size}
+      testId="video-tool-card"
+      url={file.url}
+    />
   );
 });
 
@@ -146,49 +250,15 @@ const AudioFileCard = memo(function AudioFileCard({
 }: {
   file: ChatFileView;
 }) {
-  const downloadHref = file.url.startsWith("/api/chat-files/")
-    ? `${file.url}?download=1`
-    : file.url;
-  const meta = [
-    file.mimeType.replace(/^audio\//, "").toUpperCase(),
-    formatBytes(file.size),
-  ]
-    .filter(Boolean)
-    .join(" · ");
   return (
-    <div
-      className="rp-file flex flex-col gap-2.5 p-3"
-      data-preview="audio"
-      data-testid="audio-tool-card"
-    >
-      <div className="flex w-full items-center gap-2.5">
-        <span aria-hidden className="rp-file-icon shrink-0">
-          <IconMusic className="size-5" />
-        </span>
-        <div className="rp-file-text min-w-0 flex-1">
-          <FileNameLabel name={file.name} withTitle />
-          <span className="rp-file-meta">{meta}</span>
-        </div>
-        <a
-          aria-label={`下载 ${file.name}`}
-          className="rp-file-dl shrink-0"
-          download={file.name}
-          href={downloadHref}
-          title="下载音频"
-        >
-          <IconDownload className="size-4" />
-        </a>
-      </div>
-      <audio
-        aria-label={`播放 ${file.name}`}
-        className="h-9 w-full min-w-[220px]"
-        controls
-        preload="none"
-        src={file.url}
-      >
-        <track kind="captions" />
-      </audio>
-    </div>
+    <InlineMediaCard
+      kind="audio"
+      mimeType={file.mimeType}
+      name={file.name}
+      size={file.size}
+      testId="audio-tool-card"
+      url={file.url}
+    />
   );
 });
 

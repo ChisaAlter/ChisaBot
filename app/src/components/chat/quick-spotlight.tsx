@@ -1,3 +1,4 @@
+import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import {
   IconArrowLeft,
   IconArrowRight,
@@ -14,11 +15,11 @@ import {
   IconX,
 } from "@tabler/icons-react";
 import { useNavigate } from "@tanstack/react-router";
-import { useRef, useState } from "react";
-import { useTimeout, useWindowEvent } from "@/hooks";
+import { type KeyboardEvent, useCallback, useRef, useState } from "react";
 import { BotBubbles } from "@/components/chat/bot-bubbles";
 import { ContentEnter } from "@/components/ui/motion-primitives";
 import { toast } from "@/components/ui/toast";
+import { useWindowEvent } from "@/hooks";
 import { botsTarget, isBotsChatPath } from "@/lib/bots-location";
 import {
   CHISABOT_QUOTE_EVENT,
@@ -26,8 +27,8 @@ import {
   openQuickSpotlight,
   sendPromptToChat,
 } from "@/lib/chat/quote-event";
-import { DURATION_MS, usePresenceMount } from "@/lib/motion";
 import { generateMorningBrief } from "@/lib/personal-sources/mutations";
+import { cn } from "@/lib/utils";
 
 export { CHISABOT_SPOTLIGHT_EVENT, openQuickSpotlight, sendPromptToChat };
 
@@ -42,13 +43,33 @@ export const SPOTLIGHT_PROMPTS = {
   connectors: "帮我看看目前连接了哪些账号和插件，以及它们的连接状态",
 } as const;
 
+type SpotlightActionItem = {
+  id: string;
+  testId: string;
+  icon: React.ReactNode;
+  title: string;
+  sub: string;
+  disabled?: boolean;
+  onSelect: () => void | Promise<void>;
+};
+
 export function QuickSpotlight() {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [briefMarkdown, setBriefMarkdown] = useState<string | null>(null);
   const [loadingBrief, setLoadingBrief] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(-1);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const actionRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const navigate = useNavigate();
+
+  const handleOpenChange = useCallback((next: boolean) => {
+    setOpen(next);
+    if (!next) {
+      setBriefMarkdown(null);
+      setActiveIndex(-1);
+    }
+  }, []);
 
   useWindowEvent("keydown", (e) => {
     // Alt+Space summons Quick Spotlight (Ctrl+K is reserved for sidebar conversation search)
@@ -56,51 +77,36 @@ export function QuickSpotlight() {
       e.altKey && !e.ctrlKey && !e.metaKey && e.code === "Space";
     if (isAltSpace) {
       e.preventDefault();
-      setOpen((prev) => !prev);
-    } else if (e.key === "Escape" && open) {
-      setOpen(false);
+      handleOpenChange(!open);
     }
   });
   useWindowEvent(CHISABOT_SPOTLIGHT_EVENT, () => {
     setBriefMarkdown(null);
+    setActiveIndex(-1);
     setOpen(true);
   });
   useWindowEvent(CHISABOT_QUOTE_EVENT, () => {
     if (open) {
-      setOpen(false);
-      setBriefMarkdown(null);
+      handleOpenChange(false);
     }
     // The quote is already addressed and pending; navigation never replays it.
     if (!isBotsChatPath(window.location.pathname))
       void navigate(botsTarget() as never);
   });
 
-  const presence = usePresenceMount(open, DURATION_MS.exit);
-  if (!open && !presence.mounted && briefMarkdown !== null) {
-    setBriefMarkdown(null);
-  }
-  useTimeout(
-    () => {
-      const input = inputRef.current;
-      if (!input || document.activeElement === input) return;
-      input.focus();
-      input.select();
+  const submitToComposer = useCallback(
+    (text: string, sourceLabel?: string) => {
+      const trimmed = text.trim();
+      if (!trimmed) return;
+      handleOpenChange(false);
+      setQuery("");
+      sendPromptToChat(navigate, trimmed, sourceLabel);
     },
-    open ? 20 : null,
+    [handleOpenChange, navigate],
   );
 
-  if (!presence.mounted) return null;
-  const leaving = !open;
-
-  const submitToComposer = (text: string, sourceLabel?: string) => {
-    const trimmed = text.trim();
-    if (!trimmed) return;
-    setOpen(false);
-    setQuery("");
-    sendPromptToChat(navigate, trimmed, sourceLabel);
-  };
-
-  const handlePreviewMorningBrief = async () => {
+  const handlePreviewMorningBrief = useCallback(async () => {
+    if (loadingBrief) return;
     setLoadingBrief(true);
     try {
       const markdown = await generateMorningBrief();
@@ -110,281 +116,321 @@ export function QuickSpotlight() {
     } finally {
       setLoadingBrief(false);
     }
+  }, [loadingBrief]);
+
+  const actions: SpotlightActionItem[] = [
+    {
+      id: "brief",
+      testId: "spotlight-action-brief",
+      icon: <IconSun aria-hidden="true" className="size-4 text-amber-500" />,
+      title: loadingBrief
+        ? "正在生成今日晨报卡片…"
+        : "🌅 立即生成今日晨报卡片（Morning Brief）",
+      sub: "汇总实时天气、今日日历安排、重要未读邮件与待办记忆",
+      disabled: loadingBrief,
+      onSelect: handlePreviewMorningBrief,
+    },
+    {
+      id: "updates",
+      testId: "spotlight-action-updates",
+      icon: <IconBolt aria-hidden="true" className="size-4 text-orange-500" />,
+      title: "⚡ 主动巡检今日动态（会议 / 未读邮件 / 外部事件）",
+      sub: "一键检查 2 小时内临近会议、最新未读收件箱与 Webhook 推送",
+      onSelect: () => submitToComposer(SPOTLIGHT_PROMPTS.updates),
+    },
+    {
+      id: "quote",
+      testId: "spotlight-action-quote",
+      icon: (
+        <IconMessageReply aria-hidden="true" className="size-4 text-sky-500" />
+      ),
+      title: "💬 作为引用追问带入聊天框",
+      sub: "将上方输入内容挂为引用胶囊，发给当前机器人",
+      onSelect: () => {
+        const trimmed = query.trim();
+        if (trimmed) {
+          submitToComposer(trimmed, "快捷追问");
+        } else {
+          submitToComposer(SPOTLIGHT_PROMPTS.quoteEmpty);
+        }
+      },
+    },
+    {
+      id: "clipboard",
+      testId: "spotlight-action-clipboard",
+      icon: (
+        <IconClipboardText
+          aria-hidden="true"
+          className="size-4 text-cyan-500"
+        />
+      ),
+      title: "📋 附带剪贴板 / 桌面上下文追问",
+      sub: "一键读取当前复制的报错、代码或段落挂入聊天框分析",
+      onSelect: async () => {
+        try {
+          const clip = (await navigator.clipboard.readText())?.trim();
+          if (clip) {
+            submitToComposer(clip.slice(0, 2000), "剪贴板上下文");
+          } else {
+            submitToComposer(SPOTLIGHT_PROMPTS.clipboardFallback);
+          }
+        } catch {
+          submitToComposer(SPOTLIGHT_PROMPTS.clipboardFallback);
+        }
+      },
+    },
+    {
+      id: "calendar",
+      testId: "spotlight-action-calendar",
+      icon: (
+        <IconCalendarEvent
+          aria-hidden="true"
+          className="size-4 text-emerald-500"
+        />
+      ),
+      title: "📅 询问未来 7 天日历安排",
+      sub: "读取已连接的 ICS / WebCal 个人日程",
+      onSelect: () => submitToComposer(SPOTLIGHT_PROMPTS.calendar),
+    },
+    {
+      id: "email",
+      testId: "spotlight-action-email",
+      icon: <IconMail aria-hidden="true" className="size-4 text-violet-500" />,
+      title: "📬 检查收件箱重要未读邮件",
+      sub: "通过 IMAP 汇总近期邮件主题与发件人，支持审批回复",
+      onSelect: () => submitToComposer(SPOTLIGHT_PROMPTS.email),
+    },
+    {
+      id: "connectors",
+      testId: "spotlight-action-connectors",
+      icon: (
+        <IconPlugConnected
+          aria-hidden="true"
+          className="size-4 text-indigo-500"
+        />
+      ),
+      title: "🔌 查看所有可用连接器与插件状态",
+      sub: "全景巡检邮箱、日历、通知推送、知识库与三方 MCP 状态",
+      onSelect: () => submitToComposer(SPOTLIGHT_PROMPTS.connectors),
+    },
+    {
+      id: "skills",
+      testId: "spotlight-action-skills",
+      icon: <IconWand aria-hidden="true" className="size-4 text-pink-500" />,
+      title: "✨ 精选技能库与 SKILL.md 导入",
+      sub: "前往设置 → 技能，一键安装 8 款个人助理技能或导入 GitHub 技能",
+      onSelect: () => {
+        handleOpenChange(false);
+        void navigate({ to: "/settings/skills" });
+      },
+    },
+    {
+      id: "settings",
+      testId: "spotlight-action-settings",
+      icon: (
+        <IconCommand
+          aria-hidden="true"
+          className="size-4 text-muted-foreground"
+        />
+      ),
+      title: "⚙️ 配置日历、收件箱与账号连接",
+      sub: "前往偏好设置 → 账号连接",
+      onSelect: () => {
+        handleOpenChange(false);
+        void navigate({ to: "/settings/connected-accounts" });
+      },
+    },
+  ];
+
+  const focusAction = (index: number) => {
+    const count = actions.length;
+    if (count === 0) return;
+    let candidate = ((index % count) + count) % count;
+    for (let step = 0; step < count; step++) {
+      const btn = actionRefs.current[candidate];
+      if (btn && !btn.disabled) {
+        setActiveIndex(candidate);
+        btn.focus();
+        btn.scrollIntoView({ block: "nearest" });
+        return;
+      }
+      candidate = (candidate + 1) % count;
+    }
+  };
+
+  const handleInputKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (briefMarkdown) return;
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      focusAction(0);
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      focusAction(actions.length - 1);
+    }
+  };
+
+  const handleActionKeyDown = (
+    event: KeyboardEvent<HTMLButtonElement>,
+    index: number,
+  ) => {
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      focusAction(index + 1);
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      if (index === 0) {
+        setActiveIndex(-1);
+        inputRef.current?.focus();
+      } else {
+        focusAction(index - 1);
+      }
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      focusAction(0);
+    } else if (event.key === "End") {
+      event.preventDefault();
+      focusAction(actions.length - 1);
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      const item = actions[index];
+      if (item && !item.disabled) {
+        void item.onSelect();
+      }
+    }
   };
 
   return (
-    // biome-ignore lint/a11y/useKeyWithClickEvents: 遮罩点击关闭；键盘走 Esc（window 级 keydown 已处理）
-    <div
-      aria-label="快捷指令与随手问浮窗"
-      aria-modal="true"
-      className="chat-spotlight-backdrop"
-      data-leaving={leaving ? "true" : undefined}
-      data-testid={leaving ? undefined : "quick-spotlight"}
-      inert={leaving}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) setOpen(false);
-      }}
-      role="dialog"
+    <DialogPrimitive.Root
+      modal
+      onOpenChange={handleOpenChange}
+      open={open}
     >
-      <div
-        className="chat-spotlight-panel"
-        data-surface="elevated"
-        data-leaving={leaving ? "true" : undefined}
-      >
-        <form
-          className="chat-spotlight-bar"
-          onSubmit={(e) => {
-            e.preventDefault();
-            submitToComposer(query);
-          }}
+      <DialogPrimitive.Portal>
+        <DialogPrimitive.Backdrop className="chat-spotlight-backdrop" />
+        <DialogPrimitive.Popup
+          aria-label="快捷指令与随手问浮窗"
+          className="chat-spotlight-panel fixed top-[min(14vh,110px)] left-1/2 z-[96] flex max-h-[min(80dvh,640px)] w-[min(620px,calc(100vw-32px))] -translate-x-1/2 flex-col overflow-hidden border border-[var(--line-strong)] shadow-[var(--elevated-shadow)]"
+          data-surface="elevated"
+          data-testid="quick-spotlight"
+          initialFocus={inputRef}
         >
-          <span className="chat-spotlight-icon" aria-hidden="true">
-            <IconSparkles className="size-4" />
-          </span>
-          <input
-            aria-label="快捷输入或指令"
-            className="chat-spotlight-input"
-            data-testid="quick-spotlight-input"
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="随手问 ChisaBot，或输入引用内容回车直达输入框… (Alt+Space)"
-            ref={inputRef}
-            value={query}
-          />
-          <kbd className="chat-spotlight-kbd">{"Alt+Space"}</kbd>
-          <button
-            aria-label="关闭快捷浮窗"
-            className="chat-spotlight-close"
-            data-testid="quick-spotlight-close"
-            onClick={() => setOpen(false)}
-            type="button"
+          <DialogPrimitive.Title className="sr-only">
+            {"快捷指令与随手问浮窗"}
+          </DialogPrimitive.Title>
+          <form
+            className="chat-spotlight-bar shrink-0"
+            onSubmit={(e) => {
+              e.preventDefault();
+              submitToComposer(query);
+            }}
           >
-            <IconX className="size-4" />
-          </button>
-        </form>
-
-        {briefMarkdown ? (
-          <ContentEnter
-            key="brief"
-            className="chat-spotlight-brief"
-            data-testid="quick-spotlight-brief"
-          >
-            <div className="mb-2.5 flex items-center justify-between gap-2 border-b border-border/50 pb-2">
-              <button
-                className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                data-testid="spotlight-brief-back-btn"
-                onClick={() => setBriefMarkdown(null)}
-                type="button"
-              >
-                <IconArrowLeft className="size-3.5" />
-                {"返回快捷指令列表"}
-              </button>
-              <button
-                className="inline-flex items-center gap-1 rounded-md bg-primary/10 px-2.5 py-1 text-xs font-medium text-primary transition-colors hover:bg-primary/20"
-                data-testid="spotlight-brief-quote-btn"
-                onClick={() => submitToComposer(SPOTLIGHT_PROMPTS.briefFollowup)}
-                type="button"
-              >
-                <IconMessageReply className="size-3.5" />
-                {"带入聊天继续追问"}
-              </button>
-            </div>
-            <BotBubbles text={briefMarkdown} />
-          </ContentEnter>
-        ) : (
-          <ContentEnter key="actions" className="chat-spotlight-actions">
-            <button
-              className="chat-spotlight-action"
-              data-testid="spotlight-action-brief"
-              disabled={loadingBrief}
-              onClick={() => void handlePreviewMorningBrief()}
+            <span className="chat-spotlight-icon" aria-hidden="true">
+              <IconSparkles className="size-4" />
+            </span>
+            <input
+              aria-label="快捷输入或指令"
+              className="chat-spotlight-input"
+              data-testid="quick-spotlight-input"
+              onChange={(e) => setQuery(e.target.value)}
+              onFocus={() => setActiveIndex(-1)}
+              onKeyDown={handleInputKeyDown}
+              placeholder="随手问 ChisaBot，或输入引用内容回车直达输入框… (Alt+Space)"
+              ref={inputRef}
+              value={query}
+            />
+            <kbd className="chat-spotlight-kbd">{"Alt+Space"}</kbd>
+            <DialogPrimitive.Close
+              aria-label="关闭快捷浮窗"
+              className="chat-spotlight-close focus-visible:outline-2 focus-visible:outline-[var(--focus-line)]"
+              data-testid="quick-spotlight-close"
               type="button"
             >
-              <IconSun className="size-4 text-amber-500" />
-              <span className="chat-spotlight-action-main">
-                <span className="chat-spotlight-action-title">
-                  {loadingBrief
-                    ? "正在生成今日晨报卡片…"
-                    : "🌅 立即生成今日晨报卡片（Morning Brief）"}
-                </span>
-                <span className="chat-spotlight-action-sub">
-                  {"汇总实时天气、今日日历安排、重要未读邮件与待办记忆"}
-                </span>
-              </span>
-              <IconArrowRight className="size-3.5 opacity-55" />
-            </button>
+              <IconX className="size-4" />
+            </DialogPrimitive.Close>
+          </form>
 
-            <button
-              className="chat-spotlight-action"
-              data-testid="spotlight-action-updates"
-              onClick={() => submitToComposer(SPOTLIGHT_PROMPTS.updates)}
-              type="button"
+          {briefMarkdown ? (
+            <ContentEnter
+              key="brief"
+              className="chat-spotlight-brief min-h-0 flex-1 overflow-y-auto overscroll-contain"
+              data-testid="quick-spotlight-brief"
             >
-              <IconBolt className="size-4 text-orange-500" />
-              <span className="chat-spotlight-action-main">
-                <span className="chat-spotlight-action-title">
-                  {"⚡ 主动巡检今日动态（会议 / 未读邮件 / 外部事件）"}
-                </span>
-                <span className="chat-spotlight-action-sub">
-                  {"一键检查 2 小时内临近会议、最新未读收件箱与 Webhook 推送"}
-                </span>
-              </span>
-              <IconArrowRight className="size-3.5 opacity-55" />
-            </button>
-
-            <button
-              className="chat-spotlight-action"
-              data-testid="spotlight-action-quote"
-              onClick={() => {
-                const trimmed = query.trim();
-                if (trimmed) {
-                  submitToComposer(trimmed, "快捷追问");
-                } else {
-                  submitToComposer(SPOTLIGHT_PROMPTS.quoteEmpty);
-                }
-              }}
-              type="button"
-            >
-              <IconMessageReply className="size-4 text-sky-500" />
-              <span className="chat-spotlight-action-main">
-                <span className="chat-spotlight-action-title">
-                  {"💬 作为引用追问带入聊天框"}
-                </span>
-                <span className="chat-spotlight-action-sub">
-                  {"将上方输入内容挂为引用胶囊，发给当前机器人"}
-                </span>
-              </span>
-              <IconArrowRight className="size-3.5 opacity-55" />
-            </button>
-
-            <button
-              className="chat-spotlight-action"
-              data-testid="spotlight-action-clipboard"
-              onClick={async () => {
-                try {
-                  const clip = (await navigator.clipboard.readText())?.trim();
-                  if (clip) {
-                    submitToComposer(clip.slice(0, 2000), "剪贴板上下文");
-                  } else {
-                    submitToComposer(SPOTLIGHT_PROMPTS.clipboardFallback);
+              <div className="mb-2.5 flex items-center justify-between gap-2 border-b border-border/50 pb-2">
+                <button
+                  className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-[var(--focus-line)]"
+                  data-testid="spotlight-brief-back-btn"
+                  onClick={() => setBriefMarkdown(null)}
+                  type="button"
+                >
+                  <IconArrowLeft aria-hidden="true" className="size-3.5" />
+                  {"返回快捷指令列表"}
+                </button>
+                <button
+                  className="inline-flex items-center gap-1 rounded-md bg-primary/10 px-2.5 py-1 text-xs font-medium text-primary transition-colors hover:bg-primary/20 focus-visible:outline-2 focus-visible:outline-[var(--focus-line)]"
+                  data-testid="spotlight-brief-quote-btn"
+                  onClick={() =>
+                    submitToComposer(SPOTLIGHT_PROMPTS.briefFollowup)
                   }
-                } catch {
-                  submitToComposer(SPOTLIGHT_PROMPTS.clipboardFallback);
-                }
-              }}
-              type="button"
+                  type="button"
+                >
+                  <IconMessageReply aria-hidden="true" className="size-3.5" />
+                  {"带入聊天继续追问"}
+                </button>
+              </div>
+              <BotBubbles text={briefMarkdown} />
+            </ContentEnter>
+          ) : (
+            <ContentEnter
+              key="actions"
+              aria-label="快捷指令列表"
+              className="chat-spotlight-actions min-h-0 flex-1 overflow-y-auto overscroll-contain"
+              role="menu"
             >
-              <IconClipboardText className="size-4 text-cyan-500" />
-              <span className="chat-spotlight-action-main">
-                <span className="chat-spotlight-action-title">
-                  {"📋 附带剪贴板 / 桌面上下文追问"}
-                </span>
-                <span className="chat-spotlight-action-sub">
-                  {"一键读取当前复制的报错、代码或段落挂入聊天框分析"}
-                </span>
-              </span>
-              <IconArrowRight className="size-3.5 opacity-55" />
-            </button>
-
-            <button
-              className="chat-spotlight-action"
-              data-testid="spotlight-action-calendar"
-              onClick={() => submitToComposer(SPOTLIGHT_PROMPTS.calendar)}
-              type="button"
-            >
-              <IconCalendarEvent className="size-4 text-emerald-500" />
-              <span className="chat-spotlight-action-main">
-                <span className="chat-spotlight-action-title">
-                  {"📅 询问未来 7 天日历安排"}
-                </span>
-                <span className="chat-spotlight-action-sub">
-                  {"读取已连接的 ICS / WebCal 个人日程"}
-                </span>
-              </span>
-              <IconArrowRight className="size-3.5 opacity-55" />
-            </button>
-
-            <button
-              className="chat-spotlight-action"
-              data-testid="spotlight-action-email"
-              onClick={() => submitToComposer(SPOTLIGHT_PROMPTS.email)}
-              type="button"
-            >
-              <IconMail className="size-4 text-violet-500" />
-              <span className="chat-spotlight-action-main">
-                <span className="chat-spotlight-action-title">
-                  {"📬 检查收件箱重要未读邮件"}
-                </span>
-                <span className="chat-spotlight-action-sub">
-                  {"通过 IMAP 汇总近期邮件主题与发件人，支持审批回复"}
-                </span>
-              </span>
-              <IconArrowRight className="size-3.5 opacity-55" />
-            </button>
-
-            <button
-              className="chat-spotlight-action"
-              data-testid="spotlight-action-connectors"
-              onClick={() => submitToComposer(SPOTLIGHT_PROMPTS.connectors)}
-              type="button"
-            >
-              <IconPlugConnected className="size-4 text-indigo-500" />
-              <span className="chat-spotlight-action-main">
-                <span className="chat-spotlight-action-title">
-                  {"🔌 查看所有可用连接器与插件状态"}
-                </span>
-                <span className="chat-spotlight-action-sub">
-                  {"全景巡检邮箱、日历、通知推送、知识库与三方 MCP 状态"}
-                </span>
-              </span>
-              <IconArrowRight className="size-3.5 opacity-55" />
-            </button>
-
-            <button
-              className="chat-spotlight-action"
-              data-testid="spotlight-action-skills"
-              onClick={() => {
-                setOpen(false);
-                void navigate({ to: "/settings/skills" });
-              }}
-              type="button"
-            >
-              <IconWand className="size-4 text-pink-500" />
-              <span className="chat-spotlight-action-main">
-                <span className="chat-spotlight-action-title">
-                  {"✨ 精选技能库与 SKILL.md 导入"}
-                </span>
-                <span className="chat-spotlight-action-sub">
-                  {
-                    "前往设置 → 技能，一键安装 8 款个人助理技能或导入 GitHub 技能"
-                  }
-                </span>
-              </span>
-              <IconArrowRight className="size-3.5 opacity-55" />
-            </button>
-
-            <button
-              className="chat-spotlight-action"
-              data-testid="spotlight-action-settings"
-              onClick={() => {
-                setOpen(false);
-                void navigate({ to: "/settings/connected-accounts" });
-              }}
-              type="button"
-            >
-              <IconCommand className="size-4 text-muted-foreground" />
-              <span className="chat-spotlight-action-main">
-                <span className="chat-spotlight-action-title">
-                  {"⚙️ 配置日历、收件箱与账号连接"}
-                </span>
-                <span className="chat-spotlight-action-sub">
-                  {"前往偏好设置 → 账号连接"}
-                </span>
-              </span>
-              <IconArrowRight className="size-3.5 opacity-55" />
-            </button>
-          </ContentEnter>
-        )}
-      </div>
-    </div>
+              {actions.map((item, index) => {
+                const isActive = activeIndex === index;
+                return (
+                  <button
+                    className={cn(
+                      "chat-spotlight-action focus-visible:outline-2 focus-visible:outline-[var(--focus-line)] focus-visible:outline-offset-[-2px]",
+                      isActive && "bg-[var(--active-wash)]",
+                    )}
+                    data-active={isActive ? "true" : undefined}
+                    data-testid={item.testId}
+                    disabled={item.disabled}
+                    key={item.id}
+                    onClick={() => void item.onSelect()}
+                    onFocus={() => setActiveIndex(index)}
+                    onKeyDown={(event) => handleActionKeyDown(event, index)}
+                    onMouseEnter={() => setActiveIndex(index)}
+                    ref={(el) => {
+                      actionRefs.current[index] = el;
+                    }}
+                    role="menuitem"
+                    tabIndex={
+                      isActive || (activeIndex === -1 && index === 0) ? 0 : -1
+                    }
+                    type="button"
+                  >
+                    {item.icon}
+                    <span className="chat-spotlight-action-main">
+                      <span className="chat-spotlight-action-title">
+                        {item.title}
+                      </span>
+                      <span className="chat-spotlight-action-sub">
+                        {item.sub}
+                      </span>
+                    </span>
+                    <IconArrowRight
+                      aria-hidden="true"
+                      className="size-3.5 opacity-55"
+                    />
+                  </button>
+                );
+              })}
+            </ContentEnter>
+          )}
+        </DialogPrimitive.Popup>
+      </DialogPrimitive.Portal>
+    </DialogPrimitive.Root>
   );
 }

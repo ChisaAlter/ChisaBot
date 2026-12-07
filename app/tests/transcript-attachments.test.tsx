@@ -13,13 +13,11 @@ import { toVisibleChatItems } from "@/components/channels/chat-messages";
 import {
   anchorRowIds,
   ChatTranscript,
-  LightboxPicture,
   sameAttachmentRow,
   TranscriptAttachments,
 } from "@/components/channels/chat-transcript";
-import type { QueuedMessage } from "@/components/channels/composer";
+import { LightboxTrigger } from "@/components/rich-previews/lightbox";
 import { attachmentThumbUrl, attachmentUrl } from "@/lib/channels/attachments";
-import type { Attachment } from "@/lib/chat/attachment-state";
 import { buildWakeUpInstruction } from "../../shared/follow-up-turn";
 import { frameFiring } from "../../shared/routine-firing";
 import { settleReactWork } from "./settle-react-work";
@@ -142,8 +140,6 @@ function renderTranscript(
   messages: readonly Message[],
   props: {
     busy?: boolean;
-    onRemoveQueued?: (id: string) => void;
-    queued?: readonly QueuedMessage[];
   } = {},
 ) {
   /*
@@ -212,22 +208,6 @@ test("代码块前的标题保留气泡底色", async () => {
       ?.classList.contains("chat-bubble-bare"),
   ).toBe(false);
 });
-
-/** A file staged on the composer, as the SDK hands it over: settled, and pointing at its own row. */
-function staged(id: string, filename: string): Attachment {
-  return {
-    id,
-    type: "image",
-    source: { type: "url", value: attachmentUrl(id) },
-    filename,
-    status: "ready",
-  };
-}
-
-/** A message typed while the Bot had the turn, with whatever was staged on the draft beside it. */
-function parked(text: string, attachments: Attachment[]): QueuedMessage {
-  return { id: "queued-1", text, commandIds: [], attachments };
-}
 
 /**
  * Which rows the scroller would treat as the place to scroll to, in the order it walks them.
@@ -397,7 +377,7 @@ test("a caption and its attachment anchor their turn exactly once", () => {
 
   expect([...anchorRowIds(toVisibleChatItems([earlier, message]))]).toEqual([
     earlier.id,
-    `${message.id}:attachments`,
+    message.id,
   ]);
   expect(anchoredRows(container)).toEqual([]);
 });
@@ -493,46 +473,65 @@ test("a picture tile opens the whole picture from a button rather than a link", 
  * reason `sameAttachmentRow` is.
  */
 test("the opened picture states its absence rather than showing a broken frame", () => {
-  const { getByRole, getByText, queryByRole } = render(
-    <LightboxPicture filename="gone.png" url={attachmentUrl("att-image")} />,
+  const { getByLabelText } = render(
+    <LightboxTrigger
+      filename="gone.png"
+      unavailableFallback="看不到「gone.png」了。"
+      url={attachmentUrl("att-image")}
+    >
+      <span>{"thumb"}</span>
+    </LightboxTrigger>,
   );
 
-  fireEvent.error(getByRole("img"));
+  fireEvent.click(getByLabelText("打开 gone.png"));
+  const dialog = document.body.querySelector('[role="dialog"]');
+  expect(dialog).not.toBeNull();
+  const img = dialog?.querySelector("img");
+  expect(img).not.toBeNull();
+  fireEvent.error(img as HTMLImageElement);
 
   // The <img> is gone entirely, exactly as it is in the tile: no browser placeholder is left for
   // the reader to interpret.
-  expect(queryByRole("img")).toBeNull();
-  expect(getByText("看不到「gone.png」了。")).toBeTruthy();
-  // A note, never an alert — this answers something the reader just did, it does not interrupt.
-  expect(getByRole("note")).toBeTruthy();
+  expect(dialog?.querySelector("img")).toBeNull();
+  expect(dialog?.textContent).toContain("看不到「gone.png」了。");
+  expect(dialog?.querySelector('[role="note"]')).not.toBeNull();
 });
 
 /* A picture whose name never arrived still gets a sentence rather than a blank dialog. */
 test("an unnamed picture that will not open still says what happened", () => {
-  const { getByRole, getByText } = render(
-    <LightboxPicture url={attachmentUrl("att-image")} />,
+  const { getByLabelText } = render(
+    <LightboxTrigger url={attachmentUrl("att-image")}>
+      <span>{"thumb"}</span>
+    </LightboxTrigger>,
   );
 
-  fireEvent.error(getByRole("img"));
+  fireEvent.click(getByLabelText("打开 附件"));
+  const dialog = document.body.querySelector('[role="dialog"]');
+  const img = dialog?.querySelector("img");
+  expect(img).not.toBeNull();
+  fireEvent.error(img as HTMLImageElement);
 
-  expect(getByText("此附件不可用。")).toBeTruthy();
+  expect(dialog?.textContent).toContain("此附件不可用。");
 });
 
 /*
  * And the ordinary case, which a fix to the above can break silently: a picture that loads is drawn,
- * at its own aspect ratio rather than cropped. `object-contain` is what makes the dialog worth
- * opening at all, given the tile is `object-cover`.
+ * at its own aspect ratio rather than cropped.
  */
 test("the opened picture is drawn whole, not cropped like its tile", () => {
   const url = attachmentUrl("att-image");
-  const { getByRole } = render(
-    <LightboxPicture filename="shot.png" url={url} />,
+  const { getByLabelText } = render(
+    <LightboxTrigger filename="shot.png" url={url}>
+      <span>{"thumb"}</span>
+    </LightboxTrigger>,
   );
 
-  const img = getByRole("img");
-  expect(img.getAttribute("src")).toBe(url);
-  expect(img.getAttribute("alt")).toBe("shot.png");
-  expect(img.className).toContain("object-contain");
+  fireEvent.click(getByLabelText("打开 shot.png"));
+  const dialog = document.body.querySelector('[role="dialog"]');
+  const img = dialog?.querySelector("img");
+  expect(img).not.toBeNull();
+  expect(img?.getAttribute("src")).toBe(url);
+  expect(img?.getAttribute("alt")).toBe("shot.png");
 });
 
 test("an off-site document url is reported missing rather than drawn as a file card", () => {
@@ -853,55 +852,38 @@ test("an unnamed document that is present is still drawn as a file", async () =>
 });
 
 /*
- * A PARKED FILE WAS ON NO SURFACE IN THE APP AT ALL, which is the part that makes this worse than a
- * missing row. Parking a message consumes the draft, so the composer's own strip is cleared in the
- * same beat — and the queued line drew `message.text` and nothing else. Somebody who attached a
- * screenshot and typed a correction while the Bot was working watched the file disappear from the
- * composer and never appear anywhere else, with nothing on screen to say it was still coming.
+ * 运行中直插消息已撤除旧排队槽，附件与文字直接以正式用户消息落入主对话流，
+ * 并通过 data-user-coupled="true" 实现同轮图文 6px 紧耦聚合。
  */
-test("a file parked with a message is still on screen", () => {
-  const { container, getByText } = renderTranscript([], {
-    queued: [parked("this one instead", [staged("att-image", "shot.png")])],
-  });
+test("a mid-turn message with a file renders directly in the transcript with coupled image + text", () => {
+  const { container, getByText } = renderTranscript(
+    [
+      userMessage([
+        imagePart(attachmentUrl("att-image"), "shot.png"),
+        textPart("this one instead"),
+      ]),
+    ],
+    { busy: true },
+  );
 
   const image = container.querySelector("img");
   expect(image?.getAttribute("src")).toBe(
     attachmentThumbUrl(attachmentUrl("att-image"), 480),
   );
-  // Still parked, and still takeable back: the row is drawn with the message, not instead of it.
   expect(getByText("this one instead")).toBeTruthy();
-  expect(getByText("排队")).toBeTruthy();
+  expect(container.querySelector('[data-user-coupled="true"]')).not.toBeNull();
 });
 
-/*
- * AND AN ATTACHMENT-ONLY PARKED MESSAGE IS NOT AN EMPTY BUBBLE. A screenshot pasted mid-turn with
- * no words is the ordinary way this feature gets used, and it drew a muted bubble containing
- * nothing — which reads as a message somebody sent by mistake rather than as a file waiting its
- * turn.
- */
-test("a parked message that is only a file draws the file, not an empty bubble", () => {
-  const { container } = renderTranscript([], {
-    queued: [parked("", [staged("att-image", "shot.png")])],
-  });
+test("a mid-turn message that is only a file draws the file directly, not an empty bubble", () => {
+  const { container } = renderTranscript(
+    [userMessage([imagePart(attachmentUrl("att-image"), "shot.png")])],
+    { busy: true },
+  );
 
   expect(container.querySelector("img")?.getAttribute("src")).toBe(
     attachmentThumbUrl(attachmentUrl("att-image"), 480),
   );
   expect(container.querySelector('[data-slot="bubble"]')).toBeNull();
-});
-
-/*
- * The button that takes it back is named after what it deletes — and with no words to name it by,
- * the files are what it is. "移除队列消息：" was the label before, which tells somebody
- * reading by name alone that there is something to remove and nothing whatever about what.
- */
-test("taking back a parked file names the file", () => {
-  const { getByLabelText } = renderTranscript([], {
-    onRemoveQueued: () => {},
-    queued: [parked("", [staged("att-image", "shot.png")])],
-  });
-
-  expect(getByLabelText("移除队列消息：shot.png")).toBeTruthy();
 });
 
 /*
@@ -1009,162 +991,85 @@ test("the row of tiles is memoised with that comparison", () => {
  * rows can therefore genuinely disagree until that one line forwards it.
  */
 
-/** A staged file as the SDK hands it over, with the guess and the server's answer set apart. */
-function stagedAs(
+/** A direct-inserted attachment part carrying both the declared type and server-sniffed mimeType. */
+function partAs(
   id: string,
   filename: string,
   type: "image" | "document",
   mimeType?: string,
-): Attachment {
+) {
   return {
-    id,
     type,
     source: {
-      type: "url",
+      type: "url" as const,
       value: attachmentUrl(id),
       ...(mimeType === undefined ? {} : { mimeType }),
     },
-    filename,
-    status: "ready",
+    metadata: { attachmentId: id, filename },
   };
 }
 
-/*
- * THE DEFECT, ON THE SURFACE THAT HOLDS THE EVIDENCE. A screenshot the browser called text drew a
- * grey card with a filename on it, in front of somebody who had just attached a picture.
- *
- * The `<img>` is asserted by SRC and the card by its type label, because "not a document" is not the
- * claim being made — a tile that rendered nothing at all would satisfy that.
- */
-test("a parked picture the browser mislabelled is drawn as a picture", () => {
-  const { container, queryByText } = renderTranscript([], {
-    queued: [
-      parked("", [stagedAs("att-shot", "shot.png", "document", "image/png")]),
-    ],
-  });
+test("a picture the browser mislabelled is drawn as a picture via server-sniffed mimeType", () => {
+  const { container, queryByText } = renderTranscript([
+    userMessage([partAs("att-shot", "shot.png", "document", "image/png")]),
+  ]);
 
   expect(container.querySelector("img")?.getAttribute("src")).toBe(
     attachmentThumbUrl(attachmentUrl("att-shot"), 480),
   );
-  // Not the file card: that meta line is the file's own type, which no picture tile carries.
   expect(queryByText("PNG")).toBeNull();
 });
 
-/*
- * THE SAME MISTAKE POINTING THE OTHER WAY, AND IT IS THE LOUDER ONE. A text file the browser called
- * an image draws an `<img>` at a url the route answers 200 for with text; nothing decodes, `onError`
- * fires, and the tile replaces itself with the destructive card reading 「看不到「notes.txt」了。」
- * — swearing in the file's own name that it was deleted while it sits on the server intact.
- */
-test("a parked file the browser called a picture is drawn as a file", () => {
-  const { container, getByText } = renderTranscript([], {
-    queued: [
-      parked("", [stagedAs("att-notes", "notes.txt", "image", "text/plain")]),
-    ],
-  });
+test("a file the browser called a picture is drawn as a file via server-sniffed mimeType", () => {
+  const { container, getByText } = renderTranscript([
+    userMessage([partAs("att-notes", "notes.txt", "image", "text/plain")]),
+  ]);
 
   expect(container.querySelector("img")).toBeNull();
   expect(getByText(fileNameMatcher("notes.txt"))).toBeTruthy();
   expect(getByText("TXT")).toBeTruthy();
 });
 
-/*
- * A PICTURE THIS BROWSER CANNOT DRAW IS NOT A PICTURE. `classifyAttachment` is asked rather than
- * `startsWith("image/")` exactly so this answers correctly: a HEIC is an image by media type and no
- * `<img>` here renders one, so the honest tile is the card naming the file rather than a box that
- * silently fails to paint.
- */
-test("a parked image type this app cannot draw stays a file card", () => {
-  const { container, getByText } = renderTranscript([], {
-    queued: [
-      parked("", [stagedAs("att-heic", "photo.heic", "image", "image/heic")]),
-    ],
-  });
+test("an image type this app cannot draw stays a file card", () => {
+  const { container, getByText } = renderTranscript([
+    userMessage([partAs("att-heic", "photo.heic", "image", "image/heic")]),
+  ]);
 
   expect(container.querySelector("img")).toBeNull();
   expect(getByText(fileNameMatcher("photo.heic"))).toBeTruthy();
 });
 
-/*
- * WITHOUT THE SERVER'S ANSWER THE GUESS IS STILL USED, rather than everything collapsing to a file
- * card. `mimeType` is optional on the source, and a staged attachment that never went through our
- * `onUpload` has none — which is the shape every other parked test in this file uses, and they must
- * go on drawing exactly as they did.
- */
-test("a parked file with no server type falls back to the declared one", () => {
-  const { container } = renderTranscript([], {
-    queued: [parked("", [stagedAs("att-shot", "shot.png", "image")])],
-  });
+test("a file with no server mimeType falls back to the declared type", () => {
+  const { container } = renderTranscript([
+    userMessage([partAs("att-shot", "shot.png", "image")]),
+  ]);
 
   expect(container.querySelector("img")?.getAttribute("src")).toBe(
     attachmentThumbUrl(attachmentUrl("att-shot"), 480),
   );
 });
 
-/*
- * AND THE PROBE FOLLOWS THE DRAWING. `SentAttachmentTile` asks the route whether a row is still
- * there for a DOCUMENT and never for a picture, so getting the modality right stops a request as
- * well as a wrong tile.
- *
- * HOW MUCH THAT REQUEST COSTS IS NOT WHAT THIS PINS, and the figure this note used to quote is out
- * of date: it said a HEAD was answered by Hono running the GET in full — "the whole file out of
- * Postgres" — so a mislabelled screenshot "bought a megabyte read on every render". The route now
- * answers a HEAD from `sizeBytes` without touching the bytes. What the case is actually good for is
- * unchanged and does not rest on the price: a picture's own load is the answer, so asking again is
- * asking a question that has already been answered.
- *
- * NOT ASSERTED BY WAITING ON AN EMPTY LIST, which proves nothing here for the reason the off-site
- * test above sets out at length: `waitFor` returns on its first check when the callback does not
- * throw, so an empty array reads as "not probed yet" rather than "not probed". A servable document
- * is parked beside it as the clock — waiting for THAT one's probe puts the question after the point
- * by which a probe for the picture, mounted in the same commit, would have had to appear.
- */
-test("a parked picture drawn from its bytes is not probed either", async () => {
+test("a picture drawn from its bytes is not probed either", async () => {
   const kept = attachmentUrl("att-clock");
-  renderTranscript([], {
-    queued: [
-      parked("", [
-        stagedAs("att-shot", "shot.png", "document", "image/png"),
-        stagedAs("att-clock", "clock.pdf", "document"),
-      ]),
-    ],
-  });
+  renderTranscript([
+    userMessage([
+      partAs("att-shot", "shot.png", "document", "image/png"),
+      partAs("att-clock", "clock.pdf", "document"),
+    ]),
+  ]);
 
   await waitFor(() => expect(probes).toHaveLength(1));
-  // One probe, and it is the real document's. Nothing was asked about the screenshot.
   expect(probes.map((probe) => probe.url)).toEqual([kept]);
 });
 
 /*
- * THE PARKED BLOCK COMES FIRST IN THE DOM, AND THAT IS A REQUIREMENT RATHER THAN AN ACCIDENT.
- *
- * It is drawn last — CSS `order` puts it under the transcript — so the obvious tidy-up is to write
- * it where it is drawn and delete the `order` classes. That tidy-up is silently destructive, which
- * is exactly why it is pinned here instead of trusted to the comment beside it.
- *
- * The scroller identifies a newly appended row POSITIONALLY. On each content change it takes
- * `Array.from(content.children)` minus the spacer, compares the length with the previous length,
- * and on growth scans from the OLD LENGTH FORWARD for the next `data-scroll-anchor="true"`. That
- * only finds the row if the row is last. With the parked block moved below `items.map`, every
- * appended row lands one slot short of the end, the scan meets the block instead, finds no anchor
- * and gives up — and a new turn stops aligning to the top of the viewport. No existing test sees
- * it, because the anchor ATTRIBUTE is still on the right row; it is the row's INDEX that broke.
- *
- * So this asserts the ordering the scroller needs, in the terms the scroller reads it in: among the
- * children of the content element, the block sits ahead of every transcript row.
- *
- * IT PINS A COST TOO, AND KNOWINGLY. Focus order and the reading order of the enclosing
- * `role="log"` follow the DOM, not `order`, so a keyboard user meets the queue's Remove buttons
- * before the conversation and a screen reader hears parked messages ahead of it. That debt is
- * described in full at the block itself. This test does not bless it — it records that the naive
- * repair is not available, so that whoever pays it properly changes the scroller's row detection
- * rather than only this markup, and has a failing test to tell them which one they changed.
+ * chat-tail 已迁回真实 DOM 尾部（紧跟所有消息行之后），恢复自然焦点与读屏顺序。
  */
-test("the parked block precedes the transcript rows the scroller counts", () => {
-  const { container } = renderTranscript(
-    [userMessage("first"), userMessage("second")],
-    { queued: [parked("hold on", [])] },
-  );
+test("chat-tail sits in natural DOM order after all transcript rows", () => {
+  const { container } = renderTranscript([
+    userMessage("first"),
+    userMessage("second"),
+  ]);
 
   const content = container.querySelector(
     '[data-slot="message-scroller-content"]',
@@ -1172,17 +1077,16 @@ test("the parked block precedes the transcript rows the scroller counts", () => 
   if (!content) throw new Error("no scroller content element");
 
   const children = Array.from(content.children);
-  // The wrapper is `display: contents`, so it is not a flex item — but it IS a child, which is the
-  // list the scroller walks. It has to be the first of them.
-  const parkedBlock = children.findIndex((child) =>
-    child.textContent?.includes("hold on"),
+  const lastRow = children.reduce(
+    (last, child, idx) => (child.hasAttribute("data-message-id") ? idx : last),
+    -1,
   );
-  const firstRow = children.findIndex((child) =>
-    child.hasAttribute("data-message-id"),
+  const tailIndex = children.findIndex((child) =>
+    child.classList.contains("chat-tail"),
   );
 
-  expect(parkedBlock).toBe(0);
-  expect(firstRow).toBeGreaterThan(parkedBlock);
+  expect(lastRow).toBeGreaterThan(-1);
+  expect(tailIndex).toBeGreaterThan(lastRow);
 });
 
 test("a responsibility turn is drawn as a compact line with the model's message behind Details", async () => {

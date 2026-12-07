@@ -66,11 +66,12 @@ export function RejectedFiles({
     <Collapse className="pb-2" open={rejected.length > 0}>
       {rejected.length > 0 ? (
         <div
-          className="flex min-w-0 flex-col gap-2 rounded-lg border border-destructive border-dashed p-2"
+          className="flex min-w-0 flex-col gap-2 rounded-xl border border-[color-mix(in_srgb,var(--sem-danger)_45%,transparent)] border-dashed bg-[color-mix(in_srgb,var(--sem-danger-soft)_82%,var(--surface-solid-elevated))] p-2.5 text-[var(--sem-danger)] shadow-xs"
+          data-surface="control"
           role="alert"
         >
           <div className="flex items-center justify-between gap-2">
-            <span className="text-destructive text-sm font-medium">
+            <span className="text-[var(--sem-danger)] text-sm font-medium">
               {`${rejected.length} 个文件未添加`}
             </span>
             <button
@@ -79,7 +80,7 @@ export function RejectedFiles({
                   ? "关闭这条提示"
                   : `关闭这 ${rejected.length} 条提示`
               }
-              className="-m-1 shrink-0 rounded p-1 text-destructive/70 transition-colors hover:text-destructive"
+              className="touch-target relative -m-1 shrink-0 rounded-full p-1 text-[var(--sem-danger)] opacity-75 transition-opacity hover:opacity-100 focus-visible:outline-2 focus-visible:outline-[var(--focus-line)]"
               onClick={onDismiss}
               type="button"
             >
@@ -94,7 +95,7 @@ export function RejectedFiles({
             tabIndex={0}
           >
             {rejected.map((file) => (
-              <p className="text-destructive text-sm" key={file.id}>
+              <p className="text-[var(--sem-danger)] text-sm" key={file.id}>
                 <span className="font-medium">{file.name}</span>: {file.reason}
               </p>
             ))}

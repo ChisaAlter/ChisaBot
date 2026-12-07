@@ -403,7 +403,7 @@ const wrap = (node: ReactNode) => (
 );
 
 describe("WorkerCard 读屏（应改 6）", () => {
-  test("在跑、展开：进度在一个一直挂着的 role=status 里；清单收起后 inert", () => {
+  test("在跑、展开：进度在一个一直挂着的 role=status 里；折叠后 tl-collapse 带 inert 与 aria-hidden", () => {
     const view = render(
       wrap(<WorkerCardBody compact={false} threadId="th1" worker={worker()} />),
     );
@@ -412,34 +412,28 @@ describe("WorkerCard 读屏（应改 6）", () => {
     expect(status.textContent).toBe(
       "后台任务「搜索 X」正在搜索「X」，步骤 1/3",
     );
-    const toggle = view.getByRole("button", { name: /步骤 1\/3/ });
+    const toggle = view.container.querySelector<HTMLButtonElement>(".tl-trigger")!;
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
-    const plan = view.container.querySelector(".worker-plan-collapse")!;
-    expect(plan.hasAttribute("inert")).toBe(false);
+    const collapse = view.container.querySelector(".tl-collapse")!;
+    expect(collapse.hasAttribute("inert")).toBe(false);
     fireEvent.click(toggle);
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
-    expect(plan.hasAttribute("inert")).toBe(true);
-    expect(plan.getAttribute("aria-hidden")).toBe("true");
-    expect(toggle.getAttribute("aria-controls")).toBe(plan.id);
+    expect(collapse.hasAttribute("inert")).toBe(true);
+    expect(collapse.getAttribute("aria-hidden")).toBe("true");
+    expect(toggle.getAttribute("aria-controls")).toBe(collapse.id);
   });
-  test("几个一起跑（收成一行）：两个按钮都是 aria-expanded=false；点开后收起按钮是 true；播报节点不换", () => {
+  test("几个一起跑（收成一行）：默认 aria-expanded=false；点开后为 true；播报节点不换", () => {
     const view = render(
       wrap(<WorkerCardBody compact threadId="th1" worker={worker()} />),
     );
     const status = view.getByTestId("worker-progress");
-    const buttons = view.container.querySelectorAll(
-      ".worker-line, .worker-more",
-    );
-    expect(
-      [...buttons].map((button) => button.getAttribute("aria-expanded")),
-    ).toEqual(["false", "false"]);
-    fireEvent.click(buttons[1]!);
-    expect(
-      view.getByRole("button", { name: "收起" }).getAttribute("aria-expanded"),
-    ).toBe("true");
+    const trigger = view.container.querySelector<HTMLButtonElement>(".tl-trigger")!;
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(trigger);
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
     expect(view.getByTestId("worker-progress")).toBe(status);
   });
-  test("做完收成一行：没有结果消息时那一行是展开（aria-expanded=false），有时是跳到结果（不带）", () => {
+  test("做完收成一行：默认收起（aria-expanded=false），有结果消息时行尾带「查看汇报」跳槽按钮", () => {
     const done = worker({
       status: "done",
       summary: "找到了",
@@ -450,14 +444,10 @@ describe("WorkerCard 读屏（应改 6）", () => {
     );
     expect(
       view.container
-        .querySelector(".worker-line")
+        .querySelector(".tl-trigger")
         ?.getAttribute("aria-expanded"),
     ).toBe("false");
-    expect(
-      view
-        .getByRole("button", { name: "展开详情" })
-        .getAttribute("aria-expanded"),
-    ).toBe("false");
+    expect(view.queryByRole("button", { name: "查看汇报" })).toBeNull();
     expect(view.getByTestId("worker-progress").textContent).toContain("搜索 X");
     cleanup();
     const jump = render(
@@ -471,9 +461,10 @@ describe("WorkerCard 读屏（应改 6）", () => {
     );
     expect(
       jump.container
-        .querySelector(".worker-line")
-        ?.hasAttribute("aria-expanded"),
-    ).toBe(false);
+        .querySelector(".tl-trigger")
+        ?.getAttribute("aria-expanded"),
+    ).toBe("false");
+    expect(jump.getByRole("button", { name: "查看汇报" })).toBeTruthy();
   });
   test("播报的字：没有清单时不写「步骤」", () => {
     expect(workerProgressText(worker({ plan: [] }))).toBe(
@@ -502,9 +493,10 @@ describe("ToolLine 调试输出（可选）", () => {
       />,
     );
     expect(view.queryByTestId("tool-output")).toBeNull();
-    const details = view.container.querySelector("details")!;
-    details.open = true;
-    fireEvent(details, new Event("toggle"));
+    const trigger = view.container.querySelector<HTMLButtonElement>(".tl-trigger")!;
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(trigger);
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
     const output = view.getByTestId("tool-output");
     expect(output.tagName).toBe("PRE");
     expect(output.textContent?.startsWith("# 标题\n| a |")).toBe(true);

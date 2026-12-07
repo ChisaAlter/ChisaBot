@@ -1,11 +1,14 @@
 import { IconExternalLink, IconWorld } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
 import { memo, useState } from "react";
-import type { PageView } from "../../../../shared/pages";
+import { registerInteractionRenderer } from "@/components/chat/interaction-registry";
 import { buttonVariants } from "@/components/ui/button";
 import { CopyButton } from "@/components/ui/copy-button";
-import { cn } from "@/lib/utils";
 import { pageQueryOptions, pageUrl } from "@/lib/pages";
+import { cn } from "@/lib/utils";
+import type { PageView } from "../../../../shared/pages";
+
+export const PAGE_INTERACTION_TYPE = "content.page";
 
 /**
  * 页面缩略图（DESIGN.md §54）：把真页面放进一个缩小的沙箱 iframe（不交互、不抢焦点、懒加载）。
@@ -54,6 +57,7 @@ export const PageCard = memo(function PageCard({ pageId, pendingTitle, failed }:
       className="page-card"
       data-state={building ? "building" : gone ? "gone" : page?.published ? "live" : "off"}
       data-surface="bubble"
+      data-width-tier="sub"
     >
       {page?.published ? (
         <a aria-label={`打开页面「${title}」`} className="page-card-media" href={url} rel="noopener noreferrer" target="_blank">
@@ -95,3 +99,37 @@ export const PageCard = memo(function PageCard({ pageId, pendingTitle, failed }:
     </div>
   );
 });
+
+type PageCardBlockPayload = {
+  pageId?: string | null;
+  pendingTitle?: string;
+  failed?: boolean;
+};
+
+let pageRendererRegistered = false;
+
+/** 将 `PageCard` 注册进统一 `interaction-registry.tsx`（家族 ④ 560px 单层 16px）。 */
+export function registerPageCardInteractionRenderer(): void {
+  if (pageRendererRegistered) return;
+  pageRendererRegistered = true;
+  registerInteractionRenderer<PageCardBlockPayload>(
+    PAGE_INTERACTION_TYPE,
+    ({ block }) => (
+      <PageCard
+        failed={Boolean(block.payload?.failed)}
+        pageId={
+          typeof block.payload?.pageId === "string"
+            ? block.payload.pageId
+            : null
+        }
+        pendingTitle={
+          typeof block.payload?.pendingTitle === "string"
+            ? block.payload.pendingTitle
+            : undefined
+        }
+      />
+    ),
+  );
+}
+
+registerPageCardInteractionRenderer();

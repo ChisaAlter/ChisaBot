@@ -12,6 +12,7 @@ import {
   toAgentOptions,
 } from "@/components/channels/composer";
 import { requestComposerExpand } from "@/components/channels/composer/composer";
+import type { DirectDeliveryState } from "@/components/channels/chat-transcript";
 import { ConversationView } from "@/components/channels/conversation-view";
 import { ToolOutcomeNotice } from "@/components/channels/tool-outcome-notice";
 import {
@@ -133,12 +134,20 @@ import {
   withStoredTail,
 } from "@/lib/conversations/thread-activity";
 import {
+  type InboxTriagePayload,
   inboxLive,
   inboxState,
+  normalizeInboxTriage,
+  type QueueMessageResponse,
+  type QueuedMessage as InboxQueuedMessage,
   queuedFor,
   queueMessage,
+  type RestoredInboxTriage,
   restoreQueue,
+  sendPausedMessage,
   useQueuedMessages,
+  useRestoredInboxTriage,
+  withdrawMessageDetailed,
 } from "@/lib/conversations/thread-inbox";
 import {
   HISTORY_PAGE_MESSAGES,
@@ -173,6 +182,19 @@ import {
 import { panelAuthoringForwardedProps, panelKeys } from "@/lib/panels/api";
 import { useSkillCommands } from "@/lib/plugins/skill-commands";
 import { queryClient } from "@/query-client";
+import {
+  useThreadWorkers,
+  useWorkerAction,
+  ACTIVE_WORKER,
+  type WorkerView,
+  workerKeys,
+} from "@/lib/conversations/workers";
+import { tryClient } from "@/lib/client";
+import type {
+  MidTurnTriageInfo,
+  ParallelTaskSummary,
+  TriageOverrideAction,
+} from "../../../../shared/interaction-protocol";
 import {
   readMessageCreatedAt,
   withMessageCreatedAt,
@@ -459,7 +481,11 @@ function toAttachmentPart(attachment: Attachment) {
   if (uploaded.kind === "chat-file") {
     return {
       type: attachmentModality(attachment.type, mimeType),
-      source: { type: "url" as const, value: chatFileUrl(uploaded.chatFileId) },
+      source: {
+        type: "url" as const,
+        value: chatFileUrl(uploaded.chatFileId),
+        ...(mimeType ? { mimeType } : {}),
+      },
       metadata: {
         chatFileId: uploaded.chatFileId,
         ...(uploaded.filename ? { filename: uploaded.filename } : {}),
@@ -471,6 +497,7 @@ function toAttachmentPart(attachment: Attachment) {
     source: {
       type: "url" as const,
       value: attachmentUrl(uploaded.attachmentId),
+      ...(mimeType ? { mimeType } : {}),
     },
     metadata: {
       attachmentId: uploaded.attachmentId,
@@ -2409,13 +2436,128 @@ export function ChannelChat({
   // 主模型额度用完、这一轮换了备用模型：那一轮末尾一行淡色小字（DESIGN.md §61）。
   const fallbackTurns = useFallbackTurns(channel.threadId);
 
+  // 并行后台任务摘要（供输入框上方轻量 ParallelTaskStrip 展示）与直插分诊状态。
+  const threadWorkers = useThreadWorkers(channel.threadId);
+  const workerAction = useWorkerAction(channel.threadId);
+  const parallelTasks = useMemo<ParallelTaskSummary[]>(() => {
+    const workers = threadWorkers.data ?? [];
+    return workers
+      .filter((worker) => ACTIVE_WORKER.includes(worker.status))
+      .map((worker) => {
+        const ext = worker as WorkerView & {
+          originMessageId?: string | null;
+          originMessageExcerpt?: string | null;
+        };
+        return {
+          id: worker.id,
+          title: worker.title,
+          status: worker.status,
+          step: worker.step,
+          originMessageId: ext.originMessageId ?? null,
+          originMessageExcerpt: ext.originMessageExcerpt ?? null,
+          resultMessageId: worker.resultMessageId,
+          startedAt: worker.startedAt,
+          finishedAt: worker.finishedAt,
+          canStop: true,
+        };
+      });
+  }, [threadWorkers.data]);
+  const handleStopParallelTask = useCallback(
+    async (taskId: string) => {
+      try {
+        await workerAction(taskId, "cancel");
+      } catch (error) {
+        toast.error(
+          error instanceof Error && error.message
+            ? error.message
+            : "停止后台任务失败，请稍后重试。",
+        );
+      }
+    },
+    [workerAction],
+  );
+  const restoredInboxTriage = useRestoredInboxTriage(channel.threadId);
+  const [rawTriageByMessageId, setRawTriageByMessageId] = useState<
+    ReadonlyMap<string, RestoredInboxTriage>
+  >(() => new Map());
+  /** 刚刚直插并被后端立即持久化为正式消息（如 delegated_parallel）的瞬态占位，待历史同步拉回同 id 正式消息后自动让位，绝不造成刷新双影。 */
+  const [pendingPersistedMessages, setPendingPersistedMessages] = useState<
+    ReadonlyMap<string, Message>
+  >(() => new Map());
+  const [triageClock, setTriageClock] = useState(() => Date.now());
+
+  const recordInboxTriage = useCallback(
+    (
+      messageId: string,
+      body: QueueMessageResponse,
+      submittedMessage?: Message,
+    ) => {
+      const mergedPayload: InboxTriagePayload = {
+        ...body.triage,
+        ...(body.committedAction !== undefined
+          ? { committedAction: body.committedAction }
+          : {}),
+        ...(body.overrideEligible !== undefined
+          ? { overrideEligible: body.overrideEligible }
+          : {}),
+        ...(body.overrideAction !== undefined
+          ? { overrideAction: body.overrideAction }
+          : {}),
+        ...(body.overrideExpiresAt !== undefined
+          ? { overrideExpiresAt: body.overrideExpiresAt }
+          : {}),
+        ...(body.workerId !== undefined ? { workerId: body.workerId } : {}),
+        ...(body.workerTitle !== undefined
+          ? { workerTitle: body.workerTitle }
+          : {}),
+        ...(body.messageId !== undefined ? { messageId: body.messageId } : {}),
+      };
+      const normalized = normalizeInboxTriage(messageId, mergedPayload, {
+        status: body.status,
+        steerAction: body.steerAction,
+        workerId: body.workerId,
+        workerTitle: body.workerTitle,
+      });
+      const resolvedMessageId = normalized?.messageId ?? messageId;
+      if (normalized) {
+        setRawTriageByMessageId((prev) => {
+          const next = new Map(prev);
+          if (resolvedMessageId !== messageId) next.delete(messageId);
+          next.set(resolvedMessageId, normalized);
+          return next;
+        });
+      }
+      const isDelegated =
+        normalized?.committedAction === "delegated_parallel" ||
+        normalized?.status === "parallel" ||
+        body.status === "delegated" ||
+        body.steerAction === "delegated";
+      if (isDelegated && submittedMessage) {
+        setPendingPersistedMessages((prev) => {
+          const next = new Map(prev);
+          next.set(resolvedMessageId, {
+            ...submittedMessage,
+            id: resolvedMessageId,
+          });
+          return next;
+        });
+      }
+      if (normalized?.taskId || isDelegated) {
+        void modelQueryClient.invalidateQueries({
+          queryKey: workerKeys.thread(channel.threadId),
+        });
+        void reconcileStoredTail();
+      }
+    },
+    [channel.threadId, modelQueryClient, reconcileStoredTail],
+  );
+
   /*
-   * 回答期间发的消息进服务器收件箱（DESIGN.md §38.1；CB-046 从 `/bot` 搬来）：默认一律走插话（steer），
-   * 正在跑的那一轮下一步就读到；忙碌态输入 `/side` 同样先拦截走旁白抽屉，不污染主对话。
-   * 一轮结束时还没被读到的、刷新前 / 别的设备排的，由 useThreadInbox 接回来、按普通消息补发。
+   * 运行中直插发消息（无排队槽）：经由 `queueMessage` 走统一收件箱状态与附件生命周期，
+   * 消息通过 `inboxQueue` 单一数据源直接落入主对话流，气泡下显示极轻分诊过渡或失败重试操作。
    */
   const queueToServer = useCallback(
-    (draft: ComposerDraft) => {
+    async (draft: ComposerDraft): Promise<"queued" | "send" | "failed"> => {
       if (
         draft.commandIds.includes("side") ||
         /^\/side(?:\s+|$)/i.test(draft.text)
@@ -2424,24 +2566,225 @@ export function ChannelChat({
           .replace(/^\/side(?:\s+|$)/i, "")
           .trim();
         onOpenSideChatRef.current?.(initialQuestion || undefined);
-        return Promise.resolve("queued" as const);
+        return "queued";
       }
       const messageId = newId();
-      return queueMessage(
+      const message = {
+        id: messageId,
+        role: "user",
+        content: toMessageContent(draft.text.trim(), draft.attachments),
+        metadata: { createdAt: new Date().toISOString() },
+      } as Message;
+      setRawTriageByMessageId((prev) => {
+        const next = new Map(prev);
+        next.set(messageId, {
+          messageId,
+          status: "detecting",
+          canOverride: false,
+        });
+        return next;
+      });
+      const outcome = await queueMessage(
         channel.threadId,
-        {
-          message: {
-            id: messageId,
-            role: "user",
-            content: toMessageContent(draft.text.trim(), draft.attachments),
-          } as Message,
-          skillIds: draft.commandIds,
-        },
+        { message, skillIds: draft.commandIds },
         messageId,
-        { mode: "steer" },
+        {
+          mode: "steer",
+          onResponse: (body) => recordInboxTriage(messageId, body, message),
+        },
       );
+      if (outcome !== "queued") {
+        setRawTriageByMessageId((prev) => {
+          if (!prev.has(messageId)) return prev;
+          const next = new Map(prev);
+          next.delete(messageId);
+          return next;
+        });
+      }
+      return outcome;
+    },
+    [channel.threadId, recordInboxTriage],
+  );
+
+  const retryInboxItem = useCallback(
+    (item: InboxQueuedMessage) => {
+      void queueMessage(
+        channel.threadId,
+        item.message
+          ? { message: item.message, skillIds: item.skillIds }
+          : item.text,
+        item.id,
+        {
+          mode: "steer",
+          onResponse: (body) => recordInboxTriage(item.id, body, item.message),
+        },
+      ).then((outcome) => {
+        if (outcome === "send") {
+          const text = item.text.trim();
+          if (text) void sayRef.current(text).catch(() => undefined);
+        }
+      });
+    },
+    [channel.threadId, recordInboxTriage],
+  );
+
+  const sendPausedInboxItem = useCallback(
+    (id: string) => {
+      void sendPausedMessage(channel.threadId, id).catch((error) => {
+        toast.error(
+          error instanceof Error && error.message
+            ? error.message
+            : "发送失败，请稍后重试。",
+        );
+      });
     },
     [channel.threadId],
+  );
+
+  const withdrawInboxItem = useCallback(
+    (id: string) => {
+      void withdrawMessageDetailed(channel.threadId, id).then((res) => {
+        if (!res.withdrawn) {
+          toast.error(
+            res.alreadyRead
+              ? "消息已被 AI 读取。"
+              : "还未确认撤回，请稍后重试。",
+          );
+        }
+      });
+    },
+    [channel.threadId],
+  );
+
+  const handleTriageOverride = useCallback(
+    async (messageId: string, override: TriageOverrideAction) => {
+      const response = await tryClient(
+        `/api/conversations/threads/${encodeURIComponent(channel.threadId)}/inbox`,
+        {
+          method: "PATCH",
+          body: { id: messageId, action: "triage_override", override },
+        },
+      );
+      if (!response.ok) {
+        const body = (await response.json().catch(() => null)) as {
+          error?: unknown;
+          message?: unknown;
+          committedAction?: unknown;
+          workerId?: unknown;
+          workerTitle?: unknown;
+          triage?: InboxTriagePayload;
+        } | null;
+        const serverMessage =
+          typeof body?.error === "string" && body.error.trim()
+            ? body.error.trim()
+            : typeof body?.message === "string" && body.message.trim()
+              ? body.message.trim()
+              : "";
+        if (response.status === 409) {
+          // 临界点已被消费或任务已达不可逆阶段：立即优雅收起纠偏胶囊并同步最新状态。
+          const updated = normalizeInboxTriage(
+            messageId,
+            body?.triage || body?.committedAction
+              ? {
+                  ...body?.triage,
+                  ...(body?.committedAction !== undefined
+                    ? { committedAction: body.committedAction }
+                    : {}),
+                  overrideEligible: false,
+                }
+              : undefined,
+            {
+              workerId:
+                typeof body?.workerId === "string" ? body.workerId : undefined,
+              workerTitle:
+                typeof body?.workerTitle === "string"
+                  ? body.workerTitle
+                  : undefined,
+            },
+          );
+          setRawTriageByMessageId((prev) => {
+            const next = new Map(prev);
+            const existing = prev.get(messageId);
+            if (updated) {
+              next.set(messageId, { ...updated, canOverride: false });
+            } else if (existing) {
+              const {
+                recommendedOverride: _dropOverride,
+                overrideExpiresAt: _dropExp,
+                ...rest
+              } = existing;
+              next.set(messageId, {
+                ...rest,
+                canOverride: false,
+                updatedAt: new Date().toISOString(),
+              });
+            }
+            return next;
+          });
+          toast.info(
+            serverMessage || "该消息已进入执行阶段，已同步最新路由状态。",
+          );
+          await Promise.all([
+            modelQueryClient.invalidateQueries({
+              queryKey: workerKeys.thread(channel.threadId),
+            }),
+            restoreQueue(channel.threadId),
+          ]);
+          return;
+        }
+        throw new Error(serverMessage || "切换路由失败，请稍后重试。");
+      }
+      const body = (await response.json()) as {
+        committedAction?: unknown;
+        overrideEligible?: unknown;
+        overrideAction?: unknown;
+        overrideExpiresAt?: unknown;
+        triage?: InboxTriagePayload;
+        workerId?: unknown;
+        workerTitle?: unknown;
+      } | null;
+      const normalized = normalizeInboxTriage(
+        messageId,
+        {
+          ...body?.triage,
+          ...(body?.committedAction !== undefined
+            ? { committedAction: body.committedAction }
+            : {}),
+          overrideEligible: body?.overrideEligible === true,
+          ...(body?.overrideAction !== undefined
+            ? { overrideAction: body.overrideAction }
+            : {}),
+          ...(body?.overrideExpiresAt !== undefined
+            ? { overrideExpiresAt: body.overrideExpiresAt }
+            : {}),
+        },
+        {
+          status: override === "switch_to_parallel" ? "delegated" : "queued",
+          steerAction:
+            override === "switch_to_parallel" ? "delegated" : "next-step",
+          workerId:
+            typeof body?.workerId === "string" ? body.workerId : undefined,
+          workerTitle:
+            typeof body?.workerTitle === "string"
+              ? body.workerTitle
+              : undefined,
+        },
+      );
+      if (normalized) {
+        setRawTriageByMessageId((prev) => {
+          const next = new Map(prev);
+          next.set(messageId, normalized);
+          return next;
+        });
+      }
+      await Promise.all([
+        modelQueryClient.invalidateQueries({
+          queryKey: workerKeys.thread(channel.threadId),
+        }),
+        restoreQueue(channel.threadId),
+      ]);
+    },
+    [channel.threadId, modelQueryClient],
   );
   /** 为收件箱补发与移交恢复等非 say 路径统一补齐看门狗，流挂起时及时 detach 避免永久锁死。 */
   // biome-ignore lint/correctness/useExhaustiveDependencies: conversationClient 是模块级网关对象，列上只是声明「这个回调靠它」，不变
@@ -2752,6 +3095,154 @@ export function ChannelChat({
     heldIds,
     stoppedTurns,
   );
+  // 运行中直插消息直接以正式用户气泡落流（正式历史消息优先，按 messageId 严格去重，彻底消除刷新双影）。
+  const displayMessages = useMemo(() => {
+    const base = heldView.messages;
+    if (inboxQueue.length === 0 && pendingPersistedMessages.size === 0) {
+      return base;
+    }
+    const seen = new Set(base.map((message) => message.id));
+    const extras: Message[] = [];
+    for (const item of inboxQueue) {
+      if (item.kind === "worker_result" || seen.has(item.id)) continue;
+      seen.add(item.id);
+      extras.push(
+        item.message ??
+          ({ id: item.id, role: "user", content: item.text } as Message),
+      );
+    }
+    for (const [id, message] of pendingPersistedMessages) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      extras.push(message);
+    }
+    return extras.length > 0 ? [...base, ...extras] : base;
+  }, [heldView.messages, inboxQueue, pendingPersistedMessages]);
+  const directDeliveryByMessageId = useMemo(() => {
+    if (inboxQueue.length === 0) return undefined;
+    const map = new Map<string, DirectDeliveryState>();
+    for (const item of inboxQueue) {
+      if (item.kind === "worker_result") continue;
+      if (item.status === "failed") {
+        map.set(item.id, {
+          status: "failed",
+          ...(item.error ? { error: item.error } : {}),
+          retryLabel: "重试",
+          withdrawLabel: "撤回",
+          onRetry: () => retryInboxItem(item),
+          onWithdraw: () => withdrawInboxItem(item.id),
+        });
+      } else if (item.status === "paused") {
+        map.set(item.id, {
+          status: "paused",
+          retryLabel: "发送这条",
+          withdrawLabel: "撤回",
+          onRetry: () => sendPausedInboxItem(item.id),
+          onWithdraw: () => withdrawInboxItem(item.id),
+        });
+      } else {
+        map.set(item.id, {
+          status: "pending",
+          withdrawLabel: "撤回",
+          onWithdraw: () => withdrawInboxItem(item.id),
+        });
+      }
+    }
+    return map.size > 0 ? map : undefined;
+  }, [inboxQueue, retryInboxItem, sendPausedInboxItem, withdrawInboxItem]);
+  // 合并收件箱恢复出的非终态分诊元数据与当前会话实时分诊结果，并在纠偏窗口到期时自动收敛按钮。
+  const mergedTriageByMessageId = useMemo(() => {
+    if (restoredInboxTriage.size === 0 && rawTriageByMessageId.size === 0) {
+      return null;
+    }
+    const merged = new Map<string, RestoredInboxTriage>();
+    for (const [id, info] of restoredInboxTriage) {
+      merged.set(id, info);
+    }
+    for (const [id, info] of rawTriageByMessageId) {
+      merged.set(id, info);
+    }
+    return merged;
+  }, [restoredInboxTriage, rawTriageByMessageId]);
+  const nextTriageExpiryDelayMs = useMemo(() => {
+    if (!mergedTriageByMessageId) return null;
+    let soonest = Number.POSITIVE_INFINITY;
+    for (const info of mergedTriageByMessageId.values()) {
+      if (
+        info.canOverride &&
+        typeof info.overrideExpiresAt === "number" &&
+        info.overrideExpiresAt > triageClock
+      ) {
+        soonest = Math.min(soonest, info.overrideExpiresAt - triageClock);
+      }
+    }
+    return Number.isFinite(soonest) ? Math.max(50, soonest + 20) : null;
+  }, [mergedTriageByMessageId, triageClock]);
+  useTimeout(() => setTriageClock(Date.now()), nextTriageExpiryDelayMs);
+
+  // 低置信分诊提示在对应并行任务终态或主线程完成回复后自动收敛退出，避免历史流堆积过期操作钮。
+  const effectiveTriageByMessageId = useMemo(() => {
+    if (!mergedTriageByMessageId || mergedTriageByMessageId.size === 0) {
+      return undefined;
+    }
+    const workerById = new Map(
+      (threadWorkers.data ?? []).map((worker) => [worker.id, worker]),
+    );
+    const indexById = new Map<string, number>();
+    for (let idx = 0; idx < displayMessages.length; idx += 1) {
+      indexById.set(displayMessages[idx].id, idx);
+    }
+    const next = new Map<string, MidTurnTriageInfo>();
+    for (const [messageId, info] of mergedTriageByMessageId) {
+      if (info.status === "parallel" && info.taskId) {
+        const worker = workerById.get(info.taskId);
+        if (worker && !ACTIVE_WORKER.includes(worker.status)) {
+          continue;
+        }
+      } else if (info.status !== "detecting" && !chatBusy) {
+        const at = indexById.get(messageId);
+        if (
+          at !== undefined &&
+          displayMessages
+            .slice(at + 1)
+            .some(
+              (message) =>
+                message.role === "assistant" &&
+                typeof message.content === "string" &&
+                message.content.trim().length > 0,
+            )
+        ) {
+          continue;
+        }
+      }
+      const expired =
+        typeof info.overrideExpiresAt === "number" &&
+        info.overrideExpiresAt <= triageClock;
+      if (expired && info.canOverride) {
+        const {
+          recommendedOverride: _dropOverride,
+          overrideExpiresAt: _dropExp,
+          committedAction: _dropAction,
+          ...rest
+        } = info;
+        next.set(messageId, { ...rest, canOverride: false });
+      } else {
+        const {
+          overrideExpiresAt: _dropExp,
+          committedAction: _dropAction,
+          ...publicInfo
+        } = info;
+        next.set(messageId, publicInfo);
+      }
+    }
+    return next.size > 0 ? next : undefined;
+  }, [
+    mergedTriageByMessageId,
+    threadWorkers.data,
+    displayMessages,
+    chatBusy,
+    triageClock,
+  ]);
   /*
    * 对话里的选项卡片（CB-090）要知道「这张界面之后用户说了什么」：读一份随渲染更新的引用，函数本身不变，
    * 不会因为新消息让整列卡片的 context 变一次。
@@ -2845,12 +3336,17 @@ export function ChannelChat({
       <ConversationProvider ask={askFromComponent} replyAfter={replyAfter}>
         <MessageActionsContext.Provider value={messageActions}>
           <div className="relative isolate flex min-h-0 min-w-0 flex-1 flex-col">
-            {freshDraft && heldView.messages.length === 0 && draftProfile ? (
+            {freshDraft && displayMessages.length === 0 && draftProfile ? (
               /*
-               * 草稿对话还没说话：接着画新话题页那块机器人名片（同一套 `.chat-intro`），跳过来时画面不变。
-               * 不再播入场动画——它已经在新话题页上播过了。
+               * 草稿对话还没说话：接着画新话题页那块机器人名片（同一套 `.chat-intro`），底距联动 `--chat-composer-h`。
                */
-              <div className="chat-intro" style={{ animation: "none" }}>
+              <div
+                className="chat-intro"
+                style={{
+                  animation: "none",
+                  bottom: "calc(var(--chat-composer-h, 76px) + 16px)",
+                }}
+              >
                 <div
                   className="chat-intro-ava-frame lg-card lg-surface"
                   data-surface="panel"
@@ -2886,7 +3382,12 @@ export function ChannelChat({
               commands={composerCommands}
               // Readiness is handled by `say`; deletion is the only disabled-chat state.
               disabled={!channel.active}
-              messages={heldView.messages}
+              messages={displayMessages}
+              parallelTasks={parallelTasks}
+              onStopParallelTask={handleStopParallelTask}
+              triageByMessageId={effectiveTriageByMessageId}
+              directDeliveryByMessageId={directDeliveryByMessageId}
+              onTriageOverride={handleTriageOverride}
               hasEarlierHistory={hasEarlierHistory}
               earlierHistoryLoading={earlierHistoryLoading}
               earlierHistoryFailed={earlierHistoryFailed}

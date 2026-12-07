@@ -360,7 +360,9 @@
 
   :where(
     .jr-card,
-    .cf-card,
+    .cf-card:not([data-surface="inset"]):not([data-state="approved"]):not(
+      [data-state="denied"]
+    ):not([data-state="expired"]):not([data-state="cancelled"]),
     .gh-card,
     .page-card,
     .schedule-card,
@@ -373,7 +375,9 @@
     .to-card,
     .hr-card,
     .rs-capsule,
-    .chat-thinking
+    .chat-thinking,
+    .rp-media-card,
+    .parallel-task-strip
   ) {
     --surface-bg: var(--mat-bubble-bg);
     --surface-bg-solid: var(--surface-solid-bubble);
@@ -390,7 +394,11 @@
     .sg-segmented,
     .rail-tabs,
     .side-search,
-    .glass-list-add
+    .glass-list-add,
+    .cf-card:not([data-state="pending"]),
+    .composer-quote-bar,
+    .chat-reply-pill,
+    .reply-quote-pill
   ) {
     --surface-bg: var(--mat-inset-bg);
     --surface-bg-solid: var(--surface-solid-inset);
@@ -410,6 +418,8 @@
     .rail-tab,
     .page-rows,
     .sg-card,
+    .rp-file,
+    .hark-action-pill,
     .page-section > form,
     .page
       :is(.rounded-lg, .rounded-xl, .rounded-md).border:not([data-slot]):not(
@@ -858,7 +868,9 @@ html
   :is(
     [data-surface="bubble"],
     .jr-card,
-    .cf-card,
+    .cf-card:not([data-surface="inset"]):not([data-state="approved"]):not(
+      [data-state="denied"]
+    ):not([data-state="expired"]):not([data-state="cancelled"]),
     .gh-card,
     .page-card,
     .schedule-card,
@@ -871,7 +883,9 @@ html
     .to-card,
     .hr-card,
     .rs-capsule,
-    .chat-thinking
+    .chat-thinking,
+    .rp-media-card,
+    .parallel-task-strip
   ) {
   background: var(--surface-bg);
   backdrop-filter: var(--surface-blur);
@@ -880,7 +894,53 @@ html
   color: var(--surface-ink);
 }
 
-/* DeepSeek（DSH）标志性 0.5px 发丝边与超椭圆曲线（superellipse(1.5)） */
+/* inset：内嵌卡片、分段槽、左栏搜索框、已决定确认卡与无彩条引用锚点（零模糊） */
+html
+  :is(
+    [data-surface="inset"],
+    .rail-card .glass-card,
+    .sg-segmented,
+    .rail-tabs,
+    .side-search,
+    .glass-list-add,
+    .cf-card:not([data-state="pending"]),
+    .composer-quote-bar,
+    .chat-reply-pill,
+    .reply-quote-pill
+  ) {
+  background: var(--surface-bg);
+  backdrop-filter: none;
+  border: 1px solid var(--surface-border);
+  box-shadow: var(--surface-shadow);
+}
+
+/* control：小按钮、药丸、右边缘把手、设置页卡片、文件卡与自适应胶囊（零模糊） */
+html
+  :is(
+    [data-surface="control"],
+    .glass-pill,
+    .glass-newchat,
+    .glass-icon-btn,
+    .glass-mini-new,
+    .rail-tab,
+    .page-rows,
+    .sg-card,
+    .rp-file,
+    .hark-action-pill,
+    .page-section > form,
+    .page
+      :is(.rounded-lg, .rounded-xl, .rounded-md).border:not([data-slot]):not(
+        .border-dashed
+      ):not(.page-rows)
+  ) {
+  background: var(--surface-bg);
+  backdrop-filter: none;
+  border: 1px solid var(--surface-border);
+  box-shadow: var(--surface-highlight), var(--surface-shadow);
+  color: var(--surface-ink);
+}
+
+/* DeepSeek（DSH）标志性 0.5px 发丝边与超椭圆曲线（位于所有 1px 表面绘制规则之后，确保 0.5px 优先级不被覆盖） */
 html[data-theme="deepseek"]
   :is(
     [data-surface="panel"],
@@ -895,7 +955,17 @@ html[data-theme="deepseek"]
     .glass-composer,
     .sg-card,
     .page-rows,
-    .ap-theme-card
+    .ap-theme-card,
+    .cf-card,
+    .chat-doc-card,
+    .chat-brief-card,
+    .chat-artifact-card,
+    .chat-draft-card,
+    .chat-question,
+    .page-card,
+    .schedule-card,
+    .rp-media-card,
+    .parallel-task-strip
   ) {
   border-width: 0.5px;
 }
@@ -922,46 +992,6 @@ html[data-theme="deepseek"]
     ) {
     corner-shape: superellipse(1.5);
   }
-}
-
-/* inset：内嵌卡片、分段槽、左栏搜索框（零模糊） */
-html
-  :is(
-    [data-surface="inset"],
-    .rail-card .glass-card,
-    .sg-segmented,
-    .rail-tabs,
-    .side-search,
-    .glass-list-add
-  ) {
-  background: var(--surface-bg);
-  backdrop-filter: none;
-  border: 1px solid var(--surface-border);
-  box-shadow: var(--surface-shadow);
-}
-
-/* control：小按钮、药丸、右边缘把手、设置页卡片（零模糊） */
-html
-  :is(
-    [data-surface="control"],
-    .glass-pill,
-    .glass-newchat,
-    .glass-icon-btn,
-    .glass-mini-new,
-    .rail-tab,
-    .page-rows,
-    .sg-card,
-    .page-section > form,
-    .page
-      :is(.rounded-lg, .rounded-xl, .rounded-md).border:not([data-slot]):not(
-        .border-dashed
-      ):not(.page-rows)
-  ) {
-  background: var(--surface-bg);
-  backdrop-filter: none;
-  border: 1px solid var(--surface-border);
-  box-shadow: var(--surface-highlight), var(--surface-shadow);
-  color: var(--surface-ink);
 }
 
 /* bare：裸代码块气泡、透明灯箱（透明无底无模糊） */
@@ -1136,6 +1166,7 @@ html:not(.dark)[data-canvas="wallpaper"]:not([data-material="solid"])
   [data-surface="bubble"],
   [data-surface="control"],
   [data-surface="inset"],
+  [data-surface="bare"],
   [data-slot="bubble-content"],
   [data-slot="button"][data-variant="default"],
   .glass-composer-send,
@@ -1144,6 +1175,14 @@ html:not(.dark)[data-canvas="wallpaper"]:not([data-material="solid"])
   .sg-card,
   .chat-work-steps,
   .chat-draft-card,
+  .rp-media-card,
+  .rp-file,
+  .gallery-deck-card,
+  .parallel-task-strip,
+  .composer-quote-bar,
+  .chat-reply-pill,
+  .reply-quote-pill,
+  .hark-action-pill,
   .bg-primary,
   pre,
   code,

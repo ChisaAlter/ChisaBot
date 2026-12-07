@@ -1,6 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
-import { useRef, useState } from "react";
-import { useElementEvent, useElementSync, useTimeout } from "@/hooks";
+import { useCallback, useRef, useState } from "react";
+import {
+  useElementEvent,
+  useElementSync,
+  useExternalConnection,
+  useTimeout,
+} from "@/hooks";
 import {
   composerInlineCompletionQueryOptions,
   composerSettingsQueryOptions,
@@ -11,14 +16,8 @@ import {
  * Tab / 右箭头接受，Esc 或继续输入丢弃。
  *
  * 渲染用 mirror-overlay：一个与编辑器同排版同几何的隐形副本叠在编辑器上，
- * 复制纯文本后把 suffix 以可见颜色接在后面——浏览器自己的折行把 suffix 排到
- * 正确的位置，不需要任何 caret 像素测量。
- *
- * 硬约束（与 spec 对齐）：
- * - 只追加：suffix 永远接在草稿末尾，绝不改写已输入的文字；
- * - IME 安全：composition 期间不出、不接受；
- * - caret 必须在文本末尾（用 range 折叠技巧判定，不需要坐标）；
- * - 无 chip 时才出：编辑器内容才是纯文本，mirror 排版才逐字准确。
+ * 复制纯文本后把 suffix 以可见颜色接在后面——同步 editor.scrollTop / scrollLeft
+ * 与 ResizeObserver 实时跟随滚动和尺寸变化，彻底消除错位叠字。
  */
 
 function resolveEditor(container: HTMLElement | null): HTMLElement | null {
@@ -27,8 +26,6 @@ function resolveEditor(container: HTMLElement | null): HTMLElement | null {
 
 /**
  * caret 是否处于编辑器的绝对末尾：caret 之后不再有任何内容即在末尾。
- * 不能用 range.collapsed——(textNode,6) 与 (editor,1) 视觉等价但结构上是
- * 两个边界点，typed-at-end 的常见路径下 collapsed 恒 false（PR10 实机确诊）。
  */
 export function caretAtEnd(editor: HTMLElement): boolean {
   const selection = window.getSelection();
@@ -49,6 +46,7 @@ export function caretAtEnd(editor: HTMLElement): boolean {
 function copyTypography(source: HTMLElement, target: HTMLElement) {
   const style = window.getComputedStyle(source);
   for (const property of [
+    "box-sizing",
     "font-family",
     "font-size",
     "font-weight",
@@ -61,6 +59,8 @@ function copyTypography(source: HTMLElement, target: HTMLElement) {
     "word-break",
     "overflow-wrap",
     "white-space",
+    "text-indent",
+    "tab-size",
   ]) {
     target.style.setProperty(property, style.getPropertyValue(property));
   }
@@ -97,26 +97,25 @@ export function InlineCompletionGhost({
       ? settled
       : "";
   const query = useQuery(composerInlineCompletionQueryOptions(stable));
-  /*
-   * Esc 丢弃：记录被丢弃时的 stable 文本，同一段文本的补全不再出现；
-   * 文本一旦变化 stable 随之变化，匹配自然失效、补全可以重新出。
-   */
   const [dismissed, setDismissed] = useState("");
   const rawSuffix = stable ? (query.data ?? null) : null;
   const suffix = rawSuffix && dismissed !== stable ? rawSuffix : null;
 
-  /*
-   * 排版 / 几何同步：把编辑器计算样式抄到 mirror 上，并按编辑器相对包裹元素的
-   * 实时几何摆放 overlay。rect 相减对任何嵌套结构都正确；text 进同步值是因为
-   * 它会改变编辑器几何（折行 / 高度），几何必须随每次输入重量。
-   */
   const mirrorRef = useRef<HTMLDivElement | null>(null);
   const overlayRef = useRef<HTMLDivElement | null>(null);
-  useElementSync(containerRef, { suffix, text }, () => {
+
+  const syncScrollOffset = useCallback(() => {
+    const mirror = mirrorRef.current;
+    const editor = resolveEditor(containerRef.current);
+    if (!mirror || !editor) return;
+    mirror.style.transform = `translate3d(${-editor.scrollLeft}px, ${-editor.scrollTop}px, 0)`;
+  }, [containerRef]);
+
+  const syncGeometry = useCallback(() => {
     const mirror = mirrorRef.current;
     const overlay = overlayRef.current;
     const editor = resolveEditor(containerRef.current);
-    if (!mirror || !overlay || !editor || !suffix) return;
+    if (!mirror || !overlay || !editor) return;
     copyTypography(editor, mirror);
     const host =
       overlay.offsetParent instanceof HTMLElement
@@ -129,14 +128,44 @@ export function InlineCompletionGhost({
     overlay.style.top = `${editorRect.top - hostRect.top}px`;
     overlay.style.width = `${editorRect.width}px`;
     overlay.style.height = `${editorRect.height}px`;
+    mirror.style.transform = `translate3d(${-editor.scrollLeft}px, ${-editor.scrollTop}px, 0)`;
     overlay.style.opacity = "1";
+  }, [containerRef]);
+
+  useElementSync(containerRef, { suffix, text }, () => {
+    if (!suffix) return;
+    syncGeometry();
   });
 
-  /*
-   * 接受 / 丢弃：capture 阶段监听 composer 容器按键（编辑器在容器内，
-   * capture 语义相同）。Tab 或行尾右箭头接受；只在 caret 位于末尾时接受，
-   * 否则放行编辑器默认行为。rebindKey=suffix：补全出现 / 变化时重绑。
-   */
+  // 同步编辑器滚动偏移与 ResizeObserver，防止多行滚动或拖拽调整宽度时鬼影错位叠字。
+  useExternalConnection(suffix ? `ghost:${suffix}:${text.length}` : false, () => {
+    const container = containerRef.current;
+    const editor = resolveEditor(container);
+    const overlay = overlayRef.current;
+    if (!container || !editor || !overlay) return;
+    syncGeometry();
+    const onScroll = () => syncScrollOffset();
+    const onResize = () => syncGeometry();
+    editor.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", onResize, { passive: true });
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(onResize);
+      ro.observe(editor);
+      ro.observe(container);
+      const host =
+        overlay.offsetParent instanceof HTMLElement
+          ? overlay.offsetParent
+          : overlay.parentElement;
+      if (host && host !== container) ro.observe(host);
+    }
+    return () => {
+      editor.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", onResize);
+      ro?.disconnect();
+    };
+  });
+
   const suffixRef = useRef<string | null>(null);
   suffixRef.current = suffix;
   const stableRef = useRef(stable);
@@ -175,7 +204,7 @@ export function InlineCompletionGhost({
       style={{ opacity: 0 }}
     >
       <div
-        className="whitespace-pre-wrap break-words text-transparent"
+        className="whitespace-pre-wrap break-words text-transparent will-change-transform"
         ref={mirrorRef}
       >
         {text}

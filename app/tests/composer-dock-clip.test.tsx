@@ -34,8 +34,8 @@ function rect(top: number, bottom: number, height = bottom - top): DOMRect {
   } as DOMRect;
 }
 
-describe("ComposerDock bottom viewport clip & bottom pill sync", () => {
-  test("贴底悬浮时裁切视口底缘防止消息从输入栏下方透出，并给药丸预留安全间距", async () => {
+describe("ComposerDock dynamic bottom inset & bottom pill sync (no clip-path / no 50px dead gap)", () => {
+  test("贴底悬浮时动态同步 --chat-composer-h 与 24px 净空留白，不再施加 clip-path 硬切或隐藏药丸 50px 死占位", async () => {
     const view = render(
       <div data-testid="pane" style={{ position: "relative" }}>
         <div data-slot="message-scroller">
@@ -85,10 +85,11 @@ describe("ComposerDock bottom viewport clip & bottom pill sync", () => {
     expect(bottomPill.style.getPropertyValue("--chat-composer-h")).toBe(
       "100px",
     );
-    expect(scrollPad.style.paddingBottom).toBe("calc(24px + 150px)");
-    expect(viewport.style.clipPath).toBe("inset(0px 0px 22px 0px)");
+    expect(scrollPad.style.getPropertyValue("--dock-h")).toBe("100px");
+    expect(scrollPad.style.paddingBottom).toBe("calc(24px + 100px)");
+    expect(viewport.style.clipPath).toBe("");
 
-    // 拖到屏幕中段悬浮（bottomGap > 48）时撤销底缘裁切，下方对话正常显示。
+    // 拖到屏幕中段悬浮（bottomGap > 48）时同样不写入任何 clipPath。
     box.dataset.docked = "true";
     card.getBoundingClientRect = () => rect(360, 444);
     await act(async () => {
@@ -101,10 +102,11 @@ describe("ComposerDock bottom viewport clip & bottom pill sync", () => {
     view.unmount();
     expect(viewport.style.clipPath).toBe("");
     expect(scrollPad.style.paddingBottom).toBe("");
+    expect(scrollPad.style.getPropertyValue("--dock-h")).toBe("");
     expect(bottomPill.style.getPropertyValue("--chat-composer-h")).toBe("");
   });
 
-  test("滚动区与回到底部药丸晚于 ComposerDock 挂载时通过 MutationObserver 自动补齐高度与裁切", async () => {
+  test("滚动区与回到底部药丸晚于 ComposerDock 挂载时通过 MutationObserver 自动补齐高度（零 clip-path）", async () => {
     const view = render(
       <div data-testid="pane" style={{ position: "relative" }}>
         <div data-testid="host" />
@@ -141,8 +143,8 @@ describe("ComposerDock bottom viewport clip & bottom pill sync", () => {
     });
 
     expect(pill.style.getPropertyValue("--chat-composer-h")).toBe("100px");
-    expect(scrollPad.style.paddingBottom).toBe("calc(24px + 150px)");
-    expect(viewport.style.clipPath).toBe("inset(0px 0px 22px 0px)");
+    expect(scrollPad.style.paddingBottom).toBe("calc(24px + 100px)");
+    expect(viewport.style.clipPath).toBe("");
   });
 
   test("隐藏或零高度子节点不污染 --chat-composer-h，且停靠横向拖拽时药丸跟随输入框中心并在还原/卸载时清理", async () => {

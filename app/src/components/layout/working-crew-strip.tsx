@@ -51,6 +51,10 @@ import {
 } from "@/lib/approvals";
 import { latestChannelFor } from "@/lib/channels/latest";
 import { channelListQueryOptions } from "@/lib/channels/queries";
+import {
+  ACTIVE_WORKER,
+  useOwnerWorkers,
+} from "@/lib/conversations/workers";
 import { usePendingActionCount } from "@/lib/pending-actions";
 import { cn } from "@/lib/utils";
 
@@ -122,6 +126,8 @@ export type WorkingCrewEntry = {
   channelId: string | null;
   expression: BusyExpression;
   expressionLabel: string;
+  /** 同一 Bot 当前活跃的后台并行任务数（与 ParallelTaskStrip 同源）。 */
+  activeParallelCount: number;
 };
 
 type IslandState = "live" | "done" | "attention" | "idle";
@@ -152,6 +158,7 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
     staleTime: 60_000,
   });
   const channelsQuery = useInfiniteQuery(channelListQueryOptions());
+  const ownerWorkersQuery = useOwnerWorkers(true);
 
   const [expanded, setExpanded] = useState(false);
   const [selectedBusyId, setSelectedBusyId] = useState<string | null>(null);
@@ -182,6 +189,16 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
       toast.error(err instanceof Error ? err.message : "操作失败，请重试");
     },
   });
+
+  const activeWorkersByBot = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const worker of ownerWorkersQuery.data ?? []) {
+      if (!ACTIVE_WORKER.includes(worker.status)) continue;
+      if (!worker.agentId) continue;
+      counts.set(worker.agentId, (counts.get(worker.agentId) ?? 0) + 1);
+    }
+    return counts;
+  }, [ownerWorkersQuery.data]);
 
   const entries = useMemo<WorkingCrewEntry[]>(() => {
     const channels = channelsQuery.data ?? [];
@@ -214,6 +231,12 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
       }
     }
 
+    for (const [botId, count] of activeWorkersByBot) {
+      if (count <= 0) continue;
+      const latest = latestChannelFor(botId, channels);
+      addWorking(botId, latest?.id ?? null);
+    }
+
     if (workingIds.length === 0) return [];
     const expressions = assignDistinctBusyExpressions(workingIds);
 
@@ -227,9 +250,10 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
         channelId: channelByBot.get(botId) ?? null,
         expression,
         expressionLabel: BUSY_EXPRESSION_LABELS[expression],
+        activeParallelCount: activeWorkersByBot.get(botId) ?? 0,
       };
     });
-  }, [activeBotIds, agentsQuery.data, channelsQuery.data]);
+  }, [activeBotIds, activeWorkersByBot, agentsQuery.data, channelsQuery.data]);
 
   const primaryBusy = entries[0] ?? null;
   const focusedBusy =
@@ -528,8 +552,14 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
       ? topQuestion.question
       : "点击前往待处理中心查看并确认";
 
+  const primaryActivityLabel = primaryBusy
+    ? primaryBusy.activeParallelCount >= 2
+      ? `${primaryBusy.activeParallelCount} 个并行任务运行中`
+      : primaryBusy.expressionLabel
+    : "";
+
   const compactAriaLabel = primaryBusy
-    ? `${primaryBusy.name}（${primaryBusy.expressionLabel}），点击展开实时控制面`
+    ? `${primaryBusy.name}（${primaryActivityLabel}），点击展开实时控制面`
     : doneEntry
       ? `${doneEntry.name} 已完成本轮回复，点击查看`
       : islandState === "attention"
@@ -606,7 +636,7 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
                 {primaryBusy.name}
               </span>
               <span className="dyn-activity working-crew-mood">
-                {primaryBusy.expressionLabel}
+                {primaryActivityLabel}
               </span>
               <span aria-hidden className="dyn-wave living-island-wave">
                 <span />
