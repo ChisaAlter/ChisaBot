@@ -164,13 +164,30 @@ function harness(
   };
 }
 
+const OUTCOME_LABELS: Record<ToolOutcomeResolution["outcome"], string> = {
+  completed: "操作已经完成",
+  not_executed: "操作没有执行",
+  failed: "操作未完成（说明已产生的影响）",
+};
+
 async function fill(
   view: ReturnType<typeof render>,
   outcome: ToolOutcomeResolution["outcome"] = "completed",
 ) {
   await view.findByRole("region", { name: "核对操作结果" });
   const user = userEvent.setup({ document: globalThis.document });
-  await user.selectOptions(view.getByLabelText("实际结果"), outcome);
+  await user.click(view.getByLabelText("实际结果"));
+  const option = await waitFor(() => {
+    const items = Array.from(
+      document.body.querySelectorAll<HTMLElement>('[role="option"]'),
+    );
+    const matched = items.find(
+      (item) => item.textContent?.trim() === OUTCOME_LABELS[outcome],
+    );
+    expect(matched).toBeTruthy();
+    return matched as HTMLElement;
+  });
+  await user.click(option);
   await user.type(
     view.getByLabelText("核对说明"),
     "  已在目标服务核对结果。  ",
@@ -224,8 +241,11 @@ test("pending save disables inputs and suppresses repeated clicks", async () => 
     fireEvent.click(button);
   });
   await waitFor(() => expect(button.getAttribute("aria-busy")).toBe("true"));
+  const selectTrigger = h.view.getByLabelText("实际结果") as HTMLButtonElement;
   expect(
-    (h.view.getByLabelText("实际结果") as HTMLSelectElement).disabled,
+    selectTrigger.disabled ||
+      selectTrigger.hasAttribute("data-disabled") ||
+      selectTrigger.getAttribute("aria-disabled") === "true",
   ).toBe(true);
   expect(
     (h.view.getByLabelText("核对说明") as HTMLTextAreaElement).disabled,

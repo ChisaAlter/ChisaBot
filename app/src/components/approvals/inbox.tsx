@@ -1,16 +1,29 @@
-import { IconChecks, IconChevronRight } from "@tabler/icons-react";
+import {
+  IconChecks,
+  IconChevronRight,
+  IconHelpCircle,
+  IconShieldCheck,
+} from "@tabler/icons-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useRef } from "react";
 import { ConfirmRow } from "@/components/approvals/confirm-row";
 import { ConfirmationPages } from "@/components/approvals/confirmation-pages";
-import { PageRows, PageSection, PageSkeleton } from "@/components/layout/page-shell";
+import { StructuredQuestionBody } from "@/components/approvals/user-form-fields";
+import {
+  DecisionCard,
+  DecisionInsetSlot,
+} from "@/components/chat/decision-card";
+import {
+  PageRows,
+  PageSection,
+  PageSkeleton,
+} from "@/components/layout/page-shell";
 import { useAsyncAction } from "@/components/ui/async-action";
 import { Button } from "@/components/ui/button";
 import { confirmDialog } from "@/components/ui/confirm";
 import { Separator } from "@/components/ui/separator";
-import { Card, EmptyState, ErrorCard } from "@/components/ui/skyglass";
-import { Textarea } from "@/components/ui/textarea";
+import { EmptyState, ErrorCard } from "@/components/ui/skyglass";
 import { agentListQueryOptions } from "@/lib/agents/queries";
 import {
   type ApprovalDecision,
@@ -26,9 +39,8 @@ import { botFactoryApprovalSpec } from "@/lib/conversations/bot-factory-tool";
 import { agoText } from "@/lib/im";
 
 /**
- * 「待处理」（账号菜单 → 待处理，`/approvals`，DESIGN.md §71.1）：只放等你点头的事——
- * 聊天里没来得及点的确认卡片（§58）、要你亲自完成的操作、机器人在等你回答的问题。
- * 偏好（哪些事先问我）只在 设置 → 权限与审批；这里不再放上游的开关和规则表（生产 0 行，§58 取代）。
+ * 「待处理」（`/approvals`）：
+ * 全部阻塞审批与机器人提问卡片统一收编至 `DecisionCard`，提问表单复用唯一 `StructuredQuestionBody` 内核。
  */
 export function PendingInbox() {
   const cache = useQueryClient();
@@ -74,26 +86,24 @@ export function PendingInbox() {
           action={
             <Button
               className="mt-2"
-              onClick={() => void reload.run()}
-              state={reload.state}
               feedback="refresh"
+              onClick={() => void reload.run()}
               size="sm"
+              state={reload.state}
               variant="outline"
             >
               {"重试"}
             </Button>
           }
-          description={"刷新一下再试；聊天里的确认卡片不受影响。"}
+          description="刷新一下再试；聊天里的确认卡片不受影响。"
           detail={(recent.error ?? upstream.error)?.message}
-          title={"待处理的事暂时读不到"}
+          title="待处理的事暂时读不到"
         />
       ) : total === 0 ? (
         <EmptyState
-          description={
-            "机器人要做有后果的事（对外发消息、删除、付款、操作你的电脑）时会在聊天里先问你；没来得及点的会留在这里。"
-          }
+          description="机器人要做有后果的事（对外发消息、删除、付款、操作你的电脑）时会在聊天里先问你；没来得及点的会留在这里。"
           icon={<IconChecks className="size-6" />}
-          title={"没有等你处理的事"}
+          title="没有等你处理的事"
         />
       ) : (
         <>
@@ -153,7 +163,7 @@ export function PendingInbox() {
             }
           </span>
         </span>
-        <IconChevronRight aria-hidden className="size-4 shrink-0" />
+        <IconChevronRight aria-hidden="true" className="size-4 shrink-0" />
       </Link>
     </div>
   );
@@ -161,7 +171,7 @@ export function PendingInbox() {
 
 type PendingRequest = ApprovalInboxData["requests"][number];
 
-/** 上游审批闸门交给你的一步（付款 / 改密码这类安全规则，或「执行前询问」）：人话标题，参数折叠在「查看详情」里。 */
+/** 上游审批闸门交给你的一步：统一由 `DecisionCard` + `DecisionInsetSlot` 承载。 */
 function HandOffCard({
   request,
   botName,
@@ -194,10 +204,6 @@ function HandOffCard({
     first.state === "pending" ||
     always.state === "pending" ||
     deny.state === "pending";
-  /*
-   * bot/ 的审批（bot factory）：服务器把要建的机器人放在 action.target，卡片直接画出名字、职责、
-   * 完整提示词和模型——这是点「允许」前要看的东西，不能埋在 args JSON 里。
-   */
   const factorySpec = botFactoryApprovalSpec(
     request.action.toolRef,
     request.action.target,
@@ -207,79 +213,103 @@ function HandOffCard({
     request.action.toolRef
       .replace(/^computer_|^host\//, "")
       .replaceAll("_", " ");
+  const sub = [request.action.policy?.reason, agoText(request.createdAt)]
+    .filter(Boolean)
+    .join(" · ");
+
   return (
-    <Card className="pending-card">
-      <div className="pending-card-t">
-        {handOff
-          ? `${botName}把这一步交给你亲自完成`
-          : `${botName}想执行「${what}」`}
-      </div>
-      <div className="pending-card-s">
-        {[request.action.policy?.reason, agoText(request.createdAt)]
-          .filter(Boolean)
-          .join(" · ")}
-      </div>
-      {factorySpec?.rows.length ? (
-        <dl className="pending-card-spec">
-          {factorySpec.rows.map((row) => (
-            <div className="pending-card-spec-row" key={row.label}>
-              <dt>{row.label}</dt>
-              <dd>{row.value}</dd>
-            </div>
-          ))}
-        </dl>
-      ) : null}
-      <details className="pending-card-d">
-        <summary>{"查看详情"}</summary>
-        <pre>{JSON.stringify(request.action.args, null, 2)}</pre>
-      </details>
-      <div className="pending-card-a">
-        <Button
-          disabled={busy && first.state !== "pending"}
-          feedback={{
-            pending: "处理中…",
-            success: handOff ? "已标记完成" : "已允许",
-            error: "失败",
-          }}
-          onClick={() => {
-            if (!decidingRef.current) void first.run();
-          }}
-          size="sm"
-          state={first.state}
-        >
-          {handOff ? "我已自己完成" : "允许一次"}
-        </Button>
-        {handOff ? null : (
+    <DecisionCard
+      actions={
+        <>
           <Button
-            disabled={busy && always.state !== "pending"}
-            feedback={{ pending: "处理中…", success: "已允许", error: "失败" }}
+            disabled={busy && first.state !== "pending"}
+            feedback={{
+              pending: "处理中…",
+              success: handOff ? "已标记完成" : "已允许",
+              error: "失败",
+            }}
             onClick={() => {
-              if (!decidingRef.current) void always.run();
+              if (!decidingRef.current) void first.run();
             }}
             size="sm"
-            state={always.state}
+            state={first.state}
+          >
+            {handOff ? "我已自己完成" : "允许一次"}
+          </Button>
+          {handOff ? null : (
+            <Button
+              disabled={busy && always.state !== "pending"}
+              feedback={{ pending: "处理中…", success: "已允许", error: "失败" }}
+              onClick={() => {
+                if (!decidingRef.current) void always.run();
+              }}
+              size="sm"
+              state={always.state}
+              variant="outline"
+            >
+              {"以后都允许"}
+            </Button>
+          )}
+          <Button
+            disabled={busy && deny.state !== "pending"}
+            feedback="cancel"
+            onClick={() => {
+              if (!decidingRef.current) void deny.run();
+            }}
+            size="sm"
+            state={deny.state}
             variant="outline"
           >
-            {"以后都允许"}
+            {"不要执行"}
           </Button>
-        )}
-        <Button
-          disabled={busy && deny.state !== "pending"}
-          feedback="cancel"
-          onClick={() => {
-            if (!decidingRef.current) void deny.run();
-          }}
-          size="sm"
-          state={deny.state}
-          variant="outline"
-        >
-          {"不要执行"}
-        </Button>
-      </div>
-    </Card>
+        </>
+      }
+      className="pending-card"
+      eyebrow={handOff ? "这一步要你亲自完成" : "等待你审批"}
+      fullWidth
+      icon={<IconShieldCheck className="size-4" />}
+      originTaskTitle={request.originTaskTitle ?? null}
+      replyToExcerpt={request.replyToExcerpt ?? null}
+      replyToMessageId={request.replyToMessageId ?? null}
+      subtitle={sub || undefined}
+      testId="handoff-decision-card"
+      title={
+        handOff
+          ? `${botName}把这一步交给你亲自完成`
+          : `${botName}想执行「${what}」`
+      }
+      tone={handOff ? "warn" : "accent"}
+    >
+      <DecisionInsetSlot>
+        {factorySpec?.rows.length ? (
+          <dl className="pending-card-spec flex flex-col gap-1.5 text-xs">
+            {factorySpec.rows.map((row) => (
+              <div
+                className="pending-card-spec-row grid grid-cols-[minmax(0,6rem)_1fr] gap-2"
+                key={row.label}
+              >
+                <dt className="text-[var(--ink-4)]">{row.label}</dt>
+                <dd className="min-w-0 whitespace-pre-wrap break-words text-[var(--ink-1)]">
+                  {row.value}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        ) : null}
+        <details className="pending-card-d text-xs">
+          <summary className="cursor-pointer font-medium text-[var(--ink-3)]">
+            {"查看详情"}
+          </summary>
+          <pre className="tl-inset-output mt-2">
+            {JSON.stringify(request.action.args, null, 2)}
+          </pre>
+        </details>
+      </DecisionInsetSlot>
+    </DecisionCard>
   );
 }
 
+/** 待处理页提问卡片：接入唯一 `DecisionCard` + 共享 `StructuredQuestionBody` 内核。 */
 function QuestionCard({
   question,
   botName,
@@ -289,18 +319,13 @@ function QuestionCard({
   botName: string;
   onDone: () => Promise<unknown>;
 }) {
-  const [text, setText] = useState("");
   const send = useAsyncAction(
-    async () => {
-      await answerPersonQuestion(question.id, text.trim());
+    async (input: { response: string; answers?: Record<string, unknown> }) => {
+      await answerPersonQuestion(question.id, input.response, input.answers);
       await onDone();
     },
     { errorToast: (error) => error.message },
   );
-  /*
-   * 一段对话没了，它问的问题就永远答不上：respond 会在授权那一步拒绝，而这行记录不会结束。
-   * 关掉它不写回答、不恢复那一轮，只是把侧栏那个数清掉（DESIGN.md §110）。
-   */
   const dismiss = useAsyncAction(
     async () => {
       await dismissPersonQuestion(question.id);
@@ -308,34 +333,27 @@ function QuestionCard({
     },
     { errorToast: (error) => error.message },
   );
+  const busy = send.state === "pending" || dismiss.state === "pending";
+  const expired = Boolean(
+    question.expiresAt && Date.parse(question.expiresAt) <= Date.now(),
+  );
+
   return (
-    <Card className="pending-card">
-      <div className="pending-card-t">{`${botName}问：${question.question}`}</div>
-      {question.why ? (
-        <div className="pending-card-s">{question.why}</div>
-      ) : null}
-      <Textarea
-        aria-label={"你的回答"}
-        data-unsent-watch
-        onChange={(event) => setText(event.target.value)}
-        placeholder={"你的回答"}
-        value={text}
-      />
-      <div className="pending-card-a">
+    <DecisionCard
+      className="pending-card"
+      eyebrow={`${botName}在等你回答`}
+      fullWidth
+      icon={<IconHelpCircle className="size-4" />}
+      originTaskTitle={question.originTaskTitle ?? null}
+      replyToExcerpt={question.replyToExcerpt ?? null}
+      replyToMessageId={question.replyToMessageId ?? null}
+      subtitle={question.why || undefined}
+      testId="inbox-question-card"
+      title={`${botName}问：${question.question}`}
+      tone="accent"
+      trailing={
         <Button
-          disabled={!text.trim()}
-          feedback={{
-            pending: "发送中…",
-            success: "已发送",
-            error: "发送失败",
-          }}
-          onClick={() => void send.run()}
-          size="sm"
-          state={send.state}
-        >
-          {"发送"}
-        </Button>
-        <Button
+          disabled={busy && dismiss.state !== "pending"}
           feedback={{
             pending: "关闭中…",
             success: "已关闭",
@@ -353,11 +371,29 @@ function QuestionCard({
           }}
           size="sm"
           state={dismiss.state}
-          variant="outline"
+          variant="ghost"
         >
           {"不用回答了"}
         </Button>
-      </div>
-    </Card>
+      }
+    >
+      <DecisionInsetSlot>
+        <StructuredQuestionBody
+          busy={busy}
+          expired={expired}
+          fields={question.fields}
+          key={question.id}
+          onSubmitFields={(answers) => {
+            if (!busy) void send.run({ response: "", answers });
+          }}
+          onSubmitText={(response) => {
+            if (!busy) void send.run({ response });
+          }}
+          placeholder="你的回答"
+          questionText={question.question}
+          sending={send.state === "pending"}
+        />
+      </DecisionInsetSlot>
+    </DecisionCard>
   );
 }

@@ -12,6 +12,11 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useMemo, useRef, useState } from "react";
 import { ContinuationStatus } from "@/components/chat/continuation-status";
+import {
+  DecisionCard,
+  DecisionInsetSlot,
+  type DecisionTone,
+} from "@/components/chat/decision-card";
 import { useAsyncAction } from "@/components/ui/async-action";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
@@ -39,11 +44,10 @@ import {
 } from "../../../../shared/confirmations";
 
 /**
- * 聊天里的确认卡片（DESIGN.md §58）：机器人要做有后果的事、用户的偏好是「先问我」时，卡片画在那条工具调用
- * 下面——要做什么 · 对象 · 细节 · 「确认 / 取消」。确认后服务器上等着的工具接着执行，这一轮继续。
- *
- * 状态在服务器上（chisabot_confirm_requests），刷新、换设备看到的是同一张卡；决定后卡片原地收成一行
- * （细节和按钮 grid 0fr 收起，不跳版），记录留在对话里。
+ * 聊天里的确认卡片（收编至唯一 `DecisionCard` 原语）：
+ * - 待确认态：单层 `16px` `data-surface="bubble"`、`min(100%, 560px)`，永不自动折叠，
+ *   支持顶部多后台并行无彩条来源归属标头 `.decision-origin-row`；
+ * - 已决定态：原地收起为显著更轻的单行 `data-surface="inset"`（`12px`）摘要。
  */
 const ICON: Record<ConfirmCategory, typeof IconSend2> = {
   message: IconSend2,
@@ -68,10 +72,26 @@ export type ConfirmCardModel = {
   target?: string | null;
   details?: ConfirmDetail[];
   status: ConfirmStatus;
-  /** 决定后那一行的补充（「在电脑上确认」「按偏好直接执行」）。 */
+  /** 决定后那一行的补充（「在电脑上决定」「按偏好直接执行」）。 */
   decidedNote?: string | null;
   continuation?: ContinuationView;
+  /** 多后台并行来源归属标头（可选）。 */
+  originTaskTitle?: string | null;
+  replyToExcerpt?: string | null;
+  replyToMessageId?: string | null;
 };
+
+function iconToneFor(
+  category: ConfirmCategory,
+  status: ConfirmStatus,
+): DecisionTone {
+  if (status === "approved") return "success";
+  if (status === "denied" || status === "cancelled") return "default";
+  if (status === "expired") return "warn";
+  if (category === "delete") return "danger";
+  if (category === "purchase") return "warn";
+  return "accent";
+}
 
 export function ConfirmCardView({
   model,
@@ -85,6 +105,10 @@ export function ConfirmCardView({
   alwaysLabel,
   scopeHint,
   actionBusy = false,
+  originTaskTitle,
+  replyToExcerpt,
+  replyToMessageId,
+  fullWidth = false,
   testId = "confirm-card",
 }: {
   model: ConfirmCardModel;
@@ -100,6 +124,10 @@ export function ConfirmCardView({
   alwaysLabel?: string;
   scopeHint?: string;
   actionBusy?: boolean;
+  originTaskTitle?: string | null;
+  replyToExcerpt?: string | null;
+  replyToMessageId?: string | null;
+  fullWidth?: boolean;
   testId?: string;
 }) {
   const decidingRef = useRef(false);
@@ -130,78 +158,49 @@ export function ConfirmCardView({
     approve.state === "pending" ||
     deny.state === "pending" ||
     always.state === "pending";
-  const Icon = ICON[model.category];
-  const info = CONFIRM_CATEGORY_INFO[model.category];
-  const details = model.details ?? [];
+  const Icon = ICON[model.category] ?? IconShieldCheck;
+  const info = CONFIRM_CATEGORY_INFO[model.category] ?? {
+    label: "敏感操作",
+    locked: false,
+  };
+  const details = Array.isArray(model.details) ? model.details : [];
   const failure = continuationError(model.continuation);
   const trimmedScopeHint = scopeHint?.trim();
+  const resolvedOriginTask = originTaskTitle ?? model.originTaskTitle;
+  const resolvedReplyExcerpt = replyToExcerpt ?? model.replyToExcerpt;
+  const resolvedReplyId = replyToMessageId ?? model.replyToMessageId;
+
+  const statusIcon = pending ? (
+    <Icon className="size-[17px]" />
+  ) : model.status === "approved" ? (
+    <IconCheck className="size-4" stroke={2.4} />
+  ) : model.status === "expired" ? (
+    <IconClockHour4 className="size-4" />
+  ) : (
+    <IconX className="size-4" />
+  );
+
+  const settledStatusText = pending
+    ? ""
+    : DECIDED_TEXT[model.status as Exclude<ConfirmStatus, "pending">];
+
+  const settledTrailing =
+    !pending && model.continuation ? (
+      <ContinuationStatus onRetry={onRetry} value={model.continuation} />
+    ) : !pending && model.decidedNote ? (
+      <span className="cf-note text-xs text-[var(--ink-4)]">
+        {model.decidedNote}
+      </span>
+    ) : null;
+
   return (
-    <section
-      aria-label={`${pending ? "需要你确认" : DECIDED_TEXT[model.status as Exclude<ConfirmStatus, "pending">]}：${model.title}`}
-      className="cf-card"
-      data-surface="bubble"
-      data-category={model.category}
-      data-state={model.status}
-      data-testid={testId}
-    >
-      <div className="cf-head">
-        <span className="cf-ico" aria-hidden>
-          {pending ? (
-            <Icon className="size-[18px]" />
-          ) : model.status === "approved" ? (
-            <IconCheck className="size-[18px]" />
-          ) : model.status === "expired" ? (
-            <IconClockHour4 className="size-[18px]" />
-          ) : (
-            <IconX className="size-[18px]" />
-          )}
-        </span>
-        <div className="cf-main">
-          <div className="cf-eyebrow" role={failure ? "status" : undefined}>
-            {pending
-              ? (model.eyebrow ?? `需要你确认 · ${info.label}`)
-              : `${DECIDED_TEXT[model.status as Exclude<ConfirmStatus, "pending">]} · ${failure ?? info.label}`}
-          </div>
-          <div className="cf-title">{model.title}</div>
-          {model.target ? (
-            <div className="cf-target">{model.target}</div>
-          ) : null}
-        </div>
-        {!pending && model.continuation ? (
-          <ContinuationStatus value={model.continuation} onRetry={onRetry} />
-        ) : !pending && model.decidedNote ? (
-          <span className="cf-note">{model.decidedNote}</span>
-        ) : null}
-      </div>
-      <div
-        className="cf-fold"
-        data-open={pending ? "" : undefined}
-        inert={!pending}
-      >
-        <div className="cf-fold-in">
-          {details.length ? (
-            <dl className="cf-details">
-              {details.map((detail, index) => (
-                // biome-ignore lint/suspicious/noArrayIndexKey: 静态列表：只追加、不重排、没有稳定 id
-                <div className="cf-row" key={`${detail.label}-${index}`}>
-                  <dt>{detail.label}</dt>
-                  {detail.diff ? (
-                    <dd className="cf-diff">
-                      <DiffLines diff={detail.value} />
-                    </dd>
-                  ) : (
-                    <dd className={cn(detail.code && "is-code")}>
-                      {detail.value}
-                    </dd>
-                  )}
-                </div>
-              ))}
-            </dl>
-          ) : null}
-          <div className="cf-actions">
+    <DecisionCard
+      actions={
+        pending ? (
+          <>
             <Button
               data-testid="confirm-approve"
-              disabled={!pending || (busy && approve.state !== "pending")}
+              disabled={busy && approve.state !== "pending"}
               feedback={{
                 pending: "确认中…",
                 success: "已确认",
@@ -216,7 +215,7 @@ export function ConfirmCardView({
             </Button>
             <Button
               data-testid="confirm-deny"
-              disabled={!pending || (busy && deny.state !== "pending")}
+              disabled={busy && deny.state !== "pending"}
               feedback="cancel"
               onClick={() => void deny.run()}
               size="sm"
@@ -226,33 +225,92 @@ export function ConfirmCardView({
               {denyLabel}
             </Button>
             {alwaysAction && !info.locked ? (
-              <button
+              <Button
                 className="cf-always"
                 data-testid="confirm-always"
-                disabled={!pending || busy}
+                disabled={busy}
                 onClick={() => void always.run()}
-                type="button"
+                size="sm"
+                state={always.state}
+                variant="ghost"
               >
                 {always.state === "pending" ? "保存中…" : resolvedAlwaysLabel}
-              </button>
-            ) : info.locked && pending ? (
-              <span className="cf-lock">
-                <IconShieldCheck className="size-3.5" aria-hidden />
+              </Button>
+            ) : info.locked ? (
+              <span className="cf-lock inline-flex items-center gap-1 text-xs text-[var(--ink-4)]">
+                <IconShieldCheck aria-hidden="true" className="size-3.5" />
                 {`${info.label}一律先问你`}
               </span>
             ) : null}
-          </div>
-          {trimmedScopeHint && !info.locked ? (
-            <p
-              className="mt-2 text-xs leading-relaxed text-[var(--ink-3)]"
-              data-testid="confirm-scope-hint"
-            >
-              {trimmedScopeHint}
-            </p>
-          ) : null}
-        </div>
-      </div>
-    </section>
+          </>
+        ) : undefined
+      }
+      ariaLabel={`${pending ? "需要你确认" : settledStatusText}：${model.title}`}
+      category={model.category}
+      className="cf-card"
+      eyebrow={
+        pending ? (
+          <span role={failure ? "status" : undefined}>
+            {model.eyebrow ?? `需要你确认 · ${info.label}`}
+          </span>
+        ) : undefined
+      }
+      footerNote={
+        pending && trimmedScopeHint && !info.locked ? (
+          <p
+            className="text-xs leading-relaxed text-[var(--ink-3)]"
+            data-testid="confirm-scope-hint"
+          >
+            {trimmedScopeHint}
+          </p>
+        ) : null
+      }
+      fullWidth={fullWidth}
+      icon={statusIcon}
+      originTaskTitle={resolvedOriginTask}
+      replyToExcerpt={resolvedReplyExcerpt}
+      replyToMessageId={resolvedReplyId}
+      settled={!pending}
+      settledSummary={
+        !pending ? `${settledStatusText} · ${failure ?? info.label}` : undefined
+      }
+      state={model.status}
+      subtitle={model.target || undefined}
+      testId={testId}
+      title={model.title}
+      tone={iconToneFor(model.category, model.status)}
+      trailing={settledTrailing}
+    >
+      {pending && details.length > 0 ? (
+        <DecisionInsetSlot>
+          <dl className="cf-details flex flex-col gap-1.5">
+            {details.map((detail, index) => (
+              <div
+                className="cf-row grid grid-cols-[minmax(0,6.5rem)_1fr] gap-x-3 gap-y-0.5 text-xs"
+                // biome-ignore lint/suspicious/noArrayIndexKey: 静态列表：只追加、不重排、没有稳定 id
+                key={`${detail.label}-${index}`}
+              >
+                <dt className="truncate text-[var(--ink-4)]">{detail.label}</dt>
+                {detail.diff ? (
+                  <dd className="cf-diff min-w-0">
+                    <DiffLines diff={detail.value} />
+                  </dd>
+                ) : (
+                  <dd
+                    className={cn(
+                      "min-w-0 break-words text-[var(--ink-1)]",
+                      detail.code && "is-code font-mono",
+                    )}
+                  >
+                    {detail.value}
+                  </dd>
+                )}
+              </div>
+            ))}
+          </dl>
+        </DecisionInsetSlot>
+      ) : null}
+    </DecisionCard>
   );
 }
 
@@ -262,14 +320,34 @@ function viaNote(request: ConfirmRequestView) {
   return null;
 }
 
+/** 确认请求上的可选多后台并行来源归属元数据（由服务端确认读取模型透传）。 */
+type ConfirmOriginFields = {
+  originTaskId?: string | null;
+  originTaskTitle?: string | null;
+  replyToMessageId?: string | null;
+  replyToExcerpt?: string | null;
+};
+
 /** 一张服务器上的确认卡片（按 id 决定，决定后刷新这段对话的卡片列表）。 */
 export function ConfirmRequestCard({
   request,
   threadId,
+  originTaskTitle,
+  replyToExcerpt,
+  replyToMessageId,
 }: {
-  request: ConfirmRequestView;
+  request: ConfirmRequestView & ConfirmOriginFields;
   threadId: string | null;
+  originTaskTitle?: string | null;
+  replyToExcerpt?: string | null;
+  replyToMessageId?: string | null;
 }) {
+  const resolvedOriginTaskTitle =
+    originTaskTitle ?? request.originTaskTitle ?? null;
+  const resolvedReplyToExcerpt =
+    replyToExcerpt ?? request.replyToExcerpt ?? null;
+  const resolvedReplyToMessageId =
+    replyToMessageId ?? request.replyToMessageId ?? null;
   const queryClient = useQueryClient();
   const refresh = () =>
     Promise.all([
@@ -284,23 +362,25 @@ export function ConfirmRequestCard({
     ]);
   const decide = async (decision: "approve" | "deny") => {
     const updated = await decideConfirmation(request.id, decision);
-    if (threadId)
+    if (threadId) {
       queryClient.setQueryData<ConfirmRequestView[]>(
         confirmKeys.thread(threadId),
         (list) =>
           list?.map((item) => (item.id === updated.id ? updated : item)),
       );
+    }
     await refresh();
   };
   const retry = async () => {
     try {
       const updated = await retryConfirmation(request.id);
-      if (threadId)
+      if (threadId) {
         queryClient.setQueryData<ConfirmRequestView[]>(
           confirmKeys.thread(threadId),
           (list) =>
             list?.map((item) => (item.id === updated.id ? updated : item)),
         );
+      }
     } finally {
       await refresh();
     }
@@ -315,6 +395,9 @@ export function ConfirmRequestCard({
         status: request.status,
         decidedNote: viaNote(request),
         continuation: request.continuation,
+        originTaskTitle: resolvedOriginTaskTitle,
+        replyToExcerpt: resolvedReplyToExcerpt,
+        replyToMessageId: resolvedReplyToMessageId,
       }}
       onAlways={async () => {
         await setConfirmPref(
@@ -330,6 +413,9 @@ export function ConfirmRequestCard({
       onApprove={() => decide("approve")}
       onDeny={() => decide("deny")}
       onRetry={request.continuation?.retryable ? retry : undefined}
+      originTaskTitle={resolvedOriginTaskTitle}
+      replyToExcerpt={resolvedReplyToExcerpt}
+      replyToMessageId={resolvedReplyToMessageId}
     />
   );
 }
@@ -343,10 +429,7 @@ function useChatRunning() {
   return running;
 }
 
-/**
- * 频道聊天（CB-046，DESIGN.md §68）：一个工具调用下面的确认卡片。`answered` = 这个调用已经有结果；
- * `recent` = 它在对话末尾附近（刷新后卡片可能还在等）。
- */
+/** 一个工具调用下面的确认卡片。 */
 export function ToolCallConfirmCards({
   toolCallId,
   answered,
@@ -375,8 +458,6 @@ function ToolConfirmCards({
 }) {
   const chat = useConversationScope();
   const threadId = chat?.threadId ?? null;
-  // 有工具调用还没结果、且（这一轮正在跑，或它在最近几条消息里——刷新后卡片还在等）时才轮询；
-  // 历史里被打断、永远没结果的调用不让页面一直轮询。一轮刚跑完再取一次，卡片状态马上对上。
   const running = useChatRunning();
   const open = (running || recent) && ids.some((id) => !answered.has(id));
   const list = useThreadConfirmations(ids.length ? threadId : null, open);
@@ -386,10 +467,11 @@ function ToolConfirmCards({
       ? `${threadId}\0${ids.length}`
       : null,
     () => {
-      if (threadId)
+      if (threadId) {
         void queryClient.invalidateQueries({
           queryKey: confirmKeys.thread(threadId),
         });
+      }
     },
   );
   const cards = (list.data ?? [])
@@ -397,7 +479,7 @@ function ToolConfirmCards({
     .reverse();
   if (!cards.length) return null;
   return (
-    <div className="cf-stack">
+    <div className="cf-stack flex flex-col gap-2">
       {cards.map((request) => (
         <ConfirmRequestCard
           key={request.id}
@@ -409,14 +491,6 @@ function ToolConfirmCards({
   );
 }
 
-/**
- * 没绑到工具调用的确认卡片（DESIGN.md §101.9）：网页上点「发送 / 删除」走 /api/approvals/computer，服务器那边拿不到
- * 工具调用 id；定时任务 / IM 触发的后台回合放的卡片也一样（§101.3）。以前它们只在「待处理」页出现，聊天里看不到。
- *
- * 画法：还在等的画在对话最下面（chat-tail）；这一页上亲眼看着它在等、后来被决定的，原地收成一行留着，直到服务器
- * 放进来的「用户确认了」那条（`resumed`，带这张卡的 id）出现——那一行就是它的记录，卡片让位，不画两遍。
- * 打开对话前就已经决定了的不画（记录是那一行 / 「待处理」）。
- */
 export function looseConfirmations(
   list: readonly ConfirmRequestView[],
   seen: ReadonlySet<string>,
@@ -449,24 +523,29 @@ export function LooseConfirmCards({
   const threadId = chat?.threadId ?? null;
   const list = useThreadConfirmations(threadId, false);
   const queryClient = useQueryClient();
-  // 后台回合的消息同步进来（列表变长）时卡片多半也刚放好：再取一次。有卡在等时 useThreadConfirmations 自己 1.5 秒一取。
   useExternalConnection(
     threadId && version > 0 ? `${threadId}\0${version}` : null,
     () => {
-      if (threadId)
+      if (threadId) {
         void queryClient.invalidateQueries({
           queryKey: confirmKeys.thread(threadId),
         });
+      }
     },
   );
   const seen = useRef<Set<string>>(new Set());
-  for (const request of list.data ?? [])
-    if (request.status === "pending" && !request.toolCallId)
+  for (const request of list.data ?? []) {
+    if (request.status === "pending" && !request.toolCallId) {
       seen.current.add(request.id);
+    }
+  }
   const cards = looseConfirmations(list.data ?? [], seen.current, resumed);
   if (!cards.length) return null;
   return (
-    <div className="cf-stack cf-loose" data-testid="loose-confirm-cards">
+    <div
+      className="cf-stack cf-loose flex flex-col gap-2"
+      data-testid="loose-confirm-cards"
+    >
       {cards.map((request) => (
         <ConfirmRequestCard
           key={request.id}
@@ -483,7 +562,7 @@ export function ConfirmResumeRow({ text }: { text: string }): ReactNode {
   const title = /用户确认了「([^」]*)」/.exec(text)?.[1] ?? "";
   return (
     <div className="cf-resume" data-testid="confirm-resume-row">
-      <IconCheck className="size-3.5" aria-hidden />
+      <IconCheck aria-hidden="true" className="size-3.5" />
       <span>
         {title
           ? `你确认了「${title}」，机器人接着做`
@@ -495,19 +574,23 @@ export function ConfirmResumeRow({ text }: { text: string }): ReactNode {
 export const isConfirmResume = (text: string) =>
   text.startsWith(CONFIRM_RESUME_MARKER);
 
-/** 设备改文件的 unified diff：加行绿、删行红、@@ 灰（同 设置 → 设备 的 .device-diff，DESIGN.md §62）。 */
+/** 设备改文件的 unified diff：加行绿、删行红、@@ 灰。 */
 function DiffLines({ diff }: { diff: string }) {
   return (
-    <pre className="device-diff is-approval">
+    <pre className="device-diff is-approval tl-inset-output">
       {diff
         .split("\n")
         .slice(0, 300)
         .map((line, index) => (
           <span
             className={cn(
-              line.startsWith("+") && !line.startsWith("+++") && "is-add",
-              line.startsWith("-") && !line.startsWith("---") && "is-del",
-              line.startsWith("@@") && "is-hunk",
+              line.startsWith("+") &&
+                !line.startsWith("+++") &&
+                "is-add text-[var(--sem-success)]",
+              line.startsWith("-") &&
+                !line.startsWith("---") &&
+                "is-del text-[var(--sem-danger)]",
+              line.startsWith("@@") && "is-hunk text-[var(--ink-4)]",
             )}
             // biome-ignore lint/suspicious/noArrayIndexKey: diff 行没有稳定 id，只渲染一次
             key={index}

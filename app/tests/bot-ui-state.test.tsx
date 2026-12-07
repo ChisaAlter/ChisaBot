@@ -153,8 +153,8 @@ describe("接线", () => {
 
   test("单一滚动源接管贴底（零 smooth / 零反向补留白），贴底关闭原生 overflow-anchor", () => {
     const settle = transcript.slice(
-      transcript.indexOf("function SettleAtEnd"),
-      transcript.indexOf("const FIRST_PAINT_STAGGER_COUNT"),
+      transcript.indexOf("function SettleAtEndImpl"),
+      transcript.indexOf("const SettleAtEnd = memo(SettleAtEndImpl);"),
     );
     expect(transcript).toContain("autoScroll={false}");
     expect(transcript).toContain("preserveScrollOnPrepend={false}");
@@ -172,16 +172,19 @@ describe("接线", () => {
     );
   });
 
-  test("状态行在固定槽里：grid 同格叠放、胶囊出现 / 收起不改列高，钉底时不整段往上挪（§94.8）", () => {
-    // 槽包着「已停止 / 干活胶囊 / 思考中 / 暂停」那一行，排在 LooseConfirmCards 之前——和原来同一位置。
+  test("状态行在固定槽里：有活跃状态时 grid 同格叠放、空闲态零高度不留死白（§94.8）", () => {
+    // 槽包着「已停止 / 干活胶囊 / 思考中 / 暂停」那一行，排在 LooseConfirmCards 之前——和原来同一位置；空闲态返回 null 消除死空洞。
     const tail = transcript.slice(transcript.indexOf('className="chat-tail'));
-    expect(tail.indexOf('className="chat-status-slot"')).toBeGreaterThan(-1);
-    expect(tail.indexOf('className="chat-status-slot"')).toBeLessThan(
+    expect(tail.indexOf("<TranscriptStatusSlot")).toBeGreaterThan(-1);
+    expect(tail.indexOf("<TranscriptStatusSlot")).toBeLessThan(
       tail.indexOf("<LooseConfirmCards"),
     );
-    expect(tail).toMatch(
-      /chat-status-slot">\s*\{tailStop \?/,
+    const statusSlotFn = transcript.slice(
+      transcript.indexOf("function TranscriptStatusSlot"),
+      transcript.indexOf("function SettleAtEndImpl"),
     );
+    expect(statusSlotFn).toContain("if (!hasVisibleSlot) return null;");
+    expect(statusSlotFn).toMatch(/chat-status-slot">\s*\{tailStop \?/);
     // 槽高 = 胶囊高（38px）、单格叠放且不当滚动锚点。
     const css = src("styles.css");
     expect(css).toMatch(/\.chat-status-slot\s*\{[^}]*display:\s*grid/);

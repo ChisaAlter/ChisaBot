@@ -586,7 +586,6 @@ describe("LRU 缓存、监听器回收与静态架构护栏", () => {
     for (const activeSel of [
       ".rs-spinner",
       ".tool-line-running",
-      '.queued-msg[data-status="sending"] .queued-state svg',
       ".worker-icon.is-running svg",
       '.sa[data-mood="working"]',
     ]) {
@@ -600,7 +599,6 @@ describe("LRU 缓存、监听器回收与静态架构护栏", () => {
     for (const activeSel of [
       ".rs-spinner",
       ".tool-line-running",
-      '.queued-msg[data-status="sending"] .queued-state svg',
       ".worker-icon.is-running svg",
       '.sa[data-mood="working"]',
     ]) {

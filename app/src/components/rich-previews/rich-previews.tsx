@@ -16,6 +16,7 @@ import {
 import { useQueries, useQuery } from "@tanstack/react-query";
 import {
   type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
   memo,
   useCallback,
   useContext,
@@ -23,7 +24,6 @@ import {
   useRef,
   useState,
 } from "react";
-import { useImageLoadState } from "@/hooks";
 import { SmoothStreamdown } from "@/components/chat/smooth-markdown";
 import { CopyButton } from "@/components/ui/copy-button";
 import {
@@ -33,6 +33,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { lazyPart } from "@/components/ui/lazy-part";
+import { useImageLoadState } from "@/hooks";
 import { dispatchComposerQuote } from "@/lib/chat/quote-event";
 import { workspaceDownloadUrl } from "@/lib/chat/workspace-links";
 import { useDeclaredBotId } from "@/lib/conversations/active-bot";
@@ -55,6 +56,7 @@ import {
   readFileText,
   remoteFileSize,
 } from "@/lib/rich-previews/files";
+import { cn } from "@/lib/utils";
 import {
   HAS_HTTP_URL_RE,
   HAS_WORKSPACE_PATH_RE,
@@ -221,10 +223,12 @@ export function rememberedImageSize(src: string) {
 
 function LinkPreviewCardsInner({
   links,
+  align = "start",
   pending = false,
   pendingUrl,
 }: {
   links: readonly LinkRef[];
+  align?: "start" | "end";
   /** 流式中最后一行像是一行链接：多放一个骨架占位。 */
   pending?: boolean;
   /** 骨架那行已经写出来的网址（GitHub 的按 2:1 占位）。 */
@@ -233,6 +237,7 @@ function LinkPreviewCardsInner({
   if (links.length === 0 && !pending) return null;
   return (
     <LinkCardStack
+      align={align}
       items={links.map((link) => ({ url: link.url, meta: link.label }))}
       pending={pending}
       pendingUrl={pendingUrl}
@@ -398,11 +403,13 @@ function PileCardMedia({
   image,
   label,
   extra,
+  fill = false,
   onBroken,
 }: {
   image: PileImage;
   label: string;
   extra: number;
+  fill?: boolean;
   onBroken: (src: string) => void;
 }) {
   const actualSrc = image.thumb ?? image.src;
@@ -416,6 +423,11 @@ function PileCardMedia({
       className="rp-pile-media"
       data-load-state={state}
       data-surface="inset"
+      style={
+        fill
+          ? { height: "100%", aspectRatio: "auto", borderRadius: 0 }
+          : undefined
+      }
     >
       <img
         alt={image.alt || label}
@@ -510,6 +522,18 @@ function ExternalImagesSupplemental({
   );
 }
 
+function imageDeckStateClass(
+  index: number,
+  activeIdx: number | null,
+): string | undefined {
+  if (activeIdx === null) return undefined;
+  if (index === activeIdx) return "is-front";
+  if (index < activeIdx) {
+    return activeIdx - index > 1 ? "is-left is-far" : "is-left";
+  }
+  return index - activeIdx > 1 ? "is-right is-far" : "is-right";
+}
+
 export function ImagePile({
   images,
   align = "start",
@@ -523,7 +547,10 @@ export function ImagePile({
 }) {
   const [open, setOpen] = useState<number | null>(null);
   const [broken, setBroken] = useState<Record<string, boolean>>({});
-  const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
+  // 悬停与键盘焦点双态分离：Tab 聚焦侧卡后鼠标移出画廊不清除键盘置顶态。
+  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const [focusedIdx, setFocusedIdx] = useState<number | null>(null);
+  const cardBtnRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const reportBrokenImage = useContext(ReportBrokenChatImageContext);
   const markBroken = useCallback(
     (src: string) => {
@@ -639,39 +666,74 @@ export function ImagePile({
   const extra = shown.length - visible.length;
   const keyed = keyImages(visible);
   const geometry = imagePileGeometry(visible.length);
+  const isGalleryDeck = visible.length === 2 || visible.length === 3;
+  const rawActiveIdx = hoveredIdx ?? focusedIdx;
+  const activeIdx =
+    rawActiveIdx !== null && rawActiveIdx < visible.length
+      ? rawActiveIdx
+      : null;
   const hasCaption = visible.some(
     (item) => typeof item.caption === "string" && item.caption.trim() !== "",
   );
   const coarse =
     typeof window !== "undefined" &&
     window.matchMedia?.("(hover: none)").matches;
+  const handleCardKeyDown = (
+    idx: number,
+    event: ReactKeyboardEvent<HTMLButtonElement>,
+  ) => {
+    if (visible.length < 2) return;
+    if (event.key === "ArrowRight") {
+      event.preventDefault();
+      const next = (idx + 1) % visible.length;
+      setHoveredIdx(null);
+      setFocusedIdx(next);
+      cardBtnRefs.current[next]?.focus();
+    } else if (event.key === "ArrowLeft") {
+      event.preventDefault();
+      const prev = (idx - 1 + visible.length) % visible.length;
+      setHoveredIdx(null);
+      setFocusedIdx(prev);
+      cardBtnRefs.current[prev]?.focus();
+    }
+  };
   return (
     <div className="rp-images" data-align={align}>
       {/* biome-ignore lint/a11y/useSemanticElements: 一摞图片是一组按钮，不是表单（fieldset 会带来表单语义和默认样式） */}
       <div
         aria-label={`${shown.length} 张图片`}
-        className="rp-pile"
+        className={cn(
+          "rp-pile",
+          isGalleryDeck && "gallery-deck is-images",
+          isGalleryDeck && align === "end" && "is-end",
+          isGalleryDeck && align === "end" && !hasCaption && "is-compact-user",
+        )}
+        data-active={
+          isGalleryDeck && activeIdx !== null ? String(activeIdx) : undefined
+        }
         data-captioned={hasCaption ? "" : undefined}
         data-count={visible.length}
-        data-focused={hoveredIndex !== null ? "" : undefined}
+        data-focused={activeIdx !== null ? "" : undefined}
         onBlur={(event) => {
           if (
             !event.currentTarget.contains(event.relatedTarget as Node | null)
           ) {
-            setHoveredIndex(null);
+            setFocusedIdx(null);
           }
         }}
         onMouseLeave={() => {
-          if (!coarse) setHoveredIndex(null);
+          if (!coarse) setHoveredIdx(null);
         }}
         role="group"
         style={
-          {
-            "--rp-left": String(geometry.leftSpan),
-            "--rp-right": String(geometry.rightSpan),
-            "--rp-drop": String(geometry.dropSpan),
-            "--rp-n": String(visible.length),
-          } as CSSProperties
+          isGalleryDeck
+            ? undefined
+            : ({
+                "--rp-left": String(geometry.leftSpan),
+                "--rp-right": String(geometry.rightSpan),
+                "--rp-drop": String(geometry.dropSpan),
+                "--rp-n": String(visible.length),
+              } as CSSProperties)
         }
       >
         {keyed.map(({ image, index: i, key }) => {
@@ -682,27 +744,40 @@ export function ImagePile({
             scale: 1,
             z: 1,
           };
-          const isFocused = hoveredIndex === i;
-          const isDimmed = hoveredIndex !== null && hoveredIndex !== i;
+          const isFocused = activeIdx === i;
+          const isDimmed = activeIdx !== null && activeIdx !== i;
           const caption = image.caption?.trim() || "";
           const href = safeImageHref(image.href);
           const site = href ? hostOf(href) : "";
           const label = caption || image.name || `图片 ${i + 1}`;
           return (
+            // biome-ignore lint/a11y/noStaticElementInteractions: 外层画廊卡容器仅用于捕获悬停置顶，点击/键盘交互在内部按钮与外链上
             <div
-              className="rp-pile-item"
+              className={cn(
+                "rp-pile-item",
+                isGalleryDeck && "gallery-deck-card",
+                isGalleryDeck && imageDeckStateClass(i, activeIdx),
+              )}
               data-dimmed={isDimmed ? "" : undefined}
               data-focused={isFocused ? "" : undefined}
+              data-idx={isGalleryDeck ? i : undefined}
               key={key}
+              onMouseEnter={() => {
+                if (!coarse) setHoveredIdx(i);
+              }}
               style={
-                {
-                  "--rp-i": String(i),
-                  "--rp-sx": String(slot.sx),
-                  "--rp-sy": String(slot.sy),
-                  "--rp-rot": `${slot.rot}deg`,
-                  "--rp-sc": String(slot.scale),
-                  zIndex: isFocused ? 35 : slot.z,
-                } as CSSProperties
+                isGalleryDeck
+                  ? hasCaption
+                    ? { pointerEvents: "auto", height: "auto" }
+                    : { pointerEvents: "auto" }
+                  : ({
+                      "--rp-i": String(i),
+                      "--rp-sx": String(slot.sx),
+                      "--rp-sy": String(slot.sy),
+                      "--rp-rot": `${slot.rot}deg`,
+                      "--rp-sc": String(slot.scale),
+                      zIndex: isFocused ? 35 : slot.z,
+                    } as CSSProperties)
               }
             >
               <button
@@ -710,15 +785,22 @@ export function ImagePile({
                 className="rp-pile-card"
                 data-dimmed={isDimmed ? "" : undefined}
                 data-focused={isFocused ? "" : undefined}
-                onBlur={() => setHoveredIndex(null)}
                 onClick={() => setOpen(i)}
-                onFocus={() => setHoveredIndex(i)}
-                onMouseEnter={() => !coarse && setHoveredIndex(i)}
-                onMouseLeave={() => !coarse && setHoveredIndex(null)}
+                onFocus={() => setFocusedIdx(i)}
+                onKeyDown={(event) => handleCardKeyDown(i, event)}
+                ref={(el) => {
+                  cardBtnRefs.current[i] = el;
+                }}
+                style={
+                  isGalleryDeck && !hasCaption
+                    ? { height: "100%", borderRadius: 0, boxShadow: "none" }
+                    : undefined
+                }
                 type="button"
               >
                 <PileCardMedia
                   extra={i === visible.length - 1 ? extra : 0}
+                  fill={isGalleryDeck && !hasCaption}
                   image={image}
                   label={label}
                   onBroken={markBroken}
@@ -736,6 +818,7 @@ export function ImagePile({
                   className="rp-pile-go"
                   href={href}
                   onClick={(event) => event.stopPropagation()}
+                  onFocus={() => setFocusedIdx(i)}
                   rel="noopener noreferrer"
                   target="_blank"
                   title={site || href}
@@ -1019,6 +1102,13 @@ function FileCardInner({
   );
   const canPreviewModal =
     (isImage && !thumbBroken) || isPdf || isDocx || isTextDoc;
+  const triggerFileFollowup = useCallback(() => {
+    setViewing(false);
+    dispatchComposerQuote({
+      text: `${label} (${meta})`,
+      source: `文件 · ${label}`,
+    });
+  }, [label, meta]);
   return (
     <div
       className="rp-file"
@@ -1033,6 +1123,7 @@ function FileCardInner({
                 ? "text"
                 : undefined
       }
+      data-surface="control"
     >
       {isImage && !thumbBroken ? (
         <button
@@ -1073,7 +1164,7 @@ function FileCardInner({
       {isPdf || isDocx || isTextDoc ? (
         <button
           aria-label={`预览 ${label}`}
-          className="rp-file-dl"
+          className="rp-file-dl touch-target"
           data-testid="file-preview"
           onClick={() => setViewing(true)}
           title="预览"
@@ -1084,7 +1175,7 @@ function FileCardInner({
       ) : null}
       <button
         aria-label={`追问 ${label}`}
-        className="rp-file-dl"
+        className="rp-file-dl touch-target"
         data-testid="card-followup-btn"
         onClick={(e) => {
           e.stopPropagation();
@@ -1100,7 +1191,7 @@ function FileCardInner({
       </button>
       <a
         aria-label={`下载 ${label}`}
-        className="rp-file-dl"
+        className="rp-file-dl touch-target"
         download={label}
         href={downloadHref}
         title="下载"
@@ -1126,9 +1217,19 @@ function FileCardInner({
                 <DialogTitle className="truncate">{label}</DialogTitle>
               </div>
               <div className="chat-doc-dialog-actions mr-7">
+                <button
+                  aria-label={`追问 ${label}`}
+                  className="rp-file-dl touch-target"
+                  data-testid="pdf-dialog-followup-btn"
+                  onClick={triggerFileFollowup}
+                  title={`针对「${label}」继续追问`}
+                  type="button"
+                >
+                  <IconMessageReply className="size-4" />
+                </button>
                 <a
                   aria-label={`下载 ${label}`}
-                  className="rp-file-dl"
+                  className="rp-file-dl touch-target"
                   download={label}
                   href={downloadHref}
                   title="下载"
@@ -1157,15 +1258,9 @@ function FileCardInner({
               <div className="chat-doc-dialog-actions mr-7">
                 <button
                   aria-label={`追问 ${label}`}
-                  className="rp-file-dl"
+                  className="rp-file-dl touch-target"
                   data-testid="docx-dialog-followup-btn"
-                  onClick={() => {
-                    setViewing(false);
-                    dispatchComposerQuote({
-                      text: `${label} (${meta})`,
-                      source: `文件 · ${label}`,
-                    });
-                  }}
+                  onClick={triggerFileFollowup}
                   title={`针对「${label}」继续追问`}
                   type="button"
                 >
@@ -1173,7 +1268,7 @@ function FileCardInner({
                 </button>
                 <a
                   aria-label={`下载 ${label}`}
-                  className="rp-file-dl"
+                  className="rp-file-dl touch-target"
                   download={label}
                   href={downloadHref}
                   title="下载"
@@ -1210,9 +1305,19 @@ function FileCardInner({
                     {"复制"}
                   </CopyButton>
                 ) : null}
+                <button
+                  aria-label={`追问 ${label}`}
+                  className="rp-file-dl touch-target"
+                  data-testid="text-dialog-followup-btn"
+                  onClick={triggerFileFollowup}
+                  title={`针对「${label}」继续追问`}
+                  type="button"
+                >
+                  <IconMessageReply className="size-4" />
+                </button>
                 <a
                   aria-label={`下载 ${label}`}
-                  className="rp-file-dl"
+                  className="rp-file-dl touch-target"
                   download={label}
                   href={downloadHref}
                   title="下载"
@@ -1311,6 +1416,7 @@ function MessageRichPreviewsStack({
         </div>
       ) : null}
       <LinkPreviewCards
+        align={align}
         links={links}
         pending={pending}
         pendingUrl={pendingUrl}

@@ -7,6 +7,7 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { memo, useRef, useState } from "react";
 import { z } from "zod";
+import { DecisionCard } from "@/components/chat/decision-card";
 import {
   CalendarConnectDialog,
   EmailConnectDialog,
@@ -112,15 +113,14 @@ function statusDetails(
 }
 
 function renderSourceIcon(kind: PersonalSourceKind, connected: boolean) {
-  if (connected) return <IconCircleCheck className="size-5" />;
-  if (kind === "calendar") return <IconCalendarEvent className="size-5" />;
-  if (kind === "email") return <IconMail className="size-5" />;
-  return <IconBellRinging className="size-5" />;
+  if (connected) return <IconCircleCheck className="size-4" />;
+  if (kind === "calendar") return <IconCalendarEvent className="size-4" />;
+  if (kind === "email") return <IconMail className="size-4" />;
+  return <IconBellRinging className="size-4" />;
 }
 
 /**
- * 对话内个人数据源（日历 / 邮箱 / 随身通知）连接交互卡片：
- * 点按钮原地打开安全表单弹窗，保存后自动发送非敏感续聊消息通知 AI 继续后续步骤。
+ * 对话内个人数据源（日历 / 邮箱 / 随身通知）连接决策卡（收编至唯一 `DecisionCard` 原语）。
  */
 export const PersonalSourceConnectCard = memo(
   function PersonalSourceConnectCard({ kind }: { kind: PersonalSourceKind }) {
@@ -150,36 +150,37 @@ export const PersonalSourceConnectCard = memo(
       );
     };
 
-    return (
-      <div
-        className="gh-card"
-        data-source-kind={kind}
-        data-state={details.connected ? "done" : "open"}
-        data-surface="bubble"
-        data-testid="personal-source-connect-card"
+    const actionBtn = (
+      <Button
+        onClick={() => {
+          openedWhileConnectedRef.current = details.connected;
+          setOpen(true);
+        }}
+        size="sm"
+        type="button"
+        variant={details.connected ? "outline" : "default"}
       >
-        <div className="gh-card-h">
-          <span className="gh-card-ico">
-            {renderSourceIcon(kind, details.connected)}
-          </span>
-          <div className="min-w-0 flex-1">
-            <div className="gh-card-t">{title}</div>
-            <div className="gh-card-s">{sub}</div>
-          </div>
-        </div>
-        <div className="gh-card-f">
-          <Button
-            onClick={() => {
-              openedWhileConnectedRef.current = details.connected;
-              setOpen(true);
-            }}
-            size="sm"
-            type="button"
-            variant={details.connected ? "outline" : "default"}
-          >
-            {details.connected ? meta.replaceLabel : meta.connectLabel}
-          </Button>
-        </div>
+        {details.connected ? meta.replaceLabel : meta.connectLabel}
+      </Button>
+    );
+
+    return (
+      <>
+        <DecisionCard
+          actions={!details.connected ? actionBtn : undefined}
+          className="gh-card"
+          extraData={{ "data-source-kind": kind }}
+          eyebrow={!details.connected ? "个人数据源连接" : undefined}
+          icon={renderSourceIcon(kind, details.connected)}
+          settled={details.connected}
+          settledSummary={sub}
+          state={details.connected ? "done" : "open"}
+          subtitle={sub}
+          testId="personal-source-connect-card"
+          title={title}
+          tone={details.connected ? "success" : "accent"}
+          trailing={details.connected ? actionBtn : undefined}
+        />
         {kind === "calendar" ? (
           <CalendarConnectDialog
             onOpenChange={setOpen}
@@ -200,7 +201,7 @@ export const PersonalSourceConnectCard = memo(
             open={open}
           />
         )}
-      </div>
+      </>
     );
   },
 );

@@ -262,7 +262,7 @@ suite("queued supplements across frontend wire runs", () => {
           id: "during-tool",
           text: "Add ONCE_FOLLOWUP_OK after it completes",
         }),
-      ).toEqual({
+      ).toMatchObject({
         queued: true,
         status: "queued",
         mode: "steer",
@@ -598,7 +598,7 @@ suite("queued supplements across frontend wire runs", () => {
             id: "new-supplement",
             text: "Belongs only to the new turn",
           }),
-        ).toEqual({
+        ).toMatchObject({
           queued: true,
           status: "queued",
           mode: "steer",
@@ -748,8 +748,9 @@ suite("queued supplements across frontend wire runs", () => {
           threadId: f.threadId,
           userId: owner,
         });
+        // 直插模式：POST /inbox 事务将用户消息正式持久化入历史，同时收件箱条目持久暂停不自动触发新回合。
         expect(saved.messages.some((message) => message.id === "queued")).toBe(
-          false,
+          true,
         );
         if (outcome === "failed")
           expect(

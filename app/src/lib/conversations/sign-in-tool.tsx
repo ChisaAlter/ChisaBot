@@ -1,8 +1,9 @@
-import { IconLock } from "@tabler/icons-react";
+import { IconCircleCheck, IconCircleX, IconLock } from "@tabler/icons-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { z } from "zod";
 import { ToolLine } from "@/components/channels/tool-line";
+import { DecisionCard } from "@/components/chat/decision-card";
 import { SignInForm } from "@/components/passwords/sign-in-form";
 import { Button } from "@/components/ui/button";
 import {
@@ -40,12 +41,8 @@ function parse(result: string | undefined): Outcome {
 }
 
 /**
- * The open chat's half of `computer_request_sign_in`.
- *
- * The handler opens the request and waits on it; the render draws a card whose button opens the
- * private form in a dialog. The form posts to the server, never into this tool call, so neither the
- * arguments nor the result the model reads ever carry a credential. An unattended turn uses the
- * headless tool of the same name, and its owner gets the form as a link on their delivery channels.
+ * `computer_request_sign_in` 私有登录决策卡（收编至完整 `DecisionCard` 外壳，
+ * 彻底根治关闭调试过程行后仅剩孤立裸按钮的问题）。
  */
 export function SignInTool() {
   useComputerToolRenderer({
@@ -109,66 +106,105 @@ function SignInCall({
       ?.id;
   return (
     <SignInCard
-      site={args.site ?? ""}
+      outcome={outcome}
+      reason={args.reason}
       requestId={requestId}
       running={status !== "complete"}
-      outcome={outcome}
+      site={args.site ?? ""}
     />
   );
 }
 
-function SignInCard({
+export function SignInCard({
   site,
+  reason,
   requestId,
   running,
   outcome,
 }: {
   site: string;
+  reason?: string;
   requestId?: string;
   running: boolean;
   outcome: Outcome;
 }) {
   const [open, setOpen] = useState(false);
+  const signedIn = Boolean(outcome.signedIn);
+  const displaySite = site || outcome.site || "目标网站";
+  const subtitle = running
+    ? reason?.trim() || "在机器人浏览器中完成私有登录，密码与会话不进入对话记录。"
+    : (outcome.result ?? outcome.reason) ||
+      (signedIn ? "已完成登录，机器人可继续操作。" : "未完成登录。");
+
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex flex-col gap-1.5">
       <ToolLine
-        label={
-          running ? "等待您登录" : outcome.signedIn ? "已登录" : "登录未完成"
-        }
-        detail={site}
+        detail={displaySite}
+        failed={!running && !signedIn}
+        label={running ? "等待您登录" : signedIn ? "已登录" : "登录未完成"}
         running={running}
-        failed={!running && !outcome.signedIn}
       >
         {!running && (outcome.result ?? outcome.reason) ? (
-          <p className="text-muted-foreground text-sm">
+          <p className="text-xs text-[var(--ink-3)]">
             {outcome.result ?? outcome.reason}
           </p>
         ) : undefined}
       </ToolLine>
-      {/* Outside the line, so the one thing the person must do is not behind a disclosure. */}
+
+      <DecisionCard
+        actions={
+          running ? (
+            <Button
+              disabled={!requestId}
+              onClick={() => setOpen(true)}
+              size="sm"
+              type="button"
+            >
+              <IconLock className="size-3.5" />
+              {requestId ? "打开私有登录" : "正在准备登录通道…"}
+            </Button>
+          ) : undefined
+        }
+        ariaLabel={`私有登录：${displaySite}`}
+        eyebrow={running ? "需要你亲自登录 · 隐私保护" : undefined}
+        icon={
+          running ? (
+            <IconLock className="size-4" />
+          ) : signedIn ? (
+            <IconCircleCheck className="size-4" />
+          ) : (
+            <IconCircleX className="size-4" />
+          )
+        }
+        settled={!running}
+        settledSummary={subtitle}
+        state={running ? "pending" : signedIn ? "done" : "failed"}
+        subtitle={subtitle}
+        testId="sign-in-card"
+        title={
+          running
+            ? `登录到 ${displaySite}`
+            : signedIn
+              ? `已登录 ${displaySite}`
+              : `未能登录 ${displaySite}`
+        }
+        tone={running ? "warn" : signedIn ? "success" : "danger"}
+      />
+
       {running && requestId ? (
-        <div>
-          <Button size="sm" onClick={() => setOpen(true)}>
-            <IconLock />
-            {"打开私有登录"}
-          </Button>
-          <Dialog open={open} onOpenChange={setOpen}>
-            <DialogContent>
-              <DialogHeader>
-                <DialogTitle>
-                  {"登录到"}
-                  {site}
-                </DialogTitle>
-                <DialogDescription>
-                  {"在您的机器人浏览器中打开，不进入此对话。"}
-                </DialogDescription>
-              </DialogHeader>
-              <DialogBody className="mt-4 overflow-y-auto">
-                <SignInForm requestId={requestId} />
-              </DialogBody>
-            </DialogContent>
-          </Dialog>
-        </div>
+        <Dialog onOpenChange={setOpen} open={open}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>{`登录到 ${displaySite}`}</DialogTitle>
+              <DialogDescription>
+                {"在您的机器人浏览器中打开，不进入此对话。"}
+              </DialogDescription>
+            </DialogHeader>
+            <DialogBody className="mt-4 overflow-y-auto">
+              <SignInForm requestId={requestId} />
+            </DialogBody>
+          </DialogContent>
+        </Dialog>
       ) : null}
     </div>
   );

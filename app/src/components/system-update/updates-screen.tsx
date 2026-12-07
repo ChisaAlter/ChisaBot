@@ -837,7 +837,7 @@ function UpdaterSetupCard({
       <div className="min-w-0 flex-1">
         <h4>{title}</h4>
         <p>{description}</p>
-        <div className="sysupd-cmd">
+        <div className="sysupd-cmd" data-surface="inset">
           <code className="sysupd-mono">{command}</code>
           <CopyButton size="sm" value={command} variant="outline" />
         </div>
@@ -1013,6 +1013,7 @@ function JobLog({ lines }: { lines: string[] }) {
       role="log"
       aria-live="polite"
       className="sysupd-log"
+      data-surface="inset"
       onScroll={(event) => {
         const el = event.currentTarget;
         el.dataset.stuck =

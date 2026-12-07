@@ -20,9 +20,15 @@ import { DURATION_MS, usePresenceMount, useRetainedValue } from "@/lib/motion";
 export function InlineApproval({
   toolCallId,
   fallback,
+  originTaskTitle,
+  replyToExcerpt,
+  replyToMessageId,
 }: {
   toolCallId?: string;
   fallback: ReactNode;
+  originTaskTitle?: string | null;
+  replyToExcerpt?: string | null;
+  replyToMessageId?: string | null;
 }) {
   const cache = useQueryClient();
   const visibility = useKeptVisibility();
@@ -90,6 +96,9 @@ export function InlineApproval({
         }
         onApprove={() => decide(handOff ? "handled" : "allow_once")}
         onDeny={() => decide("deny")}
+        originTaskTitle={originTaskTitle}
+        replyToExcerpt={replyToExcerpt}
+        replyToMessageId={replyToMessageId}
         scopeHint={scopeHint}
         testId={pending ? "upstream-approval-card" : undefined}
       />
@@ -278,8 +287,14 @@ function zhReason(reason: string | undefined): string | undefined {
  */
 export function PendingApprovals({
   toolCallIds,
+  originTaskTitle,
+  replyToExcerpt,
+  replyToMessageId,
 }: {
   toolCallIds: readonly string[];
+  originTaskTitle?: string | null;
+  replyToExcerpt?: string | null;
+  replyToMessageId?: string | null;
 }) {
   const visibility = useKeptVisibility();
   const inbox = useQuery(approvalInboxOptions({ poll: () => visibility.get() }));
@@ -302,7 +317,14 @@ export function PendingApprovals({
   return (
     <div className="mt-2 space-y-2">
       {shownIds.map((id) => (
-        <InlineApproval key={id} toolCallId={id} fallback={null} />
+        <InlineApproval
+          fallback={null}
+          key={id}
+          originTaskTitle={originTaskTitle}
+          replyToExcerpt={replyToExcerpt}
+          replyToMessageId={replyToMessageId}
+          toolCallId={id}
+        />
       ))}
     </div>
   );

@@ -39,6 +39,13 @@ import type {
   SteerSession,
 } from "../thread-inbox";
 import {
+  createTurnOriginContext,
+  findOriginMessageForToolCall,
+  type TurnOriginContext,
+  withTurnOriginContext,
+} from "../workers/origin-context";
+import type { TriageExecutionPhase } from "./mid-turn-triage";
+import {
   assertConversationAdmissionOpenAsync,
   ConversationMaintenanceError,
 } from "./maintenance";
@@ -67,6 +74,65 @@ const Call = z.object({
   throughSeq: z.number().int().nonnegative(),
 });
 
+function extractOriginMetadata(
+  forwardedProps: unknown,
+): Record<string, unknown> {
+  if (
+    !forwardedProps ||
+    typeof forwardedProps !== "object" ||
+    Array.isArray(forwardedProps)
+  ) {
+    return {};
+  }
+  const props = forwardedProps as Record<string, unknown>;
+  const worker =
+    props.chisabotWorker &&
+    typeof props.chisabotWorker === "object" &&
+    !Array.isArray(props.chisabotWorker)
+      ? (props.chisabotWorker as Record<string, unknown>)
+      : undefined;
+  const originTaskId =
+    typeof props.originTaskId === "string"
+      ? props.originTaskId
+      : typeof worker?.workerId === "string"
+        ? worker.workerId
+        : typeof worker?.id === "string"
+          ? worker.id
+          : undefined;
+  const originTaskTitle =
+    typeof props.originTaskTitle === "string"
+      ? props.originTaskTitle
+      : typeof worker?.title === "string"
+        ? worker.title
+        : undefined;
+  const originMessageId =
+    typeof props.replyToMessageId === "string"
+      ? props.replyToMessageId
+      : typeof props.originMessageId === "string"
+        ? props.originMessageId
+        : typeof worker?.originMessageId === "string"
+          ? worker.originMessageId
+          : undefined;
+  const originMessageExcerpt =
+    typeof props.replyToExcerpt === "string"
+      ? props.replyToExcerpt
+      : typeof props.originMessageExcerpt === "string"
+        ? props.originMessageExcerpt
+        : typeof worker?.originMessageExcerpt === "string"
+          ? worker.originMessageExcerpt
+          : undefined;
+  return {
+    ...(originTaskId ? { originTaskId } : {}),
+    ...(originTaskTitle ? { originTaskTitle } : {}),
+    ...(originMessageId
+      ? { originMessageId, replyToMessageId: originMessageId }
+      : {}),
+    ...(originMessageExcerpt
+      ? { originMessageExcerpt, replyToExcerpt: originMessageExcerpt }
+      : {}),
+  };
+}
+
 function unknownEffect(
   operationId: string,
   continuation: ApprovalContinuation,
@@ -78,6 +144,7 @@ function unknownEffect(
     requestId: operationId,
     message,
     continuation,
+    ...extractOriginMetadata(continuation.forwardedProps),
   });
 }
 
@@ -149,6 +216,8 @@ export type DshToolRegistration = {
   supportsImages?: boolean;
   describeImage?: (part: ToolImagePart) => Promise<string | null>;
   steering?: SteerSession;
+  /** 绑定到 gateway 注册会话的源消息目录，穿透 HTTP /steer 与 /execute 边界共享同一份短号映射。 */
+  originContext?: TurnOriginContext;
   onBackgroundCompleted?: (
     delivery: BackgroundToolResultDelivery,
   ) => Promise<void> | void;
@@ -177,9 +246,15 @@ export function createDshToolGateway(
       call: string;
       runId: string;
       threadId: string;
+      effect: "read" | "write" | "yield";
+      promoted?: boolean;
+      waitingApproval?: boolean;
       result: Promise<DshToolExecuteResult>;
     }
   >();
+  const activeRunsByRunId = new Set<string>();
+  const originContextsByRunId = new Map<string, TurnOriginContext>();
+  const waitingApprovalRuns = new Set<string>();
   const steering = new Map<string, Promise<unknown>>();
   const steerSignals = new Map<
     string,
@@ -198,22 +273,31 @@ export function createDshToolGateway(
     (operationId: string, continuation: ApprovalContinuation) =>
     async (requestId: string): Promise<never> => {
       await operations.waitingForConfirmation(operationId, requestId);
+      waitingApprovalRuns.add(continuation.runId);
       throw new HeadlessToolSuspension("等待你确认这一步。", {
         kind: "confirmation",
         requestId,
         continuation,
+        ...extractOriginMetadata(continuation.forwardedProps),
       });
     };
 
   function register(registration: DshToolRegistration) {
     const capability = randomBytes(32).toString("base64url");
+    const originContext =
+      registration.originContext ??
+      createTurnOriginContext(registration.input.messages);
     const owned = {
       ...registration,
+      originContext,
       identity: Object.freeze({ ...registration.identity }),
       tools: [...registration.tools],
     };
     const close = () => {
       runs.delete(capability);
+      activeRunsByRunId.delete(registration.identity.runId);
+      originContextsByRunId.delete(registration.identity.runId);
+      waitingApprovalRuns.delete(registration.identity.runId);
       steerSignals.delete(registration.identity.runId);
       clearRunBudget(registration.identity.runId);
       for (const key of steering.keys())
@@ -221,6 +305,8 @@ export function createDshToolGateway(
       registration.signal.removeEventListener("abort", close);
     };
     runs.set(capability, owned);
+    activeRunsByRunId.add(registration.identity.runId);
+    originContextsByRunId.set(registration.identity.runId, originContext);
     registration.signal.addEventListener("abort", close, { once: true });
     if (registration.signal.aborted) close();
     return { capability, close };
@@ -303,10 +389,12 @@ export function createDshToolGateway(
       // The decision can commit before its 202 response reaches the Host. A transport retry
       // observes that same pending card; it must not become a tool failure or open a new one.
       if (claim.state === "waiting_approval" && claim.confirmationId) {
+        waitingApprovalRuns.add(run.identity.runId);
         throw new HeadlessToolSuspension("等待你确认这一步。", {
           kind: "confirmation",
           requestId: claim.confirmationId,
           continuation,
+          ...extractOriginMetadata(continuation.forwardedProps),
         });
       }
       if (claim.state === "dispatching")
@@ -329,6 +417,9 @@ export function createDshToolGateway(
     const cleanupCallAbort = () => {
       run.signal.removeEventListener("abort", forwardRunAbort);
     };
+    const originContext =
+      run.originContext ?? createTurnOriginContext(run.input.messages);
+    originContext.record(messages);
     const executionPromise = Promise.resolve().then(async () => {
       callAbort.signal.throwIfAborted();
       const collected = await withToolImageCollector(
@@ -337,19 +428,21 @@ export function createDshToolGateway(
           ...(run.describeImage ? { describeImage: run.describeImage } : {}),
         },
         () =>
-          withConfirmTurn(turn, () =>
-            withConfirmToolCall(toolCallId, input.name, () =>
-              withConfirmActor(initiator, () =>
-                withToolAbort(callAbort.signal, () =>
-                  withApprovalContext(continuation, () =>
-                    withDurableConfirmation(
-                      { suspend: suspendConfirmation(claim.id, continuation) },
-                      () => {
-                        invoked = true;
-                        return tool.execute(parsed.data, {
-                          signal: callAbort.signal,
-                        });
-                      },
+          withTurnOriginContext(originContext, () =>
+            withConfirmTurn(turn, () =>
+              withConfirmToolCall(toolCallId, input.name, () =>
+                withConfirmActor(initiator, () =>
+                  withToolAbort(callAbort.signal, () =>
+                    withApprovalContext(continuation, () =>
+                      withDurableConfirmation(
+                        { suspend: suspendConfirmation(claim.id, continuation) },
+                        () => {
+                          invoked = true;
+                          return tool.execute(parsed.data, {
+                            signal: callAbort.signal,
+                          });
+                        },
+                      ),
                     ),
                   ),
                 ),
@@ -366,6 +459,11 @@ export function createDshToolGateway(
       const message = publicErrorMessage(error, "工具执行失败。");
       if (error instanceof HeadlessToolSuspension) {
         error.waiting.continuation ??= continuation;
+        Object.assign(
+          error.waiting,
+          extractOriginMetadata(continuation.forwardedProps),
+        );
+        waitingApprovalRuns.add(run.identity.runId);
         await operations.settle(claim.id, "waiting_approval", {
           content: "Waiting for a decision.",
           error: message,
@@ -410,6 +508,10 @@ export function createDshToolGateway(
       }
     }
 
+    const originForBackground = findOriginMessageForToolCall(
+      messages,
+      toolCallId,
+    );
     let promoted = false;
     let yielded = false;
     let finished = false;
@@ -485,6 +587,14 @@ export function createDshToolGateway(
                   toolName: input.name,
                   status: "completed",
                   content: collected.content,
+                  ...(originForBackground
+                    ? {
+                        originMessageId: originForBackground.id,
+                        ...(originForBackground.excerpt
+                          ? { originMessageExcerpt: originForBackground.excerpt }
+                          : {}),
+                      }
+                    : {}),
                 }),
               ).catch(() => {});
             }
@@ -512,6 +622,14 @@ export function createDshToolGateway(
                   status: "failed",
                   content: failedResult?.content ?? `工具未完成：${message}`,
                   error: message,
+                  ...(originForBackground
+                    ? {
+                        originMessageId: originForBackground.id,
+                        ...(originForBackground.excerpt
+                          ? { originMessageExcerpt: originForBackground.excerpt }
+                          : {}),
+                      }
+                    : {}),
                 }),
               ).catch(() => {});
             }
@@ -611,9 +729,15 @@ export function createDshToolGateway(
         const anchors = Array.isArray(input.anchors)
           ? input.anchors.filter((value: unknown) => typeof value === "string")
           : [];
+        const originContext =
+          run.originContext ?? createTurnOriginContext(run.input.messages);
+        if (messages.length) originContext.record(messages);
+        const prepareSteering = run.prepareSteering;
         const prepared =
-          messages.length && run.prepareSteering
-            ? await run.prepareSteering(messages)
+          messages.length && prepareSteering
+            ? await withTurnOriginContext(originContext, () =>
+                prepareSteering(messages),
+              )
             : { messages, instructions: [] };
         if (messages.length) run.steering?.onInjected(messages, anchors);
         return prepared;
@@ -687,15 +811,30 @@ export function createDshToolGateway(
       (existing.call !== call || existing.runId !== run.identity.runId)
     )
       return context.json({ error: "Tool call identity conflict." }, 409);
+    const matchedTool = run.tools.find((tool) => tool.name === input.name);
+    const toolEffect: "read" | "write" | "yield" = matchedTool
+      ? isYieldToSteerTool(matchedTool)
+        ? "yield"
+        : isPromotableReadTool(matchedTool)
+          ? "read"
+          : "write"
+      : "write";
     const promise = existing?.result ?? invoke(run, input);
     if (!existing) {
       live.set(identity, {
         call,
         runId: run.identity.runId,
         threadId: run.identity.threadId,
+        effect: toolEffect,
         result: promise,
       });
-      void promise.finally(() => live.delete(identity)).catch(() => {});
+      void promise
+        .then((res) => {
+          const entry = live.get(identity);
+          if (entry && res.backgroundPromoted) entry.promoted = true;
+        })
+        .catch(() => {})
+        .finally(() => live.delete(identity));
     }
     try {
       return context.json(await promise);
@@ -839,7 +978,31 @@ export function createDshToolGateway(
      * 操作永远等不到回执：它们的外部结果不可知，一次性落 outcome_unknown。
      * waiting_approval 不受影响——它们由自己的持久决议恢复。
      */
+    inspectExecutionPhase(runId: string): TriageExecutionPhase {
+      if (waitingApprovalRuns.has(runId)) return "waiting_approval";
+      let hasWrite = false;
+      let hasRead = false;
+      for (const call of live.values()) {
+        if (call.runId !== runId || call.promoted) continue;
+        if (call.waitingApproval) return "waiting_approval";
+        if (call.effect === "write") hasWrite = true;
+        else if (call.effect === "read") hasRead = true;
+      }
+      if (hasWrite) return "write_tool";
+      if (hasRead) return "read_tool";
+      if (activeRunsByRunId.has(runId)) return "model_streaming";
+      return "boundary";
+    },
+    originContextFor(runId: string): TurnOriginContext | undefined {
+      return originContextsByRunId.get(runId);
+    },
+    recordOriginMessages(runId: string, messages: readonly Message[]): void {
+      originContextsByRunId.get(runId)?.record(messages);
+    },
     async abandonRun(runId: string) {
+      activeRunsByRunId.delete(runId);
+      originContextsByRunId.delete(runId);
+      waitingApprovalRuns.delete(runId);
       await operations.markRunOutcomeUnknown(runId);
     },
   };

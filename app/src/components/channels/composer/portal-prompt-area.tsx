@@ -1,0 +1,374 @@
+import {
+  type PromptAreaHandle,
+  type PromptAreaProps,
+  usePromptArea,
+} from "prompt-area";
+import type { TriggerSuggestion } from "prompt-area/helpers";
+import {
+  type CSSProperties,
+  type FocusEvent,
+  type KeyboardEvent,
+  type Ref,
+  useCallback,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+} from "react";
+import { createPortal } from "react-dom";
+import { useAutoFocus, useDocumentEvent, useElementSync } from "@/hooks";
+import { cn } from "@/lib/utils";
+
+const TRIGGER_MENU_MAX_HEIGHT = 240;
+
+function TriggerPortalMenu({
+  suggestions,
+  loading,
+  error,
+  emptyMessage,
+  selectedIndex,
+  onSelect,
+  onDismiss,
+  triggerRect,
+  triggerChar,
+}: {
+  suggestions: readonly TriggerSuggestion[];
+  loading: boolean;
+  error: string | null;
+  emptyMessage?: string;
+  selectedIndex: number;
+  onSelect: (suggestion: TriggerSuggestion) => void;
+  onDismiss: () => void;
+  triggerRect: DOMRect | null;
+  triggerChar: string;
+}) {
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const selectedRef = useRef<HTMLButtonElement | null>(null);
+
+  useElementSync(selectedRef, selectedIndex, (el) => {
+    el.scrollIntoView({ block: "nearest" });
+  });
+
+  useDocumentEvent(
+    "mousedown",
+    useCallback(
+      (event: MouseEvent) => {
+        const target = event.target;
+        if (
+          menuRef.current &&
+          target instanceof Node &&
+          !menuRef.current.contains(target)
+        ) {
+          onDismiss();
+        }
+      },
+      [onDismiss],
+    ),
+  );
+
+  if (
+    typeof document === "undefined" ||
+    !triggerRect ||
+    (suggestions.length === 0 && !loading && !error && !emptyMessage)
+  ) {
+    return null;
+  }
+
+  const viewportW =
+    typeof window !== "undefined" ? window.innerWidth : 1280;
+  const viewportH =
+    typeof window !== "undefined" ? window.innerHeight : 800;
+  const width = Math.min(320, Math.max(200, viewportW - 32));
+  const left = Math.max(16, Math.min(triggerRect.left, viewportW - width - 16));
+  const spaceBelow = viewportH - triggerRect.bottom;
+  const openAbove =
+    spaceBelow < TRIGGER_MENU_MAX_HEIGHT + 44 &&
+    triggerRect.top > spaceBelow;
+
+  const positionStyle: CSSProperties = {
+    position: "fixed",
+    left: `${Math.round(left)}px`,
+    width: `${Math.round(width)}px`,
+    zIndex: 90,
+    ...(openAbove
+      ? { bottom: `${Math.max(8, Math.round(viewportH - triggerRect.top + 6))}px` }
+      : { top: `${Math.max(8, Math.round(triggerRect.bottom + 6))}px` }),
+  };
+
+  const menu = (
+    <div
+      aria-label={`${triggerChar} suggestions`}
+      className="portal-menu flex flex-col overflow-hidden rounded-[14px] border border-[var(--line-strong)] text-[var(--ink-1)] shadow-[var(--elevated-shadow)]"
+      data-surface="elevated"
+      data-testid="composer-trigger-menu"
+      ref={menuRef}
+      role="listbox"
+      style={positionStyle}
+    >
+      <div
+        className="flex flex-col gap-0.5 overflow-y-auto p-1.5"
+        style={{ maxHeight: `${TRIGGER_MENU_MAX_HEIGHT}px` }}
+      >
+        {loading ? (
+          <output className="px-3 py-2 text-xs text-[var(--ink-3)]">
+            {"正在加载…"}
+          </output>
+        ) : error ? (
+          <div
+            className="px-3 py-2 text-xs text-[var(--sem-danger)]"
+            role="alert"
+          >
+            {error}
+          </div>
+        ) : suggestions.length === 0 ? (
+          <output className="px-3 py-2 text-xs text-[var(--ink-3)]">
+            {emptyMessage}
+          </output>
+        ) : (
+          suggestions.map((suggestion, index) => {
+            const selected = index === selectedIndex;
+            return (
+              <button
+                aria-selected={selected}
+                className={cn(
+                  "flex w-full items-start gap-2 rounded-[10px] px-2.5 py-2 text-left text-sm transition-colors focus-visible:outline-2 focus-visible:outline-[var(--focus-line)]",
+                  selected
+                    ? "bg-[var(--active-wash)] text-[var(--ink-1)]"
+                    : "text-[var(--ink-2)] hover:bg-[var(--hover-wash)] hover:text-[var(--ink-1)]",
+                )}
+                data-active={selected ? "true" : undefined}
+                key={suggestion.value}
+                onMouseDown={(event) => {
+                  event.preventDefault();
+                  onSelect(suggestion);
+                }}
+                ref={selected ? selectedRef : undefined}
+                role="option"
+                type="button"
+              >
+                {suggestion.icon ? (
+                  <span className="mt-0.5 shrink-0">{suggestion.icon}</span>
+                ) : null}
+                <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <span className="truncate font-medium text-[13px] leading-snug text-[var(--ink-1)]">
+                    {suggestion.label}
+                  </span>
+                  {suggestion.description ? (
+                    <span className="truncate text-[11.5px] leading-snug text-[var(--ink-3)]">
+                      {suggestion.description}
+                    </span>
+                  ) : null}
+                </span>
+              </button>
+            );
+          })
+        )}
+      </div>
+      {suggestions.length > 0 ? (
+        <div
+          aria-hidden="true"
+          className="flex items-center justify-between border-t border-[var(--line)] px-2.5 py-1 text-[11px] text-[var(--ink-4)]"
+        >
+          <span>{"↑↓ 切换 · Enter 选择"}</span>
+          <span>{"Esc 关闭"}</span>
+        </div>
+      ) : null}
+    </div>
+  );
+
+  return createPortal(menu, document.body);
+}
+
+/**
+ * 基于 `usePromptArea` 的统一编辑器壳：
+ * - 保持与 `PromptArea` 完全一致的 DOM 类名、无障碍属性与命令式 Handle；
+ * - 将 `@` / `/` 触发菜单经由 `createPortal(..., document.body)` 脱离 `.glass-composer` 的
+ *   `backdrop-filter` 与 `.composer-frame` 的 `container-type` 包含块，根治宽屏坐标飞出视口。
+ */
+export function PortalPromptArea({
+  value,
+  onChange,
+  triggers,
+  placeholder,
+  className,
+  disabled = false,
+  markdown,
+  markdownHeadings,
+  normalizeBullets,
+  onSubmit,
+  onEscape,
+  onChipClick,
+  onChipAdd,
+  onChipDelete,
+  onLinkClick,
+  onPaste,
+  onUndo,
+  onRedo,
+  minHeight = 20,
+  maxHeight,
+  autoFocus = false,
+  "aria-label": ariaLabel,
+  "data-test-id": dataTestId,
+  onImagePaste,
+  onKeyDown,
+  onBlur,
+  onRawPaste,
+  submitOnEnter,
+  spellCheck,
+  maxLength,
+  "aria-describedby": ariaDescribedBy,
+  ref,
+}: Omit<
+  PromptAreaProps,
+  | "autoGrow"
+  | "images"
+  | "imagePosition"
+  | "onImageRemove"
+  | "onImageClick"
+  | "files"
+  | "filePosition"
+  | "onFileRemove"
+  | "onFileClick"
+> & {
+  ref?: Ref<PromptAreaHandle>;
+}) {
+  const {
+    editorRef,
+    activeTrigger,
+    suggestions,
+    suggestionsLoading,
+    suggestionsError,
+    selectedSuggestionIndex,
+    handleInput,
+    handleKeyDown,
+    handleClick,
+    handleMouseDown,
+    selectSuggestion,
+    dismissTrigger,
+    handle,
+    triggerRect,
+    eventHandlers,
+  } = usePromptArea({
+    value,
+    onChange,
+    triggers,
+    disabled,
+    onSubmit,
+    onEscape,
+    onChipClick,
+    onChipAdd,
+    onChipDelete,
+    onLinkClick,
+    onPaste,
+    onRawPaste,
+    onUndo,
+    onRedo,
+    onImagePaste,
+    markdown,
+    markdownHeadings,
+    normalizeBullets,
+    submitOnEnter,
+    maxLength,
+  });
+
+  useImperativeHandle(ref, () => handle, [handle]);
+  useAutoFocus(editorRef, autoFocus);
+
+  const editorStyle = useMemo<CSSProperties>(() => {
+    const next: CSSProperties = { minHeight: `${minHeight}px` };
+    if (maxHeight !== undefined) {
+      next.maxHeight = `${maxHeight}px`;
+      next.overflowY = "auto";
+    }
+    return next;
+  }, [minHeight, maxHeight]);
+
+  const handleCombinedKeyDown = useCallback(
+    (event: KeyboardEvent<HTMLDivElement>) => {
+      onKeyDown?.(event);
+      if (!event.defaultPrevented) {
+        handleKeyDown(event);
+      }
+    },
+    [onKeyDown, handleKeyDown],
+  );
+
+  const handleCombinedBlur = useCallback(
+    (event: FocusEvent<HTMLDivElement>) => {
+      onBlur?.(event);
+      eventHandlers.onBlur();
+    },
+    [onBlur, eventHandlers],
+  );
+
+  const isEmpty =
+    value.length === 0 ||
+    (value.length === 1 && value[0]?.type === "text" && value[0].text === "");
+  const placeholderText = Array.isArray(placeholder)
+    ? (placeholder[0] ?? "")
+    : placeholder;
+
+  return (
+    <div
+      className={cn(
+        "prompt-area-container relative text-sm leading-relaxed",
+        className,
+      )}
+    >
+      <div className="relative">
+        {/* biome-ignore lint/a11y/useSemanticElements: prompt-area 基于 contentEditable 渲染行内 chip 节点，需保持 role="textbox" */}
+        <div
+          aria-describedby={ariaDescribedBy}
+          aria-disabled={disabled || undefined}
+          aria-label={ariaLabel ?? "Text input"}
+          aria-multiline="true"
+          className={cn(
+            "prompt-area-editor w-full min-w-0 break-words whitespace-pre-wrap outline-none",
+            disabled && "cursor-not-allowed opacity-50",
+          )}
+          contentEditable={!disabled}
+          data-test-id={dataTestId}
+          onBlur={handleCombinedBlur}
+          onClick={handleClick}
+          onCompositionEnd={eventHandlers.onCompositionEnd}
+          onCompositionStart={eventHandlers.onCompositionStart}
+          onCopy={eventHandlers.onCopy}
+          onCut={eventHandlers.onCut}
+          onDragOver={eventHandlers.onDragOver}
+          onDrop={eventHandlers.onDrop}
+          onInput={handleInput}
+          onKeyDown={handleCombinedKeyDown}
+          onMouseDown={handleMouseDown}
+          onPaste={eventHandlers.onPaste}
+          ref={editorRef}
+          role="textbox"
+          spellCheck={spellCheck}
+          style={editorStyle}
+          suppressContentEditableWarning
+          tabIndex={disabled ? -1 : 0}
+        />
+        {isEmpty && placeholderText ? (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute top-0 left-0 select-none opacity-85"
+            style={{ color: "var(--prompt-area-placeholder, var(--ink-4))" }}
+          >
+            {placeholderText}
+          </div>
+        ) : null}
+      </div>
+      {activeTrigger && activeTrigger.config.mode === "dropdown" ? (
+        <TriggerPortalMenu
+          emptyMessage={activeTrigger.config.emptyMessage}
+          error={suggestionsError}
+          loading={suggestionsLoading}
+          onDismiss={dismissTrigger}
+          onSelect={selectSuggestion}
+          selectedIndex={selectedSuggestionIndex}
+          suggestions={suggestions}
+          triggerChar={activeTrigger.config.char}
+          triggerRect={triggerRect}
+        />
+      ) : null}
+    </div>
+  );
+}

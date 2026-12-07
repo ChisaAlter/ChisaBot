@@ -104,12 +104,12 @@ test("找得到全部要关的 filter: blur 规则（含 canvas.css 中的壁纸
   const names = blurRules.map((r) => r.selector).join(" ");
   for (const k of [
     ".chisabot-wallpaper-img",
-    ".rp-link",
     ".agent-orb-glow",
     ".agent-orb::before",
   ]) {
     expect(names).toContain(k);
   }
+  expect(names).not.toContain(".rp-link[data-dimmed]");
 });
 
 for (const r of blurRules) {
@@ -121,9 +121,14 @@ for (const r of blurRules) {
   });
 }
 
-test("变暗的卡片改用透明度，不是变成没区分的实卡", () => {
+test("变暗的叠放卡片改用清晰透明度（无模糊且可辨识）", () => {
   for (const list of [perfRules, reduceRules]) {
-    const r = list.find((x) => x.selector.includes("[data-dimmed]"));
+    const r = list.find(
+      (x) =>
+        x.selector.includes("[data-dimmed]") ||
+        x.selector.includes(".gallery-deck"),
+    );
+    expect(r?.body).toMatch(/filter\s*:\s*none/);
     expect(r?.body).toMatch(/opacity\s*:\s*0\.\d+/);
   }
 });

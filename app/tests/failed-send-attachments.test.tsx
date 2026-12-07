@@ -371,12 +371,11 @@ function chips({ container }: RenderResult) {
     .map((label) => label.slice("移除 ".length));
 }
 
-/** The queued stack under the transcript: the server inbox rows this tab shows. */
+/** 直插未落库/失败用户消息行（替代旧虚线排队槽）。 */
 function queueStack({ container }: RenderResult) {
-  return (
-    container.querySelector("[data-testid='queued-messages']")?.textContent ??
-    ""
-  );
+  return Array.from(container.querySelectorAll("[data-direct-delivery]"))
+    .map((el) => el.textContent ?? "")
+    .join("\n");
 }
 
 /**
@@ -560,7 +559,7 @@ test("retrying the restored row sends the same message with its file", async () 
 
   // The person retries it.
   const stack = view.container.querySelector(
-    "[data-testid='queued-messages']",
+    "[data-direct-delivery='failed']",
   ) as HTMLElement;
   await user.click(within(stack).getByRole("button", { name: "重试" }));
   await waitFor(() => expect(runs).toHaveLength(3));

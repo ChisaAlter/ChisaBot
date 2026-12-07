@@ -11,7 +11,10 @@ import {
   type ActiveBrowserStatus,
   deriveActiveBrowserStatus,
 } from "@/components/channels/browser-activity";
-import { ChatTranscript } from "@/components/channels/chat-transcript";
+import {
+  ChatTranscript,
+  type DirectDeliveryState,
+} from "@/components/channels/chat-transcript";
 import {
   type AgentOption,
   type CommandOption,
@@ -23,18 +26,36 @@ import {
   reduceQueue,
 } from "@/components/channels/composer";
 import { ComposerDock } from "@/components/channels/composer/dock";
+import { InteractionRuntimeProvider } from "@/components/chat/interaction-registry";
+import { ParallelTaskStrip } from "@/components/chat/parallel-task-strip";
+import { jumpToQuotedMessage } from "@/components/chat/reply-quote";
 import {
   type BrowserOpenTabTarget,
   BrowserStatusBar,
 } from "@/components/computer/browser-live-card";
+import { writeClipboard } from "@/components/ui/copy-button";
+import { toast } from "@/components/ui/toast";
 import { useExternalConnection } from "@/hooks";
+import { toMessageContent } from "@/components/channels/attachment-parts";
 import { releaseStagedAttachment as releaseStagedAttachmentRow } from "@/lib/channels/staged-attachment";
 import type { Attachment } from "@/lib/chat/attachment-state";
 import { useConversationScope } from "@/lib/chat/conversation-scope";
+import { dispatchComposerQuote } from "@/lib/chat/quote-event";
 import type { SentAtReading } from "@/lib/chat/send-scroll";
+import { REVEAL_MESSAGE_EVENT } from "@/lib/chat/virtual-transcript";
 import { deleteChatFile } from "@/lib/chat-files";
+import { useConversation } from "@/lib/conversations/conversation";
 import { useQueuedMessages } from "@/lib/conversations/thread-inbox";
 import { newId } from "@/lib/new-id";
+import {
+  type InteractionActionEvent,
+  type InteractionFollowupEvent,
+  type InteractionObservationSink,
+  type MidTurnTriageInfo,
+  NOOP_INTERACTION_OBSERVATION_SINK,
+  type ParallelTaskSummary,
+  type TriageOverrideAction,
+} from "../../../../shared/interaction-protocol";
 
 /** 默认值用同一个空数组：每次渲染新建 `[]` 会让 memo 过的 Composer 跟着每个 token 重渲。 */
 const NO_AGENTS: readonly AgentOption[] = [];
@@ -85,6 +106,12 @@ export function ConversationView({
   queueToServer,
   browserStatus,
   onOpenBrowserTab,
+  parallelTasks,
+  onStopParallelTask,
+  triageByMessageId,
+  onTriageOverride,
+  directDeliveryByMessageId,
+  interactionObservationSink = NOOP_INTERACTION_OBSERVATION_SINK,
 }: {
   /** 这段对话的机器人（在想那一行画它的形象头像）。 */
   agentId?: string;
@@ -202,7 +229,23 @@ export function ConversationView({
   browserStatus?: ActiveBrowserStatus | null;
   /** 可选外部覆盖「打开标签页」行为（供输入框上方状态横条复用）。 */
   onOpenBrowserTab?: (target: BrowserOpenTabTarget) => void | Promise<void>;
+  /** 当前会话活跃的并行后台任务摘要（供输入框上方轻量 `ParallelTaskStrip` 展示）。 */
+  parallelTasks?: readonly ParallelTaskSummary[];
+  /** 点击并行任务条单任务「停止」按钮时回调。 */
+  onStopParallelTask?: (taskId: string) => void | Promise<void>;
+  /** 运行中直插用户消息的分诊状态映射（按 messageId 索引）。 */
+  triageByMessageId?: ReadonlyMap<string, MidTurnTriageInfo>;
+  /** 低置信分诊 1 键纠偏回调。 */
+  onTriageOverride?: (
+    messageId: string,
+    override: TriageOverrideAction,
+  ) => Promise<void> | void;
+  /** 外部直插 / 收件箱消息的原位送达状态与重试/撤回动作映射。 */
+  directDeliveryByMessageId?: ReadonlyMap<string, DirectDeliveryState>;
+  /** 可选只读交互观测槽（默认 NOOP_INTERACTION_OBSERVATION_SINK，零副作用）。 */
+  interactionObservationSink?: InteractionObservationSink;
 }) {
+  const conversation = useConversation();
   /*
    * THE QUEUE LIVES HERE BECAUSE BOTH HALVES OF IT DO.
    *
@@ -214,12 +257,8 @@ export function ConversationView({
    * survive a reload, and it is not an outbox.
    */
   const [queued, setQueued] = useState<readonly QueuedMessage[]>([]);
+  const [drainFailed, setDrainFailed] = useState(false);
   const queuedRef = useRef<readonly QueuedMessage[]>(queued);
-  /**
-   * `heldBack` 的渲染镜像：上一次从队列出发的发送失败、消息被放回队列后，这一排 parked 行
-   * 不能再只写「排队」干等一个不会来的自动重试——它得说出发生了什么，并给一条出路。
-   */
-  const [queueHeld, setQueueHeld] = useState(false);
 
   /**
    * Files the queue left behind AND the reason it did, forwarded to the composer so it can say so
@@ -282,6 +321,7 @@ export function ConversationView({
     const next = reduceQueue(queuedRef.current, action);
     queuedRef.current = next.queue;
     setQueued(next.queue);
+    if (next.queue.length === 0) setDrainFailed(false);
     // Only on an actual drop, so a settle or a remove that let go of nothing does not hand the
     // composer a fresh empty array it has no reason to react to.
     if (next.droppedAttachments.length > 0) {
@@ -379,28 +419,11 @@ export function ConversationView({
       // Before the restore, not after: the effect reads both off refs, and the guard has to be
       // true by the moment the queue is non-empty again rather than one statement later.
       heldBack.current = true;
-      setQueueHeld(true);
+      setDrainFailed(true);
       apply({ messages, type: "restore" });
     },
     [apply],
   );
-
-  /**
-   * The manual half of `heldBack`: the drain is held until somebody asks — this is somebody asking.
-   * Same path the turn-ending effect takes, minus the guard that would refuse it.
-   */
-  const retryParked = useCallback(() => {
-    heldBack.current = false;
-    setQueueHeld(false);
-    const next = apply({ type: "settle" });
-    if (!next.run) {
-      return;
-    }
-    const carried = next.restoreIfRunFails;
-    void startRef.current(next.run).catch(() => {
-      restoreFailedRun(carried);
-    });
-  }, [apply, restoreFailedRun]);
 
   const start = async (draft: ComposerDraft) => {
     setRunning(true);
@@ -494,7 +517,7 @@ export function ConversationView({
        */
       if (started) {
         heldBack.current = false;
-        setQueueHeld(false);
+        setDrainFailed(false);
       }
       return;
     }
@@ -633,9 +656,6 @@ export function ConversationView({
       if (outcome === "send") latest.current.submit(draft, true);
     });
   }, []);
-  const removeQueued = useCallback((id: string) => {
-    latest.current.apply({ id, type: "remove" });
-  }, []);
   const commandNames = useMemo(
     () => (commands ?? []).map((command) => command.name).join(","),
     [commands],
@@ -686,12 +706,87 @@ export function ConversationView({
     (target: BrowserOpenTabTarget) => latest.current.onOpenBrowserTab?.(target),
     [],
   );
+  const jumpToMessage = useCallback((messageId: string) => {
+    if (!messageId) return;
+    if (!jumpToQuotedMessage(messageId)) {
+      window.dispatchEvent(
+        new CustomEvent(REVEAL_MESSAGE_EVENT, { detail: { messageId } }),
+      );
+    }
+  }, []);
+  const removeQueued = useCallback(
+    (id: string) => {
+      apply({ id, type: "remove" });
+    },
+    [apply],
+  );
+  const retryQueued = useCallback(() => {
+    if (disabled || sendBlocked || queuedRef.current.length === 0) return;
+    heldBack.current = false;
+    setDrainFailed(false);
+    const next = apply({ type: "settle" });
+    if (!next.run) return;
+    const carried = next.restoreIfRunFails;
+    void startRef.current(next.run).catch(() => {
+      restoreFailedRun(carried);
+    });
+  }, [apply, disabled, restoreFailedRun, sendBlocked]);
+  // 无排队直插：本地待落流消息（含纯附件消息）直接作为正式用户气泡/附件行并入主对话流，彻底废除旧虚线排队槽。
+  const displayMessages = useMemo(() => {
+    if (queued.length === 0) return messages;
+    const existingIds = new Set(messages.map((message) => message.id));
+    const extras: Message[] = [];
+    for (const entry of queued) {
+      if (existingIds.has(entry.id)) continue;
+      const trimmed = entry.text.trim();
+      if (!trimmed && entry.attachments.length === 0) continue;
+      extras.push({
+        id: entry.id,
+        role: "user",
+        content: toMessageContent(trimmed, entry.attachments),
+      } as Message);
+    }
+    return extras.length > 0 ? [...messages, ...extras] : messages;
+  }, [messages, queued]);
+  const effectiveDirectDeliveryByMessageId = useMemo(() => {
+    if (
+      queued.length === 0 &&
+      (!directDeliveryByMessageId || directDeliveryByMessageId.size === 0)
+    ) {
+      return undefined;
+    }
+    const merged = new Map<string, DirectDeliveryState>(
+      directDeliveryByMessageId ?? [],
+    );
+    for (const entry of queued) {
+      merged.set(entry.id, {
+        status: drainFailed ? "failed" : "pending",
+        withdrawLabel: "移除",
+        withdrawAriaLabel: `移除队列消息：${entry.text.trim()}`,
+        onWithdraw: () => removeQueued(entry.id),
+        ...(drainFailed
+          ? {
+              retryLabel: "重试",
+              retryAriaLabel: "重试发送排队的消息",
+              onRetry: retryQueued,
+            }
+          : {}),
+      });
+    }
+    return merged;
+  }, [
+    directDeliveryByMessageId,
+    drainFailed,
+    queued,
+    removeQueued,
+    retryQueued,
+  ]);
   const derivedBrowserStatus = useMemo(
     () =>
       browserStatus !== undefined
         ? browserStatus
-        : deriveActiveBrowserStatus(messages, busy || threadLive),
-    [browserStatus, messages, busy, threadLive],
+        : deriveActiveBrowserStatus(displayMessages, busy || threadLive),
+    [browserStatus, displayMessages, busy, threadLive],
   );
   const browserBarActive = Boolean(derivedBrowserStatus?.active);
   const browserBarSource = derivedBrowserStatus?.source ?? "cloud";
@@ -700,8 +795,58 @@ export function ConversationView({
   const browserBarTitle = derivedBrowserStatus?.tabTitle;
   const browserBarTabId = derivedBrowserStatus?.tabId;
 
+  const handleInteractionFollowup = useCallback(
+    (event: InteractionFollowupEvent) => {
+      const prompt = event.prompt.trim();
+      if (!prompt) return;
+      if (conversation?.ask) {
+        conversation.ask(prompt);
+        return;
+      }
+      dispatchComposerQuote({ text: prompt, source: event.blockType });
+    },
+    [conversation],
+  );
+
+  const handleInteractionAction = useCallback(
+    async (event: InteractionActionEvent) => {
+      const copyText =
+        typeof event.payload?.copyText === "string"
+          ? event.payload.copyText
+          : event.actionId === "copy" && typeof event.payload?.text === "string"
+            ? event.payload.text
+            : undefined;
+      if (copyText) {
+        await writeClipboard(copyText);
+        toast.success("已复制");
+        return;
+      }
+      if (
+        (event.actionKind === "confirm" || event.actionKind === "submit") &&
+        typeof event.payload?.confirmText === "string" &&
+        event.payload.confirmText.trim()
+      ) {
+        const confirmPrompt = event.payload.confirmText.trim();
+        if (conversation?.ask) {
+          conversation.ask(confirmPrompt);
+        } else {
+          dispatchComposerQuote({
+            text: confirmPrompt,
+            source: event.blockType,
+          });
+        }
+      }
+    },
+    [conversation],
+  );
+
   return (
-    <div className="flex flex-col flex-1 min-h-0 relative">
+    <InteractionRuntimeProvider
+      observationSink={interactionObservationSink}
+      onAction={handleInteractionAction}
+      onFollowup={handleInteractionFollowup}
+    >
+      <div className="flex flex-col flex-1 min-h-0 relative">
       <div className="flex flex-1 min-h-0">
         {/*
          * The command NAMES, joined, rather than the option objects.
@@ -718,11 +863,10 @@ export function ConversationView({
           joining={joining}
           reconnecting={reconnecting}
           commandNames={commandNames}
-          messages={messages}
-          onRemoveQueued={removeQueued}
-          onRetryQueued={disabled || sendBlocked ? undefined : retryParked}
-          queued={queued}
-          queuedHeld={queueHeld}
+          messages={displayMessages}
+          triageByMessageId={triageByMessageId}
+          directDeliveryByMessageId={effectiveDirectDeliveryByMessageId}
+          onTriageOverride={onTriageOverride}
           restoring={restoring}
           hydrating={hydrating}
           hasEarlierHistory={hasEarlierHistory}
@@ -751,6 +895,13 @@ export function ConversationView({
           tabTitle={browserBarTitle}
           tabUrl={browserBarUrl}
         />
+        {parallelTasks && parallelTasks.length > 0 ? (
+          <ParallelTaskStrip
+            onJumpToMessage={jumpToMessage}
+            onStopTask={onStopParallelTask}
+            tasks={parallelTasks}
+          />
+        ) : null}
         <Composer
           modelControl={modelControl}
           leadingControl={leadingControl}
@@ -815,7 +966,8 @@ export function ConversationView({
           onRetryStop={onRetryStop ? retryStopRun : undefined}
         />
       </ComposerDock>
-    </div>
+      </div>
+    </InteractionRuntimeProvider>
   );
 }
 

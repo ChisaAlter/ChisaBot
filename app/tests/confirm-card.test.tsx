@@ -53,7 +53,7 @@ describe("确认卡片", () => {
     expect(approved).toBe(1);
   });
 
-  test("决定后：收成一行，细节和按钮 inert", () => {
+  test("决定后：收成单行 inset 摘要，细节与操作按钮卸载", () => {
     const view = render(
       <ConfirmCardView
         model={{
@@ -66,11 +66,11 @@ describe("确认卡片", () => {
     );
     const card = view.getByTestId("confirm-card");
     expect(card.getAttribute("data-state")).toBe("approved");
+    expect(card.getAttribute("data-settled")).toBe("true");
+    expect(card.getAttribute("data-surface")).toBe("inset");
     expect(card.textContent).toContain("已确认 · 删除");
-    expect(card.querySelector(".cf-fold")?.hasAttribute("inert")).toBe(true);
-    expect(card.querySelector(".cf-fold")?.hasAttribute("data-open")).toBe(
-      false,
-    );
+    expect(view.queryByTestId("confirm-approve")).toBeNull();
+    expect(view.queryByTestId("confirm-deny")).toBeNull();
   });
 
   test("付款：没有「以后这类直接做」，有锁的说明", () => {
@@ -132,14 +132,15 @@ describe("确认卡片", () => {
       />,
     );
 
-    expect(view.getByTestId("confirm-always").textContent).toBe(
-      "始终允许此范围",
-    );
+    const alwaysBtn = view.getByTestId("confirm-always") as HTMLButtonElement;
+    expect(
+      alwaysBtn.querySelector('[data-face="idle"]')?.textContent ??
+        alwaysBtn.textContent,
+    ).toBe("始终允许此范围");
     expect(view.getByTestId("confirm-scope-hint").textContent).toContain(
       "github.com",
     );
 
-    const alwaysBtn = view.getByTestId("confirm-always") as HTMLButtonElement;
     const approveBtn = view.getByTestId("confirm-approve") as HTMLButtonElement;
     const denyBtn = view.getByTestId("confirm-deny") as HTMLButtonElement;
 

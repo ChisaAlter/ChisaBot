@@ -1,4 +1,10 @@
+import {
+  IconAlertCircle,
+  IconAlertTriangle,
+  IconLoader2,
+} from "@tabler/icons-react";
 import { useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
 import { useExternalConnection } from "@/hooks";
 import {
   forgetHandoff,
@@ -112,33 +118,61 @@ export function HandoffResumeNotice({
     }
   };
   if (!pending && !busy && !problem) return null;
+  const isError = Boolean(problem);
   return (
     <div
-      className="hr-card mb-3 flex flex-wrap items-center gap-2 rounded-md border border-amber-500/50 p-3 text-sm"
+      className={
+        isError
+          ? "hr-card mb-3 flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-[color-mix(in_srgb,var(--sem-danger)_34%,transparent)] bg-[var(--sem-danger-soft)] px-3.5 py-2.5 text-[13px] text-[var(--ink-1)]"
+          : "hr-card mb-3 flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-[color-mix(in_srgb,var(--sem-warn)_34%,transparent)] bg-[var(--sem-warn-soft)] px-3.5 py-2.5 text-[13px] text-[var(--ink-1)]"
+      }
       data-surface="bubble"
-      role="status"
+      data-tone={isError ? "danger" : "warn"}
+      role={isError ? "alert" : "status"}
     >
-      <span>
-        {problem ??
-          (busy ? "等待此浏览器切换完成。" : "此会话中浏览器任务已暂停。")}
-      </span>
+      <div className="flex min-w-0 items-center gap-2">
+        {isError ? (
+          <IconAlertCircle
+            aria-hidden="true"
+            className="size-4 shrink-0 text-[var(--sem-danger)]"
+          />
+        ) : busy ? (
+          <IconLoader2
+            aria-hidden="true"
+            className="size-4 shrink-0 animate-spin text-[var(--sem-warn)]"
+          />
+        ) : (
+          <IconAlertTriangle
+            aria-hidden="true"
+            className="size-4 shrink-0 text-[var(--sem-warn)]"
+          />
+        )}
+        <span className="min-w-0 leading-5">
+          {problem ??
+            (busy ? "等待此浏览器切换完成。" : "此会话中浏览器任务已暂停。")}
+        </span>
+      </div>
       {busy ? (
-        <button
-          type="button"
-          className="underline"
+        <Button
+          className="shrink-0"
           onClick={() => controller.current?.abort()}
+          size="sm"
+          type="button"
+          variant="outline"
         >
           {"停止等待"}
-        </button>
+        </Button>
       ) : (
-        <button
-          type="button"
-          className="underline"
+        <Button
+          className="shrink-0"
           disabled={!pending || agent.isRunning}
           onClick={() => void resume()}
+          size="sm"
+          type="button"
+          variant="outline"
         >
           {"恢复任务"}
-        </button>
+        </Button>
       )}
     </div>
   );

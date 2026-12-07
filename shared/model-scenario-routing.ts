@@ -31,6 +31,7 @@ export const MODEL_SCENARIOS = [
   "automation",
   "title",
   "vision",
+  "triage",
   "test",
 ] as const;
 export type ModelScenario = (typeof MODEL_SCENARIOS)[number];
@@ -109,6 +110,10 @@ export const MODEL_SCENARIO_LABELS: Record<
   vision: {
     label: "图像理解（vision）",
     description: "图片描述与视觉 fallback",
+  },
+  triage: {
+    label: "直插分诊（triage）",
+    description: "写工具或审批阻塞期的轻量非阻塞意图分诊（修订 vs 并行后台），要求低延迟",
   },
   test: {
     label: "自检（test）",
@@ -347,6 +352,7 @@ export const SCENARIO_ROUTE_CONSUMERS = [
   "vision",
   "suggestions",
   "completion",
+  "triage",
   "dry-run",
 ] as const;
 export type ScenarioRouteConsumer = (typeof SCENARIO_ROUTE_CONSUMERS)[number];
@@ -445,6 +451,10 @@ export const SCENARIO_WIRING: Record<
   vision: {
     state: "wired-vision",
     note: "未显式配置识图模型时，场景主模型合成部署级默认。",
+  },
+  triage: {
+    state: "wired-single",
+    note: "写工具或审批阻塞期的旁路轻量直插意图分诊（≤300ms 超时降级）。",
   },
   test: {
     state: "excluded",

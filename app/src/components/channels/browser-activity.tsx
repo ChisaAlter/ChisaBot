@@ -584,6 +584,7 @@ function BrowserActivityImpl({
   phaseBadge,
   onOpenTab,
   recent = true,
+  embeddedInTimeline = false,
 }: {
   group: BrowserGroup;
   active: boolean;
@@ -592,6 +593,7 @@ function BrowserActivityImpl({
   phaseBadge?: string;
   onOpenTab?: (target: BrowserOpenTabTarget) => void | Promise<void>;
   recent?: boolean;
+  embeddedInTimeline?: boolean;
 }) {
   const projected = useMemo(
     () =>
@@ -619,6 +621,7 @@ function BrowserActivityImpl({
     <BrowserLiveCard
       {...projected.payload}
       approvalSlot={approvalSlot}
+      embeddedInTimeline={embeddedInTimeline}
       issues={projected.issues}
       onOpenTab={onOpenTab}
       shotId={projected.shotId}

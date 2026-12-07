@@ -54,14 +54,14 @@ html[data-frame="clip"] body.update-page::after {
 
 .update-page .win-ctrl.is-close:hover,
 .dark .update-page .win-ctrl.is-close:hover {
-  background: #c42b1c;
+  background: #e5484d;
   color: #ffffff;
 }
 
 .update-page .win-ctrl.is-close:active,
 .dark .update-page .win-ctrl.is-close:active {
-  background: #c84031;
-  color: rgba(255, 255, 255, 0.85);
+  background: #cf363b;
+  color: rgba(255, 255, 255, 0.9);
 }
 
 .update-page .win-ctrl .ico-restore {

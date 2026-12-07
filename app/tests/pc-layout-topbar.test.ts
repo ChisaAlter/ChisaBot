@@ -17,6 +17,9 @@ const sidebar = read("components/app-sidebar/app-sidebar.tsx");
 const sectionRail = read("components/layout/section-rail.tsx");
 const search = read("components/layout/sidebar-search-field.tsx");
 const css = read("styles.css");
+const railCss = read("styles/composer-rail-v93.css");
+const timelineCss = read("components/chat/turn-timeline.css");
+const allLayoutCss = [css, railCss, timelineCss].join("\n");
 
 test("顶栏不放账号菜单、搜索框或话题标题下拉，品牌槽与工作台开关归位 48px 通体顶带", () => {
   expect(topbar).not.toContain("SidebarSearchField");
@@ -105,7 +108,7 @@ test("v9.3 精修契约：中性头像与顶栏激活态、可滚微轨 Fixed �
   expect(css).not.toContain(".a-monolith .chat-composer-box:not([data-docked])::before");
 });
 
-test("styles.css 没有顶栏搜索胶囊 / 主页圆钮 / 顶栏头像的残留样式", () => {
+test("styles.css / composer-rail-v93.css / turn-timeline.css 没有顶栏搜索胶囊 / 主页圆钮 / 顶栏头像的残留样式", () => {
   for (const dead of [
     ".hk-topbar",
     ".hk-search",
@@ -113,15 +116,15 @@ test("styles.css 没有顶栏搜索胶囊 / 主页圆钮 / 顶栏头像的残留
     ".hk-brand",
     ".hk-avatar-btn",
     ".glass-topbar .glass-avatar",
+    "#f6c1d8",
   ]) {
-    expect(css).not.toContain(dead);
+    expect(allLayoutCss).not.toContain(dead);
   }
 });
 
 test("双栏/顶栏控件与灵动岛点击修复契约（v7 锁定）", () => {
   const panelRail = read("components/panels/panel-rail.tsx");
   const winCtrls = read("components/layout/window-controls.tsx");
-  const railCss = read("styles/composer-rail-v93.css");
 
   // 1. 灵动岛必须在 <GlassTopBar /> 之后挂载，确保 Electron 桌面端 no-drag 区域覆盖在顶栏 drag 之上
   const topbarIdx = shell.indexOf("<GlassTopBar scope={scope} />");
@@ -165,7 +168,7 @@ test("双栏/顶栏控件与灵动岛点击修复契约（v7 锁定）", () => {
   );
   expect(panelRail).toContain('drawer ? "关闭面板" : "收起工作台"');
   expect(css).toMatch(
-    /\.a-monolith\s+\.a-stage\s+\.stage-rail-toggle\s*\{[^}]*position:\s*absolute;[^}]*top:\s*10px;[^}]*right:\s*12px;[^}]*z-index:\s*25;[^}]*width:\s*30px;[^}]*height:\s*30px;[^}]*border:\s*0;[^}]*background:\s*transparent;/,
+    /\.a-monolith\s+\.a-stage\s+\.stage-rail-toggle\s*\{[^}]*position:\s*absolute;[^}]*top:\s*10px;[^}]*right:\s*12px;[^}]*z-index:\s*var\(--z-rail-toggle,\s*25\);[^}]*width:\s*30px;[^}]*height:\s*30px;[^}]*border:\s*0;[^}]*background:\s*transparent;/,
   );
   expect(railCss).toMatch(
     /:is\(\.a-monolith\s+\.a-rail,\s*\.rail-sheet\)\s+\.rail-head\s*\{[^}]*height:\s*43px;[^}]*padding:\s*9px\s+12px\s+0;/,

@@ -23,7 +23,7 @@ export function ContinuationStatus({
         <Button
           feedback={{
             pending: "提交中…",
-            success: "已排队",
+            success: "已提交",
             error: "提交失败",
           }}
           onClick={() => void retry.run()}
@@ -37,8 +37,8 @@ export function ContinuationStatus({
         <span
           className={
             value.state === "failed"
-              ? "text-destructive text-xs"
-              : "text-muted-foreground text-xs"
+              ? "text-xs leading-5 text-[var(--sem-danger)]"
+              : "text-xs leading-5 text-[var(--ink-3)]"
           }
           role="status"
         >

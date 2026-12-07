@@ -243,7 +243,7 @@ test("a blocked send retains its quote and a failed send restores the same quote
     fireEvent.submit(view.container.querySelector("form")!);
   });
   expect(
-    view.container.querySelector(".composer-reply-text")?.textContent,
+    view.container.querySelector(".composer-quote-text")?.textContent,
   ).toBe("quoted source");
   view.rerender(<Composer {...props} />);
   await act(async () => {
@@ -252,7 +252,7 @@ test("a blocked send retains its quote and a failed send restores the same quote
   expect(view.queryByLabelText("取消引用")).toBeNull();
   await send.reject();
   expect(
-    view.container.querySelector(".composer-reply-text")?.textContent,
+    view.container.querySelector(".composer-quote-text")?.textContent,
   ).toBe("quoted source");
   expect(typedText(view.container)).toBe("answer this");
 });
@@ -274,7 +274,7 @@ test("a new quote selected during a failed send survives beside the restored old
   });
   await send.reject();
   expect(
-    view.container.querySelector(".composer-reply-text")?.textContent,
+    view.container.querySelector(".composer-quote-text")?.textContent,
   ).toBe("new quote");
   expect(typedText(view.container)).toContain("> old quote");
   expect(typedText(view.container)).toContain("first body");
@@ -306,7 +306,7 @@ test("late admission retracts the restored quoted draft without removing a later
   });
   expect(typedText(view.container)).toBe("");
   expect(
-    view.container.querySelector(".composer-reply-text")?.textContent,
+    view.container.querySelector(".composer-quote-text")?.textContent,
   ).toBe("new quote");
 });
 
@@ -353,7 +353,7 @@ test("confirmed rejection restores complete text and quote after reload, and lat
   );
   expect(typedText(again.container)).toBe("failed body");
   expect(
-    again.container.querySelector(".composer-reply-text")?.textContent,
+    again.container.querySelector(".composer-quote-text")?.textContent,
   ).toBe("quoted origin");
   await act(async () => {
     typeInto(again.container, " newer body");

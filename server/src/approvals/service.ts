@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { PERSON_INITIATOR } from "../audit";
 import { HeadlessToolSuspension } from "../computer/headless-tools";
+import { extractDecisionOriginFromForwardedProps } from "../workers/origin-context";
 import {
   decideAction,
   effectiveHostCommandPolicy,
@@ -710,8 +711,12 @@ function permanentReason(error: unknown): string {
 }
 function publicApproval(request: ApprovalRecord) {
   const { action, ...record } = request;
+  const origin = extractDecisionOriginFromForwardedProps(
+    action.continuation?.forwardedProps,
+  );
   return {
     ...record,
+    ...origin,
     result: request.result ? { error: request.result.error } : null,
     action: {
       botId: action.botId,

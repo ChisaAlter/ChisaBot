@@ -1,5 +1,7 @@
+import "@/components/chat/turn-timeline.css";
+
 /**
- * Visible component refusal, using the same blocked-action semantics as computer policy refusals.
+ * 可见组件拒绝卡（接入 `data-surface="inset"` 与语义危色 `--sem-danger` / `--sem-danger-soft`）。
  */
 export function RefusedCard({
   title,
@@ -11,15 +13,16 @@ export function RefusedCard({
 }) {
   return (
     <div
-      className="my-2 w-full max-w-2xl rounded-xl border border-destructive/30 bg-destructive/5 px-4 py-3"
+      className="refused-card-v2 my-2"
+      data-surface="inset"
       data-testid="component-refused"
       role="status"
     >
-      <p className="text-sm font-medium text-destructive">
+      <p className="text-sm font-semibold text-[var(--sem-danger)]">
         {"未显示："}
         {title}
       </p>
-      <p className="mt-1 text-sm text-foreground/80">{reason}</p>
+      <p className="mt-1 text-sm text-[var(--ink-2)]">{reason}</p>
     </div>
   );
 }

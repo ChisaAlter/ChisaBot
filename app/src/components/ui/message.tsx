@@ -5,12 +5,20 @@ import { cn } from "@/lib/utils";
 function Message({
   className,
   align = "start",
+  hasFooter,
+  bare,
   ...props
-}: React.ComponentProps<"div"> & { align?: "start" | "end" }) {
+}: React.ComponentProps<"div"> & {
+  align?: "start" | "end";
+  hasFooter?: boolean;
+  bare?: boolean;
+}) {
   return (
     <div
       data-slot="message"
       data-align={align}
+      data-has-footer={hasFooter ? "true" : undefined}
+      data-bare={bare ? "true" : undefined}
       className={cn(
         "group/message relative flex w-full min-w-0 gap-2 text-sm data-[align=end]:flex-row-reverse",
         className,
@@ -20,12 +28,17 @@ function Message({
   );
 }
 
-function MessageAvatar({ className, ...props }: React.ComponentProps<"div">) {
+function MessageAvatar({
+  className,
+  withFooterOffset,
+  ...props
+}: React.ComponentProps<"div"> & { withFooterOffset?: boolean }) {
   return (
     <div
       data-slot="message-avatar"
       className={cn(
-        "flex w-fit min-w-8 shrink-0 items-center justify-center self-end overflow-hidden rounded-full bg-muted [[data-slot=message]:has([data-slot=message-footer])_&]:-translate-y-8",
+        "flex w-fit min-w-8 shrink-0 items-center justify-center self-end overflow-hidden rounded-full bg-muted group-data-[has-footer=true]/message:-translate-y-8",
+        withFooterOffset && "-translate-y-8",
         className,
       )}
       {...props}
@@ -46,12 +59,17 @@ function MessageContent({ className, ...props }: React.ComponentProps<"div">) {
   );
 }
 
-function MessageHeader({ className, ...props }: React.ComponentProps<"div">) {
+function MessageHeader({
+  className,
+  flush,
+  ...props
+}: React.ComponentProps<"div"> & { flush?: boolean }) {
   return (
     <div
       data-slot="message-header"
       className={cn(
-        "flex max-w-full min-w-0 items-center px-3 text-xs font-medium text-muted-foreground [[data-slot=message]:has([data-variant=ghost])_&]:px-0",
+        "flex max-w-full min-w-0 items-center px-3 text-xs font-medium text-muted-foreground group-data-[bare=true]/message:px-0",
+        flush && "px-0",
         className,
       )}
       {...props}
@@ -59,12 +77,17 @@ function MessageHeader({ className, ...props }: React.ComponentProps<"div">) {
   );
 }
 
-function MessageFooter({ className, ...props }: React.ComponentProps<"div">) {
+function MessageFooter({
+  className,
+  flush,
+  ...props
+}: React.ComponentProps<"div"> & { flush?: boolean }) {
   return (
     <div
       data-slot="message-footer"
       className={cn(
-        "flex max-w-full min-w-0 items-center px-3 text-xs font-medium text-muted-foreground [[data-slot=message]:has([data-variant=ghost])_&]:px-0 group-data-[align=end]/message:justify-end",
+        "flex max-w-full min-w-0 items-center px-3 text-xs font-medium text-muted-foreground group-data-[bare=true]/message:px-0 group-data-[align=end]/message:justify-end",
+        flush && "px-0",
         className,
       )}
       {...props}
@@ -72,10 +95,4 @@ function MessageFooter({ className, ...props }: React.ComponentProps<"div">) {
   );
 }
 
-export {
-  Message,
-  MessageAvatar,
-  MessageContent,
-  MessageFooter,
-  MessageHeader,
-};
+export { Message, MessageAvatar, MessageContent, MessageFooter, MessageHeader };

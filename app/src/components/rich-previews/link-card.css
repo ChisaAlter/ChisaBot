@@ -44,6 +44,12 @@
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
 }
+.lc-card[data-surface="control"] {
+  --lc-radius: 16px;
+  border: 1px solid var(--control-border, var(--line));
+  background: var(--control-bg, var(--glass-bg-solid));
+  color: var(--ink-1, var(--text));
+}
 .lc-item > .lc-card {
   width: 100%;
   pointer-events: auto;
@@ -315,16 +321,17 @@ a.lc-card[href]:hover {
   transform: none;
   pointer-events: auto;
 }
-/* 叠放时不在主位的卡：按钮藏起来、点不到也 Tab 不到——除非它被长按点名（[data-reveal]）。 */
+/* 叠放时不在主位且未置顶的卡：按钮藏起来、点不到也 Tab 不到——除非它被悬停置顶（.is-front）或长按点名（[data-reveal]）。 */
 .lc-stack[data-deck]
-  .lc-item:not([data-primary]):not([data-reveal])
+  .lc-item:not([data-primary]):not([data-reveal]):not(.is-front)
   :is(.lc-go, .lc-followup) {
   visibility: hidden;
   pointer-events: none;
 }
 /* 只有真鼠标才靠悬停显示；任何输入里有触摸的设备不算数——触屏笔记本上悬停会误伤（同一下里冒出来接住点击）。 */
 @media (hover: hover) and (pointer: fine) {
-  .lc-item:hover :is(.lc-go, .lc-followup) {
+  .lc-item:hover :is(.lc-go, .lc-followup),
+  .lc-item.is-front :is(.lc-go, .lc-followup) {
     opacity: 1;
     transform: none;
     pointer-events: auto;
@@ -352,7 +359,10 @@ a.lc-card[href]:hover {
 .lc-stack {
   container-type: inline-size;
   width: 100%;
-  max-width: 100%;
+  max-width: min(100%, var(--chat-card-sub-w, 560px));
+}
+.rp-stack[data-align="end"] .lc-stack {
+  margin-left: auto;
 }
 .lc-stack[data-deck] {
   --lc-sides: calc(var(--lc-left, 1) + var(--lc-right, 1));
@@ -399,8 +409,161 @@ a.lc-card[href]:hover {
     )
     rotate(var(--lc-rot, 0deg)) scale(var(--lc-sc, 1));
 }
+/* 2–3 张链接卡画廊式叠放（GalleryDeck：默认居中主卡居上层，悬停/聚焦丝滑置顶，两侧顺势让位，0 !important / 0 filter） */
+.lc-stack[data-deck] > .lc-stack-track.gallery-deck.is-links {
+  --deck-overlap: -58px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  width: auto;
+  max-width: 100%;
+  min-height: 162px;
+  padding: 16px 8px 14px;
+  isolation: isolate;
+}
+.lc-stack[data-deck][data-align="end"] > .lc-stack-track.gallery-deck.is-links,
+.rp-stack[data-align="end"]
+  .lc-stack[data-deck]
+  > .lc-stack-track.gallery-deck.is-links {
+  justify-content: flex-end;
+  margin-left: auto;
+}
+.lc-stack[data-deck]
+  > .lc-stack-track.gallery-deck.is-links
+  .lc-item.gallery-deck-card {
+  grid-area: auto;
+  position: relative;
+  flex-shrink: 0;
+  width: min(214px, 58cqw);
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  border-radius: 16px;
+  overflow: visible;
+  pointer-events: auto;
+  transform-origin: center 70%;
+  transition:
+    transform 340ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 260ms ease;
+}
+.lc-stack[data-deck]
+  > .lc-stack-track.gallery-deck.is-links
+  .gallery-deck-card
+  + .gallery-deck-card {
+  margin-left: var(--deck-overlap);
+}
+.lc-stack[data-deck]
+  > .lc-stack-track.gallery-deck.is-links[data-count="2"]
+  .lc-item.gallery-deck-card[data-idx="0"] {
+  z-index: 2;
+  transform: translate3d(0, -2px, 0) rotate(-3deg) scale(0.99);
+}
+.lc-stack[data-deck]
+  > .lc-stack-track.gallery-deck.is-links[data-count="2"]
+  .lc-item.gallery-deck-card[data-idx="1"] {
+  z-index: 3;
+  transform: translate3d(0, -3px, 0) rotate(3deg) scale(1.01);
+}
+.lc-stack[data-deck]
+  > .lc-stack-track.gallery-deck.is-links[data-count="3"]
+  .lc-item.gallery-deck-card[data-idx="0"] {
+  z-index: 1;
+  transform: translate3d(6px, 6px, 0) rotate(-4.5deg) scale(0.95);
+  opacity: 0.94;
+}
+.lc-stack[data-deck]
+  > .lc-stack-track.gallery-deck.is-links[data-count="3"]
+  .lc-item.gallery-deck-card[data-idx="1"] {
+  z-index: 3;
+  transform: translate3d(0, -4px, 0) rotate(0deg) scale(1.02);
+}
+.lc-stack[data-deck]
+  > .lc-stack-track.gallery-deck.is-links[data-count="3"]
+  .lc-item.gallery-deck-card[data-idx="2"] {
+  z-index: 2;
+  transform: translate3d(-6px, 6px, 0) rotate(4.5deg) scale(0.95);
+  opacity: 0.94;
+}
+.lc-stack[data-deck]
+  > .lc-stack-track.gallery-deck.is-links[data-active]
+  .lc-item.gallery-deck-card.is-front {
+  z-index: 10;
+  transform: translate3d(0, -10px, 0) rotate(0deg) scale(1.06);
+  opacity: 1;
+}
+.lc-stack[data-deck]
+  > .lc-stack-track.gallery-deck.is-links[data-active]
+  .lc-item.gallery-deck-card.is-left {
+  z-index: 2;
+  transform: translate3d(-14px, 6px, 0) rotate(-5.5deg) scale(0.93);
+  opacity: 0.82;
+}
+.lc-stack[data-deck]
+  > .lc-stack-track.gallery-deck.is-links[data-active]
+  .lc-item.gallery-deck-card.is-left.is-far {
+  z-index: 1;
+  transform: translate3d(-22px, 10px, 0) rotate(-7deg) scale(0.9);
+  opacity: 0.72;
+}
+.lc-stack[data-deck]
+  > .lc-stack-track.gallery-deck.is-links[data-active]
+  .lc-item.gallery-deck-card.is-right {
+  z-index: 2;
+  transform: translate3d(14px, 6px, 0) rotate(5.5deg) scale(0.93);
+  opacity: 0.82;
+}
+.lc-stack[data-deck]
+  > .lc-stack-track.gallery-deck.is-links[data-active]
+  .lc-item.gallery-deck-card.is-right.is-far {
+  z-index: 1;
+  transform: translate3d(22px, 10px, 0) rotate(7deg) scale(0.9);
+  opacity: 0.72;
+}
 @container (max-width: 420px) {
+  .lc-stack[data-deck] > .lc-stack-track.gallery-deck.is-links {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    padding: 0;
+    min-height: 0;
+    width: 100%;
+    --deck-overlap: 0px;
+  }
+  .lc-stack[data-deck]
+    > .lc-stack-track.gallery-deck.is-links[data-count]
+    .lc-item.gallery-deck-card[data-idx],
+  .lc-stack[data-deck]
+    > .lc-stack-track.gallery-deck.is-links
+    .lc-item.gallery-deck-card,
+  .lc-stack[data-deck]
+    > .lc-stack-track.gallery-deck.is-links[data-active]
+    .lc-item.gallery-deck-card.is-front,
+  .lc-stack[data-deck]
+    > .lc-stack-track.gallery-deck.is-links[data-active]
+    .lc-item.gallery-deck-card.is-left,
+  .lc-stack[data-deck]
+    > .lc-stack-track.gallery-deck.is-links[data-active]
+    .lc-item.gallery-deck-card.is-left.is-far,
+  .lc-stack[data-deck]
+    > .lc-stack-track.gallery-deck.is-links[data-active]
+    .lc-item.gallery-deck-card.is-right,
+  .lc-stack[data-deck]
+    > .lc-stack-track.gallery-deck.is-links[data-active]
+    .lc-item.gallery-deck-card.is-right.is-far {
+    grid-area: auto;
+    width: 100%;
+    margin-left: 0;
+    transform: none;
+    opacity: 1;
+    z-index: auto;
+  }
   .lc-stack[data-deck] .lc-title {
+    height: auto;
+    max-height: 32px;
     font-size: 12.5px;
     line-height: 16px;
   }
@@ -413,6 +576,53 @@ a.lc-card[href]:hover {
   .lc-stack[data-deck] .lc-followup {
     display: none;
   }
+  .lc-stack[data-deck] .lc-item[data-reveal] .lc-followup {
+    display: inline-flex;
+    opacity: 1;
+    transform: none;
+    pointer-events: auto;
+    visibility: visible;
+  }
+}
+@media (max-width: 420px) {
+  .lc-stack[data-deck] > .lc-stack-track.gallery-deck.is-links {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    padding: 0;
+    min-height: 0;
+    width: 100%;
+    --deck-overlap: 0px;
+  }
+  .lc-stack[data-deck]
+    > .lc-stack-track.gallery-deck.is-links[data-count]
+    .lc-item.gallery-deck-card[data-idx],
+  .lc-stack[data-deck]
+    > .lc-stack-track.gallery-deck.is-links
+    .lc-item.gallery-deck-card,
+  .lc-stack[data-deck]
+    > .lc-stack-track.gallery-deck.is-links[data-active]
+    .lc-item.gallery-deck-card.is-front,
+  .lc-stack[data-deck]
+    > .lc-stack-track.gallery-deck.is-links[data-active]
+    .lc-item.gallery-deck-card.is-left,
+  .lc-stack[data-deck]
+    > .lc-stack-track.gallery-deck.is-links[data-active]
+    .lc-item.gallery-deck-card.is-left.is-far,
+  .lc-stack[data-deck]
+    > .lc-stack-track.gallery-deck.is-links[data-active]
+    .lc-item.gallery-deck-card.is-right,
+  .lc-stack[data-deck]
+    > .lc-stack-track.gallery-deck.is-links[data-active]
+    .lc-item.gallery-deck-card.is-right.is-far {
+    grid-area: auto;
+    width: 100%;
+    margin-left: 0;
+    transform: none;
+    opacity: 1;
+    z-index: auto;
+  }
 }
 @media (prefers-reduced-motion: no-preference) and (hover: hover) {
   .lc-item:not([data-stack-slot]):hover {
@@ -422,7 +632,23 @@ a.lc-card[href]:hover {
 @media (prefers-reduced-motion: reduce) {
   .lc-item,
   .lc-go,
-  .lc-followup {
+  .lc-followup,
+  .gallery-deck-card,
+  .gallery-card-caption {
     transition: none;
+  }
+  .gallery-deck[data-active] .gallery-deck-card.is-front,
+  .gallery-deck[data-active] .gallery-deck-card.is-left,
+  .gallery-deck[data-active] .gallery-deck-card.is-right,
+  .lc-stack[data-deck]
+    > .lc-stack-track.gallery-deck.is-links[data-active]
+    .lc-item.gallery-deck-card.is-front,
+  .lc-stack[data-deck]
+    > .lc-stack-track.gallery-deck.is-links[data-active]
+    .lc-item.gallery-deck-card.is-left,
+  .lc-stack[data-deck]
+    > .lc-stack-track.gallery-deck.is-links[data-active]
+    .lc-item.gallery-deck-card.is-right {
+    transform: none;
   }
 }

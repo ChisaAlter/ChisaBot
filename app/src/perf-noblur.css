@@ -96,12 +96,24 @@
       .to-card,
       .hr-card,
       .rs-capsule,
-      .chat-thinking
+      .chat-thinking,
+      .rp-media-card,
+      .parallel-task-strip
     ) {
     --surface-bg: var(--surface-bg-solid);
     --surface-border: var(--line-strong);
     --surface-highlight: none;
     background: var(--surface-bg-solid);
+  }
+
+  /* 已决定 ConfirmCard 走更轻退后的 inset 实底，避免与待确认高权重卡片同级 */
+  html:not(#chisabot-no-blur) .cf-card:not([data-state="pending"]) {
+    --surface-bg: var(--surface-solid-inset);
+    --surface-bg-solid: var(--surface-solid-inset);
+    --surface-border: var(--line);
+    --surface-highlight: none;
+    background: var(--surface-solid-inset);
+    box-shadow: none;
   }
 
   /* v9.3 液态玻璃原语与组件实底降级：统一消费可继承的 --lg-solid-bg，绝不回落至非继承 --surface-bg-solid 初值 */
@@ -120,7 +132,6 @@
       .glass-composer,
       .page-rows,
       .sg-card,
-      .page-card,
       .side-search,
       .glass-seg,
       .computer-bot-pill,
@@ -133,7 +144,7 @@
     background: var(--lg-solid-bg);
   }
 
-  /* bare 表面与透明灯箱、PC 窗口按钮组保持无底透明 */
+  /* bare 表面、连体舞台文档流与透明灯箱/PC 窗口按钮组保持无底透明（根治天空/壁纸+实色/性能直角灰块） */
   html:not(#chisabot-no-blur)
     :is(
       [data-surface="bare"],
@@ -141,12 +152,8 @@
       .chat-bubble-bare > [data-slot="bubble-content"],
       [data-slot="dialog-content"].bg-transparent,
       .chat-work-card.chat-work-done
-    ) {
-    --surface-bg: transparent;
-    --surface-border: transparent;
-    background: transparent;
-  }
-
+    ),
+  html:not(#chisabot-no-blur) .a-monolith .glass-main .chat-doc-flow > [data-slot="bubble-content"],
   html[data-canvas="pure"]:not(#chisabot-no-blur) .glass-main .chat-doc-flow > [data-slot="bubble-content"] {
     --surface-bg: transparent;
     --surface-border: transparent;
@@ -199,10 +206,13 @@
     display: none;
   }
 
-  /* 关掉普通 filter: blur(...) */
-  html:not(#chisabot-no-blur) :is(.rp-link, .rp-pile-card)[data-dimmed] {
+  /* 关掉普通 filter: blur(...)，并保持高对比可辨识透明度 */
+  html:not(#chisabot-no-blur) .rp-pile-card[data-dimmed],
+  html:not(#chisabot-no-blur)
+    .gallery-deck[data-active]
+    .gallery-deck-card:is(.is-left, .is-right) {
     filter: none;
-    opacity: 0.36;
+    opacity: 0.78;
   }
   html:not(#chisabot-no-blur) .agent-orb-glow {
     filter: none;
@@ -297,12 +307,25 @@ html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
     .to-card,
     .hr-card,
     .rs-capsule,
-    .chat-thinking
+    .chat-thinking,
+    .rp-media-card,
+    .parallel-task-strip
   ) {
   --surface-bg: var(--surface-bg-solid);
   --surface-border: var(--line-strong);
   --surface-highlight: none;
   background: var(--surface-bg-solid);
+}
+
+/* 已决定 ConfirmCard 走更轻退后的 inset 实底 */
+html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
+  .cf-card:not([data-state="pending"]) {
+  --surface-bg: var(--surface-solid-inset);
+  --surface-bg-solid: var(--surface-solid-inset);
+  --surface-border: var(--line);
+  --surface-highlight: none;
+  background: var(--surface-solid-inset);
+  box-shadow: none;
 }
 
 /* v9.3 液态玻璃原语与组件实底降级：统一消费可继承的 --lg-solid-bg，全 6 主题浅/深零串色 */
@@ -321,7 +344,6 @@ html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
     .glass-composer,
     .page-rows,
     .sg-card,
-    .page-card,
     .side-search,
     .glass-seg,
     .computer-bot-pill,
@@ -341,12 +363,8 @@ html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
     .chat-bubble-bare > [data-slot="bubble-content"],
     [data-slot="dialog-content"].bg-transparent,
     .chat-work-card.chat-work-done
-  ) {
-  --surface-bg: transparent;
-  --surface-border: transparent;
-  background: transparent;
-}
-
+  ),
+html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur) .a-monolith .glass-main .chat-doc-flow > [data-slot="bubble-content"],
 html[data-canvas="pure"]:not(#chisabot-no-blur) .glass-main .chat-doc-flow > [data-slot="bubble-content"] {
   --surface-bg: transparent;
   --surface-border: transparent;
@@ -406,11 +424,13 @@ html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
   display: none;
 }
 
-/* 性能模式下额外停用普通 filter: blur(...)，释放光栅开销（实色材质下允许壁纸保持用户自选模糊） */
+/* 性能模式下额外停用普通 filter: blur(...) 与骨架/运行态无限动画，释放光栅开销 */
+html[data-perf="on"]:not(#chisabot-no-blur) .rp-pile-card[data-dimmed],
 html[data-perf="on"]:not(#chisabot-no-blur)
-  :is(.rp-link, .rp-pile-card)[data-dimmed] {
+  .gallery-deck[data-active]
+  .gallery-deck-card:is(.is-left, .is-right) {
   filter: none;
-  opacity: 0.36;
+  opacity: 0.78;
 }
 html[data-perf="on"]:not(#chisabot-no-blur) .agent-orb-glow {
   filter: none;
@@ -428,6 +448,10 @@ html[data-perf="on"]:not(#chisabot-no-blur)
     .rp-pile-media[data-load-state="loading"],
     .jr-image-frame[data-load-state="loading"],
     .rp-sent-thumb[data-load-state="loading"]
-  )::after {
+  )::after,
+html[data-perf="on"]:not(#chisabot-no-blur) .cf-image-pending::before,
+html[data-perf="on"]:not(#chisabot-no-blur) .lc-skel,
+html[data-perf="on"]:not(#chisabot-no-blur) .worker-icon.is-running svg,
+html[data-perf="on"]:not(#chisabot-no-blur) .triage-dot.is-pulsing {
   animation: none;
 }

@@ -2,6 +2,7 @@ import {
   IconBrandGithub,
   IconCalendarEvent,
   IconChevronDown,
+  IconChevronUp,
   IconCode,
   IconEye,
   IconMail,
@@ -15,6 +16,10 @@ import { useQuery } from "@tanstack/react-query";
 import DOMPurify from "dompurify";
 import { motion } from "motion/react";
 import {
+  Children,
+  type ComponentProps,
+  type ComponentType,
+  isValidElement,
   memo,
   type ReactNode,
   useLayoutEffect,
@@ -22,6 +27,11 @@ import {
   useRef,
   useState,
 } from "react";
+import {
+  InteractionBlockRenderer,
+  registerInteractionRenderer,
+} from "@/components/chat/interaction-registry";
+import { ReplyQuote } from "@/components/chat/reply-quote";
 import { SmoothStreamdown } from "@/components/chat/smooth-markdown";
 import { useDisplayText } from "@/components/rich-previews/display-text";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
@@ -35,6 +45,7 @@ import {
 import { lazyDialog } from "@/components/ui/lazy-dialog";
 import { lazyPart } from "@/components/ui/lazy-part";
 import { ContentEnter } from "@/components/ui/motion-primitives";
+import { useExternalConnection } from "@/hooks";
 import {
   foldLongMessage,
   LONG_MESSAGE_FOLD_THRESHOLD,
@@ -49,13 +60,16 @@ import {
 import {
   EASE_OUT,
   ENTRANCE_SECONDS,
-  smoothScrollIntoView,
   useSharedReducedMotion,
 } from "@/lib/motion";
 import {
   type BubbleSegment,
   splitBubbles,
 } from "../../../../shared/chat-bubbles";
+import {
+  type InteractionBlockSpec,
+  isInteractionBlockSpec,
+} from "../../../../shared/interaction-protocol";
 import { renderMermaidToSvg } from "../../../../shared/mermaid-lite";
 
 const LazyDiagramZoom = lazyPart(() =>
@@ -97,6 +111,183 @@ const ARRIVE_ZERO_TRANSITION = {
   ease: EASE_OUT,
 } as const;
 
+export const CONTENT_INTERACTION_TYPES = {
+  draft: "content.draft",
+  doc: "content.doc",
+  brief: "content.brief",
+  artifact: "content.artifact",
+  statusGroup: "content.status-group",
+} as const;
+
+type HastNodeLike = {
+  type?: string;
+  tagName?: string;
+  value?: string;
+  children?: HastNodeLike[];
+};
+
+/**
+ * 判定 Markdown 段落是否为独占粗体小节头（例如 `<p><strong>小节</strong></p>`）：
+ * 在渲染层打标 `data-prose-lead="true"`，触发 `chat-prose.css` 18px/6px 上疏下密节奏（零 `:has()`）。
+ */
+export function isStandaloneBoldParagraph(
+  children: ReactNode,
+  node?: HastNodeLike,
+): boolean {
+  if (Array.isArray(node?.children) && node.children.length > 0) {
+    const meaningful = node.children.filter(
+      (child) =>
+        !(child.type === "text" && (child.value ?? "").trim().length === 0),
+    );
+    if (meaningful.length === 1) {
+      const only = meaningful[0];
+      return only?.type === "element" && only.tagName === "strong";
+    }
+    return false;
+  }
+  const items = Children.toArray(children).filter(
+    (child) => !(typeof child === "string" && child.trim().length === 0),
+  );
+  if (items.length !== 1) return false;
+  const only = items[0];
+  if (!isValidElement(only)) return false;
+  if (only.type === "strong") return true;
+  const props = only.props as Record<string, unknown> | null | undefined;
+  return props?.["data-streamdown"] === "strong";
+}
+
+type ParagraphProps = ComponentProps<"p"> & {
+  node?: HastNodeLike;
+  "data-prose-lead"?: string;
+};
+
+function ProseParagraph({ children, node, ...rest }: ParagraphProps) {
+  const isLead = isStandaloneBoldParagraph(children, node);
+  return (
+    <p {...rest} data-prose-lead={isLead ? "true" : undefined}>
+      {children}
+    </p>
+  );
+}
+
+function withProseLeadComponent(
+  components: Record<string, unknown>,
+): Record<string, unknown> {
+  const existingP = components.p as ComponentType<ParagraphProps> | undefined;
+  if (!existingP) {
+    return { ...components, p: ProseParagraph };
+  }
+  const WrappedP = ({ children, node, ...rest }: ParagraphProps) => {
+    const isLead = isStandaloneBoldParagraph(children, node);
+    const Existing = existingP;
+    return (
+      <Existing
+        {...rest}
+        data-prose-lead={isLead ? "true" : undefined}
+        node={node}
+      >
+        {children}
+      </Existing>
+    );
+  };
+  return { ...components, p: WrappedP };
+}
+
+const INTERACTION_FENCE_OPEN = /^\s{0,3}(```+|~~~+)\s*interaction\b[^\n]*$/i;
+
+/**
+ * 解析并校验 ```interaction JSON 围栏，返回通过 `isInteractionBlockSpec` 校验的版本化信封。
+ * 流式未闭合或 JSON 非法时安全返回 null，避免误报或白屏。
+ */
+export function parseInteractionBlockFence(
+  rawText: string,
+): InteractionBlockSpec | null {
+  const trimmed = rawText.trim();
+  const lines = trimmed.replace(/\r\n?/g, "\n").split("\n");
+  if (lines.length < 3) return null;
+  const openMatch = INTERACTION_FENCE_OPEN.exec(lines[0] ?? "");
+  if (!openMatch?.[1]) return null;
+  const marker = openMatch[1];
+  const closeLine = (lines[lines.length - 1] ?? "").trim();
+  const closed =
+    closeLine.length >= marker.length &&
+    closeLine.startsWith(marker[0]?.repeat(3) ?? "```") &&
+    closeLine.replace(/[`~]/g, "") === "";
+  if (!closed) return null;
+  const body = lines.slice(1, -1).join("\n").trim();
+  if (!body) return null;
+  try {
+    const parsed: unknown = JSON.parse(body);
+    return isInteractionBlockSpec(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 将普通 Markdown 文本段内嵌的 ```interaction JSON 围栏拆为独立 `code` 段，
+ * 使版本化 `InteractionBlockSpec`（含声明式 `LearnedCardTemplate` 与未来未知版本降级卡）
+ * 在真实对话生产流中直接进入 `InteractionBlockRenderer`。
+ */
+function splitInteractionFences(
+  segments: readonly BubbleSegment[],
+): BubbleSegment[] {
+  const out: BubbleSegment[] = [];
+  for (const seg of segments) {
+    if (seg.kind !== "text" || !/(?:```+|~~~+)\s*interaction\b/i.test(seg.text)) {
+      out.push(seg);
+      continue;
+    }
+    const lines = seg.text.replace(/\r\n?/g, "\n").split("\n");
+    let proseBuf: string[] = [];
+    let quotePending = seg.quote;
+    const flushProse = () => {
+      const joined = proseBuf.join("\n").trim();
+      proseBuf = [];
+      if (!joined) return;
+      out.push({
+        kind: "text",
+        text: joined,
+        ...(quotePending ? { quote: quotePending } : {}),
+        wide: true,
+      });
+      quotePending = undefined;
+    };
+    for (let i = 0; i < lines.length; i += 1) {
+      const line = lines[i] ?? "";
+      const openMatch = INTERACTION_FENCE_OPEN.exec(line);
+      if (!openMatch?.[1]) {
+        proseBuf.push(line);
+        continue;
+      }
+      flushProse();
+      const marker = openMatch[1];
+      const fenceLines: string[] = [line];
+      for (i = i + 1; i < lines.length; i += 1) {
+        const inner = lines[i] ?? "";
+        fenceLines.push(inner);
+        const close = inner.trim();
+        if (
+          close.length >= marker.length &&
+          close.startsWith(marker[0]?.repeat(3) ?? "```") &&
+          close.replace(/[`~]/g, "") === ""
+        ) {
+          break;
+        }
+      }
+      out.push({
+        kind: "code",
+        text: fenceLines.join("\n"),
+        ...(quotePending ? { quote: quotePending } : {}),
+        wide: true,
+      });
+      quotePending = undefined;
+    }
+    flushProse();
+  }
+  return out;
+}
+
 export const BotBubbles = memo(function BotBubbles({
   text,
   components = EMPTY_COMPONENTS,
@@ -107,6 +298,7 @@ export const BotBubbles = memo(function BotBubbles({
   replyTo,
   replyToId,
   replyToText,
+  interactionBlocks,
 }: {
   text: string;
   components?: Record<string, unknown>;
@@ -119,6 +311,8 @@ export const BotBubbles = memo(function BotBubbles({
   replyTo?: ReplyTarget | undefined;
   replyToId?: string | undefined;
   replyToText?: string | undefined;
+  /** 服务端结构化下发的版本化交互区块信封列表（经 `isInteractionBlockSpec` 校验后直接交 `InteractionBlockRenderer`）。 */
+  interactionBlocks?: readonly unknown[] | undefined;
 }) {
   const effectiveReplyText = replyToText ?? replyTo?.text;
   const effectiveReplyId = replyToId ?? replyTo?.id;
@@ -126,45 +320,63 @@ export const BotBubbles = memo(function BotBubbles({
   const streamedRef = useRef(Boolean(streaming));
   if (streaming) streamedRef.current = true;
   const [expanded, setExpanded] = useState(false);
-  const foldState = useMemo(
+  const baseFoldState = useMemo(
     () =>
       !streaming &&
       !streamedRef.current &&
-      !expanded &&
       display.length > LONG_MESSAGE_FOLD_THRESHOLD
         ? foldLongMessage(display)
         : null,
-    [display, expanded, streaming],
+    [display, streaming],
   );
+  const foldState = !expanded ? baseFoldState : null;
   const sourceDisplay = foldState ? foldState.preview : display;
   const normalizedDisplay = useMemo(
     () => normalizeDirectiveCards(sourceDisplay),
     [sourceDisplay],
   );
   const segments = useMemo(
-    () => splitBubbles(normalizedDisplay),
+    () => splitInteractionFences(splitBubbles(normalizedDisplay)),
     [normalizedDisplay],
   );
+  const validatedBlocks = useMemo<InteractionBlockSpec[]>(() => {
+    if (!interactionBlocks || interactionBlocks.length === 0) return [];
+    return interactionBlocks.filter(isInteractionBlockSpec);
+  }, [interactionBlocks]);
   const hasExplicitQuote = useMemo(
     () => segments.some((s) => Boolean(s.quote)),
     [segments],
+  );
+  const proseComponents = useMemo(
+    () => withProseLeadComponent(components),
+    [components],
   );
   // 第一次渲染时已经在的气泡排队淡入；之后流式新增的不排队。
   const initial = useRef<number | null>(null);
   if (initial.current === null) initial.current = segments.length;
   const reduce = useSharedReducedMotion();
-  if (segments.length === 0) {
+  if (segments.length === 0 && validatedBlocks.length === 0) {
     return effectiveReplyText ? (
       <div className="chat-bubbles" data-cb-turn={tone}>
         <ReplyQuote
+          allowTextFallback={!effectiveReplyId}
+          excerpt={effectiveReplyText}
+          label="回复"
           targetMessageId={effectiveReplyId}
-          text={effectiveReplyText}
         />
       </div>
     ) : null;
   }
   return (
     <div className="chat-bubbles" data-cb-turn={tone}>
+      {segments.length === 0 && effectiveReplyText ? (
+        <ReplyQuote
+          allowTextFallback={!effectiveReplyId}
+          excerpt={effectiveReplyText}
+          label="回复"
+          targetMessageId={effectiveReplyId}
+        />
+      ) : null}
       {segments.map((seg, i) => {
         const effectiveQuote =
           seg.quote ??
@@ -177,13 +389,14 @@ export const BotBubbles = memo(function BotBubbles({
         return (
           <SegmentRow
             animateEntrance={Boolean(animate) && i > 0}
-            components={components}
+            components={proseComponents}
             // 段落的序号就是它的身份：流式时只会在末尾追加，前面的段不会换位置。
             // biome-ignore lint/suspicious/noArrayIndexKey: 流式分段只在末尾追加，前序段落位置不变且没有独立 id
             key={i}
             kind={seg.kind}
             quote={effectiveQuote}
             reduce={Boolean(reduce)}
+            segmentIndex={i}
             streaming={
               streaming === undefined
                 ? undefined
@@ -197,16 +410,44 @@ export const BotBubbles = memo(function BotBubbles({
           />
         );
       })}
-      {foldState?.folded && (
-        <button
-          className="mt-1 inline-flex w-fit items-center gap-1 rounded-full border border-border/60 bg-background/70 px-3 py-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
-          data-testid="expand-long-message"
-          onClick={() => setExpanded(true)}
-          type="button"
+      {validatedBlocks.map((block) => (
+        <div
+          className="chat-bubble-arrive"
+          data-slot="bubble-arriving"
+          key={block.id}
         >
-          {`展开完整内容（剩余 ${foldState.hiddenChars.toLocaleString("zh-CN")} 字）`}
-        </button>
-      )}
+          <InteractionBlockRenderer block={block} />
+        </div>
+      ))}
+      {baseFoldState?.folded ? (
+        expanded ? (
+          <button
+            aria-expanded="true"
+            className="lg-btn sm mt-1 w-fit"
+            data-surface="control"
+            data-testid="collapse-long-message"
+            onClick={() => setExpanded(false)}
+            type="button"
+          >
+            <IconChevronUp aria-hidden="true" className="size-3.5" />
+            <span>{"收起长消息"}</span>
+          </button>
+        ) : (
+          <button
+            aria-expanded="false"
+            className="lg-btn sm mt-1 w-fit"
+            data-surface="control"
+            data-testid="expand-long-message"
+            onClick={() => setExpanded(true)}
+            type="button"
+          >
+            <IconChevronDown aria-hidden="true" className="size-3.5" />
+            <span>
+              {`展开完整内容（剩余 ${baseFoldState.hiddenChars.toLocaleString("zh-CN")} 字）`}
+            </span>
+          </button>
+        )
+      ) : null}
     </div>
   );
 });
@@ -608,7 +849,7 @@ export function HarkActionPill({
   const icon = isGithub ? (
     <IconBrandGithub
       aria-hidden="true"
-      className="size-4 shrink-0 text-[#14171f]"
+      className="size-4 shrink-0 text-[var(--ink-1)]"
     />
   ) : isGoogle ? (
     <svg aria-hidden="true" className="size-4 shrink-0" viewBox="0 0 24 24">
@@ -632,22 +873,27 @@ export function HarkActionPill({
   ) : isCalendar ? (
     <IconCalendarEvent
       aria-hidden="true"
-      className="size-4 shrink-0 text-[var(--pal-accent,#2563eb)]"
+      className="size-4 shrink-0 text-[var(--accent-ink)]"
     />
   ) : isMail ? (
     <IconMail
       aria-hidden="true"
-      className="size-4 shrink-0 text-[var(--pal-accent,#2563eb)]"
+      className="size-4 shrink-0 text-[var(--accent-ink)]"
     />
   ) : (
     <IconSparkles
       aria-hidden="true"
-      className="size-4 shrink-0 text-[#14171f]"
+      className="size-4 shrink-0 text-[var(--accent-ink)]"
     />
   );
   if (isGithub) return <GithubConnectPill icon={icon} label={label} />;
   return (
-    <a className="hark-action-pill" data-testid="hark-action-pill" href={href}>
+    <a
+      className="hark-action-pill"
+      data-surface="control"
+      data-testid="hark-action-pill"
+      href={href}
+    >
       {icon}
       <span>{label}</span>
     </a>
@@ -670,6 +916,7 @@ function GithubConnectPill({
     <>
       <button
         className="hark-action-pill"
+        data-surface="control"
         data-testid="hark-action-pill"
         onClick={() => {
           openedWhileConnectedRef.current = connection.data?.status === "ok";
@@ -706,6 +953,7 @@ const SegmentRow = memo(function SegmentRow({
   animateEntrance: boolean;
   reduce: boolean;
   transitionDelay: number;
+  segmentIndex: number;
   kind: BubbleSegment["kind"];
   text: string;
   title?: string | undefined;
@@ -751,6 +999,7 @@ const SegmentRow = memo(function SegmentRow({
 });
 
 const Segment = memo(function Segment({
+  segmentIndex,
   kind,
   text,
   title,
@@ -760,6 +1009,7 @@ const Segment = memo(function Segment({
   targetMessageId,
   streaming,
 }: {
+  segmentIndex: number;
   kind: BubbleSegment["kind"];
   text: string;
   title?: string | undefined;
@@ -769,52 +1019,121 @@ const Segment = memo(function Segment({
   targetMessageId?: string | undefined;
   streaming?: boolean | undefined;
 }) {
-  const quoteNode = quote ? (
-    <ReplyQuote targetMessageId={targetMessageId} text={quote} />
-  ) : null;
-  if (kind === "draft") {
-    return (
-      <>
-        {quoteNode}
-        <DraftCard text={text} title={title} />
-      </>
-    );
-  }
-  if (kind === "doc") {
-    return (
-      <>
-        {quoteNode}
-        <DocCard components={components} text={text} title={title} />
-      </>
-    );
-  }
-  if (kind === "brief") {
-    return (
-      <>
-        {quoteNode}
-        <BriefCard components={components} text={text} title={title} />
-      </>
-    );
-  }
-  if (kind === "code") {
-    const statusCards = parseStatusCardsFence(text);
+  const explicitInteractionBlock = useMemo<InteractionBlockSpec | null>(
+    () => (kind === "code" ? parseInteractionBlockFence(text) : null),
+    [kind, text],
+  );
+  const statusCards = useMemo(
+    () =>
+      kind === "code" && !explicitInteractionBlock
+        ? parseStatusCardsFence(text)
+        : null,
+    [explicitInteractionBlock, kind, text],
+  );
+  const artifact = useMemo(
+    () =>
+      kind === "code" && !explicitInteractionBlock && !statusCards
+        ? parseArtifactFence(text)
+        : null,
+    [explicitInteractionBlock, kind, statusCards, text],
+  );
+  const interactionBlock = useMemo<InteractionBlockSpec | null>(() => {
+    if (explicitInteractionBlock) return explicitInteractionBlock;
+    const lifecycle = streaming ? "streaming" : "settled";
+    const idPrefix = `seg:${segmentIndex}:${kind}`;
+    if (kind === "draft") {
+      return {
+        id: `${idPrefix}:${title ?? ""}`,
+        type: CONTENT_INTERACTION_TYPES.draft,
+        schemaVersion: 1,
+        family: "content",
+        widthTier: "sub",
+        surface: "bubble",
+        lifecycle,
+        origin: "builtin",
+        payload: { text, title },
+      };
+    }
+    if (kind === "doc") {
+      return {
+        id: `${idPrefix}:${title ?? ""}`,
+        type: CONTENT_INTERACTION_TYPES.doc,
+        schemaVersion: 1,
+        family: "content",
+        widthTier: "sub",
+        surface: "bubble",
+        lifecycle,
+        origin: "builtin",
+        payload: { text, title, components },
+      };
+    }
+    if (kind === "brief") {
+      return {
+        id: `${idPrefix}:${title ?? ""}`,
+        type: CONTENT_INTERACTION_TYPES.brief,
+        schemaVersion: 1,
+        family: "content",
+        widthTier: "sub",
+        surface: "bubble",
+        lifecycle,
+        origin: "builtin",
+        payload: { text, title, components },
+      };
+    }
     if (statusCards) {
-      return (
-        <>
-          {quoteNode}
-          <StatusCardGroup cards={statusCards} components={components} />
-        </>
-      );
+      return {
+        id: `${idPrefix}:status`,
+        type: CONTENT_INTERACTION_TYPES.statusGroup,
+        schemaVersion: 1,
+        family: "content",
+        widthTier: statusCards.length > 1 ? "full" : "sub",
+        surface: "bubble",
+        lifecycle,
+        origin: "builtin",
+        payload: { cards: statusCards, components },
+      };
     }
-    const artifact = parseArtifactFence(text);
     if (artifact) {
-      return (
-        <>
-          {quoteNode}
-          <ArtifactCard artifact={artifact} components={components} />
-        </>
-      );
+      return {
+        id: `${idPrefix}:artifact:${artifact.lang}`,
+        type: CONTENT_INTERACTION_TYPES.artifact,
+        schemaVersion: 1,
+        family: "content",
+        widthTier: "full",
+        surface: "bubble",
+        lifecycle,
+        origin: "builtin",
+        payload: { artifact, components },
+      };
     }
+    return null;
+  }, [
+    artifact,
+    components,
+    explicitInteractionBlock,
+    kind,
+    segmentIndex,
+    statusCards,
+    streaming,
+    text,
+    title,
+  ]);
+
+  const quoteNode = quote ? (
+    <ReplyQuote
+      allowTextFallback={!targetMessageId}
+      excerpt={quote}
+      label="回复"
+      targetMessageId={targetMessageId}
+    />
+  ) : null;
+  if (interactionBlock) {
+    return (
+      <>
+        {quoteNode}
+        <InteractionBlockRenderer block={interactionBlock} />
+      </>
+    );
   }
   if (kind === "text") {
     const actionPill = parseActionPillSegment(text);
@@ -848,120 +1167,6 @@ const Segment = memo(function Segment({
     </>
   );
 });
-
-function flashMessageElement(el: HTMLElement) {
-  const bubble =
-    el.querySelector<HTMLElement>(
-      '[data-slot="bubble"], .chat-doc-card, .chat-brief-card, .chat-artifact-card',
-    ) ?? el;
-  smoothScrollIntoView(el, { block: "center" });
-  bubble.classList.remove("message-flash");
-  void bubble.offsetWidth;
-  bubble.classList.add("message-flash");
-  window.setTimeout(() => {
-    bubble.classList.remove("message-flash");
-  }, 2200);
-}
-
-function scrollToQuotedMessage(
-  text: string,
-  targetMessageId?: string,
-  selfRow?: HTMLElement | null,
-) {
-  if (typeof document === "undefined") return;
-  const rawNeedle = text.replace(/^\[[^\]]+\]\s*/, "").trim();
-  const needle = rawNeedle || text.trim();
-  // 1. 先按精确文本找对话流里的原消息（支持跳到用户原话或机器人回复/卡片）。
-  if (needle) {
-    const rows = Array.from(
-      document.querySelectorAll<HTMLElement>(
-        '[data-testid="chat-transcript"] [data-message-id]',
-      ),
-    ).reverse();
-    // 优先搜索用户消息，再兜底搜索任意其他消息行
-    const userRows = rows.filter(
-      (r) =>
-        r !== selfRow &&
-        r.querySelector('[data-slot="message"][data-align="end"]'),
-    );
-    const otherRows = rows.filter(
-      (r) =>
-        r !== selfRow &&
-        !r.querySelector('[data-slot="message"][data-align="end"]'),
-    );
-    for (const row of [...userRows, ...otherRows]) {
-      const content = row.textContent?.replace(/\s+/g, " ").trim() ?? "";
-      if (content && (content.includes(needle) || needle.includes(content))) {
-        flashMessageElement(row);
-        return;
-      }
-    }
-  }
-  // 2. 兜底跳到本轮关联的消息 id。
-  if (targetMessageId) {
-    const escaped =
-      typeof CSS !== "undefined" && CSS.escape
-        ? CSS.escape(targetMessageId)
-        : targetMessageId;
-    const byId = document.querySelector<HTMLElement>(
-      `[data-message-id="${escaped}"]`,
-    );
-    if (byId) {
-      flashMessageElement(byId);
-    }
-  }
-}
-
-/**
- * 回复引用（Hark 风格）：在气泡外上方画左弯折线 `╭─` + 独立深色/毛玻璃小胶囊，
- * 点击可平滑滚回对应的原话并高亮闪烁。
- */
-export function ReplyQuote({
-  text,
-  targetMessageId,
-  align = "start",
-}: {
-  text: string;
-  targetMessageId?: string | undefined;
-  align?: "start" | "end" | undefined;
-}) {
-  return (
-    <button
-      aria-label={`回应：${text}`}
-      className={
-        align === "end" ? "chat-reply-quote self-end" : "chat-reply-quote"
-      }
-      data-align={align}
-      data-slot="reply-quote"
-      data-testid="chat-reply-quote"
-      onClick={(e) => {
-        const selfRow = (e.currentTarget as HTMLElement).closest<HTMLElement>(
-          "[data-message-id]",
-        );
-        scrollToQuotedMessage(text, targetMessageId, selfRow);
-      }}
-      title={`点击定位原消息：${text}`}
-      type="button"
-    >
-      <svg
-        aria-hidden="true"
-        className="chat-reply-elbow"
-        fill="none"
-        viewBox="0 0 22 18"
-      >
-        <path
-          d="M5 17V9.5C5 6.462 7.462 4 10.5 4H20"
-          stroke="currentColor"
-          strokeLinecap="round"
-          strokeWidth="1.75"
-        />
-      </svg>
-      <span className="chat-reply-pill">
-        <span className="chat-reply-text truncate">{text}</span>
-      </span>
-    </button>
-  );
-}
 
 /** 文档卡「展开全文 / 阅读全文」的图标：卡片每个 token 重渲，图标元素不变（P2-1）。 */
 const DOC_MORE_TALL_ICON = (
@@ -1010,7 +1215,7 @@ function CardFollowupButtonImpl({
   );
 }
 
-/** 草稿卡：要用户发出去的文字（微信、邮件、短信），一键复制；标题可选。 */
+/** 草稿卡：要用户发出去的文字（微信、邮件、短信），一键复制；标题可选（560px 摘要档单层 16px）。 */
 export function DraftCard({
   text,
   title,
@@ -1025,6 +1230,7 @@ export function DraftCard({
       className="chat-draft-card"
       data-surface="bubble"
       data-testid="chat-draft-card"
+      data-width-tier="sub"
     >
       <header className="chat-draft-head">
         <IconPencil aria-hidden="true" className="size-3.5 shrink-0" />
@@ -1107,12 +1313,12 @@ export function DocCard({
   const heading = title || "文档";
   return (
     <>
-      {/* biome-ignore lint/a11y/useKeyWithClickEvents: 卡片内含显式 button 供键盘聚焦打开弹窗 */}
       <section
         aria-label={title ? `文档：${title}` : "文档"}
-        className="chat-draft-card chat-doc-card"
+        className="chat-doc-card"
         data-surface="bubble"
         data-testid="chat-doc-card"
+        data-width-tier="sub"
         onClick={(event) => {
           const sel =
             typeof window !== "undefined" ? window.getSelection() : null;
@@ -1121,12 +1327,21 @@ export function DocCard({
             return;
           setOpen(true);
         }}
+        onKeyDown={(event) => {
+          if (event.key !== "Enter" && event.key !== " ") return;
+          if ((event.target as HTMLElement | null)?.closest("a, button"))
+            return;
+          event.preventDefault();
+          setOpen(true);
+        }}
+        // biome-ignore lint/a11y/noNoninteractiveTabindex: 文档卡整体支持键盘聚焦后回车/空格打开阅读弹窗
+        tabIndex={0}
       >
         <header className="chat-doc-head">
           <div className="chat-doc-head-main">
             <span className="chat-doc-title">{heading}</span>
           </div>
-          <div className="chat-doc-head-actions">
+          <div className="chat-doc-head-actions shrink-0">
             <CardFollowupButton
               snippet={text}
               source={`文档 · ${heading}`}
@@ -1142,11 +1357,19 @@ export function DocCard({
             </CopyButton>
           </div>
         </header>
-        <div className="chat-doc-inset">
+        <div className="chat-doc-inset" data-surface="inset">
           <div
             className="chat-doc-body"
-            data-collapsed={tall || undefined}
-            style={{ maxHeight: DOC_COLLAPSED_PX }}
+            data-collapsed={tall ? "true" : "false"}
+            style={
+              tall
+                ? { maxHeight: DOC_COLLAPSED_PX }
+                : {
+                    maxHeight: DOC_COLLAPSED_PX,
+                    maskImage: "none",
+                    WebkitMaskImage: "none",
+                  }
+            }
           >
             <div className="chat-doc-inner" ref={inner}>
               <SmoothStreamdown components={components as never}>
@@ -1229,25 +1452,112 @@ export function DocCard({
   );
 }
 
-function buildHtmlSandboxDoc(code: string): string {
-  if (/<html[\s>]/i.test(code)) return code;
+export type HtmlSandboxTheme = {
+  isDark: boolean;
+  stageBg: string;
+  ink1: string;
+  ink2: string;
+  ink3: string;
+  line: string;
+  insetBg: string;
+  accent: string;
+};
+
+const LIGHT_SANDBOX_THEME: HtmlSandboxTheme = {
+  isDark: false,
+  stageBg: "#ffffff",
+  ink1: "#0b1220",
+  ink2: "#172234",
+  ink3: "#253348",
+  line: "rgba(15, 23, 42, 0.1)",
+  insetBg: "#f4f5f7",
+  accent: "#2563eb",
+};
+
+const DARK_SANDBOX_THEME: HtmlSandboxTheme = {
+  isDark: true,
+  stageBg: "#111a2e",
+  ink1: "#f8fafc",
+  ink2: "#eaf0f8",
+  ink3: "#d8e2f0",
+  line: "rgba(248, 250, 252, 0.1)",
+  insetBg: "#1d2b45",
+  accent: "#74aeff",
+};
+
+function readHostSandboxTheme(): HtmlSandboxTheme {
+  if (typeof document === "undefined") return LIGHT_SANDBOX_THEME;
+  const root = document.documentElement;
+  if (!root) return LIGHT_SANDBOX_THEME;
+  const isDark = root.classList.contains("dark");
+  const fallback = isDark ? DARK_SANDBOX_THEME : LIGHT_SANDBOX_THEME;
+  if (typeof window === "undefined" || typeof window.getComputedStyle !== "function") {
+    return fallback;
+  }
+  const style = window.getComputedStyle(root);
+  const pick = (token: string, def: string) =>
+    style.getPropertyValue(token).trim() || def;
+  return {
+    isDark,
+    stageBg: pick("--stage-bg", fallback.stageBg),
+    ink1: pick("--ink-1", fallback.ink1),
+    ink2: pick("--ink-2", fallback.ink2),
+    ink3: pick("--ink-3", fallback.ink3),
+    line: pick("--line", fallback.line),
+    insetBg: pick("--inset-bg", fallback.insetBg),
+    accent: pick("--accent", fallback.accent),
+  };
+}
+
+/**
+ * 构建亮/暗主题自适应的 HTML 沙箱文档：
+ * 注入 `color-scheme` 与宿主的 `--stage-bg`/`--ink-1`/`--line`/`--accent` 变量，
+ * 根治浅色白底浅灰字与暗色黑底黑字问题。
+ */
+export function buildHtmlSandboxDoc(
+  code: string,
+  theme: HtmlSandboxTheme = readHostSandboxTheme(),
+): string {
+  const scheme = theme.isDark ? "dark" : "light";
+  const themeStyle = `<meta name="color-scheme" content="${scheme}" />
+<style data-chisabot-sandbox-theme="true">
+  :root {
+    color-scheme: ${scheme};
+    --stage-bg: ${theme.stageBg};
+    --ink-1: ${theme.ink1};
+    --ink-2: ${theme.ink2};
+    --ink-3: ${theme.ink3};
+    --line: ${theme.line};
+    --inset-bg: ${theme.insetBg};
+    --accent: ${theme.accent};
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    background-color: var(--stage-bg);
+    color: var(--ink-1);
+  }
+  body {
+    margin: 0;
+    padding: 16px;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    line-height: 1.55;
+  }
+  a { color: var(--accent); }
+  hr { border: 0; border-top: 1px solid var(--line); }
+</style>`;
+
+  if (/<html[\s>]/i.test(code)) {
+    if (/<head[\s>]/i.test(code)) {
+      return code.replace(/<head([^>]*)>/i, `<head$1>\n${themeStyle}`);
+    }
+    return code.replace(/<html([^>]*)>/i, `<html$1>\n<head>${themeStyle}</head>`);
+  }
   return `<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<style>
-  :root { color-scheme: dark light; }
-  * { box-sizing: border-box; }
-  body {
-    margin: 0;
-    padding: 16px;
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    background: transparent;
-    color: #e2e8f0;
-    line-height: 1.5;
-  }
-</style>
+${themeStyle}
 </head>
 <body>
 ${code}
@@ -1380,6 +1690,38 @@ export function ArtifactCard({
 }) {
   const [tab, setTab] = useState<"preview" | "code">("preview");
   const [open, setOpen] = useState(false);
+  const [sandboxTheme, setSandboxTheme] = useState<HtmlSandboxTheme>(() =>
+    readHostSandboxTheme(),
+  );
+
+  useExternalConnection(
+    artifact.lang === "html" && typeof MutationObserver !== "undefined"
+      ? "artifact-html-theme"
+      : null,
+    () => {
+      if (typeof document === "undefined" || !document.documentElement) {
+        return undefined;
+      }
+      const syncTheme = () => {
+        const next = readHostSandboxTheme();
+        setSandboxTheme((prev) =>
+          prev.isDark === next.isDark &&
+          prev.stageBg === next.stageBg &&
+          prev.ink1 === next.ink1 &&
+          prev.accent === next.accent
+            ? prev
+            : next,
+        );
+      };
+      syncTheme();
+      const observer = new MutationObserver(syncTheme);
+      observer.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ["class", "data-theme", "data-material"],
+      });
+      return () => observer.disconnect();
+    },
+  );
 
   const renderedSvg = useMemo(() => {
     // 没闭合（还在流式）或 mermaid-lite 认不出 / 解析不了：返回空串，下面回退成代码块。
@@ -1396,8 +1738,11 @@ export function ArtifactCard({
   }, [artifact.lang, artifact.code]);
 
   const htmlDoc = useMemo(
-    () => (artifact.lang === "html" ? buildHtmlSandboxDoc(artifact.code) : ""),
-    [artifact.lang, artifact.code],
+    () =>
+      artifact.lang === "html"
+        ? buildHtmlSandboxDoc(artifact.code, sandboxTheme)
+        : "",
+    [artifact.lang, artifact.code, sandboxTheme],
   );
 
   const badgeLabel =
@@ -1518,11 +1863,12 @@ export function ArtifactCard({
     <>
       <section
         aria-label={`${artifact.title} (${badgeLabel})`}
-        className="chat-draft-card chat-doc-card chat-artifact-card"
-        data-surface="bubble"
+        className="chat-doc-card chat-artifact-card"
         data-artifact-lang={artifact.lang}
         data-cb-bubble="code"
+        data-surface="bubble"
         data-testid="chat-artifact-card"
+        data-width-tier="full"
       >
         <header className="chat-doc-head">
           <div className="chat-doc-head-main">
@@ -1581,7 +1927,10 @@ export function ArtifactCard({
             </button>
           </div>
         </header>
-        <div className="chat-doc-inset chat-artifact-inset">
+        <div
+          className="chat-doc-inset chat-artifact-inset"
+          data-surface="inset"
+        >
           <ContentEnter key={tab}>
             {tab === "preview" ? (
               renderPreview(false)
@@ -1721,16 +2070,17 @@ export function BriefCard({
     <>
       <section
         aria-label={parsed.title}
-        className="chat-draft-card chat-brief-card"
+        className="chat-brief-card"
         data-surface="bubble"
         data-testid="chat-brief-card"
+        data-width-tier="sub"
       >
         <header className="chat-brief-hero">
           <div className="chat-brief-hero-top">
             <div className="chat-brief-badge">
               <IconSun
                 aria-hidden="true"
-                className="size-4 text-amber-500 dark:text-amber-400"
+                className="size-4 text-[var(--sem-warn)]"
               />
               <span>{"今日晨报"}</span>
             </div>
@@ -1767,6 +2117,7 @@ export function BriefCard({
               <div
                 className="chat-brief-tile"
                 data-brief-kind={sec.kind}
+                data-surface="inset"
                 // biome-ignore lint/suspicious/noArrayIndexKey: 从静态晨报文本解析的固定节段列表，只读渲染不重排且标题可能重复
                 key={idx}
               >
@@ -1774,17 +2125,17 @@ export function BriefCard({
                   {sec.kind === "calendar" ? (
                     <IconCalendarEvent
                       aria-hidden="true"
-                      className="size-3.5 text-sky-400"
+                      className="size-3.5 text-[var(--task-info)]"
                     />
                   ) : sec.kind === "mail" ? (
                     <IconMail
                       aria-hidden="true"
-                      className="size-3.5 text-indigo-400"
+                      className="size-3.5 text-[var(--accent-ink)]"
                     />
                   ) : (
                     <IconSparkles
                       aria-hidden="true"
-                      className="size-3.5 text-amber-400"
+                      className="size-3.5 text-[var(--sem-warn)]"
                     />
                   )}
                   <span className="chat-brief-tile-title">{sec.heading}</span>
@@ -1826,7 +2177,7 @@ export function BriefCard({
             <div className="chat-doc-dialog-title-wrap">
               <IconSun
                 aria-hidden="true"
-                className="size-4 shrink-0 text-amber-400"
+                className="size-4 shrink-0 text-[var(--sem-warn)]"
               />
               <DialogTitle className="truncate">{parsed.title}</DialogTitle>
               {parsed.weather ? (
@@ -1882,9 +2233,10 @@ export function StatusCardGroup({
     return (
       <section
         aria-label={card.title}
-        className="chat-draft-card chat-doc-card w-full"
+        className="chat-doc-card w-full"
         data-surface="bubble"
         data-testid="chat-status-card"
+        data-width-tier="sub"
       >
         <header className="chat-doc-head items-start">
           <div className="chat-doc-head-main min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
@@ -1913,7 +2265,7 @@ export function StatusCardGroup({
             </CopyButton>
           </div>
         </header>
-        <div className="chat-doc-inset p-3.5">
+        <div className="chat-doc-inset p-3.5" data-surface="inset">
           <div className="chat-doc-inner text-sm">
             <SmoothStreamdown components={components as never}>
               {card.body}
@@ -1926,15 +2278,17 @@ export function StatusCardGroup({
 
   return (
     <div
-      className="flex w-full flex-col gap-2.5"
+      className="chat-status-group grid w-full grid-cols-1 gap-3 sm:grid-cols-2"
       data-testid="chat-status-card-group"
+      data-width-tier="full"
     >
       {cards.map((card, idx) => (
         <section
           aria-label={card.title}
-          className="chat-draft-card chat-doc-card w-full"
+          className="chat-doc-card w-full"
           data-surface="bubble"
           data-testid="chat-status-card"
+          data-width-tier="full"
           // biome-ignore lint/suspicious/noArrayIndexKey: 从消息正文解析的静态卡片列表，按文档顺序只读展示且标题可能重复
           key={idx}
         >
@@ -1957,7 +2311,7 @@ export function StatusCardGroup({
               />
             </div>
           </header>
-          <div className="chat-doc-inset p-3">
+          <div className="chat-doc-inset p-3" data-surface="inset">
             <div className="chat-doc-inner text-xs leading-relaxed">
               <SmoothStreamdown components={components as never}>
                 {card.body}
@@ -1973,3 +2327,102 @@ export function StatusCardGroup({
 /** 流式时父组件每个 token 都会重渲；props 没变就跳过（jank FIX-PLAN §5 / P2-1）。 */
 CardFollowupButtonImpl.displayName = "CardFollowupButton";
 const CardFollowupButton = memo(CardFollowupButtonImpl);
+
+type DraftBlockPayload = { text?: unknown; title?: unknown };
+type DocOrBriefBlockPayload = {
+  text?: unknown;
+  title?: unknown;
+  components?: Record<string, unknown>;
+};
+type ArtifactBlockPayload = {
+  artifact?: ParsedArtifactFence;
+  components?: Record<string, unknown>;
+};
+type StatusGroupBlockPayload = {
+  cards?: ParsedStatusCard[];
+  components?: Record<string, unknown>;
+};
+
+let contentRenderersRegistered = false;
+
+/** 将家族 ④ 内置内容功能卡注册进统一 `interaction-registry.tsx`（幂等）。 */
+export function registerBuiltinContentCardRenderers(): void {
+  if (contentRenderersRegistered) return;
+  contentRenderersRegistered = true;
+
+  registerInteractionRenderer<DraftBlockPayload>(
+    CONTENT_INTERACTION_TYPES.draft,
+    ({ block }) => (
+      <DraftCard
+        text={typeof block.payload?.text === "string" ? block.payload.text : ""}
+        title={
+          typeof block.payload?.title === "string"
+            ? block.payload.title
+            : undefined
+        }
+      />
+    ),
+  );
+
+  registerInteractionRenderer<DocOrBriefBlockPayload>(
+    CONTENT_INTERACTION_TYPES.doc,
+    ({ block }) => (
+      <DocCard
+        components={block.payload?.components ?? EMPTY_COMPONENTS}
+        text={typeof block.payload?.text === "string" ? block.payload.text : ""}
+        title={
+          typeof block.payload?.title === "string"
+            ? block.payload.title
+            : undefined
+        }
+      />
+    ),
+  );
+
+  registerInteractionRenderer<DocOrBriefBlockPayload>(
+    CONTENT_INTERACTION_TYPES.brief,
+    ({ block }) => (
+      <BriefCard
+        components={block.payload?.components ?? EMPTY_COMPONENTS}
+        text={typeof block.payload?.text === "string" ? block.payload.text : ""}
+        title={
+          typeof block.payload?.title === "string"
+            ? block.payload.title
+            : undefined
+        }
+      />
+    ),
+  );
+
+  registerInteractionRenderer<ArtifactBlockPayload>(
+    CONTENT_INTERACTION_TYPES.artifact,
+    ({ block }) => {
+      const artifact = block.payload?.artifact;
+      if (!artifact) return null;
+      return (
+        <ArtifactCard
+          artifact={artifact}
+          components={block.payload?.components ?? EMPTY_COMPONENTS}
+        />
+      );
+    },
+  );
+
+  registerInteractionRenderer<StatusGroupBlockPayload>(
+    CONTENT_INTERACTION_TYPES.statusGroup,
+    ({ block }) => {
+      const cards = Array.isArray(block.payload?.cards)
+        ? block.payload.cards
+        : [];
+      if (cards.length === 0) return null;
+      return (
+        <StatusCardGroup
+          cards={cards}
+          components={block.payload?.components ?? EMPTY_COMPONENTS}
+        />
+      );
+    },
+  );
+}
+
+registerBuiltinContentCardRenderers();

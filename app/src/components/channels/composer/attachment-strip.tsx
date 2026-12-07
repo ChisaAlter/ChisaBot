@@ -1,7 +1,15 @@
 import {
   IconAlertTriangle,
   IconFile,
+  IconFileCode,
+  IconFileSpreadsheet,
+  IconFileText,
+  IconFileTypeDocx,
+  IconFileTypePdf,
+  IconFileZip,
+  IconMusic,
   IconRefresh,
+  IconVideo,
   IconX,
 } from "@tabler/icons-react";
 import { motion, useReducedMotion } from "motion/react";
@@ -89,6 +97,8 @@ export type StagedFile = {
   id: string;
   name: string;
   size?: number;
+  /** 文件 MIME 类型（用于按文件类型区分图标）。 */
+  mimeType?: string;
   loading: boolean;
   /**
    * The model reads at most MAX_EXTRACTED_CHARACTERS of a text file, while
@@ -105,7 +115,96 @@ export type StagedFile = {
   preview?: string;
 };
 
+function FileTypeIcon({ file }: { file: StagedFile }) {
+  const mime = (file.mimeType ?? "").toLowerCase();
+  const ext = file.name.includes(".")
+    ? (file.name.split(".").pop()?.toLowerCase() ?? "")
+    : "";
+  const iconClass = "size-5 shrink-0 text-[var(--ink-3)]";
+  if (mime === "application/pdf" || ext === "pdf") {
+    return <IconFileTypePdf aria-hidden="true" className={iconClass} />;
+  }
+  if (
+    mime.includes("wordprocessingml") ||
+    mime === "application/msword" ||
+    ext === "doc" ||
+    ext === "docx"
+  ) {
+    return <IconFileTypeDocx aria-hidden="true" className={iconClass} />;
+  }
+  if (
+    mime.includes("spreadsheet") ||
+    mime === "text/csv" ||
+    ext === "csv" ||
+    ext === "xls" ||
+    ext === "xlsx"
+  ) {
+    return <IconFileSpreadsheet aria-hidden="true" className={iconClass} />;
+  }
+  if (
+    mime.startsWith("audio/") ||
+    ["mp3", "wav", "m4a", "ogg", "flac", "aac"].includes(ext)
+  ) {
+    return <IconMusic aria-hidden="true" className={iconClass} />;
+  }
+  if (
+    mime.startsWith("video/") ||
+    ["mp4", "mov", "webm", "mkv", "avi"].includes(ext)
+  ) {
+    return <IconVideo aria-hidden="true" className={iconClass} />;
+  }
+  if (
+    mime.includes("zip") ||
+    mime.includes("tar") ||
+    mime.includes("gzip") ||
+    ["zip", "tar", "gz", "tgz", "7z", "rar"].includes(ext)
+  ) {
+    return <IconFileZip aria-hidden="true" className={iconClass} />;
+  }
+  if (
+    mime.includes("json") ||
+    mime.includes("javascript") ||
+    mime.includes("typescript") ||
+    mime.includes("xml") ||
+    [
+      "ts",
+      "tsx",
+      "js",
+      "jsx",
+      "mjs",
+      "cjs",
+      "json",
+      "py",
+      "rs",
+      "go",
+      "java",
+      "c",
+      "cpp",
+      "h",
+      "css",
+      "scss",
+      "html",
+      "yaml",
+      "yml",
+      "toml",
+      "sql",
+      "sh",
+    ].includes(ext)
+  ) {
+    return <IconFileCode aria-hidden="true" className={iconClass} />;
+  }
+  if (
+    file.preview !== undefined ||
+    mime.startsWith("text/") ||
+    ["txt", "md", "markdown", "log", "rtf"].includes(ext)
+  ) {
+    return <IconFileText aria-hidden="true" className={iconClass} />;
+  }
+  return <IconFile aria-hidden="true" className={iconClass} />;
+}
+
 export function AttachmentStrip({
+  embedded = false,
   failed = [],
   files,
   images,
@@ -114,6 +213,8 @@ export function AttachmentStrip({
   onRetry,
   progress,
 }: {
+  /** 内嵌在 20px 圆角输入卡片顶部时收紧底部间距。 */
+  embedded?: boolean;
   failed?: readonly FailedUpload[];
   files: readonly StagedFile[];
   images: readonly StagedImage[];
@@ -175,7 +276,11 @@ export function AttachmentStrip({
         <ul
           aria-hidden={!occupied}
           aria-label={"附件"}
-          className="flex flex-wrap items-start gap-2 pb-3"
+          className={
+            embedded
+              ? "composer-attachments flex flex-wrap items-start gap-1.5 pb-2"
+              : "composer-attachments flex flex-wrap items-start gap-2 pb-3"
+          }
         >
           {images.map((image) => {
             const previewSrc = resolveImagePreviewSrc(image);
@@ -211,7 +316,8 @@ export function AttachmentStrip({
                   <div className="relative size-20">
                     <button
                       aria-label={`预览 ${imageLabel}`}
-                      className="block size-20 cursor-zoom-in overflow-hidden rounded-xl border border-border bg-transparent p-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset disabled:cursor-default"
+                      className="block size-20 cursor-zoom-in overflow-hidden rounded-xl border border-[var(--control-border)] bg-[var(--control-bg)] p-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-line)] focus-visible:ring-inset disabled:cursor-default"
+                      data-surface="control"
                       disabled={image.disabled}
                       onClick={() => {
                         if (image.disabled) return;
@@ -250,16 +356,11 @@ export function AttachmentStrip({
              * attachments rather than as two things that happened to land next to each other.
              */
             <Staged
-              className="flex h-20 w-40 flex-col justify-between rounded-xl border border-border bg-muted/40 p-2"
+              className="flex h-20 w-40 flex-col justify-between rounded-xl border border-[var(--control-border)] bg-[var(--control-bg)] p-2 text-[var(--ink-1)]"
+              dataSurface="control"
               key={file.id}
             >
-              {/*
-               * `shrink-0` because the tile's height is fixed and the text below it is not. A third
-               * line, which is exactly what the truncation warning adds, takes the extra out of the
-               * only child that can give: this icon. It renders visibly smaller on precisely the
-               * tiles that carry the warning, which is the wrong moment to look broken.
-               */}
-              <IconFile className="size-5 shrink-0 text-muted-foreground" />
+              <FileTypeIcon file={file} />
               <div className="min-w-0">
                 {file.preview === undefined ? (
                   <p className="truncate font-medium text-xs" title={file.name}>
@@ -311,7 +412,8 @@ export function AttachmentStrip({
           ))}
           {failed.map((upload) => (
             <Staged
-              className="flex h-20 w-40 flex-col justify-between rounded-xl border border-destructive border-dashed bg-destructive/5 p-2"
+              className="flex h-20 w-40 flex-col justify-between rounded-xl border border-[color-mix(in_srgb,var(--sem-danger)_48%,transparent)] border-dashed bg-[color-mix(in_srgb,var(--sem-danger-soft)_85%,var(--surface-solid-elevated))] p-2 text-[var(--ink-1)]"
+              dataSurface="control"
               key={upload.id}
             >
               <div className="flex items-center gap-1 pr-5">
@@ -376,9 +478,11 @@ export function AttachmentStrip({
 function Staged({
   children,
   className,
+  dataSurface,
 }: {
   children: React.ReactNode;
   className?: string;
+  dataSurface?: "control" | "inset";
 }) {
   const shouldReduceMotion = useReducedMotion();
 
@@ -386,6 +490,7 @@ function Staged({
     <motion.li
       animate={{ opacity: 1, scale: 1 }}
       className={className ? `relative ${className}` : "relative"}
+      data-surface={dataSurface}
       initial={{ opacity: 0, scale: shouldReduceMotion ? 1 : 0.85 }}
       layout={!shouldReduceMotion}
       transition={{

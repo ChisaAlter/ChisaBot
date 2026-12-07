@@ -9,6 +9,7 @@ import { useExternalConnection } from "@/hooks";
 import { objectConnectionKey } from "@/lib/connection-key";
 import { LinkCardStack } from "@/components/rich-previews/link-card";
 import { ImagePile } from "@/components/rich-previews/rich-previews";
+import "@/components/chat/turn-timeline.css";
 import { useConversation } from "@/lib/conversations/conversation";
 import {
   extractStandaloneMediaDeck,
@@ -145,8 +146,9 @@ export function JsonRenderSurface({
     return (
       <section
         aria-label={title || "机器人生成的界面"}
-        className="jr-surface"
+        className="jr-surface jr-surface-full"
         data-media-deck={mediaDeck.kind}
+        data-width-tier="full"
       >
         {mediaDeck.kind === "images" ? (
           <ImagePile align="start" images={mediaDeck.items} />
@@ -162,9 +164,12 @@ export function JsonRenderSurface({
     <div
       aria-busy={streaming || undefined}
       aria-label={title || "机器人生成的界面"}
-      className={shell ? "jr-surface jr-card" : "jr-surface"}
-      data-surface={shell ? "bubble" : undefined}
+      className={
+        shell ? "jr-surface jr-surface-full jr-card" : "jr-surface jr-surface-full"
+      }
       data-streaming={streaming || undefined}
+      data-surface={shell ? "bubble" : undefined}
+      data-width-tier="full"
       role="region"
     >
       <RichUiProvider value={rich}>

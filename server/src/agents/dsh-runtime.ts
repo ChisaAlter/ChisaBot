@@ -42,6 +42,7 @@ import {
   isSteerCutReason,
 } from "../conversations/dsh-events";
 import { inboxInstructions } from "../conversations/inbox-message";
+import type { TriageExecutionPhase } from "../conversations/mid-turn-triage";
 import type { ModelKeyPool } from "../conversations/key-pool";
 import {
   createModelConnectionProxy,
@@ -61,6 +62,11 @@ import {
 import type { UsageBreakdownService } from "../quotas/usage-breakdown";
 import { buildMidTurnSteerContext, currentSteerSession } from "../thread-inbox";
 import { markUntrusted } from "../untrusted-content";
+import {
+  createTurnOriginContext,
+  currentTurnOriginContext,
+  type TurnOriginContext,
+} from "../workers/origin-context";
 import type { AdaptiveRouter } from "./adaptive-router";
 import type { RunAssertion } from "./callback-token";
 import {
@@ -404,6 +410,7 @@ export class DshRuntimeAgent extends AbstractAgent {
     sessionId?: string;
     runId: string;
     input?: RunAgentInput;
+    originContext?: TurnOriginContext;
     toolAbort: AbortController;
     stopping?: Promise<unknown>;
   };
@@ -501,6 +508,9 @@ export class DshRuntimeAgent extends AbstractAgent {
       const outerSignal = currentToolAbort();
       const contributed = [...currentRuntimeSurfaceTools()];
       const steering = currentSteerSession();
+      const originContext =
+        currentTurnOriginContext() ?? createTurnOriginContext(input.messages);
+      active.originContext = originContext;
       const onAbort = () => {
         void this.stopActive(active)?.catch(() => {});
       };
@@ -966,11 +976,15 @@ export class DshRuntimeAgent extends AbstractAgent {
               ? { describeImage: this.configuration.describeImage }
               : {}),
             steering,
+            originContext,
             prepareSteering: async (messages) => {
               const prepared = this.configuration.prepareInput
                 ? await this.configuration.prepareInput({ ...input, messages })
                 : { ...input, messages };
-              const steerContext = buildMidTurnSteerContext(messages);
+              originContext.record(messages);
+              const steerContext = buildMidTurnSteerContext(messages, {
+                originCatalog: originContext.catalog(),
+              });
               const instructions = [
                 ...inboxInstructions(messages),
                 ...(steerContext ? [steerContext] : []),
@@ -1710,7 +1724,14 @@ export class DshRuntimeAgent extends AbstractAgent {
         : { ...active.input, messages: [input.message] };
       const content = toDshUserContent(prepared.messages);
       if (!content.length) return { delivered: false };
-      const steerContext = buildMidTurnSteerContext([input.message]);
+      const originCtx =
+        active.originContext ??
+        this.configuration.binding.gateway.originContextFor(active.runId) ??
+        currentTurnOriginContext();
+      originCtx?.record([input.message]);
+      const steerContext = buildMidTurnSteerContext([input.message], {
+        ...(originCtx ? { originCatalog: originCtx.catalog() } : {}),
+      });
       const instructions = [
         ...inboxInstructions([input.message]),
         ...(steerContext ? [steerContext] : []),
@@ -1767,6 +1788,14 @@ export class DshRuntimeAgent extends AbstractAgent {
     } catch {
       return { updated: false };
     }
+  }
+
+  inspectExecutionPhase(): TriageExecutionPhase {
+    const active = this.active;
+    if (!active || active.abort.signal.aborted) return "boundary";
+    return this.configuration.binding.gateway.inspectExecutionPhase(
+      active.runId,
+    );
   }
 
   override abortRun() {

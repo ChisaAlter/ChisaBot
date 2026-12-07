@@ -7,6 +7,7 @@ import { useQuery } from "@tanstack/react-query";
 import {
   type CSSProperties,
   type FocusEvent as ReactFocusEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   useCallback,
@@ -74,6 +75,14 @@ export type LinkCardProps = GivenLinkFields &
     /** 一叠里的卡被点 / 聚焦时交给外层决定要不要挪到主位。 */
     onStackClick?: (event: ReactMouseEvent<HTMLAnchorElement>) => void;
     onStackFocus?: (event: ReactFocusEvent<HTMLAnchorElement>) => void;
+    /** GalleryDeck 叠放态类名（is-front / is-left / is-right / is-far）。 */
+    deckStateClass?: string;
+    /** 处于 2–3 张画廊叠放容器内时为 true。 */
+    isDeckCard?: boolean;
+    onDeckMouseEnter?: () => void;
+    onDeckFocus?: () => void;
+    onDeckKeyDown?: (event: ReactKeyboardEvent<HTMLElement>) => void;
+    cardLinkRef?: (el: HTMLAnchorElement | null) => void;
     /** 显示「追问」按钮（默认显示）。 */
     followup?: boolean;
     className?: string;
@@ -196,20 +205,20 @@ function slotStyle(
   } as CSSProperties;
 }
 
-/** 认得的站点用品牌色做横幅渐变（DESIGN.md §48.2）。 */
+/** 认得的站点用品牌色做横幅渐变（DESIGN.md §48.2，压暗保证白字 WCAG AA ≥ 4.5:1）。 */
 const BRAND_GRADIENTS: Record<string, readonly [string, string]> = {
-  "github.com": ["#24292f", "#57606a"],
-  "gitlab.com": ["#fc6d26", "#6e49cb"],
-  "youtube.com": ["#ff0033", "#a8001f"],
-  "bilibili.com": ["#fb7299", "#00a1d6"],
-  "zhihu.com": ["#0066ff", "#003fa3"],
-  "x.com": ["#14171a", "#3b4248"],
-  "twitter.com": ["#1d9bf0", "#0b5d94"],
-  "wikipedia.org": ["#5a6270", "#2f343c"],
-  "npmjs.com": ["#cb3837", "#7d1f1e"],
+  "github.com": ["#24292f", "#454c54"],
+  "gitlab.com": ["#b8420c", "#5232a3"],
+  "youtube.com": ["#bd0022", "#7d0016"],
+  "bilibili.com": ["#b52d59", "#00698f"],
+  "zhihu.com": ["#0050c7", "#003487"],
+  "x.com": ["#14171a", "#363c42"],
+  "twitter.com": ["#0c65ab", "#084573"],
+  "wikipedia.org": ["#4e5663", "#2b3038"],
+  "npmjs.com": ["#b02c2b", "#701b1a"],
 };
 
-/** 横幅的两个渐变色：品牌色，或按域名算一个稳定的色相。 */
+/** 横幅的两个渐变色：品牌色，或按域名算一个稳定的低亮度色相（HSL L <= 42%，保白字 WCAG AA）。 */
 export function bannerGradient(domain: string): readonly [string, string] {
   const host = domain.toLowerCase().replace(/^(www|m)\./, "");
   const brand =
@@ -219,7 +228,7 @@ export function bannerGradient(domain: string): readonly [string, string] {
   let hash = 0;
   for (const ch of host) hash = (hash * 31 + (ch.codePointAt(0) ?? 0)) >>> 0;
   const hue = hash % 360;
-  return [`hsl(${hue} 62% 54%)`, `hsl(${(hue + 38) % 360} 58% 38%)`];
+  return [`hsl(${hue} 58% 38%)`, `hsl(${(hue + 38) % 360} 56% 28%)`];
 }
 
 /** 横幅上那一行字：只有 GitHub 有（owner/repo）；其它站返回 null（域名已经在标题下面那行，不重复）。 */
@@ -340,25 +349,38 @@ export function LinkCardSkeleton({
   title,
   site,
   slot,
+  stackIndex,
   stackTotal = 3,
   layer,
+  isDeckCard = false,
+  deckStateClass,
   className,
 }: {
   url?: string;
   title?: string | null;
   site?: string | null;
   slot?: LinkStackSlot;
+  stackIndex?: number;
   stackTotal?: number;
   layer?: number;
+  isDeckCard?: boolean;
+  deckStateClass?: string;
   className?: string;
 }) {
   const media = linkMediaRatio(null, null, url);
   return (
     <div
       aria-hidden
-      className={cn("lc-item lc-card lc-skel", className)}
+      className={cn(
+        "lc-item lc-card lc-skel",
+        isDeckCard && "gallery-deck-card",
+        deckStateClass,
+        className,
+      )}
+      data-idx={isDeckCard ? stackIndex : undefined}
       data-layout="image"
       data-stack-slot={slot}
+      data-surface="control"
       data-testid="link-card-skeleton"
       style={slotStyle(slot, layer, stackTotal)}
     >
@@ -396,6 +418,12 @@ export function LinkCard({
   layer,
   onStackClick,
   onStackFocus,
+  deckStateClass,
+  isDeckCard = false,
+  onDeckMouseEnter,
+  onDeckFocus,
+  onDeckKeyDown,
+  cardLinkRef,
   followup = true,
   className,
   site,
@@ -433,9 +461,12 @@ export function LinkCard({
     return (
       <LinkCardSkeleton
         className={className}
+        deckStateClass={deckStateClass}
+        isDeckCard={isDeckCard}
         layer={layer}
         site={given.title ? fields.site : null}
         slot={slot}
+        stackIndex={stackIndex}
         stackTotal={stackTotal}
         title={given.title ? fields.title : null}
         url={href}
@@ -460,12 +491,22 @@ export function LinkCard({
   const avatar = fields.imageAvatar && img.src && !img.broken ? img.src : null;
 
   return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: 外层画廊卡容器仅代理悬停与焦点冒泡，真实交互控件为内部的 <a> 与追问 <button>
     <div
-      className={cn("lc-item", className)}
+      className={cn(
+        "lc-item",
+        isDeckCard && "gallery-deck-card",
+        deckStateClass,
+        className,
+      )}
+      data-idx={isDeckCard ? stackIndex : undefined}
       data-index={stackIndex}
       data-layout="image"
       data-primary={slot === "main" ? "" : undefined}
       data-stack-slot={slot}
+      onFocus={onDeckFocus}
+      onKeyDown={onDeckKeyDown}
+      onMouseEnter={onDeckMouseEnter}
       style={slotStyle(slot, layer, stackTotal)}
     >
       <a
@@ -475,15 +516,17 @@ export function LinkCard({
           fields.degraded || (needs && query.isError) ? "" : undefined
         }
         data-kind={video ? "video" : undefined}
-        data-tool-call={toolCallId ?? undefined}
         data-layout="image"
+        data-surface="control"
         data-testid="link-card"
+        data-tool-call={toolCallId ?? undefined}
         href={href}
         onClick={(event) => {
           event.stopPropagation();
           onStackClick?.(event);
         }}
         onFocus={onStackFocus}
+        ref={cardLinkRef}
         rel="noopener noreferrer"
         target="_blank"
         title={
@@ -632,16 +675,30 @@ function isFocusVisible(el: Element): boolean {
  * - 键盘聚焦（:focus-visible）也挪到主位。
  * - 只改 transform（槽位写成 CSS 变量），层级跟着主位换；减少动态效果时没有过渡，直接切换（CSS）。
  */
+function deckCardStateClass(
+  index: number,
+  activeIdx: number | null,
+): string | undefined {
+  if (activeIdx === null) return undefined;
+  if (index === activeIdx) return "is-front";
+  if (index < activeIdx) {
+    return activeIdx - index > 1 ? "is-left is-far" : "is-left";
+  }
+  return index - activeIdx > 1 ? "is-right is-far" : "is-right";
+}
+
 export function LinkCardStack({
   items,
   pending = false,
   pendingUrl,
+  align = "start",
 }: {
   items: readonly LinkStackItem[];
   /** 流式中最后一行像是一行链接：多放一个骨架占位。 */
   pending?: boolean;
   /** 骨架那行已经写出来的网址：骨架按它的站点定图片比例，和出来的真卡一样大。 */
   pendingUrl?: string;
+  align?: "start" | "end";
 }) {
   // 流式中也照样出最多 3 张真卡；还没满 3 张时才多放一个骨架。
   const shown = items.slice(0, 3);
@@ -650,6 +707,11 @@ export function LinkCardStack({
   // 用户悬停 / 聚焦 / 点过之前不记主位：卡片流式进来时跟着张数重算默认（1 → 3 张时换到中间那张）；
   // 选过之后保持用户选的那张，再进来卡也不动。
   const [chosen, setChosen] = useState<number | null>(null);
+  // GalleryDeck 悬停与键盘焦点双态分离：Tab 聚焦侧卡后鼠标移出卡组不清除键盘置顶态。
+  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const [focusedIdx, setFocusedIdx] = useState<number | null>(null);
+  const activeIdx = hoveredIdx ?? focusedIdx;
+  const cardLinksRef = useRef<Array<HTMLAnchorElement | null>>([]);
   const lockUntil = useRef(0);
   // 换完主位后指针下的那张卡：指针离开它之前不算「移到这张卡上」。
   const ignore = useRef<number | "next" | null>(null);
@@ -682,6 +744,8 @@ export function LinkCardStack({
   const main = Math.min(chosen ?? defaultLinkStackPrimary(total), total - 1);
   const slots = linkStackSlots(total, main);
   const isStack = total > 1;
+  const effectiveActive =
+    isStack && activeIdx !== null && activeIdx < total ? activeIdx : null;
 
   const promote = (index: number) => {
     if (index === main) {
@@ -758,24 +822,59 @@ export function LinkCardStack({
     if (pointerType.current !== "mouse") event.preventDefault();
   };
 
-  const layers = slots.map((slot) =>
-    slot === "main" ? 30 : slot === "left" ? 20 : 10,
-  );
+  const handleDeckKeyDown = (
+    idx: number,
+    event: ReactKeyboardEvent<HTMLElement>,
+  ) => {
+    if (!isStack || shown.length < 2) return;
+    if (event.key === "ArrowRight") {
+      event.preventDefault();
+      const next = (idx + 1) % shown.length;
+      setHoveredIdx(null);
+      setFocusedIdx(next);
+      promote(next);
+      cardLinksRef.current[next]?.focus();
+    } else if (event.key === "ArrowLeft") {
+      event.preventDefault();
+      const prev = (idx - 1 + shown.length) % shown.length;
+      setHoveredIdx(null);
+      setFocusedIdx(prev);
+      promote(prev);
+      cardLinksRef.current[prev]?.focus();
+    }
+  };
+
+  const layers = slots.map((slot, i) => {
+    if (effectiveActive !== null) {
+      if (i === effectiveActive) return 10;
+      return Math.abs(i - effectiveActive) > 1 ? 1 : 2;
+    }
+    return slot === "main" ? 3 : slot === "left" ? 1 : 2;
+  });
 
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: 容器只代理指针 / 长按 / 点击捕获，键盘入口在内部的链接和「追问」按钮上
     <div
-      ref={stackRef}
       className="lc-stack"
+      data-align={align}
       data-count={total}
       data-deck={isStack ? "" : undefined}
       data-testid="link-cards"
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+          setFocusedIdx(null);
+        }
+      }}
       onClickCapture={onClickCapture}
       onContextMenu={onContextMenu}
+      onMouseLeave={() => {
+        setHoveredIdx(null);
+      }}
+      onPointerCancel={onPointerUpOrCancel}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUpOrCancel}
-      onPointerCancel={onPointerUpOrCancel}
+      ref={stackRef}
       style={
         {
           "--lc-left": slots.includes("left") ? "1" : "0",
@@ -783,18 +882,44 @@ export function LinkCardStack({
         } as CSSProperties
       }
     >
-      <div className="lc-stack-track">
+      <div
+        className={cn(
+          "lc-stack-track",
+          isStack && "gallery-deck is-links",
+          isStack && align === "end" && "is-end",
+        )}
+        data-active={
+          effectiveActive !== null ? String(effectiveActive) : undefined
+        }
+        data-count={isStack ? total : undefined}
+      >
         {shown.map((item, i) => (
           <LinkCard
             // 同一个网址可能出现两次（来源列表不一定去重），带上序号免得 key 撞。
             // biome-ignore lint/suspicious/noArrayIndexKey: 同上——位置序是唯一能区分开重复 URL 的部分
             key={`${i}:${item.url}`}
-            layer={isStack ? layers[i] : undefined}
+            cardLinkRef={(el) => {
+              cardLinksRef.current[i] = el;
+            }}
+            deckStateClass={
+              isStack ? deckCardStateClass(i, effectiveActive) : undefined
+            }
             description={item.description}
             image={item.image}
+            isDeckCard={isStack}
+            layer={isStack ? layers[i] : undefined}
             meta={item.meta}
-            site={item.site}
-            toolCallId={item.toolCallId}
+            onDeckFocus={isStack ? () => setFocusedIdx(i) : undefined}
+            onDeckKeyDown={
+              isStack ? (event) => handleDeckKeyDown(i, event) : undefined
+            }
+            onDeckMouseEnter={
+              isStack
+                ? () => {
+                    if (pointerType.current === "mouse") setHoveredIdx(i);
+                  }
+                : undefined
+            }
             onStackClick={
               isStack
                 ? (event) => {
@@ -802,6 +927,7 @@ export function LinkCardStack({
                     if (pointerType.current !== "mouse" && i !== main) {
                       event.preventDefault();
                       promote(i);
+                      setFocusedIdx(i);
                     }
                   }
                 : undefined
@@ -809,24 +935,34 @@ export function LinkCardStack({
             onStackFocus={
               isStack
                 ? (event) => {
+                    setFocusedIdx(i);
                     if (isFocusVisible(event.currentTarget)) promote(i);
                   }
                 : undefined
             }
+            site={item.site}
             slot={isStack ? slots[i] : undefined}
             stackIndex={i}
             stackTotal={total}
             title={item.title}
+            toolCallId={item.toolCallId}
             url={item.url}
           />
         ))}
         {withSkeleton ? (
           <LinkCardSkeleton
+            deckStateClass={
+              isStack
+                ? deckCardStateClass(shown.length, effectiveActive)
+                : undefined
+            }
+            isDeckCard={isStack}
             key="pending"
-            url={pendingUrl}
             layer={isStack ? layers[shown.length] : undefined}
             slot={isStack ? slots[shown.length] : undefined}
+            stackIndex={shown.length}
             stackTotal={total}
+            url={pendingUrl}
           />
         ) : null}
       </div>

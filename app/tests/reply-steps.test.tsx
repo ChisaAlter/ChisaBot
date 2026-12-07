@@ -174,7 +174,7 @@ describe("状态胶囊", () => {
     expect(capsuleSeconds(1000, 1500)).toBe("");
     expect(capsuleSeconds(1000, 3999)).toBe("2 秒");
   });
-  test("干活卡跑着的时候就是这个胶囊：转圈，不再是三个跳点", () => {
+  test("干活卡跑着的时候渲染为统一 TurnTimeline 30px 摘要行，带运行态脉动点与秒数，不再是三个跳点", () => {
     const { getByTestId } = render(
       <WorkRow
         calls={[search("东京天气", false)]}
@@ -184,19 +184,19 @@ describe("状态胶囊", () => {
       />,
     );
     const card = getByTestId("chat-work-card");
-    expect(card.className).toContain("rs-capsule");
+    expect(card.className).toContain("tl-trigger");
     expect(card.className).not.toContain("chat-thinking");
-    expect(card.querySelector(".rs-spinner")).not.toBeNull();
+    expect(card.querySelector(".tl-status-dot")).not.toBeNull();
     expect(card.querySelector(".chat-thinking-dots")).toBeNull();
     expect(card.textContent).toContain("3 秒");
   });
-  test("读屏：按钮名字里有当前动作，不再只是「展开步骤」", () => {
+  test("读屏：按钮名字里有当前动作，不再只是「切换步骤」", () => {
     const { getByTestId } = render(
       <WorkRow calls={[search("东京天气", false)]} live turnKey="rs-label-1" />,
     );
     const label = getByTestId("chat-work-card").getAttribute("aria-label")!;
     expect(label).toContain("东京天气");
-    expect(label.endsWith("展开步骤")).toBe(true);
+    expect(label.endsWith("切换步骤")).toBe(true);
     expect(
       getByTestId("chat-work-card").querySelector("[role=status]"),
     ).toBeNull();
@@ -292,17 +292,19 @@ describe("重连文字复用现有状态位置", () => {
         scenario.testId === "chat-work-card"
           ? capsule
               .getAttribute("aria-label")
-              ?.replace(/，(?:展开|收起)步骤$/, "")
+              ?.replace(/，切换(?:步骤|思考过程)$/, "")
           : capsule.querySelector(".rs-capsule-label")?.textContent;
       const originalLabel = caption();
       const screenReader = view.getByTestId("transcript-live-status");
       const slot = capsule.parentElement;
-      const rowCount = view.container.querySelectorAll(".rs-capsule").length;
+      const rowSelector =
+        scenario.testId === "chat-work-card" ? ".tl-trigger" : ".rs-capsule";
+      const rowCount = view.container.querySelectorAll(rowSelector).length;
       expect(rowCount).toBe(1);
       await act(async () => view.rerender(transcript(true)));
       expect(view.getByTestId(scenario.testId)).toBe(capsule);
       expect(capsule.parentElement).toBe(slot);
-      expect(view.container.querySelectorAll(".rs-capsule")).toHaveLength(
+      expect(view.container.querySelectorAll(rowSelector)).toHaveLength(
         rowCount,
       );
       expect(caption()).toBe("正在恢复连接");
@@ -492,7 +494,7 @@ describe("没有看得见的回答", () => {
       new Set(["u1"]),
     );
     expect(answered.noAnswerAfter.size).toBe(0);
-    expect(answered.work.get("t1")?.quiet).toBe(true);
+    expect(answered.work.get("t1")?.quiet).toBe(false);
     expect(answered.turnWork.get("a1")?.calls).toHaveLength(1);
     const stopped = compactTurns(
       [user("u1", "查"), tool("t1", FAIL)],
@@ -624,16 +626,19 @@ describe("胶囊样式守规矩", () => {
       expect(m[1]!.trim().startsWith("var(--")).toBe(true);
     expect(css).not.toMatch(/\.dark\s+\.rs-capsule/);
   });
-  test("从「思考中」胶囊换成干活卡不再播一次进场", () => {
-    const rule =
-      /\.chat-work-card\.rs-capsule\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
-    expect(rule).toMatch(/animation\s*:\s*none/);
+  test("TurnTimeline Trigger 恒定 30px 高度，流式→完成零跳动", () => {
+    const timelineCss = readFileSync(
+      join(import.meta.dir, "../src/components/chat/turn-timeline.css"),
+      "utf8",
+    ).replace(/\/\*[\s\S]*?\*\//g, "");
+    expect(timelineCss).toMatch(/\.tl-trigger\s*\{[^}]*height:\s*30px/);
+    expect(timelineCss).toMatch(/\.tl-header-row\s*\{[^}]*height:\s*30px/);
   });
-  test("状态槽各态胶囊等高（38px），避免 pause / waiting / default 切换微跳", () => {
-    expect(css).toMatch(/\.rs-capsule\s*\{[^}]*min-height:\s*38px/);
+  test("状态槽各态胶囊对齐 TurnTimeline 30px 高度，避免 pause / waiting / default 切换微跳", () => {
+    expect(css).toMatch(/\.rs-capsule\s*\{[^}]*min-height:\s*30px/);
     expect(css).toMatch(/\.rs-capsule\s*\{[^}]*line-height:\s*20px/);
     expect(css).toMatch(
-      /\.rs-capsule\[data-variant="pause"\],\s*\.rs-capsule\[data-variant="waiting"\]\s*\{[^}]*min-height:\s*38px/,
+      /\.rs-capsule\[data-variant="pause"\],\s*\.rs-capsule\[data-variant="waiting"\]\s*\{[^}]*min-height:\s*30px/,
     );
   });
   test("干活卡 live → done 等高（40px），结算时正文不被往上拽", () => {
@@ -1182,22 +1187,14 @@ describe("窄屏也看得到「N 步失败」（复审 #404 第 2 条）", () =>
     ).toBe(true);
   });
 
-  test("status-capsule.css 在 ≤560px 用属性选择器重新显示这一格，不用 !important、不改 styles.css", () => {
-    const css = readFileSync(
-      join(import.meta.dir, "../src/components/chat/status-capsule.css"),
+  test("turn-timeline.css 的 .tl-meta 始终在窄屏可见且零 !important", () => {
+    const timelineCss = readFileSync(
+      join(import.meta.dir, "../src/components/chat/turn-timeline.css"),
       "utf8",
-    );
-    expect(css).toMatch(
-      /@media \(max-width: 560px\) \{\s*\.chat-work-card\.chat-work-done\[data-unanswered\] \.chat-work-meta \{\s*display: inline;/,
-    );
-    expect(css).not.toContain("!important");
-    const app = readFileSync(
-      join(import.meta.dir, "../src/styles.css"),
-      "utf8",
-    );
-    expect(app).toContain(
-      "@media (max-width: 560px) { .chat-work-card.chat-work-done .chat-work-meta { display: none; } }",
-    );
+    ).replace(/\/\*[\s\S]*?\*\//g, "");
+    expect(timelineCss).toContain(".tl-meta");
+    expect(timelineCss).not.toContain("!important");
+    expect(timelineCss).not.toMatch(/\.tl-meta\s*\{[^}]*display:\s*none/);
   });
 });
 
@@ -1259,7 +1256,7 @@ describe("2A 单回合唯一过程槽（运行中原地承接，结束后平滑�
     expect(
       view.container.querySelectorAll("[data-testid='chat-work-card']"),
     ).toHaveLength(1);
-    expect(slot()?.querySelector(".rs-spinner") === null).toBe(true);
+    expect(slot()?.querySelector(".rs-spinner") ?? null).toBeNull();
 
     // 工具 1 返回后模型先写一句正文，WorkRow 原地保持同一 DOM 节点并切为「正在整理回复」。
     const midNote: Message[] = [
@@ -1335,7 +1332,7 @@ describe("2A 单回合唯一过程槽（运行中原地承接，结束后平滑�
       view.container.querySelectorAll("[data-testid='chat-work-card']"),
     ).toHaveLength(1);
 
-    // 回合结束并产出最终回答：顶部不再挂着「已思考 / 搜索 2 次」占高行，过程摘要转入页脚按钮按需展开。
+    // 回合结束并产出最终回答：保留单一默认折叠 TurnTimeline（chat-work-done），与页脚「过程」按钮双向受控联动（零重复抽屉）。
     view.rerender(
       wrap(
         <ChatTranscript
@@ -1348,16 +1345,18 @@ describe("2A 单回合唯一过程槽（运行中原地承接，结束后平滑�
     expect(
       view.container.querySelector("[data-testid='chat-work-card']"),
     ).toBeNull();
-    expect(
-      view.container.querySelector("[data-testid='chat-work-done']"),
-    ).toBeNull();
+    const doneTrigger = view.getByTestId("chat-work-done");
+    expect(doneTrigger.getAttribute("aria-expanded")).toBe("false");
+    expect(view.queryByTestId("chat-turn-process-panel")).toBeNull();
     const processToggle = view.getByTestId("chat-turn-process-toggle");
     expect(processToggle.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(processToggle);
     expect(processToggle.getAttribute("aria-expanded")).toBe("true");
-    const processPanel = view.getByTestId("chat-turn-process-panel");
-    expect(processPanel.textContent).toContain("东京天气");
-    expect(processPanel.textContent).toContain("大阪天气");
+    expect(doneTrigger.getAttribute("aria-expanded")).toBe("true");
+    expect(view.queryByTestId("chat-turn-process-panel")).toBeNull();
+    const stepsPanel = view.getByTestId("chat-work-steps");
+    expect(stepsPanel.textContent).toContain("东京天气");
+    expect(stepsPanel.textContent).toContain("大阪天气");
     expect(view.getByText("东京和大阪今天都晴。")).not.toBeNull();
   });
 });

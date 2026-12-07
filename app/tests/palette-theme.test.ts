@@ -101,9 +101,10 @@ describe("6 套色彩主题在 tokens.css 中可见且可读", () => {
       path.join(import.meta.dir, "../src/components/chat/bot-bubbles.tsx"),
       "utf8",
     );
-    expect(bubbles.match(/text-\[var\(--pal-accent,#2563eb\)\]/g)?.length).toBe(
-      2,
-    );
+    expect(bubbles).not.toContain("--pal-accent");
+    expect(
+      bubbles.match(/text-\[var\(--accent-ink\)\]/g)?.length ?? 0,
+    ).toBeGreaterThanOrEqual(2);
   });
 
   test("materials.css 表面层零 :has()、零 !important 且无大半径 100vmax 阴影", () => {

@@ -208,10 +208,28 @@
   --island-h-idle: 32px;
   --island-h-live: 32px;
   --island-expanded-w: 420px;
-  --composer-radius: 22px;
-  --composer-radius-pill: 999px;
-  --composer-radius-expanded: 22px;
-  --chat-max-w: 736px;
+  --composer-radius: 20px;
+  --composer-radius-pill: 24px;
+  --composer-radius-expanded: 20px;
+
+  /* 唯一聊天几何网格（光学齐平公式：768 - 736 = 32px，每侧 16px） */
+  --chat-content-w: 736px;
+  --chat-composer-w: calc(var(--chat-content-w) + 32px);
+  --chat-gutter: 16px;
+  --chat-card-sub-w: 560px;
+  --chat-max-w: var(--chat-content-w);
+
+  /* 统一 z-index 阶梯令牌 */
+  --z-stage-veil: 5;
+  --z-composer: 15;
+  --z-bottom-pill: 20;
+  --z-find-bar: 24;
+  --z-rail-toggle: 25;
+  --z-island: 45;
+  --z-sheet: 60;
+  --z-popover: 70;
+  --z-modal: 90;
+  --z-toast: 100;
   --ease-spring: cubic-bezier(0.32, 1.16, 0.44, 1);
   --ease-gel: cubic-bezier(0.24, 1.3, 0.38, 1);
   --ease-spring-island: cubic-bezier(0.32, 1.16, 0.46, 1);
@@ -419,7 +437,15 @@
   --stage-border: rgba(0, 0, 0, 0.075);
   --stage-shadow: 0 1px 4px rgba(0, 0, 0, 0.025);
   --inset: #ececef;
-  --inset-soft: #f3f3f5;
+  --inset-soft: #f1f3f7;
+  --inset-bg: var(--inset-soft);
+  --inset-border: var(--line);
+  --card-bg: #f8f9fb;
+  --card-bg-elevated: #ffffff;
+  --card-border: rgba(15, 23, 42, 0.09);
+  --control-bg: #f3f4f7;
+  --control-border: rgba(15, 23, 42, 0.1);
+  --prompt-area-placeholder: var(--ink-4);
   --hover: rgba(0, 0, 0, 0.042);
   --active-row: #ffffff;
   --active-row-border: rgba(0, 0, 0, 0.065);
@@ -812,7 +838,15 @@ html.dark {
   --stage-border: rgba(148, 185, 255, 0.12);
   --stage-shadow: 0 2px 12px rgba(0, 0, 0, 0.28);
   --inset: #19243d;
-  --inset-soft: #152036;
+  --inset-soft: #19263e;
+  --inset-bg: var(--inset-soft);
+  --inset-border: rgba(248, 250, 252, 0.09);
+  --card-bg: #152035;
+  --card-bg-elevated: #17233a;
+  --card-border: rgba(248, 250, 252, 0.1);
+  --control-bg: #1a273f;
+  --control-border: rgba(248, 250, 252, 0.12);
+  --prompt-area-placeholder: var(--ink-4);
   --hover: rgba(248, 250, 252, 0.06);
   --active-row: rgba(255, 255, 255, 0.08);
   --active-row-border: rgba(148, 185, 255, 0.14);
@@ -1059,6 +1093,13 @@ html[data-theme="aurora"] {
   --stage-border: rgba(13, 148, 136, 0.11);
   --inset: #e0f0ed;
   --inset-soft: #eaf5f3;
+  --inset-bg: var(--inset-soft);
+  --inset-border: rgba(13, 148, 136, 0.12);
+  --card-bg: #f2faf9;
+  --card-bg-elevated: #f6fcfb;
+  --card-border: rgba(13, 148, 136, 0.12);
+  --control-bg: #e7f5f3;
+  --control-border: rgba(13, 148, 136, 0.14);
   --lg-solid-bg: #ffffff;
   --comp-grid-bg: #fbfffe;
   --shell-bg: var(--chrome-bg);
@@ -1133,6 +1174,13 @@ html.dark[data-theme="aurora"] {
   --stage-border: rgba(45, 212, 191, 0.14);
   --inset: #132c36;
   --inset-soft: #102630;
+  --inset-bg: var(--inset-soft);
+  --inset-border: rgba(153, 246, 228, 0.12);
+  --card-bg: #122730;
+  --card-bg-elevated: #142c36;
+  --card-border: rgba(153, 246, 228, 0.13);
+  --control-bg: #172d37;
+  --control-border: rgba(153, 246, 228, 0.14);
   --active-row: rgba(45, 212, 191, 0.1);
   --active-row-border: rgba(45, 212, 191, 0.18);
   --lg-primary: #cff7f0;
@@ -1227,6 +1275,13 @@ html[data-theme="porcelain"] {
   --stage-border: rgba(29, 78, 216, 0.09);
   --inset: #e4ebf6;
   --inset-soft: #edf2fa;
+  --inset-bg: var(--inset-soft);
+  --inset-border: rgba(29, 78, 216, 0.1);
+  --card-bg: #f7f9fd;
+  --card-bg-elevated: #fafbfe;
+  --card-border: rgba(29, 78, 216, 0.1);
+  --control-bg: #edf1f9;
+  --control-border: rgba(29, 78, 216, 0.12);
   --lg-solid-bg: #ffffff;
   --comp-grid-bg: #fcfdff;
   --shell-bg: var(--chrome-bg);
@@ -1298,6 +1353,13 @@ html.dark[data-theme="porcelain"] {
   --stage-border: rgba(147, 197, 253, 0.14);
   --inset: #172b4f;
   --inset-soft: #132544;
+  --inset-bg: var(--inset-soft);
+  --inset-border: rgba(147, 197, 253, 0.12);
+  --card-bg: #142545;
+  --card-bg-elevated: #172a4d;
+  --card-border: rgba(147, 197, 253, 0.14);
+  --control-bg: #192c50;
+  --control-border: rgba(147, 197, 253, 0.15);
   --active-row: rgba(110, 168, 255, 0.12);
   --active-row-border: rgba(147, 197, 253, 0.18);
   --lg-primary: #ddeaff;
@@ -1411,7 +1473,14 @@ html[data-theme="deepseek"] {
   --stage-bg: #ffffff;
   --stage-border: rgba(15, 17, 21, 0.08);
   --inset: #e8ebf0;
-  --inset-soft: #f0f2f6;
+  --inset-soft: #eef1f5;
+  --inset-bg: var(--inset-soft);
+  --inset-border: rgba(0, 0, 0, 0.08);
+  --card-bg: #f8f9fb;
+  --card-bg-elevated: #ffffff;
+  --card-border: rgba(0, 0, 0, 0.1);
+  --control-bg: #f5f6f7;
+  --control-border: rgba(0, 0, 0, 0.11);
   --lg-solid-bg: #ffffff;
   --comp-grid-bg: #ffffff;
   --shell-bg: var(--chrome-bg);
@@ -1501,7 +1570,14 @@ html.dark[data-theme="deepseek"] {
   --stage-bg: #1c1d20;
   --stage-border: rgba(255, 255, 255, 0.09);
   --inset: #26272b;
-  --inset-soft: #212226;
+  --inset-soft: #28292d;
+  --inset-bg: var(--inset-soft);
+  --inset-border: rgba(255, 255, 255, 0.09);
+  --card-bg: #232428;
+  --card-bg-elevated: #27282d;
+  --card-border: rgba(255, 255, 255, 0.12);
+  --control-bg: #25262a;
+  --control-border: rgba(255, 255, 255, 0.12);
   --active-row: rgba(255, 255, 255, 0.08);
   --active-row-border: rgba(255, 255, 255, 0.12);
   --lg-primary: #f9fafb;
@@ -1629,7 +1705,14 @@ html[data-theme="claude"] {
   --stage-bg: #fcfbf7;
   --stage-border: rgba(68, 54, 38, 0.12);
   --inset: #e8e2d5;
-  --inset-soft: #efeae0;
+  --inset-soft: #eee9dd;
+  --inset-bg: var(--inset-soft);
+  --inset-border: rgba(68, 54, 38, 0.1);
+  --card-bg: #f6f3eb;
+  --card-bg-elevated: #fcfbf7;
+  --card-border: rgba(68, 54, 38, 0.11);
+  --control-bg: #f1eee4;
+  --control-border: rgba(68, 54, 38, 0.13);
   --active-row: #fcfbf7;
   --active-row-border: rgba(68, 54, 38, 0.11);
   --lg-primary: #262522;
@@ -1741,7 +1824,14 @@ html.dark[data-theme="claude"] {
   --stage-bg: #22201c;
   --stage-border: rgba(235, 224, 206, 0.12);
   --inset: #2c2924;
-  --inset-soft: #27241f;
+  --inset-soft: #2c2924;
+  --inset-bg: var(--inset-soft);
+  --inset-border: rgba(235, 224, 206, 0.11);
+  --card-bg: #272420;
+  --card-bg-elevated: #2b2823;
+  --card-border: rgba(235, 224, 206, 0.12);
+  --control-bg: #2a2723;
+  --control-border: rgba(235, 224, 206, 0.14);
   --active-row: #2d2a24;
   --active-row-border: rgba(235, 224, 206, 0.14);
   --lg-primary: #f2ede3;
@@ -1848,7 +1938,14 @@ html[data-theme="cossui"] {
   --stage-bg: #ffffff;
   --stage-border: rgba(9, 9, 11, 0.09);
   --inset: #ececef;
-  --inset-soft: #f4f4f5;
+  --inset-soft: #f1f1f4;
+  --inset-bg: var(--inset-soft);
+  --inset-border: rgba(9, 9, 11, 0.1);
+  --card-bg: #f8f8f9;
+  --card-bg-elevated: #ffffff;
+  --card-border: rgba(9, 9, 11, 0.12);
+  --control-bg: #f4f4f5;
+  --control-border: rgba(9, 9, 11, 0.13);
   --lg-solid-bg: #ffffff;
   --comp-grid-bg: #ffffff;
   --shell-bg: var(--chrome-bg);
@@ -1923,7 +2020,14 @@ html.dark[data-theme="cossui"] {
   --stage-bg: #17171b;
   --stage-border: rgba(255, 255, 255, 0.1);
   --inset: #222227;
-  --inset-soft: #1d1d22;
+  --inset-soft: #1f1f24;
+  --inset-bg: var(--inset-soft);
+  --inset-border: rgba(255, 255, 255, 0.11);
+  --card-bg: #151519;
+  --card-bg-elevated: #18181c;
+  --card-border: rgba(255, 255, 255, 0.12);
+  --control-bg: #1c1c21;
+  --control-border: rgba(255, 255, 255, 0.14);
   --active-row: rgba(255, 255, 255, 0.08);
   --active-row-border: rgba(255, 255, 255, 0.13);
   --lg-primary: #fafafa;
@@ -2083,6 +2187,18 @@ html[data-canvas="wallpaper"] {
     rgb(var(--surface-tint-rgb) / 0.64) 95%,
     var(--accent) 5%
   );
+  --inset-bg: rgba(15, 23, 42, 0.055);
+  --card-bg: rgb(var(--surface-tint-rgb) / 0.76);
+  --card-bg-elevated: rgb(var(--surface-tint-rgb) / 0.84);
+  --card-border: rgba(255, 255, 255, 0.45);
+  --control-bg: rgb(var(--surface-tint-rgb) / 0.72);
+}
+html.dark[data-canvas="wallpaper"] {
+  --inset-bg: rgba(255, 255, 255, 0.075);
+  --card-bg: rgb(var(--surface-tint-rgb) / 0.74);
+  --card-bg-elevated: rgb(var(--surface-tint-rgb) / 0.84);
+  --card-border: rgba(255, 255, 255, 0.14);
+  --control-bg: rgb(var(--surface-tint-rgb) / 0.72);
 }
 
 /* 方案 A v9.3 · 3 档材质（通透 Clear / 实色 Solid）与 Vaso 光学模式降级 */
@@ -2124,7 +2240,8 @@ html.dark[data-material="clear"] {
     rgba(14, 22, 40, 0.9) 100%
   );
 }
-html[data-material="solid"] {
+html[data-material="solid"],
+html[data-perf="on"] {
   --island-blur: none;
   --filter-pill: none;
   --filter-card: none;
@@ -2147,8 +2264,17 @@ html[data-material="solid"] {
   --island-bg: var(--island-bg-solid);
   --island-bg-expanded: var(--island-bg-solid);
   --island-hl: none;
+  --card-bg: var(--surface-solid-bubble);
+  --card-bg-elevated: var(--surface-solid-elevated);
+  --card-border: var(--line-strong);
+  --inset-soft: var(--surface-solid-inset);
+  --inset-bg: var(--surface-solid-inset);
+  --inset-border: var(--line-strong);
+  --control-bg: var(--surface-solid-control);
+  --control-border: var(--line-strong);
 }
-html.dark[data-material="solid"] {
+html.dark[data-material="solid"],
+html.dark[data-perf="on"] {
   --island-blur: none;
   --filter-pill: none;
   --filter-card: none;
@@ -2171,6 +2297,14 @@ html.dark[data-material="solid"] {
   --island-bg: var(--island-bg-solid);
   --island-bg-expanded: var(--island-bg-solid);
   --island-hl: none;
+  --card-bg: var(--surface-solid-bubble);
+  --card-bg-elevated: var(--surface-solid-elevated);
+  --card-border: var(--line-strong);
+  --inset-soft: var(--surface-solid-inset);
+  --inset-bg: var(--surface-solid-inset);
+  --inset-border: var(--line-strong);
+  --control-bg: var(--surface-solid-control);
+  --control-border: var(--line-strong);
 }
 
 /* Vaso 光学模式覆写（纯磨砂 flat / 无折射实色 none）与减动效自动降级 */
