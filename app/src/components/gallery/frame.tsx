@@ -1,5 +1,9 @@
 import type { ReactNode } from "react";
+import "@/components/chat/turn-timeline.css";
 
+/**
+ * 通用内容画廊外框（迁入 `data-surface="bubble"`，16px 单层圆角，彻底修复 `dark:border-transparent` 暗色失边）。
+ */
 export function GalleryFrame({
   title,
   caption,
@@ -14,15 +18,20 @@ export function GalleryFrame({
   children: ReactNode;
 }) {
   return (
-    <figure className="my-2 w-full max-w-2xl overflow-hidden rounded-xl border border-border bg-card dark:border-transparent">
+    <figure
+      className="gallery-frame-v2 my-2"
+      data-surface="bubble"
+    >
       {(title || action) && (
-        <figcaption className="flex items-start justify-between gap-4 border-b border-border px-4 py-3">
+        <figcaption className="flex items-start justify-between gap-4 border-b border-[var(--line)] px-4 py-3">
           <div className="min-w-0">
             {title ? (
-              <p className="truncate text-sm font-medium">{title}</p>
+              <p className="truncate text-sm font-semibold text-[var(--ink-1)]">
+                {title}
+              </p>
             ) : null}
             {caption ? (
-              <p className="mt-0.5 text-xs text-muted-foreground">{caption}</p>
+              <p className="mt-0.5 text-xs text-[var(--ink-4)]">{caption}</p>
             ) : null}
           </div>
           {action ? <div className="shrink-0">{action}</div> : null}
@@ -37,12 +46,10 @@ export function GalleryFrame({
 export type Tone = "neutral" | "positive" | "caution" | "negative";
 
 const TONES: Record<Tone, string> = {
-  neutral: "bg-foreground/5 text-foreground/70",
-  positive:
-    "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 dark:bg-emerald-500/15",
-  caution:
-    "bg-amber-500/10 text-amber-700 dark:text-amber-400 dark:bg-amber-500/15",
-  negative: "bg-red-500/10 text-red-700 dark:text-red-400 dark:bg-red-500/15",
+  neutral: "bg-[var(--inset-bg)] text-[var(--ink-3)]",
+  positive: "bg-[var(--sem-success-soft)] text-[var(--sem-success)]",
+  caution: "bg-[var(--sem-warn-soft)] text-[var(--sem-warn)]",
+  negative: "bg-[var(--sem-danger-soft)] text-[var(--sem-danger)]",
 };
 
 export function Badge({

@@ -43,12 +43,13 @@
     --a11y-edge: rgba(248, 250, 252, 0.58);
   }
 
-  /* 面板、浮层、气泡与控件统一加实线外轮廓，不再只靠投影区分 */
+  /* 面板、浮层、气泡、内槽、富媒体与控件统一加实线外轮廓，不再只靠投影区分 */
   html:not(#chisabot-no-blur)
     :is(
       [data-surface="panel"],
       [data-surface="elevated"],
       [data-surface="bubble"],
+      [data-surface="inset"],
       [data-surface="control"],
       .glass-side-card,
       .acct-card,
@@ -62,6 +63,19 @@
       .page-rows,
       .hk-drawer,
       .win-ctrls,
+      .lc-card,
+      .lc-play,
+      .rp-pile-card,
+      .rp-file,
+      .rp-media-card,
+      .gallery-deck-card,
+      .rp-lb-btn,
+      .rp-lb-nav,
+      .rp-lightbox-dots span,
+      .parallel-task-strip,
+      .composer-quote-bar,
+      .chat-reply-pill,
+      .reply-quote-pill,
       [data-slot="dropdown-menu-content"],
       [data-slot="context-menu-content"],
       [data-slot="select-content"],
@@ -75,6 +89,10 @@
   }
 
   html:not(#chisabot-no-blur)[data-canvas="pure"] .glass-main .chat-doc-flow > [data-slot="bubble-content"] {
+    outline: none;
+  }
+
+  html:not(#chisabot-no-blur) [data-surface="bare"] {
     outline: none;
   }
 
@@ -97,6 +115,7 @@
       [data-surface="panel"],
       [data-surface="elevated"],
       [data-surface="bubble"],
+      [data-surface="inset"],
       [data-surface="control"],
       .glass-side-card,
       .acct-card,
@@ -114,6 +133,19 @@
       .model-popover,
       .hk-drawer,
       .win-ctrls,
+      .lc-card,
+      .lc-play,
+      .rp-pile-card,
+      .rp-file,
+      .rp-media-card,
+      .gallery-deck-card,
+      .rp-lb-btn,
+      .rp-lb-nav,
+      .rp-lightbox-dots span,
+      .parallel-task-strip,
+      .composer-quote-bar,
+      .chat-reply-pill,
+      .reply-quote-pill,
       [data-slot="dropdown-menu-content"],
       [data-slot="context-menu-content"],
       [data-slot="select-content"],
@@ -127,6 +159,10 @@
   }
 
   html:not(#chisabot-no-blur)[data-canvas="pure"] .glass-main .chat-doc-flow > [data-slot="bubble-content"] {
+    outline: none;
+  }
+
+  html:not(#chisabot-no-blur) [data-surface="bare"] {
     outline: none;
   }
 
@@ -153,5 +189,38 @@
   html:not(#chisabot-no-blur) :focus-visible {
     outline: 2px solid Highlight;
     outline-offset: 2px;
+  }
+}
+
+/* ---------- 3. 减少动态效果（prefers-reduced-motion: reduce） ---------- */
+@media (prefers-reduced-motion: reduce) {
+  html:not(#chisabot-no-blur)
+    :is(
+      .lc-skel,
+      .cf-image-pending::before,
+      .worker-icon.is-running svg,
+      .triage-dot.is-pulsing,
+      .is-quote-flash
+    ) {
+    animation: none;
+  }
+
+  html:not(#chisabot-no-blur)
+    :is(
+      .gallery-deck-card,
+      .gallery-card-caption,
+      .chat-msg-actions,
+      .chat-reply-pill,
+      .reply-quote-pill,
+      .triage-switch-pill,
+      .parallel-task-strip
+    ) {
+    transition: opacity 120ms ease, border-color 120ms ease;
+  }
+
+  html:not(#chisabot-no-blur)
+    .gallery-deck[data-active]
+    .gallery-deck-card:is(.is-front, .is-left, .is-right) {
+    transform: none;
   }
 }

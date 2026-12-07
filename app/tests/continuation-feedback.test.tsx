@@ -342,7 +342,7 @@ test("stored tool result still reads continuation and retry only requeues the ex
   await waitFor(() =>
     expect(view.getByRole("button", { name: "继续处理" })).toBeTruthy(),
   );
-  expect(view.getByText("已记录这次决定。")).toBeTruthy();
+  expect(view.getByText("续执行未能开始")).toBeTruthy();
   fireEvent.click(view.getByRole("button", { name: "继续处理" }));
   await waitFor(() => expect(view.getByText("等待继续")).toBeTruthy());
   expect(retries).toBe(1);

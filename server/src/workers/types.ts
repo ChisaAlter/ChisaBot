@@ -28,6 +28,20 @@ export type WorkerPlanStep = {
   status: "done" | "current" | "pending" | "blocked";
 };
 
+/** 派生后台任务时持久化的结构化任务输入（保留附件与已鉴权技能，绝不退化为裸文本）。 */
+export type WorkerTaskInput = {
+  attachments?: unknown[];
+  skillIds?: string[];
+  skillInstructions?: string[];
+};
+
+export type WorkerCancelOutcome = {
+  cancelled: boolean;
+  status: WorkerStatus;
+  /** Worker 已进入 done/failed 或已产出不可逆结果，不可再切回主回合修订。 */
+  irreversible: boolean;
+};
+
 export type WorkerView = {
   id: string;
   title: string;
@@ -39,6 +53,8 @@ export type WorkerView = {
   summary: string | null;
   error: string | null;
   resultMessageId: string | null;
+  originMessageId: string | null;
+  originMessageExcerpt: string | null;
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
@@ -58,6 +74,10 @@ export type WorkerRow = {
   result: string | null;
   error: string | null;
   result_message_id: string | null;
+  origin_message_id?: string | null;
+  origin_message_excerpt?: string | null;
+  dispatch_key?: string | null;
+  task_input?: WorkerTaskInput | null;
   created_at: Date | string;
   started_at: Date | string | null;
   finished_at: Date | string | null;
@@ -73,6 +93,8 @@ export type LiveState = {
   controller: AbortController;
   unobserve?: () => void;
   flush?: ReturnType<typeof setTimeout>;
+  /** launch() 真正退出（释放执行权）时落定的 Promise，供严格取消确认执行权已释放。 */
+  done?: Promise<void>;
 };
 
 export type PendingSettlement = {
@@ -95,13 +117,16 @@ export type WorkerServiceOptions = {
   isAdmissionClosed?: () => Promise<boolean>;
 };
 
-export type WorkerService = ThreadWorkerRoutes & {
+export type WorkerService = Omit<ThreadWorkerRoutes, "start" | "cancel"> & {
   ensure(): Promise<void>;
   recover(): Promise<number>;
   delegationTools(input: {
     ownerUserId: string;
     agentId: string;
     threadId: string;
+    messages?: readonly Message[];
+    originMessageId?: string | null;
+    originMessageExcerpt?: string | null;
   }): GrantedTool[];
   workerTools(workerId: string): HeadlessTool[];
   start(input: {
@@ -111,7 +136,17 @@ export type WorkerService = ThreadWorkerRoutes & {
     title: string;
     task: string;
     plan?: string[];
+    originMessageId?: string | null;
+    originMessageExcerpt?: string | null;
+    dispatchKey?: string | null;
+    taskInput?: WorkerTaskInput | null;
   }): Promise<WorkerView>;
+  cancel(
+    threadId: string,
+    workerId: string,
+    actorId: string,
+    options?: { quiet?: boolean; strict?: boolean },
+  ): Promise<WorkerCancelOutcome>;
   get(workerId: string): Promise<WorkerView | null>;
   listForOwner(actorId: string): Promise<WorkerView[]>;
   updatePlan(workerId: string, steps: WorkerPlanStep[]): Promise<void>;
@@ -180,6 +215,110 @@ export function textOfContent(message: Message): string {
   return typeof content === "string" ? content : "";
 }
 
+/** 从已鉴权的用户消息中提取结构化附件分片与技能上下文，供派生后台 worker 持久化复用。 */
+export function extractWorkerTaskInput(
+  message: Message | null | undefined,
+): WorkerTaskInput | null {
+  if (!message) return null;
+  const rawContent = (message as { content?: unknown }).content;
+  const attachments = Array.isArray(rawContent)
+    ? rawContent.filter(
+        (part) =>
+          Boolean(part) &&
+          typeof part === "object" &&
+          (part as { type?: unknown }).type !== "text",
+      )
+    : [];
+  const meta = (
+    message as Message & {
+      metadata?: {
+        chisabotInbox?: {
+          skillIds?: unknown;
+          skillInstructions?: unknown;
+        };
+      };
+    }
+  ).metadata?.chisabotInbox;
+  const skillIds = Array.isArray(meta?.skillIds)
+    ? meta.skillIds.filter(
+        (value): value is string => typeof value === "string" && value.length > 0,
+      )
+    : [];
+  const skillInstructions = Array.isArray(meta?.skillInstructions)
+    ? meta.skillInstructions.filter(
+        (value): value is string => typeof value === "string" && value.length > 0,
+      )
+    : [];
+  if (!attachments.length && !skillIds.length && !skillInstructions.length) {
+    return null;
+  }
+  return {
+    ...(attachments.length ? { attachments: structuredClone(attachments) } : {}),
+    ...(skillIds.length ? { skillIds } : {}),
+    ...(skillInstructions.length ? { skillInstructions } : {}),
+  };
+}
+
+export function normalizeWorkerTaskInput(
+  raw: unknown,
+): WorkerTaskInput | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const record = raw as Record<string, unknown>;
+  const attachments = Array.isArray(record.attachments)
+    ? record.attachments.filter(
+        (part) =>
+          Boolean(part) &&
+          typeof part === "object" &&
+          (part as { type?: unknown }).type !== "text",
+      )
+    : [];
+  const skillIds = Array.isArray(record.skillIds)
+    ? record.skillIds.filter(
+        (value): value is string => typeof value === "string" && value.length > 0,
+      )
+    : [];
+  const skillInstructions = Array.isArray(record.skillInstructions)
+    ? record.skillInstructions.filter(
+        (value): value is string => typeof value === "string" && value.length > 0,
+      )
+    : [];
+  if (!attachments.length && !skillIds.length && !skillInstructions.length) {
+    return null;
+  }
+  return {
+    ...(attachments.length ? { attachments: structuredClone(attachments) } : {}),
+    ...(skillIds.length ? { skillIds } : {}),
+    ...(skillInstructions.length ? { skillInstructions } : {}),
+  };
+}
+
+/** 构造后台任务启动时的结构化用户消息：完整保留原附件分片与已鉴权技能指令。 */
+export function buildWorkerUserMessage(worker: WorkerRow): Message {
+  const framedText = frameWorkerTask(worker.title, worker.task);
+  const taskInput = normalizeWorkerTaskInput(worker.task_input);
+  const content: unknown = taskInput?.attachments?.length
+    ? [{ type: "text", text: framedText }, ...taskInput.attachments]
+    : framedText;
+  const hasSkills =
+    Boolean(taskInput?.skillIds?.length) ||
+    Boolean(taskInput?.skillInstructions?.length);
+  return {
+    id: `worker-task-${worker.id}`,
+    role: "user",
+    content,
+    ...(hasSkills
+      ? {
+          metadata: {
+            chisabotInbox: {
+              skillIds: taskInput?.skillIds ?? [],
+              skillInstructions: taskInput?.skillInstructions ?? [],
+            },
+          },
+        }
+      : {}),
+  } as Message;
+}
+
 export function toWorkerView(
   row: WorkerRow,
   live?: LiveState,
@@ -210,6 +349,8 @@ export function toWorkerView(
       : null,
     error: hasPendingSettlement ? (pending.fields.error ?? null) : row.error,
     resultMessageId: row.result_message_id,
+    originMessageId: row.origin_message_id ?? null,
+    originMessageExcerpt: row.origin_message_excerpt ?? null,
     createdAt: isoTimestamp(row.created_at),
     startedAt: isoTimestamp(row.started_at),
     finishedAt: hasPendingSettlement

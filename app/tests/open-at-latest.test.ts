@@ -55,7 +55,7 @@ describe("打开对话落在最新一条", () => {
     expect(transcript).not.toContain("scroll-smooth");
     const settle = transcript.slice(
       transcript.indexOf("function SettleAtEnd"),
-      transcript.indexOf("const FIRST_PAINT_STAGGER_COUNT"),
+      transcript.indexOf("const SettleAtEnd = memo(SettleAtEndImpl);"),
     );
     expect(settle).toContain('behavior: "instant"');
     expect(settle).not.toContain('"smooth"');

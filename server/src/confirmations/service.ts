@@ -43,6 +43,10 @@ import { reasonWithoutStatement } from "../db/query-failure";
 import type { DeviceConfirmLink } from "../devices/hub";
 import { type GrantedTool, REFUSAL_MARKER } from "../plugins/tools";
 import {
+  type DecisionOriginMetadata,
+  extractDecisionOriginFromForwardedProps,
+} from "../workers/origin-context";
+import {
   ApprovalArgsRejectedError,
   validateApprovalMethodArgs,
 } from "./args-whitelist";
@@ -141,6 +145,10 @@ type RequestRow = {
   decided_at: Date | string | null;
   expires_at: Date | string;
   continuation: unknown | null;
+  origin_task_id?: string | null;
+  origin_task_title?: string | null;
+  reply_to_message_id?: string | null;
+  reply_to_excerpt?: string | null;
 };
 
 export class ConfirmError extends Error {}
@@ -264,32 +272,63 @@ const ruleView = (row: RuleRow): ConfirmRuleView => ({
   agentId: row.agent_id,
   createdAt: iso(row.created_at),
 });
-const requestView = (row: RequestRow): ConfirmRequestView => ({
-  id: row.id,
-  agentId: row.agent_id,
-  threadId: row.thread_id,
-  // 后台任务（worker-<id> 隐藏对话）里产生的审批：右栏指挥中心用它做「审批×任务互链」。
-  ...(row.thread_id?.startsWith("worker-")
-    ? { workerId: row.thread_id.slice("worker-".length) }
-    : {}),
-  toolCallId: row.tool_call_id,
-  category: row.category,
-  tool: row.tool,
-  title: row.title,
-  target: row.target,
-  details: jsonList(row.details).filter(
-    (d): d is ConfirmDetail =>
-      !!d && typeof d === "object" && "label" in d && "value" in d,
-  ),
-  status:
-    row.status === "pending" && new Date(row.expires_at).getTime() < Date.now()
-      ? "expired"
-      : row.status,
-  decidedVia: row.decided_via,
-  createdAt: iso(row.created_at),
-  decidedAt: row.decided_at ? iso(row.decided_at) : null,
-  expiresAt: iso(row.expires_at),
-});
+const originFromContinuation = (
+  continuation: unknown,
+): DecisionOriginMetadata => {
+  if (
+    !continuation ||
+    typeof continuation !== "object" ||
+    Array.isArray(continuation)
+  ) {
+    return {};
+  }
+  const forwardedProps = (continuation as { forwardedProps?: unknown })
+    .forwardedProps;
+  return extractDecisionOriginFromForwardedProps(forwardedProps);
+};
+
+const requestView = (row: RequestRow): ConfirmRequestView => {
+  const fallbackOrigin = originFromContinuation(row.continuation);
+  const workerId = row.thread_id?.startsWith("worker-")
+    ? row.thread_id.slice("worker-".length)
+    : undefined;
+  const originTaskId =
+    row.origin_task_id ?? fallbackOrigin.originTaskId ?? workerId ?? null;
+  const originTaskTitle =
+    row.origin_task_title ?? fallbackOrigin.originTaskTitle ?? null;
+  const replyToMessageId =
+    row.reply_to_message_id ?? fallbackOrigin.replyToMessageId ?? null;
+  const replyToExcerpt =
+    row.reply_to_excerpt ?? fallbackOrigin.replyToExcerpt ?? null;
+  return {
+    id: row.id,
+    agentId: row.agent_id,
+    threadId: row.thread_id,
+    // 后台任务（worker-<id> 隐藏对话）里产生的审批：右栏指挥中心用它做「审批×任务互链」。
+    ...(workerId ? { workerId } : {}),
+    ...(originTaskId ? { originTaskId } : {}),
+    ...(originTaskTitle ? { originTaskTitle } : {}),
+    ...(replyToMessageId ? { replyToMessageId } : {}),
+    ...(replyToExcerpt ? { replyToExcerpt } : {}),
+    toolCallId: row.tool_call_id,
+    category: row.category,
+    tool: row.tool,
+    title: row.title,
+    target: row.target,
+    details: jsonList(row.details).filter(
+      (d): d is ConfirmDetail =>
+        !!d && typeof d === "object" && "label" in d && "value" in d,
+    ),
+    status:
+      row.status === "pending" && new Date(row.expires_at).getTime() < Date.now()
+        ? "expired"
+        : row.status,
+    decidedVia: row.decided_via,
+    createdAt: iso(row.created_at),
+    decidedAt: row.decided_at ? iso(row.decided_at) : null,
+    expiresAt: iso(row.expires_at),
+  };
+};
 
 function stable(value: unknown, depth = 0): unknown {
   if (depth > 6 || value === null || typeof value !== "object") return value;
@@ -419,6 +458,18 @@ export function createConfirmations(
     );
     await sql.unsafe(
       "ALTER TABLE chisabot_confirm_requests ADD COLUMN IF NOT EXISTS continuation jsonb",
+    );
+    await sql.unsafe(
+      "ALTER TABLE chisabot_confirm_requests ADD COLUMN IF NOT EXISTS origin_task_id text",
+    );
+    await sql.unsafe(
+      "ALTER TABLE chisabot_confirm_requests ADD COLUMN IF NOT EXISTS origin_task_title text",
+    );
+    await sql.unsafe(
+      "ALTER TABLE chisabot_confirm_requests ADD COLUMN IF NOT EXISTS reply_to_message_id text",
+    );
+    await sql.unsafe(
+      "ALTER TABLE chisabot_confirm_requests ADD COLUMN IF NOT EXISTS reply_to_excerpt text",
     );
     await sql.unsafe(
       "CREATE INDEX IF NOT EXISTS chisabot_confirm_requests_owner ON chisabot_confirm_requests(owner_user_id, created_at)",
@@ -712,6 +763,55 @@ export function createConfirmations(
     );
     return rows[0];
   }
+  async function resolveWorkerOriginForInsert(
+    ownerUserId: string,
+    threadId: string | null,
+    explicit?: DecisionOriginMetadata,
+  ): Promise<DecisionOriginMetadata> {
+    const approvalOrigin = originFromContinuation(currentApprovalContext());
+    let originTaskId = explicit?.originTaskId ?? approvalOrigin.originTaskId;
+    let originTaskTitle =
+      explicit?.originTaskTitle ?? approvalOrigin.originTaskTitle;
+    let replyToMessageId =
+      explicit?.replyToMessageId ?? approvalOrigin.replyToMessageId;
+    let replyToExcerpt =
+      explicit?.replyToExcerpt ?? approvalOrigin.replyToExcerpt;
+    if (
+      threadId?.startsWith("worker-") &&
+      (!originTaskTitle || !replyToMessageId || !replyToExcerpt)
+    ) {
+      const workerId = threadId.slice("worker-".length);
+      originTaskId ??= workerId;
+      try {
+        const [workerRow] = await sql.unsafe<
+          {
+            id: string;
+            title: string | null;
+            origin_message_id: string | null;
+            origin_message_excerpt: string | null;
+          }[]
+        >(
+          "SELECT id, title, origin_message_id, origin_message_excerpt FROM chisabot_workers WHERE id = $1 AND owner_user_id = $2 LIMIT 1",
+          [workerId, ownerUserId],
+        );
+        if (workerRow) {
+          originTaskId ??= workerRow.id;
+          originTaskTitle ??= workerRow.title ?? undefined;
+          replyToMessageId ??= workerRow.origin_message_id ?? undefined;
+          replyToExcerpt ??= workerRow.origin_message_excerpt ?? undefined;
+        }
+      } catch {
+        // chisabot_workers 表在极简隔离测试中可能未建表，保留已提取元数据。
+      }
+    }
+    return {
+      ...(originTaskId ? { originTaskId } : {}),
+      ...(originTaskTitle ? { originTaskTitle } : {}),
+      ...(replyToMessageId ? { replyToMessageId } : {}),
+      ...(replyToExcerpt ? { replyToExcerpt } : {}),
+    };
+  }
+
   async function insertRequest(input: {
     ownerUserId: string;
     agentId: string;
@@ -725,13 +825,19 @@ export function createConfirmations(
     digest?: string;
     external?: string | null;
     expiresAt?: Date;
+    origin?: DecisionOriginMetadata;
   }) {
     const id = `cf_${randomUUID().replace(/-/g, "").slice(0, 20)}`;
     const expires =
       input.expiresAt ?? new Date(Date.now() + CARD_TTL_HOURS * 3_600_000);
+    const origin = await resolveWorkerOriginForInsert(
+      input.ownerUserId,
+      input.threadId,
+      input.origin,
+    );
     const rows = await sql.unsafe<RequestRow[]>(
-      `INSERT INTO chisabot_confirm_requests (id, owner_user_id, agent_id, thread_id, tool_call_id, category, tool, title, target, details, digest, external, expires_at, continuation)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::text::jsonb, $11, $12, $13, $14::text::jsonb) RETURNING *`,
+      `INSERT INTO chisabot_confirm_requests (id, owner_user_id, agent_id, thread_id, tool_call_id, category, tool, title, target, details, digest, external, expires_at, continuation, origin_task_id, origin_task_title, reply_to_message_id, reply_to_excerpt)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::text::jsonb, $11, $12, $13, $14::text::jsonb, $15, $16, $17, $18) RETURNING *`,
       [
         id,
         input.ownerUserId,
@@ -749,6 +855,10 @@ export function createConfirmations(
         currentDurableConfirmation()
           ? JSON.stringify(currentApprovalContext() ?? null)
           : null,
+        origin.originTaskId ?? null,
+        origin.originTaskTitle?.slice(0, 200) ?? null,
+        origin.replyToMessageId?.slice(0, 128) ?? null,
+        origin.replyToExcerpt?.slice(0, 300) ?? null,
       ],
     );
     const [created] = rows;

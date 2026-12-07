@@ -175,7 +175,11 @@ export function ChromeExtensionCard({
         ) : null}
         <Separator />
         {ticket ? (
-          <div className="ext-pair-box" data-testid="chrome-extension-pair-box">
+          <div
+            className="ext-pair-box mx-4 my-3 rounded-xl"
+            data-surface="inset"
+            data-testid="chrome-extension-pair-box"
+          >
             <div className="ext-pair-code-row">
               <span className="text-xs text-muted-foreground">
                 {"一次性绑定码："}

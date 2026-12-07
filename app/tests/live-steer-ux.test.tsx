@@ -9,18 +9,18 @@ import {
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
 import { text } from "prompt-area/helpers";
 import {
   Composer,
   clearSubmittedDraftSegments,
 } from "@/components/channels/composer/composer";
-import { QueuedMessages } from "@/components/chat/queued-messages";
 import { ConversationScopeProvider } from "@/lib/chat/conversation-scope";
 import {
+  patchInboxMessage,
   queuedFor,
   queueMessage,
-  withdrawMessage,
+  updateLocalFailedMessage,
+  withdrawMessageDetailed,
 } from "@/lib/conversations/thread-inbox";
 import { settleReactWork } from "./settle-react-work";
 
@@ -44,8 +44,8 @@ afterAll(async () => {
   }
 });
 
-describe("QueueDock default steer / textarea edit / failed retry / withdraw race UX", () => {
-  test("default steer hides redundant 立即引导 button, supports textarea Esc/Enter edit and withdraw", async () => {
+describe("Inbox direct-steer / edit / failed retry / withdraw race contract", () => {
+  test("default steer posts mode=steer, supports PATCH edit and confirmed withdraw", async () => {
     const calls: { method: string; url: string; body?: unknown }[] = [];
     globalThis.fetch = (async (
       input: RequestInfo | URL,
@@ -80,26 +80,7 @@ describe("QueueDock default steer / textarea edit / failed retry / withdraw race
       return new Response("{}", { status: 404 });
     }) as unknown as typeof fetch;
 
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    });
-
-    await act(async () => {
-      await queueMessage("t-ux", "先看日志", "msg-1");
-    });
-
-    const view = render(
-      <QueryClientProvider client={queryClient}>
-        <ConversationScopeProvider agentId="bot-1" threadId="t-ux">
-          <QueuedMessages />
-        </ConversationScopeProvider>
-      </QueryClientProvider>,
-    );
-
-    expect(view.getByText("先看日志")).toBeTruthy();
-    expect(view.getByText("已插话 · 正在切入当前回复")).toBeTruthy();
-    // 默认 steer 不再渲染冗余「⚡ 立即引导」按钮
-    expect(view.queryByTestId("queued-steer-btn")).toBeNull();
+    expect(await queueMessage("t-ux", "先看日志", "msg-1")).toBe("queued");
     expect(
       calls.some(
         (c) =>
@@ -107,45 +88,19 @@ describe("QueueDock default steer / textarea edit / failed retry / withdraw race
           (c.body as { mode?: string })?.mode === "steer",
       ),
     ).toBe(true);
+    expect(queuedFor("t-ux")[0]?.text).toBe("先看日志");
 
-    // 点击编辑弹出自动聚焦的 <textarea>，按 Esc 取消
-    await act(async () => {
-      fireEvent.click(view.getByTestId("queued-edit-btn"));
+    const edited = await patchInboxMessage("t-ux", {
+      id: "msg-1",
+      action: "edit",
+      text: "改成输出表格",
     });
-    const editor1 = view.getByTestId(
-      "queued-edit-input",
-    ) as HTMLTextAreaElement;
-    expect(editor1.tagName).toBe("TEXTAREA");
-    expect(document.activeElement).toBe(editor1);
-    await act(async () => {
-      fireEvent.keyDown(editor1, { key: "Escape" });
-    });
-    expect(view.queryByTestId("queued-edit-input")).toBeNull();
+    expect(edited.ok).toBe(true);
+    expect(queuedFor("t-ux")[0]?.text).toBe("改成输出表格");
 
-    // 重新编辑并用 Enter 保存
-    await act(async () => {
-      fireEvent.click(view.getByTestId("queued-edit-btn"));
-    });
-    const user = userEvent.setup({ document: globalThis.document });
-    const editor2 = view.getByTestId(
-      "queued-edit-input",
-    ) as HTMLTextAreaElement;
-    await user.clear(editor2);
-    await user.type(editor2, "改成输出表格");
-    await act(async () => {
-      fireEvent.keyDown(editor2, { key: "Enter" });
-      await settleReactWork();
-    });
-    expect(view.getByText("改成输出表格")).toBeTruthy();
-
-    await act(async () => {
-      fireEvent.click(view.getByLabelText("撤回这条插话消息"));
-    });
-    await act(async () => {
-      await settleReactWork();
-    });
-    expect(view.queryByText("改成输出表格")).toBeNull();
-    await withdrawMessage("t-ux", "msg-1");
+    const withdrawn = await withdrawMessageDetailed("t-ux", "msg-1");
+    expect(withdrawn.withdrawn).toBe(true);
+    expect(queuedFor("t-ux")).toHaveLength(0);
   });
 
   test("failed steer preserves real error text, supports local edit & retry; already-read withdraw reconciles queue", async () => {
@@ -200,51 +155,25 @@ describe("QueueDock default steer / textarea edit / failed retry / withdraw race
       return new Response("{}", { status: 404 });
     }) as unknown as typeof fetch;
 
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    });
-
-    await act(async () => {
-      const outcome = await queueMessage("t-fail", "原始失败插话", "msg-fail");
-      expect(outcome).toBe("failed");
-    });
-
-    const view = render(
-      <QueryClientProvider client={queryClient}>
-        <ConversationScopeProvider agentId="bot-1" threadId="t-fail">
-          <QueuedMessages />
-        </ConversationScopeProvider>
-      </QueryClientProvider>,
+    expect(await queueMessage("t-fail", "原始失败插话", "msg-fail")).toBe(
+      "failed",
     );
+    expect(queuedFor("t-fail")[0]?.error).toContain("收件箱已满");
 
-    expect(view.getByText(/收件箱已满/)).toBeTruthy();
+    expect(updateLocalFailedMessage("t-fail", "msg-fail", "改后的插话")).toBe(
+      true,
+    );
+    expect(queuedFor("t-fail")[0]?.text).toBe("改后的插话");
 
-    // 失败态支持本地编辑并重试
-    await act(async () => {
-      fireEvent.click(view.getByTestId("queued-edit-btn"));
-    });
-    const user = userEvent.setup({ document: globalThis.document });
-    const textarea = view.getByTestId(
-      "queued-edit-input",
-    ) as HTMLTextAreaElement;
-    await user.clear(textarea);
-    await user.type(textarea, "改后的插话");
-    await act(async () => {
-      await user.click(view.getByTestId("queued-edit-save"));
-    });
-    expect(view.getByText("改后的插话")).toBeTruthy();
+    expect(await queueMessage("t-fail", "改后的插话", "msg-fail")).toBe(
+      "queued",
+    );
+    expect(queuedFor("t-fail")[0]?.steerAction).toBe("next-step");
 
-    await act(async () => {
-      fireEvent.click(view.getByTitle("重新发送"));
-      await settleReactWork();
-    });
-    expect(view.getByText("已插话 · 当前步骤后接管")).toBeTruthy();
-
-    // 撤回遇 withdrawn: false 时触发 restoreQueue 对账并提示已读取
-    await act(async () => {
-      fireEvent.click(view.getByLabelText("撤回这条插话消息"));
-      await settleReactWork();
-    });
+    const withdrawRes = await withdrawMessageDetailed("t-fail", "msg-fail");
+    await settleReactWork();
+    expect(withdrawRes.withdrawn).toBe(false);
+    expect(withdrawRes.alreadyRead).toBe(true);
     expect(restoreCalled).toBeGreaterThanOrEqual(1);
     expect(queuedFor("t-fail")).toHaveLength(0);
   });

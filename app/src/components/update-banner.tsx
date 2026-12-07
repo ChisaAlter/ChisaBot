@@ -1,10 +1,12 @@
 import {
   IconDownload,
+  IconLoader2,
   IconRefresh,
   IconSparkles,
   IconX,
 } from "@tabler/icons-react";
 import { useState } from "react";
+import { useAsyncAction } from "@/components/ui/async-action";
 import { confirmDialog } from "@/components/ui/confirm";
 import { useExternalConnection } from "@/hooks";
 import { refreshWouldInterrupt } from "@/lib/activity";
@@ -84,6 +86,44 @@ export function UpdateBanner({
   const { mounted, onExited } = usePresenceMount(visible, DURATION_MS.exit);
   const retained = useRetainedValue(payload);
 
+  const refreshAction = useAsyncAction(
+    async () => {
+      const blocker = refreshWouldInterrupt();
+      if (blocker) {
+        const reasons = [
+          blocker.running
+            ? "刷新后回复会在后台继续，回来时可以在对话里看到结果；正在显示的流式内容会重新加载。"
+            : "",
+          blocker.attachments > 0
+            ? `还有 ${blocker.attachments} 个附件没发出去，刷新后要重新选一遍（附件只在这个页面里，不像聊天草稿会记住）。`
+            : "",
+          blocker.unsent
+            ? "刷新会清掉正在编辑的消息和还没提交的回答；聊天输入框里的草稿会记住，回来还在。"
+            : "",
+        ].filter(Boolean);
+        const ok = await confirmDialog({
+          title: blocker.running
+            ? "机器人还在回复，现在刷新？"
+            : blocker.attachments > 0
+              ? "还有没发出去的附件，现在刷新？"
+              : "还有没发出去的内容，现在刷新？",
+          description: reasons.join(" "),
+          confirmLabel: "仍然刷新",
+        });
+        if (!ok) return;
+      }
+      doReload();
+    },
+    { errorToast: (error) => error.message || "刷新失败，请手动重新加载页面。" },
+  );
+
+  const installAction = useAsyncAction(
+    async () => {
+      await bridge?.installUpdate?.();
+    },
+    { errorToast: (error) => error.message || "打开安装包失败，请稍后重试。" },
+  );
+
   // 自动换到新构建：只在无损（refreshWouldInterrupt() === null）时刷新，有损就等下一轮。
   // 点 ✕ 关掉 / PC 客户端更新在进行时这条连接断开，计时器随之清掉。
   useExternalConnection(
@@ -99,35 +139,9 @@ export function UpdateBanner({
   );
   if (!mounted || !retained) return null;
 
-  async function refresh() {
-    const blocker = refreshWouldInterrupt();
-    if (blocker) {
-      const reasons = [
-        blocker.running
-          ? "刷新后回复会在后台继续，回来时可以在对话里看到结果；正在显示的流式内容会重新加载。"
-          : "",
-        blocker.attachments > 0
-          ? `还有 ${blocker.attachments} 个附件没发出去，刷新后要重新选一遍（附件只在这个页面里，不像聊天草稿会记住）。`
-          : "",
-        blocker.unsent
-          ? "刷新会清掉正在编辑的消息和还没提交的回答；聊天输入框里的草稿会记住，回来还在。"
-          : "",
-      ].filter(Boolean);
-      const ok = await confirmDialog({
-        title: blocker.running
-          ? "机器人还在回复，现在刷新？"
-          : blocker.attachments > 0
-            ? "还有没发出去的附件，现在刷新？"
-            : "还有没发出去的内容，现在刷新？",
-        description: reasons.join(" "),
-        confirmLabel: "仍然刷新",
-      });
-      if (!ok) return;
-    }
-    doReload();
-  }
-
   const isManual = retained.kind === "manual";
+  const manualPending = installAction.state === "pending";
+  const refreshPending = refreshAction.state === "pending";
   const manualVersionLabel =
     isManual && retained.version
       ? `v${retained.version.replace(/^v/i, "")}`
@@ -138,9 +152,10 @@ export function UpdateBanner({
 
   return (
     <div
-      className="update-banner"
+      className="update-banner border-[color-mix(in_srgb,var(--accent-blue)_32%,transparent)]"
       data-leaving={!visible ? "true" : undefined}
       data-surface="elevated"
+      data-tone="info"
       data-update-banner
       onAnimationEnd={(event) => {
         if (!visible && event.target === event.currentTarget) onExited();
@@ -152,18 +167,29 @@ export function UpdateBanner({
       {isManual ? (
         <>
           <button
+            aria-busy={manualPending || undefined}
             className="update-banner-main"
-            onClick={() => {
-              void bridge?.installUpdate?.();
-            }}
+            data-state={installAction.state}
+            disabled={manualPending}
+            onClick={() => void installAction.run()}
             type="button"
           >
             <IconSparkles
-              aria-hidden
+              aria-hidden="true"
               className="update-banner-ic size-4 shrink-0"
             />
             <span className="update-banner-t">{manualText}</span>
-            <IconDownload aria-hidden className="size-4 shrink-0" />
+            {manualPending ? (
+              <IconLoader2
+                aria-hidden="true"
+                className="size-4 shrink-0 animate-spin text-[var(--accent-blue)]"
+              />
+            ) : (
+              <IconDownload
+                aria-hidden="true"
+                className="size-4 shrink-0 text-[var(--accent-blue)]"
+              />
+            )}
           </button>
           <button
             aria-label={"关闭新版本提示"}
@@ -177,17 +203,30 @@ export function UpdateBanner({
       ) : (
         <>
           <button
+            aria-busy={refreshPending || undefined}
             className="update-banner-main"
-            onClick={() => void refresh()}
+            data-state={refreshAction.state}
+            disabled={refreshPending}
+            onClick={() => void refreshAction.run()}
             type="button"
           >
             <IconSparkles
-              aria-hidden
+              aria-hidden="true"
               className="update-banner-ic size-4 shrink-0"
             />
             <span className="update-banner-t">{"有新版本，点此刷新"}</span>
             <span className="update-banner-v">{retained.version}</span>
-            <IconRefresh aria-hidden className="size-4 shrink-0" />
+            {refreshPending ? (
+              <IconLoader2
+                aria-hidden="true"
+                className="size-4 shrink-0 animate-spin text-[var(--accent-blue)]"
+              />
+            ) : (
+              <IconRefresh
+                aria-hidden="true"
+                className="size-4 shrink-0 text-[var(--accent-blue)]"
+              />
+            )}
           </button>
           <button
             aria-label={"关闭新版本提示"}

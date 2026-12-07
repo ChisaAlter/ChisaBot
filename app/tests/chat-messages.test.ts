@@ -888,6 +888,11 @@ describe("toVisibleChatItems", () => {
           source: { type: "url", value: "/api/attachments/att-audio" },
           metadata: { attachmentId: "att-audio", filename: "note.m4a" },
         },
+        {
+          type: "binary",
+          source: { type: "url", value: "/api/attachments/att-bin" },
+          metadata: { attachmentId: "att-bin", filename: "dump.bin" },
+        },
       ],
     } as unknown as Message;
 
@@ -901,6 +906,13 @@ describe("toVisibleChatItems", () => {
             attachmentId: "att-audio",
             url: "/api/attachments/att-audio",
             filename: "note.m4a",
+            modality: "audio",
+          },
+          {
+            id: "user-audio:1",
+            attachmentId: "att-bin",
+            url: "/api/attachments/att-bin",
+            filename: "dump.bin",
             modality: "document",
           },
         ],

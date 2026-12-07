@@ -552,8 +552,101 @@ function localWindow(name, file, { query, ...options } = {}) {
   return win;
 }
 
-function windowBackground() {
-  return nativeTheme.shouldUseDarkColors ? "#12203a" : "#9dbddc";
+const APPEARANCE_VALID_THEMES = new Set([
+  "sky",
+  "aurora",
+  "porcelain",
+  "deepseek",
+  "claude",
+  "cossui",
+]);
+const APPEARANCE_LEGACY_THEME_MAP = {
+  sky: "sky",
+  default: "sky",
+  azure: "sky",
+  ocean: "sky",
+  aurora: "aurora",
+  violet: "aurora",
+  nocturne: "aurora",
+  emerald: "aurora",
+  porcelain: "porcelain",
+  celadon: "porcelain",
+  deepseek: "deepseek",
+  mist: "deepseek",
+  london: "deepseek",
+  stardust: "deepseek",
+  claude: "claude",
+  amber: "claude",
+  sunset: "claude",
+  gold: "claude",
+  sakura: "claude",
+  ruby: "claude",
+  cossui: "cossui",
+  coss: "cossui",
+  mono: "cossui",
+};
+const APPEARANCE_VALID_MATERIALS = new Set(["glass", "clear", "solid"]);
+const APPEARANCE_VALID_CANVASES = new Set(["pure", "sky", "wallpaper"]);
+
+/** 与 app/src/styles/tokens.css 6 套主题 × 浅/深色 --chrome-bg 精确同步，消除冷启动与切主题闪蓝/露底。 */
+const APPEARANCE_CHROME_BG = Object.freeze({
+  sky: Object.freeze({ light: "#f5f5f7", dark: "#0b1120" }),
+  aurora: Object.freeze({ light: "#edf7f5", dark: "#07161c" }),
+  porcelain: Object.freeze({ light: "#f0f4fa", dark: "#091326" }),
+  deepseek: Object.freeze({ light: "#f3f5f8", dark: "#141517" }),
+  claude: Object.freeze({ light: "#f3efe6", dark: "#181714" }),
+  cossui: Object.freeze({ light: "#f5f5f7", dark: "#0f0f12" }),
+});
+
+function resolveAppearanceTheme(raw) {
+  if (typeof raw !== "string") return null;
+  const key = raw.trim().toLowerCase();
+  if (APPEARANCE_VALID_THEMES.has(key)) return key;
+  return APPEARANCE_LEGACY_THEME_MAP[key] || null;
+}
+
+function windowBackground(appearanceOverride) {
+  const appearance =
+    appearanceOverride && typeof appearanceOverride === "object"
+      ? appearanceOverride
+      : config?.peek?.()?.appearance || {};
+  const dark =
+    typeof appearance.dark === "boolean"
+      ? appearance.dark
+      : nativeTheme.shouldUseDarkColors;
+  const theme = resolveAppearanceTheme(appearance.theme) || "sky";
+  const palette = APPEARANCE_CHROME_BG[theme] || APPEARANCE_CHROME_BG.sky;
+  return dark ? palette.dark : palette.light;
+}
+
+function refreshWindowBackgrounds(appearanceOverride) {
+  const bg = windowBackground(appearanceOverride);
+  if (windows.chat && !windows.chat.isDestroyed()) {
+    windows.chat.setBackgroundColor(bg);
+  }
+  if (
+    prewarmedChatWindow &&
+    prewarmedChatWindow !== windows.chat &&
+    !prewarmedChatWindow.isDestroyed()
+  ) {
+    prewarmedChatWindow.setBackgroundColor(bg);
+  }
+  // 仅在非透明（dwm）帧模式下同步本机小窗底色；clip 模式窗口保持透明 #00000000 供页面裁切圆角。
+  if (FRAME !== "clip") {
+    for (const win of [
+      windows.login,
+      windows.vpsWizard,
+      confirmWindow,
+      approvalWindow,
+    ]) {
+      if (win && !win.isDestroyed()) {
+        win.setBackgroundColor(bg);
+      }
+    }
+  }
+  if (updateWindow && !updateWindow.isDestroyed()) {
+    updateWindow.setBackgroundColor(updateWindowBackground());
+  }
 }
 
 /** 本机启动器 / 登录页。参数可为 notice 字符串或 { notice?, mode? }（mode: choose | cloud）。 */
@@ -1178,6 +1271,9 @@ function openChat(pathname, options) {
   let boundsTracker = null;
   try {
     win.setMenu(null);
+    if (options?.prewarmedWin && typeof win.setBackgroundColor === "function") {
+      win.setBackgroundColor(windowBackground());
+    }
     if (options?.prewarmOnly) {
       const clearPrewarmRef = () => {
         if (prewarmedChatWindow === win) prewarmedChatWindow = null;
@@ -4329,47 +4425,6 @@ function registerIpc() {
     pendingDeepLink = null;
     return next;
   });
-  const APPEARANCE_VALID_THEMES = new Set([
-    "sky",
-    "aurora",
-    "porcelain",
-    "deepseek",
-    "claude",
-    "cossui",
-  ]);
-  const APPEARANCE_LEGACY_THEME_MAP = {
-    sky: "sky",
-    default: "sky",
-    azure: "sky",
-    ocean: "sky",
-    aurora: "aurora",
-    violet: "aurora",
-    nocturne: "aurora",
-    emerald: "aurora",
-    porcelain: "porcelain",
-    celadon: "porcelain",
-    deepseek: "deepseek",
-    mist: "deepseek",
-    london: "deepseek",
-    stardust: "deepseek",
-    claude: "claude",
-    amber: "claude",
-    sunset: "claude",
-    gold: "claude",
-    sakura: "claude",
-    ruby: "claude",
-    cossui: "cossui",
-    coss: "cossui",
-    mono: "cossui",
-  };
-  const APPEARANCE_VALID_MATERIALS = new Set(["glass", "clear", "solid"]);
-  const APPEARANCE_VALID_CANVASES = new Set(["pure", "sky", "wallpaper"]);
-  const resolveAppearanceTheme = (raw) => {
-    if (typeof raw !== "string") return null;
-    const key = raw.trim().toLowerCase();
-    if (APPEARANCE_VALID_THEMES.has(key)) return key;
-    return APPEARANCE_LEGACY_THEME_MAP[key] || null;
-  };
   handleWeb("pc:appearance", (value) => {
     const prev = config.peek().appearance || {};
     const prevTheme = resolveAppearanceTheme(prev.theme) || "sky";
@@ -4399,15 +4454,9 @@ function registerIpc() {
       nativeTheme.themeSource =
         next.dark === null ? "system" : next.dark ? "dark" : "light";
       broadcast("appearance");
-      if (
-        prev.dark !== next.dark &&
-        windows.chat &&
-        !windows.chat.isDestroyed()
-      ) {
-        windows.chat.setBackgroundColor(windowBackground());
+      if (prev.dark !== next.dark || prev.theme !== next.theme) {
+        refreshWindowBackgrounds(next);
       }
-      if (updateWindow && !updateWindow.isDestroyed())
-        updateWindow.setBackgroundColor(updateWindowBackground());
     }
     return true;
   });
@@ -4917,6 +4966,13 @@ if (HAS_SINGLE_INSTANCE_LOCK) {
           ? "dark"
           : "light"
         : "system";
+    nativeTheme.on("updated", () => {
+      const cur = config?.peek?.()?.appearance || {};
+      if (cur.dark === null || cur.dark === undefined) {
+        refreshWindowBackgrounds(cur);
+        broadcast("appearance");
+      }
+    });
     registerIpc();
     // 全局快捷键 Alt+Space 呼出 ChisaBot 随手问浮窗（Spotlight 模式）
     try {

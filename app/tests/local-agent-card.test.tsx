@@ -311,8 +311,12 @@ describe("LocalAgentCard 增强功能", () => {
       // 默认折叠成单行，不展示续聊输入框
       expect(view.queryByTestId("local-agent-continue-form")).toBeNull();
 
-      // 点击「展开详情」展开卡片
-      await user.click(view.getByRole("button", { name: "展开详情" }));
+      // 点击 TurnTimeline 摘要行展开详情
+      const trigger = view.container.querySelector<HTMLButtonElement>(
+        ".tl-trigger",
+      );
+      expect(trigger).not.toBeNull();
+      await user.click(trigger as HTMLButtonElement);
       const input = view.getByTestId(
         "local-agent-continue-input",
       ) as HTMLTextAreaElement;
@@ -359,7 +363,11 @@ describe("LocalAgentCard 增强功能", () => {
     });
     const first = renderCard(nonContinuable);
     try {
-      await user.click(first.view.getByRole("button", { name: "展开详情" }));
+      const trigger1 = first.view.container.querySelector<HTMLButtonElement>(
+        ".tl-trigger",
+      );
+      expect(trigger1).not.toBeNull();
+      await user.click(trigger1 as HTMLButtonElement);
       expect(first.view.queryByTestId("local-agent-continue-form")).toBeNull();
     } finally {
       first.queryClient.clear();
@@ -373,7 +381,11 @@ describe("LocalAgentCard 增强功能", () => {
     });
     const second = renderCard(noSession);
     try {
-      await user.click(second.view.getByRole("button", { name: "展开详情" }));
+      const trigger2 = second.view.container.querySelector<HTMLButtonElement>(
+        ".tl-trigger",
+      );
+      expect(trigger2).not.toBeNull();
+      await user.click(trigger2 as HTMLButtonElement);
       expect(second.view.queryByTestId("local-agent-continue-form")).toBeNull();
     } finally {
       second.queryClient.clear();

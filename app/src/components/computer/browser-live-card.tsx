@@ -16,7 +16,11 @@ import {
   useRef,
   useState,
 } from "react";
-import { BotAvatar } from "@/components/agents/bot-avatar";
+import {
+  TurnTimeline,
+  TurnTimelineNode,
+  useDrawnOnceOpened,
+} from "@/components/chat/turn-timeline";
 import { ActivityJumpButton } from "@/components/computer/activity-jump-button";
 import {
   extractChatShotId,
@@ -52,7 +56,6 @@ import {
   setPanelRailOpen,
 } from "@/lib/panels/rail-open";
 import { cn } from "@/lib/utils";
-import { monogramOf } from "../../../../shared/bot-avatars";
 import type {
   BrowserLiveCardPayload,
   BrowserLiveCardSource,
@@ -99,8 +102,10 @@ export type BrowserLiveCardProps = Omit<
     onOpenTab?: (target: BrowserOpenTabTarget) => void | Promise<void>;
     /** 高危待审批 / 确认卡挂接槽（位于卡片主体下方、永不被折叠隐藏）。 */
     approvalSlot?: ReactNode;
-    /** 是否允许在缺少 shotUrl 时主动向服务端拉取云端页面帧（单测默认自动仅在存在 QueryClient 时启用）。 */
+    /** 是否允许在缺少 shotUrl 时主动向服务端拉取云端页面帧。 */
     enableCloudFrameFetch?: boolean;
+    /** 是否已位于外部 TurnTimeline 内部（默认 false，独立渲染时自带 TurnTimeline 收口）。 */
+    embeddedInTimeline?: boolean;
     className?: string;
   };
 
@@ -148,53 +153,6 @@ export function hostLabelOf(raw: string | undefined): string {
   }
 }
 
-/** 仅在存在 QueryClient 时从机器人列表缓存读取机器人名，不破坏无 Provider 的独立测试。 */
-function ResolvedBotBadgeAvatar({
-  botId,
-  botName,
-  botAvatarUrl,
-  running,
-}: {
-  botId?: string;
-  botName?: string;
-  botAvatarUrl?: string | null;
-  running: boolean;
-}) {
-  const queryClient = useContext(QueryClientContext);
-  const [avatarFailed, setAvatarFailed] = useState(false);
-  const safeAvatar = !avatarFailed ? safeImageSrc(botAvatarUrl) : undefined;
-  if (safeAvatar) {
-    return (
-      <span aria-hidden="true" className="browser-live-badge-ava">
-        <img
-          alt=""
-          className="size-full object-cover"
-          decoding="async"
-          onError={() => setAvatarFailed(true)}
-          src={safeAvatar}
-        />
-      </span>
-    );
-  }
-  if (queryClient && botId) {
-    return (
-      <BotAvatar
-        agentId={botId}
-        decorative
-        name={botName}
-        size={22}
-        working={running}
-      />
-    );
-  }
-  const initial = monogramOf(botName || "助手");
-  return (
-    <span aria-hidden="true" className="browser-live-badge-ava">
-      {initial}
-    </span>
-  );
-}
-
 /** 有 QueryClient 时从机器人缓存解析真实 Bot 名。 */
 function BotNameFromRoster({
   botId,
@@ -212,18 +170,16 @@ function BotNameFromRoster({
 }
 
 /**
- * 全端共用「浏览器实时预览大卡 + 角色头像动作徽章」。
- *
- * 视觉层级严格遵循纯 CSS 5 层单通道令牌与 `[data-surface]`（卡片主体 `bubble` 轻模糊、
- * 悬浮角色徽章 `control` 零模糊、缩略图预览区与步骤列表 `inset` 零模糊），自动适配
- * 六套主题（sky / aurora / porcelain / deepseek / claude / cossui）与深浅色及三档材质。
+ * 浏览器实时执行富节点（收编至 `TurnTimeline` 语法）：
+ * - 彻底移除旧悬浮 `.browser-live-badge`，避免同屏多处状态重复；
+ * - 16:10 实时网页帧放入单层 `data-surface="inset"`（`12px`，宽 `min(100%, 420px)`）槽，零嵌套模糊；
+ * - 高危审批槽 `approvalSlot` 始终置于折叠区外，永不被过程折叠隐藏。
  */
 function BrowserLiveCardImpl({
   runKey,
   source,
   botId,
   botName,
-  botAvatarUrl,
   phaseBadge,
   stepLabel,
   tabTitle,
@@ -238,11 +194,13 @@ function BrowserLiveCardImpl({
   onOpenTab,
   approvalSlot,
   enableCloudFrameFetch,
+  embeddedInTimeline = false,
   className,
 }: BrowserLiveCardProps) {
   const queryClient = useContext(QueryClientContext);
   const router = useRouter({ warn: false });
   const [stepsOpen, setStepsOpen] = useState(false);
+  const stepsDrawn = useDrawnOnceOpened(stepsOpen, runKey);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [trackedRunKey, setTrackedRunKey] = useState(runKey);
   const [failedSrcs, setFailedSrcs] = useState<ReadonlySet<string>>(
@@ -269,8 +227,6 @@ function BrowserLiveCardImpl({
   const host = hostLabelOf(safeUrl ?? tabUrl);
   const displayPageTitle = tabTitle?.trim() || host || "";
 
-  // 帧来源优先级：非 chat-shots 显式帧 > chat-shots 本地缓存 > 运行期/page-frame 拉取的云端帧 > 已确认持久化的 chat-shots 地址。
-  // 未经持久化确认的云端步骤绝不提前拼装 `/api/chat-shots/:id` 给 `<img src>`，彻底消除 404 控制台噪音。
   const allowRemoteFetch = enableCloudFrameFetch ?? Boolean(queryClient);
   const explicitSrc = safeImageSrc(shotUrl);
   const explicitChatShotId = extractChatShotId(explicitSrc);
@@ -355,8 +311,6 @@ function BrowserLiveCardImpl({
     },
   );
 
-  // 云端浏览器无显式帧时：运行期复用 ComputerView 共享帧或节流避让轮询并压缩落库；
-  // 已结束回合仅通过 readPageFrame / `?meta=1` 确认存在后再绑定 `src`。
   const allowCloudFetch =
     allowRemoteFetch &&
     source === "cloud" &&
@@ -436,7 +390,6 @@ function BrowserLiveCardImpl({
         scheduleNext(CLOUD_POLL_MS);
         return;
       }
-      // 主预览（ComputerView）已在轮询或大屏 LiveScreen / 用户接管占线时，缩略图卡片让路不发重复请求。
       if (
         isScreenshotPollerActive(botId) ||
         isScreenshotCaptureBlocked(botId) ||
@@ -507,7 +460,6 @@ function BrowserLiveCardImpl({
       void onOpenTab(target);
       return;
     }
-    // 本机扩展记录在网页/PC 端查看时，若有安全网址则直接打开对应网页；云端浏览器优先跳右栏「计算机」。
     if (source === "extension" && safeUrl) {
       window.open(safeUrl, "_blank", "noopener,noreferrer");
       return;
@@ -542,7 +494,7 @@ function BrowserLiveCardImpl({
       : host
         ? `浏览 ${host}`
         : "浏览器任务");
-  const fallbackBotName = botName?.trim() || "助手";
+  const fallbackBotName = botName?.trim() || "";
   const stepCount = steps?.length ?? 0;
   const openTabTooltip = safeUrl
     ? `${safeUrl}\n点击打开标签页`
@@ -550,193 +502,152 @@ function BrowserLiveCardImpl({
       ? "点击聚焦对应的浏览器标签页"
       : "点击在右栏「计算机」查看浏览器";
 
-  return (
-    <div
-      className={cn("browser-live-wrap", className)}
-      data-run-key={runKey}
-      data-testid="browser-live-wrap"
+  const slotBody = (
+    <section
+      aria-label={`浏览器实时预览：${stepLabel}`}
+      className="tl-browser-slot browser-live-card"
+      data-running={running ? "true" : "false"}
+      data-source={source}
+      data-surface="inset"
+      data-testid="browser-live-card"
     >
-      {/* 卡片上方悬浮「角色头像动作徽章」 */}
-      <div
-        className="browser-live-badge lg-surface"
-        data-surface="control"
-        data-testid="browser-live-badge"
-      >
-        <ResolvedBotBadgeAvatar
-          botAvatarUrl={botAvatarUrl}
-          botId={botId}
-          botName={botName}
-          running={running}
-        />
-        <span className="browser-live-badge-name">
-          {!botName && queryClient && botId ? (
-            <BotNameFromRoster botId={botId} fallback={fallbackBotName} />
-          ) : (
-            fallbackBotName
-          )}
-        </span>
-        <span aria-hidden="true" className="browser-live-badge-sep">
-          {"·"}
-        </span>
-        <span className="browser-live-badge-phase">{resolvedPhase}</span>
-        {running ? (
-          <span
+      {/* 紧凑单行顶栏：源标识 + 网址/标题 + 状态标签（彻底去除悬浮徽章） */}
+      <header className="tl-browser-bar">
+        <div className="tl-browser-bar-left">
+          <IconWorld
             aria-hidden="true"
-            className="browser-live-dot"
-            data-testid="browser-live-running-dot"
+            className="size-3.5 shrink-0 text-[var(--ink-4)]"
           />
+          <span className="truncate font-medium text-[var(--ink-1)]">
+            {fallbackBotName ? (
+              `${fallbackBotName} · ${resolvedPhase}`
+            ) : queryClient && botId ? (
+              <>
+                <BotNameFromRoster botId={botId} fallback="浏览器" />
+                {` · ${resolvedPhase}`}
+              </>
+            ) : (
+              resolvedPhase
+            )}
+          </span>
+          <span className="shrink-0 rounded-full bg-[var(--control-bg)] px-1.5 py-0.5 text-[10.5px] text-[var(--ink-4)]">
+            {source === "extension" ? "Chrome 扩展" : "云端"}
+          </span>
+          {state === "yielded_to_human" ? (
+            <span className="tl-branch-badge is-warn">{"已礼让暂停"}</span>
+          ) : state === "awaiting_approval" ? (
+            <span className="tl-branch-badge is-warn">{"等待确认"}</span>
+          ) : null}
+          {issues > 0 ? (
+            <span className="tl-branch-badge is-failed inline-flex items-center gap-0.5">
+              <IconAlertTriangle className="size-3" />
+              {`${issues} 项问题`}
+            </span>
+          ) : null}
+        </div>
+        {stepCount > 0 ? (
+          <button
+            aria-expanded={stepsOpen}
+            aria-label={stepsOpen ? "收起详细步骤" : "展开详细步骤"}
+            className="tl-inline-btn shrink-0"
+            data-testid="browser-live-steps-toggle"
+            onClick={() => setStepsOpen((open) => !open)}
+            type="button"
+          >
+            <span>{`${stepCount} 步`}</span>
+            <IconChevronDown
+              aria-hidden="true"
+              className={cn(
+                "size-3.5 transition-transform",
+                stepsOpen && "rotate-180",
+              )}
+            />
+          </button>
         ) : null}
+      </header>
+
+      {/* 中部 16:10 单层实时网页帧视口 */}
+      <div
+        className="tl-browser-viewport"
+        data-testid="browser-live-stage"
+      >
+        {activeSrc ? (
+          <button
+            aria-label={`放大查看${displayPageTitle || "网页"}预览图`}
+            className="browser-live-stage-btn relative block size-full cursor-pointer border-0 bg-transparent p-0 focus-visible:outline-2 focus-visible:outline-[var(--focus-line)] focus-visible:outline-offset-[-2px]"
+            data-testid="browser-live-thumb-btn"
+            onClick={() => setLightboxOpen(true)}
+            title="点击放大查看网页画面"
+            type="button"
+          >
+            <img
+              alt={`${displayPageTitle || "浏览器页面"}实时预览`}
+              className="browser-live-img size-full object-cover"
+              data-testid="browser-live-thumb"
+              decoding="async"
+              onError={handleImageError}
+              src={activeSrc}
+            />
+            <span
+              aria-hidden="true"
+              className="browser-live-zoom-hint absolute right-2 top-2 inline-flex size-6 items-center justify-center rounded-md bg-[var(--surface-solid-elevated)]/85 text-[var(--ink-1)]"
+            >
+              <IconMaximize className="size-3.5" />
+            </span>
+          </button>
+        ) : running ? (
+          <div
+            aria-label="正在加载实时网页画面"
+            className="browser-live-skel flex size-full flex-col justify-center gap-2.5 p-4"
+            data-testid="browser-live-skeleton"
+            role="status"
+          >
+            <div className="browser-live-skel-bar h-2.5 w-2/5 rounded-full bg-[var(--line)]" />
+            <div className="browser-live-skel-block flex-1 rounded-lg bg-[var(--line)]" />
+            <div className="browser-live-skel-bar h-2.5 w-3/4 rounded-full bg-[var(--line)]" />
+          </div>
+        ) : (
+          <div
+            className="browser-live-placeholder flex flex-col items-center gap-1.5 px-4 text-center text-[var(--ink-3)]"
+            data-testid="browser-live-placeholder"
+          >
+            <IconWorld aria-hidden="true" className="size-5 opacity-60" />
+            <span className="text-xs font-medium text-[var(--ink-2)]">
+              {displayPageTitle || "浏览器活动已完成"}
+            </span>
+            {safeUrl ? (
+              <span className="tl-browser-url max-w-full">{safeUrl}</span>
+            ) : null}
+          </div>
+        )}
       </div>
 
-      {/* 卡片主体（bubble 单通道轻模糊） */}
-      <section
-        aria-label={`浏览器实时预览：${stepLabel}`}
-        className="browser-live-card lg-card lg-surface"
-        data-running={running ? "true" : "false"}
-        data-source={source}
-        data-surface="bubble"
-        data-testid="browser-live-card"
-      >
-        <header className="browser-live-head">
-          <span aria-hidden="true" className="browser-live-icon">
-            <IconWorld className="size-4" />
-          </span>
-          <div className="browser-live-head-main">
-            <div className="browser-live-title-row">
-              <span className="browser-live-title">{"浏览器"}</span>
-              <span className="browser-live-source-tag">
-                {source === "extension" ? "Chrome 扩展" : "云端"}
-              </span>
-              {state === "yielded_to_human" ? (
-                <span className="browser-live-source-tag is-issue">
-                  {"已礼让暂停"}
-                </span>
-              ) : state === "awaiting_approval" ? (
-                <span className="browser-live-source-tag is-issue">
-                  {"等待确认"}
-                </span>
-              ) : null}
-              {issues > 0 ? (
-                <span className="browser-live-source-tag is-issue">
-                  <IconAlertTriangle className="size-3" />
-                  {`${issues} 项问题`}
-                </span>
-              ) : null}
-            </div>
-            <p
-              className="browser-live-step"
-              data-testid="browser-live-step"
-              title={stepLabel}
-            >
-              {stepLabel}
-            </p>
-          </div>
-          {stepCount > 0 ? (
-            <button
-              aria-expanded={stepsOpen}
-              aria-label={stepsOpen ? "收起详细步骤" : "展开详细步骤"}
-              className="browser-live-toggle"
-              data-testid="browser-live-steps-toggle"
-              onClick={() => setStepsOpen((open) => !open)}
-              type="button"
-            >
-              <span>{`${stepCount} 步`}</span>
-              <IconChevronDown
-                aria-hidden="true"
-                className="browser-live-toggle-chevron size-3.5"
-              />
-            </button>
-          ) : null}
-        </header>
-
-        {/* 中部 16:10 圆角实时网页缩略图预览区 */}
-        <div
-          className="browser-live-stage"
-          data-surface="inset"
-          data-testid="browser-live-stage"
-        >
-          {activeSrc ? (
-            <button
-              aria-label={`放大查看${displayPageTitle || "网页"}预览图`}
-              className="browser-live-stage-btn"
-              data-testid="browser-live-thumb-btn"
-              onClick={() => setLightboxOpen(true)}
-              title="点击放大查看网页画面"
-              type="button"
-            >
-              <img
-                alt={`${displayPageTitle || "浏览器页面"}实时预览`}
-                className="browser-live-img"
-                data-testid="browser-live-thumb"
-                decoding="async"
-                onError={handleImageError}
-                src={activeSrc}
-              />
-              <span aria-hidden="true" className="browser-live-zoom-hint">
-                <IconMaximize className="size-3.5" />
-              </span>
-              {displayPageTitle ? (
-                <span className="browser-live-page-pill">
-                  <IconWorld aria-hidden="true" className="size-3 shrink-0" />
-                  <span>{displayPageTitle}</span>
-                </span>
-              ) : null}
-            </button>
-          ) : running ? (
-            <div
-              aria-label="正在加载实时网页画面"
-              className="browser-live-skel"
-              data-testid="browser-live-skeleton"
-              role="status"
-            >
-              <div className="browser-live-skel-bar w-2/5" />
-              <div className="browser-live-skel-block" />
-              <div className="browser-live-skel-bar w-3/4" />
-            </div>
-          ) : (
-            <div
-              className="browser-live-placeholder"
-              data-testid="browser-live-placeholder"
-            >
-              <IconWorld aria-hidden="true" className="size-6 opacity-60" />
-              <span className="browser-live-placeholder-title">
-                {displayPageTitle || "浏览器活动已完成"}
-              </span>
-              {safeUrl ? (
-                <span className="browser-live-placeholder-sub">{safeUrl}</span>
-              ) : null}
-            </div>
-          )}
-        </div>
-
-        {/* 可折叠详细步骤列表 */}
-        {stepCount > 0 ? (
-          <SmoothCollapse open={stepsOpen} unmountOnExit>
+      {/* 可折叠详细步骤（未展开零 DOM） */}
+      {stepCount > 0 ? (
+        <SmoothCollapse open={stepsOpen} unmountOnExit={false}>
+          {stepsDrawn ? (
             <ol
-              className="browser-live-steps"
-              data-surface="inset"
-              data-testid="browser-live-steps"
+              className="browser-live-steps flex flex-col gap-1.5 border-t border-[var(--line)] px-3 py-2 text-xs"
+              data-testid={stepsOpen ? "browser-live-steps" : undefined}
             >
               {steps?.map((step) => (
                 <li className="browser-live-step-item" key={step.id}>
-                  <div className="browser-live-step-row">
+                  <div className="flex items-center gap-2">
                     <span
                       aria-hidden="true"
                       className={cn(
-                        "browser-live-step-dot",
+                        "size-1.5 shrink-0 rounded-full",
                         step.failed
-                          ? "is-failed"
+                          ? "bg-[var(--sem-danger)]"
                           : step.pending
-                            ? "is-pending"
-                            : undefined,
+                            ? "bg-[var(--accent)]"
+                            : "bg-[var(--sem-success)]",
                       )}
                     />
-                    <span className="browser-live-step-label">
-                      {step.label}
-                    </span>
+                    <span className="text-[var(--ink-2)]">{step.label}</span>
                     {step.href ? (
                       <a
-                        className="browser-live-step-link"
+                        className="truncate text-[var(--accent-ink)] underline underline-offset-2"
                         href={step.href}
                         rel="noopener noreferrer"
                         target="_blank"
@@ -749,40 +660,89 @@ function BrowserLiveCardImpl({
                       toolCallId={step.toolCallId}
                     />
                     {step.pending ? (
-                      <span className="browser-live-step-state">
+                      <span className="ml-auto text-[11px] text-[var(--ink-4)]">
                         {running ? "进行中" : "未完成"}
                       </span>
                     ) : null}
                   </div>
                   {step.failed ? (
-                    <p className="browser-live-step-err">
+                    <p className="mt-0.5 pl-3.5 text-[11.5px] text-[var(--sem-danger)]">
                       {step.reason ?? "此步骤无法完成。"}
                     </p>
                   ) : null}
                 </li>
               ))}
             </ol>
-          </SmoothCollapse>
-        ) : null}
+          ) : null}
+        </SmoothCollapse>
+      ) : null}
 
-        {/* 底部全宽「打开标签页」按钮 */}
+      {/* 底栏：当前步骤说明 + 紧凑打开标签页按钮 */}
+      <footer className="tl-browser-foot">
+        <span
+          className="min-w-0 flex-1 truncate text-[var(--ink-3)]"
+          data-testid="browser-live-step"
+          title={stepLabel}
+        >
+          {stepLabel}
+        </span>
         <button
-          className="browser-live-open-btn"
+          className="tl-browser-action shrink-0"
           data-testid="browser-live-open-tab"
           disabled={!canOpenTab}
           onClick={handleOpenTab}
           title={openTabTooltip}
           type="button"
         >
-          <IconExternalLink aria-hidden="true" className="size-4" />
+          <IconExternalLink aria-hidden="true" className="size-3.5" />
           <span>{"打开标签页"}</span>
         </button>
-      </section>
+      </footer>
+    </section>
+  );
 
-      {/* 高危待审批 / 确认卡片挂接区（永远外露，不随步骤折叠） */}
+  return (
+    <div
+      className={cn("browser-live-wrap flex flex-col gap-2", className)}
+      data-run-key={runKey}
+      data-testid="browser-live-wrap"
+    >
+      {embeddedInTimeline ? (
+        <TurnTimelineNode
+          meta={stepCount > 0 ? `${stepCount} 步` : undefined}
+          state={running ? "running" : issues > 0 ? "failed" : "done"}
+          title={resolvedPhase}
+        >
+          {slotBody}
+        </TurnTimelineNode>
+      ) : (
+        <TurnTimeline
+          meta={stepCount > 0 ? `${stepCount} 步` : undefined}
+          open={running ? true : undefined}
+          streaming={running}
+          summary={stepLabel}
+          tone={
+            issues > 0
+              ? "failed"
+              : state === "yielded_to_human" || state === "awaiting_approval"
+                ? "warn"
+                : "default"
+          }
+          turnKey={`browser:${runKey}`}
+        >
+          <TurnTimelineNode
+            meta={host || undefined}
+            state={running ? "running" : issues > 0 ? "failed" : "done"}
+            title={resolvedPhase}
+          >
+            {slotBody}
+          </TurnTimelineNode>
+        </TurnTimeline>
+      )}
+
+      {/* 高危待审批 / 确认卡片挂接区（永远外露，绝不随时间线折叠） */}
       {approvalSlot}
 
-      {/* 点击实时缩略图放大看大图（复用全局 Lightbox） */}
       {lightboxOpen && activeSrc ? (
         <Lightbox
           images={[
@@ -814,7 +774,7 @@ export type BrowserStatusBarProps = {
 };
 
 /**
- * 输入框正上方运行期单行实时状态横条：`🌐 浏览器 · <当前动作文案>`，运行结束平滑收起。
+ * 输入框上方运行期单行浏览器状态条：`🌐 浏览器 · <当前动作文案>`，运行结束平滑收起。
  */
 function BrowserStatusBarImpl({
   active,
@@ -849,29 +809,35 @@ function BrowserStatusBarImpl({
       <div className="browser-status-slot">
         <div
           aria-live="polite"
-          className="browser-status-bar"
+          className="browser-status-bar flex min-h-8 items-center gap-2 rounded-xl border border-[var(--inset-border)] bg-[var(--inset-bg)] px-3 py-1 text-xs text-[var(--ink-2)]"
           data-source={source}
-          data-surface="bubble"
+          data-surface="inset"
           data-testid="browser-status-bar"
           role="status"
         >
-          <span aria-hidden="true" className="browser-live-dot" />
-          <span aria-hidden="true" className="browser-status-icon">
-            <IconWorld className="size-4" />
+          <span
+            aria-hidden="true"
+            className="size-1.5 shrink-0 rounded-full bg-[var(--accent)]"
+          />
+          <IconWorld
+            aria-hidden="true"
+            className="size-3.5 shrink-0 text-[var(--ink-4)]"
+          />
+          <span className="shrink-0 font-semibold text-[var(--ink-1)]">
+            {"浏览器"}
           </span>
-          <span className="browser-status-prefix">{"浏览器"}</span>
-          <span aria-hidden="true" className="browser-status-sep">
+          <span aria-hidden="true" className="text-[var(--ink-4)]">
             {"·"}
           </span>
           <span
-            className="browser-status-text"
+            className="min-w-0 flex-1 truncate text-[var(--ink-3)]"
             data-testid="browser-status-text"
           >
             {retainedLabel ?? "正在操作页面…"}
           </span>
           {onOpenTab || safeUrl ? (
             <button
-              className="browser-status-action"
+              className="tl-browser-action shrink-0"
               data-testid="browser-status-open-tab"
               onClick={handleOpen}
               type="button"

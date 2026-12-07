@@ -1,3 +1,4 @@
+import { IconAlertTriangle } from "@tabler/icons-react";
 import { Component, type ReactNode } from "react";
 
 /**
@@ -29,10 +30,21 @@ export class ToolRenderBoundary extends Component<
   render() {
     if (this.state.failed) {
       return (
-        <p className="my-2 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
-          <span className="font-medium">{this.props.name}</span>{" "}
-          {"无法绘制。对话的其余部分不受影响。"}
-        </p>
+        <div
+          className="my-2 flex items-start gap-2 rounded-xl border border-[color-mix(in_srgb,var(--sem-danger)_34%,transparent)] bg-[var(--sem-danger-soft)] px-3.5 py-2.5 text-[13px] leading-5 text-[var(--sem-danger)]"
+          data-surface="inset"
+          data-tone="danger"
+          role="alert"
+        >
+          <IconAlertTriangle
+            aria-hidden="true"
+            className="mt-0.5 size-4 shrink-0"
+          />
+          <p className="min-w-0">
+            <span className="font-medium">{this.props.name}</span>{" "}
+            {"无法绘制。对话的其余部分不受影响。"}
+          </p>
+        </div>
       );
     }
     return this.props.children;

@@ -195,7 +195,7 @@ describe("2A：单回合唯一思考与执行过程槽位（Live 与 History 同
       "max-h-80",
     );
 
-    // 回合结束并已产出回答：顶部已思考行收起，过程转入页脚「过程」按钮按需展开（不出现 data-folded）
+    // 回合结束并已产出回答：保留单一默认折叠 TurnTimeline（chat-work-done），并与页脚「过程」按钮双向联动（零重复抽屉）
     liveView.rerender(
       wrapTranscript(
         <ChatTranscript
@@ -206,34 +206,60 @@ describe("2A：单回合唯一思考与执行过程槽位（Live 与 History 同
       ),
     );
     expect(liveView.queryByTestId("chat-work-card")).toBeNull();
-    expect(liveView.queryByTestId("chat-work-done")).toBeNull();
+    const liveDoneTrigger = liveView.getByTestId("chat-work-done");
+    expect(liveView.queryByTestId("chat-turn-process-panel")).toBeNull();
     expect(liveView.container.querySelector("[data-folded]")).toBeNull();
+    // 运行中手动点开的状态无缝延续到 done 态（受控联动）
     const liveToggle = liveView.getByTestId("chat-turn-process-toggle");
     expect(liveToggle.textContent).toContain("过程");
-    fireEvent.click(liveToggle);
-    const livePanel = liveView.getByTestId("chat-turn-process-panel");
-    expect(livePanel.textContent).toContain("第一步先看配置");
-    expect(livePanel.textContent).toContain("第二步归纳瓶颈");
+    expect(liveDoneTrigger.getAttribute("aria-expanded")).toBe("true");
+    expect(liveToggle.getAttribute("aria-expanded")).toBe("true");
+    const liveSteps = liveView.getByTestId("chat-work-steps");
+    expect(liveSteps.textContent).toContain("第一步先看配置");
+    expect(liveSteps.textContent).toContain("第二步归纳瓶颈");
     expect(
-      livePanel.querySelectorAll(".chat-work-steps-list li").length,
+      liveSteps.querySelectorAll(".chat-work-steps-list li").length,
     ).toBeGreaterThanOrEqual(1);
+    // 点击页脚「过程」按钮同步收起同一时间线
+    fireEvent.click(liveToggle);
+    expect(liveDoneTrigger.getAttribute("aria-expanded")).toBe("false");
+    expect(liveToggle.getAttribute("aria-expanded")).toBe("false");
     liveView.unmount();
 
-    // 刷新历史态：DOM 结构完全同构
+    // 刷新历史态：使用未展开过的新 turnKey 默认折叠，点击页脚「过程」按钮双向展开同一 TurnTimeline
+    const historyMessages: Message[] = messages.map((m) => ({
+      ...m,
+      id: `hist-${m.id}`,
+      ...(m.role === "assistant" && "toolCalls" in m && m.toolCalls
+        ? {
+            toolCalls: m.toolCalls.map((tc) => ({
+              ...tc,
+              id: `hist-${tc.id}`,
+            })),
+          }
+        : {}),
+      ...(m.role === "tool" && "toolCallId" in m
+        ? { toolCallId: `hist-${m.toolCallId}` }
+        : {}),
+    })) as Message[];
     const historyView = render(
       wrapTranscript(
         <ChatTranscript
           busy={false}
-          messages={messages}
+          messages={historyMessages}
           scrollKey="t-2a-slot-reload"
         />,
       ),
     );
-    expect(historyView.queryByTestId("chat-work-done")).toBeNull();
+    const historyDone = historyView.getByTestId("chat-work-done");
+    expect(historyDone.getAttribute("aria-expanded")).toBe("false");
+    expect(historyView.queryByTestId("chat-work-steps")).toBeNull();
+    expect(historyView.queryByTestId("chat-turn-process-panel")).toBeNull();
     const historyToggle = historyView.getByTestId("chat-turn-process-toggle");
     expect(historyToggle.textContent).toContain("过程");
     fireEvent.click(historyToggle);
-    expect(historyView.getByTestId("chat-turn-process-panel").textContent).toContain(
+    expect(historyDone.getAttribute("aria-expanded")).toBe("true");
+    expect(historyView.getByTestId("chat-work-steps").textContent).toContain(
       "第一步先看配置",
     );
   });

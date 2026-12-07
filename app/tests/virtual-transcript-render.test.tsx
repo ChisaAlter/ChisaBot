@@ -210,7 +210,7 @@ test("Ctrl+F（flag 开）：应用内搜索，命中行滚到并高亮，Enter 
   expect(container.querySelector('[data-testid="transcript-find"]')).toBeNull();
 });
 
-test("Ctrl+F（flag 关）：不拦截，交给浏览器", () => {
+test("Ctrl+F（flag 关）：已解耦虚拟化，普通会话同样启用应用内搜索", () => {
   resetVirtualTranscriptForTest(false);
   const { container } = render(
     wrap(<ChatTranscript messages={manyMessages(10)} scrollKey="nofind" />),
@@ -223,6 +223,6 @@ test("Ctrl+F（flag 关）：不拦截，交给浏览器", () => {
   act(() => {
     window.dispatchEvent(event);
   });
-  expect(event.defaultPrevented).toBe(false);
-  expect(container.querySelector('[data-testid="transcript-find"]')).toBeNull();
+  expect(event.defaultPrevented).toBe(true);
+  expect(container.querySelector('[data-testid="transcript-find"]')).not.toBeNull();
 });

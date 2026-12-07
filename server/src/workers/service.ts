@@ -1,8 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { type BaseEvent, EventType, type Message } from "@ag-ui/client";
-import {
-  HeadlessToolSuspension,
-} from "../computer/headless-tools";
+import type { Message } from "@ag-ui/client";
+import { HeadlessToolSuspension } from "../computer/headless-tools";
 import {
   executionDeadline,
   withCapacityFeedback,
@@ -13,14 +11,26 @@ import {
 } from "../conversations/maintenance";
 import { reasonWithoutStatement } from "../db/query-failure";
 import { LocalConversationError } from "../local-conversations";
-import { WORKER_RESULT_MARKER } from "../thread-inbox";
+import {
+  buildWorkerDeliveryPayload,
+  createWorkerStepObserver,
+  evaluateNonActiveCancelOutcome,
+  prepareWorkerQueuedInsert,
+  waitForWorkerRelease,
+} from "./lifecycle-helpers";
+import {
+  attachWorkerWaitingOrigin,
+  buildWorkerLaunchForwardedProps,
+} from "./origin-context";
 import { createPgWorkerRepository, type WorkerRepository } from "./repository";
 import { createDelegationTools, createWorkerTools } from "./tools";
 import {
   ACTIVE_WORKER_STATUSES,
+  buildWorkerUserMessage,
   CANCELLED_BY_USER,
   clipText,
   describeWorkerStep,
+  extractWorkerTaskInput,
   frameWorkerTask,
   GLOBAL_RUNNING,
   initialStep,
@@ -33,17 +43,21 @@ import {
   textOfContent,
   toWorkerView,
   WORKER_TIMEOUT_MS,
+  type WorkerCancelOutcome,
   type WorkerPlanStep,
   type WorkerRow,
   type WorkerService,
   type WorkerServiceOptions,
   type WorkerStatus,
+  type WorkerTaskInput,
   type WorkerView,
 } from "./types";
 
 export {
+  buildWorkerUserMessage,
   CANCELLED_BY_USER,
   describeWorkerStep,
+  extractWorkerTaskInput,
   frameWorkerTask,
   GLOBAL_RUNNING,
   initialStep,
@@ -52,10 +66,12 @@ export {
   RESULT_LIMIT,
   stripWorkerMarkers,
   WORKER_TIMEOUT_MS,
+  type WorkerCancelOutcome,
   type WorkerPlanStep,
   type WorkerService,
   type WorkerServiceOptions,
   type WorkerStatus,
+  type WorkerTaskInput,
   type WorkerView,
   type WorkerRepository,
 };
@@ -88,6 +104,7 @@ export function createWorkerService(
 
   const live = new Map<string, LiveState>();
   const pendingSettlements = new Map<string, PendingSettlement>();
+  const inflightDispatches = new Map<string, Promise<WorkerView>>();
   let pumping = false;
   let repumpRequested = false;
   let deferredPump: ReturnType<typeof setTimeout> | undefined;
@@ -156,7 +173,11 @@ export function createWorkerService(
       recoveryWakers.set(workerId, done);
     });
 
-  const cancelLiveExecution = async (workerId: string, threadId: string) => {
+  const cancelLiveExecution = async (
+    workerId: string,
+    threadId: string,
+    strict = false,
+  ) => {
     const state = live.get(workerId);
     if (state) {
       state.cancelled = true;
@@ -164,6 +185,11 @@ export function createWorkerService(
       state.controller.abort(new Error("cancelled"));
     }
     wakeRecovery(workerId);
+    if (strict) {
+      await control.stop({ threadId });
+      await waitForWorkerRelease(state?.done);
+      return;
+    }
     await control.stop({ threadId }).catch(() => false);
   };
 
@@ -272,28 +298,9 @@ export function createWorkerService(
     return allFlushed;
   };
 
-  const statusZh = (status: WorkerStatus) =>
-    status === "done"
-      ? "已完成"
-      : status === "failed"
-        ? "没有完成"
-        : status === "waiting"
-          ? "在等你确认"
-          : "已停止";
-
   const deliver = async (worker: WorkerRow) => {
-    const messageId = `worker-result-${worker.id}`;
-    const body =
-      stripWorkerMarkers(
-        worker.status === "done"
-          ? worker.result || "（没有文字结果）"
-          : worker.error || "（没有说明原因）",
-      ) || "（没有文字结果）";
-    const message = {
-      id: messageId,
-      role: "user",
-      content: `${WORKER_RESULT_MARKER}${worker.id}:${worker.status}⟧\n后台任务「${worker.title}」${statusZh(worker.status)}。\n\n${clipText(body, RESULT_LIMIT)}`,
-    } as Message;
+    const { messageId, deliveryMeta, message } =
+      buildWorkerDeliveryPayload(worker);
     await repo.setResultMessageId(worker.id, messageId);
     if (worker.result_message_id !== messageId) {
       emitChanged(worker.owner_user_id);
@@ -304,6 +311,7 @@ export function createWorkerService(
         ownerUserId: worker.owner_user_id,
         message,
         kind: "worker_result",
+        deliveryMode: "steer",
       });
     if (control.isActive(worker.parent_thread_id)) {
       await enqueue();
@@ -321,7 +329,7 @@ export function createWorkerService(
         instruction: textOfContent(message),
         initiator: { kind: "routine", id: `worker:${worker.id}` },
         userMessage: message,
-        forwardedProps: { chisabotWorkerDelivery: { id: worker.id } },
+        forwardedProps: deliveryMeta.forwardedProps,
       });
     } catch (error) {
       console.warn(
@@ -344,49 +352,10 @@ export function createWorkerService(
       if (state.cancelled || state.controller.signal.aborted) {
         return;
       }
-      const calls = new Map<string, { name: string; args: string }>();
-      state.unobserve = control.observe(worker.thread_id, (event: BaseEvent) => {
-        const e = event as BaseEvent & {
-          toolCallId?: string;
-          toolCallName?: string;
-          delta?: string;
-          role?: string;
-        };
-        if (
-          e.type === EventType.CUSTOM &&
-          "name" in e &&
-          e.name === "chisabot.capacity"
-        ) {
-          state.step = "等待后台执行位";
-          persistLive(worker.id);
-        } else if (e.type === EventType.TOOL_CALL_START && e.toolCallId) {
-          calls.set(e.toolCallId, { name: e.toolCallName ?? "", args: "" });
-        } else if (e.type === EventType.TOOL_CALL_ARGS && e.toolCallId) {
-          const call = calls.get(e.toolCallId);
-          if (call) call.args += e.delta ?? "";
-        } else if (e.type === EventType.TOOL_CALL_END && e.toolCallId) {
-          const call = calls.get(e.toolCallId);
-          if (!call) return;
-          let args: Record<string, unknown> = {};
-          try {
-            args = JSON.parse(call.args || "{}");
-          } catch {
-          }
-          const line = describeWorkerStep(call.name, args);
-          if (line) {
-            state.step = line;
-            persistLive(worker.id);
-          }
-        } else if (
-          e.type === EventType.TEXT_MESSAGE_START &&
-          (e.role ?? "assistant") === "assistant" &&
-          state.step === state.initialStep &&
-          !state.plan?.length
-        ) {
-          state.step = "正在想怎么做";
-          persistLive(worker.id);
-        }
-      });
+      state.unobserve = control.observe(
+        worker.thread_id,
+        createWorkerStepObserver(worker.id, state, persistLive),
+      );
       timer = executionDeadline(WORKER_TIMEOUT_MS, () =>
         state.controller.abort(new Error("timeout")),
       );
@@ -403,14 +372,15 @@ export function createWorkerService(
             instruction: worker.task,
             initiator: { kind: "routine", id: `worker:${worker.id}` },
             signal: state.controller.signal,
-            userMessage: {
-              id: `worker-task-${worker.id}`,
-              role: "user",
-              content: frameWorkerTask(worker.title, worker.task),
-            } as Message,
-            forwardedProps: { chisabotWorker: { id: worker.id } },
+            userMessage: buildWorkerUserMessage(worker),
+            forwardedProps: buildWorkerLaunchForwardedProps(worker),
           }),
       );
+      if (state.cancelled || state.controller.signal.aborted) {
+        pendingSettlements.delete(worker.id);
+        finished = null;
+        return;
+      }
       const text = (
         (await repo.readLastAssistantText(worker.thread_id)) ?? outcome.replyText
       ).trim();
@@ -448,7 +418,14 @@ export function createWorkerService(
           ) {
             waiting = true;
             clearLiveFlush(state);
+            const origin = attachWorkerWaitingOrigin(error.waiting, worker);
             await repo.markWaiting(worker.id, state.plan);
+            control.notifyWorkerWaiting?.(worker.parent_thread_id, {
+              ...origin,
+              requestId: error.waiting.requestId,
+              kind: error.waiting.kind,
+              message: error.message,
+            });
             emitChanged(worker.owner_user_id);
           } else {
             finished = await settleOrQueue(
@@ -598,9 +575,10 @@ export function createWorkerService(
             );
             total++;
             launched = true;
-            void launch(worker, state)
+            const runPromise = launch(worker, state)
               .catch((error) => console.warn("worker launch failed", error))
               .finally(() => void pump());
+            state.done = runPromise.then(() => undefined);
           }
           if (!launched || total >= GLOBAL_RUNNING) break;
         }
@@ -747,41 +725,60 @@ export function createWorkerService(
     },
 
     async start(input) {
-      await assertConversationAdmissionOpenAsync();
-      const title = clipText(input.title.trim() || "后台任务", 40);
-      const task = input.task.trim();
-      if (!task) throw new Error("任务说明是空的。");
-      const backlog = await repo.countActiveForOwner(input.ownerUserId);
-      if (backlog >= PER_USER_BACKLOG) {
-        throw new Error(
-          `后台已经有 ${PER_USER_BACKLOG} 个任务没做完，等其中一个结束再委派。`,
-        );
-      }
-      const id = randomUUID();
-      const plan = (input.plan ?? [])
-        .filter((text) => typeof text === "string" && text.trim())
-        .slice(0, 8)
-        .map(
-          (text, index) =>
-            ({
-              text: clipText(text.trim(), 40),
-              status: index === 0 ? "current" : "pending",
-            }) as WorkerPlanStep,
-        );
-      const inserted = await repo.insertQueued({
-        id,
-        ownerUserId: input.ownerUserId,
-        parentThreadId: input.parentThreadId,
-        agentId: input.agentId,
-        threadId: `worker-${id}`,
-        title,
-        task: clipText(task, 8_000),
-        plan,
+      const dispatchKey =
+        typeof input.dispatchKey === "string" && input.dispatchKey.trim()
+          ? input.dispatchKey.trim().slice(0, 256)
+          : null;
+      const runStart = async (): Promise<WorkerView> => {
+        if (dispatchKey && repo.findByDispatchKey) {
+          const existing = await repo.findByDispatchKey(dispatchKey);
+          if (
+            existing &&
+            existing.owner_user_id === input.ownerUserId &&
+            existing.parent_thread_id === input.parentThreadId
+          ) {
+            return viewOf(existing);
+          }
+        }
+        await assertConversationAdmissionOpenAsync();
+        const queuedInput = prepareWorkerQueuedInsert({
+          ...input,
+          dispatchKey,
+        });
+        const backlog = await repo.countActiveForOwner(input.ownerUserId);
+        if (backlog >= PER_USER_BACKLOG) {
+          throw new Error(
+            `后台已经有 ${PER_USER_BACKLOG} 个任务没做完，等其中一个结束再委派。`,
+          );
+        }
+        const inserted = await repo.insertQueued(queuedInput);
+        if (!inserted) {
+          if (dispatchKey && repo.findByDispatchKey) {
+            const existing = await repo.findByDispatchKey(dispatchKey);
+            if (
+              existing &&
+              existing.owner_user_id === input.ownerUserId &&
+              existing.parent_thread_id === input.parentThreadId
+            ) {
+              return viewOf(existing);
+            }
+          }
+          throw new Error("后台任务创建后没有返回记录。");
+        }
+        emitChanged(inserted.owner_user_id);
+        void pump();
+        return viewOf(inserted);
+      };
+      if (!dispatchKey) return runStart();
+      const pending = inflightDispatches.get(dispatchKey);
+      if (pending) return pending;
+      const created = runStart().finally(() => {
+        if (inflightDispatches.get(dispatchKey) === created) {
+          inflightDispatches.delete(dispatchKey);
+        }
       });
-      if (!inserted) throw new Error("后台任务创建后没有返回记录。");
-      emitChanged(inserted.owner_user_id);
-      void pump();
-      return viewOf(inserted);
+      inflightDispatches.set(dispatchKey, created);
+      return created;
     },
 
     async get(id) {
@@ -850,7 +847,14 @@ export function createWorkerService(
 
     async cancel(threadId, workerId, actorId, cancelOptions) {
       const found = await owned(workerId, actorId, threadId);
-      if (!ACTIVE_WORKER_STATUSES.includes(found.status)) return;
+      const strict = cancelOptions?.strict === true;
+      const nonActive = evaluateNonActiveCancelOutcome(
+        found,
+        found.status,
+        pendingSettlements.get(workerId),
+        strict,
+      );
+      if (nonActive) return nonActive;
       const announce = !cancelOptions?.quiet;
       const liveState = live.get(workerId);
       if (liveState) {
@@ -863,17 +867,30 @@ export function createWorkerService(
         announce ? CANCELLED_BY_USER : null,
         announce,
       );
-      if (stopped) {
-        pendingSettlements.delete(workerId);
-        emitChanged(stopped.owner_user_id);
+      if (!stopped) {
+        const after = await repo.findById(workerId);
+        return (
+          evaluateNonActiveCancelOutcome(after, found.status, undefined, strict) ?? {
+            cancelled: false,
+            status: after?.status ?? found.status,
+            irreversible: true,
+          }
+        );
       }
-      await cancelLiveExecution(workerId, found.thread_id);
+      pendingSettlements.delete(workerId);
+      emitChanged(stopped.owner_user_id);
+      await cancelLiveExecution(workerId, found.thread_id, strict);
       void pump();
       if (announce && stopped) {
         void deliver(stopped).catch((error) =>
           console.warn("worker stop notice failed", error),
         );
       }
+      return {
+        cancelled: true,
+        status: "cancelled",
+        irreversible: false,
+      };
     },
 
     async stopForAgent(agentId) {

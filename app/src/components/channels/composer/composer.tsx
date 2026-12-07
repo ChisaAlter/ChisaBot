@@ -7,7 +7,7 @@ import {
   IconX,
 } from "@tabler/icons-react";
 import { useReducedMotion } from "motion/react";
-import { PromptArea, type PromptAreaHandle } from "prompt-area";
+import type { PromptAreaHandle } from "prompt-area";
 import {
   hasChips,
   isSegmentsEmpty,
@@ -122,6 +122,8 @@ import { ComposerCandidates } from "./candidate-strip";
 import { Collapse } from "./collapse";
 import { DictationButton, DictationSurface } from "./dictation-controls";
 import { appendDictation } from "./dictation-draft";
+import { useReportComposerShape } from "./dock";
+import type { ComposerShape } from "./dock-geometry";
 import {
   applyCommandChips,
   type CommandOption,
@@ -137,6 +139,7 @@ import {
   pastedTextFile,
   screenPickedFiles,
 } from "./picked-files";
+import { PortalPromptArea } from "./portal-prompt-area";
 import { type RejectedFile, RejectedFiles } from "./rejected-files";
 import { PLACEHOLDER_COMMANDS } from "./sources";
 import { type AgentOption, buildTriggers } from "./triggers";
@@ -415,6 +418,8 @@ export type ComposerProps = {
    * that can sum this; a caller with no queue leaves it out and nothing changes.
    */
   queuedAttachmentCount?: number;
+  /** 形态在单行 pill 与展开/多行 card 间切换时通知调用方。 */
+  onShapeChange?: (shape: ComposerShape) => void;
 };
 
 /**
@@ -517,6 +522,7 @@ function ComposerImpl({
   droppedAttachments,
   // Nothing parked is the right answer for every caller without a queue, which is most of them.
   queuedAttachmentCount = 0,
+  onShapeChange,
 }: ComposerProps) {
   const accountId = currentDraftFileAccount();
   const accountIdRef = useRef(accountId);
@@ -733,6 +739,9 @@ function ComposerImpl({
     },
     [value],
   );
+  const [hasCandidates, setHasCandidates] = useState(false);
+  const [wrappedMultiline, setWrappedMultiline] = useState(false);
+  const reportDockShape = useReportComposerShape();
   /*
    * 候选条按表面显式启用（candidatesBotId !== undefined）：Composer 是叶子组件，
    * 没有 QueryClientProvider 的测试与表面照样渲染它，查询只在容器组件里发生。
@@ -744,6 +753,7 @@ function ComposerImpl({
         {...(candidatesAiContext ? { aiContext: candidatesAiContext } : {})}
         hasChips={hasChips(value)}
         onAccept={acceptCandidate}
+        onVisibilityChange={setHasCandidates}
         text={segmentsToPlainText(value).trim()}
       />
     );
@@ -2347,6 +2357,7 @@ function ComposerImpl({
           id: attachment.id,
           name: attachment.filename ?? "附件",
           size: attachment.size,
+          mimeType: attachment.source.mimeType ?? attachment.type,
           loading: attachment.status === "uploading",
           preview: pastedTexts.current.get(uploadIdentity.keyOf(attachment)),
           progressKey: uploadIdentity.keyOf(attachment),
@@ -2932,15 +2943,16 @@ function ComposerImpl({
       ) : stopping ? (
         <Button
           aria-label={"停止中"}
-          className="glass-composer-icon w-auto whitespace-nowrap px-2 text-xs"
+          className="glass-composer-icon w-auto whitespace-nowrap px-2.5 text-xs"
           data-testid="composer-stopping"
           disabled
           onMouseDown={preventFocusLoss}
           size="sm"
+          style={{ width: "auto" }}
           type="button"
           variant="ghost"
         >
-          停止中…
+          {"停止中…"}
         </Button>
       ) : (
         <Button
@@ -2966,32 +2978,38 @@ function ComposerImpl({
         aria-label={"停止中"}
         className={cn(
           actionClassName,
-          "w-auto whitespace-nowrap px-2.5 text-xs",
+          "w-auto whitespace-nowrap px-3 text-xs font-medium",
         )}
         data-testid="composer-stopping"
         disabled
         onMouseDown={preventFocusLoss}
         size="sm"
+        style={{ width: "auto", paddingInline: "12px", borderRadius: "999px" }}
         type="button"
       >
-        停止中…
+        {"停止中…"}
       </Button>
     ) : canStop ? (
       <Button
         aria-label={"停止机器人"}
-        className={cn(actionClassName, "is-streaming")}
+        className={cn(
+          actionClassName,
+          "is-streaming w-auto gap-1.5 whitespace-nowrap px-3 text-xs font-medium",
+        )}
         data-testid="composer-stop"
         onClick={onStop}
         onMouseDown={preventFocusLoss}
-        size="icon"
+        size="sm"
+        style={{ width: "auto", paddingInline: "12px", borderRadius: "999px" }}
         title={"停止回复 (Esc)"}
         type="button"
       >
         <span
           key="stop"
-          className="ch-content-enter inline-flex items-center justify-center"
+          className="ch-content-enter inline-flex items-center justify-center gap-1.5"
         >
           {STOP_ICON}
+          <span>{"停止"}</span>
         </span>
       </Button>
     ) : (
@@ -2999,7 +3017,7 @@ function ComposerImpl({
         {compactStopAction}
         <Button
           aria-label={sendLabel}
-          className={actionClassName}
+          className={cn(actionClassName, parking && "is-direct-insert")}
           data-testid="composer-send"
           disabled={!canSend}
           onMouseDown={preventFocusLoss}
@@ -3119,9 +3137,13 @@ function ComposerImpl({
    * state is not what an alert is for.
    */
   const tooManyStagedNotice = (
-    <Collapse open={tooManyStaged}>
+    <Collapse className="pb-2" open={tooManyStaged}>
       {tooManyStaged ? (
-        <p className="pb-2 text-sm text-muted-foreground" role="status">
+        <p
+          className="rounded-xl border border-[var(--control-border)] bg-[var(--control-bg)] px-3 py-1.5 text-xs text-[var(--ink-2)]"
+          data-surface="control"
+          role="status"
+        >
           {tooManyStagedReason(draft.attachments.length)}
         </p>
       ) : null}
@@ -3134,30 +3156,33 @@ function ComposerImpl({
     <SmoothCollapse open={replyQuoteOpen} unmountOnExit>
       {retainedReplyQuote ? (
         <div
-          className="composer-reply-quote"
+          className="composer-quote-bar"
+          data-surface="inset"
           data-testid={replyQuoteOpen ? "composer-reply-quote" : undefined}
         >
-          <svg
-            aria-hidden="true"
-            className="composer-reply-elbow"
-            fill="none"
-            viewBox="0 0 22 18"
-          >
-            <path
-              d="M5 17V9.5C5 6.462 7.462 4 10.5 4H20"
-              stroke="currentColor"
-              strokeLinecap="round"
-              strokeWidth="1.75"
-            />
-          </svg>
-          {retainedReplyQuote.source ? (
-            <span className="composer-reply-source">
-              {retainedReplyQuote.source}
+          <div className="composer-quote-main">
+            <svg
+              aria-hidden="true"
+              className="composer-quote-icon"
+              fill="none"
+              viewBox="0 0 14 14"
+            >
+              <path
+                d="M3 11.5V6.5C3 4.843 4.343 3.5 6 3.5H11.5"
+                stroke="currentColor"
+                strokeLinecap="round"
+                strokeWidth="1.4"
+              />
+            </svg>
+            {retainedReplyQuote.source ? (
+              <span className="composer-quote-author">
+                {retainedReplyQuote.source}
+              </span>
+            ) : null}
+            <span className="composer-quote-text truncate">
+              {retainedReplyQuote.text}
             </span>
-          ) : null}
-          <span className="composer-reply-text truncate">
-            {retainedReplyQuote.text}
-          </span>
+          </div>
           <button
             aria-label={replyQuoteOpen ? "取消引用" : undefined}
             className="composer-reply-clear"
@@ -3180,85 +3205,128 @@ function ComposerImpl({
     </SmoothCollapse>
   );
 
-  if (compact) {
-    /*
-     * 「+」在收起横条与展开工具栏里共用：有频道就能收文件，没有就只留
-     * 一颗说清原因的灰按钮。展开工具栏态使用 30×30 轻底圆钮对齐 v9.3 原型。
-     */
-    const renderAttachButton = (inToolbar: boolean) =>
-      attachmentsEnabled || handsOff ? (
-        <Button
-          aria-label={"附加文件"}
-          className={cn("glass-composer-icon", inToolbar && "cmp-attach-btn")}
-          // Disabled with the conversation, but still labelled: the message is what is gone.
-          disabled={disabled}
-          onClick={openFilePicker}
-          size="icon"
-          type="button"
-          variant="ghost"
-        >
-          <IconPlus className={inToolbar ? "size-[16px]" : "size-[17px]"} />
-        </Button>
-      ) : (
-        <Button
-          aria-label={"更多消息选项不可用"}
-          className={cn(
-            "glass-composer-icon disabled:opacity-40",
-            inToolbar && "cmp-attach-btn",
-          )}
-          disabled
-          size="icon"
-          type="button"
-          variant="ghost"
-        >
-          <IconPlus className={inToolbar ? "size-[16px]" : "size-[17px]"} />
-        </Button>
-      );
-    /**
-     * 发送键左边那颗切换横条 ⇄ 工具栏的箭头：单图标 180° 平滑旋转。
-     * 对话死掉也只收发送，不收这颗开关。
-     */
-    const expandToggle = (
+  const plainText = segmentsToPlainText(value);
+  const hasNewline = plainText.includes("\n");
+  const hasAttachments =
+    images.length > 0 || files.length > 0 || failedTiles.length > 0;
+
+  // 自动换行检测（带迟滞）：一旦单行折行切入 card 形态，保持至清空避免 pill⇄card 宽度抖动。
+  useElementSync(containerRef, plainText, (container, currentText) => {
+    if (currentText.trim().length === 0) {
+      setWrappedMultiline((prev) => (prev ? false : prev));
+      return;
+    }
+    const editor = container.querySelector<HTMLElement>("[contenteditable]");
+    if (!editor) return;
+    const computedLineH = Number.parseFloat(
+      window.getComputedStyle(editor).lineHeight,
+    );
+    const lineHeight =
+      Number.isFinite(computedLineH) && computedLineH > 0 ? computedLineH : 22;
+    if (editor.scrollHeight > lineHeight * 1.65) {
+      setWrappedMultiline((prev) => (prev ? prev : true));
+    }
+  });
+
+  // 显式形态机：仅纯单行、非展开、无引用、无附件、无候选条时为 pill（48px / r24）；其余一律 card（20px 圆角）。
+  const shape: ComposerShape =
+    compact &&
+    !expanded &&
+    !hasNewline &&
+    !wrappedMultiline &&
+    !replyQuoteOpen &&
+    !hasAttachments &&
+    !hasCandidates
+      ? "pill"
+      : "card";
+
+  const onShapeChangeRef = useRef(onShapeChange);
+  onShapeChangeRef.current = onShapeChange;
+  useElementSync(containerRef, shape, () => {
+    reportDockShape(shape);
+    onShapeChangeRef.current?.(shape);
+  });
+
+  const renderAttachButton = (inToolbar: boolean) =>
+    attachmentsEnabled || handsOff ? (
       <Button
-        aria-label={expanded ? "收起输入框选项" : "展开输入框选项"}
-        className="glass-composer-icon shrink-0"
-        data-testid={expanded ? "composer-collapse" : "composer-expand"}
-        onClick={() => setExpanded(!expanded)}
+        aria-label={"附加文件"}
+        className={cn("glass-composer-icon", inToolbar && "cmp-attach-btn")}
+        disabled={disabled}
+        onClick={openFilePicker}
         size="icon"
-        title={expanded ? "收起输入框选项" : "展开输入框选项"}
         type="button"
         variant="ghost"
       >
-        <IconChevronUp
-          className={cn(
-            "size-[16px] transition-transform duration-200 ease-out motion-reduce:transition-none",
-            expanded && "rotate-180",
-          )}
-        />
+        <IconPlus className={inToolbar ? "size-[16px]" : "size-[17px]"} />
       </Button>
-    );
-
-    /*
-     * THE WRAPPER EXISTS TO HOLD `containerRef`, AND HOLDING IT IS NOT OPTIONAL. The ref is the
-     * boundary our own `document` paste listener asks about — it claims a paste only when the
-     * event's target is inside this element — so a branch that never lands the ref has paste
-     * dead entirely rather than merely unstyled: every paste into it reads as somebody else's.
-     * The ref is typed for a `div`, which is why it cannot simply go on the form.
-     *
-     * 收起横条 ⇄ 展开工具栏共用同一棵 `<form>` 与 `<PromptArea>`：
-     * 1. `<AttachmentStrip>` 固定在框上方同级，避免展开/收起搬家闪动与 999px 胶囊边缘裁切；
-     * 2. `<PromptArea>` 在主编辑行保持固定槽位，切换形态时绝不卸载重挂，完整保留焦点与选区；
-     * 3. 底部工具栏包进 `<Collapse open={expanded}>`，收起时同步卸载控件并平滑合拢高度。
-     */
-    return (
-      <div
-        className="composer-frame flex flex-col"
-        ref={containerRef}
-        {...dropZone}
+    ) : compact ? (
+      <Button
+        aria-label={"更多消息选项不可用"}
+        className={cn(
+          "glass-composer-icon disabled:opacity-40",
+          inToolbar && "cmp-attach-btn",
+        )}
+        disabled
+        size="icon"
+        type="button"
+        variant="ghost"
       >
-        <RejectedFiles onDismiss={dismissRejections} rejected={rejected} />
-        {tooManyStagedNotice}
+        <IconPlus className={inToolbar ? "size-[16px]" : "size-[17px]"} />
+      </Button>
+    ) : null;
+
+  const expandToggle = compact ? (
+    <Button
+      aria-label={expanded ? "收起输入框选项" : "展开输入框选项"}
+      className="glass-composer-icon shrink-0"
+      data-testid={expanded ? "composer-collapse" : "composer-expand"}
+      onClick={() => setExpanded(!expanded)}
+      size="icon"
+      title={expanded ? "收起输入框选项" : "展开输入框选项"}
+      type="button"
+      variant="ghost"
+    >
+      <IconChevronUp
+        className={cn(
+          "size-[16px] transition-transform duration-200 ease-out motion-reduce:transition-none",
+          expanded && "rotate-180",
+        )}
+      />
+    </Button>
+  ) : null;
+
+  const spotlightButton = (
+    <Button
+      aria-label={"助理快捷指令与随手问 (Alt+Space)"}
+      className="glass-composer-icon cmp-tool-icon"
+      data-testid="composer-spotlight-btn"
+      disabled={disabled}
+      onClick={() =>
+        window.dispatchEvent(new CustomEvent("chisabot-spotlight"))
+      }
+      size="icon"
+      title={"助理快捷指令与随手问 (Alt+Space)"}
+      type="button"
+      variant="ghost"
+    >
+      <IconSparkles className="size-[15px]" />
+    </Button>
+  );
+
+  const placeholder = composing
+    ? ""
+    : isBusy && canQueue && !disabled
+      ? "正在回复，可直接输入插话…（Esc 停止）"
+      : compact
+        ? "输入消息…"
+        : "有什么想让 BOT 帮你做的？用 @ 指定 BOT";
+
+  return (
+    <ComposerShell
+      attachmentsNode={
         <AttachmentStrip
+          embedded
           failed={failedTiles}
           files={files}
           images={images}
@@ -3267,265 +3335,238 @@ function ComposerImpl({
           onRetry={retryUpload}
           progress={progressStore}
         />
-        <form
-          aria-busy={isBusy}
-          data-drag-over={canAttach && dragOver ? "true" : undefined}
-          data-morphing={morphing ? "" : undefined}
-          data-surface="panel"
-          onKeyDown={handleEscapeStop}
+      }
+      candidateStrip={candidateStrip}
+      canSendRecording={canSendRecording}
+      className={className}
+      compact={compact}
+      containerRef={containerRef}
+      dictation={dictation}
+      dragOver={canAttach && dragOver}
+      dropZone={dropZone}
+      editorNode={
+        <PortalPromptArea
+          aria-label={"消息"}
           className={cn(
-            "glass-composer lg-surface flex flex-col",
-            !expanded && "glass-composer-pill",
-            sweeping && "is-sweeping",
-            className,
+            "glass-composer-editor min-w-0 border-0 bg-transparent p-0 text-sm shadow-none",
+            shape === "pill" ? "flex-1" : "w-full flex-1",
+            editorClassName,
           )}
-          ref={composerFormRef}
-          onSubmit={handleFormSubmit}
-        >
-          <GlassSweepOverlay />
-          <DictationSurface dictation={dictation} canSend={canSendRecording}>
-            {filePicker}
-            {replyQuoteBar}
-            {candidateStrip}
-            {candidatesBotId === undefined ? null : (
-              <InlineCompletionGhost
-                composing={composing}
-                containerRef={containerRef}
-                hasChips={hasChips(value)}
-                onAccept={acceptInlineCompletion}
-                text={segmentsToPlainText(value)}
-              />
-            )}
-            <div className={expanded ? "min-w-0" : "glass-composer-bar"}>
-              {!expanded ? renderAttachButton(false) : null}
-              <PromptArea
-                aria-label={"消息"}
-                /*
-                 * 不用 prompt-area 的 autoGrow（4x 降速下 Shift+Enter 换行 190–230ms 的主因，审查 04）。
-                 * 它每个字都排一帧：把高度设成 auto、读 scrollHeight（强制整页布局）、再写回像素高度并 setState
-                 * 让 PromptArea 再渲染一次；而 styles.css 的 `.glass-composer .prompt-area-editor` 早就用
-                 * `height: auto !important` 把那个高度盖掉了（2026-10-22 去掉失焦塌缩和高度动画），量出来的值
-                 * 一个像素都没用上。不开 autoGrow 时编辑器靠内容自然长高，min/max-height 与 overflow 一样，画面不变。
-                 */
-                autoGrow={false}
-                className={cn(
-                  "glass-composer-editor min-w-0 border-0 bg-transparent p-0 text-sm shadow-none",
-                  expanded ? "w-full" : "flex-1",
-                  editorClassName,
-                )}
-                disabled={disabled}
-                maxHeight={COMPACT_MAX_HEIGHT_PX}
-                minHeight={
-                  expanded ? COMPACT_MIN_HEIGHT_PX * 2 : PILL_MIN_HEIGHT_PX
-                }
-                onChange={handleChange}
-                onImagePaste={
-                  canAttach
-                    ? stagePastedImage
-                    : handsOff
-                      ? handOffPastedImage
-                      : undefined
-                }
-                onRawPaste={handleRawPaste}
-                onSubmit={submitDraft}
-                submitOnEnter={!coarsePointer}
-                placeholder={
-                  composing
-                    ? ""
-                    : isBusy && canQueue && !disabled
-                      ? "正在回复，可直接输入插话…（Esc 停止）"
-                      : "输入消息…"
-                }
-                ref={promptAreaRef}
-                triggers={triggers}
-                value={value}
-              />
-              {!expanded ? uploadHint : null}
-              {!expanded ? (
-                <DictationButton dictation={dictation} disabled={disabled} />
-              ) : null}
-              {!expanded ? expandToggle : null}
-              {!expanded ? primaryAction : null}
+          disabled={disabled}
+          maxHeight={compact ? COMPACT_MAX_HEIGHT_PX : MAX_HEIGHT_PX}
+          minHeight={
+            shape === "pill"
+              ? PILL_MIN_HEIGHT_PX
+              : compact
+                ? COMPACT_MIN_HEIGHT_PX * 2
+                : 46
+          }
+          onChange={handleChange}
+          onImagePaste={
+            canAttach
+              ? stagePastedImage
+              : handsOff
+                ? handOffPastedImage
+                : undefined
+          }
+          onRawPaste={handleRawPaste}
+          onSubmit={submitDraft}
+          placeholder={placeholder}
+          ref={promptAreaRef}
+          submitOnEnter={!coarsePointer}
+          triggers={triggers}
+          value={value}
+        />
+      }
+      filePicker={filePicker}
+      formRef={composerFormRef}
+      inlineCompletion={
+        candidatesBotId === undefined ? null : (
+          <InlineCompletionGhost
+            composing={composing}
+            containerRef={containerRef}
+            hasChips={hasChips(value)}
+            onAccept={acceptInlineCompletion}
+            text={plainText}
+          />
+        )
+      }
+      isBusy={isBusy}
+      morphing={morphing}
+      onFormKeyDown={handleEscapeStop}
+      onFormSubmit={handleFormSubmit}
+      pillLeading={renderAttachButton(false)}
+      pillTrailing={
+        <>
+          {uploadHint}
+          <DictationButton dictation={dictation} disabled={disabled} />
+          {expandToggle}
+          {primaryAction}
+        </>
+      }
+      rejectedNotice={
+        <>
+          <RejectedFiles onDismiss={dismissRejections} rejected={rejected} />
+          {tooManyStagedNotice}
+        </>
+      }
+      replyQuoteBar={replyQuoteBar}
+      shape={shape}
+      sweeping={sweeping}
+      toolbarEnd={
+        <>
+          {modelControl ? (
+            <div className="flex shrink-0 items-center">
+              <ModelPickerOpenRequestContext.Provider
+                value={modelPickerOpenRequest}
+              >
+                {modelControl}
+              </ModelPickerOpenRequestContext.Provider>
             </div>
-            {/* One toolbar inside the frame: only attach on the left; model pill, context ring and send on the right (DESIGN.md §25). */}
-            <Collapse open={expanded}>
-              {expanded ? (
-                <div className="glass-composer-toolbar">
-                  <div className="glass-composer-toolbar-start flex items-center gap-1">
-                    {renderAttachButton(true)}
-                    {leadingControl}
-                    <Button
-                      aria-label={"助理快捷指令与随手问 (Alt+Space)"}
-                      className="glass-composer-icon cmp-tool-icon"
-                      data-testid="composer-spotlight-btn"
-                      disabled={disabled}
-                      onClick={() =>
-                        window.dispatchEvent(
-                          new CustomEvent("chisabot-spotlight"),
-                        )
-                      }
-                      size="icon"
-                      title={"助理快捷指令与随手问 (Alt+Space)"}
-                      type="button"
-                      variant="ghost"
-                    >
-                      <IconSparkles className="size-[15px]" />
-                    </Button>
-                  </div>
-                  <div className="glass-composer-toolbar-end flex shrink-0 items-center gap-1">
-                    {modelControl ? (
-                      <div className="flex shrink-0 items-center">
-                        <ModelPickerOpenRequestContext.Provider
-                          value={modelPickerOpenRequest}
-                        >
-                          {modelControl}
-                        </ModelPickerOpenRequestContext.Provider>
-                      </div>
-                    ) : null}
-                    {contextControl}
-                    <DictationButton
-                      dictation={dictation}
-                      disabled={disabled}
-                    />
-                    {uploadHint}
-                    {expandToggle}
-                    {primaryAction}
-                  </div>
-                </div>
-              ) : null}
-            </Collapse>
-          </DictationSurface>
-        </form>
-      </div>
-    );
-  }
+          ) : null}
+          {contextControl}
+          <DictationButton dictation={dictation} disabled={disabled} />
+          {uploadHint}
+          {expandToggle}
+          {primaryAction}
+        </>
+      }
+      toolbarStart={
+        <>
+          {renderAttachButton(true)}
+          {spotlightButton}
+          {leadingControl}
+        </>
+      }
+    />
+  );
+}
 
+export type ComposerShellProps = {
+  shape: ComposerShape;
+  compact: boolean;
+  className?: string;
+  containerRef: React.RefObject<HTMLDivElement | null>;
+  formRef: React.Ref<HTMLFormElement>;
+  dropZone: {
+    onDragLeave?: (event: DragEvent<HTMLDivElement>) => void;
+    onDragOver: (event: DragEvent<HTMLDivElement>) => void;
+    onDrop: (event: DragEvent<HTMLDivElement>) => void;
+  };
+  isBusy: boolean;
+  dragOver: boolean;
+  morphing: boolean;
+  sweeping: boolean;
+  dictation: ReturnType<typeof useDictation>;
+  canSendRecording: boolean;
+  onFormSubmit: (event: FormEvent<HTMLFormElement>) => void;
+  onFormKeyDown: (event: KeyboardEvent<HTMLFormElement>) => void;
+  rejectedNotice: ReactNode;
+  filePicker: ReactNode;
+  replyQuoteBar: ReactNode;
+  attachmentsNode: ReactNode;
+  candidateStrip: ReactNode;
+  inlineCompletion: ReactNode;
+  editorNode: ReactNode;
+  pillLeading: ReactNode;
+  pillTrailing: ReactNode;
+  toolbarStart: ReactNode;
+  toolbarEnd: ReactNode;
+};
+
+/**
+ * 唯一统一输入骨架（Compact 与 Hero 100% 共用，彻底消除双分支漂移）：
+ * - `shape="pill"`：单行 48px / r24 同心圆角横条（`+` · 编辑器 · 语音 · 展开 · 发送/停止）；
+ * - `shape="card"`：20px 圆角卡片（无彩条引用条与附件内嵌顶部，工具栏沉底左右分区对齐）。
+ */
+export function ComposerShell({
+  shape,
+  compact,
+  className,
+  containerRef,
+  formRef,
+  dropZone,
+  isBusy,
+  dragOver,
+  morphing,
+  sweeping,
+  dictation,
+  canSendRecording,
+  onFormSubmit,
+  onFormKeyDown,
+  rejectedNotice,
+  filePicker,
+  replyQuoteBar,
+  attachmentsNode,
+  candidateStrip,
+  inlineCompletion,
+  editorNode,
+  pillLeading,
+  pillTrailing,
+  toolbarStart,
+  toolbarEnd,
+}: ComposerShellProps) {
+  const isPill = shape === "pill";
   return (
-    // The same `containerRef`, on the wrapper this branch already had: the paste listener is scoped
-    // to whatever holds the ref, so a branch without it can be pasted into and nothing happens.
     <div
-      className={cn("flex w-xl flex-col", className)}
+      className={cn(
+        "composer-frame flex flex-col",
+        !compact && "w-full max-w-[var(--chat-composer-w,768px)]",
+        !compact && className,
+      )}
+      data-shape={shape}
       ref={containerRef}
       {...dropZone}
     >
-      <RejectedFiles onDismiss={dismissRejections} rejected={rejected} />
-      {tooManyStagedNotice}
+      {rejectedNotice}
       <form
         aria-busy={isBusy}
-        data-drag-over={canAttach && dragOver ? "true" : undefined}
-        onKeyDown={handleEscapeStop}
         className={cn(
-          "glass-composer glass-composer-hero lg-surface",
+          "glass-composer composer-shell lg-surface flex flex-col",
+          isPill && "glass-composer-pill",
+          !compact && "glass-composer-hero",
           sweeping && "is-sweeping",
+          compact && className,
         )}
+        data-drag-over={dragOver ? "true" : undefined}
+        data-morphing={morphing ? "" : undefined}
+        data-shape={shape}
         data-surface="panel"
-        ref={presenceRef("has-composer")}
-        onSubmit={handleFormSubmit}
+        onKeyDown={onFormKeyDown}
+        onSubmit={onFormSubmit}
+        ref={formRef}
       >
         <GlassSweepOverlay />
-        <DictationSurface dictation={dictation} canSend={canSendRecording}>
-          {filePicker}
-
-          <div className="grow pb-2">
-            <AttachmentStrip
-              failed={failedTiles}
-              files={files}
-              images={images}
-              onDismissFailed={dismissFailedUpload}
-              onRemove={discardAttachment}
-              onRetry={retryUpload}
-              progress={progressStore}
-            />
-            {replyQuoteBar}
-            {candidateStrip}
-            <PromptArea
-              aria-label={"消息"}
-              /*
-               * 不用 prompt-area 的 autoGrow（4x 降速下 Shift+Enter 换行 190–230ms 的主因，审查 04）。
-               * 它每个字都排一帧：把高度设成 auto、读 scrollHeight（强制整页布局）、再写回像素高度并 setState
-               * 让 PromptArea 再渲染一次；而 styles.css 的 `.glass-composer .prompt-area-editor` 早就用
-               * `height: auto !important` 把那个高度盖掉了（2026-10-22 去掉失焦塌缩和高度动画），量出来的值
-               * 一个像素都没用上。不开 autoGrow 时编辑器靠内容自然长高，min/max-height 与 overflow 一样，画面不变。
-               */
-              autoGrow={false}
-              className={cn(
-                "w-full border-0 bg-transparent p-0 text-sm shadow-none",
-                editorClassName,
-              )}
-              disabled={disabled}
-              maxHeight={MAX_HEIGHT_PX}
-              onChange={handleChange}
-              onImagePaste={
-                canAttach
-                  ? stagePastedImage
-                  : handsOff
-                    ? handOffPastedImage
-                    : undefined
-              }
-              onRawPaste={handleRawPaste}
-              onSubmit={submitDraft}
-              submitOnEnter={!coarsePointer}
-              placeholder={
-                composing
-                  ? ""
-                  : isBusy && canQueue && !disabled
-                    ? "正在回复，可直接输入插话…（Esc 停止）"
-                    : "有什么想让 BOT 帮你做的？用 @ 指定 BOT"
-              }
-              ref={promptAreaRef}
-              triggers={triggers}
-              value={value}
-            />
+        {filePicker}
+        <DictationSurface canSend={canSendRecording} dictation={dictation}>
+          {replyQuoteBar}
+          {attachmentsNode}
+          {candidateStrip}
+          {inlineCompletion}
+          <div
+            className={cn(
+              "composer-editor-slot min-w-0",
+              isPill
+                ? "glass-composer-bar"
+                : "flex min-h-0 flex-1 flex-col",
+            )}
+          >
+            {isPill ? pillLeading : null}
+            {editorNode}
+            {isPill ? pillTrailing : null}
           </div>
-
-          <div className="glass-composer-toolbar">
-            <div className="glass-composer-toolbar-start flex items-center gap-1.5">
-              {attachmentsEnabled || handsOff ? (
-                <Button
-                  aria-label={"附加文件"}
-                  className="glass-composer-icon"
-                  disabled={disabled}
-                  onClick={openFilePicker}
-                  size="icon"
-                  type="button"
-                  variant="ghost"
-                >
-                  <IconPlus className="size-[18px]" />
-                </Button>
-              ) : null}
-              {leadingControl}
-              <Button
-                aria-label={"助理快捷指令与随手问 (Alt+Space)"}
-                className="glass-composer-icon"
-                data-testid="composer-spotlight-btn"
-                disabled={disabled}
-                onClick={() =>
-                  window.dispatchEvent(new CustomEvent("chisabot-spotlight"))
-                }
-                size="icon"
-                title={"助理快捷指令与随手问 (Alt+Space)"}
-                type="button"
-                variant="ghost"
-              >
-                <IconSparkles className="size-[16px]" />
-              </Button>
-              {modelControl ? (
-                <div className="flex shrink-0 items-center">
-                  <ModelPickerOpenRequestContext.Provider
-                    value={modelPickerOpenRequest}
-                  >
-                    {modelControl}
-                  </ModelPickerOpenRequestContext.Provider>
+          <Collapse open={!isPill}>
+            {!isPill ? (
+              <div className="glass-composer-toolbar">
+                <div className="glass-composer-toolbar-start flex items-center gap-1">
+                  {toolbarStart}
                 </div>
-              ) : null}
-            </div>
-
-            <div className="glass-composer-toolbar-end flex shrink-0 items-center gap-1.5">
-              <DictationButton dictation={dictation} disabled={disabled} />
-              {uploadHint}
-              {primaryAction}
-            </div>
-          </div>
+                <div className="glass-composer-toolbar-end flex shrink-0 items-center gap-1">
+                  {toolbarEnd}
+                </div>
+              </div>
+            ) : null}
+          </Collapse>
         </DictationSurface>
       </form>
     </div>
@@ -3617,11 +3658,12 @@ export function StopFailedButton({
   return (
     <Button
       aria-label={"停止失败，重试"}
-      className={cn(className, "w-auto whitespace-nowrap px-2.5 text-xs")}
+      className={cn(className, "w-auto whitespace-nowrap px-3 text-xs font-medium")}
       data-testid="composer-stop-failed"
       onClick={onRetry}
       onMouseDown={(event) => event.preventDefault()}
       size="sm"
+      style={{ width: "auto", paddingInline: "12px", borderRadius: "999px" }}
       type="button"
     >
       {"停止失败，重试"}

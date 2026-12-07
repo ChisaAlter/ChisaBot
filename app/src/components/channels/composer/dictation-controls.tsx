@@ -50,7 +50,13 @@ export function DictationButton({
   );
 }
 
-/** Keep the editor mounted and its footprint stable while recording takes its place. */
+/**
+ * 语音输入承载面：
+ * - 内容主干挂语义类 `.composer-surface-body` 配合 `[data-sized]` 定高拉伸链；
+ * - 录音控制层改为 `<motion.section>`，彻底隔离 `styles.css` 中 `form > div > div > div`
+ *   定高通配规则，避免横排波形与按钮被强行折成竖排；
+ * - 报错态切回常规流撑开最小可读高度，避免在 48px 单行胶囊里截断报错文案。
+ */
 export function DictationSurface({
   dictation,
   canSend,
@@ -63,17 +69,20 @@ export function DictationSurface({
   className?: string;
 }) {
   const controlsPresence = usePresenceMount(dictation.busy, DURATION_MS.exit);
+  const errorFlow = dictation.busy && dictation.state.phase === "error";
   return (
-    <div className={cn("min-w-0", className)}>
-      <div className="relative min-w-0">
+    <div className={cn("composer-surface-shell flex min-h-0 flex-1 flex-col min-w-0", className)}>
+      <div className="relative flex min-h-0 flex-1 flex-col min-w-0">
         <div
           aria-hidden={dictation.busy || undefined}
           inert={dictation.busy}
           className={cn(
-            "min-w-0 transition-[opacity,transform] duration-200 ease-out motion-reduce:transform-none motion-reduce:transition-none",
-            dictation.busy
-              ? "pointer-events-none -translate-y-1 opacity-0"
-              : "opacity-100",
+            "composer-surface-body flex min-h-0 flex-1 flex-col min-w-0 transition-[opacity,transform] duration-200 ease-out motion-reduce:transform-none motion-reduce:transition-none",
+            errorFlow
+              ? "pointer-events-none h-0 min-h-0 flex-none overflow-hidden opacity-0"
+              : dictation.busy
+                ? "pointer-events-none -translate-y-1 opacity-0"
+                : "opacity-100",
           )}
         >
           {children}
@@ -82,6 +91,7 @@ export function DictationSurface({
           <RecordingControls
             canSend={canSend}
             dictation={dictation}
+            errorFlow={errorFlow}
             leaving={!dictation.busy}
           />
         )}
@@ -93,10 +103,12 @@ export function DictationSurface({
 function RecordingControls({
   dictation,
   canSend,
+  errorFlow = false,
   leaving = false,
 }: {
   dictation: Dictation;
   canSend: boolean;
+  errorFlow?: boolean;
   leaving?: boolean;
 }) {
   const { state, session } = dictation;
@@ -112,8 +124,9 @@ function RecordingControls({
   const arrive = { opacity: reduceMotion ? 1 : 0, y: reduceMotion ? 0 : 3 };
   const time = `${Math.floor(state.seconds / 60)}:${String(state.seconds % 60).padStart(2, "0")}`;
   return (
-    <motion.div
+    <motion.section
       aria-hidden={leaving || undefined}
+      aria-label="语音输入控制"
       inert={leaving}
       initial={{ opacity: reduceMotion ? 1 : 0, y: reduceMotion ? 0 : 4 }}
       animate={
@@ -130,7 +143,8 @@ function RecordingControls({
         ease: EASE_OUT,
       }}
       className={cn(
-        "absolute inset-0 flex min-w-0 items-center gap-3",
+        "dictation-controls flex min-w-0 items-center gap-3",
+        errorFlow ? "relative min-h-[44px] py-1" : "absolute inset-0",
         leaving && "pointer-events-none",
       )}
     >
@@ -141,7 +155,7 @@ function RecordingControls({
         size="icon"
         type="button"
         variant="ghost"
-        className="size-8 shrink-0 rounded-full"
+        className="glass-composer-icon size-8 shrink-0 rounded-full"
         onClick={session.cancel}
       >
         <IconX className="size-4" />
@@ -155,14 +169,17 @@ function RecordingControls({
         initial={arrive}
         animate={{ opacity: 1, y: 0 }}
         transition={transition}
-        className="max-h-full min-w-0 flex-1 overflow-y-auto"
+        className={cn(
+          "min-w-0 flex-1",
+          errorFlow ? "leading-snug" : "max-h-full overflow-y-auto",
+        )}
       >
         {state.phase === "error" ? (
-          <p className="text-sm text-destructive" role="alert">
+          <p className="text-sm text-[var(--sem-danger)]" role="alert">
             {state.error}
           </p>
         ) : state.phase === "requesting" ? (
-          <p className="text-sm text-muted-foreground" role="status">
+          <p className="text-sm text-[var(--ink-3)]" role="status">
             {"正在等待麦克风权限…"}
           </p>
         ) : (
@@ -179,7 +196,7 @@ function RecordingControls({
             <span
               role="timer"
               aria-label={"录音时长"}
-              className="shrink-0 text-xs text-muted-foreground tabular-nums"
+              className="shrink-0 text-xs text-[var(--ink-3)] tabular-nums"
             >
               {time}
             </span>
@@ -195,6 +212,7 @@ function RecordingControls({
       >
         {state.phase === "error" ? (
           <Button
+            className="rounded-full border border-[var(--line-strong)] bg-[var(--control-bg)] px-3 text-xs text-[var(--ink-1)]"
             size="sm"
             type="button"
             variant="ghost"
@@ -213,7 +231,7 @@ function RecordingControls({
               size="icon"
               type="button"
               variant="ghost"
-              className="size-8 rounded-full"
+              className="glass-composer-icon size-8 rounded-full"
               onClick={() => void session.finish("draft")}
             >
               <IconPlayerStopFilled className="size-3.5" />
@@ -224,7 +242,7 @@ function RecordingControls({
               disabled={!recording || !canSend}
               size="icon"
               type="button"
-              className="size-8 rounded-full"
+              className="glass-composer-send shrink-0"
               onClick={() => void session.finish("send")}
             >
               <motion.span
@@ -250,6 +268,6 @@ function RecordingControls({
           </div>
         )}
       </motion.div>
-    </motion.div>
+    </motion.section>
   );
 }

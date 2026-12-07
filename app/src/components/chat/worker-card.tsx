@@ -1,7 +1,6 @@
 import {
-  IconAlertTriangle,
+  IconArrowUpRight,
   IconCheck,
-  IconChevronDown,
   IconLoader2,
   IconMessagePlus,
   IconPlayerStopFilled,
@@ -9,8 +8,18 @@ import {
   IconX,
 } from "@tabler/icons-react";
 import { useId, useRef, useState } from "react";
+import { jumpToQuotedMessage } from "@/components/chat/reply-quote";
+import {
+  type TimelineAnchorState,
+  TurnTimeline,
+  TurnTimelineNode,
+} from "@/components/chat/turn-timeline";
+import { Button } from "@/components/ui/button";
+import {
+  ContentEnter,
+  SmoothCollapse,
+} from "@/components/ui/motion-primitives";
 import { useAutoFocus, useTimeout } from "@/hooks";
-import { ContentEnter, SmoothCollapse } from "@/components/ui/motion-primitives";
 import { useConversationScope } from "@/lib/chat/conversation-scope";
 import {
   ACTIVE_WORKER,
@@ -22,7 +31,7 @@ import {
   type WorkerView,
 } from "@/lib/conversations/workers";
 import { useKeptVisible } from "@/lib/kept-visible";
-import { smoothScrollIntoView, useRetainedValue } from "@/lib/motion";
+import { useRetainedValue } from "@/lib/motion";
 import { useNow } from "@/lib/use-now";
 import { cn } from "@/lib/utils";
 
@@ -30,15 +39,8 @@ import { cn } from "@/lib/utils";
 const MAX_MISSING_WORKER_RETRIES = 6;
 
 /**
- * 后台任务卡片（DESIGN.md §38.2，「思考提示框」）：机器人委派一件事时，在那条回复里出现一张紧凑的玻璃卡——
- * 标题、状态、当前步骤一行、可折叠的清单（✓ 已完成 · ● 正在做 · ○ 未开始 · ! 卡住）、用时，
- * 下面「补充说明」「停止」。做完收成一行结果，点它跳到交回来的那条结果消息。
- *
- * 不跳动：卡片外框高度只随清单展开 / 收起变化（grid 0fr→1fr 过渡），状态行原地换字；
- * 窄窗口（PC 小窗、手机）里按钮只留图标。
- *
- * 读屏（审查模块 7）：收起的清单 / 结果正文 `inert` + `aria-hidden`（读屏不读、Tab 进不去）；每个展开 / 收起按钮的
- * `aria-expanded` 跟着真实状态；进度（当前步骤、第几步、结束）放在卡片里一个一直挂着的 role=status 里播报。
+ * 后台任务富节点（收编至 `TurnTimeline` 单轨体系）：
+ * 单层 `data-surface="inset"`（`12px`），已完成默认收起为 `30px` 摘要行，点击可跳回结果消息或展开步骤清单。
  */
 export function WorkerCard({
   workerId,
@@ -62,8 +64,6 @@ export function WorkerCard({
     setRetryState({ workerId, attempts: 0 });
   }
   const attempts = retryState.workerId === workerId ? retryState.attempts : 0;
-  // 刚委派、列表里还没有它：在可见且空闲时有上限补查（之后有任务在跑就自动轮询），
-  // 避免历史已清理的 workerId 因 dataUpdatedAt/fetchStatus 变化陷入 400ms 无限重建死循环。
   const shouldRetryMissing =
     keptVisible &&
     Boolean(workerId) &&
@@ -86,9 +86,10 @@ export function WorkerCard({
   if (!worker || !threadId) {
     return (
       <div
-        className="worker-card is-pending"
-        data-testid="worker-card"
+        className="worker-card tl-inset-node is-pending"
         data-status="pending"
+        data-surface="inset"
+        data-testid="worker-card"
       >
         <span
           aria-atomic="true"
@@ -100,26 +101,21 @@ export function WorkerCard({
             ? `后台任务「${pendingTitle}」正在交给后台`
             : "正在安排后台任务"}
         </span>
-        <div className="worker-head">
-          <span className="worker-icon is-running">
-            <IconLoader2 className="size-4" />
+        <div className="flex items-center gap-2 text-xs text-[var(--ink-2)]">
+          <IconLoader2
+            aria-hidden="true"
+            className="size-3.5 shrink-0 animate-spin text-[var(--accent)]"
+          />
+          <span className="truncate font-medium text-[var(--ink-1)]">
+            {pendingTitle || "正在安排后台任务…"}
           </span>
           {pendingTitle ? (
-            <>
-              <span className="worker-title">{pendingTitle}</span>
-              <span className="worker-chip">{"正在交给后台…"}</span>
-            </>
-          ) : (
-            // CB-023：还不知道是什么任务时不写笼统的「后台任务」，只一行进度（同一高度，名字到了原地换字）。
-            <span className="worker-title is-arranging">
-              {"正在安排后台任务…"}
-            </span>
-          )}
+            <span className="tl-branch-badge shrink-0">{"正在交给后台…"}</span>
+          ) : null}
         </div>
       </div>
     );
   }
-  // 同时有不止一个任务在跑：在跑的卡片默认收成一行（点开看清单和按钮），四张展开的卡片会占满一屏。
   const running =
     workers.data?.filter((item) => ACTIVE_WORKER.includes(item.status))
       .length ?? 0;
@@ -132,7 +128,7 @@ export function WorkerCard({
   );
 }
 
-/** 收成一行的摘要是给眼睛看的纯文字：去掉 markdown 记号（审计里出现过「截至 **2026-10-16**」）。 */
+/** 收成一行的摘要是给眼睛看的纯文字：去掉 markdown 记号。 */
 export function plainSummary(text: string): string {
   return text
     .replace(/```[\s\S]*?```/g, " ")
@@ -144,7 +140,7 @@ export function plainSummary(text: string): string {
     .trim();
 }
 
-/** 收起的内容：读屏不读、Tab 进不去（只用 grid 0fr + opacity 藏起来时两样都还在）。 */
+/** 收起的内容：读屏不读、Tab 进不去。 */
 export function collapsedProps(open: boolean): {
   inert?: boolean;
   "aria-hidden"?: true;
@@ -152,10 +148,7 @@ export function collapsedProps(open: boolean): {
   return open ? {} : { inert: true, "aria-hidden": true };
 }
 
-/**
- * 给读屏播的那一句：任务名 + 当前步骤 + 第几步；结束后是结果。卡片每种画法都把它放在第一个子节点，
- * 收成一行 / 展开时同一个节点留着（只换字），播报不会因为换了画法而丢。
- */
+/** 给读屏播的那一句：任务名 + 当前步骤 + 第几步；结束后是结果。 */
 export function workerProgressText(worker: WorkerView): string {
   const done = worker.plan.filter((step) => step.status === "done").length;
   if (ACTIVE_WORKER.includes(worker.status)) {
@@ -182,13 +175,19 @@ function WorkerProgressStatus({ worker }: { worker: WorkerView }) {
 
 /** 当前步骤那一行：服务器给的；还没有就用清单里正在做的那一步。 */
 function stepLine(worker: WorkerView): string {
-  if (worker.status === "queued") return "排队中，前面的任务做完就开始";
-  // 没有中文说法的工具（服务器写成「正在使用 skill_load」）不给用户看工具名（§69.3 / §75.2），改看清单。
+  if (worker.status === "queued") return "等待空闲工作槽，即将开始";
   if (worker.step && !worker.step.startsWith("正在使用 ")) return worker.step;
   const current =
     worker.plan.find((step) => step.status === "current") ??
     worker.plan.find((step) => step.status === "pending");
   return current?.text || "正在看任务要求";
+}
+
+function workerNodeState(status: WorkerView["status"]): TimelineAnchorState {
+  if (ACTIVE_WORKER.includes(status)) return "branch";
+  if (status === "done") return "done";
+  if (status === "cancelled") return "neutral";
+  return "failed";
 }
 
 export function WorkerCardBody({
@@ -204,10 +203,7 @@ export function WorkerCardBody({
   const active = ACTIVE_WORKER.includes(worker.status);
   const planId = useId();
   const now = useNow(active && keptVisible);
-  const [planOpen, setPlanOpen] = useState(true);
-  const [expanded, setExpanded] = useState(false);
-  // 在跑时的展开 / 收起：没点过就跟着「是不是不止一个在跑」走。
-  const [runningOpen, setRunningOpen] = useState<boolean | null>(null);
+  const [userToggled, setUserToggled] = useState<boolean | null>(null);
   const [steering, setSteering] = useState(false);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState<"" | "steer" | "cancel">("");
@@ -223,6 +219,8 @@ export function WorkerCardBody({
   const ended = worker.finishedAt ? Date.parse(worker.finishedAt) : now;
   const elapsed = formatElapsed(ended - started);
   const done = worker.plan.filter((step) => step.status === "done").length;
+  const ok = worker.status === "done";
+  const isOpen = steering ? true : (userToggled ?? (active && !compact));
 
   const run = async (kind: "steer" | "cancel") => {
     setBusy(kind);
@@ -244,329 +242,243 @@ export function WorkerCardBody({
 
   const openResult = () => {
     const id = worker.resultMessageId;
-    const target = id
-      ? document.querySelector(`[data-message-id="${CSS.escape(id)}"]`)
-      : null;
-    if (target) {
-      smoothScrollIntoView(target, { block: "center" });
-      target.classList.add("is-flash");
-      setTimeout(() => target.classList.remove("is-flash"), 1200);
-    } else setExpanded((value) => !value);
+    if (id && jumpToQuotedMessage(id)) return;
+    setUserToggled((value) => !(value ?? isOpen));
   };
+
   const retainedError = useRetainedValue(error || null);
-
-  // 不止一个在跑：一行（图标 · 标题 · 当前步骤 · 用时 · 展开）。
-  if (active && !(runningOpen ?? !compact) && !steering) {
-    return (
-      <div
-        className={cn("worker-card is-collapsed", `is-${worker.status}`)}
-        data-status={worker.status}
-        data-testid="worker-card"
-        data-compact=""
-      >
-        <WorkerProgressStatus worker={worker} />
-        <button
-          aria-expanded={false}
-          className="worker-line"
-          onClick={() => setRunningOpen(true)}
-          title={"展开"}
-          type="button"
-        >
-          <span className="worker-icon is-running">
-            <IconLoader2 className="size-3.5" />
-          </span>
-          <span className="worker-title">{worker.title}</span>
-          <span
-            className="worker-line-text"
-            data-testid="worker-step"
-            key={worker.step ?? worker.status}
-          >
-            {stepLine(worker)}
-          </span>
-          <span className="worker-time">{elapsed}</span>
-        </button>
-        <button
-          aria-expanded={false}
-          aria-label={"展开"}
-          className="worker-more"
-          onClick={() => setRunningOpen(true)}
-          title={"展开"}
-          type="button"
-        >
-          <IconChevronDown className="size-3.5" />
-        </button>
-      </div>
-    );
-  }
-
-  // 结束了：收成一行（点「详情」再展开清单看过程）。
-  if (!active && !expanded) {
-    const ok = worker.status === "done";
-    return (
-      <div
-        className={cn("worker-card is-collapsed", `is-${worker.status}`)}
-        data-status={worker.status}
-        data-testid="worker-card"
-      >
-        <WorkerProgressStatus worker={worker} />
-        {/* 有结果消息时这一行是「跳到结果」（不是展开），不带 aria-expanded；没有时它就是展开。 */}
-        <button
-          aria-expanded={worker.resultMessageId ? undefined : false}
-          className="worker-line"
-          onClick={openResult}
-          title={worker.resultMessageId ? "跳到结果" : "展开"}
-          type="button"
-        >
-          <span
-            className={cn(
-              "worker-icon",
-              ok
-                ? "is-done"
-                : worker.status === "cancelled"
-                  ? "is-stopped"
-                  : "is-failed",
-            )}
-          >
-            {ok ? (
-              <IconCheck className="size-3.5" stroke={2.5} />
-            ) : worker.status === "cancelled" ? (
-              <IconPlayerStopFilled className="size-3" />
-            ) : (
-              <IconAlertTriangle className="size-3.5" />
-            )}
-          </span>
-          <span className="worker-title">{worker.title}</span>
-          <span className="worker-line-text">
-            {ok
-              ? (worker.summary ? plainSummary(worker.summary) : "") || "已完成"
-              : worker.status === "cancelled"
-                ? "已停止"
-                : worker.error || "没有完成"}
-          </span>
-          <span className="worker-time">{elapsed}</span>
-        </button>
-        {worker.plan.length ? (
-          <button
-            aria-expanded={false}
-            aria-label={"展开详情"}
-            className="worker-more"
-            onClick={() => setExpanded(true)}
-            title={"详情"}
-            type="button"
-          >
-            <IconChevronDown className="size-3.5" />
-          </button>
-        ) : null}
-      </div>
-    );
-  }
+  const summaryText = active
+    ? `${worker.title} · ${stepLine(worker)}`
+    : `${worker.title} · ${
+        ok
+          ? (worker.summary ? plainSummary(worker.summary) : "") || "已完成"
+          : worker.status === "cancelled"
+            ? "已停止"
+            : worker.error || "没有完成"
+      }`;
 
   return (
     <div
       className={cn("worker-card", `is-${worker.status}`)}
+      data-compact={compact ? "" : undefined}
       data-status={worker.status}
       data-testid="worker-card"
     >
       <WorkerProgressStatus worker={worker} />
-      <div className="worker-head">
-        <span
-          className={cn(
-            "worker-icon",
-            active
-              ? "is-running"
-              : worker.status === "done"
-                ? "is-done"
-                : "is-failed",
-          )}
-        >
-          {active ? (
-            <IconLoader2 className="size-4" />
-          ) : worker.status === "done" ? (
-            <IconCheck className="size-3.5" stroke={2.5} />
-          ) : (
-            <IconAlertTriangle className="size-3.5" />
-          )}
-        </span>
-        <span className="worker-title">{worker.title}</span>
-        <span
-          className={cn("worker-chip", `is-${worker.status}`)}
-          data-testid="worker-status"
-        >
-          {WORKER_STATUS_ZH[worker.status]}
-        </span>
-        <span className="worker-time">{elapsed}</span>
-        {!active || compact ? (
-          <button
-            aria-expanded={true}
-            aria-label={"收起"}
-            className="worker-more"
-            onClick={() =>
-              active ? setRunningOpen(false) : setExpanded(false)
-            }
-            title={"收起"}
-            type="button"
-          >
-            <IconChevronDown className="size-3.5 rotate-180" />
-          </button>
-        ) : null}
-      </div>
-      <div
-        className="worker-step"
-        data-testid="worker-step"
-        key={worker.step ?? worker.status}
+      <TurnTimeline
+        headerEnd={
+          !active && worker.resultMessageId ? (
+            <button
+              className="tl-inline-btn"
+              onClick={openResult}
+              title="跳到结果"
+              type="button"
+            >
+              <span>{"查看汇报"}</span>
+              <IconArrowUpRight aria-hidden="true" className="size-3.5" />
+            </button>
+          ) : null
+        }
+        lazyBody={false}
+        meta={elapsed}
+        onOpenChange={(next) => setUserToggled(next)}
+        open={isOpen}
+        streaming={active}
+        summary={summaryText}
+        testId="worker-timeline"
+        tone={
+          active
+            ? "branch"
+            : ok
+              ? "default"
+              : worker.status === "cancelled"
+                ? "warn"
+                : "failed"
+        }
+        turnKey={`worker:${worker.id}`}
       >
-        {active
-          ? stepLine(worker)
-          : worker.status === "done"
-            ? (worker.summary ? plainSummary(worker.summary) : "") || "已完成"
-            : worker.error || WORKER_STATUS_ZH[worker.status]}
-      </div>
-      {worker.plan.length ? (
-        <div className="worker-plan-wrap">
-          <button
-            aria-controls={planId}
-            aria-expanded={planOpen}
-            className="worker-plan-toggle"
-            onClick={() => setPlanOpen((value) => !value)}
-            type="button"
-          >
-            <IconChevronDown
+        <TurnTimelineNode
+          meta={
+            <span
               className={cn(
-                "size-3.5 transition-transform",
-                !planOpen && "-rotate-90",
+                "tl-branch-badge",
+                ok
+                  ? "is-done"
+                  : !active && worker.status !== "cancelled"
+                    ? "is-failed"
+                    : undefined,
               )}
-            />
-            {`步骤 ${done}/${worker.plan.length}`}
-          </button>
-          <div
-            className="worker-plan-collapse"
-            data-open={planOpen || undefined}
-            id={planId}
-            {...collapsedProps(planOpen)}
-          >
-            <ol className="worker-plan" data-testid="worker-plan">
-              {worker.plan.map((step, index) => (
-                <li
-                  className={cn("worker-plan-step", `is-${step.status}`)}
-                  // biome-ignore lint/suspicious/noArrayIndexKey: 静态列表：只追加、不重排、没有稳定 id
-                  key={`${index}-${step.text}`}
+              data-testid="worker-status"
+            >
+              {WORKER_STATUS_ZH[worker.status]}
+            </span>
+          }
+          state={workerNodeState(worker.status)}
+          title={worker.title}
+        >
+          <div className="tl-inset-node" data-surface="inset">
+            <div
+              className="text-xs text-[var(--ink-2)]"
+              data-testid="worker-step"
+              key={worker.step ?? worker.status}
+            >
+              {active
+                ? stepLine(worker)
+                : ok
+                  ? (worker.summary ? plainSummary(worker.summary) : "") ||
+                    "已完成"
+                  : worker.error || WORKER_STATUS_ZH[worker.status]}
+            </div>
+
+            {worker.plan.length ? (
+              <div className="flex flex-col gap-1.5">
+                <div className="text-[11.5px] font-medium text-[var(--ink-4)]">
+                  {`步骤 ${done}/${worker.plan.length}`}
+                </div>
+                <ol
+                  className="flex flex-col gap-1"
+                  data-testid="worker-plan"
+                  id={planId}
                 >
-                  <span className="worker-plan-mark" aria-hidden>
-                    {step.status === "done" ? (
-                      <IconCheck className="size-3" stroke={2.75} />
-                    ) : step.status === "blocked" ? (
-                      "!"
-                    ) : null}
-                  </span>
-                  <span className="worker-plan-text">{step.text}</span>
-                </li>
-              ))}
-            </ol>
+                  {worker.plan.map((step, index) => (
+                    <li
+                      className={cn(
+                        "flex items-start gap-2 text-xs",
+                        step.status === "done"
+                          ? "text-[var(--ink-3)]"
+                          : step.status === "current"
+                            ? "font-medium text-[var(--ink-1)]"
+                            : step.status === "blocked"
+                              ? "text-[var(--sem-warn)]"
+                              : "text-[var(--ink-4)]",
+                      )}
+                      // biome-ignore lint/suspicious/noArrayIndexKey: 静态列表：只追加、不重排、没有稳定 id
+                      key={`${index}-${step.text}`}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className="mt-0.5 inline-flex size-3.5 shrink-0 items-center justify-center"
+                      >
+                        {step.status === "done" ? (
+                          <IconCheck
+                            className="size-3 text-[var(--sem-success)]"
+                            stroke={2.5}
+                          />
+                        ) : step.status === "blocked" ? (
+                          "!"
+                        ) : step.status === "current" ? (
+                          <span className="size-1.5 rounded-full bg-[var(--accent)]" />
+                        ) : (
+                          <span className="size-1.5 rounded-full bg-[var(--line-strong)]" />
+                        )}
+                      </span>
+                      <span className="min-w-0 break-words">{step.text}</span>
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            ) : null}
+
+            {active ? (
+              <div className="flex items-center gap-2 pt-0.5">
+                <ContentEnter
+                  className="flex w-full items-center gap-2"
+                  key={steering ? "steer" : "idle"}
+                >
+                  {steering ? (
+                    <form
+                      className="flex w-full items-center gap-2"
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        if (note.trim() && !busy) void run("steer");
+                      }}
+                    >
+                      <input
+                        aria-label="给这个后台任务补充说明"
+                        className="h-8 min-w-0 flex-1 rounded-lg border border-[var(--line-strong)] bg-[var(--stage-bg)] px-2.5 text-xs text-[var(--ink-1)] outline-none focus-visible:outline-2 focus-visible:outline-[var(--focus-line)]"
+                        maxLength={2000}
+                        onChange={(event) => setNote(event.target.value)}
+                        onKeyDown={(event) => {
+                          if (event.key === "Escape") setSteering(false);
+                        }}
+                        placeholder="补充说明，例如：只看 2026 年的"
+                        ref={input}
+                        value={note}
+                      />
+                      <Button
+                        disabled={!note.trim() || busy === "steer"}
+                        size="sm"
+                        type="submit"
+                      >
+                        {busy === "steer" ? (
+                          <IconLoader2 className="size-3.5 motion-safe:animate-spin" />
+                        ) : (
+                          <IconSend2 className="size-3.5" />
+                        )}
+                        {"发送"}
+                      </Button>
+                      <Button
+                        aria-label="取消"
+                        onClick={() => setSteering(false)}
+                        size="sm"
+                        type="button"
+                        variant="ghost"
+                      >
+                        <IconX className="size-3.5" />
+                      </Button>
+                    </form>
+                  ) : (
+                    <>
+                      <Button
+                        data-testid="worker-steer"
+                        onClick={() => setSteering(true)}
+                        size="sm"
+                        type="button"
+                        variant="outline"
+                      >
+                        {sent ? (
+                          <IconCheck className="size-3.5" />
+                        ) : (
+                          <IconMessagePlus className="size-3.5" />
+                        )}
+                        {sent ? "已发送" : "补充说明"}
+                      </Button>
+                      <Button
+                        data-testid="worker-cancel"
+                        disabled={busy === "cancel"}
+                        onClick={() => void run("cancel")}
+                        size="sm"
+                        type="button"
+                        variant="ghost"
+                      >
+                        {busy === "cancel" ? (
+                          <IconLoader2 className="size-3.5 motion-safe:animate-spin" />
+                        ) : (
+                          <IconPlayerStopFilled className="size-3 text-[var(--sem-danger)]" />
+                        )}
+                        {busy === "cancel" ? "停止中…" : "停止"}
+                      </Button>
+                    </>
+                  )}
+                </ContentEnter>
+              </div>
+            ) : null}
+
+            <SmoothCollapse open={Boolean(error)} unmountOnExit>
+              {retainedError ? (
+                <div className="text-xs text-[var(--sem-danger)]">
+                  {retainedError}
+                </div>
+              ) : null}
+            </SmoothCollapse>
           </div>
-        </div>
-      ) : null}
-      {active ? (
-        <div className="worker-actions">
-          <ContentEnter
-            className="flex w-full items-center gap-2"
-            key={steering ? "steer" : "idle"}
-          >
-            {steering ? (
-              <form
-                className="worker-steer"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  if (note.trim() && !busy) void run("steer");
-                }}
-              >
-                <input
-                  aria-label={"给这个后台任务补充说明"}
-                  className="worker-steer-input"
-                  maxLength={2000}
-                  onChange={(event) => setNote(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Escape") setSteering(false);
-                  }}
-                  placeholder={"补充说明，例如：只看 2026 年的"}
-                  ref={input}
-                  value={note}
-                />
-                <button
-                  className="worker-btn is-primary"
-                  disabled={!note.trim() || busy === "steer"}
-                  title={"发送"}
-                  type="submit"
-                >
-                  {busy === "steer" ? (
-                    <IconLoader2 className="size-3.5 motion-safe:animate-spin" />
-                  ) : (
-                    <IconSend2 className="size-3.5" />
-                  )}
-                  <span className="worker-btn-label">{"发送"}</span>
-                </button>
-                <button
-                  aria-label={"取消"}
-                  className="worker-btn"
-                  onClick={() => setSteering(false)}
-                  title={"取消"}
-                  type="button"
-                >
-                  <IconX className="size-3.5" />
-                </button>
-              </form>
-            ) : (
-              <>
-                <button
-                  className="worker-btn"
-                  data-testid="worker-steer"
-                  onClick={() => setSteering(true)}
-                  title={"补充说明"}
-                  type="button"
-                >
-                  {sent ? (
-                    <IconCheck className="size-3.5" />
-                  ) : (
-                    <IconMessagePlus className="size-3.5" />
-                  )}
-                  <span className="worker-btn-label">
-                    {sent ? "已发送" : "补充说明"}
-                  </span>
-                </button>
-                <button
-                  className="worker-btn is-danger"
-                  data-testid="worker-cancel"
-                  disabled={busy === "cancel"}
-                  onClick={() => void run("cancel")}
-                  title={"停止这个后台任务"}
-                  type="button"
-                >
-                  {busy === "cancel" ? (
-                    <IconLoader2 className="size-3.5 motion-safe:animate-spin" />
-                  ) : (
-                    <IconPlayerStopFilled className="size-3" />
-                  )}
-                  <span className="worker-btn-label">
-                    {busy === "cancel" ? "停止中…" : "停止"}
-                  </span>
-                </button>
-              </>
-            )}
-          </ContentEnter>
-        </div>
-      ) : null}
-      <SmoothCollapse open={Boolean(error)} unmountOnExit>
-        {retainedError ? (
-          <div className="worker-error">{retainedError}</div>
-        ) : null}
-      </SmoothCollapse>
+        </TurnTimelineNode>
+      </TurnTimeline>
     </div>
   );
 }
 
-/**
- * 交回来的结果消息（role=user，开头是标记）不画成用户气泡：一行「后台任务「x」已完成」，点开看全文。
- * 主机器人接着用一两句话总结它，那才是用户要读的。
- */
+/** 交回来的后台任务结果消息：统一为 `TurnTimeline` 折叠摘要行，点开见单层 `inset` 正文。 */
 export function WorkerResultRow({
   messageId,
   text,
@@ -575,8 +487,6 @@ export function WorkerResultRow({
   text: string;
 }) {
   const parsed = parseWorkerResult(text);
-  const [open, setOpen] = useState(false);
-  const bodyId = useId();
   if (!parsed) return null;
   const ok = parsed.status === "done";
   const stopped = parsed.status === "cancelled";
@@ -589,45 +499,22 @@ export function WorkerResultRow({
       data-message-id={messageId}
       data-testid="worker-result"
     >
-      <button
-        aria-controls={bodyId}
-        aria-expanded={open}
-        className="worker-result-line"
-        onClick={() => setOpen((value) => !value)}
-        type="button"
+      <TurnTimeline
+        meta={stopped ? "已停止" : ok ? "查看结果" : "未完成"}
+        summary={parsed.headline.replace(/。$/, "")}
+        testId="worker-result-timeline"
+        tone={ok ? "default" : stopped ? "warn" : "failed"}
+        turnKey={`worker-result:${messageId}`}
       >
-        <span
-          className={cn(
-            "worker-icon",
-            ok ? "is-done" : stopped ? "is-stopped" : "is-failed",
-          )}
+        <TurnTimelineNode
+          state={ok ? "done" : stopped ? "neutral" : "failed"}
+          title="后台任务详情"
         >
-          {ok ? (
-            <IconCheck className="size-3.5" stroke={2.5} />
-          ) : stopped ? (
-            <IconPlayerStopFilled className="size-3" />
-          ) : (
-            <IconAlertTriangle className="size-3.5" />
-          )}
-        </span>
-        <span className="worker-result-head">
-          {parsed.headline.replace(/。$/, "")}
-        </span>
-        <span className="worker-result-hint">
-          {open ? "收起" : stopped ? "详情" : "查看结果"}
-        </span>
-        <IconChevronDown
-          className={cn("size-3.5 transition-transform", open && "rotate-180")}
-        />
-      </button>
-      <div
-        className="worker-plan-collapse"
-        data-open={open || undefined}
-        id={bodyId}
-        {...collapsedProps(open)}
-      >
-        <div className="worker-result-body">{parsed.body}</div>
-      </div>
+          <div className="tl-inset-node whitespace-pre-wrap" data-surface="inset">
+            {parsed.body}
+          </div>
+        </TurnTimelineNode>
+      </TurnTimeline>
     </div>
   );
 }

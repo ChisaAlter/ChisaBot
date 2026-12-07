@@ -36,9 +36,21 @@ test("no peer-hover / peer-focus / peer-active utilities (every pointer move res
   expect(offenders.map((file) => path.relative(root, file))).toEqual([]);
 });
 
-test("styles.css has no leftover merge-conflict markers (a stray line silently drops the next rule)", () => {
-  const css = readFileSync(path.join(import.meta.dir, "../src/styles.css"), "utf8");
-  expect(css.split("\n").filter((line) => /^(<{7}|={7}|>{7})( |$)/.test(line))).toEqual([]);
+const SCANNED_CSS_FILES = [
+  "../src/styles.css",
+  "../src/styles/composer-rail-v93.css",
+  "../src/components/chat/turn-timeline.css",
+] as const;
+
+test("styles.css / composer-rail-v93.css / turn-timeline.css have no leftover merge-conflict markers (a stray line silently drops the next rule)", () => {
+  for (const rel of SCANNED_CSS_FILES) {
+    const css = readFileSync(path.join(import.meta.dir, rel), "utf8");
+    expect(
+      css
+        .split("\n")
+        .filter((line) => /^(<{7}|={7}|>{7})( |$)/.test(line)),
+    ).toEqual([]);
+  }
 });
 
 /*
@@ -74,9 +86,11 @@ function universalAfterHas(selector: string): boolean {
   return false;
 }
 
-test("styles.css has no :has(…) rule followed by a universal * (whole-app style invalidation)", () => {
-  const css = readFileSync(path.join(import.meta.dir, "../src/styles.css"), "utf8");
-  expect(selectors(css).filter(universalAfterHas)).toEqual([]);
+test("styles.css / composer-rail-v93.css / turn-timeline.css have no :has(…) rule followed by a universal * (whole-app style invalidation)", () => {
+  for (const rel of SCANNED_CSS_FILES) {
+    const css = readFileSync(path.join(import.meta.dir, rel), "utf8");
+    expect(selectors(css).filter(universalAfterHas)).toEqual([]);
+  }
   // 检查器本身：上面那条旧规则会被拦下，正常的 :has 不会。
   expect(universalAfterHas('html[data-desktop] body:has([data-slot="sheet-overlay"]) :is(.glass-topbar, .glass-topbar *, .desk-strip)')).toBe(true);
   expect(universalAfterHas("[data-slot=\"sidebar\"][data-mobile=\"true\"] *")).toBe(false);

@@ -32,28 +32,29 @@ export function CandidateStrip({
 }) {
   if (candidates.length === 0) return null;
   return (
-    <div
+    <fieldset
       aria-label="输入候选"
-      className="flex flex-wrap items-center gap-1.5 px-1 pb-1.5"
-      role="listbox"
+      className="m-0 flex flex-wrap items-center gap-1.5 border-0 p-0 px-0.5 pb-1"
     >
       {candidates.map((candidate) => (
         <button
-          aria-label={candidate.text}
-          className="max-w-full truncate rounded-full border border-border/60 bg-background/70 px-2.5 py-1 text-left text-muted-foreground text-xs transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          aria-label={`填入候选：${candidate.text}`}
+          className="max-w-full truncate rounded-full border border-[var(--control-border)] bg-[var(--control-bg)] px-2.5 py-1 text-left text-[var(--ink-2)] text-xs transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent-ink)] focus-visible:outline-2 focus-visible:outline-[var(--focus-line)] focus-visible:outline-offset-1"
+          data-surface="control"
           key={candidate.text}
           onClick={() => onAccept(candidate.text)}
-          role="option"
           title={candidate.text}
           type="button"
         >
           {candidate.source === "ai" ? (
-            <span className="mr-1 text-primary/70">AI</span>
+            <span className="mr-1 font-semibold text-[var(--accent-ink)]">
+              {"AI"}
+            </span>
           ) : null}
           {preview(candidate.text)}
         </button>
       ))}
-    </div>
+    </fieldset>
   );
 }
 
@@ -68,6 +69,7 @@ export function ComposerCandidates({
   hasChips,
   aiContext,
   onAccept,
+  onVisibilityChange,
 }: {
   botId: string | null;
   /** 最近对话上下文（AI 建议用，PR5）：输入为空且设置开启时出下一步建议。 */
@@ -77,6 +79,8 @@ export function ComposerCandidates({
   /** 草稿带 @/命令 chip 时不出候选：填入是整框替换，不能毁字。 */
   hasChips: boolean;
   onAccept: (text: string) => void;
+  /** 通知外层 Composer 当前是否展示候选条（用于 pill -> card 形态切换）。 */
+  onVisibilityChange?: (visible: boolean) => void;
 }) {
   const [prefix, setPrefix] = useState("");
   useTimeout(() => setPrefix(text), 180, text);
@@ -170,8 +174,21 @@ export function ComposerCandidates({
     onAccept(text);
   };
 
+  const hasVisibleCandidates = candidates.length > 0;
+  const onVisibilityChangeRef = useRef(onVisibilityChange);
+  onVisibilityChangeRef.current = onVisibilityChange;
+  useElementSync(stripRef, hasVisibleCandidates, () => {
+    onVisibilityChangeRef.current?.(hasVisibleCandidates);
+    return () => {
+      onVisibilityChangeRef.current?.(false);
+    };
+  });
+
   return (
-    <div ref={stripRef}>
+    <div
+      className={hasVisibleCandidates ? "pb-2" : undefined}
+      ref={stripRef}
+    >
       <CandidateStrip candidates={candidates} onAccept={acceptWithFeedback} />
     </div>
   );

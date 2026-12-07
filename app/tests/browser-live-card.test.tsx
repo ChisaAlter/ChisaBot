@@ -132,8 +132,8 @@ function makeExtensionDevice(overrides: Partial<DeviceView> = {}): DeviceView {
   };
 }
 
-describe("BrowserLiveCard 渲染、角色徽章、实时缩略图与打开标签页", () => {
-  test("渲染角色头像动作徽章、bubble 单通道材质、骨架与实时缩略图更新并支持 Lightbox 放大", async () => {
+describe("BrowserLiveCard 渲染、单层 inset 预览槽、实时缩略图与打开标签页", () => {
+  test("去悬浮徽章、单层 inset 预览槽、骨架与实时缩略图更新并支持 Lightbox 放大", async () => {
     const opened: BrowserOpenTabTarget[] = [];
     const view = render(
       <BrowserLiveCard
@@ -153,15 +153,16 @@ describe("BrowserLiveCard 渲染、角色徽章、实时缩略图与打开标签
       />,
     );
 
-    const badge = view.getByTestId("browser-live-badge");
-    expect(badge.textContent).toContain("鲸鱼娘");
-    expect(badge.textContent).toContain("检查服务器");
-    expect(badge.getAttribute("data-surface")).toBe("control");
-    expect(view.getByTestId("browser-live-running-dot")).toBeTruthy();
+    // 已彻底移除旧悬浮 browser-live-badge
+    expect(view.queryByTestId("browser-live-badge")).toBeNull();
+    expect(view.queryByTestId("browser-live-running-dot")).toBeNull();
 
     const card = view.getByTestId("browser-live-card");
-    expect(card.getAttribute("data-surface")).toBe("bubble");
+    expect(card.getAttribute("data-surface")).toBe("inset");
     expect(card.getAttribute("data-source")).toBe("extension");
+    expect(card.getAttribute("data-running")).toBe("true");
+    expect(card.textContent).toContain("鲸鱼娘 · 检查服务器");
+    expect(card.textContent).toContain("Chrome 扩展");
     expect(view.getByTestId("browser-live-step").textContent).toBe(
       "继续向下查看内存、网卡与流量图表",
     );
@@ -191,7 +192,9 @@ describe("BrowserLiveCard 渲染、角色徽章、实时缩略图与打开标签
 
     const img = view.getByTestId("browser-live-thumb") as HTMLImageElement;
     expect(img.getAttribute("src")).toBe(sampleShot);
-    expect(view.queryByTestId("browser-live-running-dot")).toBeNull();
+    expect(
+      view.getByTestId("browser-live-card").getAttribute("data-running"),
+    ).toBe("false");
 
     // 点击缩略图打开 Lightbox
     fireEvent.click(view.getByTestId("browser-live-thumb-btn"));
@@ -265,10 +268,19 @@ describe("BrowserLiveCard 渲染、角色徽章、实时缩略图与打开标签
         />,
       );
 
+      // 高危审批槽始终外露，不受 TurnTimeline 默认折叠影响
+      expect(view.getByTestId("mock-approval")).toBeTruthy();
+      expect(view.queryByTestId("browser-live-card")).toBeNull();
+      // 展开 TurnTimeline 查看单层 inset 预览槽与步骤列表
+      const tlTrigger = view.container.querySelector<HTMLButtonElement>(
+        ".tl-trigger",
+      );
+      expect(tlTrigger).not.toBeNull();
+      fireEvent.click(tlTrigger as HTMLButtonElement);
+
       expect(view.getByTestId("browser-live-thumb").getAttribute("src")).toBe(
         sampleShot,
       );
-      expect(view.getByTestId("mock-approval")).toBeTruthy();
       expect(view.queryByTestId("browser-live-steps")).toBeNull();
 
       // 展开步骤列表
@@ -350,6 +362,11 @@ describe("双源工具聚合（computer_* + browser_*）与输入框上方实时
     const view = render(
       <BrowserActivity active={false} botName="鲸鱼娘" group={extGroup} />,
     );
+    const tlTrigger = view.container.querySelector<HTMLButtonElement>(
+      ".tl-trigger",
+    );
+    expect(tlTrigger).not.toBeNull();
+    fireEvent.click(tlTrigger as HTMLButtonElement);
     expect(
       view.getByTestId("browser-live-card").getAttribute("data-source"),
     ).toBe("extension");
@@ -394,6 +411,12 @@ describe("双源工具聚合（computer_* + browser_*）与输入框上方实时
     view.rerender(
       <BrowserActivity active={false} botName="鲸鱼娘" group={yieldedGroup} />,
     );
+    const yieldedTrigger = view.container.querySelector<HTMLButtonElement>(
+      ".tl-trigger",
+    );
+    if (yieldedTrigger?.getAttribute("aria-expanded") === "false") {
+      fireEvent.click(yieldedTrigger);
+    }
     expect(view.getByTestId("browser-live-card").textContent).toContain(
       "已礼让暂停",
     );
@@ -487,7 +510,7 @@ describe("双源工具聚合（computer_* + browser_*）与输入框上方实时
       );
 
       const bar = view.getByTestId("browser-status-bar");
-      expect(bar.getAttribute("data-surface")).toBe("bubble");
+      expect(bar.getAttribute("data-surface")).toBe("inset");
       expect(bar.textContent).toContain("浏览器");
       expect(bar.textContent).toContain("悬停查看网卡峰值图表");
 
@@ -803,6 +826,12 @@ describe("云端缩略图零 404 绑定与共享帧轮询避让", () => {
           (r) => r.startsWith("GET /api/chat-shots/") && !r.includes("meta=1"),
         ),
       ).toEqual([]);
+      const trigger1 = view.container.querySelector<HTMLButtonElement>(
+        ".tl-trigger",
+      );
+      if (trigger1?.getAttribute("aria-expanded") === "false") {
+        fireEvent.click(trigger1);
+      }
       expect(view.queryByTestId("browser-live-thumb")).toBeNull();
       expect(view.queryByTestId("browser-live-skeleton")).toBeNull();
       expect(view.getByTestId("browser-live-placeholder")).toBeTruthy();
@@ -890,6 +919,11 @@ describe("云端缩略图零 404 绑定与共享帧轮询避让", () => {
           />,
         ),
       );
+      const frameTrigger = frameView.container.querySelector<HTMLButtonElement>(
+        ".tl-trigger",
+      );
+      expect(frameTrigger).not.toBeNull();
+      fireEvent.click(frameTrigger as HTMLButtonElement);
       await waitFor(() => {
         const img = frameView.queryByTestId("browser-live-thumb");
         expect(img?.getAttribute("src")?.startsWith("data:image/")).toBe(true);

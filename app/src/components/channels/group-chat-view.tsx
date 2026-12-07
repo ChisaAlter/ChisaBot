@@ -1,5 +1,8 @@
 import {
   IconAt,
+  IconCheck,
+  IconChevronDown,
+  IconCopy,
   IconDownload,
   IconRefresh,
   IconSend,
@@ -8,9 +11,13 @@ import {
 } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  Children,
+  type ComponentProps,
   type FormEvent,
+  isValidElement,
   type KeyboardEvent,
   memo,
+  type ReactNode,
   type SyntheticEvent,
   useCallback,
   useId,
@@ -19,18 +26,27 @@ import {
   useState,
 } from "react";
 import { BotAvatar } from "@/components/agents/bot-avatar";
+import { BotBubbles } from "@/components/chat/bot-bubbles";
+import { InteractionRuntimeProvider } from "@/components/chat/interaction-registry";
 import { PageSkeleton } from "@/components/layout/page-shell";
+import { useAsyncAction } from "@/components/ui/async-action";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Button } from "@/components/ui/button";
-import { CopyButton } from "@/components/ui/copy-button";
+import { writeClipboard } from "@/components/ui/copy-button";
 import { Label } from "@/components/ui/label";
 import {
   Message,
-  MessageAvatar,
   MessageContent,
-  MessageFooter,
   MessageHeader,
 } from "@/components/ui/message";
+import {
+  MessageScroller,
+  MessageScrollerButton,
+  MessageScrollerContent,
+  MessageScrollerItem,
+  MessageScrollerProvider,
+  MessageScrollerViewport,
+} from "@/components/ui/message-scroller";
 import { EmptyState, ErrorCard } from "@/components/ui/skyglass";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
@@ -51,9 +67,15 @@ import {
 } from "@/lib/channels/group-api";
 import type { AgentChannel } from "@/lib/channels/queries";
 import { useKeptVisible } from "@/lib/kept-visible";
+import { markdownComponents } from "@/lib/markdown";
 import { newId } from "@/lib/new-id";
 import { relativeTime, useRelativeNow } from "@/lib/relative-time";
 import { cn } from "@/lib/utils";
+import {
+  type InteractionActionEvent,
+  type InteractionFollowupEvent,
+  NOOP_INTERACTION_OBSERVATION_SINK,
+} from "../../../../shared/interaction-protocol";
 
 export type GroupChatChannel = Pick<
   AgentChannel,
@@ -71,7 +93,7 @@ const STATUS_META: Record<
   { label: string; badgeClass: string; pulse?: boolean }
 > = {
   queued: {
-    label: "排队中",
+    label: "等待响应",
     badgeClass: "bg-muted text-muted-foreground",
   },
   running: {
@@ -185,20 +207,180 @@ function MentionHighlightedText({
   );
 }
 
+const GROUP_BOTTOM_PILL = (
+  <MessageScrollerButton className="chat-bottom-pill">
+    <IconChevronDown className="size-4" />
+    <span className="chat-bottom-pill-t">{"回到底部"}</span>
+  </MessageScrollerButton>
+);
+
+type HastNodeLike = {
+  type?: string;
+  tagName?: string;
+  value?: string;
+  children?: HastNodeLike[];
+};
+
+function isStandaloneBoldParagraph(
+  children: ReactNode,
+  node?: HastNodeLike,
+): boolean {
+  if (Array.isArray(node?.children) && node.children.length > 0) {
+    const meaningful = node.children.filter(
+      (child) =>
+        !(child.type === "text" && (child.value ?? "").trim().length === 0),
+    );
+    if (meaningful.length === 1) {
+      const only = meaningful[0];
+      return only?.type === "element" && only.tagName === "strong";
+    }
+    return false;
+  }
+  const items = Children.toArray(children).filter(
+    (child) => !(typeof child === "string" && child.trim().length === 0),
+  );
+  if (items.length !== 1) return false;
+  const only = items[0];
+  if (!isValidElement(only)) return false;
+  if (only.type === "strong") return true;
+  const props = only.props as Record<string, unknown> | null | undefined;
+  return props?.["data-streamdown"] === "strong";
+}
+
+function highlightInlineMentionNodes(
+  children: ReactNode,
+  bots: readonly GroupBotMember[],
+  botIndexMap: ReadonlyMap<string, number>,
+): ReactNode {
+  if (bots.length === 0) return children;
+  return Children.map(children, (child) => {
+    if (typeof child !== "string" || !/[@＠]/.test(child)) {
+      return child;
+    }
+    const segments = splitGroupMentionSegments(child, bots);
+    if (segments.every((segment) => segment.kind === "text")) {
+      return child;
+    }
+    return segments.map((segment) => {
+      if (segment.kind === "text") {
+        return <span key={segment.key}>{segment.text}</span>;
+      }
+      const toneIndex = botIndexMap.get(segment.bot.id) ?? 0;
+      const tone = BOT_BADGE_TONES[toneIndex % BOT_BADGE_TONES.length];
+      return (
+        <span
+          className={cn(
+            "mx-0.5 inline-flex items-center rounded-full border px-1.5 py-px text-[0.92em] font-medium align-baseline",
+            tone,
+          )}
+          data-mention-bot={segment.bot.id}
+          key={segment.key}
+        >
+          {segment.text}
+        </span>
+      );
+    });
+  });
+}
+
+function createGroupMarkdownComponents(
+  bots: readonly GroupBotMember[],
+  botIndexMap: ReadonlyMap<string, number>,
+) {
+  return {
+    ...markdownComponents,
+    p: ({
+      children,
+      node,
+      ...rest
+    }: ComponentProps<"p"> & { node?: HastNodeLike }) => {
+      const isLead = isStandaloneBoldParagraph(children, node);
+      return (
+        <p {...rest} data-prose-lead={isLead ? "true" : undefined}>
+          {highlightInlineMentionNodes(children, bots, botIndexMap)}
+        </p>
+      );
+    },
+    li: ({ children, ...rest }: ComponentProps<"li">) => (
+      <li {...rest}>
+        {highlightInlineMentionNodes(children, bots, botIndexMap)}
+      </li>
+    ),
+    strong: ({ children, ...rest }: ComponentProps<"strong">) => (
+      <strong {...rest}>
+        {highlightInlineMentionNodes(children, bots, botIndexMap)}
+      </strong>
+    ),
+    em: ({ children, ...rest }: ComponentProps<"em">) => (
+      <em {...rest}>
+        {highlightInlineMentionNodes(children, bots, botIndexMap)}
+      </em>
+    ),
+    td: ({ children, ...rest }: ComponentProps<"td">) => (
+      <td {...rest}>
+        {highlightInlineMentionNodes(children, bots, botIndexMap)}
+      </td>
+    ),
+    th: ({ children, ...rest }: ComponentProps<"th">) => (
+      <th {...rest}>
+        {highlightInlineMentionNodes(children, bots, botIndexMap)}
+      </th>
+    ),
+  };
+}
+
+function GroupCopyAction({
+  text,
+  label = "复制",
+  ariaLabel,
+}: {
+  text: string;
+  label?: string;
+  ariaLabel?: string;
+}) {
+  const copy = useAsyncAction(() => writeClipboard(text), {
+    errorToast: "复制失败，请手动选择文本复制。",
+  });
+  const isCopied = copy.state === "success";
+  return (
+    <button
+      aria-label={isCopied ? "已复制" : (ariaLabel ?? label)}
+      className={cn("chat-msg-action", isCopied && "is-copied")}
+      data-btn-state={copy.state}
+      disabled={copy.state === "pending"}
+      onClick={() => void copy.run()}
+      type="button"
+    >
+      <span aria-hidden="true" className="icon-slot-14">
+        {isCopied ? (
+          <IconCheck className="size-3.5" />
+        ) : (
+          <IconCopy className="size-3.5" />
+        )}
+      </span>
+      <span>{isCopied ? "已复制" : label}</span>
+    </button>
+  );
+}
+
 const GroupMessageRow = memo(function GroupMessageRow({
   message,
   bots,
   botIndexMap,
   botNameMap,
+  markdownComps,
   now,
   isGoalDeliverable,
+  onMentionBot,
 }: {
   message: GroupTranscriptMessage;
   bots: readonly GroupBotMember[];
   botIndexMap: ReadonlyMap<string, number>;
   botNameMap: ReadonlyMap<string, string>;
+  markdownComps: ReturnType<typeof createGroupMarkdownComponents>;
   now: number;
   isGoalDeliverable: boolean;
+  onMentionBot?: (botName: string) => void;
 }) {
   const timestamp = relativeTime(message.createdAt, now);
 
@@ -209,8 +391,8 @@ const GroupMessageRow = memo(function GroupMessageRow({
         data-group-message-id={message.id}
         data-message-id={message.id}
       >
-        <MessageContent>
-          <MessageHeader className="justify-end gap-2">
+        <MessageContent className="gap-1">
+          <MessageHeader className="justify-end gap-2 px-1">
             <span>{"你"}</span>
           </MessageHeader>
           <Bubble align="end" variant="default">
@@ -223,9 +405,15 @@ const GroupMessageRow = memo(function GroupMessageRow({
               />
             </BubbleContent>
           </Bubble>
-          <MessageFooter className="justify-end">
-            <span>{timestamp}</span>
-          </MessageFooter>
+          <div
+            className="chat-msg-footer flex min-h-[26px] items-center justify-end gap-2"
+            data-align="end"
+          >
+            <div className="chat-msg-actions" data-align="end">
+              <GroupCopyAction ariaLabel="复制消息" text={message.text} />
+            </div>
+            <span className="chat-msg-time">{timestamp}</span>
+          </div>
         </MessageContent>
       </Message>
     );
@@ -248,80 +436,109 @@ const GroupMessageRow = memo(function GroupMessageRow({
       data-group-message-id={message.id}
       data-message-id={message.id}
     >
-      <MessageAvatar className="bg-transparent">
-        <BotAvatar
-          agentId={botId}
-          decorative
-          name={botName}
-          size={32}
-          working={isRunning}
-        />
-      </MessageAvatar>
-      <MessageContent>
-        <MessageHeader className="flex-wrap gap-1.5 px-1">
-          <span
-            className={cn(
-              "inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold",
-              botTone,
-            )}
-          >
-            {botName}
-          </span>
-          {answeredByName ? (
-            <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
-              {`代答 · ${answeredByName}`}
-            </span>
-          ) : null}
-          <StatusBadge status={message.status} />
-          {isGoalDeliverable ? (
+      <MessageContent className="gap-0">
+        <article
+          className={cn(
+            "flex w-full min-w-0 flex-col gap-2.5 rounded-2xl px-4 py-3.5",
+            isFailed && "border-destructive/40",
+            isGoalDeliverable &&
+              "border-emerald-500/45 ring-1 ring-emerald-500/20 dark:border-emerald-400/40 dark:ring-emerald-400/20",
+          )}
+          data-goal-deliverable-card={isGoalDeliverable ? "true" : undefined}
+          data-surface="bubble"
+        >
+          <header className="flex flex-wrap items-center gap-2">
+            <BotAvatar
+              agentId={botId}
+              decorative
+              name={botName}
+              size={24}
+              working={isRunning}
+            />
             <span
-              className="inline-flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/12 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300"
-              data-goal-deliverable="true"
+              className={cn(
+                "inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold",
+                botTone,
+              )}
             >
-              <IconTarget className="size-3" />
-              {"目标结论"}
+              {botName}
             </span>
-          ) : null}
-        </MessageHeader>
-        <Bubble align="start" variant={isFailed ? "destructive" : "secondary"}>
-          <BubbleContent
-            className={cn(
-              isGoalDeliverable &&
-                "border-emerald-500/45 ring-1 ring-emerald-500/20 dark:border-emerald-400/40 dark:ring-emerald-400/20",
-            )}
-            data-goal-deliverable-card={isGoalDeliverable ? "true" : undefined}
-          >
-            {isRunning && !message.text ? (
-              <p className="text-muted-foreground italic">
-                {"正在思考并组织回复…"}
-              </p>
-            ) : (
-              <MentionHighlightedText
-                botIndexMap={botIndexMap}
-                bots={bots}
+            {answeredByName ? (
+              <span
+                className="rounded-full px-2 py-0.5 text-[11px] text-[var(--ink-3)]"
+                data-surface="inset"
+              >
+                {`代答 · ${answeredByName}`}
+              </span>
+            ) : null}
+            <StatusBadge status={message.status} />
+            {isGoalDeliverable ? (
+              <span
+                className="inline-flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/12 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300"
+                data-goal-deliverable="true"
+              >
+                <IconTarget className="size-3" />
+                {"目标结论"}
+              </span>
+            ) : null}
+          </header>
+
+          {isRunning && !message.text ? (
+            <p className="text-[13.5px] leading-relaxed text-[var(--ink-3)] italic">
+              {"正在思考并组织回复…"}
+            </p>
+          ) : (
+            <div className={cn("min-w-0", isFailed && "text-destructive")}>
+              <BotBubbles
+                components={markdownComps}
+                streaming={isRunning}
                 text={message.text}
               />
-            )}
-            {isWaiting && message.reason ? (
-              <p className="mt-1.5 text-xs text-amber-700 dark:text-amber-300">
-                {message.reason}
-              </p>
-            ) : null}
-          </BubbleContent>
-        </Bubble>
-        <MessageFooter className="gap-2 px-1">
-          <span>{timestamp}</span>
-          {isGoalDeliverable ? (
-            <CopyButton
-              aria-label="复制结论"
-              size="xs"
-              value={message.text}
-              variant="outline"
+            </div>
+          )}
+
+          {isWaiting && message.reason ? (
+            <p
+              className="rounded-xl px-3 py-2 text-xs text-amber-700 dark:text-amber-300"
+              data-surface="inset"
             >
-              {"复制结论"}
-            </CopyButton>
+              {message.reason}
+            </p>
           ) : null}
-        </MessageFooter>
+
+          <footer
+            className="chat-msg-footer -ml-1.5 flex min-h-[26px] items-center gap-2 pt-0.5"
+            data-align="start"
+            data-pinned={isGoalDeliverable ? "true" : undefined}
+          >
+            <div
+              className="chat-msg-actions"
+              data-pinned={isGoalDeliverable ? "true" : undefined}
+            >
+              {message.text ? (
+                <GroupCopyAction
+                  ariaLabel={isGoalDeliverable ? "复制结论" : "复制回答"}
+                  label={isGoalDeliverable ? "复制结论" : "复制"}
+                  text={message.text}
+                />
+              ) : null}
+              {onMentionBot ? (
+                <button
+                  aria-label={`点名 ${botName}`}
+                  className="chat-msg-action"
+                  onClick={() => onMentionBot(botName)}
+                  type="button"
+                >
+                  <span aria-hidden="true" className="icon-slot-14">
+                    <IconAt className="size-3.5" />
+                  </span>
+                  <span>{"点名"}</span>
+                </button>
+              ) : null}
+            </div>
+            <span className="chat-msg-time ml-auto">{timestamp}</span>
+          </footer>
+        </article>
       </MessageContent>
     </Message>
   );
@@ -401,6 +618,10 @@ export function GroupChatView({ channel }: GroupChatViewProps) {
     () => new Map(bots.map((bot, index) => [bot.id, index])),
     [bots],
   );
+  const groupMarkdownComponents = useMemo(
+    () => createGroupMarkdownComponents(bots, botIndexMap),
+    [bots, botIndexMap],
+  );
 
   const messages = groupQuery.data?.messages ?? [];
 
@@ -470,11 +691,14 @@ export function GroupChatView({ channel }: GroupChatViewProps) {
     [],
   );
 
-  const handleInsertMention = (botName: string) => {
-    const nextDraft = insertBotMention(draft, botName);
-    updateDraftAndCursor(nextDraft, nextDraft.length);
-    textareaRef.current?.focus();
-  };
+  const handleInsertMention = useCallback(
+    (botName: string) => {
+      const nextDraft = insertBotMention(draft, botName);
+      updateDraftAndCursor(nextDraft, nextDraft.length);
+      textareaRef.current?.focus();
+    },
+    [draft, updateDraftAndCursor],
+  );
 
   const handleSelectMentionCandidate = (bot: GroupBotMember) => {
     const completed = applyMentionCompletion(draft, cursorPos, bot.name);
@@ -633,132 +857,192 @@ export function GroupChatView({ channel }: GroupChatViewProps) {
 
   const peopleCount = groupQuery.data?.people.length ?? 0;
 
+  const handleGroupInteractionFollowup = useCallback(
+    (event: InteractionFollowupEvent) => {
+      const prompt = event.prompt.trim();
+      if (!prompt) return;
+      setDraft((prev) => (prev.trim() ? `${prev.trim()}\n${prompt}` : prompt));
+      textareaRef.current?.focus();
+    },
+    [],
+  );
+
+  const handleGroupInteractionAction = useCallback(
+    async (event: InteractionActionEvent) => {
+      const copyText =
+        typeof event.payload?.copyText === "string"
+          ? event.payload.copyText
+          : event.actionId === "copy" && typeof event.payload?.text === "string"
+            ? event.payload.text
+            : undefined;
+      if (copyText) {
+        await writeClipboard(copyText);
+        toast.success("已复制");
+      }
+    },
+    [],
+  );
+
   return (
-    <section
-      aria-label={channel.name || "多 Bot 群聊"}
-      className="mx-auto flex h-full min-h-0 w-full max-w-[920px] flex-col gap-3 p-4"
-      data-group-chat-channel={channel.id}
+    <InteractionRuntimeProvider
+      observationSink={NOOP_INTERACTION_OBSERVATION_SINK}
+      onAction={handleGroupInteractionAction}
+      onFollowup={handleGroupInteractionFollowup}
     >
-      <header className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--line-strong)] bg-[var(--glass-1)] px-4 py-3">
-        <div className="flex min-w-0 flex-col gap-1">
-          <div className="flex items-center gap-2">
-            <h2 className="truncate text-base font-semibold">
-              {channel.name || "多 Bot 群聊"}
-            </h2>
-            <span className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">
-              <IconUsers className="size-3.5" />
-              {`${bots.length} Bot · ${peopleCount} 成员`}
-            </span>
-          </div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            {bots.map((bot, index) => {
-              const isBusy = runningBotIds.has(bot.id);
-              const tone = BOT_BADGE_TONES[index % BOT_BADGE_TONES.length];
-              return (
-                <span
-                  className={cn(
-                    "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium",
-                    tone,
-                  )}
-                  key={bot.id}
-                >
-                  <BotAvatar
-                    agentId={bot.id}
-                    decorative
-                    name={bot.name}
-                    size={18}
-                    working={isBusy}
-                  />
-                  <span>{bot.name}</span>
-                  {isBusy ? (
-                    <span className="inline-flex items-center">
-                      <span
-                        aria-hidden
-                        className="size-1.5 rounded-full bg-current animate-pulse"
-                      />
-                      <span className="sr-only">{`${bot.name} 正在处理`}</span>
-                    </span>
-                  ) : null}
-                </span>
-              );
-            })}
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          {exportNotice ? (
-            <span className="text-xs text-muted-foreground" role="status">
-              {exportNotice}
-            </span>
-          ) : null}
-          <Button
-            aria-label="导出 Markdown"
-            disabled={messages.length === 0}
-            onClick={() => void handleExportMarkdown()}
-            size="sm"
-            type="button"
-            variant="outline"
-          >
-            <IconDownload />
-            {"导出 Markdown"}
-          </Button>
-          <Button
-            aria-label="刷新群聊消息"
-            loading={groupQuery.isFetching}
-            onClick={() => void groupQuery.refetch()}
-            size="sm"
-            type="button"
-            variant="outline"
-          >
-            <IconRefresh />
-            {"刷新"}
-          </Button>
-        </div>
-      </header>
-
-      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto rounded-2xl border border-[var(--line-strong)] bg-[var(--glass-1)] p-4">
-        {groupQuery.isPending ? (
-          <PageSkeleton rows={4} />
-        ) : groupQuery.error ? (
-          <ErrorCard
-            action={
-              <Button
-                className="mt-2"
-                onClick={() => void groupQuery.refetch()}
-                size="sm"
-                type="button"
-                variant="outline"
+      <section
+        aria-label={channel.name || "多 Bot 群聊"}
+        className="flex h-full min-h-0 w-full flex-col"
+        data-group-chat-channel={channel.id}
+      >
+      <div className="mx-auto w-full max-w-[calc(var(--chat-content-w,736px)+2*var(--chat-gutter,16px))] shrink-0 px-[var(--chat-gutter,16px)] pt-3">
+        <header
+          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-3"
+          data-surface="bubble"
+        >
+          <div className="flex min-w-0 flex-col gap-1">
+            <div className="flex items-center gap-2">
+              <h2 className="truncate text-base font-semibold text-[var(--ink-1)]">
+                {channel.name || "多 Bot 群聊"}
+              </h2>
+              <span
+                className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs text-[var(--ink-3)]"
+                data-surface="inset"
               >
-                {"重试"}
-              </Button>
-            }
-            description={groupQuery.error.message}
-            title="无法加载群聊内容"
-          />
-        ) : messages.length === 0 ? (
-          <EmptyState
-            description="点击下方 @Bot 按钮指定成员，或开启 /goal 收敛模式让多位 Bot 协同得出最终结论。"
-            title="还没有群聊记录"
-          />
-        ) : (
-          messages.map((message) => (
-            <GroupMessageRow
-              botIndexMap={botIndexMap}
-              botNameMap={botNameMap}
-              bots={bots}
-              isGoalDeliverable={goalDeliverableIds.has(message.id)}
-              key={message.id}
-              message={message}
-              now={now}
-            />
-          ))
-        )}
+                <IconUsers className="size-3.5" />
+                {`${bots.length} Bot · ${peopleCount} 成员`}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {bots.map((bot, index) => {
+                const isBusy = runningBotIds.has(bot.id);
+                const tone = BOT_BADGE_TONES[index % BOT_BADGE_TONES.length];
+                return (
+                  <span
+                    className={cn(
+                      "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium",
+                      tone,
+                    )}
+                    key={bot.id}
+                  >
+                    <BotAvatar
+                      agentId={bot.id}
+                      decorative
+                      name={bot.name}
+                      size={18}
+                      working={isBusy}
+                    />
+                    <span>{bot.name}</span>
+                    {isBusy ? (
+                      <span className="inline-flex items-center">
+                        <span
+                          aria-hidden
+                          className="size-1.5 rounded-full bg-current animate-pulse"
+                        />
+                        <span className="sr-only">{`${bot.name} 正在处理`}</span>
+                      </span>
+                    ) : null}
+                  </span>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {exportNotice ? (
+              <span className="text-xs text-[var(--ink-3)]" role="status">
+                {exportNotice}
+              </span>
+            ) : null}
+            <Button
+              aria-label="导出 Markdown"
+              disabled={messages.length === 0}
+              onClick={() => void handleExportMarkdown()}
+              size="sm"
+              type="button"
+              variant="outline"
+            >
+              <IconDownload />
+              {"导出 Markdown"}
+            </Button>
+            <Button
+              aria-label="刷新群聊消息"
+              loading={groupQuery.isFetching}
+              onClick={() => void groupQuery.refetch()}
+              size="sm"
+              type="button"
+              variant="outline"
+            >
+              <IconRefresh />
+              {"刷新"}
+            </Button>
+          </div>
+        </header>
       </div>
 
-      <form
-        className="relative flex flex-col gap-2.5 rounded-2xl border border-[var(--line-strong)] bg-[var(--glass-2)] p-3"
-        onSubmit={handleSubmit}
-      >
+      <MessageScrollerProvider autoScroll={false}>
+        <MessageScroller className="min-h-0 flex-1">
+          <MessageScrollerViewport className="[overflow-anchor:auto]">
+            <MessageScrollerContent className="mx-auto w-full max-w-[calc(var(--chat-content-w,736px)+2*var(--chat-gutter,16px))] gap-5 px-[var(--chat-gutter,16px)] py-4">
+              {groupQuery.isPending ? (
+                <PageSkeleton rows={4} />
+              ) : groupQuery.error ? (
+                <ErrorCard
+                  action={
+                    <Button
+                      className="mt-2"
+                      onClick={() => void groupQuery.refetch()}
+                      size="sm"
+                      type="button"
+                      variant="outline"
+                    >
+                      {"重试"}
+                    </Button>
+                  }
+                  description={groupQuery.error.message}
+                  title="无法加载群聊内容"
+                />
+              ) : messages.length === 0 ? (
+                <EmptyState
+                  description="点击下方 @Bot 按钮指定成员，或开启 /goal 收敛模式让多位 Bot 协同得出最终结论。"
+                  title="还没有群聊记录"
+                />
+              ) : (
+                messages.map((message) => (
+                  <MessageScrollerItem
+                    data-group-message-id={message.id}
+                    key={message.id}
+                    messageId={message.id}
+                    scrollAnchor={message.agentId === null}
+                  >
+                    <GroupMessageRow
+                      botIndexMap={botIndexMap}
+                      botNameMap={botNameMap}
+                      bots={bots}
+                      isGoalDeliverable={goalDeliverableIds.has(message.id)}
+                      markdownComps={groupMarkdownComponents}
+                      message={message}
+                      now={now}
+                      onMentionBot={
+                        channel.active === false
+                          ? undefined
+                          : handleInsertMention
+                      }
+                    />
+                  </MessageScrollerItem>
+                ))
+              )}
+            </MessageScrollerContent>
+          </MessageScrollerViewport>
+          {GROUP_BOTTOM_PILL}
+        </MessageScroller>
+      </MessageScrollerProvider>
+
+      <div className="mx-auto w-full max-w-[calc(var(--chat-composer-w,768px)+2*var(--chat-gutter,16px))] shrink-0 px-[var(--chat-gutter,16px)] pt-1 pb-3">
+        <form
+          className="relative flex flex-col gap-2.5 rounded-[20px] p-3"
+          data-surface="panel"
+          onSubmit={handleSubmit}
+        >
         {isMentionMenuOpen ? (
           <div
             aria-label="成员点名补全"
@@ -916,7 +1200,8 @@ export function GroupChatView({ channel }: GroupChatViewProps) {
             aria-autocomplete={isMentionMenuOpen ? "list" : undefined}
             aria-controls={isMentionMenuOpen ? mentionListId : undefined}
             aria-expanded={isMentionMenuOpen}
-            className="min-h-[56px] flex-1 resize-none bg-background/60"
+            className="min-h-[56px] flex-1 resize-none"
+            data-surface="inset"
             disabled={
               channel.active === false ||
               sendMutation.isPending ||
@@ -969,6 +1254,8 @@ export function GroupChatView({ channel }: GroupChatViewProps) {
           </Button>
         </div>
       </form>
-    </section>
+      </div>
+      </section>
+    </InteractionRuntimeProvider>
   );
 }

@@ -304,6 +304,7 @@ import {
   assertConversationAdmissionOpenAsync,
   conversationAdmissionClosedAsync,
 } from "./conversations/maintenance";
+import { createMidTurnTriageClassifier } from "./conversations/mid-turn-triage";
 import {
   authenticationRequired,
   isConversationPath,
@@ -546,6 +547,7 @@ import {
 } from "./work/queue";
 import { createWorkerOwnerRoutes } from "./workers/routes";
 import { createWorkerService, type WorkerService } from "./workers/service";
+import { resolveWorkerDecisionOrigin } from "./workers/origin-context";
 import { createWorkflowEngine, type WorkflowEngine } from "./workflows/engine";
 import {
   filterHeadlessForWorkflow,
@@ -1758,6 +1760,38 @@ const composerService = createComposerService(database, {
   aiSuggester: createComposerAiSuggester({ completer: composerSuggestModel }),
   completionSuggester: createInlineCompletionSuggester(composerCompletionModel),
 });
+// 写工具/审批阻塞期的旁路轻分类器（≤300ms 超时自动降级确定性规则）：
+// 优先采用 triage 场景路由配置，未单独配置时复用 completion 场景或部署默认轻量模型。
+const midTurnTriageModel = createScenarioCompleter({
+  scenario: "triage",
+  consumer: "triage",
+  routing: scenarioRouting,
+  baseConnection: resolveRuntimeConnection,
+  completerFor: (resolveConnection) =>
+    createModelCompleter({
+      model: runtimeModel,
+      responseFormat: "text",
+      resolveConnection,
+      resolveApiKey: () =>
+        resolveModelApiKey({
+          encryptionKey: config.keyEncryptionKey,
+          reader: credentialStore,
+          provider: runtimeModel.provider,
+          keyId: tenantPackage.model.credentialSecretRef,
+          environment: config.environment,
+        }),
+    }),
+  log: logScenarioRouteEvent,
+});
+localBackend.setTriageClassifier(
+  createMidTurnTriageClassifier({
+    isAvailable: async () => {
+      const conn = await resolveRuntimeConnection().catch(() => null);
+      return Boolean(conn?.model?.defaultModel);
+    },
+    complete: (prompt, signal) => midTurnTriageModel(prompt, signal),
+  }),
+);
 // 估算每轮 token 的上下文窗口来自模型目录（经 modelInfo 下发给内核）。
 // 注意：「摘要模型」设置（下方 historySummaryModel）在 DSH 内核下没有读取方——connectionSummarizer /
 // compactHistory 无调用者，是 Hermes 时代的遗留链路，待决定删除或接回。
@@ -3538,7 +3572,19 @@ const coordination = createCoordinationTools({
         readCoordinationHandoffClaim(database, claim, run),
     }),
   route: async (question) => {
-    const source = await sourceForCoordinationRun(question);
+    const workerOrigin = await resolveWorkerDecisionOrigin(
+      database,
+      question.actorId,
+      question.threadId,
+    );
+    const source =
+      (await sourceForCoordinationRun(question)) ??
+      (workerOrigin.parentThreadId
+        ? await sourceForCoordinationRun({
+            ...question,
+            threadId: workerOrigin.parentThreadId,
+          })
+        : null);
     if (!source)
       return {
         refusal: "That question could not reach its source conversation.",
@@ -3561,6 +3607,18 @@ const coordination = createCoordinationTools({
         sourceBotId: source.botId,
         channelId: source.channelId,
         mode: "completed_question",
+        ...(workerOrigin.originTaskId
+          ? { originTaskId: workerOrigin.originTaskId }
+          : {}),
+        ...(workerOrigin.originTaskTitle
+          ? { originTaskTitle: workerOrigin.originTaskTitle }
+          : {}),
+        ...(workerOrigin.replyToMessageId
+          ? { replyToMessageId: workerOrigin.replyToMessageId }
+          : {}),
+        ...(workerOrigin.replyToExcerpt
+          ? { replyToExcerpt: workerOrigin.replyToExcerpt }
+          : {}),
         toolName: "ask_person",
         args: {
           question: question.question,
@@ -4888,6 +4946,7 @@ const actorAgentResolver = createActorAgentResolver({
                     ownerUserId: actorId,
                     agentId: botId,
                     threadId,
+                    messages: input.messages,
                   }),
                 )()
               : emptyTools(),

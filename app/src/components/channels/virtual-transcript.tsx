@@ -62,8 +62,8 @@ export type VirtualCell = { id: string; node: ReactNode };
 /** 全局一份：按会话 key 存行高快照。KeepAlive（P1-3）卸载会话时调 `release(key)`。 */
 export const transcriptSizeCache = new TranscriptSizeCache<CacheSnapshot>();
 
-/** 每个 cell 下面补的间距，等于原来 `MessageScrollerContent` 的 gap-6。 */
-const CELL_CLASS = "min-w-0 pb-6";
+/** 每个 cell 下面补的间距，等于 `MessageScrollerContent` 的 gap-5（20px）。 */
+const CELL_CLASS = "min-w-0 pb-5";
 
 export function VirtualTranscriptRows({
   cells,
@@ -363,9 +363,10 @@ export function TranscriptFindBar<Row extends { id: string }>({
       aria-hidden={leaving || undefined}
       aria-label="在对话中查找"
       className={cn(
-        "absolute top-2 right-4 z-20 flex items-center gap-1 rounded-md border border-border bg-background/95 p-1 shadow-sm transition-[opacity,transform] duration-150 ease-out motion-reduce:transition-none",
+        "absolute top-12 right-4 z-20 flex items-center gap-1 rounded-xl border border-[var(--line-strong)] p-1 shadow-sm transition-[opacity,transform] duration-150 ease-out motion-reduce:transition-none",
         leaving ? "pointer-events-none -translate-y-1 opacity-0" : "ch-content-enter",
       )}
+      data-surface="elevated"
       data-testid={leaving ? undefined : "transcript-find"}
       inert={leaving}
     >
@@ -449,30 +450,72 @@ export function useFindShortcut(
 }
 
 /**
- * 虚拟化下挂在 `MessageScroller` 里面的那部分：拿数据层（必须在 Provider 里）、接 `?message=` 的 reveal、
- * Ctrl+F 和搜索框。flag 关着时整个不渲染，旧路径不多调一个 hook。
+ * 非虚拟化场景下的 TranscriptDataLayer：直接委托给 `MessageScroller`，当目标消息尚未挂载（tail-first 尾窗）时
+ * 触发 `onRequestAllHistory` 展开历史，让普通会话也能完整支持 `Ctrl/⌘+F` 查找与引用定位。
  */
-export function VirtualTranscriptControls<Row extends { id: string }>({
+export function useStandardDataLayer<Row extends { id: string }>(
+  items: readonly Row[],
+  viewportRef?: RefObject<HTMLElement | null>,
+  onRequestAllHistory?: () => void,
+): TranscriptDataLayer<Row> {
+  const { scrollToEnd, scrollToMessage } = useMessageScroller();
+  const requestAllRef = useRef(onRequestAllHistory);
+  requestAllRef.current = onRequestAllHistory;
+  const prependHistory = useCallback(() => {
+    requestAllRef.current?.();
+  }, []);
+  return useMemo(
+    () => ({
+      items,
+      prependHistory,
+      scrollToBottom: (options?: TranscriptScrollOptions) =>
+        scrollToEnd(options),
+      scrollToMessage: (id: string, options?: TranscriptScrollOptions) => {
+        viewportRef?.current?.dispatchEvent(new Event(DETACH_PIN_EVENT));
+        if (scrollToMessage(id, options)) return true;
+        requestAllRef.current?.();
+        return false;
+      },
+    }),
+    [items, prependHistory, scrollToEnd, scrollToMessage, viewportRef],
+  );
+}
+
+/**
+ * 挂在 `MessageScroller` 内的统一查找与定位控制器：解耦虚拟化开关，普通会话与虚拟化长会话均可 `Ctrl/⌘+F` 查找，
+ * 同时接管 `?message=` 的 `REVEAL_MESSAGE_EVENT` 定位。
+ */
+export function TranscriptFindControls<Row extends { id: string }>({
   items,
+  virtual = false,
   virtualIds,
   handleRef,
   viewportRef,
   layerRef,
   textOf,
+  onRequestAllHistory,
 }: {
   items: readonly Row[];
+  virtual?: boolean;
   virtualIds: readonly string[];
   handleRef: RefObject<VirtualizerHandle | null>;
   viewportRef: RefObject<HTMLElement | null>;
   layerRef: { current: TranscriptDataLayer<Row> | null };
   textOf: (row: Row) => string | null;
+  onRequestAllHistory?: () => void;
 }) {
-  const dataLayer = useVirtuaDataLayer(
+  const virtuaLayer = useVirtuaDataLayer(
     items,
     virtualIds,
     handleRef,
     viewportRef,
   );
+  const standardLayer = useStandardDataLayer(
+    items,
+    viewportRef,
+    onRequestAllHistory,
+  );
+  const dataLayer = virtual ? virtuaLayer : standardLayer;
   layerRef.current = dataLayer;
   useExternalConnection(refKey(layerRef), () => () => {
     layerRef.current = null;
@@ -496,4 +539,16 @@ export function VirtualTranscriptControls<Row extends { id: string }>({
       viewportRef={viewportRef}
     />
   ) : null;
+}
+
+/** 兼容导出：虚拟化控制包装器，委托至统一 `TranscriptFindControls`。 */
+export function VirtualTranscriptControls<Row extends { id: string }>(props: {
+  items: readonly Row[];
+  virtualIds: readonly string[];
+  handleRef: RefObject<VirtualizerHandle | null>;
+  viewportRef: RefObject<HTMLElement | null>;
+  layerRef: { current: TranscriptDataLayer<Row> | null };
+  textOf: (row: Row) => string | null;
+}) {
+  return <TranscriptFindControls {...props} virtual />;
 }

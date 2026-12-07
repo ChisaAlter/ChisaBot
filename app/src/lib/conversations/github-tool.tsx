@@ -9,6 +9,10 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { memo, useRef, useState } from "react";
 import { z } from "zod";
 import {
+  DecisionCard,
+  DecisionInsetSlot,
+} from "@/components/chat/decision-card";
+import {
   formatGithubConnectedPrompt,
   GithubTokenDialog,
 } from "@/components/settings/github-connection";
@@ -28,8 +32,8 @@ import type {
 } from "../../../../shared/github";
 
 /**
- * GitHub 写操作的确认卡片（DESIGN.md §53）。RENDER ONLY：工具在服务器上等用户点「允许 / 拒绝」，
- * 点「允许」时服务器才真正调用 GitHub。卡片按工具结果里的 ⟦github:id⟧ 找到这条操作（重新打开对话也对得上）。
+ * GitHub 连接与写操作决策卡（收编至唯一 `DecisionCard` 原语）：
+ * 待操作走单层 `16px` `bubble` + `12px` `inset` 参数预览槽，完成后原地收起为轻量 `inset` 摘要。
  */
 const parameters = z.object({
   repo: z.string().optional(),
@@ -96,10 +100,7 @@ export function GithubTool() {
 
 const DEFAULT_CONNECT_SUB = "令牌只发往服务器，加密保存，机器人看不到。";
 
-/**
- * 对话内 GitHub 连接交互卡片：点按钮原地弹出令牌输入框，不跳出对话；
- * 复用 githubQueryOptions() 响应式读取连接状态，保存后自动切换为已连接态。
- */
+/** 对话内 GitHub 连接交互决策卡。 */
 export const GithubConnectCard = memo(function GithubConnectCard({
   given,
   result,
@@ -140,39 +141,42 @@ export const GithubConnectCard = memo(function GithubConnectCard({
             ? `当前令牌已失效，请更换后继续；${DEFAULT_CONNECT_SUB}`
             : DEFAULT_CONNECT_SUB;
 
-  return (
-    <div
-      className="gh-card"
-      data-state={connected ? "done" : needsReconnect ? "failed" : "open"}
-      data-surface="bubble"
-      data-testid="github-connect-card"
+  const actionButton = (
+    <Button
+      onClick={() => {
+        openedWhileConnectedRef.current = connected;
+        setOpen(true);
+      }}
+      size="sm"
+      type="button"
+      variant={connected ? "outline" : "default"}
     >
-      <div className="gh-card-h">
-        <span className="gh-card-ico">
-          {connected ? (
-            <IconCircleCheck className="size-5" />
+      {connected || needsReconnect ? "更换令牌" : "连接 GitHub"}
+    </Button>
+  );
+
+  return (
+    <>
+      <DecisionCard
+        actions={!connected ? actionButton : undefined}
+        className="gh-card"
+        eyebrow={!connected ? "外部服务授权 · GitHub" : undefined}
+        icon={
+          connected ? (
+            <IconCircleCheck className="size-4" />
           ) : (
-            <IconBrandGithub className="size-5" />
-          )}
-        </span>
-        <div className="min-w-0 flex-1">
-          <div className="gh-card-t">{title}</div>
-          <div className="gh-card-s">{sub}</div>
-        </div>
-      </div>
-      <div className="gh-card-f">
-        <Button
-          onClick={() => {
-            openedWhileConnectedRef.current = connected;
-            setOpen(true);
-          }}
-          size="sm"
-          type="button"
-          variant={connected ? "outline" : "default"}
-        >
-          {connected || needsReconnect ? "更换令牌" : "连接 GitHub"}
-        </Button>
-      </div>
+            <IconBrandGithub className="size-4" />
+          )
+        }
+        settled={connected}
+        settledSummary={sub}
+        state={connected ? "done" : needsReconnect ? "failed" : "open"}
+        subtitle={sub}
+        testId="github-connect-card"
+        title={title}
+        tone={connected ? "success" : needsReconnect ? "danger" : "accent"}
+        trailing={connected ? actionButton : undefined}
+      />
       <GithubTokenDialog
         onConnected={(next) => {
           conversation?.ask(
@@ -187,15 +191,16 @@ export const GithubConnectCard = memo(function GithubConnectCard({
         open={open}
         replacing={Boolean(conn) || needsReconnect}
       />
-    </div>
+    </>
   );
 });
 
 const ACTION_ID = /⟦github:(ga_[a-z0-9]+)⟧/;
 
 function headline(kind: GithubActionKind, repo: string, number?: number) {
-  if (kind === "comment")
+  if (kind === "comment") {
     return `在 ${repo}${number ? `#${number}` : ""} 发表评论`;
+  }
   if (kind === "create_pr") return `在 ${repo} 创建 Pull Request`;
   return `在 ${repo} 创建 Issue`;
 }
@@ -224,7 +229,6 @@ const GithubActionCard = memo(function GithubActionCard({
   );
   const mountedAt = useRef(Date.now());
   const row: GithubActionView | null = action.data ?? null;
-  // 工具还没返回时按 kind + repo 找最新一条：比卡片早出现的（上一次的同类操作）不认。
   const live =
     row !== null &&
     (id
@@ -242,8 +246,9 @@ const GithubActionCard = memo(function GithubActionCard({
     if (!row) throw new Error("还没准备好，稍等一下");
     const next = await decideGithubAction(row.id, approve);
     queryClient.setQueryData(githubKeys.action(id ?? `${kind}:${repo}`), next);
-    if (next.status === "failed")
+    if (next.status === "failed") {
       throw new Error(next.result?.error ?? "GitHub 没有接受");
+    }
   };
   const approve = useAsyncAction(decide(true), {
     errorToast: (error) => error.message,
@@ -258,6 +263,7 @@ const GithubActionCard = memo(function GithubActionCard({
   const stopped =
     state === "rejected" || state === "expired" || state === "stopped";
   const pending = state === "pending" && running;
+  const isSettled = done || bad || stopped;
   const url =
     live && row
       ? row.result?.url
@@ -277,93 +283,111 @@ const GithubActionCard = memo(function GithubActionCard({
               : "机器人想做这件事，你点「允许」后才会发出。";
 
   return (
-    <div
+    <DecisionCard
+      actions={
+        pending || state === "running" || state === "preparing" ? (
+          <>
+            <Button
+              disabled={!pending || reject.state === "pending"}
+              feedback={{ pending: "发送中…", success: "已发出", error: "失败" }}
+              onClick={() => void approve.run()}
+              size="sm"
+              state={
+                state === "running" && approve.state === "idle"
+                  ? "pending"
+                  : approve.state
+              }
+            >
+              {"允许"}
+            </Button>
+            <Button
+              disabled={!pending || approve.state === "pending"}
+              onClick={() => void reject.run()}
+              size="sm"
+              state={reject.state}
+              variant="ghost"
+            >
+              {"拒绝"}
+            </Button>
+          </>
+        ) : undefined
+      }
       className="gh-card"
-      data-surface="bubble"
-      data-state={done ? "done" : bad ? "failed" : stopped ? "stopped" : "open"}
-      data-testid="github-action-card"
+      eyebrow={!isSettled ? "需要你确认 · GitHub 写操作" : undefined}
+      icon={
+        done ? (
+          <IconCircleCheck className="size-4" />
+        ) : bad || stopped ? (
+          <IconCircleX className="size-4" />
+        ) : kind === "create_pr" ? (
+          <IconGitPullRequest className="size-4" />
+        ) : (
+          <IconBrandGithub className="size-4" />
+        )
+      }
+      settled={isSettled}
+      settledSummary={sub}
+      state={done ? "done" : bad ? "failed" : stopped ? "stopped" : "open"}
+      subtitle={sub}
+      testId="github-action-card"
+      title={headline(kind, repo || "仓库", number)}
+      tone={done ? "success" : bad ? "danger" : stopped ? "default" : "accent"}
+      trailing={
+        done && url ? (
+          <a
+            className="gh-card-link inline-flex items-center gap-1 text-xs font-medium text-[var(--accent-ink)] underline underline-offset-2"
+            href={url}
+            rel="noopener noreferrer"
+            target="_blank"
+          >
+            {"在 GitHub 查看"}
+            <IconExternalLink className="size-3.5" />
+          </a>
+        ) : undefined
+      }
     >
-      <div className="gh-card-h">
-        <span className="gh-card-ico">
-          {done ? (
-            <IconCircleCheck className="size-5" />
-          ) : bad || stopped ? (
-            <IconCircleX className="size-5" />
-          ) : kind === "create_pr" ? (
-            <IconGitPullRequest className="size-5" />
-          ) : (
-            <IconBrandGithub className="size-5" />
-          )}
-        </span>
-        <div className="min-w-0 flex-1">
-          <div className="gh-card-t">
-            {headline(kind, repo || "仓库", number)}
-          </div>
-          <div className="gh-card-s">{sub}</div>
-        </div>
-      </div>
-      <div className="gh-card-p">
-        {payload.title ? (
-          <div className="gh-card-pt">{payload.title}</div>
-        ) : null}
-        {kind === "create_pr" && (payload.head || payload.base) ? (
-          <div className="gh-card-chips">
-            <span className="gh-chip is-code">{`${payload.head ?? "?"} → ${payload.base ?? "?"}`}</span>
-            {payload.draft ? <span className="gh-chip">{"草稿"}</span> : null}
-          </div>
-        ) : null}
-        {payload.labels?.length ? (
-          <div className="gh-card-chips">
-            {payload.labels.map((label) => (
-              <span className="gh-chip" key={label}>
-                {label}
+      {!isSettled ? (
+        <DecisionInsetSlot>
+          {payload.title ? (
+            <div className="gh-card-pt font-semibold text-[var(--ink-1)]">
+              {payload.title}
+            </div>
+          ) : null}
+          {kind === "create_pr" && (payload.head || payload.base) ? (
+            <div className="gh-card-chips flex flex-wrap gap-1.5">
+              <span className="gh-chip is-code rounded-md bg-[var(--control-bg)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--ink-2)]">
+                {`${payload.head ?? "?"} → ${payload.base ?? "?"}`}
               </span>
-            ))}
-          </div>
-        ) : null}
-        {payload.body ? (
-          <div className="gh-card-body">{payload.body}</div>
-        ) : kind !== "comment" ? (
-          <div className="gh-card-body is-empty">{"（没有正文）"}</div>
-        ) : null}
-      </div>
-      {pending || state === "running" || state === "preparing" ? (
-        <div className="gh-card-f">
-          <Button
-            disabled={!pending || reject.state === "pending"}
-            feedback={{ pending: "发送中…", success: "已发出", error: "失败" }}
-            onClick={() => void approve.run()}
-            size="sm"
-            state={
-              state === "running" && approve.state === "idle"
-                ? "pending"
-                : approve.state
-            }
-          >
-            {"允许"}
-          </Button>
-          <Button
-            disabled={!pending || approve.state === "pending"}
-            onClick={() => void reject.run()}
-            size="sm"
-            state={reject.state}
-            variant="ghost"
-          >
-            {"拒绝"}
-          </Button>
-        </div>
+              {payload.draft ? (
+                <span className="gh-chip rounded-md bg-[var(--control-bg)] px-1.5 py-0.5 text-[11px] text-[var(--ink-3)]">
+                  {"草稿"}
+                </span>
+              ) : null}
+            </div>
+          ) : null}
+          {payload.labels?.length ? (
+            <div className="gh-card-chips flex flex-wrap gap-1.5">
+              {payload.labels.map((label) => (
+                <span
+                  className="gh-chip rounded-md bg-[var(--control-bg)] px-1.5 py-0.5 text-[11px] text-[var(--ink-2)]"
+                  key={label}
+                >
+                  {label}
+                </span>
+              ))}
+            </div>
+          ) : null}
+          {payload.body ? (
+            <div className="gh-card-body max-h-48 overflow-y-auto whitespace-pre-wrap break-words text-xs text-[var(--ink-2)]">
+              {payload.body}
+            </div>
+          ) : kind !== "comment" ? (
+            <div className="gh-card-body is-empty text-xs text-[var(--ink-4)]">
+              {"（没有正文）"}
+            </div>
+          ) : null}
+        </DecisionInsetSlot>
       ) : null}
-      {done && url ? (
-        <a
-          className="gh-card-link"
-          href={url}
-          rel="noopener noreferrer"
-          target="_blank"
-        >
-          {"在 GitHub 查看"}
-          <IconExternalLink className="size-3.5" />
-        </a>
-      ) : null}
-    </div>
+    </DecisionCard>
   );
 });

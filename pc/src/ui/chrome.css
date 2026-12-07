@@ -2,7 +2,7 @@
  * 本机小窗口的窗框（DESIGN.md §91）：无边框、圆角、天空铺满到窗口边缘，只有一道边。
  *  - dwm（Windows 11）：系统画圆角（约 8px）和阴影，页面什么都不加。
  *  - clip（Windows 10）：窗口透明，页面自己裁成 --r-window 圆角，外沿一圈很淡的墨色细线代替系统阴影（不是白边）。
- * 窗口按钮和主窗口网页顶栏的 .win-ctrl 同值：46×40、贴住右上角、关闭悬停 #c42b1c。
+ * 窗口按钮和主窗口顶栏的 .win-ctrl 统一规格：32×30px 透明圆角（8px）+ 14×14px SVG + 关闭悬停 #e5484d。
  */
 :root { --r-window: 8px; }
 
@@ -20,25 +20,29 @@ html[data-frame="clip"] body::after {
 }
 html[data-frame="clip"].dark body::after { box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.55); }
 
-/* 顶部拖动带 + 窗口按钮（登录窗）。DOM 里放在表单后面：Tab 先走表单，最后才到窗口按钮。 */
+/* 顶部拖动带 + 窗口按钮（登录窗 / VPS 向导 / 更新窗）。DOM 里放在表单后面：Tab 先走表单，最后才到窗口按钮。 */
 .win-bar {
   position: fixed; inset: 0 0 auto 0; height: 40px; z-index: 100;
-  display: flex; justify-content: flex-end;
+  display: flex; align-items: center; justify-content: flex-end;
+  padding: 0 6px;
   -webkit-app-region: drag; app-region: drag;
 }
-.win-ctrls { display: flex; align-items: stretch; height: 40px; -webkit-app-region: no-drag; app-region: no-drag; }
+.win-ctrls {
+  display: inline-flex; align-items: center; gap: 2px; height: 30px;
+  -webkit-app-region: no-drag; app-region: no-drag;
+}
 /* macOS：原生红绿灯由系统画（titleBarStyle=hiddenInset），隐藏网页的 Windows 样式按钮。 */
 html[data-os="mac"] .win-ctrls { display: none; }
 .win-ctrl {
-  width: 46px; height: 40px; padding: 0; display: grid; place-items: center;
-  border: 0; border-radius: 0; background: transparent; color: var(--ink-1); cursor: default;
-  transition: background var(--dur-1) linear, color var(--dur-1) linear;
+  width: 32px; height: 30px; padding: 0; display: grid; place-items: center;
+  border: 0; border-radius: 8px; background: transparent; color: var(--ink-3); cursor: default;
+  transition: background var(--dur-1) ease-out, color var(--dur-1) ease-out;
 }
-.win-ctrl svg { width: 10px; height: 10px; }
-.win-ctrl:hover { background: rgba(17, 26, 43, 0.07); }
-.win-ctrl:active { background: rgba(17, 26, 43, 0.12); }
-.dark .win-ctrl:hover { background: rgba(255, 255, 255, 0.08); }
-.dark .win-ctrl:active { background: rgba(255, 255, 255, 0.04); }
-.win-ctrl.is-close:hover, .dark .win-ctrl.is-close:hover { background: #c42b1c; color: #fff; }
-.win-ctrl.is-close:active, .dark .win-ctrl.is-close:active { background: #c84031; color: rgba(255, 255, 255, 0.85); }
+.win-ctrl svg { width: 14px; height: 14px; }
+.win-ctrl:hover { background: var(--hover-wash); color: var(--ink-1); }
+.win-ctrl:active { background: rgba(15, 23, 42, 0.12); color: var(--ink-1); }
+.dark .win-ctrl:hover { background: rgba(255, 255, 255, 0.12); color: var(--ink-1); }
+.dark .win-ctrl:active { background: rgba(255, 255, 255, 0.08); color: var(--ink-1); }
+.win-ctrl.is-close:hover, .dark .win-ctrl.is-close:hover { background: #e5484d; color: #fff; }
+.win-ctrl.is-close:active, .dark .win-ctrl.is-close:active { background: #cf363b; color: rgba(255, 255, 255, 0.9); }
 .win-ctrl:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--focus); }

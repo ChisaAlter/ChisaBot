@@ -1,9 +1,13 @@
-import { IconArrowsExchange, IconChevronDown } from "@tabler/icons-react";
+import { IconArrowsExchange } from "@tabler/icons-react";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { useState } from "react";
+import { useId } from "react";
 import { z } from "zod";
 import { ToolLine } from "@/components/channels/tool-line";
+import {
+  TurnTimeline,
+  TurnTimelineNode,
+} from "@/components/chat/turn-timeline";
 import { agentListQueryOptions } from "@/lib/agents/queries";
 import { botAttentionQueryOptions } from "@/lib/bot-lifecycle/queries";
 import { botConversationTargetFor } from "@/lib/channels/latest";
@@ -139,7 +143,7 @@ export function BotExchangeCard({
     | readonly { id: string; name: string; hidden?: boolean }[]
     | undefined;
 }) {
-  const [open, setOpen] = useState(false);
+  const instanceId = useId();
   const rosterQuery = useQuery(
     {
       ...agentListQueryOptions(),
@@ -183,74 +187,110 @@ export function BotExchangeCard({
     targetDeleted,
   });
 
+  const timelineTone =
+    summary.state === "running"
+      ? "branch"
+      : summary.state === "handed-over"
+        ? "default"
+        : summary.state === "depth-cap"
+          ? "warn"
+          : "failed";
+  const nodeState =
+    summary.state === "running"
+      ? "branch"
+      : summary.state === "handed-over"
+        ? "done"
+        : summary.state === "depth-cap"
+          ? "waiting"
+          : "failed";
+
   return (
     <div
       className="bot-exchange-card"
-      data-surface="bubble"
       data-state={summary.state}
       data-testid="bot-exchange-card"
     >
-      <button
-        aria-expanded={open}
-        className="bot-exchange-head"
-        onClick={() => setOpen((v) => !v)}
-        type="button"
+      <TurnTimeline
+        bodyTestId="bot-exchange-body"
+        meta={summary.badge}
+        preview={task || undefined}
+        streaming={running}
+        summary={
+          <span className="inline-flex min-w-0 items-center gap-1.5">
+            <IconArrowsExchange
+              aria-hidden="true"
+              className="size-3.5 shrink-0 text-[var(--ink-4)]"
+            />
+            <span className="truncate font-medium text-[var(--ink-2)]">
+              {summary.title}
+            </span>
+          </span>
+        }
+        testId="bot-exchange-timeline"
+        tone={timelineTone}
+        turnKey={`handoff:${instanceId}`}
       >
-        <span aria-hidden className="bot-exchange-ico">
-          <IconArrowsExchange className="size-4" />
-        </span>
-        <span className="bot-exchange-main">
-          <span className="bot-exchange-title">{summary.title}</span>
-          {task ? <span className="bot-exchange-sub">{task}</span> : null}
-        </span>
-        <span className="bot-exchange-badge">{summary.badge}</span>
-        <IconChevronDown
-          aria-hidden
-          className={`bot-exchange-chev size-4 ${open ? "is-open" : ""}`}
-        />
-      </button>
-      {open ? (
-        <div className="bot-exchange-body" data-testid="bot-exchange-body">
-          {task ? (
-            <div className="bot-exchange-row">
-              <span className="bot-exchange-k">{"委派任务"}</span>
-              <span className="bot-exchange-v">{task}</span>
-            </div>
-          ) : null}
-          {constraints ? (
-            <div className="bot-exchange-row">
-              <span className="bot-exchange-k">{"约束条件"}</span>
-              <span className="bot-exchange-v">{constraints}</span>
-            </div>
-          ) : null}
-          {expecting ? (
-            <div className="bot-exchange-row">
-              <span className="bot-exchange-k">{"期望输出"}</span>
-              <span className="bot-exchange-v">{expecting}</span>
-            </div>
-          ) : null}
-          <p className="bot-exchange-note">{summary.note}</p>
-          {matchedBot ? (
-            matchedChannelId ? (
-              <Link
-                className="bot-exchange-link"
-                params={{ channelId: matchedChannelId }}
-                to="/channel/$channelId"
-              >
-                {`去「${matchedBot.name}」的对话 →`}
-              </Link>
-            ) : (
-              <Link
-                className="bot-exchange-link"
-                search={{ agent: matchedBot.id }}
-                to="/channel/new"
-              >
-                {`去「${matchedBot.name}」的对话 →`}
-              </Link>
-            )
-          ) : null}
-        </div>
-      ) : null}
+        <TurnTimelineNode
+          meta={summary.badge}
+          state={nodeState}
+          title={summary.title}
+        >
+          <div className="tl-inset-node" data-surface="inset">
+            {task ? (
+              <div className="bot-exchange-row flex gap-2 text-xs">
+                <span className="bot-exchange-k shrink-0 text-[var(--ink-4)]">
+                  {"委派任务"}
+                </span>
+                <span className="bot-exchange-v min-w-0 break-words text-[var(--ink-1)]">
+                  {task}
+                </span>
+              </div>
+            ) : null}
+            {constraints ? (
+              <div className="bot-exchange-row flex gap-2 text-xs">
+                <span className="bot-exchange-k shrink-0 text-[var(--ink-4)]">
+                  {"约束条件"}
+                </span>
+                <span className="bot-exchange-v min-w-0 break-words text-[var(--ink-2)]">
+                  {constraints}
+                </span>
+              </div>
+            ) : null}
+            {expecting ? (
+              <div className="bot-exchange-row flex gap-2 text-xs">
+                <span className="bot-exchange-k shrink-0 text-[var(--ink-4)]">
+                  {"期望输出"}
+                </span>
+                <span className="bot-exchange-v min-w-0 break-words text-[var(--ink-2)]">
+                  {expecting}
+                </span>
+              </div>
+            ) : null}
+            <p className="bot-exchange-note text-xs text-[var(--ink-3)]">
+              {summary.note}
+            </p>
+            {matchedBot ? (
+              matchedChannelId ? (
+                <Link
+                  className="bot-exchange-link text-xs text-[var(--accent-ink)] underline underline-offset-2"
+                  params={{ channelId: matchedChannelId }}
+                  to="/channel/$channelId"
+                >
+                  {`去「${matchedBot.name}」的对话 →`}
+                </Link>
+              ) : (
+                <Link
+                  className="bot-exchange-link text-xs text-[var(--accent-ink)] underline underline-offset-2"
+                  search={{ agent: matchedBot.id }}
+                  to="/channel/new"
+                >
+                  {`去「${matchedBot.name}」的对话 →`}
+                </Link>
+              )
+            ) : null}
+          </div>
+        </TurnTimelineNode>
+      </TurnTimeline>
     </div>
   );
 }

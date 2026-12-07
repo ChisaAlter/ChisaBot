@@ -1,22 +1,35 @@
 import {
   IconArrowUp,
   IconBolt,
+  IconCheck,
   IconChevronDown,
+  IconCopy,
   IconMessageReply,
   IconPlus,
   IconSparkles,
   IconTrash,
 } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type FormEvent, type KeyboardEvent, useId, useState } from "react";
+import {
+  type FormEvent,
+  type KeyboardEvent,
+  useCallback,
+  useId,
+  useState,
+} from "react";
+import { BotBubbles } from "@/components/chat/bot-bubbles";
+import { InteractionRuntimeProvider } from "@/components/chat/interaction-registry";
+import { useAsyncAction } from "@/components/ui/async-action";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Button } from "@/components/ui/button";
-import { SmoothCollapse } from "@/components/ui/motion-primitives";
+import { confirmDialog } from "@/components/ui/confirm";
+import { writeClipboard } from "@/components/ui/copy-button";
 import {
   Message,
   MessageContent,
   MessageHeader,
 } from "@/components/ui/message";
+import { SmoothCollapse } from "@/components/ui/motion-primitives";
 import {
   Sheet,
   SheetContent,
@@ -37,7 +50,13 @@ import {
   sideThreadListQueryOptions,
 } from "@/lib/conversations/side-threads";
 import { restoreQueue } from "@/lib/conversations/thread-inbox";
+import { markdownComponents } from "@/lib/markdown";
 import { cn } from "@/lib/utils";
+import {
+  type InteractionActionEvent,
+  type InteractionFollowupEvent,
+  NOOP_INTERACTION_OBSERVATION_SINK,
+} from "../../../../shared/interaction-protocol";
 
 export type SideChatDrawerProps = {
   parentThreadId: string;
@@ -65,6 +84,32 @@ function steerNoticeText(result: LiveSteerResult): string {
   }
 }
 
+function SideCopyAction({ text }: { text: string }) {
+  const copy = useAsyncAction(() => writeClipboard(text), {
+    errorToast: "复制失败，请手动选择文本复制。",
+  });
+  const isCopied = copy.state === "success";
+  return (
+    <button
+      aria-label={isCopied ? "已复制" : "复制回复"}
+      className={cn("chat-msg-action", isCopied && "is-copied")}
+      data-btn-state={copy.state}
+      disabled={copy.state === "pending"}
+      onClick={() => void copy.run()}
+      type="button"
+    >
+      <span aria-hidden="true" className="icon-slot-14">
+        {isCopied ? (
+          <IconCheck className="size-3.5" />
+        ) : (
+          <IconCopy className="size-3.5" />
+        )}
+      </span>
+      <span>{isCopied ? "已复制" : "复制"}</span>
+    </button>
+  );
+}
+
 export function SideChatDrawer({
   parentThreadId,
   anchorMessageId = null,
@@ -78,6 +123,7 @@ export function SideChatDrawer({
   const queryClient = useQueryClient();
   const sideInputId = useId();
   const steerInputId = useId();
+  const digestPanelId = useId();
 
   const [uncontrolledOpen, setUncontrolledOpen] = useState(true);
   const [prevParentId, setPrevParentId] = useState(parentThreadId);
@@ -209,8 +255,18 @@ export function SideChatDrawer({
     }
   };
 
-  const handleDeleteActive = () => {
+  const handleDeleteActive = async () => {
     if (!activeSideThreadId || deleteMutation.isPending) return;
+    const threadTitle = activeSummary?.title ?? activeThread?.title;
+    const ok = await confirmDialog({
+      title: threadTitle
+        ? `删除侧边问答「${threadTitle}」？`
+        : "删除这条侧边问答？",
+      description: "删除后将无法恢复，主对话记录不受影响。",
+      confirmLabel: "删除",
+      destructive: true,
+    });
+    if (!ok) return;
     deleteMutation.mutate(
       { sideThreadId: activeSideThreadId, parentThreadId },
       {
@@ -279,8 +335,40 @@ export function SideChatDrawer({
     listQuery.error?.message ??
     null;
 
+  const handleSideInteractionFollowup = useCallback(
+    (event: InteractionFollowupEvent) => {
+      const prompt = event.prompt.trim();
+      if (!prompt) return;
+      setSideDraft((prev) =>
+        prev.trim() ? `${prev.trim()}\n${prompt}` : prompt,
+      );
+    },
+    [],
+  );
+
+  const handleSideInteractionAction = useCallback(
+    async (event: InteractionActionEvent) => {
+      const copyText =
+        typeof event.payload?.copyText === "string"
+          ? event.payload.copyText
+          : event.actionId === "copy" && typeof event.payload?.text === "string"
+            ? event.payload.text
+            : undefined;
+      if (copyText) {
+        await writeClipboard(copyText);
+        toast.success("已复制");
+      }
+    },
+    [],
+  );
+
   return (
-    <Sheet onOpenChange={handleOpenChange} open={isOpen}>
+    <InteractionRuntimeProvider
+      observationSink={NOOP_INTERACTION_OBSERVATION_SINK}
+      onAction={handleSideInteractionAction}
+      onFollowup={handleSideInteractionFollowup}
+    >
+      <Sheet onOpenChange={handleOpenChange} open={isOpen}>
       <SheetContent
         className={cn("w-full gap-0 p-0 sm:max-w-[440px]", className)}
         data-testid="side-chat-drawer"
@@ -312,11 +400,12 @@ export function SideChatDrawer({
               const selected = !draftingNew && thread.id === activeSideThreadId;
               return (
                 <button
+                  aria-pressed={selected}
                   className={cn(
                     "max-w-[160px] shrink-0 truncate rounded-full border px-2.5 py-1 text-xs transition-colors",
                     selected
                       ? "border-primary/40 bg-primary/10 font-medium text-foreground"
-                      : "border-border bg-background/60 text-muted-foreground hover:bg-muted hover:text-foreground",
+                      : "border-[var(--line)] bg-transparent text-muted-foreground hover:bg-[var(--hover-wash)] hover:text-foreground",
                   )}
                   key={thread.id}
                   onClick={() => {
@@ -348,7 +437,7 @@ export function SideChatDrawer({
               <Button
                 aria-label={"删除当前侧边问答"}
                 disabled={deleteMutation.isPending}
-                onClick={handleDeleteActive}
+                onClick={() => void handleDeleteActive()}
                 size="icon-xs"
                 type="button"
                 variant="ghost"
@@ -360,9 +449,12 @@ export function SideChatDrawer({
         </div>
 
         {(digestText || effectiveAnchorId) && (
-          <div className="border-b border-border/70 bg-muted/30 px-4 py-2">
+          <div className="border-b border-[var(--line)] px-4 py-2">
             <button
+              aria-controls={digestText ? digestPanelId : undefined}
+              aria-expanded={Boolean(digestExpanded && digestText)}
               className="flex w-full items-center justify-between gap-2 text-left text-xs text-muted-foreground hover:text-foreground"
+              disabled={!digestText}
               onClick={() => setDigestExpanded((prev) => !prev)}
               type="button"
             >
@@ -383,7 +475,11 @@ export function SideChatDrawer({
             </button>
             <SmoothCollapse open={Boolean(digestExpanded && digestText)}>
               {digestText ? (
-                <pre className="mt-2 max-h-32 overflow-y-auto whitespace-pre-wrap rounded-lg border border-border/60 bg-background/70 p-2 font-sans text-[11px] leading-relaxed text-muted-foreground">
+                <pre
+                  className="mt-2 max-h-32 overflow-y-auto whitespace-pre-wrap rounded-lg p-2.5 font-sans text-[11px] leading-relaxed text-[var(--ink-2)]"
+                  data-surface="inset"
+                  id={digestPanelId}
+                >
                   {digestText}
                 </pre>
               ) : null}
@@ -417,22 +513,54 @@ export function SideChatDrawer({
             </div>
           ) : (
             <div className="flex flex-col gap-3">
-              {activeThread.messages.map((message) => {
+              {activeThread.messages.map((message, index) => {
                 const isUser = message.role === "user";
+                const isLatestAssistant =
+                  !isUser &&
+                  activeThread.messages
+                    .slice(index + 1)
+                    .every((item) => item.role === "user");
                 return (
                   <Message align={isUser ? "end" : "start"} key={message.id}>
-                    <MessageContent>
+                    <MessageContent className="gap-1">
                       <MessageHeader>
                         {isUser ? "侧边提问" : "旁白回复"}
                       </MessageHeader>
-                      <Bubble
-                        align={isUser ? "end" : "start"}
-                        variant={isUser ? "default" : "secondary"}
-                      >
-                        <BubbleContent className="whitespace-pre-wrap">
-                          {message.content}
-                        </BubbleContent>
-                      </Bubble>
+                      {isUser ? (
+                        <Bubble align="end" variant="default">
+                          <BubbleContent className="whitespace-pre-wrap">
+                            {message.content}
+                          </BubbleContent>
+                        </Bubble>
+                      ) : (
+                        <>
+                          <div className="min-w-0 w-full">
+                            <BotBubbles
+                              components={markdownComponents}
+                              streaming={false}
+                              text={message.content}
+                            />
+                          </div>
+                          <div
+                            className="chat-msg-footer -ml-1.5 flex min-h-[26px] items-center"
+                            data-align="start"
+                            data-pinned={isLatestAssistant ? "true" : undefined}
+                          >
+                            <div
+                              className={cn(
+                                "chat-msg-actions",
+                                !isLatestAssistant &&
+                                  "group-hover/message:pointer-events-auto group-hover/message:opacity-100 group-focus-within/message:pointer-events-auto group-focus-within/message:opacity-100",
+                              )}
+                              data-pinned={
+                                isLatestAssistant ? "true" : undefined
+                              }
+                            >
+                              <SideCopyAction text={message.content} />
+                            </div>
+                          </div>
+                        </>
+                      )}
                     </MessageContent>
                   </Message>
                 );
@@ -441,10 +569,11 @@ export function SideChatDrawer({
           )}
         </div>
 
-        <div className="flex shrink-0 flex-col gap-3 border-t border-border bg-background/50 p-4">
+        <div className="flex shrink-0 flex-col gap-3 border-t border-[var(--line)] p-4">
           <SmoothCollapse open={isMainRunning} unmountOnExit>
             <form
-              className="flex flex-col gap-2 rounded-xl border border-primary/35 bg-primary/5 p-3"
+              className="flex flex-col gap-2 rounded-xl p-3"
+              data-surface="inset"
               data-testid={isMainRunning ? "live-steer-panel" : undefined}
               onSubmit={handleSteerFormSubmit}
             >
@@ -467,7 +596,8 @@ export function SideChatDrawer({
               </p>
               <div className="flex items-end gap-2">
                 <Textarea
-                  className="min-h-10 resize-none bg-background text-xs"
+                  className="min-h-10 resize-none text-xs"
+                  data-surface="inset"
                   disabled={steerMutation.isPending}
                   id={steerInputId}
                   onChange={(event) => setSteerDraft(event.target.value)}
@@ -503,7 +633,8 @@ export function SideChatDrawer({
             </label>
             <div className="flex items-end gap-2">
               <Textarea
-                className="min-h-11 resize-none bg-background text-sm"
+                className="min-h-11 resize-none text-sm"
+                data-surface="inset"
                 disabled={isAsking}
                 id={sideInputId}
                 onChange={(event) => setSideDraft(event.target.value)}
@@ -526,6 +657,7 @@ export function SideChatDrawer({
           </form>
         </div>
       </SheetContent>
-    </Sheet>
+      </Sheet>
+    </InteractionRuntimeProvider>
   );
 }

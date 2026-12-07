@@ -20,7 +20,7 @@ export function ConfirmationPages({
   const busy = back.state === "pending" || forward.state === "pending";
   return (
     <div className="flex items-center justify-between gap-2 py-2">
-      <span className="text-xs text-muted-foreground">第 {pageNumber} 页</span>
+      <span className="text-xs text-[var(--ink-4)]">第 {pageNumber} 页</span>
       <div className="flex gap-2">
         {previous ? (
           <Button

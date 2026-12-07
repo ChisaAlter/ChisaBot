@@ -115,8 +115,8 @@ describe("聊天双轨气泡与出版级 Markdown 排版 CSS 契约（§168）",
   });
 });
 
-describe("已完成有回答回合去掉顶部「已思考」，转由页脚操作按钮按需展开（§168）", () => {
-  test("纯思考有回答回合：顶部零 chat-work-done，点击页脚「思考」按钮展开并可收起", () => {
+describe("已完成有回答回合保留单一默认折叠 TurnTimeline，并与页脚操作按钮双向受控联动（零重复抽屉）", () => {
+  test("纯思考有回答回合：保留默认折叠 TurnTimeline（chat-work-done），页脚「思考」按钮与时间线双向受控联动且无重复抽屉", () => {
     const messages: Message[] = [
       { id: "u1", role: "user", content: "唉" },
       {
@@ -134,8 +134,10 @@ describe("已完成有回答回合去掉顶部「已思考」，转由页脚操�
     const view = render(
       wrap(<ChatTranscript busy={false} messages={messages} scrollKey="p1" />),
     );
-    expect(view.queryByTestId("chat-work-done")).toBeNull();
+    const doneTrigger = view.getByTestId("chat-work-done");
+    expect(doneTrigger.getAttribute("aria-expanded")).toBe("false");
     expect(view.queryByTestId("chat-work-card")).toBeNull();
+    expect(view.queryByTestId("chat-work-steps")).toBeNull();
     expect(view.queryByTestId("chat-turn-process-panel")).toBeNull();
 
     const toggle = view.getByTestId("chat-turn-process-toggle");
@@ -144,15 +146,18 @@ describe("已完成有回答回合去掉顶部「已思考」，转由页脚操�
 
     fireEvent.click(toggle);
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
-    expect(view.getByTestId("chat-turn-process-panel").textContent).toContain(
+    expect(doneTrigger.getAttribute("aria-expanded")).toBe("true");
+    expect(view.queryByTestId("chat-turn-process-panel")).toBeNull();
+    expect(view.getByTestId("chat-work-reasoning").textContent).toContain(
       "先确认用户是在为 PR 积压还是云端卡壳发愁。",
     );
 
-    fireEvent.click(toggle);
+    fireEvent.click(doneTrigger);
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(doneTrigger.getAttribute("aria-expanded")).toBe("false");
   });
 
-  test("思考加工具调用运行中保留顶部实时胶囊（data-live-work），结束有回答后立刻从顶部消失并收入页脚「过程」", () => {
+  test("思考加工具调用运行中保持单一 TurnTimeline，结束有回答后默认收起为 30px 摘要行并与页脚「过程」双向联动", () => {
     const messages: Message[] = [
       { id: "u1", role: "user", content: "查一下仓库状态" },
       { id: "r1", role: "reasoning", content: "先搜一下 PR 清单" },
@@ -197,14 +202,18 @@ describe("已完成有回答回合去掉顶部「已思考」，转由页脚操�
       wrap(<ChatTranscript busy={false} messages={messages} scrollKey="p2" />),
     );
     expect(view.queryByTestId("chat-work-card")).toBeNull();
-    expect(view.queryByTestId("chat-work-done")).toBeNull();
+    const doneTrigger = view.getByTestId("chat-work-done");
+    expect(doneTrigger.getAttribute("aria-expanded")).toBe("false");
+    expect(view.queryByTestId("chat-turn-process-panel")).toBeNull();
 
     const toggle = view.getByTestId("chat-turn-process-toggle");
     expect(toggle.textContent).toContain("过程");
     fireEvent.click(toggle);
-    const panel = view.getByTestId("chat-turn-process-panel");
-    expect(panel.textContent).toContain("先搜一下 PR 清单");
-    expect(panel.textContent).toContain("WhaleIsle repo");
+    expect(doneTrigger.getAttribute("aria-expanded")).toBe("true");
+    expect(view.queryByTestId("chat-turn-process-panel")).toBeNull();
+    const steps = view.getByTestId("chat-work-steps");
+    expect(steps.textContent).toContain("先搜一下 PR 清单");
+    expect(steps.textContent).toContain("WhaleIsle repo");
   });
 
   test("工具失败且没有回答正文时，保留顶部 done 失败提示方便排查", () => {

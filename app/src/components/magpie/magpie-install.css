@@ -65,8 +65,17 @@
 .magpie-install-facts > div {
   padding: 12px 14px;
   border-radius: 12px;
-  background: var(--glass-2);
-  border: 1px solid var(--line);
+}
+.magpie-install .sysupd-cmd[data-surface="inset"] {
+  background: var(--surface-bg, var(--inset-bg));
+  border: 1px solid var(--surface-border, var(--inset-border, var(--line)));
+}
+.sysupd-log,
+.sysupd-log[data-surface="inset"] {
+  background: var(--surface-bg, var(--inset-bg, var(--surface-solid-inset)));
+  border: 1px solid var(--surface-border, var(--inset-border, var(--line)));
+  box-shadow: none;
+  color: var(--ink-1);
 }
 .magpie-install-facts dt {
   display: flex;

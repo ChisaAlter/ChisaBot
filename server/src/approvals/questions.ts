@@ -23,6 +23,11 @@ const questionSchema = z.object({
   expiresAt: z.string().datetime().optional(),
   sourceBotId: z.string().min(1).optional(),
   channelId: z.string().min(1).optional(),
+  /** 后台任务触发提问时持久化的来源归属，供 PendingQuestion 渲染 .decision-origin-row。 */
+  originTaskId: z.string().min(1).max(128).optional(),
+  originTaskTitle: z.string().min(1).max(200).optional(),
+  replyToMessageId: z.string().min(1).max(128).optional(),
+  replyToExcerpt: z.string().min(1).max(300).optional(),
   /**
    * What started the run that asked. Kept so the answer resumes that run's work as the same kind of
    * turn: a responsibility's question comes back to the responsibility, with its tools.
@@ -86,6 +91,18 @@ export function createApprovalQuestions(
                 fields: value.data.fields ?? null,
                 expiresAt: value.data.expiresAt ?? null,
                 initiatorKind: value.data.initiator?.kind ?? "person",
+                ...(value.data.originTaskId
+                  ? { originTaskId: value.data.originTaskId }
+                  : {}),
+                ...(value.data.originTaskTitle
+                  ? { originTaskTitle: value.data.originTaskTitle }
+                  : {}),
+                ...(value.data.replyToMessageId
+                  ? { replyToMessageId: value.data.replyToMessageId }
+                  : {}),
+                ...(value.data.replyToExcerpt
+                  ? { replyToExcerpt: value.data.replyToExcerpt }
+                  : {}),
                 createdAt: row.createdAt,
               }
             : null;

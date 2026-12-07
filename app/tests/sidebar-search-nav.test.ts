@@ -240,13 +240,13 @@ describe("result row text (CB-106 r2)", () => {
       join(import.meta.dir, "../src/components/channels/group-chat-view.tsx"),
       "utf8",
     );
-    // 群聊用户消息与机器人消息均同时挂载 data-message-id 与 data-group-message-id
-    expect(groupViewSrc.match(/data-message-id=\{message\.id\}/g)?.length).toBe(
-      2,
-    );
+    // 群聊用户消息、机器人消息及 MessageScrollerItem 外壳均同时挂载 data-message-id 与 data-group-message-id
     expect(
-      groupViewSrc.match(/data-group-message-id=\{message\.id\}/g)?.length,
-    ).toBe(2);
+      groupViewSrc.match(/data-message-id=\{message\.id\}/g)?.length ?? 0,
+    ).toBeGreaterThanOrEqual(2);
+    expect(
+      groupViewSrc.match(/data-group-message-id=\{message\.id\}/g)?.length ?? 0,
+    ).toBeGreaterThanOrEqual(2);
 
     const container = document.createElement("div");
     const unified = document.createElement("div");
