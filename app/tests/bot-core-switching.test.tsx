@@ -1854,17 +1854,21 @@ describe("BotCorePill & BotCorePopover", () => {
       //    (a) 严禁向旧引擎发出 /commands
       //    (b) 原始用户消息、旧回答与「重新生成」重试入口全部保留不丢失，并展示失败原因
       //    (c) 重发操作结束后失败追踪条目立即回收为 0
-      await act(async () => {
+      act(() => {
         releaseTruncate?.();
-        await new Promise((resolve) => setTimeout(resolve, 60));
       });
-      expect(events).toContain("truncate_resolved");
+      await waitFor(
+        () => {
+          expect(events).toContain("truncate_resolved");
+          expect(view.getByRole("button", { name: "重新生成" })).toBeTruthy();
+          expect(view.baseElement.textContent).toContain("核心引擎切换未完成");
+          expect(getTrackedBotCoreEntryCountForTest(queryClient)).toBe(0);
+        },
+        { timeout: 4000 },
+      );
       expect(submittedCommands).toHaveLength(0);
       expect(view.getByText("重发测试问题")).toBeTruthy();
       expect(view.getByText("上一轮旧回答")).toBeTruthy();
-      expect(view.getByRole("button", { name: "重新生成" })).toBeTruthy();
-      expect(view.baseElement.textContent).toContain("核心引擎切换未完成");
-      expect(getTrackedBotCoreEntryCountForTest(queryClient)).toBe(0);
     } finally {
       resetStoredSyncs();
     }

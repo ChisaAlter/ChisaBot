@@ -397,9 +397,10 @@ export function createAgentCoreEngineService(
     if (executor) {
       const rows = await executor.unsafe<
         { id: string; type: string; override: unknown }[]
-      >("SELECT id, type, override FROM agents WHERE id = ANY($1::text[])", [
-        [...botIds],
-      ]);
+      >(
+        "SELECT id, type, override FROM agents WHERE id IN (SELECT jsonb_array_elements_text($1::text::jsonb))",
+        [JSON.stringify([...botIds])],
+      );
       for (const row of rows) {
         map.set(row.id, {
           type: row.type,

@@ -6,6 +6,7 @@ import { describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -1447,9 +1448,10 @@ rl.on("line", async (line) => {
         "base64",
       );
       const lockedDir = path.join(root, "locked-userData");
-      mkdirSync(lockedDir, { recursive: true });
+      mkdirSync(lockedDir, { recursive: true, mode: 0o700 });
+      const lockedConfigPath = path.join(lockedDir, "config.json");
       writeFileSync(
-        path.join(lockedDir, "config.json"),
+        lockedConfigPath,
         JSON.stringify(
           {
             localServer: {
@@ -1461,7 +1463,11 @@ rl.on("line", async (line) => {
           null,
           2,
         ),
+        { mode: 0o600 },
       );
+      if (process.platform !== "win32") {
+        chmodSync(lockedConfigPath, 0o600);
+      }
       const cfgLocked = createConfig({
         dir: lockedDir,
         asyncSave: true,

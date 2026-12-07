@@ -104,6 +104,11 @@ export function setExecutionCapacityCorePinner(
   processCapacityCorePinner = pinner;
 }
 
+/** 读取当前进程级入队核心固定器（供 shutdown 按引用安全清理）。 */
+export function currentExecutionCapacityCorePinner(): ExecutionCapacityCorePinner | null {
+  return processCapacityCorePinner;
+}
+
 /** Shared by thread admission and device-agent dispatch; held only during the atomic claim. */
 export async function lockBackgroundAccount(tx: Sql, owner: string) {
   await tx.unsafe(

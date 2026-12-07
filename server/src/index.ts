@@ -286,6 +286,7 @@ import {
   createConfirmations,
 } from "./confirmations/service";
 import {
+  currentAgentCoreRuntime,
   currentAgentKernel,
   type IdentifyActor,
   type IdentifyUser,
@@ -308,7 +309,10 @@ import {
   type ToolSelection,
 } from "./conversation-runtime";
 import { createConversationBindings } from "./conversations/bindings";
-import { setExecutionCapacityCorePinner } from "./conversations/capacity";
+import {
+  currentExecutionCapacityCorePinner,
+  setExecutionCapacityCorePinner,
+} from "./conversations/capacity";
 import { createConfirmationResumer } from "./conversations/confirmation-resume";
 import { dispatchContinuationWork } from "./conversations/continuation-work";
 import { createConversationInteractions } from "./conversations/interactions";
@@ -4258,7 +4262,9 @@ if (dshBinding && localAgents) {
   };
 }
 
-setExecutionCapacityCorePinner({
+const capacityCorePinner: NonNullable<
+  Parameters<typeof setExecutionCapacityCorePinner>[0]
+> = {
   prepareForThread: async ({ threadId, runId, ownerUserId, botId }) => {
     const actor = await actorFor(ownerUserId);
     return agentCoreService.prepareAdmissionPin({
@@ -4277,9 +4283,12 @@ setExecutionCapacityCorePinner({
       [runId],
     );
   },
-});
+};
+setExecutionCapacityCorePinner(capacityCorePinner);
 
-setAgentCoreRuntime({
+const agentCoreRuntimeBinding: NonNullable<
+  Parameters<typeof setAgentCoreRuntime>[0]
+> = {
   coreEngineService: agentCoreService,
   ...(dshBinding ? { dshBinding } : {}),
   toolBinding: runtimeToolBinding,
@@ -4297,7 +4306,8 @@ setAgentCoreRuntime({
       }
     : {}),
   actorFor,
-});
+};
+setAgentCoreRuntime(agentCoreRuntimeBinding);
 /** 群聊（频道）的对话不给委派：交回结果要走频道的记录，这一版只做机器人私聊。 */
 /**
  * 群聊（一个频道里不止一个机器人）的对话：不给委派、定时任务、本地 agent。
@@ -8419,6 +8429,12 @@ const shutdown = async (): Promise<void> => {
       chunkedUploads.dispose().catch(() => {}),
       Promise.resolve(desktopBrowserBridge.dispose()),
     ]);
+    if (currentExecutionCapacityCorePinner() === capacityCorePinner) {
+      setExecutionCapacityCorePinner(null);
+    }
+    if (currentAgentCoreRuntime() === agentCoreRuntimeBinding) {
+      setAgentCoreRuntime(undefined);
+    }
     await closeDatabase?.().catch(() => {});
   })();
   return shutdownPromise;
