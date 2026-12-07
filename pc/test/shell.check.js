@@ -453,7 +453,11 @@ test("build/icon.ico: 256→16 降序、小尺寸 32 位 BMP 含掩码、大尺�
   const pkg = JSON.parse(fs.readFileSync(path.join(PC, "package.json"), "utf8"));
   assert.deepStrictEqual(pkg.build.extraResources, [
     { from: "build/icons", to: "icons", filter: ["*.ico"] },
-    { from: "build-stage/local-server", to: "local-server" },
+    {
+      from: "build-stage/local-server",
+      to: "local-server",
+      filter: ["**/*", "!node_modules/**", "!runtime/dsh/node_modules/**"],
+    },
     { from: "build-stage/local-server/node_modules", to: "local-server/node_modules" },
     {
       from: "build-stage/local-server/runtime/dsh/node_modules",
