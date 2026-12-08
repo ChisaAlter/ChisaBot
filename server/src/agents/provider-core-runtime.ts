@@ -33,6 +33,11 @@ import type {
   LocalAgentTaskStatus,
 } from "../../../shared/local-agents";
 import { currentToolAbort } from "../confirmations/context";
+import {
+  EXECUTION_SETTLEMENT_PROTOCOL,
+  type ExecutionSettlementParticipant,
+  type ExecutionSettlementSnapshot,
+} from "../conversations/dsh-settlement-kernel";
 import type { CoreSessionLedger } from "./core-session-ledger";
 import type {
   AgentCoreStore,
@@ -221,8 +226,16 @@ function classifyProviderFailureCode(
   return "core_offline";
 }
 
-export class ProviderCoreRuntimeAgent extends AbstractAgent {
-  readonly acknowledgesStop = true;
+export class ProviderCoreRuntimeAgent
+  extends AbstractAgent
+  implements ExecutionSettlementParticipant
+{
+  readonly [EXECUTION_SETTLEMENT_PROTOCOL] = (): ExecutionSettlementSnapshot => ({
+    kind: "persistent_kernel",
+    kernel: "provider_core",
+    acknowledgesStop: true,
+    settled: false,
+  });
   private active?: {
     abort: AbortController;
     runId: string;

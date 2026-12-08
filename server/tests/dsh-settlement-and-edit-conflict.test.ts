@@ -27,6 +27,7 @@ import type { AgentProfileStore } from "../src/agents/profile-store";
 import type { AgentActor } from "../src/agents/profile-types";
 import type { AgentCoreRuntime } from "../src/conversation-runtime";
 import { createConversationBindings } from "../src/conversations/bindings";
+import { isDshExecutionSettled } from "../src/conversations/dsh-settlement-kernel";
 import { sharedDshClientPool } from "../src/conversations/dsh-client-pool";
 import { recoverConversations } from "../src/conversations/recovery";
 import { createDshRunJournal } from "../src/conversations/run-journal";
@@ -564,8 +565,8 @@ describe("DSH normal settlement, recovery reconciliation, and genuine edit-confl
     expect(events.some((e) => e.type === EventType.RUN_ERROR)).toBe(false);
 
     // CoreRoutedAgent must preserve executionSettled after stream completion so runner settles chisabot_dsh_runs.
-    expect(agent.executionSettled).toBe(true);
-    expect(agent.clone().executionSettled).toBe(false);
+    expect(isDshExecutionSettled(agent)).toBe(true);
+    expect(isDshExecutionSettled(agent.clone())).toBe(false);
     const dshRow = await journal.get(threadId, runId);
     expect(dshRow?.status).toBe("settled");
 
@@ -710,7 +711,7 @@ describe("DSH normal settlement, recovery reconciliation, and genuine edit-confl
     expect((await journal.get(threadId, runId))?.status).toBe("settled");
 
     // Negative check: an uncommitted 'projecting' run (chisabot_local_runs still 'running')
-    // MUST NOT be falsely marked settled by journal.reconcile().
+    // MUST NOT be falsely marked settled by journal.reconcileSettled().
     const threadUncommitted = `th-uncommitted-${Date.now()}`;
     const runUncommitted = `run-uncommitted-${Date.now()}`;
     await backend.client.getOrCreateThread({
@@ -744,7 +745,7 @@ describe("DSH normal settlement, recovery reconciliation, and genuine edit-confl
       request_id: "m-uncommitted",
     });
     await journal.status(threadUncommitted, runUncommitted, "projecting");
-    await journal.reconcile();
+    await journal.reconcileSettled();
     expect((await journal.get(threadUncommitted, runUncommitted))?.status).toBe(
       "projecting",
     );
@@ -840,7 +841,11 @@ describe("DSH normal settlement, recovery reconciliation, and genuine edit-confl
     const refusal = await journal.continuationRefusal(threadId, run1);
     expect(refusal).toBe("这段对话已被编辑，旧版本的批准不能继续执行。");
 
-    // Simulate a stale old-version recovery attempt for run1 (holding pre-edit revision/session).
+    // Simulate an uncommitted pre-edit stale run attempt for run1 (holding pre-edit revision/session).
+    await sql.unsafe(
+      "UPDATE chisabot_local_runs SET status='running', finished_at=NULL WHERE thread_id=$1 AND run_id=$2",
+      [threadId, run1],
+    );
     await sql.unsafe(
       "UPDATE chisabot_dsh_runs SET status='observing', stop_requested=false WHERE thread_id=$1 AND run_id=$2",
       [threadId, run1],
@@ -909,7 +914,7 @@ describe("DSH normal settlement, recovery reconciliation, and genuine edit-confl
       true,
     );
     // Execution did NOT settle (host was unreachable after prompt submission).
-    expect(agent.executionSettled).toBe(false);
+    expect(isDshExecutionSettled(agent)).toBe(false);
     expect((await journal.get(threadId, runId))?.status).toBe("observing");
     // Crucial: runPin must remain non-terminal ('running'), NOT poisoned to 'failed'.
     expect((await coreStore.getRunBinding(runId))?.state).toBe("running");
@@ -1059,7 +1064,7 @@ describe("DSH normal settlement, recovery reconciliation, and genuine edit-confl
       backend.runner.run({ threadId, agent, input }).pipe(toArray()),
     );
     // Unsettled stop-during-disconnect must NOT mark runPin terminal 'cancelled' prematurely.
-    expect(agent.executionSettled).toBe(false);
+    expect(isDshExecutionSettled(agent)).toBe(false);
     const pendingRow = await journal.get(threadId, runId);
     expect(pendingRow?.status).toBe("observing");
     expect(pendingRow?.stop_requested).toBe(true);

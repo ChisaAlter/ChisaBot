@@ -7700,7 +7700,7 @@ a.page-card-media:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var
 .chat-bubble-arrive { display: flex; width: 100%; flex-direction: column; align-items: flex-start; }
 .chat-bubbles [data-slot="bubble-content"] .katex-display { max-width: 100%; overflow-x: auto; overflow-y: hidden; }
 
-/* 纯色画布顶部 24px 非滚动渐隐护幕（零 mask-image） */
+/* 纯色画布顶部非滚动渐隐护幕（宽屏 24px；竖屏无顶条融入态 58px 柔和羽化，零 mask-image） */
 .top-fade-veil {
   position: absolute;
   top: 0;
@@ -7711,7 +7711,21 @@ a.page-card-media:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var
   pointer-events: none;
   background: linear-gradient(180deg, var(--stage-scrim-bg, var(--stage-bg)) 0%, transparent 100%);
 }
-html[data-canvas="wallpaper"] .top-fade-veil { display: none; }
+.a-monolith[data-mobile="true"] .top-fade-veil {
+  height: calc(58px + var(--safe-t, 0px));
+  z-index: 20;
+  background: linear-gradient(
+    180deg,
+    var(--stage-scrim-bg, var(--stage-bg)) 0%,
+    color-mix(in srgb, var(--stage-scrim-bg, var(--stage-bg)) 92%, transparent) 52%,
+    color-mix(in srgb, var(--stage-scrim-bg, var(--stage-bg)) 45%, transparent) 78%,
+    transparent 100%
+  );
+}
+html[data-canvas="wallpaper"] .top-fade-veil,
+html[data-canvas="wallpaper"] .a-monolith[data-mobile="true"] .top-fade-veil {
+  display: none;
+}
 
 /* 无彩条 `╭─` 回复引用锚点（全周 1px --inset-border + --inset-bg，绝无左彩条，点击平滑定位并 1.2s 高亮） */
 .chat-reply-quote {
@@ -10837,6 +10851,10 @@ html .a-monolith .dyn-shell:hover:not([data-expanded="true"]),
   --surface-shadow: var(--glass-shadow-md);
   transform: scale(1.028);
 }
+html .a-monolith .dyn-shell:active:not([data-expanded="true"]),
+.dyn-shell:active:not([data-expanded="true"]) {
+  transform: scale(0.97);
+}
 html .a-monolith .dyn-shell[data-expanded="true"],
 .dyn-shell[data-expanded="true"] {
   --surface-bg: var(--glass-bg-popover);
@@ -10846,6 +10864,47 @@ html .a-monolith .dyn-shell[data-expanded="true"],
   cursor: default;
   border-radius: 22px;
   transform: none;
+}
+.a-monolith[data-mobile="true"] .island-mount {
+  transition: left 240ms var(--ease-out);
+}
+.a-monolith[data-mobile="true"] .island-mount[data-expanded="true"],
+.a-monolith[data-mobile="true"] .island-mount.expanded {
+  padding-top: 6px;
+  z-index: 65;
+}
+.a-monolith[data-mobile="true"] .dyn-compact-view {
+  max-width: 100%;
+  overflow: hidden;
+}
+.a-monolith[data-mobile="true"] .dyn-compact-view > :not(.dyn-name):not(.dyn-activity) {
+  flex-shrink: 0;
+}
+.a-monolith[data-mobile="true"] .dyn-name,
+.a-monolith[data-mobile="true"] .working-crew-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 96px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.35;
+  text-box: normal;
+}
+.a-monolith[data-mobile="true"] .dyn-activity,
+.a-monolith[data-mobile="true"] .working-crew-mood {
+  flex: 0 2 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 1.35;
+  text-box: normal;
+}
+.a-monolith[data-mobile="true"] .dyn-expanded-view {
+  max-width: calc(100vw - 24px);
+}
+html[data-phone] .a-monolith[data-mobile="true"] .island-mount {
+  top: var(--safe-t, 0px);
 }
 
 /* 紧缩 / 实时活动横向条：32px 胶囊严格垂直对称，零下拉箭头与右侧分身泡 */
@@ -11234,17 +11293,15 @@ html .a-monolith .dyn-shell[data-expanded="true"],
   cursor: default;
 }
 
-.working-crew-strip[data-portrait="true"] .working-crew-mood,
-.working-crew-strip[data-portrait="true"] .dyn-activity {
-  display: none;
-}
-@media (max-width: 767px) {
+/* 方案 B 竖屏：380px+ 空间充裕，流式态完整展示活动词；仅 360px 极限窄宽自动隐藏以保障拖拽热区 */
+@media (max-width: 379px) {
   .working-crew-mood,
   .dyn-activity {
     display: none;
   }
 }
 @media (prefers-reduced-motion: reduce) {
+  .a-monolith[data-mobile="true"] .island-mount,
   .dyn-shell,
   .dyn-compact-view,
   .dyn-expanded-view,
@@ -11624,9 +11681,14 @@ html[data-desktop="darwin"] body .glass-shell .a-monolith.side-collapsed .a-top-
 html[data-desktop="darwin"] .a-monolith.side-collapsed .a-top-brand-slot .brand-mark-btn {
   display: none;
 }
-/* P0-2：抽屉打开时顶栏窗口按钮隐藏让位给顶层 desk-strip，并对齐 48px 高与 12px 右距，零双套重叠与零跳动 */
-html[data-desktop] body[data-has-sheet] .a-monolith .a-topbar .win-ctrls {
+/* P0-2：抽屉打开时顶栏窗口按钮与竖屏 ⋯ 收纳入口一并隐藏让位给顶层 desk-strip，零重叠串影与零跳动 */
+html[data-desktop]
+  body[data-has-sheet]
+  .a-monolith
+  .a-topbar
+  :is(.win-ctrls, .portrait-more-wrap) {
   visibility: hidden;
+  pointer-events: none;
 }
 html[data-desktop] body[data-has-sheet] .desk-strip {
   height: var(--topbar-h, 48px);
@@ -11715,11 +11777,137 @@ html.dark .a-monolith .brand-mark-accent {
 .a-top-mobile-bar {
   width: 100%;
   height: 100%;
+  padding: 0 8px 0 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+.a-top-mobile-bar .glass-topbar-start,
+.a-top-mobile-bar .glass-topbar-end {
+  display: inline-flex;
+  align-items: center;
+  width: auto;
+  gap: 2px;
+  flex-shrink: 0;
+}
+.portrait-menu-ico {
+  width: 16px;
+  height: 16px;
+  display: block;
+}
+.portrait-pending-dot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #ef4444;
+  box-shadow: 0 0 0 1.5px var(--stage-scrim-bg, var(--stage-bg));
+}
+
+/* 竖屏方案 B：右侧 ⋯ 玻璃收纳弹层（204px / r:14px / pad:5px / z:80） */
+.portrait-more-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+@keyframes portraitMorePopIn {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+html .a-monolith .portrait-more-popover,
+.portrait-more-popover {
+  --surface-bg: var(--glass-bg-popover);
+  --surface-blur: var(--filter-card);
+  --surface-border: var(--glass-border-strong);
+  --surface-highlight: 0 0 0 0 transparent;
+  --surface-shadow: var(--glass-shadow-lg);
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  width: 204px;
+  padding: 5px;
+  border-radius: 14px;
+  color: var(--ink-1);
+  text-shadow: none;
+  z-index: 80;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  transform-origin: top right;
+  animation: portraitMorePopIn 160ms var(--ease-out);
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+.portrait-more-item {
+  width: 100%;
+  height: 34px;
   padding: 0 10px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--ink-1);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  cursor: pointer;
+  text-align: left;
+  transition: background 120ms var(--ease-out), color 120ms var(--ease-out);
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+.portrait-more-item:hover {
+  background: var(--hover-wash);
+}
+.portrait-more-item:active {
+  transform: scale(0.98);
+}
+.portrait-more-item:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--focus);
+}
+.portrait-more-item-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  white-space: nowrap;
+}
+.portrait-more-kbd {
+  font-family: var(--font-code);
+  font-size: 10px;
+  line-height: 1;
+  color: var(--ink-4);
+  padding: 2px 5px;
+  border-radius: 5px;
+  background: var(--inset-bg);
+  border: 1px solid var(--line);
+  flex-shrink: 0;
+}
+.portrait-more-badge {
+  height: 16px;
+  min-width: 16px;
+  padding: 0 5px;
+  font-size: 10px;
+}
+.portrait-more-sep {
+  height: 1px;
+  border: 0;
+  background: var(--line);
+  margin: 3px 6px;
 }
 
 .ico-btn {
@@ -11817,6 +12005,10 @@ html.dark .ico-btn.is-active {
   background: #e5484d;
   color: #ffffff;
 }
+.a-monolith .a-topbar .win-ctrl.is-close:active {
+  background: #cf363b;
+  color: rgba(255, 255, 255, 0.9);
+}
 
 /* Electron 无边框桌面窗口：整条 48px 顶带空白处可拖动，所有交互控件与灵动岛严格 no-drag */
 html[data-desktop] .a-monolith .a-topbar {
@@ -11824,7 +12016,7 @@ html[data-desktop] .a-monolith .a-topbar {
   app-region: drag;
   padding-right: 0;
 }
-html[data-desktop] .a-monolith .a-topbar :is(a, button, input, label, [role="button"], .win-ctrls, .ico-btn, .brand-mark-btn, .hk-circle),
+html[data-desktop] .a-monolith .a-topbar :is(a, button, input, label, [role="button"], [role="menu"], [role="menuitem"], .win-ctrls, .ico-btn, .brand-mark-btn, .hk-circle, .portrait-more-wrap, .portrait-more-popover),
 html[data-desktop] .a-monolith .island-mount,
 html[data-desktop] .a-monolith .dyn-shell,
 html[data-desktop] .a-monolith .dyn-shell :is(a, button, [role="button"]),
@@ -12498,122 +12690,123 @@ html .a-monolith .side-sec-label .side-sec-add:hover {
   padding: 0;
 }
 
-/* 竖屏 / 小窗 / 窄窗一体化主面板：移除独立灰顶栏与下方圆角白卡分层，将菜单、搜索、工作台、窗控与灵动岛直接融入主面板表面 */
-html .glass-shell .a-monolith[data-portrait="true"] {
+/* 方案 B 竖屏定案：去掉独立灰条与圆角割裂线，工作区从 y=0 通顶融入 + 44px 悬浮透明顶带 + 居中灵动岛（y=6–38）+ ⋯ 玻璃菜单 */
+html .glass-shell .a-monolith[data-mobile="true"] {
+  --topbar-h: 44px;
   background: var(--stage-bg, var(--shell-stage-bg));
 }
-html[data-canvas="wallpaper"]:not([data-material="solid"]):not([data-perf="on"])
-  .glass-shell
-  .a-monolith[data-portrait="true"] {
+html[data-canvas="wallpaper"] .glass-shell .a-monolith[data-mobile="true"],
+html[data-canvas="wallpaper"] .a-monolith[data-mobile="true"] .glass-main.a-stage {
   background: transparent;
 }
-.a-monolith[data-portrait="true"] .glass-topbar.a-topbar {
-  height: calc(var(--topbar-h, 48px) + var(--safe-t, 0px));
+.a-monolith[data-mobile="true"] .glass-topbar.a-topbar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--topbar-h, 44px);
+  padding: 0;
+  z-index: 35;
+  background: transparent;
+  border-bottom: 0;
+  display: flex;
+  pointer-events: auto;
+}
+html[data-phone] .a-monolith[data-mobile="true"] .glass-topbar.a-topbar {
+  height: calc(var(--topbar-h, 44px) + var(--safe-t, 0px));
   padding-top: var(--safe-t, 0px);
   padding-left: 0;
   padding-right: 0;
+}
+html[data-phone] body[data-page-scrolled] .a-monolith[data-mobile="true"] .glass-topbar.a-topbar {
   background: transparent;
   backdrop-filter: none;
   border-bottom: 0;
 }
-.a-monolith[data-portrait="true"].rail-closed .glass-main.a-stage,
-.a-monolith[data-portrait="true"] .glass-main.a-stage {
-  background: transparent;
-  border-top-left-radius: 0;
-  border-top-right-radius: 0;
-  border-top: 0;
-  border-left: 0;
-  border-right: 0;
-  box-shadow: none;
+html[data-phone] .a-monolith[data-mobile="true"] .glass-body.a-body {
+  padding-top: 0;
 }
-.a-monolith[data-portrait="true"] .a-top-mobile-bar {
-  padding: 0 10px;
-  gap: 6px;
+html[data-phone] .a-monolith[data-mobile="true"] .a-top-mobile-bar {
+  padding-left: calc(10px + var(--safe-l, 0px));
+  padding-right: calc(8px + var(--safe-r, 0px));
 }
-html[data-desktop="darwin"] .a-monolith[data-portrait="true"] .a-top-mobile-bar {
-  padding-left: 78px;
-}
-.a-monolith[data-portrait="true"] .a-top-mobile-bar .glass-topbar-start {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  flex: none;
-}
-.a-monolith[data-portrait="true"] .a-top-mobile-bar .glass-topbar-end {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex: none;
-}
-.a-monolith[data-portrait="true"] .a-top-mobile-bar .hk-circle.hk-top-ico {
-  width: 30px;
-  height: 30px;
-  border-radius: 8px;
-  color: var(--ink-3);
-}
-.a-monolith[data-portrait="true"] .a-top-mobile-bar .hk-circle.hk-top-ico:hover {
-  background: var(--hover-wash);
-  color: var(--ink-1);
-}
-.a-monolith[data-portrait="true"] .a-top-mobile-bar .hk-circle.hk-top-ico .hk-circle-ico {
-  width: 16px;
-  height: 16px;
-}
-.a-monolith[data-portrait="true"] .a-top-mobile-bar .hk-top-ico .glass-avatar-dot {
-  top: 4px;
-  right: 4px;
-  width: 7px;
-  height: 7px;
-}
-html[data-phone] .a-monolith[data-portrait="true"] .a-top-mobile-bar .glass-topbar-start {
-  gap: 4px;
-}
-html[data-phone]
-  .a-monolith[data-portrait="true"]
-  .a-top-mobile-bar
-  :is(.hk-circle.hk-top-ico, .topbar-rail-toggle) {
-  width: 36px;
-  height: 36px;
-}
-html[data-phone]
-  .a-monolith[data-portrait="true"]
-  .a-top-mobile-bar
-  :is(.hk-top-ico, .topbar-rail-toggle)::after {
+html[data-phone] :is(.portrait-menu-btn, .portrait-more-btn, .portrait-search-btn, .a-top-mobile-bar .topbar-rail-toggle)::after {
   content: "";
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 100%;
+  width: max(100%, 44px);
   height: max(100%, 44px);
   transform: translate(-50%, -50%);
 }
-.a-monolith[data-portrait="true"] .island-mount {
-  top: var(--safe-t, 0px);
-  max-width: calc(100% - 20px);
+html[data-desktop="darwin"] .a-monolith[data-mobile="true"] .glass-topbar.a-topbar {
+  padding-left: 0;
 }
-.a-monolith[data-portrait="true"] .dyn-shell:not([data-expanded="true"]) {
-  --surface-border: var(--island-border, var(--glass-border));
-  max-width: var(--island-max-w, calc(100vw - 24px));
+html[data-desktop="darwin"] .a-monolith[data-mobile="true"] .a-top-mobile-bar {
+  padding-left: 80px;
 }
-.a-monolith[data-portrait="true"] .dyn-compact-view,
-.a-monolith[data-portrait="true"] .working-crew-chip {
-  padding: 0 9px 0 5px;
-  gap: 6px;
+.a-monolith[data-mobile="true"] .a-topbar .topbar-rail-dot {
+  box-shadow: 0 0 0 1.5px var(--stage-scrim-bg, var(--stage-bg));
 }
-.a-monolith[data-portrait="true"] .chat-scroll-pad {
-  padding-top: 16px;
+.a-monolith[data-mobile="true"] .a-topbar .win-ctrls {
+  gap: 1px;
+}
+html[data-desktop] .a-monolith[data-mobile="true"] .a-topbar .win-ctrl {
+  width: 28px;
+  height: 28px;
+}
+.a-monolith[data-mobile="true"] .a-topbar :is(.ico-btn, .win-ctrl):active {
+  transform: scale(0.94);
+}
+.a-monolith[data-mobile="true"] .a-topbar .ico-btn.is-active,
+.a-monolith[data-mobile="true"] .a-top-mobile-bar .topbar-rail-toggle.is-active {
+  background: var(--active-wash);
+  color: var(--accent-ink);
+}
+html:not(.dark)[data-canvas="wallpaper"]
+  .a-monolith[data-mobile="true"]
+  .a-topbar
+  :is(.ico-btn, .win-ctrl)
+  svg {
+  filter: drop-shadow(0 1px 1.5px rgba(255, 255, 255, 0.55));
+}
+html.dark
+  .a-monolith[data-mobile="true"]
+  .a-topbar
+  :is(.ico-btn, .win-ctrl)
+  svg {
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.52));
+}
+html[data-desktop]
+  .a-monolith[data-mobile="true"]
+  .a-topbar
+  .win-ctrl.is-close:is(:hover, :active)
+  svg {
+  filter: none;
+}
+.a-monolith[data-mobile="true"].rail-closed .glass-main.a-stage,
+.a-monolith[data-mobile="true"] .glass-main.a-stage {
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+  border-top-width: 0;
+  border-left-width: 0;
+  border-right-width: 0;
+  box-shadow: none;
+}
+/* 竖屏通顶工作区顶部安全留白（基于 44px 顶带）：对话列表 56px、欢迎空态 60px、设置/管理页 52px */
+.a-monolith[data-mobile="true"] .chat-scroll-pad {
+  padding-top: calc(var(--topbar-h, 44px) + var(--safe-t, 0px) + 12px);
+}
+.a-monolith[data-mobile="true"] .chat-intro {
+  top: 0;
+  bottom: 78px;
+  padding: calc(var(--topbar-h, 44px) + var(--safe-t, 0px) + 16px) 14px 16px;
+}
+.a-monolith[data-mobile="true"] .page {
+  padding-top: calc(var(--topbar-h, 44px) + var(--safe-t, 0px) + 8px);
 }
 
-/* P0-1 响应式修复：小窗与 < 768px 桌面窗口完整保留顶栏右侧（工作台与 4 枚窗口控制键），零隐藏零多余右留白，并与一体化竖屏表面一致 */
 @media (max-width: 767px) {
-  html .glass-shell .a-monolith {
-    background: var(--stage-bg, var(--shell-stage-bg));
-  }
-  html[data-canvas="wallpaper"]:not([data-material="solid"]):not([data-perf="on"])
-    .glass-shell
-    .a-monolith {
-    background: transparent;
-  }
   html[data-desktop] .a-monolith .glass-topbar.a-topbar {
     display: flex;
     padding-right: 0;
@@ -12621,7 +12814,7 @@ html[data-phone]
   html[data-desktop] .a-monolith .a-topbar .glass-topbar-end {
     display: flex;
     align-items: center;
-    gap: 4px;
+    gap: 2px;
   }
   html[data-desktop] .a-monolith .a-topbar .win-ctrl,
   html[data-desktop] body[data-has-sheet] .desk-strip .win-ctrl {
@@ -12629,31 +12822,50 @@ html[data-phone]
     height: 28px;
   }
   html[data-desktop] body[data-has-sheet] .desk-strip {
-    padding: 0 10px;
+    height: 44px;
+    padding: 0 8px;
+  }
+  html[data-desktop] body[data-has-sheet] .desk-strip .win-ctrls {
+    gap: 1px;
   }
   .a-monolith .a-top-mobile-bar {
-    padding: 0 10px;
-    gap: 6px;
+    padding: 0 8px 0 10px;
+    gap: 4px;
   }
   .a-monolith.rail-closed .glass-main.a-stage,
   .a-monolith .glass-main.a-stage {
-    background: transparent;
     border-top-left-radius: 0;
     border-top-right-radius: 0;
-    border-top: 0;
-    border-left: 0;
-    border-right: 0;
+    border-top-width: 0;
+    border-left-width: 0;
+    border-right-width: 0;
     box-shadow: none;
   }
   .a-monolith .chat-intro {
     bottom: 78px;
-    padding: 16px 14px;
+    padding: calc(var(--topbar-h, 44px) + var(--safe-t, 0px) + 16px) 14px 16px;
   }
   .a-monolith .chat-intro-tries {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+@media (max-width: 379px) {
+  .a-monolith[data-mobile="true"] .a-top-mobile-bar {
+    padding: 0 6px 0 8px;
+  }
+  html[data-desktop] .a-monolith[data-mobile="true"] .a-topbar .win-ctrl,
+  html[data-desktop] body[data-has-sheet] .desk-strip .win-ctrl {
+    width: 26px;
+    height: 28px;
+  }
+  html[data-desktop] body[data-has-sheet] .desk-strip {
+    padding: 0 6px;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
+  .portrait-more-popover {
+    animation: none;
+  }
   .a-top-brand-slot,
   .a-monolith .glass-main.a-stage,
   .a-monolith .a-stage .stage-rail-toggle,

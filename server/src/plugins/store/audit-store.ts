@@ -196,14 +196,17 @@ export function createPluginAuditStore(auditStore: AuditStore) {
       });
     },
 
-    async recordGrantChanged(input: {
-      change: "plugin_granted" | "plugin_revoked";
-      kind: PluginKind;
-      ref: string;
-      agentId: string;
-      by: string;
-    }): Promise<void> {
-      await recordAuditEvent(auditStore, {
+    async recordGrantChanged(
+      input: {
+        change: "plugin_granted" | "plugin_revoked";
+        kind: PluginKind;
+        ref: string;
+        agentId: string;
+        by: string;
+      },
+      executor?: Pick<Database, "insert">,
+    ): Promise<void> {
+      const event: AuditEventInput = {
         eventType: "configuration.changed",
         targetType: grantTargetType(input.kind),
         targetId: input.ref,
@@ -214,7 +217,12 @@ export function createPluginAuditStore(auditStore: AuditStore) {
           ref: input.ref,
           bot: input.agentId,
         },
-      });
+      };
+      if (executor) {
+        await insertTransactionalAuditEvent(executor, event);
+      } else {
+        await recordAuditEvent(auditStore, event);
+      }
     },
 
     async recordAutoGrantChanged(input: {

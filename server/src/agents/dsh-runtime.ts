@@ -26,6 +26,7 @@ import {
   type ScenarioRouteEventInput,
   scenarioRouteOverrides,
 } from "../../../shared/model-scenario-routing";
+import { isStoppedEmptyReplyId } from "../../../shared/stopped-reply";
 import { CHISABOT_WAITING_METADATA } from "../approvals/native-context";
 import type { ApprovalContinuation } from "../approvals/types";
 import type { HeadlessTool } from "../computer/headless-tools";
@@ -40,6 +41,14 @@ import {
   type DshTurnReason,
   isSteerCutReason,
 } from "../conversations/dsh-events";
+import {
+  ACTIVE_CORE_PIN_STATES,
+  assertNever,
+  decideRecoveredBindingGate,
+  EXECUTION_SETTLEMENT_PROTOCOL,
+  type ExecutionSettlementParticipant,
+  type ExecutionSettlementSnapshot,
+} from "../conversations/dsh-settlement-kernel";
 import { inboxInstructions } from "../conversations/inbox-message";
 import type { TriageExecutionPhase } from "../conversations/mid-turn-triage";
 import type { ModelKeyPool } from "../conversations/key-pool";
@@ -223,9 +232,17 @@ const STEER_CUT_HEALTH_RETRIES = 5;
 const STEER_CUT_HEALTH_RETRY_MS = 50;
 
 /** Transitional AG-UI adapter: the existing clients consume events; DSH owns persistent execution. */
-export class DshRuntimeAgent extends AbstractAgent {
-  readonly acknowledgesStop = true;
-  executionSettled = false;
+export class DshRuntimeAgent
+  extends AbstractAgent
+  implements ExecutionSettlementParticipant
+{
+  private dshSettled = false;
+  readonly [EXECUTION_SETTLEMENT_PROTOCOL] = (): ExecutionSettlementSnapshot => ({
+    kind: "persistent_kernel",
+    kernel: "dsh",
+    acknowledgesStop: true,
+    settled: this.dshSettled,
+  });
   private active?: {
     abort: AbortController;
     client?: DshHostClient;
@@ -315,8 +332,58 @@ export class DshRuntimeAgent extends AbstractAgent {
   }
 
   run(input: RunAgentInput): Observable<BaseEvent> {
-    this.executionSettled = false;
-    return guaranteeFinalAnswer(this.runStream(input));
+    this.dshSettled = false;
+    let hasRecoveredAssistantAnswer = false;
+    const rawStream = new Observable<BaseEvent>((subscriber) => {
+      const sub = this.runStream(input).subscribe({
+        next: (event) => {
+          if (event.type === EventType.MESSAGES_SNAPSHOT) {
+            const snapshotMessages = (
+              event as BaseEvent & { messages?: readonly Message[] }
+            ).messages;
+            if (Array.isArray(snapshotMessages)) {
+              const lastUserIdx = snapshotMessages.findLastIndex(
+                (m) => m.role === "user",
+              );
+              const tail = snapshotMessages.slice(lastUserIdx + 1);
+              if (
+                tail.some(
+                  (m) =>
+                    m.role === "assistant" &&
+                    !isStoppedEmptyReplyId(m.id) &&
+                    textOf(m).trim().length > 0,
+                )
+              ) {
+                hasRecoveredAssistantAnswer = true;
+              }
+            }
+          }
+          subscriber.next(event);
+        },
+        error: (err) => subscriber.error(err),
+        complete: () => subscriber.complete(),
+      });
+      return () => sub.unsubscribe();
+    });
+    // 恢复回合通过 MESSAGES_SNAPSHOT 重放停止前已生成的局部助手回答时，guaranteeFinalAnswer 未见到 TEXT_MESSAGE_CONTENT；
+    // 过滤其补发的重复空白停止提示气泡，保持恢复快照与实时停止对照组 100% 等价。
+    return new Observable<BaseEvent>((subscriber) => {
+      const sub = guaranteeFinalAnswer(rawStream).subscribe({
+        next: (event) => {
+          if (hasRecoveredAssistantAnswer) {
+            const msgId = (event as BaseEvent & { messageId?: unknown })
+              .messageId;
+            if (typeof msgId === "string" && isStoppedEmptyReplyId(msgId)) {
+              return;
+            }
+          }
+          subscriber.next(event);
+        },
+        error: (err) => subscriber.error(err),
+        complete: () => subscriber.complete(),
+      });
+      return () => sub.unsubscribe();
+    });
   }
 
   private runStream(input: RunAgentInput): Observable<BaseEvent> {
@@ -342,6 +409,9 @@ export class DshRuntimeAgent extends AbstractAgent {
       let capability: { capability: string; close(): void } | undefined;
       let followAbort: AbortController | undefined;
       let promptSubmitted = false;
+      let isRecoveredRun = false;
+      let emittedRunStarted = false;
+      let transientRecoveryError: unknown;
       const coreLedger =
         this.configuration.coreSessionLedger ??
         this.configuration.binding.coreSessionLedger;
@@ -354,6 +424,7 @@ export class DshRuntimeAgent extends AbstractAgent {
       let ledgerConfigFingerprint = "";
       let activeDshRevision = 1;
       const emit = (event: BaseEvent) => {
+        if (event.type === EventType.RUN_STARTED) emittedRunStarted = true;
         if (!subscriber.closed) subscriber.next(event);
       };
       const work = async () => {
@@ -369,23 +440,15 @@ export class DshRuntimeAgent extends AbstractAgent {
           throw new Error("DSH run identity could not be authenticated.");
         ledgerActorId = scope.actorId;
         ledgerBotId = scope.botId;
-        const target = await this.configuration.binding.targetFor(
-          scope.actorId,
-        );
-        const host = await acquireVerifiedDshHost({
-          target,
-          actorId: scope.actorId,
-        });
-        let client = host.client;
-        active.client = client;
-        active.endpoint = host.endpoint;
-        const health = host.health;
         const resolved =
           input.resume?.filter((x) => x.status === "resolved") ?? [];
         const requestId = resolved.length
           ? `${input.runId}:resume:${resolved.map((item) => item.interruptId).join(",")}`
           : input.messages.findLast((message) => message.role === "user")?.id;
         if (!requestId) throw new Error("DSH requires a new user input.");
+        // 在连接 DSH Host 之前先查本地 durable journal，识别是否为待恢复回合：
+        // 若为已提交待恢复回合，立即置 promptSubmitted=true，确保重连遇单次短暂断连时
+        // 保留 dshSettled=false、不误标 interrupted/failed、不写 DSH_RUNTIME_ERROR，交由下一轮扫盘重试。
         const previousRun = await this.configuration.binding.journal?.get(
           input.threadId,
           input.runId,
@@ -400,7 +463,23 @@ export class DshRuntimeAgent extends AbstractAgent {
           throw new Error("The saved run belongs to a different actor or Bot.");
         if (previousRun && !recovered && previousRun.status !== "projecting")
           throw new Error("The previous execution segment has not settled.");
+        if (recovered) {
+          isRecoveredRun = true;
+          promptSubmitted = true;
+          active.sessionId = recovered.session_id;
+        }
         if (previousRun?.stop_requested) active.abort.abort();
+        const target = await this.configuration.binding.targetFor(
+          scope.actorId,
+        );
+        const host = await acquireVerifiedDshHost({
+          target,
+          actorId: scope.actorId,
+        });
+        let client = host.client;
+        active.client = client;
+        active.endpoint = host.endpoint;
+        const health = host.health;
         if (recovered && recovered.generation !== health.generation) {
           // Read the old durable execution before reporting the restart. No prompt or tool is
           // reissued: an API process may have missed its last committed output.
@@ -428,7 +507,7 @@ export class DshRuntimeAgent extends AbstractAgent {
             await client.eventsAfter(recovered.session_id, replay.cursor)
           ).records)
             replay.durable(record.event);
-          this.executionSettled = true;
+          this.dshSettled = true;
           await this.configuration.binding.journal?.status(
             input.threadId,
             input.runId,
@@ -489,19 +568,27 @@ export class DshRuntimeAgent extends AbstractAgent {
         }
         activeDshRevision = revision;
         if (reusedRun) {
-          // 分别校验截断水位、当前活跃绑定（session/revision）与核心绑定状态（恢复与同回合续段共用）：
-          // 合法的跨核心切回（如 dsh → 外部 → dsh 分配 revision 2）在未截断时 active binding 仍匹配，
-          // 绝不因 binding_revision > truncationFloor 被误判为对话编辑。
+          // 分别校验截断水位、当前活跃绑定（session/revision）与核心绑定状态（恢复与同回合续段共用），交由纯决策内核完备裁定：
+          // 1. 合法跨核心切回或同回合多段续跑在未截断时 active binding 匹配；
+          // 2. completed + canonicallyCommitted 幂等静默收敛，绝不误报「对话已被编辑」；
+          // 3. cancelled + stop_requested 放行停机局部重放（根治 Stop 抢跑标 cancelled 后快照写库失败恢复误报编辑）。
           const activeBinding = await this.configuration.binding.bindings
             .get(input.threadId)
             .catch(() => null);
-          let editedOrSuperseded =
-            reusedRun.binding_revision < truncationFloor ||
-            !activeBinding ||
-            activeBinding.sessionId !== reusedRun.session_id ||
-            activeBinding.revision !== reusedRun.binding_revision;
-          if (!editedOrSuperseded && coreLedger && coreStore) {
-            const [currentTruncations, threadSession, runPin] =
+          const activeBindingMatches = Boolean(
+            activeBinding &&
+              activeBinding.sessionId === reusedRun.session_id &&
+              activeBinding.revision === reusedRun.binding_revision,
+          );
+          let truncationWatermarkMatches = true;
+          let runPin: Awaited<
+            ReturnType<NonNullable<typeof coreStore>["getRunBinding"]>
+          > = null;
+          let fetchedThreadSession: Awaited<
+            ReturnType<NonNullable<typeof coreStore>["getThreadSession"]>
+          > = null;
+          if (coreLedger && coreStore) {
+            const [currentTruncations, threadSession, fetchedPin] =
               await Promise.all([
                 coreLedger.readTruncationCount(input.threadId).catch(() => 0),
                 coreStore
@@ -514,45 +601,94 @@ export class DshRuntimeAgent extends AbstractAgent {
                   .catch(() => null),
                 coreStore.getRunBinding(input.runId).catch(() => null),
               ]);
+            runPin = fetchedPin;
+            fetchedThreadSession = threadSession;
             if (
               threadSession &&
               threadSession.claimedByRunId === input.runId &&
               threadSession.watermark.truncationCount !== currentTruncations
             ) {
-              editedOrSuperseded = true;
+              truncationWatermarkMatches = false;
             }
-            if (
-              runPin &&
-              (runPin.canonicalTarget !== "native:dsh" ||
-                runPin.state === "cancelled" ||
-                runPin.state === "failed" ||
-                runPin.state === "completed")
-            ) {
-              editedOrSuperseded = true;
-            }
-            if (
-              !editedOrSuperseded &&
-              threadSession &&
-              threadSession.status === "in_flight" &&
-              threadSession.claimedByRunId === input.runId &&
-              threadSession.claimedByAttempt === coreAttempt
-            ) {
-              ledgerClaimed = true;
-              ledgerConfigFingerprint = threadSession.configFingerprint;
-            }
-          } else if (!editedOrSuperseded && coreLedger && continuingSegment) {
-            ledgerConfigFingerprint = resolveLedgerFingerprint();
-            ledgerClaimed = true;
           }
-          if (editedOrSuperseded) {
-            this.executionSettled = true;
-            await this.configuration.binding.journal?.status(
-              input.threadId,
-              input.runId,
-              "interrupted",
-            );
-            await this.configuration.binding.gateway.abandonRun(input.runId);
-            throw new Error("这段对话已被编辑，旧版本的执行不能写入当前对话。");
+          const canonicallyCommitted =
+            runPin?.state === "completed" && coreLedger
+              ? await coreLedger
+                  .isRunCanonicallyCommitted(input.threadId, input.runId)
+                  .catch(() => false)
+              : false;
+          const gate = decideRecoveredBindingGate({
+            recoveredRevision: reusedRun.binding_revision,
+            truncationFloor,
+            activeBindingMatches,
+            truncationWatermarkMatches,
+            recoveredStopRequested: Boolean(reusedRun.stop_requested),
+            pin: runPin
+              ? {
+                  canonicalTarget: runPin.canonicalTarget,
+                  state: runPin.state,
+                }
+              : null,
+            canonicallyCommitted,
+          });
+          switch (gate.kind) {
+            case "reject_edited":
+              this.dshSettled = true;
+              await this.configuration.binding.journal?.status(
+                input.threadId,
+                input.runId,
+                gate.journalNextStatus,
+              );
+              await this.configuration.binding.gateway.abandonRun(input.runId);
+              throw new Error(gate.errorMessage);
+            case "quiet_settle_completed":
+              this.dshSettled = gate.markExecutionSettled;
+              await this.configuration.binding.journal?.status(
+                input.threadId,
+                input.runId,
+                gate.journalNextStatus,
+              );
+              await this.configuration.binding.gateway.abandonRun(input.runId);
+              emit({
+                type: EventType.RUN_STARTED,
+                threadId: input.threadId,
+                runId: input.runId,
+              } as BaseEvent);
+              emit({
+                type: EventType.RUN_FINISHED,
+                threadId: input.threadId,
+                runId: input.runId,
+              } as BaseEvent);
+              return;
+            case "fail_closed_completed":
+              this.dshSettled = gate.markExecutionSettled;
+              await this.configuration.binding.journal?.status(
+                input.threadId,
+                input.runId,
+                gate.journalNextStatus,
+              );
+              await this.configuration.binding.gateway.abandonRun(input.runId);
+              throw new Error(gate.errorMessage);
+            case "resume_dsh":
+              if (coreLedger) {
+                if (
+                  fetchedThreadSession &&
+                  fetchedThreadSession.status === "in_flight" &&
+                  fetchedThreadSession.claimedByRunId === input.runId &&
+                  fetchedThreadSession.claimedByAttempt === coreAttempt
+                ) {
+                  ledgerClaimed = true;
+                  ledgerConfigFingerprint =
+                    fetchedThreadSession.configFingerprint;
+                } else if (continuingSegment) {
+                  ledgerConfigFingerprint = resolveLedgerFingerprint();
+                  ledgerClaimed = true;
+                }
+              }
+              if (gate.forceAbort) active.abort.abort();
+              break;
+            default:
+              assertNever(gate, "DshRuntimeAgent.recoveredBindingGate");
           }
         }
         const binding = await this.configuration.binding.bindings.getOrCreate({
@@ -1016,7 +1152,7 @@ export class DshRuntimeAgent extends AbstractAgent {
                 }
               },
               onReconnectTimeout: async () => {
-                this.executionSettled = true;
+                this.dshSettled = true;
                 await this.configuration.binding.journal?.status(
                   input.threadId,
                   input.runId,
@@ -1028,7 +1164,7 @@ export class DshRuntimeAgent extends AbstractAgent {
               },
               onHostRestarted: async (current) => {
                 if (current.ownerUserId === scope.actorId) {
-                  this.executionSettled = true;
+                  this.dshSettled = true;
                   await this.configuration.binding.journal?.status(
                     input.threadId,
                     input.runId,
@@ -1201,7 +1337,7 @@ export class DshRuntimeAgent extends AbstractAgent {
               } else {
                 idleProbes += 1;
                 if (recovered || idleProbes >= 2) {
-                  this.executionSettled = true;
+                  this.dshSettled = true;
                   await this.configuration.binding.journal?.status(
                     input.threadId,
                     input.runId,
@@ -1296,7 +1432,7 @@ export class DshRuntimeAgent extends AbstractAgent {
           }
           break;
         }
-        this.executionSettled = true;
+        this.dshSettled = true;
         follow.abort();
         await observing;
         if (streamError) throw streamError;
@@ -1357,6 +1493,7 @@ export class DshRuntimeAgent extends AbstractAgent {
             ?.transitionRunState({
               runId: input.runId,
               attempt: coreAttempt,
+              fromStates: ACTIVE_CORE_PIN_STATES,
               nextState: "cancelled",
               failureCode: "core_cancelled",
             })
@@ -1449,7 +1586,7 @@ export class DshRuntimeAgent extends AbstractAgent {
           // Leave an unreachable execution pending for reconciliation. Any failure before prompt
           // submission, or a verified absent/idle session on Host, must settle chisabot_dsh_runs
           // immediately so the thread never looks falsely busy for 5 minutes.
-          if (!this.executionSettled) {
+          if (!this.dshSettled) {
             let canSettleInterrupted = !promptSubmitted;
             if (!canSettleInterrupted && active.client && active.sessionId) {
               const probeTimeout = createDshTimeoutSignal(5000);
@@ -1470,7 +1607,7 @@ export class DshRuntimeAgent extends AbstractAgent {
               }
             }
             if (canSettleInterrupted) {
-              this.executionSettled = true;
+              this.dshSettled = true;
               await this.configuration.binding.journal
                 ?.status(input.threadId, input.runId, "interrupted")
                 .catch(() => {});
@@ -1479,7 +1616,10 @@ export class DshRuntimeAgent extends AbstractAgent {
                 .catch(() => {});
             }
           }
-          if (this.executionSettled) {
+          // 仅当本次 DSH 回合已终结（dshSettled=true）时才推进 pin 终态；
+          // 若未终结且收到用户中止信号，推进到 stopping（允许恢复继续投递停机）；
+          // 避免短暂断连保留 observing 待恢复时提前把 pin 锁死为 failed 污染恢复门禁。
+          if (this.dshSettled) {
             if (coreLedger && ledgerClaimed && ledgerActorId && ledgerBotId) {
               await coreLedger
                 .abortRunSession({
@@ -1496,7 +1636,7 @@ export class DshRuntimeAgent extends AbstractAgent {
               ?.transitionRunState({
                 runId: input.runId,
                 attempt: coreAttempt,
-                fromStates: ["admitted", "running", "awaiting_input", "stopping"],
+                fromStates: ACTIVE_CORE_PIN_STATES,
                 nextState: active.abort.signal.aborted ? "cancelled" : "failed",
                 failureCode: active.abort.signal.aborted
                   ? "core_cancelled"
@@ -1513,6 +1653,12 @@ export class DshRuntimeAgent extends AbstractAgent {
               })
               .catch(() => {});
           }
+          if (!this.dshSettled && isRecoveredRun && !emittedRunStarted) {
+            // 恢复阶段在挂接执行流前遇到短暂断连：不落 DSH_RUNTIME_ERROR，
+            // 向上抛给恢复调度器计次并在下一轮 15s 扫盘重试收敛。
+            transientRecoveryError = error;
+            return;
+          }
           emit({
             type: EventType.RUN_ERROR,
             code: "DSH_RUNTIME_ERROR",
@@ -1524,7 +1670,7 @@ export class DshRuntimeAgent extends AbstractAgent {
           followAbort?.abort();
           capability?.close();
           active.toolAbort.abort(
-            this.executionSettled ? PLAN_RUN_COMPLETED : undefined,
+            this.dshSettled ? PLAN_RUN_COMPLETED : undefined,
           );
           outerSignal?.removeEventListener("abort", onAbort);
           await releaseDshSessionAndClient({
@@ -1532,11 +1678,15 @@ export class DshRuntimeAgent extends AbstractAgent {
             endpoint: active.endpoint,
             sessionId: active.sessionId,
             runId: active.runId,
-            settled: this.executionSettled,
+            settled: this.dshSettled,
             aborted: active.abort.signal.aborted,
           });
           if (this.active === active) this.active = undefined;
-          subscriber.complete();
+          if (transientRecoveryError !== undefined) {
+            subscriber.error(transientRecoveryError);
+          } else {
+            subscriber.complete();
+          }
         });
       // A lost observer is not a Stop command: the execution continues and is persisted by its runner.
       return () => {};

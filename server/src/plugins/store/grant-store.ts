@@ -338,7 +338,7 @@ export function createPluginGrantStore(deps: PluginGrantStoreDeps) {
       ref: string,
       agentId: string,
       by: string,
-      executor?: { insert: Database["insert"] },
+      executor?: Pick<Database, "insert">,
     ): Promise<void> {
       await (executor ?? database)
         .insert(pluginGrants)
@@ -348,13 +348,16 @@ export function createPluginGrantStore(deps: PluginGrantStoreDeps) {
           set: { grantedBy: by, updatedAt: new Date() },
         });
 
-      await audit.recordGrantChanged({
-        change: "plugin_granted",
-        kind,
-        ref,
-        agentId,
-        by,
-      });
+      await audit.recordGrantChanged(
+        {
+          change: "plugin_granted",
+          kind,
+          ref,
+          agentId,
+          by,
+        },
+        executor,
+      );
     },
 
     async revoke(
@@ -362,8 +365,9 @@ export function createPluginGrantStore(deps: PluginGrantStoreDeps) {
       ref: string,
       agentId: string,
       by: string,
+      executor?: Pick<Database, "delete" | "insert">,
     ): Promise<void> {
-      await database
+      await (executor ?? database)
         .delete(pluginGrants)
         .where(
           and(
@@ -373,13 +377,16 @@ export function createPluginGrantStore(deps: PluginGrantStoreDeps) {
           ),
         );
 
-      await audit.recordGrantChanged({
-        change: "plugin_revoked",
-        kind,
-        ref,
-        agentId,
-        by,
-      });
+      await audit.recordGrantChanged(
+        {
+          change: "plugin_revoked",
+          kind,
+          ref,
+          agentId,
+          by,
+        },
+        executor,
+      );
     },
 
     async listForAgent(agentId: string): Promise<GrantedPlugins> {

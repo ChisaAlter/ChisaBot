@@ -12,6 +12,25 @@ import {
   type ModelTransition,
   type StateModel,
 } from "../../shared/verification/model-checker";
+import {
+  ACTIVE_CORE_PIN_STATES,
+  checkSettlementInvariants,
+  type CoreRunPinState,
+  decideFinalSettlement,
+  decideInboxPauseGate,
+  decideRecoveredBindingGate,
+  decideRecoveryAdmission,
+  type DshJournalStatus,
+  EXECUTION_SETTLEMENT_PROTOCOL,
+  type ExecutionSettlementParticipant,
+  type ExecutionSettlementSnapshot,
+  type FinalSettlementInput,
+  type LocalRunStatus,
+  type ProjectionCommitState,
+  readExecutionSettlement,
+  type StopIntent,
+  transitionCorePinGuarded,
+} from "../src/conversations/dsh-settlement-kernel";
 
 type RunId = "r1" | "r2";
 type RunPhase = "idle" | "running" | "stopping" | "completed" | "interrupted";
@@ -259,317 +278,787 @@ describe("formal: conversation turn lease / stop / recovery", () => {
   });
 });
 
-type DshJournalPhase =
-  | "none"
-  | "observing"
-  | "projecting"
-  | "settled"
-  | "interrupted";
-type CanonicalRunPhase = "none" | "running" | "finished" | "stopped" | "error";
-type CorePinPhase =
-  | "admitted"
-  | "running"
-  | "stopping"
-  | "completed"
-  | "cancelled";
+/**
+ * Layer 4 同源形式化状态机证明（零手抄影子模型）：
+ * 直接调用 `server/src/conversations/dsh-settlement-kernel.ts` 的生产纯函数
+ * `readExecutionSettlement`、`decideFinalSettlement`、`checkSettlementInvariants`、
+ * `decideRecoveryAdmission`、`decideInboxPauseGate`、`decideRecoveredBindingGate` 与
+ * `transitionCorePinGuarded`，穷举验证：
+ * 1. CoreRoutedAgent teardown 后协议凭证保持，正常完成必原子收敛 `finished + settled`；
+ * 2. 「先提交后终态」：普通完成或 Stop 路径只要 `projection=uncommitted`，必落 `local='error'` 且保留 DSH 待恢复资格，
+ *    晚到 Stop 对账绝不可将未提交回合覆写为 `'stopped'`（同时根治 Codex R1 P1、Codex R2 P1 与暗坑 A）；
+ * 3. Stop + 快照写库失败且 `pin='cancelled'` 时，恢复重放保留停止前局部助手输出并收敛为 `stopped + settled`（根治暗坑 B）；
+ * 4. DSH 短暂失联保留 `observing` 时绝不提前将 `pin` 锁死为 `failed`（根治暗坑 C）；
+ * 5. 真实编辑/截断（哪怕发生在 Stop 未提交之后）恒被 `decideRecoveredBindingGate` 拦截，零脏写。
+ */
+type GeneratedOutputKind = "none" | "partial_before_stop" | "full_reply";
 
-type DshSettlementState = {
-  journal: DshJournalPhase;
-  canonical: CanonicalRunPhase;
-  hasTerminalEvent: boolean;
-  corePin: CorePinPhase;
+type HomomorphicSettlementState = {
+  localRun: "idle" | LocalRunStatus;
+  journal: "none" | DshJournalStatus;
   stopRequested: boolean;
-  bindingRevision: number;
-  truncationFloor: number;
-  activeBindingValid: boolean;
-  observerActive: boolean;
-  innerExecutionSettled: boolean;
-  falseEditErrorViolation: boolean;
-  staleWriteAfterEditViolation: boolean;
+  pin: "none" | CoreRunPinState;
+  dshInnerSettled: boolean;
+  routedActive: boolean;
+  lastResolvedInnerPresent: boolean;
+  dshGeneratedOutput: GeneratedOutputKind;
+  persistedOutput: GeneratedOutputKind;
+  projectionCommitted: boolean;
+  canonicallyCommitted: boolean;
+  inboxPaused: boolean;
+  truncated: boolean;
+  lateStopOverrideAllowed: boolean;
+  kernelInvariantViolation: boolean;
+  postFinishedRunErrorCount: number;
+  reopenedCompletedRunViolation: boolean;
+  regressedCompletedPinViolation: boolean;
+  staleWriteAfterTruncateViolation: boolean;
+  unsettledCompletionViolation: boolean;
+  settledWithoutProjectionViolation: boolean;
+  lostPartialStopOutputViolation: boolean;
+  recoverBlockedByPauseViolation: boolean;
+  stoppedDeadlockViolation: boolean;
 };
 
-const initialDshSettlementState = (): DshSettlementState => ({
+const initialHomomorphicState = (): HomomorphicSettlementState => ({
+  localRun: "idle",
   journal: "none",
-  canonical: "none",
-  hasTerminalEvent: false,
-  corePin: "admitted",
   stopRequested: false,
-  bindingRevision: 0,
-  truncationFloor: 1,
-  activeBindingValid: false,
-  observerActive: false,
-  innerExecutionSettled: false,
-  falseEditErrorViolation: false,
-  staleWriteAfterEditViolation: false,
+  pin: "none",
+  dshInnerSettled: false,
+  routedActive: false,
+  lastResolvedInnerPresent: false,
+  dshGeneratedOutput: "none",
+  persistedOutput: "none",
+  projectionCommitted: false,
+  canonicallyCommitted: false,
+  inboxPaused: false,
+  truncated: false,
+  lateStopOverrideAllowed: false,
+  kernelInvariantViolation: false,
+  postFinishedRunErrorCount: 0,
+  reopenedCompletedRunViolation: false,
+  regressedCompletedPinViolation: false,
+  staleWriteAfterTruncateViolation: false,
+  unsettledCompletionViolation: false,
+  settledWithoutProjectionViolation: false,
+  lostPartialStopOutputViolation: false,
+  recoverBlockedByPauseViolation: false,
+  stoppedDeadlockViolation: false,
 });
 
-function isDshBindingEdited(s: Readonly<DshSettlementState>): boolean {
-  return s.bindingRevision < s.truncationFloor || !s.activeBindingValid;
+/** 通过真实 `EXECUTION_SETTLEMENT_PROTOCOL` 读取 `CoreRoutedAgent`（`active?.inner ?? lastResolvedInner`）快照。 */
+function readHomomorphicProtocolSnapshot(
+  s: Readonly<HomomorphicSettlementState>,
+): ExecutionSettlementSnapshot {
+  const innerAgent: ExecutionSettlementParticipant = {
+    [EXECUTION_SETTLEMENT_PROTOCOL]: () => ({
+      kind: "persistent_kernel",
+      kernel: "dsh",
+      acknowledgesStop: true,
+      settled: s.dshInnerSettled,
+    }),
+  };
+  const routedAgent: ExecutionSettlementParticipant = {
+    [EXECUTION_SETTLEMENT_PROTOCOL]: () =>
+      readExecutionSettlement(
+        s.routedActive
+          ? innerAgent
+          : s.lastResolvedInnerPresent
+            ? innerAgent
+            : null,
+      ),
+  };
+  return readExecutionSettlement(routedAgent);
 }
 
-function canReconcileProjecting(s: Readonly<DshSettlementState>): boolean {
-  return (
-    s.journal === "projecting" &&
-    (s.canonical === "finished" ||
-      s.canonical === "stopped" ||
-      s.canonical === "error") &&
-    s.hasTerminalEvent
-  );
+function runProductionFinally(
+  s: Readonly<HomomorphicSettlementState>,
+  params: {
+    stopIntent: StopIntent;
+    projection: ProjectionCommitState;
+    executionFailed: boolean;
+    outputToPersist: GeneratedOutputKind;
+  },
+): HomomorphicSettlementState {
+  const input = {
+    stopIntent: params.stopIntent,
+    projection: params.projection,
+    executionFailed: params.executionFailed,
+    settlement: readHomomorphicProtocolSnapshot(s),
+  } as const;
+  const plan = decideFinalSettlement(input);
+  const invViolation = checkSettlementInvariants(input, plan);
+  const committed = params.projection.kind === "committed";
+  const nextJournal: "none" | DshJournalStatus =
+    plan.settleDshJournal &&
+    (s.journal === "admitting" ||
+      s.journal === "observing" ||
+      s.journal === "projecting")
+      ? "settled"
+      : s.journal;
+  const nextStopRequested =
+    s.stopRequested || (plan.markDshStopRequested && nextJournal !== "settled");
+  const nextInboxPaused = s.inboxPaused || plan.inboxOutcome !== "answered";
+  const nextCanonicallyCommitted =
+    s.canonicallyCommitted ||
+    (committed && plan.localRunStatus === "finished");
+  return {
+    ...s,
+    localRun: plan.localRunStatus,
+    journal: nextJournal,
+    stopRequested: nextStopRequested,
+    persistedOutput: committed ? params.outputToPersist : s.persistedOutput,
+    projectionCommitted: committed,
+    canonicallyCommitted: nextCanonicallyCommitted,
+    inboxPaused: nextInboxPaused,
+    lateStopOverrideAllowed: plan.allowLateStopLocalOverride,
+    kernelInvariantViolation:
+      s.kernelInvariantViolation || invViolation !== null,
+    settledWithoutProjectionViolation:
+      s.settledWithoutProjectionViolation ||
+      (!committed && (nextJournal === "settled" || plan.localRunStatus !== "error")),
+  };
 }
 
-const dshSettlementModel: StateModel<DshSettlementState> = {
-  name: "dsh-journal-settlement-reconciliation-and-edit-conflict",
-  initial: initialDshSettlementState,
+function applyHomomorphicRunnerRecover(
+  s: Readonly<HomomorphicSettlementState>,
+): HomomorphicSettlementState {
+  if (s.localRun === "idle" || s.journal === "none") return { ...s };
+  const admission = decideRecoveryAdmission({
+    existingLocalStatus: s.localRun,
+    dshRow: {
+      status: s.journal,
+      stopRequested: s.stopRequested,
+    },
+  });
+
+  if (admission.kind === "reconcile_terminal") {
+    const shouldSettle = admission.settleDshStatuses.includes(s.journal);
+    const nextJournal: DshJournalStatus = shouldSettle ? "settled" : s.journal;
+    const stillStuckStopped =
+      s.localRun === "stopped" &&
+      (nextJournal === "admitting" || nextJournal === "observing");
+    return {
+      ...s,
+      journal: nextJournal,
+      stoppedDeadlockViolation: s.stoppedDeadlockViolation || stillStuckStopped,
+    };
+  }
+
+  // admission.kind === "reopen"
+  const pauseDecision = decideInboxPauseGate({
+    inboxPaused: s.inboxPaused,
+    hasExplicitResume: false,
+    hasFreshUserMessage: false,
+    isServerContinuation: false,
+    stopIntent: admission.stopIntent,
+    recoveringDshStatus: s.journal,
+  });
+  if (pauseDecision.kind === "reject_paused" || pauseDecision.unpauseInbox) {
+    return {
+      ...s,
+      recoverBlockedByPauseViolation: true,
+    };
+  }
+
+  const reopenedCompleted = s.localRun === "finished" || s.canonicallyCommitted;
+  const effectiveStopRequested =
+    s.stopRequested || admission.ensureDshStopRequested;
+  const bindingGate = decideRecoveredBindingGate({
+    recoveredRevision: 1,
+    truncationFloor: s.truncated ? 2 : 1,
+    activeBindingMatches: !s.truncated,
+    truncationWatermarkMatches: !s.truncated,
+    recoveredStopRequested: effectiveStopRequested,
+    pin:
+      s.pin === "none"
+        ? null
+        : { canonicalTarget: "native:dsh", state: s.pin },
+    canonicallyCommitted: s.canonicallyCommitted,
+  });
+
+  if (bindingGate.kind === "reject_edited") {
+    const nextPin =
+      s.pin === "none"
+        ? "none"
+        : transitionCorePinGuarded(s.pin, "failed", ACTIVE_CORE_PIN_STATES);
+    const afterDsh: HomomorphicSettlementState = {
+      ...s,
+      stopRequested: effectiveStopRequested,
+      journal: bindingGate.journalNextStatus,
+      pin: nextPin,
+      dshInnerSettled: true,
+      routedActive: false,
+      lastResolvedInnerPresent: true,
+      postFinishedRunErrorCount:
+        s.postFinishedRunErrorCount + (s.canonicallyCommitted ? 1 : 0),
+      reopenedCompletedRunViolation:
+        s.reopenedCompletedRunViolation || reopenedCompleted,
+      regressedCompletedPinViolation:
+        s.regressedCompletedPinViolation ||
+        (s.pin === "completed" && nextPin !== "completed"),
+    };
+    return runProductionFinally(afterDsh, {
+      stopIntent: admission.stopIntent,
+      projection: { kind: "committed", snapshotSequence: 3n },
+      executionFailed: true,
+      outputToPersist: s.persistedOutput,
+    });
+  }
+
+  if (bindingGate.kind === "quiet_settle_completed") {
+    const afterDsh: HomomorphicSettlementState = {
+      ...s,
+      journal: bindingGate.journalNextStatus,
+      dshInnerSettled: bindingGate.markExecutionSettled,
+      routedActive: false,
+      lastResolvedInnerPresent: true,
+    };
+    return runProductionFinally(afterDsh, {
+      stopIntent: admission.stopIntent,
+      projection: { kind: "committed", snapshotSequence: 3n },
+      executionFailed: false,
+      outputToPersist: s.persistedOutput,
+    });
+  }
+
+  if (bindingGate.kind === "fail_closed_completed") {
+    const nextPin =
+      s.pin === "none"
+        ? "none"
+        : transitionCorePinGuarded(s.pin, "failed", ACTIVE_CORE_PIN_STATES);
+    const afterDsh: HomomorphicSettlementState = {
+      ...s,
+      journal: bindingGate.journalNextStatus,
+      pin: nextPin,
+      dshInnerSettled: bindingGate.markExecutionSettled,
+      routedActive: false,
+      lastResolvedInnerPresent: true,
+      regressedCompletedPinViolation:
+        s.regressedCompletedPinViolation ||
+        (s.pin === "completed" && nextPin !== "completed"),
+    };
+    return runProductionFinally(afterDsh, {
+      stopIntent: admission.stopIntent,
+      projection: { kind: "committed", snapshotSequence: 3n },
+      executionFailed: true,
+      outputToPersist: s.persistedOutput,
+    });
+  }
+
+  // bindingGate.kind === "resume_dsh"
+  const replayedOutput: GeneratedOutputKind =
+    s.dshGeneratedOutput !== "none"
+      ? s.dshGeneratedOutput
+      : bindingGate.forceAbort
+        ? "partial_before_stop"
+        : "full_reply";
+  const nextPin =
+    s.pin === "none"
+      ? "none"
+      : bindingGate.forceAbort
+        ? transitionCorePinGuarded(s.pin, "cancelled", ACTIVE_CORE_PIN_STATES)
+        : s.pin;
+  const afterReplay: HomomorphicSettlementState = {
+    ...s,
+    stopRequested: effectiveStopRequested,
+    journal: "projecting",
+    pin: nextPin,
+    dshInnerSettled: true,
+    routedActive: false,
+    lastResolvedInnerPresent: true,
+    dshGeneratedOutput: replayedOutput,
+    staleWriteAfterTruncateViolation:
+      s.staleWriteAfterTruncateViolation || s.truncated,
+    regressedCompletedPinViolation:
+      s.regressedCompletedPinViolation ||
+      (s.pin === "completed" && nextPin !== "completed"),
+  };
+  return runProductionFinally(afterReplay, {
+    stopIntent: admission.stopIntent,
+    projection: { kind: "committed", snapshotSequence: 3n },
+    executionFailed: false,
+    outputToPersist: replayedOutput,
+  });
+}
+
+const dshSettlementHomomorphicModel: StateModel<HomomorphicSettlementState> = {
+  name: "dsh-settlement-kernel-homomorphic",
+  initial: initialHomomorphicState,
   canonicalize: (s) =>
     [
+      s.localRun,
       s.journal,
-      s.canonical,
-      s.hasTerminalEvent ? 1 : 0,
-      s.corePin,
       s.stopRequested ? 1 : 0,
-      s.bindingRevision,
-      s.truncationFloor,
-      s.activeBindingValid ? 1 : 0,
-      s.observerActive ? 1 : 0,
-      s.innerExecutionSettled ? 1 : 0,
-      s.falseEditErrorViolation ? 1 : 0,
-      s.staleWriteAfterEditViolation ? 1 : 0,
+      s.pin,
+      s.dshInnerSettled ? 1 : 0,
+      s.routedActive ? 1 : 0,
+      s.lastResolvedInnerPresent ? 1 : 0,
+      s.dshGeneratedOutput,
+      s.persistedOutput,
+      s.projectionCommitted ? 1 : 0,
+      s.canonicallyCommitted ? 1 : 0,
+      s.inboxPaused ? 1 : 0,
+      s.truncated ? 1 : 0,
+      s.lateStopOverrideAllowed ? 1 : 0,
+      s.kernelInvariantViolation ? 1 : 0,
+      s.postFinishedRunErrorCount,
+      s.reopenedCompletedRunViolation ? 1 : 0,
+      s.regressedCompletedPinViolation ? 1 : 0,
+      s.staleWriteAfterTruncateViolation ? 1 : 0,
+      s.unsettledCompletionViolation ? 1 : 0,
+      s.settledWithoutProjectionViolation ? 1 : 0,
+      s.lostPartialStopOutputViolation ? 1 : 0,
+      s.recoverBlockedByPauseViolation ? 1 : 0,
+      s.stoppedDeadlockViolation ? 1 : 0,
     ].join("|"),
   isTerminal: (s) =>
-    !s.observerActive &&
-    (s.journal === "settled" ||
-      (isDshBindingEdited(s) && s.journal === "interrupted")),
+    ((s.localRun === "finished" || s.localRun === "stopped") &&
+      s.journal === "settled" &&
+      !(
+        s.localRun === "finished" &&
+        s.canonicallyCommitted &&
+        s.pin === "running"
+      )) ||
+    ((s.localRun === "error" || s.localRun === "stopped") &&
+      s.journal === "interrupted"),
   transitions: [
     {
       name: "start_dsh_run",
-      guard: (s) => s.journal === "none",
+      guard: (s) => s.localRun === "idle" && s.journal === "none",
+      apply: (s) => ({
+        ...s,
+        localRun: "running",
+        journal: "admitting",
+        pin: "admitted",
+        routedActive: true,
+        lastResolvedInnerPresent: true,
+      }),
+    },
+    {
+      name: "enter_observing",
+      guard: (s) =>
+        s.localRun === "running" &&
+        s.journal === "admitting" &&
+        s.pin !== "none",
       apply: (s) => ({
         ...s,
         journal: "observing",
-        canonical: "running",
-        corePin: "running",
-        bindingRevision: s.truncationFloor,
-        activeBindingValid: true,
-        observerActive: true,
-        innerExecutionSettled: false,
+        pin:
+          s.pin === "none"
+            ? "none"
+            : transitionCorePinGuarded(
+                s.pin,
+                "running",
+                ACTIVE_CORE_PIN_STATES,
+              ),
       }),
     },
     {
-      name: "request_stop_active",
+      name: "dsh_transient_disconnect_keep_observing",
       guard: (s) =>
-        s.observerActive &&
-        !s.stopRequested &&
-        (s.journal === "observing" || s.journal === "projecting"),
-      apply: (s) => ({
-        ...s,
-        stopRequested: true,
-        corePin: s.corePin === "running" ? "stopping" : s.corePin,
-      }),
-    },
-    {
-      name: "dsh_finish_to_projecting",
-      guard: (s) => s.observerActive && s.journal === "observing",
-      apply: (s) => ({
-        ...s,
-        journal: "projecting",
-        innerExecutionSettled: true,
-      }),
-    },
-    {
-      name: "commit_canonical_and_settle",
-      guard: (s) =>
-        s.observerActive &&
-        s.journal === "projecting" &&
-        s.innerExecutionSettled &&
-        !isDshBindingEdited(s),
-      apply: (s) => ({
-        ...s,
-        canonical: s.stopRequested ? "stopped" : "finished",
-        hasTerminalEvent: true,
-        journal: "settled",
-        corePin: s.stopRequested ? "cancelled" : s.corePin,
-        observerActive: false,
-      }),
-    },
-    {
-      name: "crash_after_canonical_commit_before_dsh_settle",
-      guard: (s) =>
-        s.observerActive &&
-        s.journal === "projecting" &&
-        s.innerExecutionSettled &&
-        !s.stopRequested &&
-        !isDshBindingEdited(s),
-      apply: (s) => ({
-        ...s,
-        canonical: "finished",
-        hasTerminalEvent: true,
-        journal: "projecting",
-        observerActive: false,
-      }),
-    },
-    {
-      name: "transient_disconnect_during_observing",
-      guard: (s) => s.observerActive && s.journal === "observing",
-      apply: (s) => ({
-        ...s,
-        // Unsettled disconnect writes canonical error + RUN_ERROR, leaves journal 'observing',
-        // and keeps corePin non-terminal ('stopping' when aborted, otherwise 'running').
-        canonical: "error",
-        hasTerminalEvent: true,
-        corePin: s.stopRequested ? "stopping" : s.corePin,
-        observerActive: false,
-        innerExecutionSettled: false,
-      }),
-    },
-    {
-      name: "crash_before_canonical_commit_projecting",
-      guard: (s) =>
-        s.observerActive && s.journal === "projecting" && !s.stopRequested,
-      apply: (s) => ({
-        ...s,
-        observerActive: false,
-      }),
-    },
-    {
-      name: "promote_core_pin_on_commit",
-      guard: (s) =>
-        s.canonical === "finished" &&
-        s.hasTerminalEvent &&
-        s.corePin === "running" &&
-        !isDshBindingEdited(s),
-      apply: (s) => ({
-        ...s,
-        corePin: "completed",
-      }),
-    },
-    {
-      name: "user_edit_truncate",
-      guard: (s) =>
-        s.truncationFloor === 1 && s.journal !== "none" && !s.observerActive,
-      apply: (s) => ({
-        ...s,
-        truncationFloor: 2,
-        activeBindingValid: false,
-        journal:
-          s.journal === "observing" || s.journal === "projecting"
-            ? "interrupted"
-            : s.journal,
-      }),
-    },
-    {
-      name: "recovery_sweep_reconcile_or_reattach",
-      guard: (s) =>
-        !s.observerActive &&
-        (s.journal === "observing" || s.journal === "projecting"),
+        s.localRun === "running" &&
+        s.journal === "observing" &&
+        !s.dshInnerSettled &&
+        !s.truncated &&
+        !s.stopRequested,
       apply: (s) => {
-        // Step 1: journal.reconcile() settles ONLY already-committed 'projecting' runs.
-        // An unsettled 'observing' run with canonical === 'error' + terminal event MUST NOT settle here.
-        if (canReconcileProjecting(s)) {
-          return { ...s, journal: "settled" };
-        }
-        // Step 2: DshRuntimeAgent recovery guard checks real binding revision/active state & runPin state.
-        const bindingEdited = isDshBindingEdited(s);
-        if (bindingEdited) {
-          return { ...s, journal: "interrupted" };
-        }
-        if (s.corePin === "completed" || s.corePin === "cancelled") {
-          // Would falsely throw "这段对话已被编辑，旧版本的执行不能写入当前对话。"
-          return {
-            ...s,
-            journal: "interrupted",
-            falseEditErrorViolation: true,
-          };
-        }
-        return {
+        // 暗坑 C：DSH 短暂失联未终结（dshInnerSettled=false）时保留 observing 与 pin='running' 待恢复。
+        const disconnected: HomomorphicSettlementState = {
           ...s,
-          observerActive: true,
-          canonical: "running",
-          journal: "projecting",
-          innerExecutionSettled: true,
+          routedActive: false,
+        };
+        return runProductionFinally(disconnected, {
+          stopIntent: "none",
+          projection: { kind: "committed", snapshotSequence: 1n },
+          executionFailed: true,
+          outputToPersist: "none",
+        });
+      },
+    },
+    {
+      name: "dsh_normal_complete_teardown",
+      guard: (s) =>
+        s.localRun === "running" &&
+        s.journal === "observing" &&
+        !s.truncated &&
+        !s.stopRequested &&
+        !s.dshInnerSettled,
+      apply: (s) => ({
+        ...s,
+        journal: "projecting",
+        dshInnerSettled: true,
+        routedActive: false,
+        dshGeneratedOutput: "full_reply",
+      }),
+    },
+    {
+      name: "runner_finally_normal_commit",
+      guard: (s) =>
+        s.localRun === "running" &&
+        s.journal === "projecting" &&
+        !s.stopRequested &&
+        !s.routedActive &&
+        s.dshGeneratedOutput === "full_reply",
+      apply: (s) => {
+        const next = runProductionFinally(s, {
+          stopIntent: "none",
+          projection: { kind: "committed", snapshotSequence: 2n },
+          executionFailed: false,
+          outputToPersist: "full_reply",
+        });
+        return {
+          ...next,
+          unsettledCompletionViolation:
+            next.unsettledCompletionViolation || next.journal !== "settled",
         };
       },
     },
     {
-      name: "stale_recovery_probe_after_edit",
+      name: "runner_finally_normal_snapshot_fail",
       guard: (s) =>
-        s.truncationFloor > 1 &&
-        !s.observerActive &&
-        (s.journal === "interrupted" || s.journal === "settled"),
+        s.localRun === "running" &&
+        s.journal === "projecting" &&
+        !s.stopRequested &&
+        !s.routedActive &&
+        s.dshGeneratedOutput === "full_reply",
+      apply: (s) =>
+        runProductionFinally(s, {
+          stopIntent: "none",
+          projection: {
+            kind: "uncommitted",
+            reason: "persistence_error",
+          },
+          executionFailed: true,
+          outputToPersist: "full_reply",
+        }),
+    },
+    {
+      name: "dsh_stop_at_projecting_teardown",
+      guard: (s) =>
+        s.localRun === "running" &&
+        s.journal === "observing" &&
+        !s.truncated &&
+        !s.stopRequested &&
+        !s.dshInnerSettled,
+      apply: (s) => ({
+        ...s,
+        stopRequested: true,
+        journal: "projecting",
+        dshInnerSettled: true,
+        routedActive: false,
+        dshGeneratedOutput: "partial_before_stop",
+        // 暗坑 B：Stop 在本地快照提交前已把 pin 置为 cancelled。
+        pin:
+          s.pin === "none"
+            ? "none"
+            : transitionCorePinGuarded(
+                s.pin,
+                "cancelled",
+                ACTIVE_CORE_PIN_STATES,
+              ),
+      }),
+    },
+    {
+      name: "runner_finally_stop_commit",
+      guard: (s) =>
+        s.localRun === "running" &&
+        s.journal === "projecting" &&
+        s.stopRequested &&
+        !s.routedActive &&
+        s.dshGeneratedOutput === "partial_before_stop",
+      apply: (s) =>
+        runProductionFinally(s, {
+          stopIntent: "user_stop",
+          projection: { kind: "committed", snapshotSequence: 2n },
+          executionFailed: false,
+          outputToPersist: "partial_before_stop",
+        }),
+    },
+    {
+      name: "runner_finally_stop_snapshot_fail",
+      guard: (s) =>
+        s.localRun === "running" &&
+        s.journal === "projecting" &&
+        s.stopRequested &&
+        !s.routedActive &&
+        s.dshGeneratedOutput === "partial_before_stop",
+      apply: (s) =>
+        // Codex R2 P1：Stop 路径最终快照写库失败，必须落 local='error' 且保留 projecting + stopRequested=true。
+        runProductionFinally(s, {
+          stopIntent: "user_stop",
+          projection: {
+            kind: "uncommitted",
+            reason: "persistence_error",
+          },
+          executionFailed: true,
+          outputToPersist: "partial_before_stop",
+        }),
+    },
+    {
+      name: "runner_late_stop_reconcile_on_uncommitted",
+      guard: (s) =>
+        s.localRun === "error" &&
+        s.journal === "projecting" &&
+        !s.projectionCommitted &&
+        !s.stopRequested,
       apply: (s) => {
-        // Evaluate the real revision/active-binding guard for both interrupted and settled-then-edited runs.
-        const guardRejects =
-          s.bindingRevision < s.truncationFloor || !s.activeBindingValid;
+        // 暗坑 A：finally 尾部晚到 Stop 对账受 allowLateStopLocalOverride 门控，未提交投影绝不可改写为 stopped。
+        const nextLocalRun: LocalRunStatus = s.lateStopOverrideAllowed
+          ? "stopped"
+          : s.localRun === "idle"
+            ? "error"
+            : s.localRun;
         return {
           ...s,
-          staleWriteAfterEditViolation:
-            s.staleWriteAfterEditViolation || !guardRejects,
+          localRun: nextLocalRun,
+          stopRequested: true,
+          inboxPaused: true,
+          settledWithoutProjectionViolation:
+            s.settledWithoutProjectionViolation || nextLocalRun === "stopped",
+        };
+      },
+    },
+    {
+      name: "stop_while_dsh_unreachable",
+      guard: (s) =>
+        s.localRun === "running" &&
+        (s.journal === "admitting" || s.journal === "observing") &&
+        !s.truncated &&
+        !s.stopRequested &&
+        !s.dshInnerSettled,
+      apply: (s) => {
+        const detached: HomomorphicSettlementState = {
+          ...s,
+          stopRequested: true,
+          dshInnerSettled: false,
+          routedActive: false,
+        };
+        return runProductionFinally(detached, {
+          stopIntent: "user_stop",
+          projection: { kind: "committed", snapshotSequence: 1n },
+          executionFailed: false,
+          outputToPersist: "none",
+        });
+      },
+    },
+    {
+      name: "crash_window_finished_with_stale_projecting",
+      guard: (s) =>
+        s.localRun === "running" &&
+        s.journal === "projecting" &&
+        !s.stopRequested &&
+        s.dshInnerSettled,
+      apply: (s) => ({
+        ...s,
+        localRun: "finished",
+        persistedOutput: s.dshGeneratedOutput,
+        projectionCommitted: true,
+        canonicallyCommitted: true,
+        pin: "completed",
+      }),
+    },
+    {
+      name: "post_commit_promote_pin",
+      guard: (s) =>
+        s.localRun === "finished" &&
+        s.canonicallyCommitted &&
+        s.pin === "running",
+      apply: (s) => ({ ...s, pin: "completed" }),
+    },
+    {
+      name: "user_truncate_before_settlement",
+      guard: (s) =>
+        ((s.localRun === "running" &&
+          (s.journal === "admitting" || s.journal === "observing")) ||
+          (s.localRun === "error" &&
+            s.journal === "projecting" &&
+            s.stopRequested)) &&
+        !s.canonicallyCommitted &&
+        !s.truncated,
+      apply: (s) => ({ ...s, routedActive: false, truncated: true }),
+    },
+    {
+      name: "anomalous_completed_pin_before_canonical_commit",
+      guard: (s) =>
+        s.localRun === "running" &&
+        s.journal === "observing" &&
+        !s.canonicallyCommitted &&
+        !s.truncated &&
+        !s.stopRequested &&
+        s.pin === "running",
+      apply: (s) => ({ ...s, pin: "completed" }),
+    },
+    {
+      name: "journal_reconcile_settled",
+      guard: (s) =>
+        s.localRun === "finished" &&
+        s.canonicallyCommitted &&
+        (s.journal === "admitting" ||
+          s.journal === "observing" ||
+          s.journal === "projecting"),
+      apply: (s) => ({ ...s, journal: "settled" }),
+    },
+    {
+      name: "direct_runner_recover",
+      guard: (s) =>
+        (s.journal === "admitting" ||
+          s.journal === "observing" ||
+          s.journal === "projecting") &&
+        !(s.localRun === "running" && s.routedActive),
+      apply: (s) => {
+        const next = applyHomomorphicRunnerRecover(s);
+        const lostStopPartial =
+          !next.truncated &&
+          next.dshGeneratedOutput === "partial_before_stop" &&
+          next.localRun === "stopped" &&
+          next.journal === "settled" &&
+          next.persistedOutput !== "partial_before_stop";
+        return {
+          ...next,
+          lostPartialStopOutputViolation:
+            next.lostPartialStopOutputViolation || lostStopPartial,
         };
       },
     },
   ],
   invariants: [
     {
-      name: "no_false_edit_error_after_commit_or_stop_disconnect",
-      check: (s) =>
-        !s.falseEditErrorViolation ||
-        "未编辑的 DSH 回合（含崩溃窗口或断线中停止恢复）被误判为对话已编辑",
+      name: "layer5_kernel_invariants_always_hold",
+      check: (s) => !s.kernelInvariantViolation,
     },
     {
-      name: "no_stale_write_after_edit",
+      name: "no_post_finished_run_error",
       check: (s) =>
-        !s.staleWriteAfterEditViolation || "已编辑对话未通过 revision/binding 守卫拦截旧版本恢复写入",
+        s.postFinishedRunErrorCount === 0 ||
+        `已完成回合被追加了 ${s.postFinishedRunErrorCount} 条 RUN_ERROR`,
     },
     {
-      name: "settled_implies_execution_settled_and_terminal_commit",
+      name: "never_reopen_completed_run",
+      check: (s) => !s.reopenedCompletedRunViolation,
+    },
+    {
+      name: "never_regress_completed_pin",
+      check: (s) => !s.regressedCompletedPinViolation,
+    },
+    {
+      name: "no_stale_write_after_truncate",
+      check: (s) => !s.staleWriteAfterTruncateViolation,
+    },
+    {
+      name: "normal_completion_always_settles_dsh",
+      check: (s) => !s.unsettledCompletionViolation,
+    },
+    {
+      name: "committed_before_terminal_and_dsh_settlement",
       check: (s) =>
-        s.journal !== "settled" ||
-        (s.innerExecutionSettled &&
-          (s.canonical === "finished" ||
-            s.canonical === "stopped" ||
-            s.canonical === "error") &&
-          s.hasTerminalEvent) ||
-        "未完成执行或未完成 canonical 提交的 DSH 回合被误标为 settled",
+        !s.settledWithoutProjectionViolation &&
+        !(
+          !s.projectionCommitted &&
+          (s.localRun === "finished" ||
+            s.localRun === "stopped" ||
+            s.journal === "settled")
+        ),
+    },
+    {
+      name: "stop_snapshot_failure_never_loses_partial_output",
+      check: (s) => !s.lostPartialStopOutputViolation,
+    },
+    {
+      name: "active_dsh_recovery_never_blocked_by_inbox_pause",
+      check: (s) => !s.recoverBlockedByPauseViolation,
+    },
+    {
+      name: "stopped_with_active_dsh_never_deadlocks",
+      check: (s) => !s.stoppedDeadlockViolation,
     },
   ],
 };
 
-describe("formal: DSH journal settlement, reconciliation & edit-conflict safety", () => {
-  test("BFS exhaustive verification proves zero false edit-conflict errors, stop-disconnect recovery, crash-window convergence & strict edit rejection", () => {
-    const result = assertModelHolds(dshSettlementModel, { maxStates: 10_000 });
+describe("formal: DSH settlement kernel homomorphic verification (Layer 4)", () => {
+  test("BFS exhaustive verification proves Committed-Before-Terminal, R1/R2 snapshot-failure recovery, Catch A/B/C & zero dead transitions", () => {
+    const result = assertModelHolds(dshSettlementHomomorphicModel, {
+      maxStates: 20_000,
+    });
     expect(result.ok).toBe(true);
     expect(result.exploredStates).toBeGreaterThanOrEqual(25);
     expect(result.deadTransitions).toEqual([]);
-    expect(
-      result.firedTransitions.transient_disconnect_during_observing,
-    ).toBeGreaterThan(0);
-    expect(result.firedTransitions.request_stop_active).toBeGreaterThan(0);
-    expect(
-      result.firedTransitions.stale_recovery_probe_after_edit,
-    ).toBeGreaterThan(0);
   });
 
-  test("fast-check random traces preserve settlement and edit-conflict invariants", () => {
-    const transitions = dshSettlementModel.transitions;
+  test("fast-check 300 random traces + production kernel domain fuzzing satisfy all 6 algebraic invariants and converge cleanly", () => {
+    const stopIntents: readonly StopIntent[] = [
+      "none",
+      "user_stop",
+      "recover_stop",
+    ];
+    fc.assert(
+      fc.property(
+        fc.constantFrom(...stopIntents),
+        fc.boolean(),
+        fc.boolean(),
+        fc.boolean(),
+        (stopIntent, committed, executionFailed, dshSettled) => {
+          const input: FinalSettlementInput = {
+            stopIntent,
+            projection: committed
+              ? { kind: "committed", snapshotSequence: 10n }
+              : { kind: "uncommitted", reason: "persistence_error" },
+            executionFailed,
+            settlement: {
+              kind: "persistent_kernel",
+              kernel: "dsh",
+              acknowledgesStop: true,
+              settled: dshSettled,
+            },
+          };
+          const plan = decideFinalSettlement(input);
+          expect(checkSettlementInvariants(input, plan)).toBeNull();
+          if (!committed) {
+            expect(plan.localRunStatus).toBe("error");
+            expect(plan.settleDshJournal).toBe(false);
+            expect(plan.allowLateStopLocalOverride).toBe(false);
+            expect(plan.fireOnRunCommitted).toBe(false);
+          }
+        },
+      ),
+      { numRuns: 300 },
+    );
+
+    const transitions = dshSettlementHomomorphicModel.transitions;
     fc.assert(
       fc.property(
         fc.array(fc.integer({ min: 0, max: transitions.length - 1 }), {
-          minLength: 5,
-          maxLength: 50,
+          minLength: 4,
+          maxLength: 45,
         }),
         (picks) => {
-          let state = initialDshSettlementState();
+          let state = initialHomomorphicState();
           for (const pick of picks) {
             const t = transitions[pick];
             if (!t?.guard(state)) continue;
             state = t.apply(state);
-            for (const inv of dshSettlementModel.invariants) {
+            for (const inv of dshSettlementHomomorphicModel.invariants) {
               expect(inv.check(state)).toBe(true);
             }
           }
+          const recover = transitions.find(
+            (t) => t.name === "direct_runner_recover",
+          );
+          if (recover?.guard(state)) {
+            state = recover.apply(state);
+          }
+          for (const inv of dshSettlementHomomorphicModel.invariants) {
+            expect(inv.check(state)).toBe(true);
+          }
+          if (state.localRun !== "running") {
+            expect(state.journal).not.toBe("admitting");
+            expect(state.journal).not.toBe("observing");
+            expect(state.journal).not.toBe("projecting");
+          }
         },
       ),
-      { numRuns: 200 },
+      { numRuns: 300 },
     );
   });
 });
-

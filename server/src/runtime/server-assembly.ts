@@ -12,11 +12,7 @@ import type { DeploymentToolCaller } from "../agents/tool-call-route";
 import type { WakeUpStore } from "../agents/wake-up";
 import { createApp } from "../app";
 import type { ApprovalService } from "../approvals/service";
-import {
-  type AuditStore,
-  createAuditReader,
-  createAuditStore,
-} from "../audit";
+import { type AuditStore, createAuditReader, createAuditStore } from "../audit";
 import {
   buildDesktopLocalAllowedOrigins,
   createDesktopLocalRequireUser,
@@ -48,6 +44,7 @@ import { createProviderOAuthProxy } from "../provider-oauth";
 import type { QuotaService } from "../quotas/service";
 import { liveConnections } from "../security/http-hardening";
 import { createPackageStatusReader } from "../tenant-package";
+import type { HermeticReplayHandle } from "../testing/hermetic-replay-model";
 import type { UserInstructionsStore } from "../user-instructions";
 import type { UserPreferencesStore } from "../user-preferences";
 import type { WorkerService } from "../workers/service";
@@ -76,6 +73,7 @@ export async function bootHttpServerAndLifecycle(deps: {
   config: DeploymentConfig;
   database: Database;
   closeDatabase?: () => Promise<void>;
+  hermeticReplay?: HermeticReplayHandle;
   desktopLocalAllowedOrigins: Set<string>;
   gatewaySecret: string | undefined;
   gatewayRoleCoordinator: GatewayProvisioner["gatewayRoleCoordinator"];
@@ -141,6 +139,7 @@ export async function bootHttpServerAndLifecycle(deps: {
     config,
     database,
     closeDatabase,
+    hermeticReplay,
     desktopLocalAllowedOrigins,
     gatewaySecret,
     gatewayRoleCoordinator,
@@ -445,6 +444,7 @@ export async function bootHttpServerAndLifecycle(deps: {
         Promise.resolve(mediaTools.desktopBrowserBridge.dispose()),
       ]);
       cleanupAgentCoreBindings();
+      await hermeticReplay?.close().catch(() => {});
       await closeDatabase?.().catch(() => {});
     })();
     return shutdownPromise;

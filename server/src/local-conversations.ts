@@ -51,6 +51,20 @@ import {
   createConversationCommands,
 } from "./conversations/commands";
 import {
+  agentAcknowledgesStop,
+  assertNever,
+  assertSettlementInvariant,
+  decideFinalSettlement,
+  decideInboxPauseGate,
+  decideRecoveryAdmission,
+  type FinalSettlementPlan,
+  normalizeDshJournalStatus,
+  normalizeLocalRunStatus,
+  type ProjectionCommitState,
+  readExecutionSettlement,
+  type StopIntent,
+} from "./conversations/dsh-settlement-kernel";
+import {
   resolveInboxMessage,
   retainInboxAttachments,
   stripInboxContext,
@@ -2404,6 +2418,14 @@ class PostgresAgentRunner implements ConversationRunner {
   ): Promise<void> {
     const { threadId, agent, input } = request;
     let started = false;
+    let stopIntent: StopIntent = "none";
+    const readStopIntent = (): StopIntent => stopIntent;
+    let projection: ProjectionCommitState = {
+      kind: "uncommitted",
+      reason: "not_prepared",
+    };
+    let finalSettlementPlan: FinalSettlementPlan | undefined;
+    let streamError: unknown;
     let heartbeat: ReturnType<typeof setInterval> | undefined;
     let persistenceError: unknown;
     let terminal = false;
@@ -2518,13 +2540,17 @@ class PostgresAgentRunner implements ConversationRunner {
           await action();
         } catch (error) {
           persistenceError = error;
+          projection = {
+            kind: "uncommitted",
+            reason: "persistence_error",
+            error,
+          };
           try {
             agent.abortRun();
           } catch {
             /* Finalization reports the original write failure. */
           }
-          if (!("acknowledgesStop" in agent && agent.acknowledgesStop === true))
-            void agent.detachActiveRun();
+          if (!agentAcknowledgesStop(agent)) void agent.detachActiveRun();
         }
       });
       return durableWrites;
@@ -2677,7 +2703,10 @@ class PostgresAgentRunner implements ConversationRunner {
           message?: unknown;
         };
         if (typeof failure.message === "string") {
-          if (entry.stopped && failure.code === "DSH_RUN_CANCELLED") {
+          if (
+            (entry.stopped || readStopIntent() === "recover_stop") &&
+            failure.code === "DSH_RUN_CANCELLED"
+          ) {
             deferredStopSummaryBase = failure.message;
           }
           event = {
@@ -3011,7 +3040,8 @@ class PostgresAgentRunner implements ConversationRunner {
           threadId,
           runId: entry.runId,
         } as BaseEvent);
-      if (entry.stopped && !terminal) {
+      const stopRequested = entry.stopped || readStopIntent() === "recover_stop";
+      if (stopRequested && !terminal) {
         /*
          * CB-150 backstop for runtimes that honour Stop by simply ending the stream (no terminal
          * event for the in-band guard to see). This runs before the finalizer synthesizes the
@@ -3056,7 +3086,7 @@ class PostgresAgentRunner implements ConversationRunner {
         }
       }
       let resolvedInterruption = interruptionMessage;
-      if (entry.stopped && !terminal && !resolvedInterruption) {
+      if (stopRequested && !terminal && !resolvedInterruption) {
         resolvedInterruption = await buildStopSummaryFromDb(
           this.store.database,
           {
@@ -3067,7 +3097,7 @@ class PostgresAgentRunner implements ConversationRunner {
         );
       }
       for (const event of finalizer.finalize({
-        stopRequested: entry.stopped,
+        stopRequested,
         protocolVersion: input.protocolVersion,
         ...(resolvedInterruption
           ? { interruptionMessage: resolvedInterruption }
@@ -3098,7 +3128,17 @@ class PostgresAgentRunner implements ConversationRunner {
       await durableWrites;
       // An admission refusal has no new execution snapshot. In particular, a stale paused
       // resend must not replace the saved transcript with an uninitialized agent's messages.
-      if (inputPrepared && canCommit())
+      if (!inputPrepared) {
+        projection = { kind: "uncommitted", reason: "not_prepared" };
+      } else if (!canCommit()) {
+        projection = { kind: "uncommitted", reason: "cannot_commit" };
+      } else if (persistenceError) {
+        projection = {
+          kind: "uncommitted",
+          reason: "persistence_error",
+          error: persistenceError,
+        };
+      } else {
         await this.store.snapshot(
           threadId,
           entry.runId,
@@ -3110,6 +3150,11 @@ class PostgresAgentRunner implements ConversationRunner {
           ),
           lastSequence,
         );
+        projection = {
+          kind: "committed",
+          snapshotSequence: lastSequence,
+        };
+      }
       if (lateDropped)
         console.warn(
           JSON.stringify({
@@ -3130,6 +3175,7 @@ class PostgresAgentRunner implements ConversationRunner {
           409,
         );
       // Claim and run-record creation are atomic. A duplicate ID never releases the existing lease.
+      let alreadyTerminal = false;
       await this.store.database.$client.begin(async (transaction) => {
         const claimed = await transaction.unsafe(
           `UPDATE chisabot_local_threads SET run_id = $2,
@@ -3151,20 +3197,83 @@ class PostgresAgentRunner implements ConversationRunner {
           !request.capacityReserved
         )
           throw new LocalConversationError("Run ID was already used", 409);
-        if (
-          inserted.length === 0 &&
-          (request.recover || request.capacityReserved)
-        )
+        if (inserted.length === 0 && request.recover) {
+          // 严格单调锁序：chisabot_local_threads -> chisabot_local_runs -> chisabot_dsh_runs。
+          const [existingRun] = await transaction.unsafe<{ status: string }[]>(
+            "SELECT status FROM chisabot_local_runs WHERE thread_id=$1 AND run_id=$2 FOR UPDATE",
+            [threadId, entry.runId],
+          );
+          const [dshRow] = await transaction.unsafe<
+            { status: string; stop_requested: boolean }[]
+          >(
+            "SELECT status, stop_requested FROM chisabot_dsh_runs WHERE thread_id=$1 AND run_id=$2 FOR UPDATE",
+            [threadId, entry.runId],
+          );
+          const normalizedLocal =
+            normalizeLocalRunStatus(existingRun?.status) ?? "error";
+          const normalizedDsh = normalizeDshJournalStatus(dshRow?.status);
+          const admission = decideRecoveryAdmission({
+            existingLocalStatus: normalizedLocal,
+            dshRow: normalizedDsh
+              ? {
+                  status: normalizedDsh,
+                  stopRequested: Boolean(dshRow?.stop_requested),
+                }
+              : null,
+          });
+          switch (admission.kind) {
+            case "reconcile_terminal": {
+              alreadyTerminal = true;
+              if (admission.settleDshStatuses.length > 0) {
+                await transaction.unsafe(
+                  `UPDATE chisabot_dsh_runs SET status='settled',updated_at=now()
+                   WHERE thread_id=$1 AND run_id=$2
+                     AND status IN (SELECT jsonb_array_elements_text($3::text::jsonb))`,
+                  [
+                    threadId,
+                    entry.runId,
+                    JSON.stringify(admission.settleDshStatuses),
+                  ],
+                );
+              }
+              await transaction.unsafe(
+                "UPDATE chisabot_local_threads SET run_id = NULL, lock_expires_at = NULL WHERE id = $1 AND run_id = $2",
+                [threadId, entry.runId],
+              );
+              return;
+            }
+            case "reopen": {
+              stopIntent = admission.stopIntent;
+              if (admission.ensureDshStopRequested) {
+                await transaction.unsafe(
+                  "UPDATE chisabot_dsh_runs SET stop_requested=true,updated_at=now() WHERE thread_id=$1 AND run_id=$2 AND NOT stop_requested",
+                  [threadId, entry.runId],
+                );
+              }
+              await transaction.unsafe(
+                "UPDATE chisabot_local_runs SET status='running',finished_at=NULL WHERE thread_id=$1 AND run_id=$2",
+                [threadId, entry.runId],
+              );
+              break;
+            }
+            default:
+              assertNever(admission, "execute.recoverAdmission");
+          }
+        } else if (inserted.length === 0 && request.capacityReserved) {
           await transaction.unsafe(
             "UPDATE chisabot_local_runs SET status='running',finished_at=NULL WHERE thread_id=$1 AND run_id=$2",
             [threadId, entry.runId],
           );
+        }
         if (request.execution)
           await transaction.unsafe(
             "UPDATE chisabot_local_runs SET execution=coalesce(execution,$3::text::jsonb) WHERE thread_id=$1 AND run_id=$2",
             [threadId, entry.runId, JSON.stringify(request.execution)],
           );
       });
+      if (alreadyTerminal) {
+        return;
+      }
       started = true;
       if (request.recover) {
         // The old API process may have persisted an opening but died before its closing event.
@@ -3278,12 +3387,6 @@ class PostgresAgentRunner implements ConversationRunner {
             entry.runId,
           )
         : undefined;
-      const recoveringDurableRun = Boolean(
-        recoveringRun &&
-          ["admitting", "observing", "projecting"].includes(
-            recoveringRun.status,
-          ),
-      );
       let stored = row.messages;
       if (resume) {
         if (
@@ -3337,28 +3440,35 @@ class PostgresAgentRunner implements ConversationRunner {
               } as Message)
             : message,
         );
-      } else if (
-        !freshUser &&
-        !serverContinuation &&
-        !recoveringDurableRun &&
-        (await this.inbox.isPaused(threadId))
-      ) {
-        // A background completion is useful data, not authority to resume a stopped turn.
-        for (const message of incoming) {
-          if (message.role !== "user" || storedIds.has(message.id)) continue;
-          await this.inbox.enqueue({
-            threadId,
-            ownerUserId: row.owner_user_id,
-            message,
-            kind: isWorkerResult(message) ? "worker_result" : "message",
-          });
+      } else {
+        const pauseGate = decideInboxPauseGate({
+          inboxPaused: await this.inbox.isPaused(threadId),
+          hasExplicitResume: false,
+          hasFreshUserMessage: freshUser,
+          isServerContinuation: Boolean(serverContinuation),
+          stopIntent,
+          recoveringDshStatus: normalizeDshJournalStatus(recoveringRun?.status),
+        });
+        if (pauseGate.kind === "reject_paused") {
+          // A background completion is useful data, not authority to resume a stopped turn.
+          for (const message of incoming) {
+            if (message.role !== "user" || storedIds.has(message.id)) continue;
+            await this.inbox.enqueue({
+              threadId,
+              ownerUserId: row.owner_user_id,
+              message,
+              kind: isWorkerResult(message) ? "worker_result" : "message",
+            });
+          }
+          throw new LocalConversationError(
+            "保留的消息已暂停，请主动发送新消息或点击“发送这条”。",
+            409,
+          );
         }
-        throw new LocalConversationError(
-          "保留的消息已暂停，请主动发送新消息或点击“发送这条”。",
-          409,
-        );
+        if (pauseGate.unpauseInbox) {
+          await this.inbox.startExplicitTurn(threadId);
+        }
       }
-      if (freshUser) await this.inbox.startExplicitTurn(threadId);
       const priorIds = new Set(
         recoveringRun?.input.messages.map((message) => message.id),
       );
@@ -3401,9 +3511,12 @@ class PostgresAgentRunner implements ConversationRunner {
           .map((message) => message.id),
       );
       // Paused supplements stay held; only newly queued messages can enter this turn.
-      const early = await this.inbox.claim(threadId, entry.runId, {
-        isolateWorkerResult: true,
-      });
+      const early =
+        readStopIntent() === "recover_stop"
+          ? []
+          : await this.inbox.claim(threadId, entry.runId, {
+              isolateWorkerResult: true,
+            });
       const execution = [...prepared.execution];
       for (const claimed of early) {
         const existingIdx = execution.findIndex(
@@ -3471,7 +3584,7 @@ class PostgresAgentRunner implements ConversationRunner {
           void createDshRunJournal(this.store.database)
             .stop(threadId, entry.runId)
             .catch(() => undefined);
-          if (!("acknowledgesStop" in agent && agent.acknowledgesStop === true))
+          if (!agentAcknowledgesStop(agent))
             void entry.agent.detachActiveRun().catch(() => undefined);
           return;
         }
@@ -3582,18 +3695,23 @@ class PostgresAgentRunner implements ConversationRunner {
           })();
           // CB-104: Stop must end the turn in ~2 s even when the runtime (the agent loop, a tool) is slow to
           // honour the abort. After a short grace the run is detached and closed as stopped.
-          const acknowledgesStop = () =>
-            "acknowledgesStop" in agent && agent.acknowledgesStop === true;
-          const forced = acknowledgesStop()
+          // CoreRoutedAgent 异步解析内层内核；宽限期到期与定时回调中均动态检查协议能力，避免误 detach 持久化内核。
+          const forced = agentAcknowledgesStop(agent)
             ? await segmentWork.then(() => false)
-            : await Promise.race([
-                segmentWork.then(() => false),
-                afterStopGrace(
-                  entry.abort.signal,
-                  STOP_GRACE_MS,
-                  acknowledgesStop,
-                ),
-              ]);
+            : await (async () => {
+                const hitGrace = await Promise.race([
+                  segmentWork.then(() => false),
+                  afterStopGrace(entry.abort.signal, STOP_GRACE_MS, () =>
+                    agentAcknowledgesStop(agent),
+                  ),
+                ]);
+                if (!hitGrace) return false;
+                if (agentAcknowledgesStop(agent)) {
+                  await segmentWork;
+                  return false;
+                }
+                return true;
+              })();
           if (forced) {
             segmentWork.catch(() => {});
             void Promise.resolve(agent.detachActiveRun()).catch(() => {});
@@ -3651,6 +3769,7 @@ class PostgresAgentRunner implements ConversationRunner {
           await durableWrites;
         }
         if (
+          readStopIntent() === "recover_stop" ||
           persistenceError ||
           failed ||
           entry.stopped ||
@@ -3706,7 +3825,17 @@ class PostgresAgentRunner implements ConversationRunner {
       await flushPendingDelta();
       await durableWrites;
       if (persistenceError) throw persistenceError;
-      await finalize();
+      try {
+        await finalize();
+      } catch (writeError) {
+        persistenceError = writeError;
+        projection = {
+          kind: "uncommitted",
+          reason: "persistence_error",
+          error: writeError,
+        };
+        throw writeError;
+      }
     } catch (error) {
       failed = true;
       segmenting = false;
@@ -3716,17 +3845,37 @@ class PostgresAgentRunner implements ConversationRunner {
       }
       await flushPendingDelta();
       await durableWrites;
-      if (started && !persistenceError) {
+      const settlement = readExecutionSettlement(agent);
+      const transientRecoveryFailure =
+        Boolean(request.recover) &&
+        !runStarted &&
+        !terminal &&
+        settlement.kind === "persistent_kernel" &&
+        settlement.kernel === "dsh" &&
+        !settlement.settled;
+      if (transientRecoveryFailure) {
+        projection = { kind: "uncommitted", reason: "not_prepared" };
+        streamError = publicError(error);
+      } else if (started && !persistenceError) {
         try {
           await finalize(publicErrorMessage(error, "Local agent run failed"));
         } catch (writeError) {
           persistenceError = writeError;
+          projection = {
+            kind: "uncommitted",
+            reason: "persistence_error",
+            error: writeError,
+          };
         }
+      } else if (persistenceError) {
+        projection = {
+          kind: "uncommitted",
+          reason: "persistence_error",
+          error: persistenceError,
+        };
       }
       if (!started || persistenceError) {
-        const failure = publicError(persistenceError ?? error);
-        entry.stream.error(failure);
-        entry.live.error(failure);
+        streamError = publicError(persistenceError ?? error);
       }
     } finally {
       entry.markInputReady();
@@ -3736,18 +3885,57 @@ class PostgresAgentRunner implements ConversationRunner {
       if (heartbeat) clearInterval(heartbeat);
       if (started) {
         try {
-          await this.store.database.$client.unsafe(
-            "UPDATE chisabot_local_runs SET status = $3, finished_at = now() WHERE thread_id = $1 AND run_id = $2",
-            [
-              threadId,
-              entry.runId,
-              entry.stopped ? "stopped" : failed ? "error" : "finished",
-            ],
+          const effectiveStopIntent: StopIntent = entry.stopped
+            ? "user_stop"
+            : readStopIntent();
+          const effectiveProjection: ProjectionCommitState = persistenceError
+            ? {
+                kind: "uncommitted",
+                reason: "persistence_error",
+                error: persistenceError,
+              }
+            : projection;
+          const settlementInput = {
+            stopIntent: effectiveStopIntent,
+            projection: effectiveProjection,
+            executionFailed: failed,
+            settlement: readExecutionSettlement(agent),
+          } as const;
+          const plan = assertSettlementInvariant(
+            settlementInput,
+            decideFinalSettlement(settlementInput),
+            { threadId, runId: entry.runId },
+            {
+              mode:
+                process.env.NODE_ENV === "production" ? "fail_closed" : "throw",
+              onViolation: (payload) => {
+                console.error(JSON.stringify(payload));
+              },
+            },
           );
-          const callIds =
-            !entry.stopped && !failed && !persistenceError
-              ? this.pendingFrontend(entry, input.tools)
-              : [];
+          finalSettlementPlan = plan;
+          // 单事务原子收敛 chisabot_local_runs -> chisabot_dsh_runs（严格单调锁序）：
+          // 投影未提交时强制落 local_runs='error' 且绝不结算 DSH（若已请求 Stop 则持久化 stop_requested=true）。
+          await this.store.database.$client.begin(async (tx) => {
+            await tx.unsafe(
+              "UPDATE chisabot_local_runs SET status = $3, finished_at = now() WHERE thread_id = $1 AND run_id = $2",
+              [threadId, entry.runId, plan.localRunStatus],
+            );
+            if (plan.settleDshJournal) {
+              await tx.unsafe(
+                "UPDATE chisabot_dsh_runs SET status='settled',updated_at=now() WHERE thread_id=$1 AND run_id=$2 AND status IN ('admitting','observing','projecting')",
+                [threadId, entry.runId],
+              );
+            } else if (plan.markDshStopRequested) {
+              await tx.unsafe(
+                "UPDATE chisabot_dsh_runs SET stop_requested=true,updated_at=now() WHERE thread_id=$1 AND run_id=$2 AND status IN ('admitting','observing','projecting') AND NOT stop_requested",
+                [threadId, entry.runId],
+              );
+            }
+          });
+          const callIds = plan.allowFrontendRelay
+            ? this.pendingFrontend(entry, input.tools)
+            : [];
           if (callIds.length) {
             const relay: FrontendRelay = {
               runId: entry.runId,
@@ -3764,11 +3952,7 @@ class PostgresAgentRunner implements ConversationRunner {
             this.frontend.set(threadId, relay);
           } else {
             for (const runId of entry.inboxRunIds)
-              await this.inbox.settle(
-                threadId,
-                runId,
-                entry.stopped ? "stopped" : failed ? "owed" : "answered",
-              );
+              await this.inbox.settle(threadId, runId, plan.inboxOutcome);
           }
           await this.client.releaseThreadLease({
             threadId,
@@ -3777,13 +3961,8 @@ class PostgresAgentRunner implements ConversationRunner {
           await createConversationCommands(this.store.database).status(
             threadId,
             entry.runId,
-            entry.stopped ? "stopped" : failed ? "failed" : "settled",
+            plan.commandStatus,
           );
-          if ("executionSettled" in agent && agent.executionSettled === true)
-            await this.store.database.$client.unsafe(
-              "UPDATE chisabot_dsh_runs SET status='settled',updated_at=now() WHERE thread_id=$1 AND run_id=$2 AND status IN ('admitting','observing','projecting')",
-              [threadId, entry.runId],
-            );
           await this.store.database.$client.unsafe(
             `UPDATE chisabot_conversation_commands c SET status=CASE WHEN i.status='answered' THEN 'settled' ELSE 'stopped' END,updated_at=now()
             FROM chisabot_thread_inbox i WHERE c.thread_id=$1 AND c.command_id=i.id AND i.thread_id=c.thread_id AND i.run_id=$2 AND i.status IN ('answered','paused')`,
@@ -3797,26 +3976,41 @@ class PostgresAgentRunner implements ConversationRunner {
               this.clearFrontend(threadId);
             for (const runId of entry.inboxRunIds)
               await this.inbox.settle(threadId, runId, "stopped");
-            await this.store.database.$client.unsafe(
-              "UPDATE chisabot_local_runs SET status = 'stopped', finished_at = now() WHERE thread_id = $1 AND run_id = $2",
-              [threadId, entry.runId],
-            );
+            if (plan.allowLateStopLocalOverride) {
+              await this.store.database.$client.unsafe(
+                "UPDATE chisabot_local_runs SET status = 'stopped', finished_at = now() WHERE thread_id = $1 AND run_id = $2",
+                [threadId, entry.runId],
+              );
+            } else {
+              await this.store.database.$client.unsafe(
+                "UPDATE chisabot_dsh_runs SET stop_requested=true,updated_at=now() WHERE thread_id=$1 AND run_id=$2 AND status IN ('admitting','observing','projecting') AND NOT stop_requested",
+                [threadId, entry.runId],
+              );
+            }
           }
         } catch (error) {
-          entry.stream.error(error);
-          entry.live.error(error);
+          streamError ??= error;
         }
       }
       if (this.active.get(threadId) === entry) this.active.delete(threadId);
-      if (started && !entry.stopped && !failed && !persistenceError) {
+      if (
+        started &&
+        !entry.stopped &&
+        finalSettlementPlan?.fireOnRunCommitted === true
+      ) {
         try {
           this.onRunCommitted?.({ threadId, runId: entry.runId });
         } catch {
           /* post-commit listener must never disrupt run completion */
         }
       }
-      entry.stream.complete();
-      entry.live.complete();
+      if (streamError !== undefined) {
+        entry.stream.error(streamError);
+        entry.live.error(streamError);
+      } else {
+        entry.stream.complete();
+        entry.live.complete();
+      }
     }
   }
 
@@ -4297,11 +4491,7 @@ class PostgresAgentRunner implements ConversationRunner {
     entry.agent.abortRun();
     await this.inbox.pause(threadId);
     // Persistent kernels confirm their own termination. Keep the observer/lease until that fact.
-    if (
-      "acknowledgesStop" in entry.agent &&
-      entry.agent.acknowledgesStop === true
-    )
-      return true;
+    if (agentAcknowledgesStop(entry.agent)) return true;
     // A runtime that ignores the abort must not hold the Stop request open (CB-104).
     const detached = Promise.resolve(entry.agent.detachActiveRun()).catch(
       () => {},
@@ -4453,10 +4643,35 @@ export async function createLocalConversations(
   const client = new LocalConversationClient(store);
   const inbox = new ThreadInbox(database);
   await inbox.ensure();
+  try {
+    const journal = createDshRunJournal(database);
+    const healed = await journal.reconcileCorruptedCompletedRuns();
+    if (healed.repaired > 0) {
+      console.log(
+        JSON.stringify({
+          type: "dsh-corrupted-completed-runs-repaired",
+          ...healed,
+        }),
+      );
+    }
+    const reconciled = await journal.reconcileSettled();
+    if (reconciled.settled > 0) {
+      console.log(
+        JSON.stringify({
+          type: "dsh-settled-runs-reconciled",
+          ...reconciled,
+        }),
+      );
+    }
+  } catch (error) {
+    console.warn(
+      "reconciling settled/corrupted DSH runs on start failed",
+      publicErrorMessage(error),
+    );
+  }
   if (readReleaseLocksOnStart()) {
     try {
       const dshJournal = createDshRunJournal(database);
-      await dshJournal.reconcile();
       const retained = await dshJournal.pending();
       const owed = await inbox.releaseInterrupted(
         retained.map((run) => run.thread_id),

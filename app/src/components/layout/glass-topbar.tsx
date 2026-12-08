@@ -1,4 +1,5 @@
 import {
+  IconDots,
   IconLayoutSidebarRightExpand,
   IconMenu2,
   IconSearch,
@@ -25,11 +26,12 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { useExternalConnection } from "@/hooks";
+import { useDocumentEvent, useExternalConnection } from "@/hooks";
 import { currentUserQueryOptions } from "@/lib/auth/queries";
 import {
   canCompact,
   desktopWindow,
+  triggerCompactToggle,
   triggerMaximizeToggle,
   useDesktopWindow,
 } from "@/lib/desktop-window";
@@ -47,9 +49,11 @@ import { presenceRef } from "@/lib/presence-flag";
 import { PROTO_PREVIEW } from "@/lib/proto-preview";
 import { requestSidebarSearchFocus } from "@/lib/sidebar-search";
 import { cn } from "@/lib/utils";
-import { WindowControls } from "./window-controls";
+import { COMPACT_KEYS, WindowControls } from "./window-controls";
 
 export { WindowControls };
+
+export const PORTRAIT_MORE_MENU_ID = "chisabot-portrait-more-menu";
 
 export function initialsOf(
   name: string | null | undefined,
@@ -107,7 +111,11 @@ export type ShellScope = "app" | "settings" | "admin";
  * 顶栏右上角 PC 窗口按钮订阅层：把 `useDesktopWindow()` 下沉到这层，
  * 切换小窗/最大化只重渲这 4 个按钮，避免整条 GlassTopBar（品牌字、WorkingCrewStrip 等）陪跑重渲。
  */
-const TopBarWindowControls = memo(function TopBarWindowControls() {
+const TopBarWindowControls = memo(function TopBarWindowControls({
+  portraitMinimal = false,
+}: {
+  portraitMinimal?: boolean;
+}) {
   const desktop = useDesktopWindow();
   if (!desktop) return null;
   return (
@@ -115,7 +123,286 @@ const TopBarWindowControls = memo(function TopBarWindowControls() {
       bridge={desktop.bridge}
       compact={desktop.compact}
       maximized={desktop.maximized}
+      portraitMinimal={portraitMinimal}
     />
+  );
+});
+
+/**
+ * 竖屏方案 B 右侧 `⋯` 玻璃收纳菜单（PC 桌面端 Windows / Linux / macOS）：
+ * 收纳「搜索伙伴与会话」「打开/关闭实时工作台」「切回宽屏窗口」「最大化 / 还原（非 macOS）」，
+ * 待审批且工作台未开时在按钮右上角亮琥珀提醒点；支持点击外部、选完自动关闭与 Esc 关闭并还焦点。
+ */
+const PortraitMoreMenu = memo(function PortraitMoreMenu({
+  scope,
+}: {
+  scope: ShellScope;
+}) {
+  const desktop = useDesktopWindow();
+  const sidebar = useOptionalSidebar();
+  const navigate = useNavigate();
+  const wide = useWideForRail();
+  const railOpen = usePanelRailOpen();
+  const sheetOpen = usePanelSheetOpen();
+  const pending = usePendingActionCount();
+  const [open, setOpen] = useState(false);
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+
+  useDocumentEvent(
+    "pointerdown",
+    open
+      ? (event) => {
+          const target = event.target as Node | null;
+          if (target && wrapRef.current?.contains(target)) return;
+          setOpen(false);
+        }
+      : null,
+  );
+
+  useDocumentEvent(
+    "keydown",
+    open
+      ? (event) => {
+          if (event.key !== "Escape") return;
+          event.stopPropagation();
+          setOpen(false);
+          triggerRef.current?.focus({ preventScroll: true });
+        }
+      : null,
+  );
+
+  if (!desktop) return null;
+  const { bridge, compact, maximized } = desktop;
+  const isMac = bridge.platform === "darwin";
+  const workbenchActive = wide ? railOpen : sheetOpen;
+  const showCompactAction = canCompact(bridge);
+  const showMaximizeAction = !isMac;
+  const hasWindowActions = showCompactAction || showMaximizeAction;
+  const showPendingDot = scope === "app" && !workbenchActive && pending > 0;
+  const searchKbd = isMac ? "⌘K" : "Ctrl+K";
+  const compactKbd = isMac ? "⌘⇧M" : "Ctrl+⇧+M";
+
+  const handleSearch = () => {
+    setOpen(false);
+    if (scope !== "app") {
+      requestSidebarSearchFocus();
+      void navigate({ to: "/" });
+      return;
+    }
+    sidebar?.setOpenMobile(true);
+    requestSidebarSearchFocus();
+  };
+
+  const handleToggleWorkbench = () => {
+    setOpen(false);
+    if (wide) {
+      togglePanelRail();
+    } else if (sheetOpen) {
+      setPanelSheetOpen(false);
+    } else {
+      openPanelSheet("user");
+    }
+  };
+
+  const handleToggleCompact = () => {
+    setOpen(false);
+    triggerCompactToggle(bridge);
+  };
+
+  const handleToggleMaximize = () => {
+    setOpen(false);
+    triggerMaximizeToggle(bridge);
+  };
+
+  return (
+    <div className="portrait-more-wrap" data-portrait-more="" ref={wrapRef}>
+      <button
+        aria-controls={PORTRAIT_MORE_MENU_ID}
+        aria-expanded={open}
+        aria-haspopup="menu"
+        aria-label={"更多窗口与工作台操作"}
+        className={cn("ico-btn portrait-more-btn", open && "is-active")}
+        data-testid="portrait-more-toggle"
+        onClick={(event) => {
+          event.stopPropagation();
+          setOpen((prev) => !prev);
+        }}
+        ref={triggerRef}
+        title={"搜索 / 工作台 / 切回宽屏"}
+        type="button"
+      >
+        <IconDots aria-hidden className="size-4" stroke={2} />
+        {showPendingDot ? (
+          <span
+            aria-hidden
+            className="topbar-rail-dot"
+            data-testid="portrait-more-pending-dot"
+          />
+        ) : null}
+      </button>
+
+      {open ? (
+        <div
+          aria-label={"窗口与工作台快捷菜单"}
+          className="portrait-more-popover lg-surface"
+          data-surface="elevated"
+          data-testid="portrait-more-menu"
+          id={PORTRAIT_MORE_MENU_ID}
+          role="menu"
+        >
+          <button
+            className="portrait-more-item"
+            data-testid="portrait-more-search"
+            onClick={handleSearch}
+            role="menuitem"
+            type="button"
+          >
+            <span className="portrait-more-item-left">
+              <IconSearch aria-hidden className="size-3.5 shrink-0" stroke={1.85} />
+              <span>{"搜索伙伴与会话"}</span>
+            </span>
+            <span className="portrait-more-kbd">{searchKbd}</span>
+          </button>
+
+          {scope === "app" ? (
+            <button
+              className="portrait-more-item"
+              data-testid="portrait-more-workbench"
+              onClick={handleToggleWorkbench}
+              role="menuitem"
+              type="button"
+            >
+              <span className="portrait-more-item-left">
+                <svg
+                  aria-hidden
+                  className="shrink-0"
+                  fill="none"
+                  height="14"
+                  stroke="currentColor"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth="1.35"
+                  viewBox="0 0 14 14"
+                  width="14"
+                >
+                  <rect height="9.5" rx="1.8" width="10.5" x="1.75" y="2.25" />
+                  <path d="M8.75 2.5v9" />
+                </svg>
+                <span>{workbenchActive ? "关闭工作台" : "打开实时工作台"}</span>
+              </span>
+              {showPendingDot ? (
+                <span
+                  className="dyn-badge portrait-more-badge"
+                  data-testid="portrait-more-pending-badge"
+                >
+                  {pending}
+                </span>
+              ) : null}
+            </button>
+          ) : null}
+
+          {hasWindowActions ? (
+            <hr aria-hidden className="portrait-more-sep" />
+          ) : null}
+
+          {showCompactAction ? (
+            <button
+              className="portrait-more-item"
+              data-testid="portrait-more-compact"
+              onClick={handleToggleCompact}
+              role="menuitem"
+              title={`${compact ? "切回宽屏窗口" : "小窗模式"}（${COMPACT_KEYS}）`}
+              type="button"
+            >
+              <span className="portrait-more-item-left">
+                {compact ? (
+                  <svg
+                    aria-hidden
+                    className="shrink-0"
+                    fill="none"
+                    height="14"
+                    stroke="currentColor"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth="1.35"
+                    viewBox="0 0 14 14"
+                    width="14"
+                  >
+                    <rect height="8" rx="1.6" width="11" x="1.5" y="2" />
+                    <path d="M4.5 12h5" />
+                  </svg>
+                ) : (
+                  <svg
+                    aria-hidden
+                    className="shrink-0"
+                    fill="none"
+                    height="14"
+                    stroke="currentColor"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth="1.35"
+                    viewBox="0 0 14 14"
+                    width="14"
+                  >
+                    <rect height="10.5" rx="1.6" width="7" x="3.5" y="1.75" />
+                    <path d="M6 10h2" />
+                  </svg>
+                )}
+                <span>{compact ? "切回宽屏窗口" : "小窗模式"}</span>
+              </span>
+              <span className="portrait-more-kbd">{compactKbd}</span>
+            </button>
+          ) : null}
+
+          {showMaximizeAction ? (
+            <button
+              className="portrait-more-item"
+              data-testid="portrait-more-maximize"
+              onClick={handleToggleMaximize}
+              role="menuitem"
+              type="button"
+            >
+              <span className="portrait-more-item-left">
+                {maximized ? (
+                  <svg
+                    aria-hidden
+                    className="shrink-0"
+                    fill="none"
+                    height="14"
+                    stroke="currentColor"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth="1.35"
+                    viewBox="0 0 14 14"
+                    width="14"
+                  >
+                    <rect height="7.8" rx="1.4" width="7.8" x="2" y="4.2" />
+                    <path d="M4.6 2h5.6c1 0 1.8.8 1.8 1.8v5.6" />
+                  </svg>
+                ) : (
+                  <svg
+                    aria-hidden
+                    className="shrink-0"
+                    fill="none"
+                    height="14"
+                    stroke="currentColor"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth="1.35"
+                    viewBox="0 0 14 14"
+                    width="14"
+                  >
+                    <rect height="9.5" rx="1.8" width="9.5" x="2.25" y="2.25" />
+                  </svg>
+                )}
+                <span>{maximized ? "还原窗口" : "最大化 / 还原"}</span>
+              </span>
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
   );
 });
 
@@ -231,22 +518,26 @@ export function GlassTopBar({ scope = "app" }: { scope?: ShellScope }) {
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: 容器只代理指针 / 右键 / 双击事件，键盘入口在内部的链接和按钮上
     <header
-      className="glass-topbar a-topbar"
+      className={cn("glass-topbar a-topbar", mobile && "is-portrait-overlay")}
       ref={presenceRef("has-topbar")}
-      data-portrait={mobile ? "true" : undefined}
       data-scope={scope}
       // 左栏收起 / PC 标题按钮个数直接写在顶栏上，CSS 不用挂在整个外壳上的 :has()（流式输出时会触发整页样式重算）。
       data-sidebar={sidebar && !mobile ? sidebar.state : undefined}
       data-winctrls={
         bridge
-          ? // macOS 的关闭 / 最小化 / 最大化是系统红绿灯（左上），这里只剩「小窗模式」一个按钮。
-            bridge.platform === "darwin"
-            ? canCompact(bridge)
-              ? 1
-              : 0
-            : canCompact(bridge)
-              ? 4
-              : 3
+          ? mobile
+            ? // 竖屏方案 B：macOS 原生红绿灯在左上角（0）；Windows/Linux 右侧仅留「最小化 + 关闭」（2），其余收入 ⋯ 菜单。
+              bridge.platform === "darwin"
+              ? 0
+              : 2
+            : // 宽屏：macOS 只剩「小窗模式」一个按钮，Windows/Linux 保留 4/3 键。
+              bridge.platform === "darwin"
+              ? canCompact(bridge)
+                ? 1
+                : 0
+              : canCompact(bridge)
+                ? 4
+                : 3
           : undefined
       }
       // PC 无边框窗口：空白处双击 = 最大化 / 还原（拖动由 -webkit-app-region 交给系统）。
@@ -255,7 +546,7 @@ export function GlassTopBar({ scope = "app" }: { scope?: ShellScope }) {
           ? (event) => {
               if (
                 (event.target as HTMLElement).closest(
-                  "a,button,input,label,[role=menu]",
+                  "a,button,input,label,[role=menu],[role=menuitem],[data-portrait-more]",
                 )
               )
                 return;
@@ -265,25 +556,31 @@ export function GlassTopBar({ scope = "app" }: { scope?: ShellScope }) {
       }
     >
       {mobile ? (
-        <div
-          className="a-top-mobile-bar"
-          data-testid="portrait-integrated-controls"
-        >
+        <div className="a-top-mobile-bar">
           <div className="glass-topbar-start">
             <button
               aria-label={`打开${drawerLabel}`}
-              className="hk-circle hk-top-ico"
+              className="ico-btn portrait-menu-btn"
+              data-testid="mobile-drawer-toggle"
               onClick={() => sidebar?.setOpenMobile(true)}
               type="button"
             >
-              <IconMenu2 className="hk-circle-ico" />
+              <IconMenu2 aria-hidden className="portrait-menu-ico" stroke={1.8} />
               <MobileDrawerPendingDot />
             </button>
-            <MobileSearchButton scope={scope} />
           </div>
           <div className="glass-topbar-end">
-            {scope === "app" ? <TopBarWorkbenchToggle /> : null}
-            {bridge ? <TopBarWindowControls /> : null}
+            {bridge ? (
+              <>
+                <PortraitMoreMenu scope={scope} />
+                <TopBarWindowControls portraitMinimal />
+              </>
+            ) : (
+              <>
+                <MobileSearchButton scope={scope} />
+                {scope === "app" ? <TopBarWorkbenchToggle /> : null}
+              </>
+            )}
           </div>
         </div>
       ) : (
@@ -324,17 +621,20 @@ export function GlassTopBar({ scope = "app" }: { scope?: ShellScope }) {
 /** 手机顶栏左上角 `☰` 抽屉按钮上的待处理红点：仅在手机模式挂载，避免桌面端多出一份轮询订阅。 */
 function MobileDrawerPendingDot() {
   const pending = usePendingActionCount();
-  return pending > 0 ? <span aria-hidden className="glass-avatar-dot" /> : null;
+  return pending > 0 ? (
+    <span aria-hidden className="portrait-pending-dot" />
+  ) : null;
 }
 
-/** 手机顶栏右边的搜索按钮：打开左栏抽屉，聚焦抽屉顶部的搜索框（设置 / 管理里先回聊天）。 */
+/** 竖屏（无桌面窗控）右边的搜索按钮：打开左栏抽屉，聚焦抽屉顶部的搜索框（设置 / 管理里先回聊天）。 */
 function MobileSearchButton({ scope }: { scope: ShellScope }) {
   const sidebar = useOptionalSidebar();
   const navigate = useNavigate();
   return (
     <button
       aria-label={"搜索会话"}
-      className="hk-circle hk-top-ico"
+      className="ico-btn portrait-search-btn"
+      data-testid="mobile-search-toggle"
       onClick={() => {
         if (scope !== "app") {
           requestSidebarSearchFocus();
@@ -346,7 +646,7 @@ function MobileSearchButton({ scope }: { scope: ShellScope }) {
       }}
       type="button"
     >
-      <IconSearch className="hk-circle-ico" />
+      <IconSearch aria-hidden className="size-4" stroke={1.85} />
     </button>
   );
 }

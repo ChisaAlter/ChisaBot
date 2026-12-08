@@ -1,4 +1,5 @@
 import { sql } from "drizzle-orm";
+import { configureBotLifecycle } from "../agents/lifecycle";
 import { createBotReset } from "../agents/lifecycle-reset";
 import { createAgentProfileStore } from "../agents/profile-store";
 import { createRuntimeAgentLoader } from "../agents/runtime-agents";
@@ -34,13 +35,13 @@ import { createLocalConversations } from "../local-conversations";
 import { createPeopleStore } from "../people/store";
 import type { PluginStore } from "../plugins/store";
 import { createPgQuotaStorage, createQuotaService } from "../quotas/service";
+import { loadTenantPackage, synchronizeTenantPackage } from "../tenant-package";
 import {
-  loadTenantPackage,
-  synchronizeTenantPackage,
-} from "../tenant-package";
+  type HermeticReplayHandle,
+  startHermeticReplayModelServer,
+} from "../testing/hermetic-replay-model";
 import { createUserInstructionsStore } from "../user-instructions";
 import { createWorkflowStore } from "../workflows/store";
-import { configureBotLifecycle } from "../agents/lifecycle";
 import type { ChisaBotServerHost } from "./host";
 
 /** Initializes database, identity, core stores, channel event hub, and tenant package. */
@@ -96,7 +97,8 @@ export async function bootCoreFoundation(deps: {
   );
 
   const foregroundRegistry = createForegroundRegistry({
-    hasUserLiveConnection: (userId) => channelEvents.connectionCount(userId) > 0,
+    hasUserLiveConnection: (userId) =>
+      channelEvents.connectionCount(userId) > 0,
   });
   const channelEvents = createChannelEventHub({
     onConnection: (userId, deviceId) =>
@@ -233,8 +235,22 @@ export async function bootCoreFoundation(deps: {
     ) ||
       `http://127.0.0.1:${config.port}/api/internal/dsh-tools`);
 
+  const hermeticReplay: HermeticReplayHandle | undefined = config.hermeticReplay
+    ?.enabled
+    ? await startHermeticReplayModelServer({
+        gate: {
+          environment: config.environment,
+          bindHost: config.bindHost,
+          databaseUrl: config.databaseUrl,
+          singleUser: config.singleUser,
+          hasAuth: config.auth !== undefined,
+        },
+      })
+    : undefined;
+
   return {
     dshGatewayUrl,
+    hermeticReplay,
     desktopLocalAllowedOrigins,
     database,
     notificationDriver,

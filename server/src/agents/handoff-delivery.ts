@@ -18,6 +18,7 @@ import {
   type ExecutionClass,
   executionDeadline,
 } from "../conversations/capacity";
+import { agentAcknowledgesStop } from "../conversations/dsh-settlement-kernel";
 import { withModelConnectionScope } from "../model-connection-context";
 import type { HandoffDelivery } from "./handoff-runner";
 import { guardBotTurn } from "./lifecycle";
@@ -410,7 +411,7 @@ export function createHandoffDelivery(options: {
                   ? "and never reached its model"
                   : `after ${seen.count} events, the last ${seen.last}`
               }`,
-            "acknowledgesStop" in agent && agent.acknowledgesStop === true,
+            () => agentAcknowledgesStop(agent),
           );
           /*
            * Only once the run is on record, and only when it said something: a conversation lifted to
@@ -537,7 +538,7 @@ function settled(
   stop: () => Promise<unknown>,
   /** Written when the deadline passes, so it can say how far the run had got by then. */
   timedOut: () => string,
-  awaitsExecutionStop: boolean,
+  awaitsExecutionStop: () => boolean,
 ): Promise<void> {
   return new Promise((resolve, reject) => {
     let failure: Error | undefined;
@@ -559,7 +560,7 @@ function settled(
       cancellation = reason;
       void stop().then(
         () => {
-          if (!awaitsExecutionStop) finish(() => reject(reason));
+          if (!awaitsExecutionStop()) finish(() => reject(reason));
         },
         (error) => finish(() => reject(error)),
       );

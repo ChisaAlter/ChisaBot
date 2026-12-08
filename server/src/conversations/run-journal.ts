@@ -1,6 +1,11 @@
 import type { RunAgentInput } from "@ag-ui/client";
 import type { AuditInitiator } from "../audit";
 import type { Database } from "../db/client";
+import { CORRUPTED_RECOVERY_EDITED_ERROR_MESSAGE } from "./dsh-settlement-kernel";
+
+export { CORRUPTED_RECOVERY_EDITED_ERROR_MESSAGE };
+
+type SqlExecutor = Pick<Database["$client"], "unsafe">;
 
 export type DshRunRecord = {
   thread_id: string;
@@ -86,30 +91,210 @@ export function createDshRunJournal(database: Database) {
         [threadId, runId, status],
       );
     },
-    async reconcile() {
-      // A crash (or transient failure) after canonical persistence in chisabot_local_runs and
-      // chisabot_local_events can leave chisabot_dsh_runs at 'projecting'. Settle that
-      // bookkeeping directly instead of re-entering DshRuntimeAgent recovery on a finished run.
-      const [tables] = await sql.unsafe<{ runs: boolean; events: boolean }[]>(
-        `SELECT to_regclass('public.chisabot_local_runs') IS NOT NULL AS runs,
-                to_regclass('public.chisabot_local_events') IS NOT NULL AS events`,
-      );
-      if (!tables?.runs || !tables?.events) return;
-      await sql.unsafe(
-        `UPDATE chisabot_dsh_runs d SET status='settled',updated_at=now()
-         FROM chisabot_local_runs r
-         WHERE d.status='projecting'
-           AND r.thread_id=d.thread_id AND r.run_id=d.run_id
-           AND r.status IN ('finished','stopped','error')
-           AND EXISTS(SELECT 1 FROM chisabot_local_events e
-             WHERE e.thread_id=d.thread_id AND e.run_id=d.run_id
-               AND e.event->>'type' IN ('RUN_FINISHED','RUN_ERROR'))`,
-      );
-    },
     async pending() {
       return sql.unsafe<DshRunRecord[]>(
         "SELECT * FROM chisabot_dsh_runs WHERE status IN ('admitting','observing','projecting') ORDER BY created_at",
       );
+    },
+    /**
+     * 恢复前幂等对账：若 `chisabot_local_runs` 已终态为 `finished` 且事件表已有非 `interrupt` 的
+     * `RUN_FINISHED`，说明 canonical 投影已落库完成，直接把滞留的 DSH 日志行结算为 `settled`，
+     * 避免被恢复扫盘重新拉起。
+     */
+    async reconcileSettled(): Promise<{ settled: number }> {
+      const [tables] = await sql.unsafe<
+        { dsh_runs: boolean; runs: boolean; events: boolean }[]
+      >(
+        `SELECT
+          to_regclass('public.chisabot_dsh_runs') IS NOT NULL AS dsh_runs,
+          to_regclass('public.chisabot_local_runs') IS NOT NULL AS runs,
+          to_regclass('public.chisabot_local_events') IS NOT NULL AS events`,
+      );
+      if (!tables?.dsh_runs || !tables?.runs || !tables?.events) {
+        return { settled: 0 };
+      }
+      const rows = await sql.unsafe<{ run_id: string }[]>(
+        `UPDATE chisabot_dsh_runs d
+         SET status = 'settled', updated_at = now()
+         WHERE d.status IN ('admitting','observing','projecting')
+           AND EXISTS (
+             SELECT 1 FROM chisabot_local_runs r
+             WHERE r.thread_id = d.thread_id
+               AND r.run_id = d.run_id
+               AND r.status = 'finished'
+           )
+           AND EXISTS (
+             SELECT 1 FROM chisabot_local_events e
+             WHERE e.thread_id = d.thread_id
+               AND e.run_id = d.run_id
+               AND e.event->>'type' = 'RUN_FINISHED'
+               AND coalesce(e.event->'outcome'->>'type', '') <> 'interrupt'
+           )
+         RETURNING d.run_id`,
+      );
+      return { settled: rows.length };
+    },
+    /**
+     * 存量已污染回合幂等自愈：
+     * 仅命中同时满足「同一 (thread_id, run_id) 已落库非 interrupt 的 RUN_FINISHED（序号 S1）」
+     * 且「存在 sequence > S1 的伪造 DSH_RUNTIME_ERROR：这段对话已被编辑，旧版本的执行不能写入当前对话。」的记录。
+     * 真实编辑/截断路径（truncateThread）会删除被截断 run 的事件与运行行且运行中禁止截断，因此零误伤。
+     */
+    async reconcileCorruptedCompletedRuns(): Promise<{
+      repaired: number;
+      removedEvents: number;
+      restoredBindings: number;
+    }> {
+      const [tables] = await sql.unsafe<
+        {
+          dsh_runs: boolean;
+          events: boolean;
+          runs: boolean;
+          threads: boolean;
+          commands: boolean;
+          core_bindings: boolean;
+        }[]
+      >(
+        `SELECT
+          to_regclass('public.chisabot_dsh_runs') IS NOT NULL AS dsh_runs,
+          to_regclass('public.chisabot_local_events') IS NOT NULL AS events,
+          to_regclass('public.chisabot_local_runs') IS NOT NULL AS runs,
+          to_regclass('public.chisabot_local_threads') IS NOT NULL AS threads,
+          to_regclass('public.chisabot_conversation_commands') IS NOT NULL AS commands,
+          to_regclass('public.chisabot_run_core_bindings') IS NOT NULL AS core_bindings`,
+      );
+      if (!tables?.events || !tables?.runs) {
+        return { repaired: 0, removedEvents: 0, restoredBindings: 0 };
+      }
+      const runTx = async (tx: SqlExecutor) => {
+        const targets = await tx.unsafe<
+          { thread_id: string; run_id: string; finished_seq: string }[]
+        >(
+          `SELECT
+             f.thread_id,
+             f.run_id,
+             min(f.sequence)::text AS finished_seq
+           FROM chisabot_local_events f
+           WHERE f.event->>'type' = 'RUN_FINISHED'
+             AND coalesce(f.event->'outcome'->>'type', '') <> 'interrupt'
+             AND EXISTS (
+               SELECT 1
+               FROM chisabot_local_events e
+               WHERE e.thread_id = f.thread_id
+                 AND e.run_id = f.run_id
+                 AND e.sequence > f.sequence
+                 AND e.event->>'type' = 'RUN_ERROR'
+                 AND e.event->>'code' = 'DSH_RUNTIME_ERROR'
+                 AND e.event->>'message' = $1
+             )
+           GROUP BY f.thread_id, f.run_id
+           ORDER BY f.thread_id, f.run_id`,
+          [CORRUPTED_RECOVERY_EDITED_ERROR_MESSAGE],
+        );
+        if (!targets.length) {
+          return { repaired: 0, removedEvents: 0, restoredBindings: 0 };
+        }
+        let repaired = 0;
+        let removedEvents = 0;
+        let restoredBindings = 0;
+        for (const target of targets) {
+          if (tables.threads) {
+            // 严格遵守全局锁序：先锁 chisabot_local_threads，再动子表，避免与 truncate/ledger 形成 AB-BA 死锁。
+            const [lockedThread] = await tx.unsafe<{ run_id: string | null }[]>(
+              "SELECT run_id FROM chisabot_local_threads WHERE id = $1 FOR UPDATE",
+              [target.thread_id],
+            );
+            if (lockedThread?.run_id === target.run_id) {
+              continue;
+            }
+          }
+          const deleted = await tx.unsafe<{ sequence: string }[]>(
+            `DELETE FROM chisabot_local_events
+             WHERE thread_id = $1
+               AND run_id = $2
+               AND sequence > $3::bigint
+               AND event->>'type' = 'RUN_ERROR'
+               AND event->>'code' = 'DSH_RUNTIME_ERROR'
+               AND event->>'message' = $4
+             RETURNING sequence::text AS sequence`,
+            [
+              target.thread_id,
+              target.run_id,
+              target.finished_seq,
+              CORRUPTED_RECOVERY_EDITED_ERROR_MESSAGE,
+            ],
+          );
+          if (!deleted.length) {
+            continue;
+          }
+          repaired += 1;
+          removedEvents += deleted.length;
+          await tx.unsafe(
+            `UPDATE chisabot_local_runs
+             SET status = 'finished'
+             WHERE thread_id = $1 AND run_id = $2 AND status = 'error'`,
+            [target.thread_id, target.run_id],
+          );
+          if (tables.dsh_runs) {
+            await tx.unsafe(
+              `UPDATE chisabot_dsh_runs
+               SET status = 'settled', updated_at = now()
+               WHERE thread_id = $1
+                 AND run_id = $2
+                 AND status IN ('interrupted', 'projecting', 'admitting', 'observing')`,
+              [target.thread_id, target.run_id],
+            );
+          }
+          if (tables.commands) {
+            await tx.unsafe(
+              `UPDATE chisabot_conversation_commands
+               SET status = 'settled', updated_at = now()
+               WHERE thread_id = $1 AND run_id = $2 AND status = 'failed'`,
+              [target.thread_id, target.run_id],
+            );
+          }
+          if (tables.core_bindings) {
+            const restored = await tx.unsafe<{ run_id: string }[]>(
+              `UPDATE chisabot_run_core_bindings
+               SET state = 'completed', failure_code = NULL, updated_at = now()
+               WHERE thread_id = $1
+                 AND run_id = $2
+                 AND canonical_target = 'native:dsh'
+                 AND state = 'failed'
+                 AND failure_code = 'core_dsh_unavailable'
+               RETURNING run_id`,
+              [target.thread_id, target.run_id],
+            );
+            restoredBindings += restored.length;
+          }
+          if (tables.threads) {
+            await tx.unsafe(
+              `UPDATE chisabot_local_threads
+               SET snapshot_sequence = (
+                 SELECT coalesce(max(sequence), 0)
+                 FROM chisabot_local_events
+                 WHERE thread_id = $1
+               )
+               WHERE id = $1
+                 AND snapshot_sequence > (
+                   SELECT coalesce(max(sequence), 0)
+                   FROM chisabot_local_events
+                   WHERE thread_id = $1
+                 )`,
+              [target.thread_id],
+            );
+          }
+        }
+        return {
+          repaired,
+          removedEvents,
+          restoredBindings,
+        };
+      };
+      if (typeof sql.begin === "function") {
+        return sql.begin((tx) => runTx(tx));
+      }
+      return runTx(sql);
     },
     async stop(threadId: string, runId?: string) {
       const rows = await sql.unsafe(
