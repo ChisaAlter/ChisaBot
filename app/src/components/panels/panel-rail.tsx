@@ -75,7 +75,6 @@ import {
   readStoredPreference,
   writeStoredPreference,
 } from "@/lib/preference-storage";
-import { usePresenceFlag } from "@/lib/presence-flag";
 import { cn } from "@/lib/utils";
 import { useLivePanels } from "./live-panels-query";
 import {
@@ -292,9 +291,7 @@ export function PanelRail({ className }: { className?: string }) {
     },
     [],
   );
-  // 方案 A v6：窄窗口与小窗均由顶栏唯一工作台钮（◨）开合抽屉，不再挂右边缘突出 .rail-tab 把手，
-  // 也不再对消息列与输入框施加 body[data-has-narrow-rail] 右偏挤压，保持严格居中对称。
-  usePresenceFlag("has-narrow-rail", "body", false);
+  // 窄窗口与小窗均由顶栏唯一工作台钮（◨）开合抽屉，不再挂右边缘把手或推偏消息列。
   // 谁打开的抽屉：关掉后把焦点还给它。右边缘把手打开时它自己已被卸载，这里会是 null，回落到把手。
   const sheetOpener = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {

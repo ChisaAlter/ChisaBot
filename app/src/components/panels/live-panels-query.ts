@@ -130,7 +130,8 @@ export function useLivePanels(
       if (!pollActive) return false;
       const items = query.state.data;
       if (running) return 2500;
-      return items?.some((p) => p.status === "building" || p.refreshing)
+      return Array.isArray(items) &&
+        items.some((p) => p.status === "building" || p.refreshing)
         ? 3000
         : 30_000;
     },

@@ -41,9 +41,10 @@ export function workflowLibraryQueryOptions(options?: { poll?: boolean }) {
         query.state.status === "error" ||
         (query.state.data === undefined && query.state.errorUpdateCount > 0);
       if (failed) return 5_000;
-      return query.state.data?.runs.some((run) =>
-        ACTIVE_RUN_STATUSES.includes(run.status),
-      )
+      return Array.isArray(query.state.data?.runs) &&
+        query.state.data.runs.some((run) =>
+          ACTIVE_RUN_STATUSES.includes(run.status),
+        )
         ? 3_000
         : false;
     },

@@ -111,11 +111,7 @@ import {
   ConversationProvider,
   replyAfterToolCall,
 } from "@/lib/conversations/conversation";
-import {
-  frontendToolProgressAt,
-  frontendToolsRunning,
-  reportFrontendResultsFinished,
-} from "@/lib/conversations/frontend-tool-activity";
+import { reportFrontendResultsFinished } from "@/lib/conversations/frontend-tool-activity";
 import {
   hideHeldSupplements,
   useStopRequest,
@@ -1728,7 +1724,6 @@ export function ChannelChat({
       const lastProgressAt = () =>
         Math.max(
           runProgressAt.current,
-          frontendToolProgressAt(),
           openToolCallPending(agentRef.current?.messages ?? target.messages)
             ? runProgressAt.current + OPEN_TOOL_CALL_CREDIT_MS
             : 0,
@@ -2906,7 +2901,6 @@ export function ChannelChat({
         Math.max(
           runProgressAt.current,
           target.lastActivityTimestamp(),
-          frontendToolProgressAt(),
           openToolCallPending(agentRef.current?.messages ?? target.messages)
             ? runProgressAt.current + OPEN_TOOL_CALL_CREDIT_MS
             : 0,
@@ -3151,10 +3145,6 @@ export function ChannelChat({
       const startedAt = Date.now();
       const probeOnce = async () => {
         if (signal.aborted || probing) return;
-        if (frontendToolsRunning() > 0) {
-          unanswered = 0;
-          return;
-        }
         const now = Date.now();
         const latestActivity = Math.max(
           startedAt,
