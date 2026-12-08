@@ -258,3 +258,318 @@ describe("formal: conversation turn lease / stop / recovery", () => {
     );
   });
 });
+
+type DshJournalPhase =
+  | "none"
+  | "observing"
+  | "projecting"
+  | "settled"
+  | "interrupted";
+type CanonicalRunPhase = "none" | "running" | "finished" | "stopped" | "error";
+type CorePinPhase =
+  | "admitted"
+  | "running"
+  | "stopping"
+  | "completed"
+  | "cancelled";
+
+type DshSettlementState = {
+  journal: DshJournalPhase;
+  canonical: CanonicalRunPhase;
+  hasTerminalEvent: boolean;
+  corePin: CorePinPhase;
+  stopRequested: boolean;
+  bindingRevision: number;
+  truncationFloor: number;
+  activeBindingValid: boolean;
+  observerActive: boolean;
+  innerExecutionSettled: boolean;
+  falseEditErrorViolation: boolean;
+  staleWriteAfterEditViolation: boolean;
+};
+
+const initialDshSettlementState = (): DshSettlementState => ({
+  journal: "none",
+  canonical: "none",
+  hasTerminalEvent: false,
+  corePin: "admitted",
+  stopRequested: false,
+  bindingRevision: 0,
+  truncationFloor: 1,
+  activeBindingValid: false,
+  observerActive: false,
+  innerExecutionSettled: false,
+  falseEditErrorViolation: false,
+  staleWriteAfterEditViolation: false,
+});
+
+function isDshBindingEdited(s: Readonly<DshSettlementState>): boolean {
+  return s.bindingRevision < s.truncationFloor || !s.activeBindingValid;
+}
+
+function canReconcileProjecting(s: Readonly<DshSettlementState>): boolean {
+  return (
+    s.journal === "projecting" &&
+    (s.canonical === "finished" ||
+      s.canonical === "stopped" ||
+      s.canonical === "error") &&
+    s.hasTerminalEvent
+  );
+}
+
+const dshSettlementModel: StateModel<DshSettlementState> = {
+  name: "dsh-journal-settlement-reconciliation-and-edit-conflict",
+  initial: initialDshSettlementState,
+  canonicalize: (s) =>
+    [
+      s.journal,
+      s.canonical,
+      s.hasTerminalEvent ? 1 : 0,
+      s.corePin,
+      s.stopRequested ? 1 : 0,
+      s.bindingRevision,
+      s.truncationFloor,
+      s.activeBindingValid ? 1 : 0,
+      s.observerActive ? 1 : 0,
+      s.innerExecutionSettled ? 1 : 0,
+      s.falseEditErrorViolation ? 1 : 0,
+      s.staleWriteAfterEditViolation ? 1 : 0,
+    ].join("|"),
+  isTerminal: (s) =>
+    !s.observerActive &&
+    (s.journal === "settled" ||
+      (isDshBindingEdited(s) && s.journal === "interrupted")),
+  transitions: [
+    {
+      name: "start_dsh_run",
+      guard: (s) => s.journal === "none",
+      apply: (s) => ({
+        ...s,
+        journal: "observing",
+        canonical: "running",
+        corePin: "running",
+        bindingRevision: s.truncationFloor,
+        activeBindingValid: true,
+        observerActive: true,
+        innerExecutionSettled: false,
+      }),
+    },
+    {
+      name: "request_stop_active",
+      guard: (s) =>
+        s.observerActive &&
+        !s.stopRequested &&
+        (s.journal === "observing" || s.journal === "projecting"),
+      apply: (s) => ({
+        ...s,
+        stopRequested: true,
+        corePin: s.corePin === "running" ? "stopping" : s.corePin,
+      }),
+    },
+    {
+      name: "dsh_finish_to_projecting",
+      guard: (s) => s.observerActive && s.journal === "observing",
+      apply: (s) => ({
+        ...s,
+        journal: "projecting",
+        innerExecutionSettled: true,
+      }),
+    },
+    {
+      name: "commit_canonical_and_settle",
+      guard: (s) =>
+        s.observerActive &&
+        s.journal === "projecting" &&
+        s.innerExecutionSettled &&
+        !isDshBindingEdited(s),
+      apply: (s) => ({
+        ...s,
+        canonical: s.stopRequested ? "stopped" : "finished",
+        hasTerminalEvent: true,
+        journal: "settled",
+        corePin: s.stopRequested ? "cancelled" : s.corePin,
+        observerActive: false,
+      }),
+    },
+    {
+      name: "crash_after_canonical_commit_before_dsh_settle",
+      guard: (s) =>
+        s.observerActive &&
+        s.journal === "projecting" &&
+        s.innerExecutionSettled &&
+        !s.stopRequested &&
+        !isDshBindingEdited(s),
+      apply: (s) => ({
+        ...s,
+        canonical: "finished",
+        hasTerminalEvent: true,
+        journal: "projecting",
+        observerActive: false,
+      }),
+    },
+    {
+      name: "transient_disconnect_during_observing",
+      guard: (s) => s.observerActive && s.journal === "observing",
+      apply: (s) => ({
+        ...s,
+        // Unsettled disconnect writes canonical error + RUN_ERROR, leaves journal 'observing',
+        // and keeps corePin non-terminal ('stopping' when aborted, otherwise 'running').
+        canonical: "error",
+        hasTerminalEvent: true,
+        corePin: s.stopRequested ? "stopping" : s.corePin,
+        observerActive: false,
+        innerExecutionSettled: false,
+      }),
+    },
+    {
+      name: "crash_before_canonical_commit_projecting",
+      guard: (s) =>
+        s.observerActive && s.journal === "projecting" && !s.stopRequested,
+      apply: (s) => ({
+        ...s,
+        observerActive: false,
+      }),
+    },
+    {
+      name: "promote_core_pin_on_commit",
+      guard: (s) =>
+        s.canonical === "finished" &&
+        s.hasTerminalEvent &&
+        s.corePin === "running" &&
+        !isDshBindingEdited(s),
+      apply: (s) => ({
+        ...s,
+        corePin: "completed",
+      }),
+    },
+    {
+      name: "user_edit_truncate",
+      guard: (s) =>
+        s.truncationFloor === 1 && s.journal !== "none" && !s.observerActive,
+      apply: (s) => ({
+        ...s,
+        truncationFloor: 2,
+        activeBindingValid: false,
+        journal:
+          s.journal === "observing" || s.journal === "projecting"
+            ? "interrupted"
+            : s.journal,
+      }),
+    },
+    {
+      name: "recovery_sweep_reconcile_or_reattach",
+      guard: (s) =>
+        !s.observerActive &&
+        (s.journal === "observing" || s.journal === "projecting"),
+      apply: (s) => {
+        // Step 1: journal.reconcile() settles ONLY already-committed 'projecting' runs.
+        // An unsettled 'observing' run with canonical === 'error' + terminal event MUST NOT settle here.
+        if (canReconcileProjecting(s)) {
+          return { ...s, journal: "settled" };
+        }
+        // Step 2: DshRuntimeAgent recovery guard checks real binding revision/active state & runPin state.
+        const bindingEdited = isDshBindingEdited(s);
+        if (bindingEdited) {
+          return { ...s, journal: "interrupted" };
+        }
+        if (s.corePin === "completed" || s.corePin === "cancelled") {
+          // Would falsely throw "这段对话已被编辑，旧版本的执行不能写入当前对话。"
+          return {
+            ...s,
+            journal: "interrupted",
+            falseEditErrorViolation: true,
+          };
+        }
+        return {
+          ...s,
+          observerActive: true,
+          canonical: "running",
+          journal: "projecting",
+          innerExecutionSettled: true,
+        };
+      },
+    },
+    {
+      name: "stale_recovery_probe_after_edit",
+      guard: (s) =>
+        s.truncationFloor > 1 &&
+        !s.observerActive &&
+        (s.journal === "interrupted" || s.journal === "settled"),
+      apply: (s) => {
+        // Evaluate the real revision/active-binding guard for both interrupted and settled-then-edited runs.
+        const guardRejects =
+          s.bindingRevision < s.truncationFloor || !s.activeBindingValid;
+        return {
+          ...s,
+          staleWriteAfterEditViolation:
+            s.staleWriteAfterEditViolation || !guardRejects,
+        };
+      },
+    },
+  ],
+  invariants: [
+    {
+      name: "no_false_edit_error_after_commit_or_stop_disconnect",
+      check: (s) =>
+        !s.falseEditErrorViolation ||
+        "未编辑的 DSH 回合（含崩溃窗口或断线中停止恢复）被误判为对话已编辑",
+    },
+    {
+      name: "no_stale_write_after_edit",
+      check: (s) =>
+        !s.staleWriteAfterEditViolation || "已编辑对话未通过 revision/binding 守卫拦截旧版本恢复写入",
+    },
+    {
+      name: "settled_implies_execution_settled_and_terminal_commit",
+      check: (s) =>
+        s.journal !== "settled" ||
+        (s.innerExecutionSettled &&
+          (s.canonical === "finished" ||
+            s.canonical === "stopped" ||
+            s.canonical === "error") &&
+          s.hasTerminalEvent) ||
+        "未完成执行或未完成 canonical 提交的 DSH 回合被误标为 settled",
+    },
+  ],
+};
+
+describe("formal: DSH journal settlement, reconciliation & edit-conflict safety", () => {
+  test("BFS exhaustive verification proves zero false edit-conflict errors, stop-disconnect recovery, crash-window convergence & strict edit rejection", () => {
+    const result = assertModelHolds(dshSettlementModel, { maxStates: 10_000 });
+    expect(result.ok).toBe(true);
+    expect(result.exploredStates).toBeGreaterThanOrEqual(25);
+    expect(result.deadTransitions).toEqual([]);
+    expect(
+      result.firedTransitions.transient_disconnect_during_observing,
+    ).toBeGreaterThan(0);
+    expect(result.firedTransitions.request_stop_active).toBeGreaterThan(0);
+    expect(
+      result.firedTransitions.stale_recovery_probe_after_edit,
+    ).toBeGreaterThan(0);
+  });
+
+  test("fast-check random traces preserve settlement and edit-conflict invariants", () => {
+    const transitions = dshSettlementModel.transitions;
+    fc.assert(
+      fc.property(
+        fc.array(fc.integer({ min: 0, max: transitions.length - 1 }), {
+          minLength: 5,
+          maxLength: 50,
+        }),
+        (picks) => {
+          let state = initialDshSettlementState();
+          for (const pick of picks) {
+            const t = transitions[pick];
+            if (!t?.guard(state)) continue;
+            state = t.apply(state);
+            for (const inv of dshSettlementModel.invariants) {
+              expect(inv.check(state)).toBe(true);
+            }
+          }
+        },
+      ),
+      { numRuns: 200 },
+    );
+  });
+});
+

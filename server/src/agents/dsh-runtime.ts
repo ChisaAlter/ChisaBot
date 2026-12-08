@@ -442,19 +442,28 @@ export class DshRuntimeAgent extends AbstractAgent {
         const truncationFloor =
           (await this.configuration.binding.revisionFor?.(input.threadId)) ?? 1;
         let revision = truncationFloor;
-        if (coreLedger && !recovered) {
-          const priorCanonical = priorCanonicalMessages(input.messages);
+        const continuingSegment = Boolean(
+          previousRun && !recovered && previousRun.status === "projecting",
+        );
+        const reusedRun =
+          recovered ?? (continuingSegment ? previousRun : undefined);
+        const resolveLedgerFingerprint = () => {
           const promptHash = createHash("sha256")
             .update(this.configuration.prompt(this.configuration.tools))
             .digest("hex");
-          ledgerConfigFingerprint =
+          return (
             this.configuration.coreConfigFingerprint ??
             computeCoreConfigFingerprint({
               canonicalTarget: "native:dsh",
               model: this.configuration.connection.model,
               baseUrl: this.configuration.connection.baseUrl,
               systemPromptSha256: promptHash,
-            });
+            })
+          );
+        };
+        if (coreLedger && !reusedRun) {
+          const priorCanonical = priorCanonicalMessages(input.messages);
+          ledgerConfigFingerprint = resolveLedgerFingerprint();
           const prepared = await coreLedger.prepareSessionForTurn({
             threadId: input.threadId,
             ownerUserId: scope.actorId,
@@ -475,22 +484,22 @@ export class DshRuntimeAgent extends AbstractAgent {
               revision = existingBinding.revision + 1;
             }
           }
-        } else if (recovered) {
-          revision = recovered.binding_revision;
+        } else if (reusedRun) {
+          revision = reusedRun.binding_revision;
         }
         activeDshRevision = revision;
-        if (recovered) {
-          // 分别校验截断水位、当前活跃绑定（session/revision）与核心绑定状态：
+        if (reusedRun) {
+          // 分别校验截断水位、当前活跃绑定（session/revision）与核心绑定状态（恢复与同回合续段共用）：
           // 合法的跨核心切回（如 dsh → 外部 → dsh 分配 revision 2）在未截断时 active binding 仍匹配，
           // 绝不因 binding_revision > truncationFloor 被误判为对话编辑。
           const activeBinding = await this.configuration.binding.bindings
             .get(input.threadId)
             .catch(() => null);
           let editedOrSuperseded =
-            recovered.binding_revision < truncationFloor ||
+            reusedRun.binding_revision < truncationFloor ||
             !activeBinding ||
-            activeBinding.sessionId !== recovered.session_id ||
-            activeBinding.revision !== recovered.binding_revision;
+            activeBinding.sessionId !== reusedRun.session_id ||
+            activeBinding.revision !== reusedRun.binding_revision;
           if (!editedOrSuperseded && coreLedger && coreStore) {
             const [currentTruncations, threadSession, runPin] =
               await Promise.all([
@@ -521,8 +530,22 @@ export class DshRuntimeAgent extends AbstractAgent {
             ) {
               editedOrSuperseded = true;
             }
+            if (
+              !editedOrSuperseded &&
+              threadSession &&
+              threadSession.status === "in_flight" &&
+              threadSession.claimedByRunId === input.runId &&
+              threadSession.claimedByAttempt === coreAttempt
+            ) {
+              ledgerClaimed = true;
+              ledgerConfigFingerprint = threadSession.configFingerprint;
+            }
+          } else if (!editedOrSuperseded && coreLedger && continuingSegment) {
+            ledgerConfigFingerprint = resolveLedgerFingerprint();
+            ledgerClaimed = true;
           }
           if (editedOrSuperseded) {
+            this.executionSettled = true;
             await this.configuration.binding.journal?.status(
               input.threadId,
               input.runId,
@@ -1456,28 +1479,40 @@ export class DshRuntimeAgent extends AbstractAgent {
                 .catch(() => {});
             }
           }
-          if (coreLedger && ledgerClaimed && ledgerActorId && ledgerBotId) {
-            await coreLedger
-              .abortRunSession({
-                threadId: input.threadId,
-                ownerUserId: ledgerActorId,
-                botId: ledgerBotId,
-                canonicalTarget: "native:dsh",
+          if (this.executionSettled) {
+            if (coreLedger && ledgerClaimed && ledgerActorId && ledgerBotId) {
+              await coreLedger
+                .abortRunSession({
+                  threadId: input.threadId,
+                  ownerUserId: ledgerActorId,
+                  botId: ledgerBotId,
+                  canonicalTarget: "native:dsh",
+                  runId: input.runId,
+                  attempt: coreAttempt,
+                })
+                .catch(() => {});
+            }
+            await coreStore
+              ?.transitionRunState({
                 runId: input.runId,
                 attempt: coreAttempt,
+                fromStates: ["admitted", "running", "awaiting_input", "stopping"],
+                nextState: active.abort.signal.aborted ? "cancelled" : "failed",
+                failureCode: active.abort.signal.aborted
+                  ? "core_cancelled"
+                  : "core_dsh_unavailable",
+              })
+              .catch(() => {});
+          } else if (active.abort.signal.aborted) {
+            await coreStore
+              ?.transitionRunState({
+                runId: input.runId,
+                attempt: coreAttempt,
+                fromStates: ["admitted", "running", "awaiting_input"],
+                nextState: "stopping",
               })
               .catch(() => {});
           }
-          await coreStore
-            ?.transitionRunState({
-              runId: input.runId,
-              attempt: coreAttempt,
-              nextState: active.abort.signal.aborted ? "cancelled" : "failed",
-              failureCode: active.abort.signal.aborted
-                ? "core_cancelled"
-                : "core_dsh_unavailable",
-            })
-            .catch(() => {});
           emit({
             type: EventType.RUN_ERROR,
             code: "DSH_RUNTIME_ERROR",

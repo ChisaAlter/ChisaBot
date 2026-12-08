@@ -49,6 +49,7 @@ export async function recoverConversations(options: {
   }): Promise<AbstractAgent>;
 }) {
   const { backend } = options;
+  await options.journal?.reconcile?.();
   await backend.commands.reconcile();
   const pending = options.journal ? await options.journal.pending() : [];
   const occupied = new Set(pending.map((record) => record.thread_id));

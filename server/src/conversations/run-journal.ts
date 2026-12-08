@@ -86,6 +86,26 @@ export function createDshRunJournal(database: Database) {
         [threadId, runId, status],
       );
     },
+    async reconcile() {
+      // A crash (or transient failure) after canonical persistence in chisabot_local_runs and
+      // chisabot_local_events can leave chisabot_dsh_runs at 'projecting'. Settle that
+      // bookkeeping directly instead of re-entering DshRuntimeAgent recovery on a finished run.
+      const [tables] = await sql.unsafe<{ runs: boolean; events: boolean }[]>(
+        `SELECT to_regclass('public.chisabot_local_runs') IS NOT NULL AS runs,
+                to_regclass('public.chisabot_local_events') IS NOT NULL AS events`,
+      );
+      if (!tables?.runs || !tables?.events) return;
+      await sql.unsafe(
+        `UPDATE chisabot_dsh_runs d SET status='settled',updated_at=now()
+         FROM chisabot_local_runs r
+         WHERE d.status='projecting'
+           AND r.thread_id=d.thread_id AND r.run_id=d.run_id
+           AND r.status IN ('finished','stopped','error')
+           AND EXISTS(SELECT 1 FROM chisabot_local_events e
+             WHERE e.thread_id=d.thread_id AND e.run_id=d.run_id
+               AND e.event->>'type' IN ('RUN_FINISHED','RUN_ERROR'))`,
+      );
+    },
     async pending() {
       return sql.unsafe<DshRunRecord[]>(
         "SELECT * FROM chisabot_dsh_runs WHERE status IN ('admitting','observing','projecting') ORDER BY created_at",
