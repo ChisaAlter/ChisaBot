@@ -13,7 +13,6 @@ const fsp = require("node:fs/promises");
 const path = require("node:path");
 const {
   killTree,
-  escapeWinCmdCommand,
   quoteWinCmdToken,
   spawnCommand,
 } = require("../lib/process-utils");
