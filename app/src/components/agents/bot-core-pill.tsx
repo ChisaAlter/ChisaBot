@@ -11,17 +11,6 @@ import { Link } from "@tanstack/react-router";
 import { memo, useMemo, useRef, useState } from "react";
 import { DriverIcon } from "@/components/agent-providers/driver-icon";
 import {
-  type BotCoreAdmissionHandle,
-  beginBotCoreAdmission,
-  getBotCoreSaveSeq,
-  resolveCoreWorkspaceAuthorization,
-  stashSeedBotCoreAdmission,
-  takeSeedBotCoreAdmission,
-  trackBotCoreSave,
-  useBotCoreSaving,
-  waitForBotCoreSave,
-} from "@/components/agents/bot-core-selector";
-import {
   resolveSubagentTargets,
   subagentHealthBadge,
 } from "@/components/agents/bot-subagents-section";
@@ -29,6 +18,10 @@ import { StatusPill } from "@/components/settings/settings-primitives";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
 import { useExternalConnection } from "@/hooks";
+import {
+  trackBotCoreSave,
+  useBotCoreSaving,
+} from "@/lib/agent-core/core-admission";
 import {
   authorizeDefaultWorkspaceMutationOptions,
   saveBotCoreMutationOptions,
@@ -39,8 +32,11 @@ import {
   coreReadinessTone,
   installAgentCoreSync,
   shortCoreEngineName,
-  type UnifiedEngineCatalogItem,
 } from "@/lib/agent-core/queries";
+import {
+  hostLabelOf,
+  resolveCoreWorkspaceAuthorization,
+} from "@/lib/agent-core/selectors";
 import { agentQueryOptions } from "@/lib/agents/queries";
 import { type AuthenticatedUser, authKeys } from "@/lib/auth/keys";
 import { objectConnectionKey } from "@/lib/connection-key";
@@ -49,23 +45,6 @@ import {
   SERVER_ENVIRONMENT_ID,
 } from "@/lib/local-agents";
 import { cn } from "@/lib/utils";
-
-export type { BotCoreAdmissionHandle };
-export {
-  beginBotCoreAdmission,
-  getBotCoreSaveSeq,
-  stashSeedBotCoreAdmission,
-  takeSeedBotCoreAdmission,
-  useBotCoreSaving,
-  waitForBotCoreSave,
-};
-
-function hostLabelOf(opt: UnifiedEngineCatalogItem): string {
-  if (opt.environmentName) return opt.environmentName;
-  if (opt.driver === "dsh") return "本机运行时";
-  if (opt.driver === "classic" || opt.driver === "builtin") return "始终可用";
-  return "未绑定环境";
-}
 
 /**
  * 聊天输入框工具栏内的 Bot 核心引擎快切胶囊与磨砂弹层（对齐 visual-spec.md §2.3）。

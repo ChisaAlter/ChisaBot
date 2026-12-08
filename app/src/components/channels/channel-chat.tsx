@@ -1,14 +1,14 @@
 import type { Message } from "@ag-ui/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { BotCorePill } from "@/components/agents/bot-core-pill";
 import {
   type BotCoreAdmissionHandle,
-  BotCorePill,
   beginBotCoreAdmission,
   takeSeedBotCoreAdmission,
   useBotCoreSaving,
   waitForBotCoreSave,
-} from "@/components/agents/bot-core-pill";
+} from "@/lib/agent-core/core-admission";
 import { ContextMeter } from "@/components/agents/context-meter";
 import { ModelPicker } from "@/components/agents/model-picker";
 import { PendingQuestion } from "@/components/approvals/pending-question";

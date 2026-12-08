@@ -13,14 +13,14 @@ import {
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { RegisterBotChat } from "@/components/agents/bot-chat-actions";
+import { BotCorePill } from "@/components/agents/bot-core-pill";
 import {
-  BotCorePill,
   beginBotCoreAdmission,
   stashSeedBotCoreAdmission,
   takeSeedBotCoreAdmission,
   useBotCoreSaving,
   waitForBotCoreSave,
-} from "@/components/agents/bot-core-pill";
+} from "@/lib/agent-core/core-admission";
 import { LandingRedirect } from "@/components/agents/landing-redirect";
 import { ModelPicker } from "@/components/agents/model-picker";
 import { ChannelAvatar } from "@/components/channels/avatar";

@@ -3,14 +3,17 @@ import { agentKeys } from "@/lib/agents/queries";
 import { client } from "@/lib/client";
 import {
   type AgentEnvironmentSummary,
+  localAgentKeys,
+} from "@/lib/local-agents/keys";
+import { invalidateAgentProviderQueries } from "@/lib/local-agents/providers-mutations";
+import {
   authorizeDefaultEnvironmentWorkspace,
   type DefaultWorkspaceAuthorizationResult,
   type DeviceAgentPatch,
+  type DeviceAgentState,
   type EnvironmentSettingsState,
-  invalidateAgentProviderQueries,
-  localAgentKeys,
   saveEnvironmentSettings,
-} from "@/lib/local-agents";
+} from "@/lib/local-agents/providers-queries";
 import type { DeviceAgentSettings } from "../../../../shared/local-agents";
 import {
   agentCoreKeys,
@@ -114,6 +117,10 @@ function applyAuthoritativeEnvironmentSettings(
         tasks: prev?.tasks ?? [],
       };
     },
+  );
+  queryClient.setQueryData<DeviceAgentState>(
+    localAgentKeys.device(envId),
+    (prev) => (prev ? { ...prev, settings } : prev),
   );
   queryClient.setQueryData<AgentEnvironmentSummary[]>(
     localAgentKeys.environments(),
@@ -288,6 +295,7 @@ export function authorizeDefaultWorkspaceMutationOptions(
         [
           agentCoreKeys.all,
           localAgentKeys.environmentSettings(envId),
+          localAgentKeys.device(envId),
           localAgentKeys.environments(),
         ],
         () => authorizeDefaultEnvironmentWorkspace(envId),
@@ -325,6 +333,7 @@ export function saveEnvironmentSettingsMutationOptions(
         [
           agentCoreKeys.all,
           localAgentKeys.environmentSettings(input.envId),
+          localAgentKeys.device(input.envId),
           localAgentKeys.environments(),
         ],
         () => saveEnvironmentSettings(input.envId, input.patch),

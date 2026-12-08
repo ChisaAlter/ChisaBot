@@ -18,13 +18,15 @@
 
 import { toast } from "@/components/ui/toast";
 import type { PanelLayout } from "@/lib/panels/panel-layout";
+import { DRAFT_TTL_MS, type DraftFileSubmission } from "./draft-constants";
 import type { ComposerQuotePayload } from "./quote-event";
+
+export { DRAFT_TTL_MS, type DraftFileSubmission };
 
 export const UI_MEMORY_KEY = "chisabot-ui-memory:v1";
 
 const DAY = 24 * 60 * 60 * 1000;
 export const BOT_TTL_MS = 30 * DAY;
-export const DRAFT_TTL_MS = 7 * DAY;
 export const SCROLL_TTL_MS = DAY;
 export const WORK_TTL_MS = 30 * DAY;
 const MAX_BOTS = 60;
@@ -341,7 +343,6 @@ export function markDraftRejected(
  */
 const SEND_LANDED_EVENT = "chisabot-send-landed";
 const DRAFT_FILES_ACCEPTED = "chisabot-draft-files-accepted";
-export type DraftFileSubmission = { threadId: string; commandId?: string };
 const draftFileSubmissions = new Set<
   (ids: readonly string[], submission: DraftFileSubmission) => Promise<void>
 >();
