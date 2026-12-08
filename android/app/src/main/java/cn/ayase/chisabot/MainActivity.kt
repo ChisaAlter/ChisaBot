@@ -173,8 +173,6 @@ class MainActivity : ComponentActivity() {
                     Screen.Login -> LoginScreen(vm, this@MainActivity)
                     Screen.Bots -> if (BuildConfig.NSH_ENABLED) Box(Modifier.fillMaxSize()) else WebScreen(vm, "/", "ChisaBot")
                     Screen.Settings -> WebScreen(vm, "/settings", "设置")
-                    is Screen.Chat -> WebScreen(vm, "/channel/new?agent=${s.bot.id}", s.bot.name)
-                    is Screen.Panels -> WebScreen(vm, "/channel/new?agent=${s.bot.id}", s.bot.name)
                     is Screen.Web -> WebScreen(vm, s.path, s.title)
                 }
             }
