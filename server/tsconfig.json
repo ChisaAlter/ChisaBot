@@ -25,9 +25,6 @@
   // not with a sibling. Named individually the way `app/tsconfig.json` names the two `shared` files
   // it reaches for.
   //
-  // `tests` is NOT here yet, and that is a known gap rather than a decision: the suite has never been
-  // type-checked and turning it on surfaces a few hundred years of accumulated `any`. It is what let
-  // a test pass an options object where a connection string belongs and hear nothing back. Its own
-  // change, because it is a sweep and not a fix.
-  "include": ["src", "scripts", "../scripts/composio-smoke.ts"]
+  // `tests` is included so rebuilt formal & contract test suites stay under strict typecheck.
+  "include": ["src", "scripts", "tests", "../scripts/composio-smoke.ts"]
 }
