@@ -4,37 +4,83 @@
 
 <h1 align="center">ChisaBot</h1>
 
-<p align="center"><b>中文、自托管、可配置模型的 AI 助手平台。</b><br>网页 · Windows / macOS PC 客户端 · Android 客户端。</p>
+<p align="center"><b>中文自托管 AI 伙伴工作台</b><br>以 Bot 联系人式持续对话组织日常协作、工具审批、本地智能体与云端浏览器执行。<br>支持 Web · Windows / macOS 桌面端 · Android 客户端。</p>
 
-> 当前仓库正处于项目级架构清理与文档重建阶段，完整架构与部署文档将在业务重构收口后统一发布。
+---
 
-## 快速开发
+## 文档导航
 
-依赖：Bun 1.3.14、Node.js >= 24.9、PostgreSQL（pgvector）。
+| 文档 | 内容范围 |
+| --- | --- |
+| [docs/architecture.md](docs/architecture.md) | 清理后的项目级分层架构：Web 前端、服务端核心、DSH 插件、桌面壳与 Android 混合架构 |
+| [docs/deploy.md](docs/deploy.md) | 容器化部署（Docker + s6）、PostgreSQL / PGlite 迁移、DSH 运行时、公网网关、备份与回滚手册 |
+| [docs/release.md](docs/release.md) | PC 双平台（指纹分流与 Ed25519 验签）、Android 分包签名与服务端在线更新发版 SOP |
+| [AGENTS.md](AGENTS.md) | 项目级工程红线、命令门禁、运行时陷阱与形式化验证要求 |
+
+---
+
+## 核心模块
+
+| 路径 | 职责 |
+| --- | --- |
+| `app/` | React 19 + TanStack Router / Query Web 工作台（单向数据层，支持桌面壳与移动端同源复用） |
+| `server/` | Hono 服务端 API、回合运行、三层插件治理、`local-agents` 调度、审批与模型路由 |
+| `shared/` | 跨端共享类型、协议常量、安全边界工具与 BFS 状态机模型检验器 |
+| `runtime/dsh/` | 基于 Node.js 与 `@deepseek-ai/dsh` 的模块化会话内核运行时插件 |
+| `agent-computer/` | 受网关策略与审计管控的 Playwright Chromium 浏览器与沙箱工作区服务 |
+| `pc/` | Windows / macOS Electron 桌面客户端（支持本地内嵌 PGlite 服务端、SSH 隧道与远端直连） |
+| `android/` | Kotlin + Jetpack Compose 客户端（主线 NSH 原生聊天层 + WebScreen 回退） |
+| `browser-extension/` | 桌面浏览器伴侣扩展 |
+| `examples/zh-CN/` | 默认内置中文租户与角色配置包 |
+| `deploy/`、`docker/` | 容器 compose 编排、s6 进程树、认证网关、宿主机在线更新器与运维脚本 |
+
+---
+
+## 5 分钟本地开发与验证
+
+### 环境要求
+
+- **Bun** `1.3.14`
+- **Node.js** `>= 24.9`（DSH 运行时与桌面端打包依赖）
+- **PostgreSQL**（启用 `pgvector` 扩展；桌面本地模式可使用内置 PGlite）
+
+### 安装与启动
 
 ```sh
+# 1. 安装工作区依赖（必须使用 --linker hoisted 以满足 shared/ 跨工作区解析）
 bun install --frozen-lockfile --omit=peer --linker hoisted
+
+# 2. 安装 DSH 运行时依赖
 npm ci --prefix runtime/dsh
+
+# 3. 准备环境变量并执行数据库迁移（含运行时表补齐）
 cp .env.example .env
-bun run check
+DATABASE_URL="postgres://user:pass@127.0.0.1:5432/chisabot" bun server/scripts/migrate.ts
+
+# 4. 启动前后端开发服务
 bun run dev
 ```
 
-## 目录结构
+### 质量门禁与测试验证
 
-| 路径 | 说明 |
-| --- | --- |
-| `app/` | Web 前端界面 |
-| `server/` | 服务端 API、会话运行、权限审批与工具网关 |
-| `shared/` | 跨端共享类型与协议 |
-| `runtime/dsh/` | DSH 会话内核运行时 |
-| `agent-computer/` | 云端浏览器、工作区与命令工具 |
-| `browser-extension/` | 浏览器配套扩展 |
-| `pc/` | Windows / macOS 桌面客户端（Electron） |
-| `android/` | Android 客户端 |
-| `examples/zh-CN/` | 默认内置中文租户配置 |
-| `deploy/` | 容器部署、认证网关与更新器配置 |
+```sh
+# 静态快检：全工作区 typecheck + 0-warning Biome lint + AST 架构门禁
+bun run check
 
-## 许可
+# 高危状态机 BFS 形式化证明与属性测试
+bun run test:formal
 
-基于 [MIT License](LICENSE) 开源；第三方组件与源码致谢见 [THIRD_PARTY_NOTICES.md](docs/THIRD_PARTY_NOTICES.md)。
+# 分端单元测试与回归测试
+bun run test:server
+bun run test:app
+bun run test:pc
+
+# 前端生产构建（含 generate:app-config + Vite 打包）
+bun run --filter app build
+```
+
+---
+
+## 开源许可
+
+本项目基于 [MIT License](LICENSE) 开源；第三方组件与源码致谢见 [docs/THIRD_PARTY_NOTICES.md](docs/THIRD_PARTY_NOTICES.md)。
