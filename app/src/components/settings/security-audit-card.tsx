@@ -27,6 +27,8 @@ import {
   type PcSecurityAudit,
   type PcSecurityAuditFile,
   pcBridge,
+  pcBridgeKeys,
+  pcSecurityAuditQueryOptions,
   usePcLocal,
 } from "@/lib/pc-bridge";
 import { vaultQueryOptions } from "@/lib/vault";
@@ -102,13 +104,7 @@ export function SecurityAuditCard() {
   const bridge = pcBridge();
 
   const pcAuditQuery = useQuery({
-    queryKey: ["pc", "security-audit"] as const,
-    queryFn: async (): Promise<PcSecurityAudit> => {
-      if (!bridge?.securityAudit) {
-        throw new Error("当前桌面端不支持安全自检");
-      }
-      return bridge.securityAudit();
-    },
+    ...pcSecurityAuditQueryOptions(bridge),
     enabled: Boolean(pcLocal && bridge?.securityAudit),
   });
 
@@ -121,7 +117,7 @@ export function SecurityAuditCard() {
     },
     onSuccess: async (audit) => {
       await queryClient.invalidateQueries({
-        queryKey: ["pc", "security-audit"],
+        queryKey: pcBridgeKeys.securityAudit(),
       });
       if (bridge) {
         try {

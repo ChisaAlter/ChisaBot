@@ -1,14 +1,14 @@
 import type { Message } from "@ag-ui/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { BotCorePill } from "@/components/agents/bot-core-pill";
 import {
   type BotCoreAdmissionHandle,
-  BotCorePill,
   beginBotCoreAdmission,
   takeSeedBotCoreAdmission,
   useBotCoreSaving,
   waitForBotCoreSave,
-} from "@/components/agents/bot-core-pill";
+} from "@/lib/agent-core/core-admission";
 import { ContextMeter } from "@/components/agents/context-meter";
 import { ModelPicker } from "@/components/agents/model-picker";
 import { PendingQuestion } from "@/components/approvals/pending-question";
@@ -111,11 +111,7 @@ import {
   ConversationProvider,
   replyAfterToolCall,
 } from "@/lib/conversations/conversation";
-import {
-  frontendToolProgressAt,
-  frontendToolsRunning,
-  reportFrontendResultsFinished,
-} from "@/lib/conversations/frontend-tool-activity";
+import { reportFrontendResultsFinished } from "@/lib/conversations/frontend-tool-activity";
 import {
   hideHeldSupplements,
   useStopRequest,
@@ -1728,7 +1724,6 @@ export function ChannelChat({
       const lastProgressAt = () =>
         Math.max(
           runProgressAt.current,
-          frontendToolProgressAt(),
           openToolCallPending(agentRef.current?.messages ?? target.messages)
             ? runProgressAt.current + OPEN_TOOL_CALL_CREDIT_MS
             : 0,
@@ -2906,7 +2901,6 @@ export function ChannelChat({
         Math.max(
           runProgressAt.current,
           target.lastActivityTimestamp(),
-          frontendToolProgressAt(),
           openToolCallPending(agentRef.current?.messages ?? target.messages)
             ? runProgressAt.current + OPEN_TOOL_CALL_CREDIT_MS
             : 0,
@@ -3151,10 +3145,6 @@ export function ChannelChat({
       const startedAt = Date.now();
       const probeOnce = async () => {
         if (signal.aborted || probing) return;
-        if (frontendToolsRunning() > 0) {
-          unanswered = 0;
-          return;
-        }
         const now = Date.now();
         const latestActivity = Math.max(
           startedAt,

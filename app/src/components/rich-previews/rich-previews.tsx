@@ -52,9 +52,9 @@ import {
   splitLinkLines,
 } from "@/lib/rich-previews/extract";
 import {
+  fileTextPreviewQueryOptions,
   isDocxFile,
-  readFileText,
-  remoteFileSize,
+  remoteFileSizeQueryOptions,
 } from "@/lib/rich-previews/files";
 import { cn } from "@/lib/utils";
 import {
@@ -953,11 +953,8 @@ function useRemoteSize(
   const sameOrigin = url.startsWith("/") && !url.startsWith("//");
   const { data } = useQuery(
     {
-      queryKey: ["file-size", url],
+      ...remoteFileSizeQueryOptions(url),
       enabled: probe && sameOrigin && (known === undefined || known === null),
-      staleTime: Number.POSITIVE_INFINITY,
-      retry: false,
-      queryFn: () => remoteFileSize(url),
     },
     previewClient,
   );
@@ -1092,11 +1089,8 @@ function FileCardInner({
   const [thumbBroken, setThumbBroken] = useState(false);
   const textQuery = useQuery(
     {
-      queryKey: ["file-text-preview", url],
+      ...fileTextPreviewQueryOptions(url),
       enabled: viewing && isTextDoc,
-      staleTime: 5 * 60_000,
-      retry: false,
-      queryFn: () => readFileText(url),
     },
     previewClient,
   );

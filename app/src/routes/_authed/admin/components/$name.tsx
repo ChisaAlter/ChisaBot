@@ -18,7 +18,7 @@ import {
   PageSection,
   PageShell,
 } from "@/components/layout/page-shell";
-import { SettingsItemBackground } from "@/components/settings/background";
+import { ComputerPlaceholder } from "@/components/computer/placeholder";
 import { RouteSkeleton } from "@/components/startup-status";
 import { Button } from "@/components/ui/button";
 import {
@@ -315,7 +315,7 @@ function ComponentDetail({
        */}
       <div className="relative mt-8 aspect-[2/1] overflow-hidden rounded-lg border border-border bg-card">
         <div className="absolute inset-0">
-          <SettingsItemBackground className="h-full w-full" />
+          <ComputerPlaceholder className="h-full w-full" />
         </div>
         <div className="absolute inset-0 z-10">
           <AdminComponentPreview kind={component.kind} name={component.name} />

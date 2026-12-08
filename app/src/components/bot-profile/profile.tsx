@@ -14,8 +14,8 @@ import { AbstractAvatar } from "@/components/agents/abstract-avatar";
 import {
   BotCoreReadinessAlert,
   BotCoreSelector,
-  resolveBotModelMode,
 } from "@/components/agents/bot-core-selector";
+import { resolveBotModelMode } from "@/lib/agent-core/selectors";
 import { BotModelSelector } from "@/components/agents/bot-model-selector";
 import { BotProfileForm } from "@/components/agents/bot-profile-form";
 import { BotSubagentsSection } from "@/components/agents/bot-subagents-section";

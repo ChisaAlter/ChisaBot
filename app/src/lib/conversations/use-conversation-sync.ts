@@ -10,7 +10,6 @@ import {
   withMessageCreatedAt,
 } from "../../../../shared/message-timestamp";
 import type { ThreadActivity } from "./bot-thread";
-import { frontendToolsRunning } from "./frontend-tool-activity";
 import { createJoinBackoff } from "./join-backoff";
 import { restoreQueue } from "./thread-inbox";
 import { readStoredRows } from "./thread-messages";
@@ -27,12 +26,10 @@ export function shouldForceDetachStaleStream(input: {
   activityRunning: boolean;
   silentMs: number;
   consecutiveIdleTicks: number;
-  frontendToolsActive: boolean;
 }): { detach: boolean; nextIdleTicks: number } {
   if (
     !(input.agentRunning || input.connecting) ||
     input.activityRunning ||
-    input.frontendToolsActive ||
     input.silentMs < STALE_STREAM_QUIET_MS
   ) {
     return { detach: false, nextIdleTicks: 0 };
@@ -883,7 +880,6 @@ export function useConversationSync(
             activityRunning: activity.running,
             silentMs: Date.now() - readLastStreamEventAt(),
             consecutiveIdleTicks,
-            frontendToolsActive: frontendToolsRunning() > 0,
           });
           consecutiveIdleTicks = staleDecision.nextIdleTicks;
           if (staleDecision.detach && !detachingStale) {

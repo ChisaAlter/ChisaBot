@@ -9,10 +9,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import { AbstractAvatar } from "@/components/agents/abstract-avatar";
-import {
-  BotCoreSelector,
-  resolveBotModelMode,
-} from "@/components/agents/bot-core-selector";
+import { BotCoreSelector } from "@/components/agents/bot-core-selector";
+import { resolveBotModelMode } from "@/lib/agent-core/selectors";
 import { BotModelSelector } from "@/components/agents/bot-model-selector";
 import { BotSubagentsSection } from "@/components/agents/bot-subagents-section";
 import { DeleteBotDialog } from "@/components/agents/delete-bot-dialog";

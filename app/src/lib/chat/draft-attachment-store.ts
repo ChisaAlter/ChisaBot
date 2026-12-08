@@ -9,7 +9,7 @@ import {
   MAX_CHAT_FILE_BYTES,
 } from "../../../../shared/chat-files";
 import type { Attachment } from "./attachment-state";
-import { DRAFT_TTL_MS, type DraftFileSubmission } from "./ui-memory";
+import { DRAFT_TTL_MS, type DraftFileSubmission } from "./draft-constants";
 
 export type PersistedDraftFile = {
   id: string;

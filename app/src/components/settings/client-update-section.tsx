@@ -23,7 +23,7 @@ import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
 import { type PcUpdateState, pcBridge, usePcLocal } from "@/lib/pc-bridge";
-import { fetchServedVersion } from "@/lib/version";
+import { servedVersionQueryOptions } from "@/lib/version";
 import {
   formatAccountVersionLabel,
   serverSkewBehindBundled,
@@ -72,11 +72,7 @@ export function ClientUpdateSection() {
   const bridge = pcBridge();
   const [toggling, setToggling] = useState(false);
 
-  const served = useQuery({
-    queryKey: ["app-version"],
-    queryFn: () => fetchServedVersion(),
-    staleTime: 60_000,
-  });
+  const served = useQuery(servedVersionQueryOptions());
 
   const check = useAsyncAction(
     async () => {

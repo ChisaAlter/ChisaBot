@@ -1,5 +1,5 @@
 import { IconCheck, IconFolder, IconFolderPlus, IconLock, IconLockOpen, IconRefresh, IconShieldHalf, IconTerminal2, IconTrash } from "@tabler/icons-react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import type { DeviceView } from "../../../../shared/devices";
 import {
@@ -25,7 +25,12 @@ import { Input } from "@/components/ui/input";
 import { Card, ErrorCard, ListRow, SaveBar, SettingRow } from "@/components/ui/skyglass";
 import { useSegmentedKeys } from "@/components/ui/segmented";
 import { Switch } from "@/components/ui/switch";
-import { deviceAgentQueryOptions, localAgentKeys, redetectDeviceAgents, saveDeviceAgent } from "@/lib/local-agents";
+import { saveEnvironmentSettingsMutationOptions } from "@/lib/agent-core/mutations";
+import {
+  deviceAgentQueryOptions,
+  invalidateAgentProviderQueries,
+  redetectDeviceAgents,
+} from "@/lib/local-agents";
 import { pcBridge } from "@/lib/pc-bridge";
 import { cn } from "@/lib/utils";
 
@@ -70,12 +75,13 @@ export function DeviceAgentsPanel({ device, isThisPc }: { device: DeviceView; is
   const dirty = !!edits && !!base && JSON.stringify(edits) !== JSON.stringify(base);
   /* 保存栏亮着时切左栏、后退先确认，和常驻指令页同一套（审查模块 12 第 3 条）。 */
   useUnsavedGuard(dirty);
+  const saveEnvSettings = useMutation(
+    saveEnvironmentSettingsMutationOptions(queryClient),
+  );
   const save = useAsyncAction(
     async () => {
       if (!draft) return;
-      const settings = await saveDeviceAgent(device.id, draft);
-      queryClient.setQueryData(localAgentKeys.device(device.id), (old: typeof state.data) => (old ? { ...old, settings } : old));
-      await queryClient.invalidateQueries({ queryKey: localAgentKeys.device(device.id) });
+      await saveEnvSettings.mutateAsync({ envId: device.id, patch: draft });
       setEdits(null);
     },
     { errorToast: (error) => `保存失败：${error.message}` },
@@ -85,7 +91,7 @@ export function DeviceAgentsPanel({ device, isThisPc }: { device: DeviceView; is
       const result = await redetectDeviceAgents(device.id);
       if (!result.sent) throw new Error("电脑离线");
       await new Promise((resolve) => setTimeout(resolve, 2500));
-      await queryClient.invalidateQueries({ queryKey: localAgentKeys.device(device.id) });
+      await invalidateAgentProviderQueries(queryClient, device.id);
     },
     { errorToast: (error) => `检测失败：${error.message}` },
   );

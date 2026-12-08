@@ -1,3 +1,4 @@
+import { queryOptions } from "@tanstack/react-query";
 import { useState } from "react";
 import { useExternalConnection } from "@/hooks";
 import { objectConnectionKey } from "@/lib/connection-key";
@@ -335,4 +336,56 @@ export function usePcLocal(): [
     };
   });
   return [state, setState];
+}
+
+export const pcBridgeKeys = {
+  all: ["pc"] as const,
+  profilesAll: () => ["pc", "profiles"] as const,
+  profiles: (activeProfileId: string) =>
+    ["pc", "profiles", activeProfileId] as const,
+  migrationSummary: () => ["pc", "migration-summary"] as const,
+  securityAudit: () => ["pc", "security-audit"] as const,
+};
+
+export function pcProfilesQueryOptions(
+  bridge: PcBridge | null,
+  activeProfileId: string,
+) {
+  return queryOptions({
+    queryKey: pcBridgeKeys.profiles(activeProfileId),
+    queryFn: async () => {
+      if (!bridge?.listProfiles) {
+        return {
+          activeProfileId,
+          profiles: [] as PcEnvironmentProfile[],
+        };
+      }
+      return bridge.listProfiles();
+    },
+  });
+}
+
+export function pcMigrationSummaryQueryOptions(bridge: PcBridge) {
+  return queryOptions({
+    queryKey: pcBridgeKeys.migrationSummary(),
+    staleTime: 0,
+    queryFn: async (): Promise<LocalMigrationSummary> => {
+      if (!bridge.migrationSummary) {
+        throw new Error("当前桌面客户端暂不支持数据迁移。");
+      }
+      return bridge.migrationSummary();
+    },
+  });
+}
+
+export function pcSecurityAuditQueryOptions(bridge: PcBridge | null) {
+  return queryOptions({
+    queryKey: pcBridgeKeys.securityAudit(),
+    queryFn: async (): Promise<PcSecurityAudit> => {
+      if (!bridge?.securityAudit) {
+        throw new Error("当前桌面端不支持安全自检");
+      }
+      return bridge.securityAudit();
+    },
+  });
 }

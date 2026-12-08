@@ -1,3 +1,4 @@
+import { queryOptions } from "@tanstack/react-query";
 import { tryClient } from "@/lib/client";
 
 /**
@@ -114,4 +115,17 @@ export async function readThreadHistory(
   );
   if (body === "unsupported") return body;
   return Array.isArray(body.threads) ? body.threads : [];
+}
+
+export const botThreadKeys = {
+  history: (agentId: string) => ["bot-thread-history", agentId] as const,
+};
+
+export function botThreadHistoryQueryOptions(agentId: string) {
+  return queryOptions({
+    queryKey: botThreadKeys.history(agentId),
+    queryFn: () => readThreadHistory(agentId),
+    staleTime: 0,
+    gcTime: 60_000,
+  });
 }

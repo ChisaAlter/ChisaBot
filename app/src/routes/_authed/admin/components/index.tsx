@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { AdminComponentPreview } from "@/components/component-preview";
 import { PageShell, PageSkeleton } from "@/components/layout/page-shell";
-import { SettingsItemBackground } from "@/components/settings/background";
+import { ComputerPlaceholder } from "@/components/computer/placeholder";
 import {
   Empty,
   EmptyDescription,
@@ -103,7 +103,7 @@ function RouteComponent() {
                  * `slice` crops it to whatever shape it is given instead.
                  */}
                 <div className="absolute top-0 left-0 h-full w-full p-3">
-                  <SettingsItemBackground className="h-full w-full rounded-md" />
+                  <ComputerPlaceholder className="h-full w-full rounded-md" />
                 </div>
                 <div className="absolute top-0 left-0 z-10 h-full w-full p-3">
                   <AdminComponentPreview

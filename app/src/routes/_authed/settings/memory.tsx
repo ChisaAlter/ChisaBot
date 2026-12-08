@@ -32,7 +32,11 @@ import { Separator } from "@/components/ui/separator";
 import { ErrorCard, Toolbar } from "@/components/ui/skyglass";
 import { agentListQueryOptions } from "@/lib/agents/queries";
 import { currentUserQueryOptions } from "@/lib/auth/queries";
-import { memoryNoteKeys, memoryNotesQueryOptions, previewMemoryTidy } from "@/lib/memory-notes";
+import {
+  memoryNoteKeys,
+  memoryNotesQueryOptions,
+  memoryTidyLastQueryOptions,
+} from "@/lib/memory-notes";
 
 export const Route = createFileRoute("/_authed/settings/memory")({
   // ?undoTidy=<batchId>：机器人整理完记忆在聊天里给的撤销链接（shared/memory-notes.ts tidyUndoHref）。
@@ -119,11 +123,7 @@ function MemoryPage() {
    * 菜单打开时才查一次「最近一次还能撤销的整理」（机器人在聊天里整理的也能在这里撤销）。
    */
   const [moreOpen, setMoreOpen] = useState(false);
-  const lastTidy = useQuery({
-    queryKey: [...memoryNoteKeys.all, "tidy-last"],
-    queryFn: async () => (await previewMemoryTidy()).last,
-    staleTime: 0,
-  });
+  const lastTidy = useQuery(memoryTidyLastQueryOptions());
   // 从聊天里的撤销链接进来：先问一句再撤销，然后把 ?undoTidy 去掉（刷新页面不会再问）。
   const { undoTidy: undoLink } = useSearch({ strict: false }) as {
     undoTidy?: string;

@@ -1,3 +1,4 @@
+import { queryOptions } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { useExternalConnection } from "@/hooks";
 import { tryClient } from "@/lib/client";
@@ -36,6 +37,18 @@ export async function fetchServedVersion(
   } catch {
     return null;
   }
+}
+
+export const versionKeys = {
+  served: () => ["app-version"] as const,
+};
+
+export function servedVersionQueryOptions() {
+  return queryOptions({
+    queryKey: versionKeys.served(),
+    queryFn: () => fetchServedVersion(),
+    staleTime: 60_000,
+  });
 }
 
 /** 有新版本时返回服务器上的版本；用户关掉提示后，同一个构建号不再提示。 */

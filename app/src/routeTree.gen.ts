@@ -18,41 +18,27 @@ import { Route as AuthedSettingsRouteRouteImport } from './routes/_authed/settin
 import { Route as AuthedAppIndexRouteImport } from './routes/_authed/_app/index'
 import { Route as AuthedAppApprovalsRouteImport } from './routes/_authed/_app/approvals'
 import { Route as AuthedAppBotRouteImport } from './routes/_authed/_app/bot'
-import { Route as AuthedAppCcRouteImport } from './routes/_authed/_app/cc'
-import { Route as AuthedAppMemoryRouteImport } from './routes/_authed/_app/memory'
-import { Route as AuthedAppReachabilityRouteImport } from './routes/_authed/_app/reachability'
 import { Route as AuthedAppResponsibilitiesRouteImport } from './routes/_authed/_app/responsibilities'
-import { Route as AuthedAppRoutinesRouteImport } from './routes/_authed/_app/routines'
-import { Route as AuthedAppSkillsRouteImport } from './routes/_authed/_app/skills'
 import { Route as AuthedAppTasksRouteImport } from './routes/_authed/_app/tasks'
-import { Route as AuthedAppTeamBotsRouteImport } from './routes/_authed/_app/team-bots'
 import { Route as AuthedAdminIndexRouteImport } from './routes/_authed/admin/index'
 import { Route as AuthedAdminAccountsRouteImport } from './routes/_authed/admin/accounts'
 import { Route as AuthedAdminAuditRouteImport } from './routes/_authed/admin/audit'
 import { Route as AuthedAdminBoundariesRouteImport } from './routes/_authed/admin/boundaries'
 import { Route as AuthedAdminComputersRouteImport } from './routes/_authed/admin/computers'
 import { Route as AuthedAdminCredentialsRouteImport } from './routes/_authed/admin/credentials'
-import { Route as AuthedAdminDevicesRouteImport } from './routes/_authed/admin/devices'
 import { Route as AuthedAdminEnterpriseRouteImport } from './routes/_authed/admin/enterprise'
-import { Route as AuthedAdminIdentityProvidersRouteImport } from './routes/_authed/admin/identity-providers'
-import { Route as AuthedAdminImagesRouteImport } from './routes/_authed/admin/images'
-import { Route as AuthedAdminLearningRouteImport } from './routes/_authed/admin/learning'
 import { Route as AuthedAdminModelsRouteImport } from './routes/_authed/admin/models'
-import { Route as AuthedAdminPeopleRouteImport } from './routes/_authed/admin/people'
-import { Route as AuthedAdminPlaygroundRouteImport } from './routes/_authed/admin/playground'
 import { Route as AuthedAdminSkillsRouteImport } from './routes/_authed/admin/skills'
 import { Route as AuthedAdminSystemUpdateRouteImport } from './routes/_authed/admin/system-update'
 import { Route as AuthedSettingsIndexRouteImport } from './routes/_authed/settings/index'
 import { Route as AuthedSettingsAgentProvidersRouteImport } from './routes/_authed/settings/agent-providers'
 import { Route as AuthedSettingsApprovalsRouteImport } from './routes/_authed/settings/approvals'
-import { Route as AuthedSettingsComponentsGalleryRouteImport } from './routes/_authed/settings/components-gallery'
 import { Route as AuthedSettingsComposerRouteImport } from './routes/_authed/settings/composer'
 import { Route as AuthedSettingsConnectionRouteImport } from './routes/_authed/settings/connection'
 import { Route as AuthedSettingsImRouteImport } from './routes/_authed/settings/im'
 import { Route as AuthedSettingsMediaRouteImport } from './routes/_authed/settings/media'
 import { Route as AuthedSettingsMemoryRouteImport } from './routes/_authed/settings/memory'
 import { Route as AuthedSettingsPagesRouteImport } from './routes/_authed/settings/pages'
-import { Route as AuthedSettingsPasswordsRouteImport } from './routes/_authed/settings/passwords'
 import { Route as AuthedSettingsQuotaRouteImport } from './routes/_authed/settings/quota'
 import { Route as AuthedSettingsSchedulesRouteImport } from './routes/_authed/settings/schedules'
 import { Route as AuthedSettingsShareRouteImport } from './routes/_authed/settings/share'
@@ -63,11 +49,8 @@ import { Route as AuthedSignInRequestIdRouteImport } from './routes/_authed/sign
 import { Route as AuthedAppAgentsIndexRouteImport } from './routes/_authed/_app/agents/index'
 import { Route as AuthedAppBotsIndexRouteImport } from './routes/_authed/_app/bots.index'
 import { Route as AuthedAppBotsAgentIdRouteImport } from './routes/_authed/_app/bots.$agentId'
-import { Route as AuthedAppCcSplatRouteImport } from './routes/_authed/_app/cc.$'
 import { Route as AuthedAppChannelChannelIdRouteImport } from './routes/_authed/_app/channel/$channelId'
 import { Route as AuthedAppChannelNewRouteImport } from './routes/_authed/_app/channel/new'
-import { Route as AuthedAppGroupChannelIdRouteImport } from './routes/_authed/_app/group/$channelId'
-import { Route as AuthedAppGroupNewRouteImport } from './routes/_authed/_app/group/new'
 import { Route as AuthedAppWorkflowsIndexRouteImport } from './routes/_authed/_app/workflows.index'
 import { Route as AuthedAppWorkflowsWorkflowIdRouteImport } from './routes/_authed/_app/workflows.$workflowId'
 import { Route as AuthedAdminComponentsIndexRouteImport } from './routes/_authed/admin/components/index'
@@ -129,45 +112,15 @@ const AuthedAppBotRoute = AuthedAppBotRouteImport.update({
   path: '/bot',
   getParentRoute: () => AuthedAppRoute,
 } as any)
-const AuthedAppCcRoute = AuthedAppCcRouteImport.update({
-  id: '/cc',
-  path: '/cc',
-  getParentRoute: () => AuthedAppRoute,
-} as any)
-const AuthedAppMemoryRoute = AuthedAppMemoryRouteImport.update({
-  id: '/memory',
-  path: '/memory',
-  getParentRoute: () => AuthedAppRoute,
-} as any)
-const AuthedAppReachabilityRoute = AuthedAppReachabilityRouteImport.update({
-  id: '/reachability',
-  path: '/reachability',
-  getParentRoute: () => AuthedAppRoute,
-} as any)
 const AuthedAppResponsibilitiesRoute =
   AuthedAppResponsibilitiesRouteImport.update({
     id: '/responsibilities',
     path: '/responsibilities',
     getParentRoute: () => AuthedAppRoute,
   } as any)
-const AuthedAppRoutinesRoute = AuthedAppRoutinesRouteImport.update({
-  id: '/routines',
-  path: '/routines',
-  getParentRoute: () => AuthedAppRoute,
-} as any)
-const AuthedAppSkillsRoute = AuthedAppSkillsRouteImport.update({
-  id: '/skills',
-  path: '/skills',
-  getParentRoute: () => AuthedAppRoute,
-} as any)
 const AuthedAppTasksRoute = AuthedAppTasksRouteImport.update({
   id: '/tasks',
   path: '/tasks',
-  getParentRoute: () => AuthedAppRoute,
-} as any)
-const AuthedAppTeamBotsRoute = AuthedAppTeamBotsRouteImport.update({
-  id: '/team-bots',
-  path: '/team-bots',
   getParentRoute: () => AuthedAppRoute,
 } as any)
 const AuthedAdminIndexRoute = AuthedAdminIndexRouteImport.update({
@@ -200,45 +153,14 @@ const AuthedAdminCredentialsRoute = AuthedAdminCredentialsRouteImport.update({
   path: '/credentials',
   getParentRoute: () => AuthedAdminRouteRoute,
 } as any)
-const AuthedAdminDevicesRoute = AuthedAdminDevicesRouteImport.update({
-  id: '/devices',
-  path: '/devices',
-  getParentRoute: () => AuthedAdminRouteRoute,
-} as any)
 const AuthedAdminEnterpriseRoute = AuthedAdminEnterpriseRouteImport.update({
   id: '/enterprise',
   path: '/enterprise',
   getParentRoute: () => AuthedAdminRouteRoute,
 } as any)
-const AuthedAdminIdentityProvidersRoute =
-  AuthedAdminIdentityProvidersRouteImport.update({
-    id: '/identity-providers',
-    path: '/identity-providers',
-    getParentRoute: () => AuthedAdminRouteRoute,
-  } as any)
-const AuthedAdminImagesRoute = AuthedAdminImagesRouteImport.update({
-  id: '/images',
-  path: '/images',
-  getParentRoute: () => AuthedAdminRouteRoute,
-} as any)
-const AuthedAdminLearningRoute = AuthedAdminLearningRouteImport.update({
-  id: '/learning',
-  path: '/learning',
-  getParentRoute: () => AuthedAdminRouteRoute,
-} as any)
 const AuthedAdminModelsRoute = AuthedAdminModelsRouteImport.update({
   id: '/models',
   path: '/models',
-  getParentRoute: () => AuthedAdminRouteRoute,
-} as any)
-const AuthedAdminPeopleRoute = AuthedAdminPeopleRouteImport.update({
-  id: '/people',
-  path: '/people',
-  getParentRoute: () => AuthedAdminRouteRoute,
-} as any)
-const AuthedAdminPlaygroundRoute = AuthedAdminPlaygroundRouteImport.update({
-  id: '/playground',
-  path: '/playground',
   getParentRoute: () => AuthedAdminRouteRoute,
 } as any)
 const AuthedAdminSkillsRoute = AuthedAdminSkillsRouteImport.update({
@@ -267,12 +189,6 @@ const AuthedSettingsApprovalsRoute = AuthedSettingsApprovalsRouteImport.update({
   path: '/approvals',
   getParentRoute: () => AuthedSettingsRouteRoute,
 } as any)
-const AuthedSettingsComponentsGalleryRoute =
-  AuthedSettingsComponentsGalleryRouteImport.update({
-    id: '/components-gallery',
-    path: '/components-gallery',
-    getParentRoute: () => AuthedSettingsRouteRoute,
-  } as any)
 const AuthedSettingsComposerRoute = AuthedSettingsComposerRouteImport.update({
   id: '/composer',
   path: '/composer',
@@ -302,11 +218,6 @@ const AuthedSettingsMemoryRoute = AuthedSettingsMemoryRouteImport.update({
 const AuthedSettingsPagesRoute = AuthedSettingsPagesRouteImport.update({
   id: '/pages',
   path: '/pages',
-  getParentRoute: () => AuthedSettingsRouteRoute,
-} as any)
-const AuthedSettingsPasswordsRoute = AuthedSettingsPasswordsRouteImport.update({
-  id: '/passwords',
-  path: '/passwords',
   getParentRoute: () => AuthedSettingsRouteRoute,
 } as any)
 const AuthedSettingsQuotaRoute = AuthedSettingsQuotaRouteImport.update({
@@ -359,11 +270,6 @@ const AuthedAppBotsAgentIdRoute = AuthedAppBotsAgentIdRouteImport.update({
   path: '/bots/$agentId',
   getParentRoute: () => AuthedAppRoute,
 } as any)
-const AuthedAppCcSplatRoute = AuthedAppCcSplatRouteImport.update({
-  id: '/$',
-  path: '/$',
-  getParentRoute: () => AuthedAppCcRoute,
-} as any)
 const AuthedAppChannelChannelIdRoute =
   AuthedAppChannelChannelIdRouteImport.update({
     id: '/channel/$channelId',
@@ -373,16 +279,6 @@ const AuthedAppChannelChannelIdRoute =
 const AuthedAppChannelNewRoute = AuthedAppChannelNewRouteImport.update({
   id: '/channel/new',
   path: '/channel/new',
-  getParentRoute: () => AuthedAppRoute,
-} as any)
-const AuthedAppGroupChannelIdRoute = AuthedAppGroupChannelIdRouteImport.update({
-  id: '/group/$channelId',
-  path: '/group/$channelId',
-  getParentRoute: () => AuthedAppRoute,
-} as any)
-const AuthedAppGroupNewRoute = AuthedAppGroupNewRouteImport.update({
-  id: '/group/new',
-  path: '/group/new',
   getParentRoute: () => AuthedAppRoute,
 } as any)
 const AuthedAppWorkflowsIndexRoute = AuthedAppWorkflowsIndexRouteImport.update({
@@ -492,39 +388,25 @@ export interface FileRoutesByFullPath {
   '/onboarding': typeof AuthedOnboardingRoute
   '/approvals': typeof AuthedAppApprovalsRoute
   '/bot': typeof AuthedAppBotRoute
-  '/cc': typeof AuthedAppCcRouteWithChildren
-  '/memory': typeof AuthedAppMemoryRoute
-  '/reachability': typeof AuthedAppReachabilityRoute
   '/responsibilities': typeof AuthedAppResponsibilitiesRoute
-  '/routines': typeof AuthedAppRoutinesRoute
-  '/skills': typeof AuthedAppSkillsRoute
   '/tasks': typeof AuthedAppTasksRoute
-  '/team-bots': typeof AuthedAppTeamBotsRoute
   '/admin/accounts': typeof AuthedAdminAccountsRoute
   '/admin/audit': typeof AuthedAdminAuditRoute
   '/admin/boundaries': typeof AuthedAdminBoundariesRoute
   '/admin/computers': typeof AuthedAdminComputersRoute
   '/admin/credentials': typeof AuthedAdminCredentialsRoute
-  '/admin/devices': typeof AuthedAdminDevicesRoute
   '/admin/enterprise': typeof AuthedAdminEnterpriseRoute
-  '/admin/identity-providers': typeof AuthedAdminIdentityProvidersRoute
-  '/admin/images': typeof AuthedAdminImagesRoute
-  '/admin/learning': typeof AuthedAdminLearningRoute
   '/admin/models': typeof AuthedAdminModelsRoute
-  '/admin/people': typeof AuthedAdminPeopleRoute
-  '/admin/playground': typeof AuthedAdminPlaygroundRoute
   '/admin/skills': typeof AuthedAdminSkillsRoute
   '/admin/system-update': typeof AuthedAdminSystemUpdateRoute
   '/settings/agent-providers': typeof AuthedSettingsAgentProvidersRoute
   '/settings/approvals': typeof AuthedSettingsApprovalsRoute
-  '/settings/components-gallery': typeof AuthedSettingsComponentsGalleryRoute
   '/settings/composer': typeof AuthedSettingsComposerRoute
   '/settings/connection': typeof AuthedSettingsConnectionRoute
   '/settings/im': typeof AuthedSettingsImRoute
   '/settings/media': typeof AuthedSettingsMediaRoute
   '/settings/memory': typeof AuthedSettingsMemoryRoute
   '/settings/pages': typeof AuthedSettingsPagesRoute
-  '/settings/passwords': typeof AuthedSettingsPasswordsRoute
   '/settings/quota': typeof AuthedSettingsQuotaRoute
   '/settings/schedules': typeof AuthedSettingsSchedulesRoute
   '/settings/share': typeof AuthedSettingsShareRoute
@@ -535,11 +417,8 @@ export interface FileRoutesByFullPath {
   '/admin/': typeof AuthedAdminIndexRoute
   '/settings/': typeof AuthedSettingsIndexRoute
   '/bots/$agentId': typeof AuthedAppBotsAgentIdRoute
-  '/cc/$': typeof AuthedAppCcSplatRoute
   '/channel/$channelId': typeof AuthedAppChannelChannelIdRoute
   '/channel/new': typeof AuthedAppChannelNewRoute
-  '/group/$channelId': typeof AuthedAppGroupChannelIdRoute
-  '/group/new': typeof AuthedAppGroupNewRoute
   '/workflows/$workflowId': typeof AuthedAppWorkflowsWorkflowIdRoute
   '/admin/components/$name': typeof AuthedAdminComponentsNameRoute
   '/admin/magpie/console': typeof AuthedAdminMagpieConsoleRoute
@@ -566,39 +445,25 @@ export interface FileRoutesByTo {
   '/onboarding': typeof AuthedOnboardingRoute
   '/approvals': typeof AuthedAppApprovalsRoute
   '/bot': typeof AuthedAppBotRoute
-  '/cc': typeof AuthedAppCcRouteWithChildren
-  '/memory': typeof AuthedAppMemoryRoute
-  '/reachability': typeof AuthedAppReachabilityRoute
   '/responsibilities': typeof AuthedAppResponsibilitiesRoute
-  '/routines': typeof AuthedAppRoutinesRoute
-  '/skills': typeof AuthedAppSkillsRoute
   '/tasks': typeof AuthedAppTasksRoute
-  '/team-bots': typeof AuthedAppTeamBotsRoute
   '/admin/accounts': typeof AuthedAdminAccountsRoute
   '/admin/audit': typeof AuthedAdminAuditRoute
   '/admin/boundaries': typeof AuthedAdminBoundariesRoute
   '/admin/computers': typeof AuthedAdminComputersRoute
   '/admin/credentials': typeof AuthedAdminCredentialsRoute
-  '/admin/devices': typeof AuthedAdminDevicesRoute
   '/admin/enterprise': typeof AuthedAdminEnterpriseRoute
-  '/admin/identity-providers': typeof AuthedAdminIdentityProvidersRoute
-  '/admin/images': typeof AuthedAdminImagesRoute
-  '/admin/learning': typeof AuthedAdminLearningRoute
   '/admin/models': typeof AuthedAdminModelsRoute
-  '/admin/people': typeof AuthedAdminPeopleRoute
-  '/admin/playground': typeof AuthedAdminPlaygroundRoute
   '/admin/skills': typeof AuthedAdminSkillsRoute
   '/admin/system-update': typeof AuthedAdminSystemUpdateRoute
   '/settings/agent-providers': typeof AuthedSettingsAgentProvidersRoute
   '/settings/approvals': typeof AuthedSettingsApprovalsRoute
-  '/settings/components-gallery': typeof AuthedSettingsComponentsGalleryRoute
   '/settings/composer': typeof AuthedSettingsComposerRoute
   '/settings/connection': typeof AuthedSettingsConnectionRoute
   '/settings/im': typeof AuthedSettingsImRoute
   '/settings/media': typeof AuthedSettingsMediaRoute
   '/settings/memory': typeof AuthedSettingsMemoryRoute
   '/settings/pages': typeof AuthedSettingsPagesRoute
-  '/settings/passwords': typeof AuthedSettingsPasswordsRoute
   '/settings/quota': typeof AuthedSettingsQuotaRoute
   '/settings/schedules': typeof AuthedSettingsSchedulesRoute
   '/settings/share': typeof AuthedSettingsShareRoute
@@ -609,11 +474,8 @@ export interface FileRoutesByTo {
   '/admin': typeof AuthedAdminIndexRoute
   '/settings': typeof AuthedSettingsIndexRoute
   '/bots/$agentId': typeof AuthedAppBotsAgentIdRoute
-  '/cc/$': typeof AuthedAppCcSplatRoute
   '/channel/$channelId': typeof AuthedAppChannelChannelIdRoute
   '/channel/new': typeof AuthedAppChannelNewRoute
-  '/group/$channelId': typeof AuthedAppGroupChannelIdRoute
-  '/group/new': typeof AuthedAppGroupNewRoute
   '/workflows/$workflowId': typeof AuthedAppWorkflowsWorkflowIdRoute
   '/admin/components/$name': typeof AuthedAdminComponentsNameRoute
   '/admin/magpie/console': typeof AuthedAdminMagpieConsoleRoute
@@ -644,39 +506,25 @@ export interface FileRoutesById {
   '/_authed/onboarding': typeof AuthedOnboardingRoute
   '/_authed/_app/approvals': typeof AuthedAppApprovalsRoute
   '/_authed/_app/bot': typeof AuthedAppBotRoute
-  '/_authed/_app/cc': typeof AuthedAppCcRouteWithChildren
-  '/_authed/_app/memory': typeof AuthedAppMemoryRoute
-  '/_authed/_app/reachability': typeof AuthedAppReachabilityRoute
   '/_authed/_app/responsibilities': typeof AuthedAppResponsibilitiesRoute
-  '/_authed/_app/routines': typeof AuthedAppRoutinesRoute
-  '/_authed/_app/skills': typeof AuthedAppSkillsRoute
   '/_authed/_app/tasks': typeof AuthedAppTasksRoute
-  '/_authed/_app/team-bots': typeof AuthedAppTeamBotsRoute
   '/_authed/admin/accounts': typeof AuthedAdminAccountsRoute
   '/_authed/admin/audit': typeof AuthedAdminAuditRoute
   '/_authed/admin/boundaries': typeof AuthedAdminBoundariesRoute
   '/_authed/admin/computers': typeof AuthedAdminComputersRoute
   '/_authed/admin/credentials': typeof AuthedAdminCredentialsRoute
-  '/_authed/admin/devices': typeof AuthedAdminDevicesRoute
   '/_authed/admin/enterprise': typeof AuthedAdminEnterpriseRoute
-  '/_authed/admin/identity-providers': typeof AuthedAdminIdentityProvidersRoute
-  '/_authed/admin/images': typeof AuthedAdminImagesRoute
-  '/_authed/admin/learning': typeof AuthedAdminLearningRoute
   '/_authed/admin/models': typeof AuthedAdminModelsRoute
-  '/_authed/admin/people': typeof AuthedAdminPeopleRoute
-  '/_authed/admin/playground': typeof AuthedAdminPlaygroundRoute
   '/_authed/admin/skills': typeof AuthedAdminSkillsRoute
   '/_authed/admin/system-update': typeof AuthedAdminSystemUpdateRoute
   '/_authed/settings/agent-providers': typeof AuthedSettingsAgentProvidersRoute
   '/_authed/settings/approvals': typeof AuthedSettingsApprovalsRoute
-  '/_authed/settings/components-gallery': typeof AuthedSettingsComponentsGalleryRoute
   '/_authed/settings/composer': typeof AuthedSettingsComposerRoute
   '/_authed/settings/connection': typeof AuthedSettingsConnectionRoute
   '/_authed/settings/im': typeof AuthedSettingsImRoute
   '/_authed/settings/media': typeof AuthedSettingsMediaRoute
   '/_authed/settings/memory': typeof AuthedSettingsMemoryRoute
   '/_authed/settings/pages': typeof AuthedSettingsPagesRoute
-  '/_authed/settings/passwords': typeof AuthedSettingsPasswordsRoute
   '/_authed/settings/quota': typeof AuthedSettingsQuotaRoute
   '/_authed/settings/schedules': typeof AuthedSettingsSchedulesRoute
   '/_authed/settings/share': typeof AuthedSettingsShareRoute
@@ -688,11 +536,8 @@ export interface FileRoutesById {
   '/_authed/admin/': typeof AuthedAdminIndexRoute
   '/_authed/settings/': typeof AuthedSettingsIndexRoute
   '/_authed/_app/bots/$agentId': typeof AuthedAppBotsAgentIdRoute
-  '/_authed/_app/cc/$': typeof AuthedAppCcSplatRoute
   '/_authed/_app/channel/$channelId': typeof AuthedAppChannelChannelIdRoute
   '/_authed/_app/channel/new': typeof AuthedAppChannelNewRoute
-  '/_authed/_app/group/$channelId': typeof AuthedAppGroupChannelIdRoute
-  '/_authed/_app/group/new': typeof AuthedAppGroupNewRoute
   '/_authed/_app/workflows/$workflowId': typeof AuthedAppWorkflowsWorkflowIdRoute
   '/_authed/admin/components/$name': typeof AuthedAdminComponentsNameRoute
   '/_authed/admin/magpie/console': typeof AuthedAdminMagpieConsoleRoute
@@ -723,39 +568,25 @@ export interface FileRouteTypes {
     | '/onboarding'
     | '/approvals'
     | '/bot'
-    | '/cc'
-    | '/memory'
-    | '/reachability'
     | '/responsibilities'
-    | '/routines'
-    | '/skills'
     | '/tasks'
-    | '/team-bots'
     | '/admin/accounts'
     | '/admin/audit'
     | '/admin/boundaries'
     | '/admin/computers'
     | '/admin/credentials'
-    | '/admin/devices'
     | '/admin/enterprise'
-    | '/admin/identity-providers'
-    | '/admin/images'
-    | '/admin/learning'
     | '/admin/models'
-    | '/admin/people'
-    | '/admin/playground'
     | '/admin/skills'
     | '/admin/system-update'
     | '/settings/agent-providers'
     | '/settings/approvals'
-    | '/settings/components-gallery'
     | '/settings/composer'
     | '/settings/connection'
     | '/settings/im'
     | '/settings/media'
     | '/settings/memory'
     | '/settings/pages'
-    | '/settings/passwords'
     | '/settings/quota'
     | '/settings/schedules'
     | '/settings/share'
@@ -766,11 +597,8 @@ export interface FileRouteTypes {
     | '/admin/'
     | '/settings/'
     | '/bots/$agentId'
-    | '/cc/$'
     | '/channel/$channelId'
     | '/channel/new'
-    | '/group/$channelId'
-    | '/group/new'
     | '/workflows/$workflowId'
     | '/admin/components/$name'
     | '/admin/magpie/console'
@@ -797,39 +625,25 @@ export interface FileRouteTypes {
     | '/onboarding'
     | '/approvals'
     | '/bot'
-    | '/cc'
-    | '/memory'
-    | '/reachability'
     | '/responsibilities'
-    | '/routines'
-    | '/skills'
     | '/tasks'
-    | '/team-bots'
     | '/admin/accounts'
     | '/admin/audit'
     | '/admin/boundaries'
     | '/admin/computers'
     | '/admin/credentials'
-    | '/admin/devices'
     | '/admin/enterprise'
-    | '/admin/identity-providers'
-    | '/admin/images'
-    | '/admin/learning'
     | '/admin/models'
-    | '/admin/people'
-    | '/admin/playground'
     | '/admin/skills'
     | '/admin/system-update'
     | '/settings/agent-providers'
     | '/settings/approvals'
-    | '/settings/components-gallery'
     | '/settings/composer'
     | '/settings/connection'
     | '/settings/im'
     | '/settings/media'
     | '/settings/memory'
     | '/settings/pages'
-    | '/settings/passwords'
     | '/settings/quota'
     | '/settings/schedules'
     | '/settings/share'
@@ -840,11 +654,8 @@ export interface FileRouteTypes {
     | '/admin'
     | '/settings'
     | '/bots/$agentId'
-    | '/cc/$'
     | '/channel/$channelId'
     | '/channel/new'
-    | '/group/$channelId'
-    | '/group/new'
     | '/workflows/$workflowId'
     | '/admin/components/$name'
     | '/admin/magpie/console'
@@ -874,39 +685,25 @@ export interface FileRouteTypes {
     | '/_authed/onboarding'
     | '/_authed/_app/approvals'
     | '/_authed/_app/bot'
-    | '/_authed/_app/cc'
-    | '/_authed/_app/memory'
-    | '/_authed/_app/reachability'
     | '/_authed/_app/responsibilities'
-    | '/_authed/_app/routines'
-    | '/_authed/_app/skills'
     | '/_authed/_app/tasks'
-    | '/_authed/_app/team-bots'
     | '/_authed/admin/accounts'
     | '/_authed/admin/audit'
     | '/_authed/admin/boundaries'
     | '/_authed/admin/computers'
     | '/_authed/admin/credentials'
-    | '/_authed/admin/devices'
     | '/_authed/admin/enterprise'
-    | '/_authed/admin/identity-providers'
-    | '/_authed/admin/images'
-    | '/_authed/admin/learning'
     | '/_authed/admin/models'
-    | '/_authed/admin/people'
-    | '/_authed/admin/playground'
     | '/_authed/admin/skills'
     | '/_authed/admin/system-update'
     | '/_authed/settings/agent-providers'
     | '/_authed/settings/approvals'
-    | '/_authed/settings/components-gallery'
     | '/_authed/settings/composer'
     | '/_authed/settings/connection'
     | '/_authed/settings/im'
     | '/_authed/settings/media'
     | '/_authed/settings/memory'
     | '/_authed/settings/pages'
-    | '/_authed/settings/passwords'
     | '/_authed/settings/quota'
     | '/_authed/settings/schedules'
     | '/_authed/settings/share'
@@ -918,11 +715,8 @@ export interface FileRouteTypes {
     | '/_authed/admin/'
     | '/_authed/settings/'
     | '/_authed/_app/bots/$agentId'
-    | '/_authed/_app/cc/$'
     | '/_authed/_app/channel/$channelId'
     | '/_authed/_app/channel/new'
-    | '/_authed/_app/group/$channelId'
-    | '/_authed/_app/group/new'
     | '/_authed/_app/workflows/$workflowId'
     | '/_authed/admin/components/$name'
     | '/_authed/admin/magpie/console'
@@ -1014,27 +808,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthedAppBotRouteImport
       parentRoute: typeof AuthedAppRoute
     }
-    '/_authed/_app/cc': {
-      id: '/_authed/_app/cc'
-      path: '/cc'
-      fullPath: '/cc'
-      preLoaderRoute: typeof AuthedAppCcRouteImport
-      parentRoute: typeof AuthedAppRoute
-    }
-    '/_authed/_app/memory': {
-      id: '/_authed/_app/memory'
-      path: '/memory'
-      fullPath: '/memory'
-      preLoaderRoute: typeof AuthedAppMemoryRouteImport
-      parentRoute: typeof AuthedAppRoute
-    }
-    '/_authed/_app/reachability': {
-      id: '/_authed/_app/reachability'
-      path: '/reachability'
-      fullPath: '/reachability'
-      preLoaderRoute: typeof AuthedAppReachabilityRouteImport
-      parentRoute: typeof AuthedAppRoute
-    }
     '/_authed/_app/responsibilities': {
       id: '/_authed/_app/responsibilities'
       path: '/responsibilities'
@@ -1042,32 +815,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthedAppResponsibilitiesRouteImport
       parentRoute: typeof AuthedAppRoute
     }
-    '/_authed/_app/routines': {
-      id: '/_authed/_app/routines'
-      path: '/routines'
-      fullPath: '/routines'
-      preLoaderRoute: typeof AuthedAppRoutinesRouteImport
-      parentRoute: typeof AuthedAppRoute
-    }
-    '/_authed/_app/skills': {
-      id: '/_authed/_app/skills'
-      path: '/skills'
-      fullPath: '/skills'
-      preLoaderRoute: typeof AuthedAppSkillsRouteImport
-      parentRoute: typeof AuthedAppRoute
-    }
     '/_authed/_app/tasks': {
       id: '/_authed/_app/tasks'
       path: '/tasks'
       fullPath: '/tasks'
       preLoaderRoute: typeof AuthedAppTasksRouteImport
-      parentRoute: typeof AuthedAppRoute
-    }
-    '/_authed/_app/team-bots': {
-      id: '/_authed/_app/team-bots'
-      path: '/team-bots'
-      fullPath: '/team-bots'
-      preLoaderRoute: typeof AuthedAppTeamBotsRouteImport
       parentRoute: typeof AuthedAppRoute
     }
     '/_authed/admin/': {
@@ -1112,13 +864,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthedAdminCredentialsRouteImport
       parentRoute: typeof AuthedAdminRouteRoute
     }
-    '/_authed/admin/devices': {
-      id: '/_authed/admin/devices'
-      path: '/devices'
-      fullPath: '/admin/devices'
-      preLoaderRoute: typeof AuthedAdminDevicesRouteImport
-      parentRoute: typeof AuthedAdminRouteRoute
-    }
     '/_authed/admin/enterprise': {
       id: '/_authed/admin/enterprise'
       path: '/enterprise'
@@ -1126,46 +871,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthedAdminEnterpriseRouteImport
       parentRoute: typeof AuthedAdminRouteRoute
     }
-    '/_authed/admin/identity-providers': {
-      id: '/_authed/admin/identity-providers'
-      path: '/identity-providers'
-      fullPath: '/admin/identity-providers'
-      preLoaderRoute: typeof AuthedAdminIdentityProvidersRouteImport
-      parentRoute: typeof AuthedAdminRouteRoute
-    }
-    '/_authed/admin/images': {
-      id: '/_authed/admin/images'
-      path: '/images'
-      fullPath: '/admin/images'
-      preLoaderRoute: typeof AuthedAdminImagesRouteImport
-      parentRoute: typeof AuthedAdminRouteRoute
-    }
-    '/_authed/admin/learning': {
-      id: '/_authed/admin/learning'
-      path: '/learning'
-      fullPath: '/admin/learning'
-      preLoaderRoute: typeof AuthedAdminLearningRouteImport
-      parentRoute: typeof AuthedAdminRouteRoute
-    }
     '/_authed/admin/models': {
       id: '/_authed/admin/models'
       path: '/models'
       fullPath: '/admin/models'
       preLoaderRoute: typeof AuthedAdminModelsRouteImport
-      parentRoute: typeof AuthedAdminRouteRoute
-    }
-    '/_authed/admin/people': {
-      id: '/_authed/admin/people'
-      path: '/people'
-      fullPath: '/admin/people'
-      preLoaderRoute: typeof AuthedAdminPeopleRouteImport
-      parentRoute: typeof AuthedAdminRouteRoute
-    }
-    '/_authed/admin/playground': {
-      id: '/_authed/admin/playground'
-      path: '/playground'
-      fullPath: '/admin/playground'
-      preLoaderRoute: typeof AuthedAdminPlaygroundRouteImport
       parentRoute: typeof AuthedAdminRouteRoute
     }
     '/_authed/admin/skills': {
@@ -1201,13 +911,6 @@ declare module '@tanstack/react-router' {
       path: '/approvals'
       fullPath: '/settings/approvals'
       preLoaderRoute: typeof AuthedSettingsApprovalsRouteImport
-      parentRoute: typeof AuthedSettingsRouteRoute
-    }
-    '/_authed/settings/components-gallery': {
-      id: '/_authed/settings/components-gallery'
-      path: '/components-gallery'
-      fullPath: '/settings/components-gallery'
-      preLoaderRoute: typeof AuthedSettingsComponentsGalleryRouteImport
       parentRoute: typeof AuthedSettingsRouteRoute
     }
     '/_authed/settings/composer': {
@@ -1250,13 +953,6 @@ declare module '@tanstack/react-router' {
       path: '/pages'
       fullPath: '/settings/pages'
       preLoaderRoute: typeof AuthedSettingsPagesRouteImport
-      parentRoute: typeof AuthedSettingsRouteRoute
-    }
-    '/_authed/settings/passwords': {
-      id: '/_authed/settings/passwords'
-      path: '/passwords'
-      fullPath: '/settings/passwords'
-      preLoaderRoute: typeof AuthedSettingsPasswordsRouteImport
       parentRoute: typeof AuthedSettingsRouteRoute
     }
     '/_authed/settings/quota': {
@@ -1329,13 +1025,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthedAppBotsAgentIdRouteImport
       parentRoute: typeof AuthedAppRoute
     }
-    '/_authed/_app/cc/$': {
-      id: '/_authed/_app/cc/$'
-      path: '/$'
-      fullPath: '/cc/$'
-      preLoaderRoute: typeof AuthedAppCcSplatRouteImport
-      parentRoute: typeof AuthedAppCcRoute
-    }
     '/_authed/_app/channel/$channelId': {
       id: '/_authed/_app/channel/$channelId'
       path: '/channel/$channelId'
@@ -1348,20 +1037,6 @@ declare module '@tanstack/react-router' {
       path: '/channel/new'
       fullPath: '/channel/new'
       preLoaderRoute: typeof AuthedAppChannelNewRouteImport
-      parentRoute: typeof AuthedAppRoute
-    }
-    '/_authed/_app/group/$channelId': {
-      id: '/_authed/_app/group/$channelId'
-      path: '/group/$channelId'
-      fullPath: '/group/$channelId'
-      preLoaderRoute: typeof AuthedAppGroupChannelIdRouteImport
-      parentRoute: typeof AuthedAppRoute
-    }
-    '/_authed/_app/group/new': {
-      id: '/_authed/_app/group/new'
-      path: '/group/new'
-      fullPath: '/group/new'
-      preLoaderRoute: typeof AuthedAppGroupNewRouteImport
       parentRoute: typeof AuthedAppRoute
     }
     '/_authed/_app/workflows/': {
@@ -1492,14 +1167,8 @@ interface AuthedAdminRouteRouteChildren {
   AuthedAdminBoundariesRoute: typeof AuthedAdminBoundariesRoute
   AuthedAdminComputersRoute: typeof AuthedAdminComputersRoute
   AuthedAdminCredentialsRoute: typeof AuthedAdminCredentialsRoute
-  AuthedAdminDevicesRoute: typeof AuthedAdminDevicesRoute
   AuthedAdminEnterpriseRoute: typeof AuthedAdminEnterpriseRoute
-  AuthedAdminIdentityProvidersRoute: typeof AuthedAdminIdentityProvidersRoute
-  AuthedAdminImagesRoute: typeof AuthedAdminImagesRoute
-  AuthedAdminLearningRoute: typeof AuthedAdminLearningRoute
   AuthedAdminModelsRoute: typeof AuthedAdminModelsRoute
-  AuthedAdminPeopleRoute: typeof AuthedAdminPeopleRoute
-  AuthedAdminPlaygroundRoute: typeof AuthedAdminPlaygroundRoute
   AuthedAdminSkillsRoute: typeof AuthedAdminSkillsRoute
   AuthedAdminSystemUpdateRoute: typeof AuthedAdminSystemUpdateRoute
   AuthedAdminIndexRoute: typeof AuthedAdminIndexRoute
@@ -1521,14 +1190,8 @@ const AuthedAdminRouteRouteChildren: AuthedAdminRouteRouteChildren = {
   AuthedAdminBoundariesRoute: AuthedAdminBoundariesRoute,
   AuthedAdminComputersRoute: AuthedAdminComputersRoute,
   AuthedAdminCredentialsRoute: AuthedAdminCredentialsRoute,
-  AuthedAdminDevicesRoute: AuthedAdminDevicesRoute,
   AuthedAdminEnterpriseRoute: AuthedAdminEnterpriseRoute,
-  AuthedAdminIdentityProvidersRoute: AuthedAdminIdentityProvidersRoute,
-  AuthedAdminImagesRoute: AuthedAdminImagesRoute,
-  AuthedAdminLearningRoute: AuthedAdminLearningRoute,
   AuthedAdminModelsRoute: AuthedAdminModelsRoute,
-  AuthedAdminPeopleRoute: AuthedAdminPeopleRoute,
-  AuthedAdminPlaygroundRoute: AuthedAdminPlaygroundRoute,
   AuthedAdminSkillsRoute: AuthedAdminSkillsRoute,
   AuthedAdminSystemUpdateRoute: AuthedAdminSystemUpdateRoute,
   AuthedAdminIndexRoute: AuthedAdminIndexRoute,
@@ -1550,14 +1213,12 @@ const AuthedAdminRouteRouteWithChildren =
 interface AuthedSettingsRouteRouteChildren {
   AuthedSettingsAgentProvidersRoute: typeof AuthedSettingsAgentProvidersRoute
   AuthedSettingsApprovalsRoute: typeof AuthedSettingsApprovalsRoute
-  AuthedSettingsComponentsGalleryRoute: typeof AuthedSettingsComponentsGalleryRoute
   AuthedSettingsComposerRoute: typeof AuthedSettingsComposerRoute
   AuthedSettingsConnectionRoute: typeof AuthedSettingsConnectionRoute
   AuthedSettingsImRoute: typeof AuthedSettingsImRoute
   AuthedSettingsMediaRoute: typeof AuthedSettingsMediaRoute
   AuthedSettingsMemoryRoute: typeof AuthedSettingsMemoryRoute
   AuthedSettingsPagesRoute: typeof AuthedSettingsPagesRoute
-  AuthedSettingsPasswordsRoute: typeof AuthedSettingsPasswordsRoute
   AuthedSettingsQuotaRoute: typeof AuthedSettingsQuotaRoute
   AuthedSettingsSchedulesRoute: typeof AuthedSettingsSchedulesRoute
   AuthedSettingsShareRoute: typeof AuthedSettingsShareRoute
@@ -1574,14 +1235,12 @@ interface AuthedSettingsRouteRouteChildren {
 const AuthedSettingsRouteRouteChildren: AuthedSettingsRouteRouteChildren = {
   AuthedSettingsAgentProvidersRoute: AuthedSettingsAgentProvidersRoute,
   AuthedSettingsApprovalsRoute: AuthedSettingsApprovalsRoute,
-  AuthedSettingsComponentsGalleryRoute: AuthedSettingsComponentsGalleryRoute,
   AuthedSettingsComposerRoute: AuthedSettingsComposerRoute,
   AuthedSettingsConnectionRoute: AuthedSettingsConnectionRoute,
   AuthedSettingsImRoute: AuthedSettingsImRoute,
   AuthedSettingsMediaRoute: AuthedSettingsMediaRoute,
   AuthedSettingsMemoryRoute: AuthedSettingsMemoryRoute,
   AuthedSettingsPagesRoute: AuthedSettingsPagesRoute,
-  AuthedSettingsPasswordsRoute: AuthedSettingsPasswordsRoute,
   AuthedSettingsQuotaRoute: AuthedSettingsQuotaRoute,
   AuthedSettingsSchedulesRoute: AuthedSettingsSchedulesRoute,
   AuthedSettingsShareRoute: AuthedSettingsShareRoute,
@@ -1600,35 +1259,15 @@ const AuthedSettingsRouteRouteChildren: AuthedSettingsRouteRouteChildren = {
 const AuthedSettingsRouteRouteWithChildren =
   AuthedSettingsRouteRoute._addFileChildren(AuthedSettingsRouteRouteChildren)
 
-interface AuthedAppCcRouteChildren {
-  AuthedAppCcSplatRoute: typeof AuthedAppCcSplatRoute
-}
-
-const AuthedAppCcRouteChildren: AuthedAppCcRouteChildren = {
-  AuthedAppCcSplatRoute: AuthedAppCcSplatRoute,
-}
-
-const AuthedAppCcRouteWithChildren = AuthedAppCcRoute._addFileChildren(
-  AuthedAppCcRouteChildren,
-)
-
 interface AuthedAppRouteChildren {
   AuthedAppApprovalsRoute: typeof AuthedAppApprovalsRoute
   AuthedAppBotRoute: typeof AuthedAppBotRoute
-  AuthedAppCcRoute: typeof AuthedAppCcRouteWithChildren
-  AuthedAppMemoryRoute: typeof AuthedAppMemoryRoute
-  AuthedAppReachabilityRoute: typeof AuthedAppReachabilityRoute
   AuthedAppResponsibilitiesRoute: typeof AuthedAppResponsibilitiesRoute
-  AuthedAppRoutinesRoute: typeof AuthedAppRoutinesRoute
-  AuthedAppSkillsRoute: typeof AuthedAppSkillsRoute
   AuthedAppTasksRoute: typeof AuthedAppTasksRoute
-  AuthedAppTeamBotsRoute: typeof AuthedAppTeamBotsRoute
   AuthedAppIndexRoute: typeof AuthedAppIndexRoute
   AuthedAppBotsAgentIdRoute: typeof AuthedAppBotsAgentIdRoute
   AuthedAppChannelChannelIdRoute: typeof AuthedAppChannelChannelIdRoute
   AuthedAppChannelNewRoute: typeof AuthedAppChannelNewRoute
-  AuthedAppGroupChannelIdRoute: typeof AuthedAppGroupChannelIdRoute
-  AuthedAppGroupNewRoute: typeof AuthedAppGroupNewRoute
   AuthedAppWorkflowsWorkflowIdRoute: typeof AuthedAppWorkflowsWorkflowIdRoute
   AuthedAppAgentsIndexRoute: typeof AuthedAppAgentsIndexRoute
   AuthedAppBotsIndexRoute: typeof AuthedAppBotsIndexRoute
@@ -1639,20 +1278,12 @@ interface AuthedAppRouteChildren {
 const AuthedAppRouteChildren: AuthedAppRouteChildren = {
   AuthedAppApprovalsRoute: AuthedAppApprovalsRoute,
   AuthedAppBotRoute: AuthedAppBotRoute,
-  AuthedAppCcRoute: AuthedAppCcRouteWithChildren,
-  AuthedAppMemoryRoute: AuthedAppMemoryRoute,
-  AuthedAppReachabilityRoute: AuthedAppReachabilityRoute,
   AuthedAppResponsibilitiesRoute: AuthedAppResponsibilitiesRoute,
-  AuthedAppRoutinesRoute: AuthedAppRoutinesRoute,
-  AuthedAppSkillsRoute: AuthedAppSkillsRoute,
   AuthedAppTasksRoute: AuthedAppTasksRoute,
-  AuthedAppTeamBotsRoute: AuthedAppTeamBotsRoute,
   AuthedAppIndexRoute: AuthedAppIndexRoute,
   AuthedAppBotsAgentIdRoute: AuthedAppBotsAgentIdRoute,
   AuthedAppChannelChannelIdRoute: AuthedAppChannelChannelIdRoute,
   AuthedAppChannelNewRoute: AuthedAppChannelNewRoute,
-  AuthedAppGroupChannelIdRoute: AuthedAppGroupChannelIdRoute,
-  AuthedAppGroupNewRoute: AuthedAppGroupNewRoute,
   AuthedAppWorkflowsWorkflowIdRoute: AuthedAppWorkflowsWorkflowIdRoute,
   AuthedAppAgentsIndexRoute: AuthedAppAgentsIndexRoute,
   AuthedAppBotsIndexRoute: AuthedAppBotsIndexRoute,

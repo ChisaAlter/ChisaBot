@@ -9,7 +9,7 @@ import {
 } from "@/components/ui/dialog";
 import {
   type BotThreadSummary,
-  readThreadHistory,
+  botThreadHistoryQueryOptions,
 } from "@/lib/conversations/bot-thread";
 import { cn } from "@/lib/utils";
 
@@ -50,11 +50,8 @@ export function BotThreadHistoryDialog({
   onPick: (threadId: string) => void;
 }) {
   const list = useQuery({
-    queryKey: ["bot-thread-history", agentId],
-    queryFn: () => readThreadHistory(agentId),
+    ...botThreadHistoryQueryOptions(agentId),
     enabled: open,
-    staleTime: 0,
-    gcTime: 60_000,
   });
   const threads: BotThreadSummary[] =
     list.data && list.data !== "unsupported" ? list.data : [];
