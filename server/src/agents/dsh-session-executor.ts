@@ -10,8 +10,7 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import path from "node:path";
+import { readFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import type { BaseEvent, Message, RunAgentInput } from "@ag-ui/client";
 import { z } from "zod";
@@ -35,6 +34,8 @@ import type {
   createDshToolGateway,
   DshToolRegistration,
 } from "../conversations/tool-gateway";
+import type { Database } from "../db/client";
+import { DSH_PENDING_DISPOSALS_SCHEMA_SQL } from "../db/ensure-runtime-tables";
 import type { GrantedTool } from "../plugins/tools";
 import { markUntrusted } from "../untrusted-content";
 
@@ -391,224 +392,239 @@ export type PendingChildDisposal = {
   attempts: number;
   maxAttempts: number;
   lastError: string | null;
-  journalPath: string;
   createdAt: number;
   updatedAt: number;
 };
 
 const MAX_PENDING_DISPOSAL_RETRIES = 12;
-const PENDING_DISPOSAL_JOURNAL_FILENAME = "pending-child-disposals.json";
-const pendingChildDisposals = new Map<string, PendingChildDisposal>();
-const loadedDisposalJournals = new Set<string>();
-const journalWriteQueues = new Map<string, Promise<void>>();
-let pendingDisposalTimer: ReturnType<typeof setTimeout> | undefined;
-let pendingDisposalSweepRunning = false;
 
-function disposalKey(targetId: string, sessionId: string): string {
-  return `${targetId}:${sessionId}`;
-}
-
-function disposalJournalPathForConnection(connectionFile: string): string {
-  return path.join(
-    path.dirname(path.resolve(connectionFile)),
-    PENDING_DISPOSAL_JOURNAL_FILENAME,
-  );
-}
-
-async function persistDisposalJournal(journalPath: string): Promise<void> {
-  const prev = journalWriteQueues.get(journalPath) ?? Promise.resolve();
-  const next = prev
-    .catch(() => {})
-    .then(async () => {
-      const items = [...pendingChildDisposals.values()].filter(
-        (item) => item.journalPath === journalPath,
-      );
-      await mkdir(path.dirname(journalPath), { recursive: true, mode: 0o700 });
-      const tmp = `${journalPath}.${process.pid}.${randomUUID()}.tmp`;
-      await writeFile(tmp, JSON.stringify({ version: 1, items }, null, 2), {
-        encoding: "utf8",
-        mode: 0o600,
-      });
-      await rename(tmp, journalPath);
-    });
-  journalWriteQueues.set(journalPath, next);
-  await next;
-}
-
-/** 从指定目录加载跨重启持久化的待销毁 DSH 一次性子会话记录。 */
-export async function loadPendingDshChildDisposals(
-  journalDir: string,
-): Promise<number> {
-  const journalPath = path.join(
-    path.resolve(journalDir),
-    PENDING_DISPOSAL_JOURNAL_FILENAME,
-  );
-  loadedDisposalJournals.add(journalPath);
-  let parsed: { items?: unknown } | null = null;
-  try {
-    parsed = JSON.parse(await readFile(journalPath, "utf8")) as {
-      items?: unknown;
-    };
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return 0;
-    return 0;
-  }
-  const items = Array.isArray(parsed?.items) ? parsed.items : [];
-  let loaded = 0;
-  for (const raw of items) {
-    if (!raw || typeof raw !== "object") continue;
-    const item = raw as Partial<PendingChildDisposal>;
-    if (
-      !item.target?.id ||
-      !item.target.connectionFile ||
-      !item.target.ownerUserId ||
-      typeof item.actorId !== "string" ||
-      typeof item.sessionId !== "string" ||
-      typeof item.runId !== "string"
-    ) {
-      continue;
-    }
-    const key = disposalKey(item.target.id, item.sessionId);
-    if (!pendingChildDisposals.has(key)) {
-      pendingChildDisposals.set(key, {
-        target: item.target,
-        actorId: item.actorId,
-        sessionId: item.sessionId,
-        runId: item.runId,
-        attempts:
-          typeof item.attempts === "number" && item.attempts >= 0
-            ? item.attempts
-            : 0,
-        maxAttempts:
-          typeof item.maxAttempts === "number" && item.maxAttempts > 0
-            ? item.maxAttempts
-            : MAX_PENDING_DISPOSAL_RETRIES,
-        lastError: typeof item.lastError === "string" ? item.lastError : null,
-        journalPath,
-        createdAt:
-          typeof item.createdAt === "number" ? item.createdAt : Date.now(),
-        updatedAt:
-          typeof item.updatedAt === "number" ? item.updatedAt : Date.now(),
-      });
-      loaded += 1;
-    }
-  }
-  if (loaded > 0) schedulePendingDisposalRetry(1_500);
-  return loaded;
-}
-
-/** 仅供测试/运维核验当前内存与持久化待销毁项。 */
-export function listPendingDshChildDisposals(): PendingChildDisposal[] {
-  return [...pendingChildDisposals.values()].map((item) => ({ ...item }));
-}
-
-/** 仅供测试清理内存缓存（不删磁盘日志，便于模拟进程重启后重新加载）。 */
-export function resetPendingDshChildDisposalMemoryCache(): void {
-  if (pendingDisposalTimer !== undefined) {
-    clearTimeout(pendingDisposalTimer);
-    pendingDisposalTimer = undefined;
-  }
-  pendingChildDisposals.clear();
-  loadedDisposalJournals.clear();
-}
-
-function schedulePendingDisposalRetry(delayMs = 1_500): void {
-  if (pendingDisposalTimer !== undefined) return;
-  const hasRetryable = [...pendingChildDisposals.values()].some(
-    (item) => item.attempts < item.maxAttempts,
-  );
-  if (!hasRetryable) return;
-  pendingDisposalTimer = setTimeout(() => {
-    pendingDisposalTimer = undefined;
-    void retryPendingDshChildDisposals().catch(() => {});
-  }, delayMs);
-  pendingDisposalTimer.unref?.();
-}
+export type DshChildDisposalStore = ReturnType<
+  typeof createDshChildDisposalStore
+>;
 
 /**
- * 重试此前未能即时确认持久化销毁的一次性 DSH 子会话句柄。
- * - 支持加载指定目录的持久化日志以跨重启恢复；
- * - 只有 Host 明确确证磁盘已删除或 `ENOENT` 时才移出持久日志；
- * - 仍有未确证且未超限项时自动以指数退避安排下一轮有界扫描。
+ * 基于数据库表 `chisabot_dsh_pending_disposals` 的一次性 DSH 子会话回收持久存储：
+ * 取代旧版模块级全局 `Map` + `pending-child-disposals.json` 与测试专用 reset 入口，
+ * 天然支持多实例/重启恢复且隔离于各自 `Database` 实例。
  */
-export async function retryPendingDshChildDisposals(options?: {
-  journalDirs?: readonly string[];
-}): Promise<{
-  attempted: number;
-  confirmed: number;
-  remaining: number;
-  exhausted: number;
-}> {
-  if (options?.journalDirs?.length) {
-    for (const dir of options.journalDirs) {
-      await loadPendingDshChildDisposals(dir);
+export function createDshChildDisposalStore(database: Database) {
+  const sql = database.$client;
+  let schemaEnsured = false;
+  let sweepRunning = false;
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
+
+  async function ensure(): Promise<void> {
+    if (schemaEnsured) return;
+    await sql.unsafe(DSH_PENDING_DISPOSALS_SCHEMA_SQL);
+    schemaEnsured = true;
+  }
+
+  function parseRow(row: {
+    target_json: unknown;
+    actor_id: string;
+    session_id: string;
+    run_id: string;
+    attempts: number;
+    max_attempts: number;
+    last_error: string | null;
+    created_at: string | Date;
+    updated_at: string | Date;
+  }): PendingChildDisposal | null {
+    const rawTarget =
+      typeof row.target_json === "string"
+        ? (JSON.parse(row.target_json) as Partial<DshRuntimeTarget>)
+        : (row.target_json as Partial<DshRuntimeTarget>);
+    if (
+      !rawTarget?.id ||
+      !rawTarget.connectionFile ||
+      !rawTarget.ownerUserId
+    ) {
+      return null;
+    }
+    return {
+      target: {
+        id: rawTarget.id,
+        connectionFile: rawTarget.connectionFile,
+        ownerUserId: rawTarget.ownerUserId,
+      },
+      actorId: row.actor_id,
+      sessionId: row.session_id,
+      runId: row.run_id,
+      attempts: Number(row.attempts ?? 0),
+      maxAttempts: Number(row.max_attempts ?? MAX_PENDING_DISPOSAL_RETRIES),
+      lastError: row.last_error ?? null,
+      createdAt: new Date(row.created_at).getTime(),
+      updatedAt: new Date(row.updated_at).getTime(),
+    };
+  }
+
+  async function enqueue(input: {
+    target: DshRuntimeTarget;
+    actorId: string;
+    sessionId: string;
+    runId: string;
+    lastError: string | null;
+    maxAttempts?: number;
+  }): Promise<void> {
+    await ensure();
+    await sql.unsafe(
+      `INSERT INTO chisabot_dsh_pending_disposals
+        (target_id, session_id, target_json, actor_id, run_id, attempts, max_attempts, last_error, created_at, updated_at)
+       VALUES ($1, $2, $3::jsonb, $4, $5, 0, $6, $7, now(), now())
+       ON CONFLICT (target_id, session_id)
+       DO UPDATE SET
+         target_json = EXCLUDED.target_json,
+         run_id = EXCLUDED.run_id,
+         last_error = EXCLUDED.last_error,
+         updated_at = now()`,
+      [
+        input.target.id,
+        input.sessionId,
+        JSON.stringify(input.target),
+        input.actorId,
+        input.runId,
+        input.maxAttempts ?? MAX_PENDING_DISPOSAL_RETRIES,
+        input.lastError,
+      ],
+    );
+    scheduleRetry(1_500);
+  }
+
+  async function remove(targetId: string, sessionId: string): Promise<void> {
+    await ensure();
+    await sql.unsafe(
+      "DELETE FROM chisabot_dsh_pending_disposals WHERE target_id = $1 AND session_id = $2",
+      [targetId, sessionId],
+    );
+  }
+
+  async function list(): Promise<PendingChildDisposal[]> {
+    await ensure();
+    const rows = await sql.unsafe<
+      Array<{
+        target_json: unknown;
+        actor_id: string;
+        session_id: string;
+        run_id: string;
+        attempts: number;
+        max_attempts: number;
+        last_error: string | null;
+        created_at: string | Date;
+        updated_at: string | Date;
+      }>
+    >(
+      `SELECT target_json, actor_id, session_id, run_id, attempts, max_attempts, last_error, created_at, updated_at
+       FROM chisabot_dsh_pending_disposals
+       ORDER BY created_at ASC`,
+    );
+    const items: PendingChildDisposal[] = [];
+    for (const row of rows) {
+      const parsed = parseRow(row);
+      if (parsed) items.push(parsed);
+    }
+    return items;
+  }
+
+  function scheduleRetry(delayMs = 1_500): void {
+    if (retryTimer !== undefined) return;
+    retryTimer = setTimeout(() => {
+      retryTimer = undefined;
+      void retryPending().catch(() => {});
+    }, delayMs);
+    retryTimer.unref?.();
+  }
+
+  function stop(): void {
+    if (retryTimer !== undefined) {
+      clearTimeout(retryTimer);
+      retryTimer = undefined;
     }
   }
-  if (pendingDisposalSweepRunning) {
-    const remaining = pendingChildDisposals.size;
-    const exhausted = [...pendingChildDisposals.values()].filter(
-      (i) => i.attempts >= i.maxAttempts,
-    ).length;
-    return { attempted: 0, confirmed: 0, remaining, exhausted };
-  }
-  pendingDisposalSweepRunning = true;
-  let attempted = 0;
-  let confirmed = 0;
-  const touchedJournals = new Set<string>();
-  try {
-    for (const [key, item] of [...pendingChildDisposals.entries()]) {
-      if (item.attempts >= item.maxAttempts) continue;
-      attempted += 1;
-      item.attempts += 1;
-      item.updatedAt = Date.now();
-      touchedJournals.add(item.journalPath);
-      const outcome = await disposeDshChildSessionAndClient({
-        target: item.target,
-        actorId: item.actorId,
-        sessionId: item.sessionId,
-        runId: item.runId,
-        settled: true,
-        aborted: false,
-        maxAttempts: 2,
-        enqueueRetryOnFailure: false,
-      });
-      if (outcome.disposed) {
-        pendingChildDisposals.delete(key);
-        confirmed += 1;
-      } else {
-        item.lastError = outcome.error ?? item.lastError ?? "disposal_unconfirmed";
+
+  async function retryPending(): Promise<{
+    attempted: number;
+    confirmed: number;
+    remaining: number;
+    exhausted: number;
+  }> {
+    await ensure();
+    const current = await list();
+    if (sweepRunning) {
+      return {
+        attempted: 0,
+        confirmed: 0,
+        remaining: current.length,
+        exhausted: current.filter((i) => i.attempts >= i.maxAttempts).length,
+      };
+    }
+    sweepRunning = true;
+    let attempted = 0;
+    let confirmed = 0;
+    try {
+      for (const item of current) {
+        if (item.attempts >= item.maxAttempts) continue;
+        attempted += 1;
+        const outcome = await disposeDshChildSessionAndClient({
+          target: item.target,
+          actorId: item.actorId,
+          sessionId: item.sessionId,
+          runId: item.runId,
+          settled: true,
+          aborted: false,
+          maxAttempts: 2,
+          disposalStore: storeApi,
+          enqueueRetryOnFailure: false,
+        });
+        if (outcome.disposed) {
+          await remove(item.target.id, item.sessionId);
+          confirmed += 1;
+        } else {
+          await sql.unsafe(
+            `UPDATE chisabot_dsh_pending_disposals
+             SET attempts = attempts + 1, last_error = $3, updated_at = now()
+             WHERE target_id = $1 AND session_id = $2`,
+            [
+              item.target.id,
+              item.sessionId,
+              outcome.error ?? item.lastError ?? "disposal_unconfirmed",
+            ],
+          );
+        }
       }
+    } finally {
+      sweepRunning = false;
     }
-    for (const jp of touchedJournals) {
-      await persistDisposalJournal(jp).catch(() => {});
+
+    const after = await list();
+    const retryable = after.filter((i) => i.attempts < i.maxAttempts);
+    if (retryable.length > 0) {
+      const minAttempts = Math.min(...retryable.map((i) => i.attempts));
+      const nextDelay = Math.min(30_000, 1_500 * 2 ** Math.min(4, minAttempts));
+      scheduleRetry(nextDelay);
     }
-  } finally {
-    pendingDisposalSweepRunning = false;
+    return {
+      attempted,
+      confirmed,
+      remaining: after.length,
+      exhausted: after.filter((i) => i.attempts >= i.maxAttempts).length,
+    };
   }
 
-  const retryableItems = [...pendingChildDisposals.values()].filter(
-    (i) => i.attempts < i.maxAttempts,
-  );
-  if (retryableItems.length > 0) {
-    const minAttempts = Math.min(...retryableItems.map((i) => i.attempts));
-    const nextDelay = Math.min(30_000, 1_500 * 2 ** Math.min(4, minAttempts));
-    schedulePendingDisposalRetry(nextDelay);
-  }
-
-  return {
-    attempted,
-    confirmed,
-    remaining: pendingChildDisposals.size,
-    exhausted: [...pendingChildDisposals.values()].filter(
-      (i) => i.attempts >= i.maxAttempts,
-    ).length,
+  const storeApi = {
+    ensure,
+    enqueue,
+    remove,
+    list,
+    retryPending,
+    stop,
   };
+  return storeApi;
 }
 
 /**
  * 一次性 DSH 子会话专用持久化销毁：
  * 优先调用 Host 的 `dispose` 路由彻底驱逐内存句柄并删除持久化 JSONL 目录，
- * 支持有界重试与断线重连确认；若在有界重试内仍未确认销毁，将待回收项持久化落盘并按有界指数退避推进到确证终态。
+ * 支持有界重试与断线重连确认；若在有界重试内仍未确认销毁，写入 `DshChildDisposalStore` 并按指数退避推进到确证终态。
  */
 export async function disposeDshChildSessionAndClient(input: {
   client?: DshHostClient;
@@ -621,6 +637,7 @@ export async function disposeDshChildSessionAndClient(input: {
   aborted: boolean;
   disposeTimeoutMs?: number;
   maxAttempts?: number;
+  disposalStore?: DshChildDisposalStore;
   enqueueRetryOnFailure?: boolean;
 }): Promise<{ disposed: boolean; removedDisk: boolean; error?: string | null }> {
   let disposed = false;
@@ -629,17 +646,6 @@ export async function disposeDshChildSessionAndClient(input: {
   let activeClient = input.client;
   let activeEndpoint = input.endpoint;
   const maxAttempts = Math.max(1, Math.min(5, input.maxAttempts ?? 3));
-
-  if (input.target?.connectionFile) {
-    const journalPath = disposalJournalPathForConnection(
-      input.target.connectionFile,
-    );
-    if (!loadedDisposalJournals.has(journalPath)) {
-      await loadPendingDshChildDisposals(path.dirname(journalPath)).catch(
-        () => 0,
-      );
-    }
-  }
 
   if (input.sessionId) {
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
@@ -719,18 +725,10 @@ export async function disposeDshChildSessionAndClient(input: {
     }
   }
 
-  if (
-    disposed &&
-    input.sessionId &&
-    input.target &&
-    pendingChildDisposals.has(disposalKey(input.target.id, input.sessionId))
-  ) {
-    const key = disposalKey(input.target.id, input.sessionId);
-    const existing = pendingChildDisposals.get(key);
-    pendingChildDisposals.delete(key);
-    if (existing) {
-      await persistDisposalJournal(existing.journalPath).catch(() => {});
-    }
+  if (disposed && input.sessionId && input.target && input.disposalStore) {
+    await input.disposalStore
+      .remove(input.target.id, input.sessionId)
+      .catch(() => {});
   }
 
   if (
@@ -738,28 +736,18 @@ export async function disposeDshChildSessionAndClient(input: {
     input.sessionId &&
     input.target &&
     input.actorId &&
+    input.disposalStore &&
     input.enqueueRetryOnFailure !== false
   ) {
-    const key = disposalKey(input.target.id, input.sessionId);
-    const journalPath = disposalJournalPathForConnection(
-      input.target.connectionFile,
-    );
-    const existing = pendingChildDisposals.get(key);
-    const now = Date.now();
-    pendingChildDisposals.set(key, {
-      target: input.target,
-      actorId: input.actorId,
-      sessionId: input.sessionId,
-      runId: input.runId,
-      attempts: existing?.attempts ?? 0,
-      maxAttempts: existing?.maxAttempts ?? MAX_PENDING_DISPOSAL_RETRIES,
-      lastError,
-      journalPath,
-      createdAt: existing?.createdAt ?? now,
-      updatedAt: now,
-    });
-    await persistDisposalJournal(journalPath).catch(() => {});
-    schedulePendingDisposalRetry(1_500);
+    await input.disposalStore
+      .enqueue({
+        target: input.target,
+        actorId: input.actorId,
+        sessionId: input.sessionId,
+        runId: input.runId,
+        lastError,
+      })
+      .catch(() => {});
   }
 
   return { disposed, removedDisk, error: lastError };
@@ -896,6 +884,7 @@ export type DshIsolatedSessionOptions = {
   initiator?: AuditInitiator;
   signal: AbortSignal;
   timeoutMs?: number;
+  disposalStore?: DshChildDisposalStore;
   onEvent?: (event: BaseEvent) => void;
 };
 
@@ -1018,6 +1007,7 @@ export async function runIsolatedDshSession(
         runId: options.runId,
         settled,
         aborted: internalAbort.signal.aborted,
+        disposalStore: options.disposalStore,
       });
       if (!disposeOutcome.disposed) {
         await options.gateway.abandonRun(options.runId).catch(() => {});

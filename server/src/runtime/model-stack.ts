@@ -1,0 +1,458 @@
+import type { ScenarioRouteEventInput } from "../../../shared/model-scenario-routing";
+import { selectActiveDefaultModel } from "../../../shared/model-selection";
+import { createPgHarnessSettingsStorage, createHarnessSettingsService } from "../admin/harness-settings";
+import { createAdaptiveRouter } from "../agents/adaptive-router";
+import { createContextPolicyStore } from "../agents/context-policy-store";
+import {
+  createPgHistorySummaryStore,
+  lastMeasuredUsage,
+} from "../agents/history-budget";
+import {
+  createHistorySummaryModelService,
+  createHistorySummaryModelStore,
+} from "../agents/history-summary-settings";
+import {
+  clearModelPlanUnavailable,
+  isModelPlanUnavailable,
+} from "../agents/model-fallback";
+import {
+  createModelFallbackService,
+  createModelFallbackStore,
+} from "../agents/model-fallback-settings";
+import { createModelObservationService } from "../agents/model-observation";
+import {
+  createScenarioRoutingService,
+  createScenarioRoutingStore,
+} from "../agents/model-scenario-routing";
+import { createAgentModelService } from "../agents/model-selection";
+import type { AgentProfileStore } from "../agents/profile-store";
+import { createPgRoutingLogStorage } from "../agents/routing-log";
+import { createScenarioCompleter } from "../agents/scenario-connection";
+import { createPgScenarioRouteLogStorage } from "../agents/scenario-route-log";
+import { DEV_ACTOR } from "../auth/dev-actor";
+import { readRunningBuild } from "../build-info";
+import { createComposerAiSuggester } from "../composer/ai-suggestions";
+import { createComposerService } from "../composer/index";
+import { createInlineCompletionSuggester } from "../composer/inline-completion";
+import {
+  type DeploymentConfig,
+  readConversationRuntimeEnvDefaults,
+} from "../config";
+import {
+  normalizeModelBaseUrls,
+  type RuntimeModelResolver,
+  runtimeModelForEnvironment,
+  setHistorySummaries,
+  setModelContextWindowResolver,
+  setModelFallbackCatalog,
+  setModelFallbackList,
+  setModelFileResolver,
+  setModelOutputLimitResolver,
+  setModelSummaryThresholdResolver,
+  setModelVisionResolver,
+  setPreviousRunUsageResolver,
+} from "../conversation-runtime";
+import { createModelKeyPool } from "../conversations/key-pool";
+import { createMidTurnTriageClassifier } from "../conversations/mid-turn-triage";
+import { resolveModelApiKey } from "../credentials";
+import type { Database } from "../db/client";
+import type { LocalConversationBackend } from "../local-conversations";
+import { createAutoMagpieService } from "../magpie";
+import { createModelCatalogService } from "../model-catalog";
+import {
+  resolveScopedAgentModel,
+  resolveScopedAgentModelConnection,
+  resolveScopedModelConnection,
+} from "../model-connection-context";
+import {
+  createModelSettingsService,
+  createModelSettingsStore,
+  modelPoolId,
+} from "../model-settings";
+import {
+  createPgPromptWorkbenchStorage,
+  createPromptWorkbenchStore,
+} from "../prompts/workbench-store";
+import {
+  createPgUsageBreakdownStorage,
+  createUsageBreakdownService,
+} from "../quotas/usage-breakdown";
+import { createModelCompleter } from "../routing/model";
+import { createSystemUpdateService } from "../system-update";
+import type { FullCredentialStore } from "./service-types";
+import type { TenantPackage } from "../tenant-package";
+
+export type ModelRuntimeStack = ReturnType<typeof createModelRuntimeStack>;
+
+/**
+ * Assembles the deployment's model connection pool, catalog, fallbacks, scenario routing,
+ * composer/triage completers, Magpie integration, adaptive router, and observability stores.
+ */
+export function createModelRuntimeStack(deps: {
+  config: DeploymentConfig;
+  database: Database;
+  tenantPackage: TenantPackage;
+  credentialStore: FullCredentialStore;
+  agentProfileStore: AgentProfileStore;
+  localBackend: LocalConversationBackend;
+}) {
+  const {
+    config,
+    database,
+    tenantPackage,
+    credentialStore,
+    agentProfileStore,
+    localBackend,
+  } = deps;
+
+  normalizeModelBaseUrls();
+  const runtimeModel = runtimeModelForEnvironment(tenantPackage.model);
+
+  const resolveRuntimeModelApiKey = () =>
+    resolveModelApiKey({
+      encryptionKey: config.keyEncryptionKey,
+      reader: credentialStore,
+      provider: runtimeModel.provider,
+      keyId: tenantPackage.model.credentialSecretRef,
+      environment: config.environment,
+    });
+
+  const modelKeyPool = createModelKeyPool();
+  const modelSettings = createModelSettingsService({
+    store: createModelSettingsStore(database),
+    encryptionKey: config.keyEncryptionKey,
+    fallback: {
+      provider: runtimeModel.provider,
+      model: runtimeModel.defaultModel,
+      baseUrl:
+        runtimeModel.provider === "anthropic"
+          ? readConversationRuntimeEnvDefaults().anthropicBaseUrl ||
+            "https://api.anthropic.com/v1"
+          : readConversationRuntimeEnvDefaults().openaiBaseUrl ||
+            "https://api.openai.com/v1",
+    },
+    fallbackApiKey: resolveRuntimeModelApiKey,
+    keyPool: modelKeyPool,
+  });
+
+  const resolveRuntimeConnection = () =>
+    resolveScopedModelConnection(async () => {
+      const connection = await modelSettings.resolve();
+      return {
+        model: {
+          provider: connection.provider,
+          defaultModel: connection.model,
+          baseUrl: connection.baseUrl,
+          useApiKey: connection.useApiKey,
+          ...(connection.source === "environment" && runtimeModel.plan
+            ? { plan: runtimeModel.plan }
+            : {}),
+        },
+        apiKey: connection.apiKey,
+        ...(connection.pooledKeys ? { pooledKeys: connection.pooledKeys } : {}),
+        keyPool: modelKeyPool,
+        poolId: modelPoolId(connection),
+      };
+    });
+
+  const magpie = createAutoMagpieService({
+    environment: config.environment,
+    updaterDir: config.updaterDir,
+  });
+
+  const contextPolicyStore = createContextPolicyStore(database);
+  const modelCatalog = createModelCatalogService({
+    resolveConnection: () => modelSettings.resolve(),
+    resolveContextOverrides: () => contextPolicyStore.list(),
+    resolveProviders: async (refresh) => {
+      if (!magpie?.managementAvailable) return undefined;
+      const status = await magpie.status({ refresh }).catch(() => null);
+      return status?.reachable
+        ? status.providers.map(({ id, name, ready, enabled }) => ({
+            id,
+            name,
+            ready,
+            enabled,
+          }))
+        : undefined;
+    },
+    isModelUnavailable: (modelId) => isModelPlanUnavailable(modelId),
+    onInvalidate: () => clearModelPlanUnavailable(),
+  });
+  magpie.onChange(() => modelCatalog.invalidate());
+
+  setModelOutputLimitResolver(
+    async (modelId) =>
+      (await modelCatalog.list()).models.find((entry) => entry.id === modelId)
+        ?.maxOutputTokens,
+  );
+  setModelFallbackCatalog(async () => {
+    const catalog = await modelCatalog.list();
+    return { models: catalog.models, stale: catalog.stale };
+  });
+
+  const modelFallbacks = createModelFallbackService({
+    store: createModelFallbackStore(database),
+  });
+  setModelFallbackList(() => modelFallbacks.models());
+
+  const routingLogStorage = createPgRoutingLogStorage(database);
+  const scenarioRouteLogStorage = createPgScenarioRouteLogStorage(database);
+  const logScenarioRouteEvent = async (event: ScenarioRouteEventInput) => {
+    if (
+      !event.configured &&
+      event.outcome !== "fallback" &&
+      event.outcome !== "failed" &&
+      !event.dryRun
+    )
+      return;
+    await scenarioRouteLogStorage.append(event).catch(() => {});
+  };
+
+  const scenarioRouting = createScenarioRoutingService({
+    store: createScenarioRoutingStore(database),
+    log: scenarioRouteLogStorage,
+    dryRunContext: {
+      baseModel: async () =>
+        (await resolveRuntimeConnection()).model.defaultModel,
+      globalFallbacks: () => modelFallbacks.models(),
+      adaptiveAvailable: async () =>
+        (await routingLogStorage.readPolicy()).mode === "adaptive",
+    },
+  });
+
+  const makeTextCompleter = (resolveConnection: RuntimeModelResolver) =>
+    createModelCompleter({
+      model: runtimeModel,
+      responseFormat: "text",
+      resolveConnection,
+      resolveApiKey: resolveRuntimeModelApiKey,
+    });
+
+  const composerSuggestModel = createScenarioCompleter({
+    scenario: "suggestions",
+    consumer: "suggestions",
+    routing: scenarioRouting,
+    baseConnection: resolveRuntimeConnection,
+    completerFor: makeTextCompleter,
+    log: logScenarioRouteEvent,
+  });
+  const composerCompletionModel = createScenarioCompleter({
+    scenario: "completion",
+    consumer: "completion",
+    routing: scenarioRouting,
+    baseConnection: resolveRuntimeConnection,
+    completerFor: makeTextCompleter,
+    log: logScenarioRouteEvent,
+  });
+  const composerService = createComposerService(database, {
+    aiSuggester: createComposerAiSuggester({ completer: composerSuggestModel }),
+    completionSuggester: createInlineCompletionSuggester(
+      composerCompletionModel,
+    ),
+  });
+
+  const midTurnTriageModel = createScenarioCompleter({
+    scenario: "triage",
+    consumer: "triage",
+    routing: scenarioRouting,
+    baseConnection: resolveRuntimeConnection,
+    completerFor: makeTextCompleter,
+    log: logScenarioRouteEvent,
+  });
+  localBackend.setTriageClassifier(
+    createMidTurnTriageClassifier({
+      isAvailable: async () => {
+        const conn = await resolveRuntimeConnection().catch(() => null);
+        return Boolean(conn?.model?.defaultModel);
+      },
+      complete: (prompt, signal) => midTurnTriageModel(prompt, signal),
+    }),
+  );
+
+  setModelContextWindowResolver(async (modelId) => {
+    const override = await contextPolicyStore.get(modelId).catch(() => null);
+    if (override) return override.contextWindowTokens;
+    return (await modelCatalog.list()).models.find(
+      (entry) => entry.id === modelId,
+    )?.contextWindow;
+  });
+  setModelSummaryThresholdResolver(async (modelId) => {
+    const override = await contextPolicyStore.get(modelId).catch(() => null);
+    return override?.summaryThresholdTokens;
+  });
+  setModelVisionResolver(
+    async (modelId) =>
+      (await modelCatalog.list()).models.find((entry) => entry.id === modelId)
+        ?.supportsImages,
+  );
+  setModelFileResolver(
+    async (modelId) =>
+      (await modelCatalog.list()).models.find((entry) => entry.id === modelId)
+        ?.supportsFiles,
+  );
+
+  const historySummaryModel = createHistorySummaryModelService({
+    store: createHistorySummaryModelStore(database),
+  });
+  setHistorySummaries({
+    store: createPgHistorySummaryStore(database),
+    model: () => historySummaryModel.model(),
+  });
+  setPreviousRunUsageResolver((threadId) =>
+    lastMeasuredUsage(database, threadId),
+  );
+
+  const systemUpdate = createSystemUpdateService({
+    dir: config.updaterDir,
+    sourceDir: config.sourceDir,
+    running: readRunningBuild(),
+  });
+  const modelCatalogRefreshMinutes = config.modelCatalogRefreshMinutes;
+  if (modelCatalogRefreshMinutes > 0)
+    modelCatalog.startAutoRefresh(modelCatalogRefreshMinutes * 60_000);
+
+  const agentModels = createAgentModelService({
+    database,
+    profiles: agentProfileStore,
+    resolveDefaultModel: async () =>
+      (await resolveRuntimeConnection()).model.defaultModel,
+    catalog: modelCatalog,
+  });
+
+  const resolveRuntimeConnectionForAgent = (
+    agentId: string,
+    modelOverride?: string | null,
+  ) => {
+    const normalizedOverride = modelOverride?.trim() || null;
+    return resolveScopedAgentModelConnection(
+      agentId,
+      async () => {
+        const [connection, selected] = await Promise.all([
+          resolveRuntimeConnection(),
+          normalizedOverride
+            ? Promise.resolve(null)
+            : resolveScopedAgentModel(agentId, () =>
+                agentModels.resolveModel(agentId),
+              ),
+        ]);
+        const effective = normalizedOverride ?? selected;
+        if (effective !== null) {
+          return {
+            ...connection,
+            model: {
+              ...connection.model,
+              defaultModel: effective,
+              plan: undefined,
+            },
+          };
+        }
+        if (connection.model.plan) return connection;
+        const availableCatalog = await modelCatalog
+          .list()
+          .catch(() => undefined);
+        const resolvedDefault = selectActiveDefaultModel(
+          connection.model.defaultModel,
+          availableCatalog,
+        );
+        return resolvedDefault === connection.model.defaultModel
+          ? connection
+          : {
+              ...connection,
+              model: {
+                ...connection.model,
+                defaultModel: resolvedDefault,
+              },
+            };
+      },
+      normalizedOverride,
+    );
+  };
+
+  const chooseSkills = createModelCompleter({
+    model: runtimeModel,
+    resolveConnection: resolveRuntimeConnection,
+    resolveApiKey: resolveRuntimeModelApiKey,
+  });
+
+  const reviewModel = createScenarioCompleter({
+    scenario: "review",
+    routing: scenarioRouting,
+    baseConnection: resolveRuntimeConnection,
+    completerFor: (resolveConnection) =>
+      createModelCompleter({
+        model: runtimeModel,
+        resolveConnection,
+        resolveApiKey: resolveRuntimeModelApiKey,
+      }),
+    log: logScenarioRouteEvent,
+  });
+
+  const usageBreakdownService = createUsageBreakdownService(
+    createPgUsageBreakdownStorage(database),
+  );
+  const modelObservationService = createModelObservationService();
+  const harnessSettingsService = createHarnessSettingsService(
+    createPgHarnessSettingsStorage(database),
+  );
+  const promptWorkbenchStore = createPromptWorkbenchStore(
+    createPgPromptWorkbenchStorage(database),
+  );
+  const adaptiveRouter = createAdaptiveRouter({
+    getPolicy: async () =>
+      routingLogStorage.readPolicy(
+        (await resolveRuntimeConnection()).model.defaultModel,
+      ),
+    getDefaultModel: async () =>
+      (await resolveRuntimeConnection()).model.defaultModel,
+    resolveClassifierConnection: async () => {
+      const resolved = await modelSettings.resolve();
+      return {
+        provider: resolved.provider,
+        baseUrl: resolved.baseUrl,
+        apiKey: resolved.apiKey,
+        useApiKey: resolved.useApiKey,
+      };
+    },
+    onDecisionLog: (payload) => routingLogStorage.appendLog(payload),
+    onClassifierUsage: async (usage) => {
+      await usageBreakdownService.record({
+        ownerUserId: usage.ownerUserId ?? DEV_ACTOR.id,
+        kind: "classifier",
+        modelId: usage.model,
+        effort: "default",
+        inputTokens: usage.inputTokens,
+        outputTokens: usage.outputTokens,
+        reasoningTokens: usage.reasoningTokens,
+      });
+    },
+  });
+
+  return {
+    runtimeModel,
+    resolveRuntimeModelApiKey,
+    modelSettings,
+    resolveRuntimeConnection,
+    resolveRuntimeConnectionForAgent,
+    contextPolicyStore,
+    modelCatalog,
+    modelCatalogRefreshMinutes,
+    modelFallbacks,
+    routingLogStorage,
+    scenarioRouteLogStorage,
+    logScenarioRouteEvent,
+    scenarioRouting,
+    composerService,
+    historySummaryModel,
+    magpie,
+    systemUpdate,
+    agentModels,
+    chooseSkills,
+    reviewModel,
+    usageBreakdownService,
+    modelObservationService,
+    harnessSettingsService,
+    promptWorkbenchStore,
+    adaptiveRouter,
+  };
+}

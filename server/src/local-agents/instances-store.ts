@@ -28,6 +28,7 @@ import {
 import type { DetectedAgent } from "../../../shared/local-agents";
 import { decryptSecret, encryptSecret } from "../credentials";
 import type { Database } from "../db/client";
+import { ensureLocalAgentInstancesTables } from "../db/ensure-runtime-tables";
 
 export class AgentInstanceValidationError extends Error {
   constructor(
@@ -160,47 +161,7 @@ export function createAgentInstancesStore(options: {
   const key = resolveStoreEncryptionKey(options.encryptionKey);
 
   async function ensure() {
-    await sql.unsafe(`
-      CREATE TABLE IF NOT EXISTS chisabot_agent_instances (
-        id text PRIMARY KEY,
-        owner_user_id text NOT NULL,
-        environment_id text NOT NULL,
-        slug text NOT NULL,
-        driver text NOT NULL,
-        name text NOT NULL,
-        description text NOT NULL DEFAULT '',
-        enabled boolean NOT NULL DEFAULT true,
-        allow_as_core boolean NOT NULL DEFAULT false,
-        allow_as_subagent boolean NOT NULL DEFAULT true,
-        expose_as_tool boolean NOT NULL DEFAULT true,
-        is_default_seed boolean NOT NULL DEFAULT false,
-        sort_order integer NOT NULL DEFAULT 0,
-        config jsonb NOT NULL DEFAULT '{}'::jsonb,
-        env_vars jsonb NOT NULL DEFAULT '[]'::jsonb,
-        probe jsonb,
-        created_at timestamptz NOT NULL DEFAULT now(),
-        updated_at timestamptz NOT NULL DEFAULT now(),
-        UNIQUE (owner_user_id, environment_id, slug)
-      );
-      ALTER TABLE chisabot_agent_instances
-        ADD COLUMN IF NOT EXISTS allow_as_core boolean NOT NULL DEFAULT false;
-      ALTER TABLE chisabot_agent_instances
-        ADD COLUMN IF NOT EXISTS allow_as_subagent boolean NOT NULL DEFAULT true;
-      CREATE INDEX IF NOT EXISTS chisabot_agent_instances_owner_env
-        ON chisabot_agent_instances (owner_user_id, environment_id, sort_order, created_at);
-
-      CREATE TABLE IF NOT EXISTS chisabot_bot_agent_grants (
-        owner_user_id text NOT NULL,
-        bot_id text NOT NULL,
-        mode text NOT NULL DEFAULT 'all',
-        instance_ids jsonb NOT NULL DEFAULT '[]'::jsonb,
-        expose_named_tools boolean NOT NULL DEFAULT true,
-        allow_nested_subagents boolean NOT NULL DEFAULT true,
-        max_depth integer NOT NULL DEFAULT 3,
-        updated_at timestamptz NOT NULL DEFAULT now(),
-        PRIMARY KEY (owner_user_id, bot_id)
-      );
-    `);
+    await ensureLocalAgentInstancesTables(sql);
   }
 
   async function migrateLegacyPlainEnvRow(

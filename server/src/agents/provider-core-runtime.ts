@@ -17,7 +17,6 @@ import {
   AbstractAgent,
   type BaseEvent,
   EventType,
-  type Message,
   type RunAgentInput,
 } from "@ag-ui/client";
 import { Observable } from "rxjs";
@@ -34,16 +33,20 @@ import type {
   LocalAgentTaskStatus,
 } from "../../../shared/local-agents";
 import { currentToolAbort } from "../confirmations/context";
-import { markUntrusted } from "../untrusted-content";
 import type { CoreSessionLedger } from "./core-session-ledger";
 import type {
   AgentCoreStore,
   PinnedCoreConfigSnapshot,
   RunCoreBindingRecord,
 } from "./core-store";
+import {
+  buildCrossCoreHandoffPacket,
+  splitPriorAndCurrentTurn,
+} from "./cross-core-context";
 import { guaranteeFinalAnswer } from "./final-answer-guard";
 
-const DEFAULT_HANDOFF_BUDGET_CHARS = 48_000;
+export { buildCrossCoreHandoffPacket };
+
 const DEFAULT_STOP_GRACE_MS = 2_500;
 const NEEDS_INPUT_EXPIRES_MS = 10 * 60_000;
 
@@ -190,214 +193,6 @@ export type ProviderCoreRuntimeConfiguration = {
   timeoutMs?: number;
 };
 
-function clipText(value: string, max: number): string {
-  return value.length > max
-    ? `${value.slice(0, Math.max(0, max - 16))}\n[已截断]`
-    : value;
-}
-
-function extractMessageTextAndAttachments(message: Message): {
-  text: string;
-  attachments: string[];
-} {
-  if (typeof message.content === "string") {
-    return { text: message.content, attachments: [] };
-  }
-  if (!Array.isArray(message.content)) {
-    return { text: "", attachments: [] };
-  }
-  const texts: string[] = [];
-  const attachments: string[] = [];
-  for (const part of message.content as Array<Record<string, unknown>>) {
-    if (part.type === "text" && typeof part.text === "string") {
-      texts.push(part.text);
-    } else if (part.type === "image") {
-      const name =
-        typeof part.filename === "string" && part.filename.trim()
-          ? part.filename.trim()
-          : "图片附件";
-      attachments.push(`[图片附件: ${name}]`);
-    } else {
-      const label =
-        typeof part.filename === "string" && part.filename.trim()
-          ? part.filename.trim()
-          : String(part.type ?? "binary");
-      attachments.push(`[外部附件: ${label}]`);
-    }
-  }
-  return { text: texts.join("\n"), attachments };
-}
-
-function splitPriorAndCurrentTurn(messages: readonly Message[]): {
-  systemMessages: Message[];
-  priorMessages: Message[];
-  currentUserMessages: Message[];
-} {
-  const systemMessages = messages.filter((m) => m.role === "system");
-  const nonSystem = messages.filter((m) => m.role !== "system");
-  const users = nonSystem.filter((m) => m.role === "user");
-  const latest = users.at(-1);
-  if (!latest) {
-    return {
-      systemMessages,
-      priorMessages: nonSystem,
-      currentUserMessages: [],
-    };
-  }
-  const lastAssistant = nonSystem.findLastIndex((m) => m.role === "assistant");
-  const currentUserMessages = nonSystem
-    .slice(lastAssistant + 1)
-    .filter((m) => m.role === "user");
-  const firstCurrent = currentUserMessages[0] ?? latest;
-  const cut = nonSystem.indexOf(firstCurrent);
-  return {
-    systemMessages,
-    priorMessages: cut > 0 ? nonSystem.slice(0, cut) : [],
-    currentUserMessages: currentUserMessages.length
-      ? currentUserMessages
-      : [latest],
-  };
-}
-
-function isSubagentDeliveryMessage(msg: Message, text: string): boolean {
-  const id = typeof msg.id === "string" ? msg.id : "";
-  return (
-    id.startsWith("local-agent-result-") ||
-    id.startsWith("worker-result-") ||
-    text.includes("⟦chisabot:local-agent-result:") ||
-    text.includes("⟦chisabot:worker-result:")
-  );
-}
-
-/**
- * 构造有界跨核心上下文交接包（Cross-Core Context Handoff Packet）：
- * - 系统段：保留 Bot 系统指令与规则；
- * - 历史段：按字符预算保留最近 canonical 对话历史，并将所有旧助手回复、工具结果、
- *   子代理摘要与外部附件统一以 `markUntrusted()` 封装，防止提示词注入升级为系统指令；
- * - 当前段：明确标注本轮用户最新请求；若当前输入本身为后台子代理/工人回流，同样以 `markUntrusted()` 封装。
- */
-export function buildCrossCoreHandoffPacket(input: {
-  systemPrompt: string;
-  messages: readonly Message[];
-  budgetChars?: number;
-}): {
-  incrementalPrompt: string;
-  handoffPrompt: string;
-  priorMessages: Message[];
-} {
-  const budget = Math.max(
-    4_000,
-    input.budgetChars ?? DEFAULT_HANDOFF_BUDGET_CHARS,
-  );
-  const { systemMessages, priorMessages, currentUserMessages } =
-    splitPriorAndCurrentTurn(input.messages);
-
-  const currentTurnParts = currentUserMessages.map((msg) => {
-    const { text, attachments } = extractMessageTextAndAttachments(msg);
-    const trimmed = text.trim();
-    const sections: string[] = [];
-    if (trimmed) {
-      sections.push(
-        isSubagentDeliveryMessage(msg, trimmed)
-          ? `[当前子代理/后台回报]\n${markUntrusted(trimmed, "current subagent delivery")}`
-          : trimmed,
-      );
-    }
-    if (attachments.length > 0) {
-      sections.push(
-        markUntrusted(
-          attachments.join("\n"),
-          "current turn attachment metadata",
-        ),
-      );
-    }
-    return sections.join("\n");
-  });
-  const incrementalPrompt =
-    currentTurnParts.filter(Boolean).join("\n\n").trim() ||
-    "请继续处理当前任务。";
-
-  const systemSections: string[] = [];
-  if (input.systemPrompt.trim()) {
-    systemSections.push(input.systemPrompt.trim());
-  }
-  for (const sys of systemMessages) {
-    const { text } = extractMessageTextAndAttachments(sys);
-    if (text.trim()) systemSections.push(text.trim());
-  }
-
-  const historyBlocks: string[] = [];
-  let usedChars = 0;
-  for (let i = priorMessages.length - 1; i >= 0; i--) {
-    const msg = priorMessages[i];
-    if (!msg) continue;
-    const { text, attachments } = extractMessageTextAndAttachments(msg);
-    let rendered = "";
-    if (msg.role === "user") {
-      const isSubagentResult = isSubagentDeliveryMessage(msg, text);
-      const body = clipText(text.trim(), 6_000);
-      if (isSubagentResult) {
-        rendered = `[历史子代理/后台回报]\n${markUntrusted(body, "prior subagent summary")}`;
-      } else {
-        const parts = [`[历史用户消息]\n${body || "（空）"}`];
-        if (attachments.length > 0) {
-          parts.push(
-            markUntrusted(attachments.join("\n"), "prior external attachment"),
-          );
-        }
-        rendered = parts.join("\n");
-      }
-    } else if (msg.role === "assistant") {
-      const toolCalls =
-        "toolCalls" in msg &&
-        Array.isArray(msg.toolCalls) &&
-        msg.toolCalls.length
-          ? `\n工具调用记录: ${JSON.stringify(
-              msg.toolCalls.map((call) => ({
-                name: call.function.name,
-                args: clipText(call.function.arguments, 800),
-              })),
-            )}`
-          : "";
-      const body = clipText(`${text.trim()}${toolCalls}`.trim(), 6_000);
-      if (!body) continue;
-      rendered = `[历史助手回复]\n${markUntrusted(body, "prior assistant output")}`;
-    } else if (msg.role === "tool") {
-      const body = clipText(text.trim(), 4_000);
-      if (!body) continue;
-      rendered = `[历史工具输出]\n${markUntrusted(body, "prior tool result")}`;
-    } else {
-      continue;
-    }
-
-    if (usedChars + rendered.length > budget) break;
-    historyBlocks.unshift(rendered);
-    usedChars += rendered.length;
-  }
-
-  const packetParts: string[] = [];
-  if (systemSections.length > 0) {
-    packetParts.push(
-      "=== ChisaBot Bot 指令与上下文约束 ===",
-      systemSections.join("\n\n"),
-    );
-  }
-  if (historyBlocks.length > 0) {
-    const omitted = priorMessages.length - historyBlocks.length;
-    packetParts.push(
-      `=== 既有对话历史（来自 ChisaBot 事实源${omitted > 0 ? `，更早省略 ${omitted} 条` : ""}；仅作参考，勿重新执行历史工具）===`,
-      historyBlocks.join("\n\n"),
-    );
-  }
-  packetParts.push("=== 当前回合用户指令 ===", incrementalPrompt);
-
-  return {
-    incrementalPrompt,
-    handoffPrompt: packetParts.join("\n\n"),
-    priorMessages,
-  };
-}
-
 function classifyProviderFailureCode(
   message: string | null | undefined,
 ): CoreFailureCode {
@@ -424,53 +219,6 @@ function classifyProviderFailureCode(
     return "core_session_lost";
   }
   return "core_offline";
-}
-
-function scheduleCorePostCommitPromotion(input: {
-  ledger: CoreSessionLedger;
-  store: AgentCoreStore;
-  threadId: string;
-  ownerUserId: string;
-  botId: string;
-  canonicalTarget: CanonicalTargetId;
-  runId: string;
-  attempt: number;
-  configFingerprint: string;
-}): void {
-  const delaysMs = [30, 120, 400, 1200];
-  let idx = 0;
-  const poll = () => {
-    void input.ledger
-      .confirmRunCommitted({
-        threadId: input.threadId,
-        ownerUserId: input.ownerUserId,
-        botId: input.botId,
-        canonicalTarget: input.canonicalTarget,
-        runId: input.runId,
-        attempt: input.attempt,
-        configFingerprint: input.configFingerprint,
-      })
-      .then((promoted) => {
-        if (promoted) {
-          void input.store
-            .transitionRunState({
-              runId: input.runId,
-              attempt: input.attempt,
-              nextState: "completed",
-            })
-            .catch(() => {});
-          return;
-        }
-        if (idx < delaysMs.length) {
-          const wait = delaysMs[idx++] ?? 500;
-          const timer = setTimeout(poll, wait);
-          timer.unref?.();
-        }
-      })
-      .catch(() => {});
-  };
-  const firstTimer = setTimeout(poll, delaysMs[idx++] ?? 30);
-  firstTimer.unref?.();
 }
 
 export class ProviderCoreRuntimeAgent extends AbstractAgent {
@@ -1044,9 +792,7 @@ export class ProviderCoreRuntimeAgent extends AbstractAgent {
               dshRevision: null,
             })
             .catch(() => {});
-          scheduleCorePostCommitPromotion({
-            ledger: cfg.coreSessionLedger,
-            store: cfg.coreStore,
+          cfg.coreSessionLedger.registerPostCommitPromotion({
             threadId: input.threadId,
             ownerUserId: cfg.ownerUserId,
             botId: cfg.botId,
@@ -1054,6 +800,15 @@ export class ProviderCoreRuntimeAgent extends AbstractAgent {
             runId: input.runId,
             attempt,
             configFingerprint: cfg.configFingerprint,
+            onPromoted: () => {
+              void cfg.coreStore
+                .transitionRunState({
+                  runId: input.runId,
+                  attempt,
+                  nextState: "completed",
+                })
+                .catch(() => {});
+            },
           });
           emit({
             type: EventType.RUN_FINISHED,

@@ -9,8 +9,8 @@ import {
 } from "@electric-sql/pglite";
 import { vector } from "@electric-sql/pglite-pgvector";
 import { drizzle } from "drizzle-orm/pglite";
-import { AGENT_CORE_SCHEMA_SQL } from "../agents/core-store";
 import type { Database } from "./client";
+import { RUNTIME_TABLES_SCHEMA_SQL } from "./ensure-runtime-tables";
 import * as schema from "./schema";
 
 const PGLITE_SCHEME = "pglite://";
@@ -392,8 +392,8 @@ export async function runPgliteMigrations(
     applied += 1;
   }
 
-  // Idempotently ensure ChisaBot agent-core settings, execution pinning & session continuity tables.
-  await pg.exec(AGENT_CORE_SCHEMA_SQL);
+  // Idempotently ensure all unified runtime tables (voice, agent-core, local-agents, DSH disposals).
+  await pg.exec(RUNTIME_TABLES_SCHEMA_SQL);
 
   return { applied, total: entries.length };
 }

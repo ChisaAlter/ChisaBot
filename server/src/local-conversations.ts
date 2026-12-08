@@ -1819,6 +1819,12 @@ class PostgresAgentRunner implements ConversationRunner {
     string,
     Set<(event: BaseEvent) => void>
   >();
+  private onRunCommitted?: (event: { threadId: string; runId: string }) => void;
+  setRunCommittedListener(
+    listener: ((event: { threadId: string; runId: string }) => void) | undefined,
+  ): void {
+    this.onRunCommitted = listener;
+  }
   constructor(
     private readonly store: ConversationStore,
     private readonly client: LocalConversationClient,
@@ -3787,6 +3793,13 @@ class PostgresAgentRunner implements ConversationRunner {
         }
       }
       if (this.active.get(threadId) === entry) this.active.delete(threadId);
+      if (started && !entry.stopped && !failed && !persistenceError) {
+        try {
+          this.onRunCommitted?.({ threadId, runId: entry.runId });
+        } catch {
+          /* post-commit listener must never disrupt run completion */
+        }
+      }
       entry.stream.complete();
       entry.live.complete();
     }
@@ -4363,6 +4376,12 @@ export type LocalConversationBackend = {
   setWorkers(routes: ThreadWorkerRoutes): void;
   /** 写工具/审批阻塞期的预算旁路轻分类器（≤300ms 超时降级）。 */
   setTriageClassifier(classifier: MidTurnTriageClassifier | undefined): void;
+  /** 注册 canonical run 提交完成（finished + 租约释放）后的非阻塞通知钩子。 */
+  setRunCommittedListener(
+    listener:
+      | ((event: { threadId: string; runId: string }) => void)
+      | undefined,
+  ): void;
   handle(request: Request, actorId: string): Promise<Response | undefined>;
 };
 
@@ -5661,6 +5680,11 @@ export async function createLocalConversations(
     },
     setTriageClassifier: (classifier) => {
       triageClassifier = classifier;
+    },
+    setRunCommittedListener: (
+      listener: ((event: { threadId: string; runId: string }) => void) | undefined,
+    ) => {
+      runner.setRunCommittedListener(listener);
     },
     handle,
   };

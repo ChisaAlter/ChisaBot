@@ -19,5 +19,6 @@ export * from "./personal-delivery";
 export * from "./plugins";
 export * from "./responsibilities";
 export * from "./scim";
+export * from "./voice";
 export * from "./work";
 export * from "./workflows";
