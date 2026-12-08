@@ -73,19 +73,6 @@
   },
   "overrides": [
     {
-      "includes": ["**/tests/**", "**/*.test.ts", "**/*.test.tsx"],
-      "linter": {
-        "rules": {
-          "style": {
-            "noNonNullAssertion": "off"
-          },
-          "performance": {
-            "useDomNodeTextContent": "off"
-          }
-        }
-      }
-    },
-    {
       "includes": ["**/*.css"],
       "linter": {
         "rules": {
@@ -133,7 +120,7 @@
       }
     },
     {
-      "includes": ["app/index.html", "scripts/localize-zh.cjs"],
+      "includes": ["app/index.html"],
       "linter": {
         "rules": {
           "correctness": {

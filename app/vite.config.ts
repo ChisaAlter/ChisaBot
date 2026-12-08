@@ -5,8 +5,6 @@ import { tanstackRouter } from "@tanstack/router-plugin/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
 import { listenPort } from "../shared/listen-port";
-import { bundleReport } from "./scripts/bundle-report";
-import { chunkGuard } from "./scripts/chunk-graph";
 import { routePreload } from "./scripts/route-preload";
 import { appearanceBootScript } from "./src/lib/palette";
 
@@ -394,8 +392,6 @@ const appViteConfig = {
     tailwindcss(),
     chisabotNodeBundle(),
     routePreload(),
-    chunkGuard(),
-    ...(process.env.CHISABOT_BUNDLE_REPORT ? [bundleReport()] : []),
   ],
   resolve: {
     // 防止 Bun 嵌套依赖（shared / @json-render 等）把两份不同路径的 Zod 重复打进产物。

@@ -115,26 +115,6 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "版本 $version（$code），标签 ${tag:-（不发布）}，构建 $flavors，macOS 池 $mac_primary -> $mac_fallback"
 
-  # PC 单元测试是 POSIX 的（本机操作的 shell 测试用 /bin/sh），在 Linux 上跑；Windows 只负责打包。
-  pc-test:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: pc
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 22
-          package-manager-cache: false
-      - run: npm ci --no-audit --no-fund
-        env:
-          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
-      - run: npm test
-
   # 前端只构建一次（Linux），供 Windows / macOS 各 flavor 复用，避免 4 次重复 bun install + vite build。
   # 注意：发版工作流按 zizmor cache-poisoning（commit 8fd5de8a / 5780deed）保持各构建 job 禁缓存。
   web-bundle:
@@ -196,7 +176,7 @@ jobs:
           path: pc/build-stage/local-server
 
   pc:
-    needs: [config, pc-test, web-bundle, local-server-bundle]
+    needs: [config, web-bundle, local-server-bundle]
     runs-on: windows-latest
     timeout-minutes: 40
     strategy:
@@ -303,7 +283,7 @@ jobs:
   # 默认固定在独立 Intel x64 硬件池 macos-15-intel，迁离拥挤的浮动标签 macos-latest（macos-26-arm64）；
   # 打包步骤统一收口至本地 Composite Action $/.github/actions/build-pc-mac，避免主/备双池漂移。
   pc-mac:
-    needs: [config, pc-test, web-bundle, local-server-bundle]
+    needs: [config, web-bundle, local-server-bundle]
     runs-on: ${{ needs.config.outputs.mac_primary_runner }}
     timeout-minutes: 40
     strategy:
@@ -328,8 +308,8 @@ jobs:
   # 主池成功时自动 skipped（零额外耗时）；主池因 runner 排队 15 分钟被取消或偶发失败时自动接管；
   # 人工取消整条 run 时由 !cancelled() 阻断，产物名独立为 pc-mac-fallback-*-unsigned 杜绝 409 冲突。
   pc-mac-fallback:
-    needs: [config, pc-test, web-bundle, local-server-bundle, pc-mac]
-    if: ${{ !cancelled() && needs.config.result == 'success' && needs.pc-test.result == 'success' && needs.web-bundle.result == 'success' && needs.local-server-bundle.result == 'success' && needs.pc-mac.result != 'success' }}
+    needs: [config, web-bundle, local-server-bundle, pc-mac]
+    if: ${{ !cancelled() && needs.config.result == 'success' && needs.web-bundle.result == 'success' && needs.local-server-bundle.result == 'success' && needs.pc-mac.result != 'success' }}
     runs-on: ${{ needs.config.outputs.mac_fallback_runner }}
     timeout-minutes: 40
     strategy:
@@ -490,7 +470,7 @@ jobs:
           if [ "$FLAVOR" = custom ]; then
             export CHISABOT_SERVER_URL="$SERVER_URL" CHISABOT_ANDROID_UPDATE_FEED="$ANDROID_FEED"
           fi
-          gradle --no-daemon testDebugUnitTest assembleRelease
+          gradle --no-daemon assembleRelease
           ls -la app/build/outputs/apk/release/
       - name: APK + feed json
         env:

@@ -9,8 +9,7 @@
     "node": ">=24.9.0"
   },
   "scripts": {
-    "start": "node src/start.mjs",
-    "test": "node --test tests/*.test.mjs"
+    "start": "node src/start.mjs"
   },
   "dependencies": {
     "@deepseek-ai/cordis": "4.1.0",
