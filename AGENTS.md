@@ -1,19 +1,26 @@
 # AGENTS.md — ChisaBot
 
-## Commands & Runtime Traps
+面向编码智能体与维护者的项目级工程红线、门禁命令与运行时陷阱单信源。架构全貌见 [docs/architecture.md](docs/architecture.md)，部署与发版见 [docs/deploy.md](docs/deploy.md) 与 [docs/release.md](docs/release.md)。
 
-- Fast gate: `bun run check` (`typecheck` + 0-warning Biome lint).
-- App build: `bun run --filter app build` (runs `generate:app-config` + Vite build).
-- Test suite status: legacy tests and patch guards have been purged and will be rebuilt after the architecture cleanup (do not recreate regex source-scanning patch guards).
-- DB migrations: `DATABASE_URL=<url> bun server/scripts/migrate.ts` (PostgreSQL + pgvector).
-- Bun timer trap: if `AbortSignal.timeout` is the only active timer in a test, it hangs; attach a fallback `setTimeout`.
-- Bun#9882: `node:http` `upgrade` sockets are dead in tests; build WS/Upgrade test servers with `node:net`.
+## 命令清单（Commands）
 
-## Domain Judgment Calls
+- **快速门禁**：`bun run check`（`typecheck` + 0-warning Biome lint + `scripts/check-arch.ts` AST 架构门禁）。
+- **形式化与属性测试**：`bun run test:formal`（高危状态机 BFS 证明与 `fast-check` 属性测试）。
+- **分端测试**：`bun run test:server`、`bun run test:app`、`bun run test:pc`。
+- **前端构建**：`bun run --filter app build`（依次执行 `generate:app-config` 与 Vite 生产构建）。
+- **数据库迁移**：`DATABASE_URL=<url> bun server/scripts/migrate.ts`（PostgreSQL + `pgvector`，同步执行 `ensureAllRuntimeTables`）。
 
-- `server/src/plugins/store.ts`: preserve 3-layer separation (`grant` / `policy` / `audit`); do not merge layers.
-- `server/src/local-conversations.ts` & `conversation-runtime.ts`: turn lease / stop / recovery deadlock zone; keep changes minimal with regression tests.
-- `server/src/index.ts`: wiring root only; place business logic in dedicated service modules.
-- `pc/src/update-*.js`: changes must verify the `previous -> current` self-update chain.
-- Security boundary: wrap untrusted external content entering model prompts with `markUntrusted`; never trust bot/user identity from request bodies (rely on signed assertions).
-- High-risk state machines (concurrency locks, multi-layer auth, one-shot CAS approvals, reconnect sync ledgers) require a `formal-*.test.ts` BFS proof (`shared/verification/model-checker.ts`) + `fast-check` property test.
+## 运行时陷阱（Runtime Traps）
+
+- **Bun 定时器挂起**：测试中若 `AbortSignal.timeout` 是唯一活跃定时器会导致进程永久挂起，必须附带兜底 `setTimeout`（结束时 `clearTimeout`）。
+- **Bun#9882（Upgrade Socket）**：测试环境下 `node:http` 的 `upgrade` socket 处于失效状态；构建 WebSocket / HTTP Upgrade 测试服务端必须使用 `node:net`。
+
+## 领域红线（Domain Red Lines）
+
+1. **插件存储物理三层分离**：[server/src/plugins/store.ts](server/src/plugins/store.ts) 下严格保持 [grant-store.ts](server/src/plugins/store/grant-store.ts)（Layer 1 授权与技能）→ [policy-store.ts](server/src/plugins/store/policy-store.ts)（Layer 2 策略与审批门禁）→ [audit-store.ts](server/src/plugins/store/audit-store.ts)（Layer 3 追加式审计）物理分离，严禁合并层级或绕过 `callTool` 执行链。
+2. **会话运行死锁高危区**：[server/src/local-conversations.ts](server/src/local-conversations.ts) 与 [server/src/conversation-runtime.ts](server/src/conversation-runtime.ts) 涉及回合租约（turn lease）、停止（stop）与崩溃恢复（recovery），改动须保持最小面并配套回归测试。
+3. **纯 Wiring Root 与统一 DDL**：[server/src/index.ts](server/src/index.ts) 仅作依赖装配与生命周期入口（严格 ≤ 800 行，禁止内联业务逻辑及 SQL/DDL）；未冻结进 Drizzle SQL 迁移的运行时表 DDL 必须统一维护在 [server/src/db/ensure-runtime-tables.ts](server/src/db/ensure-runtime-tables.ts)。
+4. **桌面自更新链验证**：改动 `pc/src/update-*.js` 或 [pc/src/updater.js](pc/src/updater.js) 时，必须验证 `previous -> current` 完整自更新链路（含 Ed25519 验签、`chisabotShell` / `chisabotClient` 分流与完整重装）。
+5. **不可信内容与身份边界**：任何进入模型提示词的外部不可信内容必须经 `markUntrusted` 包裹；严禁信任请求体中的 bot/user 身份字段，必须依赖签名身份断言与服务端会话解析。
+6. **高危状态机形式化证明**：并发锁、多层鉴权、一次性 CAS 审批、断线重连同步账本等高危状态机，必须编写 `formal-*.test.ts`，结合 [shared/verification/model-checker.ts](shared/verification/model-checker.ts) 的 BFS 模型检验与 `fast-check` 属性测试。
+7. **禁止正则源码守卫测试**：永久禁止新增或恢复使用 `readFileSync` 正则扫描源码 / CSS 的补丁守卫测试；架构依赖与文件规范统一由 `scripts/check-arch.ts` AST 门禁及行为测试保障。
