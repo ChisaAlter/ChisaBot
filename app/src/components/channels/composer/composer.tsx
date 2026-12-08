@@ -45,6 +45,7 @@ import {
   useElementEvent,
   useElementSync,
   useExternalConnection,
+  useIsMobile,
   useTimeout,
   useWindowEvent,
 } from "@/hooks";
@@ -234,8 +235,35 @@ const MAX_HEIGHT_PX = 220;
  */
 const COMPACT_MIN_HEIGHT_PX = 19;
 const COMPACT_MAX_HEIGHT_PX = 200;
-/** 收起成横条时编辑器只留一行高（15px 字 × 1.35 行高 ≈ 20px 行盒）。 */
-const PILL_MIN_HEIGHT_PX = 20;
+/** 收起成横条时编辑器只留一行高（14px 字 × 1.5 行高 = 21px 行盒，与占位层严格同高居中）。 */
+const PILL_MIN_HEIGHT_PX = 21;
+
+/**
+ * 解析输入框占位文案：
+ * - 竖屏 / 窄窗（`< 768px` 或手机）流式回复时改用短句「可直接输入插话…」，避免与右侧「■ 停止」按钮挤占单行 Pill 宽度导致折行裁切；
+ * - 宽屏保留完整快捷键提示「正在回复，可直接输入插话…（Esc 停止）」。
+ */
+export function resolveComposerPlaceholder({
+  composing,
+  isBusy,
+  canQueue,
+  disabled,
+  compact,
+  portrait,
+}: {
+  composing: boolean;
+  isBusy: boolean;
+  canQueue: boolean;
+  disabled: boolean;
+  compact: boolean;
+  portrait: boolean;
+}): string {
+  if (composing) return "";
+  if (isBusy && canQueue && !disabled) {
+    return portrait ? "可直接输入插话…" : "正在回复，可直接输入插话…（Esc 停止）";
+  }
+  return compact ? "输入消息…" : "有什么想让 BOT 帮你做的？用 @ 指定 BOT";
+}
 /**
  * compact 输入框的「日常收起」是一个全局偏好而不是每段对话的状态：展开过一次，换频道、刷新都
  * 还是展开的，直到亲手点收起。测试里 happy-dom 也有 localStorage；没有就当收起。
@@ -3314,13 +3342,15 @@ function ComposerImpl({
     </Button>
   );
 
-  const placeholder = composing
-    ? ""
-    : isBusy && canQueue && !disabled
-      ? "正在回复，可直接输入插话…（Esc 停止）"
-      : compact
-        ? "输入消息…"
-        : "有什么想让 BOT 帮你做的？用 @ 指定 BOT";
+  const portrait = useIsMobile();
+  const placeholder = resolveComposerPlaceholder({
+    composing,
+    isBusy,
+    canQueue,
+    disabled,
+    compact,
+    portrait,
+  });
 
   return (
     <ComposerShell

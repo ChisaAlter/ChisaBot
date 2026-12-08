@@ -41,7 +41,6 @@ import {
   MiniTipPortal,
   type MiniTipState,
 } from "@/components/layout/account-menu";
-import { BrandMark } from "@/components/layout/brand-mark";
 import { ROSTER_ID } from "@/components/layout/glass-topbar";
 import { RailSidebar, RailSidebarEdge } from "@/components/layout/rail-sidebar";
 import { RosterToggle } from "@/components/layout/roster-toggle";
@@ -72,7 +71,6 @@ import {
   useResizeObserver,
   useWindowEvent,
 } from "@/hooks";
-import { PROTO_PREVIEW } from "@/lib/proto-preview";
 import { useBotChat, useCurrentBotChat } from "@/lib/agents/bot-chat-context";
 import { openCreateBot } from "@/lib/agents/create-bot";
 import { setAgentPinnedMutationOptions } from "@/lib/agents/mutations";
@@ -1191,25 +1189,12 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
           data-surface={isMobileDrawer ? "panel" : "bare"}
           ref={cardRef}
         >
-          {isMobileDrawer ? (
-            <div className="side-brand-head">
-              <span className="glass-brand">
-                <BrandMark />
-                {PROTO_PREVIEW ? (
-                  <span className="proto-badge">{"原型预览"}</span>
-                ) : null}
-              </span>
-              <RosterToggle scope="app" />
-            </div>
-          ) : null}
           <div className="side-search-wrap side-search-row">
             <SidebarSearchField />
-            {!isMobileDrawer ? (
-              <RosterToggle
-                className="side-collapse-btn ico-btn"
-                scope="app"
-              />
-            ) : null}
+            <RosterToggle
+              className="side-collapse-btn ico-btn"
+              scope="app"
+            />
           </div>
           {!searching ? (
             <div className="side-sec-label">

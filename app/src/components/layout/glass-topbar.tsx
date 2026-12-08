@@ -233,6 +233,7 @@ export function GlassTopBar({ scope = "app" }: { scope?: ShellScope }) {
     <header
       className="glass-topbar a-topbar"
       ref={presenceRef("has-topbar")}
+      data-portrait={mobile ? "true" : undefined}
       data-scope={scope}
       // 左栏收起 / PC 标题按钮个数直接写在顶栏上，CSS 不用挂在整个外壳上的 :has()（流式输出时会触发整页样式重算）。
       data-sidebar={sidebar && !mobile ? sidebar.state : undefined}
@@ -264,7 +265,10 @@ export function GlassTopBar({ scope = "app" }: { scope?: ShellScope }) {
       }
     >
       {mobile ? (
-        <div className="a-top-mobile-bar">
+        <div
+          className="a-top-mobile-bar"
+          data-testid="portrait-integrated-controls"
+        >
           <div className="glass-topbar-start">
             <button
               aria-label={`打开${drawerLabel}`}
@@ -275,12 +279,9 @@ export function GlassTopBar({ scope = "app" }: { scope?: ShellScope }) {
               <IconMenu2 className="hk-circle-ico" />
               <MobileDrawerPendingDot />
             </button>
-            <span className="glass-brand">
-              <BrandMark />
-            </span>
+            <MobileSearchButton scope={scope} />
           </div>
           <div className="glass-topbar-end">
-            <MobileSearchButton scope={scope} />
             {scope === "app" ? <TopBarWorkbenchToggle /> : null}
             {bridge ? <TopBarWindowControls /> : null}
           </div>

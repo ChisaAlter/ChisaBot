@@ -25,7 +25,6 @@ import {
   MiniTipPortal,
   type MiniTipState,
 } from "@/components/layout/account-menu";
-import { BrandMark } from "@/components/layout/brand-mark";
 import { ROSTER_ID } from "@/components/layout/glass-topbar";
 import { RosterToggle } from "@/components/layout/roster-toggle";
 import { GlassLens } from "@/components/ui/liquid-glass";
@@ -174,16 +173,11 @@ export function SectionRail({
           data-surface={isMobileDrawer ? "panel" : "bare"}
           ref={cardRef}
         >
-          {isMobileDrawer ? (
-            <div className="side-brand-head">
-              <span className="glass-brand">
-                <BrandMark />
-              </span>
-              <RosterToggle scope={scope} />
-            </div>
-          ) : null}
-          {/* DESIGN-v3 §6.1：没有「返回应用」胶囊（顶栏主导航就是回去的路），卡片顶部是区域名。 */}
-          <div className="rail-title">{title}</div>
+          {/* DESIGN-v3 §6.1：没有「返回应用」胶囊（顶栏主导航就是回去的路），卡片顶部是区域名；竖屏抽屉不显示品牌头。 */}
+          <div className={cn("rail-title", isMobileDrawer && "rail-title-row")}>
+            <span className="rail-title-text">{title}</span>
+            {isMobileDrawer ? <RosterToggle scope={scope} /> : null}
+          </div>
           {header}
           <div className="glass-side-scroll rail-scroll" ref={scrollRef}>
             <div className="ch-view-enter" key={body ? "search" : "groups"}>

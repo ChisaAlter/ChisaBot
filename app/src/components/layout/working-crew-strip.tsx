@@ -62,9 +62,110 @@ import { cn } from "@/lib/utils";
 export const WORKING_CREW_VISIBLE_LIMIT = 3;
 
 const DONE_ISLAND_MS = 2400;
-const EXPANDED_MAX_WIDTH = 420;
+export const EXPANDED_MAX_WIDTH = 420;
+const EXPANDED_MARGIN = 12;
+const EXPANDED_MIN_WIDTH = 260;
+const PORTRAIT_SLOT_GAP = 8;
+const PORTRAIT_IDEAL_CLEARANCE = 10;
 const IDLE_HEIGHT = 32;
 const LIVE_HEIGHT = 32;
+
+export type IslandPlacementInput = {
+  monolithWidth: number;
+  stageLeft: number;
+  stageWidth: number;
+  expanded: boolean;
+  portrait: boolean;
+  /** 竖屏模式下左侧控件组（`.glass-topbar-start`）右沿相对 `.a-monolith` 左沿的位置。 */
+  startRight?: number;
+  /** 竖屏模式下右侧控件组（`.glass-topbar-end`）左沿相对 `.a-monolith` 左沿的位置。 */
+  endLeft?: number;
+  /** 紧缩态胶囊未受限时的自然宽度（含边框余量）。 */
+  naturalCompactWidth: number;
+  expandedMaxWidth?: number;
+};
+
+export type IslandPlacement = {
+  centerX: number;
+  targetWidth: number;
+  maxCompactWidth: number | null;
+};
+
+/**
+ * 计算灵动岛水平中心坐标与目标宽度：
+ * - 宽屏紧缩态：严格共轴于 `.a-stage` 水平 50% 中点；
+ * - 竖屏紧缩态：限制在左右顶栏控件之间的安全槽内，优先保持视口中轴，不足时在安全槽内对称居中并夹紧宽度，杜绝碰撞；
+ * - 展开态：居中浮于主面板之上，左右保留 12px 呼吸边。
+ */
+export function computeIslandPlacement({
+  monolithWidth,
+  stageLeft,
+  stageWidth,
+  expanded,
+  portrait,
+  startRight,
+  endLeft,
+  naturalCompactWidth,
+  expandedMaxWidth = EXPANDED_MAX_WIDTH,
+}: IslandPlacementInput): IslandPlacement {
+  const stageCenterX = stageLeft + stageWidth / 2;
+
+  if (expanded) {
+    const avail = Math.max(0, monolithWidth - EXPANDED_MARGIN * 2);
+    const targetWidth =
+      avail >= EXPANDED_MIN_WIDTH
+        ? Math.min(expandedMaxWidth, Math.floor(avail))
+        : Math.floor(avail);
+    if (portrait) {
+      return {
+        centerX: monolithWidth / 2,
+        targetWidth,
+        maxCompactWidth: null,
+      };
+    }
+    const minCenter = EXPANDED_MARGIN + targetWidth / 2;
+    const maxCenter = Math.max(
+      minCenter,
+      monolithWidth - EXPANDED_MARGIN - targetWidth / 2,
+    );
+    return {
+      centerX: Math.min(Math.max(stageCenterX, minCenter), maxCenter),
+      targetWidth,
+      maxCompactWidth: null,
+    };
+  }
+
+  const naturalW = Math.max(0, Math.ceil(naturalCompactWidth));
+  if (
+    !portrait ||
+    startRight === undefined ||
+    endLeft === undefined ||
+    endLeft <= startRight
+  ) {
+    return {
+      centerX: stageCenterX,
+      targetWidth: naturalW,
+      maxCompactWidth: null,
+    };
+  }
+
+  const slotLeft = startRight + PORTRAIT_SLOT_GAP;
+  const slotRight = endLeft - PORTRAIT_SLOT_GAP;
+  const slotWidth = Math.max(0, Math.floor(slotRight - slotLeft));
+  const targetWidth = naturalW > 0 ? Math.min(naturalW, slotWidth) : slotWidth;
+  const halfW = targetWidth / 2;
+  const idealLeft = stageCenterX - halfW;
+  const idealRight = stageCenterX + halfW;
+  const fitsIdeal =
+    idealLeft >= startRight + PORTRAIT_IDEAL_CLEARANCE &&
+    idealRight <= endLeft - PORTRAIT_IDEAL_CLEARANCE;
+
+  return {
+    centerX: fitsIdeal ? stageCenterX : (slotLeft + slotRight) / 2,
+    targetWidth,
+    maxCompactWidth: slotWidth,
+  };
+}
 
 const ISLAND_AURAS = [
   "rgba(96, 165, 250, 0.44)",
@@ -140,8 +241,10 @@ type IslandState = "live" | "done" | "attention" | "idle";
  */
 export const WorkingCrewStrip = memo(function WorkingCrewStrip({
   className,
+  portrait = false,
 }: {
   className?: string;
+  portrait?: boolean;
 }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -327,82 +430,158 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
           ? "attention"
           : "idle";
 
-  const measureAndMorph = useCallback(() => {
+  const syncIslandLayout = useCallback(() => {
+    const root = rootRef.current;
     const shell = shellRef.current;
     const compact = compactRef.current;
     const expandedEl = expandedRef.current;
-    if (!shell || !compact || !expandedEl) return;
+    if (!root || !shell || !compact || !expandedEl) return;
+
+    const monolith = root.closest<HTMLElement>(".a-monolith");
+    const stage = monolith?.querySelector<HTMLElement>(".a-stage");
+    const isPortrait = portrait || monolith?.dataset.portrait === "true";
+
+    let naturalCompactWidth = 0;
+    if (!expanded) {
+      compact.style.maxWidth = "none";
+      const measuredW = Math.ceil(compact.scrollWidth);
+      compact.style.maxWidth = "";
+      naturalCompactWidth = measuredW > 0 ? measuredW + 2 : 0;
+    }
+
+    const mRect = monolith?.getBoundingClientRect();
+    const sRect = stage?.getBoundingClientRect();
+    if (monolith && stage && mRect && sRect && mRect.width > 0 && sRect.width > 0) {
+      let startRight: number | undefined;
+      let endLeft: number | undefined;
+      if (isPortrait) {
+        const startEl = monolith.querySelector<HTMLElement>(
+          ".a-top-mobile-bar .glass-topbar-start",
+        );
+        const endEl = monolith.querySelector<HTMLElement>(
+          ".a-top-mobile-bar .glass-topbar-end",
+        );
+        if (startEl && endEl) {
+          const startRect = startEl.getBoundingClientRect();
+          const endRect = endEl.getBoundingClientRect();
+          if (endRect.left > startRect.right) {
+            startRight = startRect.right - mRect.left;
+            endLeft = endRect.left - mRect.left;
+          }
+        }
+      }
+
+      const placement = computeIslandPlacement({
+        monolithWidth: mRect.width,
+        stageLeft: sRect.left - mRect.left,
+        stageWidth: sRect.width,
+        expanded,
+        portrait: isPortrait,
+        startRight,
+        endLeft,
+        naturalCompactWidth,
+      });
+
+      root.style.left = `${placement.centerX.toFixed(1)}px`;
+      if (placement.maxCompactWidth !== null) {
+        root.style.setProperty("--island-max-w", `${placement.maxCompactWidth}px`);
+      } else {
+        root.style.removeProperty("--island-max-w");
+      }
+
+      if (expanded) {
+        expandedEl.style.width = `${placement.targetWidth}px`;
+        const measuredH = Math.ceil(expandedEl.scrollHeight);
+        shell.style.width = `${placement.targetWidth}px`;
+        shell.style.height = measuredH > 0 ? `${measuredH + 2}px` : "auto";
+      } else {
+        const h = islandState === "idle" ? IDLE_HEIGHT : LIVE_HEIGHT;
+        shell.style.width =
+          placement.targetWidth > 0 ? `${placement.targetWidth}px` : "auto";
+        shell.style.height = `${h}px`;
+      }
+      return;
+    }
+
+    root.style.removeProperty("--island-max-w");
     if (expanded) {
       const vw =
-        typeof window !== "undefined" ? window.innerWidth : EXPANDED_MAX_WIDTH + 28;
-      const targetW = Math.min(EXPANDED_MAX_WIDTH, Math.max(260, vw - 28));
+        typeof window !== "undefined"
+          ? window.innerWidth
+          : EXPANDED_MAX_WIDTH + EXPANDED_MARGIN * 2;
+      const targetW = Math.min(
+        EXPANDED_MAX_WIDTH,
+        Math.max(EXPANDED_MIN_WIDTH, vw - EXPANDED_MARGIN * 2),
+      );
       expandedEl.style.width = `${targetW}px`;
       const measuredH = Math.ceil(expandedEl.scrollHeight);
       shell.style.width = `${targetW}px`;
       shell.style.height = measuredH > 0 ? `${measuredH + 2}px` : "auto";
     } else {
       const h = islandState === "idle" ? IDLE_HEIGHT : LIVE_HEIGHT;
-      const measuredW = Math.ceil(compact.scrollWidth);
-      shell.style.width = measuredW > 0 ? `${measuredW + 2}px` : "auto";
+      shell.style.width =
+        naturalCompactWidth > 0 ? `${naturalCompactWidth}px` : "auto";
       shell.style.height = `${h}px`;
     }
-  }, [expanded, islandState]);
+  }, [expanded, islandState, portrait]);
+
+  const syncIslandLayoutRef = useRef(syncIslandLayout);
+  syncIslandLayoutRef.current = syncIslandLayout;
 
   const primaryBotId = primaryBusy?.botId ?? doneEntry?.botId ?? idleBot?.botId ?? "";
   const primaryLabel = primaryBusy?.expressionLabel ?? "";
   const entriesCount = entries.length;
 
-  // 通过 ResizeObserver 实时锁定灵动岛于中央舞台 .a-stage 的精确水平 50% 中点（无论左栏展开/收起、右栏开合）
-  const syncIslandAxis = useCallback(() => {
-    const root = rootRef.current;
-    if (!root) return;
-    const monolith = root.closest<HTMLElement>(".a-monolith");
-    const stage = monolith?.querySelector<HTMLElement>(".a-stage");
-    if (!monolith || !stage) return;
-    const mRect = monolith.getBoundingClientRect();
-    const sRect = stage.getBoundingClientRect();
-    if (!mRect.width || !sRect.width) return;
-    const centerX = sRect.left - mRect.left + sRect.width / 2;
-    root.style.left = `${centerX.toFixed(1)}px`;
-  }, []);
+  useExternalConnection(
+    hasIsland ? (portrait ? "portrait" : "landscape") : false,
+    () => {
+      const root = rootRef.current;
+      const monolith = root?.closest<HTMLElement>(".a-monolith");
+      const stage = monolith?.querySelector<HTMLElement>(".a-stage");
+      if (!monolith || !stage) return;
 
-  useExternalConnection(hasIsland, () => {
-    const root = rootRef.current;
-    const monolith = root?.closest<HTMLElement>(".a-monolith");
-    const stage = monolith?.querySelector<HTMLElement>(".a-stage");
-    if (!monolith || !stage) return;
+      const runSync = () => syncIslandLayoutRef.current();
+      runSync();
+      const rafId = window.requestAnimationFrame(runSync);
 
-    syncIslandAxis();
-    const rafId = window.requestAnimationFrame(syncIslandAxis);
-
-    let ro: ResizeObserver | null = null;
-    if (typeof ResizeObserver !== "undefined") {
-      ro = new ResizeObserver(syncIslandAxis);
-      ro.observe(monolith);
-      ro.observe(stage);
-    }
-
-    const onTransitionEnd = (event: TransitionEvent) => {
-      if (event.propertyName === "width" || event.propertyName === "flex-basis") {
-        syncIslandAxis();
+      let ro: ResizeObserver | null = null;
+      if (typeof ResizeObserver !== "undefined") {
+        ro = new ResizeObserver(runSync);
+        ro.observe(monolith);
+        ro.observe(stage);
+        const startEl = monolith.querySelector<HTMLElement>(
+          ".a-top-mobile-bar .glass-topbar-start",
+        );
+        const endEl = monolith.querySelector<HTMLElement>(
+          ".a-top-mobile-bar .glass-topbar-end",
+        );
+        if (startEl) ro.observe(startEl);
+        if (endEl) ro.observe(endEl);
       }
-    };
-    monolith.addEventListener("transitionend", onTransitionEnd);
-    window.addEventListener("resize", syncIslandAxis);
 
-    return () => {
-      window.cancelAnimationFrame(rafId);
-      ro?.disconnect();
-      monolith.removeEventListener("transitionend", onTransitionEnd);
-      window.removeEventListener("resize", syncIslandAxis);
-    };
-  });
+      const onTransitionEnd = (event: TransitionEvent) => {
+        if (
+          event.propertyName === "width" ||
+          event.propertyName === "flex-basis"
+        ) {
+          runSync();
+        }
+      };
+      monolith.addEventListener("transitionend", onTransitionEnd);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 依赖内容信号变化时重新测量目标宽高，驱动单容器平滑形变
+      return () => {
+        window.cancelAnimationFrame(rafId);
+        ro?.disconnect();
+        monolith.removeEventListener("transitionend", onTransitionEnd);
+      };
+    },
+  );
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 依赖内容信号变化时重新测量目标宽高与水平避让坐标，驱动单容器平滑形变
   useLayoutEffect(() => {
-    measureAndMorph();
+    syncIslandLayout();
   }, [
-    measureAndMorph,
+    syncIslandLayout,
     primaryBotId,
     primaryLabel,
     focusedBusy?.botId,
@@ -411,7 +590,7 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
     approvalsQuery.dataUpdatedAt,
   ]);
 
-  useWindowEvent("resize", hasIsland ? measureAndMorph : null);
+  useWindowEvent("resize", hasIsland ? syncIslandLayout : null);
 
   useDocumentEvent(
     "keydown",
@@ -576,6 +755,7 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
       )}
       data-expanded={expanded ? "true" : "false"}
       data-island-state={islandState}
+      data-portrait={portrait ? "true" : undefined}
       data-surface="bare"
       data-testid="working-crew-strip"
       ref={rootRef}
