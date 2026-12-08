@@ -19,11 +19,11 @@ ChisaBot 部分早期基础框架源自 [CopilotKit/OpenBot](https://github.com/
 
 ## 技能、IM 协议与架构设计参考
 
-工程纪律技能与工作流（`examples/zh-CN/skills.yaml` 中 `# >>> pstack-port` 区块、`server/src/workflows/presets/pstack-adversarial-review.md`，见 [pstack-port.md](pstack-port.md)）移植自：
+工程纪律技能与工作流（`examples/zh-CN/skills.yaml` 中 `# >>> pstack-port` 区块、`server/src/workflows/presets/pstack-adversarial-review.md`，原参考 `pstack-port.md`）移植自：
 
 - [cursor/plugins 的 pstack 插件](https://github.com/cursor/plugins/tree/main/pstack)（MIT，Copyright (c) Cursor，作者 Lauren Tan / poteto）：24 条工程原则、`unslop`/`technical-writing`/`tdd`/`benchmark-checklist` 等技能正文按其 `SKILL.md` 原文移植，`pstack-adversarial-review` 按其 `interrogate` 技能流程改写为 ChisaBot 工作流格式。
 
-IM 接入（`server/src/im/`，见 [im.md](im.md)）参考了以下项目的设计和公开协议格式，未直接复制其业务代码：
+IM 接入（`server/src/im/`，原参考 `im.md`）参考了以下项目的设计和公开协议格式，未直接复制其业务代码：
 
 - [LangBot](https://github.com/langbot-app/LangBot)（Apache-2.0）：平台配置项与飞书、QQ 官方机器人、企业微信智能机器人、个人微信 ClawBot（iLink）的消息格式和流程。
 - [larksuite/node-sdk](https://github.com/larksuite/node-sdk)（MIT，Copyright (c) Lark Technologies）：飞书长连接握手与 pbbp2 帧字段号（`server/src/im/feishu-proto.ts` 按其 `ws-client/proto-buf/pbbp2.js` 重写）。
