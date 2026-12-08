@@ -7,6 +7,7 @@ import { reasonWithoutStatement } from "../db/query-failure";
 import type { LocalConversationBackend } from "../local-conversations";
 import { isGroupChatProps } from "../memory/tools";
 import { executionClass } from "./capacity";
+import { ACTIVE_CORE_PIN_STATES } from "./dsh-settlement-kernel";
 import { conversationAdmissionClosedAsync } from "./maintenance";
 import type { DshRunJournal } from "./run-journal";
 
@@ -49,6 +50,26 @@ export async function recoverConversations(options: {
   }): Promise<AbstractAgent>;
 }) {
   const { backend } = options;
+  if (options.journal) {
+    await options.journal
+      .reconcileCorruptedCompletedRuns()
+      .catch((error) => {
+        console.warn(
+          JSON.stringify({
+            type: "dsh-corrupted-runs-reconcile-failed",
+            reason: reasonWithoutStatement(error),
+          }),
+        );
+      });
+    await options.journal.reconcileSettled().catch((error) => {
+      console.warn(
+        JSON.stringify({
+          type: "dsh-settled-runs-reconcile-failed",
+          reason: reasonWithoutStatement(error),
+        }),
+      );
+    });
+  }
   await backend.commands.reconcile();
   const pending = options.journal ? await options.journal.pending() : [];
   const occupied = new Set(pending.map((record) => record.thread_id));
@@ -84,6 +105,7 @@ export async function recoverConversations(options: {
         ?.transitionRunState({
           runId: record.run_id,
           attempt: failedPin.attempt,
+          fromStates: ACTIVE_CORE_PIN_STATES,
           nextState: "failed",
         })
         .catch(() => {});

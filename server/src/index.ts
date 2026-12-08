@@ -99,7 +99,9 @@ export async function startChisaBotServer(
   let groupConversationsRef: GroupConversations | undefined;
   let chatShotsRef: ChatShotsService | undefined;
   let browserBookmarksRef:
-    | Awaited<ReturnType<typeof createMediaAndToolsServices>>["browserBookmarks"]
+    | Awaited<
+        ReturnType<typeof createMediaAndToolsServices>
+      >["browserBookmarks"]
     | undefined;
   let saveBrowserCompanionShot:
     | ((
@@ -135,6 +137,7 @@ export async function startChisaBotServer(
     credentialStore: foundation.credentialStore,
     agentProfileStore,
     localBackend,
+    hermeticReplay: foundation.hermeticReplay,
   });
 
   const approvals = createApprovalRuntimeService({
@@ -438,7 +441,9 @@ export async function startChisaBotServer(
     identity.identifyActor,
     {
       onRunBusy: (input) => {
-        void channelStore.signalBusy(input.threadId, input.busy).catch(() => {});
+        void channelStore
+          .signalBusy(input.threadId, input.busy)
+          .catch(() => {});
       },
       localBackend,
       checkQuota: ({ id }) => checkTurnQuota(id),

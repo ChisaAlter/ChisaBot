@@ -3,6 +3,7 @@ import {
   AbstractAgent,
   type BaseEvent,
   EventType,
+  type Message,
   type RunAgentInput,
 } from "@ag-ui/client";
 import { finalize, fromEvent, Observable, type Subscription, takeUntil } from "rxjs";
@@ -10,6 +11,13 @@ import type { CanonicalTargetId } from "../../../shared/agent-core";
 import { PERSON_INITIATOR } from "../audit";
 import { HeadlessToolsMiddleware } from "../computer/headless-tools";
 import type { AgentCoreRuntime } from "../conversation-runtime";
+import {
+  EXECUTION_SETTLEMENT_PROTOCOL,
+  type ExecutionSettlementParticipant,
+  type ExecutionSettlementSnapshot,
+  readExecutionSettlement,
+} from "../conversations/dsh-settlement-kernel";
+import type { TriageExecutionPhase } from "../conversations/mid-turn-triage";
 import { redactPublicText } from "../public-error";
 import {
   type AgentCoreEngineService,
@@ -48,7 +56,10 @@ export type CoreRoutedAgentConfig = {
  * 路由至 `DshRuntimeAgent`、`ProviderCoreRuntimeAgent` 或 ChisaBot 内置循环；
  * 严格 fail-closed，永不静默降级至 `builtin`。
  */
-export class CoreRoutedAgent extends AbstractAgent {
+export class CoreRoutedAgent
+  extends AbstractAgent
+  implements ExecutionSettlementParticipant
+{
   private config: CoreRoutedAgentConfig;
   private chatSurfaceToolsEnabled = false;
   private pinnedTargetHint?: {
@@ -62,6 +73,8 @@ export class CoreRoutedAgent extends AbstractAgent {
     resolvedKind?: "dsh" | "builtin" | "instance";
     inner?: AbstractAgent;
   };
+  /** 跨越 RxJS Observable teardown 保留本轮已解析内层代理的结算快照，防止 teardown 清空 active 后丢失终态。 */
+  private lastResolvedInner?: AbstractAgent;
 
   constructor(config: CoreRoutedAgentConfig) {
     super({ agentId: config.botId, description: config.botName });
@@ -115,51 +128,59 @@ export class CoreRoutedAgent extends AbstractAgent {
     return this.config.buildDshAgent(dshBinding);
   }
 
-  get acknowledgesStop(): boolean {
-    const inner = this.active?.inner;
-    return Boolean(
-      inner && "acknowledgesStop" in inner && inner.acknowledgesStop === true,
-    );
-  }
-
-  get executionSettled(): boolean {
-    const inner = this.active?.inner;
-    return Boolean(
-      inner && "executionSettled" in inner && inner.executionSettled === true,
-    );
-  }
+  readonly [EXECUTION_SETTLEMENT_PROTOCOL] = (): ExecutionSettlementSnapshot =>
+    readExecutionSettlement(this.active?.inner ?? this.lastResolvedInner);
 
   async pushMidTurn(input: {
-    text: string;
-    messageId?: string;
-    mode?: "steer" | "followup";
-  }): Promise<boolean> {
+    id: string;
+    message: Message;
+    mode: "steer" | "queue";
+  }): Promise<{ delivered: boolean; action?: "cut" | "next-step" | "queued" }> {
     const inner = this.active?.inner as
       | (AbstractAgent & {
-          pushMidTurn?: (payload: typeof input) => Promise<boolean>;
+          pushMidTurn?: (payload: typeof input) => Promise<{
+            delivered: boolean;
+            action?: "cut" | "next-step" | "queued";
+          }>;
         })
       | undefined;
     if (typeof inner?.pushMidTurn === "function") {
       return inner.pushMidTurn(input);
     }
-    return false;
+    return { delivered: false };
   }
 
   async updateMidTurnQueue(input: {
-    action: "replace" | "remove" | "reorder";
-    messageId?: string;
-    text?: string;
-    order?: string[];
-  }): Promise<boolean> {
+    itemId: string;
+    action:
+      | { kind: "steer" }
+      | { kind: "remove" }
+      | { kind: "edit"; text: string };
+  }): Promise<{ updated: boolean; action?: "cut" | "next-step" | "queued" }> {
     const inner = this.active?.inner as
       | (AbstractAgent & {
-          updateMidTurnQueue?: (payload: typeof input) => Promise<boolean>;
+          updateMidTurnQueue?: (payload: typeof input) => Promise<{
+            updated: boolean;
+            action?: "cut" | "next-step" | "queued";
+          }>;
         })
       | undefined;
     if (typeof inner?.updateMidTurnQueue === "function") {
       return inner.updateMidTurnQueue(input);
     }
-    return false;
+    return { updated: false };
+  }
+
+  inspectExecutionPhase(): TriageExecutionPhase {
+    const inner = this.active?.inner as
+      | (AbstractAgent & {
+          inspectExecutionPhase?: () => TriageExecutionPhase;
+        })
+      | undefined;
+    if (typeof inner?.inspectExecutionPhase === "function") {
+      return inner.inspectExecutionPhase();
+    }
+    return "boundary";
   }
 
   getCapabilities() {
@@ -174,6 +195,7 @@ export class CoreRoutedAgent extends AbstractAgent {
       ? { ...this.pinnedTargetHint }
       : undefined;
     cloned.active = undefined;
+    cloned.lastResolvedInner = undefined;
     return cloned;
   }
 
@@ -204,6 +226,7 @@ export class CoreRoutedAgent extends AbstractAgent {
         stopped: false,
       };
       this.active = active;
+      this.lastResolvedInner = undefined;
       let innerSub: Subscription | undefined;
 
       const emitFailClosed = (code: string, message: string) => {
@@ -287,7 +310,8 @@ export class CoreRoutedAgent extends AbstractAgent {
         if (
           active.stopped ||
           active.controller.signal.aborted ||
-          subscriber.closed
+          subscriber.closed ||
+          this.active !== active
         ) {
           if (!subscriber.closed) {
             subscriber.next({
@@ -320,8 +344,30 @@ export class CoreRoutedAgent extends AbstractAgent {
             coreSessionLedger: runtime.coreEngineService.ledger,
             coreStore: runtime.coreEngineService.store,
           });
+          if (
+            active.stopped ||
+            active.controller.signal.aborted ||
+            subscriber.closed ||
+            this.active !== active
+          ) {
+            if (!subscriber.closed) {
+              subscriber.next({
+                type: EventType.RUN_STARTED,
+                threadId: input.threadId,
+                runId: input.runId,
+              } as BaseEvent);
+              subscriber.next({
+                type: EventType.RUN_FINISHED,
+                threadId: input.threadId,
+                runId: input.runId,
+              } as BaseEvent);
+              subscriber.complete();
+            }
+            return;
+          }
           active.resolvedKind = "dsh";
           active.inner = dshAgent;
+          this.lastResolvedInner = dshAgent;
           innerSub = dshAgent.run(input).subscribe({
             next: (event) => subscriber.next(event),
             error: (err) => subscriber.error(err),
@@ -337,6 +383,15 @@ export class CoreRoutedAgent extends AbstractAgent {
               "core_instance_missing",
               "绑定的外部智能体核心不可用，请前往「设置 → 智能体提供方」检查实例状态。",
             );
+            return;
+          }
+          if (
+            active.stopped ||
+            active.controller.signal.aborted ||
+            subscriber.closed ||
+            this.active !== active
+          ) {
+            if (!subscriber.closed) subscriber.complete();
             return;
           }
           const providerAgent = new ProviderCoreRuntimeAgent({
@@ -357,6 +412,7 @@ export class CoreRoutedAgent extends AbstractAgent {
           });
           active.resolvedKind = "instance";
           active.inner = providerAgent;
+          this.lastResolvedInner = providerAgent;
           innerSub = providerAgent.run(input).subscribe({
             next: (event) => subscriber.next(event),
             error: (err) => subscriber.error(err),
@@ -383,9 +439,6 @@ export class CoreRoutedAgent extends AbstractAgent {
           .catch(() => {});
 
         const builtinAgent = this.config.builtinAgent.clone();
-        active.resolvedKind = "builtin";
-        active.inner = builtinAgent;
-
         let source$: Observable<BaseEvent>;
         const loadSurfaceTools = this.chatSurfaceToolsEnabled
           ? (runtime.toolBinding ?? runtime.dshBinding)?.loadSurfaceTools
@@ -410,7 +463,12 @@ export class CoreRoutedAgent extends AbstractAgent {
           source$ = builtinAgent.run(input);
         }
 
-        if (active.stopped || active.controller.signal.aborted) {
+        if (
+          active.stopped ||
+          active.controller.signal.aborted ||
+          subscriber.closed ||
+          this.active !== active
+        ) {
           await runtime.coreEngineService.store
             .transitionRunState({
               runId: input.runId,
@@ -421,6 +479,10 @@ export class CoreRoutedAgent extends AbstractAgent {
           if (!subscriber.closed) subscriber.complete();
           return;
         }
+
+        active.resolvedKind = "builtin";
+        active.inner = builtinAgent;
+        this.lastResolvedInner = builtinAgent;
 
         let sawError = false;
         innerSub = source$

@@ -1,6 +1,9 @@
 import type { ScenarioRouteEventInput } from "../../../shared/model-scenario-routing";
 import { selectActiveDefaultModel } from "../../../shared/model-selection";
-import { createPgHarnessSettingsStorage, createHarnessSettingsService } from "../admin/harness-settings";
+import {
+  createHarnessSettingsService,
+  createPgHarnessSettingsStorage,
+} from "../admin/harness-settings";
 import { createAdaptiveRouter } from "../agents/adaptive-router";
 import { createContextPolicyStore } from "../agents/context-policy-store";
 import {
@@ -67,6 +70,9 @@ import {
 import {
   createModelSettingsService,
   createModelSettingsStore,
+  type ModelConnectionProjection,
+  type ModelConnectionRuntime,
+  type ModelSettingsService,
   modelPoolId,
 } from "../model-settings";
 import {
@@ -79,8 +85,9 @@ import {
 } from "../quotas/usage-breakdown";
 import { createModelCompleter } from "../routing/model";
 import { createSystemUpdateService } from "../system-update";
-import type { FullCredentialStore } from "./service-types";
 import type { TenantPackage } from "../tenant-package";
+import type { HermeticReplayHandle } from "../testing/hermetic-replay-model";
+import type { FullCredentialStore } from "./service-types";
 
 export type ModelRuntimeStack = ReturnType<typeof createModelRuntimeStack>;
 
@@ -95,6 +102,7 @@ export function createModelRuntimeStack(deps: {
   credentialStore: FullCredentialStore;
   agentProfileStore: AgentProfileStore;
   localBackend: LocalConversationBackend;
+  hermeticReplay?: HermeticReplayHandle;
 }) {
   const {
     config,
@@ -103,29 +111,41 @@ export function createModelRuntimeStack(deps: {
     credentialStore,
     agentProfileStore,
     localBackend,
+    hermeticReplay,
   } = deps;
 
   normalizeModelBaseUrls();
-  const runtimeModel = runtimeModelForEnvironment(tenantPackage.model);
+  const baseRuntimeModel = runtimeModelForEnvironment(tenantPackage.model);
+  const runtimeModel = hermeticReplay
+    ? {
+        provider: "openai" as const,
+        defaultModel: hermeticReplay.modelId,
+        baseUrl: hermeticReplay.baseUrl,
+        useApiKey: true,
+      }
+    : baseRuntimeModel;
 
   const resolveRuntimeModelApiKey = () =>
-    resolveModelApiKey({
-      encryptionKey: config.keyEncryptionKey,
-      reader: credentialStore,
-      provider: runtimeModel.provider,
-      keyId: tenantPackage.model.credentialSecretRef,
-      environment: config.environment,
-    });
+    hermeticReplay
+      ? Promise.resolve(hermeticReplay.apiKey)
+      : resolveModelApiKey({
+          encryptionKey: config.keyEncryptionKey,
+          reader: credentialStore,
+          provider: runtimeModel.provider,
+          keyId: tenantPackage.model.credentialSecretRef,
+          environment: config.environment,
+        });
 
   const modelKeyPool = createModelKeyPool();
-  const modelSettings = createModelSettingsService({
+  const baseModelSettings = createModelSettingsService({
     store: createModelSettingsStore(database),
     encryptionKey: config.keyEncryptionKey,
     fallback: {
       provider: runtimeModel.provider,
       model: runtimeModel.defaultModel,
-      baseUrl:
-        runtimeModel.provider === "anthropic"
+      baseUrl: hermeticReplay
+        ? hermeticReplay.baseUrl
+        : runtimeModel.provider === "anthropic"
           ? readConversationRuntimeEnvDefaults().anthropicBaseUrl ||
             "https://api.anthropic.com/v1"
           : readConversationRuntimeEnvDefaults().openaiBaseUrl ||
@@ -134,6 +154,33 @@ export function createModelRuntimeStack(deps: {
     fallbackApiKey: resolveRuntimeModelApiKey,
     keyPool: modelKeyPool,
   });
+  const modelSettings: ModelSettingsService = hermeticReplay
+    ? {
+        get: async (): Promise<ModelConnectionProjection> => ({
+          provider: "openai",
+          model: hermeticReplay.modelId,
+          baseUrl: hermeticReplay.baseUrl,
+          useApiKey: true,
+          hasApiKey: true,
+          source: "environment",
+        }),
+        save: (input, actorUserId) =>
+          baseModelSettings.save(input, actorUserId),
+        test: async () => ({
+          ok: true,
+          message: "Hermetic replay loopback model is ready.",
+          latencyMs: 1,
+        }),
+        resolve: async (): Promise<ModelConnectionRuntime> => ({
+          provider: "openai",
+          model: hermeticReplay.modelId,
+          baseUrl: hermeticReplay.baseUrl,
+          useApiKey: true,
+          apiKey: hermeticReplay.apiKey,
+          source: "saved",
+        }),
+      }
+    : baseModelSettings;
 
   const resolveRuntimeConnection = () =>
     resolveScopedModelConnection(async () => {
@@ -336,6 +383,16 @@ export function createModelRuntimeStack(deps: {
                 agentModels.resolveModel(agentId),
               ),
         ]);
+        if (hermeticReplay) {
+          return {
+            ...connection,
+            model: {
+              ...connection.model,
+              defaultModel: hermeticReplay.modelId,
+              plan: undefined,
+            },
+          };
+        }
         const effective = normalizedOverride ?? selected;
         if (effective !== null) {
           return {

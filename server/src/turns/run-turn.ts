@@ -34,6 +34,7 @@ import {
   executionClass,
   executionDeadline,
 } from "../conversations/capacity";
+import { agentAcknowledgesStop } from "../conversations/dsh-settlement-kernel";
 import { assertConversationAdmissionOpenAsync } from "../conversations/maintenance";
 import { isGroupChatProps } from "../memory/tools";
 import { withModelConnectionScope } from "../model-connection-context";
@@ -586,8 +587,7 @@ export function createTurnRunner(options: {
      */
     let stopPromise: Promise<boolean | undefined> | undefined;
     let cancelTurn: (() => void) | undefined;
-    const awaitsExecutionStop =
-      "acknowledgesStop" in agent && agent.acknowledgesStop === true;
+    const awaitsExecutionStop = () => agentAcknowledgesStop(agent);
 
     const clearHeartbeat = () => {
       if (heartbeat === undefined) return;
@@ -634,7 +634,7 @@ export function createTurnRunner(options: {
       const cancelled = new Promise<never>((_resolve, reject) => {
         cancelTurn = () => {
           stopTurn();
-          if (!awaitsExecutionStop)
+          if (!awaitsExecutionStop())
             reject(new Error("The headless turn was cancelled."));
         };
         signal?.addEventListener("abort", cancelTurn, { once: true });
@@ -710,7 +710,7 @@ export function createTurnRunner(options: {
         deadline = executionDeadline(turnTimeoutMs, () => {
           stopped = true;
           stopTurn();
-          if (!awaitsExecutionStop)
+          if (!awaitsExecutionStop())
             backstop = setTimeout(() => {
               reject(
                 new Error(

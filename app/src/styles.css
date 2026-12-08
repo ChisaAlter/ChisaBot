@@ -10858,6 +10858,7 @@ html .a-monolith .dyn-shell[data-expanded="true"],
 }
 .a-monolith[data-mobile="true"] .island-mount[data-expanded="true"],
 .a-monolith[data-mobile="true"] .island-mount.expanded {
+  padding-top: 6px;
   z-index: 65;
 }
 .a-monolith[data-mobile="true"] .dyn-compact-view {
@@ -10874,6 +10875,8 @@ html .a-monolith .dyn-shell[data-expanded="true"],
   max-width: 96px;
   overflow: hidden;
   text-overflow: ellipsis;
+  line-height: 1.35;
+  text-box: normal;
 }
 .a-monolith[data-mobile="true"] .dyn-activity,
 .a-monolith[data-mobile="true"] .working-crew-mood {
@@ -10882,6 +10885,8 @@ html .a-monolith .dyn-shell[data-expanded="true"],
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  line-height: 1.35;
+  text-box: normal;
 }
 .a-monolith[data-mobile="true"] .dyn-expanded-view {
   max-width: calc(100vw - 24px);
@@ -12023,8 +12028,12 @@ html[data-desktop] .a-monolith .a-mini-rail :is(a, button) {
   overflow: hidden;
   transition: border-radius 220ms var(--ease-out);
 }
-html[data-canvas="wallpaper"] .glass-shell .a-monolith,
-html[data-canvas="wallpaper"] .a-monolith .glass-main.a-stage {
+html[data-canvas="wallpaper"]:not([data-material="solid"]):not([data-perf="on"])
+  .glass-shell
+  .a-monolith,
+html[data-canvas="wallpaper"]:not([data-material="solid"]):not([data-perf="on"])
+  .a-monolith
+  .glass-main.a-stage {
   background: transparent;
 }
 .a-monolith.rail-closed .glass-main.a-stage {
@@ -12667,11 +12676,13 @@ html .a-monolith .side-sec-label .side-sec-add:hover {
   padding: 0;
 }
 
-/* 方案 B 竖屏定案：去掉独立 48px 灰条与圆角割裂线，工作区从 y=0 通顶融入 + 悬浮透明顶带 + 居中灵动岛 + ⋯ 玻璃菜单 */
+/* 方案 B 竖屏定案：去掉独立灰条与圆角割裂线，工作区从 y=0 通顶融入 + 44px 悬浮透明顶带 + 居中灵动岛（y=6–38）+ ⋯ 玻璃菜单 */
 html .glass-shell .a-monolith[data-mobile="true"] {
+  --topbar-h: 44px;
   background: var(--stage-bg, var(--shell-stage-bg));
 }
-html[data-canvas="wallpaper"] .glass-shell .a-monolith[data-mobile="true"] {
+html[data-canvas="wallpaper"] .glass-shell .a-monolith[data-mobile="true"],
+html[data-canvas="wallpaper"] .a-monolith[data-mobile="true"] .glass-main.a-stage {
   background: transparent;
 }
 .a-monolith[data-mobile="true"] .glass-topbar.a-topbar {
@@ -12679,7 +12690,7 @@ html[data-canvas="wallpaper"] .glass-shell .a-monolith[data-mobile="true"] {
   top: 0;
   left: 0;
   right: 0;
-  height: var(--topbar-h, 48px);
+  height: var(--topbar-h, 44px);
   padding: 0;
   z-index: 35;
   background: transparent;
@@ -12688,7 +12699,7 @@ html[data-canvas="wallpaper"] .glass-shell .a-monolith[data-mobile="true"] {
   pointer-events: auto;
 }
 html[data-phone] .a-monolith[data-mobile="true"] .glass-topbar.a-topbar {
-  height: calc(var(--topbar-h, 48px) + var(--safe-t, 0px));
+  height: calc(var(--topbar-h, 44px) + var(--safe-t, 0px));
   padding-top: var(--safe-t, 0px);
   padding-left: 0;
   padding-right: 0;
@@ -12768,17 +12779,17 @@ html[data-desktop]
   border-right-width: 0;
   box-shadow: none;
 }
-/* 竖屏通顶工作区顶部安全留白：对话列表 60px、欢迎空态 64px、设置/管理页 56px */
+/* 竖屏通顶工作区顶部安全留白（基于 44px 顶带）：对话列表 56px、欢迎空态 60px、设置/管理页 52px */
 .a-monolith[data-mobile="true"] .chat-scroll-pad {
-  padding-top: calc(var(--topbar-h, 48px) + var(--safe-t, 0px) + 12px);
+  padding-top: calc(var(--topbar-h, 44px) + var(--safe-t, 0px) + 12px);
 }
 .a-monolith[data-mobile="true"] .chat-intro {
   top: 0;
   bottom: 78px;
-  padding: calc(var(--topbar-h, 48px) + var(--safe-t, 0px) + 16px) 14px 16px;
+  padding: calc(var(--topbar-h, 44px) + var(--safe-t, 0px) + 16px) 14px 16px;
 }
 .a-monolith[data-mobile="true"] .page {
-  padding-top: calc(var(--topbar-h, 48px) + var(--safe-t, 0px) + 8px);
+  padding-top: calc(var(--topbar-h, 44px) + var(--safe-t, 0px) + 8px);
 }
 
 @media (max-width: 767px) {
@@ -12797,6 +12808,7 @@ html[data-desktop]
     height: 28px;
   }
   html[data-desktop] body[data-has-sheet] .desk-strip {
+    height: 44px;
     padding: 0 8px;
   }
   html[data-desktop] body[data-has-sheet] .desk-strip .win-ctrls {
@@ -12817,7 +12829,7 @@ html[data-desktop]
   }
   .a-monolith .chat-intro {
     bottom: 78px;
-    padding: calc(var(--topbar-h, 48px) + var(--safe-t, 0px) + 16px) 14px 16px;
+    padding: calc(var(--topbar-h, 44px) + var(--safe-t, 0px) + 16px) 14px 16px;
   }
   .a-monolith .chat-intro-tries {
     grid-template-columns: minmax(0, 1fr);

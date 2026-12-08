@@ -11,11 +11,12 @@ import { singleUserEnabled } from "./auth/dev-actor";
 import { normalizeDomain } from "./auth/email-domain";
 import type { ActionPolicy } from "./computer/policy";
 import { parseActionPolicy } from "./computer/policy-store";
+import { isPgliteUrl, parsePgliteDataDir } from "./db/pglite-client";
 import {
   type TranscriptionConfig,
   transcriptionConfig,
 } from "./dictation/config";
-import { isPgliteUrl, parsePgliteDataDir } from "./db/pglite-client";
+import { validateHermeticReplayGate } from "./testing/hermetic-replay-model";
 
 export type RuntimeCapabilities = {
   mode: "local";
@@ -415,6 +416,8 @@ export type DeploymentConfig = {
   migrationsDir?: string;
   /** Optional override path for ops budget metrics file (`CHISABOT_OPS_METRICS_PATH`). */
   opsMetricsPath?: string;
+  /** Loopback-only deterministic OpenAI-SSE replay model fixture (`CHISABOT_HERMETIC_REPLAY=1`). */
+  hermeticReplay?: { readonly enabled: true };
   environment: Readonly<Record<string, string | undefined>>;
 };
 
@@ -1651,6 +1654,24 @@ export function loadConfig(
     desktopLocal && !optional(environment, "CHISABOT_SINGLE_USER")
       ? { ...environment, CHISABOT_SINGLE_USER: "true" }
       : environment;
+  const singleUser = singleUserAllowed(
+    singleUserEnv,
+    configuredAuthProviders(auth).length > 0,
+  );
+  const bindHost =
+    optional(environment, "CHISABOT_BIND_HOST") ||
+    (desktopLocal ? "127.0.0.1" : "0.0.0.0");
+  const rawHermeticReplay = optional(environment, "CHISABOT_HERMETIC_REPLAY");
+  const hermeticReplay =
+    rawHermeticReplay !== undefined
+      ? validateHermeticReplayGate({
+          environment,
+          bindHost,
+          databaseUrl,
+          singleUser,
+          hasAuth: auth !== undefined,
+        })
+      : undefined;
 
   return {
     port: serverPort(environment),
@@ -1696,10 +1717,7 @@ export function loadConfig(
     localEventRetentionKeepRuns: localEventRetentionKeepRuns(environment),
     oauth: { google },
     auth,
-    singleUser: singleUserAllowed(
-      singleUserEnv,
-      configuredAuthProviders(auth).length > 0,
-    ),
+    singleUser,
     accessibility: accessibilityEnabled(environment),
     generativeUi: generativeUiEnabled(environment),
     replySources: ["1", "true"].includes(
@@ -1721,9 +1739,7 @@ export function loadConfig(
     ...(optional(environment, "CHISABOT_PUBLIC_URL")
       ? { rawPublicUrl: optional(environment, "CHISABOT_PUBLIC_URL") }
       : {}),
-    bindHost:
-      optional(environment, "CHISABOT_BIND_HOST") ||
-      (desktopLocal ? "127.0.0.1" : "0.0.0.0"),
+    bindHost,
     isTestRuntime: environment.NODE_ENV === "test",
     ...(environment.CHISABOT_UPDATER_DIR !== undefined
       ? { updaterDir: environment.CHISABOT_UPDATER_DIR }
@@ -1822,6 +1838,7 @@ export function loadConfig(
     ...(desktopLocalToken ? { desktopLocalToken } : {}),
     ...(migrationsDir ? { migrationsDir } : {}),
     ...(opsMetricsPath ? { opsMetricsPath } : {}),
+    ...(hermeticReplay ? { hermeticReplay } : {}),
     environment: { ...environment },
   };
 }
