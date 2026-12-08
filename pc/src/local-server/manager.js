@@ -9,13 +9,13 @@
  *  3. 仅监听 127.0.0.1 回环地址，优先确定性端口 18431（18432..18460 顺延，最后交 OS 分配）；
  *  4. 有界崩溃自重启（最多 3 次，稳定运行 30s 清零计数）；优雅关闭先发 IPC `shutdown` 等待 PGlite 落盘。
  */
-const { execFileSync, fork } = require("node:child_process");
+const { fork } = require("node:child_process");
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const fsp = require("node:fs/promises");
 const net = require("node:net");
-const os = require("node:os");
 const path = require("node:path");
+const { hardenWindowsFileAcl } = require("../safe-fs");
 
 const DEFAULT_PREFERRED_PORT = 18431;
 const DEFAULT_PORT_RANGE_END = 18460;
@@ -39,60 +39,6 @@ const BLOCKED_SECRET_ENV_NAMES = new Set([
   "CHISABOT_KEY_ENCRYPTION_KEY",
   "CHISABOT_DESKTOP_LOCAL_TOKEN",
 ]);
-
-let cachedWinUserSid;
-
-function resolveWindowsCurrentUserSid() {
-  if (cachedWinUserSid !== undefined) return cachedWinUserSid;
-  try {
-    const out = execFileSync("whoami.exe", ["/user", "/fo", "csv", "/nh"], {
-      encoding: "utf8",
-      windowsHide: true,
-      timeout: 5000,
-    });
-    const match = /S-1-[0-9-]+/.exec(String(out || ""));
-    cachedWinUserSid = match ? `*${match[0]}` : os.userInfo().username;
-  } catch {
-    cachedWinUserSid = os.userInfo().username;
-  }
-  return cachedWinUserSid;
-}
-
-const hardenedWinKeyStamp = new Map();
-
-function readWinKeyIdentity(filePath) {
-  try {
-    const st = fs.lstatSync(filePath, { bigint: true });
-    if (!st.isFile() || st.isSymbolicLink()) return null;
-    return `${st.dev}:${st.ino}:${st.ctimeNs}`;
-  } catch {
-    return null;
-  }
-}
-
-function hardenWindowsKeyAcl(filePath, { force = false } = {}) {
-  if (process.platform !== "win32") return;
-  const normalized = path.resolve(filePath).toLowerCase();
-  if (!force) {
-    const currentStamp = readWinKeyIdentity(filePath);
-    if (currentStamp && hardenedWinKeyStamp.get(normalized) === currentStamp) {
-      return;
-    }
-  }
-  const principal = resolveWindowsCurrentUserSid();
-  execFileSync(
-    "icacls.exe",
-    [filePath, "/inheritance:r", "/grant:r", `${principal}:(F)`],
-    { encoding: "utf8", windowsHide: true, timeout: 10_000 },
-  );
-  const afterStamp = readWinKeyIdentity(filePath);
-  if (afterStamp) {
-    if (hardenedWinKeyStamp.size >= 64) {
-      hardenedWinKeyStamp.clear();
-    }
-    hardenedWinKeyStamp.set(normalized, afterStamp);
-  }
-}
 
 function isInsideNormalized(childPath, rootPath) {
   const rc = path.resolve(childPath);
@@ -195,7 +141,7 @@ async function ensureLocalKeyEncryptionKey(
     typeof opts.hardenWindowsAcl === "function"
       ? opts.hardenWindowsAcl
       : fspImpl === fsp
-        ? hardenWindowsKeyAcl
+        ? hardenWindowsFileAcl
         : null;
 
   const dir = path.dirname(path.resolve(keyFilePath));

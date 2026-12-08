@@ -30,7 +30,7 @@ const {
   getSharedWinPsHelper,
   disposeSharedWinPsHelper,
 } = require("./win-ps-helper");
-const { killTree } = require("../agent-runtime/acp-client");
+const { killTree } = require("../lib/process-utils");
 const { which } = require("../agent-runtime/detect");
 
 const OUTPUT_CAP = 64 * 1024;

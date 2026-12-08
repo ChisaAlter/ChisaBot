@@ -14,6 +14,7 @@ const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { buildWinCmdInvocation } = require("../src/lib/process-utils");
 
 const PC_ROOT = path.resolve(__dirname, "..");
 const REPO_ROOT = path.resolve(PC_ROOT, "..");
@@ -396,47 +397,6 @@ function resolveBunCommand({
     return { file: firstCmdShim, useCmdShim: true };
   }
   return { file: "bun.exe", useCmdShim: false };
-}
-
-const WIN_CMD_META_RE = /([()\][%!^"`<>&|;, *?])/g;
-const WIN_ARG_META_RE = /([()!%^&<>"|])/g;
-const WIN_SAFE_ARG_RE = /^[A-Za-z0-9._:+/@\\-]+$/;
-
-function escapeWinCmdCommand(filePath) {
-  return String(filePath ?? "")
-    .replace(/[\r\n]+/g, " ")
-    .replace(WIN_CMD_META_RE, "^$1");
-}
-
-function quoteWinCmdToken(value) {
-  const text = String(value ?? "").replace(/[\r\n]+/g, " ");
-  if (text.length > 0 && WIN_SAFE_ARG_RE.test(text)) {
-    return text;
-  }
-  let escaped = text.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\*)$/, "$1$1");
-  escaped = `"${escaped}"`;
-  escaped = escaped.replace(WIN_ARG_META_RE, "^$1");
-  escaped = escaped.replace(WIN_ARG_META_RE, "^$1");
-  return escaped;
-}
-
-/**
- * Windows `.cmd` / `.bat` shim 安全调用构造（复用 acp-client 的 cmd /d /s /c + 外层引号 + windowsVerbatimArguments 规则），
- * 解决 shim 路径与工作树路径同时含空格时 `cmd /c` 剥离首尾引号导致路径截断的问题。
- */
-function buildWinCmdInvocation(file, args = [], env = process.env) {
-  const comspec = env.ComSpec || env.COMSPEC || "cmd.exe";
-  const argList = Array.isArray(args) ? args.map(String) : [];
-  const cmdTokens = [
-    escapeWinCmdCommand(file),
-    ...argList.map(quoteWinCmdToken),
-  ];
-  const commandLine = `"${cmdTokens.join(" ")}"`;
-  return {
-    file: comspec,
-    args: ["/d", "/s", "/c", commandLine],
-    windowsVerbatimArguments: true,
-  };
 }
 
 function defaultBuildServerBundle({ entryPath, outfile, cwd }) {

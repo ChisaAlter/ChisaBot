@@ -7,9 +7,11 @@
  * - 抗 TOCTOU、独占临时文件、fsync、allowedRoots 复验与原子落盘写入；
  * - 非 Windows 敏感文件权限收敛（跳过符号链接）。
  */
+const { execFileSync } = require("node:child_process");
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const fsp = require("node:fs/promises");
+const os = require("node:os");
 const path = require("node:path");
 
 const SLEEP_WAIT_BUF = new Int32Array(new SharedArrayBuffer(4));
@@ -684,6 +686,66 @@ function hardenFilePermissionsSync(filePath, mode = 0o600, opts = {}) {
   return { hardened: true, mode };
 }
 
+let cachedWinUserSid;
+
+/** 解析当前 Windows 用户 SID（格式 `*S-1-...`，供 icacls.exe 使用）；失败回退用户名。 */
+function resolveWindowsCurrentUserSid() {
+  if (cachedWinUserSid !== undefined) return cachedWinUserSid;
+  try {
+    const out = execFileSync("whoami.exe", ["/user", "/fo", "csv", "/nh"], {
+      encoding: "utf8",
+      windowsHide: true,
+      timeout: 5000,
+    });
+    const match = /S-1-[0-9-]+/.exec(String(out || ""));
+    cachedWinUserSid = match ? `*${match[0]}` : os.userInfo().username;
+  } catch {
+    cachedWinUserSid = os.userInfo().username;
+  }
+  return cachedWinUserSid;
+}
+
+const hardenedWinFileStamp = new Map();
+
+function readWinFileIdentity(filePath) {
+  try {
+    const st = fs.lstatSync(filePath, { bigint: true });
+    if (!st.isFile() || st.isSymbolicLink()) return null;
+    return `${st.dev}:${st.ino}:${st.ctimeNs}`;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Windows 下为敏感文件收紧 ACL 至仅当前用户可完全控制（跳过符号链接，带设备/inode 幂等缓存）。
+ * @param {string} filePath
+ * @param {{ force?: boolean }} [opts]
+ */
+function hardenWindowsFileAcl(filePath, { force = false } = {}) {
+  if (process.platform !== "win32") return;
+  const normalized = path.resolve(filePath).toLowerCase();
+  if (!force) {
+    const currentStamp = readWinFileIdentity(filePath);
+    if (currentStamp && hardenedWinFileStamp.get(normalized) === currentStamp) {
+      return;
+    }
+  }
+  const principal = resolveWindowsCurrentUserSid();
+  execFileSync(
+    "icacls.exe",
+    [filePath, "/inheritance:r", "/grant:r", `${principal}:(F)`],
+    { encoding: "utf8", windowsHide: true, timeout: 10_000 },
+  );
+  const afterStamp = readWinFileIdentity(filePath);
+  if (afterStamp) {
+    if (hardenedWinFileStamp.size >= 64) {
+      hardenedWinFileStamp.clear();
+    }
+    hardenedWinFileStamp.set(normalized, afterStamp);
+  }
+}
+
 module.exports = {
   SafeFsError,
   pathApi,
@@ -702,5 +764,7 @@ module.exports = {
   writeFileAtomicSafe,
   hardenFilePermissions,
   hardenFilePermissionsSync,
+  resolveWindowsCurrentUserSid,
+  hardenWindowsFileAcl,
   statsMatch,
 };

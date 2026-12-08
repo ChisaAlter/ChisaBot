@@ -21,10 +21,17 @@ const os = require("node:os");
 const path = require("node:path");
 const { execFile } = require("node:child_process");
 const {
-  sanitizeAntigravityEnv,
-  killTree,
-  spawnCommand,
-} = require("./acp-client");
+  stripWrappingQuotes,
+  getOwnEnvCaseInsensitive,
+  hasOwnEnvCaseInsensitive,
+  deleteEnvCaseInsensitive,
+  setEnvCanonical,
+  getEnvValue,
+  getHomeDir,
+  expandHomeWithEnv,
+} = require("../lib/env-utils");
+const { killTree, spawnCommand } = require("../lib/process-utils");
+const { sanitizeAntigravityEnv } = require("./acp-client");
 const { parseProxyList, createProxyAgent } = require("./proxy");
 
 const DEFAULT_MANIFEST_BASE_URL =
@@ -59,90 +66,6 @@ const KNOWN_TOKEN_FILENAMES = new Set([
 ]);
 const TOKEN_FILENAME_PATTERN =
   /^(?:.*(?:token|cred|oauth).*\.json|token(?:s)?|oauth_creds)$/i;
-
-function stripWrappingQuotes(value) {
-  if (typeof value !== "string") return "";
-  let text = value.trim();
-  if (text.length >= 2 && text.startsWith('"') && text.endsWith('"')) {
-    text = text.slice(1, -1).trim();
-  }
-  return text;
-}
-
-function getOwnEnvCaseInsensitive(envObj, key) {
-  if (!envObj || typeof envObj !== "object") return undefined;
-  if (process.platform !== "win32") {
-    return Object.hasOwn(envObj, key) ? envObj[key] : undefined;
-  }
-  const lower = key.toLowerCase();
-  let matched;
-  let found = false;
-  for (const k of Object.keys(envObj)) {
-    if (k.toLowerCase() === lower && envObj[k] !== undefined) {
-      matched = envObj[k];
-      found = true;
-    }
-  }
-  return found ? matched : undefined;
-}
-
-function hasOwnEnvCaseInsensitive(envObj, key) {
-  if (!envObj || typeof envObj !== "object") return false;
-  if (process.platform !== "win32") {
-    return Object.hasOwn(envObj, key);
-  }
-  const lower = key.toLowerCase();
-  return Object.keys(envObj).some((k) => k.toLowerCase() === lower);
-}
-
-function deleteEnvCaseInsensitive(envObj, key) {
-  if (!envObj || typeof envObj !== "object") return;
-  if (process.platform !== "win32") {
-    delete envObj[key];
-    return;
-  }
-  const lower = key.toLowerCase();
-  for (const k of Object.keys(envObj)) {
-    if (k.toLowerCase() === lower) {
-      delete envObj[k];
-    }
-  }
-}
-
-function setEnvCanonical(envObj, key, value) {
-  deleteEnvCaseInsensitive(envObj, key);
-  envObj[key] = value;
-}
-
-function getEnvValue(customEnv, key) {
-  const fromCustom = getOwnEnvCaseInsensitive(customEnv, key);
-  if (fromCustom !== undefined) return String(fromCustom);
-  const fromProcess = process.env[key];
-  return fromProcess !== undefined ? String(fromProcess) : undefined;
-}
-
-function getHomeDir(customEnv) {
-  const win = process.platform === "win32";
-  const customHome = win
-    ? getOwnEnvCaseInsensitive(customEnv, "USERPROFILE") ||
-      getOwnEnvCaseInsensitive(customEnv, "HOME")
-    : getOwnEnvCaseInsensitive(customEnv, "HOME");
-  if (customHome && String(customHome).trim()) {
-    return stripWrappingQuotes(String(customHome));
-  }
-  return os.homedir();
-}
-
-function expandHomeWithEnv(rawPath, customEnv) {
-  const trimmed = stripWrappingQuotes(rawPath);
-  if (!trimmed) return null;
-  const home = getHomeDir(customEnv);
-  if (trimmed === "~") return home;
-  if (trimmed.startsWith("~/") || trimmed.startsWith("~\\")) {
-    return path.resolve(home, trimmed.slice(2));
-  }
-  return path.resolve(trimmed);
-}
 
 function isInsideDir(targetPath, rootDir) {
   const win = process.platform === "win32";

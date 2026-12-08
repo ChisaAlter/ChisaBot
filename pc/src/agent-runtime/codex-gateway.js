@@ -10,7 +10,20 @@
  */
 const fs = require("node:fs");
 const path = require("node:path");
+const {
+  getOwnEnvCaseInsensitive: getOwnEnvCaseInsensitiveRaw,
+  deleteEnvCaseInsensitive: deleteEnvCaseInsensitiveRaw,
+  setEnvCanonical: setEnvCanonicalRaw,
+} = require("../lib/env-utils");
 const { resolveChisabotDataDir } = require("./antigravity-managed");
+
+const CODEX_ENV_OPTS = { alwaysCaseInsensitive: true };
+const getOwnEnvCaseInsensitive = (envObj, key) =>
+  getOwnEnvCaseInsensitiveRaw(envObj, key, CODEX_ENV_OPTS);
+const deleteEnvCaseInsensitive = (envObj, key) =>
+  deleteEnvCaseInsensitiveRaw(envObj, key, CODEX_ENV_OPTS);
+const setEnvCanonical = (envObj, key, value) =>
+  setEnvCanonicalRaw(envObj, key, value, CODEX_ENV_OPTS);
 
 const CODEX_CUSTOM_PROVIDER_ID = "custom";
 const CODEX_KEY_NAMES = ["OPENAI_API_KEY", "CODEX_API_KEY"];
@@ -20,34 +33,6 @@ const MAX_REPORTED_MODELS = 20;
 
 function cleanString(value) {
   return typeof value === "string" && value.trim() ? value.trim() : "";
-}
-
-function getOwnEnvCaseInsensitive(envObj, key) {
-  if (!envObj || typeof envObj !== "object") return undefined;
-  if (Object.hasOwn(envObj, key)) return envObj[key];
-  const lower = key.toLowerCase();
-  let found;
-  let has = false;
-  for (const k of Object.keys(envObj)) {
-    if (k.toLowerCase() === lower && envObj[k] !== undefined) {
-      found = envObj[k];
-      has = true;
-    }
-  }
-  return has ? found : undefined;
-}
-
-function deleteEnvCaseInsensitive(envObj, key) {
-  if (!envObj || typeof envObj !== "object") return;
-  const lower = key.toLowerCase();
-  for (const k of Object.keys(envObj)) {
-    if (k.toLowerCase() === lower) delete envObj[k];
-  }
-}
-
-function setEnvCanonical(envObj, key, value) {
-  deleteEnvCaseInsensitive(envObj, key);
-  envObj[key] = value;
 }
 
 function normalizeBaseUrl(raw) {

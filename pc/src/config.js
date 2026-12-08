@@ -3,11 +3,9 @@
  * 本机配置与本机审计日志（userData 目录）。
  * 设备令牌用 Electron safeStorage（Windows 上是 DPAPI）加密后保存；不可用时才明文保存并在设置页提示。
  */
-const { execFileSync } = require("node:child_process");
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const fsp = require("node:fs/promises");
-const os = require("node:os");
 const path = require("node:path");
 const {
   hardenFilePermissions,
@@ -904,151 +902,6 @@ function createConfig({
     return buf.length === 32 && buf.toString("base64") === trimmed;
   }
 
-  function hardenWindowsFileAclSync(targetPath) {
-    if (process.platform !== "win32") return;
-    let principal = os.userInfo().username;
-    try {
-      const out = execFileSync("whoami.exe", ["/user", "/fo", "csv", "/nh"], {
-        encoding: "utf8",
-        windowsHide: true,
-        timeout: 5000,
-      });
-      const match = /S-1-[0-9-]+/.exec(String(out || ""));
-      if (match) principal = `*${match[0]}`;
-    } catch {}
-    execFileSync(
-      "icacls.exe",
-      [targetPath, "/inheritance:r", "/grant:r", `${principal}:(F)`],
-      { encoding: "utf8", windowsHide: true, timeout: 10_000 },
-    );
-  }
-
-  function assertSafeLocalKeyDirSync() {
-    const resolvedRoot = path.resolve(dir);
-    const keyDir = path.dirname(localKeyFile);
-    const checkDir = (p) => {
-      try {
-        const st = fs.lstatSync(p);
-        if (st.isSymbolicLink() || !st.isDirectory()) {
-          throw new Error(`本地密钥目录路径非法（拒绝符号链接或目录联接：${p}）。`);
-        }
-        return true;
-      } catch (err) {
-        if (err?.code === "ENOENT") return false;
-        throw err;
-      }
-    };
-    if (!checkDir(resolvedRoot)) {
-      fs.mkdirSync(resolvedRoot, { recursive: true, mode: 0o700 });
-      checkDir(resolvedRoot);
-    }
-    if (!checkDir(keyDir)) {
-      fs.mkdirSync(keyDir, { mode: 0o700 });
-      checkDir(keyDir);
-    }
-    hardenFilePermissionsSync(keyDir, 0o700);
-  }
-
-  function readLocalKeyFileSync() {
-    assertSafeLocalKeyDirSync();
-    let before;
-    try {
-      before = fs.lstatSync(localKeyFile, { bigint: true });
-    } catch (err) {
-      if (err?.code === "ENOENT") return null;
-      throw err;
-    }
-    if (before.isSymbolicLink() || !before.isFile()) {
-      throw new Error(
-        `本地加密密钥文件非法（拒绝符号链接或非普通文件：${localKeyFile}）。`,
-      );
-    }
-    const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0);
-    const fd = fs.openSync(localKeyFile, flags);
-    let raw;
-    try {
-      const info = fs.fstatSync(fd, { bigint: true });
-      if (
-        !info.isFile() ||
-        (before.ino !== 0n &&
-          info.ino !== 0n &&
-          (before.dev !== info.dev || before.ino !== info.ino))
-      ) {
-        throw new Error(
-          `本地加密密钥文件在打开期间发生替换，已拒绝读取（${localKeyFile}）。`,
-        );
-      }
-      if (process.platform !== "win32") {
-        fs.fchmodSync(fd, 0o600);
-      }
-      raw = fs.readFileSync(fd, "utf8");
-    } finally {
-      fs.closeSync(fd);
-    }
-    if (process.platform === "win32") {
-      hardenWindowsFileAclSync(localKeyFile);
-    }
-    const trimmed = String(raw || "").trim();
-    if (!isValidBase64Key32(trimmed)) {
-      throw new Error(
-        `本地加密密钥文件已损坏或格式无效（${localKeyFile}），请检查或重置后再启动。`,
-      );
-    }
-    return trimmed;
-  }
-
-  function writeLocalKeyFileSync(keyValue) {
-    assertSafeLocalKeyDirSync();
-    const keyDir = path.dirname(localKeyFile);
-    const tmp = path.join(
-      keyDir,
-      `.key-encryption.${process.pid}.${crypto.randomBytes(6).toString("hex")}.tmp`,
-    );
-    let tmpExists = false;
-    try {
-      const flags =
-        fs.constants.O_WRONLY |
-        fs.constants.O_CREAT |
-        fs.constants.O_EXCL |
-        (fs.constants.O_NOFOLLOW || 0);
-      const fd = fs.openSync(tmp, flags, 0o600);
-      tmpExists = true;
-      try {
-        fs.writeFileSync(fd, `${keyValue}\n`, "utf8");
-        fs.fsyncSync(fd);
-        if (process.platform !== "win32") {
-          fs.fchmodSync(fd, 0o600);
-        }
-      } finally {
-        fs.closeSync(fd);
-      }
-      if (process.platform === "win32") {
-        hardenWindowsFileAclSync(tmp);
-      }
-      try {
-        fs.linkSync(tmp, localKeyFile);
-      } catch (err) {
-        if (err?.code === "EEXIST") {
-          const existing = readLocalKeyFileSync();
-          if (existing) return existing;
-        }
-        if (err?.code === "EXDEV" || err?.code === "ENOTSUP") {
-          renameWithRetrySync(tmp, localKeyFile);
-          tmpExists = false;
-        } else {
-          throw err;
-        }
-      }
-    } finally {
-      if (tmpExists) {
-        try {
-          fs.unlinkSync(tmp);
-        } catch {}
-      }
-    }
-    return readLocalKeyFileSync() || keyValue;
-  }
-
   /**
    * 检查旧版 config.json 中的本地主密钥状态，严格区分三态：
    * - `none`：从未初始化旧密钥；
@@ -1102,15 +955,6 @@ function createConfig({
     };
   }
 
-  /** 只读提取旧版 config.json 中保存的 32 字节主密钥；若旧密文暂不可解则 fail-closed 抛错。 */
-  function readLegacyLocalMasterKey() {
-    const inspected = inspectLegacyLocalMasterKey();
-    if (inspected.status === "unreadable") {
-      throw new Error(inspected.error);
-    }
-    return inspected.status === "ok" ? inspected.key : null;
-  }
-
   function validateLegacyClearPrecondition(expectedKey) {
     const inspected = inspectLegacyLocalMasterKey();
     if (inspected.status === "none") return false;
@@ -1132,18 +976,6 @@ function createConfig({
     return true;
   }
 
-  /** 同步清理旧版 config.json 中遗留的主密钥字段（仅当可解密且与独立密钥文件一致时放行）。 */
-  function clearLegacyLocalMasterKey({ expectedKey } = {}) {
-    if (!validateLegacyClearPrecondition(expectedKey)) {
-      return false;
-    }
-    data.localServer.encryptionKeyEnc = "";
-    data.localServer.encryptionKeyPlain = "";
-    save();
-    notifyChange();
-    return true;
-  }
-
   /** 异步可确认清理旧版 config.json 主密钥字段（等待原子落盘与 fsync 确认，写盘失败抛错可重试）。 */
   async function clearLegacyLocalMasterKeyAsync({ expectedKey } = {}) {
     if (!validateLegacyClearPrecondition(expectedKey)) {
@@ -1162,46 +994,6 @@ function createConfig({
     }
     notifyChange();
     return true;
-  }
-
-  function getOrCreateLocalMasterKey() {
-    data.localServer = normalizeLocalServerConfig(data.localServer);
-    const fromKeyFile = readLocalKeyFileSync();
-    let resolved = fromKeyFile;
-    if (!resolved) {
-      const legacy = inspectLegacyLocalMasterKey();
-      if (legacy.status === "unreadable") {
-        throw new Error(legacy.error);
-      }
-      resolved =
-        legacy.status === "ok"
-          ? legacy.key
-          : crypto.randomBytes(32).toString("base64");
-    }
-    const persisted = fromKeyFile || writeLocalKeyFileSync(resolved);
-
-    // 杜绝在 config.json 中落入 encryptionKeyPlain；仅在系统安全存储可用时按需同步密文镜像。
-    if (encryptionAvailable()) {
-      const currentDecrypted = decryptSecret(
-        data.localServer.encryptionKeyEnc,
-        "",
-      );
-      if (
-        currentDecrypted !== persisted ||
-        data.localServer.encryptionKeyPlain !== ""
-      ) {
-        const { enc } = encryptSecret(persisted);
-        data.localServer.encryptionKeyEnc = enc;
-        data.localServer.encryptionKeyPlain = "";
-        save();
-        notifyChange();
-      }
-    } else if (data.localServer.encryptionKeyPlain !== "") {
-      data.localServer.encryptionKeyPlain = "";
-      save();
-      notifyChange();
-    }
-    return persisted;
   }
 
   async function securityAudit(opts = {}) {
@@ -1268,6 +1060,25 @@ function createConfig({
       });
     }
     return securityAudit({ platform: targetPlatform });
+  }
+
+  function mergeAndSliceAuditLines(diskLines, diskSize, limit = 200) {
+    const merged = diskLines.slice();
+    if (
+      inflightAudit.length > 0 &&
+      diskSize < inflightBaseBytes + inflightTotalBytes
+    ) {
+      for (const item of inflightAudit) merged.push(item.line);
+    }
+    if (pendingAudit.length > 0) {
+      for (const item of pendingAudit) merged.push(item.line);
+    }
+    if (merged.length === 0) return [];
+    const take = Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : 200;
+    return merged
+      .slice(-take)
+      .reverse()
+      .map((line) => JSON.parse(line));
   }
 
   return {
@@ -1339,10 +1150,7 @@ function createConfig({
     setProfileToken,
     getProfileSshSecret,
     setProfileSshSecret,
-    getOrCreateLocalMasterKey,
     inspectLegacyLocalMasterKey,
-    readLegacyLocalMasterKey,
-    clearLegacyLocalMasterKey,
     clearLegacyLocalMasterKeyAsync,
     allocateTunnelPort,
     tokenProtected: () => !!data.tokenEnc,
@@ -1396,24 +1204,7 @@ function createConfig({
           cachedDiskAuditSize = 0;
           cachedDiskAuditMtimeMs = -1;
         }
-
-        const merged = diskLines.slice();
-        if (
-          inflightAudit.length > 0 &&
-          diskSize < inflightBaseBytes + inflightTotalBytes
-        ) {
-          for (const item of inflightAudit) merged.push(item.line);
-        }
-        if (pendingAudit.length > 0) {
-          for (const item of pendingAudit) merged.push(item.line);
-        }
-        if (merged.length === 0) return [];
-        const take =
-          Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : 200;
-        return merged
-          .slice(-take)
-          .reverse()
-          .map((line) => JSON.parse(line));
+        return mergeAndSliceAuditLines(diskLines, diskSize, limit);
       } catch {
         return [];
       }
@@ -1448,24 +1239,7 @@ function createConfig({
           cachedDiskAuditSize = 0;
           cachedDiskAuditMtimeMs = -1;
         }
-
-        const merged = diskLines.slice();
-        if (
-          inflightAudit.length > 0 &&
-          diskSize < inflightBaseBytes + inflightTotalBytes
-        ) {
-          for (const item of inflightAudit) merged.push(item.line);
-        }
-        if (pendingAudit.length > 0) {
-          for (const item of pendingAudit) merged.push(item.line);
-        }
-        if (merged.length === 0) return [];
-        const take =
-          Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : 200;
-        return merged
-          .slice(-take)
-          .reverse()
-          .map((line) => JSON.parse(line));
+        return mergeAndSliceAuditLines(diskLines, diskSize, limit);
       } catch {
         return [];
       }

@@ -11,7 +11,12 @@
 const fs = require("node:fs");
 const fsp = require("node:fs/promises");
 const path = require("node:path");
-const { spawn } = require("node:child_process");
+const {
+  killTree,
+  escapeWinCmdCommand,
+  quoteWinCmdToken,
+  spawnCommand,
+} = require("../lib/process-utils");
 const { isInside, real } = require("./profile");
 
 const PROXY_KEYS = [
@@ -26,86 +31,6 @@ const PROXY_KEYS = [
 const ACP_STDOUT_BUF_CAP = 4 * 1024 * 1024;
 const ACP_STDERR_BUF_CAP = 256 * 1024;
 const ACP_FULLTEXT_CAP = 512 * 1024;
-
-function killTree(child, platform = process.platform, signal = "SIGKILL") {
-  if (!child?.pid) return;
-  try {
-    if (platform === "win32") {
-      const killer = spawn(
-        "taskkill",
-        ["/PID", String(child.pid), "/T", "/F"],
-        {
-          windowsHide: true,
-          stdio: "ignore",
-        },
-      );
-      killer.on("error", () => {});
-    } else {
-      process.kill(-child.pid, signal);
-    }
-  } catch {
-    try {
-      child.kill(signal);
-    } catch {}
-  }
-}
-
-const WIN_CMD_META_RE = /([()\][%!^"`<>&|;, *?])/g;
-const WIN_ARG_META_RE = /([()!%^&<>"|])/g;
-const WIN_SAFE_ARG_RE = /^[A-Za-z0-9._:+/@\\-]+$/;
-
-/**
- * Windows cmd.exe 命令路径转义（配合 cmd.exe /d /s /c + windowsVerbatimArguments 使用）。
- */
-function escapeWinCmdCommand(filePath) {
-  return String(filePath ?? "")
-    .replace(/[\r\n]+/g, " ")
-    .replace(WIN_CMD_META_RE, "^$1");
-}
-
-/**
- * Windows cmd.exe 参数安全转义（面向 .cmd / .bat 两段解析）：
- * 1) 纯安全简单参数（无空白、引号、= 及 cmd 元字符）原样传递，兼容 `if "%~1"=="--version"` 等批处理写法；
- * 2) 其余参数按 MSVCRT 规则加双引号并转义反斜杠/双引号，再对 cmd.exe 元字符（含 % 与 "）执行两轮 ^ 转义，
- *    阻断 `"` 提前闭合引发的 `&|<>` 命令注入以及 `%VAR%` 环境变量展开。
- */
-function quoteWinCmdToken(value) {
-  const text = String(value ?? "").replace(/[\r\n]+/g, " ");
-  if (text.length > 0 && WIN_SAFE_ARG_RE.test(text)) {
-    return text;
-  }
-  let escaped = text.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\*)$/, "$1$1");
-  escaped = `"${escaped}"`;
-  escaped = escaped.replace(WIN_ARG_META_RE, "^$1");
-  escaped = escaped.replace(WIN_ARG_META_RE, "^$1");
-  return escaped;
-}
-
-/**
- * 跨平台安全启动子进程：
- * Windows 下 .cmd / .bat 路径含空格或括号时，直接 spawn(..., { shell: true }) 会被 cmd.exe 截断或触发注入；
- * 统一改为经 ComSpec /d /s /c 传完整外层双引号命令行，并关闭 Node shell 拼接。
- */
-function spawnCommand(file, args = [], options = {}) {
-  const win = process.platform === "win32";
-  const argList = Array.isArray(args) ? args.map(String) : [];
-  const isWinBatch = win && /\.(cmd|bat)$/i.test(String(file || ""));
-  if (isWinBatch && !options.shell) {
-    const comspec = process.env.ComSpec || process.env.COMSPEC || "cmd.exe";
-    const cmdTokens = [
-      escapeWinCmdCommand(file),
-      ...argList.map(quoteWinCmdToken),
-    ];
-    const commandLine = `"${cmdTokens.join(" ")}"`;
-    const { shell: _ignoredShell, ...restOptions } = options;
-    return spawn(comspec, ["/d", "/s", "/c", commandLine], {
-      ...restOptions,
-      shell: false,
-      windowsVerbatimArguments: true,
-    });
-  }
-  return spawn(file, argList, options);
-}
 
 /**
  * 合并子进程环境变量：若调用方已传入 env 对象，则尊重其中的删除语义（不把 process.env 中被删除的键重新注回）。
