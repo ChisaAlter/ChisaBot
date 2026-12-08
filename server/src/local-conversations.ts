@@ -1701,10 +1701,13 @@ export const STOP_GRACE_MS = 1_500;
 export const afterStopGrace = (
   signal: AbortSignal,
   ms: number,
+  shouldSuppress?: () => boolean,
 ): Promise<true> =>
   new Promise((resolve) => {
     const arm = () => {
-      const timer = setTimeout(() => resolve(true), ms);
+      const timer = setTimeout(() => {
+        if (!shouldSuppress?.()) resolve(true);
+      }, ms);
       timer.unref?.();
     };
     if (signal.aborted) arm();
@@ -3692,13 +3695,15 @@ class PostgresAgentRunner implements ConversationRunner {
           })();
           // CB-104: Stop must end the turn in ~2 s even when the runtime (the agent loop, a tool) is slow to
           // honour the abort. After a short grace the run is detached and closed as stopped.
-          // CoreRoutedAgent 异步解析内层内核；宽限期到期时再次动态检查协议能力，避免误 detach 持久化内核。
+          // CoreRoutedAgent 异步解析内层内核；宽限期到期与定时回调中均动态检查协议能力，避免误 detach 持久化内核。
           const forced = agentAcknowledgesStop(agent)
             ? await segmentWork.then(() => false)
             : await (async () => {
                 const hitGrace = await Promise.race([
                   segmentWork.then(() => false),
-                  afterStopGrace(entry.abort.signal, STOP_GRACE_MS),
+                  afterStopGrace(entry.abort.signal, STOP_GRACE_MS, () =>
+                    agentAcknowledgesStop(agent),
+                  ),
                 ]);
                 if (!hitGrace) return false;
                 if (agentAcknowledgesStop(agent)) {
@@ -4666,7 +4671,8 @@ export async function createLocalConversations(
   }
   if (readReleaseLocksOnStart()) {
     try {
-      const retained = await createDshRunJournal(database).pending();
+      const dshJournal = createDshRunJournal(database);
+      const retained = await dshJournal.pending();
       const owed = await inbox.releaseInterrupted(
         retained.map((run) => run.thread_id),
       );

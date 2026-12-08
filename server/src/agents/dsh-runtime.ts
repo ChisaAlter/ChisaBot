@@ -521,19 +521,28 @@ export class DshRuntimeAgent
         const truncationFloor =
           (await this.configuration.binding.revisionFor?.(input.threadId)) ?? 1;
         let revision = truncationFloor;
-        if (coreLedger && !recovered) {
-          const priorCanonical = priorCanonicalMessages(input.messages);
+        const continuingSegment = Boolean(
+          previousRun && !recovered && previousRun.status === "projecting",
+        );
+        const reusedRun =
+          recovered ?? (continuingSegment ? previousRun : undefined);
+        const resolveLedgerFingerprint = () => {
           const promptHash = createHash("sha256")
             .update(this.configuration.prompt(this.configuration.tools))
             .digest("hex");
-          ledgerConfigFingerprint =
+          return (
             this.configuration.coreConfigFingerprint ??
             computeCoreConfigFingerprint({
               canonicalTarget: "native:dsh",
               model: this.configuration.connection.model,
               baseUrl: this.configuration.connection.baseUrl,
               systemPromptSha256: promptHash,
-            });
+            })
+          );
+        };
+        if (coreLedger && !reusedRun) {
+          const priorCanonical = priorCanonicalMessages(input.messages);
+          ledgerConfigFingerprint = resolveLedgerFingerprint();
           const prepared = await coreLedger.prepareSessionForTurn({
             threadId: input.threadId,
             ownerUserId: scope.actorId,
@@ -554,13 +563,13 @@ export class DshRuntimeAgent
               revision = existingBinding.revision + 1;
             }
           }
-        } else if (recovered) {
-          revision = recovered.binding_revision;
+        } else if (reusedRun) {
+          revision = reusedRun.binding_revision;
         }
         activeDshRevision = revision;
-        if (recovered) {
-          // 分别校验截断水位、当前活跃绑定（session/revision）与核心绑定状态，交由纯决策内核完备裁定：
-          // 1. 真实截断/会话失效恒 reject_edited；
+        if (reusedRun) {
+          // 分别校验截断水位、当前活跃绑定（session/revision）与核心绑定状态（恢复与同回合续段共用），交由纯决策内核完备裁定：
+          // 1. 合法跨核心切回或同回合多段续跑在未截断时 active binding 匹配；
           // 2. completed + canonicallyCommitted 幂等静默收敛，绝不误报「对话已被编辑」；
           // 3. cancelled + stop_requested 放行停机局部重放（根治 Stop 抢跑标 cancelled 后快照写库失败恢复误报编辑）。
           const activeBinding = await this.configuration.binding.bindings
@@ -568,12 +577,15 @@ export class DshRuntimeAgent
             .catch(() => null);
           const activeBindingMatches = Boolean(
             activeBinding &&
-              activeBinding.sessionId === recovered.session_id &&
-              activeBinding.revision === recovered.binding_revision,
+              activeBinding.sessionId === reusedRun.session_id &&
+              activeBinding.revision === reusedRun.binding_revision,
           );
           let truncationWatermarkMatches = true;
           let runPin: Awaited<
             ReturnType<NonNullable<typeof coreStore>["getRunBinding"]>
+          > = null;
+          let fetchedThreadSession: Awaited<
+            ReturnType<NonNullable<typeof coreStore>["getThreadSession"]>
           > = null;
           if (coreLedger && coreStore) {
             const [currentTruncations, threadSession, fetchedPin] =
@@ -590,6 +602,7 @@ export class DshRuntimeAgent
                 coreStore.getRunBinding(input.runId).catch(() => null),
               ]);
             runPin = fetchedPin;
+            fetchedThreadSession = threadSession;
             if (
               threadSession &&
               threadSession.claimedByRunId === input.runId &&
@@ -605,11 +618,11 @@ export class DshRuntimeAgent
                   .catch(() => false)
               : false;
           const gate = decideRecoveredBindingGate({
-            recoveredRevision: recovered.binding_revision,
+            recoveredRevision: reusedRun.binding_revision,
             truncationFloor,
             activeBindingMatches,
             truncationWatermarkMatches,
-            recoveredStopRequested: Boolean(recovered.stop_requested),
+            recoveredStopRequested: Boolean(reusedRun.stop_requested),
             pin: runPin
               ? {
                   canonicalTarget: runPin.canonicalTarget,
@@ -657,6 +670,21 @@ export class DshRuntimeAgent
               await this.configuration.binding.gateway.abandonRun(input.runId);
               throw new Error(gate.errorMessage);
             case "resume_dsh":
+              if (coreLedger) {
+                if (
+                  fetchedThreadSession &&
+                  fetchedThreadSession.status === "in_flight" &&
+                  fetchedThreadSession.claimedByRunId === input.runId &&
+                  fetchedThreadSession.claimedByAttempt === coreAttempt
+                ) {
+                  ledgerClaimed = true;
+                  ledgerConfigFingerprint =
+                    fetchedThreadSession.configFingerprint;
+                } else if (continuingSegment) {
+                  ledgerConfigFingerprint = resolveLedgerFingerprint();
+                  ledgerClaimed = true;
+                }
+              }
               if (gate.forceAbort) active.abort.abort();
               break;
             default:
@@ -1588,27 +1616,22 @@ export class DshRuntimeAgent
                 .catch(() => {});
             }
           }
-          if (
-            this.dshSettled &&
-            coreLedger &&
-            ledgerClaimed &&
-            ledgerActorId &&
-            ledgerBotId
-          ) {
-            await coreLedger
-              .abortRunSession({
-                threadId: input.threadId,
-                ownerUserId: ledgerActorId,
-                botId: ledgerBotId,
-                canonicalTarget: "native:dsh",
-                runId: input.runId,
-                attempt: coreAttempt,
-              })
-              .catch(() => {});
-          }
-          // 仅当本次 DSH 回合已终结（dshSettled=true）时才推进 pin 终态，
+          // 仅当本次 DSH 回合已终结（dshSettled=true）时才推进 pin 终态；
+          // 若未终结且收到用户中止信号，推进到 stopping（允许恢复继续投递停机）；
           // 避免短暂断连保留 observing 待恢复时提前把 pin 锁死为 failed 污染恢复门禁。
           if (this.dshSettled) {
+            if (coreLedger && ledgerClaimed && ledgerActorId && ledgerBotId) {
+              await coreLedger
+                .abortRunSession({
+                  threadId: input.threadId,
+                  ownerUserId: ledgerActorId,
+                  botId: ledgerBotId,
+                  canonicalTarget: "native:dsh",
+                  runId: input.runId,
+                  attempt: coreAttempt,
+                })
+                .catch(() => {});
+            }
             await coreStore
               ?.transitionRunState({
                 runId: input.runId,
@@ -1618,6 +1641,15 @@ export class DshRuntimeAgent
                 failureCode: active.abort.signal.aborted
                   ? "core_cancelled"
                   : "core_dsh_unavailable",
+              })
+              .catch(() => {});
+          } else if (active.abort.signal.aborted) {
+            await coreStore
+              ?.transitionRunState({
+                runId: input.runId,
+                attempt: coreAttempt,
+                fromStates: ["admitted", "running", "awaiting_input"],
+                nextState: "stopping",
               })
               .catch(() => {});
           }
