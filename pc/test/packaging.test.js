@@ -1,0 +1,287 @@
+"use strict";
+
+const { after, describe, test } = require("node:test");
+const assert = require("node:assert/strict");
+const { execFileSync } = require("node:child_process");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+
+const stageLocalServer = require("../scripts/stage-local-server");
+const envUtils = require("../src/lib/env-utils");
+const processUtils = require("../src/lib/process-utils");
+
+const PC_ROOT = path.resolve(__dirname, "..");
+const tempRoots = [];
+
+function makeTempDir(prefix) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  tempRoots.push(dir);
+  return dir;
+}
+
+after(() => {
+  for (const dir of tempRoots) {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function writeFile(filePath, content = "ok") {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  fs.writeFileSync(filePath, content);
+}
+
+function populateLocalServerFixture(rootDir, { layout }) {
+  const coreDir =
+    layout === "staged-flat" ? path.join(rootDir, "core") : rootDir;
+  const serverDepsDir =
+    layout === "staged-flat"
+      ? path.join(rootDir, "server-deps")
+      : path.join(rootDir, "node_modules");
+  const dshCoreDir = path.join(coreDir, "runtime", "dsh");
+  const dshDepsDir =
+    layout === "staged-flat"
+      ? path.join(rootDir, "dsh-deps")
+      : path.join(dshCoreDir, "node_modules");
+
+  writeFile(path.join(coreDir, "server.mjs"), "export default {};\n");
+  writeFile(
+    path.join(coreDir, stageLocalServer.META_NAME),
+    JSON.stringify({
+      version: "0.1.216",
+      dshRuntime: { version: "0.1.0", dshVersion: "1.0.0" },
+    }),
+  );
+  writeFile(
+    path.join(serverDepsDir, "@electric-sql", "pglite", "dist", "pglite.wasm"),
+    "wasm",
+  );
+  writeFile(
+    path.join(serverDepsDir, "@electric-sql", "pglite", "dist", "pglite.data"),
+    "data",
+  );
+  writeFile(
+    path.join(
+      serverDepsDir,
+      "@electric-sql",
+      "pglite-pgvector",
+      "dist",
+      "vector.tar.gz",
+    ),
+    "vec",
+  );
+  writeFile(
+    path.join(serverDepsDir, "css-tree", "package.json"),
+    JSON.stringify({ name: "css-tree", version: "3.2.1" }),
+  );
+  writeFile(path.join(serverDepsDir, "css-tree", "data", "patch.json"), "{}");
+  writeFile(
+    path.join(serverDepsDir, "mdn-data", "package.json"),
+    JSON.stringify({ name: "mdn-data", version: "2.0.0" }),
+  );
+  writeFile(
+    path.join(coreDir, "drizzle", "meta", "_journal.json"),
+    JSON.stringify({ entries: [] }),
+  );
+  writeFile(path.join(coreDir, "drizzle", "0000_init.sql"), "SELECT 1;\n");
+  writeFile(
+    path.join(coreDir, "examples", "zh-CN", "tenant.yaml"),
+    "name: test\n",
+  );
+  writeFile(path.join(coreDir, "deploy", "vps-bootstrap.sh"), "#!/bin/sh\n");
+
+  writeFile(path.join(dshCoreDir, "src", "start.mjs"), "console.log('dsh');\n");
+  writeFile(
+    path.join(dshCoreDir, "package.json"),
+    JSON.stringify({
+      name: "dsh-runtime",
+      version: "0.1.0",
+      dependencies: { "@deepseek-ai/dsh": "1.0.0" },
+    }),
+  );
+  writeFile(
+    path.join(dshDepsDir, "@deepseek-ai", "dsh", "package.json"),
+    JSON.stringify({ name: "@deepseek-ai/dsh", version: "1.0.0" }),
+  );
+  return { coreDir, serverDepsDir, dshCoreDir, dshDepsDir };
+}
+
+describe("stage-local-server verifyLocalServerDir layouts & regression guard", () => {
+  test("verifies staged-flat layout and rejects nested core/node_modules regression", () => {
+    const root = makeTempDir("chisabot-stage-flat-");
+    const { coreDir, dshCoreDir } = populateLocalServerFixture(root, {
+      layout: "staged-flat",
+    });
+
+    const result = stageLocalServer.verifyLocalServerDir(root, {
+      requireDshRuntime: true,
+    });
+    assert.equal(result.layout, "staged-flat");
+    assert.equal(result.version, "0.1.216");
+    assert.equal(result.hasDshRuntime, true);
+
+    // Injecting nested core/node_modules must fail to guard against Windows EBUSY.
+    const nestedCoreNm = path.join(coreDir, "node_modules");
+    fs.mkdirSync(nestedCoreNm, { recursive: true });
+    assert.throws(
+      () =>
+        stageLocalServer.verifyLocalServerDir(root, {
+          requireDshRuntime: true,
+        }),
+      /禁止嵌套 node_modules/,
+    );
+    fs.rmSync(nestedCoreNm, { recursive: true, force: true });
+
+    // Injecting nested core/runtime/dsh/node_modules must also fail.
+    const nestedDshNm = path.join(dshCoreDir, "node_modules");
+    fs.mkdirSync(nestedDshNm, { recursive: true });
+    assert.throws(
+      () =>
+        stageLocalServer.verifyLocalServerDir(root, {
+          requireDshRuntime: true,
+        }),
+      /禁止嵌套 node_modules/,
+    );
+  });
+
+  test("verifies packaged layout and catches missing critical runtime files", () => {
+    const root = makeTempDir("chisabot-stage-pkg-");
+    const { serverDepsDir } = populateLocalServerFixture(root, {
+      layout: "packaged",
+    });
+
+    const result = stageLocalServer.verifyLocalServerDir(root, {
+      requireDshRuntime: true,
+    });
+    assert.equal(result.layout, "packaged");
+    assert.equal(result.pgliteLayout, "pglite-0.6");
+    assert.equal(result.migrationCount, 1);
+
+    fs.rmSync(path.join(serverDepsDir, "css-tree", "data", "patch.json"));
+    assert.throws(
+      () =>
+        stageLocalServer.verifyLocalServerDir(root, {
+          requireDshRuntime: true,
+        }),
+      /css-tree/,
+    );
+  });
+});
+
+describe("prepare-release-build --configure --dry-run", () => {
+  test("produces generic and custom dry-run configuration without mutating files", () => {
+    const scriptPath = path.join(
+      PC_ROOT,
+      "scripts",
+      "prepare-release-build.js",
+    );
+
+    const genericOut = execFileSync(
+      process.execPath,
+      [
+        scriptPath,
+        "--configure",
+        "--dry-run",
+        "--flavor",
+        "generic",
+        "--repo",
+        "ChisaAlter/ChisaBot",
+      ],
+      { cwd: PC_ROOT, encoding: "utf8" },
+    );
+    const genericCfg = JSON.parse(genericOut);
+    assert.equal(genericCfg.mode, "configure");
+    assert.equal(genericCfg.dryRun, true);
+    assert.equal(genericCfg.flavor, "generic");
+    assert.deepEqual(genericCfg.buildConfig, {
+      serverUrl: "",
+      updateFeed: "",
+      githubRepo: "ChisaAlter/ChisaBot",
+    });
+    assert.equal(
+      genericCfg.publishUrl,
+      "https://github.com/ChisaAlter/ChisaBot/releases/latest/download/",
+    );
+
+    const customOut = execFileSync(
+      process.execPath,
+      [
+        scriptPath,
+        "--configure",
+        "--dry-run",
+        "--flavor",
+        "custom",
+        "--repo",
+        "Corp/Bot",
+        "--server-url",
+        "https://bot.corp.test",
+        "--pc-feed",
+        "https://dl.corp.test/pc///",
+      ],
+      { cwd: PC_ROOT, encoding: "utf8" },
+    );
+    const customCfg = JSON.parse(customOut);
+    assert.equal(customCfg.buildConfig.serverUrl, "https://bot.corp.test");
+    assert.equal(customCfg.publishUrl, "https://dl.corp.test/pc/");
+  });
+});
+
+describe("env-utils & process-utils contracts", () => {
+  test("env-utils handles case-insensitive env lookup/delete/canonical set and ~ expansion", () => {
+    const env = { Path: "C:\\Tools", userprofile: '"C:\\Users\\Alice"' };
+    const opts = { alwaysCaseInsensitive: true };
+
+    assert.equal(
+      envUtils.getOwnEnvCaseInsensitive(env, "PATH", opts),
+      "C:\\Tools",
+    );
+    assert.equal(envUtils.hasOwnEnvCaseInsensitive(env, "path", opts), true);
+
+    envUtils.setEnvCanonical(env, "PATH", "C:\\Bin", opts);
+    assert.equal("Path" in env, false);
+    assert.equal(env.PATH, "C:\\Bin");
+
+    envUtils.deleteEnvCaseInsensitive(env, "path", opts);
+    assert.equal(envUtils.hasOwnEnvCaseInsensitive(env, "PATH", opts), false);
+
+    assert.equal(envUtils.stripWrappingQuotes('  "hello"  '), "hello");
+    const fakeHome = path.resolve(os.tmpdir(), "chisabot-fake-home");
+    const homeEnv = { USERPROFILE: fakeHome, HOME: fakeHome };
+    assert.equal(envUtils.getHomeDir(homeEnv), fakeHome);
+    assert.equal(envUtils.expandHomeWithEnv("~", homeEnv), fakeHome);
+    assert.equal(
+      envUtils.expandHomeWithEnv("~/sub/dir", homeEnv),
+      path.resolve(fakeHome, "sub/dir"),
+    );
+  });
+
+  test("process-utils safely escapes Windows .cmd commands and injection metacharacters", () => {
+    assert.equal(processUtils.quoteWinCmdToken("--version"), "--version");
+    assert.equal(processUtils.quoteWinCmdToken("foo/bar.js"), "foo/bar.js");
+
+    const injected = processUtils.quoteWinCmdToken('a"&calc.exe|%SECRET%');
+    // Double-escaped ^ prevents cmd.exe from breaking quotes, chaining commands, or expanding %SECRET%.
+    assert.match(injected, /\^\^\^"/);
+    assert.match(injected, /\^\^\^&/);
+    assert.match(injected, /\^\^\^\|/);
+    assert.match(injected, /\^\^\^%/);
+
+    const escapedCmd = processUtils.escapeWinCmdCommand(
+      "C:\\Program Files\\bun (1).cmd\r\n",
+    );
+    assert.equal(escapedCmd.includes("\n"), false);
+    assert.match(escapedCmd, /\^ /);
+    assert.match(escapedCmd, /\^\(/);
+
+    const inv = processUtils.buildWinCmdInvocation(
+      "C:\\Program Files\\bun.cmd",
+      ["--version", "hello & world"],
+      { ComSpec: "C:\\Windows\\System32\\cmd.exe" },
+    );
+    assert.equal(inv.file, "C:\\Windows\\System32\\cmd.exe");
+    assert.equal(inv.windowsVerbatimArguments, true);
+    assert.deepEqual(inv.args.slice(0, 3), ["/d", "/s", "/c"]);
+    assert.equal(inv.args[3].startsWith('"'), true);
+    assert.equal(inv.args[3].endsWith('"'), true);
+  });
+});
