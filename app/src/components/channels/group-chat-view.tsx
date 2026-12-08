@@ -20,6 +20,7 @@ import {
   type ReactNode,
   type SyntheticEvent,
   useCallback,
+  useEffect,
   useId,
   useMemo,
   useRef,
@@ -40,6 +41,7 @@ import {
   MessageHeader,
 } from "@/components/ui/message";
 import {
+  measureViewportScrollbarGutters,
   MessageScroller,
   MessageScrollerButton,
   MessageScrollerContent,
@@ -555,6 +557,8 @@ export function GroupChatView({ channel }: GroupChatViewProps) {
   const goalSwitchId = useId();
   const textareaId = useId();
   const mentionListId = useId();
+  const sectionRef = useRef<HTMLElement>(null);
+  const composerWrapRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const pendingMessageIdRef = useRef<string | null>(null);
   const isComposingRef = useRef(false);
@@ -883,6 +887,38 @@ export function GroupChatView({ channel }: GroupChatViewProps) {
     [],
   );
 
+  // 群聊输入框位于 MessageScrollerViewport 外部，需动态同步视口双侧滚动条槽位宽度以严格对齐消息列。
+  useEffect(() => {
+    if (!keptVisible) return;
+    const section = sectionRef.current;
+    const composerWrap = composerWrapRef.current;
+    if (!section || !composerWrap) return;
+    const viewport = section.querySelector<HTMLElement>(
+      '[data-slot="message-scroller-viewport"]',
+    );
+    const content = section.querySelector<HTMLElement>(
+      '[data-slot="message-scroller-content"]',
+    );
+    const syncGutters = () => {
+      const { left, right } = measureViewportScrollbarGutters(viewport);
+      composerWrap.style.setProperty("--chat-scrollbar-left-w", `${left}px`);
+      composerWrap.style.setProperty("--chat-scrollbar-right-w", `${right}px`);
+    };
+    syncGutters();
+    const ro =
+      typeof ResizeObserver === "undefined"
+        ? null
+        : new ResizeObserver(() => syncGutters());
+    if (viewport) ro?.observe(viewport);
+    if (content) ro?.observe(content);
+    ro?.observe(composerWrap);
+    window.addEventListener("resize", syncGutters);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener("resize", syncGutters);
+    };
+  }, [keptVisible]);
+
   return (
     <InteractionRuntimeProvider
       observationSink={NOOP_INTERACTION_OBSERVATION_SINK}
@@ -893,6 +929,7 @@ export function GroupChatView({ channel }: GroupChatViewProps) {
         aria-label={channel.name || "多 Bot 群聊"}
         className="flex h-full min-h-0 w-full flex-col"
         data-group-chat-channel={channel.id}
+        ref={sectionRef}
       >
       <div className="mx-auto w-full max-w-[calc(var(--chat-content-w,736px)+2*var(--chat-gutter,16px))] shrink-0 px-[var(--chat-gutter,16px)] pt-3">
         <header
@@ -1037,9 +1074,13 @@ export function GroupChatView({ channel }: GroupChatViewProps) {
         </MessageScroller>
       </MessageScrollerProvider>
 
-      <div className="mx-auto w-full max-w-[calc(var(--chat-composer-w,768px)+2*var(--chat-gutter,16px))] shrink-0 px-[var(--chat-gutter,16px)] pt-1 pb-3">
+      <div
+        className="group-chat-composer-box w-full shrink-0"
+        data-testid="group-composer-box"
+        ref={composerWrapRef}
+      >
         <form
-          className="relative flex flex-col gap-2.5 rounded-[20px] p-3"
+          className="relative mx-auto flex w-full max-w-[var(--chat-composer-w,736px)] flex-col gap-2.5 rounded-[20px] p-3"
           data-surface="panel"
           onSubmit={handleSubmit}
         >
