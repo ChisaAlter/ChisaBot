@@ -314,7 +314,7 @@ export function PortalPromptArea({
         className,
       )}
     >
-      <div className="relative">
+      <div className="relative min-w-0">
         {/* biome-ignore lint/a11y/useSemanticElements: prompt-area 基于 contentEditable 渲染行内 chip 节点，需保持 role="textbox" */}
         <div
           aria-describedby={ariaDescribedBy}
@@ -349,7 +349,7 @@ export function PortalPromptArea({
         {isEmpty && placeholderText ? (
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute top-0 left-0 select-none opacity-85"
+            className="prompt-area-placeholder pointer-events-none absolute inset-x-0 top-0 select-none opacity-85"
             style={{ color: "var(--prompt-area-placeholder, var(--ink-4))" }}
           >
             {placeholderText}

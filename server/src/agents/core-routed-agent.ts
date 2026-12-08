@@ -62,6 +62,13 @@ export class CoreRoutedAgent extends AbstractAgent {
     resolvedKind?: "dsh" | "builtin" | "instance";
     inner?: AbstractAgent;
   };
+  /**
+   * 保留最近一次分派的内核实例引用（在下次 `run()` 或 `clone()` 时清零）：
+   * RxJS 在 `subscriber.complete()` 时会同步执行 teardown 清空 `this.active`，
+   * 若不保留 `lastInner`，`PostgresAgentRunner` 在 `finally` 阶段读取 `agent.executionSettled`
+   * 会恒得 `false`，导致 `chisabot_dsh_runs` 长期滞留在 `projecting`。
+   */
+  private lastInner?: AbstractAgent;
 
   constructor(config: CoreRoutedAgentConfig) {
     super({ agentId: config.botId, description: config.botName });
@@ -116,14 +123,14 @@ export class CoreRoutedAgent extends AbstractAgent {
   }
 
   get acknowledgesStop(): boolean {
-    const inner = this.active?.inner;
+    const inner = this.active?.inner ?? this.lastInner;
     return Boolean(
       inner && "acknowledgesStop" in inner && inner.acknowledgesStop === true,
     );
   }
 
   get executionSettled(): boolean {
-    const inner = this.active?.inner;
+    const inner = this.active?.inner ?? this.lastInner;
     return Boolean(
       inner && "executionSettled" in inner && inner.executionSettled === true,
     );
@@ -174,6 +181,7 @@ export class CoreRoutedAgent extends AbstractAgent {
       ? { ...this.pinnedTargetHint }
       : undefined;
     cloned.active = undefined;
+    cloned.lastInner = undefined;
     return cloned;
   }
 
@@ -204,6 +212,7 @@ export class CoreRoutedAgent extends AbstractAgent {
         stopped: false,
       };
       this.active = active;
+      this.lastInner = undefined;
       let innerSub: Subscription | undefined;
 
       const emitFailClosed = (code: string, message: string) => {
@@ -322,6 +331,7 @@ export class CoreRoutedAgent extends AbstractAgent {
           });
           active.resolvedKind = "dsh";
           active.inner = dshAgent;
+          this.lastInner = dshAgent;
           innerSub = dshAgent.run(input).subscribe({
             next: (event) => subscriber.next(event),
             error: (err) => subscriber.error(err),
@@ -357,6 +367,7 @@ export class CoreRoutedAgent extends AbstractAgent {
           });
           active.resolvedKind = "instance";
           active.inner = providerAgent;
+          this.lastInner = providerAgent;
           innerSub = providerAgent.run(input).subscribe({
             next: (event) => subscriber.next(event),
             error: (err) => subscriber.error(err),
@@ -385,6 +396,7 @@ export class CoreRoutedAgent extends AbstractAgent {
         const builtinAgent = this.config.builtinAgent.clone();
         active.resolvedKind = "builtin";
         active.inner = builtinAgent;
+        this.lastInner = builtinAgent;
 
         let source$: Observable<BaseEvent>;
         const loadSurfaceTools = this.chatSurfaceToolsEnabled

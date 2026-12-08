@@ -1687,10 +1687,13 @@ export const STOP_GRACE_MS = 1_500;
 export const afterStopGrace = (
   signal: AbortSignal,
   ms: number,
+  shouldSuppress?: () => boolean,
 ): Promise<true> =>
   new Promise((resolve) => {
     const arm = () => {
-      const timer = setTimeout(() => resolve(true), ms);
+      const timer = setTimeout(() => {
+        if (!shouldSuppress?.()) resolve(true);
+      }, ms);
       timer.unref?.();
     };
     if (signal.aborted) arm();
@@ -3269,6 +3272,18 @@ class PostgresAgentRunner implements ConversationRunner {
       const resume = input.forwardedProps?.chisabotInboxResume as
         | { sourceId?: unknown; messageId?: unknown }
         | undefined;
+      const recoveringRun = request.recover
+        ? await createDshRunJournal(this.store.database).get(
+            threadId,
+            entry.runId,
+          )
+        : undefined;
+      const recoveringDurableRun = Boolean(
+        recoveringRun &&
+          ["admitting", "observing", "projecting"].includes(
+            recoveringRun.status,
+          ),
+      );
       let stored = row.messages;
       if (resume) {
         if (
@@ -3325,6 +3340,7 @@ class PostgresAgentRunner implements ConversationRunner {
       } else if (
         !freshUser &&
         !serverContinuation &&
+        !recoveringDurableRun &&
         (await this.inbox.isPaused(threadId))
       ) {
         // A background completion is useful data, not authority to resume a stopped turn.
@@ -3343,12 +3359,6 @@ class PostgresAgentRunner implements ConversationRunner {
         );
       }
       if (freshUser) await this.inbox.startExplicitTurn(threadId);
-      const recoveringRun = request.recover
-        ? await createDshRunJournal(this.store.database).get(
-            threadId,
-            entry.runId,
-          )
-        : undefined;
       const priorIds = new Set(
         recoveringRun?.input.messages.map((message) => message.id),
       );
@@ -3572,13 +3582,18 @@ class PostgresAgentRunner implements ConversationRunner {
           })();
           // CB-104: Stop must end the turn in ~2 s even when the runtime (the agent loop, a tool) is slow to
           // honour the abort. After a short grace the run is detached and closed as stopped.
-          const forced =
-            "acknowledgesStop" in agent && agent.acknowledgesStop === true
-              ? await segmentWork.then(() => false)
-              : await Promise.race([
-                  segmentWork.then(() => false),
-                  afterStopGrace(entry.abort.signal, STOP_GRACE_MS),
-                ]);
+          const acknowledgesStop = () =>
+            "acknowledgesStop" in agent && agent.acknowledgesStop === true;
+          const forced = acknowledgesStop()
+            ? await segmentWork.then(() => false)
+            : await Promise.race([
+                segmentWork.then(() => false),
+                afterStopGrace(
+                  entry.abort.signal,
+                  STOP_GRACE_MS,
+                  acknowledgesStop,
+                ),
+              ]);
           if (forced) {
             segmentWork.catch(() => {});
             void Promise.resolve(agent.detachActiveRun()).catch(() => {});
@@ -4440,7 +4455,9 @@ export async function createLocalConversations(
   await inbox.ensure();
   if (readReleaseLocksOnStart()) {
     try {
-      const retained = await createDshRunJournal(database).pending();
+      const dshJournal = createDshRunJournal(database);
+      await dshJournal.reconcile();
+      const retained = await dshJournal.pending();
       const owed = await inbox.releaseInterrupted(
         retained.map((run) => run.thread_id),
       );

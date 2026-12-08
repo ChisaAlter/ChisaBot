@@ -882,7 +882,11 @@ html[data-theme="deepseek"] .a-monolith .glass-composer:focus-within {
   }
 
   html .a-monolith .glass-composer.glass-composer-pill {
-    padding: 6px 6px 6px 11px;
+    padding: 6px 6px 6px 8px;
+  }
+
+  .a-monolith .glass-composer.glass-composer-pill .glass-composer-bar {
+    gap: 4px;
   }
 }
 
@@ -894,10 +898,26 @@ html[data-theme="deepseek"] .a-monolith .glass-composer:focus-within {
   min-height: 34px;
 }
 
+.glass-composer.glass-composer-pill .prompt-area-container,
+.a-monolith .glass-composer.glass-composer-pill .prompt-area-container {
+  font-size: 14px;
+  line-height: 21px;
+}
+
+.glass-composer.glass-composer-pill .glass-composer-editor .prompt-area-editor,
 .a-monolith .glass-composer.glass-composer-pill .prompt-area-editor {
   font-size: 14px;
-  line-height: 1.5;
+  line-height: 21px;
   color: var(--ink-1);
+}
+
+/* 单行 Pill 占位文案强制单行省略，杜绝窄屏/竖屏流式回复时折行穿底裁切 */
+.glass-composer.glass-composer-pill .prompt-area-placeholder {
+  font-size: 14px;
+  line-height: 21px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .a-monolith .glass-composer:not(.glass-composer-pill) .prompt-area-editor {
@@ -906,6 +926,14 @@ html[data-theme="deepseek"] .a-monolith .glass-composer:focus-within {
   line-height: 1.52;
   padding: 2px 2px 0;
   color: var(--ink-1);
+}
+
+.a-monolith .glass-composer:not(.glass-composer-pill) .prompt-area-placeholder {
+  font-size: 14.5px;
+  line-height: 1.52;
+  padding: 2px 2px 0;
+  max-height: 100%;
+  overflow: hidden;
 }
 
 /* 下方双侧均衡工具栏（支持极窄视口柔和折行不碰撞） */

@@ -183,7 +183,7 @@
   /* 其余零星带模糊的容器（移动端滚动顶栏、连体壳、灵动岛、Streamdown 代码操作条、Tailwind backdrop 类） */
   html:not(#chisabot-no-blur)
     :is(
-      body[data-page-scrolled] .glass-topbar,
+      body[data-page-scrolled] .glass-topbar:not(.a-topbar),
       [data-streamdown$="-block-actions"],
       [class*="supports-[backdrop-filter]:bg-"]
     ) {
@@ -194,6 +194,11 @@
     --surface-bg-solid: var(--chrome-bg, var(--surface-solid-panel));
     background: var(--chrome-bg, var(--surface-solid-panel));
     backdrop-filter: none;
+  }
+  html:not(#chisabot-no-blur) .a-monolith[data-portrait="true"]:is([data-surface], .a-monolith.a-monolith) {
+    --surface-bg: var(--stage-bg, var(--surface-solid-elevated));
+    --surface-bg-solid: var(--stage-bg, var(--surface-solid-elevated));
+    background: var(--stage-bg, var(--surface-solid-elevated));
   }
   html:not(#chisabot-no-blur) .dyn-shell {
     background: var(--island-bg-solid);
@@ -397,7 +402,7 @@ html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
 
 html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
   :is(
-    body[data-page-scrolled] .glass-topbar,
+    body[data-page-scrolled] .glass-topbar:not(.a-topbar),
     [data-streamdown$="-block-actions"],
     [class*="supports-[backdrop-filter]:bg-"]
   ) {
@@ -409,6 +414,12 @@ html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
   --surface-bg-solid: var(--chrome-bg, var(--surface-solid-panel));
   background: var(--chrome-bg, var(--surface-solid-panel));
   backdrop-filter: none;
+}
+html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
+  .a-monolith[data-portrait="true"]:is([data-surface], .a-monolith.a-monolith) {
+  --surface-bg: var(--stage-bg, var(--surface-solid-elevated));
+  --surface-bg-solid: var(--stage-bg, var(--surface-solid-elevated));
+  background: var(--stage-bg, var(--surface-solid-elevated));
 }
 html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
   .dyn-shell {
