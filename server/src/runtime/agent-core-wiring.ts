@@ -39,7 +39,9 @@ import { isPgliteUrl, parsePgliteDataDir } from "../db/pglite-client";
 import type { DeviceHub } from "../devices/hub";
 import type { DeviceStore } from "../devices/store";
 import {
+  createLocalAgentRuntimeRegistry,
   createLocalAgentService,
+  type LocalAgentRuntimeRegistry,
   type LocalAgentService,
 } from "../local-agents/service";
 import type { LocalConversationBackend } from "../local-conversations";
@@ -228,63 +230,37 @@ export async function createAgentCoreWiring(deps: {
       ? path.dirname(path.resolve(dshRoot))
       : undefined;
 
-  let localAgents: LocalAgentService | undefined;
+  let runtimeRegistry: LocalAgentRuntimeRegistry | undefined;
   try {
-    localAgents = createLocalAgentService({
+    runtimeRegistry = createLocalAgentRuntimeRegistry({
       database,
       hub: deviceHub,
       deviceStore,
       encryptionKey: config.keyEncryptionKey,
       enableServerHost: !config.isTestRuntime && !config.desktopLocal,
-      ...(defaultWorkspaceBaseDir ? { defaultWorkspaceBaseDir } : {}),
       roleForUser: async (userId) => (await actorFor(userId)).role,
-      botAccessible: async (actorId, botId) =>
-        agentProfileStore
-          .get(await actorFor(actorId), botId)
-          .then((p) => p !== null)
-          .catch(() => false),
-      inbox: localBackend.inbox,
-      control: localBackend.control,
-      deliverTurn: governedTurnRunner,
-      agentOfThread: async (threadId) => {
-        const rows = await database.$client.unsafe<{ agent_id: string }[]>(
-          "SELECT agent_id FROM chisabot_local_threads WHERE id = $1",
-          [threadId],
-        );
-        return rows[0]?.agent_id ?? null;
-      },
-      resolveConnectionForAgent: resolveRuntimeConnectionForAgent,
     });
-    await localAgents.ensure();
-    const interrupted = await localAgents.recover();
-    if (interrupted)
-      console.log(
-        JSON.stringify({
-          type: "local-agent-tasks-interrupted-by-restart",
-          count: interrupted,
-        }),
-      );
-    deviceHub.setExtension({
-      onMessage: async (record, message) => {
-        if (await desktopBrowserBridge.handleDeviceMessage(record, message)) {
-          return;
-        }
-        await localAgents?.extension.onMessage?.(record, message);
-      },
-      onHello: (record) => localAgents?.extension.onHello?.(record),
-      gate: (record, operation, args) =>
-        localAgents?.extension.gate?.(record, operation, args) ?? null,
-    });
+    await runtimeRegistry.ensureSchema();
   } catch (error) {
-    console.warn("local agents unavailable", error);
-    localAgents = undefined;
-    deviceHub.setExtension({
-      onMessage: async (record, message) => {
-        await desktopBrowserBridge.handleDeviceMessage(record, message);
-      },
-    });
+    console.warn("local agents runtime registry unavailable", error);
+    runtimeRegistry = undefined;
   }
 
+  const agentCoreService = createAgentCoreEngineService({
+    database,
+    store: agentCoreStore,
+    ledger: coreSessionLedger,
+    profiles: agentProfileStore,
+    bootDefaultCore,
+    desktopLocal: Boolean(config.desktopLocal),
+    dshHealth: dshHealthMonitor,
+    ...(runtimeRegistry
+      ? { localAgents: runtimeRegistry.createCoreAgentsBridge() }
+      : {}),
+    auditStore,
+  });
+
+  let localAgents: LocalAgentService | undefined;
   const dshSubagentRunner = dshBinding
     ? createDshSubagentRunner({
         targetFor: dshBinding.targetFor,
@@ -372,34 +348,83 @@ export async function createAgentCoreWiring(deps: {
       })
     : undefined;
 
-  const agentCoreService = createAgentCoreEngineService({
-    database,
-    store: agentCoreStore,
-    ledger: coreSessionLedger,
-    profiles: agentProfileStore,
-    bootDefaultCore,
-    desktopLocal: Boolean(config.desktopLocal),
-    dshHealth: dshHealthMonitor,
-    ...(localAgents
-      ? { localAgents: localAgents.createCoreAgentsBridge() }
-      : {}),
-    auditStore,
-  });
-
-  if (localAgents) {
-    localAgents.attachCoreContext({
-      ...(dshSubagentRunner ? { dshSubagentRunner } : {}),
-      getDshSubagentConfig: () => agentCoreService.getDshSubagentConfig(),
-      getDshHealthPassive: (actorId) => dshHealthMonitor.inspectPassive(actorId),
-      getEffectiveBotCanonicalTarget: async (actor, botId) => {
-        const view = await agentCoreService.getBotCore(actor, botId);
-        return agentCoreService.toCanonicalTargetId(view.effectiveTarget);
-      },
-      listSubagentTargetsForBot: async (actor, botId, opts) =>
-        agentCoreService.listSubagentTargetsForBot(actor, botId, opts),
-      getPinnedRunTarget: async (runId) => {
-        const pin = await agentCoreService.getPinnedRun(runId);
-        return pin?.canonicalTarget ?? null;
+  if (runtimeRegistry) {
+    try {
+      localAgents = createLocalAgentService({
+        database,
+        hub: deviceHub,
+        deviceStore,
+        encryptionKey: config.keyEncryptionKey,
+        registry: runtimeRegistry,
+        coreContext: {
+          ...(dshSubagentRunner ? { dshSubagentRunner } : {}),
+          getDshSubagentConfig: () => agentCoreService.getDshSubagentConfig(),
+          getDshHealthPassive: (actorId) =>
+            dshHealthMonitor.inspectPassive(actorId),
+          getEffectiveBotCanonicalTarget: async (actor, botId) => {
+            const view = await agentCoreService.getBotCore(actor, botId);
+            return agentCoreService.toCanonicalTargetId(view.effectiveTarget);
+          },
+          listSubagentTargetsForBot: async (actor, botId, opts) =>
+            agentCoreService.listSubagentTargetsForBot(actor, botId, opts),
+          getPinnedRunTarget: async (runId) => {
+            const pin = await agentCoreService.getPinnedRun(runId);
+            return pin?.canonicalTarget ?? null;
+          },
+        },
+        enableServerHost: !config.isTestRuntime && !config.desktopLocal,
+        ...(defaultWorkspaceBaseDir ? { defaultWorkspaceBaseDir } : {}),
+        roleForUser: async (userId) => (await actorFor(userId)).role,
+        botAccessible: async (actorId, botId) =>
+          agentProfileStore
+            .get(await actorFor(actorId), botId)
+            .then((p) => p !== null)
+            .catch(() => false),
+        inbox: localBackend.inbox,
+        control: localBackend.control,
+        deliverTurn: governedTurnRunner,
+        agentOfThread: async (threadId) => {
+          const rows = await database.$client.unsafe<{ agent_id: string }[]>(
+            "SELECT agent_id FROM chisabot_local_threads WHERE id = $1",
+            [threadId],
+          );
+          return rows[0]?.agent_id ?? null;
+        },
+        resolveConnectionForAgent: resolveRuntimeConnectionForAgent,
+      });
+      await localAgents.ensure();
+      const interrupted = await localAgents.recover();
+      if (interrupted)
+        console.log(
+          JSON.stringify({
+            type: "local-agent-tasks-interrupted-by-restart",
+            count: interrupted,
+          }),
+        );
+      deviceHub.setExtension({
+        onMessage: async (record, message) => {
+          if (await desktopBrowserBridge.handleDeviceMessage(record, message)) {
+            return;
+          }
+          await localAgents?.extension.onMessage?.(record, message);
+        },
+        onHello: (record) => localAgents?.extension.onHello?.(record),
+        gate: (record, operation, args) =>
+          localAgents?.extension.gate?.(record, operation, args) ?? null,
+      });
+    } catch (error) {
+      console.warn("local agents unavailable", error);
+      localAgents = undefined;
+      deviceHub.setExtension({
+        onMessage: async (record, message) => {
+          await desktopBrowserBridge.handleDeviceMessage(record, message);
+        },
+      });
+    }
+  } else {
+    deviceHub.setExtension({
+      onMessage: async (record, message) => {
+        await desktopBrowserBridge.handleDeviceMessage(record, message);
       },
     });
   }
