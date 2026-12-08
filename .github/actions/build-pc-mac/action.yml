@@ -61,40 +61,17 @@ runs:
         node scripts/stage-local-server.js --stage-dsh-only --target build-stage/local-server --target-platform darwin --target-arch arm64
         npm --prefix ../runtime/dsh ci --omit=dev --no-audit --no-fund --os=darwin --cpu=x64
         node scripts/stage-local-server.js --merge-dsh-native --target build-stage/local-server --target-platform darwin --target-arch x64
-    - name: Build config
+    - name: Prepare release build config, update keys, and shell fingerprint
       shell: bash
       working-directory: pc
       env:
         FLAVOR: ${{ inputs.flavor }}
         REPO: ${{ github.repository }}
+        TAG: ${{ inputs.tag }}
         SERVER_URL: ${{ inputs.server_url }}
         PC_FEED: ${{ inputs.pc_feed }}
-      run: |
-        if [ "$FLAVOR" = custom ]; then server="$SERVER_URL"; feed="$PC_FEED"; else server=""; feed=""; fi
-        node -e 'const [s,f,r]=process.argv.slice(1);require("fs").writeFileSync("src/build-config.json",JSON.stringify({serverUrl:s,updateFeed:f,githubRepo:r},null,2)+"\n")' "$server" "$feed" "$REPO"
-        if [ -n "$feed" ]; then url="${feed%/}/"; else url="https://github.com/$REPO/releases/latest/download/"; fi
-        node -e 'const fs=require("fs"),p=JSON.parse(fs.readFileSync("package.json","utf8"));p.build.publish=[{provider:"generic",url:process.argv[1],channel:"latest"}];fs.writeFileSync("package.json",JSON.stringify(p,null,2)+"\n")' "$url"
-        cat src/build-config.json; echo "publish.url=$url"
-    - name: Update keys
-      shell: bash
-      working-directory: pc
-      env:
-        FLAVOR: ${{ inputs.flavor }}
-        TAG: ${{ inputs.tag }}
         CHISABOT_UPDATE_PUBKEYS: ${{ inputs.chisabot_update_pubkeys }}
-      run: |
-        if [ "$FLAVOR" = custom ]; then
-          node scripts/sign-update.js --keys-from-env
-        elif [ -n "$TAG" ]; then
-          node scripts/sign-update.js --require-keys
-        else
-          node scripts/sign-update.js --require-keys || echo "::warning::src/update-keys.json 没有公钥：这个构建不验签（只构建不发布）"
-        fi
-        cat src/update-keys.json
-    - name: Shell fingerprint
-      shell: bash
-      working-directory: pc
-      run: node scripts/shell-fingerprint.js --write
+      run: node scripts/prepare-release-build.js --configure
     - name: electron-builder
       shell: bash
       working-directory: pc
@@ -113,24 +90,14 @@ runs:
       run: |
         node scripts/stage-local-server.js --verify-dir dist/mac-arm64/ChisaBot.app/Contents/Resources/local-server --target-platform darwin --target-arch arm64
         node scripts/stage-local-server.js --verify-dir dist/mac/ChisaBot.app/Contents/Resources/local-server --target-platform darwin --target-arch x64
-    - name: Stamp latest-mac.yml
-      shell: bash
-      working-directory: pc
-      run: node scripts/shell-fingerprint.js --stamp dist/latest-mac.yml
-    - name: Check latest-mac.yml sha512
+    - name: Stamp and verify latest-mac.yml
       shell: bash
       working-directory: pc
       env:
         FLAVOR: ${{ inputs.flavor }}
       run: |
-        cat dist/latest-mac.yml
-        pkg=$(sed -n 's/^path: //p' dist/latest-mac.yml)
-        want=$(sed -n 's/^sha512: //p' dist/latest-mac.yml)
-        got=$(shasum -a 512 "dist/$pkg" | cut -d' ' -f1 | xxd -r -p | base64)
-        [ "$want" = "$got" ] || { echo "::error::latest-mac.yml sha512 与 $pkg 不符"; exit 1; }
-        printf '%s\n' "$FLAVOR" > dist/flavor.txt
+        node scripts/prepare-release-build.js --finalize-manifest --manifest dist/latest-mac.yml --dist-dir dist
         ls -la dist
-        cp src/update-keys.json dist/update-keys.json
     # 这里还没签名：签名在 pc-sign（Environment pc-release），私钥不进跑 electron-builder 的 job。
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
