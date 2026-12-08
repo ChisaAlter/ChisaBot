@@ -716,7 +716,7 @@ input:focus-visible + .lg-check {
 }
 
 /* ==========================================================================================
- * 2. 悬浮水晶输入框（光学齐平 768/736px、纯色中线实底护幕、壁纸独立安全区与清晰 --focus 聚焦环）
+ * 2. 悬浮水晶输入框（736px 与对话列严格等宽对齐、16px 底空隙、纯色护幕与壁纸安全区）
  * ========================================================================================== */
 
 .a-monolith .chat-composer-box:not([data-docked]) {
@@ -726,41 +726,72 @@ input:focus-visible + .lg-check {
   transform: none;
   width: 100%;
   max-width: none;
-  padding: 0 var(--chat-gutter, 16px) 16px;
+  padding: 0
+    calc(var(--chat-gutter, 16px) + var(--chat-scrollbar-right-w, 0px))
+    var(--chat-composer-bottom-gap, 16px)
+    calc(var(--chat-gutter, 16px) + var(--chat-scrollbar-left-w, 0px));
   background: transparent;
   pointer-events: none;
   z-index: var(--z-composer, 15);
 }
 
-/* 纯色画布：输入栏中线半嵌入 --stage-bg 实底护幕 + 上方 28px 轻渐隐，消除底弧透字且零 mask-image */
+/* 非壁纸画布：输入栏顶部肩线内 --stage-scrim-bg 实底护幕（通透材质下由不透明光学合成令牌兜底，bottom -2px 杜绝窄窗亚像素漏字）+ 上方 28px 轻渐隐，覆盖默认未停靠与停靠贴底态 */
 html:not([data-canvas="wallpaper"])
   .a-monolith
-  .chat-composer-box:not([data-docked])::before {
+  .chat-composer-box:not([data-docked])::before,
+html:not([data-canvas="wallpaper"])
+  .a-monolith
+  .chat-composer-box[data-docked][data-bottom-scrim="true"]::before {
   content: "";
   display: block;
   position: absolute;
   left: 0;
   right: 0;
-  bottom: 0;
-  height: calc(100% - 28px);
-  background: var(--stage-bg);
+  bottom: -2px;
+  height: calc(100% - 10px);
+  background: var(--stage-scrim-bg, var(--stage-bg));
   z-index: -1;
   pointer-events: none;
 }
 
 html:not([data-canvas="wallpaper"])
   .a-monolith
-  .chat-composer-box:not([data-docked])::after {
+  .chat-composer-box:not([data-docked])::after,
+html:not([data-canvas="wallpaper"])
+  .a-monolith
+  .chat-composer-box[data-docked][data-bottom-scrim="true"]::after {
   content: "";
   display: block;
   position: absolute;
   left: 0;
   right: 0;
-  bottom: calc(100% - 28px);
+  bottom: calc(100% - 12px);
   height: 28px;
-  background: linear-gradient(180deg, transparent 0%, var(--stage-bg) 100%);
+  background: linear-gradient(
+    180deg,
+    transparent 0%,
+    var(--stage-scrim-bg, var(--stage-bg)) 100%
+  );
   z-index: -1;
   pointer-events: none;
+}
+
+/* 停靠贴底态（b <= 20px）：将护幕横向铺满整个聊天舞台并向下补齐底部安全空隙 */
+html:not([data-canvas="wallpaper"])
+  .a-monolith
+  .chat-composer-box[data-docked][data-bottom-scrim="true"]::before,
+html:not([data-canvas="wallpaper"])
+  .a-monolith
+  .chat-composer-box[data-docked][data-bottom-scrim="true"]::after {
+  left: calc(var(--dock-scrim-left, 0px) * -1);
+  right: calc(var(--dock-scrim-right, 0px) * -1);
+}
+
+html:not([data-canvas="wallpaper"])
+  .a-monolith
+  .chat-composer-box[data-docked][data-bottom-scrim="true"]::before {
+  bottom: calc((var(--dock-scrim-bottom, 16px) + 2px) * -1);
+  height: calc(100% + var(--dock-scrim-bottom, 16px) - 10px);
 }
 
 /* 壁纸画布：独立安全区，关闭底实底与渐隐护幕，不遮挡壁纸 */
@@ -769,18 +800,36 @@ html[data-canvas="wallpaper"]
   .chat-composer-box:not([data-docked])::before,
 html[data-canvas="wallpaper"]
   .a-monolith
-  .chat-composer-box:not([data-docked])::after {
+  .chat-composer-box:not([data-docked])::after,
+html[data-canvas="wallpaper"]
+  .a-monolith
+  .chat-composer-box[data-docked][data-bottom-scrim="true"]::before,
+html[data-canvas="wallpaper"]
+  .a-monolith
+  .chat-composer-box[data-docked][data-bottom-scrim="true"]::after {
   display: none;
   content: none;
 }
 
-/* .composer-frame 承载容器查询与 768px 外框宽度（绝不挂在带 backdrop-filter 的 .glass-composer 上） */
+/* .composer-frame 承载容器查询与 736px 等宽约束（绝不挂在带 backdrop-filter 的 .glass-composer 上） */
 .a-monolith .chat-composer-box:not([data-docked]) .composer-frame {
   pointer-events: auto;
-  max-width: var(--chat-composer-w, 768px);
+  max-width: var(--chat-composer-w, 736px);
   margin: 0 auto;
   width: 100%;
   container-type: inline-size;
+}
+
+.a-monolith .chat-composer-box:not([data-docked]) .browser-status-slot {
+  max-width: var(--chat-composer-w, 736px);
+  margin-inline: auto;
+}
+
+.group-chat-composer-box {
+  padding: 4px
+    calc(var(--chat-gutter, 16px) + var(--chat-scrollbar-right-w, 0px))
+    calc(var(--chat-composer-bottom-gap, 16px) + var(--safe-b, 0px))
+    calc(var(--chat-gutter, 16px) + var(--chat-scrollbar-left-w, 0px));
 }
 
 /* 输入框外框：单行 48px/r24 同心圆角 Pill ⇄ 多行/引用/附件/展开 20px 圆角卡（15px + 1px 边框 = 16px 光学齐平） */
@@ -1396,12 +1445,6 @@ html.dark .a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) 
 
   .subagent-row {
     flex-wrap: wrap;
-  }
-}
-
-@media (max-width: 767px) {
-  .a-monolith .chat-composer-box:not([data-docked]) {
-    padding: 0 12px 12px;
   }
 }
 

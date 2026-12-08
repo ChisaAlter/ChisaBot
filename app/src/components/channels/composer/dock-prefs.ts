@@ -1,13 +1,13 @@
 import {
   type DockEntry,
   type DockMode,
-  type DockPrefsV2,
+  type DockPrefsV3,
   parseDockPrefs,
 } from "./dock-geometry";
 
 export const COMPOSER_DOCK_STORAGE_KEY = "chisabot.composer-dock";
 
-let cachedPrefs: DockPrefsV2 | null = null;
+let cachedPrefs: DockPrefsV3 | null = null;
 let lastStorageRaw: string | null | undefined;
 
 function safeReadStorageRaw(): string | null {
@@ -20,18 +20,31 @@ function safeReadStorageRaw(): string | null {
   }
 }
 
-export function readDockPrefs(): DockPrefsV2 {
+export function readDockPrefs(): DockPrefsV3 {
   const raw = safeReadStorageRaw();
   if (cachedPrefs !== null && raw === lastStorageRaw) {
     return cachedPrefs;
   }
   const parsed = parseDockPrefs(raw);
+  if (raw !== null && !parsed.wide && !parsed.narrow) {
+    // 丢弃旧版（v1/v2）或损坏缓存，并清理存储键以避免反复读取错位历史值。
+    try {
+      if (typeof window !== "undefined") {
+        window.localStorage.removeItem(COMPOSER_DOCK_STORAGE_KEY);
+      }
+    } catch {
+      // 存储不可用时跳过清理，保留内存解析结果。
+    }
+    cachedPrefs = parsed;
+    lastStorageRaw = null;
+    return parsed;
+  }
   cachedPrefs = parsed;
   lastStorageRaw = raw;
   return parsed;
 }
 
-function commitDockPrefs(nextPrefs: DockPrefsV2): DockPrefsV2 {
+function commitDockPrefs(nextPrefs: DockPrefsV3): DockPrefsV3 {
   cachedPrefs = nextPrefs;
   try {
     if (typeof window !== "undefined") {
@@ -50,21 +63,21 @@ function commitDockPrefs(nextPrefs: DockPrefsV2): DockPrefsV2 {
   return nextPrefs;
 }
 
-export function saveDockModePref(mode: DockMode, entry: DockEntry): DockPrefsV2 {
+export function saveDockModePref(mode: DockMode, entry: DockEntry): DockPrefsV3 {
   const latest = readDockPrefs();
   return commitDockPrefs({
     ...latest,
-    v: 2,
+    v: 3,
     [mode]: entry,
   });
 }
 
-export function resetDockModePref(mode: DockMode | null): DockPrefsV2 {
+export function resetDockModePref(mode: DockMode | null): DockPrefsV3 {
   const latest = readDockPrefs();
-  if (!mode) return commitDockPrefs({ v: 2 });
+  if (!mode) return commitDockPrefs({ v: 3 });
   const otherMode = mode === "wide" ? "narrow" : "wide";
   const preserved = latest[otherMode];
-  return commitDockPrefs(preserved ? { v: 2, [otherMode]: preserved } : { v: 2 });
+  return commitDockPrefs(preserved ? { v: 3, [otherMode]: preserved } : { v: 3 });
 }
 
 export function resetDockPrefsCache(): void {

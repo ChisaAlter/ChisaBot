@@ -1,0 +1,361 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import {
+  applyDockDrag,
+  clampDockRect,
+  DOCK_BOTTOM_SCRIM_MAX_B,
+  DOCK_MIN_B,
+  DOCK_MIN_H,
+  dockEntryToRect,
+  dockRectToEntry,
+  measureVisibleDockStartRect,
+  parseDockPrefs,
+  resolveDockRect,
+} from "../src/components/channels/composer/dock-geometry";
+import {
+  COMPOSER_DOCK_STORAGE_KEY,
+  readDockPrefs,
+  resetDockModePref,
+  resetDockPrefsCache,
+  saveDockModePref,
+} from "../src/components/channels/composer/dock-prefs";
+import { measureViewportScrollbarGutters } from "../src/components/ui/message-scroller";
+
+describe("composer dock geometry bottom clearance", () => {
+  test("exports 16px bottom clearance and 20px bottom scrim threshold", () => {
+    expect(DOCK_MIN_B).toBe(16);
+    expect(DOCK_BOTTOM_SCRIM_MAX_B).toBe(20);
+  });
+
+  test("parseDockPrefs discards legacy v1, legacy v2 (704px/0px), and invalid payloads", () => {
+    expect(parseDockPrefs(null)).toEqual({ v: 3 });
+    expect(parseDockPrefs("not-json")).toEqual({ v: 3 });
+    expect(
+      parseDockPrefs(JSON.stringify({ x: 100, b: 0, w: 704, h: null })),
+    ).toEqual({ v: 3 });
+    expect(
+      parseDockPrefs(
+        JSON.stringify({
+          v: 2,
+          wide: { dx: 0, b: 0, w: 704, h: null },
+        }),
+      ),
+    ).toEqual({ v: 3 });
+
+    expect(
+      parseDockPrefs(
+        JSON.stringify({
+          v: 3,
+          wide: { dx: 0, b: 16, w: 736, h: null },
+          narrow: { dx: 0, b: 24, w: 480, h: 180 },
+        }),
+      ),
+    ).toEqual({
+      v: 3,
+      wide: { dx: 0, b: 16, w: 736, h: null },
+      narrow: { dx: 0, b: 24, w: 480, h: 180 },
+    });
+  });
+
+  test("clampDockRect enforces DOCK_MIN_B while degrading gracefully on very short panes", () => {
+    const pillFromZero = clampDockRect(
+      { x: 100, b: 0, w: 736, h: null },
+      { w: 1000, h: 700 },
+      48,
+    );
+    expect(pillFromZero.b).toBe(16);
+
+    const cardFromZero = clampDockRect(
+      { x: 100, b: 0, w: 736, h: 220 },
+      { w: 1000, h: 700 },
+      220,
+    );
+    expect(cardFromZero.b).toBe(16);
+    expect(cardFromZero.h).toBe(220);
+
+    const tightPane = clampDockRect(
+      { x: 0, b: 0, w: 500, h: null },
+      { w: 600, h: 128 },
+      48,
+    );
+    expect(tightPane.b).toBe(8);
+
+    const extremeTinyPane = clampDockRect(
+      { x: 0, b: 0, w: 500, h: null },
+      { w: 600, h: 100 },
+      48,
+    );
+    expect(extremeTinyPane.b).toBe(0);
+
+    const resolved = resolveDockRect(
+      { v: 3, wide: { dx: 0, b: 0, w: 736, h: null } },
+      { w: 1000, h: 700 },
+      48,
+    );
+    expect(resolved?.b).toBe(16);
+    expect(resolved?.w).toBe(736);
+
+    const shortNaturalCard = clampDockRect(
+      { x: 100, b: 16, w: 736, h: 101 },
+      { w: 1117, h: 850 },
+      101,
+    );
+    expect(shortNaturalCard.b).toBe(16);
+    expect(shortNaturalCard.h).toBe(101);
+
+    const corruptedTinyHeight = clampDockRect(
+      { x: 100, b: 16, w: 736, h: 10 },
+      { w: 1117, h: 850 },
+      101,
+    );
+    expect(corruptedTinyHeight.b).toBe(16);
+    expect(corruptedTinyHeight.h).toBe(101);
+  });
+
+  test("applyDockDrag clamps downward movement at DOCK_MIN_B for pill and card", () => {
+    const pillDraggedDown = applyDockDrag(
+      { x: 132, b: 24, w: 736, h: null },
+      "s",
+      0,
+      200,
+      { w: 1000, h: 700 },
+      48,
+    );
+    expect(pillDraggedDown.b).toBe(16);
+    expect(pillDraggedDown.h).toBeNull();
+
+    const pillDraggedUp = applyDockDrag(
+      { x: 132, b: 16, w: 736, h: null },
+      "s",
+      0,
+      -120,
+      { w: 1000, h: 700 },
+      48,
+    );
+    expect(pillDraggedUp.b).toBe(136);
+    expect(pillDraggedUp.b).toBeGreaterThan(DOCK_BOTTOM_SCRIM_MAX_B);
+
+    for (const dir of ["s", "se", "sw"] as const) {
+      const cardDraggedDown = applyDockDrag(
+        { x: 132, b: 24, w: 736, h: 240 },
+        dir,
+        0,
+        300,
+        { w: 1000, h: 700 },
+        240,
+      );
+      expect(cardDraggedDown.b).toBe(16);
+      expect(cardDraggedDown.h).toBe(248);
+    }
+
+    const cardShrunkToMin = applyDockDrag(
+      { x: 132, b: 16, w: 736, h: 200 },
+      "s",
+      0,
+      -500,
+      { w: 1000, h: 700 },
+      200,
+    );
+    expect(cardShrunkToMin.h).toBe(DOCK_MIN_H);
+    expect(cardShrunkToMin.b).toBe(96);
+
+    // Codex R1 复现用例：约 101px 展开卡片在 b=16 起首次向下拖 10px，禁止溢出穿底（h=120, b=-3）
+    const shortCardDragDown = applyDockDrag(
+      { x: 190, b: 16, w: 736, h: 101 },
+      "s",
+      0,
+      10,
+      { w: 1117, h: 850 },
+      101,
+    );
+    expect(shortCardDragDown.b).toBe(16);
+    expect(shortCardDragDown.h).toBe(101);
+
+    // 若从高位悬浮起向下大跨度拖拽，也严守 b >= DOCK_MIN_B
+    const shortCardDragFromHigh = applyDockDrag(
+      { x: 190, b: 150, w: 736, h: 101 },
+      "s",
+      0,
+      200,
+      { w: 1117, h: 850 },
+      101,
+    );
+    expect(shortCardDragFromHigh.b).toBe(16);
+    expect(shortCardDragFromHigh.h).toBe(235);
+
+    // 顶边轻拖时不应反向把 101px 短卡片突变成 DOCK_MIN_H(120)
+    const shortCardTopDrag = applyDockDrag(
+      { x: 190, b: 16, w: 736, h: 101 },
+      "n",
+      0,
+      4,
+      { w: 1117, h: 850 },
+      101,
+    );
+    expect(shortCardTopDrag.b).toBe(16);
+    expect(shortCardTopDrag.h).toBe(101);
+  });
+
+  test("measureVisibleDockStartRect and dockEntryToRect enforce bottom gap", () => {
+    const paneRect = {
+      left: 248,
+      top: 48,
+      right: 1248,
+      bottom: 748,
+      width: 1000,
+      height: 700,
+    };
+    const cardFrameRect = {
+      left: 380,
+      top: 631,
+      right: 1116,
+      bottom: 732,
+      width: 736,
+      height: 101,
+    };
+    const cardStart = measureVisibleDockStartRect(
+      cardFrameRect,
+      paneRect,
+      false,
+      true,
+      null,
+    );
+    expect(cardStart.start).toEqual({ x: 132, b: 16, w: 736, h: 101 });
+    const cardDraggedDown = applyDockDrag(
+      cardStart.start,
+      "s",
+      0,
+      10,
+      { w: paneRect.width, h: paneRect.height },
+      cardStart.contentH,
+    );
+    expect(cardDraggedDown.b).toBe(16);
+    expect(cardDraggedDown.h).toBe(101);
+    const flushFrameRect = {
+      left: 380,
+      top: 700,
+      right: 1116,
+      bottom: 748,
+      width: 736,
+      height: 48,
+    };
+    const measured = measureVisibleDockStartRect(
+      flushFrameRect,
+      paneRect,
+      true,
+      true,
+      null,
+    );
+    expect(measured.start.b).toBe(16);
+    expect(measured.start.w).toBe(736);
+    expect(measured.start.x).toBe(132);
+
+    const entry = dockRectToEntry(measured.start, paneRect.width);
+    expect(entry.dx).toBe(0);
+    expect(dockEntryToRect(entry, { w: 1000, h: 700 }, 48).b).toBe(16);
+  });
+});
+
+describe("composer dock storage migration to v3", () => {
+  const previousWindow = globalThis.window;
+  let backing: Map<string, string>;
+
+  beforeEach(() => {
+    backing = new Map<string, string>();
+    resetDockPrefsCache();
+    (globalThis as { window: unknown }).window = {
+      localStorage: {
+        getItem: (key: string) => backing.get(key) ?? null,
+        setItem: (key: string, value: string) => {
+          backing.set(key, value);
+        },
+        removeItem: (key: string) => {
+          backing.delete(key);
+        },
+      },
+    };
+  });
+
+  afterEach(() => {
+    resetDockPrefsCache();
+    (globalThis as { window: unknown }).window = previousWindow;
+  });
+
+  test("readDockPrefs removes legacy v2 cache and saves v3 prefs", () => {
+    backing.set(
+      COMPOSER_DOCK_STORAGE_KEY,
+      JSON.stringify({ v: 2, wide: { dx: 0, b: 0, w: 704, h: null } }),
+    );
+    const cleaned = readDockPrefs();
+    expect(cleaned).toEqual({ v: 3 });
+    expect(backing.has(COMPOSER_DOCK_STORAGE_KEY)).toBe(false);
+
+    const saved = saveDockModePref("wide", {
+      dx: 0,
+      b: 16,
+      w: 736,
+      h: null,
+    });
+    expect(saved.v).toBe(3);
+    expect(JSON.parse(backing.get(COMPOSER_DOCK_STORAGE_KEY) ?? "{}")).toEqual(
+      {
+        v: 3,
+        wide: { dx: 0, b: 16, w: 736, h: null },
+      },
+    );
+
+    const afterReset = resetDockModePref("wide");
+    expect(afterReset).toEqual({ v: 3 });
+    expect(backing.has(COMPOSER_DOCK_STORAGE_KEY)).toBe(false);
+  });
+});
+
+describe("measureViewportScrollbarGutters cross-browser safety", () => {
+  const previousGetComputedStyle = globalThis.getComputedStyle;
+
+  afterEach(() => {
+    globalThis.getComputedStyle = previousGetComputedStyle;
+  });
+
+  test("falls back safely when CSSStyleDeclaration lacks scrollbarGutter (Safari <= 18.1)", () => {
+    expect(measureViewportScrollbarGutters(null)).toEqual({ left: 0, right: 0 });
+
+    const fakeViewport = {
+      offsetWidth: 680,
+      clientWidth: 660,
+    } as unknown as HTMLElement;
+
+    globalThis.getComputedStyle = (() =>
+      ({
+        borderLeftWidth: "0px",
+        borderRightWidth: "0px",
+        scrollbarGutter: undefined,
+        getPropertyValue: () => "",
+      }) as unknown as CSSStyleDeclaration) as typeof getComputedStyle;
+
+    expect(measureViewportScrollbarGutters(fakeViewport)).toEqual({
+      left: 0,
+      right: 20,
+    });
+  });
+
+  test("splits symmetric gutters via getPropertyValue('scrollbar-gutter') for both-edges", () => {
+    const fakeViewport = {
+      offsetWidth: 680,
+      clientWidth: 660,
+    } as unknown as HTMLElement;
+
+    globalThis.getComputedStyle = (() =>
+      ({
+        borderLeftWidth: "0px",
+        borderRightWidth: "0px",
+        scrollbarGutter: undefined,
+        getPropertyValue: (prop: string) =>
+          prop === "scrollbar-gutter" ? "stable both-edges" : "",
+      }) as unknown as CSSStyleDeclaration) as typeof getComputedStyle;
+
+    expect(measureViewportScrollbarGutters(fakeViewport)).toEqual({
+      left: 10,
+      right: 10,
+    });
+  });
+});

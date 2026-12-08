@@ -10,12 +10,14 @@ import {
   useRef,
   useState,
 } from "react";
+import { measureViewportScrollbarGutters } from "@/components/ui/message-scroller";
 import { useExternalConnection } from "@/hooks";
 import { useCoarsePointer } from "@/lib/use-coarse-pointer";
 import {
   applyDockDrag,
   type ComposerShape,
   computeHandlesOverlayBounds,
+  DOCK_BOTTOM_SCRIM_MAX_B,
   DOCK_MIN_H,
   type DockDir,
   type DockRect,
@@ -66,14 +68,35 @@ function visibleFrameOf(box: HTMLElement): HTMLElement {
   return box;
 }
 
+function syncDockedBottomScrim(
+  box: HTMLDivElement,
+  rect: DockRect | null,
+  paneW: number,
+) {
+  if (rect !== null && rect.b <= DOCK_BOTTOM_SCRIM_MAX_B) {
+    const scrimRight = Math.max(0, Math.round(paneW - rect.x - rect.w));
+    box.dataset.bottomScrim = "true";
+    box.style.setProperty("--dock-scrim-left", `${Math.round(rect.x)}px`);
+    box.style.setProperty("--dock-scrim-right", `${scrimRight}px`);
+    box.style.setProperty("--dock-scrim-bottom", `${Math.round(rect.b)}px`);
+    return;
+  }
+  delete box.dataset.bottomScrim;
+  box.style.removeProperty("--dock-scrim-left");
+  box.style.removeProperty("--dock-scrim-right");
+  box.style.removeProperty("--dock-scrim-bottom");
+}
+
 function applyDockStyle(
   box: HTMLDivElement,
   rect: DockRect | null,
   pill: boolean,
+  paneW?: number,
 ) {
   if (!rect) {
     delete box.dataset.docked;
     delete box.dataset.sized;
+    syncDockedBottomScrim(box, null, 0);
     box.style.left = "";
     box.style.bottom = "";
     box.style.width = "";
@@ -98,6 +121,9 @@ function applyDockStyle(
   box.style.margin = "0px";
   box.style.maxWidth = "none";
   box.style.padding = "0px";
+  const resolvedPaneW =
+    paneW ?? paneOf(box)?.getBoundingClientRect().width ?? rect.x + rect.w;
+  syncDockedBottomScrim(box, rect, resolvedPaneW);
 }
 
 /**
@@ -134,6 +160,8 @@ export function ComposerDock({
   const coarseRef = useRef(coarse);
   coarseRef.current = coarse;
   const lastInsetRef = useRef<number | null>(null);
+  const lastScrollbarLeftWRef = useRef<number | null>(null);
+  const lastScrollbarRightWRef = useRef<number | null>(null);
   const lastBottomPillCenterXRef = useRef<number | null>(null);
   const appliedScrollPadRef = useRef<HTMLElement | null>(null);
   const appliedBottomPillRef = useRef<HTMLElement | null>(null);
@@ -252,6 +280,8 @@ export function ComposerDock({
     const viewport = pane.querySelector<HTMLElement>(
       '[data-slot="message-scroller-viewport"]',
     );
+    const { left: scrollbarLeftW, right: scrollbarRightW } =
+      measureViewportScrollbarGutters(viewport);
     const pillOriginLeft =
       bottomPill?.offsetParent instanceof HTMLElement
         ? bottomPill.offsetParent.getBoundingClientRect().left
@@ -265,19 +295,31 @@ export function ComposerDock({
         : null;
     if (
       lastInsetRef.current === nextInset &&
+      lastScrollbarLeftWRef.current === scrollbarLeftW &&
+      lastScrollbarRightWRef.current === scrollbarRightW &&
       lastBottomPillCenterXRef.current === nextCenterX &&
       appliedScrollPadRef.current === scrollPad &&
       appliedBottomPillRef.current === bottomPill &&
       appliedViewportRef.current === viewport
     ) {
+      if (!drag.current) {
+        syncDockedBottomScrim(box, rectRef.current, paneRect.width);
+      }
       return;
     }
     lastInsetRef.current = nextInset;
+    lastScrollbarLeftWRef.current = scrollbarLeftW;
+    lastScrollbarRightWRef.current = scrollbarRightW;
     lastBottomPillCenterXRef.current = nextCenterX;
 
     // 同步写到自身，方便同层定位读取；绝不写到包裹数千消息的 pane 上（防全树 RecalcStyle）。
     box.style.setProperty("--dock-h", `${nextInset}px`);
     box.style.setProperty("--chat-composer-h", `${nextInset}px`);
+    box.style.setProperty("--chat-scrollbar-left-w", `${scrollbarLeftW}px`);
+    box.style.setProperty("--chat-scrollbar-right-w", `${scrollbarRightW}px`);
+    if (!drag.current) {
+      syncDockedBottomScrim(box, rectRef.current, paneRect.width);
+    }
 
     if (
       appliedScrollPadRef.current &&
@@ -338,6 +380,10 @@ export function ComposerDock({
     const observeContent = (ro: ResizeObserver | null) => {
       if (!ro) return;
       const targets = new Set<Element>([box, pane]);
+      const viewport = pane.querySelector(
+        '[data-slot="message-scroller-viewport"]',
+      );
+      if (viewport) targets.add(viewport);
       for (const child of Array.from(box.children)) {
         if ((child as HTMLElement).dataset.dockHandles !== undefined) continue;
         targets.add(child);
@@ -389,7 +435,7 @@ export function ComposerDock({
             next.h !== prev.h));
       if (changed) {
         rectRef.current = next;
-        applyDockStyle(box, next, pillRef.current);
+        applyDockStyle(box, next, pillRef.current, p.width);
         setRect(next);
       }
     };
@@ -467,9 +513,14 @@ export function ComposerDock({
       ro?.disconnect();
       observed.clear();
       lastInsetRef.current = null;
+      lastScrollbarLeftWRef.current = null;
+      lastScrollbarRightWRef.current = null;
       lastBottomPillCenterXRef.current = null;
       box.style.removeProperty("--dock-h");
       box.style.removeProperty("--chat-composer-h");
+      box.style.removeProperty("--chat-scrollbar-left-w");
+      box.style.removeProperty("--chat-scrollbar-right-w");
+      syncDockedBottomScrim(box, null, 0);
       appliedScrollPadRef.current?.style.removeProperty("padding-bottom");
       appliedScrollPadRef.current?.style.removeProperty("--dock-h");
       appliedScrollPadRef.current?.style.removeProperty("--chat-composer-h");
@@ -531,7 +582,7 @@ export function ComposerDock({
     );
     d.current = next;
     d.moved = true;
-    applyDockStyle(box, next, pillRef.current);
+    applyDockStyle(box, next, pillRef.current, d.paneW);
     scheduleSyncRef.current();
   }, []);
 
@@ -564,18 +615,20 @@ export function ComposerDock({
     resetDockModePref(mode);
     rectRef.current = null;
     setRect(null);
-    if (box) applyDockStyle(box, null, pillRef.current);
+    if (box) applyDockStyle(box, null, pillRef.current, paneW);
     scheduleSyncRef.current();
   }, []);
 
   const docked = rect !== null && !coarse;
   const effectiveH = pill ? null : (rect?.h ?? null);
   const sized = docked && effectiveH !== null;
+  const bottomScrim = docked && rect.b <= DOCK_BOTTOM_SCRIM_MAX_B;
 
   return (
     <ComposerDockShapeContext.Provider value={shapeContextValue}>
       <div
         className="chat-composer-box"
+        data-bottom-scrim={bottomScrim ? "true" : undefined}
         data-docked={docked || undefined}
         data-floating="true"
         data-shape={effectiveShape}

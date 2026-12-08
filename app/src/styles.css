@@ -8299,7 +8299,7 @@ html[data-no-halt] .t-open { margin-inline-start: -0.5em; }
 body[data-has-narrow-rail] .chat-composer-box:not([data-docked]) {
   padding-right: max(1rem, calc(var(--rail-tab-clear) - max(0px, (100% - 44rem) / 2)));
 }
-html[data-phone] .chat-composer-box:not([data-docked]) { padding-bottom: calc(1rem + var(--safe-b, 0px)); }
+html[data-phone] .chat-composer-box:not([data-docked]) { padding-bottom: calc(var(--chat-composer-bottom-gap, 16px) + var(--safe-b, 0px)); }
 
 /* 竖向拖定高后的撑满链：外框高度锁定时，展开卡片的编辑区吃掉剩余空间并在内部滚动。 */
 .chat-composer-box[data-sized] { display: flex; flex-direction: column; justify-content: flex-end; }

@@ -3511,7 +3511,7 @@ export function ComposerShell({
     <div
       className={cn(
         "composer-frame flex flex-col",
-        !compact && "w-full max-w-[var(--chat-composer-w,768px)]",
+        !compact && "w-full max-w-[var(--chat-composer-w,736px)]",
         !compact && className,
       )}
       data-shape={shape}

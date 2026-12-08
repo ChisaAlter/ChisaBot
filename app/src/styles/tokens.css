@@ -212,10 +212,11 @@
   --composer-radius-pill: 24px;
   --composer-radius-expanded: 20px;
 
-  /* 唯一聊天几何网格（光学齐平公式：768 - 736 = 32px，每侧 16px） */
+  /* 唯一聊天几何网格（对话记录与输入框统一 736px 严格等宽对齐 + 16px 底空隙） */
   --chat-content-w: 736px;
-  --chat-composer-w: calc(var(--chat-content-w) + 32px);
+  --chat-composer-w: var(--chat-content-w);
   --chat-gutter: 16px;
+  --chat-composer-bottom-gap: 16px;
   --chat-card-sub-w: 560px;
   --chat-max-w: var(--chat-content-w);
 
@@ -434,6 +435,7 @@
   /* 方案 A v9.3 · 连续霜白 L 形外框 (#f5f5f7) × 纯白内圆角舞台 (#ffffff) */
   --chrome-bg: #f5f5f7;
   --stage-bg: #ffffff;
+  --stage-scrim-bg: var(--stage-bg);
   --stage-border: rgba(0, 0, 0, 0.075);
   --stage-shadow: 0 1px 4px rgba(0, 0, 0, 0.025);
   --inset: #ececef;
@@ -2205,6 +2207,16 @@ html.dark[data-canvas="wallpaper"] {
 html[data-material="clear"] {
   --chrome-bg: color-mix(in srgb, var(--surface-solid-panel) 58%, transparent);
   --stage-bg: color-mix(in srgb, var(--surface-solid-elevated) 78%, transparent);
+  --stage-clear-backdrop: color-mix(
+    in srgb,
+    var(--surface-solid-panel) 58%,
+    var(--canvas-pure-base)
+  );
+  --stage-scrim-bg: color-mix(
+    in srgb,
+    var(--surface-solid-elevated) 78%,
+    var(--stage-clear-backdrop)
+  );
   --shell-bg: var(--chrome-bg);
   --shell-topbar-bg: transparent;
   --shell-side-bg: transparent;
@@ -2224,6 +2236,16 @@ html[data-material="clear"] {
 html.dark[data-material="clear"] {
   --chrome-bg: color-mix(in srgb, var(--surface-solid-panel) 58%, transparent);
   --stage-bg: color-mix(in srgb, var(--surface-solid-elevated) 76%, transparent);
+  --stage-clear-backdrop: color-mix(
+    in srgb,
+    var(--surface-solid-panel) 58%,
+    var(--canvas-pure-base)
+  );
+  --stage-scrim-bg: color-mix(
+    in srgb,
+    var(--surface-solid-elevated) 76%,
+    var(--stage-clear-backdrop)
+  );
   --shell-bg: var(--chrome-bg);
   --shell-topbar-bg: transparent;
   --shell-side-bg: transparent;
