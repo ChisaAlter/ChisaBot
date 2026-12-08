@@ -29,6 +29,7 @@ import {
   type SubagentDelegationVerdict,
 } from "./core-switching-state";
 import {
+  type DshChildDisposalStore,
   type DshRuntimeTarget,
   runIsolatedDshSession,
 } from "./dsh-session-executor";
@@ -69,6 +70,7 @@ export type DshSubagentRunnerOptions = {
   targetFor: (actorId: string) => Promise<DshRuntimeTarget>;
   gateway: ReturnType<typeof createDshToolGateway>;
   toolGatewayUrl: string;
+  disposalStore?: DshChildDisposalStore;
   resolveConnectionForAgent: (
     agentId: string,
   ) => Promise<RuntimeModelConnection>;
@@ -454,6 +456,9 @@ export function createDshSubagentRunner(options: DshSubagentRunnerOptions) {
         initiator: input.initiator ?? { kind: "routine", id: childRunId },
         signal: controller.signal,
         timeoutMs: input.timeoutMs ?? defaultTimeoutMs,
+        ...(options.disposalStore
+          ? { disposalStore: options.disposalStore }
+          : {}),
         onEvent: (event) => {
           input.onAgUiEvent?.(event);
           if (event.type === EventType.TEXT_MESSAGE_CONTENT) {

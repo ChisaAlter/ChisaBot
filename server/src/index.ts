@@ -562,7 +562,6 @@ export async function startChisaBotServer(
     actorAgentResolver: assembly.actorAgentResolver,
     agentCoreService: agentCoreWiring.agentCoreService,
     cleanupAgentCoreBindings: agentCoreWiring.cleanupGlobalBindings,
-    bootDefaultCore: dshInfra.bootDefaultCore,
     probeConfiguredDsh: dshInfra.probeConfiguredDsh,
     dshToolGateway: dshInfra.dshToolGateway,
     modelStack,

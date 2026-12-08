@@ -9,6 +9,7 @@ import type {
   DshRuntimeBinding,
   RuntimeToolBinding,
 } from "../agents/dsh-runtime";
+import { createDshChildDisposalStore } from "../agents/dsh-session-executor";
 import { createDshSubagentRunner } from "../agents/dsh-subagent-runner";
 import type { AgentProfileStore } from "../agents/profile-store";
 import type { AgentActor } from "../agents/profile-types";
@@ -22,7 +23,6 @@ import {
   currentAgentCoreRuntime,
   type RuntimeModelConnection,
   setAgentCoreRuntime,
-  setAgentKernel,
 } from "../conversation-runtime";
 import { createConversationBindings } from "../conversations/bindings";
 import {
@@ -129,12 +129,6 @@ export async function createDshCoreInfrastructure(deps: {
       },
       targetFor: dshTargetFor,
     };
-  }
-
-  if (config.dshKernel && dshBinding) {
-    setAgentKernel({ kind: "dsh", binding: dshBinding });
-  } else {
-    setAgentKernel({ kind: "builtin", binding: runtimeToolBinding });
   }
 
   const dshHealthMonitor = createDshHealthMonitor({
@@ -260,12 +254,23 @@ export async function createAgentCoreWiring(deps: {
     auditStore,
   });
 
+  const dshChildDisposalStore = dshBinding
+    ? createDshChildDisposalStore(database)
+    : undefined;
+  if (dshChildDisposalStore) {
+    await dshChildDisposalStore.ensure().catch(() => {});
+    void dshChildDisposalStore.retryPending().catch(() => {});
+  }
+
   let localAgents: LocalAgentService | undefined;
   const dshSubagentRunner = dshBinding
     ? createDshSubagentRunner({
         targetFor: dshBinding.targetFor,
         gateway: dshBinding.gateway,
         toolGatewayUrl: dshBinding.toolGatewayUrl,
+        ...(dshChildDisposalStore
+          ? { disposalStore: dshChildDisposalStore }
+          : {}),
         resolveConnectionForAgent: resolveRuntimeConnectionForAgent,
         modelInfo: async (modelId) => {
           const [override, catalog] = await Promise.all([
@@ -483,8 +488,13 @@ export async function createAgentCoreWiring(deps: {
     actorFor,
   };
   setAgentCoreRuntime(agentCoreRuntimeBinding);
+  localBackend.setRunCommittedListener((event) => {
+    coreSessionLedger.notifyRunCanonicallyCommitted(event);
+  });
 
   function cleanupGlobalBindings() {
+    localBackend.setRunCommittedListener(undefined);
+    dshChildDisposalStore?.stop();
     if (currentExecutionCapacityCorePinner() === capacityCorePinner) {
       setExecutionCapacityCorePinner(null);
     }

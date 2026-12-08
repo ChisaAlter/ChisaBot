@@ -1,4 +1,3 @@
-import type { NativeCoreKind } from "../../../shared/agent-core";
 import { createActivityStore } from "../activity/activity";
 import type { ActorAgentResolver } from "../agents/agent-resolver";
 import type { AgentCoreEngineService } from "../agents/core-engine-service";
@@ -119,7 +118,6 @@ export async function bootHttpServerAndLifecycle(deps: {
   actorAgentResolver: ActorAgentResolver;
   agentCoreService: AgentCoreEngineService;
   cleanupAgentCoreBindings: () => void;
-  bootDefaultCore: NativeCoreKind;
   probeConfiguredDsh?: (actorId: string) => Promise<DshHealthCheck>;
   dshToolGateway?: ReturnType<typeof createDshToolGateway>;
   modelStack: ModelRuntimeStack;
@@ -181,7 +179,6 @@ export async function bootHttpServerAndLifecycle(deps: {
     actorAgentResolver,
     agentCoreService,
     cleanupAgentCoreBindings,
-    bootDefaultCore,
     probeConfiguredDsh,
     dshToolGateway,
     modelStack,
@@ -337,7 +334,6 @@ export async function bootHttpServerAndLifecycle(deps: {
         syncAccountRole: (userId, role, version) =>
           gatewayRoleCoordinator.applyAuthoritativeSync(userId, role, version),
         resolveOAuthSessionUserId,
-        bootDefaultCore,
         probeConfiguredDsh,
         dshToolGateway,
         modelStack,

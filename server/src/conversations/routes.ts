@@ -17,6 +17,7 @@ import {
 import type { IdentifyActor } from "../conversation-runtime";
 import type { LocalConversationBackend } from "../local-conversations";
 import { publicErrorMessage } from "../public-error";
+import { admitCommandWithCorePin } from "./admit-with-core-pin";
 import type { ConversationCommandRecord } from "./commands";
 import { assertConversationAdmissionOpenAsync } from "./maintenance";
 import { getVerifiedConversationContext } from "./request-context";
@@ -177,13 +178,6 @@ export function createConversationRoutes(options: {
     prepared: unknown,
     tx: { unsafe: <T = unknown[]>(sql: string, params?: unknown[]) => Promise<T> },
   ) => Promise<void>;
-  pinOnAdmission?: (input: {
-    actorId: string;
-    agentId: string;
-    agent: import("@ag-ui/client").AbstractAgent;
-    runInput: import("@ag-ui/client").RunAgentInput;
-  }) => Promise<void>;
-  cancelUnacceptedPin?: (runId: string) => Promise<void>;
   overrideAgent?: (
     actorId: string,
     botId: string,
@@ -277,9 +271,7 @@ export function createConversationRoutes(options: {
     const accepted =
       !customAgent &&
       messageId &&
-      (options.prepareAgent ||
-        options.prepareAdmissionPin ||
-        options.pinOnAdmission)
+      (options.prepareAgent || options.prepareAdmissionPin)
         ? await backend.commands.get(actor.id, input.threadId, messageId)
         : undefined;
     if (options.prepareAgent && !customAgent) {
@@ -298,55 +290,17 @@ export function createConversationRoutes(options: {
         agentId,
       });
     }
-    // 入队即固定执行核心：先在事务外以服务端唯一 runId 预解析核心目标与快照，
-    // 再于 commands.accept() 同一数据库事务内与命令记录原子落库，杜绝 runId 错位或无绑定命令。
-    let admission: Awaited<ReturnType<typeof backend.commands.accept>>;
-    if (
-      !customAgent &&
-      !accepted &&
-      options.prepareAdmissionPin &&
-      options.commitAdmissionPin
-    ) {
-      const serverRunId = randomUUID();
-      const preparedPin = await options.prepareAdmissionPin({
-        actorId: actor.id,
-        agentId,
-        agent,
-        threadId: input.threadId,
-        runId: serverRunId,
-      });
-      const commitPin = options.commitAdmissionPin;
-      admission = await backend.commands.accept(
-        actor.id,
-        agentId,
-        input,
-        preparedPin
-          ? {
-              runId: serverRunId,
-              onAcceptedInTx: async (_record, tx) => {
-                await commitPin(preparedPin, tx);
-              },
-            }
-          : { runId: serverRunId },
-      );
-    } else if (!customAgent && !accepted && options.pinOnAdmission) {
-      const serverRunId = randomUUID();
-      const pinnedInput = { ...input, runId: serverRunId };
-      await options.pinOnAdmission({
-        actorId: actor.id,
-        agentId,
-        agent,
-        runInput: pinnedInput,
-      });
-      admission = await backend.commands.accept(actor.id, agentId, input, {
-        runId: serverRunId,
-      });
-      if (admission.alreadyAccepted && admission.record.run_id !== serverRunId) {
-        await options.cancelUnacceptedPin?.(serverRunId).catch(() => {});
-      }
-    } else {
-      admission = await backend.commands.accept(actor.id, agentId, input);
-    }
+    const admission = await admitCommandWithCorePin({
+      commands: backend.commands,
+      actorId: actor.id,
+      agentId,
+      agent,
+      runInput: input,
+      skipCorePin: Boolean(customAgent),
+      existingCommand: accepted,
+      preparePin: options.prepareAdmissionPin,
+      commitPin: options.commitAdmissionPin,
+    });
     const { record } = admission;
     if (!admission.alreadyAccepted) {
       // Subscribe independently of the response. Losing the admission HTTP reply cannot cancel it.

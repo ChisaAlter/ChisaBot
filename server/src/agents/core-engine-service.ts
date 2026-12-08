@@ -6,7 +6,7 @@
  *    未显式配置部署默认时保留 NULL 以精确区分第 4 级与第 5 级）；
  * 2. 按 Bot 核心引擎读写（先完成作用域鉴权再落库；共享原生覆盖与个人覆盖清理在同一事务内执行，
  *    沿用 `agents -> agentProfiles FOR UPDATE` 锁序且保留 `override.model`，被拒 403 零删改个人记录）；
- * 3. 入队即固定（`pinOnAdmission`）与回合执行解析（`resolveForTurn`）：支持嵌入入队同一数据库事务，
+ * 3. 入队即固定（`prepareAdmissionPin` + `commitAdmissionPin`）与回合执行解析（`resolveForTurn`）：支持嵌入入队同一数据库事务，
  *    持久化 `config_snapshot`；续段/恢复沿用固定快照并实时复核授权，若底层配置已漂移失效则 fail-closed 明确拒绝；
  * 4. 批量轻量摘要（`summarizeBotsForActor`）：先批量解析目标，仅按实际命中的实例 ID 批量读取摘要与健康态，
  *    对未命中外部实例的 Bot 零实例查询、零环境变量解密；
@@ -1538,22 +1538,6 @@ export function createAgentCoreEngineService(
   }
 
   /**
-   * 非事务入队固定入口：对外部 `remote_ag_ui` Bot 返回 `null`，对本地 `built_in` Bot 完成预解析并落库固定。
-   * 若调用方已持有数据库事务，请改用 `prepareAdmissionPin`（事务外）+ `commitAdmissionPin(prepared, tx)`（事务内）。
-   */
-  async function pinOnAdmission(input: {
-    actor: AgentActor;
-    botId: string;
-    threadId: string;
-    runId: string;
-    systemPromptSha256?: string | null;
-  }): Promise<ResolvedTurnCore | null> {
-    const prepared = await prepareAdmissionPin(input);
-    if (!prepared) return null;
-    return commitAdmissionPin(prepared);
-  }
-
-  /**
    * 回合执行目标解析与固定（Execution Pinning）：
    * 复用 `evaluateTurnCoreOutsideTx` + `commitAdmissionPin`，严禁在外部事务内调用。
    */
@@ -1590,7 +1574,6 @@ export function createAgentCoreEngineService(
     listSubagentTargetsForBot,
     prepareAdmissionPin,
     commitAdmissionPin,
-    pinOnAdmission,
     resolveForTurn,
     getPinnedRun: (runId: string) => store.getRunBinding(runId),
     hasActiveDshRuns: () => store.hasActiveDshRuns(),

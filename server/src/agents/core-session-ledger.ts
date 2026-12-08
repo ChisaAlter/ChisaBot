@@ -767,6 +767,100 @@ export function createCoreSessionLedger(options: {
     return Math.max(maxRecorded, truncationCount + 1);
   }
 
+  type PendingPostCommitPromotion = {
+    threadId: string;
+    ownerUserId: string;
+    botId: string;
+    canonicalTarget: CanonicalTargetId;
+    runId: string;
+    attempt: number;
+    configFingerprint: string;
+    onPromoted?: () => void;
+    expireTimer: ReturnType<typeof setTimeout>;
+  };
+
+  const pendingPromotions = new Map<string, PendingPostCommitPromotion>();
+  const promotionKey = (threadId: string, runId: string) =>
+    `${threadId}\0${runId}`;
+
+  async function executePromotion(
+    task: Omit<PendingPostCommitPromotion, "expireTimer">,
+  ): Promise<boolean> {
+    const promoted = await confirmRunCommitted({
+      threadId: task.threadId,
+      ownerUserId: task.ownerUserId,
+      botId: task.botId,
+      canonicalTarget: task.canonicalTarget,
+      runId: task.runId,
+      attempt: task.attempt,
+      configFingerprint: task.configFingerprint,
+    }).catch(() => false);
+    if (promoted) {
+      task.onPromoted?.();
+    }
+    return promoted;
+  }
+
+  /**
+   * 注册显式 post-commit 提升钩子（取代固定延迟盲轮询）：
+   * 若 canonical run 在注册时已落库为 `finished`，立即触发一次提交见证提升；
+   * 否则等待 `notifyRunCanonicallyCommitted({ threadId, runId })` 精准触发。
+   */
+  function registerPostCommitPromotion(input: {
+    threadId: string;
+    ownerUserId: string;
+    botId: string;
+    canonicalTarget: CanonicalTargetId;
+    runId: string;
+    attempt: number;
+    configFingerprint: string;
+    onPromoted?: () => void;
+    ttlMs?: number;
+  }): void {
+    const key = promotionKey(input.threadId, input.runId);
+    const existing = pendingPromotions.get(key);
+    if (existing) clearTimeout(existing.expireTimer);
+    const expireTimer = setTimeout(() => {
+      pendingPromotions.delete(key);
+    }, input.ttlMs ?? 60_000);
+    expireTimer.unref?.();
+    const task: PendingPostCommitPromotion = {
+      threadId: input.threadId,
+      ownerUserId: input.ownerUserId,
+      botId: input.botId,
+      canonicalTarget: input.canonicalTarget,
+      runId: input.runId,
+      attempt: input.attempt,
+      configFingerprint: input.configFingerprint,
+      onPromoted: input.onPromoted,
+      expireTimer,
+    };
+    pendingPromotions.set(key, task);
+    void isRunCanonicallyCommitted(input.threadId, input.runId)
+      .then((alreadyCommitted) => {
+        if (!alreadyCommitted) return;
+        const current = pendingPromotions.get(key);
+        if (current !== task) return;
+        pendingPromotions.delete(key);
+        clearTimeout(task.expireTimer);
+        return executePromotion(task);
+      })
+      .catch(() => {});
+  }
+
+  /** 由 canonical runner 在 `chisabot_local_runs` 提交 `finished` 并释放租约后显式调用。 */
+  function notifyRunCanonicallyCommitted(event: {
+    threadId: string;
+    runId: string;
+  }): void {
+    const key = promotionKey(event.threadId, event.runId);
+    const task = pendingPromotions.get(key);
+    if (!task) return;
+    pendingPromotions.delete(key);
+    clearTimeout(task.expireTimer);
+    void executePromotion(task);
+  }
+
   return {
     readTruncationCount,
     isRunCanonicallyCommitted,
@@ -778,6 +872,8 @@ export function createCoreSessionLedger(options: {
     confirmRunCommitted,
     abortRunSession,
     resolveDshRevisionForThread,
+    registerPostCommitPromotion,
+    notifyRunCanonicallyCommitted,
   };
 }
 

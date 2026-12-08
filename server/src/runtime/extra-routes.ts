@@ -1,10 +1,8 @@
 import type { Hono, MiddlewareHandler } from "hono";
-import type { NativeCoreKind } from "../../../shared/agent-core";
 import { createAdminSmokeRoutes } from "../admin-smoke";
 import type { ActorAgentResolver } from "../agents/agent-resolver";
 import type { AgentCoreEngineService } from "../agents/core-engine-service";
 import type { DshHealthCheck } from "../agents/dsh-health";
-import { createRuntimeKernelRoutes } from "../agents/kernel-status";
 import type { PrimaryAgentService } from "../agents/primary-agent-service";
 import type { AgentProfileStore } from "../agents/profile-store";
 import type { AgentActor } from "../agents/profile-types";
@@ -67,7 +65,6 @@ export function buildExtraRoutesFactory(deps: {
     version?: number,
   ) => Promise<{ applied: boolean; currentVersion: number }>;
   resolveOAuthSessionUserId: (headers: Headers) => Promise<string | null>;
-  bootDefaultCore: NativeCoreKind;
   probeConfiguredDsh?: (actorId: string) => Promise<DshHealthCheck>;
   dshToolGateway?: ReturnType<typeof createDshToolGateway>;
   modelStack: ModelRuntimeStack;
@@ -98,7 +95,6 @@ export function buildExtraRoutesFactory(deps: {
     gatewaySecret,
     syncAccountRole,
     resolveOAuthSessionUserId,
-    bootDefaultCore,
     probeConfiguredDsh,
     dshToolGateway,
     modelStack,
@@ -223,14 +219,6 @@ export function buildExtraRoutesFactory(deps: {
       }),
     ],
     ["/api/bots", mediaTools.botLibrary.routes(requireUser)],
-    [
-      "/api/admin/runtime-kernel",
-      createRuntimeKernelRoutes({
-        requireUser,
-        kernel: bootDefaultCore,
-        ...(probeConfiguredDsh ? { probeDsh: probeConfiguredDsh } : {}),
-      }),
-    ],
     [
       "/api/admin/system-update",
       createSystemUpdateRoutes({

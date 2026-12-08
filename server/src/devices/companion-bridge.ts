@@ -24,10 +24,8 @@ import {
   createHeadlessComputerTools,
   HeadlessToolsMiddleware,
 } from "../computer/headless-tools";
-import {
-  currentAgentKernel,
-  isCoreRoutedAgent,
-} from "../conversation-runtime";
+import { isCoreRoutedAgent } from "../conversation-runtime";
+import { admitCommandWithCorePin } from "../conversations/admit-with-core-pin";
 import { assertConversationAdmissionOpenAsync } from "../conversations/maintenance";
 import { eventStream } from "../conversations/routes";
 import type { Database } from "../db/client";
@@ -340,11 +338,7 @@ export function createCompanionRouteBridge(deps: {
       );
       if (isCoreRoutedAgent(agent)) {
         agent.enableChatSurfaceTools();
-      } else if (
-        currentAgentKernel().kind !== "dsh" &&
-        hasConfiguredComputer() &&
-        canUseComputer(profile, actor)
-      ) {
+      } else if (hasConfiguredComputer() && canUseComputer(profile, actor)) {
         agent.use(
           new HeadlessToolsMiddleware(
             [
@@ -371,58 +365,35 @@ export function createCompanionRouteBridge(deps: {
         agentId: profile.id,
       });
 
-      const companionMsgId = runInput.messages.findLast(
-        (m) => m.role === "user",
-      )?.id;
-      const existingCompanionCommand =
-        isCoreRoutedAgent(agent) && companionMsgId
-          ? await localBackend.commands.get(
-              actor.id,
-              channel.threadId,
-              companionMsgId,
-            )
-          : undefined;
       let admission: Awaited<ReturnType<typeof localBackend.commands.accept>>;
-      if (isCoreRoutedAgent(agent) && !existingCompanionCommand) {
-        const companionRunId = randomUUID();
-        let preparedPin: Awaited<
-          ReturnType<typeof agent.prepareAdmissionPin>
-        > = null;
-        try {
-          preparedPin = await agent.prepareAdmissionPin({
-            actorId: actor.id,
-            threadId: channel.threadId,
-            runId: companionRunId,
-          });
-        } catch (error) {
-          if (error instanceof AgentCoreError) {
-            return {
-              ok: false,
-              status: error.status,
-              error: error.message,
-            };
-          }
-          throw error;
+      try {
+        admission = await admitCommandWithCorePin({
+          commands: localBackend.commands,
+          actorId: actor.id,
+          agentId: profile.id,
+          agent,
+          runInput,
+          skipCorePin: !isCoreRoutedAgent(agent),
+          preparePin: isCoreRoutedAgent(agent)
+            ? ({ actorId: pinActorId, threadId, runId }) =>
+                agent.prepareAdmissionPin({
+                  actorId: pinActorId,
+                  threadId,
+                  runId,
+                })
+            : undefined,
+          commitPin: (prepared, tx) =>
+            agentCoreService.commitAdmissionPin(prepared, tx),
+        });
+      } catch (error) {
+        if (error instanceof AgentCoreError) {
+          return {
+            ok: false,
+            status: error.status,
+            error: error.message,
+          };
         }
-        admission = await localBackend.commands.accept(
-          actor.id,
-          profile.id,
-          runInput,
-          preparedPin
-            ? {
-                runId: companionRunId,
-                onAcceptedInTx: async (_rec, tx) => {
-                  await agentCoreService.commitAdmissionPin(preparedPin, tx);
-                },
-              }
-            : { runId: companionRunId },
-        );
-      } else {
-        admission = await localBackend.commands.accept(
-          actor.id,
-          profile.id,
-          runInput,
-        );
+        throw error;
       }
 
       const { record } = admission;

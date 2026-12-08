@@ -15,7 +15,6 @@ import type {
 } from "../../../runtime/dsh/src/client.mjs";
 import { filesFromToolResult } from "../../../shared/chat-files";
 import { RENDER_UI_SHOWN } from "../../../shared/json-render/catalog";
-import { LOCAL_AGENT_RESULT_MARKER } from "../../../shared/local-agents";
 import type { ResolvedReasoningEffort } from "../../../shared/model-routing";
 import {
   applyChatScenarioRoute,
@@ -61,7 +60,6 @@ import {
 } from "../prompts/workbench-store";
 import type { UsageBreakdownService } from "../quotas/usage-breakdown";
 import { buildMidTurnSteerContext, currentSteerSession } from "../thread-inbox";
-import { markUntrusted } from "../untrusted-content";
 import {
   createTurnOriginContext,
   currentTurnOriginContext,
@@ -74,6 +72,10 @@ import {
   computeCoreConfigFingerprint,
 } from "./core-session-ledger";
 import type { AgentCoreStore } from "./core-store";
+import {
+  buildDshMigrationContext as migrationContext,
+  splitPriorAndCurrentTurn,
+} from "./cross-core-context";
 import {
   acquireVerifiedDshHost,
   buildDshModelConnectionConfig,
@@ -93,8 +95,9 @@ import {
 import { guaranteeFinalAnswer } from "./final-answer-guard";
 import type { ModelObservationService } from "./model-observation";
 import { PLAN_RUN_COMPLETED, type PlanModelConfig } from "./plan-model";
-import { prunePriorTurnPreambles } from "./preamble-prune";
 import { currentRuntimeSurfaceTools } from "./runtime-tool-context";
+
+export { migrationContext };
 
 export type { DshRuntimeTarget };
 
@@ -171,63 +174,7 @@ export type DshRuntimeConfiguration = {
 type Configuration = DshRuntimeConfiguration;
 
 function priorCanonicalMessages(messages: readonly Message[]): Message[] {
-  const users = messages.filter((x) => x.role === "user");
-  const latest = users.at(-1);
-  if (!latest) return [...messages];
-  const lastAssistant = messages.findLastIndex(
-    (message) => message.role === "assistant",
-  );
-  const currentInputs = messages
-    .slice(lastAssistant + 1)
-    .filter((message) => message.role === "user");
-  const cut = messages.indexOf(currentInputs[0] ?? latest);
-  return cut > 0 ? messages.slice(0, cut) : [];
-}
-
-function schedulePostCommitPromotion(input: {
-  ledger: CoreSessionLedger;
-  store?: AgentCoreStore;
-  threadId: string;
-  ownerUserId: string;
-  botId: string;
-  runId: string;
-  attempt: number;
-  configFingerprint: string;
-}): void {
-  const delaysMs = [30, 120, 400, 1200];
-  let idx = 0;
-  const poll = () => {
-    void input.ledger
-      .confirmRunCommitted({
-        threadId: input.threadId,
-        ownerUserId: input.ownerUserId,
-        botId: input.botId,
-        canonicalTarget: "native:dsh",
-        runId: input.runId,
-        attempt: input.attempt,
-        configFingerprint: input.configFingerprint,
-      })
-      .then((promoted) => {
-        if (promoted) {
-          void input.store
-            ?.transitionRunState({
-              runId: input.runId,
-              attempt: input.attempt,
-              nextState: "completed",
-            })
-            .catch(() => {});
-          return;
-        }
-        if (idx < delaysMs.length) {
-          const wait = delaysMs[idx++] ?? 500;
-          const timer = setTimeout(poll, wait);
-          timer.unref?.();
-        }
-      })
-      .catch(() => {});
-  };
-  const firstTimer = setTimeout(poll, delaysMs[idx++] ?? 30);
-  firstTimer.unref?.();
+  return splitPriorAndCurrentTurn(messages).priorMessages;
 }
 
 function textOf(message: Message): string {
@@ -270,130 +217,6 @@ function emptyReplyAfterDelivery(
             typeof message.content === "string" &&
             message.content.startsWith(RENDER_UI_SHOWN))),
     );
-}
-
-export function migrationContext(
-  messages: readonly Message[],
-  contextWindow: number,
-): string | undefined {
-  if (!messages.length) return undefined;
-  // `previous` 已在调用侧排除当前轮用户输入，所有已闭合历史工作回合都可在迁移视图里裁剪过程话；
-  // 持久化消息历史本身一字节不改，未闭合/停止/CB-150/纯记忆/仅 render_ui 回合保持原样。
-  const pruned = prunePriorTurnPreambles(messages, {
-    protectCurrentTurn: false,
-  });
-  if (!pruned.length) return undefined;
-  // The complete original transcript remains in PostgreSQL. The runtime receives an explicitly
-  // bounded continuation, with binary attachment contents represented by their historical names.
-  const limit = Math.max(4000, Math.floor(contextWindow));
-  const retained: unknown[] = [];
-  let size = 0;
-  for (const message of [...pruned].reverse()) {
-    const clipPlain = (text: string, max = 8000): string =>
-      text.length > max
-        ? `${text.slice(0, Math.min(6000, max - 1200))}\n[长内容节选；完整原文保留在旧对话]\n${text.slice(-1000)}`
-        : text;
-    const rawPlainText =
-      typeof message.content === "string"
-        ? message.content
-        : Array.isArray(message.content)
-          ? message.content
-              .map(
-                (part: { type: string; text?: string; filename?: string }) =>
-                  part.type === "text"
-                    ? (part.text ?? "")
-                    : `[历史附件 ${String(part.filename ?? part.type).slice(0, 200)}]`,
-              )
-              .join("\n")
-          : "";
-    const isSubagentDelivery =
-      message.role === "user" &&
-      ((typeof message.id === "string" &&
-        (message.id.startsWith("local-agent-result-") ||
-          message.id.startsWith("worker-result-"))) ||
-        rawPlainText.includes(LOCAL_AGENT_RESULT_MARKER) ||
-        rawPlainText.includes("⟦chisabot:worker-result:"));
-
-    // 严格先截断原始字段再封装不可信边界，严禁截断操作切穿 `<untrusted_data>` 标签。
-    let safeContent: string;
-    if (
-      message.role === "assistant" ||
-      message.role === "tool" ||
-      isSubagentDelivery
-    ) {
-      const clipped = clipPlain(rawPlainText, 8000);
-      safeContent = !clipped
-        ? ""
-        : message.role === "assistant"
-          ? markUntrusted(clipped, "prior assistant output")
-          : message.role === "tool"
-            ? markUntrusted(clipped, "prior tool result")
-            : markUntrusted(clipped, "prior subagent delivery");
-    } else if (typeof message.content === "string") {
-      safeContent = clipPlain(message.content, 8000);
-    } else if (Array.isArray(message.content)) {
-      let remainingTextBudget = 8000;
-      const parts: string[] = [];
-      for (const part of message.content as Array<{
-        type: string;
-        text?: string;
-        filename?: string;
-      }>) {
-        if (part.type === "text") {
-          const raw = part.text ?? "";
-          if (!raw) continue;
-          if (remainingTextBudget <= 0) continue;
-          const clipped =
-            raw.length > remainingTextBudget
-              ? remainingTextBudget > 1600
-                ? clipPlain(raw, remainingTextBudget)
-                : `${raw.slice(0, remainingTextBudget)}\n[长内容节选；完整原文保留在旧对话]`
-              : raw;
-          remainingTextBudget = Math.max(0, remainingTextBudget - raw.length);
-          parts.push(clipped);
-        } else {
-          const safeName = String(part.filename ?? part.type).slice(0, 200);
-          parts.push(
-            markUntrusted(
-              `[历史附件 ${safeName}]`,
-              "prior attachment metadata",
-            ),
-          );
-        }
-      }
-      safeContent = parts.join("\n");
-    } else {
-      safeContent = "";
-    }
-    const entry = {
-      id: message.id,
-      role: message.role,
-      content: safeContent,
-      ...(message.role === "assistant" && message.toolCalls
-        ? {
-            toolCalls: message.toolCalls.map((call) => ({
-              id: call.id,
-              name: call.function.name,
-              args: markUntrusted(
-                call.function.arguments.slice(0, 2000),
-                "prior assistant tool call",
-              ),
-            })),
-          }
-        : {}),
-      ...(message.role === "tool" ? { toolCallId: message.toolCallId } : {}),
-    };
-    const length = JSON.stringify(entry).length;
-    if (size + length > limit) break;
-    retained.unshift(entry);
-    size += length;
-  }
-  return JSON.stringify({
-    kind: "legacy-continuation",
-    omittedMessages: pruned.length - retained.length,
-    note: "这是已发生的历史；只继续新的请求，不重新执行历史工具。",
-    messages: retained,
-  });
 }
 
 const STEER_CUT_HEALTH_RETRIES = 5;
@@ -1549,15 +1372,23 @@ export class DshRuntimeAgent extends AbstractAgent {
                 dshRevision: activeDshRevision,
               })
               .catch(() => {});
-            schedulePostCommitPromotion({
-              ledger: coreLedger,
-              store: coreStore,
+            coreLedger.registerPostCommitPromotion({
               threadId: input.threadId,
               ownerUserId: ledgerActorId,
               botId: ledgerBotId,
+              canonicalTarget: "native:dsh",
               runId: input.runId,
               attempt: coreAttempt,
               configFingerprint: ledgerConfigFingerprint,
+              onPromoted: () => {
+                void coreStore
+                  ?.transitionRunState({
+                    runId: input.runId,
+                    attempt: coreAttempt,
+                    nextState: "completed",
+                  })
+                  .catch(() => {});
+              },
             });
           }
           emit({
