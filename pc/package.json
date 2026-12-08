@@ -49,20 +49,15 @@
         ]
       },
       {
-        "from": "build-stage/local-server",
-        "to": "local-server",
-        "filter": [
-          "**/*",
-          "!node_modules/**",
-          "!runtime/dsh/node_modules/**"
-        ]
+        "from": "build-stage/local-server/core",
+        "to": "local-server"
       },
       {
-        "from": "build-stage/local-server/node_modules",
+        "from": "build-stage/local-server/server-deps",
         "to": "local-server/node_modules"
       },
       {
-        "from": "build-stage/local-server/runtime/dsh/node_modules",
+        "from": "build-stage/local-server/dsh-deps",
         "to": "local-server/runtime/dsh/node_modules"
       }
     ],

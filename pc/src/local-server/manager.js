@@ -413,7 +413,7 @@ async function pickAvailablePort({
   throw new Error("无法为本地服务分配可用的本机端口。");
 }
 
-/** 解析内置服务端入口、迁移目录与默认租户包路径（优先打包资源目录，其次开发态 build-stage）。 */
+/** 解析内置服务端入口、迁移目录与默认租户包路径（优先打包资源目录，其次开发态 build-stage 平铺 core 目录）。 */
 function resolveLocalServerPaths({
   resourcesPath = "",
   devRoot = path.resolve(__dirname, "..", ".."),
@@ -424,7 +424,10 @@ function resolveLocalServerPaths({
     candidates.push(path.join(resourcesPath.trim(), "local-server"));
   }
   const resolvedDevRoot = path.resolve(devRoot);
-  candidates.push(path.join(resolvedDevRoot, "build-stage", "local-server"));
+  candidates.push(
+    path.join(resolvedDevRoot, "build-stage", "local-server", "core"),
+    path.join(resolvedDevRoot, "build-stage", "local-server"),
+  );
 
   let baseDir = candidates[candidates.length - 1];
   for (const dir of candidates) {
@@ -454,13 +457,9 @@ function resolveLocalServerPaths({
       ? repoTenant
       : stagedTenant;
 
-  const stagedDshEntry = path.join(
-    baseDir,
-    "runtime",
-    "dsh",
-    "src",
-    "start.mjs",
-  );
+  const stagedDshRoot = path.join(baseDir, "runtime", "dsh");
+  const stagedDshEntry = path.join(stagedDshRoot, "src", "start.mjs");
+  const stagedDshDeps = path.join(stagedDshRoot, "node_modules");
   const repoDshEntry = path.join(
     repoRoot,
     "runtime",
@@ -468,11 +467,14 @@ function resolveLocalServerPaths({
     "src",
     "start.mjs",
   );
-  const dshEntryPath = fsImpl.existsSync(stagedDshEntry)
-    ? stagedDshEntry
-    : fsImpl.existsSync(repoDshEntry)
-      ? repoDshEntry
-      : "";
+  const dshEntryPath =
+    fsImpl.existsSync(stagedDshEntry) && fsImpl.existsSync(stagedDshDeps)
+      ? stagedDshEntry
+      : fsImpl.existsSync(repoDshEntry)
+        ? repoDshEntry
+        : fsImpl.existsSync(stagedDshEntry)
+          ? stagedDshEntry
+          : "";
 
   let appDistDir = "";
   const devAppDist = path.join(repoRoot, "app", "dist");
