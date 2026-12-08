@@ -16,7 +16,7 @@ import { join } from "node:path";
 import { drizzle } from "drizzle-orm/postgres-js";
 import { migrate } from "drizzle-orm/postgres-js/migrator";
 import postgres from "postgres";
-import { ensureVoiceTurnsTable } from "../src/db/ensure-runtime-tables";
+import { ensureAllRuntimeTables } from "../src/db/ensure-runtime-tables";
 
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) {
@@ -37,7 +37,7 @@ try {
   await migrate(drizzle(client), {
     migrationsFolder: join(import.meta.dir, "..", "drizzle"),
   });
-  await ensureVoiceTurnsTable(client);
+  await ensureAllRuntimeTables(client);
   console.info(JSON.stringify({ type: "migrations-applied", status: "ok" }));
 } finally {
   // Released whatever happened, so a failure exits rather than hanging on an open socket.

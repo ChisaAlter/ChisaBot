@@ -1,10 +1,13 @@
 /**
  * Unified runtime table DDL bootstrap for tables not yet frozen into a numbered Drizzle SQL migration.
  *
- * Executed both by `server/scripts/migrate.ts` (PostgreSQL deployments) and by
- * `server/src/db/pglite-client.ts` (embedded PGlite desktop-local & test runtimes), so business
- * modules and `server/src/index.ts` never scatter inline `CREATE TABLE IF NOT EXISTS` statements.
+ * Single source of truth executed by:
+ * - `server/scripts/migrate.ts` (PostgreSQL deployments)
+ * - `server/src/db/pglite-client.ts` (embedded PGlite desktop-local & test runtimes)
+ * - Idempotent store-level `ensure()` entrypoints (delegated here rather than scattering inline DDL)
  */
+
+import { DEFAULT_DSH_SUBAGENT_DESCRIPTION } from "../../../shared/agent-core";
 
 export const VOICE_TURNS_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS chisabot_voice_turns (
@@ -39,6 +42,260 @@ CREATE INDEX IF NOT EXISTS chisabot_dsh_pending_disposals_retry_idx
   ON chisabot_dsh_pending_disposals (attempts, updated_at);
 `;
 
+export const AGENT_CORE_SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS chisabot_agent_core_settings (
+  id text PRIMARY KEY,
+  deployment_default_core text,
+  dsh_subagent_enabled boolean NOT NULL DEFAULT false,
+  dsh_subagent_expose_tool boolean NOT NULL DEFAULT true,
+  dsh_subagent_description text NOT NULL DEFAULT '${DEFAULT_DSH_SUBAGENT_DESCRIPTION}',
+  dsh_subagent_max_depth integer NOT NULL DEFAULT 2,
+  updated_by text,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS chisabot_user_agent_core_prefs (
+  owner_user_id text PRIMARY KEY,
+  default_core_target text NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS chisabot_user_bot_core_overrides (
+  owner_user_id text NOT NULL,
+  bot_id text NOT NULL,
+  core_target text NOT NULL,
+  workspace_root text,
+  profile_override text,
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (owner_user_id, bot_id)
+);
+
+CREATE INDEX IF NOT EXISTS chisabot_user_bot_core_overrides_target
+  ON chisabot_user_bot_core_overrides (owner_user_id, core_target);
+
+CREATE TABLE IF NOT EXISTS chisabot_run_core_bindings (
+  run_id text PRIMARY KEY,
+  thread_id text NOT NULL,
+  owner_user_id text NOT NULL,
+  bot_id text NOT NULL,
+  canonical_target text NOT NULL,
+  instance_id text,
+  config_fingerprint text NOT NULL,
+  config_snapshot jsonb,
+  attempt integer NOT NULL DEFAULT 1,
+  state text NOT NULL DEFAULT 'admitted',
+  task_id text,
+  failure_code text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS chisabot_run_core_bindings_thread
+  ON chisabot_run_core_bindings (thread_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS chisabot_thread_core_sessions (
+  thread_id text NOT NULL,
+  owner_user_id text NOT NULL,
+  bot_id text NOT NULL,
+  canonical_target text NOT NULL,
+  external_session_id text,
+  dsh_revision integer,
+  canonical_message_count integer NOT NULL DEFAULT 0,
+  canonical_last_message_id text,
+  canonical_prefix_sha256 text NOT NULL,
+  truncation_count integer NOT NULL DEFAULT 0,
+  config_fingerprint text NOT NULL,
+  status text NOT NULL DEFAULT 'ready',
+  claimed_by_run_id text,
+  claimed_by_attempt integer,
+  candidate_session_id text,
+  candidate_run_id text,
+  candidate_attempt integer,
+  candidate_dsh_revision integer,
+  row_version integer NOT NULL DEFAULT 1,
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (thread_id, owner_user_id, bot_id, canonical_target)
+);
+
+CREATE TABLE IF NOT EXISTS chisabot_run_commit_witnesses (
+  thread_id text NOT NULL,
+  run_id text NOT NULL,
+  attempt integer NOT NULL,
+  canonical_target text NOT NULL,
+  config_fingerprint text NOT NULL,
+  external_session_id text,
+  dsh_revision integer,
+  canonical_message_count integer NOT NULL,
+  canonical_last_message_id text,
+  canonical_prefix_sha256 text NOT NULL,
+  truncation_count integer NOT NULL,
+  committed_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (thread_id, run_id, attempt)
+);
+`;
+
+export const AGENT_CORE_MIGRATION_SQL = `
+ALTER TABLE chisabot_agent_core_settings
+  ALTER COLUMN deployment_default_core DROP NOT NULL;
+ALTER TABLE chisabot_agent_core_settings
+  ALTER COLUMN deployment_default_core DROP DEFAULT;
+ALTER TABLE chisabot_run_core_bindings
+  ADD COLUMN IF NOT EXISTS config_snapshot jsonb;
+ALTER TABLE chisabot_thread_core_sessions
+  ADD COLUMN IF NOT EXISTS candidate_session_id text;
+ALTER TABLE chisabot_thread_core_sessions
+  ADD COLUMN IF NOT EXISTS candidate_run_id text;
+ALTER TABLE chisabot_thread_core_sessions
+  ADD COLUMN IF NOT EXISTS candidate_attempt integer;
+ALTER TABLE chisabot_thread_core_sessions
+  ADD COLUMN IF NOT EXISTS candidate_dsh_revision integer;
+ALTER TABLE chisabot_thread_core_sessions
+  ADD COLUMN IF NOT EXISTS row_version integer NOT NULL DEFAULT 1;
+`;
+
+export const AGENT_CORE_LOCAL_TASKS_ALTER_SQL = `
+ALTER TABLE chisabot_local_agent_tasks
+  ADD COLUMN IF NOT EXISTS execution_role text NOT NULL DEFAULT 'subagent';
+ALTER TABLE chisabot_local_agent_tasks
+  ADD COLUMN IF NOT EXISTS parent_run_id text;
+ALTER TABLE chisabot_local_agent_tasks
+  ADD COLUMN IF NOT EXISTS core_attempt integer;
+ALTER TABLE chisabot_local_agent_tasks
+  ADD COLUMN IF NOT EXISTS ancestor_targets jsonb NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE chisabot_local_agent_tasks
+  ADD COLUMN IF NOT EXISTS pending_input_request_id text;
+`;
+
+export const LOCAL_AGENT_INSTANCES_SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS chisabot_agent_instances (
+  id text PRIMARY KEY,
+  owner_user_id text NOT NULL,
+  environment_id text NOT NULL,
+  slug text NOT NULL,
+  driver text NOT NULL,
+  name text NOT NULL,
+  description text NOT NULL DEFAULT '',
+  enabled boolean NOT NULL DEFAULT true,
+  allow_as_core boolean NOT NULL DEFAULT false,
+  allow_as_subagent boolean NOT NULL DEFAULT true,
+  expose_as_tool boolean NOT NULL DEFAULT true,
+  is_default_seed boolean NOT NULL DEFAULT false,
+  sort_order integer NOT NULL DEFAULT 0,
+  config jsonb NOT NULL DEFAULT '{}'::jsonb,
+  env_vars jsonb NOT NULL DEFAULT '[]'::jsonb,
+  probe jsonb,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (owner_user_id, environment_id, slug)
+);
+ALTER TABLE chisabot_agent_instances
+  ADD COLUMN IF NOT EXISTS allow_as_core boolean NOT NULL DEFAULT false;
+ALTER TABLE chisabot_agent_instances
+  ADD COLUMN IF NOT EXISTS allow_as_subagent boolean NOT NULL DEFAULT true;
+CREATE INDEX IF NOT EXISTS chisabot_agent_instances_owner_env
+  ON chisabot_agent_instances (owner_user_id, environment_id, sort_order, created_at);
+
+CREATE TABLE IF NOT EXISTS chisabot_bot_agent_grants (
+  owner_user_id text NOT NULL,
+  bot_id text NOT NULL,
+  mode text NOT NULL DEFAULT 'all',
+  instance_ids jsonb NOT NULL DEFAULT '[]'::jsonb,
+  expose_named_tools boolean NOT NULL DEFAULT true,
+  allow_nested_subagents boolean NOT NULL DEFAULT true,
+  max_depth integer NOT NULL DEFAULT 3,
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (owner_user_id, bot_id)
+);
+`;
+
+export const LOCAL_AGENT_DEVICE_SETTINGS_SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS chisabot_device_agent_settings (
+  device_id text PRIMARY KEY,
+  owner_user_id text NOT NULL,
+  profile text NOT NULL DEFAULT 'workspace',
+  workspace_roots jsonb NOT NULL DEFAULT '[]'::jsonb,
+  network boolean NOT NULL DEFAULT true,
+  isolation text NOT NULL DEFAULT 'worktree',
+  default_agent text NOT NULL DEFAULT 'builtin',
+  builtin_model jsonb,
+  container_image text,
+  detected jsonb,
+  member_access boolean NOT NULL DEFAULT false,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE chisabot_device_agent_settings
+  ADD COLUMN IF NOT EXISTS member_access boolean NOT NULL DEFAULT false;
+`;
+
+export const LOCAL_AGENT_TASKS_SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS chisabot_local_agent_tasks (
+  id text PRIMARY KEY,
+  owner_user_id text NOT NULL,
+  device_id text NOT NULL,
+  device_name text NOT NULL DEFAULT '',
+  agent_id text NOT NULL,
+  bot_name text,
+  thread_id text,
+  agent text NOT NULL,
+  title text NOT NULL,
+  task text NOT NULL,
+  profile text NOT NULL,
+  isolation text NOT NULL,
+  network boolean NOT NULL DEFAULT true,
+  cwd text,
+  status text NOT NULL,
+  step text,
+  transcript jsonb NOT NULL DEFAULT '[]'::jsonb,
+  line_count integer NOT NULL DEFAULT 0,
+  summary text,
+  diff jsonb,
+  error text,
+  llm_calls integer NOT NULL DEFAULT 0,
+  result_message_id text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  started_at timestamptz,
+  finished_at timestamptz,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS chisabot_local_agent_tasks_thread
+  ON chisabot_local_agent_tasks (thread_id, created_at);
+CREATE INDEX IF NOT EXISTS chisabot_local_agent_tasks_device
+  ON chisabot_local_agent_tasks (device_id, created_at);
+DO $$ BEGIN
+  IF NOT EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid='chisabot_local_agent_tasks'::regclass AND attname='capacity_active' AND NOT attisdropped) THEN
+    ALTER TABLE chisabot_local_agent_tasks ADD COLUMN capacity_active boolean NOT NULL DEFAULT false;
+    UPDATE chisabot_local_agent_tasks SET capacity_active=true WHERE status IN ('starting','running');
+  END IF;
+END $$;
+ALTER TABLE chisabot_local_agent_tasks ADD COLUMN IF NOT EXISTS instance_id text;
+ALTER TABLE chisabot_local_agent_tasks ADD COLUMN IF NOT EXISTS instance_name text;
+ALTER TABLE chisabot_local_agent_tasks ADD COLUMN IF NOT EXISTS environment_id text;
+ALTER TABLE chisabot_local_agent_tasks ADD COLUMN IF NOT EXISTS parent_task_id text;
+ALTER TABLE chisabot_local_agent_tasks ADD COLUMN IF NOT EXISTS depth integer NOT NULL DEFAULT 0;
+ALTER TABLE chisabot_local_agent_tasks ADD COLUMN IF NOT EXISTS invocation_mode text;
+ALTER TABLE chisabot_local_agent_tasks ADD COLUMN IF NOT EXISTS session_id text;
+ALTER TABLE chisabot_local_agent_tasks ADD COLUMN IF NOT EXISTS turn_count integer NOT NULL DEFAULT 1;
+ALTER TABLE chisabot_local_agent_tasks ADD COLUMN IF NOT EXISTS pending_input jsonb;
+ALTER TABLE chisabot_local_agent_tasks ADD COLUMN IF NOT EXISTS execution_role text NOT NULL DEFAULT 'subagent';
+ALTER TABLE chisabot_local_agent_tasks ADD COLUMN IF NOT EXISTS parent_run_id text;
+ALTER TABLE chisabot_local_agent_tasks ADD COLUMN IF NOT EXISTS core_attempt integer;
+ALTER TABLE chisabot_local_agent_tasks ADD COLUMN IF NOT EXISTS ancestor_targets jsonb NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE chisabot_local_agent_tasks ADD COLUMN IF NOT EXISTS pending_input_request_id text;
+ALTER TABLE chisabot_local_agent_tasks ADD COLUMN IF NOT EXISTS strict_resume boolean NOT NULL DEFAULT false;
+ALTER TABLE chisabot_local_agent_tasks ADD COLUMN IF NOT EXISTS effective_max_depth integer;
+ALTER TABLE chisabot_local_agent_tasks ADD COLUMN IF NOT EXISTS dispatch_intent jsonb;
+`;
+
+export const RUNTIME_TABLES_SCHEMA_SQL = [
+  VOICE_TURNS_SCHEMA_SQL,
+  DSH_PENDING_DISPOSALS_SCHEMA_SQL,
+  AGENT_CORE_SCHEMA_SQL,
+  AGENT_CORE_MIGRATION_SQL,
+  LOCAL_AGENT_INSTANCES_SCHEMA_SQL,
+  LOCAL_AGENT_DEVICE_SETTINGS_SCHEMA_SQL,
+  LOCAL_AGENT_TASKS_SCHEMA_SQL,
+].join("\n");
+
 export type UnsafeSqlRunner = {
   unsafe(sqlText: string, params?: unknown[]): Promise<unknown>;
 };
@@ -47,5 +304,46 @@ export async function ensureVoiceTurnsTable(
   client: UnsafeSqlRunner,
 ): Promise<void> {
   await client.unsafe(VOICE_TURNS_SCHEMA_SQL);
+}
+
+export async function ensureAgentCoreTables(
+  client: UnsafeSqlRunner,
+): Promise<void> {
+  await client.unsafe(AGENT_CORE_SCHEMA_SQL);
+  await client.unsafe(AGENT_CORE_MIGRATION_SQL);
+  const rows = (await client.unsafe(
+    "SELECT to_regclass('public.chisabot_local_agent_tasks')::text AS tbl",
+  )) as { tbl: string | null }[];
+  if (rows[0]?.tbl) {
+    await client.unsafe(AGENT_CORE_LOCAL_TASKS_ALTER_SQL);
+  }
+}
+
+export async function ensureLocalAgentInstancesTables(
+  client: UnsafeSqlRunner,
+): Promise<void> {
+  await client.unsafe(LOCAL_AGENT_INSTANCES_SCHEMA_SQL);
+}
+
+export async function ensureLocalAgentSettingsTable(
+  client: UnsafeSqlRunner,
+): Promise<void> {
+  await client.unsafe(LOCAL_AGENT_DEVICE_SETTINGS_SCHEMA_SQL);
+}
+
+export async function ensureLocalAgentTasksTable(
+  client: UnsafeSqlRunner,
+): Promise<void> {
+  await client.unsafe(LOCAL_AGENT_TASKS_SCHEMA_SQL);
+}
+
+export async function ensureAllRuntimeTables(
+  client: UnsafeSqlRunner,
+): Promise<void> {
+  await client.unsafe(VOICE_TURNS_SCHEMA_SQL);
   await client.unsafe(DSH_PENDING_DISPOSALS_SCHEMA_SQL);
+  await ensureLocalAgentInstancesTables(client);
+  await ensureLocalAgentSettingsTable(client);
+  await ensureLocalAgentTasksTable(client);
+  await ensureAgentCoreTables(client);
 }

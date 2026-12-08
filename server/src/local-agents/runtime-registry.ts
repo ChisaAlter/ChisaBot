@@ -52,6 +52,7 @@ import type { ChisaBotRole } from "../auth/roles";
 import { readLocalAgentLimits } from "../config";
 import type { executionDeadline } from "../conversations/capacity";
 import type { Database } from "../db/client";
+import { ensureLocalAgentSettingsTable } from "../db/ensure-runtime-tables";
 import { reasonWithoutStatement } from "../db/query-failure";
 import type { DeviceHub } from "../devices/hub";
 import {
@@ -1045,23 +1046,7 @@ export function createLocalAgentRuntimeRegistry(
   }
 
   async function ensureSchema() {
-    await sql.unsafe(`
-      CREATE TABLE IF NOT EXISTS chisabot_device_agent_settings (
-        device_id text PRIMARY KEY,
-        owner_user_id text NOT NULL,
-        profile text NOT NULL DEFAULT 'workspace',
-        workspace_roots jsonb NOT NULL DEFAULT '[]'::jsonb,
-        network boolean NOT NULL DEFAULT true,
-        isolation text NOT NULL DEFAULT 'worktree',
-        default_agent text NOT NULL DEFAULT 'builtin',
-        builtin_model jsonb,
-        container_image text,
-        detected jsonb,
-        member_access boolean NOT NULL DEFAULT false,
-        updated_at timestamptz NOT NULL DEFAULT now()
-      );
-      ALTER TABLE chisabot_device_agent_settings ADD COLUMN IF NOT EXISTS member_access boolean NOT NULL DEFAULT false;
-    `);
+    await ensureLocalAgentSettingsTable(sql);
     await instancesStore.ensure();
   }
 

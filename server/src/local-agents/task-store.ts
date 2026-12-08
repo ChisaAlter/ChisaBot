@@ -38,6 +38,7 @@ import {
   reportCapacityState,
 } from "../conversations/capacity";
 import type { Database } from "../db/client";
+import { ensureLocalAgentTasksTable } from "../db/ensure-runtime-tables";
 import { reasonWithoutStatement } from "../db/query-failure";
 import { toIsoString as iso } from "../lib/runtime-helpers";
 import type { LocalRunControl } from "../local-conversations";
@@ -146,64 +147,7 @@ export function createLocalAgentTaskStore(deps: LocalAgentTaskStoreDeps) {
   }
 
   async function ensureSchema() {
-    await sql.unsafe(`
-      CREATE TABLE IF NOT EXISTS chisabot_local_agent_tasks (
-        id text PRIMARY KEY,
-        owner_user_id text NOT NULL,
-        device_id text NOT NULL,
-        device_name text NOT NULL DEFAULT '',
-        agent_id text NOT NULL,
-        bot_name text,
-        thread_id text,
-        agent text NOT NULL,
-        title text NOT NULL,
-        task text NOT NULL,
-        profile text NOT NULL,
-        isolation text NOT NULL,
-        network boolean NOT NULL DEFAULT true,
-        cwd text,
-        status text NOT NULL,
-        step text,
-        transcript jsonb NOT NULL DEFAULT '[]'::jsonb,
-        line_count integer NOT NULL DEFAULT 0,
-        summary text,
-        diff jsonb,
-        error text,
-        llm_calls integer NOT NULL DEFAULT 0,
-        result_message_id text,
-        created_at timestamptz NOT NULL DEFAULT now(),
-        started_at timestamptz,
-        finished_at timestamptz,
-        updated_at timestamptz NOT NULL DEFAULT now()
-      );
-      CREATE INDEX IF NOT EXISTS chisabot_local_agent_tasks_thread ON chisabot_local_agent_tasks (thread_id, created_at);
-      CREATE INDEX IF NOT EXISTS chisabot_local_agent_tasks_device ON chisabot_local_agent_tasks (device_id, created_at);
-    `);
-    await sql.unsafe(`DO $$ BEGIN
-      IF NOT EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid='chisabot_local_agent_tasks'::regclass AND attname='capacity_active' AND NOT attisdropped) THEN
-        ALTER TABLE chisabot_local_agent_tasks ADD COLUMN capacity_active boolean NOT NULL DEFAULT false;
-        UPDATE chisabot_local_agent_tasks SET capacity_active=true WHERE status IN ('starting','running');
-      END IF;
-    END $$`);
-    await sql.unsafe(`
-      ALTER TABLE chisabot_local_agent_tasks ADD COLUMN IF NOT EXISTS instance_id text;
-      ALTER TABLE chisabot_local_agent_tasks ADD COLUMN IF NOT EXISTS instance_name text;
-      ALTER TABLE chisabot_local_agent_tasks ADD COLUMN IF NOT EXISTS environment_id text;
-      ALTER TABLE chisabot_local_agent_tasks ADD COLUMN IF NOT EXISTS parent_task_id text;
-      ALTER TABLE chisabot_local_agent_tasks ADD COLUMN IF NOT EXISTS depth integer NOT NULL DEFAULT 0;
-      ALTER TABLE chisabot_local_agent_tasks ADD COLUMN IF NOT EXISTS invocation_mode text;
-      ALTER TABLE chisabot_local_agent_tasks ADD COLUMN IF NOT EXISTS session_id text;
-      ALTER TABLE chisabot_local_agent_tasks ADD COLUMN IF NOT EXISTS turn_count integer NOT NULL DEFAULT 1;
-      ALTER TABLE chisabot_local_agent_tasks ADD COLUMN IF NOT EXISTS pending_input jsonb;
-      ALTER TABLE chisabot_local_agent_tasks ADD COLUMN IF NOT EXISTS execution_role text NOT NULL DEFAULT 'subagent';
-      ALTER TABLE chisabot_local_agent_tasks ADD COLUMN IF NOT EXISTS parent_run_id text;
-      ALTER TABLE chisabot_local_agent_tasks ADD COLUMN IF NOT EXISTS core_attempt integer;
-      ALTER TABLE chisabot_local_agent_tasks ADD COLUMN IF NOT EXISTS ancestor_targets jsonb NOT NULL DEFAULT '[]'::jsonb;
-      ALTER TABLE chisabot_local_agent_tasks ADD COLUMN IF NOT EXISTS pending_input_request_id text;
-      ALTER TABLE chisabot_local_agent_tasks ADD COLUMN IF NOT EXISTS strict_resume boolean NOT NULL DEFAULT false;
-      ALTER TABLE chisabot_local_agent_tasks ADD COLUMN IF NOT EXISTS effective_max_depth integer;
-      ALTER TABLE chisabot_local_agent_tasks ADD COLUMN IF NOT EXISTS dispatch_intent jsonb;
-    `);
+    await ensureLocalAgentTasksTable(sql);
   }
 
   /**
