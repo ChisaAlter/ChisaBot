@@ -7,13 +7,16 @@ const fs = require("node:fs");
 const fsp = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
-const { inspectHomeAuth, expandHome } = require("./shadow-home");
 const {
-  probeAcpAgent,
-  sanitizeAntigravityEnv,
-  killTree,
-  spawnCommand,
-} = require("./acp-client");
+  stripWrappingQuotes,
+  getOwnEnvCaseInsensitive,
+  getEnvValue,
+  getHomeDir,
+  expandHomeWithEnv,
+} = require("../lib/env-utils");
+const { killTree, spawnCommand } = require("../lib/process-utils");
+const { inspectHomeAuth, expandHome } = require("./shadow-home");
+const { probeAcpAgent, sanitizeAntigravityEnv } = require("./acp-client");
 const {
   readManagedAntigravityBinary,
   resolveAntigravityToolsDir,
@@ -43,62 +46,6 @@ const AGENT_BINARIES = {
   gemini: ["gemini"],
   aider: ["aider"],
 };
-
-function stripWrappingQuotes(value) {
-  if (typeof value !== "string") return "";
-  let text = value.trim();
-  if (text.length >= 2 && text.startsWith('"') && text.endsWith('"')) {
-    text = text.slice(1, -1).trim();
-  }
-  return text;
-}
-
-function getOwnEnvCaseInsensitive(envObj, key) {
-  if (!envObj || typeof envObj !== "object") return undefined;
-  if (process.platform !== "win32") {
-    return Object.hasOwn(envObj, key) ? envObj[key] : undefined;
-  }
-  const lower = key.toLowerCase();
-  let matched;
-  let found = false;
-  for (const k of Object.keys(envObj)) {
-    if (k.toLowerCase() === lower && envObj[k] !== undefined) {
-      matched = envObj[k];
-      found = true;
-    }
-  }
-  return found ? matched : undefined;
-}
-
-function getEnvValue(customEnv, key) {
-  const fromCustom = getOwnEnvCaseInsensitive(customEnv, key);
-  if (fromCustom !== undefined) return String(fromCustom);
-  const fromProcess = process.env[key];
-  return fromProcess !== undefined ? String(fromProcess) : undefined;
-}
-
-function getHomeDir(customEnv) {
-  const win = process.platform === "win32";
-  const customHome = win
-    ? getOwnEnvCaseInsensitive(customEnv, "USERPROFILE") ||
-      getOwnEnvCaseInsensitive(customEnv, "HOME")
-    : getOwnEnvCaseInsensitive(customEnv, "HOME");
-  if (customHome && String(customHome).trim()) {
-    return stripWrappingQuotes(String(customHome));
-  }
-  return os.homedir();
-}
-
-function expandHomeWithEnv(rawPath, customEnv) {
-  const trimmed = stripWrappingQuotes(rawPath);
-  if (!trimmed) return null;
-  const home = getHomeDir(customEnv);
-  if (trimmed === "~") return home;
-  if (trimmed.startsWith("~/") || trimmed.startsWith("~\\")) {
-    return path.resolve(home, trimmed.slice(2));
-  }
-  return path.resolve(trimmed);
-}
 
 /** 跑一个命令拿输出（Windows .cmd/.bat 经安全启动封装，超时杀整棵进程树并及时返回）。 */
 function capture(file, args, { timeoutMs = 6000, env, cwd } = {}) {

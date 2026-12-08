@@ -33,7 +33,7 @@ const {
   pathApi,
   statsMatch,
 } = require("../safe-fs");
-const { killTree } = require("../agent-runtime/acp-client");
+const { killTree } = require("../lib/process-utils");
 const { which } = require("../agent-runtime/detect");
 const { encodePowerShell } = require("./win-ps-helper");
 

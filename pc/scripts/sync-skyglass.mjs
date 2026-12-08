@@ -17,7 +17,9 @@ const app = path.resolve(here, "../../app/src");
 const out = path.resolve(here, "../src/ui");
 const tokensPath = path.join(app, "styles/tokens.css");
 const stylesPath = path.join(app, "styles.css");
-const hasModularTokens = fs.existsSync(tokensPath);
+if (!fs.existsSync(tokensPath)) {
+  throw new Error(`找不到模块化令牌源文件：${tokensPath}`);
+}
 const css = fs.readFileSync(stylesPath, "utf8");
 
 function block(source, startMarker, from = 0) {
@@ -32,57 +34,26 @@ function block(source, startMarker, from = 0) {
   throw new Error(`${startMarker} 没有闭合`);
 }
 
-if (hasModularTokens) {
-  const tokensCss = fs.readFileSync(tokensPath, "utf8");
-  const canvasPath = path.join(app, "styles/canvas.css");
-  const canvasCss = fs.existsSync(canvasPath)
-    ? fs.readFileSync(canvasPath, "utf8")
-    : "";
-  const legacyRoot = block(css, ":root {");
-  const legacyDark = block(css, ".dark {");
-  fs.writeFileSync(
-    path.join(out, "skyglass-tokens.css"),
-    [
-      "/* 由 pc/scripts/sync-skyglass.mjs 从 app/src/styles/tokens.css 生成，请勿手改。 */",
-      tokensCss.trim(),
-      canvasCss.trim(),
-      legacyRoot?.text ?? "",
-      legacyDark?.text ?? "",
-      "",
-    ]
-      .filter(Boolean)
-      .join("\n\n"),
-  );
-} else {
-  const tokenStart = css.indexOf("Skyglass design tokens");
-  const root = block(css, ":root {", tokenStart);
-  const dark = root ? block(css, ".dark {", root.end) : null;
-  const properties = css.match(/^@property --sky-[^\n]+$/gm) ?? [];
-  const bodyStart = dark ? css.indexOf("\nbody {", dark.end) : -1;
-  const body = bodyStart >= 0 ? block(css, "body {", bodyStart) : null;
-  const darkBody = body ? block(css, ".dark body {", body.end) : null;
-  const stars = darkBody ? block(css, "body::before {", darkBody.end) : null;
-  const lightRoot = block(css, ":root {");
-  const baseDark = block(css, ".dark {");
-
-  fs.writeFileSync(
-    path.join(out, "skyglass-tokens.css"),
-    [
-      "/* 由 pc/scripts/sync-skyglass.mjs 从 app/src/styles.css 生成，请勿手改。 */",
-      lightRoot?.text ?? "",
-      baseDark?.text ?? "",
-      root?.text ?? "",
-      dark?.text ?? "",
-      ...properties,
-      body?.text ?? "",
-      darkBody?.text ?? "",
-      stars?.text ?? "",
-      "",
-    ]
-      .filter(Boolean)
-      .join("\n\n"),
-  );
-}
+const tokensCss = fs.readFileSync(tokensPath, "utf8");
+const canvasPath = path.join(app, "styles/canvas.css");
+const canvasCss = fs.existsSync(canvasPath)
+  ? fs.readFileSync(canvasPath, "utf8")
+  : "";
+const legacyRoot = block(css, ":root {");
+const legacyDark = block(css, ".dark {");
+fs.writeFileSync(
+  path.join(out, "skyglass-tokens.css"),
+  [
+    "/* 由 pc/scripts/sync-skyglass.mjs 从 app/src/styles/tokens.css 生成，请勿手改。 */",
+    tokensCss.trim(),
+    canvasCss.trim(),
+    legacyRoot?.text ?? "",
+    legacyDark?.text ?? "",
+    "",
+  ]
+    .filter(Boolean)
+    .join("\n\n"),
+);
 
 const ts = fs.readFileSync(path.join(app, "lib/sky.ts"), "utf8");
 const fnStart = ts.indexOf("export function computeSky");

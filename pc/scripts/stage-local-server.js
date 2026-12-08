@@ -2,20 +2,57 @@
 "use strict";
 /**
  * 将本地内置服务端（server/src/desktop-entry.ts）与 PGlite WASM 运行时、Drizzle 迁移、
- * 默认中文租户包及 VPS 引导脚本暂存到 pc/build-stage/local-server/，供 electron-builder
- * 通过 extraResources 打进安装包 resources/local-server/；
- * 并提供 --verify-dir <dir> 校验暂存或打包资源目录的完整性。
+ * 默认中文租户包及 VPS 引导脚本暂存到 pc/build-stage/local-server/ 的平铺非重叠目录中：
+ *   - core/        → extraResources 映射到 resources/local-server/（不含任何 node_modules）
+ *   - server-deps/ → extraResources 映射到 resources/local-server/node_modules/
+ *   - dsh-deps/    → extraResources 映射到 resources/local-server/runtime/dsh/node_modules/
+ *
+ * 三个源目录物理零重叠、零嵌套 node_modules，彻底消除 electron-builder 根级 node_modules 过滤
+ * 与 Windows 并发复制 EBUSY 根因；同时 --verify-dir 同时支持校验平铺暂存目录与已打包目录。
  */
 const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { buildWinCmdInvocation } = require("../src/lib/process-utils");
 
 const PC_ROOT = path.resolve(__dirname, "..");
 const REPO_ROOT = path.resolve(PC_ROOT, "..");
 const DEFAULT_ENTRY = path.join(REPO_ROOT, "server", "src", "desktop-entry.ts");
 const DEFAULT_TARGET = path.join(PC_ROOT, "build-stage", "local-server");
 const META_NAME = "chisabot-local-server-meta.json";
+const STAGE_CORE_DIR = "core";
+const STAGE_SERVER_DEPS_DIR = "server-deps";
+const STAGE_DSH_DEPS_DIR = "dsh-deps";
+
+/** 构造平铺暂存布局路径（core / server-deps / dsh-deps 三者物理零重叠）。 */
+function getStagedLayout(stageRoot) {
+  const coreDir = path.join(stageRoot, STAGE_CORE_DIR);
+  const dshCoreDir = path.join(coreDir, "runtime", "dsh");
+  return {
+    layout: "staged-flat",
+    coreDir,
+    serverDepsDir: path.join(stageRoot, STAGE_SERVER_DEPS_DIR),
+    dshCoreDir,
+    dshDepsDir: path.join(stageRoot, STAGE_DSH_DEPS_DIR),
+  };
+}
+
+/** 自动识别目标目录是平铺暂存布局（build-stage/local-server）还是打包后运行时布局（resources/local-server）。 */
+function resolveInspectLayout(rootDir) {
+  const coreEntry = path.join(rootDir, STAGE_CORE_DIR, "server.mjs");
+  const coreMeta = path.join(rootDir, STAGE_CORE_DIR, META_NAME);
+  if (fs.existsSync(coreEntry) || fs.existsSync(coreMeta)) {
+    return getStagedLayout(rootDir);
+  }
+  return {
+    layout: "packaged",
+    coreDir: rootDir,
+    serverDepsDir: path.join(rootDir, "node_modules"),
+    dshCoreDir: path.join(rootDir, "runtime", "dsh"),
+    dshDepsDir: path.join(rootDir, "runtime", "dsh", "node_modules"),
+  };
+}
 
 const EXTERNAL_PACKAGES = [
   "@electric-sql/pglite",
@@ -128,14 +165,16 @@ function inspectDshRuntimeSource(resolvedRepo) {
   };
 }
 
-function stageDshRuntimeTree(source, destRoot) {
-  const destDsh = path.join(destRoot, "runtime", "dsh");
-  fs.mkdirSync(destDsh, { recursive: true });
-  copyTree(source.dshSrc, path.join(destDsh, "src"), {
+function stageDshRuntimeTree(source, layout) {
+  fs.mkdirSync(layout.dshCoreDir, { recursive: true });
+  copyTree(source.dshSrc, path.join(layout.dshCoreDir, "src"), {
     skip: (name) => name === ".git" || shouldSkipDistFile(name),
   });
-  fs.copyFileSync(source.dshPkgPath, path.join(destDsh, "package.json"));
-  copyTree(source.dshNodeModules, path.join(destDsh, "node_modules"), {
+  fs.copyFileSync(
+    source.dshPkgPath,
+    path.join(layout.dshCoreDir, "package.json"),
+  );
+  copyTree(source.dshNodeModules, layout.dshDepsDir, {
     skip: (name, currentDir) => {
       if (
         name === ".bin" ||
@@ -360,47 +399,6 @@ function resolveBunCommand({
   return { file: "bun.exe", useCmdShim: false };
 }
 
-const WIN_CMD_META_RE = /([()\][%!^"`<>&|;, *?])/g;
-const WIN_ARG_META_RE = /([()!%^&<>"|])/g;
-const WIN_SAFE_ARG_RE = /^[A-Za-z0-9._:+/@\\-]+$/;
-
-function escapeWinCmdCommand(filePath) {
-  return String(filePath ?? "")
-    .replace(/[\r\n]+/g, " ")
-    .replace(WIN_CMD_META_RE, "^$1");
-}
-
-function quoteWinCmdToken(value) {
-  const text = String(value ?? "").replace(/[\r\n]+/g, " ");
-  if (text.length > 0 && WIN_SAFE_ARG_RE.test(text)) {
-    return text;
-  }
-  let escaped = text.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\*)$/, "$1$1");
-  escaped = `"${escaped}"`;
-  escaped = escaped.replace(WIN_ARG_META_RE, "^$1");
-  escaped = escaped.replace(WIN_ARG_META_RE, "^$1");
-  return escaped;
-}
-
-/**
- * Windows `.cmd` / `.bat` shim 安全调用构造（复用 acp-client 的 cmd /d /s /c + 外层引号 + windowsVerbatimArguments 规则），
- * 解决 shim 路径与工作树路径同时含空格时 `cmd /c` 剥离首尾引号导致路径截断的问题。
- */
-function buildWinCmdInvocation(file, args = [], env = process.env) {
-  const comspec = env.ComSpec || env.COMSPEC || "cmd.exe";
-  const argList = Array.isArray(args) ? args.map(String) : [];
-  const cmdTokens = [
-    escapeWinCmdCommand(file),
-    ...argList.map(quoteWinCmdToken),
-  ];
-  const commandLine = `"${cmdTokens.join(" ")}"`;
-  return {
-    file: comspec,
-    args: ["/d", "/s", "/c", commandLine],
-    windowsVerbatimArguments: true,
-  };
-}
-
 function defaultBuildServerBundle({ entryPath, outfile, cwd }) {
   const bunCmd = resolveBunCommand();
   const args = [
@@ -479,9 +477,11 @@ function stageLocalServer({
   }
 
   fs.rmSync(destRoot, { recursive: true, force: true });
-  fs.mkdirSync(destRoot, { recursive: true });
+  const layout = getStagedLayout(destRoot);
+  fs.mkdirSync(layout.coreDir, { recursive: true });
+  fs.mkdirSync(layout.serverDepsDir, { recursive: true });
 
-  const outfile = path.join(destRoot, "server.mjs");
+  const outfile = path.join(layout.coreDir, "server.mjs");
   buildImpl({
     entryPath: resolvedEntry,
     outfile,
@@ -492,7 +492,7 @@ function stageLocalServer({
     throw new Error(`服务端打包未产出有效的 server.mjs：${outfile}`);
   }
 
-  const destNodeModules = path.join(destRoot, "node_modules");
+  const destNodeModules = layout.serverDepsDir;
   const visited = new Set();
   const pgliteVersion = copyNodePackageTree(
     "@electric-sql/pglite",
@@ -520,19 +520,19 @@ function stageLocalServer({
     throw new Error("未在 node_modules 中找到 css-tree。");
   }
 
-  copyTree(drizzleSrc, path.join(destRoot, "drizzle"));
-  copyTree(tenantSrc, path.join(destRoot, "examples", "zh-CN"));
-  fs.mkdirSync(path.join(destRoot, "deploy"), { recursive: true });
+  copyTree(drizzleSrc, path.join(layout.coreDir, "drizzle"));
+  copyTree(tenantSrc, path.join(layout.coreDir, "examples", "zh-CN"));
+  fs.mkdirSync(path.join(layout.coreDir, "deploy"), { recursive: true });
   fs.copyFileSync(
     bootstrapSrc,
-    path.join(destRoot, "deploy", "vps-bootstrap.sh"),
+    path.join(layout.coreDir, "deploy", "vps-bootstrap.sh"),
   );
   const dshRuntimeMeta = dshSource
-    ? stageDshRuntimeTree(dshSource, destRoot)
+    ? stageDshRuntimeTree(dshSource, layout)
     : null;
 
   const migrationCount = fs
-    .readdirSync(path.join(destRoot, "drizzle"))
+    .readdirSync(path.join(layout.coreDir, "drizzle"))
     .filter((f) => f.endsWith(".sql")).length;
 
   const meta = {
@@ -547,7 +547,7 @@ function stageLocalServer({
     ...(dshRuntimeMeta ? { dshRuntime: dshRuntimeMeta } : {}),
   };
   fs.writeFileSync(
-    path.join(destRoot, META_NAME),
+    path.join(layout.coreDir, META_NAME),
     `${JSON.stringify(meta, null, 2)}\n`,
     "utf8",
   );
@@ -618,18 +618,18 @@ function stageDshRuntimeOnly({
   if (path.basename(destRoot) !== "local-server") {
     throw new Error(`拒绝修改非 local-server 目录：${destRoot}`);
   }
-  const serverEntry = path.join(destRoot, "server.mjs");
+  const layout = getStagedLayout(destRoot);
+  const serverEntry = path.join(layout.coreDir, "server.mjs");
   if (!fs.existsSync(serverEntry)) {
     throw new Error(`目标目录缺少 server.mjs，请先完成基础暂存：${destRoot}`);
   }
   const dshSource = inspectDshRuntimeSource(resolvedRepo);
-  const destDsh = path.join(destRoot, "runtime", "dsh");
-  const destNodeModules = path.join(destDsh, "node_modules");
+  const destNodeModules = layout.dshDepsDir;
 
   if (mergeNativeOnly) {
     if (!fs.existsSync(destNodeModules)) {
       throw new Error(
-        `合并目标原生依赖前缺少 runtime/dsh/node_modules：${destNodeModules}`,
+        `合并目标原生依赖前缺少 DSH 依赖目录：${destNodeModules}`,
       );
     }
     const nativeDeps = collectRequiredNativeOptionalDeps(
@@ -651,8 +651,9 @@ function stageDshRuntimeOnly({
       });
     }
   } else {
-    fs.rmSync(destDsh, { recursive: true, force: true });
-    stageDshRuntimeTree(dshSource, destRoot);
+    fs.rmSync(layout.dshCoreDir, { recursive: true, force: true });
+    fs.rmSync(layout.dshDepsDir, { recursive: true, force: true });
+    stageDshRuntimeTree(dshSource, layout);
   }
 
   const verified = verifyLocalServerDir(destRoot, {
@@ -661,7 +662,7 @@ function stageDshRuntimeOnly({
     targetArch,
   });
 
-  const metaPath = path.join(destRoot, META_NAME);
+  const metaPath = path.join(layout.coreDir, META_NAME);
   if (fs.existsSync(metaPath)) {
     const meta = JSON.parse(fs.readFileSync(metaPath, "utf8"));
     const prevTargets = Array.isArray(meta?.dshRuntime?.targets)
@@ -685,7 +686,7 @@ function stageDshRuntimeOnly({
   return verified;
 }
 
-/** 校验暂存目录或已打包 resources/local-server 目录的完整性。 */
+/** 校验暂存目录（平铺布局）或已打包 resources/local-server 目录的完整性。 */
 function verifyLocalServerDir(
   dirPath,
   {
@@ -698,11 +699,14 @@ function verifyLocalServerDir(
   if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) {
     throw new Error(`local-server 目录不存在：${root}`);
   }
-  const serverEntry = path.join(root, "server.mjs");
+  const resolved = resolveInspectLayout(root);
+  const { coreDir, serverDepsDir, dshCoreDir, dshDepsDir } = resolved;
+
+  const serverEntry = path.join(coreDir, "server.mjs");
   if (!fs.existsSync(serverEntry) || fs.statSync(serverEntry).size === 0) {
     throw new Error(`缺少有效的 server.mjs：${serverEntry}`);
   }
-  const metaPath = path.join(root, META_NAME);
+  const metaPath = path.join(coreDir, META_NAME);
   if (!fs.existsSync(metaPath)) {
     throw new Error(`缺少元数据文件 ${META_NAME}：${metaPath}`);
   }
@@ -711,13 +715,19 @@ function verifyLocalServerDir(
     throw new Error(`${META_NAME} 缺少 version 字段。`);
   }
 
-  const pgliteDist = path.join(
-    root,
-    "node_modules",
-    "@electric-sql",
-    "pglite",
-    "dist",
-  );
+  // 平铺暂存布局下 core/ 绝不允许出现任何嵌套 node_modules（守住 Windows EBUSY 零复发）。
+  if (resolved.layout === "staged-flat") {
+    for (const forbidden of [
+      path.join(coreDir, "node_modules"),
+      path.join(dshCoreDir, "node_modules"),
+    ]) {
+      if (fs.existsSync(forbidden)) {
+        throw new Error(`平铺暂存目录 core/ 中禁止嵌套 node_modules：${forbidden}`);
+      }
+    }
+  }
+
+  const pgliteDist = path.join(serverDepsDir, "@electric-sql", "pglite", "dist");
   const hasNewPglite =
     fs.existsSync(path.join(pgliteDist, "pglite.wasm")) &&
     fs.existsSync(path.join(pgliteDist, "pglite.data"));
@@ -733,8 +743,7 @@ function verifyLocalServerDir(
   const hasVectorExt =
     fs.existsSync(
       path.join(
-        root,
-        "node_modules",
+        serverDepsDir,
         "@electric-sql",
         "pglite-pgvector",
         "dist",
@@ -745,7 +754,7 @@ function verifyLocalServerDir(
     throw new Error(`缺少 pgvector 扩展包 vector.tar.gz：${root}`);
   }
 
-  const cssTreeDir = path.join(root, "node_modules", "css-tree");
+  const cssTreeDir = path.join(serverDepsDir, "css-tree");
   if (
     !fs.existsSync(path.join(cssTreeDir, "package.json")) ||
     !fs.existsSync(path.join(cssTreeDir, "data", "patch.json"))
@@ -754,28 +763,23 @@ function verifyLocalServerDir(
       `缺少 css-tree 外部运行时及其 data/patch.json：${cssTreeDir}`,
     );
   }
-  const mdnDataPkg = path.join(
-    root,
-    "node_modules",
-    "mdn-data",
-    "package.json",
-  );
+  const mdnDataPkg = path.join(serverDepsDir, "mdn-data", "package.json");
   if (!fs.existsSync(mdnDataPkg)) {
     throw new Error(`缺少 css-tree 依赖 mdn-data：${mdnDataPkg}`);
   }
 
-  const journalPath = path.join(root, "drizzle", "meta", "_journal.json");
+  const journalPath = path.join(coreDir, "drizzle", "meta", "_journal.json");
   if (!fs.existsSync(journalPath)) {
     throw new Error(`缺少 Drizzle 迁移清单：${journalPath}`);
   }
   const sqlFiles = fs
-    .readdirSync(path.join(root, "drizzle"))
+    .readdirSync(path.join(coreDir, "drizzle"))
     .filter((f) => f.endsWith(".sql"));
   if (sqlFiles.length === 0) {
-    throw new Error(`drizzle 目录不含任何 .sql 迁移文件：${root}`);
+    throw new Error(`drizzle 目录不含任何 .sql 迁移文件：${coreDir}`);
   }
 
-  const tenantDir = path.join(root, "examples", "zh-CN");
+  const tenantDir = path.join(coreDir, "examples", "zh-CN");
   if (
     !fs.existsSync(tenantDir) ||
     !fs.readdirSync(tenantDir).some((f) => f.endsWith(".yaml"))
@@ -783,7 +787,7 @@ function verifyLocalServerDir(
     throw new Error(`缺少默认中文租户包 examples/zh-CN：${tenantDir}`);
   }
 
-  const bootstrapPath = path.join(root, "deploy", "vps-bootstrap.sh");
+  const bootstrapPath = path.join(coreDir, "deploy", "vps-bootstrap.sh");
   if (!fs.existsSync(bootstrapPath) || fs.statSync(bootstrapPath).size === 0) {
     throw new Error(`缺少 deploy/vps-bootstrap.sh：${bootstrapPath}`);
   }
@@ -791,10 +795,8 @@ function verifyLocalServerDir(
   let hasDshRuntime = false;
   let dshVersion = "";
   if (requireDshRuntime || meta?.dshRuntime) {
-    const dshRoot = path.join(root, "runtime", "dsh");
-    const dshStart = path.join(dshRoot, "src", "start.mjs");
-    const dshPkgPath = path.join(dshRoot, "package.json");
-    const dshNodeModules = path.join(dshRoot, "node_modules");
+    const dshStart = path.join(dshCoreDir, "src", "start.mjs");
+    const dshPkgPath = path.join(dshCoreDir, "package.json");
     if (!fs.existsSync(dshStart) || fs.statSync(dshStart).size === 0) {
       throw new Error(
         `缺少 DSH 运行时入口 runtime/dsh/src/start.mjs：${dshStart}`,
@@ -804,17 +806,15 @@ function verifyLocalServerDir(
       throw new Error(`缺少 DSH 运行时 package.json：${dshPkgPath}`);
     }
     if (
-      !fs.existsSync(dshNodeModules) ||
-      !fs.statSync(dshNodeModules).isDirectory()
+      !fs.existsSync(dshDepsDir) ||
+      !fs.statSync(dshDepsDir).isDirectory()
     ) {
-      throw new Error(
-        `缺少 DSH 运行时依赖目录 runtime/dsh/node_modules：${dshNodeModules}`,
-      );
+      throw new Error(`缺少 DSH 运行时依赖目录：${dshDepsDir}`);
     }
     const dshPkg = JSON.parse(fs.readFileSync(dshPkgPath, "utf8"));
     for (const depName of Object.keys(dshPkg.dependencies || {})) {
       const depPkg = path.join(
-        dshNodeModules,
+        dshDepsDir,
         ...depName.split("/"),
         "package.json",
       );
@@ -823,13 +823,13 @@ function verifyLocalServerDir(
       }
     }
     const requiredNativeDeps = collectRequiredNativeOptionalDeps(
-      dshNodeModules,
+      dshDepsDir,
       targetPlatform,
       targetArch,
     );
     for (const nativeDep of requiredNativeDeps) {
       const nativePkg = path.join(
-        dshNodeModules,
+        dshDepsDir,
         ...nativeDep.split("/"),
         "package.json",
       );
@@ -849,6 +849,7 @@ function verifyLocalServerDir(
 
   return {
     dir: root,
+    layout: resolved.layout,
     version: meta.version,
     migrationCount: sqlFiles.length,
     pgliteLayout: hasNewPglite ? "pglite-0.6" : "pglite-legacy",
@@ -918,10 +919,15 @@ if (require.main === module) {
 
 module.exports = {
   META_NAME,
+  STAGE_CORE_DIR,
+  STAGE_SERVER_DEPS_DIR,
+  STAGE_DSH_DEPS_DIR,
   EXTERNAL_PACKAGES,
   buildWinCmdInvocation,
   collectRequiredNativeOptionalDeps,
+  getStagedLayout,
   resolveBunCommand,
+  resolveInspectLayout,
   stageDshRuntimeOnly,
   stageLocalServer,
   verifyLocalServerDir,

@@ -3,4 +3,5 @@ dist/
 *.token
 src/sync/bin/
 src/web-bundle/
+src/shell-fingerprint.json
 build-stage/

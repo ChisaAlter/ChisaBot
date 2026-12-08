@@ -212,38 +212,15 @@ jobs:
         run: |
           npm --prefix ../runtime/dsh ci --omit=dev --no-audit --no-fund --os=win32 --cpu=x64
           node scripts/stage-local-server.js --stage-dsh-only --target build-stage/local-server --target-platform win32 --target-arch x64
-      - name: Build config
+      - name: Prepare release build config, update keys, and shell fingerprint
         env:
           FLAVOR: ${{ matrix.flavor }}
           REPO: ${{ github.repository }}
+          TAG: ${{ needs.config.outputs.tag }}
           SERVER_URL: ${{ inputs.server_url || vars.CHISABOT_SERVER_URL }}
           PC_FEED: ${{ inputs.update_feed || vars.CHISABOT_UPDATE_FEED }}
-        run: |
-          if [ "$FLAVOR" = custom ]; then server="$SERVER_URL"; feed="$PC_FEED"; else server=""; feed=""; fi
-          node -e 'const [s,f,r]=process.argv.slice(1);require("fs").writeFileSync("src/build-config.json",JSON.stringify({serverUrl:s,updateFeed:f,githubRepo:r},null,2)+"\n")' "$server" "$feed" "$REPO"
-          if [ -n "$feed" ]; then url="${feed%/}/"; else url="https://github.com/$REPO/releases/latest/download/"; fi
-          node -e 'const fs=require("fs"),p=JSON.parse(fs.readFileSync("package.json","utf8"));p.build.publish=[{provider:"generic",url:process.argv[1],channel:"latest"}];fs.writeFileSync("package.json",JSON.stringify(p,null,2)+"\n")' "$url"
-          cat src/build-config.json; echo "publish.url=$url"
-      - name: Update keys
-        # 客户端内置的更新公钥（src/update-keys.json，打进 asar）。通用版用仓库里的公钥表，发布时必须非空；
-        # 自建版按仓库变量 CHISABOT_UPDATE_PUBKEYS 生成（为空 = 这个自建版不验签，保持旧行为）。
-        env:
-          FLAVOR: ${{ matrix.flavor }}
-          TAG: ${{ needs.config.outputs.tag }}
           CHISABOT_UPDATE_PUBKEYS: ${{ vars.CHISABOT_UPDATE_PUBKEYS }}
-        run: |
-          if [ "$FLAVOR" = custom ]; then
-            node scripts/sign-update.js --keys-from-env
-          elif [ -n "$TAG" ]; then
-            node scripts/sign-update.js --require-keys
-          else
-            node scripts/sign-update.js --require-keys || echo "::warning::src/update-keys.json 没有公钥：这个构建不验签（只构建不发布）"
-          fi
-          cat src/update-keys.json
-      - name: Shell fingerprint
-        # 外壳指纹（图标 / 安装脚本 / Electron 版本…）打进 asar；客户端拿它和 latest.yml 的 chisabotShell 比，
-        # 不同就走「重新安装」而不是 --updated 覆盖更新（docs/online-update.md §2.1）。
-        run: node scripts/shell-fingerprint.js --write
+        run: node scripts/prepare-release-build.js --configure
       - name: electron-builder
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
@@ -252,20 +229,12 @@ jobs:
         run: node scripts/stage-web-bundle.js --verify-asar dist/win-unpacked/resources/app.asar
       - name: Verify bundled local server in resources
         run: node scripts/stage-local-server.js --verify-dir dist/win-unpacked/resources/local-server --target-platform win32 --target-arch x64
-      - name: Stamp latest.yml
-        run: node scripts/shell-fingerprint.js --stamp dist/latest.yml
-      - name: Check latest.yml sha512
+      - name: Stamp and verify latest.yml
         env:
           FLAVOR: ${{ matrix.flavor }}
         run: |
-          cat dist/latest.yml
-          exe=$(ls dist/*-setup.exe)
-          want=$(sed -n 's/^sha512: //p' dist/latest.yml)
-          got=$(node -e 'const c=require("crypto"),fs=require("fs");process.stdout.write(c.createHash("sha512").update(fs.readFileSync(process.argv[1])).digest("base64"))' "$exe")
-          [ "$want" = "$got" ] || { echo "::error::latest.yml sha512 与安装包不符"; exit 1; }
-          printf '%s\n' "$FLAVOR" > dist/flavor.txt
+          node scripts/prepare-release-build.js --finalize-manifest --manifest dist/latest.yml --dist-dir dist
           ls -la dist
-          cp src/update-keys.json dist/update-keys.json
       # 这里还没签名：签名在 pc-sign（Environment pc-release），私钥不进跑 electron-builder 的 job。
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

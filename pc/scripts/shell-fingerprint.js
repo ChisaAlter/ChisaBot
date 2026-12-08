@@ -9,8 +9,9 @@
  *
  * 这里把这些「外壳输入」算成一个短哈希：
  *   - build/icon.ico（exe 资源里的图标）、build/icons/*.ico（快捷方式图标）、build/installer.nsh（安装脚本）、assets/icon.png、assets/tray-*.png
- *   - package.json：main、productName、build（appId / win / nsis / asar / electronLanguages 等，publish 除外，
- *     CI 会按版本类型改写它）、devDependencies 里的 electron、electron-builder
+ *   - package.json：main、productName、build 外壳白名单（appId / asar / win / nsis / electronLanguages，
+ *     排除 publish / extraResources / files / directories / mac / dmg / mas 等非 Windows 外壳配置）、
+ *     devDependencies 里的 electron、electron-builder
  *   - NATIVE_DEPENDENCIES 里列出的原生依赖的版本（现在没有；加了带 .node 的依赖要写进来）
  * 新旧版本的哈希不同 = 这次更新要走「重新安装」（不带 --updated，重建快捷方式、刷新图标缓存）。
  *
@@ -18,6 +19,10 @@
  * src/ 下打包进客户端的代码与界面资源（不含 shell-fingerprint.json / build-config.json / update-keys.json，
  * 也不含纯版本号）。当远端版本更高但 chisabotShell 与 chisabotClient 均未变化时，说明本次发版只改了网页或
  * 服务器，桌面端无需下载安装包，直接走网页「有新版本，点此刷新」即可。
+ *
+ * 注意：src/shell-fingerprint.json 属于构建期生成产物（已在 pc/.gitignore 中忽略，不提交进 Git），
+ * 由打包脚本 / 发版流水线在 electron-builder 前执行 --write 现场写入，并在打包后通过 --stamp 写入 latest*.yml。
+ * 开发态未生成该文件时，运行时读路径安全兜底为空串。
  *
  * 用法：
  *   node scripts/shell-fingerprint.js            打印指纹 JSON
@@ -40,6 +45,15 @@ const NATIVE_DEPENDENCIES = [];
 function sha256(data) {
   return crypto.createHash("sha256").update(data).digest("hex");
 }
+
+/** 仅列入真正影响 Windows 安装外壳的配置键（剥离 extraResources / files / publish / mac 等非外壳项）。 */
+const SHELL_BUILD_KEYS = [
+  "appId",
+  "asar",
+  "win",
+  "nsis",
+  "electronLanguages",
+];
 
 /** 外壳输入：文件（相对 pc/）→ 内容哈希；配置项 → 规范化 JSON 的哈希。缺的文件记为 "missing"。 */
 function collectInputs(root = ROOT) {
@@ -64,14 +78,11 @@ function collectInputs(root = ROOT) {
     inputs[rel] = sha256(raw);
   }
   const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
-  const build = { ...(pkg.build || {}) };
-  delete build.publish;
-  // 外壳指纹决定 Windows 客户端要不要「重新安装」（重建快捷方式 / 刷新图标缓存）。macOS 的打包配置和
-  // icon.icns 不影响 Windows 外壳——mac 更新本来就把整个 .app 换掉，指纹对它没有意义：排除，
-  // 避免给 mac 加配置时逼所有现存 Windows 客户端白做一次完整安装。
-  delete build.mac;
-  delete build.dmg;
-  delete build.mas;
+  const rawBuild = pkg.build || {};
+  const build = {};
+  for (const key of SHELL_BUILD_KEYS) {
+    if (rawBuild[key] !== undefined) build[key] = rawBuild[key];
+  }
   const dev = pkg.devDependencies || {};
   const deps = pkg.dependencies || {};
   const shellConfig = {
@@ -223,4 +234,4 @@ function main(argv) {
 
 if (require.main === module) process.exitCode = main(process.argv.slice(2));
 
-module.exports = { compute, collectInputs, collectClientInputs, canonical, stampYaml, readCommitted, NATIVE_DEPENDENCIES, SCHEMA };
+module.exports = { compute, collectInputs, collectClientInputs, canonical, stampYaml, readCommitted, NATIVE_DEPENDENCIES, SHELL_BUILD_KEYS, SCHEMA };

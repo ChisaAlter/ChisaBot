@@ -18,22 +18,27 @@
 const fs = require("node:fs");
 const path = require("node:path");
 
-function loadFingerprint(file = path.join(__dirname, "shell-fingerprint.json")) {
+function loadFingerprints(file = path.join(__dirname, "shell-fingerprint.json")) {
   try {
     const data = JSON.parse(fs.readFileSync(file, "utf8"));
-    return typeof data.hash === "string" && data.hash ? data.hash : "";
+    return {
+      shellHash: typeof data?.hash === "string" && data.hash ? data.hash : "",
+      clientHash:
+        typeof data?.clientHash === "string" && data.clientHash
+          ? data.clientHash
+          : "",
+    };
   } catch {
-    return "";
+    return { shellHash: "", clientHash: "" };
   }
 }
 
+function loadFingerprint(file = path.join(__dirname, "shell-fingerprint.json")) {
+  return loadFingerprints(file).shellHash;
+}
+
 function loadClientFingerprint(file = path.join(__dirname, "shell-fingerprint.json")) {
-  try {
-    const data = JSON.parse(fs.readFileSync(file, "utf8"));
-    return typeof data.clientHash === "string" && data.clientHash ? data.clientHash : "";
-  } catch {
-    return "";
-  }
+  return loadFingerprints(file).clientHash;
 }
 
 /** resources\icons 里按内容哈希命名的图标（打包时 build/icons → resources/icons）；没有就返回 ""。 */
@@ -183,4 +188,4 @@ function refreshShell({ shell, exists = fs.existsSync, execPath, icon = "", appU
   return { updated, cacheRefreshed };
 }
 
-module.exports = { loadFingerprint, loadClientFingerprint, shortcutCandidates, scanShortcuts, findIcon, staleShortcuts, needsShellRefresh, refreshShell, samePath, pointsAtUs };
+module.exports = { loadFingerprints, loadFingerprint, loadClientFingerprint, shortcutCandidates, scanShortcuts, findIcon, staleShortcuts, needsShellRefresh, refreshShell, samePath, pointsAtUs };
