@@ -23,7 +23,6 @@
     "lint": "bunx biome lint --error-on-warnings .",
     "typecheck": "bun run --cwd server typecheck && bun run --cwd agent-computer typecheck && bun run --cwd app typecheck",
     "check": "bun run typecheck && bun run lint",
-    "diagram": "bun scripts/architecture-diagram.ts",
     "composio:smoke": "bun scripts/composio-smoke.ts"
   },
   "devDependencies": {

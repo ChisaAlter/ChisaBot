@@ -2,9 +2,10 @@
 
 ## Commands & Runtime Traps
 
-- Fast gate: `bun run check` (typecheck + 0-warning Biome lint + architecture/data-access/layout/formal guards).
-- Tests: `bun run test:server`, `bun run test:app` (isolated runner — do not substitute bare `bun test app/tests`), `bun run test:formal`. Avoid `bun run test` / `test:ci` locally (20+ min).
-- DB integration tests require `TEST_DATABASE_URL` (pgvector) migrated via `DATABASE_URL=<url> bun server/scripts/migrate.ts`.
+- Fast gate: `bun run check` (`typecheck` + 0-warning Biome lint).
+- App build: `bun run --filter app build` (runs `generate:app-config` + Vite build).
+- Test suite status: legacy tests and patch guards have been purged and will be rebuilt after the architecture cleanup (do not recreate regex source-scanning patch guards).
+- DB migrations: `DATABASE_URL=<url> bun server/scripts/migrate.ts` (PostgreSQL + pgvector).
 - Bun timer trap: if `AbortSignal.timeout` is the only active timer in a test, it hangs; attach a fallback `setTimeout`.
 - Bun#9882: `node:http` `upgrade` sockets are dead in tests; build WS/Upgrade test servers with `node:net`.
 
