@@ -14,6 +14,7 @@ import type {
 export const memoryNoteKeys = {
   all: ["memory-notes"] as const,
   list: ["memory-notes", "list"] as const,
+  tidyLast: ["memory-notes", "tidy-last"] as const,
 };
 
 export type MemoryNotesPayload = {
@@ -116,6 +117,14 @@ export async function previewMemoryTidy(): Promise<{
     preview: MemoryTidyPreview;
     last: MemoryTidyLast | null;
   };
+}
+
+export function memoryTidyLastQueryOptions() {
+  return queryOptions({
+    queryKey: memoryNoteKeys.tidyLast,
+    queryFn: async () => (await previewMemoryTidy()).last,
+    staleTime: 0,
+  });
 }
 
 /** 确认后按预览的 token 整理；记忆在这期间变了服务器回 409，要重新预览。 */

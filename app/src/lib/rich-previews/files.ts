@@ -1,4 +1,10 @@
+import { queryOptions } from "@tanstack/react-query";
 import { tryClient } from "@/lib/client";
+
+export const richPreviewFileKeys = {
+  size: (url: string) => ["file-size", url] as const,
+  textPreview: (url: string) => ["file-text-preview", url] as const,
+};
 
 export const DOCX_MIME =
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
@@ -34,6 +40,24 @@ export async function readFileText(url: string): Promise<string> {
   const response = await tryClient(url, { timeoutMs: 0 });
   if (!response.ok) throw new Error(String(response.status));
   return response.text();
+}
+
+export function remoteFileSizeQueryOptions(url: string) {
+  return queryOptions({
+    queryKey: richPreviewFileKeys.size(url),
+    staleTime: Number.POSITIVE_INFINITY,
+    retry: false,
+    queryFn: () => remoteFileSize(url),
+  });
+}
+
+export function fileTextPreviewQueryOptions(url: string) {
+  return queryOptions({
+    queryKey: richPreviewFileKeys.textPreview(url),
+    staleTime: 5 * 60_000,
+    retry: false,
+    queryFn: () => readFileText(url),
+  });
 }
 
 /** 二进制预览统一流式下载：支持体积上限并在超限时主动取消响应体。 */

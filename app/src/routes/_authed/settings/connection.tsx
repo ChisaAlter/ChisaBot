@@ -63,11 +63,13 @@ import {
   type LocalMigrationProgressEvent,
   type LocalMigrationResult,
   type LocalMigrationSelection,
-  type LocalMigrationSummary,
   type PcBridge,
   type PcEnvironmentProfile,
   type PcLocalState,
   pcBridge,
+  pcBridgeKeys,
+  pcMigrationSummaryQueryOptions,
+  pcProfilesQueryOptions,
   usePcLocal,
 } from "@/lib/pc-bridge";
 
@@ -167,17 +169,8 @@ export function ConnectionSettingsPage() {
   const capabilities = useQuery(deploymentCapabilitiesQueryOptions());
 
   const profilesQuery = useQuery({
-    queryKey: ["pc", "profiles", pcLocal?.activeProfileId ?? ""],
+    ...pcProfilesQueryOptions(bridge, pcLocal?.activeProfileId ?? ""),
     enabled: Boolean(bridge?.listProfiles),
-    queryFn: async () => {
-      if (!bridge?.listProfiles) {
-        return {
-          activeProfileId: pcLocal?.activeProfileId ?? "",
-          profiles: [],
-        };
-      }
-      return bridge.listProfiles();
-    },
   });
 
   // 即使仍停留在本地模式（activeProfileId 未变），在 VPS 向导或启动器中新增/删除环境后也会广播 onChange，需同步刷新列表。
@@ -185,7 +178,9 @@ export function ConnectionSettingsPage() {
     bridge?.listProfiles ? objectConnectionKey(bridge) : false,
     () =>
       bridge?.onChange(() => {
-        void queryClient.invalidateQueries({ queryKey: ["pc", "profiles"] });
+        void queryClient.invalidateQueries({
+          queryKey: pcBridgeKeys.profilesAll(),
+        });
       }),
   );
 
@@ -727,15 +722,8 @@ function LocalMigrationDialog({
   const [result, setResult] = useState<LocalMigrationResult | null>(null);
 
   const summaryQuery = useQuery({
-    queryKey: ["pc", "migration-summary"],
+    ...pcMigrationSummaryQueryOptions(bridge),
     enabled: open && Boolean(bridge.migrationSummary),
-    staleTime: 0,
-    queryFn: async (): Promise<LocalMigrationSummary> => {
-      if (!bridge.migrationSummary) {
-        throw new Error("当前桌面客户端暂不支持数据迁移。");
-      }
-      return bridge.migrationSummary();
-    },
   });
 
   useExternalConnection(
