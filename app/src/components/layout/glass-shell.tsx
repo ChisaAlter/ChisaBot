@@ -95,6 +95,7 @@ function MonolithFrame({
         railClosed && "rail-closed",
       )}
       data-collapse-style="rail"
+      data-mobile={mobile ? "true" : undefined}
       data-rail-closed={railClosed ? "true" : undefined}
       data-scope={scope}
       data-side-collapsed={sideCollapsed ? "true" : undefined}
@@ -102,8 +103,8 @@ function MonolithFrame({
       data-testid="workspace-monolith"
     >
       <GlassTopBar scope={scope} />
-      {/* 顶部灵动伙伴岛挂载于 <GlassTopBar /> 之后，确保桌面端 no-drag 区域覆盖在顶栏 drag 区域之上，永不被拖拽区吞点击；并由 ResizeObserver 共轴于 .a-stage 水平 50% 中点。 */}
-      {scope === "app" && !mobile ? <WorkingCrewStrip /> : null}
+      {/* 顶部灵动伙伴岛挂载于 <GlassTopBar /> 之后，确保桌面端 no-drag 区域覆盖在顶栏 drag 区域之上，永不被拖拽区吞点击；宽屏共轴于 .a-stage 水平 50% 中点，竖屏在安全距内优先居中于窗口 50%。 */}
+      {scope === "app" ? <WorkingCrewStrip /> : null}
       <SearchHotkey scope={scope} />
       <DrawerCloser />
       <CloseDrawerOnScope scope={scope} />
