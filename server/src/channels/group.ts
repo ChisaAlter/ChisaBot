@@ -54,6 +54,7 @@ import type { CheckPrivateShare } from "../proactive/private-share";
 import { publicErrorMessage } from "../public-error";
 import type { TurnRunner } from "../turns/types";
 import type { WorkQueue } from "../work/queue";
+import { syncGroupMessageSearchRow } from "./search-index";
 
 export const GROUP_TURN_KIND = "group.turn";
 export const GROUP_RELAY_MAX_DEPTH = 6;
@@ -377,13 +378,19 @@ export function createGroupStore(
             );
           return;
         }
-        await tx.insert(groupMessages).values({
-          id: turn.messageId,
-          ownerUserId: turn.ownerUserId,
-          channelId: turn.channelId,
-          text: turn.text,
-          details: { agentIds: turn.agentIds },
-        });
+        const [inserted] = await tx
+          .insert(groupMessages)
+          .values({
+            id: turn.messageId,
+            ownerUserId: turn.ownerUserId,
+            channelId: turn.channelId,
+            text: turn.text,
+            details: { agentIds: turn.agentIds },
+          })
+          .returning();
+        if (inserted) {
+          await syncGroupMessageSearchRow(tx, inserted);
+        }
         await tx
           .insert(workItems)
           .values({ kind: GROUP_TURN_KIND, key: turn.messageId, payload: turn })
@@ -417,18 +424,30 @@ export function createGroupStore(
       return row?.status === "running" ? "unknown" : "done";
     },
     async finish(id, text, status, details = {}) {
-      await database
-        .update(groupMessages)
-        .set({ text, status, details })
-        .where(eq(groupMessages.id, id));
+      await database.transaction(async (tx) => {
+        const [updated] = await tx
+          .update(groupMessages)
+          .set({ text, status, details })
+          .where(eq(groupMessages.id, id))
+          .returning();
+        if (updated) {
+          await syncGroupMessageSearchRow(tx, updated);
+        }
+      });
     },
     async progress(id, text) {
-      await database
-        .update(groupMessages)
-        .set({ text })
-        .where(
-          and(eq(groupMessages.id, id), eq(groupMessages.status, "running")),
-        );
+      await database.transaction(async (tx) => {
+        const [updated] = await tx
+          .update(groupMessages)
+          .set({ text })
+          .where(
+            and(eq(groupMessages.id, id), eq(groupMessages.status, "running")),
+          )
+          .returning();
+        if (updated) {
+          await syncGroupMessageSearchRow(tx, updated);
+        }
+      });
     },
     async seedOrder(ownerUserId, channelId, agentIds) {
       // Explicit timestamps a millisecond apart, so the order survives rows written in one instant.
@@ -486,12 +505,18 @@ export function createGroupStore(
       return row ?? null;
     },
     async append(row) {
-      const created = await database
-        .insert(groupMessages)
-        .values({ status: "completed", ...row })
-        .onConflictDoNothing()
-        .returning({ id: groupMessages.id });
-      return created.length > 0;
+      return database.transaction(async (tx) => {
+        const created = await tx
+          .insert(groupMessages)
+          .values({ status: "completed", ...row })
+          .onConflictDoNothing()
+          .returning();
+        if (created[0]) {
+          await syncGroupMessageSearchRow(tx, created[0]);
+          return true;
+        }
+        return false;
+      });
     },
     async members(channelId) {
       const rows = await database

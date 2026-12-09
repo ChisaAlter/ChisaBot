@@ -1,20 +1,20 @@
 /**
  * 会话全文搜索（FIX-03 / CB-106 / CB-157）：
- * 在当前用户有权限访问的 1:1 对话可见消息（user / assistant）、群聊消息（group_messages）
- * 以及会话元数据（标题 / 摘要 / 最近消息 / 参与机器人名）中检索关键词，返回摘要、高亮区间与参与机器人。
+ * 通过标准化索引表 `channel_search_messages`（内置 PostgreSQL `text[]` unigram/bigram GIN 索引）
+ * 检索当前用户有权限访问的 1:1 对话可见消息（user / assistant）与群聊消息（group_messages），
+ * 并以独立分支匹配会话元数据（标题 / 摘要 / 最近消息 / 参与机器人名），返回摘要、高亮区间与参与机器人。
  */
 import type { AgentActor } from "../agents/profile-types";
 import type { Database } from "../db/client";
 import { DRAFT_AGENT_CHANNEL_DESCRIPTION } from "./drafts";
+import {
+  buildQueryGrams,
+  isSearchableMessageRole,
+  SEARCHABLE_MESSAGE_ROLES,
+  toPublicMessageId,
+} from "./search-index";
 
-/** 只有用户与助手可见对话消息在聊天列表中有 [data-message-id] 锚点，tool / system / activity / reasoning 绝不暴露进搜索结果。 */
-export const SEARCHABLE_MESSAGE_ROLES = new Set(["user", "assistant"]);
-
-export function isSearchableMessageRole(
-  role: unknown,
-): role is "user" | "assistant" {
-  return typeof role === "string" && SEARCHABLE_MESSAGE_ROLES.has(role);
-}
+export { isSearchableMessageRole, SEARCHABLE_MESSAGE_ROLES };
 
 export type ChannelSearchHit = {
   channelId: string;
@@ -38,45 +38,34 @@ export type ChannelSearchHit = {
   updatedAt: string | null;
 };
 
-type StoredMessage = {
-  id?: string;
-  role?: string;
-  content?: unknown;
-};
-
-type StoredGroupMessage = {
-  id?: string;
-  text?: string;
-  agent_id?: string | null;
-  thread_id?: string | null;
-  created_at?: Date | string | null;
-};
-
-type SearchRow = {
+type MessageMatchRow = {
   channel_id: string;
   name: string;
   summary: string | null;
-  last_message?: string | null;
   thread_id: string | null;
-  agent_id: string | null;
+  message_id: string;
+  source_kind: "direct" | "group";
+  role: string;
+  message_agent_id: string | null;
+  thread_agent_id: string | null;
+  agent_ids?: string[] | string | null;
+  body_text: string;
+  updated_at: Date | string | null;
+  sort_at: Date | string | null;
+};
+
+type MetadataMatchRow = {
+  channel_id: string;
+  name: string;
+  summary: string | null;
+  last_message: string | null;
+  thread_id: string | null;
+  thread_agent_id: string | null;
   agent_ids?: string[] | string | null;
   agent_names?: string[] | string | null;
   updated_at: Date | string | null;
-  messages: StoredMessage[] | string | null;
-  group_messages?: StoredGroupMessage[] | string | null;
+  sort_at: Date | string | null;
 };
-
-function textOf(content: unknown): string {
-  if (typeof content === "string") return content;
-  if (!Array.isArray(content)) return "";
-  const parts: string[] = [];
-  for (const part of content) {
-    if (!part || typeof part !== "object") continue;
-    const p = part as { type?: string; text?: string };
-    if (p.type === "text" && typeof p.text === "string") parts.push(p.text);
-  }
-  return parts.join("\n");
-}
 
 function parseJsonArray<T>(value: T[] | string | null | undefined): T[] {
   if (Array.isArray(value)) return value;
@@ -105,15 +94,10 @@ function toIsoString(value: Date | string | null | undefined): string | null {
   return Number.isNaN(date.getTime()) ? null : date.toISOString();
 }
 
-function stripChisabotPrefix(body: string): string {
-  return body.startsWith("⟦chisabot:") ? body.replace(/^⟦[^⟧]*⟧\n?/, "") : body;
-}
-
-const SEARCH_YIELD_BATCH_SIZE = 15;
-const MAX_CANDIDATE_MESSAGES_PER_CHANNEL = 5;
-
-function yieldToEventLoop(): Promise<void> {
-  return new Promise((resolve) => setImmediate(resolve));
+function toSortMs(value: Date | string | null | undefined): number {
+  if (!value) return 0;
+  const ms = new Date(value).getTime();
+  return Number.isNaN(ms) ? 0 : ms;
 }
 
 /** 从消息正文里抽出含 needle 的一小段，并标出高亮区间。 */
@@ -144,7 +128,7 @@ export function snippetAround(
 }
 
 function matchMetadataSnippet(
-  row: SearchRow,
+  row: MetadataMatchRow,
   needle: string,
   lowerNeedle: string,
 ): { snippet: string; highlight: { start: number; end: number } } | null {
@@ -169,6 +153,102 @@ function matchMetadataSnippet(
   return null;
 }
 
+export const CHANNEL_SEARCH_MESSAGES_SQL = `WITH matched_messages AS (
+  SELECT DISTINCT ON (csm.channel_id)
+         csm.channel_id,
+         csm.thread_id,
+         csm.message_id,
+         csm.source_kind,
+         csm.role,
+         csm.agent_id,
+         csm.body_text,
+         csm.message_created_at,
+         csm.message_ord
+  FROM channel_search_messages csm
+  INNER JOIN channel_memberships cm
+    ON cm.channel_id = csm.channel_id AND cm.user_id = $1
+  INNER JOIN channels c
+    ON c.id = cm.channel_id
+   AND c.deleted_at IS NULL
+   AND (c.description IS DISTINCT FROM $5 OR c.last_message_at IS NOT NULL)
+  WHERE csm.search_grams @> $2::text[]
+    AND csm.body_text ILIKE $3 ESCAPE '\\'
+    AND (csm.source_kind = 'group' OR csm.owner_user_id = $1)
+  ORDER BY csm.channel_id,
+           CASE WHEN csm.source_kind = 'direct' THEN 0 ELSE 1 END ASC,
+           csm.message_created_at DESC,
+           csm.message_ord DESC,
+           csm.message_id DESC
+)
+SELECT mm.channel_id,
+       c.name,
+       c.summary,
+       COALESCE(NULLIF(mm.thread_id, ''), m.thread_id, '') AS thread_id,
+       mm.message_id,
+       mm.source_kind,
+       mm.role,
+       mm.agent_id AS message_agent_id,
+       t.agent_id AS thread_agent_id,
+       to_jsonb(COALESCE(ca_agg.agent_ids, ARRAY[]::text[])) AS agent_ids,
+       mm.body_text,
+       CASE
+         WHEN mm.source_kind = 'group'
+           THEN COALESCE(mm.message_created_at, c.last_message_at, c.updated_at, c.created_at)
+         ELSE COALESCE(t.updated_at, c.last_message_at, c.updated_at, c.created_at)
+       END AS updated_at,
+       COALESCE(c.last_message_at, c.created_at) AS sort_at
+FROM matched_messages mm
+INNER JOIN channels c ON c.id = mm.channel_id
+LEFT JOIN chisabot_channel_mappings m ON m.channel_id = c.id AND m.user_id = $1
+LEFT JOIN chisabot_local_threads t ON t.id = m.thread_id AND t.owner_user_id = $1
+LEFT JOIN LATERAL (
+  SELECT array_agg(ca.agent_id ORDER BY ca.created_at ASC, ca.agent_id ASC) AS agent_ids
+  FROM channel_agents ca
+  WHERE ca.channel_id = c.id
+) ca_agg ON true
+ORDER BY COALESCE(c.last_message_at, c.created_at) DESC
+LIMIT $4`;
+
+export const CHANNEL_SEARCH_METADATA_SQL = `SELECT c.id AS channel_id,
+       c.name,
+       c.summary,
+       c.last_message,
+       COALESCE(m.thread_id, '') AS thread_id,
+       t.agent_id AS thread_agent_id,
+       to_jsonb(COALESCE(ca_agg.agent_ids, ARRAY[]::text[])) AS agent_ids,
+       to_jsonb(COALESCE(ca_agg.agent_names, ARRAY[]::text[])) AS agent_names,
+       COALESCE(t.updated_at, c.last_message_at, c.updated_at, c.created_at) AS updated_at,
+       COALESCE(c.last_message_at, c.created_at) AS sort_at
+FROM channel_memberships cm
+INNER JOIN channels c ON c.id = cm.channel_id
+  AND c.deleted_at IS NULL
+  AND (c.description IS DISTINCT FROM $4 OR c.last_message_at IS NOT NULL)
+LEFT JOIN chisabot_channel_mappings m ON m.channel_id = c.id AND m.user_id = $1
+LEFT JOIN chisabot_local_threads t ON t.id = m.thread_id AND t.owner_user_id = $1
+LEFT JOIN LATERAL (
+  SELECT array_agg(ca.agent_id ORDER BY ca.created_at ASC, ca.agent_id ASC) AS agent_ids,
+         array_agg(a.name ORDER BY ca.created_at ASC, ca.agent_id ASC)
+           FILTER (WHERE a.name IS NOT NULL) AS agent_names
+  FROM channel_agents ca
+  LEFT JOIN agents a ON a.id = ca.agent_id
+  WHERE ca.channel_id = c.id
+) ca_agg ON true
+WHERE cm.user_id = $1
+  AND (
+    c.name ILIKE $2 ESCAPE '\\'
+    OR c.summary ILIKE $2 ESCAPE '\\'
+    OR c.last_message ILIKE $2 ESCAPE '\\'
+    OR EXISTS (
+      SELECT 1
+      FROM channel_agents ca2
+      INNER JOIN agents a2 ON a2.id = ca2.agent_id
+      WHERE ca2.channel_id = c.id
+        AND a2.name ILIKE $2 ESCAPE '\\'
+    )
+  )
+ORDER BY COALESCE(c.last_message_at, c.created_at) DESC
+LIMIT $3`;
+
 export async function searchChannelMessages(
   database: Database,
   actor: AgentActor,
@@ -179,192 +259,120 @@ export async function searchChannelMessages(
   if (!needle || needle.length > 100) return [];
   const lowerNeedle = needle.toLowerCase();
   const max = Math.min(Math.max(limit, 1), 50);
+  const candidateLimit = max * 3;
   const pattern = `%${needle.replace(/[%_\\]/g, (c) => `\\${c}`)}%`;
+  const queryGrams = buildQueryGrams(needle);
 
-  // 利用 channel_memberships(user_id, channel_id) 先收敛当前用户可访问的活跃频道（排除隐藏空草稿），
-  // 再分别通过 LATERAL 投影最近若干条 1:1 可见对话消息（仅 user/assistant）与群聊消息（group_messages），
-  // 并补充匹配 c.name / c.summary / c.last_message / 参与机器人名，避免把整条多 MB JSONB 传回 JS 解包。
-  const rows = await database.$client.unsafe<SearchRow[]>(
-    `SELECT c.id AS channel_id,
-            c.name,
-            c.summary,
-            c.last_message,
-            COALESCE(m.thread_id, '') AS thread_id,
-            t.agent_id,
-            to_jsonb(COALESCE(ca_agg.agent_ids, ARRAY[]::text[])) AS agent_ids,
-            to_jsonb(COALESCE(ca_agg.agent_names, ARRAY[]::text[])) AS agent_names,
-            COALESCE(group_matched.latest_at, t.updated_at, c.last_message_at, c.updated_at, c.created_at) AS updated_at,
-            COALESCE(matched.messages, '[]'::jsonb) AS messages,
-            COALESCE(group_matched.messages, '[]'::jsonb) AS group_messages
-     FROM channel_memberships cm
-     INNER JOIN channels c ON c.id = cm.channel_id
-       AND c.deleted_at IS NULL
-       AND (c.description IS DISTINCT FROM $4 OR c.last_message_at IS NOT NULL)
-     LEFT JOIN chisabot_channel_mappings m ON m.channel_id = c.id AND m.user_id = $1
-     LEFT JOIN chisabot_local_threads t ON t.id = m.thread_id AND t.owner_user_id = $1
-     LEFT JOIN LATERAL (
-       SELECT array_agg(ca.agent_id ORDER BY ca.created_at ASC, ca.agent_id ASC) AS agent_ids,
-              array_agg(a.name ORDER BY ca.created_at ASC, ca.agent_id ASC)
-                FILTER (WHERE a.name IS NOT NULL) AS agent_names
-       FROM channel_agents ca
-       LEFT JOIN agents a ON a.id = ca.agent_id
-       WHERE ca.channel_id = c.id
-     ) ca_agg ON true
-     LEFT JOIN LATERAL (
-       SELECT jsonb_agg(sub.elem ORDER BY sub.ord ASC) AS messages
-       FROM (
-         SELECT arr.elem, arr.ord
-         FROM jsonb_array_elements(
-           CASE
-             WHEN t.id IS NOT NULL
-               AND jsonb_typeof(t.messages) = 'array'
-               AND t.messages::text ILIKE $2 ESCAPE '\\'
-             THEN t.messages
-             ELSE '[]'::jsonb
-           END
-         ) WITH ORDINALITY AS arr(elem, ord)
-         WHERE arr.elem->>'role' IN ('user', 'assistant')
-           AND (
-             (jsonb_typeof(arr.elem->'content') = 'string' AND arr.elem->>'content' ILIKE $2 ESCAPE '\\')
-             OR (
-               jsonb_typeof(arr.elem->'content') = 'array'
-               AND EXISTS (
-                 SELECT 1
-                 FROM jsonb_array_elements(arr.elem->'content') part
-                 WHERE part->>'type' = 'text' AND part->>'text' ILIKE $2 ESCAPE '\\'
-               )
-             )
-           )
-         ORDER BY arr.ord DESC
-         LIMIT ${MAX_CANDIDATE_MESSAGES_PER_CHANNEL}
-       ) sub
-     ) matched ON true
-     LEFT JOIN LATERAL (
-       SELECT jsonb_agg(
-                jsonb_build_object(
-                  'id', sub.id,
-                  'text', sub.text,
-                  'agent_id', sub.agent_id,
-                  'thread_id', sub.thread_id,
-                  'created_at', sub.created_at
-                )
-                ORDER BY sub.created_at ASC, sub.id ASC
-              ) AS messages,
-              MAX(sub.created_at) AS latest_at
-       FROM (
-         SELECT gm.id, gm.text, gm.agent_id, gm.thread_id, gm.created_at
-         FROM group_messages gm
-         WHERE gm.channel_id = c.id
-           AND gm.text <> ''
-           AND gm.text ILIKE $2 ESCAPE '\\'
-         ORDER BY gm.created_at DESC, gm.id DESC
-         LIMIT ${MAX_CANDIDATE_MESSAGES_PER_CHANNEL}
-       ) sub
-     ) group_matched ON true
-     WHERE cm.user_id = $1
-       AND (
-         matched.messages IS NOT NULL
-         OR group_matched.messages IS NOT NULL
-         OR c.name ILIKE $2 ESCAPE '\\'
-         OR c.summary ILIKE $2 ESCAPE '\\'
-         OR c.last_message ILIKE $2 ESCAPE '\\'
-         OR EXISTS (
-           SELECT 1
-           FROM unnest(COALESCE(ca_agg.agent_names, ARRAY[]::text[])) AS agent_name
-           WHERE agent_name ILIKE $2 ESCAPE '\\'
-         )
-       )
-     ORDER BY COALESCE(c.last_message_at, c.created_at) DESC
-     LIMIT $3`,
-    [actor.id, pattern, max * 3, DRAFT_AGENT_CHANNEL_DESCRIPTION],
-  );
+  const [messageRows, metadataRows] = await Promise.all([
+    queryGrams.length > 0
+      ? database.$client.unsafe<MessageMatchRow[]>(
+          CHANNEL_SEARCH_MESSAGES_SQL,
+          [
+            actor.id,
+            queryGrams,
+            pattern,
+            candidateLimit,
+            DRAFT_AGENT_CHANNEL_DESCRIPTION,
+          ],
+        )
+      : Promise.resolve([] as MessageMatchRow[]),
+    database.$client.unsafe<MetadataMatchRow[]>(CHANNEL_SEARCH_METADATA_SQL, [
+      actor.id,
+      pattern,
+      candidateLimit,
+      DRAFT_AGENT_CHANNEL_DESCRIPTION,
+    ]),
+  ]);
 
-  const hits: ChannelSearchHit[] = [];
-  const seenChannels = new Set<string>();
-  for (let rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
-    if (hits.length >= max) break;
-    if (rowIndex > 0 && rowIndex % SEARCH_YIELD_BATCH_SIZE === 0) {
-      await yieldToEventLoop();
+  const byChannel = new Map<
+    string,
+    { sortAtMs: number; order: number; hit: ChannelSearchHit }
+  >();
+  let order = 0;
+
+  for (const row of messageRows) {
+    if (!row || byChannel.has(row.channel_id)) continue;
+    if (!isSearchableMessageRole(row.role)) continue;
+    const found = snippetAround(row.body_text, needle, 48, lowerNeedle);
+    if (!found) continue;
+
+    const rowAgentIds = parseStringArray(row.agent_ids);
+    if (row.source_kind === "group") {
+      const speakerId =
+        typeof row.message_agent_id === "string" &&
+        row.message_agent_id.length > 0
+          ? row.message_agent_id
+          : null;
+      byChannel.set(row.channel_id, {
+        sortAtMs: toSortMs(row.sort_at),
+        order: order++,
+        hit: {
+          channelId: row.channel_id,
+          threadId: row.thread_id ?? "",
+          name: row.name,
+          summary: row.summary,
+          snippet: found.snippet,
+          highlight: found.highlight,
+          messageId: toPublicMessageId(row.message_id),
+          role: row.role,
+          agentId: speakerId,
+          agentIds:
+            rowAgentIds.length > 0 ? rowAgentIds : speakerId ? [speakerId] : [],
+          matchKind: "message",
+          updatedAt: toIsoString(row.updated_at),
+        },
+      });
+    } else {
+      const threadAgentId = row.thread_agent_id ?? row.message_agent_id ?? null;
+      const agentIds =
+        rowAgentIds.length > 0
+          ? rowAgentIds
+          : threadAgentId
+            ? [threadAgentId]
+            : [];
+      const singleAgentId =
+        threadAgentId ?? (agentIds.length === 1 ? (agentIds[0] ?? null) : null);
+      byChannel.set(row.channel_id, {
+        sortAtMs: toSortMs(row.sort_at),
+        order: order++,
+        hit: {
+          channelId: row.channel_id,
+          threadId: row.thread_id ?? "",
+          name: row.name,
+          summary: row.summary,
+          snippet: found.snippet,
+          highlight: found.highlight,
+          messageId: toPublicMessageId(row.message_id),
+          role: row.role,
+          agentId: singleAgentId,
+          agentIds,
+          matchKind: "message",
+          updatedAt: toIsoString(row.updated_at),
+        },
+      });
     }
-    const row = rows[rowIndex];
-    if (!row || seenChannels.has(row.channel_id)) continue;
+  }
+
+  for (const row of metadataRows) {
+    if (!row || byChannel.has(row.channel_id)) continue;
+    const metaMatch = matchMetadataSnippet(row, needle, lowerNeedle);
+    if (!metaMatch) continue;
 
     const rowAgentIds = parseStringArray(row.agent_ids);
     const agentIds =
-      rowAgentIds.length > 0 ? rowAgentIds : row.agent_id ? [row.agent_id] : [];
+      rowAgentIds.length > 0
+        ? rowAgentIds
+        : row.thread_agent_id
+          ? [row.thread_agent_id]
+          : [];
     const singleAgentId =
-      row.agent_id ?? (agentIds.length === 1 ? (agentIds[0] ?? null) : null);
+      row.thread_agent_id ??
+      (agentIds.length === 1 ? (agentIds[0] ?? null) : null);
 
-    let matchedRow = false;
-
-    const messages = parseJsonArray<StoredMessage>(row.messages);
-    for (let i = messages.length - 1; i >= 0; i -= 1) {
-      const message = messages[i];
-      if (!message || !isSearchableMessageRole(message.role)) continue;
-      const body = textOf(message.content);
-      if (!body) continue;
-      const searchable = stripChisabotPrefix(body);
-      const found = snippetAround(searchable, needle, 48, lowerNeedle);
-      if (!found) continue;
-      seenChannels.add(row.channel_id);
-      hits.push({
-        channelId: row.channel_id,
-        threadId: row.thread_id ?? "",
-        name: row.name,
-        summary: row.summary,
-        snippet: found.snippet,
-        highlight: found.highlight,
-        messageId: typeof message.id === "string" ? message.id : null,
-        role: message.role,
-        agentId: singleAgentId,
-        agentIds,
-        matchKind: "message",
-        updatedAt: toIsoString(row.updated_at),
-      });
-      matchedRow = true;
-      break;
-    }
-
-    if (matchedRow) continue;
-
-    const groupMessages = parseJsonArray<StoredGroupMessage>(
-      row.group_messages,
-    );
-    for (let i = groupMessages.length - 1; i >= 0; i -= 1) {
-      const gm = groupMessages[i];
-      if (!gm || typeof gm.text !== "string" || !gm.text.trim()) continue;
-      const searchable = stripChisabotPrefix(gm.text);
-      const found = snippetAround(searchable, needle, 48, lowerNeedle);
-      if (!found) continue;
-      const speakerId =
-        typeof gm.agent_id === "string" && gm.agent_id.length > 0
-          ? gm.agent_id
-          : null;
-      seenChannels.add(row.channel_id);
-      hits.push({
-        channelId: row.channel_id,
-        threadId: gm.thread_id ?? row.thread_id ?? "",
-        name: row.name,
-        summary: row.summary,
-        snippet: found.snippet,
-        highlight: found.highlight,
-        messageId: typeof gm.id === "string" ? gm.id : null,
-        role: speakerId ? "assistant" : "user",
-        agentId: speakerId,
-        agentIds: agentIds.length > 0 ? agentIds : speakerId ? [speakerId] : [],
-        matchKind: "message",
-        updatedAt: toIsoString(gm.created_at ?? row.updated_at),
-      });
-      matchedRow = true;
-      break;
-    }
-
-    if (matchedRow) continue;
-
-    const metaMatch = matchMetadataSnippet(row, needle, lowerNeedle);
-    if (metaMatch) {
-      seenChannels.add(row.channel_id);
-      hits.push({
+    byChannel.set(row.channel_id, {
+      sortAtMs: toSortMs(row.sort_at),
+      order: order++,
+      hit: {
         channelId: row.channel_id,
         threadId: row.thread_id ?? "",
         name: row.name,
@@ -377,8 +385,12 @@ export async function searchChannelMessages(
         agentIds,
         matchKind: "metadata",
         updatedAt: toIsoString(row.updated_at),
-      });
-    }
+      },
+    });
   }
-  return hits;
+
+  return Array.from(byChannel.values())
+    .sort((a, b) => b.sortAtMs - a.sortAtMs || a.order - b.order)
+    .slice(0, max)
+    .map((entry) => entry.hit);
 }

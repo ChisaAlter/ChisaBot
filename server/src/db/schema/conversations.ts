@@ -3,6 +3,7 @@ import {
   bigint,
   bigserial,
   boolean,
+  check,
   foreignKey,
   index,
   integer,
@@ -371,5 +372,69 @@ export const botThreads = pgTable(
       name: "chisabot_bot_threads_pkey",
       columns: [table.ownerUserId, table.agentId],
     }),
+  ],
+);
+
+/**
+ * Normalized full-text search index for direct (1:1) and group channel messages.
+ * Uses built-in PostgreSQL `text[]` GIN indexing with lowercase unigrams and bigrams
+ * so PostgreSQL and embedded PGlite behave identically without `pg_trgm` or extra extensions.
+ */
+export const channelSearchMessages = pgTable(
+  "channel_search_messages",
+  {
+    ownerUserId: text("owner_user_id").notNull(),
+    channelId: text("channel_id").notNull(),
+    threadId: text("thread_id").notNull().default(""),
+    messageId: text("message_id").notNull(),
+    sourceKind: text("source_kind").$type<"direct" | "group">().notNull(),
+    role: text("role").$type<"user" | "assistant">().notNull(),
+    agentId: text("agent_id"),
+    messageOrd: integer("message_ord").notNull().default(0),
+    messageCreatedAt: timestamp("message_created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    bodyText: text("body_text").notNull(),
+    searchGrams: text("search_grams").array().notNull().default([]),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({
+      name: "channel_search_messages_pkey",
+      columns: [
+        table.sourceKind,
+        table.channelId,
+        table.threadId,
+        table.messageId,
+      ],
+    }),
+    index("channel_search_messages_grams_gin_idx")
+      .using("gin", table.searchGrams)
+      .with({ fastupdate: false }),
+    index("channel_search_messages_owner_channel_recency_idx").on(
+      table.ownerUserId,
+      table.channelId,
+      table.messageCreatedAt.desc(),
+      table.messageOrd.desc(),
+    ),
+    index("channel_search_messages_thread_idx").on(
+      table.sourceKind,
+      table.threadId,
+    ),
+    index("channel_search_messages_channel_recency_idx").on(
+      table.channelId,
+      table.messageCreatedAt.desc(),
+      table.messageOrd.desc(),
+    ),
+    check(
+      "channel_search_messages_source_kind_check",
+      sql`${table.sourceKind} IN ('direct', 'group')`,
+    ),
+    check(
+      "channel_search_messages_role_check",
+      sql`${table.role} IN ('user', 'assistant')`,
+    ),
   ],
 );
