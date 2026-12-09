@@ -2,7 +2,7 @@ import { and, desc, eq, isNull } from "drizzle-orm";
 import { type AuditStore, recordAuditEvent } from "./audit";
 import type { Database } from "./db/client";
 import { reasonWithoutStatement } from "./db/query-failure";
-import { type credentialKind, credentials } from "./db/schema";
+import { type credentialKind, credentials, mcpOAuthLeases } from "./db/schema";
 
 type CredentialEnvelope = {
   version: 1;
@@ -420,6 +420,18 @@ export function createCredentialStore(
           404,
         );
       }
+
+      await executor
+        .update(mcpOAuthLeases)
+        .set({
+          leaseOwner: null,
+          leaseExpiresAt: null,
+          encryptedAccessToken: null,
+          accessTokenExpiresAt: null,
+          updatedAt: revokedAt,
+        })
+        .where(eq(mcpOAuthLeases.credentialId, id));
+
       return credential.revokedAt;
     },
     isLive: async (id, executor = database) => {

@@ -321,6 +321,20 @@ CREATE INDEX IF NOT EXISTS chisabot_prompt_templates_owner_idx
   ON chisabot_prompt_templates (owner_user_id, position);
 `;
 
+export const MCP_OAUTH_LEASES_SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS mcp_oauth_leases (
+  scope_key text PRIMARY KEY,
+  credential_id uuid,
+  lease_owner text,
+  lease_expires_at timestamptz,
+  encrypted_access_token text,
+  access_token_expires_at timestamptz,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS mcp_oauth_leases_credential_idx
+  ON mcp_oauth_leases (credential_id);
+`;
+
 export const RUNTIME_TABLES_SCHEMA_SQL = [
   VOICE_TURNS_SCHEMA_SQL,
   DSH_PENDING_DISPOSALS_SCHEMA_SQL,
@@ -331,6 +345,7 @@ export const RUNTIME_TABLES_SCHEMA_SQL = [
   LOCAL_AGENT_TASKS_SCHEMA_SQL,
   CHANNEL_SHARES_SCHEMA_SQL,
   PROMPT_TEMPLATES_SCHEMA_SQL,
+  MCP_OAUTH_LEASES_SCHEMA_SQL,
 ].join("\n");
 
 export type UnsafeSqlRunner = {
@@ -386,6 +401,12 @@ export async function ensurePromptTemplatesTable(
   await client.unsafe(PROMPT_TEMPLATES_SCHEMA_SQL);
 }
 
+export async function ensureMcpOAuthLeasesTable(
+  client: UnsafeSqlRunner,
+): Promise<void> {
+  await client.unsafe(MCP_OAUTH_LEASES_SCHEMA_SQL);
+}
+
 export async function ensureAllRuntimeTables(
   client: UnsafeSqlRunner,
 ): Promise<void> {
@@ -397,4 +418,5 @@ export async function ensureAllRuntimeTables(
   await ensureAgentCoreTables(client);
   await ensureChannelSharesTable(client);
   await ensurePromptTemplatesTable(client);
+  await ensureMcpOAuthLeasesTable(client);
 }
