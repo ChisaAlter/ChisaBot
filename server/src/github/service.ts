@@ -615,12 +615,10 @@ export function createGithub(
     const connectTool = tool(
       "github_connect",
       "推出对话内的「连接 GitHub」交互卡片，让用户就地填入或更换 GitHub 访问令牌（令牌只发往服务器加密保存，机器人看不到）。当用户提到 GitHub、git 地址/远程地址、代码仓库、clone/push 凭据、Issue/PR 或需要读写仓库，但尚未连接 GitHub 或令牌已失效时，优先第一步调用此工具。",
-      z
-        .object({
-          reason: z.string().trim().max(200).optional(),
-          repo: z.string().trim().max(200).optional(),
-        })
-        .strict(),
+      z.strictObject({
+        reason: z.string().trim().max(200).optional(),
+        repo: z.string().trim().max(200).optional(),
+      }),
       async () => githubConnectResult(await status(owner), initiator),
       "read",
     );
@@ -642,15 +640,13 @@ export function createGithub(
       tool(
         "github_list_repos",
         "列出用户能访问的 GitHub 仓库（最近更新的在前）。给 owner 就列那个用户 / 组织的仓库。",
-        z
-          .object({
-            owner: z
-              .string()
-              .regex(/^[A-Za-z0-9-]{1,39}$/)
-              .optional(),
-            page,
-          })
-          .strict(),
+        z.strictObject({
+          owner: z
+            .string()
+            .regex(/^[A-Za-z0-9-]{1,39}$/)
+            .optional(),
+          page,
+        }),
         async ({ owner: who, page: p }) => {
           const q = `per_page=30&page=${p ?? 1}&sort=updated`;
           const data = (await read(
@@ -688,14 +684,12 @@ export function createGithub(
       tool(
         "github_list_issues",
         "列出仓库的 Issue（不含 PR）。state: open（默认）/ closed / all；labels 逗号分隔。",
-        z
-          .object({
-            repo: repoSchema,
-            state: z.enum(["open", "closed", "all"]).optional(),
-            labels: z.string().max(200).optional(),
-            page,
-          })
-          .strict(),
+        z.strictObject({
+          repo: repoSchema,
+          state: z.enum(["open", "closed", "all"]).optional(),
+          labels: z.string().max(200).optional(),
+          page,
+        }),
         async ({ repo, state, labels, page: p }) => {
           const data = (await read(
             owner,
@@ -731,13 +725,11 @@ export function createGithub(
       tool(
         "github_list_pulls",
         "列出仓库的 Pull Request。state: open（默认）/ closed / all。",
-        z
-          .object({
-            repo: repoSchema,
-            state: z.enum(["open", "closed", "all"]).optional(),
-            page,
-          })
-          .strict(),
+        z.strictObject({
+          repo: repoSchema,
+          state: z.enum(["open", "closed", "all"]).optional(),
+          page,
+        }),
         async ({ repo, state, page: p }) => {
           const data = (await read(
             owner,
@@ -771,9 +763,7 @@ export function createGithub(
       tool(
         "github_get_issue",
         "读一个 Issue 或 PR 的正文和最近的评论（PR 还会给分支和改动文件数）。",
-        z
-          .object({ repo: repoSchema, number: z.number().int().min(1) })
-          .strict(),
+        z.strictObject({ repo: repoSchema, number: z.number().int().min(1) }),
         async ({ repo, number }) => {
           const issue = (await read(
             owner,
@@ -839,13 +829,11 @@ export function createGithub(
       tool(
         "github_read_file",
         "读仓库里的一个文件（或列出一个目录）。ref 可以是分支、标签或提交，默认是默认分支。",
-        z
-          .object({
-            repo: repoSchema,
-            path: z.string().max(400).default(""),
-            ref: z.string().max(200).optional(),
-          })
-          .strict(),
+        z.strictObject({
+          repo: repoSchema,
+          path: z.string().max(400).default(""),
+          ref: z.string().max(200).optional(),
+        }),
         async ({ repo, path, ref }) => {
           const data = (await read(
             owner,
@@ -884,14 +872,12 @@ export function createGithub(
       tool(
         "github_create_issue",
         "在仓库里新建一个 Issue。会先在聊天里弹确认卡片，用户点「允许」才发出；拒绝就停下。",
-        z
-          .object({
-            repo: repoSchema,
-            title: z.string().trim().min(1).max(256),
-            body: z.string().max(60_000).optional(),
-            labels: z.array(z.string().max(50)).max(10).optional(),
-          })
-          .strict(),
+        z.strictObject({
+          repo: repoSchema,
+          title: z.string().trim().min(1).max(256),
+          body: z.string().max(60_000).optional(),
+          labels: z.array(z.string().max(50)).max(10).optional(),
+        }),
         async ({ repo, title, body, labels }) =>
           write("create_issue", repo, {
             title,
@@ -902,29 +888,25 @@ export function createGithub(
       tool(
         "github_comment",
         "在 Issue 或 PR 下发一条评论。会先在聊天里弹确认卡片，用户点「允许」才发出；拒绝就停下。",
-        z
-          .object({
-            repo: repoSchema,
-            number: z.number().int().min(1),
-            body: z.string().trim().min(1).max(60_000),
-          })
-          .strict(),
+        z.strictObject({
+          repo: repoSchema,
+          number: z.number().int().min(1),
+          body: z.string().trim().min(1).max(60_000),
+        }),
         async ({ repo, number, body }) =>
           write("comment", repo, { number, body }),
       ),
       tool(
         "github_create_pr",
         "从已有分支创建 Pull Request（head 是改动所在分支，跨仓库写 owner:branch；base 是要合进去的分支）。不会推代码。会先弹确认卡片，用户点「允许」才发出。",
-        z
-          .object({
-            repo: repoSchema,
-            title: z.string().trim().min(1).max(256),
-            head: z.string().trim().min(1).max(200),
-            base: z.string().trim().min(1).max(200),
-            body: z.string().max(60_000).optional(),
-            draft: z.boolean().optional(),
-          })
-          .strict(),
+        z.strictObject({
+          repo: repoSchema,
+          title: z.string().trim().min(1).max(256),
+          head: z.string().trim().min(1).max(200),
+          base: z.string().trim().min(1).max(200),
+          body: z.string().max(60_000).optional(),
+          draft: z.boolean().optional(),
+        }),
         async ({ repo, title, head, base: target, body, draft }) =>
           write("create_pr", repo, {
             title,
@@ -961,8 +943,7 @@ export function createGithub(
     );
     app.post("/connect", async (c) => {
       const body = z
-        .object({ token: z.string().min(1).max(400) })
-        .strict()
+        .strictObject({ token: z.string().min(1).max(400) })
         .parse(await c.req.json());
       return c.json({ connection: await connect(c.var.actor.id, body.token) });
     });

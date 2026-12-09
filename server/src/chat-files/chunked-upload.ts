@@ -85,31 +85,27 @@ type UploadSession = {
   closed: boolean;
 };
 
-const initSchema = z
-  .object({
-    agentId: z.string().min(1).max(120),
-    filename: z.string().min(1).max(255),
-    mimeType: z.string().max(160).optional(),
-    totalSize: z.number().int().positive(),
-    mtimeMs: z.number().finite().nonnegative(),
-    chunkSize: z.number().int().min(1).max(CHUNK_BYTES).optional(),
-    sha256: z
-      .string()
-      .regex(/^[0-9a-fA-F]{64}$/, "sha256 必须是 64 位十六进制字符串。")
-      .optional(),
-  })
-  .strict();
+const initSchema = z.strictObject({
+  agentId: z.string().min(1).max(120),
+  filename: z.string().min(1).max(255),
+  mimeType: z.string().max(160).optional(),
+  totalSize: z.number().int().positive(),
+  mtimeMs: z.number().finite().nonnegative(),
+  chunkSize: z.number().int().min(1).max(CHUNK_BYTES).optional(),
+  sha256: z
+    .string()
+    .regex(/^[0-9a-fA-F]{64}$/, "sha256 必须是 64 位十六进制字符串。")
+    .optional(),
+});
 
-const commitSchema = z
-  .object({
-    mtimeMs: z.number().finite().nonnegative().optional(),
-    size: z.number().int().positive().optional(),
-    sha256: z
-      .string()
-      .regex(/^[0-9a-fA-F]{64}$/, "sha256 必须是 64 位十六进制字符串。")
-      .optional(),
-  })
-  .strict();
+const commitSchema = z.strictObject({
+  mtimeMs: z.number().finite().nonnegative().optional(),
+  size: z.number().int().positive().optional(),
+  sha256: z
+    .string()
+    .regex(/^[0-9a-fA-F]{64}$/, "sha256 必须是 64 位十六进制字符串。")
+    .optional(),
+});
 
 export function createChunkedUploadService(
   options: ChunkedUploadServiceOptions,

@@ -1366,13 +1366,12 @@ export function createChatFiles(
     raw: unknown,
   ): Promise<{ ok: boolean; message: string }> {
     const input = z
-      .object({
+      .looseObject({
         provider: z.enum(["minimax", "openai"]).optional(),
         baseUrl: z.string().optional(),
         model: z.string().optional(),
         apiKey: z.string().max(4000).optional(),
       })
-      .passthrough()
       .parse(raw ?? {});
     const overrideBaseUrl = input.baseUrl?.trim();
     if (overrideBaseUrl) {
@@ -2206,16 +2205,14 @@ export function createChatFiles(
         tool(
           "image_generate",
           "按文字描述生成一张图片。图片会自动显示在聊天里（可以点开看大图、下载），同时存进你的工作区 images/。不要再用 Markdown 贴图或贴链接。提示词写清主体、风格、构图。",
-          z
-            .object({
-              prompt: z
-                .string()
-                .min(1)
-                .max(2000)
-                .describe("图片描述（中英文都可以）"),
-              aspect_ratio: aspect,
-            })
-            .strict(),
+          z.strictObject({
+            prompt: z
+              .string()
+              .min(1)
+              .max(2000)
+              .describe("图片描述（中英文都可以）"),
+            aspect_ratio: aspect,
+          }),
           async (input) => {
             const file = await makeImage(owner, agentId, {
               prompt: input.prompt,
@@ -2230,23 +2227,21 @@ export function createChatFiles(
         tool(
           "image_edit",
           `按要求修改一张已有的图片（用户上传的、你生成的，或工作区里的图片），结果显示在聊天里并存进工作区 images/。不写 source 就改这个聊天里最近的一张图片。${images.provider === "minimax" ? IMAGE_PROVIDER_PRESETS.minimax.editNote : ""}`,
-          z
-            .object({
-              prompt: z
-                .string()
-                .min(1)
-                .max(2000)
-                .describe("怎么改，或者修改后的样子"),
-              source: z
-                .string()
-                .max(400)
-                .optional()
-                .describe(
-                  "要改的图片：文件 id、/api/chat-files/… 网址，或工作区路径（如 uploads/a.png）；不写 = 最近一张",
-                ),
-              aspect_ratio: aspect,
-            })
-            .strict(),
+          z.strictObject({
+            prompt: z
+              .string()
+              .min(1)
+              .max(2000)
+              .describe("怎么改，或者修改后的样子"),
+            source: z
+              .string()
+              .max(400)
+              .optional()
+              .describe(
+                "要改的图片：文件 id、/api/chat-files/… 网址，或工作区路径（如 uploads/a.png）；不写 = 最近一张",
+              ),
+            aspect_ratio: aspect,
+          }),
           async (input) => {
             const file = await makeImage(owner, agentId, {
               prompt: input.prompt,
@@ -2267,20 +2262,18 @@ export function createChatFiles(
         tool(
           "file_share",
           "把你工作区里的一个文件交给用户：聊天里会出现一张可以下载的文件卡（图片和 PDF 能预览）。做好报告、表格、压缩包、图片等要给用户时用它，不要贴工作区路径或 workspace.local 链接让用户自己找。",
-          z
-            .object({
-              path: z
-                .string()
-                .min(1)
-                .max(400)
-                .describe("工作区里的相对路径，如 report.pdf"),
-              title: z
-                .string()
-                .max(80)
-                .optional()
-                .describe("给用户看的文件名（可选）"),
-            })
-            .strict(),
+          z.strictObject({
+            path: z
+              .string()
+              .min(1)
+              .max(400)
+              .describe("工作区里的相对路径，如 report.pdf"),
+            title: z
+              .string()
+              .max(80)
+              .optional()
+              .describe("给用户看的文件名（可选）"),
+          }),
           async (input) => {
             const file = await share(
               owner,
@@ -2305,22 +2298,20 @@ export function createChatFiles(
           input?.kind === "main"
             ? "让识图模型看一张图片并回答一个具体问题。用户附在消息里的图片你自己就能看到原图，直接看图回答，不需要这个工具；只有要看工作区里或更早的图片、而它不在当前消息里时才用。"
             : "让识图模型看一张图片并回答一个具体问题（图里某处写了什么、某个数字、某个细节）。上传的图片你只拿到了文字描述；描述里没有的细节用它去问，不要编。",
-          z
-            .object({
-              question: z
-                .string()
-                .min(1)
-                .max(1000)
-                .describe("要问识图模型的具体问题"),
-              source: z
-                .string()
-                .max(400)
-                .optional()
-                .describe(
-                  "哪张图片：文件 id、/api/chat-files/… 网址，或工作区路径；不写 = 这个聊天里最近的一张",
-                ),
-            })
-            .strict(),
+          z.strictObject({
+            question: z
+              .string()
+              .min(1)
+              .max(1000)
+              .describe("要问识图模型的具体问题"),
+            source: z
+              .string()
+              .max(400)
+              .optional()
+              .describe(
+                "哪张图片：文件 id、/api/chat-files/… 网址，或工作区路径；不写 = 这个聊天里最近的一张",
+              ),
+          }),
           async (input) => {
             const src = await sourceImage(owner, agentId, input.source);
             const answer = await media.ask(
@@ -2340,12 +2331,10 @@ export function createChatFiles(
       tool(
         "chat_files_recent",
         "列出这个聊天里最近的文件：用户上传的、你生成的图片、你交给用户的文件（文件 id、工作区路径）。",
-        z
-          .object({
-            images_only: z.boolean().optional(),
-            limit: z.number().int().min(1).max(30).optional(),
-          })
-          .strict(),
+        z.strictObject({
+          images_only: z.boolean().optional(),
+          limit: z.number().int().min(1).max(30).optional(),
+        }),
         async (input) => {
           const files = await list(owner, agentId, {
             imagesOnly: input.images_only === true,
@@ -2373,37 +2362,35 @@ export function createChatFiles(
         tool(
           "chat_file_search",
           "在当前用户上传的文档分块（PDF / DOCX / 长文本）中按关键词检索相关片段，返回所属文件 id、文件名、分块序号 chunkIndex 与命中片段。",
-          z
-            .object({
-              query: z
-                .string()
-                .trim()
-                .min(1, "请提供要检索的关键词。")
-                .max(300)
-                .describe("要检索的关键词或短语（支持中英文）"),
-              fileId: z
-                .string()
-                .trim()
-                .min(1)
-                .max(64)
-                .optional()
-                .describe("可选，只检索指定文件 id 的分块"),
-              file_id: z
-                .string()
-                .trim()
-                .min(1)
-                .max(64)
-                .optional()
-                .describe("fileId 的可选别名"),
-              limit: z
-                .number()
-                .int()
-                .min(1)
-                .max(100)
-                .optional()
-                .describe("最多返回条数，默认 5，上限 20"),
-            })
-            .strict(),
+          z.strictObject({
+            query: z
+              .string()
+              .trim()
+              .min(1, "请提供要检索的关键词。")
+              .max(300)
+              .describe("要检索的关键词或短语（支持中英文）"),
+            fileId: z
+              .string()
+              .trim()
+              .min(1)
+              .max(64)
+              .optional()
+              .describe("可选，只检索指定文件 id 的分块"),
+            file_id: z
+              .string()
+              .trim()
+              .min(1)
+              .max(64)
+              .optional()
+              .describe("fileId 的可选别名"),
+            limit: z
+              .number()
+              .int()
+              .min(1)
+              .max(100)
+              .optional()
+              .describe("最多返回条数，默认 5，上限 20"),
+          }),
           async (input) => {
             const targetFileId = input.fileId ?? input.file_id ?? null;
             const limit = Math.min(Math.max(input.limit ?? 5, 1), 20);

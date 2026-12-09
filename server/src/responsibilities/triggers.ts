@@ -56,85 +56,70 @@ const SECRET_KINDS: ReadonlySet<TriggerKind> = new Set([
 ]);
 
 const shortText = (maximum: number) => z.string().trim().min(1).max(maximum);
-export const triggerFilterSchema = z
-  .object({
-    /**
-     * Event types that fire this trigger. Empty means every event this kind delivers. A pattern
-     * matches the exact type or any sub-type: `issues` matches `issues.opened`.
-     */
-    eventTypes: z.array(shortText(128)).max(20).default([]),
-    /** One optional payload field that must equal a value, e.g. `data.team.key` = `ENG`. */
-    field: z
-      .object({
-        path: z
-          .string()
-          .trim()
-          .regex(/^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+){0,7}$/, {
-            message: "Use a dotted field path such as data.team.key.",
-          }),
-        equals: shortText(256),
-      })
-      .strict()
-      .optional(),
-  })
-  .strict();
+export const triggerFilterSchema = z.strictObject({
+  /**
+   * Event types that fire this trigger. Empty means every event this kind delivers. A pattern
+   * matches the exact type or any sub-type: `issues` matches `issues.opened`.
+   */
+  eventTypes: z.array(shortText(128)).max(20).default([]),
+  /** One optional payload field that must equal a value, e.g. `data.team.key` = `ENG`. */
+  field: z
+    .strictObject({
+      path: z
+        .string()
+        .trim()
+        .regex(/^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+){0,7}$/, {
+          message: "Use a dotted field path such as data.team.key.",
+        }),
+      equals: shortText(256),
+    })
+    .optional(),
+});
 export type TriggerFilter = z.infer<typeof triggerFilterSchema>;
 
 const slackMode = z.enum(["mention", "phrase", "reaction", "message"]);
 export const triggerConfigSchema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("webhook"),
+    filter: triggerFilterSchema.default({ eventTypes: [] }),
+  }),
+  z.strictObject({
+    kind: z.literal("github"),
+    /** Optional owner/name lock: deliveries for any other repository are refused. */
+    repository: z
+      .string()
+      .trim()
+      .regex(/^[\w.-]+\/[\w.-]+$/, {
+        message: "Use the GitHub repository owner/name.",
+      })
+      .max(256)
+      .optional(),
+    filter: triggerFilterSchema.default({ eventTypes: [] }),
+  }),
+  z.strictObject({
+    kind: z.literal("linear"),
+    filter: triggerFilterSchema.default({ eventTypes: [] }),
+  }),
+  z.strictObject({
+    kind: z.literal("sentry"),
+    filter: triggerFilterSchema.default({ eventTypes: [] }),
+  }),
+  z.strictObject({
+    kind: z.literal("pagerduty"),
+    filter: triggerFilterSchema.default({ eventTypes: [] }),
+  }),
+  z.strictObject({
+    kind: z.literal("email"),
+    /**
+     * Addresses (`ops@example.com`) or domains (`example.com`) allowed to trigger. Empty admits any
+     * sender. When set, SES must also report DMARC or DKIM as PASS, so a forged From is refused: SES
+     * reports DKIM as GRAY, not PASS, when the signing domain does not match the From domain.
+     */
+    allowedSenders: z.array(shortText(254)).max(20).default([]),
+    filter: triggerFilterSchema.default({ eventTypes: [] }),
+  }),
   z
-    .object({
-      kind: z.literal("webhook"),
-      filter: triggerFilterSchema.default({ eventTypes: [] }),
-    })
-    .strict(),
-  z
-    .object({
-      kind: z.literal("github"),
-      /** Optional owner/name lock: deliveries for any other repository are refused. */
-      repository: z
-        .string()
-        .trim()
-        .regex(/^[\w.-]+\/[\w.-]+$/, {
-          message: "Use the GitHub repository owner/name.",
-        })
-        .max(256)
-        .optional(),
-      filter: triggerFilterSchema.default({ eventTypes: [] }),
-    })
-    .strict(),
-  z
-    .object({
-      kind: z.literal("linear"),
-      filter: triggerFilterSchema.default({ eventTypes: [] }),
-    })
-    .strict(),
-  z
-    .object({
-      kind: z.literal("sentry"),
-      filter: triggerFilterSchema.default({ eventTypes: [] }),
-    })
-    .strict(),
-  z
-    .object({
-      kind: z.literal("pagerduty"),
-      filter: triggerFilterSchema.default({ eventTypes: [] }),
-    })
-    .strict(),
-  z
-    .object({
-      kind: z.literal("email"),
-      /**
-       * Addresses (`ops@example.com`) or domains (`example.com`) allowed to trigger. Empty admits any
-       * sender. When set, SES must also report DMARC or DKIM as PASS, so a forged From is refused: SES
-       * reports DKIM as GRAY, not PASS, when the signing domain does not match the From domain.
-       */
-      allowedSenders: z.array(shortText(254)).max(20).default([]),
-      filter: triggerFilterSchema.default({ eventTypes: [] }),
-    })
-    .strict(),
-  z
-    .object({
+    .strictObject({
       kind: z.literal("slack"),
       /** The Slack workspace (T…) the paired Bot receives events from. */
       teamId: z
@@ -167,7 +152,6 @@ export const triggerConfigSchema = z.discriminatedUnion("kind", [
         .max(50)
         .default([]),
     })
-    .strict()
     .superRefine((value, context) => {
       if (value.mode === "phrase" && value.phrases.length === 0)
         context.addIssue({

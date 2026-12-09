@@ -34,36 +34,34 @@ import {
   slackAccessAllows,
 } from "./triggers";
 
-export const slackTriggerEventSchema = z
-  .object({
-    /** Envelope `team_id`. */
-    teamId: z.string().regex(/^[A-Z0-9]{2,32}$/),
-    /** Envelope `event_id` (Ev…): the dedup key. */
-    eventId: z.string().min(1).max(128),
-    /** Envelope `event_time`, unix seconds. */
-    eventTime: z.number().int().positive(),
-    type: z.enum(["message", "app_mention", "reaction_added"]),
-    /** Channel of the message, or `item.channel` for a reaction. */
-    channelId: z.string().min(1).max(64),
-    /** Author of the message, or the person who reacted. */
-    userId: z.string().min(1).max(64),
-    /** Message `ts`, or the reacted-to `item.ts`. */
-    ts: z.string().regex(/^\d+\.\d+$/),
-    threadTs: z
-      .string()
-      .regex(/^\d+\.\d+$/)
-      .optional(),
-    /** Message text (message / app_mention). */
-    text: z.string().max(40_000).optional(),
-    /** reaction_added: emoji name without colons. */
-    reaction: z.string().max(100).optional(),
-    /** Set when the author is a bot (`bot_id` present) or the message has a `subtype`. */
-    isBot: z.boolean().optional(),
-    subtype: z.string().max(64).optional(),
-    /** Permalink when the pairing has one, for the Bot to cite. */
-    permalink: z.string().url().max(2000).optional(),
-  })
-  .strict();
+export const slackTriggerEventSchema = z.strictObject({
+  /** Envelope `team_id`. */
+  teamId: z.string().regex(/^[A-Z0-9]{2,32}$/),
+  /** Envelope `event_id` (Ev…): the dedup key. */
+  eventId: z.string().min(1).max(128),
+  /** Envelope `event_time`, unix seconds. */
+  eventTime: z.number().int().positive(),
+  type: z.enum(["message", "app_mention", "reaction_added"]),
+  /** Channel of the message, or `item.channel` for a reaction. */
+  channelId: z.string().min(1).max(64),
+  /** Author of the message, or the person who reacted. */
+  userId: z.string().min(1).max(64),
+  /** Message `ts`, or the reacted-to `item.ts`. */
+  ts: z.string().regex(/^\d+\.\d+$/),
+  threadTs: z
+    .string()
+    .regex(/^\d+\.\d+$/)
+    .optional(),
+  /** Message text (message / app_mention). */
+  text: z.string().max(40_000).optional(),
+  /** reaction_added: emoji name without colons. */
+  reaction: z.string().max(100).optional(),
+  /** Set when the author is a bot (`bot_id` present) or the message has a `subtype`. */
+  isBot: z.boolean().optional(),
+  subtype: z.string().max(64).optional(),
+  /** Permalink when the pairing has one, for the Bot to cite. */
+  permalink: z.url().max(2000).optional(),
+});
 export type SlackTriggerEvent = z.infer<typeof slackTriggerEventSchema>;
 
 export type SlackIngestResult = {

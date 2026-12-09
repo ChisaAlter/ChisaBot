@@ -9,12 +9,10 @@ export type GithubResponsibilityBinding = {
   repository: string;
   secret: string;
 };
-const payloadSchema = z
-  .object({
-    repository: z.object({ full_name: z.string().min(1) }),
-    action: z.string().max(64).optional(),
-  })
-  .passthrough();
+const payloadSchema = z.looseObject({
+  repository: z.object({ full_name: z.string().min(1) }),
+  action: z.string().max(64).optional(),
+});
 
 /** Bindings are server-held opt-in registrations. A provider payload cannot choose its actor. */
 export function createGithubResponsibilityRoutes(options: {

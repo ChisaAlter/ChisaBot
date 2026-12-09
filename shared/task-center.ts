@@ -75,12 +75,10 @@ export type TaskArtifact = {
 };
 export const TASK_EVIDENCE_KINDS = ["file", "delivery", "device"] as const;
 /** Saved with the task payload; a text-only task legitimately requires no external evidence. */
-export const taskCompletionSchema = z
-  .object({
-    criteria: z.string().trim().min(1).max(1000),
-    required: z.array(z.enum(TASK_EVIDENCE_KINDS)).max(3),
-  })
-  .strict();
+export const taskCompletionSchema = z.strictObject({
+  criteria: z.string().trim().min(1).max(1000),
+  required: z.array(z.enum(TASK_EVIDENCE_KINDS)).max(3),
+});
 export type TaskCompletion = z.infer<typeof taskCompletionSchema>;
 /** References verified by the executor against existing owned records, never supplied by model prose. */
 export type TaskResultEvidence = {
@@ -250,33 +248,31 @@ export type TaskTrace = {
   threads: TaskTraceThread[];
 };
 
-export const taskInputSchema = z
-  .object({
-    title: z.string().trim().min(1).max(200),
-    description: z.string().trim().min(1).max(16000),
-    agentId: z.string().trim().min(1).max(128).nullable().optional(),
-    category: z.enum(TASK_CATEGORIES).default("other"),
-    level: z.number().int().min(1).max(5).default(2),
-    assessment: z
-      .string()
-      .max(2000)
-      .default("由任务类型、可用工具和当前权限评估；执行权限仍由运行器检查。"),
-    risk: z.enum(TASK_RISKS).default("internal"),
-    executor: z.string().trim().min(1).max(100).default("bot"),
-    workspace: z
-      .string()
-      .trim()
-      .regex(/^[a-z0-9][a-z0-9._-]{0,63}$/i)
-      .nullable()
-      .optional(),
-    priority: z.number().int().min(0).max(100).default(50),
-    dependencies: z.array(z.string().min(1).max(128)).max(30).default([]),
-    maxAttempts: z.number().int().min(1).max(5).default(3),
-    timeoutSeconds: z.number().int().min(10).max(7200).default(900),
-    lane: z.enum(TASK_HORIZON_LANES).optional(),
-    completion: taskCompletionSchema.optional(),
-  })
-  .strict();
+export const taskInputSchema = z.strictObject({
+  title: z.string().trim().min(1).max(200),
+  description: z.string().trim().min(1).max(16000),
+  agentId: z.string().trim().min(1).max(128).nullable().optional(),
+  category: z.enum(TASK_CATEGORIES).default("other"),
+  level: z.number().int().min(1).max(5).default(2),
+  assessment: z
+    .string()
+    .max(2000)
+    .default("由任务类型、可用工具和当前权限评估；执行权限仍由运行器检查。"),
+  risk: z.enum(TASK_RISKS).default("internal"),
+  executor: z.string().trim().min(1).max(100).default("bot"),
+  workspace: z
+    .string()
+    .trim()
+    .regex(/^[a-z0-9][a-z0-9._-]{0,63}$/i)
+    .nullable()
+    .optional(),
+  priority: z.number().int().min(0).max(100).default(50),
+  dependencies: z.array(z.string().min(1).max(128)).max(30).default([]),
+  maxAttempts: z.number().int().min(1).max(5).default(3),
+  timeoutSeconds: z.number().int().min(10).max(7200).default(900),
+  lane: z.enum(TASK_HORIZON_LANES).optional(),
+  completion: taskCompletionSchema.optional(),
+});
 export type TaskInput = z.input<typeof taskInputSchema>;
 export type TaskDiscovery = TaskInput & {
   sourceRef: string;
@@ -305,35 +301,31 @@ export type TaskExecutionContext = {
     data?: Record<string, unknown>;
   }) => Promise<void>;
 };
-export const sourceInputSchema = z
-  .object({
-    kind: z.enum(SOURCE_KINDS),
-    label: z.string().trim().min(1).max(120),
-    enabled: z.boolean().default(true),
-    intervalMinutes: z.number().int().min(15).max(10080).default(60),
-    autoStart: z.boolean().default(false),
-    agentId: z.string().trim().min(1).max(128).nullable().optional(),
-    executor: z.string().trim().min(1).max(100).default("bot"),
-    workspace: z
-      .string()
-      .trim()
-      .regex(/^[a-z0-9][a-z0-9._-]{0,63}$/i)
-      .nullable()
-      .optional(),
-    config: z.record(z.string(), z.unknown()).default({}),
-  })
-  .strict();
+export const sourceInputSchema = z.strictObject({
+  kind: z.enum(SOURCE_KINDS),
+  label: z.string().trim().min(1).max(120),
+  enabled: z.boolean().default(true),
+  intervalMinutes: z.number().int().min(15).max(10080).default(60),
+  autoStart: z.boolean().default(false),
+  agentId: z.string().trim().min(1).max(128).nullable().optional(),
+  executor: z.string().trim().min(1).max(100).default("bot"),
+  workspace: z
+    .string()
+    .trim()
+    .regex(/^[a-z0-9][a-z0-9._-]{0,63}$/i)
+    .nullable()
+    .optional(),
+  config: z.record(z.string(), z.unknown()).default({}),
+});
 export type TaskSourceInput = z.input<typeof sourceInputSchema>;
-export const contextInputSchema = z
-  .object({
-    responsibilities: z.string().max(8000).default(""),
-    projects: z.string().max(12000).default(""),
-    goals: z.string().max(8000).default(""),
-    interests: z.string().max(4000).default(""),
-    habits: z.string().max(4000).default(""),
-    preferences: z.string().max(8000).default(""),
-  })
-  .strict();
+export const contextInputSchema = z.strictObject({
+  responsibilities: z.string().max(8000).default(""),
+  projects: z.string().max(12000).default(""),
+  goals: z.string().max(8000).default(""),
+  interests: z.string().max(4000).default(""),
+  habits: z.string().max(4000).default(""),
+  preferences: z.string().max(8000).default(""),
+});
 
 export function needsTaskApproval(risk: TaskRisk): boolean {
   return risk === "external" || risk === "sensitive" || risk === "publish";

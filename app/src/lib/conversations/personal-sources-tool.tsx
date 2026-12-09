@@ -24,7 +24,7 @@ import {
 } from "@/lib/personal-sources/queries";
 import type { PersonalSourcesStatusView } from "../../../../shared/personal-sources";
 
-const parameters = z.object({}).passthrough();
+const parameters = z.looseObject({});
 
 const TOOLS: readonly { name: string; kind: PersonalSourceKind }[] = [
   { name: "calendar_connect", kind: "calendar" },
@@ -58,22 +58,19 @@ const SOURCE_META: Record<
 > = {
   calendar: {
     disconnectedTitle: "连接个人日历",
-    disconnectedSub:
-      "ICS 订阅链接只发往服务器，加密保存，不会进入聊天记录。",
+    disconnectedSub: "ICS 订阅链接只发往服务器，加密保存，不会进入聊天记录。",
     connectLabel: "连接日历",
     replaceLabel: "修改配置",
   },
   email: {
     disconnectedTitle: "连接电子邮箱",
-    disconnectedSub:
-      "应用专用密码只发往服务器，加密保存，不会进入聊天记录。",
+    disconnectedSub: "应用专用密码只发往服务器，加密保存，不会进入聊天记录。",
     connectLabel: "连接邮箱",
     replaceLabel: "修改配置",
   },
   notify: {
     disconnectedTitle: "绑定随身通知推送",
-    disconnectedSub:
-      "Webhook 地址只发往服务器，加密保存，不会进入聊天记录。",
+    disconnectedSub: "Webhook 地址只发往服务器，加密保存，不会进入聊天记录。",
     connectLabel: "绑定推送",
     replaceLabel: "修改配置",
   },
@@ -94,7 +91,8 @@ function statusDetails(
   }
   if (kind === "email") {
     const mail = data?.email ?? null;
-    if (!mail) return { connected: false, connectedTitle: "", connectedSub: "" };
+    if (!mail)
+      return { connected: false, connectedTitle: "", connectedSub: "" };
     return {
       connected: true,
       connectedTitle: `已连接邮箱 · ${mail.email}`,
@@ -135,9 +133,7 @@ export const PersonalSourceConnectCard = memo(
     const title = details.connected
       ? details.connectedTitle
       : meta.disconnectedTitle;
-    const sub = details.connected
-      ? details.connectedSub
-      : meta.disconnectedSub;
+    const sub = details.connected ? details.connectedSub : meta.disconnectedSub;
 
     const handleSaved = (next: PersonalSourcesStatusView) => {
       queryClient.setQueryData(personalSourcesKeys.all, next);

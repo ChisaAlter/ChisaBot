@@ -320,7 +320,8 @@ const requestView = (row: RequestRow): ConfirmRequestView => {
         !!d && typeof d === "object" && "label" in d && "value" in d,
     ),
     status:
-      row.status === "pending" && new Date(row.expires_at).getTime() < Date.now()
+      row.status === "pending" &&
+      new Date(row.expires_at).getTime() < Date.now()
         ? "expired"
         : row.status,
     decidedVia: row.decided_via,
@@ -427,8 +428,7 @@ export function createConfirmations(
     if (!userId) return;
     try {
       onChanged?.(userId);
-    } catch {
-    }
+    } catch {}
   }
 
   async function ensure() {
@@ -669,14 +669,12 @@ export function createConfirmations(
     );
     return rows.map(ruleView);
   }
-  const ruleInput = z
-    .object({
-      text: z.string().trim().min(1, "写一句规则").max(300, "规则最长 300 字"),
-      category: z.enum(CONFIRM_CATEGORIES),
-      mode: z.enum(["ask", "auto"]),
-      keywords: z.array(z.string().trim().min(1).max(40)).max(8).optional(),
-    })
-    .strict();
+  const ruleInput = z.strictObject({
+    text: z.string().trim().min(1, "写一句规则").max(300, "规则最长 300 字"),
+    category: z.enum(CONFIRM_CATEGORIES),
+    mode: z.enum(["ask", "auto"]),
+    keywords: z.array(z.string().trim().min(1).max(40)).max(8).optional(),
+  });
   async function addRule(
     owner: string,
     input: z.input<typeof ruleInput>,
@@ -1478,9 +1476,10 @@ export function createConfirmations(
   };
 
   // ── 机器人工具 ─────────────────────────────────────────────
-  const detailSchema = z
-    .object({ label: z.string().max(20), value: z.string().max(800) })
-    .strict();
+  const detailSchema = z.strictObject({
+    label: z.string().max(20),
+    value: z.string().max(800),
+  });
   function tools(
     owner: string,
     agentId: string,
@@ -1516,32 +1515,30 @@ export function createConfirmations(
       tool(
         "confirm_action",
         "做一件有后果的事之前、而这件事不是用会自动弹确认卡的工具完成时（例如在浏览器里下单付款、在网页上替用户发消息 / 发帖 / 发邮件、在网页上删除东西），先调用它：按用户的审批偏好，要么直接放行，要么在聊天里出一张确认卡片，工具会等用户点「确认 / 取消」再返回。付款一律要问。返回「已确认」才能做；返回「取消」就不要做。不要在聊天里再用文字问一遍。",
-        z
-          .object({
-            category: z
-              .enum(CONFIRM_CATEGORIES)
-              .describe(
-                "message=对外发消息 delete=删除 purchase=付款购买 device=操作用户的电脑 admin=添加连接器",
-              ),
-            title: z
-              .string()
-              .min(1)
-              .max(80)
-              .describe("要做什么，一句话，如「在京东下单：AirPods Pro 2」"),
-            target: z
-              .string()
-              .max(120)
-              .optional()
-              .describe("对象：发给谁 / 删哪个 / 哪个网站 / 哪台电脑"),
-            details: z
-              .array(detailSchema)
-              .max(6)
-              .optional()
-              .describe(
-                '细节行，如 [{label:"金额",value:"¥1,899"},{label:"收货地址",value:"…"}]',
-              ),
-          })
-          .strict(),
+        z.strictObject({
+          category: z
+            .enum(CONFIRM_CATEGORIES)
+            .describe(
+              "message=对外发消息 delete=删除 purchase=付款购买 device=操作用户的电脑 admin=添加连接器",
+            ),
+          title: z
+            .string()
+            .min(1)
+            .max(80)
+            .describe("要做什么，一句话，如「在京东下单：AirPods Pro 2」"),
+          target: z
+            .string()
+            .max(120)
+            .optional()
+            .describe("对象：发给谁 / 删哪个 / 哪个网站 / 哪台电脑"),
+          details: z
+            .array(detailSchema)
+            .max(6)
+            .optional()
+            .describe(
+              '细节行，如 [{label:"金额",value:"¥1,899"},{label:"收货地址",value:"…"}]',
+            ),
+        }),
         async (input: {
           category: ConfirmCategory;
           title: string;
@@ -1581,14 +1578,12 @@ export function createConfirmations(
       tool(
         "approval_preference_save",
         '用户说「以后 X 不用问我 / 直接做」或「X 要先问我」时调用，把这条审批偏好记下来（之后所有机器人都照做）。text 用用户的原话。只针对某个人 / 某个对象的（如「给张三发微信不用问」）要给 keywords（如 ["张三"]，执行时参数里全部出现才算）；针对整一类的不给 keywords，等于改这一类的偏好。标了（固定）的类别（付款购买、添加连接器）不能设成直接做。',
-        z
-          .object({
-            text: z.string().min(1).max(300).describe("用户原话"),
-            category: z.enum(CONFIRM_CATEGORIES),
-            mode: z.enum(["ask", "auto"]).describe("ask=先问我 auto=直接做"),
-            keywords: z.array(z.string().min(1).max(40)).max(8).optional(),
-          })
-          .strict(),
+        z.strictObject({
+          text: z.string().min(1).max(300).describe("用户原话"),
+          category: z.enum(CONFIRM_CATEGORIES),
+          mode: z.enum(["ask", "auto"]).describe("ask=先问我 auto=直接做"),
+          keywords: z.array(z.string().min(1).max(40)).max(8).optional(),
+        }),
         async (input: {
           text: string;
           category: ConfirmCategory;
@@ -1779,11 +1774,10 @@ export function createConfirmations(
     });
     app.put("/bots/:agentId/permission", async (c) => {
       const body = z
-        .object({
+        .strictObject({
           mode: z.enum(BOT_PERMISSION_MODES),
           acknowledged: z.boolean().optional(),
         })
-        .strict()
         .parse(await c.req.json());
       try {
         return c.json({
@@ -1804,11 +1798,10 @@ export function createConfirmations(
         .enum(CONFIRM_CATEGORIES)
         .parse(c.req.param("category"));
       const body = z
-        .object({
+        .strictObject({
           mode: z.enum(["ask", "auto"]),
           note: z.string().max(300).nullable().optional(),
         })
-        .strict()
         .parse(await c.req.json());
       return c.json({
         pref: await setPref(

@@ -71,7 +71,7 @@ export class WakeUpRefusedError extends Error {
 }
 
 const scheduleSchema = z
-  .object({
+  .strictObject({
     reason: z.string().trim().min(1).max(500),
     in_minutes: z
       .number()
@@ -79,10 +79,9 @@ const scheduleSchema = z
       .min(WAKE_UP_MIN_DELAY_MS / 60_000)
       .max(WAKE_UP_MAX_DELAY_MS / 60_000)
       .optional(),
-    at: z.string().datetime({ offset: true }).optional(),
+    at: z.iso.datetime({ offset: true }).optional(),
     instruction: z.string().trim().max(2000).optional(),
   })
-  .strict()
   .refine(
     (value) => (value.in_minutes === undefined) !== (value.at === undefined),
     {
@@ -346,7 +345,7 @@ export function wakeUpTools(options: {
     tool(
       "list_follow_ups",
       "List the follow-ups you have scheduled for yourself with this person.",
-      z.object({}).strict(),
+      z.strictObject({}),
       async () =>
         (await store.list(ownerUserId, agentId))
           .filter((record) => record.state !== "done")
@@ -361,7 +360,7 @@ export function wakeUpTools(options: {
     tool(
       "cancel_follow_up",
       "Cancel a follow-up you scheduled that has not started yet.",
-      z.object({ id: z.string().min(1).max(400) }).strict(),
+      z.strictObject({ id: z.string().min(1).max(400) }),
       async ({ id }) => {
         if (await store.cancel(ownerUserId, agentId, id, initiator))
           return { cancelled: true };
@@ -508,7 +507,9 @@ export function createWakeUpRunner(options: {
               ...(options.onText
                 ? {
                     onText: (partial) => {
-                      if (canFlushStreamingPrefix(partial, turnContext, false)) {
+                      if (
+                        canFlushStreamingPrefix(partial, turnContext, false)
+                      ) {
                         options.onText?.(item.key, partial);
                       }
                     },

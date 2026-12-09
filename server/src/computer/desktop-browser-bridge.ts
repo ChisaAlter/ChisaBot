@@ -123,88 +123,72 @@ function hashChallenge(
     .digest("hex");
 }
 
-const cookieItemSchema = z
-  .object({
-    name: z.string().min(1).max(256),
-    value: z.string().max(8192),
-    domain: z.string().min(1).max(255),
-    path: z.string().min(1).max(1024).default("/"),
-    expires: z.number().finite().nullable().optional(),
-    httpOnly: z.boolean().default(false),
-    secure: z.boolean().default(false),
-    sameSite: z.enum(["Strict", "Lax", "None"]).optional(),
-  })
-  .strict();
+const cookieItemSchema = z.strictObject({
+  name: z.string().min(1).max(256),
+  value: z.string().max(8192),
+  domain: z.string().min(1).max(255),
+  path: z.string().min(1).max(1024).default("/"),
+  expires: z.number().finite().nullable().optional(),
+  httpOnly: z.boolean().default(false),
+  secure: z.boolean().default(false),
+  sameSite: z.enum(["Strict", "Lax", "None"]).optional(),
+});
 
-const cookieCreateSchema = z
-  .object({
-    deviceId: z.string().min(1).max(120),
-    botId: z.string().min(1).max(120).default("default"),
-    origin: z.string().min(1).max(512),
-    reason: z.string().max(400).optional(),
-    profileHint: z.string().max(160).optional(),
-    timeoutMs: z.number().int().min(1000).max(300_000).optional(),
-    wait: z.boolean().optional(),
-  })
-  .strict();
+const cookieCreateSchema = z.strictObject({
+  deviceId: z.string().min(1).max(120),
+  botId: z.string().min(1).max(120).default("default"),
+  origin: z.string().min(1).max(512),
+  reason: z.string().max(400).optional(),
+  profileHint: z.string().max(160).optional(),
+  timeoutMs: z.number().int().min(1000).max(300_000).optional(),
+  wait: z.boolean().optional(),
+});
 
 const cookieDecisionSchema = z.discriminatedUnion("approved", [
-  z
-    .object({
-      approved: z.literal(true),
-      profileId: z.string().max(160).optional(),
-      cookies: z.array(cookieItemSchema).max(200),
-    })
-    .strict(),
-  z
-    .object({
-      approved: z.literal(false),
-      reason: z.string().max(400).optional(),
-    })
-    .strict(),
+  z.strictObject({
+    approved: z.literal(true),
+    profileId: z.string().max(160).optional(),
+    cookies: z.array(cookieItemSchema).max(200),
+  }),
+  z.strictObject({
+    approved: z.literal(false),
+    reason: z.string().max(400).optional(),
+  }),
 ]);
 
-const webAuthnCreateSchema = z
-  .object({
-    deviceId: z.string().min(1).max(120),
-    botId: z.string().min(1).max(120).default("default"),
-    kind: z.enum(["create", "get"]),
-    origin: z.string().min(1).max(512),
-    rpId: z.string().min(1).max(253),
-    challenge: z.string().min(16).max(512),
-    optionsJson: z.string().max(65_536).optional(),
-    timeoutMs: z.number().int().min(1000).max(300_000).optional(),
-    wait: z.boolean().optional(),
-  })
-  .strict();
+const webAuthnCreateSchema = z.strictObject({
+  deviceId: z.string().min(1).max(120),
+  botId: z.string().min(1).max(120).default("default"),
+  kind: z.enum(["create", "get"]),
+  origin: z.string().min(1).max(512),
+  rpId: z.string().min(1).max(253),
+  challenge: z.string().min(16).max(512),
+  optionsJson: z.string().max(65_536).optional(),
+  timeoutMs: z.number().int().min(1000).max(300_000).optional(),
+  wait: z.boolean().optional(),
+});
 
 const webAuthnResponseSchema = z.discriminatedUnion("ok", [
-  z
-    .object({
-      ok: z.literal(true),
-      credentialId: z.string().min(1).max(512),
-      clientDataJSON: z.string().min(1).max(16_384),
-      attestationObject: z.string().max(65_536).optional(),
-      authenticatorData: z.string().max(16_384).optional(),
-      signature: z.string().max(8192).optional(),
-      userHandle: z.string().max(512).nullable().optional(),
-      transports: z.array(z.string().max(40)).max(8).optional(),
-    })
-    .strict(),
-  z
-    .object({
-      ok: z.literal(false),
-      denied: z.boolean().optional(),
-      error: z.string().min(1).max(500),
-    })
-    .strict(),
+  z.strictObject({
+    ok: z.literal(true),
+    credentialId: z.string().min(1).max(512),
+    clientDataJSON: z.string().min(1).max(16_384),
+    attestationObject: z.string().max(65_536).optional(),
+    authenticatorData: z.string().max(16_384).optional(),
+    signature: z.string().max(8192).optional(),
+    userHandle: z.string().max(512).nullable().optional(),
+    transports: z.array(z.string().max(40)).max(8).optional(),
+  }),
+  z.strictObject({
+    ok: z.literal(false),
+    denied: z.boolean().optional(),
+    error: z.string().min(1).max(500),
+  }),
 ]);
 
-const scopesPatchSchema = z
-  .object({
-    scopes: z.array(z.enum(DESKTOP_BRIDGE_SCOPES)).max(16),
-  })
-  .strict();
+const scopesPatchSchema = z.strictObject({
+  scopes: z.array(z.enum(DESKTOP_BRIDGE_SCOPES)).max(16),
+});
 
 export function createDesktopBrowserBridge(
   options: DesktopBrowserBridgeOptions,

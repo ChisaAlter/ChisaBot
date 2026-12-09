@@ -1395,9 +1395,9 @@ export function createMemoryNotes(
      * 定时任务（用户不在场）时只留一张待确认的整理建议卡片，不会直接删；删除审批设为「直接做」的照常执行，结果里带撤销入口。
      */
     const dreamTool = (): GrantedTool => {
-      const parameters = z
-        .object({ token: z.string().max(64).optional() })
-        .strict();
+      const parameters = z.strictObject({
+        token: z.string().max(64).optional(),
+      });
       const who = (id: string | null) =>
         id === null ? "你" : id === agentId ? "这个机器人" : "其他机器人";
       return {
@@ -1500,12 +1500,10 @@ export function createMemoryNotes(
       tool(
         "memory_search",
         "在你记住的用户笔记里搜（关键词 / 名字 / 话题，中文英文都行）。回答和用户本人、他身边的人、地点、项目、过去的决定有关的问题前先搜；要删除（「忘掉 X」）前也先搜出所有相关的条目。",
-        z
-          .object({
-            query: z.string().max(200).describe("要找什么；留空 = 最近的笔记"),
-            kind: toolKind.optional(),
-          })
-          .strict(),
+        z.strictObject({
+          query: z.string().max(200).describe("要找什么；留空 = 最近的笔记"),
+          kind: toolKind.optional(),
+        }),
         async ({ query, kind }) => {
           const rows = await search(owner, query, kind, 30, viewerInput);
           return rows.length
@@ -1517,28 +1515,26 @@ export function createMemoryNotes(
       tool(
         "memory_save",
         "记下一条值得长期记住的事（用户告诉你的、或从对话里明确得知的）。人物 / 地点 / 项目同名只有一条，新内容会并进去。写用户的原意，不夸大、不把一次说成总是；有条件的写进 context。别存密码、验证码、卡号、证件号。",
-        z
-          .object({
-            kind: toolKind,
-            subject: z
-              .string()
-              .max(MEMORY_LIMITS.subject)
-              .optional()
-              .describe("人名 / 地名 / 项目名；资料和偏好可留空"),
-            content: z.string().min(1).max(MEMORY_LIMITS.content),
-            context: z
-              .string()
-              .max(MEMORY_LIMITS.context)
-              .optional()
-              .describe("什么时候、在哪、和谁时才成立，如「工作日在公司午饭」"),
-            visibility: z
-              .enum(["private", "bot_private"])
-              .optional()
-              .describe(
-                "private=用户通用私密记忆（默认）；bot_private=仅当前机器人私聊可见",
-              ),
-          })
-          .strict(),
+        z.strictObject({
+          kind: toolKind,
+          subject: z
+            .string()
+            .max(MEMORY_LIMITS.subject)
+            .optional()
+            .describe("人名 / 地名 / 项目名；资料和偏好可留空"),
+          content: z.string().min(1).max(MEMORY_LIMITS.content),
+          context: z
+            .string()
+            .max(MEMORY_LIMITS.context)
+            .optional()
+            .describe("什么时候、在哪、和谁时才成立，如「工作日在公司午饭」"),
+          visibility: z
+            .enum(["private", "bot_private"])
+            .optional()
+            .describe(
+              "private=用户通用私密记忆（默认）；bot_private=仅当前机器人私聊可见",
+            ),
+        }),
         async (input) => {
           if (toolOptions.isGroupChat) {
             return `${REFUSAL_MARKER} 群聊中不会读取或写入私人/机器人专属记忆，请在私聊中操作。`;
@@ -1552,21 +1548,19 @@ export function createMemoryNotes(
       tool(
         "memory_update",
         "改写一条已有笔记（事情变了时改原条目，不要另记一条互相矛盾的）。id 来自笔记前面的 [mem_…]。",
-        z
-          .object({
-            id: z.string().max(60),
-            content: z.string().min(1).max(MEMORY_LIMITS.content).optional(),
-            subject: z.string().max(MEMORY_LIMITS.subject).optional(),
-            context: z.string().max(MEMORY_LIMITS.context).optional(),
-          })
-          .strict(),
+        z.strictObject({
+          id: z.string().max(60),
+          content: z.string().min(1).max(MEMORY_LIMITS.content).optional(),
+          subject: z.string().max(MEMORY_LIMITS.subject).optional(),
+          context: z.string().max(MEMORY_LIMITS.context).optional(),
+        }),
         async ({ id, ...patch }) =>
           `已更新：${line(await update(owner, id, patch, viewerInput))}`,
       ),
       tool(
         "memory_forget",
         "删除笔记（真删，不留副本）。用户让你忘掉什么时：先 memory_search 找出所有相关条目（不同说法都搜一下），确认是用户指的那些，再把它们的 id 一起传进来。只删用户指的。",
-        z.object({ ids: z.array(z.string().max(60)).min(1).max(100) }).strict(),
+        z.strictObject({ ids: z.array(z.string().max(60)).min(1).max(100) }),
         async ({ ids }) => {
           const removed = await remove(owner, ids, viewerInput);
           return removed.length
@@ -1577,7 +1571,7 @@ export function createMemoryNotes(
       tool(
         "memory_log",
         "往今天的日志里加一行：这次做了什么、定了什么、还有什么没办完。只写以后用得上的，一两句。",
-        z.object({ entry: z.string().min(1).max(500) }).strict(),
+        z.strictObject({ entry: z.string().min(1).max(500) }),
         async ({ entry }) => {
           if (toolOptions.isGroupChat) {
             return `${REFUSAL_MARKER} 群聊中不会写入私人日志，请在私聊中操作。`;
@@ -1600,7 +1594,7 @@ export function createMemoryNotes(
       tool(
         "memory_dream_undo",
         "撤销最近一次整理记忆（memory_dream）：把被并掉 / 改动的笔记放回整理前的样子。用户说「撤销整理」「把记忆恢复回去」时调用；batchId 不填就撤销最近一次。整理后又被改过的笔记不会被覆盖。",
-        z.object({ batchId: z.string().max(64).optional() }).strict(),
+        z.strictObject({ batchId: z.string().max(64).optional() }),
         async ({ batchId }) => {
           if (toolOptions.isGroupChat) {
             return `${REFUSAL_MARKER} 群聊中不会恢复私人记忆，请在私聊中操作。`;
@@ -1619,21 +1613,19 @@ export function createMemoryNotes(
       tool(
         "knowledge_save",
         "将重要文档、读书笔记、技术资料或网页精华存入用户的「个人知识库（第二大脑）」，带标题与出处，方便日后通过 knowledge_search 检索引用。",
-        z
-          .object({
-            title: z.string().min(1).max(100).describe("知识条目/文档标题"),
-            content: z
-              .string()
-              .min(1)
-              .max(MEMORY_LIMITS.content)
-              .describe("结构化知识正文或核心摘要"),
-            source: z
-              .string()
-              .max(300)
-              .optional()
-              .describe("来源链接、文件名或标签"),
-          })
-          .strict(),
+        z.strictObject({
+          title: z.string().min(1).max(100).describe("知识条目/文档标题"),
+          content: z
+            .string()
+            .min(1)
+            .max(MEMORY_LIMITS.content)
+            .describe("结构化知识正文或核心摘要"),
+          source: z
+            .string()
+            .max(300)
+            .optional()
+            .describe("来源链接、文件名或标签"),
+        }),
         async ({ title, content, source }) => {
           if (toolOptions.isGroupChat) {
             return `${REFUSAL_MARKER} 群聊中不会写入个人知识库，请在私聊中操作。`;
@@ -1657,9 +1649,9 @@ export function createMemoryNotes(
       tool(
         "knowledge_search",
         "在用户的「个人知识库（第二大脑）」、管理员配置的「公共知识库」与长期笔记中检索文档片段与知识条目，返回带标题与来源出处的匹配结果。",
-        z
-          .object({ query: z.string().max(200).describe("检索关键词或问题") })
-          .strict(),
+        z.strictObject({
+          query: z.string().max(200).describe("检索关键词或问题"),
+        }),
         async ({ query }) => {
           const rows = await search(owner, query, undefined, 20, viewerInput);
           if (!rows.length) return "个人知识库中没有找到相关内容。";
@@ -1694,16 +1686,14 @@ export function createMemoryNotes(
       );
       return c.json({ error: "记忆暂时不可用，请重试。" }, 503);
     });
-    const noteBody = z
-      .object({
-        kind: kindSchema,
-        subject: z.string().max(200).nullable().optional(),
-        content: z.string().max(MEMORY_LIMITS.content * 2),
-        context: z.string().max(1000).nullable().optional(),
-        shared: z.boolean().optional(),
-        visibility: visibilitySchema.optional(),
-      })
-      .strict();
+    const noteBody = z.strictObject({
+      kind: kindSchema,
+      subject: z.string().max(200).nullable().optional(),
+      content: z.string().max(MEMORY_LIMITS.content * 2),
+      context: z.string().max(1000).nullable().optional(),
+      shared: z.boolean().optional(),
+      visibility: visibilitySchema.optional(),
+    });
     app.get("/", async (c) => {
       const kind = c.req.query("kind");
       const qAgentId = c.req.query("agentId");
@@ -1743,15 +1733,13 @@ export function createMemoryNotes(
     );
     app.post("/dream", async (c) => {
       const { token } = z
-        .object({ token: z.string().min(1).max(80) })
-        .strict()
+        .strictObject({ token: z.string().min(1).max(80) })
         .parse(await c.req.json().catch(() => ({})));
       return c.json(await dream(c.var.actor.id, token));
     });
     app.post("/dream/undo", async (c) => {
       const { batchId } = z
-        .object({ batchId: z.string().min(1).max(80) })
-        .strict()
+        .strictObject({ batchId: z.string().min(1).max(80) })
         .parse(await c.req.json());
       return c.json(await undoDream(c.var.actor.id, batchId));
     });

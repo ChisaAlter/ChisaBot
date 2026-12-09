@@ -6,16 +6,14 @@ import { localCallerAuthorized } from "./gateway-identity";
 import type { AuthenticatedActor } from "./guards";
 import type { ChisaBotRole } from "./roles";
 
-const accountRoleSyncSchema = z
-  .object({
-    userId: z
-      .string()
-      .trim()
-      .regex(/^[A-Za-z0-9_-]{3,64}$/),
-    role: z.enum(["admin", "user"]).nullable(),
-    version: z.number().int().min(1).optional(),
-  })
-  .strict();
+const accountRoleSyncSchema = z.strictObject({
+  userId: z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z0-9_-]{3,64}$/),
+  role: z.enum(["admin", "user"]).nullable(),
+  version: z.number().int().min(1).optional(),
+});
 
 export type GatewayRoleVersionEntry = {
   version: number;
@@ -167,7 +165,7 @@ export function createGatewayRoleVersionCoordinator(
           const now = nowFn();
           const effectiveVersion =
             version ??
-            (prev?.versioned ? prev.version : prev?.version ?? 0) + 1;
+            (prev?.versioned ? prev.version : (prev?.version ?? 0)) + 1;
           if (prev?.versioned) {
             if (effectiveVersion < prev.version) {
               versions.set(userId, prev);

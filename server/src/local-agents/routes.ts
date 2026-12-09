@@ -59,104 +59,84 @@ import {
   settingsPatchSchema,
 } from "./workspace-auth";
 
-export const driverConfigSchema: z.ZodType<AgentDriverConfig> = z
-  .object({
-    commandPath: z.string().max(600).nullable().optional(),
-    homePath: z.string().max(600).nullable().optional(),
-    shadowHomePath: z.string().max(600).nullable().optional(),
-    extraArgs: z.array(z.string().max(500)).max(40).optional(),
-    model: z.string().max(200).nullable().optional(),
-    baseUrl: z.string().max(600).nullable().optional(),
-    fixProxy: z.boolean().optional(),
-    protocolMode: z.enum(["auto", "acp", "cli"]).optional(),
-    acpSource: z.enum(["registry", "local"]).optional(),
-    acpAgentId: z.string().max(120).nullable().optional(),
-    acpLauncher: z.enum(["npx", "uvx", "binary", "custom"]).optional(),
-    acpPackage: z.string().max(300).nullable().optional(),
-    authMethodId: z.string().max(120).nullable().optional(),
-    stdinPrompt: z.boolean().optional(),
-    outputFormat: z.enum(["text", "jsonl"]).optional(),
-    defaultIsolation: z.enum(ISOLATIONS).nullable().optional(),
-    maxProfile: z.enum(AGENT_PROFILES).nullable().optional(),
-    requireStartApproval: z.boolean().optional(),
-  })
-  .strict();
+export const driverConfigSchema: z.ZodType<AgentDriverConfig> = z.strictObject({
+  commandPath: z.string().max(600).nullable().optional(),
+  homePath: z.string().max(600).nullable().optional(),
+  shadowHomePath: z.string().max(600).nullable().optional(),
+  extraArgs: z.array(z.string().max(500)).max(40).optional(),
+  model: z.string().max(200).nullable().optional(),
+  baseUrl: z.string().max(600).nullable().optional(),
+  fixProxy: z.boolean().optional(),
+  protocolMode: z.enum(["auto", "acp", "cli"]).optional(),
+  acpSource: z.enum(["registry", "local"]).optional(),
+  acpAgentId: z.string().max(120).nullable().optional(),
+  acpLauncher: z.enum(["npx", "uvx", "binary", "custom"]).optional(),
+  acpPackage: z.string().max(300).nullable().optional(),
+  authMethodId: z.string().max(120).nullable().optional(),
+  stdinPrompt: z.boolean().optional(),
+  outputFormat: z.enum(["text", "jsonl"]).optional(),
+  defaultIsolation: z.enum(ISOLATIONS).nullable().optional(),
+  maxProfile: z.enum(AGENT_PROFILES).nullable().optional(),
+  requireStartApproval: z.boolean().optional(),
+});
 
-export const envVarInputSchema = z
-  .object({
-    name: z.string().min(1).max(120),
-    value: z.string().max(8000).optional(),
-    sensitive: z.boolean().optional(),
-    keepExisting: z.boolean().optional(),
-  })
-  .strict();
+export const envVarInputSchema = z.strictObject({
+  name: z.string().min(1).max(120),
+  value: z.string().max(8000).optional(),
+  sensitive: z.boolean().optional(),
+  keepExisting: z.boolean().optional(),
+});
 
-export const instanceCreateSchema = z
-  .object({
-    environmentId: z.string().min(1).max(120),
-    driver: z.enum(AGENT_DRIVER_KINDS),
-    name: z.string().min(1).max(80),
-    slug: z.string().max(60).optional(),
-    description: z.string().max(1000).optional(),
-    enabled: z.boolean().optional(),
-    allowAsCore: z.boolean().optional(),
-    allowAsSubagent: z.boolean().optional(),
-    exposeAsTool: z.boolean().optional(),
-    config: driverConfigSchema.optional(),
-    envVars: z.array(envVarInputSchema).max(50).optional(),
-  })
-  .strict();
+export const instanceCreateSchema = z.strictObject({
+  environmentId: z.string().min(1).max(120),
+  driver: z.enum(AGENT_DRIVER_KINDS),
+  name: z.string().min(1).max(80),
+  slug: z.string().max(60).optional(),
+  description: z.string().max(1000).optional(),
+  enabled: z.boolean().optional(),
+  allowAsCore: z.boolean().optional(),
+  allowAsSubagent: z.boolean().optional(),
+  exposeAsTool: z.boolean().optional(),
+  config: driverConfigSchema.optional(),
+  envVars: z.array(envVarInputSchema).max(50).optional(),
+});
 
-export const instancePatchSchema = z
-  .object({
-    environmentId: z.string().min(1).max(120).optional(),
-    name: z.string().min(1).max(80).optional(),
-    slug: z.string().max(60).optional(),
-    description: z.string().max(1000).optional(),
-    enabled: z.boolean().optional(),
-    allowAsCore: z.boolean().optional(),
-    allowAsSubagent: z.boolean().optional(),
-    exposeAsTool: z.boolean().optional(),
-    sortOrder: z.number().int().min(0).max(10_000).optional(),
-    config: driverConfigSchema.optional(),
-    envVars: z.array(envVarInputSchema).max(50).optional(),
-  })
-  .strict();
+export const instancePatchSchema = z.strictObject({
+  environmentId: z.string().min(1).max(120).optional(),
+  name: z.string().min(1).max(80).optional(),
+  slug: z.string().max(60).optional(),
+  description: z.string().max(1000).optional(),
+  enabled: z.boolean().optional(),
+  allowAsCore: z.boolean().optional(),
+  allowAsSubagent: z.boolean().optional(),
+  exposeAsTool: z.boolean().optional(),
+  sortOrder: z.number().int().min(0).max(10_000).optional(),
+  config: driverConfigSchema.optional(),
+  envVars: z.array(envVarInputSchema).max(50).optional(),
+});
 
-export const botGrantPatchSchema = z
-  .object({
-    mode: z.enum(BOT_AGENT_GRANT_MODES).optional(),
-    instanceIds: z.array(z.string().min(1).max(120)).max(200).optional(),
-    exposeNamedTools: z.boolean().optional(),
-    allowNestedSubagents: z.boolean().optional(),
-    maxDepth: z.number().int().min(1).max(5).optional(),
-  })
-  .strict();
+export const botGrantPatchSchema = z.strictObject({
+  mode: z.enum(BOT_AGENT_GRANT_MODES).optional(),
+  instanceIds: z.array(z.string().min(1).max(120)).max(200).optional(),
+  exposeNamedTools: z.boolean().optional(),
+  allowNestedSubagents: z.boolean().optional(),
+  maxDepth: z.number().int().min(1).max(5).optional(),
+});
 
-export const antigravityInstallSchema = z
-  .object({
-    force: z.boolean().optional(),
-    version: z.string().trim().min(1).max(80).optional(),
-  })
-  .strict();
+export const antigravityInstallSchema = z.strictObject({
+  force: z.boolean().optional(),
+  version: z.string().trim().min(1).max(80).optional(),
+});
 
-export const antigravityLoginStartSchema = z
-  .object({
-    authMethodId: z.string().trim().min(1).max(120).optional(),
-    restart: z.boolean().optional(),
-  })
-  .strict();
+export const antigravityLoginStartSchema = z.strictObject({
+  authMethodId: z.string().trim().min(1).max(120).optional(),
+  restart: z.boolean().optional(),
+});
 
-export const antigravityLoginSubmitSchema = z
-  .object({
-    code: z
-      .string()
-      .trim()
-      .min(1, "请粘贴授权码或回调页面完整链接。")
-      .max(4096),
-    sessionId: z.string().trim().min(1).max(120).optional(),
-  })
-  .strict();
+export const antigravityLoginSubmitSchema = z.strictObject({
+  code: z.string().trim().min(1, "请粘贴授权码或回调页面完整链接。").max(4096),
+  sessionId: z.string().trim().min(1).max(120).optional(),
+});
 
 async function readOptionalJsonBody(req: {
   text: () => Promise<string>;
@@ -1091,7 +1071,7 @@ export function createLocalAgentRoutes(deps: LocalAgentRoutesDeps) {
     });
     app.post("/tasks/:id/continue", async (c) => {
       const body = z
-        .object({
+        .strictObject({
           prompt: z.string().min(1).max(20_000).optional(),
           answers: z
             .record(z.string(), z.union([z.array(z.string()), z.string()]))
@@ -1099,7 +1079,6 @@ export function createLocalAgentRoutes(deps: LocalAgentRoutesDeps) {
           mode: z.enum(["wait", "async"]).optional(),
           waitTimeoutMs: z.number().int().min(1000).max(180_000).optional(),
         })
-        .strict()
         .parse(await c.req.json());
       const outcome = await continueTask({
         ownerUserId: c.var.actor.id,
@@ -1115,7 +1094,7 @@ export function createLocalAgentRoutes(deps: LocalAgentRoutesDeps) {
     });
     app.post("/tasks/:id/answer", async (c) => {
       const body = z
-        .object({
+        .strictObject({
           answers: z.record(
             z.string(),
             z.union([z.array(z.string()), z.string()]),
@@ -1123,7 +1102,6 @@ export function createLocalAgentRoutes(deps: LocalAgentRoutesDeps) {
           requestId: z.string().min(1).max(200),
           attempt: z.number().int().min(1).max(1000),
         })
-        .strict()
         .parse(await c.req.json());
       const task = await answerPendingInput(
         c.var.actor.id,

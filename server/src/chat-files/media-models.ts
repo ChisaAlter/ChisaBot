@@ -108,11 +108,11 @@ const MEDIA_FETCH_LIMITS: Record<
 const iso = (value: Date | string | null | undefined) =>
   value ? new Date(value).toISOString() : null;
 const hint = (key: string) => (key.length >= 8 ? key.slice(-4) : "");
-const httpUrl = z
+export const httpUrl = z
   .string()
   .trim()
   .max(300)
-  .url("接口地址要写成 https://… 这样的网址")
+  .pipe(z.url("接口地址要写成 https://… 这样的网址"))
   .refine(
     (v) => /^https?:\/\//i.test(v),
     "接口地址要以 http:// 或 https:// 开头",
@@ -368,17 +368,15 @@ export function createMediaModels(
     };
   }
 
-  const imageDefaultInput = z
-    .object({
-      enabled: z.boolean(),
-      provider: z.enum(["minimax", "openai"]),
-      baseUrl: httpUrl,
-      model: z.string().trim().min(1, "要填模型名").max(120),
-      editModel: z.string().trim().max(120).optional().default(""),
-      /** 不传 = 保留已存的；空字符串 = 清掉已存的（改用环境变量）。 */
-      apiKey: z.string().max(4000).optional(),
-    })
-    .strict();
+  const imageDefaultInput = z.strictObject({
+    enabled: z.boolean(),
+    provider: z.enum(["minimax", "openai"]),
+    baseUrl: httpUrl,
+    model: z.string().trim().min(1, "要填模型名").max(120),
+    editModel: z.string().trim().max(120).optional().default(""),
+    /** 不传 = 保留已存的；空字符串 = 清掉已存的（改用环境变量）。 */
+    apiKey: z.string().max(4000).optional(),
+  });
 
   async function saveImageDefault(
     actorId: string,
@@ -567,14 +565,12 @@ export function createMediaModels(
     }
   }
 
-  const visionInput = z
-    .object({
-      mode: z.enum(["follow", "custom"]),
-      baseUrl: z.string().trim().max(300).optional(),
-      model: z.string().trim().max(160).optional(),
-      apiKey: z.string().max(4000).optional(),
-    })
-    .strict();
+  const visionInput = z.strictObject({
+    mode: z.enum(["follow", "custom"]),
+    baseUrl: z.string().trim().max(300).optional(),
+    model: z.string().trim().max(160).optional(),
+    apiKey: z.string().max(4000).optional(),
+  });
 
   /** custom 必须齐：地址、模型、密钥（新填的或已存的）。 */
   function requireComplete(
@@ -616,16 +612,14 @@ export function createMediaModels(
     return visionView(await mediaRow("", "vision"));
   }
 
-  const personalImageInput = z
-    .object({
-      mode: z.enum(["default", "custom"]),
-      provider: z.enum(["minimax", "openai"]).optional(),
-      baseUrl: z.string().trim().max(300).optional(),
-      model: z.string().trim().max(120).optional(),
-      editModel: z.string().trim().max(120).optional(),
-      apiKey: z.string().max(4000).optional(),
-    })
-    .strict();
+  const personalImageInput = z.strictObject({
+    mode: z.enum(["default", "custom"]),
+    provider: z.enum(["minimax", "openai"]).optional(),
+    baseUrl: z.string().trim().max(300).optional(),
+    model: z.string().trim().max(120).optional(),
+    editModel: z.string().trim().max(120).optional(),
+    apiKey: z.string().max(4000).optional(),
+  });
 
   async function savePersonalImage(
     userId: string,
@@ -649,9 +643,9 @@ export function createMediaModels(
     return personalView(userId);
   }
 
-  const personalVisionInput = visionInput
-    .extend({ mode: z.enum(["default", "follow", "custom"]) })
-    .strict();
+  const personalVisionInput = visionInput.extend({
+    mode: z.enum(["default", "follow", "custom"]),
+  });
 
   async function savePersonalVision(
     userId: string,
@@ -715,9 +709,7 @@ export function createMediaModels(
     return config ? { config, source: "default", guardPublic: false } : null;
   }
 
-  async function imageViewFor(
-    userId: string,
-  ): Promise<{
+  async function imageViewFor(userId: string): Promise<{
     ready: boolean;
     provider: ImageProviderKind;
     source: "personal" | "default" | null;
@@ -961,15 +953,13 @@ export function createMediaModels(
 
   // ------------------------------------------------------------------ 检查
 
-  const probeImageInput = z
-    .object({
-      scope: z.enum(["default", "personal"]),
-      provider: z.enum(["minimax", "openai"]),
-      baseUrl: httpUrl,
-      model: z.string().trim().min(1, "要填模型名").max(120),
-      apiKey: z.string().max(4000).optional(),
-    })
-    .strict();
+  const probeImageInput = z.strictObject({
+    scope: z.enum(["default", "personal"]),
+    provider: z.enum(["minimax", "openai"]),
+    baseUrl: httpUrl,
+    model: z.string().trim().min(1, "要填模型名").max(120),
+    apiKey: z.string().max(4000).optional(),
+  });
 
   async function probeImage(
     userId: string,
@@ -1014,14 +1004,12 @@ export function createMediaModels(
     return probeImageModel(config, fetchFor("probe-image", guardPublic));
   }
 
-  const probeVisionInput = z
-    .object({
-      scope: z.enum(["default", "personal"]),
-      baseUrl: httpUrl,
-      model: z.string().trim().min(1, "要填模型名").max(160),
-      apiKey: z.string().max(4000).optional(),
-    })
-    .strict();
+  const probeVisionInput = z.strictObject({
+    scope: z.enum(["default", "personal"]),
+    baseUrl: httpUrl,
+    model: z.string().trim().min(1, "要填模型名").max(160),
+    apiKey: z.string().max(4000).optional(),
+  });
 
   async function probeVision(
     userId: string,

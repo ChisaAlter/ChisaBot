@@ -59,20 +59,18 @@ const chat = z.object({
     })
     .optional(),
 });
-const partSchema = z
-  .object({
-    text: z.string().optional(),
-    thought: z.boolean().optional(),
-    thoughtSignature: z.string().optional(),
-    functionCall: z
-      .object({
-        name: z.string(),
-        args: z.record(z.string(), z.unknown()).optional(),
-        id: z.string().optional(),
-      })
-      .optional(),
-  })
-  .passthrough();
+const partSchema = z.looseObject({
+  text: z.string().optional(),
+  thought: z.boolean().optional(),
+  thoughtSignature: z.string().optional(),
+  functionCall: z
+    .object({
+      name: z.string(),
+      args: z.record(z.string(), z.unknown()).optional(),
+      id: z.string().optional(),
+    })
+    .optional(),
+});
 type Part = z.infer<typeof partSchema>;
 type Content = { role: "user" | "model"; parts: Part[] };
 const nativeResponse = z.object({

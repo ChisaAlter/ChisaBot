@@ -849,15 +849,13 @@ export function createSharingService(options: SharingServiceOptions) {
    * 并引导用户前往「设置 → 分享给朋友」审阅、逐条决定是否附带记忆并下载 ZIP。
    */
   function tools(userId: string, currentBotId: string): GrantedTool[] {
-    const parameters = z
-      .object({
-        botId: z
-          .string()
-          .max(128)
-          .optional()
-          .describe("要打包配方的机器人 ID；留空表示当前机器人"),
-      })
-      .strict();
+    const parameters = z.strictObject({
+      botId: z
+        .string()
+        .max(128)
+        .optional()
+        .describe("要打包配方的机器人 ID；留空表示当前机器人"),
+    });
 
     const exportTool: GrantedTool = {
       name: "export_bot_template",

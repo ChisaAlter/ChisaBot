@@ -209,11 +209,9 @@ function extractSanitizedBodyMetadata(body: unknown): {
   };
 }
 
-const toggleSchema = z
-  .object({
-    enabled: z.boolean({ error: "enabled 字段必须是布尔值。" }),
-  })
-  .strict();
+const toggleSchema = z.strictObject({
+  enabled: z.boolean({ error: "enabled 字段必须是布尔值。" }),
+});
 
 export function createModelObservationService(options?: {
   capacity?: number;

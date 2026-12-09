@@ -9,43 +9,36 @@ import { validatePanelDefinition } from "../../../shared/panels/validate";
 import type { GrantedTool } from "../plugins/tools";
 import type { PanelStore } from "./store";
 const schema = z.record(z.string(), z.unknown());
-const capability = z
-  .object({
-    id: z.string(),
-    adapter: z.string(),
-    action: z.string(),
-    inputSchema: schema,
-    outputSchema: schema,
-    scope: schema,
-    effect: z.enum(["read", "write"]),
-  })
-  .strict();
-const definitionSchema = z
-  .object({
-    name: z.string().max(80),
-    html: z.string(),
-    css: z.string(),
-    script: z.string(),
-    manifest: z
-      .object({ data: z.array(capability), tasks: z.array(capability) })
-      .strict(),
-    stateSchema: schema,
-    schemaVersion: z.number().int().positive(),
-    initialState: z.unknown(),
-    size: z
-      .object({
-        width: z.number().min(280).max(600),
-        height: z.union([z.literal("auto"), z.number().min(160).max(960)]),
-      })
-      .strict(),
-  })
-  .strict();
-const parameters = z
-  .object({
-    expectedDraftRevision: z.number().int().nonnegative(),
-    definition: definitionSchema,
-  })
-  .strict();
+const capability = z.strictObject({
+  id: z.string(),
+  adapter: z.string(),
+  action: z.string(),
+  inputSchema: schema,
+  outputSchema: schema,
+  scope: schema,
+  effect: z.enum(["read", "write"]),
+});
+const definitionSchema = z.strictObject({
+  name: z.string().max(80),
+  html: z.string(),
+  css: z.string(),
+  script: z.string(),
+  manifest: z.strictObject({
+    data: z.array(capability),
+    tasks: z.array(capability),
+  }),
+  stateSchema: schema,
+  schemaVersion: z.number().int().positive(),
+  initialState: z.unknown(),
+  size: z.strictObject({
+    width: z.number().min(280).max(600),
+    height: z.union([z.literal("auto"), z.number().min(160).max(960)]),
+  }),
+});
+const parameters = z.strictObject({
+  expectedDraftRevision: z.number().int().nonnegative(),
+  definition: definitionSchema,
+});
 export function createPanelAuthoring(options: {
   store: PanelStore;
   authorize(ctx: ActorContext, manage: boolean): Promise<void>;

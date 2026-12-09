@@ -9,7 +9,11 @@
  * 照抄 proactive/restriction.ts 的做法（主动任务的只读限制），不是一套新机制。
  */
 import { z } from "zod";
-import { toolAllowed, type ToolRule, type WorkflowGateResult } from "../../../shared/workflows";
+import {
+  toolAllowed,
+  type ToolRule,
+  type WorkflowGateResult,
+} from "../../../shared/workflows";
 import type { AuditInitiator } from "../audit";
 import { type GrantedTool, REFUSAL_MARKER } from "../plugins/tools";
 
@@ -33,17 +37,25 @@ export function clearStepPolicy(initiatorId: string) {
   policies.delete(initiatorId);
 }
 
-export function isWorkflowInitiator(initiator: AuditInitiator | undefined | null): initiator is { kind: "workflow"; id: string } {
+export function isWorkflowInitiator(
+  initiator: AuditInitiator | undefined | null,
+): initiator is { kind: "workflow"; id: string } {
   return !!initiator && initiator.kind === "workflow";
 }
 
 /** 当前发起者的规则。工作流发起者却没登记（进程重启后的残留回合）= 一律拒绝。 */
-export function policyFor(initiator: AuditInitiator | undefined | null): Policy | null | "deny-all" {
+export function policyFor(
+  initiator: AuditInitiator | undefined | null,
+): Policy | null | "deny-all" {
   if (!isWorkflowInitiator(initiator)) return null;
   return policies.get(initiator.id) ?? "deny-all";
 }
 
-export function workflowToolAllowed(initiator: AuditInitiator | undefined | null, name: string, ref?: string): boolean {
+export function workflowToolAllowed(
+  initiator: AuditInitiator | undefined | null,
+  name: string,
+  ref?: string,
+): boolean {
   const policy = policyFor(initiator);
   if (policy === null) return true;
   if (policy === "deny-all") return false;
@@ -72,28 +84,57 @@ export function guardWorkflowCallback(
   return null;
 }
 
-const gateFindingSchema = z
-  .object({
-    severity: z.enum(["high", "medium", "low"]).describe("问题严重程度"),
-    title: z.string().trim().min(1).max(200).describe("问题标题"),
-    evidence: z.string().trim().max(1000).optional().describe("具体证据、位置或复现说明"),
-    detail: z.string().trim().max(1000).optional().describe("问题详情补充"),
-  })
-  .strict();
+const gateFindingSchema = z.strictObject({
+  severity: z.enum(["high", "medium", "low"]).describe("问题严重程度"),
+  title: z.string().trim().min(1).max(200).describe("问题标题"),
+  evidence: z
+    .string()
+    .trim()
+    .max(1000)
+    .optional()
+    .describe("具体证据、位置或复现说明"),
+  detail: z.string().trim().max(1000).optional().describe("问题详情补充"),
+});
 
-const gateParamsSchema = z
-  .object({
-    decision: z
-      .enum(["pass", "rework", "fail", "human"])
-      .describe("pass=通过并进入下一步；rework=打回重做/继续修正；fail=直接判定失败；human=需要人类介入拍板"),
-    reason: z.string().trim().min(1).max(2000).optional().describe("裁决结论与核心原因说明"),
-    summary: z.string().trim().min(1).max(2000).optional().describe("裁决结论摘要（等同于 reason）"),
-    actionRequired: z.string().trim().max(1000).optional().describe("当 decision 为 rework 或 human 时，明确需要修改或人工决定的事项"),
-    findings: z.array(gateFindingSchema).max(20).optional().describe("发现的具体问题列表"),
-  })
-  .strict();
+const gateParamsSchema = z.strictObject({
+  decision: z
+    .enum(["pass", "rework", "fail", "human"])
+    .describe(
+      "pass=通过并进入下一步；rework=打回重做/继续修正；fail=直接判定失败；human=需要人类介入拍板",
+    ),
+  reason: z
+    .string()
+    .trim()
+    .min(1)
+    .max(2000)
+    .optional()
+    .describe("裁决结论与核心原因说明"),
+  summary: z
+    .string()
+    .trim()
+    .min(1)
+    .max(2000)
+    .optional()
+    .describe("裁决结论摘要（等同于 reason）"),
+  actionRequired: z
+    .string()
+    .trim()
+    .max(1000)
+    .optional()
+    .describe(
+      "当 decision 为 rework 或 human 时，明确需要修改或人工决定的事项",
+    ),
+  findings: z
+    .array(gateFindingSchema)
+    .max(20)
+    .optional()
+    .describe("发现的具体问题列表"),
+});
 
-function createGateTool(initiator: { kind: "workflow"; id: string }): GrantedTool {
+function createGateTool(initiator: {
+  kind: "workflow";
+  id: string;
+}): GrantedTool {
   return {
     name: SUBMIT_GATE_RESULT_TOOL,
     ref: `workflows/${SUBMIT_GATE_RESULT_TOOL}`,
@@ -110,7 +151,8 @@ function createGateTool(initiator: { kind: "workflow"; id: string }): GrantedToo
       if (!parsed.success) {
         return `${REFUSAL_MARKER} submit_gate_result 参数格式不对：${parsed.error.issues[0]?.message ?? "请检查必填项"}`;
       }
-      const reasonText = parsed.data.reason ?? parsed.data.summary ?? "已完成验收裁决";
+      const reasonText =
+        parsed.data.reason ?? parsed.data.summary ?? "已完成验收裁决";
       const findings = parsed.data.findings?.map((f) => ({
         severity: f.severity,
         title: f.title,
@@ -120,12 +162,18 @@ function createGateTool(initiator: { kind: "workflow"; id: string }): GrantedToo
         decision: parsed.data.decision,
         reason: reasonText,
         summary: reasonText,
-        ...(parsed.data.actionRequired ? { actionRequired: parsed.data.actionRequired } : {}),
+        ...(parsed.data.actionRequired
+          ? { actionRequired: parsed.data.actionRequired }
+          : {}),
         ...(findings?.length ? { findings } : {}),
         submittedAt: new Date().toISOString(),
       };
       policy.onGateSubmit(result);
-      return JSON.stringify({ ok: true, decision: result.decision, message: "已记录验证门裁决结果。" });
+      return JSON.stringify({
+        ok: true,
+        decision: result.decision,
+        message: "已记录验证门裁决结果。",
+      });
     },
   };
 }
@@ -139,7 +187,10 @@ export function restrictToolsForWorkflow<A extends unknown[]>(
   return async (...args: A) => {
     const tools = await load(...args);
     const policy = policyFor(initiator);
-    const gateTools = policy && policy !== "deny-all" && policy.onGateSubmit ? [createGateTool(initiator)] : [];
+    const gateTools =
+      policy && policy !== "deny-all" && policy.onGateSubmit
+        ? [createGateTool(initiator)]
+        : [];
     return [...tools, ...gateTools]
       .filter((tool) => workflowToolAllowed(initiator, tool.name, tool.ref))
       .map((tool) => ({
@@ -147,7 +198,8 @@ export function restrictToolsForWorkflow<A extends unknown[]>(
         execute: async (input: unknown, context) => {
           if (!workflowToolAllowed(initiator, tool.name, tool.ref)) {
             const current = policyFor(initiator);
-            if (current && current !== "deny-all") current.onBlocked?.(tool.name);
+            if (current && current !== "deny-all")
+              current.onBlocked?.(tool.name);
             return refusal(tool.name);
           }
           return tool.execute(input, context);
@@ -157,19 +209,27 @@ export function restrictToolsForWorkflow<A extends unknown[]>(
 }
 
 /** 包住找别的机器人（message_bot）和面板工具：同样按名字过滤。 */
-export function restrictNamedToolsForWorkflow<A extends unknown[], R extends { name: string; ref?: string }>(
+export function restrictNamedToolsForWorkflow<
+  A extends unknown[],
+  R extends { name: string; ref?: string },
+>(
   initiator: AuditInitiator | undefined,
   load: (...args: A) => Promise<readonly R[]>,
 ): (...args: A) => Promise<R[]> {
-  if (!isWorkflowInitiator(initiator)) return async (...args: A) => [...(await load(...args))];
-  return async (...args: A) => (await load(...args)).filter((tool) => workflowToolAllowed(initiator, tool.name, tool.ref));
+  if (!isWorkflowInitiator(initiator))
+    return async (...args: A) => [...(await load(...args))];
+  return async (...args: A) =>
+    (await load(...args)).filter((tool) =>
+      workflowToolAllowed(initiator, tool.name, tool.ref),
+    );
 }
 
 /** 无头工具（computer_* 等）用的过滤，形状是 { definition: { name } }。 */
-export function filterHeadlessForWorkflow<T extends { definition: { name: string } }>(
-  initiator: AuditInitiator | undefined,
-  tools: T[],
-): T[] {
+export function filterHeadlessForWorkflow<
+  T extends { definition: { name: string } },
+>(initiator: AuditInitiator | undefined, tools: T[]): T[] {
   if (!isWorkflowInitiator(initiator)) return tools;
-  return tools.filter((tool) => workflowToolAllowed(initiator, tool.definition.name));
+  return tools.filter((tool) =>
+    workflowToolAllowed(initiator, tool.definition.name),
+  );
 }

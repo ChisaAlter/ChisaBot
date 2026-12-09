@@ -28,16 +28,14 @@ export const subscriptionSchema = z.object({
   source: z.enum(responsibilitySources),
   eventType: text(128),
 });
-export const responsibilityInputSchema = z
-  .object({
-    agentId: text(128),
-    channelId: text(128),
-    title: text(160),
-    instruction: text(6000),
-    successCriteria: text(3000),
-    subscriptions: z.array(subscriptionSchema).max(20).default([]),
-  })
-  .strict();
+export const responsibilityInputSchema = z.strictObject({
+  agentId: text(128),
+  channelId: text(128),
+  title: text(160),
+  instruction: text(6000),
+  successCriteria: text(3000),
+  subscriptions: z.array(subscriptionSchema).max(20).default([]),
+});
 export const responsibilityPatchSchema = responsibilityInputSchema
   .pick({
     title: true,
@@ -45,10 +43,9 @@ export const responsibilityPatchSchema = responsibilityInputSchema
     successCriteria: true,
     subscriptions: true,
   })
-  .partial()
-  .strict();
+  .partial();
 export const responsibilityEventSchema = z
-  .object({
+  .strictObject({
     ownerUserId: text(128),
     source: z.enum(responsibilitySources),
     externalId: text(256),
@@ -62,7 +59,6 @@ export const responsibilityEventSchema = z
      */
     triggerId: text(128).optional(),
   })
-  .strict()
   .superRefine((event, context) => {
     if (JSON.stringify(event.payload).length > 32_768)
       context.addIssue({

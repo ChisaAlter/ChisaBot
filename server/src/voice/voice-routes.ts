@@ -28,28 +28,26 @@ const SESSION_BODY_LIMIT_BYTES = 16 * 1024;
 const MAX_PENDING_TICKETS = 64;
 const TICKET_TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 
-const createSessionSchema = z
-  .object({
-    botId: z
-      .string({ error: "请选择有效的机器人。" })
-      .trim()
-      .min(1, "机器人 ID 不能为空。")
-      .max(128, "机器人 ID 过长。"),
-    channelId: z
-      .string({ error: "频道 ID 必须是字符串。" })
-      .trim()
-      .min(1, "频道 ID 不能为空。")
-      .max(128, "频道 ID 过长。")
-      .optional(),
-    audioProcessing: z
-      .enum(VOICE_AUDIO_PROCESSING_MODES, {
-        error: "不支持的音频处理能力模式。",
-      })
-      .optional(),
-    voice: z.string().trim().min(1).max(128).optional(),
-    speed: z.number().finite().min(0.25).max(4).optional(),
-  })
-  .strict();
+const createSessionSchema = z.strictObject({
+  botId: z
+    .string({ error: "请选择有效的机器人。" })
+    .trim()
+    .min(1, "机器人 ID 不能为空。")
+    .max(128, "机器人 ID 过长。"),
+  channelId: z
+    .string({ error: "频道 ID 必须是字符串。" })
+    .trim()
+    .min(1, "频道 ID 不能为空。")
+    .max(128, "频道 ID 过长。")
+    .optional(),
+  audioProcessing: z
+    .enum(VOICE_AUDIO_PROCESSING_MODES, {
+      error: "不支持的音频处理能力模式。",
+    })
+    .optional(),
+  voice: z.string().trim().min(1).max(128).optional(),
+  speed: z.number().finite().min(0.25).max(4).optional(),
+});
 
 type VoiceTicketRecord = {
   callId: string;

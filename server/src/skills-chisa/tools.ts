@@ -514,7 +514,7 @@ export function createChisaSkills(options: {
       tool(
         "skill_list",
         "列出或搜索用户的技能（名字、标题、什么时候用）。目录里没看到合适的时再搜。",
-        z.object({ query: z.string().max(200).optional() }).strict(),
+        z.strictObject({ query: z.string().max(200).optional() }),
         async ({ query }) => {
           const available = await resolveAvailableTools();
           let skills = await visible(userId, available);
@@ -545,7 +545,7 @@ export function createChisaSkills(options: {
       tool(
         "skill_load",
         "加载一个技能的完整说明。开始做一件事之前，只要目录里有对得上的技能就先加载它，再按里面的方法做。",
-        z.object({ slug: z.string().max(60) }).strict(),
+        z.strictObject({ slug: z.string().max(60) }),
         async ({ slug }) => {
           const skill = await find(slug, true);
           if (!skill)
@@ -564,12 +564,10 @@ export function createChisaSkills(options: {
       tool(
         "skill_read_file",
         "只读方式读取多文件技能包中的辅助脚本或模板文件（不可修改）。",
-        z
-          .object({
-            slug: z.string().max(60),
-            path: z.string().min(1).max(240),
-          })
-          .strict(),
+        z.strictObject({
+          slug: z.string().max(60),
+          path: z.string().min(1).max(240),
+        }),
         async ({ slug, path }) => {
           const skill = await find(slug, true);
           if (!skill) return `${REFUSAL_MARKER} 没有叫「${slug}」的技能。`;
@@ -585,31 +583,29 @@ export function createChisaSkills(options: {
       tool(
         "skill_save",
         "新建或整体改写用户自己的技能。仅当用户明确交代「以后某类事都这样做」或要求保存流程时直接调用；若只是你自己总结出可复用做法，先在回复末尾简短提议用户确认后再保存（不要擅自写入）。名字是小写英文字母、数字和连字符（如 weekly-report）；说明写成以后照着就能做的步骤、要注意的偏好和坑，不写一次性的细节。",
-        z
-          .object({
-            slug: z
-              .string()
-              .max(40)
-              .describe("小写字母、数字、连字符，2–40 个字符"),
-            title: z.string().min(1).max(60).describe("中文标题"),
-            summary: z.string().max(200).describe("一句话：什么时候用这个技能"),
-            instructions: z
-              .string()
-              .min(1)
-              .max(20000)
-              .describe("完整的方法说明（Markdown）"),
-            requiresTools: z
-              .array(z.string().max(200))
-              .max(100)
-              .optional()
-              .describe("可选：该技能依赖的工具名列表，缺少时自动对模型隐身"),
-            reason: z
-              .string()
-              .max(200)
-              .optional()
-              .describe("可选：本次版本变更说明"),
-          })
-          .strict(),
+        z.strictObject({
+          slug: z
+            .string()
+            .max(40)
+            .describe("小写字母、数字、连字符，2–40 个字符"),
+          title: z.string().min(1).max(60).describe("中文标题"),
+          summary: z.string().max(200).describe("一句话：什么时候用这个技能"),
+          instructions: z
+            .string()
+            .min(1)
+            .max(20000)
+            .describe("完整的方法说明（Markdown）"),
+          requiresTools: z
+            .array(z.string().max(200))
+            .max(100)
+            .optional()
+            .describe("可选：该技能依赖的工具名列表，缺少时自动对模型隐身"),
+          reason: z
+            .string()
+            .max(200)
+            .optional()
+            .describe("可选：本次版本变更说明"),
+        }),
         async (input) => {
           if (!SKILL_SLUG.test(input.slug))
             return `${REFUSAL_MARKER} 名字只能用小写字母、数字和连字符，首尾不能是连字符（如 weekly-report）。`;
@@ -654,14 +650,12 @@ export function createChisaSkills(options: {
       tool(
         "skill_edit",
         "局部修改用户自己的一个技能：把说明里的一段原文换成新文字（原文必须一字不差且只出现一次）。小改用它，大改用 skill_save。执行技能过程中若发现过时步骤或更好做法，在回复末尾向用户提议，待确认后再修改（除非用户明确要求直接更新）。",
-        z
-          .object({
-            slug: z.string().max(60),
-            find: z.string().min(1).max(4000),
-            replace: z.string().max(8000),
-            reason: z.string().max(200).optional(),
-          })
-          .strict(),
+        z.strictObject({
+          slug: z.string().max(60),
+          find: z.string().min(1).max(4000),
+          replace: z.string().max(8000),
+          reason: z.string().max(200).optional(),
+        }),
         async ({ slug, find: needle, replace, reason }) => {
           const skill = await find(slug, false);
           if (!skill) return `${REFUSAL_MARKER} 没有叫「${slug}」的技能。`;
@@ -702,15 +696,13 @@ export function createChisaSkills(options: {
       tool(
         "skill_install_hub",
         "从内置「精选技能库」（借鉴 OpenClaw ClawHub / Claude Code / Khoj）一键安装常用技能包。slug 填具体技能名（如 morning-brief、inbox-triage、deep-research、code-review、server-doctor、meeting-prep、travel-planner、weekly-review），或填 all 一键安装全部精选技能。",
-        z
-          .object({
-            slug: z
-              .string()
-              .min(1)
-              .max(40)
-              .describe("精选技能名，或填 all 安装全部精选技能"),
-          })
-          .strict(),
+        z.strictObject({
+          slug: z
+            .string()
+            .min(1)
+            .max(40)
+            .describe("精选技能名，或填 all 安装全部精选技能"),
+        }),
         async ({ slug }) => {
           const target = slug.trim().toLowerCase();
           const presets =
@@ -753,27 +745,25 @@ export function createChisaSkills(options: {
       tool(
         "skill_import_url",
         "从 GitHub 链接（支持 github.com/.../blob/.../SKILL.md 或 raw 链接）或 SKILL.md 文本导入安装技能（兼容 OpenClaw ClawHub 与 Claude Code 的 YAML Frontmatter 格式）。",
-        z
-          .object({
-            url: z
-              .string()
-              .max(1000)
-              .optional()
-              .describe("GitHub SKILL.md 链接或 Raw URL"),
-            markdown: z
-              .string()
-              .max(20000)
-              .optional()
-              .describe("或直接粘贴带 YAML Frontmatter 的 SKILL.md 内容"),
-            slug: z
-              .string()
-              .max(40)
-              .optional()
-              .describe(
-                "自定义技能英文名（可选，不填自动从 Frontmatter 或 URL 提取）",
-              ),
-          })
-          .strict(),
+        z.strictObject({
+          url: z
+            .string()
+            .max(1000)
+            .optional()
+            .describe("GitHub SKILL.md 链接或 Raw URL"),
+          markdown: z
+            .string()
+            .max(20000)
+            .optional()
+            .describe("或直接粘贴带 YAML Frontmatter 的 SKILL.md 内容"),
+          slug: z
+            .string()
+            .max(40)
+            .optional()
+            .describe(
+              "自定义技能英文名（可选，不填自动从 Frontmatter 或 URL 提取）",
+            ),
+        }),
         async ({ url, markdown, slug: customSlug }) => {
           let rawText = markdown?.trim() ?? "";
           let fallbackSlug = customSlug?.trim();
@@ -1155,8 +1145,7 @@ export function createChisaSkills(options: {
         return c.json({ error: "当前部署未启用技能版本存储。" }, 503);
       }
       const body = z
-        .object({ revisionId: z.string().trim().min(1).max(120) })
-        .strict()
+        .strictObject({ revisionId: z.string().trim().min(1).max(120) })
         .parse(await c.req.json());
       const target = await versionStore.getRevision(skillId, body.revisionId);
       if (!target) {
@@ -1214,19 +1203,16 @@ export function createChisaSkills(options: {
         return c.json({ error: "当前部署未启用多文件技能存储。" }, 503);
       }
       const body = z
-        .object({
+        .strictObject({
           files: z
             .array(
-              z
-                .object({
-                  path: z.string().min(1).max(240),
-                  content: z.string(),
-                })
-                .strict(),
+              z.strictObject({
+                path: z.string().min(1).max(240),
+                content: z.string(),
+              }),
             )
             .max(50),
         })
-        .strict()
         .parse(await c.req.json());
       const files = await versionStore.setSkillFiles(
         skillId,

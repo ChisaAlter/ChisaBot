@@ -48,25 +48,21 @@ export type TaskWatchItem = {
   updatedAt: string;
 };
 
-export const taskWatchItemCreateSchema = z
-  .object({
-    title: z.string().trim().min(1).max(200),
-    topicKey: z.string().trim().min(1).max(120).optional(),
-    reason: z.string().trim().min(1).max(400),
-    nextCheckAt: z.string().datetime({ offset: true }).nullable().optional(),
-  })
-  .strict();
+export const taskWatchItemCreateSchema = z.strictObject({
+  title: z.string().trim().min(1).max(200),
+  topicKey: z.string().trim().min(1).max(120).optional(),
+  reason: z.string().trim().min(1).max(400),
+  nextCheckAt: z.iso.datetime({ offset: true }).nullable().optional(),
+});
 export type TaskWatchItemCreateInput = z.input<
   typeof taskWatchItemCreateSchema
 >;
 
-export const taskWatchItemResolveSchema = z
-  .object({
-    outcome: z.enum(["resolved", "dismissed"]).default("resolved"),
-    suppress: z.boolean().optional(),
-    reason: z.string().trim().max(300).optional(),
-  })
-  .strict();
+export const taskWatchItemResolveSchema = z.strictObject({
+  outcome: z.enum(["resolved", "dismissed"]).default("resolved"),
+  suppress: z.boolean().optional(),
+  reason: z.string().trim().max(300).optional(),
+});
 export type TaskWatchItemResolveInput = z.input<
   typeof taskWatchItemResolveSchema
 >;
@@ -97,39 +93,33 @@ export type TaskSuppression = {
   updatedAt: string;
 };
 
-export const taskDismissInputSchema = z
-  .object({
-    action: z.enum(SUPPRESSION_ACTIONS),
-    scopeKind: z.enum(SUPPRESSION_SCOPE_KINDS).optional(),
-    snoozeDays: z.number().int().min(1).max(90).optional(),
-    reason: z.string().trim().max(300).optional(),
-  })
-  .strict();
+export const taskDismissInputSchema = z.strictObject({
+  action: z.enum(SUPPRESSION_ACTIONS),
+  scopeKind: z.enum(SUPPRESSION_SCOPE_KINDS).optional(),
+  snoozeDays: z.number().int().min(1).max(90).optional(),
+  reason: z.string().trim().max(300).optional(),
+});
 export type TaskDismissInput = z.infer<typeof taskDismissInputSchema>;
 
-export const taskSuppressionCreateSchema = z
-  .object({
-    scopeKind: z.enum(SUPPRESSION_SCOPE_KINDS),
-    scopeKey: z.string().trim().min(1).max(1000),
-    label: z.string().trim().min(1).max(200),
-    action: z.enum(SUPPRESSION_ACTIONS),
-    untilAt: z.string().datetime({ offset: true }).nullable().optional(),
-    reason: z.string().trim().max(300).nullable().optional(),
-  })
-  .strict();
+export const taskSuppressionCreateSchema = z.strictObject({
+  scopeKind: z.enum(SUPPRESSION_SCOPE_KINDS),
+  scopeKey: z.string().trim().min(1).max(1000),
+  label: z.string().trim().min(1).max(200),
+  action: z.enum(SUPPRESSION_ACTIONS),
+  untilAt: z.iso.datetime({ offset: true }).nullable().optional(),
+  reason: z.string().trim().max(300).nullable().optional(),
+});
 export type TaskSuppressionCreateInput = z.infer<
   typeof taskSuppressionCreateSchema
 >;
 
-export const taskTriageOutcomeSchema = z
-  .object({
-    decision: z.enum(TRIAGE_DECISIONS),
-    reason: z.string().trim().min(1).max(400),
-    topicKey: z.string().trim().min(1).max(120),
-    confidence: z.number().min(0).max(1),
-    cooldownMinutes: z.number().int().min(15).max(10080).optional(),
-  })
-  .strict();
+export const taskTriageOutcomeSchema = z.strictObject({
+  decision: z.enum(TRIAGE_DECISIONS),
+  reason: z.string().trim().min(1).max(400),
+  topicKey: z.string().trim().min(1).max(120),
+  confidence: z.number().min(0).max(1),
+  cooldownMinutes: z.number().int().min(15).max(10080).optional(),
+});
 export type TaskTriageOutcome = z.infer<typeof taskTriageOutcomeSchema>;
 
 export type TaskTriageAuditEntry = {
@@ -148,21 +138,18 @@ export type TaskTriageAuditEntry = {
   createdAt: string;
 };
 
-export const proactiveBudgetPolicySchema = z
-  .object({
-    triageEnabled: z.boolean(),
-    maxTriageCallsPerDay: z.number().int().min(0).max(500),
-    maxTokensPerDay: z.number().int().min(0).max(2_000_000),
-    maxSurfacedPerDay: z.number().int().min(0).max(100),
-  })
-  .strict();
+export const proactiveBudgetPolicySchema = z.strictObject({
+  triageEnabled: z.boolean(),
+  maxTriageCallsPerDay: z.number().int().min(0).max(500),
+  maxTokensPerDay: z.number().int().min(0).max(2_000_000),
+  maxSurfacedPerDay: z.number().int().min(0).max(100),
+});
 export type TaskProactiveBudgetPolicy = z.infer<
   typeof proactiveBudgetPolicySchema
 >;
 
-export const proactiveBudgetPolicyPatchSchema = proactiveBudgetPolicySchema
-  .partial()
-  .strict();
+export const proactiveBudgetPolicyPatchSchema =
+  proactiveBudgetPolicySchema.partial();
 export type TaskProactiveBudgetPolicyPatch = z.infer<
   typeof proactiveBudgetPolicyPatchSchema
 >;
