@@ -73,8 +73,3 @@ export function getVirtualTranscript(): boolean {
 export function useVirtualTranscript(): boolean {
   return getVirtualTranscript();
 }
-
-/** 测试用：清掉缓存的值。 */
-export function resetVirtualTranscriptForTest(value: boolean | null = null) {
-  current = value;
-}

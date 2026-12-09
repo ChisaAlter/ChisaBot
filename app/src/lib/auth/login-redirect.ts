@@ -195,10 +195,3 @@ function sameOrigin(input: RequestInfo | URL, base: string): boolean {
     return false;
   }
 }
-
-/** 只给测试用。 */
-export function resetLoginRedirectForTests(): void {
-  redirecting = false;
-  loopDetected = false;
-  loopListeners.clear();
-}

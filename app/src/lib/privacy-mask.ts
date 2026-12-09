@@ -96,11 +96,3 @@ export function installPrivacyMask(): void {
     });
   }
 }
-
-/** 仅供单元测试重置内存缓存。 */
-export function resetPrivacyMaskForTest(): void {
-  privacyMaskState = null;
-  if (typeof document !== "undefined") {
-    delete document.documentElement.dataset.privacyMask;
-  }
-}

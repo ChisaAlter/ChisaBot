@@ -35,13 +35,6 @@ const resourceOrderByClient = new WeakMap<
   Map<string, ResourceOrderState>
 >();
 
-/** 供测试核验空闲资源写队列已彻底回收，无长期驻留条目。 */
-export function getPendingResourceWriteCountForTest(
-  queryClient: QueryClient,
-): number {
-  return resourceOrderByClient.get(queryClient)?.size ?? 0;
-}
-
 /**
  * 对同一核心资源（全局设置 / 指定 Bot 核心 / 宿主环境工作区与边界）串行化写操作，
  * 在写入前后均取消对应的在途 GET，按队列实际成功顺序逐条提交权威缓存（避免后续排队写失败

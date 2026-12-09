@@ -49,25 +49,6 @@ function evictExcessViews(): void {
   }
 }
 
-/** 测试用：读取仓库占用规模（不改变 LRU 顺序）。 */
-export function tabsStoreStats(): {
-  views: number;
-  listeners: number;
-  viewIds: string[];
-} {
-  return {
-    views: views.size,
-    listeners: listeners.size,
-    viewIds: [...views.keys()],
-  };
-}
-
-/** 测试用：清空仓库。 */
-export function resetTabsStoreForTests(): void {
-  views.clear();
-  listeners.clear();
-}
-
 export function parseTabsView(value: unknown): TabsView | null {
   if (!value || typeof value !== "object") return null;
   const raw = value as Partial<TabsView>;

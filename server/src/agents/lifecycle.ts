@@ -80,19 +80,6 @@ export function configureBotLifecycle(options: { database: Database }) {
   state.database = options.database;
 }
 
-/** For tests: run the cross-replica check now instead of waiting for its interval. */
-export const checkRunningTurnsForTests = () => checkRunningTurns();
-
-/** For tests: forget the wiring and every tracked turn. */
-export function resetBotLifecycleForTests() {
-  state.database = undefined;
-  state.running.clear();
-  state.unreadable.clear();
-  if (state.watcher) clearInterval(state.watcher);
-  state.watcher = undefined;
-  state.checking = false;
-}
-
 /** Whether this person has paused this Bot, or `undefined` when the read failed (and is logged). */
 async function readPause(
   database: Database,
