@@ -1,7 +1,8 @@
 import type { Message } from "@ag-ui/client";
 import { attachmentIdsIn } from "../channels/attachment-parts";
 import {
-  loadAttachmentForTurn,
+  findAccessibleAttachmentIdsForTurn,
+  isUuidShaped,
   recordAttachmentsSent,
 } from "../channels/attachments";
 import type { Database } from "../db/client";
@@ -66,6 +67,10 @@ export async function resolveInboxMessage(
   } as Message;
 }
 
+const INBOX_ATTACHMENT_ACCESS_ERROR =
+  "附件不存在或你没有访问权限，请重新添加。";
+const CHAT_FILE_ID_SHAPE = /^[0-9a-f-]{36}$/i;
+
 /** Retain the exact typed refs under the same transaction that admits their durable message. */
 export async function retainInboxAttachments(
   client: Database["$client"],
@@ -74,24 +79,48 @@ export async function retainInboxAttachments(
 ) {
   const ids = attachmentIdsIn(message.content);
   if (!ids.length) return;
-  const database = wrapSqlClientAsDrizzle(client);
+
+  const chatFileIds: string[] = [];
   const channelIds: string[] = [];
   for (const id of ids) {
     if (id.startsWith("cf:")) {
       const fileId = id.slice(3);
-      if (!/^[0-9a-f-]{36}$/i.test(fileId))
-        throw new Error("附件不存在或你没有访问权限，请重新添加。");
-      const found = await client.unsafe(
-        "SELECT id FROM chisabot_chat_files WHERE id=$1 AND owner_user_id=$2 FOR UPDATE",
-        [fileId, turn.actorId],
-      );
-      if (!found.length)
-        throw new Error("附件不存在或你没有访问权限，请重新添加。");
+      if (!CHAT_FILE_ID_SHAPE.test(fileId)) {
+        throw new Error(INBOX_ATTACHMENT_ACCESS_ERROR);
+      }
+      chatFileIds.push(fileId);
     } else {
-      if (!(await loadAttachmentForTurn(database, turn, id)))
-        throw new Error("附件不存在或你没有访问权限，请重新添加。");
+      if (!isUuidShaped(id)) {
+        throw new Error(INBOX_ATTACHMENT_ACCESS_ERROR);
+      }
       channelIds.push(id);
     }
   }
-  await recordAttachmentsSent(database, turn, channelIds);
+
+  if (chatFileIds.length > 0) {
+    const found = await client.unsafe<{ id: string }[]>(
+      `SELECT id FROM chisabot_chat_files
+       WHERE id IN (SELECT jsonb_array_elements_text($1::text::jsonb))
+         AND owner_user_id = $2
+       ORDER BY id
+       FOR UPDATE`,
+      [JSON.stringify(chatFileIds), turn.actorId],
+    );
+    if (found.length !== chatFileIds.length) {
+      throw new Error(INBOX_ATTACHMENT_ACCESS_ERROR);
+    }
+  }
+
+  if (channelIds.length > 0) {
+    const database = wrapSqlClientAsDrizzle(client);
+    const accessible = await findAccessibleAttachmentIdsForTurn(
+      database,
+      turn,
+      channelIds,
+    );
+    if (channelIds.some((id) => !accessible.has(id.toLowerCase()))) {
+      throw new Error(INBOX_ATTACHMENT_ACCESS_ERROR);
+    }
+    await recordAttachmentsSent(database, turn, channelIds);
+  }
 }
