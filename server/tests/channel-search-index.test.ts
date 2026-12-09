@@ -14,8 +14,11 @@ import {
   backfillChannelSearchMessages,
   buildQueryGrams,
   buildSearchGrams,
+  isChannelSearchBackfillComplete,
+  startChannelSearchBackfill,
   stripChisabotPrefix,
   syncDirectThreadSearchMessages,
+  upsertDirectSearchMessage,
 } from "../src/channels/search-index";
 import { ensureAllRuntimeTables } from "../src/db/ensure-runtime-tables";
 import {
@@ -579,5 +582,254 @@ describe("channel_search_messages PGlite integration", () => {
     expect(hits).toHaveLength(1);
     expect(hits[0]?.channelId).toBe("ch-bench-005");
     expect(hits[0]?.messageId).toBe("bmsg-5-18");
+  });
+
+  test("appendUserMessageInTx idempotent replay preserves original message_ord", async () => {
+    const db = handle.db;
+    const store = new ConversationStore(db);
+
+    await db.$client.unsafe(
+      `INSERT INTO channels (id, name, description, last_message_at)
+       VALUES ('ch-ord-1', '顺序频道', 'direct', now())`,
+    );
+    await db.$client.unsafe(
+      `INSERT INTO channel_memberships (channel_id, user_id) VALUES ('ch-ord-1', 'user-alice')`,
+    );
+    await db.$client.unsafe(
+      `INSERT INTO chisabot_channel_mappings (user_id, channel_id, thread_id)
+       VALUES ('user-alice', 'ch-ord-1', 'th-ord-1')`,
+    );
+    await db.$client.unsafe(
+      `INSERT INTO chisabot_local_threads (id, owner_user_id, agent_id, messages)
+       VALUES ('th-ord-1', 'user-alice', 'agent-alpha', '[]'::jsonb)`,
+    );
+
+    const m0: Message = { id: "ord-m0", role: "user", content: "第一条" };
+    const m1: Message = { id: "ord-m1", role: "assistant", content: "第二条" };
+    const m2: Message = { id: "ord-m2", role: "user", content: "第三条" };
+
+    await store.appendUserMessageInTx(db.$client, "th-ord-1", m0);
+    await db.$client.unsafe(
+      `UPDATE chisabot_local_threads SET messages = $2::text::jsonb WHERE id = $1`,
+      ["th-ord-1", JSON.stringify([m0, m1])],
+    );
+    await syncDirectThreadSearchMessages(db.$client, {
+      threadId: "th-ord-1",
+      messages: [m0, m1],
+      cacheKey: db.$client,
+    });
+    await store.appendUserMessageInTx(db.$client, "th-ord-1", m2);
+
+    // Replay m0 idempotently after m1 and m2 exist: m0 must stay at message_ord = 0, not 2!
+    await store.appendUserMessageInTx(db.$client, "th-ord-1", m0);
+
+    const ordRows = await db.$client.unsafe<
+      { message_id: string; message_ord: number }[]
+    >(
+      `SELECT message_id, message_ord
+       FROM channel_search_messages
+       WHERE source_kind = 'direct' AND thread_id = 'th-ord-1'
+       ORDER BY message_ord ASC`,
+    );
+    expect(ordRows.map((r) => [r.message_id, Number(r.message_ord)])).toEqual([
+      ["ord-m0", 0],
+      ["ord-m1", 1],
+      ["ord-m2", 2],
+    ]);
+  });
+
+  test("hasSearchIndexTables WeakMap cache avoids repeated to_regclass queries and syncGroupMessageSearchRow tolerates missing table", async () => {
+    const isolated = await createPgliteDatabase("pglite://memory", {
+      migrationsDir: MIGRATIONS_DIR,
+    });
+    try {
+      await ensureAllRuntimeTables(isolated.db.$client);
+      await isolated.db.$client.unsafe(
+        `INSERT INTO users (id, email, name) VALUES ('u-cache', 'uc@example.com', 'UC')`,
+      );
+      await isolated.db.$client.unsafe(
+        `INSERT INTO channels (id, name, description, last_message_at)
+         VALUES ('ch-cache', '缓存频道', 'direct', now())`,
+      );
+      await isolated.db.$client.unsafe(
+        `INSERT INTO chisabot_channel_mappings (user_id, channel_id, thread_id)
+         VALUES ('u-cache', 'ch-cache', 'th-cache')`,
+      );
+      await isolated.db.$client.unsafe(
+        `INSERT INTO chisabot_local_threads (id, owner_user_id, agent_id, messages)
+         VALUES ('th-cache', 'u-cache', 'agent-alpha', '[]'::jsonb)`,
+      );
+
+      let regclassCount = 0;
+      const rawClient = isolated.db.$client;
+      const origUnsafe = rawClient.unsafe.bind(rawClient);
+      const instrumentedClient = Object.assign(
+        Object.create(Object.getPrototypeOf(rawClient)),
+        rawClient,
+        {
+          unsafe: async (sqlText: string, params?: unknown[]) => {
+            if (sqlText.includes("to_regclass('public.channel_search_messages')")) {
+              regclassCount += 1;
+            }
+            return origUnsafe(sqlText, params);
+          },
+        },
+      );
+
+      await upsertDirectSearchMessage(instrumentedClient, {
+        threadId: "th-cache",
+        message: { id: "cm-1", role: "user", content: "第一次查询表存在" },
+      });
+      await upsertDirectSearchMessage(instrumentedClient, {
+        threadId: "th-cache",
+        message: { id: "cm-2", role: "user", content: "第二次命中缓存" },
+      });
+      await syncDirectThreadSearchMessages(instrumentedClient, {
+        threadId: "th-cache",
+        messages: [{ id: "cm-1", role: "user", content: "第三次命中缓存" }],
+      });
+      expect(regclassCount).toBe(1);
+
+      // Missing table guard in group store: dropping channel_search_messages must not fail or abort tx.
+      await isolated.db.$client.unsafe("DROP TABLE channel_search_messages");
+      const groupStore = createGroupStore(isolated.db, () => "t-missing-table");
+      await groupStore.submit({
+        ownerUserId: "u-cache",
+        channelId: "ch-cache",
+        messageId: "gm-notable-1",
+        text: "无索引表仍正常写入群聊",
+        agentIds: ["agent-alpha"],
+        depth: 0,
+      });
+      await groupStore.start(
+        {
+          ownerUserId: "u-cache",
+          channelId: "ch-cache",
+          messageId: "gm-notable-1",
+          text: "无索引表仍正常写入群聊",
+          agentIds: ["agent-alpha"],
+          depth: 0,
+        },
+        "agent-alpha",
+        "gt-notable",
+      );
+      await groupStore.progress("gm-notable-1:agent-alpha", "处理中");
+      await groupStore.finish("gm-notable-1:agent-alpha", "完成回复", "completed");
+      expect(
+        await groupStore.append({
+          id: "gm-notable-2",
+          channelId: "ch-cache",
+          ownerUserId: "u-cache",
+          agentId: "agent-alpha",
+          threadId: "gt-notable",
+          text: "追加消息",
+          details: {},
+        }),
+      ).toBe(true);
+    } finally {
+      await isolated.close();
+    }
+  });
+
+  test("pre-backfill fallback serves unindexed legacy messages until background backfill completes and switches to index-only", async () => {
+    const isolated = await createPgliteDatabase("pglite://memory", {
+      migrationsDir: MIGRATIONS_DIR,
+    });
+    try {
+      await ensureAllRuntimeTables(isolated.db.$client);
+      const db = isolated.db;
+      const actor: AgentActor = { id: "u-legacy", role: "user" };
+
+      await db.$client.unsafe(
+        `INSERT INTO users (id, email, name) VALUES ('u-legacy', 'ul@example.com', 'Legacy')`,
+      );
+      await db.$client.unsafe(
+        `INSERT INTO agents (id, name, type, configuration) VALUES ('agent-legacy', 'LegacyBot', 'built_in', '{}'::jsonb)`,
+      );
+      await db.$client.unsafe(
+        `INSERT INTO channels (id, name, description, last_message_at) VALUES
+           ('ch-leg-direct', '旧私聊', 'direct', '2026-12-01T10:00:00Z'),
+           ('ch-leg-group', '旧群聊', 'group', '2026-12-02T10:00:00Z')`,
+      );
+      await db.$client.unsafe(
+        `INSERT INTO channel_memberships (channel_id, user_id) VALUES
+           ('ch-leg-direct', 'u-legacy'),
+           ('ch-leg-group', 'u-legacy')`,
+      );
+      await db.$client.unsafe(
+        `INSERT INTO chisabot_channel_mappings (user_id, channel_id, thread_id)
+         VALUES ('u-legacy', 'ch-leg-direct', 'th-leg-direct')`,
+      );
+      await db.$client.unsafe(
+        `INSERT INTO chisabot_local_threads (id, owner_user_id, agent_id, messages)
+         VALUES ('th-leg-direct', 'u-legacy', 'agent-legacy', $1::text::jsonb)`,
+        [
+          JSON.stringify([
+            {
+              id: "leg-sys",
+              role: "system",
+              content: "system_hidden_legacy_token",
+            },
+            {
+              id: "leg-u1",
+              role: "user",
+              content: "⟦chisabot:prefix_hidden⟧\n未回填的历史私聊：银河系漫游指南",
+            },
+          ]),
+        ],
+      );
+      await db.$client.unsafe(
+        `INSERT INTO group_messages (id, owner_user_id, channel_id, thread_id, agent_id, text, status)
+         VALUES ('leg-gm1', 'u-legacy', 'ch-leg-group', 'th-leg-group', 'agent-legacy', '未回填的历史群聊：三体黑暗森林', 'completed')`,
+      );
+
+      // Before backfill: state is incomplete, fallback searches legacy tables safely.
+      expect(await isChannelSearchBackfillComplete(db)).toBe(false);
+      expect(
+        await searchChannelMessages(db, actor, "system_hidden_legacy_token"),
+      ).toEqual([]);
+      const preDirect = await searchChannelMessages(db, actor, "银河系漫游");
+      expect(preDirect).toHaveLength(1);
+      expect(preDirect[0]?.messageId).toBe("leg-u1");
+
+      const preGroup = await searchChannelMessages(db, actor, "黑暗森林");
+      expect(preGroup).toHaveLength(1);
+      expect(preGroup[0]?.messageId).toBe("leg-gm1");
+
+      // Run background backfill runner and wait for completion.
+      const runner = startChannelSearchBackfill(db, {
+        batchSize: 1,
+        yieldMs: 1,
+      });
+      await runner.done;
+      expect(await isChannelSearchBackfillComplete(db)).toBe(true);
+
+      // Observe SQL statements after backfill: search must NOT scan legacy jsonb_array_elements or group_messages.
+      const queriesAfter: string[] = [];
+      const origUnsafe = db.$client.unsafe.bind(db.$client);
+      const spyDb = Object.assign(Object.create(Object.getPrototypeOf(db)), db, {
+        $client: Object.assign(
+          Object.create(Object.getPrototypeOf(db.$client)),
+          db.$client,
+          {
+            unsafe: async (sqlText: string, params?: unknown[]) => {
+              queriesAfter.push(sqlText);
+              return origUnsafe(sqlText, params);
+            },
+          },
+        ),
+      }) as typeof db;
+
+      const postDirect = await searchChannelMessages(spyDb, actor, "银河系漫游");
+      const postGroup = await searchChannelMessages(spyDb, actor, "黑暗森林");
+      expect(postDirect.map((h) => h.messageId)).toEqual(["leg-u1"]);
+      expect(postGroup.map((h) => h.messageId)).toEqual(["leg-gm1"]);
+      for (const sqlText of queriesAfter) {
+        expect(sqlText).not.toContain("jsonb_array_elements");
+        expect(sqlText).not.toContain("FROM group_messages");
+      }
+    } finally {
+      await isolated.close();
+    }
   });
 });

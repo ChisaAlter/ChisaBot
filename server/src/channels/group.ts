@@ -389,7 +389,7 @@ export function createGroupStore(
           })
           .returning();
         if (inserted) {
-          await syncGroupMessageSearchRow(tx, inserted);
+          await syncGroupMessageSearchRow(tx, inserted, database);
         }
         await tx
           .insert(workItems)
@@ -431,7 +431,7 @@ export function createGroupStore(
           .where(eq(groupMessages.id, id))
           .returning();
         if (updated) {
-          await syncGroupMessageSearchRow(tx, updated);
+          await syncGroupMessageSearchRow(tx, updated, database);
         }
       });
     },
@@ -445,7 +445,7 @@ export function createGroupStore(
           )
           .returning();
         if (updated) {
-          await syncGroupMessageSearchRow(tx, updated);
+          await syncGroupMessageSearchRow(tx, updated, database);
         }
       });
     },
@@ -512,7 +512,7 @@ export function createGroupStore(
           .onConflictDoNothing()
           .returning();
         if (created[0]) {
-          await syncGroupMessageSearchRow(tx, created[0]);
+          await syncGroupMessageSearchRow(tx, created[0], database);
           return true;
         }
         return false;

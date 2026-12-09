@@ -361,6 +361,11 @@ CREATE INDEX IF NOT EXISTS channel_search_messages_thread_idx
   ON channel_search_messages USING btree (source_kind, thread_id);
 CREATE INDEX IF NOT EXISTS channel_search_messages_channel_recency_idx
   ON channel_search_messages USING btree (channel_id, message_created_at DESC, message_ord DESC);
+CREATE TABLE IF NOT EXISTS channel_search_index_state (
+  key text PRIMARY KEY,
+  completed_at timestamptz,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
 `;
 
 export const RUNTIME_TABLES_SCHEMA_SQL = [

@@ -1026,6 +1026,7 @@ export class ConversationStore {
         agentId: updated.agent_id,
         messages,
         fallbackTimestamp: updated.updated_at,
+        cacheKey: this.database.$client,
       });
     };
     const client = this.database.$client;
@@ -1043,7 +1044,7 @@ export class ConversationStore {
     message: Message,
   ): Promise<void> {
     const clean = stripInboxContext(message);
-    const rows = await sql.unsafe<{ ord: number }[]>(
+    const rows = await sql.unsafe<{ ord: number | null }[]>(
       `UPDATE chisabot_local_threads
        SET messages = CASE
          WHEN EXISTS (
@@ -1057,14 +1058,26 @@ export class ConversationStore {
        END,
        updated_at = now()
        WHERE id = $1
-       RETURNING GREATEST(jsonb_array_length(messages) - 1, 0) AS ord`,
+       RETURNING (
+         SELECT (e.idx - 1)::int
+         FROM jsonb_array_elements(
+           CASE WHEN jsonb_typeof(messages) = 'array' THEN messages ELSE '[]'::jsonb END
+         ) WITH ORDINALITY AS e(elem, idx)
+         WHERE e.elem->>'id' = $2
+         ORDER BY e.idx ASC
+         LIMIT 1
+       ) AS ord`,
       [threadId, clean.id, JSON.stringify(clean)],
     );
     if (rows[0]) {
+      const ord = rows[0].ord;
       await upsertDirectSearchMessage(sql, {
         threadId,
         message: clean,
-        messageOrd: Number(rows[0].ord),
+        ...(typeof ord === "number" && Number.isFinite(ord)
+          ? { messageOrd: ord }
+          : {}),
+        cacheKey: this.database.$client,
       });
     }
   }
@@ -1094,6 +1107,7 @@ export class ConversationStore {
       await upsertDirectSearchMessage(tx, {
         threadId,
         message: clean,
+        cacheKey: this.database.$client,
       });
     };
     const client = this.database.$client;
@@ -1124,7 +1138,12 @@ export class ConversationStore {
          WHERE id = $1`,
         [threadId, messageId],
       );
-      await deleteDirectSearchMessage(tx, threadId, messageId);
+      await deleteDirectSearchMessage(
+        tx,
+        threadId,
+        messageId,
+        this.database.$client,
+      );
     };
     const client = this.database.$client;
     if (typeof client.begin === "function") {
@@ -1331,6 +1350,7 @@ export async function closeInterruptedRun(
       await syncDirectThreadSearchMessages(tx, {
         threadId,
         messages: persistedMessages,
+        cacheKey: database.$client,
       });
     }
     return appended.length > 0;
@@ -5059,7 +5079,11 @@ export async function createLocalConversations(
             "DELETE FROM chisabot_local_threads WHERE owner_user_id = $1",
             [actorId],
           );
-          await deleteDirectUserSearchMessages(transaction, actorId);
+          await deleteDirectUserSearchMessages(
+            transaction,
+            actorId,
+            database.$client,
+          );
         });
         await cancelSchedulesForDeletedThreads(database.$client, actorId, null);
         return Response.json({ success: true });

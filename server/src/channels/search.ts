@@ -9,8 +9,11 @@ import type { Database } from "../db/client";
 import { DRAFT_AGENT_CHANNEL_DESCRIPTION } from "./drafts";
 import {
   buildQueryGrams,
+  extractSearchableText,
+  isChannelSearchBackfillComplete,
   isSearchableMessageRole,
   SEARCHABLE_MESSAGE_ROLES,
+  stripChisabotPrefix,
   toPublicMessageId,
 } from "./search-index";
 
@@ -249,6 +252,212 @@ WHERE cm.user_id = $1
 ORDER BY COALESCE(c.last_message_at, c.created_at) DESC
 LIMIT $3`;
 
+const LEGACY_CANDIDATES_PER_CHANNEL = 5;
+
+type LegacySearchRow = {
+  channel_id: string;
+  name: string;
+  summary: string | null;
+  thread_id: string | null;
+  agent_id: string | null;
+  agent_ids?: string[] | string | null;
+  updated_at: Date | string | null;
+  sort_at: Date | string | null;
+  messages: { id?: string; role?: string; content?: unknown }[] | string | null;
+  group_messages?:
+    | {
+        id?: string;
+        text?: string;
+        agent_id?: string | null;
+        thread_id?: string | null;
+        created_at?: Date | string | null;
+      }[]
+    | string
+    | null;
+};
+
+async function queryLegacyFallbackMessageHits(
+  database: Database,
+  actor: AgentActor,
+  needle: string,
+  lowerNeedle: string,
+  pattern: string,
+  candidateLimit: number,
+): Promise<{ sortAtMs: number; hit: ChannelSearchHit }[]> {
+  const rows = await database.$client.unsafe<LegacySearchRow[]>(
+    `SELECT c.id AS channel_id,
+            c.name,
+            c.summary,
+            COALESCE(m.thread_id, '') AS thread_id,
+            t.agent_id,
+            to_jsonb(COALESCE(ca_agg.agent_ids, ARRAY[]::text[])) AS agent_ids,
+            COALESCE(group_matched.latest_at, t.updated_at, c.last_message_at, c.updated_at, c.created_at) AS updated_at,
+            COALESCE(c.last_message_at, c.created_at) AS sort_at,
+            COALESCE(matched.messages, '[]'::jsonb) AS messages,
+            COALESCE(group_matched.messages, '[]'::jsonb) AS group_messages
+     FROM channel_memberships cm
+     INNER JOIN channels c ON c.id = cm.channel_id
+       AND c.deleted_at IS NULL
+       AND (c.description IS DISTINCT FROM $4 OR c.last_message_at IS NOT NULL)
+     LEFT JOIN chisabot_channel_mappings m ON m.channel_id = c.id AND m.user_id = $1
+     LEFT JOIN chisabot_local_threads t ON t.id = m.thread_id AND t.owner_user_id = $1
+     LEFT JOIN LATERAL (
+       SELECT array_agg(ca.agent_id ORDER BY ca.created_at ASC, ca.agent_id ASC) AS agent_ids
+       FROM channel_agents ca
+       WHERE ca.channel_id = c.id
+     ) ca_agg ON true
+     LEFT JOIN LATERAL (
+       SELECT jsonb_agg(sub.elem ORDER BY sub.ord ASC) AS messages
+       FROM (
+         SELECT arr.elem, arr.ord
+         FROM jsonb_array_elements(
+           CASE
+             WHEN t.id IS NOT NULL
+               AND jsonb_typeof(t.messages) = 'array'
+               AND t.messages::text ILIKE $2 ESCAPE '\\'
+             THEN t.messages
+             ELSE '[]'::jsonb
+           END
+         ) WITH ORDINALITY AS arr(elem, ord)
+         WHERE arr.elem->>'role' IN ('user', 'assistant')
+           AND (
+             (jsonb_typeof(arr.elem->'content') = 'string' AND arr.elem->>'content' ILIKE $2 ESCAPE '\\')
+             OR (
+               jsonb_typeof(arr.elem->'content') = 'array'
+               AND EXISTS (
+                 SELECT 1
+                 FROM jsonb_array_elements(arr.elem->'content') part
+                 WHERE part->>'type' = 'text' AND part->>'text' ILIKE $2 ESCAPE '\\'
+               )
+             )
+           )
+         ORDER BY arr.ord DESC
+         LIMIT ${LEGACY_CANDIDATES_PER_CHANNEL}
+       ) sub
+     ) matched ON true
+     LEFT JOIN LATERAL (
+       SELECT jsonb_agg(
+                jsonb_build_object(
+                  'id', sub.id,
+                  'text', sub.text,
+                  'agent_id', sub.agent_id,
+                  'thread_id', sub.thread_id,
+                  'created_at', sub.created_at
+                )
+                ORDER BY sub.created_at ASC, sub.id ASC
+              ) AS messages,
+              MAX(sub.created_at) AS latest_at
+       FROM (
+         SELECT gm.id, gm.text, gm.agent_id, gm.thread_id, gm.created_at
+         FROM group_messages gm
+         WHERE gm.channel_id = c.id
+           AND gm.text <> ''
+           AND gm.text ILIKE $2 ESCAPE '\\'
+         ORDER BY gm.created_at DESC, gm.id DESC
+         LIMIT ${LEGACY_CANDIDATES_PER_CHANNEL}
+       ) sub
+     ) group_matched ON true
+     WHERE cm.user_id = $1
+       AND (matched.messages IS NOT NULL OR group_matched.messages IS NOT NULL)
+     ORDER BY COALESCE(c.last_message_at, c.created_at) DESC
+     LIMIT $3`,
+    [actor.id, pattern, candidateLimit, DRAFT_AGENT_CHANNEL_DESCRIPTION],
+  );
+
+  const out: { sortAtMs: number; hit: ChannelSearchHit }[] = [];
+  for (const row of rows) {
+    const rowAgentIds = parseStringArray(row.agent_ids);
+    const agentIds =
+      rowAgentIds.length > 0 ? rowAgentIds : row.agent_id ? [row.agent_id] : [];
+    const singleAgentId =
+      row.agent_id ?? (agentIds.length === 1 ? (agentIds[0] ?? null) : null);
+    const sortAtMs = toSortMs(row.sort_at);
+
+    let matched = false;
+    const messages = parseJsonArray<{
+      id?: string;
+      role?: string;
+      content?: unknown;
+    }>(row.messages);
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      const message = messages[i];
+      if (!message || !isSearchableMessageRole(message.role)) continue;
+      const body = extractSearchableText(message.content);
+      if (!body) continue;
+      const found = snippetAround(
+        stripChisabotPrefix(body),
+        needle,
+        48,
+        lowerNeedle,
+      );
+      if (!found) continue;
+      out.push({
+        sortAtMs,
+        hit: {
+          channelId: row.channel_id,
+          threadId: row.thread_id ?? "",
+          name: row.name,
+          summary: row.summary,
+          snippet: found.snippet,
+          highlight: found.highlight,
+          messageId: typeof message.id === "string" ? message.id : null,
+          role: message.role,
+          agentId: singleAgentId,
+          agentIds,
+          matchKind: "message",
+          updatedAt: toIsoString(row.updated_at),
+        },
+      });
+      matched = true;
+      break;
+    }
+    if (matched) continue;
+
+    const groupMessages = parseJsonArray<{
+      id?: string;
+      text?: string;
+      agent_id?: string | null;
+      thread_id?: string | null;
+      created_at?: Date | string | null;
+    }>(row.group_messages);
+    for (let i = groupMessages.length - 1; i >= 0; i -= 1) {
+      const gm = groupMessages[i];
+      if (!gm || typeof gm.text !== "string" || !gm.text.trim()) continue;
+      const found = snippetAround(
+        stripChisabotPrefix(gm.text),
+        needle,
+        48,
+        lowerNeedle,
+      );
+      if (!found) continue;
+      const speakerId =
+        typeof gm.agent_id === "string" && gm.agent_id.length > 0
+          ? gm.agent_id
+          : null;
+      out.push({
+        sortAtMs,
+        hit: {
+          channelId: row.channel_id,
+          threadId: gm.thread_id ?? row.thread_id ?? "",
+          name: row.name,
+          summary: row.summary,
+          snippet: found.snippet,
+          highlight: found.highlight,
+          messageId: typeof gm.id === "string" ? gm.id : null,
+          role: speakerId ? "assistant" : "user",
+          agentId: speakerId,
+          agentIds:
+            agentIds.length > 0 ? agentIds : speakerId ? [speakerId] : [],
+          matchKind: "message",
+          updatedAt: toIsoString(gm.created_at ?? row.updated_at),
+        },
+      });
+      break;
+    }
+  }
+  return out;
+}
+
 export async function searchChannelMessages(
   database: Database,
   actor: AgentActor,
@@ -262,8 +471,11 @@ export async function searchChannelMessages(
   const candidateLimit = max * 3;
   const pattern = `%${needle.replace(/[%_\\]/g, (c) => `\\${c}`)}%`;
   const queryGrams = buildQueryGrams(needle);
+  const backfillComplete = await isChannelSearchBackfillComplete(
+    database.$client,
+  );
 
-  const [messageRows, metadataRows] = await Promise.all([
+  const [messageRows, metadataRows, legacyMessageHits] = await Promise.all([
     queryGrams.length > 0
       ? database.$client.unsafe<MessageMatchRow[]>(
           CHANNEL_SEARCH_MESSAGES_SQL,
@@ -282,6 +494,16 @@ export async function searchChannelMessages(
       candidateLimit,
       DRAFT_AGENT_CHANNEL_DESCRIPTION,
     ]),
+    backfillComplete
+      ? Promise.resolve([] as { sortAtMs: number; hit: ChannelSearchHit }[])
+      : queryLegacyFallbackMessageHits(
+          database,
+          actor,
+          needle,
+          lowerNeedle,
+          pattern,
+          candidateLimit,
+        ),
   ]);
 
   const byChannel = new Map<
@@ -351,6 +573,15 @@ export async function searchChannelMessages(
         },
       });
     }
+  }
+
+  for (const legacy of legacyMessageHits) {
+    if (byChannel.has(legacy.hit.channelId)) continue;
+    byChannel.set(legacy.hit.channelId, {
+      sortAtMs: legacy.sortAtMs,
+      order: order++,
+      hit: legacy.hit,
+    });
   }
 
   for (const row of metadataRows) {

@@ -267,6 +267,7 @@ export async function truncateThread(
       threadId: input.threadId,
       ownerUserId: input.ownerUserId,
       messages: keptMessages,
+      cacheKey: database.$client,
     });
     await transaction.unsafe(
       `INSERT INTO chisabot_thread_truncations (thread_id, owner_user_id, from_message_id, mode, removed, previous_messages)

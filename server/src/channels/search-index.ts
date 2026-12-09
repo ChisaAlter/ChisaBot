@@ -6,9 +6,10 @@
  *   diffing direct thread messages so unchanged turns incur zero bigram recomputation or DB writes.
  * - Provides an idempotent bounded-batch backfill routine for existing threads and group messages.
  */
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql as drizzleSql } from "drizzle-orm";
 import type { Database } from "../db/client";
 import { channelSearchMessages } from "../db/schema/conversations";
+import { reasonWithoutStatement } from "../db/query-failure";
 
 /** 只有用户与助手可见对话消息在聊天列表中有 [data-message-id] 锚点，tool / system / activity / reasoning 绝不暴露进搜索结果。 */
 export const SEARCHABLE_MESSAGE_ROLES = new Set(["user", "assistant"]);
@@ -159,18 +160,109 @@ function extractMessageTimestamp(
   return fromTop ?? fallback;
 }
 
+const searchIndexTablesCache = new WeakMap<
+  object,
+  { hasSearch: boolean; hasMappings: boolean }
+>();
+const groupSearchTableCache = new WeakMap<object, boolean>();
+const backfillCompleteCache = new WeakMap<object, boolean>();
+
+const CHANNEL_SEARCH_STATE_KEY = "channel_search_messages";
+
+function isUndefinedTableError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const err = error as { code?: unknown; cause?: unknown };
+  if (err.code === "42P01") return true;
+  return (
+    typeof err.cause === "object" &&
+    err.cause !== null &&
+    (err.cause as { code?: unknown }).code === "42P01"
+  );
+}
+
+function sqlClientOf(
+  target: Database | SearchIndexSqlClient,
+): SearchIndexSqlClient {
+  return "unsafe" in target ? target : target.$client;
+}
+
 async function hasSearchIndexTables(
   sql: SearchIndexSqlClient,
+  cacheKey?: object,
 ): Promise<{ hasSearch: boolean; hasMappings: boolean }> {
+  const key = cacheKey ?? sql;
+  const cached = searchIndexTablesCache.get(key);
+  if (cached?.hasSearch && cached.hasMappings) {
+    return cached;
+  }
   const rows = await queryRows<{ has_search: boolean; has_mappings: boolean }>(
     sql,
     `SELECT to_regclass('public.channel_search_messages') IS NOT NULL AS has_search,
             to_regclass('public.chisabot_channel_mappings') IS NOT NULL AS has_mappings`,
   );
-  return {
+  const status = {
     hasSearch: Boolean(rows[0]?.has_search),
     hasMappings: Boolean(rows[0]?.has_mappings),
   };
+  if (status.hasSearch && status.hasMappings) {
+    searchIndexTablesCache.set(key, status);
+  }
+  return status;
+}
+
+export async function isChannelSearchBackfillComplete(
+  target: Database | SearchIndexSqlClient,
+  cacheKey?: object,
+): Promise<boolean> {
+  const sql = sqlClientOf(target);
+  const key = cacheKey ?? sql;
+  if (backfillCompleteCache.get(key)) {
+    return true;
+  }
+  const regRows = await queryRows<{ has_state: boolean }>(
+    sql,
+    "SELECT to_regclass('public.channel_search_index_state') IS NOT NULL AS has_state",
+  );
+  if (!regRows[0]?.has_state) {
+    return false;
+  }
+  const stateRows = await queryRows<{ completed: boolean }>(
+    sql,
+    `SELECT completed_at IS NOT NULL AS completed
+     FROM channel_search_index_state
+     WHERE key = $1
+     LIMIT 1`,
+    [CHANNEL_SEARCH_STATE_KEY],
+  );
+  const completed = Boolean(stateRows[0]?.completed);
+  if (completed) {
+    backfillCompleteCache.set(key, true);
+  }
+  return completed;
+}
+
+export async function markChannelSearchBackfillComplete(
+  target: Database | SearchIndexSqlClient,
+  cacheKey?: object,
+): Promise<void> {
+  const sql = sqlClientOf(target);
+  const key = cacheKey ?? sql;
+  await sql.unsafe(`
+    CREATE TABLE IF NOT EXISTS channel_search_index_state (
+      key text PRIMARY KEY,
+      completed_at timestamptz,
+      updated_at timestamptz NOT NULL DEFAULT now()
+    )
+  `);
+  await sql.unsafe(
+    `INSERT INTO channel_search_index_state (key, completed_at, updated_at)
+     VALUES ($1, now(), now())
+     ON CONFLICT (key) DO UPDATE SET
+       completed_at = COALESCE(channel_search_index_state.completed_at, now()),
+       updated_at = now()`,
+    [CHANNEL_SEARCH_STATE_KEY],
+  );
+  backfillCompleteCache.set(key, true);
 }
 
 async function resolveDirectThreadTarget(
@@ -276,6 +368,7 @@ export type SyncDirectThreadInput = {
   channelId?: string;
   agentId?: string | null;
   fallbackTimestamp?: Date | string | null;
+  cacheKey?: object;
 };
 
 export type SyncDirectThreadResult = {
@@ -291,7 +384,7 @@ export async function syncDirectThreadSearchMessages(
   sql: SearchIndexSqlClient,
   input: SyncDirectThreadInput,
 ): Promise<SyncDirectThreadResult> {
-  const tables = await hasSearchIndexTables(sql);
+  const tables = await hasSearchIndexTables(sql, input.cacheKey);
   if (!tables.hasSearch || !tables.hasMappings) {
     return { upserted: 0, deleted: 0 };
   }
@@ -433,6 +526,7 @@ export type UpsertDirectMessageInput = {
   threadId: string;
   message: SearchableMessageInput;
   messageOrd?: number;
+  cacheKey?: object;
 };
 
 /**
@@ -448,7 +542,7 @@ export async function upsertDirectSearchMessage(
       : null;
   if (!messageId) return;
 
-  const tables = await hasSearchIndexTables(sql);
+  const tables = await hasSearchIndexTables(sql, input.cacheKey);
   if (!tables.hasSearch || !tables.hasMappings) return;
 
   const raw = extractSearchableText(input.message.content);
@@ -517,8 +611,9 @@ export async function deleteDirectSearchMessage(
   sql: SearchIndexSqlClient,
   threadId: string,
   messageId: string,
+  cacheKey?: object,
 ): Promise<void> {
-  const tables = await hasSearchIndexTables(sql);
+  const tables = await hasSearchIndexTables(sql, cacheKey);
   if (!tables.hasSearch) return;
   await sql.unsafe(
     `DELETE FROM channel_search_messages
@@ -530,8 +625,9 @@ export async function deleteDirectSearchMessage(
 export async function deleteDirectThreadSearchMessages(
   sql: SearchIndexSqlClient,
   threadId: string,
+  cacheKey?: object,
 ): Promise<void> {
-  const tables = await hasSearchIndexTables(sql);
+  const tables = await hasSearchIndexTables(sql, cacheKey);
   if (!tables.hasSearch) return;
   await sql.unsafe(
     "DELETE FROM channel_search_messages WHERE source_kind = 'direct' AND thread_id = $1",
@@ -542,8 +638,9 @@ export async function deleteDirectThreadSearchMessages(
 export async function deleteDirectUserSearchMessages(
   sql: SearchIndexSqlClient,
   ownerUserId: string,
+  cacheKey?: object,
 ): Promise<void> {
-  const tables = await hasSearchIndexTables(sql);
+  const tables = await hasSearchIndexTables(sql, cacheKey);
   if (!tables.hasSearch) return;
   await sql.unsafe(
     "DELETE FROM channel_search_messages WHERE source_kind = 'direct' AND owner_user_id = $1",
@@ -561,7 +658,32 @@ export type GroupMessageSearchRowInput = {
   createdAt?: Date | string | null;
 };
 
-type DrizzleExecutor = Pick<Database, "insert" | "delete">;
+type DrizzleExecutor = Pick<Database, "insert" | "delete"> &
+  Partial<Pick<Database, "execute">>;
+
+async function hasGroupSearchTable(
+  tx: DrizzleExecutor,
+  cacheKey?: object,
+): Promise<{ knownPresent: boolean; checkedViaSql: boolean }> {
+  const key = cacheKey ?? tx;
+  if (groupSearchTableCache.get(key)) {
+    return { knownPresent: true, checkedViaSql: true };
+  }
+  if (!("execute" in tx) || typeof tx.execute !== "function") {
+    return { knownPresent: true, checkedViaSql: false };
+  }
+  const result = (await tx.execute<{ present: boolean }>(
+    drizzleSql`SELECT to_regclass('public.channel_search_messages') IS NOT NULL AS present`,
+  )) as unknown;
+  const first = Array.isArray(result)
+    ? result[0]
+    : (result as { rows?: unknown[] } | null | undefined)?.rows?.[0];
+  const present = Boolean((first as { present?: unknown } | undefined)?.present);
+  if (present) {
+    groupSearchTableCache.set(key, true);
+  }
+  return { knownPresent: present, checkedViaSql: true };
+}
 
 /**
  * Synchronizes a single `group_messages` row into `channel_search_messages` inside a Drizzle transaction.
@@ -569,67 +691,86 @@ type DrizzleExecutor = Pick<Database, "insert" | "delete">;
 export async function syncGroupMessageSearchRow(
   tx: DrizzleExecutor,
   row: GroupMessageSearchRowInput,
+  cacheKey?: object,
 ): Promise<void> {
-  const bodyText = stripChisabotPrefix(row.text);
-  const threadId = row.threadId ?? "";
-  if (!bodyText.trim()) {
+  const tableCheck = await hasGroupSearchTable(tx, cacheKey);
+  if (!tableCheck.knownPresent) return;
+
+  const runSync = async () => {
+    const bodyText = stripChisabotPrefix(row.text);
+    const threadId = row.threadId ?? "";
+    if (!bodyText.trim()) {
+      await tx
+        .delete(channelSearchMessages)
+        .where(
+          and(
+            eq(channelSearchMessages.sourceKind, "group"),
+            eq(channelSearchMessages.channelId, row.channelId),
+            eq(channelSearchMessages.messageId, row.id),
+          ),
+        );
+      return;
+    }
+
+    const speakerId =
+      typeof row.agentId === "string" && row.agentId.length > 0
+        ? row.agentId
+        : null;
+    const role: "user" | "assistant" = speakerId ? "assistant" : "user";
+    const messageCreatedAt = parseValidDate(row.createdAt) ?? new Date();
+    const searchGrams = buildSearchGrams(bodyText);
+
     await tx
-      .delete(channelSearchMessages)
-      .where(
-        and(
-          eq(channelSearchMessages.sourceKind, "group"),
-          eq(channelSearchMessages.channelId, row.channelId),
-          eq(channelSearchMessages.messageId, row.id),
-        ),
-      );
-    return;
-  }
-
-  const speakerId =
-    typeof row.agentId === "string" && row.agentId.length > 0
-      ? row.agentId
-      : null;
-  const role: "user" | "assistant" = speakerId ? "assistant" : "user";
-  const messageCreatedAt = parseValidDate(row.createdAt) ?? new Date();
-  const searchGrams = buildSearchGrams(bodyText);
-
-  await tx
-    .insert(channelSearchMessages)
-    .values({
-      ownerUserId: row.ownerUserId,
-      channelId: row.channelId,
-      threadId,
-      messageId: row.id,
-      sourceKind: "group",
-      role,
-      agentId: speakerId,
-      messageOrd: 0,
-      messageCreatedAt,
-      bodyText,
-      searchGrams,
-      updatedAt: new Date(),
-    })
-    .onConflictDoUpdate({
-      target: [
-        channelSearchMessages.sourceKind,
-        channelSearchMessages.channelId,
-        channelSearchMessages.threadId,
-        channelSearchMessages.messageId,
-      ],
-      set: {
+      .insert(channelSearchMessages)
+      .values({
         ownerUserId: row.ownerUserId,
+        channelId: row.channelId,
+        threadId,
+        messageId: row.id,
+        sourceKind: "group",
         role,
         agentId: speakerId,
+        messageOrd: 0,
         messageCreatedAt,
         bodyText,
         searchGrams,
         updatedAt: new Date(),
-      },
-    });
+      })
+      .onConflictDoUpdate({
+        target: [
+          channelSearchMessages.sourceKind,
+          channelSearchMessages.channelId,
+          channelSearchMessages.threadId,
+          channelSearchMessages.messageId,
+        ],
+        set: {
+          ownerUserId: row.ownerUserId,
+          role,
+          agentId: speakerId,
+          messageCreatedAt,
+          bodyText,
+          searchGrams,
+          updatedAt: new Date(),
+        },
+      });
+  };
+
+  if (tableCheck.checkedViaSql) {
+    await runSync();
+    return;
+  }
+  try {
+    await runSync();
+  } catch (error) {
+    if (!isUndefinedTableError(error)) throw error;
+  }
 }
 
 export type BackfillChannelSearchOptions = {
   batchSize?: number;
+  yieldMs?: number;
+  signal?: AbortSignal;
+  markComplete?: boolean;
 };
 
 export type BackfillChannelSearchResult = {
@@ -639,6 +780,7 @@ export type BackfillChannelSearchResult = {
   groupMessagesProcessed: number;
   groupMessagesUpserted: number;
   groupMessagesDeleted: number;
+  completed: boolean;
 };
 
 type ThreadBackfillRow = {
@@ -675,16 +817,34 @@ function parseMessagesColumn(
   return [];
 }
 
+function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<boolean> {
+  if (signal?.aborted) return Promise.resolve(false);
+  if (ms <= 0) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve(false);
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve(true);
+    }, ms);
+    timer.unref?.();
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
 /**
  * Idempotently backfills `channel_search_messages` from existing `chisabot_local_threads`
  * and `group_messages` rows in bounded keyset-paginated batches.
  */
 export async function backfillChannelSearchMessages(
-  database: Database,
+  target: Database | SearchIndexSqlClient,
   options: BackfillChannelSearchOptions = {},
 ): Promise<BackfillChannelSearchResult> {
   const batchSize = Math.min(Math.max(Math.trunc(options.batchSize ?? 100), 1), 1000);
-  const client = database.$client;
+  const yieldMs = Math.max(0, Math.trunc(options.yieldMs ?? 0));
+  const client = sqlClientOf(target);
   const result: BackfillChannelSearchResult = {
     threadsProcessed: 0,
     directMessagesUpserted: 0,
@@ -692,11 +852,18 @@ export async function backfillChannelSearchMessages(
     groupMessagesProcessed: 0,
     groupMessagesUpserted: 0,
     groupMessagesDeleted: 0,
+    completed: false,
   };
 
+  const tables = await hasSearchIndexTables(client);
+  if (!tables.hasSearch || !tables.hasMappings) {
+    return result;
+  }
+
   let lastThreadId = "";
-  while (true) {
-    const batch = await client.unsafe<ThreadBackfillRow[]>(
+  while (!options.signal?.aborted) {
+    const batch = await queryRows<ThreadBackfillRow>(
+      client,
       `SELECT t.id,
               t.owner_user_id,
               m.channel_id,
@@ -714,6 +881,7 @@ export async function backfillChannelSearchMessages(
     if (batch.length === 0) break;
 
     for (const row of batch) {
+      if (options.signal?.aborted) break;
       const messages = parseMessagesColumn(row.messages);
       const synced = await syncDirectThreadSearchMessages(client, {
         threadId: row.id,
@@ -722,6 +890,7 @@ export async function backfillChannelSearchMessages(
         agentId: row.agent_id,
         messages,
         fallbackTimestamp: row.updated_at,
+        cacheKey: client,
       });
       result.threadsProcessed += 1;
       result.directMessagesUpserted += synced.upserted;
@@ -731,11 +900,13 @@ export async function backfillChannelSearchMessages(
     const last = batch[batch.length - 1];
     if (!last || batch.length < batchSize) break;
     lastThreadId = last.id;
+    if (!(await sleepWithAbort(yieldMs, options.signal))) break;
   }
 
   let lastGroupId = "";
-  while (true) {
-    const batch = await client.unsafe<GroupBackfillRow[]>(
+  while (!options.signal?.aborted) {
+    const batch = await queryRows<GroupBackfillRow>(
+      client,
       `SELECT id, owner_user_id, channel_id, thread_id, agent_id, text, created_at
        FROM group_messages
        WHERE id > $1
@@ -781,7 +952,8 @@ export async function backfillChannelSearchMessages(
     }
 
     if (toDeleteIds.length > 0) {
-      const removed = await client.unsafe<{ message_id: string }[]>(
+      const removed = await queryRows<{ message_id: string }>(
+        client,
         `DELETE FROM channel_search_messages
          WHERE source_kind = 'group' AND message_id = ANY($1::text[])
          RETURNING message_id`,
@@ -791,6 +963,7 @@ export async function backfillChannelSearchMessages(
     }
 
     for (let start = 0; start < toUpsert.length; start += UPSERT_CHUNK_SIZE) {
+      if (options.signal?.aborted) break;
       const chunk = toUpsert.slice(start, start + UPSERT_CHUNK_SIZE);
       const valuesSql: string[] = [];
       const params: unknown[] = [];
@@ -813,7 +986,8 @@ export async function backfillChannelSearchMessages(
         );
         paramIndex += 9;
       }
-      const inserted = await client.unsafe<{ message_id: string }[]>(
+      const inserted = await queryRows<{ message_id: string }>(
+        client,
         `INSERT INTO channel_search_messages (
            owner_user_id,
            channel_id,
@@ -852,7 +1026,60 @@ export async function backfillChannelSearchMessages(
     const last = batch[batch.length - 1];
     if (!last || batch.length < batchSize) break;
     lastGroupId = last.id;
+    if (!(await sleepWithAbort(yieldMs, options.signal))) break;
+  }
+
+  if (!options.signal?.aborted) {
+    result.completed = true;
+    if (options.markComplete !== false) {
+      await markChannelSearchBackfillComplete(client);
+    }
   }
 
   return result;
+}
+
+/**
+ * Starts non-blocking, single-worker low-concurrency background backfill on server/desktop boot
+ * whenever `channel_search_index_state` has not yet marked `channel_search_messages` complete.
+ */
+export function startChannelSearchBackfill(
+  target: Database | SearchIndexSqlClient,
+  options: { batchSize?: number; yieldMs?: number } = {},
+): { stop: () => void; done: Promise<void> } {
+  const controller = new AbortController();
+  const done = (async () => {
+    try {
+      if (controller.signal.aborted) return;
+      if (await isChannelSearchBackfillComplete(target)) return;
+      const summary = await backfillChannelSearchMessages(target, {
+        batchSize: options.batchSize ?? 50,
+        yieldMs: options.yieldMs ?? 10,
+        signal: controller.signal,
+      });
+      if (
+        summary.completed &&
+        (summary.directMessagesUpserted > 0 || summary.groupMessagesUpserted > 0)
+      ) {
+        console.info(
+          JSON.stringify({
+            type: "channel-search-backfilled",
+            ...summary,
+          }),
+        );
+      }
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        console.warn(
+          "[search] channel_search_messages background backfill failed:",
+          reasonWithoutStatement(error),
+        );
+      }
+    }
+  })();
+
+  return {
+    stop: () => controller.abort(),
+    done,
+  };
 }
