@@ -51,7 +51,7 @@ const UUID_SHAPE =
  * against that column raises `22P02` and throws before any row can fail to match, so each of the
  * three entry points below asks this first and answers "no such attachment" itself.
  */
-function isUuidShaped(value: string): boolean {
+export function isUuidShaped(value: string): boolean {
   return UUID_SHAPE.test(value);
 }
 
@@ -163,9 +163,50 @@ function inTheTurnsChannel(database: Database, threadId: string) {
  * and the day A is deleted that message's attachment is permanently broken in B while the row is
  * still there. The run carries the thread id, so the channel behind it is knowable here now.
  */
+type AttachmentTurn = { actorId: string; threadId: string };
+
+/**
+ * Shared live-channel, membership, turn-channel scope, and visibility predicates for turn-scoped
+ * attachment reads. Extracted so {@link loadAttachmentForTurn} and
+ * {@link findAccessibleAttachmentIdsForTurn} enforce identical rules without duplicating SQL.
+ */
+function accessibleAttachmentPredicates(
+  database: Database,
+  turn: AttachmentTurn,
+) {
+  return {
+    liveChannelJoin: and(
+      eq(channels.id, attachments.channelId),
+      isNull(channels.deletedAt),
+    ),
+    membershipJoin: and(
+      eq(channelMemberships.channelId, attachments.channelId),
+      eq(channelMemberships.userId, turn.actorId),
+    ),
+    turnScopeAndVisibility: and(
+      // The conversation this turn is running in, as a term in the same statement rather than as
+      // a fact a caller looked up and passed. See {@link inTheTurnsChannel}.
+      inTheTurnsChannel(database, turn.threadId),
+      /*
+       * Sent, or this actor's own. In the same statement as the membership join rather than read
+       * and then decided on, so a send committing alongside cannot be missed by a check that
+       * already ran — the same discipline the withdrawal route's WHERE follows.
+       *
+       * The uploader's half is not a courtesy: this runs for the message being sent BEFORE
+       * {@link markAttachmentsSent} stamps it, so without it the ordinary first send of a file
+       * would refuse to inline the very file it is sending.
+       */
+      or(
+        isNotNull(attachments.attachedAt),
+        eq(attachments.uploadedBy, turn.actorId),
+      ),
+    ),
+  };
+}
+
 export async function loadAttachmentForTurn(
   database: Database,
-  turn: { actorId: string; threadId: string },
+  turn: AttachmentTurn,
   id: string,
 ): Promise<StoredAttachment | null> {
   /*
@@ -191,6 +232,8 @@ export async function loadAttachmentForTurn(
    * without the channel term somebody in a deleted channel could name an id out of their own local
    * transcript on a message they compose themselves and have the file read back to them.
    */
+  const { liveChannelJoin, membershipJoin, turnScopeAndVisibility } =
+    accessibleAttachmentPredicates(database, turn);
   const [row] = await database
     .select({
       mimeType: attachments.mimeType,
@@ -198,39 +241,38 @@ export async function loadAttachmentForTurn(
       bytes: attachments.bytes,
     })
     .from(attachments)
-    .innerJoin(
-      channels,
-      and(eq(channels.id, attachments.channelId), isNull(channels.deletedAt)),
-    )
-    .innerJoin(
-      channelMemberships,
-      and(
-        eq(channelMemberships.channelId, attachments.channelId),
-        eq(channelMemberships.userId, turn.actorId),
-      ),
-    )
-    .where(
-      and(
-        eq(attachments.id, id),
-        // The conversation this turn is running in, as a term in the same statement rather than as
-        // a fact a caller looked up and passed. See {@link inTheTurnsChannel}.
-        inTheTurnsChannel(database, turn.threadId),
-        /*
-         * Sent, or this actor's own. In the same statement as the membership join rather than read
-         * and then decided on, so a send committing alongside cannot be missed by a check that
-         * already ran — the same discipline the withdrawal route's WHERE follows.
-         *
-         * The uploader's half is not a courtesy: this runs for the message being sent BEFORE
-         * {@link markAttachmentsSent} stamps it, so without it the ordinary first send of a file
-         * would refuse to inline the very file it is sending.
-         */
-        or(
-          isNotNull(attachments.attachedAt),
-          eq(attachments.uploadedBy, turn.actorId),
-        ),
-      ),
-    );
+    .innerJoin(channels, liveChannelJoin)
+    .innerJoin(channelMemberships, membershipJoin)
+    .where(and(eq(attachments.id, id), turnScopeAndVisibility));
   return row ?? null;
+}
+
+/**
+ * Batched metadata-only accessibility check for turn-scoped channel attachments.
+ *
+ * Enforces the exact same live-channel, membership, turn-channel scope, and visibility predicates
+ * as {@link loadAttachmentForTurn} without selecting `attachments.bytes`. Malformed (non-UUID) IDs
+ * are filtered out before querying so Postgres never raises `22P02`.
+ */
+export async function findAccessibleAttachmentIdsForTurn(
+  database: Database,
+  turn: AttachmentTurn,
+  ids: readonly string[],
+): Promise<Set<string>> {
+  const known = [
+    ...new Set(ids.filter(isUuidShaped).map((id) => id.toLowerCase())),
+  ];
+  if (known.length === 0) return new Set();
+
+  const { liveChannelJoin, membershipJoin, turnScopeAndVisibility } =
+    accessibleAttachmentPredicates(database, turn);
+  const rows = await database
+    .select({ id: attachments.id })
+    .from(attachments)
+    .innerJoin(channels, liveChannelJoin)
+    .innerJoin(channelMemberships, membershipJoin)
+    .where(and(inArray(attachments.id, known), turnScopeAndVisibility));
+  return new Set(rows.map((row) => row.id));
 }
 
 /**
