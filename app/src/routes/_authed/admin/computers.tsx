@@ -180,6 +180,7 @@ function ComputersPage() {
         <ErrorCard
           className="mt-4"
           description={problem}
+          onRetry={() => void fleet.refetch()}
           title="云端浏览器状态读取失败"
         />
       ) : null}
@@ -205,6 +206,11 @@ function ComputersPage() {
           <ErrorCard
             className="mb-3"
             description={(setState.error ?? forget.error)?.message}
+            onRetry={() => {
+              setState.reset();
+              forget.reset();
+              void fleet.refetch();
+            }}
             title="操作失败"
           />
         ) : null}
@@ -406,7 +412,13 @@ function ComputersPage() {
             </p>
           ) : null}
           {forget.error && confirmingForget !== null ? (
-            <ErrorCard description={forget.error.message} title="删除失败" />
+            <ErrorCard
+              description={forget.error.message}
+              onRetry={() => {
+                if (confirmingForget) runForget(confirmingForget);
+              }}
+              title="删除失败"
+            />
           ) : null}
           <DialogFooter>
             <Button

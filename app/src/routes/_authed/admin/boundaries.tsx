@@ -96,16 +96,11 @@ function BoundariesPage() {
   if (unreadable && !policy) {
     return (
       <PageShell title={"权限规则"}>
-        <ErrorCard className="mt-4" title={unreadable} />
-        <div className="mt-3">
-          <Button
-            onClick={() => void stored.refetch()}
-            size="sm"
-            variant="outline"
-          >
-            {"重试"}
-          </Button>
-        </div>
+        <ErrorCard
+          className="mt-4"
+          onRetry={() => void stored.refetch()}
+          title={unreadable}
+        />
       </PageShell>
     );
   }
@@ -316,6 +311,10 @@ function BoundariesPage() {
         <ErrorCard
           className="mt-6"
           description={problem}
+          onRetry={() => {
+            setProblem(null);
+            void stored.refetch();
+          }}
           title="权限规则保存或验证失败"
         />
       ) : (

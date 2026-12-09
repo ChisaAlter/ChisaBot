@@ -275,6 +275,17 @@ function RouteComponent() {
             <ErrorCard
               className="mt-4"
               description={"未保存任何内容，请重试。"}
+              onRetry={() => {
+                void plugins.refetch();
+                void connections.refetch();
+                void navigate({
+                  to: "/settings/connected-accounts",
+                  search: {
+                    tab: activeTab === "all" ? undefined : activeTab,
+                  },
+                  replace: true,
+                });
+              }}
               title={"无法连接该帐户"}
             />
           ) : null}

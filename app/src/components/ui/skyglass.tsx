@@ -2,6 +2,7 @@ import { IconAlertTriangle, IconChevronRight, IconInbox } from "@tabler/icons-re
 import type * as React from "react";
 import { useState } from "react";
 import { createPortal } from "react-dom";
+import { Button } from "@/components/ui/button";
 import { SmoothCollapse } from "@/components/ui/motion-primitives";
 import { presentUserError } from "@/lib/user-error";
 import { cn } from "@/lib/utils";
@@ -170,6 +171,8 @@ export function ErrorCard({
   error,
   fallbackDescription,
   action,
+  onRetry,
+  retryLabel = "重试",
   className,
 }: {
   title: React.ReactNode;
@@ -178,6 +181,8 @@ export function ErrorCard({
   error?: unknown;
   fallbackDescription?: string;
   action?: React.ReactNode;
+  onRetry?: () => void;
+  retryLabel?: string;
   className?: string;
 }) {
   const [detailOpen, setDetailOpen] = useState(false);
@@ -196,7 +201,21 @@ export function ErrorCard({
       <div className="min-w-0 flex-1">
         <h4>{title}</h4>
         {resolvedDescription ? <p>{resolvedDescription}</p> : null}
-        {action}
+        {onRetry ? (
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <Button
+              onClick={onRetry}
+              size="sm"
+              type="button"
+              variant="outline"
+            >
+              {retryLabel}
+            </Button>
+            {action}
+          </div>
+        ) : (
+          action
+        )}
         {resolvedDetail ? (
           <div className="mt-1.5 text-xs text-[var(--ink-3)]">
             <button

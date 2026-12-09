@@ -326,10 +326,11 @@ export const ChannelPage = memo(function ChannelPage({
         ) : null}
         <ChannelBody
           channel={channel.data}
-          hasError={Boolean(channel.error)}
+          error={channel.error}
           isPending={channel.isPending || releasedAgent !== null}
           onBusyChange={setMainBusy}
           onOpenSideChat={handleOpenSideChat}
+          onRetry={() => void channel.refetch()}
         />
       </DetailPanel>
       {sideEverOpened && !isGroupChannel && channel.data?.threadId ? (
@@ -386,27 +387,61 @@ const ChannelMarkRead = memo(function ChannelMarkRead({
   return null;
 });
 
+export function isChannelNotFoundError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const status = (error as { status?: unknown }).status;
+  return status === 404 || status === 410;
+}
+
 /**
  * 渲染当前频道的主体内容：单机器人频道进入完整会话视图，多机器人频道进入原生群聊协作视图。
  */
 // `memo`：`visible` 变了（从设置回来）`ChannelPage` 要重画，但聊天本身（props 是同一个对话对象和两个布尔）
 // 不用跟着重画——要知道「看不看得见」的地方读 `KeptVisibleContext` / `useKeptVisibility`。
-const ChannelBody = memo(function ChannelBody({
+export const ChannelBody = memo(function ChannelBody({
   channel,
   isPending,
-  hasError,
+  error,
+  onRetry,
   onOpenSideChat,
   onBusyChange,
 }: {
   channel: AgentChannel | undefined;
   isPending: boolean;
-  hasError: boolean;
+  error?: unknown;
+  onRetry?: () => void;
   onOpenSideChat?: (initialQuestion?: string) => void;
   onBusyChange?: (busy: boolean) => void;
 }) {
   // Nothing while the channel loads: a placeholder inside a local round-trip is a flicker.
   if (isPending) return null;
-  if (hasError || !channel) {
+  if (error && !isChannelNotFoundError(error)) {
+    const detail =
+      error instanceof Error && error.message.trim()
+        ? error.message.trim().slice(0, 240)
+        : undefined;
+    return (
+      <div className="mx-auto w-full max-w-[520px] p-6 pt-16">
+        <ErrorCard
+          action={
+            <Button
+              nativeButton={false}
+              render={<Link to="/" />}
+              size="sm"
+              variant="outline"
+            >
+              {"回到聊天"}
+            </Button>
+          }
+          description={"加载这段对话时出现异常，请稍后重试。"}
+          detail={detail}
+          onRetry={onRetry}
+          title={"对话加载失败"}
+        />
+      </div>
+    );
+  }
+  if (error || !channel) {
     return (
       // 旧链接 / 删掉的对话：一张错误卡和出路（DESIGN.md §71.3），不是左上角一行红字。
       <div className="mx-auto w-full max-w-[520px] p-6 pt-16">

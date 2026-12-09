@@ -108,6 +108,10 @@ export function SavedLoginsSection() {
           <ErrorCard
             className="mt-2"
             description={remove.error.message}
+            onRetry={() => {
+              remove.reset();
+              void logins.refetch();
+            }}
             title="删除失败"
           />
         ) : null}

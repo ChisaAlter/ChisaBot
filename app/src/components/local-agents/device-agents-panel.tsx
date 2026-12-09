@@ -149,7 +149,15 @@ export function DeviceAgentsPanel({ device, isThisPc }: { device: DeviceView; is
   });
 
   if (state.isPending || (!draft && !state.isError)) return <PageSkeleton rows={4} />;
-  if (state.isError || !state.data || !draft) return <ErrorCard description={state.error?.message ?? "读取失败"} title="无法读取本地 agent 设置" />;
+  if (state.isError || !state.data || !draft) {
+    return (
+      <ErrorCard
+        description={state.error?.message ?? "读取失败"}
+        onRetry={() => void state.refetch()}
+        title="无法读取本地 agent 设置"
+      />
+    );
+  }
   const data = state.data;
   const agents = detected?.agents ?? [{ kind: "builtin" as LocalAgentKind, version: null, path: null }];
   const rootPlaceholder = device.platform === "win32" ? "C:\\Users\\你\\code\\项目" : "/home/你/code/项目";

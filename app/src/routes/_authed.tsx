@@ -1,5 +1,6 @@
 import { createFileRoute, redirect } from "@tanstack/react-router";
 import { MotionConfig } from "motion/react";
+import { ScopedErrorBoundary } from "../components/crash-recovery-card";
 import { AccountDialogsHost } from "../components/layout/account-dialogs";
 import { AuthedShell } from "../components/layout/authed-shell";
 import { StartupFailure } from "../components/startup-status";
@@ -62,9 +63,36 @@ export const Route = createFileRoute("/_authed")({
       <AccountDialogsHost />
       <AuthedShell />
       <AfterIdle>
-        <QuickSpotlight />
-        <ScheduleNotifier />
-        <ProfileSetupGate />
+        <ScopedErrorBoundary
+          description="速记浮层渲染出现异常，不影响主工作区使用。"
+          region="overlay-spotlight"
+          routePath="overlay:spotlight"
+          scope="overlay"
+          title="速记浮层暂时不可用"
+          variant="overlay"
+        >
+          <QuickSpotlight />
+        </ScopedErrorBoundary>
+        <ScopedErrorBoundary
+          description="定时任务提醒渲染出现异常，不影响主工作区使用。"
+          region="overlay-schedule-notifier"
+          routePath="overlay:schedule-notifier"
+          scope="overlay"
+          title="任务提醒暂时不可用"
+          variant="overlay"
+        >
+          <ScheduleNotifier />
+        </ScopedErrorBoundary>
+        <ScopedErrorBoundary
+          description="资料设置弹窗渲染出现异常，不影响主工作区使用。"
+          region="overlay-profile-setup"
+          routePath="overlay:profile-setup"
+          scope="overlay"
+          title="资料设置弹窗暂时不可用"
+          variant="overlay"
+        >
+          <ProfileSetupGate />
+        </ScopedErrorBoundary>
       </AfterIdle>
     </MotionConfig>
   ),

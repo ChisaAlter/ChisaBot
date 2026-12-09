@@ -549,6 +549,7 @@ export function PromptWorkbench() {
               description={
                 detailQuery.error?.message ?? "无法加载该角色提示词详情。"
               }
+              onRetry={() => void detailQuery.refetch()}
               title="角色详情加载失败"
             />
           ) : (

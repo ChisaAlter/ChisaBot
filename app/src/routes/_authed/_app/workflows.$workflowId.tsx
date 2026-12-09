@@ -106,7 +106,21 @@ function WorkflowEditPage() {
   if (!isNew && !saved)
     return (
       <PageShell backButton={{ label: "工作流", linkProps: { to: "/workflows" } }} title="工作流">
-        <ErrorCard description="可能已经被删除。" title="找不到这个工作流" />
+        <ErrorCard
+          action={
+            <Button
+              nativeButton={false}
+              render={<Link to="/workflows" />}
+              size="sm"
+              variant="outline"
+            >
+              {"返回工作流列表"}
+            </Button>
+          }
+          description="可能已经被删除，或暂时无法加载。"
+          onRetry={() => void detail.refetch()}
+          title="找不到这个工作流"
+        />
       </PageShell>
     );
   if (!draft || (!isNew && loadedFor !== workflowId)) return <PageSkeleton />;
@@ -168,6 +182,20 @@ function WorkflowEditPage() {
       ) : null}
       {shown.length > 0 ? (
         <ErrorCard
+          action={
+            <Button
+              className="mt-2"
+              onClick={() => {
+                setServerProblems([]);
+                setView("form");
+              }}
+              size="sm"
+              type="button"
+              variant="outline"
+            >
+              {"返回表单修正"}
+            </Button>
+          }
           className="mt-3"
           description={
             <span className="wf-problems">

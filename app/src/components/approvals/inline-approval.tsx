@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useRef, useState } from "react";
 import { ConfirmCardView } from "@/components/chat/confirm-card";
 import { SmoothCollapse } from "@/components/ui/motion-primitives";
+import { toast } from "@/components/ui/toast";
 import {
   type ApprovalDecision,
   approvalInboxOptions,
@@ -48,7 +49,22 @@ export function InlineApproval({
     mutationFn: (choice: ApprovalDecision) =>
       decideApproval(request?.id ?? "", choice),
     onSuccess: () => cache.invalidateQueries({ queryKey: ["approvals"] }),
+    onError: (_error, choice) => {
+      setDecidedStatus(null);
+      toast.error("审批提交失败，已恢复待处理状态", {
+        label: "重试",
+        onClick: () => {
+          void decide(choice).catch(() => {});
+        },
+      });
+    },
   });
+
+  const decide = async (choice: ApprovalDecision) => {
+    if (decision.isPending) return;
+    setDecidedStatus(choice === "deny" ? "denied" : "approved");
+    await decision.mutateAsync(choice);
+  };
 
   const shownRequest = pending ? request : retainedRequest;
   const showingCard = Boolean(
@@ -56,11 +72,6 @@ export function InlineApproval({
   );
   if (!showingCard || !shownRequest) return <>{fallback}</>;
   const handOff = shownRequest.action.policy?.behaviour === "hand_off";
-  const decide = async (choice: ApprovalDecision) => {
-    if (decision.isPending) return;
-    setDecidedStatus(choice === "deny" ? "denied" : "approved");
-    await decision.mutateAsync(choice);
-  };
   // 上游审批（云端浏览器的安全规则、规则「先问」等）也用 ChisaBot 的确认卡片外观（DESIGN.md §58）。
   const what = shownRequest.action.toolRef
     .replace(/^computer_|^host\//, "")

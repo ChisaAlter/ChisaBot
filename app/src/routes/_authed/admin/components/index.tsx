@@ -52,6 +52,7 @@ function RouteComponent() {
         <ErrorCard
           className="mt-12"
           description="无法加载组件。"
+          onRetry={() => void components.refetch()}
           title="组件读取失败"
         />
       ) : components.data?.length === 0 ? (
