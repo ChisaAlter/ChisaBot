@@ -40,6 +40,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { ErrorCard } from "@/components/ui/skyglass";
+import { StatusBadge } from "@/components/ui/status-badge";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
@@ -369,17 +370,17 @@ export function AppPackagesPanel({ settingItem }: { settingItem?: string }) {
                           {RUNTIME_LABELS[app.runtime.kind]}
                         </span>
                         {app.needsReview ? (
-                          <span className="rounded bg-amber-500/15 px-1.5 py-0.5 font-medium text-amber-600 text-xs dark:text-amber-400">
+                          <StatusBadge className="rounded" size="xs" tone="warn">
                             {app.installed ? "新版待重审" : "草稿待审阅"}
-                          </span>
+                          </StatusBadge>
                         ) : app.enabled ? (
-                          <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-medium text-emerald-600 text-xs dark:text-emerald-400">
+                          <StatusBadge className="rounded" size="xs" tone="ok">
                             {"已批准运行"}
-                          </span>
+                          </StatusBadge>
                         ) : (
-                          <span className="rounded bg-muted px-1.5 py-0.5 text-muted-foreground text-xs">
+                          <StatusBadge className="rounded" size="xs" tone="neutral">
                             {"已停用"}
-                          </span>
+                          </StatusBadge>
                         )}
                       </div>
                       <p className="text-muted-foreground text-xs">

@@ -14,6 +14,7 @@ import { motion } from "motion/react";
 import { type CSSProperties, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/button";
+import { StatusBadge } from "@/components/ui/status-badge";
 import { useExternalConnection, useTimeout, useWindowEvent } from "@/hooks";
 import { syncStartLinks } from "@/lib/browser-bookmarks";
 import { dispatchComposerPrefill } from "@/lib/chat/quote-event";
@@ -895,11 +896,11 @@ export function ComputerView({
   const watchOnlyToggle = (
     <button
       aria-pressed={watchOnly}
-      className={`inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium transition-colors ${
+      className={
         watchOnly
-          ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
-          : "text-muted-foreground hover:bg-black/5 hover:text-foreground dark:hover:bg-white/10"
-      }`}
+          ? "inline-flex items-center rounded-md transition-colors"
+          : "inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-black/5 hover:text-foreground dark:hover:bg-white/10"
+      }
       onClick={() => setWatchOnly((prev) => !prev)}
       title={
         watchOnly
@@ -909,11 +910,19 @@ export function ComputerView({
       type="button"
     >
       {watchOnly ? (
-        <IconLock className="size-3.5" />
+        <StatusBadge
+          className="h-7 gap-1 rounded-md px-2 text-xs"
+          icon={<IconLock className="size-3.5" />}
+          tone="warn"
+        >
+          {"仅观摩"}
+        </StatusBadge>
       ) : (
-        <IconEye className="size-3.5" />
+        <>
+          <IconEye aria-hidden className="size-3.5" />
+          <span>{"仅观摩"}</span>
+        </>
       )}
-      <span>{"仅观摩"}</span>
     </button>
   );
   const closeButton = (

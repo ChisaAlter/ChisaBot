@@ -31,11 +31,12 @@ import {
   ItemTitle,
 } from "@/components/ui/item";
 import { useSegmentedKeys } from "@/components/ui/segmented";
+import { StatusBadge, type StatusTone } from "@/components/ui/status-badge";
 import { Switch } from "@/components/ui/switch";
 import { useGuardedOpenChange } from "@/components/ui/unsaved-guard";
 import { cn } from "@/lib/utils";
 
-export type StatusTone = "neutral" | "ok" | "warn" | "danger" | "accent";
+export type { StatusTone };
 
 /** 统一设置状态胶囊，替代散落的 magpie-badge / device-cap-chip 与硬编码圆角 span。 */
 export function StatusPill({
@@ -51,13 +52,15 @@ export function StatusPill({
   className?: string;
 } & Omit<React.ComponentPropsWithoutRef<"span">, "children" | "className">) {
   return (
-    <span
+    <StatusBadge
       className={cn("settings-status-pill", `is-${tone}`, className)}
+      dot={dot}
+      size="sm"
+      tone={tone}
       {...rest}
     >
-      {dot ? <span aria-hidden className="settings-status-dot" /> : null}
       {children}
-    </span>
+    </StatusBadge>
   );
 }
 

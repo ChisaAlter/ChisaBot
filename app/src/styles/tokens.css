@@ -295,13 +295,16 @@
 
   /* ── Layer 2b: Semantic 独立语义色（永不随主题改写，守住 DESIGN.md §127） ── */
   --task-info: #1f5fd6;
-  --sem-success: #15803d;
-  --sem-success-soft: rgba(21, 128, 61, 0.13);
-  --sem-warn: #b45309;
-  --sem-warn-soft: rgba(180, 83, 9, 0.15);
+  --sem-success: #116631;
+  --sem-success-soft: rgba(21, 128, 61, 0.12);
+  --sem-success-border: rgba(17, 102, 49, 0.22);
+  --sem-warn: #8a3c00;
+  --sem-warn-soft: rgba(180, 83, 9, 0.12);
+  --sem-warn-border: rgba(138, 60, 0, 0.22);
   --sem-warn-ink: #ffffff;
-  --sem-danger: #c8282b;
-  --sem-danger-soft: rgba(200, 40, 43, 0.12);
+  --sem-danger: #a81c20;
+  --sem-danger-soft: rgba(200, 40, 43, 0.11);
+  --sem-danger-border: rgba(168, 28, 32, 0.22);
 
   /* ── Layer 3: 主题色调参数（供画布层 & 表面层按材质档位组装） ── */
   --canvas-pure-bg: linear-gradient(
@@ -576,10 +579,13 @@
   --status-error: var(--sem-danger);
   --success: var(--sem-success);
   --success-soft: var(--sem-success-soft);
+  --success-border: var(--sem-success-border);
   --warn: var(--sem-warn);
   --warn-soft: var(--sem-warn-soft);
+  --warn-border: var(--sem-warn-border);
   --danger: var(--sem-danger);
   --danger-soft: var(--sem-danger-soft);
+  --danger-border: var(--sem-danger-border);
   --destructive: var(--sem-danger);
 
   /* 玻璃与容器薄别名 */
@@ -739,11 +745,14 @@ html.dark {
   --task-info: #8ab4ff;
   --sem-success: #3ccf8a;
   --sem-success-soft: rgba(60, 207, 138, 0.16);
+  --sem-success-border: rgba(60, 207, 138, 0.28);
   --sem-warn: #f0b04a;
   --sem-warn-soft: rgba(240, 176, 74, 0.16);
+  --sem-warn-border: rgba(240, 176, 74, 0.28);
   --sem-warn-ink: #140e04;
   --sem-danger: #ff8082;
   --sem-danger-soft: rgba(255, 128, 130, 0.16);
+  --sem-danger-border: rgba(255, 128, 130, 0.28);
 
   /* Layer 3: 主题色调参数 (sky · dark) */
   --canvas-pure-bg: linear-gradient(
