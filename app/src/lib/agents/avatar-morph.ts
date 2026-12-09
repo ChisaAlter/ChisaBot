@@ -120,17 +120,6 @@ type Entry = {
   active: boolean;
 };
 
-type Scheduler = {
-  request: (callback: (now: number) => void) => number;
-  cancel: (id: number) => void;
-};
-
-const defaultScheduler: Scheduler = {
-  request: (callback) => requestAnimationFrame(callback),
-  cancel: (id) => cancelAnimationFrame(id),
-};
-
-let scheduler: Scheduler = defaultScheduler;
 const active = new Set<Entry>();
 const byElement = new WeakMap<Element, Entry>();
 let frameId: number | null = null;
@@ -139,37 +128,9 @@ let clockNow = 0;
 let observer: IntersectionObserver | null = null;
 let visibilityInstalled = false;
 let seed = 0;
-let random = Math.random;
 
 /** 测试 / 性能脚本读的计数。 */
 export const morphStats = { frames: 0, painted: 0 };
-
-export function morphActiveCount() {
-  return active.size;
-}
-
-export function morphLoopRunning() {
-  return frameId !== null;
-}
-
-/** 测试用：换掉 rAF / 随机数，并清空全局状态。 */
-export function setMorphSchedulerForTests(
-  next: Scheduler | null,
-  rng: () => number = Math.random,
-) {
-  if (frameId !== null) scheduler.cancel(frameId);
-  frameId = null;
-  lastNow = null;
-  scheduler = next ?? defaultScheduler;
-  random = rng;
-  for (const entry of active) observer?.unobserve(entry.target.element);
-  active.clear();
-  observer?.disconnect();
-  observer = null;
-  morphStats.frames = 0;
-  blurred = false;
-  morphStats.painted = 0;
-}
 
 /** 窗口失去焦点（切到别的应用）时也停。焦点进了页面里的 iframe 不算（document.hasFocus() 仍是 true）。 */
 let blurred = false;
@@ -214,7 +175,7 @@ function getObserver(): IntersectionObserver | null {
 }
 
 function stop() {
-  if (frameId !== null) scheduler.cancel(frameId);
+  if (frameId !== null) cancelAnimationFrame(frameId);
   frameId = null;
   lastNow = null;
 }
@@ -226,7 +187,7 @@ function anyRunnable() {
 
 function ensureLoop() {
   if (frameId !== null || hidden() || !anyRunnable()) return;
-  frameId = scheduler.request(frame);
+  frameId = requestAnimationFrame(frame);
 }
 
 function step(spring: Spring, goal: number, k: number, c: number, dt: number) {
@@ -332,7 +293,7 @@ function frame(now: number) {
       const p = (t - entry.blinkAt) / 0.16;
       if (p >= 1) {
         entry.blinkAt = null;
-        entry.nextBlink = t + 2 + random() * 3;
+        entry.nextBlink = t + 2 + Math.random() * 3;
       } else blink = 1 - 0.9 * Math.sin(Math.PI * p);
     }
 
@@ -425,7 +386,7 @@ function frame(now: number) {
     entry.target.paint({ ...geometry, face }, { tx: 0, ty, rot, blink });
     morphStats.painted++;
   }
-  if (anyRunnable()) frameId = scheduler.request(frame);
+  if (anyRunnable()) frameId = requestAnimationFrame(frame);
   else lastNow = null;
 }
 
@@ -433,7 +394,7 @@ function activate(entry: Entry) {
   if (entry.active) return;
   entry.active = true;
   active.add(entry);
-  entry.nextBlink = clockNow / 1000 + 0.8 + random() * 2;
+  entry.nextBlink = clockNow / 1000 + 0.8 + Math.random() * 2;
   getObserver()?.observe(entry.target.element);
   installVisibility();
 }

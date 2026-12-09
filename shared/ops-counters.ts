@@ -237,11 +237,6 @@ export function bumpOps(code: OpsCode, options: BumpOptions = {}): void {
   );
 }
 
-/** Test helper: wipe all counters. */
-export function resetOpsCountersForTests(): void {
-  buckets.clear();
-}
-
 export function isBudgetCode(code: string): code is BudgetCode {
   return (BUDGET_CODES as readonly string[]).includes(code);
 }

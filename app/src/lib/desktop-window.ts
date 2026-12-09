@@ -76,13 +76,7 @@ let fallbackBridge: DesktopWindowBridge | null = null;
 let fallbackSnapshot: DesktopWindowSnapshot | null = null;
 let teardownActive: (() => void) | null = null;
 let onCompactTransitionStart: (() => void) | null = null;
-let activeClipTimerRunning = false;
 let sessionSeq = 0;
-
-/** 测试用：当前 250ms 边缘裁切定时器是否在运行。 */
-export function desktopClipTimerRunningForTests(): boolean {
-  return activeClipTimerRunning;
-}
 
 /**
  * 标记即将发生小窗竖屏↔横屏切换：
@@ -218,12 +212,10 @@ function startActiveBridge(bridge: DesktopWindowBridge) {
     if (shouldPollClip()) {
       if (!clipTimer) {
         clipTimer = window.setInterval(() => syncEdgeClip(), 250);
-        activeClipTimerRunning = true;
       }
     } else if (clipTimer) {
       window.clearInterval(clipTimer);
       clipTimer = 0;
-      activeClipTimerRunning = false;
     }
   };
 
@@ -320,7 +312,6 @@ function startActiveBridge(bridge: DesktopWindowBridge) {
       window.clearInterval(clipTimer);
       clipTimer = 0;
     }
-    activeClipTimerRunning = false;
     window.clearTimeout(compactSettleTimer);
     if (resizeClipRaf) window.cancelAnimationFrame(resizeClipRaf);
     root.style.removeProperty("--edge-clip-r");

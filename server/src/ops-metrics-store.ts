@@ -108,18 +108,3 @@ export async function startOpsMetricsStore(options?: {
   started = true;
   return { path: storePath, loaded };
 }
-
-/** Test helper: stop timers and clear hook. */
-export function stopOpsMetricsStoreForTests(): void {
-  if (flushTimer) {
-    clearTimeout(flushTimer);
-    flushTimer = null;
-  }
-  if (intervalTimer) {
-    clearInterval(intervalTimer);
-    intervalTimer = null;
-  }
-  setOpsAfterBump(null);
-  started = false;
-  dirty = false;
-}

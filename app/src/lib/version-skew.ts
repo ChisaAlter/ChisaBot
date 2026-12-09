@@ -18,7 +18,6 @@ export const BUNDLED_LOCAL_PC_VERSION: string | null = parseBundledPcVersion(
 );
 
 let latestServedVersion: string | null = null;
-let bundledPcVersionOverride: string | null | undefined;
 
 export function recordServedVersion(version: string | undefined | null): void {
   const clean = typeof version === "string" ? version.trim() : "";
@@ -28,10 +27,7 @@ export function recordServedVersion(version: string | undefined | null): void {
 export function serverSkewBehindBundled(
   explicitServedVersion?: string | null,
 ): { uiVersion: string; serverVersion: string } | null {
-  const uiVersion =
-    bundledPcVersionOverride !== undefined
-      ? bundledPcVersionOverride
-      : BUNDLED_LOCAL_PC_VERSION;
+  const uiVersion = BUNDLED_LOCAL_PC_VERSION;
   const srv = (explicitServedVersion ?? latestServedVersion)?.trim() || "";
   if (!uiVersion || !srv) return null;
   if (compareSemver(uiVersion, srv) > 0) {
@@ -49,15 +45,4 @@ export function formatAccountVersionLabel(
   }
   const clean = typeof servedVersion === "string" ? servedVersion.trim() : "";
   return clean ? `v${clean}` : "";
-}
-
-export function setBundledPcVersionForTest(
-  version: string | null | undefined,
-): void {
-  bundledPcVersionOverride = version;
-}
-
-export function resetVersionSkewForTest(): void {
-  latestServedVersion = null;
-  bundledPcVersionOverride = undefined;
 }

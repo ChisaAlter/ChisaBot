@@ -747,18 +747,6 @@ function syncMergedToast() {
   mergedToastId = id;
 }
 
-/** 清掉所有待删除和撤销提示的记账（只给测试用：模块级状态，同进程跑多个测试文件时不串）。不发删除请求。 */
-export function resetMemoryUndoForTest() {
-  for (const entry of pendingDeletes.values()) clearTimeout(entry.timer);
-  pendingDeletes.clear();
-  flushedIds.clear();
-  flushedRefreshes.clear();
-  singleToasts.clear();
-  mergedKeys.clear();
-  mergedToastId = 0;
-  emitPending();
-}
-
 /** 删一条也先确认（和技能页一致，CB-106）；确认后仍有 8 秒撤销。 */
 export async function confirmNoteDelete(note: MemoryNoteView) {
   const title = note.subject ?? note.content.split("\n")[0] ?? "";
