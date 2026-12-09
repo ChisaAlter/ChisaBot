@@ -13,6 +13,8 @@
  * of every action, which is where policy per Bot belongs; this is the floor that holds even without it.
  */
 
+import { expandIpv6, v4FromGroups } from "../../../shared/net/ssrf";
+
 const ALLOWED_PROTOCOLS = new Set(["http:", "https:"]);
 
 /**
@@ -133,7 +135,7 @@ function embeddedIpv4(groups: number[]): string | null {
    */
   if (compatible && high >> 8 === 0) return null;
 
-  return [high >> 8, high & 255, low >> 8, low & 255].join(".");
+  return v4FromGroups(high, low);
 }
 
 /**
@@ -157,25 +159,6 @@ function isPrivateIpv6(hostname: string): boolean {
   if (first >= 0xfe80 && first <= 0xfebf) return true; // fe80::/10
   if (first >= 0xfc00 && first <= 0xfdff) return true; // fc00::/7
   return false;
-}
-
-/** The eight groups of an IPv6 address, or null if it is not one. Compression is expanded. */
-function expandIpv6(hostname: string): number[] | null {
-  const halves = hostname.split("::");
-  if (halves.length > 2) return null;
-
-  const parse = (part: string) =>
-    part === ""
-      ? []
-      : part.split(":").map((group) => Number.parseInt(group, 16));
-  const head = parse(halves[0] ?? "");
-  const tail = halves.length === 2 ? parse(halves[1] ?? "") : [];
-  if ([...head, ...tail].some((group) => Number.isNaN(group))) return null;
-
-  const missing = 8 - head.length - tail.length;
-  if (halves.length === 1) return head.length === 8 ? head : null;
-  if (missing < 0) return null;
-  return [...head, ...Array(missing).fill(0), ...tail];
 }
 
 function isPrivateIpv4(hostname: string): boolean {

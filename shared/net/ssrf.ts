@@ -121,7 +121,7 @@ export function expandIpv6(input: string): number[] | null {
   return all.map((g) => Number.parseInt(g, 16));
 }
 
-function v4FromGroups(high: number, low: number): string {
+export function v4FromGroups(high: number, low: number): string {
   return [high >> 8, high & 255, low >> 8, low & 255].join(".");
 }
 

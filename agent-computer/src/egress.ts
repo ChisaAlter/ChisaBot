@@ -36,6 +36,7 @@ import {
   parseEgressPolicy,
   portsMatch,
 } from "../../shared/egress-policy";
+import { expandIpv6, v4FromGroups } from "../../shared/net/ssrf";
 
 export type {
   EgressMode,
@@ -303,38 +304,6 @@ const sixToFourReserved = new BlockList();
 for (const [address, prefix] of SIX_TO_FOUR_RESERVED)
   sixToFourReserved.addSubnet(address, prefix, "ipv4");
 
-/** Expand an IPv6 address into eight 16-bit groups, or null. */
-function expandIpv6Groups(address: string): number[] | null {
-  let hex = address.toLowerCase();
-  const zone = hex.indexOf("%");
-  if (zone >= 0) hex = hex.slice(0, zone);
-  // Trailing dotted IPv4 (`::ffff:1.2.3.4`) → two hex groups before splitting.
-  const dotted = /(\d+\.\d+\.\d+\.\d+)$/.exec(hex);
-  if (dotted) {
-    const ipv4 = dotted[1] ?? "";
-    const parts = ipv4.split(".").map(Number);
-    if (parts.length !== 4) return null;
-    const a = parts[0] ?? 0;
-    const b = parts[1] ?? 0;
-    const c = parts[2] ?? 0;
-    const d = parts[3] ?? 0;
-    const hi = ((a << 8) | b).toString(16);
-    const lo = ((c << 8) | d).toString(16);
-    hex = `${hex.slice(0, dotted.index)}${hi}:${lo}`;
-  }
-  const halves = hex.split("::");
-  if (halves.length > 2) return null;
-  const parse = (part: string) =>
-    part === "" ? [] : part.split(":").map((g) => Number.parseInt(g, 16));
-  const head = parse(halves[0] ?? "");
-  const tail = halves.length === 2 ? parse(halves[1] ?? "") : [];
-  if ([...head, ...tail].some((g) => Number.isNaN(g))) return null;
-  if (halves.length === 1) return head.length === 8 ? head : null;
-  const missing = 8 - head.length - tail.length;
-  if (missing < 0) return null;
-  return [...head, ...Array(missing).fill(0), ...tail];
-}
-
 /**
  * The IPv4 address an IPv6 literal is carrying, if any.
  *
@@ -346,22 +315,21 @@ function expandIpv6Groups(address: string): number[] | null {
  */
 function embeddedIpv4(address: string): string | null {
   if (isIP(address) !== 6) return null;
-  const g = expandIpv6Groups(address);
+  const g = expandIpv6(address);
   if (g?.length !== 8) return null;
   const zeros = (from: number, to: number) =>
     g.slice(from, to).every((n) => n === 0);
-  const v4 = (high: number, low: number) =>
-    [high >> 8, high & 255, low >> 8, low & 255].join(".");
   const high = g[6] ?? 0;
   const low = g[7] ?? 0;
   // 64:ff9b::/96 NAT64
-  if (g[0] === 0x64 && g[1] === 0xff9b && zeros(2, 6)) return v4(high, low);
+  if (g[0] === 0x64 && g[1] === 0xff9b && zeros(2, 6))
+    return v4FromGroups(high, low);
   // Official mapped / translated / compatible forms, and malformed writings
   // in 0000::/16 (inside the IETF-reserved 0000::/8): the last 32 bits are
   // the IPv4 they meant, so ::ffff:fffe:127.0.0.1 and ::1:ffff:127.0.0.1
   // are refused as loopback rather than failing as a 502 on the wire.
   // :: and ::1 stay IPv6 (listed in ALWAYS_DENIED directly).
-  if (g[0] === 0 && !(zeros(1, 7) && low <= 1)) return v4(high, low);
+  if (g[0] === 0 && !(zeros(1, 7) && low <= 1)) return v4FromGroups(high, low);
   return null;
 }
 
@@ -372,11 +340,11 @@ function embeddedIpv4(address: string): string | null {
  */
 function sixToFourIpv4(address: string): string | null {
   if (isIP(address) !== 6) return null;
-  const g = expandIpv6Groups(address);
+  const g = expandIpv6(address);
   if (g?.length !== 8 || g[0] !== 0x2002) return null;
   const high = g[1] ?? 0;
   const low = g[2] ?? 0;
-  return [high >> 8, high & 255, low >> 8, low & 255].join(".");
+  return v4FromGroups(high, low);
 }
 
 /**
