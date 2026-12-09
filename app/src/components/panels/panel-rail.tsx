@@ -504,7 +504,7 @@ export function PanelRail({ className }: { className?: string }) {
         tabIndex={0}
       />
       {dragging ? (
-        <div className="fixed inset-0 z-40 cursor-col-resize" />
+        <div className="fixed inset-0 z-chrome cursor-col-resize" />
       ) : null}
       {/* 方案 A 连体窗格：右栏直接归属于外层单体玻璃壳，无二次 blur 叠层，靠细分隔线与底色梯度区分层次。 */}
       <section

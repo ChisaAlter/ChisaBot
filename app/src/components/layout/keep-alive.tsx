@@ -275,7 +275,7 @@ export function KeepAliveStage<T>({
         className={
           shown
             ? "route-layer contents"
-            : "route-layer absolute inset-0 z-[1] flex min-h-0 min-w-0 flex-col"
+            : "route-layer absolute inset-0 z-1 flex min-h-0 min-w-0 flex-col"
         }
         data-testid="route-layer"
       >

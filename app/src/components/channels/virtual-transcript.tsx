@@ -373,7 +373,7 @@ export function TranscriptFindBar<Row extends { id: string }>({
       aria-hidden={leaving || undefined}
       aria-label="在对话中查找"
       className={cn(
-        "absolute top-12 right-4 z-20 flex items-center gap-1 rounded-xl border border-[var(--line-strong)] p-1 shadow-sm transition-[opacity,transform] duration-150 ease-out motion-reduce:transition-none",
+        "absolute top-12 right-4 z-find-bar flex items-center gap-1 rounded-xl border border-[var(--line-strong)] p-1 shadow-sm transition-[opacity,transform] duration-150 ease-out motion-reduce:transition-none",
         leaving ? "pointer-events-none -translate-y-1 opacity-0" : "ch-content-enter",
       )}
       data-surface="elevated"

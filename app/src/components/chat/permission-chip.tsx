@@ -140,7 +140,7 @@ function PermissionChipImpl({
       <Popover.Portal>
         <Popover.Positioner
           align="start"
-          className="isolate z-[90]"
+          className="isolate z-popover"
           side="top"
           sideOffset={8}
         >

@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
+import * as csstree from "css-tree";
 import ts from "typescript";
 
 const ROOT = path.resolve(import.meta.dir, "..");
@@ -913,6 +914,141 @@ function checkRouteCodeSplittingGuards(): void {
   }
 }
 
+const LOCAL_Z_INDEX_MAX = 10;
+const ALLOWED_CSS_Z_KEYWORDS = new Set([
+  "auto",
+  "inherit",
+  "initial",
+  "unset",
+  "revert",
+  "revert-layer",
+]);
+const CANONICAL_CSS_Z_VAR_RE = /^var\(--z-[a-z0-9-]+(?:\s*,\s*[^)]+)?\)$/i;
+const RAW_TAILWIND_ARBITRARY_Z_RE = /(?:^|:)!?-?z-\[[^\]]+\]$/;
+const RAW_TAILWIND_NUMERIC_Z_RE = /(?:^|:)!?-?z-(\d+)$/;
+
+function extractNumericLiteral(expr: ts.Expression): number | null {
+  if (ts.isNumericLiteral(expr)) return Number(expr.text);
+  if (
+    ts.isPrefixUnaryExpression(expr) &&
+    (expr.operator === ts.SyntaxKind.MinusToken ||
+      expr.operator === ts.SyntaxKind.PlusToken) &&
+    ts.isNumericLiteral(expr.operand)
+  ) {
+    const n = Number(expr.operand.text);
+    return expr.operator === ts.SyntaxKind.MinusToken ? -n : n;
+  }
+  return null;
+}
+
+function collectZIndexLiteralNumbers(
+  expr: ts.Expression,
+  out: Array<{ value: number; node: ts.Node }>,
+): void {
+  const direct = extractNumericLiteral(expr);
+  if (direct !== null) {
+    out.push({ value: direct, node: expr });
+    return;
+  }
+  if (ts.isParenthesizedExpression(expr)) {
+    collectZIndexLiteralNumbers(expr.expression, out);
+  } else if (ts.isConditionalExpression(expr)) {
+    collectZIndexLiteralNumbers(expr.whenTrue, out);
+    collectZIndexLiteralNumbers(expr.whenFalse, out);
+  } else if (
+    ts.isAsExpression(expr) ||
+    ts.isSatisfiesExpression(expr) ||
+    ts.isTypeAssertionExpression(expr)
+  ) {
+    collectZIndexLiteralNumbers(expr.expression, out);
+  }
+}
+
+function checkCanonicalZIndexTokens(): void {
+  const appSrc = path.join(ROOT, "app", "src");
+
+  for (const file of collectFiles(appSrc, (n) => n.endsWith(".css"))) {
+    const rel = relPath(file);
+    const text = readFileSync(file, "utf8");
+    const ast = csstree.parse(text, { positions: true });
+    csstree.walk(ast, {
+      visit: "Declaration",
+      enter(node) {
+        if (node.property.toLowerCase() !== "z-index") return;
+        const val = csstree.generate(node.value).trim();
+        const lower = val.toLowerCase();
+        if (ALLOWED_CSS_Z_KEYWORDS.has(lower)) return;
+        if (CANONICAL_CSS_Z_VAR_RE.test(val)) return;
+        const num = Number(val);
+        if (Number.isInteger(num) && Math.abs(num) <= LOCAL_Z_INDEX_MAX) return;
+        addViolation(
+          "Rule 8 (canonical-z-index-tokens)",
+          rel,
+          `Global z-index "${val}" must use a canonical var(--z-*) token (local bounds: -${LOCAL_Z_INDEX_MAX}..${LOCAL_Z_INDEX_MAX})`,
+          node.loc?.start.line,
+        );
+      },
+    });
+  }
+
+  for (const file of collectFiles(appSrc, (n) =>
+    SOURCE_EXTS.has(path.extname(n)),
+  )) {
+    const rel = relPath(file);
+    const { sf } = parseSource(file);
+    const visit = (node: ts.Node): void => {
+      if (isTextNode(node)) {
+        const tokens = node.text.split(/\s+/);
+        for (const token of tokens) {
+          if (!token) continue;
+          if (RAW_TAILWIND_ARBITRARY_Z_RE.test(token)) {
+            addViolation(
+              "Rule 8 (canonical-z-index-tokens)",
+              rel,
+              `Raw arbitrary Tailwind z-index class "${token}" is forbidden; use a canonical z-* token utility (e.g. z-modal, z-popover)`,
+              lineOf(sf, node),
+            );
+            continue;
+          }
+          const numMatch = RAW_TAILWIND_NUMERIC_Z_RE.exec(token);
+          if (numMatch) {
+            const n = Number(numMatch[1]);
+            if (n > LOCAL_Z_INDEX_MAX) {
+              addViolation(
+                "Rule 8 (canonical-z-index-tokens)",
+                rel,
+                `Raw numeric Tailwind z-index class "${token}" exceeds local bound (${LOCAL_Z_INDEX_MAX}); use a canonical z-* token utility`,
+                lineOf(sf, node),
+              );
+            }
+          }
+        }
+      } else if (ts.isPropertyAssignment(node)) {
+        const propName =
+          ts.isIdentifier(node.name) || ts.isStringLiteral(node.name)
+            ? node.name.text
+            : null;
+        if (propName === "zIndex") {
+          const nums: Array<{ value: number; node: ts.Node }> = [];
+          collectZIndexLiteralNumbers(node.initializer, nums);
+          for (const { value, node: numNode } of nums) {
+            if (Math.abs(value) > LOCAL_Z_INDEX_MAX) {
+              addViolation(
+                "Rule 8 (canonical-z-index-tokens)",
+                rel,
+                `Inline style zIndex: ${value} exceeds local bound (${LOCAL_Z_INDEX_MAX}); use a canonical z-* token class or var(--z-*)`,
+                lineOf(sf, numNode),
+              );
+            }
+          }
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(sf);
+  }
+}
+
 checkCrossBoundaryImports();
 checkDomainRedLines();
 checkNoSourceScanningTests();
@@ -920,6 +1056,7 @@ checkDocsLinks();
 checkNoRuntimeCapabilityDuckTyping();
 checkPureKernelZeroIo();
 checkRouteCodeSplittingGuards();
+checkCanonicalZIndexTokens();
 
 if (violations.length > 0) {
   console.error(
@@ -932,4 +1069,4 @@ if (violations.length > 0) {
   }
   process.exit(1);
 }
-console.log("OK: AST architecture guard passed (all 7 rules clean).");
+console.log("OK: AST architecture guard passed (all 8 rules clean).");

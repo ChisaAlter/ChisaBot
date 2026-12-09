@@ -315,7 +315,7 @@ export function QuickSpotlight() {
         <DialogPrimitive.Backdrop className="chat-spotlight-backdrop" />
         <DialogPrimitive.Popup
           aria-label="快捷指令与随手问浮窗"
-          className="chat-spotlight-panel fixed top-[min(14vh,110px)] left-1/2 z-[96] flex max-h-[min(80dvh,640px)] w-[min(620px,calc(100vw-32px))] -translate-x-1/2 flex-col overflow-hidden border border-[var(--line-strong)] shadow-[var(--elevated-shadow)]"
+          className="chat-spotlight-panel fixed top-[min(14vh,110px)] left-1/2 z-modal flex max-h-[min(80dvh,640px)] w-[min(620px,calc(100vw-32px))] -translate-x-1/2 flex-col overflow-hidden border border-[var(--line-strong)] shadow-[var(--elevated-shadow)]"
           data-surface="elevated"
           data-testid="quick-spotlight"
           initialFocus={inputRef}

@@ -357,7 +357,7 @@ function BotCorePillImpl({
       <Popover.Portal>
         <Popover.Positioner
           align="end"
-          className="isolate z-50"
+          className="isolate z-popover"
           side="top"
           sideOffset={8}
         >

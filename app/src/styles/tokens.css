@@ -226,10 +226,14 @@
   --z-bottom-pill: 20;
   --z-find-bar: 24;
   --z-rail-toggle: 25;
+  --z-chrome: 35;
   --z-island: 45;
+  --z-island-expanded: 50;
   --z-sheet: 60;
-  --z-popover: 70;
-  --z-modal: 90;
+  --z-modal: 70;
+  --z-popover: 80;
+  --z-tooltip: 85;
+  --z-banner: 90;
   --z-toast: 100;
   --ease-spring: cubic-bezier(0.32, 1.16, 0.44, 1);
   --ease-gel: cubic-bezier(0.24, 1.3, 0.38, 1);

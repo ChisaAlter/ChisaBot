@@ -16,11 +16,23 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useRef, useState } from "react";
 import {
-  useDocumentEvent,
   useResizeObserver,
   useTimeout,
   useWindowEvent,
 } from "@/hooks";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger,
+} from "@/components/ui/context-menu";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { toast } from "@/components/ui/toast";
 import {
   addBookmark,
@@ -31,11 +43,7 @@ import {
   reorderBookmarks,
   updateBookmark,
 } from "@/lib/browser-bookmarks";
-import {
-  DURATION_MS,
-  usePresenceMount,
-  useRetainedValue,
-} from "@/lib/motion";
+import { DURATION_MS, usePresenceMount } from "@/lib/motion";
 import { TabFavicon } from "./browser-tabs";
 
 /**
@@ -43,7 +51,7 @@ import { TabFavicon } from "./browser-tabs";
  * 每个用户一份，所有机器人的浏览器共用；起始页上的常用网站就是这里的前 12 个。
  *
  * 打开收藏要人拿着控制权（和地址栏一样）；只看着的时候点收藏会提示先接管。编辑 / 删除 / 排序随时可以。
- * 弹出层都画在大屏卡片里面（不走 portal）：大屏是 z-70 的模态，portal 出去的菜单会被盖住。
+ * 菜单通过标准 Portal 渲染在 `--z-popover` 层，稳定浮于 `--z-modal` 接管大屏之上且不被滚动栏裁剪。
  */
 
 /** 地址栏右端的星标：收藏 / 取消收藏当前页。 */
@@ -126,18 +134,12 @@ export function BookmarksBar({
   const queryClient = useQueryClient();
   const { data: bookmarks, isLoading } = useQuery(bookmarksQueryOptions());
   const [narrow, setNarrow] = useState(false);
-  const [menu, setMenu] = useState<{ id: string } | null>(null);
   const [dropdown, setDropdown] = useState(false);
   const [managing, setManaging] = useState(false);
   const [hint, setHint] = useState<string | null>(null);
   const [dragging, setDragging] = useState<string | null>(null);
   const box = useRef<HTMLDivElement>(null);
 
-  const dropdownOpen = narrow && dropdown;
-  const dropdownPresence = usePresenceMount(dropdownOpen, DURATION_MS.exit);
-  const menuOpen = !narrow && menu !== null;
-  const menuPresence = usePresenceMount(menuOpen, DURATION_MS.exit);
-  const retainedMenu = useRetainedValue(menu);
   const managerPresence = usePresenceMount(managing, DURATION_MS.exit);
 
   useResizeObserver(box, (entry) =>
@@ -146,26 +148,7 @@ export function BookmarksBar({
 
   useTimeout(() => setHint(null), hint ? 3000 : null, hint ?? null);
 
-  // 点外面 / Esc 关掉弹出层。
-  const closePopovers = (event: MouseEvent | KeyboardEvent) => {
-    if (event instanceof KeyboardEvent && event.key !== "Escape") return;
-    // 菜单开着时 Esc 只关菜单（大屏的 Esc 看 defaultPrevented）。
-    if (event instanceof KeyboardEvent) event.preventDefault();
-    if (
-      event instanceof MouseEvent &&
-      box.current?.contains(event.target as Node)
-    ) {
-      const inside = (event.target as HTMLElement).closest?.(".bm-pop");
-      if (inside) return;
-    }
-    setMenu(null);
-    setDropdown(false);
-  };
-  useDocumentEvent("mousedown", menu || dropdown ? closePopovers : null);
-  useDocumentEvent("keydown", menu || dropdown ? closePopovers : null, true);
-
   const open = (bookmark: Bookmark, inNewTab = false) => {
-    setMenu(null);
     setDropdown(false);
     if (!driving) {
       setHint("接管控制后才能在机器人的浏览器里打开收藏。");
@@ -185,113 +168,61 @@ export function BookmarksBar({
     );
   };
 
-  const menuFor = (
-    bookmark: Bookmark,
-    leaving: boolean,
-    onExited: () => void,
-  ) => (
-    <div
-      className="bm-pop bm-menu"
-      data-surface="elevated"
-      data-leaving={leaving ? "true" : undefined}
-      onAnimationEnd={(event) => {
-        if (leaving && event.target === event.currentTarget) onExited();
-      }}
-      role="menu"
-    >
-      <button className="bm-menu-i" onClick={() => open(bookmark)} role="menuitem" type="button">
-        <IconExternalLink size={15} />
-        {"打开"}
-      </button>
-      <button className="bm-menu-i" onClick={() => open(bookmark, true)} role="menuitem" type="button">
-        <IconExternalLink size={15} />
-        {"在新标签页打开"}
-      </button>
-      <button
-        className="bm-menu-i"
-        onClick={() => {
-          setMenu(null);
-          setManaging(true);
-        }}
-        role="menuitem"
-        type="button"
-      >
-        <IconPencil size={15} />
-        {"编辑…"}
-      </button>
-      <button
-        className="bm-menu-i is-danger"
-        onClick={() => {
-          setMenu(null);
-          void removeWithUndo(queryClient, bookmark, botId);
-        }}
-        role="menuitem"
-        type="button"
-      >
-        <IconTrash size={15} />
-        {"删除"}
-      </button>
-    </div>
-  );
+  const preventTakeoverEscape = (event: React.KeyboardEvent) => {
+    // 菜单开着时 Esc 只关菜单（大屏的 Esc 看 defaultPrevented）。
+    if (event.key === "Escape") event.preventDefault();
+  };
 
   return (
     <div className={`bm-bar${narrow ? " is-narrow" : ""}`} ref={box}>
       {narrow ? (
         <div className="bm-drop-wrap">
-          <button
-            aria-expanded={dropdown}
-            aria-haspopup="menu"
-            className="bm-drop"
-            onClick={() => setDropdown((value) => !value)}
-            type="button"
-          >
-            <IconBookmarks size={15} />
-            <span>{"收藏夹"}</span>
-            <IconChevronDown
-              className={`transition-transform duration-150${dropdown ? " rotate-180" : ""}`}
-              size={14}
-            />
-          </button>
-          {dropdownPresence.mounted ? (
-            <div
-              className="bm-pop bm-menu bm-drop-list"
-              data-surface="elevated"
-              data-leaving={!dropdownOpen ? "true" : undefined}
-              onAnimationEnd={(event) => {
-                if (!dropdownOpen && event.target === event.currentTarget) {
-                  dropdownPresence.onExited();
-                }
-              }}
-              role="menu"
+          <DropdownMenu onOpenChange={setDropdown} open={dropdown}>
+            <DropdownMenuTrigger
+              render={
+                <button className="bm-drop" type="button" />
+              }
             >
-              {list.length === 0 ? <p className="bm-empty">{"还没有收藏。点地址栏里的星标收藏当前页。"}</p> : null}
+              <IconBookmarks size={15} />
+              <span>{"收藏夹"}</span>
+              <IconChevronDown
+                className={`transition-transform duration-150${dropdown ? " rotate-180" : ""}`}
+                size={14}
+              />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="start"
+              className="bm-drop-list min-w-[180px] max-w-[min(300px,80vw)] max-h-[320px] rounded-[12px] p-1"
+              onKeyDown={preventTakeoverEscape}
+              side="bottom"
+              sideOffset={4}
+            >
+              {list.length === 0 ? (
+                <p className="bm-empty">{"还没有收藏。点地址栏里的星标收藏当前页。"}</p>
+              ) : null}
               {list.map((bookmark) => (
-                <button
+                <DropdownMenuItem
                   className="bm-menu-i"
                   key={bookmark.id}
                   onClick={() => open(bookmark)}
-                  role="menuitem"
-                  type="button"
                 >
                   <TabFavicon size={15} tab={{ title: bookmark.title, url: bookmark.url }} />
                   <span className="bm-menu-t">{bookmark.title}</span>
-                </button>
+                </DropdownMenuItem>
               ))}
-              <div className="bm-menu-sep" />
-              <button
+              <DropdownMenuSeparator className="bm-menu-sep" />
+              <DropdownMenuItem
                 className="bm-menu-i"
                 onClick={() => {
                   setDropdown(false);
                   setManaging(true);
                 }}
-                role="menuitem"
-                type="button"
               >
                 <IconSettings size={15} />
                 {"管理收藏夹"}
-              </button>
-            </div>
-          ) : null}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
       ) : (
         <div aria-label={"收藏栏"} className="bm-track" role="toolbar">
@@ -301,43 +232,72 @@ export function BookmarksBar({
           ) : null}
           {list.map((bookmark) => (
             <div className="bm-chip-wrap" key={bookmark.id}>
-              <button
-                className={`bm-chip${dragging === bookmark.id ? " is-dragging" : ""}`}
-                draggable
-                onClick={(event) => open(bookmark, event.ctrlKey || event.metaKey)}
-                onAuxClick={(event) => {
-                  if (event.button === 1) open(bookmark, true);
-                }}
-                onContextMenu={(event) => {
-                  event.preventDefault();
-                  setMenu({ id: bookmark.id });
-                }}
-                onDragEnd={() => setDragging(null)}
-                onDragOver={(event) => {
-                  if (dragging) event.preventDefault();
-                }}
-                onDragStart={(event) => {
-                  setDragging(bookmark.id);
-                  event.dataTransfer.effectAllowed = "move";
-                  event.dataTransfer.setData("text/plain", bookmark.url);
-                }}
-                onDrop={(event) => {
-                  event.preventDefault();
-                  drop(bookmark.id);
-                }}
-                title={`${bookmark.title}\n${bookmark.url}`}
-                type="button"
-              >
-                <TabFavicon size={14} tab={{ title: bookmark.title, url: bookmark.url }} />
-                <span className="bm-chip-t">{bookmark.title}</span>
-              </button>
-              {menuPresence.mounted && retainedMenu?.id === bookmark.id
-                ? menuFor(
-                    bookmark,
-                    !menuOpen || menu?.id !== bookmark.id,
-                    menuPresence.onExited,
-                  )
-                : null}
+              <ContextMenu>
+                <ContextMenuTrigger
+                  render={
+                    <button
+                      className={`bm-chip${dragging === bookmark.id ? " is-dragging" : ""}`}
+                      draggable
+                      onAuxClick={(event) => {
+                        if (event.button === 1) open(bookmark, true);
+                      }}
+                      onClick={(event) => open(bookmark, event.ctrlKey || event.metaKey)}
+                      onDragEnd={() => setDragging(null)}
+                      onDragOver={(event) => {
+                        if (dragging) event.preventDefault();
+                      }}
+                      onDragStart={(event) => {
+                        setDragging(bookmark.id);
+                        event.dataTransfer.effectAllowed = "move";
+                        event.dataTransfer.setData("text/plain", bookmark.url);
+                      }}
+                      onDrop={(event) => {
+                        event.preventDefault();
+                        drop(bookmark.id);
+                      }}
+                      title={`${bookmark.title}\n${bookmark.url}`}
+                      type="button"
+                    />
+                  }
+                >
+                  <TabFavicon size={14} tab={{ title: bookmark.title, url: bookmark.url }} />
+                  <span className="bm-chip-t">{bookmark.title}</span>
+                </ContextMenuTrigger>
+                <ContextMenuContent
+                  className="min-w-[180px] max-w-[min(300px,80vw)] rounded-[12px] p-1"
+                  onKeyDown={preventTakeoverEscape}
+                >
+                  <ContextMenuItem
+                    className="bm-menu-i"
+                    onClick={() => open(bookmark)}
+                  >
+                    <IconExternalLink size={15} />
+                    {"打开"}
+                  </ContextMenuItem>
+                  <ContextMenuItem
+                    className="bm-menu-i"
+                    onClick={() => open(bookmark, true)}
+                  >
+                    <IconExternalLink size={15} />
+                    {"在新标签页打开"}
+                  </ContextMenuItem>
+                  <ContextMenuItem
+                    className="bm-menu-i"
+                    onClick={() => setManaging(true)}
+                  >
+                    <IconPencil size={15} />
+                    {"编辑…"}
+                  </ContextMenuItem>
+                  <ContextMenuItem
+                    className="bm-menu-i is-danger"
+                    onClick={() => void removeWithUndo(queryClient, bookmark, botId)}
+                    variant="destructive"
+                  >
+                    <IconTrash size={15} />
+                    {"删除"}
+                  </ContextMenuItem>
+                </ContextMenuContent>
+              </ContextMenu>
             </div>
           ))}
         </div>
