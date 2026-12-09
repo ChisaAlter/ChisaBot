@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { eq, inArray, sql } from "drizzle-orm";
 import { normalizeModelBaseUrl } from "../../shared/model-base-url";
+import type { ModelCatalogEntry } from "../../shared/model-selection";
 import { isRecordObject as isObject } from "../../shared/record-guards";
 import { hasControlChar as hasControlCharacters } from "../../shared/user-content";
 import type { ModelKeyPool, ModelPoolKey } from "./conversations/key-pool";
@@ -12,6 +13,12 @@ import {
 } from "./credentials";
 import type { Database } from "./db/client";
 import { credentials, enterpriseSettings } from "./db/schema";
+import {
+  ModelCatalogError,
+  projectCatalogModels,
+  projectOllamaTags,
+  readCatalogJson,
+} from "./model-catalog";
 
 export type ModelConnectionConfig = {
   provider: "openai" | "anthropic";
@@ -57,6 +64,19 @@ export type ModelConnectionTestResult = {
   message: string;
   latencyMs: number;
 };
+export type ModelDiscoveryInput = {
+  provider: "openai" | "anthropic";
+  baseUrl: string;
+  useApiKey: boolean;
+  apiKey?: string;
+  pooledKeys?: ModelConnectionPooledKeyInput[];
+};
+export type ModelDiscoveryResult = {
+  ok: boolean;
+  models: ModelCatalogEntry[];
+  message?: string;
+  latencyMs: number;
+};
 export type ModelSettingsSnapshotPooledKey = {
   id: string;
   label: string;
@@ -83,6 +103,7 @@ export type ModelSettingsService = {
     actorUserId?: string,
   ) => Promise<ModelConnectionProjection>;
   test: (input: unknown) => Promise<ModelConnectionTestResult>;
+  discover: (input: unknown) => Promise<ModelDiscoveryResult>;
   resolve: () => Promise<ModelConnectionRuntime>;
 };
 export class ModelSettingsValidationError extends Error {
@@ -104,6 +125,7 @@ const CREDENTIAL_KEY_ID = "model-connection-api-key";
 const POOLED_CREDENTIAL_KEY_PREFIX = `${CREDENTIAL_KEY_ID}:`;
 const MAX_POOLED_KEYS = 32;
 const PROBE_TIMEOUT_MS = 20_000;
+const DISCOVER_TIMEOUT_MS = 15_000;
 const RESOLVE_CACHE_TTL_MS = 5_000;
 
 function cloneModelConnectionRuntime(
@@ -156,26 +178,12 @@ export function buildConnectionPoolKeys(
   return pooled;
 }
 
-/** Base URLs deliberately permit private hosts for self-hosted Ollama and compatible gateways. */
-export function parseModelConnectionInput(
-  input: unknown,
-): ModelConnectionInput {
-  if (!isObject(input))
-    throw new ModelSettingsValidationError("请填写模型连接配置。");
+function parseModelEndpointAndAuth(
+  input: Record<string, unknown>,
+): ModelDiscoveryInput {
   if (input.provider !== "openai" && input.provider !== "anthropic") {
     throw new ModelSettingsValidationError(
       "请选择 OpenAI 兼容或 Anthropic 接口协议。",
-    );
-  }
-  if (
-    typeof input.model !== "string" ||
-    !input.model.trim() ||
-    input.model.length > 200 ||
-    /\s/u.test(input.model.trim()) ||
-    hasControlCharacters(input.model.trim())
-  ) {
-    throw new ModelSettingsValidationError(
-      "请填写有效的模型名称，长度不超过 200 个字符且不能包含空白。",
     );
   }
   if (typeof input.baseUrl !== "string" || input.baseUrl.length > 2048) {
@@ -224,11 +232,41 @@ export function parseModelConnectionInput(
   const baseUrl = normalizeModelBaseUrl(input.provider, address.toString());
   return {
     provider: input.provider,
-    model: input.model.trim(),
     baseUrl,
     useApiKey,
     ...(apiKey ? { apiKey } : {}),
     ...(pooledKeys !== undefined ? { pooledKeys } : {}),
+  };
+}
+
+/** Validate draft connection fields for model discovery without requiring a pre-typed model ID. */
+export function parseModelDiscoveryInput(input: unknown): ModelDiscoveryInput {
+  if (!isObject(input))
+    throw new ModelSettingsValidationError("请填写模型连接配置。");
+  return parseModelEndpointAndAuth(input);
+}
+
+/** Base URLs deliberately permit private hosts for self-hosted Ollama and compatible gateways. */
+export function parseModelConnectionInput(
+  input: unknown,
+): ModelConnectionInput {
+  if (!isObject(input))
+    throw new ModelSettingsValidationError("请填写模型连接配置。");
+  const endpoint = parseModelEndpointAndAuth(input);
+  if (
+    typeof input.model !== "string" ||
+    !input.model.trim() ||
+    input.model.length > 200 ||
+    /\s/u.test(input.model.trim()) ||
+    hasControlCharacters(input.model.trim())
+  ) {
+    throw new ModelSettingsValidationError(
+      "请填写有效的模型名称，长度不超过 200 个字符且不能包含空白。",
+    );
+  }
+  return {
+    ...endpoint,
+    model: input.model.trim(),
   };
 }
 
@@ -640,8 +678,8 @@ function configuration(input: ModelConnectionConfig): ModelConnectionConfig {
 }
 
 function checkKeyReuse(
-  input: ModelConnectionConfig,
-  active: ModelConnectionConfig,
+  input: Pick<ModelConnectionConfig, "provider" | "baseUrl">,
+  active: Pick<ModelConnectionConfig, "provider" | "baseUrl">,
 ) {
   if (
     input.provider !== active.provider ||
@@ -711,6 +749,27 @@ function projection(
   };
 }
 
+function discoveryHttpFailure(status: number): string {
+  if (status === 401 || status === 403)
+    return "认证失败或无权访问模型列表，请检查 API Key 及权限，或直接手动输入模型 ID。";
+  if (status === 404)
+    return "该接口未提供自动获取模型列表（/models），请直接手动输入模型 ID。";
+  if (status === 429)
+    return "接口请求过于频繁或额度受限，请稍后重试，或直接手动输入模型 ID。";
+  if (status >= 500)
+    return "模型服务暂时不可用，请稍后重试，或直接手动输入模型 ID。";
+  return "无法从该接口获取模型列表，请检查接口地址和协议，或直接手动输入模型 ID。";
+}
+
+function isLikelyOllamaEndpoint(baseUrl: string, useApiKey: boolean): boolean {
+  try {
+    const url = new URL(baseUrl);
+    return !useApiKey || url.port === "11434";
+  } catch {
+    return false;
+  }
+}
+
 function probeFailure(status: number, body?: unknown) {
   // Classify only documented error codes; upstream prose may contain request secrets.
   if (
@@ -761,12 +820,15 @@ export function createModelSettingsService(options: {
   poolId?: string;
   now?: () => number;
   resolveCacheTtlMs?: number;
+  discoverTimeoutMs?: number;
 }): ModelSettingsService {
   const fallback = configuration(parseModelConnectionInput(options.fallback));
   const request = options.fetch ?? fetch;
   const nowFn = options.now ?? Date.now;
   const resolveCacheTtlMs =
     options.resolveCacheTtlMs ?? RESOLVE_CACHE_TTL_MS;
+  const discoverTimeoutMs =
+    options.discoverTimeoutMs ?? DISCOVER_TIMEOUT_MS;
   let resolveGeneration = 0;
   let cachedResolve: {
     value: ModelConnectionRuntime;
@@ -1125,6 +1187,131 @@ export function createModelSettingsService(options: {
           false,
           "无法连接模型服务或请求超时，请检查地址、网络和服务状态。",
         );
+      }
+    },
+    async discover(value) {
+      const input = parseModelDiscoveryInput(value);
+      let apiKey =
+        input.apiKey ??
+        input.pooledKeys?.find((item) => !item.remove && item.apiKey)?.apiKey ??
+        null;
+      if (input.useApiKey && !apiKey) {
+        const active = await resolve();
+        checkKeyReuse(input, active);
+        apiKey = active.apiKey ?? active.pooledKeys?.[0]?.apiKey ?? null;
+        if (!apiKey)
+          throw new ModelSettingsValidationError(
+            "请填写 API Key，或选择不使用 API Key。",
+          );
+      }
+      const start = performance.now();
+      const finish = (
+        ok: boolean,
+        models: ModelCatalogEntry[],
+        message?: string,
+      ): ModelDiscoveryResult => ({
+        ok,
+        models,
+        ...(message ? { message } : {}),
+        latencyMs: Math.round(performance.now() - start),
+      });
+      const headers: Record<string, string> = {
+        Accept: "application/json",
+      };
+      if (input.useApiKey && apiKey) {
+        if (input.provider === "anthropic") {
+          headers["x-api-key"] = apiKey;
+          headers["anthropic-version"] = "2023-06-01";
+        } else {
+          headers.Authorization = `Bearer ${apiKey}`;
+        }
+      }
+      const canFallbackOllama =
+        input.provider === "openai" &&
+        isLikelyOllamaEndpoint(input.baseUrl, input.useApiKey);
+      const tryOllamaTags = async (
+        signal: AbortSignal,
+      ): Promise<ModelCatalogEntry[] | null> => {
+        const origin = new URL(input.baseUrl).origin;
+        const response = await request(`${origin}/api/tags`, {
+          method: "GET",
+          headers: { Accept: "application/json" },
+          redirect: "error",
+          signal,
+        });
+        if (!response.ok) {
+          await response.body?.cancel().catch(() => {});
+          return null;
+        }
+        const body = await readCatalogJson(response, signal);
+        return projectOllamaTags(body);
+      };
+
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), discoverTimeoutMs);
+      try {
+        const response = await request(`${input.baseUrl}/models`, {
+          method: "GET",
+          headers,
+          redirect: "error",
+          signal: controller.signal,
+        });
+        if (!response.ok) {
+          await response.body?.cancel().catch(() => {});
+          if (response.status === 404 && canFallbackOllama) {
+            const ollamaModels = await tryOllamaTags(controller.signal).catch(
+              () => null,
+            );
+            if (ollamaModels) return finish(true, ollamaModels);
+          }
+          return finish(false, [], discoveryHttpFailure(response.status));
+        }
+        const body = await readCatalogJson(response, controller.signal);
+        const models = projectCatalogModels(body, { allowPartial: true });
+        if (models.length === 0 && canFallbackOllama) {
+          const ollamaModels = await tryOllamaTags(controller.signal).catch(
+            () => null,
+          );
+          if (ollamaModels && ollamaModels.length > 0) {
+            return finish(true, ollamaModels);
+          }
+        }
+        return finish(true, models);
+      } catch (error) {
+        if (
+          controller.signal.aborted ||
+          (error instanceof Error &&
+            (error.name === "AbortError" || error.name === "TimeoutError"))
+        ) {
+          return finish(
+            false,
+            [],
+            "获取模型列表超时，请检查网络或服务状态，或直接手动输入模型 ID。",
+          );
+        }
+        if (error instanceof ModelCatalogError) {
+          return finish(
+            false,
+            [],
+            error.message.includes("过大")
+              ? "接口返回的模型列表超出大小限制（2 MB），请直接手动输入模型 ID。"
+              : "接口返回的模型列表格式无效，请检查接口地址和协议，或直接手动输入模型 ID。",
+          );
+        }
+        if (error instanceof SyntaxError) {
+          return finish(
+            false,
+            [],
+            "接口返回的模型列表不是有效 JSON，请直接手动输入模型 ID。",
+          );
+        }
+        return finish(
+          false,
+          [],
+          "无法连接模型服务，请检查接口地址和网络状态，或直接手动输入模型 ID。",
+        );
+      } finally {
+        clearTimeout(timer);
       }
     },
   };

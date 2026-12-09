@@ -1,12 +1,31 @@
 import { mutationOptions, type QueryClient } from "@tanstack/react-query";
 import { client } from "@/lib/client";
 import { credentialKeys } from "@/lib/credentials/queries";
-import type { ModelSettingsCurrent, ModelSettingsInput } from "./form";
+import type {
+  ModelDiscoverySubmission,
+  ModelSettingsCurrent,
+  ModelSettingsInput,
+} from "./form";
 import { modelSettingsKeys } from "./queries";
 
 export type ModelConnectionResult = {
   ok: boolean;
   message: string;
+  latencyMs: number;
+};
+
+export type DiscoveredModelItem = {
+  id: string;
+  label?: string;
+  provider?: string;
+  providerName?: string;
+  contextWindow?: number;
+};
+
+export type ModelDiscoveryResult = {
+  ok: boolean;
+  models: DiscoveredModelItem[];
+  message?: string;
   latencyMs: number;
 };
 
@@ -42,6 +61,24 @@ export function testModelConnectionMutationOptions() {
   return mutationOptions({
     gcTime: 0,
     mutationFn: (input: ModelSettingsInput) => testModelConnection(input),
+  });
+}
+
+export async function discoverModels(
+  input: ModelDiscoverySubmission,
+): Promise<ModelDiscoveryResult> {
+  const response = await client("/api/admin/model-settings/discover", {
+    method: "POST",
+    body: input,
+    fallback: "无法获取模型列表，请直接手动输入模型 ID。",
+  });
+  return response.json();
+}
+
+export function discoverModelsMutationOptions() {
+  return mutationOptions({
+    gcTime: 0,
+    mutationFn: (input: ModelDiscoverySubmission) => discoverModels(input),
   });
 }
 

@@ -229,12 +229,15 @@ function isUnavailableCatalogRow(row: Record<string, unknown>): boolean {
   return false;
 }
 
-function project(body: unknown): ModelCatalogEntry[] {
+export function projectCatalogModels(
+  body: unknown,
+  options?: { allowPartial?: boolean },
+): ModelCatalogEntry[] {
   if (
     !object(body) ||
     !Array.isArray(body.data) ||
     body.data.length > MAX_MODELS ||
-    body.has_more === true
+    (!options?.allowPartial && body.has_more === true)
   )
     throw new ModelCatalogError();
   const seen = new Set<string>();
@@ -298,7 +301,36 @@ function project(body: unknown): ModelCatalogEntry[] {
   return models;
 }
 
-async function readJson(
+/** Parse Ollama `/api/tags` (`{ models: [{ name }] }`) into catalog entries. */
+export function projectOllamaTags(body: unknown): ModelCatalogEntry[] {
+  if (
+    !object(body) ||
+    !Array.isArray(body.models) ||
+    body.models.length > MAX_MODELS
+  ) {
+    throw new ModelCatalogError();
+  }
+  const seen = new Set<string>();
+  const models: ModelCatalogEntry[] = [];
+  for (const row of body.models) {
+    if (!object(row)) continue;
+    const rawId = safeText(row.name, 200)
+      ? row.name
+      : safeText(row.model, 200)
+        ? row.model
+        : null;
+    if (!rawId || /\s/u.test(rawId) || seen.has(rawId)) continue;
+    seen.add(rawId);
+    models.push({
+      id: rawId,
+      label: rawId,
+      provider: "ollama",
+    });
+  }
+  return models;
+}
+
+export async function readCatalogJson(
   response: Response,
   signal: AbortSignal,
 ): Promise<unknown> {
@@ -306,7 +338,7 @@ async function readJson(
   const contentLength = response.headers.get("content-length");
   if (contentLength && Number(contentLength) > MAX_BYTES) {
     await response.body.cancel().catch(() => {});
-    throw new ModelCatalogError();
+    throw new ModelCatalogError("模型列表响应过大，超出安全限制。");
   }
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -328,7 +360,8 @@ async function readJson(
       );
       if (chunk.done) break;
       size += chunk.value.byteLength;
-      if (size > MAX_BYTES) throw new ModelCatalogError();
+      if (size > MAX_BYTES)
+        throw new ModelCatalogError("模型列表响应过大，超出安全限制。");
       chunks.push(chunk.value);
     }
     return JSON.parse(Buffer.concat(chunks).toString("utf8"));
@@ -501,8 +534,8 @@ export function createModelCatalogService(options: {
                   : undefined,
               );
             }
-            const body = await readJson(response, signal);
-            const models = project(body);
+            const body = await readCatalogJson(response, signal);
+            const models = projectCatalogModels(body);
             const value: ModelCatalog = {
               models,
               fetchedAt: Date.now(),

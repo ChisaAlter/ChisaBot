@@ -1,3 +1,4 @@
+import { IconCircleCheck } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
 import { AnimatePresence, MotionConfig, motion } from "motion/react";
@@ -12,6 +13,11 @@ import {
   MAIN_CONTENT_ID,
   SkipToMainLink,
 } from "@/components/layout/skip-to-main-link";
+import {
+  ModelDiscoveryField,
+  type ModelDiscoveryStatus,
+} from "@/components/settings/model-discovery-field";
+import { ModelProviderPresetPicker } from "@/components/settings/model-provider-presets";
 import { SecretInput } from "@/components/settings/settings-primitives";
 import { Button } from "@/components/ui/button";
 import {
@@ -29,13 +35,23 @@ import { appConfig } from "@/lib/generated/application-config";
 import {
   type ModelSettingsDraft,
   type ModelSettingsErrors,
+  modelDiscoveryInput,
+  modelDiscoveryValidation,
   modelSettingsInput,
   modelSettingsValidation,
 } from "@/lib/model-settings/form";
 import {
+  type DiscoveredModelItem,
+  discoverModelsMutationOptions,
   saveModelSettingsMutationOptions,
   testModelConnectionMutationOptions,
 } from "@/lib/model-settings/mutations";
+import {
+  applyModelPresetToDraft,
+  findMatchingModelPreset,
+  MODEL_PROVIDER_PRESETS,
+  type ModelProviderPreset,
+} from "@/lib/model-settings/presets";
 import { completeOnboardingMutationOptions } from "@/lib/onboarding/mutations";
 import { pageHead } from "@/lib/page-title";
 
@@ -55,58 +71,6 @@ export const Route = createFileRoute("/_authed/onboarding")({
   },
   component: OnboardingPage,
 });
-
-type ModelPreset = {
-  id: string;
-  label: string;
-  provider: ModelSettingsDraft["provider"];
-  baseUrl: string;
-  model: string;
-  useApiKey: boolean;
-};
-
-const MODEL_PRESETS: readonly ModelPreset[] = [
-  {
-    id: "openai",
-    label: "OpenAI",
-    provider: "openai",
-    baseUrl: "https://api.openai.com/v1",
-    model: "gpt-4o",
-    useApiKey: true,
-  },
-  {
-    id: "anthropic",
-    label: "Anthropic",
-    provider: "anthropic",
-    baseUrl: "https://api.anthropic.com",
-    model: "claude-sonnet-4-20250514",
-    useApiKey: true,
-  },
-  {
-    id: "deepseek",
-    label: "DeepSeek",
-    provider: "openai",
-    baseUrl: "https://api.deepseek.com/v1",
-    model: "deepseek-chat",
-    useApiKey: true,
-  },
-  {
-    id: "openai-compat",
-    label: "OpenAI 兼容",
-    provider: "openai",
-    baseUrl: "https://api.example.com/v1",
-    model: "",
-    useApiKey: true,
-  },
-  {
-    id: "ollama",
-    label: "本机 Ollama",
-    provider: "openai",
-    baseUrl: "http://127.0.0.1:11434/v1",
-    model: "qwen2.5:14b",
-    useApiKey: false,
-  },
-];
 
 const EMPTY_CURRENT_MODEL = {
   provider: "openai" as const,
@@ -185,13 +149,14 @@ function LocalModelSetupStep({
   const queryClient = useQueryClient();
   const saveModel = useMutation(saveModelSettingsMutationOptions(queryClient));
   const testModel = useMutation(testModelConnectionMutationOptions());
+  const discoverModel = useMutation(discoverModelsMutationOptions());
 
-  const firstPreset = MODEL_PRESETS[0];
+  const firstPreset = MODEL_PROVIDER_PRESETS[0];
   const [presetId, setPresetId] = React.useState(firstPreset.id);
   const [draft, setDraft] = React.useState<ModelSettingsDraft>({
     provider: firstPreset.provider,
     baseUrl: firstPreset.baseUrl,
-    model: firstPreset.model,
+    model: firstPreset.defaultModel,
     useApiKey: firstPreset.useApiKey,
     apiKey: "",
   });
@@ -200,39 +165,109 @@ function LocalModelSetupStep({
     ok: boolean;
     message: string;
   } | null>(null);
+  const [discoveredModels, setDiscoveredModels] = React.useState<
+    DiscoveredModelItem[]
+  >([]);
+  const [discoveryStatus, setDiscoveryStatus] =
+    React.useState<ModelDiscoveryStatus>({ kind: "idle" });
+  const [comboboxOpen, setComboboxOpen] = React.useState(false);
+  const discoverSeqRef = React.useRef(0);
 
+  const activePreset =
+    MODEL_PROVIDER_PRESETS.find((preset) => preset.id === presetId) ??
+    findMatchingModelPreset(draft.provider, draft.baseUrl);
   const busy = saveModel.isPending || testModel.isPending;
 
-  const applyPreset = (preset: ModelPreset) => {
+  const resetDiscovery = () => {
+    discoverSeqRef.current += 1;
+    setDiscoveredModels([]);
+    setDiscoveryStatus({ kind: "idle" });
+    setComboboxOpen(false);
+  };
+
+  const applyPreset = (preset: ModelProviderPreset) => {
+    const isDifferentPreset = preset.id !== presetId;
     setPresetId(preset.id);
-    setDraft((prev) => ({
-      provider: preset.provider,
-      baseUrl: preset.baseUrl,
-      model: preset.model,
-      useApiKey: preset.useApiKey,
-      apiKey: preset.useApiKey ? prev.apiKey : "",
-    }));
+    setDraft((prev) => applyModelPresetToDraft(prev, preset));
     setErrors({});
     setFeedback(null);
+    if (isDifferentPreset) resetDiscovery();
   };
 
   const updateField = <K extends keyof ModelSettingsDraft>(
     key: K,
     value: ModelSettingsDraft[K],
   ) => {
+    const nextProvider =
+      key === "provider"
+        ? (value as ModelSettingsDraft["provider"])
+        : draft.provider;
+    const nextBaseUrl =
+      key === "baseUrl" ? (value as string) : draft.baseUrl;
     setDraft((prev) => ({
       ...prev,
       [key]: value,
       ...(key === "useApiKey" && !value ? { apiKey: "" } : {}),
     }));
+    if (key === "baseUrl" || key === "provider") {
+      const matched = findMatchingModelPreset(nextProvider, nextBaseUrl);
+      if (matched) setPresetId(matched.id);
+    }
     setErrors({});
     setFeedback(null);
+    if (key === "baseUrl" || key === "provider" || key === "useApiKey") {
+      resetDiscovery();
+    }
   };
 
   const validate = () => {
     const nextErrors = modelSettingsValidation(draft, EMPTY_CURRENT_MODEL);
     setErrors(nextErrors);
     return Object.keys(nextErrors).length === 0;
+  };
+
+  const handleDiscover = async () => {
+    if (busy || discoverModel.isPending) return;
+    const nextErrors = modelDiscoveryValidation(draft, EMPTY_CURRENT_MODEL);
+    setErrors(nextErrors);
+    if (Object.keys(nextErrors).length > 0) return;
+
+    const seq = ++discoverSeqRef.current;
+    setDiscoveryStatus({ kind: "loading" });
+    try {
+      const result = await discoverModel.mutateAsync(
+        modelDiscoveryInput(draft),
+      );
+      if (discoverSeqRef.current !== seq) return;
+      if (!result.ok) {
+        setDiscoveryStatus({
+          kind: "error",
+          message:
+            result.message || "无法获取模型列表，请直接手动输入模型 ID。",
+        });
+        return;
+      }
+      setDiscoveredModels(result.models);
+      if (result.models.length === 0) {
+        setDiscoveryStatus({
+          kind: "empty",
+          message: "接口未返回可用模型，请直接手动输入模型 ID。",
+        });
+        setComboboxOpen(false);
+      } else {
+        setDiscoveryStatus({ kind: "loaded", count: result.models.length });
+        setComboboxOpen(true);
+      }
+    } catch (error) {
+      if (discoverSeqRef.current !== seq) return;
+      setDiscoveryStatus({
+        kind: "error",
+        message:
+          error instanceof Error
+            ? error.message
+            : "无法获取模型列表，请直接手动输入模型 ID。",
+      });
+    }
   };
 
   const handleTest = async () => {
@@ -272,27 +307,19 @@ function LocalModelSetupStep({
         {"配置你的第一个模型"}
       </h1>
       <p className="mt-3 max-w-md text-center text-muted-foreground text-sm">
-        {
-          "选择一个常见预设或填写自定义兼容接口，测试通过后即可保存；也可以稍后在「设置 → 模型」中配置。"
-        }
+        {"选择常见服务商预设，一键获取可用模型列表并测试连接。"}
       </p>
-      <div className="mt-6 flex w-full max-w-lg flex-wrap items-center justify-center gap-2">
-        {MODEL_PRESETS.map((preset) => (
-          <Button
-            data-testid={`onboarding-preset-${preset.id}`}
-            disabled={busy}
-            key={preset.id}
-            onClick={() => applyPreset(preset)}
-            size="sm"
-            type="button"
-            variant={presetId === preset.id ? "default" : "outline"}
-          >
-            {preset.label}
-          </Button>
-        ))}
-      </div>
 
-      <div className="mt-4 w-full max-w-lg rounded-2xl border border-border bg-card p-5">
+      <ModelProviderPresetPicker
+        activePresetId={presetId}
+        className="mt-6 w-full max-w-xl"
+        collapsible
+        disabled={busy || discoverModel.isPending}
+        onSelect={applyPreset}
+        testIdPrefix="onboarding-preset"
+      />
+
+      <div className="mt-5 w-full max-w-lg rounded-2xl border border-border bg-card p-6">
         <FieldGroup>
           <Field data-invalid={Boolean(errors.baseUrl)}>
             <FieldLabel htmlFor="onboarding-base-url">
@@ -302,24 +329,11 @@ function LocalModelSetupStep({
               disabled={busy}
               id="onboarding-base-url"
               onChange={(event) => updateField("baseUrl", event.target.value)}
-              placeholder="https://api.openai.com/v1"
+              placeholder="https://api.example.com/v1"
               spellCheck={false}
               value={draft.baseUrl}
             />
             {errors.baseUrl ? <FieldError>{errors.baseUrl}</FieldError> : null}
-          </Field>
-
-          <Field data-invalid={Boolean(errors.model)}>
-            <FieldLabel htmlFor="onboarding-model-id">{"模型 ID"}</FieldLabel>
-            <Input
-              disabled={busy}
-              id="onboarding-model-id"
-              onChange={(event) => updateField("model", event.target.value)}
-              placeholder="例如 gpt-4o、claude-sonnet-4-20250514、deepseek-chat"
-              spellCheck={false}
-              value={draft.model}
-            />
-            {errors.model ? <FieldError>{errors.model}</FieldError> : null}
           </Field>
 
           <Field data-invalid={Boolean(errors.apiKey)}>
@@ -345,31 +359,52 @@ function LocalModelSetupStep({
               placeholder={
                 draft.useApiKey
                   ? "填写服务商提供的 API Key"
-                  : "本机 Ollama 默认无需 API Key"
+                  : "本机 Ollama / LM Studio 默认无需 API Key"
               }
               value={draft.apiKey}
             />
             {errors.apiKey ? <FieldError>{errors.apiKey}</FieldError> : null}
           </Field>
+
+          <ModelDiscoveryField
+            comboboxOpen={comboboxOpen}
+            disabled={busy}
+            discoveredModels={discoveredModels}
+            discovering={discoverModel.isPending}
+            discoveryStatus={discoveryStatus}
+            error={errors.model}
+            id="onboarding-model-id"
+            label="模型 ID"
+            onChange={(next) => updateField("model", next)}
+            onComboboxOpenChange={setComboboxOpen}
+            onDiscover={() => void handleDiscover()}
+            placeholder={activePreset?.modelPlaceholder ?? "搜索或输入模型 ID"}
+            testIdPrefix="onboarding-model"
+            value={draft.model}
+          />
         </FieldGroup>
 
         {feedback ? (
           <p
-            className={`mt-4 rounded-lg px-3 py-2 text-sm ${
+            className={`mt-4 flex items-center gap-2 rounded-lg px-3 py-2.5 text-sm ${
               feedback.ok
-                ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
                 : "bg-destructive/10 text-destructive"
             }`}
             data-testid="onboarding-model-feedback"
             role={feedback.ok ? "status" : "alert"}
           >
-            {feedback.message}
+            {feedback.ok ? (
+              <IconCircleCheck className="size-4 shrink-0" />
+            ) : null}
+            <span>{feedback.message}</span>
           </p>
         ) : null}
 
         <div className="mt-5 flex flex-wrap items-center justify-between gap-2">
           <Button
-            disabled={busy}
+            className="rounded-full"
+            disabled={busy || discoverModel.isPending}
             onClick={() => void handleTest()}
             size="sm"
             type="button"
@@ -388,7 +423,8 @@ function LocalModelSetupStep({
               {"稍后在设置中配置"}
             </Button>
             <Button
-              disabled={busy}
+              className="rounded-full"
+              disabled={busy || discoverModel.isPending}
               onClick={() => void handleSaveAndContinue()}
               size="sm"
               type="button"
@@ -399,9 +435,9 @@ function LocalModelSetupStep({
         </div>
       </div>
 
-      <div className="mt-6 w-full max-w-xs">
+      <div className="mt-6 w-full max-w-lg">
         <Button
-          className="w-full"
+          className="w-full rounded-full"
           disabled={busy}
           onClick={onBack}
           size="lg"
