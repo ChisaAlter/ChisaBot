@@ -6998,9 +6998,13 @@ html[data-focus-modality="pointer"] .glass-composer:focus-within {
 :is([data-slot="input"], [data-slot="textarea"], [data-slot="select-trigger"]):is(:focus, :focus-visible):not([aria-invalid="true"]) { background-color: var(--glass-3); }
 [data-slot="input-group"] :is([data-slot="input-group-control"], input, textarea):is(:focus, :focus-visible) { border-color: transparent; outline: none; }
 .glass-composer :is([contenteditable="true"], textarea):focus-visible { outline: none; }
-:is(.side-search, .computer-urlbar-field) input:focus-visible { outline: none; }
-:is(.side-search, .computer-urlbar-field):focus-within:not(:has(:focus-visible)) { box-shadow: none; border-color: var(--control-border); }
-:is(.side-search, .computer-urlbar-field):has(:focus-visible) { outline: 2px solid var(--focus-line); outline-offset: 2px; border-color: var(--focus-line); }
+:is(.side-search, .computer-urlbar-field, .model-popover-search, .live-panel-model-search, .chat-spotlight-bar) input:focus-visible { outline: none; }
+html[data-focus-modality="pointer"] :is(.model-popover-search, .live-panel-model-search, .chat-spotlight-bar):focus-within { outline: none; }
+:is(.side-search, .computer-urlbar-field, .model-popover-search):focus-within:not(:has(:focus-visible)) { box-shadow: none; border-color: var(--control-border); }
+.live-panel-model-search:focus-within:not(:has(:focus-visible)) { box-shadow: inset 0 0 0 1px var(--control-border); }
+.chat-spotlight-bar:focus-within:not(:has(:focus-visible)) { border-bottom-color: var(--control-border); }
+:is(.side-search, .computer-urlbar-field, .model-popover-search, .live-panel-model-search):has(:focus-visible) { outline: 2px solid var(--focus-line); outline-offset: 2px; border-color: var(--focus-line); }
+.chat-spotlight-bar:has(:focus-visible) { border-bottom-color: var(--focus-line); box-shadow: inset 0 -2px 0 0 var(--focus-line); }
 .glass-composer:focus-within:not(:has(:is([contenteditable="true"], textarea):focus-visible)), .dark .glass-composer:focus-within:not(:has(:is([contenteditable="true"], textarea):focus-visible)) { border-color: var(--control-border); }
 
 /* ---------- 机器人资料页（DESIGN.md §47）：一个紧凑页头 + 资料 / 运行 / 任务三张卡 ---------- */
