@@ -1,0 +1,16 @@
+#!/usr/bin/env sh
+set -eu
+
+REPO_ROOT=$(git rev-parse --show-toplevel)
+cd "$REPO_ROOT"
+
+if ! command -v bun >/dev/null 2>&1; then
+  for candidate in "$HOME/.bun/bin" "/usr/local/bin"; do
+    if [ -x "$candidate/bun" ]; then
+      export PATH="$candidate:$PATH"
+      break
+    fi
+  done
+fi
+
+exec bun scripts/pre-commit.ts
