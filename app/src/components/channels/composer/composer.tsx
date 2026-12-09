@@ -103,6 +103,7 @@ import { objectConnectionKey } from "@/lib/connection-key";
 import { SendDeliveryUnknownError } from "@/lib/conversations/connection-drop";
 import { shouldStopOnEscape } from "@/lib/conversations/held-supplements";
 import { inboxState } from "@/lib/conversations/thread-inbox";
+import { useHotkey } from "@/lib/hotkeys/use-hotkey";
 import { useKeptVisibility } from "@/lib/kept-visible";
 import { DURATION_MS, useRetainedValue } from "@/lib/motion";
 import { newId } from "@/lib/new-id";
@@ -907,6 +908,11 @@ function ComposerImpl({
    * what makes this composer the only thing in the app that decides what a paste means.
    */
   const containerRef = useRef<HTMLDivElement>(null);
+  useHotkey("focus-composer", () => {
+    const el = containerRef.current;
+    if (!el?.isConnected || el.closest("[inert],[hidden]")) return;
+    promptAreaRef.current?.focus();
+  });
   /**
    * ON A TOUCH SCREEN, ENTER IS A NEWLINE (audit M4-1). A soft keyboard has no Shift, so with Enter
    * bound to send there was no way to type a second line; Send is the button. The keyboard's Enter

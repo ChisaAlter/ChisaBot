@@ -31,6 +31,11 @@ import {
   VIRTUAL_BUFFER_PX,
 } from "@/lib/chat/virtual-transcript";
 import {
+  getEffectiveHotkey,
+  isHotkeyCaptureActive,
+  matchesHotkey,
+} from "@/lib/hotkeys/hotkeys";
+import {
   DURATION_MS,
   preferredScrollBehavior,
   usePresenceMount,
@@ -431,7 +436,7 @@ export function TranscriptFindBar<Row extends { id: string }>({
   );
 }
 
-/** 这段对话可见（不是 KeepAlive 藏起来的那几段）时，Ctrl/⌘+F 打开应用内搜索。 */
+/** 这段对话可见（不是 KeepAlive 藏起来的那几段）时，按「对话内查找」快捷键打开应用内搜索。 */
 export function useFindShortcut(
   enabled: boolean,
   viewportRef: RefObject<HTMLElement | null>,
@@ -441,8 +446,14 @@ export function useFindShortcut(
     "keydown",
     enabled
       ? (event: KeyboardEvent) => {
-          if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
-          if (event.key.toLowerCase() !== "f") return;
+          if (
+            isHotkeyCaptureActive() ||
+            event.isComposing ||
+            event.keyCode === 229
+          ) {
+            return;
+          }
+          if (!matchesHotkey(event, getEffectiveHotkey("find-in-chat"))) return;
           const viewport = viewportRef.current;
           // KeepAlive 藏起来的会话带 inert（P1-3），不抢。
           if (!viewport?.isConnected || viewport.closest("[inert],[hidden]"))

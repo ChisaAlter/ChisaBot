@@ -21,7 +21,7 @@ import {
   type BotChatContext,
   publishBotChat,
 } from "@/lib/agents/bot-chat-context";
-import { getHotkey } from "@/lib/hotkeys/hotkeys";
+import { formatHotkey, useEffectiveHotkey } from "@/lib/hotkeys/hotkeys";
 import { useHotkey } from "@/lib/hotkeys/use-hotkey";
 import { cn } from "@/lib/utils";
 
@@ -211,7 +211,7 @@ export function BotChatMenuItems({
 }) {
   const navigate = useNavigate();
   const icon = "size-[18px] shrink-0 opacity-80";
-  const topicKey = getHotkey("new-topic").combo;
+  const topicKey = useEffectiveHotkey("new-topic");
   return (
     <>
       {chat?.canHistory ? (
@@ -264,8 +264,7 @@ export function BotChatMenuItems({
         </span>
         {chat ? (
           <DropdownMenuShortcut className="glass-mi-key">
-            {topicKey.shift ? "Shift+" : ""}
-            {topicKey.key.toUpperCase()}
+            {formatHotkey(topicKey).join("+")}
           </DropdownMenuShortcut>
         ) : null}
       </DropdownMenuItem>
