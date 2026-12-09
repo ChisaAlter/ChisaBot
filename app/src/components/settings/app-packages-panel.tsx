@@ -19,6 +19,7 @@ import {
   PageSkeleton,
 } from "@/components/layout/page-shell";
 import { Button } from "@/components/ui/button";
+import { confirmDialog } from "@/components/ui/confirm";
 import {
   Dialog,
   DialogBody,
@@ -262,6 +263,32 @@ export function AppPackagesPanel({ settingItem }: { settingItem?: string }) {
     }
   }
 
+  async function handleDelete(app: AppPackageSummary): Promise<void> {
+    const displayName = app.name["zh-CN"] || app.name.en || app.id;
+    const ok = await confirmDialog({
+      title: `删除微应用「${displayName}」？`,
+      description:
+        "删除后将移除该微应用及其所有历史版本记录、加密配置与 OAuth 令牌，且无法恢复。",
+      confirmLabel: "删除",
+      destructive: true,
+    });
+    if (!ok) return;
+    deleteMutation.mutate(app.id);
+  }
+
+  async function handleClearOAuth(app: AppPackageSummary): Promise<void> {
+    const displayName = app.name["zh-CN"] || app.name.en || app.id;
+    const ok = await confirmDialog({
+      title: `解绑「${displayName}」认证令牌？`,
+      description:
+        "解绑后将从服务端删除已加密保存的 OAuth 令牌，微应用将无法继续以当前授权访问外部服务。",
+      confirmLabel: "解绑令牌",
+      destructive: true,
+    });
+    if (!ok) return;
+    clearOAuthMutation.mutate(app.id);
+  }
+
   async function handleFileSelect(
     event: React.ChangeEvent<HTMLInputElement>,
   ): Promise<void> {
@@ -435,9 +462,11 @@ export function AppPackagesPanel({ settingItem }: { settingItem?: string }) {
                         {"脱敏导出"}
                       </Button>
                       <Button
+                        aria-label={`删除微应用 ${app.name["zh-CN"] || app.name.en || app.id}`}
                         disabled={deleteMutation.isPending}
-                        onClick={() => deleteMutation.mutate(app.id)}
+                        onClick={() => void handleDelete(app)}
                         size="sm"
+                        title={`删除微应用 ${app.name["zh-CN"] || app.name.en || app.id}`}
                         type="button"
                         variant="ghost"
                       >
@@ -745,7 +774,7 @@ export function AppPackagesPanel({ settingItem }: { settingItem?: string }) {
                     {configApp.oauthConnected ? (
                       <Button
                         disabled={clearOAuthMutation.isPending}
-                        onClick={() => clearOAuthMutation.mutate(configApp.id)}
+                        onClick={() => void handleClearOAuth(configApp)}
                         size="sm"
                         type="button"
                         variant="ghost"

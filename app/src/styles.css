@@ -1175,6 +1175,10 @@ html {
 .dark .model-popover-search {
   background: rgba(255, 255, 255, 0.065);
 }
+.model-popover-search:focus-within {
+  border-color: var(--focus-line, var(--line-strong));
+  box-shadow: inset 0 0 0 1px var(--focus);
+}
 .model-popover-input {
   flex: 1;
   min-width: 0;
@@ -4569,6 +4573,7 @@ html[data-phone] .rail-sheet[data-slot="sheet-content"] {
 .live-panel-model-badge[data-missing] { color: var(--warn); background: var(--warn-soft); }
 .live-panel-model-badge-tag { flex: none; font-size: 10px; font-weight: 600; }
 .live-panel-model-search { display: flex; align-items: center; gap: 6px; margin: 2px 4px 4px; padding: 0 8px; height: 30px; border-radius: 9px; background: var(--glass-1); color: var(--ink-2); }
+.live-panel-model-search:focus-within { box-shadow: inset 0 0 0 1.5px var(--focus-line, var(--line-strong)); }
 .live-panel-model-search-input { min-width: 0; flex: 1; border: 0; background: transparent; font-size: 12px; line-height: 20px; color: var(--ink-1); outline: none; }
 .live-panel-model-search-input::placeholder { color: var(--ink-3); }
 .live-panel-model-list { max-height: 220px; overflow-y: auto; overscroll-behavior: contain; }
@@ -6968,8 +6973,15 @@ body[data-has-takeover] .install-hint { display: none; }
    只把描边加深一点、玻璃更实一点：没有光圈、没有蓝色描边、没有浏览器默认的蓝色 outline。
    放在文件最后、不进 @layer：盖过 Tailwind 的 focus-visible:ring-* 和前面各处的旧规则。
    出错（aria-invalid）的红色描边保留。按钮等非输入控件的键盘焦点环用 --focus（中性墨色，不是蓝）。 */
-:is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]), textarea, select, [contenteditable="true"], [data-slot="select-trigger"], [data-slot="combobox-trigger"]):is(:focus, :focus-visible) {
+:is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]), textarea, select, [contenteditable="true"], [data-slot="select-trigger"]):is(:focus, :focus-visible) {
   outline: none;
+}
+[data-slot="combobox-trigger"]:focus {
+  outline: none;
+}
+[data-slot="combobox-trigger"]:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
 }
 :is([data-slot="input"], [data-slot="textarea"], [data-slot="select-trigger"], [data-slot="input-group"], [data-slot="input-group-control"], .jr-control, .jr-select):is(:focus, :focus-visible, :focus-within):not([aria-invalid="true"]),
 [data-slot="input-group"]:has(:focus-visible):not(:has([aria-invalid="true"])) {
@@ -9531,6 +9543,10 @@ html.dark .chat-brief-tile {
   gap: 10px;
   padding: 12px 14px;
   border-bottom: 1px solid var(--line);
+}
+.chat-spotlight-bar:focus-within {
+  border-bottom-color: var(--focus-line, var(--line-strong));
+  box-shadow: inset 0 -1px 0 0 var(--focus);
 }
 .chat-spotlight-icon {
   display: inline-grid;

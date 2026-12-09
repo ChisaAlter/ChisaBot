@@ -61,6 +61,10 @@
       .glass-composer,
       .sg-card,
       .page-rows,
+      .glass-toast,
+      .sg-savebar,
+      .auth-card,
+      .model-popover,
       .hk-drawer,
       .win-ctrls,
       .lc-card,
@@ -211,7 +215,10 @@
       .worker-icon.is-running svg,
       .triage-dot.is-pulsing,
       .live-status-dot,
-      .is-quote-flash
+      .is-quote-flash,
+      .animate-spin,
+      .animate-pulse,
+      .animate-bounce
     ) {
     animation: none;
   }

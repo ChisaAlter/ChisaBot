@@ -22,7 +22,7 @@ function ComboboxTrigger({
     <ComboboxPrimitive.Trigger
       data-slot="combobox-trigger"
       className={cn(
-        "data-popup-open:[&>svg]:rotate-180 [&_svg:not([class*='size-'])]:size-4",
+        "data-popup-open:[&>svg]:rotate-180 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus)] [&_svg:not([class*='size-'])]:size-4",
         className,
       )}
       {...props}
