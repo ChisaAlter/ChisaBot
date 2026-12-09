@@ -53,6 +53,17 @@ html[data-canvas="pure"]
 }
 
 /* ── 2. AI 侧：短聊贴字宽轻气泡 + 连发粘连 · 文档全列宽气泡 · 群聊嵌入无双框 ────────────────── */
+.chat-bubbles,
+.chat-short-flow,
+.chat-live-status {
+  --r-bot-bubble: 18px;
+}
+
+html[data-theme="deepseek"]
+  :is(.chat-bubbles, .chat-short-flow, .chat-live-status) {
+  --r-bot-bubble: 20px;
+}
+
 .chat-bubbles {
   position: relative;
 }
@@ -115,9 +126,9 @@ html.dark
   max-width: 100%;
   padding: 10px 14px;
   border-radius:
-    var(--r-bubble, 18px)
-    var(--r-bubble, 18px)
-    var(--r-bubble, 18px)
+    var(--r-bot-bubble, 18px)
+    var(--r-bot-bubble, 18px)
+    var(--r-bot-bubble, 18px)
     var(--r-xs, 6px);
   font-size: 14.5px;
   line-height: 1.58;
@@ -133,7 +144,7 @@ html.dark
   [data-slot="bubble"].chat-short-flow[data-join-top="true"]
   > [data-slot="bubble-content"]:not([data-surface="bare"]) {
   border-top-left-radius: var(--r-xs, 6px);
-  border-bottom-left-radius: var(--r-bubble, 18px);
+  border-bottom-left-radius: var(--r-bot-bubble, 18px);
 }
 
 .chat-bubbles
@@ -150,9 +161,9 @@ html.dark
   width: 100%;
   padding: 16px 20px;
   border-radius:
-    var(--r-bubble, 18px)
-    var(--r-bubble, 18px)
-    var(--r-bubble, 18px)
+    var(--r-bot-bubble, 18px)
+    var(--r-bot-bubble, 18px)
+    var(--r-bot-bubble, 18px)
     var(--r-xs, 6px);
 }
 
@@ -185,9 +196,9 @@ html.dark
 .chat-live-status > [data-slot="bubble-content"]:not([data-surface="bare"]) {
   padding: 9px 14px;
   border-radius:
-    var(--r-bubble, 18px)
-    var(--r-bubble, 18px)
-    var(--r-bubble, 18px)
+    var(--r-bot-bubble, 18px)
+    var(--r-bot-bubble, 18px)
+    var(--r-bot-bubble, 18px)
     var(--r-xs, 6px);
 }
 
@@ -280,17 +291,23 @@ html[data-a11y-motion="reduce"] .live-status-dot {
   position: absolute;
   inset: 0;
   pointer-events: none;
-  z-index: 12;
+  z-index: 18;
 }
 
 .reply-guide-bar {
   position: sticky;
-  top: 8px;
+  top: 10px;
   display: flex;
   flex-direction: column;
-  align-items: flex-end;
+  align-items: center;
   gap: 6px;
-  padding: 6px 10px 0 0;
+  padding: 0 12px;
+}
+
+@media (max-width: 640px) {
+  .reply-guide-bar {
+    top: 52px;
+  }
 }
 
 .reply-guide-capsule {
@@ -299,7 +316,8 @@ html[data-a11y-motion="reduce"] .live-status-dot {
   align-items: center;
   gap: 2px;
   height: 28px;
-  padding: 0 8px;
+  max-width: min(calc(100% - 24px), 380px);
+  padding: 0 4px 0 8px;
   border-radius: 999px;
   font-size: 12px;
   line-height: 1;
@@ -344,9 +362,9 @@ html[data-a11y-motion="reduce"] .live-status-dot {
 
 .reply-guide-popover {
   pointer-events: auto;
-  min-width: 184px;
-  max-width: min(264px, 80vw);
-  max-height: 240px;
+  min-width: 240px;
+  max-width: min(300px, calc(100vw - 24px));
+  max-height: 260px;
   overflow-y: auto;
   padding: 6px;
   border-radius: 14px;

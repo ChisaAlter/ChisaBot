@@ -651,11 +651,14 @@ describe("ReplyGuide reading directory, keyboard, Escape focus return & fallback
       expect(scrollCalls).toHaveLength(0);
 
       const guide = view.getByTestId("reply-guide");
+      const capsule = guide.querySelector<HTMLElement>(".reply-guide-capsule");
+      expect(capsule?.dataset.surface).toBe("elevated");
       expect(guide.textContent).toContain("回到开头");
       const dirBtn = view.getByRole("button", { name: "目录 · 3" });
 
       fireEvent.click(dirBtn);
       const menu = view.getByRole("menu", { name: "回复目录" });
+      expect(menu.dataset.surface).toBe("elevated");
       const items = view.getAllByRole("menuitem");
       expect(items.map((el) => el.textContent)).toEqual([
         "总览背景",

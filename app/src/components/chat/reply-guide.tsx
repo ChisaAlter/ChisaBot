@@ -315,7 +315,7 @@ export function ReplyGuide({
       data-testid="reply-guide"
     >
       <div className="reply-guide-bar">
-        <div className="reply-guide-capsule" data-surface="control">
+        <div className="reply-guide-capsule" data-surface="elevated">
           <button
             className="reply-guide-btn"
             onClick={handleBackToTop}
