@@ -63,6 +63,89 @@ import {
   type TaskRow,
 } from "./runtime-registry";
 
+export type TaskSummaryRow = Pick<
+  TaskRow,
+  | "id"
+  | "device_id"
+  | "device_name"
+  | "environment_id"
+  | "instance_id"
+  | "instance_name"
+  | "parent_task_id"
+  | "depth"
+  | "invocation_mode"
+  | "agent"
+  | "title"
+  | "profile"
+  | "isolation"
+  | "network"
+  | "cwd"
+  | "status"
+  | "step"
+  | "transcript"
+  | "line_count"
+  | "summary"
+  | "diff"
+  | "error"
+  | "pending_input"
+  | "session_id"
+  | "turn_count"
+  | "result_message_id"
+  | "created_at"
+  | "started_at"
+  | "finished_at"
+>;
+
+export const SUMMARY_TASK_COLUMNS = `
+  id,
+  device_id,
+  device_name,
+  environment_id,
+  instance_id,
+  instance_name,
+  parent_task_id,
+  depth,
+  invocation_mode,
+  agent,
+  title,
+  profile,
+  isolation,
+  network,
+  cwd,
+  status,
+  step,
+  CASE
+    WHEN jsonb_typeof(transcript) = 'array' THEN COALESCE(
+      (
+        SELECT jsonb_agg(elem ORDER BY ord)
+        FROM (
+          SELECT elem, ord
+          FROM jsonb_array_elements(transcript) WITH ORDINALITY AS t(elem, ord)
+          ORDER BY ord DESC
+          LIMIT $3
+        ) AS tail
+      ),
+      '[]'::jsonb
+    )
+    ELSE '[]'::jsonb
+  END AS transcript,
+  line_count,
+  summary,
+  CASE
+    WHEN diff IS NOT NULL AND jsonb_typeof(diff->'patch') = 'string' THEN
+      jsonb_set(diff, '{patch}', to_jsonb(left(diff->>'patch', 6001)), false)
+    ELSE diff
+  END AS diff,
+  error,
+  pending_input,
+  session_id,
+  turn_count,
+  result_message_id,
+  created_at,
+  started_at,
+  finished_at
+`;
+
 export type PinLockRow = {
   run_id: string;
   state: CoreRunPhase;
@@ -310,8 +393,13 @@ export function createLocalAgentTaskStore(deps: LocalAgentTaskStoreDeps) {
     );
   }
 
+  function view(row: TaskSummaryRow, full?: false): LocalAgentTaskView;
   function view(
     row: TaskRow,
+    full: boolean,
+  ): LocalAgentTaskView & { task?: string; transcript?: LocalAgentLine[] };
+  function view(
+    row: TaskSummaryRow | TaskRow,
     full = false,
   ): LocalAgentTaskView & { task?: string; transcript?: LocalAgentLine[] } {
     const state = live.get(row.id);
@@ -368,7 +456,7 @@ export function createLocalAgentTaskStore(deps: LocalAgentTaskStoreDeps) {
       createdAt: iso(row.created_at),
       startedAt: iso(row.started_at),
       finishedAt: iso(row.finished_at),
-      ...(full ? { task: row.task, transcript: lines } : {}),
+      ...(full && "task" in row ? { task: row.task, transcript: lines } : {}),
     };
   }
 
@@ -1497,17 +1585,17 @@ export function createLocalAgentTaskStore(deps: LocalAgentTaskStoreDeps) {
   }
 
   async function forThread(actorId: string, threadId: string) {
-    const rows = await sql.unsafe<TaskRow[]>(
-      "SELECT * FROM chisabot_local_agent_tasks WHERE thread_id = $1 AND owner_user_id = $2 ORDER BY created_at ASC LIMIT 50",
-      [threadId, actorId],
+    const rows = await sql.unsafe<TaskSummaryRow[]>(
+      `SELECT ${SUMMARY_TASK_COLUMNS} FROM chisabot_local_agent_tasks WHERE thread_id = $1 AND owner_user_id = $2 ORDER BY created_at ASC LIMIT 50`,
+      [threadId, actorId, CARD_LINES],
     );
     return rows.map((row) => view(row));
   }
 
   async function forDevice(actorId: string, deviceId: string) {
-    const rows = await sql.unsafe<TaskRow[]>(
-      "SELECT * FROM chisabot_local_agent_tasks WHERE device_id = $1 AND owner_user_id = $2 ORDER BY created_at DESC LIMIT 20",
-      [deviceId, actorId],
+    const rows = await sql.unsafe<TaskSummaryRow[]>(
+      `SELECT ${SUMMARY_TASK_COLUMNS} FROM chisabot_local_agent_tasks WHERE device_id = $1 AND owner_user_id = $2 ORDER BY created_at DESC LIMIT 20`,
+      [deviceId, actorId, CARD_LINES],
     );
     return rows.map((row) => view(row));
   }

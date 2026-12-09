@@ -408,7 +408,6 @@ export function createLocalAgentRoutes(deps: LocalAgentRoutesDeps) {
         effectiveRoots: effectiveRoots(settings, target.allowedRoots),
         envRoots: envId === SERVER_ENVIRONMENT_ID ? parseEnvServerRoots() : [],
         online: isEnvironmentOnline(target.id),
-        tasks: await forDevice(c.var.actor.id, target.id),
       });
     });
 
