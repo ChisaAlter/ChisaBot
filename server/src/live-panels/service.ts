@@ -248,7 +248,7 @@ const createParameters = z.object({
     .min(1)
     .max(2000)
     .describe(
-      "以后每次刷新要做什么：这张面板回答的一个问题、显示哪些数据、从哪里取（写清楚接口或网址）、用【面板设计规范】里的哪个版式（A–E）。刷新时你只看得到这句话和上一版面板。",
+      "以后每次刷新要做什么：这张面板回答的一个问题、显示哪些数据、从哪里取（写清楚接口或网址）、参考 panel_create 返回的 designGuide 版式（A–H）。刷新时你只看得到这句话和上一版面板。",
     ),
   refreshMinutes: z
     .number()
@@ -275,7 +275,7 @@ const updateParameters = z.object({
     .max(100_000)
     .optional()
     .describe(
-      "面板内容：json-render 规范，格式和组件与 render_ui 完全相同（JSONL 或完整 {root,elements} JSON）。只放结果（数字、图表、列表、表格），不要放「数据来源」「更新时间」，卡片会自己显示。按【面板设计规范】写：先按 300px 窄卡设计，最外层 Stack、不用 Card。刷新时保持元素 key 不变。",
+      "面板内容：json-render 规范，格式和组件与 render_ui 完全相同（JSONL 或完整 {root,elements} JSON）。只放结果（数字、图表、列表、表格），不要放「数据来源」「更新时间」，卡片会自己显示。按 panel_create 返回的 designGuide 规范写：先按 300px 窄卡设计，最外层 Stack、不用 Card。刷新时保持元素 key 不变。",
     ),
   data: z
     .record(z.string(), z.unknown())
@@ -324,17 +324,10 @@ const failParameters = z.object({
 });
 
 export const LIVE_PANEL_GUIDANCE = [
-  "面板：用户要「面板 / 看板 / 卡片 / 小组件」或想长期盯着某个会变的东西（价格、天气、汇率、排行、倒计时）时，做成右栏面板，不要只在对话里画：",
-  '1) 先 panel_create（标题 + 刷新说明 + 刷新间隔），卡片会立刻出现在右栏；对话里只说一句「好的，正在做…面板」。用户说了每天几点刷新（「每天早上 8 点」）就填 refreshAt（"08:00"），会准点刷新，不要说做不到。',
-  "2) 再用 web_search / web_fetch 取真实数据（优先公开 JSON 接口，例如 api.coingecko.com、api.open-meteo.com），绝不编造数字。",
-  "3) 用 panel_update 交上 json-render 规范 + 来源（来源只写真实读过的网址；本机命令取的数据来源不带 url，不要编网址；数字、列表、表格都直接写成字面值：List 的 items / Table 的 rows 直接列出每一行，不要用 repeat 或 $state 绑定——挂了直连数据源时例外，见下两条）；最后对话里一句话说做好了、多久刷新一次，并提一个有用的下一步。",
-  "哪些数据该用直连数据源（panel_create / panel_update 的 dataSources）：会自己变、而且变得比一小时快的数据——实时价格、服务器负载 / 内存、额度余额、倒计时、在线状态。一小时以上才变一次的内容（新闻、天气、每天一次的数据）不要挂，仍用刷新回合，省得白轮询。挂之前先确认接口稳定、返回 JSON，并把数据源 id 记下来（返回的 dataSources 里有）。",
-  '规范里怎么绑数据源：Metric / List / Table / Chart 的值写 {"$state": "/live/<id>"}（整段值），或 {"$state": "/live/<id>/字段"}（JSON 里的一个字段，例如 /live/src_x/price）；前端会把读数合并进 /live，不用自己写 state。只有挂了数据源的这些绑定才允许用 $state；其余数字仍然直接写字面值。',
-  PANEL_DESIGN_GUIDE,
-  "要改已有面板（换内容、换城市、换币种、改刷新频率）时先 panel_list 找到它，取新数据后 panel_update（带新的 instruction / title），不要新建。",
-  "实在取不到数据就 panel_fail 说明原因，并在对话里如实告诉用户。不要在对话里贴规范、JSON 或代码。",
-  "用户说面板刷新失败 / 坏了 / 过期，要你修时：先 panel_list 看它的报错，找到原因并修（取数方式不对就 panel_update 带新的 instruction）；修完必须调用 panel_refresh 真跑一次刷新，只有它返回 ok:true 才能说修好了。返回失败就把它给的原因原样用中文告诉用户、说下一步要用户做什么，不要说「救回来了」。",
-  "工具结果里有 humanHasControl / 「没有执行」时：那一步没做成。照实告诉用户（例如请在右栏「计算机」里点「交还」），不要假装完成，也不要不说话就结束。",
+  "右栏面板：用户要「面板 / 看板 / 小组件」或持续关注会变的数据（行情、天气、汇率、倒计时、状态）时建右栏面板：",
+  '1) 先调 panel_create（标题 + 刷新说明 + 间隔；固定时刻如早 8 点填 refreshAt:"08:00"），返回含 designGuide 规范。',
+  '2) 再用联网或本机命令取真实数据（勿编造数值/网址），按 designGuide 调 panel_update 提交 spec 与 sources（数值写字面量；仅秒/分钟级变化挂 dataSources 并绑 {"$state":"/live/<id>"}）。',
+  "3) 改面板先 panel_list 找 id 再 panel_update；修坏面板须 panel_refresh 返回 ok:true；遇 humanHasControl 如实请用户点「交还」；对话只简短交代结果，勿贴 JSON。",
 ].join("\n");
 
 /**
@@ -1036,7 +1029,7 @@ export function createLivePanelService(deps: LivePanelServiceDeps) {
         name: "panel_update",
         ref: "live-panels/panel_update",
         description:
-          "把取到的真实数据画进右栏面板（首次填充、刷新、或按用户要求修改）。spec 用 render_ui 同一套组件（含图表 Chart / Sparkline、环 Ring、仪表 Gauge、热力 HeatStrip、封面 Hero、状态 Status、倒计时 Countdown 等），来源 sources 必填。必须遵守系统提示里的【面板设计规范】（一层外壳不用 Card、不重复标题、磁贴 ≤2、大块 ≤2、≤5 行、短标签、不写段落、有网址就写 href）；不合格会被退回并写明怎么改，照改后重新调用。",
+          "把取到的真实数据画进右栏面板（首次填充、刷新、或按用户要求修改）。spec 用 render_ui 同一套组件（含图表 Chart / Sparkline、环 Ring、仪表 Gauge、热力 HeatStrip、封面 Hero、状态 Status、倒计时 Countdown 等），来源 sources 必填。必须遵守 panel_create 返回的 designGuide 规范（一层外壳不用 Card、不重复标题、磁贴 ≤2、大块 ≤2、≤5 行、短标签、不写段落、有网址就写 href）；不合格会被退回并写明怎么改，照改后重新调用。",
         parameters: updateParameters,
         execute: async (args) => {
           const parsed = updateParameters.safeParse(args);
@@ -1117,8 +1110,10 @@ export function createLivePanelService(deps: LivePanelServiceDeps) {
                 issues: lint,
               });
               return [
-                `${REFUSAL_MARKER} 面板没有保存：不符合【面板设计规范】。逐条改好后用同一个 id 重新调用 panel_update（不要新建面板，也不要在对话里解释）：`,
+                `${REFUSAL_MARKER} 面板没有保存：不符合【面板设计规范】。请按以下路径与错误码修正后用同一个 id 重新调用 panel_update（不要新建面板）：`,
                 ...lint.map((i) => `- ${i}`),
+                "",
+                PANEL_DESIGN_GUIDE,
               ].join("\n");
             }
             lintStrikes.delete(parsed.data.id);
@@ -1250,9 +1245,10 @@ export function createLivePanelService(deps: LivePanelServiceDeps) {
                 kind: source.kind,
                 intervalSec: source.intervalSec,
               })),
+              designGuide: PANEL_DESIGN_GUIDE,
               next: strippedCommand
                 ? "卡片已出现在右栏（正在搭建）。当前不支持挂载本机命令直连数据源，已自动忽略 command 数据源；请用工具取到真实数据后直接把具体数字写进 spec 调用 panel_update（不要绑定 /live，也不要调用 panel_fail）。"
-                : '卡片已出现在右栏（正在搭建）。现在用 web_search / web_fetch 或本机命令取真实数据，然后调用 panel_update 填好；挂了数据源的，用返回的 dataSources[].id 写 {"$state":"/live/<id>"} 绑定。',
+                : '卡片已出现在右栏（正在搭建）。现在用 web_search / web_fetch 或本机命令取真实数据，然后按 designGuide 调用 panel_update 填好；挂了数据源的，用返回的 dataSources[].id 写 {"$state":"/live/<id>"} 绑定。',
             });
           } catch (error) {
             return say(error);

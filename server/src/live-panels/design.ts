@@ -5,7 +5,7 @@
  * 右栏面板是机器人自己做的，什么主题都有可能（天气、行情、待办、倒计时、服务器状态……）。渲染端已经兜底
  * （一层外壳、数字不折行、窄表格换简表，DESIGN.md §29），但兜底只能让坏规范「不难看」，好看要靠机器人
  * 一开始就按同一套规矩做：
- *  - {@link PANEL_DESIGN_GUIDE}：给机器人的规范和流程（系统提示词里，有面板工具时才加）；
+ *  - {@link PANEL_DESIGN_GUIDE}：给机器人的规范和流程（下沉在 panel_create 返回的 designGuide 及 panel_update 报错体中）；
  *  - {@link lintPanelSpec}：panel_update 保存前逐条检查，不合格就退回，并写清楚每一处怎么改。
  *
  * 规范和检查是一套东西：规范里写的每条硬限制都在检查里，改一处要两处一起改（数字都来自 {@link PANEL_LIMITS}）。
@@ -500,13 +500,14 @@ export function lintPanelSpec(
   const maxDepth = Math.max(...reachable.map(([, , d]) => d));
   if (maxDepth > L.depth)
     issues.push(
-      `层数太深（${maxDepth} 层，最多 ${L.depth} 层）：去掉中间多余的 Stack / Card，同级内容直接放在最外层 Stack 里。`,
+      `[PANEL_MAX_DEPTH] /root: 层数太深（${maxDepth} 层，上限 ${L.depth} 层）：去掉中间多余的 Stack / Card，同级内容直接放在最外层 Stack 里。`,
     );
 
   const cards = reachable.filter(([, el]) => el.type === "Card");
   if (cards.length) {
+    const firstKey = cards[0]?.[0] ?? spec.root;
     issues.push(
-      `不要用 Card（发现 ${cards.length} 个）：面板卡片本身就是外壳。最外层的 Card 换成 Stack（gap md）；里面的 Card 去掉，它的 title 改成一个 Heading level 3，内容直接跟在后面。`,
+      `[PANEL_NO_CARD] /elements/${firstKey}/type: 面板禁止使用 Card（发现 ${cards.length} 个），合法外层容器: Stack(gap: "sm"|"md"|"lg")；内部小节改用 Heading(level: 3)。`,
     );
   }
 
@@ -518,7 +519,7 @@ export function lintPanelSpec(
       (el.type === "Text" && sameTitle(p.text, panelTitle));
     if (dup)
       issues.push(
-        `${name(key, el)} 重复了面板标题「${panelTitle}」：卡片头已经显示标题，删掉它；要写时间或地点就用一行 Text（tone muted）。`,
+        `[PANEL_DUPLICATE_TITLE] /elements/${key}/props/${el.type === "Card" ? "title" : "text"}: ${name(key, el)} 重复了面板标题「${panelTitle}」：卡片头已经显示标题，删掉它；要写时间或地点就用一行 Text（tone: "muted"）。`,
       );
   }
 
@@ -563,20 +564,20 @@ export function lintPanelSpec(
   const big = visible(spec.root, isBig);
   if (big.length > L.bigParts) {
     issues.push(
-      `大块太多（${big.map((k) => name(k, elements[k] ?? {})).join("、")}，最多 ${L.bigParts} 个）：只留回答核心问题的那 ${L.bigParts} 个，其余删掉或在对话里说。`,
+      `[PANEL_TOO_MANY_SECTIONS] /elements/${big[L.bigParts] ?? big[0] ?? spec.root}: 大块太多（${big.map((k) => name(k, elements[k] ?? {})).join("、")}，上限 ${L.bigParts} 个）：只留回答核心问题的那 ${L.bigParts} 个，其余删掉或在对话里说。`,
     );
   }
   const rawParsed = parseRenderUiSpec(source, false);
   const duplicates = duplicateSections((rawParsed ?? spec) as Spec);
   if (duplicates.length) {
     issues.push(
-      `内容重复（${duplicates.join("、")}）：同一张面板不要重复输出两份相同的表格或区块，请删掉多余的那份。`,
+      `[PANEL_DUPLICATE_SECTION] /elements: 内容重复（${duplicates.join("、")}）：同一张面板不要重复输出两份相同的表格或区块，请删掉多余的那份。`,
     );
   }
   const heroes = reachable.filter(([, el]) => el.type === "Hero");
   if (heroes.length > 1)
     issues.push(
-      `Hero 只能有 1 个（现在 ${heroes.length} 个）：留最重要的那个，其余改成 Metric 或删掉。`,
+      `[PANEL_SINGLE_HERO] /elements/${heroes[1]?.[0] ?? spec.root}/type: Hero 只能有 1 个（现在 ${heroes.length} 个）：留最重要的那个，其余改成 Metric 或删掉。`,
     );
   const metricKeys = visible(spec.root, (el) => el.type === "Metric");
   const metrics = metricKeys.map(
@@ -588,11 +589,11 @@ export function lintPanelSpec(
   ).length;
   if (metrics.length + singleRings > L.metrics) {
     issues.push(
-      `${singleRings ? "磁贴" : "Metric"} 太多（${metrics.length + singleRings} 个，最多 ${L.metrics} 个）：只留最重要的 ${L.metrics} 个磁贴，其余的数放进一张 KeyValue（算一块大块）或删掉。`,
+      `[PANEL_TOO_MANY_METRICS] /elements/${metricKeys[L.metrics] ?? spec.root}: ${singleRings ? "磁贴" : "Metric"} 太多（${metrics.length + singleRings} 个，上限 ${L.metrics} 个）：只留最重要的 ${L.metrics} 个磁贴，其余的数放进一张 KeyValue（算一块大块）或删掉。`,
     );
   }
   // 并排格子里的长说明（§77.3）：Grid 2 列以上的直接子元素 / 孙元素里的 Text。
-  const cellTexts = new Set<string>();
+  const cellTexts: Array<{ key: string; text: string }> = [];
   for (const [, el] of reachable) {
     if (el.type !== "Grid" || !(Number(el.props?.columns ?? 2) >= 2)) continue;
     const stack = (Array.isArray(el.children) ? el.children : []).filter(
@@ -608,7 +609,7 @@ export function lintPanelSpec(
           typeof child.props?.text === "string" &&
           textWidth(child.props.text) > L.cellText
         )
-          cellTexts.add(child.props.text);
+          cellTexts.push({ key, text: child.props.text });
         if (child.type === "Stack")
           next.push(
             ...(Array.isArray(child.children) ? child.children : []).filter(
@@ -619,19 +620,20 @@ export function lintPanelSpec(
       stack.push(...next);
     }
   }
-  if (cellTexts.size) {
+  const firstCellText = cellTexts[0];
+  if (firstCellText) {
     issues.push(
-      `并排格子里的说明太长（${[...cellTexts]
+      `[PANEL_GRID_CELL_TEXT_TOO_LONG] /elements/${firstCellText.key}/props/text: 并排格子里的说明太长（${cellTexts
         .slice(0, 2)
-        .map((t) => `「${t.slice(0, 16)}」`)
+        .map((t) => `「${t.text.slice(0, 16)}」`)
         .join(
           "、",
-        )}）：窄格子里会折成两三行。每段不超过 ${L.cellText} 个汉字宽、一格一件事；多项说明放到 Grid 外面单独一行，或只留最重要的一项。`,
+        )}）：窄格子里会折成两三行。每段上限 ${L.cellText} 个汉字宽、一格一件事；多项说明放到 Grid 外面单独一行。`,
     );
   }
   if (reachable.length > L.elements)
     issues.push(
-      `元素太多（${reachable.length} 个，最多 ${L.elements} 个）：删掉次要内容。`,
+      `[PANEL_TOO_MANY_ELEMENTS] /elements: 元素太多（${reachable.length} 个，上限 ${L.elements} 个）：删掉次要内容。`,
     );
 
   const colored = metrics.filter(
@@ -639,10 +641,10 @@ export function lintPanelSpec(
       el.props?.variant !== "tinted" &&
       el.props?.tone &&
       el.props.tone !== "default",
-  ).length;
-  if (colored > 2)
+  );
+  if (colored.length > 2)
     issues.push(
-      `有颜色的数字太多（${colored} 个）：tone 只留给涨跌、预警这类有含义的 1–2 个，其余去掉 tone。`,
+      `[PANEL_TOO_MANY_TONES] /elements/${colored[2]?.[0] ?? spec.root}/props/tone: 有颜色的数字太多（${colored.length} 个，上限 2 个），合法 tone: default | accent | info | success | warn | danger，其余去掉 tone。`,
     );
 
   for (const [key, el] of reachable) {
@@ -655,11 +657,11 @@ export function lintPanelSpec(
       case "Metric": {
         if (tooLong(p.label, L.label))
           issues.push(
-            `Metric 的 label「${p.label}」太长：不超过 ${L.label} 个汉字，例如「体感」「24h 最高」。`,
+            `[PANEL_LABEL_TOO_LONG] /elements/${key}/props/label: Metric 的 label「${p.label}」太长（上限 ${L.label} 个汉字），例如「体感」「24h 最高」。`,
           );
         if (tooLong(p.value, L.value))
           issues.push(
-            `Metric「${p.label}」的 value「${String(p.value).slice(0, 20)}」太长：只写数字 + 单位（如 26.9℃、$81,272、12 天），说明文字放 delta 或删掉。`,
+            `[PANEL_VALUE_TOO_LONG] /elements/${key}/props/value: Metric「${p.label}」的 value「${String(p.value).slice(0, 20)}」太长（上限 ${L.value} 个汉字宽）：只写数字 + 单位（如 26.9℃、$81,272、12 天）。`,
           );
         break;
       }
@@ -667,19 +669,19 @@ export function lintPanelSpec(
       case "Badge":
         if (tooLong(p.text, L.label + 2))
           issues.push(
-            `${el.type}「${p.text}」太长：不超过 ${L.label} 个汉字左右。`,
+            `[PANEL_LABEL_TOO_LONG] /elements/${key}/props/text: ${el.type}「${p.text}」太长（建议 ≤ ${L.label} 个汉字）。`,
           );
         break;
       case "Text":
         if (tooLong(p.text, L.text))
           issues.push(
-            `Text「${String(p.text).slice(0, 14)}…」是一段话：面板里只放一行短说明（不超过 ${L.text} 个汉字宽），解释和建议在对话里说。`,
+            `[PANEL_TEXT_TOO_LONG] /elements/${key}/props/text: Text「${String(p.text).slice(0, 14)}…」是一段话（上限 ${L.text} 个汉字宽），解释和建议请在对话里说。`,
           );
         break;
       case "Alert":
         if (tooLong(p.message, L.text))
           issues.push(
-            `Alert「${String(p.message).slice(0, 14)}…」太长：只写一句话的结论。`,
+            `[PANEL_ALERT_TOO_LONG] /elements/${key}/props/message: Alert「${String(p.message).slice(0, 14)}…」太长（上限 ${L.text} 个汉字宽），只写一句话结论。`,
           );
         break;
       case "Table": {
@@ -689,11 +691,11 @@ export function lintPanelSpec(
         const rows = Array.isArray(p.rows) ? p.rows : [];
         if (columns.length > L.columns)
           issues.push(
-            `表格列太多（${columns.length} 列，最多 ${L.columns} 列）：相关的合成一列（如「最高/最低」写 31°/24°），次要的列删掉。`,
+            `[PANEL_TABLE_COLUMNS] /elements/${key}/props/columns: 表格列太多（${columns.length} 列，上限 ${L.columns} 列）：相关的合成一列（如「最高/最低」写 31°/24°）。`,
           );
         if (rows.length > L.rowsMax)
           issues.push(
-            `表格行太多（${rows.length} 行，最多 ${L.rowsMax} 行）：只留最近 / 最重要的 ${L.rows} 行。`,
+            `[PANEL_TABLE_ROWS] /elements/${key}/props/rows: 表格行太多（${rows.length} 行，上限 ${L.rowsMax} 行，建议 ≤ ${L.rows} 行）。`,
           );
         const restKeys = columns
           .slice(1)
@@ -708,14 +710,14 @@ export function lintPanelSpec(
           .map((v) => `「${String(v).slice(0, 16)}」`);
         if (longCells.length)
           issues.push(
-            `表格单元格 ${longCells.join("、")} 太长：每格不超过 ${L.cell} 个汉字宽，一格只放一个数；次要的数据删掉。`,
+            `[PANEL_TABLE_CELL_TOO_LONG] /elements/${key}/props/rows: 表格单元格 ${longCells.join("、")} 太长（上限 ${L.cell} 个汉字宽，一格只放一个数）。`,
           );
         const longHeads = columns
           .filter((c) => tooLong(c.label, L.label))
           .map((c) => `「${c.label}」`);
         if (longHeads.length)
           issues.push(
-            `表头 ${longHeads.join("、")} 太长：不超过 ${L.label} 个汉字。`,
+            `[PANEL_TABLE_HEADER_TOO_LONG] /elements/${key}/props/columns: 表头 ${longHeads.join("、")} 太长（上限 ${L.label} 个汉字）。`,
           );
         break;
       }
@@ -725,18 +727,18 @@ export function lintPanelSpec(
           : [];
         if (items.length > L.rowsMax)
           issues.push(
-            `列表行太多（${items.length} 行，最多 ${L.rowsMax} 行）：只留最重要的 ${L.rows} 行。`,
+            `[PANEL_LIST_ROWS] /elements/${key}/props/items: 列表行太多（${items.length} 行，上限 ${L.rowsMax} 行，建议 ≤ ${L.rows} 行）。`,
           );
         if (items.some((item) => tooLong(item.meta, L.value + 3)))
           issues.push(
-            "列表右侧的 meta 太长：只写时间、数量、状态这类短信息，长内容放 description。",
+            `[PANEL_LIST_META_TOO_LONG] /elements/${key}/props/items: 列表右侧 meta 太长，仅写时间/数量/状态，长内容放 description。`,
           );
         break;
       }
       case "Grid":
         if (Number(p.columns) > 3)
           issues.push(
-            `Grid 的 columns ${p.columns} 太多：窄卡里用 2（最多 3）。`,
+            `[PANEL_GRID_COLUMNS] /elements/${key}/props/columns: Grid columns=${p.columns} 太多，合法列数: 1 | 2 | 3（窄卡推荐 2）。`,
           );
         break;
       case "Chart": {
@@ -750,50 +752,52 @@ export function lintPanelSpec(
         );
         if (longest > L.chartPoints)
           issues.push(
-            `图表点太多（${longest} 个，最多 ${L.chartPoints} 个）：按天 / 按小时抽样，或只画最近一段。`,
+            `[PANEL_CHART_POINTS] /elements/${key}/props/data: 图表点太多（${longest} 个，上限 ${L.chartPoints} 个），请抽样或只画最近一段。`,
           );
         if (longest > 0 && longest < 2 && p.kind !== "bar")
-          issues.push("折线图至少要 2 个点：只有一个数就用 Metric。");
+          issues.push(
+            `[PANEL_CHART_MIN_POINTS] /elements/${key}/props/data: 折线/面积图至少 2 个点（单值用 Metric，或设置 kind）。合法 kind: line | area | bar`,
+          );
         break;
       }
       case "Hero":
         if (tooLong(p.title, 18))
           issues.push(
-            `Hero 的标题「${String(p.title).slice(0, 14)}…」太长：一行能放下的短句（不超过 18 个汉字）。`,
+            `[PANEL_HERO_TITLE_TOO_LONG] /elements/${key}/props/title: Hero 标题「${String(p.title).slice(0, 14)}…」太长（上限 18 个汉字）。`,
           );
         if (tooLong(p.value, L.value))
           issues.push(
-            `Hero 的 value「${String(p.value).slice(0, 16)}」太长：只写数字 + 单位。`,
+            `[PANEL_HERO_VALUE_TOO_LONG] /elements/${key}/props/value: Hero value「${String(p.value).slice(0, 16)}」太长（上限 ${L.value} 个汉字宽），只写数字 + 单位。`,
           );
         break;
       case "Tabs": {
         const tabs = Array.isArray(p.tabs) ? p.tabs : [];
         if (tabs.length > L.tabs)
           issues.push(
-            `标签页太多（${tabs.length} 页，最多 ${L.tabs} 页）：窄卡里只留最常看的 ${L.tabs} 页。`,
+            `[PANEL_TABS_COUNT] /elements/${key}/props/tabs: 标签页太多（${tabs.length} 页，上限 ${L.tabs} 页）。`,
           );
         if (tabs.some((t) => tooLong(t, 4)))
           issues.push(
-            "标签页的文字太长：每个不超过 4 个汉字（今天 / 本周 / 本月）。",
+            `[PANEL_TABS_LABEL_TOO_LONG] /elements/${key}/props/tabs: 标签页文字太长（每项上限 4 个汉字，如「今天」「本周」）。`,
           );
         const panes = (Array.isArray(el.children) ? el.children : []).length;
         if (panes !== tabs.length)
           issues.push(
-            `Tabs 有 ${tabs.length} 个标签但有 ${panes} 个子元素：children 要和 tabs 一一对应（每页一个 Stack）。`,
+            `[PANEL_TABS_CHILDREN_MISMATCH] /elements/${key}/children: Tabs 有 ${tabs.length} 个标签但有 ${panes} 个子元素，children 须与 tabs 一一对应。`,
           );
         break;
       }
       case "Carousel":
         if ((Array.isArray(el.children) ? el.children.length : 0) > L.carousel)
           issues.push(
-            `横滑卡片太多（最多 ${L.carousel} 张）：只留最重要的几张。`,
+            `[PANEL_CAROUSEL_COUNT] /elements/${key}/children: 横滑卡片太多（上限 ${L.carousel} 张）。`,
           );
         break;
       case "Products": {
         const items = Array.isArray(p.items) ? p.items : [];
         if (items.length > 4)
           issues.push(
-            `商品网格太多（${items.length} 个，最多 4 个）：窄卡里只留最值得看的 4 个。`,
+            `[PANEL_PRODUCTS_COUNT] /elements/${key}/props/items: 商品网格太多（${items.length} 个，窄卡上限 4 个）。`,
           );
         break;
       }
@@ -801,7 +805,7 @@ export function lintPanelSpec(
         const items = Array.isArray(p.items) ? p.items : [];
         if (items.length > L.rowsMax)
           issues.push(
-            `时间线太长（${items.length} 条，最多 ${L.rowsMax} 条）：只留最近的 ${L.rows} 条。`,
+            `[PANEL_TIMELINE_ROWS] /elements/${key}/props/items: 时间线太长（${items.length} 条，上限 ${L.rowsMax} 条，建议 ≤ ${L.rows} 条）。`,
           );
         break;
       }
@@ -811,20 +815,22 @@ export function lintPanelSpec(
           : [];
         if (items.length > L.keyValues)
           issues.push(
-            `键值清单太长（${items.length} 行，最多 ${L.keyValues} 行）：只留最重要的。`,
+            `[PANEL_KEYVALUE_ROWS] /elements/${key}/props/items: 键值清单太长（${items.length} 行，上限 ${L.keyValues} 行）。`,
           );
         if (items.some((item) => tooLong(item.label, L.label)))
-          issues.push(`键值清单的标签太长：不超过 ${L.label} 个汉字。`);
+          issues.push(
+            `[PANEL_KEYVALUE_LABEL_TOO_LONG] /elements/${key}/props/items: 键值标签太长（上限 ${L.label} 个汉字）。`,
+          );
         if (items.some((item) => tooLong(item.value, 14)))
           issues.push(
-            "键值清单的值太长：每个值一行短文字（不超过 14 个汉字宽）。",
+            `[PANEL_KEYVALUE_VALUE_TOO_LONG] /elements/${key}/props/items: 键值数值太长（上限 14 个汉字宽）。`,
           );
         break;
       }
       case "Ring":
         if (Array.isArray(p.segments) && p.segments.length > 5)
           issues.push(
-            "甜甜圈图段数太多（最多 5 段）：小的几项合并成「其他」。",
+            `[PANEL_RING_SEGMENTS] /elements/${key}/props/segments: 甜甜圈图段数太多（上限 5 段）。`,
           );
         break;
       case "Countdown":
@@ -833,7 +839,7 @@ export function lintPanelSpec(
           !Number.isFinite(Date.parse(p.target))
         )
           issues.push(
-            `Countdown 的 target「${p.target}」不是合法时间：写 ISO 格式带时区，如 2026-10-25T09:00:00+08:00。`,
+            `[PANEL_INVALID_COUNTDOWN] /elements/${key}/props/target: Countdown 的 target「${p.target}」不是合法时间，须为带时区 ISO 格式（如 2026-10-25T09:00:00+08:00）。`,
           );
         break;
       case "Clock":
@@ -842,7 +848,7 @@ export function lintPanelSpec(
             new Intl.DateTimeFormat("zh-CN", { timeZone: p.timezone });
           } catch {
             issues.push(
-              `Clock 的 timezone「${p.timezone}」不是 IANA 时区：写成 Asia/Shanghai、America/New_York 这种。`,
+              `[PANEL_INVALID_TIMEZONE] /elements/${key}/props/timezone: Clock 的 timezone「${p.timezone}」不是合法 IANA 时区。合法示例: Asia/Shanghai | America/New_York | UTC`,
             );
           }
         }
@@ -851,7 +857,7 @@ export function lintPanelSpec(
       case "Select":
       case "Checkbox":
         issues.push(
-          `${name(key, el)}：面板是只读的，不放输入控件；需要用户操作就在对话里说。`,
+          `[PANEL_READONLY_FORBIDS_INPUT] /elements/${key}/type: ${name(key, el)} 禁止用于只读面板。交互组件请改用带 ask 的 Button 或在对话完成。`,
         );
         break;
     }
@@ -865,7 +871,7 @@ export function lintPanelSpec(
       const why = badUrl(value, httpsOnly);
       if (why)
         urlIssues.push(
-          `${name(key, el)} 的 ${field}「${String(value).slice(0, 40)}」${why}。`,
+          `[PANEL_BAD_URL] /elements/${key}/props/${field}: ${name(key, el)} 的 ${field}「${String(value).slice(0, 40)}」${why}（合法协议: ${httpsOnly ? "https://" : "http:// | https://"}）。`,
         );
     };
     check(p.href, "href", false);

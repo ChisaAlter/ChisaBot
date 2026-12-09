@@ -44,12 +44,12 @@ function description(): string {
 export function executeRenderUi(args: unknown): string {
   const parsed = renderUiParameters.safeParse(args);
   if (!parsed.success) {
-    return `${REFUSAL_MARKER} render_ui 需要 spec 参数（JSONL 字符串）。`;
+    return `${REFUSAL_MARKER} [MISSING_SPEC] /spec: render_ui 需要 spec 参数（JSONL 字符串）。`;
   }
   const result = inspectRenderUiSpec(parsed.data.spec);
   if (!result.ok) {
     return [
-      `${REFUSAL_MARKER} 界面规范无效，没有显示。请修正以下问题后重新调用 render_ui：`,
+      `${REFUSAL_MARKER} 界面规范校验失败（未显示），请按以下路径、错误码与合法枚举修正后重新调用 render_ui：`,
       ...result.issues.map((issue) => `- ${issue}`),
     ].join("\n");
   }

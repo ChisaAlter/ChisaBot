@@ -697,7 +697,11 @@ export function createHeadlessComputerTools(options: {
       "computer_run_command",
       "Run a bash shell command in your workspace on your own computer. Pipes and && work; long output is truncated. " +
         COMMAND_TIMEOUT_GUIDE +
-        " For package installation use sudo apt-get; if refused say so rather than retrying.",
+        " For package installation use sudo apt-get; if refused say so rather than retrying. " +
+        "文档与 Python CLI 规范：Excel/Word 用 Python openpyxl / python-docx（缺库先装，勿手拼 OOXML ZIP），保存后用库重开核验数值、公式（写公式不会自动算缓存）与总计；" +
+        "分享源码保留真实文件名（如 budget_summary.py），勿加花哨 file_share 标题改名。" +
+        "供下载的 Python 脚本显式处理 UTF-8：open(..., encoding='utf-8')（CSV 可用 'utf-8-sig'），在脚本入口配 sys.stdout/sys.stderr reconfigure(encoding='utf-8')；" +
+        "分享前须以子进程在 PYTHONUTF8=0 PYTHONCOERCECLOCALE=0 PYTHONIOENCODING=cp936 下实测中文输出与 BOM CSV，不能仅凭 Linux 默认 locale 宣称兼容 Windows。",
       z.strictObject({
         command: text,
         // §102：秒（推荐）或毫秒都收；超出 1–600 秒收到边界上，不拒绝。

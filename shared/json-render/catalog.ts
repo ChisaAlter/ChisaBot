@@ -1,7 +1,6 @@
 import {
   compileSpecStream,
   defineCatalog,
-  formatSpecIssues,
   type Spec,
   validateSpec,
 } from "@json-render/core";
@@ -890,48 +889,46 @@ export const jsonRenderCatalog = defineCatalog(schema, {
 export type JsonRenderComponentName =
   keyof typeof jsonRenderCatalog.data.components;
 
-/** 提示词里不适合机器人代用户回答的条目：json-render 默认要求「编造示例数据」，这里必须用真实数据。 */
-const DROPPED_PROMPT_LINE =
-  /sample data|realistic|Never leave data empty|Never leave arrays empty/i;
-
-const CUSTOM_RULES = [
-  "界面里的所有文字一律使用简体中文。",
-  "type 只能是上面 AVAILABLE COMPONENTS 列出的组件名；不要使用其他工具里的组件名（例如 Record、Kanban、Markdown）。",
-  "只展示你真实拥有的信息（来自对话、工具结果或你确定的知识），绝不编造数据、链接或图片；没有数据就不要画这一块。图片 / 头像 / 缩略图只用工具结果里真实出现过的 https 地址。",
-  "最外层通常是一个 Card（可带 icon）；多个 Metric 放进 Grid；按钮组放进 horizontal Stack。保持简洁，一般不超过 30 个元素。",
-  "选对组件，让界面一眼能看懂：有一串按时间的数 → Chart（大）或 Metric 的 spark / Sparkline（小）；占比 → Ring；有上下限的单值 → Gauge；每天 / 每小时的记录 → HeatStrip；有网址的条目 → List 每行带 href（有配图就带 image）或 Link；一个主角 → Hero；目标时间 → Countdown（会自己走）；时区 → Clock；状态 → Status / Badge dot；涨跌 → Delta 或 Metric 的 delta + trend；规格参数 → KeyValue；事件经过 → Timeline；同一处要切换的两三组内容 → Tabs；一排卡片 → Carousel；次要细节 → Accordion。",
-  "推荐 / 比较商品（耳机、手机、家电…）或地点（餐厅、酒店、景点）时用 Products：先搜索查到现价和每个商品自己的页面（官网 / 店铺页），每项写 name、price、note、url（有真实商品图地址就写 image）；不要用纯文字 List。price 写搜索 / 网页里看到的价格（官网价、京东价都行，可写「约 ¥1,899」「¥2,299 起」），整轮都没看到价格才不写，不要编。",
-  "能点就让它能点：新闻、仓库、文章、商品这类有网址的行 / 卡片都写 href（新标签页打开，自动显示 ↗）；想让用户追问的写 ask；IP、命令、地址写 copy。",
-  "要用户从 2–5 个互斥方案里选一个（用哪种格式、先做哪一步、选哪个方案）时，画一个 Card：一句问题 + horizontal Stack 里每个方案一个 Button（label 写方案，ask 写选中后替用户说的话，choice: true）；不要在文字里写「回复 1/2/3」。选项只是替用户回答，付款、对外发消息、删除这类事选完仍要照常确认。",
-  "颜色有含义才用：tone 只能写 default / accent（品牌蓝）/ info / success（好、涨）/ warn / danger（坏、跌），只给涨跌、好坏、预警、品牌重点；一张界面里有颜色的地方不超过 3–4 处。",
-  `icon 只能写这些名字（Tabler 图标）：${ICON_NAMES.join(" ")}。`,
-  "每一项都能带动作：组件或 List / Timeline / KeyValue 的每一行可写 href（http(s) 链接，新标签页打开）、ask（替用户发一句话）、copy（复制的文字）。时间字段（List.items[].time、Timeline.items[].time、RelativeTime.time、Countdown.target）写 ISO 带时区，如 2026-10-13T09:00:00+08:00。",
-  "数列（Chart.data / series[].data、Sparkline.data、Metric.spark、HeatStrip.values）写数字数组，按时间先后；Chart.labels 与数据一一对应，写短（10/13、09:00）。",
-  "只是要用户点开一到三个网页（下载页、入口、文档）时不要用 render_ui：在回复里把链接单独放一行（或一行 `[标签](网址)`），聊天界面会自动画成链接卡；同理，展示 2–4 张图片时也不要套 Card + Carousel，直接在正文里每行写一个 `![说明](地址)`，界面会自动画成错落展开的扇形图片牌组。",
-  "按钮只用 send_message、open_link、copy_text、refresh_panel 或内置的 setState / pushState / removeState / validateForm；不要使用 confirm 字段。",
-  "用户要的是「面板」（放在右侧面板栏、长期保留的小工具）时不要用 render_ui：有 proposePanelDraft 工具就用它保存；没有就请用户点右栏面板的「新建」后再说一遍。",
-  "send_message 只是替用户发一条消息给你，真正的操作（发送邮件、付款、删除等）仍由你在下一轮用工具完成，并照常经过审批。",
-  '表单：输入组件用 $bindState 绑定到 /form/... 并在 /state 里给出初始值；提交按钮用 send_message 并设置 includeState 为 "/form"。',
-] as const;
+const COMPACT_UI_PROMPT = [
+  `调用 ${RENDER_UI_TOOL} 在当前对话回复内画交互或结构化视图（对比、指标、图表、表单、互斥选择）；简单问答直接文字作答，1–3 个链接或 2–4 张图直接在正文按行写 Markdown。`,
+  "边界：render_ui 仅用于回复内临时视图；右栏长期保留看板用 panel_create（面板草稿会话用草稿工具）。调用后 1–2 句补充即可，不在正文重复数据或输出 JSONL/代码块；严禁编造数据、链接或图片（图片仅限真实 https:// 或 /api/chat-files/）。",
+  "",
+  "spec 参数：传 JSONL（每行一个 RFC 6902 JSON Patch）或 {root, elements, state?}，禁止 confirm。",
+  '示例：{"op":"add","path":"/root","value":"r"} 与 {"op":"add","path":"/elements/r","value":{"type":"Card","props":{"title":"概览"},"children":["m"]}}',
+  "",
+  "可用组件（严格使用下列组件名；带 * 项支持 href/ask/copy；多数支持 tone/icon）：",
+  "- 容器（children）：",
+  '  Card(title?,description?) | Stack(direction?:"vertical"|"horizontal",gap?:"sm"|"md"|"lg",align?:"start"|"center"|"end"|"stretch",justify?:"start"|"center"|"end"|"between",wrap?)',
+  '  Grid(columns?:1..4,gap?) | Tabs(tabs:string[],variant?:"tabs"|"segmented",children须=tabs) | Carousel(itemWidth?:"sm"|"md"|"lg") | Accordion(title,summary?,open?)',
+  "- 基础与提示：",
+  '  Heading(text,level?:1..3) | Text(text,tone?:"default"|"muted"|"success"|"warn"|"danger",size?:"sm"|"md",weight?:"normal"|"medium"|"bold")',
+  '  Badge*(text,dot?,pulse?) | Alert*(message,title?,actionLabel?) | Separator(label?) | Icon(name,size?:"sm"|"md"|"lg",label?) | Link(url,title,description?,image?,meta?) | Image(src,alt,caption?,aspect?:"16:9"|"4:3"|"1:1"|"auto",href?)',
+  "- 数据与图表：",
+  '  Metric*(label,value,delta?,trend?:"up"|"down"|"flat",variant?:"plain"|"tinted",spark?:number[],caption?) | Delta(value,trend?,invert?,label?)',
+  '  Table(columns:[{key,label,align?:"left"|"right"|"center"}],rows:[Record<string,cell>],caption?) | List(items:[{title,description?,meta?,image?,badge?,time?,href?,ask?,copy?}],ordered?)',
+  "  KeyValue(items:[{label,value,mono?,href?,ask?,copy?}],columns?:1|2) | Timeline(items:[{title,time?,description?,href?,ask?,copy?}])",
+  '  Status*(label,detail?,pulse?) | Progress(value:0..100,label?,valueText?) | Ring(value?:0..100,segments?:[{label,value,tone?}],label?,center?,caption?,size?:"sm"|"md"|"lg")',
+  '  Gauge(value,min?,max?,label?,unit?,warnAt?,dangerAt?) | Sparkline(data:number[],label?,value?,height?:16..80) | Chart(kind?:"line"|"area"|"bar",labels?,data?,series?:[{name,data,tone?}],unit?,height?:60..320,caption?)',
+  "  HeatStrip(values:number[],labels?,rows?:1..7,label?,caption?)",
+  "- 展播、时间与交互：",
+  '  Hero*(title,subtitle?,eyebrow?,image?,value?,≤1个) | Avatar*(name,src?,subtitle?,size?:"sm"|"md"|"lg",shape?:"circle"|"square",status?)',
+  "  Products(items:[{name,price?,note?,badge?,url?,image?,source?}],columns?:2..4,商品比价首选)",
+  "  Countdown(target:ISO,label?,doneText?,showSeconds?,caption?) | Clock(timezone?,label?,showSeconds?,showDate?) | RelativeTime(time:ISO,prefix?)",
+  '  Button*(label,variant?:"primary"|"secondary"|"ghost"|"danger",disabled?,choice?)（互斥选择设 choice:true + ask）',
+  '  Input(label,value:{"$bindState":"/form/x"},placeholder?,type?:"text"|"number"|"email"|"date"|"time"|"url",multiline?,helper?)',
+  '  Select(label,value:{"$bindState":"/form/x"},options,placeholder?) | Checkbox(label,checked:{"$bindState":"/form/x"},description?)',
+  "",
+  "通用约定：",
+  "- 界面文字全用简体中文；tone：default/accent/info/success/warn/danger（整视图 ≤4 处着色）；时间字段用带时区 ISO。",
+  '- on.press 可用 send_message(text,includeState?)、open_link(url)、copy_text(text)、refresh_panel 或 setState/pushState/removeState/validateForm；表单在 /state 设初值并用 includeState:"/form"。',
+  "- 常用 icon：trending-up trending-down chart-line currency-dollar currency-bitcoin sun cloud server cpu clock calendar check x alert-triangle info-circle star link search。",
+].join("\n");
 
 /**
- * 机器人看到的 `render_ui` 说明：json-render 的目录提示词（SpecStream / JSONL 格式），外加本部署的规则。
- * 格式不改：JSONL 正是 json-render 的流式协议，所以浏览器能边生成边画。
+ * 机器人看到的 `render_ui` 说明：紧凑中文组件目录（≤ 3,500 字），配合报错时的精确路径与合法枚举自愈。
  */
 export function renderUiPrompt(): string {
-  const generated = jsonRenderCatalog
-    .prompt({
-      system:
-        `你可以调用 ${RENDER_UI_TOOL} 工具，在对话里画出一个可交互的界面（卡片、统计、表格、列表、表单、按钮等）。` +
-        "当结构化展示比纯文字更清楚时使用它（对比、汇总、数据、选项、表单）；简单回答直接用文字。" +
-        "把下面格式的 JSONL 写进 spec 参数（一个字符串，每行一个 JSON Patch），不要在聊天正文里输出 JSONL 或代码块。" +
-        "调用之后用一两句话补充说明即可，不要用文字重复界面里的内容。",
-      customRules: [...CUSTOM_RULES],
-    })
-    .split("\n")
-    .filter((line) => !DROPPED_PROMPT_LINE.test(line))
-    .join("\n");
-  return generated;
+  return COMPACT_UI_PROMPT;
 }
 
 const DYNAMIC_KEYS = new Set([
@@ -1035,11 +1032,16 @@ const isHttps = (value: unknown) =>
 function actionIssues(key: string, on: unknown): string[] {
   if (on === undefined || on === null) return [];
   if (typeof on !== "object" || Array.isArray(on))
-    return [`elements.${key}.on 必须是 { 事件名: 动作 } 对象。`];
+    return [
+      `[INVALID_ON_OBJECT] /elements/${key}/on: 必须是 { 事件名: 动作 } 对象。`,
+    ];
   const actions = jsonRenderCatalog.data.actions as Record<
     string,
     { params: z.ZodObject<z.ZodRawShape> }
   >;
+  const validActions = [...Object.keys(actions), ...BUILT_IN_ACTIONS].join(
+    " | ",
+  );
   const found: string[] = [];
   for (const [event, value] of Object.entries(on as Record<string, unknown>)) {
     for (const binding of Array.isArray(value) ? value : [value]) {
@@ -1048,14 +1050,16 @@ function actionIssues(key: string, on: unknown): string[] {
         params?: unknown;
       };
       if (typeof action !== "string") {
-        found.push(`elements.${key}.on.${event} 缺少 action。`);
+        found.push(
+          `[MISSING_ACTION] /elements/${key}/on/${event}/action: 缺少动作名称。合法动作: ${validActions}`,
+        );
         continue;
       }
       if (BUILT_IN_ACTIONS.has(action)) continue;
       const definition = actions[action];
       if (!definition) {
         found.push(
-          `elements.${key}.on.${event}: 未知动作 "${action}"，只能用 ${[...Object.keys(actions), ...BUILT_IN_ACTIONS].join(" / ")}。`,
+          `[UNKNOWN_ACTION] /elements/${key}/on/${event}/action: 未知动作 "${action}"。合法动作: ${validActions}`,
         );
         continue;
       }
@@ -1064,9 +1068,10 @@ function actionIssues(key: string, on: unknown): string[] {
       ) as Record<string, unknown>;
       for (const [name, field] of Object.entries(definition.params.shape)) {
         if (isDynamic(given[name])) continue;
-        if (!(field as z.ZodType).safeParse(given[name]).success) {
+        const parsed = (field as z.ZodType).safeParse(given[name]);
+        if (!parsed.success) {
           found.push(
-            `elements.${key}.on.${event}: 动作 ${action} 的参数 params.${name} 缺失或无效。`,
+            `[INVALID_ACTION_PARAM] /elements/${key}/on/${event}/params/${name}: 动作 ${action} 的参数缺失或无效（${parsed.error.issues[0]?.message ?? "无效"}）。`,
           );
         }
       }
@@ -1081,43 +1086,95 @@ export type RenderUiValidation =
 
 const MAX_ELEMENTS = 200;
 
+function extractZodEnumValues(
+  issue: z.core.$ZodIssue | undefined,
+  fieldSchema: z.ZodType,
+): string[] | null {
+  if (
+    issue &&
+    issue.code === "invalid_value" &&
+    "values" in issue &&
+    Array.isArray(issue.values)
+  ) {
+    return issue.values.map((v) => String(v));
+  }
+  let current: unknown = fieldSchema;
+  for (let i = 0; i < 4 && current && typeof current === "object"; i++) {
+    const def = (
+      current as {
+        def?: { type?: string; options?: unknown; innerType?: unknown };
+      }
+    ).def;
+    if (!def) break;
+    if (def.type === "enum" && Array.isArray(def.options)) {
+      return def.options.map((v) => String(v));
+    }
+    if (def.innerType) {
+      current = def.innerType;
+      continue;
+    }
+    break;
+  }
+  return null;
+}
+
+function formatPropIssue(
+  key: string,
+  componentType: string,
+  propName: string,
+  value: unknown,
+  fieldSchema: z.ZodType,
+  issue: z.core.$ZodIssue | undefined,
+): string {
+  const subPath = issue?.path.length ? `/${issue.path.join("/")}` : "";
+  const fullPath = `/elements/${key}/props/${propName}${subPath}`;
+  const enumValues = extractZodEnumValues(issue, fieldSchema);
+  if (enumValues && enumValues.length > 0) {
+    return `[INVALID_PROP_ENUM] ${fullPath}: ${componentType}.${propName} 值 ${JSON.stringify(value)} 非法。合法枚举: ${enumValues.join(" | ")}`;
+  }
+  if (value === undefined && !subPath) {
+    return `[MISSING_REQUIRED_PROP] ${fullPath}: 缺少必填属性 ${componentType}.${propName}（${issue?.message ?? "必填"}）。`;
+  }
+  if (issue?.code === "too_small" || issue?.code === "too_big") {
+    return `[INVALID_PROP_RANGE] ${fullPath}: ${componentType}.${propName} 超出范围（${issue.message}）。`;
+  }
+  return `[INVALID_PROP_TYPE] ${fullPath}: ${componentType}.${propName} 无效（${issue?.message ?? "类型不匹配"}）。`;
+}
+
 /** 结构（root / children / visible / repeat）+ 目录（组件名）+ 各组件的静态属性。 */
 export function validateRenderUiSpec(spec: Spec | null): RenderUiValidation {
   if (!spec || typeof spec !== "object") {
     return {
       ok: false,
       issues: [
-        "spec 为空或无法解析。请按 JSONL（每行一个 JSON Patch）格式给出。",
+        "[INVALID_SPEC] /: spec 为空或无法解析，请按 JSONL（每行一个 RFC 6902 JSON Patch）或 {root, elements} 格式提供。",
       ],
     };
   }
   const issues: string[] = [];
-  if (typeof spec.root !== "string" || !spec.root) issues.push("缺少 /root。");
+  if (typeof spec.root !== "string" || !spec.root)
+    issues.push("[MISSING_ROOT] /root: 缺少根节点 id。");
   const elements = (spec.elements ?? {}) as Record<string, unknown>;
   const count = Object.keys(elements).length;
-  if (count === 0) issues.push("没有任何元素（/elements 为空）。");
+  if (count === 0) issues.push("[EMPTY_ELEMENTS] /elements: 没有任何元素。");
   if (count > MAX_ELEMENTS)
-    issues.push(`元素太多（${count} 个，最多 ${MAX_ELEMENTS} 个）。`);
+    issues.push(
+      `[MAX_ELEMENTS_EXCEEDED] /elements: 元素数量 ${count} 超过上限 ${MAX_ELEMENTS}。`,
+    );
   if (spec.root && !(spec.root in elements))
-    issues.push(`root 指向的元素 "${spec.root}" 不存在。`);
-
-  const catalogResult = jsonRenderCatalog.validate(spec);
-  if (!catalogResult.success) {
-    for (const issue of catalogResult.error?.issues ?? []) {
-      // 组件名错误在下面逐个元素报告，带上可用组件列表，这里不重复。
-      if (issue.path.at(-1) === "type") continue;
-      issues.push(`${issue.path.join(".")}: ${issue.message}`);
-    }
-  }
+    issues.push(
+      `[ROOT_NOT_FOUND] /root: root 指向的元素 "${spec.root}" 在 /elements 中不存在。`,
+    );
 
   const structural = validateSpec(spec);
   if (!structural.valid) {
-    for (const line of formatSpecIssues(
-      structural.issues.filter((i) => i.severity === "error"),
-    )
-      .split("\n")
-      .slice(1)) {
-      if (line.trim()) issues.push(line.replace(/^-\s*/, ""));
+    for (const issue of structural.issues) {
+      if (issue.severity !== "error") continue;
+      if (issue.code === "missing_child" || issue.code === "missing_root")
+        continue;
+      const code = String(issue.code ?? "STRUCTURAL_ERROR").toUpperCase();
+      const target = issue.elementKey ? `/elements/${issue.elementKey}` : "/";
+      issues.push(`[${code}] ${target}: ${issue.message}`);
     }
   }
 
@@ -1125,19 +1182,31 @@ export function validateRenderUiSpec(spec: Spec | null): RenderUiValidation {
     string,
     { props: z.ZodObject<z.ZodRawShape> }
   >;
+  const validComponents = jsonRenderCatalog.componentNames.join(" | ");
   for (const [key, raw] of Object.entries(elements)) {
-    const element = raw as { type?: unknown; props?: unknown };
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+      issues.push(`[INVALID_ELEMENT] /elements/${key}: 元素必须是对象。`);
+      continue;
+    }
+    const element = raw as {
+      type?: unknown;
+      props?: unknown;
+      children?: unknown;
+      on?: unknown;
+    };
     const definition =
-      typeof element?.type === "string" ? components[element.type] : undefined;
+      typeof element.type === "string" ? components[element.type] : undefined;
     if (!definition) {
       issues.push(
-        `elements.${key}: 未知组件 "${String(element?.type)}"，只能用 ${jsonRenderCatalog.componentNames.join(" / ")}。`,
+        `[UNKNOWN_COMPONENT] /elements/${key}/type: 未知组件 "${String(element.type)}"。合法组件: ${validComponents}`,
       );
       continue;
     }
     const props = (element.props ?? {}) as Record<string, unknown>;
     if (typeof props !== "object" || Array.isArray(props)) {
-      issues.push(`elements.${key}.props 必须是对象。`);
+      issues.push(
+        `[INVALID_PROPS_OBJECT] /elements/${key}/props: props 必须是对象。`,
+      );
       continue;
     }
     const shape = definition.props.shape;
@@ -1146,20 +1215,35 @@ export function validateRenderUiSpec(spec: Spec | null): RenderUiValidation {
       if (isDynamic(value)) continue;
       const result = (field as z.ZodType).safeParse(value);
       if (!result.success) {
-        const first = result.error.issues[0];
         issues.push(
-          `elements.${key}（${String(element.type)}）.props.${name}${first?.path.length ? `.${first.path.join(".")}` : ""}: ${first?.message ?? "无效"}`,
+          formatPropIssue(
+            key,
+            String(element.type),
+            name,
+            value,
+            field as z.ZodType,
+            result.error.issues[0],
+          ),
         );
       }
     }
-    issues.push(...actionIssues(key, (element as { on?: unknown }).on));
+    if (Array.isArray(element.children)) {
+      element.children.forEach((child, idx) => {
+        if (typeof child !== "string" || !(child in elements)) {
+          issues.push(
+            `[DANGLING_CHILD] /elements/${key}/children/${idx}: 子元素 "${String(child)}" 在 /elements 中不存在。`,
+          );
+        }
+      });
+    }
+    issues.push(...actionIssues(key, element.on));
     if (
       element.type === "Image" &&
       typeof props.src === "string" &&
       !isSafeRenderImageSrc(props.src)
     ) {
       issues.push(
-        `elements.${key}.props.src 必须是 https:// 开头的地址或本站 /api/chat-files/ 图片路径。`,
+        `[UNSAFE_IMAGE_SRC] /elements/${key}/props/src: 图片地址必须以 https:// 开头或为本站 /api/chat-files/ 路径。`,
       );
     }
   }
@@ -1325,9 +1409,81 @@ export function sanitizeRenderUiSpec(
 }
 
 /**
- * 一次完整的检查：先找出写坏的 JSONL 行（compileSpecStream 会静默跳过它们，结果就是「引用了不存在的
- * 子元素」这种让模型摸不着头脑的报错），再做结构 / 目录 / 属性校验。服务器的 `render_ui` 与浏览器
- * 都用它，所以两边对同一个调用的结论一致。
+ * 校验前轻量规范化：保留全部元素以便暴露未知组件与非法属性路径，同时兼容 send_message 别名并清理非 https 可选缩略图。
+ */
+function normaliseSpecForInspection(
+  spec: Spec | null,
+): { spec: Spec; warnings: string[] } | null {
+  if (!spec || typeof spec !== "object") return null;
+  const input = (spec.elements ?? {}) as Record<string, unknown>;
+  const warnings: string[] = [];
+  const nextElements: Record<string, unknown> = {};
+  for (const [key, raw] of Object.entries(input)) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+      nextElements[key] = raw;
+      continue;
+    }
+    const element = { ...(raw as Record<string, unknown>) };
+    const type = element.type;
+    if (
+      element.props &&
+      typeof element.props === "object" &&
+      !Array.isArray(element.props)
+    ) {
+      const props = { ...(element.props as Record<string, unknown>) };
+      for (const name of IMAGE_PROPS[type as string] ?? []) {
+        if (
+          props[name] !== undefined &&
+          props[name] !== null &&
+          !isDynamic(props[name]) &&
+          !isHttps(props[name])
+        ) {
+          props[name] = null;
+          warnings.push(`${key}.${name}（图片地址不是 https，已去掉）`);
+        }
+      }
+      if (type === "Products" && Array.isArray(props.items)) {
+        props.items = (props.items as Record<string, unknown>[]).map((item) =>
+          item && typeof item === "object" && item.image && !isHttps(item.image)
+            ? { ...item, image: null }
+            : item,
+        );
+      }
+      if (type === "List" && Array.isArray(props.items)) {
+        props.items = (props.items as Record<string, unknown>[]).map((item) =>
+          item && typeof item === "object" && item.image && !isHttps(item.image)
+            ? { ...item, image: null }
+            : item,
+        );
+      }
+      element.props = props;
+    }
+    if (element.on !== undefined) element.on = normaliseOn(element.on);
+    if (Array.isArray(element.children)) {
+      const dedupedChildren: unknown[] = [];
+      const seenChildren = new Set<string>();
+      for (const child of element.children) {
+        if (typeof child === "string") {
+          if (seenChildren.has(child)) {
+            warnings.push(`${key} → ${child}（重复引用）`);
+            continue;
+          }
+          seenChildren.add(child);
+        }
+        dedupedChildren.push(child);
+      }
+      element.children = dedupedChildren;
+    }
+    nextElements[key] = element;
+  }
+  return {
+    spec: { ...spec, elements: nextElements } as unknown as Spec,
+    warnings: [...new Set(warnings)],
+  };
+}
+
+/**
+ * 一次完整的检查：先找出写坏的 JSONL 行，再保留所有元素做路径与合法枚举校验，失败时给出精确路径、错误码与合法枚举自愈提示。
  */
 export function inspectRenderUiSpec(input: unknown): RenderUiValidation {
   const lineIssues: string[] = [];
@@ -1351,26 +1507,22 @@ export function inspectRenderUiSpec(input: unknown): RenderUiValidation {
           const patch = JSON.parse(line) as { op?: unknown; path?: unknown };
           if (typeof patch?.op !== "string" || typeof patch?.path !== "string")
             lineIssues.push(
-              `第 ${index + 1} 行不是 JSON Patch（缺少 op 或 path）。`,
+              `[INVALID_JSON_PATCH] /lines/${index + 1}: 第 ${index + 1} 行不是合法 RFC 6902 JSON Patch（缺少 op 或 path）。`,
             );
         } catch {
           lineIssues.push(
-            `第 ${index + 1} 行不是合法 JSON（括号或引号不匹配）：${line.slice(0, 80)}`,
+            `[INVALID_JSONL] /lines/${index + 1}: 第 ${index + 1} 行 JSON 语法错误：${line.slice(0, 80)}`,
           );
         }
       });
     }
   }
-  const sanitized = sanitizeRenderUiSpec(parseRenderUiSpec(input));
-  const result = validateRenderUiSpec(sanitized?.spec ?? null);
-  /*
-   * 写坏的行只是被跳过的那几个元素；只要剩下的界面能画，就画，坏行记成警告。
-   * 根元素都没了（或者整段没有一行能用）才算失败。
-   */
+  const normalized = normaliseSpecForInspection(parseRenderUiSpec(input));
+  const result = validateRenderUiSpec(normalized?.spec ?? null);
   if (result.ok) {
     const warnings = [
       ...lineIssues,
-      ...(sanitized?.skipped.map((item) => `已跳过 ${item}`) ?? []),
+      ...(normalized?.warnings.map((item) => `已跳过 ${item}`) ?? []),
     ].slice(0, 20);
     return warnings.length ? { ...result, warnings } : result;
   }
