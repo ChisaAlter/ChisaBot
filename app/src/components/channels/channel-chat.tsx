@@ -42,7 +42,11 @@ import { useExternalConnection, useTimeout, useWindowEvent } from "@/hooks";
 import { useReportBusy } from "@/lib/activity";
 import {
   activityOf,
+  deriveBotLiveTelemetry,
   publishBotActivity,
+  publishBotTelemetry,
+  recordCompletedBotTelemetry,
+  registerBotRetryHandler,
   registerBotStopHandler,
 } from "@/lib/agents/bot-activity";
 import { agentListQueryOptions } from "@/lib/agents/queries";
@@ -3270,16 +3274,75 @@ export function ChannelChat({
     // 手动停止或出错结束的一轮不跳「做完了」（DESIGN.md §81）。
     stopping || runError !== null,
   );
+  const shouldPublishTelemetry = chatBusy || stopping || runError !== null;
+  const liveTelemetry = useMemo(
+    () =>
+      shouldPublishTelemetry
+        ? deriveBotLiveTelemetry({
+            messages: activeMessages,
+            busy: chatBusy,
+            stopping,
+            runError,
+          })
+        : null,
+    [shouldPublishTelemetry, activeMessages, chatBusy, stopping, runError],
+  );
   const stopTaskRef = useRef(stopTask);
   stopTaskRef.current = stopTask;
   useExternalConnection(`${runtimeAgentId}\0${liveActivity ?? ""}`, () =>
     publishBotActivity(runtimeAgentId, liveActivity),
   );
+  useExternalConnection(runtimeAgentId, () => () => {
+    publishBotTelemetry(runtimeAgentId, null);
+  });
+  const wasChatBusyRef = useRef(false);
+  const telemetrySig = liveTelemetry
+    ? `${liveTelemetry.phase}\0${liveTelemetry.toolCategory ?? ""}\0${liveTelemetry.turnPromptExcerpt ?? ""}\0${liveTelemetry.hadTools ? 1 : 0}\0${liveTelemetry.doneLabel ?? ""}\0${liveTelemetry.interruptedKind ?? ""}\0${liveTelemetry.errorTitle ?? ""}\0${liveTelemetry.recentSteps.join("\u001f")}`
+    : "";
+  useExternalConnection(`${runtimeAgentId}\0${telemetrySig}`, () => {
+    if (liveTelemetry) {
+      wasChatBusyRef.current =
+        chatBusy && liveTelemetry.interruptedKind === null;
+      publishBotTelemetry(runtimeAgentId, liveTelemetry);
+      return;
+    }
+    if (wasChatBusyRef.current) {
+      wasChatBusyRef.current = false;
+      recordCompletedBotTelemetry(
+        runtimeAgentId,
+        deriveBotLiveTelemetry({
+          messages: activeMessagesRef.current,
+          busy: false,
+        }),
+      );
+    }
+    publishBotTelemetry(runtimeAgentId, null);
+  });
   useExternalConnection(
     chatBusy ? `stop:${runtimeAgentId}` : false,
     () => registerBotStopHandler(runtimeAgentId, () => stopTaskRef.current()),
   );
   const canResend = !agentLive && channel.active && !restoring && !sendLocked;
+  const retryTaskRef = useRef<() => void>(() => {});
+  retryTaskRef.current = () => {
+    setRunError(null);
+    void regenerate().catch(reportRetryRefusal);
+  };
+  const clearErrorRef = useRef<() => void>(() => {});
+  clearErrorRef.current = () => {
+    setRunError(null);
+  };
+  useExternalConnection(
+    canResend && lastUserIndex(activeMessages) >= 0
+      ? `retry:${runtimeAgentId}`
+      : false,
+    () =>
+      registerBotRetryHandler(
+        runtimeAgentId,
+        () => retryTaskRef.current(),
+        () => clearErrorRef.current(),
+      ),
+  );
   const canWithdrawLast =
     canResend &&
     !turnAnswered(heldView.messages) &&
