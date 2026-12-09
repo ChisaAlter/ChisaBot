@@ -1,4 +1,11 @@
-import { afterEach, beforeAll, describe, expect, test } from "bun:test";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  test,
+} from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 
 type PopoverComponent =
@@ -7,11 +14,16 @@ type TestingLib = typeof import("@testing-library/react");
 
 let PromptTemplatePopover: PopoverComponent;
 let rtl: TestingLib;
+let registeredHere = false;
 
 describe("PromptTemplatePopover", () => {
   beforeAll(async () => {
-    if (typeof document === "undefined") {
-      GlobalRegistrator.register();
+    if (
+      typeof window === "undefined" ||
+      typeof globalThis.getComputedStyle !== "function"
+    ) {
+      GlobalRegistrator.register({ url: "http://localhost/" });
+      registeredHere = true;
     }
     rtl = await import("@testing-library/react");
     ({ PromptTemplatePopover } = await import(
@@ -21,6 +33,14 @@ describe("PromptTemplatePopover", () => {
 
   afterEach(() => {
     rtl.cleanup();
+  });
+
+  afterAll(async () => {
+    await rtl.act(async () => {});
+    if (registeredHere) {
+      await GlobalRegistrator.unregister();
+      registeredHere = false;
+    }
   });
 
   const sampleTemplate = {

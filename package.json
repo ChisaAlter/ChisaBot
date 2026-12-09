@@ -26,7 +26,7 @@
     "check": "bun run typecheck && bun run lint && bun run check:arch",
     "test:formal": "bun scripts/run-formal-tests.ts",
     "test:server": "bun scripts/run-server-tests.ts",
-    "test:app": "bun test app/tests",
+    "test:app": "bun test --preload ./app/tests/preload-dom.ts app/tests",
     "test:pc": "node --test pc/test/*.test.js",
     "check:full": "bun run check && bun run test:formal && bun run test:server && bun run test:app && bun run test:pc",
     "composio:smoke": "bun scripts/composio-smoke.ts"
