@@ -1,8 +1,12 @@
-import { useMemo } from "react";
+import { Field as FieldPrimitive } from "@base-ui/react/field";
 import { cva, type VariantProps } from "class-variance-authority";
+import type * as React from "react";
+import { createContext, useContext, useMemo } from "react";
 
-import { cn } from "@/lib/utils";
 import { Label } from "@/components/ui/label";
+import { cn } from "@/lib/utils";
+
+const InsideFieldContext = createContext(false);
 
 function FieldGroup({ className, ...props }: React.ComponentProps<"div">) {
   return (
@@ -18,7 +22,7 @@ function FieldGroup({ className, ...props }: React.ComponentProps<"div">) {
 }
 
 const fieldVariants = cva(
-  "group/field flex w-full gap-2 data-[invalid=true]:text-destructive",
+  "group/field flex w-full gap-2 data-invalid:text-destructive data-[invalid=true]:text-destructive",
   {
     variants: {
       orientation: {
@@ -35,49 +39,90 @@ const fieldVariants = cva(
   },
 );
 
+type FieldProps = Omit<FieldPrimitive.Root.Props, "className"> &
+  VariantProps<typeof fieldVariants> & {
+    className?: string;
+    "data-invalid"?: boolean | "true" | "false" | "";
+  };
+
 function Field({
   className,
   orientation = "vertical",
+  invalid,
+  "data-invalid": dataInvalid,
   ...props
-}: React.ComponentProps<"div"> & VariantProps<typeof fieldVariants>) {
+}: FieldProps) {
+  const isInvalid =
+    invalid ??
+    (dataInvalid === true || dataInvalid === "true" || dataInvalid === "");
+
   return (
-    <div
-      role="group"
-      data-slot="field"
-      data-orientation={orientation}
-      className={cn(fieldVariants({ orientation }), className)}
-      {...props}
-    />
+    <InsideFieldContext.Provider value={true}>
+      <FieldPrimitive.Root
+        data-invalid={isInvalid ? "true" : undefined}
+        data-orientation={orientation}
+        data-slot="field"
+        invalid={isInvalid ? true : undefined}
+        className={cn(fieldVariants({ orientation }), className)}
+        {...props}
+      />
+    </InsideFieldContext.Provider>
   );
 }
+
+const fieldLabelClasses =
+  "group/field-label peer/field-label flex w-fit items-center gap-2 text-xs leading-snug font-medium select-none group-data-[disabled=true]/field:pointer-events-none group-data-[disabled=true]/field:opacity-50 peer-disabled:cursor-not-allowed peer-disabled:opacity-50 has-data-checked:border-primary/30 has-data-checked:bg-primary/5 has-[>[data-slot=field]]:rounded-lg has-[>[data-slot=field]]:border *:data-[slot=field]:p-2.5 dark:has-data-checked:border-primary/20 dark:has-data-checked:bg-primary/10 has-[>[data-slot=field]]:w-full has-[>[data-slot=field]]:flex-col";
 
 function FieldLabel({
   className,
   ...props
-}: React.ComponentProps<typeof Label>) {
+}: Omit<FieldPrimitive.Label.Props, "className"> & { className?: string }) {
+  const insideField = useContext(InsideFieldContext);
+
+  if (!insideField) {
+    return (
+      <Label
+        data-slot="field-label"
+        className={cn(fieldLabelClasses, className)}
+        {...(props as React.ComponentProps<typeof Label>)}
+      />
+    );
+  }
+
   return (
-    <Label
+    <FieldPrimitive.Label
       data-slot="field-label"
-      className={cn(
-        "group/field-label peer/field-label flex w-fit gap-2 leading-snug group-data-[disabled=true]/field:opacity-50 has-data-checked:border-primary/30 has-data-checked:bg-primary/5 has-[>[data-slot=field]]:rounded-lg has-[>[data-slot=field]]:border *:data-[slot=field]:p-2.5 dark:has-data-checked:border-primary/20 dark:has-data-checked:bg-primary/10",
-        "has-[>[data-slot=field]]:w-full has-[>[data-slot=field]]:flex-col",
-        className,
-      )}
+      className={cn(fieldLabelClasses, className)}
       {...props}
     />
   );
 }
 
-function FieldDescription({ className, ...props }: React.ComponentProps<"p">) {
+const fieldDescriptionClasses =
+  "text-left text-sm leading-normal font-normal text-muted-foreground [[data-slot=field]:has([data-orientation=horizontal])_&]:text-balance [[data-variant=legend]+&]:-mt-1.5 last:mt-0 nth-last-2:-mt-1 [&>a]:underline [&>a]:underline-offset-4 [&>a:hover]:text-primary";
+
+function FieldDescription({
+  className,
+  ...props
+}: Omit<FieldPrimitive.Description.Props, "className"> & {
+  className?: string;
+}) {
+  const insideField = useContext(InsideFieldContext);
+
+  if (!insideField) {
+    return (
+      <p
+        data-slot="field-description"
+        className={cn(fieldDescriptionClasses, className)}
+        {...(props as React.ComponentProps<"p">)}
+      />
+    );
+  }
+
   return (
-    <p
+    <FieldPrimitive.Description
       data-slot="field-description"
-      className={cn(
-        "text-left text-sm leading-normal font-normal text-muted-foreground [[data-slot=field]:has([data-orientation=horizontal])_&]:text-balance [[data-variant=legend]+&]:-mt-1.5",
-        "last:mt-0 nth-last-2:-mt-1",
-        "[&>a]:underline [&>a]:underline-offset-4 [&>a:hover]:text-primary",
-        className,
-      )}
+      className={cn(fieldDescriptionClasses, className)}
       {...props}
     />
   );
@@ -87,10 +132,14 @@ function FieldError({
   className,
   children,
   errors,
+  match,
   ...props
-}: React.ComponentProps<"div"> & {
+}: Omit<FieldPrimitive.Error.Props, "className"> & {
+  className?: string;
   errors?: Array<{ message?: string } | undefined>;
 }) {
+  const insideField = useContext(InsideFieldContext);
+
   const content = useMemo(() => {
     if (children) {
       return children;
@@ -122,15 +171,29 @@ function FieldError({
     return null;
   }
 
+  if (!insideField) {
+    return (
+      <div
+        role="alert"
+        data-slot="field-error"
+        className={cn("text-sm font-normal text-destructive", className)}
+        {...(props as React.ComponentProps<"div">)}
+      >
+        {content}
+      </div>
+    );
+  }
+
   return (
-    <div
+    <FieldPrimitive.Error
+      match={match ?? true}
       role="alert"
       data-slot="field-error"
       className={cn("text-sm font-normal text-destructive", className)}
       {...props}
     >
       {content}
-    </div>
+    </FieldPrimitive.Error>
   );
 }
 

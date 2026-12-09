@@ -288,7 +288,7 @@ function LocalModelSetupStep({
 
       <div className="mt-4 w-full max-w-lg rounded-2xl border border-border bg-card p-5">
         <FieldGroup>
-          <Field>
+          <Field data-invalid={Boolean(errors.baseUrl)}>
             <FieldLabel htmlFor="onboarding-base-url">
               {"接口地址（Base URL）"}
             </FieldLabel>
@@ -303,7 +303,7 @@ function LocalModelSetupStep({
             {errors.baseUrl ? <FieldError>{errors.baseUrl}</FieldError> : null}
           </Field>
 
-          <Field>
+          <Field data-invalid={Boolean(errors.model)}>
             <FieldLabel htmlFor="onboarding-model-id">{"模型 ID"}</FieldLabel>
             <Input
               disabled={busy}
@@ -316,7 +316,7 @@ function LocalModelSetupStep({
             {errors.model ? <FieldError>{errors.model}</FieldError> : null}
           </Field>
 
-          <Field>
+          <Field data-invalid={Boolean(errors.apiKey)}>
             <div className="flex items-center justify-between gap-2">
               <FieldLabel htmlFor="onboarding-api-key">{"API Key"}</FieldLabel>
               <label className="flex cursor-pointer items-center gap-2 text-muted-foreground text-xs">

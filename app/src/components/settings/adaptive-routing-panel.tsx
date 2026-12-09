@@ -35,6 +35,15 @@ import {
 } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
 import { Card, ErrorCard } from "@/components/ui/skyglass";
+import {
+  Table,
+  TableBody,
+  TableCaption,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
 import {
@@ -307,50 +316,59 @@ function RoutingPolicyForm({ current }: { current: AdaptiveRoutingPolicy }) {
           </PageEmpty>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-left text-xs">
-              <thead>
-                <tr className="border-b text-muted-foreground">
-                  <th className="py-2 pr-3 font-medium">{"时间"}</th>
-                  <th className="py-2 pr-3 font-medium">{"难度"}</th>
-                  <th className="py-2 pr-3 font-medium">{"命中模型"}</th>
-                  <th className="py-2 pr-3 font-medium">{"思考强度"}</th>
-                  <th className="py-2 pr-3 font-medium">{"来源 / 耗时"}</th>
-                  <th className="py-2 font-medium">{"脱敏摘要"}</th>
-                </tr>
-              </thead>
-              <tbody>
+            <Table className="w-full border-collapse text-left text-xs">
+              <TableCaption>{"自适应路由决策日志"}</TableCaption>
+              <TableHeader>
+                <TableRow className="border-b text-muted-foreground">
+                  <TableHead className="py-2 pr-3 font-medium">{"时间"}</TableHead>
+                  <TableHead className="py-2 pr-3 font-medium">{"难度"}</TableHead>
+                  <TableHead className="py-2 pr-3 font-medium">
+                    {"命中模型"}
+                  </TableHead>
+                  <TableHead className="py-2 pr-3 font-medium">
+                    {"思考强度"}
+                  </TableHead>
+                  <TableHead className="py-2 pr-3 font-medium">
+                    {"来源 / 耗时"}
+                  </TableHead>
+                  <TableHead className="py-2 font-medium">{"脱敏摘要"}</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
                 {(logsQuery.data?.items ?? []).map((entry) => (
-                  <tr className="border-b last:border-b-0" key={entry.id}>
-                    <td className="whitespace-nowrap py-2.5 pr-3 text-muted-foreground tabular-nums">
+                  <TableRow className="border-b last:border-b-0" key={entry.id}>
+                    <TableCell className="whitespace-nowrap py-2.5 pr-3 text-muted-foreground tabular-nums">
                       {formatDateTime(entry.createdAt)}
-                    </td>
-                    <td className="whitespace-nowrap py-2.5 pr-3 font-medium">
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap py-2.5 pr-3 font-medium">
                       <span className="inline-flex items-center gap-1.5">
                         <span>{entry.difficulty}</span>
                         {entry.dryRun ? (
                           <StatusPill tone="neutral">{"试跑"}</StatusPill>
                         ) : null}
                       </span>
-                    </td>
-                    <td className="py-2.5 pr-3 font-mono">{entry.model}</td>
-                    <td className="whitespace-nowrap py-2.5 pr-3">
+                    </TableCell>
+                    <TableCell className="py-2.5 pr-3 font-mono">
+                      {entry.model}
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap py-2.5 pr-3">
                       {REASONING_EFFORT_LABELS[entry.effort]}
-                    </td>
-                    <td className="whitespace-nowrap py-2.5 pr-3 text-muted-foreground">
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap py-2.5 pr-3 text-muted-foreground">
                       {`${SOURCE_LABELS[entry.source]} · ${Math.round(entry.confidence * 100)}% · ${entry.elapsedMs}ms`}
-                    </td>
-                    <td className="max-w-xs truncate py-2.5">
+                    </TableCell>
+                    <TableCell className="max-w-xs truncate py-2.5">
                       <div>{entry.taskSummary || "—"}</div>
                       {entry.fallbackReason ? (
                         <div className="text-destructive">
                           {`降级：${entry.fallbackReason}`}
                         </div>
                       ) : null}
-                    </td>
-                  </tr>
+                    </TableCell>
+                  </TableRow>
                 ))}
-              </tbody>
-            </table>
+              </TableBody>
+            </Table>
           </div>
         )}
       </Card>

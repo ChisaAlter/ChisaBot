@@ -872,11 +872,13 @@ export function AppPackagesPanel({ settingItem }: { settingItem?: string }) {
             <div className="flex items-center gap-2">
               <Input
                 accept=".json,application/json"
+                aria-label="选择单 JSON 微应用包文件"
                 onChange={(e) => void handleFileSelect(e)}
                 type="file"
               />
             </div>
             <Textarea
+              aria-label="单 JSON 微应用包内容"
               className="min-h-48 font-mono text-xs"
               onChange={(e) => {
                 setImportText(e.target.value);
@@ -1064,17 +1066,19 @@ export function McpEnhancementsCard({
             </Select>
           </Field>
 
-          <Field>
-            <FieldLabel>
+          <div className="flex w-full flex-col gap-2">
+            <div className="flex w-fit items-center gap-2 text-xs leading-snug font-medium select-none">
               {`自定义加密 Header（已存 ${data.customHeaderKeys.length} 项）`}
-            </FieldLabel>
+            </div>
             <div className="flex gap-2">
               <Input
+                aria-label="自定义 Header 名称"
                 onChange={(e) => setHeaderKey(e.target.value)}
                 placeholder="Header 名（如 X-Tenant-Id）"
                 value={headerKey}
               />
               <Input
+                aria-label="自定义 Header 加密值"
                 onChange={(e) => setHeaderVal(e.target.value)}
                 placeholder="加密值"
                 type="password"
@@ -1107,6 +1111,7 @@ export function McpEnhancementsCard({
                   >
                     {key}
                     <button
+                      aria-label={`移除自定义 Header ${key}`}
                       className="text-muted-foreground hover:text-destructive"
                       onClick={() =>
                         saveMutation.mutate({ clearHeaderKeys: [key] })
@@ -1119,7 +1124,7 @@ export function McpEnhancementsCard({
                 ))}
               </div>
             ) : null}
-          </Field>
+          </div>
         </div>
 
         <Field>
@@ -1163,6 +1168,7 @@ export function McpEnhancementsCard({
                   >
                     <span className="truncate font-mono">{toolName}</span>
                     <Switch
+                      aria-label={`启用工具 ${toolName}`}
                       checked={enabled}
                       disabled={saveMutation.isPending}
                       onCheckedChange={(checked) => {

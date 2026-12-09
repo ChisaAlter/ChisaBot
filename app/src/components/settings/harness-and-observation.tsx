@@ -41,6 +41,15 @@ import {
 import { Separator } from "@/components/ui/separator";
 import { Card, ErrorCard, StatTile } from "@/components/ui/skyglass";
 import { Switch } from "@/components/ui/switch";
+import {
+  Table,
+  TableBody,
+  TableCaption,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { toast } from "@/components/ui/toast";
 import {
   clearModelObservation,
@@ -437,37 +446,46 @@ export function HarnessAndObservationPanel() {
               </PageEmpty>
             ) : (
               <div className="overflow-x-auto">
-                <table className="w-full border-collapse text-left text-xs">
-                  <thead>
-                    <tr className="border-b text-muted-foreground">
-                      <th className="py-2 pr-3 font-medium">{"时间"}</th>
-                      <th className="py-2 pr-3 font-medium">{"模型 / 思考"}</th>
-                      <th className="py-2 pr-3 font-medium">{"状态 / 耗时"}</th>
-                      <th className="py-2 pr-3 font-medium">
+                <Table className="w-full border-collapse text-left text-xs">
+                  <TableCaption>{"模型脱敏观测记录"}</TableCaption>
+                  <TableHeader>
+                    <TableRow className="border-b text-muted-foreground">
+                      <TableHead className="py-2 pr-3 font-medium">
+                        {"时间"}
+                      </TableHead>
+                      <TableHead className="py-2 pr-3 font-medium">
+                        {"模型 / 思考"}
+                      </TableHead>
+                      <TableHead className="py-2 pr-3 font-medium">
+                        {"状态 / 耗时"}
+                      </TableHead>
+                      <TableHead className="py-2 pr-3 font-medium">
                         {"工具 / 图片摘要"}
-                      </th>
-                      <th className="py-2 font-medium">{"脱敏摘要"}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
+                      </TableHead>
+                      <TableHead className="py-2 font-medium">
+                        {"脱敏摘要"}
+                      </TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
                     {observationQuery.data.items.map((item) => (
-                      <tr className="border-b last:border-b-0" key={item.id}>
-                        <td className="whitespace-nowrap py-2.5 pr-3 text-muted-foreground tabular-nums">
+                      <TableRow className="border-b last:border-b-0" key={item.id}>
+                        <TableCell className="whitespace-nowrap py-2.5 pr-3 text-muted-foreground tabular-nums">
                           {formatDateTime(item.recordedAt)}
-                        </td>
-                        <td className="py-2.5 pr-3 font-mono">
+                        </TableCell>
+                        <TableCell className="py-2.5 pr-3 font-mono">
                           <div>{item.model}</div>
                           <div className="text-muted-foreground">
                             {`${item.provider}${item.effort ? ` · ${item.effort}` : ""}`}
                           </div>
-                        </td>
-                        <td className="whitespace-nowrap py-2.5 pr-3 tabular-nums">
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap py-2.5 pr-3 tabular-nums">
                           <div>{item.status ?? "ERR"}</div>
                           <div className="text-muted-foreground">
                             {`${item.durationMs} ms`}
                           </div>
-                        </td>
-                        <td className="py-2.5 pr-3">
+                        </TableCell>
+                        <TableCell className="py-2.5 pr-3">
                           {item.tools.length > 0 ? (
                             <div className="font-mono">
                               {item.tools
@@ -496,14 +514,14 @@ export function HarnessAndObservationPanel() {
                           {item.tools.length === 0 && item.images.length === 0
                             ? "—"
                             : null}
-                        </td>
-                        <td className="max-w-xs truncate py-2.5">
+                        </TableCell>
+                        <TableCell className="max-w-xs truncate py-2.5">
                           {item.redactedSummary || "—"}
-                        </td>
-                      </tr>
+                        </TableCell>
+                      </TableRow>
                     ))}
-                  </tbody>
-                </table>
+                  </TableBody>
+                </Table>
               </div>
             )}
           </Card>

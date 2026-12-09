@@ -11,6 +11,15 @@ import { SettingsTabs } from "@/components/settings/settings-primitives";
 import { ContentEnter } from "@/components/ui/motion-primitives";
 import { RefreshButton } from "@/components/ui/refresh-button";
 import { ErrorCard } from "@/components/ui/skyglass";
+import {
+  Table,
+  TableBody,
+  TableCaption,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { useBotNames } from "@/lib/agents/bot-names";
 import {
   auditFailureLabel,
@@ -121,29 +130,34 @@ function AuditPage() {
             className="mt-4 overflow-x-auto rounded-lg border border-border bg-card"
             key={search}
           >
-            <table className="audit-table w-full min-w-[1020px] table-fixed text-left text-sm">
-              <thead className="text-muted-foreground text-xs uppercase">
-                <tr className="border-border border-b">
-                  <th className="w-[104px] whitespace-nowrap px-4 py-2 font-medium">
+            <Table className="audit-table w-full min-w-[1020px] table-fixed text-left text-sm">
+              <TableCaption>{"活动审计日志"}</TableCaption>
+              <TableHeader className="text-muted-foreground text-xs uppercase">
+                <TableRow className="border-border border-b">
+                  <TableHead className="w-[104px] whitespace-nowrap px-4 py-2 font-medium">
                     {"时间"}
-                  </th>
-                  <th className="w-[128px] px-4 py-2 font-medium">{"操作"}</th>
-                  <th className="w-[280px] px-4 py-2 font-medium">{"对象"}</th>
-                  <th className="w-[104px] px-4 py-2 font-medium">
+                  </TableHead>
+                  <TableHead className="w-[128px] px-4 py-2 font-medium">
+                    {"操作"}
+                  </TableHead>
+                  <TableHead className="w-[280px] px-4 py-2 font-medium">
+                    {"对象"}
+                  </TableHead>
+                  <TableHead className="w-[104px] px-4 py-2 font-medium">
                     {"机器人"}
-                  </th>
-                  <th className="w-[92px] whitespace-nowrap px-4 py-2 font-medium">
+                  </TableHead>
+                  <TableHead className="w-[92px] whitespace-nowrap px-4 py-2 font-medium">
                     {"谁发起"}
-                  </th>
-                  <th className="px-4 py-2 font-medium">{"结果"}</th>
-                </tr>
-              </thead>
-              <tbody>
+                  </TableHead>
+                  <TableHead className="px-4 py-2 font-medium">{"结果"}</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
                 {rows.map((event) => (
                   <Row event={event} key={event.id} nameFor={nameFor} />
                 ))}
-              </tbody>
-            </table>
+              </TableBody>
+            </Table>
           </ContentEnter>
         )}
       </PageSection>
@@ -241,11 +255,11 @@ function Row({
   const silence = stalled ? silenceOf(payload) : null;
 
   return (
-    <tr className="border-border border-t align-top">
-      <td className="whitespace-nowrap px-4 py-2 text-muted-foreground">
+    <TableRow className="border-border border-t align-top">
+      <TableCell className="whitespace-nowrap px-4 py-2 text-muted-foreground">
         {new Date(event.createdAt).toLocaleTimeString("zh-CN")}
-      </td>
-      <td className="min-w-[7.5rem] px-4 py-2 font-medium">
+      </TableCell>
+      <TableCell className="min-w-[7.5rem] px-4 py-2 font-medium">
         {/* 电脑工具名中文化（DOG-02）；原始 computer_* 仍在 payload。 */}
         {typeof payload.action === "string" ? (
           computerActionLabel(payload.action)
@@ -253,8 +267,8 @@ function Row({
           // 事件类型显示中文名，原始类型放悬停（CB-056，DESIGN.md §71.6）。
           <span title={event.eventType}>{eventLabel(event.eventType)}</span>
         )}
-      </td>
-      <td className="min-w-[9rem] break-words px-4 py-2">
+      </TableCell>
+      <TableCell className="min-w-[9rem] break-words px-4 py-2">
         {/*
          * A routing row's subject is the coworker it went to, and it is the only thing on the row
          * worth reading. Its target type is `agent`, which is not a named target because everywhere
@@ -315,19 +329,19 @@ function Row({
             {hostOf(payload.page)}
           </div>
         ) : null}
-      </td>
-      <td className="min-w-[6rem] px-4 py-2 text-muted-foreground">
+      </TableCell>
+      <TableCell className="min-w-[6rem] px-4 py-2 text-muted-foreground">
         {typeof payload.bot === "string" ? (
           // Keep the immutable bot id available even when names collide.
           <span title={payload.bot}>{nameFor(payload.bot)}</span>
         ) : (
           "-"
         )}
-      </td>
-      <td className="whitespace-nowrap px-4 py-2">
+      </TableCell>
+      <TableCell className="whitespace-nowrap px-4 py-2">
         <StartedBy event={event} nameFor={nameFor} />
-      </td>
-      <td className="min-w-[9rem] break-words px-4 py-2">
+      </TableCell>
+      <TableCell className="min-w-[9rem] break-words px-4 py-2">
         <span
           className={
             refused
@@ -421,8 +435,8 @@ function Row({
             试运行：只记录，没有拦
           </div>
         ) : null}
-      </td>
-    </tr>
+      </TableCell>
+    </TableRow>
   );
 }
 

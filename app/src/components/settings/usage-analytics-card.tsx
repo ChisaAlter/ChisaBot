@@ -18,6 +18,15 @@ import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { ContentEnter } from "@/components/ui/motion-primitives";
 import { Card, ErrorCard, StatTile } from "@/components/ui/skyglass";
+import {
+  Table,
+  TableBody,
+  TableCaption,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { toast } from "@/components/ui/toast";
 import {
   downloadUsageCsv,
@@ -347,36 +356,43 @@ export function UsageAnalyticsCard({
                   }
                 </PageEmpty>
               ) : (
-                <table className="w-full text-xs tabular-nums">
-                  <thead>
-                    <tr className="border-b text-muted-foreground">
-                      <th className="py-1.5 text-left font-medium">
+                <Table className="w-full text-xs tabular-nums">
+                  <TableCaption>{"按维度统计的模型用量明细"}</TableCaption>
+                  <TableHeader>
+                    <TableRow className="border-b text-muted-foreground">
+                      <TableHead className="py-1.5 text-left font-medium">
                         {DIMENSION_HEADERS[dimension]}
-                      </th>
-                      <th className="py-1.5 text-right font-medium">{"调用"}</th>
-                      <th className="py-1.5 text-right font-medium">{"失败"}</th>
-                      <th className="py-1.5 text-right font-medium">{"Token"}</th>
-                      <th className="py-1.5 text-right font-medium">
+                      </TableHead>
+                      <TableHead className="py-1.5 text-right font-medium">
+                        {"调用"}
+                      </TableHead>
+                      <TableHead className="py-1.5 text-right font-medium">
+                        {"失败"}
+                      </TableHead>
+                      <TableHead className="py-1.5 text-right font-medium">
+                        {"Token"}
+                      </TableHead>
+                      <TableHead className="py-1.5 text-right font-medium">
                         {"成本估算"}
-                      </th>
-                      <th className="py-1.5 text-right font-medium">
+                      </TableHead>
+                      <TableHead className="py-1.5 text-right font-medium">
                         {"均耗时"}
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
+                      </TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
                     {buckets.slice(0, 20).map((bucket) => (
-                      <tr
+                      <TableRow
                         className="border-b border-border/40"
                         key={bucket.key}
                       >
-                        <td className="max-w-48 truncate py-1.5 pr-2">
+                        <TableCell className="max-w-48 truncate py-1.5 pr-2">
                           {bucket.key}
-                        </td>
-                        <td className="py-1.5 text-right">
+                        </TableCell>
+                        <TableCell className="py-1.5 text-right">
                           {formatNumber(bucket.requests)}
-                        </td>
-                        <td className="py-1.5 text-right">
+                        </TableCell>
+                        <TableCell className="py-1.5 text-right">
                           {bucket.errors > 0 ? (
                             <span className="text-destructive">
                               {formatNumber(bucket.errors)}
@@ -384,22 +400,22 @@ export function UsageAnalyticsCard({
                           ) : (
                             "0"
                           )}
-                        </td>
-                        <td className="py-1.5 text-right">
+                        </TableCell>
+                        <TableCell className="py-1.5 text-right">
                           {formatNumber(
                             bucket.inputTokens + bucket.outputTokens,
                           )}
-                        </td>
-                        <td className="py-1.5 text-right">
+                        </TableCell>
+                        <TableCell className="py-1.5 text-right">
                           {formatCost(bucket.costUsd)}
-                        </td>
-                        <td className="py-1.5 text-right">
+                        </TableCell>
+                        <TableCell className="py-1.5 text-right">
                           {formatMs(bucket.avgDurationMs)}
-                        </td>
-                      </tr>
+                        </TableCell>
+                      </TableRow>
                     ))}
-                  </tbody>
-                </table>
+                  </TableBody>
+                </Table>
               )}
             </Card>
           </ContentEnter>
@@ -481,37 +497,48 @@ export function UsageAnalyticsCard({
                   title="加载更多明细失败"
                 />
               ) : null}
-              <table className="w-full text-xs tabular-nums">
-                <thead>
-                  <tr className="border-b text-muted-foreground">
-                    <th className="py-1.5 text-left font-medium">{"时间"}</th>
-                    <th className="py-1.5 text-left font-medium">
+              <Table className="w-full text-xs tabular-nums">
+                <TableCaption>{"模型调用用量事件明细"}</TableCaption>
+                <TableHeader>
+                  <TableRow className="border-b text-muted-foreground">
+                    <TableHead className="py-1.5 text-left font-medium">
+                      {"时间"}
+                    </TableHead>
+                    <TableHead className="py-1.5 text-left font-medium">
                       {"场景/用途"}
-                    </th>
-                    <th className="py-1.5 text-left font-medium">{"模型"}</th>
-                    <th className="py-1.5 text-right font-medium">{"Token"}</th>
-                    <th className="py-1.5 text-right font-medium">{"耗时"}</th>
-                    <th className="py-1.5 text-left font-medium">{"状态"}</th>
-                  </tr>
-                </thead>
-                <tbody>
+                    </TableHead>
+                    <TableHead className="py-1.5 text-left font-medium">
+                      {"模型"}
+                    </TableHead>
+                    <TableHead className="py-1.5 text-right font-medium">
+                      {"Token"}
+                    </TableHead>
+                    <TableHead className="py-1.5 text-right font-medium">
+                      {"耗时"}
+                    </TableHead>
+                    <TableHead className="py-1.5 text-left font-medium">
+                      {"状态"}
+                    </TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
                   {detailEvents.map((event) => (
-                    <tr className="border-b border-border/40" key={event.id}>
-                      <td className="py-1.5 pr-2 whitespace-nowrap">
+                    <TableRow className="border-b border-border/40" key={event.id}>
+                      <TableCell className="py-1.5 pr-2 whitespace-nowrap">
                         {formatTime(event.createdAt)}
-                      </td>
-                      <td className="py-1.5 pr-2">
+                      </TableCell>
+                      <TableCell className="py-1.5 pr-2">
                         {event.scenario || event.kind}
                         {event.agentId ? ` · ${event.agentId}` : ""}
-                      </td>
-                      <td className="py-1.5 pr-2">{event.modelId}</td>
-                      <td className="py-1.5 pr-2 text-right">
+                      </TableCell>
+                      <TableCell className="py-1.5 pr-2">{event.modelId}</TableCell>
+                      <TableCell className="py-1.5 pr-2 text-right">
                         {formatNumber(event.inputTokens + event.outputTokens)}
-                      </td>
-                      <td className="py-1.5 pr-2 text-right">
+                      </TableCell>
+                      <TableCell className="py-1.5 pr-2 text-right">
                         {formatMs(event.durationMs)}
-                      </td>
-                      <td className="py-1.5">
+                      </TableCell>
+                      <TableCell className="py-1.5">
                         {event.status === "error" ? (
                           <StatusPill tone="danger">
                             {event.errorKind || "失败"}
@@ -519,11 +546,11 @@ export function UsageAnalyticsCard({
                         ) : (
                           <StatusPill tone="ok">{"成功"}</StatusPill>
                         )}
-                      </td>
-                    </tr>
+                      </TableCell>
+                    </TableRow>
                   ))}
-                </tbody>
-              </table>
+                </TableBody>
+              </Table>
             </div>
           )}
         </div>

@@ -392,10 +392,19 @@ export function WorkflowEditor({ value, onChange, readOnly }: { value: WorkflowD
                 <Field label="默认值">
                   <Input disabled={readOnly} onChange={(e) => setInput(index, { default: e.target.value === "" ? undefined : input.type === "number" ? Number(e.target.value) : e.target.value })} value={input.default === undefined ? "" : String(input.default)} />
                 </Field>
-                <div className="wf-field is-inline wf-field-switch">
+                <label
+                  className="wf-field is-inline wf-field-switch"
+                  htmlFor={`wf-input-required-${index}`}
+                >
                   <span className="wf-label">{"必填"}</span>
-                  <Switch checked={!!input.required} disabled={readOnly} onCheckedChange={(v) => setInput(index, { required: Boolean(v) || undefined })} />
-                </div>
+                  <Switch
+                    aria-label="必填"
+                    checked={!!input.required}
+                    disabled={readOnly}
+                    id={`wf-input-required-${index}`}
+                    onCheckedChange={(v) => setInput(index, { required: Boolean(v) || undefined })}
+                  />
+                </label>
                 {input.type === "select" ? (
                   <Field className="wf-span-3" hint="用逗号或顿号分隔" label="选项">
                     <Input disabled={readOnly} onChange={(e) => setInput(index, { options: e.target.value.split(/[,，、]/).map((s) => s.trim()).filter(Boolean) })} value={(input.options ?? []).join("，")} />
@@ -641,22 +650,45 @@ function StepEditor({
         </div>
       </div>
       <div className="wf-grid-3">
-        <div className="wf-field is-inline wf-field-switch">
+        <label
+          className="wf-field is-inline wf-field-switch"
+          htmlFor={`wf-step-approval-${step.id}-${index}`}
+        >
           <span className="wf-label">{"开始前需要人工批准"}</span>
-          <Switch checked={!!step.approval} disabled={readOnly} onCheckedChange={(v) => onChange({ approval: Boolean(v) || undefined })} />
-        </div>
-        <div className="wf-field is-inline wf-field-switch">
+          <Switch
+            aria-label="开始前需要人工批准"
+            checked={!!step.approval}
+            disabled={readOnly}
+            id={`wf-step-approval-${step.id}-${index}`}
+            onCheckedChange={(v) => onChange({ approval: Boolean(v) || undefined })}
+          />
+        </label>
+        <label
+          className="wf-field is-inline wf-field-switch"
+          htmlFor={`wf-step-gate-${step.id}-${index}`}
+        >
           <span className="wf-label">{"结构化验收门禁"}</span>
           <Switch
+            aria-label="结构化验收门禁"
             checked={!!step.gate?.enabled}
             disabled={readOnly}
+            id={`wf-step-gate-${step.id}-${index}`}
             onCheckedChange={(v) => onChange({ gate: v ? { enabled: true, maxLoops: step.gate?.maxLoops ?? 2 } : undefined })}
           />
-        </div>
-        <div className="wf-field is-inline wf-field-switch">
+        </label>
+        <label
+          className="wf-field is-inline wf-field-switch"
+          htmlFor={`wf-step-panel-${step.id}-${index}`}
+        >
           <span className="wf-label">{"可以保存面板"}</span>
-          <Switch checked={!!step.panel} disabled={readOnly} onCheckedChange={(v) => onChange({ panel: Boolean(v) || undefined })} />
-        </div>
+          <Switch
+            aria-label="可以保存面板"
+            checked={!!step.panel}
+            disabled={readOnly}
+            id={`wf-step-panel-${step.id}-${index}`}
+            onCheckedChange={(v) => onChange({ panel: Boolean(v) || undefined })}
+          />
+        </label>
       </div>
       <div className="wf-grid-3">
         <Field label="这一步的输出格式">
