@@ -121,8 +121,9 @@ export function CrashRecoveryCard({
   const [exportState, setExportState] = useState<
     "idle" | "exporting" | "exported" | "failed"
   >("idle");
-  const copyTimerRef = useRef<number | null>(null);
-  const exportTimerRef = useRef<number | null>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const exportTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mountedRef = useRef(true);
 
   const summary = useMemo(
     () =>
@@ -148,12 +149,16 @@ export function CrashRecoveryCard({
   }, [error, scope, routePath, componentStack, channelId, skipRecord]);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       if (copyTimerRef.current !== null) {
-        window.clearTimeout(copyTimerRef.current);
+        clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
       }
       if (exportTimerRef.current !== null) {
-        window.clearTimeout(exportTimerRef.current);
+        clearTimeout(exportTimerRef.current);
+        exportTimerRef.current = null;
       }
     };
   }, []);
@@ -161,11 +166,13 @@ export function CrashRecoveryCard({
   async function handleCopy() {
     const text = formatCrashClipboardText(summary, { scope, channelId });
     const ok = await copyTextToClipboard(text);
+    if (!mountedRef.current) return;
     setCopyState(ok ? "copied" : "failed");
     if (copyTimerRef.current !== null) {
-      window.clearTimeout(copyTimerRef.current);
+      clearTimeout(copyTimerRef.current);
     }
-    copyTimerRef.current = window.setTimeout(() => {
+    copyTimerRef.current = setTimeout(() => {
+      if (!mountedRef.current) return;
       setCopyState("idle");
       copyTimerRef.current = null;
     }, 1800);
@@ -176,14 +183,17 @@ export function CrashRecoveryCard({
     setExportState("exporting");
     try {
       await exportDiagnosticsBundle();
+      if (!mountedRef.current) return;
       setExportState("exported");
     } catch {
+      if (!mountedRef.current) return;
       setExportState("failed");
     }
     if (exportTimerRef.current !== null) {
-      window.clearTimeout(exportTimerRef.current);
+      clearTimeout(exportTimerRef.current);
     }
-    exportTimerRef.current = window.setTimeout(() => {
+    exportTimerRef.current = setTimeout(() => {
+      if (!mountedRef.current) return;
       setExportState("idle");
       exportTimerRef.current = null;
     }, 2000);

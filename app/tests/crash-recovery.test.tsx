@@ -10,6 +10,7 @@ import {
 } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -36,8 +37,11 @@ let StartupFailure: typeof import("@/components/startup-status").StartupFailure;
 const originalConsoleError = console.error;
 
 beforeAll(async () => {
-  if (typeof globalThis.document === "undefined") {
-    GlobalRegistrator.register();
+  if (
+    typeof window === "undefined" ||
+    typeof globalThis.getComputedStyle !== "function"
+  ) {
+    GlobalRegistrator.register({ url: "http://localhost/" });
     registeredHere = true;
   }
   const crashMod = await import("@/components/crash-recovery-card");
@@ -50,10 +54,12 @@ beforeAll(async () => {
   StartupFailure = startupMod.StartupFailure;
 });
 
-afterAll(() => {
+afterAll(async () => {
   console.error = originalConsoleError;
+  await act(async () => {});
   if (registeredHere) {
-    GlobalRegistrator.unregister();
+    await GlobalRegistrator.unregister();
+    registeredHere = false;
   }
 });
 
@@ -64,8 +70,9 @@ beforeEach(() => {
   console.error = () => {};
 });
 
-afterEach(() => {
+afterEach(async () => {
   cleanup();
+  await act(async () => {});
   console.error = originalConsoleError;
 });
 
@@ -239,6 +246,9 @@ describe("CrashRecoveryCard interactions & diagnostics recording", () => {
       fireEvent.click(view.getByTestId("crash-export-btn"));
       await waitFor(() => {
         expect(exportedBlobs.length).toBe(1);
+        expect(view.getByTestId("crash-export-btn").textContent).toContain(
+          "已导出",
+        );
       });
       const jsonText = await exportedBlobs[0].text();
       expect(jsonText).not.toContain("supersecret123");
