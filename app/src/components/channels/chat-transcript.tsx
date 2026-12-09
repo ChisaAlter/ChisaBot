@@ -77,6 +77,7 @@ import {
 } from "@/components/rich-previews/rich-previews";
 import { useAsyncAction } from "@/components/ui/async-action";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
+import { writeClipboard } from "@/components/ui/copy-button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import {
   MessageContent,
@@ -93,12 +94,14 @@ import {
 } from "@/components/ui/message-scroller";
 import { SmoothCollapse } from "@/components/ui/motion-primitives";
 import { Skeleton } from "@/components/ui/skeleton";
+import { toast } from "@/components/ui/toast";
 import {
   useElementEvent,
   useExternalConnection,
   useImageLoadState,
   useWindowEvent,
 } from "@/hooks";
+import { useHotkey } from "@/lib/hotkeys/use-hotkey";
 import { approvalInboxOptions } from "@/lib/approvals";
 import { speechStatusQueryOptions } from "@/lib/audio/speech";
 import {
@@ -4074,6 +4077,53 @@ function ChatTranscriptImpl({
               : "正在生成回复"));
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
+  useHotkey(
+    "copy-last-reply",
+    () => {
+      const viewport = viewportRef.current;
+      if (!viewport?.isConnected || viewport.closest("[inert],[hidden]")) {
+        return false;
+      }
+      let latestText: string | undefined;
+      for (let i = items.length - 1; i >= 0; i--) {
+        const item = items[i];
+        if (!item) continue;
+        const turnText = compact.turnCopyText.get(item.id);
+        if (turnText && turnText.trim().length > 0) {
+          latestText = turnText;
+          break;
+        }
+        if (
+          item.kind === "text" &&
+          item.role === "assistant" &&
+          item.text.trim().length > 0
+        ) {
+          latestText = item.text;
+          break;
+        }
+      }
+      if (!latestText) {
+        toast.info("当前对话暂无可复制的回复");
+        return;
+      }
+      void writeClipboard(latestText).then(
+        () => {
+          toast.success("已复制最新回复");
+        },
+        () => {
+          toast.error("复制失败，请手动选择文本复制。");
+        },
+      );
+    },
+    {
+      enabled: () => {
+        const viewport = viewportRef.current;
+        return Boolean(
+          viewport?.isConnected && !viewport.closest("[inert],[hidden]"),
+        );
+      },
+    },
+  );
   const newestUserMessageId = useMemo(
     () =>
       items.findLast(

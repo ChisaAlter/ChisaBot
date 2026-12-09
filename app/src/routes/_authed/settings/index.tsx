@@ -4,7 +4,6 @@ import {
   redirect,
   useRouterState,
 } from "@tanstack/react-router";
-import React from "react";
 import {
   PageRows,
   PageSection,
@@ -13,16 +12,12 @@ import {
 import { AppearancePreferences } from "@/components/settings/appearance-preferences";
 import { PrivacyMaskPreference } from "@/components/settings/privacy-mask-preference";
 import {
-  SettingsDialog,
   SettingsRow,
 } from "@/components/settings/settings-primitives";
 import { ShowThinkingPreference } from "@/components/settings/show-thinking-preference";
 import { StandingInstructions } from "@/components/settings/standing-instructions";
-import { Button } from "@/components/ui/button";
-import { Separator } from "@/components/ui/separator";
-import { formatHotkey, HOTKEYS, SHELL_HOTKEYS } from "@/lib/hotkeys/hotkeys";
-
-const ALL_HOTKEYS = [...HOTKEYS, ...SHELL_HOTKEYS];
+import { ALL_HOTKEYS, useHotkeyOverrides } from "@/lib/hotkeys/hotkeys";
+import { openShortcutsDialog } from "@/lib/hotkeys/use-hotkey";
 
 export const Route = createFileRoute("/_authed/settings/")({
   beforeLoad: ({ location }) => {
@@ -42,10 +37,15 @@ export const Route = createFileRoute("/_authed/settings/")({
 });
 
 function RouteComponent() {
-  const [keysOpen, setKeysOpen] = React.useState(false);
   const hash = useRouterState({ select: (state) => state.location.hash });
   const opticsTargeted =
     decodeURIComponent(hash.replace(/^#/, "")) === "find=general.optics";
+  const overrides = useHotkeyOverrides();
+  const customizedCount = Object.keys(overrides).length;
+  const hotkeysDescription =
+    customizedCount > 0
+      ? `共 ${ALL_HOTKEYS.length} 个，已自定义 ${customizedCount} 个，支持自定义修改。`
+      : `共 ${ALL_HOTKEYS.length} 个，支持自定义修改。`;
 
   return (
     <PageShell
@@ -63,62 +63,19 @@ function RouteComponent() {
         </PageRows>
       </PageSection>
       <StandingInstructions />
-      {/* 快捷键只读、不可改，收进一行，点开看全部（2026-10-12 精简）。 */}
       <PageSection description={"在 ChisaBot 任意位置可用。"} title={"快捷键"}>
         <PageRows>
           <SettingsRow
-            description={`共 ${ALL_HOTKEYS.length} 个，不可修改。`}
+            description={hotkeysDescription}
             icon={IconKeyboard}
             kind="action"
-            onClick={() => setKeysOpen(true)}
+            onClick={openShortcutsDialog}
             settingItem="general.hotkeys"
             title="键盘快捷键"
-            value="查看"
+            value="查看与自定义"
           />
         </PageRows>
       </PageSection>
-      <SettingsDialog
-        className="sm:max-w-lg"
-        description="在 ChisaBot 任意位置可用，不支持自定义修改。"
-        footer={
-          <Button
-            onClick={() => setKeysOpen(false)}
-            type="button"
-            variant="outline"
-          >
-            {"关闭"}
-          </Button>
-        }
-        onOpenChange={setKeysOpen}
-        open={keysOpen}
-        title="键盘快捷键"
-      >
-        <div>
-          {ALL_HOTKEYS.map((hotkey, index) => (
-            <React.Fragment key={hotkey.id}>
-              <div className="flex items-center gap-3 py-2.5">
-                <div className="min-w-0 flex-1">
-                  <div className="text-sm">{hotkey.label}</div>
-                  <div className="text-muted-foreground text-xs">
-                    {hotkey.description}
-                  </div>
-                </div>
-                <span className="flex shrink-0 gap-1">
-                  {formatHotkey(hotkey.combo).map((part) => (
-                    <kbd
-                      className="rounded-md border bg-muted px-1.5 py-0.5 font-sans text-muted-foreground text-xs"
-                      key={part}
-                    >
-                      {part}
-                    </kbd>
-                  ))}
-                </span>
-              </div>
-              {index !== ALL_HOTKEYS.length - 1 && <Separator />}
-            </React.Fragment>
-          ))}
-        </div>
-      </SettingsDialog>
     </PageShell>
   );
 }

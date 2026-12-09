@@ -1,6 +1,11 @@
+import { useSyncExternalStore } from "react";
 import { useWindowEvent } from "@/hooks";
 import type { HotkeyId } from "./hotkeys";
-import { getHotkey, matchesHotkey } from "./hotkeys";
+import {
+  getEffectiveHotkey,
+  isHotkeyCaptureActive,
+  matchesHotkey,
+} from "./hotkeys";
 
 /**
  * Whether the keystroke belongs to whatever the person is typing into.
@@ -10,7 +15,7 @@ import { getHotkey, matchesHotkey } from "./hotkeys";
  * writing in, so anything editable — inputs, textareas, contenteditable transcripts — swallows
  * the event as far as un-modified hotkeys are concerned.
  */
-function isEditable(target: EventTarget | null): boolean {
+export function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) {
     return false;
   }
@@ -22,23 +27,117 @@ function isEditable(target: EventTarget | null): boolean {
   );
 }
 
+export type UseHotkeyOptions = {
+  /**
+   * Optional activation guard evaluated before invoking `handler` or calling `event.preventDefault()`.
+   * Returning `false` prevents swallowing native shortcuts when a KeepAlive subtree is `[inert]` or `[hidden]`.
+   */
+  enabled?: boolean | (() => boolean);
+};
+
 /**
- * Runs `handler` when the registered combo for `id` is pressed anywhere on the page.
- *
- * The combo itself lives in the registry, not at the call site, so the settings page and the
- * listener can never disagree about what the key is. The handler rides in a ref: it closes over
- * render-time state, and re-binding a window listener on every render is churn the ref avoids.
+ * Runs `handler` when the effective (default or user-customized) combo for `id` is pressed
+ * anywhere on the page. Pauses automatically while a user is recording a new shortcut binding.
+ * Neither calls `handler` nor calls `event.preventDefault()` when `options.enabled` evaluates false
+ * or when `handler()` explicitly returns `false`.
  */
-export function useHotkey(id: HotkeyId, handler: () => void) {
+export function useHotkey(
+  id: HotkeyId,
+  handler: (() => void) | (() => boolean | undefined),
+  options?: UseHotkeyOptions,
+) {
   useWindowEvent("keydown", (event) => {
-    const { combo } = getHotkey(id);
+    if (isHotkeyCaptureActive() || event.isComposing || event.keyCode === 229) {
+      return;
+    }
+    const combo = getEffectiveHotkey(id);
     if (!matchesHotkey(event, combo)) {
       return;
     }
-    if (!combo.mod && !combo.alt && isEditable(event.target)) {
+    if (
+      !combo.mod &&
+      !combo.alt &&
+      combo.key.toLowerCase() !== "escape" &&
+      isEditableTarget(event.target)
+    ) {
+      return;
+    }
+    const isEnabled =
+      options?.enabled === undefined
+        ? true
+        : typeof options.enabled === "function"
+          ? options.enabled()
+          : options.enabled;
+    if (!isEnabled) {
+      return;
+    }
+    if (handler() === false) {
       return;
     }
     event.preventDefault();
-    handler();
   });
+}
+
+// ---------------------------------------------------------------------------
+// Global shortcuts cheatsheet dialog open state (follows create-bot.ts pattern)
+// ---------------------------------------------------------------------------
+
+let shortcutsOpen = false;
+const dialogListeners = new Set<() => void>();
+
+function emitDialog() {
+  for (const listener of dialogListeners) listener();
+}
+
+export function openShortcutsDialog(): void {
+  if (shortcutsOpen) return;
+  shortcutsOpen = true;
+  emitDialog();
+}
+
+export function closeShortcutsDialog(): void {
+  if (!shortcutsOpen) return;
+  shortcutsOpen = false;
+  emitDialog();
+}
+
+export function toggleShortcutsDialog(): void {
+  shortcutsOpen = !shortcutsOpen;
+  emitDialog();
+}
+
+export function setShortcutsDialogOpen(next: boolean): void {
+  if (shortcutsOpen === next) return;
+  shortcutsOpen = next;
+  emitDialog();
+}
+
+export function useShortcutsDialogOpen(): boolean {
+  return useSyncExternalStore(
+    (listener) => {
+      dialogListeners.add(listener);
+      return () => dialogListeners.delete(listener);
+    },
+    () => shortcutsOpen,
+    () => false,
+  );
+}
+
+/**
+ * Whether a keydown event should open the cheatsheet via the bare `?` trigger.
+ * Exported for unit testing.
+ */
+export function shouldOpenCheatsheetOnQuestionMark(
+  event: KeyboardEvent,
+): boolean {
+  if (isHotkeyCaptureActive() || event.isComposing || event.keyCode === 229) {
+    return false;
+  }
+  if (event.ctrlKey || event.metaKey || event.altKey) {
+    return false;
+  }
+  if (event.key !== "?") {
+    return false;
+  }
+  return !isEditableTarget(event.target);
 }
