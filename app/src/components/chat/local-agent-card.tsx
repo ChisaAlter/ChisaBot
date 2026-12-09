@@ -32,8 +32,9 @@ import {
 } from "@/components/chat/turn-timeline";
 import { useAsyncAction } from "@/components/ui/async-action";
 import { Button } from "@/components/ui/button";
+import { InlineRecoveryBanner } from "@/components/ui/inline-recovery-banner";
 import { SmoothCollapse } from "@/components/ui/motion-primitives";
-import { useTimeout } from "@/hooks";
+import { useBoundedLookup } from "@/hooks";
 import { useConversationScope } from "@/lib/chat/conversation-scope";
 import { formatElapsed } from "@/lib/conversations/workers";
 import {
@@ -74,38 +75,61 @@ export function LocalAgentCard({
   const chat = useConversationScope();
   const threadId = chat?.threadId;
   const tasks = useThreadLocalTasks(threadId);
-  const task = taskId
-    ? tasks.data?.find((item) => item.id === taskId)
-    : undefined;
-  useTimeout(
-    () => {
-      void tasks.refetch();
-    },
-    taskId && tasks.data && !task ? 400 : null,
-    `${taskId ?? ""}:${tasks.dataUpdatedAt}:${tasks.errorUpdatedAt}:${tasks.fetchStatus}`,
-  );
-  if (!task) {
+  const lookup = useBoundedLookup({
+    id: taskId,
+    items: tasks.data,
+    query: tasks,
+    enabled: Boolean(threadId),
+  });
+
+  if (lookup.status === "found") {
+    return <LocalAgentCardBody task={lookup.item} threadId={threadId ?? null} />;
+  }
+
+  if (lookup.status === "error" || lookup.status === "not-found") {
+    const isError = lookup.status === "error";
+    const errorMessage =
+      isError && lookup.error instanceof Error && lookup.error.message
+        ? lookup.error.message
+        : isError
+          ? "未能加载任务状态，请检查连接后重试"
+          : "未找到该任务记录，可能已清理或尚未同步";
     return (
-      <div
-        className="worker-card la-card tl-inset-node is-pending"
-        data-status="pending"
-        data-surface="inset"
-        data-testid="local-agent-card"
-      >
-        <div className="flex items-center gap-2 text-xs text-[var(--ink-2)]">
-          <IconLoader2
-            aria-hidden="true"
-            className="size-3.5 shrink-0 animate-spin text-[var(--accent)]"
-          />
-          <span className="truncate font-medium text-[var(--ink-1)]">
-            {pendingTitle || "子代理任务"}
-          </span>
-          <span className="tl-branch-badge shrink-0">{"正在交给子代理…"}</span>
-        </div>
-      </div>
+      <InlineRecoveryBanner
+        className="worker-card la-card"
+        dataStatus={lookup.status}
+        message={errorMessage}
+        onRetry={lookup.retry}
+        retryAriaLabel="重试加载子代理任务"
+        retryLabel="重试"
+        retrying={tasks.isFetching}
+        role={isError ? "alert" : "status"}
+        testId="local-agent-card"
+        title={pendingTitle || "子代理任务"}
+        tone="neutral"
+      />
     );
   }
-  return <LocalAgentCardBody task={task} threadId={threadId ?? null} />;
+
+  return (
+    <div
+      className="worker-card la-card tl-inset-node is-pending"
+      data-status="pending"
+      data-surface="inset"
+      data-testid="local-agent-card"
+    >
+      <div className="flex items-center gap-2 text-xs text-[var(--ink-2)]">
+        <IconLoader2
+          aria-hidden="true"
+          className="size-3.5 shrink-0 animate-spin text-[var(--accent)]"
+        />
+        <span className="truncate font-medium text-[var(--ink-1)]">
+          {pendingTitle || "子代理任务"}
+        </span>
+        <span className="tl-branch-badge shrink-0">{"正在交给子代理…"}</span>
+      </div>
+    </div>
+  );
 }
 
 function OutputLines({ lines }: { lines: LocalAgentLine[] }) {
@@ -863,14 +887,40 @@ function LocalAgentCardBody({
                 </button>
                 {outputOpen && task.lineCount > task.lines.length ? (
                   <button
+                    aria-busy={fullLog && full.isPending ? true : undefined}
                     className="tl-inline-btn"
+                    data-testid="local-agent-full-log-toggle"
                     onClick={() => setFullLog((value) => !value)}
                     type="button"
                   >
-                    {fullLog ? "只看最近" : "查看全部"}
+                    {fullLog && full.isPending ? (
+                      <>
+                        <IconLoader2
+                          aria-hidden="true"
+                          className="size-3.5 shrink-0 animate-spin"
+                        />
+                        {"正在加载全部…"}
+                      </>
+                    ) : fullLog ? (
+                      "只看最近"
+                    ) : (
+                      "查看全部"
+                    )}
                   </button>
                 ) : null}
               </div>
+              {outputOpen && fullLog && full.isError ? (
+                <InlineRecoveryBanner
+                  message="完整日志加载失败，当前仍显示最近输出"
+                  onRetry={() => void full.refetch()}
+                  retryAriaLabel="重试加载完整日志"
+                  retrying={full.isFetching}
+                  retryLabel="重试加载"
+                  role="alert"
+                  testId="local-agent-full-log-error"
+                  tone="danger"
+                />
+              ) : null}
               {outputOpen ? <OutputLines lines={lines} /> : null}
             </div>
 

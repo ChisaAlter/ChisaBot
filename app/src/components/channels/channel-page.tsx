@@ -14,6 +14,7 @@ import { BotPausedBanner } from "@/components/bot-profile/pause-banner";
 import { ChannelChat } from "@/components/channels/channel-chat";
 import { LazyExportShareDialog } from "@/components/channels/export-share-dialog-lazy";
 import { MessageFind } from "@/components/channels/message-find";
+import type { PendingSideQuestion } from "@/components/channels/side-chat-drawer";
 import { DetailPanel } from "@/components/layout/detail-panel";
 import { Button } from "@/components/ui/button";
 import { lazyPart } from "@/components/ui/lazy-part";
@@ -39,7 +40,6 @@ import {
 import { setThreadUi, threadUi } from "@/lib/chat/ui-memory";
 import { useBotComputerTab } from "@/lib/chat/use-bot-computer";
 import { useComputerAutoWatch } from "@/lib/computers/auto-watch";
-import { createSideThreadMutationOptions } from "@/lib/conversations/side-threads";
 import { useMarkBotHidden } from "@/lib/kept-visible";
 import { restampOverlayMarker } from "@/lib/overlay-back";
 
@@ -183,20 +183,12 @@ export const ChannelPage = memo(function ChannelPage({
   const hasChannelMessages = Boolean(channel.data?.lastMessageAt);
   const openThread = useOpenThread();
   const [mainBusy, setMainBusy] = useState(false);
-  const [sideThreadFocusId, setSideThreadFocusId] = useState<string | null>(
-    null,
-  );
-  const createSideThread = useMutation(
-    createSideThreadMutationOptions(queryClient),
-  );
-  const sideHelperRef = useRef({
-    parentThreadId: channel.data?.threadId,
-    mutateAsync: createSideThread.mutateAsync,
-  });
-  sideHelperRef.current = {
-    parentThreadId: channel.data?.threadId,
-    mutateAsync: createSideThread.mutateAsync,
-  };
+  const [pendingSideQuestion, setPendingSideQuestion] =
+    useState<PendingSideQuestion | null>(null);
+  const sideQuestionSeqRef = useRef(0);
+  const clearPendingSideQuestion = useCallback(() => {
+    setPendingSideQuestion(null);
+  }, []);
   const setSideOpen = useCallback(
     (open: boolean) => {
       if (!visibleRef.current) return;
@@ -208,17 +200,15 @@ export const ChannelPage = memo(function ChannelPage({
   );
   const handleOpenSideChat = useCallback(
     (initialQuestion?: string) => {
+      const trimmed = initialQuestion?.trim();
+      if (trimmed) {
+        sideQuestionSeqRef.current += 1;
+        setPendingSideQuestion({
+          id: sideQuestionSeqRef.current,
+          text: trimmed,
+        });
+      }
       setSideOpen(true);
-      const { parentThreadId, mutateAsync } = sideHelperRef.current;
-      if (!initialQuestion || !parentThreadId) return;
-      void mutateAsync({
-        parentThreadId,
-        question: initialQuestion,
-      })
-        .then((created) => {
-          setSideThreadFocusId(created.id);
-        })
-        .catch(() => {});
     },
     [setSideOpen],
   );
@@ -334,11 +324,12 @@ export const ChannelPage = memo(function ChannelPage({
       </DetailPanel>
       {sideEverOpened && !isGroupChannel && channel.data?.threadId ? (
         <LazySideChatDrawer
-          initialSideThreadId={sideThreadFocusId}
           isMainRunning={mainBusy}
+          onInitialQuestionConsumed={clearPendingSideQuestion}
           onOpenChange={setSideOpen}
           open={visible && isSideOpen}
           parentThreadId={channel.data.threadId}
+          pendingInitialQuestion={pendingSideQuestion}
         />
       ) : null}
     </div>

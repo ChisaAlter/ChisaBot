@@ -33,4 +33,13 @@ export {
   useInterval,
   useTimeout,
 } from "./use-timers";
+export {
+  type BoundedLookupQueryLike,
+  type BoundedLookupResult,
+  type BoundedLookupStatus,
+  DEFAULT_LOOKUP_RETRY_DELAY_MS,
+  DEFAULT_MAX_LOOKUP_RETRIES,
+  type UseBoundedLookupOptions,
+  useBoundedLookup,
+} from "./use-bounded-lookup";
 export { useDeferWhileResizing } from "./use-defer-while-resizing";

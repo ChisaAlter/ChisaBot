@@ -12,7 +12,9 @@ import {
   type FormEvent,
   type KeyboardEvent,
   useCallback,
+  useEffect,
   useId,
+  useRef,
   useState,
 } from "react";
 import { BotBubbles } from "@/components/chat/bot-bubbles";
@@ -22,6 +24,7 @@ import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Button } from "@/components/ui/button";
 import { confirmDialog } from "@/components/ui/confirm";
 import { writeClipboard } from "@/components/ui/copy-button";
+import { InlineRecoveryBanner } from "@/components/ui/inline-recovery-banner";
 import {
   Message,
   MessageContent,
@@ -56,6 +59,11 @@ import {
   NOOP_INTERACTION_OBSERVATION_SINK,
 } from "../../../../shared/interaction-protocol";
 
+export type PendingSideQuestion = {
+  id: number;
+  text: string;
+};
+
 export type SideChatDrawerProps = {
   parentThreadId: string;
   anchorMessageId?: string | null;
@@ -63,6 +71,8 @@ export type SideChatDrawerProps = {
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   initialSideThreadId?: string | null;
+  pendingInitialQuestion?: PendingSideQuestion | string | null;
+  onInitialQuestionConsumed?: () => void;
   onSteerSent?: (result: LiveSteerResult, text: string) => void;
   className?: string;
 };
@@ -106,6 +116,8 @@ export function SideChatDrawer({
   open,
   onOpenChange,
   initialSideThreadId = null,
+  pendingInitialQuestion = null,
+  onInitialQuestionConsumed,
   onSteerSent,
   className,
 }: SideChatDrawerProps) {
@@ -144,10 +156,6 @@ export function SideChatDrawer({
   }
 
   const isOpen = open ?? uncontrolledOpen;
-  const handleOpenChange = (next: boolean) => {
-    if (open === undefined) setUncontrolledOpen(next);
-    onOpenChange?.(next);
-  };
 
   const listQuery = useQuery({
     ...sideThreadListQueryOptions(parentThreadId),
@@ -180,6 +188,85 @@ export function SideChatDrawer({
     deleteSideThreadMutationOptions(queryClient),
   );
   const steerMutation = useMutation(sendLiveSteerMutationOptions());
+
+  const createReset = createMutation.reset;
+  const askReset = askMutation.reset;
+  const resetSideMutations = useCallback(() => {
+    createReset();
+    askReset();
+  }, [createReset, askReset]);
+
+  const handleOpenChange = (next: boolean) => {
+    if (!next) {
+      resetSideMutations();
+    }
+    if (open === undefined) setUncontrolledOpen(next);
+    onOpenChange?.(next);
+  };
+
+  const prevOpenRef = useRef(isOpen);
+  useEffect(() => {
+    if (prevOpenRef.current && !isOpen) {
+      resetSideMutations();
+    }
+    prevOpenRef.current = isOpen;
+  }, [isOpen, resetSideMutations]);
+
+  const consumedQuestionKeyRef = useRef<string | null>(null);
+  const createMutate = createMutation.mutate;
+  const onInitialQuestionConsumedRef = useRef(onInitialQuestionConsumed);
+  onInitialQuestionConsumedRef.current = onInitialQuestionConsumed;
+
+  const pendingQuestionKey =
+    pendingInitialQuestion === null
+      ? null
+      : typeof pendingInitialQuestion === "string"
+        ? `str:${pendingInitialQuestion}`
+        : `obj:${pendingInitialQuestion.id}:${pendingInitialQuestion.text}`;
+  const pendingQuestionText =
+    pendingInitialQuestion === null
+      ? ""
+      : (typeof pendingInitialQuestion === "string"
+          ? pendingInitialQuestion
+          : pendingInitialQuestion.text
+        ).trim();
+
+  useEffect(() => {
+    if (!isOpen || !parentThreadId || !pendingQuestionKey || !pendingQuestionText) {
+      return;
+    }
+    if (consumedQuestionKeyRef.current === pendingQuestionKey) {
+      return;
+    }
+    consumedQuestionKeyRef.current = pendingQuestionKey;
+    resetSideMutations();
+    setDraftingNew(true);
+    setSelectedId(null);
+    setSideDraft(pendingQuestionText);
+    onInitialQuestionConsumedRef.current?.();
+    createMutate(
+      {
+        parentThreadId,
+        ...(anchorMessageId ? { anchorMessageId } : {}),
+        question: pendingQuestionText,
+      },
+      {
+        onSuccess: (created) => {
+          setSelectedId(created.id);
+          setDraftingNew(false);
+          setSideDraft("");
+        },
+      },
+    );
+  }, [
+    anchorMessageId,
+    createMutate,
+    isOpen,
+    parentThreadId,
+    pendingQuestionKey,
+    pendingQuestionText,
+    resetSideMutations,
+  ]);
 
   const isAsking = createMutation.isPending || askMutation.isPending;
   const activeThread = detailQuery.data ?? null;
@@ -317,12 +404,16 @@ export function SideChatDrawer({
     }
   };
 
-  const sideError =
-    createMutation.error?.message ??
-    askMutation.error?.message ??
-    detailQuery.error?.message ??
-    listQuery.error?.message ??
-    null;
+  const queryError =
+    detailQuery.error?.message ?? listQuery.error?.message ?? null;
+  const mutationError =
+    createMutation.error?.message ?? askMutation.error?.message ?? null;
+  const hasMessages = Boolean(activeThread && activeThread.messages.length > 0);
+
+  const retryFailedQueries = () => {
+    if (listQuery.isError) void listQuery.refetch();
+    if (activeSideThreadId && detailQuery.isError) void detailQuery.refetch();
+  };
 
   const handleSideInteractionFollowup = useCallback(
     (event: InteractionFollowupEvent) => {
@@ -398,6 +489,7 @@ export function SideChatDrawer({
                   )}
                   key={thread.id}
                   onClick={() => {
+                    resetSideMutations();
                     setDraftingNew(false);
                     setSelectedId(thread.id);
                   }}
@@ -412,6 +504,7 @@ export function SideChatDrawer({
           <div className="flex shrink-0 items-center gap-1">
             <Button
               onClick={() => {
+                resetSideMutations();
                 setDraftingNew(true);
                 setSelectedId(null);
               }}
@@ -484,10 +577,17 @@ export function SideChatDrawer({
               <Skeleton className="h-16 w-4/5 rounded-xl" />
               <Skeleton className="h-10 w-2/3 self-end rounded-xl" />
             </div>
-          ) : sideError ? (
-            <p className="text-xs text-destructive" role="alert">
-              {sideError}
-            </p>
+          ) : queryError && !hasMessages ? (
+            <InlineRecoveryBanner
+              message={queryError}
+              onRetry={retryFailedQueries}
+              retryAriaLabel="重试加载侧边问答"
+              retrying={listQuery.isFetching || detailQuery.isFetching}
+              retryLabel="重试"
+              role="alert"
+              testId="side-chat-query-error"
+              tone="danger"
+            />
           ) : !activeThread || activeThread.messages.length === 0 ? (
             <div className="my-auto flex flex-col items-center justify-center gap-2 py-8 text-center">
               <IconMessageReply className="size-7 text-muted-foreground/60" />
@@ -590,6 +690,21 @@ export function SideChatDrawer({
               ) : null}
             </form>
           </SmoothCollapse>
+
+          {mutationError ? (
+            <InlineRecoveryBanner
+              dismissLabel="关闭错误提示"
+              message={mutationError}
+              onDismiss={resetSideMutations}
+              onRetry={submitSideQuestion}
+              retryAriaLabel="重试发送侧边提问"
+              retrying={isAsking}
+              retryLabel="重试"
+              role="alert"
+              testId="side-chat-mutation-error"
+              tone="danger"
+            />
+          ) : null}
 
           <form className="flex flex-col gap-2" onSubmit={handleSideFormSubmit}>
             <label
