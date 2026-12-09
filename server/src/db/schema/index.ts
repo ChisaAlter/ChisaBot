@@ -18,6 +18,7 @@ export * from "./passwords";
 export * from "./personal-delivery";
 export * from "./plugins";
 export * from "./responsibilities";
+export * from "./runtime-plugins";
 export * from "./scim";
 export * from "./voice";
 export * from "./work";
