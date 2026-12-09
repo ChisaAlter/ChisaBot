@@ -206,8 +206,9 @@
     ) {
     background: var(--glass-bg-opaque);
   }
-  html:not(#chisabot-no-blur) .portrait-more-popover {
-    background: var(--lg-solid-bg);
+  html:not(#chisabot-no-blur)
+    .a-monolith[data-mobile="true"]
+    .glass-topbar.a-topbar {
     backdrop-filter: none;
   }
   html:not(#chisabot-no-blur)
@@ -468,8 +469,8 @@ html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
   background: var(--glass-bg-opaque);
 }
 html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
-  .portrait-more-popover {
-  background: var(--lg-solid-bg);
+  .a-monolith[data-mobile="true"]
+  .glass-topbar.a-topbar {
   backdrop-filter: none;
 }
 html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)

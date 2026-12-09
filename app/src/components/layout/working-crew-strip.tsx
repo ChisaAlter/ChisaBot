@@ -66,40 +66,53 @@ const DONE_ISLAND_MS = 2400;
 const EXPANDED_MAX_WIDTH = 420;
 export const PORTRAIT_EXPANDED_MAX_WIDTH = 392;
 export const PORTRAIT_EXPANDED_MARGIN_PX = 24;
-export const PORTRAIT_ISLAND_MIN_GAP_PX = 10;
+/** 竖屏常规宽度（≥380px）灵动岛两侧为拖拽热区与按钮留出的最小安全距（px）。 */
+export const PORTRAIT_ISLAND_MIN_GAP_PX = 18;
+/** 极窄视口（<380px）下的降级安全距（px），兼顾拖拽净空与伙伴名可读性。 */
+export const PORTRAIT_ISLAND_NARROW_MIN_GAP_PX = 12;
 const IDLE_HEIGHT = 32;
 const LIVE_HEIGHT = 32;
 
+export function resolvePortraitIslandMinGap(containerWidth: number): number {
+  return containerWidth < 380
+    ? PORTRAIT_ISLAND_NARROW_MIN_GAP_PX
+    : PORTRAIT_ISLAND_MIN_GAP_PX;
+}
+
 /**
- * 计算竖屏紧缩态灵动岛在左右控件安全边界（minGap = 10px）内的最大可用净宽：
- * 保证任何超长伙伴名或并行任务文案均被收敛在净空内，绝不侵入左右顶带按钮。
+ * 计算竖屏紧缩态灵动岛在左右控件安全边界内的最大可用净宽：
+ * 保证 380–420px 流式态不吃光顶栏拖拽热区，且任何超长伙伴名或并行任务文案均绝不侵入左右顶带按钮。
  */
 export function computePortraitMaxCompactWidth({
   leftOccupiedRight,
   rightOccupiedLeft,
-  minGap = PORTRAIT_ISLAND_MIN_GAP_PX,
+  containerWidth,
+  minGap,
 }: {
   leftOccupiedRight: number;
   rightOccupiedLeft: number;
+  containerWidth?: number;
   minGap?: number;
 }): number {
-  return Math.max(
-    0,
-    Math.floor(rightOccupiedLeft - leftOccupiedRight - 2 * minGap),
-  );
+  const gap =
+    minGap ??
+    (typeof containerWidth === "number"
+      ? resolvePortraitIslandMinGap(containerWidth)
+      : PORTRAIT_ISLAND_MIN_GAP_PX);
+  return Math.max(0, Math.floor(rightOccupiedLeft - leftOccupiedRight - 2 * gap));
 }
 
 /**
  * 竖屏灵动岛水平防碰撞居中算法：
- * 在左右控件安全边界（minGap = 10px）内优先严格居中于容器 50%；
- * 当极窄宽度（如 360px）或长活动态无法居中时平滑向剩余空隙夹紧，保证与左右按钮零碰撞。
+ * 在左右控件安全边界（常规 ≥380px 为 18px，极窄 <380px 为 12px）内优先严格居中于容器 50%；
+ * 当窄宽或长活动态无法居中时平滑向剩余空隙夹紧，保证与左右按钮零碰撞并留出可拖拽热区。
  */
 export function computePortraitIslandCenter({
   containerWidth,
   leftOccupiedRight,
   rightOccupiedLeft,
   islandWidth,
-  minGap = PORTRAIT_ISLAND_MIN_GAP_PX,
+  minGap,
 }: {
   containerWidth: number;
   leftOccupiedRight: number;
@@ -107,9 +120,10 @@ export function computePortraitIslandCenter({
   islandWidth: number;
   minGap?: number;
 }): number {
+  const gap = minGap ?? resolvePortraitIslandMinGap(containerWidth);
   const idealCenter = containerWidth / 2;
-  const minCenter = leftOccupiedRight + minGap + islandWidth / 2;
-  const maxCenter = rightOccupiedLeft - minGap - islandWidth / 2;
+  const minCenter = leftOccupiedRight + gap + islandWidth / 2;
+  const maxCenter = rightOccupiedLeft - gap - islandWidth / 2;
   if (minCenter <= maxCenter) {
     return Math.max(minCenter, Math.min(maxCenter, idealCenter));
   }
@@ -120,6 +134,7 @@ type PortraitTopbarBounds = {
   containerWidth: number;
   leftOccupiedRight: number;
   rightOccupiedLeft: number;
+  minGap: number;
   maxCompactWidth: number;
 };
 
@@ -140,14 +155,18 @@ function measurePortraitTopbarBounds(
   const rightOccupiedLeft = endEl
     ? Math.min(mRect.width, endEl.getBoundingClientRect().left - mRect.left)
     : mRect.width;
+  const minGap = resolvePortraitIslandMinGap(mRect.width);
   const maxCompactWidth = computePortraitMaxCompactWidth({
     leftOccupiedRight,
     rightOccupiedLeft,
+    containerWidth: mRect.width,
+    minGap,
   });
   return {
     containerWidth: mRect.width,
     leftOccupiedRight,
     rightOccupiedLeft,
+    minGap,
     maxCompactWidth,
   };
 }
@@ -531,6 +550,7 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
         leftOccupiedRight: bounds.leftOccupiedRight,
         rightOccupiedLeft: bounds.rightOccupiedLeft,
         islandWidth: islandW,
+        minGap: bounds.minGap,
       });
       root.style.left = `${centerX.toFixed(1)}px`;
       return;
