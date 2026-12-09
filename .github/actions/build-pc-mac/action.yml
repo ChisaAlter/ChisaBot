@@ -57,9 +57,11 @@ runs:
       shell: bash
       working-directory: pc
       run: |
-        npm --prefix ../runtime/dsh ci --omit=dev --no-audit --no-fund --os=darwin --cpu=arm64
+        npm --prefix ../runtime/dsh ci --omit=dev --ignore-scripts --no-audit --no-fund --os=darwin --cpu=arm64
+        chmod 755 ../runtime/dsh/node_modules/node-pty/prebuilds/darwin-arm64/spawn-helper ../runtime/dsh/node_modules/node-pty/prebuilds/darwin-x64/spawn-helper 2>/dev/null || true
         node scripts/stage-local-server.js --stage-dsh-only --target build-stage/local-server --target-platform darwin --target-arch arm64
-        npm --prefix ../runtime/dsh ci --omit=dev --no-audit --no-fund --os=darwin --cpu=x64
+        npm --prefix ../runtime/dsh ci --omit=dev --ignore-scripts --no-audit --no-fund --os=darwin --cpu=x64
+        chmod 755 ../runtime/dsh/node_modules/node-pty/prebuilds/darwin-arm64/spawn-helper ../runtime/dsh/node_modules/node-pty/prebuilds/darwin-x64/spawn-helper 2>/dev/null || true
         node scripts/stage-local-server.js --merge-dsh-native --target build-stage/local-server --target-platform darwin --target-arch x64
     - name: Prepare release build config, update keys, and shell fingerprint
       shell: bash
