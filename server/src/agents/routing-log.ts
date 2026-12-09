@@ -392,19 +392,17 @@ export function createMemoryRoutingLogStorage(options?: {
   };
 }
 
-const dryRunRequestSchema = z
-  .object({
-    text: z
-      .string({ error: "请输入需要试跑的任务文本。" })
-      .trim()
-      .min(1, "试跑文本不能为空。")
-      .max(16_000, "试跑文本过长（最多 16,000 字符）。"),
-    providerKind: z
-      .enum(["openai", "anthropic", "deepseek", "openai-compatible"])
-      .optional(),
-    recordLog: z.boolean().optional(),
-  })
-  .strict();
+const dryRunRequestSchema = z.strictObject({
+  text: z
+    .string({ error: "请输入需要试跑的任务文本。" })
+    .trim()
+    .min(1, "试跑文本不能为空。")
+    .max(16_000, "试跑文本过长（最多 16,000 字符）。"),
+  providerKind: z
+    .enum(["openai", "anthropic", "deepseek", "openai-compatible"])
+    .optional(),
+  recordLog: z.boolean().optional(),
+});
 
 export function createRoutingAdminRoutes(options: {
   storage: RoutingLogStorage;

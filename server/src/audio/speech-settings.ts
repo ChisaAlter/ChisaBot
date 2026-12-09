@@ -158,53 +158,47 @@ export function parseSpeechEndpointUrl(raw: string, label: string): string {
   return url.href.replace(/\/+$/, "");
 }
 
-const speechSettingsInputSchema = z
-  .object({
-    asr: z
-      .object({
-        enabled: z.boolean({ error: "ASR 开关必须是布尔值。" }),
-        baseUrl: z
-          .string({ error: "ASR 接口地址必须是字符串。" })
-          .trim()
-          .max(300, "ASR 接口地址过长。"),
-        model: z
-          .string({ error: "ASR 模型名必须是字符串。" })
-          .trim()
-          .max(160, "ASR 模型名过长。"),
-        apiKey: z.string().max(4000, "ASR API 密钥过长。").optional(),
-        clearApiKey: z.boolean().optional(),
-      })
-      .strict(),
-    tts: z
-      .object({
-        enabled: z.boolean({ error: "TTS 开关必须是布尔值。" }),
-        provider: z.enum(["openai", "fish"], {
-          error: "TTS 服务商仅支持 openai 或 fish。",
-        }),
-        baseUrl: z
-          .string({ error: "TTS 接口地址必须是字符串。" })
-          .trim()
-          .max(300, "TTS 接口地址过长。"),
-        model: z
-          .string({ error: "TTS 模型名必须是字符串。" })
-          .trim()
-          .max(160, "TTS 模型名过长。"),
-        voice: z
-          .string({ error: "默认音色必须是字符串。" })
-          .trim()
-          .max(128, "默认音色名称过长。"),
-        speed: z
-          .number({ error: "默认语速必须是数字。" })
-          .finite("默认语速必须是有效数字。")
-          .min(0.25, "默认语速不能低于 0.25。")
-          .max(4, "默认语速不能高于 4.0。")
-          .optional(),
-        apiKey: z.string().max(4000, "TTS API 密钥过长。").optional(),
-        clearApiKey: z.boolean().optional(),
-      })
-      .strict(),
-  })
-  .strict();
+const speechSettingsInputSchema = z.strictObject({
+  asr: z.strictObject({
+    enabled: z.boolean({ error: "ASR 开关必须是布尔值。" }),
+    baseUrl: z
+      .string({ error: "ASR 接口地址必须是字符串。" })
+      .trim()
+      .max(300, "ASR 接口地址过长。"),
+    model: z
+      .string({ error: "ASR 模型名必须是字符串。" })
+      .trim()
+      .max(160, "ASR 模型名过长。"),
+    apiKey: z.string().max(4000, "ASR API 密钥过长。").optional(),
+    clearApiKey: z.boolean().optional(),
+  }),
+  tts: z.strictObject({
+    enabled: z.boolean({ error: "TTS 开关必须是布尔值。" }),
+    provider: z.enum(["openai", "fish"], {
+      error: "TTS 服务商仅支持 openai 或 fish。",
+    }),
+    baseUrl: z
+      .string({ error: "TTS 接口地址必须是字符串。" })
+      .trim()
+      .max(300, "TTS 接口地址过长。"),
+    model: z
+      .string({ error: "TTS 模型名必须是字符串。" })
+      .trim()
+      .max(160, "TTS 模型名过长。"),
+    voice: z
+      .string({ error: "默认音色必须是字符串。" })
+      .trim()
+      .max(128, "默认音色名称过长。"),
+    speed: z
+      .number({ error: "默认语速必须是数字。" })
+      .finite("默认语速必须是有效数字。")
+      .min(0.25, "默认语速不能低于 0.25。")
+      .max(4, "默认语速不能高于 4.0。")
+      .optional(),
+    apiKey: z.string().max(4000, "TTS API 密钥过长。").optional(),
+    clearApiKey: z.boolean().optional(),
+  }),
+});
 
 export function createSpeechSettingsStore(
   database: SpeechSettingsDatabase,

@@ -33,7 +33,10 @@ import {
   type ScheduleView,
   tzLabel,
 } from "../../../shared/schedules";
-import { resolveTurnContext, type TurnContext } from "../../../shared/turn-context";
+import {
+  resolveTurnContext,
+  type TurnContext,
+} from "../../../shared/turn-context";
 import {
   defaultTurnRetryClaimLedger,
   evaluateReplyGate,
@@ -239,61 +242,59 @@ export function zonedToUtc(
 }
 
 /** 机器人 / 网页给的「什么时候」。 */
-export const whenSchema = z
-  .object({
-    repeat: z
-      .enum([
-        "once",
-        "daily",
-        "weekdays",
-        "weekly",
-        "monthly",
-        "hourly",
-        "every_minutes",
-        "cron",
-      ])
-      .describe(
-        "once=一次；daily=每天；weekdays=工作日（周一到周五）；weekly=每周几；monthly=每月几号；hourly=每小时；every_minutes=每隔 N 分钟；cron=五段 cron",
-      ),
-    at: z
-      .string()
-      .optional()
-      .describe(
-        "once：用户时区的本地时间「YYYY-MM-DD HH:MM」（如 2026-10-15 09:00）；daily/weekdays/weekly/monthly：「HH:MM」24 小时制；hourly：分钟数「MM」可省（默认整点）",
-      ),
-    in_minutes: z
-      .number()
-      .int()
-      .min(1)
-      .max(525_600)
-      .optional()
-      .describe(
-        "once 的另一种写法：从现在起多少分钟后（「半小时后提醒我」= 30）。和 at 二选一",
-      ),
-    days: z
-      .array(z.number().int().min(1).max(7))
-      .max(7)
-      .optional()
-      .describe("weekly：星期几，1=周一 … 7=周日"),
-    day: z.number().int().min(1).max(31).optional().describe("monthly：几号"),
-    every: z
-      .number()
-      .int()
-      .min(15)
-      .max(720)
-      .optional()
-      .describe(
-        "every_minutes：间隔分钟数，至少 15；能整除 60（15/20/30）或是整小时（60/120/180…）",
-      ),
-    cron: z
-      .string()
-      .max(100)
-      .optional()
-      .describe(
-        "cron：五段 `分 时 日 月 星期`，按 timezone 解释，最密每 15 分钟",
-      ),
-  })
-  .strict();
+export const whenSchema = z.strictObject({
+  repeat: z
+    .enum([
+      "once",
+      "daily",
+      "weekdays",
+      "weekly",
+      "monthly",
+      "hourly",
+      "every_minutes",
+      "cron",
+    ])
+    .describe(
+      "once=一次；daily=每天；weekdays=工作日（周一到周五）；weekly=每周几；monthly=每月几号；hourly=每小时；every_minutes=每隔 N 分钟；cron=五段 cron",
+    ),
+  at: z
+    .string()
+    .optional()
+    .describe(
+      "once：用户时区的本地时间「YYYY-MM-DD HH:MM」（如 2026-10-15 09:00）；daily/weekdays/weekly/monthly：「HH:MM」24 小时制；hourly：分钟数「MM」可省（默认整点）",
+    ),
+  in_minutes: z
+    .number()
+    .int()
+    .min(1)
+    .max(525_600)
+    .optional()
+    .describe(
+      "once 的另一种写法：从现在起多少分钟后（「半小时后提醒我」= 30）。和 at 二选一",
+    ),
+  days: z
+    .array(z.number().int().min(1).max(7))
+    .max(7)
+    .optional()
+    .describe("weekly：星期几，1=周一 … 7=周日"),
+  day: z.number().int().min(1).max(31).optional().describe("monthly：几号"),
+  every: z
+    .number()
+    .int()
+    .min(15)
+    .max(720)
+    .optional()
+    .describe(
+      "every_minutes：间隔分钟数，至少 15；能整除 60（15/20/30）或是整小时（60/120/180…）",
+    ),
+  cron: z
+    .string()
+    .max(100)
+    .optional()
+    .describe(
+      "cron：五段 `分 时 日 月 星期`，按 timezone 解释，最密每 15 分钟",
+    ),
+});
 export type WhenInput = z.infer<typeof whenSchema>;
 
 const HHMM = /^([01]?\d|2[0-3])[:：]([0-5]\d)$/;
@@ -2200,8 +2201,7 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
             const hasToolErr = Boolean(
               result.toolErrors?.some((entry) => entry.trim().length > 0),
             );
-            const resultSilent =
-              "silent" in result && result.silent === true;
+            const resultSilent = "silent" in result && result.silent === true;
             const gateDecision = resultSilent
               ? hasToolErr
                 ? ({
@@ -2809,57 +2809,55 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
       tool(
         "schedule_create",
         "替用户设一个定时任务或提醒（一次性或周期），到点时在这段对话里执行并回复用户。时间按用户时区（默认北京时间）。",
-        z
-          .object({
-            title: z
-              .string()
-              .min(1)
-              .max(60)
-              .describe(
-                "几个字的名字，显示在设置和卡片上，例如「喝水提醒」「每日科技新闻」",
-              ),
-            instruction: z
-              .string()
-              .min(1)
-              .max(4000)
-              .describe(
-                "到点时要做的一件事，祈使句，不重复时间。提醒类写「提醒用户：…」",
-              ),
-            timezone: z
-              .string()
-              .max(60)
-              .optional()
-              .describe("IANA 时区，用户没说就不填（默认 Asia/Shanghai）"),
-            agentInstanceId: z
-              .string()
-              .max(120)
-              .optional()
-              .describe(
-                "可选：到点直接交给指定的智能体实例（id 或 slug，如 codex / claude）执行任务；省略则由当前机器人自己执行",
-              ),
-            conditionPrompt: z
-              .string()
-              .max(2000)
-              .optional()
-              .describe(
-                "可选：触发前先执行只读探测的判断条件（例如「检测到 BTC 跌破 9 万美元」）；未满足时静默跳过且不打扰用户",
-              ),
-            conditionMode: z
-              .enum(["becomes_met", "each_time_met"])
-              .optional()
-              .describe(
-                "可选：becomes_met=仅在条件从不满足转为满足时边沿触发（默认）；each_time_met=每次满足都触发",
-              ),
-            cooldownMs: z
-              .number()
-              .int()
-              .min(0)
-              .max(365 * 24 * 60 * 60_000)
-              .optional()
-              .describe("可选：触发后的冷却时长（毫秒），冷却期内不重复触发"),
-            ...whenFields,
-          })
-          .strict(),
+        z.strictObject({
+          title: z
+            .string()
+            .min(1)
+            .max(60)
+            .describe(
+              "几个字的名字，显示在设置和卡片上，例如「喝水提醒」「每日科技新闻」",
+            ),
+          instruction: z
+            .string()
+            .min(1)
+            .max(4000)
+            .describe(
+              "到点时要做的一件事，祈使句，不重复时间。提醒类写「提醒用户：…」",
+            ),
+          timezone: z
+            .string()
+            .max(60)
+            .optional()
+            .describe("IANA 时区，用户没说就不填（默认 Asia/Shanghai）"),
+          agentInstanceId: z
+            .string()
+            .max(120)
+            .optional()
+            .describe(
+              "可选：到点直接交给指定的智能体实例（id 或 slug，如 codex / claude）执行任务；省略则由当前机器人自己执行",
+            ),
+          conditionPrompt: z
+            .string()
+            .max(2000)
+            .optional()
+            .describe(
+              "可选：触发前先执行只读探测的判断条件（例如「检测到 BTC 跌破 9 万美元」）；未满足时静默跳过且不打扰用户",
+            ),
+          conditionMode: z
+            .enum(["becomes_met", "each_time_met"])
+            .optional()
+            .describe(
+              "可选：becomes_met=仅在条件从不满足转为满足时边沿触发（默认）；each_time_met=每次满足都触发",
+            ),
+          cooldownMs: z
+            .number()
+            .int()
+            .min(0)
+            .max(365 * 24 * 60 * 60_000)
+            .optional()
+            .describe("可选：触发后的冷却时长（毫秒），冷却期内不重复触发"),
+          ...whenFields,
+        }),
         async (args) => {
           const {
             title,
@@ -2895,14 +2893,12 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
       tool(
         "schedule_list",
         "列出用户的定时任务和提醒（id、时间安排、下次运行、上次结果）。",
-        z
-          .object({
-            include_ended: z
-              .boolean()
-              .optional()
-              .describe("也列出已结束 / 已取消的"),
-          })
-          .strict(),
+        z.strictObject({
+          include_ended: z
+            .boolean()
+            .optional()
+            .describe("也列出已结束 / 已取消的"),
+        }),
         async (args) => {
           const items = await list(owner, {
             includeEnded: args.include_ended ?? false,
@@ -2914,45 +2910,43 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
       tool(
         "schedule_update",
         "改一个定时任务：名字、要做的事、时间（给 repeat 等字段就整个换掉时间安排）、时区，或 paused=true 暂停 / false 恢复。",
-        z
-          .object({
-            id: z.string().min(1).describe("schedule_list 里的 id"),
-            title: z.string().max(60).optional(),
-            instruction: z.string().max(4000).optional(),
-            timezone: z.string().max(60).optional(),
-            paused: z.boolean().optional().describe("true 暂停，false 恢复"),
-            agentInstanceId: z
-              .string()
-              .max(120)
-              .nullable()
-              .optional()
-              .describe("改派给指定智能体实例（传 null 恢复为机器人自己执行）"),
-            conditionPrompt: z
-              .string()
-              .max(2000)
-              .nullable()
-              .optional()
-              .describe("修改或清除触发条件（传 null 取消条件探测并重置基线）"),
-            conditionMode: z
-              .enum(["becomes_met", "each_time_met"])
-              .optional()
-              .describe("修改条件触发模式（改动会重置旧基线）"),
-            cooldownMs: z
-              .number()
-              .int()
-              .min(0)
-              .max(365 * 24 * 60 * 60_000)
-              .optional()
-              .describe("修改冷却时长（毫秒）"),
-            repeat: whenFields.repeat.optional(),
-            at: whenFields.at,
-            in_minutes: whenFields.in_minutes,
-            days: whenFields.days,
-            day: whenFields.day,
-            every: whenFields.every,
-            cron: whenFields.cron,
-          })
-          .strict(),
+        z.strictObject({
+          id: z.string().min(1).describe("schedule_list 里的 id"),
+          title: z.string().max(60).optional(),
+          instruction: z.string().max(4000).optional(),
+          timezone: z.string().max(60).optional(),
+          paused: z.boolean().optional().describe("true 暂停，false 恢复"),
+          agentInstanceId: z
+            .string()
+            .max(120)
+            .nullable()
+            .optional()
+            .describe("改派给指定智能体实例（传 null 恢复为机器人自己执行）"),
+          conditionPrompt: z
+            .string()
+            .max(2000)
+            .nullable()
+            .optional()
+            .describe("修改或清除触发条件（传 null 取消条件探测并重置基线）"),
+          conditionMode: z
+            .enum(["becomes_met", "each_time_met"])
+            .optional()
+            .describe("修改条件触发模式（改动会重置旧基线）"),
+          cooldownMs: z
+            .number()
+            .int()
+            .min(0)
+            .max(365 * 24 * 60 * 60_000)
+            .optional()
+            .describe("修改冷却时长（毫秒）"),
+          repeat: whenFields.repeat.optional(),
+          at: whenFields.at,
+          in_minutes: whenFields.in_minutes,
+          days: whenFields.days,
+          day: whenFields.day,
+          every: whenFields.every,
+          cron: whenFields.cron,
+        }),
         async (args) => {
           const {
             id,
@@ -2992,7 +2986,7 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
       tool(
         "schedule_cancel",
         "删除一个定时任务（不再运行，不能撤销；只是暂时不要就用 schedule_update paused=true）。",
-        z.object({ id: z.string().min(1) }).strict(),
+        z.strictObject({ id: z.string().min(1) }),
         async (args) => {
           const row = await need(owner, args.id);
           await remove(owner, row.id);
@@ -3002,7 +2996,7 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
       tool(
         "schedule_skip_next",
         "跳过一个定时任务的下一次运行（之后照常）；一次性提醒跳过 = 这次不提醒了。",
-        z.object({ id: z.string().min(1) }).strict(),
+        z.strictObject({ id: z.string().min(1) }),
         async (args) => {
           const s = await skipNext(owner, args.id);
           return s.kind === "once"
@@ -3013,7 +3007,7 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
       tool(
         "schedule_run_now",
         "立即运行一次定时任务（结果会作为一条新消息出现在它所属的对话里；一次性提醒立即运行后就结束）。",
-        z.object({ id: z.string().min(1) }).strict(),
+        z.strictObject({ id: z.string().min(1) }),
         async (args) => {
           if (input.firing)
             return `${REFUSAL_MARKER} 定时任务运行的时候不能再立即运行定时任务。`;
@@ -3074,7 +3068,7 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
     );
     app.patch("/:id", async (c) => {
       const body = z
-        .object({
+        .strictObject({
           title: z.string().max(60).optional(),
           instruction: z.string().max(4000).optional(),
           paused: z.boolean().optional(),
@@ -3090,7 +3084,6 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
             .optional(),
           when: whenSchema.optional(),
         })
-        .strict()
         .parse(await c.req.json());
       const { when, ...rest } = body;
       return c.json({

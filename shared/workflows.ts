@@ -113,27 +113,24 @@ const key = z
   .max(32, "最多 32 个字符")
   .regex(/^[A-Za-z][A-Za-z0-9_]*$/, "以字母开头，只能用字母、数字、下划线");
 const toolList = z.array(z.string().trim().min(1).max(80)).max(40);
-const toolRule = z
-  .object({ allow: toolList.optional(), deny: toolList.optional() })
-  .strict();
+const toolRule = z.strictObject({
+  allow: toolList.optional(),
+  deny: toolList.optional(),
+});
 
-export const workflowBotSchema = z
-  .object({
-    key,
-    name: z.string().trim().min(1, "角色名不能为空").max(24),
-    description: z.string().trim().max(400).optional(),
-    /** 编辑者绑定的机器人 id（只对自己的工作流有意义，导出时保留，导入后找不到就运行时再选）。 */
-    botId: z.string().trim().max(200).optional(),
-  })
-  .strict();
+export const workflowBotSchema = z.strictObject({
+  key,
+  name: z.string().trim().min(1, "角色名不能为空").max(24),
+  description: z.string().trim().max(400).optional(),
+  /** 编辑者绑定的机器人 id（只对自己的工作流有意义，导出时保留，导入后找不到就运行时再选）。 */
+  botId: z.string().trim().max(200).optional(),
+});
 
-export const workflowSkillSchema = z
-  .object({
-    slug,
-    title: z.string().trim().min(1).max(60),
-    instructions: z.string().trim().min(1, "技能内容不能为空").max(8000),
-  })
-  .strict();
+export const workflowSkillSchema = z.strictObject({
+  slug,
+  title: z.string().trim().min(1).max(60),
+  instructions: z.string().trim().min(1, "技能内容不能为空").max(8000),
+});
 
 export const WORKFLOW_INPUT_TYPES = [
   "text",
@@ -153,20 +150,16 @@ export const INPUT_TYPE_LABEL: Record<WorkflowInputType, string> = {
   url: "网址",
 };
 
-export const workflowInputSchema = z
-  .object({
-    key,
-    label: z.string().trim().min(1, "名称不能为空").max(40),
-    type: z.enum(WORKFLOW_INPUT_TYPES).default("text"),
-    required: z.boolean().optional(),
-    default: z
-      .union([z.string().max(4000), z.number(), z.boolean()])
-      .optional(),
-    options: z.array(z.string().trim().min(1).max(60)).max(30).optional(),
-    placeholder: z.string().max(120).optional(),
-    help: z.string().max(200).optional(),
-  })
-  .strict();
+export const workflowInputSchema = z.strictObject({
+  key,
+  label: z.string().trim().min(1, "名称不能为空").max(40),
+  type: z.enum(WORKFLOW_INPUT_TYPES).default("text"),
+  required: z.boolean().optional(),
+  default: z.union([z.string().max(4000), z.number(), z.boolean()]).optional(),
+  options: z.array(z.string().trim().min(1).max(60)).max(30).optional(),
+  placeholder: z.string().max(120).optional(),
+  help: z.string().max(200).optional(),
+});
 
 export const WORKFLOW_OUTPUT_FORMATS = ["markdown", "text", "json"] as const;
 export type WorkflowOutputFormat = (typeof WORKFLOW_OUTPUT_FORMATS)[number];
@@ -199,83 +192,74 @@ export const RETRY_STRATEGY_LABEL: Record<WorkflowRetryStrategy, string> = {
   full_redo: "清空上下文重新开始",
 };
 
-export const workflowStepGateSchema = z
-  .object({
-    /** 开启后，机器人通过 submit_gate_result 提交 pass / rework / fail / human 结构化裁决。 */
-    enabled: z.boolean(),
-    /** 未配置 rejectTo 时，本步骤内部自修正的最大循环次数（默认 2）。 */
-    maxLoops: z.number().int().min(1).max(5).optional(),
-  })
-  .strict();
+export const workflowStepGateSchema = z.strictObject({
+  /** 开启后，机器人通过 submit_gate_result 提交 pass / rework / fail / human 结构化裁决。 */
+  enabled: z.boolean(),
+  /** 未配置 rejectTo 时，本步骤内部自修正的最大循环次数（默认 2）。 */
+  maxLoops: z.number().int().min(1).max(5).optional(),
+});
 
-export const workflowStepSchema = z
-  .object({
-    id: key,
-    name: z.string().trim().min(1, "步骤名不能为空").max(40),
-    /** 由哪个角色（bots[].key）来做。 */
-    bot: key,
-    /** 要求。可以写 {{inputs.topic}}、{{steps.collect}} 引用输入和前面步骤的输出。 */
-    prompt: z.string().trim().min(1, "步骤要求不能为空").max(8000),
-    /** 本步骤使用的技能：工作流自带的技能 slug，或「技能」页里的技能 slug。 */
-    skills: z.array(slug).max(8).optional(),
-    /** 前面步骤的输出怎么交给这一步。默认 previous。 */
-    handoff: z.enum(WORKFLOW_HANDOFFS).optional(),
-    /** 相邻且 group 相同的步骤并行执行。 */
-    group: z.string().trim().max(24).optional(),
-    /** 这一步开始前需要人工批准。 */
-    approval: z.boolean().optional(),
-    /** 审批时给人看的说明。 */
-    approvalNote: z.string().trim().max(400).optional(),
-    /** 审批拒绝、验证门打回或失败打回时，退回到前面的哪个步骤 id 重新执行。 */
-    rejectTo: key.optional(),
-    /** 这一步最多允许被下游打回返工几次（默认 3）。 */
-    maxReworks: z.number().int().min(1).max(10).optional(),
-    /** 步骤执行失败时的策略：默认 fail（停止运行），可选 reject（打回 rejectTo）或 continue（忽略错误继续）。 */
-    onFailure: z.enum(WORKFLOW_ON_FAILURES).optional(),
-    /** 重试或返工时的上下文策略：默认 targeted_fix（复用原对话带记忆修正），可选 full_redo（新建对话重跑）。 */
-    retryStrategy: z.enum(WORKFLOW_RETRY_STRATEGIES).optional(),
-    /** 结构化验证门（Gate）：由机器人提交 pass / rework / fail / human 裁决。 */
-    gate: workflowStepGateSchema.optional(),
-    /** 只对这一步生效的工具规则，叠加在工作流约束上。 */
-    tools: toolRule.optional(),
-    /** 这一步可以把面板直接保存到该机器人的右栏面板（需要「界面与面板」工具）。 */
-    panel: z.boolean().optional(),
-    /** 这一步的输出格式。最后一步不写时用约束里的输出格式。 */
-    output: z.enum(WORKFLOW_OUTPUT_FORMATS).optional(),
-  })
-  .strict();
+export const workflowStepSchema = z.strictObject({
+  id: key,
+  name: z.string().trim().min(1, "步骤名不能为空").max(40),
+  /** 由哪个角色（bots[].key）来做。 */
+  bot: key,
+  /** 要求。可以写 {{inputs.topic}}、{{steps.collect}} 引用输入和前面步骤的输出。 */
+  prompt: z.string().trim().min(1, "步骤要求不能为空").max(8000),
+  /** 本步骤使用的技能：工作流自带的技能 slug，或「技能」页里的技能 slug。 */
+  skills: z.array(slug).max(8).optional(),
+  /** 前面步骤的输出怎么交给这一步。默认 previous。 */
+  handoff: z.enum(WORKFLOW_HANDOFFS).optional(),
+  /** 相邻且 group 相同的步骤并行执行。 */
+  group: z.string().trim().max(24).optional(),
+  /** 这一步开始前需要人工批准。 */
+  approval: z.boolean().optional(),
+  /** 审批时给人看的说明。 */
+  approvalNote: z.string().trim().max(400).optional(),
+  /** 审批拒绝、验证门打回或失败打回时，退回到前面的哪个步骤 id 重新执行。 */
+  rejectTo: key.optional(),
+  /** 这一步最多允许被下游打回返工几次（默认 3）。 */
+  maxReworks: z.number().int().min(1).max(10).optional(),
+  /** 步骤执行失败时的策略：默认 fail（停止运行），可选 reject（打回 rejectTo）或 continue（忽略错误继续）。 */
+  onFailure: z.enum(WORKFLOW_ON_FAILURES).optional(),
+  /** 重试或返工时的上下文策略：默认 targeted_fix（复用原对话带记忆修正），可选 full_redo（新建对话重跑）。 */
+  retryStrategy: z.enum(WORKFLOW_RETRY_STRATEGIES).optional(),
+  /** 结构化验证门（Gate）：由机器人提交 pass / rework / fail / human 裁决。 */
+  gate: workflowStepGateSchema.optional(),
+  /** 只对这一步生效的工具规则，叠加在工作流约束上。 */
+  tools: toolRule.optional(),
+  /** 这一步可以把面板直接保存到该机器人的右栏面板（需要「界面与面板」工具）。 */
+  panel: z.boolean().optional(),
+  /** 这一步的输出格式。最后一步不写时用约束里的输出格式。 */
+  output: z.enum(WORKFLOW_OUTPUT_FORMATS).optional(),
+});
 
-export const workflowConstraintsSchema = z
-  .object({
-    /** 最多执行多少个步骤（每个步骤算一次机器人回合）。 */
-    maxSteps: z.number().int().min(1).max(30).optional(),
-    /** token 预算（估算：输入 + 输出，中文按字、其他按 4 字符 1 token）。 */
-    maxTokens: z.number().int().min(1000).max(2_000_000).optional(),
-    /** 整个运行的时间上限（分钟，不含等待审批的时间）。 */
-    timeLimitMinutes: z.number().int().min(1).max(240).optional(),
-    /** 单个步骤的时间上限（分钟）。 */
-    stepTimeoutMinutes: z.number().int().min(1).max(5).optional(),
-    tools: toolRule.optional(),
-    output: z
-      .object({
-        format: z.enum(WORKFLOW_OUTPUT_FORMATS).optional(),
-        maxChars: z.number().int().min(200).max(200_000).optional(),
-        /** 对最终输出的补充要求，如「用表格列出问题」。 */
-        instructions: z.string().trim().max(1000).optional(),
-      })
-      .strict()
-      .optional(),
-  })
-  .strict();
+export const workflowConstraintsSchema = z.strictObject({
+  /** 最多执行多少个步骤（每个步骤算一次机器人回合）。 */
+  maxSteps: z.number().int().min(1).max(30).optional(),
+  /** token 预算（估算：输入 + 输出，中文按字、其他按 4 字符 1 token）。 */
+  maxTokens: z.number().int().min(1000).max(2_000_000).optional(),
+  /** 整个运行的时间上限（分钟，不含等待审批的时间）。 */
+  timeLimitMinutes: z.number().int().min(1).max(240).optional(),
+  /** 单个步骤的时间上限（分钟）。 */
+  stepTimeoutMinutes: z.number().int().min(1).max(5).optional(),
+  tools: toolRule.optional(),
+  output: z
+    .strictObject({
+      format: z.enum(WORKFLOW_OUTPUT_FORMATS).optional(),
+      maxChars: z.number().int().min(200).max(200_000).optional(),
+      /** 对最终输出的补充要求，如「用表格列出问题」。 */
+      instructions: z.string().trim().max(1000).optional(),
+    })
+    .optional(),
+});
 
-export const workflowScheduleObjectSchema = z
-  .object({
-    cron: z.string().trim().min(1, "定时表达式不能为空").max(120),
-    title: z.string().trim().min(1).max(120).optional(),
-    timezone: z.string().trim().min(1).max(80).optional(),
-    paused: z.boolean().optional(),
-  })
-  .strict();
+export const workflowScheduleObjectSchema = z.strictObject({
+  cron: z.string().trim().min(1, "定时表达式不能为空").max(120),
+  title: z.string().trim().min(1).max(120).optional(),
+  timezone: z.string().trim().min(1).max(80).optional(),
+  paused: z.boolean().optional(),
+});
 
 export const workflowScheduleSchema = z.preprocess(
   (value) => (typeof value === "string" ? { cron: value } : value),
@@ -285,32 +269,30 @@ export type WorkflowScheduleDraft = z.infer<
   typeof workflowScheduleObjectSchema
 >;
 
-export const workflowDefinitionSchema = z
-  .object({
-    format: z.literal(WORKFLOW_FORMAT).default(WORKFLOW_FORMAT),
-    slug,
-    name: z.string().trim().min(1, "名称不能为空").max(40),
-    description: z.string().trim().max(400).default(""),
-    /** 一个 emoji。 */
-    icon: z.string().trim().max(8).default("⚙️"),
-    version: z.string().trim().max(20).optional(),
-    tags: z.array(z.string().trim().min(1).max(16)).max(8).optional(),
-    bots: z
-      .array(workflowBotSchema)
-      .min(1, "至少要有一个机器人角色")
-      .max(8, "最多 8 个机器人角色"),
-    skills: z.array(workflowSkillSchema).max(12).optional(),
-    inputs: z.array(workflowInputSchema).max(16).default([]),
-    steps: z
-      .array(workflowStepSchema)
-      .min(1, "至少要有一个步骤")
-      .max(30, "最多 30 个步骤"),
-    schedule: workflowScheduleSchema.optional(),
-    constraints: workflowConstraintsSchema.default({}),
-    /** WORKFLOW.md 正文（给人看的说明）。 */
-    notes: z.string().max(20_000).optional(),
-  })
-  .strict();
+export const workflowDefinitionSchema = z.strictObject({
+  format: z.literal(WORKFLOW_FORMAT).default(WORKFLOW_FORMAT),
+  slug,
+  name: z.string().trim().min(1, "名称不能为空").max(40),
+  description: z.string().trim().max(400).default(""),
+  /** 一个 emoji。 */
+  icon: z.string().trim().max(8).default("⚙️"),
+  version: z.string().trim().max(20).optional(),
+  tags: z.array(z.string().trim().min(1).max(16)).max(8).optional(),
+  bots: z
+    .array(workflowBotSchema)
+    .min(1, "至少要有一个机器人角色")
+    .max(8, "最多 8 个机器人角色"),
+  skills: z.array(workflowSkillSchema).max(12).optional(),
+  inputs: z.array(workflowInputSchema).max(16).default([]),
+  steps: z
+    .array(workflowStepSchema)
+    .min(1, "至少要有一个步骤")
+    .max(30, "最多 30 个步骤"),
+  schedule: workflowScheduleSchema.optional(),
+  constraints: workflowConstraintsSchema.default({}),
+  /** WORKFLOW.md 正文（给人看的说明）。 */
+  notes: z.string().max(20_000).optional(),
+});
 
 export type WorkflowDefinition = z.infer<typeof workflowDefinitionSchema>;
 export type WorkflowStep = z.infer<typeof workflowStepSchema>;

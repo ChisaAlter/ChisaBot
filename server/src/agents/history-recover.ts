@@ -131,22 +131,20 @@ export function recoverFromMessages(
     : body;
 }
 
-const parameters = z
-  .object({
-    id: z
-      .string()
-      .min(1)
-      .optional()
-      .describe("取一条消息时给它的 id（占位符 / 摘要上标着的）"),
-    toolCallId: z
-      .string()
-      .min(1)
-      .optional()
-      .describe("取一条工具结果时给它的 toolCallId"),
-    from: z.string().min(1).optional().describe("范围起点的消息 id，含这条"),
-    to: z.string().min(1).optional().describe("范围终点的消息 id，含这条"),
-  })
-  .strict();
+const parameters = z.strictObject({
+  id: z
+    .string()
+    .min(1)
+    .optional()
+    .describe("取一条消息时给它的 id（占位符 / 摘要上标着的）"),
+  toolCallId: z
+    .string()
+    .min(1)
+    .optional()
+    .describe("取一条工具结果时给它的 toolCallId"),
+  from: z.string().min(1).optional().describe("范围起点的消息 id，含这条"),
+  to: z.string().min(1).optional().describe("范围终点的消息 id，含这条"),
+});
 
 /** 按线程绑定：只能读发起它的这段对话自己的历史，模型给不了别的线程。 */
 export function historyRecoverTools(input: {

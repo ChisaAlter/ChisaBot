@@ -24,7 +24,10 @@ import { and, asc, desc, eq, isNull, min, sql } from "drizzle-orm";
 import { Hono, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
-import { type GroupTriggerMode, resolveTurnContext } from "../../../shared/turn-context";
+import {
+  type GroupTriggerMode,
+  resolveTurnContext,
+} from "../../../shared/turn-context";
 import type { HandoffCaps } from "../agents/handoff";
 import {
   canFlushStreamingPrefix,
@@ -1631,7 +1634,7 @@ export function createGroupConversations(deps: {
     /** Add another person to a group this caller is in. They see the whole shared transcript. */
     async addMember(owner: string, channel: string, input: unknown) {
       const body = z
-        .strictObject({ email: z.string().trim().email().max(320) })
+        .strictObject({ email: z.string().trim().pipe(z.email().max(320)) })
         .parse(input);
       await roster(owner, channel);
       return deps.store.addMember(channel, body.email);
@@ -1832,30 +1835,30 @@ export function createGroupConversations(deps: {
         messages: messages
           .filter((message) => message.details.silent !== true)
           .map(({ details, ...message }) => ({
-          ...message,
-          // A reply in progress has not been through the owner's share check yet (that runs once the
-          // turn ends), so only the person whose Bot it is reads it as it arrives.
-          ...(deps.privateShare &&
-          message.agentId &&
-          message.status === "running" &&
-          message.ownerUserId !== owner
-            ? { text: "" }
-            : {}),
-          ...(typeof details.answeredBy === "string"
-            ? { answeredBy: details.answeredBy }
-            : {}),
-          ...(details.consent && typeof details.consent === "object"
-            ? { consent: details.consent }
-            : {}),
-          ...(message.status === "waiting"
-            ? {
-                reason:
-                  typeof details.message === "string"
-                    ? details.message
-                    : "Waiting for your response.",
-              }
-            : {}),
-        })),
+            ...message,
+            // A reply in progress has not been through the owner's share check yet (that runs once the
+            // turn ends), so only the person whose Bot it is reads it as it arrives.
+            ...(deps.privateShare &&
+            message.agentId &&
+            message.status === "running" &&
+            message.ownerUserId !== owner
+              ? { text: "" }
+              : {}),
+            ...(typeof details.answeredBy === "string"
+              ? { answeredBy: details.answeredBy }
+              : {}),
+            ...(details.consent && typeof details.consent === "object"
+              ? { consent: details.consent }
+              : {}),
+            ...(message.status === "waiting"
+              ? {
+                  reason:
+                    typeof details.message === "string"
+                      ? details.message
+                      : "Waiting for your response.",
+                }
+              : {}),
+          })),
       };
     },
     async send(owner: string, channel: string, input: unknown) {

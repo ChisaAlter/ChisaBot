@@ -1899,7 +1899,7 @@ export function createPersonalSources(
         effect: "read",
         description:
           "打开日历的安全连接入口。凭据只在账号连接设置中输入，不要向用户索要密码或私密订阅链接。",
-        parameters: z.object({}).strict(),
+        parameters: z.strictObject({}),
         execute: async () =>
           "界面已推出「连接个人日历」安全连接卡片，请用户直接点开卡片填写 ICS 订阅链接或内容（连接成功后会自动通知你继续处理）。不要在聊天中索要密码或带密钥的链接。\n\n[打开账号连接](/settings/connected-accounts)",
       },
@@ -1948,7 +1948,7 @@ export function createPersonalSources(
         effect: "read",
         description:
           "打开邮箱的安全连接入口。凭据只在账号连接设置中输入，不要向用户索要密码或私密订阅链接。",
-        parameters: z.object({}).strict(),
+        parameters: z.strictObject({}),
         execute: async () =>
           "界面已推出「连接电子邮箱」安全连接卡片，请用户直接点开卡片填写邮箱与应用专用密码（连接成功后会自动通知你继续处理）。不要在聊天中索要密码或带密钥的链接。\n\n[打开账号连接](/settings/connected-accounts)",
       },
@@ -1988,7 +1988,7 @@ export function createPersonalSources(
         effect: "read",
         description:
           "打开通知推送的安全连接入口。凭据只在账号连接设置中输入，不要向用户索要密码或私密订阅链接。",
-        parameters: z.object({}).strict(),
+        parameters: z.strictObject({}),
         execute: async () =>
           "界面已推出「绑定随身通知推送」安全连接卡片，请用户直接点开卡片填写 Webhook 地址（绑定成功后会自动通知你继续处理）。不要在聊天中索要密码或带密钥的链接。\n\n[打开账号连接](/settings/connected-accounts)",
       },
@@ -2030,7 +2030,7 @@ export function createPersonalSources(
         effect: "read",
         description:
           "打开入站 Webhook 的安全设置入口，复制或重置地址均在账号连接设置中完成。",
-        parameters: z.object({}).strict(),
+        parameters: z.strictObject({}),
         execute: async () =>
           "请在账号连接设置中复制或重置入站 Webhook 地址，带密钥的地址不会进入聊天记录。\n[打开账号连接](/settings/connected-accounts)",
       },

@@ -518,7 +518,7 @@ export function createVault(
       tool(
         "vault_list",
         "列出用户保险箱里的密钥（名字、用途、能用的域名；看不到值）。",
-        z.object({}).strict(),
+        z.strictObject({}),
         async () => {
           const rows = await list(owner);
           return rows.length
@@ -535,31 +535,29 @@ export function createVault(
       tool(
         "vault_request_secret",
         "需要用户的 API 密钥 / 令牌时调用：聊天里会出现一张安全输入卡片，用户填的值直接加密存进保险箱，你永远看不到值。千万不要让用户把密钥直接发在聊天里。存好后用 api_request 加 {{secret:名字}} 使用。登录网站用 computer_request_sign_in，不用这个。",
-        z
-          .object({
-            name: z
-              .string()
-              .max(40)
-              .describe(
-                "保险箱里的名字，小写字母数字下划线连字符，如 openai_key",
-              ),
-            label: z
-              .string()
-              .min(1)
-              .max(60)
-              .describe("给用户看的名字，如「OpenAI API 密钥」"),
-            purpose: z
-              .string()
-              .max(200)
-              .optional()
-              .describe("一句话说明拿来做什么"),
-            domains: z
-              .array(z.string())
-              .min(1)
-              .max(5)
-              .describe('这个密钥能发往的域名，如 ["api.openai.com"]'),
-          })
-          .strict(),
+        z.strictObject({
+          name: z
+            .string()
+            .max(40)
+            .describe(
+              "保险箱里的名字，小写字母数字下划线连字符，如 openai_key",
+            ),
+          label: z
+            .string()
+            .min(1)
+            .max(60)
+            .describe("给用户看的名字，如「OpenAI API 密钥」"),
+          purpose: z
+            .string()
+            .max(200)
+            .optional()
+            .describe("一句话说明拿来做什么"),
+          domains: z
+            .array(z.string())
+            .min(1)
+            .max(5)
+            .describe('这个密钥能发往的域名，如 ["api.openai.com"]'),
+        }),
         async (input, signal) => {
           if (!interactive(initiator))
             return `${REFUSAL_MARKER} 这一轮不是在网页聊天里，弹不出安全输入卡片。请用户去 ChisaBot 网页的 设置 → 密钥 里添加「${input.label}」（名字 ${input.name}），或在网页聊天里再让你请求一次。`;
@@ -605,18 +603,16 @@ export function createVault(
       tool(
         "api_request",
         "调用需要密钥的 HTTP 接口（https）。在网址、请求头或请求体里用 {{secret:名字}} 引用保险箱里的密钥，服务器替换后发出，回来的内容里密钥会被抹掉。密钥只能发往它绑定的域名；不跟随重定向。不需要密钥的公开网页用 web_fetch。",
-        z
-          .object({
-            method: z
-              .enum(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"])
-              .default("GET"),
-            url: z.string().max(2000),
-            headers: z
-              .record(z.string().max(100), z.string().max(4000))
-              .optional(),
-            body: z.string().max(100_000).optional(),
-          })
-          .strict(),
+        z.strictObject({
+          method: z
+            .enum(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"])
+            .default("GET"),
+          url: z.string().max(2000),
+          headers: z
+            .record(z.string().max(100), z.string().max(4000))
+            .optional(),
+          body: z.string().max(100_000).optional(),
+        }),
         async (input, signal) => {
           const result = await request(owner, input, signal);
           return `状态：${result.status}${result.contentType ? `\n类型：${result.contentType}` : ""}${result.location ? `\n重定向到：${result.location}（没有跟随）` : ""}${result.truncated ? "\n（内容过长，已截断）" : ""}\n${markUntrusted(result.body || "（空）", input.url.replace(PLACEHOLDER, "{{secret}}"))}`;
@@ -642,14 +638,12 @@ export function createVault(
       );
       return c.json({ error: "保险箱暂时不可用，请重试。" }, 503);
     });
-    const input = z
-      .object({
-        name: z.string(),
-        label: z.string(),
-        domains: z.array(z.string()),
-        value: z.string().max(8000).nullable().optional(),
-      })
-      .strict();
+    const input = z.strictObject({
+      name: z.string(),
+      label: z.string(),
+      domains: z.array(z.string()),
+      value: z.string().max(8000).nullable().optional(),
+    });
     app.get("/", async (c) => c.json({ secrets: await list(c.var.actor.id) }));
     app.post("/", async (c) =>
       c.json(
@@ -679,12 +673,11 @@ export function createVault(
     });
     app.post("/requests/:id/fill", async (c) => {
       const body = z
-        .object({
+        .strictObject({
           value: z.string().min(1).max(8000),
           label: z.string().max(60).optional(),
           domains: z.array(z.string()).optional(),
         })
-        .strict()
         .parse(await c.req.json());
       const saved = await fill(c.var.actor.id, c.req.param("id"), body.value, {
         ...(body.label?.trim() ? { label: body.label.trim() } : {}),

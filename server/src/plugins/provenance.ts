@@ -70,7 +70,7 @@ export const provenanceManifestSchema = z.strictObject({
   targetSha256: hexSha256Schema,
   declaredBindings: z.array(declaredBindingSchema).max(200),
   publisher: z.string().trim().min(1).max(120).optional(),
-  issuedAt: z.string().datetime().optional(),
+  issuedAt: z.iso.datetime().optional(),
 });
 
 export type ProvenanceManifest = z.infer<typeof provenanceManifestSchema>;

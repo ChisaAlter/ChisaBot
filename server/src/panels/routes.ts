@@ -12,18 +12,16 @@ import type { PanelBroker } from "./broker";
 const id = z.string().min(1).max(128),
   version = z.number().int().positive(),
   key = id;
-const commit = z
-  .object({
-    draftId: id,
-    expectedDraftRevision: version,
-    baseInstanceVersion: version.optional(),
-    baseLibraryVersion: version.optional(),
-    libraryId: id.optional(),
-    mode: z.enum(["first", "instance", "new-library", "update-library"]),
-    idempotencyKey: key,
-    resetState: z.boolean(),
-  })
-  .strict();
+const commit = z.strictObject({
+  draftId: id,
+  expectedDraftRevision: version,
+  baseInstanceVersion: version.optional(),
+  baseLibraryVersion: version.optional(),
+  libraryId: id.optional(),
+  mode: z.enum(["first", "instance", "new-library", "update-library"]),
+  idempotencyKey: key,
+  resetState: z.boolean(),
+});
 export function createPanelRoutes(options: {
   store: PanelStore;
   authoring: PanelAuthoring;
@@ -141,8 +139,7 @@ export function createPanelRoutes(options: {
   app.post("/:botId/authoring", async (c) => {
     const ctx = actor(c),
       input = z
-        .object({ targetInstanceId: id.optional() })
-        .strict()
+        .strictObject({ targetInstanceId: id.optional() })
         .parse(await c.req.json());
     return c.json({
       result: await options.authoring.beginPanelAuthoring(
@@ -160,12 +157,11 @@ export function createPanelRoutes(options: {
   app.post("/:botId/drafts", async (c) => {
     const ctx = actor(c),
       input = z
-        .object({
+        .strictObject({
           sessionId: id,
           expectedDraftRevision: z.number().int().nonnegative(),
           definition: z.unknown(),
         })
-        .strict()
         .parse(await c.req.json());
     return c.json({
       result: await options.authoring.proposePanelDraft(ctx, {
@@ -206,8 +202,11 @@ export function createPanelRoutes(options: {
     const ctx = actor(c);
     await access(ctx, true);
     const input = z
-      .object({ libraryId: id, libraryVersion: version, idempotencyKey: key })
-      .strict()
+      .strictObject({
+        libraryId: id,
+        libraryVersion: version,
+        idempotencyKey: key,
+      })
       .parse(await c.req.json());
     return c.json({ result: await options.store.install(ctx, input) });
   });
@@ -215,8 +214,7 @@ export function createPanelRoutes(options: {
     const ctx = actor(c);
     await access(ctx, true);
     const input = z
-      .object({ expectedVersion: version })
-      .strict()
+      .strictObject({ expectedVersion: version })
       .parse(await c.req.json());
     await options.store.archiveLibrary(
       ctx,
@@ -229,19 +227,17 @@ export function createPanelRoutes(options: {
     const ctx = actor(c);
     await access(ctx, true);
     const input = z
-      .object({
+      .strictObject({
         expectedVersion: version,
         title: z.string().min(1).max(80).optional(),
         collapsed: z.boolean().optional(),
         size: z
-          .object({
+          .strictObject({
             width: z.number().min(280).max(600),
             height: z.union([z.literal("auto"), z.number().min(160).max(960)]),
           })
-          .strict()
           .optional(),
       })
-      .strict()
       .parse(await c.req.json());
     return c.json({
       result: await options.store.updateLayout(ctx, {
@@ -264,8 +260,7 @@ export function createPanelRoutes(options: {
     const ctx = actor(c);
     await access(ctx, true);
     const input = z
-      .object({ expectedVersion: version })
-      .strict()
+      .strictObject({ expectedVersion: version })
       .parse(await c.req.json());
     await options.store.remove(
       ctx,
@@ -278,12 +273,11 @@ export function createPanelRoutes(options: {
     const ctx = actor(c);
     await access(ctx, true);
     const input = z
-      .object({
+      .strictObject({
         items: z
-          .array(z.object({ id, expectedVersion: version }).strict())
+          .array(z.strictObject({ id, expectedVersion: version }))
           .max(100),
       })
-      .strict()
       .parse(await c.req.json());
     await options.store.reorder(ctx, input.items);
     return c.json({ result: { ok: true } });
@@ -302,13 +296,12 @@ export function createPanelRoutes(options: {
     const ctx = actor(c);
     await access(ctx, true);
     const input = z
-      .object({
+      .strictObject({
         expectedVersion: version,
         version,
         idempotencyKey: key,
         resetState: z.boolean(),
       })
-      .strict()
       .parse(await c.req.json());
     return c.json({
       result: await options.store.rollback(ctx, {
@@ -331,13 +324,12 @@ export function createPanelRoutes(options: {
     const ctx = actor(c);
     await access(ctx);
     const input = z
-      .object({
+      .strictObject({
         instanceVersion: version,
         stateRevision: z.number().int().nonnegative(),
         value: z.unknown(),
         resetIncompatible: z.boolean().optional(),
       })
-      .strict()
       .parse(await c.req.json());
     const value = JSON.parse(JSON.stringify(input.value));
     await options.store.writeState(ctx, {
@@ -357,8 +349,7 @@ export function createPanelRoutes(options: {
   );
   app.post("/:botId/instances/:instanceId/grants/:capabilityId", async (c) => {
     const input = z
-      .object({ instanceVersion: version })
-      .strict()
+      .strictObject({ instanceVersion: version })
       .parse(await c.req.json());
     return c.json({
       result: await options.broker.approveCapability(
@@ -385,8 +376,7 @@ export function createPanelRoutes(options: {
   );
   app.post("/:botId/instances/:instanceId/data/:capabilityId", async (c) => {
     const input = z
-      .object({ instanceVersion: version, args: z.unknown() })
-      .strict()
+      .strictObject({ instanceVersion: version, args: z.unknown() })
       .parse(await c.req.json());
     return c.json({
       result: await options.broker.readPanelData(
@@ -404,12 +394,11 @@ export function createPanelRoutes(options: {
   });
   app.post("/:botId/instances/:instanceId/tasks/:capabilityId", async (c) => {
     const input = z
-      .object({
+      .strictObject({
         instanceVersion: version,
         args: z.unknown(),
         idempotencyKey: key,
       })
-      .strict()
       .parse(await c.req.json());
     return c.json({
       result: await options.broker.requestPanelTask(

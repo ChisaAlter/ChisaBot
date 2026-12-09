@@ -876,12 +876,11 @@ export function createPages(
     );
     app.patch("/:id", small, async (c) => {
       const body = z
-        .object({
+        .strictObject({
           title: z.string().optional(),
           description: z.string().nullable().optional(),
           published: z.boolean().optional(),
         })
-        .strict()
         .parse(await c.req.json());
       const owner = c.var.actor.id;
       const id = c.req.param("id");
@@ -998,25 +997,23 @@ export function createPages(
         }
       },
     });
-    const assetSchema = z
-      .object({
-        path: z
-          .string()
-          .max(500)
-          .optional()
-          .describe("你工作区里的文件路径，如 images/cover.jpg"),
-        url: z
-          .string()
-          .max(2000)
-          .optional()
-          .describe("公网图片网址（会下载存进页面，不会热链）"),
-        name: z
-          .string()
-          .max(80)
-          .optional()
-          .describe("页面里用的名字，如 cover.jpg；页面里写 assets/cover.jpg"),
-      })
-      .strict();
+    const assetSchema = z.strictObject({
+      path: z
+        .string()
+        .max(500)
+        .optional()
+        .describe("你工作区里的文件路径，如 images/cover.jpg"),
+      url: z
+        .string()
+        .max(2000)
+        .optional()
+        .describe("公网图片网址（会下载存进页面，不会热链）"),
+      name: z
+        .string()
+        .max(80)
+        .optional()
+        .describe("页面里用的名字，如 cover.jpg；页面里写 assets/cover.jpg"),
+    });
     const done = async (page: PageView, what: string, extra = "") => {
       const link = await linkFor(owner, page);
       const full = /^https?:/.test(link);
@@ -1029,36 +1026,34 @@ export function createPages(
           `页面在沙箱里打开：可以写内联 <script> 做交互，但连不了任何接口（没有 fetch），表单交不出去，所以内容要一次写全。图片等文件放进 assets（工作区文件或公网图片网址），页面里用相对地址 assets/名字 引用。` +
           PAGE_TEMPLATE_GUIDE +
           `内容要具体、真实、完整（日期、地点、时间、价格、联系方式都写上），不要占位文字；结构清楚、留白充足，一页讲一件事。`,
-        z
-          .object({
-            title: z
-              .string()
-              .min(1)
-              .max(80)
-              .describe("页面标题（浏览器标签和卡片上显示）"),
-            description: z
-              .string()
-              .max(200)
-              .optional()
-              .describe("一句话简介（分享预览用）"),
-            html: z
-              .string()
-              .min(1)
-              .describe(
-                "正文 HTML（用上面的类名，不用写 <html>/<head>）；完全自己设计时写完整文档",
-              ),
-            css: z.string().optional().describe("追加的 CSS（可选）"),
-            assets: z
-              .array(assetSchema)
-              .max(PAGE_LIMITS.assetsPerPage)
-              .optional()
-              .describe("页面用到的图片等文件"),
-            published: z
-              .boolean()
-              .optional()
-              .describe("默认 true；用户说先别发出去时传 false"),
-          })
-          .strict(),
+        z.strictObject({
+          title: z
+            .string()
+            .min(1)
+            .max(80)
+            .describe("页面标题（浏览器标签和卡片上显示）"),
+          description: z
+            .string()
+            .max(200)
+            .optional()
+            .describe("一句话简介（分享预览用）"),
+          html: z
+            .string()
+            .min(1)
+            .describe(
+              "正文 HTML（用上面的类名，不用写 <html>/<head>）；完全自己设计时写完整文档",
+            ),
+          css: z.string().optional().describe("追加的 CSS（可选）"),
+          assets: z
+            .array(assetSchema)
+            .max(PAGE_LIMITS.assetsPerPage)
+            .optional()
+            .describe("页面用到的图片等文件"),
+          published: z
+            .boolean()
+            .optional()
+            .describe("默认 true；用户说先别发出去时传 false"),
+        }),
         async (input) => {
           let page = await create(owner, {
             agentId,
@@ -1090,32 +1085,28 @@ export function createPages(
       tool(
         "page_update",
         "改一个已有页面，每次改动存成新的一版（用户可以在 设置 → 页面 里恢复旧版）。换 title 时，正文里和旧标题一字不差的 <h1> 会自动跟着换；别的大标题写法要用 edits 改。小改用 edits（原文 → 新文，原文要在当前版里恰好出现一次）；大改传完整的新 html。也能换标题、追加 / 替换素材。改之前不确定内容就先 page_get。",
-        z
-          .object({
-            page: z.string().describe("页面 id、slug 或链接"),
-            edits: z
-              .array(
-                z
-                  .object({ find: z.string().min(1), replace: z.string() })
-                  .strict(),
-              )
-              .max(30)
-              .optional(),
-            html: z.string().optional().describe("整页换成这份新正文"),
-            css: z.string().optional().describe("整份替换追加的 CSS"),
-            title: z.string().max(80).optional(),
-            description: z.string().max(200).optional(),
-            assets: z
-              .array(assetSchema)
-              .max(PAGE_LIMITS.assetsPerPage)
-              .optional(),
-            note: z
-              .string()
-              .max(200)
-              .optional()
-              .describe("这一版改了什么（一句话）"),
-          })
-          .strict(),
+        z.strictObject({
+          page: z.string().describe("页面 id、slug 或链接"),
+          edits: z
+            .array(
+              z.strictObject({ find: z.string().min(1), replace: z.string() }),
+            )
+            .max(30)
+            .optional(),
+          html: z.string().optional().describe("整页换成这份新正文"),
+          css: z.string().optional().describe("整份替换追加的 CSS"),
+          title: z.string().max(80).optional(),
+          description: z.string().max(200).optional(),
+          assets: z
+            .array(assetSchema)
+            .max(PAGE_LIMITS.assetsPerPage)
+            .optional(),
+          note: z
+            .string()
+            .max(200)
+            .optional()
+            .describe("这一版改了什么（一句话）"),
+        }),
         async (input) => {
           const target = await mustRow(owner, input.page);
           let extra = "";
@@ -1162,9 +1153,7 @@ export function createPages(
       tool(
         "page_get",
         "读一个页面当前版的内容（正文 HTML、追加 CSS、素材列表），改之前用。",
-        z
-          .object({ page: z.string().describe("页面 id、slug 或链接") })
-          .strict(),
+        z.strictObject({ page: z.string().describe("页面 id、slug 或链接") }),
         async (input) => {
           const page = await mustRow(owner, input.page);
           const current = await version(page.id, page.current_version);
@@ -1184,7 +1173,7 @@ export function createPages(
       tool(
         "page_list",
         "列出用户的页面（标题、状态、链接）。",
-        z.object({}).strict(),
+        z.strictObject({}),
         async () => {
           const pages = await list(owner);
           if (!pages.length) return "还没有页面。";
@@ -1201,7 +1190,7 @@ export function createPages(
       tool(
         "page_publish",
         "发布或下线一个页面。下线后链接打不开（内容保留，可以再发布）。",
-        z.object({ page: z.string(), published: z.boolean() }).strict(),
+        z.strictObject({ page: z.string(), published: z.boolean() }),
         async (input) => {
           const page = await setPublished(owner, input.page, input.published);
           return done(page, input.published ? "已发布" : "已下线");
@@ -1210,7 +1199,7 @@ export function createPages(
       tool(
         "page_delete",
         "删除一个页面（链接立刻失效，连素材一起删）。只在用户明确要求删除时调用；只是不想让别人看到就用 page_publish 下线。",
-        z.object({ page: z.string() }).strict(),
+        z.strictObject({ page: z.string() }),
         async (input) => {
           const page = await mustRow(owner, input.page);
           await remove(owner, page.id);

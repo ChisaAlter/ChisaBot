@@ -9,7 +9,7 @@ import { type CardCheck, registerCardCheck } from "./tool-renderers";
 /**
  * `schedule_create` 确认内容卡（收口至 `min(100%, 560px)` 单层 `16px` `data-surface="bubble"`）。
  */
-const parameters = z.object({ title: z.string().optional() }).passthrough();
+const parameters = z.looseObject({ title: z.string().optional() });
 
 type Created = {
   ok?: boolean;

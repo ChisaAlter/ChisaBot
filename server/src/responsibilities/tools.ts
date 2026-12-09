@@ -73,7 +73,7 @@ export function responsibilityTools(options: {
     tool(
       "list_responsibilities",
       "Inspect this person's durable responsibilities and progress for this Bot.",
-      z.object({}).strict(),
+      z.strictObject({}),
       async () =>
         (await store.list(ownerUserId)).filter(
           (goal) => goal.agentId === agentId,

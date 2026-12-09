@@ -1049,24 +1049,228 @@ function checkCanonicalZIndexTokens(): void {
   }
 }
 
-checkCrossBoundaryImports();
-checkDomainRedLines();
-checkNoSourceScanningTests();
-checkDocsLinks();
-checkNoRuntimeCapabilityDuckTyping();
-checkPureKernelZeroIo();
-checkRouteCodeSplittingGuards();
-checkCanonicalZIndexTokens();
+const DEPRECATED_ZOD_OBJECT_METHODS = new Set(["strict", "passthrough"]);
+const DEPRECATED_ZOD_STRING_METHODS = new Set([
+  "email",
+  "url",
+  "uuid",
+  "datetime",
+]);
+const ZOD_DERIVATION_METHODS = new Set([
+  "partial",
+  "pick",
+  "omit",
+  "extend",
+  "merge",
+  "required",
+]);
 
-if (violations.length > 0) {
-  console.error(
-    `Architecture check failed with ${violations.length} violation(s):`,
-  );
-  for (const v of violations) {
-    console.error(
-      `  [${v.rule}] ${v.line ? `${v.file}:${v.line}` : v.file} — ${v.message}`,
-    );
+function unwrapExpr(expr: ts.Expression): ts.Expression {
+  let current = expr;
+  while (
+    ts.isParenthesizedExpression(current) ||
+    ts.isAsExpression(current) ||
+    ts.isNonNullExpression(current)
+  ) {
+    current = current.expression;
   }
-  process.exit(1);
+  return current;
 }
-console.log("OK: AST architecture guard passed (all 8 rules clean).");
+
+function collectZodIdentifiers(sf: ts.SourceFile): Set<string> {
+  const ids = new Set<string>();
+  for (const stmt of sf.statements) {
+    if (
+      !ts.isImportDeclaration(stmt) ||
+      !ts.isStringLiteral(stmt.moduleSpecifier) ||
+      !stmt.importClause ||
+      stmt.importClause.isTypeOnly
+    ) {
+      continue;
+    }
+    const spec = stmt.moduleSpecifier.text;
+    if (spec !== "zod" && !spec.startsWith("zod/")) continue;
+    const clause = stmt.importClause;
+    if (clause.name) ids.add(clause.name.text);
+    if (clause.namedBindings) {
+      if (ts.isNamespaceImport(clause.namedBindings)) {
+        ids.add(clause.namedBindings.name.text);
+      } else {
+        for (const el of clause.namedBindings.elements) {
+          if (!el.isTypeOnly) ids.add(el.name.text);
+        }
+      }
+    }
+  }
+  return ids;
+}
+
+function inspectChain(expr: ts.Expression): {
+  root: ts.Expression;
+  methods: string[];
+  hasCall: boolean;
+} {
+  const methods: string[] = [];
+  let hasCall = false;
+  let current = unwrapExpr(expr);
+  while (true) {
+    if (
+      ts.isCallExpression(current) &&
+      ts.isPropertyAccessExpression(current.expression)
+    ) {
+      hasCall = true;
+      methods.push(current.expression.name.text);
+      current = unwrapExpr(current.expression.expression);
+    } else if (ts.isPropertyAccessExpression(current)) {
+      current = unwrapExpr(current.expression);
+    } else {
+      break;
+    }
+  }
+  return { root: current, methods, hasCall };
+}
+
+function isZodNamespaceAccess(
+  expr: ts.Expression,
+  zodIds: ReadonlySet<string>,
+): boolean {
+  const unwrapped = unwrapExpr(expr);
+  if (ts.isIdentifier(unwrapped) && zodIds.has(unwrapped.text)) return true;
+  if (
+    ts.isPropertyAccessExpression(unwrapped) &&
+    ts.isIdentifier(unwrapped.expression) &&
+    zodIds.has(unwrapped.expression.text)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function isZodSchemaExpr(
+  expr: ts.Expression,
+  zodIds: ReadonlySet<string>,
+  schemaVars: ReadonlySet<string>,
+): boolean {
+  if (isZodNamespaceAccess(expr, zodIds)) return false;
+  const { root, hasCall } = inspectChain(expr);
+  if (ts.isIdentifier(root)) {
+    if (zodIds.has(root.text) && hasCall) return true;
+    if (schemaVars.has(root.text)) return true;
+  }
+  return false;
+}
+
+export function findDeprecatedZodV3Violations(
+  sf: ts.SourceFile,
+  rel: string,
+): Violation[] {
+  const found: Violation[] = [];
+  const zodIds = collectZodIdentifiers(sf);
+  const schemaVars = new Set<string>();
+
+  const collectVars = (node: ts.Node) => {
+    if (
+      ts.isVariableDeclaration(node) &&
+      ts.isIdentifier(node.name) &&
+      node.initializer &&
+      isZodSchemaExpr(node.initializer, zodIds, schemaVars)
+    ) {
+      schemaVars.add(node.name.text);
+    }
+    ts.forEachChild(node, collectVars);
+  };
+  if (zodIds.size > 0) collectVars(sf);
+
+  const replacementFor = (method: string): string => {
+    switch (method) {
+      case "strict":
+        return "z.strictObject(...)";
+      case "passthrough":
+        return "z.looseObject(...)";
+      case "datetime":
+        return "z.iso.datetime(...)";
+      default:
+        return `z.${method}(...)`;
+    }
+  };
+
+  const visit = (node: ts.Node) => {
+    if (
+      ts.isCallExpression(node) &&
+      ts.isPropertyAccessExpression(node.expression)
+    ) {
+      const method = node.expression.name.text;
+      const recv = node.expression.expression;
+      if (DEPRECATED_ZOD_STRING_METHODS.has(method)) {
+        if (isZodSchemaExpr(recv, zodIds, schemaVars)) {
+          found.push({
+            rule: "Rule 9 (no-deprecated-zod-v3)",
+            file: rel,
+            line: lineOf(sf, node.expression.name),
+            message: `Deprecated Zod v3 method ".${method}()" is forbidden; use ${replacementFor(method)}`,
+          });
+        }
+      } else if (DEPRECATED_ZOD_OBJECT_METHODS.has(method)) {
+        const { root, methods } = inspectChain(recv);
+        const isSchemaLike =
+          isZodSchemaExpr(recv, zodIds, schemaVars) ||
+          methods.some((m) => ZOD_DERIVATION_METHODS.has(m)) ||
+          (ts.isIdentifier(root) && /Schema$/i.test(root.text));
+        if (isSchemaLike) {
+          found.push({
+            rule: "Rule 9 (no-deprecated-zod-v3)",
+            file: rel,
+            line: lineOf(sf, node.expression.name),
+            message: `Deprecated Zod v3 method ".${method}()" is forbidden; use ${replacementFor(method)}`,
+          });
+        }
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  return found;
+}
+
+function checkNoDeprecatedZodV3(): void {
+  const roots = [
+    path.join(ROOT, "server", "src"),
+    path.join(ROOT, "shared"),
+    path.join(ROOT, "app", "src"),
+  ];
+  for (const dir of roots) {
+    for (const file of collectFiles(dir, (n) =>
+      SOURCE_EXTS.has(path.extname(n)),
+    )) {
+      const { sf } = parseSource(file);
+      for (const v of findDeprecatedZodV3Violations(sf, relPath(file))) {
+        violations.push(v);
+      }
+    }
+  }
+}
+
+if (import.meta.main) {
+  checkCrossBoundaryImports();
+  checkDomainRedLines();
+  checkNoSourceScanningTests();
+  checkDocsLinks();
+  checkNoRuntimeCapabilityDuckTyping();
+  checkPureKernelZeroIo();
+  checkRouteCodeSplittingGuards();
+  checkCanonicalZIndexTokens();
+  checkNoDeprecatedZodV3();
+
+  if (violations.length > 0) {
+    console.error(
+      `Architecture check failed with ${violations.length} violation(s):`,
+    );
+    for (const v of violations) {
+      console.error(
+        `  [${v.rule}] ${v.line ? `${v.file}:${v.line}` : v.file} — ${v.message}`,
+      );
+    }
+    process.exit(1);
+  }
+  console.log("OK: AST architecture guard passed (all 9 rules clean).");
+}

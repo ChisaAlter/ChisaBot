@@ -20,7 +20,7 @@ const questionSchema = z.object({
   /** CB-147：结构化表单字段；存在时回答必须按 schema 校验的键值对而非自由文本。 */
   fields: userFormFieldsSchema.optional(),
   /** CB-147：显式超时终态——过期问题拒答并在 UI 呈「已过期」（ISO 时间串；缺省不过期）。 */
-  expiresAt: z.string().datetime().optional(),
+  expiresAt: z.iso.datetime().optional(),
   sourceBotId: z.string().min(1).optional(),
   channelId: z.string().min(1).optional(),
   /** 后台任务触发提问时持久化的来源归属，供 PendingQuestion 渲染 .decision-origin-row。 */

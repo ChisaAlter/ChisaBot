@@ -63,17 +63,15 @@ type HarnessRow = {
   updated_by: string | null;
 };
 
-const harnessPatchSchema = z
-  .object({
-    memoryDreaming: z.boolean().optional(),
-    interactiveForms: z.boolean().optional(),
-    browserSubagent: z.boolean().optional(),
-    cookieImport: z.boolean().optional(),
-    passkeyForward: z.boolean().optional(),
-    desktopControl: z.boolean().optional(),
-    teachByDemo: z.boolean().optional(),
-  })
-  .strict();
+const harnessPatchSchema = z.strictObject({
+  memoryDreaming: z.boolean().optional(),
+  interactiveForms: z.boolean().optional(),
+  browserSubagent: z.boolean().optional(),
+  cookieImport: z.boolean().optional(),
+  passkeyForward: z.boolean().optional(),
+  desktopControl: z.boolean().optional(),
+  teachByDemo: z.boolean().optional(),
+});
 
 export function parseHarnessPatch(
   raw: unknown,

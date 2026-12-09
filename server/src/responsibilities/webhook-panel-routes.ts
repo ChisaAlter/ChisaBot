@@ -142,63 +142,56 @@ function emptyStatusCounts(): Record<WebhookRunStatus, number> {
   };
 }
 
-const createWebhookRuleSchema = z
-  .object({
-    title: z
-      .string({ error: "请输入规则名称。" })
-      .trim()
-      .min(1, "规则名称不能为空。")
-      .max(160, "规则名称不能超过 160 个字符。"),
-    agentId: z
-      .string({ error: "请选择执行机器人。" })
-      .trim()
-      .min(1, "请选择执行机器人。")
-      .max(128),
-    instruction: z
-      .string({ error: "请输入触发后机器人要执行的指令。" })
-      .trim()
-      .min(1, "触发指令不能为空。")
-      .max(6000, "触发指令不能超过 6000 个字符。"),
-    successCriteria: z.string().trim().max(3000).optional(),
-    kind: z.enum(WEBHOOK_TRIGGER_KINDS, {
-      error: "仅支持 webhook、github、linear、sentry、pagerduty 五类签名族。",
-    }),
-    repository: z
-      .string()
-      .trim()
-      .regex(/^[\w.-]+\/[\w.-]+$/, "GitHub 仓库格式须为 owner/name。")
-      .max(256)
-      .optional(),
-    eventTypes: z.array(z.string().trim().min(1).max(128)).max(20).optional(),
-    fieldFilter: z
-      .object({
-        path: z
-          .string()
-          .trim()
-          .regex(
-            /^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+){0,7}$/,
-            "字段路径格式如 data.team.key。",
-          ),
-        equals: z.string().trim().min(1).max(256),
-      })
-      .strict()
-      .optional(),
-    secret: z.string().trim().max(4096).optional(),
-    responsibilityId: z.string().trim().min(1).max(128).optional(),
-  })
-  .strict();
+const createWebhookRuleSchema = z.strictObject({
+  title: z
+    .string({ error: "请输入规则名称。" })
+    .trim()
+    .min(1, "规则名称不能为空。")
+    .max(160, "规则名称不能超过 160 个字符。"),
+  agentId: z
+    .string({ error: "请选择执行机器人。" })
+    .trim()
+    .min(1, "请选择执行机器人。")
+    .max(128),
+  instruction: z
+    .string({ error: "请输入触发后机器人要执行的指令。" })
+    .trim()
+    .min(1, "触发指令不能为空。")
+    .max(6000, "触发指令不能超过 6000 个字符。"),
+  successCriteria: z.string().trim().max(3000).optional(),
+  kind: z.enum(WEBHOOK_TRIGGER_KINDS, {
+    error: "仅支持 webhook、github、linear、sentry、pagerduty 五类签名族。",
+  }),
+  repository: z
+    .string()
+    .trim()
+    .regex(/^[\w.-]+\/[\w.-]+$/, "GitHub 仓库格式须为 owner/name。")
+    .max(256)
+    .optional(),
+  eventTypes: z.array(z.string().trim().min(1).max(128)).max(20).optional(),
+  fieldFilter: z
+    .strictObject({
+      path: z
+        .string()
+        .trim()
+        .regex(
+          /^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+){0,7}$/,
+          "字段路径格式如 data.team.key。",
+        ),
+      equals: z.string().trim().min(1).max(256),
+    })
+    .optional(),
+  secret: z.string().trim().max(4096).optional(),
+  responsibilityId: z.string().trim().min(1).max(128).optional(),
+});
 
-const toggleEnabledSchema = z
-  .object({
-    enabled: z.boolean({ error: "enabled 必须是布尔值。" }),
-  })
-  .strict();
+const toggleEnabledSchema = z.strictObject({
+  enabled: z.boolean({ error: "enabled 必须是布尔值。" }),
+});
 
-const rotateSecretSchema = z
-  .object({
-    secret: z.string().trim().min(1).max(4096).optional(),
-  })
-  .strict();
+const rotateSecretSchema = z.strictObject({
+  secret: z.string().trim().min(1).max(4096).optional(),
+});
 
 function buildTriggerConfig(
   input: z.infer<typeof createWebhookRuleSchema>,

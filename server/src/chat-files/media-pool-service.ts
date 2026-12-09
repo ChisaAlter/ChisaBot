@@ -377,40 +377,34 @@ const IMAGE_EXT_BY_MIME: Record<string, string> = {
   "image/webp": "webp",
 };
 
-const poolEntryInputSchema = z
-  .object({
-    id: z
-      .string()
-      .trim()
-      .regex(/^[A-Za-z0-9_.:-]{2,80}$/, "条目 ID 仅支持字母、数字与 _ . : -")
-      .optional(),
-    label: z.string().trim().min(1, "显示名称不能为空。").max(80),
-    capability: z.enum(MEDIA_CAPABILITIES),
-    provider: z.enum(MEDIA_POOL_PROVIDERS),
-    baseUrl: z.string().trim().min(1, "接口地址不能为空。").max(300),
-    model: z.string().trim().min(1, "模型名称不能为空。").max(160),
-    costHint: z.string().trim().max(120).optional().default(""),
-    styleTags: z
-      .array(z.string().trim().max(32))
-      .max(16)
-      .optional()
-      .default([]),
-    maxReferenceImages: z
-      .number()
-      .int("最大参考图数量必须是整数。")
-      .min(0, "最大参考图数量不能小于 0。")
-      .max(
-        MAX_MEDIA_REFERENCE_IMAGES,
-        `最大参考图数量不能超过 ${MAX_MEDIA_REFERENCE_IMAGES}。`,
-      )
-      .optional()
-      .default(0),
-    paramSchema: z.unknown().optional(),
-    enabled: z.boolean().optional().default(true),
-    apiKey: z.string().max(4000).optional(),
-    clearApiKey: z.boolean().optional(),
-  })
-  .strict();
+const poolEntryInputSchema = z.strictObject({
+  id: z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z0-9_.:-]{2,80}$/, "条目 ID 仅支持字母、数字与 _ . : -")
+    .optional(),
+  label: z.string().trim().min(1, "显示名称不能为空。").max(80),
+  capability: z.enum(MEDIA_CAPABILITIES),
+  provider: z.enum(MEDIA_POOL_PROVIDERS),
+  baseUrl: z.string().trim().min(1, "接口地址不能为空。").max(300),
+  model: z.string().trim().min(1, "模型名称不能为空。").max(160),
+  costHint: z.string().trim().max(120).optional().default(""),
+  styleTags: z.array(z.string().trim().max(32)).max(16).optional().default([]),
+  maxReferenceImages: z
+    .number()
+    .int("最大参考图数量必须是整数。")
+    .min(0, "最大参考图数量不能小于 0。")
+    .max(
+      MAX_MEDIA_REFERENCE_IMAGES,
+      `最大参考图数量不能超过 ${MAX_MEDIA_REFERENCE_IMAGES}。`,
+    )
+    .optional()
+    .default(0),
+  paramSchema: z.unknown().optional(),
+  enabled: z.boolean().optional().default(true),
+  apiKey: z.string().max(4000).optional(),
+  clearApiKey: z.boolean().optional(),
+});
 
 function defaultTransport(url: string, init?: RequestInit): Promise<Response> {
   return modelProviderFetch(url, init);
@@ -2226,12 +2220,10 @@ export function createMediaPoolService(
         wrap(
           "media_pool_list",
           "列出多模态创作模型池中已启用的生图、多图编辑、视频生成与视频理解模型，包含画风标签、成本提示、最大参考图数量与允许透传的 paramSchema，便于自主选型。",
-          z
-            .object({
-              capability: z.enum(MEDIA_CAPABILITIES).optional(),
-              tag: z.string().trim().max(32).optional(),
-            })
-            .strict(),
+          z.strictObject({
+            capability: z.enum(MEDIA_CAPABILITIES).optional(),
+            tag: z.string().trim().max(32).optional(),
+          }),
           async (input) => {
             const list = await listEntries({
               includeDisabled: false,
@@ -2267,18 +2259,16 @@ export function createMediaPoolService(
         wrap(
           "image_generate_multi",
           `使用多模态模型池中的指定模型生成或编辑图片，支持最多 ${MAX_MEDIA_REFERENCE_IMAGES} 张参考图，并严格按该模型的 paramSchema 透传自定义参数。`,
-          z
-            .object({
-              prompt: z.string().trim().min(1).max(2000),
-              modelId: z.string().trim().max(80).optional(),
-              aspect_ratio: z.enum(IMAGE_ASPECTS).optional(),
-              reference_sources: z
-                .array(z.string().trim().min(1).max(400))
-                .max(MAX_MEDIA_REFERENCE_IMAGES)
-                .optional(),
-              params: z.record(z.string(), z.unknown()).optional(),
-            })
-            .strict(),
+          z.strictObject({
+            prompt: z.string().trim().min(1).max(2000),
+            modelId: z.string().trim().max(80).optional(),
+            aspect_ratio: z.enum(IMAGE_ASPECTS).optional(),
+            reference_sources: z
+              .array(z.string().trim().min(1).max(400))
+              .max(MAX_MEDIA_REFERENCE_IMAGES)
+              .optional(),
+            params: z.record(z.string(), z.unknown()).optional(),
+          }),
           async (input) => {
             const { file, entry } = await generateImageMulti(owner, agentId, {
               prompt: input.prompt,
@@ -2307,20 +2297,18 @@ export function createMediaPoolService(
         wrap(
           "video_generate",
           "提交异步视频生成任务或查询任务状态。支持幂等 request_key 防止重复扣费；任务完成后自动落盘为可播放视频卡片。",
-          z
-            .object({
-              action: z.enum(["submit", "status"]).optional().default("submit"),
-              prompt: z.string().trim().max(2000).optional(),
-              request_key: z.string().trim().min(1).max(120).optional(),
-              task_id: z.string().trim().min(1).max(80).optional(),
-              modelId: z.string().trim().max(80).optional(),
-              reference_sources: z
-                .array(z.string().trim().min(1).max(400))
-                .max(MAX_MEDIA_REFERENCE_IMAGES)
-                .optional(),
-              params: z.record(z.string(), z.unknown()).optional(),
-            })
-            .strict(),
+          z.strictObject({
+            action: z.enum(["submit", "status"]).optional().default("submit"),
+            prompt: z.string().trim().max(2000).optional(),
+            request_key: z.string().trim().min(1).max(120).optional(),
+            task_id: z.string().trim().min(1).max(80).optional(),
+            modelId: z.string().trim().max(80).optional(),
+            reference_sources: z
+              .array(z.string().trim().min(1).max(400))
+              .max(MAX_MEDIA_REFERENCE_IMAGES)
+              .optional(),
+            params: z.record(z.string(), z.unknown()).optional(),
+          }),
           async (input) => {
             if (input.action === "status") {
               const task = await pollVideoGenerationStatus(owner, agentId, {
@@ -2365,15 +2353,13 @@ export function createMediaPoolService(
         wrap(
           "video_inspect",
           "专项视频理解子会话工具：通过标准多模态协议或安全关键帧抽样分析视频画面、动作、字幕与音轨内容，支持多轮追问。",
-          z
-            .object({
-              question: z.string().trim().min(1).max(1000),
-              source: z.string().trim().max(400).optional(),
-              modelId: z.string().trim().max(80).optional(),
-              frame_count: z.number().int().min(1).max(8).optional(),
-              focus_timestamp: z.string().trim().max(40).optional(),
-            })
-            .strict(),
+          z.strictObject({
+            question: z.string().trim().min(1).max(1000),
+            source: z.string().trim().max(400).optional(),
+            modelId: z.string().trim().max(80).optional(),
+            frame_count: z.number().int().min(1).max(8).optional(),
+            focus_timestamp: z.string().trim().max(40).optional(),
+          }),
           async (input) => {
             const result = await inspectVideo(owner, agentId, {
               question: input.question,
@@ -2495,13 +2481,11 @@ export function createMediaPoolService(
       return c.json({ error: "生成头像失败，请稍后重试。" }, 502);
     });
 
-    const generateAvatarBodySchema = z
-      .object({
-        prompt: z.string().trim().max(1000).optional(),
-        modelId: z.string().trim().max(80).optional(),
-        style: z.string().trim().max(80).optional(),
-      })
-      .strict();
+    const generateAvatarBodySchema = z.strictObject({
+      prompt: z.string().trim().max(1000).optional(),
+      modelId: z.string().trim().max(80).optional(),
+      style: z.string().trim().max(80).optional(),
+    });
 
     const noStore: MiddlewareHandler<{ Variables: AppVariables }> = async (
       c,

@@ -35,50 +35,40 @@ export type TaskSourceOptions = {
 };
 
 const limitSchema = z.number().int().min(1).max(50).default(20);
-const fileConfig = z
-  .object({
-    path: z.string().min(1).max(1000),
-    files: z.array(z.string().min(1).max(500)).max(20).optional(),
-    limit: limitSchema,
-  })
-  .strict();
+const fileConfig = z.strictObject({
+  path: z.string().min(1).max(1000),
+  files: z.array(z.string().min(1).max(500)).max(20).optional(),
+  limit: limitSchema,
+});
 const configs = {
-  calendar: z
-    .object({
-      days: z.number().int().min(1).max(30).default(7),
-      limit: limitSchema,
-    })
-    .strict(),
-  email: z
-    .object({
-      unreadOnly: z.boolean().default(true),
-      limit: z.number().int().min(1).max(20).default(20),
-    })
-    .strict(),
-  github: z
-    .object({
-      repo: z
-        .string()
-        .regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/),
-      limit: limitSchema,
-    })
-    .strict(),
+  calendar: z.strictObject({
+    days: z.number().int().min(1).max(30).default(7),
+    limit: limitSchema,
+  }),
+  email: z.strictObject({
+    unreadOnly: z.boolean().default(true),
+    limit: z.number().int().min(1).max(20).default(20),
+  }),
+  github: z.strictObject({
+    repo: z
+      .string()
+      .regex(/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/),
+    limit: limitSchema,
+  }),
   repository: fileConfig,
   documents: fileConfig
     .partial({ path: true })
-    .extend({ mode: z.enum(["files", "pages"]).optional() })
-    .strict(),
-  messages: z
-    .object({
-      days: z.number().int().min(1).max(90).default(7),
-      threadIds: z.array(z.string().min(1).max(128)).max(30).optional(),
-      limit: limitSchema,
-    })
-    .strict(),
-  tasks: z
-    .object({ includeMemory: z.boolean().default(true), limit: limitSchema })
-    .strict(),
-  webhook: z.object({}).strict(),
+    .extend({ mode: z.enum(["files", "pages"]).optional() }),
+  messages: z.strictObject({
+    days: z.number().int().min(1).max(90).default(7),
+    threadIds: z.array(z.string().min(1).max(128)).max(30).optional(),
+    limit: limitSchema,
+  }),
+  tasks: z.strictObject({
+    includeMemory: z.boolean().default(true),
+    limit: limitSchema,
+  }),
+  webhook: z.strictObject({}),
 };
 
 const clean = (value: string, max = 180) =>

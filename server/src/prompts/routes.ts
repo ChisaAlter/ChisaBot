@@ -13,17 +13,15 @@ import {
   type PromptWorkbenchStore,
 } from "./workbench-store";
 
-const savePromptBodySchema = z
-  .object({
-    digest: z.string({ error: "缺少原版提示词摘要 digest。" }).min(1),
-    expectedRevision: z
-      .number({ error: "缺少预期版本号 expectedRevision。" })
-      .int("预期版本号必须是整数。")
-      .min(0, "预期版本号不能为负数。"),
-    content: z.string().optional(),
-    restore: z.enum(["original", "previous"]).optional(),
-  })
-  .strict();
+const savePromptBodySchema = z.strictObject({
+  digest: z.string({ error: "缺少原版提示词摘要 digest。" }).min(1),
+  expectedRevision: z
+    .number({ error: "缺少预期版本号 expectedRevision。" })
+    .int("预期版本号必须是整数。")
+    .min(0, "预期版本号不能为负数。"),
+  content: z.string().optional(),
+  restore: z.enum(["original", "previous"]).optional(),
+});
 
 export function createPromptWorkbenchRoutes(options: {
   store: PromptWorkbenchStore;

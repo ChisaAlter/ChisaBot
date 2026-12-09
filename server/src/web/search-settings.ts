@@ -248,16 +248,14 @@ function parseStoredOverrides(raw: unknown): WebSearchModelOverride[] {
   return out;
 }
 
-const providerSlotInputSchema = z
-  .object({
-    baseUrl: z.string().trim().max(300, "搜索接口地址过长。").optional(),
-    apiKey: z.string().max(4000, "搜索 API 密钥过长。").optional(),
-    clearApiKey: z.boolean().optional(),
-  })
-  .strict();
+const providerSlotInputSchema = z.strictObject({
+  baseUrl: z.string().trim().max(300, "搜索接口地址过长。").optional(),
+  apiKey: z.string().max(4000, "搜索 API 密钥过长。").optional(),
+  clearApiKey: z.boolean().optional(),
+});
 
 const modelOverrideInputSchema = z
-  .object({
+  .strictObject({
     modelId: z
       .string({ error: "模型 ID 必须是字符串。" })
       .trim()
@@ -269,7 +267,6 @@ const modelOverrideInputSchema = z
     }),
     provider: z.enum(WEB_SEARCH_PROVIDER_KINDS).optional(),
   })
-  .strict()
   .superRefine((value, ctx) => {
     if (value.mode === "provider" && !value.provider) {
       ctx.addIssue({
@@ -279,67 +276,62 @@ const modelOverrideInputSchema = z
     }
   });
 
-const webSearchSettingsInputSchema = z
-  .object({
-    defaultProvider: z.enum(WEB_SEARCH_PROVIDER_KINDS, {
-      error: "不支持的搜索供应商类型。",
-    }),
-    fallbackToBuiltin: z.boolean().optional(),
-    timeoutMs: z
-      .number()
-      .finite("超时时间必须是有效数字。")
-      .min(
-        MIN_WEB_SEARCH_TIMEOUT_MS,
-        `超时时间不能低于 ${MIN_WEB_SEARCH_TIMEOUT_MS} 毫秒。`,
-      )
-      .max(
-        MAX_WEB_SEARCH_TIMEOUT_MS,
-        `超时时间不能高于 ${MAX_WEB_SEARCH_TIMEOUT_MS} 毫秒。`,
-      )
-      .optional(),
-    maxResults: z
-      .number()
-      .int("最大结果数必须是整数。")
-      .min(1, "最大结果数至少为 1。")
-      .max(10, "最大结果数不能超过 10。")
-      .optional(),
-    providers: z
-      .object({
-        tavily: providerSlotInputSchema.optional(),
-        brave: providerSlotInputSchema.optional(),
-        serper: providerSlotInputSchema.optional(),
-        bocha: providerSlotInputSchema.optional(),
-        exa: providerSlotInputSchema.optional(),
-        custom: providerSlotInputSchema.optional(),
-      })
-      .strict()
-      .optional(),
-    modelOverrides: z
-      .array(modelOverrideInputSchema)
-      .max(
-        MAX_WEB_SEARCH_OVERRIDES,
-        `按模型覆写最多支持 ${MAX_WEB_SEARCH_OVERRIDES} 条。`,
-      )
-      .optional(),
-  })
-  .strict();
+const webSearchSettingsInputSchema = z.strictObject({
+  defaultProvider: z.enum(WEB_SEARCH_PROVIDER_KINDS, {
+    error: "不支持的搜索供应商类型。",
+  }),
+  fallbackToBuiltin: z.boolean().optional(),
+  timeoutMs: z
+    .number()
+    .finite("超时时间必须是有效数字。")
+    .min(
+      MIN_WEB_SEARCH_TIMEOUT_MS,
+      `超时时间不能低于 ${MIN_WEB_SEARCH_TIMEOUT_MS} 毫秒。`,
+    )
+    .max(
+      MAX_WEB_SEARCH_TIMEOUT_MS,
+      `超时时间不能高于 ${MAX_WEB_SEARCH_TIMEOUT_MS} 毫秒。`,
+    )
+    .optional(),
+  maxResults: z
+    .number()
+    .int("最大结果数必须是整数。")
+    .min(1, "最大结果数至少为 1。")
+    .max(10, "最大结果数不能超过 10。")
+    .optional(),
+  providers: z
+    .strictObject({
+      tavily: providerSlotInputSchema.optional(),
+      brave: providerSlotInputSchema.optional(),
+      serper: providerSlotInputSchema.optional(),
+      bocha: providerSlotInputSchema.optional(),
+      exa: providerSlotInputSchema.optional(),
+      custom: providerSlotInputSchema.optional(),
+    })
+    .optional(),
+  modelOverrides: z
+    .array(modelOverrideInputSchema)
+    .max(
+      MAX_WEB_SEARCH_OVERRIDES,
+      `按模型覆写最多支持 ${MAX_WEB_SEARCH_OVERRIDES} 条。`,
+    )
+    .optional(),
+});
 
-const webSearchTestInputSchema = z
-  .object({
-    query: z.string().trim().min(1, "请输入试搜关键词。").max(300).optional(),
-    count: z.number().int().min(1).max(10).optional(),
-    provider: z.enum(WEB_SEARCH_PROVIDER_KINDS).optional(),
-    baseUrl: z.string().trim().max(300).optional(),
-    apiKey: z.string().max(4000).optional(),
-    fallbackToBuiltin: z.boolean().optional(),
-    timeoutMs: z
-      .number()
-      .finite()
-      .min(MIN_WEB_SEARCH_TIMEOUT_MS)
-      .max(MAX_WEB_SEARCH_TIMEOUT_MS)
-      .optional(),
-  })
-  .strict();
+const webSearchTestInputSchema = z.strictObject({
+  query: z.string().trim().min(1, "请输入试搜关键词。").max(300).optional(),
+  count: z.number().int().min(1).max(10).optional(),
+  provider: z.enum(WEB_SEARCH_PROVIDER_KINDS).optional(),
+  baseUrl: z.string().trim().max(300).optional(),
+  apiKey: z.string().max(4000).optional(),
+  fallbackToBuiltin: z.boolean().optional(),
+  timeoutMs: z
+    .number()
+    .finite()
+    .min(MIN_WEB_SEARCH_TIMEOUT_MS)
+    .max(MAX_WEB_SEARCH_TIMEOUT_MS)
+    .optional(),
+});
 
 function sanitizeHit(candidate: {
   title?: unknown;

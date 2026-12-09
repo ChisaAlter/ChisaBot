@@ -1211,7 +1211,7 @@ export function createTaskCenter(
     id: string,
     input: Partial<TaskSourceInput>,
   ): Promise<TaskCenterSource> {
-    const patch = sourceInputSchema.partial().strict().parse(input);
+    const patch = sourceInputSchema.partial().parse(input);
     if (patch.config) safeSourceConfig(patch.config);
     await checkBot(owner, patch.agentId);
     const updatedSource = await sql.begin(async (tx) => {

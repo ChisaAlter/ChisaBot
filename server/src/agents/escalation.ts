@@ -87,19 +87,11 @@ const parameters = z.object({
   // 宽松接收（模型产出），execute 内 validateUserFormFields 严校，凭据味字段一律拒。
   fields: z
     .array(
-      z
-        .object({
-          type: z.enum([
-            "text",
-            "textarea",
-            "select",
-            "multiselect",
-            "confirm",
-          ]),
-          id: z.string(),
-          label: z.string(),
-        })
-        .passthrough(),
+      z.looseObject({
+        type: z.enum(["text", "textarea", "select", "multiselect", "confirm"]),
+        id: z.string(),
+        label: z.string(),
+      }),
     )
     .max(20)
     .optional()

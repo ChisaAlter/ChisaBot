@@ -32,23 +32,19 @@ import { TaskCenterError, type TaskCenterService } from "./service";
 import type { TaskCenterTrace } from "./trace";
 
 const resourceId = z.string().trim().min(1).max(128);
-const boardDocQuery = z
-  .object({
-    boardId: boardIdSchema,
-    relFile: z.string().trim().min(1).max(260),
-  })
-  .strict();
-const decisionInput = z
-  .object({
-    approved: z.boolean(),
-    suppress: taskDismissInputSchema.optional(),
-  })
-  .strict();
-const sourcePatchInput = sourceInputSchema.partial().strict();
-const rootPathInput = z.object({ path: z.string().min(1).max(1000) }).strict();
-const priorityInput = z
-  .object({ priority: z.number().int().min(0).max(100) })
-  .strict();
+const boardDocQuery = z.strictObject({
+  boardId: boardIdSchema,
+  relFile: z.string().trim().min(1).max(260),
+});
+const decisionInput = z.strictObject({
+  approved: z.boolean(),
+  suppress: taskDismissInputSchema.optional(),
+});
+const sourcePatchInput = sourceInputSchema.partial();
+const rootPathInput = z.strictObject({ path: z.string().min(1).max(1000) });
+const priorityInput = z.strictObject({
+  priority: z.number().int().min(0).max(100),
+});
 const taskActions = ["start", "pause", "resume", "retry", "cancel"] as const;
 const pagingInput = z.object({
   offset: z.coerce.number().int().min(0).default(0),

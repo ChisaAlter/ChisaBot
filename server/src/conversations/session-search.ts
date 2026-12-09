@@ -499,23 +499,21 @@ export async function rankSessionRowsAsync(
   return finalizeScoredHits(scored, limit);
 }
 
-const searchParameters = z
-  .object({
-    query: z
-      .string()
-      .trim()
-      .min(1, "请提供要检索的关键词。")
-      .max(300)
-      .describe("要检索的关键词或短语（支持中文与英文）"),
-    limit: z
-      .number()
-      .int()
-      .min(1)
-      .max(100)
-      .optional()
-      .describe("最多返回条数，默认 5，上限 20"),
-  })
-  .strict();
+const searchParameters = z.strictObject({
+  query: z
+    .string()
+    .trim()
+    .min(1, "请提供要检索的关键词。")
+    .max(300)
+    .describe("要检索的关键词或短语（支持中文与英文）"),
+  limit: z
+    .number()
+    .int()
+    .min(1)
+    .max(100)
+    .optional()
+    .describe("最多返回条数，默认 5，上限 20"),
+});
 
 function isMissingThreadTableError(error: unknown): boolean {
   if (!error || typeof error !== "object") return false;

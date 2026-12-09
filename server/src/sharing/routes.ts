@@ -20,34 +20,29 @@ const EXPORT_ZIP_BODY_LIMIT_BYTES = 2 * 1024 * 1024;
 // 20 MiB ZIP 经 base64 或 multipart 封装后约为 ~27 MiB，留出封装余量，并在解包前强判解码后字节 <= 20 MiB
 const IMPORT_BODY_LIMIT_BYTES = 28 * 1024 * 1024;
 
-const exportDraftSchema = z
-  .object({
-    botId: z.string().trim().min(1, "请指定要导出的机器人 ID。").max(128),
-  })
-  .strict();
+const exportDraftSchema = z.strictObject({
+  botId: z.string().trim().min(1, "请指定要导出的机器人 ID。").max(128),
+});
 
-const exportZipSchema = z
-  .object({
-    botId: z.string().trim().min(1, "请指定要导出的机器人 ID。").max(128),
-    selectedSkillSlugs: z.array(z.string().max(60)).max(200).optional(),
-    selectedScheduleIndices: z
-      .array(z.number().int().min(0).max(500))
-      .max(200)
-      .optional(),
-    selectedMemoryIndices: z
-      .array(z.number().int().min(0).max(1000))
-      .max(500)
-      .optional(),
-    botOverrides: z
-      .object({
-        name: z.string().trim().min(1).max(100).optional(),
-        title: z.string().trim().min(1).max(160).optional(),
-        roleDescription: z.string().max(30_000).optional(),
-      })
-      .strict()
-      .optional(),
-  })
-  .strict();
+const exportZipSchema = z.strictObject({
+  botId: z.string().trim().min(1, "请指定要导出的机器人 ID。").max(128),
+  selectedSkillSlugs: z.array(z.string().max(60)).max(200).optional(),
+  selectedScheduleIndices: z
+    .array(z.number().int().min(0).max(500))
+    .max(200)
+    .optional(),
+  selectedMemoryIndices: z
+    .array(z.number().int().min(0).max(1000))
+    .max(500)
+    .optional(),
+  botOverrides: z
+    .strictObject({
+      name: z.string().trim().min(1).max(100).optional(),
+      title: z.string().trim().min(1).max(160).optional(),
+      roleDescription: z.string().max(30_000).optional(),
+    })
+    .optional(),
+});
 
 const importJsonBaseSchema = z.object({
   zipBase64: z.string().min(1, "缺少 ZIP 数据。"),

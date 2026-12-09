@@ -55,7 +55,7 @@ import {
  */
 
 const pairBodySchema = z.strictObject({
-  invitationId: z.string().uuid(),
+  invitationId: z.uuid(),
   token: z.string().min(16).max(128),
   identity: z.strictObject({
     id: z.string().regex(/^[a-f0-9]{64}$/),
@@ -78,7 +78,7 @@ const syncBodySchema = z.strictObject({
   messages: z
     .array(
       z.strictObject({
-        id: z.string().uuid(),
+        id: z.uuid(),
         fromAgentId: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
         toAgentId: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
         text: z.string().min(1).max(8000),
@@ -90,7 +90,7 @@ const syncBodySchema = z.strictObject({
   acks: z
     .array(
       z.strictObject({
-        id: z.string().uuid(),
+        id: z.uuid(),
         digest: z.string().regex(/^[a-f0-9]{64}$/),
         state: z.enum([
           "queued",

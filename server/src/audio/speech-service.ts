@@ -613,70 +613,64 @@ const ttsBodySchema = z.object({
     .optional(),
 });
 
-const testTtsBodySchema = z
-  .object({
-    text: z
-      .string({ error: "试听文本必须是字符串。" })
-      .trim()
-      .max(
-        MAX_SPEECH_TTS_CHARS,
-        `试听文本不能超过 ${MAX_SPEECH_TTS_CHARS} 个字符。`,
-      )
-      .optional(),
-    provider: z.enum(["openai", "fish"]).optional(),
-    baseUrl: z.string().trim().max(300).optional(),
-    model: z.string().trim().max(160).optional(),
-    voice: z.string().trim().max(128).optional(),
-    format: z.enum(SPEECH_AUDIO_FORMATS).optional(),
-    speed: z
-      .number()
-      .finite("语速必须是有效数字。")
-      .min(0.25, "语速不能低于 0.25。")
-      .max(4, "语速不能高于 4.0。")
-      .optional(),
-    apiKey: z.string().max(4000).optional(),
-  })
-  .strict();
+const testTtsBodySchema = z.strictObject({
+  text: z
+    .string({ error: "试听文本必须是字符串。" })
+    .trim()
+    .max(
+      MAX_SPEECH_TTS_CHARS,
+      `试听文本不能超过 ${MAX_SPEECH_TTS_CHARS} 个字符。`,
+    )
+    .optional(),
+  provider: z.enum(["openai", "fish"]).optional(),
+  baseUrl: z.string().trim().max(300).optional(),
+  model: z.string().trim().max(160).optional(),
+  voice: z.string().trim().max(128).optional(),
+  format: z.enum(SPEECH_AUDIO_FORMATS).optional(),
+  speed: z
+    .number()
+    .finite("语速必须是有效数字。")
+    .min(0.25, "语速不能低于 0.25。")
+    .max(4, "语速不能高于 4.0。")
+    .optional(),
+  apiKey: z.string().max(4000).optional(),
+});
 
-const testAsrBodySchema = z
-  .object({
-    baseUrl: z.string().trim().max(300).optional(),
-    model: z.string().trim().max(160).optional(),
-    apiKey: z.string().max(4000).optional(),
-  })
-  .strict();
+const testAsrBodySchema = z.strictObject({
+  baseUrl: z.string().trim().max(300).optional(),
+  model: z.string().trim().max(160).optional(),
+  apiKey: z.string().max(4000).optional(),
+});
 
-const speechToolParameters = z
-  .object({
-    text: z
-      .string()
-      .trim()
-      .min(1, "合成文本不能为空。")
-      .max(
-        MAX_SPEECH_TTS_CHARS,
-        `合成文本不能超过 ${MAX_SPEECH_TTS_CHARS} 个字符。`,
-      )
-      .describe("需要合成为语音的文本内容，最多 4,000 个字符"),
-    voice: z
-      .string()
-      .trim()
-      .min(1)
-      .max(128)
-      .optional()
-      .describe("可选发音人名称，省略时使用服务端默认发音人"),
-    format: z
-      .enum(SPEECH_AUDIO_FORMATS)
-      .optional()
-      .describe("输出音频格式：mp3、wav、opus 或 aac，默认 mp3"),
-    speed: z
-      .number()
-      .finite()
-      .min(0.25)
-      .max(4)
-      .optional()
-      .describe("语速倍率（0.25–4.0），默认 1.0"),
-  })
-  .strict();
+const speechToolParameters = z.strictObject({
+  text: z
+    .string()
+    .trim()
+    .min(1, "合成文本不能为空。")
+    .max(
+      MAX_SPEECH_TTS_CHARS,
+      `合成文本不能超过 ${MAX_SPEECH_TTS_CHARS} 个字符。`,
+    )
+    .describe("需要合成为语音的文本内容，最多 4,000 个字符"),
+  voice: z
+    .string()
+    .trim()
+    .min(1)
+    .max(128)
+    .optional()
+    .describe("可选发音人名称，省略时使用服务端默认发音人"),
+  format: z
+    .enum(SPEECH_AUDIO_FORMATS)
+    .optional()
+    .describe("输出音频格式：mp3、wav、opus 或 aac，默认 mp3"),
+  speed: z
+    .number()
+    .finite()
+    .min(0.25)
+    .max(4)
+    .optional()
+    .describe("语速倍率（0.25–4.0），默认 1.0"),
+});
 
 export type SpeechService = {
   transcribeAudio(

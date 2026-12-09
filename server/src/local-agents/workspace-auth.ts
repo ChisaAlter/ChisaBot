@@ -31,32 +31,30 @@ import {
 } from "./runtime-registry";
 import { buildServerDeviceRecord, parseEnvServerRoots } from "./server-host";
 
-export const settingsPatchSchema = z
-  .object({
-    profile: z.enum(AGENT_PROFILES).optional(),
-    workspaceRoots: z.array(z.string().min(1).max(1000)).max(20).optional(),
-    network: z.boolean().optional(),
-    isolation: z.enum(ISOLATIONS).optional(),
-    defaultAgent: z.enum(LOCAL_AGENT_KINDS).optional(),
-    builtinModel: z
-      .union([
-        z.object({ kind: z.literal("server") }),
-        z.object({
-          kind: z.literal("local"),
-          baseUrl: z.string().url().max(500),
-          model: z.string().min(1).max(200),
-        }),
-      ])
-      .optional(),
-    containerImage: z
-      .string()
-      .min(1)
-      .max(200)
-      .regex(/^[\w./:@-]+$/u, "镜像名只能有字母、数字和 ./:@-")
-      .optional(),
-    memberAccess: z.boolean().optional(),
-  })
-  .strict();
+export const settingsPatchSchema = z.strictObject({
+  profile: z.enum(AGENT_PROFILES).optional(),
+  workspaceRoots: z.array(z.string().min(1).max(1000)).max(20).optional(),
+  network: z.boolean().optional(),
+  isolation: z.enum(ISOLATIONS).optional(),
+  defaultAgent: z.enum(LOCAL_AGENT_KINDS).optional(),
+  builtinModel: z
+    .union([
+      z.object({ kind: z.literal("server") }),
+      z.object({
+        kind: z.literal("local"),
+        baseUrl: z.url().max(500),
+        model: z.string().min(1).max(200),
+      }),
+    ])
+    .optional(),
+  containerImage: z
+    .string()
+    .min(1)
+    .max(200)
+    .regex(/^[\w./:@-]+$/u, "镜像名只能有字母、数字和 ./:@-")
+    .optional(),
+  memberAccess: z.boolean().optional(),
+});
 
 export type SettingsPatchInput = z.infer<typeof settingsPatchSchema>;
 

@@ -61,13 +61,11 @@ export type RuntimeToolIdentity = {
   generation: string;
 };
 
-export const ToolOutcomeResolutionSchema = z
-  .object({
-    outcome: z.enum(["completed", "not_executed", "failed"]),
-    note: z.string().trim().min(1, "请填写你核对到的实际结果。").max(2000),
-    continue: z.boolean(),
-  })
-  .strict();
+export const ToolOutcomeResolutionSchema = z.strictObject({
+  outcome: z.enum(["completed", "not_executed", "failed"]),
+  note: z.string().trim().min(1, "请填写你核对到的实际结果。").max(2000),
+  continue: z.boolean(),
+});
 export type ToolOutcomeResolution = z.infer<typeof ToolOutcomeResolutionSchema>;
 export type UnknownToolOperation = {
   id: string;
