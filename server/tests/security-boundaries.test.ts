@@ -1,14 +1,21 @@
 import { describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
+import { type AddressInfo, createServer as createNetServer } from "node:net";
 import type { Message } from "@ag-ui/client";
+import type { MiddlewareHandler } from "hono";
 import { LOCAL_AGENT_RESULT_MARKER } from "../../shared/local-agents";
 import * as guarded from "../../shared/net/guarded-fetch";
+import { openGuardedSocket } from "../../shared/net/guarded-socket";
 import * as ssrf from "../../shared/net/ssrf";
 import * as cb from "../src/agents/callback-token";
 import * as xcore from "../src/agents/cross-core-context";
 import { createAgentToolCallRoute } from "../src/agents/tool-call-route";
 import type { AuditStore } from "../src/audit";
+import type { AppVariables } from "../src/auth/guards";
+import { encryptSecret } from "../src/credentials";
+import type { Database } from "../src/db/client";
+import { createImService } from "../src/im/service";
 import * as reg from "../src/local-agents/runtime-registry";
 import * as uc from "../src/untrusted-content";
 
@@ -294,5 +301,376 @@ describe("signed identity assertions & /api/agent-tools/call boundary", () => {
     });
     expect(badRes.status).toBe(401);
     expect(audits.map((e) => e.eventType)).toContain("mcp.callback_refused");
+  });
+});
+
+const WS_TEST_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+
+function encodeServerTextFrame(text: string): Buffer {
+  const payload = Buffer.from(text, "utf8");
+  if (payload.length < 126) {
+    return Buffer.concat([Buffer.from([0x81, payload.length]), payload]);
+  }
+  const header = Buffer.alloc(4);
+  header[0] = 0x81;
+  header[1] = 126;
+  header.writeUInt16BE(payload.length, 2);
+  return Buffer.concat([header, payload]);
+}
+
+function decodeMaskedClientText(buf: Buffer): string | null {
+  if (buf.length < 6) return null;
+  const masked = (buf[1] & 0x80) !== 0;
+  let len = buf[1] & 0x7f;
+  let offset = 2;
+  if (len === 126) {
+    if (buf.length < 4) return null;
+    len = buf.readUInt16BE(2);
+    offset = 4;
+  }
+  const maskLen = masked ? 4 : 0;
+  if (buf.length < offset + maskLen + len) return null;
+  const payload = Buffer.from(
+    buf.subarray(offset + maskLen, offset + maskLen + len),
+  );
+  if (masked) {
+    const key = buf.subarray(offset, offset + 4);
+    for (let i = 0; i < payload.length; i += 1) {
+      payload[i] = (payload[i] ?? 0) ^ (key[i & 3] ?? 0);
+    }
+  }
+  return payload.toString("utf8");
+}
+
+function buildWsAccept(rawHead: string): string {
+  const match = /^sec-websocket-key:\s*(.+)$/im.exec(rawHead);
+  const key = (match?.[1] ?? "").trim();
+  return createHash("sha1")
+    .update(key + WS_TEST_GUID)
+    .digest("base64");
+}
+
+describe("guarded WebSocket header validation (guarded-socket.ts)", () => {
+  test("rejects CR, LF, NUL, and invalid header names before writing bytes", async () => {
+    const received: string[] = [];
+    const srv = createNetServer((socket) => {
+      socket.on("data", (chunk) => {
+        received.push(chunk.toString("latin1"));
+      });
+    });
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+    try {
+      const { port } = srv.address() as AddressInfo;
+      const badHeaderCases: Record<string, string>[] = [
+        { Authorization: "Bearer token_a\r\nX-Inert-Test: marker" },
+        { "X-Test": "line1\nline2" },
+        { "X-Test": "line1\rline2" },
+        { "X-Test": "null\0byte" },
+        { "Bad Header": "value" },
+        { "Bad:Header": "value" },
+        { "": "value" },
+      ];
+
+      for (const headers of badHeaderCases) {
+        const result = await new Promise<{
+          opened: boolean;
+          errored: boolean;
+          closed: boolean;
+        }>((resolve) => {
+          let opened = false;
+          let errored = false;
+          const ws = openGuardedSocket(`ws://127.0.0.1:${port}/ws`, {
+            allowPrivate: true,
+            handshakeTimeoutMs: 2000,
+            headers,
+          });
+          ws.onopen = () => {
+            opened = true;
+            ws.close();
+          };
+          ws.onerror = () => {
+            errored = true;
+          };
+          ws.onclose = () => {
+            resolve({ opened, errored, closed: true });
+          };
+        });
+        expect(result.opened).toBe(false);
+        expect(result.errored).toBe(true);
+        expect(result.closed).toBe(true);
+      }
+      expect(received).toEqual([]);
+    } finally {
+      await new Promise<void>((r) => srv.close(() => r()));
+    }
+  });
+
+  test("allows valid headers, preserves PROTECTED_HEADERS filtering, and strips auth on cross-origin redirect", async () => {
+    const openSockets = new Set<{ destroy(): void }>();
+    const capturedHop2: string[] = [];
+    const srv2 = createNetServer((socket) => {
+      openSockets.add(socket);
+      socket.on("close", () => openSockets.delete(socket));
+      let buf = "";
+      socket.on("data", (chunk: Buffer) => {
+        buf += chunk.toString("latin1");
+        if (!buf.includes("\r\n\r\n")) return;
+        capturedHop2.push(buf);
+        const accept = buildWsAccept(buf);
+        socket.write(
+          "HTTP/1.1 101 Switching Protocols\r\n" +
+            "Upgrade: websocket\r\n" +
+            "Connection: Upgrade\r\n" +
+            `Sec-WebSocket-Accept: ${accept}\r\n\r\n`,
+        );
+      });
+    });
+    await new Promise<void>((r) => srv2.listen(0, "127.0.0.1", r));
+    const port2 = (srv2.address() as AddressInfo).port;
+
+    const capturedHop1: string[] = [];
+    const srv1 = createNetServer((socket) => {
+      openSockets.add(socket);
+      socket.on("close", () => openSockets.delete(socket));
+      let buf = "";
+      socket.on("data", (chunk: Buffer) => {
+        buf += chunk.toString("latin1");
+        if (!buf.includes("\r\n\r\n")) return;
+        capturedHop1.push(buf);
+        socket.write(
+          `HTTP/1.1 302 Found\r\nLocation: ws://hop2.example.com:${port2}/ws\r\n\r\n`,
+        );
+        socket.end();
+      });
+    });
+    await new Promise<void>((r) => srv1.listen(0, "127.0.0.1", r));
+    const port1 = (srv1.address() as AddressInfo).port;
+
+    try {
+      const opened = await new Promise<boolean>((resolve) => {
+        const ws = openGuardedSocket(`ws://hop1.example.com:${port1}/start`, {
+          resolve: async () => [{ address: "127.0.0.1", family: 4 }],
+          isBlocked: () => false,
+          handshakeTimeoutMs: 2000,
+          headers: {
+            Authorization: "Bearer valid-token-123",
+            "X-Custom-Header": "ok\tvalue",
+            Host: "spoofed.example.com",
+          },
+        });
+        ws.onopen = () => {
+          ws.close();
+          resolve(true);
+        };
+        ws.onerror = () => resolve(false);
+      });
+      expect(opened).toBe(true);
+      const hop1Lines = (capturedHop1[0] ?? "").split("\r\n");
+      expect(hop1Lines).toContain(`Host: hop1.example.com:${port1}`);
+      expect(hop1Lines).not.toContain("Host: spoofed.example.com");
+      expect(hop1Lines).toContain("Authorization: Bearer valid-token-123");
+      expect(hop1Lines).toContain("X-Custom-Header: ok\tvalue");
+
+      const hop2Lines = (capturedHop2[0] ?? "").split("\r\n");
+      expect(hop2Lines).toContain(`Host: hop2.example.com:${port2}`);
+      expect(
+        hop2Lines.some((l) => l.toLowerCase().startsWith("authorization:")),
+      ).toBe(false);
+      expect(hop2Lines).toContain("X-Custom-Header: ok\tvalue");
+    } finally {
+      for (const s of openSockets) s.destroy();
+      await new Promise<void>((r) => srv1.close(() => r()));
+      await new Promise<void>((r) => srv2.close(() => r()));
+    }
+  });
+});
+
+describe("IM secret control-character boundary (im/service.ts)", () => {
+  test("POST /test, POST /connections, and PATCH /connections/:id reject CR/LF/NUL secrets with 400 and never write injected headers", async () => {
+    const openSockets = new Set<{ destroy(): void }>();
+    const rawRequests: string[] = [];
+    const srv = createNetServer((socket) => {
+      openSockets.add(socket);
+      socket.on("close", () => openSockets.delete(socket));
+      let upgraded = false;
+      let head = "";
+      socket.on("data", (rawChunk) => {
+        const chunk = Buffer.isBuffer(rawChunk)
+          ? rawChunk
+          : Buffer.from(rawChunk);
+        if (!upgraded) {
+          head += chunk.toString("latin1");
+          const end = head.indexOf("\r\n\r\n");
+          if (end < 0) return;
+          rawRequests.push(head.slice(0, end));
+          upgraded = true;
+          const accept = buildWsAccept(head);
+          socket.write(
+            "HTTP/1.1 101 Switching Protocols\r\n" +
+              "Upgrade: websocket\r\n" +
+              "Connection: Upgrade\r\n" +
+              `Sec-WebSocket-Accept: ${accept}\r\n\r\n`,
+          );
+          const rest = chunk.subarray(end + 4);
+          if (rest.length > 0) {
+            const msg = decodeMaskedClientText(rest);
+            if (msg) {
+              const req = JSON.parse(msg) as { echo?: string };
+              socket.write(
+                encodeServerTextFrame(
+                  JSON.stringify({
+                    retcode: 0,
+                    echo: req.echo,
+                    data: { nickname: "TestBot", user_id: 12345 },
+                  }),
+                ),
+              );
+            }
+          }
+          return;
+        }
+        const msg = decodeMaskedClientText(chunk);
+        if (!msg) return;
+        const req = JSON.parse(msg) as { echo?: string };
+        socket.write(
+          encodeServerTextFrame(
+            JSON.stringify({
+              retcode: 0,
+              echo: req.echo,
+              data: { nickname: "TestBot", user_id: 12345 },
+            }),
+          ),
+        );
+      });
+    });
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+    const addr = srv.address() as AddressInfo;
+    const imEncKey = Buffer.alloc(32, 7).toString("base64");
+
+    try {
+      const sealed = await encryptSecret(
+        imEncKey,
+        JSON.stringify({ accessToken: "existing-token" }),
+      );
+      const fakeRow = {
+        id: "im_existing01",
+        owner_user_id: "u-admin",
+        platform: "onebot",
+        name: "OneBot",
+        agent_id: "bot-1",
+        enabled: true,
+        config: { mode: "forward", url: `ws://127.0.0.1:${addr.port}/ws` },
+        secrets: sealed,
+        allow_users: [],
+        owner_users: [],
+        allow_devices: false,
+        allow_private: true,
+        account: null,
+        last_message_at: null,
+        last_error: null,
+        created_at: new Date(),
+      };
+      const fakeDb = {
+        $client: {
+          unsafe: async (query: string, params?: unknown[]) => {
+            if (
+              query.includes("FROM chisabot_im_connections") &&
+              params?.[0] === "im_existing01"
+            ) {
+              return [fakeRow];
+            }
+            return [];
+          },
+        },
+      } as unknown as Database;
+
+      const imService = createImService({
+        database: fakeDb,
+        encryptionKey: imEncKey,
+        botAvailable: async () => true,
+        resolveBotConversation: async () => "th-1",
+        runTurn: async () => ({ replyText: "ok" }),
+      });
+
+      const requireAdmin: MiddlewareHandler<{
+        Variables: AppVariables;
+      }> = async (c, next) => {
+        c.set("actor", {
+          id: "u-admin",
+          role: "admin",
+          email: "admin@example.com",
+          displayName: "Admin",
+        } as AppVariables["actor"]);
+        await next();
+      };
+      const routes = imService.routes(requireAdmin);
+
+      // Key verification check: POST /test with CRLF injection in accessToken
+      for (const badToken of [
+        "token_a\r\nX-Inert-Test: marker",
+        "token_a\nX-Inert-Test: marker",
+        "token_a\rX-Inert-Test: marker",
+        "token_a\0null",
+      ]) {
+        const testRes = await routes.request("/test", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            platform: "onebot",
+            allowPrivate: true,
+            config: { mode: "forward", url: `ws://127.0.0.1:${addr.port}/ws` },
+            secrets: { accessToken: badToken },
+          }),
+        });
+        expect(testRes.status).toBe(400);
+
+        const createRes = await routes.request("/connections", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            platform: "onebot",
+            agentId: "bot-1",
+            allowPrivate: true,
+            config: { mode: "forward", url: `ws://127.0.0.1:${addr.port}/ws` },
+            secrets: { accessToken: badToken },
+          }),
+        });
+        expect(createRes.status).toBe(400);
+
+        const patchRes = await routes.request("/connections/im_existing01", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            secrets: { accessToken: badToken },
+          }),
+        });
+        expect(patchRes.status).toBe(400);
+      }
+
+      // No request should have reached the TCP listener for any rejected token
+      expect(rawRequests).toEqual([]);
+
+      // Valid single-line accessToken connects and passes probe normally
+      const okRes = await routes.request("/test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          platform: "onebot",
+          allowPrivate: true,
+          config: { mode: "forward", url: `ws://127.0.0.1:${addr.port}/ws` },
+          secrets: { accessToken: "valid-single-line-token" },
+        }),
+      });
+      expect(okRes.status).toBe(200);
+      const okBody = (await okRes.json()) as { ok: boolean; detail: string };
+      expect(okBody.ok).toBe(true);
+      expect(rawRequests.length).toBe(1);
+      const lines = (rawRequests[0] ?? "").split("\r\n");
+      expect(lines).toContain("Authorization: Bearer valid-single-line-token");
+      expect(lines).not.toContain("X-Inert-Test: marker");
+    } finally {
+      for (const s of openSockets) s.destroy();
+      await new Promise<void>((r) => srv.close(() => r()));
+    }
   });
 });

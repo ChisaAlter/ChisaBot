@@ -81,6 +81,33 @@ const PROTECTED_HEADERS = new Set([
   "sec-websocket-version",
   "sec-websocket-extensions",
 ]);
+const HEADER_NAME_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+
+function isValidHeaderValue(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (
+      code === 0x09 ||
+      (code >= 0x20 && code <= 0x7e) ||
+      (code >= 0x80 && code <= 0xff)
+    ) {
+      continue;
+    }
+    return false;
+  }
+  return true;
+}
+
+function validateHeaders(headers: Record<string, string>): void {
+  for (const [name, value] of Object.entries(headers)) {
+    if (!HEADER_NAME_RE.test(name)) {
+      throw new Error(`非法的 WebSocket 请求头名称：${name}`);
+    }
+    if (typeof value !== "string" || !isValidHeaderValue(value)) {
+      throw new Error(`非法的 WebSocket 请求头值：${name}`);
+    }
+  }
+}
 
 type WsVerdict = { ok: true; url: URL } | { ok: false; reason: string };
 
@@ -168,6 +195,13 @@ function sendHandshake(
   return new Promise((resolve, reject) => {
     const remaining = deadline - Date.now();
     if (remaining <= 0) return reject(new Error("连接超时"));
+    try {
+      validateHeaders(headers);
+    } catch (error) {
+      return reject(
+        error instanceof Error ? error : new Error("非法的 WebSocket 请求头"),
+      );
+    }
     const key = randomBytes(16).toString("base64");
     const extra = Object.entries(headers)
       .filter(([name]) => !PROTECTED_HEADERS.has(name.toLowerCase()))
@@ -321,6 +355,7 @@ class PinnedSocket implements GuardedSocketLike {
       const headers: Record<string, string> = {
         ...(this.options.headers ?? {}),
       };
+      validateHeaders(headers);
       for (let hop = 0; hop <= maxRedirects; hop += 1) {
         if (this.readyState !== 0) return;
         // 内网放行只抵自己配的那一跳：握手被重定向后，目标回到普通（纯公网）政策重新判——
