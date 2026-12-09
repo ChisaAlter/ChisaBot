@@ -15,12 +15,14 @@
  *   1. flavor.txt（pc job 打进每个 pc-* 产物的 flavor 标记）内容必须是 generic；
  *   2. 剔除 flavor.txt / update-keys.json 后，目录里只允许发布白名单：*-setup.exe、*-setup.exe.blockmap、
  *      *-portable.zip、latest.yml、latest-mac.yml、*-mac.dmg(+blockmap)、*-mac.zip(+blockmap)、
- *      *.apk、chisabot-android.json；子目录一律算越界文件；
+ *      *.apk、chisabot-android.json、SHA256SUMS.txt；子目录一律算越界文件；
  *   3. 恰好一个 *-setup.exe；latest.yml 的 path 指向它，顶层 sha512 与文件一致；
  *   4. 每个清单 files[] 每一项都是同目录文件名、文件存在、sha512 / size 一致；
  *   5. 按开关断言 chisabotSig 在场 / 缺席；
  *   6. 当存在 chisabot-android.json / *.apk 时，校验 version、versionCode、minSdk（若有）、顶层与可选
- *      abis{} 每一项指向的 APK 在场、已签名（非 *-unsigned.apk）、sha256 与文件一致，且无未登记孤儿 APK。
+ *      abis{} 每一项指向的 APK 在场、已签名（非 *-unsigned.apk）、sha256 与文件一致，且无未登记孤儿 APK；
+ *   7. SHA256SUMS.txt 必须在场，按标准 sha256sum 格式覆盖所有允许资产（含 *-portable.zip，不含自身），
+ *      做到严格一一对应且逐文件 SHA-256 摘要一致。
  *
  * macOS 资产（latest-mac.yml、*-mac.dmg/zip）是可选的：有 latest-mac.yml 就做和 latest.yml 一样的
  * 清单校验（path/files[] 必须指到目录里的真实 mac 资产）；没有就跳过，向后兼容只有 Windows 的发布。
@@ -45,6 +47,7 @@ const ASSET_PATTERNS = [
   /-mac\.zip\.blockmap$/,
   /\.apk$/,
   /^chisabot-android\.json$/,
+  /^SHA256SUMS\.txt$/,
 ];
 
 function fail(message) {
@@ -192,6 +195,58 @@ function checkAndroidManifest(dir, assets, version) {
   }
 }
 
+function checkSha256Sums(dir, assets) {
+  if (!assets.includes("SHA256SUMS.txt")) {
+    fail("缺 SHA256SUMS.txt：发布资产必须包含统一 SHA-256 校验清单");
+  }
+  const rawText = fs.readFileSync(path.join(dir, "SHA256SUMS.txt"), "utf8");
+  if (!rawText.trim()) {
+    fail("SHA256SUMS.txt 为空");
+  }
+  const expectedAssets = new Set(
+    assets.filter((name) => name !== "SHA256SUMS.txt"),
+  );
+  const seen = new Set();
+  const lines = rawText.replace(/\r?\n$/, "").split(/\r?\n/);
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    const match = /^([0-9a-f]{64}) {2}(.+)$/.exec(line);
+    if (!match) {
+      fail(
+        `SHA256SUMS.txt 第 ${i + 1} 行格式无效（期望 "<64位小写hex>  <文件名>"）：${line}`,
+      );
+    }
+    const [, expectedDigest, filename] = match;
+    if (
+      filename !== filename.trim() ||
+      filename.includes("/") ||
+      filename.includes("\\") ||
+      filename.includes("..") ||
+      filename !== path.basename(filename)
+    ) {
+      fail(`SHA256SUMS.txt 第 ${i + 1} 行包含非法文件名：${filename}`);
+    }
+    if (seen.has(filename)) {
+      fail(`SHA256SUMS.txt 存在重复条目：${filename}`);
+    }
+    if (!expectedAssets.has(filename)) {
+      fail(`SHA256SUMS.txt 包含未知或不允许的文件：${filename}`);
+    }
+    const actualDigest = sha256File(path.join(dir, filename));
+    if (actualDigest !== expectedDigest) {
+      fail(`SHA256SUMS.txt 中 ${filename} 的 sha256 与文件不符`);
+    }
+    seen.add(filename);
+  }
+
+  for (const name of expectedAssets) {
+    if (!seen.has(name)) {
+      fail(`SHA256SUMS.txt 缺少资产条目：${name}`);
+    }
+  }
+}
+
 function unquote(value) {
   const v = String(value).trim();
   if (
@@ -335,8 +390,9 @@ function main(argv) {
     fail("有 mac 资产但没有 latest-mac.yml：mac 客户端无法更新，中止上传");
   }
   checkAndroidManifest(dir, assets, version);
+  checkSha256Sums(dir, assets);
 
-  // 6. 构建过程文件不进 Release。
+  // 7. 构建过程文件不进 Release。
   for (const name of BUILD_FILES)
     fs.rmSync(path.join(dir, name), { force: true });
   console.log(
