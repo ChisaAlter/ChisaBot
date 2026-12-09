@@ -3,13 +3,75 @@
  * words available as details. The raw sentence is still the truth; this only decides how loudly
  * and in which words to say it first.
  */
+export type FriendlyErrorSettingsLink = {
+  to: "/settings/quota" | "/admin/models";
+  label: string;
+};
+
 export type FriendlyError = {
   title: string;
   hint?: string;
   detail: string;
   retryable: boolean;
   suggestModelSwitch?: boolean;
+  settingsLink?: FriendlyErrorSettingsLink;
+  copyable?: boolean;
 };
+
+/**
+ * 匹配 ChisaBot 服务端个人账号配额拦截（`server/src/quotas/service.ts`）：
+ * - 结构化错误码 `quota_exceeded`
+ * - `formatQuotaExceededMessage` 产出的中文配额上限文案
+ */
+export const ACCOUNT_QUOTA_ERROR_RE =
+  /\bquota_exceeded\b|已达到(?:每日\s*Token|每月\s*Token|每日请求次数)\s*配额上限/i;
+
+export function isAccountQuotaError(raw: string): boolean {
+  return ACCOUNT_QUOTA_ERROR_RE.test(raw);
+}
+
+const ACCOUNT_QUOTA_MESSAGE_RE =
+  /已达到(每日\s*Token|每月\s*Token|每日请求次数)\s*配额上限(?:[（(]([^）)]+)[）)])?(?:[，,]?\s*(将在[^。.\n]+重置))?/;
+
+function buildAccountQuotaFriendlyError(detail: string): FriendlyError {
+  const matched = ACCOUNT_QUOTA_MESSAGE_RE.exec(detail);
+  const kind = matched?.[1]?.replace(/\s+/g, " ");
+  const ratio = matched?.[2]?.trim();
+  const reset = matched?.[3]?.trim();
+
+  let title = "已达到账号配额上限";
+  let subject = "当前账号配额已用完";
+  if (kind === "每日 Token") {
+    title = "已达到每日 Token 配额上限";
+    subject = "当前账号今日 Token 已用完";
+  } else if (kind === "每月 Token") {
+    title = "已达到每月 Token 配额上限";
+    subject = "当前账号本月 Token 已用完";
+  } else if (kind === "每日请求次数") {
+    title = "已达到每日请求次数配额上限";
+    subject = "当前账号今日请求次数已用完";
+  }
+
+  const ratioPart = ratio ? `（${ratio}）` : "";
+  const resetPart = reset
+    ? `，${reset}`
+    : kind === "每月 Token"
+      ? "，将在下月 UTC 1 日 00:00 重置"
+      : "，将在 UTC 00:00 重置";
+
+  return {
+    title,
+    hint: `${subject}${ratioPart}${resetPart}。切换模型无法绕过账号配额。`,
+    detail,
+    retryable: false,
+    suggestModelSwitch: false,
+    settingsLink: {
+      to: "/settings/quota",
+      label: "查看配额与用量",
+    },
+    copyable: true,
+  };
+}
 
 /**
  * 「这一轮发出去了，但没有留下任何回答」的标记（2026-10-20，P1）。
@@ -27,6 +89,8 @@ const RULES: Array<{
   hint?: string;
   retryable?: boolean;
   suggestModelSwitch?: boolean;
+  settingsLink?: FriendlyErrorSettingsLink;
+  copyable?: boolean;
 }> = [
   {
     test: /\bprivacy-gate:|cannot be masked locally|本地隐私脱敏/i,
@@ -94,24 +158,32 @@ const RULES: Array<{
     title: "模型登录已失效",
     hint: "服务商登录已过期或被撤销，请到管理后台（模型 / Magpie）重新登录后再试，或先切换到其他模型。",
     retryable: false,
+    settingsLink: { to: "/admin/models", label: "模型设置" },
+    copyable: true,
   },
   {
     test: /\b401\b|unauthori[sz]ed|invalid[_ ]?api[_ ]?key|incorrect api key|authentication|api key|密钥无效|鉴权/i,
     title: "模型密钥无效或已过期",
     hint: "请检查管理后台中的模型凭据，或切换到其他模型。",
     retryable: false,
+    settingsLink: { to: "/admin/models", label: "模型设置" },
+    copyable: true,
   },
   {
     test: /\b402\b|insufficient|balance|quota|余额|额度|欠费|billing|credit/i,
     title: "模型额度不足",
     hint: "账户余额或额度已用完。充值后重试，或切换到其他模型。",
     retryable: false,
+    settingsLink: { to: "/admin/models", label: "模型设置" },
+    copyable: true,
   },
   {
     // 其余的 403：凭据没有这个模型的权限（套餐 / 地区 / 实名各有自己的规则，在前面）。
     test: /\b403\b|forbidden|permission[_ ]?(denied|error)/i,
     title: "模型服务商拒绝了这次请求（403）",
     hint: "当前凭据没有使用这个模型的权限。换一个模型，或请管理员检查模型凭据和套餐。",
+    settingsLink: { to: "/admin/models", label: "模型设置" },
+    copyable: true,
   },
   {
     test: /\b429\b|rate[_ ]?limit|too many requests|频率|限流/i,
@@ -215,15 +287,21 @@ export function friendlyError(raw: string): FriendlyError {
       retryable: true,
     };
   }
+  if (isAccountQuotaError(detail)) {
+    return buildAccountQuotaFriendlyError(detail);
+  }
   for (const rule of RULES) {
     if (rule.test.test(detail)) {
       const suggestModelSwitch = rule.suggestModelSwitch !== false;
+      const copyable = rule.copyable ?? detail.length > 0;
       return {
         title: rule.title,
         ...(rule.hint ? { hint: rule.hint } : {}),
         detail,
         retryable: rule.retryable ?? true,
         ...(suggestModelSwitch ? { suggestModelSwitch: true } : {}),
+        ...(rule.settingsLink ? { settingsLink: rule.settingsLink } : {}),
+        ...(copyable ? { copyable: true } : {}),
       };
     }
   }
@@ -238,5 +316,6 @@ export function friendlyError(raw: string): FriendlyError {
     detail,
     retryable: true,
     suggestModelSwitch: true,
+    ...(detail.length > 0 ? { copyable: true } : {}),
   };
 }

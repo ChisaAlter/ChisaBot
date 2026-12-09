@@ -108,11 +108,18 @@ export function adminQuotasQueryOptions() {
 export function myQuotaQueryOptions() {
   return queryOptions({
     queryKey: quotaKeys.me(),
-    queryFn: ({ signal }): Promise<UserQuotaSummary> =>
-      client<UserQuotaSummary>("/api/me/quota", "summary", {
-        signal,
-        fallback: "无法加载个人配额与用量。",
-      }),
+    staleTime: 60_000,
+    queryFn: async ({ signal }): Promise<UserQuotaSummary | null> => {
+      const summary = await client<UserQuotaSummary | null>(
+        "/api/me/quota",
+        "summary",
+        {
+          signal,
+          fallback: "无法加载个人配额与用量。",
+        },
+      );
+      return summary ?? null;
+    },
   });
 }
 
@@ -276,4 +283,113 @@ export function formatQuotaResetUtc(iso: string): string {
     minute: "2-digit",
     hour12: false,
   }).format(new Date(timestamp));
+}
+
+export type QuotaWarningLimitType =
+  | "daily_tokens"
+  | "monthly_tokens"
+  | "daily_requests";
+
+export type QuotaWarningInfo = {
+  limitType: QuotaWarningLimitType;
+  tone: "warn" | "danger";
+  percent: number;
+  used: number;
+  limit: number;
+  label: string;
+  ratioText: string;
+  statusText: string;
+  resetText: string;
+};
+
+/**
+ * 从当前账号配额摘要中挑选最紧张的告警指标（>= 80% 为 warn，>= 100% 为 danger）。
+ * 管理员豁免、未配置任何上限或所有指标均低于 80% 时返回 null。
+ */
+export function selectQuotaWarning(
+  summary: UserQuotaSummary | null | undefined,
+): QuotaWarningInfo | null {
+  if (!summary || summary.bypassed || !summary.quota) return null;
+  if (!hasAnyQuotaLimit(summary.quota)) return null;
+
+  const candidates: Array<{
+    limitType: QuotaWarningLimitType;
+    label: string;
+    used: number;
+    limit: number | null;
+    unit: string;
+  }> = [
+    {
+      limitType: "daily_tokens",
+      label: "今日 Token 配额",
+      used: summary.usage.dailyTotalTokens,
+      limit: summary.quota.dailyTokenLimit,
+      unit: "",
+    },
+    {
+      limitType: "monthly_tokens",
+      label: "本月 Token 配额",
+      used: summary.usage.monthlyTotalTokens,
+      limit: summary.quota.monthlyTokenLimit,
+      unit: "",
+    },
+    {
+      limitType: "daily_requests",
+      label: "今日请求次数配额",
+      used: summary.usage.dailyRequests,
+      limit: summary.quota.dailyRequestLimit,
+      unit: " 次",
+    },
+  ];
+
+  let best:
+    | {
+        info: QuotaWarningInfo;
+        ratio: number;
+        priority: number;
+      }
+    | undefined;
+
+  for (const item of candidates) {
+    if (item.limit === null) continue;
+    const progress = computeQuotaProgress(item.used, item.limit);
+    if (progress.tone !== "warn" && progress.tone !== "danger") continue;
+
+    const normalizedUsed =
+      Number.isFinite(item.used) && item.used > 0 ? item.used : 0;
+    const ratio =
+      item.limit <= 0 ? Number.POSITIVE_INFINITY : normalizedUsed / item.limit;
+    const priority = progress.tone === "danger" ? 2 : 1;
+    const percent = progress.percent ?? 100;
+    const ratioText = `${formatTokenCount(normalizedUsed)}${item.unit} / ${formatTokenCount(item.limit)}${item.unit}`;
+    const statusText = progress.exceeded
+      ? `${item.label}已达上限`
+      : `${item.label}已用 ${percent}%`;
+    const formattedReset = summary.resetAtUtc
+      ? formatQuotaResetUtc(summary.resetAtUtc)
+      : "";
+    const resetText = formattedReset ? `${formattedReset} 重置` : "";
+
+    const info: QuotaWarningInfo = {
+      limitType: item.limitType,
+      tone: progress.tone,
+      percent,
+      used: normalizedUsed,
+      limit: item.limit,
+      label: item.label,
+      ratioText,
+      statusText,
+      resetText,
+    };
+
+    if (
+      !best ||
+      priority > best.priority ||
+      (priority === best.priority && ratio > best.ratio)
+    ) {
+      best = { info, ratio, priority };
+    }
+  }
+
+  return best?.info ?? null;
 }
