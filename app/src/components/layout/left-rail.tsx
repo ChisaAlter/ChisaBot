@@ -23,7 +23,7 @@ export const LeftRail = memo(function LeftRail({
       className={parked ? "hidden" : "contents"}
       data-left-rail-parked={parked ? "true" : undefined}
     >
-      <RailParked.Provider value={parked}>
+      <RailParked value={parked}>
         <Sidebar
           className={className}
           collapsible="icon"
@@ -31,7 +31,7 @@ export const LeftRail = memo(function LeftRail({
           variant="floating"
         >
           <div className="left-rail-shell">
-            <InLeftRail.Provider value={true}>
+            <InLeftRail value={true}>
               <div className="left-rail-stack" data-testid="left-rail">
                 <div
                   className="left-rail-pane"
@@ -41,11 +41,11 @@ export const LeftRail = memo(function LeftRail({
                   <AppSidebar />
                 </div>
               </div>
-            </InLeftRail.Provider>
+            </InLeftRail>
           </div>
           <SidebarRail />
         </Sidebar>
-      </RailParked.Provider>
+      </RailParked>
     </div>
   );
 });

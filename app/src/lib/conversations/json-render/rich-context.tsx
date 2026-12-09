@@ -91,7 +91,7 @@ export function RichUiProvider({
     [surface, ask, refresh, openLink, copy],
   );
   return (
-    <RichUiContext.Provider value={merged}>{children}</RichUiContext.Provider>
+    <RichUiContext value={merged}>{children}</RichUiContext>
   );
 }
 
@@ -158,7 +158,7 @@ export function ChoiceProvider({
     [effective, pick],
   );
   return (
-    <ChoiceContext.Provider value={value}>{children}</ChoiceContext.Provider>
+    <ChoiceContext value={value}>{children}</ChoiceContext>
   );
 }
 

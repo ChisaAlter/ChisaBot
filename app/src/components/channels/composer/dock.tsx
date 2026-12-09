@@ -625,7 +625,7 @@ export function ComposerDock({
   const bottomScrim = docked && rect.b <= DOCK_BOTTOM_SCRIM_MAX_B;
 
   return (
-    <ComposerDockShapeContext.Provider value={shapeContextValue}>
+    <ComposerDockShapeContext value={shapeContextValue}>
       <div
         className="chat-composer-box"
         data-bottom-scrim={bottomScrim ? "true" : undefined}
@@ -674,6 +674,6 @@ export function ComposerDock({
           </div>
         )}
       </div>
-    </ComposerDockShapeContext.Provider>
+    </ComposerDockShapeContext>
   );
 }

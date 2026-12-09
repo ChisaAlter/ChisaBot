@@ -28,9 +28,9 @@ export function ConversationProvider({
   // Keep context identity stable across unrelated composer renders.
   const value = useMemo(() => ({ ask, replyAfter }), [ask, replyAfter]);
   return (
-    <ConversationContext.Provider value={value}>
+    <ConversationContext value={value}>
       {children}
-    </ConversationContext.Provider>
+    </ConversationContext>
   );
 }
 

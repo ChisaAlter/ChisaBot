@@ -82,13 +82,13 @@ export function ActiveBotProvider({ children }: { children: ReactNode }) {
   const [botId, setBotId] = useState(DEFAULT_BOT_ID);
 
   return (
-    <ActiveBotContext.Provider value={holder}>
-      <ActiveBotAnnounceContext.Provider value={setBotId}>
-        <ActiveBotIdContext.Provider value={botId}>
+    <ActiveBotContext value={holder}>
+      <ActiveBotAnnounceContext value={setBotId}>
+        <ActiveBotIdContext value={botId}>
           {children}
-        </ActiveBotIdContext.Provider>
-      </ActiveBotAnnounceContext.Provider>
-    </ActiveBotContext.Provider>
+        </ActiveBotIdContext>
+      </ActiveBotAnnounceContext>
+    </ActiveBotContext>
   );
 }
 

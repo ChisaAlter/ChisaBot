@@ -19,7 +19,7 @@ export function ConversationScopeProvider({
         : { threadId, agentId, botId },
     [threadId, agentId, botId],
   );
-  return <Scope.Provider value={value}>{children}</Scope.Provider>;
+  return <Scope value={value}>{children}</Scope>;
 }
 export function useConversationScope() {
   return useContext(Scope);

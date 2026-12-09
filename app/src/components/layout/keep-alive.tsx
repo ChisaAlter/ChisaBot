@@ -537,13 +537,13 @@ function KeptSlotInner<T>({
       style={keptStyle}
     >
       <PreCommitHideSnapshot onBeforeHide={snapshotBeforeHide} visible={visible}>
-        <KeptSlotContext.Provider value={slot}>
-          <KeptVisibleContext.Provider value={visible}>
-            <KeptVisibilityContext.Provider value={visibility}>
+        <KeptSlotContext value={slot}>
+          <KeptVisibleContext value={visible}>
+            <KeptVisibilityContext value={visibility}>
               {render.current(value, { visible, epoch })}
-            </KeptVisibilityContext.Provider>
-          </KeptVisibleContext.Provider>
-        </KeptSlotContext.Provider>
+            </KeptVisibilityContext>
+          </KeptVisibleContext>
+        </KeptSlotContext>
       </PreCommitHideSnapshot>
     </div>
   );

@@ -9,7 +9,7 @@ import { isStaleChunkError, reloadForStaleChunk } from "@/lib/stale-chunk";
 const ShellContext = createContext(false);
 
 export function ShellBoundary({ children }: { children: ReactNode }) {
-  return <ShellContext.Provider value={true}>{children}</ShellContext.Provider>;
+  return <ShellContext value={true}>{children}</ShellContext>;
 }
 
 /** After this long a load is no longer "a moment", and a gentle way out is fair to offer. */
