@@ -90,7 +90,9 @@
 
 ---
 
-## 6. Release 终检与上传（`release` job）
+## 6. Release 终检、校验和清单、上传与构建溯源（`release` job）
+
+在 `Externally signed APK`（如有）与 `Signed APK required` 检查完成后，流水线会先在 `release-assets/` 中生成确定性的 `SHA256SUMS.txt`：按 POSIX 区域设置顺序（`LC_ALL=C sort`）排序所有最终发布文件，使用标准 `sha256sum` 格式（`<hex_digest>  <filename>`）写入，并排除 `flavor.txt`、`update-keys.json` 以及 `SHA256SUMS.txt` 本身。
 
 在调用 `gh release upload` 前，最后一道发布闸门运行 [scripts/check-release-assets.mjs](../scripts/check-release-assets.mjs)：
 
@@ -98,15 +100,31 @@
 node scripts/check-release-assets.mjs release-assets --expect-signed --version "$VERSION"
 ```
 
-强制断言以下 6 项，任一不通过即阻断上传：
+强制断言以下 7 项，任一不通过即阻断上传：
 1. `flavor.txt` 内容严格为 `generic`（防止自建版泄露至公开 Release）。
-2. 目录无子目录、无白名单外越界文件（剔除过程文件 `flavor.txt`、`update-keys.json`）。
+2. 目录无子目录、无白名单外越界文件（白名单包含 `SHA256SUMS.txt`，并剔除过程文件 `flavor.txt`、`update-keys.json`）。
 3. 恰好存在 1 个 `*-setup.exe`，`latest.yml` 的 `path` / `sha512` / `files[]`（含 `size`）与真实文件逐字节一致。
 4. 存在 `latest-mac.yml` 时必须同时包含 `*-mac.zip` 且所有 `files[]` 校验通过。
 5. `latest.yml` 与 `latest-mac.yml` 必须携带 `chisabotSig`。
 6. `chisabot-android.json` 的 `version`、`versionCode`、`minSdk`、顶层与 `abis{}` 下全部 APK 在场、已签名、SHA-256 一致且无未登记孤儿 APK。
+7. `SHA256SUMS.txt` 必须在场、格式合法，且与目录中所有允许发布的资产（包括 `*-portable.zip`，不含 `SHA256SUMS.txt` 自身）严格一一对应、SHA-256 摘要逐一匹配。
 
 终检通过后，流水线读取可选 `.github/release-notes/$TAG.md`（缺省生成 `ChisaBot $VERSION`），执行 `gh release create/edit` 与 `gh release upload --clobber`，并清理该标签下可能残留的旧 `*-unsigned.apk`。
+
+随后，`release` job（最小权限范围：仅该 job 声明 `contents: write`、`id-token: write` 与 `attestations: write`，工作流顶层保持 `contents: read`）调用固定完整 commit SHA 的 `actions/attest-build-provenance`，对 `release-assets/*` 下的全部已发布安装包、压缩包、APK、更新清单与 `SHA256SUMS.txt` 生成 GitHub SLSA 构建溯源证明（Build Provenance Attestation）。
+
+### 终端用户校验命令
+
+下载对应版本的资产与 `SHA256SUMS.txt` 后，可使用以下标准命令分别校验文件完整性与官方工作流构建溯源：
+
+```sh
+# 1. 校验下载文件的 SHA-256 完整性（仅下载单个文件时可加 --ignore-missing）
+sha256sum -c SHA256SUMS.txt
+sha256sum -c --ignore-missing SHA256SUMS.txt
+
+# 2. 校验 GitHub SLSA 构建溯源证明（将 <artifact-file> 替换为下载的任意发布文件或 SHA256SUMS.txt）
+gh attestation verify <artifact-file> --repo ChisaAlter/ChisaBot
+```
 
 ---
 

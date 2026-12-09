@@ -590,6 +590,8 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -648,6 +650,19 @@ jobs:
             echo "::error::通用版 APK 未签名或存在未签名分包：没有 ANDROID_KEYSTORE_* Secrets，也没有提供 signed_apk_url。未签名的 APK 装不上，中止发布。"
             exit 1
           fi
+      - name: Generate SHA256SUMS.txt
+        run: |
+          (
+            cd release-assets
+            rm -f SHA256SUMS.txt
+            mapfile -t files < <(find . -maxdepth 1 -type f -printf '%f\n' | grep -vxF -e 'flavor.txt' -e 'update-keys.json' -e 'SHA256SUMS.txt' | LC_ALL=C sort)
+            if [ "${#files[@]}" -eq 0 ]; then
+              echo "::error::release-assets 中没有可生成校验和的发布资产"
+              exit 1
+            fi
+            sha256sum -- "${files[@]}" > SHA256SUMS.txt
+          )
+          cat release-assets/SHA256SUMS.txt
       - name: Assert release assets are generic
         # 上传前最后一道闸：确认待上传文件确实来自 generic flavor——flavor.txt 标记、latest.yml 的
         # path/sha512/size/files[] 与目录里的安装包一致、没有白名单外的文件；并顺带把 flavor.txt、
@@ -678,3 +693,7 @@ jobs:
           fi
           gh release upload "$TAG" --repo "$REPO" --clobber release-assets/*
           gh release view "$TAG" --repo "$REPO" --json url,assets --jq '.url, (.assets[] | "\(.name) \(.size)")'
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: release-assets/*
