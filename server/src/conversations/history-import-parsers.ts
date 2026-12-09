@@ -118,8 +118,26 @@ function normalizeRole(raw: unknown): "user" | "assistant" | null {
   return null;
 }
 
+/**
+ * 迭代剥离外部导出文本中嵌入或嵌套的 `⟦chisabot:...⟧` 内部控制标记，
+ * 防止导入内容被 ChisaBot 前端/运行时误判为后台结果、定时任务、审批恢复等系统控制消息。
+ */
+export function stripInternalControlMarkers(text: string): string {
+  if (!text.includes("⟦") && !/chisabot:/i.test(text)) {
+    return text;
+  }
+  let current = text;
+  for (;;) {
+    const next = current.replace(/⟦\s*chisabot:[^⟧]*⟧/giu, "");
+    if (next === current) break;
+    current = next;
+  }
+  // 兜底转义未闭合 `⟦chisabot:` 前缀，确保任何残留片段都不会命中前缀检测。
+  return current.replace(/⟦(\s*chisabot:)/giu, "[$1");
+}
+
 function clipMessageText(text: string): string {
-  const trimmed = text.trim();
+  const trimmed = stripInternalControlMarkers(text).trim();
   if (trimmed.length <= CHAT_HISTORY_IMPORT_LIMITS.maxMessageTextChars) {
     return trimmed;
   }
@@ -209,93 +227,104 @@ export function computeSourceDigest(input: {
   return hash.digest("hex");
 }
 
-function finalizeConversations(
-  format: ChatHistoryFormat,
-  rawList: RawConversation[],
-): ParsedHistoryDocument {
+function tooManyConversationsError(): ChatHistoryParseError {
+  return new ChatHistoryParseError(
+    `单次导入最多支持 ${CHAT_HISTORY_IMPORT_LIMITS.maxConversations} 段对话，请拆分导出文件后重试。`,
+    "TOO_MANY_CONVERSATIONS",
+    413,
+  );
+}
+
+/** 增量收集并校验单段对话，在遍历解析过程中即于 `maxConversations` 边界早停抛出 413。 */
+function createConversationCollector(format: ChatHistoryFormat): {
+  push(raw: RawConversation): void;
+  finish(): ParsedHistoryDocument;
+} {
   const conversations: ParsedHistoryConversation[] = [];
   const seenDigestsInFile = new Set<string>();
 
-  for (const raw of rawList) {
-    const capped = raw.messages.slice(
-      0,
-      CHAT_HISTORY_IMPORT_LIMITS.maxMessagesPerConversation,
-    );
-    if (capped.length === 0) continue;
-
-    const firstUserMsg = capped.find((m) => m.role === "user");
-    const fallbackTitle =
-      clipTitle(firstUserMsg?.content ?? capped[0]?.content ?? "") ||
-      "导入的对话";
-    const title = clipTitle(raw.title) || fallbackTitle;
-
-    // 推断会话级时间：优先显式字段，否则回退到首末条消息时间
-    let firstMsgTs: string | null = null;
-    let lastMsgTs: string | null = null;
-    for (const msg of capped) {
-      if (msg.createdAt) {
-        if (!firstMsgTs) firstMsgTs = msg.createdAt;
-        lastMsgTs = msg.createdAt;
-      }
-    }
-    const createdAt = raw.createdAt ?? firstMsgTs;
-    const updatedAt = raw.updatedAt ?? lastMsgTs ?? createdAt;
-
-    const prelimMessages: NormalizedAgUiMessage[] = capped.map((msg, idx) => {
-      const base: NormalizedAgUiMessage = {
-        id: `imp-${idx + 1}`,
-        role: msg.role,
-        content: msg.content,
-      };
-      const ts = msg.createdAt ?? createdAt;
-      return ts ? withMessageCreatedAt(base, ts) : base;
-    });
-
-    const sourceDigest = computeSourceDigest({
-      format,
-      sourceId: raw.sourceId,
-      title,
-      messages: prelimMessages,
-    });
-
-    // 同一个导出文件内部若出现完全同指纹条目，跳过重复项
-    if (seenDigestsInFile.has(sourceDigest)) continue;
-    seenDigestsInFile.add(sourceDigest);
-
-    const shortDigest = sourceDigest.slice(0, 12);
-    const messages: NormalizedAgUiMessage[] = prelimMessages.map((m, idx) => ({
-      ...m,
-      id: `imp-${shortDigest}-${idx + 1}`,
-    }));
-
-    conversations.push({
-      index: conversations.length,
-      sourceId: raw.sourceId,
-      sourceDigest,
-      title,
-      messages,
-      createdAt,
-      updatedAt,
-    });
-
-    if (conversations.length > CHAT_HISTORY_IMPORT_LIMITS.maxConversations) {
-      throw new ChatHistoryParseError(
-        `单次导入最多支持 ${CHAT_HISTORY_IMPORT_LIMITS.maxConversations} 段对话，请拆分导出文件后重试。`,
-        "TOO_MANY_CONVERSATIONS",
-        413,
+  return {
+    push(raw: RawConversation) {
+      const capped = raw.messages.slice(
+        0,
+        CHAT_HISTORY_IMPORT_LIMITS.maxMessagesPerConversation,
       );
-    }
-  }
+      if (capped.length === 0) return;
 
-  if (conversations.length === 0) {
-    throw new ChatHistoryParseError(
-      "未在文件中找到可导入的文本对话内容。",
-      "EMPTY_IMPORT",
-      400,
-    );
-  }
+      const firstUserMsg = capped.find((m) => m.role === "user");
+      const fallbackTitle =
+        clipTitle(firstUserMsg?.content ?? capped[0]?.content ?? "") ||
+        "导入的对话";
+      const safeRawTitle = raw.title
+        ? stripInternalControlMarkers(raw.title)
+        : null;
+      const title = clipTitle(safeRawTitle) || fallbackTitle;
 
-  return { format, conversations };
+      // 推断会话级时间：优先显式字段，否则回退到首末条消息时间
+      let firstMsgTs: string | null = null;
+      let lastMsgTs: string | null = null;
+      for (const msg of capped) {
+        if (msg.createdAt) {
+          if (!firstMsgTs) firstMsgTs = msg.createdAt;
+          lastMsgTs = msg.createdAt;
+        }
+      }
+      const createdAt = raw.createdAt ?? firstMsgTs;
+      const updatedAt = raw.updatedAt ?? lastMsgTs ?? createdAt;
+
+      const prelimMessages: NormalizedAgUiMessage[] = capped.map((msg, idx) => {
+        const base: NormalizedAgUiMessage = {
+          id: `imp-${idx + 1}`,
+          role: msg.role,
+          content: msg.content,
+        };
+        const ts = msg.createdAt ?? createdAt;
+        return ts ? withMessageCreatedAt(base, ts) : base;
+      });
+
+      const sourceDigest = computeSourceDigest({
+        format,
+        sourceId: raw.sourceId,
+        title,
+        messages: prelimMessages,
+      });
+
+      // 同一个导出文件内部若出现完全同指纹条目，跳过重复项
+      if (seenDigestsInFile.has(sourceDigest)) return;
+      if (conversations.length >= CHAT_HISTORY_IMPORT_LIMITS.maxConversations) {
+        throw tooManyConversationsError();
+      }
+      seenDigestsInFile.add(sourceDigest);
+
+      const shortDigest = sourceDigest.slice(0, 12);
+      const messages: NormalizedAgUiMessage[] = prelimMessages.map(
+        (m, idx) => ({
+          ...m,
+          id: `imp-${shortDigest}-${idx + 1}`,
+        }),
+      );
+
+      conversations.push({
+        index: conversations.length,
+        sourceId: raw.sourceId,
+        sourceDigest,
+        title,
+        messages,
+        createdAt,
+        updatedAt,
+      });
+    },
+    finish(): ParsedHistoryDocument {
+      if (conversations.length === 0) {
+        throw new ChatHistoryParseError(
+          "未在文件中找到可导入的文本对话内容。",
+          "EMPTY_IMPORT",
+          400,
+        );
+      }
+      return { format, conversations };
+    },
+  };
 }
 
 // ── 1. ChatGPT (`conversations.json`) ────────────────────────────────────
@@ -343,7 +372,7 @@ function resolveChatGptStartNode(
 }
 
 function parseChatGpt(items: Record<string, unknown>[]): ParsedHistoryDocument {
-  const rawList: RawConversation[] = [];
+  const collector = createConversationCollector("chatgpt");
 
   for (const item of items) {
     if (!isRecord(item) || !isRecord(item.mapping)) continue;
@@ -366,6 +395,9 @@ function parseChatGpt(items: Record<string, unknown>[]): ParsedHistoryDocument {
 
     const messages: RawMessage[] = [];
     for (const node of chain) {
+      if (messages.length >= CHAT_HISTORY_IMPORT_LIMITS.maxMessagesPerConversation) {
+        break;
+      }
       if (!isRecord(node.message)) continue;
       const msg = node.message;
       const metadata = isRecord(msg.metadata) ? msg.metadata : null;
@@ -382,7 +414,7 @@ function parseChatGpt(items: Record<string, unknown>[]): ParsedHistoryDocument {
       });
     }
 
-    rawList.push({
+    collector.push({
       sourceId:
         stringOrNull(item.conversation_id) ?? stringOrNull(item.id) ?? null,
       title: stringOrNull(item.title),
@@ -392,7 +424,7 @@ function parseChatGpt(items: Record<string, unknown>[]): ParsedHistoryDocument {
     });
   }
 
-  return finalizeConversations("chatgpt", rawList);
+  return collector.finish();
 }
 
 // ── 2. Open WebUI JSON Export ────────────────────────────────────────────
@@ -417,7 +449,7 @@ function isOpenWebUiExport(data: unknown): Record<string, unknown>[] | null {
 }
 
 function parseOpenWebUi(items: Record<string, unknown>[]): ParsedHistoryDocument {
-  const rawList: RawConversation[] = [];
+  const collector = createConversationCollector("open-webui");
 
   for (const item of items) {
     const chat = isRecord(item.chat) ? item.chat : null;
@@ -456,6 +488,9 @@ function parseOpenWebUi(items: Record<string, unknown>[]): ParsedHistoryDocument
 
     const messages: RawMessage[] = [];
     for (const msg of rawMsgs) {
+      if (messages.length >= CHAT_HISTORY_IMPORT_LIMITS.maxMessagesPerConversation) {
+        break;
+      }
       const role = normalizeRole(msg.role);
       if (!role) continue;
       const content = extractPlainText(msg.content);
@@ -470,7 +505,7 @@ function parseOpenWebUi(items: Record<string, unknown>[]): ParsedHistoryDocument
       });
     }
 
-    rawList.push({
+    collector.push({
       sourceId: stringOrNull(item.id) ?? stringOrNull(chat.id) ?? null,
       title: stringOrNull(item.title) ?? stringOrNull(chat.title),
       createdAt:
@@ -483,7 +518,7 @@ function parseOpenWebUi(items: Record<string, unknown>[]): ParsedHistoryDocument
     });
   }
 
-  return finalizeConversations("open-webui", rawList);
+  return collector.finish();
 }
 
 // ── 3. LobeChat JSON Backup ──────────────────────────────────────────────
@@ -553,11 +588,13 @@ function parseLobeChat(payload: {
     }
   >();
 
-  payload.messages.forEach((rawMsg, order) => {
+  for (let order = 0; order < payload.messages.length; order++) {
+    const rawMsg = payload.messages[order];
+    if (!rawMsg) continue;
     const role = normalizeRole(rawMsg.role);
-    if (!role) return;
+    if (!role) continue;
     const content = extractPlainText(rawMsg.content);
-    if (!content) return;
+    if (!content) continue;
     const topicId = stringOrNull(rawMsg.topicId);
     const sessionId = stringOrNull(rawMsg.sessionId);
     const groupKey = topicId
@@ -573,6 +610,10 @@ function parseLobeChat(payload: {
 
     let bucket = grouped.get(groupKey);
     if (!bucket) {
+      // 每个 distinct groupKey 对应唯一非空 sourceId，超出上限即刻早停。
+      if (grouped.size >= CHAT_HISTORY_IMPORT_LIMITS.maxConversations) {
+        throw tooManyConversationsError();
+      }
       bucket = {
         sourceId: groupKey,
         topicId,
@@ -586,9 +627,9 @@ function parseLobeChat(payload: {
       tsMs,
       msg: { role, content, createdAt },
     });
-  });
+  }
 
-  const rawList: RawConversation[] = [];
+  const collector = createConversationCollector("lobechat");
   for (const bucket of grouped.values()) {
     bucket.entries.sort((a, b) =>
       a.tsMs !== b.tsMs ? a.tsMs - b.tsMs : a.order - b.order,
@@ -605,7 +646,7 @@ function parseLobeChat(payload: {
       stringOrNull(sessionMeta?.title) ??
       stringOrNull(session?.title);
 
-    rawList.push({
+    collector.push({
       sourceId: bucket.sourceId,
       title,
       createdAt:
@@ -618,7 +659,7 @@ function parseLobeChat(payload: {
     });
   }
 
-  return finalizeConversations("lobechat", rawList);
+  return collector.finish();
 }
 
 // ── 4. Cherry Studio JSON Backup ─────────────────────────────────────────
@@ -725,13 +766,16 @@ function parseCherryStudio(payload: {
   blocksById: Map<string, Record<string, unknown>>;
   topicTitles: Map<string, string>;
 }): ParsedHistoryDocument {
-  const rawList: RawConversation[] = [];
+  const collector = createConversationCollector("cherry-studio");
 
   for (const topic of payload.topics) {
     if (!Array.isArray(topic.messages)) continue;
     const topicId = stringOrNull(topic.id);
     const messages: RawMessage[] = [];
     for (const rawMsg of topic.messages) {
+      if (messages.length >= CHAT_HISTORY_IMPORT_LIMITS.maxMessagesPerConversation) {
+        break;
+      }
       if (!isRecord(rawMsg)) continue;
       const role = normalizeRole(rawMsg.role);
       if (!role) continue;
@@ -746,7 +790,7 @@ function parseCherryStudio(payload: {
       });
     }
 
-    rawList.push({
+    collector.push({
       sourceId: topicId,
       title:
         stringOrNull(topic.name) ??
@@ -760,7 +804,7 @@ function parseCherryStudio(payload: {
     });
   }
 
-  return finalizeConversations("cherry-studio", rawList);
+  return collector.finish();
 }
 
 // ── 5. Generic Role-and-Content JSON ─────────────────────────────────────
@@ -778,6 +822,9 @@ function isGenericMessage(value: unknown): value is Record<string, unknown> {
 function parseGenericMessagesArray(items: unknown[]): RawMessage[] {
   const out: RawMessage[] = [];
   for (const item of items) {
+    if (out.length >= CHAT_HISTORY_IMPORT_LIMITS.maxMessagesPerConversation) {
+      break;
+    }
     if (!isRecord(item)) continue;
     const role = normalizeRole(item.role);
     if (!role) continue;
@@ -800,15 +847,15 @@ function parseGeneric(data: unknown): ParsedHistoryDocument | null {
   if (Array.isArray(data) && data.length > 0 && data.some(isGenericMessage)) {
     const messages = parseGenericMessagesArray(data);
     if (messages.length === 0) return null;
-    return finalizeConversations("generic", [
-      {
-        sourceId: null,
-        title: null,
-        createdAt: null,
-        updatedAt: null,
-        messages,
-      },
-    ]);
+    const collector = createConversationCollector("generic");
+    collector.push({
+      sourceId: null,
+      title: null,
+      createdAt: null,
+      updatedAt: null,
+      messages,
+    });
+    return collector.finish();
   }
 
   // 形态 B: [{ title?, messages: [...] }, ...] 或 { conversations: [...] }
@@ -819,12 +866,14 @@ function parseGeneric(data: unknown): ParsedHistoryDocument | null {
       : null;
 
   if (convArray && convArray.length > 0) {
-    const rawList: RawConversation[] = [];
+    const collector = createConversationCollector("generic");
+    let pushedAny = false;
     for (const item of convArray) {
       if (!isRecord(item) || !Array.isArray(item.messages)) continue;
       const messages = parseGenericMessagesArray(item.messages);
       if (messages.length === 0) continue;
-      rawList.push({
+      pushedAny = true;
+      collector.push({
         sourceId: stringOrNull(item.id),
         title: stringOrNull(item.title) ?? stringOrNull(item.name),
         createdAt:
@@ -836,8 +885,8 @@ function parseGeneric(data: unknown): ParsedHistoryDocument | null {
         messages,
       });
     }
-    if (rawList.length > 0) {
-      return finalizeConversations("generic", rawList);
+    if (pushedAny) {
+      return collector.finish();
     }
   }
 
@@ -845,19 +894,19 @@ function parseGeneric(data: unknown): ParsedHistoryDocument | null {
   if (isRecord(data) && Array.isArray(data.messages)) {
     const messages = parseGenericMessagesArray(data.messages);
     if (messages.length > 0) {
-      return finalizeConversations("generic", [
-        {
-          sourceId: stringOrNull(data.id),
-          title: stringOrNull(data.title) ?? stringOrNull(data.name),
-          createdAt:
-            normalizeTimestamp(data.createdAt) ??
-            normalizeTimestamp(data.created_at),
-          updatedAt:
-            normalizeTimestamp(data.updatedAt) ??
-            normalizeTimestamp(data.updated_at),
-          messages,
-        },
-      ]);
+      const collector = createConversationCollector("generic");
+      collector.push({
+        sourceId: stringOrNull(data.id),
+        title: stringOrNull(data.title) ?? stringOrNull(data.name),
+        createdAt:
+          normalizeTimestamp(data.createdAt) ??
+          normalizeTimestamp(data.created_at),
+        updatedAt:
+          normalizeTimestamp(data.updatedAt) ??
+          normalizeTimestamp(data.updated_at),
+        messages,
+      });
+      return collector.finish();
     }
   }
 

@@ -23,6 +23,7 @@ import {
 } from "../prompts/workbench-store";
 import { prunePriorTurnPreambles } from "./preamble-prune";
 import type { CompiledTurnPrompt } from "./prompt-compiler";
+import { wrapImportedMessagesForModel } from "../imported-history";
 
 /** Compatibility for existing builtin bindings. New DSH bindings own their own loop. */
 export type ClassicAgentConfiguration =
@@ -80,7 +81,10 @@ export function modelMessages(
   prompt?: string,
   extraSystemMessages?: readonly string[],
 ): ModelMessage[] {
-  const outboundMessages = prunePriorTurnPreambles(input.messages);
+  const outboundMessages = wrapImportedMessagesForModel(
+    prunePriorTurnPreambles(input.messages),
+    { state: input.state, threadId: input.threadId },
+  );
   const names = new Map<string, string>();
   for (const message of outboundMessages)
     if (message.role === "assistant") {

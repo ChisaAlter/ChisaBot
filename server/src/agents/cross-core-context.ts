@@ -11,6 +11,10 @@
 import type { Message } from "@ag-ui/client";
 import { LOCAL_AGENT_RESULT_MARKER } from "../../../shared/local-agents";
 import { prunePriorTurnPreambles } from "./preamble-prune";
+import {
+  collectImportedHistoryMessages,
+  IMPORTED_HISTORY_UNTRUSTED_SOURCE,
+} from "../imported-history";
 import { markUntrusted } from "../untrusted-content";
 
 const WORKER_RESULT_MARKER = "⟦chisabot:worker-result:";
@@ -112,17 +116,27 @@ export function isSubagentDeliveryMessage(msg: Message, text: string): boolean {
 export function buildDshMigrationContext(
   messages: readonly Message[],
   contextWindow: number,
+  options?: {
+    state?: unknown;
+    threadId?: string | null;
+  },
 ): string | undefined {
   if (!messages.length) return undefined;
   const pruned = prunePriorTurnPreambles(messages, {
     protectCurrentTurn: false,
   });
   if (!pruned.length) return undefined;
+  const importedMessages = collectImportedHistoryMessages(pruned, {
+    state: options?.state,
+    threadId: options?.threadId,
+    allMessagesArePrior: true,
+  });
   const limit = Math.max(4000, Math.floor(contextWindow));
   const retained: unknown[] = [];
   let size = 0;
 
   for (const message of [...pruned].reverse()) {
+    const isImported = importedMessages.has(message);
     const { text: rawPlainText, attachments } =
       extractMessageTextAndAttachments(message);
     const combinedRawText =
@@ -146,7 +160,11 @@ export function buildDshMigrationContext(
             ? markUntrusted(clipped, "prior tool result")
             : markUntrusted(clipped, "prior subagent delivery");
     } else if (typeof message.content === "string") {
-      safeContent = clipPlainText(message.content, 8000);
+      const clipped = clipPlainText(message.content, 8000);
+      safeContent =
+        isImported && clipped
+          ? markUntrusted(clipped, IMPORTED_HISTORY_UNTRUSTED_SOURCE)
+          : clipped;
     } else if (Array.isArray(message.content)) {
       let remainingTextBudget = 8000;
       const parts: string[] = [];
@@ -165,7 +183,11 @@ export function buildDshMigrationContext(
                 : `${raw.slice(0, remainingTextBudget)}\n[长内容节选；完整原文保留在旧对话]`
               : raw;
           remainingTextBudget = Math.max(0, remainingTextBudget - raw.length);
-          parts.push(clipped);
+          parts.push(
+            isImported && clipped
+              ? markUntrusted(clipped, IMPORTED_HISTORY_UNTRUSTED_SOURCE)
+              : clipped,
+          );
         } else {
           const safeName = String(part.filename ?? part.type).slice(0, 200);
           parts.push(
@@ -224,6 +246,8 @@ export function buildCrossCoreHandoffPacket(input: {
   messages: readonly Message[];
   budgetChars?: number;
   dynamicSystemMessages?: readonly string[];
+  state?: unknown;
+  threadId?: string | null;
 }): {
   incrementalPrompt: string;
   handoffPrompt: string;
@@ -233,6 +257,10 @@ export function buildCrossCoreHandoffPacket(input: {
     4_000,
     input.budgetChars ?? DEFAULT_HANDOFF_BUDGET_CHARS,
   );
+  const importedMessages = collectImportedHistoryMessages(input.messages, {
+    state: input.state,
+    threadId: input.threadId,
+  });
   const { systemMessages, priorMessages, currentUserMessages } =
     splitPriorAndCurrentTurn(input.messages);
 
@@ -244,7 +272,9 @@ export function buildCrossCoreHandoffPacket(input: {
       sections.push(
         isSubagentDeliveryMessage(msg, trimmed)
           ? `[当前子代理/后台回报]\n${markUntrusted(trimmed, "current subagent delivery")}`
-          : trimmed,
+          : importedMessages.has(msg)
+            ? `[导入历史用户消息]\n${markUntrusted(trimmed, IMPORTED_HISTORY_UNTRUSTED_SOURCE)}`
+            : trimmed,
       );
     }
     if (attachments.length > 0) {
@@ -290,7 +320,12 @@ export function buildCrossCoreHandoffPacket(input: {
       if (isSubagentResult) {
         rendered = `[历史子代理/后台回报]\n${markUntrusted(body, "prior subagent summary")}`;
       } else {
-        const parts = [`[历史用户消息]\n${body || "（空）"}`];
+        const userText = body || "（空）";
+        const parts = [
+          importedMessages.has(msg)
+            ? `[导入历史用户消息]\n${markUntrusted(userText, IMPORTED_HISTORY_UNTRUSTED_SOURCE)}`
+            : `[历史用户消息]\n${userText}`,
+        ];
         if (attachments.length > 0) {
           parts.push(
             markUntrusted(attachments.join("\n"), "prior external attachment"),

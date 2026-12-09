@@ -132,6 +132,7 @@ import {
 import type { PromptWorkbenchStore } from "./prompts/workbench-store";
 import type { UsageBreakdownService } from "./quotas/usage-breakdown";
 import { steerLanguageModel } from "./thread-inbox";
+import { wrapImportedMessagesForModel } from "./imported-history";
 import { UNTRUSTED_GUIDANCE } from "./untrusted-content";
 import { WEB_GUIDANCE } from "./web/tools";
 
@@ -2044,12 +2045,16 @@ function remoteAgentWithStandingRole(
         : Promise.resolve(history),
     ).pipe(
       switchMap((messages) => {
+        const safeMessages = wrapImportedMessagesForModel(messages, {
+          state: input.state,
+          threadId: input.threadId,
+        });
         const prepared: RunAgentInput = {
           ...input,
           messages: [
             agent.standingMessage,
             ...(holdingsMessage ? [holdingsMessage] : []),
-            ...messages,
+            ...safeMessages,
           ],
           /*
            * The Bot's own grants, added to whatever the surface offered.

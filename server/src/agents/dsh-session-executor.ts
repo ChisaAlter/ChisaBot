@@ -21,6 +21,10 @@ import type {
   DshModelChoice,
 } from "../../../runtime/dsh/src/client.mjs";
 import { LOCAL_AGENT_RESULT_MARKER } from "../../../shared/local-agents";
+import {
+  IMPORTED_HISTORY_UNTRUSTED_SOURCE,
+  isImportedHistoryMessage,
+} from "../imported-history";
 import type { AuditInitiator } from "../audit";
 import { sharedDshClientPool } from "../conversations/dsh-client-pool";
 import {
@@ -124,13 +128,19 @@ function isSubagentOrWorkerDeliveryMessage(
 
 export function toDshUserContent(
   messages: readonly Message[],
+  options?: { importedMessages?: ReadonlySet<Message> },
 ): Parameters<DshHostClient["prompt"]>[0]["content"] {
   const content: Parameters<DshHostClient["prompt"]>[0]["content"] = [];
   for (const message of messages) {
+    const isImported =
+      options?.importedMessages?.has(message) === true ||
+      isImportedHistoryMessage(message);
     if (typeof message.content === "string") {
       const text = isSubagentOrWorkerDeliveryMessage(message, message.content)
         ? markUntrusted(message.content, "subagent delivery result")
-        : message.content;
+        : isImported && message.content
+          ? markUntrusted(message.content, IMPORTED_HISTORY_UNTRUSTED_SOURCE)
+          : message.content;
       content.push({ type: "text", text });
     } else {
       for (const part of Array.isArray(message.content)
@@ -139,7 +149,9 @@ export function toDshUserContent(
         if (part.type === "text") {
           const text = isSubagentOrWorkerDeliveryMessage(message, part.text)
             ? markUntrusted(part.text, "subagent delivery result")
-            : part.text;
+            : isImported && part.text
+              ? markUntrusted(part.text, IMPORTED_HISTORY_UNTRUSTED_SOURCE)
+              : part.text;
           content.push({ type: "text", text });
         } else if (part.type === "image") {
           const source = part.source as unknown as Record<string, unknown>;

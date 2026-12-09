@@ -689,6 +689,8 @@ export class ProviderCoreRuntimeAgent
             systemPrompt: cfg.systemPrompt,
             messages: preparedInput.messages,
             budgetChars: cfg.handoffBudgetChars,
+            state: preparedInput.state,
+            threadId: input.threadId,
           });
         // 必须从原始持久化 `input.messages` 计算 canonical 水位，保持与 `chisabot_local_threads.messages` 一致。
         const { priorMessages: canonicalPrior } = splitPriorAndCurrentTurn(
