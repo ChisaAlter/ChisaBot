@@ -16,6 +16,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { useImageLoadState, useInertRoot, useWindowEvent } from "@/hooks";
+import { useSingleKeyShortcutsEnabled } from "@/lib/hotkeys/hotkey-preferences";
 import { DURATION_MS, prefersReducedMotion } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 import { imageUnavailableMessage } from "./image-state";
@@ -86,6 +87,7 @@ export function Lightbox({
   /** 图片加载失败且无文件名时的退化提示句（承接附件预览与多图画廊全部场景）。 */
   unavailableFallback?: string;
 }) {
+  const singleKeyShortcutsEnabled = useSingleKeyShortcutsEnabled();
   const [index, setIndex] = useState(() =>
     Math.min(Math.max(0, startIndex), Math.max(0, images.length - 1)),
   );
@@ -180,9 +182,14 @@ export function Lightbox({
         close();
       } else if (event.key === "ArrowLeft") go(-1);
       else if (event.key === "ArrowRight") go(1);
-      else if (event.key === "+" || event.key === "=") zoomTo(zoom + 0.5);
-      else if (event.key === "-") zoomTo(zoom - 0.5);
-      else if (event.key === "0") zoomTo(1);
+      else if (
+        singleKeyShortcutsEnabled &&
+        (event.key === "+" || event.key === "=")
+      )
+        zoomTo(zoom + 0.5);
+      else if (singleKeyShortcutsEnabled && event.key === "-")
+        zoomTo(zoom - 0.5);
+      else if (singleKeyShortcutsEnabled && event.key === "0") zoomTo(1);
       else if (event.key === "Tab") {
         // 焦点锁严格限定在当前灯箱内，并过滤掉 :disabled 与隐藏控件。
         const root = rootRef.current;
@@ -323,7 +330,7 @@ export function Lightbox({
             disabled={zoom <= MIN_ZOOM}
             onClick={() => zoomTo(zoom - 0.5)}
             style={{ border: "1px solid rgba(255, 255, 255, 0.24)" }}
-            title="缩小（-）"
+            title={singleKeyShortcutsEnabled ? "缩小（-）" : "缩小"}
             type="button"
           >
             <IconZoomOut className="size-4" />
@@ -334,7 +341,7 @@ export function Lightbox({
             disabled={zoom >= MAX_ZOOM}
             onClick={() => zoomTo(zoom + 0.5)}
             style={{ border: "1px solid rgba(255, 255, 255, 0.24)" }}
-            title="放大（+）"
+            title={singleKeyShortcutsEnabled ? "放大（+）" : "放大"}
             type="button"
           >
             <IconZoomIn className="size-4" />

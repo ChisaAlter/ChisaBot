@@ -1,8 +1,10 @@
 import { useSyncExternalStore } from "react";
 import { useWindowEvent } from "@/hooks";
-import type { HotkeyId } from "./hotkeys";
+import { getSingleKeyShortcutsEnabled } from "./hotkey-preferences";
 import {
   getEffectiveHotkey,
+  type HotkeyId,
+  isCharacterOnlyCombo,
   isHotkeyCaptureActive,
   matchesHotkey,
 } from "./hotkeys";
@@ -54,13 +56,10 @@ export function useHotkey(
     if (!matchesHotkey(event, combo)) {
       return;
     }
-    if (
-      !combo.mod &&
-      !combo.alt &&
-      combo.key.toLowerCase() !== "escape" &&
-      isEditableTarget(event.target)
-    ) {
-      return;
+    if (isCharacterOnlyCombo(combo)) {
+      if (!getSingleKeyShortcutsEnabled() || isEditableTarget(event.target)) {
+        return;
+      }
     }
     const isEnabled =
       options?.enabled === undefined
@@ -134,6 +133,9 @@ export function shouldOpenCheatsheetOnQuestionMark(
     return false;
   }
   if (event.ctrlKey || event.metaKey || event.altKey) {
+    return false;
+  }
+  if (!getSingleKeyShortcutsEnabled()) {
     return false;
   }
   if (event.key !== "?") {

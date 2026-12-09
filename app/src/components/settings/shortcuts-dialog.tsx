@@ -5,6 +5,7 @@ import {
   IconX,
 } from "@tabler/icons-react";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { StatusPill } from "@/components/settings/settings-primitives";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -15,12 +16,15 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { useSingleKeyShortcutsEnabled } from "@/lib/hotkeys/hotkey-preferences";
 import {
   ALL_HOTKEYS,
   formatHotkey,
   type Hotkey,
   type HotkeyCategory,
   type HotkeyId,
+  isCharacterOnlyCombo,
+  LIGHTBOX_HOTKEYS,
   parseRecordedCombo,
   resetAllHotkeyOverrides,
   resetHotkeyOverride,
@@ -30,6 +34,11 @@ import {
   useHotkeyOverrides,
 } from "@/lib/hotkeys/hotkeys";
 import { cn } from "@/lib/utils";
+
+const CHEATSHEET_HOTKEYS: readonly Hotkey[] = [
+  ...ALL_HOTKEYS,
+  ...LIGHTBOX_HOTKEYS,
+];
 
 type CategoryTab = "all" | HotkeyCategory;
 
@@ -129,6 +138,7 @@ export function ShortcutsDialog({
   onOpenChange: (open: boolean) => void;
 }) {
   const overrides = useHotkeyOverrides();
+  const singleKeyShortcutsEnabled = useSingleKeyShortcutsEnabled();
   const cheatsheetCombo = useEffectiveHotkey("open-cheatsheet");
   const [query, setQuery] = useState("");
   const [activeCategory, setActiveCategory] = useState<CategoryTab>("all");
@@ -183,7 +193,7 @@ export function ShortcutsDialog({
       if (activeCategory !== "all" && activeCategory !== section.category) {
         continue;
       }
-      const items = ALL_HOTKEYS.filter((hotkey) => {
+      const items = CHEATSHEET_HOTKEYS.filter((hotkey) => {
         if (hotkey.category !== section.category) return false;
         if (!q) return true;
         const effectiveCombo =
@@ -288,6 +298,9 @@ export function ShortcutsDialog({
                     )[hotkey.id];
                     const effectiveCombo = overrideCombo ?? hotkey.combo;
                     const isCustomized = Boolean(overrideCombo);
+                    const disabledBySingleKey =
+                      !singleKeyShortcutsEnabled &&
+                      isCharacterOnlyCombo(effectiveCombo);
                     const rowError =
                       recordError?.id === hotkey.id
                         ? recordError.message
@@ -300,14 +313,22 @@ export function ShortcutsDialog({
                           isRecording
                             ? "bg-primary/8"
                             : "hover:bg-muted/40",
+                          disabledBySingleKey && "opacity-70",
                         )}
+                        data-hotkey-disabled={
+                          disabledBySingleKey ? "true" : undefined
+                        }
+                        data-hotkey-id={hotkey.id}
                         data-testid={`shortcut-row-${hotkey.id}`}
                         key={hotkey.id}
                       >
                         <div className="flex items-center justify-between gap-4">
                           <div className="min-w-0 flex-1">
-                            <div className="font-medium text-foreground text-sm">
-                              {hotkey.label}
+                            <div className="flex flex-wrap items-center gap-2 font-medium text-foreground text-sm">
+                              <span>{hotkey.label}</span>
+                              {disabledBySingleKey ? (
+                                <StatusPill tone="neutral">{"已关闭"}</StatusPill>
+                              ) : null}
                             </div>
                             <div className="text-muted-foreground text-xs">
                               {hotkey.description}
