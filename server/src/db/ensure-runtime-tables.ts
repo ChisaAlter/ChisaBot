@@ -286,6 +286,24 @@ ALTER TABLE chisabot_local_agent_tasks ADD COLUMN IF NOT EXISTS effective_max_de
 ALTER TABLE chisabot_local_agent_tasks ADD COLUMN IF NOT EXISTS dispatch_intent jsonb;
 `;
 
+export const CHANNEL_SHARES_SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS chisabot_channel_shares (
+  id text PRIMARY KEY,
+  slug text NOT NULL UNIQUE,
+  owner_user_id text NOT NULL,
+  channel_id text NOT NULL,
+  title text NOT NULL,
+  bot_name text,
+  message_count integer NOT NULL DEFAULT 0,
+  snapshot_json jsonb NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  expires_at timestamptz,
+  revoked_at timestamptz
+);
+CREATE INDEX IF NOT EXISTS chisabot_channel_shares_owner_channel
+  ON chisabot_channel_shares (owner_user_id, channel_id, created_at DESC);
+`;
+
 export const RUNTIME_TABLES_SCHEMA_SQL = [
   VOICE_TURNS_SCHEMA_SQL,
   DSH_PENDING_DISPOSALS_SCHEMA_SQL,
@@ -294,11 +312,18 @@ export const RUNTIME_TABLES_SCHEMA_SQL = [
   LOCAL_AGENT_INSTANCES_SCHEMA_SQL,
   LOCAL_AGENT_DEVICE_SETTINGS_SCHEMA_SQL,
   LOCAL_AGENT_TASKS_SCHEMA_SQL,
+  CHANNEL_SHARES_SCHEMA_SQL,
 ].join("\n");
 
 export type UnsafeSqlRunner = {
   unsafe(sqlText: string, params?: unknown[]): Promise<unknown>;
 };
+
+export async function ensureChannelSharesTable(
+  client: UnsafeSqlRunner,
+): Promise<void> {
+  await client.unsafe(CHANNEL_SHARES_SCHEMA_SQL);
+}
 
 export async function ensureVoiceTurnsTable(
   client: UnsafeSqlRunner,
@@ -346,4 +371,5 @@ export async function ensureAllRuntimeTables(
   await ensureLocalAgentSettingsTable(client);
   await ensureLocalAgentTasksTable(client);
   await ensureAgentCoreTables(client);
+  await ensureChannelSharesTable(client);
 }

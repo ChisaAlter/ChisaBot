@@ -43,6 +43,16 @@ import {
   type ChannelActivityEvent,
   type ChannelEventHub,
 } from "./events";
+import {
+  buildExportFilename,
+  ChannelExportError,
+  createChannelShare,
+  formatChannelTranscriptMarkdown,
+  listChannelShareSummary,
+  loadChannelTranscript,
+  parseShareExpiryOption,
+  revokeChannelShare,
+} from "./export-service";
 import { searchChannelMessages } from "./search";
 import { liveDisconnectWsClose } from "../security/http-hardening";
 import { upgradeWebSocket } from "./socket";
@@ -1519,6 +1529,180 @@ export function createChannelRoutes(
         if (!channel) return context.json({ error: "没有这条对话" }, 404);
         return context.json({ channel: channelDto(channel) });
       } catch (error) {
+        return mapStoreError(context, error);
+      }
+    },
+  );
+
+  routes.get("/:channelId/export", requireUser, async (context) => {
+    const channelId = context.req.param("channelId");
+    if (!channelId.trim()) {
+      return context.json({ error: "A channel id is required." }, 400);
+    }
+    if (!database) {
+      return context.json({ error: "导出服务暂时不可用。" }, 503);
+    }
+    const rawFormat = (context.req.query("format") ?? "md").toLowerCase();
+    if (rawFormat !== "md" && rawFormat !== "json") {
+      return context.json({ error: "不支持的导出格式，仅支持 md 或 json。" }, 400);
+    }
+    const rawTimestamps = context.req.query("timestamps");
+    const includeTimestamps =
+      rawTimestamps !== "0" && rawTimestamps !== "false";
+    const rawTools = context.req.query("tools");
+    const includeToolSummaries = rawTools === "1" || rawTools === "true";
+    const asDownload = context.req.query("download") === "1";
+
+    try {
+      const channel = await store.get(context.var.actor, channelId);
+      if (!channel) {
+        return context.json({ error: "Channel not found." }, 404);
+      }
+      const transcript = await loadChannelTranscript(
+        database,
+        context.var.actor,
+        channel,
+        { includeTimestamps, includeToolSummaries },
+      );
+      if (transcript.messages.length === 0) {
+        return context.json({ error: "当前会话还没有可导出的消息。" }, 400);
+      }
+      const names = buildExportFilename(transcript.title, rawFormat);
+      const headers: Record<string, string> = {
+        "cache-control": "no-store",
+        "x-content-type-options": "nosniff",
+      };
+      if (asDownload) {
+        headers["content-disposition"] =
+          `attachment; filename="${names.ascii}"; filename*=UTF-8''${encodeURIComponent(names.utf8)}`;
+      }
+      if (rawFormat === "json") {
+        return new Response(JSON.stringify(transcript, null, 2), {
+          status: 200,
+          headers: {
+            ...headers,
+            "content-type": "application/json; charset=utf-8",
+          },
+        });
+      }
+      const markdown = formatChannelTranscriptMarkdown(transcript);
+      return new Response(markdown, {
+        status: 200,
+        headers: {
+          ...headers,
+          "content-type": "text/markdown; charset=utf-8",
+        },
+      });
+    } catch (error) {
+      if (error instanceof ChannelExportError) {
+        return context.json({ error: error.message }, error.status);
+      }
+      return mapStoreError(context, error);
+    }
+  });
+
+  routes.get("/:channelId/shares", requireUser, async (context) => {
+    const channelId = context.req.param("channelId");
+    if (!channelId.trim()) {
+      return context.json({ error: "A channel id is required." }, 400);
+    }
+    if (!database) {
+      return context.json({ error: "分享服务暂时不可用。" }, 503);
+    }
+    try {
+      const channel = await store.get(context.var.actor, channelId);
+      if (!channel) {
+        return context.json({ error: "Channel not found." }, 404);
+      }
+      const summary = await listChannelShareSummary(
+        database,
+        context.var.actor,
+        channel,
+      );
+      return context.json(summary);
+    } catch (error) {
+      if (error instanceof ChannelExportError) {
+        return context.json({ error: error.message }, error.status);
+      }
+      return mapStoreError(context, error);
+    }
+  });
+
+  routes.post(
+    "/:channelId/shares",
+    channelBodyLimit,
+    requireUser,
+    async (context) => {
+      const channelId = context.req.param("channelId");
+      if (!channelId.trim()) {
+        return context.json({ error: "A channel id is required." }, 400);
+      }
+      if (!database) {
+        return context.json({ error: "分享服务暂时不可用。" }, 503);
+      }
+      const body = (await context.req.json().catch(() => ({}))) as {
+        expiresIn?: unknown;
+      } | null;
+      const expiresIn = parseShareExpiryOption(body?.expiresIn);
+      if (!expiresIn) {
+        return context.json(
+          { error: "无效的有效期选项，仅支持 7d、30d 或 never。" },
+          400,
+        );
+      }
+      try {
+        const channel = await store.get(context.var.actor, channelId);
+        if (!channel) {
+          return context.json({ error: "Channel not found." }, 404);
+        }
+        const share = await createChannelShare(
+          database,
+          context.var.actor,
+          channel,
+          expiresIn,
+        );
+        return context.json({ share }, 201);
+      } catch (error) {
+        if (error instanceof ChannelExportError) {
+          return context.json({ error: error.message }, error.status);
+        }
+        return mapStoreError(context, error);
+      }
+    },
+  );
+
+  routes.delete(
+    "/:channelId/shares/:shareId",
+    channelBodyLimit,
+    requireUser,
+    async (context) => {
+      const channelId = context.req.param("channelId");
+      const shareId = context.req.param("shareId");
+      if (!channelId.trim() || !shareId.trim()) {
+        return context.json({ error: "Channel id and share id are required." }, 400);
+      }
+      if (!database) {
+        return context.json({ error: "分享服务暂时不可用。" }, 503);
+      }
+      try {
+        const channel = await store.get(context.var.actor, channelId);
+        if (!channel) {
+          return context.json({ error: "Channel not found." }, 404);
+        }
+        const revoked = await revokeChannelShare(
+          database,
+          context.var.actor,
+          channelId,
+          shareId,
+        );
+        if (!revoked) {
+          return context.json({ error: "Share link not found." }, 404);
+        }
+        return context.body(null, 204);
+      } catch (error) {
+        if (error instanceof ChannelExportError) {
+          return context.json({ error: error.message }, error.status);
+        }
         return mapStoreError(context, error);
       }
     },

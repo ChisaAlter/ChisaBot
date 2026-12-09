@@ -11,6 +11,7 @@ import type { AuditStore } from "../audit";
 import { createGatewayRoleSyncRoutes } from "../auth/gateway-role-sync";
 import { type AppVariables, requireAdmin } from "../auth/guards";
 import type { ChisaBotRole } from "../auth/roles";
+import { createPublicShareRoutes } from "../channels/export-service";
 import type { ChannelStore } from "../channels/routes";
 import type { DeploymentConfig } from "../config";
 import { createSideThreadRoutes } from "../conversations/side-threads";
@@ -256,6 +257,7 @@ export function buildExtraRoutesFactory(deps: {
     ["/api/personal-sources", mediaTools.personalSources.routes(requireUser)],
     ["/api/pages", mediaTools.pages.routes(requireUser)],
     ["/p", mediaTools.pages.publicRoutes()],
+    ["/s", createPublicShareRoutes(database)],
     ["/api/schedules", automation.schedules.routes(requireUser)],
     ["/api/task-center", automation.taskCenter.routes(requireUser)],
     ...(localAgents
