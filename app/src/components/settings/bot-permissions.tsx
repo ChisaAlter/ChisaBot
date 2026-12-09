@@ -145,7 +145,7 @@ export function BotPermissionsAbout() {
         <Separator />
         <Item size="sm">
           <ItemMedia variant="icon">
-            <IconAlertCircle className="text-amber-500" />
+            <IconAlertCircle className="text-warn" />
           </ItemMedia>
           <ItemContent>
             <ItemTitle>{"完全访问"}</ItemTitle>

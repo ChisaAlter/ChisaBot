@@ -29,25 +29,25 @@ const GLYPH_SIZE_CLASSES: Record<DriverIconSize, string> = {
 function driverFrameTone(driver: UnifiedEngineDriver, slug?: string): string {
   const s = (slug ?? "").toLowerCase();
   if (driver === "dsh") {
-    return "border-blue-500/25 bg-blue-500/15 text-blue-600 dark:text-blue-300";
+    return "border-info/25 bg-info/15 text-info";
   }
   if (driver === "codex") {
-    return "border-emerald-500/25 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300";
+    return "border-success/25 bg-success/15 text-success";
   }
   if (driver === "claude") {
-    return "border-amber-500/25 bg-amber-500/15 text-amber-700 dark:text-amber-300";
+    return "border-warn/25 bg-warn/15 text-warn";
   }
   if (driver === "antigravity") {
-    return "border-sky-500/25 bg-sky-500/15 text-sky-700 dark:text-sky-300";
+    return "border-chart-2/25 bg-chart-2/15 text-chart-2";
   }
   if (driver === "gemini") {
-    return "border-indigo-500/25 bg-indigo-500/15 text-indigo-700 dark:text-indigo-300";
+    return "border-chart-2/25 bg-chart-2/15 text-chart-2";
   }
   if (driver === "acp") {
     if (s.includes("devin")) {
-      return "border-teal-500/25 bg-teal-500/15 text-teal-700 dark:text-teal-300";
+      return "border-chart-3/25 bg-chart-3/15 text-chart-3";
     }
-    return "border-emerald-500/25 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300";
+    return "border-success/25 bg-success/15 text-success";
   }
   if (driver === "classic" || driver === "builtin") {
     return "border-[var(--line)] bg-[var(--inset-soft)] text-[var(--ink-1)]";
@@ -55,7 +55,7 @@ function driverFrameTone(driver: UnifiedEngineDriver, slug?: string): string {
   if (driver === "custom") {
     return "border-[var(--line)] bg-[var(--inset-soft)] text-[var(--ink-2)]";
   }
-  return "border-sky-500/25 bg-sky-500/15 text-sky-700 dark:text-sky-300";
+  return "border-info/25 bg-info/15 text-info";
 }
 
 function renderGlyph(
@@ -70,7 +70,7 @@ function renderGlyph(
       <IconBolt
         className={cn(
           iconClass,
-          !framed && "text-blue-600 dark:text-blue-400",
+          !framed && "text-info",
         )}
       />
     );
@@ -80,7 +80,7 @@ function renderGlyph(
       <IconBrandOpenai
         className={cn(
           iconClass,
-          !framed && "text-emerald-600 dark:text-emerald-400",
+          !framed && "text-success",
         )}
       />
     );
@@ -90,7 +90,7 @@ function renderGlyph(
       <IconSparkles
         className={cn(
           iconClass,
-          !framed && "text-amber-600 dark:text-amber-400",
+          !framed && "text-warn",
         )}
       />
     );
@@ -100,7 +100,7 @@ function renderGlyph(
       <IconBrandGoogle
         className={cn(
           iconClass,
-          !framed && "text-blue-600 dark:text-blue-400",
+          !framed && "text-info",
         )}
       />
     );
@@ -110,7 +110,7 @@ function renderGlyph(
       <IconBrandGoogle
         className={cn(
           iconClass,
-          !framed && "text-indigo-600 dark:text-indigo-400",
+          !framed && "text-chart-2",
         )}
       />
     );
@@ -121,7 +121,7 @@ function renderGlyph(
         <IconBrandCodesandbox
           className={cn(
             iconClass,
-            !framed && "text-teal-600 dark:text-teal-400",
+            !framed && "text-chart-3",
           )}
         />
       );
@@ -130,7 +130,7 @@ function renderGlyph(
       <IconCode
         className={cn(
           iconClass,
-          !framed && "text-emerald-600 dark:text-emerald-400",
+          !framed && "text-success",
         )}
       />
     );
@@ -147,7 +147,7 @@ function renderGlyph(
   }
   return (
     <IconCpu
-      className={cn(iconClass, !framed && "text-sky-600 dark:text-sky-400")}
+      className={cn(iconClass, !framed && "text-info")}
     />
   );
 }

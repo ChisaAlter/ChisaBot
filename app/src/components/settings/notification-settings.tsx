@@ -575,7 +575,7 @@ export function NotificationSettingsSection() {
                 </FieldDescription>
                 {barkInput.trim() ? (
                   parsedBark ? (
-                    <p className="text-emerald-600 text-xs dark:text-emerald-400">
+                    <p className="text-success text-xs">
                       {`已识别：${parsedBark.serverUrl} · Key ${maskKeyPreview(parsedBark.deviceKey)}`}
                     </p>
                   ) : (

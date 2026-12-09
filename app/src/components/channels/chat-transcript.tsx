@@ -2058,7 +2058,7 @@ function MemoryPills({ items }: { items: readonly MemoryPillItem[] }) {
             >
               <IconSparkles
                 aria-hidden="true"
-                className="size-3.5 shrink-0 text-amber-400"
+                className="size-3.5 shrink-0 text-warn"
               />
               <span className="chat-memory-pill-text truncate">
                 {isUndone
@@ -2087,7 +2087,7 @@ function MemoryPills({ items }: { items: readonly MemoryPillItem[] }) {
             <div className="flex items-center gap-2 pb-2">
               <IconSparkles
                 aria-hidden="true"
-                className="size-4 text-amber-400"
+                className="size-4 text-warn"
               />
               <DialogTitle className="text-base">{"记忆写入详情"}</DialogTitle>
             </div>
@@ -2120,7 +2120,7 @@ function MemoryPills({ items }: { items: readonly MemoryPillItem[] }) {
                 </Link>
                 {undoneIds[shownActive.id] ? (
                   <span
-                    className="text-xs font-medium text-emerald-400"
+                    className="text-xs font-medium text-success"
                     data-testid="memory-undone-status"
                   >
                     {"✓ 已从长期记忆中撤销"}

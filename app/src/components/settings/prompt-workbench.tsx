@@ -303,7 +303,7 @@ function PromptRoleEditor({
             {`实时行级差异（对照：${COMPARE_LABELS[effectiveCompareTarget]}）`}
           </div>
           <div className="font-mono text-xs">
-            <span className="text-emerald-600 dark:text-emerald-400">
+            <span className="text-success">
               {`+${diff.added}`}
             </span>
             {" / "}
@@ -331,7 +331,7 @@ function PromptRoleEditor({
               }
               const rowClass =
                 entry.kind === "add"
-                  ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                  ? "bg-success/10 text-success"
                   : entry.kind === "remove"
                     ? "bg-destructive/10 text-destructive"
                     : "text-muted-foreground";

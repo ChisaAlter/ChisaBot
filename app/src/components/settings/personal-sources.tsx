@@ -547,7 +547,7 @@ export function PersonalSourcesSection() {
                       title="发送一条模拟外部事件到入站 Webhook"
                       variant="ghost"
                     >
-                      <IconBolt className="mr-1 size-3.5 text-amber-500" />
+                      <IconBolt className="mr-1 size-3.5 text-warn" />
                       {"模拟入站事件"}
                     </Button>
                     <Button
@@ -701,7 +701,7 @@ export function PersonalSourcesSection() {
                   state={checkUpdates.state}
                   variant="outline"
                 >
-                  <IconBolt className="size-3.5 text-amber-500" />
+                  <IconBolt className="size-3.5 text-warn" />
                   {"巡检动态"}
                 </Button>
                 <Button

@@ -37,6 +37,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Card, SettingRow } from "@/components/ui/skyglass";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
@@ -328,13 +329,37 @@ export function AppPackagesPanel({ settingItem }: { settingItem?: string }) {
           ) : (
             <div className="space-y-3">
               {apps.map((app) => (
-                <div
-                  className="rounded-xl border border-border/70 bg-card/60 p-4 space-y-3"
+                <Card
+                  className="p-4 space-y-3"
                   data-testid={`app-package-card-${app.id}`}
                   key={app.id}
                 >
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="space-y-1 min-w-0">
+                  <SettingRow
+                    className="p-0"
+                    description={
+                      <div className="space-y-1">
+                        <p className="text-muted-foreground text-xs">
+                          {app.description["zh-CN"] || app.description.en}
+                        </p>
+                        <div className="flex flex-wrap items-center gap-3 text-muted-foreground text-xs">
+                          <span className="font-mono">
+                            {`SHA-256: ${app.currentDigest.slice(0, 16)}…`}
+                          </span>
+                          <span>
+                            {`网络白名单: ${app.permissions.network.length > 0 ? app.permissions.network.join(", ") : "无外网声明"}`}
+                          </span>
+                          {app.oauth ? (
+                            <span>
+                              {`认证: ${app.oauth.type}（${app.oauthConnected ? "已连接" : "未连接"}）`}
+                            </span>
+                          ) : null}
+                          {app.skills.length > 0 ? (
+                            <span>{`捆绑技能: ${app.skills.length} 个`}</span>
+                          ) : null}
+                        </div>
+                      </div>
+                    }
+                    title={
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-medium text-sm">
                           {app.name["zh-CN"] || app.name.en}
@@ -346,11 +371,11 @@ export function AppPackagesPanel({ settingItem }: { settingItem?: string }) {
                           {RUNTIME_LABELS[app.runtime.kind]}
                         </span>
                         {app.needsReview ? (
-                          <span className="rounded bg-amber-500/15 px-1.5 py-0.5 font-medium text-amber-600 text-xs dark:text-amber-400">
+                          <span className="rounded bg-warn/15 px-1.5 py-0.5 font-medium text-warn text-xs">
                             {app.installed ? "新版待重审" : "草稿待审阅"}
                           </span>
                         ) : app.enabled ? (
-                          <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-medium text-emerald-600 text-xs dark:text-emerald-400">
+                          <span className="rounded bg-success/15 px-1.5 py-0.5 font-medium text-success text-xs">
                             {"已批准运行"}
                           </span>
                         ) : (
@@ -359,27 +384,8 @@ export function AppPackagesPanel({ settingItem }: { settingItem?: string }) {
                           </span>
                         )}
                       </div>
-                      <p className="text-muted-foreground text-xs">
-                        {app.description["zh-CN"] || app.description.en}
-                      </p>
-                      <div className="flex flex-wrap items-center gap-3 text-muted-foreground text-xs">
-                        <span className="font-mono">
-                          {`SHA-256: ${app.currentDigest.slice(0, 16)}…`}
-                        </span>
-                        <span>
-                          {`网络白名单: ${app.permissions.network.length > 0 ? app.permissions.network.join(", ") : "无外网声明"}`}
-                        </span>
-                        {app.oauth ? (
-                          <span>
-                            {`认证: ${app.oauth.type}（${app.oauthConnected ? "已连接" : "未连接"}）`}
-                          </span>
-                        ) : null}
-                        {app.skills.length > 0 ? (
-                          <span>{`捆绑技能: ${app.skills.length} 个`}</span>
-                        ) : null}
-                      </div>
-                    </div>
-
+                    }
+                  >
                     <div className="flex flex-wrap items-center gap-2">
                       <Button
                         data-testid={`review-app-${app.id}`}
@@ -444,8 +450,8 @@ export function AppPackagesPanel({ settingItem }: { settingItem?: string }) {
                         <IconTrash className="size-3.5 text-destructive" />
                       </Button>
                     </div>
-                  </div>
-                </div>
+                  </SettingRow>
+                </Card>
               ))}
             </div>
           )}
@@ -514,7 +520,7 @@ export function AppPackagesPanel({ settingItem }: { settingItem?: string }) {
                   {detailQuery.data.approvedDigest &&
                   detailQuery.data.approvedDigest !==
                     detailQuery.data.currentDigest ? (
-                    <div className="text-amber-600 dark:text-amber-400">
+                    <div className="text-warn">
                       {`注意：此前批准的摘要为 ${detailQuery.data.approvedDigest.slice(0, 16)}…，当前版本摘要已变化，需重新批准。`}
                     </div>
                   ) : null}
@@ -812,7 +818,7 @@ export function AppPackagesPanel({ settingItem }: { settingItem?: string }) {
                         </span>
                       ) : null}
                       {isApproved ? (
-                        <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-emerald-600 dark:text-emerald-400">
+                        <span className="rounded bg-success/15 px-1.5 py-0.5 text-success">
                           {"已批准摘要"}
                         </span>
                       ) : null}
@@ -890,7 +896,7 @@ export function AppPackagesPanel({ settingItem }: { settingItem?: string }) {
                 <div
                   className={
                     validationResult.valid
-                      ? "font-medium text-emerald-600 dark:text-emerald-400"
+                      ? "font-medium text-success"
                       : "font-medium text-destructive"
                   }
                 >
@@ -908,7 +914,7 @@ export function AppPackagesPanel({ settingItem }: { settingItem?: string }) {
                 ))}
                 {validationResult.warnings.map((issue) => (
                   <div
-                    className="text-amber-600 dark:text-amber-400"
+                    className="text-warn"
                     key={`${issue.path}:${issue.code}`}
                   >
                     {`[提示 ${issue.path}] ${issue.message}`}
@@ -1017,13 +1023,13 @@ export function McpEnhancementsCard({
       description="配置自动协商（优先 Streamable HTTP，兼容降级 SSE）/ Streamable HTTP / SSE 传输、连接器专属提示词、单工具级启停开关、加密自定义 Header，并查看 mcp-last-good 降级保护状态。"
       title="MCP 高级增强与降级保护"
     >
-      <div className="space-y-4 rounded-xl border border-border/70 bg-card/60 p-4">
+      <Card className="space-y-4 p-4">
         {data.lastGood?.degraded ? (
           <div
-            className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs space-y-1"
+            className="rounded-lg border border-warn/40 bg-warn/10 p-3 text-xs space-y-1"
             role="status"
           >
-            <div className="font-medium text-amber-700 dark:text-amber-300">
+            <div className="font-medium text-warn">
               {`mcp-last-good 降级保护已启用：已保留最近一次可用工具快照（${data.lastGood.tools.length} 个工具，捕获于 ${formatDateTime(data.lastGood.capturedAt)}），未清零现有配置。`}
             </div>
             {data.lastGood.lastProbeError ? (
@@ -1178,7 +1184,7 @@ export function McpEnhancementsCard({
             </div>
           </div>
         ) : null}
-      </div>
+      </Card>
     </PageSection>
   );
 }

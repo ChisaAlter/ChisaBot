@@ -258,7 +258,7 @@ function DeviceAgentBlock({ device }: { device: DeviceView }) {
                         aria-hidden
                         className={cn(
                           "size-1.5 shrink-0 rounded-full",
-                          found ? "bg-emerald-500" : "bg-muted-foreground/35",
+                          found ? "bg-success" : "bg-muted-foreground/35",
                         )}
                       />
                       <span className="min-w-0 truncate">{info.label}</span>

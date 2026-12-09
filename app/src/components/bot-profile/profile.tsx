@@ -311,7 +311,7 @@ function StatusLine({
       )}
       {isMain ? (
         <span
-          className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-500/15 px-1.5 py-px font-medium text-[11px] text-amber-700 dark:text-amber-300"
+          className="inline-flex shrink-0 items-center gap-1 rounded-full bg-warn/15 px-1.5 py-px font-medium text-[11px] text-warn"
           data-testid="profile-primary-badge"
         >
           <IconStarFilled aria-hidden className="size-2.5" />

@@ -702,12 +702,130 @@ function checkPureKernelZeroIo(): void {
   }
 }
 
+const RAW_TAILWIND_PALETTE_RE =
+  /(?:^|[\s"'`:])(?:bg|text|border|ring|from|via|to|fill|stroke|outline|decoration|accent|caret|divide|placeholder|shadow)-(?:amber|emerald|sky|violet|orange|cyan|indigo|pink|teal|blue|red|green|yellow|purple|rose|lime|fuchsia)-\d+(?:\/\d+)?(?=$|[\s"'`])/;
+
+const CSS_DIRECT_HEX_RE = /#[0-9a-fA-F]{3,8}\b/;
+const STYLES_CSS_HEX_ALLOWLIST_SELECTORS = new Set([".pair-qr"]);
+
+function checkColorTokenGovernance(): void {
+  // 7a. Reject raw Tailwind palette classes in app/src/components/**
+  const componentsDir = path.join(ROOT, "app", "src", "components");
+  for (const file of collectFiles(componentsDir, (n) =>
+    SOURCE_EXTS.has(path.extname(n)),
+  )) {
+    const rel = relPath(file);
+    const { sf } = parseSource(file);
+    const visit = (node: ts.Node) => {
+      if (isTextNode(node)) {
+        const match = RAW_TAILWIND_PALETTE_RE.exec(node.text);
+        if (match) {
+          addViolation(
+            "Rule 7 (color-token-governance)",
+            rel,
+            `Raw Tailwind palette class "${match[0].trim()}" is banned in app/src/components/** — use semantic tokens (warn, success, destructive, info, chart-1..5) instead`,
+            lineOf(sf, node),
+          );
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(sf);
+  }
+
+  // 7b. Reject direct raw hex literals in app/src/styles.css outside var(..., #hex) fallbacks and QR allowlist
+  const stylesFile = path.join(ROOT, "app", "src", "styles.css");
+  if (!existsSync(stylesFile)) return;
+  const rel = relPath(stylesFile);
+  const lines = readFileSync(stylesFile, "utf8").split("\n");
+  let inComment = false;
+  let braceDepth = 0;
+  let selectorBuf = "";
+  let inAllowedBlock = false;
+  let allowedBlockDepth = 0;
+
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i] ?? "";
+    let clean = "";
+    let j = 0;
+    while (j < raw.length) {
+      if (inComment) {
+        const end = raw.indexOf("*/", j);
+        if (end === -1) {
+          j = raw.length;
+        } else {
+          inComment = false;
+          j = end + 2;
+        }
+      } else {
+        const start = raw.indexOf("/*", j);
+        if (start === -1) {
+          clean += raw.slice(j);
+          j = raw.length;
+        } else {
+          clean += raw.slice(j, start);
+          inComment = true;
+          j = start + 2;
+        }
+      }
+    }
+
+    // Track selector blocks so explicit allowlist selectors (e.g. .pair-qr) are respected.
+    let scanIdx = 0;
+    while (scanIdx < clean.length) {
+      const openIdx = clean.indexOf("{", scanIdx);
+      const closeIdx = clean.indexOf("}", scanIdx);
+      if (openIdx === -1 && closeIdx === -1) {
+        if (braceDepth === 0) selectorBuf += clean.slice(scanIdx);
+        break;
+      }
+      if (openIdx !== -1 && (closeIdx === -1 || openIdx < closeIdx)) {
+        const header = (selectorBuf + clean.slice(scanIdx, openIdx)).trim();
+        braceDepth++;
+        if (STYLES_CSS_HEX_ALLOWLIST_SELECTORS.has(header)) {
+          inAllowedBlock = true;
+          allowedBlockDepth = braceDepth;
+        }
+        selectorBuf = "";
+        scanIdx = openIdx + 1;
+      } else {
+        if (inAllowedBlock && braceDepth === allowedBlockDepth) {
+          inAllowedBlock = false;
+          allowedBlockDepth = 0;
+        }
+        braceDepth = Math.max(0, braceDepth - 1);
+        selectorBuf = "";
+        scanIdx = closeIdx + 1;
+      }
+    }
+
+    if (inAllowedBlock) continue;
+    const withoutVarFallback = clean.replace(/var\([^)]*\)/g, "var()");
+    // Only inspect declaration values (after ":") or lines inside a rule block to ignore ID selectors like #sky-root
+    const declPart = withoutVarFallback.includes(":")
+      ? withoutVarFallback.slice(withoutVarFallback.indexOf(":") + 1)
+      : braceDepth > 0
+        ? withoutVarFallback
+        : "";
+    const hexMatch = CSS_DIRECT_HEX_RE.exec(declPart);
+    if (hexMatch) {
+      addViolation(
+        "Rule 7 (color-token-governance)",
+        rel,
+        `Direct raw hex literal "${hexMatch[0]}" is banned in app/src/styles.css — use an existing semantic token from tokens.css`,
+        i + 1,
+      );
+    }
+  }
+}
+
 checkCrossBoundaryImports();
 checkDomainRedLines();
 checkNoSourceScanningTests();
 checkDocsLinks();
 checkNoRuntimeCapabilityDuckTyping();
 checkPureKernelZeroIo();
+checkColorTokenGovernance();
 
 if (violations.length > 0) {
   console.error(
@@ -720,4 +838,4 @@ if (violations.length > 0) {
   }
   process.exit(1);
 }
-console.log("OK: AST architecture guard passed (all 6 rules clean).");
+console.log("OK: AST architecture guard passed (all 7 rules clean).");

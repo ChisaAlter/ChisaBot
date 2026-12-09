@@ -503,7 +503,7 @@ export function ExecutionNodePanel({ settingItem }: { settingItem?: string }) {
             <div
               className={`rounded-lg border px-3 py-2 text-xs ${
                 draftHealth.ok
-                  ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                  ? "border-success/40 bg-success/10 text-success"
                   : "border-destructive/40 bg-destructive/10 text-destructive"
               }`}
             >

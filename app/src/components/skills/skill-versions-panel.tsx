@@ -357,7 +357,7 @@ export function SkillVersionsPanel({
             <div className="flex items-center justify-between text-xs">
               <span className="font-medium">{"并排版本差异对比"}</span>
               <span className="font-mono text-[11px]">
-                <span className="text-emerald-600 dark:text-emerald-400">
+                <span className="text-success">
                   {`+${diffResult.addedLines}`}
                 </span>
                 {" / "}
@@ -397,7 +397,7 @@ export function SkillVersionsPanel({
                     className={cn(
                       "flex gap-1.5 whitespace-pre-wrap break-all px-2 py-0.5",
                       row.rightKind === "add" &&
-                        "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300",
+                        "bg-success/12 text-success",
                       row.rightKind === "empty" && "bg-muted/20",
                     )}
                   >

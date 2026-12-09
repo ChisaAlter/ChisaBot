@@ -419,9 +419,9 @@ export function AntigravityManagedCard({
                 className={cn(
                   "inline-flex items-center rounded-md px-1.5 py-0.5 text-[11px] font-medium",
                   runtimeBadge.tone === "ok"
-                    ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                    ? "bg-success/15 text-success"
                     : runtimeBadge.tone === "warn"
-                      ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                      ? "bg-warn/15 text-warn"
                       : "bg-muted text-muted-foreground",
                 )}
               >
@@ -519,7 +519,7 @@ export function AntigravityManagedCard({
         ) : null}
 
         {runtimeUnsupported ? (
-          <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
+          <div className="rounded-lg border border-warn/30 bg-warn/10 px-3 py-2 text-xs text-warn">
             {runtime.unsupportedReason ||
               "当前宿主平台暂不支持自动托管安装，请在下方手动指定可执行文件路径。"}
           </div>
@@ -625,7 +625,7 @@ export function AntigravityManagedCard({
                 className={cn(
                   "inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium",
                   isAuthenticated
-                    ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                    ? "bg-success/15 text-success"
                     : "bg-muted text-muted-foreground",
                 )}
               >

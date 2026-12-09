@@ -34,6 +34,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
+import { Card, SettingRow } from "@/components/ui/skyglass";
 import { toast } from "@/components/ui/toast";
 import { agentKeys, agentListQueryOptions } from "@/lib/agents/queries";
 import { chisaSkillKeys } from "@/lib/chisa-skills";
@@ -76,7 +77,7 @@ function SafetyBanner({
 }) {
   if (findings.length === 0) {
     return (
-      <div className="flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-emerald-700 text-xs dark:text-emerald-300">
+      <div className="flex items-center gap-2 rounded-xl border border-success/30 bg-success/10 px-3 py-2 text-success text-xs">
         <IconShieldCheck className="size-4 shrink-0" />
         <span>{cleanLabel}</span>
       </div>
@@ -88,7 +89,7 @@ function SafetyBanner({
         "flex flex-col gap-1.5 rounded-xl border px-3 py-2.5 text-xs",
         blocked
           ? "border-destructive/40 bg-destructive/10 text-destructive"
-          : "border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-200",
+          : "border-warn/40 bg-warn/10 text-warn",
       )}
     >
       <div className="flex items-center gap-2 font-medium">
@@ -394,8 +395,8 @@ export function SharingWorkbench() {
               </div>
 
               {draft ? (
-                <div
-                  className="flex flex-col gap-4 rounded-xl border border-border/60 bg-muted/15 p-4"
+                <Card
+                  className="flex flex-col gap-4 p-4"
                   data-testid="sharing-export-draft"
                 >
                   <SafetyBanner
@@ -404,21 +405,24 @@ export function SharingWorkbench() {
                     findings={draft.safetyFindings}
                   />
 
-                  <div className="rounded-lg border border-border/50 bg-background/60 p-3">
-                    <div className="font-medium text-sm">
-                      {`人设预览：${draft.bot.name}`}
-                    </div>
-                    {draft.bot.title ? (
-                      <div className="text-muted-foreground text-xs">
-                        {draft.bot.title}
-                      </div>
-                    ) : null}
-                    {draft.bot.roleDescription ? (
-                      <p className="mt-1.5 line-clamp-3 whitespace-pre-wrap text-muted-foreground text-xs">
-                        {draft.bot.roleDescription}
-                      </p>
-                    ) : null}
-                  </div>
+                  <SettingRow
+                    className="rounded-lg border border-border/50 px-3 py-2.5"
+                    description={
+                      <>
+                        {draft.bot.title ? (
+                          <div className="text-muted-foreground text-xs">
+                            {draft.bot.title}
+                          </div>
+                        ) : null}
+                        {draft.bot.roleDescription ? (
+                          <p className="mt-1.5 line-clamp-3 whitespace-pre-wrap text-muted-foreground text-xs">
+                            {draft.bot.roleDescription}
+                          </p>
+                        ) : null}
+                      </>
+                    }
+                    title={`人设预览：${draft.bot.name}`}
+                  />
 
                   {/* 技能勾选 */}
                   <div className="flex flex-col gap-2">
@@ -435,7 +439,8 @@ export function SharingWorkbench() {
                           const checked = exportSkills.includes(skill.slug);
                           return (
                             <label
-                              className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-border/50 bg-background/50 px-3 py-2 text-xs"
+                              className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-border/50 px-3 py-2 text-xs"
+                              data-surface="inset"
                               key={skill.slug}
                             >
                               <Checkbox
@@ -490,7 +495,8 @@ export function SharingWorkbench() {
                           const checked = exportSchedules.includes(schedIdx);
                           return (
                             <label
-                              className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-border/50 bg-background/50 px-3 py-2 text-xs"
+                              className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-border/50 px-3 py-2 text-xs"
+                              data-surface="inset"
                               key={`${sched.title}:${sched.cron ?? sched.kind}:${sched.instruction.slice(0, 24)}`}
                             >
                               <Checkbox
@@ -555,7 +561,7 @@ export function SharingWorkbench() {
                         </Button>
                       ) : null}
                     </div>
-                    <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-amber-800 text-xs dark:text-amber-200">
+                    <div className="rounded-lg border border-warn/30 bg-warn/10 px-3 py-2 text-warn text-xs">
                       {
                         "隐私保护默认：导出包不包含任何记忆。仅当某条背景知识确实适合分享时，请逐条勾选并确认不含个人敏感信息或密钥。"
                       }
@@ -566,7 +572,8 @@ export function SharingWorkbench() {
                           const checked = exportMemories.includes(mem.index);
                           return (
                             <label
-                              className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-border/50 bg-background/50 px-3 py-2 text-xs"
+                              className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-border/50 px-3 py-2 text-xs"
+                              data-surface="inset"
                               key={mem.id ?? `exp-mem-${mem.index}`}
                             >
                               <Checkbox
@@ -609,7 +616,7 @@ export function SharingWorkbench() {
                       {downloading ? "正在脱敏打包…" : "校验脱敏并下载 .zip"}
                     </Button>
                   </div>
-                </div>
+                </Card>
               ) : null}
             </>
           ) : (
@@ -675,8 +682,8 @@ export function SharingWorkbench() {
               </button>
 
               {preview ? (
-                <div
-                  className="flex flex-col gap-4 rounded-xl border border-border/60 bg-muted/15 p-4"
+                <Card
+                  className="flex flex-col gap-4 p-4"
                   data-testid="sharing-import-preview"
                 >
                   <SafetyBanner
@@ -704,25 +711,29 @@ export function SharingWorkbench() {
                       </div>
                       <div className="flex flex-col gap-1.5">
                         {preview.dependencies.map((dep) => (
-                          <div
-                            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/50 bg-background/50 px-3 py-2 text-xs"
-                            key={dep.pluginId}
-                          >
-                            <div className="min-w-0 flex-1">
-                              <span className="font-medium">{dep.name}</span>
-                              <span className="ml-1.5 font-mono text-[11px] text-muted-foreground">
-                                {dep.pluginId}
-                              </span>
-                              {dep.missingTools.length > 0 ? (
-                                <div className="mt-0.5 text-amber-700 dark:text-amber-300">
+                          <SettingRow
+                            className="rounded-lg border border-border/50 px-3 py-2 text-xs"
+                            description={
+                              dep.missingTools.length > 0 ? (
+                                <div className="mt-0.5 text-warn">
                                   {`缺少工具：${dep.missingTools.join("、")}`}
                                 </div>
-                              ) : null}
-                            </div>
+                              ) : undefined
+                            }
+                            key={dep.pluginId}
+                            title={
+                              <>
+                                <span className="font-medium">{dep.name}</span>
+                                <span className="ml-1.5 font-mono text-[11px] text-muted-foreground">
+                                  {dep.pluginId}
+                                </span>
+                              </>
+                            }
+                          >
                             <StatusPill tone={dep.installed ? "ok" : "warn"}>
                               {dep.installed ? "已安装" : "缺失依赖"}
                             </StatusPill>
-                          </div>
+                          </SettingRow>
                         ))}
                       </div>
                     </div>
@@ -736,34 +747,37 @@ export function SharingWorkbench() {
                       </div>
                       <div className="flex flex-col gap-1.5">
                         {preview.skills.map((skill) => (
-                          <div
-                            className="rounded-lg border border-border/50 bg-background/50 px-3 py-2 text-xs"
+                          <SettingRow
+                            className="rounded-lg border border-border/50 px-3 py-2 text-xs"
+                            description={
+                              skill.strippedFrontmatterKeys?.length ? (
+                                <div className="mt-1 text-warn">
+                                  {`已自动剥离特权/触发器字段：${skill.strippedFrontmatterKeys.join("、")}`}
+                                </div>
+                              ) : undefined
+                            }
                             key={skill.slug}
-                          >
-                            <div className="flex flex-wrap items-center gap-1.5 font-medium">
-                              <span>{skill.title}</span>
-                              <span className="font-mono text-[11px] text-muted-foreground">
-                                {`/${skill.slug}`}
-                              </span>
-                              {preview.conflictingSkillSlugs.includes(
-                                skill.slug,
-                              ) ? (
-                                <StatusPill tone="warn">
-                                  {"同名技能将更新/自动防冲突"}
-                                </StatusPill>
-                              ) : null}
-                              {skill.files?.length ? (
-                                <StatusPill tone="accent">
-                                  {`${skill.files.length} 个只读辅助文件`}
-                                </StatusPill>
-                              ) : null}
-                            </div>
-                            {skill.strippedFrontmatterKeys?.length ? (
-                              <div className="mt-1 text-amber-700 dark:text-amber-300">
-                                {`已自动剥离特权/触发器字段：${skill.strippedFrontmatterKeys.join("、")}`}
+                            title={
+                              <div className="flex flex-wrap items-center gap-1.5 font-medium">
+                                <span>{skill.title}</span>
+                                <span className="font-mono text-[11px] text-muted-foreground">
+                                  {`/${skill.slug}`}
+                                </span>
+                                {preview.conflictingSkillSlugs.includes(
+                                  skill.slug,
+                                ) ? (
+                                  <StatusPill tone="warn">
+                                    {"同名技能将更新/自动防冲突"}
+                                  </StatusPill>
+                                ) : null}
+                                {skill.files?.length ? (
+                                  <StatusPill tone="accent">
+                                    {`${skill.files.length} 个只读辅助文件`}
+                                  </StatusPill>
+                                ) : null}
                               </div>
-                            ) : null}
-                          </div>
+                            }
+                          />
                         ))}
                       </div>
                     </div>
@@ -799,7 +813,8 @@ export function SharingWorkbench() {
                           const checked = importMemories.includes(mem.index);
                           return (
                             <label
-                              className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-border/50 bg-background/50 px-3 py-2 text-xs"
+                              className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-border/50 px-3 py-2 text-xs"
+                              data-surface="inset"
                               key={`imp-mem-${mem.index}-${mem.subject ?? mem.kind}`}
                             >
                               <Checkbox
@@ -838,7 +853,7 @@ export function SharingWorkbench() {
 
                   {commitResult ? (
                     <div
-                      className="flex items-start gap-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-2.5 text-emerald-800 text-xs dark:text-emerald-200"
+                      className="flex items-start gap-2 rounded-lg border border-success/40 bg-success/10 px-3 py-2.5 text-success text-xs"
                       data-testid="sharing-import-result"
                     >
                       <IconCheck className="mt-0.5 size-4 shrink-0" />
@@ -880,7 +895,7 @@ export function SharingWorkbench() {
                             : "确认并导入配方"}
                     </Button>
                   </div>
-                </div>
+                </Card>
               ) : null}
             </>
           )}

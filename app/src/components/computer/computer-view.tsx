@@ -897,7 +897,7 @@ export function ComputerView({
       aria-pressed={watchOnly}
       className={`inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium transition-colors ${
         watchOnly
-          ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+          ? "bg-warn/15 text-warn"
           : "text-muted-foreground hover:bg-black/5 hover:text-foreground dark:hover:bg-white/10"
       }`}
       onClick={() => setWatchOnly((prev) => !prev)}
@@ -1046,7 +1046,7 @@ export function ComputerView({
 
         {/* The request reason appears above the always-available ownership controls. */}
         {!driving && !settled && control?.requested ? (
-          <div className="flex items-start justify-between gap-3 border-t bg-amber-500/10 px-3 py-2 text-sm">
+          <div className="flex items-start justify-between gap-3 border-t bg-warn/10 px-3 py-2 text-sm">
             <span>
               <strong className="font-medium">{"机器人需要你。"}</strong>{" "}
               {control.reason}
@@ -1423,7 +1423,7 @@ export function ComputerView({
                               onClick={() => void handleStartDemonstration()}
                             >
                               <span
-                                className="size-2 rounded-full bg-red-500"
+                                className="size-2 rounded-full bg-destructive"
                                 aria-hidden="true"
                               />
                               {"录制示教"}

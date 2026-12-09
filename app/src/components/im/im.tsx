@@ -198,7 +198,7 @@ export function ConnectionRow({ connection, botName, onEdit, onLogs }: { connect
           <ItemDescription className="line-clamp-none space-y-1">
             <span className="block">{facts}</span>
             {!connection.ownerUsers.length ? (
-              <span className="block text-amber-600 text-xs dark:text-amber-400">
+              <span className="block text-warn text-xs">
                 {connection.allowUsers.length
                   ? "未绑定主人：白名单里的人能聊天，但没人能在 IM 里审批。在平台里给机器人发 /id 拿到你的 id，编辑连接填到「主人」里。"
                   : "未绑定主人：机器人不会回复任何人。在平台里给机器人发 /id 拿到你的 id，编辑连接填到「主人」里。"}

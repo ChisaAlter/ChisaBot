@@ -114,7 +114,7 @@ export function ComputerChatControls({
         {"计算机"}
         {needsYou ? (
           <span
-            className="size-2 rounded-full bg-amber-500"
+            className="size-2 rounded-full bg-warn"
             role="img"
             aria-label={"需要你"}
           />

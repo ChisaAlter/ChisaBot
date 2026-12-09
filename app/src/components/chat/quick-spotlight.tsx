@@ -122,7 +122,7 @@ export function QuickSpotlight() {
     {
       id: "brief",
       testId: "spotlight-action-brief",
-      icon: <IconSun aria-hidden="true" className="size-4 text-amber-500" />,
+      icon: <IconSun aria-hidden="true" className="size-4 text-warn" />,
       title: loadingBrief
         ? "正在生成今日晨报卡片…"
         : "🌅 立即生成今日晨报卡片（Morning Brief）",
@@ -133,7 +133,7 @@ export function QuickSpotlight() {
     {
       id: "updates",
       testId: "spotlight-action-updates",
-      icon: <IconBolt aria-hidden="true" className="size-4 text-orange-500" />,
+      icon: <IconBolt aria-hidden="true" className="size-4 text-warn" />,
       title: "⚡ 主动巡检今日动态（会议 / 未读邮件 / 外部事件）",
       sub: "一键检查 2 小时内临近会议、最新未读收件箱与 Webhook 推送",
       onSelect: () => submitToComposer(SPOTLIGHT_PROMPTS.updates),
@@ -142,7 +142,7 @@ export function QuickSpotlight() {
       id: "quote",
       testId: "spotlight-action-quote",
       icon: (
-        <IconMessageReply aria-hidden="true" className="size-4 text-sky-500" />
+        <IconMessageReply aria-hidden="true" className="size-4 text-info" />
       ),
       title: "💬 作为引用追问带入聊天框",
       sub: "将上方输入内容挂为引用胶囊，发给当前机器人",
@@ -161,7 +161,7 @@ export function QuickSpotlight() {
       icon: (
         <IconClipboardText
           aria-hidden="true"
-          className="size-4 text-cyan-500"
+          className="size-4 text-chart-2"
         />
       ),
       title: "📋 附带剪贴板 / 桌面上下文追问",
@@ -185,7 +185,7 @@ export function QuickSpotlight() {
       icon: (
         <IconCalendarEvent
           aria-hidden="true"
-          className="size-4 text-emerald-500"
+          className="size-4 text-success"
         />
       ),
       title: "📅 询问未来 7 天日历安排",
@@ -195,7 +195,7 @@ export function QuickSpotlight() {
     {
       id: "email",
       testId: "spotlight-action-email",
-      icon: <IconMail aria-hidden="true" className="size-4 text-violet-500" />,
+      icon: <IconMail aria-hidden="true" className="size-4 text-chart-3" />,
       title: "📬 检查收件箱重要未读邮件",
       sub: "通过 IMAP 汇总近期邮件主题与发件人，支持审批回复",
       onSelect: () => submitToComposer(SPOTLIGHT_PROMPTS.email),
@@ -206,7 +206,7 @@ export function QuickSpotlight() {
       icon: (
         <IconPlugConnected
           aria-hidden="true"
-          className="size-4 text-indigo-500"
+          className="size-4 text-info"
         />
       ),
       title: "🔌 查看所有可用连接器与插件状态",
@@ -216,7 +216,7 @@ export function QuickSpotlight() {
     {
       id: "skills",
       testId: "spotlight-action-skills",
-      icon: <IconWand aria-hidden="true" className="size-4 text-pink-500" />,
+      icon: <IconWand aria-hidden="true" className="size-4 text-primary" />,
       title: "✨ 精选技能库与 SKILL.md 导入",
       sub: "前往设置 → 技能，一键安装 8 款个人助理技能或导入 GitHub 技能",
       onSelect: () => {

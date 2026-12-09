@@ -44,7 +44,7 @@ export function CommandOutput({
         <p className="text-destructive text-xs">{"它运行太久并被停止。"}</p>
       ) : null}
       {failed ? (
-        <p className="text-amber-600 text-xs dark:text-amber-500">
+        <p className="text-warn text-xs">
           {`退出码 ${exitCode}`}
         </p>
       ) : null}

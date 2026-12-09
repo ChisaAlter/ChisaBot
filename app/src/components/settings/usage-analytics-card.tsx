@@ -299,7 +299,7 @@ export function UsageAnalyticsCard({
             key={`${rangeMode}:${trimmedSince}:${trimmedUntil}`}
           >
             {window_?.truncated ? (
-              <p className="text-amber-600 text-xs dark:text-amber-400">
+              <p className="text-warn text-xs">
                 {`当前窗口超过 10,000 条上限，已按最新 ${formatNumber(window_.eventCount)} 条聚合（成本覆盖率 ${formatPercent(report.summary.costCoverage)}）。`}
               </p>
             ) : (

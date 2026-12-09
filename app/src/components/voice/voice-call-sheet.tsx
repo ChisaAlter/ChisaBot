@@ -154,10 +154,10 @@ export function VoiceCallSheet({
               <span
                 className={cn(
                   "size-1.5 rounded-full transition-colors duration-200",
-                  call.state === "listening" && "bg-emerald-500",
-                  call.state === "speaking" && "bg-sky-500",
+                  call.state === "listening" && "bg-success",
+                  call.state === "speaking" && "bg-info",
                   (call.state === "thinking" || call.state === "connecting") &&
-                    "bg-amber-500",
+                    "bg-warn",
                   call.state === "error" && "bg-destructive",
                   call.state === "idle" && "bg-muted-foreground/50",
                 )}
@@ -200,7 +200,7 @@ export function VoiceCallSheet({
                 className="inline-flex items-center gap-1.5 rounded-full border border-border/60 bg-muted/60 px-3 py-1 text-xs text-foreground/85"
                 role="status"
               >
-                <IconTool className="size-3.5 text-amber-500 motion-safe:animate-pulse" />
+                <IconTool className="size-3.5 text-warn motion-safe:animate-pulse" />
                 <span>{`正在调用工具：${call.activeToolName}`}</span>
               </div>
             ) : call.statusDetail ? (

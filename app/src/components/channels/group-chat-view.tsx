@@ -108,13 +108,11 @@ const STATUS_META: Record<
   },
   waiting: {
     label: "等待确认",
-    badgeClass:
-      "bg-amber-500/15 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300",
+    badgeClass: "bg-warn/15 text-warn",
   },
   completed: {
     label: "已完成",
-    badgeClass:
-      "bg-emerald-500/15 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300",
+    badgeClass: "bg-success/15 text-success",
   },
   failed: {
     label: "执行失败",
@@ -123,17 +121,17 @@ const STATUS_META: Record<
 };
 
 const BOT_BADGE_TONES = [
-  "border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300",
-  "border-violet-500/30 bg-violet-500/10 text-violet-700 dark:text-violet-300",
-  "border-teal-500/30 bg-teal-500/10 text-teal-700 dark:text-teal-300",
-  "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300",
+  "border-chart-1/40 bg-chart-1/15 text-foreground",
+  "border-chart-2/40 bg-chart-2/15 text-foreground",
+  "border-chart-3/40 bg-chart-3/15 text-foreground",
+  "border-chart-4/40 bg-chart-4/15 text-foreground",
 ] as const;
 
 const BOT_MENTION_ON_USER_TONES = [
-  "border-sky-300/60 bg-sky-50/90 text-sky-800 dark:border-sky-400/40 dark:bg-sky-950/75 dark:text-sky-200",
-  "border-violet-300/60 bg-violet-50/90 text-violet-800 dark:border-violet-400/40 dark:bg-violet-950/75 dark:text-violet-200",
-  "border-teal-300/60 bg-teal-50/90 text-teal-800 dark:border-teal-400/40 dark:bg-teal-950/75 dark:text-teal-200",
-  "border-amber-300/60 bg-amber-50/90 text-amber-800 dark:border-amber-400/40 dark:bg-amber-950/75 dark:text-amber-200",
+  "border-chart-1/50 bg-chart-1/20 text-foreground",
+  "border-chart-2/50 bg-chart-2/20 text-foreground",
+  "border-chart-3/50 bg-chart-3/20 text-foreground",
+  "border-chart-4/50 bg-chart-4/20 text-foreground",
 ] as const;
 
 function downloadMarkdownFile(filename: string, content: string): void {
@@ -450,8 +448,7 @@ export const GroupMessageRow = memo(function GroupMessageRow({
           className={cn(
             "flex w-full min-w-0 flex-col gap-2.5 rounded-[18px] px-4 py-3.5",
             isFailed && "border-destructive/40",
-            isGoalDeliverable &&
-              "border-emerald-500/45 ring-1 ring-emerald-500/20 dark:border-emerald-400/40 dark:ring-emerald-400/20",
+            isGoalDeliverable && "border-success/45 ring-1 ring-success/20",
           )}
           data-goal-deliverable-card={isGoalDeliverable ? "true" : undefined}
           data-surface="bubble"
@@ -483,7 +480,7 @@ export const GroupMessageRow = memo(function GroupMessageRow({
             <StatusBadge status={message.status} />
             {isGoalDeliverable ? (
               <span
-                className="inline-flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/12 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300"
+                className="inline-flex items-center gap-1 rounded-full border border-success/35 bg-success/12 px-2 py-0.5 text-[11px] font-semibold text-success"
                 data-goal-deliverable="true"
               >
                 <IconTarget className="size-3" />
@@ -512,7 +509,7 @@ export const GroupMessageRow = memo(function GroupMessageRow({
 
           {isWaiting && message.reason ? (
             <p
-              className="rounded-xl px-3 py-2 text-xs text-amber-700 dark:text-amber-300"
+              className="rounded-xl px-3 py-2 text-xs text-warn"
               data-surface="inset"
             >
               {message.reason}
@@ -1202,14 +1199,14 @@ export function GroupChatView({ channel }: GroupChatViewProps) {
           </p>
         ) : reconcileState?.kind === "reconciled" ? (
           <p
-            className="rounded-lg bg-emerald-500/10 px-2.5 py-1.5 text-xs text-emerald-700 dark:text-emerald-300"
+            className="rounded-lg bg-success/10 px-2.5 py-1.5 text-xs text-success"
             role="status"
           >
             {"刚才的发送已确认入库，无需重复发送。"}
           </p>
         ) : reconcileState?.kind === "unconfirmed" ? (
           <div
-            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-xs text-amber-800 dark:text-amber-200"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warn/30 bg-warn/10 px-2.5 py-1.5 text-xs text-warn"
             role="alert"
           >
             <span>{reconcileState.message}</span>
