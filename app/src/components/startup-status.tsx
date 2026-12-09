@@ -1,4 +1,5 @@
 import { createContext, type ReactNode, useContext, useState } from "react";
+import { CrashRecoveryCard } from "@/components/crash-recovery-card";
 import { useTimeout } from "@/hooks";
 import { isStaleChunkError, reloadForStaleChunk } from "@/lib/stale-chunk";
 
@@ -30,11 +31,21 @@ function Bar({ w, h = 12 }: { w: string; h?: number }) {
  * column as soft glass shapes. Mirrors the static markup in `index.html` so the hand-off from the
  * pre-JS shell to React is invisible.
  */
-export function AppSkeleton({ failed = false }: { failed?: boolean }) {
+export function AppSkeleton({
+  failed = false,
+  error,
+  reset,
+  componentStack,
+}: {
+  failed?: boolean;
+  error?: unknown;
+  reset?: () => void;
+  componentStack?: string;
+}) {
   const slow = useSlow(SLOW_HINT_MS);
   return (
     // biome-ignore lint/a11y/useAriaPropsSupportedByRole: role 是动态表达式，静态分析看不出；运行时一定带有支持 aria-label 的 role
-    <div aria-busy={!failed} aria-label="正在加载 ChisaBot" className={failed ? "sky-skel is-failed" : "sky-skel"} role={failed ? "alert" : "status"}>
+    <div aria-busy={!failed} aria-label={failed ? "应用异常恢复" : "正在加载 ChisaBot"} className={failed ? "sky-skel is-failed" : "sky-skel"} role={failed ? "alert" : "status"}>
       <div className="sky-skel-top">
         <span className="sky-skel-dot sky-skel-block" />
         <span className="sky-skel-seg sky-skel-glass" />
@@ -75,9 +86,16 @@ export function AppSkeleton({ failed = false }: { failed?: boolean }) {
         </div>
       </div>
       {failed ? (
-        <div className="sky-skel-hint">
-          <span>页面没能加载出来，请检查网络连接</span>
-          <button onClick={() => window.location.reload()} type="button">重新加载</button>
+        <div
+          className="fixed inset-0 z-10 flex items-center justify-center overflow-y-auto p-4 sm:p-6"
+          data-testid="root-crash-overlay"
+        >
+          <CrashRecoveryCard
+            componentStack={componentStack}
+            error={error}
+            onRetry={reset}
+            scope="root"
+          />
         </div>
       ) : slow ? (
         <div className="sky-skel-hint">
@@ -130,7 +148,15 @@ export function StartupPending() {
   return useContext(ShellContext) ? <RouteSkeleton /> : <AppSkeleton />;
 }
 
-export function StartupFailure({ error }: { error?: unknown } = {}) {
+export function StartupFailure({
+  error,
+  reset,
+  info,
+}: {
+  error?: unknown;
+  reset?: () => void;
+  info?: { componentStack?: string };
+} = {}) {
   const inShell = useContext(ShellContext);
   // 部署后旧页面要的分包已不存在：自动刷新一次拿新版本（lib/stale-chunk.ts），刷新前先显示骨架而不是报错。
   const stale = isStaleChunkError(error);
@@ -138,13 +164,25 @@ export function StartupFailure({ error }: { error?: unknown } = {}) {
   if (reloading) return inShell ? <RouteSkeleton /> : <AppSkeleton />;
   if (inShell) {
     return (
-      <div className="route-skel" role="alert">
-        <div className="sky-skel-hint" style={{ position: "static", transform: "none", alignSelf: "center", marginTop: 80 }}>
-          <span>无法加载此页面，请检查网络连接</span>
-          <button onClick={() => window.location.reload()} type="button">重新加载</button>
-        </div>
+      <div
+        className="flex min-h-0 flex-1 items-center justify-center overflow-y-auto p-4 sm:p-6"
+        data-testid="shell-crash-stage"
+      >
+        <CrashRecoveryCard
+          componentStack={info?.componentStack}
+          error={error}
+          onRetry={reset}
+          scope="route"
+        />
       </div>
     );
   }
-  return <AppSkeleton failed />;
+  return (
+    <AppSkeleton
+      componentStack={info?.componentStack}
+      error={error}
+      failed
+      reset={reset}
+    />
+  );
 }

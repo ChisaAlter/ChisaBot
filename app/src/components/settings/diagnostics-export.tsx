@@ -18,12 +18,12 @@ import {
 } from "@/components/ui/item";
 import { Separator } from "@/components/ui/separator";
 import { toast } from "@/components/ui/toast";
+import { exportDiagnosticsBundle } from "@/lib/diagnostics/crash-recovery";
 import {
   clientDiagnostics,
   type DiagnosticCategory,
   MAX_DIAGNOSTIC_ENTRIES,
 } from "@/lib/diagnostics/ring-buffer";
-import { pcBridge } from "@/lib/pc-bridge";
 
 const CATEGORY_LABELS: Record<DiagnosticCategory, string> = {
   push: "推送",
@@ -38,21 +38,6 @@ function formatTime(iso: string): string {
   const parsed = Date.parse(iso);
   if (!Number.isFinite(parsed)) return iso;
   return new Date(parsed).toLocaleTimeString("zh-CN", { hour12: false });
-}
-
-function downloadTextFile(filename: string, content: string): void {
-  const blob = new Blob([content], {
-    type: "application/json;charset=utf-8",
-  });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = filename;
-  link.rel = "noopener";
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 /**
@@ -80,21 +65,7 @@ export function DiagnosticsExportSection() {
   async function handleExport() {
     setExporting(true);
     try {
-      const bridge = pcBridge();
-      const desktop = bridge?.diagnosticsExport
-        ? await bridge.diagnosticsExport().catch(() => null)
-        : null;
-      const runtime: Record<string, unknown> = {
-        userAgent:
-          typeof navigator !== "undefined" ? navigator.userAgent : "unknown",
-        language:
-          typeof navigator !== "undefined" ? navigator.language : "zh-CN",
-        online: typeof navigator !== "undefined" ? navigator.onLine : true,
-        desktopBridgeAttached: Boolean(bridge),
-      };
-      const json = clientDiagnostics.exportJson({ runtime, desktop });
-      const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-      downloadTextFile(`chisabot-diagnostics-${stamp}.json`, json);
+      await exportDiagnosticsBundle();
       toast.success("已导出脱敏 JSON 排障包");
     } catch {
       toast.error("导出排障包失败，请重试");
