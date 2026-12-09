@@ -1517,17 +1517,6 @@ html[data-auth-loop-open] #chisabot-startup-loading { display: none; }
   font-weight: 600;
   color: var(--ink-2);
 }
-.chat-thinking {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  align-self: flex-start;
-  padding: 9px 14px 9px 12px;
-  border-radius: var(--r-bubble, 16px);
-  color: var(--glass-ink-2);
-  font-size: 13px;
-  animation: p3-rise 0.24s cubic-bezier(0.23, 1, 0.32, 1) both;
-}
 .chat-thinking-dots {
   display: inline-flex;
   gap: 4px;
@@ -1557,12 +1546,19 @@ html[data-auth-loop-open] #chisabot-startup-loading { display: none; }
   gap: 12px;
   width: 100%;
   padding: 12px 14px;
-  border-radius: 16px;
+  border-radius: 18px;
   background: var(--sem-danger-soft);
   border: 1px solid color-mix(in srgb, var(--sem-danger) 35%, transparent);
   box-shadow: none;
   color: var(--ink-1);
   animation: p3-rise 0.26s cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+.chat-error-card.is-embedded {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  animation: none;
 }
 .chat-error-icon {
   display: grid;
@@ -1669,14 +1665,21 @@ html[data-auth-loop-open] #chisabot-startup-loading { display: none; }
   gap: 6px;
   min-height: 26px;
   margin-top: 4px;
-}
-.chat-msg-footer[data-align="end"] {
-  justify-content: flex-end;
-  margin-right: -4px;
+  flex-wrap: wrap;
 }
 .chat-msg-footer[data-align="start"] {
+  flex-direction: row;
   justify-content: flex-start;
+}
+.chat-msg-footer[data-align="start"]:not([data-has-time="true"]) {
   margin-left: -6px;
+}
+.chat-msg-footer[data-align="end"] {
+  flex-direction: row-reverse;
+  justify-content: flex-start;
+}
+.chat-msg-footer[data-align="end"]:not([data-has-time="true"]) {
+  margin-right: -4px;
 }
 .chat-msg-time {
   font-size: 11.5px;
@@ -1692,6 +1695,11 @@ html[data-auth-loop-open] #chisabot-startup-loading { display: none; }
   min-height: 26px;
   height: 26px;
   gap: 2px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
   margin-top: 4px;
   opacity: 0;
   pointer-events: none;
@@ -1706,9 +1714,7 @@ html[data-auth-loop-open] #chisabot-startup-loading { display: none; }
 /* 隔离单条消息行的布局与样式失效传播，不启用 content-visibility 以保持滚动锚点精确。 */
 [data-slot="message-scroller-item"] { contain: layout style; }
 [data-slot="message-scroller-item"]:hover .chat-msg-actions,
-[data-slot="message-scroller-item"]:focus-within .chat-msg-actions,
 [data-slot="message"]:hover .chat-msg-actions,
-[data-slot="message"]:focus-within .chat-msg-actions,
 .chat-msg-actions:focus-within,
 .chat-msg-actions[data-pinned="true"],
 .chat-msg-footer[data-pinned="true"] .chat-msg-actions { opacity: 1; pointer-events: auto; }
@@ -2205,7 +2211,7 @@ html [data-streamdown="code-block"] {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .chat-thinking, .chat-error-card, .glass-toast, .page-skeleton { animation: none; }
+  .chat-error-card, .glass-toast, .page-skeleton { animation: none; }
   .chat-thinking-dots i, .page-skeleton .sky-skel-glass, .route-skel .sky-skel-glass { animation: none; }
 }
 
@@ -5155,79 +5161,6 @@ a.live-panel-src:hover { color: var(--ink-1); text-decoration: underline; text-u
   cursor: default;
 }
 
-/* 输入框正上方运行期单行实时状态横条 */
-.browser-status-slot {
-  width: 100%;
-  margin-bottom: 8px;
-}
-
-.browser-status-bar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  min-height: 36px;
-  padding: 6px 12px;
-  border-radius: var(--r-12);
-  font-size: 13px;
-  line-height: 1.35;
-  color: var(--ink-1);
-}
-
-.browser-status-icon {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  color: var(--accent-ink);
-}
-
-.browser-status-prefix {
-  flex: none;
-  font-weight: 600;
-  color: var(--ink-1);
-}
-
-.browser-status-sep {
-  flex: none;
-  color: var(--ink-4);
-}
-
-.browser-status-text {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--ink-2);
-}
-
-.browser-status-action {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 3px 9px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-pill);
-  background: transparent;
-  color: var(--accent-ink);
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 18px;
-  cursor: pointer;
-  transition: background-color var(--dur-1) var(--ease-out), border-color var(--dur-1) var(--ease-out);
-}
-
-.browser-status-action:hover {
-  background: var(--accent-soft);
-  border-color: var(--accent-ring);
-}
-
-.browser-status-action:focus-visible {
-  outline: 2px solid var(--focus-line);
-  outline-offset: 2px;
-}
-
 /* 设备页 Chrome / Edge 扩展卡片与配对码面板 */
 .ext-pair-box {
   display: flex;
@@ -5280,30 +5213,31 @@ a.live-panel-src:hover { color: var(--ink-1); text-decoration: underline; text-u
   overflow-anchor: none;
 }
 
-/* §94.6：最下面那一格（留白、「思考中」、排队的消息）不当滚动锚点，见 chat-transcript.tsx chat-tail。 */
-.chat-tail > *,
-.chat-status-slot > * {
+/* §94.6：最下面那一格（留白、流式尾气泡、排队的消息）不当滚动锚点，见 chat-transcript.tsx chat-tail。 */
+.chat-tail > * {
   overflow-anchor: none;
 }
 
-/* §94.7：状态行固定槽——使用单格 grid 同格叠放，消除退场替身与新胶囊并存瞬间的双倍高度跳变。 */
-.chat-status-slot {
-  display: grid;
-  align-items: start;
-  min-height: 38px;
-}
-
-.chat-status-slot > * {
-  grid-area: 1 / 1;
-}
-
 .chat-stopped-mark {
-  content: "已停止"; display: flex; align-items: center; gap: 6px; width: fit-content; margin: 6px 0 0 4px; padding: 2px 10px 2px 8px;
-  border: 1px solid var(--line); border-radius: 999px; background: var(--glass-1); font-size: 12px; line-height: 20px; color: var(--ink-3);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  width: fit-content;
+  padding: 2px 9px;
+  border: 1px solid var(--inset-border, var(--line));
+  border-radius: 999px;
+  background: var(--inset-bg, var(--inset-soft));
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--ink-3);
 }
 
 /* §61 / §68 频道聊天：这一轮改用了备用模型，末尾一行淡色小字。 */
-.chat-fallback-note { margin: 4px 0 0 4px; font-size: 12px; line-height: 18px; color: var(--ink-3); }
+.chat-fallback-note {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink-3);
+}
 
 /* 频道聊天：过程话一行淡色小字（chat-transcript.tsx TranscriptMessage tone="step"） */
 .chat-step-line { padding: 0 4px; font-size: 13px; line-height: 1.6; color: var(--ink-3); }
@@ -8155,49 +8089,22 @@ html.dark .chat-doc-card {
   color: var(--ink-1);
 }
 @media (prefers-reduced-motion: reduce) { .chat-doc-more, .chat-reply-quote { transition: none; } }
-/* §70 / §75 干活卡：沿用「思考中」胶囊，一行当前步骤 + 第几步 · 用时 + ⌄；画在这一轮第一个干活的工具那一行里。
-   结束时同一个按钮换成「✓ 搜索 2 次 · 12 秒 ⌄」：同样的内边距和字号 → 同样高，结束那一刻不跳（§75.1）。 */
-.chat-work { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; width: 100%; max-width: 100%; }
-.chat-work:not(:first-child) { margin-top: 10px; }
-.chat-work-card { max-width: min(100%, 560px); border: 0; font: inherit; font-size: 13px; line-height: 20px; cursor: pointer; text-align: left; transition: background-color 0.24s ease, box-shadow 0.24s ease, color 0.24s ease; }
-.chat-work-card:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent-blue) 55%, transparent); outline-offset: 2px; }
-.chat-work-step { position: relative; display: inline-flex; flex-shrink: 0; min-width: 0; overflow: hidden; }
-.chat-work-step-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.chat-work-preview { min-width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-4); font-size: 12px; }
-.chat-work-meta { flex-shrink: 0; color: var(--ink-4); font-size: 12px; font-variant-numeric: tabular-nums; }
-.chat-work-meta:empty { display: none; }
-.chat-work-chevron { flex-shrink: 0; color: var(--ink-4); margin-left: -4px; transition: transform 0.18s ease; }
-.chat-work-chevron[data-open] { transform: rotate(180deg); }
-/* 2A 结束后：平滑收成一行轻量可点开摘要（Live 与 History 同构，永不撤回消失） */
-.chat-work-card.chat-work-done {
-  --surface-bg: transparent;
-  --surface-blur: none;
-  --surface-border: transparent;
-  --surface-highlight: none;
-  --surface-shadow: none;
-  box-sizing: border-box;
-  min-height: 40px;
-  padding: 9px 14px 9px 12px;
-  border-radius: 10px;
-  background: transparent;
-  border: 0;
-  box-shadow: none;
-  backdrop-filter: none;
-  color: var(--ink-3);
-  animation: none;
-  font-variant-numeric: tabular-nums;
+/* 气泡内嵌过程区容器（TurnTimeline 样式由 turn-timeline.css 统一维护） */
+.chat-work {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
 }
-.chat-work-card.chat-work-done:hover { background: var(--glass-1); color: var(--ink-2); }
-.chat-work-check { display: inline-flex; align-items: center; justify-content: center; width: 20px; color: color-mix(in srgb, var(--accent-blue) 70%, var(--ink-3)); }
-@media (max-width: 560px) { .chat-work-card.chat-work-done .chat-work-meta { display: none; } }
-.chat-work-steps { margin: 6px 0 0 6px; padding: 10px 14px; border-left: 2px solid var(--line-strong); border-radius: 12px; display: flex; flex-direction: column; gap: 8px; font-size: 12.5px; line-height: 1.55; color: var(--ink-3); width: 100%; max-width: 100%; animation: p3-rise 0.2s cubic-bezier(0.23, 1, 0.32, 1) both; }
-.chat-work-reasoning { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink-2); font-size: 12.5px; line-height: 1.65; }
-.chat-work-steps-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 3px; }
-.chat-work-reasoning + .chat-work-steps-list { padding-top: 8px; border-top: 1px solid var(--line); }
-.chat-work-steps li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.chat-work-steps li.is-current { color: var(--ink-2); }
-.chat-work-steps li.chat-work-note { white-space: normal; overflow: visible; text-overflow: clip; color: var(--ink-3); opacity: 0.85; font-size: 12px; line-height: 1.55; margin: 1px 0; }
-@media (prefers-reduced-motion: reduce) { .chat-work-chevron, .chat-work-card { transition: none; } .chat-work-steps { animation: none; } }
+.chat-work-reasoning {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  line-height: 1.65;
+}
 
 /* 活动记录：窄屏一条记录一张小卡（时间 · 操作 / 对象 / 机器人 · 谁发起 / 结果），不再横向截掉列（CB-057，DESIGN.md §71.6）。
    用换行的 flex 而不是网格：网格的 auto 列会被很长的机器人 id 撑宽，把「操作」挤成一字一行。 */
@@ -10589,16 +10496,6 @@ html[data-desktop] .glass-mini-peek::before {
 
 @media (min-width: 768px) {
   html[data-desktop] .glass-topbar[data-winctrls="4"] { padding-right: calc(38px * 4 + 12px); }
-}
-
-/* 在想 / 在干活那一行：机器人的形象头像代替三个点（DESIGN.md §81）。 */
-.chat-thinking-ava {
-  display: inline-flex;
-  flex: none;
-  width: 18px;
-  height: 18px;
-  align-items: center;
-  justify-content: center;
 }
 
 /* 头像表还没回来时的中性占位。 */

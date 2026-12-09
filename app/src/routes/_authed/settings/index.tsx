@@ -9,6 +9,7 @@ import {
 import { AppearancePreferences } from "@/components/settings/appearance-preferences";
 import { NotificationSettingsSection } from "@/components/settings/notification-settings";
 import { PrivacyMaskPreference } from "@/components/settings/privacy-mask-preference";
+import { ShowThinkingPreference } from "@/components/settings/show-thinking-preference";
 import { SecurityAuditCard } from "@/components/settings/security-audit-card";
 import {
   SettingsDialog,
@@ -278,10 +279,11 @@ function RouteComponent() {
       <AppearancePreferences />
       <OpticsTuningSection />
       <PageSection
-        description={"屏幕敏感信息遮罩，保存在此浏览器。"}
+        description={"对话显示偏好与屏幕敏感信息遮罩，保存在此浏览器。"}
         title={"对话与隐私"}
       >
         <PageRows>
+          <ShowThinkingPreference />
           <PrivacyMaskPreference />
         </PageRows>
       </PageSection>

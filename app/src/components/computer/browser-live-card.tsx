@@ -49,7 +49,6 @@ import {
   LIVE_CAST_PROBE_MS,
   nextScreenshotPollDelay,
 } from "@/lib/computers/screenshot-poll";
-import { useRetainedValue } from "@/lib/motion";
 import {
   openPanelSheet,
   PANEL_RAIL_WIDE_QUERY,
@@ -762,94 +761,3 @@ function BrowserLiveCardImpl({
 
 BrowserLiveCardImpl.displayName = "BrowserLiveCard";
 export const BrowserLiveCard = memo(BrowserLiveCardImpl);
-
-export type BrowserStatusBarProps = {
-  active: boolean;
-  stepLabel?: string;
-  source?: BrowserLiveCardSource;
-  tabUrl?: string;
-  tabTitle?: string;
-  tabId?: number;
-  onOpenTab?: (target: BrowserOpenTabTarget) => void | Promise<void>;
-};
-
-/**
- * 输入框上方运行期单行浏览器状态条：`🌐 浏览器 · <当前动作文案>`，运行结束平滑收起。
- */
-function BrowserStatusBarImpl({
-  active,
-  stepLabel,
-  source = "cloud",
-  tabUrl,
-  tabTitle,
-  tabId,
-  onOpenTab,
-}: BrowserStatusBarProps) {
-  const retainedLabel = useRetainedValue(
-    active ? stepLabel?.trim() || "正在操作页面…" : null,
-  );
-  const safeUrl = safeBrowserHref(tabUrl);
-  const handleOpen = useCallback(() => {
-    if (onOpenTab) {
-      void onOpenTab({
-        source,
-        ...(tabId !== undefined ? { tabId } : {}),
-        ...(safeUrl ? { url: safeUrl } : {}),
-        ...(tabTitle ? { title: tabTitle } : {}),
-      });
-      return;
-    }
-    if (safeUrl) {
-      window.open(safeUrl, "_blank", "noopener,noreferrer");
-    }
-  }, [onOpenTab, safeUrl, source, tabId, tabTitle]);
-
-  return (
-    <SmoothCollapse open={active} unmountOnExit>
-      <div className="browser-status-slot">
-        <div
-          aria-live="polite"
-          className="browser-status-bar flex min-h-8 items-center gap-2 rounded-xl border border-[var(--inset-border)] bg-[var(--inset-bg)] px-3 py-1 text-xs text-[var(--ink-2)]"
-          data-source={source}
-          data-surface="inset"
-          data-testid="browser-status-bar"
-          role="status"
-        >
-          <span
-            aria-hidden="true"
-            className="size-1.5 shrink-0 rounded-full bg-[var(--accent)]"
-          />
-          <IconWorld
-            aria-hidden="true"
-            className="size-3.5 shrink-0 text-[var(--ink-4)]"
-          />
-          <span className="shrink-0 font-semibold text-[var(--ink-1)]">
-            {"浏览器"}
-          </span>
-          <span aria-hidden="true" className="text-[var(--ink-4)]">
-            {"·"}
-          </span>
-          <span
-            className="min-w-0 flex-1 truncate text-[var(--ink-3)]"
-            data-testid="browser-status-text"
-          >
-            {retainedLabel ?? "正在操作页面…"}
-          </span>
-          {onOpenTab || safeUrl ? (
-            <button
-              className="tl-browser-action shrink-0"
-              data-testid="browser-status-open-tab"
-              onClick={handleOpen}
-              type="button"
-            >
-              {"打开标签页"}
-            </button>
-          ) : null}
-        </div>
-      </div>
-    </SmoothCollapse>
-  );
-}
-
-BrowserStatusBarImpl.displayName = "BrowserStatusBar";
-export const BrowserStatusBar = memo(BrowserStatusBarImpl);

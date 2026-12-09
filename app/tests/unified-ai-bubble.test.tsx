@@ -1,0 +1,450 @@
+import type { Message } from "@ag-ui/core";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  test,
+} from "bun:test";
+import { GlobalRegistrator } from "@happy-dom/global-registrator";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, cleanup, fireEvent, render } from "@testing-library/react";
+import { createElement as h, type ReactNode } from "react";
+
+type UiModules = {
+  BotBubbles: typeof import("../src/components/chat/bot-bubbles").BotBubbles;
+  ChatTranscript: typeof import("../src/components/channels/chat-transcript").ChatTranscript;
+  ConversationView: typeof import("../src/components/channels/conversation-view").ConversationView;
+  ShowThinkingPreference: typeof import("../src/components/settings/show-thinking-preference").ShowThinkingPreference;
+  TooltipProvider: typeof import("../src/components/ui/tooltip").TooltipProvider;
+  SHOW_THINKING_STORAGE_KEY: typeof import("../src/lib/chat/thinking-visibility").SHOW_THINKING_STORAGE_KEY;
+  getShowThinking: typeof import("../src/lib/chat/thinking-visibility").getShowThinking;
+  setShowThinking: typeof import("../src/lib/chat/thinking-visibility").setShowThinking;
+  resetShowThinkingForTest: typeof import("../src/lib/chat/thinking-visibility").resetShowThinkingForTest;
+};
+
+let ui: UiModules;
+let registeredHere = false;
+const activeClients: QueryClient[] = [];
+const realFetch = globalThis.fetch;
+
+function createTestClient() {
+  const client = new QueryClient({
+    defaultOptions: {
+      queries: {
+        retry: false,
+        staleTime: Number.POSITIVE_INFINITY,
+      },
+    },
+  });
+  activeClients.push(client);
+  return client;
+}
+
+function Providers({ children }: { children?: ReactNode }) {
+  const client = createTestClient();
+  return h(
+    QueryClientProvider,
+    { client },
+    h(ui.TooltipProvider, null, children),
+  );
+}
+
+beforeAll(async () => {
+  if (
+    typeof window === "undefined" ||
+    typeof globalThis.getComputedStyle !== "function"
+  ) {
+    GlobalRegistrator.register({ url: "http://localhost/" });
+    registeredHere = true;
+  }
+
+  globalThis.fetch = (async () =>
+    new Response(JSON.stringify({}), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    })) as unknown as typeof fetch;
+
+  const [botBubbles, transcript, conversation, pref, tooltip, thinkingVis] =
+    await Promise.all([
+      import("../src/components/chat/bot-bubbles"),
+      import("../src/components/channels/chat-transcript"),
+      import("../src/components/channels/conversation-view"),
+      import("../src/components/settings/show-thinking-preference"),
+      import("../src/components/ui/tooltip"),
+      import("../src/lib/chat/thinking-visibility"),
+    ]);
+
+  ui = {
+    BotBubbles: botBubbles.BotBubbles,
+    ChatTranscript: transcript.ChatTranscript,
+    ConversationView: conversation.ConversationView,
+    ShowThinkingPreference: pref.ShowThinkingPreference,
+    TooltipProvider: tooltip.TooltipProvider,
+    SHOW_THINKING_STORAGE_KEY: thinkingVis.SHOW_THINKING_STORAGE_KEY,
+    getShowThinking: thinkingVis.getShowThinking,
+    setShowThinking: thinkingVis.setShowThinking,
+    resetShowThinkingForTest: thinkingVis.resetShowThinkingForTest,
+  };
+}, 20_000);
+
+afterEach(() => {
+  cleanup();
+  ui?.resetShowThinkingForTest();
+  while (activeClients.length > 0) {
+    activeClients.pop()?.clear();
+  }
+});
+
+afterAll(async () => {
+  globalThis.fetch = realFetch;
+  await act(async () => {});
+  if (registeredHere) {
+    await GlobalRegistrator.unregister();
+    registeredHere = false;
+  }
+});
+
+function userMsg(id: string, content: string): Message {
+  return {
+    id,
+    role: "user",
+    content,
+  };
+}
+
+function reasoningMsg(id: string, content: string): Message {
+  return {
+    id,
+    role: "reasoning",
+    content,
+  };
+}
+
+function assistantMsg(
+  id: string,
+  content: string,
+  toolCalls?: Array<{
+    id: string;
+    type: "function";
+    function: { name: string; arguments: string };
+  }>,
+): Message {
+  return {
+    id,
+    role: "assistant",
+    content,
+    ...(toolCalls ? { toolCalls } : {}),
+  };
+}
+
+describe("showThinking preference & settings toggle", () => {
+  test("defaults to false, persists to localStorage, and updates immediately via ShowThinkingPreference", () => {
+    expect(ui.getShowThinking()).toBe(false);
+
+    const view = render(h(Providers, null, h(ui.ShowThinkingPreference)));
+    const toggle = view.getByTestId("show-thinking-switch");
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+
+    fireEvent.click(toggle);
+    expect(ui.getShowThinking()).toBe(true);
+    expect(window.localStorage.getItem(ui.SHOW_THINKING_STORAGE_KEY)).toBe("1");
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+
+    fireEvent.click(toggle);
+    expect(ui.getShowThinking()).toBe(false);
+    expect(window.localStorage.getItem(ui.SHOW_THINKING_STORAGE_KEY)).toBe("0");
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+  });
+});
+
+describe("unified AI bubble & zero floating thinking/status elements", () => {
+  test("showThinking=false (default): waiting & pure thinking render only 3 quiet dots inside the AI bubble, never '思考中' or external rows", () => {
+    const view = render(
+      h(
+        Providers,
+        null,
+        h(ui.ChatTranscript, {
+          busy: true,
+          messages: [userMsg("u-1", "帮我看看今天安排")],
+        }),
+      ),
+    );
+
+    const liveBubble = view.getByTestId("transcript-live-bubble");
+    const dots = view.getByTestId("transcript-waiting-dots");
+    expect(liveBubble.contains(dots)).toBe(true);
+    expect(dots.querySelectorAll(".chat-wait-dot")).toHaveLength(3);
+    expect(view.container.textContent).not.toContain("思考中");
+    expect(view.container.querySelector(".chat-status-slot")).toBeNull();
+    expect(view.container.querySelector(".rs-capsule")).toBeNull();
+    expect(view.queryByTestId("chat-work-live")).toBeNull();
+
+    // 模型已输出内部思考但正文尚未到达时，默认关闭下依然只显示安静三跳点，不泄露思考文案或秒表。
+    view.rerender(
+      h(
+        Providers,
+        null,
+        h(ui.ChatTranscript, {
+          busy: true,
+          messages: [
+            userMsg("u-1", "帮我看看今天安排"),
+            reasoningMsg("r-1", "内部草稿：先整理上午会议再看下午任务"),
+          ],
+        }),
+      ),
+    );
+
+    expect(view.getByTestId("transcript-waiting-dots")).not.toBeNull();
+    expect(view.container.textContent).not.toContain("思考中");
+    expect(view.container.textContent).not.toContain("内部草稿");
+    expect(view.queryByTestId("chat-work-live")).toBeNull();
+
+    // 正文开始吐字并完成后：三跳点消失，同一气泡直接显示正文，无「已思考」过程头、无底部「思考」按钮。
+    view.rerender(
+      h(
+        Providers,
+        null,
+        h(ui.ChatTranscript, {
+          busy: false,
+          messages: [
+            userMsg("u-1", "帮我看看今天安排"),
+            reasoningMsg("r-1", "内部草稿：先整理上午会议再看下午任务"),
+            assistantMsg(
+              "a-1",
+              "今天上午十点有产品评审，下午三点同步进度。",
+            ),
+          ],
+        }),
+      ),
+    );
+
+    expect(view.queryByTestId("transcript-waiting-dots")).toBeNull();
+    expect(view.queryByTestId("transcript-live-bubble")).toBeNull();
+    expect(view.queryByTestId("chat-work-done")).toBeNull();
+    expect(view.queryByTestId("chat-turn-process-toggle")).toBeNull();
+    expect(view.container.textContent).toContain(
+      "今天上午十点有产品评审，下午三点同步进度。",
+    );
+    expect(view.container.textContent).not.toContain("已思考");
+    expect(view.container.textContent).not.toContain("内部草稿");
+  });
+
+  test("showThinking=true: renders thinking header & expandable reasoning INSIDE the AI bubble and reacts live to toggle", () => {
+    const messages: Message[] = [
+      userMsg("u-2", "1+1 等于几？"),
+      reasoningMsg("r-2", "确认基本加法运算：1 + 1 = 2。"),
+      assistantMsg("a-2", "等于 2。"),
+    ];
+
+    const view = render(
+      h(
+        Providers,
+        null,
+        h(ui.ChatTranscript, {
+          busy: false,
+          messages,
+        }),
+      ),
+    );
+
+    // 默认关闭：无过程头。
+    expect(view.queryByTestId("chat-work-done")).toBeNull();
+
+    // 设置中即时打开：无需刷新，过程头直接出现在同一个 AI 气泡内部顶部。
+    act(() => {
+      ui.setShowThinking(true);
+    });
+
+    const doneTrigger = view.getByTestId("chat-work-done");
+    const bubbles = Array.from(
+      view.container.querySelectorAll<HTMLElement>(
+        '[data-slot="bubble"].chat-turn-bubble',
+      ),
+    );
+    expect(bubbles).toHaveLength(1);
+    expect(bubbles[0]?.contains(doneTrigger)).toBe(true);
+    expect(bubbles[0]?.textContent).toContain("等于 2。");
+    expect(view.queryByTestId("chat-turn-process-toggle")).toBeNull();
+
+    // 点击展开后，思考正文原地展开在同一个 AI 气泡内。
+    fireEvent.click(doneTrigger);
+    const reasoningBox = view.getByTestId("chat-work-reasoning");
+    expect(bubbles[0]?.contains(reasoningBox)).toBe(true);
+    expect(reasoningBox.textContent).toContain("确认基本加法运算：1 + 1 = 2。");
+
+    // 再次关闭：即时隐藏，恢复干净纯正文气泡。
+    act(() => {
+      ui.setShowThinking(false);
+    });
+    expect(view.queryByTestId("chat-work-done")).toBeNull();
+  });
+
+  test("error, stopped, and browser-tool turns stay inside AI bubbles with zero above-composer status bar", () => {
+    const errView = render(
+      h(
+        Providers,
+        null,
+        h(ui.ChatTranscript, {
+          busy: false,
+          messages: [userMsg("u-3", "帮我查一下")],
+          onRetry: () => {},
+          stopped: "连接暂时中断",
+        }),
+      ),
+    );
+
+    const errBubble = errView.getByTestId("transcript-error-bubble");
+    expect(errBubble.dataset.slot).toBe("bubble");
+    expect(errBubble.textContent).toContain("连接暂时中断");
+    expect(errView.container.querySelector(".chat-status-slot")).toBeNull();
+    errView.unmount();
+
+    const stoppedView = render(
+      h(
+        Providers,
+        null,
+        h(ui.ChatTranscript, {
+          busy: false,
+          messages: [
+            userMsg("u-4", "写一段长文"),
+            assistantMsg("a-4", "第一段内容"),
+          ],
+          stoppedTurns: new Set(["u-4"]),
+        }),
+      ),
+    );
+
+    const stoppedMark = stoppedView.getByTestId("turn-stopped");
+    const stoppedBubble = stoppedMark.closest<HTMLElement>(
+      '[data-slot="bubble"].chat-turn-bubble',
+    );
+    expect(stoppedBubble).not.toBeNull();
+    expect(stoppedBubble?.textContent).toContain("第一段内容");
+    expect(stoppedMark.textContent).toContain("已停止");
+    stoppedView.unmount();
+
+    // ConversationView 在运行浏览器工具期间绝不在输入框上方挂 BrowserStatusBar 或 StatusCapsule。
+    const convView = render(
+      h(
+        Providers,
+        null,
+        h(ui.ConversationView, {
+          busy: true,
+          messages: [
+            userMsg("u-5", "打开官网看看"),
+            assistantMsg("a-5", "", [
+              {
+                id: "tc-browser-1",
+                type: "function",
+                function: {
+                  name: "browser_navigate",
+                  arguments: JSON.stringify({ url: "https://example.com" }),
+                },
+              },
+            ]),
+          ],
+          onSubmit: () => {},
+        }),
+      ),
+    );
+
+    expect(convView.queryByTestId("browser-status-bar")).toBeNull();
+    expect(convView.container.querySelector(".browser-status-slot")).toBeNull();
+    expect(convView.container.querySelector(".chat-status-slot")).toBeNull();
+    expect(convView.container.querySelector(".rs-capsule")).toBeNull();
+  });
+
+  test("tail error turn with reasoning/tools renders WorkRow exactly once inside transcript-error-bubble (no duplicate bubble)", () => {
+    ui.setShowThinking(true);
+    const view = render(
+      h(
+        Providers,
+        null,
+        h(ui.ChatTranscript, {
+          busy: false,
+          messages: [
+            userMsg("u-err-1", "帮我检索资料"),
+            reasoningMsg("r-err-1", "先准备查询关键词"),
+            assistantMsg("a-err-1", "", [
+              {
+                id: "tc-err-1",
+                type: "function",
+                function: {
+                  name: "web_search",
+                  arguments: JSON.stringify({ query: "ChisaBot" }),
+                },
+              },
+            ]),
+          ],
+          onRetry: () => {},
+          stopped: "上游连接超时",
+        }),
+      ),
+    );
+
+    const errBubble = view.getByTestId("transcript-error-bubble");
+    const workButtons = view.getAllByTestId("chat-work-done");
+    expect(workButtons).toHaveLength(1);
+    expect(errBubble.contains(workButtons[0] ?? null)).toBe(true);
+    expect(view.queryByTestId("turn-no-answer")).toBeNull();
+  });
+
+  test("tail turn answered via tool without prose keeps process bubble immediately, and standalone processHeader uses is-only", () => {
+    const toolResultMsg: Message = {
+      id: "tr-1",
+      role: "tool",
+      toolCallId: "tc-card-1",
+      content: JSON.stringify({ ok: true, results: ["天气晴"] }),
+    };
+    const tailView = render(
+      h(
+        Providers,
+        null,
+        h(ui.ChatTranscript, {
+          busy: false,
+          messages: [
+            userMsg("u-tool-1", "查天气"),
+            assistantMsg("a-tool-1", "", [
+              {
+                id: "tc-card-1",
+                type: "function",
+                function: {
+                  name: "web_search",
+                  arguments: JSON.stringify({ query: "上海天气" }),
+                },
+              },
+            ]),
+            toolResultMsg,
+          ],
+        }),
+      ),
+    );
+
+    // 尾轮仅有工具步骤无正文时，过程区立刻收敛在 AI 气泡内展示，不会等到下一轮才出现。
+    const workButtons = tailView.getAllByTestId("chat-work-done");
+    expect(workButtons).toHaveLength(1);
+    const processBubble = workButtons[0]?.closest<HTMLElement>(
+      '[data-slot="bubble"].chat-turn-bubble',
+    );
+    expect(processBubble).not.toBeNull();
+    tailView.unmount();
+
+    // BotBubbles 仅含 processHeader 无正文/注记时，.chat-bubble-process 带 is-only（无多余底边分隔线）。
+    const standaloneView = render(
+      h(
+        Providers,
+        null,
+        h(ui.BotBubbles, {
+          processHeader: h("span", { "data-testid": "only-proc" }, "已思考"),
+          streaming: false,
+          text: "",
+        }),
+      ),
+    );
+    const procWrap = standaloneView.container.querySelector(".chat-bubble-process");
+    expect(procWrap).not.toBeNull();
+    expect(procWrap?.classList.contains("is-only")).toBe(true);
+  });
+});

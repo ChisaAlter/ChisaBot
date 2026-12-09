@@ -7,6 +7,7 @@ import {
 } from "@/components/chat/turn-timeline";
 import { ActivityJumpButton } from "@/components/computer/activity-jump-button";
 import { useExternalConnection } from "@/hooks";
+import { useShowThinking } from "@/lib/chat/thinking-visibility";
 import { setWorkUi, workUi } from "@/lib/chat/ui-memory";
 import {
   currentWorkStep,
@@ -19,6 +20,7 @@ import {
   workTimeline,
 } from "@/lib/chat/work-steps";
 import { useNow } from "@/lib/use-now";
+import { cn } from "@/lib/utils";
 
 /** 干活卡把当前这一步广播出去，右栏正在搭建的面板写「正在搜索「…」」（DESIGN.md §77.1）。 */
 export const WORK_STEP_EVENT = "chisabot-work-step";
@@ -36,11 +38,12 @@ function announceStep(detail: WorkStepDetail) {
 }
 
 /**
- * 唯一过程引擎根节点（`WorkRow` → `TurnTimeline`）：
- * - Trigger 恒定 `height: 30px`，彻底修复 done 态 40px vs live 态 38px 跳动；
- * - 已完成回合默认收起为 `30px` 单行摘要（首屏直达 AI 正文），运行中带柔和文字微光；
- * - 展开态走 `1.5px` 左竖轨 + 精确轴线锚点 + 模块级展开态持久化（防流式重渲染合拢）；
- * - 支持外部受控 `open` / `onOpenChange`，供页脚「过程」按钮双向联动。
+ * 统一过程时间线根节点（`WorkRow` → `TurnTimeline`，内嵌于 AI 回合气泡顶部）：
+ * - 受全局偏好 `showThinking`（默认 `false`）门控：
+ *   - `showThinking === false`：纯思考回合返回 `null`（零过程头、零「思考中/已思考」字样）；
+ *     有真实工具调用时仅展示克制工具步骤摘要与时间线，不展示思考正文框；
+ *   - `showThinking === true`：在气泡内顶部展示「思考中 / 已思考 N 秒」与原地可展开的 `inset` 思考正文。
+ * - Trigger 恒定 `height: 30px`，流式→完成 0px 跳动，耗时在回合结束瞬间冻结。
  */
 const startedAt = new Map<string, number>();
 const finishedAt = new Map<string, number>();
@@ -145,6 +148,38 @@ function stepAnchorState(
   return "done";
 }
 
+/**
+ * 纯函数判定：当前回合过程区是否会产生可见 DOM（供统一气泡外层精确决定是否挂载内嵌过程槽）。
+ */
+export function hasVisibleWorkRow({
+  calls,
+  live,
+  reasoning,
+  showThinking,
+  statusLabel,
+  awaitingApproval = false,
+}: {
+  calls: readonly WorkCall[];
+  live: boolean;
+  reasoning?: string | undefined;
+  showThinking: boolean;
+  statusLabel?: string | undefined;
+  awaitingApproval?: boolean;
+}): boolean {
+  const visibleReasoning = showThinking && (reasoning?.trim().length ?? 0) > 0;
+  const workCount = calls.filter((call) => isWorkCall(call.name)).length;
+  if (awaitingApproval && !live) {
+    return visibleReasoning || workCount > 0;
+  }
+  if (live) {
+    if (statusLabel) return visibleReasoning || workCount > 0;
+    if (workCount > 0) return true;
+    return visibleReasoning;
+  }
+  if (workCount > 0) return true;
+  return visibleReasoning;
+}
+
 export function WorkRow({
   calls,
   turnKey,
@@ -155,6 +190,9 @@ export function WorkRow({
   reasoning,
   since,
   unanswered = false,
+  embedded = false,
+  awaitingApproval = false,
+  showThinking: showThinkingProp,
   open: controlledOpen,
   onOpenChange,
 }: {
@@ -167,16 +205,25 @@ export function WorkRow({
   agentId?: string;
   /** 这一轮做完了却没有看得见的回答：done 态在窄屏下保留失败步数提示。 */
   unanswered?: boolean;
+  /** 是否内嵌于统一 AI 气泡顶部（去外距、启用气泡内嵌视觉分隔）。 */
+  embedded?: boolean;
+  /** 当前等待用户确认/审批（静态琥珀点，不旋转不计时）。 */
+  awaitingApproval?: boolean;
+  /** 是否展示思考过程与耗时；未传时读取全局 `useShowThinking()`（默认 `false`）。 */
+  showThinking?: boolean | undefined;
   /** 收进时间线的过程话（§90）。 */
   notes?: readonly WorkNote[];
   /** 同回合聚合后的真实思考正文。 */
   reasoning?: string | undefined;
   /** 这一轮开始的时刻。 */
   since?: number;
-  /** 可选外部受控展开态（供页脚「过程」按钮双向联动）。 */
+  /** 可选外部受控展开态。 */
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
 }) {
+  const storedShowThinking = useShowThinking();
+  const showThinking = showThinkingProp ?? storedShowThinking;
+
   if (live) turnStartedAt(turnKey, since ?? Date.now());
   const now = useNow(live);
   const wasLive = useRef(live);
@@ -210,7 +257,7 @@ export function WorkRow({
   });
   useExternalConnection(live, () => () => announceStep(null));
 
-  const cleanReasoning = reasoning?.trim() ?? "";
+  const cleanReasoning = showThinking ? (reasoning?.trim() ?? "") : "";
   const hasReasoning = cleanReasoning.length > 0;
   const workCount = calls.filter((call) => isWorkCall(call.name)).length;
   const hasRunningCall =
@@ -219,47 +266,58 @@ export function WorkRow({
       (call) =>
         isWorkCall(call.name) && workCallState(call, true) === "running",
     );
-  const summary = live ? summarizeWork(calls) : null;
-  const done = live ? null : summarizeDoneWork(calls);
-  const text = live
-    ? statusLabel
-      ? statusLabel
-      : hasRunningCall && summary
-        ? summary.current
-        : hasReasoning
-          ? "正在思考"
-          : summary
-            ? summary.current
-            : null
-    : done && hasReasoning
-      ? done.generic && !done.failed && !done.stopped
-        ? `已思考并完成 ${workCount} 步`
-        : `已思考 · ${done.label}`
-      : done
-        ? done.label
-        : hasReasoning
-          ? "已思考"
-          : null;
+  const summary = live && workCount > 0 ? summarizeWork(calls) : null;
+  const done = !live && workCount > 0 ? summarizeDoneWork(calls) : null;
+
+  const isWaitingApproval = awaitingApproval && !live;
+  const text = isWaitingApproval
+    ? hasReasoning || workCount > 0
+      ? "等待你确认"
+      : null
+    : live
+      ? statusLabel && (hasReasoning || workCount > 0)
+        ? statusLabel
+        : hasRunningCall && summary
+          ? summary.current
+          : hasReasoning
+            ? "思考中"
+            : summary
+              ? summary.current
+              : null
+      : done && hasReasoning
+        ? done.generic && !done.failed && !done.stopped
+          ? `已思考并完成 ${workCount} 步`
+          : `已思考 · ${done.label}`
+        : done
+          ? done.label
+          : hasReasoning
+            ? "已思考"
+            : null;
 
   if (text === null) return null;
 
   const started = startedAt.get(turnKey) ?? now;
-  const seconds = live
-    ? Math.max(0, Math.floor((now - started) / 1000))
-    : doneSeconds;
+  const seconds = isWaitingApproval
+    ? null
+    : live
+      ? Math.max(0, Math.floor((now - started) / 1000))
+      : doneSeconds;
   const metaFailed =
     !live && done?.failed && !done.label.includes("步失败") ? done.failed : 0;
   const failedText = metaFailed ? `，${metaFailed} 步失败` : "";
   const toggleWord = hasReasoning && workCount === 0 ? "思考过程" : "步骤";
+  // 当关闭思考显示且仅有工具步进行中时，仅在失败或完成后展示克制耗时，避免把纯思考秒表外露。
+  const showSeconds =
+    seconds !== null && seconds >= 1 && (showThinking || workCount > 0);
   const metaText = [
     metaFailed ? `${metaFailed} 步失败` : "",
-    seconds !== null && seconds >= 1 ? `${seconds} 秒` : "",
+    showSeconds ? `${seconds} 秒` : "",
   ]
     .filter(Boolean)
     .join(" · ");
 
   const liveReasoningPreview =
-    live && !statusLabel && text === "正在思考" && hasReasoning
+    showThinking && live && !statusLabel && text === "思考中" && hasReasoning
       ? reasoningPreviewLine(cleanReasoning)
       : "";
 
@@ -267,14 +325,16 @@ export function WorkRow({
 
   return (
     <div
-      className="chat-work"
-      data-state={live ? "live" : "done"}
+      className={cn("chat-work", embedded && "is-embedded")}
+      data-embedded={embedded ? "true" : undefined}
+      data-state={isWaitingApproval ? "waiting" : live ? "live" : "done"}
       ref={rootRef}
     >
       <TurnTimeline
         ariaLabel={`${text}${failedText}，切换${toggleWord}`}
         bodyClassName="chat-work-steps max-h-80 overflow-y-auto"
         bodyTestId="chat-work-steps"
+        className={embedded ? "is-embedded" : undefined}
         meta={metaText || undefined}
         onOpenChange={onOpenChange}
         onTriggerBlur={() => {
@@ -288,7 +348,13 @@ export function WorkRow({
         streaming={live}
         summary={text}
         testId="work-turn-timeline"
-        tone={!live && done?.failed ? "failed" : "default"}
+        tone={
+          isWaitingApproval
+            ? "warn"
+            : !live && done?.failed
+              ? "failed"
+              : "default"
+        }
         triggerClassName={
           live ? "chat-work-card" : "chat-work-card chat-work-done"
         }

@@ -329,6 +329,8 @@ export const BotBubbles = memo(function BotBubbles({
   replyToText,
   interactionBlocks,
   surfaceMode = "bubble",
+  processHeader,
+  turnNotice,
 }: {
   text: string;
   components?: Record<string, unknown>;
@@ -345,6 +347,10 @@ export const BotBubbles = memo(function BotBubbles({
   interactionBlocks?: readonly unknown[] | undefined;
   /** `"embedded"` 用于群聊外层已套气泡容器的场景，避免正文二次加框。 */
   surfaceMode?: "bubble" | "embedded" | undefined;
+  /** 内嵌于同一 AI 气泡顶部的过程区（思考过程/工具步骤），绝不悬空于气泡外。 */
+  processHeader?: ReactNode | undefined;
+  /** 内嵌于同一 AI 气泡底部的终态注记（如已停止/备用模型说明），绝不悬空于气泡外。 */
+  turnNotice?: ReactNode | undefined;
 }) {
   const effectiveReplyText = replyToText ?? replyTo?.text;
   const effectiveReplyId = replyToId ?? replyTo?.id;
@@ -478,8 +484,48 @@ export const BotBubbles = memo(function BotBubbles({
       ? Math.min(layoutState.lockedWidthPx, 560)
       : undefined;
 
-  if (segments.length === 0 && validatedBlocks.length === 0) {
-    return effectiveReplyText ? (
+  const hasProcessHeader = Boolean(processHeader);
+  const hasTurnNotice = Boolean(turnNotice);
+  const effectiveSegments = useMemo<BubbleSegment[]>(() => {
+    if (
+      surfaceMode === "embedded" ||
+      (!hasProcessHeader && !hasTurnNotice) ||
+      segments.length <= 1
+    ) {
+      return segments;
+    }
+    // 携带气泡内过程头或终态注记且全为普通文本段时，收敛进单一连续 AI 气泡，避免多段割裂。
+    const allPlainText = segments.every(
+      (seg) => seg.kind === "text" && !isActionPillText(seg.text),
+    );
+    if (!allPlainText) return segments;
+    const first = segments[0];
+    if (!first) return segments;
+    return [
+      {
+        kind: "text",
+        text: segments.map((seg) => seg.text).join("\n\n"),
+        ...(first.quote ? { quote: first.quote } : {}),
+        wide: segments.some((seg) => seg.wide),
+      },
+    ];
+  }, [hasProcessHeader, hasTurnNotice, segments, surfaceMode]);
+
+  let firstPlainTextIdx = -1;
+  let lastPlainTextIdx = -1;
+  for (let i = 0; i < effectiveSegments.length; i += 1) {
+    const seg = effectiveSegments[i];
+    if (seg && seg.kind === "text" && !isActionPillText(seg.text)) {
+      if (firstPlainTextIdx < 0) firstPlainTextIdx = i;
+      lastPlainTextIdx = i;
+    }
+  }
+
+  if (effectiveSegments.length === 0 && validatedBlocks.length === 0) {
+    if (!effectiveReplyText && !hasProcessHeader && !hasTurnNotice) {
+      return null;
+    }
+    return (
       <div
         className="chat-bubbles"
         data-cb-turn={tone}
@@ -487,15 +533,67 @@ export const BotBubbles = memo(function BotBubbles({
         data-surface-mode={surfaceMode}
         ref={rootRef}
       >
-        <ReplyQuote
-          allowTextFallback={!effectiveReplyId}
-          excerpt={effectiveReplyText}
-          label="回复"
-          targetMessageId={effectiveReplyId}
-        />
+        {effectiveReplyText ? (
+          <ReplyQuote
+            allowTextFallback={!effectiveReplyId}
+            excerpt={effectiveReplyText}
+            label="回复"
+            targetMessageId={effectiveReplyId}
+          />
+        ) : null}
+        {hasProcessHeader || hasTurnNotice ? (
+          surfaceMode === "embedded" ? (
+            <>
+              {hasProcessHeader ? (
+                <div
+                  className={
+                    hasTurnNotice
+                      ? "chat-bubble-process"
+                      : "chat-bubble-process is-only"
+                  }
+                >
+                  {processHeader}
+                </div>
+              ) : null}
+              {hasTurnNotice ? (
+                <div className="chat-bubble-notice">{turnNotice}</div>
+              ) : null}
+            </>
+          ) : (
+            <Bubble
+              align="start"
+              bubbleTier="short"
+              className="chat-short-flow chat-turn-bubble"
+              surface="bubble"
+              variant="assistant"
+            >
+              <BubbleContent bubbleTier="short" surface="bubble">
+                {hasProcessHeader ? (
+                  <div
+                    className={
+                      hasTurnNotice
+                        ? "chat-bubble-process"
+                        : "chat-bubble-process is-only"
+                    }
+                  >
+                    {processHeader}
+                  </div>
+                ) : null}
+                {hasTurnNotice ? (
+                  <div className="chat-bubble-notice">{turnNotice}</div>
+                ) : null}
+              </BubbleContent>
+            </Bubble>
+          )
+        ) : null}
       </div>
-    ) : null;
+    );
   }
+  const standaloneProcess =
+    hasProcessHeader && (surfaceMode === "embedded" || firstPlainTextIdx < 0);
+  const standaloneNotice =
+    hasTurnNotice && (surfaceMode === "embedded" || lastPlainTextIdx < 0);
+
   return (
     <div
       className="chat-bubbles"
@@ -510,7 +608,7 @@ export const BotBubbles = memo(function BotBubbles({
           enabled={!streaming && plan.guideEligible}
         />
       ) : null}
-      {segments.length === 0 && effectiveReplyText ? (
+      {effectiveSegments.length === 0 && effectiveReplyText ? (
         <ReplyQuote
           allowTextFallback={!effectiveReplyId}
           excerpt={effectiveReplyText}
@@ -518,7 +616,24 @@ export const BotBubbles = memo(function BotBubbles({
           targetMessageId={effectiveReplyId}
         />
       ) : null}
-      {segments.map((seg, i) => {
+      {standaloneProcess ? (
+        surfaceMode === "embedded" ? (
+          <div className="chat-bubble-process">{processHeader}</div>
+        ) : (
+          <Bubble
+            align="start"
+            bubbleTier="short"
+            className="chat-short-flow chat-turn-bubble"
+            surface="bubble"
+            variant="assistant"
+          >
+            <BubbleContent bubbleTier="short" surface="bubble">
+              <div className="chat-bubble-process is-only">{processHeader}</div>
+            </BubbleContent>
+          </Bubble>
+        )
+      ) : null}
+      {effectiveSegments.map((seg, i) => {
         const effectiveQuote =
           seg.quote ??
           (!hasExplicitQuote && i === 0 ? effectiveReplyText : undefined);
@@ -531,6 +646,16 @@ export const BotBubbles = memo(function BotBubbles({
           <SegmentRow
             animateEntrance={Boolean(animate) && i > 0}
             components={proseComponents}
+            footerSlot={
+              surfaceMode !== "embedded" && i === lastPlainTextIdx
+                ? turnNotice
+                : undefined
+            }
+            headerSlot={
+              surfaceMode !== "embedded" && i === firstPlainTextIdx
+                ? processHeader
+                : undefined
+            }
             // 段落的序号就是它的身份：流式时只会在末尾追加，前面的段不会换位置。
             // biome-ignore lint/suspicious/noArrayIndexKey: 流式分段只在末尾追加，前序段落位置不变且没有独立 id
             key={i}
@@ -544,7 +669,7 @@ export const BotBubbles = memo(function BotBubbles({
             streaming={
               streaming === undefined
                 ? undefined
-                : Boolean(streaming) && i === segments.length - 1
+                : Boolean(streaming) && i === effectiveSegments.length - 1
             }
             surfaceMode={surfaceMode}
             targetMessageId={targetId ?? effectiveReplyId}
@@ -564,6 +689,23 @@ export const BotBubbles = memo(function BotBubbles({
           <InteractionBlockRenderer block={block} />
         </div>
       ))}
+      {standaloneNotice ? (
+        surfaceMode === "embedded" ? (
+          <div className="chat-bubble-notice">{turnNotice}</div>
+        ) : (
+          <Bubble
+            align="start"
+            bubbleTier="short"
+            className="chat-short-flow chat-turn-bubble"
+            surface="bubble"
+            variant="assistant"
+          >
+            <BubbleContent bubbleTier="short" surface="bubble">
+              <div className="chat-bubble-notice">{turnNotice}</div>
+            </BubbleContent>
+          </Bubble>
+        )
+      ) : null}
       {baseFoldState?.folded ? (
         expanded ? (
           <button
@@ -1111,6 +1253,8 @@ const SegmentRow = memo(function SegmentRow({
   quote?: string | undefined;
   targetMessageId?: string | undefined;
   streaming?: boolean | undefined;
+  headerSlot?: ReactNode | undefined;
+  footerSlot?: ReactNode | undefined;
 }) {
   // 锁定挂载时的入场动画开关：历史消息与每条消息首段直接渲染普通 div，避免残留 motion.div 实例与
   // transform 合成层；实时新到段落用数值 y: 0 动画，结束后自动还原 transform: none，且不因后续
@@ -1161,6 +1305,8 @@ const Segment = memo(function Segment({
   quote,
   targetMessageId,
   streaming,
+  headerSlot,
+  footerSlot,
 }: {
   segmentIndex: number;
   kind: BubbleSegment["kind"];
@@ -1175,6 +1321,8 @@ const Segment = memo(function Segment({
   quote?: string | undefined;
   targetMessageId?: string | undefined;
   streaming?: boolean | undefined;
+  headerSlot?: ReactNode | undefined;
+  footerSlot?: ReactNode | undefined;
 }) {
   const explicitInteractionBlock = useMemo<InteractionBlockSpec | null>(
     () => (kind === "code" ? parseInteractionBlockFence(text) : null),
@@ -1320,7 +1468,11 @@ const Segment = memo(function Segment({
       <Bubble
         align="start"
         bubbleTier={bubbleTier}
-        className={isDocFlow ? "chat-doc-flow w-full" : "chat-short-flow"}
+        className={
+          isDocFlow
+            ? "chat-doc-flow chat-turn-bubble w-full"
+            : "chat-short-flow chat-turn-bubble"
+        }
         data-cb-bubble={kind}
         joinBottom={joinedBottom}
         joinTop={joinedTop}
@@ -1335,12 +1487,18 @@ const Segment = memo(function Segment({
           joinTop={joinedTop}
           surface={bubbleSurface}
         >
+          {headerSlot ? (
+            <div className="chat-bubble-process">{headerSlot}</div>
+          ) : null}
           <SmoothStreamdown
             components={components as never}
             streaming={streaming}
           >
             {text}
           </SmoothStreamdown>
+          {footerSlot ? (
+            <div className="chat-bubble-notice">{footerSlot}</div>
+          ) : null}
         </BubbleContent>
       </Bubble>
     </>

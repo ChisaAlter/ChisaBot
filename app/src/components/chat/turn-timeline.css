@@ -123,6 +123,28 @@ button.reply-quote-pill:hover {
   min-width: 0;
 }
 
+/* 内嵌于统一 AI 气泡顶部时：紧贴气泡内边距，展开体收紧下距并无外部留白 */
+.turn-timeline.is-embedded .tl-header-row {
+  height: 28px;
+  min-height: 28px;
+}
+
+.turn-timeline.is-embedded .tl-trigger {
+  height: 28px;
+  min-height: 28px;
+  padding: 0 6px 0 0;
+  font-size: 12.5px;
+}
+
+.turn-timeline.is-embedded .tl-body {
+  margin: 4px 0 2px 4px;
+  padding: 2px 0 2px 16px;
+}
+
+.turn-timeline.is-embedded .tl-rail-anchor {
+  left: -16.75px;
+}
+
 .tl-header-row {
   display: flex;
   align-items: center;

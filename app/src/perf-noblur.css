@@ -89,7 +89,6 @@
       .schedule-card,
       .bot-exchange-card,
       .chat-question,
-      .chat-work-steps,
       .chat-draft-card,
       .chat-history-notice,
       .chat-history-more,
@@ -104,8 +103,6 @@
       .hark-action-pill,
       .to-card,
       .hr-card,
-      .rs-capsule,
-      .chat-thinking,
       .rp-media-card,
       .parallel-task-strip
     ) {
@@ -159,8 +156,7 @@
       [data-surface="bare"],
       .win-ctrls,
       .chat-bubble-bare > [data-slot="bubble-content"],
-      [data-slot="dialog-content"].bg-transparent,
-      .chat-work-card.chat-work-done
+      [data-slot="dialog-content"].bg-transparent
     ) {
     --surface-bg: transparent;
     --surface-border: transparent;
@@ -171,7 +167,7 @@
   }
 
   html:not(#chisabot-no-blur)
-    [data-slot="bubble"]:is(.chat-short-flow, .chat-doc-flow, .chat-live-status)
+    [data-slot="bubble"]:is(.chat-short-flow, .chat-doc-flow, .chat-live-status, .chat-turn-bubble)
     > [data-slot="bubble-content"]:not([data-surface="bare"]) {
     --surface-bg: var(--surface-solid-bubble);
     --surface-border: var(--line-strong);
@@ -339,14 +335,11 @@ html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
     .schedule-card,
     .bot-exchange-card,
     .chat-question,
-    .chat-work-steps,
     .chat-draft-card,
     .chat-history-notice,
     .chat-history-more,
     .to-card,
     .hr-card,
-    .rs-capsule,
-    .chat-thinking,
     .rp-media-card,
     .parallel-task-strip
   ) {
@@ -400,8 +393,7 @@ html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
     [data-surface="bare"],
     .win-ctrls,
     .chat-bubble-bare > [data-slot="bubble-content"],
-    [data-slot="dialog-content"].bg-transparent,
-    .chat-work-card.chat-work-done
+    [data-slot="dialog-content"].bg-transparent
   ) {
   --surface-bg: transparent;
   --surface-border: transparent;
@@ -412,7 +404,7 @@ html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
 }
 
 html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
-  [data-slot="bubble"]:is(.chat-short-flow, .chat-doc-flow, .chat-live-status)
+  [data-slot="bubble"]:is(.chat-short-flow, .chat-doc-flow, .chat-live-status, .chat-turn-bubble)
   > [data-slot="bubble-content"]:not([data-surface="bare"]) {
   --surface-bg: var(--surface-solid-bubble);
   --surface-border: var(--line-strong);

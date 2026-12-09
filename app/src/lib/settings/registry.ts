@@ -258,6 +258,25 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
         ],
       },
       {
+        id: "show-thinking",
+        title: "显示思考过程",
+        description:
+          "默认关闭以保持回复简洁；开启后在 AI 回复气泡顶部显示思考过程与耗时",
+        find: "显示思考过程",
+        keywords: [
+          "思考",
+          "思考过程",
+          "推理",
+          "思维链",
+          "过程",
+          "气泡",
+          "thinking",
+          "reasoning",
+          "cot",
+          "sk",
+        ],
+      },
+      {
         id: "privacy-mask",
         title: "隐私遮罩模式",
         description:

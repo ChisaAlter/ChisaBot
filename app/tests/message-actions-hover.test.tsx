@@ -152,8 +152,7 @@ describe("message action bars default hidden (hover/focus reveal) with smooth ac
       edit: async () => {},
       withdraw: async () => {},
     };
-    const turnKey = `turn-hover-bot-${Math.random()}`;
-    const { container, getByLabelText, getByTestId } = render(
+    const { container, getByLabelText, getByTestId, queryByTestId } = render(
       h(
         Providers,
         { actions },
@@ -166,11 +165,6 @@ describe("message action bars default hidden (hover/focus reveal) with smooth ac
           showActions: true,
           showTimestamp: true,
           text: "你好，我在。有什么要处理的？",
-          turnWork: {
-            calls: [],
-            key: turnKey,
-            reasoning: "确认问候并简洁回应。",
-          },
         }),
       ),
     );
@@ -182,32 +176,29 @@ describe("message action bars default hidden (hover/focus reveal) with smooth ac
     expect(footer).not.toBeNull();
     expect(actionBar).not.toBeNull();
     expect(timestamp).not.toBeNull();
-    // 时间戳独立位于操作栏外，保证默认可见且与操作栏共用固定高度行不抖动。
+    // 时间戳独立位于操作栏外且作为页脚首子项（保证左贴气泡边沿，悬停展开操作栏 0px 不错位）。
     expect(actionBar?.contains(timestamp)).toBe(false);
+    expect(footer?.firstElementChild).toBe(timestamp);
+    expect(footer?.getAttribute("data-align")).toBe("start");
+    expect(footer?.getAttribute("data-has-time")).toBe("true");
     // 最新一条已完成助手回复平时不常显（不打 data-pinned）。
     expect(footer?.getAttribute("data-pinned")).toBeNull();
     expect(actionBar?.getAttribute("data-pinned")).toBeNull();
 
-    // 所有核心操作按钮均渲染在 .chat-msg-actions 内以供 hover / focus-within 唤出。
+    // 所有核心操作按钮均渲染在 .chat-msg-actions 内；已彻底移除重复的底部「思考」按钮。
     expect(getByLabelText("复制回答")).not.toBeNull();
     expect(getByLabelText("引用追问")).not.toBeNull();
-    expect(getByTestId("chat-turn-process-toggle")).not.toBeNull();
+    expect(queryByTestId("chat-turn-process-toggle")).toBeNull();
     expect(getByTestId("msg-regenerate")).not.toBeNull();
 
-    // 1. 点击「思考」展开过程：进入展开活跃态，操作栏临时固定不闪烁；再次点击收起后恢复 hover 模式。
-    fireEvent.click(getByTestId("chat-turn-process-toggle"));
-    expect(
-      getByTestId("chat-turn-process-toggle").getAttribute("aria-expanded"),
-    ).toBe("true");
-    expect(footer?.getAttribute("data-pinned")).toBe("true");
-    expect(actionBar?.getAttribute("data-pinned")).toBe("true");
-
-    fireEvent.click(getByTestId("chat-turn-process-toggle"));
-    expect(
-      getByTestId("chat-turn-process-toggle").getAttribute("aria-expanded"),
-    ).toBe("false");
-    expect(footer?.getAttribute("data-pinned")).toBeNull();
-    expect(actionBar?.getAttribute("data-pinned")).toBeNull();
+    // 1. 鼠标点击操作按钮（detail > 0）后自动释放焦点防粘滞；键盘触发（detail === 0）保留焦点。
+    const quoteBtn = getByLabelText("引用追问");
+    quoteBtn.focus();
+    expect(document.activeElement).toBe(quoteBtn);
+    fireEvent.click(quoteBtn, { detail: 0 });
+    expect(document.activeElement).toBe(quoteBtn);
+    fireEvent.click(quoteBtn, { detail: 1 });
+    expect(document.activeElement).not.toBe(quoteBtn);
 
     // 2. 点击「复制」进入瞬时「已复制」反馈态：操作栏临时固定，避免鼠标移开时反馈闪烁消失。
     fireEvent.click(getByLabelText("复制回答"));
@@ -264,6 +255,10 @@ describe("message action bars default hidden (hover/focus reveal) with smooth ac
     expect(actionBar).not.toBeNull();
     expect(timestamp).not.toBeNull();
     expect(actionBar?.contains(timestamp)).toBe(false);
+    // 用户侧页脚同样把时间戳放在首子项（配合 CSS flex-direction: row-reverse 稳贴右侧气泡边沿，悬停 0px 不抖动）。
+    expect(footer?.firstElementChild).toBe(timestamp);
+    expect(footer?.getAttribute("data-align")).toBe("end");
+    expect(footer?.getAttribute("data-has-time")).toBe("true");
     expect(footer?.getAttribute("data-pinned")).toBeNull();
     expect(actionBar?.getAttribute("data-pinned")).toBeNull();
     expect(getByLabelText("引用追问")).not.toBeNull();
