@@ -1,4 +1,5 @@
 import type { Message } from "@ag-ui/core";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   type ReactNode,
   useCallback,
@@ -24,6 +25,7 @@ import {
 import { ComposerDock } from "@/components/channels/composer/dock";
 import { InteractionRuntimeProvider } from "@/components/chat/interaction-registry";
 import { ParallelTaskStrip } from "@/components/chat/parallel-task-strip";
+import { QuotaWarningStrip } from "@/components/chat/quota-warning-strip";
 import { jumpToQuotedMessage } from "@/components/chat/reply-quote";
 import { writeClipboard } from "@/components/ui/copy-button";
 import { toast } from "@/components/ui/toast";
@@ -32,6 +34,7 @@ import { toMessageContent } from "@/components/channels/attachment-parts";
 import { releaseStagedAttachment as releaseStagedAttachmentRow } from "@/lib/channels/staged-attachment";
 import type { Attachment } from "@/lib/chat/attachment-state";
 import { useConversationScope } from "@/lib/chat/conversation-scope";
+import { isAccountQuotaError } from "@/lib/chat/friendly-error";
 import { dispatchComposerQuote } from "@/lib/chat/quote-event";
 import type { SentAtReading } from "@/lib/chat/send-scroll";
 import { REVEAL_MESSAGE_EVENT } from "@/lib/chat/virtual-transcript";
@@ -39,6 +42,7 @@ import { deleteChatFile } from "@/lib/chat-files";
 import { useConversation } from "@/lib/conversations/conversation";
 import { useQueuedMessages } from "@/lib/conversations/thread-inbox";
 import { newId } from "@/lib/new-id";
+import { quotaKeys } from "@/lib/quotas";
 import {
   type InteractionActionEvent,
   type InteractionFollowupEvent,
@@ -232,6 +236,7 @@ export function ConversationView({
   interactionObservationSink?: InteractionObservationSink;
 }) {
   const conversation = useConversation();
+  const queryClient = useQueryClient();
   /*
    * THE QUEUE LIVES HERE BECAUSE BOTH HALVES OF IT DO.
    *
@@ -390,6 +395,25 @@ export function ConversationView({
    */
   const heldBack = useRef(false);
   const wasInFlight = useRef(inFlight);
+  const wasInFlightForQuota = useRef(inFlight);
+  const lastQuotaStopped = useRef<string | undefined>(undefined);
+
+  useExternalConnection(
+    `quota-refresh:${inFlight ? 1 : 0}:${stopped ?? ""}`,
+    () => {
+      const turnEnded = wasInFlightForQuota.current && !inFlight;
+      wasInFlightForQuota.current = inFlight;
+
+      const isQuotaStopped = Boolean(stopped && isAccountQuotaError(stopped));
+      const newQuotaStopped =
+        isQuotaStopped && stopped !== lastQuotaStopped.current;
+      lastQuotaStopped.current = isQuotaStopped ? stopped : undefined;
+
+      if (turnEnded || newQuotaStopped) {
+        void queryClient.invalidateQueries({ queryKey: quotaKeys.me() });
+      }
+    },
+  );
 
   /**
    * PUT A FAILED RUN'S MESSAGES BACK WHERE THEY CAME FROM, and hold the drain until somebody asks.
@@ -859,6 +883,7 @@ export function ConversationView({
             tasks={parallelTasks}
           />
         ) : null}
+        <QuotaWarningStrip />
         <Composer
           modelControl={modelControl}
           leadingControl={leadingControl}

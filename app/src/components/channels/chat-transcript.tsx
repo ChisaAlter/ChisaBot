@@ -3,8 +3,11 @@ import {
   IconAlertTriangle,
   IconArrowBackUp,
   IconBox,
+  IconCheck,
   IconChevronDown,
   IconClock,
+  IconCopy,
+  IconExternalLink,
   IconMessageReply,
   IconRefresh,
   IconSparkles,
@@ -99,11 +102,13 @@ import {
   useElementEvent,
   useExternalConnection,
   useImageLoadState,
+  useTimeout,
   useWindowEvent,
 } from "@/hooks";
 import { useHotkey } from "@/lib/hotkeys/use-hotkey";
 import { approvalInboxOptions } from "@/lib/approvals";
 import { speechStatusQueryOptions } from "@/lib/audio/speech";
+import { currentUserQueryOptions } from "@/lib/auth/queries";
 import {
   attachmentThumbUrl,
   attachmentUrl,
@@ -1011,7 +1016,7 @@ function AssistantNoAnswerBubble({
  * and the conversation is sent back to the model on the next turn, so the Bot would then read its
  * own obituary as something it had written.
  */
-function Stopped({
+export function Stopped({
   embedded = false,
   onRetry,
   onWithdraw,
@@ -1025,8 +1030,34 @@ function Stopped({
   const friendly = friendlyError(reason);
   const [open, setOpen] = useState(false);
   const [withdrawing, setWithdrawing] = useState(false);
+  const [copied, setCopied] = useState(false);
+  useTimeout(() => setCopied(false), copied ? 1800 : null);
+  const copyDetail = useAsyncAction(
+    async () => {
+      if (!friendly.detail) return;
+      await writeClipboard(friendly.detail);
+      setCopied(true);
+    },
+    {
+      errorToast: "复制失败，请手动展开并选择错误详情复制。",
+    },
+  );
+  const settingsLink = friendly.settingsLink;
+  const needsAdminRole = Boolean(settingsLink?.to.startsWith("/admin"));
+  const { data: isAdminUser = false } = useQuery({
+    ...currentUserQueryOptions(),
+    staleTime: Number.POSITIVE_INFINITY,
+    enabled: needsAdminRole,
+    throwOnError: false,
+    select: (user) => user?.role === "admin",
+  });
+  const allowedSettingsLink =
+    settingsLink && (!needsAdminRole || isAdminUser) ? settingsLink : undefined;
   const showRetry = Boolean(onRetry && friendly.retryable);
   const showSwitchModel = Boolean(friendly.suggestModelSwitch);
+  const showSettingsLink = Boolean(allowedSettingsLink);
+  const showCopy = Boolean(friendly.copyable && friendly.detail);
+  const withdrawPrimary = !showRetry && !showSettingsLink;
   const handleWithdraw = () => {
     if (!onWithdraw || withdrawing) return;
     const result = onWithdraw();
@@ -1049,24 +1080,57 @@ function Stopped({
         {friendly.hint ? (
           <p className="chat-error-hint">{friendly.hint}</p>
         ) : null}
-        {friendly.detail ? (
+        {friendly.detail || showCopy ? (
           <>
-            <button
-              aria-expanded={open}
-              className="chat-error-toggle"
-              onClick={() => setOpen((value) => !value)}
-              type="button"
-            >
-              {open ? "收起详情" : "查看详情"}
-            </button>
-            <SmoothCollapse open={open} unmountOnExit>
-              <pre className="chat-error-detail">{friendly.detail}</pre>
-            </SmoothCollapse>
+            <div className="chat-error-meta-actions">
+              {friendly.detail ? (
+                <button
+                  aria-expanded={open}
+                  className="chat-error-toggle"
+                  onClick={() => setOpen((value) => !value)}
+                  type="button"
+                >
+                  {open ? "收起详情" : "查看详情"}
+                </button>
+              ) : null}
+              {showCopy ? (
+                <button
+                  className={cn("chat-error-copy", copied && "is-copied")}
+                  data-copied={copied ? "true" : "false"}
+                  data-testid="transcript-copy-error"
+                  disabled={copyDetail.state === "pending"}
+                  onClick={() => void copyDetail.run()}
+                  type="button"
+                >
+                  {copied ? (
+                    <IconCheck aria-hidden="true" className="size-3.5" />
+                  ) : (
+                    <IconCopy aria-hidden="true" className="size-3.5" />
+                  )}
+                  {copied ? "已复制" : "复制错误详情"}
+                </button>
+              ) : null}
+            </div>
+            {friendly.detail ? (
+              <SmoothCollapse open={open} unmountOnExit>
+                <pre className="chat-error-detail">{friendly.detail}</pre>
+              </SmoothCollapse>
+            ) : null}
           </>
         ) : null}
       </div>
-      {onWithdraw || showRetry || showSwitchModel ? (
+      {allowedSettingsLink || onWithdraw || showRetry || showSwitchModel ? (
         <div className="chat-error-actions">
+          {allowedSettingsLink ? (
+            <Link
+              className={showRetry ? "chat-error-withdraw" : "chat-error-retry"}
+              data-testid="transcript-settings-link"
+              to={allowedSettingsLink.to}
+            >
+              <IconExternalLink aria-hidden="true" className="size-3.5" />
+              {allowedSettingsLink.label}
+            </Link>
+          ) : null}
           {showSwitchModel ? (
             <button
               className="chat-error-withdraw"
@@ -1080,7 +1144,9 @@ function Stopped({
           ) : null}
           {onWithdraw ? (
             <button
-              className={showRetry ? "chat-error-withdraw" : "chat-error-retry"}
+              className={
+                withdrawPrimary ? "chat-error-retry" : "chat-error-withdraw"
+              }
               data-testid="transcript-withdraw"
               disabled={withdrawing}
               onClick={handleWithdraw}
