@@ -1320,6 +1320,7 @@ export function createTurnToolAndResolverAssembly(deps: {
         return await chatFiles.media.describeTransient(
           { bytes: Buffer.from(part.data, "base64"), mimeType: part.mediaType },
           vision.config,
+          { guardPublic: vision.guardPublic },
         );
       } catch {
         return null;

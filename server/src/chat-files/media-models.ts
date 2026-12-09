@@ -16,6 +16,11 @@ import type {
   PersonalVisionView,
   VisionSettingsView,
 } from "../../../shared/media-models";
+import {
+  BlockedUrlError,
+  type GuardedFetchOptions,
+  guardedFetchResponse,
+} from "../../../shared/net/guarded-fetch";
 import type { AppVariables } from "../auth/guards";
 import { defaultRuntimeEnvironment } from "../config";
 import { decryptSecret, encryptSecret } from "../credentials";
@@ -72,6 +77,7 @@ export class MediaModelsError extends Error {}
 export type EffectiveImage = {
   config: ImageProviderConfig;
   source: "personal" | "default";
+  guardPublic?: boolean;
 };
 export type EffectiveVision =
   | {
@@ -79,11 +85,109 @@ export type EffectiveVision =
       config: VisionConfig;
       source: "personal" | "default";
       label: string;
+      guardPublic?: boolean;
     }
   /** 图片直接给主模型看。 */
   | { kind: "main" }
   /** 主模型看不了图，也没有识图模型。 */
   | { kind: "none" };
+
+export type MediaFetchKind = "probe-image" | "probe-vision" | "vision" | "image";
+
+const MEDIA_FETCH_LIMITS: Record<
+  MediaFetchKind,
+  { timeoutMs: number; maxBytes: number }
+> = {
+  "probe-image": { timeoutMs: 20_000, maxBytes: 4 * 1024 * 1024 },
+  "probe-vision": { timeoutMs: 30_000, maxBytes: 4 * 1024 * 1024 },
+  vision: { timeoutMs: 90_000, maxBytes: 4 * 1024 * 1024 },
+  image: { timeoutMs: 150_000, maxBytes: 32 * 1024 * 1024 },
+};
+
+function hasHeaderCaseInsensitive(
+  headers: Record<string, string>,
+  name: string,
+): boolean {
+  const lower = name.toLowerCase();
+  return Object.keys(headers).some((k) => k.toLowerCase() === lower);
+}
+
+/**
+ * 将 `guardedFetchResponse` 封装为 `typeof fetch` 兼容适配器：
+ * - 强制 `redirectMode: "error"` 拒绝所有 3xx 重定向；
+ * - 钉死 DNS 解析后的公网 IP，防止 TOCTOU / DNS 重绑定；
+ * - 序列化 `FormData`（例如 OpenAI `images/edits`）为 `Uint8Array` 并保留 multipart boundary `content-type`；
+ * - 限制响应体上限（`maxBytes`）与超时（`timeoutMs`）。
+ */
+export function createGuardedMediaFetch(defaults: {
+  timeoutMs: number;
+  maxBytes: number;
+  resolve?: GuardedFetchOptions["resolve"];
+  isBlocked?: GuardedFetchOptions["isBlocked"];
+}): typeof fetch {
+  return (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url =
+      typeof input === "string"
+        ? input
+        : input instanceof URL
+          ? input.toString()
+          : input.url;
+    const method =
+      init?.method ?? (input instanceof Request ? input.method : "GET");
+    const headers: Record<string, string> = {};
+    if (input instanceof Request) {
+      input.headers.forEach((value, key) => {
+        headers[key] = value;
+      });
+    }
+    if (init?.headers) {
+      new Headers(init.headers).forEach((value, key) => {
+        headers[key] = value;
+      });
+    }
+
+    const rawBody = init?.body;
+    let body: string | Buffer | Uint8Array | undefined;
+    if (rawBody != null) {
+      if (typeof rawBody === "string") {
+        body = rawBody;
+      } else if (rawBody instanceof FormData) {
+        const formRes = new Response(rawBody);
+        const contentType = formRes.headers.get("content-type");
+        if (contentType && !hasHeaderCaseInsensitive(headers, "content-type")) {
+          headers["content-type"] = contentType;
+        }
+        body = new Uint8Array(await formRes.arrayBuffer());
+      } else if (rawBody instanceof URLSearchParams) {
+        if (!hasHeaderCaseInsensitive(headers, "content-type")) {
+          headers["content-type"] =
+            "application/x-www-form-urlencoded;charset=UTF-8";
+        }
+        body = rawBody.toString();
+      } else if (rawBody instanceof Uint8Array) {
+        body = rawBody;
+      } else if (rawBody instanceof ArrayBuffer) {
+        body = new Uint8Array(rawBody);
+      } else if (rawBody instanceof Blob) {
+        body = new Uint8Array(await rawBody.arrayBuffer());
+      } else {
+        throw new TypeError("guarded media fetch 不支持这种请求体");
+      }
+    }
+
+    return guardedFetchResponse(url, {
+      method,
+      ...(Object.keys(headers).length ? { headers } : {}),
+      ...(body !== undefined ? { body } : {}),
+      signal: init?.signal ?? undefined,
+      redirectMode: "error",
+      maxBytes: defaults.maxBytes,
+      timeoutMs: defaults.timeoutMs,
+      ...(defaults.resolve ? { resolve: defaults.resolve } : {}),
+      ...(defaults.isBlocked ? { isBlocked: defaults.isBlocked } : {}),
+    });
+  }) as typeof fetch;
+}
 
 const iso = (value: Date | string | null | undefined) =>
   value ? new Date(value).toISOString() : null;
@@ -133,12 +237,18 @@ export function createMediaModels(
     isAdmin?: (userId: string) => Promise<boolean>;
     /** 测试里换掉公网检查。 */
     assertPublic?: (url: string) => Promise<unknown>;
+    /** 测试用：覆盖 guardedFetchResponse 的 DNS 解析。 */
+    resolve?: GuardedFetchOptions["resolve"];
+    /** 测试用：覆盖 guardedFetchResponse 的 IP 拦截判断。 */
+    isBlocked?: GuardedFetchOptions["isBlocked"];
   },
 ) {
   const sql = database.$client;
   // Personal / admin image endpoints are checked with assertPublicUrl, but a 302 after that used to
   // hand the Bearer token to whatever Location said. Default to redirect:"error"; injected test
   // fetches keep their own redirect policy when they pass one.
+  const hasCustomFetch =
+    options.fetch !== undefined && options.fetch !== globalThis.fetch;
   const rawFetch = options.fetch ?? fetch;
   // Narrow wrapper keeps redirect:"error" by default; cast back so callers that expect
   // `typeof fetch` (incl. Bun's `preconnect`) still typecheck.
@@ -147,6 +257,33 @@ export function createMediaModels(
       ...init,
       redirect: init?.redirect ?? "error",
     })) as typeof fetch;
+  const guardedFetches: Record<MediaFetchKind, typeof fetch> = {
+    "probe-image": createGuardedMediaFetch({
+      ...MEDIA_FETCH_LIMITS["probe-image"],
+      ...(options.resolve ? { resolve: options.resolve } : {}),
+      ...(options.isBlocked ? { isBlocked: options.isBlocked } : {}),
+    }),
+    "probe-vision": createGuardedMediaFetch({
+      ...MEDIA_FETCH_LIMITS["probe-vision"],
+      ...(options.resolve ? { resolve: options.resolve } : {}),
+      ...(options.isBlocked ? { isBlocked: options.isBlocked } : {}),
+    }),
+    vision: createGuardedMediaFetch({
+      ...MEDIA_FETCH_LIMITS.vision,
+      ...(options.resolve ? { resolve: options.resolve } : {}),
+      ...(options.isBlocked ? { isBlocked: options.isBlocked } : {}),
+    }),
+    image: createGuardedMediaFetch({
+      ...MEDIA_FETCH_LIMITS.image,
+      ...(options.resolve ? { resolve: options.resolve } : {}),
+      ...(options.isBlocked ? { isBlocked: options.isBlocked } : {}),
+    }),
+  };
+  function fetchFor(kind: MediaFetchKind, guardPublic: boolean): typeof fetch {
+    if (!guardPublic || hasCustomFetch) return doFetch;
+    return guardedFetches[kind];
+  }
+  const guardedVisionConfigs = new WeakSet<VisionConfig>();
   const env = options.env ?? defaultRuntimeEnvironment();
   const assertPublic = options.assertPublic ?? assertPublicUrl;
 
@@ -637,15 +774,15 @@ export function createMediaModels(
     if (mine?.mode === "custom") {
       const config = await rowImageConfig(mine);
       if (config) {
-        if (!(await canUsePrivate(userId)))
-          await checkUrl(userId, config.baseUrl);
-        return { config, source: "personal" };
+        const allowPrivate = await canUsePrivate(userId);
+        if (!allowPrivate) await checkUrl(userId, config.baseUrl);
+        return { config, source: "personal", guardPublic: !allowPrivate };
       }
     }
     const view = await imageDefaultView();
     if (!view.ready) return null;
     const config = await imageDefaultConfig();
-    return config ? { config, source: "default" } : null;
+    return config ? { config, source: "default", guardPublic: false } : null;
   }
 
   async function imageViewFor(
@@ -688,14 +825,23 @@ export function createMediaModels(
     ): Promise<EffectiveVision | null> => {
       const config = await rowVisionConfig(row);
       if (!config) return null;
-      if (source === "personal" && !(await canUsePrivate(userId))) {
+      const guardPublic =
+        source === "personal" && !(await canUsePrivate(userId));
+      if (guardPublic) {
         try {
           await assertPublic(config.baseUrl);
         } catch {
           return null;
         }
+        guardedVisionConfigs.add(config);
       }
-      return { kind: "model", config, source, label: config.model };
+      return {
+        kind: "model",
+        config,
+        source,
+        label: config.model,
+        guardPublic,
+      };
     };
     if (mine?.mode === "custom") {
       const chosen = await model(mine, "personal");
@@ -771,6 +917,24 @@ export function createMediaModels(
     return rows[0]?.text ?? null;
   }
 
+  type VisionCallGuard = {
+    guardPublic?: boolean;
+    source?: "personal" | "default";
+    userId?: string;
+  };
+
+  async function shouldGuardVision(
+    config: VisionConfig,
+    guard?: VisionCallGuard,
+  ): Promise<boolean> {
+    if (guard?.guardPublic !== undefined) return guard.guardPublic;
+    if (guard?.source === "personal") {
+      return guard.userId ? !(await canUsePrivate(guard.userId)) : true;
+    }
+    if (guard?.source === "default") return false;
+    return guardedVisionConfigs.has(config);
+  }
+
   /**
    * 一张图的详细描述（含 OCR），按 (文件, 模型) 缓存。同一张图并发请求只调一次。
    * fresh = false（老图）且没有缓存时不调用，返回 null。
@@ -779,17 +943,18 @@ export function createMediaModels(
     fileId: string,
     image: { bytes: Buffer; mimeType: string },
     config: VisionConfig,
-    opts: { fresh: boolean },
+    opts: { fresh: boolean } & VisionCallGuard,
   ): Promise<string | null> {
     const cached = await cachedDescription(fileId, config);
     if (cached) return cached;
     if (!opts.fresh) return null;
+    const guardPublic = await shouldGuardVision(config, opts);
     const key = `${fileId}:${modelKeyOf(config)}`;
     const running = inflight.get(key);
     if (running) return running;
     const job = (async () => {
       const text = await askVisionModel(config, image, DESCRIBE_PROMPT, {
-        fetch: doFetch,
+        fetch: fetchFor("vision", guardPublic),
       });
       const attachmentId = ATTACHMENT_CACHE_ID.exec(fileId)?.[1] ?? null;
       try {
@@ -827,12 +992,14 @@ export function createMediaModels(
   async function describeTransient(
     image: { bytes: Buffer; mimeType: string },
     config: VisionConfig,
+    opts?: VisionCallGuard,
   ): Promise<string> {
+    const guardPublic = await shouldGuardVision(config, opts);
     const key = `${createHash("sha256").update(image.bytes).digest("hex")}:${modelKeyOf(config)}`;
     const hit = transient.get(key);
     if (hit) return hit;
     const job = askVisionModel(config, image, DESCRIBE_PROMPT, {
-      fetch: doFetch,
+      fetch: fetchFor("vision", guardPublic),
     });
     transient.set(key, job);
     job.catch(() => transient.delete(key));
@@ -846,9 +1013,11 @@ export function createMediaModels(
     image: { bytes: Buffer; mimeType: string },
     question: string,
     signal?: AbortSignal,
+    opts?: VisionCallGuard,
   ) {
+    const guardPublic = await shouldGuardVision(config, opts);
     return askVisionModel(config, image, question, {
-      fetch: doFetch,
+      fetch: fetchFor("vision", guardPublic),
       ...(signal ? { signal } : {}),
     });
   }
@@ -909,7 +1078,9 @@ export function createMediaModels(
         apiKey: key,
       };
     }
-    return probeImageModel(config, doFetch);
+    const guardPublic =
+      input.scope === "personal" && !(await canUsePrivate(userId));
+    return probeImageModel(config, fetchFor("probe-image", guardPublic));
   }
 
   const probeVisionInput = z
@@ -940,9 +1111,11 @@ export function createMediaModels(
         ? await decryptSecret(options.encryptionKey, row.api_key)
         : "");
     if (!key) return { ok: false, message: "没有密钥：请先填 API 密钥。" };
+    const guardPublic =
+      input.scope === "personal" && !(await canUsePrivate(userId));
     return probeVisionModel(
       { baseUrl: input.baseUrl, model: input.model, apiKey: key },
-      doFetch,
+      fetchFor("probe-vision", guardPublic),
     );
   }
 
@@ -954,6 +1127,8 @@ export function createMediaModels(
     app.onError((error, c) => {
       if (error instanceof MediaModelsError)
         return c.json({ error: error.message }, 400);
+      if (error instanceof BlockedUrlError)
+        return c.json({ error: `接口地址不能用：${error.message}` }, 400);
       if (error instanceof z.ZodError)
         return c.json({ error: error.issues[0]?.message ?? "参数不对。" }, 400);
       console.error(
@@ -1035,6 +1210,7 @@ export function createMediaModels(
     forgetDescriptions,
     probeImage,
     probeVision,
+    fetchFor,
     routes,
     DESCRIBE_FRESH_MS,
   };
