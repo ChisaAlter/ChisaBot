@@ -25,7 +25,6 @@ import {
   waitFor,
 } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { ThemeProvider } from "@/components/theme-provider";
 import {
   getSingleKeyShortcutsEnabled,
   installSingleKeyShortcutsPreference,
@@ -47,6 +46,7 @@ const activeClients: QueryClient[] = [];
 const realFetch = globalThis.fetch;
 
 type DynamicModules = {
+  ThemeProvider: typeof import("@/components/theme-provider").ThemeProvider;
   Lightbox: typeof import("@/components/rich-previews/lightbox").Lightbox;
   BotChatMenuItems: typeof import("@/components/agents/bot-chat-actions").BotChatMenuItems;
   DropdownMenu: typeof import("@/components/ui/dropdown-menu").DropdownMenu;
@@ -57,26 +57,30 @@ type DynamicModules = {
 let mods: DynamicModules;
 
 beforeAll(async () => {
-  if (typeof window === "undefined") {
-    GlobalRegistrator.register();
+  if (
+    typeof window === "undefined" ||
+    typeof globalThis.getComputedStyle !== "function"
+  ) {
+    GlobalRegistrator.register({ url: "http://localhost/" });
     registeredHere = true;
   }
-  const [lightboxMod, botChatMod, dropdownMod, settingsMod] = await Promise.all(
-    [
+  const [themeMod, lightboxMod, botChatMod, dropdownMod, settingsMod] =
+    await Promise.all([
+      import("@/components/theme-provider"),
       import("@/components/rich-previews/lightbox"),
       import("@/components/agents/bot-chat-actions"),
       import("@/components/ui/dropdown-menu"),
       import("@/routes/_authed/settings/index"),
-    ],
-  );
+    ]);
   mods = {
+    ThemeProvider: themeMod.ThemeProvider,
     Lightbox: lightboxMod.Lightbox,
     BotChatMenuItems: botChatMod.BotChatMenuItems,
     DropdownMenu: dropdownMod.DropdownMenu,
     DropdownMenuContent: dropdownMod.DropdownMenuContent,
     SettingsRoute: settingsMod.Route,
   };
-});
+}, 20_000);
 
 beforeEach(() => {
   resetSingleKeyShortcutsForTest();
@@ -96,13 +100,17 @@ afterEach(() => {
   resetSingleKeyShortcutsForTest();
 });
 
-afterAll(() => {
+afterAll(async () => {
+  await act(async () => {});
+  await new Promise((resolve) => setTimeout(resolve, 0));
   if (registeredHere) {
-    GlobalRegistrator.unregister();
+    await GlobalRegistrator.unregister();
+    registeredHere = false;
   }
 });
 
-function renderWithRouter(element: ReactNode) {
+async function renderWithRouter(element: ReactNode) {
+  const { ThemeProvider } = mods;
   const client = new QueryClient({
     defaultOptions: {
       queries: {
@@ -114,6 +122,10 @@ function renderWithRouter(element: ReactNode) {
       },
     },
   });
+  client.setQueryData(["auth", "current-user"], null);
+  client.setQueryData(["settings", "instructions"], "");
+  client.setQueryData(["vault"], []);
+  client.setQueryData(["push-devices", "list"], []);
   activeClients.push(client);
   const rootRoute = createRootRoute({
     component: () => <Outlet />,
@@ -127,13 +139,18 @@ function renderWithRouter(element: ReactNode) {
     routeTree: rootRoute.addChildren([indexRoute]),
     history: createMemoryHistory({ initialEntries: ["/"] }),
   });
-  return render(
+  await router.load();
+  const result = render(
     <ThemeProvider>
       <QueryClientProvider client={client}>
         <RouterProvider router={router} />
       </QueryClientProvider>
     </ThemeProvider>,
   );
+  await act(async () => {
+    await Promise.resolve();
+  });
+  return result;
 }
 
 describe("isCharacterOnlyCombo", () => {
@@ -241,7 +258,9 @@ describe("useHotkey", () => {
     expect(newTopicCount).toBe(1);
 
     // Still ignored while typing inside an editable input.
-    fireEvent.keyDown(getByLabelText("composer"), { key: "N", shiftKey: true });
+    const composer = getByLabelText("composer");
+    composer.focus();
+    fireEvent.keyDown(composer, { key: "N", shiftKey: true });
     expect(newBotCount).toBe(1);
 
     // Disable single-key shortcuts: Shift+N and Shift+T stop firing immediately.
@@ -344,7 +363,7 @@ describe("BotChatMenuItems shortcut hint", () => {
       newTopic: () => {},
     };
 
-    const { queryByText } = renderWithRouter(
+    const { queryByText } = await renderWithRouter(
       <DropdownMenu open>
         <DropdownMenuContent>
           <BotChatMenuItems agentId="bot-1" chat={chat} />
@@ -373,7 +392,7 @@ describe("Settings 快捷键 section and dialog", () => {
       throw new Error("Settings route component missing");
     }
 
-    const { getByRole, queryByText, getByText } = renderWithRouter(
+    const { getByRole, queryByText, getByText } = await renderWithRouter(
       <SettingsComponent />,
     );
 
