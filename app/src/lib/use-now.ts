@@ -1,71 +1,18 @@
 import { useRef, useState, useSyncExternalStore } from "react";
-import { isPageVisible, subscribePageVisibility } from "@/lib/page-visibility";
+import { createVisibilityClock } from "@/lib/visibility-clock";
 
 /**
  * 卡片上「已用 12 秒」这类每秒走的时间共用一个时钟：整页只有一个 1 秒的 interval，
  * 第一个订阅者来时开、最后一个走时停（以前每张卡片各开一个），标签页隐藏时暂停并在切回前台时立即 tick。
  */
-const listeners = new Set<() => void>();
-let now = Date.now();
-let timer: ReturnType<typeof setInterval> | undefined;
-let unbindVisibility: (() => void) | null = null;
-
-function tick() {
-  now = Date.now();
-  for (const listener of [...listeners]) listener();
-}
-
-function stopTimer() {
-  if (timer !== undefined) {
-    clearInterval(timer);
-    timer = undefined;
-  }
-}
-
-function startTimer() {
-  if (timer !== undefined || listeners.size === 0 || !isPageVisible()) return;
-  now = Date.now();
-  timer = setInterval(() => {
-    if (!isPageVisible()) {
-      stopTimer();
-      return;
-    }
-    tick();
-  }, 1000);
-}
-
-function onVisibilityChange() {
-  if (!isPageVisible()) {
-    stopTimer();
-    return;
-  }
-  if (listeners.size === 0) return;
-  tick();
-  startTimer();
-}
-
-function teardownVisibilityListener() {
-  unbindVisibility?.();
-  unbindVisibility = null;
-}
+const clock = createVisibilityClock({ intervalMs: 1000 });
 
 export function subscribeClock(listener: () => void): () => void {
-  listeners.add(listener);
-  unbindVisibility ??= subscribePageVisibility(onVisibilityChange);
-  if (isPageVisible()) {
-    startTimer();
-  }
-  return () => {
-    listeners.delete(listener);
-    if (listeners.size === 0) {
-      stopTimer();
-      teardownVisibilityListener();
-    }
-  };
+  return clock.subscribe(listener);
 }
 
 export function clockNow(): number {
-  return now;
+  return clock.getSnapshot();
 }
 
 /**
@@ -73,15 +20,12 @@ export function clockNow(): number {
  * 或在假定时器下开的 interval，这里把模块状态还原成刚加载时的样子。
  */
 export function resetClockForTests(): void {
-  stopTimer();
-  teardownVisibilityListener();
-  listeners.clear();
-  now = Date.now();
+  clock.reset();
 }
 
 /** 测试用：当前有几个订阅者、时钟是否在走。 */
 export function clockStatus(): { subscribers: number; running: boolean } {
-  return { subscribers: listeners.size, running: timer !== undefined };
+  return clock.status();
 }
 
 const idle = () => () => {};

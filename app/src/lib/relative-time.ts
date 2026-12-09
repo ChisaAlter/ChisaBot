@@ -1,5 +1,8 @@
 import { useCallback, useSyncExternalStore } from "react";
-import { isPageVisible, subscribePageVisibility } from "@/lib/page-visibility";
+import {
+  createVisibilityClock,
+  type VisibilityClock,
+} from "@/lib/visibility-clock";
 
 const RELATIVE_UNITS = [
   { limit: 60_000, divisor: 1_000, unit: "second" },
@@ -62,76 +65,22 @@ export function relativeTime(
  */
 const DEFAULT_RELATIVE_INTERVAL_MS = 60_000;
 
-type SharedRelativeClock = {
-  intervalMs: number;
-  now: number;
-  listeners: Set<() => void>;
-  timer: ReturnType<typeof setInterval> | undefined;
-};
+const clocks = new Map<number, VisibilityClock>();
 
-const clocks = new Map<number, SharedRelativeClock>();
-let unbindVisibility: (() => void) | null = null;
-
-function tickClock(clock: SharedRelativeClock) {
-  clock.now = Date.now();
-  for (const listener of [...clock.listeners]) listener();
+function normalizeInterval(intervalMs: number): number {
+  return Number.isFinite(intervalMs) && intervalMs > 0
+    ? Math.round(intervalMs)
+    : DEFAULT_RELATIVE_INTERVAL_MS;
 }
 
-function stopClock(clock: SharedRelativeClock) {
-  if (clock.timer !== undefined) {
-    clearInterval(clock.timer);
-    clock.timer = undefined;
-  }
-}
-
-function startClock(clock: SharedRelativeClock) {
-  if (
-    clock.timer !== undefined ||
-    clock.listeners.size === 0 ||
-    !isPageVisible()
-  ) {
-    return;
-  }
-  clock.now = Date.now();
-  clock.timer = setInterval(() => {
-    if (!isPageVisible()) {
-      stopClock(clock);
-      return;
-    }
-    tickClock(clock);
-  }, clock.intervalMs);
-}
-
-function onVisibilityChange() {
-  if (!isPageVisible()) {
-    for (const clock of clocks.values()) stopClock(clock);
-    return;
-  }
-  for (const clock of clocks.values()) {
-    if (clock.listeners.size === 0) continue;
-    tickClock(clock);
-    startClock(clock);
-  }
-}
-
-function teardownVisibilityListener() {
-  unbindVisibility?.();
-  unbindVisibility = null;
-}
-
-function getOrCreateClock(intervalMs: number): SharedRelativeClock {
-  const normalized =
-    Number.isFinite(intervalMs) && intervalMs > 0
-      ? Math.round(intervalMs)
-      : DEFAULT_RELATIVE_INTERVAL_MS;
+function getOrCreateClock(normalized: number): VisibilityClock {
   let clock = clocks.get(normalized);
   if (!clock) {
-    clock = {
+    // 新消息在 60s 周期中途挂载时同步推进过旧时钟，避免长期滞留或回落到「未来时间」。
+    clock = createVisibilityClock({
       intervalMs: normalized,
-      now: Date.now(),
-      listeners: new Set(),
-      timer: undefined,
-    };
+      catchUpAfterMs: 1_000,
+    });
     clocks.set(normalized, clock);
   }
   return clock;
@@ -141,51 +90,33 @@ function subscribeRelativeClock(
   intervalMs: number,
   listener: () => void,
 ): () => void {
-  const clock = getOrCreateClock(intervalMs);
-  const hadListeners = clock.listeners.size > 0;
-  // 新消息在 60s 周期中途挂载时同步推进过旧时钟，避免长期滞留或回落到「未来时间」。
-  if (hadListeners && isPageVisible() && Date.now() - clock.now >= 1_000) {
-    tickClock(clock);
-  }
-  clock.listeners.add(listener);
-  unbindVisibility ??= subscribePageVisibility(onVisibilityChange);
-  if (isPageVisible()) {
-    startClock(clock);
-  }
+  const normalized = normalizeInterval(intervalMs);
+  const clock = getOrCreateClock(normalized);
+  const unsubscribe = clock.subscribe(listener);
   return () => {
-    clock.listeners.delete(listener);
-    if (clock.listeners.size === 0) {
-      stopClock(clock);
-      clocks.delete(clock.intervalMs);
-      if (clocks.size === 0) teardownVisibilityListener();
+    unsubscribe();
+    if (clock.status().subscribers === 0 && clocks.get(normalized) === clock) {
+      clocks.delete(normalized);
     }
   };
 }
 
 function readRelativeClockNow(intervalMs: number): number {
-  const normalized =
-    Number.isFinite(intervalMs) && intervalMs > 0
-      ? Math.round(intervalMs)
-      : DEFAULT_RELATIVE_INTERVAL_MS;
-  return clocks.get(normalized)?.now ?? Date.now();
+  const normalized = normalizeInterval(intervalMs);
+  return clocks.get(normalized)?.getSnapshot() ?? Date.now();
 }
 
 /** 测试用：读取共享相对时间时钟状态。 */
 export function relativeClockStatus(
   intervalMs = DEFAULT_RELATIVE_INTERVAL_MS,
 ): { subscribers: number; running: boolean } {
-  const clock = clocks.get(intervalMs);
-  return {
-    subscribers: clock?.listeners.size ?? 0,
-    running: clock?.timer !== undefined,
-  };
+  return clocks.get(intervalMs)?.status() ?? { subscribers: 0, running: false };
 }
 
 /** 测试用：清空全部共享相对时间时钟。 */
 export function resetRelativeClocksForTests(): void {
-  for (const clock of clocks.values()) stopClock(clock);
+  for (const clock of clocks.values()) clock.reset();
   clocks.clear();
-  teardownVisibilityListener();
 }
 
 /** FIX-09：共享 60s 时钟刷新相对时间（侧栏「1 小时前」不会卡死，且多行共用单定时器并在后台暂停）。 */

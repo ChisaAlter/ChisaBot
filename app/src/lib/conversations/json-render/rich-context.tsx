@@ -13,7 +13,9 @@ import {
 import { useExternalConnection, useTimeout } from "@/hooks";
 import { useKeptVisible } from "@/lib/kept-visible";
 import { useSharedReducedMotion } from "@/lib/motion";
+import { isPageVisible } from "@/lib/page-visibility";
 import { cn } from "@/lib/utils";
+import { createVisibilityClock } from "@/lib/visibility-clock";
 import {
   canTween,
   easeOut,
@@ -200,80 +202,11 @@ export function choiceOptionsOf(
 
 /* ── 共用的时钟：整页一个 setInterval，倒计时 / 时钟 / 相对时间都订阅它，离屏/后台自动暂停 ── */
 
-const listeners = new Set<() => void>();
-let ticker: ReturnType<typeof setInterval> | undefined;
-let visibilityBound = false;
-let nowSecond = Math.floor(Date.now() / 1000);
-
-function isDocumentHidden(): boolean {
-  return typeof document !== "undefined" && document.hidden === true;
-}
-
-function refreshNowAndNotify() {
-  const next = Math.floor(Date.now() / 1000);
-  if (next === nowSecond) return;
-  nowSecond = next;
-  for (const listener of [...listeners]) listener();
-}
-
-function stopTicker() {
-  if (ticker !== undefined) {
-    clearInterval(ticker);
-    ticker = undefined;
-  }
-}
-
-function startTicker() {
-  if (ticker !== undefined || listeners.size === 0 || isDocumentHidden()) {
-    return;
-  }
-  nowSecond = Math.floor(Date.now() / 1000);
-  ticker = setInterval(() => {
-    if (isDocumentHidden()) {
-      stopTicker();
-      return;
-    }
-    refreshNowAndNotify();
-  }, 250);
-}
-
-function onVisibilityChange() {
-  if (isDocumentHidden()) {
-    stopTicker();
-    return;
-  }
-  refreshNowAndNotify();
-  startTicker();
-}
-
-function ensureVisibilityListener() {
-  if (visibilityBound || typeof document === "undefined") return;
-  document.addEventListener("visibilitychange", onVisibilityChange);
-  visibilityBound = true;
-}
-
-function teardownVisibilityListener() {
-  if (!visibilityBound || typeof document === "undefined") return;
-  document.removeEventListener("visibilitychange", onVisibilityChange);
-  visibilityBound = false;
-}
-
-function subscribeActive(listener: () => void) {
-  listeners.add(listener);
-  ensureVisibilityListener();
-  if (!isDocumentHidden()) {
-    const current = Math.floor(Date.now() / 1000);
-    if (current !== nowSecond) nowSecond = current;
-    startTicker();
-  }
-  return () => {
-    listeners.delete(listener);
-    if (listeners.size === 0) {
-      stopTicker();
-      teardownVisibilityListener();
-    }
-  };
-}
+const richClock = createVisibilityClock({
+  intervalMs: 250,
+  readValue: () => Math.floor(Date.now() / 1000),
+  notifyOnlyOnChange: true,
+});
 
 function subscribePaused(_listener: () => void) {
   return () => {};
@@ -291,18 +224,17 @@ export function useNow(granularitySeconds = 1): number {
   );
   if (
     visible &&
-    (!prevVisibleRef.current || listeners.size === 0) &&
-    !isDocumentHidden()
+    (!prevVisibleRef.current || richClock.status().subscribers === 0) &&
+    isPageVisible()
   ) {
-    const fresh = Math.floor(Date.now() / 1000);
-    if (fresh !== nowSecond) nowSecond = fresh;
+    richClock.syncSnapshot();
   }
   prevVisibleRef.current = visible;
   const second = useSyncExternalStore(
-    visible ? subscribeActive : subscribePaused,
+    visible ? richClock.subscribe : subscribePaused,
     () => {
       if (!visible) return frozenBucketRef.current;
-      const bucket = Math.floor(nowSecond / granularitySeconds);
+      const bucket = Math.floor(richClock.getSnapshot() / granularitySeconds);
       frozenBucketRef.current = bucket;
       return bucket;
     },
