@@ -19,8 +19,12 @@ import { DetailPanel } from "@/components/layout/detail-panel";
 import { Button } from "@/components/ui/button";
 import { lazyPart } from "@/components/ui/lazy-part";
 import { ErrorCard } from "@/components/ui/skyglass";
-import { useDocumentSync, useExternalConnection } from "@/hooks";
-import { formatPageTitle } from "@/lib/page-title";
+import { useExternalConnection } from "@/hooks";
+import {
+  clearDynamicPageTitle,
+  formatPageTitle,
+  setDynamicPageTitle,
+} from "@/lib/page-title";
 import {
   isChannelDeleted,
   useIsChannelOrBotDeleted,
@@ -222,15 +226,22 @@ export const ChannelPage = memo(function ChannelPage({
   }, [navigate]);
 
   const channelHeading = channel.data?.name?.trim() || "对话";
+  const liveChannelName = channel.data?.name?.trim();
 
-  useDocumentSync(
-    !entityDeleted && visible && channel.data?.name?.trim()
-      ? formatPageTitle(channel.data.name.trim())
-      : null,
-    (doc, nextTitle) => {
-      if (nextTitle && doc.title !== nextTitle) {
-        doc.title = nextTitle;
-      }
+  useExternalConnection(
+    !entityDeleted && visible && liveChannelName
+      ? `${channelId}\0${liveChannelName}`
+      : false,
+    () => {
+      if (!liveChannelName) return;
+      const channelPath = `/channel/${channelId}`;
+      setDynamicPageTitle({
+        pathname: channelPath,
+        title: formatPageTitle(liveChannelName),
+      });
+      return () => {
+        clearDynamicPageTitle(channelPath);
+      };
     },
   );
 

@@ -8,7 +8,10 @@ import AgentOrb from "@/components/agents/orb/agent-orb";
 import { Composer } from "@/components/channels/composer";
 import { DesktopIllustration } from "@/components/computer/desktop-illustration";
 import { ComputerPlaceholder } from "@/components/computer/placeholder";
-import { MAIN_CONTENT_ID } from "@/components/layout/skip-to-main-link";
+import {
+  MAIN_CONTENT_ID,
+  SkipToMainLink,
+} from "@/components/layout/skip-to-main-link";
 import { SecretInput } from "@/components/settings/settings-primitives";
 import { Button } from "@/components/ui/button";
 import {
@@ -554,19 +557,21 @@ function OnboardingPage() {
     // person still needs — and navigation waits for the fade, so the home screen never pops in
     // over a half-faded wizard.
     // 天空背景 #sky-root 是 fixed z-0；引导页要建立更高层级，否则标题和“继续”会被盖住。
-    <motion.main
-      animate={{ opacity: leaving ? 0 : 1 }}
-      className={`relative z-10 min-h-svh overflow-hidden flex flex-col items-center justify-center w-full outline-none ${leaving ? "pointer-events-none" : ""}`}
-      id={MAIN_CONTENT_ID}
-      initial={false}
-      onAnimationComplete={() => {
-        if (leaving) {
-          navigate({ to: "/" });
-        }
-      }}
-      tabIndex={-1}
-      transition={{ duration: 0.5, ease: "easeInOut" }}
-    >
+    <>
+      <SkipToMainLink />
+      <motion.main
+        animate={{ opacity: leaving ? 0 : 1 }}
+        className={`relative z-10 min-h-svh overflow-hidden flex flex-col items-center justify-center w-full outline-none ${leaving ? "pointer-events-none" : ""}`}
+        id={MAIN_CONTENT_ID}
+        initial={false}
+        onAnimationComplete={() => {
+          if (leaving) {
+            navigate({ to: "/" });
+          }
+        }}
+        tabIndex={-1}
+        transition={{ duration: 0.5, ease: "easeInOut" }}
+      >
       <div className="mx-auto w-full max-w-2xl px-4">
         <MotionConfig transition={{ duration: 0.5, type: "spring", bounce: 0 }}>
           {/* The frame follows each pane's height, so the buttons glide instead of jumping. */}
@@ -644,6 +649,7 @@ function OnboardingPage() {
           </motion.div>
         </MotionConfig>
       </div>
-    </motion.main>
+      </motion.main>
+    </>
   );
 }

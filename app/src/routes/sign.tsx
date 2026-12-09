@@ -5,7 +5,10 @@ import { type CSSProperties, useRef, useState } from "react";
 import AgentOrb from "@/components/agents/orb/agent-orb";
 import { ShapeAvatar } from "@/components/agents/shape-avatar";
 import { ProviderLogo } from "@/components/auth/provider-logo";
-import { MAIN_CONTENT_ID } from "@/components/layout/skip-to-main-link";
+import {
+  MAIN_CONTENT_ID,
+  SkipToMainLink,
+} from "@/components/layout/skip-to-main-link";
 import { Button } from "@/components/ui/button";
 import {
   useDocumentEvent,
@@ -249,6 +252,7 @@ function SignScreen() {
   return (
     // Template F (DESIGN.md §12): no shell, one centred L1 glass card on the sky.
     <MotionConfig reducedMotion="user">
+      <SkipToMainLink />
       <main
         className="flex h-dvh w-full flex-col items-center justify-center p-4 outline-none"
         id={MAIN_CONTENT_ID}

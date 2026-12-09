@@ -1,7 +1,11 @@
 import { useRouterState } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { useDocumentSync } from "@/hooks";
-import { APP_TITLE } from "@/lib/page-title";
+import {
+  APP_TITLE,
+  getDynamicPageTitle,
+  useDynamicPageTitle,
+} from "@/lib/page-title";
 
 type MetaEntry = { title?: string } | undefined;
 
@@ -22,23 +26,31 @@ function resolveMatchTitle(
 }
 
 /**
- * Synchronizes the resolved TanStack Router head title with `document.title`
- * (keeping `index.html`'s static `<title>` as the pre-hydration fallback) and
- * announces client-side route transitions to screen readers via a polite live region.
+ * Synchronizes the resolved TanStack Router head title (or active leaf dynamic title)
+ * with `document.title` and announces route transitions via a polite live region.
  */
 export function RouteAnnouncer() {
-  const { pathname, title } = useRouterState({
+  const { pathname, routeTitle } = useRouterState({
     select: (state) => ({
       pathname: state.location.pathname,
-      title: resolveMatchTitle(
+      routeTitle: resolveMatchTitle(
         state.matches as ReadonlyArray<{ meta?: ReadonlyArray<MetaEntry> }>,
       ),
     }),
   });
+  const dynamicTitle = useDynamicPageTitle(pathname);
+  const title = dynamicTitle ?? routeTitle;
 
-  useDocumentSync(title, (doc, nextTitle) => {
-    if (nextTitle && doc.title !== nextTitle) {
-      doc.title = nextTitle;
+  // Include routeTitle in the sync key so when TanStack Router's <HeadContent /> finishes
+  // mounting a route-level <title>, RouteAnnouncer re-asserts any active dynamic override.
+  useDocumentSync(`${pathname}\0${routeTitle}\0${title}`, (doc) => {
+    const liveDynamic = getDynamicPageTitle();
+    const resolved =
+      liveDynamic && liveDynamic.pathname === pathname
+        ? liveDynamic.title
+        : title;
+    if (resolved && doc.title !== resolved) {
+      doc.title = resolved;
     }
   });
 

@@ -28,10 +28,10 @@ export function SkipToMainLink({
     <a
       className={cn(
         "sr-only",
-        "focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[100]",
+        "focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-toast",
         "focus:inline-flex focus:items-center focus:rounded-full",
         "focus:bg-neutral-900 focus:px-3.5 focus:py-1.5 focus:font-medium focus:text-white focus:text-xs",
-        "focus:shadow-md focus:outline-none focus:ring-2 focus:ring-blue-400/90 focus:ring-offset-2 focus:ring-offset-background",
+        "focus:shadow-md focus:outline-none focus:ring-2 focus:ring-[var(--focus-line)] focus:ring-offset-2 focus:ring-offset-background",
         className,
       )}
       data-testid="skip-to-main-link"

@@ -1,8 +1,10 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { PageShell } from "@/components/layout/page-shell";
 import { ChatHistoryImportWorkbench } from "@/components/settings/chat-history-import-workbench";
+import { pageHead } from "@/lib/page-title";
 
 export const Route = createFileRoute("/_authed/settings/import-history")({
+  head: () => pageHead("导入聊天记录"),
   validateSearch: (search: Record<string, unknown>) => ({
     botId: typeof search.botId === "string" && search.botId.trim()
       ? search.botId.trim()

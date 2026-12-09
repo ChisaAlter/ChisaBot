@@ -2,7 +2,10 @@ import { IconChevronLeft } from "@tabler/icons-react";
 import { Link, type LinkProps, useRouterState } from "@tanstack/react-router";
 import type * as React from "react";
 import { memo, useRef } from "react";
-import { MAIN_CONTENT_ID } from "@/components/layout/skip-to-main-link";
+import {
+  MAIN_CONTENT_ID,
+  SkipToMainLink,
+} from "@/components/layout/skip-to-main-link";
 import { useExternalConnection } from "@/hooks";
 import { cn } from "@/lib/utils";
 
@@ -228,15 +231,18 @@ export function PageShell({
 
   if (asMain) {
     return (
-      <main
-        className="page-scroll min-h-0 flex-1 overflow-y-auto outline-none"
-        data-slot="page-shell"
-        id={MAIN_CONTENT_ID}
-        ref={scrollRef as React.RefObject<HTMLElement | null>}
-        tabIndex={-1}
-      >
-        {content}
-      </main>
+      <>
+        <SkipToMainLink />
+        <main
+          className="page-scroll min-h-0 flex-1 overflow-y-auto outline-none"
+          data-slot="page-shell"
+          id={MAIN_CONTENT_ID}
+          ref={scrollRef as React.RefObject<HTMLElement | null>}
+          tabIndex={-1}
+        >
+          {content}
+        </main>
+      </>
     );
   }
 

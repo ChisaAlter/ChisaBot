@@ -27,15 +27,14 @@ import {
   waitFor,
 } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { RouteAnnouncer } from "@/components/layout/route-announcer";
-import {
-  MAIN_CONTENT_ID,
-  SkipToMainLink,
-} from "@/components/layout/skip-to-main-link";
-import { TaskCenterProvider } from "@/components/task-center/task-center-provider";
-import { ThemeProvider } from "@/components/theme-provider";
 import { authKeys } from "@/lib/auth/keys";
-import { APP_TITLE, formatPageTitle, pageHead } from "@/lib/page-title";
+import {
+  APP_TITLE,
+  formatPageTitle,
+  pageHead,
+  resetDynamicPageTitleForTest,
+  setDynamicPageTitle,
+} from "@/lib/page-title";
 
 type UiModules = {
   GlassShell: typeof import("@/components/layout/glass-shell").GlassShell;
@@ -45,6 +44,10 @@ type UiModules = {
   SidebarShell: typeof import("@/components/layout/sidebar-shell").SidebarShell;
   TooltipProvider: typeof import("@/components/ui/tooltip").TooltipProvider;
   rosterIdForScope: typeof import("@/components/layout/glass-topbar").rosterIdForScope;
+  RouteAnnouncer: typeof import("@/components/layout/route-announcer").RouteAnnouncer;
+  SkipToMainLink: typeof import("@/components/layout/skip-to-main-link").SkipToMainLink;
+  MAIN_CONTENT_ID: string;
+  ThemeProvider: typeof import("@/components/theme-provider").ThemeProvider;
 };
 
 let ui: UiModules;
@@ -52,6 +55,7 @@ let registeredHere = false;
 let realMatchMedia: typeof window.matchMedia | undefined;
 let realInnerWidthDescriptor: PropertyDescriptor | undefined;
 const activeClients: QueryClient[] = [];
+const realFetch = globalThis.fetch;
 
 function installDesktopViewport(width = 1280) {
   Object.defineProperty(window, "innerWidth", {
@@ -109,15 +113,13 @@ function renderWithRouter(
     head: () => pageHead(),
     component: () => (
       <QueryClientProvider client={client}>
-        <ThemeProvider>
+        <ui.ThemeProvider>
           <ui.TooltipProvider>
-            <TaskCenterProvider>
-              <HeadContent />
-              <RouteAnnouncer />
-              <Outlet />
-            </TaskCenterProvider>
+            <HeadContent />
+            <ui.RouteAnnouncer />
+            <Outlet />
           </ui.TooltipProvider>
-        </ThemeProvider>
+        </ui.ThemeProvider>
       </QueryClientProvider>
     ),
   });
@@ -127,13 +129,23 @@ function renderWithRouter(
     head: routes?.homeHead ?? (() => pageHead("对话")),
     component: () => <>{renderChild()}</>,
   });
+  const channelRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/channel/$channelId",
+    head: () => pageHead("对话"),
+    component: () => <>{renderChild()}</>,
+  });
   const settingsRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/settings",
     head: routes?.settingsHead ?? (() => pageHead("通用设置")),
     component: () => <>{renderChild()}</>,
   });
-  const routeTree = rootRoute.addChildren([homeRoute, settingsRoute]);
+  const routeTree = rootRoute.addChildren([
+    homeRoute,
+    channelRoute,
+    settingsRoute,
+  ]);
   const router = createRouter({
     routeTree,
     history: createMemoryHistory({ initialEntries: [initialPath] }),
@@ -143,8 +155,11 @@ function renderWithRouter(
 }
 
 beforeAll(async () => {
-  if (typeof globalThis.document === "undefined") {
-    GlobalRegistrator.register();
+  if (
+    typeof window === "undefined" ||
+    typeof globalThis.getComputedStyle !== "function"
+  ) {
+    GlobalRegistrator.register({ url: "http://localhost/" });
     registeredHere = true;
   }
   realMatchMedia = window.matchMedia?.bind(window);
@@ -161,6 +176,9 @@ beforeAll(async () => {
     sidebarShellMod,
     tooltipMod,
     topBarMod,
+    announcerMod,
+    skipMod,
+    themeMod,
   ] = await Promise.all([
     import("@/components/layout/glass-shell"),
     import("@/components/layout/page-shell"),
@@ -169,6 +187,9 @@ beforeAll(async () => {
     import("@/components/layout/sidebar-shell"),
     import("@/components/ui/tooltip"),
     import("@/components/layout/glass-topbar"),
+    import("@/components/layout/route-announcer"),
+    import("@/components/layout/skip-to-main-link"),
+    import("@/components/theme-provider"),
   ]);
   ui = {
     GlassShell: glassShellMod.GlassShell,
@@ -178,31 +199,60 @@ beforeAll(async () => {
     SidebarShell: sidebarShellMod.SidebarShell,
     TooltipProvider: tooltipMod.TooltipProvider,
     rosterIdForScope: topBarMod.rosterIdForScope,
+    RouteAnnouncer: announcerMod.RouteAnnouncer,
+    SkipToMainLink: skipMod.SkipToMainLink,
+    MAIN_CONTENT_ID: skipMod.MAIN_CONTENT_ID,
+    ThemeProvider: themeMod.ThemeProvider,
   };
 });
 
 beforeEach(() => {
+  resetDynamicPageTitleForTest();
   installDesktopViewport();
   document.documentElement.removeAttribute("data-phone");
   document.documentElement.removeAttribute("data-desktop");
+  globalThis.fetch = (async () =>
+    new Response(
+      JSON.stringify({
+        agents: [],
+        channels: [],
+        nextCursor: null,
+        bots: [],
+        items: [],
+        requests: [],
+        rules: [],
+        teamRules: [],
+        questions: [],
+        preferences: { mainBotId: null },
+      }),
+      {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      },
+    )) as unknown as typeof fetch;
 });
 
 afterEach(() => {
+  resetDynamicPageTitleForTest();
   cleanup();
   while (activeClients.length > 0) {
     activeClients.pop()?.clear();
   }
+  globalThis.fetch = realFetch;
 });
 
-afterAll(() => {
+afterAll(async () => {
   if (realMatchMedia) {
     window.matchMedia = realMatchMedia;
   }
   if (realInnerWidthDescriptor) {
     Object.defineProperty(window, "innerWidth", realInnerWidthDescriptor);
   }
+  resetDynamicPageTitleForTest();
+  await act(async () => {});
   if (registeredHere) {
-    GlobalRegistrator.unregister();
+    await GlobalRegistrator.unregister();
+    registeredHere = false;
   }
 });
 
@@ -221,7 +271,7 @@ describe("page-title helpers", () => {
 describe("RouteAnnouncer & declarative head() titles", () => {
   test("updates document.title on load and announces title changes on client navigation", async () => {
     const { getByTestId, router } = renderWithRouter("/", () => (
-      <main id={MAIN_CONTENT_ID} tabIndex={-1}>
+      <main id={ui.MAIN_CONTENT_ID} tabIndex={-1}>
         <h1>内容</h1>
       </main>
     ));
@@ -243,6 +293,53 @@ describe("RouteAnnouncer & declarative head() titles", () => {
       expect(announcer.textContent).toBe("通用设置 · ChisaBot");
     });
   });
+
+  test("RouteAnnouncer preserves channel dynamic title override without parent overwrite race", async () => {
+    const { getByTestId, router } = renderWithRouter("/channel/ch-1", () => (
+      <main id={ui.MAIN_CONTENT_ID} tabIndex={-1}>
+        <h1>研发助手</h1>
+      </main>
+    ));
+
+    await waitFor(() => {
+      expect(document.title).toBe("对话 · ChisaBot");
+    });
+
+    act(() => {
+      setDynamicPageTitle({
+        pathname: "/channel/ch-1",
+        title: formatPageTitle("研发助手"),
+      });
+    });
+
+    await waitFor(() => {
+      expect(document.title).toBe("研发助手 · ChisaBot");
+      expect(getByTestId("route-announcer").textContent).toBe(
+        "研发助手 · ChisaBot",
+      );
+    });
+
+    await act(async () => {
+      await router.navigate({ to: "/settings" });
+    });
+    await waitFor(() => {
+      expect(document.title).toBe("通用设置 · ChisaBot");
+    });
+
+    // Returning to /channel/ch-1 retains dynamic title instead of reverting to generic 对话 · ChisaBot
+    await act(async () => {
+      await router.navigate({
+        to: "/channel/$channelId",
+        params: { channelId: "ch-1" },
+      });
+    });
+    await waitFor(() => {
+      expect(document.title).toBe("研发助手 · ChisaBot");
+      expect(getByTestId("route-announcer").textContent).toBe(
+        "研发助手 · ChisaBot",
+      );
+    });
+  });
 });
 
 describe("SkipToMainLink & GlassShell landmark", () => {
@@ -260,9 +357,12 @@ describe("SkipToMainLink & GlassShell landmark", () => {
     const monolith = getByTestId("workspace-monolith");
     const skipLink = getByTestId("skip-to-main-link");
     expect(skipLink.textContent).toBe("跳至主内容");
-    expect(skipLink.getAttribute("href")).toBe(`#${MAIN_CONTENT_ID}`);
+    expect(skipLink.getAttribute("href")).toBe(`#${ui.MAIN_CONTENT_ID}`);
     expect(skipLink.className).toContain("sr-only");
     expect(skipLink.className).toContain("focus:not-sr-only");
+    expect(skipLink.className).toContain("focus:z-toast");
+    expect(skipLink.className).toContain("focus:ring-[var(--focus-line)]");
+    expect(skipLink.className).not.toContain("z-[100]");
 
     // Must be the very first focusable element inside the workspace monolith.
     const firstFocusable = monolith.querySelector(
@@ -272,7 +372,7 @@ describe("SkipToMainLink & GlassShell landmark", () => {
 
     const main = monolith.querySelector("main");
     expect(main).toBeTruthy();
-    expect(main?.id).toBe(MAIN_CONTENT_ID);
+    expect(main?.id).toBe(ui.MAIN_CONTENT_ID);
     expect(main?.getAttribute("tabindex")).toBe("-1");
 
     fireEvent.click(skipLink);
@@ -282,7 +382,7 @@ describe("SkipToMainLink & GlassShell landmark", () => {
   test("standalone SkipToMainLink moves focus to custom targetId", () => {
     const { getByTestId } = render(
       <div>
-        <SkipToMainLink targetId="custom-main" />
+        <ui.SkipToMainLink targetId="custom-main" />
         <main id="custom-main" tabIndex={-1}>
           主区
         </main>
@@ -297,7 +397,7 @@ describe("SkipToMainLink & GlassShell landmark", () => {
 });
 
 describe("PageShell asMain prop", () => {
-  test("renders <main id='main-content' tabIndex={-1}> when asMain is true and <div> by default", async () => {
+  test("renders SkipToMainLink and <main id='main-content' tabIndex={-1}> when asMain is true and <div> by default", async () => {
     const first = renderWithRouter("/settings", () => (
       <ui.PageShell asMain title="登录授权">
         <p>表单</p>
@@ -305,8 +405,12 @@ describe("PageShell asMain prop", () => {
     ));
     await waitFor(() => {
       const shell = first.container.querySelector('[data-slot="page-shell"]');
+      const skip = first.container.querySelector(
+        '[data-testid="skip-to-main-link"]',
+      );
+      expect(skip).toBeTruthy();
       expect(shell?.tagName).toBe("MAIN");
-      expect(shell?.id).toBe(MAIN_CONTENT_ID);
+      expect(shell?.id).toBe(ui.MAIN_CONTENT_ID);
       expect(shell?.getAttribute("tabindex")).toBe("-1");
     });
     first.unmount();
