@@ -47,7 +47,7 @@ export const Route = createFileRoute("/_authed/admin/computers")({
   component: ComputersPage,
 });
 
-export function ComputersPage() {
+function ComputersPage() {
   /** Bot id currently running a stop/reset request. */
   const [busy, setBusy] = useState<string | null>(null);
   /** Reset deletes the browser profile, so it requires confirmation. */

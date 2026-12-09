@@ -702,12 +702,224 @@ function checkPureKernelZeroIo(): void {
   }
 }
 
+function hasExportModifier(node: ts.HasModifiers): boolean {
+  const mods = ts.canHaveModifiers(node) ? ts.getModifiers(node) : undefined;
+  return Boolean(mods?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword));
+}
+
+function getPropertyNameText(name: ts.PropertyName): string | null {
+  if (ts.isIdentifier(name) || ts.isStringLiteralLike(name)) return name.text;
+  return null;
+}
+
+function findExportedLocalIdentifiers(sf: ts.SourceFile): Map<string, number> {
+  const exported = new Map<string, number>();
+  for (const stmt of sf.statements) {
+    if (
+      (ts.isFunctionDeclaration(stmt) ||
+        ts.isClassDeclaration(stmt) ||
+        ts.isEnumDeclaration(stmt)) &&
+      stmt.name &&
+      hasExportModifier(stmt)
+    ) {
+      exported.set(stmt.name.text, lineOf(sf, stmt));
+    } else if (ts.isVariableStatement(stmt) && hasExportModifier(stmt)) {
+      const names = new Set<string>();
+      for (const decl of stmt.declarationList.declarations) {
+        collectBindingNames(decl.name, names);
+      }
+      const line = lineOf(sf, stmt);
+      for (const name of names) exported.set(name, line);
+    } else if (
+      ts.isExportDeclaration(stmt) &&
+      !stmt.isTypeOnly &&
+      !stmt.moduleSpecifier &&
+      stmt.exportClause &&
+      ts.isNamedExports(stmt.exportClause)
+    ) {
+      for (const spec of stmt.exportClause.elements) {
+        if (spec.isTypeOnly) continue;
+        const localName = spec.propertyName?.text ?? spec.name.text;
+        exported.set(localName, lineOf(sf, spec));
+      }
+    } else if (
+      ts.isExportAssignment(stmt) &&
+      !stmt.isExportEquals &&
+      ts.isIdentifier(stmt.expression)
+    ) {
+      exported.set(stmt.expression.text, lineOf(sf, stmt));
+    }
+  }
+  return exported;
+}
+
+function isRouteDefinitionFile(sf: ts.SourceFile): boolean {
+  let found = false;
+  const visit = (node: ts.Node) => {
+    if (found) return;
+    if (ts.isCallExpression(node)) {
+      const callee = node.expression;
+      const calleeName = ts.isIdentifier(callee)
+        ? callee.text
+        : ts.isPropertyAccessExpression(callee)
+          ? callee.name.text
+          : null;
+      if (
+        calleeName === "createFileRoute" ||
+        calleeName === "createRootRoute" ||
+        calleeName === "createRootRouteWithContext"
+      ) {
+        found = true;
+        return;
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  return found;
+}
+
+function resolveAppImportTarget(ref: ImportRef): string | null {
+  if (ref.resolved) return ref.resolved;
+  const spec = toPosix(ref.specifier);
+  if (spec.startsWith("@/")) return `app/src/${spec.slice(2)}`;
+  if (spec.startsWith("app/src/")) return spec;
+  return null;
+}
+
+function matchesRouteModulePath(
+  target: string,
+  routeModulesNoExt: ReadonlySet<string>,
+  nonRouteFilesNoExt: ReadonlySet<string>,
+): boolean {
+  const clean = target.replace(/\.(tsx?|mts|cts)$/, "");
+  if (clean !== "app/src/routes" && !clean.startsWith("app/src/routes/")) {
+    return false;
+  }
+  if (routeModulesNoExt.has(clean) || routeModulesNoExt.has(`${clean}/index`)) {
+    return true;
+  }
+  if (
+    nonRouteFilesNoExt.has(clean) ||
+    nonRouteFilesNoExt.has(`${clean}/index`)
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function checkRouteCodeSplittingGuards(): void {
+  const routesDir = path.join(ROOT, "app", "src", "routes");
+  const routeFiles = collectFiles(routesDir, (n) =>
+    SOURCE_EXTS.has(path.extname(n)),
+  );
+  const routeModulesNoExt = new Set<string>();
+  const nonRouteFilesNoExt = new Set<string>();
+
+  for (const file of routeFiles) {
+    const rel = relPath(file);
+    const noExt = rel.replace(/\.(tsx?|mts|cts)$/, "");
+    const { sf } = parseSource(file);
+    if (isRouteDefinitionFile(sf)) {
+      routeModulesNoExt.add(noExt);
+    } else {
+      nonRouteFilesNoExt.add(noExt);
+    }
+
+    const base = path.basename(file);
+    if (base.startsWith("__root.")) continue;
+
+    const exportedLocals = findExportedLocalIdentifiers(sf);
+    if (exportedLocals.size === 0) continue;
+
+    const visit = (node: ts.Node) => {
+      if (
+        ts.isCallExpression(node) &&
+        ts.isCallExpression(node.expression) &&
+        node.arguments.length >= 1
+      ) {
+        const outerCallee = node.expression.expression;
+        const isCreateFileRoute =
+          (ts.isIdentifier(outerCallee) &&
+            outerCallee.text === "createFileRoute") ||
+          (ts.isPropertyAccessExpression(outerCallee) &&
+            outerCallee.name.text === "createFileRoute");
+        if (isCreateFileRoute) {
+          const routeIdArg = node.expression.arguments[0];
+          const routeId =
+            routeIdArg && ts.isStringLiteralLike(routeIdArg)
+              ? routeIdArg.text
+              : null;
+          if (routeId === "/" || routeId?.startsWith("/__root")) return;
+
+          const optionsArg = node.arguments[0];
+          if (optionsArg && ts.isObjectLiteralExpression(optionsArg)) {
+            for (const prop of optionsArg.properties) {
+              let componentIdent: string | null = null;
+              if (
+                ts.isPropertyAssignment(prop) &&
+                getPropertyNameText(prop.name) === "component" &&
+                ts.isIdentifier(prop.initializer)
+              ) {
+                componentIdent = prop.initializer.text;
+              } else if (
+                ts.isShorthandPropertyAssignment(prop) &&
+                prop.name.text === "component"
+              ) {
+                componentIdent = prop.name.text;
+              }
+              if (componentIdent) {
+                const exportLine = exportedLocals.get(componentIdent);
+                if (exportLine !== undefined) {
+                  addViolation(
+                    "Rule 7 (route-code-splitting)",
+                    rel,
+                    `Route component "${componentIdent}" must not be exported (blocks TanStack Router autoCodeSplitting); remove the export keyword or move shared UI to app/src/components/`,
+                    exportLine,
+                  );
+                }
+              }
+            }
+          }
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(sf);
+  }
+
+  const appSrcDir = path.join(ROOT, "app", "src");
+  for (const file of collectFiles(appSrcDir, (n) =>
+    SOURCE_EXTS.has(path.extname(n)),
+  )) {
+    const rel = relPath(file);
+    if (rel === "app/src/routeTree.gen.ts") continue;
+    const { sf } = parseSource(file);
+    for (const ref of extractImports(file, sf)) {
+      if (ref.isTypeOnly) continue;
+      const target = resolveAppImportTarget(ref);
+      if (
+        target &&
+        matchesRouteModulePath(target, routeModulesNoExt, nonRouteFilesNoExt)
+      ) {
+        addViolation(
+          "Rule 7 (route-code-splitting)",
+          rel,
+          `Non-type runtime import from route module "${ref.specifier}" is forbidden outside app/src/routeTree.gen.ts and app/tests/**; extract shared code to app/src/components/ or app/src/lib/`,
+          ref.line,
+        );
+      }
+    }
+  }
+}
+
 checkCrossBoundaryImports();
 checkDomainRedLines();
 checkNoSourceScanningTests();
 checkDocsLinks();
 checkNoRuntimeCapabilityDuckTyping();
 checkPureKernelZeroIo();
+checkRouteCodeSplittingGuards();
 
 if (violations.length > 0) {
   console.error(
@@ -720,4 +932,4 @@ if (violations.length > 0) {
   }
   process.exit(1);
 }
-console.log("OK: AST architecture guard passed (all 6 rules clean).");
+console.log("OK: AST architecture guard passed (all 7 rules clean).");
