@@ -15,7 +15,8 @@ export const SINGLE_KEY_SHORTCUTS_STORAGE_KEY = "chisabot.single-key-shortcuts";
 
 let singleKeyShortcutsState: boolean | null = null;
 const listeners = new Set<() => void>();
-let storageListenerInstalled = false;
+// 以 document（退化时以 window）区分宿主窗口生命周期，防止单进程测试重建 Happy DOM 后旧 listener 失效。
+const storageListenerTargets = new WeakSet<object>();
 
 function parseStoredFlag(raw: string | null): boolean {
   if (raw === null) return true;
@@ -33,8 +34,10 @@ function readSingleKeyShortcutsEnabled(): boolean {
 }
 
 function ensureStorageListener(): void {
-  if (typeof window === "undefined" || storageListenerInstalled) return;
-  storageListenerInstalled = true;
+  if (typeof window === "undefined") return;
+  const target: object = window.document ?? window;
+  if (storageListenerTargets.has(target)) return;
+  storageListenerTargets.add(target);
   window.addEventListener("storage", (event) => {
     if (event.storageArea && event.storageArea !== window.localStorage) {
       return;

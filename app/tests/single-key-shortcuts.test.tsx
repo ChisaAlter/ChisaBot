@@ -37,9 +37,15 @@ import {
   HOTKEYS,
   isCharacterOnlyCombo,
   LIGHTBOX_HOTKEYS,
+  resetHotkeyOverridesForTest,
   SHELL_HOTKEYS,
 } from "@/lib/hotkeys/hotkeys";
-import { useHotkey } from "@/lib/hotkeys/use-hotkey";
+import {
+  setShortcutsDialogOpen,
+  shouldOpenCheatsheetOnQuestionMark,
+  useHotkey,
+  useShortcutsDialogOpen,
+} from "@/lib/hotkeys/use-hotkey";
 
 let registeredHere = false;
 const activeClients: QueryClient[] = [];
@@ -51,6 +57,7 @@ type DynamicModules = {
   BotChatMenuItems: typeof import("@/components/agents/bot-chat-actions").BotChatMenuItems;
   DropdownMenu: typeof import("@/components/ui/dropdown-menu").DropdownMenu;
   DropdownMenuContent: typeof import("@/components/ui/dropdown-menu").DropdownMenuContent;
+  ShortcutsDialog: typeof import("@/components/settings/shortcuts-dialog").ShortcutsDialog;
   SettingsRoute: typeof import("@/routes/_authed/settings/index").Route;
 };
 
@@ -64,26 +71,36 @@ beforeAll(async () => {
     GlobalRegistrator.register({ url: "http://localhost/" });
     registeredHere = true;
   }
-  const [themeMod, lightboxMod, botChatMod, dropdownMod, settingsMod] =
-    await Promise.all([
-      import("@/components/theme-provider"),
-      import("@/components/rich-previews/lightbox"),
-      import("@/components/agents/bot-chat-actions"),
-      import("@/components/ui/dropdown-menu"),
-      import("@/routes/_authed/settings/index"),
-    ]);
+  const [
+    themeMod,
+    lightboxMod,
+    botChatMod,
+    dropdownMod,
+    shortcutsDialogMod,
+    settingsMod,
+  ] = await Promise.all([
+    import("@/components/theme-provider"),
+    import("@/components/rich-previews/lightbox"),
+    import("@/components/agents/bot-chat-actions"),
+    import("@/components/ui/dropdown-menu"),
+    import("@/components/settings/shortcuts-dialog"),
+    import("@/routes/_authed/settings/index"),
+  ]);
   mods = {
     ThemeProvider: themeMod.ThemeProvider,
     Lightbox: lightboxMod.Lightbox,
     BotChatMenuItems: botChatMod.BotChatMenuItems,
     DropdownMenu: dropdownMod.DropdownMenu,
     DropdownMenuContent: dropdownMod.DropdownMenuContent,
+    ShortcutsDialog: shortcutsDialogMod.ShortcutsDialog,
     SettingsRoute: settingsMod.Route,
   };
 }, 20_000);
 
 beforeEach(() => {
   resetSingleKeyShortcutsForTest();
+  resetHotkeyOverridesForTest();
+  setShortcutsDialogOpen(false);
   globalThis.fetch = (async () =>
     new Response(JSON.stringify({}), {
       status: 200,
@@ -97,6 +114,8 @@ afterEach(() => {
     client.clear();
   }
   globalThis.fetch = realFetch;
+  setShortcutsDialogOpen(false);
+  resetHotkeyOverridesForTest();
   resetSingleKeyShortcutsForTest();
 });
 
@@ -170,11 +189,13 @@ describe("isCharacterOnlyCombo", () => {
       false,
     );
     expect(isCharacterOnlyCombo({ key: " ", alt: true })).toBe(false);
+    expect(isCharacterOnlyCombo({ key: "escape" })).toBe(false);
+    expect(isCharacterOnlyCombo({ key: "escape", shift: true })).toBe(false);
   });
 
-  test("registry contains 10 total shortcuts with 5 character-only entries", () => {
+  test("registry contains 15 total shortcuts with 5 character-only entries", () => {
     const all = [...HOTKEYS, ...SHELL_HOTKEYS, ...LIGHTBOX_HOTKEYS];
-    expect(all.length).toBe(10);
+    expect(all.length).toBe(15);
     expect(all.filter((h) => isCharacterOnlyCombo(h.combo)).length).toBe(5);
   });
 });
@@ -275,6 +296,14 @@ describe("useHotkey", () => {
     // Modifier-backed shortcut still works when single-key shortcuts are off.
     fireEvent.keyDown(window, { key: "P", shiftKey: true, ...modInit });
     expect(privacyMaskCount).toBe(1);
+
+    // Bare '?' cheatsheet trigger also honors single-key shortcuts setting.
+    const qEvent = new KeyboardEvent("keydown", { key: "?" });
+    expect(shouldOpenCheatsheetOnQuestionMark(qEvent)).toBe(false);
+    act(() => {
+      setSingleKeyShortcutsEnabled(true);
+    });
+    expect(shouldOpenCheatsheetOnQuestionMark(qEvent)).toBe(true);
   });
 });
 
@@ -387,13 +416,25 @@ describe("BotChatMenuItems shortcut hint", () => {
 
 describe("Settings 快捷键 section and dialog", () => {
   test("renders toggle switch, removes read-only copy, and reflects disabled state in dialog", async () => {
-    const SettingsComponent = mods.SettingsRoute.options.component;
-    if (!SettingsComponent) {
+    const rawComponent = mods.SettingsRoute.options.component;
+    if (!rawComponent) {
       throw new Error("Settings route component missing");
+    }
+    const SettingsPage = rawComponent;
+    const { ShortcutsDialog } = mods;
+
+    function SettingsWithGlobalDialog() {
+      const open = useShortcutsDialogOpen();
+      return (
+        <>
+          <SettingsPage />
+          <ShortcutsDialog onOpenChange={setShortcutsDialogOpen} open={open} />
+        </>
+      );
     }
 
     const { getByRole, queryByText, getByText } = await renderWithRouter(
-      <SettingsComponent />,
+      <SettingsWithGlobalDialog />,
     );
 
     await waitFor(() => {
@@ -406,7 +447,7 @@ describe("Settings 快捷键 section and dialog", () => {
     expect(toggle.getAttribute("aria-checked")).toBe("true");
     expect(queryByText(/不可修改/)).toBeNull();
     expect(
-      getByText("共 10 个，其中 5 个单字符快捷键已开启。"),
+      getByText("共 15 个，其中 5 个单字符快捷键已开启，支持自定义修改。"),
     ).not.toBeNull();
 
     // Toggle off
@@ -414,7 +455,7 @@ describe("Settings 快捷键 section and dialog", () => {
     expect(toggle.getAttribute("aria-checked")).toBe("false");
     expect(getSingleKeyShortcutsEnabled()).toBe(false);
     expect(
-      getByText("共 10 个，其中 5 个单字符快捷键已关闭。"),
+      getByText("共 15 个，其中 5 个单字符快捷键已关闭，支持自定义修改。"),
     ).not.toBeNull();
 
     // Open keyboard shortcuts dialog
@@ -432,12 +473,14 @@ describe("Settings 快捷键 section and dialog", () => {
     expect(getByText("查看大图：缩小")).not.toBeNull();
     expect(getByText("查看大图：还原缩放")).not.toBeNull();
 
-    // Character-only shortcuts show disabled state while modifier-backed ones stay active
+    // Character-only shortcuts show disabled state while modifier-backed & Esc ones stay active
     const disabledRows = document.querySelectorAll(
       '[data-hotkey-disabled="true"]',
     );
     expect(disabledRows.length).toBe(5);
     const searchRow = document.querySelector('[data-hotkey-id="search"]');
     expect(searchRow?.getAttribute("data-hotkey-disabled")).toBeNull();
+    const stopRow = document.querySelector('[data-hotkey-id="stop-generation"]');
+    expect(stopRow?.getAttribute("data-hotkey-disabled")).toBeNull();
   });
 });
