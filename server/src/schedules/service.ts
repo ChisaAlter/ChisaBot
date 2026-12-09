@@ -33,6 +33,11 @@ import {
   type ScheduleView,
   tzLabel,
 } from "../../../shared/schedules";
+import { resolveTurnContext, type TurnContext } from "../../../shared/turn-context";
+import {
+  defaultTurnRetryClaimLedger,
+  evaluateReplyGate,
+} from "../agents/reply-gate";
 import type { AuditInitiator } from "../audit";
 import type { AppVariables } from "../auth/guards";
 import {
@@ -100,6 +105,7 @@ export type TurnRunner = (input: {
   replyText: string;
   /** M1：这一轮失败的工具结果（运行器能给就给）。失败只按这个和运行器异常判，不扫正文。 */
   toolErrors?: string[];
+  silent?: boolean;
 }>;
 
 const FLOOR_MS = 15 * 60_000;
@@ -436,7 +442,13 @@ export type ScheduleDeps = {
   pushToIm?: (
     threadId: string,
     text: string,
-    options?: { deliveryId: string; connectionId?: string },
+    options?: {
+      deliveryId: string;
+      connectionId?: string;
+      ownerUserId?: string;
+      agentId?: string;
+      turnContext?: TurnContext;
+    },
   ) =>
     | Promise<{ status?: string; windowExpired?: boolean } | undefined>
     | Promise<void>;
@@ -766,7 +778,13 @@ async function pushScheduleResultToIm(
   pushToIm: NonNullable<ScheduleDeps["pushToIm"]>,
   threadId: string,
   text: string,
-  options: { deliveryId: string; connectionId?: string },
+  options: {
+    deliveryId: string;
+    connectionId?: string;
+    ownerUserId?: string;
+    agentId?: string;
+    turnContext?: TurnContext;
+  },
 ): Promise<{ text: string; runnerError: string | null }> {
   try {
     const outcome = await pushToIm(threadId, text, options);
@@ -1898,6 +1916,23 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
         return;
       }
       const im = Boolean(row.im_connection_id);
+      const scheduleTurnContext = resolveTurnContext({
+        surface: im ? "im" : "web",
+        trigger: "schedule",
+        conversationId: threadId,
+        threadId,
+        isOwnerPrivate: true,
+        forwardedProps: {
+          chisabotSchedule: {
+            id: row.id,
+            runId,
+            ...(options.manual ? { manual: true } : {}),
+          },
+          ...(im && row.im_connection_id
+            ? { chisabotIm: { connectionId: row.im_connection_id } }
+            : {}),
+        },
+      });
       const runTurn = im ? (deps.runImTurn ?? deps.runTurn) : deps.runTurn;
       const initiator: AuditInitiator = im
         ? { kind: "routine", id: `im:${row.im_connection_id}` }
@@ -1983,6 +2018,9 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
                     runId,
                     phase: "condition_probe",
                   },
+                  ...(im && row.im_connection_id
+                    ? { chisabotIm: { connectionId: row.im_connection_id } }
+                    : {}),
                   readOnly: true,
                 },
               });
@@ -2148,17 +2186,55 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
                     initiator,
                     userMessage: message,
                     forwardedProps: {
-                      chisabotSchedule: { id: row.id, runId },
+                      chisabotSchedule: {
+                        id: row.id,
+                        runId,
+                        ...(options.manual ? { manual: true } : {}),
+                      },
+                      ...(im && row.im_connection_id
+                        ? { chisabotIm: { connectionId: row.im_connection_id } }
+                        : {}),
                     },
                   });
-            let text = result.replyText?.trim() || "（机器人这次没有文字回复）";
+            const rawText = result.replyText?.trim() ?? "";
+            const hasToolErr = Boolean(
+              result.toolErrors?.some((entry) => entry.trim().length > 0),
+            );
+            const resultSilent =
+              "silent" in result && result.silent === true;
+            const gateDecision = resultSilent
+              ? hasToolErr
+                ? ({
+                    kind: "failed",
+                    reason: "巡检未完成：本次有工具执行失败。",
+                  } as const)
+                : options.manual
+                  ? ({ kind: "publish", text: "" } as const)
+                  : ({ kind: "silent", reason: "schedule_silent" } as const)
+              : evaluateReplyGate(
+                  {
+                    turnId: `schedule:${runId}`,
+                    context: scheduleTurnContext,
+                    candidateText: rawText,
+                    userText: row.instruction,
+                    executedToolCount: 0,
+                    hasToolsAvailable: false,
+                    hasToolErrors: hasToolErr,
+                    manual: options.manual === true,
+                  },
+                  defaultTurnRetryClaimLedger,
+                );
+            let text =
+              gateDecision.kind === "publish"
+                ? gateDecision.text.trim() || "（机器人这次没有文字回复）"
+                : rawText || "（机器人这次没有文字回复）";
             const replyStatus = classifyScheduleReply(text, {
               toolErrors: result.toolErrors,
             });
             // 静默只适用于成功巡检：工具失败后模型仍可能返回静默标记，不能据此删记录并报成功。
             const silent =
               !options.manual &&
-              isSilentScheduleReply(text) &&
+              (gateDecision.kind === "silent" || isSilentScheduleReply(text)) &&
               replyStatus === "ok";
             if (silent) {
               text = "巡检完成：暂无需要打扰用户的事项";
@@ -2172,7 +2248,7 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
               ).catch(() => {});
             } else if (
               replyStatus === "failed" &&
-              isSilentScheduleReply(text)
+              (gateDecision.kind === "failed" || isSilentScheduleReply(text))
             ) {
               text = "巡检未完成：本次有工具执行失败。";
             }
@@ -2185,6 +2261,9 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
                 {
                   deliveryId: `schedule:${runId}`,
                   connectionId: row.im_connection_id ?? undefined,
+                  ownerUserId: row.owner_user_id,
+                  agentId: row.agent_id,
+                  turnContext: scheduleTurnContext,
                 },
               );
               text = pushed.text;
@@ -2411,13 +2490,14 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
         id: string;
         schedule_id: string;
         owner_user_id: string;
+        agent_id: string;
         thread_id: string;
         run_id: string;
         manual: boolean;
         im_connection_id: string | null;
       }[]
     >(`
-      SELECT r.id,r.schedule_id,r.owner_user_id,d.thread_id,d.run_id,r.manual,s.im_connection_id FROM chisabot_schedule_runs r
+      SELECT r.id,r.schedule_id,r.owner_user_id,s.agent_id,d.thread_id,d.run_id,r.manual,s.im_connection_id FROM chisabot_schedule_runs r
       JOIN chisabot_schedules s ON s.id=r.schedule_id
       JOIN LATERAL (SELECT thread_id,run_id FROM chisabot_dsh_runs d WHERE d.owner_user_id=r.owner_user_id
         AND d.input->'forwardedProps'->'chisabotSchedule'->>'runId'=r.id ORDER BY created_at DESC LIMIT 1) d ON true
@@ -2431,8 +2511,33 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
         run.run_id,
       );
       if (state?.status === "finished") {
-        let text = state.replyText || "（这次没有文字回复）";
-        const silent = !run.manual && isSilentScheduleReply(text);
+        const reconcileContext = resolveTurnContext({
+          surface: run.im_connection_id ? "im" : "web",
+          trigger: "schedule",
+          conversationId: run.thread_id,
+          threadId: run.thread_id,
+          isOwnerPrivate: true,
+        });
+        const rawReconciled = state.replyText?.trim() ?? "";
+        const gateDecision = evaluateReplyGate(
+          {
+            turnId: `schedule:${run.id}`,
+            context: reconcileContext,
+            candidateText: rawReconciled,
+            userText: "",
+            executedToolCount: 0,
+            hasToolsAvailable: false,
+            manual: run.manual,
+          },
+          defaultTurnRetryClaimLedger,
+        );
+        let text =
+          gateDecision.kind === "publish"
+            ? gateDecision.text.trim() || "（这次没有文字回复）"
+            : rawReconciled || "（这次没有文字回复）";
+        const silent =
+          !run.manual &&
+          (gateDecision.kind === "silent" || isSilentScheduleReply(text));
         let error: string | null = null;
         if (!silent && run.im_connection_id && deps.pushToIm) {
           const pushed = await pushScheduleResultToIm(
@@ -2442,6 +2547,9 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
             {
               deliveryId: `schedule:${run.id}`,
               connectionId: run.im_connection_id,
+              ownerUserId: run.owner_user_id,
+              agentId: run.agent_id,
+              turnContext: reconcileContext,
             },
           );
           text = pushed.text;

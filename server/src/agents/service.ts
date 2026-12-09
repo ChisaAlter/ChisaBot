@@ -7,6 +7,10 @@
  * the parser and the audit row lives here once.
  */
 import {
+  type BotPersonaConfig,
+  botPersonaSchema,
+} from "../../../shared/bot-persona";
+import {
   type AuditEventType,
   type AuditStore,
   recordAuditEvent,
@@ -31,6 +35,7 @@ type AgentInputObject = {
   visibility?: unknown;
   endpoint?: unknown;
   auth?: unknown;
+  persona?: unknown;
 };
 
 /**
@@ -119,9 +124,33 @@ export function parseAgentInput(
     }
   }
 
+  let persona: BotPersonaConfig | null | undefined;
+  if (input.persona === null) {
+    persona = null;
+  } else if (input.persona !== undefined) {
+    const parsedPersona = botPersonaSchema.safeParse(input.persona);
+    if (!parsedPersona.success) {
+      return {
+        ok: false,
+        error:
+          parsedPersona.error.issues[0]?.message ??
+          "Invalid bot persona configuration.",
+      };
+    }
+    persona = parsedPersona.data;
+  }
+
   return {
     ok: true,
-    value: { name, title, roleDescription, visibility, endpoint, auth },
+    value: {
+      name,
+      title,
+      roleDescription,
+      visibility,
+      endpoint,
+      auth,
+      ...(persona !== undefined ? { persona } : {}),
+    },
   };
 }
 
@@ -362,6 +391,7 @@ export function createCoworkerService(deps: CoworkerServiceDeps) {
         visibility: parsed.value.visibility,
         ...(parsed.value.endpoint ? { endpoint: parsed.value.endpoint } : {}),
         ...(parsed.value.auth ? { keyReplaced: true } : {}),
+        ...(parsed.value.persona !== undefined ? { personaUpdated: true } : {}),
         ...(options.audit ?? {}),
       });
       return { ok: true, agent };

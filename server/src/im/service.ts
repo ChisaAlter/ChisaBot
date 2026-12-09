@@ -19,6 +19,12 @@ import {
   isBlockedAddress,
   isBlockedAddressAllowPrivate,
 } from "../../../shared/net/ssrf";
+import { resolveTurnContext, type TurnContext } from "../../../shared/turn-context";
+import {
+  defaultTurnRetryClaimLedger,
+  evaluateReplyGate,
+  parseSilentControlToken,
+} from "../agents/reply-gate";
 import { gatewayClientIp } from "../auth/gateway-identity";
 import type { AppVariables } from "../auth/guards";
 import { upgradeWebSocket } from "../channels/socket";
@@ -137,6 +143,133 @@ function canUseConnection(row: Row, userId: string): boolean {
   );
 }
 
+export class ImOutboundSourceError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ImOutboundSourceError";
+  }
+}
+
+/** 将所有 IM 适配器入站消息统一归约为 `TurnContext(surface: "im")`。 */
+export function resolveImInboundTurnContext(input: {
+  connectionId: string;
+  platform: ImPlatform;
+  inbound: Pick<ImInbound, "chatType" | "chatId" | "mentioned">;
+  threadId?: string;
+  isOwnerPrivate: boolean;
+}): TurnContext {
+  const isGroup = input.inbound.chatType === "group";
+  const isSummoned = isGroup ? Boolean(input.inbound.mentioned) : undefined;
+  return resolveTurnContext({
+    surface: "im",
+    audience: isGroup ? "group" : "direct",
+    trigger: "message",
+    conversationId: input.threadId ?? `${input.platform}:${input.inbound.chatId}`,
+    threadId: input.threadId,
+    imPlatform: input.platform,
+    chatType: input.inbound.chatType,
+    isOwnerPrivate: input.isOwnerPrivate,
+    imUntrustedScope: !input.isOwnerPrivate,
+    ...(isGroup
+      ? {
+          isSummoned,
+          policyAllowed: false,
+          groupTriggerMode: isSummoned ? "summoned" : "skip",
+        }
+      : {}),
+    forwardedProps: {
+      chisabotIm: {
+        connectionId: input.connectionId,
+        platform: input.platform,
+      },
+      chatType: input.inbound.chatType,
+      ...(!input.isOwnerPrivate ? { imUntrustedScope: true } : {}),
+    },
+  });
+}
+
+/** IM 出站降级：剥离网页专属 `doc` / `draft` 卡片语法与控制标记，非 Markdown 平台降级纯文本。 */
+export function formatImOutboundText(
+  text: string,
+  adapter: Pick<ImAdapter, "markdown">,
+): string {
+  const strippedWebSyntax = text
+    .replace(/\r\n/g, "\n")
+    .replace(/```(?:doc|draft)[^\n]*\n([\s\S]*?)```/gi, (_, inner: string) =>
+      inner.trim(),
+    )
+    .replace(/⟦chisabot:silent⟧/gi, "")
+    .trim();
+  return adapter.markdown
+    ? strippedWebSyntax
+    : markdownToPlain(strippedWebSyntax);
+}
+
+/** IM 外发前防混源校验：阻止非 IM / 跨连接 / 跨机器人 / 跨用户 / 静默标记错发。 */
+export function validateImOutboundSource(input: {
+  connectionId: string;
+  ownerUserId: string;
+  agentId: string;
+  threadId: string;
+  platform: ImPlatform;
+  inbound: Pick<ImInbound, "userId"> & { platform?: ImPlatform };
+  text: string;
+  expectedConnectionId?: string;
+  expectedOwnerUserId?: string;
+  expectedAgentId?: string;
+  expectedPlatform?: ImPlatform;
+  expectedThreadId?: string;
+  turnContext?: TurnContext;
+}): void {
+  if (input.turnContext) {
+    if (
+      input.turnContext.kind !== "conversation" ||
+      input.turnContext.surface !== "im"
+    ) {
+      throw new ImOutboundSourceError(
+        "非 IM 来源的回合禁止直接外发至 IM 渠道。",
+      );
+    }
+    if (
+      input.turnContext.imPlatform &&
+      input.turnContext.imPlatform !== input.platform
+    ) {
+      throw new ImOutboundSourceError(
+        `IM 渠道平台不一致（预期 ${input.turnContext.imPlatform}，实际 ${input.platform}），已阻止混源外发。`,
+      );
+    }
+  }
+  if (input.inbound.platform && input.inbound.platform !== input.platform) {
+    throw new ImOutboundSourceError(
+      `IM 入站平台（${input.inbound.platform}）与连接平台（${input.platform}）不匹配，已阻止混源外发。`,
+    );
+  }
+  if (
+    input.expectedConnectionId &&
+    input.expectedConnectionId !== input.connectionId
+  ) {
+    throw new ImOutboundSourceError("IM 连接 ID 不匹配，已阻止混源外发。");
+  }
+  if (
+    input.expectedOwnerUserId &&
+    input.expectedOwnerUserId !== input.ownerUserId
+  ) {
+    throw new ImOutboundSourceError("IM 所有者不匹配，已阻止混源外发。");
+  }
+  if (input.expectedAgentId && input.expectedAgentId !== input.agentId) {
+    throw new ImOutboundSourceError("IM 关联机器人不匹配，已阻止混源外发。");
+  }
+  if (input.expectedPlatform && input.expectedPlatform !== input.platform) {
+    throw new ImOutboundSourceError("IM 平台不匹配，已阻止混源外发。");
+  }
+  if (input.expectedThreadId && input.expectedThreadId !== input.threadId) {
+    throw new ImOutboundSourceError("IM 会话线程不匹配，已阻止混源外发。");
+  }
+  if (parseSilentControlToken(input.text)) {
+    throw new ImOutboundSourceError("静默控制标记禁止外发到 IM 渠道。");
+  }
+}
+
 export type ImServiceOptions = {
   database: Database;
   encryptionKey: string;
@@ -192,6 +325,8 @@ export type ImServiceOptions = {
   ) => Promise<void> | void;
   /** 可选自定义交付恢复退避阶梯（毫秒），默认 [1000, 2000, 5000, 15000]。 */
   deliveryDelaysMs?: readonly number[];
+  /** 测试用：注入适配器工厂，验证多平台接入行为而不拨号真实网络。 */
+  adapterFactory?: (platform: ImPlatform, ctx: AdapterContext) => ImAdapter;
 };
 
 export type ImService = ReturnType<typeof createImService>;
@@ -643,7 +778,10 @@ export function createImService(options: ImServiceOptions) {
       fetch: channels.fetch,
       ws: channels.ws,
     };
-    const adapter = createAdapter(row.platform, ctx);
+    const adapter = (options.adapterFactory ?? createAdapter)(
+      row.platform,
+      ctx,
+    );
     live.set(row.id, {
       adapter,
       status: { state: "connecting", account: row.account },
@@ -871,7 +1009,8 @@ export function createImService(options: ImServiceOptions) {
     inbound: ImInbound,
     text: string,
   ) {
-    const body = adapter.markdown ? text.trim() : markdownToPlain(text);
+    if (parseSilentControlToken(text)) return;
+    const body = formatImOutboundText(text, adapter);
     const chunks = splitText(body, adapter.maxChunk);
     if (!chunks.length) return;
     await adapter.send({ inbound, chunks, text: body });
@@ -889,10 +1028,15 @@ export function createImService(options: ImServiceOptions) {
   async function dispatchDelivery(id: string) {
     const state = await delivery.dispatch(id, async (record, reader) => {
       const row = await rowById(record.connection_id, reader);
+      const inboundPlatform = (
+        record.inbound as ImInbound & { platform?: ImPlatform }
+      ).platform;
       if (
         !row ||
         row.owner_user_id !== record.owner_user_id ||
         row.agent_id !== record.agent_id ||
+        (inboundPlatform && row.platform !== inboundPlatform) ||
+        parseSilentControlToken(record.text) !== null ||
         !row.enabled ||
         !canUseConnection(row, record.inbound.userId)
       )
@@ -924,8 +1068,36 @@ export function createImService(options: ImServiceOptions) {
     text: string,
     id: string,
     inboxId?: string,
+    sourceMeta?: {
+      expectedConnectionId?: string;
+      expectedOwnerUserId?: string;
+      expectedAgentId?: string;
+      expectedPlatform?: ImPlatform;
+      expectedThreadId?: string;
+      turnContext?: TurnContext;
+    },
   ) {
-    const body = adapter.markdown ? text.trim() : markdownToPlain(text);
+    validateImOutboundSource({
+      connectionId: row.id,
+      ownerUserId: row.owner_user_id,
+      agentId: row.agent_id,
+      threadId,
+      platform: row.platform,
+      inbound,
+      text,
+      ...sourceMeta,
+    });
+    const body = formatImOutboundText(text, adapter);
+    if (!body) {
+      if (inboxId) {
+        await sql
+          .unsafe("UPDATE chisabot_im_inbox SET state='staged' WHERE id=$1", [
+            inboxId,
+          ])
+          .catch(() => {});
+      }
+      return "sent" as const;
+    }
     await delivery.stage(
       {
         id,
@@ -970,6 +1142,35 @@ export function createImService(options: ImServiceOptions) {
           result.status === "waiting"
         )
           continue;
+        if (result.status === "finished") {
+          const recoveredTurnContext = resolveImInboundTurnContext({
+            connectionId: row.id,
+            platform: row.platform,
+            inbound: incoming.inbound,
+            threadId: incoming.thread_id,
+            isOwnerPrivate: isOwnerImSender(row, incoming.inbound),
+          });
+          const gateDecision = evaluateReplyGate(
+            {
+              turnId: incoming.id,
+              context: recoveredTurnContext,
+              candidateText: result.replyText ?? "",
+              userText: incoming.inbound.text ?? "",
+              executedToolCount: 0,
+              hasToolsAvailable: false,
+            },
+            defaultTurnRetryClaimLedger,
+          );
+          if (gateDecision.kind === "silent") {
+            await sql
+              .unsafe(
+                "UPDATE chisabot_im_inbox SET state='staged' WHERE id=$1",
+                [incoming.id],
+              )
+              .catch(() => {});
+            continue;
+          }
+        }
         const text =
           result.status === "finished"
             ? answerFor({
@@ -989,6 +1190,13 @@ export function createImService(options: ImServiceOptions) {
           text,
           `reply:${incoming.id}`,
           incoming.id,
+          {
+            expectedConnectionId: row.id,
+            expectedOwnerUserId: incoming.owner_user_id,
+            expectedAgentId: incoming.agent_id,
+            expectedPlatform: row.platform,
+            expectedThreadId: incoming.thread_id,
+          },
         ).catch((error) => log(row.id, "error", errorText(error)));
       }
       const queuedOutbox = await delivery.queued(ids);
@@ -1014,6 +1222,18 @@ export function createImService(options: ImServiceOptions) {
     if (inbound.chatType === "group" && !inbound.mentioned) return;
     const row = await rowById(connectionId);
     if (!row?.enabled) return;
+    const inboundTurnContext = resolveImInboundTurnContext({
+      connectionId,
+      platform: row.platform,
+      inbound,
+      isOwnerPrivate: isOwnerImSender(row, inbound),
+    });
+    if (
+      inboundTurnContext.kind === "conversation" &&
+      inboundTurnContext.groupTriggerMode === "skip"
+    ) {
+      return;
+    }
     const platformName = imPlatform(row.platform)?.name ?? row.platform;
     const who = inbound.userName
       ? `${inbound.userName}（${inbound.userId}）`
@@ -1359,6 +1579,13 @@ export function createImService(options: ImServiceOptions) {
     const content = frameInbound(platformName, inbound);
     const userMessage = buildImUserMessage(messageId, content, inbound);
     const ownerPrivate = isOwnerImSender(row, inbound);
+    const inboundTurnContext = resolveImInboundTurnContext({
+      connectionId: row.id,
+      platform: row.platform,
+      inbound,
+      threadId,
+      isOwnerPrivate: ownerPrivate,
+    });
     const rawUserText = inbound.text.trim() || `［${platformName}消息］`;
     void options
       .recordChannelActivity?.(threadId, row.owner_user_id, rawUserText)
@@ -1411,18 +1638,56 @@ export function createImService(options: ImServiceOptions) {
           forwardedProps: {
             chisabotIm: { connectionId: row.id, platform: row.platform },
             chatType: inbound.chatType,
+            ...(inboundTurnContext.kind === "conversation" &&
+            inboundTurnContext.audience === "group" &&
+            inboundTurnContext.groupTriggerMode
+              ? {
+                  chisabotGroup: {
+                    triggerMode: inboundTurnContext.groupTriggerMode,
+                  },
+                }
+              : {}),
             ...(!ownerPrivate ? { imUntrustedScope: true } : {}),
           },
         });
       });
-      answer = answerFor(result);
-      if (result.replyText?.trim()) {
+      const resultSilent = (result as { silent?: boolean }).silent === true;
+      const gateDecision = resultSilent
+        ? ({ kind: "silent", reason: "group_pass" } as const)
+        : evaluateReplyGate(
+            {
+              turnId: messageId,
+              context: inboundTurnContext,
+              candidateText: result.replyText ?? "",
+              userText: content,
+              executedToolCount: 0,
+              hasToolsAvailable: false,
+            },
+            defaultTurnRetryClaimLedger,
+          );
+      if (gateDecision.kind === "failed") {
+        throw new Error(gateDecision.reason);
+      }
+      if (gateDecision.kind === "silent") {
+        await sql
+          .unsafe("UPDATE chisabot_im_inbox SET state='staged' WHERE id=$1", [
+            messageId,
+          ])
+          .catch(() => {});
+        activeTurns.delete(messageId);
+        return;
+      }
+      const publishedText =
+        gateDecision.kind === "publish"
+          ? gateDecision.text
+          : (result.replyText ?? "");
+      answer = answerFor({
+        replyText: publishedText,
+        components: result.components,
+      });
+      if (publishedText.trim()) {
         void options
-          .recordChannelActivity?.(
-            threadId,
-            row.agent_id,
-            result.replyText.trim(),
-          )
+          .recordChannelActivity?.(threadId, row.agent_id, publishedText.trim())
           .catch(() => {});
       }
     } catch (error) {
@@ -1475,6 +1740,14 @@ export function createImService(options: ImServiceOptions) {
         answer,
         `reply:${messageId}`,
         messageId,
+        {
+          expectedConnectionId: row.id,
+          expectedOwnerUserId: row.owner_user_id,
+          expectedAgentId: row.agent_id,
+          expectedPlatform: row.platform,
+          expectedThreadId: threadId,
+          turnContext: inboundTurnContext,
+        },
       );
       const outcomeStatus =
         typeof state === "object" && state !== null ? state.status : state;
@@ -2392,14 +2665,32 @@ export function createImService(options: ImServiceOptions) {
         privateOnly?: boolean;
         deliveryId?: string;
         connectionId?: string;
+        ownerUserId?: string;
+        agentId?: string;
+        platform?: ImPlatform;
+        turnContext?: TurnContext;
       },
     ): Promise<{ status: "window_expired"; windowExpired: true } | undefined> {
+      if (
+        opts?.turnContext &&
+        (opts.turnContext.kind !== "conversation" ||
+          opts.turnContext.surface !== "im")
+      ) {
+        throw new ImOutboundSourceError(
+          "非 IM 来源的回合禁止直接外发至 IM 渠道。",
+        );
+      }
+      if (parseSilentControlToken(text)) {
+        return undefined;
+      }
       const deliveryId = `push:${opts?.deliveryId ?? crypto.randomUUID()}`;
       const existing = await delivery.get(deliveryId);
       if (existing) {
         if (
           existing.thread_id !== threadId ||
-          (opts?.connectionId && existing.connection_id !== opts.connectionId)
+          (opts?.connectionId && existing.connection_id !== opts.connectionId) ||
+          (opts?.ownerUserId && existing.owner_user_id !== opts.ownerUserId) ||
+          (opts?.agentId && existing.agent_id !== opts.agentId)
         )
           throw new Error("IM 交付标识不属于这段对话");
         const dispatched = await dispatchDelivery(deliveryId);
@@ -2435,7 +2726,7 @@ export function createImService(options: ImServiceOptions) {
         throw new Error("这个 IM 对话的发送者已不在可用名单里");
       const adapter =
         entry?.adapter ??
-        createAdapter(
+        (options.adapterFactory ?? createAdapter)(
           row.platform,
           testContext(row.platform, row.id, row.config, {}, row.allow_private),
         );
@@ -2446,6 +2737,15 @@ export function createImService(options: ImServiceOptions) {
         threadId,
         text,
         deliveryId,
+        undefined,
+        {
+          expectedConnectionId: opts?.connectionId,
+          expectedOwnerUserId: opts?.ownerUserId,
+          expectedAgentId: opts?.agentId,
+          expectedPlatform: opts?.platform,
+          expectedThreadId: threadId,
+          turnContext: opts?.turnContext,
+        },
       );
       if (
         typeof dispatched === "object" &&

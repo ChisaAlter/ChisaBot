@@ -4,6 +4,11 @@ import type {
   ScenarioRoute,
   ScenarioRouteEventInput,
 } from "../../../shared/model-scenario-routing";
+import {
+  isGroupTurnContext,
+  resolveTurnContext,
+  type TurnContext,
+} from "../../../shared/turn-context";
 import type { AuditInitiator } from "../audit";
 import type { AgentFetch, StallGuard } from "../channels/stall-guard";
 import {
@@ -35,6 +40,8 @@ export type AgentResolutionContext = {
   depth?: number;
   /** 群聊回合：装配工具时私密记忆按群聊隔离（memory-notes 的 isGroupChat 视图）。 */
   isGroupChat?: boolean;
+  /** 统一回合上下文；缺省时由入口/运行时按 threadId + forwardedProps 推导。 */
+  turnContext?: TurnContext;
   /** 单次无头回合的模型覆盖（CB-088 面板级模型）；null/undefined 表示跟随 Bot / 全局默认。 */
   modelOverride?: string | null;
 };
@@ -68,7 +75,7 @@ export type ActorAgentResolverDependencies = {
   loadToolsForActor?: (
     actorId: string,
     initiator?: AuditInitiator,
-    options?: { isGroupChat?: boolean },
+    options?: { isGroupChat?: boolean; turnContext?: TurnContext },
   ) => LoadToolsForBot;
   signRunForActor?: (
     actorId: string,
@@ -183,12 +190,41 @@ export function createActorAgentResolver(
               : {}),
           }
         : undefined;
+    const isGroupTurn =
+      Boolean(context?.isGroupChat) ||
+      (context?.turnContext ? isGroupTurnContext(context.turnContext) : false);
+    const scopedTurnContext =
+      context?.turnContext ??
+      (isGroupTurn
+        ? resolveTurnContext({ isGroupChat: true })
+        : context?.initiator?.kind === "routine" &&
+            context.initiator.id.startsWith("im:")
+          ? resolveTurnContext({
+              surface: "im",
+              conversationId: context.initiator.id,
+            })
+          : context?.initiator?.kind === "routine" &&
+              context.initiator.id.startsWith("schedule:")
+            ? resolveTurnContext({
+                isSchedule: true,
+                conversationId: context.initiator.id,
+              })
+            : context?.initiator?.kind === "routine" &&
+                context.initiator.id.startsWith("follow-up:")
+              ? resolveTurnContext({
+                  isWakeUp: true,
+                  conversationId: context.initiator.id,
+                })
+              : undefined);
     // 单次解析作用域内共享当轮实际装载的工具名集合，供 requiresTools 技能动态隐身使用，杜绝跨上下文串味。
     const turnToolsByBot = new Map<string, ReadonlySet<string>>();
     const baseLoadTools = deps.loadToolsForActor?.(
       actor.id,
       context?.initiator,
-      { isGroupChat: context?.isGroupChat },
+      {
+        isGroupChat: isGroupTurn,
+        ...(scopedTurnContext ? { turnContext: scopedTurnContext } : {}),
+      },
     );
     const scopedLoadTools: LoadToolsForBot | undefined = baseLoadTools
       ? async (botId) => {
@@ -223,7 +259,10 @@ export function createActorAgentResolver(
       ),
       deps.resolveConnectionForAgent,
       // The self-map's one fact about the person: may they approve an admin action.
-      { isAdmin: actor.role === "admin" },
+      {
+        isAdmin: actor.role === "admin",
+        ...(scopedTurnContext ? { turnContext: scopedTurnContext } : {}),
+      },
       runtimePolicy,
       context?.modelOverride,
     );

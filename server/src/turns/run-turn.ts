@@ -8,9 +8,20 @@ import type {
 } from "@ag-ui/client";
 import { EventType } from "@ag-ui/client";
 import { NOT_SHOWN } from "../../../shared/component-markers";
+import {
+  type GroupTriggerMode,
+  isGroupTurnContext,
+  resolveTurnContext,
+  type TurnContext,
+} from "../../../shared/turn-context";
 import { frameFiring } from "../../../shared/routine-firing";
 import { sanitizeSeededHistory } from "../agents/history-sanitize";
 import { guardBotTurn } from "../agents/lifecycle";
+import {
+  canFlushStreamingPrefix,
+  defaultTurnRetryClaimLedger,
+  evaluateReplyGate,
+} from "../agents/reply-gate";
 import { CHISABOT_WAITING_METADATA } from "../approvals/native-context";
 import {
   type AuditInitiator,
@@ -251,6 +262,8 @@ export function createTurnRunner(options: {
     depth?: number;
     /** 群聊回合：装配工具时私密记忆按群聊隔离。 */
     isGroupChat?: boolean;
+    /** 统一回合上下文。 */
+    turnContext?: TurnContext;
     /** 单次无头回合的模型覆盖（CB-088 面板级模型）；null/undefined 表示跟随默认。 */
     model?: string | null;
   }) => Promise<AbstractAgent>;
@@ -425,17 +438,46 @@ export function createTurnRunner(options: {
      * ownership on every event and pushes them to the gateway, which is the whole reason this file
      * exists rather than a bare `runAgent`.
      */
+    const effectiveForwardedProps = (continuation?.snapshot.forwardedProps ??
+      suppliedForwardedProps) as Record<string, unknown> | undefined;
+    const groupProp = effectiveForwardedProps?.chisabotGroup as
+      | { triggerMode?: unknown }
+      | undefined;
+    const groupTriggerMode: GroupTriggerMode | undefined =
+      groupProp?.triggerMode === "summoned" ||
+      groupProp?.triggerMode === "policy_allowed" ||
+      groupProp?.triggerMode === "skip"
+        ? groupProp.triggerMode
+        : undefined;
+    const scheduleProp = effectiveForwardedProps?.chisabotSchedule as
+      | { manual?: unknown }
+      | undefined;
+    const turnContext = resolveTurnContext({
+      conversationId: threadId,
+      threadId,
+      ...(isGroupChatProps(effectiveForwardedProps) ? { isGroupChat: true } : {}),
+      ...(groupTriggerMode ? { groupTriggerMode } : {}),
+      ...(initiator.kind === "routine" && initiator.id.startsWith("im:")
+        ? { surface: "im" as const }
+        : {}),
+      ...(initiator.kind === "routine" &&
+      initiator.id.startsWith("schedule:")
+        ? { isSchedule: true }
+        : {}),
+      ...(initiator.kind === "routine" &&
+      initiator.id.startsWith("follow-up:")
+        ? { isWakeUp: true }
+        : {}),
+      forwardedProps: effectiveForwardedProps,
+    });
     const normalizedModel = model?.trim() || null;
     const agent = await buildAgentFor({
       ownerUserId,
       agentId,
       initiator,
       ...(depth ? { depth } : {}),
-      ...(isGroupChatProps(
-        continuation?.snapshot.forwardedProps ?? suppliedForwardedProps,
-      )
-        ? { isGroupChat: true }
-        : {}),
+      ...(isGroupTurnContext(turnContext) ? { isGroupChat: true } : {}),
+      turnContext,
       ...(model !== undefined ? { model: normalizedModel } : {}),
     });
     if (auditStore) {
@@ -528,6 +570,10 @@ export function createTurnRunner(options: {
      */
     const before = new Set(agent.messages.map((message) => message.id));
     const chunks: string[] = [];
+    let executedToolCount = 0;
+    let hasToolErrors = false;
+    const silentOutcome: { value: { kind: "silent"; reason?: string } | null } =
+      { value: null };
     const spoken = agent.subscribe({
       onTextMessageEndEvent: ({ textMessageBuffer }) => {
         if (textMessageBuffer.length > 0) chunks.push(textMessageBuffer);
@@ -542,9 +588,18 @@ export function createTurnRunner(options: {
               event: { delta: string };
               textMessageBuffer: string;
             }) => {
-              onText(
-                [...chunks, `${textMessageBuffer}${event.delta}`].join("\n\n"),
+              const candidate = [...chunks, `${textMessageBuffer}${event.delta}`].join(
+                "\n\n",
               );
+              if (
+                canFlushStreamingPrefix(
+                  candidate,
+                  turnContext,
+                  executedToolCount === 0,
+                )
+              ) {
+                onText(candidate);
+              }
             },
           }
         : {}),
@@ -690,6 +745,35 @@ export function createTurnRunner(options: {
                   value,
                 );
               }
+              if (event.type === EventType.TOOL_CALL_START) {
+                executedToolCount += 1;
+              }
+              if (event.type === EventType.TOOL_CALL_RESULT) {
+                const content = (event as BaseEvent & { content?: unknown })
+                  .content;
+                if (
+                  typeof content === "string" &&
+                  (content.startsWith("Error:") || content.startsWith("Refused."))
+                ) {
+                  hasToolErrors = true;
+                }
+              }
+              if (event.type === EventType.RUN_FINISHED) {
+                const meta = (
+                  event as BaseEvent & {
+                    metadata?: {
+                      replyGate?: { kind?: unknown; reason?: unknown };
+                    };
+                  }
+                ).metadata?.replyGate;
+                if (meta?.kind === "silent") {
+                  silentOutcome.value = {
+                    kind: "silent",
+                    reason:
+                      typeof meta.reason === "string" ? meta.reason : undefined,
+                  };
+                }
+              }
               if (event.type !== EventType.RUN_ERROR || terminal) return;
               const message =
                 "message" in event && typeof event.message === "string"
@@ -805,12 +889,51 @@ export function createTurnRunner(options: {
         "The turn stopped to ask a question, and a routine has nobody to ask.",
       );
     }
+    const drawn = drawnComponents(added);
+    if (silentOutcome.value) {
+      return {
+        replyText: "",
+        ...(drawn.length > 0 ? { components: drawn } : {}),
+        silent: true,
+        ...(silentOutcome.value.reason
+          ? { silentReason: silentOutcome.value.reason }
+          : {}),
+      };
+    }
     if (replyText.length === 0) {
       throw new Error("The turn finished without saying anything.");
     }
 
-    const drawn = drawnComponents(added);
-    return drawn.length > 0 ? { replyText, components: drawn } : { replyText };
+    const gateDecision = evaluateReplyGate(
+      {
+        turnId: runId,
+        context: turnContext,
+        candidateText: replyText,
+        userText: instruction,
+        executedToolCount,
+        hasToolsAvailable: false,
+        hasToolErrors,
+        manual: scheduleProp?.manual === true,
+      },
+      defaultTurnRetryClaimLedger,
+    );
+    if (gateDecision.kind === "failed") {
+      throw new Error(gateDecision.reason);
+    }
+    if (gateDecision.kind === "silent") {
+      return {
+        replyText: "",
+        ...(drawn.length > 0 ? { components: drawn } : {}),
+        silent: true,
+        silentReason: gateDecision.reason,
+      };
+    }
+
+    const publishedText =
+      gateDecision.kind === "publish" ? gateDecision.text : replyText;
+    return drawn.length > 0
+      ? { replyText: publishedText, components: drawn }
+      : { replyText: publishedText };
   };
   return (input) => withModelConnectionScope(() => run(input));
 }

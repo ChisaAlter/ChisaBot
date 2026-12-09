@@ -1,4 +1,8 @@
 import { and, asc, eq, isNotNull, isNull, or, sql } from "drizzle-orm";
+import {
+  type BotPersonaConfig,
+  parseBotPersonaConfig,
+} from "../../../shared/bot-persona";
 import type { CredentialStore } from "../credentials";
 import type { Database } from "../db/client";
 import {
@@ -168,6 +172,20 @@ export class ManagedAgentUnavailableError extends Error {
   }
 }
 
+export class AgentPersonaConflictError extends Error {
+  readonly currentRevision: number;
+  readonly receivedRevision: number;
+
+  constructor(id: string, currentRevision: number, receivedRevision: number) {
+    super(
+      `Agent ${id} persona was modified concurrently (expected revision ${currentRevision}, got ${receivedRevision}).`,
+    );
+    this.name = "AgentPersonaConflictError";
+    this.currentRevision = currentRevision;
+    this.receivedRevision = receivedRevision;
+  }
+}
+
 const joinedProjection = {
   id: agents.id,
   name: agents.name,
@@ -216,6 +234,11 @@ function mapProfile(
     ReturnType<ReturnType<typeof joinedProfiles>["execute"]>
   >[number],
 ): AgentProfile {
+  const persona = parseBotPersonaConfig(
+    typeof row.configuration === "object" && row.configuration !== null
+      ? (row.configuration as Record<string, unknown>).persona
+      : undefined,
+  );
   return {
     id: row.id,
     name: row.name,
@@ -237,6 +260,7 @@ function mapProfile(
     // Whether a key is set, never which. The form needs to show "a key is set" so a person does not
     // wipe one by saving an unrelated edit; showing the value would put a secret in a screenshot.
     hasAuth: authFromConfiguration(row.configuration) !== null,
+    ...(persona ? { persona } : {}),
   };
 }
 
@@ -311,9 +335,21 @@ export function runForDuplicate(
   },
   managed: Record<string, unknown> | undefined,
 ): AgentRun | null {
+  const persona = parseBotPersonaConfig(
+    typeof source.configuration === "object" && source.configuration !== null
+      ? (source.configuration as Record<string, unknown>).persona
+      : undefined,
+  );
+  const personaPart = persona
+    ? { persona: { ...persona, revision: 1 } satisfies BotPersonaConfig }
+    : {};
+
   const systemPrompt = systemPromptOf(source.configuration);
   if (source.type === "built_in" && systemPrompt) {
-    return { type: "built_in", configuration: { systemPrompt } };
+    return {
+      type: "built_in",
+      configuration: { systemPrompt, ...personaPart },
+    };
   }
 
   if (source.type === "remote_mastra") {
@@ -322,10 +358,15 @@ export function runForDuplicate(
 
   const endpoint = endpointOf(source.configuration);
   if (endpoint) {
-    return { type: "remote_ag_ui", configuration: { endpoint } };
+    return {
+      type: "remote_ag_ui",
+      configuration: { endpoint, ...personaPart },
+    };
   }
 
-  return managed ? { type: "remote_ag_ui", configuration: managed } : null;
+  return managed
+    ? { type: "remote_ag_ui", configuration: { ...managed, ...personaPart } }
+    : null;
 }
 
 async function findAccessibleProfile(
@@ -377,7 +418,7 @@ function requireManageable(actor: AgentActor, profile: AgentProfile) {
 }
 
 /** 首次使用的默认机器人（见 `ensureDefaultBot`）。私有、他自己的，可改名 / 改提示词 / 删除。 */
-const DEFAULT_BOT = {
+export const DEFAULT_BOT = {
   name: "助手",
   title: "通用助手",
   roleDescription:
@@ -385,6 +426,16 @@ const DEFAULT_BOT = {
   visibility: "private",
   systemPrompt:
     "你是一个乐于助人的通用助手，回答清晰、简洁且准确。默认使用简体中文与用户交流；用户明确要求其他语言时按其要求回复。保留代码、命令、API 标识符和专有名称。",
+  persona: {
+    version: 1,
+    revision: 1,
+    identity:
+      "一位自然克制、直奔重点的个人助手，协助处理日常查询、信息整理与协作推进。",
+    toneTraits: ["自然", "克制", "简洁"],
+    replyLength: "natural",
+    proactivity: "restrained",
+    avoidPhrases: ["好的，没问题", "作为一个AI", "非常乐意为您效劳"],
+  } satisfies BotPersonaConfig,
 } satisfies Parameters<AgentProfileStore["create"]>[1];
 
 /** 这个人能看到至少一个机器人吗（含隐藏的）。一次很轻的查询。 */
@@ -457,6 +508,12 @@ export function createAgentProfileStore(
       ? { endpoint: input.endpoint }
       : managedConfiguration;
     const systemPrompt = input.systemPrompt?.trim();
+    const initialPersona = input.persona
+      ? ({
+          ...input.persona,
+          revision: input.persona.revision ?? 1,
+        } satisfies BotPersonaConfig)
+      : undefined;
     if (endpoint) {
       await transaction.insert(agents).values({
         id,
@@ -470,6 +527,7 @@ export function createAgentProfileStore(
         // auth-header.ts for why a bearer token must not sit next to the endpoint.
         configuration: {
           ...endpoint,
+          ...(initialPersona ? { persona: initialPersona } : {}),
           ...(input.auth && vault
             ? {
                 auth: await storeAgentAuth({
@@ -498,7 +556,10 @@ export function createAgentProfileStore(
         id,
         name: input.name,
         type: "built_in",
-        configuration: { systemPrompt },
+        configuration: {
+          systemPrompt,
+          ...(initialPersona ? { persona: initialPersona } : {}),
+        },
         /*
          * A model the caller picked from the catalog goes on `override`, the same place the model
          * chooser writes it, so package synchronization never touches it. Only this branch: a remote
@@ -639,6 +700,33 @@ export function createAgentProfileStore(
             string,
             unknown
           >;
+          const { persona: rawPreviousPersona, ...previousWithoutPersona } =
+            previous;
+          const existingPersona = parseBotPersonaConfig(rawPreviousPersona);
+          const currentRevision = existingPersona?.revision ?? 0;
+          let personaPatch: { persona?: BotPersonaConfig | unknown } = {};
+          if (input.persona === null) {
+            personaPatch = {};
+          } else if (input.persona !== undefined) {
+            if (
+              input.persona.revision !== undefined &&
+              input.persona.revision !== currentRevision
+            ) {
+              throw new AgentPersonaConflictError(
+                id,
+                currentRevision,
+                input.persona.revision,
+              );
+            }
+            personaPatch = {
+              persona: {
+                ...input.persona,
+                revision: currentRevision + 1,
+              } satisfies BotPersonaConfig,
+            };
+          } else if (rawPreviousPersona !== undefined) {
+            personaPatch = { persona: rawPreviousPersona };
+          }
           /**
            * A coworker that runs here runs on its role description, so editing one has to move both.
            *
@@ -658,11 +746,12 @@ export function createAgentProfileStore(
            * `ProtectedAgentError` for anything the package owns.
            */
           const configuration = {
-            ...previous,
+            ...previousWithoutPersona,
             ...(row?.type === "built_in"
               ? { systemPrompt: input.roleDescription }
               : {}),
             ...(input.endpoint ? { endpoint: input.endpoint } : {}),
+            ...personaPatch,
             ...(input.auth && vault
               ? {
                   auth: await storeAgentAuth({
