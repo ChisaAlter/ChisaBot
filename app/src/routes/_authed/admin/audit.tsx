@@ -1,3 +1,4 @@
+import { pageHead } from "@/lib/page-title";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
@@ -38,6 +39,7 @@ import { silenceOf } from "@/lib/audit/silence";
  * Read surface for policy, computer, component, MCP, and credential audit events.
  */
 export const Route = createFileRoute("/_authed/admin/audit")({
+  head: () => pageHead("活动记录"),
   component: AuditPage,
 });
 

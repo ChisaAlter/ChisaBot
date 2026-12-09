@@ -1,3 +1,4 @@
+import { pageHead } from "@/lib/page-title";
 import { IconArrowLeft } from "@tabler/icons-react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { PageShell } from "@/components/layout/page-shell";
@@ -13,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { useRouteTab } from "@/lib/settings/tab-hash";
 
 export const Route = createFileRoute("/_authed/admin/enterprise")({
+  head: () => pageHead("白盒调优工作台"),
   component: WhiteboxWorkbenchPage,
 });
 

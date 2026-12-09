@@ -1,3 +1,4 @@
+import { pageHead } from "@/lib/page-title";
 import { IconKey, IconPlug, IconPlus } from "@tabler/icons-react";
 import { useForm } from "@tanstack/react-form";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -50,6 +51,7 @@ import {
 } from "@/lib/credentials/queries";
 
 export const Route = createFileRoute("/_authed/admin/credentials")({
+  head: () => pageHead("模型密钥"),
   component: CredentialsPage,
 });
 

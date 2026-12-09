@@ -41,7 +41,7 @@ import {
   MiniTipPortal,
   type MiniTipState,
 } from "@/components/layout/account-menu";
-import { ROSTER_ID } from "@/components/layout/glass-topbar";
+import { rosterIdForScope } from "@/components/layout/glass-topbar";
 import { RailSidebar, RailSidebarEdge } from "@/components/layout/rail-sidebar";
 import { RosterToggle } from "@/components/layout/roster-toggle";
 import { SidebarSearchField } from "@/components/layout/sidebar-search-field";
@@ -1181,7 +1181,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
     <RailSidebar collapsible="icon" variant="floating" {...props}>
       <SidebarContent
         className="glass-side-full overflow-hidden"
-        id="chisabot-bot-list"
+        id={rosterIdForScope("app")}
       >
         <section
           aria-label={searching ? "搜索结果" : "机器人"}
@@ -1554,12 +1554,12 @@ function BotMiniRail({
       aria-label={"机器人"}
       className="a-mini-rail mini-rail glass-mini-rail"
       data-testid="bot-mini-rail"
-      id="chisabot-bot-list"
+      id={rosterIdForScope("app")}
     >
       {/* 顶部 40px 垂直水晶动作胶囊：仅保留高频「展开左栏 / 搜索会话」（隐藏低频新建） */}
       <div className="mini-tool-group" data-testid="mini-tool-group">
         <button
-          aria-controls={ROSTER_ID}
+          aria-controls={rosterIdForScope("app")}
           aria-expanded={false}
           aria-label={"展开机器人列表"}
           className="mini-tool-btn"

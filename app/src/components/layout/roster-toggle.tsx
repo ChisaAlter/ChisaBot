@@ -4,7 +4,7 @@ import {
 } from "@tabler/icons-react";
 import { useLayoutEffect, useRef } from "react";
 import {
-  ROSTER_ID,
+  rosterIdForScope,
   type ShellScope,
   ToggleTip,
 } from "@/components/layout/glass-topbar";
@@ -64,7 +64,7 @@ export function RosterToggle({
   return (
     <ToggleTip keys={MOD_LABEL} label={label} side="bottom">
       <button
-        aria-controls={ROSTER_ID}
+        aria-controls={rosterIdForScope(scope)}
         aria-expanded={expanded}
         aria-label={label}
         className={cn("glass-ghost-btn glass-roster-toggle", className)}

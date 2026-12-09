@@ -1,3 +1,4 @@
+import { pageHead } from "@/lib/page-title";
 import {
   IconCopy,
   IconDots,
@@ -49,6 +50,7 @@ import {
 } from "@/lib/pages";
 
 export const Route = createFileRoute("/_authed/settings/pages")({
+  head: () => pageHead("页面"),
   component: PagesPage,
 });
 

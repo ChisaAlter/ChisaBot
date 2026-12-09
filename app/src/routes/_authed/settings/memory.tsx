@@ -1,3 +1,4 @@
+import { pageHead } from "@/lib/page-title";
 import { IconArrowBackUp, IconBook, IconDots, IconPlus, IconSparkles, IconWorld } from "@tabler/icons-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, useNavigate, useSearch } from "@tanstack/react-router";
@@ -39,6 +40,7 @@ import {
 } from "@/lib/memory-notes";
 
 export const Route = createFileRoute("/_authed/settings/memory")({
+  head: () => pageHead("记忆"),
   // ?undoTidy=<batchId>：机器人整理完记忆在聊天里给的撤销链接（shared/memory-notes.ts tidyUndoHref）。
   validateSearch: (search: Record<string, unknown>): { undoTidy?: string } =>
     typeof search.undoTidy === "string" && search.undoTidy ? { undoTidy: search.undoTidy } : {},

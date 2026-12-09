@@ -1,3 +1,4 @@
+import { pageHead } from "@/lib/page-title";
 import { IconLink, IconRocket, IconUsers } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
@@ -18,6 +19,7 @@ import { Separator } from "@/components/ui/separator";
 import { deploymentCapabilitiesQueryOptions } from "@/lib/deployment/queries";
 
 export const Route = createFileRoute("/_authed/settings/share")({
+  head: () => pageHead("分享给朋友"),
   component: ShareWithFriendsPage,
 });
 

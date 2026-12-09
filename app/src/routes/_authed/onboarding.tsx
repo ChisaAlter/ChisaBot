@@ -8,6 +8,7 @@ import AgentOrb from "@/components/agents/orb/agent-orb";
 import { Composer } from "@/components/channels/composer";
 import { DesktopIllustration } from "@/components/computer/desktop-illustration";
 import { ComputerPlaceholder } from "@/components/computer/placeholder";
+import { MAIN_CONTENT_ID } from "@/components/layout/skip-to-main-link";
 import { SecretInput } from "@/components/settings/settings-primitives";
 import { Button } from "@/components/ui/button";
 import {
@@ -33,8 +34,10 @@ import {
   testModelConnectionMutationOptions,
 } from "@/lib/model-settings/mutations";
 import { completeOnboardingMutationOptions } from "@/lib/onboarding/mutations";
+import { pageHead } from "@/lib/page-title";
 
 export const Route = createFileRoute("/_authed/onboarding")({
+  head: () => pageHead("欢迎使用"),
   beforeLoad: async ({ context }) => {
     const user = await context.queryClient.ensureQueryData(
       currentUserQueryOptions(),
@@ -551,15 +554,17 @@ function OnboardingPage() {
     // person still needs — and navigation waits for the fade, so the home screen never pops in
     // over a half-faded wizard.
     // 天空背景 #sky-root 是 fixed z-0；引导页要建立更高层级，否则标题和“继续”会被盖住。
-    <motion.div
+    <motion.main
       animate={{ opacity: leaving ? 0 : 1 }}
-      className={`relative z-10 min-h-svh overflow-hidden flex flex-col items-center justify-center w-full ${leaving ? "pointer-events-none" : ""}`}
+      className={`relative z-10 min-h-svh overflow-hidden flex flex-col items-center justify-center w-full outline-none ${leaving ? "pointer-events-none" : ""}`}
+      id={MAIN_CONTENT_ID}
       initial={false}
       onAnimationComplete={() => {
         if (leaving) {
           navigate({ to: "/" });
         }
       }}
+      tabIndex={-1}
       transition={{ duration: 0.5, ease: "easeInOut" }}
     >
       <div className="mx-auto w-full max-w-2xl px-4">
@@ -639,6 +644,6 @@ function OnboardingPage() {
           </motion.div>
         </MotionConfig>
       </div>
-    </motion.div>
+    </motion.main>
   );
 }

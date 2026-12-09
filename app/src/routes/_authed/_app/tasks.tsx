@@ -3,6 +3,7 @@ import {
   TaskCenter,
   type TaskCenterView,
 } from "@/components/task-center/task-center";
+import { pageHead } from "@/lib/page-title";
 
 type LegacyTaskSettingsTab = "sources" | "context" | "capabilities";
 type TasksRouteView = TaskCenterView | "outbox" | LegacyTaskSettingsTab;
@@ -15,6 +16,7 @@ const LEGACY_SETTINGS_VIEWS = new Set<string>([
 ]);
 
 export const Route = createFileRoute("/_authed/_app/tasks")({
+  head: () => pageHead("任务中心"),
   validateSearch: (
     search: Record<string, unknown>,
   ): { view?: TasksRouteView; task?: string } => {

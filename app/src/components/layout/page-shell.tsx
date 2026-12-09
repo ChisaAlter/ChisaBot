@@ -2,6 +2,7 @@ import { IconChevronLeft } from "@tabler/icons-react";
 import { Link, type LinkProps, useRouterState } from "@tanstack/react-router";
 import type * as React from "react";
 import { memo, useRef } from "react";
+import { MAIN_CONTENT_ID } from "@/components/layout/skip-to-main-link";
 import { useExternalConnection } from "@/hooks";
 import { cn } from "@/lib/utils";
 
@@ -95,6 +96,7 @@ export const PageHeader = memo(function PageHeader({
 
 export function PageShell({
   action,
+  asMain = false,
   children,
   className,
   description,
@@ -104,6 +106,8 @@ export function PageShell({
   width,
   backButton,
 }: {
+  /** Render the outer scroll container as a semantic `<main>` landmark for standalone routes. */
+  asMain?: boolean;
   /** 标题左边的头像 / 图标。 */
   media?: React.ReactNode;
   /** Sits at the header's right. For the page's one primary verb, if it has one. */
@@ -195,6 +199,47 @@ export function PageShell({
     ) : null);
   // Top-level pages carry no eyebrow: the left column already names the area (偏好设置 / 管理后台).
 
+  const content = (
+    <div
+      className={cn(
+        "page mx-auto flex w-full flex-col",
+        WIDTHS[resolvedWidth],
+        className,
+      )}
+      /*
+       * 设置和管理后台共用一条左栏（DESIGN.md §34.2）：880 宽的页和 1080 宽的页左边必须在同一条线上，
+       * 否则在左栏里切换分区时标题和卡片会左右跳。窄页按 1080 的左边对齐，右边留空。
+       */
+      style={
+        sharedRail && resolvedWidth === "prose" ? SHARED_PROSE_STYLE : undefined
+      }
+    >
+      <PageHeader
+        action={action}
+        description={description}
+        eyebrow={crumbs}
+        key={pathname}
+        media={media}
+        title={title}
+      />
+      {children}
+    </div>
+  );
+
+  if (asMain) {
+    return (
+      <main
+        className="page-scroll min-h-0 flex-1 overflow-y-auto outline-none"
+        data-slot="page-shell"
+        id={MAIN_CONTENT_ID}
+        ref={scrollRef as React.RefObject<HTMLElement | null>}
+        tabIndex={-1}
+      >
+        {content}
+      </main>
+    );
+  }
+
   return (
     /*
      * The scroller lives here because the shell is one viewport that never scrolls (panes scroll
@@ -206,32 +251,7 @@ export function PageShell({
       data-slot="page-shell"
       ref={scrollRef}
     >
-      <div
-        className={cn(
-          "page mx-auto flex w-full flex-col",
-          WIDTHS[resolvedWidth],
-          className,
-        )}
-        /*
-         * 设置和管理后台共用一条左栏（DESIGN.md §34.2）：880 宽的页和 1080 宽的页左边必须在同一条线上，
-         * 否则在左栏里切换分区时标题和卡片会左右跳。窄页按 1080 的左边对齐，右边留空。
-         */
-        style={
-          sharedRail && resolvedWidth === "prose"
-            ? SHARED_PROSE_STYLE
-            : undefined
-        }
-      >
-        <PageHeader
-          action={action}
-          description={description}
-          eyebrow={crumbs}
-          key={pathname}
-          media={media}
-          title={title}
-        />
-        {children}
-      </div>
+      {content}
     </div>
   );
 }

@@ -1,3 +1,4 @@
+import { pageHead } from "@/lib/page-title";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { BotProfilePage } from "@/components/bot-profile/profile";
@@ -7,6 +8,7 @@ import { ErrorCard } from "@/components/ui/skyglass";
 import { agentQueryOptions } from "@/lib/agents/queries";
 
 export const Route = createFileRoute("/_authed/_app/bots/$agentId")({
+  head: () => pageHead("机器人详情"),
   component: BotProfileRoute,
 });
 

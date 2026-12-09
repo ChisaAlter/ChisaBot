@@ -1,7 +1,9 @@
+import { pageHead } from "@/lib/page-title";
 import { createFileRoute } from "@tanstack/react-router";
 import { PendingInbox } from "@/components/approvals/inbox";
 import { PageShell } from "@/components/layout/page-shell";
 export const Route = createFileRoute("/_authed/_app/approvals")({
+  head: () => pageHead("待处理"),
   component: ApprovalsPage,
 });
 /** 账号菜单 →「待处理」（DESIGN.md §71.1）。 */

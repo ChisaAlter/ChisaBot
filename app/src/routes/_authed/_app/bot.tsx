@@ -1,3 +1,4 @@
+import { pageHead } from "@/lib/page-title";
 import { useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useExternalConnection } from "@/hooks";
@@ -15,6 +16,7 @@ import { openThreadChannel } from "@/lib/channels/open-thread";
  * - 什么都没带：首页的机器人。
  */
 export const Route = createFileRoute("/_authed/_app/bot")({
+  head: () => pageHead("对话"),
   component: RouteComponent,
   validateSearch: (
     search: Record<string, unknown>,

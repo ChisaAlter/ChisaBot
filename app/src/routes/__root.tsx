@@ -1,5 +1,6 @@
 import {
   createRootRouteWithContext,
+  HeadContent,
   Outlet,
 } from "@tanstack/react-router";
 import { useDocumentEvent, useMotionRest } from "@/hooks";
@@ -7,12 +8,14 @@ import { NotFoundRoute } from "@/components/not-found";
 import { StartupFailure } from "@/components/startup-status";
 import { SkyBackground } from "@/components/sky-background";
 import { DesktopStrip } from "@/components/layout/desktop-strip";
+import { RouteAnnouncer } from "@/components/layout/route-announcer";
 import { ThemeProvider } from "@/components/theme-provider";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AfterIdle, lazyPart } from "@/components/ui/lazy-part";
 import { LiveAnnouncer } from "@/components/ui/live-announcer";
 import { PageLoaderHost } from "@/components/ui/page-loader";
 import { Toaster } from "@/components/ui/toast";
+import { pageHead } from "@/lib/page-title";
 import type { RouterContext } from "../router-context";
 
 /*
@@ -31,6 +34,7 @@ const PcLinkHint = lazyPart(() =>
 );
 
 export const Route = createRootRouteWithContext<RouterContext>()({
+  head: () => pageHead(),
   component: RootComponent,
   errorComponent: StartupFailure,
   /*
@@ -137,6 +141,8 @@ function RootComponent() {
   useMotionRest();
   return (
     <div className="min-h-dvh w-full antialiased">
+      <HeadContent />
+      <RouteAnnouncer />
       <ThemeProvider>
         <SkyBackground />
         <DesktopStrip />

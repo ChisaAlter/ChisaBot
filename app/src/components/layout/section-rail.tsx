@@ -25,7 +25,7 @@ import {
   MiniTipPortal,
   type MiniTipState,
 } from "@/components/layout/account-menu";
-import { ROSTER_ID } from "@/components/layout/glass-topbar";
+import { rosterIdForScope } from "@/components/layout/glass-topbar";
 import { RosterToggle } from "@/components/layout/roster-toggle";
 import { GlassLens } from "@/components/ui/liquid-glass";
 import { SmoothCollapse } from "@/components/ui/motion-primitives";
@@ -165,7 +165,7 @@ export function SectionRail({
     <Sidebar collapsible="icon" variant="floating" {...props}>
       <SidebarContent
         className="glass-side-full overflow-hidden"
-        id="chisabot-bot-list"
+        id={rosterIdForScope(scope)}
       >
         <nav
           aria-label={ariaLabel}
@@ -466,11 +466,11 @@ function SectionMiniRail({
     <nav
       aria-label={ariaLabel}
       className="a-mini-rail mini-rail glass-mini-rail"
-      id="chisabot-bot-list"
+      id={rosterIdForScope(scope)}
     >
       <div className="mini-tool-group">
         <button
-          aria-controls={ROSTER_ID}
+          aria-controls={rosterIdForScope(scope)}
           aria-expanded={false}
           aria-label={expandLabel}
           className="mini-tool-btn"

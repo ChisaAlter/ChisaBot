@@ -1,3 +1,4 @@
+import { pageHead } from "@/lib/page-title";
 import { IconPlug } from "@tabler/icons-react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
@@ -42,6 +43,7 @@ import { queryClient } from "@/query-client";
  * made on their settings page, not here.
  */
 export const Route = createFileRoute("/_authed/admin/plugins/composio")({
+  head: () => pageHead("浏览 Composio"),
   component: RouteComponent,
 });
 

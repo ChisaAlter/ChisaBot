@@ -1,3 +1,4 @@
+import { pageHead } from "@/lib/page-title";
 import {
   IconArrowsExchange,
   IconCheck,
@@ -74,6 +75,7 @@ import {
 } from "@/lib/pc-bridge";
 
 export const Route = createFileRoute("/_authed/settings/connection")({
+  head: () => pageHead("运行模式与云端"),
   component: ConnectionSettingsPage,
 });
 

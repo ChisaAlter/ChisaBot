@@ -1,3 +1,4 @@
+import { pageHead } from "@/lib/page-title";
 import { IconFileText, IconPlus } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
@@ -44,6 +45,7 @@ import { pluginsPageQueryOptions } from "@/lib/plugins/queries";
  * Sitting in a list of vendors made it look like a third kind of thing a Bot could reach.
  */
 export const Route = createFileRoute("/_authed/admin/skills")({
+  head: () => pageHead("共享技能管理"),
   component: RouteComponent,
 });
 

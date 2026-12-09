@@ -1,3 +1,4 @@
+import { pageHead } from "@/lib/page-title";
 import { IconArrowUpRight, IconChevronDown, IconPlugConnected } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link, useParams } from "@tanstack/react-router";
@@ -48,7 +49,8 @@ import {
  */
 export const Route = createFileRoute(
   "/_authed/settings/connected-accounts/$key",
-)({ component: RouteComponent });
+)({
+  head: ({ params }) => pageHead(`${params.key} · 账号连接`), component: RouteComponent });
 
 const BACK_TO_CONNECTED_ACCOUNTS = {
   label: "已连接账号",

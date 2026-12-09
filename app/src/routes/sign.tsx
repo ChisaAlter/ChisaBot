@@ -5,6 +5,7 @@ import { type CSSProperties, useRef, useState } from "react";
 import AgentOrb from "@/components/agents/orb/agent-orb";
 import { ShapeAvatar } from "@/components/agents/shape-avatar";
 import { ProviderLogo } from "@/components/auth/provider-logo";
+import { MAIN_CONTENT_ID } from "@/components/layout/skip-to-main-link";
 import { Button } from "@/components/ui/button";
 import {
   useDocumentEvent,
@@ -27,12 +28,14 @@ import {
 } from "@/lib/auth/queries";
 
 import { EASE_OUT } from "@/lib/motion";
+import { pageHead } from "@/lib/page-title";
 
 const ENTRANCE_SECONDS = 0.4;
 const ENTRANCE_STAGGER_SECONDS = 0.08;
 const ENTRANCE_OFFSET_Y = 12;
 
 export const Route = createFileRoute("/sign")({
+  head: () => pageHead("登录"),
   beforeLoad: async ({ context }) => {
     const user = await context.queryClient.ensureQueryData(
       currentUserQueryOptions(),
@@ -246,7 +249,11 @@ function SignScreen() {
   return (
     // Template F (DESIGN.md §12): no shell, one centred L1 glass card on the sky.
     <MotionConfig reducedMotion="user">
-      <div className="flex h-dvh w-full flex-col items-center justify-center p-4">
+      <main
+        className="flex h-dvh w-full flex-col items-center justify-center p-4 outline-none"
+        id={MAIN_CONTENT_ID}
+        tabIndex={-1}
+      >
         <motion.div
           animate="shown"
           className="auth-card flex w-full max-w-[420px] flex-col items-center px-8 py-10"
@@ -295,7 +302,7 @@ function SignScreen() {
             ) : null}
           </motion.div>
         </motion.div>
-      </div>
+      </main>
     </MotionConfig>
   );
 }

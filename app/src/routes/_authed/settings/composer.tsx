@@ -1,3 +1,4 @@
+import { pageHead } from "@/lib/page-title";
 import {
   IconArrowDown,
   IconArrowUp,
@@ -72,6 +73,7 @@ import {
 } from "@/lib/composer/queries";
 
 export const Route = createFileRoute("/_authed/settings/composer")({
+  head: () => pageHead("输入助手"),
   component: ComposerSettingsPage,
 });
 

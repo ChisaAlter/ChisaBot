@@ -1,3 +1,4 @@
+import { pageHead } from "@/lib/page-title";
 import {
   IconChevronRight,
   IconCreditCard,
@@ -82,6 +83,7 @@ import {
 } from "../../../../../shared/confirmations";
 
 export const Route = createFileRoute("/_authed/settings/approvals")({
+  head: () => pageHead("权限与审批"),
   component: ApprovalPrefsPage,
 });
 

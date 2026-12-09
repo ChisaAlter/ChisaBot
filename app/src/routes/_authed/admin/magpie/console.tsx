@@ -1,3 +1,4 @@
+import { pageHead } from "@/lib/page-title";
 import { IconExternalLink, IconRefresh } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
@@ -14,6 +15,7 @@ import { MAGPIE_CONSOLE_PATH, magpieOverviewQueryOptions } from "@/lib/magpie";
 import { bindEmbeddedIframeLogoutHider } from "./iframe-chrome";
 
 export const Route = createFileRoute("/_authed/admin/magpie/console")({
+  head: () => pageHead("Magpie 管理控制台"),
   component: MagpieConsolePage,
 });
 

@@ -365,8 +365,16 @@ function MobileSearchButton({ scope }: { scope: ShellScope }) {
   );
 }
 
-/** The roster element the toggle points its `aria-controls` at. */
-export const ROSTER_ID = "chisabot-bot-list";
+const ROSTER_IDS: Record<ShellScope, string> = {
+  app: "chisabot-roster-app",
+  settings: "chisabot-roster-settings",
+  admin: "chisabot-roster-admin",
+};
+
+/** The roster element the toggle points its `aria-controls` at, scoped so parked sidebars never collide. */
+export function rosterIdForScope(scope: ShellScope): string {
+  return ROSTER_IDS[scope];
+}
 
 /**
  * 只用过鼠标的会话里，ToggleTip 在第一次悬停之前不挂 Base UI Tooltip（P2-2，FIX-PLAN §3 4e）。
