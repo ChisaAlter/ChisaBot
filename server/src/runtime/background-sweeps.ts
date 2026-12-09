@@ -7,6 +7,7 @@ import { buildResponsibilityTurn } from "../../../shared/responsibility-turn";
 import { workOwner } from "../../../shared/work-owner";
 import { readRunAssertion } from "../agents/callback-token";
 import { canUseComputer } from "../agents/computer-access";
+import { startChannelSearchBackfill } from "../channels/search-index";
 import type { AgentCoreStore } from "../agents/core-store";
 import { HANDOFF_KIND } from "../agents/handoff";
 import { createHandoffDelivery } from "../agents/handoff-delivery";
@@ -813,7 +814,10 @@ export async function startBackgroundSweeps(deps: {
     }
   }, 10_000);
 
+  const searchBackfill = startChannelSearchBackfill(database);
+
   function stopSyncSweeps() {
+    searchBackfill.stop();
     responsibilitySweep.stop();
     wakeUpSweep.stop();
     wakeUpReaper.stop();

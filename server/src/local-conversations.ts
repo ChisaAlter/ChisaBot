@@ -31,6 +31,14 @@ import {
   buildStopSummaryFromDb,
   type StopSummaryOperation,
 } from "./agents/stop-summary";
+import {
+  deleteDirectSearchMessage,
+  deleteDirectThreadSearchMessages,
+  deleteDirectUserSearchMessages,
+  type SearchIndexSqlClient,
+  syncDirectThreadSearchMessages,
+  upsertDirectSearchMessage,
+} from "./channels/search-index";
 import { readReleaseLocksOnStart } from "./config";
 import { withConfirmTurn, withToolAbort } from "./confirmations/context";
 import {
@@ -874,7 +882,7 @@ function ttl(seconds = 120) {
   return Math.min(300, Math.max(1, seconds));
 }
 
-class ConversationStore {
+export class ConversationStore {
   constructor(readonly database: Database) {}
 
   async thread(threadId: string): Promise<ThreadRow> {
@@ -987,23 +995,46 @@ class ConversationStore {
     state: unknown,
     sequence: bigint,
   ) {
-    const rows = await this.database.$client.unsafe(
-      `UPDATE chisabot_local_threads SET messages = $3::text::jsonb, state = $4::text::jsonb,
-       snapshot_sequence=$5::bigint, updated_at = now()
-       WHERE id = $1 AND run_id = $2 AND lock_expires_at > now() RETURNING id`,
-      [
+    const runInTx = async (tx: SearchIndexSqlClient) => {
+      const rows = (await tx.unsafe(
+        `UPDATE chisabot_local_threads SET messages = $3::text::jsonb, state = $4::text::jsonb,
+         snapshot_sequence=$5::bigint, updated_at = now()
+         WHERE id = $1 AND run_id = $2 AND lock_expires_at > now()
+         RETURNING id, owner_user_id, agent_id, updated_at`,
+        [
+          threadId,
+          runId,
+          JSON.stringify(messages),
+          JSON.stringify(state ?? {}),
+          String(sequence),
+        ],
+      )) as {
+        id: string;
+        owner_user_id: string;
+        agent_id: string | null;
+        updated_at: Date | string;
+      }[];
+      const updated = rows[0];
+      if (!updated)
+        throw new LocalConversationError(
+          "Thread run no longer owns its lock",
+          409,
+        );
+      await syncDirectThreadSearchMessages(tx, {
         threadId,
-        runId,
-        JSON.stringify(messages),
-        JSON.stringify(state ?? {}),
-        String(sequence),
-      ],
-    );
-    if (rows.length === 0)
-      throw new LocalConversationError(
-        "Thread run no longer owns its lock",
-        409,
-      );
+        ownerUserId: updated.owner_user_id,
+        agentId: updated.agent_id,
+        messages,
+        fallbackTimestamp: updated.updated_at,
+        cacheKey: this.database.$client,
+      });
+    };
+    const client = this.database.$client;
+    if (typeof client.begin === "function") {
+      await client.begin((tx) => runInTx(tx));
+    } else {
+      await runInTx(client);
+    }
   }
 
   /** 将直插用户消息以正式对话消息持久化到线程历史（按 id 幂等去重，严禁携带服务端私有 chisabotInbox 上下文）。 */
@@ -1013,7 +1044,7 @@ class ConversationStore {
     message: Message,
   ): Promise<void> {
     const clean = stripInboxContext(message);
-    await sql.unsafe(
+    const rows = await sql.unsafe<{ ord: number | null }[]>(
       `UPDATE chisabot_local_threads
        SET messages = CASE
          WHEN EXISTS (
@@ -1026,9 +1057,29 @@ class ConversationStore {
          ELSE (CASE WHEN jsonb_typeof(messages) = 'array' THEN messages ELSE '[]'::jsonb END) || jsonb_build_array($3::text::jsonb)
        END,
        updated_at = now()
-       WHERE id = $1`,
+       WHERE id = $1
+       RETURNING (
+         SELECT (e.idx - 1)::int
+         FROM jsonb_array_elements(
+           CASE WHEN jsonb_typeof(messages) = 'array' THEN messages ELSE '[]'::jsonb END
+         ) WITH ORDINALITY AS e(elem, idx)
+         WHERE e.elem->>'id' = $2
+         ORDER BY e.idx ASC
+         LIMIT 1
+       ) AS ord`,
       [threadId, clean.id, JSON.stringify(clean)],
     );
+    if (rows[0]) {
+      const ord = rows[0].ord;
+      await upsertDirectSearchMessage(sql, {
+        threadId,
+        message: clean,
+        ...(typeof ord === "number" && Number.isFinite(ord)
+          ? { messageOrd: ord }
+          : {}),
+        cacheKey: this.database.$client,
+      });
+    }
   }
 
   /** 更新尚未被主回合消费的已持久化用户消息内容（PATCH edit 同步正式历史）。 */
@@ -1037,21 +1088,34 @@ class ConversationStore {
     message: Message,
   ): Promise<void> {
     const clean = stripInboxContext(message);
-    await this.database.$client.unsafe(
-      `UPDATE chisabot_local_threads
-       SET messages = COALESCE(
-         (SELECT jsonb_agg(
-           CASE WHEN elem->>'id' = $2 THEN $3::text::jsonb ELSE elem END
-         )
-         FROM jsonb_array_elements(
-           CASE WHEN jsonb_typeof(messages) = 'array' THEN messages ELSE '[]'::jsonb END
-         ) AS elem),
-         '[]'::jsonb
-       ),
-       updated_at = now()
-       WHERE id = $1`,
-      [threadId, clean.id, JSON.stringify(clean)],
-    );
+    const runInTx = async (tx: SearchIndexSqlClient) => {
+      await tx.unsafe(
+        `UPDATE chisabot_local_threads
+         SET messages = COALESCE(
+           (SELECT jsonb_agg(
+             CASE WHEN elem->>'id' = $2 THEN $3::text::jsonb ELSE elem END
+           )
+           FROM jsonb_array_elements(
+             CASE WHEN jsonb_typeof(messages) = 'array' THEN messages ELSE '[]'::jsonb END
+           ) AS elem),
+           '[]'::jsonb
+         ),
+         updated_at = now()
+         WHERE id = $1`,
+        [threadId, clean.id, JSON.stringify(clean)],
+      );
+      await upsertDirectSearchMessage(tx, {
+        threadId,
+        message: clean,
+        cacheKey: this.database.$client,
+      });
+    };
+    const client = this.database.$client;
+    if (typeof client.begin === "function") {
+      await client.begin((tx) => runInTx(tx));
+    } else {
+      await runInTx(client);
+    }
   }
 
   /** 撤回尚未被消费的已持久化直插消息（remove/DELETE 同步正式历史）。 */
@@ -1059,20 +1123,34 @@ class ConversationStore {
     threadId: string,
     messageId: string,
   ): Promise<void> {
-    await this.database.$client.unsafe(
-      `UPDATE chisabot_local_threads
-       SET messages = COALESCE(
-         (SELECT jsonb_agg(elem)
-          FROM jsonb_array_elements(
-            CASE WHEN jsonb_typeof(messages) = 'array' THEN messages ELSE '[]'::jsonb END
-          ) AS elem
-          WHERE elem->>'id' IS DISTINCT FROM $2),
-         '[]'::jsonb
-       ),
-       updated_at = now()
-       WHERE id = $1`,
-      [threadId, messageId],
-    );
+    const runInTx = async (tx: SearchIndexSqlClient) => {
+      await tx.unsafe(
+        `UPDATE chisabot_local_threads
+         SET messages = COALESCE(
+           (SELECT jsonb_agg(elem)
+            FROM jsonb_array_elements(
+              CASE WHEN jsonb_typeof(messages) = 'array' THEN messages ELSE '[]'::jsonb END
+            ) AS elem
+            WHERE elem->>'id' IS DISTINCT FROM $2),
+           '[]'::jsonb
+         ),
+         updated_at = now()
+         WHERE id = $1`,
+        [threadId, messageId],
+      );
+      await deleteDirectSearchMessage(
+        tx,
+        threadId,
+        messageId,
+        this.database.$client,
+      );
+    };
+    const client = this.database.$client;
+    if (typeof client.begin === "function") {
+      await client.begin((tx) => runInTx(tx));
+    } else {
+      await runInTx(client);
+    }
   }
 
   async append(
@@ -1269,6 +1347,11 @@ export async function closeInterruptedRun(
           String(last.sequence),
         ],
       );
+      await syncDirectThreadSearchMessages(tx, {
+        threadId,
+        messages: persistedMessages,
+        cacheKey: database.$client,
+      });
     }
     return appended.length > 0;
   });
@@ -4996,6 +5079,11 @@ export async function createLocalConversations(
             "DELETE FROM chisabot_local_threads WHERE owner_user_id = $1",
             [actorId],
           );
+          await deleteDirectUserSearchMessages(
+            transaction,
+            actorId,
+            database.$client,
+          );
         });
         await cancelSchedulesForDeletedThreads(database.$client, actorId, null);
         return Response.json({ success: true });
@@ -5805,6 +5893,7 @@ export async function createLocalConversations(
           "DELETE FROM chisabot_thread_inbox WHERE thread_id = $1",
           [threadId],
         );
+        await deleteDirectThreadSearchMessages(database.$client, threadId);
         // 模块 13 M2：挂在这段对话上的例程一起取消，不再到点发到别的对话。
         await cancelSchedulesForDeletedThreads(database.$client, actorId, [
           threadId,

@@ -21,6 +21,7 @@
  * every action writes to.
  */
 import postgres from "postgres";
+import { syncDirectThreadSearchMessages } from "./channels/search-index";
 import {
   FRAME_RETENTION_MS,
   type PageFrameStore,
@@ -376,6 +377,10 @@ function databaseLocalEventsConnection(
                  where id = $2`,
                 [messagesJson, threadId],
               );
+              await syncDirectThreadSearchMessages(tx, {
+                threadId,
+                messages: applied.messages,
+              });
               materializedTimestamps = applied.materializedCount;
             }
           }
@@ -664,6 +669,10 @@ function defaultLocalEventsConnection(
                 set messages = ${messagesJson}::text::jsonb
                 where id = ${threadId}
               `;
+              await syncDirectThreadSearchMessages(tx, {
+                threadId,
+                messages: applied.messages,
+              });
               materializedTimestamps = applied.materializedCount;
             }
           }

@@ -1,4 +1,5 @@
 import type { Message } from "@ag-ui/client";
+import { syncDirectThreadSearchMessages } from "./channels/search-index";
 import type { Database } from "./db/client";
 
 /**
@@ -255,12 +256,19 @@ export async function truncateThread(
         if (times.length) cutAt = new Date(Math.min(...times)).toISOString();
       }
     }
+    const keptMessages = row.messages.slice(0, plan.index);
     await transaction.unsafe(
       `UPDATE chisabot_local_threads SET messages = $2::text::jsonb,
        snapshot_sequence=(SELECT coalesce(max(sequence),0) FROM chisabot_local_events WHERE thread_id=$1),
        updated_at = now() WHERE id = $1`,
-      [input.threadId, JSON.stringify(row.messages.slice(0, plan.index))],
+      [input.threadId, JSON.stringify(keptMessages)],
     );
+    await syncDirectThreadSearchMessages(transaction, {
+      threadId: input.threadId,
+      ownerUserId: input.ownerUserId,
+      messages: keptMessages,
+      cacheKey: database.$client,
+    });
     await transaction.unsafe(
       `INSERT INTO chisabot_thread_truncations (thread_id, owner_user_id, from_message_id, mode, removed, previous_messages)
        VALUES ($1, $2, $3, $4, $5::text::jsonb, $6::text::jsonb)`,
