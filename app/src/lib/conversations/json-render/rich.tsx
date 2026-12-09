@@ -12,6 +12,7 @@ import {
   useState,
 } from "react";
 import { useElementSync, useResizeObserver } from "@/hooks";
+import { preferredScrollBehavior } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 import { normaliseTone } from "../../../../../shared/json-render/catalog";
 import { iconFor } from "./icons";
@@ -428,7 +429,7 @@ export function Carousel({
     if (el)
       el.scrollBy({
         left: direction * el.clientWidth * 0.85,
-        behavior: "smooth",
+        behavior: preferredScrollBehavior("smooth"),
       });
   };
   return (

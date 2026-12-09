@@ -30,7 +30,11 @@ import {
   TranscriptSizeCache,
   VIRTUAL_BUFFER_PX,
 } from "@/lib/chat/virtual-transcript";
-import { DURATION_MS, usePresenceMount } from "@/lib/motion";
+import {
+  DURATION_MS,
+  preferredScrollBehavior,
+  usePresenceMount,
+} from "@/lib/motion";
 import { cn } from "@/lib/utils";
 
 const refIds = new WeakMap<object, number>();
@@ -263,7 +267,8 @@ export function useVirtuaDataLayer<Row extends { id: string }>(
               options?.align === "nearest"
                 ? "nearest"
                 : (options?.align ?? "center"),
-            smooth: options?.behavior === "smooth",
+            smooth:
+              preferredScrollBehavior(options?.behavior ?? "auto") === "smooth",
           });
           return true;
         }
