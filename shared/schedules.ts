@@ -7,14 +7,15 @@ export const SCHEDULE_DEFAULT_TZ = "Asia/Shanghai";
 
 /**
  * 主动巡检 / 盯盘类定时任务：当机器人检查后发现「暂无新动态 / 无需打扰用户」时，
- * 回复 ⟦chisabot:silent⟧ 或 HEARTBEAT_OK，系统将静默记录运行完成并从对话历史中收起该次空巡检，做到「无事不打扰，有事主动开口」。
+ * 仅回复完整控制值 ⟦chisabot:silent⟧、HEARTBEAT_OK、NO_REPLY 或 [PASS]，
+ * 系统将静默记录运行完成并从对话历史中收起该次空巡检，做到「无事不打扰，有事主动开口」。
  */
 export function isSilentScheduleReply(text: string): boolean {
   const t = text.trim();
   if (!t) return false;
   return (
-    t.includes(SCHEDULE_SILENT_MARKER) ||
-    /^HEARTBEAT_OK\b/i.test(t) ||
+    t === SCHEDULE_SILENT_MARKER ||
+    /^(?:HEARTBEAT_OK|NO_REPLY|\[PASS\])$/i.test(t) ||
     /^(?:无事不打扰|无需打扰|暂无异常无需打扰)[。.！!]?$/.test(t)
   );
 }

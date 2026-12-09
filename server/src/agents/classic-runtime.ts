@@ -16,13 +16,22 @@ import {
 import { Observable } from "rxjs";
 import type { z } from "zod";
 import { buildLengthTruncationContinuation } from "../../../shared/model-routing";
+import {
+  applyWorkbenchParentSlot,
+  compileParentPromptWithWorkbench,
+  type PromptWorkbenchStore,
+} from "../prompts/workbench-store";
 import { prunePriorTurnPreambles } from "./preamble-prune";
+import type { CompiledTurnPrompt } from "./prompt-compiler";
 
 /** Compatibility for existing builtin bindings. New DSH bindings own their own loop. */
 export type ClassicAgentConfiguration =
   | {
       model: LanguageModel;
       prompt?: string;
+      compiledPrompt?: CompiledTurnPrompt;
+      compilePrompt?: (parentOverride: string | null) => CompiledTurnPrompt;
+      promptWorkbench?: PromptWorkbenchStore;
       apiKey?: string;
       maxSteps?: number;
       tools?: {
@@ -47,10 +56,29 @@ const resultOutput = (value: unknown) =>
     ? { type: "text" as const, value }
     : { type: "json" as const, value: value as never };
 
+function systemTextOf(content: unknown): string {
+  if (typeof content === "string") return content.trim();
+  if (!Array.isArray(content)) return "";
+  return content
+    .map((part) =>
+      part &&
+      typeof part === "object" &&
+      "type" in part &&
+      (part as { type?: unknown }).type === "text" &&
+      "text" in part &&
+      typeof (part as { text?: unknown }).text === "string"
+        ? (part as { text: string }).text
+        : "",
+    )
+    .join("\n")
+    .trim();
+}
+
 /** Product history stays AG-UI; only the provider boundary converts it to AI SDK messages. */
 export function modelMessages(
   input: RunAgentInput,
   prompt?: string,
+  extraSystemMessages?: readonly string[],
 ): ModelMessage[] {
   const outboundMessages = prunePriorTurnPreambles(input.messages);
   const names = new Map<string, string>();
@@ -60,18 +88,32 @@ export function modelMessages(
         names.set(call.id, call.function.name);
     }
   const messages: ModelMessage[] = [];
-  const system = [
+  const systemMessagesFromInput = outboundMessages
+    .filter((message) => message.role === "system")
+    .map((message) => systemTextOf(message.content))
+    .filter(Boolean);
+  const system: Array<string | undefined> = [
     prompt,
+    ...(extraSystemMessages ?? []),
+    ...systemMessagesFromInput,
     ...input.context.map(
       (context) => `${context.description}:\n${context.value}`,
     ),
   ];
   if (input.state && Object.keys(input.state).length)
     system.push(`Application state:\n${JSON.stringify(input.state)}`);
-  if (system.some(Boolean))
+  const dedupedSystem: string[] = [];
+  const seenSystem = new Set<string>();
+  for (const part of system) {
+    const clean = part?.trim();
+    if (!clean || seenSystem.has(clean)) continue;
+    seenSystem.add(clean);
+    dedupedSystem.push(clean);
+  }
+  if (dedupedSystem.length > 0)
     messages.push({
       role: "system",
-      content: system.filter(Boolean).join("\n\n"),
+      content: dedupedSystem.join("\n\n"),
     });
   const answered = new Set<string>();
   for (const message of outboundMessages) {
@@ -250,7 +292,77 @@ export class ClassicRuntimeAgent extends AbstractAgent {
             inputSchema: tool.parameters as never,
             execute: (args, context) => tool.execute(args, context),
           };
-        const messages = modelMessages(input, this.config.prompt);
+        const effectiveTools = [
+          ...input.tools.map((tool) => ({
+            name: tool.name,
+            description: tool.description,
+            parameters: tool.parameters,
+            ref: `surface/${tool.name}`,
+          })),
+          ...(this.config.tools ?? []).map((tool) => ({
+            name: tool.name,
+            description: tool.description,
+            parameters: tool.parameters,
+            ref: `builtin/${tool.name}`,
+          })),
+        ];
+        const turnPrompt = this.config.promptWorkbench
+          ? await this.config.promptWorkbench.snapshot().catch(() => null)
+          : null;
+        let effectivePrompt = this.config.prompt;
+        let extraDynamicMessages: string[] = [];
+
+        if (this.config.compiledPrompt) {
+          effectivePrompt = this.config.compiledPrompt.systemPrompt;
+          extraDynamicMessages = this.config.compiledPrompt.dynamicSystemMessages;
+        } else if (this.config.compilePrompt) {
+          const compiled = turnPrompt
+            ? compileParentPromptWithWorkbench({
+                turnPrompt,
+                spec: {
+                  targetCore: "native",
+                  turnContext: {
+                    kind: "conversation",
+                    audience: "direct",
+                    surface: "web",
+                    trigger: "message",
+                    conversationId: input.threadId,
+                  },
+                  bot: { name: "助手" },
+                },
+                tools: effectiveTools,
+              })
+            : this.config.compilePrompt(null);
+          if (turnPrompt) {
+            const compiledCustom = this.config.compilePrompt(
+              turnPrompt.isModified("parent")
+                ? turnPrompt.resolve("parent")
+                : null,
+            );
+            effectivePrompt = compiledCustom.systemPrompt;
+            extraDynamicMessages = compiledCustom.dynamicSystemMessages;
+          } else {
+            effectivePrompt = compiled.systemPrompt;
+            extraDynamicMessages = compiled.dynamicSystemMessages;
+          }
+        } else if (turnPrompt && effectivePrompt !== undefined) {
+          const inputSystemTexts = input.messages
+            .filter((m) => m.role === "system")
+            .map((m) => systemTextOf(m.content))
+            .filter(Boolean);
+          effectivePrompt = applyWorkbenchParentSlot({
+            turnPrompt,
+            assembledPrompt: effectivePrompt,
+            systemMessagesText: inputSystemTexts,
+            tools: effectiveTools,
+          });
+        }
+
+        const messages = modelMessages(
+          input,
+          effectivePrompt,
+          extraDynamicMessages,
+        );
         const system =
           messages[0]?.role === "system"
             ? (messages.shift() as Extract<ModelMessage, { role: "system" }>)

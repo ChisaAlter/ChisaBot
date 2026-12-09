@@ -27,6 +27,7 @@ import {
   scenarioRouteOverrides,
 } from "../../../shared/model-scenario-routing";
 import { isStoppedEmptyReplyId } from "../../../shared/stopped-reply";
+import { resolveTurnContext, type TurnContext } from "../../../shared/turn-context";
 import { CHISABOT_WAITING_METADATA } from "../approvals/native-context";
 import type { ApprovalContinuation } from "../approvals/types";
 import type { HeadlessTool } from "../computer/headless-tools";
@@ -64,7 +65,8 @@ import type { ToolImagePart } from "../conversations/tool-images";
 import type { ModelConnectionPooledKeyRuntime } from "../model-settings";
 import type { GrantedTool } from "../plugins/tools";
 import {
-  composeParentPromptWithWorkbench,
+  applyWorkbenchParentSlot,
+  compileParentPromptWithWorkbench,
   type PromptWorkbenchStore,
 } from "../prompts/workbench-store";
 import type { UsageBreakdownService } from "../quotas/usage-breakdown";
@@ -104,6 +106,12 @@ import {
 import { guaranteeFinalAnswer } from "./final-answer-guard";
 import type { ModelObservationService } from "./model-observation";
 import { PLAN_RUN_COMPLETED, type PlanModelConfig } from "./plan-model";
+import type { CompiledTurnPrompt } from "./prompt-compiler";
+import {
+  createStreamingReplyGateBuffer,
+  defaultTurnRetryClaimLedger,
+  type TurnRetryClaimLedger,
+} from "./reply-gate";
 import { currentRuntimeSurfaceTools } from "./runtime-tool-context";
 
 export { migrationContext };
@@ -137,6 +145,12 @@ export type DshRuntimeConfiguration = {
     signal: AbortSignal,
   ) => Promise<readonly GrantedTool[]>;
   prompt: (tools: readonly GrantedTool[]) => string;
+  compilePrompt?: (
+    tools: readonly GrantedTool[],
+    parentOverride: string | null,
+  ) => CompiledTurnPrompt;
+  turnContext?: TurnContext;
+  replyGateLedger?: TurnRetryClaimLedger;
   prepareInput?: (input: RunAgentInput) => Promise<RunAgentInput>;
   connection: {
     provider: "openai" | "anthropic";
@@ -1009,39 +1023,72 @@ export class DshRuntimeAgent
         const previous = preparedInput.messages
           .slice(0, at)
           .filter((x) => x.role !== "system");
-        const baseAssembledPrompt = this.configuration.prompt([
-          ...tools.values(),
-        ]);
         const systemMessagesText = preparedInput.messages
           .filter((message) => message.role === "system")
           .map(textOf);
         const inboxText = inboxInstructions(preparedInput.messages);
-        let effectiveBasePrompt = baseAssembledPrompt;
-        if (this.configuration.promptWorkbench) {
-          const turnPrompt = await this.configuration.promptWorkbench
-            .snapshot()
-            .catch(() => null);
-          if (turnPrompt) {
-            const dynamicNames = new Set(
-              contributed.map((surface) => surface.definition.name),
-            );
-            effectiveBasePrompt = composeParentPromptWithWorkbench({
-              turnPrompt,
-              baseAssembledPrompt,
-              systemMessagesText,
-              inboxText,
-              tools: [...tools.values()],
-              dynamicToolNames: dynamicNames,
-            });
-          }
+        const turnContext =
+          this.configuration.turnContext ??
+          resolveTurnContext({
+            threadId: input.threadId,
+            forwardedProps: input.forwardedProps,
+          });
+        const turnPrompt = this.configuration.promptWorkbench
+          ? await this.configuration.promptWorkbench.snapshot().catch(() => null)
+          : null;
+        const dynamicNames = new Set(
+          contributed.map((surface) => surface.definition.name),
+        );
+        let effectivePromptText: string;
+        let compiledDynamicMessages: string[] = [];
+        if (this.configuration.compilePrompt) {
+          const compiled = turnPrompt
+            ? compileParentPromptWithWorkbench({
+                turnPrompt,
+                spec: {
+                  targetCore: "native",
+                  turnContext,
+                  bot: { id: scope.botId, name: scope.botId },
+                },
+                tools: [...tools.values()],
+                dynamicToolNames: dynamicNames,
+              })
+            : this.configuration.compilePrompt([...tools.values()], null);
+          const resolvedCompiled = turnPrompt
+            ? this.configuration.compilePrompt(
+                [...tools.values()],
+                turnPrompt.isModified("parent")
+                  ? turnPrompt.resolve("parent")
+                  : null,
+              )
+            : compiled;
+          effectivePromptText = resolvedCompiled.systemPrompt;
+          compiledDynamicMessages = resolvedCompiled.dynamicSystemMessages;
+        } else {
+          const assembledPrompt = this.configuration.prompt([
+            ...tools.values(),
+          ]);
+          effectivePromptText = turnPrompt
+            ? applyWorkbenchParentSlot({
+                turnPrompt,
+                assembledPrompt,
+                systemMessagesText,
+                inboxText,
+                tools: [...tools.values()],
+                dynamicToolNames: dynamicNames,
+              })
+            : assembledPrompt;
         }
         const request: DshBindingInput = {
           ...identity,
           prompt: [
-            effectiveBasePrompt,
+            effectivePromptText,
+            ...compiledDynamicMessages,
             ...systemMessagesText,
             ...inboxText,
-          ].join("\n\n"),
+          ]
+            .filter(Boolean)
+            .join("\n\n"),
           initialContext: migrationContext(previous, migrationBudget),
           toolCapability: capability.capability,
           steering: Boolean(steering),
@@ -1083,14 +1130,30 @@ export class DshRuntimeAgent
         );
         let replaying = Boolean(recovered);
         const recoveredLifecycles = createEventLifecycles();
+        const logicalTurnId = `${scope.botId}:${input.threadId}:${requestId}`;
+        const replyGate = createStreamingReplyGateBuffer({
+          turnId: logicalTurnId,
+          context: turnContext,
+          hasTools: tools.size > 0,
+          ledger:
+            this.configuration.replyGateLedger ?? defaultTurnRetryClaimLedger,
+        });
+        let finalGateResult: ReturnType<typeof replyGate.finalizeTurn> | null =
+          null;
+        let replyGateRetried = false;
         projection = new DshEventProjection(
           binding.sessionId,
           (event) => {
-            if (replaying) recoveredLifecycles.accept(event);
-            else emit(event);
+            if (replaying) {
+              recoveredLifecycles.accept(event);
+            } else {
+              for (const gatedEvent of replyGate.acceptEvent(event)) {
+                emit(gatedEvent);
+              }
+            }
           },
           recovered?.input.messages ?? input.messages,
-          new Set([requestId]),
+          new Set([requestId, `${requestId}:reply-gate-retry`]),
         );
         projection.baseline(page.records, page.cursor);
         if (!recovered)
@@ -1428,6 +1491,47 @@ export class DshRuntimeAgent
                 waitAfterSeq = projection.cursor;
                 continue;
               }
+              if (
+                !activeSession?.waiting &&
+                projection.lastReason?.kind === "completed"
+              ) {
+                const propsSchedule =
+                  input.forwardedProps &&
+                  typeof input.forwardedProps === "object" &&
+                  !Array.isArray(input.forwardedProps)
+                    ? (
+                        input.forwardedProps as {
+                          chisabotSchedule?: { manual?: unknown };
+                        }
+                      ).chisabotSchedule
+                    : null;
+                const gateOutcome = replyGate.finalizeTurn({
+                  userText: textOf(latest),
+                  waitingForApproval: false,
+                  manual: propsSchedule?.manual === true,
+                });
+                if (
+                  gateOutcome.decision.kind === "retry_once" &&
+                  !replyGateRetried
+                ) {
+                  replyGateRetried = true;
+                  replyGate.resetForRetry();
+                  await client.prompt({
+                    sessionId: binding.sessionId,
+                    requestId: `${requestId}:reply-gate-retry`,
+                    mode: "queue",
+                    content: [
+                      {
+                        type: "text",
+                        text: gateOutcome.decision.nudgeMessage,
+                      },
+                    ],
+                  });
+                  waitAfterSeq = projection.cursor;
+                  continue;
+                }
+                finalGateResult = gateOutcome;
+              }
             }
           }
           break;
@@ -1446,6 +1550,15 @@ export class DshRuntimeAgent
           waiting ? "waiting" : "projecting",
         );
         if (waiting) {
+          const waitingGate =
+            finalGateResult ??
+            replyGate.finalizeTurn({
+              userText: textOf(latest),
+              waitingForApproval: true,
+            });
+          for (const gatedEvent of waitingGate.flushEvents) {
+            emit(gatedEvent);
+          }
           emit({
             type: EventType.CUSTOM,
             name: "chisabot.headless.waiting",
@@ -1519,6 +1632,31 @@ export class DshRuntimeAgent
               "DSH execution was interrupted.",
           );
         else {
+          const resolvedGate =
+            finalGateResult ??
+            replyGate.finalizeTurn({
+              userText: textOf(latest),
+            });
+          for (const gatedEvent of resolvedGate.flushEvents) {
+            emit(gatedEvent);
+          }
+          if (resolvedGate.decision.kind === "failed") {
+            const failMsgId = `${input.runId}:reply-gate-failed`;
+            emit({
+              type: EventType.TEXT_MESSAGE_START,
+              messageId: failMsgId,
+              role: "assistant",
+            } as BaseEvent);
+            emit({
+              type: EventType.TEXT_MESSAGE_CONTENT,
+              messageId: failMsgId,
+              delta: resolvedGate.decision.reason,
+            } as BaseEvent);
+            emit({
+              type: EventType.TEXT_MESSAGE_END,
+              messageId: failMsgId,
+            } as BaseEvent);
+          }
           if (coreLedger && ledgerClaimed && ledgerActorId && ledgerBotId) {
             await coreLedger
               .stageRunCompletion({
@@ -1556,6 +1694,9 @@ export class DshRuntimeAgent
             threadId: input.threadId,
             runId: input.runId,
             metadata: {
+              ...(resolvedGate.decision.kind === "silent"
+                ? { replyGate: resolvedGate.decision }
+                : {}),
               ...(projection.model &&
               projection.model.model !== this.configuration.connection.model
                 ? {
