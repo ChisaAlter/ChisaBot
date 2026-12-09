@@ -58,19 +58,11 @@
   }
 
   // ---------- Step 1: 自动 SSH / 手动命令 ----------
-  function setTab(mode) {
-    const isManual = mode === "manual";
-    $("tabAuto").classList.toggle("is-active", !isManual);
-    $("tabAuto").setAttribute("aria-selected", String(!isManual));
-    $("tabManual").classList.toggle("is-active", isManual);
-    $("tabManual").setAttribute("aria-selected", String(isManual));
-    $("autoSshPane").classList.toggle("hidden", isManual);
-    $("manualPane").classList.toggle("hidden", !isManual);
-    if (isManual) void refreshManualCommand();
-  }
-
-  $("tabAuto").addEventListener("click", () => setTab("auto"));
-  $("tabManual").addEventListener("click", () => setTab("manual"));
+  initTablist($("deployModeTabs"), {
+    onChange(tab) {
+      if (tab.id === "tabManual") void refreshManualCommand();
+    },
+  });
 
   function syncAuthFields() {
     const method = $("sshAuthMethod").value;
@@ -330,8 +322,10 @@
       list.append(li);
     }
     const pct = Math.round((doneCount / STAGES.length) * 100);
-    $("deployPercent").textContent = `${pct}%`;
-    $("deployBar").style.width = `${pct}%`;
+    setProgress($("deployProgress"), pct, {
+      fillEl: $("deployBar"),
+      labelEl: $("deployPercent"),
+    });
   }
 
   function appendLog(line) {

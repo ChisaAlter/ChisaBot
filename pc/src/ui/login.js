@@ -401,12 +401,13 @@
   });
 
   // ---------- 错误（就近）----------
+  const serverErrorOpts = { hintEl: $("serverHint"), hideHintOnError: true };
   function clearErrors() {
-    for (const el of [server, user, pass]) el.removeAttribute("aria-invalid");
-    for (const id of ["serverError", "passError", "err"]) {
-      $(id).textContent = "";
-      $(id).classList.add("hidden");
-    }
+    setFieldError(server, $("serverError"), "", serverErrorOpts);
+    user.removeAttribute("aria-invalid");
+    setFieldError(pass, $("passError"), "");
+    $("err").textContent = "";
+    $("err").classList.add("hidden");
   }
   function fail(error) {
     const raw =
@@ -417,16 +418,11 @@
     const kind = match ? match[1] : "invalid";
     const text = match ? match[2] : raw;
     if (kind === "unreachable" || kind === "cert" || kind === "invalid") {
-      server.setAttribute("aria-invalid", "true");
-      $("serverError").textContent = text;
-      $("serverError").classList.remove("hidden");
-      $("serverHint").classList.add("hidden");
+      setFieldError(server, $("serverError"), text, serverErrorOpts);
       server.focus();
     } else if (kind === "auth") {
       user.setAttribute("aria-invalid", "true");
-      pass.setAttribute("aria-invalid", "true");
-      $("passError").textContent = text;
-      $("passError").classList.remove("hidden");
+      setFieldError(pass, $("passError"), text);
       pass.focus();
       pass.select();
     } else {
@@ -435,15 +431,12 @@
     }
   }
   server.addEventListener("input", () => {
-    server.removeAttribute("aria-invalid");
-    $("serverError").classList.add("hidden");
-    $("serverHint").classList.remove("hidden");
+    setFieldError(server, $("serverError"), "", serverErrorOpts);
   });
   for (const el of [user, pass])
     el.addEventListener("input", () => {
       user.removeAttribute("aria-invalid");
-      pass.removeAttribute("aria-invalid");
-      $("passError").classList.add("hidden");
+      setFieldError(pass, $("passError"), "");
     });
   server.addEventListener("blur", () => {
     const value = normalize(server.value);
@@ -516,10 +509,12 @@
     history.classList.remove("is-leaving");
     renderHistory();
     history.hidden = false;
+    server.setAttribute("aria-expanded", "true");
     historyBtn.setAttribute("aria-expanded", "true");
   }
   function closeHistory() {
     if (!isHistoryOpen()) return;
+    server.setAttribute("aria-expanded", "false");
     historyBtn.setAttribute("aria-expanded", "false");
     if (reducedMotion.matches) {
       history.classList.remove("is-leaving");

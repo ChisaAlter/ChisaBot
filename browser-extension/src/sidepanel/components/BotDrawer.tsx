@@ -1,4 +1,6 @@
+import type { RefObject } from "react";
 import type { BotSummary, ThreadSummary } from "../../types/protocol";
+import { useModalDialog } from "./useModalDialog";
 
 interface BotDrawerProps {
   open: boolean;
@@ -6,6 +8,7 @@ interface BotDrawerProps {
   selectedBotId: string | null;
   threads: ThreadSummary[];
   activeThreadId: string | null;
+  returnFocusRef?: RefObject<HTMLElement | null>;
   onClose: () => void;
   onSelectBot: (bot: BotSummary) => void;
   onNewThread: () => void;
@@ -18,15 +21,20 @@ export function BotDrawer({
   selectedBotId,
   threads,
   activeThreadId,
+  returnFocusRef,
   onClose,
   onSelectBot,
   onNewThread,
   onSelectThread,
 }: BotDrawerProps) {
+  const dialogRef = useModalDialog({ open, onClose, returnFocusRef });
+
   if (!open) return null;
 
   return (
     <div
+      ref={dialogRef}
+      tabIndex={-1}
       className="sp-backdrop"
       role="dialog"
       aria-modal="true"
@@ -35,7 +43,11 @@ export function BotDrawer({
         if (e.target === e.currentTarget) onClose();
       }}
       onKeyDown={(e) => {
-        if (e.key === "Escape") onClose();
+        if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          onClose();
+        }
       }}
     >
       <aside className="sp-drawer" data-surface="elevated">

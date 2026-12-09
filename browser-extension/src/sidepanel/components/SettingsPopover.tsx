@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type RefObject, useState } from "react";
 import { normalizeDomainEntry } from "../../background/storage";
 import {
   BROWSER_PERMISSION_INFO,
@@ -9,6 +9,7 @@ import {
   type MaterialId,
   type ThemeId,
 } from "../../types/protocol";
+import { useModalDialog } from "./useModalDialog";
 
 const TIERS = BROWSER_PERMISSION_TIERS.map((id) => ({
   id,
@@ -44,6 +45,7 @@ interface SettingsPopoverProps {
   open: boolean;
   auth: CompanionAuthRecord | null;
   settings: CompanionLocalSettings;
+  returnFocusRef?: RefObject<HTMLElement | null>;
   onClose: () => void;
   onUpdateSettings: (patch: Partial<CompanionLocalSettings>) => void;
   onLogout: () => void;
@@ -53,12 +55,14 @@ export function SettingsPopover({
   open,
   auth,
   settings,
+  returnFocusRef,
   onClose,
   onUpdateSettings,
   onLogout,
 }: SettingsPopoverProps) {
   const [domainInput, setDomainInput] = useState("");
   const [domainError, setDomainError] = useState<string | null>(null);
+  const dialogRef = useModalDialog({ open, onClose, returnFocusRef });
 
   if (!open) return null;
 
@@ -85,6 +89,8 @@ export function SettingsPopover({
 
   return (
     <div
+      ref={dialogRef}
+      tabIndex={-1}
       className="sp-settings-overlay"
       role="dialog"
       aria-modal="true"
@@ -93,7 +99,11 @@ export function SettingsPopover({
         if (e.target === e.currentTarget) onClose();
       }}
       onKeyDown={(e) => {
-        if (e.key === "Escape") onClose();
+        if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          onClose();
+        }
       }}
     >
       <div className="sp-settings-panel" data-surface="elevated">
@@ -120,6 +130,7 @@ export function SettingsPopover({
                 type="button"
                 className="sp-tier-option"
                 data-selected={settings.tier === tier.id}
+                aria-pressed={settings.tier === tier.id}
                 onClick={() => onUpdateSettings({ tier: tier.id })}
               >
                 <span className="sp-tier-title">{tier.label}</span>
@@ -213,6 +224,7 @@ export function SettingsPopover({
                 type="button"
                 className="sp-seg-btn"
                 data-selected={settings.appearance.theme === t.id}
+                aria-pressed={settings.appearance.theme === t.id}
                 onClick={() =>
                   onUpdateSettings({
                     appearance: { ...settings.appearance, theme: t.id },
@@ -234,6 +246,7 @@ export function SettingsPopover({
                 type="button"
                 className="sp-seg-btn"
                 data-selected={settings.appearance.colorMode === m.id}
+                aria-pressed={settings.appearance.colorMode === m.id}
                 onClick={() =>
                   onUpdateSettings({
                     appearance: { ...settings.appearance, colorMode: m.id },
@@ -251,6 +264,7 @@ export function SettingsPopover({
                 type="button"
                 className="sp-seg-btn"
                 data-selected={settings.appearance.material === mat.id}
+                aria-pressed={settings.appearance.material === mat.id}
                 onClick={() =>
                   onUpdateSettings({
                     appearance: { ...settings.appearance, material: mat.id },

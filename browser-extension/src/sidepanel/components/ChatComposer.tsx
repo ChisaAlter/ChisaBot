@@ -81,6 +81,7 @@ export function ChatComposer({
       >
         <textarea
           className="sp-textarea"
+          aria-label="输入消息"
           placeholder={
             attached
               ? "向助手提问，或让它查看并协作操作当前网页…（Enter 发送）"
@@ -98,6 +99,7 @@ export function ChatComposer({
             type="button"
             className="sp-attach-pill"
             data-attached={attached}
+            aria-pressed={attached}
             title={
               attached
                 ? `点击断开当前页附着（${summarizeTab(activeTab)}）`

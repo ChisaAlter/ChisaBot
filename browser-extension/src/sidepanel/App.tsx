@@ -132,6 +132,8 @@ export function App() {
   const [running, setRunning] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const drawerTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const settingsTriggerRef = useRef<HTMLButtonElement | null>(null);
   const feedEndRef = useRef<HTMLDivElement | null>(null);
   const bootstrappedRef = useRef<string | null>(null);
 
@@ -431,6 +433,8 @@ export function App() {
       <TopBar
         runtime={runtime}
         botName={botName}
+        drawerTriggerRef={drawerTriggerRef}
+        settingsTriggerRef={settingsTriggerRef}
         onOpenDrawer={() => setDrawerOpen(true)}
         onOpenVoice={() =>
           void rpc({ type: "PANEL_OPEN_VOICE", botId: selectedBot?.id })
@@ -545,6 +549,7 @@ export function App() {
         selectedBotId={selectedBot?.id ?? null}
         threads={threads}
         activeThreadId={activeThreadId}
+        returnFocusRef={drawerTriggerRef}
         onClose={() => setDrawerOpen(false)}
         onSelectBot={(bot) => void openBotThread(bot)}
         onNewThread={() => {
@@ -565,6 +570,7 @@ export function App() {
         open={settingsOpen}
         auth={runtime.auth}
         settings={runtime.settings}
+        returnFocusRef={settingsTriggerRef}
         onClose={() => setSettingsOpen(false)}
         onUpdateSettings={handleUpdateSettings}
         onLogout={() => {

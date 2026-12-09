@@ -66,7 +66,7 @@ export function LoginView({
   }
 
   return (
-    <div className="sp-login-page">
+    <main className="sp-login-page">
       <div className="sp-login-hero">
         <img
           src="../icons/icon-128.png"
@@ -134,6 +134,7 @@ export function LoginView({
             type="button"
             className="sp-seg-btn"
             data-selected={mode === "password"}
+            aria-pressed={mode === "password"}
             onClick={() => {
               setMode("password");
               setError(null);
@@ -145,6 +146,7 @@ export function LoginView({
             type="button"
             className="sp-seg-btn"
             data-selected={mode === "pairing"}
+            aria-pressed={mode === "pairing"}
             onClick={() => {
               setMode("pairing");
               setError(null);
@@ -237,6 +239,6 @@ export function LoginView({
               : "验证配对码并绑定"}
         </button>
       </form>
-    </div>
+    </main>
   );
 }
