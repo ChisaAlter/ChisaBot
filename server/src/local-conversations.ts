@@ -121,12 +121,10 @@ import {
   withSteering,
 } from "./thread-inbox";
 import {
+  createThreadMessagesCache,
   DEFAULT_HISTORY_PAGE_MESSAGES,
-  messagesDelta,
-  messagesPageBefore,
   parseTailLimit,
-  sliceMessagesFromId,
-  tailMessagesPage,
+  readCachedThreadMessages,
   THREAD_MESSAGES_DELTA_HANDLED_HEADER,
 } from "./thread-messages-delta";
 import {
@@ -921,6 +919,22 @@ class ConversationStore {
     );
     if (!rows[0]) throw new LocalConversationError("Thread not found", 404);
     return rows[0].messages;
+  }
+
+  async threadMessagesDigest(
+    threadId: string,
+  ): Promise<{ digest: string; count: number }> {
+    const rows = await this.database.$client.unsafe<
+      { digest: string; count: number }[]
+    >(
+      "SELECT md5(messages::text) AS digest, jsonb_array_length(messages) AS count FROM chisabot_local_threads WHERE id = $1",
+      [threadId],
+    );
+    if (!rows[0]) throw new LocalConversationError("Thread not found", 404);
+    return {
+      digest: rows[0].digest,
+      count: Number(rows[0].count),
+    };
   }
 
   async ownedMessages({
@@ -4899,6 +4913,7 @@ export async function createLocalConversations(
     };
   };
   const runner = new PostgresAgentRunner(store, client, inbox);
+  const messagesCache = createThreadMessagesCache();
   let workers: ThreadWorkerRoutes | undefined;
   let triageClassifier: MidTurnTriageClassifier | undefined =
     options?.triageClassifier;
@@ -5014,24 +5029,11 @@ export async function createLocalConversations(
         // 图片带上宽高，网页先按比例留框（DESIGN.md §83.2）。只改回给浏览器的这份，不改存储。
         // 本地路由原生支持 tail / since / cursor 并加跳过头，避免 threadMessagesDelta 中间件二次解析与截尾。
         if (operation === "messages") {
-          const rawMessages = await store.threadMessages(threadId);
           const hasSince = url.searchParams.has("since");
           const hasCursor = url.searchParams.has("cursor");
           const hasTail = url.searchParams.has("tail");
           const hasBefore = url.searchParams.has("before");
           const hasFrom = url.searchParams.has("from");
-          const dims = imageDimsFor(database);
-          const timestamps = messageTimestampsFor(database);
-          const annotateRead = async <T>(list: readonly T[]): Promise<T[]> =>
-            timestamps.annotateMessages(
-              threadId,
-              await dims.annotateMessages(list),
-            );
-          if (!hasSince && !hasCursor && !hasTail && !hasBefore && !hasFrom) {
-            return Response.json({
-              messages: await annotateRead(rawMessages),
-            });
-          }
           const since = url.searchParams.get("since");
           const cursor = url.searchParams.get("cursor");
           const before = url.searchParams.get("before");
@@ -5040,57 +5042,55 @@ export async function createLocalConversations(
             !since && !cursor && before === null
               ? parseTailLimit(url.searchParams.get("tail"))
               : null;
-          let payload: Record<string, unknown>;
-          if (before !== null) {
-            const limit =
-              parseTailLimit(url.searchParams.get("limit")) ??
-              DEFAULT_HISTORY_PAGE_MESSAGES;
-            const page = messagesPageBefore(rawMessages, before, limit);
-            if (!page) {
-              return Response.json(
-                { error: "History cursor is stale." },
-                {
-                  status: 409,
-                  headers: {
-                    "cache-control": "no-store",
-                    [THREAD_MESSAGES_DELTA_HANDLED_HEADER]: "1",
-                  },
-                },
-              );
-            }
-            const { messages: pageMessages, ...pageMeta } = page;
-            payload = {
-              ...pageMeta,
-              messages: await annotateRead(pageMessages),
-            };
-          } else {
-            const windowed =
-              sliceMessagesFromId(rawMessages, from)?.messages ?? rawMessages;
-            let windowPayload: Record<string, unknown> | null = null;
-            if (tail !== null) {
-              const page = tailMessagesPage(windowed, tail);
-              if (page.hasMore) {
-                windowPayload = {
-                  messages: await annotateRead(page.messages),
-                  total: page.total,
-                  partial: true,
-                  hasMore: true,
-                  ...(page.olderCursor
-                    ? { olderCursor: page.olderCursor }
-                    : {}),
-                };
-              }
-            }
-            if (windowPayload) {
-              payload = windowPayload;
-            } else {
-              const annotated = await annotateRead(windowed);
-              payload = {
-                ...messagesDelta(annotated, since, cursor),
+          const limit =
+            parseTailLimit(url.searchParams.get("limit")) ??
+            DEFAULT_HISTORY_PAGE_MESSAGES;
+          const dims = imageDimsFor(database);
+          const timestamps = messageTimestampsFor(database);
+          const result = await readCachedThreadMessages({
+            cache: messagesCache,
+            params: {
+              threadId,
+              hasSince,
+              hasCursor,
+              hasTail,
+              hasBefore,
+              hasFrom,
+              since,
+              cursor,
+              tail,
+              before,
+              from,
+              limit,
+            },
+            loadDigest: () => store.threadMessagesDigest(threadId),
+            loadMessages: () => store.threadMessages(threadId),
+            annotate: async (list) => {
+              const withImageDims = await dims.annotateMessagesWithStatus(list);
+              const withTimestamps =
+                await timestamps.annotateMessagesWithStatus(
+                  threadId,
+                  withImageDims.messages,
+                );
+              return {
+                messages: withTimestamps.messages,
+                complete: withImageDims.complete && withTimestamps.complete,
               };
-            }
+            },
+          });
+          if (result.kind === "raw") {
+            return Response.json(result.body);
           }
-          return Response.json(payload, {
+          if (result.kind === "stale") {
+            return Response.json(result.body, {
+              status: result.status,
+              headers: {
+                "cache-control": "no-store",
+                [THREAD_MESSAGES_DELTA_HANDLED_HEADER]: "1",
+              },
+            });
+          }
+          return Response.json(result.body, {
             headers: {
               "cache-control": "no-store",
               [THREAD_MESSAGES_DELTA_HANDLED_HEADER]: "1",

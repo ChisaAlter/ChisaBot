@@ -75,6 +75,91 @@ export function prefixHashes(messages: readonly unknown[]): string[] {
   return prefix;
 }
 
+function isPlainJsonObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    return false;
+  const proto = Object.getPrototypeOf(value);
+  return (
+    (proto === Object.prototype || proto === null) &&
+    typeof (value as { toJSON?: unknown }).toJSON !== "function"
+  );
+}
+
+/**
+ * 保持键顺序的深度结构相等检查（与 JSON.stringify 语义对齐）：
+ * 绝不把 JSON.stringify 不同的两个对象误判为相等；对无变化前缀零字符串分配。
+ */
+function jsonStructurallyEqual(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== typeof b || a === null || b === null) return false;
+  if (typeof a !== "object") return false;
+  if (Array.isArray(a)) {
+    if (!Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i += 1) {
+      if (!jsonStructurallyEqual(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  if (isPlainJsonObject(a) && isPlainJsonObject(b)) {
+    const keysA = Object.keys(a);
+    const keysB = Object.keys(b);
+    if (keysA.length !== keysB.length) return false;
+    for (let i = 0; i < keysA.length; i += 1) {
+      const key = keysA[i];
+      if (key !== keysB[i] || key === undefined) return false;
+      if (!jsonStructurallyEqual(a[key], b[key])) return false;
+    }
+    return true;
+  }
+  return (JSON.stringify(a) ?? "null") === (JSON.stringify(b) ?? "null");
+}
+
+/** 返回 prevMessages 与 nextMessages 第一个发生分歧的下标；完全一致时返回共同长度。 */
+export function findDivergedIndex(
+  prevMessages: readonly unknown[],
+  nextMessages: readonly unknown[],
+): number {
+  const shared = Math.min(prevMessages.length, nextMessages.length);
+  for (let i = 0; i < shared; i += 1) {
+    if (!jsonStructurallyEqual(prevMessages[i], nextMessages[i])) {
+      return i;
+    }
+  }
+  return shared;
+}
+
+/**
+ * 增量扩展前缀哈希：找到第一个分歧下标，仅从该处向后调用 fastHash36，
+ * 产物与全量 prefixHashes(nextMessages) 逐位一致。
+ */
+export function extendPrefixHashes(
+  prevMessages: readonly unknown[],
+  prevPrefix: readonly string[],
+  nextMessages: readonly unknown[],
+  knownDivergedAt?: number,
+): string[] {
+  if (prevPrefix.length < prevMessages.length + 1) {
+    return prefixHashes(nextMessages);
+  }
+  const divergedAt =
+    knownDivergedAt !== undefined
+      ? Math.max(
+          0,
+          Math.min(knownDivergedAt, prevMessages.length, nextMessages.length),
+        )
+      : findDivergedIndex(prevMessages, nextMessages);
+  if (divergedAt === nextMessages.length) {
+    return prevPrefix.slice(0, nextMessages.length + 1);
+  }
+  const prefix = prevPrefix.slice(0, divergedAt + 1);
+  let acc = prefix[divergedAt] ?? hashText("");
+  for (let i = divergedAt; i < nextMessages.length; i += 1) {
+    acc = hashText(`${acc}|${JSON.stringify(nextMessages[i]) ?? "null"}`);
+    prefix.push(acc);
+  }
+  return prefix;
+}
+
 function token(prefix: readonly string[], at: number): string {
   return `${TAG}.${at}.${prefix[at]}`;
 }
@@ -118,11 +203,18 @@ function pageFromSlice(
 export function tailMessagesPage(
   messages: readonly unknown[],
   limit: number,
-  prefix: readonly string[] = prefixHashes(messages),
+  prefix?: readonly string[],
 ): MessagesPage {
   const slice = sliceTailMessages(messages, limit);
   const end = messages.length;
-  return pageFromSlice(messages, slice, end - slice.length, end, prefix);
+  const start = end - slice.length;
+  return pageFromSlice(
+    messages,
+    slice,
+    start,
+    end,
+    start > 0 ? (prefix ?? prefixHashes(messages)) : [],
+  );
 }
 
 /**
@@ -365,3 +457,563 @@ export const threadMessagesDelta: MiddlewareHandler = async (context, next) => {
   context.res = undefined;
   context.res = new Response(serialized, { status, headers });
 };
+
+const DEFAULT_THREAD_CACHE_MAX_ENTRIES = 64;
+const DEFAULT_THREAD_CACHE_MAX_BYTES = 32 * 1024 * 1024;
+
+export type ThreadMessagesCacheEntry = {
+  digest: string;
+  rawMessages: readonly unknown[];
+  rawMessageBytes: readonly number[];
+  rawPrefix: readonly string[] | null;
+  annotatedMessages: readonly unknown[] | null;
+  annotatedPrefix: readonly string[] | null;
+  annotatedComplete: boolean;
+  bytes: number;
+};
+
+export type ThreadMessagesCacheOptions = {
+  maxEntries?: number;
+  maxBytes?: number;
+};
+
+export type ThreadMessagesCache = {
+  get(threadId: string): ThreadMessagesCacheEntry | undefined;
+  set(
+    threadId: string,
+    entry: Omit<ThreadMessagesCacheEntry, "bytes" | "rawMessageBytes"> & {
+      rawMessageBytes?: readonly number[];
+    },
+  ): boolean;
+  delete(threadId: string): void;
+  clear(): void;
+  size(): number;
+  bytes(): number;
+};
+
+function estimateValueBytes(value: unknown): number {
+  if (value === null || value === undefined) return 8;
+  if (typeof value === "string") return value.length * 2 + 16;
+  if (typeof value === "number" || typeof value === "boolean") return 8;
+  if (Array.isArray(value)) {
+    let total = 32;
+    for (let i = 0; i < value.length; i += 1) {
+      total += estimateValueBytes(value[i]);
+    }
+    return total;
+  }
+  if (typeof value === "object") {
+    let total = 48;
+    const record = value as Record<string, unknown>;
+    for (const key of Object.keys(record)) {
+      total += key.length * 2 + 16 + estimateValueBytes(record[key]);
+    }
+    return total;
+  }
+  return 16;
+}
+
+function computeRawMessageBytes(
+  messages: readonly unknown[],
+  prev?: { rawMessages: readonly unknown[]; rawMessageBytes: readonly number[]; divergedAt: number },
+): number[] {
+  if (prev && prev.divergedAt > 0) {
+    const bytes = prev.rawMessageBytes.slice(0, prev.divergedAt);
+    for (let i = prev.divergedAt; i < messages.length; i += 1) {
+      bytes.push(estimateValueBytes(messages[i]));
+    }
+    return bytes;
+  }
+  const bytes = new Array<number>(messages.length);
+  for (let i = 0; i < messages.length; i += 1) {
+    bytes[i] = estimateValueBytes(messages[i]);
+  }
+  return bytes;
+}
+
+function computeEntryBytes(
+  rawMessages: readonly unknown[],
+  rawMessageBytes: readonly number[],
+  rawPrefix: readonly string[] | null,
+  annotatedMessages: readonly unknown[] | null,
+  annotatedPrefix: readonly string[] | null,
+): number {
+  let total = 128;
+  for (let i = 0; i < rawMessageBytes.length; i += 1) {
+    total += rawMessageBytes[i] ?? 0;
+  }
+  if (annotatedMessages !== null) {
+    total += annotatedMessages.length * 8;
+    for (let i = 0; i < annotatedMessages.length; i += 1) {
+      if (annotatedMessages[i] !== rawMessages[i]) {
+        total += estimateValueBytes(annotatedMessages[i]);
+      }
+    }
+  }
+  total += (rawPrefix?.length ?? 0) * 32;
+  total += (annotatedPrefix?.length ?? 0) * 32;
+  return total;
+}
+
+function sameMessageReferences(
+  a: readonly unknown[],
+  b: readonly unknown[],
+): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+/**
+ * 按 threadId 索引的有界进程内 LRU 缓存：严格受条数与总字节预算双约束，
+ * 存储数据库内容摘要、原始消息与前缀哈希、注解消息与前缀哈希及注解完整度。
+ */
+export function createThreadMessagesCache(
+  options: ThreadMessagesCacheOptions = {},
+): ThreadMessagesCache {
+  const maxEntries = Math.max(
+    1,
+    options.maxEntries ?? DEFAULT_THREAD_CACHE_MAX_ENTRIES,
+  );
+  const maxBytes = Math.max(
+    1,
+    options.maxBytes ?? DEFAULT_THREAD_CACHE_MAX_BYTES,
+  );
+  const entries = new Map<string, ThreadMessagesCacheEntry>();
+  let totalBytes = 0;
+
+  const evictOverflow = () => {
+    while (entries.size > maxEntries || totalBytes > maxBytes) {
+      const oldestKey = entries.keys().next().value;
+      if (oldestKey === undefined) break;
+      const oldest = entries.get(oldestKey);
+      entries.delete(oldestKey);
+      if (oldest) totalBytes -= oldest.bytes;
+    }
+  };
+
+  return {
+    get(threadId: string): ThreadMessagesCacheEntry | undefined {
+      const existing = entries.get(threadId);
+      if (!existing) return undefined;
+      entries.delete(threadId);
+      entries.set(threadId, existing);
+      return existing;
+    },
+    set(threadId, input): boolean {
+      const existing = entries.get(threadId);
+      if (existing) {
+        entries.delete(threadId);
+        totalBytes -= existing.bytes;
+      }
+      const rawMessageBytes =
+        input.rawMessageBytes ?? computeRawMessageBytes(input.rawMessages);
+      const bytes = computeEntryBytes(
+        input.rawMessages,
+        rawMessageBytes,
+        input.rawPrefix,
+        input.annotatedMessages,
+        input.annotatedPrefix,
+      );
+      if (bytes > maxBytes) {
+        return false;
+      }
+      const entry: ThreadMessagesCacheEntry = {
+        digest: input.digest,
+        rawMessages: input.rawMessages,
+        rawMessageBytes,
+        rawPrefix: input.rawPrefix,
+        annotatedMessages: input.annotatedMessages,
+        annotatedPrefix: input.annotatedPrefix,
+        annotatedComplete: input.annotatedComplete,
+        bytes,
+      };
+      entries.set(threadId, entry);
+      totalBytes += bytes;
+      evictOverflow();
+      return true;
+    },
+    delete(threadId: string): void {
+      const existing = entries.get(threadId);
+      if (!existing) return;
+      entries.delete(threadId);
+      totalBytes -= existing.bytes;
+    },
+    clear(): void {
+      entries.clear();
+      totalBytes = 0;
+    },
+    size(): number {
+      return entries.size;
+    },
+    bytes(): number {
+      return totalBytes;
+    },
+  };
+}
+
+export type AnnotateMessagesResult<T = unknown> = {
+  messages: T[];
+  complete: boolean;
+};
+
+export type ThreadMessagesReadParams = {
+  threadId: string;
+  hasSince: boolean;
+  hasCursor: boolean;
+  hasTail: boolean;
+  hasBefore: boolean;
+  hasFrom: boolean;
+  since: string | null;
+  cursor: string | null;
+  tail: number | null;
+  before: string | null;
+  from: string | null;
+  limit: number;
+};
+
+export type ThreadMessagesReadResult =
+  | { kind: "raw"; body: { messages: unknown[] } }
+  | { kind: "stale"; status: 409; body: { error: string } }
+  | { kind: "delta"; body: Record<string, unknown> };
+
+/**
+ * 统一的线程消息缓存读取编排：
+ * 1. 先通过轻量内容摘要校验缓存新鲜度，未变化时直接短路返回；
+ * 2. 内容变化时仅加载消息、定位分歧点，对变化后缀增量注解并扩展前缀哈希；
+ * 3. `tail` / `before` 复用缓存的原始前缀哈希，且 `tail` 覆盖整段对话时不重复计算前缀哈希；
+ * 4. 注解不完整（旧图超 LAZY_PER_CALL 或瞬时 DB 错误）时绝不将注解快照标记为完整缓存。
+ */
+export async function readCachedThreadMessages(options: {
+  cache: ThreadMessagesCache;
+  params: ThreadMessagesReadParams;
+  loadDigest: () => Promise<{ digest: string; count: number }>;
+  loadMessages: () => Promise<readonly unknown[]>;
+  annotate: (messages: readonly unknown[]) => Promise<AnnotateMessagesResult>;
+}): Promise<ThreadMessagesReadResult> {
+  const { cache, params, loadDigest, loadMessages, annotate } = options;
+  const { digest, count } = await loadDigest();
+  const contentKey = `${digest}:${count}`;
+  const cached = cache.get(params.threadId);
+  const digestMatches = cached !== undefined && cached.digest === contentKey;
+
+  const isPlainRead =
+    !params.hasSince &&
+    !params.hasCursor &&
+    !params.hasTail &&
+    !params.hasBefore &&
+    !params.hasFrom;
+  const isBefore = !isPlainRead && params.before !== null;
+  const isTail = !isPlainRead && !isBefore && params.tail !== null;
+
+  // 快速路径：摘要一致且已具备完整注解快照，直接短路（0 JSONB 传输、0 注解、0 哈希）
+  if (digestMatches) {
+    if (
+      isPlainRead &&
+      cached.annotatedComplete &&
+      cached.annotatedMessages !== null
+    ) {
+      return { kind: "raw", body: { messages: [...cached.annotatedMessages] } };
+    }
+    if (
+      !isPlainRead &&
+      !isBefore &&
+      !isTail &&
+      !params.from &&
+      cached.annotatedComplete &&
+      cached.annotatedMessages !== null &&
+      cached.annotatedPrefix !== null
+    ) {
+      return {
+        kind: "delta",
+        body: {
+          ...messagesDelta(
+            cached.annotatedMessages,
+            params.since,
+            params.cursor,
+            cached.annotatedPrefix,
+          ),
+        },
+      };
+    }
+  }
+
+  const rawMessages = digestMatches ? cached.rawMessages : await loadMessages();
+  const divergedAt =
+    !digestMatches && cached !== undefined
+      ? findDivergedIndex(cached.rawMessages, rawMessages)
+      : undefined;
+  const rawMessageBytes = digestMatches
+    ? cached.rawMessageBytes
+    : computeRawMessageBytes(
+        rawMessages,
+        cached !== undefined && divergedAt !== undefined
+          ? {
+              rawMessages: cached.rawMessages,
+              rawMessageBytes: cached.rawMessageBytes,
+              divergedAt,
+            }
+          : undefined,
+      );
+
+  let rawPrefix: readonly string[] | null = digestMatches
+    ? cached.rawPrefix
+    : cached?.rawPrefix
+      ? extendPrefixHashes(
+          cached.rawMessages,
+          cached.rawPrefix,
+          rawMessages,
+          divergedAt,
+        )
+      : null;
+
+  const ensureRawPrefix = (): readonly string[] => {
+    if (rawPrefix === null) {
+      rawPrefix = prefixHashes(rawMessages);
+    }
+    return rawPrefix;
+  };
+
+  const saveCache = (annotated?: {
+    messages: readonly unknown[];
+    prefix: readonly string[];
+    complete: boolean;
+  }) => {
+    const latest = cache.get(params.threadId);
+    if (
+      latest !== undefined &&
+      latest.digest !== contentKey &&
+      latest.digest !== cached?.digest
+    ) {
+      // 并发慢读防覆盖：进入读取后已有其他请求写入不同摘要的新缓存，不回写较旧摘要。
+      return;
+    }
+    const sameDigestLatest =
+      latest !== undefined && latest.digest === contentKey ? latest : undefined;
+    if (annotated) {
+      const effectiveRawPrefix =
+        rawPrefix ??
+        sameDigestLatest?.rawPrefix ??
+        (sameMessageReferences(rawMessages, annotated.messages)
+          ? annotated.prefix
+          : null);
+      const keepSameLatestAnnotated =
+        !annotated.complete &&
+        Boolean(
+          sameDigestLatest?.annotatedComplete &&
+            sameDigestLatest.annotatedMessages !== null &&
+            sameDigestLatest.annotatedPrefix !== null,
+        );
+      cache.set(params.threadId, {
+        digest: contentKey,
+        rawMessages,
+        rawMessageBytes,
+        rawPrefix: effectiveRawPrefix,
+        annotatedMessages: annotated.complete
+          ? annotated.messages
+          : keepSameLatestAnnotated
+            ? (sameDigestLatest?.annotatedMessages ?? null)
+            : null,
+        annotatedPrefix: annotated.complete
+          ? annotated.prefix
+          : keepSameLatestAnnotated
+            ? (sameDigestLatest?.annotatedPrefix ?? null)
+            : null,
+        annotatedComplete: annotated.complete || keepSameLatestAnnotated,
+      });
+      return;
+    }
+    const baseAnnotatedSource =
+      sameDigestLatest ?? (digestMatches ? cached : undefined);
+    const keepAnnotated = Boolean(
+      baseAnnotatedSource?.annotatedComplete &&
+        baseAnnotatedSource.annotatedMessages !== null &&
+        baseAnnotatedSource.annotatedPrefix !== null,
+    );
+    cache.set(params.threadId, {
+      digest: contentKey,
+      rawMessages,
+      rawMessageBytes,
+      rawPrefix: rawPrefix ?? sameDigestLatest?.rawPrefix ?? null,
+      annotatedMessages: keepAnnotated
+        ? (baseAnnotatedSource?.annotatedMessages ?? null)
+        : null,
+      annotatedPrefix: keepAnnotated
+        ? (baseAnnotatedSource?.annotatedPrefix ?? null)
+        : null,
+      annotatedComplete: keepAnnotated,
+    });
+  };
+
+  const ensureAnnotated = async (): Promise<{
+    messages: readonly unknown[];
+    prefix: readonly string[];
+    complete: boolean;
+  }> => {
+    if (
+      digestMatches &&
+      cached.annotatedComplete &&
+      cached.annotatedMessages !== null &&
+      cached.annotatedPrefix !== null
+    ) {
+      return {
+        messages: cached.annotatedMessages,
+        prefix: cached.annotatedPrefix,
+        complete: true,
+      };
+    }
+    if (
+      !digestMatches &&
+      cached !== undefined &&
+      divergedAt !== undefined &&
+      cached.annotatedComplete &&
+      cached.annotatedMessages !== null &&
+      cached.annotatedPrefix !== null
+    ) {
+      const suffixRaw = rawMessages.slice(divergedAt);
+      const suffixRes =
+        suffixRaw.length === 0
+          ? { messages: [] as unknown[], complete: true }
+          : await annotate(suffixRaw);
+      const nextAnnotated =
+        divergedAt === 0
+          ? suffixRes.messages
+          : [
+              ...cached.annotatedMessages.slice(0, divergedAt),
+              ...suffixRes.messages,
+            ];
+      const nextPrefix = extendPrefixHashes(
+        cached.annotatedMessages,
+        cached.annotatedPrefix,
+        nextAnnotated,
+        divergedAt,
+      );
+      return {
+        messages: nextAnnotated,
+        prefix: nextPrefix,
+        complete: suffixRes.complete,
+      };
+    }
+    const res = await annotate(rawMessages);
+    return {
+      messages: res.messages,
+      prefix: prefixHashes(res.messages),
+      complete: res.complete,
+    };
+  };
+
+  if (isPlainRead) {
+    const ann = await ensureAnnotated();
+    saveCache(ann);
+    return { kind: "raw", body: { messages: [...ann.messages] } };
+  }
+
+  if (isBefore) {
+    const rp = ensureRawPrefix();
+    saveCache();
+    const page = messagesPageBefore(rawMessages, params.before, params.limit, rp);
+    if (!page) {
+      return {
+        kind: "stale",
+        status: 409,
+        body: { error: "History cursor is stale." },
+      };
+    }
+    const { messages: pageMessages, ...pageMeta } = page;
+    const annotatedPage =
+      digestMatches &&
+      cached.annotatedComplete &&
+      cached.annotatedMessages !== null
+        ? cached.annotatedMessages.slice(page.start, page.end)
+        : (await annotate(pageMessages)).messages;
+    return {
+      kind: "delta",
+      body: {
+        ...pageMeta,
+        messages: annotatedPage,
+      },
+    };
+  }
+
+  const fromSlice = sliceMessagesFromId(rawMessages, params.from);
+  const windowStart = fromSlice?.start ?? 0;
+  const windowed = fromSlice?.messages ?? rawMessages;
+
+  if (isTail && params.tail !== null) {
+    if (windowStart === 0) {
+      const tailSlice = sliceTailMessages(rawMessages, params.tail);
+      if (tailSlice.length < rawMessages.length) {
+        const rp = ensureRawPrefix();
+        saveCache();
+        const start = rawMessages.length - tailSlice.length;
+        const page = pageFromSlice(
+          rawMessages,
+          tailSlice,
+          start,
+          rawMessages.length,
+          rp,
+        );
+        const annotatedPage =
+          digestMatches &&
+          cached.annotatedComplete &&
+          cached.annotatedMessages !== null
+            ? cached.annotatedMessages.slice(page.start, page.end)
+            : (await annotate(page.messages)).messages;
+        return {
+          kind: "delta",
+          body: {
+            messages: annotatedPage,
+            total: page.total,
+            partial: true,
+            hasMore: true,
+            ...(page.olderCursor ? { olderCursor: page.olderCursor } : {}),
+          },
+        };
+      }
+    } else {
+      const page = tailMessagesPage(windowed, params.tail);
+      if (page.hasMore) {
+        saveCache();
+        const annotatedPage =
+          digestMatches &&
+          cached.annotatedComplete &&
+          cached.annotatedMessages !== null
+            ? cached.annotatedMessages.slice(
+                windowStart + page.start,
+                windowStart + page.end,
+              )
+            : (await annotate(page.messages)).messages;
+        return {
+          kind: "delta",
+          body: {
+            messages: annotatedPage,
+            total: page.total,
+            partial: true,
+            hasMore: true,
+            ...(page.olderCursor ? { olderCursor: page.olderCursor } : {}),
+          },
+        };
+      }
+    }
+  }
+
+  const ann = await ensureAnnotated();
+  saveCache(ann);
+  if (windowStart === 0) {
+    return {
+      kind: "delta",
+      body: {
+        ...messagesDelta(ann.messages, params.since, params.cursor, ann.prefix),
+      },
+    };
+  }
+  const windowedAnnotated = ann.messages.slice(windowStart);
+  return {
+    kind: "delta",
+    body: {
+      ...messagesDelta(windowedAnnotated, params.since, params.cursor),
+    },
+  };
+}
