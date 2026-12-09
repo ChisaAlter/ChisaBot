@@ -50,6 +50,7 @@ import {
   useComputerActivity,
 } from "@/lib/computers/use-computer-activity";
 import { useKeptVisible } from "@/lib/kept-visible";
+import { smoothScrollTo } from "@/lib/motion";
 import { useDocumentVisible } from "@/lib/page-visibility";
 import {
   formatBytes,
@@ -721,7 +722,7 @@ export function ActivityLog({
         <button
           className="activity-unseen"
           onClick={() => {
-            scroller.current?.scrollTo({ top: 0, behavior: "smooth" });
+            smoothScrollTo(scroller.current, { top: 0 });
             setUnseen(0);
           }}
           type="button"

@@ -9,6 +9,7 @@ import { useElementSync, useTimeout } from "@/hooks";
 import { siteMonogram } from "@/lib/browser-bookmarks";
 import { DARK_INK_LUMINANCE, hexLuminance, useDarkInk } from "@/lib/favicon-tone";
 import { type BrowserTab, humanTab, useBrowserTabs } from "@/lib/computers/tabs";
+import { smoothScrollIntoView } from "@/lib/motion";
 
 /**
  * 机器人浏览器的标签栏（DESIGN.md §95）。
@@ -88,10 +89,9 @@ export function TabStrip({
     const node = el.querySelector<HTMLElement>(
       `[data-tab-id="${CSS.escape(id)}"]`,
     );
-    node?.scrollIntoView?.({
+    smoothScrollIntoView(node, {
       block: "nearest",
       inline: "nearest",
-      behavior: "smooth",
     });
   });
 

@@ -31,6 +31,7 @@ import {
   invalidateAgentProviderQueries,
   redetectDeviceAgents,
 } from "@/lib/local-agents";
+import { smoothScrollIntoView } from "@/lib/motion";
 import { pcBridge } from "@/lib/pc-bridge";
 import { cn } from "@/lib/utils";
 
@@ -119,7 +120,9 @@ export function DeviceAgentsPanel({ device, isThisPc }: { device: DeviceView; is
   const activeProfile: AgentProfile = fullOn ? "full" : storedProfile;
   const chooseProfile = (profile: AgentProfile) => {
     if (profile === "full") {
-      document.getElementById("la-full-access")?.scrollIntoView({ behavior: "smooth", block: "center" });
+      smoothScrollIntoView(document.getElementById("la-full-access"), {
+        block: "center",
+      });
       return;
     }
     update((d) => ({ ...d, profile }));

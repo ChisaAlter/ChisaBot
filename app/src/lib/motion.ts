@@ -131,16 +131,31 @@ export function useSharedReducedMotion(): boolean {
   );
 }
 
+/** 遵守 `prefers-reduced-motion` 的滚动行为，减少动态效果下自动退回 `auto`。 */
+export function preferredScrollBehavior(
+  preferred: ScrollBehavior = "smooth",
+): ScrollBehavior {
+  return prefersReducedMotion() ? "auto" : preferred;
+}
+
 /** 遵守 `prefers-reduced-motion` 的滚动定位，减少动态效果下自动退回 `auto`。 */
 export function smoothScrollIntoView(
   el: Element | null | undefined,
   options?: ScrollIntoViewOptions,
 ): void {
   if (!el || typeof el.scrollIntoView !== "function") return;
-  const behavior: ScrollBehavior = prefersReducedMotion()
-    ? "auto"
-    : (options?.behavior ?? "smooth");
+  const behavior = preferredScrollBehavior(options?.behavior ?? "smooth");
   el.scrollIntoView({ block: "nearest", ...options, behavior });
+}
+
+/** 遵守 `prefers-reduced-motion` 的容器滚动，减少动态效果下自动退回 `auto`。 */
+export function smoothScrollTo(
+  el: Element | Window | null | undefined,
+  options?: ScrollToOptions,
+): void {
+  if (!el || typeof el.scrollTo !== "function") return;
+  const behavior = preferredScrollBehavior(options?.behavior ?? "smooth");
+  el.scrollTo({ ...options, behavior });
 }
 
 /**

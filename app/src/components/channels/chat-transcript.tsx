@@ -188,6 +188,7 @@ import { forgetMemoryNote } from "@/lib/memory-notes";
 import {
   EASE_OUT,
   ENTRANCE_SECONDS,
+  preferredScrollBehavior,
   smoothScrollIntoView,
   useRetainedValue,
   useSharedReducedMotion,
@@ -4455,7 +4456,7 @@ function ChatTranscriptImpl({
       if (virtualRef.current) {
         dataLayerRef.current?.scrollToMessage(normalizedId, {
           align: "center",
-          behavior: "smooth",
+          behavior: preferredScrollBehavior("smooth"),
         });
       } else {
         mountAllRef.current();

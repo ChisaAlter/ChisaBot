@@ -11551,7 +11551,20 @@ html[data-resizing] :is(
   .composer-reply-quote,
   .chat-spotlight-backdrop,
   .chat-spotlight-panel,
-  [data-message-id].is-activity-jump {
+  [data-message-id].is-activity-jump,
+  .animate-pulse,
+  .animate-bounce,
+  .animate-spin,
+  .animate-ping {
+    animation: none;
+  }
+  :is(
+    .img-skel,
+    .rp-image-single[data-load-state="loading"],
+    .rp-pile-media[data-load-state="loading"],
+    .jr-image-frame[data-load-state="loading"],
+    .rp-sent-thumb[data-load-state="loading"]
+  )::after {
     animation: none;
   }
   .update-banner:is([data-state="closed"], [data-leaving="true"]) {

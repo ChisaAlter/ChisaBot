@@ -71,6 +71,7 @@ import {
   agentModelQueryOptions,
   modelCatalogQueryOptions,
 } from "@/lib/model-selection/queries";
+import { smoothScrollIntoView } from "@/lib/motion";
 import { useMainBot } from "@/lib/settings/message-list";
 import { queryClient as sharedQueryClient } from "@/query-client";
 import { ActivityRow } from "./activity";
@@ -723,10 +724,7 @@ export function BotProfilePage({ agent }: { agent: AgentProfile }) {
   const startEdit = () => {
     setEditing(true);
     requestAnimationFrame(() => {
-      identityRef.current?.scrollIntoView({
-        block: "nearest",
-        behavior: "smooth",
-      });
+      smoothScrollIntoView(identityRef.current, { block: "nearest" });
       firstFieldRef.current?.focus();
     });
   };
