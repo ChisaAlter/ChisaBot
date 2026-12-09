@@ -28,7 +28,9 @@ import {
 } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
-import { type AgentProfile, agentListQueryOptions } from "@/lib/agents/queries";
+import { saveAvatarDraft } from "@/lib/agents/avatars";
+import { createAgentMutationOptions } from "@/lib/agents/mutations";
+import { agentListQueryOptions } from "@/lib/agents/queries";
 import { currentUserQueryOptions } from "@/lib/auth/queries";
 import { deploymentCapabilitiesQueryOptions } from "@/lib/deployment/queries";
 import { appConfig } from "@/lib/generated/application-config";
@@ -54,6 +56,11 @@ import {
 } from "@/lib/model-settings/presets";
 import { completeOnboardingMutationOptions } from "@/lib/onboarding/mutations";
 import { pageHead } from "@/lib/page-title";
+import { cn } from "@/lib/utils";
+import {
+  STARTER_TEMPLATES,
+  type StarterTemplate,
+} from "../../../../shared/starter-templates";
 
 export const Route = createFileRoute("/_authed/onboarding")({
   head: () => pageHead("欢迎使用"),
@@ -451,82 +458,94 @@ function LocalModelSetupStep({
   );
 }
 
-/** What a roster card needs — placeholders carry these three fields and nothing more. */
-type RosterCard = Pick<AgentProfile, "id" | "name" | "avatarSeed">;
-
-/**
- * Stand-ins for a deployment that has fewer than three public agents to show. Invented names on
- * purpose: they illustrate what a roster looks like without claiming any of these exist here.
- */
-const AGENTS_PLACEHOLDER: RosterCard[] = [
-  {
-    id: "placeholder-research",
-    name: "深度调研助理",
-    avatarSeed: "research-analyst",
-  },
-  { id: "placeholder-data", name: "数据分析助理", avatarSeed: "data-analyst" },
-  {
-    id: "placeholder-support",
-    name: "日常事务管家",
-    avatarSeed: "support-agent",
-  },
-];
-
-function RosterStep() {
+function RosterStep({
+  selectedTemplateIds,
+  onToggleTemplate,
+}: {
+  selectedTemplateIds: ReadonlySet<string>;
+  onToggleTemplate: (templateId: string) => void;
+}) {
   const { data: agents } = useQuery(agentListQueryOptions());
   const explore =
     agents?.filter((a) => !a.mine && a.visibility === "public") ?? [];
-  // Always three cards: real public agents first, placeholders topping up a sparse deployment.
-  // slice past the end is just [], so a roster of three or more takes no placeholders at all.
-  const roster: Array<RosterCard & { example?: boolean }> = [
-    ...explore.slice(0, 3),
-    ...AGENTS_PLACEHOLDER.slice(explore.length).map((placeholder) => ({
-      ...placeholder,
-      example: true,
-    })),
-  ];
 
   return (
     <div className="w-full flex flex-col items-center justify-center">
       <h1 className="text-3xl font-semibold tracking-tight max-w-md text-center">
-        {"从各种代理中选择或创建自己的"}
+        {"选择你的开箱助理，或直接开始"}
       </h1>
-      <div className="h-8" />
-      <div className="w-full max-w-lg overflow-hidden grid grid-cols-1 md:grid-cols-2 gap-4">
-        {roster.map((a) => {
+      <p className="mt-2 text-sm text-muted-foreground text-center max-w-lg">
+        {selectedTemplateIds.size > 0
+          ? `已选 ${selectedTemplateIds.size} 个助理模板，点击「开始使用」后将自动创建为私有机器人。`
+          : "点击模板可一键创建专属私有机器人；也可以跳过，直接使用默认私人助手。"}
+      </p>
+      <div className="h-6" />
+      <div className="w-full max-w-lg grid grid-cols-1 md:grid-cols-2 gap-3">
+        {explore.slice(0, 2).map((a) => (
+          <div
+            className="bg-card p-4 rounded-xl border border-border flex flex-row gap-3.5 items-center"
+            key={a.id}
+          >
+            <BotAvatar
+              agentId={a.id}
+              decorative
+              name={a.name}
+              seed={a.avatarSeed}
+              size={40}
+            />
+            <div className="flex min-w-0 flex-1 flex-col">
+              <h3 className="line-clamp-1 text-base font-medium tracking-tight">
+                {a.name}
+              </h3>
+              <span className="line-clamp-1 text-xs text-muted-foreground">
+                {a.title}
+              </span>
+            </div>
+          </div>
+        ))}
+        {STARTER_TEMPLATES.map((template: StarterTemplate) => {
+          const selected = selectedTemplateIds.has(template.id);
           return (
-            <div
-              key={a.id}
-              // Dimmed and labelled, so an invented name never reads as a Bot this deployment has.
-              className={`bg-card p-4 rounded-lg flex flex-row gap-4 items-center ${a.example ? "opacity-70" : ""}`}
+            <button
+              aria-pressed={selected}
+              className={cn(
+                "bg-card p-4 rounded-xl border text-left flex flex-row gap-3.5 items-center transition-all cursor-pointer",
+                selected
+                  ? "border-primary ring-2 ring-primary/30 shadow-sm"
+                  : "border-border hover:border-primary/50 hover:bg-card/90",
+              )}
+              data-testid={`onboarding-template-${template.id}`}
+              key={template.id}
+              onClick={() => onToggleTemplate(template.id)}
+              type="button"
             >
-              {/* 审查 10-14：和其他地方一样用 BotAvatar，真机器人显示自己的自定义头像；示例卡没有 id，用花纹。 */}
               <BotAvatar
-                agentId={a.example ? undefined : a.id}
                 decorative
-                name={a.name}
-                seed={a.avatarSeed}
+                draft={{ kind: "monogram", color: template.avatarColor }}
+                name={template.name}
+                seed={template.avatarSeed}
                 size={40}
               />
-              <div className="flex min-w-0 flex-col">
+              <div className="flex min-w-0 flex-1 flex-col">
                 <h3 className="line-clamp-1 text-base font-medium tracking-tight">
-                  {a.name}
+                  {template.name}
                 </h3>
-                {a.example ? (
-                  <span className="text-xs text-muted-foreground">
-                    {"示例"}
-                  </span>
-                ) : null}
+                <span className="line-clamp-1 text-xs text-muted-foreground">
+                  {template.title}
+                </span>
               </div>
-            </div>
+              <IconCircleCheck
+                aria-hidden="true"
+                className={cn(
+                  "size-5 shrink-0 transition-opacity",
+                  selected
+                    ? "text-primary opacity-100"
+                    : "text-muted-foreground/30 opacity-60",
+                )}
+              />
+            </button>
           );
         })}
-        <div className="bg-card p-4 rounded-lg flex flex-row gap-4 items-center">
-          <div className="rounded-full size-[40px] border border-foreground/30 border-dashed" />
-          <h3 className="line-clamp-1 text-base font-medium tracking-tight text-foreground/70">
-            {"您的代理"}
-          </h3>
-        </div>
       </div>
     </div>
   );
@@ -545,6 +564,7 @@ function OnboardingPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const complete = useMutation(completeOnboardingMutationOptions(queryClient));
+  const createAgent = useMutation(createAgentMutationOptions(queryClient));
   const { data: capabilities } = useQuery(deploymentCapabilitiesQueryOptions());
   const desktopLocal = capabilities?.deploymentMode === "desktop-local";
 
@@ -557,7 +577,50 @@ function OnboardingPage() {
   const [direction, setDirection] = React.useState(1);
   // The way out: set once the completion is saved, it fades the whole page and then navigates.
   const [leaving, setLeaving] = React.useState(false);
+  const [selectedTemplateIds, setSelectedTemplateIds] = React.useState<
+    Set<string>
+  >(() => new Set());
+  const createdTemplateIdsRef = React.useRef<Set<string>>(new Set());
   const [ref, bounds] = useMeasure();
+
+  const toggleTemplate = React.useCallback((templateId: string) => {
+    setSelectedTemplateIds((current) => {
+      const next = new Set(current);
+      if (next.has(templateId)) {
+        next.delete(templateId);
+      } else {
+        next.add(templateId);
+      }
+      return next;
+    });
+  }, []);
+
+  const finishOnboarding = useMutation({
+    mutationFn: async () => {
+      const chosen = STARTER_TEMPLATES.filter(
+        (template) =>
+          selectedTemplateIds.has(template.id) &&
+          !createdTemplateIdsRef.current.has(template.id),
+      );
+      for (const template of chosen) {
+        const created = await createAgent.mutateAsync({
+          name: template.name,
+          title: template.title,
+          roleDescription: template.roleDescription,
+          visibility: "private",
+          ...(template.persona ? { persona: template.persona } : {}),
+          starterPrompts: template.starterPrompts,
+        });
+        createdTemplateIdsRef.current.add(template.id);
+        await saveAvatarDraft(queryClient, created.id, {
+          kind: "monogram",
+          color: template.avatarColor,
+        }).catch(() => undefined);
+      }
+      await complete.mutateAsync();
+    },
+    onSuccess: () => setLeaving(true),
+  });
 
   const safeStep = Math.min(step, steps.length - 1);
   const currentStep = steps[safeStep];
@@ -583,7 +646,12 @@ function OnboardingPage() {
           />
         );
       case "roster":
-        return <RosterStep />;
+        return (
+          <RosterStep
+            onToggleTemplate={toggleTemplate}
+            selectedTemplateIds={selectedTemplateIds}
+          />
+        );
     }
   };
 
@@ -633,9 +701,9 @@ function OnboardingPage() {
                 </motion.div>
               </AnimatePresence>
 
-              {complete.error ? (
-                <p className="mt-4 text-destructive text-sm" role="alert">
-                  {complete.error.message}
+              {finishOnboarding.error ? (
+                <p className="mt-4 text-destructive text-sm text-center" role="alert">
+                  {finishOnboarding.error.message}
                 </p>
               ) : null}
 
@@ -649,18 +717,19 @@ function OnboardingPage() {
                     feedback={
                       last
                         ? {
-                            pending: "保存中…",
+                            pending:
+                              selectedTemplateIds.size > 0
+                                ? "正在创建所选助理…"
+                                : "保存中…",
                             success: "准备就绪",
                             error: "保存失败",
                           }
                         : undefined
                     }
-                    mutation={complete}
+                    mutation={finishOnboarding}
                     onClick={() => {
                       if (last) {
-                        complete.mutate(undefined, {
-                          onSuccess: () => setLeaving(true),
-                        });
+                        finishOnboarding.mutate();
                       } else {
                         go(safeStep + 1);
                       }

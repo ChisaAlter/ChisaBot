@@ -8332,6 +8332,219 @@ html[data-perf="on"] svg.sa :is(.sa-body, .sa-eyes, .sa-open, .sa-happy) { anima
 .bot-form-error { margin: 0; font-size: 13px; color: var(--danger); display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .bot-form-actions { display: flex; flex: none; justify-content: flex-end; gap: 8px; }
 
+.create-agent-dialog-content {
+  max-width: min(920px, calc(100vw - 2rem));
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+}
+.create-agent-dialog-header {
+  padding: 20px 24px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.create-agent-layout {
+  display: grid;
+  grid-template-columns: minmax(220px, 280px) minmax(0, 1fr);
+  min-height: 0;
+  flex: 1;
+  overflow: hidden;
+}
+.create-agent-templates {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  border-right: 1px solid var(--line);
+  background: color-mix(in srgb, var(--popover) 82%, var(--accent-blue-soft) 18%);
+  min-height: 0;
+  overflow-y: auto;
+}
+.create-agent-templates-head {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-3);
+  padding: 0 4px;
+}
+.create-agent-templates-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.create-agent-template-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--popover) 88%, transparent);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--dur-1), background var(--dur-1), box-shadow var(--dur-1);
+}
+.create-agent-template-card:hover {
+  background: var(--popover);
+  border-color: color-mix(in srgb, var(--accent-blue) 45%, var(--line));
+}
+.create-agent-template-card.is-active {
+  border-color: var(--accent-blue);
+  background: var(--accent-blue-soft);
+}
+.create-agent-template-card:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--focus-line);
+}
+.create-agent-template-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+  gap: 2px;
+}
+.create-agent-template-name {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--ink-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.create-agent-template-title {
+  font-size: 12px;
+  color: var(--ink-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.create-agent-template-check {
+  color: var(--accent-blue);
+}
+.create-agent-templates-foot {
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.create-agent-blank-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink-3);
+  cursor: pointer;
+  transition: color var(--dur-1), background var(--dur-1);
+}
+.create-agent-blank-btn:hover {
+  color: var(--accent-blue);
+  background: var(--accent-blue-soft);
+}
+.create-agent-form-pane {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 18px 24px 20px;
+  overflow: hidden;
+}
+.bot-starter-prompts {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.bot-starter-prompt-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--popover) 85%, transparent);
+  transition: border-color var(--dur-1), box-shadow var(--dur-1);
+}
+.bot-starter-prompt-row:focus-within {
+  border-color: var(--accent-blue);
+  box-shadow: 0 0 0 2px var(--accent-blue-soft);
+}
+.bot-starter-prompt-tag {
+  width: 72px;
+  flex: none;
+  padding: 2px 8px;
+  border-radius: 6px;
+  border: none;
+  background: var(--accent-blue-soft);
+  color: var(--accent-blue-ink, var(--accent-blue));
+  font-size: 11.5px;
+  font-weight: 500;
+  text-align: center;
+  outline: none;
+}
+.bot-starter-prompt-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--ink-1);
+  font-size: 13px;
+  line-height: 20px;
+  outline: none;
+}
+.bot-starter-prompt-input::placeholder,
+.bot-starter-prompt-tag::placeholder {
+  color: var(--ink-4);
+}
+.bot-starter-prompt-remove {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  flex: none;
+  border-radius: 6px;
+  color: var(--ink-4);
+  cursor: pointer;
+  transition: color var(--dur-1), background var(--dur-1);
+}
+.bot-starter-prompt-remove:hover {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+}
+.bot-starter-prompt-add {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 4px;
+  padding: 4px 6px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--accent-blue);
+  cursor: pointer;
+  transition: background var(--dur-1);
+}
+.bot-starter-prompt-add:hover {
+  background: var(--accent-blue-soft);
+}
+@media (max-width: 760px) {
+  .create-agent-layout {
+    grid-template-columns: 1fr;
+    overflow-y: auto;
+  }
+  .create-agent-templates {
+    border-right: none;
+    border-bottom: 1px solid var(--line);
+    overflow: visible;
+  }
+  .create-agent-templates-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .create-agent-form-pane {
+    overflow: visible;
+    padding: 16px 20px 18px;
+  }
+}
+
 .bot-ava-field { display: flex; align-items: center; gap: 14px; padding: 2px 0 6px; }
 .bot-ava-field-btn { position: relative; flex: none; padding: 0; border-radius: 50%; cursor: pointer; transition: box-shadow var(--dur-1) var(--ease-out), transform var(--dur-1) var(--ease-out); }
 .bot-ava-field-btn:hover { box-shadow: 0 0 0 3px var(--accent-blue-soft); }
