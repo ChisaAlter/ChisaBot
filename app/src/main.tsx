@@ -9,6 +9,7 @@ import { VasoOpticsDefs } from "./components/ui/vaso-optics";
 import { installLoginRedirect } from "./lib/auth/login-redirect";
 import { BootCommitMarker, reportBootStage } from "./lib/boot-status";
 import { installPhoneLayout } from "./lib/device";
+import { installFocusModality } from "./lib/focus-modality";
 import { installHaltProbe } from "./lib/halt";
 import { installPerfMode } from "./lib/perf-mode";
 import { installHotkeyOverrides } from "./lib/hotkeys/hotkeys";
@@ -36,6 +37,7 @@ import "./a11y-modes.css";
 
 reportBootStage("entry-executing");
 installPhoneLayout();
+installFocusModality();
 installPerfMode();
 installHotkeyOverrides();
 installPrivacyMask();

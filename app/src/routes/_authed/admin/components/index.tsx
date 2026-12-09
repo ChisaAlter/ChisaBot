@@ -73,7 +73,7 @@ function RouteComponent() {
              * the preview is `aria-hidden`, so nothing inside it reaches the accessible name.
              */
             <Link
-              className="flex aspect-square flex-col overflow-hidden rounded-lg border border-border bg-card text-left outline-none transition-colors hover:border-ring focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
+              className="flex aspect-square flex-col overflow-hidden rounded-lg border border-border bg-card text-left outline-none transition-colors hover:border-ring focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-line)]"
               data-testid={`component-${component.name}`}
               key={component.name}
               params={{ name: component.name }}

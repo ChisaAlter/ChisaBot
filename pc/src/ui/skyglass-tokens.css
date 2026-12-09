@@ -293,7 +293,7 @@
   --accent: #2563eb;
   --accent-ink: #103486;
   --accent-soft: rgba(37, 99, 235, 0.13);
-  --accent-ring: rgba(37, 99, 235, 0.34);
+  --accent-ring: rgba(37, 99, 235, 0.8);
 
   /* ── Layer 2b: Semantic 独立语义色（永不随主题改写，守住 DESIGN.md §127） ── */
   --task-info: #1f5fd6;
@@ -452,7 +452,7 @@
   --card-bg-elevated: #ffffff;
   --card-border: rgba(15, 23, 42, 0.09);
   --control-bg: #f3f4f7;
-  --control-border: rgba(15, 23, 42, 0.1);
+  --control-border: rgba(15, 23, 42, 0.5);
   --prompt-area-placeholder: var(--ink-4);
   --hover: rgba(0, 0, 0, 0.042);
   --active-row: #ffffff;
@@ -696,7 +696,7 @@
   --muted-foreground: var(--ink-3);
   --accent-foreground: var(--ink-1);
   --border: var(--line);
-  --input: var(--line-strong);
+  --input: var(--control-border);
   --ring: var(--accent-ring);
   --sidebar: var(--glass-1);
   --sidebar-foreground: var(--ink-1);
@@ -741,7 +741,7 @@ html.dark {
   --accent: #74aeff;
   --accent-ink: #c2ddff;
   --accent-soft: rgba(116, 174, 255, 0.18);
-  --accent-ring: rgba(116, 174, 255, 0.42);
+  --accent-ring: rgba(116, 174, 255, 0.65);
 
   /* Layer 2b: Semantic（永不随主题改写，守住 §127） */
   --task-info: #8ab4ff;
@@ -897,7 +897,7 @@ html.dark {
   --card-bg-elevated: #17233a;
   --card-border: rgba(248, 250, 252, 0.1);
   --control-bg: #1a273f;
-  --control-border: rgba(248, 250, 252, 0.12);
+  --control-border: rgba(248, 250, 252, 0.42);
   --prompt-area-placeholder: var(--ink-4);
   --hover: rgba(248, 250, 252, 0.06);
   --active-row: rgba(255, 255, 255, 0.08);
@@ -1053,7 +1053,7 @@ html.dark {
   --accent-foreground: var(--ink-1);
   --destructive: var(--sem-danger);
   --border: var(--line);
-  --input: var(--line-strong);
+  --input: var(--control-border);
   --ring: var(--accent-ring);
 }
 
@@ -1077,7 +1077,7 @@ html:not(.dark) {
   --accent-foreground: var(--ink-1);
   --destructive: var(--sem-danger);
   --border: var(--line);
-  --input: var(--line-strong);
+  --input: var(--control-border);
   --ring: var(--accent-ring);
 }
 
@@ -1090,7 +1090,7 @@ html[data-theme="sky"] {
   --accent: #2563eb;
   --accent-ink: #103486;
   --accent-soft: rgba(37, 99, 235, 0.13);
-  --accent-ring: rgba(37, 99, 235, 0.34);
+  --accent-ring: rgba(37, 99, 235, 0.8);
   --chat-user-bg: rgba(232, 242, 255, 0.86);
   --chat-user-bg-solid: #e3edff;
   --chat-user-border: rgba(37, 99, 235, 0.14);
@@ -1104,7 +1104,7 @@ html.dark[data-theme="sky"] {
   --accent: #74aeff;
   --accent-ink: #c2ddff;
   --accent-soft: rgba(116, 174, 255, 0.18);
-  --accent-ring: rgba(116, 174, 255, 0.42);
+  --accent-ring: rgba(116, 174, 255, 0.65);
   --chat-user-bg: rgba(30, 52, 92, 0.86);
   --chat-user-bg-solid: #1e345c;
   --chat-user-border: rgba(116, 174, 255, 0.2);
@@ -1133,7 +1133,7 @@ html[data-theme="aurora"] {
   --accent: #0d9488;
   --accent-ink: #06504b;
   --accent-soft: rgba(13, 148, 136, 0.13);
-  --accent-ring: rgba(13, 148, 136, 0.34);
+  --accent-ring: rgba(13, 148, 136, 0.95);
   --active-wash: rgba(13, 148, 136, 0.1);
   --island-border: rgba(13, 148, 136, 0.13);
   --island-border-hover: rgba(13, 148, 136, 0.34);
@@ -1164,7 +1164,7 @@ html[data-theme="aurora"] {
   --card-bg-elevated: #f6fcfb;
   --card-border: rgba(13, 148, 136, 0.12);
   --control-bg: #e7f5f3;
-  --control-border: rgba(13, 148, 136, 0.14);
+  --control-border: rgba(9, 58, 56, 0.56);
   --lg-solid-bg: #ffffff;
   --comp-grid-bg: #fbfffe;
   --shell-bg: var(--chrome-bg);
@@ -1219,7 +1219,7 @@ html.dark[data-theme="aurora"] {
   --accent: #2dd4bf;
   --accent-ink: #a2f7eb;
   --accent-soft: rgba(45, 212, 191, 0.18);
-  --accent-ring: rgba(45, 212, 191, 0.42);
+  --accent-ring: rgba(45, 212, 191, 0.58);
   --active-wash: rgba(45, 212, 191, 0.14);
   --island-border: rgba(153, 246, 228, 0.16);
   --island-border-hover: rgba(45, 212, 191, 0.42);
@@ -1251,7 +1251,7 @@ html.dark[data-theme="aurora"] {
   --card-bg-elevated: #142c36;
   --card-border: rgba(153, 246, 228, 0.13);
   --control-bg: #172d37;
-  --control-border: rgba(153, 246, 228, 0.14);
+  --control-border: rgba(153, 246, 228, 0.45);
   --active-row: rgba(45, 212, 191, 0.1);
   --active-row-border: rgba(45, 212, 191, 0.18);
   --lg-primary: #cff7f0;
@@ -1339,7 +1339,7 @@ html[data-theme="porcelain"] {
   --accent: #1d4ed8;
   --accent-ink: #13328a;
   --accent-soft: rgba(29, 78, 216, 0.12);
-  --accent-ring: rgba(29, 78, 216, 0.32);
+  --accent-ring: rgba(29, 78, 216, 0.72);
   --active-wash: rgba(29, 78, 216, 0.085);
   --chrome-bg: #f0f4fa;
   --stage-bg: #ffffff;
@@ -1352,7 +1352,7 @@ html[data-theme="porcelain"] {
   --card-bg-elevated: #fafbfe;
   --card-border: rgba(29, 78, 216, 0.1);
   --control-bg: #edf1f9;
-  --control-border: rgba(29, 78, 216, 0.12);
+  --control-border: rgba(23, 48, 107, 0.56);
   --lg-solid-bg: #ffffff;
   --comp-grid-bg: #fcfdff;
   --shell-bg: var(--chrome-bg);
@@ -1426,7 +1426,7 @@ html.dark[data-theme="porcelain"] {
   --accent: #6ea8ff;
   --accent-ink: #cde2ff;
   --accent-soft: rgba(110, 168, 255, 0.18);
-  --accent-ring: rgba(110, 168, 255, 0.42);
+  --accent-ring: rgba(110, 168, 255, 0.68);
   --chrome-bg: #091326;
   --stage-bg: #10203d;
   --stage-border: rgba(147, 197, 253, 0.14);
@@ -1438,7 +1438,7 @@ html.dark[data-theme="porcelain"] {
   --card-bg-elevated: #172a4d;
   --card-border: rgba(147, 197, 253, 0.14);
   --control-bg: #192c50;
-  --control-border: rgba(147, 197, 253, 0.15);
+  --control-border: rgba(147, 197, 253, 0.48);
   --active-row: rgba(110, 168, 255, 0.12);
   --active-row-border: rgba(147, 197, 253, 0.18);
   --lg-primary: #ddeaff;
@@ -1554,7 +1554,7 @@ html[data-theme="deepseek"] {
   --accent: #4176e6;
   --accent-ink: #1d3b8b;
   --accent-soft: rgba(65, 118, 230, 0.12);
-  --accent-ring: rgba(65, 118, 230, 0.34);
+  --accent-ring: rgba(65, 118, 230, 0.88);
   --active-wash: rgba(65, 118, 230, 0.09);
   --chrome-bg: #f3f5f8;
   --stage-bg: #ffffff;
@@ -1567,7 +1567,7 @@ html[data-theme="deepseek"] {
   --card-bg-elevated: #ffffff;
   --card-border: rgba(0, 0, 0, 0.1);
   --control-bg: #f5f6f7;
-  --control-border: rgba(0, 0, 0, 0.11);
+  --control-border: rgba(15, 17, 21, 0.5);
   --lg-solid-bg: #ffffff;
   --comp-grid-bg: #ffffff;
   --shell-bg: var(--chrome-bg);
@@ -1663,7 +1663,7 @@ html.dark[data-theme="deepseek"] {
   --accent: #5686fe;
   --accent-ink: #c4d8ff;
   --accent-soft: rgba(86, 134, 254, 0.2);
-  --accent-ring: rgba(122, 170, 255, 0.42);
+  --accent-ring: rgba(122, 170, 255, 0.68);
   --chrome-bg: #141517;
   --stage-bg: #1c1d20;
   --stage-border: rgba(255, 255, 255, 0.09);
@@ -1675,7 +1675,7 @@ html.dark[data-theme="deepseek"] {
   --card-bg-elevated: #27282d;
   --card-border: rgba(255, 255, 255, 0.12);
   --control-bg: #25262a;
-  --control-border: rgba(255, 255, 255, 0.12);
+  --control-border: rgba(255, 255, 255, 0.42);
   --active-row: rgba(255, 255, 255, 0.08);
   --active-row-border: rgba(255, 255, 255, 0.12);
   --lg-primary: #f9fafb;
@@ -1807,7 +1807,7 @@ html[data-theme="claude"] {
   --accent: #c6613f;
   --accent-ink: #74270e;
   --accent-soft: rgba(198, 97, 63, 0.13);
-  --accent-ring: rgba(198, 97, 63, 0.34);
+  --accent-ring: rgba(198, 97, 63, 0.92);
   --active-wash: rgba(198, 97, 63, 0.1);
   /* Claude 暖纸实色：自动降级关闭 Vaso 折射，保留连续暖纸 L 形外框与 14px 内圆角 */
   --chrome-bg: #f3efe6;
@@ -1821,7 +1821,7 @@ html[data-theme="claude"] {
   --card-bg-elevated: #fcfbf7;
   --card-border: rgba(68, 54, 38, 0.11);
   --control-bg: #f1eee4;
-  --control-border: rgba(68, 54, 38, 0.13);
+  --control-border: rgba(68, 54, 38, 0.56);
   --active-row: #fcfbf7;
   --active-row-border: rgba(68, 54, 38, 0.11);
   --lg-primary: #262522;
@@ -1935,7 +1935,7 @@ html.dark[data-theme="claude"] {
   --accent: #d97757;
   --accent-ink: #ffd4c2;
   --accent-soft: rgba(217, 119, 87, 0.18);
-  --accent-ring: rgba(217, 119, 87, 0.42);
+  --accent-ring: rgba(217, 119, 87, 0.78);
   --active-wash: rgba(217, 119, 87, 0.14);
   /* Claude 深焙暖纸实色：自动降级关闭 Vaso 折射 */
   --chrome-bg: #181714;
@@ -1949,7 +1949,7 @@ html.dark[data-theme="claude"] {
   --card-bg-elevated: #2b2823;
   --card-border: rgba(235, 224, 206, 0.12);
   --control-bg: #2a2723;
-  --control-border: rgba(235, 224, 206, 0.14);
+  --control-border: rgba(235, 224, 206, 0.46);
   --active-row: #2d2a24;
   --active-row-border: rgba(235, 224, 206, 0.14);
   --lg-primary: #f2ede3;
@@ -2059,7 +2059,7 @@ html[data-theme="cossui"] {
   --accent: #18181b;
   --accent-ink: #09090b;
   --accent-soft: rgba(24, 24, 27, 0.1);
-  --accent-ring: rgba(24, 24, 27, 0.3);
+  --accent-ring: rgba(24, 24, 27, 0.6);
   --active-wash: rgba(24, 24, 27, 0.07);
   --chrome-bg: #f5f5f7;
   --stage-bg: #ffffff;
@@ -2072,7 +2072,7 @@ html[data-theme="cossui"] {
   --card-bg-elevated: #ffffff;
   --card-border: rgba(9, 9, 11, 0.12);
   --control-bg: #f4f4f5;
-  --control-border: rgba(9, 9, 11, 0.13);
+  --control-border: rgba(9, 9, 11, 0.5);
   --lg-solid-bg: #ffffff;
   --comp-grid-bg: #ffffff;
   --shell-bg: var(--chrome-bg);
@@ -2153,7 +2153,7 @@ html.dark[data-theme="cossui"] {
   --accent: #f4f4f5;
   --accent-ink: #ffffff;
   --accent-soft: rgba(244, 244, 245, 0.15);
-  --accent-ring: rgba(244, 244, 245, 0.4);
+  --accent-ring: rgba(244, 244, 245, 0.5);
   --active-wash: rgba(244, 244, 245, 0.12);
   --chrome-bg: #0f0f12;
   --stage-bg: #17171b;
@@ -2166,7 +2166,7 @@ html.dark[data-theme="cossui"] {
   --card-bg-elevated: #18181c;
   --card-border: rgba(255, 255, 255, 0.12);
   --control-bg: #1c1c21;
-  --control-border: rgba(255, 255, 255, 0.14);
+  --control-border: rgba(255, 255, 255, 0.42);
   --active-row: rgba(255, 255, 255, 0.08);
   --active-row-border: rgba(255, 255, 255, 0.13);
   --lg-primary: #fafafa;
@@ -2446,7 +2446,6 @@ html[data-perf="on"] {
   --inset-bg: var(--surface-solid-inset);
   --inset-border: var(--line-strong);
   --control-bg: var(--surface-solid-control);
-  --control-border: var(--line-strong);
 }
 html.dark[data-material="solid"],
 html.dark[data-perf="on"] {
@@ -2483,7 +2482,6 @@ html.dark[data-perf="on"] {
   --inset-bg: var(--surface-solid-inset);
   --inset-border: var(--line-strong);
   --control-bg: var(--surface-solid-control);
-  --control-border: var(--line-strong);
 }
 
 /* Vaso 光学模式覆写（纯磨砂 flat / 无折射实色 none）与减动效自动降级 */

@@ -61,6 +61,10 @@
       .glass-composer,
       .sg-card,
       .page-rows,
+      .glass-toast,
+      .sg-savebar,
+      .auth-card,
+      .model-popover,
       .hk-drawer,
       .win-ctrls,
       .lc-card,
@@ -192,6 +196,14 @@
   html:not(#chisabot-no-blur) .glass-avatar {
     background: Canvas;
     color: CanvasText;
+    border: 1px solid CanvasText;
+  }
+
+  /* 滑块轨道在强制颜色下补实线描边，避免渐变背景被抹去后轨道不可见 */
+  html:not(#chisabot-no-blur) .appearance-range::-webkit-slider-runnable-track {
+    border: 1px solid CanvasText;
+  }
+  html:not(#chisabot-no-blur) .appearance-range::-moz-range-track {
     border: 1px solid CanvasText;
   }
 
