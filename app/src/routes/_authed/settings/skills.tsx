@@ -1,3 +1,4 @@
+import { pageHead } from "@/lib/page-title";
 import {
   IconCheck,
   IconDots,
@@ -106,6 +107,7 @@ function validateSkillsSearch(search: Record<string, unknown>): SkillsSearch {
 }
 
 export const Route = createFileRoute("/_authed/settings/skills")({
+  head: () => pageHead("技能"),
   validateSearch: validateSkillsSearch,
   component: SkillsPage,
 });

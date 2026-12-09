@@ -7,6 +7,10 @@ import {
 } from "@/components/layout/glass-topbar";
 import { PhoneGestures } from "@/components/layout/phone-gestures";
 import { SidebarShell } from "@/components/layout/sidebar-shell";
+import {
+  MAIN_CONTENT_ID,
+  SkipToMainLink,
+} from "@/components/layout/skip-to-main-link";
 import { TopBarOwnsSidebarToggle } from "@/components/layout/sidebar-toggle";
 import { WorkingCrewStrip } from "@/components/layout/working-crew-strip";
 import { ShellBoundary } from "@/components/startup-status";
@@ -102,6 +106,7 @@ function MonolithFrame({
       data-surface="panel"
       data-testid="workspace-monolith"
     >
+      <SkipToMainLink />
       <GlassTopBar scope={scope} />
       {/* 顶部灵动伙伴岛挂载于 <GlassTopBar /> 之后，确保桌面端 no-drag 区域覆盖在顶栏 drag 区域之上，永不被拖拽区吞点击；宽屏共轴于 .a-stage 水平 50% 中点，竖屏在安全距内优先居中于窗口 50%。 */}
       {scope === "app" ? <WorkingCrewStrip /> : null}
@@ -114,7 +119,11 @@ function MonolithFrame({
         data-scope={scope}
       >
         {sidebar}
-        <main className="glass-main a-stage relative flex min-h-0 min-w-0 flex-1 flex-col">
+        <main
+          className="glass-main a-stage relative flex min-h-0 min-w-0 flex-1 flex-col outline-none"
+          id={MAIN_CONTENT_ID}
+          tabIndex={-1}
+        >
           {/*
            * 「安装 ChisaBot 应用」必须是主列的第一个普通流元素：它自己占掉高度，
            * 对话 / 设置内容自然从它下面开始，不再靠 body 属性给别的节点补 padding。

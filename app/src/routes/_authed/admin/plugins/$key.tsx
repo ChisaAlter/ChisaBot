@@ -1,3 +1,4 @@
+import { pageHead } from "@/lib/page-title";
 import {
   IconArrowUpRight,
   IconChevronRight,
@@ -71,6 +72,7 @@ import {
  * list and grew a column per Bot, which is how a grant goes unread.
  */
 export const Route = createFileRoute("/_authed/admin/plugins/$key")({
+  head: ({ params }) => pageHead(`${params.key} · 插件管理`),
   component: RouteComponent,
 });
 

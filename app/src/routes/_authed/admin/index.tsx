@@ -1,3 +1,4 @@
+import { pageHead } from "@/lib/page-title";
 import { createFileRoute, redirect } from "@tanstack/react-router";
 
 /**
@@ -5,6 +6,7 @@ import { createFileRoute, redirect } from "@tanstack/react-router";
  * /admin 直接进入设置首页。
  */
 export const Route = createFileRoute("/_authed/admin/")({
+  head: () => pageHead("管理后台"),
   beforeLoad: () => {
     throw redirect({ to: "/settings" });
   },

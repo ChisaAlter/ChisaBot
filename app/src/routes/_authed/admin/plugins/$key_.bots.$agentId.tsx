@@ -1,3 +1,4 @@
+import { pageHead } from "@/lib/page-title";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, useParams } from "@tanstack/react-router";
 import * as React from "react";
@@ -50,6 +51,7 @@ import {
 export const Route = createFileRoute(
   "/_authed/admin/plugins/$key_/bots/$agentId",
 )({
+  head: () => pageHead("插件机器人授权"),
   component: RouteComponent,
 });
 

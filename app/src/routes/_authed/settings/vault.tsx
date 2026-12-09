@@ -1,7 +1,9 @@
 import { createFileRoute, redirect } from "@tanstack/react-router";
 import { VaultSection } from "@/components/settings/vault-section";
+import { pageHead } from "@/lib/page-title";
 
 export const Route = createFileRoute("/_authed/settings/vault")({
+  head: () => pageHead("密钥"),
   beforeLoad: () => {
     throw redirect({
       to: "/settings/connected-accounts",

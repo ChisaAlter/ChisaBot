@@ -1,3 +1,4 @@
+import { pageHead } from "@/lib/page-title";
 import {
   IconBrandGoogleDrive,
   IconBrandNotion,
@@ -70,6 +71,7 @@ export function normalizeConnectedAccountsTab(raw: unknown): ConnectedAccountsTa
 }
 
 export const Route = createFileRoute("/_authed/settings/connected-accounts/")({
+  head: () => pageHead("账号连接"),
   beforeLoad: ({ location }) => {
     if (
       decodeURIComponent(location.hash.replace(/^#/, "")) ===

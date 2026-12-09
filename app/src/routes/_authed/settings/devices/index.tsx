@@ -1,3 +1,4 @@
+import { pageHead } from "@/lib/page-title";
 import { IconDownload } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
@@ -35,6 +36,7 @@ import { isMobilePlatform } from "../../../../../../shared/devices";
 type DevicesSearch = { pair?: true };
 
 export const Route = createFileRoute("/_authed/settings/devices/")({
+  head: () => pageHead("设备"),
   validateSearch: (search: Record<string, unknown>): DevicesSearch =>
     search.pair === 1 || search.pair === "1" || search.pair === true
       ? { pair: true }

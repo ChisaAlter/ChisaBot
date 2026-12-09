@@ -11,6 +11,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { pageHead } from "@/lib/page-title";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { RegisterBotChat } from "@/components/agents/bot-chat-actions";
 import { BotCorePill } from "@/components/agents/bot-core-pill";
@@ -99,6 +100,7 @@ const INTRO_TRY_TAGS = [
 const AGENT_NOT_FOUND = "Agent not found.";
 
 export const Route = createFileRoute("/_authed/_app/channel/new")({
+  head: () => pageHead("新对话"),
   validateSearch: (
     search: Record<string, unknown>,
   ): { agent?: string; topic?: "new"; watch?: boolean } => ({
@@ -456,7 +458,7 @@ function BotChat({
           >
             <ChannelAvatar participantIds={[chosen.id]} size={48} />
           </div>
-          <p className="chat-intro-name flex items-center justify-center gap-1.5">
+          <h1 className="chat-intro-name flex items-center justify-center gap-1.5">
             <span>{chosen.name}</span>
             {isMain ? (
               <span
@@ -467,7 +469,7 @@ function BotChat({
                 {"主机器人"}
               </span>
             ) : null}
-          </p>
+          </h1>
           {chosen.title ? (
             <p className="chat-intro-sub">{chosen.title}</p>
           ) : null}
@@ -547,7 +549,9 @@ function BotChat({
             ))}
           </div>
         </div>
-      ) : null}
+      ) : (
+        <h1 className="sr-only">{chosen ? chosen.name : "新对话"}</h1>
+      )}
       <ConversationView
         {...(chosen ? { agentId: chosen.id } : {})}
         modelControl={modelControl}

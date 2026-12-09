@@ -1,3 +1,4 @@
+import { pageHead } from "@/lib/page-title";
 import { IconPlus } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
@@ -10,6 +11,7 @@ import { ErrorCard } from "@/components/ui/skyglass";
 import { imConnectionsQueryOptions } from "@/lib/im";
 
 export const Route = createFileRoute("/_authed/settings/im")({
+  head: () => pageHead("IM 接入"),
   component: ImPage,
 });
 

@@ -12,6 +12,7 @@ import { ContextSettings } from "@/components/task-center/context-settings";
 import { SourceSettings } from "@/components/task-center/source-settings";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { ContentEnter } from "@/components/ui/motion-primitives";
+import { pageHead } from "@/lib/page-title";
 import {
   taskCenterKeys,
   taskCenterSnapshotOptions,
@@ -34,6 +35,7 @@ const TABS: readonly {
 const TAB_IDS = new Set<string>(TABS.map((tab) => tab.id));
 
 export const Route = createFileRoute("/_authed/settings/tasks")({
+  head: () => pageHead("任务设置"),
   validateSearch: (
     search: Record<string, unknown>,
   ): { tab?: TaskSettingsTab } => ({

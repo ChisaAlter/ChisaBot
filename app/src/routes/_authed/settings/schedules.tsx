@@ -1,3 +1,4 @@
+import { pageHead } from "@/lib/page-title";
 import {
   IconAlarm,
   IconBell,
@@ -80,6 +81,7 @@ import {
 } from "../../../../../shared/schedules";
 
 export const Route = createFileRoute("/_authed/settings/schedules")({
+  head: () => pageHead("定时任务"),
   beforeLoad: ({ location }) => {
     if (decodeURIComponent(location.hash.replace(/^#/, "")) === "find=schedules.webhooks") {
       throw redirect({

@@ -1,3 +1,4 @@
+import { pageHead } from "@/lib/page-title";
 import { IconCloudUpload, IconDeviceDesktop } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
@@ -44,6 +45,7 @@ import {
 import { deploymentCapabilitiesQueryOptions } from "@/lib/deployment/queries";
 
 export const Route = createFileRoute("/_authed/admin/computers")({
+  head: () => pageHead("云端浏览器"),
   component: ComputersPage,
 });
 

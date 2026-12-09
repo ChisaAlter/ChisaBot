@@ -1,3 +1,4 @@
+import { pageHead } from "@/lib/page-title";
 import {
   IconActivity,
   IconArrowRight,
@@ -54,6 +55,7 @@ import {
 } from "@/lib/system-update";
 
 export const Route = createFileRoute("/_authed/admin/magpie/")({
+  head: () => pageHead("模型平台 Magpie"),
   component: MagpiePage,
 });
 

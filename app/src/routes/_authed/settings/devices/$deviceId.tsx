@@ -1,3 +1,4 @@
+import { pageHead } from "@/lib/page-title";
 import {
   IconActivity,
   IconDeviceDesktop,
@@ -48,6 +49,7 @@ import {
 import { pcBridge, usePcLocal } from "@/lib/pc-bridge";
 
 export const Route = createFileRoute("/_authed/settings/devices/$deviceId")({
+  head: () => pageHead("设备详情"),
   component: DevicePage,
   validateSearch: (search: Record<string, unknown>): { tab?: Tab } =>
     TAB_IDS.includes(search.tab as Tab) ? { tab: search.tab as Tab } : {},

@@ -1,7 +1,9 @@
+import { pageHead } from "@/lib/page-title";
 import { createFileRoute } from "@tanstack/react-router";
 import { chatSearchSchema } from "@/components/channels/chat-search";
 
 export const Route = createFileRoute("/_authed/_app/channel/$channelId")({
+  head: () => pageHead("对话"),
   validateSearch: chatSearchSchema,
   /*
    * 聊天本身不画在这里：它由外壳里的 `KeptChat`（components/layout/authed-shell.tsx）画（DESIGN.md §98），

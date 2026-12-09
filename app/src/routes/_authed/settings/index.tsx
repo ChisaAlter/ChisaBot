@@ -1,3 +1,4 @@
+import { pageHead } from "@/lib/page-title";
 import { IconKeyboard } from "@tabler/icons-react";
 import {
   createFileRoute,
@@ -30,6 +31,7 @@ import { openShortcutsDialog } from "@/lib/hotkeys/use-hotkey";
 const CHEATSHEET_HOTKEYS = [...ALL_HOTKEYS, ...LIGHTBOX_HOTKEYS];
 
 export const Route = createFileRoute("/_authed/settings/")({
+  head: () => pageHead("通用设置"),
   beforeLoad: ({ location }) => {
     if (
       decodeURIComponent(location.hash.replace(/^#/, "")) ===

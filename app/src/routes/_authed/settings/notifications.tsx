@@ -1,6 +1,7 @@
 import { createFileRoute, useNavigate, useRouterState } from "@tanstack/react-router";
 import * as React from "react";
 import { PageShell } from "@/components/layout/page-shell";
+import { pageHead } from "@/lib/page-title";
 import {
   NotificationPreferencesSection,
   PushDevicesSection,
@@ -55,6 +56,7 @@ export function notificationsTabFromHash(hash: string): NotificationsTab | null 
 }
 
 export const Route = createFileRoute("/_authed/settings/notifications")({
+  head: () => pageHead("通知与 Webhook"),
   validateSearch: (
     search: Record<string, unknown>,
   ): { tab?: NotificationsTab } => {

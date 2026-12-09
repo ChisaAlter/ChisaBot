@@ -21,6 +21,11 @@ import { lazyPart } from "@/components/ui/lazy-part";
 import { ErrorCard } from "@/components/ui/skyglass";
 import { useExternalConnection } from "@/hooks";
 import {
+  clearDynamicPageTitle,
+  formatPageTitle,
+  setDynamicPageTitle,
+} from "@/lib/page-title";
+import {
   isChannelDeleted,
   useIsChannelOrBotDeleted,
 } from "@/lib/agents/deleted-guard";
@@ -220,6 +225,26 @@ export const ChannelPage = memo(function ChannelPage({
       });
   }, [navigate]);
 
+  const channelHeading = channel.data?.name?.trim() || "对话";
+  const liveChannelName = channel.data?.name?.trim();
+
+  useExternalConnection(
+    !entityDeleted && visible && liveChannelName
+      ? `${channelId}\0${liveChannelName}`
+      : false,
+    () => {
+      if (!liveChannelName) return;
+      const channelPath = `/channel/${channelId}`;
+      setDynamicPageTitle({
+        pathname: channelPath,
+        title: formatPageTitle(liveChannelName),
+      });
+      return () => {
+        clearDynamicPageTitle(channelPath);
+      };
+    },
+  );
+
   // Bot 或其直连频道进入删除态：立刻卸载聊天主体 / 横幅 / 工具栏声明（保留仅在设置抽屉内展示 ✓ 动画的 DetailPanel），
   // 等对话框关闭并切离当前路由后再由 KeepAliveStage 驱逐 kept-page。
   if (entityDeleted) {
@@ -249,6 +274,7 @@ export const ChannelPage = memo(function ChannelPage({
       data-channel-id={channelId}
       {...(visible ? { "data-channel-visible": "" } : {})}
     >
+      {visible ? <h1 className="sr-only">{channelHeading}</h1> : null}
       {visible ? (
         <ChannelMarkRead channelId={channelId} visible={visible} />
       ) : null}

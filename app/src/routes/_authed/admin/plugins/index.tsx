@@ -1,3 +1,4 @@
+import { pageHead } from "@/lib/page-title";
 import {
   IconBrandGoogleDrive,
   IconBrandNotion,
@@ -52,6 +53,7 @@ import {
  * scrolled sideways.
  */
 export const Route = createFileRoute("/_authed/admin/plugins/")({
+  head: () => pageHead("插件管理"),
   component: RouteComponent,
 });
 

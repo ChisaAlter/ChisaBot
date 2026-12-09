@@ -1,3 +1,4 @@
+import { pageHead } from "@/lib/page-title";
 import { createFileRoute } from "@tanstack/react-router";
 import { PageShell } from "@/components/layout/page-shell";
 import { UsageBreakdownCard } from "@/components/settings/harness-and-observation";
@@ -10,6 +11,7 @@ import { UsageAnalyticsCard } from "@/components/settings/usage-analytics-card";
 import { useRouteTab } from "@/lib/settings/tab-hash";
 
 export const Route = createFileRoute("/_authed/settings/quota")({
+  head: () => pageHead("配额与用量"),
   component: QuotaPage,
 });
 

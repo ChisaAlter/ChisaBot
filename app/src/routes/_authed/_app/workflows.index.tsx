@@ -1,3 +1,4 @@
+import { pageHead } from "@/lib/page-title";
 import { requireExtra } from "@/lib/deployment/extras";
 import {
   IconCopy,
@@ -43,6 +44,7 @@ import {
 } from "@/lib/workflows";
 
 export const Route = createFileRoute("/_authed/_app/workflows/")({
+  head: () => pageHead("工作流"),
   // 功能精简（DESIGN.md §74）：默认隐藏，CHISABOT_EXTRAS 含 workflows 才能进。
   beforeLoad: requireExtra("workflows"),
   validateSearch: (search: Record<string, unknown>): { run?: string } =>

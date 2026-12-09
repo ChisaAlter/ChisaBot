@@ -1,3 +1,4 @@
+import { pageHead } from "@/lib/page-title";
 import { createFileRoute, redirect } from "@tanstack/react-router";
 
 type AgentsSearch = {
@@ -17,6 +18,7 @@ function validateAgentsSearch(search: Record<string, unknown>): AgentsSearch {
 }
 
 export const Route = createFileRoute("/_authed/_app/agents/")({
+  head: () => pageHead("机器人"),
   validateSearch: validateAgentsSearch,
   beforeLoad: ({ search }) => {
     if (search.agent) throw redirect({ to: "/bots/$agentId", params: { agentId: search.agent }, replace: true });

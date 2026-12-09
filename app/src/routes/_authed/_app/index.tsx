@@ -1,3 +1,4 @@
+import { pageHead } from "@/lib/page-title";
 import { createFileRoute } from "@tanstack/react-router";
 import { LandingRedirect } from "@/components/agents/landing-redirect";
 
@@ -7,5 +8,6 @@ import { LandingRedirect } from "@/components/agents/landing-redirect";
  * conversation, leaving settings, a 404 — therefore also lands in a chat.
  */
 export const Route = createFileRoute("/_authed/_app/")({
+  head: () => pageHead("对话"),
   component: LandingRedirect,
 });

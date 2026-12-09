@@ -1,3 +1,4 @@
+import { pageHead } from "@/lib/page-title";
 import {
   IconAdjustmentsHorizontal,
   IconBrain,
@@ -70,6 +71,7 @@ import { modelSettingsQueryOptions } from "@/lib/model-settings/queries";
 import { useRouteTab } from "@/lib/settings/tab-hash";
 
 export const Route = createFileRoute("/_authed/admin/models")({
+  head: () => pageHead("模型管理"),
   component: ModelSettingsPage,
 });
 

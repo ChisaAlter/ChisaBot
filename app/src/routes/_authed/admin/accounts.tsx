@@ -1,3 +1,4 @@
+import { pageHead } from "@/lib/page-title";
 import {
   IconDots,
   IconKey,
@@ -80,6 +81,7 @@ import { deploymentCapabilitiesQueryOptions } from "@/lib/deployment/queries";
 import { useRetainedValue } from "@/lib/motion";
 
 export const Route = createFileRoute("/_authed/admin/accounts")({
+  head: () => pageHead("账号管理"),
   // CB-096：多用户与管理员账号管理默认开启；仅当显式配置 CHISABOT_ACCOUNTS_UI=0 时隐藏。
   beforeLoad: async ({ context }) => {
     const capabilities = await context.queryClient

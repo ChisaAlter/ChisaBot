@@ -1,3 +1,4 @@
+import { pageHead } from "@/lib/page-title";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, useParams } from "@tanstack/react-router";
 import { useState } from "react";
@@ -36,6 +37,7 @@ import { pluginsPageQueryOptions } from "@/lib/plugins/queries";
 export const Route = createFileRoute(
   "/_authed/admin/plugins/$key_/tools/$tool",
 )({
+  head: ({ params }) => pageHead(`${params.tool} · 插件工具`),
   component: RouteComponent,
 });
 

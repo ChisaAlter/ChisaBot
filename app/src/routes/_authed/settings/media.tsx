@@ -1,3 +1,4 @@
+import { pageHead } from "@/lib/page-title";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import {
@@ -14,6 +15,7 @@ import { ErrorCard } from "@/components/ui/skyglass";
 import { mediaPersonalQueryOptions } from "@/lib/media-models";
 
 export const Route = createFileRoute("/_authed/settings/media")({
+  head: () => pageHead("生图与识图"),
   component: MediaPersonalPage,
 });
 

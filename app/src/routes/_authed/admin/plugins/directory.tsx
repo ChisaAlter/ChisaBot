@@ -1,3 +1,4 @@
+import { pageHead } from "@/lib/page-title";
 import {
   IconChevronRight,
   IconDeviceDesktop,
@@ -41,6 +42,7 @@ import {
  * Search filters locally — the payload is one static read, not a request per key.
  */
 export const Route = createFileRoute("/_authed/admin/plugins/directory")({
+  head: () => pageHead("国内应用目录"),
   component: RouteComponent,
 });
 
