@@ -908,11 +908,20 @@ function ComposerImpl({
    * what makes this composer the only thing in the app that decides what a paste means.
    */
   const containerRef = useRef<HTMLDivElement>(null);
-  useHotkey("focus-composer", () => {
-    const el = containerRef.current;
-    if (!el?.isConnected || el.closest("[inert],[hidden]")) return;
-    promptAreaRef.current?.focus();
-  });
+  useHotkey(
+    "focus-composer",
+    () => {
+      const el = containerRef.current;
+      if (!el?.isConnected || el.closest("[inert],[hidden]")) return false;
+      promptAreaRef.current?.focus();
+    },
+    {
+      enabled: () => {
+        const el = containerRef.current;
+        return Boolean(el?.isConnected && !el.closest("[inert],[hidden]"));
+      },
+    },
+  );
   /**
    * ON A TOUCH SCREEN, ENTER IS A NEWLINE (audit M4-1). A soft keyboard has no Shift, so with Enter
    * bound to send there was no way to type a second line; Send is the button. The keyboard's Enter

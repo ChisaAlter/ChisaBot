@@ -27,11 +27,25 @@ export function isEditableTarget(target: EventTarget | null): boolean {
   );
 }
 
+export type UseHotkeyOptions = {
+  /**
+   * Optional activation guard evaluated before invoking `handler` or calling `event.preventDefault()`.
+   * Returning `false` prevents swallowing native shortcuts when a KeepAlive subtree is `[inert]` or `[hidden]`.
+   */
+  enabled?: boolean | (() => boolean);
+};
+
 /**
  * Runs `handler` when the effective (default or user-customized) combo for `id` is pressed
  * anywhere on the page. Pauses automatically while a user is recording a new shortcut binding.
+ * Neither calls `handler` nor calls `event.preventDefault()` when `options.enabled` evaluates false
+ * or when `handler()` explicitly returns `false`.
  */
-export function useHotkey(id: HotkeyId, handler: () => void) {
+export function useHotkey(
+  id: HotkeyId,
+  handler: (() => void) | (() => boolean | undefined),
+  options?: UseHotkeyOptions,
+) {
   useWindowEvent("keydown", (event) => {
     if (isHotkeyCaptureActive() || event.isComposing || event.keyCode === 229) {
       return;
@@ -48,8 +62,19 @@ export function useHotkey(id: HotkeyId, handler: () => void) {
     ) {
       return;
     }
+    const isEnabled =
+      options?.enabled === undefined
+        ? true
+        : typeof options.enabled === "function"
+          ? options.enabled()
+          : options.enabled;
+    if (!isEnabled) {
+      return;
+    }
+    if (handler() === false) {
+      return;
+    }
     event.preventDefault();
-    handler();
   });
 }
 

@@ -8,54 +8,50 @@ import {
   test,
 } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
-import { handleCaptureKeyDown } from "@/components/settings/shortcuts-dialog";
-import {
-  ALL_HOTKEYS,
-  findConflictingHotkey,
-  formatHotkey,
-  getEffectiveHotkey,
-  getHotkey,
-  getHotkeyOverrides,
-  HOTKEY_OVERRIDES_STORAGE_KEY,
-  isBrowserReservedCombo,
-  isHotkeyCaptureActive,
-  matchesHotkey,
-  parseRecordedCombo,
-  resetAllHotkeyOverrides,
-  resetHotkeyOverride,
-  resetHotkeyOverridesForTest,
-  setHotkeyCaptureActive,
-  setHotkeyOverride,
-  syncHotkeyOverridesFromStorage,
-} from "@/lib/hotkeys/hotkeys";
-import {
-  isEditableTarget,
-  shouldOpenCheatsheetOnQuestionMark,
-} from "@/lib/hotkeys/use-hotkey";
+import { act, cleanup, render } from "@testing-library/react";
+import { useRef } from "react";
 
+type HotkeysMod = typeof import("@/lib/hotkeys/hotkeys");
+type UseHotkeyMod = typeof import("@/lib/hotkeys/use-hotkey");
+type ShortcutsDialogMod = typeof import("@/components/settings/shortcuts-dialog");
+
+let hotkeysMod: HotkeysMod;
+let useHotkeyMod: UseHotkeyMod;
+let shortcutsDialogMod: ShortcutsDialogMod;
 let registeredHere = false;
 
-beforeAll(() => {
-  if (typeof window === "undefined") {
-    GlobalRegistrator.register();
+beforeAll(async () => {
+  if (
+    typeof window === "undefined" ||
+    typeof globalThis.getComputedStyle !== "function"
+  ) {
+    GlobalRegistrator.register({ url: "http://localhost/" });
     registeredHere = true;
   }
+  [hotkeysMod, useHotkeyMod, shortcutsDialogMod] = await Promise.all([
+    import("@/lib/hotkeys/hotkeys"),
+    import("@/lib/hotkeys/use-hotkey"),
+    import("@/components/settings/shortcuts-dialog"),
+  ]);
 });
 
-afterAll(() => {
+afterAll(async () => {
+  await act(async () => {});
   if (registeredHere) {
-    GlobalRegistrator.unregister();
+    await GlobalRegistrator.unregister();
+    registeredHere = false;
   }
 });
 
 beforeEach(() => {
   window.localStorage.clear();
-  resetHotkeyOverridesForTest();
+  hotkeysMod.resetHotkeyOverridesForTest();
 });
 
 afterEach(() => {
+  cleanup();
   window.localStorage.clear();
-  resetHotkeyOverridesForTest();
+  hotkeysMod.resetHotkeyOverridesForTest();
 });
 
 function makeKeyEvent(
@@ -104,6 +100,7 @@ function makeKeyEvent(
 
 describe("hotkey registry & default/custom combo matching", () => {
   test("preserves default combos and registers all daily chat shortcuts", () => {
+    const { ALL_HOTKEYS, getEffectiveHotkey, getHotkey } = hotkeysMod;
     expect(getEffectiveHotkey("new-bot")).toEqual({ key: "n", shift: true });
     expect(getEffectiveHotkey("new-topic")).toEqual({ key: "t", shift: true });
     expect(getEffectiveHotkey("privacy-mask")).toEqual({
@@ -134,6 +131,17 @@ describe("hotkey registry & default/custom combo matching", () => {
   });
 
   test("matches default and custom overrides and formats Esc cleanly", () => {
+    const {
+      formatHotkey,
+      getEffectiveHotkey,
+      getHotkeyOverrides,
+      HOTKEY_OVERRIDES_STORAGE_KEY,
+      matchesHotkey,
+      resetAllHotkeyOverrides,
+      resetHotkeyOverride,
+      setHotkeyOverride,
+    } = hotkeysMod;
+
     expect(formatHotkey({ key: "escape", shift: true })).toEqual([
       "Shift",
       "Esc",
@@ -177,9 +185,8 @@ describe("hotkey registry & default/custom combo matching", () => {
     resetHotkeyOverride("new-topic");
     expect(getEffectiveHotkey("new-topic")).toEqual({ key: "t", shift: true });
     expect(Object.keys(getHotkeyOverrides())).toHaveLength(0);
-  });
 
-  test("resetAllHotkeyOverrides clears multiple overrides", () => {
+    // resetAllHotkeyOverrides clears multiple overrides
     expect(setHotkeyOverride("new-topic", { key: "y", shift: true })).toEqual({
       ok: true,
     });
@@ -196,6 +203,7 @@ describe("hotkey registry & default/custom combo matching", () => {
 
 describe("conflict detection & browser-reserved combo rejection", () => {
   test("rejects browser-reserved combos Ctrl/Cmd+N, Ctrl/Cmd+T, Ctrl/Cmd+W", () => {
+    const { isBrowserReservedCombo, setHotkeyOverride } = hotkeysMod;
     for (const key of ["n", "t", "w"]) {
       expect(isBrowserReservedCombo({ key, mod: true })).toBe(true);
       const res = setHotkeyOverride("new-topic", { key, mod: true });
@@ -204,14 +212,13 @@ describe("conflict detection & browser-reserved combo rejection", () => {
         expect(res.error).toContain("浏览器保留");
       }
     }
-    // Adding Shift makes Ctrl+Shift+N non-reserved
     expect(isBrowserReservedCombo({ key: "n", mod: true, shift: true })).toBe(
       false,
     );
   });
 
   test("blocks conflicting bindings against HOTKEYS and SHELL_HOTKEYS", () => {
-    // Conflict with another editable hotkey (new-bot = Shift+N)
+    const { findConflictingHotkey, setHotkeyOverride } = hotkeysMod;
     const conflict1 = findConflictingHotkey(
       { key: "n", shift: true },
       "new-topic",
@@ -223,7 +230,6 @@ describe("conflict detection & browser-reserved combo rejection", () => {
       expect(res1.error).toContain("新建机器人");
     }
 
-    // Conflict with SHELL_HOTKEYS (search = Ctrl/Cmd+K)
     const conflict2 = findConflictingHotkey(
       { key: "k", mod: true },
       "find-in-chat",
@@ -235,7 +241,6 @@ describe("conflict detection & browser-reserved combo rejection", () => {
       expect(res2.error).toContain("搜索会话");
     }
 
-    // Non-editable shortcut cannot be overridden
     const res3 = setHotkeyOverride("stop-generation", {
       key: "x",
       mod: true,
@@ -246,6 +251,11 @@ describe("conflict detection & browser-reserved combo rejection", () => {
 
 describe("storage failure fallback & cross-tab sync", () => {
   test("falls back gracefully in memory when localStorage throws", () => {
+    const {
+      getEffectiveHotkey,
+      resetHotkeyOverridesForTest,
+      setHotkeyOverride,
+    } = hotkeysMod;
     const originalStorage = window.localStorage;
     const throwingStorage = {
       getItem: () => {
@@ -288,6 +298,11 @@ describe("storage failure fallback & cross-tab sync", () => {
   });
 
   test("syncs overrides from another tab via storage event helper", () => {
+    const {
+      getEffectiveHotkey,
+      HOTKEY_OVERRIDES_STORAGE_KEY,
+      syncHotkeyOverridesFromStorage,
+    } = hotkeysMod;
     window.localStorage.setItem(
       HOTKEY_OVERRIDES_STORAGE_KEY,
       JSON.stringify({ "find-in-chat": { key: "g", mod: true, shift: true } }),
@@ -303,6 +318,7 @@ describe("storage failure fallback & cross-tab sync", () => {
 
 describe("key capture, Esc cancel, IME guard, and ? suppression", () => {
   test("Esc cancels capture without saving, and Esc during IME composition is ignored", () => {
+    const { handleCaptureKeyDown } = shortcutsDialogMod;
     let cancelled = 0;
     let saved = 0;
     let lastError: string | null = null;
@@ -318,7 +334,6 @@ describe("key capture, Esc cancel, IME guard, and ? suppression", () => {
       },
     };
 
-    // IME composition Esc must be ignored
     handleCaptureKeyDown(
       makeKeyEvent("Escape", { isComposing: true }),
       "new-topic",
@@ -327,7 +342,6 @@ describe("key capture, Esc cancel, IME guard, and ? suppression", () => {
     expect(cancelled).toBe(0);
     expect(saved).toBe(0);
 
-    // keyCode 229 (IME) must also be ignored
     handleCaptureKeyDown(
       makeKeyEvent("Escape", { keyCode: 229 }),
       "new-topic",
@@ -335,7 +349,6 @@ describe("key capture, Esc cancel, IME guard, and ? suppression", () => {
     );
     expect(cancelled).toBe(0);
 
-    // Normal Esc cancels recording
     const escEvent = makeKeyEvent("Escape");
     handleCaptureKeyDown(escEvent, "new-topic", callbacks);
     expect(cancelled).toBe(1);
@@ -344,27 +357,33 @@ describe("key capture, Esc cancel, IME guard, and ? suppression", () => {
   });
 
   test("capture pauses global hotkeys and rejects bare non-modifier keys", () => {
+    const {
+      isHotkeyCaptureActive,
+      parseRecordedCombo,
+      setHotkeyCaptureActive,
+    } = hotkeysMod;
     expect(isHotkeyCaptureActive()).toBe(false);
     setHotkeyCaptureActive(true);
     expect(isHotkeyCaptureActive()).toBe(true);
     setHotkeyCaptureActive(false);
     expect(isHotkeyCaptureActive()).toBe(false);
 
-    // Bare modifier press returns null (keeps waiting)
     expect(parseRecordedCombo(makeKeyEvent("Shift", { shiftKey: true }))).toBe(
       null,
     );
-    // Bare letter without modifiers returns an error
     const bare = parseRecordedCombo(makeKeyEvent("a"));
     expect(bare && "error" in bare).toBe(true);
   });
 
   test("suppresses ? trigger inside editable fields and allows it outside", () => {
+    const { setHotkeyCaptureActive } = hotkeysMod;
+    const { isEditableTarget, shouldOpenCheatsheetOnQuestionMark } =
+      useHotkeyMod;
+
     const input = document.createElement("input");
     const textarea = document.createElement("textarea");
     const editableDiv = document.createElement("div");
     editableDiv.setAttribute("contenteditable", "true");
-    // happy-dom may not compute isContentEditable from attribute alone; define explicitly if needed
     Object.defineProperty(editableDiv, "isContentEditable", {
       value: true,
       configurable: true,
@@ -397,7 +416,6 @@ describe("key capture, Esc cancel, IME guard, and ? suppression", () => {
       ),
     ).toBe(true);
 
-    // Also suppressed while recording a shortcut
     setHotkeyCaptureActive(true);
     expect(
       shouldOpenCheatsheetOnQuestionMark(
@@ -405,5 +423,104 @@ describe("key capture, Esc cancel, IME guard, and ? suppression", () => {
       ),
     ).toBe(false);
     setHotkeyCaptureActive(false);
+  });
+});
+
+describe("useHotkey KeepAlive hidden/inert & enabled guard", () => {
+  test("does not call handler or event.preventDefault() when inside [inert] or [hidden] subtree", () => {
+    const { useHotkey } = useHotkeyMod;
+    let calls = 0;
+
+    function KeepAliveChild({
+      inert,
+      hidden,
+    }: {
+      inert?: boolean;
+      hidden?: boolean;
+    }) {
+      const boxRef = useRef<HTMLDivElement>(null);
+      useHotkey(
+        "focus-composer",
+        () => {
+          calls += 1;
+        },
+        {
+          enabled: () => {
+            const el = boxRef.current;
+            return Boolean(el?.isConnected && !el.closest("[inert],[hidden]"));
+          },
+        },
+      );
+      return (
+        <div hidden={hidden} inert={inert}>
+          <div data-testid="kept-box" ref={boxRef} />
+        </div>
+      );
+    }
+
+    const view = render(<KeepAliveChild inert hidden />);
+
+    // Hidden + inert KeepAlive state: must NOT swallow Shift+Esc.
+    const hiddenEvt = makeKeyEvent("Escape", { shiftKey: true });
+    window.dispatchEvent(hiddenEvt);
+    expect(calls).toBe(0);
+    expect(hiddenEvt.defaultPrevented).toBe(false);
+
+    // Only [hidden] without [inert]: must still NOT swallow.
+    view.rerender(<KeepAliveChild hidden />);
+    const hiddenOnlyEvt = makeKeyEvent("Escape", { shiftKey: true });
+    window.dispatchEvent(hiddenOnlyEvt);
+    expect(calls).toBe(0);
+    expect(hiddenOnlyEvt.defaultPrevented).toBe(false);
+
+    // Visible & active: invokes handler and prevents default.
+    view.rerender(<KeepAliveChild />);
+    const activeEvt = makeKeyEvent("Escape", { shiftKey: true });
+    window.dispatchEvent(activeEvt);
+    expect(calls).toBe(1);
+    expect(activeEvt.defaultPrevented).toBe(true);
+  });
+
+  test("does not call event.preventDefault() when handler returns false or enabled is false", () => {
+    const { useHotkey } = useHotkeyMod;
+    let calls = 0;
+
+    function GuardHarness({
+      enabled,
+      skipInHandler,
+    }: {
+      enabled: boolean;
+      skipInHandler: boolean;
+    }) {
+      useHotkey(
+        "copy-last-reply",
+        () => {
+          if (skipInHandler) return false;
+          calls += 1;
+        },
+        { enabled },
+      );
+      return null;
+    }
+
+    const view = render(
+      <GuardHarness enabled={false} skipInHandler={false} />,
+    );
+    const disabledEvt = makeKeyEvent("c", { ctrlKey: true, shiftKey: true });
+    window.dispatchEvent(disabledEvt);
+    expect(calls).toBe(0);
+    expect(disabledEvt.defaultPrevented).toBe(false);
+
+    view.rerender(<GuardHarness enabled={true} skipInHandler={true} />);
+    const skippedEvt = makeKeyEvent("c", { ctrlKey: true, shiftKey: true });
+    window.dispatchEvent(skippedEvt);
+    expect(calls).toBe(0);
+    expect(skippedEvt.defaultPrevented).toBe(false);
+
+    view.rerender(<GuardHarness enabled={true} skipInHandler={false} />);
+    const okEvt = makeKeyEvent("c", { ctrlKey: true, shiftKey: true });
+    window.dispatchEvent(okEvt);
+    expect(calls).toBe(1);
+    expect(okEvt.defaultPrevented).toBe(true);
   });
 });

@@ -69,9 +69,14 @@ export function RegisterBotChat({
     onComputerChange ? agentId : undefined,
     onComputerChange ?? noop,
   );
-  useHotkey("new-topic", () => {
-    if (!freshTopic && onNewTopic) onNewTopic();
-  });
+  useHotkey(
+    "new-topic",
+    () => {
+      if (freshTopic || !onNewTopic) return false;
+      onNewTopic();
+    },
+    { enabled: !freshTopic && Boolean(onNewTopic) },
+  );
   // Handlers change identity every render; the published snapshot only changes with the state.
   const latest = useRef({
     settingsOpen,
