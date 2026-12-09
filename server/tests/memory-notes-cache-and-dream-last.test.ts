@@ -547,4 +547,25 @@ describe("memory-notes watermark-validated LRU cache & /dream/last", () => {
     await notes.context("lru_owner_0", "bot_lru");
     expect(noteFetchQueries(env.queries).length).toBeGreaterThan(0);
   });
+
+  test("context recalls legacy rows with NULL visibility via IS DISTINCT FROM 'bot_private'", async () => {
+    const env = await createInstrumentedDb();
+    closers.push(env.close);
+    const notes = createMemoryNotes(env.db, { timeZone: "Asia/Shanghai" });
+    await notes.ensure();
+
+    await env.rawSql.unsafe(`
+      ALTER TABLE chisabot_memory_notes ALTER COLUMN visibility DROP NOT NULL;
+      INSERT INTO chisabot_memory_notes (id, owner_user_id, kind, subject, content, agent_id, shared, visibility)
+      VALUES
+        ('mem_nullvis0001', 'u_null', 'note', '历史私密', 'legacy-null-visibility-note', 'bot_writer', false, NULL),
+        ('mem_botpriv0002', 'u_null', 'note', '专属屏蔽', 'other-bot-private-note', 'bot_writer', false, 'bot_private');
+    `);
+
+    const ctx = await notes.context("u_null", "bot_reader", {
+      question: "legacy-null-visibility-note other-bot-private-note",
+    });
+    expect(ctx).toContain("legacy-null-visibility-note");
+    expect(ctx).not.toContain("other-bot-private-note");
+  });
 });

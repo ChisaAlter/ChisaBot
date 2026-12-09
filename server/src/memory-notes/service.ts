@@ -699,7 +699,7 @@ export function createMemoryNotes(
             [owner, MEMORY_LIMITS.perUser],
           )
         : sql.unsafe<Row[]>(
-            "SELECT * FROM chisabot_memory_notes WHERE owner_user_id = $1 AND (visibility <> 'bot_private' OR agent_id = $2) ORDER BY updated_at DESC LIMIT $3",
+            "SELECT * FROM chisabot_memory_notes WHERE owner_user_id = $1 AND (visibility IS DISTINCT FROM 'bot_private' OR agent_id = $2) ORDER BY updated_at DESC LIMIT $3",
             [owner, agentId, MEMORY_LIMITS.perUser],
           ),
       sql.unsafe<Row[]>(
