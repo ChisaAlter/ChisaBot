@@ -13,6 +13,7 @@ import {
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { pageHead } from "@/lib/page-title";
 import { useCallback, useMemo, useRef, useState } from "react";
+import type { StarterPrompt } from "../../../../../../shared/starter-templates";
 import { RegisterBotChat } from "@/components/agents/bot-chat-actions";
 import { BotCorePill } from "@/components/agents/bot-core-pill";
 import {
@@ -95,6 +96,29 @@ const INTRO_TRY_TAGS = [
   "电脑协同",
   "习惯记忆",
 ] as const;
+
+export interface ResolvedIntroPrompt {
+  tag: string;
+  text: string;
+}
+
+/** 优先展示机器人自带的开场提问（最多 4 条），未配置时回退到默认 4 条推荐提问。 */
+export function resolveIntroPrompts(
+  starterPrompts?: readonly StarterPrompt[],
+): ResolvedIntroPrompt[] {
+  const custom = (starterPrompts ?? [])
+    .filter((item) => item.text.trim().length > 0)
+    .slice(0, 4)
+    .map((item) => ({
+      tag: item.tag?.trim() || "快速开始",
+      text: item.text.trim(),
+    }));
+  if (custom.length > 0) return custom;
+  return INTRO_TRIES.map((text, index) => ({
+    tag: INTRO_TRY_TAGS[index] ?? "快速开始",
+    text,
+  }));
+}
 
 /** What `GET /api/agents/:id` answers for a Bot this person cannot see. */
 const AGENT_NOT_FOUND = "Agent not found.";
@@ -527,7 +551,7 @@ function BotChat({
             role="group"
             aria-label="试试这样问"
           >
-            {INTRO_TRIES.map((text, index) => (
+            {resolveIntroPrompts(chosen?.starterPrompts).map((prompt) => (
               <button
                 className="chat-intro-try lg-card interactive lg-surface"
                 data-surface="panel"
@@ -537,14 +561,12 @@ function BotChat({
                   Boolean(loadError) ||
                   waitingForUrlAgent
                 }
-                key={text}
-                onClick={() => void start(text).catch(() => undefined)}
+                key={`${prompt.tag}:${prompt.text}`}
+                onClick={() => void start(prompt.text).catch(() => undefined)}
                 type="button"
               >
-                <span className="chat-intro-try-tag">
-                  {INTRO_TRY_TAGS[index] ?? "快速开始"}
-                </span>
-                <span className="chat-intro-try-text">{text}</span>
+                <span className="chat-intro-try-tag">{prompt.tag}</span>
+                <span className="chat-intro-try-text">{prompt.text}</span>
               </button>
             ))}
           </div>

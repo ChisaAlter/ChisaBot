@@ -662,6 +662,9 @@ function agentDto(actor: AgentActor, agent: AgentProfile) {
     // Which Bot made this one, when one did. The roster badges it "由 X 创建"; a person-made Bot is null.
     createdByAgentId: agent.createdByAgentId,
     ...(agent.persona ? { persona: agent.persona } : {}),
+    ...(agent.starterPrompts && agent.starterPrompts.length > 0
+      ? { starterPrompts: agent.starterPrompts }
+      : {}),
   };
 }
 

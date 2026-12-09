@@ -1,4 +1,5 @@
 import type { BotPersonaConfig } from "../../../shared/bot-persona";
+import type { StarterPrompt } from "../../../shared/starter-templates";
 
 export type AgentVisibility = "public" | "private";
 
@@ -46,6 +47,8 @@ export type AgentProfile = {
   createdDepth: number;
   /** 可选结构化人设配置（存于 `agents.configuration.persona`，旧数据缺省为未设置）。 */
   persona?: BotPersonaConfig | null;
+  /** 可选开场提问卡片（最多 4 条，存于 `agents.configuration.starterPrompts`）。 */
+  starterPrompts?: StarterPrompt[];
 };
 
 export type CreateAgentInput = Pick<
@@ -69,4 +72,6 @@ export type CreateAgentInput = Pick<
   auth?: { header: string; value: string };
   /** 可选结构化人设配置（更新时传入 `null` 表示清空，省略表示保持不变）。 */
   persona?: BotPersonaConfig | null;
+  /** 可选开场提问（更新时传入 `null` 或 `[]` 表示清空，省略表示保持不变）。 */
+  starterPrompts?: StarterPrompt[] | null;
 };

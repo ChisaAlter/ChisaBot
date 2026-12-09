@@ -1,4 +1,6 @@
 import { mutationOptions, type QueryClient } from "@tanstack/react-query";
+import type { BotPersonaConfig } from "../../../../shared/bot-persona";
+import type { StarterPrompt } from "../../../../shared/starter-templates";
 import { evictKeptKeys } from "@/components/layout/keep-alive";
 import { toast } from "@/components/ui/toast";
 import {
@@ -32,6 +34,10 @@ export type AgentInput = {
   endpoint?: string;
   /** Write-only auth value; omitted when the user leaves the key field empty. */
   auth?: { header: string; value: string };
+  /** 可选结构化人设配置。 */
+  persona?: BotPersonaConfig | null;
+  /** 可选开场提问列表（最多 4 条；传入 `[]` 或 `null` 清空）。 */
+  starterPrompts?: StarterPrompt[] | null;
 };
 
 /** The sentence for every write here, since they all fail the same way to a reader. */

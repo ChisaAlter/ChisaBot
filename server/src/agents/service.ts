@@ -11,6 +11,10 @@ import {
   botPersonaSchema,
 } from "../../../shared/bot-persona";
 import {
+  type StarterPrompt,
+  starterPromptsSchema,
+} from "../../../shared/starter-templates";
+import {
   type AuditEventType,
   type AuditStore,
   recordAuditEvent,
@@ -36,6 +40,7 @@ type AgentInputObject = {
   endpoint?: unknown;
   auth?: unknown;
   persona?: unknown;
+  starterPrompts?: unknown;
 };
 
 /**
@@ -140,6 +145,24 @@ export function parseAgentInput(
     persona = parsedPersona.data;
   }
 
+  let starterPrompts: StarterPrompt[] | null | undefined;
+  if (input.starterPrompts === null) {
+    starterPrompts = null;
+  } else if (input.starterPrompts !== undefined) {
+    const parsedStarterPrompts = starterPromptsSchema.safeParse(
+      input.starterPrompts,
+    );
+    if (!parsedStarterPrompts.success) {
+      return {
+        ok: false,
+        error:
+          parsedStarterPrompts.error.issues[0]?.message ??
+          "Invalid starter prompts configuration.",
+      };
+    }
+    starterPrompts = parsedStarterPrompts.data;
+  }
+
   return {
     ok: true,
     value: {
@@ -150,6 +173,7 @@ export function parseAgentInput(
       endpoint,
       auth,
       ...(persona !== undefined ? { persona } : {}),
+      ...(starterPrompts !== undefined ? { starterPrompts } : {}),
     },
   };
 }
@@ -392,6 +416,9 @@ export function createCoworkerService(deps: CoworkerServiceDeps) {
         ...(parsed.value.endpoint ? { endpoint: parsed.value.endpoint } : {}),
         ...(parsed.value.auth ? { keyReplaced: true } : {}),
         ...(parsed.value.persona !== undefined ? { personaUpdated: true } : {}),
+        ...(parsed.value.starterPrompts !== undefined
+          ? { starterPromptsUpdated: true }
+          : {}),
         ...(options.audit ?? {}),
       });
       return { ok: true, agent };

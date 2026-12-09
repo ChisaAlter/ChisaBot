@@ -1,4 +1,6 @@
 import { queryOptions } from "@tanstack/react-query";
+import type { BotPersonaConfig } from "../../../../shared/bot-persona";
+import type { StarterPrompt } from "../../../../shared/starter-templates";
 import type { BotCoreSummaryView } from "@/lib/agent-core/queries";
 import { isBotDeleted } from "@/lib/agents/deleted-guard";
 import { client, tryClient } from "@/lib/client";
@@ -65,6 +67,10 @@ export type AgentProfile = {
   createdByAgentId?: string | null;
   /** 当前机器人的核心执行引擎轻量摘要（由服务端单批解析，旧服务端可缺省）。 */
   coreEngine?: BotCoreSummaryView;
+  /** 可选结构化人设配置（旧服务端可缺省）。 */
+  persona?: BotPersonaConfig | null;
+  /** 可选开场提问列表（最多 4 条；旧服务端或未配置时缺省）。 */
+  starterPrompts?: StarterPrompt[];
 };
 
 /**

@@ -1,5 +1,10 @@
-import { memo, useCallback, useLayoutEffect, useRef } from "react";
-import { BotProfileForm } from "@/components/agents/bot-profile-form";
+import { IconCircleCheck, IconCirclePlus } from "@tabler/icons-react";
+import { memo, useCallback, useLayoutEffect, useRef, useState } from "react";
+import { BotAvatar } from "@/components/agents/bot-avatar";
+import {
+  BotProfileForm,
+  type TemplatePresetSelection,
+} from "@/components/agents/bot-profile-form";
 import {
   Dialog,
   DialogContent,
@@ -7,15 +12,17 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { cn } from "@/lib/utils";
+import {
+  STARTER_TEMPLATES,
+  type StarterTemplate,
+} from "../../../../shared/starter-templates";
 
 /**
- * 新建机器人：一张表，一步完成（DESIGN.md §46，2026-10-14 用户：「创建机器人第二步…不需要」
- * 「所有的机器人都是私有」「创建就是在服务器上创建」）。
+ * 新建机器人：一张表，一步完成，支持从开箱模板一键预填并自由编辑。
  *
- * 以前是三步向导：名字和角色 → 谁可以看到它（私有 / 公开）→ 它在哪里运行（内置 / 自托管端点）。
- * 2026-10-16 起（DESIGN.md §81，用户：「创建的时候没有职责，修改信息里就有了。而且任何地方都没有创建头像和上传头像的地方。」）
- * 新建和编辑是同一张表 `BotProfileForm`：头像 · 名称（必填）· 职责（按「它做什么」自动写，可改）· 它做什么（提示词）。
- * 机器人一律私有（服务器也强制），一律在这台服务器上运行。文字框从空白开始，没有示例或模板。
+ * 左侧「从模板开始」列出共享目录中的角色模板（点击一次即预填名称、职责、提示词、头像与开场提问，再点「创建机器人」两步完成），
+ * 底部「空白自定义」可随时清空回到空白表；机器人一律私有（服务器也强制），一律在这台服务器上运行。
  */
 export function CreateAgentDialog({
   open,
@@ -43,7 +50,7 @@ export function CreateAgentDialog({
   );
   return (
     <Dialog onOpenChange={(next) => !next && close()} open={open}>
-      <DialogContent>
+      <DialogContent className="create-agent-dialog-content">
         {/* All wizard state lives below DialogContent, whose portal unmounts on close: dismissing
             the dialog mid-way discards the half-answered steps rather than pickling them. */}
         <CreateAgentWizard onClose={close} onCreated={created} />
@@ -59,16 +66,100 @@ const CreateAgentWizard = memo(function CreateAgentWizard({
   onClose: () => void;
   onCreated: (agentId: string) => void;
 }) {
+  const [preset, setPreset] = useState<TemplatePresetSelection>({
+    version: 0,
+    template: null,
+  });
+  const nameInputRef = useRef<HTMLInputElement | null>(null);
+
+  const selectTemplate = (template: StarterTemplate) => {
+    setPreset((current) => ({
+      version: current.version + 1,
+      template,
+    }));
+  };
+
+  const resetBlank = () => {
+    setPreset((current) => ({
+      version: current.version + 1,
+      template: null,
+    }));
+    nameInputRef.current?.focus();
+  };
+
   return (
     <>
-      <DialogHeader>
+      <DialogHeader className="create-agent-dialog-header">
         <DialogTitle>{"新建机器人"}</DialogTitle>
         <DialogDescription>
           {"只有你能看到和使用它，在服务器上运行。之后在机器人资料里都能改。"}
         </DialogDescription>
       </DialogHeader>
-      {/* 表单自己分成可滚动的字段区 + 固定在底部的按钮（矮屏上「创建」不被顶出窗口）。 */}
-      <BotProfileForm autoFocus onCancel={onClose} onSaved={onCreated} />
+      <div className="create-agent-layout">
+        <aside aria-label="从模板开始" className="create-agent-templates">
+          <div className="create-agent-templates-head">{"从模板开始"}</div>
+          <div className="create-agent-templates-list">
+            {STARTER_TEMPLATES.map((template) => {
+              const active = preset.template?.id === template.id;
+              return (
+                <button
+                  aria-pressed={active}
+                  className={cn(
+                    "create-agent-template-card",
+                    active && "is-active",
+                  )}
+                  data-testid={`starter-template-${template.id}`}
+                  key={template.id}
+                  onClick={() => selectTemplate(template)}
+                  type="button"
+                >
+                  <BotAvatar
+                    decorative
+                    draft={{ kind: "monogram", color: template.avatarColor }}
+                    name={template.name}
+                    size={36}
+                  />
+                  <div className="create-agent-template-meta">
+                    <span className="create-agent-template-name">
+                      {template.name}
+                    </span>
+                    <span className="create-agent-template-title">
+                      {template.title}
+                    </span>
+                  </div>
+                  {active ? (
+                    <IconCircleCheck
+                      aria-hidden="true"
+                      className="create-agent-template-check size-4.5 shrink-0"
+                    />
+                  ) : null}
+                </button>
+              );
+            })}
+          </div>
+          <div className="create-agent-templates-foot">
+            <button
+              className="create-agent-blank-btn"
+              data-testid="starter-template-blank"
+              onClick={resetBlank}
+              type="button"
+            >
+              <IconCirclePlus className="size-4" />
+              <span>{"空白自定义"}</span>
+            </button>
+          </div>
+        </aside>
+        <div className="create-agent-form-pane">
+          {/* 表单自己分成可滚动的字段区 + 固定在底部的按钮（矮屏上「创建」不被顶出窗口）。 */}
+          <BotProfileForm
+            autoFocus
+            firstFieldRef={nameInputRef}
+            onCancel={onClose}
+            onSaved={onCreated}
+            templatePreset={preset}
+          />
+        </div>
+      </div>
     </>
   );
 });

@@ -3,6 +3,7 @@ import {
   type BotPersonaConfig,
   parseBotPersonaConfig,
 } from "../../../shared/bot-persona";
+import { parseStarterPrompts } from "../../../shared/starter-templates";
 import type { CredentialStore } from "../credentials";
 import type { Database } from "../db/client";
 import {
@@ -239,6 +240,11 @@ function mapProfile(
       ? (row.configuration as Record<string, unknown>).persona
       : undefined,
   );
+  const starterPrompts = parseStarterPrompts(
+    typeof row.configuration === "object" && row.configuration !== null
+      ? (row.configuration as Record<string, unknown>).starterPrompts
+      : undefined,
+  );
   return {
     id: row.id,
     name: row.name,
@@ -261,6 +267,7 @@ function mapProfile(
     // wipe one by saving an unrelated edit; showing the value would put a secret in a screenshot.
     hasAuth: authFromConfiguration(row.configuration) !== null,
     ...(persona ? { persona } : {}),
+    ...(starterPrompts ? { starterPrompts } : {}),
   };
 }
 
@@ -343,12 +350,18 @@ export function runForDuplicate(
   const personaPart = persona
     ? { persona: { ...persona, revision: 1 } satisfies BotPersonaConfig }
     : {};
+  const starterPrompts = parseStarterPrompts(
+    typeof source.configuration === "object" && source.configuration !== null
+      ? (source.configuration as Record<string, unknown>).starterPrompts
+      : undefined,
+  );
+  const starterPromptsPart = starterPrompts ? { starterPrompts } : {};
 
   const systemPrompt = systemPromptOf(source.configuration);
   if (source.type === "built_in" && systemPrompt) {
     return {
       type: "built_in",
-      configuration: { systemPrompt, ...personaPart },
+      configuration: { systemPrompt, ...personaPart, ...starterPromptsPart },
     };
   }
 
@@ -360,12 +373,15 @@ export function runForDuplicate(
   if (endpoint) {
     return {
       type: "remote_ag_ui",
-      configuration: { endpoint, ...personaPart },
+      configuration: { endpoint, ...personaPart, ...starterPromptsPart },
     };
   }
 
   return managed
-    ? { type: "remote_ag_ui", configuration: { ...managed, ...personaPart } }
+    ? {
+        type: "remote_ag_ui",
+        configuration: { ...managed, ...personaPart, ...starterPromptsPart },
+      }
     : null;
 }
 
@@ -514,6 +530,10 @@ export function createAgentProfileStore(
           revision: input.persona.revision ?? 1,
         } satisfies BotPersonaConfig)
       : undefined;
+    const initialStarterPrompts =
+      input.starterPrompts && input.starterPrompts.length > 0
+        ? input.starterPrompts
+        : undefined;
     if (endpoint) {
       await transaction.insert(agents).values({
         id,
@@ -528,6 +548,9 @@ export function createAgentProfileStore(
         configuration: {
           ...endpoint,
           ...(initialPersona ? { persona: initialPersona } : {}),
+          ...(initialStarterPrompts
+            ? { starterPrompts: initialStarterPrompts }
+            : {}),
           ...(input.auth && vault
             ? {
                 auth: await storeAgentAuth({
@@ -559,6 +582,9 @@ export function createAgentProfileStore(
         configuration: {
           systemPrompt,
           ...(initialPersona ? { persona: initialPersona } : {}),
+          ...(initialStarterPrompts
+            ? { starterPrompts: initialStarterPrompts }
+            : {}),
         },
         /*
          * A model the caller picked from the catalog goes on `override`, the same place the model
@@ -700,8 +726,11 @@ export function createAgentProfileStore(
             string,
             unknown
           >;
-          const { persona: rawPreviousPersona, ...previousWithoutPersona } =
-            previous;
+          const {
+            persona: rawPreviousPersona,
+            starterPrompts: rawPreviousStarterPrompts,
+            ...previousWithoutOptionalConfig
+          } = previous;
           const existingPersona = parseBotPersonaConfig(rawPreviousPersona);
           const currentRevision = existingPersona?.revision ?? 0;
           let personaPatch: { persona?: BotPersonaConfig | unknown } = {};
@@ -727,6 +756,20 @@ export function createAgentProfileStore(
           } else if (rawPreviousPersona !== undefined) {
             personaPatch = { persona: rawPreviousPersona };
           }
+          let starterPromptsPatch: { starterPrompts?: unknown } = {};
+          if (
+            input.starterPrompts === null ||
+            (Array.isArray(input.starterPrompts) &&
+              input.starterPrompts.length === 0)
+          ) {
+            starterPromptsPatch = {};
+          } else if (input.starterPrompts !== undefined) {
+            starterPromptsPatch = { starterPrompts: input.starterPrompts };
+          } else if (rawPreviousStarterPrompts !== undefined) {
+            starterPromptsPatch = {
+              starterPrompts: rawPreviousStarterPrompts,
+            };
+          }
           /**
            * A coworker that runs here runs on its role description, so editing one has to move both.
            *
@@ -746,12 +789,13 @@ export function createAgentProfileStore(
            * `ProtectedAgentError` for anything the package owns.
            */
           const configuration = {
-            ...previousWithoutPersona,
+            ...previousWithoutOptionalConfig,
             ...(row?.type === "built_in"
               ? { systemPrompt: input.roleDescription }
               : {}),
             ...(input.endpoint ? { endpoint: input.endpoint } : {}),
             ...personaPatch,
+            ...starterPromptsPatch,
             ...(input.auth && vault
               ? {
                   auth: await storeAgentAuth({
