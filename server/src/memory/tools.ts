@@ -133,25 +133,22 @@ export class PersonalMemoryMiddleware extends Middleware {
                     },
                   ]
                 : []),
-              {
-                id: "chisabot:answer-first",
-                role: "system" as const,
-                content: answerFirst,
-              },
+              ...(answerFirst
+                ? [
+                    {
+                      id: "chisabot:answer-first",
+                      role: "system" as const,
+                      content: answerFirst,
+                    },
+                  ]
+                : []),
               ...input.messages.filter(
                 (message) =>
                   message.id !== "chisabot:personal-memory" &&
                   message.id !== "chisabot:answer-first",
               ),
             ],
-            context: [
-              ...input.context.filter(
-                (entry) => entry.description !== "ChisaBot personal memory",
-              ),
-              ...(content
-                ? [{ description: "ChisaBot personal memory", value: content }]
-                : []),
-            ],
+            context: input.context,
           },
           next,
         ),

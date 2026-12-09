@@ -48,7 +48,7 @@ export { type GrantedTool, REFUSAL_MARKER, type ToolExecuteContext };
  * the Bot being confused rather than as the vendor refusing.
  *
  * The prefix is the vendor's, and says so. It is deliberately NOT `REFUSAL_MARKER`: that one means
- * this deployment declined, and the transcript draws it as a boundary holding. A vendor saying no is
+ * the local runtime declined, and the transcript draws it as a boundary holding. A vendor saying no is
  * a different fact with a different fix, and collapsing the two would make a misconfigured connector
  * look like a policy working correctly.
  *
@@ -93,60 +93,87 @@ export function parametersFor(inputSchema: Record<string, unknown>): z.ZodType {
   return z.object({}).catchall(z.unknown());
 }
 
+const BUILTIN_TOOL_REF_PREFIXES = new Set([
+  "chisabot",
+  "generative-ui",
+  "live-panels",
+  "memory",
+  "skills",
+  "web",
+  "devices",
+  "browser_companion",
+  "chat-files",
+  "media-pool",
+  "audio",
+  "bot",
+  "lifecycle",
+  "confirmations",
+  "conversations",
+  "personal-sources",
+  "plugins",
+  "responsibility",
+  "sharing",
+  "vault",
+  "workflows",
+  "system",
+  "host",
+  "desktop-browser",
+  "computer",
+  "app-builder",
+]);
+
+function parseExternalConnectorTool(
+  tool: Pick<GrantedTool, "name" | "ref">,
+): { system: string; toolName: string } | null {
+  const ref = typeof tool.ref === "string" ? tool.ref : "";
+  if (ref.startsWith("app:")) return null;
+  const refPrefix = ref.split("/")[0] ?? "";
+  if (BUILTIN_TOOL_REF_PREFIXES.has(refPrefix)) return null;
+
+  const rawName = typeof tool.name === "string" ? tool.name : "";
+  const stripped = rawName.startsWith("mcp__") ? rawName.slice(5) : rawName;
+  const parts = stripped.split("__");
+  if (parts.length < 2) return null;
+  const system = parts[0] ?? "";
+  if (!system || BUILTIN_TOOL_REF_PREFIXES.has(system)) return null;
+  return { system, toolName: parts.slice(1).join("__") };
+}
+
 /**
- * What this Bot holds, said in its instructions rather than left to be inferred from a tool list.
- *
- * A tool array tells a model a tool exists. It does not tell it that the tool is the right way to
- * reach that system, and it competes with a page of prose about the browser that every Bot is given
- * whether or not it has any connectors at all. The browser prose wins: it is emphatic, it is about
- * capability, and it says "never claim you cannot browse".
- *
- * So a Bot holding four Google Drive tools browsed to drive.google.com, met a sign-in page its
- * container could never satisfy, and asked its person to sign in to a vendor that person had already
- * connected. The tools were there the whole time.
- *
- * Generated from the grants rather than written down, because the point is that it tracks them. An
- * administrator switching a connector on, or granting one more of its tools, changes what the Bot is
- * told on its next run with nothing else to remember and nothing to keep in step.
- *
- * Empty when the Bot holds nothing, so a deployment with no connectors says nothing about them.
+ * 外部连接器 / MCP 工具投影说明：严格过滤无 `__` 或内置 `chisabot/*`、`generative-ui/*` 等工具；
+ * 无外连且 `connectedButNotHeld` 为空时直接返回 `""`。
  */
 export function grantedToolGuidance(
   tools: GrantedTool[],
-  /**
-   * Systems this deployment connects to that this Bot holds nothing for.
-   *
-   * Without these a Bot holding no grants is told nothing at all, so it treats a connected vendor as
-   * an ordinary website and browses to it. That is how a Bot with no Drive grant ended up on Google's
-   * sign-in page asking a person to sign in to an account the deployment had already connected: the
-   * connector existed, the Bot simply was not on it, and nothing said so.
-   */
+  /** 当前部署已连接但该机器人未获授权的外部系统列表。 */
   connectedButNotHeld: readonly string[] = [],
 ): string {
-  if (tools.length === 0 && connectedButNotHeld.length === 0) return "";
-
   const bySystem = new Map<string, string[]>();
+  const externalTools: GrantedTool[] = [];
   for (const tool of tools) {
-    // `mcp__server__tool`, which is the shape the model is offered.
-    const parts = tool.name.replace(/^mcp__/, "").split("__");
-    const system = parts.length > 1 ? (parts[0] as string) : "this deployment";
-    const rest = parts.length > 1 ? parts.slice(1).join("__") : tool.name;
-    bySystem.set(system, [...(bySystem.get(system) ?? []), rest]);
+    const parsed = parseExternalConnectorTool(tool);
+    if (!parsed) continue;
+    externalTools.push(tool);
+    bySystem.set(parsed.system, [
+      ...(bySystem.get(parsed.system) ?? []),
+      parsed.toolName,
+    ]);
   }
 
   const held = [...bySystem.keys()];
   const missing = connectedButNotHeld.filter(
-    (system) => !held.includes(system),
+    (system) => system && !held.includes(system),
   );
+  if (externalTools.length === 0 && missing.length === 0) return "";
 
   const researchConnector = ["parallel-authenticated", "parallel"].find(
     (server) =>
       ["web_search", "web_fetch"].every((name) =>
-        tools.some((tool) => tool.ref === `${server}/${name}`),
+        externalTools.some((tool) => tool.ref === `${server}/${name}`),
       ),
   );
   const researchTools = researchConnector
-    ? tools.filter(
+    ? externalTools.filter(
         (tool) =>
           tool.ref === `${researchConnector}/web_search` ||
           tool.ref === `${researchConnector}/web_fetch`,
@@ -154,50 +181,27 @@ export function grantedToolGuidance(
     : [];
 
   return [
-    ...(tools.length > 0
+    ...(externalTools.length > 0
       ? [
-          "You can reach these systems directly, as the person asking, with their own access:",
-        ]
-      : []),
-    ...[...bySystem.entries()].map(
-      ([system, names]) => `- ${system}: ${names.join(", ")}`,
-    ),
-    ...(tools.length > 0
-      ? [
-          "Use them for anything about those systems. Do NOT browse to one of their websites instead: your",
-          "browser is signed in as nobody, so it sees less than these tools do and will meet a sign-in wall",
-          "that connecting an account has already solved.",
-          "If one of these systems is involved and no tool above covers the part you need, that is a",
-          "missing grant and not something to work around. Say so plainly, name the capability you would",
-          "need, and say an administrator can grant it on that connector. Do not reach for the browser, do",
-          "not ask the person to sign in, and do not ask them to fetch it for you: they already have the",
-          "access, and the thing that is missing is yours, not theirs.",
+          "以下外部系统已通过用户授权连接，可直接调用对应连接器工具（以提问用户身份访问其自身权限）：",
+          ...[...bySystem.entries()].map(
+            ([system, names]) => `- ${system}: ${names.join(", ")}`,
+          ),
+          "涉及上述已连接系统时优先用这些工具，勿改用浏览器打开其登录页；若缺少所需具体操作，如实说明缺少该连接器授权（可由管理员补充），勿向用户索要密码。此约束仅针对上述连接器，不影响正常公网检索与网页查证。",
         ]
       : []),
     ...(researchConnector
       ? [
-          `Parallel provides public-web search and extraction: ${researchTools.map((tool) => tool.name).join(" and ")} discover sources and read selected pages.`,
-          "Parallel searches the public web; it does not connect a person's private account. Send only the research objective, necessary search queries and requested URLs, not a full transcript or private documents. Generate one session_id for the conversation and reuse it on related search/fetch calls. Omit model_name unless the exact configured model identifier is known.",
-          "Cite source URLs and distinguish excerpts from full-page reads. Report provider errors or missing sources; do not invent evidence or quietly bypass a denial. Interactive browser work still uses the authorized computer tools when needed.",
+          `Parallel（${researchTools.map((tool) => tool.name).join(" / ")}）仅用于公网检索与页面提取（不连私人账号）：只传研究目标、检索词与 URL，复用同一 session_id，引用来源 URL 并如实报告错误；需要交互操作仍用计算机浏览器工具。`,
         ]
       : []),
     /*
-     * The vendors this deployment connects to and this Bot does not hold.
-     *
-     * Named so the Bot can say which one, because "I have not been granted it" is only actionable if
-     * the person is told what "it" is. The browser is refused for these by the same reasoning as
-     * above and for a sharper reason: a connector exists precisely so the vendor is reached as the
-     * person asking, and the container's browser is signed in as nobody, so browsing there abandons
-     * the per-person path and lands on a login wall by construction.
+     * 已连接但未授权给本机器人的外部系统，仅提示私有连接器边界，绝不阻塞常规公网查证。
      */
     ...(missing.length > 0
       ? [
-          ...(tools.length > 0 ? [""] : []),
-          `This deployment also connects to: ${missing.join(", ")}. You hold none of their tools.`,
-          "If a question needs one of them, say plainly that you have not been granted it and that an",
-          "administrator can grant it on that connector. Do NOT browse to its website: that is not the",
-          "same thing, your browser is signed in as nobody, and it will meet a sign-in wall that the",
-          "connector exists to avoid. Do not ask the person to sign in there either.",
+          ...(externalTools.length > 0 ? [""] : []),
+          `当前还连接了以下外部系统，但本机器人未获授权：${missing.join("、")}。若任务明确需要访问其私有数据，如实说明未获该连接器授权（可由管理员开启），勿用浏览器打开其登录页或向用户索要账号密码；常规公网查证不受影响。`,
         ]
       : []),
   ].join("\n");

@@ -1,0 +1,1 @@
+全端同步更新至 v0.1.218（Android versionCode 398）：包含全量 Bot 化提示词与人设重构、ReplyGate 防空承诺与静音收敛、对话内部全气泡与 Hark+Skyglass 卡片质感升级（LiveStatusBubble 实时步态后置 3 跳点、ReplyGuide 居中护读目录），以及 `v0.1.217` 的 DSH 结算修复与竖屏灵动岛布局优化。

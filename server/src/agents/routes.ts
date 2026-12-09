@@ -10,6 +10,7 @@ import { canDeleteAgent, canManageAgent } from "./profile-policy";
 import {
   AgentNotFoundError,
   AgentNotManageableError,
+  AgentPersonaConflictError,
   type AgentProfileStore,
   ManagedAgentUnavailableError,
   ProtectedAgentError,
@@ -660,6 +661,7 @@ function agentDto(actor: AgentActor, agent: AgentProfile) {
     assignedToMe: agent.assignedToMe ?? false,
     // Which Bot made this one, when one did. The roster badges it "由 X 创建"; a person-made Bot is null.
     createdByAgentId: agent.createdByAgentId,
+    ...(agent.persona ? { persona: agent.persona } : {}),
   };
 }
 
@@ -675,6 +677,16 @@ function mapStoreError(context: Context, error: unknown): Response {
   }
   if (error instanceof ProtectedAgentError) {
     return context.json({ error: "System-owned agents are protected." }, 403);
+  }
+  if (error instanceof AgentPersonaConflictError) {
+    return context.json(
+      {
+        error: error.message,
+        code: "persona_conflict",
+        currentRevision: error.currentRevision,
+      },
+      409,
+    );
   }
   if (error instanceof ManagedAgentUnavailableError) {
     return context.json({ error: error.message }, 400);

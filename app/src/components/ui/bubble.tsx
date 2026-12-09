@@ -6,12 +6,13 @@ import type * as React from "react";
 import { cn } from "@/lib/utils";
 
 const bubbleVariants = cva(
-  "group/bubble relative flex w-fit max-w-[80%] min-w-0 flex-col gap-1 group-data-[align=end]/message:self-end data-[align=end]:self-end data-[variant=ghost]:max-w-full",
+  "group/bubble relative flex w-fit max-w-[80%] min-w-0 flex-col gap-1 group-data-[align=end]/message:self-end data-[align=end]:self-end data-[variant=ghost]:max-w-full data-[variant=assistant]:max-w-full data-[bubble-tier=doc]:w-full data-[bubble-tier=doc]:max-w-full data-[bubble-tier=short]:max-w-full data-[bubble-tier=embedded]:w-full data-[bubble-tier=embedded]:max-w-full",
   {
     variants: {
       variant: {
         default:
           "*:data-[slot=bubble-content]:bg-primary *:data-[slot=bubble-content]:text-primary-foreground [&>[data-slot=bubble-content]:is(button,a):hover]:bg-primary/80",
+        assistant: "",
         secondary:
           "*:data-[slot=bubble-content]:bg-secondary *:data-[slot=bubble-content]:text-secondary-foreground [&>[data-slot=bubble-content]:is(button,a):hover]:bg-[color-mix(in_oklch,var(--secondary),var(--foreground)_5%)]",
         muted:
@@ -33,17 +34,24 @@ const bubbleVariants = cva(
 );
 
 export type BubbleSurface = "bare" | "bubble";
+export type BubbleTier = "short" | "doc" | "embedded";
 
 function Bubble({
   variant = "default",
   align = "start",
   surface,
+  joinTop = false,
+  joinBottom = false,
+  bubbleTier,
   className,
   ...props
 }: React.ComponentProps<"div"> &
   VariantProps<typeof bubbleVariants> & {
     align?: "start" | "end";
     surface?: BubbleSurface;
+    joinTop?: boolean;
+    joinBottom?: boolean;
+    bubbleTier?: BubbleTier;
   }) {
   const resolvedSurface: BubbleSurface =
     surface ?? (variant === "ghost" ? "bare" : "bubble");
@@ -54,6 +62,9 @@ function Bubble({
       data-variant={variant}
       data-align={align}
       data-surface-mode={resolvedSurface}
+      data-join-top={joinTop ? "true" : undefined}
+      data-join-bottom={joinBottom ? "true" : undefined}
+      data-bubble-tier={bubbleTier}
       className={cn(bubbleVariants({ variant }), className)}
       {...props}
     />
@@ -63,16 +74,25 @@ function Bubble({
 function BubbleContent({
   className,
   surface = "bubble",
+  joinTop = false,
+  joinBottom = false,
+  bubbleTier,
   render,
   ...props
 }: useRender.ComponentProps<"div"> & {
   surface?: BubbleSurface;
+  joinTop?: boolean;
+  joinBottom?: boolean;
+  bubbleTier?: BubbleTier;
 }) {
   return useRender({
     defaultTagName: "div",
     props: mergeProps<"div">(
       {
         "data-surface": surface,
+        "data-join-top": joinTop ? "true" : undefined,
+        "data-join-bottom": joinBottom ? "true" : undefined,
+        "data-bubble-tier": bubbleTier,
         className: cn(
           "w-fit max-w-full min-w-0 overflow-hidden rounded-xl border border-transparent px-3 py-2 text-sm leading-relaxed wrap-break-word group-data-[align=end]/bubble:self-end [button]:text-left [button,a]:transition-colors [button,a]:outline-none [button,a]:focus-visible:border-ring [button,a]:focus-visible:ring-3 [button,a]:focus-visible:ring-ring/50",
           surface === "bare" && "rounded-none border-0 bg-transparent p-0",

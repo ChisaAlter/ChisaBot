@@ -4,6 +4,14 @@
 
 ## Unreleased
 
+## 0.1.218 — 2026-12-09
+
+全端版本 `0.1.218`，Android `versionCode 398`（继续保持 `minSdk = 26` NSH 原生聊天入口与 Release 三架构 ABI 分包）。零新增 Drizzle SQL 迁移；PC 安装外壳指纹维持 `7f58ec8417a5c081`（较 `v0.1.216` `c64ae67f15a8810b` 变更，从 `v0.1.216` 升级将自动提示重新安装并完整保留个人数据），客户端代码指纹更新为 `d871fcb2280c061f`。
+
+- **全量 Bot 化提示词、人设契约与零闪烁回复裁决**：引入固定静态前缀与负向裁剪的 `PromptCompiler`、结构化 `BotPersonaConfig` 人设持久化与全渠道（Web 私聊/群聊、IM、日程、唤醒、Worker）`TurnContext` 入口归一化；新增具备 BFS 模型检验的 `ReplyGate`（静默控制值流式暂存、空承诺至多 CAS 重试 1 次）；大幅瘦身 `render_ui`、`live_panels`、`devices`、`memory` 等工具提示词并下沉为调用期错误自愈引导。
+- **对话内部全气泡排版、实时状态 3 跳点与 Hark + Skyglass 卡片升级（零外壳改动）**：AI 短聊 `1–3` 拍收拢为贴字宽轻气泡（`18px → 6px` 连发粘连圆角、`6px` 间距），长文/代码/表格单向锁入 `736px` 完整气泡（零裸字铺背景）；新增文本后置 3 跳点的口语中文 `LiveStatusBubble`（800ms 最短驻留）与居顶居中防透字 `ReplyGuide`（`elevated` 护读层）；全量对话卡片统一回归 Hark + Skyglass 单层圆角质感、去除左侧彩条，群聊启用 `surfaceMode="embedded"` 防双层套娃。
+- **修复 macOS 跨架构发版构建**：`.github/actions/build-pc-mac/action.yml` 安装 `runtime/dsh` 双架构依赖时改用 `--ignore-scripts` 跳过 `koffi` 跨架构回退源码编译，并显式赋予 `darwin-{arm64,x64}` `node-pty/spawn-helper` 可执行权限。
+
 ## 0.1.217 — 2026-12-08
 
 全端版本 `0.1.217`，Android `versionCode 397`（继续保持 `minSdk = 26` NSH 原生聊天入口与 Release 三架构 ABI 分包）。零新增 Drizzle SQL 迁移；PC 安装外壳指纹由 `c64ae67f15a8810b` 变更至 `7f58ec8417a5c081`，客户端代码指纹更新为 `b6f1cc7829176979`。

@@ -82,14 +82,19 @@
       [data-slot="popover-content"],
       [data-slot="combobox-content"],
       [data-slot="dialog-content"]:not(.bg-transparent),
-      [data-slot="sheet-content"]
+      [data-slot="sheet-content"],
+      .chat-doc-card,
+      .chat-brief-card,
+      .chat-artifact-card,
+      .chat-draft-card,
+      .decision-card,
+      .vault-card,
+      .hark-action-pill,
+      .reply-guide-capsule,
+      .reply-guide-popover
     ) {
     outline: 1px solid var(--a11y-edge);
     outline-offset: -1px;
-  }
-
-  html:not(#chisabot-no-blur)[data-canvas="pure"] .glass-main .chat-doc-flow > [data-slot="bubble-content"] {
-    outline: none;
   }
 
   html:not(#chisabot-no-blur) [data-surface="bare"] {
@@ -152,14 +157,19 @@
       [data-slot="popover-content"],
       [data-slot="combobox-content"],
       [data-slot="dialog-content"]:not(.bg-transparent),
-      [data-slot="sheet-content"]
+      [data-slot="sheet-content"],
+      .chat-doc-card,
+      .chat-brief-card,
+      .chat-artifact-card,
+      .chat-draft-card,
+      .decision-card,
+      .vault-card,
+      .hark-action-pill,
+      .reply-guide-capsule,
+      .reply-guide-popover
     ) {
     outline: 1px solid CanvasText;
     outline-offset: -1px;
-  }
-
-  html:not(#chisabot-no-blur)[data-canvas="pure"] .glass-main .chat-doc-flow > [data-slot="bubble-content"] {
-    outline: none;
   }
 
   html:not(#chisabot-no-blur) [data-surface="bare"] {
@@ -200,6 +210,7 @@
       .cf-image-pending::before,
       .worker-icon.is-running svg,
       .triage-dot.is-pulsing,
+      .live-status-dot,
       .is-quote-flash
     ) {
     animation: none;

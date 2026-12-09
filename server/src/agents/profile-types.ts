@@ -1,3 +1,5 @@
+import type { BotPersonaConfig } from "../../../shared/bot-persona";
+
 export type AgentVisibility = "public" | "private";
 
 export type AgentActor = {
@@ -42,6 +44,8 @@ export type AgentProfile = {
    * creator's depth plus one. The bot-factory depth cap reads this.
    */
   createdDepth: number;
+  /** 可选结构化人设配置（存于 `agents.configuration.persona`，旧数据缺省为未设置）。 */
+  persona?: BotPersonaConfig | null;
 };
 
 export type CreateAgentInput = Pick<
@@ -63,4 +67,6 @@ export type CreateAgentInput = Pick<
    * why it is optional rather than defaulting to empty; a blank field must not drop a key.
    */
   auth?: { header: string; value: string };
+  /** 可选结构化人设配置（更新时传入 `null` 表示清空，省略表示保持不变）。 */
+  persona?: BotPersonaConfig | null;
 };

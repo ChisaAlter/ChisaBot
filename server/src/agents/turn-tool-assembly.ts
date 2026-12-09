@@ -10,6 +10,12 @@ import {
   resolveScenarioRoute,
   type ScenarioRouteEventInput,
 } from "../../../shared/model-scenario-routing";
+import {
+  isGroupTurnContext,
+  isImTurnContext,
+  resolveTurnContext,
+  type TurnContext,
+} from "../../../shared/turn-context";
 import type { AdaptiveRouter } from "./adaptive-router";
 import {
   CoworkerUnavailableError,
@@ -671,12 +677,33 @@ export function createTurnToolAndResolverAssembly(deps: {
     (
       actorId: string,
       initiator: AuditInitiator = PERSON_INITIATOR,
-      options?: { isGroupChat?: boolean },
+      options?: { isGroupChat?: boolean; turnContext?: TurnContext },
     ) =>
     async (botId: string) => {
       const imConnection = imConnectionOf(initiator);
       const imUntrusted =
         Boolean(imConnection) && imUntrustedScopeStore.getStore() === true;
+      const turnContext =
+        options?.turnContext ??
+        resolveTurnContext({
+          ...(imConnection ? { surface: "im" as const } : {}),
+          ...(options?.isGroupChat ? { isGroupChat: true } : {}),
+          ...(imUntrusted ? { imUntrustedScope: true } : {}),
+          ...(initiator.kind === "routine" &&
+          initiator.id.startsWith("schedule:")
+            ? { isSchedule: true }
+            : {}),
+          ...(initiator.kind === "routine" &&
+          initiator.id.startsWith("follow-up:")
+            ? { isWakeUp: true }
+            : {}),
+          ...(initiator.kind === "routine"
+            ? { conversationId: initiator.id }
+            : {}),
+        });
+      const isGroupScope =
+        Boolean(options?.isGroupChat) || isGroupTurnContext(turnContext);
+      const isImScope = Boolean(imConnection) || isImTurnContext(turnContext);
       const isPanelRefresh =
         initiator.kind === "routine" && initiator.id.startsWith("lp_");
       const stripOwnerPrivate = isPanelRefresh || imUntrusted;
@@ -826,9 +853,7 @@ export function createTurnToolAndResolverAssembly(deps: {
           : memoryNotes.tools(
               actorId,
               botId,
-              imUntrusted || options?.isGroupChat
-                ? { isGroupChat: true }
-                : undefined,
+              imUntrusted || isGroupScope ? { isGroupChat: true } : undefined,
             )),
         ...(stripOwnerPrivate ? [] : fleetAudit.tools(actorId)),
         ...(isPanelRefresh
@@ -849,7 +874,7 @@ export function createTurnToolAndResolverAssembly(deps: {
         ...ttsTools,
         ...mcpGrantedTools,
         ...devices,
-        ...(config.generativeUi && !imConnection
+        ...(config.generativeUi && !isImScope
           ? renderUiTools({ replySources: config.replySources === true })
           : []),
         ...webTools,
@@ -904,7 +929,7 @@ export function createTurnToolAndResolverAssembly(deps: {
             })
           : []),
         ...appTools,
-        ...(config.generativeUi && !imConnection
+        ...(config.generativeUi && !isImScope
           ? getLivePanelService().tools(actorId, botId, {
               ...(initiator.kind === "routine" && initiator.id.startsWith("lp_")
                 ? { refreshOf: initiator.id }
@@ -1359,10 +1384,17 @@ export function createTurnToolAndResolverAssembly(deps: {
             : Promise.resolve(false),
         ]);
 
-        const delegating = canDelegateCandidate && !isGroupThread;
-        const scheduling = canScheduleCandidate && !isGroupThread;
+        const handoffTurnContext = resolveTurnContext({
+          threadId,
+          forwardedProps: input.forwardedProps,
+          ...(imOf ? { surface: "im" as const } : {}),
+          ...(isGroupThread ? { isGroupChat: true } : {}),
+        });
+        const inGroupScope = isGroupTurnContext(handoffTurnContext);
+        const delegating = canDelegateCandidate && !inGroupScope;
+        const scheduling = canScheduleCandidate && !inGroupScope;
         const isPersonPrimaryTurn =
-          isPersonPrimaryCandidate && (!threadId || !isGroupThread);
+          isPersonPrimaryCandidate && (!threadId || !inGroupScope);
         if (isPersonPrimaryTurn && threadId && !isDeliveryProp) {
           deviceHub.advanceDirectionEpoch(actorId, threadId);
         }
@@ -1563,6 +1595,7 @@ export function createTurnToolAndResolverAssembly(deps: {
     initiator,
     depth,
     isGroupChat,
+    turnContext,
     model,
     runId,
     pinnedTarget,
@@ -1572,18 +1605,23 @@ export function createTurnToolAndResolverAssembly(deps: {
     initiator: AuditInitiator;
     depth?: number;
     isGroupChat?: boolean;
+    turnContext?: TurnContext;
     model?: string | null;
     runId?: string;
     threadId?: string;
     pinnedTarget?: CanonicalTargetId;
   }) => {
     const actor = await actorFor(ownerUserId);
+    const isGroupScope =
+      Boolean(isGroupChat) ||
+      (turnContext ? isGroupTurnContext(turnContext) : false);
     let agent: AbstractAgent | undefined;
     try {
       agent = await actorAgentResolver.resolveAgentForActor(actor, agentId, {
         initiator,
         depth,
-        isGroupChat,
+        isGroupChat: isGroupScope,
+        ...(turnContext ? { turnContext } : {}),
         modelOverride: model,
       });
     } catch (error) {

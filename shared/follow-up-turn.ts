@@ -14,8 +14,10 @@
 const HEAD = "You scheduled this follow-up for yourself on ";
 const REASON = ". Your reason: ";
 const MEANT = "\nWhat you meant to do: ";
-const TAIL =
+const LEGACY_TAIL =
   "Pick it up now. Call the needed tools to check the latest status or finish the next step, and tell the person what you found or did in a sentence or two (if it is still in progress and needs another check later, you may call schedule_follow_up again).";
+const TAIL =
+  "Pick it up now. Call the needed tools to check the latest status or finish the next step; if there is nothing actionable or noteworthy to report, output NO_REPLY verbatim (otherwise share a concise factual update, and only call schedule_follow_up again when follow-up is genuinely still needed).";
 
 export type WakeUpParts = {
   scheduledAt: string;
@@ -49,9 +51,14 @@ export type WakeUpTurn = {
  * the Bot wrote for its own ears is allowed to decide where the fields end.
  */
 export function readWakeUpTurn(text: string): WakeUpTurn | null {
-  if (!text.startsWith(HEAD) || !text.endsWith(TAIL)) return null;
+  const matchedTail = text.endsWith(TAIL)
+    ? TAIL
+    : text.endsWith(LEGACY_TAIL)
+      ? LEGACY_TAIL
+      : null;
+  if (!text.startsWith(HEAD) || !matchedTail) return null;
   const reasonMark = text.indexOf(REASON, HEAD.length);
-  const tailMark = text.length - TAIL.length - 1;
+  const tailMark = text.length - matchedTail.length - 1;
   if (
     reasonMark === -1 ||
     tailMark <= reasonMark + REASON.length - 1 ||

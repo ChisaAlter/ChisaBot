@@ -29,6 +29,7 @@ import {
 import { BotAvatar } from "@/components/agents/bot-avatar";
 import { BotBubbles } from "@/components/chat/bot-bubbles";
 import { InteractionRuntimeProvider } from "@/components/chat/interaction-registry";
+import { LiveStatusBubble } from "@/components/chat/live-status-bubble";
 import { PageSkeleton } from "@/components/layout/page-shell";
 import { useAsyncAction } from "@/components/ui/async-action";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
@@ -365,7 +366,7 @@ function GroupCopyAction({
   );
 }
 
-const GroupMessageRow = memo(function GroupMessageRow({
+export const GroupMessageRow = memo(function GroupMessageRow({
   message,
   bots,
   botIndexMap,
@@ -486,14 +487,18 @@ const GroupMessageRow = memo(function GroupMessageRow({
           </header>
 
           {isRunning && !message.text ? (
-            <p className="text-[13.5px] leading-relaxed text-[var(--ink-3)] italic">
-              {"正在思考并组织回复…"}
-            </p>
+            <LiveStatusBubble
+              active={true}
+              label="正在组织回复"
+              surfaceMode="embedded"
+              testId="group-live-status"
+            />
           ) : (
             <div className={cn("min-w-0", isFailed && "text-destructive")}>
               <BotBubbles
                 components={markdownComps}
                 streaming={isRunning}
+                surfaceMode="embedded"
                 text={message.text}
               />
             </div>

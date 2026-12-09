@@ -13,12 +13,11 @@ import {
 } from "rxjs";
 import { z } from "zod";
 import {
-  ACTION_GUIDANCE,
-  botIdentityGuidance,
-  PROVENANCE_GUIDANCE,
-  selfMapGuidance,
-  WORK_STYLE_GUIDANCE,
-} from "../../shared/bot-prompt";
+  type BotPersonaConfig,
+  parseBotPersonaConfig,
+} from "../../shared/bot-persona";
+import { PROVENANCE_GUIDANCE } from "../../shared/bot-prompt";
+import { resolveTurnContext, type TurnContext } from "../../shared/turn-context";
 import type {
   ModelScenario,
   ScenarioRoute,
@@ -69,6 +68,10 @@ import {
 } from "./agents/plan-model";
 import { FailFastTransport } from "./agents/pre-stream-failure";
 import type { AgentActor } from "./agents/profile-types";
+import {
+  type CompileTargetCore,
+  compileTurnPrompt,
+} from "./agents/prompt-compiler";
 import type { ProviderCoreLocalAgentsAdapter } from "./agents/provider-core-runtime";
 import { thinkTagLanguageModel } from "./agents/think-tags";
 import { withToolFailureRecovery } from "./agents/tool-failure-recovery";
@@ -145,6 +148,7 @@ type RegisteredBuiltInAgent = {
   name: string;
   type: "built_in";
   systemPrompt: string;
+  persona?: BotPersonaConfig | null;
   /** This BOT's durable gateway model ID; absent inherits the deployment default. */
   model?: string;
 };
@@ -648,6 +652,7 @@ export function registeredAgentFromRow(
   const configuration = row.configuration;
   if (row.type === "built_in") {
     const systemPrompt = configuration?.systemPrompt;
+    const persona = parseBotPersonaConfig(configuration?.persona);
     const selectedModel = modelOverrideFromValue(row.override);
     const trimmedSystemPrompt =
       typeof systemPrompt === "string" ? systemPrompt.trim() : "";
@@ -657,6 +662,7 @@ export function registeredAgentFromRow(
           name: row.name,
           type: "built_in",
           systemPrompt: trimmedSystemPrompt,
+          ...(persona ? { persona } : {}),
           ...(selectedModel ? { model: selectedModel } : {}),
         }
       : null;
@@ -739,6 +745,7 @@ export function standingInstructionsGuidance(
  */
 export type BotAudience = {
   isAdmin?: boolean;
+  turnContext?: TurnContext;
 };
 
 export function builtInAgentConfiguration(
@@ -783,6 +790,7 @@ export function builtInAgentConfiguration(
   ) => Promise<unknown>,
   /** Who is asking, for the self-map. Appended last for the usual positional reason. */
   audience?: BotAudience,
+  targetCore: CompileTargetCore = "native",
 ): BuiltInAgentConfiguration {
   if (!apiKey && !planModel && model.useApiKey !== false) {
     return {
@@ -796,8 +804,42 @@ export function builtInAgentConfiguration(
     };
   }
 
-  const standing = standingInstructionsGuidance(standingInstructions);
   const allTools = [...tools];
+  const deviceGuidance = toolCarriedGuidance(tools).join("\n\n").trim();
+  const compiled = compileTurnPrompt({
+    targetCore,
+    turnContext:
+      audience?.turnContext ??
+      resolveTurnContext({ conversationId: "web-direct" }),
+    bot: {
+      id: agent.id,
+      name: agent.name,
+      modelId: model.defaultModel,
+      systemPrompt: agent.systemPrompt,
+      persona: agent.persona,
+    },
+    standingInstructions,
+    actorIsAdmin: audience?.isAdmin,
+    tools: tools.map((tool) => ({
+      name: tool.name,
+      description: tool.description,
+      parameters: tool.parameters,
+      ref: tool.ref,
+    })),
+    capabilities: {
+      hasComputer: Boolean(computerGuidance),
+      computerGuidance,
+      ...(tools.some((tool) => tool.name === "web_search")
+        ? { webGuidance: WEB_GUIDANCE }
+        : {}),
+      ...(tools.some((tool) => tool.name === "panel_create")
+        ? { livePanelGuidance: LIVE_PANEL_GUIDANCE }
+        : {}),
+      ...(deviceGuidance ? { deviceGuidance } : {}),
+      grantedToolGuidance: grantedToolGuidance(tools, connectedVendors),
+      connectedVendors,
+    },
+  });
 
   return {
     // 每一步开始前看收件箱：机器人回答期间用户又发来的话、后台任务的结果在步与步之间读进去（thread-inbox.ts）。
@@ -812,63 +854,7 @@ export function builtInAgentConfiguration(
             ),
           )
         : `${model.provider}/${model.defaultModel}`,
-    /*
-     * The package's role, then the person's own standing instructions, then what this Bot actually
-     * holds, then the computer.
-     *
-     * The grants go BEFORE the computer prose on purpose. That prose is long and emphatic about the
-     * browser and mentions connectors nowhere, so a Bot that read it last reached for the browser
-     * even when it held a tool for the exact system being asked about.
-     *
-     * The person's instructions go straight after the role and before all of it, because they are
-     * the other half of the same question — who you are and who you are working for — and because
-     * their precedence sentence only means anything next to the role it defers to.
-     */
-    prompt: [
-      agent.systemPrompt,
-      ...(standing ? [standing] : []),
-      /*
-       * Unconditional, unlike the two below it.
-       *
-       * Those describe things a deployment may or may not have. This describes how to answer at all,
-       * and a Bot with no tools and no computer needs it most: it has nothing to read, so everything
-       * it says comes from its own knowledge, and saying so is the only honest move available.
-       */
-      PROVENANCE_GUIDANCE,
-      // How to read the untrusted-content envelope every outside result arrives in.
-      UNTRUSTED_GUIDANCE,
-      // 说话方式：开工一句话、不念工具、结果先行、必要时卡片、一个下一步（向 Hark 看齐）。
-      WORK_STYLE_GUIDANCE,
-      // 行动优先：手里有工具时，先把事做了再回话；不许在调用工具之前说“我没有权限”。
-      ...(tools.length > 0 ? [ACTION_GUIDANCE] : []),
-      // 机器人的名字（不然它会自称模型名，DESIGN.md §69）。
-      botIdentityGuidance(agent.name, model.defaultModel),
-      /*
-       * 它在架构里的位置（§121）：为谁工作、MCP 接到它身上、内核在它之下。能力行照着这一轮
-       * 实际提供的工具说——mcp_add / device_mcp_call 在不在，本身就是管理员和配对设备的事实。
-       */
-      selfMapGuidance({
-        actorIsAdmin: audience?.isAdmin,
-        offersMcpAdd: tools.some((tool) => tool.name === "mcp_add"),
-        offersDeviceMcp: tools.some((tool) => tool.name === "device_mcp_call"),
-      }),
-      ...(tools.some((tool) => tool.name === "web_search")
-        ? [WEB_GUIDANCE]
-        : []),
-      ...(tools.some((tool) => tool.name === "panel_create")
-        ? [LIVE_PANEL_GUIDANCE]
-        : []),
-      ...(grantedToolGuidance(tools, connectedVendors)
-        ? [grantedToolGuidance(tools, connectedVendors)]
-        : []),
-      ...(computerGuidance ? [computerGuidance] : []),
-      /*
-       * Guidance carried by the offered tools themselves (today: the person's linked PCs). After the
-       * computer prose on purpose: that prose says "you have your own browser", and a Bot that read
-       * it last answered "I can't see your computer" while holding device_* tools for it.
-       */
-      ...toolCarriedGuidance(tools),
-    ].join("\n\n"),
+    prompt: compiled.systemPrompt,
     ...(planModel ? {} : { apiKey: apiKey ?? undefined }),
     /*
      * A run stops after one step unless told otherwise, which for a Bot with tools means it calls
@@ -1565,7 +1551,10 @@ async function buildAgent(
       : input.messages,
   });
 
-  const buildSystemPromptText = (tools: readonly GrantedTool[]): string => {
+  const buildSystemPromptText = (
+    tools: readonly GrantedTool[],
+    options?: { targetCore?: CompileTargetCore; turnContext?: TurnContext },
+  ): string => {
     const configured = builtInAgentConfiguration(
       agent,
       { ...model, useApiKey: false },
@@ -1576,7 +1565,10 @@ async function buildAgent(
       standingInstructions,
       undefined,
       undefined,
-      audience,
+      options?.turnContext
+        ? { ...audience, turnContext: options.turnContext }
+        : audience,
+      options?.targetCore,
     );
     if (!("prompt" in configured) || typeof configured.prompt !== "string")
       throw new Error("The ChisaBot prompt is unavailable.");
@@ -1787,6 +1779,20 @@ async function buildAgent(
         ),
       prepareInput: prepareInputForRun,
       systemPromptPreview: () => buildSystemPromptText(granted),
+      providerCorePrompt: (turnContext) =>
+        compileTurnPrompt({
+          targetCore: "provider_core",
+          turnContext,
+          bot: {
+            id: agent.id,
+            name: agent.name,
+            modelId: model.defaultModel,
+            systemPrompt: agent.systemPrompt,
+            persona: agent.persona,
+          },
+          standingInstructions,
+        }),
+      ...(audience?.turnContext ? { turnContext: audience.turnContext } : {}),
     });
   }
 

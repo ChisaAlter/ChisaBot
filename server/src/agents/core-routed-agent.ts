@@ -8,6 +8,8 @@ import {
 } from "@ag-ui/client";
 import { finalize, fromEvent, Observable, type Subscription, takeUntil } from "rxjs";
 import type { CanonicalTargetId } from "../../../shared/agent-core";
+import type { BotPersonaConfig } from "../../../shared/bot-persona";
+import { resolveTurnContext, type TurnContext } from "../../../shared/turn-context";
 import { PERSON_INITIATOR } from "../audit";
 import { HeadlessToolsMiddleware } from "../computer/headless-tools";
 import type { AgentCoreRuntime } from "../conversation-runtime";
@@ -27,6 +29,8 @@ import {
 import type { CoreSessionLedger } from "./core-session-ledger";
 import type { AgentCoreStore } from "./core-store";
 import type { DshRuntimeAgent, DshRuntimeBinding } from "./dsh-runtime";
+import { type CompiledTurnPrompt, compileTurnPrompt } from "./prompt-compiler";
+import type { AgentActor } from "./profile-types";
 import { ProviderCoreRuntimeAgent } from "./provider-core-runtime";
 
 const PLAN_RUN_COMPLETED = "plan-run-completed";
@@ -49,6 +53,11 @@ export type CoreRoutedAgentConfig = {
   signRun: (input: RunAgentInput) => string;
   prepareInput: (input: RunAgentInput) => Promise<RunAgentInput>;
   systemPromptPreview: () => string;
+  providerCorePrompt?: (context: TurnContext) => CompiledTurnPrompt;
+  botSystemPrompt?: string;
+  botPersona?: BotPersonaConfig | null;
+  standingInstructions?: string | null;
+  turnContext?: TurnContext;
 };
 
 /**
@@ -94,6 +103,70 @@ export class CoreRoutedAgent
     this.pinnedTargetHint = { canonicalTarget, ...(runId ? { runId } : {}) };
   }
 
+  /** 按目标核编译外部 `ProviderCore` 专属白名单提示词，杜绝注入网页/桌面专属工具幻觉。 */
+  compileProviderCorePrompt(
+    input?: Pick<RunAgentInput, "threadId" | "forwardedProps">,
+  ): CompiledTurnPrompt {
+    const turnContext =
+      this.config.turnContext ??
+      resolveTurnContext({
+        threadId: input?.threadId,
+        forwardedProps: input?.forwardedProps,
+      });
+    if (this.config.providerCorePrompt) {
+      return this.config.providerCorePrompt(turnContext);
+    }
+    return compileTurnPrompt({
+      targetCore: "provider_core",
+      turnContext,
+      bot: {
+        id: this.config.botId,
+        name: this.config.botName,
+        systemPrompt: this.config.botSystemPrompt,
+        persona: this.config.botPersona,
+      },
+      standingInstructions: this.config.standingInstructions,
+    });
+  }
+
+  private async resolvePromptForEffectiveTarget(
+    actor: AgentActor,
+    input?: Pick<RunAgentInput, "threadId" | "forwardedProps">,
+  ): Promise<{
+    systemPrompt: string;
+    systemPromptSha256: string;
+    compiledProvider?: CompiledTurnPrompt;
+  }> {
+    const runtime = this.config.runtime;
+    let isInstanceTarget = Boolean(
+      this.pinnedTargetHint?.canonicalTarget.startsWith("instance:"),
+    );
+    if (
+      !isInstanceTarget &&
+      typeof runtime.coreEngineService.getBotCore === "function"
+    ) {
+      const botCore = await runtime.coreEngineService
+        .getBotCore(actor, this.config.botId)
+        .catch(() => null);
+      if (botCore?.effectiveTarget.startsWith("instance:")) {
+        isInstanceTarget = true;
+      }
+    }
+    if (isInstanceTarget) {
+      const compiledProvider = this.compileProviderCorePrompt(input);
+      return {
+        systemPrompt: compiledProvider.systemPrompt,
+        systemPromptSha256: compiledProvider.sha256,
+        compiledProvider,
+      };
+    }
+    const systemPrompt = this.config.systemPromptPreview();
+    const systemPromptSha256 = createHash("sha256")
+      .update(systemPrompt)
+      .digest("hex");
+    return { systemPrompt, systemPromptSha256 };
+  }
+
   /** 事务外预解析入队固定计划，供入队事务内经 `commitAdmissionPin(prepared, tx)` 原子落库。 */
   async prepareAdmissionPin(input: {
     actorId: string;
@@ -102,10 +175,10 @@ export class CoreRoutedAgent
   }): Promise<PreparedAdmissionPin | null> {
     const runtime = this.config.runtime;
     const actor = await runtime.actorFor(input.actorId);
-    const systemPrompt = this.config.systemPromptPreview();
-    const systemPromptSha256 = createHash("sha256")
-      .update(systemPrompt)
-      .digest("hex");
+    const { systemPromptSha256 } = await this.resolvePromptForEffectiveTarget(
+      actor,
+      { threadId: input.threadId },
+    );
     return runtime.coreEngineService.prepareAdmissionPin({
       actor,
       botId: this.config.botId,
@@ -257,10 +330,8 @@ export class CoreRoutedAgent
           throw new Error("Core runtime could not verify run assertion.");
         }
         const actor = await runtime.actorFor(scope.actorId);
-        const systemPrompt = this.config.systemPromptPreview();
-        const systemPromptSha256 = createHash("sha256")
-          .update(systemPrompt)
-          .digest("hex");
+        const { systemPromptSha256, compiledProvider } =
+          await this.resolvePromptForEffectiveTarget(actor, input);
 
         let resolved: Awaited<
           ReturnType<AgentCoreEngineService["resolveForTurn"]>
@@ -394,6 +465,8 @@ export class CoreRoutedAgent
             if (!subscriber.closed) subscriber.complete();
             return;
           }
+          const effectiveCompiledProvider =
+            compiledProvider ?? this.compileProviderCorePrompt(input);
           const providerAgent = new ProviderCoreRuntimeAgent({
             botId: this.config.botId,
             botName: this.config.botName,
@@ -404,7 +477,7 @@ export class CoreRoutedAgent
             configFingerprint: resolved.configFingerprint,
             configSnapshot: resolved.configSnapshot,
             pinnedRun: resolved.binding,
-            systemPrompt,
+            systemPrompt: effectiveCompiledProvider.systemPrompt,
             coreStore: runtime.coreEngineService.store,
             coreSessionLedger: runtime.coreEngineService.ledger,
             localAgents: runtime.localAgents,

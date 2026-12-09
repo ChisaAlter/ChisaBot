@@ -223,6 +223,7 @@ export function buildCrossCoreHandoffPacket(input: {
   systemPrompt: string;
   messages: readonly Message[];
   budgetChars?: number;
+  dynamicSystemMessages?: readonly string[];
 }): {
   incrementalPrompt: string;
   handoffPrompt: string;
@@ -263,6 +264,9 @@ export function buildCrossCoreHandoffPacket(input: {
   const systemSections: string[] = [];
   if (input.systemPrompt.trim()) {
     systemSections.push(input.systemPrompt.trim());
+  }
+  for (const dyn of input.dynamicSystemMessages ?? []) {
+    if (dyn.trim()) systemSections.push(dyn.trim());
   }
   for (const sys of systemMessages) {
     const { text } = extractMessageTextAndAttachments(sys);

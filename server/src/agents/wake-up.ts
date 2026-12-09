@@ -18,6 +18,7 @@ import { randomUUID } from "node:crypto";
 import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import { buildWakeUpInstruction } from "../../../shared/follow-up-turn";
+import { resolveTurnContext } from "../../../shared/turn-context";
 import type { AuditInitiator, AuditStore } from "../audit";
 import { recordAuditEvent } from "../audit";
 import type { AgentChannel } from "../channels/routes";
@@ -29,6 +30,11 @@ import { REFUSAL_MARKER } from "../plugins/tools";
 import type { WorkQueue } from "../work/queue";
 import { BotPausedError } from "./lifecycle";
 import type { AgentActor } from "./profile-types";
+import {
+  canFlushStreamingPrefix,
+  defaultTurnRetryClaimLedger,
+  evaluateReplyGate,
+} from "./reply-gate";
 
 export const WAKE_UP_KIND = "bot.wakeup";
 export const WAKE_UP_MIN_DELAY_MS = 60_000;
@@ -319,7 +325,7 @@ export function wakeUpTools(options: {
   return [
     tool(
       "schedule_follow_up",
-      `主动给自己排一个延时唤醒（1 分钟到 7 天内），到点自动醒来继续跟进当前未闭环的事，无需用户再次催问。遇到还在等结果的事（构建/部署进行中、待办事项截止前跟进、赛事/航班/价格变动复查、长流程分阶段检查）时，应主动调用它安排复查。传 reason（给用户看的跟进原因）、instruction（醒来时要执行的具体检查动作）以及 in_minutes 或 ISO-8601 时间 at。同一时间最多保留 ${WAKE_UP_MAX_PENDING} 个待触发跟进。周期性日常提醒或巡检请用 schedule_create。`,
+      `给自己排一个延时唤醒（1 分钟到 7 天内），到点自动醒来继续处理未完成的事。仅在用户明确约定后续复查或当前流程（例如构建/部署等待结果、截止前核实）确实需要跟进时调用；平常不要擅自高频重排。传 reason（给用户看的跟进原因）、instruction（醒来时要执行的具体检查动作）以及 in_minutes 或 ISO-8601 时间 at。同一时间最多保留 ${WAKE_UP_MAX_PENDING} 个待触发跟进。周期性日常提醒或巡检请用 schedule_create。`,
       scheduleSchema,
       async (value) => {
         const dueAt =
@@ -399,7 +405,9 @@ export type WakeUpTurn = (input: {
   threadId: string;
   instruction: string;
   initiator: AuditInitiator;
-}) => Promise<{ replyText: string }>;
+  forwardedProps?: Record<string, unknown>;
+  onText?: (text: string) => void;
+}) => Promise<{ replyText: string; silent?: boolean }>;
 
 /**
  * Run the follow-ups that are due, one claim at a time.
@@ -424,6 +432,8 @@ export function createWakeUpRunner(options: {
     ): Promise<void>;
   };
   runTurn: WakeUpTurn;
+  /** 可选流式进展回调，仅在通过 ReplyGate 安全前缀检查后才输出。 */
+  onText?: (key: string, text: string) => void;
   /** Tell the person off the web (push, Slack, SMS), subject to their routing. Best effort. */
   notify?: (
     scope: {
@@ -477,15 +487,62 @@ export function createWakeUpRunner(options: {
             kind: "routine",
             id: `follow-up:${item.key}`,
           };
+          const turnContext = resolveTurnContext({
+            trigger: "wake_up",
+            conversationId: channel.threadId,
+            forwardedProps: {
+              chisabotWakeUp: { key: item.key, reason: payload.reason },
+            },
+          });
           try {
-            const { replyText } = await runTurn({
+            const turnResult = await runTurn({
               ownerUserId: payload.ownerUserId,
               routineId: `follow-up:${item.key}`,
               agentId: payload.agentId,
               threadId: channel.threadId,
               instruction: wakeUpInstruction(payload),
               initiator,
+              forwardedProps: {
+                chisabotWakeUp: { key: item.key, reason: payload.reason },
+              },
+              ...(options.onText
+                ? {
+                    onText: (partial) => {
+                      if (canFlushStreamingPrefix(partial, turnContext, false)) {
+                        options.onText?.(item.key, partial);
+                      }
+                    },
+                  }
+                : {}),
             });
+            const gateDecision =
+              turnResult.silent === true
+                ? ({ kind: "silent", reason: "wakeup_silent" } as const)
+                : evaluateReplyGate(
+                    {
+                      turnId: `follow-up:${item.key}`,
+                      context: turnContext,
+                      candidateText: turnResult.replyText,
+                      userText: payload.instruction ?? payload.reason,
+                      executedToolCount: 0,
+                      hasToolsAvailable: false,
+                    },
+                    defaultTurnRetryClaimLedger,
+                  );
+            if (gateDecision.kind === "failed") {
+              await done("failed", gateDecision.reason);
+              report.skipped.push(item.key);
+              continue;
+            }
+            if (gateDecision.kind === "silent") {
+              await done("succeeded", "wakeup_silent");
+              report.ran.push(item.key);
+              continue;
+            }
+            const replyText =
+              gateDecision.kind === "publish"
+                ? gateDecision.text
+                : turnResult.replyText;
             await channels.recordActivity(
               actor,
               channel.id,

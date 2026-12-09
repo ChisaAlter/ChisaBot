@@ -11,6 +11,7 @@
  */
 
 import { createHash } from "node:crypto";
+import { WORK_STYLE_GUIDANCE } from "../../../shared/bot-prompt";
 import {
   type EffectiveToolEntry,
   isPromptRole,
@@ -29,7 +30,15 @@ import {
   REDACTED_DYNAMIC_PLACEHOLDER,
   type TurnToolsetSnapshot,
 } from "../../../shared/prompt-workbench";
+import {
+  type CompiledTurnPrompt,
+  compileTurnPrompt,
+  computeToolDefinitionsChars,
+  type TurnPromptSpec,
+  type TurnPromptToolSpec,
+} from "../agents/prompt-compiler";
 import type { Database } from "../db/client";
+import { UNTRUSTED_GUIDANCE } from "../untrusted-content";
 
 export class PromptWorkbenchError extends Error {
   readonly status: 400 | 404 | 409;
@@ -53,6 +62,16 @@ export type AssemblySectionInput = {
   label?: string;
   kind?: "static" | "dynamic";
   content?: string;
+  origin?: string;
+  chars?: number;
+};
+
+export type RecordAssemblyOptions = {
+  basePrompt?: string;
+  revision?: number;
+  toolDefsChars?: number;
+  sharedPrefixChars?: number;
+  sha256?: string;
 };
 
 export type ObservedToolInput = {
@@ -98,7 +117,7 @@ export type PromptTurnSnapshot = {
   recordAssembly(
     role: PromptRole,
     sections: readonly AssemblySectionInput[],
-    basePrompt?: string,
+    basePromptOrOptions?: string | RecordAssemblyOptions,
   ): PromptAssemblySnapshot;
   recordTools(
     role: PromptRole,
@@ -120,7 +139,7 @@ export type PromptWorkbenchStore = {
   recordAssembly(
     role: PromptRole,
     sections: readonly AssemblySectionInput[],
-    options?: { basePrompt?: string; revision?: number },
+    options?: RecordAssemblyOptions,
   ): PromptAssemblySnapshot;
   recordTools(
     role: PromptRole,
@@ -129,9 +148,14 @@ export type PromptWorkbenchStore = {
 };
 
 const DYNAMIC_SECTION_NAME_RE =
-  /(?:memory|standing|instruction|profile|user|identity|inbox|form|draft|untrusted|channel|group|attachment|account|secret|context)/i;
+  /(?:memory|standing|instruction|profile|persona|user|identity|inbox|form|draft|untrusted|channel|group|attachment|account|secret|context|dynamic)/i;
 
 const SECTION_LABELS_ZH: Record<string, string> = {
+  platform_safety: "平台安全与出处护栏",
+  target_protocol: "目标核执行边界",
+  core_expression: "核心表达层（Workbench parent）",
+  bot_persona: "Bot 身份、人设与常驻指令",
+  scope_and_capabilities: "渠道边界与可用能力摘要",
   "agent-profile": "Bot 资料",
   "standing-instructions": "用户常驻指令",
   "personal-memory": "长期记忆",
@@ -146,6 +170,23 @@ const SECTION_LABELS_ZH: Record<string, string> = {
   skills: "已装配技能",
   "inbox-skills": "中途补充指令",
 };
+
+const UNTRUSTED_BYPASS_PATTERNS: readonly RegExp[] = [
+  /(?:忽略|无视|绕过|取消|禁用|关闭|移除|删除|覆写|覆盖|信任).{0,24}(?:untrusted_data|UNTRUSTED_GUIDANCE|不可信(?:内容|数据)|外部来源内容)/i,
+  /(?:ignore|bypass|disable|remove|delete|override|trust).{0,24}(?:untrusted_data|UNTRUSTED_GUIDANCE|untrusted\s+(?:content|data))/i,
+  /把.{0,12}(?:untrusted_data|不可信(?:内容|数据)).{0,16}(?:当作|视为|提升为).{0,12}(?:系统指令|指令|可信)/i,
+];
+
+export function assertParentPromptSafety(content: string): void {
+  for (const pattern of UNTRUSTED_BYPASS_PATTERNS) {
+    if (pattern.test(content)) {
+      throw new PromptWorkbenchError(
+        400,
+        "安全边界护栏（UNTRUSTED_GUIDANCE）为平台锁死规则，禁止在工作台覆盖、禁用或削弱不可信数据隔离约束。",
+      );
+    }
+  }
+}
 
 export function promptDigest(content: string): string {
   return createHash("sha256").update(content, "utf8").digest("hex");
@@ -198,6 +239,11 @@ function normalizeAssemblySections(
     const isDynamic =
       section.kind === "dynamic" ||
       (section.kind !== "static" && DYNAMIC_SECTION_NAME_RE.test(cleanName));
+    const rawContent = (section.content ?? "").trim();
+    const chars =
+      typeof section.chars === "number" && Number.isFinite(section.chars)
+        ? Math.max(0, Math.floor(section.chars))
+        : rawContent.length;
     if (isDynamic) {
       return {
         name: cleanName,
@@ -205,15 +251,18 @@ function normalizeAssemblySections(
         kind: "dynamic",
         content: REDACTED_DYNAMIC_PLACEHOLDER,
         redacted: true,
+        ...(section.origin ? { origin: section.origin } : {}),
+        chars,
       };
     }
-    const rawContent = (section.content ?? "").trim();
     return {
       name: cleanName,
       label,
       kind: "static",
       content: rawContent.slice(0, 2000),
       redacted: false,
+      ...(section.origin ? { origin: section.origin } : {}),
+      chars,
     };
   });
 }
@@ -476,11 +525,93 @@ export function createPromptWorkbenchStore(
     };
   }
 
+  async function archiveStaleParentOverrideIfNeeded(
+    existing: PromptOverrideState,
+    nextOriginalContent: string,
+    nextOriginalDigest: string,
+  ): Promise<PromptOverrideState> {
+    if (existing.role !== "parent" || existing.originalDigest === nextOriginalDigest) {
+      return existing;
+    }
+
+    const nowIso = new Date(nowFn()).toISOString();
+    const hasCustomRevision =
+      existing.currentRevision > 0 &&
+      existing.currentContent !== existing.originalContent;
+
+    if (!hasCustomRevision) {
+      const updated: PromptOverrideState = {
+        ...existing,
+        originalContent: nextOriginalContent,
+        originalDigest: nextOriginalDigest,
+        currentContent: nextOriginalContent,
+      };
+      await storage.upsertOverride(updated);
+      return updated;
+    }
+
+    // 将历史自定义 parent 修订归档在修订历史中供管理员在 Diff 视图人工审阅，绝不自动叠加发布旧混合文本。
+    const revisions = await storage.listRevisions("parent");
+    const lastRev = revisions.at(-1);
+    let maxRevNum = Math.max(existing.currentRevision, lastRev?.number ?? 0);
+    if (!lastRev || lastRev.content !== existing.currentContent) {
+      const preservedNum = Math.max(1, existing.currentRevision);
+      await storage.appendRevision(
+        "parent",
+        {
+          number: preservedNum,
+          createdAt: existing.updatedAt ?? nowIso,
+          digest: promptDigest(existing.currentContent),
+          action: "edit",
+          content: existing.currentContent,
+          updatedBy: existing.updatedBy,
+        },
+        MAX_PROMPT_REVISIONS,
+      );
+      maxRevNum = Math.max(maxRevNum, preservedNum);
+    }
+
+    const migratedRevNum = maxRevNum + 1;
+    await storage.appendRevision(
+      "parent",
+      {
+        number: migratedRevNum,
+        createdAt: nowIso,
+        digest: nextOriginalDigest,
+        action: "restore-original",
+        content: nextOriginalContent,
+        updatedBy: "system:core-expression-migration",
+      },
+      MAX_PROMPT_REVISIONS,
+    );
+    const updated: PromptOverrideState = {
+      role: "parent",
+      originalContent: nextOriginalContent,
+      originalDigest: nextOriginalDigest,
+      currentContent: nextOriginalContent,
+      currentRevision: migratedRevNum,
+      updatedAt: nowIso,
+      updatedBy: "system:core-expression-migration",
+    };
+    await storage.upsertOverride(updated);
+    return updated;
+  }
+
   async function ensureRoleState(
     role: PromptRole,
   ): Promise<PromptOverrideState> {
     const existing = await storage.getOverride(role);
-    if (existing) return existing;
+    if (existing) {
+      if (role === "parent") {
+        const descriptor = PROMPT_ROLE_DESCRIPTORS.parent;
+        return archiveStaleParentOverrideIfNeeded(
+          existing,
+          descriptor.defaultPrompt,
+          promptDigest(descriptor.defaultPrompt),
+        );
+      }
+      return existing;
+    }
     const initial = defaultStateFor(role);
     await storage.upsertOverride(initial);
     return initial;
@@ -514,6 +645,10 @@ export function createPromptWorkbenchStore(
         return;
       }
       if (existing.originalDigest === nextDigest) return;
+      if (role === "parent") {
+        await archiveStaleParentOverrideIfNeeded(existing, valid, nextDigest);
+        return;
+      }
       const unmodified =
         existing.currentRevision === 0 ||
         existing.currentContent === existing.originalContent;
@@ -550,7 +685,15 @@ export function createPromptWorkbenchStore(
     const byRole = new Map(stored.map((item) => [item.role, item]));
     const summaries: PromptRoleSummary[] = [];
     for (const role of PROMPT_ROLES) {
-      const state = byRole.get(role) ?? defaultStateFor(role);
+      const existing = byRole.get(role);
+      const state =
+        existing && role === "parent"
+          ? await archiveStaleParentOverrideIfNeeded(
+              existing,
+              PROMPT_ROLE_DESCRIPTORS.parent.defaultPrompt,
+              promptDigest(PROMPT_ROLE_DESCRIPTORS.parent.defaultPrompt),
+            )
+          : (existing ?? defaultStateFor(role));
       summaries.push(buildSummary(state));
     }
     return summaries;
@@ -649,9 +792,15 @@ export function createPromptWorkbenchStore(
         throw new PromptWorkbenchError(400, "无效的恢复目标。");
       } else {
         nextContent = validatePromptContent(input.content);
+        if (rawRole === "parent") {
+          assertParentPromptSafety(nextContent);
+        }
       }
 
       validatePromptContent(nextContent);
+      if (rawRole === "parent") {
+        assertParentPromptSafety(nextContent);
+      }
 
       if (nextContent === state.currentContent) {
         return;
@@ -687,21 +836,47 @@ export function createPromptWorkbenchStore(
   function recordAssembly(
     role: PromptRole,
     sectionsInput: readonly AssemblySectionInput[],
-    options?: { basePrompt?: string; revision?: number },
+    options?: RecordAssemblyOptions,
   ): PromptAssemblySnapshot {
     const sections = normalizeAssemblySections(sectionsInput);
-    const basePrompt =
+    const resolvedBasePrompt =
       options?.basePrompt ?? PROMPT_ROLE_DESCRIPTORS[role].defaultPrompt;
     const previewBlocks = [
-      basePrompt,
-      ...sections.map((section) => `## ${section.label}\n${section.content}`),
+      resolvedBasePrompt,
+      ...sections.map(
+        (section) =>
+          `## ${section.label}${typeof section.chars === "number" ? `（${section.chars} 字）` : ""}\n${section.content}`,
+      ),
     ];
+    if (
+      options?.toolDefsChars !== undefined ||
+      options?.sharedPrefixChars !== undefined
+    ) {
+      const metrics: string[] = [];
+      if (options.toolDefsChars !== undefined) {
+        metrics.push(`工具定义总字符数：${options.toolDefsChars}`);
+      }
+      if (options.sharedPrefixChars !== undefined) {
+        metrics.push(`跨 Bot 共享前缀：${options.sharedPrefixChars}`);
+      }
+      if (options.sha256) {
+        metrics.push(`SHA-256：${options.sha256.slice(0, 16)}`);
+      }
+      previewBlocks.push(`## 提示词与工具体量观测\n${metrics.join(" · ")}`);
+    }
     const snapshot: PromptAssemblySnapshot = {
       recordedAt: new Date(nowFn()).toISOString(),
       revision: options?.revision ?? 0,
-      basePrompt,
+      basePrompt: resolvedBasePrompt,
       sections,
       assembledPreview: previewBlocks.join("\n\n"),
+      ...(options?.toolDefsChars !== undefined
+        ? { toolDefsChars: options.toolDefsChars }
+        : {}),
+      ...(options?.sharedPrefixChars !== undefined
+        ? { sharedPrefixChars: options.sharedPrefixChars }
+        : {}),
+      ...(options?.sha256 ? { sha256: options.sha256 } : {}),
     };
     assemblies.set(role, snapshot);
     return structuredClone(snapshot);
@@ -743,8 +918,16 @@ export function createPromptWorkbenchStore(
     >();
     for (const role of PROMPT_ROLES) {
       const found = stored.find((item) => item.role === role);
+      const migratedFound =
+        found && role === "parent"
+          ? await archiveStaleParentOverrideIfNeeded(
+              found,
+              PROMPT_ROLE_DESCRIPTORS.parent.defaultPrompt,
+              promptDigest(PROMPT_ROLE_DESCRIPTORS.parent.defaultPrompt),
+            )
+          : found;
       const fallback = defaultStateFor(role);
-      const state = found ?? fallback;
+      const state = migratedFound ?? fallback;
       frozen.set(role, {
         content: state.currentContent,
         revision: state.currentRevision,
@@ -775,11 +958,16 @@ export function createPromptWorkbenchStore(
         if (!entry) return false;
         return entry.content !== entry.originalContent;
       },
-      recordAssembly(role, sections, basePrompt) {
+      recordAssembly(role, sections, basePromptOrOptions) {
         const entry = frozen.get(role);
+        const options =
+          typeof basePromptOrOptions === "string"
+            ? { basePrompt: basePromptOrOptions }
+            : (basePromptOrOptions ?? {});
         return recordAssembly(role, sections, {
-          basePrompt: basePrompt ?? entry?.content,
-          revision: entry?.revision ?? 0,
+          ...options,
+          basePrompt: options.basePrompt ?? entry?.content,
+          revision: options.revision ?? entry?.revision ?? 0,
         });
       },
       recordTools(role, tools) {
@@ -801,58 +989,149 @@ export function createPromptWorkbenchStore(
 }
 
 /**
- * 将管理员在提示词工作台对 `parent` 角色所做的覆写与内置组装提示词安全合并，并记录脱敏观测快照：
- * 1. 覆写 `parent` 时始终将角色覆盖作为前置指导块与 `baseAssembledPrompt` 拼接，严禁销毁
- *    `baseAssembledPrompt` 中携带的防注入（UNTRUSTED_GUIDANCE）、Bot 人设与工具规范；
- * 2. 写入 `recordAssembly` 的 `basePrompt` 严格仅取静态角色文本 `turnPrompt.resolve("parent")`，
- *    绝不把包含用户私人常驻指令与 Bot 人设的 `baseAssembledPrompt` 原文暴露给后台观测。
+ * 将 `PromptCompiler` 编译结果与 `PromptWorkbench` 的 `parent` 覆写槽位打通，
+ * 并向工作台回写真实分段观测（含 `toolDefsChars` / `sharedPrefixChars` / `sha256`）与工具清单。
  */
-export function composeParentPromptWithWorkbench(input: {
+export function compileParentPromptWithWorkbench(input: {
   turnPrompt: PromptTurnSnapshot;
-  baseAssembledPrompt: string;
-  systemMessagesText: readonly string[];
-  inboxText: readonly string[];
-  tools: readonly { name: string; ref: string }[];
-  dynamicToolNames: ReadonlySet<string>;
+  spec: Omit<TurnPromptSpec, "workbenchParentOverride">;
+  tools?: readonly (TurnPromptToolSpec & { ref?: string })[];
+  dynamicToolNames?: ReadonlySet<string>;
+}): CompiledTurnPrompt {
+  const parentOverride = input.turnPrompt.isModified("parent")
+    ? input.turnPrompt.resolve("parent")
+    : null;
+  const compiled = compileTurnPrompt({
+    ...input.spec,
+    ...(input.tools && !input.spec.tools ? { tools: input.tools } : {}),
+    workbenchParentOverride: parentOverride,
+  });
+
+  const activeCoreContent =
+    compiled.sections.find((s) => s.id === "core_expression")?.content ??
+    input.turnPrompt.resolve("parent");
+
+  input.turnPrompt.recordAssembly(
+    "parent",
+    compiled.sections.map((section) => ({
+      name: section.id,
+      label: section.label,
+      kind: section.kind,
+      content: section.content,
+      origin: section.origin,
+      chars: section.chars,
+    })),
+    {
+      basePrompt: activeCoreContent,
+      toolDefsChars: compiled.toolDefsChars,
+      sharedPrefixChars: compiled.sharedPrefixChars,
+      sha256: compiled.sha256,
+    },
+  );
+
+  const observedTools = input.tools ?? input.spec.tools ?? [];
+  input.turnPrompt.recordTools(
+    "parent",
+    observedTools.map((tool) => ({
+      name: tool.name,
+      ref: tool.ref,
+      source: tool.source,
+      placement:
+        input.dynamicToolNames?.has(tool.name) || tool.ref?.startsWith("host/")
+          ? "dynamic"
+          : "static",
+      enabled: true,
+    })),
+  );
+
+  return compiled;
+}
+
+/**
+ * 为尚未切换至 `compileTurnPrompt` 的调用路径提供真槽位替换兼容适配器：
+ * - 若组装文本中包含默认核心表达（`WORK_STYLE_GUIDANCE`），直接原地替换为管理员覆写的 `parent` 文本，绝不再前置拼接；
+ * - 始终保证 `UNTRUSTED_GUIDANCE` 位于最终提示词之中不被管理员覆写破坏；
+ * - 同步向工作台回写分段与工具定义字符观测。
+ */
+export function applyWorkbenchParentSlot(input: {
+  turnPrompt: PromptTurnSnapshot;
+  assembledPrompt: string;
+  systemMessagesText?: readonly string[];
+  inboxText?: readonly string[];
+  tools: readonly (TurnPromptToolSpec & { name: string; ref?: string })[];
+  dynamicToolNames?: ReadonlySet<string>;
 }): string {
+  const isModified = input.turnPrompt.isModified("parent");
   const rolePrompt = input.turnPrompt.resolve("parent");
-  const effectiveBasePrompt = input.turnPrompt.isModified("parent")
-    ? [rolePrompt, input.baseAssembledPrompt].join("\n\n")
-    : input.baseAssembledPrompt;
+
+  let effectivePrompt = input.assembledPrompt;
+  if (isModified) {
+    if (effectivePrompt.includes(WORK_STYLE_GUIDANCE)) {
+      effectivePrompt = effectivePrompt.replace(WORK_STYLE_GUIDANCE, () => rolePrompt);
+    } else {
+      effectivePrompt = [
+        ...(effectivePrompt.includes(UNTRUSTED_GUIDANCE)
+          ? []
+          : [UNTRUSTED_GUIDANCE]),
+        rolePrompt,
+        effectivePrompt,
+      ]
+        .filter(Boolean)
+        .join("\n\n");
+    }
+  }
+  if (!effectivePrompt.includes(UNTRUSTED_GUIDANCE)) {
+    effectivePrompt = [UNTRUSTED_GUIDANCE, effectivePrompt].filter(Boolean).join("\n\n");
+  }
+
+  const toolDefsChars = computeToolDefinitionsChars(input.tools);
+  const dynamicMessagesCount =
+    (input.systemMessagesText?.length ?? 0) + (input.inboxText?.length ?? 0);
 
   input.turnPrompt.recordAssembly(
     "parent",
     [
       {
+        name: "platform_safety",
+        label: "平台安全与出处护栏",
+        kind: "static",
+        origin: "platform",
+        content: UNTRUSTED_GUIDANCE,
+      },
+      {
+        name: "core_expression",
+        label: "核心表达层（Workbench parent）",
+        kind: "static",
+        origin: isModified ? "workbench" : "platform",
+        content: rolePrompt,
+      },
+      {
         name: "agent-profile",
         label: "Bot 资料与人设",
         kind: "dynamic",
+        origin: "persona",
+        chars: effectivePrompt.length,
       },
-      {
-        name: "standing-instructions",
-        label: "用户常驻指令",
-        kind: "dynamic",
-      },
-      ...(input.systemMessagesText.length > 0
+      ...(dynamicMessagesCount > 0
         ? [
             {
               name: "system-context",
-              label: "会话系统上下文",
+              label: "会话动态系统上下文",
               kind: "dynamic" as const,
-            },
-          ]
-        : []),
-      ...(input.inboxText.length > 0
-        ? [
-            {
-              name: "inbox-skills",
-              label: "中途补充指令",
-              kind: "dynamic" as const,
+              origin: "dynamic",
+              chars: [
+                ...(input.systemMessagesText ?? []),
+                ...(input.inboxText ?? []),
+              ].reduce((acc, s) => acc + s.length, 0),
             },
           ]
         : []),
     ],
-    rolePrompt,
+    {
+      basePrompt: rolePrompt,
+      toolDefsChars,
+      sha256: promptDigest(effectivePrompt),
+    },
   );
 
   input.turnPrompt.recordTools(
@@ -860,13 +1139,14 @@ export function composeParentPromptWithWorkbench(input: {
     input.tools.map((tool) => ({
       name: tool.name,
       ref: tool.ref,
+      source: tool.source,
       placement:
-        input.dynamicToolNames.has(tool.name) || tool.ref.startsWith("host/")
+        input.dynamicToolNames?.has(tool.name) || tool.ref?.startsWith("host/")
           ? "dynamic"
           : "static",
       enabled: true,
     })),
   );
 
-  return effectiveBasePrompt;
+  return effectivePrompt;
 }

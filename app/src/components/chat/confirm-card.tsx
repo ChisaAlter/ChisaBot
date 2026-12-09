@@ -171,7 +171,7 @@ export function ConfirmCardView({
   const resolvedReplyId = replyToMessageId ?? model.replyToMessageId;
 
   const statusIcon = pending ? (
-    <Icon className="size-[17px]" />
+    <Icon className="size-[18px]" />
   ) : model.status === "approved" ? (
     <IconCheck className="size-4" stroke={2.4} />
   ) : model.status === "expired" ? (

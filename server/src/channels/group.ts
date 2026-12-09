@@ -24,7 +24,13 @@ import { and, asc, desc, eq, isNull, min, sql } from "drizzle-orm";
 import { Hono, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
+import { type GroupTriggerMode, resolveTurnContext } from "../../../shared/turn-context";
 import type { HandoffCaps } from "../agents/handoff";
+import {
+  canFlushStreamingPrefix,
+  defaultTurnRetryClaimLedger,
+  evaluateReplyGate,
+} from "../agents/reply-gate";
 import type { ApprovalContinuation } from "../approvals/types";
 import {
   type AuditInitiator,
@@ -74,6 +80,12 @@ export type GroupTurn = {
   rootMessageId?: string;
   pairCounts?: Record<string, number>;
   goal?: string;
+  /** 群聊三态触发判定：summoned | policy_allowed | skip。 */
+  triggerMode?: GroupTriggerMode;
+  /** 入站消息来源 ID，用于 Bot 自身消息按来源去重。 */
+  sourceMessageId?: string;
+  /** 若入站消息由某个 Bot 产生，记录其 agentId 以防自身回声唤醒。 */
+  senderAgentId?: string;
 };
 export const turnSchema = z.object({
   ownerUserId: z.string().min(1),
@@ -88,7 +100,25 @@ export const turnSchema = z.object({
     .record(z.string().min(1), z.number().int().nonnegative())
     .optional(),
   goal: z.string().min(1).max(16000).optional(),
+  triggerMode: z.enum(["summoned", "policy_allowed", "skip"]).optional(),
+  sourceMessageId: z.string().min(1).optional(),
+  senderAgentId: z.string().min(1).optional(),
 });
+
+/** 群聊入站三态归一：点名（@ / 指定芯片）为 summoned，策略放行为 policy_allowed，其余为 skip。 */
+export function resolveGroupTriggerMode(input: {
+  isExplicitTarget?: boolean;
+  isMentioned?: boolean;
+  policyAllowed?: boolean;
+}): GroupTriggerMode {
+  if (input.isExplicitTarget || input.isMentioned) {
+    return "summoned";
+  }
+  if (input.policyAllowed !== false) {
+    return "policy_allowed";
+  }
+  return "skip";
+}
 
 export type GroupRelayRefusalReason =
   | "depth_cap"
@@ -980,10 +1010,23 @@ export function createGroupConversations(deps: {
     ownerUserId: string,
     agentId: string,
   ) => () => { botId: string; serverId: string; message: string }[];
+  /** 默认为 false：Bot 回复正文中的 `@Name` 仅作纯文本展示，不连环唤醒其他 Bot。 */
+  allowBotMentionRelay?: boolean;
+  /** 默认策略是否允许未点名群聊插话（未指定时默认 true 保持原有网页群聊体验，传入 false 则未点名直接 skip）。 */
+  defaultPolicyAllowed?: boolean;
 }) {
   const now = deps.now ?? (() => Date.now());
   const lastRelayedAt = new Map<string, number>();
   const rootPairCounts = new Map<string, Record<string, number>>();
+  const emittedBotReplyIds = new Set<string>();
+  const processedSourceKeys = new Set<string>();
+  const rememberBounded = (set: Set<string>, value: string, limit = 2000) => {
+    if (set.size >= limit) {
+      const oldest = set.values().next().value;
+      if (oldest !== undefined) set.delete(oldest);
+    }
+    set.add(value);
+  };
 
   const recordRelayTimestamp = (
     channelId: string,
@@ -1097,6 +1140,10 @@ export function createGroupConversations(deps: {
     bots: readonly GroupBot[],
     runId: string,
   ) {
+    // 群聊中 Bot 回复正文里的 @Name 默认仅作纯文本展示，避免连环唤醒形成对话风暴。
+    if (deps.allowBotMentionRelay !== true) {
+      return;
+    }
     const depth = turn.depth ?? 0;
     const rootMessageId =
       turn.rootMessageId ?? extractRootMessageId(turn.messageId);
@@ -1244,13 +1291,51 @@ export function createGroupConversations(deps: {
 
   async function runBot(turn: GroupTurn, agentId: string) {
     const id = `${turn.messageId}:${agentId}`;
+    const sourceKey = turn.sourceMessageId ?? turn.messageId;
+    const dedupKey = `${turn.channelId}\0${agentId}\0${sourceKey}`;
+    if (
+      turn.senderAgentId === agentId ||
+      emittedBotReplyIds.has(sourceKey) ||
+      processedSourceKeys.has(dedupKey)
+    ) {
+      return;
+    }
     const bots = await orderedRoster(turn.ownerUserId, turn.channelId);
     const bot = bots?.find((candidate) => candidate.id === agentId);
+    const mentionedInTurn = bots
+      ? mentionedPeers(turn.text, bots, turn.fromAgentId ?? "")
+      : [];
+    const triggerMode: GroupTriggerMode =
+      turn.triggerMode ??
+      resolveGroupTriggerMode({
+        isExplicitTarget:
+          Boolean(turn.fromAgentId) ||
+          (turn.agentIds.length === 1 && mentionedInTurn.length === 0),
+        isMentioned: mentionedInTurn.some((peer) => peer.id === agentId),
+        policyAllowed: deps.defaultPolicyAllowed ?? true,
+      });
+    if (triggerMode === "skip") {
+      return;
+    }
+    const existingMessages = await deps.store.list(turn.channelId);
+    if (
+      existingMessages.some(
+        (msg) =>
+          msg.agentId &&
+          (msg.id === sourceKey || msg.details.sourceMessageId === sourceKey),
+      )
+    ) {
+      rememberBounded(processedSourceKeys, dedupKey);
+      return;
+    }
     const threadId = bot
       ? await deps.store.thread(turn.ownerUserId, turn.channelId, agentId)
       : null;
     const started = await deps.store.start(turn, agentId, threadId);
-    if (started === "done") return;
+    if (started === "done") {
+      rememberBounded(processedSourceKeys, dedupKey);
+      return;
+    }
     if (started === "unknown") {
       await deps.store.finish(
         id,
@@ -1309,6 +1394,15 @@ export function createGroupConversations(deps: {
     let relayStarted = false;
     let lastWrite = 0;
     const every = deps.progressEveryMs ?? 400;
+    const groupTurnContext = resolveTurnContext({
+      audience: "group",
+      surface: "web",
+      trigger: "message",
+      conversationId: threadId,
+      threadId,
+      isGroupChat: true,
+      groupTriggerMode: triggerMode,
+    });
     const flush = () => {
       if (writing || latest === null || Date.now() - lastWrite < every) return;
       const text = latest;
@@ -1325,6 +1419,7 @@ export function createGroupConversations(deps: {
       const result = await deps.runTurn({
         ...(turn.depth ? { depth: turn.depth } : {}),
         onText: (text) => {
+          if (!canFlushStreamingPrefix(text, groupTurnContext, false)) return;
           latest = text;
           flush();
         },
@@ -1339,8 +1434,9 @@ export function createGroupConversations(deps: {
           instruction,
           // Another person's reply in progress has not been through its owner's share check, so this
           // Bot is not handed it, as that person's teammates do not see it either.
-          (await deps.store.list(turn.channelId)).filter(
+          existingMessages.filter(
             (message) =>
+              message.details.silent !== true &&
               !(
                 deps.privateShare &&
                 message.agentId &&
@@ -1355,9 +1451,44 @@ export function createGroupConversations(deps: {
           ? { kind: "handoff", id: turn.fromAgentId }
           : PERSON_INITIATOR,
         // 群聊回合必须带标记：PersonalMemoryMiddleware 据此隔离 private/bot_private 记忆。
-        forwardedProps: { isGroupChat: true },
+        forwardedProps: {
+          isGroupChat: true,
+          chisabotGroup: {
+            channelId: turn.channelId,
+            triggerMode,
+          },
+        },
       });
       await writing;
+      const runSilent = (result as { silent?: boolean }).silent === true;
+      const gateDecision = runSilent
+        ? ({ kind: "silent", reason: "group_pass" } as const)
+        : evaluateReplyGate(
+            {
+              turnId: runId,
+              context: groupTurnContext,
+              candidateText: result.replyText,
+              userText: turn.text,
+              executedToolCount: 0,
+              hasToolsAvailable: false,
+            },
+            defaultTurnRetryClaimLedger,
+          );
+      if (gateDecision.kind === "failed") {
+        rememberBounded(processedSourceKeys, dedupKey);
+        await deps.store.finish(id, gateDecision.reason, "failed");
+        return;
+      }
+      if (gateDecision.kind === "silent") {
+        rememberBounded(processedSourceKeys, dedupKey);
+        await deps.store.finish(id, "", "completed", {
+          silent: true,
+          reason: gateDecision.reason,
+        });
+        return;
+      }
+      const replyText =
+        gateDecision.kind === "publish" ? gateDecision.text : result.replyText;
       const gate = await shareGate({
         ownerUserId: turn.ownerUserId,
         channelId: turn.channelId,
@@ -1365,7 +1496,7 @@ export function createGroupConversations(deps: {
         threadId,
         rowId: id,
         runId,
-        text: result.replyText,
+        text: replyText,
       });
       if (gate.status === "pending") {
         await deps.store.finish(id, "", "waiting", {
@@ -1378,14 +1509,18 @@ export function createGroupConversations(deps: {
         await deps.store.finish(id, gate.message, "failed");
         return;
       }
-      await deps.store.finish(id, result.replyText, "completed");
+      rememberBounded(emittedBotReplyIds, id);
+      rememberBounded(processedSourceKeys, dedupKey);
+      await deps.store.finish(id, replyText, "completed", {
+        sourceMessageId: sourceKey,
+      });
       saved = true;
-      savedReply = result.replyText;
-      await deps.activity?.(turn, agentId, result.replyText, `group:${id}`);
+      savedReply = replyText;
+      await deps.activity?.(turn, agentId, replyText, `group:${id}`);
       consentsPosted = true;
       await postConsents(turn, agentId, threadId, id, consents);
       relayStarted = true;
-      await relay(turn, bot, id, result.replyText, bots, runId);
+      await relay(turn, bot, id, replyText, bots, runId);
     } catch (error) {
       // The reply is already saved: a fault handing it on is not this Bot's answer failing, and
       // writing it over the row would replace a good reply with an error that no retry repairs.
@@ -1669,7 +1804,9 @@ export function createGroupConversations(deps: {
           // The first member made the group, and is the one who may take others out of it.
           creator: index === 0,
         })),
-        messages: messages.map(({ details, ...message }) => ({
+        messages: messages
+          .filter((message) => message.details.silent !== true)
+          .map(({ details, ...message }) => ({
           ...message,
           // A reply in progress has not been through the owner's share check yet (that runs once the
           // turn ends), so only the person whose Bot it is reads it as it arrives.
@@ -1702,8 +1839,21 @@ export function createGroupConversations(deps: {
           id: z.string().min(1).max(160),
           text: z.string().trim().min(1).max(16000),
           agentId: z.string().min(1).nullable().optional(),
+          policyAllowed: z.boolean().optional(),
+          sourceMessageId: z.string().min(1).max(200).optional(),
+          senderAgentId: z.string().min(1).max(120).optional(),
         })
         .parse(input);
+      const sourceId = body.sourceMessageId ?? body.id;
+      if (
+        emittedBotReplyIds.has(sourceId) ||
+        (body.senderAgentId &&
+          processedSourceKeys.has(
+            `${channel}\0${body.senderAgentId}\0${sourceId}`,
+          ))
+      ) {
+        return { id: body.id, queued: false, deduplicated: true };
+      }
       const bots = await roster(owner, channel);
       if (!bots.length)
         throw new GroupRefusedError(
@@ -1711,25 +1861,55 @@ export function createGroupConversations(deps: {
         );
       if (body.agentId && !bots.some((bot) => bot.id === body.agentId))
         throw new GroupRefusedError("That Bot is not in this conversation.");
+      const existingTranscript = await deps.store.list(channel);
+      if (
+        existingTranscript.some(
+          (msg) =>
+            Boolean(msg.agentId) &&
+            (msg.id === sourceId || msg.details.sourceMessageId === sourceId),
+        )
+      ) {
+        return { id: body.id, queued: false, deduplicated: true };
+      }
       // A chip addresses one Bot; `@Name`s in the text address those Bots in the order written;
-      // otherwise every Bot answers, in the group's order.
-      const named = mentionedPeers(body.text, bots, "");
+      // otherwise when policyAllowed is true every non-sender Bot answers, else skip cleanly.
+      const named = mentionedPeers(body.text, bots, body.senderAgentId ?? "");
+      const candidateBots = body.agentId
+        ? bots.filter((bot) => bot.id === body.agentId)
+        : named.length > 0
+          ? named
+          : bots.filter((bot) => bot.id !== body.senderAgentId);
+      const triggerMode = resolveGroupTriggerMode({
+        isExplicitTarget: Boolean(body.agentId),
+        isMentioned: named.length > 0,
+        policyAllowed: body.policyAllowed ?? deps.defaultPolicyAllowed ?? true,
+      });
+      if (triggerMode === "skip" || candidateBots.length === 0) {
+        return {
+          id: body.id,
+          queued: false,
+          triggerMode: "skip" as const,
+        };
+      }
       const parsedGoal = parseGroupGoal(body.text);
       const turn: GroupTurn = {
         ownerUserId: owner,
         channelId: channel,
         messageId: body.id,
         text: body.text,
-        agentIds: body.agentId
-          ? [body.agentId]
-          : (named.length ? named : bots).map((bot) => bot.id),
+        agentIds: candidateBots.map((bot) => bot.id),
         rootMessageId: body.id,
         pairCounts: {},
+        triggerMode,
+        ...(body.sourceMessageId
+          ? { sourceMessageId: body.sourceMessageId }
+          : {}),
+        ...(body.senderAgentId ? { senderAgentId: body.senderAgentId } : {}),
         ...(parsedGoal.goal ? { goal: parsedGoal.goal } : {}),
       };
       await deps.store.submit(turn);
       await deps.activity?.(turn, null, turn.text, `group:${turn.messageId}`);
-      return { id: turn.messageId, queued: true };
+      return { id: turn.messageId, queued: true, triggerMode };
     },
     /** Claim and run one queued turn. Returns whether there was one, so a caller can drain. */
     async sweep(): Promise<boolean> {

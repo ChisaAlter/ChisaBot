@@ -42,6 +42,7 @@ import {
   LooseConfirmCards,
   ToolCallConfirmCards,
 } from "@/components/chat/confirm-card";
+import { LiveStatusBubble } from "@/components/chat/live-status-bubble";
 import { LocalAgentResultRow } from "@/components/chat/local-agent-card";
 import {
   EditAction,
@@ -184,11 +185,9 @@ import { useKeptVisibility } from "@/lib/kept-visible";
 import { markdownComponents } from "@/lib/markdown";
 import { forgetMemoryNote } from "@/lib/memory-notes";
 import {
-  DURATION_MS,
   EASE_OUT,
   ENTRANCE_SECONDS,
   smoothScrollIntoView,
-  usePresenceMount,
   useRetainedValue,
   useSharedReducedMotion,
 } from "@/lib/motion";
@@ -620,15 +619,18 @@ function RestoringTranscript() {
  * It borrows the shimmer a running tool line uses, so "working on it" reads the same whether the
  * work is a tool call or a model that has not spoken yet.
  */
-function Thinking({ since, label }: { since: number; label: string }) {
-  // 回复显示①：不再是带三个跳点的「思考中」气泡，而是和干活卡同一个状态胶囊（转圈 + 动作 + 已用秒数）。
-  // 读屏读到的「思考中」在对话末尾那个一直挂着的 role=status 里（transcript-live-status），胶囊自己不带。
+function Thinking({ label }: { since?: number; label: string }) {
+  // 助手等待首字/执行步骤态：统一使用贴字宽原地动态状态气泡（三个跳动圆点严格位于文案右侧，最短驻留 800ms）。
   return (
-    <StatusCapsule label={label} since={since} testId="transcript-thinking" />
+    <LiveStatusBubble
+      active={true}
+      label={label}
+      testId="transcript-thinking"
+    />
   );
 }
 
-/** 底部状态槽：仅在活跃、等待确认、暂停或尾停（以及退场 150ms 过渡期）挂载占位；空闲态返回 null，零高度消除 136px 死空洞。 */
+/** 底部状态槽：仅在活跃、等待确认、暂停或尾停时挂载占位；空闲态返回 null，零高度消除 136px 死空洞。 */
 function TranscriptStatusSlot({
   tailStop,
   stopped,
@@ -638,12 +640,14 @@ function TranscriptStatusSlot({
   awaitingPerson,
   live,
   waitingOnFirstToken,
+  liveStatusActive,
+  liveStatusLabel,
+  liveStatusStepCount,
+  hasVisibleLiveAssistantText,
   liveSince,
   connectionLabel,
   pausedAfterText,
   chatThreadId,
-  liveWorkInTurn,
-  toolNarratesWait,
 }: {
   tailStop?: string | undefined;
   stopped?: string | undefined;
@@ -653,40 +657,33 @@ function TranscriptStatusSlot({
   awaitingPerson: boolean;
   live: boolean;
   waitingOnFirstToken: boolean;
+  liveStatusActive: boolean;
+  liveStatusLabel: string;
+  liveStatusStepCount?: number | undefined;
+  hasVisibleLiveAssistantText: boolean;
   liveSince: number;
   connectionLabel?: string | undefined;
   pausedAfterText: { id: string; text: string } | null;
   chatThreadId: string | null;
-  liveWorkInTurn: boolean;
-  toolNarratesWait: boolean;
 }) {
-  const ghostSnapshot = waitingOnFirstToken
-    ? { label: connectionLabel ?? "思考中", since: liveSince }
-    : null;
-  const lastSnapshot = useRef(ghostSnapshot);
-  if (waitingOnFirstToken) {
-    lastSnapshot.current = ghostSnapshot;
+  const [bubbleDwelling, setBubbleDwelling] = useState(liveStatusActive);
+  if (liveStatusActive && !bubbleDwelling) {
+    setBubbleDwelling(true);
   }
-  const ghostAllowed =
+  const handoffImmediate = hasVisibleLiveAssistantText || Boolean(tailStop);
+  const showThinkingFallback =
     !tailStop &&
     !(awaitingPerson && !live) &&
-    !liveWorkInTurn &&
-    !toolNarratesWait;
-  const { mounted: ghostMounted } = usePresenceMount(
-    ghostAllowed && waitingOnFirstToken,
-    DURATION_MS.exit,
-  );
-  const showGhost =
-    ghostAllowed &&
-    !waitingOnFirstToken &&
-    ghostMounted &&
-    lastSnapshot.current !== null;
+    !liveStatusActive &&
+    !bubbleDwelling &&
+    waitingOnFirstToken;
   const hasVisibleSlot =
     Boolean(tailStop) ||
     (awaitingPerson && !live) ||
+    liveStatusActive ||
+    bubbleDwelling ||
     waitingOnFirstToken ||
-    pausedAfterText !== null ||
-    showGhost;
+    pausedAfterText !== null;
   if (!hasVisibleSlot) return null;
   return (
     <div className="chat-status-slot">
@@ -703,9 +700,9 @@ function TranscriptStatusSlot({
           testId="transcript-awaiting-approval"
           variant="waiting"
         />
-      ) : waitingOnFirstToken ? (
-        <Thinking since={liveSince} label={connectionLabel ?? "思考中"} />
-      ) : pausedAfterText !== null ? (
+      ) : showThinkingFallback ? (
+        <Thinking label={connectionLabel ?? "正在看你的问题"} />
+      ) : pausedAfterText !== null && !liveStatusActive ? (
         <PausedCapsule
           since={liveSince}
           watch={pausedAfterText.text}
@@ -714,11 +711,14 @@ function TranscriptStatusSlot({
           label={connectionLabel}
         />
       ) : null}
-      {showGhost && lastSnapshot.current ? (
-        <StatusCapsule
-          label={lastSnapshot.current.label}
-          leaving
-          since={lastSnapshot.current.since}
+      {!tailStop && !(awaitingPerson && !live) && (liveStatusActive || bubbleDwelling) ? (
+        <LiveStatusBubble
+          active={liveStatusActive}
+          handoffImmediate={handoffImmediate}
+          label={liveStatusLabel}
+          onExited={() => setBubbleDwelling(false)}
+          stepCount={liveStatusStepCount}
+          testId="transcript-thinking"
         />
       ) : null}
     </div>
@@ -3785,6 +3785,37 @@ function ChatTranscriptImpl({
   const connectionLabel = reconnecting ? "正在恢复连接" : undefined;
   const workStatusLabel =
     connectionLabel ?? (streamingAfterWork ? "正在整理回复" : undefined);
+  const liveWorkOverview = liveWork ? summarizeWork(liveWork.calls) : null;
+  const lastUserIndex = items.findLastIndex(
+    (item) =>
+      (item.kind === "text" && isPersonSentMessage(item.role, item.text)) ||
+      item.kind === "attachments",
+  );
+  const hasVisibleLiveAssistantText =
+    live &&
+    items.some(
+      (item, idx) =>
+        idx > lastUserIndex &&
+        item.kind === "text" &&
+        item.role === "assistant" &&
+        !rowHidden(item.id) &&
+        item.text.trim().length > 0,
+    );
+  const liveStatusActive =
+    live &&
+    !tailStop &&
+    !(awaitingPerson && !live) &&
+    !hasVisibleLiveAssistantText &&
+    !toolNarratesWait &&
+    (waitingOnFirstToken || liveWorkInTurn);
+  const liveStatusLabel =
+    connectionLabel ??
+    (liveWorkOverview?.current ||
+      (liveWork?.reasoning ? "正在整理思路" : "正在看你的问题"));
+  const liveStatusStepCount =
+    liveWorkOverview && liveWorkOverview.count > 0
+      ? liveWorkOverview.count
+      : undefined;
   const liveStatus =
     awaitingPerson && !live
       ? "等待你确认"
@@ -3793,12 +3824,12 @@ function ChatTranscriptImpl({
         : (workStatusLabel ??
           (liveWork
             ? liveWork.calls.some((call) => isWorkCall(call.name) && !call.done)
-              ? (summarizeWork(liveWork.calls)?.current ?? "")
+              ? (liveWorkOverview?.current ?? "")
               : liveWork.reasoning
                 ? "正在思考"
-                : (summarizeWork(liveWork.calls)?.current ?? "")
+                : (liveWorkOverview?.current ?? "")
             : waitingOnFirstToken
-              ? "思考中"
+              ? "正在看你的问题"
               : ""));
   // 机器人说了一句、还在想下一步（且无本轮过程槽或工具行在运行）：停顿 900ms 且流式无增量才出胶囊。
   const pausedAfterText =
@@ -4312,16 +4343,18 @@ function ChatTranscriptImpl({
                   awaitingPerson={awaitingPerson}
                   chatThreadId={chatThreadId}
                   connectionLabel={connectionLabel}
+                  hasVisibleLiveAssistantText={hasVisibleLiveAssistantText}
                   live={live}
                   liveSince={liveSince}
-                  liveWorkInTurn={liveWorkInTurn}
+                  liveStatusActive={liveStatusActive}
+                  liveStatusLabel={liveStatusLabel}
+                  liveStatusStepCount={liveStatusStepCount}
                   onRetry={onRetry}
                   onRetryUnanswered={onRetryUnanswered}
                   onWithdraw={onWithdraw}
                   pausedAfterText={pausedAfterText}
                   stopped={stopped}
                   tailStop={tailStop}
-                  toolNarratesWait={toolNarratesWait}
                   waitingOnFirstToken={waitingOnFirstToken}
                 />
                 <LooseConfirmCards
@@ -4441,6 +4474,15 @@ function ChatTranscriptImpl({
     const work = compact.work.get(id);
     if (!work || work.quiet) return null;
     if (showToolActivity && !work.reasoning) return null;
+    // 在首段可见正文尚未流式到达前，LiveStatusBubble 已原地承接当前动作播报，避免过程行与状态气泡双倍重复。
+    if (
+      work.live &&
+      !hasVisibleLiveAssistantText &&
+      !showToolActivity &&
+      !work.reasoning?.trim()
+    ) {
+      return null;
+    }
     return (
       <WorkRow
         calls={showToolActivity ? [] : work.calls}

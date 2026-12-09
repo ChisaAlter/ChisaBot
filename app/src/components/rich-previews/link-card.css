@@ -38,11 +38,21 @@
   padding: var(--lc-inset);
   overflow: hidden;
   border-radius: var(--lc-radius);
+  border: 1px solid var(--card-border, var(--line));
   background: var(--glass-bg-solid);
-  box-shadow: var(--glass-highlight), var(--shadow-2);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.56),
+    0 8px 22px -6px rgba(15, 23, 42, 0.1),
+    0 2px 6px rgba(15, 23, 42, 0.04);
   color: var(--text);
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
+}
+html.dark .lc-card {
+  border-color: rgba(255, 255, 255, 0.1);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 10px 26px -6px rgba(0, 0, 0, 0.38);
 }
 .lc-card[data-surface="control"] {
   --lc-radius: 16px;

@@ -722,7 +722,7 @@ export function deviceGuidance(
       .filter(([, policy]) => policy !== "off")
       .map(
         ([cap, policy]) =>
-          `${CAPABILITY_INFO[cap as keyof typeof CAPABILITY_INFO]?.label ?? cap}${policy === "ask" ? "（每次需用户批准）" : ""}`,
+          `${CAPABILITY_INFO[cap as keyof typeof CAPABILITY_INFO]?.label ?? cap}${policy === "ask" ? "(需批)" : ""}`,
       );
     const full = fullAccessActive(
       {
@@ -733,31 +733,27 @@ export function deviceGuidance(
       now,
     );
     if (full && isOnline(device.id))
-      return `- 「${device.name}」 (${device.osVersion || platformName(device.platform)}, deviceId ${device.id}): ONLINE now, 完全访问 FULL ACCESS is ON (the person turned it on${device.fullAccessUntil?.startsWith("9999") ? ", no expiry" : ` until ${device.fullAccessUntil}`}): every device_* tool runs without approval, any path on the whole computer, long/background commands without the 10-minute cap, elevated: true allowed. Everything is still logged and the person can hit 紧急停止 at any time.`;
+      return `- 「${device.name}」(${device.osVersion || platformName(device.platform)}, id:${device.id})：在线·完全访问已开（${device.fullAccessUntil?.startsWith("9999") ? "长期" : `至 ${device.fullAccessUntil}`}），全盘免审批且支持长命令与 elevated，仍全程审计并可随时紧急停止。`;
     const state = isOnline(device.id)
       ? device.paused
-        ? "online but on emergency stop (紧急停止): every remote action is refused until the person lifts it"
-        : "ONLINE now"
-      : `offline (last connected ${agoText(device.lastSeenAt, now)})`;
-    return `- 「${device.name}」 (${device.osVersion || platformName(device.platform)}, deviceId ${device.id}): ${state}; enabled capabilities: ${enabled.length ? enabled.join("、") : "none yet (只能读系统信息)"}.`;
+        ? "在线但已紧急停止（操作已暂停）"
+        : "在线"
+      : `离线（上次 ${agoText(device.lastSeenAt, now)}）`;
+    return `- 「${device.name}」(${device.osVersion || platformName(device.platform)}, id:${device.id})：${state}；已开：${enabled.length ? enabled.join("、") : "仅系统信息"}。`;
   };
   const online = pcDevices.filter((device) => isOnline(device.id));
   const lines = [
-    "The person's own computers. Besides your own cloud browser (the computer_* tools), the person has linked these computers of theirs to their account through the ChisaBot desktop app. They are shared by all of the person's Bots, including you:",
+    "用户已通过 ChisaBot 客户端关联下列个人电脑（与你的云端工作区/浏览器 computer_* 不同，由名下 Bot 共用）：",
     ...pcDevices.map(describe),
   ];
   if (online.length) {
     lines.push(
-      "When the person asks whether you can see, reach or use their computer, the answer is yes for the online one(s): say so plainly and use the device_* tools (device_* acts on THEIR computer; computer_* acts on your cloud browser / workspace). Listing allowed folders or files on their PC MUST use device_list_files — never computer_list_files (that is your cloud workspace, often a projects/ folder, and it does not show a confirm card or device audit). Never claim you only have an isolated browser.",
-      "Capabilities marked 每次需用户批准 (the default for a newly linked computer) work right away: just call the device_* tool; ChisaBot shows the person an approval prompt on that computer and on the web/phone, and the call returns once they approve (or is refused if they deny or nobody answers within 2 minutes). Say in one short line that they will see a prompt to approve; do not ask for permission in chat first. File tools work inside the computer's 允许的文件夹 (listed by device_list as allowedRoots). For an absolute path outside them (e.g. C:\\AI) just call the file tool with that path: the approval prompt tells the person the folder will be added to 允许的文件夹, and once they approve it is added and the call runs. Do not tell them to add the folder by hand first.",
-      "A capability that is off was switched off by the person (命令行、读取文件、写入文件、截图、鼠标键盘、打开网址 / 文件、剪贴板). If a request needs one that is off, say which one and tell them they can set it to 询问 in 设置 → 设备 → the computer → 权限, then try again; do not pretend to have done it.",
-      "完全访问 (full access) can only be turned on by the person in 设置 → 设备 → the computer → 权限; you cannot turn it on. If a task genuinely needs it (whole-disk access, admin rights, unattended long jobs) say so once and let them decide.",
-      'Coding / changing files on their device (also servers running chisabot-node): work like a careful engineer. 1) Find: device_search (pattern + glob) and device_list_files. 2) Read only what you need: device_read_file with startLine/endLine (numbered lines; never dump whole large files into the chat). 3) Change: device_edit_file with exact oldText/newText (copy the text from what you read, without the line-number prefix; add surrounding lines until it is unique), or device_apply_patch for multi-file changes; device_write_file only for new files or full rewrites. 4) Verify: run the tests / build with device_run_shell (cwd = the project; background: true + device_shell_output for anything longer than a minute, e.g. dev servers, big builds). 5) Report: a short summary plus the diffs the tools returned (only the relevant hunks), test results, and git status if it is a repo; commit with device_git only when the person asked or clearly expects it, and push only when asked (push always needs their approval). Use a session name (e.g. session: "main") when later commands depend on cd / env from earlier ones. Never wait in the foreground on a program that is itself waiting for input (login prompts, REPLs, y/n confirmations): it will not exit, every retry burns the whole timeout, and the turn looks dead. Feed input through a stdin pipe (`echo CODE | cmd`) or a non-interactive flag, or run it with background: true and poll device_shell_output.',
-      'Operating their local desktop software & local browser (Chrome / Edge / VS Code / WeChat / WPS / Notion / etc.): ALWAYS prefer the non-intrusive background desktop pipeline first so you do not steal the user\'s mouse cursor or foreground window focus: 1) Call device_windows (action: "list") to inspect open windows (uses read-only desktop_windows when supported). 2) Call device_desktop_snapshot on the target window (by hwnd / processName / bundleId / title) to get semantic UI refs (@<snapshotId>:e<N>). 3) Call device_desktop_act with those refs (click / set_value / clear / toggle / check / uncheck / select / expand / collapse / scroll / scroll_to / type) in the background; if you need to see an occluded window visually, use device_window_screenshot instead of stealing focus. 4) NEVER silently fall back to foreground clicking/typing: only when background tools return ACTION_NOT_SUPPORTED / POLICY_DENIED (e.g. cursor-based typing on Windows, right-click, drag, Canvas/games) or WINDOW_MINIMIZED, briefly explain the reason to the user and then use foreground device_windows (action: "focus" / "launch") + device_screenshot + device_input as needed. 5) For stdio MCP servers on their PC, use device_mcp_discover (read-only redacted config discovery) and device_mcp_call.',
+      "操作用户电脑用 device_*（列电脑文件必须用 device_list_files，勿误用 computer_list_files 或声称只有隔离浏览器）。",
+      "标有(需批)的能力及 allowedRoots 外路径请直接调用，系统会自动弹审批（勿先在聊天询问）；未开能力或需完全访问时，指明缺项并请用户在「设置 → 设备 → 权限」开启。编码与桌面操控细则见对应 device_* 工具说明。",
     );
   } else {
     lines.push(
-      "None of them is online right now, so you cannot operate them at this moment. Operate device_* tools may still be visible for capabilities the person enabled; calling one while the computer is offline returns a structured refusal with the computer name, last-seen time and next step. Never invent «tools are not loaded / not registered» as the reason, and do not retry the same operate call while the computer is still offline. If the person asks about their computer, say it is linked but not connected, give the name and when it was last online, and ask them to open ChisaBot on it (the tray icon turns blue when it is connected). If ChisaBot is open but it still shows offline, they can use the tray menu 「重新登记这台电脑」 or sign out and sign in again in ChisaBot; if they are already at that computer, they can do the local step there. This offline note is only about reaching the person's linked computers; it says nothing about your own environment or a process on your side. If the person asks whether your local X / a process on your side is still running, or uses 「本地」「你这边」 ambiguously, do not answer it as a PC-online question: check your own environment when you can, or ask one short clarifying question.",
+      "当前无在线设备，操作类 device_* 会返回含设备名、上次在线与重连步骤的结构化拒绝；勿编造工具未加载或循环重试。请告知设备名与上次在线时间，并引导打开桌面端（托盘变蓝，或点「重新登记这台电脑」）。此状态仅指用户电脑，不影响你的云端环境。",
     );
   }
   return lines.join("\n");
@@ -898,10 +894,7 @@ export function deviceTools(options: {
                     data: jpeg.toString("base64"),
                   });
                 }
-              } else if (
-                rawImage.length > 0 &&
-                rawImage.length <= 400 * 1024
-              ) {
+              } else if (rawImage.length > 0 && rawImage.length <= 400 * 1024) {
                 const mediaType = sniffImageMediaType(rawImage);
                 if (mediaType) {
                   emitToolImage({
@@ -1019,7 +1012,7 @@ export function deviceTools(options: {
         name: "device_run_shell",
         ref: "devices/run_shell",
         description:
-          "在用户设备上运行命令（Windows = PowerShell，Linux / macOS = bash），返回退出码、stdout、stderr（各最多 64KB，超长保留开头和结尾）。cwd 设工作目录；session 让 cd / 环境变量在多条命令间保留；background: true 后台运行（构建、测试、开发服务器），之后用 device_shell_output / device_shell_kill。会等输入的交互式程序（登录提示、REPL、y/n 确认）不能在前台等——它不会自己退出，只会空等到超时：改用 stdin 管道一次喂入（echo CODE | 命令）、非交互参数，或 background: true + device_shell_output 轮询输出。可能需要用户审批。不要运行破坏性命令。",
+          '在用户设备上运行命令（Windows = PowerShell，Linux / macOS = bash），返回退出码、stdout、stderr（各最多 64KB，超长保留首尾）。cwd 设项目工作目录；依赖前序 cd / 环境变量时指定 session（如 "main"）；测试、构建、开发服务器等超过 1 分钟的任务设 background: true 并用 device_shell_output 轮询、device_shell_kill 结束。会等输入的交互式程序（登录提示、REPL、y/n 确认）严禁放前台等——改用 stdin 管道一次喂入（echo CODE | 命令）、非交互参数，或 background: true + device_shell_output 轮询。可能需要用户审批，不要运行破坏性命令。',
         parameters: schemas.shell,
         execute: async (input) => {
           const args = schemas.shell.parse(input ?? {});
@@ -1237,7 +1230,7 @@ export function deviceTools(options: {
         name: "device_edit_file",
         ref: "devices/edit_file",
         description:
-          "精确修改用户设备上的文件：edits 里每处 oldText → newText（oldText 必须逐字一致且唯一，否则整个不改并说明原因）。改前自动备份（git 仓库里在 .git/chisabot-backups/），返回 unified diff。改代码优先用它，不要整文件重写。",
+          "精确修改用户设备上的文件。编码规范：1) 先用 device_search（pattern + glob）和 device_list_files 定位；2) 用 device_read_file(startLine/endLine) 只读所需片段（带行号，勿整文件转储）；3) edits 中 oldText 须从已读原文逐字复制（去掉行号前缀）并带足够上下文保证唯一，改前自动备份并返回 unified diff；4) 改完用 device_run_shell 在项目 cwd 跑测试/构建验证，仅在用户要求或明确预期时用 device_git 提交（push 须批准）；5) 汇报精简总结、关键 diff 片段、测试结果与 git status。改已有代码优先用它，不要整文件重写。",
         parameters: schemas.edit,
         execute: async (input) => {
           const args = schemas.edit.parse(input ?? {});
@@ -1259,7 +1252,7 @@ export function deviceTools(options: {
         name: "device_apply_patch",
         ref: "devices/apply_patch",
         description:
-          "把 unified diff（git diff 格式，可多文件、可新建 / 删除文件）应用到用户设备上。全部校验通过才写盘（任何一段对不上就一个都不改），改前备份，返回实际 diff。行号有偏移也能找到位置。",
+          "把 unified diff（git diff 格式，可多文件、可新建 / 删除文件）应用到用户设备上；仅新建或整文件重写才用 device_write_file。先用 device_search / device_read_file 核对上下文，全部校验通过才写盘并备份，返回实际 diff（行号偏移可定位）；改完用 device_run_shell 验证测试/构建并精简汇报 diff 与仓库状态。",
         parameters: schemas.patch,
         execute: async (input) => {
           const args = schemas.patch.parse(input ?? {});
@@ -1639,7 +1632,7 @@ export function deviceTools(options: {
       ref: "devices/desktop_snapshot",
       effect: "read",
       description:
-        "后台无感读取用户电脑上指定桌面窗口的无障碍控件树快照，返回带快照限定引用（@<snapshotId>:e<N>）的语义控件列表，不抢占用户鼠标与前台焦点。结果带有不可信内容边界提示且自动抹除密码框内容。",
+        "后台无感桌面流水线第 2 步：按 hwnd / processName / bundleId / title 读取用户电脑指定窗口的无障碍控件树快照，返回带快照限定的语义控件引用（@<snapshotId>:e<N>）供 device_desktop_act 使用，不抢鼠标与焦点；若需视觉查看被遮挡窗口，调用 device_window_screenshot 而不置顶。结果带不可信内容边界提示并自动抹除密码框内容。",
       parameters: schemas.desktopSnapshot,
       execute: async (input) => {
         const args = schemas.desktopSnapshot.parse(input ?? {});
@@ -1688,7 +1681,7 @@ export function deviceTools(options: {
       name: "device_desktop_act",
       ref: "devices/desktop_act",
       description:
-        "基于 device_desktop_snapshot 返回的控件引用（@<snapshotId>:e<N>）在后台无感操控桌面控件（click / set_value / clear / toggle / check / uncheck / select / expand / collapse / scroll / scroll_to / type），不移动用户鼠标也不抢前台焦点。遇到 ACTION_NOT_SUPPORTED / POLICY_DENIED / WINDOW_MINIMIZED / STALE_REF / AMBIGUOUS_TARGET 时绝不自动前台降级，而是原样返回结构化错误码与指引。",
+        "后台无感桌面流水线第 3 步：基于 device_desktop_snapshot 最新引用（@<snapshotId>:e<N>）在后台无感操控桌面控件（click / set_value / clear / toggle / check / uncheck / select / expand / collapse / scroll / scroll_to / type），不移动鼠标也不抢前台焦点。遇到 ACTION_NOT_SUPPORTED / POLICY_DENIED / WINDOW_MINIMIZED / STALE_REF / AMBIGUOUS_TARGET 时绝不静默前台降级，须先向用户说明原因后再按需改用前台 device_windows(focus) + device_screenshot + device_input。",
       parameters: schemas.desktopAct,
       execute: async (input) => {
         const args = schemas.desktopAct.parse(input ?? {});
@@ -1739,7 +1732,7 @@ export function deviceTools(options: {
       name: "device_windows",
       ref: "devices/windows",
       description:
-        "列出、聚焦（置顶激活）、启动或关闭用户电脑上的本地桌面软件与浏览器窗口。list 优先走只读无感的 desktop_windows 协议（无需命令行能力），并返回窗口句柄 hwnd、进程名、PID、窗口标题、是否前台及屏幕坐标矩形（left/top/width/height），便于配合 device_desktop_snapshot / device_desktop_act / device_window_screenshot 在后台无感操作本地软件。",
+        '列出、聚焦（置顶激活）、启动或关闭本地桌面软件与浏览器窗口。操作本地软件优先走后台无感桌面流水线：1) 先调 device_windows(action: "list")（优先只读 desktop_windows，返回 hwnd / processName / PID / title / bounds）；2) 再用 device_desktop_snapshot + device_desktop_act 后台操控，遮挡查看用 device_window_screenshot；3) 严禁静默抢焦点：仅当后台返回 ACTION_NOT_SUPPORTED / POLICY_DENIED / WINDOW_MINIMIZED 时先向用户说明原因，再按需使用 focus / launch + device_screenshot + device_input；4) 本地 stdio MCP 用 device_mcp_discover 与 device_mcp_call。',
       parameters: schemas.windows,
       execute: async (input) => {
         if (!getHarnessFlags().desktopControl) {

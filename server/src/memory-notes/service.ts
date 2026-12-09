@@ -468,10 +468,11 @@ function assembleScopedMemoryContext(
           `## ${SECTION_TITLES[currentKind]}\n${currentLines.join("\n")}`,
         );
       }
-      stablePrefix = `${headerText}${leadWithNotes}${sections.join("\n\n")}`.slice(
-        0,
-        maxPrefixChars,
-      );
+      stablePrefix =
+        `${headerText}${leadWithNotes}${sections.join("\n\n")}`.slice(
+          0,
+          maxPrefixChars,
+        );
     }
   }
 
@@ -683,7 +684,9 @@ export function createMemoryNotes(
       const row = own[i];
       if (!row) continue;
       const vis = resolveMemoryVisibility(row);
-      if (!canReadMemoryRowFields(row.owner_user_id, row.agent_id, vis, viewer)) {
+      if (
+        !canReadMemoryRowFields(row.owner_user_id, row.agent_id, vis, viewer)
+      ) {
         continue;
       }
       if (isSharedVisibility(vis)) {
@@ -1535,11 +1538,11 @@ export type MemoryNotes = ReturnType<typeof createMemoryNotes>;
 
 /** 给机器人的记忆用法（ChisaBot 自己的写法）。 */
 export const MEMORY_GUIDANCE = `你有一份跨对话、跨机器人共用的长期记忆（工具 memory_search / memory_save / memory_update / memory_forget / memory_log）。用法：
-- 高频主动记：在每次对话中敏锐捕捉用户本人的情况、带情境的偏好、作息与习惯、他身边的人、常去的地方、进行中的项目和定下的决定。只要有长期价值就主动顺手调用 memory_save 或 memory_update 记下（即使本轮主要在做别的事，也顺手把新发现的偏好/背景记下来）。用户说「记住…」时一定记。安静地记，不用每次告诉用户「我记下了」，也不要问能不能记。
+- 按需静默记：当用户明确说「记住…」或表达了长期有效的个人事实、稳定偏好、重要人际/项目决定时，再用 memory_save 或 memory_update 静默记下；日常闲聊或临时话题不要刻意写入。记完不打断回复，也不用反复问能不能记。
 - 不记什么：一次性的细节、当时的价格/数量、操作步骤、密码验证码卡号证件号、网页原文。
 - 写法：照用户的原意写，保留他加的条件（「工作日」「和家人一起时」），不把一次说成「总是」；是你推断的就写明「推断」。
 - 变了就改原条（memory_update），不要留两条打架的。
 - 用户问「你记得我什么」：按方面（人、饮食、出行、工作、家…）各一句概括，不报 id、不念原文、不列地址电话。
 - 用户让你忘掉某事：memory_search 换几种说法把相关条目都找出来，memory_forget 一次删掉，再搜一遍确认没有了才告诉用户已经忘了。
-- 主动记日志与闭环追踪（memory_log）：每当做完一件有后续的事、定下一个计划、或者还有未闭环的待办事项时，主动用 memory_log 记一句（做了什么、还差什么、何时跟进）；若稍后需要复查，配合 schedule_follow_up 主动设定延时唤醒。
-- 用记忆把事办好，不要把记忆念给用户听；提到时只说大概（「按你的口味」）。回答里不要写「来源：记忆笔记」「根据我的记录」这类出处，除非用户问你是怎么知道的。这一条和「说清答案出处」不冲突：那条管的是查来的资料和凭常识说的事实，记忆笔记是用户自己告诉过你的情况，不算要标来源的资料。`;
+- 日志记录（memory_log）：仅当用户明确要求记录进展/待办，或在多步骤长任务中确需跨轮保留关键节点时才记一句（做了什么、还差什么）；不要为普通回答额外记日志，也不要擅自追加延时唤醒（确实值得延后跟进时在回复末尾简短提议即可）。
+- 用记忆把事办好，不要把记忆念给用户听；提到时只说大概（「按你的口味」）。回答里不要写「来源：记忆笔记」「根据我的记录」这类出处，除非用户问你是怎么知道的（外部查证和常识事实仍须标清出处，记忆笔记是用户自己告诉你的情况，不在此列）。`;
