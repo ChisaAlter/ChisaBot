@@ -1,15 +1,17 @@
 import {
   IconAlertTriangle,
+  IconChevronRight,
   IconExternalLink,
   IconFolderCheck,
   IconLoader2,
 } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { memo, useMemo } from "react";
+import { memo, useMemo, useState } from "react";
 import { DriverIcon } from "@/components/agent-providers/driver-icon";
 import { StatusPill } from "@/components/settings/settings-primitives";
 import { Button } from "@/components/ui/button";
+import { SmoothCollapse } from "@/components/ui/motion-primitives";
 import {
   Select,
   SelectContent,
@@ -41,6 +43,7 @@ import {
 import { type AuthenticatedUser, authKeys } from "@/lib/auth/keys";
 import { objectConnectionKey } from "@/lib/connection-key";
 import { SERVER_ENVIRONMENT_ID } from "@/lib/local-agents/keys";
+import { formatUserError } from "@/lib/user-error";
 import { cn } from "@/lib/utils";
 
 /**
@@ -57,6 +60,7 @@ export function BotCoreReadinessAlert({
   className?: string;
 }) {
   const queryClient = useQueryClient();
+  const [detailOpen, setDetailOpen] = useState(false);
   const coreQuery = useQuery(botCoreQueryOptions(agentId));
   const authorizeWorkspace = useMutation(
     authorizeDefaultWorkspaceMutationOptions(queryClient),
@@ -95,13 +99,15 @@ export function BotCoreReadinessAlert({
         `已创建并授权默认沙箱工作区${result.workspaceRoot ? `：${result.workspaceRoot}` : ""}`,
       );
     } catch (error) {
-      toast.error(
-        error instanceof Error
-          ? error.message
-          : "无法授权默认沙箱工作区，请前往智能体提供方页手动配置。",
-      );
+      toast.fromError(error, {
+        fallback: "无法授权默认沙箱工作区，请前往智能体提供方页手动配置。",
+      });
     }
   };
+
+  const hasTechnicalDetail = Boolean(
+    data.readiness.message || data.readiness.code,
+  );
 
   return (
     <div
@@ -118,20 +124,44 @@ export function BotCoreReadinessAlert({
           className="mt-0.5 size-4 shrink-0 text-[var(--sem-danger)]"
         />
         <div className="min-w-0 flex-1">
-          <span className="font-medium text-[var(--sem-danger)]">
-            {`当前生效的核心引擎「${data.effectiveName}」不可用（${data.readiness.message}`}
-            {data.readiness.code ? (
-              <code className="mx-1 rounded bg-[var(--stage-bg)] px-1 py-px font-mono text-[11px] text-[var(--sem-danger)]">
-                {data.readiness.code}
-              </code>
-            ) : null}
-            {"）。"}
-          </span>
-          <span className="text-[var(--ink-2)]">
-            {
-              "遵循 fail-closed 策略，发送消息将直接拦截报错，不会静默改用其他引擎。"
-            }
-          </span>
+          <p className="font-medium text-[var(--sem-danger)]">
+            {`当前核心引擎「${data.effectiveName}」暂时不可用，消息发送已暂停以保护对话一致性。`}
+          </p>
+          {hasTechnicalDetail ? (
+            <div className="mt-1 text-xs text-[var(--ink-3)]">
+              <button
+                aria-expanded={detailOpen}
+                className="inline-flex cursor-pointer items-center gap-1 transition-colors duration-150 hover:text-[var(--ink-1)]"
+                data-testid="bot-core-readiness-detail-toggle"
+                onClick={() => setDetailOpen((prev) => !prev)}
+                type="button"
+              >
+                <IconChevronRight
+                  aria-hidden
+                  className={cn(
+                    "size-3.5 transition-transform duration-150 ease-out motion-reduce:transition-none",
+                    detailOpen && "rotate-90",
+                  )}
+                />
+                {"查看技术详情"}
+              </button>
+              <SmoothCollapse open={detailOpen}>
+                <div
+                  className="mt-1.5 rounded-lg border border-[var(--line)] bg-[var(--stage-bg)] px-2.5 py-2 text-[11.5px] text-[var(--ink-2)]"
+                  data-testid="bot-core-readiness-detail"
+                >
+                  {data.readiness.message ? (
+                    <p>{data.readiness.message}</p>
+                  ) : null}
+                  {data.readiness.code ? (
+                    <p className="mt-1 font-mono text-[11px] text-[var(--ink-3)]">
+                      {`错误代码：${data.readiness.code}`}
+                    </p>
+                  ) : null}
+                </div>
+              </SmoothCollapse>
+            </div>
+          ) : null}
           {workspaceAuth.readOnly ? (
             <p
               className="mt-1 text-[11.5px] text-[var(--ink-3)]"
@@ -264,7 +294,7 @@ function BotCoreSelectorImpl({
     return (
       <div className="flex flex-col gap-1">
         <div className="flex items-center gap-2">
-          <StatusPill tone="neutral">{"外部 AG-UI 服务"}</StatusPill>
+          <StatusPill tone="neutral">{"外部对话服务"}</StatusPill>
         </div>
         {!bare ? (
           <p className="text-xs text-muted-foreground">
@@ -299,9 +329,7 @@ function BotCoreSelectorImpl({
         `核心引擎已切换为「${saved.effectiveName}」，下一轮对话生效`,
       );
     } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : "切换核心引擎失败，请重试。",
-      );
+      toast.fromError(error, { fallback: "切换核心引擎失败，请重试。" });
     }
   };
 
@@ -406,9 +434,7 @@ function BotCoreSelectorImpl({
 
       {saveMutation.error ? (
         <p className="text-xs text-destructive" role="alert">
-          {saveMutation.error instanceof Error
-            ? saveMutation.error.message
-            : "切换核心引擎失败，请重试。"}
+          {formatUserError(saveMutation.error, "切换核心引擎失败，请重试。")}
         </p>
       ) : null}
 

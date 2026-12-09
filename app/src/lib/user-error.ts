@@ -1,0 +1,207 @@
+import { ClientError } from "@/lib/client";
+
+export type UserFacingError = {
+  summary: string;
+  detail?: string;
+  code?: string;
+  status?: number;
+};
+
+export type PresentErrorOptions = {
+  fallback?: string;
+};
+
+const DEFAULT_FALLBACK = "操作未能完成，请稍后重试。";
+
+const TIMEOUT_PATTERN =
+  /\b(aborted|abort(?:error)?|timeout(?:error)?|timed?\s*out|etimedout|deadline\s+exceeded)\b/i;
+
+const NETWORK_PATTERN =
+  /\b(failed to fetch|network\s*error|load failed|fetch failed|econnrefused|econnreset|enotfound|eai_again|ehostunreach|enetunreach|socket hang up|err_network|err_internet_disconnected)\b/i;
+
+const TECHNICAL_PATTERN =
+  /(?:\n\s*at\s+|\b(?:TypeError|ReferenceError|SyntaxError|RangeError|URIError|EvalError|AggregateError|PostgresError|DrizzleError|ZodError|SQLITE_[A-Z_]+|EACCES|ENOENT|EPERM|EISDIR|EMFILE|EADDRINUSE|ERR_[A-Z0-9_]+|HTTP\s+[45]\d\d|status\s+code\s+[45]\d\d|COMPOSIO_API_KEY|mcp-last-good|node-stdio|fail-closed)\b|relation\s+"[^"]+"|column\s+"[^"]+"|^\s*[{[][\s\S]*[}\]]\s*$)/i;
+
+const LEADING_PREFIX_PATTERN =
+  /^(?:(?:Error|ClientError|TypeError|SyntaxError)\s*:\s*|(?:HTTP\s*)?[45]\d\d(?:\s+[A-Za-z][A-Za-z\s-]{0,30})?\s*[:：-]\s*|\[[A-Z0-9_.-]{2,40}\]\s*)+/i;
+
+const TRAILING_CODE_PATTERN =
+  /\s*(?:\([A-Z][A-Z0-9_.-]{2,40}\)|\[[A-Z][A-Z0-9_.-]{2,40}\])$/;
+
+const CJK_PATTERN = /[\u3400-\u9fff]/;
+
+function extractRawInfo(error: unknown): {
+  rawMessage: string;
+  name?: string;
+  status?: number;
+  code?: string;
+} {
+  if (error instanceof ClientError) {
+    return {
+      rawMessage: error.message.trim(),
+      name: error.name,
+      status: error.status,
+      code: error.code,
+    };
+  }
+  if (error instanceof Error) {
+    const withStatus = error as Error & { status?: unknown; code?: unknown };
+    return {
+      rawMessage: error.message.trim(),
+      name: error.name,
+      status:
+        typeof withStatus.status === "number" ? withStatus.status : undefined,
+      code: typeof withStatus.code === "string" ? withStatus.code : undefined,
+    };
+  }
+  if (typeof error === "string") {
+    return { rawMessage: error.trim() };
+  }
+  if (error && typeof error === "object") {
+    const record = error as Record<string, unknown>;
+    const rawMessage =
+      typeof record.message === "string"
+        ? record.message.trim()
+        : typeof record.error === "string"
+          ? record.error.trim()
+          : "";
+    const status =
+      typeof record.status === "number" ? record.status : undefined;
+    const code = typeof record.code === "string" ? record.code : undefined;
+    if (rawMessage || status !== undefined || code) {
+      return { rawMessage, status, code };
+    }
+    try {
+      const serialized = JSON.stringify(error);
+      return { rawMessage: serialized === "{}" ? "" : serialized };
+    } catch {
+      return { rawMessage: "" };
+    }
+  }
+  if (
+    typeof error === "number" ||
+    typeof error === "boolean" ||
+    typeof error === "bigint"
+  ) {
+    return { rawMessage: String(error) };
+  }
+  return { rawMessage: "" };
+}
+
+function stripRawDecoration(raw: string): string {
+  const firstLine = raw.split(/\r?\n/)[0]?.trim() ?? "";
+  return firstLine
+    .replace(LEADING_PREFIX_PATTERN, "")
+    .replace(TRAILING_CODE_PATTERN, "")
+    .trim();
+}
+
+function isClearUserMessage(cleaned: string, raw: string): boolean {
+  if (!cleaned || cleaned.length > 160) return false;
+  if (!CJK_PATTERN.test(cleaned)) return false;
+  if (TECHNICAL_PATTERN.test(cleaned)) return false;
+  if (TIMEOUT_PATTERN.test(cleaned) || NETWORK_PATTERN.test(cleaned)) {
+    return false;
+  }
+  // If raw had a stack trace, still allow a clean Chinese first line (stack goes to detail).
+  void raw;
+  return true;
+}
+
+function buildDetail(input: {
+  summary: string;
+  rawMessage: string;
+  status?: number;
+  code?: string;
+}): string | undefined {
+  const tags: string[] = [];
+  if (input.status !== undefined) {
+    tags.push(`HTTP ${input.status}`);
+  }
+  if (input.code) {
+    tags.push(input.code);
+  }
+  const hasDifferentRaw =
+    Boolean(input.rawMessage) && input.rawMessage !== input.summary;
+  if (tags.length === 0 && !hasDifferentRaw) {
+    return undefined;
+  }
+  const prefix = tags.length > 0 ? `[${tags.join(" · ")}]` : "";
+  if (prefix && hasDifferentRaw) {
+    return `${prefix} ${input.rawMessage}`;
+  }
+  return prefix || input.rawMessage || undefined;
+}
+
+/**
+ * 将任意前端异常、HTTP `ClientError` 或网络超时整理为面向用户的平实中文摘要，
+ * 同时把 HTTP 状态码、内部错误码和原始异常信息收入可选的 `detail` 字段供折叠查看。
+ */
+export function presentUserError(
+  error: unknown,
+  options: PresentErrorOptions = {},
+): UserFacingError {
+  const fallback = options.fallback?.trim() || DEFAULT_FALLBACK;
+  const { rawMessage, name, status, code } = extractRawInfo(error);
+  const cleaned = stripRawDecoration(rawMessage);
+
+  const finalize = (summary: string): UserFacingError => {
+    const detail = buildDetail({ summary, rawMessage, status, code });
+    return {
+      summary,
+      ...(detail ? { detail } : {}),
+      ...(code ? { code } : {}),
+      ...(status !== undefined ? { status } : {}),
+    };
+  };
+
+  if (status !== undefined) {
+    if (status === 401) {
+      return finalize("登录状态已失效，请重新登录后再试。");
+    }
+    if (status === 403) {
+      return finalize("当前账号没有执行此操作的权限。");
+    }
+    if (status === 404) {
+      if (cleaned.includes("服务端版本") && isClearUserMessage(cleaned, rawMessage)) {
+        return finalize(cleaned);
+      }
+      return finalize("请求的内容不存在或已被移除。");
+    }
+    if (status === 429) {
+      return finalize("操作过于频繁，请稍后再试。");
+    }
+    if (status >= 500) {
+      return finalize("服务暂时不可用，请稍后重试。");
+    }
+    if (status >= 400) {
+      if (isClearUserMessage(cleaned, rawMessage)) {
+        return finalize(cleaned);
+      }
+      return finalize(options.fallback?.trim() || "请求参数有误，请检查后重试。");
+    }
+  }
+
+  if (
+    name === "AbortError" ||
+    name === "TimeoutError" ||
+    TIMEOUT_PATTERN.test(rawMessage)
+  ) {
+    return finalize("请求超时，请检查网络后重试。");
+  }
+
+  if (NETWORK_PATTERN.test(rawMessage)) {
+    return finalize("无法连接到服务，请检查网络后重试。");
+  }
+
+  if (isClearUserMessage(cleaned, rawMessage)) {
+    return finalize(cleaned);
+  }
+
+  return finalize(fallback);
+}
+
+/** 返回面向用户的平实中文错误摘要，适用于 toast、行内提示和错误横幅。 */
+export function formatUserError(error: unknown, fallback?: string): string {
+  return presentUserError(error, fallback ? { fallback } : undefined).summary;
+}

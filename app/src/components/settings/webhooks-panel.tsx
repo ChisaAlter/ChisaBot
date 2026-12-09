@@ -53,9 +53,10 @@ import { ErrorCard } from "@/components/ui/skyglass";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
-import { useRetainedValue } from "@/lib/motion";
 import { agentListQueryOptions } from "@/lib/agents/queries";
 import { agoText } from "@/lib/im";
+import { useRetainedValue } from "@/lib/motion";
+import { formatUserError } from "@/lib/user-error";
 import {
   createWebhookRule,
   deleteWebhookRule,
@@ -266,7 +267,10 @@ function CreateWebhookDialog({
       onOpenChange(false);
       onCreated(created);
     },
-    { errorToast: (error) => error.message },
+    {
+      errorToast: (error) =>
+        formatUserError(error, "创建规则失败，请检查后重试。"),
+    },
   );
 
   const canSubmit =
@@ -472,7 +476,10 @@ function PasteVendorSecretDialog({
       onClose();
       onSaved();
     },
-    { errorToast: (error) => error.message },
+    {
+      errorToast: (error) =>
+        formatUserError(error, "更新签名密钥失败，请重试。"),
+    },
   );
 
   return (
@@ -592,7 +599,7 @@ export function WebhooksPanel() {
             : `已停用「${rule.title}」`,
       );
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "切换状态失败");
+      toast.fromError(error, { fallback: "切换状态失败，请稍后重试。" });
     } finally {
       setBusyId(null);
     }
@@ -625,7 +632,7 @@ export function WebhooksPanel() {
       }
       toast.success(`已重置「${rule.title}」的签名密钥。`);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "重置密钥失败");
+      toast.fromError(error, { fallback: "重置密钥失败，请稍后重试。" });
     } finally {
       setBusyId(null);
     }
@@ -651,7 +658,7 @@ export function WebhooksPanel() {
           : `已删除「${rule.title}」`,
       );
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "删除规则失败");
+      toast.fromError(error, { fallback: "删除规则失败，请稍后重试。" });
     } finally {
       setBusyId(null);
     }
@@ -702,7 +709,8 @@ export function WebhooksPanel() {
                 {"重试"}
               </Button>
             }
-            description={rulesQuery.error.message}
+            error={rulesQuery.error}
+            fallbackDescription="暂时无法读取规则列表，请稍后重试。"
             title="无法加载 Webhook 规则"
           />
         ) : rules.length === 0 ? (
@@ -883,7 +891,8 @@ export function WebhooksPanel() {
                   {"重试"}
                 </Button>
               }
-              description={runsQuery.error.message}
+              error={runsQuery.error}
+              fallbackDescription="暂时无法读取执行流水，请稍后重试。"
               title="执行流水暂时无法读取"
             />
           ) : runs.length === 0 ? (

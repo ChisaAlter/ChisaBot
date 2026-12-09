@@ -32,6 +32,7 @@ import {
 } from "@/lib/confirmations";
 import { isChatRunning } from "@/lib/conversations/computer-activity";
 import { workerKeys } from "@/lib/conversations/workers";
+import { formatUserError } from "@/lib/user-error";
 import { cn } from "@/lib/utils";
 import {
   CONFIRM_CATEGORY_INFO,
@@ -144,13 +145,16 @@ export function ConfirmCardView({
   const resolvedAlwaysLabel =
     alwaysLabel ?? (onAllowAlways ? "始终允许此范围" : "以后这类直接做");
   const approve = useAsyncAction(() => runExclusive(onApprove), {
-    errorToast: (error) => error.message,
+    errorToast: (error) =>
+      formatUserError(error, "确认操作未能完成，请稍后重试。"),
   });
   const deny = useAsyncAction(() => runExclusive(onDeny), {
-    errorToast: (error) => error.message,
+    errorToast: (error) =>
+      formatUserError(error, "拒绝操作未能完成，请稍后重试。"),
   });
   const always = useAsyncAction(() => runExclusive(alwaysAction), {
-    errorToast: (error) => error.message,
+    errorToast: (error) =>
+      formatUserError(error, "保存授权偏好失败，请稍后重试。"),
   });
   const pending = model.status === "pending";
   const busy =

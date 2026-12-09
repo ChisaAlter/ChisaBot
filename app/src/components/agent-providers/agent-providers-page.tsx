@@ -329,9 +329,9 @@ const ANTIGRAVITY_PROTOCOL_LABELS: Record<
   InstanceDraft["protocolMode"],
   string
 > = {
-  auto: "自动（优先 ACP）",
-  acp: "仅 ACP",
-  cli: "仅 CLI",
+  auto: "自动（优先原生连接）",
+  acp: "仅原生协议连接",
+  cli: "仅命令行模式",
 };
 
 const RUNTIME_SOURCE_LABELS: Record<
@@ -811,7 +811,7 @@ export function AgentProvidersPage() {
 
   return (
     <PageShell
-      description="统一管理 DSH、ChisaBot 内置与 Codex、Claude Code、Antigravity 及 ACP 智能体。每个就绪引擎既可设为 Bot 核心驱动对话，也可授权给机器人作为派任务子代理协同执行。"
+      description="统一管理内置与外部智能体引擎（如 Codex、Claude Code、Antigravity 等）。每个就绪引擎既可设为机器人核心驱动对话，也可授权给机器人作为协作子代理执行任务。"
       title="智能体提供方"
       width="wide"
     >
@@ -1810,14 +1810,14 @@ function NativeEngineDetailPane({
                   </div>
                   <div className="mt-1 text-xs leading-relaxed text-[var(--ink-3)]">
                     {isDsh
-                      ? "允许其他核心（如 Codex、Claude Code、Antigravity）通过独立 child session 委派任务给 DSH。"
-                      : "ChisaBot 内置循环仅用作 Bot 核心引擎，不暴露为委派子代理工具。"}
+                      ? "允许其他核心引擎（如 Codex、Claude Code、Antigravity）通过独立子任务会话委派工作给内置深度助手。"
+                      : "ChisaBot 内置循环仅用作机器人核心引擎，不作为委派子代理工具提供。"}
                   </div>
                 </div>
                 <Switch
                   aria-label={
                     isDsh
-                      ? "允许 DSH 作为派任务子代理"
+                      ? "允许内置深度助手作为派任务子代理"
                       : "ChisaBot 内置不作为派任务子代理"
                   }
                   checked={isDsh ? dshSubagent.enabled : false}
@@ -1830,20 +1830,15 @@ function NativeEngineDetailPane({
               <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--line)] pt-2 text-xs text-[var(--ink-3)]">
                 {isDsh ? (
                   <>
-                    <span>
-                      {"具名工具 "}
-                      <code className="rounded bg-[var(--inset-soft)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--ink-1)]">
-                        {"agent_dsh"}
-                      </code>
-                    </span>
+                    <span>{"专用协作工具"}</span>
                     <label className="inline-flex cursor-pointer items-center gap-1.5">
                       <span>
                         {dshSubagent.exposeAsTool
-                          ? "已暴露具名工具"
-                          : "仅 subagent_run"}
+                          ? "已开启专用工具"
+                          : "仅通过通用子代理调用"}
                       </span>
                       <Switch
-                        aria-label="暴露 DSH 具名工具 agent_dsh"
+                        aria-label="开启内置深度助手专用协作工具"
                         checked={dshSubagent.exposeAsTool}
                         disabled={
                           !dshSubagent.enabled ||
@@ -3162,10 +3157,10 @@ export function InstanceDetailPane({
               <div className="grid grid-cols-1 items-center gap-3 sm:grid-cols-[1fr_260px]">
                 <div>
                   <div className="text-sm font-medium text-[var(--ink-1)]">
-                    {"ACP 启动器"}
+                    {"启动方式"}
                   </div>
                   <div className="text-xs text-[var(--ink-3)]">
-                    {"通过 npx、uvx 或本地二进制文件启动 ACP 协议服务。"}
+                    {"通过包管理工具或本地已安装命令启动兼容扩展智能体服务。"}
                   </div>
                 </div>
                 <Select
@@ -3203,7 +3198,7 @@ export function InstanceDetailPane({
                 <div className="grid grid-cols-1 items-center gap-3 sm:grid-cols-[1fr_260px]">
                   <div>
                     <div className="text-sm font-medium text-[var(--ink-1)]">
-                      {"ACP 包名"}
+                      {"扩展包名称"}
                     </div>
                     <div className="text-xs text-[var(--ink-3)]">
                       {
@@ -3233,11 +3228,11 @@ export function InstanceDetailPane({
               <div className="grid grid-cols-1 items-center gap-3 sm:grid-cols-[1fr_260px]">
                 <div>
                   <div className="text-sm font-medium text-[var(--ink-1)]">
-                    {"连接协议模式"}
+                    {"连接方式"}
                   </div>
                   <div className="text-xs text-[var(--ink-3)]">
                     {
-                      "自动模式优先通过原生 agy acp 握手执行，不可用时回退 CLI；可按需锁定仅 ACP 或仅 CLI。"
+                      "自动模式优先使用原生协议连接，不可用时自动切换为命令行模式；也可按需固定连接方式。"
                     }
                   </div>
                 </div>
@@ -3253,7 +3248,7 @@ export function InstanceDetailPane({
                   value={draft.protocolMode}
                 >
                   <SelectTrigger
-                    aria-label="Antigravity 连接协议模式"
+                    aria-label="Antigravity 连接方式"
                     className="w-full"
                     size="sm"
                   >
@@ -3263,13 +3258,13 @@ export function InstanceDetailPane({
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="auto">
-                      {"自动（优先 ACP，失败回退 CLI）"}
+                      {"自动（优先原生连接，失败切换命令行）"}
                     </SelectItem>
                     <SelectItem value="acp">
-                      {"仅 ACP（原生 agy acp 协议）"}
+                      {"仅原生协议连接"}
                     </SelectItem>
                     <SelectItem value="cli">
-                      {"仅 CLI（headless 命令行模式）"}
+                      {"仅命令行模式"}
                     </SelectItem>
                   </SelectContent>
                 </Select>
@@ -3814,7 +3809,7 @@ function AddProviderDialog({
           <DialogTitle>{"添加智能体提供方"}</DialogTitle>
           <DialogDescription>
             {
-              "选择常用编程智能体驱动（支持同一提供方添加多个独立账号实例），或从官方 ACP Registry 目录搜索接入。"
+              "选择常用编程智能体（支持同一提供方添加多个独立账号实例），或从扩展智能体目录搜索接入。"
             }
           </DialogDescription>
         </DialogHeader>
@@ -3823,7 +3818,7 @@ function AddProviderDialog({
           ariaLabel="提供方来源"
           items={[
             { id: "presets" as const, label: "内置提供方预设" },
-            { id: "acp" as const, label: "ACP Registry 目录" },
+            { id: "acp" as const, label: "扩展智能体目录" },
           ]}
           onChange={setTab}
           value={tab}
@@ -3866,18 +3861,18 @@ function AddProviderDialog({
               <Input
                 className="pl-9"
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="搜索 ACP 智能体（如 codebuddy、devin、goose、qwen…）"
+                placeholder="搜索扩展智能体（如 codebuddy、devin、goose、qwen…）"
                 value={search}
               />
             </div>
             <div className="flex flex-1 flex-col gap-2 overflow-y-auto pr-1">
               {acpQuery.isPending ? (
                 <div className="py-6 text-center text-xs text-muted-foreground">
-                  {"正在检索 ACP Registry…"}
+                  {"正在检索扩展智能体目录…"}
                 </div>
               ) : (acpQuery.data?.entries ?? []).length === 0 ? (
                 <div className="py-6 text-center text-xs text-muted-foreground">
-                  {"没有找到匹配的 ACP 智能体。"}
+                  {"没有找到匹配的扩展智能体。"}
                 </div>
               ) : (
                 (acpQuery.data?.entries ?? []).map((entry) => (

@@ -3,6 +3,7 @@ import type * as React from "react";
 import { useState } from "react";
 import { createPortal } from "react-dom";
 import { SmoothCollapse } from "@/components/ui/motion-primitives";
+import { presentUserError } from "@/lib/user-error";
 import { cn } from "@/lib/utils";
 
 /**
@@ -166,24 +167,37 @@ export function ErrorCard({
   title,
   description,
   detail,
+  error,
+  fallbackDescription,
   action,
   className,
 }: {
   title: React.ReactNode;
   description?: React.ReactNode;
   detail?: React.ReactNode;
+  error?: unknown;
+  fallbackDescription?: string;
   action?: React.ReactNode;
   className?: string;
 }) {
   const [detailOpen, setDetailOpen] = useState(false);
+  const presented =
+    error !== undefined
+      ? presentUserError(
+          error,
+          fallbackDescription ? { fallback: fallbackDescription } : undefined,
+        )
+      : null;
+  const resolvedDescription = description ?? presented?.summary;
+  const resolvedDetail = detail ?? presented?.detail;
   return (
     <div className={cn("sg-errcard", className)} role="alert">
       <IconAlertTriangle className="sg-errcard-ic size-[18px]" />
       <div className="min-w-0 flex-1">
         <h4>{title}</h4>
-        {description ? <p>{description}</p> : null}
+        {resolvedDescription ? <p>{resolvedDescription}</p> : null}
         {action}
-        {detail ? (
+        {resolvedDetail ? (
           <div className="mt-1.5 text-xs text-[var(--ink-3)]">
             <button
               aria-expanded={detailOpen}
@@ -201,7 +215,7 @@ export function ErrorCard({
               {"查看详情"}
             </button>
             <SmoothCollapse open={detailOpen}>
-              <pre>{detail}</pre>
+              <pre>{resolvedDetail}</pre>
             </SmoothCollapse>
           </div>
         ) : null}

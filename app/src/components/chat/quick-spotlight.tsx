@@ -112,7 +112,15 @@ export function QuickSpotlight() {
       const markdown = await generateMorningBrief();
       setBriefMarkdown(markdown);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "生成晨报失败");
+      toast.fromError(error, {
+        fallback: "暂时无法生成今日晨报，请稍后重试。",
+        action: {
+          label: "重试",
+          onClick: () => {
+            void handlePreviewMorningBrief();
+          },
+        },
+      });
     } finally {
       setLoadingBrief(false);
     }
@@ -123,10 +131,8 @@ export function QuickSpotlight() {
       id: "brief",
       testId: "spotlight-action-brief",
       icon: <IconSun aria-hidden="true" className="size-4 text-amber-500" />,
-      title: loadingBrief
-        ? "正在生成今日晨报卡片…"
-        : "🌅 立即生成今日晨报卡片（Morning Brief）",
-      sub: "汇总实时天气、今日日历安排、重要未读邮件与待办记忆",
+      title: loadingBrief ? "正在生成今日晨报…" : "🌅 立即生成今日晨报",
+      sub: "汇总实时天气、今日日程、重要未读邮件与待办",
       disabled: loadingBrief,
       onSelect: handlePreviewMorningBrief,
     },
@@ -134,8 +140,8 @@ export function QuickSpotlight() {
       id: "updates",
       testId: "spotlight-action-updates",
       icon: <IconBolt aria-hidden="true" className="size-4 text-orange-500" />,
-      title: "⚡ 主动巡检今日动态（会议 / 未读邮件 / 外部事件）",
-      sub: "一键检查 2 小时内临近会议、最新未读收件箱与 Webhook 推送",
+      title: "⚡ 主动巡检今日动态",
+      sub: "一键检查 2 小时内临近会议、未读邮件与外部通知",
       onSelect: () => submitToComposer(SPOTLIGHT_PROMPTS.updates),
     },
     {
@@ -189,7 +195,7 @@ export function QuickSpotlight() {
         />
       ),
       title: "📅 询问未来 7 天日历安排",
-      sub: "读取已连接的 ICS / WebCal 个人日程",
+      sub: "读取已连接的个人日历日程",
       onSelect: () => submitToComposer(SPOTLIGHT_PROMPTS.calendar),
     },
     {
@@ -197,7 +203,7 @@ export function QuickSpotlight() {
       testId: "spotlight-action-email",
       icon: <IconMail aria-hidden="true" className="size-4 text-violet-500" />,
       title: "📬 检查收件箱重要未读邮件",
-      sub: "通过 IMAP 汇总近期邮件主题与发件人，支持审批回复",
+      sub: "汇总近期重要邮件与发件人，支持确认后回复",
       onSelect: () => submitToComposer(SPOTLIGHT_PROMPTS.email),
     },
     {
@@ -209,16 +215,16 @@ export function QuickSpotlight() {
           className="size-4 text-indigo-500"
         />
       ),
-      title: "🔌 查看所有可用连接器与插件状态",
-      sub: "全景巡检邮箱、日历、通知推送、知识库与三方 MCP 状态",
+      title: "🔌 查看已连接账号与扩展工具",
+      sub: "检查邮箱、日历、通知推送与扩展服务状态",
       onSelect: () => submitToComposer(SPOTLIGHT_PROMPTS.connectors),
     },
     {
       id: "skills",
       testId: "spotlight-action-skills",
       icon: <IconWand aria-hidden="true" className="size-4 text-pink-500" />,
-      title: "✨ 精选技能库与 SKILL.md 导入",
-      sub: "前往设置 → 技能，一键安装 8 款个人助理技能或导入 GitHub 技能",
+      title: "✨ 精选技能库与技能导入",
+      sub: "前往设置 → 技能，安装个人助理技能或导入新技能",
       onSelect: () => {
         handleOpenChange(false);
         void navigate({ to: "/settings/skills" });

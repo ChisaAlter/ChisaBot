@@ -36,6 +36,7 @@ import { SmoothCollapse } from "@/components/ui/motion-primitives";
 import { useTimeout } from "@/hooks";
 import { useConversationScope } from "@/lib/chat/conversation-scope";
 import { formatElapsed } from "@/lib/conversations/workers";
+import { formatUserError } from "@/lib/user-error";
 import {
   decideDeviceApproval,
   localTaskQueryOptions,
@@ -218,10 +219,12 @@ function DiffBlock({
 }) {
   const act = useLocalTaskAction(threadId);
   const apply = useAsyncAction(() => act(task.id, "apply"), {
-    errorToast: (error) => `应用失败：${error.message}`,
+    errorToast: (error) =>
+      `应用失败：${formatUserError(error, "暂时无法应用改动，请稍后重试。")}`,
   });
   const discard = useAsyncAction(() => act(task.id, "discard"), {
-    errorToast: (error) => `操作失败：${error.message}`,
+    errorToast: (error) =>
+      `操作失败：${formatUserError(error, "暂时无法放弃改动，请稍后重试。")}`,
   });
   const [all, setAll] = useState(false);
   const [patchOpen, setPatchOpen] = useState(false);

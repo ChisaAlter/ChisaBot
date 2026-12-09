@@ -1,5 +1,6 @@
 import {
   IconCheck,
+  IconChevronRight,
   IconCode,
   IconDownload,
   IconHistory,
@@ -30,6 +31,7 @@ import {
 } from "@/components/ui/dialog";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { SmoothCollapse } from "@/components/ui/motion-primitives";
 import {
   Select,
   SelectContent,
@@ -37,6 +39,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { ErrorCard } from "@/components/ui/skyglass";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
@@ -66,10 +69,11 @@ import {
   updateMcpEnhancement,
   validateAppPackage,
 } from "@/lib/app-packages";
+import { cn } from "@/lib/utils";
 
 const RUNTIME_LABELS: Record<AppPackageSummary["runtime"]["kind"], string> = {
-  "node-stdio": "隔离沙箱 Node MCP",
-  "remote-mcp": "远端 MCP",
+  "node-stdio": "本地沙箱运行",
+  "remote-mcp": "远程扩展服务",
   "skills-only": "纯技能包",
 };
 
@@ -141,7 +145,8 @@ export function AppPackagesPanel({ settingItem }: { settingItem?: string }) {
       }
       setReviewId(null);
     },
-    onError: (err: Error) => toast.error(err.message),
+    onError: (err: Error) =>
+      toast.fromError(err, { fallback: "安装微应用失败，请稍后重试。" }),
   });
 
   const disableMutation = useMutation({
@@ -150,7 +155,8 @@ export function AppPackagesPanel({ settingItem }: { settingItem?: string }) {
       void refreshAll();
       toast.success(`已停用「${app.name["zh-CN"]}」并回收沙箱进程`);
     },
-    onError: (err: Error) => toast.error(err.message),
+    onError: (err: Error) =>
+      toast.fromError(err, { fallback: "停用微应用失败，请稍后重试。" }),
   });
 
   const configMutation = useMutation({
@@ -160,17 +166,19 @@ export function AppPackagesPanel({ settingItem }: { settingItem?: string }) {
       toast.success(`已加密保存「${app.name["zh-CN"]}」配置`);
       setConfigApp(null);
     },
-    onError: (err: Error) => toast.error(err.message),
+    onError: (err: Error) =>
+      toast.fromError(err, { fallback: "保存配置失败，请稍后重试。" }),
   });
 
   const oauthMutation = useMutation({
     mutationFn: updateAppPackageOAuth,
     onSuccess: (app) => {
       void refreshAll();
-      toast.success(`已更新「${app.name["zh-CN"]}」Host 托管认证令牌`);
+      toast.success(`已更新「${app.name["zh-CN"]}」托管认证令牌`);
       setOAuthTokenDraft({ accessToken: "", refreshToken: "", headerName: "" });
     },
-    onError: (err: Error) => toast.error(err.message),
+    onError: (err: Error) =>
+      toast.fromError(err, { fallback: "更新认证令牌失败，请稍后重试。" }),
   });
 
   const clearOAuthMutation = useMutation({
@@ -179,7 +187,8 @@ export function AppPackagesPanel({ settingItem }: { settingItem?: string }) {
       void refreshAll();
       toast.success(`已清空「${app.name["zh-CN"]}」认证令牌`);
     },
-    onError: (err: Error) => toast.error(err.message),
+    onError: (err: Error) =>
+      toast.fromError(err, { fallback: "清空认证令牌失败，请稍后重试。" }),
   });
 
   const rollbackMutation = useMutation({
@@ -189,7 +198,8 @@ export function AppPackagesPanel({ settingItem }: { settingItem?: string }) {
       toast.success(`已回滚「${app.name["zh-CN"]}」至 v${app.version}`);
       setHistoryApp(null);
     },
-    onError: (err: Error) => toast.error(err.message),
+    onError: (err: Error) =>
+      toast.fromError(err, { fallback: "回滚版本失败，请稍后重试。" }),
   });
 
   const deleteMutation = useMutation({
@@ -198,7 +208,8 @@ export function AppPackagesPanel({ settingItem }: { settingItem?: string }) {
       void refreshAll();
       toast.success("已删除微应用及其版本记录");
     },
-    onError: (err: Error) => toast.error(err.message),
+    onError: (err: Error) =>
+      toast.fromError(err, { fallback: "删除微应用失败，请稍后重试。" }),
   });
 
   const validateMutation = useMutation({
@@ -211,7 +222,8 @@ export function AppPackagesPanel({ settingItem }: { settingItem?: string }) {
         toast.error(res.errors[0]?.message ?? "静态预检未通过");
       }
     },
-    onError: (err: Error) => toast.error(err.message),
+    onError: (err: Error) =>
+      toast.fromError(err, { fallback: "校验扩展包失败，请稍后重试。" }),
   });
 
   const importMutation = useMutation({
@@ -226,7 +238,8 @@ export function AppPackagesPanel({ settingItem }: { settingItem?: string }) {
       setValidationResult(null);
       setReviewId(res.app.id);
     },
-    onError: (err: Error) => toast.error(err.message),
+    onError: (err: Error) =>
+      toast.fromError(err, { fallback: "导入扩展包失败，请稍后重试。" }),
   });
 
   function openConfigDialog(app: AppPackageSummary): void {
@@ -247,7 +260,7 @@ export function AppPackagesPanel({ settingItem }: { settingItem?: string }) {
       triggerJsonDownload(`${app.id}-${app.version}.chisabot-app.json`, pkg);
       toast.success("已导出脱敏单 JSON 应用包（不含任何密钥或 OAuth 令牌）");
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "导出失败");
+      toast.fromError(error, { fallback: "导出应用包失败，请稍后重试。" });
     }
   }
 
@@ -256,9 +269,7 @@ export function AppPackagesPanel({ settingItem }: { settingItem?: string }) {
       const { authorizationUrl } = await startAppPackageOAuth(app.id);
       window.location.href = authorizationUrl;
     } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : "无法发起 OAuth2 授权",
-      );
+      toast.fromError(error, { fallback: "暂时无法发起账号授权，请稍后重试。" });
     }
   }
 
@@ -304,9 +315,9 @@ export function AppPackagesPanel({ settingItem }: { settingItem?: string }) {
             </Button>
           </div>
         }
-        description="AI 在对话中通过 app-builder 提交的微应用或手动导入的单 JSON 插件包。草稿与升级新版均须经你审阅源码、权限声明与 SHA-256 摘要后手动批准才会运行。"
+        description="AI 在对话中生成的微应用或手动导入的扩展包。草稿与新版升级均须经你审阅源码、权限声明与校验摘要后手动批准才会运行。"
         settingItem={settingItem}
-        title="AI 自研微应用与 MCP 包"
+        title="AI 自研微应用与扩展包"
       >
         <div
           className="space-y-3"
@@ -316,9 +327,21 @@ export function AppPackagesPanel({ settingItem }: { settingItem?: string }) {
           {appsQuery.isPending ? (
             <PageSkeleton rows={2} />
           ) : appsQuery.error ? (
-            <p className="text-destructive text-sm" role="alert">
-              {appsQuery.error.message}
-            </p>
+            <ErrorCard
+              action={
+                <Button
+                  className="mt-2"
+                  onClick={() => void appsQuery.refetch()}
+                  size="sm"
+                  variant="outline"
+                >
+                  {"重新加载"}
+                </Button>
+              }
+              error={appsQuery.error}
+              fallbackDescription="暂时无法加载微应用列表，请稍后重试。"
+              title="微应用列表加载失败"
+            />
           ) : apps.length === 0 ? (
             <PageEmpty>
               {
@@ -476,9 +499,11 @@ export function AppPackagesPanel({ settingItem }: { settingItem?: string }) {
             {detailQuery.isPending ? (
               <PageSkeleton rows={3} />
             ) : detailQuery.error || !detailQuery.data ? (
-              <p className="text-destructive text-sm">
-                {detailQuery.error?.message ?? "无法读取应用详情。"}
-              </p>
+              <ErrorCard
+                error={detailQuery.error}
+                fallbackDescription="无法读取应用详情，请稍后重试。"
+                title="应用详情读取失败"
+              />
             ) : (
               <>
                 <div className="rounded-lg border bg-muted/30 p-3 space-y-1.5 text-xs">
@@ -979,6 +1004,7 @@ export function McpEnhancementsCard({
   );
   const [headerKey, setHeaderKey] = useState("");
   const [headerVal, setHeaderVal] = useState("");
+  const [probeDetailOpen, setProbeDetailOpen] = useState(false);
 
   if (prevServerId !== serverId) {
     setPrevServerId(serverId);
@@ -986,6 +1012,7 @@ export function McpEnhancementsCard({
     setInstructionsDraft(null);
     setHeaderKey("");
     setHeaderVal("");
+    setProbeDetailOpen(false);
   }
 
   const saveMutation = useMutation({
@@ -1000,9 +1027,10 @@ export function McpEnhancementsCard({
       setInstructionsDraft(null);
       setHeaderKey("");
       setHeaderVal("");
-      toast.success("远端 MCP 增强设置已保存");
+      toast.success("远程扩展高级设置已保存");
     },
-    onError: (err: Error) => toast.error(err.message),
+    onError: (err: Error) =>
+      toast.fromError(err, { fallback: "保存远程扩展设置失败，请稍后重试。" }),
   });
 
   const data = enhancementQuery.data;
@@ -1016,21 +1044,44 @@ export function McpEnhancementsCard({
 
   return (
     <PageSection
-      description="配置自动协商（优先 Streamable HTTP，兼容降级 SSE）/ Streamable HTTP / SSE 传输、连接器专属提示词、单工具级启停开关、加密自定义 Header，并查看 mcp-last-good 降级保护状态。"
-      title="MCP 高级增强与降级保护"
+      description="配置连接方式、扩展专属提示词、单工具开关与加密请求头，并在服务异常时查看自动降级保护状态。"
+      title="远程扩展高级设置与可用性保护"
     >
       <div className="space-y-4 rounded-xl border border-border/70 bg-card/60 p-4">
         {data.lastGood?.degraded ? (
           <div
-            className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs space-y-1"
+            className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs space-y-1.5"
             role="status"
           >
             <div className="font-medium text-amber-700 dark:text-amber-300">
-              {`mcp-last-good 降级保护已启用：已保留最近一次可用工具快照（${data.lastGood.tools.length} 个工具，捕获于 ${formatDateTime(data.lastGood.capturedAt)}），未清零现有配置。`}
+              {`自动降级保护已启用：已保留最近一次可用工具快照（${data.lastGood.tools.length} 个工具，捕获于 ${formatDateTime(data.lastGood.capturedAt)}），未清零现有配置。`}
             </div>
             {data.lastGood.lastProbeError ? (
               <div className="text-muted-foreground">
-                {`最近探测错误：${data.lastGood.lastProbeError}`}
+                <button
+                  aria-expanded={probeDetailOpen}
+                  className="inline-flex cursor-pointer items-center gap-1 transition-colors duration-150 hover:text-foreground"
+                  data-testid="mcp-probe-detail-toggle"
+                  onClick={() => setProbeDetailOpen((prev) => !prev)}
+                  type="button"
+                >
+                  <IconChevronRight
+                    aria-hidden
+                    className={cn(
+                      "size-3.5 transition-transform duration-150 ease-out motion-reduce:transition-none",
+                      probeDetailOpen && "rotate-90",
+                    )}
+                  />
+                  {"查看探测详情"}
+                </button>
+                <SmoothCollapse open={probeDetailOpen}>
+                  <pre
+                    className="mt-1.5 whitespace-pre-wrap break-all rounded-md border border-border/60 bg-background/70 p-2 font-mono text-[11px] text-muted-foreground"
+                    data-testid="mcp-probe-detail"
+                  >
+                    {data.lastGood.lastProbeError}
+                  </pre>
+                </SmoothCollapse>
               </div>
             ) : null}
           </div>
@@ -1038,7 +1089,7 @@ export function McpEnhancementsCard({
 
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           <Field>
-            <FieldLabel>{"远端传输协议"}</FieldLabel>
+            <FieldLabel>{"连接方式"}</FieldLabel>
             <Select
               onValueChange={(value) => {
                 if (isMcpTransportMode(value)) {

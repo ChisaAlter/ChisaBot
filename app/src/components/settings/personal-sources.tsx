@@ -21,6 +21,7 @@ import {
 } from "@/components/layout/page-shell";
 import { useWindowEvent } from "@/hooks";
 import { sendPromptToChat } from "@/lib/chat/quote-event";
+import { formatUserError } from "@/lib/user-error";
 import {
   type EmailConnectionInput,
   type EmailConnectionView,
@@ -124,7 +125,10 @@ export function PersonalSourcesSection() {
       setBriefModalTitle("每日晨报卡片预览");
       setBriefMarkdown(markdown);
     },
-    { errorToast: (err) => err.message },
+    {
+      errorToast: (err) =>
+        formatUserError(err, "暂时无法生成今日晨报，请稍后重试。"),
+    },
   );
 
   const checkUpdates = useAsyncAction(
@@ -136,7 +140,10 @@ export function PersonalSourcesSection() {
         queryKey: personalSourcesKeys.all,
       });
     },
-    { errorToast: (err) => err.message },
+    {
+      errorToast: (err) =>
+        formatUserError(err, "暂时无法巡检今日动态，请稍后重试。"),
+    },
   );
 
   const disconnectCalendarMutation = useMutation(
@@ -147,7 +154,10 @@ export function PersonalSourcesSection() {
       await disconnectCalendarMutation.mutateAsync();
       toast.success("已断开日历");
     },
-    { errorToast: (err) => `断开日历失败：${err.message}` },
+    {
+      errorToast: (err) =>
+        `断开日历失败：${formatUserError(err, "请稍后重试。")}`,
+    },
   );
   const disconnectEmailMutation = useMutation(
     disconnectEmailMutationOptions(queryClient),
@@ -157,7 +167,10 @@ export function PersonalSourcesSection() {
       await disconnectEmailMutation.mutateAsync();
       toast.success("已断开收件箱");
     },
-    { errorToast: (err) => `断开收件箱失败：${err.message}` },
+    {
+      errorToast: (err) =>
+        `断开收件箱失败：${formatUserError(err, "请稍后重试。")}`,
+    },
   );
 
   async function disconnectCalendar() {
@@ -275,7 +288,8 @@ export function PersonalSourcesSection() {
               {"重新读取"}
             </Button>
           }
-          description={status.error instanceof Error ? status.error.message : undefined}
+          error={status.error}
+          fallbackDescription="暂时无法读取连接状态，请稍后重试。"
           title="连接状态读取失败"
         />
       ) : (
@@ -548,13 +562,16 @@ export function PersonalPushWebhookSection() {
       await disconnectNotifyMutation.mutateAsync();
       toast.success("已断开随身通知推送");
     },
-    { errorToast: (err) => `断开通知推送失败：${err.message}` },
+    {
+      errorToast: (err) =>
+        `断开通知推送失败：${formatUserError(err, "请稍后重试。")}`,
+    },
   );
 
   async function disconnectNotifyWebhook() {
     const ok = await confirmDialog({
       title: "断开随身通知推送？",
-      description: "将移除已绑定的通知 Webhook 地址。",
+      description: "将移除已绑定的通知推送地址。",
       confirmLabel: "断开",
       destructive: true,
     });
@@ -573,7 +590,10 @@ export function PersonalPushWebhookSection() {
       }
       toast.success("通知平台已接受测试通知");
     },
-    { errorToast: (err) => err.message },
+    {
+      errorToast: (err) =>
+        formatUserError(err, "发送测试通知失败，请稍后重试。"),
+    },
   );
 
   const notifyWh = status.data?.notifyWebhook ?? null;
@@ -617,9 +637,8 @@ export function PersonalPushWebhookSection() {
               {"重试"}
             </Button>
           }
-          description={
-            status.error instanceof Error ? status.error.message : undefined
-          }
+          error={status.error}
+          fallbackDescription="暂时无法读取通知推送状态，请稍后重试。"
           title="通知推送状态读取失败"
         />
       ) : notifyWh ? (
@@ -704,14 +723,17 @@ export function PersonalInboundTriggerSection() {
   const simulateInboundWebhook = useAsyncAction(
     async () => {
       const path = status.data?.inboundWebhook?.path;
-      if (!path) throw new Error("入站 Webhook 地址尚未就绪");
+      if (!path) throw new Error("入站事件接收地址尚未就绪");
       await simulateInboundEvent(path);
       await queryClient.invalidateQueries({
         queryKey: personalSourcesKeys.all,
       });
       toast.success("已触发模拟入站事件！可在个人动态巡检中查看捕获结果");
     },
-    { errorToast: (err) => err.message },
+    {
+      errorToast: (err) =>
+        formatUserError(err, "触发模拟事件失败，请稍后重试。"),
+    },
   );
 
   const rotateInboundTokenMutation = useMutation(
@@ -720,16 +742,19 @@ export function PersonalInboundTriggerSection() {
   const rotateInboundToken = useAsyncAction(
     async () => {
       await rotateInboundTokenMutation.mutateAsync();
-      toast.success("已生成新的入站 Webhook 密钥");
+      toast.success("已生成新的入站接收密钥");
     },
-    { errorToast: (err) => err.message },
+    {
+      errorToast: (err) =>
+        formatUserError(err, "重新生成密钥失败，请稍后重试。"),
+    },
   );
 
   const inboundWh = status.data?.inboundWebhook ?? null;
 
   return (
     <PageSection
-      description="专属个人外部事件入站地址，含私密密钥；适合快速接入脚本或第三方轻量事件通知。"
+      description="专属个人外部事件入站接收地址，含私密密钥；适合快速接入脚本或第三方轻量事件通知。"
       settingItem="notifications.personal-inbound"
       title="个人入站事件触发器"
     >
@@ -747,9 +772,8 @@ export function PersonalInboundTriggerSection() {
               {"重试"}
             </Button>
           }
-          description={
-            status.error instanceof Error ? status.error.message : undefined
-          }
+          error={status.error}
+          fallbackDescription="暂时无法读取入站触发器状态，请稍后重试。"
           title="个人入站触发器状态读取失败"
         />
       ) : inboundWh ? (
@@ -759,11 +783,11 @@ export function PersonalInboundTriggerSection() {
               <IconBolt className="size-4" />
             </ItemMedia>
             <ItemContent>
-              <ItemTitle>{"个人入站 Webhook 地址"}</ItemTitle>
+              <ItemTitle>{"个人入站接收地址"}</ItemTitle>
               <ItemDescription>
                 {inboundWh.lastSummary
                   ? `最近入站事件：${inboundWh.lastSummary}`
-                  : "入站地址含私密密钥，可通过右侧按钮复制、模拟事件或重置密钥。"}
+                  : "入站接收地址含私密密钥，可通过右侧按钮复制、模拟事件或重置密钥。"}
               </ItemDescription>
             </ItemContent>
             <ItemActions className="flex flex-wrap justify-end gap-2">
@@ -772,7 +796,7 @@ export function PersonalInboundTriggerSection() {
                 onClick={() => {
                   const fullUrl = `${window.location.origin}${inboundWh.path}`;
                   void navigator.clipboard?.writeText(fullUrl);
-                  toast.success("已复制入站 Webhook 完整地址");
+                  toast.success("已复制入站接收地址");
                 }}
                 size="sm"
                 variant="outline"
@@ -790,18 +814,18 @@ export function PersonalInboundTriggerSection() {
                 onClick={() => void simulateInboundWebhook.run()}
                 size="sm"
                 state={simulateInboundWebhook.state}
-                title="发送一条模拟外部事件到入站 Webhook"
+                title="发送一条模拟外部事件到入站接收地址"
                 variant="outline"
               >
                 <IconBolt className="mr-1 size-3.5 text-amber-500" />
                 {"模拟入站事件"}
               </Button>
               <Button
-                aria-label="重置入站 Webhook 密钥"
+                aria-label="重置入站接收密钥"
                 data-testid="rotate-inbound-webhook-btn"
                 onClick={() => void rotateInboundToken.run()}
                 size="icon-sm"
-                title="重置入站 Webhook 密钥"
+                title="重置入站接收密钥"
                 variant="ghost"
               >
                 <IconRefresh className="size-3.5" />
@@ -810,7 +834,7 @@ export function PersonalInboundTriggerSection() {
           </Item>
         </PageRows>
       ) : (
-        <PageEmpty>{"个人入站 Webhook 地址尚未初始化，请稍后刷新重试。"}</PageEmpty>
+        <PageEmpty>{"个人入站接收地址尚未初始化，请稍后刷新重试。"}</PageEmpty>
       )}
     </PageSection>
   );
@@ -871,7 +895,8 @@ export function CalendarConnectDialog({
           toast.success("日历已连接");
           onOpenChange(false);
         },
-        onError: (error: Error) => toast.error(error.message),
+        onError: (error: Error) =>
+          toast.fromError(error, { fallback: "连接日历失败，请检查后重试。" }),
       },
     );
   };
@@ -1051,7 +1076,8 @@ export function EmailConnectDialog({
           );
           onOpenChange(false);
         },
-        onError: (error: Error) => toast.error(error.message),
+        onError: (error: Error) =>
+          toast.fromError(error, { fallback: "连接邮箱失败，请检查后重试。" }),
       },
     );
   };
@@ -1292,7 +1318,10 @@ export function NotifyWebhookDialog({
           toast.success("随身通知推送已绑定");
           onOpenChange(false);
         },
-        onError: (error: Error) => toast.error(error.message),
+        onError: (error: Error) =>
+          toast.fromError(error, {
+            fallback: "绑定通知推送失败，请检查后重试。",
+          }),
       },
     );
   };
