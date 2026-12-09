@@ -38,6 +38,7 @@ import {
   isCharacterOnlyCombo,
   LIGHTBOX_HOTKEYS,
   resetHotkeyOverridesForTest,
+  setHotkeyOverride,
   SHELL_HOTKEYS,
 } from "@/lib/hotkeys/hotkeys";
 import {
@@ -98,6 +99,7 @@ beforeAll(async () => {
 }, 20_000);
 
 beforeEach(() => {
+  window.localStorage.clear();
   resetSingleKeyShortcutsForTest();
   resetHotkeyOverridesForTest();
   setShortcutsDialogOpen(false);
@@ -117,6 +119,7 @@ afterEach(() => {
   setShortcutsDialogOpen(false);
   resetHotkeyOverridesForTest();
   resetSingleKeyShortcutsForTest();
+  window.localStorage.clear();
 });
 
 afterAll(async () => {
@@ -189,8 +192,29 @@ describe("isCharacterOnlyCombo", () => {
       false,
     );
     expect(isCharacterOnlyCombo({ key: " ", alt: true })).toBe(false);
-    expect(isCharacterOnlyCombo({ key: "escape" })).toBe(false);
-    expect(isCharacterOnlyCombo({ key: "escape", shift: true })).toBe(false);
+    for (const nonCharKey of [
+      "escape",
+      "tab",
+      "enter",
+      "backspace",
+      "delete",
+      "arrowup",
+      "arrowdown",
+      "arrowleft",
+      "arrowright",
+      "home",
+      "end",
+      "pageup",
+      "pagedown",
+      "f1",
+      "f8",
+      "f12",
+    ]) {
+      expect(isCharacterOnlyCombo({ key: nonCharKey })).toBe(false);
+      expect(isCharacterOnlyCombo({ key: nonCharKey, shift: true })).toBe(
+        false,
+      );
+    }
   });
 
   test("registry contains 15 total shortcuts with 5 character-only entries", () => {
@@ -304,6 +328,43 @@ describe("useHotkey", () => {
       setSingleKeyShortcutsEnabled(true);
     });
     expect(shouldOpenCheatsheetOnQuestionMark(qEvent)).toBe(true);
+  });
+
+  test("keeps non-character control, navigation, and function key overrides active when disabled", () => {
+    let customTopicCount = 0;
+    let escapeStopCount = 0;
+    let newBotCount = 0;
+
+    expect(setHotkeyOverride("new-topic", { key: "f8" })).toEqual({ ok: true });
+    expect(setHotkeyOverride("new-bot", { key: "tab", shift: true })).toEqual({
+      ok: true,
+    });
+
+    function Harness() {
+      useHotkey("new-topic", () => {
+        customTopicCount += 1;
+      });
+      useHotkey("new-bot", () => {
+        newBotCount += 1;
+      });
+      useHotkey("stop-generation", () => {
+        escapeStopCount += 1;
+      });
+      return <div />;
+    }
+
+    render(<Harness />);
+    act(() => {
+      setSingleKeyShortcutsEnabled(false);
+    });
+
+    fireEvent.keyDown(window, { key: "F8" });
+    fireEvent.keyDown(window, { key: "Tab", shiftKey: true });
+    fireEvent.keyDown(window, { key: "Escape" });
+
+    expect(customTopicCount).toBe(1);
+    expect(newBotCount).toBe(1);
+    expect(escapeStopCount).toBe(1);
   });
 });
 

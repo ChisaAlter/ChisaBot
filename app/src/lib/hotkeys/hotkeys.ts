@@ -183,12 +183,36 @@ export const LIGHTBOX_HOTKEYS = [
   },
 ] as const satisfies readonly Hotkey[];
 
+const FUNCTION_KEY_RE = /^f(?:[1-9]|1[0-2])$/;
+
+const NON_CHARACTER_KEYS = new Set([
+  "escape",
+  "tab",
+  "enter",
+  "backspace",
+  "delete",
+  "arrowup",
+  "arrowdown",
+  "arrowleft",
+  "arrowright",
+  "home",
+  "end",
+  "pageup",
+  "pagedown",
+]);
+
 /**
- * Whether a combo uses neither Ctrl/Cmd (`mod`) nor Alt — i.e., a character-only shortcut
- * (including Shift+letter, excluding Escape) covered by WCAG 2.2 SC 2.1.4.
+ * Whether a combo uses neither Ctrl/Cmd (`mod`) nor Alt and targets a printable character key
+ * (including Shift+letter, excluding control/navigation/function keys such as Escape, Tab,
+ * Enter, arrows, Home/End/PageUp/PageDown, Backspace/Delete, and F1–F12) covered by WCAG 2.2 SC 2.1.4.
  */
 export function isCharacterOnlyCombo(combo: HotkeyCombo): boolean {
-  return !combo.mod && !combo.alt && combo.key.toLowerCase() !== "escape";
+  if (combo.mod || combo.alt) return false;
+  const lower = combo.key.toLowerCase();
+  if (NON_CHARACTER_KEYS.has(lower) || FUNCTION_KEY_RE.test(lower)) {
+    return false;
+  }
+  return true;
 }
 
 export function getHotkey(id: HotkeyId): Hotkey {
@@ -264,8 +288,6 @@ const MODIFIER_ONLY_KEYS = new Set([
   "process",
   "unidentified",
 ]);
-
-const FUNCTION_KEY_RE = /^f(?:[1-9]|1[0-2])$/;
 
 /**
  * Converts a KeyboardEvent into a recordable HotkeyCombo.
@@ -583,8 +605,16 @@ export function installHotkeyOverrides(): void {
   }
 }
 
-/** 仅供单元测试重置内存缓存与录制态。 */
+/** 仅供单元测试重置内存缓存、持久化覆盖项与录制态。 */
 export function resetHotkeyOverridesForTest(): void {
   overridesState = null;
   captureActiveCount = 0;
+  try {
+    if (typeof window !== "undefined") {
+      window.localStorage.removeItem(HOTKEY_OVERRIDES_STORAGE_KEY);
+    }
+  } catch {
+    // 忽略测试环境存储受限
+  }
+  emitOverrides();
 }
