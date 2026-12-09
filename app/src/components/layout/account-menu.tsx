@@ -24,7 +24,6 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { GlassAvatar } from "@/components/layout/glass-topbar";
-import { useOpenTaskCenter } from "@/components/task-center/task-center-provider";
 import { useTheme } from "@/components/theme-provider";
 import {
   DropdownMenu,
@@ -146,7 +145,6 @@ export function AccountMenu({
   const signOut = useMutation(signOutMutationOptions(queryClient));
   const pending = usePendingActionCount();
   const [open, setOpen] = useState(false);
-  const openTaskCenter = useOpenTaskCenter();
   const resolvedSide = side ?? (compact ? "right" : "top");
 
   /*
@@ -324,12 +322,12 @@ export function AccountMenu({
           <Row
             icon={<IconListCheck className={icon} />}
             label={"任务中心"}
-            onClick={() => {
-              setMenuOpen(false);
-              if (sidebar?.isMobile) sidebar.setOpenMobile(false);
-              onNavigate?.();
-              openTaskCenter();
-            }}
+            onClick={() => go("/tasks")}
+            onPrefetch={() =>
+              void router
+                .preloadRoute({ to: "/tasks" })
+                .catch(() => undefined)
+            }
           />
           <Row
             icon={<IconAlarm className={icon} />}

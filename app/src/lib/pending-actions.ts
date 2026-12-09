@@ -3,11 +3,13 @@ import { useMemo } from "react";
 import { type ApprovalInboxData, approvalInboxOptions } from "@/lib/approvals";
 import { recentConfirmationsQueryOptions } from "@/lib/confirmations";
 import { useKeptVisibility } from "@/lib/kept-visible";
+import { taskCenterSnapshotOptions } from "@/lib/task-center-api";
 import {
   CONFIRM_CATEGORY_INFO,
   type ConfirmCategory,
   type ConfirmRequestView,
 } from "../../../shared/confirmations";
+import type { TaskCenterSnapshot } from "../../../shared/task-center";
 
 export type PendingApprovalsSlice = {
   requests?: readonly { status: string }[] | null;
@@ -54,20 +56,27 @@ export type PendingActionItem =
       question: PendingApprovalQuestionItem;
     };
 
+export type PendingTaskDecisionsSlice = {
+  decisionCounts?: { pending?: number } | null;
+  outbox?: readonly { status: string }[] | null;
+};
+
 export type PendingActionsData = {
   items: readonly PendingActionItem[];
   totalCount: number;
   approvals: ApprovalInboxData | undefined;
   confirms: readonly ConfirmRequestView[] | undefined;
+  taskSnapshot: TaskCenterSnapshot | undefined;
   isFetching: boolean;
 };
 
 /**
- * 汇总「待处理」角标数量：未处理审批请求 + 待回答问题 + 待点确认卡片（DESIGN.md §71.1）。
+ * 汇总「待处理」角标数量：未处理审批请求 + 待回答问题 + 待点确认卡片 + 任务中心待确认决定（DESIGN.md §71.1）。
  */
 export function countPendingActions(
   approvals?: PendingApprovalsSlice | null,
   confirms?: PendingConfirmSlice | null,
+  taskSnapshot?: PendingTaskDecisionsSlice | null,
 ): number {
   const requests = Array.isArray(approvals?.requests)
     ? approvals.requests.filter((r) => r.status === "pending").length
@@ -78,7 +87,13 @@ export function countPendingActions(
   const pendingConfirms = Array.isArray(confirms)
     ? confirms.filter((r) => r.status === "pending").length
     : 0;
-  return requests + questions + pendingConfirms;
+  const pendingDecisions =
+    typeof taskSnapshot?.decisionCounts?.pending === "number"
+      ? taskSnapshot.decisionCounts.pending
+      : Array.isArray(taskSnapshot?.outbox)
+        ? taskSnapshot.outbox.filter((item) => item.status === "pending").length
+        : 0;
+  return requests + questions + pendingConfirms + pendingDecisions;
 }
 
 /**
@@ -148,7 +163,7 @@ export function mergePendingActionItems(
 }
 
 /**
- * 订阅审批收件箱与近期确认卡片，返回三源合一队列与精确待处理总数（与 `usePendingActionCount` 同源）。
+ * 订阅审批收件箱、近期确认卡片与任务中心快照，返回队列项与四源合一待处理总数（侧栏徽章与灵动岛严格同源）。
  */
 export function usePendingActionsData(): PendingActionsData {
   const visibility = useKeptVisibility();
@@ -158,32 +173,34 @@ export function usePendingActionsData(): PendingActionsData {
   const confirms = useQuery(
     recentConfirmationsQueryOptions({ poll: () => visibility.get() }),
   );
+  const taskSnapshot = useQuery(
+    taskCenterSnapshotOptions({ poll: () => visibility.get() }),
+  );
 
   const items = useMemo(
     () => mergePendingActionItems(approvals.data, confirms.data),
     [approvals.data, confirms.data],
   );
-  const totalCount = countPendingActions(approvals.data, confirms.data);
+  const totalCount = countPendingActions(
+    approvals.data,
+    confirms.data,
+    taskSnapshot.data,
+  );
 
   return {
     items,
     totalCount,
     approvals: approvals.data,
     confirms: confirms.data,
-    isFetching: approvals.isFetching || confirms.isFetching,
+    taskSnapshot: taskSnapshot.data,
+    isFetching:
+      approvals.isFetching || confirms.isFetching || taskSnapshot.isFetching,
   };
 }
 
 /**
- * 订阅审批收件箱与近期确认卡片，返回当前待处理总数。
+ * 订阅审批收件箱、近期确认卡片与任务中心快照，返回当前待处理总数。
  */
 export function usePendingActionCount(): number {
-  const visibility = useKeptVisibility();
-  const approvals = useQuery(
-    approvalInboxOptions({ poll: () => visibility.get() }),
-  );
-  const confirms = useQuery(
-    recentConfirmationsQueryOptions({ poll: () => visibility.get() }),
-  );
-  return countPendingActions(approvals.data, confirms.data);
+  return usePendingActionsData().totalCount;
 }

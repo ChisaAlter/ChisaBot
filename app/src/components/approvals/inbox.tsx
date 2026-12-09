@@ -4,11 +4,20 @@ import {
   IconHelpCircle,
   IconShieldCheck,
 } from "@tabler/icons-react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useInfiniteQuery,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useMemo, useRef } from "react";
 import { ConfirmRow } from "@/components/approvals/confirm-row";
 import { ConfirmationPages } from "@/components/approvals/confirmation-pages";
+import {
+  TaskCenterDecisionCard,
+  TaskCenterDecisionHistory,
+  TaskCenterDecisionMore,
+} from "@/components/approvals/task-center-decisions";
 import { StructuredQuestionBody } from "@/components/approvals/user-form-fields";
 import {
   DecisionCard,
@@ -37,16 +46,21 @@ import { botLifecycleKeys } from "@/lib/bot-lifecycle/queries";
 import { confirmKeys, useConfirmationPage } from "@/lib/confirmations";
 import { botFactoryApprovalSpec } from "@/lib/conversations/bot-factory-tool";
 import { agoText } from "@/lib/im";
+import { decisionListOptions, taskCenterKeys } from "@/lib/task-center-api";
 
 /**
  * 「待处理」（`/approvals`）：
- * 全部阻塞审批与机器人提问卡片统一收编至 `DecisionCard`，提问表单复用唯一 `StructuredQuestionBody` 内核。
+ * 统一汇聚聊天确认卡片、上游审批请求、机器人提问与任务中心待确认决定，并在页底提供折叠的历史决定记录。
  */
 export function PendingInbox() {
   const cache = useQueryClient();
   const upstream = useQuery(approvalInboxOptions());
   const pages = useConfirmationPage("actionable");
   const recent = pages.query;
+  const taskDecisions = useInfiniteQuery(decisionListOptions("pending", true));
+  const resolvedDecisions = useInfiniteQuery(
+    decisionListOptions("resolved", true),
+  );
   const bots = useQuery(agentListQueryOptions());
   const botName = useMemo(() => {
     const names = new Map((bots.data ?? []).map((bot) => [bot.id, bot.name]));
@@ -57,6 +71,7 @@ export function PendingInbox() {
       cache.invalidateQueries({ queryKey: ["approvals"] }),
       cache.invalidateQueries({ queryKey: confirmKeys.all }),
       cache.invalidateQueries({ queryKey: botLifecycleKeys.all }),
+      cache.invalidateQueries({ queryKey: taskCenterKeys.all }),
     ]);
 
   const confirms = recent.data?.requests ?? [];
@@ -64,15 +79,46 @@ export function PendingInbox() {
     (request) => request.status === "pending",
   );
   const questions = upstream.data?.questions ?? [];
-  const loading = recent.isPending || upstream.isPending;
+  const pendingDecisions = [
+    ...new Map(
+      taskDecisions.data?.pages
+        .flatMap((page) => page.outbox)
+        .map((item) => [item.id, item]),
+    ).values(),
+  ];
+  const handledDecisions = [
+    ...new Map(
+      resolvedDecisions.data?.pages
+        .flatMap((page) => page.outbox)
+        .map((item) => [item.id, item]),
+    ).values(),
+  ];
+  const taskDecisionsFailed =
+    taskDecisions.isError ||
+    (!taskDecisions.data && taskDecisions.errorUpdateCount > 0);
+  const loading =
+    recent.isPending ||
+    upstream.isPending ||
+    (taskDecisions.isPending && !taskDecisionsFailed);
   const failed = recent.error || upstream.error;
-  const total = confirms.length + requests.length + questions.length;
+  const total =
+    confirms.length +
+    requests.length +
+    questions.length +
+    pendingDecisions.length;
   const reload = useAsyncAction(
     async () => {
       await Promise.all([
         recent.refetch({ throwOnError: true }),
         upstream.refetch({ throwOnError: true }),
+        taskDecisions.refetch({ throwOnError: true }),
       ]);
+    },
+    { errorToast: (error) => error.message },
+  );
+  const reloadDecisions = useAsyncAction(
+    async () => {
+      await taskDecisions.refetch({ throwOnError: true });
     },
     { errorToast: (error) => error.message },
   );
@@ -99,9 +145,9 @@ export function PendingInbox() {
           detail={(recent.error ?? upstream.error)?.message}
           title="待处理的事暂时读不到"
         />
-      ) : total === 0 ? (
+      ) : total === 0 && !taskDecisionsFailed ? (
         <EmptyState
-          description="机器人要做有后果的事（对外发消息、删除、付款、操作你的电脑）时会在聊天里先问你；没来得及点的会留在这里。"
+          description="机器人要做有后果的事（对外发消息、删除、付款、操作你的电脑）或后台任务需要关键决策时，会集中留在这里等你确认。"
           icon={<IconChecks className="size-6" />}
           title="没有等你处理的事"
         />
@@ -151,9 +197,65 @@ export function PendingInbox() {
               </div>
             </PageSection>
           ) : null}
+          {pendingDecisions.length || taskDecisionsFailed ? (
+            <PageSection
+              title={
+                pendingDecisions.length
+                  ? `任务中心待确认 · ${pendingDecisions.length}`
+                  : "任务中心待确认"
+              }
+            >
+              {taskDecisionsFailed ? (
+                <ErrorCard
+                  action={
+                    <Button
+                      className="mt-2"
+                      feedback="refresh"
+                      onClick={() => void reloadDecisions.run()}
+                      size="sm"
+                      state={reloadDecisions.state}
+                      variant="outline"
+                    >
+                      {"重试"}
+                    </Button>
+                  }
+                  description="任务中心的待确认决定暂时无法读取。"
+                  detail={taskDecisions.error?.message}
+                  title="任务中心决定加载失败"
+                />
+              ) : null}
+              {pendingDecisions.length ? (
+                <div className="tc-decisions">
+                  {pendingDecisions.map((decision) => (
+                    <TaskCenterDecisionCard
+                      decision={decision}
+                      key={decision.id}
+                      onChanged={() => void refresh()}
+                    />
+                  ))}
+                </div>
+              ) : null}
+              {taskDecisions.data ? (
+                <TaskCenterDecisionMore
+                  hasMore={taskDecisions.hasNextPage}
+                  loading={taskDecisions.isFetchingNextPage}
+                  onMore={() => void taskDecisions.fetchNextPage()}
+                  shown={pendingDecisions.length}
+                  total={taskDecisions.data.pages[0]?.total ?? 0}
+                />
+              ) : null}
+            </PageSection>
+          ) : null}
         </>
       )}
       <ConfirmationPages {...pages} />
+      <TaskCenterDecisionHistory
+        handled={handledDecisions}
+        hasMore={resolvedDecisions.hasNextPage}
+        loading={resolvedDecisions.isFetchingNextPage}
+        onMore={() => void resolvedDecisions.fetchNextPage()}
+        total={resolvedDecisions.data?.pages[0]?.total ?? 0}
+      />
       <Link className="pending-prefs-link" to="/settings/approvals">
         <span>
           <span className="pending-prefs-t">{"哪些事先问我"}</span>

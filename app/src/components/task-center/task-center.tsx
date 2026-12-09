@@ -1,22 +1,14 @@
 import { Popover } from "@base-ui/react/popover";
 import {
   IconActivity,
-  IconAdjustments,
   IconArrowUpRight,
-  IconCheck,
   IconChevronDown,
-  IconCircleCheck,
-  IconClock,
   IconHistory,
   IconInbox,
   IconLayoutKanban,
-  IconListDetails,
   IconPlus,
   IconRefresh,
   IconSearch,
-  IconSend,
-  IconUser,
-  IconX,
 } from "@tabler/icons-react";
 import {
   useInfiniteQuery,
@@ -24,22 +16,21 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { type ReactNode, useRef, useState } from "react";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { useRef, useState } from "react";
 import { PageShell, PageSkeleton } from "@/components/layout/page-shell";
-import { AgentsRailCard } from "@/components/panels/agents-rail-card";
 import { useAsyncAction } from "@/components/ui/async-action";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
   ContentEnter,
   SmoothCollapse,
 } from "@/components/ui/motion-primitives";
 import { useExternalConnection, useResizeObserver } from "@/hooks";
+import { currentUserQueryOptions } from "@/lib/auth/queries";
 import { smoothScrollIntoView } from "@/lib/motion";
 import {
-  decisionListOptions,
   taskCenterApi,
-  taskCenterCapabilityOptions,
   taskCenterKeys,
   taskCenterSnapshotOptions,
   taskCenterWatchItemsOptions,
@@ -51,61 +42,33 @@ import {
   TASK_CATEGORIES,
   type TaskCapability,
   type TaskCategory,
-  type TaskCenterDecision,
   type TaskCenterTask,
   type TaskListView,
 } from "../../../../shared/task-center";
-import type {
-  TaskDismissInput,
-  TaskWatchItem,
-} from "../../../../shared/task-center-proactive";
-import { ContextSettings } from "./context-settings";
+import type { TaskWatchItem } from "../../../../shared/task-center-proactive";
 import { CreateTask } from "./create-task";
-import {
-  CATEGORY_LABELS,
-  formatExecutorLabel,
-  RISK_LABELS,
-  taskDate,
-} from "./labels";
-import { SourceSettings } from "./source-settings";
+import { CATEGORY_LABELS, formatExecutorLabel, taskDate } from "./labels";
 import { TaskBoard } from "./task-board";
 import { TaskDetail, TaskStatusBadge } from "./task-detail";
 import "./task-center.css";
 
-export type TaskCenterView =
-  | "inbox"
-  | "board"
-  | "outbox"
-  | "active"
-  | "history"
-  | "sources"
-  | "context"
-  | "capabilities";
+export type TaskCenterView = "inbox" | "board" | "active" | "history";
 const views = [
   { id: "inbox", label: "收件箱", icon: IconInbox },
   { id: "board", label: "看板", icon: IconLayoutKanban },
-  { id: "outbox", label: "发件箱", icon: IconSend },
   { id: "active", label: "进行中", icon: IconActivity },
   { id: "history", label: "历史", icon: IconHistory },
-  { id: "sources", label: "信息源", icon: IconAdjustments },
-  { id: "context", label: "我的上下文", icon: IconUser },
-  { id: "capabilities", label: "工具与智能体", icon: IconListDetails },
 ] as const;
 const titles: Record<TaskCenterView, string> = {
   inbox: "等待安排的事项",
   board: "任务看板",
-  outbox: "需要你确认",
   active: "正在推进",
   history: "历史与交付",
-  sources: "巡检信息源",
-  context: "我的工作上下文",
-  capabilities: "工具与智能体",
 };
 const descriptions: Partial<Record<TaskCenterView, string>> = {
   inbox: "主动发现的待办和你交付的目标，统一在这里安排。",
   board:
     "在四列看板上统筹个人任务与本机 Markdown 路线图，点击即可交给机器人推进并自动回写成果。",
-  outbox: "查看拟执行的具体内容，批准后继续，拒绝则停止这项操作。",
   active: "跟踪执行、等待和暂停的任务，随时查看进度或介入。",
   history: "查看已交付成果、失败原因和取消记录。",
 };
@@ -122,30 +85,32 @@ export function TaskCenter({
   onClose?: () => void;
 }) {
   const snapshot = useQuery(taskCenterSnapshotOptions());
+  const { data: currentUser } = useQuery(currentUserQueryOptions());
+  const isAdmin = currentUser?.role === "admin";
+  const visibleViews = isAdmin
+    ? views
+    : views.filter((item) => item.id !== "board");
+  const effectiveView: TaskCenterView =
+    !isAdmin && view === "board" ? "inbox" : view;
   const queryClient = useQueryClient();
+  const routerNavigate = useNavigate();
   const [createOpen, setCreateOpen] = useState(false);
   const createTrigger = useRef<HTMLButtonElement>(null);
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("");
-  const taskView = ["inbox", "active", "history"].includes(view);
+  const taskView = ["inbox", "active", "history"].includes(effectiveView);
   const tasks = useInfiniteQuery(
     taskListOptions(
       {
-        view: taskView ? (view as TaskListView) : "inbox",
+        view: taskView ? (effectiveView as TaskListView) : "inbox",
         ...(category ? { category: category as TaskCategory } : {}),
         ...(search.trim() ? { search: search.trim() } : {}),
       },
       taskView,
     ),
   );
-  const decisions = useInfiniteQuery(
-    decisionListOptions("pending", view === "outbox"),
-  );
-  const resolved = useInfiniteQuery(
-    decisionListOptions("resolved", view === "outbox"),
-  );
   const watchItemsQuery = useQuery({
-    ...taskCenterWatchItemsOptions(view === "inbox"),
+    ...taskCenterWatchItemsOptions(effectiveView === "inbox"),
     retry: false,
   });
   const activeWatchItems = (watchItemsQuery.data?.watchItems ?? []).filter(
@@ -159,29 +124,20 @@ export function TaskCenter({
     if (!selected || nav.scrollWidth <= nav.clientWidth) return;
     smoothScrollIntoView(selected, { inline: "center", block: "nearest" });
   };
-  useExternalConnection(view, () => {
+  useExternalConnection(effectiveView, () => {
     navigation.current?.closest(".page-scroll")?.scrollTo({ top: 0 });
     revealSelection();
   });
-  useResizeObserver(navigation, revealSelection, true, view);
+  useResizeObserver(navigation, revealSelection, true, effectiveView);
   const data = snapshot.data;
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: taskCenterKeys.all });
   };
-  const pending = [
-    ...new Map(
-      decisions.data?.pages
-        .flatMap((page) => page.outbox)
-        .map((item) => [item.id, item]),
-    ).values(),
-  ];
-  const handled = [
-    ...new Map(
-      resolved.data?.pages
-        .flatMap((page) => page.outbox)
-        .map((item) => [item.id, item]),
-    ).values(),
-  ];
+  const openTaskSettings = (
+    tab: "sources" | "context" | "capabilities" = "sources",
+  ) => {
+    void routerNavigate({ to: "/settings/tasks", search: { tab } });
+  };
   const activeCount = data ? activeTaskCount(data.counts) : 0;
   const displayed = [
     ...new Map(
@@ -190,19 +146,8 @@ export function TaskCenter({
         .map((item) => [item.id, item]),
     ).values(),
   ];
-  const pendingCount =
-    data?.decisionCounts?.pending ??
-    data?.outbox.filter((item) => item.status === "pending").length ??
-    0;
-  const sourceErrors =
-    data?.sources.filter((source) => source.lastStatus === "failed").length ??
-    0;
   const tasksFailed =
     tasks.isError || (!tasks.data && tasks.errorUpdateCount > 0);
-  const decisionsFailed =
-    decisions.isError || (!decisions.data && decisions.errorUpdateCount > 0);
-  const resolvedFailed =
-    resolved.isError || (!resolved.data && resolved.errorUpdateCount > 0);
   return (
     <PageShell
       title="任务中心"
@@ -210,10 +155,19 @@ export function TaskCenter({
       className="tc-page"
       description="把目标交给机器人，在这里掌握进展与关键决策。"
       action={
-        <Button ref={createTrigger} onClick={() => setCreateOpen(true)}>
-          <IconPlus />
-          新建任务
-        </Button>
+        <div className="tc-header-actions">
+          <Link
+            className={buttonVariants({ variant: "ghost" })}
+            search={{ tab: "sources" }}
+            to="/settings/tasks"
+          >
+            任务设置
+          </Link>
+          <Button ref={createTrigger} onClick={() => setCreateOpen(true)}>
+            <IconPlus />
+            新建任务
+          </Button>
+        </div>
       }
     >
       <div className="tc-service-bar">
@@ -268,32 +222,25 @@ export function TaskCenter({
         </Button>
       </div>
       <nav ref={navigation} className="tc-nav" aria-label="任务中心分区">
-        {views.map(({ id, label, icon: Icon }) => {
+        {visibleViews.map(({ id, label, icon: Icon }) => {
           const count =
             id === "inbox"
               ? (data?.counts.inbox ?? 0)
-              : id === "outbox"
-                ? pendingCount
-                : id === "active"
-                  ? activeCount
-                  : id === "sources"
-                    ? sourceErrors
-                    : 0;
+              : id === "active"
+                ? activeCount
+                : 0;
           return (
             <button
               key={id}
               type="button"
-              aria-current={view === id ? "page" : undefined}
+              aria-current={effectiveView === id ? "page" : undefined}
               aria-label={count ? `${label}，${count} 项` : label}
-              className={cn("tc-nav-item", view === id && "is-active")}
+              className={cn("tc-nav-item", effectiveView === id && "is-active")}
               onClick={() => onNavigate(id)}
             >
               <Icon size={17} aria-hidden />
               <span>{label}</span>
-              {id === "inbox" ||
-              id === "outbox" ||
-              id === "active" ||
-              id === "sources" ? (
+              {id === "inbox" || id === "active" ? (
                 <span
                   className="tc-nav-count"
                   aria-hidden="true"
@@ -322,19 +269,17 @@ export function TaskCenter({
       {snapshot.isPending ? <PageSkeleton rows={4} /> : null}
       {data ? (
         <div className={cn("tc-workspace", taskId && "has-detail")}>
-          <ContentEnter className="tc-main" key={view}>
-            {view !== "sources" && view !== "context" ? (
-              <div className="tc-section-heading">
-                <h2>{titles[view]}</h2>
-                {descriptions[view] ? (
-                  <p className="tc-muted">{descriptions[view]}</p>
-                ) : null}
-              </div>
-            ) : null}
-            {view === "inbox" && activeWatchItems.length > 0 ? (
+          <ContentEnter className="tc-main" key={effectiveView}>
+            <div className="tc-section-heading">
+              <h2>{titles[effectiveView]}</h2>
+              {descriptions[effectiveView] ? (
+                <p className="tc-muted">{descriptions[effectiveView]}</p>
+              ) : null}
+            </div>
+            {effectiveView === "inbox" && activeWatchItems.length > 0 ? (
               <InboxWatchSummary
                 items={activeWatchItems}
-                onManageSources={() => onNavigate("sources")}
+                onManageSources={() => openTaskSettings("sources")}
                 onPromoted={refresh}
               />
             ) : null}
@@ -380,7 +325,7 @@ export function TaskCenter({
                         key={task.id}
                         task={task}
                         selected={task.id === taskId}
-                        onSelect={() => onNavigate(view, task.id)}
+                        onSelect={() => onNavigate(effectiveView, task.id)}
                       />
                     ))}
                   </ul>
@@ -390,25 +335,25 @@ export function TaskCenter({
                     <h3>
                       {search || category
                         ? "没有匹配的任务"
-                        : view === "inbox"
+                        : effectiveView === "inbox"
                           ? "Inbox 暂时没有待办"
-                          : view === "active"
+                          : effectiveView === "active"
                             ? "当前没有进行中的任务"
                             : "尚无历史记录"}
                     </h3>
                     <p>
                       {search || category
                         ? "换个关键词，或查看全部分类。"
-                        : view === "inbox"
+                        : effectiveView === "inbox"
                           ? "添加信息源，让机器人定期发现值得推进的事项。也可以直接交付一个目标。"
-                          : view === "active"
+                          : effectiveView === "active"
                             ? "从 Inbox 选一项开始，计划与进度会出现在这里。"
                             : "任务完成后，可以在这里重新打开成果与执行记录。"}
                     </p>
-                    {view === "inbox" && !search && !category ? (
+                    {effectiveView === "inbox" && !search && !category ? (
                       <Button
                         variant="outline"
-                        onClick={() => onNavigate("sources")}
+                        onClick={() => openTaskSettings("sources")}
                       >
                         配置信息源
                         <IconArrowUpRight />
@@ -427,104 +372,22 @@ export function TaskCenter({
                 ) : null}
               </>
             ) : null}
-            {view === "outbox" ? (
-              <>
-                {decisionsFailed ? (
-                  <ListError
-                    error={decisions.error}
-                    retry={() => decisions.refetch({ throwOnError: true })}
-                  />
-                ) : null}
-                {decisions.isPending && !decisionsFailed ? (
-                  <PageSkeleton rows={2} />
-                ) : null}
-                <div className="tc-decisions">
-                  {pending.map((decision) => (
-                    <Decision
-                      key={decision.id}
-                      decision={decision}
-                      onChanged={refresh}
-                      onTask={() => onNavigate("outbox", decision.taskId)}
-                    />
-                  ))}
-                </div>
-                {!pending.length && decisions.isSuccess ? (
-                  <div className="tc-empty">
-                    <IconCircleCheck size={30} aria-hidden />
-                    <h3>暂时没有待确认事项</h3>
-                    <p>重要决策、对外沟通与敏感操作会集中到这里。</p>
-                  </div>
-                ) : null}
-                {decisions.data ? (
-                  <ListMore
-                    shown={pending.length}
-                    total={decisions.data.pages[0]?.total ?? 0}
-                    hasMore={decisions.hasNextPage}
-                    loading={decisions.isFetchingNextPage}
-                    onMore={() => void decisions.fetchNextPage()}
-                  />
-                ) : null}
-                {resolvedFailed ? (
-                  <ListError
-                    error={resolved.error}
-                    retry={() => resolved.refetch({ throwOnError: true })}
-                  />
-                ) : null}
-                {handled.length ? (
-                  <TcDisclosure
-                    className="tc-decision-history"
-                    summary="已处理的决定"
-                  >
-                    {handled.map((decision) => (
-                      <button
-                        className="tc-decision-history-item"
-                        key={decision.id}
-                        type="button"
-                        onClick={() => onNavigate("outbox", decision.taskId)}
-                      >
-                        <span>{decision.proposedAction.title}</span>
-                        <span>
-                          {decision.status === "approved"
-                            ? "已批准"
-                            : decision.status === "rejected"
-                              ? "已拒绝"
-                              : "已替代"}{" "}
-                          · {taskDate(decision.decidedAt)}
-                        </span>
-                      </button>
-                    ))}
-                    <ListMore
-                      shown={handled.length}
-                      total={resolved.data?.pages[0]?.total ?? 0}
-                      hasMore={resolved.hasNextPage}
-                      loading={resolved.isFetchingNextPage}
-                      onMore={() => void resolved.fetchNextPage()}
-                    />
-                  </TcDisclosure>
-                ) : null}
-              </>
-            ) : null}
-            {view === "board" ? (
+            {isAdmin && effectiveView === "board" ? (
               <TaskBoard
                 onCloseCenter={onClose}
-                onOpenSources={() => onNavigate("sources")}
-                onOpenTask={(id) => onNavigate(view, id)}
+                onOpenSources={() => openTaskSettings("sources")}
+                onOpenTask={(id) => onNavigate(effectiveView, id)}
                 tasks={data.tasks}
               />
             ) : null}
-            {view === "sources" ? (
-              <SourceSettings sources={data.sources} onChanged={refresh} />
-            ) : null}
-            {view === "context" ? <ContextSettings /> : null}
-            {view === "capabilities" ? <Capabilities /> : null}
           </ContentEnter>
           {taskId ? (
             <ContentEnter key={taskId}>
               <TaskDetail
                 id={taskId}
                 allTasks={[...data.tasks, ...displayed]}
-                onClose={() => onNavigate(view)}
-                onSelect={(id) => onNavigate(view, id)}
+                onClose={() => onNavigate(effectiveView)}
+                onSelect={(id) => onNavigate(effectiveView, id)}
               />
             </ContentEnter>
           ) : null}
@@ -739,196 +602,5 @@ function TaskRow({
         <TaskStatusBadge task={task} />
       </button>
     </li>
-  );
-}
-function Decision({
-  decision,
-  onChanged,
-  onTask,
-}: {
-  decision: TaskCenterDecision;
-  onChanged: () => void;
-  onTask: () => void;
-}) {
-  const queryClient = useQueryClient();
-  const capabilities = queryClient.getQueryData<{
-    capabilities: TaskCapability[];
-  }>(taskCenterKeys.capabilities)?.capabilities;
-  const decide = useMutation({
-    mutationFn: (input: { approved: boolean; suppress?: TaskDismissInput }) =>
-      taskCenterApi.decide(decision.id, input.approved, input.suppress),
-    onSuccess: onChanged,
-  });
-  return (
-    <article className="tc-decision">
-      <div className="tc-decision-title">
-        <span className="tc-status" data-status="waiting_approval">
-          {RISK_LABELS[decision.proposedAction.risk]}
-        </span>
-        <time className="tc-meta" dateTime={decision.createdAt}>
-          {taskDate(decision.createdAt)}
-        </time>
-      </div>
-      <h3>{decision.proposedAction.title}</h3>
-      <p className="tc-prose">{decision.summary}</p>
-      <TcDisclosure defaultOpen summary="拟执行的内容">
-        <p className="tc-prose">{decision.proposedAction.description}</p>
-        <p className="tc-meta">
-          执行方式：
-          {formatExecutorLabel(decision.proposedAction.executor, capabilities)}
-        </p>
-      </TcDisclosure>
-      {decision.notificationError ? (
-        <p className="tc-error">通知未送达：{decision.notificationError}</p>
-      ) : null}
-      {decide.error ? (
-        <p className="tc-error" role="alert">
-          {decide.error.message}
-        </p>
-      ) : null}
-      <div className="tc-actions">
-        <Button
-          onClick={() => decide.mutate({ approved: true })}
-          disabled={decide.isPending}
-          state={
-            decide.isPending && decide.variables?.approved ? "pending" : "idle"
-          }
-        >
-          <IconCheck />
-          批准并继续
-        </Button>
-        <Button
-          variant="outline"
-          onClick={() => decide.mutate({ approved: false })}
-          disabled={decide.isPending}
-          state={
-            decide.isPending &&
-            !decide.variables?.approved &&
-            !decide.variables?.suppress
-              ? "pending"
-              : "idle"
-          }
-        >
-          <IconX />
-          拒绝
-        </Button>
-        <Button
-          variant="outline"
-          onClick={() =>
-            decide.mutate({
-              approved: false,
-              suppress: { action: "muted", scopeKind: "topic" },
-            })
-          }
-          disabled={decide.isPending}
-          state={
-            decide.isPending &&
-            !decide.variables?.approved &&
-            decide.variables?.suppress
-              ? "pending"
-              : "idle"
-          }
-        >
-          拒绝并屏蔽此类
-        </Button>
-        <Button variant="ghost" onClick={onTask}>
-          任务详情
-          <IconArrowUpRight />
-        </Button>
-      </div>
-    </article>
-  );
-}
-function Capabilities() {
-  const query = useQuery(taskCenterCapabilityOptions());
-  if (query.isPending) return <PageSkeleton rows={3} />;
-  if (query.error)
-    return (
-      <div className="tc-error" role="alert">
-        {query.error.message}
-        <Button variant="ghost" onClick={() => void query.refetch()}>
-          重试
-        </Button>
-      </div>
-    );
-  const capabilities = query.data?.capabilities ?? [];
-  return (
-    <div className="tc-capabilities">
-      <p className="tc-muted">
-        执行器和工具的当前可用状态。任务会按实际能力与授权选择执行路径。
-      </p>
-      <AgentsRailCard />
-      {(["executor", "source", "tool"] as const).map((kind) => {
-        const entries = capabilities.filter((entry) => entry.kind === kind);
-        return entries.length ? (
-          <section className="tc-section" key={kind}>
-            <h3>
-              {kind === "executor"
-                ? "执行 Agent"
-                : kind === "source"
-                  ? "信息源"
-                  : "工具"}
-            </h3>
-            <ul>
-              {entries.map((entry) => (
-                <li key={entry.id}>
-                  <span className="tc-capability-icon">
-                    {entry.available ? (
-                      <IconCheck size={18} />
-                    ) : (
-                      <IconClock size={18} />
-                    )}
-                  </span>
-                  <div>
-                    <strong>{entry.name}</strong>
-                    <p>{entry.detail}</p>
-                  </div>
-                  <span
-                    className="tc-status"
-                    data-status={entry.available ? "succeeded" : "paused"}
-                  >
-                    {entry.available ? "可用" : "待配置"}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </section>
-        ) : null;
-      })}
-      {!capabilities.length ? (
-        <p className="tc-notice">尚未报告可用能力，请检查服务器执行器配置。</p>
-      ) : null}
-    </div>
-  );
-}
-
-function TcDisclosure({
-  summary,
-  className,
-  defaultOpen = false,
-  children,
-}: {
-  summary: string;
-  className?: string;
-  defaultOpen?: boolean;
-  children: ReactNode;
-}) {
-  const [open, setOpen] = useState(defaultOpen);
-  return (
-    <div className={className}>
-      <button
-        aria-expanded={open}
-        className="tc-disclosure-btn"
-        onClick={() => setOpen((v) => !v)}
-        type="button"
-      >
-        <IconChevronDown
-          aria-hidden
-          className={`size-3.5 shrink-0 transition-transform duration-200 ${open ? "rotate-180" : ""}`}
-        />
-        <span>{summary}</span>
-      </button>
-      <SmoothCollapse open={open}>{children}</SmoothCollapse>
-    </div>
   );
 }

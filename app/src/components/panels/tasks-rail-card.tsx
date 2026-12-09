@@ -25,7 +25,7 @@ import {
   useMutation,
   useQueryClient,
 } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { type ReactNode, useContext, useMemo, useState } from "react";
 import { CreateTask } from "@/components/task-center/create-task";
 import {
@@ -37,7 +37,6 @@ import {
   taskDate,
   taskProvenanceLabels,
 } from "@/components/task-center/labels";
-import { useOpenTaskCenter } from "@/components/task-center/task-center-provider";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -127,7 +126,6 @@ function StandaloneTasksRailCard() {
 }
 
 function TasksRailCardView({ summary }: { summary: RailTasksSummary }) {
-  const openTaskCenter = useOpenTaskCenter();
   const queryClient = useQueryClient();
   const {
     snapshot,
@@ -140,7 +138,6 @@ function TasksRailCardView({ summary }: { summary: RailTasksSummary }) {
     workers,
     activeWorkers,
     confirmRequests,
-    approvalCount,
   } = summary;
   const [createOpen, setCreateOpen] = useState(false);
   const [detailTarget, setDetailTarget] = useState<RailDetailTarget | null>(
@@ -165,21 +162,13 @@ function TasksRailCardView({ summary }: { summary: RailTasksSummary }) {
             <IconPlus aria-hidden className="size-3.5" />
             {"新建"}
           </button>
-          <button
+          <Link
             className="task-rail-center-link"
-            type="button"
-            onClick={() =>
-              openTaskCenter(
-                approvalCount > 0
-                  ? "outbox"
-                  : activeTasks.length > 0
-                    ? "active"
-                    : "board",
-              )
-            }
+            search={{ view: activeTasks.length > 0 ? "active" : "board" }}
+            to="/tasks"
           >
             {"任务中心"}
-          </button>
+          </Link>
         </div>
       </header>
       <TasksRailBody
@@ -259,7 +248,6 @@ function TasksRailBody({
   detailTarget: RailDetailTarget | null;
   onOpenDetail: (target: RailDetailTarget | null) => void;
 }) {
-  const openTaskCenter = useOpenTaskCenter();
   const queryClient = useQueryClient();
   const orderMap = useTaskRailOrder();
   const [retrying, setRetrying] = useState(false);
@@ -452,13 +440,9 @@ function TasksRailBody({
               })}
             </PresenceList>
             {pendingCount > sortedDecisions.length ? (
-              <button
-                className="task-rail-center-link"
-                type="button"
-                onClick={() => openTaskCenter("outbox")}
-              >
+              <Link className="task-rail-center-link" to="/approvals">
                 查看全部 {pendingCount} 项待确认
-              </button>
+              </Link>
             ) : null}
           </RailSection>
         ) : null}
@@ -523,13 +507,13 @@ function TasksRailBody({
               ))}
             </PresenceList>
             {taskCount > activeTasks.length ? (
-              <button
+              <Link
                 className="task-rail-center-link"
-                type="button"
-                onClick={() => openTaskCenter("active")}
+                search={{ view: "active" }}
+                to="/tasks"
               >
                 查看全部 {taskCount} 项任务
-              </button>
+              </Link>
             ) : null}
           </RailSection>
         ) : null}
@@ -562,13 +546,13 @@ function TasksRailBody({
               <div>
                 <p>{"当前没有待跟进的任务"}</p>
                 {inboxCount > 0 ? (
-                  <button
+                  <Link
                     className="task-rail-center-link"
-                    type="button"
-                    onClick={() => openTaskCenter("inbox")}
+                    search={{ view: "inbox" }}
+                    to="/tasks"
                   >
                     {`查看 ${inboxCount} 项待安排事项`}
-                  </button>
+                  </Link>
                 ) : (
                   <span>
                     {"可以在对话中交办，或点右上角「新建」直接创建。"}

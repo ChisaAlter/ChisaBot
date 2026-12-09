@@ -1,43 +1,37 @@
-import { createContext, type ReactNode, useContext, useState } from "react";
-import { lazyDialog } from "@/components/ui/lazy-dialog";
+import { useNavigate } from "@tanstack/react-router";
+import { type ReactNode, useCallback } from "react";
 import type { TaskCenterView } from "./task-center";
 
-const TaskCenterDialog = lazyDialog(() =>
-  import("./task-center-dialog").then((m) => m.TaskCenterDialog),
-);
-type OpenTaskCenter = (view?: TaskCenterView, taskId?: string) => void;
-const TaskCenterContext = createContext<OpenTaskCenter | null>(null);
+export type OpenTaskCenterTarget =
+  | TaskCenterView
+  | "outbox"
+  | "sources"
+  | "context"
+  | "capabilities";
+type OpenTaskCenter = (view?: OpenTaskCenterTarget, taskId?: string) => void;
 
-/** 弹层属于登录外壳，不属于路由；从聊天、设置或管理打开都保留原页。 */
+/** 兼容包装：任务中心已升级为独立路由 `/tasks`，不再挂载弹层。 */
 export function TaskCenterProvider({ children }: { children: ReactNode }) {
-  const [selection, setSelection] = useState<{
-    open: boolean;
-    view: TaskCenterView;
-    taskId?: string;
-  }>({ open: false, view: "inbox" });
-  const [openTaskCenter] = useState<OpenTaskCenter>(
-    () =>
-      (view: TaskCenterView = "inbox", taskId?: string) =>
-        setSelection({ open: true, view, taskId }),
-  );
-  return (
-    <TaskCenterContext value={openTaskCenter}>
-      {children}
-      <TaskCenterDialog
-        {...selection}
-        onOpenChange={(open) =>
-          setSelection((current) => ({ ...current, open }))
-        }
-        onNavigate={(view, taskId) =>
-          setSelection({ open: true, view, taskId })
-        }
-      />
-    </TaskCenterContext>
-  );
+  return <>{children}</>;
 }
 
 export function useOpenTaskCenter(): OpenTaskCenter {
-  const open = useContext(TaskCenterContext);
-  if (!open) throw new Error("任务中心入口必须位于 TaskCenterProvider 内");
-  return open;
+  const navigate = useNavigate();
+  return useCallback<OpenTaskCenter>(
+    (view = "inbox", taskId) => {
+      if (view === "outbox") {
+        void navigate({ to: "/approvals" });
+        return;
+      }
+      if (view === "sources" || view === "context" || view === "capabilities") {
+        void navigate({ to: "/settings/tasks", search: { tab: view } });
+        return;
+      }
+      void navigate({
+        to: "/tasks",
+        search: { view, ...(taskId ? { task: taskId } : {}) },
+      });
+    },
+    [navigate],
+  );
 }
