@@ -8,13 +8,20 @@ import {
 } from "bun:test";
 import type { Message } from "@ag-ui/core";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
-import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  waitFor,
+} from "@testing-library/react";
 import { createElement as h } from "react";
 import {
   type MessageBranchInfo,
   readMessageBranch,
   sameMessageBranch,
   withMessageBranch,
+  withoutMessageBranch,
 } from "../../shared/message-branch";
 
 let registeredHere = false;
@@ -33,8 +40,11 @@ afterEach(() => {
   cleanup();
 });
 
-afterAll(() => {
-  if (registeredHere) GlobalRegistrator.unregister();
+afterAll(async () => {
+  if (!registeredHere) return;
+  await act(async () => {});
+  await GlobalRegistrator.unregister();
+  registeredHere = false;
 });
 
 describe("shared/message-branch & client branch projection", () => {
@@ -268,5 +278,35 @@ describe("BranchSwitcher, RegenerateAction & MessageEditor UI", () => {
     );
     expect(view.container.textContent).toContain("创建新分支");
     expect(view.container.textContent).toContain("保留");
+  });
+
+  test("mergeStoredMessages immediately syncs and clears metadata.branch on existing streamed messages", async () => {
+    const { mergeStoredMessages } = await import(
+      "../src/components/channels/channel-chat"
+    );
+    const localU1 = { id: "u1", role: "user", content: "提问" } as Message;
+    const localA2 = { id: "a2", role: "assistant", content: "新回答" } as Message;
+    const branchMeta: MessageBranchInfo = {
+      branchIndex: 1,
+      branchCount: 2,
+      siblingIds: ["a1", "a2"],
+      parentMessageId: "u1",
+    };
+    const storedA2 = withMessageBranch(localA2, branchMeta);
+
+    const synced = mergeStoredMessages([localU1, localA2], [localU1, storedA2]);
+    expect(synced).not.toEqual([localU1, localA2]);
+    expect(readMessageBranch(synced[1])).toEqual(branchMeta);
+
+    // Calling again with identical branch metadata keeps original reference
+    const noop = mergeStoredMessages(synced, [localU1, storedA2]);
+    expect(noop).toBe(synced);
+
+    // Clearing branch metadata when sibling was withdrawn removes stale switcher
+    const cleared = mergeStoredMessages(synced, [
+      localU1,
+      withoutMessageBranch(storedA2),
+    ]);
+    expect(readMessageBranch(cleared[1])).toBeUndefined();
   });
 });

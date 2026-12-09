@@ -35,7 +35,6 @@ import {
   deleteDirectSearchMessage,
   deleteDirectThreadSearchMessages,
   deleteDirectUserSearchMessages,
-  type SearchIndexSqlClient,
   syncDirectThreadSearchMessages,
   upsertDirectSearchMessage,
 } from "./channels/search-index";
@@ -1003,7 +1002,9 @@ export class ConversationStore {
     state: unknown,
     sequence: bigint,
   ) {
-    const runInTx = async (tx: SearchIndexSqlClient) => {
+    const runInTx = async (tx: {
+      unsafe<T = unknown>(query: string, params?: unknown[]): Promise<T>;
+    }) => {
       const rows = (await tx.unsafe(
         `UPDATE chisabot_local_threads SET messages = $3::text::jsonb, state = $4::text::jsonb,
          snapshot_sequence=$5::bigint, updated_at = now()
@@ -1102,7 +1103,9 @@ export class ConversationStore {
     message: Message,
   ): Promise<void> {
     const clean = stripInboxContext(message);
-    const runInTx = async (tx: SearchIndexSqlClient) => {
+    const runInTx = async (tx: {
+      unsafe<T = unknown>(query: string, params?: unknown[]): Promise<T>;
+    }) => {
       await tx.unsafe(
         `UPDATE chisabot_local_threads
          SET messages = COALESCE(
@@ -1137,7 +1140,9 @@ export class ConversationStore {
     threadId: string,
     messageId: string,
   ): Promise<void> {
-    const runInTx = async (tx: SearchIndexSqlClient) => {
+    const runInTx = async (tx: {
+      unsafe<T = unknown>(query: string, params?: unknown[]): Promise<T>;
+    }) => {
       await tx.unsafe(
         `UPDATE chisabot_local_threads
          SET messages = COALESCE(

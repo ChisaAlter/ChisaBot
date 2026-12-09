@@ -3,6 +3,7 @@ import {
   type MessageBranchInfo,
   withMessageBranch,
 } from "../../shared/message-branch";
+import { syncDirectThreadSearchMessages } from "./channels/search-index";
 import type { Database } from "./db/client";
 import { ensureThreadBranchesTables } from "./db/ensure-runtime-tables";
 
@@ -618,6 +619,12 @@ export async function selectThreadBranch(
        WHERE id = $1`,
       [input.threadId, JSON.stringify(resolved.messages)],
     );
+    await syncDirectThreadSearchMessages(transaction, {
+      threadId: input.threadId,
+      ownerUserId: input.ownerUserId,
+      messages: resolved.messages,
+      cacheKey: database.$client,
+    });
 
     // Bump revision without tombstoning any messages (removed = '[]') so all branches remain selectable.
     await transaction.unsafe(

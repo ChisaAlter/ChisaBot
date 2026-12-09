@@ -406,4 +406,85 @@ describe("In-thread sibling branch tree", () => {
       parentMessageId: "u1",
     });
   });
+
+  test("branch-preserving truncate and selectThreadBranch keep channel_search_messages and read cache synced", async () => {
+    const threadId = "thread-branch-search-cache-sync";
+    const u1 = userMsg("u1", "第一问关键词");
+    const a1 = assistantMsg("a1", "第一版独有搜索词 ALPHA_BRANCH_ONLY");
+    const a1v2 = assistantMsg("a1_v2", "第二版独有搜索词 BETA_BRANCH_ONLY");
+
+    await handle.db.$client.unsafe(
+      "INSERT INTO users (id, email, name) VALUES ($1, $2, $3) ON CONFLICT (id) DO NOTHING",
+      [OWNER_ID, `${OWNER_ID}@test.local`, OWNER_ID],
+    );
+    await handle.db.$client.unsafe(
+      "INSERT INTO channels (id, name, description) VALUES ($1, $2, $3) ON CONFLICT (id) DO NOTHING",
+      ["ch-branch-sync-1", "分支测试频道", "direct chat"],
+    );
+    await handle.db.$client.unsafe(
+      "INSERT INTO chisabot_channel_mappings (user_id, channel_id, thread_id) VALUES ($1, $2, $3)",
+      [OWNER_ID, "ch-branch-sync-1", threadId],
+    );
+    await seedThread(
+      threadId,
+      [u1, a1],
+      [{ runId: "run-1", inputIds: ["u1"] }],
+    );
+
+    // Non-destructive regenerate truncates active messages back to u1 and syncs search index
+    await truncateThread(handle.db, {
+      threadId,
+      ownerUserId: OWNER_ID,
+      fromMessageId: "a1",
+      mode: "regenerate",
+    });
+    const afterTruncRows = await handle.db.$client.unsafe<
+      { message_id: string }[]
+    >(
+      "SELECT message_id FROM channel_search_messages WHERE source_kind = 'direct' AND thread_id = $1 ORDER BY message_ord ASC",
+      [threadId],
+    );
+    expect(afterTruncRows.map((r) => r.message_id)).toEqual(["u1"]);
+
+    // Persist branch v2
+    await persistNextTurn(threadId, [u1, a1v2], "run-2");
+    const v2Get = await mustHandle(
+      new Request(
+        `http://localhost/api/conversations/threads/${threadId}/messages`,
+      ),
+    );
+    const v2Body = (await v2Get.json()) as { messages: Message[] };
+    expect(readMessageBranch(v2Body.messages[1])?.branchIndex).toBe(1);
+    expect(readMessageBranch(v2Body.messages[1])?.branchCount).toBe(2);
+
+    // Switch back to branch v1 via HTTP endpoint and verify search index + cached GET reflect v1
+    const switchRes = await mustHandle(
+      new Request(
+        `http://localhost/api/conversations/threads/${threadId}/branches/select`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ messageId: "a1" }),
+        },
+      ),
+    );
+    expect(switchRes.status).toBe(200);
+    const afterSwitchRows = await handle.db.$client.unsafe<
+      { message_id: string }[]
+    >(
+      "SELECT message_id FROM channel_search_messages WHERE source_kind = 'direct' AND thread_id = $1 ORDER BY message_ord ASC",
+      [threadId],
+    );
+    expect(afterSwitchRows.map((r) => r.message_id)).toEqual(["u1", "a1"]);
+
+    const v1Get = await mustHandle(
+      new Request(
+        `http://localhost/api/conversations/threads/${threadId}/messages`,
+      ),
+    );
+    const v1Body = (await v1Get.json()) as { messages: Message[] };
+    expect(v1Body.messages.map((m) => m.id)).toEqual(["u1", "a1"]);
+    expect(readMessageBranch(v1Body.messages[1])?.branchIndex).toBe(0);
+    expect(readMessageBranch(v1Body.messages[1])?.branchCount).toBe(2);
+  });
 });

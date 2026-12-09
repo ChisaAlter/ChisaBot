@@ -209,6 +209,13 @@ import type {
   TriageOverrideAction,
 } from "../../../../shared/interaction-protocol";
 import {
+  type MessageBranchInfo,
+  readMessageBranch,
+  sameMessageBranch,
+  withMessageBranch,
+  withoutMessageBranch,
+} from "../../../../shared/message-branch";
+import {
   readMessageCreatedAt,
   withMessageCreatedAt,
 } from "../../../../shared/message-timestamp";
@@ -375,6 +382,7 @@ export function mergeStoredMessages(
   const seenStored = new Set<string>();
   const before = new Map<string, Message[]>();
   const syncedCreatedAt = new Map<string, string>();
+  const syncedBranches = new Map<string, MessageBranchInfo | undefined>();
   let pending: Message[] = [];
   for (const message of stored) {
     if (seenStored.has(message.id)) continue;
@@ -388,21 +396,36 @@ export function mergeStoredMessages(
       ) {
         syncedCreatedAt.set(message.id, storedCreatedAt);
       }
+      const storedBranch = readMessageBranch(message);
+      if (!sameMessageBranch(readMessageBranch(existing), storedBranch)) {
+        syncedBranches.set(message.id, storedBranch);
+      }
       if (pending.length > 0) before.set(message.id, pending);
       pending = [];
     } else {
       pending.push(message);
     }
   }
-  if (before.size === 0 && pending.length === 0 && syncedCreatedAt.size === 0) {
+  if (
+    before.size === 0 &&
+    pending.length === 0 &&
+    syncedCreatedAt.size === 0 &&
+    syncedBranches.size === 0
+  ) {
     return local;
   }
   return [
     ...local.flatMap((message) => {
       const stamped = syncedCreatedAt.get(message.id);
-      const current = stamped
+      let current = stamped
         ? withMessageCreatedAt(message, stamped)
         : message;
+      if (syncedBranches.has(message.id)) {
+        const branch = syncedBranches.get(message.id);
+        current = branch
+          ? withMessageBranch(current, branch)
+          : withoutMessageBranch(current);
+      }
       const prefix = before.get(message.id);
       return prefix ? [...prefix, current] : [current];
     }),
@@ -1973,11 +1996,11 @@ export function ChannelChat({
         // 停止会把计数直接清零，这里无条件减会变成负数，导致 sendInFlight 永远卡住（CHAT-02）。
         turnsRef.current = Math.max(0, turnsRef.current - 1);
         setTurnsInFlight(turnsRef.current);
-        if (turnsRef.current === 0) sendInFlightRef.current = false;
-        // Sent from here rather than from an effect on `turnsInFlight`: this runs after unmount, that
-        // does not, and the last turn out is what takes the roster's working indicator down.
         if (turnsRef.current === 0) {
+          sendInFlightRef.current = false;
           void setChannelBusy({ channelId: channel.id, busy: false });
+          // 回合结束后立即从存储对账分支元数据与服务端时间戳，确保 `< 2 / 2 >` 无需整页刷新即时出现。
+          void reconcileStoredTail();
         }
       }
     } finally {

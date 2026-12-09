@@ -111,3 +111,15 @@ export function withMessageBranch<T extends object>(
     },
   };
 }
+
+/** 不可变地移除 `message.metadata.branch`（无分支时原引用返回）。 */
+export function withoutMessageBranch<T extends object>(message: T): T {
+  const record = message as Record<string, unknown>;
+  const metadata = isPlainRecord(record.metadata) ? record.metadata : undefined;
+  if (!metadata || !("branch" in metadata)) return message;
+  const { branch: _dropped, ...restMeta } = metadata;
+  return {
+    ...message,
+    metadata: restMeta,
+  };
+}
