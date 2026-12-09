@@ -19,6 +19,7 @@ import {
   type ReactNode,
   useCallback,
   useContext,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -138,6 +139,12 @@ import {
 } from "@/lib/chat/tail-first-paint";
 import { useShowThinking } from "@/lib/chat/thinking-visibility";
 import { useToolActivityVisible } from "@/lib/chat/tool-activity";
+import {
+  nextWaitingCopyIndex,
+  pickWaitingCopyIndex,
+  WAITING_COPY_POOL,
+  WAITING_COPY_ROTATE_MS,
+} from "@/lib/chat/waiting-copy";
 import type { TranscriptDataLayer } from "@/lib/chat/transcript-data-layer";
 import { setThreadUi, threadUi } from "@/lib/chat/ui-memory";
 import { useTailFirstMount } from "@/lib/chat/use-tail-first-mount";
@@ -598,22 +605,70 @@ function RestoringTranscript() {
   );
 }
 
+let lastWaitingCopyIndex: number | undefined;
+
 /**
- * 气泡内部极简等待三跳点：
- * - `showThinking === false`（默认）且无工具调用时，AI 等待首字/纯思考期仅显示三个安静跳动圆点，
- *   绝不渲染「思考中」字样、思考预览或秒表，更不挂在输入框上方。
- * - 网络重连时附带简短状态提示（如「正在恢复连接」）。
+ * 气泡内部灵动等待气泡：
+ * - `showThinking === false`（默认）且无工具调用时，AI 等待首字/纯思考期展示趣味默认文案与三个跳动圆点，
+ *   绝不渲染空白点泡或「思考中」字样、思考预览、秒表，更不挂在输入框上方。
+ * - 长等待超过 `WAITING_COPY_ROTATE_MS` 时平稳轮播下一句；网络重连等显式状态提示优先展示且不轮播。
  */
-function AssistantWaitingDots({ label }: { label?: string | undefined }) {
+function AssistantWaitingDots({
+  label,
+  seed,
+}: {
+  label?: string | undefined;
+  seed?: string | number | undefined;
+}) {
+  const explicitLabel = label?.trim().replace(/[.…\s]+$/u, "") || undefined;
+  const [copyIndex, setCopyIndex] = useState<number>(() => {
+    const next = pickWaitingCopyIndex(seed, lastWaitingCopyIndex);
+    lastWaitingCopyIndex = next;
+    return next;
+  });
+  const prevSeedRef = useRef(seed);
+
+  useEffect(() => {
+    if (prevSeedRef.current === seed) return;
+    prevSeedRef.current = seed;
+    const next = pickWaitingCopyIndex(seed, lastWaitingCopyIndex);
+    lastWaitingCopyIndex = next;
+    setCopyIndex(next);
+  }, [seed]);
+
+  useEffect(() => {
+    if (explicitLabel) return;
+    const timer = window.setInterval(() => {
+      setCopyIndex((prev) => {
+        const next = nextWaitingCopyIndex(prev);
+        lastWaitingCopyIndex = next;
+        return next;
+      });
+    }, WAITING_COPY_ROTATE_MS);
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [explicitLabel]);
+
+  const displayLabel =
+    explicitLabel ??
+    WAITING_COPY_POOL[copyIndex] ??
+    WAITING_COPY_POOL[0] ??
+    "";
+
   return (
     <div
       className="chat-wait-row"
       data-slot="assistant-wait"
       data-testid="transcript-waiting-dots"
     >
-      {label ? <span className="chat-wait-label">{label}</span> : null}
+      {displayLabel ? (
+        <span className="chat-wait-label" key={displayLabel}>
+          {displayLabel}
+        </span>
+      ) : null}
       <span
-        aria-label={label ?? "等待回复"}
+        aria-label={displayLabel || "等待回复"}
         className="chat-wait-dots"
         role="status"
       >
@@ -637,6 +692,7 @@ function AssistantTailBubble({
   hasTailAssistantText,
   hasVisibleLiveAssistantText,
   live,
+  liveKey,
   livePendingWork,
   liveSince,
   onRetry,
@@ -655,6 +711,7 @@ function AssistantTailBubble({
   hasTailAssistantText: boolean;
   hasVisibleLiveAssistantText: boolean;
   live: boolean;
+  liveKey?: string | number | undefined;
   livePendingWork?: WorkEntry | undefined;
   liveSince: number;
   onRetry?: (() => void) | undefined;
@@ -770,7 +827,10 @@ function AssistantTailBubble({
                   />
                 </div>
               ) : (
-                <AssistantWaitingDots label={connectionLabel} />
+                <AssistantWaitingDots
+                  label={connectionLabel}
+                  seed={liveKey ?? livePendingWork?.key ?? liveSince}
+                />
               )}
             </BubbleContent>
           </Bubble>
@@ -4505,6 +4565,7 @@ function ChatTranscriptImpl({
                   hasTailAssistantText={compact.hasTailAssistantText}
                   hasVisibleLiveAssistantText={hasVisibleLiveAssistantText}
                   live={live}
+                  liveKey={compact.liveKey ?? liveSince}
                   livePendingWork={compact.livePendingWork}
                   liveSince={liveSince}
                   onRetry={onRetry}
