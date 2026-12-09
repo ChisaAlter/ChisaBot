@@ -598,7 +598,6 @@ function ChatModelSection({ config }: { config: ModelSettingsCurrent }) {
             <Field data-invalid={Boolean(errors.model)}>
               <FieldLabel htmlFor="model-name">{"模型名称"}</FieldLabel>
               <Input
-                aria-describedby="model-name-help"
                 aria-invalid={Boolean(errors.model)}
                 autoComplete="off"
                 disabled={busy}
@@ -619,7 +618,6 @@ function ChatModelSection({ config }: { config: ModelSettingsCurrent }) {
                 {"接口地址（Base URL）"}
               </FieldLabel>
               <Input
-                aria-describedby="model-base-url-help"
                 aria-invalid={Boolean(errors.baseUrl)}
                 autoComplete="off"
                 disabled={busy}
@@ -662,7 +660,6 @@ function ChatModelSection({ config }: { config: ModelSettingsCurrent }) {
               <Field data-invalid={Boolean(errors.apiKey)}>
                 <FieldLabel htmlFor="model-api-key">{"API Key"}</FieldLabel>
                 <SecretInput
-                  aria-describedby="model-api-key-help"
                   aria-invalid={Boolean(errors.apiKey)}
                   className="font-mono"
                   disabled={busy}
