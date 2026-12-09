@@ -21,6 +21,7 @@ import {
 } from "../../../shared/record-guards";
 import {
   BlockedUrlError,
+  type GuardedFetchOptions,
   guardedFetch,
 } from "../../../shared/net/guarded-fetch";
 import type { AuditInitiator } from "../audit";
@@ -1266,14 +1267,15 @@ export function createChatFiles(
     >;
     isAdmin?: (userId: string) => Promise<boolean>;
     assertPublic?: (url: string) => Promise<unknown>;
+    resolve?: GuardedFetchOptions["resolve"];
+    isBlocked?: GuardedFetchOptions["isBlocked"];
   },
 ) {
   const sql = database.$client;
-  const doFetch = options.fetch ?? fetch;
   const env = options.env ?? defaultRuntimeEnvironment();
   const media = createMediaModels(database, {
     encryptionKey: options.encryptionKey,
-    fetch: doFetch,
+    ...(options.fetch ? { fetch: options.fetch } : {}),
     env,
     ...(options.mainModelSupportsImages
       ? { mainModelSupportsImages: options.mainModelSupportsImages }
@@ -1283,6 +1285,8 @@ export function createChatFiles(
       : {}),
     ...(options.isAdmin ? { isAdmin: options.isAdmin } : {}),
     ...(options.assertPublic ? { assertPublic: options.assertPublic } : {}),
+    ...(options.resolve ? { resolve: options.resolve } : {}),
+    ...(options.isBlocked ? { isBlocked: options.isBlocked } : {}),
   });
 
   async function defaultDownload(url: string): Promise<Buffer> {
@@ -1380,7 +1384,7 @@ export function createChatFiles(
         ok: false,
         message: "没有密钥：填一个密钥，或者在部署环境变量里配置。",
       };
-    return probeImageModel(config, doFetch);
+    return probeImageModel(config, media.fetchFor("probe-image", false));
   }
 
   // ------------------------------------------------------------------ 文件
@@ -1713,7 +1717,7 @@ export function createChatFiles(
         image.cacheId,
         { bytes, mimeType: image.mimeType },
         input.config,
-        { fresh },
+        { fresh, guardPublic: input.guardPublic },
       );
       if (text === null) {
         return note(
@@ -1848,6 +1852,7 @@ export function createChatFiles(
         const text = await media.describeTransient(
           { bytes, mimeType: part.mediaType },
           input.config,
+          { guardPublic: input.guardPublic },
         );
         return `[用户附了${label}。现在换用的备用模型 ${short} 不能看图片，下面是识图模型（${input.label}）的描述，按它回答，描述里没有的不要编。]\n【图片描述】\n${text}`;
       } catch {
@@ -2072,7 +2077,11 @@ export function createChatFiles(
             }
           : {}),
       },
-      { fetch: doFetch, download, ...(signal ? { signal } : {}) },
+      {
+        fetch: media.fetchFor("image", Boolean(chosen.guardPublic)),
+        download,
+        ...(signal ? { signal } : {}),
+      },
     );
     const mimeType = sniffImage(result.bytes);
     if (!mimeType) throw new ChatFilesError("图片模型返回的不是图片。");
@@ -2304,6 +2313,8 @@ export function createChatFiles(
               vision.config,
               { bytes: src.bytes, mimeType: src.mimeType },
               `${input.question}\n\n只根据图片回答，用中文；看不清就说看不清。`,
+              undefined,
+              { guardPublic: vision.guardPublic },
             );
             return `识图模型（${vision.label}）对「${src.name}」的回答：\n${answer}`;
           },
