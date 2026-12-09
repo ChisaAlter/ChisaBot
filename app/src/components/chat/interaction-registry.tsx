@@ -381,9 +381,9 @@ export function InteractionRuntimeProvider({
   );
 
   return (
-    <InteractionRuntimeContext.Provider value={value}>
+    <InteractionRuntimeContext value={value}>
       {children}
-    </InteractionRuntimeContext.Provider>
+    </InteractionRuntimeContext>
   );
 }
 

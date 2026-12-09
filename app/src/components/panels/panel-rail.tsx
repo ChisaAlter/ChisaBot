@@ -780,11 +780,11 @@ const PanelRailBody = memo(function PanelRailBody({
         hidden={tab !== "tasks"}
       >
         <div className="glass-rail-scroll relative flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
-          <RailTasksActiveContext.Provider value={active && tab === "tasks"}>
-            <RailTasksSummaryContext.Provider value={tasksSummary}>
+          <RailTasksActiveContext value={active && tab === "tasks"}>
+            <RailTasksSummaryContext value={tasksSummary}>
               {tasksMounted ? <TasksRailCard /> : null}
-            </RailTasksSummaryContext.Provider>
-          </RailTasksActiveContext.Provider>
+            </RailTasksSummaryContext>
+          </RailTasksActiveContext>
         </div>
       </div>
 
@@ -948,9 +948,9 @@ function RailComputerPane({
       data-active={active}
       hidden={!active}
     >
-      <KeptVisibleContext.Provider value={active}>
+      <KeptVisibleContext value={active}>
         <ComputerViewPanel agentId={agentId} name={name} variant="rail" />
-      </KeptVisibleContext.Provider>
+      </KeptVisibleContext>
     </div>
   );
 }

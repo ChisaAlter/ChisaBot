@@ -73,7 +73,7 @@ const noopSubscribe = () => () => {};
 const emptyRead = () => empty;
 export function ToolRendererProvider({ children }: { children: ReactNode }) {
   const registry = useMemo(() => new RenderRegistry(), []);
-  return <Registry.Provider value={registry}>{children}</Registry.Provider>;
+  return <Registry value={registry}>{children}</Registry>;
 }
 export function useRegisteredToolRenderers() {
   const registry = useContext(Registry);

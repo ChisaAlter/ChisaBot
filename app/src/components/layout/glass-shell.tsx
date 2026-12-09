@@ -47,7 +47,7 @@ export function GlassShell({
   // 鼠标设备上根元素 overflow:hidden（styles.css §41 ②）；以前是 `html:has(> body .glass-shell)`。
   usePresenceFlag("has-shell", "html");
   return (
-    <TopBarOwnsSidebarToggle.Provider value={true}>
+    <TopBarOwnsSidebarToggle value={true}>
       <SidebarShell
         className="glass-shell a-outer h-svh overflow-hidden"
         iconWidth="58px"
@@ -62,7 +62,7 @@ export function GlassShell({
           {children}
         </MonolithFrame>
       </SidebarShell>
-    </TopBarOwnsSidebarToggle.Provider>
+    </TopBarOwnsSidebarToggle>
   );
 }
 
@@ -135,9 +135,9 @@ function MonolithFrame({
             data-right-hidden={rightHidden ? "true" : undefined}
           >
             {/* 藏着的右栏不轮询、不放画面（DESIGN.md §98.3）。 */}
-            <KeptVisibleContext.Provider value={!rightHidden}>
+            <KeptVisibleContext value={!rightHidden}>
               {right}
-            </KeptVisibleContext.Provider>
+            </KeptVisibleContext>
           </div>
         ) : null}
       </div>

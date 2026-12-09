@@ -3447,11 +3447,9 @@ function ComposerImpl({
         <>
           {modelControl ? (
             <div className="flex shrink-0 items-center">
-              <ModelPickerOpenRequestContext.Provider
-                value={modelPickerOpenRequest}
-              >
+              <ModelPickerOpenRequestContext value={modelPickerOpenRequest}>
                 {modelControl}
-              </ModelPickerOpenRequestContext.Provider>
+              </ModelPickerOpenRequestContext>
             </div>
           ) : null}
           {contextControl}

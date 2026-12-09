@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from "motion/react";
-import { forwardRef, type ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 
 /**
  * 列表项进出场（DESIGN.md §34.5）：新项 220ms 淡入 + 6px 上浮；删除的项 160ms 淡出 + 缩到 0.97，
@@ -26,24 +26,29 @@ const EXIT = [0.4, 0, 1, 1] as const;
  * 在提交前读一次 `document` 的滚动位置、提交后再读一次，两次都会强制同步布局；侧栏机器人列表每次换页都重渲染，
  * 4× 降速下关设置时这两次布局占 ~75ms。传列表里的下标即可：插入 / 删除 / 换序都会改下标，补位动画照旧。
  */
-export const PresenceItem = forwardRef<
-  HTMLDivElement,
-  { children: ReactNode; className?: string; layoutKey?: unknown }
->(
-  function PresenceItem({ children, className, layoutKey }, ref) {
-    return (
-      <motion.div
-        animate={{ opacity: 1, y: 0, scale: 1, transition: { duration: 0.22, ease: ENTER } }}
-        className={className}
-        exit={{ opacity: 0, scale: 0.97, transition: { duration: 0.16, ease: EXIT } }}
-        initial={{ opacity: 0, y: 6, scale: 1 }}
-        layout="position"
-        layoutDependency={layoutKey}
-        ref={ref}
-        transition={{ layout: { duration: 0.22, ease: ENTER } }}
-      >
-        {children}
-      </motion.div>
-    );
-  },
-);
+export function PresenceItem({
+  children,
+  className,
+  layoutKey,
+  ref,
+}: {
+  children: ReactNode;
+  className?: string;
+  layoutKey?: unknown;
+  ref?: Ref<HTMLDivElement>;
+}) {
+  return (
+    <motion.div
+      animate={{ opacity: 1, y: 0, scale: 1, transition: { duration: 0.22, ease: ENTER } }}
+      className={className}
+      exit={{ opacity: 0, scale: 0.97, transition: { duration: 0.16, ease: EXIT } }}
+      initial={{ opacity: 0, y: 6, scale: 1 }}
+      layout="position"
+      layoutDependency={layoutKey}
+      ref={ref}
+      transition={{ layout: { duration: 0.22, ease: ENTER } }}
+    >
+      {children}
+    </motion.div>
+  );
+}

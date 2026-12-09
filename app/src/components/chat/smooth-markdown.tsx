@@ -601,7 +601,7 @@ export const SmoothStreamdown = memo(function SmoothStreamdown({
     return blocks;
   }).current;
   return (
-    <MdTailContext.Provider value={tail.current}>
+    <MdTailContext value={tail.current}>
       <Streamdown
         translations={STREAMDOWN_ZH}
         BlockComponent={CachedBlock}
@@ -611,6 +611,6 @@ export const SmoothStreamdown = memo(function SmoothStreamdown({
       >
         {processed}
       </Streamdown>
-    </MdTailContext.Provider>
+    </MdTailContext>
   );
 });

@@ -3363,8 +3363,8 @@ const TranscriptToolCall = memo(function TranscriptToolCall({
          * What was called, shimmering until its result arrives, and then the server's own words
          * drawn the way a Bot's prose is drawn.
          */}
-        <SuppressedChatFileUrlsContext.Provider value={suppressedFileUrls ?? null}>
-          <ToolTurnEndedContext.Provider value={turnEnded}>
+        <SuppressedChatFileUrlsContext value={suppressedFileUrls ?? null}>
+          <ToolTurnEndedContext value={turnEnded}>
             {turnEnded &&
             result === undefined &&
             getCardCheck(registeredCardChecks, name) ? (
@@ -3372,8 +3372,8 @@ const TranscriptToolCall = memo(function TranscriptToolCall({
             ) : (
               (drawn ?? <ServerToolLine name={name} result={result} />)
             )}
-          </ToolTurnEndedContext.Provider>
-        </SuppressedChatFileUrlsContext.Provider>
+          </ToolTurnEndedContext>
+        </SuppressedChatFileUrlsContext>
       </ToolRenderBoundary>
     </Arriving>
   );
@@ -4493,8 +4493,8 @@ function ChatTranscriptImpl({
   }
 
   return (
-    <TtsReadyContext.Provider value={ttsReady}>
-      <ReportBrokenChatImageContext.Provider value={reportBrokenChatImage}>
+    <TtsReadyContext value={ttsReady}>
+      <ReportBrokenChatImageContext value={reportBrokenChatImage}>
         <MessageScrollerProvider
           autoScroll={false}
           scrollMargin={0}
@@ -4618,8 +4618,8 @@ function ChatTranscriptImpl({
           />
         </MessageScroller>
         </MessageScrollerProvider>
-      </ReportBrokenChatImageContext.Provider>
-    </TtsReadyContext.Provider>
+      </ReportBrokenChatImageContext>
+    </TtsReadyContext>
   );
 
   function appendRowsFor(

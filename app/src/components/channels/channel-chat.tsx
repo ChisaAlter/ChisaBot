@@ -3461,7 +3461,7 @@ export function ChannelChat({
       threadId={channel.threadId}
     >
       <ConversationProvider ask={askFromComponent} replyAfter={replyAfter}>
-        <MessageActionsContext.Provider value={messageActions}>
+        <MessageActionsContext value={messageActions}>
           <div className="relative isolate flex min-h-0 min-w-0 flex-1 flex-col">
             {freshDraft && displayMessages.length === 0 && draftProfile ? (
               /*
@@ -3764,7 +3764,7 @@ export function ChannelChat({
               />
             ) : null}
           </div>
-        </MessageActionsContext.Provider>
+        </MessageActionsContext>
       </ConversationProvider>
     </ConversationScopeProvider>
   );
