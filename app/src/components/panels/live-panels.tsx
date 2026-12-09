@@ -91,7 +91,6 @@ import { modelMissingFromCatalog } from "../../../../shared/model-selection";
 import {
   type LivePanel,
   livePanelKeys,
-  panelModelId,
   useChatRunning,
   useLivePanels,
 } from "./live-panels-query";
@@ -685,7 +684,7 @@ function LivePanelMenuContent({
   patchLocal: (patch: Partial<LivePanel>) => void;
   invalidate: () => Promise<void>;
 }) {
-  const currentModel = panelModelId(panel);
+  const currentModel = panel.model ?? null;
   const [modelQuery, setModelQuery] = useState("");
   const undoEdit = useMutation({
     mutationFn: () =>
@@ -765,14 +764,13 @@ function LivePanelMenuContent({
       onProblem(null);
       const before = currentModel;
       const beforeNotice = panel.modelNotice ?? null;
-      patchLocal({ model, refreshModel: model, modelNotice: null });
+      patchLocal({ model, modelNotice: null });
       return { before, beforeNotice };
     },
     onError: (e, _m, ctx) => {
       if (ctx) {
         patchLocal({
           model: ctx.before,
-          refreshModel: ctx.before,
           modelNotice: ctx.beforeNotice,
         });
       }
@@ -1064,7 +1062,7 @@ const LivePanelCard = memo(function LivePanelCard({
     refreshMutate();
   }, [refreshMutate]);
 
-  const currentModel = panelModelId(panel);
+  const currentModel = panel.model ?? null;
   const badgeCatalog = useQuery({
     ...modelCatalogQueryOptions(),
     enabled: Boolean(currentModel),
