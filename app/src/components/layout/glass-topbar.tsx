@@ -26,6 +26,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { useExternalConnection } from "@/hooks";
+import { displayNameOf } from "@/lib/auth/keys";
 import { currentUserQueryOptions } from "@/lib/auth/queries";
 import {
   canCompact,
@@ -90,7 +91,7 @@ export function GlassAvatar({
           src={user.image}
         />
       ) : (
-        initialsOf(user?.name, user?.email)
+        initialsOf(displayNameOf(user), user?.email)
       )}
     </span>
   );

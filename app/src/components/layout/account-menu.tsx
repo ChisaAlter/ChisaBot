@@ -1,5 +1,6 @@
 import {
   IconAlarm,
+  IconCompass,
   IconDeviceDesktop,
   IconDots,
   IconInbox,
@@ -38,6 +39,7 @@ import { type GlassTabItem, GlassTabs } from "@/components/ui/liquid-glass";
 import { useOptionalSidebar } from "@/components/ui/sidebar";
 import { toast } from "@/components/ui/toast";
 import { useExternalConnection } from "@/hooks";
+import { displayNameOf } from "@/lib/auth/keys";
 import { signOutMutationOptions } from "@/lib/auth/mutations";
 import { currentUserQueryOptions } from "@/lib/auth/queries";
 import { usePendingActionCount } from "@/lib/pending-actions";
@@ -205,7 +207,7 @@ export function AccountMenu({
   };
 
   // 只显示头像 + 名称；版本号与升级入口统一收束在「设置 → 版本与更新」。
-  const name = user?.name || user?.email || "";
+  const name = displayNameOf(user);
   const icon = "size-[18px] shrink-0";
   const [compactTip, setCompactTip] = useState<MiniTipState | null>(null);
   const compactTipText = name ? `${name} · 设置与账号` : "账号与设置";
@@ -347,6 +349,16 @@ export function AccountMenu({
             onPrefetch={() =>
               void router
                 .preloadRoute({ to: "/approvals" })
+                .catch(() => undefined)
+            }
+          />
+          <Row
+            icon={<IconCompass className={icon} />}
+            label={"设置向导"}
+            onClick={() => go("/onboarding")}
+            onPrefetch={() =>
+              void router
+                .preloadRoute({ to: "/onboarding" })
                 .catch(() => undefined)
             }
           />
