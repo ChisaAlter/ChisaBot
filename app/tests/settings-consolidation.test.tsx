@@ -24,6 +24,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { authKeys } from "@/lib/auth/keys";
+import { githubKeys } from "@/lib/github";
 import { pluginKeys } from "@/lib/plugins/queries";
 import { navGroups, type SettingsViewer } from "@/lib/settings/registry";
 import { searchSettings } from "@/lib/settings/search";
@@ -97,18 +98,21 @@ beforeAll(async () => {
   };
 });
 
-afterEach(() => {
+afterEach(async () => {
   cleanup();
   mods?.resetToastsForTest();
   while (activeClients.length > 0) {
     activeClients.pop()?.clear();
   }
+  await act(async () => {});
 });
 
-afterAll(() => {
+afterAll(async () => {
   globalThis.fetch = realFetch;
+  await act(async () => {});
   if (registeredHere) {
-    GlobalRegistrator.unregister();
+    await GlobalRegistrator.unregister();
+    registeredHere = false;
   }
 });
 
@@ -322,7 +326,7 @@ describe("connected-accounts role-gating for /admin/plugins links", () => {
       deliveries: [],
       weatherCity: null,
     });
-    queryClient.setQueryData(["github-connection"], { connected: false });
+    queryClient.setQueryData(githubKeys.all, null);
     queryClient.setQueryData(["saved-logins"], []);
     queryClient.setQueryData(["vault"], []);
 
