@@ -259,7 +259,9 @@ export async function findAccessibleAttachmentIdsForTurn(
   turn: AttachmentTurn,
   ids: readonly string[],
 ): Promise<Set<string>> {
-  const known = [...new Set(ids.filter(isUuidShaped))];
+  const known = [
+    ...new Set(ids.filter(isUuidShaped).map((id) => id.toLowerCase())),
+  ];
   if (known.length === 0) return new Set();
 
   const { liveChannelJoin, membershipJoin, turnScopeAndVisibility } =

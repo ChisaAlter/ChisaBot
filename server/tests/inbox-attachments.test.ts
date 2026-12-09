@@ -317,6 +317,64 @@ describe("batched attachment metadata checks & retainInboxAttachments", () => {
     expect(res2.error).toBeInstanceOf(Error);
     expect((res2.error as Error).message).toBe(ACCESS_ERROR);
     expect(res2.queries).toHaveLength(0);
+
+    // 36-char string without canonical UUID hyphen positions must fail isUuidShaped before SQL
+    const badShape36Msg = makeMessage([
+      `/api/chat-files/${"-".repeat(36)}`,
+    ]);
+    const res3 = await captureQueries(() =>
+      retainInboxAttachments(
+        db.$client,
+        { actorId: alice, threadId: threadA },
+        badShape36Msg,
+      ),
+    );
+    expect(res3.error).toBeInstanceOf(Error);
+    expect((res3.error as Error).message).toBe(ACCESS_ERROR);
+    expect(res3.queries).toHaveLength(0);
+  });
+
+  test("deduplicates case-variant duplicate UUIDs for cf: and channel attachments", async () => {
+    const cfId = await seedChatFile({ ownerUserId: alice });
+    const attId = await seedAttachment({
+      channelId: channelA,
+      uploadedBy: alice,
+    });
+
+    const message = makeMessage([
+      `/api/chat-files/${cfId.toUpperCase()}`,
+      `/api/chat-files/${cfId.toLowerCase()}`,
+      `/api/attachments/${attId.toUpperCase()}`,
+      `/api/attachments/${attId.toLowerCase()}`,
+    ]);
+
+    const { error, queries } = await captureQueries(() =>
+      retainInboxAttachments(
+        db.$client,
+        { actorId: alice, threadId: threadA },
+        message,
+      ),
+    );
+    expect(error).toBeUndefined();
+
+    const cfQuery = queries.find((q) =>
+      q.sql.includes("chisabot_chat_files"),
+    );
+    expect(cfQuery).toBeDefined();
+    expect(cfQuery?.params?.[0]).toBe(JSON.stringify([cfId.toLowerCase()]));
+
+    const [row] = await db
+      .select({ attachedAt: attachments.attachedAt })
+      .from(attachments)
+      .where(eq(attachments.id, attId));
+    expect(row?.attachedAt).not.toBeNull();
+
+    const accessible = await findAccessibleAttachmentIdsForTurn(
+      db,
+      { actorId: alice, threadId: threadA },
+      [attId.toUpperCase(), attId.toLowerCase()],
+    );
+    expect(accessible).toEqual(new Set([attId.toLowerCase()]));
   });
 
   test("rejects cf: files owned by another user", async () => {

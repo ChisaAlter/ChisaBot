@@ -69,7 +69,6 @@ export async function resolveInboxMessage(
 
 const INBOX_ATTACHMENT_ACCESS_ERROR =
   "附件不存在或你没有访问权限，请重新添加。";
-const CHAT_FILE_ID_SHAPE = /^[0-9a-f-]{36}$/i;
 
 /** Retain the exact typed refs under the same transaction that admits their durable message. */
 export async function retainInboxAttachments(
@@ -80,22 +79,24 @@ export async function retainInboxAttachments(
   const ids = attachmentIdsIn(message.content);
   if (!ids.length) return;
 
-  const chatFileIds: string[] = [];
-  const channelIds: string[] = [];
+  const chatFileIdSet = new Set<string>();
+  const channelIdSet = new Set<string>();
   for (const id of ids) {
     if (id.startsWith("cf:")) {
       const fileId = id.slice(3);
-      if (!CHAT_FILE_ID_SHAPE.test(fileId)) {
+      if (!isUuidShaped(fileId)) {
         throw new Error(INBOX_ATTACHMENT_ACCESS_ERROR);
       }
-      chatFileIds.push(fileId);
+      chatFileIdSet.add(fileId.toLowerCase());
     } else {
       if (!isUuidShaped(id)) {
         throw new Error(INBOX_ATTACHMENT_ACCESS_ERROR);
       }
-      channelIds.push(id);
+      channelIdSet.add(id.toLowerCase());
     }
   }
+  const chatFileIds = [...chatFileIdSet];
+  const channelIds = [...channelIdSet];
 
   if (chatFileIds.length > 0) {
     const found = await client.unsafe<{ id: string }[]>(
@@ -118,7 +119,7 @@ export async function retainInboxAttachments(
       turn,
       channelIds,
     );
-    if (channelIds.some((id) => !accessible.has(id.toLowerCase()))) {
+    if (channelIds.some((id) => !accessible.has(id))) {
       throw new Error(INBOX_ATTACHMENT_ACCESS_ERROR);
     }
     await recordAttachmentsSent(database, turn, channelIds);
