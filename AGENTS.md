@@ -4,7 +4,8 @@
 
 ## 命令清单（Commands）
 
-- **快速门禁**：`bun run check`（本地串联含 `server` / `agent-computer` / `app` / `browser-extension` 的 `typecheck` + 0-warning Biome lint + `scripts/check-arch.ts` AST 架构门禁；CI 中 Biome lint 在独立并行 job `biome` 中执行）。
+- **提交前自动钩子**：`bun install`（经跨平台 `prepare` 脚本 `bun scripts/setup-githooks.ts`）与 `.agents/setup.sh` 仅在本地尚未设置 `core.hooksPath` 时自动写入 `git config core.hooksPath .githooks`（不会覆盖既有自定义配置），在每次 `git commit` 时执行 `.githooks/pre-commit` → `bun scripts/pre-commit.ts`（对暂存文件运行 `biome check --formatter-enabled=false --error-on-warnings` 与 `bun run check:arch`）。如需手动启用或本地复跑，可执行 `git config core.hooksPath .githooks` 或 `bun scripts/pre-commit.ts`。
+- **快速门禁**：`bun run check`（本地串联含 `server` / `agent-computer` / `app` / `browser-extension` 的 `typecheck` + 0-warning Biome lint + `scripts/check-arch.ts` AST 架构门禁；提交前钩子不含全量 `typecheck`，CI 中 Biome lint 在独立并行 job `biome` 中执行，提交 PR 前仍须运行 `bun run check`）。
 - **形式化与属性测试**：`bun run test:formal`（运行 `server/tests/formal-*.test.ts`，高危状态机 BFS 证明与 `fast-check` 属性测试）。
 - **分端测试**：`bun run test:server`（仅运行非 `formal-*.test.ts` 的服务端测试；完整服务端验证请配合 `bun run test:formal` 或直接运行 `bun run check:full`）、`bun run test:app`、`bun run test:pc`。
 - **前端构建**：`bun run --filter app build`（依次执行 `generate:app-config` 与 Vite 生产构建）。

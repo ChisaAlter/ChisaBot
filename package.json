@@ -30,7 +30,8 @@
     "test:app": "bun test --preload ./app/tests/preload-dom.ts app/tests",
     "test:pc": "node --test pc/test/*.test.js",
     "check:full": "bun run check && bun run test:formal && bun run test:server && bun run test:app && bun run test:pc",
-    "composio:smoke": "bun scripts/composio-smoke.ts"
+    "composio:smoke": "bun scripts/composio-smoke.ts",
+    "prepare": "bun scripts/setup-githooks.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.3",

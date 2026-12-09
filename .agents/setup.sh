@@ -81,6 +81,7 @@ cd "$REPO_ROOT"
 
 # Hoisted linker matches Dockerfile/CI so shared/ resolves workspace dependencies.
 bun install --frozen-lockfile --omit=peer --linker hoisted
+bun scripts/setup-githooks.ts
 [ -f .env ] || cp .env.example .env
 bun run generate:app-config
 
