@@ -135,7 +135,7 @@ flowchart TD
 ## 4. 跨端共享契约（`shared/`）
 
 - **协议与领域契约**：`agent-core.ts`、`conversations.ts`、`local-agents.ts`、`system-update.ts`、`interaction-protocol.ts`、`confirmations.ts` 等统一约束前后端数据形态与状态枚举。
-- **安全边界基元**：`trust-boundary.ts`、`untrusted-envelope.ts`（`markUntrusted` 不可信内容信封）、`content-safety-scanner.ts`、`net/ssrf.ts`、`net/guarded-fetch.ts`、`net/guarded-socket.ts`。
+- **安全边界基元**：`untrusted-envelope.ts`（`markUntrusted` 不可信内容信封）、`content-safety-scanner.ts`、`net/ssrf.ts`、`net/guarded-fetch.ts`、`net/guarded-socket.ts`。
 - **形式化验证基础设施**：[shared/verification/model-checker.ts](../shared/verification/model-checker.ts) 提供确定性 BFS 状态空间探索器，配合 `fast-check` 验证并发锁、CAS 审批、三层权限与断线重连账本不变量。
 
 ---
