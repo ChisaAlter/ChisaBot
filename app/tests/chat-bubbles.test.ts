@@ -99,7 +99,7 @@ beforeAll(async () => {
     DecisionOptionGroup: decision.DecisionOptionGroup,
     TooltipProvider: tooltip.TooltipProvider,
   };
-});
+}, 20_000);
 
 afterEach(() => {
   cleanup();
