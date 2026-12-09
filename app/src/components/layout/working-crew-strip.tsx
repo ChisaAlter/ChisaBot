@@ -1,4 +1,11 @@
-import { IconBellRinging } from "@tabler/icons-react";
+import {
+  IconAlertCircle,
+  IconBellRinging,
+  IconCheck,
+  IconChevronLeft,
+  IconChevronRight,
+  IconPlayerStopFilled,
+} from "@tabler/icons-react";
 import {
   useInfiniteQuery,
   useMutation,
@@ -8,9 +15,11 @@ import {
 import { useNavigate } from "@tanstack/react-router";
 import {
   type CSSProperties,
+  type FocusEvent,
   type MouseEvent,
   memo,
   useCallback,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -29,7 +38,6 @@ import { toast } from "@/components/ui/toast";
 import {
   useDocumentEvent,
   useExternalConnection,
-  useTimeout,
   useWindowEvent,
 } from "@/hooks";
 import {
@@ -38,40 +46,71 @@ import {
   type BusyExpression,
 } from "@/lib/agents/avatar-expressions";
 import {
+  clearBotError,
+  type IslandAttentionSummary,
+  type IslandSummaryKind,
+  type IslandSummaryResult,
+  resolveIslandSummary,
+  retryBotActivity,
   stopBotActivity,
   useActiveBotIds,
   useBotActivity,
+  useBotTelemetry,
+  useCanRetryBot,
   useCanStopBot,
+  useLastBotTelemetry,
 } from "@/lib/agents/bot-activity";
 import { useCurrentBotChat } from "@/lib/agents/bot-chat-context";
 import { agentListQueryOptions } from "@/lib/agents/queries";
 import {
   type ApprovalDecision,
-  approvalInboxOptions,
   decideApproval,
+  dismissPersonQuestion,
 } from "@/lib/approvals";
 import { latestChannelFor } from "@/lib/channels/latest";
 import { channelListQueryOptions } from "@/lib/channels/queries";
+import { tryClient } from "@/lib/client";
+import {
+  decideConfirmation,
+  invalidateConfirmationRequests,
+  retryConfirmation,
+} from "@/lib/confirmations";
 import {
   ACTIVE_WORKER,
+  formatElapsed,
   useOwnerWorkers,
+  WORKER_STATUS_ZH,
+  type WorkerView,
+  workerKeys,
+  workersApi,
 } from "@/lib/conversations/workers";
-import { usePendingActionCount } from "@/lib/pending-actions";
+import {
+  type PendingActionItem,
+  usePendingActionsData,
+} from "@/lib/pending-actions";
 import { cn } from "@/lib/utils";
 
 /** 单胶囊内展开横向伙伴轨时的推荐上限常量，保留导出以兼容历史引用。 */
 export const WORKING_CREW_VISIBLE_LIMIT = 3;
 
-const DONE_ISLAND_MS = 2400;
-const EXPANDED_MAX_WIDTH = 420;
 export const PORTRAIT_EXPANDED_MAX_WIDTH = 392;
 export const PORTRAIT_EXPANDED_MARGIN_PX = 24;
 /** 竖屏常规宽度（≥380px）灵动岛两侧为拖拽热区与按钮留出的最小安全距（px）。 */
 export const PORTRAIT_ISLAND_MIN_GAP_PX = 18;
 /** 极窄视口（<380px）下的降级安全距（px），兼顾拖拽净空与伙伴名可读性。 */
 export const PORTRAIT_ISLAND_NARROW_MIN_GAP_PX = 12;
+
 const IDLE_HEIGHT = 32;
-const LIVE_HEIGHT = 32;
+const LIVE_HEIGHT_DESKTOP = 38;
+const LIVE_HEIGHT_PORTRAIT = 36;
+const SINGLE_DESKTOP_MIN_WIDTH = 96;
+const DUAL_DESKTOP_MIN_WIDTH = 128;
+const DUAL_DESKTOP_MAX_WIDTH = 440;
+const EXPANDED_MAX_WIDTH = 440;
+const EXPANDED_MAX_HEIGHT = 520;
+const DONE_RESIDENCY_MS = 3000;
+const INTERRUPTED_RESIDENCY_MS = 4000;
+const LEAVE_GRACE_MS = 1200;
 
 export function resolvePortraitIslandMinGap(containerWidth: number): number {
   return containerWidth < 380
@@ -173,21 +212,29 @@ function measurePortraitTopbarBounds(
 
 function measureCompactNaturalWidth(compact: HTMLElement): number {
   const prevWidth = compact.style.width;
+  const prevMinWidth = compact.style.minWidth;
   const prevMaxWidth = compact.style.maxWidth;
+  const prevPosition = compact.style.position;
   compact.style.width = "max-content";
+  compact.style.minWidth = "0";
   compact.style.maxWidth = "none";
-  const measuredW = Math.ceil(compact.scrollWidth);
+  compact.style.position = "static";
+  const measuredW = Math.ceil(
+    Math.max(compact.getBoundingClientRect().width, compact.scrollWidth),
+  );
   compact.style.width = prevWidth;
+  compact.style.minWidth = prevMinWidth;
   compact.style.maxWidth = prevMaxWidth;
+  compact.style.position = prevPosition;
   return measuredW;
 }
 
 const ISLAND_AURAS = [
-  "rgba(96, 165, 250, 0.44)",
-  "rgba(52, 211, 153, 0.44)",
-  "rgba(167, 139, 250, 0.44)",
-  "rgba(251, 191, 36, 0.42)",
-  "rgba(244, 114, 182, 0.44)",
+  "#60a5fa",
+  "#34d399",
+  "#a78bfa",
+  "#fbbf24",
+  "#f472b6",
 ] as const;
 
 function auraForSeed(seed: string): string {
@@ -235,6 +282,62 @@ function summarizeApprovalTarget(
   return parts.length > 0 ? parts.join(" · ") : "需要你的批准以继续执行";
 }
 
+function summarizePendingAction(
+  item: PendingActionItem,
+  agentNameById: Map<string, string>,
+): {
+  botName: string;
+  originLabel: string | null;
+  title: string;
+  desc: string;
+  attentionSummary: IslandAttentionSummary;
+} {
+  const botName = agentNameById.get(item.botId) ?? item.botId;
+  const originLabel = item.originTaskTitle?.trim() || null;
+
+  if (item.kind === "request") {
+    const target = summarizeApprovalTarget(item.request.action);
+    return {
+      botName,
+      originLabel,
+      title: `${botName} · 等待批准`,
+      desc: target,
+      attentionSummary: {
+        kind: "request",
+        originTaskTitle: originLabel,
+        target,
+      },
+    };
+  }
+  if (item.kind === "confirm") {
+    const target =
+      item.confirm.target?.trim() || item.confirm.title?.trim() || "敏感操作确认";
+    return {
+      botName,
+      originLabel,
+      title: `${botName} · ${item.categoryLabel}`,
+      desc: target,
+      attentionSummary: {
+        kind: "confirm",
+        categoryLabel: item.categoryLabel,
+        originTaskTitle: originLabel,
+        target,
+      },
+    };
+  }
+  return {
+    botName,
+    originLabel,
+    title: `${botName} · 向你提问`,
+    desc: item.question.question,
+    attentionSummary: {
+      kind: "question",
+      originTaskTitle: originLabel,
+      question: item.question.question,
+    },
+  };
+}
+
 export type WorkingCrewEntry = {
   botId: string;
   name: string;
@@ -246,13 +349,151 @@ export type WorkingCrewEntry = {
   activeParallelCount: number;
 };
 
-type IslandState = "live" | "done" | "attention" | "idle";
+type SettledSnapshot = WorkingCrewEntry & {
+  workerTitle: string | null;
+};
+
+type CompactIslandContentProps = {
+  islandState: IslandSummaryKind;
+  layoutMode: "single" | "dual";
+  heroBot: {
+    botId: string;
+    name: string;
+    seed: string;
+    expression?: BusyExpression;
+  } | null;
+  isBusyState: boolean;
+  compactLine: string;
+  extraCount: number;
+  pendingCount: number;
+};
+
+function renderCompactStatusIcon(islandState: IslandSummaryKind) {
+  switch (islandState) {
+    case "attention":
+      return (
+        <IconBellRinging
+          aria-hidden
+          className="living-island-alert-ico size-3 shrink-0"
+        />
+      );
+    case "error":
+      return (
+        <IconAlertCircle aria-hidden className="dyn-error-ico size-3 shrink-0" />
+      );
+    case "done":
+      return (
+        <IconCheck
+          aria-hidden
+          className="size-3 shrink-0"
+          style={{ color: "var(--sem-ok, var(--sem-success))" }}
+        />
+      );
+    case "interrupted":
+      return (
+        <IconPlayerStopFilled
+          aria-hidden
+          className="size-2.5 shrink-0 opacity-75"
+        />
+      );
+    default:
+      return null;
+  }
+}
+
+function CompactIslandContent({
+  islandState,
+  layoutMode,
+  heroBot,
+  isBusyState,
+  compactLine,
+  extraCount,
+  pendingCount,
+}: CompactIslandContentProps) {
+  const isIdleSingle = layoutMode === "single";
+  const avatarSize = isIdleSingle ? 18 : 14;
+  const avatarExpression =
+    islandState === "done"
+      ? "happy-squint"
+      : isBusyState
+        ? heroBot?.expression
+        : undefined;
+
+  const primaryRow = (
+    <div className="dyn-primary-row">
+      <span className="dyn-avatar-wrap">
+        {heroBot ? (
+          <>
+            <BotAvatar
+              agentId={heroBot.botId}
+              decorative
+              expression={avatarExpression}
+              name={heroBot.name}
+              seed={heroBot.seed}
+              selected={isIdleSingle}
+              size={avatarSize}
+              working={isBusyState}
+            />
+            {isIdleSingle ? (
+              <span
+                aria-hidden
+                className="dyn-avatar-dot dyn-dot living-island-presence-dot"
+              />
+            ) : null}
+          </>
+        ) : (
+          <IconBellRinging
+            aria-hidden
+            className="living-island-alert-ico size-3.5 shrink-0"
+          />
+        )}
+      </span>
+      <span className="dyn-name working-crew-name">
+        {heroBot ? heroBot.name : "待确认操作"}
+      </span>
+    </div>
+  );
+
+  if (isIdleSingle) {
+    return primaryRow;
+  }
+
+  return (
+    <>
+      {primaryRow}
+      <div className="dyn-status-row">
+        {renderCompactStatusIcon(islandState)}
+        <span className="dyn-activity working-crew-mood">{compactLine}</span>
+        {extraCount > 0 ? (
+          <span
+            className="lg-badge dyn-multi-count"
+            data-testid="working-crew-more"
+          >
+            {`+${extraCount}`}
+          </span>
+        ) : null}
+        {isBusyState && pendingCount > 0 ? (
+          <>
+            <span aria-hidden className="dyn-status-sep" />
+            <span
+              className="dyn-inline-attn dyn-badge living-island-badge"
+              data-testid="living-island-badge"
+            >
+              <span className="dyn-inline-attn-label">{"待确认 "}</span>
+              {pendingCount}
+            </span>
+          </>
+        ) : null}
+      </div>
+    </>
+  );
+}
 
 /**
- * 顶部居中流态灵动伙伴岛（方案 A · v9.3 锁定实现）：
+ * 顶部居中流态灵动伙伴岛（v7 G1 轻盈尺度 · 名字 + 高一维一句话 + 3 层展开增量披露）：
  * - 直接挂载于 `.a-monolith` 顶层（z-index: 65），永不被 `.a-stage { overflow: hidden }` 裁切；
- * - 通过 `ResizeObserver` 监听 `.a-monolith` 与 `.a-stage`，始终严格共轴于中央舞台 50% 水平中点（无论左栏展开/收起、右栏开合）；
- * - 紧缩态为 32px 纯净 Vaso 清透微折射胶囊（999px 圆角），展开态弹性形变为 420px Vaso 玻璃控制卡（22px 圆角 + GlassSweep 扫光 + GlassTabs 伙伴透镜 + GlassSlideToConfirm 防误触停止）。
+ * - 紧缩态：`idle` 为 32px 单层胶囊，其余全部活跃/待确认/完成/中止/出错态为 38px 桌面 / 36px 竖屏轻盈双层（上行名字 0.0px 居中，下行 6–10 字高一维人话，底缘 1.5px 温和光丝）；
+ * - 展开态：原地弹性放至桌面 `min(440px, 100vw - 32px)` / 竖屏 `min(392px, 100vw - 24px)` 三层控制卡。
  */
 export const WorkingCrewStrip = memo(function WorkingCrewStrip({
   className,
@@ -269,7 +510,8 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
   const expandedRef = useRef<HTMLDivElement | null>(null);
   const activeBotIds = useActiveBotIds();
   const currentBotChat = useCurrentBotChat();
-  const pendingCount = usePendingActionCount();
+  const pendingData = usePendingActionsData();
+  const pendingCount = pendingData.totalCount;
   const { sweeping, triggerSweep } = useGlassSweep();
   const agentsQuery = useQuery({
     ...agentListQueryOptions(),
@@ -280,42 +522,32 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
 
   const [expanded, setExpanded] = useState(false);
   const [selectedBusyId, setSelectedBusyId] = useState<string | null>(null);
-  const [lastBusy, setLastBusy] = useState<WorkingCrewEntry | null>(null);
-  const [doneEntry, setDoneEntry] = useState<WorkingCrewEntry | null>(null);
-  const [doneEpoch, setDoneEpoch] = useState(0);
+  const [lastBusy, setLastBusy] = useState<SettledSnapshot | null>(null);
+  const [doneEntry, setDoneEntry] = useState<SettledSnapshot | null>(null);
+  const [interruptedEntry, setInterruptedEntry] =
+    useState<SettledSnapshot | null>(null);
+  const [dismissedErrorKey, setDismissedErrorKey] = useState<string | null>(
+    null,
+  );
+  const [isHovered, setIsHovered] = useState(false);
+  const [isFocusWithin, setIsFocusWithin] = useState(false);
+  const [approvalIdx, setApprovalIdx] = useState(0);
+  const [armedSingleStop, setArmedSingleStop] = useState(false);
+  const [nowTick, setNowTick] = useState(() => Date.now());
 
-  const approvalsQuery = useQuery({
-    ...approvalInboxOptions({ poll: false }),
-    enabled: expanded && pendingCount > 0,
-  });
+  const residencyDeadlineRef = useRef(0);
+  const wasPinnedRef = useRef(false);
 
-  const decideMutation = useMutation({
-    mutationFn: ({
-      id,
-      decision,
-    }: {
-      id: string;
-      decision: ApprovalDecision;
-    }) => decideApproval(id, decision),
-    onSuccess: (_res, vars) => {
-      void queryClient.invalidateQueries({ queryKey: ["approvals"] });
-      toast.success(
-        vars.decision === "deny" ? "已拒绝本次操作" : "已批准本次操作",
-      );
-    },
-    onError: (err) => {
-      toast.error(err instanceof Error ? err.message : "操作失败，请重试");
-    },
-  });
-
-  const activeWorkersByBot = useMemo(() => {
-    const counts = new Map<string, number>();
+  const workersByBot = useMemo(() => {
+    const map = new Map<string, WorkerView[]>();
     for (const worker of ownerWorkersQuery.data ?? []) {
       if (!ACTIVE_WORKER.includes(worker.status)) continue;
       if (!worker.agentId) continue;
-      counts.set(worker.agentId, (counts.get(worker.agentId) ?? 0) + 1);
+      const list = map.get(worker.agentId) ?? [];
+      list.push(worker);
+      map.set(worker.agentId, list);
     }
-    return counts;
+    return map;
   }, [ownerWorkersQuery.data]);
 
   const entries = useMemo<WorkingCrewEntry[]>(() => {
@@ -349,8 +581,8 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
       }
     }
 
-    for (const [botId, count] of activeWorkersByBot) {
-      if (count <= 0) continue;
+    for (const [botId, botWorkers] of workersByBot) {
+      if (botWorkers.length === 0) continue;
       const latest = latestChannelFor(botId, channels);
       addWorking(botId, latest?.id ?? null);
     }
@@ -368,47 +600,10 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
         channelId: channelByBot.get(botId) ?? null,
         expression,
         expressionLabel: BUSY_EXPRESSION_LABELS[expression],
-        activeParallelCount: activeWorkersByBot.get(botId) ?? 0,
+        activeParallelCount: workersByBot.get(botId)?.length ?? 0,
       };
     });
-  }, [activeBotIds, activeWorkersByBot, agentsQuery.data, channelsQuery.data]);
-
-  const primaryBusy = entries[0] ?? null;
-  const focusedBusy =
-    (selectedBusyId
-      ? entries.find((item) => item.botId === selectedBusyId)
-      : null) ?? primaryBusy;
-  const canStopFocused = useCanStopBot(focusedBusy?.botId);
-  const lastBusyActivity = useBotActivity(
-    lastBusy?.botId ?? doneEntry?.botId,
-  );
-
-  if (primaryBusy) {
-    if (
-      lastBusy?.botId !== primaryBusy.botId ||
-      lastBusy.channelId !== primaryBusy.channelId ||
-      lastBusy.expression !== primaryBusy.expression
-    ) {
-      setLastBusy(primaryBusy);
-    }
-    if (doneEntry !== null) {
-      setDoneEntry(null);
-    }
-  } else if (lastBusy !== null) {
-    if (lastBusyActivity !== "interrupted") {
-      setDoneEntry(lastBusy);
-      setDoneEpoch(doneEpoch + 1);
-    }
-    setLastBusy(null);
-  } else if (lastBusyActivity === "interrupted" && doneEntry !== null) {
-    setDoneEntry(null);
-  }
-
-  useTimeout(
-    () => setDoneEntry(null),
-    doneEntry ? DONE_ISLAND_MS : null,
-    doneEpoch,
-  );
+  }, [activeBotIds, agentsQuery.data, channelsQuery.data, workersByBot]);
 
   const idleBot = useMemo(() => {
     if (!currentBotChat) return null;
@@ -421,29 +616,349 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
       name:
         profile?.name ?? currentBotChat.fallbackName ?? currentBotChat.agentId,
       title: profile?.title?.trim() || null,
+      topicTitle: latest?.summary?.trim() || latest?.name?.trim() || null,
       seed: profile?.avatarSeed ?? currentBotChat.agentId,
       channelId: latest?.id ?? null,
     };
   }, [agentsQuery.data, channelsQuery.data, currentBotChat]);
 
+  const agentNameById = useMemo(
+    () =>
+      new Map((agentsQuery.data ?? []).map((item) => [item.id, item.name])),
+    [agentsQuery.data],
+  );
+
+  const primaryBusy = entries[0] ?? null;
+  const focusedBusy =
+    (selectedBusyId
+      ? entries.find((item) => item.botId === selectedBusyId)
+      : null) ?? primaryBusy;
+
+  const currentChatTelemetry = useBotTelemetry(currentBotChat?.agentId);
+  const primaryActivity = useBotActivity(primaryBusy?.botId);
+  const primaryTelemetry = useBotTelemetry(primaryBusy?.botId);
+  const focusedTelemetry = useBotTelemetry(focusedBusy?.botId);
+  const settledTelemetry = useLastBotTelemetry(
+    doneEntry?.botId ?? interruptedEntry?.botId ?? idleBot?.botId,
+  );
+  const lastBusyActivity = useBotActivity(lastBusy?.botId);
+  const lastBusyTelemetry = useBotTelemetry(lastBusy?.botId);
+
+  const errorBotId =
+    !primaryBusy && currentChatTelemetry?.interruptedKind === "error"
+      ? (idleBot?.botId ?? currentBotChat?.agentId ?? null)
+      : !primaryBusy && lastBusyTelemetry?.interruptedKind === "error"
+        ? lastBusy?.botId ?? null
+        : null;
+  const activeErrorTelemetry =
+    errorBotId === currentBotChat?.agentId
+      ? currentChatTelemetry
+      : errorBotId === lastBusy?.botId
+        ? lastBusyTelemetry
+        : null;
+  const errorSignature =
+    errorBotId && activeErrorTelemetry?.interruptedKind === "error"
+      ? `${errorBotId}\0${activeErrorTelemetry.errorTitle ?? ""}\0${activeErrorTelemetry.errorHint ?? ""}`
+      : null;
+  const hasLiveError =
+    Boolean(errorSignature) && errorSignature !== dismissedErrorKey;
+
+  const primaryWorkerTitle = primaryBusy
+    ? (workersByBot.get(primaryBusy.botId)?.[0]?.title ?? null)
+    : null;
+
+  // 在 effect 中维护运行 → 完成/中止切换与报错归档，避免渲染期同步 setState。
+  useEffect(() => {
+    if (primaryBusy) {
+      setLastBusy((prev) =>
+        prev?.botId === primaryBusy.botId &&
+        prev.channelId === primaryBusy.channelId &&
+        prev.expression === primaryBusy.expression &&
+        prev.activeParallelCount === primaryBusy.activeParallelCount &&
+        prev.workerTitle === primaryWorkerTitle
+          ? prev
+          : { ...primaryBusy, workerTitle: primaryWorkerTitle },
+      );
+      if (doneEntry !== null) setDoneEntry(null);
+      if (interruptedEntry !== null) setInterruptedEntry(null);
+      if (dismissedErrorKey !== null) setDismissedErrorKey(null);
+      return;
+    }
+
+    if (lastBusy !== null) {
+      const stoppedByError = lastBusyTelemetry?.interruptedKind === "error";
+      const stoppedByUser =
+        !stoppedByError &&
+        (lastBusyActivity === "interrupted" ||
+          lastBusyTelemetry?.interruptedKind === "stopped");
+      if (stoppedByUser) {
+        residencyDeadlineRef.current = Date.now() + INTERRUPTED_RESIDENCY_MS;
+        setInterruptedEntry(lastBusy);
+        setDoneEntry(null);
+      } else if (!stoppedByError) {
+        residencyDeadlineRef.current = Date.now() + DONE_RESIDENCY_MS;
+        setDoneEntry(lastBusy);
+        setInterruptedEntry(null);
+      }
+      setLastBusy(null);
+    }
+  }, [
+    dismissedErrorKey,
+    doneEntry,
+    interruptedEntry,
+    lastBusy,
+    lastBusyActivity,
+    lastBusyTelemetry?.interruptedKind,
+    primaryBusy,
+    primaryWorkerTitle,
+  ]);
+
+  // 悬停 / 聚焦 / 展开冻结 done(3000ms) 与 interrupted(4000ms) 倒计时，移出缓冲 1200ms。
+  const isPinned = isHovered || isFocusWithin || expanded;
+  useEffect(() => {
+    if (!doneEntry && !interruptedEntry) {
+      wasPinnedRef.current = false;
+      return;
+    }
+    if (isPinned) {
+      wasPinnedRef.current = true;
+      return;
+    }
+    if (wasPinnedRef.current) {
+      residencyDeadlineRef.current = Math.max(
+        residencyDeadlineRef.current,
+        Date.now() + LEAVE_GRACE_MS,
+      );
+      wasPinnedRef.current = false;
+    }
+    const delay = Math.max(0, residencyDeadlineRef.current - Date.now());
+    const timer = window.setTimeout(() => {
+      setDoneEntry(null);
+      setInterruptedEntry(null);
+    }, delay);
+    return () => window.clearTimeout(timer);
+  }, [doneEntry, interruptedEntry, isPinned]);
+
+  // 两段轻量停止防误触确认超时自动复位
+  useEffect(() => {
+    if (!armedSingleStop) return;
+    const timer = window.setTimeout(() => setArmedSingleStop(false), 3000);
+    return () => window.clearTimeout(timer);
+  }, [armedSingleStop]);
+
+  // 展开运行态每秒刷新一次展开卡顶部已耗时显示，不触及紧缩胶囊重排
+  useEffect(() => {
+    if (!expanded || !primaryBusy) return;
+    setNowTick(Date.now());
+    const id = window.setInterval(() => setNowTick(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [expanded, primaryBusy]);
+
+  const pendingItems = pendingData.items;
+  const safeApprovalIdx =
+    pendingItems.length > 0
+      ? Math.min(approvalIdx, pendingItems.length - 1)
+      : 0;
+  const topPendingItem = pendingItems[safeApprovalIdx] ?? null;
+
+  const fallbackAttentionBot = useMemo(() => {
+    if (!topPendingItem) return null;
+    const agents = agentsQuery.data ?? [];
+    const channels = channelsQuery.data ?? [];
+    const profile = agents.find((a) => a.id === topPendingItem.botId);
+    const latest = latestChannelFor(topPendingItem.botId, channels);
+    return {
+      botId: topPendingItem.botId,
+      name: profile?.name ?? topPendingItem.botId,
+      seed: profile?.avatarSeed ?? topPendingItem.botId,
+      channelId: latest?.id ?? null,
+    };
+  }, [agentsQuery.data, channelsQuery.data, topPendingItem]);
+
+  const errorHeroBot = useMemo(() => {
+    if (!hasLiveError || !errorBotId) return null;
+    if (idleBot && idleBot.botId === errorBotId) return idleBot;
+    if (lastBusy && lastBusy.botId === errorBotId) return lastBusy;
+    const agents = agentsQuery.data ?? [];
+    const channels = channelsQuery.data ?? [];
+    const profile = agents.find((a) => a.id === errorBotId);
+    const latest = latestChannelFor(errorBotId, channels);
+    return {
+      botId: errorBotId,
+      name: profile?.name ?? errorBotId,
+      seed: profile?.avatarSeed ?? errorBotId,
+      channelId: latest?.id ?? null,
+    };
+  }, [agentsQuery.data, channelsQuery.data, errorBotId, hasLiveError, idleBot, lastBusy]);
+
+  const heroBot =
+    focusedBusy ??
+    primaryBusy ??
+    errorHeroBot ??
+    doneEntry ??
+    interruptedEntry ??
+    (idleBot
+      ? {
+          botId: idleBot.botId,
+          name: idleBot.name,
+          seed: idleBot.seed,
+          channelId: idleBot.channelId,
+          expression: undefined,
+          expressionLabel: "在线待命",
+          activeParallelCount: 0,
+        }
+      : fallbackAttentionBot
+        ? {
+            ...fallbackAttentionBot,
+            expression: undefined,
+            expressionLabel: "待确认",
+            activeParallelCount: 0,
+          }
+        : null);
+
+  const canStopFocused = useCanStopBot(focusedBusy?.botId);
+  const canRetryHero = useCanRetryBot(heroBot?.botId);
+
   const hasIsland =
     entries.length > 0 ||
+    hasLiveError ||
     doneEntry !== null ||
+    interruptedEntry !== null ||
     idleBot !== null ||
     pendingCount > 0;
 
-  if (!hasIsland && expanded) {
-    setExpanded(false);
-  }
+  useEffect(() => {
+    if (!hasIsland && expanded) {
+      setExpanded(false);
+    }
+  }, [expanded, hasIsland]);
 
-  const islandState: IslandState =
-    entries.length > 0
-      ? "live"
+  const primaryWorkerCount = primaryBusy
+    ? (workersByBot.get(primaryBusy.botId)?.length ?? 0)
+    : 0;
+  const extraCount = Math.max(0, entries.length - 1);
+
+  const islandState: IslandSummaryKind = hasLiveError
+    ? "error"
+    : primaryBusy
+      ? primaryWorkerCount >= 2 || entries.length > 1 || primaryWorkerCount === 1
+        ? "parallel"
+        : primaryTelemetry?.phase === "streaming"
+          ? "streaming"
+          : primaryTelemetry?.phase === "thinking" ||
+              (!primaryTelemetry && primaryActivity === "thinking")
+            ? "thinking"
+            : "working"
       : doneEntry !== null
         ? "done"
-        : pendingCount > 0
-          ? "attention"
-          : "idle";
+        : interruptedEntry !== null
+          ? "interrupted"
+          : pendingCount > 0
+            ? "attention"
+            : "idle";
+
+  const isBusyState =
+    islandState === "thinking" ||
+    islandState === "working" ||
+    islandState === "streaming" ||
+    islandState === "parallel";
+  const layoutMode: "single" | "dual" =
+    islandState === "idle" ? "single" : "dual";
+
+  const edgeMode =
+    islandState === "error"
+      ? "danger"
+      : islandState === "attention" || (isBusyState && pendingCount > 0)
+        ? "warn"
+        : islandState === "done"
+          ? "done"
+          : islandState === "idle" || islandState === "interrupted"
+            ? "none"
+            : "flow";
+
+  const pendingCardSummary = useMemo(
+    () =>
+      topPendingItem
+        ? summarizePendingAction(topPendingItem, agentNameById)
+        : null,
+    [agentNameById, topPendingItem],
+  );
+
+  const compactTelemetry = isBusyState
+    ? primaryTelemetry
+    : hasLiveError
+      ? activeErrorTelemetry
+      : settledTelemetry;
+
+  const compactSummary = useMemo<IslandSummaryResult>(
+    () =>
+      resolveIslandSummary({
+        kind: islandState,
+        telemetry: compactTelemetry,
+        workerTitle:
+          primaryWorkerTitle ??
+          doneEntry?.workerTitle ??
+          interruptedEntry?.workerTitle ??
+          null,
+        activeWorkerCount: primaryWorkerCount,
+        extraBusyCrewCount: extraCount,
+        topAttention: pendingCardSummary?.attentionSummary ?? null,
+        pendingCount,
+        topicTitle: idleBot?.topicTitle ?? null,
+      }),
+    [
+      compactTelemetry,
+      doneEntry?.workerTitle,
+      extraCount,
+      idleBot?.topicTitle,
+      interruptedEntry?.workerTitle,
+      islandState,
+      pendingCardSummary?.attentionSummary,
+      pendingCount,
+      primaryWorkerCount,
+      primaryWorkerTitle,
+    ],
+  );
+
+  const focusedWorkers = useMemo(
+    () => (focusedBusy ? (workersByBot.get(focusedBusy.botId) ?? []) : []),
+    [focusedBusy, workersByBot],
+  );
+
+  const expandedSummary = useMemo<IslandSummaryResult>(
+    () =>
+      focusedBusy && focusedBusy.botId !== primaryBusy?.botId
+        ? resolveIslandSummary({
+            kind:
+              focusedWorkers.length >= 1 || entries.length > 1
+                ? "parallel"
+                : focusedTelemetry?.phase === "streaming"
+                  ? "streaming"
+                  : focusedTelemetry?.phase === "thinking"
+                    ? "thinking"
+                    : "working",
+            telemetry: focusedTelemetry,
+            workerTitle: focusedWorkers[0]?.title ?? null,
+            activeWorkerCount: focusedWorkers.length,
+            extraBusyCrewCount: extraCount,
+            topAttention: pendingCardSummary?.attentionSummary ?? null,
+            pendingCount,
+            topicTitle: idleBot?.topicTitle ?? null,
+          })
+        : compactSummary,
+    [
+      compactSummary,
+      entries.length,
+      extraCount,
+      focusedBusy,
+      focusedTelemetry,
+      focusedWorkers,
+      idleBot?.topicTitle,
+      pendingCardSummary?.attentionSummary,
+      pendingCount,
+      primaryBusy?.botId,
+    ],
+  );
 
   const measureAndMorph = useCallback(() => {
     const shell = shellRef.current;
@@ -452,11 +967,12 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
     if (!shell || !compact || !expandedEl) return;
     const monolith = rootRef.current?.closest<HTMLElement>(".a-monolith");
     const isPortrait = monolith?.dataset.mobile === "true";
+
     if (expanded) {
       const maxW = isPortrait
         ? PORTRAIT_EXPANDED_MAX_WIDTH
         : EXPANDED_MAX_WIDTH;
-      const margin = isPortrait ? PORTRAIT_EXPANDED_MARGIN_PX : 28;
+      const margin = isPortrait ? PORTRAIT_EXPANDED_MARGIN_PX : 32;
       const vw =
         typeof window !== "undefined" ? window.innerWidth : maxW + margin;
       const targetW = Math.min(maxW, Math.max(260, vw - margin));
@@ -464,8 +980,21 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
       if (expandedEl.style.width !== nextExpandedW) {
         expandedEl.style.width = nextExpandedW;
       }
+      expandedEl.style.maxHeight = "none";
       const measuredH = Math.ceil(expandedEl.scrollHeight);
-      const nextShellH = measuredH > 0 ? `${measuredH + 2}px` : "auto";
+      const vh = typeof window !== "undefined" ? window.innerHeight : 800;
+      const rootTop = rootRef.current
+        ? Number.parseFloat(getComputedStyle(rootRef.current).top) || 0
+        : 0;
+      const maxExpandedH = Math.max(
+        240,
+        Math.min(EXPANDED_MAX_HEIGHT, vh - rootTop - 72),
+      );
+      expandedEl.style.maxHeight = `${maxExpandedH - 2}px`;
+      const nextShellH =
+        measuredH > 0
+          ? `${Math.min(measuredH + 2, maxExpandedH)}px`
+          : "auto";
       if (shell.style.maxWidth !== "") {
         shell.style.maxWidth = "";
       }
@@ -476,46 +1005,66 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
         shell.style.height = nextShellH;
       }
     } else {
-      const h = islandState === "idle" ? IDLE_HEIGHT : LIVE_HEIGHT;
+      const h =
+        layoutMode === "single"
+          ? IDLE_HEIGHT
+          : isPortrait
+            ? LIVE_HEIGHT_PORTRAIT
+            : LIVE_HEIGHT_DESKTOP;
       const measuredW = measureCompactNaturalWidth(compact);
-      const portraitBounds =
-        isPortrait && monolith ? measurePortraitTopbarBounds(monolith) : null;
-      const maxCompactW =
-        portraitBounds && portraitBounds.maxCompactWidth > 0
-          ? portraitBounds.maxCompactWidth
-          : null;
       const naturalShellW = measuredW > 0 ? measuredW + 2 : 0;
-      const clampedW =
-        naturalShellW > 0
-          ? maxCompactW !== null
-            ? Math.min(naturalShellW, maxCompactW)
-            : naturalShellW
-          : 0;
-      const nextShellW = clampedW > 0 ? `${clampedW}px` : "auto";
-      const nextMaxW = maxCompactW !== null ? `${maxCompactW}px` : "";
+
+      if (isPortrait) {
+        const portraitBounds = monolith
+          ? measurePortraitTopbarBounds(monolith)
+          : null;
+        const maxCompactW =
+          portraitBounds && portraitBounds.maxCompactWidth > 0
+            ? portraitBounds.maxCompactWidth
+            : null;
+        const clampedW =
+          naturalShellW > 0
+            ? maxCompactW !== null
+              ? Math.min(naturalShellW, maxCompactW)
+              : naturalShellW
+            : 0;
+        const nextShellW = clampedW > 0 ? `${clampedW}px` : "auto";
+        const nextMaxW = maxCompactW !== null ? `${maxCompactW}px` : "";
+        if (shell.style.maxWidth !== nextMaxW) shell.style.maxWidth = nextMaxW;
+        if (shell.style.width !== nextShellW) shell.style.width = nextShellW;
+      } else {
+        const desktopMinW =
+          layoutMode === "single"
+            ? SINGLE_DESKTOP_MIN_WIDTH
+            : DUAL_DESKTOP_MIN_WIDTH;
+        const stage = monolith?.querySelector<HTMLElement>(".a-stage");
+        const stageW = stage?.getBoundingClientRect().width || 0;
+        const desktopMaxW =
+          stageW > 0
+            ? Math.max(
+                desktopMinW,
+                Math.min(DUAL_DESKTOP_MAX_WIDTH, Math.floor(stageW - 96)),
+              )
+            : DUAL_DESKTOP_MAX_WIDTH;
+        const clampedW =
+          naturalShellW > 0
+            ? Math.min(Math.max(naturalShellW, desktopMinW), desktopMaxW)
+            : desktopMinW;
+        const nextMaxW = `${desktopMaxW}px`;
+        const nextShellW = `${clampedW}px`;
+        if (shell.style.maxWidth !== nextMaxW) shell.style.maxWidth = nextMaxW;
+        if (shell.style.width !== nextShellW) shell.style.width = nextShellW;
+      }
+
       const nextShellH = `${h}px`;
-      if (shell.style.maxWidth !== nextMaxW) {
-        shell.style.maxWidth = nextMaxW;
-      }
-      if (shell.style.width !== nextShellW) {
-        shell.style.width = nextShellW;
-      }
       if (shell.style.height !== nextShellH) {
         shell.style.height = nextShellH;
       }
     }
-  }, [expanded, islandState]);
-
-  const primaryBotId =
-    primaryBusy?.botId ?? doneEntry?.botId ?? idleBot?.botId ?? "";
-  const primaryBotName =
-    primaryBusy?.name ?? doneEntry?.name ?? idleBot?.name ?? "";
-  const primaryActivityLabel = primaryBusy
-    ? primaryBusy.activeParallelCount >= 2
-      ? `${primaryBusy.activeParallelCount} 个并行任务运行中`
-      : primaryBusy.expressionLabel
-    : "";
-  const entriesCount = entries.length;
+    if (shell.scrollLeft !== 0) {
+      shell.scrollLeft = 0;
+    }
+  }, [expanded, layoutMode]);
 
   // 宽屏共轴于中央舞台 .a-stage 水平 50% 中点；竖屏实测顶带左右控件边界，先按净宽夹紧再居中，展开态恒居窗口 50%。
   const syncIslandAxis = useCallback(() => {
@@ -640,25 +1189,44 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
     measureAndMorph,
     syncIslandAxis,
     isMobile,
-    primaryBotId,
-    primaryBotName,
-    primaryActivityLabel,
-    focusedBusy?.botId,
-    focusedBusy?.name,
-    idleBot?.title,
-    entriesCount,
+    islandState,
+    heroBot?.botId,
+    heroBot?.name,
+    compactSummary.compactLine,
+    expandedSummary.expandedLine,
+    focusedWorkers.length,
+    entries.length,
     pendingCount,
-    approvalsQuery.dataUpdatedAt,
+    safeApprovalIdx,
+    armedSingleStop,
   ]);
 
   useWindowEvent("resize", hasIsland ? measureAndMorph : null);
+
+  const collapseExpanded = useCallback((restoreFocus = false) => {
+    setExpanded(false);
+    setArmedSingleStop(false);
+    if (restoreFocus) {
+      compactRef.current?.focus({ preventScroll: true });
+      return;
+    }
+    const active = document.activeElement;
+    if (
+      active instanceof HTMLElement &&
+      rootRef.current?.contains(active) &&
+      typeof active.blur === "function"
+    ) {
+      active.blur();
+      setIsFocusWithin(false);
+    }
+  }, []);
 
   useDocumentEvent(
     "keydown",
     expanded
       ? (event) => {
           if (event.key === "Escape") {
-            setExpanded(false);
+            collapseExpanded(true);
           }
         }
       : null,
@@ -672,10 +1240,58 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
           if (target && rootRef.current?.contains(target)) {
             return;
           }
-          setExpanded(false);
+          collapseExpanded(false);
         }
       : null,
   );
+
+  const invalidatePendingQueries = useCallback(() => {
+    void queryClient.invalidateQueries({ queryKey: ["approvals"] });
+    invalidateConfirmationRequests(queryClient);
+  }, [queryClient]);
+
+  const decideMutation = useMutation({
+    mutationFn: async (vars: {
+      item: PendingActionItem;
+      action: "approve" | "always" | "deny" | "retry";
+    }) => {
+      const { item, action } = vars;
+      if (item.kind === "request") {
+        const decision: ApprovalDecision =
+          action === "deny"
+            ? "deny"
+            : action === "always"
+              ? "allow_always"
+              : "allow_once";
+        await decideApproval(item.id, decision);
+        return action === "deny"
+          ? "已拒绝本次操作"
+          : action === "always"
+            ? "已设总是允许"
+            : "已批准本次操作";
+      }
+      if (item.kind === "confirm") {
+        if (action === "retry") {
+          await retryConfirmation(item.id);
+          return "已重新发起确认";
+        }
+        await decideConfirmation(
+          item.id,
+          action === "deny" ? "deny" : "approve",
+        );
+        return action === "deny" ? "已取消本次操作" : "已确认执行";
+      }
+      await dismissPersonQuestion(item.id);
+      return "已关闭该提问";
+    },
+    onSuccess: (msg) => {
+      invalidatePendingQueries();
+      toast.success(msg);
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : "操作失败，请重试");
+    },
+  });
 
   const crewTabItems = useMemo<readonly GlassTabItem<string>[]>(
     () =>
@@ -694,7 +1310,7 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
               expression={entry.expression}
               name={entry.name}
               seed={entry.seed}
-              size={19}
+              size={18}
               working
             />
             <span className="dyn-crew-chip-name">{entry.name}</span>
@@ -706,22 +1322,6 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
 
   if (!hasIsland) return null;
 
-  const heroBot =
-    focusedBusy ??
-    primaryBusy ??
-    doneEntry ??
-    (idleBot
-      ? {
-          botId: idleBot.botId,
-          name: idleBot.name,
-          seed: idleBot.seed,
-          channelId: idleBot.channelId,
-          expression: undefined,
-          expressionLabel: "在线待命",
-        }
-      : null);
-
-  const extraCount = Math.max(0, entries.length - 1);
   const auraSeed = heroBot?.seed ?? heroBot?.botId ?? "chisabot-attention";
   const islandStyle = {
     "--island-aura": auraForSeed(auraSeed),
@@ -731,7 +1331,7 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
     botId: string;
     channelId: string | null;
   }) => {
-    setExpanded(false);
+    collapseExpanded(false);
     if (entry.channelId) {
       void navigate({
         to: "/channel/$channelId",
@@ -751,7 +1351,7 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
     triggerSweep();
   };
 
-  const handleConfirmStop = () => {
+  const handleConfirmBatchStop = async () => {
     if (entries.length === 0) return;
     let stoppedAny = false;
     for (const entry of entries) {
@@ -759,8 +1359,19 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
         stoppedAny = true;
       }
     }
+    const activeAllWorkers = [...workersByBot.values()].flat();
+    for (const worker of activeAllWorkers) {
+      const resp = await tryClient(workersApi(worker.parentThreadId), {
+        method: "POST",
+        body: { workerId: worker.id, action: "cancel" },
+      }).catch(() => null);
+      if (resp?.ok) stoppedAny = true;
+    }
+    if (activeAllWorkers.length > 0) {
+      void queryClient.invalidateQueries({ queryKey: workerKeys.owner });
+    }
     if (stoppedAny) {
-      setExpanded(false);
+      collapseExpanded(false);
       return;
     }
     if (focusedBusy) {
@@ -768,37 +1379,74 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
     }
   };
 
-  const pendingRequests = (approvalsQuery.data?.requests ?? []).filter(
-    (req) => req.status === "pending",
-  );
-  const topRequest = pendingRequests[0] ?? null;
-  const topQuestion = approvalsQuery.data?.questions?.[0] ?? null;
-  const agentNameById = new Map(
-    (agentsQuery.data ?? []).map((item) => [item.id, item.name]),
-  );
-  const approvalBotName = topRequest
-    ? (agentNameById.get(topRequest.action.botId) ?? topRequest.action.botId)
-    : topQuestion
-      ? (agentNameById.get(topQuestion.botId) ?? topQuestion.botId)
-      : heroBot?.name ?? "助手";
-  const approvalTitle = topRequest
-    ? `${approvalBotName} · 等待批准`
-    : topQuestion
-      ? `${approvalBotName} · 向你提问`
-      : `有 ${pendingCount} 项待确认操作`;
-  const approvalDesc = topRequest
-    ? summarizeApprovalTarget(topRequest.action)
-    : topQuestion
-      ? topQuestion.question
-      : "点击前往待处理中心查看并确认";
+  const handleSingleStopClick = (event: MouseEvent) => {
+    event.stopPropagation();
+    if (!focusedBusy) return;
+    if (!armedSingleStop) {
+      setArmedSingleStop(true);
+      return;
+    }
+    setArmedSingleStop(false);
+    if (stopBotActivity(focusedBusy.botId)) {
+      collapseExpanded(false);
+      toast.success(`已停止 ${focusedBusy.name}`);
+      return;
+    }
+    navigateToEntry(focusedBusy);
+  };
 
-  const compactAriaLabel = primaryBusy
-    ? `${primaryBusy.name}（${primaryActivityLabel}），点击展开实时控制面`
-    : doneEntry
-      ? `${doneEntry.name} 已完成本轮回复，点击查看`
-      : islandState === "attention"
-        ? `有 ${pendingCount} 项待确认操作，点击展开处理`
-        : `${heroBot?.name ?? "助手"} 在线待命，点击展开实时控制面`;
+  const handleHeroBlur = (event: FocusEvent<HTMLElement>) => {
+    const nextTarget = event.relatedTarget as Node | null;
+    if (!rootRef.current?.contains(nextTarget)) {
+      setIsFocusWithin(false);
+    }
+  };
+
+  const heroBadgeTone =
+    islandState === "error"
+      ? "danger"
+      : islandState === "attention" || (isBusyState && pendingCount > 0)
+        ? "warn"
+        : "ok";
+  const heroBadgeText =
+    islandState === "error"
+      ? "执行出错"
+      : islandState === "interrupted"
+        ? "已停止"
+        : islandState === "done"
+          ? "已完成"
+          : isBusyState
+            ? pendingCount > 0
+              ? `运行 · 待确认 ${pendingCount}`
+              : "运行中"
+            : pendingCount > 0
+              ? `待确认 ${pendingCount}`
+              : "在线待命";
+
+  const hasMultiTaskControl =
+    entries.length > 1 || focusedWorkers.length >= 2;
+  const elapsedMs =
+    isBusyState && focusedTelemetry?.startedAt
+      ? Math.max(0, nowTick - focusedTelemetry.startedAt)
+      : focusedWorkers[0]?.startedAt
+        ? Math.max(
+            0,
+            nowTick - new Date(focusedWorkers[0].startedAt).getTime(),
+          )
+        : null;
+  const visibleSteps = focusedTelemetry?.recentSteps ?? [];
+
+  const compactAriaLabel = isBusyState
+    ? `${heroBot?.name ?? "助手"}（${compactSummary.compactLine}），点击展开更多控制`
+    : islandState === "done"
+      ? `${heroBot?.name ?? "助手"}（${compactSummary.compactLine}），点击查看详情`
+      : islandState === "interrupted"
+        ? `${heroBot?.name ?? "助手"} 已停止本轮回答，点击处理`
+        : islandState === "error"
+          ? `${heroBot?.name ?? "助手"} ${compactSummary.compactLine}，点击重试`
+          : islandState === "attention"
+            ? `${compactSummary.compactLine}，点击展开处理`
+            : `${heroBot?.name ?? "助手"} 在线待命，点击展开实时控制面`;
 
   return (
     <nav
@@ -812,6 +1460,10 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
       data-island-state={islandState}
       data-surface="bare"
       data-testid="working-crew-strip"
+      onBlurCapture={handleHeroBlur}
+      onFocusCapture={() => setIsFocusWithin(true)}
+      onMouseEnter={() => setIsHovered(true)}
+      onMouseLeave={() => setIsHovered(false)}
       ref={rootRef}
     >
       <section
@@ -820,8 +1472,12 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
           "dyn-shell living-island-main lg-surface",
           expanded && "expanded",
           sweeping && "is-sweeping",
+          islandState === "done" && !expanded && "is-done-sweep",
         )}
+        data-attention={pendingCount > 0 ? "true" : "false"}
+        data-edge-mode={edgeMode}
         data-expanded={expanded ? "true" : "false"}
+        data-layout={layoutMode}
         data-state={islandState}
         data-surface="elevated"
         data-testid="living-island-shell"
@@ -829,123 +1485,43 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
         style={islandStyle}
       >
         <GlassSweepOverlay />
-        {/* 收起 / 实时活动横向条：32px 紧凑水晶胶囊，height: 100% 严格光学居中，绝无下拉箭头与右侧分身圆泡 */}
+
         <button
           aria-expanded={expanded}
           aria-label={compactAriaLabel}
           className="dyn-compact-view working-crew-chip"
-          data-bot-id={primaryBusy?.botId ?? heroBot?.botId}
+          data-bot-id={heroBot?.botId}
           data-expression={
-            primaryBusy
-              ? primaryBusy.expression
-              : doneEntry
+            focusedBusy
+              ? focusedBusy.expression
+              : islandState === "done"
                 ? "happy-squint"
                 : undefined
           }
           data-testid={
-            primaryBusy
-              ? `working-crew-chip-${primaryBusy.botId}`
-              : heroBot
-                ? `working-crew-chip-${heroBot.botId}`
-                : "living-island-compact"
+            heroBot
+              ? `working-crew-chip-${heroBot.botId}`
+              : "living-island-compact"
           }
           onClick={handleCompactClick}
           ref={compactRef}
           tabIndex={expanded ? -1 : 0}
           type="button"
         >
-          {islandState === "live" && primaryBusy ? (
-            <>
-              <BotAvatar
-                agentId={primaryBusy.botId}
-                decorative
-                expression={primaryBusy.expression}
-                name={primaryBusy.name}
-                seed={primaryBusy.seed}
-                size={19}
-                working
-              />
-              <span aria-hidden className="pulse-dot" />
-              <span className="dyn-name working-crew-name">
-                {primaryBusy.name}
-              </span>
-              <span className="dyn-activity working-crew-mood">
-                {primaryActivityLabel}
-              </span>
-              <span aria-hidden className="dyn-wave living-island-wave">
-                <span />
-                <span />
-                <span />
-              </span>
-              {extraCount > 0 ? (
-                <span
-                  className="lg-badge dyn-multi-count"
-                  data-testid="working-crew-more"
-                >
-                  {`+${extraCount}`}
-                </span>
-              ) : null}
-            </>
-          ) : islandState === "done" && doneEntry ? (
-            <>
-              <BotAvatar
-                agentId={doneEntry.botId}
-                decorative
-                expression="happy-squint"
-                name={doneEntry.name}
-                seed={doneEntry.seed}
-                selected
-                size={19}
-              />
-              <span className="dyn-name working-crew-name">
-                {doneEntry.name}
-              </span>
-              <span className="dyn-activity working-crew-mood">{"已完成"}</span>
-            </>
-          ) : islandState === "attention" ? (
-            <>
-              {heroBot ? (
-                <BotAvatar
-                  agentId={heroBot.botId}
-                  decorative
-                  name={heroBot.name}
-                  seed={heroBot.seed}
-                  selected
-                  size={19}
-                />
-              ) : (
-                <IconBellRinging
-                  aria-hidden
-                  className="living-island-alert-ico size-3.5 shrink-0"
-                />
-              )}
-              <span className="dyn-name working-crew-name">
-                {heroBot ? heroBot.name : "待确认操作"}
-              </span>
-              <span
-                className="dyn-badge living-island-badge"
-                data-testid="living-island-badge"
-              >
-                {pendingCount}
-              </span>
-            </>
-          ) : heroBot ? (
-            <>
-              <BotAvatar
-                agentId={heroBot.botId}
-                decorative
-                name={heroBot.name}
-                seed={heroBot.seed}
-                selected
-                size={19}
-              />
-              <span className="dyn-name working-crew-name">{heroBot.name}</span>
-              <span aria-hidden className="dyn-dot living-island-presence-dot" />
-            </>
-          ) : null}
+          <CompactIslandContent
+            compactLine={compactSummary.compactLine}
+            extraCount={extraCount}
+            heroBot={heroBot}
+            islandState={islandState}
+            isBusyState={isBusyState}
+            layoutMode={layoutMode}
+            pendingCount={pendingCount}
+          />
         </button>
 
-        {/* 原地弹性放大 Vaso 玻璃控制卡（420px / r:22px / pad:15px 16px / gap:13px） */}
+        <span aria-hidden className="dyn-edge-glow" />
+
+        {/* 原地弹性放大 3 层递增控制卡 */}
         <div
           aria-hidden={!expanded || undefined}
           className="dyn-expanded-view"
@@ -953,236 +1529,515 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
           inert={!expanded ? true : undefined}
           ref={expandedRef}
         >
-          <div className="dyn-ctrl-hero">
-            <button
-              className="dyn-ctrl-id"
-              disabled={!heroBot}
-              onClick={() => {
-                if (heroBot) navigateToEntry(heroBot);
-              }}
-              type="button"
-            >
-              {heroBot ? (
-                <BotAvatar
-                  agentId={heroBot.botId}
-                  decorative
-                  expression={
-                    focusedBusy
-                      ? focusedBusy.expression
-                      : doneEntry
-                        ? "happy-squint"
-                        : undefined
-                  }
-                  name={heroBot.name}
-                  seed={heroBot.seed}
-                  selected={!focusedBusy && !doneEntry}
-                  size={40}
-                  working={Boolean(focusedBusy)}
-                />
-              ) : (
-                <span aria-hidden className="dyn-ctrl-alert-icon">
-                  <IconBellRinging className="size-4" />
-                </span>
-              )}
-              <div className="dyn-ctrl-meta">
-                <span className="dyn-ctrl-title-row">
-                  <strong className="dyn-ctrl-title">
-                    {heroBot ? heroBot.name : "待确认操作"}
-                  </strong>
-                  <span
-                    className={cn(
-                      "lg-badge dyn-hero-badge",
-                      focusedBusy || doneEntry || islandState === "idle"
-                        ? "ok"
-                        : "warn",
-                    )}
-                  >
-                    {focusedBusy
-                      ? "运行中"
-                      : doneEntry
-                        ? "已完成"
-                        : pendingCount > 0
-                          ? "待确认"
-                          : "就绪"}
-                  </span>
-                </span>
-                <span className="dyn-ctrl-sub">
-                  {focusedBusy
-                    ? `${focusedBusy.expressionLabel} · 运行中`
-                    : doneEntry
-                      ? "本轮回复已完成"
-                      : pendingCount > 0
-                        ? `${pendingCount} 项操作等待你的确认`
-                        : "在线待命 · 随时开始对话"}
-                </span>
-              </div>
-            </button>
-
-            <div className="dyn-ctrl-actions">
+          {/* 第 1 层：完整身份、那句话的全貌与轻量单任务停止 */}
+          <div className="dyn-layer-1">
+            <div className="dyn-ctrl-hero">
               <button
-                className="lg-btn sm lg-surface"
-                data-surface="elevated"
-                data-testid="living-island-collapse"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  setExpanded(false);
+                className="dyn-ctrl-id"
+                disabled={!heroBot}
+                onClick={() => {
+                  if (heroBot) navigateToEntry(heroBot);
                 }}
                 type="button"
               >
-                {"收起"}
-              </button>
-            </div>
-          </div>
-
-          {entries.length > 1 && focusedBusy ? (
-            <div
-              className="dyn-crew-tabs-wrap"
-              data-testid="living-island-crew-rail"
-            >
-              <GlassTabs
-                ariaLabel="并行工作伙伴切换"
-                className="dyn-crew-rail"
-                items={crewTabItems}
-                onValueChange={(botId) => {
-                  setSelectedBusyId(botId);
-                }}
-                tabClassName="dyn-crew-chip"
-                value={focusedBusy.botId}
-              />
-            </div>
-          ) : null}
-
-          {entries.length > 0 && focusedBusy ? (
-            <div data-testid="living-island-stop">
-              <GlassSlideToConfirm
-                ariaLabel={
-                  entries.length > 1
-                    ? "滑动停止全部后台任务"
-                    : canStopFocused
-                      ? `滑动停止 ${focusedBusy.name}`
-                      : `滑动进入 ${focusedBusy.name} 对话`
-                }
-                busyLabel="正在安全停止…"
-                doneLabel={
-                  entries.length > 1 ? "✓ 已暂停全部伙伴" : "✓ 已停止当前任务"
-                }
-                idleLabel={
-                  entries.length > 1
-                    ? "滑动停止全部后台任务"
-                    : canStopFocused
-                      ? `滑动停止 ${focusedBusy.name}`
-                      : `滑动进入 ${focusedBusy.name} 对话`
-                }
-                onConfirm={handleConfirmStop}
-                variant="danger"
-              />
-            </div>
-          ) : null}
-
-          {entries.length === 0 && pendingCount === 0 && heroBot ? (
-            <div
-              className="dyn-idle-bar"
-              data-testid="living-island-idle-actions"
-            >
-              <span className="dyn-idle-meta">
-                {idleBot?.title || "当前对话伙伴 · 在线待命"}
-              </span>
-              <div className="dyn-idle-btns">
-                <button
-                  className="lg-btn sm lg-surface"
-                  data-surface="elevated"
-                  data-testid="living-island-enter-chat"
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    navigateToEntry(heroBot);
-                  }}
-                  type="button"
-                >
-                  {"进入对话"}
-                </button>
-                <button
-                  className="lg-btn sm lg-surface"
-                  data-surface="elevated"
-                  data-testid="living-island-new-topic"
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    setExpanded(false);
-                    if (
-                      currentBotChat?.agentId === heroBot.botId &&
-                      currentBotChat.canNewTopic
-                    ) {
-                      currentBotChat.newTopic();
-                    } else {
-                      void navigate({
-                        to: "/channel/new",
-                        search: { agent: heroBot.botId },
-                      });
+                {heroBot ? (
+                  <BotAvatar
+                    agentId={heroBot.botId}
+                    decorative
+                    expression={
+                      islandState === "done"
+                        ? "happy-squint"
+                        : focusedBusy?.expression
                     }
+                    name={heroBot.name}
+                    seed={heroBot.seed}
+                    selected={!isBusyState && islandState !== "done"}
+                    size={40}
+                    working={isBusyState}
+                  />
+                ) : (
+                  <span aria-hidden className="dyn-ctrl-alert-icon">
+                    <IconBellRinging className="size-4" />
+                  </span>
+                )}
+                <div className="dyn-ctrl-meta">
+                  <span className="dyn-ctrl-title-row">
+                    <strong className="dyn-ctrl-title">
+                      {heroBot ? heroBot.name : "待确认操作"}
+                    </strong>
+                    <span className={cn("lg-badge dyn-hero-badge", heroBadgeTone)}>
+                      {heroBadgeText}
+                    </span>
+                  </span>
+                  <span className="dyn-ctrl-sub">
+                    {idleBot?.topicTitle
+                      ? `当前话题：${idleBot.topicTitle}`
+                      : heroBot
+                        ? "在线待命 · 随时开始对话"
+                        : `${pendingCount} 项操作等待你的确认`}
+                  </span>
+                </div>
+              </button>
+
+              <div className="dyn-ctrl-actions">
+                {isBusyState && !hasMultiTaskControl && focusedBusy ? (
+                  <div className="dyn-stop-single-row">
+                    <button
+                      className="dyn-stop-btn"
+                      data-armed={armedSingleStop ? "true" : "false"}
+                      data-testid="living-island-stop-single"
+                      onClick={handleSingleStopClick}
+                      type="button"
+                    >
+                      {armedSingleStop
+                        ? "确认停止？"
+                        : canStopFocused
+                          ? "停止任务"
+                          : "进对话"}
+                    </button>
+                  </div>
+                ) : null}
+                <button
+                  className="lg-btn sm lg-surface"
+                  data-surface="elevated"
+                  data-testid="living-island-collapse"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    collapseExpanded(false);
                   }}
                   type="button"
                 >
-                  {"新建话题"}
+                  {"收起"}
                 </button>
               </div>
             </div>
-          ) : null}
 
-          {pendingCount > 0 ? (
-            <div
-              className="dyn-approval-bar"
-              data-testid="living-island-approval-bar"
-            >
-              <div className="dyn-approval-copy">
-                <span className="dyn-approval-title">{approvalTitle}</span>
-                <span className="dyn-approval-desc">{approvalDesc}</span>
+            {isBusyState || islandState === "attention" ? (
+              <div className="dyn-intent-card">
+                <div className="dyn-intent-head">
+                  <span className="dyn-intent-label">
+                    {compactSummary.compactLine}
+                  </span>
+                  {elapsedMs !== null ? (
+                    <span className="dyn-intent-elapsed">
+                      {formatElapsed(elapsedMs)}
+                    </span>
+                  ) : null}
+                </div>
+                <div className="dyn-intent-text">
+                  {expandedSummary.expandedLine}
+                </div>
+                {heroBot ? (
+                  <div className="dyn-intent-actions">
+                    <button
+                      className="lg-btn sm lg-surface"
+                      data-surface="elevated"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        navigateToEntry(heroBot);
+                      }}
+                      type="button"
+                    >
+                      {"进入对话"}
+                    </button>
+                  </div>
+                ) : null}
               </div>
-              <div className="dyn-approval-btns">
-                {topRequest ? (
-                  <>
+            ) : null}
+
+            {islandState === "done" ||
+            islandState === "interrupted" ||
+            islandState === "error" ? (
+              <div
+                className="dyn-outcome-card"
+                data-outcome={islandState}
+              >
+                <div className="dyn-outcome-hint">
+                  {expandedSummary.expandedLine}
+                </div>
+                <div className="dyn-intent-actions">
+                  {(islandState === "interrupted" || islandState === "error") &&
+                  heroBot &&
+                  canRetryHero ? (
+                    <button
+                      className="lg-btn sm lg-surface"
+                      data-surface="elevated"
+                      data-testid="living-island-retry"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        retryBotActivity(heroBot.botId);
+                        setInterruptedEntry(null);
+                        setDismissedErrorKey(null);
+                        collapseExpanded(false);
+                      }}
+                      type="button"
+                    >
+                      {"立即重试"}
+                    </button>
+                  ) : null}
+                  {islandState === "error" && heroBot ? (
                     <button
                       className="dyn-act-reject"
-                      data-testid="living-island-reject"
-                      disabled={decideMutation.isPending}
+                      data-testid="living-island-dismiss-error"
                       onClick={(event) => {
                         event.stopPropagation();
-                        decideMutation.mutate({
-                          id: topRequest.id,
-                          decision: "deny",
-                        });
+                        clearBotError(heroBot.botId);
+                        if (errorSignature) setDismissedErrorKey(errorSignature);
+                        collapseExpanded(false);
                       }}
                       type="button"
                     >
-                      {"拒绝"}
+                      {"忽略"}
                     </button>
+                  ) : null}
+                  {heroBot ? (
                     <button
-                      className="dyn-act-approve"
-                      data-testid="living-island-approve"
-                      disabled={decideMutation.isPending}
+                      className="lg-btn sm lg-surface"
+                      data-surface="elevated"
                       onClick={(event) => {
                         event.stopPropagation();
-                        decideMutation.mutate({
-                          id: topRequest.id,
-                          decision: "allow_once",
-                        });
+                        navigateToEntry(heroBot);
                       }}
                       type="button"
                     >
-                      {"批准"}
+                      {islandState === "done" ? "查看汇报" : "回到对话"}
                     </button>
-                  </>
-                ) : (
+                  ) : null}
+                </div>
+              </div>
+            ) : null}
+
+            {islandState === "idle" && heroBot ? (
+              <div
+                className="dyn-idle-bar"
+                data-testid="living-island-idle-actions"
+              >
+                <span className="dyn-idle-meta">
+                  {idleBot?.title || "当前对话伙伴 · 在线待命"}
+                </span>
+                <div className="dyn-idle-btns">
                   <button
-                    className="dyn-act-approve"
-                    data-testid="living-island-open-approvals"
+                    className="lg-btn sm lg-surface"
+                    data-surface="elevated"
+                    data-testid="living-island-enter-chat"
                     onClick={(event) => {
                       event.stopPropagation();
-                      setExpanded(false);
-                      void navigate({ to: "/approvals" });
+                      navigateToEntry(heroBot);
                     }}
                     type="button"
                   >
-                    {"去处理"}
+                    {"进入对话"}
                   </button>
+                  <button
+                    className="lg-btn sm lg-surface"
+                    data-surface="elevated"
+                    data-testid="living-island-new-topic"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      collapseExpanded(false);
+                      if (
+                        currentBotChat?.agentId === heroBot.botId &&
+                        currentBotChat.canNewTopic
+                      ) {
+                        currentBotChat.newTopic();
+                      } else {
+                        void navigate({
+                          to: "/channel/new",
+                          search: { agent: heroBot.botId },
+                        });
+                      }
+                    }}
+                    type="button"
+                  >
+                    {"新建话题"}
+                  </button>
+                </div>
+              </div>
+            ) : null}
+          </div>
+
+          {/* 第 2 层：阶段关键脉络 / 多伙伴与并行子任务明细 + 多任务滑动安全停 */}
+          {entries.length > 1 ||
+          focusedWorkers.length > 0 ||
+          visibleSteps.length > 0 ||
+          hasMultiTaskControl ? (
+            <div className="dyn-layer-2">
+              {entries.length > 1 && focusedBusy ? (
+                <div
+                  className="dyn-crew-tabs-wrap"
+                  data-testid="living-island-crew-rail"
+                >
+                  <GlassTabs
+                    ariaLabel="并行工作伙伴切换"
+                    className="dyn-crew-rail"
+                    items={crewTabItems}
+                    onValueChange={(botId) => {
+                      setSelectedBusyId(botId);
+                    }}
+                    tabClassName="dyn-crew-chip"
+                    value={focusedBusy.botId}
+                  />
+                </div>
+              ) : null}
+
+              {focusedWorkers.length > 0 ? (
+                <div className="dyn-worker-list">
+                  {focusedWorkers.map((worker) => (
+                    <div
+                      className="dyn-worker-item"
+                      data-worker-status={worker.status}
+                      key={worker.id}
+                    >
+                      <span aria-hidden className="dyn-worker-bar" />
+                      <div className="dyn-worker-copy">
+                        <span className="dyn-worker-title">{worker.title}</span>
+                        {worker.step ? (
+                          <span className="dyn-worker-step">{worker.step}</span>
+                        ) : null}
+                      </div>
+                      <span className="dyn-worker-meta">
+                        <span className="lg-badge">
+                          {WORKER_STATUS_ZH[worker.status]}
+                        </span>
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              ) : visibleSteps.length > 0 ? (
+                <div className="dyn-step-timeline">
+                  {visibleSteps.map((step, idx) => (
+                    <div
+                      className={cn(
+                        "dyn-step-item",
+                        idx === visibleSteps.length - 1 && "is-current",
+                      )}
+                      key={step}
+                    >
+                      <span aria-hidden className="dyn-step-dot" />
+                      <span className="dyn-step-text">{step}</span>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+
+              {hasMultiTaskControl ? (
+                <div data-testid="living-island-stop">
+                  <GlassSlideToConfirm
+                    ariaLabel="滑动停止全部并行任务"
+                    busyLabel="正在安全停止…"
+                    doneLabel="✓ 已暂停全部任务"
+                    idleLabel="滑动停止全部并行任务"
+                    onConfirm={handleConfirmBatchStop}
+                    variant="danger"
+                  />
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
+          {/* 第 3 层：三源合一待审批队列翻页与原地决策 */}
+          {pendingCount > 0 ? (
+            <div className="dyn-layer-3">
+              <div
+                className="dyn-approval-bar"
+                data-testid="living-island-approval-bar"
+              >
+                {topPendingItem && pendingCardSummary ? (
+                  <>
+                    <div className="dyn-approval-head">
+                      <div className="dyn-approval-head-left">
+                        <span className="dyn-approval-count">
+                          {`${safeApprovalIdx + 1}/${pendingItems.length}`}
+                        </span>
+                        {pendingCardSummary.originLabel ? (
+                          <span className="dyn-approval-origin">
+                            {pendingCardSummary.originLabel}
+                          </span>
+                        ) : null}
+                      </div>
+                      <div className="dyn-approval-nav">
+                        <button
+                          aria-label="上一条待确认"
+                          className="dyn-approval-nav-btn"
+                          data-testid="living-island-approval-prev"
+                          disabled={pendingItems.length <= 1}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            setApprovalIdx((idx) =>
+                              idx <= 0 ? pendingItems.length - 1 : idx - 1,
+                            );
+                          }}
+                          type="button"
+                        >
+                          <IconChevronLeft className="size-3.5" />
+                        </button>
+                        <button
+                          aria-label="下一条待确认"
+                          className="dyn-approval-nav-btn"
+                          data-testid="living-island-approval-next"
+                          disabled={pendingItems.length <= 1}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            setApprovalIdx(
+                              (idx) => (idx + 1) % pendingItems.length,
+                            );
+                          }}
+                          type="button"
+                        >
+                          <IconChevronRight className="size-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="dyn-approval-copy">
+                      <span className="dyn-approval-title">
+                        {pendingCardSummary.title}
+                      </span>
+                      <span className="dyn-approval-desc">
+                        {pendingCardSummary.desc}
+                      </span>
+                    </div>
+
+                    <div className="dyn-approval-btns">
+                      {topPendingItem.kind === "request" ? (
+                        <>
+                          <button
+                            className="dyn-act-reject"
+                            data-testid="living-island-reject"
+                            disabled={decideMutation.isPending}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              decideMutation.mutate({
+                                item: topPendingItem,
+                                action: "deny",
+                              });
+                            }}
+                            type="button"
+                          >
+                            {"拒绝"}
+                          </button>
+                          <button
+                            className="dyn-act-always"
+                            data-testid="living-island-allow-always"
+                            disabled={decideMutation.isPending}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              decideMutation.mutate({
+                                item: topPendingItem,
+                                action: "always",
+                              });
+                            }}
+                            type="button"
+                          >
+                            {"总是允许"}
+                          </button>
+                          <button
+                            className="dyn-act-approve"
+                            data-testid="living-island-approve"
+                            disabled={decideMutation.isPending}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              decideMutation.mutate({
+                                item: topPendingItem,
+                                action: "approve",
+                              });
+                            }}
+                            type="button"
+                          >
+                            {"批准"}
+                          </button>
+                        </>
+                      ) : topPendingItem.kind === "confirm" ? (
+                        <>
+                          <button
+                            className="dyn-act-reject"
+                            data-testid="living-island-reject"
+                            disabled={decideMutation.isPending}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              decideMutation.mutate({
+                                item: topPendingItem,
+                                action: "deny",
+                              });
+                            }}
+                            type="button"
+                          >
+                            {"取消"}
+                          </button>
+                          <button
+                            className="dyn-act-approve"
+                            data-testid="living-island-approve"
+                            disabled={decideMutation.isPending}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              decideMutation.mutate({
+                                item: topPendingItem,
+                                action: "approve",
+                              });
+                            }}
+                            type="button"
+                          >
+                            {"确认"}
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          <button
+                            className="dyn-act-reject"
+                            data-testid="living-island-reject"
+                            disabled={decideMutation.isPending}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              decideMutation.mutate({
+                                item: topPendingItem,
+                                action: "deny",
+                              });
+                            }}
+                            type="button"
+                          >
+                            {"关闭"}
+                          </button>
+                          <button
+                            className="dyn-act-approve"
+                            data-testid="living-island-open-approvals"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              collapseExpanded(false);
+                              void navigate({ to: "/approvals" });
+                            }}
+                            type="button"
+                          >
+                            {"去回答"}
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="dyn-approval-copy">
+                      <span className="dyn-approval-title">
+                        {`有 ${pendingCount} 项待确认操作`}
+                      </span>
+                      <span className="dyn-approval-desc">
+                        {"点击前往待处理中心查看并确认"}
+                      </span>
+                    </div>
+                    <div className="dyn-approval-btns">
+                      <button
+                        className="dyn-act-approve"
+                        data-testid="living-island-open-approvals"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          collapseExpanded(false);
+                          void navigate({ to: "/approvals" });
+                        }}
+                        type="button"
+                      >
+                        {"去处理"}
+                      </button>
+                    </div>
+                  </>
                 )}
               </div>
             </div>
@@ -1192,4 +2047,3 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
     </nav>
   );
 });
-

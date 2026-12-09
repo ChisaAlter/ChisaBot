@@ -206,8 +206,8 @@
   --rail-w: 356px;
   --stage-radius: 14px;
   --island-h-idle: 32px;
-  --island-h-live: 32px;
-  --island-expanded-w: 420px;
+  --island-h-live: 38px;
+  --island-expanded-w: 440px;
   --composer-radius: 20px;
   --composer-radius-pill: 24px;
   --composer-radius-expanded: 20px;
@@ -299,6 +299,7 @@
   --sem-success-soft: rgba(21, 128, 61, 0.13);
   --sem-warn: #b45309;
   --sem-warn-soft: rgba(180, 83, 9, 0.15);
+  --sem-warn-ink: #ffffff;
   --sem-danger: #c8282b;
   --sem-danger-soft: rgba(200, 40, 43, 0.12);
 
@@ -492,14 +493,51 @@
   --island-shadow:
     0 3px 12px -2px rgba(15, 23, 42, 0.09),
     0 1px 2px rgba(15, 23, 42, 0.05);
+  --island-shadow-hover:
+    0 8px 24px -5px rgba(15, 23, 42, 0.14),
+    0 2px 6px -1px rgba(15, 23, 42, 0.06);
   --island-shadow-expanded:
     0 24px 56px -12px rgba(15, 23, 42, 0.18),
     0 6px 18px -4px rgba(15, 23, 42, 0.07);
+  --island-shadow-solid: 0 1px 3px rgba(15, 23, 42, 0.08);
+  --island-shadow-expanded-solid:
+    0 8px 24px -6px rgba(15, 23, 42, 0.14),
+    0 1px 3px rgba(15, 23, 42, 0.08);
   --island-ink-1: var(--ink-1);
   --island-ink-2: var(--ink-3);
   --island-chip-bg: rgba(15, 23, 42, 0.045);
   --island-chip-active: rgba(37, 99, 235, 0.11);
+  --island-aura: var(--accent);
   --island-aura-opacity: 0.22;
+  --island-aura-ring:
+    0 0 20px -4px
+      color-mix(
+        in srgb,
+        var(--island-aura-effective, var(--island-aura))
+          calc(var(--island-aura-opacity) * 100%),
+        transparent
+      ),
+    0 0 0 0.5px
+      color-mix(
+        in srgb,
+        var(--island-aura-effective, var(--island-aura))
+          calc(var(--island-aura-opacity) * 45%),
+        transparent
+      );
+  --island-aura-ring-hover: 0 0 24px -3px
+    color-mix(
+      in srgb,
+      var(--island-aura-effective, var(--island-aura))
+        calc(var(--island-aura-opacity) * 125%),
+      transparent
+    );
+  --island-aura-ring-expanded: 0 0 28px -8px
+    color-mix(
+      in srgb,
+      var(--island-aura-effective, var(--island-aura))
+        calc(var(--island-aura-opacity) * 65%),
+      transparent
+    );
 
   /* 阴影层级 */
   --shadow-1:
@@ -703,6 +741,7 @@ html.dark {
   --sem-success-soft: rgba(60, 207, 138, 0.16);
   --sem-warn: #f0b04a;
   --sem-warn-soft: rgba(240, 176, 74, 0.16);
+  --sem-warn-ink: #140e04;
   --sem-danger: #ff8082;
   --sem-danger-soft: rgba(255, 128, 130, 0.16);
 
@@ -945,13 +984,21 @@ html.dark {
   --island-shadow:
     0 6px 20px -4px rgba(0, 0, 0, 0.48),
     0 1px 3px rgba(0, 0, 0, 0.28);
+  --island-shadow-hover:
+    0 10px 28px -5px rgba(0, 0, 0, 0.58),
+    0 2px 8px -1px rgba(0, 0, 0, 0.34);
   --island-shadow-expanded:
     0 28px 64px -10px rgba(0, 0, 0, 0.7),
     0 8px 22px -4px rgba(0, 0, 0, 0.42);
+  --island-shadow-solid: 0 2px 8px rgba(0, 0, 0, 0.36);
+  --island-shadow-expanded-solid:
+    0 12px 32px -6px rgba(0, 0, 0, 0.52),
+    0 2px 6px rgba(0, 0, 0, 0.32);
   --island-ink-1: #f8fafc;
   --island-ink-2: #b8c7dc;
   --island-chip-bg: rgba(255, 255, 255, 0.065);
   --island-chip-active: rgba(104, 168, 255, 0.18);
+  --island-aura: var(--accent);
   --island-aura-opacity: 0.3;
 
   /* 阴影 */
@@ -1077,8 +1124,13 @@ html[data-theme="aurora"] {
   --accent-soft: rgba(13, 148, 136, 0.13);
   --accent-ring: rgba(13, 148, 136, 0.34);
   --active-wash: rgba(13, 148, 136, 0.1);
+  --island-border: rgba(13, 148, 136, 0.13);
   --island-border-hover: rgba(13, 148, 136, 0.34);
+  --island-ink-1: var(--ink-1);
+  --island-ink-2: var(--ink-3);
+  --island-chip-bg: rgba(13, 148, 136, 0.055);
   --island-chip-active: rgba(13, 148, 136, 0.13);
+  --island-aura-opacity: 0.24;
   --island-bg: linear-gradient(
     180deg,
     rgba(251, 255, 254, 0.95) 0%,
@@ -1158,8 +1210,14 @@ html.dark[data-theme="aurora"] {
   --accent-soft: rgba(45, 212, 191, 0.18);
   --accent-ring: rgba(45, 212, 191, 0.42);
   --active-wash: rgba(45, 212, 191, 0.14);
+  --island-border: rgba(153, 246, 228, 0.16);
   --island-border-hover: rgba(45, 212, 191, 0.42);
+  --island-hl: inset 0 1px 0 rgba(153, 246, 228, 0.16);
+  --island-ink-1: #f2fdfb;
+  --island-ink-2: #a8cfcd;
+  --island-chip-bg: rgba(153, 246, 228, 0.075);
   --island-chip-active: rgba(45, 212, 191, 0.18);
+  --island-aura-opacity: 0.32;
   --island-bg: linear-gradient(
     180deg,
     rgba(16, 36, 42, 0.95) 0%,
@@ -1293,6 +1351,14 @@ html[data-theme="porcelain"] {
   --shell-rail-bg: transparent;
   --monolith-elevated: rgba(255, 255, 255, 0.96);
   --monolith-card: rgba(250, 252, 255, 0.86);
+  --island-border: rgba(29, 78, 216, 0.12);
+  --island-border-hover: rgba(29, 78, 216, 0.3);
+  --island-hl: inset 0 1px 0 var(--surface-hl-top);
+  --island-ink-1: var(--ink-1);
+  --island-ink-2: var(--ink-3);
+  --island-chip-bg: rgba(29, 78, 216, 0.05);
+  --island-chip-active: rgba(29, 78, 216, 0.11);
+  --island-aura-opacity: 0.2;
   --island-bg: linear-gradient(
     180deg,
     rgba(255, 255, 255, 0.96) 0%,
@@ -1404,6 +1470,14 @@ html.dark[data-theme="porcelain"] {
   --shell-rail-bg: transparent;
   --monolith-elevated: rgba(23, 42, 77, 0.95);
   --monolith-card: rgba(18, 34, 64, 0.86);
+  --island-border: rgba(180, 210, 255, 0.2);
+  --island-border-hover: rgba(110, 168, 255, 0.42);
+  --island-hl: inset 0 1px 0 rgba(180, 210, 255, 0.18);
+  --island-ink-1: #f4f8ff;
+  --island-ink-2: #aec2df;
+  --island-chip-bg: rgba(180, 210, 255, 0.075);
+  --island-chip-active: rgba(110, 168, 255, 0.18);
+  --island-aura-opacity: 0.28;
   --island-bg: linear-gradient(
     180deg,
     rgba(22, 39, 72, 0.96) 0%,
@@ -1492,6 +1566,17 @@ html[data-theme="deepseek"] {
   --shell-rail-bg: transparent;
   --monolith-elevated: #ffffff;
   --monolith-card: rgba(252, 253, 255, 0.92);
+  --island-border: rgba(0, 0, 0, 0.12);
+  --island-border-hover: rgba(65, 118, 230, 0.32);
+  --island-hl: 0 0 0 0 transparent;
+  --island-shadow-hover:
+    0 0 0 0.5px rgba(0, 0, 0, 0.16),
+    0 6px 18px rgba(0, 0, 0, 0.06);
+  --island-ink-1: var(--ink-1);
+  --island-ink-2: var(--ink-3);
+  --island-chip-bg: rgba(38, 49, 72, 0.055);
+  --island-chip-active: rgba(65, 118, 230, 0.12);
+  --island-aura-opacity: 0.18;
   --island-bg: linear-gradient(
     180deg,
     rgba(255, 255, 255, 0.97) 0%,
@@ -1624,6 +1709,17 @@ html.dark[data-theme="deepseek"] {
   --monolith-elevated: rgba(38, 39, 43, 0.96);
   --monolith-card: rgba(32, 33, 37, 0.90);
   --monolith-inset: rgba(255, 255, 255, 0.055);
+  --island-border: rgba(255, 255, 255, 0.14);
+  --island-border-hover: rgba(86, 134, 254, 0.4);
+  --island-hl: 0 0 0 0 transparent;
+  --island-shadow-hover:
+    0 0 0 0.5px rgba(255, 255, 255, 0.18),
+    0 8px 22px rgba(0, 0, 0, 0.42);
+  --island-ink-1: #f9fafb;
+  --island-ink-2: #b1b6bd;
+  --island-chip-bg: rgba(255, 255, 255, 0.065);
+  --island-chip-active: rgba(86, 134, 254, 0.2);
+  --island-aura-opacity: 0.24;
   --island-bg: linear-gradient(
     180deg,
     rgba(40, 41, 46, 0.97) 0%,
@@ -1747,9 +1843,18 @@ html[data-theme="claude"] {
   --shell-rail-bg: transparent;
   --monolith-elevated: rgba(253, 250, 245, 0.96);
   --monolith-card: rgba(255, 252, 247, 0.84);
+  --island-blur: none;
   --island-border: rgba(68, 54, 38, 0.14);
   --island-border-hover: rgba(198, 97, 63, 0.36);
+  --island-hl: inset 0 1px 0 rgba(255, 252, 244, 0.86);
+  --island-shadow-hover:
+    0 8px 22px -5px rgba(42, 32, 20, 0.12),
+    0 2px 6px rgba(42, 32, 20, 0.05);
+  --island-ink-1: var(--ink-1);
+  --island-ink-2: var(--ink-3);
+  --island-chip-bg: rgba(68, 54, 38, 0.055);
   --island-chip-active: rgba(198, 97, 63, 0.13);
+  --island-aura-opacity: 0.14;
   --island-bg: linear-gradient(
     180deg,
     rgba(255, 253, 248, 0.96) 0%,
@@ -1866,9 +1971,18 @@ html.dark[data-theme="claude"] {
   --shell-rail-bg: transparent;
   --monolith-elevated: rgba(38, 33, 28, 0.96);
   --monolith-card: rgba(42, 36, 30, 0.74);
+  --island-blur: none;
   --island-border: rgba(235, 224, 206, 0.16);
   --island-border-hover: rgba(217, 119, 87, 0.44);
+  --island-hl: inset 0 1px 0 rgba(255, 246, 232, 0.09);
+  --island-shadow-hover:
+    0 10px 26px -5px rgba(10, 8, 6, 0.56),
+    0 2px 8px rgba(10, 8, 6, 0.32);
+  --island-ink-1: #faf8f4;
+  --island-ink-2: #c4bca9;
+  --island-chip-bg: rgba(235, 224, 206, 0.065);
   --island-chip-active: rgba(217, 119, 87, 0.18);
+  --island-aura-opacity: 0.2;
   --island-bg: linear-gradient(
     180deg,
     rgba(46, 39, 33, 0.96) 0%,
@@ -1957,6 +2071,18 @@ html[data-theme="cossui"] {
   --shell-rail-bg: transparent;
   --monolith-elevated: #ffffff;
   --monolith-card: #fcfcfd;
+  --island-border: rgba(9, 9, 11, 0.15);
+  --island-border-hover: rgba(9, 9, 11, 0.32);
+  --island-hl: inset 0 1px 0 rgba(255, 255, 255, 0.75);
+  --island-shadow-hover:
+    0 4px 12px -2px rgba(0, 0, 0, 0.09),
+    0 1px 2px rgba(0, 0, 0, 0.05);
+  --island-ink-1: var(--ink-1);
+  --island-ink-2: var(--ink-3);
+  --island-chip-bg: rgba(9, 9, 11, 0.055);
+  --island-chip-active: rgba(24, 24, 27, 0.1);
+  --island-aura: var(--accent);
+  --island-aura-opacity: 0.14;
   --island-bg: linear-gradient(
     180deg,
     rgba(255, 255, 255, 0.97) 0%,
@@ -2071,6 +2197,18 @@ html.dark[data-theme="cossui"] {
   --shell-side-bg: transparent;
   --shell-stage-bg: var(--stage-bg);
   --shell-rail-bg: transparent;
+  --island-border: rgba(255, 255, 255, 0.16);
+  --island-border-hover: rgba(244, 244, 245, 0.34);
+  --island-hl: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --island-shadow-hover:
+    0 6px 18px -2px rgba(0, 0, 0, 0.55),
+    0 1px 2px rgba(0, 0, 0, 0.35);
+  --island-ink-1: #fafafa;
+  --island-ink-2: #b6b6c2;
+  --island-chip-bg: rgba(255, 255, 255, 0.07);
+  --island-chip-active: rgba(244, 244, 245, 0.15);
+  --island-aura: var(--accent);
+  --island-aura-opacity: 0.2;
   --island-bg: linear-gradient(
     180deg,
     rgba(32, 32, 36, 0.96) 0%,
@@ -2224,13 +2362,13 @@ html[data-material="clear"] {
   --shell-rail-bg: transparent;
   --island-bg: linear-gradient(
     180deg,
-    rgba(255, 255, 255, 0.84) 0%,
-    rgba(245, 249, 255, 0.76) 100%
+    color-mix(in srgb, var(--surface-solid-elevated) 84%, transparent) 0%,
+    color-mix(in srgb, var(--surface-solid-panel) 74%, transparent) 100%
   );
   --island-bg-expanded: linear-gradient(
     180deg,
-    rgba(255, 255, 255, 0.92) 0%,
-    rgba(245, 249, 255, 0.88) 100%
+    color-mix(in srgb, var(--surface-solid-elevated) 92%, transparent) 0%,
+    color-mix(in srgb, var(--surface-solid-panel) 86%, transparent) 100%
   );
 }
 html.dark[data-material="clear"] {
@@ -2253,13 +2391,13 @@ html.dark[data-material="clear"] {
   --shell-rail-bg: transparent;
   --island-bg: linear-gradient(
     180deg,
-    rgba(24, 34, 56, 0.84) 0%,
-    rgba(14, 22, 40, 0.78) 100%
+    color-mix(in srgb, var(--surface-solid-elevated) 84%, transparent) 0%,
+    color-mix(in srgb, var(--surface-solid-panel) 76%, transparent) 100%
   );
   --island-bg-expanded: linear-gradient(
     180deg,
-    rgba(24, 34, 56, 0.93) 0%,
-    rgba(14, 22, 40, 0.9) 100%
+    color-mix(in srgb, var(--surface-solid-elevated) 93%, transparent) 0%,
+    color-mix(in srgb, var(--surface-solid-panel) 88%, transparent) 100%
   );
 }
 html[data-material="solid"],
@@ -2285,7 +2423,11 @@ html[data-perf="on"] {
   --monolith-hl: none;
   --island-bg: var(--island-bg-solid);
   --island-bg-expanded: var(--island-bg-solid);
-  --island-hl: none;
+  --island-hl: 0 0 0 0 transparent;
+  --island-aura-opacity: 0;
+  --island-aura-ring: 0 0 0 0 transparent;
+  --island-aura-ring-hover: 0 0 0 0 transparent;
+  --island-aura-ring-expanded: 0 0 0 0 transparent;
   --card-bg: var(--surface-solid-bubble);
   --card-bg-elevated: var(--surface-solid-elevated);
   --card-border: var(--line-strong);
@@ -2318,7 +2460,11 @@ html.dark[data-perf="on"] {
   --monolith-hl: none;
   --island-bg: var(--island-bg-solid);
   --island-bg-expanded: var(--island-bg-solid);
-  --island-hl: none;
+  --island-hl: 0 0 0 0 transparent;
+  --island-aura-opacity: 0;
+  --island-aura-ring: 0 0 0 0 transparent;
+  --island-aura-ring-hover: 0 0 0 0 transparent;
+  --island-aura-ring-expanded: 0 0 0 0 transparent;
   --card-bg: var(--surface-solid-bubble);
   --card-bg-elevated: var(--surface-solid-elevated);
   --card-border: var(--line-strong);
@@ -2337,6 +2483,9 @@ html[data-optics="flat"] {
   --filter-lens: none;
 }
 html[data-optics="none"] {
+  --island-blur: none;
+  --island-bg: var(--island-bg-solid);
+  --island-bg-expanded: var(--island-bg-solid);
   --filter-pill: none;
   --filter-card: none;
   --filter-btn: none;

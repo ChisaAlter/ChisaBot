@@ -231,8 +231,125 @@
     backdrop-filter: none;
   }
   html:not(#chisabot-no-blur) .dyn-shell {
+    --island-aura-opacity: 0;
+    --island-aura-ring: 0 0 0 0 transparent;
+    --island-aura-ring-hover: 0 0 0 0 transparent;
+    --island-aura-ring-expanded: 0 0 0 0 transparent;
+    --surface-bg: var(--island-bg-solid);
+    --surface-blur: none;
+    --surface-highlight: 0 0 0 0 transparent;
+    --surface-shadow: var(--island-shadow-solid);
+    --surface-border: var(--line-strong);
     background: var(--island-bg-solid);
     backdrop-filter: none;
+    border-color: var(--surface-border);
+    box-shadow: var(--island-shadow-solid);
+  }
+  html:not(#chisabot-no-blur) .dyn-shell[data-expanded="true"] {
+    --surface-shadow: var(--island-shadow-expanded-solid);
+    box-shadow: var(--island-shadow-expanded-solid);
+  }
+  html:not(#chisabot-no-blur)
+    .dyn-shell:is([data-state="thinking"], [data-state="streaming"]) {
+    --surface-border: color-mix(in srgb, var(--accent) 48%, var(--line-strong));
+    border-color: var(--surface-border);
+  }
+  html:not(#chisabot-no-blur) .dyn-shell[data-state="working"] {
+    --surface-border: color-mix(
+      in srgb,
+      var(--island-aura-effective, var(--island-aura)) 55%,
+      var(--line-strong)
+    );
+    border-color: var(--surface-border);
+  }
+  html:not(#chisabot-no-blur) .dyn-shell[data-state="parallel"] {
+    --surface-border: color-mix(
+      in srgb,
+      var(--task-info) 58%,
+      var(--line-strong)
+    );
+    border-color: var(--surface-border);
+  }
+  html:not(#chisabot-no-blur) .dyn-shell[data-state="done"] {
+    --surface-border: color-mix(
+      in srgb,
+      var(--sem-success) 58%,
+      var(--line-strong)
+    );
+    border-color: var(--surface-border);
+  }
+  html:not(#chisabot-no-blur) .dyn-shell[data-state="interrupted"] {
+    --surface-border: color-mix(
+      in srgb,
+      var(--sem-warn) 40%,
+      var(--line-strong)
+    );
+    border-color: var(--surface-border);
+  }
+  html:not(#chisabot-no-blur) .dyn-shell[data-state="attention"],
+  html:not(#chisabot-no-blur) .dyn-shell[data-attention="true"] {
+    --surface-border: color-mix(
+      in srgb,
+      var(--sem-warn) 68%,
+      var(--line-strong)
+    );
+    border-color: var(--surface-border);
+  }
+  html:not(#chisabot-no-blur) .dyn-shell[data-state="error"] {
+    --surface-border: var(--sem-danger);
+    border-color: var(--surface-border);
+  }
+  html:not(#chisabot-no-blur) .dyn-shell .dyn-edge-glow {
+    -webkit-mask-image: none;
+    mask-image: none;
+    box-shadow: none;
+    animation: none;
+  }
+  html:not(#chisabot-no-blur) .dyn-shell .dyn-edge-glow::after {
+    display: none;
+  }
+  html:not(#chisabot-no-blur)
+    .dyn-shell:is(
+      [data-edge-mode="flow"],
+      [data-state="thinking"],
+      [data-state="working"],
+      [data-state="streaming"],
+      [data-state="parallel"]
+    ):not([data-expanded="true"]):not(.is-done-sweep)
+    .dyn-edge-glow {
+    opacity: 0.9;
+    background: var(--accent);
+  }
+  html:not(#chisabot-no-blur)
+    .dyn-shell:is(.is-done-sweep, [data-edge-mode="done"]):not(
+      [data-expanded="true"]
+    )
+    .dyn-edge-glow {
+    opacity: 0.9;
+    background: var(--sem-success);
+  }
+  html:not(#chisabot-no-blur)
+    .dyn-shell:is([data-edge-mode="warn"], [data-state="attention"]):not(
+      [data-expanded="true"]
+    )
+    .dyn-edge-glow {
+    opacity: 0.9;
+    background: var(--sem-warn);
+  }
+  html:not(#chisabot-no-blur)
+    .dyn-shell:is([data-edge-mode="danger"], [data-state="error"]):not(
+      [data-expanded="true"]
+    )
+    .dyn-edge-glow {
+    opacity: 0.92;
+    background: var(--sem-danger);
+  }
+  html:not(#chisabot-no-blur)
+    .dyn-expanded-view
+    .dyn-crew-rail.lg-tabs
+    .lg-lens {
+    border-color: var(--island-border-hover);
+    box-shadow: none;
   }
   html:not(#chisabot-no-blur) .lg-surface::before {
     opacity: 0;
@@ -490,8 +607,137 @@ html:is([data-material="solid"], [data-perf="on"])[data-canvas="wallpaper"]:not(
 }
 html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
   .dyn-shell {
+  --island-aura-opacity: 0;
+  --island-aura-ring: 0 0 0 0 transparent;
+  --island-aura-ring-hover: 0 0 0 0 transparent;
+  --island-aura-ring-expanded: 0 0 0 0 transparent;
+  --surface-bg: var(--island-bg-solid);
+  --surface-blur: none;
+  --surface-highlight: 0 0 0 0 transparent;
+  --surface-shadow: var(--island-shadow-solid);
+  --surface-border: var(--line-strong);
   background: var(--island-bg-solid);
   backdrop-filter: none;
+  border-color: var(--surface-border);
+  box-shadow: var(--island-shadow-solid);
+}
+html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
+  .dyn-shell[data-expanded="true"] {
+  --surface-shadow: var(--island-shadow-expanded-solid);
+  box-shadow: var(--island-shadow-expanded-solid);
+}
+html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
+  .dyn-shell:is([data-state="thinking"], [data-state="streaming"]) {
+  --surface-border: color-mix(in srgb, var(--accent) 48%, var(--line-strong));
+  border-color: var(--surface-border);
+}
+html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
+  .dyn-shell[data-state="working"] {
+  --surface-border: color-mix(
+    in srgb,
+    var(--island-aura-effective, var(--island-aura)) 55%,
+    var(--line-strong)
+  );
+  border-color: var(--surface-border);
+}
+html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
+  .dyn-shell[data-state="parallel"] {
+  --surface-border: color-mix(
+    in srgb,
+    var(--task-info) 58%,
+    var(--line-strong)
+  );
+  border-color: var(--surface-border);
+}
+html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
+  .dyn-shell[data-state="done"] {
+  --surface-border: color-mix(
+    in srgb,
+    var(--sem-success) 58%,
+    var(--line-strong)
+  );
+  border-color: var(--surface-border);
+}
+html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
+  .dyn-shell[data-state="interrupted"] {
+  --surface-border: color-mix(
+    in srgb,
+    var(--sem-warn) 40%,
+    var(--line-strong)
+  );
+  border-color: var(--surface-border);
+}
+html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
+  .dyn-shell[data-state="attention"],
+html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
+  .dyn-shell[data-attention="true"] {
+  --surface-border: color-mix(
+    in srgb,
+    var(--sem-warn) 68%,
+    var(--line-strong)
+  );
+  border-color: var(--surface-border);
+}
+html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
+  .dyn-shell[data-state="error"] {
+  --surface-border: var(--sem-danger);
+  border-color: var(--surface-border);
+}
+html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
+  .dyn-shell
+  .dyn-edge-glow {
+  -webkit-mask-image: none;
+  mask-image: none;
+  box-shadow: none;
+  animation: none;
+}
+html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
+  .dyn-shell
+  .dyn-edge-glow::after {
+  display: none;
+}
+html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
+  .dyn-shell:is(
+    [data-edge-mode="flow"],
+    [data-state="thinking"],
+    [data-state="working"],
+    [data-state="streaming"],
+    [data-state="parallel"]
+  ):not([data-expanded="true"]):not(.is-done-sweep)
+  .dyn-edge-glow {
+  opacity: 0.9;
+  background: var(--accent);
+}
+html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
+  .dyn-shell:is(.is-done-sweep, [data-edge-mode="done"]):not(
+    [data-expanded="true"]
+  )
+  .dyn-edge-glow {
+  opacity: 0.9;
+  background: var(--sem-success);
+}
+html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
+  .dyn-shell:is([data-edge-mode="warn"], [data-state="attention"]):not(
+    [data-expanded="true"]
+  )
+  .dyn-edge-glow {
+  opacity: 0.9;
+  background: var(--sem-warn);
+}
+html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
+  .dyn-shell:is([data-edge-mode="danger"], [data-state="error"]):not(
+    [data-expanded="true"]
+  )
+  .dyn-edge-glow {
+  opacity: 0.92;
+  background: var(--sem-danger);
+}
+html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
+  .dyn-expanded-view
+  .dyn-crew-rail.lg-tabs
+  .lg-lens {
+  border-color: var(--island-border-hover);
+  box-shadow: none;
 }
 html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
   .lg-surface::before {
@@ -530,6 +776,8 @@ html[data-perf="on"]:not(#chisabot-no-blur)
 html[data-perf="on"]:not(#chisabot-no-blur) .cf-image-pending::before,
 html[data-perf="on"]:not(#chisabot-no-blur) .lc-skel,
 html[data-perf="on"]:not(#chisabot-no-blur) .worker-icon.is-running svg,
-html[data-perf="on"]:not(#chisabot-no-blur) .triage-dot.is-pulsing {
+html[data-perf="on"]:not(#chisabot-no-blur) .triage-dot.is-pulsing,
+html[data-perf="on"]:not(#chisabot-no-blur) .dyn-shell .dyn-edge-glow,
+html[data-perf="on"]:not(#chisabot-no-blur) .dyn-shell .dyn-edge-glow::after {
   animation: none;
 }

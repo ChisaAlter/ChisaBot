@@ -10855,7 +10855,7 @@ html:is([data-optics="none"], [data-theme="claude"], [data-material="solid"]) .l
   cursor: grabbing;
 }
 
-/* 顶部居中灵动伙伴岛（直接挂于 .a-monolith 顶层，永不被 .a-stage 裁切，由 ResizeObserver 动态共轴于舞台 50% 中点） */
+/* 顶部居中流态灵动伙伴岛（v7 G1 轻盈双层 · 上行 0px 居中名字 + 下行高一维一句话 + 3 层全局展开卡） */
 .working-crew-strip,
 .island-mount {
   position: absolute;
@@ -10885,51 +10885,117 @@ html:is([data-optics="none"], [data-theme="claude"], [data-material="solid"]) .l
 html .a-monolith .dyn-shell,
 .dyn-shell,
 .living-island-main {
-  --surface-bg: var(--glass-bg);
+  --surface-bg: var(--island-bg);
+  --surface-bg-solid: var(--island-bg-solid);
   --surface-blur: var(--filter-pill);
-  --surface-border: var(--glass-border);
-  --surface-highlight: 0 0 0 0 transparent;
-  --surface-shadow: var(--glass-shadow-sm);
+  --surface-border: var(--island-border);
+  --surface-highlight: var(--island-hl);
+  --surface-shadow: var(--island-shadow), var(--island-aura-ring);
+  --surface-ink: var(--island-ink-1);
+  --surface-ink-2: var(--island-ink-2);
   pointer-events: auto;
   position: relative;
-  overflow: hidden;
+  overflow: clip;
   border-radius: 999px;
-  color: var(--ink-1);
+  color: var(--island-ink-1);
   text-shadow: none;
   cursor: pointer;
+  transform-origin: top center;
   transition:
-    width 340ms var(--ease-gel),
-    height 340ms var(--ease-gel),
-    border-radius 260ms var(--ease-out),
-    transform 220ms var(--ease-gel),
+    width 320ms var(--ease-spring-island),
+    height 300ms var(--ease-spring-island),
+    border-radius 280ms var(--ease-out),
+    transform 200ms var(--ease-gel),
     background 200ms var(--ease-out),
-    box-shadow 200ms var(--ease-out),
+    box-shadow 220ms var(--ease-out),
     border-color 180ms var(--ease-out);
   will-change: width, height, border-radius;
   -webkit-app-region: no-drag;
   app-region: no-drag;
 }
+html[data-theme="cossui"] .dyn-shell {
+  --island-aura-effective: var(--accent);
+}
+html .dyn-shell:is([data-state="thinking"], [data-state="streaming"]) {
+  --island-aura-effective: var(--accent);
+}
+html .dyn-shell[data-state="parallel"] {
+  --island-aura-effective: var(--task-info);
+}
+html .dyn-shell[data-state="done"] {
+  --island-aura-effective: var(--sem-success);
+}
+html .dyn-shell[data-state="interrupted"] {
+  --island-aura-effective: color-mix(in srgb, var(--ink-4) 55%, var(--sem-warn) 45%);
+}
+html .dyn-shell[data-state="attention"] {
+  --island-aura-effective: var(--sem-warn);
+  --surface-border: color-mix(in srgb, var(--sem-warn) 38%, var(--island-border));
+}
+html .dyn-shell[data-state="error"] {
+  --island-aura-effective: var(--sem-danger);
+  --surface-border: color-mix(in srgb, var(--sem-danger) 42%, var(--island-border));
+}
+html .dyn-shell[data-attention="true"]:not([data-state="error"]):not([data-state="done"]):not([data-state="attention"]) {
+  --surface-border: color-mix(in srgb, var(--sem-warn) 32%, var(--island-border));
+}
 html .a-monolith .dyn-shell:hover:not([data-expanded="true"]),
 .dyn-shell:hover:not([data-expanded="true"]) {
-  --surface-bg: var(--glass-bg-hover);
-  --surface-border: var(--glass-border-strong);
-  --surface-shadow: var(--glass-shadow-md);
-  transform: scale(1.028);
+  --surface-border: var(--island-border-hover);
+  --surface-shadow: var(--island-shadow-hover), var(--island-aura-ring-hover);
+  transform: scale(1.024);
+}
+html .a-monolith .dyn-shell[data-state="done"]:is(:hover, :focus-within):not([data-expanded="true"]) {
+  --surface-border: color-mix(in srgb, var(--sem-success) 40%, var(--island-border-hover));
+  transform: scale(1.015);
 }
 html .a-monolith .dyn-shell:active:not([data-expanded="true"]),
 .dyn-shell:active:not([data-expanded="true"]) {
   transform: scale(0.97);
+  transition-duration: 80ms;
 }
 html .a-monolith .dyn-shell[data-expanded="true"],
 .dyn-shell[data-expanded="true"] {
-  --surface-bg: var(--glass-bg-popover);
+  --surface-bg: var(--island-bg-expanded);
   --surface-blur: var(--filter-card);
-  --surface-border: var(--glass-border-strong);
-  --surface-shadow: var(--glass-shadow-lg);
+  --surface-border: color-mix(in srgb, var(--island-border) 50%, var(--island-border-hover) 50%);
+  --surface-highlight: var(--island-hl);
+  --surface-shadow: var(--island-shadow-expanded), var(--island-aura-ring-expanded);
   cursor: default;
   border-radius: 22px;
   transform: none;
+  transition:
+    width 320ms var(--ease-spring-island),
+    height 340ms var(--ease-spring-island),
+    border-radius 280ms var(--ease-out),
+    background 200ms var(--ease-out),
+    box-shadow 220ms var(--ease-out),
+    border-color 180ms var(--ease-out);
 }
+
+/* v7 G1 几何尺度：桌面 32px 单层空闲 ↔ 38px 轻盈双层；竖屏 32px 单层 ↔ 36px 双层（无最小宽，兼容 portrait-island.test） */
+.a-monolith:not([data-mobile="true"]) .dyn-shell[data-layout="single"]:not([data-expanded="true"]) {
+  height: var(--island-h-idle, 32px);
+  min-width: 96px;
+  border-radius: 999px;
+}
+.a-monolith:not([data-mobile="true"]) .dyn-shell[data-layout="dual"]:not([data-expanded="true"]) {
+  height: var(--island-h-live, 38px);
+  min-width: 128px;
+  max-width: min(440px, 100vw - 48px);
+  border-radius: 19px;
+}
+.a-monolith[data-mobile="true"] .dyn-shell[data-layout="single"]:not([data-expanded="true"]) {
+  height: 32px;
+  min-width: 0;
+  border-radius: 999px;
+}
+.a-monolith[data-mobile="true"] .dyn-shell[data-layout="dual"]:not([data-expanded="true"]) {
+  height: 36px;
+  min-width: 0;
+  border-radius: 18px;
+}
+
 .a-monolith[data-mobile="true"] .island-mount {
   transition: left 240ms var(--ease-out);
 }
@@ -10942,9 +11008,6 @@ html .a-monolith .dyn-shell[data-expanded="true"],
   max-width: 100%;
   overflow: hidden;
 }
-.a-monolith[data-mobile="true"] .dyn-compact-view > :not(.dyn-name):not(.dyn-activity) {
-  flex-shrink: 0;
-}
 .a-monolith[data-mobile="true"] .dyn-name,
 .a-monolith[data-mobile="true"] .working-crew-name {
   flex: 0 1 auto;
@@ -10952,24 +11015,22 @@ html .a-monolith .dyn-shell[data-expanded="true"],
   max-width: none;
   overflow: hidden;
   text-overflow: ellipsis;
-  line-height: 1.35;
+  line-height: 1.25;
   text-box: normal;
 }
 .a-monolith[data-mobile="true"] .dyn-activity,
 .a-monolith[data-mobile="true"] .working-crew-mood {
-  flex: 0 2 auto;
+  flex: 0 1 auto;
   min-width: 0;
+  max-width: none;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  line-height: 1.35;
+  line-height: 1.25;
   text-box: normal;
 }
-@media (max-width: 440px) {
-  .a-monolith[data-mobile="true"] .dyn-activity,
-  .a-monolith[data-mobile="true"] .working-crew-mood {
-    max-width: 72px;
-  }
+.a-monolith[data-mobile="true"] .dyn-inline-attn-label {
+  display: none;
 }
 .a-monolith[data-mobile="true"] .dyn-expanded-view {
   max-width: calc(100vw - 24px);
@@ -10978,16 +11039,18 @@ html[data-phone] .a-monolith[data-mobile="true"] .island-mount {
   top: var(--safe-t, 0px);
 }
 
-/* 紧缩 / 实时活动横向条：32px 胶囊严格垂直对称，零下拉箭头与右侧分身泡 */
+/* 紧缩视图：上行 0.0px 居中「头像+名字」+ 下行居中「高一维一句话」，零多余脉冲圆点 */
 .dyn-compact-view,
 .working-crew-chip {
   height: 100%;
+  width: 100%;
   min-width: 0;
   max-width: 100%;
-  padding: 0 11px 0 6px;
-  display: inline-flex;
+  padding: 0 18px;
+  display: flex;
   align-items: center;
-  gap: 7px;
+  justify-content: center;
+  gap: 6px;
   white-space: nowrap;
   position: relative;
   z-index: 2;
@@ -10999,39 +11062,116 @@ html[data-phone] .a-monolith[data-mobile="true"] .island-mount {
   -webkit-app-region: no-drag;
   app-region: no-drag;
 }
+.dyn-shell[data-layout="dual"] .dyn-compact-view {
+  flex-direction: column;
+  padding: 2px 18px 3px;
+  gap: 1px;
+}
+.a-monolith[data-mobile="true"] .dyn-compact-view {
+  padding: 0 11px;
+}
+.a-monolith[data-mobile="true"] .dyn-shell[data-layout="dual"] .dyn-compact-view {
+  padding: 2px 11px;
+  gap: 1px;
+}
 .dyn-shell[data-expanded="true"] .dyn-compact-view {
   position: absolute;
   top: 0;
   left: 0;
-  height: 32px;
+  height: 36px;
   opacity: 0;
   transform: scale(0.92);
   pointer-events: none;
 }
 .dyn-compact-view:focus-visible,
 .dyn-ctrl-id:focus-visible,
-.dyn-crew-chip:focus-visible,
+.dyn-shell .dyn-crew-chip:focus-visible,
+.dyn-topic-chip:focus-visible,
+.dyn-stop-btn:focus-visible,
+.dyn-approval-nav-btn:focus-visible,
 .dyn-act-reject:focus-visible,
+.dyn-act-always:focus-visible,
 .dyn-act-approve:focus-visible {
   outline: none;
   box-shadow: inset 0 0 0 2px var(--focus);
 }
 
-.pulse-dot {
+.dyn-primary-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  height: 19px;
+}
+.dyn-shell[data-layout="dual"] .dyn-primary-row {
+  gap: 5px;
+  height: 15px;
+}
+.dyn-avatar-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex: none;
-  width: 6px;
-  height: 6px;
+}
+.dyn-avatar-dot {
+  position: absolute;
+  right: -2px;
+  bottom: -1px;
+  width: 5.5px;
+  height: 5.5px;
   border-radius: 50%;
   background: var(--sem-ok, var(--sem-success));
-  box-shadow: 0 0 0 3px var(--sem-ok-soft, var(--sem-success-soft));
+  box-shadow: 0 0 0 1.5px var(--island-bg-solid);
+  pointer-events: none;
+}
+.dyn-dot,
+.living-island-presence-dot {
+  flex: none;
+  width: 5.5px;
+  height: 5.5px;
+  border-radius: 50%;
+  background: var(--sem-ok, var(--sem-success));
+  box-shadow: 0 0 0 1.5px var(--island-bg-solid);
+}
+.dyn-avatar-wrap > .dyn-dot,
+.dyn-avatar-wrap > .living-island-presence-dot {
+  position: absolute;
+  right: -2px;
+  bottom: -1px;
+}
+
+@keyframes dynStatusRowIn {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.dyn-status-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  height: 15px;
+  margin-top: 1px;
+  animation: dynStatusRowIn 180ms var(--ease-out);
 }
 .dyn-name,
 .working-crew-name {
   display: inline-block;
   min-width: 0;
   flex: 0 1 auto;
-  max-width: 140px;
-  overflow: visible;
+  max-width: 160px;
+  overflow: hidden;
   overflow-x: clip;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -11039,75 +11179,95 @@ html[data-phone] .a-monolith[data-mobile="true"] .island-mount {
   font-weight: 620;
   line-height: 1;
   text-box: trim-both cap alphabetic;
-  color: var(--ink-1);
+  color: var(--island-ink-1);
+}
+.dyn-shell[data-layout="dual"] .dyn-name,
+.dyn-shell[data-layout="dual"] .working-crew-name {
+  font-size: 12px;
 }
 .dyn-activity,
 .working-crew-mood {
   display: inline-block;
-  flex: none;
-  font-size: 12px;
-  font-weight: 450;
-  line-height: 1;
-  text-box: trim-both cap alphabetic;
-  color: var(--ink-3);
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  font-weight: 480;
+  line-height: 1.25;
+  color: var(--island-ink-2);
 }
 .dyn-shell[data-state="done"] .dyn-activity {
   color: var(--sem-ok, var(--sem-success));
   font-weight: 600;
 }
-.dyn-dot,
-.living-island-presence-dot {
+.dyn-shell[data-state="error"] .dyn-activity {
+  color: var(--sem-danger);
+  font-weight: 560;
+}
+.dyn-shell[data-state="attention"] .dyn-activity {
+  color: var(--sem-warn);
+  font-weight: 560;
+}
+.dyn-status-sep {
   flex: none;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--sem-ok, var(--sem-success));
-  box-shadow: 0 0 0 3px var(--sem-ok-soft, var(--sem-success-soft));
+  width: 1px;
+  height: 10px;
+  background: color-mix(in srgb, var(--sem-warn) 36%, var(--line));
 }
 .dyn-badge,
-.living-island-badge {
+.living-island-badge,
+.dyn-inline-attn {
   flex: none;
-  min-width: 18px;
-  height: 18px;
+  min-width: 16px;
+  height: 15px;
   padding: 0 6px;
   border-radius: 999px;
   background: var(--sem-warn);
-  color: #ffffff;
-  font-size: 10.5px;
+  color: var(--sem-warn-ink);
+  font-size: 10px;
   font-weight: 700;
   line-height: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 3px;
   font-variant-numeric: tabular-nums;
 }
 .living-island-alert-ico {
   color: var(--sem-warn);
+  flex: none;
+}
+.dyn-error-ico {
+  color: var(--sem-danger);
+  flex: none;
 }
 .dyn-wave,
 .living-island-wave {
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  height: 14px;
+  height: 11px;
   flex: none;
 }
 .dyn-wave > span,
 .living-island-wave > span {
   width: 2px;
-  height: 6px;
+  height: 5px;
   border-radius: 2px;
   background: var(--accent);
   animation: living-island-bar 1.05s ease-in-out infinite;
 }
 .dyn-wave > span:nth-child(2),
 .living-island-wave > span:nth-child(2) {
-  height: 12px;
+  height: 10px;
   animation-delay: 0.16s;
 }
 .dyn-wave > span:nth-child(3),
 .living-island-wave > span:nth-child(3) {
-  height: 8px;
+  height: 7px;
   animation-delay: 0.32s;
 }
 @keyframes living-island-bar {
@@ -11121,53 +11281,212 @@ html[data-phone] .a-monolith[data-mobile="true"] .island-mount {
     opacity: 1;
   }
 }
-.dyn-multi-count {
-  height: 19px;
-  padding: 0 6px;
+.dyn-shell .dyn-multi-count {
+  min-width: 18px;
+  height: 15px;
+  padding: 0 5px;
   border-radius: 999px;
-  font-size: 10.5px;
-  font-weight: 600;
+  background: var(--island-chip-bg);
+  border: 1px solid var(--island-border);
+  box-shadow: none;
+  color: var(--island-ink-1);
+  font-size: 10px;
+  font-weight: 650;
   line-height: 1;
-  text-box: trim-both cap alphabetic;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
   flex: none;
 }
 
-/* 原地弹性放大 Vaso 玻璃控制卡（420px / r:22px / pad:15px 16px / gap:13px） */
+/* 底缘 1.5px 同心呼吸发丝光带（合成层动画，零重排；100% 跟随 12 主题，cossui 自动走银墨零串蓝） */
+@keyframes dynEdgeFlow {
+  0% {
+    transform: translateX(-90%);
+    opacity: 0.48;
+  }
+  50% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(230%);
+    opacity: 0.48;
+  }
+}
+@keyframes dynEdgeDone {
+  0% {
+    opacity: 0;
+    transform: scaleX(0.35);
+  }
+  30% {
+    opacity: 1;
+    transform: scaleX(1);
+  }
+  72% {
+    opacity: 0.85;
+    transform: scaleX(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scaleX(1);
+  }
+}
+.dyn-edge-glow {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: 0;
+  height: 1.5px;
+  border-radius: 999px;
+  pointer-events: none;
+  z-index: 3;
+  opacity: 0;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    #000 18%,
+    #000 82%,
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    #000 18%,
+    #000 82%,
+    transparent 100%
+  );
+  transition: opacity 220ms var(--ease-out);
+}
+.a-monolith[data-mobile="true"] .dyn-edge-glow {
+  left: 12px;
+  right: 12px;
+}
+.dyn-shell[data-expanded="true"] .dyn-edge-glow {
+  opacity: 0;
+  transition-duration: 140ms;
+}
+.dyn-shell:is(
+  [data-edge-mode="flow"],
+  [data-state="thinking"],
+  [data-state="working"],
+  [data-state="streaming"],
+  [data-state="parallel"]
+):not([data-expanded="true"]):not(.is-done-sweep):not([data-edge-mode="done"]):not([data-edge-mode="none"]) .dyn-edge-glow {
+  opacity: 0.96;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in srgb, var(--accent) 45%, transparent) 24%,
+    color-mix(in srgb, var(--accent) 85%, #ffffff 15%) 50%,
+    color-mix(in srgb, var(--accent) 45%, transparent) 76%,
+    transparent 100%
+  );
+}
+.dyn-shell:is(
+  [data-edge-mode="flow"],
+  [data-state="thinking"],
+  [data-state="working"],
+  [data-state="streaming"],
+  [data-state="parallel"]
+):not([data-expanded="true"]):not(.is-done-sweep):not([data-edge-mode="done"]):not([data-edge-mode="none"]) .dyn-edge-glow::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 42%;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    color-mix(in srgb, var(--accent) 95%, #ffffff 28%),
+    transparent
+  );
+  animation: dynEdgeFlow 2.4s ease-in-out infinite;
+}
+.dyn-shell:is(.is-done-sweep, [data-edge-mode="done"]):not([data-expanded="true"]) .dyn-edge-glow {
+  opacity: 1;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in srgb, var(--sem-success) 75%, transparent) 22%,
+    var(--sem-success) 50%,
+    color-mix(in srgb, var(--sem-success) 75%, transparent) 78%,
+    transparent 100%
+  );
+  box-shadow: 0 0 8px color-mix(in srgb, var(--sem-success) 55%, transparent);
+  animation: dynEdgeDone 1.2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.dyn-shell:is([data-edge-mode="warn"], [data-state="attention"]):not([data-expanded="true"]) .dyn-edge-glow {
+  opacity: 0.78;
+  background: color-mix(in srgb, var(--sem-warn) 85%, transparent);
+}
+.dyn-shell[data-edge-mode="info"]:not([data-expanded="true"]) .dyn-edge-glow {
+  opacity: 0.78;
+  background: color-mix(in srgb, var(--task-info) 85%, transparent);
+}
+.dyn-shell:is([data-edge-mode="danger"], [data-state="error"]):not([data-expanded="true"]) .dyn-edge-glow {
+  opacity: 0.86;
+  background: color-mix(in srgb, var(--sem-danger) 90%, transparent);
+}
+
+/* 原地弹性放大 3 层递增控制卡（桌面 440px / 竖屏 392px / 高 <=520px 内滚动） */
 .dyn-expanded-view {
-  width: var(--island-expanded-w, 420px);
-  max-width: calc(100vw - 28px);
-  padding: 15px 16px;
+  width: var(--island-expanded-w, 440px);
+  max-width: calc(100vw - 32px);
+  padding: 16px 18px;
   display: flex;
   flex-direction: column;
-  gap: 13px;
+  gap: 12px;
   position: absolute;
   top: 0;
   left: 0;
   z-index: 2;
   opacity: 0;
   visibility: hidden;
-  transform: translateY(-6px) scale(0.96);
+  transform-origin: top center;
+  transform: translateY(-4px) scale(0.96);
   pointer-events: none;
   transition:
-    opacity 130ms var(--ease-out),
-    transform 220ms var(--ease-out),
-    visibility 0s linear 140ms;
+    opacity 120ms var(--ease-out),
+    transform 200ms var(--ease-out),
+    visibility 0s linear 130ms;
 }
 .dyn-shell[data-expanded="true"] .dyn-expanded-view {
   position: relative;
   visibility: visible;
   opacity: 1;
   transform: none;
+  max-height: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
   pointer-events: auto;
   transition:
-    opacity 220ms var(--ease-out) 70ms,
-    transform 280ms var(--ease-gel) 40ms,
+    opacity 200ms var(--ease-out) 40ms,
+    transform 280ms var(--ease-spring-island) 30ms,
     visibility 0s linear 0s;
 }
+.dyn-layer-1,
+.dyn-layer-2,
+.dyn-layer-3 {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.dyn-shell[data-expanded="true"] .dyn-layer-1 {
+  animation: dynStatusRowIn 200ms var(--ease-out) 40ms both;
+}
+.dyn-shell[data-expanded="true"] .dyn-layer-2 {
+  animation: dynStatusRowIn 220ms var(--ease-out) 75ms both;
+}
+.dyn-shell[data-expanded="true"] .dyn-layer-3 {
+  animation: dynStatusRowIn 240ms var(--ease-out) 110ms both;
+}
+
 .dyn-ctrl-hero {
   display: flex;
   align-items: center;
@@ -11211,21 +11530,21 @@ html[data-phone] .a-monolith[data-mobile="true"] .island-mount {
 .dyn-ctrl-title {
   font-size: 14.5px;
   font-weight: 700;
-  line-height: 1.2;
-  color: var(--ink-1);
+  line-height: 1.25;
+  color: var(--island-ink-1);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.dyn-hero-badge {
+.dyn-shell .dyn-hero-badge {
   height: 19px;
   padding: 0 7px;
   font-size: 10.5px;
 }
 .dyn-ctrl-sub {
   font-size: 12px;
-  line-height: 1.2;
-  color: var(--ink-3);
+  line-height: 1.3;
+  color: var(--island-ink-2);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -11233,11 +11552,219 @@ html[data-phone] .a-monolith[data-mobile="true"] .island-mount {
 .dyn-ctrl-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   flex-shrink: 0;
 }
 
-/* 并行伙伴 GlassTabs 透镜轨 */
+/* 第 1/2 层：完整意图、关键步态时间线、并行 Worker 明细、32px 轻量二段停止 */
+.dyn-intent-card {
+  padding: 10px 12px;
+  border-radius: 13px;
+  background: var(--island-chip-bg);
+  border: 1px solid var(--island-border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.dyn-intent-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.dyn-intent-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--island-ink-2);
+}
+.dyn-intent-elapsed {
+  font-size: 11px;
+  font-weight: 540;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-3);
+  flex: none;
+}
+.dyn-intent-text {
+  font-size: 12.5px;
+  font-weight: 560;
+  line-height: 1.45;
+  color: var(--island-ink-1);
+  word-break: break-word;
+}
+.dyn-intent-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.dyn-step-timeline {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+.dyn-step-item {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--island-ink-2);
+  min-width: 0;
+}
+.dyn-step-item.is-current {
+  color: var(--island-ink-1);
+  font-weight: 560;
+}
+.dyn-step-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  flex: none;
+  border: 1px solid var(--ink-4);
+}
+.dyn-step-item.is-current .dyn-step-dot {
+  width: 6px;
+  height: 6px;
+  border: 0;
+  background: var(--accent);
+}
+.dyn-step-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dyn-worker-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.dyn-worker-item {
+  position: relative;
+  padding: 9px 11px;
+  border-radius: 13px;
+  background: var(--island-chip-bg);
+  border: 1px solid var(--island-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+.dyn-worker-bar {
+  width: 3px;
+  height: 20px;
+  border-radius: 999px;
+  flex: none;
+  background: var(--task-info);
+}
+.dyn-worker-item[data-worker-status="waiting"] .dyn-worker-bar {
+  background: var(--sem-warn);
+}
+.dyn-worker-item[data-worker-status="queued"] .dyn-worker-bar {
+  background: var(--ink-4);
+}
+.dyn-worker-item[data-worker-status="failed"] .dyn-worker-bar {
+  background: var(--sem-danger);
+}
+.dyn-worker-item[data-worker-status="done"] .dyn-worker-bar {
+  background: var(--sem-success);
+}
+.dyn-worker-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.dyn-worker-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--island-ink-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dyn-worker-step {
+  font-size: 11.5px;
+  line-height: 1.3;
+  color: var(--island-ink-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dyn-worker-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.dyn-stop-single-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.dyn-stop-btn {
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: var(--island-chip-bg);
+  border: 1px solid var(--island-border);
+  color: var(--island-ink-1);
+  font-size: 12px;
+  font-weight: 560;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  cursor: pointer;
+  transition: background 150ms var(--ease-out), border-color 150ms var(--ease-out), color 150ms var(--ease-out);
+}
+.dyn-stop-btn:hover {
+  background: var(--hover-wash);
+  border-color: var(--island-border-hover);
+}
+.dyn-stop-btn[data-armed="true"] {
+  background: var(--sem-danger-soft);
+  border-color: color-mix(in srgb, var(--sem-danger) 42%, transparent);
+  color: var(--sem-danger);
+  font-weight: 640;
+}
+
+.dyn-outcome-card {
+  padding: 10px 12px;
+  border-radius: 13px;
+  background: var(--island-chip-bg);
+  border: 1px solid var(--island-border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.dyn-outcome-card[data-outcome="error"] {
+  background: var(--sem-danger-soft);
+  border-color: color-mix(in srgb, var(--sem-danger) 30%, transparent);
+}
+.dyn-outcome-card[data-outcome="done"] {
+  background: var(--sem-success-soft);
+  border-color: color-mix(in srgb, var(--sem-success) 28%, transparent);
+}
+.dyn-outcome-hint {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--island-ink-1);
+  word-break: break-word;
+}
+
+/* 并行伙伴 GlassTabs 透镜轨（映射 --island-chip-* 防 cossui/deepseek/claude 串蓝） */
 .dyn-crew-tabs-wrap {
   display: flex;
   align-items: center;
@@ -11251,7 +11778,14 @@ html[data-phone] .a-monolith[data-mobile="true"] .island-mount {
   align-self: flex-start;
   flex-shrink: 0;
 }
-.dyn-crew-chip {
+.dyn-expanded-view .dyn-crew-rail.lg-tabs {
+  --glass-tabs-bg: var(--island-chip-bg);
+  --glass-tabs-border: var(--island-border);
+  --glass-lens-bg: var(--island-chip-active);
+  --glass-lens-border: var(--island-border-hover);
+  --glass-lens-shadow: var(--island-hl), var(--island-shadow);
+}
+.dyn-shell .dyn-crew-chip {
   padding: 0 11px 0 7px;
   gap: 6px;
 }
@@ -11272,7 +11806,7 @@ html[data-phone] .a-monolith[data-mobile="true"] .island-mount {
   min-width: 0;
   font-size: 12px;
   line-height: 1.3;
-  color: var(--ink-3);
+  color: var(--island-ink-2);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -11284,16 +11818,78 @@ html[data-phone] .a-monolith[data-mobile="true"] .island-mount {
   flex-shrink: 0;
 }
 
-/* 待审批紧凑就地确认条 */
+/* 第 3 层：三源合一待审批翻页与原地决策条 */
 .dyn-approval-bar {
-  padding: 10px 12px;
+  padding: 11px 12px;
   border-radius: 14px;
   background: var(--sem-warn-soft);
-  border: 1px solid rgba(180, 83, 9, 0.2);
+  border: 1px solid color-mix(in srgb, var(--sem-warn) 28%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.dyn-approval-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 8px;
+}
+.dyn-approval-head-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.dyn-approval-count {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--sem-warn);
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+.dyn-approval-origin {
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--island-chip-bg);
+  border: 1px solid var(--island-border);
+  color: var(--island-ink-2);
+  font-size: 10.5px;
+  font-weight: 560;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dyn-approval-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+.dyn-approval-nav-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  border: 1px solid var(--island-border);
+  background: var(--island-chip-bg);
+  color: var(--island-ink-1);
+  font-size: 12px;
+  line-height: 1;
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+}
+.dyn-approval-nav-btn:hover:not(:disabled) {
+  background: var(--hover-wash);
+  border-color: var(--island-border-hover);
+}
+.dyn-approval-nav-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
 .dyn-approval-copy {
   display: flex;
@@ -11309,19 +11905,23 @@ html[data-phone] .a-monolith[data-mobile="true"] .island-mount {
 }
 .dyn-approval-desc {
   font-size: 12px;
-  line-height: 1.3;
-  color: var(--ink-1);
-  white-space: nowrap;
+  line-height: 1.35;
+  color: var(--island-ink-1);
   overflow: hidden;
   text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
 }
 .dyn-approval-btns {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 6px;
-  flex-shrink: 0;
+  flex-wrap: wrap;
 }
-.dyn-act-reject {
+.dyn-act-reject,
+.dyn-act-always {
   height: 28px;
   padding: 0 10px;
   border-radius: 999px;
@@ -11336,7 +11936,8 @@ html[data-phone] .a-monolith[data-mobile="true"] .island-mount {
   justify-content: center;
   cursor: pointer;
 }
-.dyn-act-reject:hover {
+.dyn-act-reject:hover:not(:disabled),
+.dyn-act-always:hover:not(:disabled) {
   background: var(--hover-wash);
   color: var(--ink-1);
 }
@@ -11355,34 +11956,42 @@ html[data-phone] .a-monolith[data-mobile="true"] .island-mount {
   justify-content: center;
   cursor: pointer;
 }
-.dyn-act-approve:hover {
+.dyn-act-approve:hover:not(:disabled) {
   opacity: 0.92;
 }
 .dyn-act-reject:disabled,
+.dyn-act-always:disabled,
 .dyn-act-approve:disabled {
   opacity: 0.5;
   cursor: default;
 }
 
-/* 方案 B 竖屏：380px+ 空间充裕，流式态完整展示活动词；仅 360px 极限窄宽自动隐藏以保障拖拽热区 */
-@media (max-width: 379px) {
-  .working-crew-mood,
-  .dyn-activity {
-    display: none;
-  }
+html[data-phone] :is(.dyn-act-reject, .dyn-act-always, .dyn-act-approve, .dyn-stop-btn) {
+  min-height: 36px;
 }
+
 @media (prefers-reduced-motion: reduce) {
   .a-monolith[data-mobile="true"] .island-mount,
   .dyn-shell,
   .dyn-compact-view,
   .dyn-expanded-view,
+  .dyn-edge-glow,
   .living-island-main {
     transition: none;
   }
+  .dyn-status-row,
+  .dyn-shell[data-expanded="true"] .dyn-layer-1,
+  .dyn-shell[data-expanded="true"] .dyn-layer-2,
+  .dyn-shell[data-expanded="true"] .dyn-layer-3,
+  .dyn-edge-glow,
+  .dyn-edge-glow::after,
   .dyn-wave > span,
   .living-island-wave > span,
   .working-bars > span {
     animation: none;
+  }
+  .dyn-shell:is(.is-done-sweep, [data-edge-mode="done"]):not([data-expanded="true"]) .dyn-edge-glow {
+    opacity: 0.85;
   }
   .sign-avatar-stage[data-sign-mood="shake-error"] {
     animation: none;
@@ -11393,7 +12002,9 @@ html[data-phone] .a-monolith[data-mobile="true"] .island-mount {
 }
 html[data-perf="on"] .dyn-wave > span,
 html[data-perf="on"] .living-island-wave > span,
-html[data-perf="on"] .working-bars > span {
+html[data-perf="on"] .working-bars > span,
+html[data-perf="on"] .dyn-edge-glow,
+html[data-perf="on"] .dyn-edge-glow::after {
   animation: none;
 }
 
