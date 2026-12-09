@@ -576,25 +576,13 @@ export async function createAutomationServices(deps: {
         { id: context?.id ?? `task-center-notice:${randomUUID()}` },
       );
     },
-    localRoots: async (ownerUserId) => {
-      const roots = new Set<string>();
-      const raw = config.taskCenterRootsRaw;
-      if (raw) {
-        try {
-          const parsed = JSON.parse(raw) as unknown;
-          if (Array.isArray(parsed))
-            for (const p of parsed)
-              if (typeof p === "string" && p.trim()) roots.add(p.trim());
-        } catch {
-          for (const p of raw.split(/[;\n]/)) if (p.trim()) roots.add(p.trim());
-        }
-      }
-      for (const p of await taskCenterRoots
-        .list(ownerUserId)
-        .catch(() => [] as string[]))
-        roots.add(p);
-      return [...roots];
-    },
+    localRoots: async (ownerUserId) =>
+      resolveAdminTaskCenterLocalRoots({
+        ownerUserId,
+        actorFor,
+        taskCenterRootsRaw: config.taskCenterRootsRaw,
+        listUserRoots: (id) => taskCenterRoots.list(id),
+      }),
     localConversationsAvailable: config.runtime.mode === "local",
     memoryNotes,
     ...(localAgents
@@ -948,4 +936,36 @@ export function createWorkerComputerToolsLoader(deps: {
       ...(deps.signInService ? { signIn: deps.signInService } : {}),
     });
   };
+}
+
+export async function resolveAdminTaskCenterLocalRoots(options: {
+  ownerUserId: string;
+  actorFor: (userId: string) => Promise<Pick<AgentActor, "role">>;
+  taskCenterRootsRaw?: string;
+  listUserRoots: (ownerUserId: string) => Promise<string[]>;
+}): Promise<string[]> {
+  const actor = await options.actorFor(options.ownerUserId).catch(() => null);
+  if (actor?.role !== "admin") return [];
+  const roots = new Set<string>();
+  const raw = options.taskCenterRootsRaw;
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      if (Array.isArray(parsed)) {
+        for (const p of parsed) {
+          if (typeof p === "string" && p.trim()) roots.add(p.trim());
+        }
+      }
+    } catch {
+      for (const p of raw.split(/[;\n]/)) {
+        if (p.trim()) roots.add(p.trim());
+      }
+    }
+  }
+  for (const p of await options
+    .listUserRoots(options.ownerUserId)
+    .catch(() => [] as string[])) {
+    roots.add(p);
+  }
+  return [...roots];
 }

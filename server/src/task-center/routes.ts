@@ -276,28 +276,73 @@ export function createTaskCenterRoutes(
     );
   });
 
+  const assertAdminForHostAccess = (context: {
+    var: { actor: { role: string } };
+  }) => {
+    if (context.var.actor.role !== "admin") {
+      throw new TaskCenterError(
+        "仅管理员可访问或修改服务器主机上的授权目录、本地看板或本地文件信息源。",
+        403,
+      );
+    }
+  };
+  const isHostFilesystemSource = (
+    kind: string | undefined,
+    config: Record<string, unknown> | undefined,
+  ): boolean => {
+    if (kind === "repository") return true;
+    if (kind !== "documents") return false;
+    return config?.mode === "files" || Boolean(config?.path);
+  };
+
   app.get("/sources", async (context) =>
     context.json({ sources: await service.listSources(context.var.actor.id) }),
   );
   app.post("/sources", async (context) => {
     const input = sourceInputSchema.parse(await context.req.json());
+    if (isHostFilesystemSource(input.kind, input.config)) {
+      assertAdminForHostAccess(context);
+    }
     const source = await service.createSource(context.var.actor.id, input);
     return context.json({ source }, 201);
   });
   app.patch("/sources/:id", async (context) => {
+    const owner = context.var.actor.id;
+    const id = resourceId.parse(context.req.param("id"));
     const input = sourcePatchInput.parse(await context.req.json());
-    const source = await service.updateSource(
-      context.var.actor.id,
-      resourceId.parse(context.req.param("id")),
-      input,
-    );
+    if (context.var.actor.role !== "admin") {
+      if (isHostFilesystemSource(input.kind, input.config)) {
+        assertAdminForHostAccess(context);
+      }
+      const existing = (await service.listSources(owner)).find(
+        (item) => item.id === id,
+      );
+      if (
+        existing &&
+        (isHostFilesystemSource(existing.kind, existing.config) ||
+          isHostFilesystemSource(
+            input.kind ?? existing.kind,
+            input.config ?? existing.config,
+          ))
+      ) {
+        assertAdminForHostAccess(context);
+      }
+    }
+    const source = await service.updateSource(owner, id, input);
     return context.json({ source });
   });
   app.post("/sources/:id/scan", async (context) => {
-    const source = await service.scanSource(
-      context.var.actor.id,
-      resourceId.parse(context.req.param("id")),
-    );
+    const owner = context.var.actor.id;
+    const id = resourceId.parse(context.req.param("id"));
+    if (context.var.actor.role !== "admin") {
+      const existing = (await service.listSources(owner)).find(
+        (item) => item.id === id,
+      );
+      if (existing && isHostFilesystemSource(existing.kind, existing.config)) {
+        assertAdminForHostAccess(context);
+      }
+    }
+    const source = await service.scanSource(owner, id);
     if (source.lastStatus === "failed")
       return context.json(
         {
@@ -327,33 +372,24 @@ export function createTaskCenterRoutes(
     }),
   );
 
-  const assertAdminForHostWrite = (context: {
-    var: { actor: { role: string } };
-  }) => {
-    if (context.var.actor.role !== "admin") {
-      throw new TaskCenterError(
-        "仅管理员可修改服务器主机上的授权目录或本地看板文件。",
-        403,
-      );
-    }
-  };
   const roots = () => {
     if (!deps.roots)
       throw new TaskCenterError("授权目录设置尚未在此部署启用。", 404);
     return deps.roots;
   };
-  app.get("/roots", async (context) =>
-    context.json({ roots: await roots().list(context.var.actor.id) }),
-  );
+  app.get("/roots", async (context) => {
+    assertAdminForHostAccess(context);
+    return context.json({ roots: await roots().list(context.var.actor.id) });
+  });
   app.put("/roots", async (context) => {
-    assertAdminForHostWrite(context);
+    assertAdminForHostAccess(context);
     const { path } = rootPathInput.parse(await context.req.json());
     return context.json({
       roots: await roots().add(context.var.actor.id, path),
     });
   });
   app.delete("/roots", async (context) => {
-    assertAdminForHostWrite(context);
+    assertAdminForHostAccess(context);
     const { path } = rootPathInput.parse(await context.req.json());
     return context.json({
       roots: await roots().remove(context.var.actor.id, path),
@@ -365,62 +401,66 @@ export function createTaskCenterRoutes(
       throw new TaskCenterError("本地 Markdown 看板尚未在此部署启用。", 404);
     return deps.boards;
   };
-  app.get("/boards", async (context) =>
-    context.json(await boards().listBoards(context.var.actor.id)),
-  );
+  app.get("/boards", async (context) => {
+    assertAdminForHostAccess(context);
+    return context.json(await boards().listBoards(context.var.actor.id));
+  });
   app.post("/boards/init", async (context) => {
-    assertAdminForHostWrite(context);
+    assertAdminForHostAccess(context);
     const { rootPath } = boardInitInputSchema.parse(await context.req.json());
     const board = await boards().initBoard(context.var.actor.id, rootPath);
     return context.json({ board }, 201);
   });
   app.get("/boards/view", async (context) => {
+    assertAdminForHostAccess(context);
     const boardId = boardIdSchema.parse(context.req.query("boardId"));
     return context.json({
       board: await boards().getBoardView(context.var.actor.id, boardId),
     });
   });
   app.post("/boards/move", async (context) => {
-    assertAdminForHostWrite(context);
+    assertAdminForHostAccess(context);
     const input = boardMoveInputSchema.parse(await context.req.json());
     return context.json({
       board: await boards().moveCard(context.var.actor.id, input),
     });
   });
   app.post("/boards/card", async (context) => {
-    assertAdminForHostWrite(context);
+    assertAdminForHostAccess(context);
     const input = boardCardUpdateInputSchema.parse(await context.req.json());
     return context.json({
       board: await boards().updateCard(context.var.actor.id, input),
     });
   });
   app.post("/boards/new", async (context) => {
-    assertAdminForHostWrite(context);
+    assertAdminForHostAccess(context);
     const input = boardCardCreateInputSchema.parse(await context.req.json());
     const result = await boards().createCard(context.var.actor.id, input);
     return context.json(result, 201);
   });
   app.post("/boards/checkbox", async (context) => {
-    assertAdminForHostWrite(context);
+    assertAdminForHostAccess(context);
     const input = boardCheckboxInputSchema.parse(await context.req.json());
     return context.json({
       board: await boards().toggleCheckbox(context.var.actor.id, input),
     });
   });
   app.get("/boards/doc", async (context) => {
+    assertAdminForHostAccess(context);
     const { boardId, relFile } = boardDocQuery.parse(context.req.query());
     return context.json({
       doc: await boards().readDoc(context.var.actor.id, boardId, relFile),
     });
   });
   app.post("/boards/doc", async (context) => {
-    assertAdminForHostWrite(context);
+    assertAdminForHostAccess(context);
     const input = boardDocWriteInputSchema.parse(await context.req.json());
     return context.json({
       doc: await boards().writeDoc(context.var.actor.id, input),
     });
   });
   app.post("/boards/dispatch", async (context) => {
+    assertAdminForHostAccess(context);
     const input = boardDispatchInputSchema.parse(await context.req.json());
     const result = await boards().dispatchCard(context.var.actor.id, input);
     return context.json(result, 201);
