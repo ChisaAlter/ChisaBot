@@ -84,6 +84,7 @@ export type SessionsOptions = {
  */
 export function createSessions(options: SessionsOptions) {
   const sessions = new Map<string, BotSession>();
+  const loading = new Map<string, Promise<BotSession>>();
   const cap = options.cap ?? 32;
   const mintRun = options.mintRun ?? (() => crypto.randomUUID());
 
@@ -111,56 +112,73 @@ export function createSessions(options: SessionsOptions) {
       if (options.isLive(botId)) continue;
       if (session.control.admittedActions().length > 0) continue;
       if (session.capture.pending() > 0) continue;
-      if (
-        session.control.get().request?.status === "waiting" ||
-        session.control.get().holder === "human"
-      )
+      if (session.control.hasPendingPersist()) continue;
+      let control: ReturnType<Control["get"]>;
+      try {
+        control = session.control.get();
+      } catch {
+        continue;
+      }
+      if (control.request?.status === "waiting" || control.holder === "human")
         continue;
       sessions.delete(botId);
     }
   }
 
-  function sessionFor(botId: string): BotSession {
+  async function sessionFor(botId: string): Promise<BotSession> {
     const existing = sessions.get(botId);
     if (existing) return existing;
-    // Sweep before inserting: the caller has not yet claimed a viewer or started a browser/action,
-    // so its new session would otherwise look idle and disappear before it could be used.
-    if (sessions.size >= cap) forgetIdle();
-    let generation = 0;
-    const created: BotSession = {
-      control: createControl(undefined, {
-        ...(options.profilesDirectory
-          ? { store: createControlStore(options.profilesDirectory, botId) }
-          : {}),
-        invalidateSnapshot: () => {
-          generation += 1;
+    const inFlight = loading.get(botId);
+    if (inFlight) return inFlight;
+
+    const promise = (async () => {
+      const store = options.profilesDirectory
+        ? createControlStore(options.profilesDirectory, botId)
+        : undefined;
+      const initialState = store ? await store.load() : undefined;
+      const already = sessions.get(botId);
+      if (already) return already;
+      // Sweep before inserting: the caller has not yet claimed a viewer or started a browser/action,
+      // so its new session would otherwise look idle and disappear before it could be used.
+      if (sessions.size >= cap) forgetIdle();
+      let generation = 0;
+      const created: BotSession = {
+        control: createControl(undefined, {
+          ...(store ? { store, initialState } : {}),
+          invalidateSnapshot: () => {
+            generation += 1;
+          },
+          onLeaseExpired: (lease) => options.onLeaseExpired?.(botId, lease),
+          onDrainTimeout: (holders) => options.onDrainTimeout?.(botId, holders),
+        }),
+        get snapshotId() {
+          return generation;
         },
-        onLeaseExpired: (lease) => options.onLeaseExpired?.(botId, lease),
-        onDrainTimeout: (holders) => options.onDrainTimeout?.(botId, holders),
-      }),
-      get snapshotId() {
-        return generation;
-      },
-      set snapshotId(value: number) {
-        generation = value;
-      },
-      run: mintRun(),
-      viewer: createViewerSlot(),
-      capture: createCaptureGate(),
-    };
-    sessions.set(botId, created);
-    return created;
+        set snapshotId(value: number) {
+          generation = value;
+        },
+        run: mintRun(),
+        viewer: createViewerSlot(),
+        capture: createCaptureGate(),
+      };
+      sessions.set(botId, created);
+      return created;
+    })().finally(() => {
+      loading.delete(botId);
+    });
+    loading.set(botId, promise);
+    return promise;
   }
 
   return {
     for: sessionFor,
 
-    observeBrowser(botId: string, context: object): boolean {
-      const session = sessionFor(botId);
+    async observeBrowser(botId: string, context: object): Promise<boolean> {
+      const session = await sessionFor(botId);
       const replaced =
         session.browserContext !== undefined &&
         session.browserContext !== context;
-      if (replaced) this.renewRun(botId);
+      if (replaced) await this.renewRun(botId);
       session.browserContext = context;
       return replaced;
     },
@@ -193,10 +211,10 @@ export function createSessions(options: SessionsOptions) {
       sessions.delete(botId);
     },
 
-    renewRun(botId: string): string {
+    async renewRun(botId: string): Promise<string> {
       const existing = sessions.get(botId);
       // Nothing to renew: a Bot nobody has touched yet gets a session, and its run is already new.
-      if (!existing) return sessionFor(botId).run;
+      if (!existing) return (await sessionFor(botId)).run;
       existing.control.interrupt(
         "The browser was stopped or replaced; request help again to continue.",
       );
@@ -204,6 +222,23 @@ export function createSessions(options: SessionsOptions) {
       existing.browserContext = undefined;
       existing.run = mintRun();
       return existing.run;
+    },
+
+    async flush(botId: string): Promise<void> {
+      const inFlight = loading.get(botId);
+      if (inFlight) {
+        await inFlight.catch(() => undefined);
+      }
+      await sessions.get(botId)?.control.flush();
+    },
+
+    async flushAll(): Promise<void> {
+      if (loading.size > 0) {
+        await Promise.allSettled([...loading.values()]);
+      }
+      await Promise.allSettled(
+        [...sessions.values()].map((session) => session.control.flush()),
+      );
     },
   };
 }

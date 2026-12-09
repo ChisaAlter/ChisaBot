@@ -66,6 +66,7 @@ export function canBotAct(
 }
 type Options = {
   store?: ControlStore;
+  initialState?: StoredControl;
   invalidateSnapshot?: () => void;
   drainTimeoutMs?: number;
   /** Default deadline for one admitted action (see action-barrier.ts). */
@@ -85,7 +86,7 @@ export function createControl(
     leaseMs: options.actionLeaseMs,
     onExpired: options.onLeaseExpired,
   });
-  const restored = options.store?.load();
+  const restored = options.initialState;
   const data: StoredControl = restored ?? {
     version: 1,
     holder: "bot",
@@ -105,6 +106,16 @@ export function createControl(
     data.requests.find((r) => r.id === data.currentRequestId);
   const active = (request: HandoffRequest | undefined) =>
     request?.status === "waiting" || request?.status === "taken";
+  function failStorage(error: unknown): Error {
+    if (!storageError) {
+      storageError = new Error(
+        "The handoff state could not be saved. Computer actions are disabled until storage is repaired.",
+        { cause: error },
+      );
+      barrier.close();
+    }
+    return storageError;
+  }
   function persist() {
     // Keep the current identity and the latest 32 terminal records. Their aliases expire together.
     const cutoff = Date.parse(now()) - 30 * 24 * 60 * 60 * 1000;
@@ -122,16 +133,25 @@ export function createControl(
         .slice(-256),
     );
     if (storageError) throw storageError;
+    if (!options.store) return;
     try {
-      options.store?.save(structuredClone(data));
+      const pending = options.store.save(structuredClone(data));
+      void pending.catch((error) => {
+        failStorage(error);
+      });
     } catch (error) {
-      storageError = new Error(
-        "The handoff state could not be saved. Computer actions are disabled until storage is repaired.",
-        { cause: error },
-      );
-      barrier.close();
-      throw storageError;
+      throw failStorage(error);
     }
+  }
+  async function flush(): Promise<void> {
+    if (storageError) throw storageError;
+    if (!options.store) return;
+    try {
+      await options.store.flush();
+    } catch (error) {
+      throw failStorage(error);
+    }
+    if (storageError) throw storageError;
   }
   function finish(
     request: HandoffRequest,
@@ -372,6 +392,7 @@ export function createControl(
       data.since = now();
       secret = undefined;
       persist();
+      await flush();
       return get();
     },
     release(requestId: string): ControlState {
@@ -478,6 +499,10 @@ export function createControl(
     },
     secretSupplied() {
       secret = undefined;
+    },
+    flush,
+    hasPendingPersist(): boolean {
+      return options.store?.pending() ?? false;
     },
   };
 }
