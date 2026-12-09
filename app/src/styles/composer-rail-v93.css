@@ -820,11 +820,6 @@ html[data-canvas="wallpaper"]
   container-type: inline-size;
 }
 
-.a-monolith .chat-composer-box:not([data-docked]) .browser-status-slot {
-  max-width: var(--chat-composer-w, 736px);
-  margin-inline: auto;
-}
-
 .group-chat-composer-box {
   padding: 4px
     calc(var(--chat-gutter, 16px) + var(--chat-scrollbar-right-w, 0px))
@@ -1103,6 +1098,12 @@ html.dark .a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) 
   }
 }
 
+@media (max-width: 440px) {
+  .a-monolith .glass-composer .model-pill {
+    max-width: 124px;
+  }
+}
+
 /* ==========================================================================================
  * 2b. 聊天输入框 Bot 核心引擎快切胶囊与磨砂弹层（对齐 visual-spec.md §2.3，零裸 backdrop-filter）
  * ========================================================================================== */
@@ -1221,6 +1222,12 @@ html.dark .a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) 
 @media (max-width: 480px) {
   .core-pill {
     max-width: 112px;
+  }
+}
+
+@media (max-width: 440px) {
+  .core-pill {
+    max-width: 96px;
   }
 }
 
@@ -1770,102 +1777,6 @@ html.dark .rail-sheet.lg-surface[data-slot="sheet-content"] {
       transparent 1px 22px
     ),
     var(--comp-grid-bg);
-}
-
-/* ==========================================================================================
- * 4. 聊天页脚无框轻操作行（26px 无外框、首项 -6px 视觉左齐正文、hover 洗底、pinned 常显）
- * ========================================================================================== */
-
-.a-monolith .chat-msg-footer {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 26px;
-  flex-wrap: wrap;
-}
-
-.a-monolith .chat-msg-footer[data-align="start"] {
-  justify-content: flex-start;
-  margin-left: -6px;
-}
-
-.a-monolith .chat-msg-footer[data-align="end"] {
-  justify-content: flex-end;
-  margin-right: -4px;
-}
-
-.a-monolith .chat-msg-footer .chat-msg-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  height: 26px;
-  padding: 0;
-  border-radius: 0;
-  background: transparent;
-  border: 0;
-  box-shadow: none;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 120ms var(--ease-out);
-}
-
-.a-monolith [data-slot="message-scroller-item"]:hover .chat-msg-footer .chat-msg-actions,
-.a-monolith [data-slot="message-scroller-item"]:focus-within .chat-msg-footer .chat-msg-actions,
-.a-monolith [data-slot="message"]:hover .chat-msg-footer .chat-msg-actions,
-.a-monolith [data-slot="message"]:focus-within .chat-msg-footer .chat-msg-actions,
-.a-monolith .chat-msg-footer .chat-msg-actions:focus-within,
-.a-monolith .chat-msg-footer .chat-msg-actions[data-pinned="true"],
-.a-monolith .chat-msg-footer[data-pinned="true"] .chat-msg-actions {
-  opacity: 1;
-  pointer-events: auto;
-}
-
-@media (hover: none) {
-  .a-monolith .chat-msg-footer .chat-msg-actions {
-    opacity: 1;
-    pointer-events: auto;
-  }
-}
-
-.a-monolith .chat-msg-footer .chat-msg-action {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 26px;
-  padding: 0 7px;
-  border-radius: 7px;
-  border: 0;
-  background: transparent;
-  color: var(--ink-4);
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 1;
-  text-box: trim-both cap alphabetic;
-  white-space: nowrap;
-  transition:
-    background 120ms var(--ease-out),
-    color 120ms var(--ease-out);
-}
-
-.a-monolith .chat-msg-footer .chat-msg-action:hover {
-  background: var(--hover-wash);
-  color: var(--ink-1);
-}
-
-.a-monolith .chat-msg-footer .chat-msg-action[aria-expanded="true"],
-.a-monolith .chat-msg-footer .chat-msg-action[aria-pressed="true"],
-.a-monolith .chat-msg-footer .chat-msg-action.is-active {
-  background: var(--accent-soft);
-  color: var(--accent-ink);
-}
-
-.a-monolith .chat-msg-footer .chat-msg-action.is-copied {
-  color: var(--sem-success);
-}
-
-.a-monolith .chat-msg-footer .chat-msg-action:focus-visible {
-  outline: 2px solid var(--focus-line);
-  outline-offset: 2px;
 }
 
 /* ==========================================================================================

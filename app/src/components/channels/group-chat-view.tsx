@@ -1,8 +1,6 @@
 import {
   IconAt,
-  IconCheck,
   IconChevronDown,
-  IconCopy,
   IconDownload,
   IconRefresh,
   IconSend,
@@ -30,8 +28,12 @@ import { BotAvatar } from "@/components/agents/bot-avatar";
 import { BotBubbles } from "@/components/chat/bot-bubbles";
 import { InteractionRuntimeProvider } from "@/components/chat/interaction-registry";
 import { LiveStatusBubble } from "@/components/chat/live-status-bubble";
+import {
+  CopyAction,
+  MessageFooter,
+  MessageTimestamp,
+} from "@/components/chat/message-footer";
 import { PageSkeleton } from "@/components/layout/page-shell";
-import { useAsyncAction } from "@/components/ui/async-action";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Button } from "@/components/ui/button";
 import { writeClipboard } from "@/components/ui/copy-button";
@@ -332,51 +334,44 @@ function createGroupMarkdownComponents(
   };
 }
 
-function GroupMessageActions({
+function GroupMessageFooter({
   align,
   text,
   label = "复制",
   ariaLabel,
+  timestamp,
   extra,
 }: {
-  align?: "end" | "start";
+  align: "end" | "start";
   text?: string;
   label?: string;
   ariaLabel?: string;
+  timestamp: string;
   extra?: ReactNode;
 }) {
-  const copy = useAsyncAction(() => writeClipboard(text ?? ""), {
-    errorToast: "复制失败，请手动选择文本复制。",
-  });
-  const isCopied = copy.state === "success";
-  const keepVisible = isCopied || copy.state === "pending";
+  const [copyActive, setCopyActive] = useState(false);
+  const hasActions = Boolean(text || extra);
   return (
-    <div
-      className="chat-msg-actions"
-      data-align={align}
-      data-pinned={keepVisible ? "true" : undefined}
-    >
-      {text ? (
-        <button
-          aria-label={isCopied ? "已复制" : (ariaLabel ?? label)}
-          className={cn("chat-msg-action", isCopied && "is-copied")}
-          data-btn-state={copy.state}
-          disabled={copy.state === "pending"}
-          onClick={() => void copy.run()}
-          type="button"
-        >
-          <span aria-hidden="true" className="icon-slot-14">
-            {isCopied ? (
-              <IconCheck className="size-3.5" />
-            ) : (
-              <IconCopy className="size-3.5" />
-            )}
-          </span>
-          <span>{isCopied ? "已复制" : label}</span>
-        </button>
-      ) : null}
-      {extra}
-    </div>
+    <MessageFooter
+      actions={
+        hasActions ? (
+          <>
+            {text ? (
+              <CopyAction
+                ariaLabel={ariaLabel ?? label}
+                label={label}
+                onActiveChange={setCopyActive}
+                text={text}
+              />
+            ) : null}
+            {extra}
+          </>
+        ) : null
+      }
+      align={align}
+      pinned={copyActive}
+      timestamp={timestamp ? <MessageTimestamp label={timestamp} /> : null}
+    />
   );
 }
 
@@ -422,17 +417,12 @@ export const GroupMessageRow = memo(function GroupMessageRow({
               />
             </BubbleContent>
           </Bubble>
-          <div
-            className="chat-msg-footer flex min-h-[26px] items-center justify-end gap-2"
-            data-align="end"
-          >
-            <GroupMessageActions
-              align="end"
-              ariaLabel="复制消息"
-              text={message.text}
-            />
-            <span className="chat-msg-time">{timestamp}</span>
-          </div>
+          <GroupMessageFooter
+            align="end"
+            ariaLabel="复制消息"
+            text={message.text}
+            timestamp={timestamp}
+          />
         </MessageContent>
       </Message>
     );
@@ -458,7 +448,7 @@ export const GroupMessageRow = memo(function GroupMessageRow({
       <MessageContent className="gap-0">
         <article
           className={cn(
-            "flex w-full min-w-0 flex-col gap-2.5 rounded-2xl px-4 py-3.5",
+            "flex w-full min-w-0 flex-col gap-2.5 rounded-[18px] px-4 py-3.5",
             isFailed && "border-destructive/40",
             isGoalDeliverable &&
               "border-emerald-500/45 ring-1 ring-emerald-500/20 dark:border-emerald-400/40 dark:ring-emerald-400/20",
@@ -529,32 +519,28 @@ export const GroupMessageRow = memo(function GroupMessageRow({
             </p>
           ) : null}
 
-          <footer
-            className="chat-msg-footer -ml-1.5 flex min-h-[26px] items-center gap-2 pt-0.5"
-            data-align="start"
-          >
-            <GroupMessageActions
-              ariaLabel={isGoalDeliverable ? "复制结论" : "复制回答"}
-              extra={
-                onMentionBot ? (
-                  <button
-                    aria-label={`点名 ${botName}`}
-                    className="chat-msg-action"
-                    onClick={() => onMentionBot(botName)}
-                    type="button"
-                  >
-                    <span aria-hidden="true" className="icon-slot-14">
-                      <IconAt className="size-3.5" />
-                    </span>
-                    <span>{"点名"}</span>
-                  </button>
-                ) : null
-              }
-              label={isGoalDeliverable ? "复制结论" : "复制"}
-              text={message.text || undefined}
-            />
-            <span className="chat-msg-time ml-auto">{timestamp}</span>
-          </footer>
+          <GroupMessageFooter
+            align="start"
+            ariaLabel={isGoalDeliverable ? "复制结论" : "复制回答"}
+            extra={
+              onMentionBot ? (
+                <button
+                  aria-label={`点名 ${botName}`}
+                  className="chat-msg-action"
+                  onClick={() => onMentionBot(botName)}
+                  type="button"
+                >
+                  <span aria-hidden="true" className="icon-slot-14">
+                    <IconAt className="size-3.5" />
+                  </span>
+                  <span>{"点名"}</span>
+                </button>
+              ) : null
+            }
+            label={isGoalDeliverable ? "复制结论" : "复制"}
+            text={message.text || undefined}
+            timestamp={timestamp}
+          />
         </article>
       </MessageContent>
     </Message>
@@ -946,7 +932,7 @@ export function GroupChatView({ channel }: GroupChatViewProps) {
         data-group-chat-channel={channel.id}
         ref={sectionRef}
       >
-      <div className="mx-auto w-full max-w-[calc(var(--chat-content-w,736px)+2*var(--chat-gutter,16px))] shrink-0 px-[var(--chat-gutter,16px)] pt-3">
+      <div className="mx-auto w-full max-w-[calc(var(--chat-content-w,736px)+2*var(--chat-gutter,16px))] shrink-0 px-[var(--chat-gutter,16px)] pt-[calc(var(--topbar-h,44px)+var(--safe-t,0px)+8px)] md:pt-3">
         <header
           className="flex flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-3"
           data-surface="bubble"

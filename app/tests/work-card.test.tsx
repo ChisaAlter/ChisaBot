@@ -7,14 +7,16 @@ import {
   test,
 } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
-import { act, cleanup, render } from "@testing-library/react";
+import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { createElement as h } from "react";
 
 type WorkCardModule = typeof import("../src/components/chat/work-card");
 type UiMemoryModule = typeof import("../src/lib/chat/ui-memory");
+type ThinkingVisibilityModule = typeof import("../src/lib/chat/thinking-visibility");
 
 let workCard: WorkCardModule;
 let uiMemory: UiMemoryModule;
+let thinkingVisibility: ThinkingVisibilityModule;
 let registeredHere = false;
 const realDateNow = Date.now;
 
@@ -26,14 +28,16 @@ beforeAll(async () => {
     GlobalRegistrator.register({ url: "http://localhost/" });
     registeredHere = true;
   }
-  [workCard, uiMemory] = await Promise.all([
+  [workCard, uiMemory, thinkingVisibility] = await Promise.all([
     import("../src/components/chat/work-card"),
     import("../src/lib/chat/ui-memory"),
+    import("../src/lib/chat/thinking-visibility"),
   ]);
 }, 20_000);
 
 afterEach(() => {
   Date.now = realDateNow;
+  thinkingVisibility?.resetShowThinkingForTest();
   cleanup();
 });
 
@@ -68,13 +72,14 @@ describe("work-card thinking duration freeze & restart", () => {
     fakeNow = 104_000;
     workCard.markTurnRunEnded(key);
 
-    // 模拟 52 秒空窗后才挂载 done 态 WorkRow。
+    // 模拟 52 秒空窗后才挂载 done 态 WorkRow（开启显示思考过程时展示冻结耗时）。
     fakeNow = 156_000;
     const { getByTestId } = render(
       h(workCard.WorkRow, {
         calls: [],
         live: false,
         reasoning: "先分析问题，再给出简洁回答。",
+        showThinking: true,
         turnKey: key,
       }),
     );
@@ -107,6 +112,7 @@ describe("work-card thinking duration freeze & restart", () => {
         calls: [],
         live: true,
         reasoning: "第一轮思考",
+        showThinking: true,
         turnKey: key,
       }),
     );
@@ -118,6 +124,7 @@ describe("work-card thinking duration freeze & restart", () => {
           calls: [],
           live: false,
           reasoning: "第一轮思考",
+          showThinking: true,
           turnKey: key,
         }),
       );
@@ -132,6 +139,7 @@ describe("work-card thinking duration freeze & restart", () => {
           calls: [],
           live: true,
           reasoning: "第二轮思考",
+          showThinking: true,
           turnKey: key,
         }),
       );
@@ -144,12 +152,58 @@ describe("work-card thinking duration freeze & restart", () => {
           calls: [],
           live: false,
           reasoning: "第二轮思考",
+          showThinking: true,
           turnKey: key,
         }),
       );
     });
     expect(getByTestId("chat-work-done").textContent).toContain("2 秒");
     expect(getByTestId("chat-work-done").textContent).not.toContain("9 秒");
+  });
+
+  test("default showThinking=false hides pure reasoning completely while preserving restrained tool steps without raw reasoning", () => {
+    const pureKey = `turn-pure-hidden-${Math.random()}`;
+    const pureView = render(
+      h(workCard.WorkRow, {
+        calls: [],
+        live: false,
+        reasoning: "不应该在默认模式下显示的内部思考",
+        turnKey: pureKey,
+      }),
+    );
+    expect(pureView.container.firstChild).toBeNull();
+    expect(
+      workCard.hasVisibleWorkRow({
+        calls: [],
+        live: false,
+        reasoning: "内部思考",
+        showThinking: false,
+      }),
+    ).toBe(false);
+
+    const toolKey = `turn-tool-only-${Math.random()}`;
+    const toolView = render(
+      h(workCard.WorkRow, {
+        calls: [
+          {
+            id: "c-1",
+            name: "web_search",
+            arguments: JSON.stringify({ query: "东京天气" }),
+            done: true,
+          },
+        ],
+        embedded: true,
+        live: false,
+        reasoning: "这是应当被隐藏的思考正文",
+        showThinking: false,
+        turnKey: toolKey,
+      }),
+    );
+    const trigger = toolView.getByTestId("chat-work-done");
+    expect(trigger.textContent).not.toContain("已思考");
+    expect(trigger.textContent).not.toContain("思考");
+    fireEvent.click(trigger);
+    expect(toolView.queryByTestId("chat-work-reasoning")).toBeNull();
   });
 
   test("unknown turnKey and sub-second turns return null safely", () => {

@@ -7,7 +7,7 @@
  * 表面维度（[data-surface]）：
  *   panel    — 左/右栏、收起列、聊天输入框、顶栏搜索/分段（glass 20px / clear 16px / solid none）
  *   elevated — 全部 Base UI 弹窗、菜单、抽屉、Spotlight、Toast、浮层（glass 12px / clear 12px / solid none）
- *   bubble   — 普通 AI/用户气泡、对话卡片、思考胶囊 .rs-capsule/.chat-thinking（glass 8px / clear 6px / solid none）
+ *   bubble   — 普通 AI/用户气泡、对话卡片（glass 8px / clear 6px / solid none）
  *   inset    — 侧栏行衬底、内嵌任务卡、分段槽、左栏搜索槽（零模糊，纯半透明衬底 + 1px 描边）
  *   control  — 顶栏小按钮、药丸、右栏把手 .rail-tab、设置卡 .sg-card/.page-rows（零模糊，轻填充 + 描边）
  *   bare     — 裸代码块气泡、透明灯箱、PC .win-ctrls（透明无底无模糊）
@@ -368,14 +368,11 @@
     .schedule-card,
     .bot-exchange-card,
     .chat-question,
-    .chat-work-steps,
     .chat-draft-card,
     .chat-history-notice,
     .chat-history-more,
     .to-card,
     .hr-card,
-    .rs-capsule,
-    .chat-thinking,
     .rp-media-card,
     .parallel-task-strip
   ) {
@@ -876,14 +873,11 @@ html
     .schedule-card,
     .bot-exchange-card,
     .chat-question,
-    .chat-work-steps,
     .chat-draft-card,
     .chat-history-notice,
     .chat-history-more,
     .to-card,
     .hr-card,
-    .rs-capsule,
-    .chat-thinking,
     .rp-media-card,
     .parallel-task-strip
   ) {
@@ -1214,9 +1208,7 @@ html:not(.dark)[data-canvas="wallpaper"]:not([data-material="solid"])
     [data-slot="combobox-content"],
     [data-slot="dialog-content"]:not(.bg-transparent),
     [data-slot="sheet-content"],
-    .win-ctrls,
-    .rs-capsule,
-    .chat-thinking
+    .win-ctrls
   ) {
     background: var(--surface-bg-solid);
   }

@@ -1,9 +1,7 @@
 import {
   IconArrowUp,
   IconBolt,
-  IconCheck,
   IconChevronDown,
-  IconCopy,
   IconMessageReply,
   IconPlus,
   IconSparkles,
@@ -19,7 +17,7 @@ import {
 } from "react";
 import { BotBubbles } from "@/components/chat/bot-bubbles";
 import { InteractionRuntimeProvider } from "@/components/chat/interaction-registry";
-import { useAsyncAction } from "@/components/ui/async-action";
+import { CopyAction, MessageFooter } from "@/components/chat/message-footer";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Button } from "@/components/ui/button";
 import { confirmDialog } from "@/components/ui/confirm";
@@ -84,35 +82,20 @@ function steerNoticeText(result: LiveSteerResult): string {
   }
 }
 
-function SideCopyActions({ text }: { text: string }) {
-  const copy = useAsyncAction(() => writeClipboard(text), {
-    errorToast: "复制失败，请手动选择文本复制。",
-  });
-  const isCopied = copy.state === "success";
-  const keepVisible = isCopied || copy.state === "pending";
+function SideCopyFooter({ text }: { text: string }) {
+  const [copyActive, setCopyActive] = useState(false);
   return (
-    <div
-      className="chat-msg-actions"
-      data-pinned={keepVisible ? "true" : undefined}
-    >
-      <button
-        aria-label={isCopied ? "已复制" : "复制回复"}
-        className={cn("chat-msg-action", isCopied && "is-copied")}
-        data-btn-state={copy.state}
-        disabled={copy.state === "pending"}
-        onClick={() => void copy.run()}
-        type="button"
-      >
-        <span aria-hidden="true" className="icon-slot-14">
-          {isCopied ? (
-            <IconCheck className="size-3.5" />
-          ) : (
-            <IconCopy className="size-3.5" />
-          )}
-        </span>
-        <span>{isCopied ? "已复制" : "复制"}</span>
-      </button>
-    </div>
+    <MessageFooter
+      actions={
+        <CopyAction
+          ariaLabel="复制回复"
+          onActiveChange={setCopyActive}
+          text={text}
+        />
+      }
+      align="start"
+      pinned={copyActive}
+    />
   );
 }
 
@@ -542,12 +525,7 @@ export function SideChatDrawer({
                               text={message.content}
                             />
                           </div>
-                          <div
-                            className="chat-msg-footer -ml-1.5 flex min-h-[26px] items-center"
-                            data-align="start"
-                          >
-                            <SideCopyActions text={message.content} />
-                          </div>
+                          <SideCopyFooter text={message.content} />
                         </>
                       )}
                     </MessageContent>

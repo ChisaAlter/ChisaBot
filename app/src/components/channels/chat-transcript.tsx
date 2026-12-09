@@ -3,12 +3,8 @@ import {
   IconAlertTriangle,
   IconArrowBackUp,
   IconBox,
-  IconBulb,
-  IconCheck,
   IconChevronDown,
   IconClock,
-  IconCopy,
-  IconLoader2,
   IconMessageReply,
   IconRefresh,
   IconSparkles,
@@ -42,7 +38,6 @@ import {
   LooseConfirmCards,
   ToolCallConfirmCards,
 } from "@/components/chat/confirm-card";
-import { LiveStatusBubble } from "@/components/chat/live-status-bubble";
 import { LocalAgentResultRow } from "@/components/chat/local-agent-card";
 import {
   EditAction,
@@ -52,17 +47,17 @@ import {
   WithdrawAction,
 } from "@/components/chat/message-actions";
 import {
+  CopyAction,
+  MessageFooter,
+  MessageTimestamp,
+} from "@/components/chat/message-footer";
+import {
   jumpToQuotedMessage,
   ReplyQuote,
 } from "@/components/chat/reply-quote";
 import { ScheduleFiredRow } from "@/components/chat/schedule-row";
 import {
-  NoAnswerRow,
-  PausedCapsule,
-  StatusCapsule,
-} from "@/components/chat/status-capsule";
-import { useTimelineOpen } from "@/components/chat/turn-timeline";
-import {
+  hasVisibleWorkRow,
   markTurnRunEnded,
   turnStartedAt,
   WorkRow,
@@ -81,7 +76,6 @@ import {
 } from "@/components/rich-previews/rich-previews";
 import { useAsyncAction } from "@/components/ui/async-action";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
-import { writeClipboard } from "@/components/ui/copy-button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import {
   MessageContent,
@@ -102,7 +96,6 @@ import {
   useElementEvent,
   useExternalConnection,
   useImageLoadState,
-  useTimeout,
   useWindowEvent,
 } from "@/hooks";
 import { approvalInboxOptions } from "@/lib/approvals";
@@ -143,6 +136,7 @@ import {
   TAIL_ANCHOR_SLACK_EVENT,
   windowMarks,
 } from "@/lib/chat/tail-first-paint";
+import { useShowThinking } from "@/lib/chat/thinking-visibility";
 import { useToolActivityVisible } from "@/lib/chat/tool-activity";
 import type { TranscriptDataLayer } from "@/lib/chat/transcript-data-layer";
 import { setThreadUi, threadUi } from "@/lib/chat/ui-memory";
@@ -198,11 +192,7 @@ import {
   REFUSAL_MARKER,
   toolResultFailed,
 } from "@/lib/plugins/tool-result";
-import {
-  formatAbsoluteTime,
-  relativeTime,
-  useRelativeNow,
-} from "@/lib/relative-time";
+import { formatAbsoluteTime } from "@/lib/relative-time";
 import { extractRichContent } from "@/lib/rich-previews/extract";
 import {
   canonicalChatFilePath,
@@ -594,7 +584,7 @@ function RestoringTranscript() {
     // One announcement, with every bar hidden from it: nine empty shapes read aloud is worse.
     <div aria-label={"正在加载此会话"} role="status">
       <div aria-hidden="true" className="flex justify-end pb-5">
-        <Skeleton className="h-10 w-64 rounded-[18px] rounded-br-[6px] bg-muted/40 motion-reduce:animate-none" />
+        <Skeleton className="h-10 w-64 rounded-[18px] bg-muted/40 motion-reduce:animate-none" />
       </div>
       <div aria-hidden="true" className="flex flex-col gap-2.5">
         {RESTORING_ANSWER_LINES.map((line) => (
@@ -609,119 +599,338 @@ function RestoringTranscript() {
 }
 
 /**
- * The Bot has the turn and has produced nothing yet.
- *
- * THE GAP THIS FILLS IS THE WORST ONE IN THE CONVERSATION. Between pressing send and the first token
- * there was `aria-busy` and nothing else: announced to a screen reader, invisible to everybody else.
- * A person who has just asked something watches their own message sit there, and a Bot that is
- * thinking is indistinguishable from a Bot that failed silently — which this app has shipped before.
- *
- * It borrows the shimmer a running tool line uses, so "working on it" reads the same whether the
- * work is a tool call or a model that has not spoken yet.
+ * 气泡内部极简等待三跳点：
+ * - `showThinking === false`（默认）且无工具调用时，AI 等待首字/纯思考期仅显示三个安静跳动圆点，
+ *   绝不渲染「思考中」字样、思考预览或秒表，更不挂在输入框上方。
+ * - 网络重连时附带简短状态提示（如「正在恢复连接」）。
  */
-function Thinking({ label }: { since?: number; label: string }) {
-  // 助手等待首字/执行步骤态：统一使用贴字宽原地动态状态气泡（三个跳动圆点严格位于文案右侧，最短驻留 800ms）。
+function AssistantWaitingDots({ label }: { label?: string | undefined }) {
   return (
-    <LiveStatusBubble
-      active={true}
-      label={label}
-      testId="transcript-thinking"
-    />
+    <div
+      className="chat-wait-row"
+      data-slot="assistant-wait"
+      data-testid="transcript-waiting-dots"
+    >
+      {label ? <span className="chat-wait-label">{label}</span> : null}
+      <span
+        aria-label={label ?? "等待回复"}
+        className="chat-wait-dots"
+        role="status"
+      >
+        <span className="chat-wait-dot" />
+        <span className="chat-wait-dot" />
+        <span className="chat-wait-dot" />
+      </span>
+    </div>
   );
 }
 
-/** 底部状态槽：仅在活跃、等待确认、暂停或尾停时挂载占位；空闲态返回 null，零高度消除 136px 死空洞。 */
-function TranscriptStatusSlot({
-  tailStop,
-  stopped,
+/**
+ * 统一 AI 尾部气泡（彻底替代旧外部 `.chat-status-slot`、`PausedCapsule` 与 `StatusCapsule`）：
+ * - 等待首包 / 纯思考 / 工具执行（尚未吐出正文时）、报错/未回答、等待人工确认（无正文但有过程）
+ *   全部收敛在标准四均匀圆角 AI 气泡内部，气泡外零悬空状态条，输入框上方零「思考中」。
+ */
+function AssistantTailBubble({
+  agentId,
+  awaitingPerson,
+  connectionLabel,
+  hasTailAssistantText,
+  hasVisibleLiveAssistantText,
+  live,
+  livePendingWork,
+  liveSince,
   onRetry,
   onRetryUnanswered,
   onWithdraw,
-  awaitingPerson,
-  live,
-  waitingOnFirstToken,
-  liveStatusActive,
-  liveStatusLabel,
-  liveStatusStepCount,
-  hasVisibleLiveAssistantText,
-  liveSince,
-  connectionLabel,
-  pausedAfterText,
-  chatThreadId,
+  showThinking,
+  showToolActivity,
+  stopped,
+  tailPendingWork,
+  tailStop,
+  toolNarratesWait,
 }: {
-  tailStop?: string | undefined;
-  stopped?: string | undefined;
+  agentId?: string | undefined;
+  awaitingPerson: boolean;
+  connectionLabel?: string | undefined;
+  hasTailAssistantText: boolean;
+  hasVisibleLiveAssistantText: boolean;
+  live: boolean;
+  livePendingWork?: WorkEntry | undefined;
+  liveSince: number;
   onRetry?: (() => void) | undefined;
   onRetryUnanswered?: (() => void) | undefined;
   onWithdraw?: (() => Promise<void> | void) | undefined;
-  awaitingPerson: boolean;
-  live: boolean;
-  waitingOnFirstToken: boolean;
-  liveStatusActive: boolean;
-  liveStatusLabel: string;
-  liveStatusStepCount?: number | undefined;
-  hasVisibleLiveAssistantText: boolean;
-  liveSince: number;
-  connectionLabel?: string | undefined;
-  pausedAfterText: { id: string; text: string } | null;
-  chatThreadId: string | null;
+  showThinking: boolean;
+  showToolActivity: boolean;
+  stopped?: string | undefined;
+  tailPendingWork?: WorkEntry | undefined;
+  tailStop?: string | undefined;
+  toolNarratesWait: boolean;
 }) {
-  const [bubbleDwelling, setBubbleDwelling] = useState(liveStatusActive);
-  if (liveStatusActive && !bubbleDwelling) {
-    setBubbleDwelling(true);
+  if (tailStop) {
+    const errorCalls =
+      tailPendingWork && !showToolActivity ? tailPendingWork.calls : [];
+    const showErrorProcess = Boolean(
+      tailPendingWork &&
+        !hasTailAssistantText &&
+        hasVisibleWorkRow({
+          calls: errorCalls,
+          live: false,
+          reasoning: tailPendingWork.reasoning,
+          showThinking,
+        }),
+    );
+    return (
+      <MessageRow align="start">
+        <MessageContent>
+          <Bubble
+            align="start"
+            bubbleTier="doc"
+            className="chat-doc-flow chat-turn-bubble chat-turn-error-bubble w-full"
+            data-testid="transcript-error-bubble"
+            surface="bubble"
+            variant="assistant"
+          >
+            <BubbleContent bubbleTier="doc" className="w-full" surface="bubble">
+              {showErrorProcess && tailPendingWork ? (
+                <div className="chat-bubble-process">
+                  <WorkRow
+                    agentId={agentId}
+                    calls={errorCalls}
+                    embedded
+                    live={false}
+                    notes={tailPendingWork.notes}
+                    reasoning={tailPendingWork.reasoning}
+                    showThinking={showThinking}
+                    turnKey={tailPendingWork.key}
+                    unanswered
+                  />
+                </div>
+              ) : null}
+              <Stopped
+                embedded
+                onRetry={stopped ? onRetry : onRetryUnanswered}
+                onWithdraw={onWithdraw}
+                reason={tailStop}
+              />
+            </BubbleContent>
+          </Bubble>
+        </MessageContent>
+      </MessageRow>
+    );
   }
-  const handoffImmediate = hasVisibleLiveAssistantText || Boolean(tailStop);
-  const showThinkingFallback =
-    !tailStop &&
-    !(awaitingPerson && !live) &&
-    !liveStatusActive &&
-    !bubbleDwelling &&
-    waitingOnFirstToken;
-  const hasVisibleSlot =
-    Boolean(tailStop) ||
-    (awaitingPerson && !live) ||
-    liveStatusActive ||
-    bubbleDwelling ||
-    waitingOnFirstToken ||
-    pausedAfterText !== null;
-  if (!hasVisibleSlot) return null;
+
+  if (live && !hasVisibleLiveAssistantText && !toolNarratesWait) {
+    const liveCalls =
+      livePendingWork && !showToolActivity ? livePendingWork.calls : [];
+    const showLiveProcess = Boolean(
+      livePendingWork &&
+        hasVisibleWorkRow({
+          calls: liveCalls,
+          live: true,
+          reasoning: livePendingWork.reasoning,
+          showThinking,
+          statusLabel: connectionLabel,
+        }),
+    );
+    return (
+      <MessageRow align="start">
+        <MessageContent>
+          <Bubble
+            align="start"
+            bubbleTier={showLiveProcess ? "doc" : "short"}
+            className={cn(
+              "chat-turn-bubble",
+              showLiveProcess
+                ? "chat-doc-flow w-full"
+                : "chat-short-flow chat-turn-waiting-bubble",
+            )}
+            data-testid="transcript-live-bubble"
+            surface="bubble"
+            variant="assistant"
+          >
+            <BubbleContent
+              bubbleTier={showLiveProcess ? "doc" : "short"}
+              className={showLiveProcess ? "w-full" : undefined}
+              surface="bubble"
+            >
+              {showLiveProcess && livePendingWork ? (
+                <div className="chat-bubble-process is-only">
+                  <WorkRow
+                    agentId={agentId}
+                    calls={liveCalls}
+                    embedded
+                    live
+                    notes={livePendingWork.notes}
+                    reasoning={livePendingWork.reasoning}
+                    showThinking={showThinking}
+                    since={liveSince}
+                    statusLabel={connectionLabel}
+                    turnKey={livePendingWork.key}
+                  />
+                </div>
+              ) : (
+                <AssistantWaitingDots label={connectionLabel} />
+              )}
+            </BubbleContent>
+          </Bubble>
+        </MessageContent>
+      </MessageRow>
+    );
+  }
+
+  if (awaitingPerson && !live && !hasTailAssistantText && tailPendingWork) {
+    const waitingCalls = showToolActivity ? [] : tailPendingWork.calls;
+    const showWaitingProcess = hasVisibleWorkRow({
+      awaitingApproval: true,
+      calls: waitingCalls,
+      live: false,
+      reasoning: tailPendingWork.reasoning,
+      showThinking,
+    });
+    if (showWaitingProcess) {
+      return (
+        <MessageRow align="start">
+          <MessageContent>
+            <Bubble
+              align="start"
+              bubbleTier="short"
+              className="chat-short-flow chat-turn-bubble"
+              data-testid="transcript-awaiting-bubble"
+              surface="bubble"
+              variant="assistant"
+            >
+              <BubbleContent bubbleTier="short" surface="bubble">
+                <div className="chat-bubble-process is-only">
+                  <WorkRow
+                    agentId={agentId}
+                    awaitingApproval
+                    calls={waitingCalls}
+                    embedded
+                    live={false}
+                    notes={tailPendingWork.notes}
+                    reasoning={tailPendingWork.reasoning}
+                    showThinking={showThinking}
+                    turnKey={tailPendingWork.key}
+                  />
+                </div>
+              </BubbleContent>
+            </Bubble>
+          </MessageContent>
+        </MessageRow>
+      );
+    }
+  }
+
+  return null;
+}
+
+/** 历史无可见正文回合（空停止 / 仅工具调用未出正文 / 无回答）的统一 AI 气泡表现。 */
+function AssistantNoAnswerBubble({
+  agentId,
+  explained = false,
+  fallbackNote,
+  onRetry,
+  showThinking,
+  showToolActivity,
+  stopped = false,
+  stoppedOnly = false,
+  work,
+}: {
+  agentId?: string | undefined;
+  explained?: boolean | undefined;
+  fallbackNote?: string | undefined;
+  onRetry?: (() => void) | undefined;
+  showThinking: boolean;
+  showToolActivity: boolean;
+  stopped?: boolean | undefined;
+  stoppedOnly?: boolean | undefined;
+  work?: WorkEntry | undefined;
+}) {
+  const calls = work && !showToolActivity ? work.calls : [];
+  const showWork = Boolean(
+    work &&
+      hasVisibleWorkRow({
+        calls,
+        live: false,
+        reasoning: work.reasoning,
+        showThinking,
+      }),
+  );
+  const hasNotice = !stoppedOnly || Boolean(stopped) || Boolean(fallbackNote);
+  if (!showWork && !hasNotice) return null;
   return (
-    <div className="chat-status-slot">
-      {tailStop ? (
-        <Stopped
-          onRetry={stopped ? onRetry : onRetryUnanswered}
-          onWithdraw={onWithdraw}
-          reason={tailStop}
-        />
-      ) : awaitingPerson && !live ? (
-        <StatusCapsule
-          label="等待你确认"
-          since={0}
-          testId="transcript-awaiting-approval"
-          variant="waiting"
-        />
-      ) : showThinkingFallback ? (
-        <Thinking label={connectionLabel ?? "正在看你的问题"} />
-      ) : pausedAfterText !== null && !liveStatusActive ? (
-        <PausedCapsule
-          since={liveSince}
-          watch={pausedAfterText.text}
-          messageId={pausedAfterText.id}
-          threadId={chatThreadId ?? undefined}
-          label={connectionLabel}
-        />
-      ) : null}
-      {!tailStop && !(awaitingPerson && !live) && (liveStatusActive || bubbleDwelling) ? (
-        <LiveStatusBubble
-          active={liveStatusActive}
-          handoffImmediate={handoffImmediate}
-          label={liveStatusLabel}
-          onExited={() => setBubbleDwelling(false)}
-          stepCount={liveStatusStepCount}
-          testId="transcript-thinking"
-        />
-      ) : null}
-    </div>
+    <MessageRow align="start">
+      <MessageContent>
+        <Bubble
+          align="start"
+          bubbleTier={showWork ? "doc" : "short"}
+          className={cn(
+            "chat-turn-bubble",
+            showWork ? "chat-doc-flow w-full" : "chat-short-flow",
+          )}
+          surface="bubble"
+          variant="assistant"
+        >
+          <BubbleContent
+            bubbleTier={showWork ? "doc" : "short"}
+            className={showWork ? "w-full" : undefined}
+            surface="bubble"
+          >
+            {showWork && work ? (
+              <div
+                className={cn(
+                  "chat-bubble-process",
+                  !hasNotice && "is-only",
+                )}
+              >
+                <WorkRow
+                  agentId={agentId}
+                  calls={calls}
+                  embedded
+                  live={false}
+                  notes={work.notes}
+                  reasoning={work.reasoning}
+                  showThinking={showThinking}
+                  turnKey={work.key}
+                  unanswered={!work.stopped && !work.answered}
+                />
+              </div>
+            ) : null}
+            {!stoppedOnly ? (
+              <div className="chat-noanswer-inline" data-testid="turn-no-answer">
+                <span className="chat-noanswer-text">
+                  {stopped
+                    ? explained
+                      ? "◼ 已停止"
+                      : "◼ 已停止，这一轮没有回答"
+                    : "这一轮没有回答"}
+                </span>
+                {onRetry ? (
+                  <button
+                    className="chat-error-retry"
+                    onClick={onRetry}
+                    type="button"
+                  >
+                    <IconRefresh aria-hidden="true" className="size-3.5" />
+                    {"重试"}
+                  </button>
+                ) : null}
+              </div>
+            ) : stopped ? (
+              <div className="chat-stopped-mark" data-testid="turn-stopped">
+                {"◼ 已停止"}
+              </div>
+            ) : null}
+            {fallbackNote ? (
+              <div className="chat-fallback-note" data-testid="turn-fallback">
+                {fallbackNote}
+              </div>
+            ) : null}
+          </BubbleContent>
+        </Bubble>
+      </MessageContent>
+    </MessageRow>
   );
 }
 
@@ -739,10 +948,12 @@ function TranscriptStatusSlot({
  * own obituary as something it had written.
  */
 function Stopped({
+  embedded = false,
   onRetry,
   onWithdraw,
   reason,
 }: {
+  embedded?: boolean;
   onRetry?: () => void;
   onWithdraw?: () => Promise<void> | void;
   reason: string;
@@ -762,7 +973,7 @@ function Stopped({
   };
   return (
     <div
-      className="chat-error-card"
+      className={cn("chat-error-card", embedded && "is-embedded")}
       data-testid="transcript-stopped"
       role="alert"
     >
@@ -1884,39 +2095,10 @@ function MemoryPills({ items }: { items: readonly MemoryPillItem[] }) {
   );
 }
 
-function MessageTimestampText({
-  absolute,
-  createdAt,
-}: {
-  absolute: string;
-  createdAt: string;
-}) {
-  const now = useRelativeNow();
-  return (
-    <time className="chat-msg-time" dateTime={createdAt} title={absolute}>
-      {relativeTime(createdAt, now)}
-    </time>
-  );
-}
-
-/**
- * 1:1 消息时间戳叶子组件（CB-160）：
- * - 内部订阅全局单 60s 共享时钟 `useRelativeNow()`，时钟推进时仅刷新本叶子文本，
- *   外层 `TranscriptMessage` / `TranscriptAttachments` / `LiveBotBubbles` 0 次重渲染；
- * - 无合法 `createdAt` 时返回 `null`（不订阅时钟、不占空位）。
- */
-export const MessageTimestamp = memo(function MessageTimestamp({
-  createdAt,
-}: {
-  createdAt?: string | undefined;
-}) {
-  if (!createdAt) return null;
-  const absolute = formatAbsoluteTime(createdAt);
-  if (!absolute) return null;
-  return <MessageTimestampText absolute={absolute} createdAt={createdAt} />;
-});
+export { MessageTimestamp };
 
 type TranscriptMessageProps = {
+  agentId?: string | undefined;
   animate?: boolean | undefined;
   /** 这是最后一轮的回答：下面带「重新生成」操作项（DESIGN.md §67）。 */
   canRegenerate?: boolean;
@@ -1925,6 +2107,8 @@ type TranscriptMessageProps = {
   delay: number;
   /** 用户自己发的一条：下面带「编辑」，点了气泡原地变编辑框（DESIGN.md §67）。 */
   editable?: boolean;
+  /** 换了备用模型的说明，内嵌在同回合 AI 气泡底部。 */
+  fallbackNote?: string | undefined;
   /** 同轮紧耦聚合的用户附件（6px 间距）。 */
   attachments?: readonly SentAttachment[] | undefined;
   memories?: readonly MemoryPillItem[] | undefined;
@@ -1945,16 +2129,23 @@ type TranscriptMessageProps = {
   onTriageOverride?:
     | ((messageId: string, override: TriageOverrideAction) => Promise<void> | void)
     | undefined;
+  /** 本回合过程区开始时间戳（进行中用于秒表连续计时）。 */
+  processSince?: number | undefined;
+  /** 本回合过程区状态覆盖文案（如「正在恢复连接」）。 */
+  processStatusLabel?: string | undefined;
   role: "user" | "assistant";
   text: string;
   /** 1A 单回合唯一操作栏：仅回合最后一段助手正文为 true。 */
   showActions?: boolean | undefined;
   /** CB-160：回合末段助手正文流式首帧起即占稳底部 26px 元信息条槽位，实现流式结束 0px 跳动。 */
   showTimestamp?: boolean | undefined;
+  showToolActivity?: boolean | undefined;
+  /** 用户手动停止标记，内嵌在同回合 AI 气泡底部。 */
+  stoppedMark?: boolean | undefined;
   /** 复制按钮使用的整回合正文（多段回复合并复制）。 */
   copyText?: string | undefined;
-  /** 已结束且有回答回合的思考/过程摘要，供页脚「过程」按钮双向联动同一 `TurnTimeline`。 */
-  turnWork?: TurnWorkSummary | undefined;
+  /** 同回合思考与工具过程，直接内嵌于同一 AI 气泡顶部（受 `showThinking` 控制）。 */
+  turnProcess?: TurnProcessEntry | undefined;
   /** compactTurns：开场一句 / 过程话 / 结果。 */
   tone?: "lead" | "step" | "final" | undefined;
 };
@@ -2048,14 +2239,18 @@ function sameWorkCalls(
   });
 }
 
-function sameTurnWork(
-  a: TurnWorkSummary | undefined,
-  b: TurnWorkSummary | undefined,
+function sameTurnProcess(
+  a: TurnProcessEntry | undefined,
+  b: TurnProcessEntry | undefined,
 ): boolean {
   if (a === b) return true;
   if (!a || !b) return false;
   return (
     a.key === b.key &&
+    a.live === b.live &&
+    a.answered === b.answered &&
+    a.stopped === b.stopped &&
+    a.awaitingApproval === b.awaitingApproval &&
     a.reasoning === b.reasoning &&
     sameWorkCalls(a.calls, b.calls)
   );
@@ -2103,6 +2298,7 @@ export function sameTranscriptMessage(
   next: TranscriptMessageProps,
 ): boolean {
   return (
+    prev.agentId === next.agentId &&
     prev.animate === next.animate &&
     prev.canRegenerate === next.canRegenerate &&
     prev.commandNames === next.commandNames &&
@@ -2110,21 +2306,26 @@ export function sameTranscriptMessage(
     prev.createdAt === next.createdAt &&
     prev.delay === next.delay &&
     prev.editable === next.editable &&
+    prev.fallbackNote === next.fallbackNote &&
     prev.messageId === next.messageId &&
     prev.onJumpToMessage === next.onJumpToMessage &&
     prev.onTriageOverride === next.onTriageOverride &&
+    prev.processSince === next.processSince &&
+    prev.processStatusLabel === next.processStatusLabel &&
     prev.replyToId === next.replyToId &&
     prev.replyToLabel === next.replyToLabel &&
     prev.replyToText === next.replyToText &&
     prev.role === next.role &&
     prev.showActions === next.showActions &&
     prev.showTimestamp === next.showTimestamp &&
+    prev.showToolActivity === next.showToolActivity &&
+    prev.stoppedMark === next.stoppedMark &&
     prev.text === next.text &&
     prev.tone === next.tone &&
     prev.interactionBlocks === next.interactionBlocks &&
     sameSentAttachments(prev.attachments, next.attachments) &&
     sameMemories(prev.memories, next.memories) &&
-    sameTurnWork(prev.turnWork, next.turnWork) &&
+    sameTurnProcess(prev.turnProcess, next.turnProcess) &&
     sameTriage(prev.triage, next.triage) &&
     sameDelivery(prev.delivery, next.delivery)
   );
@@ -2135,19 +2336,23 @@ const LiveBotBubbles = memo(function LiveBotBubbles({
   delay,
   interactionBlocks,
   messageId,
+  processHeader,
   replyToId,
   replyToText,
   text,
   tone,
+  turnNotice,
 }: {
   animate?: boolean | undefined;
   delay?: number | undefined;
   interactionBlocks?: readonly unknown[] | undefined;
   messageId?: string | undefined;
+  processHeader?: ReactNode | undefined;
   replyToId?: string | undefined;
   replyToText?: string | undefined;
   text: string;
   tone?: "lead" | "final" | undefined;
+  turnNotice?: ReactNode | undefined;
 }) {
   const scope = useConversationScope();
   const live = useLiveMessageText(scope?.threadId, messageId, text);
@@ -2157,16 +2362,19 @@ const LiveBotBubbles = memo(function LiveBotBubbles({
       components={richMarkdownComponents}
       delay={delay}
       interactionBlocks={interactionBlocks}
+      processHeader={processHeader}
       replyToId={replyToId}
       replyToText={replyToText}
       streaming={live.streaming}
       text={live.text}
       tone={tone}
+      turnNotice={turnNotice}
     />
   );
 });
 
 export const TranscriptMessage = memo(function TranscriptMessage({
+  agentId,
   animate = false,
   attachments,
   canRegenerate = false,
@@ -2176,24 +2384,30 @@ export const TranscriptMessage = memo(function TranscriptMessage({
   delay,
   delivery,
   editable = false,
+  fallbackNote,
   interactionBlocks,
   memories,
   messageId,
   onJumpToMessage,
   onTriageOverride,
+  processSince,
+  processStatusLabel,
   replyToId,
   replyToLabel,
   replyToText,
   role,
   showActions = false,
   showTimestamp = false,
+  showToolActivity = false,
+  stoppedMark = false,
   text,
   tone,
   triage,
-  turnWork,
+  turnProcess,
 }: TranscriptMessageProps) {
   const [editing, setEditing] = useState(false);
   const [withdrawPending, setWithdrawPending] = useState(false);
+  const showThinking = useShowThinking();
   const isUser = role === "user";
   // Visible assistant text always uses the same bubbles, including a live or interrupted
   // intermediate message. compactTurns owns whether narration is folded into the work row.
@@ -2262,25 +2476,92 @@ export const TranscriptMessage = memo(function TranscriptMessage({
             清单 / 草稿整列宽。下面这个 Bubble 现在只画人的消息。
           */}
           {!isUser ? (
-            <>
-              {replyToText &&
-              !(/^\s*>\s*\S/.test(text) && /\r?\n\s*\r?\n\s*\S/.test(text)) ? (
-                <ReplyQuote
-                  excerpt={replyToText}
-                  label={replyToLabel ?? "回复"}
-                  onJump={onJumpToMessage}
-                  targetMessageId={replyToId}
-                />
-              ) : null}
-              <LiveBotBubbles
-                animate={animate}
-                delay={delay}
-                interactionBlocks={interactionBlocks}
-                messageId={messageId}
-                text={text}
-                tone={tone === "lead" ? "lead" : "final"}
-              />
-            </>
+            (() => {
+              const processCalls =
+                turnProcess && !showToolActivity ? turnProcess.calls : [];
+              const showProcessHeader = Boolean(
+                turnProcess &&
+                  hasVisibleWorkRow({
+                    awaitingApproval: turnProcess.awaitingApproval,
+                    calls: processCalls,
+                    live: turnProcess.live,
+                    reasoning: turnProcess.reasoning,
+                    showThinking,
+                    statusLabel: turnProcess.live
+                      ? processStatusLabel
+                      : undefined,
+                  }),
+              );
+              const processHeader =
+                showProcessHeader && turnProcess ? (
+                  <WorkRow
+                    agentId={agentId}
+                    awaitingApproval={turnProcess.awaitingApproval}
+                    calls={processCalls}
+                    embedded
+                    live={turnProcess.live}
+                    notes={turnProcess.notes}
+                    reasoning={turnProcess.reasoning}
+                    showThinking={showThinking}
+                    since={turnProcess.live ? processSince : undefined}
+                    statusLabel={
+                      turnProcess.live ? processStatusLabel : undefined
+                    }
+                    turnKey={turnProcess.key}
+                    unanswered={
+                      !turnProcess.live &&
+                      !turnProcess.stopped &&
+                      !turnProcess.answered
+                    }
+                  />
+                ) : undefined;
+              const turnNotice =
+                stoppedMark || fallbackNote ? (
+                  <>
+                    {stoppedMark ? (
+                      <div
+                        className="chat-stopped-mark"
+                        data-testid="turn-stopped"
+                      >
+                        {"◼ 已停止"}
+                      </div>
+                    ) : null}
+                    {fallbackNote ? (
+                      <div
+                        className="chat-fallback-note"
+                        data-testid="turn-fallback"
+                      >
+                        {fallbackNote}
+                      </div>
+                    ) : null}
+                  </>
+                ) : undefined;
+              return (
+                <>
+                  {replyToText &&
+                  !(
+                    /^\s*>\s*\S/.test(text) && /\r?\n\s*\r?\n\s*\S/.test(text)
+                  ) ? (
+                    <ReplyQuote
+                      excerpt={replyToText}
+                      label={replyToLabel ?? "回复"}
+                      onJump={onJumpToMessage}
+                      targetMessageId={replyToId}
+                    />
+                  ) : null}
+                  <LiveBotBubbles
+                    animate={animate}
+                    delay={delay}
+                    interactionBlocks={interactionBlocks}
+                    messageId={messageId}
+                    processHeader={processHeader}
+                    text={text}
+                    tone={tone === "lead" ? "lead" : "final"}
+                    turnNotice={turnNotice}
+                  />
+                </>
+              );
+            })()
           ) : (
             <div
               className="flex w-full flex-col items-end gap-[6px]"
@@ -2351,30 +2632,32 @@ export const TranscriptMessage = memo(function TranscriptMessage({
               );
               if (!showUserActions && !hasTimestamp) return null;
               return (
-                <div className="chat-msg-footer" data-align="end">
-                  {showUserActions && messageId ? (
-                    <div
-                      className="chat-msg-actions"
-                      data-align="end"
-                      data-pinned={withdrawPending ? "true" : undefined}
-                    >
-                      {/* biome-ignore lint/a11y/useValidAriaRole: role 是组件自己的 prop（消息作者），不是 ARIA role */}
-                      <QuoteReplyAction
-                        messageId={messageId}
-                        role="user"
-                        text={said}
-                      />
-                      <EditAction onEdit={() => setEditing(true)} />
-                      <WithdrawAction
-                        messageId={messageId}
-                        onPendingChange={setWithdrawPending}
-                      />
-                    </div>
-                  ) : null}
-                  {hasTimestamp ? (
-                    <MessageTimestamp createdAt={createdAt} />
-                  ) : null}
-                </div>
+                <MessageFooter
+                  actions={
+                    showUserActions && messageId ? (
+                      <>
+                        {/* biome-ignore lint/a11y/useValidAriaRole: role 是组件自己的 prop（消息作者），不是 ARIA role */}
+                        <QuoteReplyAction
+                          messageId={messageId}
+                          role="user"
+                          text={said}
+                        />
+                        <EditAction onEdit={() => setEditing(true)} />
+                        <WithdrawAction
+                          messageId={messageId}
+                          onPendingChange={setWithdrawPending}
+                        />
+                      </>
+                    ) : null
+                  }
+                  align="end"
+                  pinned={withdrawPending}
+                  timestamp={
+                    hasTimestamp ? (
+                      <MessageTimestamp createdAt={createdAt} />
+                    ) : null
+                  }
+                />
               );
             }
             const showBotActions = Boolean(showActions && text.trim());
@@ -2390,7 +2673,6 @@ export const TranscriptMessage = memo(function TranscriptMessage({
                 messageId={messageId}
                 showBotActions={showBotActions}
                 showBotTimestamp={showBotTimestamp}
-                turnWork={turnWork}
               />
             );
           })()}
@@ -2403,77 +2685,11 @@ export const TranscriptMessage = memo(function TranscriptMessage({
 /** 由 ChatTranscript 顶层单次查询下发 TTS 可用态，避免每条助手消息各自挂独立 QueryObserver。 */
 const TtsReadyContext = createContext(false);
 
-/** 无框轻操作行（visual_spec.md §六）：固定 14px 图标槽原位变形（复制→✓ 1.8s），失败走 errorToast。 */
-function CopyMessage({
-  text,
-  messageId,
-  extra,
-  pinned,
-  onSpeechActiveChange,
-}: {
-  text: string;
-  messageId?: string | undefined;
-  extra?: React.ReactNode;
-  pinned?: boolean | undefined;
-  onSpeechActiveChange?: ((active: boolean) => void) | undefined;
-}) {
-  const ttsReady = useContext(TtsReadyContext);
-  const [copied, setCopied] = useState(false);
-  useTimeout(() => setCopied(false), copied ? 1800 : null);
-  const copy = useAsyncAction(
-    async () => {
-      await writeClipboard(text);
-      setCopied(true);
-    },
-    {
-      errorToast: "复制失败，请手动选择文本复制。",
-    },
-  );
-  const isPending = copy.state === "pending" && !copied;
-  const keepVisible = Boolean(pinned || copied || isPending);
-  const label = copied ? "已复制" : "复制";
-  return (
-    <div
-      className="chat-msg-actions"
-      data-pinned={keepVisible ? "true" : undefined}
-    >
-      <button
-        aria-label={copied ? "已复制" : "复制回答"}
-        className={cn("chat-msg-action", copied && "is-copied")}
-        data-btn-state={copied ? "success" : copy.state}
-        onClick={() => void copy.run()}
-        type="button"
-      >
-        <span aria-hidden="true" className="icon-slot-14">
-          {copied ? (
-            <IconCheck className="size-3.5" />
-          ) : isPending ? (
-            <IconLoader2 className="size-3.5 motion-safe:animate-spin" />
-          ) : (
-            <IconCopy className="size-3.5" />
-          )}
-        </span>
-        <span>{label}</span>
-      </button>
-      {/* biome-ignore lint/a11y/useValidAriaRole: role 是组件自己的 prop（消息作者），不是 ARIA role */}
-      <QuoteReplyAction messageId={messageId} role="assistant" text={text} />
-      {ttsReady ? (
-        <SpeakAction
-          messageId={messageId ?? "msg"}
-          onActiveChange={onSpeechActiveChange}
-          text={text}
-        />
-      ) : null}
-      {extra}
-    </div>
-  );
-}
-
 /**
- * 助手消息末段页脚（visual_spec.md §六）：
- * - 彻底废除页脚重复截断抽屉 `.chat-turn-process-panel`；
- * - 「过程 / 思考」按钮经 `useTimelineOpen(turnWork.key)` 双向受控展开/折叠同一 `TurnTimeline`；
- * - 所有消息操作栏默认隐藏、悬停/聚焦显示；仅过程展开态、朗读活跃态、复制反馈态或重新生成进行中时打标 `data-pinned="true"` 保持不闪烁。
+ * 助手消息末段页脚（收口至唯一 `MessageFooter`）：
+ * - 时间戳稳贴气泡左缘，操作栏在右侧悬停/键盘聚焦显现（0px 位移抖动）；
+ * - 彻底移除底部重复「思考 / 过程」按钮，思考与工具过程仅在气泡内顶部单一入口查看；
+ * - 仅复制反馈态、朗读活跃态或重新生成进行中时打标 `pinned` 保持不闪烁。
  */
 function BotMessageFooter({
   canRegenerate,
@@ -2482,7 +2698,6 @@ function BotMessageFooter({
   messageId,
   showBotActions,
   showBotTimestamp,
-  turnWork,
 }: {
   canRegenerate: boolean;
   copyText: string;
@@ -2490,62 +2705,51 @@ function BotMessageFooter({
   messageId?: string | undefined;
   showBotActions: boolean;
   showBotTimestamp: boolean;
-  turnWork?: TurnWorkSummary | undefined;
 }) {
-  const [processOpen, setProcessOpen] = useTimelineOpen(turnWork?.key ?? "");
+  const ttsReady = useContext(TtsReadyContext);
+  const [copyActive, setCopyActive] = useState(false);
   const [speechActive, setSpeechActive] = useState(false);
   const [regeneratePending, setRegeneratePending] = useState(false);
-  const reasoning = turnWork?.reasoning?.trim() ?? "";
-  const hasTools = Boolean(
-    turnWork?.calls.some((call) => isWorkCall(call.name)),
+  const actionsPinned = Boolean(
+    copyActive || speechActive || regeneratePending,
   );
-  const hasTurnWork = Boolean(
-    showBotActions && turnWork && (reasoning.length > 0 || hasTools),
-  );
-  const pinned = Boolean(
-    (hasTurnWork && processOpen) || speechActive || regeneratePending,
-  );
-  const toggleButton = hasTurnWork ? (
-    <button
-      aria-expanded={processOpen}
-      aria-label={processOpen ? "收起思考与执行过程" : "查看思考与执行过程"}
-      className={cn("chat-msg-action", processOpen && "is-active")}
-      data-testid="chat-turn-process-toggle"
-      onClick={() => setProcessOpen((open) => !open)}
-      type="button"
-    >
-      <span aria-hidden="true" className="icon-slot-14">
-        <IconBulb className="size-3.5" />
-      </span>
-      <span>{hasTools ? "过程" : "思考"}</span>
-    </button>
-  ) : null;
+  const pinned = Boolean(speechActive || regeneratePending);
   return (
-    <div
-      className="chat-msg-footer"
-      data-align="start"
-      data-pinned={pinned ? "true" : undefined}
-    >
-      {showBotActions ? (
-        <CopyMessage
-          extra={
-            canRegenerate || toggleButton ? (
-              <>
-                {toggleButton}
-                {canRegenerate ? (
-                  <RegenerateAction onPendingChange={setRegeneratePending} />
-                ) : null}
-              </>
-            ) : null
-          }
-          messageId={messageId}
-          onSpeechActiveChange={setSpeechActive}
-          pinned={pinned}
-          text={copyText}
-        />
-      ) : null}
-      {showBotTimestamp ? <MessageTimestamp createdAt={createdAt} /> : null}
-    </div>
+    <MessageFooter
+      actions={
+        showBotActions ? (
+          <>
+            <CopyAction
+              ariaLabel="复制回答"
+              onActiveChange={setCopyActive}
+              text={copyText}
+            />
+            {/* biome-ignore lint/a11y/useValidAriaRole: role 是组件自己的 prop（消息作者），不是 ARIA role */}
+            <QuoteReplyAction
+              messageId={messageId}
+              role="assistant"
+              text={copyText}
+            />
+            {ttsReady ? (
+              <SpeakAction
+                messageId={messageId ?? "msg"}
+                onActiveChange={setSpeechActive}
+                text={copyText}
+              />
+            ) : null}
+            {canRegenerate ? (
+              <RegenerateAction onPendingChange={setRegeneratePending} />
+            ) : null}
+          </>
+        ) : null
+      }
+      actionsPinned={actionsPinned}
+      align="start"
+      pinned={pinned}
+      timestamp={
+        showBotTimestamp ? <MessageTimestamp createdAt={createdAt} /> : null
+      }
+    />
   );
 }
 
@@ -2641,24 +2845,26 @@ export const TranscriptAttachments = memo(function TranscriptAttachments({
                 <ReadMark messageId={messageId} />
               ) : null}
               {!delivery || hasTimestamp ? (
-                <div className="chat-msg-footer" data-align="end">
-                  {messageId && !delivery ? (
-                    <div
-                      className="chat-msg-actions"
-                      data-align="end"
-                      data-pinned={withdrawPending ? "true" : undefined}
-                    >
-                      <EditAction onEdit={() => setEditing(true)} />
-                      <WithdrawAction
-                        messageId={messageId}
-                        onPendingChange={setWithdrawPending}
-                      />
-                    </div>
-                  ) : null}
-                  {hasTimestamp ? (
-                    <MessageTimestamp createdAt={createdAt} />
-                  ) : null}
-                </div>
+                <MessageFooter
+                  actions={
+                    messageId && !delivery ? (
+                      <>
+                        <EditAction onEdit={() => setEditing(true)} />
+                        <WithdrawAction
+                          messageId={messageId}
+                          onPendingChange={setWithdrawPending}
+                        />
+                      </>
+                    ) : null
+                  }
+                  align="end"
+                  pinned={withdrawPending}
+                  timestamp={
+                    hasTimestamp ? (
+                      <MessageTimestamp createdAt={createdAt} />
+                    ) : null
+                  }
+                />
               ) : null}
             </>
           ) : null}
@@ -3737,6 +3943,7 @@ function ChatTranscriptImpl({
     runningKeyRef.current = runningKey;
   }, [runningKey]);
   const showToolActivity = useToolActivityVisible();
+  const showThinking = useShowThinking();
   const resumedCards = useMemo(() => {
     const ids = new Set<string>();
     for (const item of items) {
@@ -3746,28 +3953,12 @@ function ChatTranscriptImpl({
     }
     return ids;
   }, [items]);
-  /** 这一行不画（被合并到同 Turn 唯一过程槽的后续 reasoning、空白分隔符、被新版本替代的旧页面卡）。 */
+  /** 这一行不画（被收编进统一 AI 气泡的 reasoning、空白分隔符、被新版本替代的旧页面卡）。 */
   const rowHidden = (id: string) => compact.hidden.has(id);
 
-  // 正在进行的这一轮（TAIL-ONLY）：每回合最多唯一一个过程区（含思考与工具步）。
-  let liveWork:
-    | (typeof compact.work extends Map<string, infer V> ? V : never)
-    | undefined;
-  let liveAnchorId: string | undefined;
-  if (live) {
-    for (const [id, work] of compact.work) {
-      if (work.live) {
-        liveAnchorId = id;
-        liveWork = work;
-        break;
-      }
-    }
-  }
-  const liveWorkInTurn =
-    live &&
-    liveWork !== undefined &&
-    (!showToolActivity || Boolean(liveWork.reasoning));
-  // 调试模式下工具行自带 shimmer 时，底部不重复画第二个转圈（toolNarratesWait）。
+  // 正在进行的这一轮（TAIL-ONLY）：每回合最多唯一一个内嵌过程区（含思考与工具步）。
+  const liveWork = compact.livePendingWork ?? compact.liveActiveWork;
+  // 调试模式下工具行自带 shimmer 时，尾部不重复画第二个等待气泡（toolNarratesWait）。
   const toolNarratesWait =
     live &&
     showToolActivity &&
@@ -3781,28 +3972,6 @@ function ChatTranscriptImpl({
     );
 
   const lastItem = items.at(-1);
-  const waitingOnFirstToken =
-    live &&
-    !liveWorkInTurn &&
-    !toolNarratesWait &&
-    (!lastItem ||
-      (lastItem.kind === "text" && lastItem.role === "user") ||
-      lastItem.kind === "attachments" ||
-      lastItem.kind === "activity" ||
-      rowHidden(lastItem.id) ||
-      (!showToolActivity &&
-        (lastItem.kind === "tool" || lastItem.kind === "browser")));
-
-  const streamingAfterWork =
-    liveWork !== undefined &&
-    lastItem?.kind === "text" &&
-    lastItem.role === "assistant" &&
-    !rowHidden(lastItem.id) &&
-    liveWork.calls.every((call) => call.done);
-  const connectionLabel = reconnecting ? "正在恢复连接" : undefined;
-  const workStatusLabel =
-    connectionLabel ?? (streamingAfterWork ? "正在整理回复" : undefined);
-  const liveWorkOverview = liveWork ? summarizeWork(liveWork.calls) : null;
   const lastUserIndex = items.findLastIndex(
     (item) =>
       (item.kind === "text" && isPersonSentMessage(item.role, item.text)) ||
@@ -3818,47 +3987,30 @@ function ChatTranscriptImpl({
         !rowHidden(item.id) &&
         item.text.trim().length > 0,
     );
-  const liveStatusActive =
-    live &&
-    !tailStop &&
-    !(awaitingPerson && !live) &&
-    !hasVisibleLiveAssistantText &&
-    !toolNarratesWait &&
-    (waitingOnFirstToken || liveWorkInTurn);
-  const liveStatusLabel =
-    connectionLabel ??
-    (liveWorkOverview?.current ||
-      (liveWork?.reasoning ? "正在整理思路" : "正在看你的问题"));
-  const liveStatusStepCount =
-    liveWorkOverview && liveWorkOverview.count > 0
-      ? liveWorkOverview.count
-      : undefined;
+  const waitingOnFirstToken =
+    live && !hasVisibleLiveAssistantText && !toolNarratesWait;
+
+  const streamingAfterWork =
+    liveWork !== undefined &&
+    lastItem?.kind === "text" &&
+    lastItem.role === "assistant" &&
+    !rowHidden(lastItem.id) &&
+    liveWork.calls.every((call) => call.done);
+  const connectionLabel = reconnecting ? "正在恢复连接" : undefined;
+  const workStatusLabel =
+    connectionLabel ?? (streamingAfterWork ? "正在整理回复" : undefined);
+  const liveWorkOverview = liveWork ? summarizeWork(liveWork.calls) : null;
   const liveStatus =
     awaitingPerson && !live
       ? "等待你确认"
       : !live
         ? ""
-        : (workStatusLabel ??
-          (liveWork
-            ? liveWork.calls.some((call) => isWorkCall(call.name) && !call.done)
-              ? (liveWorkOverview?.current ?? "")
-              : liveWork.reasoning
-                ? "正在思考"
-                : (liveWorkOverview?.current ?? "")
-            : waitingOnFirstToken
-              ? "正在看你的问题"
-              : ""));
-  // 机器人说了一句、还在想下一步（且无本轮过程槽或工具行在运行）：停顿 900ms 且流式无增量才出胶囊。
-  const pausedAfterText =
-    live &&
-    !liveWorkInTurn &&
-    !toolNarratesWait &&
-    !waitingOnFirstToken &&
-    lastItem?.kind === "text" &&
-    lastItem.role === "assistant" &&
-    !rowHidden(lastItem.id)
-      ? { id: lastItem.id, text: lastItem.text }
-      : null;
+        : (connectionLabel ??
+          (liveWork?.calls.some((call) => isWorkCall(call.name) && !call.done)
+            ? (liveWorkOverview?.current ?? "正在处理")
+            : showThinking && liveWork?.reasoning
+              ? "思考中"
+              : "正在生成回复"));
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const newestUserMessageId = useMemo(
@@ -3938,7 +4090,8 @@ function ChatTranscriptImpl({
             if (
               compact.stoppedAfter.has(item.id) ||
               compact.fallbackAfter.has(item.id) ||
-              compact.noAnswerAfter.has(item.id)
+              compact.noAnswerAfter.has(item.id) ||
+              compact.orphanWorkAfter.has(item.id)
             ) {
               visible = true;
             } else if (hidden) {
@@ -3946,15 +4099,8 @@ function ChatTranscriptImpl({
             } else if (item.kind === "text" || item.kind === "attachments") {
               visible = true;
             } else if (item.kind === "reasoning") {
-              visible = Boolean(
-                compact.work.get(item.id) && !compact.work.get(item.id)?.quiet,
-              );
+              visible = false;
             } else if (showToolActivity) {
-              visible = true;
-            } else if (
-              compact.work.get(item.id) &&
-              !compact.work.get(item.id)?.quiet
-            ) {
               visible = true;
             } else if (item.kind === "browser") {
               visible = compact.browserCards.has(item.id);
@@ -3991,7 +4137,7 @@ function ChatTranscriptImpl({
       confirmed,
       virtual,
     ]);
-  // 正在进行的这一轮：开头那条（人发的）→ 干活卡所在的行，一定挂上（不然干活提示和问题都不在屏幕上）。
+  // 正在进行的这一轮：开头那条（人发的）一定挂上，确保问题在屏幕上可见。
   const livePin = useMemo(() => {
     if (!live) return Number.POSITIVE_INFINITY;
     let pin = Number.POSITIVE_INFINITY;
@@ -3999,12 +4145,8 @@ function ChatTranscriptImpl({
       const idx = items.findIndex((item) => item.id === compact.liveKey);
       if (idx >= 0 && idx < pin) pin = idx;
     }
-    if (liveAnchorId) {
-      const idx = items.findIndex((item) => item.id === liveAnchorId);
-      if (idx >= 0 && idx < pin) pin = idx;
-    }
     return pin;
-  }, [live, compact.liveKey, liveAnchorId, items]);
+  }, [live, compact.liveKey, items]);
   const {
     startIndex: tailStart,
     pending: tailPending,
@@ -4347,7 +4489,7 @@ function ChatTranscriptImpl({
                 />
               ) : null}
               {virtual ? tailNodes : renderMountedRows()}
-              {/* 真实 DOM 尾部状态槽与垫高：恢复自然 Tab 与屏幕阅读器线性顺序（WCAG 2.4.3 / 1.3.2），空闲零高度。 */}
+              {/* 真实 DOM 尾部统一 AI 气泡与垫高：零外部状态条、零输入框上方思考中，空闲零高度。 */}
               <div className="chat-tail contents">
                 <span
                   className="sr-only"
@@ -4356,23 +4498,24 @@ function ChatTranscriptImpl({
                 >
                   {liveStatus}
                 </span>
-                <TranscriptStatusSlot
+                <AssistantTailBubble
+                  agentId={agentId}
                   awaitingPerson={awaitingPerson}
-                  chatThreadId={chatThreadId}
                   connectionLabel={connectionLabel}
+                  hasTailAssistantText={compact.hasTailAssistantText}
                   hasVisibleLiveAssistantText={hasVisibleLiveAssistantText}
                   live={live}
+                  livePendingWork={compact.livePendingWork}
                   liveSince={liveSince}
-                  liveStatusActive={liveStatusActive}
-                  liveStatusLabel={liveStatusLabel}
-                  liveStatusStepCount={liveStatusStepCount}
                   onRetry={onRetry}
                   onRetryUnanswered={onRetryUnanswered}
                   onWithdraw={onWithdraw}
-                  pausedAfterText={pausedAfterText}
+                  showThinking={showThinking}
+                  showToolActivity={showToolActivity}
                   stopped={stopped}
+                  tailPendingWork={compact.tailPendingWork}
                   tailStop={tailStop}
-                  waitingOnFirstToken={waitingOnFirstToken}
+                  toolNarratesWait={toolNarratesWait}
                 />
                 <LooseConfirmCards
                   resumed={resumedCards}
@@ -4425,50 +4568,48 @@ function ChatTranscriptImpl({
   ) {
     const stoppedHere = compact.stoppedAfter.has(item.id);
     const fallback = compact.fallbackAfter.get(item.id);
-    // 「这一轮没有回答」：最后一轮已经有错误卡（带重试）时不再挂一遍。
+    const rawOrphanWork = compact.orphanWorkAfter.get(item.id);
+    // 最后一轮报错（tailStop）时由尾部 AssistantTailBubble 统一承接该轮过程区与错误卡，避免双气泡重复渲染。
+    const orphanWork =
+      rawOrphanWork &&
+      !(tailStop && rawOrphanWork === compact.tailPendingWork) &&
+      hasVisibleWorkRow({
+        calls: !showToolActivity ? rawOrphanWork.calls : [],
+        live: false,
+        reasoning: rawOrphanWork.reasoning,
+        showThinking,
+      })
+        ? rawOrphanWork
+        : undefined;
+    // 「这一轮没有回答」：最后一轮已经有错误气泡（带重试）时不再挂一遍。
     const noAnswer = compact.noAnswerAfter.get(item.id);
     const noAnswerHere = noAnswer !== undefined && !(noAnswer.last && tailStop);
     const row = rowHidden(item.id) ? null : renderRow(item, index);
     if (row !== null) out.push(row);
-    if (!stoppedHere && !fallback && !noAnswerHere) return;
-    if (noAnswerHere) {
-      out.push(
-        <MessageScrollerItem
-          key={`${item.id}:no-answer`}
-          messageId={`${item.id}:no-answer`}
-        >
-          <NoAnswerRow
-            explained={noAnswer?.explained}
-            onRetry={noAnswer?.last && !live ? onRetryUnanswered : undefined}
-            stopped={noAnswer?.stopped}
-          />
-        </MessageScrollerItem>,
-      );
-    }
-    if (stoppedHere && !noAnswer?.stopped) {
-      out.push(
-        <MessageScrollerItem
-          key={`${item.id}:stopped`}
-          messageId={`${item.id}:stopped`}
-        >
-          <div className="chat-stopped-mark" data-testid="turn-stopped">
-            {"◼ 已停止"}
-          </div>
-        </MessageScrollerItem>,
-      );
-    }
-    if (fallback) {
-      out.push(
-        <MessageScrollerItem
-          key={`${item.id}:fallback`}
-          messageId={`${item.id}:fallback`}
-        >
-          <div className="chat-fallback-note" data-testid="turn-fallback">
-            {fallback}
-          </div>
-        </MessageScrollerItem>,
-      );
-    }
+    if (!stoppedHere && !fallback && !noAnswerHere && !orphanWork) return;
+    // 无正文回合的停止/无回答/备用说明/过程统一收敛在标准 AI 气泡内部，绝不裸悬在背景上。
+    out.push(
+      <MessageScrollerItem
+        key={`${item.id}:turn-tail`}
+        messageId={`${item.id}:turn-tail`}
+      >
+        <AssistantNoAnswerBubble
+          agentId={agentId}
+          explained={noAnswer?.explained}
+          fallbackNote={fallback}
+          onRetry={
+            noAnswerHere && noAnswer?.last && !live
+              ? onRetryUnanswered
+              : undefined
+          }
+          showThinking={showThinking}
+          showToolActivity={showToolActivity}
+          stopped={noAnswerHere ? noAnswer?.stopped : stoppedHere}
+          stoppedOnly={!noAnswerHere}
+          work={orphanWork}
+        />
+      </MessageScrollerItem>,
+    );
   }
 
   function renderMountedRows(): ReactNode[] {
@@ -4479,60 +4620,21 @@ function ChatTranscriptImpl({
     return out;
   }
 
-  /** 一条消息对应的那几行（它自己 + 跟着它的「已停止」/备用说明）。旧路径和虚拟化共用。 */
+  /** 一条消息对应的那几行（它自己 + 无正文回合的统一 AI 收尾气泡）。旧路径和虚拟化共用。 */
   function rowsFor(item: TranscriptItem, index: number): ReactNode[] {
     const out: ReactNode[] = [];
     appendRowsFor(item, index, out);
     return out;
   }
 
-  /** 2A 单回合唯一「思考与执行过程」槽位：Live 与 History 原地同构，永不迁移、永不压扁销毁。 */
-  function workRowFor(id: string) {
-    const work = compact.work.get(id);
-    if (!work || work.quiet) return null;
-    if (showToolActivity && !work.reasoning) return null;
-    // 在首段可见正文尚未流式到达前，LiveStatusBubble 已原地承接当前动作播报，避免过程行与状态气泡双倍重复。
-    if (
-      work.live &&
-      !hasVisibleLiveAssistantText &&
-      !showToolActivity &&
-      !work.reasoning?.trim()
-    ) {
-      return null;
-    }
-    return (
-      <WorkRow
-        calls={showToolActivity ? [] : work.calls}
-        agentId={agentId}
-        live={work.live}
-        statusLabel={work.live ? workStatusLabel : undefined}
-        notes={work.notes}
-        reasoning={work.reasoning}
-        since={work.live ? liveSince : undefined}
-        turnKey={work.key}
-        unanswered={!work.live && !work.stopped && !work.answered}
-      />
-    );
-  }
-
   function renderRow(item: TranscriptItem, index: number) {
-    return item.kind === "reasoning" ? (
-      <MessageScrollerItem
-        data-live-work={compact.work.get(item.id)?.live ? "true" : undefined}
-        data-row="activity"
-        key={item.id}
-        messageId={item.id}
-      >
-        {workRowFor(item.id)}
-      </MessageScrollerItem>
-    ) : item.kind === "browser" ? (
-      <MessageScrollerItem
-        data-live-work={compact.work.get(item.id)?.live ? "true" : undefined}
-        data-row="activity"
-        key={item.id}
-        messageId={item.id}
-      >
-        {compact.browserCards.has(item.id) || showToolActivity ? (
+    return item.kind === "reasoning" ? null : item.kind === "browser" ? (
+      compact.browserCards.has(item.id) || showToolActivity ? (
+        <MessageScrollerItem
+          data-row="activity"
+          key={item.id}
+          messageId={item.id}
+        >
           <Arriving delay={delays.delayFor(item.id, index, items.length)}>
             <BrowserActivity
               active={
@@ -4545,12 +4647,10 @@ function ChatTranscriptImpl({
               recent={index >= items.length - 8}
             />
           </Arriving>
-        ) : null}
-        {workRowFor(item.id)}
-      </MessageScrollerItem>
+        </MessageScrollerItem>
+      ) : null
     ) : item.kind === "tool" ? (
       <MessageScrollerItem
-        data-live-work={compact.work.get(item.id)?.live ? "true" : undefined}
         data-row="activity"
         key={item.id}
         messageId={item.id}
@@ -4568,7 +4668,7 @@ function ChatTranscriptImpl({
           name={item.toolCall.function.name}
           toolCallId={item.toolCall.id}
         />
-        {/* 确认卡片（DESIGN.md §58）：画在这个工具调用下面；设备改文件时带 diff（§62）。仅当前运行中或确认表里确有记录时挂载，避免已完成回合的 2A 锚点行触发多余确认接口轮询。 */}
+        {/* 确认卡片（DESIGN.md §58）：画在这个工具调用下面；设备改文件时带 diff（§62）。仅当前运行中或确认表里确有记录时挂载。 */}
         {compact.liveTools.has(item.id) || confirmed.has(item.toolCall.id) ? (
           <ToolCallConfirmCards
             answered={item.result !== undefined}
@@ -4576,7 +4676,6 @@ function ChatTranscriptImpl({
             toolCallId={item.toolCall.id}
           />
         ) : null}
-        {workRowFor(item.id)}
       </MessageScrollerItem>
     ) : item.kind === "activity" ? (
       <MessageScrollerItem key={item.id} messageId={item.id}>
@@ -4597,6 +4696,7 @@ function ChatTranscriptImpl({
         scrollAnchor={anchorRows.has(item.id)}
       >
         <TranscriptMessage
+          agentId={agentId}
           animate={delays.animateFor(item.id)}
           attachments={
             index > 0 &&
@@ -4624,11 +4724,20 @@ function ChatTranscriptImpl({
             isPersonSentMessage(item.role, item.text) &&
             isEditableUserText(item.text)
           }
+          fallbackNote={compact.fallbackInBubble.get(item.id)}
           interactionBlocks={item.interactionBlocks}
           memories={compact.memories.get(item.id)}
           messageId={item.id}
           onJumpToMessage={handleJumpToMessage}
           onTriageOverride={onTriageOverride}
+          processSince={
+            compact.turnProcess.get(item.id)?.live ? liveSince : undefined
+          }
+          processStatusLabel={
+            compact.turnProcess.get(item.id)?.live
+              ? workStatusLabel
+              : undefined
+          }
           replyToId={(() => {
             const explicitId = compact.replyTo.get(item.id)?.id;
             if (explicitId) return explicitId;
@@ -4645,12 +4754,14 @@ function ChatTranscriptImpl({
           role={item.role}
           showActions={compact.endsResponse.has(item.id)}
           showTimestamp={compact.footerAnchors.has(item.id)}
+          showToolActivity={showToolActivity}
+          stoppedMark={compact.stoppedInBubble.has(item.id)}
           text={item.text}
           tone={compact.tone.get(item.id)}
           triage={
             item.role === "user" ? triageByMessageId?.get(item.id) : undefined
           }
-          turnWork={compact.turnWork.get(item.id)}
+          turnProcess={compact.turnProcess.get(item.id)}
         />
       </MessageScrollerItem>
     ) : item.kind === "attachments" ? (
@@ -4869,10 +4980,9 @@ export function lastAnswerId(
  *    后面又调了工具的那段马上收；这一轮结束了（有结果 / 出错 / 停止 / 中断）剩下的过程话也收。
  *    还在跑、后面还没调工具的最后一段照旧露在外面（它可能就是正在写的结果）。
  */
-export type TurnWorkSummary = {
-  calls: readonly WorkCall[];
-  key: string;
-  reasoning?: string;
+export type TurnProcessEntry = WorkEntry & {
+  /** 当前回合是否正等待用户人工审批/确认（静态琥珀点，不旋转不计时）。 */
+  awaitingApproval?: boolean;
 };
 
 /** 一轮的干活卡（§75.1 / §90 / §93）。 */
@@ -5004,8 +5114,22 @@ export function compactTurns(
   /** 每回合终段操作栏复制时使用的完整正文（合并该回合可见回答段）。 */
   turnCopyText: Map<string, string>;
   turnImageUrls: Map<string, ReadonlySet<string>>;
-  /** §168：已结束且有回答的回合过程摘要，挂到回复末段操作栏的「思考 / 过程」按钮。 */
-  turnWork: Map<string, TurnWorkSummary>;
+  /** 内嵌于每回合首条可见助手气泡顶部的思考/工具过程（气泡外零悬空思考条）。 */
+  turnProcess: Map<string, TurnProcessEntry>;
+  /** 有可见正文的停止轮：内嵌于末条可见助手气泡底部的「◼ 已停止」。 */
+  stoppedInBubble: Set<string>;
+  /** 有可见正文的备用模型轮：内嵌于末条可见助手气泡底部的备用说明。 */
+  fallbackInBubble: Map<string, string>;
+  /** 无可见正文的历史回合过程：紧跟本轮末条可见行，用统一 AI 气泡内嵌呈现。 */
+  orphanWorkAfter: Map<string, WorkEntry>;
+  /** 正在运行中且尚无可见正文的尾轮过程，交由尾部统一 AI 气泡原地承载。 */
+  livePendingWork: WorkEntry | undefined;
+  /** 正在运行中的当前尾轮过程（无论是否已有正文），用于状态同步与滚动 settleKey。 */
+  liveActiveWork: WorkEntry | undefined;
+  /** 已结束且无可见正文的尾轮过程（如报错或等待人工确认），供尾部 AI 气泡内嵌回看。 */
+  tailPendingWork: WorkEntry | undefined;
+  /** 最后一轮是否已产生可见助手正文。 */
+  hasTailAssistantText: boolean;
 } {
   const tone = new Map<string, "lead" | "step" | "final">();
   const hidden = new Set<string>();
@@ -5024,7 +5148,14 @@ export function compactTurns(
   const footerAnchors = new Set<string>();
   const turnCopyText = new Map<string, string>();
   const turnImageUrls = new Map<string, ReadonlySet<string>>();
-  const turnWork = new Map<string, TurnWorkSummary>();
+  const turnProcess = new Map<string, TurnProcessEntry>();
+  const stoppedInBubble = new Set<string>();
+  const fallbackInBubble = new Map<string, string>();
+  const orphanWorkAfter = new Map<string, WorkEntry>();
+  let livePendingWork: WorkEntry | undefined;
+  let liveActiveWork: WorkEntry | undefined;
+  let tailPendingWork: WorkEntry | undefined;
+  let hasTailAssistantText = false;
   let liveKey: string | null = null;
   const formatQuoteText = (raw: string): string => {
     const clean = (splitChatOrigin(raw)?.text ?? raw)
@@ -5178,17 +5309,16 @@ export function compactTurns(
     if (browserCard) browserCards.add(browserCard.id);
     if (live) liveKey = turn.users[turn.users.length - 1]?.id ?? null;
     let workAnchor: string | null = null;
-    // 单回合唯一「思考与执行过程」槽位：已完成回合默认收起为 30px 摘要行，与页脚「过程」按钮双向联动。
+    // 聚合整回合思考与工具步骤：所有独立 reasoning 行全部收编进 hidden，统一由 AI 气泡内部承载，绝不悬空于气泡外。
     {
       const calls: WorkCall[] = [];
       const reasoningParts: string[] = [];
       let anchor: string | null = null;
       for (const item of turn.rest) {
         if (item.kind === "reasoning") {
+          hidden.add(item.id);
           if (anchor === null) {
             anchor = item.id;
-          } else {
-            hidden.add(item.id);
           }
           if (item.text.trim()) reasoningParts.push(item.text.trim());
           continue;
@@ -5219,7 +5349,7 @@ export function compactTurns(
         }
       }
       for (const item of browsers.slice(0, -1)) {
-        if (item.id !== anchor) hidden.add(item.id);
+        hidden.add(item.id);
       }
       const reasoning = reasoningParts.join("\n\n");
       const hasWork = calls.some((call) => isWorkCall(call.name));
@@ -5360,18 +5490,26 @@ export function compactTurns(
             (item.kind === "browser" && browserItemDrawsCard(item))),
       );
     const entry = workAnchor === null ? undefined : work.get(workAnchor);
+    const isLastTurn = index === turns.length - 1;
+    if (isLastTurn) {
+      hasTailAssistantText = visibleBotTexts.length > 0;
+    }
     if (entry) {
       entry.answered = answered;
-      if (!live && answered && visibleAnswerTexts.length > 0) {
-        // 已完成回合保留顶部默认收起的 30px TurnTimeline 摘要行，并向页脚透传 turnKey 实现双向受控展开/折叠。
-        const answerEndItem = visibleBotTexts[visibleBotTexts.length - 1];
-        if (answerEndItem) {
-          turnWork.set(answerEndItem.id, {
-            key: entry.key,
-            calls: entry.calls,
-            ...(entry.reasoning ? { reasoning: entry.reasoning } : {}),
-          });
-        }
+      if (live) {
+        liveActiveWork = entry;
+      }
+      const firstBotItem = visibleBotTexts[0];
+      if (firstBotItem) {
+        // 本回合有可见助手正文：直接内嵌于首个 AI 气泡顶部，气泡外零悬空思考条。
+        turnProcess.set(firstBotItem.id, {
+          ...entry,
+          ...(turnAwaitingPerson && !live ? { awaitingApproval: true } : {}),
+        });
+      } else if (live) {
+        livePendingWork = entry;
+      } else if (isLastTurn) {
+        tailPendingWork = entry;
       }
     }
     let last: string | undefined;
@@ -5391,12 +5529,28 @@ export function compactTurns(
         }
       }
     }
+    const lastBotItem = visibleBotTexts[visibleBotTexts.length - 1];
+    if (
+      entry &&
+      visibleBotTexts.length === 0 &&
+      !live &&
+      !turnAwaitingPerson &&
+      last
+    ) {
+      orphanWorkAfter.set(last, entry);
+    }
     const nextTurn = index + 1 < turns.length ? turns[index + 1] : undefined;
     const hasFailedCall = entry?.calls.some((call) => call.failed) ?? false;
     // 旧轮被用户中途插话承接（且无工具失败）：不误挂「这一轮没有回答」。
     const interjectedByNext =
       Boolean(nextTurn?.users.some(isPersonText)) && !hasFailedCall;
-    if (isStopped && last) stoppedAfter.add(last);
+    if (isStopped) {
+      if (lastBotItem) {
+        stoppedInBubble.add(lastBotItem.id);
+      } else if (last) {
+        stoppedAfter.add(last);
+      }
+    }
     /*
      * CB-150：停止不是错误，但也不是回答。真正空着的停止轮（一个事件都没来得及产生，
      * 或只有服务器补写的解释）不能只留下「◼ 已停止」；在没有可见回答时挂同一条平静的
@@ -5411,9 +5565,9 @@ export function compactTurns(
       (turn.rest.length > 0 || isStopped) &&
       (!isStopped || !hasProcessRows) &&
       last
-    )
+    ) {
       noAnswerAfter.set(last, {
-        last: index === turns.length - 1,
+        last: isLastTurn,
         ...(isStopped ? { stopped: true } : {}),
         ...(turn.rest.some(
           (item) => item.kind === "text" && isStoppedEmptyReplyId(item.id),
@@ -5421,11 +5575,16 @@ export function compactTurns(
           ? { explained: true }
           : {}),
       });
-    if (!live && last && fallbacks?.size) {
+    }
+    if (!live && fallbacks?.size) {
       for (const user of turn.users) {
         const notice = fallbacks.get(turnOf(user));
         if (notice) {
-          fallbackAfter.set(last, notice);
+          if (lastBotItem) {
+            fallbackInBubble.set(lastBotItem.id, notice);
+          } else if (last) {
+            fallbackAfter.set(last, notice);
+          }
           break;
         }
       }
@@ -5503,6 +5662,13 @@ export function compactTurns(
     footerAnchors,
     turnCopyText,
     turnImageUrls,
-    turnWork,
+    turnProcess,
+    stoppedInBubble,
+    fallbackInBubble,
+    orphanWorkAfter,
+    livePendingWork,
+    liveActiveWork,
+    tailPendingWork,
+    hasTailAssistantText,
   };
 }

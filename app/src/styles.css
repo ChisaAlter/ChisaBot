@@ -1517,17 +1517,6 @@ html[data-auth-loop-open] #chisabot-startup-loading { display: none; }
   font-weight: 600;
   color: var(--ink-2);
 }
-.chat-thinking {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  align-self: flex-start;
-  padding: 9px 14px 9px 12px;
-  border-radius: var(--r-bubble, 16px);
-  color: var(--glass-ink-2);
-  font-size: 13px;
-  animation: p3-rise 0.24s cubic-bezier(0.23, 1, 0.32, 1) both;
-}
 .chat-thinking-dots {
   display: inline-flex;
   gap: 4px;
@@ -1557,12 +1546,19 @@ html[data-auth-loop-open] #chisabot-startup-loading { display: none; }
   gap: 12px;
   width: 100%;
   padding: 12px 14px;
-  border-radius: 16px;
+  border-radius: 18px;
   background: var(--sem-danger-soft);
   border: 1px solid color-mix(in srgb, var(--sem-danger) 35%, transparent);
   box-shadow: none;
   color: var(--ink-1);
   animation: p3-rise 0.26s cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+.chat-error-card.is-embedded {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  animation: none;
 }
 .chat-error-icon {
   display: grid;
@@ -1669,14 +1665,21 @@ html[data-auth-loop-open] #chisabot-startup-loading { display: none; }
   gap: 6px;
   min-height: 26px;
   margin-top: 4px;
-}
-.chat-msg-footer[data-align="end"] {
-  justify-content: flex-end;
-  margin-right: -4px;
+  flex-wrap: wrap;
 }
 .chat-msg-footer[data-align="start"] {
+  flex-direction: row;
   justify-content: flex-start;
+}
+.chat-msg-footer[data-align="start"]:not([data-has-time="true"]) {
   margin-left: -6px;
+}
+.chat-msg-footer[data-align="end"] {
+  flex-direction: row-reverse;
+  justify-content: flex-start;
+}
+.chat-msg-footer[data-align="end"]:not([data-has-time="true"]) {
+  margin-right: -4px;
 }
 .chat-msg-time {
   font-size: 11.5px;
@@ -1692,6 +1695,11 @@ html[data-auth-loop-open] #chisabot-startup-loading { display: none; }
   min-height: 26px;
   height: 26px;
   gap: 2px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
   margin-top: 4px;
   opacity: 0;
   pointer-events: none;
@@ -1706,9 +1714,7 @@ html[data-auth-loop-open] #chisabot-startup-loading { display: none; }
 /* 隔离单条消息行的布局与样式失效传播，不启用 content-visibility 以保持滚动锚点精确。 */
 [data-slot="message-scroller-item"] { contain: layout style; }
 [data-slot="message-scroller-item"]:hover .chat-msg-actions,
-[data-slot="message-scroller-item"]:focus-within .chat-msg-actions,
 [data-slot="message"]:hover .chat-msg-actions,
-[data-slot="message"]:focus-within .chat-msg-actions,
 .chat-msg-actions:focus-within,
 .chat-msg-actions[data-pinned="true"],
 .chat-msg-footer[data-pinned="true"] .chat-msg-actions { opacity: 1; pointer-events: auto; }
@@ -2205,7 +2211,7 @@ html [data-streamdown="code-block"] {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .chat-thinking, .chat-error-card, .glass-toast, .page-skeleton { animation: none; }
+  .chat-error-card, .glass-toast, .page-skeleton { animation: none; }
   .chat-thinking-dots i, .page-skeleton .sky-skel-glass, .route-skel .sky-skel-glass { animation: none; }
 }
 
@@ -5155,79 +5161,6 @@ a.live-panel-src:hover { color: var(--ink-1); text-decoration: underline; text-u
   cursor: default;
 }
 
-/* 输入框正上方运行期单行实时状态横条 */
-.browser-status-slot {
-  width: 100%;
-  margin-bottom: 8px;
-}
-
-.browser-status-bar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  min-height: 36px;
-  padding: 6px 12px;
-  border-radius: var(--r-12);
-  font-size: 13px;
-  line-height: 1.35;
-  color: var(--ink-1);
-}
-
-.browser-status-icon {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  color: var(--accent-ink);
-}
-
-.browser-status-prefix {
-  flex: none;
-  font-weight: 600;
-  color: var(--ink-1);
-}
-
-.browser-status-sep {
-  flex: none;
-  color: var(--ink-4);
-}
-
-.browser-status-text {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--ink-2);
-}
-
-.browser-status-action {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 3px 9px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-pill);
-  background: transparent;
-  color: var(--accent-ink);
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 18px;
-  cursor: pointer;
-  transition: background-color var(--dur-1) var(--ease-out), border-color var(--dur-1) var(--ease-out);
-}
-
-.browser-status-action:hover {
-  background: var(--accent-soft);
-  border-color: var(--accent-ring);
-}
-
-.browser-status-action:focus-visible {
-  outline: 2px solid var(--focus-line);
-  outline-offset: 2px;
-}
-
 /* 设备页 Chrome / Edge 扩展卡片与配对码面板 */
 .ext-pair-box {
   display: flex;
@@ -5280,30 +5213,31 @@ a.live-panel-src:hover { color: var(--ink-1); text-decoration: underline; text-u
   overflow-anchor: none;
 }
 
-/* §94.6：最下面那一格（留白、「思考中」、排队的消息）不当滚动锚点，见 chat-transcript.tsx chat-tail。 */
-.chat-tail > *,
-.chat-status-slot > * {
+/* §94.6：最下面那一格（留白、流式尾气泡、排队的消息）不当滚动锚点，见 chat-transcript.tsx chat-tail。 */
+.chat-tail > * {
   overflow-anchor: none;
 }
 
-/* §94.7：状态行固定槽——使用单格 grid 同格叠放，消除退场替身与新胶囊并存瞬间的双倍高度跳变。 */
-.chat-status-slot {
-  display: grid;
-  align-items: start;
-  min-height: 38px;
-}
-
-.chat-status-slot > * {
-  grid-area: 1 / 1;
-}
-
 .chat-stopped-mark {
-  content: "已停止"; display: flex; align-items: center; gap: 6px; width: fit-content; margin: 6px 0 0 4px; padding: 2px 10px 2px 8px;
-  border: 1px solid var(--line); border-radius: 999px; background: var(--glass-1); font-size: 12px; line-height: 20px; color: var(--ink-3);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  width: fit-content;
+  padding: 2px 9px;
+  border: 1px solid var(--inset-border, var(--line));
+  border-radius: 999px;
+  background: var(--inset-bg, var(--inset-soft));
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--ink-3);
 }
 
 /* §61 / §68 频道聊天：这一轮改用了备用模型，末尾一行淡色小字。 */
-.chat-fallback-note { margin: 4px 0 0 4px; font-size: 12px; line-height: 18px; color: var(--ink-3); }
+.chat-fallback-note {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink-3);
+}
 
 /* 频道聊天：过程话一行淡色小字（chat-transcript.tsx TranscriptMessage tone="step"） */
 .chat-step-line { padding: 0 4px; font-size: 13px; line-height: 1.6; color: var(--ink-3); }
@@ -6449,8 +6383,8 @@ html[data-desktop="darwin"] .rp-lightbox-bar {
   .glass-topbar-start { width: 40px; min-width: 0; }
 }
 
-/* 「有新版本」提示放在顶栏下面，不再盖住主导航。 */
-.update-banner { top: 64px; }
+/* 「有新版本」提示放在顶栏下面，随 --topbar-h 自适应，不再盖住顶栏或灵动岛。 */
+.update-banner { top: calc(var(--topbar-h, 48px) + var(--safe-t, 0px) + 8px); }
 
 /* ==========================================================================================
  * §36 小窗模式 + 窄窗口整理 + 面板库收进右栏（2026-10-13，DESIGN.md §36）。
@@ -6475,16 +6409,9 @@ html[data-desktop="darwin"] .rp-lightbox-bar {
   .rail-lib[data-state="closed"] { animation-name: rail-lib-fade-out; }
 }
 
-/* §36.2 窄的 PC 窗口（< 768px，小窗模式就是 420px）：
- * 标题按钮收窄到 36px（4 个 = 144px），右边不再留等宽占位。
- * 浏览器 / 手机里没有 data-desktop，这些规则不生效。 */
+/* §36.2 窄的 PC 窗口（< 768px，小窗模式 420px）：无顶栏页面（登录/离线等）按钮收窄，下拉菜单限宽不出窗。 */
 @media (max-width: 767px) {
   html[data-desktop] .win-ctrl { width: 32px; height: 30px; }
-  html[data-desktop] .glass-topbar { grid-template-columns: 40px minmax(0, 1fr); padding-right: calc(36px * 4 + 8px); }
-  html[data-desktop] .glass-topbar[data-winctrls="3"] { padding-right: calc(36px * 3 + 8px); }
-  html[data-desktop="darwin"] .glass-topbar { padding-right: 16px; }
-  html[data-desktop="darwin"] .glass-topbar[data-winctrls="1"] { padding-right: calc(36px + 8px); }
-  html[data-desktop] .glass-topbar-end { display: none; }
   /* 菜单一律留在窗口里（机器人行菜单在抽屉里改为向下弹出，见 app-sidebar）。 */
   .bot-menu-pop[data-slot="dropdown-menu-content"] { max-width: calc(100vw - 16px); }
 }
@@ -6780,9 +6707,10 @@ html[data-phone] .glass-body {
 }
 html[data-phone] .glass-topbar { grid-template-columns: 44px minmax(0, 1fr) 44px; }
 html[data-phone] .glass-topbar-start { width: 44px; }
-/* 手机上没有键盘快捷键。 */
+/* 手机上没有键盘快捷键；顶栏高度统一为 44px（含横屏手机与 Portal 抽屉）。 */
+html[data-phone] { --topbar-h: 44px; }
 html[data-phone] .side-search-kbd { display: none; }
-html[data-phone] .update-banner { top: calc(64px + var(--safe-t)); }
+html[data-phone] .update-banner { top: calc(var(--topbar-h, 44px) + var(--safe-t, 0px) + 8px); }
 
 /* 面板抽屉：让开状态栏、底部横条和横屏刘海（左栏抽屉见「手机尺寸左栏抽屉」一节）。 */
 html[data-phone] .glass-drawer[data-slot="sheet-content"] {
@@ -8161,49 +8089,22 @@ html.dark .chat-doc-card {
   color: var(--ink-1);
 }
 @media (prefers-reduced-motion: reduce) { .chat-doc-more, .chat-reply-quote { transition: none; } }
-/* §70 / §75 干活卡：沿用「思考中」胶囊，一行当前步骤 + 第几步 · 用时 + ⌄；画在这一轮第一个干活的工具那一行里。
-   结束时同一个按钮换成「✓ 搜索 2 次 · 12 秒 ⌄」：同样的内边距和字号 → 同样高，结束那一刻不跳（§75.1）。 */
-.chat-work { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; width: 100%; max-width: 100%; }
-.chat-work:not(:first-child) { margin-top: 10px; }
-.chat-work-card { max-width: min(100%, 560px); border: 0; font: inherit; font-size: 13px; line-height: 20px; cursor: pointer; text-align: left; transition: background-color 0.24s ease, box-shadow 0.24s ease, color 0.24s ease; }
-.chat-work-card:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent-blue) 55%, transparent); outline-offset: 2px; }
-.chat-work-step { position: relative; display: inline-flex; flex-shrink: 0; min-width: 0; overflow: hidden; }
-.chat-work-step-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.chat-work-preview { min-width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-4); font-size: 12px; }
-.chat-work-meta { flex-shrink: 0; color: var(--ink-4); font-size: 12px; font-variant-numeric: tabular-nums; }
-.chat-work-meta:empty { display: none; }
-.chat-work-chevron { flex-shrink: 0; color: var(--ink-4); margin-left: -4px; transition: transform 0.18s ease; }
-.chat-work-chevron[data-open] { transform: rotate(180deg); }
-/* 2A 结束后：平滑收成一行轻量可点开摘要（Live 与 History 同构，永不撤回消失） */
-.chat-work-card.chat-work-done {
-  --surface-bg: transparent;
-  --surface-blur: none;
-  --surface-border: transparent;
-  --surface-highlight: none;
-  --surface-shadow: none;
-  box-sizing: border-box;
-  min-height: 40px;
-  padding: 9px 14px 9px 12px;
-  border-radius: 10px;
-  background: transparent;
-  border: 0;
-  box-shadow: none;
-  backdrop-filter: none;
-  color: var(--ink-3);
-  animation: none;
-  font-variant-numeric: tabular-nums;
+/* 气泡内嵌过程区容器（TurnTimeline 样式由 turn-timeline.css 统一维护） */
+.chat-work {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
 }
-.chat-work-card.chat-work-done:hover { background: var(--glass-1); color: var(--ink-2); }
-.chat-work-check { display: inline-flex; align-items: center; justify-content: center; width: 20px; color: color-mix(in srgb, var(--accent-blue) 70%, var(--ink-3)); }
-@media (max-width: 560px) { .chat-work-card.chat-work-done .chat-work-meta { display: none; } }
-.chat-work-steps { margin: 6px 0 0 6px; padding: 10px 14px; border-left: 2px solid var(--line-strong); border-radius: 12px; display: flex; flex-direction: column; gap: 8px; font-size: 12.5px; line-height: 1.55; color: var(--ink-3); width: 100%; max-width: 100%; animation: p3-rise 0.2s cubic-bezier(0.23, 1, 0.32, 1) both; }
-.chat-work-reasoning { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink-2); font-size: 12.5px; line-height: 1.65; }
-.chat-work-steps-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 3px; }
-.chat-work-reasoning + .chat-work-steps-list { padding-top: 8px; border-top: 1px solid var(--line); }
-.chat-work-steps li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.chat-work-steps li.is-current { color: var(--ink-2); }
-.chat-work-steps li.chat-work-note { white-space: normal; overflow: visible; text-overflow: clip; color: var(--ink-3); opacity: 0.85; font-size: 12px; line-height: 1.55; margin: 1px 0; }
-@media (prefers-reduced-motion: reduce) { .chat-work-chevron, .chat-work-card { transition: none; } .chat-work-steps { animation: none; } }
+.chat-work-reasoning {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  line-height: 1.65;
+}
 
 /* 活动记录：窄屏一条记录一张小卡（时间 · 操作 / 对象 / 机器人 · 谁发起 / 结果），不再横向截掉列（CB-057，DESIGN.md §71.6）。
    用换行的 flex 而不是网格：网格的 auto 列会被很长的机器人 id 撑宽，把「操作」挤成一字一行。 */
@@ -10597,16 +10498,6 @@ html[data-desktop] .glass-mini-peek::before {
   html[data-desktop] .glass-topbar[data-winctrls="4"] { padding-right: calc(38px * 4 + 12px); }
 }
 
-/* 在想 / 在干活那一行：机器人的形象头像代替三个点（DESIGN.md §81）。 */
-.chat-thinking-ava {
-  display: inline-flex;
-  flex: none;
-  width: 18px;
-  height: 18px;
-  align-items: center;
-  justify-content: center;
-}
-
 /* 头像表还没回来时的中性占位。 */
 .bot-ava-placeholder { background: color-mix(in srgb, currentColor 12%, transparent); }
 
@@ -11058,7 +10949,7 @@ html .a-monolith .dyn-shell[data-expanded="true"],
 .a-monolith[data-mobile="true"] .working-crew-name {
   flex: 0 1 auto;
   min-width: 0;
-  max-width: 96px;
+  max-width: none;
   overflow: hidden;
   text-overflow: ellipsis;
   line-height: 1.35;
@@ -11073,6 +10964,12 @@ html .a-monolith .dyn-shell[data-expanded="true"],
   white-space: nowrap;
   line-height: 1.35;
   text-box: normal;
+}
+@media (max-width: 440px) {
+  .a-monolith[data-mobile="true"] .dyn-activity,
+  .a-monolith[data-mobile="true"] .working-crew-mood {
+    max-width: 72px;
+  }
 }
 .a-monolith[data-mobile="true"] .dyn-expanded-view {
   max-width: calc(100vw - 24px);
@@ -11855,12 +11752,12 @@ html[data-desktop="darwin"] body .glass-shell .a-monolith.side-collapsed .a-top-
 html[data-desktop="darwin"] .a-monolith.side-collapsed .a-top-brand-slot .brand-mark-btn {
   display: none;
 }
-/* P0-2：抽屉打开时顶栏窗口按钮与竖屏 ⋯ 收纳入口一并隐藏让位给顶层 desk-strip，零重叠串影与零跳动 */
+/* P0-2：抽屉打开时顶栏窗口按钮隐藏让位给顶层同构 desk-strip，ΔX=0 / ΔY=0 零重叠与零跳动 */
 html[data-desktop]
   body[data-has-sheet]
   .a-monolith
   .a-topbar
-  :is(.win-ctrls, .portrait-more-wrap) {
+  .win-ctrls {
   visibility: hidden;
   pointer-events: none;
 }
@@ -11981,109 +11878,6 @@ html.dark .a-monolith .brand-mark-accent {
   box-shadow: 0 0 0 1.5px var(--stage-scrim-bg, var(--stage-bg));
 }
 
-/* 竖屏方案 B：右侧 ⋯ 玻璃收纳弹层（204px / r:14px / pad:5px / z:80） */
-.portrait-more-wrap {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-}
-@keyframes portraitMorePopIn {
-  from {
-    opacity: 0;
-    transform: translateY(-4px) scale(0.96);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
-html .a-monolith .portrait-more-popover,
-.portrait-more-popover {
-  --surface-bg: var(--glass-bg-popover);
-  --surface-blur: var(--filter-card);
-  --surface-border: var(--glass-border-strong);
-  --surface-highlight: 0 0 0 0 transparent;
-  --surface-shadow: var(--glass-shadow-lg);
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  width: 204px;
-  padding: 5px;
-  border-radius: 14px;
-  color: var(--ink-1);
-  text-shadow: none;
-  z-index: 80;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  transform-origin: top right;
-  animation: portraitMorePopIn 160ms var(--ease-out);
-  -webkit-app-region: no-drag;
-  app-region: no-drag;
-}
-.portrait-more-item {
-  width: 100%;
-  height: 34px;
-  padding: 0 10px;
-  border: 0;
-  border-radius: 9px;
-  background: transparent;
-  color: var(--ink-1);
-  font-family: inherit;
-  font-size: 12.5px;
-  font-weight: 500;
-  line-height: 1;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  cursor: pointer;
-  text-align: left;
-  transition: background 120ms var(--ease-out), color 120ms var(--ease-out);
-  -webkit-app-region: no-drag;
-  app-region: no-drag;
-}
-.portrait-more-item:hover {
-  background: var(--hover-wash);
-}
-.portrait-more-item:active {
-  transform: scale(0.98);
-}
-.portrait-more-item:focus-visible {
-  outline: none;
-  box-shadow: inset 0 0 0 2px var(--focus);
-}
-.portrait-more-item-left {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  white-space: nowrap;
-}
-.portrait-more-kbd {
-  font-family: var(--font-code);
-  font-size: 10px;
-  line-height: 1;
-  color: var(--ink-4);
-  padding: 2px 5px;
-  border-radius: 5px;
-  background: var(--inset-bg);
-  border: 1px solid var(--line);
-  flex-shrink: 0;
-}
-.portrait-more-badge {
-  height: 16px;
-  min-width: 16px;
-  padding: 0 5px;
-  font-size: 10px;
-}
-.portrait-more-sep {
-  height: 1px;
-  border: 0;
-  background: var(--line);
-  margin: 3px 6px;
-}
-
 .ico-btn {
   width: 30px;
   height: 30px;
@@ -12190,7 +11984,7 @@ html[data-desktop] .a-monolith .a-topbar {
   app-region: drag;
   padding-right: 0;
 }
-html[data-desktop] .a-monolith .a-topbar :is(a, button, input, label, [role="button"], [role="menu"], [role="menuitem"], .win-ctrls, .ico-btn, .brand-mark-btn, .hk-circle, .portrait-more-wrap, .portrait-more-popover),
+html[data-desktop] .a-monolith .a-topbar :is(a, button, input, label, [role="button"], .win-ctrls, .ico-btn, .brand-mark-btn, .hk-circle),
 html[data-desktop] .a-monolith .island-mount,
 html[data-desktop] .a-monolith .dyn-shell,
 html[data-desktop] .a-monolith .dyn-shell :is(a, button, [role="button"]),
@@ -12864,7 +12658,7 @@ html .a-monolith .side-sec-label .side-sec-add:hover {
   padding: 0;
 }
 
-/* 方案 B 竖屏定案：去掉独立灰条与圆角割裂线，工作区从 y=0 通顶融入 + 44px 悬浮透明顶带 + 居中灵动岛（y=6–38）+ ⋯ 玻璃菜单 */
+/* 竖屏三段对称架构：工作区通顶融入 + 44px 轻羽化顶带（左应用控制 · 中灵动伙伴岛 · 右同构窗控） */
 html .glass-shell .a-monolith[data-mobile="true"] {
   --topbar-h: 44px;
   background: var(--stage-bg, var(--shell-stage-bg));
@@ -12881,10 +12675,23 @@ html[data-canvas="wallpaper"] .a-monolith[data-mobile="true"] .glass-main.a-stag
   height: var(--topbar-h, 44px);
   padding: 0;
   z-index: 35;
-  background: transparent;
+  background: linear-gradient(
+    180deg,
+    var(--stage-scrim-bg, var(--stage-bg)) 0%,
+    color-mix(in srgb, var(--stage-scrim-bg, var(--stage-bg)) 88%, transparent) 62%,
+    transparent 100%
+  );
   border-bottom: 0;
   display: flex;
   pointer-events: auto;
+}
+html[data-canvas="wallpaper"] .a-monolith[data-mobile="true"] .glass-topbar.a-topbar {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--surface-solid-elevated) 72%, transparent) 0%,
+    color-mix(in srgb, var(--surface-solid-elevated) 32%, transparent) 64%,
+    transparent 100%
+  );
 }
 html[data-phone] .a-monolith[data-mobile="true"] .glass-topbar.a-topbar {
   height: calc(var(--topbar-h, 44px) + var(--safe-t, 0px));
@@ -12893,7 +12700,6 @@ html[data-phone] .a-monolith[data-mobile="true"] .glass-topbar.a-topbar {
   padding-right: 0;
 }
 html[data-phone] body[data-page-scrolled] .a-monolith[data-mobile="true"] .glass-topbar.a-topbar {
-  background: transparent;
   backdrop-filter: none;
   border-bottom: 0;
 }
@@ -12904,7 +12710,7 @@ html[data-phone] .a-monolith[data-mobile="true"] .a-top-mobile-bar {
   padding-left: calc(10px + var(--safe-l, 0px));
   padding-right: calc(8px + var(--safe-r, 0px));
 }
-html[data-phone] :is(.portrait-menu-btn, .portrait-more-btn, .portrait-search-btn, .a-top-mobile-bar .topbar-rail-toggle)::after {
+html[data-phone] :is(.portrait-menu-btn, .portrait-search-btn, .a-top-mobile-bar .topbar-rail-toggle)::after {
   content: "";
   position: absolute;
   left: 50%;
@@ -12967,7 +12773,7 @@ html[data-desktop]
   border-right-width: 0;
   box-shadow: none;
 }
-/* 竖屏通顶工作区顶部安全留白（基于 44px 顶带）：对话列表 56px、欢迎空态 60px、设置/管理页 52px */
+/* 竖屏通顶工作区顶部安全留白（基于 44px 顶带）：对话列表 56px、欢迎空态 60px、设置/管理页 52px、安装提示胶囊让位 */
 .a-monolith[data-mobile="true"] .chat-scroll-pad {
   padding-top: calc(var(--topbar-h, 44px) + var(--safe-t, 0px) + 12px);
 }
@@ -12979,8 +12785,14 @@ html[data-desktop]
 .a-monolith[data-mobile="true"] .page {
   padding-top: calc(var(--topbar-h, 44px) + var(--safe-t, 0px) + 8px);
 }
+.a-monolith[data-mobile="true"] .glass-main > .install-hint {
+  margin-top: calc(var(--topbar-h, 44px) + var(--safe-t, 0px) + 6px);
+}
 
 @media (max-width: 767px) {
+  :root {
+    --topbar-h: 44px;
+  }
   html[data-desktop] .a-monolith .glass-topbar.a-topbar {
     display: flex;
     padding-right: 0;
@@ -12996,7 +12808,7 @@ html[data-desktop]
     height: 28px;
   }
   html[data-desktop] body[data-has-sheet] .desk-strip {
-    height: 44px;
+    height: var(--topbar-h, 44px);
     padding: 0 8px;
   }
   html[data-desktop] body[data-has-sheet] .desk-strip .win-ctrls {
@@ -13037,9 +12849,6 @@ html[data-desktop]
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .portrait-more-popover {
-    animation: none;
-  }
   .a-top-brand-slot,
   .a-monolith .glass-main.a-stage,
   .a-monolith .a-stage .stage-rail-toggle,

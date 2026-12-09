@@ -8,10 +8,6 @@ import {
   useState,
 } from "react";
 import {
-  type ActiveBrowserStatus,
-  deriveActiveBrowserStatus,
-} from "@/components/channels/browser-activity";
-import {
   ChatTranscript,
   type DirectDeliveryState,
 } from "@/components/channels/chat-transcript";
@@ -29,10 +25,6 @@ import { ComposerDock } from "@/components/channels/composer/dock";
 import { InteractionRuntimeProvider } from "@/components/chat/interaction-registry";
 import { ParallelTaskStrip } from "@/components/chat/parallel-task-strip";
 import { jumpToQuotedMessage } from "@/components/chat/reply-quote";
-import {
-  type BrowserOpenTabTarget,
-  BrowserStatusBar,
-} from "@/components/computer/browser-live-card";
 import { writeClipboard } from "@/components/ui/copy-button";
 import { toast } from "@/components/ui/toast";
 import { useExternalConnection } from "@/hooks";
@@ -104,8 +96,6 @@ export function ConversationView({
   fallbacks,
   lastSentAt,
   queueToServer,
-  browserStatus,
-  onOpenBrowserTab,
   parallelTasks,
   onStopParallelTask,
   triageByMessageId,
@@ -225,10 +215,6 @@ export function ConversationView({
   onSubmit: (draft: ComposerDraft) => void | Promise<void>;
   /** Stop the Bot mid-answer; forwarded to turn the send button into a stop button. */
   onStop?: () => void;
-  /** 可选外部浏览器实时状态（例如扩展侧栏注入）；未传时自动从当前运行轮消息派生。 */
-  browserStatus?: ActiveBrowserStatus | null;
-  /** 可选外部覆盖「打开标签页」行为（供输入框上方状态横条复用）。 */
-  onOpenBrowserTab?: (target: BrowserOpenTabTarget) => void | Promise<void>;
   /** 当前会话活跃的并行后台任务摘要（供输入框上方轻量 `ParallelTaskStrip` 展示）。 */
   parallelTasks?: readonly ParallelTaskSummary[];
   /** 点击并行任务条单任务「停止」按钮时回调。 */
@@ -621,7 +607,6 @@ export function ConversationView({
     onRetryTurn,
     onBeforeRetry,
     onWithdrawTurn,
-    onOpenBrowserTab,
     queueToServer,
     submit,
     apply,
@@ -634,7 +619,6 @@ export function ConversationView({
       onRetryTurn,
       onBeforeRetry,
       onWithdrawTurn,
-      onOpenBrowserTab,
       queueToServer,
       submit,
       apply,
@@ -702,10 +686,6 @@ export function ConversationView({
       ?.focus();
   }, []);
   const withdrawTurn = useCallback(() => latest.current.onWithdrawTurn?.(), []);
-  const openBrowserTab = useCallback(
-    (target: BrowserOpenTabTarget) => latest.current.onOpenBrowserTab?.(target),
-    [],
-  );
   const jumpToMessage = useCallback((messageId: string) => {
     if (!messageId) return;
     if (!jumpToQuotedMessage(messageId)) {
@@ -781,20 +761,6 @@ export function ConversationView({
     removeQueued,
     retryQueued,
   ]);
-  const derivedBrowserStatus = useMemo(
-    () =>
-      browserStatus !== undefined
-        ? browserStatus
-        : deriveActiveBrowserStatus(displayMessages, busy || threadLive),
-    [browserStatus, displayMessages, busy, threadLive],
-  );
-  const browserBarActive = Boolean(derivedBrowserStatus?.active);
-  const browserBarSource = derivedBrowserStatus?.source ?? "cloud";
-  const browserBarStep = derivedBrowserStatus?.stepLabel;
-  const browserBarUrl = derivedBrowserStatus?.tabUrl;
-  const browserBarTitle = derivedBrowserStatus?.tabTitle;
-  const browserBarTabId = derivedBrowserStatus?.tabId;
-
   const handleInteractionFollowup = useCallback(
     (event: InteractionFollowupEvent) => {
       const prompt = event.prompt.trim();
@@ -886,15 +852,6 @@ export function ConversationView({
       {/* 输入框悬浮在对话底边上：不占排版位，消息能滚到卡片上方（DESIGN.md §24 / §92，styles.css `.chat-composer-box`、`composer/dock.tsx`）。 */}
       <ComposerDock dockRef={composerBoxRef}>
         {notice}
-        <BrowserStatusBar
-          active={browserBarActive}
-          onOpenTab={onOpenBrowserTab ? openBrowserTab : undefined}
-          source={browserBarSource}
-          stepLabel={browserBarStep}
-          tabId={browserBarTabId}
-          tabTitle={browserBarTitle}
-          tabUrl={browserBarUrl}
-        />
         {parallelTasks && parallelTasks.length > 0 ? (
           <ParallelTaskStrip
             onJumpToMessage={jumpToMessage}

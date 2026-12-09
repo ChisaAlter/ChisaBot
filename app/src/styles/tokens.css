@@ -632,8 +632,8 @@
   --chat-user-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.72),
     0 2px 10px rgba(37, 99, 235, 0.06);
-  --r-user-bubble: 20px;
-  --r-user-bubble-tail: 6px;
+  --r-user-bubble: 18px;
+  --r-user-bubble-tail: 18px;
 
   /* shadcn 语义桥接 */
   --background: var(--glass-1);
@@ -975,8 +975,8 @@ html.dark {
   --chat-user-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.12),
     0 4px 14px rgba(0, 0, 0, 0.24);
-  --r-user-bubble: 20px;
-  --r-user-bubble-tail: 6px;
+  --r-user-bubble: 18px;
+  --r-user-bubble-tail: 18px;
 
   /* 显式压过第三方未分层 .dark（如 prompt-area/tailwind.css 的 0,1,0 默认值），特异度 (0,1,1) */
   --radius: 14px;
@@ -1039,8 +1039,8 @@ html[data-theme="sky"] {
   --chat-user-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.72),
     0 2px 10px rgba(37, 99, 235, 0.06);
-  --r-user-bubble: 20px;
-  --r-user-bubble-tail: 6px;
+  --r-user-bubble: 18px;
+  --r-user-bubble-tail: 18px;
 }
 html.dark[data-theme="sky"] {
   --accent: #74aeff;
@@ -1053,8 +1053,8 @@ html.dark[data-theme="sky"] {
   --chat-user-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.12),
     0 4px 14px rgba(0, 0, 0, 0.24);
-  --r-user-bubble: 20px;
-  --r-user-bubble-tail: 6px;
+  --r-user-bubble: 18px;
+  --r-user-bubble-tail: 18px;
 }
 
 /* 2. 极光（aurora）：极地冰川青绿与幻彩紫罗兰流光，流畅圆润弧度 */
@@ -1131,8 +1131,8 @@ html[data-theme="aurora"] {
   --chat-user-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.7),
     0 2px 8px rgba(13, 148, 136, 0.06);
-  --r-user-bubble: 20px;
-  --r-user-bubble-tail: 6px;
+  --r-user-bubble: 18px;
+  --r-user-bubble-tail: 18px;
   --chart-1: #5eead4;
   --chart-2: #2dd4bf;
   --chart-3: #0d9488;
@@ -1243,8 +1243,8 @@ html.dark[data-theme="aurora"] {
   --chat-user-bg-solid: #15363d;
   --chat-user-border: rgba(45, 212, 191, 0.16);
   --chat-user-shadow: 0 2px 6px rgba(0, 0, 0, 0.18);
-  --r-user-bubble: 20px;
-  --r-user-bubble-tail: 6px;
+  --r-user-bubble: 18px;
+  --r-user-bubble-tail: 18px;
   --chart-1: #99f6e4;
   --chart-2: #2dd4bf;
   --chart-3: #14b8a6;
@@ -1325,7 +1325,7 @@ html[data-theme="porcelain"] {
   --chat-user-border: rgba(29, 78, 216, 0.1);
   --chat-user-shadow: 0 1px 2px rgba(12, 22, 43, 0.04);
   --r-user-bubble: 18px;
-  --r-user-bubble-tail: 6px;
+  --r-user-bubble-tail: 18px;
   --chart-1: #93c5fd;
   --chart-2: #60a5fa;
   --chart-3: #2563eb;
@@ -1436,7 +1436,7 @@ html.dark[data-theme="porcelain"] {
   --chat-user-border: rgba(110, 168, 255, 0.16);
   --chat-user-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
   --r-user-bubble: 18px;
-  --r-user-bubble-tail: 6px;
+  --r-user-bubble-tail: 18px;
   --chart-1: #bfdbfe;
   --chart-2: #93c5fd;
   --chart-3: #60a5fa;
@@ -1521,8 +1521,8 @@ html[data-theme="deepseek"] {
   --chat-user-bg-solid: #e8f0fe;
   --chat-user-border: transparent;
   --chat-user-shadow: 0 1px 2px rgba(15, 17, 21, 0.03);
-  --r-user-bubble: 20px;
-  --r-user-bubble-tail: 6px;
+  --r-user-bubble: 18px;
+  --r-user-bubble-tail: 18px;
   --line: rgba(0, 0, 0, 0.08);
   --line-strong: rgba(0, 0, 0, 0.16);
   --stroke: rgba(0, 0, 0, 0.12);
@@ -1653,8 +1653,8 @@ html.dark[data-theme="deepseek"] {
   --chat-user-bg-solid: #2a3447;
   --chat-user-border: rgba(130, 165, 255, 0.14);
   --chat-user-shadow: 0 2px 6px rgba(0, 0, 0, 0.18);
-  --r-user-bubble: 20px;
-  --r-user-bubble-tail: 6px;
+  --r-user-bubble: 18px;
+  --r-user-bubble-tail: 18px;
   --line: rgba(255, 255, 255, 0.08);
   --line-strong: rgba(255, 255, 255, 0.16);
   --stroke: rgba(255, 255, 255, 0.12);
@@ -1782,7 +1782,7 @@ html[data-theme="claude"] {
     inset 0 1px 0 rgba(255, 252, 244, 0.72),
     0 2px 8px rgba(42, 32, 20, 0.04);
   --r-user-bubble: 18px;
-  --r-user-bubble-tail: 6px;
+  --r-user-bubble-tail: 18px;
   --line: rgba(68, 54, 38, 0.1);
   --line-strong: rgba(68, 54, 38, 0.18);
   --stroke: rgba(68, 54, 38, 0.12);
@@ -1899,7 +1899,7 @@ html.dark[data-theme="claude"] {
   --chat-user-border: rgba(235, 224, 206, 0.1);
   --chat-user-shadow: 0 2px 6px rgba(10, 8, 6, 0.2);
   --r-user-bubble: 18px;
-  --r-user-bubble-tail: 6px;
+  --r-user-bubble-tail: 18px;
   --line: rgba(235, 224, 206, 0.1);
   --line-strong: rgba(235, 224, 206, 0.18);
   --stroke: rgba(235, 224, 206, 0.12);
@@ -1982,8 +1982,8 @@ html[data-theme="cossui"] {
   --chat-user-bg-solid: #ebebef;
   --chat-user-border: transparent;
   --chat-user-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
-  --r-user-bubble: 16px;
-  --r-user-bubble-tail: 5px;
+  --r-user-bubble: 18px;
+  --r-user-bubble-tail: 18px;
   --line: rgba(9, 9, 11, 0.12);
   --line-strong: rgba(9, 9, 11, 0.2);
   --stroke: rgba(9, 9, 11, 0.13);
@@ -2100,8 +2100,8 @@ html.dark[data-theme="cossui"] {
   --chat-user-bg-solid: #27272a;
   --chat-user-border: rgba(255, 255, 255, 0.08);
   --chat-user-shadow: 0 2px 6px rgba(0, 0, 0, 0.22);
-  --r-user-bubble: 16px;
-  --r-user-bubble-tail: 5px;
+  --r-user-bubble: 18px;
+  --r-user-bubble-tail: 18px;
   --line: rgba(255, 255, 255, 0.12);
   --line-strong: rgba(255, 255, 255, 0.2);
   --stroke: rgba(255, 255, 255, 0.13);
