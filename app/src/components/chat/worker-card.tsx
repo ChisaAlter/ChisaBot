@@ -15,11 +15,12 @@ import {
   TurnTimelineNode,
 } from "@/components/chat/turn-timeline";
 import { Button } from "@/components/ui/button";
+import { InlineRecoveryBanner } from "@/components/ui/inline-recovery-banner";
 import {
   ContentEnter,
   SmoothCollapse,
 } from "@/components/ui/motion-primitives";
-import { useAutoFocus, useTimeout } from "@/hooks";
+import { useAutoFocus, useBoundedLookup } from "@/hooks";
 import { useConversationScope } from "@/lib/chat/conversation-scope";
 import {
   ACTIVE_WORKER,
@@ -35,9 +36,6 @@ import { useRetainedValue } from "@/lib/motion";
 import { useNow } from "@/lib/use-now";
 import { cn } from "@/lib/utils";
 
-/** 刚委派的任务最多补查次数：防止历史已清理的孤儿 workerId 陷入 400ms 无限重试死循环。 */
-const MAX_MISSING_WORKER_RETRIES = 6;
-
 /**
  * 后台任务富节点（收编至 `TurnTimeline` 单轨体系）：
  * 单层 `data-surface="inset"`（`12px`），已完成默认收起为 `30px` 摘要行，点击可跳回结果消息或展开步骤清单。
@@ -49,82 +47,84 @@ export function WorkerCard({
   workerId?: string;
   pendingTitle?: string;
 }) {
-  const keptVisible = useKeptVisible();
   const chat = useConversationScope();
   const threadId = chat?.threadId;
   const workers = useThreadWorkers(threadId);
-  const worker = workerId
-    ? workers.data?.find((item) => item.id === workerId)
-    : undefined;
-  const [retryState, setRetryState] = useState<{
-    workerId: string | undefined;
-    attempts: number;
-  }>(() => ({ workerId, attempts: 0 }));
-  if (retryState.workerId !== workerId) {
-    setRetryState({ workerId, attempts: 0 });
-  }
-  const attempts = retryState.workerId === workerId ? retryState.attempts : 0;
-  const shouldRetryMissing =
-    keptVisible &&
-    Boolean(workerId) &&
-    workers.data !== undefined &&
-    !worker &&
-    workers.fetchStatus === "idle" &&
-    attempts < MAX_MISSING_WORKER_RETRIES;
-  useTimeout(
-    () => {
-      setRetryState((prev) =>
-        prev.workerId === workerId
-          ? { workerId, attempts: prev.attempts + 1 }
-          : { workerId, attempts: 1 },
-      );
-      void workers.refetch();
-    },
-    shouldRetryMissing ? 400 : null,
-    `${workerId ?? ""}:${attempts}`,
-  );
-  if (!worker || !threadId) {
+  const lookup = useBoundedLookup({
+    id: workerId,
+    items: workers.data,
+    query: workers,
+    enabled: Boolean(threadId),
+  });
+
+  if (lookup.status === "found" && threadId) {
+    const running =
+      workers.data?.filter((item) => ACTIVE_WORKER.includes(item.status))
+        .length ?? 0;
     return (
-      <div
-        className="worker-card tl-inset-node is-pending"
-        data-status="pending"
-        data-surface="inset"
-        data-testid="worker-card"
-      >
-        <span
-          aria-atomic="true"
-          className="sr-only"
-          data-testid="worker-progress"
-          role="status"
-        >
-          {pendingTitle
-            ? `后台任务「${pendingTitle}」正在交给后台`
-            : "正在安排后台任务"}
-        </span>
-        <div className="flex items-center gap-2 text-xs text-[var(--ink-2)]">
-          <IconLoader2
-            aria-hidden="true"
-            className="size-3.5 shrink-0 animate-spin text-[var(--accent)]"
-          />
-          <span className="truncate font-medium text-[var(--ink-1)]">
-            {pendingTitle || "正在安排后台任务…"}
-          </span>
-          {pendingTitle ? (
-            <span className="tl-branch-badge shrink-0">{"正在交给后台…"}</span>
-          ) : null}
-        </div>
-      </div>
+      <WorkerCardBody
+        compact={running > 1}
+        threadId={threadId}
+        worker={lookup.item}
+      />
     );
   }
-  const running =
-    workers.data?.filter((item) => ACTIVE_WORKER.includes(item.status))
-      .length ?? 0;
+
+  if (lookup.status === "error" || lookup.status === "not-found") {
+    const isError = lookup.status === "error";
+    const errorMessage =
+      isError && lookup.error instanceof Error && lookup.error.message
+        ? lookup.error.message
+        : isError
+          ? "未能加载任务状态，请检查连接后重试"
+          : "未找到该后台任务记录，可能已清理或尚未同步";
+    return (
+      <InlineRecoveryBanner
+        className="worker-card"
+        dataStatus={lookup.status}
+        message={errorMessage}
+        onRetry={lookup.retry}
+        retryAriaLabel="重试加载后台任务"
+        retryLabel="重试"
+        retrying={workers.isFetching}
+        role={isError ? "alert" : "status"}
+        testId="worker-card"
+        title={pendingTitle || "后台任务"}
+        tone="neutral"
+      />
+    );
+  }
+
   return (
-    <WorkerCardBody
-      compact={running > 1}
-      threadId={threadId}
-      worker={worker}
-    />
+    <div
+      className="worker-card tl-inset-node is-pending"
+      data-status="pending"
+      data-surface="inset"
+      data-testid="worker-card"
+    >
+      <span
+        aria-atomic="true"
+        className="sr-only"
+        data-testid="worker-progress"
+        role="status"
+      >
+        {pendingTitle
+          ? `后台任务「${pendingTitle}」正在交给后台`
+          : "正在安排后台任务"}
+      </span>
+      <div className="flex items-center gap-2 text-xs text-[var(--ink-2)]">
+        <IconLoader2
+          aria-hidden="true"
+          className="size-3.5 shrink-0 animate-spin text-[var(--accent)]"
+        />
+        <span className="truncate font-medium text-[var(--ink-1)]">
+          {pendingTitle || "正在安排后台任务…"}
+        </span>
+        {pendingTitle ? (
+          <span className="tl-branch-badge shrink-0">{"正在交给后台…"}</span>
+        ) : null}
+      </div>
+    </div>
   );
 }
 
