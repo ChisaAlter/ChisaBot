@@ -26,7 +26,6 @@ export const STOPPED_EMPTY_REPLY_TEXT =
 
 const SUBSTANTIVE_TEXT_RE = /[^\s\-*_=~.·•…。—–─━]/u;
 const DELIVERABLE_FENCE_RE = /```|^\s*~~~/m;
-const CJK_CHAR_RE = /[\u3000-\u9fff\uac00-\ud7af\uf900-\ufaff\uff00-\uffef]/u;
 
 function isTurnStartUserMessage(message) {
   if (message?.role !== "user") return false;
@@ -107,9 +106,28 @@ export function estimateMessageTokens(messages) {
   const visit = (value, depth) => {
     if (depth > 6 || value === null || value === undefined) return;
     if (typeof value === "string") {
-      for (const char of value) {
-        if (CJK_CHAR_RE.test(char)) cjk += 1;
-        else other += 1;
+      for (let i = 0; i < value.length; i += 1) {
+        const code = value.charCodeAt(i);
+        if (code < 0x3000) {
+          other += 1;
+          continue;
+        }
+        if (
+          code <= 0x9fff ||
+          (code >= 0xac00 && code <= 0xd7af) ||
+          (code >= 0xf900 && code <= 0xfaff) ||
+          (code >= 0xff00 && code <= 0xffef)
+        ) {
+          cjk += 1;
+          continue;
+        }
+        if (code >= 0xd800 && code <= 0xdbff && i + 1 < value.length) {
+          const next = value.charCodeAt(i + 1);
+          if (next >= 0xdc00 && next <= 0xdfff) {
+            i += 1;
+          }
+        }
+        other += 1;
       }
       return;
     }
@@ -147,26 +165,18 @@ export function estimateMessageTokens(messages) {
 }
 
 /**
- * 裁剪历史已闭合工作回合内的过程话并返回缩减度量。
+ * 内部投影：扫描回合边界并生成裁剪后的消息视图，不计算字符或 token 统计。
  *
  * @param {readonly unknown[]} messages
  * @param {{ protectCurrentTurn?: boolean; maxPreambleChars?: number }} [options]
  */
-export function stripPriorTurnPreamblesWithStats(messages, options = {}) {
+function projectPriorTurnPreambles(messages, options = {}) {
   if (!Array.isArray(messages) || messages.length === 0) {
     return {
       messages,
-      stats: {
-        prunedMessages: 0,
-        strippedTextMessages: 0,
-        omittedMessages: 0,
-        charsBefore: 0,
-        charsAfter: 0,
-        removedChars: 0,
-        estimatedTokensBefore: 0,
-        estimatedTokensAfter: 0,
-        savedTokens: 0,
-      },
+      changed: false,
+      strippedTextMessages: 0,
+      omittedMessages: 0,
     };
   }
 
@@ -180,28 +190,21 @@ export function stripPriorTurnPreamblesWithStats(messages, options = {}) {
     }
   }
 
-  const buildUnchangedResult = () => {
-    const charsBefore = countTextChars(messages);
-    const estimatedTokensBefore = estimateMessageTokens(messages);
+  if (userIndices.length === 0) {
     return {
       messages,
-      stats: {
-        prunedMessages: 0,
-        strippedTextMessages: 0,
-        omittedMessages: 0,
-        charsBefore,
-        charsAfter: charsBefore,
-        removedChars: 0,
-        estimatedTokensBefore,
-        estimatedTokensAfter: estimatedTokensBefore,
-        savedTokens: 0,
-      },
+      changed: false,
+      strippedTextMessages: 0,
+      omittedMessages: 0,
     };
-  };
-
-  if (userIndices.length === 0) return buildUnchangedResult();
+  }
   if (protectCurrentTurn && userIndices.length < 2) {
-    return buildUnchangedResult();
+    return {
+      messages,
+      changed: false,
+      strippedTextMessages: 0,
+      omittedMessages: 0,
+    };
   }
 
   const turnCount = protectCurrentTurn
@@ -320,7 +323,12 @@ export function stripPriorTurnPreamblesWithStats(messages, options = {}) {
   }
 
   if (replacements.size === 0 && omissions.size === 0) {
-    return buildUnchangedResult();
+    return {
+      messages,
+      changed: false,
+      strippedTextMessages: 0,
+      omittedMessages: 0,
+    };
   }
 
   const output = [];
@@ -329,17 +337,69 @@ export function stripPriorTurnPreamblesWithStats(messages, options = {}) {
     output.push(replacements.get(i) ?? messages[i]);
   }
 
-  const charsBefore = countTextChars(messages);
-  const charsAfter = countTextChars(output);
-  const estimatedTokensBefore = estimateMessageTokens(messages);
-  const estimatedTokensAfter = estimateMessageTokens(output);
-
   return {
     messages: output,
+    changed: true,
+    strippedTextMessages,
+    omittedMessages,
+  };
+}
+
+/**
+ * 裁剪历史已闭合工作回合内的过程话并返回缩减度量。
+ *
+ * @param {readonly unknown[]} messages
+ * @param {{ protectCurrentTurn?: boolean; maxPreambleChars?: number }} [options]
+ */
+export function stripPriorTurnPreamblesWithStats(messages, options = {}) {
+  if (!Array.isArray(messages) || messages.length === 0) {
+    return {
+      messages,
+      stats: {
+        prunedMessages: 0,
+        strippedTextMessages: 0,
+        omittedMessages: 0,
+        charsBefore: 0,
+        charsAfter: 0,
+        removedChars: 0,
+        estimatedTokensBefore: 0,
+        estimatedTokensAfter: 0,
+        savedTokens: 0,
+      },
+    };
+  }
+
+  const projected = projectPriorTurnPreambles(messages, options);
+  const charsBefore = countTextChars(messages);
+  const estimatedTokensBefore = estimateMessageTokens(messages);
+
+  if (!projected.changed) {
+    return {
+      messages: projected.messages,
+      stats: {
+        prunedMessages: 0,
+        strippedTextMessages: 0,
+        omittedMessages: 0,
+        charsBefore,
+        charsAfter: charsBefore,
+        removedChars: 0,
+        estimatedTokensBefore,
+        estimatedTokensAfter: estimatedTokensBefore,
+        savedTokens: 0,
+      },
+    };
+  }
+
+  const charsAfter = countTextChars(projected.messages);
+  const estimatedTokensAfter = estimateMessageTokens(projected.messages);
+
+  return {
+    messages: projected.messages,
     stats: {
-      prunedMessages: strippedTextMessages + omittedMessages,
-      strippedTextMessages,
-      omittedMessages,
+      prunedMessages:
+        projected.strippedTextMessages + projected.omittedMessages,
+      strippedTextMessages: projected.strippedTextMessages,
+      omittedMessages: projected.omittedMessages,
       charsBefore,
       charsAfter,
       removedChars: Math.max(0, charsBefore - charsAfter),
@@ -357,5 +417,5 @@ export function stripPriorTurnPreamblesWithStats(messages, options = {}) {
  * @param {{ protectCurrentTurn?: boolean; maxPreambleChars?: number }} [options]
  */
 export function stripPriorTurnPreambles(messages, options) {
-  return stripPriorTurnPreamblesWithStats(messages, options).messages;
+  return projectPriorTurnPreambles(messages, options).messages;
 }
