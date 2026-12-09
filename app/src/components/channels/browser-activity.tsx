@@ -13,6 +13,7 @@ import {
   safeBrowserHref,
 } from "@/components/computer/browser-live-card";
 import { useConversationScope } from "@/lib/chat/conversation-scope";
+import { useLiveToolCallArgsMap } from "@/lib/chat/session-client";
 import {
   type BrowserCompanionState,
   isBrowserCompanionOperation,
@@ -595,15 +596,54 @@ function BrowserActivityImpl({
   recent?: boolean;
   embeddedInTimeline?: boolean;
 }) {
+  const scope = useConversationScope();
+  const threadId = scope?.threadId;
+  const activeStepIds = useMemo(() => {
+    if (!active || !threadId) return undefined;
+    const ids: string[] = [];
+    for (const step of group.steps) {
+      if (step.result === undefined && step.toolCall.id) {
+        ids.push(step.toolCall.id);
+      }
+    }
+    return ids.length > 0 ? ids : undefined;
+  }, [active, group.steps, threadId]);
+  const liveArgsMap = useLiveToolCallArgsMap(
+    active ? threadId : undefined,
+    activeStepIds,
+  );
+  const effectiveGroup = useMemo(() => {
+    if (liveArgsMap.size === 0) return group;
+    let changed = false;
+    const steps = group.steps.map((step) => {
+      const liveArgs = liveArgsMap.get(step.toolCall.id);
+      if (liveArgs === undefined || liveArgs === step.toolCall.function.arguments) {
+        return step;
+      }
+      changed = true;
+      return {
+        ...step,
+        toolCall: {
+          ...step.toolCall,
+          function: {
+            ...step.toolCall.function,
+            arguments: liveArgs,
+          },
+        },
+      };
+    });
+    return changed ? { ...group, steps } : group;
+  }, [group, liveArgsMap]);
+
   const projected = useMemo(
     () =>
-      projectBrowserGroup(group, {
+      projectBrowserGroup(effectiveGroup, {
         active,
         botId: agentId,
         botName,
         phaseBadge,
       }),
-    [active, agentId, botName, group, phaseBadge],
+    [active, agentId, botName, effectiveGroup, phaseBadge],
   );
 
   const approvalSlot = useMemo(

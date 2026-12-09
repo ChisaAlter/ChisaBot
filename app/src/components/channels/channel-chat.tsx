@@ -3110,10 +3110,29 @@ export function ChannelChat({
   const activeMessages = restoring
     ? (early ?? cached ?? EMPTY_MESSAGES)
     : agent.messages;
-  const heldView = hideHeldSupplements(
-    transcriptMessages(activeMessages, seed),
-    heldIds,
-    stoppedTurns,
+  const activeMessagesLength = activeMessages.length;
+  const activeMessagesTailId = activeMessages.at(-1)?.id;
+  const activeStructuralVersion = restoring ? 0 : agent.structuralVersion();
+  const heldView = useMemo(
+    () => {
+      void activeMessagesLength;
+      void activeMessagesTailId;
+      void activeStructuralVersion;
+      return hideHeldSupplements(
+        transcriptMessages(activeMessages, seed),
+        heldIds,
+        stoppedTurns,
+      );
+    },
+    [
+      activeMessages,
+      activeMessagesLength,
+      activeMessagesTailId,
+      activeStructuralVersion,
+      seed,
+      heldIds,
+      stoppedTurns,
+    ],
   );
   // 运行中直插消息直接以正式用户气泡落流（正式历史消息优先，按 messageId 严格去重，彻底消除刷新双影）。
   const displayMessages = useMemo(() => {
@@ -3408,6 +3427,104 @@ export function ChannelChat({
     () => toAgentOptions(agentProfiles, channel.agentIds),
     [agentProfiles, channel.agentIds],
   );
+  const noticeCallbacksRef = useRef({
+    retryHistoryRead,
+    say,
+    activity,
+    runBoundedAgentTurn,
+  });
+  useLayoutEffect(() => {
+    noticeCallbacksRef.current = {
+      retryHistoryRead,
+      say,
+      activity,
+      runBoundedAgentTurn,
+    };
+  });
+  const handleRetryHistoryRead = useCallback(
+    () => noticeCallbacksRef.current.retryHistoryRead(),
+    [],
+  );
+  const handlePendingQuestionAnswer = useCallback(
+    (response: string) => noticeCallbacksRef.current.say(response, [], []),
+    [],
+  );
+  const handleHandoffResumeRun = useCallback(async () => {
+    setRunsInFlight((count) => count + 1);
+    try {
+      await noticeCallbacksRef.current.runBoundedAgentTurn({
+        agent: agentRef.current,
+      });
+    } finally {
+      setRunsInFlight((count) => Math.max(0, count - 1));
+    }
+  }, []);
+  const handleToolOutcomeResolved = useCallback((continued: boolean) => {
+    if (continued) {
+      turnFailure.current = null;
+      setRunError(null);
+    }
+    noticeCallbacksRef.current.activity.kick();
+  }, []);
+  const transcriptNotice = useMemo(
+    () =>
+      historyNotice ? (
+        <HistoryNotice
+          onRetry={
+            historyNotice === HISTORY_UNAVAILABLE_NOTICE
+              ? handleRetryHistoryRead
+              : undefined
+          }
+          text={historyNotice}
+        />
+      ) : null,
+    [historyNotice, handleRetryHistoryRead],
+  );
+  const noticeReady = isReady && !restoring;
+  const handoffNoticeReady = noticeReady && channelActive;
+  const notice = useMemo(
+    () => (
+      /*
+       * Two things can be worth saying at once — a deleted coworker and a history with holes in
+       * it — and they are independent, so neither is an `else` for the other.
+       */
+      <>
+        {/* 机器人在这个对话里问的问题：回答框就放在输入框上面（DESIGN.md §110），
+            侧栏那个数点进来之后原来没有任何可做的事。 */}
+        <PendingQuestion
+          channelId={channel.id}
+          onAnswer={handlePendingQuestionAnswer}
+        />
+        <HandoffResumeNotice
+          botId={runtimeAgentId}
+          agent={agent}
+          ready={handoffNoticeReady}
+          run={handleHandoffResumeRun}
+        />
+        <ToolOutcomeNotice
+          agent={agent}
+          ready={noticeReady}
+          onResolved={handleToolOutcomeResolved}
+        />
+        {channelActive ? null : (
+          <p className="pb-2 text-sm text-muted-foreground" role="status">
+            {"这个机器人已被删除。对话还能看，但它不会再回复。"}
+          </p>
+        )}
+      </>
+    ),
+    [
+      channel.id,
+      runtimeAgentId,
+      agent,
+      handoffNoticeReady,
+      noticeReady,
+      channelActive,
+      handlePendingQuestionAnswer,
+      handleHandoffResumeRun,
+      handleToolOutcomeResolved,
+    ],
+  );
 
   return (
     // Activity renderers resolve their agent through this SDK context. It must match useAgent's
@@ -3476,64 +3593,8 @@ export function ChannelChat({
               earlierHistoryLoading={earlierHistoryLoading}
               earlierHistoryFailed={earlierHistoryFailed}
               onLoadEarlierHistory={loadEarlierHistory}
-              transcriptNotice={
-                historyNotice ? (
-                  <HistoryNotice
-                    onRetry={
-                      historyNotice === HISTORY_UNAVAILABLE_NOTICE
-                        ? retryHistoryRead
-                        : undefined
-                    }
-                    text={historyNotice}
-                  />
-                ) : null
-              }
-              notice={
-                /*
-                 * Two things can be worth saying at once — a deleted coworker and a history with holes in
-                 * it — and they are independent, so neither is an `else` for the other.
-                 */
-                <>
-                  {/* 机器人在这个对话里问的问题：回答框就放在输入框上面（DESIGN.md §110），
-                      侧栏那个数点进来之后原来没有任何可做的事。 */}
-                  <PendingQuestion
-                    channelId={channel.id}
-                    onAnswer={(response) => say(response, [], [])}
-                  />
-                  <HandoffResumeNotice
-                    botId={runtimeAgentId}
-                    agent={agent}
-                    ready={isReady && !restoring && channel.active}
-                    run={async () => {
-                      setRunsInFlight((count) => count + 1);
-                      try {
-                        await runBoundedAgentTurn({ agent });
-                      } finally {
-                        setRunsInFlight((count) => Math.max(0, count - 1));
-                      }
-                    }}
-                  />
-                  <ToolOutcomeNotice
-                    agent={agent}
-                    ready={isReady && !restoring}
-                    onResolved={(continued) => {
-                      if (continued) {
-                        turnFailure.current = null;
-                        setRunError(null);
-                      }
-                      activity.kick();
-                    }}
-                  />
-                  {channel.active ? null : (
-                    <p
-                      className="pb-2 text-sm text-muted-foreground"
-                      role="status"
-                    >
-                      {"这个机器人已被删除。对话还能看，但它不会再回复。"}
-                    </p>
-                  )}
-                </>
-              }
+              transcriptNotice={transcriptNotice}
+              notice={notice}
               onSubmit={async (draft) => {
                 if (
                   draft.commandIds.includes("side") ||
