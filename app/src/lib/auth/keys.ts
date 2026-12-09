@@ -17,11 +17,36 @@ export type AuthenticatedUser = {
   name?: string | null;
   image?: string | null;
   role: "admin" | "user";
-  /** 名称还没设置（空或仍是邮箱）：进入应用前先弹「首次设置」。 */
+  /** 名称还没设置（空或仍是邮箱）：在工作区顶部展示非阻塞提示条。 */
   profileNeedsSetup?: boolean;
   /** Null means this deployment does not track onboarding, which reads as nothing to finish. */
   onboarding: OnboardingStatus | null;
 };
+
+/**
+ * Derive a clean display name for UI surfaces: use the user's chosen display name when set,
+ * otherwise fall back to the email prefix (before `@`) until the user personalizes their profile.
+ */
+export function displayNameOf(
+  user: Pick<AuthenticatedUser, "name" | "email"> | null | undefined,
+): string {
+  if (!user) return "";
+  const trimmedName = user.name?.trim() ?? "";
+  const trimmedEmail = user.email?.trim() ?? "";
+  if (
+    trimmedName &&
+    trimmedName.toLowerCase() !== trimmedEmail.toLowerCase()
+  ) {
+    return trimmedName;
+  }
+  if (trimmedEmail) {
+    const atIndex = trimmedEmail.indexOf("@");
+    const prefix =
+      atIndex > 0 ? trimmedEmail.slice(0, atIndex).trim() : trimmedEmail;
+    if (prefix) return prefix;
+  }
+  return trimmedName || trimmedEmail;
+}
 
 export const authKeys = {
   all: ["auth"] as const,

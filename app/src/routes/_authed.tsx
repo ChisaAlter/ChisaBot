@@ -9,13 +9,13 @@ import {
   isGoingToLogin,
   isLoginLoopDetected,
 } from "@/lib/auth/login-redirect";
-import { currentUserQueryOptions, needsOnboarding } from "@/lib/auth/queries";
+import { currentUserQueryOptions } from "@/lib/auth/queries";
 import { setDraftFileAccount } from "@/lib/chat/ui-memory";
 import { setControlAccount } from "@/lib/computers/use-control";
 import { AppHotkeys } from "@/lib/hotkeys/app-hotkeys";
 
 /*
- * 首屏用不到的三样（Alt+Space 速记带着整个 Markdown 渲染、定时任务提醒、补资料弹窗）等首屏画完、浏览器空下来再下载挂上
+ * 首屏用不到的两样（Alt+Space 速记带着整个 Markdown 渲染、定时任务提醒）等首屏画完、浏览器空下来再下载挂上
  * （DESIGN.md §41.5）。会话客户端 不在这里包了：它只包聊天这一块的主区，进聊天时才下载（components/layout/authed-shell.tsx）。
  */
 const QuickSpotlight = lazyPart(() =>
@@ -24,13 +24,10 @@ const QuickSpotlight = lazyPart(() =>
 const ScheduleNotifier = lazyPart(() =>
   import("../components/schedules/notifier").then((m) => m.ScheduleNotifier),
 );
-const ProfileSetupGate = lazyPart(() =>
-  import("../components/layout/profile-dialog").then((m) => m.ProfileSetupGate),
-);
 
 export const Route = createFileRoute("/_authed")({
   errorComponent: StartupFailure,
-  beforeLoad: async ({ context, location }) => {
+  beforeLoad: async ({ context }) => {
     const user = await context.queryClient.ensureQueryData(
       currentUserQueryOptions(),
     );
@@ -45,14 +42,6 @@ export const Route = createFileRoute("/_authed")({
     // CB-107：多标签 control 轮询按账号隔离（锁名 / 频道名 / store）。
     setControlAccount(user.id);
     setDraftFileAccount(user.id);
-    /*
-     * Somebody who has not finished onboarding goes there and nowhere else. Here rather than in
-     * `_app`, so admin and settings are behind the same gate; checked against the destination so
-     * the onboarding route itself stays reachable.
-     */
-    if (needsOnboarding(user) && location.pathname !== "/onboarding") {
-      throw redirect({ to: "/onboarding" });
-    }
   },
   // The conversation provider is mounted INSIDE the authed boundary (in AuthedShell, around the chat
   // area), not at the root: the runtime endpoint requires a session, so a provider above the sign-in
@@ -82,16 +71,6 @@ export const Route = createFileRoute("/_authed")({
           variant="overlay"
         >
           <ScheduleNotifier />
-        </ScopedErrorBoundary>
-        <ScopedErrorBoundary
-          description="资料设置弹窗渲染出现异常，不影响主工作区使用。"
-          region="overlay-profile-setup"
-          routePath="overlay:profile-setup"
-          scope="overlay"
-          title="资料设置弹窗暂时不可用"
-          variant="overlay"
-        >
-          <ProfileSetupGate />
         </ScopedErrorBoundary>
       </AfterIdle>
     </MotionConfig>

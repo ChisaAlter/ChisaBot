@@ -1,3 +1,4 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Outlet,
   useNavigate,
@@ -18,6 +19,7 @@ import { ScopedErrorBoundary } from "@/components/crash-recovery-card";
 import { GlassShell, scopeOfPath } from "@/components/layout/glass-shell";
 import type { ShellScope } from "@/components/layout/glass-topbar";
 import { KEPT_TTL_MS, KeepAliveStage } from "@/components/layout/keep-alive";
+import { WorkspaceSetupBanner } from "@/components/layout/workspace-setup-banner";
 import { RouteSkeleton, SidebarSkeleton } from "@/components/startup-status";
 import { lazyPart } from "@/components/ui/lazy-part";
 import {
@@ -27,9 +29,11 @@ import {
 } from "@/hooks";
 import { isChannelDeleted } from "@/lib/agents/deleted-guard";
 import { useLanding } from "@/lib/agents/landing";
+import { currentUserQueryOptions, needsOnboarding } from "@/lib/auth/queries";
 import { draftKeptTtl } from "@/lib/channels/draft-channel";
 import { useChannelEvents } from "@/lib/channels/use-channel-events";
 import { clearPendingBot } from "@/lib/chat/pending-switch";
+import { completeOnboardingMutationOptions } from "@/lib/onboarding/mutations";
 
 /*
  * 整个聊天（会话客户端、Markdown、工具卡片……）只在地址是一段聊天、或 `/` 正要跳进聊天时才下载（DESIGN.md §41.5）；
@@ -137,9 +141,30 @@ function useIdleSettingsPrefetch(scope: string) {
   );
 }
 
+/**
+ * Automatically mark first-run onboarding complete when a new user lands directly in the
+ * workspace, so they are never gated by `/onboarding` while still allowing manual visits.
+ */
+function useAutoCompleteOnboarding() {
+  const queryClient = useQueryClient();
+  const { data: user } = useQuery(currentUserQueryOptions());
+  const complete = useMutation(completeOnboardingMutationOptions(queryClient));
+  const attemptedRef = useRef<string | null>(null);
+  const mutateRef = useRef(complete.mutate);
+  mutateRef.current = complete.mutate;
+
+  const pendingUserId = user && needsOnboarding(user) ? user.id : false;
+  useExternalConnection(pendingUserId, (userId) => {
+    if (attemptedRef.current === userId) return;
+    attemptedRef.current = userId;
+    mutateRef.current();
+  });
+}
+
 function ShellFrame({ pathname }: { pathname: string }) {
   useChannelEvents();
   useReplyNotifications();
+  useAutoCompleteOnboarding();
   const scope = scopeOfPath(pathname);
   useIdleSettingsPrefetch(scope);
   // 进过一次聊天就保持会话上下文挂载（见上面 ChatConversation）。
@@ -163,6 +188,7 @@ function ShellFrame({ pathname }: { pathname: string }) {
       scope={scope}
       sidebar={sidebar}
     >
+      <WorkspaceSetupBanner scope={scope} />
       {conversationMounted ? (
         <ChatConversation>
           <KeptChatStage pathname={pathname} />

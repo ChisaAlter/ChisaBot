@@ -19,7 +19,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { type AgentProfile, agentListQueryOptions } from "@/lib/agents/queries";
-import { currentUserQueryOptions, needsOnboarding } from "@/lib/auth/queries";
+import { currentUserQueryOptions } from "@/lib/auth/queries";
 import { deploymentCapabilitiesQueryOptions } from "@/lib/deployment/queries";
 import { appConfig } from "@/lib/generated/application-config";
 import {
@@ -39,8 +39,8 @@ export const Route = createFileRoute("/_authed/onboarding")({
     const user = await context.queryClient.ensureQueryData(
       currentUserQueryOptions(),
     );
-    // Somebody who has finished, or whose deployment tracks no onboarding, has no business here.
-    if (!user || !needsOnboarding(user)) {
+    // Keep /onboarding accessible as an optional manual tour for any signed-in user.
+    if (!user) {
       throw redirect({ to: "/" });
     }
     await context.queryClient

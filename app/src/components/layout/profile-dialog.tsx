@@ -1,6 +1,5 @@
 import { IconCamera, IconUser } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRouterState } from "@tanstack/react-router";
 import {
   type PointerEvent as ReactPointerEvent,
   useCallback,
@@ -341,7 +340,7 @@ function ProfileForm({
   );
 }
 
-/** 「个人资料」弹窗（账号菜单 → 个人资料）。 */
+/** 「个人资料」弹窗（账号菜单 → 个人资料，或工作区顶部提示条）。 */
 export function ProfileDialog({
   open,
   onOpenChange,
@@ -367,43 +366,6 @@ export function ProfileDialog({
         </DialogDescription>
         {formMount.mounted ? (
           <ProfileForm onSaved={() => onOpenChange(false)} />
-        ) : null}
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-/**
- * 首次设置：名称为空或仍是邮箱时，进入应用前必须先设置头像和名称。不能关闭；
- * 引导页（/onboarding）上不弹，等引导结束后再弹。
- */
-export function ProfileSetupGate() {
-  const { data: user } = useQuery(currentUserQueryOptions());
-  const pathname = useRouterState({ select: (s) => s.location.pathname });
-  const [done, setDone] = useState(false);
-  const open =
-    Boolean(user?.profileNeedsSetup) && !done && pathname !== "/onboarding";
-  const formMount = usePresenceMount(open);
-  return (
-    <Dialog
-      onOpenChangeComplete={(next) => {
-        if (!next) formMount.onExited();
-      }}
-      open={open}
-    >
-      <DialogContent
-        className="glass-modal profile-dialog max-w-[420px]"
-        overlayClassName="profile-setup-overlay"
-        showCloseButton={false}
-      >
-        <DialogTitle className="text-center font-semibold text-lg">
-          {"欢迎使用 ChisaBot"}
-        </DialogTitle>
-        <DialogDescription className="text-center text-xs">
-          {"先设置你的头像和名称，就可以开始了。"}
-        </DialogDescription>
-        {formMount.mounted ? (
-          <ProfileForm onSaved={() => setDone(true)} required />
         ) : null}
       </DialogContent>
     </Dialog>
