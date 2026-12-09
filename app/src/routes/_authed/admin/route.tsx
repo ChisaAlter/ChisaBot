@@ -1,4 +1,5 @@
 import { createFileRoute, Outlet, redirect } from "@tanstack/react-router";
+import { toast } from "@/components/ui/toast";
 import { currentUserQueryOptions } from "@/lib/auth/queries";
 
 export const Route = createFileRoute("/_authed/admin")({
@@ -7,6 +8,9 @@ export const Route = createFileRoute("/_authed/admin")({
       currentUserQueryOptions(),
     );
     if (user?.role !== "admin") {
+      if (typeof window !== "undefined") {
+        toast.info("需要管理员权限才能访问该页面");
+      }
       throw redirect({ to: "/" });
     }
   },

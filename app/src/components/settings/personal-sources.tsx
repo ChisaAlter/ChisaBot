@@ -14,6 +14,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { lazy, Suspense, useState } from "react";
 import {
+  PageEmpty,
   PageRows,
   PageSection,
   PageSkeleton,
@@ -97,7 +98,6 @@ export function PersonalSourcesSection() {
 
   const [calOpen, setCalOpen] = useState(false);
   const [mailOpen, setMailOpen] = useState(false);
-  const [notifyOpen, setNotifyOpen] = useState(false);
   const [briefMarkdown, setBriefMarkdown] = useState<string | null>(null);
   const retainedBriefMarkdown = useRetainedValue(briefMarkdown);
   const [briefModalTitle, setBriefModalTitle] = useState("每日晨报卡片预览");
@@ -139,30 +139,6 @@ export function PersonalSourcesSection() {
     { errorToast: (err) => err.message },
   );
 
-  const simulateInboundWebhook = useAsyncAction(
-    async () => {
-      const path = status.data?.inboundWebhook?.path;
-      if (!path) throw new Error("入站 Webhook 地址尚未就绪");
-      await simulateInboundEvent(path);
-      await queryClient.invalidateQueries({
-        queryKey: personalSourcesKeys.all,
-      });
-      toast.success("已触发模拟入站事件！可点「⚡ 巡检动态」查看捕获结果");
-    },
-    { errorToast: (err) => err.message },
-  );
-
-  const rotateInboundTokenMutation = useMutation(
-    rotateInboundTokenMutationOptions(queryClient),
-  );
-  const rotateInboundToken = useAsyncAction(
-    async () => {
-      await rotateInboundTokenMutation.mutateAsync();
-      toast.success("已生成新的入站 Webhook 密钥");
-    },
-    { errorToast: (err) => err.message },
-  );
-
   const disconnectCalendarMutation = useMutation(
     disconnectCalendarMutationOptions(queryClient),
   );
@@ -182,16 +158,6 @@ export function PersonalSourcesSection() {
       toast.success("已断开收件箱");
     },
     { errorToast: (err) => `断开收件箱失败：${err.message}` },
-  );
-  const disconnectNotifyMutation = useMutation(
-    disconnectNotifyWebhookMutationOptions(queryClient),
-  );
-  const disconnectNotifyAction = useAsyncAction(
-    async () => {
-      await disconnectNotifyMutation.mutateAsync();
-      toast.success("已断开随身通知推送");
-    },
-    { errorToast: (err) => `断开通知推送失败：${err.message}` },
   );
 
   async function disconnectCalendar() {
@@ -218,41 +184,14 @@ export function PersonalSourcesSection() {
     await disconnectEmailAction.run();
   }
 
-  async function disconnectNotifyWebhook() {
-    const ok = await confirmDialog({
-      title: "断开随身通知推送？",
-      description: "将移除已绑定的通知 Webhook 地址。",
-      confirmLabel: "断开",
-      destructive: true,
-    });
-    if (!ok) return;
-    await disconnectNotifyAction.run();
-  }
-
-  const testNotify = useAsyncAction(
-    async () => {
-      try {
-        await sendTestNotification(crypto.randomUUID());
-      } finally {
-        await queryClient.invalidateQueries({
-          queryKey: personalSourcesKeys.all,
-        });
-      }
-      toast.success("通知平台已接受测试通知");
-    },
-    { errorToast: (err) => err.message },
-  );
-
   const cal = status.data?.calendar ?? null;
   const mail = status.data?.email ?? null;
-  const notifyWh = status.data?.notifyWebhook ?? null;
-  const inboundWh = status.data?.inboundWebhook ?? null;
 
   return (
     <PageSection
-      description="连接只读日历（ICS/WebCal）、邮件头摘要与 SMTP 发信、随身通知推送，以及每日晨报。"
-      settingItem="connected-accounts.personal-calendar connected-accounts.personal-email connected-accounts.notify-webhook connected-accounts.morning-brief"
-      title="日程、收件箱、通知推送与每日晨报"
+      description="连接只读日历（ICS/WebCal）、邮件头摘要与 SMTP 发信，以及每日晨报。通知推送与入站 Webhook 已统一迁至「通知与 Webhook」。"
+      settingItem="connected-accounts.personal-calendar connected-accounts.personal-email connected-accounts.morning-brief"
+      title="日程、收件箱与每日晨报"
     >
       <CalendarConnectDialog
         onOpenChange={setCalOpen}
@@ -269,13 +208,6 @@ export function PersonalSourcesSection() {
           queryClient.setQueryData(personalSourcesKeys.all, next)
         }
         open={mailOpen}
-      />
-      <NotifyWebhookDialog
-        onOpenChange={setNotifyOpen}
-        onSaved={(next) =>
-          queryClient.setQueryData(personalSourcesKeys.all, next)
-        }
-        open={notifyOpen}
       />
       <SettingsDialog
         className="max-w-2xl"
@@ -478,134 +410,6 @@ export function PersonalSourcesSection() {
                 ) : null}
               </ItemActions>
             </Item>
-
-            <Separator />
-
-            {/* 随身通知推送 & 外部事件入站 Webhook */}
-            <Item data-testid="personal-webhook-card" size="sm">
-              <ItemMedia variant="icon">
-                <IconBellRinging className="size-4" />
-              </ItemMedia>
-              <ItemContent>
-                <ItemTitle className="flex flex-wrap items-center gap-2">
-                  <span>
-                    {notifyWh
-                      ? notifyWh.label
-                      : "随身通知推送 & 外部 Webhook 触发器"}
-                  </span>
-                  {notifyWh ? (
-                    <>
-                      <StatusPill dot tone="ok">
-                        {`已绑定推送 · ${notifyWh.label}`}
-                      </StatusPill>
-                      <StatusPill tone="neutral">{notifyWh.urlHint}</StatusPill>
-                    </>
-                  ) : null}
-                </ItemTitle>
-                <ItemDescription>
-                  {notifyWh
-                    ? inboundWh
-                      ? inboundWh.lastSummary
-                        ? `最近入站事件：${inboundWh.lastSummary}`
-                        : "入站地址含私密密钥，可通过右侧按钮复制。"
-                      : "已启用随身通知推送。"
-                    : inboundWh
-                      ? `支持飞书 / 钉钉 / 企业微信群机器人、Bark (iOS)、Server酱或自定义 Webhook。${
-                          inboundWh.lastSummary
-                            ? `最近入站事件：${inboundWh.lastSummary}`
-                            : "入站地址含私密密钥，可通过右侧按钮复制。"
-                        }`
-                      : "支持飞书 / 钉钉 / 企业微信群机器人、Bark (iOS)、Server酱或自定义 Webhook，让机器人随时向你推送提醒。"}
-                </ItemDescription>
-              </ItemContent>
-              <ItemActions className="flex flex-wrap justify-end gap-2">
-                {inboundWh ? (
-                  <>
-                    <Button
-                      data-testid="copy-inbound-webhook-btn"
-                      onClick={() => {
-                        const fullUrl = `${window.location.origin}${inboundWh.path}`;
-                        void navigator.clipboard?.writeText(fullUrl);
-                        toast.success("已复制入站 Webhook 完整地址");
-                      }}
-                      size="sm"
-                      variant="ghost"
-                    >
-                      <IconCopy className="mr-1 size-3.5" />
-                      {"复制入站地址"}
-                    </Button>
-                    <Button
-                      data-testid="test-inbound-webhook-btn"
-                      feedback={{
-                        pending: "触发中…",
-                        success: "已触发",
-                        error: "失败",
-                      }}
-                      onClick={() => void simulateInboundWebhook.run()}
-                      size="sm"
-                      state={simulateInboundWebhook.state}
-                      title="发送一条模拟外部事件到入站 Webhook"
-                      variant="ghost"
-                    >
-                      <IconBolt className="mr-1 size-3.5 text-amber-500" />
-                      {"模拟入站事件"}
-                    </Button>
-                    <Button
-                      aria-label="重置入站 Webhook 密钥"
-                      data-testid="rotate-inbound-webhook-btn"
-                      onClick={() => void rotateInboundToken.run()}
-                      size="icon-sm"
-                      title="重置入站 Webhook 密钥"
-                      variant="ghost"
-                    >
-                      <IconRefresh className="size-3.5" />
-                    </Button>
-                  </>
-                ) : null}
-                {notifyWh ? (
-                  <Button
-                    data-testid="test-notify-webhook-btn"
-                    disabled={disconnectNotifyAction.state === "pending"}
-                    feedback={{
-                      pending: "推送中…",
-                      success: "已推送",
-                      error: "失败",
-                    }}
-                    onClick={() => void testNotify.run()}
-                    size="sm"
-                    state={testNotify.state}
-                    variant="outline"
-                  >
-                    {"测试推送"}
-                  </Button>
-                ) : null}
-                <Button
-                  data-testid="connect-notify-webhook-btn"
-                  disabled={disconnectNotifyAction.state === "pending"}
-                  onClick={() => setNotifyOpen(true)}
-                  size="sm"
-                  variant={notifyWh ? "outline" : "default"}
-                >
-                  {notifyWh ? "更换推送" : "绑定通知推送"}
-                </Button>
-                {notifyWh ? (
-                  <Button
-                    aria-label="断开通知推送"
-                    feedback={{
-                      pending: "断开中…",
-                      success: "已断开",
-                      error: "断开失败",
-                    }}
-                    onClick={() => void disconnectNotifyWebhook()}
-                    size="icon-sm"
-                    state={disconnectNotifyAction.state}
-                    variant="ghost"
-                  >
-                    <IconPlugConnectedX className="size-4" />
-                  </Button>
-                ) : null}
-              </ItemActions>
-            </Item>
           </PageRows>
 
           <section
@@ -722,6 +526,291 @@ export function PersonalSourcesSection() {
             </Item>
           </PageRows>
         </div>
+      )}
+    </PageSection>
+  );
+}
+
+/**
+ * 设置 → 通知与 Webhook → 推送渠道 → 群机器人与随身推送：
+ * 飞书 / 钉钉 / 企业微信 / Server酱 / 自定义 Webhook 随身推送通道（Bark 移动端已收口至上方「移动端推送设备」）。
+ */
+export function PersonalPushWebhookSection() {
+  const queryClient = useQueryClient();
+  const status = useQuery(personalSourcesStatusQueryOptions());
+  const [notifyOpen, setNotifyOpen] = useState(false);
+
+  const disconnectNotifyMutation = useMutation(
+    disconnectNotifyWebhookMutationOptions(queryClient),
+  );
+  const disconnectNotifyAction = useAsyncAction(
+    async () => {
+      await disconnectNotifyMutation.mutateAsync();
+      toast.success("已断开随身通知推送");
+    },
+    { errorToast: (err) => `断开通知推送失败：${err.message}` },
+  );
+
+  async function disconnectNotifyWebhook() {
+    const ok = await confirmDialog({
+      title: "断开随身通知推送？",
+      description: "将移除已绑定的通知 Webhook 地址。",
+      confirmLabel: "断开",
+      destructive: true,
+    });
+    if (!ok) return;
+    await disconnectNotifyAction.run();
+  }
+
+  const testNotify = useAsyncAction(
+    async () => {
+      try {
+        await sendTestNotification(crypto.randomUUID());
+      } finally {
+        await queryClient.invalidateQueries({
+          queryKey: personalSourcesKeys.all,
+        });
+      }
+      toast.success("通知平台已接受测试通知");
+    },
+    { errorToast: (err) => err.message },
+  );
+
+  const notifyWh = status.data?.notifyWebhook ?? null;
+
+  return (
+    <PageSection
+      action={
+        <Button
+          data-testid="connect-notify-webhook-btn"
+          disabled={disconnectNotifyAction.state === "pending"}
+          onClick={() => setNotifyOpen(true)}
+          size="sm"
+          type="button"
+          variant={notifyWh ? "default" : "default"}
+        >
+          {"绑定通知推送"}
+        </Button>
+      }
+      description="绑定飞书、钉钉、企业微信群机器人、Server酱或自定义 Webhook，自动推送任务完成、审批与定时摘要（Bark 手机推送建议直接添加至上方「移动端推送设备」）。"
+      settingItem="notifications.push-webhooks connected-accounts.notify-webhook"
+      title="群机器人与随身推送"
+    >
+      <NotifyWebhookDialog
+        onOpenChange={setNotifyOpen}
+        onSaved={(next) =>
+          queryClient.setQueryData(personalSourcesKeys.all, next)
+        }
+        open={notifyOpen}
+      />
+      {status.isPending ? (
+        <PageSkeleton rows={1} />
+      ) : status.isError ? (
+        <ErrorCard
+          action={
+            <Button
+              className="mt-2"
+              onClick={() => void status.refetch()}
+              size="sm"
+              variant="outline"
+            >
+              {"重试"}
+            </Button>
+          }
+          description={
+            status.error instanceof Error ? status.error.message : undefined
+          }
+          title="通知推送状态读取失败"
+        />
+      ) : notifyWh ? (
+        <PageRows>
+          <Item data-testid="personal-webhook-card" size="sm">
+            <ItemMedia variant="icon">
+              <IconBellRinging className="size-4" />
+            </ItemMedia>
+            <ItemContent>
+              <ItemTitle className="flex flex-wrap items-center gap-2">
+                <span>{notifyWh.label}</span>
+                <StatusPill dot tone="ok">
+                  {"已绑定"}
+                </StatusPill>
+                <StatusPill tone="neutral">{notifyWh.urlHint}</StatusPill>
+              </ItemTitle>
+              <ItemDescription>
+                {"自动推送任务完成、审批与定时摘要"}
+              </ItemDescription>
+            </ItemContent>
+            <ItemActions className="flex flex-wrap justify-end gap-2">
+              <Button
+                data-testid="test-notify-webhook-btn"
+                disabled={disconnectNotifyAction.state === "pending"}
+                feedback={{
+                  pending: "推送中…",
+                  success: "已推送",
+                  error: "失败",
+                }}
+                onClick={() => void testNotify.run()}
+                size="sm"
+                state={testNotify.state}
+                variant="outline"
+              >
+                {"测试推送"}
+              </Button>
+              <Button
+                disabled={disconnectNotifyAction.state === "pending"}
+                onClick={() => setNotifyOpen(true)}
+                size="sm"
+                type="button"
+                variant="outline"
+              >
+                {"更换推送"}
+              </Button>
+              <Button
+                aria-label="断开通知推送"
+                feedback={{
+                  pending: "断开中…",
+                  success: "已断开",
+                  error: "断开失败",
+                }}
+                onClick={() => void disconnectNotifyWebhook()}
+                size="icon-sm"
+                state={disconnectNotifyAction.state}
+                variant="ghost"
+              >
+                <IconPlugConnectedX className="size-4" />
+              </Button>
+            </ItemActions>
+          </Item>
+        </PageRows>
+      ) : (
+        <PageEmpty>
+          {
+            "尚未绑定群机器人或随身推送 Webhook。点击右上角「绑定通知推送」接入飞书、钉钉、企业微信、Server酱或自定义 Webhook。"
+          }
+        </PageEmpty>
+      )}
+    </PageSection>
+  );
+}
+
+/**
+ * 设置 → 通知与 Webhook → 入站 Webhook → 个人入站事件触发器：
+ * 供个人快捷外部脚本/服务向 ChisaBot 投递入站事件（无需签名规则配置）。
+ */
+export function PersonalInboundTriggerSection() {
+  const queryClient = useQueryClient();
+  const status = useQuery(personalSourcesStatusQueryOptions());
+
+  const simulateInboundWebhook = useAsyncAction(
+    async () => {
+      const path = status.data?.inboundWebhook?.path;
+      if (!path) throw new Error("入站 Webhook 地址尚未就绪");
+      await simulateInboundEvent(path);
+      await queryClient.invalidateQueries({
+        queryKey: personalSourcesKeys.all,
+      });
+      toast.success("已触发模拟入站事件！可在个人动态巡检中查看捕获结果");
+    },
+    { errorToast: (err) => err.message },
+  );
+
+  const rotateInboundTokenMutation = useMutation(
+    rotateInboundTokenMutationOptions(queryClient),
+  );
+  const rotateInboundToken = useAsyncAction(
+    async () => {
+      await rotateInboundTokenMutation.mutateAsync();
+      toast.success("已生成新的入站 Webhook 密钥");
+    },
+    { errorToast: (err) => err.message },
+  );
+
+  const inboundWh = status.data?.inboundWebhook ?? null;
+
+  return (
+    <PageSection
+      description="专属个人外部事件入站地址，含私密密钥；适合快速接入脚本或第三方轻量事件通知。"
+      settingItem="notifications.personal-inbound"
+      title="个人入站事件触发器"
+    >
+      {status.isPending ? (
+        <PageSkeleton rows={1} />
+      ) : status.isError ? (
+        <ErrorCard
+          action={
+            <Button
+              className="mt-2"
+              onClick={() => void status.refetch()}
+              size="sm"
+              variant="outline"
+            >
+              {"重试"}
+            </Button>
+          }
+          description={
+            status.error instanceof Error ? status.error.message : undefined
+          }
+          title="个人入站触发器状态读取失败"
+        />
+      ) : inboundWh ? (
+        <PageRows>
+          <Item data-testid="personal-inbound-card" size="sm">
+            <ItemMedia variant="icon">
+              <IconBolt className="size-4" />
+            </ItemMedia>
+            <ItemContent>
+              <ItemTitle>{"个人入站 Webhook 地址"}</ItemTitle>
+              <ItemDescription>
+                {inboundWh.lastSummary
+                  ? `最近入站事件：${inboundWh.lastSummary}`
+                  : "入站地址含私密密钥，可通过右侧按钮复制、模拟事件或重置密钥。"}
+              </ItemDescription>
+            </ItemContent>
+            <ItemActions className="flex flex-wrap justify-end gap-2">
+              <Button
+                data-testid="copy-inbound-webhook-btn"
+                onClick={() => {
+                  const fullUrl = `${window.location.origin}${inboundWh.path}`;
+                  void navigator.clipboard?.writeText(fullUrl);
+                  toast.success("已复制入站 Webhook 完整地址");
+                }}
+                size="sm"
+                variant="outline"
+              >
+                <IconCopy className="mr-1 size-3.5" />
+                {"复制入站地址"}
+              </Button>
+              <Button
+                data-testid="test-inbound-webhook-btn"
+                feedback={{
+                  pending: "触发中…",
+                  success: "已触发",
+                  error: "失败",
+                }}
+                onClick={() => void simulateInboundWebhook.run()}
+                size="sm"
+                state={simulateInboundWebhook.state}
+                title="发送一条模拟外部事件到入站 Webhook"
+                variant="outline"
+              >
+                <IconBolt className="mr-1 size-3.5 text-amber-500" />
+                {"模拟入站事件"}
+              </Button>
+              <Button
+                aria-label="重置入站 Webhook 密钥"
+                data-testid="rotate-inbound-webhook-btn"
+                onClick={() => void rotateInboundToken.run()}
+                size="icon-sm"
+                title="重置入站 Webhook 密钥"
+                variant="ghost"
+              >
+                <IconRefresh className="size-3.5" />
+              </Button>
+            </ItemActions>
+          </Item>
+        </PageRows>
+      ) : (
+        <PageEmpty>{"个人入站 Webhook 地址尚未初始化，请稍后刷新重试。"}</PageEmpty>
       )}
     </PageSection>
   );

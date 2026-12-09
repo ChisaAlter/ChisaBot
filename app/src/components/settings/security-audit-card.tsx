@@ -182,6 +182,7 @@ export function SecurityAuditCard() {
   return (
     <PageSection
       description={"汇聚云端保险箱加密托管、审批保护门禁与本机凭据防护状态。"}
+      settingItem="devices.security-audit"
       title={"安全自检总览"}
     >
       <PageRows data-testid="security-audit-card">
