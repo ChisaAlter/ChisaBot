@@ -5,6 +5,8 @@ import {
   CHAT_FILES_MARKER,
   type ChatFileView,
 } from "../../../shared/chat-files";
+import { BlockedUrlError } from "../../../shared/net/guarded-fetch";
+import { checkPublicUrl } from "../../../shared/net/ssrf";
 import {
   DEFAULT_OPENAI_SPEECH_VOICES,
   DEFAULT_SPEECH_TTS_SPEED,
@@ -21,7 +23,7 @@ import {
 import type { AppVariables } from "../auth/guards";
 import { currentToolAbort, TOOL_STOPPED_ZH } from "../confirmations/context";
 import { secretLast4Hint as keyHintOf } from "../lib/runtime-helpers";
-import { trustedEndpointFetch } from "../net/trusted-endpoint-fetch";
+import { modelProviderFetch } from "../net/model-provider-fetch";
 import { type GrantedTool, REFUSAL_MARKER } from "../plugins/tools";
 import {
   type TranscodeToWavResult,
@@ -188,7 +190,7 @@ const TTS_CONTENT_TYPE_TABLE: Readonly<Record<SpeechAudioFormat, string>> = {
 };
 
 function defaultTransport(url: string, init: RequestInit): Promise<Response> {
-  return trustedEndpointFetch("model-provider", url, init);
+  return modelProviderFetch(url, init);
 }
 
 function parseHttpEndpointUrl(raw: string, varName: string): string {
@@ -210,6 +212,10 @@ function parseHttpEndpointUrl(raw: string, varName: string): string {
     throw new Error(
       `${varName} 必须是 HTTP(S) URL，且不能包含用户名密码、查询参数或片段。`,
     );
+  }
+  const verdict = checkPublicUrl(url.href, { allowPrivate: true });
+  if (!verdict.ok) {
+    throw new Error(`${varName} 不能使用该地址：${verdict.reason}`);
   }
   return url.href.replace(/\/+$/, "");
 }
@@ -993,6 +999,9 @@ export function createSpeechService(options: {
       return { text: payload.text.trim() };
     } catch (error) {
       if (error instanceof SpeechServiceError) throw error;
+      if (error instanceof BlockedUrlError) {
+        throw new SpeechServiceError("invalid-input", error.message, 400);
+      }
       if (reqSignal.signal.aborted) {
         throw new SpeechServiceError(
           "upstream-timeout",
@@ -1189,6 +1198,9 @@ export function createSpeechService(options: {
       };
     } catch (error) {
       if (error instanceof SpeechServiceError) throw error;
+      if (error instanceof BlockedUrlError) {
+        throw new SpeechServiceError("invalid-input", error.message, 400);
+      }
       if (reqSignal.signal.aborted) {
         throw new SpeechServiceError(
           "upstream-timeout",
@@ -1280,7 +1292,8 @@ export function createSpeechService(options: {
         message: `语音识别服务返回异常状态（HTTP ${response.status}），请检查服务状态。`,
         latencyMs,
       };
-    } catch {
+    } catch (error) {
+      if (error instanceof BlockedUrlError) throw error;
       const latencyMs = Date.now() - startedAt;
       if (reqSignal.signal.aborted) {
         return {
@@ -1631,8 +1644,18 @@ export function createSpeechService(options: {
         );
       }
 
-      const result = await probeAsr(asrConfig, context.req.raw.signal);
-      return context.json(result);
+      try {
+        const result = await probeAsr(asrConfig, context.req.raw.signal);
+        return context.json(result);
+      } catch (error) {
+        if (error instanceof BlockedUrlError) {
+          return context.json({ error: error.message }, 400);
+        }
+        if (error instanceof SpeechServiceError) {
+          return context.json({ error: error.message }, error.status);
+        }
+        return context.json({ error: "语音识别测试失败，请稍后重试。" }, 502);
+      }
     });
 
     app.post(

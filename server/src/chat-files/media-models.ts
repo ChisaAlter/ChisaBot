@@ -19,12 +19,13 @@ import type {
 import {
   BlockedUrlError,
   type GuardedFetchOptions,
-  guardedFetchResponse,
 } from "../../../shared/net/guarded-fetch";
+import { checkPublicUrl } from "../../../shared/net/ssrf";
 import type { AppVariables } from "../auth/guards";
 import { defaultRuntimeEnvironment } from "../config";
 import { decryptSecret, encryptSecret } from "../credentials";
 import type { Database } from "../db/client";
+import { createModelProviderFetch } from "../net/model-provider-fetch";
 import { assertPublicUrl } from "../web/tools";
 import { type ImageProviderConfig, probeImageModel } from "./image-provider";
 import {
@@ -104,91 +105,6 @@ const MEDIA_FETCH_LIMITS: Record<
   image: { timeoutMs: 150_000, maxBytes: 32 * 1024 * 1024 },
 };
 
-function hasHeaderCaseInsensitive(
-  headers: Record<string, string>,
-  name: string,
-): boolean {
-  const lower = name.toLowerCase();
-  return Object.keys(headers).some((k) => k.toLowerCase() === lower);
-}
-
-/**
- * 将 `guardedFetchResponse` 封装为 `typeof fetch` 兼容适配器：
- * - 强制 `redirectMode: "error"` 拒绝所有 3xx 重定向；
- * - 钉死 DNS 解析后的公网 IP，防止 TOCTOU / DNS 重绑定；
- * - 序列化 `FormData`（例如 OpenAI `images/edits`）为 `Uint8Array` 并保留 multipart boundary `content-type`；
- * - 限制响应体上限（`maxBytes`）与超时（`timeoutMs`）。
- */
-export function createGuardedMediaFetch(defaults: {
-  timeoutMs: number;
-  maxBytes: number;
-  resolve?: GuardedFetchOptions["resolve"];
-  isBlocked?: GuardedFetchOptions["isBlocked"];
-}): typeof fetch {
-  return (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url =
-      typeof input === "string"
-        ? input
-        : input instanceof URL
-          ? input.toString()
-          : input.url;
-    const method =
-      init?.method ?? (input instanceof Request ? input.method : "GET");
-    const headers: Record<string, string> = {};
-    if (input instanceof Request) {
-      input.headers.forEach((value, key) => {
-        headers[key] = value;
-      });
-    }
-    if (init?.headers) {
-      new Headers(init.headers).forEach((value, key) => {
-        headers[key] = value;
-      });
-    }
-
-    const rawBody = init?.body;
-    let body: string | Buffer | Uint8Array | undefined;
-    if (rawBody != null) {
-      if (typeof rawBody === "string") {
-        body = rawBody;
-      } else if (rawBody instanceof FormData) {
-        const formRes = new Response(rawBody);
-        const contentType = formRes.headers.get("content-type");
-        if (contentType && !hasHeaderCaseInsensitive(headers, "content-type")) {
-          headers["content-type"] = contentType;
-        }
-        body = new Uint8Array(await formRes.arrayBuffer());
-      } else if (rawBody instanceof URLSearchParams) {
-        if (!hasHeaderCaseInsensitive(headers, "content-type")) {
-          headers["content-type"] =
-            "application/x-www-form-urlencoded;charset=UTF-8";
-        }
-        body = rawBody.toString();
-      } else if (rawBody instanceof Uint8Array) {
-        body = rawBody;
-      } else if (rawBody instanceof ArrayBuffer) {
-        body = new Uint8Array(rawBody);
-      } else if (rawBody instanceof Blob) {
-        body = new Uint8Array(await rawBody.arrayBuffer());
-      } else {
-        throw new TypeError("guarded media fetch 不支持这种请求体");
-      }
-    }
-
-    return guardedFetchResponse(url, {
-      method,
-      ...(Object.keys(headers).length ? { headers } : {}),
-      ...(body !== undefined ? { body } : {}),
-      signal: init?.signal ?? undefined,
-      redirectMode: "error",
-      maxBytes: defaults.maxBytes,
-      timeoutMs: defaults.timeoutMs,
-      ...(defaults.resolve ? { resolve: defaults.resolve } : {}),
-      ...(defaults.isBlocked ? { isBlocked: defaults.isBlocked } : {}),
-    });
-  }) as typeof fetch;
-}
-
 const iso = (value: Date | string | null | undefined) =>
   value ? new Date(value).toISOString() : null;
 const hint = (key: string) => (key.length >= 8 ? key.slice(-4) : "");
@@ -244,48 +160,55 @@ export function createMediaModels(
   },
 ) {
   const sql = database.$client;
-  // Personal / admin image endpoints are checked with assertPublicUrl, but a 302 after that used to
-  // hand the Bearer token to whatever Location said. Default to redirect:"error"; injected test
-  // fetches keep their own redirect policy when they pass one.
   const hasCustomFetch =
     options.fetch !== undefined && options.fetch !== globalThis.fetch;
-  const rawFetch = options.fetch ?? fetch;
-  // Narrow wrapper keeps redirect:"error" by default; cast back so callers that expect
-  // `typeof fetch` (incl. Bun's `preconnect`) still typecheck.
-  const doFetch = ((input: RequestInfo | URL, init?: RequestInit) =>
-    rawFetch(input, {
-      ...init,
-      redirect: init?.redirect ?? "error",
-    })) as typeof fetch;
-  const guardedFetches: Record<MediaFetchKind, typeof fetch> = {
-    "probe-image": createGuardedMediaFetch({
+  const buildMediaFetches = (
+    allowPrivate: boolean,
+  ): Record<MediaFetchKind, typeof fetch> => ({
+    "probe-image": createModelProviderFetch({
+      allowPrivate,
       ...MEDIA_FETCH_LIMITS["probe-image"],
+      ...(hasCustomFetch ? { fetchImpl: options.fetch } : {}),
       ...(options.resolve ? { resolve: options.resolve } : {}),
       ...(options.isBlocked ? { isBlocked: options.isBlocked } : {}),
     }),
-    "probe-vision": createGuardedMediaFetch({
+    "probe-vision": createModelProviderFetch({
+      allowPrivate,
       ...MEDIA_FETCH_LIMITS["probe-vision"],
+      ...(hasCustomFetch ? { fetchImpl: options.fetch } : {}),
       ...(options.resolve ? { resolve: options.resolve } : {}),
       ...(options.isBlocked ? { isBlocked: options.isBlocked } : {}),
     }),
-    vision: createGuardedMediaFetch({
+    vision: createModelProviderFetch({
+      allowPrivate,
       ...MEDIA_FETCH_LIMITS.vision,
+      ...(hasCustomFetch ? { fetchImpl: options.fetch } : {}),
       ...(options.resolve ? { resolve: options.resolve } : {}),
       ...(options.isBlocked ? { isBlocked: options.isBlocked } : {}),
     }),
-    image: createGuardedMediaFetch({
+    image: createModelProviderFetch({
+      allowPrivate,
       ...MEDIA_FETCH_LIMITS.image,
+      ...(hasCustomFetch ? { fetchImpl: options.fetch } : {}),
       ...(options.resolve ? { resolve: options.resolve } : {}),
       ...(options.isBlocked ? { isBlocked: options.isBlocked } : {}),
     }),
-  };
+  });
+  const publicFetches = buildMediaFetches(false);
+  const privateAllowedFetches = buildMediaFetches(true);
   function fetchFor(kind: MediaFetchKind, guardPublic: boolean): typeof fetch {
-    if (!guardPublic || hasCustomFetch) return doFetch;
-    return guardedFetches[kind];
+    return guardPublic ? publicFetches[kind] : privateAllowedFetches[kind];
   }
   const guardedVisionConfigs = new WeakSet<VisionConfig>();
   const env = options.env ?? defaultRuntimeEnvironment();
   const assertPublic = options.assertPublic ?? assertPublicUrl;
+
+  function assertAdminAllowedUrl(url: string) {
+    const verdict = checkPublicUrl(url, { allowPrivate: true });
+    if (!verdict.ok) {
+      throw new MediaModelsError(`接口地址不能用：${verdict.reason}`);
+    }
+  }
 
   async function ensure() {
     await sql.unsafe(`
@@ -462,6 +385,7 @@ export function createMediaModels(
     raw: unknown,
   ): Promise<ImageSettingsView> {
     const input = imageDefaultInput.parse(raw);
+    assertAdminAllowedUrl(input.baseUrl);
     const row = await imageRow();
     let sealed = row?.api_key ?? null;
     let keyHint = row?.key_hint ?? "";
@@ -630,7 +554,10 @@ export function createMediaModels(
   }
 
   async function checkUrl(userId: string | null, url: string) {
-    if (userId === null || (await canUsePrivate(userId))) return;
+    if (userId === null || (await canUsePrivate(userId))) {
+      assertAdminAllowedUrl(url);
+      return;
+    }
     try {
       await assertPublic(url);
     } catch (error) {
@@ -676,7 +603,10 @@ export function createMediaModels(
   ): Promise<VisionSettingsView> {
     const input = visionInput.parse(raw);
     const row = await mediaRow("", "vision");
-    if (input.mode === "custom") requireComplete(input, row, "识图模型");
+    if (input.mode === "custom") {
+      const baseUrl = requireComplete(input, row, "识图模型");
+      assertAdminAllowedUrl(baseUrl);
+    }
     await upsertMedia("", "vision", actorId, {
       mode: input.mode,
       ...(input.baseUrl !== undefined ? { baseUrl: input.baseUrl } : {}),
@@ -1051,6 +981,7 @@ export function createMediaModels(
     let config: ImageProviderConfig | null;
     if (input.scope === "default") {
       if (!isAdmin) throw new MediaModelsError("只有管理员能检查默认模型。");
+      assertAdminAllowedUrl(input.baseUrl);
       config = await imageDefaultConfig({
         provider: input.provider,
         baseUrl: input.baseUrl,
@@ -1098,8 +1029,10 @@ export function createMediaModels(
     raw: unknown,
   ): Promise<MediaProbeResult> {
     const input = probeVisionInput.parse(raw);
-    if (input.scope === "default" && !isAdmin)
-      throw new MediaModelsError("只有管理员能检查默认模型。");
+    if (input.scope === "default") {
+      if (!isAdmin) throw new MediaModelsError("只有管理员能检查默认模型。");
+      assertAdminAllowedUrl(input.baseUrl);
+    }
     if (input.scope === "personal") await checkUrl(userId, input.baseUrl);
     const row = await mediaRow(
       input.scope === "default" ? "" : userId,

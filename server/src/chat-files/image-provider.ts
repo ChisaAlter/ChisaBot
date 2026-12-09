@@ -62,7 +62,7 @@ async function readJson(response: Response): Promise<Record<string, unknown>> {
   try {
     return JSON.parse(text) as Record<string, unknown>;
   } catch {
-    throw new ImageProviderError(`图片接口返回的不是 JSON（HTTP ${response.status}）：${short(text, 160)}`);
+    throw new ImageProviderError(`图片接口返回的不是 JSON（HTTP ${response.status}）。`);
   }
 }
 

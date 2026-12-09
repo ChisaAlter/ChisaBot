@@ -24,6 +24,7 @@ import {
   type GuardedFetchOptions,
   guardedFetch,
 } from "../../../shared/net/guarded-fetch";
+import { checkPublicUrl } from "../../../shared/net/ssrf";
 import type { AuditInitiator } from "../audit";
 import type { AppVariables } from "../auth/guards";
 import type { StoredAttachment } from "../channels/attachment-parts";
@@ -37,7 +38,7 @@ import {
   probeImageModel,
   runImageModel,
 } from "./image-provider";
-import { createMediaModels } from "./media-models";
+import { createMediaModels, MediaModelsError } from "./media-models";
 
 /**
  * 聊天文件 + 图片生成（DESIGN.md §56，docs/chat-files.md）。
@@ -1373,9 +1374,16 @@ export function createChatFiles(
       })
       .passthrough()
       .parse(raw ?? {});
+    const overrideBaseUrl = input.baseUrl?.trim();
+    if (overrideBaseUrl) {
+      const verdict = checkPublicUrl(overrideBaseUrl, { allowPrivate: true });
+      if (!verdict.ok) {
+        throw new ChatFilesError(`接口地址不能用：${verdict.reason}`);
+      }
+    }
     const config = await providerConfig({
       ...(input.provider ? { provider: input.provider } : {}),
-      ...(input.baseUrl?.trim() ? { baseUrl: input.baseUrl.trim() } : {}),
+      ...(overrideBaseUrl ? { baseUrl: overrideBaseUrl } : {}),
       ...(input.model?.trim() ? { model: input.model.trim() } : {}),
       ...(input.apiKey?.trim() ? { apiKey: input.apiKey.trim() } : {}),
     });
@@ -1384,6 +1392,12 @@ export function createChatFiles(
         ok: false,
         message: "没有密钥：填一个密钥，或者在部署环境变量里配置。",
       };
+    const resolvedVerdict = checkPublicUrl(config.baseUrl, {
+      allowPrivate: true,
+    });
+    if (!resolvedVerdict.ok) {
+      throw new ChatFilesError(`接口地址不能用：${resolvedVerdict.reason}`);
+    }
     return probeImageModel(config, media.fetchFor("probe-image", false));
   }
 
@@ -2521,8 +2535,10 @@ export function createChatFiles(
     const app = new Hono<{ Variables: AppVariables }>();
     app.use("*", requireUser);
     app.onError((error, c) => {
-      if (error instanceof ChatFilesError)
+      if (error instanceof ChatFilesError || error instanceof MediaModelsError)
         return c.json({ error: error.message }, 400);
+      if (error instanceof BlockedUrlError)
+        return c.json({ error: `接口地址不能用：${error.message}` }, 400);
       if (error instanceof z.ZodError)
         return c.json({ error: error.issues[0]?.message ?? "参数不对。" }, 400);
       console.error(
