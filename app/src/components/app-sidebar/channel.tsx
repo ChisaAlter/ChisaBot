@@ -1,7 +1,13 @@
-import { IconPin, IconPinnedOff, IconTrash } from "@tabler/icons-react";
+import {
+  IconPin,
+  IconPinnedOff,
+  IconShare2,
+  IconTrash,
+} from "@tabler/icons-react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { memo, useState } from "react";
+import { LazyExportShareDialog } from "@/components/channels/export-share-dialog-lazy";
 import { Button } from "@/components/ui/button";
 import {
   ContextMenu,
@@ -75,6 +81,9 @@ export const Channel = memo(function Channel({
   const setPinned = useMutation(setChannelPinnedMutationOptions(queryClient));
   const deleteChannel = useMutation(deleteChannelMutationOptions(queryClient));
   const [confirming, setConfirming] = useState(false);
+  const [exportShareOpen, setExportShareOpen] = useState(false);
+  const isDirectChannel = participantIds.length <= 1;
+  const hasMessages = Boolean(lastMessageAt);
   /**
    * Why a pin did not take, said on the row it was asked of.
    *
@@ -163,6 +172,15 @@ export const Channel = memo(function Channel({
             {pinned ? <IconPinnedOff /> : <IconPin />}
             {pinned ? "取消固定会话" : "固定会话"}
           </ContextMenuItem>
+          {isDirectChannel ? (
+            <ContextMenuItem
+              disabled={!hasMessages}
+              onClick={() => setExportShareOpen(true)}
+            >
+              <IconShare2 />
+              {hasMessages ? "导出与分享…" : "导出与分享…（暂无消息）"}
+            </ContextMenuItem>
+          ) : null}
           <ContextMenuItem
             variant="destructive"
             onClick={() => {
@@ -224,6 +242,15 @@ export const Channel = memo(function Channel({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      {isDirectChannel ? (
+        <LazyExportShareDialog
+          channelId={channelId}
+          channelTitle={summary || lastMessage || name}
+          isEmpty={!hasMessages}
+          onOpenChange={setExportShareOpen}
+          open={exportShareOpen}
+        />
+      ) : null}
     </>
   );
 });

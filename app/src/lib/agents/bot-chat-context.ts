@@ -21,6 +21,11 @@ export type BotChatContext = {
   /** 「历史对话」（DESIGN.md §42.6）：只有正在打开的机器人对话页登记了才有。 */
   canHistory?: boolean;
   openHistory?: () => void;
+  /** 「导出与分享」：在 1:1 机器人「⋯」菜单中打开导出文件与只读快照弹窗。 */
+  canExportShare?: boolean;
+  /** 当前会话尚无消息或为未发送草稿时禁用导出与分享。 */
+  exportShareDisabled?: boolean;
+  openExportShare?: () => void;
   toggleSettings: () => void;
   toggleComputer: () => void;
   newTopic: () => void;

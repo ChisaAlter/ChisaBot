@@ -12,6 +12,7 @@ import { LazyBotThreadHistoryDialog } from "@/components/agents/bot-thread-histo
 import { hasUnseenActivity } from "@/components/app-sidebar/app-sidebar";
 import { BotPausedBanner } from "@/components/bot-profile/pause-banner";
 import { ChannelChat } from "@/components/channels/channel-chat";
+import { LazyExportShareDialog } from "@/components/channels/export-share-dialog-lazy";
 import { MessageFind } from "@/components/channels/message-find";
 import { DetailPanel } from "@/components/layout/detail-panel";
 import { Button } from "@/components/ui/button";
@@ -175,8 +176,11 @@ export const ChannelPage = memo(function ChannelPage({
   useComputerAutoWatch(agentId, isWatching, setWatching);
   // 「历史对话」（DESIGN.md §42.6 / §68）：这个机器人的所有对话（频道的、旧 `/bot` 的），点一条在这里打开。
   const [historyOpen, setHistoryOpen] = useState(false);
-  // 离开聊天时收起「历史对话」弹窗：它画在 body 上，不跟着聊天藏起来。
+  const [exportShareOpen, setExportShareOpen] = useState(false);
+  // 离开聊天时收起弹窗：它画在 body 上，不跟着聊天藏起来。
   if (!visible && historyOpen) setHistoryOpen(false);
+  if (!visible && exportShareOpen) setExportShareOpen(false);
+  const hasChannelMessages = Boolean(channel.data?.lastMessageAt);
   const openThread = useOpenThread();
   const [mainBusy, setMainBusy] = useState(false);
   const [sideThreadFocusId, setSideThreadFocusId] = useState<string | null>(
@@ -295,6 +299,8 @@ export const ChannelPage = memo(function ChannelPage({
             }
             settingsOpen={isSettingsOpen}
             onHistory={() => setHistoryOpen(true)}
+            onExportShare={() => setExportShareOpen(true)}
+            exportShareDisabled={!hasChannelMessages}
           />
         ) : null}
         {!isGroupChannel && agentId ? (
@@ -304,6 +310,15 @@ export const ChannelPage = memo(function ChannelPage({
             onOpenChange={setHistoryOpen}
             onPick={(threadId) => void openThread(agentId, threadId)}
             open={historyOpen}
+          />
+        ) : null}
+        {!isGroupChannel && channel.data ? (
+          <LazyExportShareDialog
+            channelId={channelId}
+            channelTitle={channel.data.name}
+            isEmpty={!hasChannelMessages}
+            onOpenChange={setExportShareOpen}
+            open={exportShareOpen}
           />
         ) : null}
         {!isGroupChannel && agentId && channel.data?.agentIds.length === 1 ? (

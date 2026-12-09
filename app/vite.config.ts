@@ -44,6 +44,7 @@ function announceServerPort(port: number): Plugin {
         if (
           request.method !== "GET" ||
           requestPath.startsWith("/api") ||
+          requestPath.startsWith("/s/") ||
           /\.[^/]+$/.test(requestPath)
         ) {
           return next();
@@ -88,6 +89,9 @@ const serving = {
   strictPort: true,
   proxy: {
     "/api": {
+      target: `http://localhost:${apiPort.port}`,
+    },
+    "/s": {
       target: `http://localhost:${apiPort.port}`,
     },
   },

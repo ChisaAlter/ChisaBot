@@ -2,6 +2,7 @@ import {
   IconDeviceDesktop,
   IconHistory,
   IconMessagePlus,
+  IconShare2,
 } from "@tabler/icons-react";
 import { useNavigate } from "@tanstack/react-router";
 import { useCallback, useMemo, useRef } from "react";
@@ -34,6 +35,10 @@ type RegisterProps = {
   onNewTopic?: () => void;
   /** 打开「历史对话」（DESIGN.md §42.6）。 */
   onHistory?: () => void;
+  /** 打开「导出与分享」弹窗。 */
+  onExportShare?: () => void;
+  /** 当前会话无消息或为未发送草稿时禁用导出与分享。 */
+  exportShareDisabled?: boolean;
   /** Already on an empty topic: 新话题 has nothing to clear. */
   freshTopic?: boolean;
   /** Shown in the roster when the Bot is hidden from it (e.g. the browser Bot). */
@@ -54,6 +59,8 @@ export function RegisterBotChat({
   onComputerChange,
   onNewTopic,
   onHistory,
+  onExportShare,
+  exportShareDisabled = false,
   freshTopic = false,
   fallbackName,
 }: RegisterProps) {
@@ -73,6 +80,7 @@ export function RegisterBotChat({
     onComputerChange,
     onNewTopic,
     onHistory,
+    onExportShare,
   });
   latest.current = {
     settingsOpen,
@@ -81,8 +89,11 @@ export function RegisterBotChat({
     onComputerChange,
     onNewTopic,
     onHistory,
+    onExportShare,
   };
   const canHistory = Boolean(onHistory);
+  const canExportShare = Boolean(onExportShare);
+  const effectiveExportDisabled = freshTopic || exportShareDisabled;
   const canSettings = Boolean(onSettingsChange);
   const canComputer = Boolean(onComputerChange);
   const canNewTopic = Boolean(onNewTopic) && !freshTopic;
@@ -100,7 +111,10 @@ export function RegisterBotChat({
             canComputer,
             canNewTopic,
             canHistory,
+            canExportShare,
+            exportShareDisabled: effectiveExportDisabled,
             openHistory: () => latest.current.onHistory?.(),
+            openExportShare: () => latest.current.onExportShare?.(),
             toggleSettings: () =>
               latest.current.onSettingsChange?.(!latest.current.settingsOpen),
             toggleComputer: () =>
@@ -119,6 +133,8 @@ export function RegisterBotChat({
       canComputer,
       canNewTopic,
       canHistory,
+      canExportShare,
+      effectiveExportDisabled,
     ],
   );
   const snapshotKey = snapshot
@@ -133,6 +149,8 @@ export function RegisterBotChat({
         snapshot.canComputer,
         snapshot.canNewTopic,
         snapshot.canHistory,
+        snapshot.canExportShare,
+        snapshot.exportShareDisabled,
       ].join("\0")
     : null;
   useExternalConnection(snapshotKey, () =>
@@ -206,6 +224,24 @@ export function BotChatMenuItems({
         >
           <IconHistory className={icon} />
           <span className="min-w-0 flex-1">{"历史对话"}</span>
+        </DropdownMenuItem>
+      ) : null}
+      {chat ? (
+        <DropdownMenuItem
+          className="glass-mi"
+          disabled={Boolean(chat.exportShareDisabled || !chat.canExportShare)}
+          onClick={() => {
+            chat.openExportShare?.();
+            onDone?.();
+          }}
+        >
+          <IconShare2 className={icon} />
+          <span className="min-w-0 flex-1">
+            <span className="block">{"导出与分享…"}</span>
+            {chat.exportShareDisabled || !chat.canExportShare ? (
+              <span className="glass-mi-sub">{"发送消息后可导出或分享"}</span>
+            ) : null}
+          </span>
         </DropdownMenuItem>
       ) : null}
       <DropdownMenuItem
