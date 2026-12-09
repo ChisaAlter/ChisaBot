@@ -7,6 +7,9 @@
   "author": "ChisaBot",
   "license": "MIT",
   "private": true,
+  "engines": {
+    "node": ">=24.9.0"
+  },
   "scripts": {
     "start": "electron .",
     "agent": "node src/cli.js",
