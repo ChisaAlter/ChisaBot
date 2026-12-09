@@ -15,7 +15,7 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import { useImageLoadState, useWindowEvent } from "@/hooks";
+import { useImageLoadState, useInertRoot, useWindowEvent } from "@/hooks";
 import { DURATION_MS, prefersReducedMotion } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 import { imageUnavailableMessage } from "./image-state";
@@ -153,6 +153,8 @@ export function Lightbox({
     setZoom(z);
     if (z === 1) setPan({ x: 0, y: 0 });
   }, []);
+
+  useInertRoot(Boolean(image));
 
   useLayoutEffect(() => {
     opener.current = document.activeElement;
@@ -379,7 +381,7 @@ export function Lightbox({
           <div
             className="rp-lightbox-failed flex flex-col items-center gap-3 p-6 text-center"
             data-testid="rp-lightbox-failed"
-            role="note"
+            role="alert"
           >
             <IconPhotoOff aria-hidden className="size-7 opacity-85" />
             <p className="m-0">
@@ -390,9 +392,10 @@ export function Lightbox({
           <>
             {loadState === "loading" ? (
               <span
-                aria-hidden
+                aria-live="polite"
                 className="rp-lightbox-loading"
                 data-testid="rp-lightbox-loading"
+                role="status"
               >
                 {"正在加载原图…"}
               </span>
@@ -441,7 +444,14 @@ export function Lightbox({
             <IconChevronRight className="size-6" />
           </button>
           <div className="rp-lightbox-foot">
-            <span className="rp-lightbox-count">{`${index + 1} / ${count}`}</span>
+            <span
+              aria-atomic="true"
+              aria-live="polite"
+              className="rp-lightbox-count"
+              role="status"
+            >
+              {`${index + 1} / ${count}`}
+            </span>
             <div aria-hidden className="rp-lightbox-dots">
               {images.map((_, i) => (
                 // biome-ignore lint/suspicious/noArrayIndexKey: 仅作位置指示的装饰性分页圆点（aria-hidden），顺序固定且与索引一一对应

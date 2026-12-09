@@ -22,7 +22,7 @@ import {
 const INITIAL_PAGE_LIMIT = 12;
 const PAGE_BATCH_SIZE = 12;
 
-function PdfPageCanvas({
+export function PdfPageCanvas({
   pdf,
   pageNumber,
   scale,
@@ -145,7 +145,10 @@ function PdfPageCanvas({
         className="rp-pdf-page-canvas"
         hidden={failed}
         ref={canvasRef}
-      />
+        role="img"
+      >
+        {`第 ${pageNumber} 页`}
+      </canvas>
       {failed ? (
         <p className="rp-docx-note" role="alert">
           {`第 ${pageNumber} 页无法渲染。`}

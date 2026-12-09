@@ -15,6 +15,7 @@ export {
   type UseImageLoadStateOptions,
   useImageLoadState,
 } from "./use-image-load-state";
+export { useInertRoot } from "./use-inert-root";
 export { useIsMobile, useMediaQuery } from "./use-mobile";
 export { useMotionRest } from "./use-motion-rest";
 export {
