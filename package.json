@@ -23,7 +23,7 @@
     "lint": "bunx biome lint --error-on-warnings .",
     "typecheck": "bun run --cwd server typecheck && bun run --cwd agent-computer typecheck && bun run --cwd app typecheck",
     "check:arch": "bun scripts/check-arch.ts",
-    "check": "bun run typecheck && bun run lint && bun run check:arch",
+    "check": "bun run typecheck && bun run format:check && bun run lint && bun run check:arch",
     "test:formal": "bun scripts/run-formal-tests.ts",
     "test:server": "bun test server/tests",
     "test:app": "bun test app/tests",

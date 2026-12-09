@@ -4,7 +4,8 @@
 
 ## 命令清单（Commands）
 
-- **快速门禁**：`bun run check`（`typecheck` + 0-warning Biome lint + `scripts/check-arch.ts` AST 架构门禁）。
+- **快速门禁**：`bun run check`（`typecheck` + Biome 格式检查 `format:check` + 0-warning Biome lint + `scripts/check-arch.ts` AST 架构门禁）。
+- **代码格式**：`bun run format:check`（检查 Biome 格式，与 CI 对齐）、`bun run format`（自动修复格式漂移）。
 - **形式化与属性测试**：`bun run test:formal`（高危状态机 BFS 证明与 `fast-check` 属性测试）。
 - **分端测试**：`bun run test:server`、`bun run test:app`、`bun run test:pc`。
 - **前端构建**：`bun run --filter app build`（依次执行 `generate:app-config` 与 Vite 生产构建）。

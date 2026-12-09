@@ -42,7 +42,7 @@ jobs:
         run: bun install --frozen-lockfile --omit=peer
       - name: App build (generates routeTree.gen.ts)
         run: bun run --filter app build
-      - name: Typecheck, Biome lint and AST architecture guard
+      - name: Typecheck, Biome format, lint and AST architecture guard
         run: bun run check
       - name: Formal state-machine verification
         run: bun run test:formal
@@ -85,6 +85,8 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-bun-
       - run: bun install --frozen-lockfile --omit=peer --linker hoisted
+      - name: Whole-repo Biome format check
+        run: bun run format:check
       - name: Whole-repo Biome lint (0 error 0 warning)
         run: bun run lint
 
