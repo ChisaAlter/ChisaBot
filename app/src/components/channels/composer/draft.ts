@@ -157,6 +157,18 @@ export function enforceSingleAgent(segments: Segment[]): Segment[] {
  */
 export type CommandKind = "chip" | "prompt" | "action";
 
+export type PromptTemplatePayload = {
+  id: string;
+  slug: string;
+  title: string;
+  description?: string;
+  content: string;
+};
+
+export type CommandActionContext = {
+  openPromptTemplate?: (template: PromptTemplatePayload) => void;
+};
+
 export type CommandOption = {
   id: string;
   name: string;
@@ -166,13 +178,21 @@ export type CommandOption = {
   /** Text substituted for the command when `kind` is `prompt`. */
   prompt?: string;
   /** Side effect run when `kind` is `action`. */
-  run?: () => void;
+  run?: (ctx?: CommandActionContext) => void;
+};
+
+export type AppliedCommandAction = {
+  run: (ctx?: CommandActionContext) => void;
+  /** Character offset in the resulting segments where the slash command chip was removed. */
+  offset: number;
 };
 
 export type AppliedCommands = {
   segments: Segment[];
   /** Actions to run after the new segments are committed to state. */
-  actions: (() => void)[];
+  actions: ((ctx?: CommandActionContext) => void)[];
+  /** Actions paired with the draft offset where their command chip was invoked. */
+  actionEntries: AppliedCommandAction[];
 };
 
 /**
@@ -184,11 +204,14 @@ export function applyCommandChips(
   commands: readonly CommandOption[],
 ): AppliedCommands {
   const byId = new Map(commands.map((command) => [command.id, command]));
-  const actions: (() => void)[] = [];
+  const actions: ((ctx?: CommandActionContext) => void)[] = [];
+  const actionEntries: AppliedCommandAction[] = [];
   let changed = false;
+  let offset = 0;
 
   const rewritten = segments.flatMap<Segment>((segment) => {
     if (segment.type !== "chip" || segment.trigger !== COMMAND_TRIGGER) {
+      offset += segmentsToPlainText([segment]).length;
       return [segment];
     }
 
@@ -197,22 +220,75 @@ export function applyCommandChips(
 
     if (kind === "prompt") {
       changed = true;
-      return command?.prompt ? [text(command.prompt)] : [];
+      if (!command?.prompt) return [];
+      offset += command.prompt.length;
+      return [text(command.prompt)];
     }
 
     if (kind === "action") {
       changed = true;
       if (command?.run) {
         actions.push(command.run);
+        actionEntries.push({ run: command.run, offset });
       }
       return [];
     }
 
+    offset += segmentsToPlainText([segment]).length;
     return [segment];
   });
 
   return {
     segments: changed ? mergeAdjacentTextSegments(rewritten) : segments,
     actions,
+    actionEntries,
   };
+}
+
+/**
+ * Inserts plain text into a segment list at the given plain-text character offset,
+ * preserving surrounding text and chips without auto-sending.
+ */
+export function insertTextAtSegmentOffset(
+  segments: Segment[],
+  offset: number,
+  insertion: string,
+): Segment[] {
+  if (!insertion) return segments;
+  if (segments.length === 0 || offset <= 0) {
+    return mergeAdjacentTextSegments([text(insertion), ...segments]);
+  }
+
+  let cursor = 0;
+  let inserted = false;
+  const out: Segment[] = [];
+
+  for (const segment of segments) {
+    const plain = segmentsToPlainText([segment]);
+    const next = cursor + plain.length;
+
+    if (!inserted && offset <= next) {
+      if (segment.type === "text") {
+        const splitAt = Math.max(0, Math.min(plain.length, offset - cursor));
+        const before = plain.slice(0, splitAt);
+        const after = plain.slice(splitAt);
+        out.push(text(`${before}${insertion}${after}`));
+      } else if (offset <= cursor) {
+        out.push(text(insertion), segment);
+      } else {
+        out.push(segment, text(insertion));
+      }
+      inserted = true;
+    } else {
+      out.push(segment);
+    }
+
+    cursor = next;
+  }
+
+  if (!inserted) {
+    out.push(text(insertion));
+  }
+
+  return mergeAdjacentTextSegments(out);
 }

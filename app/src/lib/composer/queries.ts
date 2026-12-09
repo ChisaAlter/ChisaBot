@@ -25,6 +25,17 @@ export type QuickPhrase = {
   position: number;
 };
 
+export type PromptTemplate = {
+  id: string;
+  slug: string;
+  title: string;
+  description: string;
+  content: string;
+  position: number;
+  createdAt: string;
+  updatedAt: string | null;
+};
+
 export type ComposerCandidate = {
   source: "phrase" | "habit" | "ai";
   text: string;
@@ -35,6 +46,7 @@ export const composerKeys = {
   all: ["composer"] as const,
   settings: () => ["composer", "settings"] as const,
   phrases: () => ["composer", "quick-phrases"] as const,
+  templates: () => ["composer", "prompt-templates"] as const,
   candidates: (botId: string | null, prefix: string) =>
     ["composer", "candidates", { botId, prefix }] as const,
   aiSuggestions: (botId: string | null, text: string) =>
@@ -58,6 +70,17 @@ export function quickPhrasesQueryOptions() {
       client("/api/composer/quick-phrases", "phrases", {
         fallback: "无法加载快捷短语。",
       }),
+  });
+}
+
+export function promptTemplatesQueryOptions() {
+  return queryOptions({
+    queryKey: composerKeys.templates(),
+    queryFn: (): Promise<PromptTemplate[]> =>
+      client("/api/composer/prompt-templates", "templates", {
+        fallback: "无法加载个人提示词模板。",
+      }),
+    staleTime: 30_000,
   });
 }
 

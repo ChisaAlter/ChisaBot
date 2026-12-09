@@ -18,6 +18,7 @@ import type { MiddlewareHandler } from "hono";
 import { Hono } from "hono";
 import type { AppVariables } from "../auth/guards";
 import type { Database } from "../db/client";
+import { ensurePromptTemplatesTable } from "../db/ensure-runtime-tables";
 import {
   type ComposerAiSuggester,
   cleanAiSuggestContext,
@@ -26,6 +27,12 @@ import {
 export const COMPOSER_TEXT_MAX = 500;
 export const COMPOSER_PHRASES_MAX = 200;
 export const COMPOSER_CANDIDATES_MAX = 8;
+export const PROMPT_TEMPLATES_MAX = 200;
+export const PROMPT_TEMPLATE_CONTENT_MAX = 4000;
+export const PROMPT_TEMPLATE_SLUG_MAX = 64;
+export const PROMPT_TEMPLATE_TITLE_MAX = 120;
+export const PROMPT_TEMPLATE_DESCRIPTION_MAX = 300;
+export const RESERVED_TEMPLATE_SLUGS = new Set(["side"]);
 
 export type ComposerSettings = {
   enabled: boolean;
@@ -39,6 +46,17 @@ export type ComposerSettings = {
 export type QuickPhrase = {
   id: string;
   text: string;
+  position: number;
+  createdAt: string;
+  updatedAt: string | null;
+};
+
+export type PromptTemplate = {
+  id: string;
+  slug: string;
+  title: string;
+  description: string;
+  content: string;
   position: number;
   createdAt: string;
   updatedAt: string | null;
@@ -78,6 +96,78 @@ function cleanId(input: unknown): string {
   if (typeof input !== "string" || !/^[A-Za-z0-9_-]{1,80}$/.test(input))
     throw new ComposerValidationError("id 不合法。");
   return input;
+}
+
+function cleanTemplateSlug(input: unknown): string {
+  if (typeof input !== "string")
+    throw new ComposerValidationError("请提供触发词。");
+  const slug = input.trim().replace(/^\/+/, "");
+  if (!slug) throw new ComposerValidationError("触发词不能为空。");
+  if (!/^[a-z0-9_-]{1,64}$/.test(slug)) {
+    throw new ComposerValidationError(
+      `触发词仅支持小写字母、数字、连字符和下划线，最长 ${PROMPT_TEMPLATE_SLUG_MAX} 个字符。`,
+    );
+  }
+  if (RESERVED_TEMPLATE_SLUGS.has(slug)) {
+    throw new ComposerValidationError(
+      `触发词 /${slug} 为系统保留指令，请换一个名称。`,
+    );
+  }
+  return slug;
+}
+
+function cleanTemplateTitle(input: unknown): string {
+  if (typeof input !== "string")
+    throw new ComposerValidationError("请提供模板标题。");
+  const title = input.replace(/\s+/g, " ").trim();
+  if (!title) throw new ComposerValidationError("模板标题不能为空。");
+  if ([...title].length > PROMPT_TEMPLATE_TITLE_MAX) {
+    throw new ComposerValidationError(
+      `模板标题最长 ${PROMPT_TEMPLATE_TITLE_MAX} 字。`,
+    );
+  }
+  return title;
+}
+
+function cleanTemplateDescription(input: unknown): string {
+  if (input === undefined || input === null) return "";
+  if (typeof input !== "string")
+    throw new ComposerValidationError("模板简介必须是文本。");
+  const description = input.replace(/\s+/g, " ").trim();
+  if ([...description].length > PROMPT_TEMPLATE_DESCRIPTION_MAX) {
+    throw new ComposerValidationError(
+      `模板简介最长 ${PROMPT_TEMPLATE_DESCRIPTION_MAX} 字。`,
+    );
+  }
+  return description;
+}
+
+function cleanTemplateContent(input: unknown): string {
+  if (typeof input !== "string")
+    throw new ComposerValidationError("请提供模板内容。");
+  const content = input.replace(/\r\n/g, "\n").trim();
+  if (!content) throw new ComposerValidationError("模板内容不能为空。");
+  if ([...content].length > PROMPT_TEMPLATE_CONTENT_MAX) {
+    throw new ComposerValidationError(
+      `模板内容最长 ${PROMPT_TEMPLATE_CONTENT_MAX} 字。`,
+    );
+  }
+  return content;
+}
+
+function rowToPromptTemplate(row: Record<string, unknown>): PromptTemplate {
+  return {
+    id: String(row.id),
+    slug: String(row.slug),
+    title: String(row.title),
+    description: String(row.description ?? ""),
+    content: String(row.content),
+    position: Number(row.position),
+    createdAt: new Date(row.created_at as string).toISOString(),
+    updatedAt: row.updated_at
+      ? new Date(row.updated_at as string).toISOString()
+      : null,
+  };
 }
 
 export function createComposerService(
@@ -130,6 +220,7 @@ export function createComposerService(
       CREATE INDEX IF NOT EXISTS chisabot_composer_habit_owner_idx
         ON chisabot_composer_habit_items (owner_user_id, agent_id, use_count DESC);
     `);
+    await ensurePromptTemplatesTable(sql);
   }
 
   // ------------------------------------------------------------------ settings
@@ -316,6 +407,119 @@ export function createComposerService(
       );
     }
     return listPhrases(owner);
+  }
+
+  // ------------------------------------------------------------------ prompt templates
+
+  async function listPromptTemplates(owner: string): Promise<PromptTemplate[]> {
+    const rows = await sql.unsafe(
+      "SELECT id, slug, title, description, content, position, created_at, updated_at FROM chisabot_prompt_templates WHERE owner_user_id = $1 ORDER BY position, created_at",
+      [owner],
+    );
+    return (rows as Record<string, unknown>[]).map(rowToPromptTemplate);
+  }
+
+  async function addPromptTemplate(
+    owner: string,
+    input: unknown,
+  ): Promise<PromptTemplate> {
+    const body = (input ?? {}) as Record<string, unknown>;
+    const slug = cleanTemplateSlug(body.slug);
+    const title = cleanTemplateTitle(body.title);
+    const description = cleanTemplateDescription(body.description);
+    const content = cleanTemplateContent(body.content);
+
+    const count = await sql.unsafe(
+      "SELECT count(*)::int AS n FROM chisabot_prompt_templates WHERE owner_user_id = $1",
+      [owner],
+    );
+    if ((count[0] as { n: number }).n >= PROMPT_TEMPLATES_MAX) {
+      throw new ComposerValidationError(
+        `个人提示词模板最多 ${PROMPT_TEMPLATES_MAX} 条。`,
+      );
+    }
+    const exists = await sql.unsafe(
+      "SELECT id FROM chisabot_prompt_templates WHERE owner_user_id = $1 AND slug = $2",
+      [owner, slug],
+    );
+    if (exists.length) {
+      throw new ComposerValidationError(`触发词 /${slug} 已经存在。`);
+    }
+    const id = crypto.randomUUID();
+    const bottom = await sql.unsafe(
+      "SELECT COALESCE(max(position) + 1, 0)::int AS p FROM chisabot_prompt_templates WHERE owner_user_id = $1",
+      [owner],
+    );
+    const position = (bottom[0] as { p: number }).p;
+    const rows = await sql.unsafe(
+      "INSERT INTO chisabot_prompt_templates (id, owner_user_id, slug, title, description, content, position) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id, slug, title, description, content, position, created_at, updated_at",
+      [id, owner, slug, title, description, content, position],
+    );
+    return rowToPromptTemplate(rows[0] as Record<string, unknown>);
+  }
+
+  async function updatePromptTemplate(
+    owner: string,
+    id: string,
+    input: unknown,
+  ): Promise<PromptTemplate | null> {
+    cleanId(id);
+    const body = (input ?? {}) as Record<string, unknown>;
+    const slug = cleanTemplateSlug(body.slug);
+    const title = cleanTemplateTitle(body.title);
+    const description = cleanTemplateDescription(body.description);
+    const content = cleanTemplateContent(body.content);
+
+    const dupe = await sql.unsafe(
+      "SELECT id FROM chisabot_prompt_templates WHERE owner_user_id = $1 AND slug = $2 AND id <> $3",
+      [owner, slug, id],
+    );
+    if (dupe.length) {
+      throw new ComposerValidationError(`触发词 /${slug} 已经存在。`);
+    }
+    const rows = await sql.unsafe(
+      "UPDATE chisabot_prompt_templates SET slug = $3, title = $4, description = $5, content = $6, updated_at = now() WHERE owner_user_id = $1 AND id = $2 RETURNING id, slug, title, description, content, position, created_at, updated_at",
+      [owner, id, slug, title, description, content],
+    );
+    const row = rows[0] as Record<string, unknown> | undefined;
+    return row ? rowToPromptTemplate(row) : null;
+  }
+
+  async function deletePromptTemplate(
+    owner: string,
+    id: string,
+  ): Promise<boolean> {
+    cleanId(id);
+    const rows = await sql.unsafe(
+      "DELETE FROM chisabot_prompt_templates WHERE owner_user_id = $1 AND id = $2 RETURNING id",
+      [owner, id],
+    );
+    return rows.length > 0;
+  }
+
+  async function reorderPromptTemplates(
+    owner: string,
+    input: unknown,
+  ): Promise<PromptTemplate[]> {
+    const ids = (input as Record<string, unknown>)?.ids;
+    if (!Array.isArray(ids) || ids.some((id) => typeof id !== "string")) {
+      throw new ComposerValidationError("请提供 id 顺序列表。");
+    }
+    const existing = await listPromptTemplates(owner);
+    if (ids.length !== existing.length || new Set(ids).size !== ids.length) {
+      throw new ComposerValidationError("顺序列表与现有模板不一致。");
+    }
+    const known = new Set(existing.map((template) => template.id));
+    if (ids.some((id) => !known.has(id))) {
+      throw new ComposerValidationError("顺序列表与现有模板不一致。");
+    }
+    for (const [position, id] of (ids as string[]).entries()) {
+      await sql.unsafe(
+        "UPDATE chisabot_prompt_templates SET position = $3, updated_at = now() WHERE owner_user_id = $1 AND id = $2",
+        [owner, id, position],
+      );
+    }
+    return listPromptTemplates(owner);
   }
 
   // ------------------------------------------------------------------ habits + candidates
@@ -591,6 +795,70 @@ export function createComposerService(
       }
     });
 
+    app.get("/prompt-templates", async (context) =>
+      context.json({ templates: await listPromptTemplates(owner(context)) }),
+    );
+    app.post("/prompt-templates", async (context) => {
+      try {
+        return context.json(
+          {
+            template: await addPromptTemplate(
+              owner(context),
+              await context.req.json().catch(() => null),
+            ),
+          },
+          201,
+        );
+      } catch (error) {
+        if (error instanceof ComposerValidationError)
+          return context.json({ error: error.message }, error.status);
+        throw error;
+      }
+    });
+    app.patch("/prompt-templates/:id", async (context) => {
+      try {
+        const updated = await updatePromptTemplate(
+          owner(context),
+          context.req.param("id"),
+          await context.req.json().catch(() => null),
+        );
+        if (!updated) return context.json({ error: "找不到这条模板。" }, 404);
+        return context.json({ template: updated });
+      } catch (error) {
+        if (error instanceof ComposerValidationError)
+          return context.json({ error: error.message }, error.status);
+        throw error;
+      }
+    });
+    app.delete("/prompt-templates/:id", async (context) => {
+      try {
+        const deleted = await deletePromptTemplate(
+          owner(context),
+          context.req.param("id"),
+        );
+        if (!deleted) return context.json({ error: "找不到这条模板。" }, 404);
+        return context.body(null, 204);
+      } catch (error) {
+        if (error instanceof ComposerValidationError)
+          return context.json({ error: error.message }, error.status);
+        throw error;
+      }
+    });
+    app.post("/prompt-templates/reorder", async (context) => {
+      try {
+        return context.json({
+          templates: await reorderPromptTemplates(
+            owner(context),
+            await context.req.json().catch(() => null),
+          ),
+        });
+      } catch (error) {
+        if (error instanceof ComposerValidationError)
+          return context.json({ error: error.message }, error.status);
+        throw error;
+      }
+    });
+
     app.get("/candidates", async (context) => {
       try {
         return context.json({
@@ -687,6 +955,11 @@ export function createComposerService(
     updatePhrase,
     deletePhrase,
     reorderPhrases,
+    listPromptTemplates,
+    addPromptTemplate,
+    updatePromptTemplate,
+    deletePromptTemplate,
+    reorderPromptTemplates,
     recordHabit,
     recordHabitFeedback,
     candidates,

@@ -11,9 +11,12 @@ export {
   AGENT_TRIGGER,
   canSendDraft,
   COMMAND_TRIGGER,
+  type CommandActionContext,
   type CommandKind,
   type CommandOption,
   type ComposerDraft,
+  insertTextAtSegmentOffset,
+  type PromptTemplatePayload,
 } from "./draft";
 export {
   type QueueAction,

@@ -188,6 +188,7 @@ import {
   modelCatalogQueryOptions,
 } from "@/lib/model-selection/queries";
 import { panelAuthoringForwardedProps, panelKeys } from "@/lib/panels/api";
+import { usePromptTemplateCommands } from "@/lib/composer/prompt-template-commands";
 import { useSkillCommands } from "@/lib/plugins/skill-commands";
 import { queryClient } from "@/query-client";
 import {
@@ -1229,8 +1230,10 @@ export function ChannelChat({
   useActiveBot(runtimeAgentId);
 
   const skillCommands = useSkillCommands(runtimeAgentId);
+  const promptTemplateCommands = usePromptTemplateCommands();
   const composerCommands = useMemo<CommandOption[]>(() => {
-    if (!onOpenSideChat) return skillCommands;
+    const base = [...promptTemplateCommands, ...skillCommands];
+    if (!onOpenSideChat) return base;
     return [
       {
         id: "side",
@@ -1239,9 +1242,9 @@ export function ChannelChat({
         kind: "action",
         run: () => onOpenSideChatRef.current?.(),
       },
-      ...skillCommands,
+      ...base,
     ];
-  }, [skillCommands, onOpenSideChat]);
+  }, [promptTemplateCommands, skillCommands, onOpenSideChat]);
   /*
    * 记下这段对话的样子，下次切回来先画它（DESIGN.md §83）：恢复完成时记一次，离开（切机器人 / 换对话）时
    * 再记一次最新的。agent 会原地改它的数组，所以 `rememberTranscript` 存的是一份拷贝。

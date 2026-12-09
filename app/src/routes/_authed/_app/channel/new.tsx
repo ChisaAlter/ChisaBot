@@ -67,6 +67,7 @@ import { objectConnectionKey } from "@/lib/connection-key";
 import { useModelSelectionSaving } from "@/lib/model-selection/hooks";
 import { assertModelSelectionNotSaving } from "@/lib/model-selection/mutations";
 import { restampOverlayMarker } from "@/lib/overlay-back";
+import { usePromptTemplateCommands } from "@/lib/composer/prompt-template-commands";
 import { useSkillCommands } from "@/lib/plugins/skill-commands";
 import { useMainBot } from "@/lib/settings/message-list";
 import { newId } from "@/lib/new-id";
@@ -251,6 +252,11 @@ function BotChat({
     ? [{ id: chosen.id, name: chosen.name }]
     : [];
   const skillCommands = useSkillCommands(chosen?.id ?? "");
+  const promptTemplateCommands = usePromptTemplateCommands();
+  const composerCommands = useMemo(
+    () => [...promptTemplateCommands, ...skillCommands],
+    [promptTemplateCommands, skillCommands],
+  );
   const modelSaving = useModelSelectionSaving(chosen?.id ?? "");
   const coreSaving = useBotCoreSaving(chosen?.id ?? "");
   const sendLocked = modelSaving || coreSaving;
@@ -554,7 +560,7 @@ function BotChat({
         draftKey={`new:${agent}`}
         onAttachWithoutChannel={(files) => void attach(files)}
         // Commands must be loaded before the first channel message is sent.
-        commands={skillCommands}
+        commands={composerCommands}
         disabled={
           Boolean(loadError) || waitingForUrlAgent || recipients.length === 0
         }

@@ -131,6 +131,8 @@ import {
   type ComposerDraft,
   canSendDraft,
   enforceSingleAgent,
+  insertTextAtSegmentOffset,
+  type PromptTemplatePayload,
   retractRestoredDraft,
   toDraft,
 } from "./draft";
@@ -141,6 +143,7 @@ import {
   screenPickedFiles,
 } from "./picked-files";
 import { PortalPromptArea } from "./portal-prompt-area";
+import { PromptTemplatePopover } from "./prompt-template-popover";
 import { type RejectedFile, RejectedFiles } from "./rejected-files";
 import { PLACEHOLDER_COMMANDS } from "./sources";
 import { type AgentOption, buildTriggers } from "./triggers";
@@ -769,6 +772,38 @@ function ComposerImpl({
   );
   const [hasCandidates, setHasCandidates] = useState(false);
   const [wrappedMultiline, setWrappedMultiline] = useState(false);
+  const [pendingTemplate, setPendingTemplate] = useState<{
+    template: PromptTemplatePayload;
+    insertOffset: number;
+  } | null>(null);
+  const lastTemplateDraftKeyRef = useRef(draftKey);
+  if (lastTemplateDraftKeyRef.current !== draftKey) {
+    lastTemplateDraftKeyRef.current = draftKey;
+    if (pendingTemplate !== null) {
+      setPendingTemplate(null);
+    }
+  }
+  const handleInsertPromptTemplate = useCallback(
+    (resolvedText: string) => {
+      const offset = pendingTemplate?.insertOffset ?? 0;
+      setPendingTemplate(null);
+      if (resolvedText) {
+        setValue((current) =>
+          insertTextAtSegmentOffset(current, offset, resolvedText),
+        );
+      }
+      requestAnimationFrame(() => {
+        promptAreaRef.current?.focus();
+      });
+    },
+    [pendingTemplate],
+  );
+  const handleCancelPromptTemplate = useCallback(() => {
+    setPendingTemplate(null);
+    requestAnimationFrame(() => {
+      promptAreaRef.current?.focus();
+    });
+  }, []);
   const reportDockShape = useReportComposerShape();
   /*
    * 候选条按表面显式启用（candidatesBotId !== undefined）：Composer 是叶子组件，
@@ -2487,15 +2522,19 @@ function ComposerImpl({
         pendingChangeRef.current = next;
         return;
       }
-      const { segments, actions } = applyCommandChips(
+      const { segments, actionEntries } = applyCommandChips(
         enforceSingleAgent(next),
         commandsRef.current,
       );
       setValue(segments);
       // Run after the commit so an action that navigates or opens a panel is not fighting the
       // editor's own state update for the same tick.
-      for (const action of actions) {
-        action();
+      for (const entry of actionEntries) {
+        entry.run({
+          openPromptTemplate: (template) => {
+            setPendingTemplate({ template, insertOffset: entry.offset });
+          },
+        });
       }
     },
     // Deliberately empty: see "STABLE EDITOR INPUTS" above.
@@ -2512,13 +2551,17 @@ function ComposerImpl({
     const next = pendingChangeRef.current;
     pendingChangeRef.current = null;
     if (!next) return;
-    const { segments, actions } = applyCommandChips(
+    const { segments, actionEntries } = applyCommandChips(
       enforceSingleAgent(next),
       commandsRef.current,
     );
     setValue(segments);
-    for (const action of actions) {
-      action();
+    for (const entry of actionEntries) {
+      entry.run({
+        openPromptTemplate: (template) => {
+          setPendingTemplate({ template, insertOffset: entry.offset });
+        },
+      });
     }
   }, []);
 
@@ -3374,6 +3417,16 @@ function ComposerImpl({
       dictation={dictation}
       dragOver={canAttach && dragOver}
       dropZone={dropZone}
+      templatePopover={
+        pendingTemplate ? (
+          <PromptTemplatePopover
+            key={pendingTemplate.template.id}
+            onCancel={handleCancelPromptTemplate}
+            onInsert={handleInsertPromptTemplate}
+            template={pendingTemplate.template}
+          />
+        ) : null
+      }
       editorNode={
         <PortalPromptArea
           aria-label={"消息"}
@@ -3489,6 +3542,7 @@ export type ComposerShellProps = {
   canSendRecording: boolean;
   onFormSubmit: (event: FormEvent<HTMLFormElement>) => void;
   onFormKeyDown: (event: KeyboardEvent<HTMLFormElement>) => void;
+  templatePopover?: ReactNode;
   rejectedNotice: ReactNode;
   filePicker: ReactNode;
   replyQuoteBar: ReactNode;
@@ -3522,6 +3576,7 @@ export function ComposerShell({
   canSendRecording,
   onFormSubmit,
   onFormKeyDown,
+  templatePopover,
   rejectedNotice,
   filePicker,
   replyQuoteBar,
@@ -3546,6 +3601,7 @@ export function ComposerShell({
       ref={containerRef}
       {...dropZone}
     >
+      {templatePopover}
       {rejectedNotice}
       <form
         aria-busy={isBusy}

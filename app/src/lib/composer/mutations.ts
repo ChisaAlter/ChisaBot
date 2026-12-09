@@ -3,6 +3,7 @@ import { client } from "@/lib/client";
 import {
   type ComposerSettings,
   composerKeys,
+  type PromptTemplate,
   type QuickPhrase,
 } from "./queries";
 
@@ -13,6 +14,13 @@ export type ComposerSettingsInput = Partial<ComposerSettings>;
 
 export type QuickPhraseInput = {
   text: string;
+};
+
+export type PromptTemplateInput = {
+  slug: string;
+  title: string;
+  description?: string;
+  content: string;
 };
 
 function invalidateComposer(queryClient: QueryClient) {
@@ -75,6 +83,58 @@ export function reorderQuickPhrasesMutationOptions(queryClient: QueryClient) {
   return mutationOptions({
     mutationFn: (ids: string[]): Promise<Response> =>
       client("/api/composer/quick-phrases/reorder", {
+        method: "POST",
+        body: { ids },
+        fallback: FALLBACK,
+      }),
+    onSuccess: () => invalidateComposer(queryClient),
+  });
+}
+
+export function createPromptTemplateMutationOptions(queryClient: QueryClient) {
+  return mutationOptions({
+    mutationFn: (input: PromptTemplateInput): Promise<PromptTemplate> =>
+      client("/api/composer/prompt-templates", "template", {
+        method: "POST",
+        body: input,
+        fallback: FALLBACK,
+      }),
+    onSuccess: () => invalidateComposer(queryClient),
+  });
+}
+
+export function updatePromptTemplateMutationOptions(queryClient: QueryClient) {
+  return mutationOptions({
+    mutationFn: (variables: {
+      id: string;
+      input: PromptTemplateInput;
+    }): Promise<PromptTemplate> =>
+      client(`/api/composer/prompt-templates/${variables.id}`, "template", {
+        method: "PATCH",
+        body: variables.input,
+        fallback: FALLBACK,
+      }),
+    onSuccess: () => invalidateComposer(queryClient),
+  });
+}
+
+export function deletePromptTemplateMutationOptions(queryClient: QueryClient) {
+  return mutationOptions({
+    mutationFn: (id: string): Promise<Response> =>
+      client(`/api/composer/prompt-templates/${id}`, {
+        method: "DELETE",
+        fallback: FALLBACK,
+      }),
+    onSuccess: () => invalidateComposer(queryClient),
+  });
+}
+
+export function reorderPromptTemplatesMutationOptions(
+  queryClient: QueryClient,
+) {
+  return mutationOptions({
+    mutationFn: (ids: string[]): Promise<PromptTemplate[]> =>
+      client("/api/composer/prompt-templates/reorder", "templates", {
         method: "POST",
         body: { ids },
         fallback: FALLBACK,

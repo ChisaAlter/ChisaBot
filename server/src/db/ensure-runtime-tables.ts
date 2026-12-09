@@ -304,6 +304,23 @@ CREATE INDEX IF NOT EXISTS chisabot_channel_shares_owner_channel
   ON chisabot_channel_shares (owner_user_id, channel_id, created_at DESC);
 `;
 
+export const PROMPT_TEMPLATES_SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS chisabot_prompt_templates (
+  id text PRIMARY KEY,
+  owner_user_id text NOT NULL,
+  slug text NOT NULL,
+  title text NOT NULL,
+  description text NOT NULL DEFAULT '',
+  content text NOT NULL,
+  position integer NOT NULL DEFAULT 0,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz,
+  UNIQUE (owner_user_id, slug)
+);
+CREATE INDEX IF NOT EXISTS chisabot_prompt_templates_owner_idx
+  ON chisabot_prompt_templates (owner_user_id, position);
+`;
+
 export const RUNTIME_TABLES_SCHEMA_SQL = [
   VOICE_TURNS_SCHEMA_SQL,
   DSH_PENDING_DISPOSALS_SCHEMA_SQL,
@@ -313,6 +330,7 @@ export const RUNTIME_TABLES_SCHEMA_SQL = [
   LOCAL_AGENT_DEVICE_SETTINGS_SCHEMA_SQL,
   LOCAL_AGENT_TASKS_SCHEMA_SQL,
   CHANNEL_SHARES_SCHEMA_SQL,
+  PROMPT_TEMPLATES_SCHEMA_SQL,
 ].join("\n");
 
 export type UnsafeSqlRunner = {
@@ -362,6 +380,12 @@ export async function ensureLocalAgentTasksTable(
   await client.unsafe(LOCAL_AGENT_TASKS_SCHEMA_SQL);
 }
 
+export async function ensurePromptTemplatesTable(
+  client: UnsafeSqlRunner,
+): Promise<void> {
+  await client.unsafe(PROMPT_TEMPLATES_SCHEMA_SQL);
+}
+
 export async function ensureAllRuntimeTables(
   client: UnsafeSqlRunner,
 ): Promise<void> {
@@ -372,4 +396,5 @@ export async function ensureAllRuntimeTables(
   await ensureLocalAgentTasksTable(client);
   await ensureAgentCoreTables(client);
   await ensureChannelSharesTable(client);
+  await ensurePromptTemplatesTable(client);
 }
