@@ -72,8 +72,6 @@ export type LivePanelDto = {
   refreshTimeZone: string | null;
   /** 面板后台刷新使用的独立模型（CB-088）；null = 跟随默认模型。 */
   model: string | null;
-  /** @deprecated 过渡兼容字段，值与 `model` 相同。 */
-  refreshModel: string | null;
   /** 最近一次后台刷新因指定模型不可用自动回退默认模型时的温和提示（独立于 error，不触发 stale）。 */
   modelNotice: string | null;
   error: string | null;
@@ -141,7 +139,6 @@ export function toDto(row: LivePanelRow): LivePanelDto {
     refreshAt: row.refreshAt?.split("@")[0] ?? null,
     refreshTimeZone: row.refreshAt?.split("@")[1] ?? null,
     model: row.model ?? null,
-    refreshModel: row.model ?? null,
     modelNotice: row.modelNotice ?? null,
     error: row.error,
     refreshedAt: row.refreshedAt?.toISOString() ?? null,
@@ -1411,7 +1408,6 @@ export function createLivePanelService(deps: LivePanelServiceDeps) {
         refreshAt?: string | null;
         timeZone?: string;
         model?: string | null;
-        refreshModel?: string | null;
       };
       try {
         const panelId = c.req.param("id");
@@ -1420,12 +1416,9 @@ export function createLivePanelService(deps: LivePanelServiceDeps) {
         if (current.removed)
           throw new LivePanelError("这个面板已经删除了", 404);
 
-        const hasModel =
-          body.model !== undefined || body.refreshModel !== undefined;
-        const rawModel =
-          body.model !== undefined ? body.model : body.refreshModel;
+        const rawModel = body.model;
         let validatedModel: string | null | undefined;
-        if (hasModel) {
+        if (rawModel !== undefined) {
           if (deps.resolveBotForActor) {
             const bot = await deps.resolveBotForActor(actor, current.botId);
             if (!bot) throw new LivePanelError("找不到此面板所属的机器人", 404);
