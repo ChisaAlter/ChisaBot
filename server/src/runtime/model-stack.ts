@@ -171,6 +171,17 @@ export function createModelRuntimeStack(deps: {
           message: "Hermetic replay loopback model is ready.",
           latencyMs: 1,
         }),
+        discover: async () => ({
+          ok: true,
+          models: [
+            {
+              id: hermeticReplay.modelId,
+              label: hermeticReplay.modelId,
+              provider: "openai",
+            },
+          ],
+          latencyMs: 1,
+        }),
         resolve: async (): Promise<ModelConnectionRuntime> => ({
           provider: "openai",
           model: hermeticReplay.modelId,

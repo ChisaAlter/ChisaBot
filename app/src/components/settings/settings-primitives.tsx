@@ -435,6 +435,11 @@ export function ModelIdCombobox({
   disabled,
   testId,
   className,
+  open,
+  onOpenChange,
+  ariaDescribedBy,
+  ariaInvalid,
+  footer,
 }: {
   id?: string;
   value: string;
@@ -444,6 +449,11 @@ export function ModelIdCombobox({
   disabled?: boolean;
   testId?: string;
   className?: string;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  ariaDescribedBy?: string;
+  ariaInvalid?: boolean;
+  footer?: React.ReactNode;
 }) {
   const items = options.map((item) => item.id);
   const labels = new Map(options.map((item) => [item.id, item.label]));
@@ -470,12 +480,16 @@ export function ModelIdCombobox({
           onChange(nextInput);
         }
       }}
+      onOpenChange={onOpenChange}
       onValueChange={(picked) => {
         if (typeof picked === "string") onChange(picked);
       }}
+      open={open}
       value={value || null}
     >
       <ComboboxInput
+        aria-describedby={ariaDescribedBy}
+        aria-invalid={ariaInvalid}
         className={cn("w-full font-mono", className)}
         data-testid={testId}
         disabled={disabled}
@@ -503,6 +517,11 @@ export function ModelIdCombobox({
               );
             }}
           </ComboboxList>
+          {footer ? (
+            <div className="border-t border-border/60 bg-muted/40 px-3 py-1.5 text-muted-foreground text-xs">
+              {footer}
+            </div>
+          ) : null}
         </ComboboxContent>
       ) : null}
     </Combobox>

@@ -1,0 +1,449 @@
+import { describe, expect, test } from "bun:test";
+import { createPlatformAdminRoutes } from "../src/admin/platform-routes";
+import { encryptSecret } from "../src/credentials";
+import {
+  createModelSettingsService,
+  type ModelSettingsSnapshot,
+  type ModelSettingsStore,
+  ModelSettingsValidationError,
+} from "../src/model-settings";
+
+const ENCRYPTION_KEY = Buffer.alloc(32, 7).toString("base64");
+
+function mockFetch(
+  handler: (url: string | URL | Request, init?: RequestInit) => Promise<Response>,
+): typeof fetch {
+  return handler as unknown as typeof fetch;
+}
+
+function createMemoryStore(
+  initial: ModelSettingsSnapshot | null = null,
+): ModelSettingsStore {
+  let snapshot = initial;
+  return {
+    async read() {
+      return snapshot;
+    },
+    async update(change) {
+      snapshot = await change(snapshot);
+      return snapshot;
+    },
+  };
+}
+
+function createService(options: {
+  store?: ModelSettingsStore;
+  fetch: typeof fetch;
+  fallbackApiKey?: () => Promise<string | null>;
+  discoverTimeoutMs?: number;
+}) {
+  return createModelSettingsService({
+    store: options.store ?? createMemoryStore(),
+    encryptionKey: ENCRYPTION_KEY,
+    fallback: {
+      provider: "openai",
+      model: "gpt-4o",
+      baseUrl: "https://api.openai.com/v1",
+      useApiKey: true,
+    },
+    fallbackApiKey: options.fallbackApiKey ?? (async () => null),
+    fetch: options.fetch,
+    discoverTimeoutMs: options.discoverTimeoutMs,
+  });
+}
+
+describe("model settings draft discovery", () => {
+  test("discovers OpenAI-compatible models with Bearer auth without requiring model ID", async () => {
+    let seenUrl = "";
+    let seenAuth = "";
+    let seenRedirect = "";
+    const service = createService({
+      fetch: (async (url, init) => {
+        seenUrl = String(url);
+        const headers = new Headers(init?.headers);
+        seenAuth = headers.get("authorization") ?? "";
+        seenRedirect = init?.redirect ?? "";
+        return new Response(
+          JSON.stringify({
+            object: "list",
+            data: [
+              { id: "deepseek-chat", owned_by: "deepseek" },
+              { id: "deepseek-reasoner", owned_by: "deepseek" },
+              { id: "text-embedding-3", kind: "embedding" },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }) as typeof fetch,
+    });
+
+    const result = await service.discover({
+      provider: "openai",
+      baseUrl: "https://api.deepseek.com",
+      useApiKey: true,
+      apiKey: "sk-deepseek-test",
+    });
+
+    expect(result.ok).toBe(true);
+    expect(seenUrl).toBe("https://api.deepseek.com/v1/models");
+    expect(seenAuth).toBe("Bearer sk-deepseek-test");
+    expect(seenRedirect).toBe("error");
+    expect(result.models.map((m) => m.id)).toEqual([
+      "deepseek-chat",
+      "deepseek-reasoner",
+    ]);
+  });
+
+  test("discovers Anthropic models with x-api-key and anthropic-version headers", async () => {
+    let seenUrl = "";
+    let seenKey = "";
+    let seenVersion = "";
+    const service = createService({
+      fetch: (async (url, init) => {
+        seenUrl = String(url);
+        const headers = new Headers(init?.headers);
+        seenKey = headers.get("x-api-key") ?? "";
+        seenVersion = headers.get("anthropic-version") ?? "";
+        return new Response(
+          JSON.stringify({
+            data: [
+              {
+                id: "claude-sonnet-4-20250514",
+                display_name: "Claude Sonnet 4",
+                type: "model",
+              },
+              {
+                id: "claude-3-5-haiku-20241022",
+                display_name: "Claude 3.5 Haiku",
+                type: "model",
+              },
+            ],
+            has_more: true,
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }) as typeof fetch,
+    });
+
+    const result = await service.discover({
+      provider: "anthropic",
+      baseUrl: "https://api.anthropic.com/v1",
+      useApiKey: true,
+      apiKey: "sk-ant-test",
+    });
+
+    expect(result.ok).toBe(true);
+    expect(seenUrl).toBe("https://api.anthropic.com/v1/models");
+    expect(seenKey).toBe("sk-ant-test");
+    expect(seenVersion).toBe("2023-06-01");
+    expect(result.models).toEqual([
+      {
+        id: "claude-sonnet-4-20250514",
+        label: "Claude Sonnet 4",
+        provider: "",
+      },
+      {
+        id: "claude-3-5-haiku-20241022",
+        label: "Claude 3.5 Haiku",
+        provider: "",
+      },
+    ]);
+  });
+
+  test("falls back to Ollama /api/tags when /v1/models returns 404 or empty list", async () => {
+    const requestedUrls: string[] = [];
+    const service404 = createService({
+      fetch: (async (url) => {
+        requestedUrls.push(String(url));
+        if (String(url).endsWith("/v1/models")) {
+          return new Response("Not Found", { status: 404 });
+        }
+        return new Response(
+          JSON.stringify({
+            models: [
+              { name: "qwen2.5:14b", model: "qwen2.5:14b" },
+              { name: "llama3.2:latest", model: "llama3.2:latest" },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }) as typeof fetch,
+    });
+
+    const res404 = await service404.discover({
+      provider: "openai",
+      baseUrl: "http://127.0.0.1:11434/v1",
+      useApiKey: false,
+    });
+    expect(res404.ok).toBe(true);
+    expect(requestedUrls).toEqual([
+      "http://127.0.0.1:11434/v1/models",
+      "http://127.0.0.1:11434/api/tags",
+    ]);
+    expect(res404.models.map((m) => m.id)).toEqual([
+      "qwen2.5:14b",
+      "llama3.2:latest",
+    ]);
+
+    const serviceEmpty = createService({
+      fetch: (async (url) => {
+        if (String(url).endsWith("/v1/models")) {
+          return new Response(JSON.stringify({ data: [] }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        }
+        return new Response(
+          JSON.stringify({
+            models: [{ name: "deepseek-r1:8b" }],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }) as typeof fetch,
+    });
+
+    const resEmpty = await serviceEmpty.discover({
+      provider: "openai",
+      baseUrl: "http://localhost:11434/v1",
+      useApiKey: false,
+    });
+    expect(resEmpty.ok).toBe(true);
+    expect(resEmpty.models.map((m) => m.id)).toEqual(["deepseek-r1:8b"]);
+  });
+
+  test("reuses stored encrypted API key for active endpoint and rejects reuse on changed baseUrl or protocol", async () => {
+    const encrypted = await encryptSecret(ENCRYPTION_KEY, "sk-stored-secret");
+    const store = createMemoryStore({
+      connection: {
+        provider: "openai",
+        model: "deepseek-chat",
+        baseUrl: "https://api.deepseek.com/v1",
+        useApiKey: true,
+      },
+      encryptedApiKey: encrypted,
+    });
+    let seenAuth = "";
+    const service = createService({
+      store,
+      fetch: (async (_url, init) => {
+        seenAuth = new Headers(init?.headers).get("authorization") ?? "";
+        return new Response(
+          JSON.stringify({ data: [{ id: "deepseek-chat" }] }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }) as typeof fetch,
+    });
+
+    const okResult = await service.discover({
+      provider: "openai",
+      baseUrl: "https://api.deepseek.com/v1",
+      useApiKey: true,
+    });
+    expect(okResult.ok).toBe(true);
+    expect(seenAuth).toBe("Bearer sk-stored-secret");
+
+    await expect(
+      service.discover({
+        provider: "openai",
+        baseUrl: "https://api.openai.com/v1",
+        useApiKey: true,
+      }),
+    ).rejects.toBeInstanceOf(ModelSettingsValidationError);
+
+    await expect(
+      service.discover({
+        provider: "anthropic",
+        baseUrl: "https://api.deepseek.com/v1",
+        useApiKey: true,
+      }),
+    ).rejects.toBeInstanceOf(ModelSettingsValidationError);
+  });
+
+  test("rejects invalid URLs with embedded credentials, query params, hash, or non-http scheme", async () => {
+    const service = createService({
+      fetch: mockFetch(async () => new Response("{}")),
+    });
+
+    for (const badUrl of [
+      "ftp://example.com/v1",
+      "https://user:pass@api.openai.com/v1",
+      "https://api.openai.com/v1?key=123",
+      "https://api.openai.com/v1#frag",
+      "not-a-url",
+    ]) {
+      await expect(
+        service.discover({
+          provider: "openai",
+          baseUrl: badUrl,
+          useApiKey: false,
+        }),
+      ).rejects.toBeInstanceOf(ModelSettingsValidationError);
+    }
+  });
+
+  test("rejects oversized responses (> 2 MB) safely", async () => {
+    const serviceHeaderCap = createService({
+      fetch: mockFetch(
+        async () =>
+          new Response("{}", {
+            status: 200,
+            headers: {
+              "content-type": "application/json",
+              "content-length": String(3 * 1024 * 1024),
+            },
+          }),
+      ),
+    });
+
+    const headerRes = await serviceHeaderCap.discover({
+      provider: "openai",
+      baseUrl: "https://api.openai.com/v1",
+      useApiKey: true,
+      apiKey: "sk-test",
+    });
+    expect(headerRes.ok).toBe(false);
+    expect(headerRes.message).toContain("2 MB");
+
+    const hugeChunk = new Uint8Array(2 * 1024 * 1024 + 64).fill(97);
+    const serviceStreamCap = createService({
+      fetch: mockFetch(
+        async () =>
+          new Response(hugeChunk, {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          }),
+      ),
+    });
+
+    const streamRes = await serviceStreamCap.discover({
+      provider: "openai",
+      baseUrl: "https://api.openai.com/v1",
+      useApiKey: true,
+      apiKey: "sk-test",
+    });
+    expect(streamRes.ok).toBe(false);
+    expect(streamRes.message).toContain("2 MB");
+  });
+
+  test("maps 401, 404, and timeout to safe Chinese messages without leaking secrets or upstream body", async () => {
+    const secret = "sk-super-secret-value-999";
+    const service401 = createService({
+      fetch: mockFetch(
+        async () => new Response(`Invalid key: ${secret}`, { status: 401 }),
+      ),
+    });
+    const res401 = await service401.discover({
+      provider: "openai",
+      baseUrl: "https://api.openai.com/v1",
+      useApiKey: true,
+      apiKey: secret,
+    });
+    expect(res401.ok).toBe(false);
+    expect(res401.message).toContain("认证失败");
+    expect(res401.message).not.toContain(secret);
+
+    const service404 = createService({
+      fetch: mockFetch(
+        async () =>
+          new Response("upstream custom 404 body", {
+            status: 404,
+          }),
+      ),
+    });
+    const res404 = await service404.discover({
+      provider: "openai",
+      baseUrl: "https://gateway.example.com/v1",
+      useApiKey: true,
+      apiKey: secret,
+    });
+    expect(res404.ok).toBe(false);
+    expect(res404.message).toContain("/models");
+    expect(res404.message).not.toContain("upstream custom 404 body");
+
+    const serviceTimeout = createService({
+      discoverTimeoutMs: 40,
+      fetch: mockFetch(
+        (_url, init) =>
+          new Promise((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => {
+              const err = new Error("aborted");
+              err.name = "AbortError";
+              reject(err);
+            });
+          }),
+      ),
+    });
+    const resTimeout = await serviceTimeout.discover({
+      provider: "openai",
+      baseUrl: "https://api.openai.com/v1",
+      useApiKey: true,
+      apiKey: secret,
+    });
+    expect(resTimeout.ok).toBe(false);
+    expect(resTimeout.message).toContain("超时");
+  });
+
+  test("POST /api/admin/model-settings/discover enforces admin auth and Cache-Control: no-store", async () => {
+    const service = createService({
+      fetch: mockFetch(
+        async () =>
+          new Response(JSON.stringify({ data: [{ id: "deepseek-chat" }] }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          }),
+      ),
+    });
+
+    let currentRole: "admin" | "user" = "user";
+    const routes = createPlatformAdminRoutes({
+      requireUser: async (context, next) => {
+        context.set("actor", {
+          id: "u1",
+          email: "admin@example.com",
+          name: "Admin",
+          role: currentRole,
+        });
+        await next();
+      },
+      jsonWriteBodyLimit: async (_context, next) => {
+        await next();
+      },
+      modelSettings: service,
+    });
+
+    const forbidden = await routes.request(
+      "/api/admin/model-settings/discover",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          provider: "openai",
+          baseUrl: "https://api.deepseek.com/v1",
+          useApiKey: true,
+          apiKey: "sk-test",
+        }),
+      },
+    );
+    expect(forbidden.status).toBe(403);
+
+    currentRole = "admin";
+    const ok = await routes.request("/api/admin/model-settings/discover", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        provider: "openai",
+        baseUrl: "https://api.deepseek.com/v1",
+        useApiKey: true,
+        apiKey: "sk-test",
+      }),
+    });
+    expect(ok.status).toBe(200);
+    expect(ok.headers.get("cache-control")).toBe("no-store");
+    const payload = (await ok.json()) as {
+      ok: boolean;
+      models: Array<{ id: string }>;
+    };
+    expect(payload.ok).toBe(true);
+    expect(payload.models.map((m) => m.id)).toEqual(["deepseek-chat"]);
+  });
+});

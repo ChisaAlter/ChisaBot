@@ -283,6 +283,7 @@ export function createPlatformAdminRoutes(options: {
     ["GET", "/api/admin/model-settings", "get"],
     ["PUT", "/api/admin/model-settings", "save"],
     ["POST", "/api/admin/model-settings/test", "test"],
+    ["POST", "/api/admin/model-settings/discover", "discover"],
   ] as const) {
     routes.on(
       method,
@@ -301,6 +302,8 @@ export function createPlatformAdminRoutes(options: {
           const body = await context.req.json().catch(() => null);
           if (action === "test")
             return context.json(await modelSettings.test(body));
+          if (action === "discover")
+            return context.json(await modelSettings.discover(body));
           return context.json({
             config: await modelSettings.save(body, context.var.actor.id),
           });

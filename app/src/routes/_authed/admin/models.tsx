@@ -23,6 +23,11 @@ import {
   VisionDefaultCard,
 } from "@/components/settings/media-models";
 import { MediaPoolSettingsSection } from "@/components/settings/media-pool-settings";
+import {
+  ModelDiscoveryField,
+  type ModelDiscoveryStatus,
+} from "@/components/settings/model-discovery-field";
+import { ModelProviderPresetPicker } from "@/components/settings/model-provider-presets";
 import { PooledApiKeysDialog } from "@/components/settings/pooled-api-keys";
 import {
   SecretInput,
@@ -57,6 +62,8 @@ import {
   type ModelSettingsCurrent,
   type ModelSettingsDraft,
   type ModelSettingsErrors,
+  modelDiscoveryInput,
+  modelDiscoveryValidation,
   modelSettingsInput,
   modelSettingsValidation,
   type PooledKeyDraft,
@@ -64,9 +71,17 @@ import {
   pooledKeyDraftsFromCurrent,
 } from "@/lib/model-settings/form";
 import {
+  type DiscoveredModelItem,
+  discoverModelsMutationOptions,
   saveModelSettingsMutationOptions,
   testModelConnectionMutationOptions,
 } from "@/lib/model-settings/mutations";
+import {
+  applyModelPresetToDraft,
+  findMatchingModelPreset,
+  MODEL_PROVIDER_PRESETS,
+  type ModelProviderPreset,
+} from "@/lib/model-settings/presets";
 import { modelSettingsQueryOptions } from "@/lib/model-settings/queries";
 import { useRouteTab } from "@/lib/settings/tab-hash";
 
@@ -299,41 +314,131 @@ function ChatModelSection({ config }: { config: ModelSettingsCurrent }) {
   const queryClient = useQueryClient();
   const save = useMutation(saveModelSettingsMutationOptions(queryClient));
   const testConnection = useMutation(testModelConnectionMutationOptions());
+  const discoverModel = useMutation(discoverModelsMutationOptions());
 
   const [current, setCurrent] = useState(config);
   const [draft, setDraft] = useState<ModelSettingsDraft>(() =>
     draftFromConfig(config),
+  );
+  const [presetId, setPresetId] = useState<string | undefined>(
+    () => findMatchingModelPreset(config.provider, config.baseUrl)?.id,
   );
   const [errors, setErrors] = useState<ModelSettingsErrors>({});
   const [feedback, setFeedback] = useState<{
     ok: boolean;
     message: string;
   } | null>(null);
+  const [discoveredModels, setDiscoveredModels] = useState<
+    DiscoveredModelItem[]
+  >([]);
+  const [discoveryStatus, setDiscoveryStatus] = useState<ModelDiscoveryStatus>({
+    kind: "idle",
+  });
+  const [comboboxOpen, setComboboxOpen] = useState(false);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [chatDialogOpen, setChatDialogOpen] = useState(false);
   const [poolDialogOpen, setPoolDialogOpen] = useState(false);
   const nextPooledKeyRef = useRef(0);
+  const discoverSeqRef = useRef(0);
 
+  const activePreset =
+    MODEL_PROVIDER_PRESETS.find((preset) => preset.id === presetId) ??
+    findMatchingModelPreset(draft.provider, draft.baseUrl);
   const busy = save.isPending || testConnection.isPending;
+
+  function resetDiscovery() {
+    discoverSeqRef.current += 1;
+    setDiscoveredModels([]);
+    setDiscoveryStatus({ kind: "idle" });
+    setComboboxOpen(false);
+  }
 
   function syncDraftToCurrent() {
     setDraft(draftFromConfig(current));
+    setPresetId(findMatchingModelPreset(current.provider, current.baseUrl)?.id);
     setErrors({});
     setFeedback(null);
+    resetDiscovery();
+  }
+
+  function applyPreset(preset: ModelProviderPreset) {
+    const isDifferentPreset = preset.id !== presetId;
+    setPresetId(preset.id);
+    setDraft((previous) => applyModelPresetToDraft(previous, preset));
+    setErrors({});
+    setFeedback(null);
+    setSavedNotice(null);
+    if (isDifferentPreset) resetDiscovery();
   }
 
   function change<Key extends keyof ModelSettingsDraft>(
     key: Key,
     value: ModelSettingsDraft[Key],
   ) {
+    const nextProvider =
+      key === "provider"
+        ? (value as ModelSettingsDraft["provider"])
+        : draft.provider;
+    const nextBaseUrl =
+      key === "baseUrl" ? (value as string) : draft.baseUrl;
     setDraft((previous) => ({
       ...previous,
       [key]: value,
       ...(key === "useApiKey" && !value ? { apiKey: "" } : {}),
     }));
+    if (key === "baseUrl" || key === "provider") {
+      setPresetId(findMatchingModelPreset(nextProvider, nextBaseUrl)?.id);
+    }
     setErrors({});
     setFeedback(null);
     setSavedNotice(null);
+    if (key === "baseUrl" || key === "provider" || key === "useApiKey") {
+      resetDiscovery();
+    }
+  }
+
+  async function handleDiscover() {
+    if (busy || discoverModel.isPending) return;
+    const validation = modelDiscoveryValidation(draft, current);
+    setErrors(validation);
+    if (Object.keys(validation).length > 0) return;
+
+    const seq = ++discoverSeqRef.current;
+    setDiscoveryStatus({ kind: "loading" });
+    try {
+      const result = await discoverModel.mutateAsync(
+        modelDiscoveryInput(draft),
+      );
+      if (discoverSeqRef.current !== seq) return;
+      if (!result.ok) {
+        setDiscoveryStatus({
+          kind: "error",
+          message:
+            result.message || "无法获取模型列表，请直接手动输入模型 ID。",
+        });
+        return;
+      }
+      setDiscoveredModels(result.models);
+      if (result.models.length === 0) {
+        setDiscoveryStatus({
+          kind: "empty",
+          message: "接口未返回可用模型，请直接手动输入模型 ID。",
+        });
+        setComboboxOpen(false);
+      } else {
+        setDiscoveryStatus({ kind: "loaded", count: result.models.length });
+        setComboboxOpen(true);
+      }
+    } catch (error) {
+      if (discoverSeqRef.current !== seq) return;
+      setDiscoveryStatus({
+        kind: "error",
+        message:
+          error instanceof Error
+            ? error.message
+            : "无法获取模型列表，请直接手动输入模型 ID。",
+      });
+    }
   }
 
   function addPooledKey() {
@@ -574,6 +679,18 @@ function ChatModelSection({ config }: { config: ModelSettingsCurrent }) {
         <div className="space-y-4">
           <FieldGroup>
             <Field>
+              <FieldLabel>{"常见服务商预设"}</FieldLabel>
+              <ModelProviderPresetPicker
+                activePresetId={presetId}
+                align="start"
+                collapsible
+                disabled={busy || discoverModel.isPending}
+                onSelect={applyPreset}
+                testIdPrefix="admin-model-preset"
+              />
+            </Field>
+
+            <Field>
               <FieldLabel htmlFor="model-provider">{"接口协议"}</FieldLabel>
               <Select
                 disabled={busy}
@@ -595,24 +712,6 @@ function ChatModelSection({ config }: { config: ModelSettingsCurrent }) {
               <FieldDescription>
                 {"MiniMax、DeepSeek、Ollama 等兼容接口选择 OpenAI 兼容。"}
               </FieldDescription>
-            </Field>
-
-            <Field data-invalid={Boolean(errors.model)}>
-              <FieldLabel htmlFor="model-name">{"模型名称"}</FieldLabel>
-              <Input
-                aria-invalid={Boolean(errors.model)}
-                autoComplete="off"
-                disabled={busy}
-                id="model-name"
-                onChange={(event) => change("model", event.target.value)}
-                placeholder="例如 MiniMax-M3.1-Flash-Preview"
-                spellCheck={false}
-                value={draft.model}
-              />
-              <FieldDescription id="model-name-help">
-                {"填写接口支持的完整模型 ID。"}
-              </FieldDescription>
-              <FieldError>{errors.model}</FieldError>
             </Field>
 
             <Field data-invalid={Boolean(errors.baseUrl)}>
@@ -682,6 +781,27 @@ function ChatModelSection({ config }: { config: ModelSettingsCurrent }) {
                 <FieldError>{errors.apiKey}</FieldError>
               </Field>
             ) : null}
+
+            <ModelDiscoveryField
+              comboboxOpen={comboboxOpen}
+              description="点击「获取模型列表」自动发现接口可用模型，或直接手动输入完整模型 ID。"
+              disabled={busy}
+              discoveredModels={discoveredModels}
+              discovering={discoverModel.isPending}
+              discoveryStatus={discoveryStatus}
+              error={errors.model}
+              id="model-name"
+              label="模型名称"
+              onChange={(next) => change("model", next)}
+              onComboboxOpenChange={setComboboxOpen}
+              onDiscover={() => void handleDiscover()}
+              placeholder={
+                activePreset?.modelPlaceholder ??
+                "例如 MiniMax-M3.1-Flash-Preview"
+              }
+              testIdPrefix="admin-model"
+              value={draft.model}
+            />
           </FieldGroup>
 
           {feedback?.ok ? (

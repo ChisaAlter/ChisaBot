@@ -174,6 +174,46 @@ export function describePooledKeyHealth(
   };
 }
 
+export type ModelDiscoverySubmission = Omit<ModelSettingsInput, "model">;
+
+export function modelDiscoveryInput(
+  draft: ModelSettingsDraft,
+): ModelDiscoverySubmission {
+  const apiKey = draft.apiKey.trim();
+  const pooledKeys = pooledKeysInputFromDraft(draft);
+  return {
+    provider: draft.provider,
+    baseUrl:
+      normalizedEndpoint(draft.baseUrl, draft.provider) ?? draft.baseUrl.trim(),
+    useApiKey: draft.useApiKey,
+    ...(draft.useApiKey && apiKey ? { apiKey } : {}),
+    ...(pooledKeys ? { pooledKeys } : {}),
+  };
+}
+
+export function modelDiscoveryValidation(
+  draft: ModelSettingsDraft,
+  current: ModelSettingsCurrent,
+): Pick<ModelSettingsErrors, "baseUrl" | "apiKey"> {
+  const errors: Pick<ModelSettingsErrors, "baseUrl" | "apiKey"> = {};
+  const endpoint = normalizedEndpoint(draft.baseUrl, draft.provider);
+  if (!endpoint) {
+    errors.baseUrl =
+      "请输入完整的 HTTP 或 HTTPS 地址，地址中不要包含密钥、查询参数或片段。";
+  }
+  if (
+    draft.useApiKey &&
+    !draft.apiKey.trim() &&
+    (!current.useApiKey ||
+      !current.hasApiKey ||
+      draft.provider !== current.provider ||
+      endpoint !== normalizedEndpoint(current.baseUrl, current.provider))
+  ) {
+    errors.apiKey = "请先填写 API Key，或关闭“需要 API Key”后再获取模型列表。";
+  }
+  return errors;
+}
+
 export function modelSettingsInput(
   draft: ModelSettingsDraft,
 ): ModelSettingsInput {
