@@ -119,6 +119,7 @@ function AuditPage() {
           <ErrorCard
             className="mt-4"
             description="活动记录暂时读不到，刷新一下再试。"
+            onRetry={() => void events.refetch()}
             title="活动记录读取失败"
           />
         ) : rows.length === 0 ? (

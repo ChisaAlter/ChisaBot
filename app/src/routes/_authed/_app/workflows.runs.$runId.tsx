@@ -247,7 +247,22 @@ function RunPage() {
       </Card>
 
       {run.status === "failed" && run.error ? (
-        <ErrorCard className="mt-3" description={run.error} title="运行失败" />
+        <ErrorCard
+          action={
+            <Button
+              className="mt-2"
+              nativeButton={false}
+              render={<Link search={{ run: run.workflowId }} to="/workflows" />}
+              size="sm"
+              variant="outline"
+            >
+              {"重新运行"}
+            </Button>
+          }
+          className="mt-3"
+          description={run.error}
+          title="运行失败"
+        />
       ) : null}
       {run.status === "cancelled" && run.error ? <p className="wf-muted mt-3">{run.error}</p> : null}
 

@@ -425,6 +425,10 @@ function ConnectionSettingsPage() {
                 <ErrorCard
                   className="mt-3"
                   description={pcLocal.localServer.error}
+                  onRetry={() => {
+                    void capabilities.refetch();
+                    void profilesQuery.refetch();
+                  }}
                   title="本地服务异常"
                 />
               ) : null}
@@ -507,6 +511,10 @@ function ConnectionSettingsPage() {
             <ErrorCard
               className="mb-3"
               description={actionError}
+              onRetry={() => {
+                setActionError(null);
+                void profilesQuery.refetch();
+              }}
               title="环境操作失败"
             />
           ) : null}
@@ -1029,7 +1037,11 @@ function LocalMigrationDialog({
           ) : null}
 
           {runError ? (
-            <ErrorCard description={runError} title="迁移未能完成" />
+            <ErrorCard
+              description={runError}
+              onRetry={() => void handleRunMigration()}
+              title="迁移未能完成"
+            />
           ) : null}
 
           {result ? (
@@ -1057,6 +1069,7 @@ function LocalMigrationDialog({
             ) : (
               <ErrorCard
                 description={partialFailureText}
+                onRetry={() => void handleRunMigration()}
                 title="迁移部分失败"
               />
             )

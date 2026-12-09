@@ -462,6 +462,11 @@ function Overview({ data }: { data: SystemUpdateOverview }) {
         <ErrorCard
           className="mt-4"
           description={data.source.error}
+          onRetry={() =>
+            void queryClient.invalidateQueries({
+              queryKey: systemUpdateKeys.overview,
+            })
+          }
           title="检查更新失败"
         />
       ) : null}

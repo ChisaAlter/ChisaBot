@@ -308,6 +308,7 @@ function RoutingPolicyForm({ current }: { current: AdaptiveRoutingPolicy }) {
         ) : logsQuery.error ? (
           <ErrorCard
             description={logsQuery.error.message}
+            onRetry={() => void logsQuery.refetch()}
             title="无法读取路由决策日志"
           />
         ) : (logsQuery.data?.items.length ?? 0) === 0 ? (

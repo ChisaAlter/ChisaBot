@@ -365,6 +365,7 @@ function ScenarioRoutingForm({
         ) : logs.error ? (
           <ErrorCard
             description={logs.error.message}
+            onRetry={() => void logs.refetch()}
             title="决策日志暂时不可用"
           />
         ) : !logs.data?.items.length ? (

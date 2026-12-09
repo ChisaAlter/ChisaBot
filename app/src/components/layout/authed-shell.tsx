@@ -186,11 +186,44 @@ export const ShellSidebar = memo(function ShellSidebar({
 }) {
   return (
     <>
-      <LeftRail className="glass-sidebar-container" parked={scope !== "app"} />
+      <ScopedErrorBoundary
+        className="glass-sidebar-container"
+        description="聊天侧边栏渲染出现异常，主工作区仍可正常使用。"
+        region="sidebar-chat"
+        resetKey={scope}
+        routePath="sidebar:chat"
+        scope="sidebar"
+        title="侧边栏暂时无法显示"
+        variant="sidebar"
+      >
+        <LeftRail className="glass-sidebar-container" parked={scope !== "app"} />
+      </ScopedErrorBoundary>
       {scope === "settings" ? (
-        <SettingsSidebar className="glass-sidebar-container" />
+        <ScopedErrorBoundary
+          className="glass-sidebar-container"
+          description="设置导航渲染出现异常，右侧内容区仍可正常使用。"
+          region="sidebar-settings"
+          resetKey={scope}
+          routePath="sidebar:settings"
+          scope="sidebar"
+          title="侧边栏暂时无法显示"
+          variant="sidebar"
+        >
+          <SettingsSidebar className="glass-sidebar-container" />
+        </ScopedErrorBoundary>
       ) : scope === "admin" ? (
-        <AdminSidebar className="glass-sidebar-container" />
+        <ScopedErrorBoundary
+          className="glass-sidebar-container"
+          description="管理导航渲染出现异常，右侧内容区仍可正常使用。"
+          region="sidebar-admin"
+          resetKey={scope}
+          routePath="sidebar:admin"
+          scope="sidebar"
+          title="侧边栏暂时无法显示"
+          variant="sidebar"
+        >
+          <AdminSidebar className="glass-sidebar-container" />
+        </ScopedErrorBoundary>
       ) : null}
     </>
   );
@@ -346,9 +379,11 @@ function ChatStage({ pathname }: { pathname: string }) {
             key={kept.channelId}
             loadingFallback={<RouteSkeleton />}
             onGoHome={handleGoHome}
+            region="chat-stage"
             resetKey={`${kept.channelId}:${epoch}`}
             routePath={`/channel/${kept.channelId}`}
             scope="channel"
+            variant="stage"
           >
             <KeptChannelPage
               channelId={kept.channelId}
@@ -373,9 +408,11 @@ function ChatStage({ pathname }: { pathname: string }) {
         <ScopedErrorBoundary
           loadingFallback={<RouteSkeleton />}
           onGoHome={handleGoHome}
+          region="route-outlet"
           resetKey={pathname}
           routePath={pathname}
           scope="route"
+          variant="stage"
         >
           <Outlet />
         </ScopedErrorBoundary>

@@ -173,6 +173,7 @@ export function UsageBreakdownCard({
             description={
               breakdownQuery.error?.message ?? "暂时无法加载细分用量数据。"
             }
+            onRetry={() => void breakdownQuery.refetch()}
             title="细分用量账本不可用"
           />
         ) : (
@@ -342,6 +343,7 @@ export function HarnessAndObservationPanel() {
                 description={
                   harnessQuery.error?.message ?? "无法读取 Harness 能力开关。"
                 }
+                onRetry={() => void harnessQuery.refetch()}
                 title="能力开关暂时不可用"
               />
             ) : (
@@ -436,6 +438,7 @@ export function HarnessAndObservationPanel() {
                   observationQuery.error?.message ??
                   "无法读取模型脱敏观测记录。"
                 }
+                onRetry={() => void observationQuery.refetch()}
                 title="观测器数据不可用"
               />
             ) : observationQuery.data.items.length === 0 ? (

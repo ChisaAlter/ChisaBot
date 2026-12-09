@@ -130,7 +130,11 @@ function MagpiePage() {
           title="Magpie 状态暂时无法读取"
         />
       ) : (
-        <Overview data={overview.data} onSync={syncModels} />
+        <Overview
+          data={overview.data}
+          onRefresh={() => void overview.refetch()}
+          onSync={syncModels}
+        />
       )}
     </PageShell>
   );
@@ -138,9 +142,11 @@ function MagpiePage() {
 
 function Overview({
   data,
+  onRefresh,
   onSync,
 }: {
   data: MagpieOverview;
+  onRefresh: () => void;
   onSync: () => Promise<void>;
 }) {
   const update = useQuery(systemUpdateQueryOptions());
@@ -172,6 +178,7 @@ function Overview({
         <ErrorCard
           className="mt-2"
           description={data.error ?? "无法连接 Magpie 管理接口。"}
+          onRetry={onRefresh}
           title="Magpie 当前不可访问"
         />
       ) : null}
@@ -498,7 +505,13 @@ function GatewayUpdateSection({ magpieVersion }: { magpieVersion?: string }) {
       description="Magpie 是自托管的模型网关，可就地升级到镜像标签最新版本，正在回答的对话不受影响。"
       title="网关版本与更新"
     >
-      {error ? <ErrorCard description={error} title="操作没有完成" /> : null}
+      {error ? (
+        <ErrorCard
+          description={error}
+          onRetry={() => void run("check")}
+          title="操作没有完成"
+        />
+      ) : null}
       {blocked ? (
         <PageEmpty>
           {data?.configured
