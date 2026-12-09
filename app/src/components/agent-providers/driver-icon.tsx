@@ -9,6 +9,7 @@ import {
   IconSparkles,
   IconTerminal2,
 } from "@tabler/icons-react";
+import { StatusBadge } from "@/components/ui/status-badge";
 import { cn } from "@/lib/utils";
 import type { UnifiedEngineDriver } from "../../../../shared/agent-core";
 
@@ -33,9 +34,6 @@ function driverFrameTone(driver: UnifiedEngineDriver, slug?: string): string {
   }
   if (driver === "codex") {
     return "border-emerald-500/25 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300";
-  }
-  if (driver === "claude") {
-    return "border-amber-500/25 bg-amber-500/15 text-amber-700 dark:text-amber-300";
   }
   if (driver === "antigravity") {
     return "border-sky-500/25 bg-sky-500/15 text-sky-700 dark:text-sky-300";
@@ -171,6 +169,21 @@ export function DriverIcon({
   className?: string;
 }) {
   if (framed) {
+    if (driver === "claude") {
+      return (
+        <StatusBadge
+          aria-hidden="true"
+          className={cn(
+            "inline-grid place-items-center p-0",
+            FRAME_SIZE_CLASSES[size],
+            className,
+          )}
+          tone="warn"
+        >
+          {renderGlyph(driver, slug, GLYPH_SIZE_CLASSES[size], true)}
+        </StatusBadge>
+      );
+    }
     return (
       <span
         aria-hidden="true"

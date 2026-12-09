@@ -43,6 +43,7 @@ import {
   MessageContent,
   MessageHeader,
 } from "@/components/ui/message";
+import { StatusBadge, type StatusTone } from "@/components/ui/status-badge";
 import {
   measureViewportScrollbarGutters,
   MessageScroller,
@@ -95,30 +96,28 @@ export type GroupChatViewProps = {
 
 const STATUS_META: Record<
   GroupMessageStatus,
-  { label: string; badgeClass: string; pulse?: boolean }
+  { label: string; tone: StatusTone; pulse?: boolean }
 > = {
   queued: {
     label: "等待响应",
-    badgeClass: "bg-muted text-muted-foreground",
+    tone: "neutral",
   },
   running: {
     label: "生成中…",
-    badgeClass: "bg-primary/15 text-primary",
+    tone: "accent",
     pulse: true,
   },
   waiting: {
     label: "等待确认",
-    badgeClass:
-      "bg-amber-500/15 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300",
+    tone: "warn",
   },
   completed: {
     label: "已完成",
-    badgeClass:
-      "bg-emerald-500/15 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300",
+    tone: "ok",
   },
   failed: {
     label: "执行失败",
-    badgeClass: "bg-destructive/15 text-destructive",
+    tone: "danger",
   },
 };
 
@@ -149,24 +148,19 @@ function downloadMarkdownFile(filename: string, content: string): void {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-function StatusBadge({ status }: { status: GroupMessageStatus }) {
+function GroupMessageStatusBadge({ status }: { status: GroupMessageStatus }) {
   const meta = STATUS_META[status];
   return (
-    <span
-      className={cn(
-        "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium",
-        meta.badgeClass,
-      )}
+    <StatusBadge
+      className="px-2"
       data-message-status={status}
+      dot={meta.pulse}
+      dotClassName={meta.pulse ? "size-1.5 animate-pulse" : undefined}
+      size="xs"
+      tone={meta.tone}
     >
-      {meta.pulse ? (
-        <span
-          aria-hidden
-          className="size-1.5 rounded-full bg-current animate-pulse"
-        />
-      ) : null}
       {meta.label}
-    </span>
+    </StatusBadge>
   );
 }
 
@@ -480,7 +474,7 @@ export const GroupMessageRow = memo(function GroupMessageRow({
                 {`代答 · ${answeredByName}`}
               </span>
             ) : null}
-            <StatusBadge status={message.status} />
+            <GroupMessageStatusBadge status={message.status} />
             {isGoalDeliverable ? (
               <span
                 className="inline-flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/12 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300"

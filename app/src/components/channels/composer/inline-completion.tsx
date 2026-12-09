@@ -208,7 +208,7 @@ export function InlineCompletionGhost({
         ref={mirrorRef}
       >
         {text}
-        <span className="text-muted-foreground/60">{suffix}</span>
+        <span className="text-muted-foreground">{suffix}</span>
       </div>
     </div>
   );

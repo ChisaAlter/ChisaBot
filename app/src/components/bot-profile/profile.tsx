@@ -39,6 +39,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { runWithPageLoader } from "@/components/ui/page-loader";
+import { StatusBadge } from "@/components/ui/status-badge";
 import {
   Select,
   SelectContent,
@@ -311,13 +312,14 @@ function StatusLine({
         </span>
       )}
       {isMain ? (
-        <span
-          className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-500/15 px-1.5 py-px font-medium text-[11px] text-amber-700 dark:text-amber-300"
+        <StatusBadge
           data-testid="profile-primary-badge"
+          icon={<IconStarFilled className="size-2.5" />}
+          size="xs"
+          tone="warn"
         >
-          <IconStarFilled aria-hidden className="size-2.5" />
           {"主机器人"}
-        </span>
+        </StatusBadge>
       ) : null}
     </span>
   );

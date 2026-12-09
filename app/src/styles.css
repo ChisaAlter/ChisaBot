@@ -8679,10 +8679,10 @@ button.chat-bottom-pill[data-direction="end"],
   background: var(--glass-2);
   border: 1px solid var(--line);
 }
-.settings-status-pill.is-ok { color: var(--success); background: var(--success-soft); border-color: transparent; }
-.settings-status-pill.is-warn { color: var(--warn); background: var(--warn-soft); border-color: transparent; }
-.settings-status-pill.is-danger { color: var(--danger); background: var(--danger-soft); border-color: transparent; }
-.settings-status-pill.is-accent { color: var(--accent-blue-ink); background: var(--accent-blue-soft); border-color: transparent; }
+.settings-status-pill.is-ok { color: var(--sem-success); background: var(--sem-success-soft); border-color: var(--sem-success-border); }
+.settings-status-pill.is-warn { color: var(--sem-warn); background: var(--sem-warn-soft); border-color: var(--sem-warn-border); }
+.settings-status-pill.is-danger { color: var(--sem-danger); background: var(--sem-danger-soft); border-color: var(--sem-danger-border); }
+.settings-status-pill.is-accent { color: var(--accent-blue-ink); background: var(--accent-blue-soft); border-color: var(--accent-ring); }
 .settings-status-dot { width: 6px; height: 6px; border-radius: 999px; background: currentColor; flex: none; }
 .settings-inline-summary {
   max-width: min(260px, 42vw);
@@ -10714,13 +10714,19 @@ html:is([data-optics="none"], [data-theme="claude"], [data-material="solid"]) .l
 .lg-badge.ok {
   background: var(--sem-ok-soft, var(--sem-success-soft));
   color: var(--sem-ok, var(--sem-success));
-  border-color: rgba(22, 163, 74, 0.18);
+  border-color: var(--sem-success-border);
   box-shadow: none;
 }
 .lg-badge.warn {
   background: var(--sem-warn-soft);
   color: var(--sem-warn);
-  border-color: rgba(217, 119, 6, 0.18);
+  border-color: var(--sem-warn-border);
+  box-shadow: none;
+}
+.lg-badge.danger {
+  background: var(--sem-danger-soft);
+  color: var(--sem-danger);
+  border-color: var(--sem-danger-border);
   box-shadow: none;
 }
 
@@ -12438,7 +12444,7 @@ html.dark .a-monolith .brand-avatar {
   letter-spacing: -0.025em;
 }
 .a-monolith .brand-mark-accent {
-  color: #d93848;
+  color: #b82232;
   font-weight: 750;
 }
 html.dark .a-monolith .brand-mark-accent {

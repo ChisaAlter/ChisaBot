@@ -17,6 +17,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { StatusBadge } from "@/components/ui/status-badge";
 import { toast } from "@/components/ui/toast";
 import {
   type AgentInstanceView,
@@ -415,18 +416,19 @@ export function AntigravityManagedCard({
               <span className="text-sm font-medium">
                 {"ChisaBot 托管运行时"}
               </span>
-              <span
-                className={cn(
-                  "inline-flex items-center rounded-md px-1.5 py-0.5 text-[11px] font-medium",
+              <StatusBadge
+                className="rounded-md"
+                size="xs"
+                tone={
                   runtimeBadge.tone === "ok"
-                    ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                    ? "ok"
                     : runtimeBadge.tone === "warn"
-                      ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
-                      : "bg-muted text-muted-foreground",
-                )}
+                      ? "warn"
+                      : "neutral"
+                }
               >
                 {runtimeBadge.label}
-              </span>
+              </StatusBadge>
               {runtime?.updateAvailable ? (
                 <span className="inline-flex items-center rounded-md bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-primary">
                   {runtime.latestVersion

@@ -40,6 +40,7 @@ import {
   ItemMedia,
   ItemTitle,
 } from "@/components/ui/item";
+import { StatusBadge } from "@/components/ui/status-badge";
 import { lazyDialog } from "@/components/ui/lazy-dialog";
 import { Separator } from "@/components/ui/separator";
 import { ErrorCard } from "@/components/ui/skyglass";
@@ -189,13 +190,14 @@ function BotsPage() {
                       <ItemTitle className="flex items-center gap-1.5">
                         <span className="truncate">{agent.name}</span>
                         {isMain ? (
-                          <span
-                            className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-500/15 px-1.5 py-px font-medium text-[11px] text-amber-700 dark:text-amber-300"
+                          <StatusBadge
                             data-testid="primary-agent-badge"
+                            icon={<IconStarFilled className="size-2.5" />}
+                            size="xs"
+                            tone="warn"
                           >
-                            <IconStarFilled aria-hidden className="size-2.5" />
                             {"主机器人"}
-                          </span>
+                          </StatusBadge>
                         ) : null}
                       </ItemTitle>
                       <ItemDescription>

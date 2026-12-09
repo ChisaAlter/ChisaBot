@@ -7,41 +7,40 @@ import {
   test,
 } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
+import { act, cleanup, fireEvent, render } from "@testing-library/react";
 
 type PopoverComponent =
   typeof import("@/components/channels/composer/prompt-template-popover").PromptTemplatePopover;
-type TestingLib = typeof import("@testing-library/react");
 
 let PromptTemplatePopover: PopoverComponent;
-let rtl: TestingLib;
 let registeredHere = false;
 
+beforeAll(async () => {
+  if (
+    typeof window === "undefined" ||
+    typeof globalThis.getComputedStyle !== "function"
+  ) {
+    GlobalRegistrator.register({ url: "http://localhost/" });
+    registeredHere = true;
+  }
+  ({ PromptTemplatePopover } = await import(
+    "@/components/channels/composer/prompt-template-popover"
+  ));
+});
+
+afterEach(() => {
+  cleanup();
+});
+
+afterAll(async () => {
+  await act(async () => {});
+  if (registeredHere) {
+    await GlobalRegistrator.unregister();
+    registeredHere = false;
+  }
+});
+
 describe("PromptTemplatePopover", () => {
-  beforeAll(async () => {
-    if (
-      typeof window === "undefined" ||
-      typeof globalThis.getComputedStyle !== "function"
-    ) {
-      GlobalRegistrator.register({ url: "http://localhost/" });
-      registeredHere = true;
-    }
-    rtl = await import("@testing-library/react");
-    ({ PromptTemplatePopover } = await import(
-      "@/components/channels/composer/prompt-template-popover"
-    ));
-  });
-
-  afterEach(() => {
-    rtl.cleanup();
-  });
-
-  afterAll(async () => {
-    await rtl.act(async () => {});
-    if (registeredHere) {
-      await GlobalRegistrator.unregister();
-      registeredHere = false;
-    }
-  });
 
   const sampleTemplate = {
     id: "tpl-review",
@@ -54,7 +53,7 @@ describe("PromptTemplatePopover", () => {
 
   test("pre-populates defaults, updates live preview, and inserts on Enter", () => {
     const inserted: string[] = [];
-    const view = rtl.render(
+    const view = render(
       <PromptTemplatePopover
         onCancel={() => undefined}
         onInsert={(resolved) => inserted.push(resolved)}
@@ -76,16 +75,16 @@ describe("PromptTemplatePopover", () => {
       "请基于 TypeScript 代码审查清单进行评审，重点关注：安全与性能。",
     );
 
-    rtl.act(() => {
-      rtl.fireEvent.change(langInput, { target: { value: "Rust" } });
-      rtl.fireEvent.change(focusInput, { target: { value: "并发与内存安全" } });
+    act(() => {
+      fireEvent.change(langInput, { target: { value: "Rust" } });
+      fireEvent.change(focusInput, { target: { value: "并发与内存安全" } });
     });
     expect(preview.textContent).toBe(
       "请基于 Rust 代码审查清单进行评审，重点关注：并发与内存安全。",
     );
 
-    rtl.act(() => {
-      rtl.fireEvent.keyDown(focusInput, { key: "Enter" });
+    act(() => {
+      fireEvent.keyDown(focusInput, { key: "Enter" });
     });
     expect(inserted).toEqual([
       "请基于 Rust 代码审查清单进行评审，重点关注：并发与内存安全。",
@@ -96,7 +95,7 @@ describe("PromptTemplatePopover", () => {
     let cancelled = 0;
     let parentEscapes = 0;
 
-    const view = rtl.render(
+    const view = render(
       // biome-ignore lint/a11y/noStaticElementInteractions: test wrapper verifies Escape does not bubble out of dialog
       <div
         onKeyDown={(event) => {
@@ -114,7 +113,7 @@ describe("PromptTemplatePopover", () => {
     );
 
     const langInput = view.getByTestId("prompt-template-var-language");
-    rtl.fireEvent.keyDown(langInput, { key: "Escape" });
+    fireEvent.keyDown(langInput, { key: "Escape" });
 
     expect(cancelled).toBe(1);
     expect(parentEscapes).toBe(0);
