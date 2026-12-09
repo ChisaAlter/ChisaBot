@@ -6,6 +6,11 @@ import { isBotDeleted } from "@/lib/agents/deleted-guard";
 import { tryClient } from "@/lib/client";
 import { objectConnectionKey } from "@/lib/connection-key";
 import {
+  readMessageBranch,
+  sameMessageBranch,
+  withMessageBranch,
+} from "../../../../shared/message-branch";
+import {
   readMessageCreatedAt,
   withMessageCreatedAt,
 } from "../../../../shared/message-timestamp";
@@ -128,6 +133,8 @@ export function messagesStructurallyEqual(
     if (left.activityType !== right.activityType) return false;
     if (readMessageCreatedAt(left) !== readMessageCreatedAt(right))
       return false;
+    if (!sameMessageBranch(readMessageBranch(left), readMessageBranch(right)))
+      return false;
   }
   return true;
 }
@@ -168,10 +175,21 @@ export function mergeSnapshot<T extends Msg>(
           changed = true;
         }
       } else if (current) {
+        let nextCurrent = current;
         const snapshotCreatedAt = readMessageCreatedAt(message);
-        if (snapshotCreatedAt && !readMessageCreatedAt(current)) {
+        if (snapshotCreatedAt && !readMessageCreatedAt(nextCurrent)) {
+          nextCurrent = withMessageCreatedAt(nextCurrent, snapshotCreatedAt);
+        }
+        const snapshotBranch = readMessageBranch(message);
+        if (
+          snapshotBranch &&
+          !sameMessageBranch(readMessageBranch(nextCurrent), snapshotBranch)
+        ) {
+          nextCurrent = withMessageBranch(nextCurrent, snapshotBranch);
+        }
+        if (nextCurrent !== current) {
           if (!replaced) replaced = [...local];
-          replaced[existing] = withMessageCreatedAt(current, snapshotCreatedAt);
+          replaced[existing] = nextCurrent;
           changed = true;
         }
       }
@@ -187,12 +205,20 @@ export function mergeSnapshot<T extends Msg>(
           changed = true;
         }
       } else if (priorMessage) {
+        let nextPrior = priorMessage;
         const snapshotCreatedAt = readMessageCreatedAt(message);
-        if (snapshotCreatedAt && !readMessageCreatedAt(priorMessage)) {
-          prior.list[prior.offset] = withMessageCreatedAt(
-            priorMessage,
-            snapshotCreatedAt,
-          );
+        if (snapshotCreatedAt && !readMessageCreatedAt(nextPrior)) {
+          nextPrior = withMessageCreatedAt(nextPrior, snapshotCreatedAt);
+        }
+        const snapshotBranch = readMessageBranch(message);
+        if (
+          snapshotBranch &&
+          !sameMessageBranch(readMessageBranch(nextPrior), snapshotBranch)
+        ) {
+          nextPrior = withMessageBranch(nextPrior, snapshotBranch);
+        }
+        if (nextPrior !== priorMessage) {
+          prior.list[prior.offset] = nextPrior;
           changed = true;
         }
       }

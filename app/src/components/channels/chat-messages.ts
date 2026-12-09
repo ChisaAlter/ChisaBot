@@ -1,6 +1,10 @@
 import type { ActivityMessage, Message, ToolCall } from "@ag-ui/core";
 import { classifyAttachment } from "@/lib/channels/attachments";
 import { readImageDims } from "@/lib/image-dims";
+import {
+  type MessageBranchInfo,
+  readMessageBranch,
+} from "../../../../shared/message-branch";
 import { readMessageCreatedAt } from "../../../../shared/message-timestamp";
 
 /**
@@ -20,6 +24,8 @@ export type VisibleChatItem =
       originTaskTitle?: string | undefined;
       /** 服务端结构化下发的版本化交互区块信封列表（经 `isInteractionBlockSpec` 校验后渲染）。 */
       interactionBlocks?: readonly unknown[] | undefined;
+      /** 同一父节点下的分支版本元数据（存在多个同级分支时渲染内联版本切换器）。 */
+      branch?: MessageBranchInfo | undefined;
     }
   | { kind: "reasoning"; id: string; text: string }
   | {
@@ -469,6 +475,7 @@ export function toVisibleChatItems(
     if (isToolResult(message)) results.set(message.toolCallId, message.content);
   }
 
+  let turnAssistantBranch: MessageBranchInfo | undefined;
   return messages.flatMap((message): VisibleChatItem[] => {
     if (!isReadableMessage(message)) return [];
     // Every row built below is keyed on `message.id`, including the one that keys on it by string
@@ -479,6 +486,14 @@ export function toVisibleChatItems(
     if (message.role === "assistant") {
       const items: VisibleChatItem[] = [];
       const createdAt = readMessageCreatedAt(message);
+      const ownBranch = readMessageBranch(message);
+      if (ownBranch && ownBranch.branchCount > 1) {
+        turnAssistantBranch = ownBranch;
+      }
+      const branch =
+        ownBranch && ownBranch.branchCount > 1
+          ? ownBranch
+          : (turnAssistantBranch ?? ownBranch);
       const replyMeta = readMessageReplyMetadata(message);
       const rawBlocks = (
         message as { metadata?: { interactionBlocks?: unknown } }
@@ -508,6 +523,7 @@ export function toVisibleChatItems(
           ...(createdAt ? { createdAt } : {}),
           ...replyMeta,
           ...(interactionBlocks ? { interactionBlocks } : {}),
+          ...(branch ? { branch } : {}),
         });
       }
       // A `toolCalls` that is not a list is not iterable, and `for...of` reports that by throwing.
@@ -555,6 +571,7 @@ export function toVisibleChatItems(
     }
 
     if (message.role !== "user") return [];
+    turnAssistantBranch = undefined;
 
     if (
       typeof message.content !== "string" &&
@@ -564,6 +581,7 @@ export function toVisibleChatItems(
     }
 
     const createdAt = readMessageCreatedAt(message);
+    const branch = readMessageBranch(message);
 
     if (typeof message.content === "string") {
       const text = message.content;
@@ -575,6 +593,7 @@ export function toVisibleChatItems(
               role: "user",
               text,
               ...(createdAt ? { createdAt } : {}),
+              ...(branch ? { branch } : {}),
             },
           ]
         : [];
@@ -676,6 +695,7 @@ export function toVisibleChatItems(
         role: "user",
         text,
         ...(createdAt ? { createdAt } : {}),
+        ...(branch ? { branch } : {}),
       });
     }
 

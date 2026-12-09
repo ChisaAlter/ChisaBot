@@ -1,3 +1,4 @@
+import type { Message } from "@ag-ui/core";
 import { createContext, useContext } from "react";
 import { tryClient } from "@/lib/client";
 import { CONFIRM_RESUME_MARKER } from "../../../../shared/confirmations";
@@ -133,19 +134,66 @@ export async function truncateConversation(
   return { removed, revision };
 }
 
+/** 切换到包含 `messageId` 的同级分支。失败时抛 TruncateFailed（带中文原因）。 */
+export async function selectBranch(
+  threadId: string,
+  messageId: string,
+): Promise<{ revision: string; messages: Message[] }> {
+  let response: Response;
+  try {
+    response = await tryClient(
+      `/api/conversations/threads/${encodeURIComponent(threadId)}/branches/select`,
+      {
+        method: "POST",
+        body: { messageId },
+      },
+    );
+  } catch {
+    throw new TruncateFailed("网络连不上，稍后再试。");
+  }
+  const body = (await response.json().catch(() => null)) as {
+    messages?: unknown;
+    revision?: unknown;
+    error?: unknown;
+  } | null;
+  if (!response.ok) {
+    const reason =
+      typeof body?.error === "string" && /[\u4e00-\u9fa5]/.test(body.error)
+        ? body.error
+        : null;
+    if (response.status === 409)
+      throw new TruncateFailed(reason ?? "机器人正在回答，等它说完再试。");
+    if (response.status === 404)
+      throw new TruncateFailed(
+        reason ?? "目标分支已经不在了（可能在别的设备上改过），刷新看看。",
+      );
+    throw new TruncateFailed(reason ?? "切换分支失败，稍后再试。");
+  }
+  const revision =
+    typeof body?.revision === "string"
+      ? body.revision
+      : String(body?.revision ?? "");
+  if (revision) noteOwnRevision(threadId, revision);
+  const messages = Array.isArray(body?.messages)
+    ? (body.messages as Message[])
+    : [];
+  return { revision, messages };
+}
+
 /**
- * 聊天里「重新生成」「编辑」两个动作，由聊天组件提供、消息组件读（消息组件按值 memo，回调走 context 不让它重渲染）。
+ * 聊天里「重新生成」「编辑」「切换分支」等动作，由聊天组件提供、消息组件读（消息组件按值 memo，回调走 context 不让它重渲染）。
  * `canAct` = 现在能不能做（没在回答、对话已就绪）。
  */
 export type MessageActions = {
   canAct: boolean;
-  regenerate: () => Promise<void>;
+  regenerate: (messageId?: string) => Promise<void>;
   edit: (
     messageId: string,
     text: string,
     removedPartIndices?: ReadonlySet<number>,
   ) => Promise<void>;
   withdraw?: (messageId: string) => Promise<void>;
+  selectBranch?: (messageId: string) => Promise<void>;
 };
 
 export const MessageActionsContext = createContext<MessageActions | null>(null);

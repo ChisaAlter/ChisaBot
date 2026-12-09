@@ -1,6 +1,11 @@
 import type { Message } from "@ag-ui/client";
 import { syncDirectThreadSearchMessages } from "./channels/search-index";
 import type { Database } from "./db/client";
+import {
+  ensureBranchTables,
+  pruneWithdrawnBranchSubtree,
+  syncBranchNodesFromMessages,
+} from "./thread-branches";
 
 /**
  * 重新生成 / 编辑后重发（DESIGN.md §67，CB-042）：把一段对话从某条用户消息起截掉。
@@ -98,6 +103,7 @@ export async function ensureTruncationTable(database: Database) {
   await database.$client.unsafe(
     "ALTER TABLE chisabot_thread_truncations ADD COLUMN IF NOT EXISTS previous_messages jsonb",
   );
+  await ensureBranchTables(database);
 }
 
 /** 本地会话初始化时已建表；读取失败必须阻止合并，不能把旧客户端的已删除消息重新写回。 */
@@ -138,9 +144,57 @@ type ThreadLockRow = {
   lock_expires_at: Date | string | null;
 };
 
+type DshTxExecutor = {
+  unsafe<T = unknown>(query: string, params?: unknown[]): Promise<T>;
+};
+
+export async function revokeDshExecutionState(
+  transaction: DshTxExecutor,
+  threadId: string,
+  ownerUserId: string,
+): Promise<void> {
+  const [dsh] = await transaction.unsafe<{ present: boolean }[]>(
+    "SELECT to_regclass('public.chisabot_runtime_bindings') IS NOT NULL AS present",
+  );
+  if (dsh?.present) {
+    // The edit / branch switch revokes the old execution branch. Waiting until the next send
+    // would let an already-approved operation run against the edited/switched history in the meantime.
+    await transaction.unsafe(
+      "UPDATE chisabot_runtime_bindings SET active=false WHERE thread_id=$1 AND owner_user_id=$2 AND active",
+      [threadId, ownerUserId],
+    );
+    await transaction.unsafe(
+      `UPDATE chisabot_dsh_runs SET stop_requested=true,status='interrupted',updated_at=now()
+      WHERE thread_id=$1 AND owner_user_id=$2 AND status IN ('admitting','observing','projecting','waiting')`,
+      [threadId, ownerUserId],
+    );
+    await transaction.unsafe(
+      `UPDATE chisabot_conversation_commands SET status='stopped',updated_at=now()
+      WHERE thread_id=$1 AND owner_user_id=$2 AND status IN ('accepted','dispatched','queued')`,
+      [threadId, ownerUserId],
+    );
+    await transaction.unsafe(
+      `UPDATE chisabot_conversation_interactions SET status='cancelled'
+      WHERE thread_id=$1 AND owner_user_id=$2 AND status='pending'`,
+      [threadId, ownerUserId],
+    );
+  }
+}
+
+function collectToolCallIds(messages: readonly Message[]): string[] {
+  return messages.flatMap((message) =>
+    message.role === "assistant"
+      ? ((message as { toolCalls?: { id?: unknown }[] }).toolCalls ?? [])
+          .map((call) => String(call.id ?? ""))
+          .filter(Boolean)
+      : [],
+  );
+}
+
 /**
- * 截断（事务里锁住这一行再做）。调用方已确认是本人的对话、且本进程里没在跑。
- * 返回截掉的消息 / 工具调用 id、截断后的版本、被截那一轮的开始时间（停后台任务用）。
+ * 截断或分支（事务里锁住这一行再做）。调用方已确认是本人的对话、且本进程里没在跑。
+ * - `edit` / `regenerate`：非破坏性分支——保留所有旧消息、事件与运行记录在分支树中，仅推进活动路径指针与版本。
+ * - `withdraw` / `resend`：破坏性截断——删除该轮及后续消息/事件并写入墓碑。
  */
 export async function truncateThread(
   database: Database,
@@ -173,6 +227,102 @@ export async function truncateThread(
         "机器人正在回答，等它说完（或先停止）再重发",
         409,
       );
+
+    // Non-destructive branching for edit and regenerate: preserve events, runs, and prior turns.
+    if (input.mode === "edit" || input.mode === "regenerate") {
+      const targetIndex = row.messages.findIndex(
+        (message) => message.id === input.fromMessageId,
+      );
+      if (targetIndex < 0)
+        throw new TruncateError(
+          "这条消息不在对话里（可能已经被别的设备改过了）",
+          404,
+        );
+      const target = row.messages[targetIndex];
+      if (!target)
+        throw new TruncateError(
+          "这条消息不在对话里（可能已经被别的设备改过了）",
+          404,
+        );
+
+      let keepCount: number;
+      if (input.mode === "edit") {
+        if (target.role !== "user")
+          throw new TruncateError("只能编辑用户消息", 400);
+        keepCount = targetIndex;
+      } else {
+        // Regenerate: accept either an assistant message ID (walking back to its preceding
+        // user message) or a user message ID. Keep that user message in the active path so
+        // the newly generated assistant reply becomes a sibling child under the same user turn.
+        if (target.role === "assistant") {
+          let userIndex = -1;
+          for (let i = targetIndex - 1; i >= 0; i -= 1) {
+            if (row.messages[i]?.role === "user") {
+              userIndex = i;
+              break;
+            }
+          }
+          if (userIndex < 0)
+            throw new TruncateError("找不到这条回答对应的用户消息", 400);
+          keepCount = userIndex + 1;
+        } else if (target.role === "user") {
+          keepCount = targetIndex + 1;
+        } else {
+          throw new TruncateError("只能重新生成助手回答", 400);
+        }
+      }
+
+      const displaced = row.messages.slice(keepCount);
+      const displacedIds = displaced.map((message) => message.id);
+      const removedToolCalls = collectToolCallIds(displaced);
+
+      // Persist the entire current active path into the branch tree before switching to the fork prefix.
+      await syncBranchNodesFromMessages(
+        transaction,
+        input.threadId,
+        row.messages,
+      );
+
+      await transaction.unsafe(
+        `UPDATE chisabot_local_threads SET messages = $2::text::jsonb,
+         snapshot_sequence = (SELECT coalesce(max(sequence), 0) FROM chisabot_local_events WHERE thread_id = $1),
+         updated_at = now() WHERE id = $1`,
+        [input.threadId, JSON.stringify(row.messages.slice(0, keepCount))],
+      );
+
+      // Record a revision-bumping entry with empty removed list so preserved sibling branches
+      // are never tombstoned and remain switchable across devices.
+      await transaction.unsafe(
+        `INSERT INTO chisabot_thread_truncations (thread_id, owner_user_id, from_message_id, mode, removed, previous_messages)
+         VALUES ($1, $2, $3, $4, '[]'::jsonb, $5::text::jsonb)`,
+        [
+          input.threadId,
+          input.ownerUserId,
+          input.fromMessageId,
+          input.mode,
+          JSON.stringify(row.messages),
+        ],
+      );
+
+      await revokeDshExecutionState(
+        transaction,
+        input.threadId,
+        input.ownerUserId,
+      );
+
+      const revision = await transaction.unsafe<{ n: string }[]>(
+        "SELECT count(*)::text AS n FROM chisabot_thread_truncations WHERE thread_id = $1",
+        [input.threadId],
+      );
+      return {
+        removed: displacedIds,
+        removedToolCalls,
+        kept: keepCount,
+        revision: revision[0]?.n ?? "1",
+        cutAt: null as string | null,
+      };
+    }
+
     const starts = await transaction.unsafe<
       { sequence: string; run_id: string; ids: string[] | null }[]
     >(
@@ -234,8 +384,38 @@ export async function truncateThread(
       input.fromMessageId,
     );
     if (!plan.ok) throw new TruncateError(plan.error, plan.status);
+    const pruned = await pruneWithdrawnBranchSubtree(
+      transaction,
+      input.threadId,
+      input.fromMessageId,
+    );
     let cutAt: string | null = null;
-    if (plan.cutSequence !== null) {
+    if (pruned.hasSurvivingOtherBranches) {
+      // When other sibling branches exist, only delete events/runs exclusively belonging
+      // to the withdrawn subtree so surviving branches remain intact.
+      if (pruned.deletedRunIds.length) {
+        await transaction.unsafe(
+          `DELETE FROM chisabot_local_events
+           WHERE thread_id = $1
+             AND run_id IN (SELECT jsonb_array_elements_text($2::text::jsonb))`,
+          [input.threadId, JSON.stringify(pruned.deletedRunIds)],
+        );
+        const deleted = await transaction.unsafe<
+          { created_at: Date | string }[]
+        >(
+          `DELETE FROM chisabot_local_runs
+           WHERE thread_id = $1
+             AND run_id IN (SELECT jsonb_array_elements_text($2::text::jsonb))
+             AND NOT EXISTS (SELECT 1 FROM chisabot_local_events e WHERE e.thread_id = chisabot_local_runs.thread_id AND e.run_id = chisabot_local_runs.run_id)
+           RETURNING created_at`,
+          [input.threadId, JSON.stringify(pruned.deletedRunIds)],
+        );
+        const times = deleted
+          .map((item) => new Date(item.created_at).getTime())
+          .filter(Number.isFinite);
+        if (times.length) cutAt = new Date(Math.min(...times)).toISOString();
+      }
+    } else if (plan.cutSequence !== null) {
       const runs = await transaction.unsafe<{ run_id: string }[]>(
         "DELETE FROM chisabot_local_events WHERE thread_id = $1 AND sequence >= $2::bigint RETURNING run_id",
         [input.threadId, plan.cutSequence],
@@ -281,32 +461,11 @@ export async function truncateThread(
         JSON.stringify(row.messages),
       ],
     );
-    const [dsh] = await transaction.unsafe<{ present: boolean }[]>(
-      "SELECT to_regclass('public.chisabot_runtime_bindings') IS NOT NULL AS present",
+    await revokeDshExecutionState(
+      transaction,
+      input.threadId,
+      input.ownerUserId,
     );
-    if (dsh?.present) {
-      // The edit itself revokes the old execution branch. Waiting until the next send would let
-      // an already-approved operation run against the edited history in the meantime.
-      await transaction.unsafe(
-        "UPDATE chisabot_runtime_bindings SET active=false WHERE thread_id=$1 AND owner_user_id=$2 AND active",
-        [input.threadId, input.ownerUserId],
-      );
-      await transaction.unsafe(
-        `UPDATE chisabot_dsh_runs SET stop_requested=true,status='interrupted',updated_at=now()
-        WHERE thread_id=$1 AND owner_user_id=$2 AND status IN ('admitting','observing','projecting','waiting')`,
-        [input.threadId, input.ownerUserId],
-      );
-      await transaction.unsafe(
-        `UPDATE chisabot_conversation_commands SET status='stopped',updated_at=now()
-        WHERE thread_id=$1 AND owner_user_id=$2 AND status IN ('accepted','dispatched','queued')`,
-        [input.threadId, input.ownerUserId],
-      );
-      await transaction.unsafe(
-        `UPDATE chisabot_conversation_interactions SET status='cancelled'
-        WHERE thread_id=$1 AND owner_user_id=$2 AND status='pending'`,
-        [input.threadId, input.ownerUserId],
-      );
-    }
     const revision = await transaction.unsafe<{ n: string }[]>(
       "SELECT count(*)::text AS n FROM chisabot_thread_truncations WHERE thread_id = $1",
       [input.threadId],

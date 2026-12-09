@@ -127,6 +127,7 @@ import {
   isEditableUserText,
   lastUserIndex,
   MessageActionsContext,
+  selectBranch as selectThreadBranch,
   type TruncateMode,
   truncateConversation,
   withEditedText,
@@ -1445,6 +1446,8 @@ export function ChannelChat({
     contentOverride?: Message["content"],
     inboxSourceId?: string,
     admission?: BotCoreAdmissionHandle,
+    /** 非破坏性重新生成时复用已保留的父用户消息 ID，不重复插入第二条用户消息。 */
+    reuseUserMessageId?: string,
   ) => {
     const admissionSeq = admission?.seq;
     // 模型已经不在列表里：这一轮必失败，先挡下来并弹出 toast + 展开工具栏露出模型选择器，别让消息静默回填（P1，2026-10-20）。
@@ -1529,13 +1532,15 @@ export function ChannelChat({
       });
     }
 
-    const userMessageId = newId();
-    target.addMessage({
-      content: contentOverride ?? toMessageContent(trimmed, attachments),
-      id: userMessageId,
-      metadata: { createdAt: new Date().toISOString() },
-      role: "user",
-    } as Message);
+    const userMessageId = reuseUserMessageId ?? newId();
+    if (!reuseUserMessageId) {
+      target.addMessage({
+        content: contentOverride ?? toMessageContent(trimmed, attachments),
+        id: userMessageId,
+        metadata: { createdAt: new Date().toISOString() },
+        role: "user",
+      } as Message);
+    }
 
     let panelAuthoring: Awaited<typeof panelAuthoringRead>;
     try {
@@ -1906,6 +1911,7 @@ export function ChannelChat({
     contentOverride?: Message["content"],
     inboxSourceId?: string,
     inheritedAdmission?: BotCoreAdmissionHandle,
+    reuseUserMessageId?: string,
   ) => {
     const trimmed = text.trim();
     // A pasted screenshot with no caption is still a message to send: `canSendDraft` already
@@ -1961,6 +1967,7 @@ export function ChannelChat({
           contentOverride,
           inboxSourceId,
           activeAdmission,
+          reuseUserMessageId,
         );
       } finally {
         // 停止会把计数直接清零，这里无条件减会变成负数，导致 sendInFlight 永远卡住（CHAT-02）。
@@ -2230,6 +2237,7 @@ export function ChannelChat({
     fromMessageId: string,
     mode: TruncateMode,
     content: Message["content"],
+    keepUserMessageId?: string,
   ) => {
     const admission = beginBotCoreAdmission(modelQueryClient, runtimeAgentId);
     try {
@@ -2248,7 +2256,13 @@ export function ChannelChat({
         await waitForBotCoreSave(modelQueryClient, runtimeAgentId, {
           sinceSeq: admission.seq,
         });
-        await resendAfterYield(fromMessageId, mode, content, admission);
+        await resendAfterYield(
+          fromMessageId,
+          mode,
+          content,
+          admission,
+          keepUserMessageId,
+        );
       } finally {
         resendingRef.current = false;
       }
@@ -2261,6 +2275,7 @@ export function ChannelChat({
     mode: TruncateMode,
     content: Message["content"],
     admission: BotCoreAdmissionHandle,
+    keepUserMessageId?: string,
   ) => {
     if (serverTruncatedIdRef.current !== fromMessageId) {
       await truncateConversation(channel.threadId, fromMessageId, mode);
@@ -2283,18 +2298,27 @@ export function ChannelChat({
     }
     const target = agentRef.current;
     const previousMessages = target.messages;
-    const at = previousMessages.findIndex(
-      (message) => message.id === fromMessageId,
-    );
-    if (at >= 0)
+    let sliceEnd = -1;
+    if (mode === "regenerate" && keepUserMessageId) {
+      const userAt = previousMessages.findIndex(
+        (message) => message.id === keepUserMessageId,
+      );
+      if (userAt >= 0) sliceEnd = userAt + 1;
+    } else {
+      sliceEnd = previousMessages.findIndex(
+        (message) => message.id === fromMessageId,
+      );
+    }
+    if (sliceEnd >= 0)
       target.setMessages(
-        previousMessages.slice(0, at) as typeof target.messages,
+        previousMessages.slice(0, sliceEnd) as typeof target.messages,
       );
     setRunError(null);
     setLocalStops((previous) => {
-      if (!previous.has(fromMessageId)) return previous;
+      const stopId = keepUserMessageId ?? fromMessageId;
+      if (!previous.has(stopId)) return previous;
       const next = new Set(previous);
-      next.delete(fromMessageId);
+      next.delete(stopId);
       return next;
     });
     // 发送失败时若尚未进入 run（例如面板读取期再次核心切换失败），还原原始回合保留重试入口。
@@ -2306,9 +2330,10 @@ export function ChannelChat({
         content,
         undefined,
         admission,
+        mode === "regenerate" ? keepUserMessageId : undefined,
       );
     } catch (error) {
-      if (!turnFailure.current && at >= 0) {
+      if (!turnFailure.current && sliceEnd >= 0) {
         target.setMessages(previousMessages as typeof target.messages);
         setRunError(
           error instanceof Error && error.message
@@ -2333,8 +2358,31 @@ export function ChannelChat({
         : "重试没有发出去，请再点一次。",
     );
   }, []);
-  const regenerate = useCallback(async () => {
+  const regenerate = useCallback(async (assistantMessageId?: string) => {
     const list = agentRef.current.messages;
+    if (assistantMessageId) {
+      const targetAt = list.findIndex(
+        (message) => message.id === assistantMessageId,
+      );
+      if (targetAt < 0)
+        throw new Error("这条回答已经不在了，刷新看看。");
+      let userAt = -1;
+      for (let i = targetAt - 1; i >= 0; i -= 1) {
+        if (list[i]?.role === "user") {
+          userAt = i;
+          break;
+        }
+      }
+      const user = userAt >= 0 ? list[userAt] : undefined;
+      if (!user) throw new Error("没有可以重新生成的回答。");
+      await resendRef.current(
+        assistantMessageId,
+        "regenerate",
+        user.content as Message["content"],
+        user.id,
+      );
+      return;
+    }
     const at = lastUserIndex(list);
     const user = at >= 0 ? list[at] : undefined;
     if (!user) throw new Error("没有可以重新生成的回答。");
@@ -2342,11 +2390,12 @@ export function ChannelChat({
       user.id,
       "regenerate",
       user.content as Message["content"],
+      user.id,
     );
   }, []);
   /**
    * 重发「发出去但没有回答」的那一条（刷新后才认出来的那种，P1 2026-10-20）：从它那里重发一轮，
-   * 走和「重新生成」同一条路（服务器截断 → 本机截断 → 原样再发）。
+   * 走和「重新生成」同一条路（服务器分支截断 → 复用用户消息再发）。
    */
   const retryUnanswered = useCallback(() => {
     const list = agentRef.current.messages;
@@ -2354,7 +2403,12 @@ export function ChannelChat({
     const user = at >= 0 ? list[at] : undefined;
     if (!user) return;
     void resendRef
-      .current(user.id, "regenerate", user.content as Message["content"])
+      .current(
+        user.id,
+        "regenerate",
+        user.content as Message["content"],
+        user.id,
+      )
       .catch(reportRetryRefusal);
   }, [reportRetryRefusal]);
   const editAndResend = useCallback(
@@ -2426,6 +2480,27 @@ export function ChannelChat({
   withdrawRef.current = withdrawFrom;
   const withdraw = useCallback(async (messageId: string) => {
     await withdrawRef.current(messageId);
+  }, []);
+  const selectBranchFrom = async (messageId: string) => {
+    if (turnsRef.current > 0) throw new Error("机器人正在回答，等它说完再试。");
+    resendingRef.current = true;
+    try {
+      await syncControl.current.yieldForSend();
+      if (turnsRef.current > 0 || agentRef.current.isRunning)
+        throw new Error("机器人正在回答，等它说完再试。");
+      const result = await selectThreadBranch(channel.threadId, messageId);
+      const target = agentRef.current;
+      target.setMessages(result.messages as typeof target.messages);
+      turnFailure.current = null;
+      setRunError(null);
+    } finally {
+      resendingRef.current = false;
+    }
+  };
+  const selectBranchRef = useRef(selectBranchFrom);
+  selectBranchRef.current = selectBranchFrom;
+  const selectBranchAction = useCallback(async (messageId: string) => {
+    await selectBranchRef.current(messageId);
   }, []);
   const withdrawUnanswered = useCallback(async () => {
     const list = agentRef.current.messages;
@@ -3380,8 +3455,14 @@ export function ChannelChat({
     !turnAnswered(heldView.messages) &&
     lastUserIndex(heldView.messages) >= 0;
   const messageActions = useMemo(
-    () => ({ canAct: canResend, regenerate, edit: editAndResend, withdraw }),
-    [canResend, regenerate, editAndResend, withdraw],
+    () => ({
+      canAct: canResend,
+      regenerate,
+      edit: editAndResend,
+      withdraw,
+      selectBranch: selectBranchAction,
+    }),
+    [canResend, regenerate, editAndResend, withdraw, selectBranchAction],
   );
   /*
    * 流式时这个组件每个 token 都重渲（它订阅 agent.messages）。输入框那一排控件只认这几个原始值，

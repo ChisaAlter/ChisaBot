@@ -1,0 +1,648 @@
+import type { Message } from "@ag-ui/client";
+import {
+  type MessageBranchInfo,
+  withMessageBranch,
+} from "../../shared/message-branch";
+import type { Database } from "./db/client";
+import { ensureThreadBranchesTables } from "./db/ensure-runtime-tables";
+
+type SqlExecutor = {
+  unsafe<T = unknown>(query: string, params?: unknown[]): Promise<T>;
+};
+
+export type BranchNodeRow = {
+  message_id: string;
+  parent_message_id: string | null;
+  sibling_order: number;
+  role: string;
+  message: Message;
+  run_id: string | null;
+  event_seq_start: string | null;
+  event_seq_end: string | null;
+  active_child_id: string | null;
+};
+
+export class BranchError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
+
+export async function ensureBranchTables(database: Database): Promise<void> {
+  await ensureThreadBranchesTables(database.$client);
+}
+
+/** Fast check: returns true if this thread has ever initialized a branch tree. */
+export async function hasBranchTree(
+  sql: SqlExecutor,
+  threadId: string,
+): Promise<boolean> {
+  try {
+    const rows = await sql.unsafe<{ present: number }[]>(
+      "SELECT 1 AS present FROM chisabot_thread_branch_state WHERE thread_id = $1 LIMIT 1",
+      [threadId],
+    );
+    return rows.length > 0;
+  } catch {
+    return false;
+  }
+}
+
+export type SyncBranchRunMeta = {
+  runId?: string | null;
+  eventSeqStart?: bigint | number | string | null;
+  eventSeqEnd?: bigint | number | string | null;
+};
+
+/**
+ * Idempotently persists a linear path of messages into `chisabot_thread_branch_nodes`
+ * and updates active child/root pointers along that path.
+ *
+ * - Existing nodes have their `message` JSON updated (e.g. timestamps/tool results)
+ *   without altering their `parent_message_id` or `sibling_order`.
+ * - New nodes are attached under their predecessor in `messages` (or `null` for index 0)
+ *   with `sibling_order = max(sibling_order) + 1` among existing siblings under that parent.
+ * - Updates `active_child_id` on each parent along the path and `active_root_id` on state.
+ */
+export async function syncBranchNodesFromMessages(
+  sql: SqlExecutor,
+  threadId: string,
+  messages: readonly Message[],
+  runMeta?: SyncBranchRunMeta,
+): Promise<void> {
+  const existingRows = await sql.unsafe<
+    {
+      message_id: string;
+      parent_message_id: string | null;
+      sibling_order: number;
+    }[]
+  >(
+    "SELECT message_id, parent_message_id, sibling_order FROM chisabot_thread_branch_nodes WHERE thread_id = $1",
+    [threadId],
+  );
+
+  const existingById = new Map<
+    string,
+    { parentMessageId: string | null; siblingOrder: number }
+  >();
+  const maxOrderByParent = new Map<string, number>();
+  const parentKey = (parentId: string | null) =>
+    parentId === null ? "__ROOT__" : parentId;
+
+  for (const row of existingRows) {
+    existingById.set(row.message_id, {
+      parentMessageId: row.parent_message_id,
+      siblingOrder: Number(row.sibling_order),
+    });
+    const key = parentKey(row.parent_message_id);
+    const prev = maxOrderByParent.get(key) ?? -1;
+    if (Number(row.sibling_order) > prev) {
+      maxOrderByParent.set(key, Number(row.sibling_order));
+    }
+  }
+
+  const runId = runMeta?.runId ?? null;
+  const seqStart =
+    runMeta?.eventSeqStart != null ? String(runMeta.eventSeqStart) : null;
+  const seqEnd =
+    runMeta?.eventSeqEnd != null ? String(runMeta.eventSeqEnd) : null;
+
+  for (let i = 0; i < messages.length; i += 1) {
+    const message = messages[i];
+    if (!message?.id) continue;
+    const prevMessage = i > 0 ? messages[i - 1] : undefined;
+    const parentId = prevMessage?.id ?? null;
+    const nextMessage = i + 1 < messages.length ? messages[i + 1] : undefined;
+    const nextChildId = nextMessage?.id ?? null;
+    const existing = existingById.get(message.id);
+
+    if (existing) {
+      if (nextChildId !== null) {
+        await sql.unsafe(
+          `UPDATE chisabot_thread_branch_nodes
+           SET message = $3::text::jsonb,
+               active_child_id = $4,
+               run_id = COALESCE(run_id, $5),
+               event_seq_start = COALESCE(event_seq_start, $6::bigint),
+               event_seq_end = COALESCE($7::bigint, event_seq_end),
+               updated_at = now()
+           WHERE thread_id = $1 AND message_id = $2`,
+          [
+            threadId,
+            message.id,
+            JSON.stringify(message),
+            nextChildId,
+            runId,
+            seqStart,
+            seqEnd,
+          ],
+        );
+      } else {
+        await sql.unsafe(
+          `UPDATE chisabot_thread_branch_nodes
+           SET message = $3::text::jsonb,
+               run_id = COALESCE(run_id, $4),
+               event_seq_start = COALESCE(event_seq_start, $5::bigint),
+               event_seq_end = COALESCE($6::bigint, event_seq_end),
+               updated_at = now()
+           WHERE thread_id = $1 AND message_id = $2`,
+          [
+            threadId,
+            message.id,
+            JSON.stringify(message),
+            runId,
+            seqStart,
+            seqEnd,
+          ],
+        );
+      }
+    } else {
+      const key = parentKey(parentId);
+      const nextOrder = (maxOrderByParent.get(key) ?? -1) + 1;
+      maxOrderByParent.set(key, nextOrder);
+      existingById.set(message.id, {
+        parentMessageId: parentId,
+        siblingOrder: nextOrder,
+      });
+
+      await sql.unsafe(
+        `INSERT INTO chisabot_thread_branch_nodes (
+           thread_id, message_id, parent_message_id, sibling_order,
+           role, message, run_id, event_seq_start, event_seq_end, active_child_id
+         ) VALUES ($1, $2, $3, $4, $5, $6::text::jsonb, $7, $8::bigint, $9::bigint, $10)
+         ON CONFLICT (thread_id, message_id) DO UPDATE SET
+           message = EXCLUDED.message,
+           active_child_id = COALESCE(EXCLUDED.active_child_id, chisabot_thread_branch_nodes.active_child_id),
+           run_id = COALESCE(chisabot_thread_branch_nodes.run_id, EXCLUDED.run_id),
+           event_seq_start = COALESCE(chisabot_thread_branch_nodes.event_seq_start, EXCLUDED.event_seq_start),
+           event_seq_end = COALESCE(EXCLUDED.event_seq_end, chisabot_thread_branch_nodes.event_seq_end),
+           updated_at = now()`,
+        [
+          threadId,
+          message.id,
+          parentId,
+          nextOrder,
+          String(message.role ?? "user"),
+          JSON.stringify(message),
+          runId,
+          seqStart,
+          seqEnd,
+          nextChildId,
+        ],
+      );
+    }
+  }
+
+  const rootId = messages[0]?.id ?? null;
+  await sql.unsafe(
+    `INSERT INTO chisabot_thread_branch_state (thread_id, active_root_id, updated_at)
+     VALUES ($1, $2, now())
+     ON CONFLICT (thread_id) DO UPDATE SET
+       active_root_id = COALESCE($2, chisabot_thread_branch_state.active_root_id),
+       updated_at = now()`,
+    [threadId, rootId],
+  );
+}
+
+/**
+ * Pure tree path reconstruction from a set of branch nodes targeting `selectedMessageId`.
+ * Walks ancestors up to the root, then follows `active_child_id` (falling back to the last
+ * sibling by `sibling_order`) downward from `selectedMessageId`.
+ */
+export function resolveActiveBranchPath(
+  nodes: readonly BranchNodeRow[],
+  selectedMessageId: string,
+): {
+  messages: Message[];
+  ancestorLinks: { parentId: string | null; childId: string }[];
+  rootId: string;
+} | null {
+  const byId = new Map<string, BranchNodeRow>();
+  const childrenByParent = new Map<string, BranchNodeRow[]>();
+  const keyOf = (parentId: string | null) =>
+    parentId === null ? "__ROOT__" : parentId;
+
+  for (const node of nodes) {
+    byId.set(node.message_id, node);
+    const key = keyOf(node.parent_message_id);
+    const list = childrenByParent.get(key) ?? [];
+    list.push(node);
+    childrenByParent.set(key, list);
+  }
+  for (const list of childrenByParent.values()) {
+    list.sort((a, b) => Number(a.sibling_order) - Number(b.sibling_order));
+  }
+
+  const target = byId.get(selectedMessageId);
+  if (!target) return null;
+
+  // Walk up from target to root with cycle protection.
+  const prefix: BranchNodeRow[] = [];
+  const visited = new Set<string>();
+  let cursor: BranchNodeRow | undefined = target;
+  while (cursor && !visited.has(cursor.message_id)) {
+    visited.add(cursor.message_id);
+    prefix.push(cursor);
+    cursor = cursor.parent_message_id
+      ? byId.get(cursor.parent_message_id)
+      : undefined;
+  }
+  prefix.reverse();
+
+  const ancestorLinks: { parentId: string | null; childId: string }[] = [];
+  for (let i = 0; i < prefix.length; i += 1) {
+    const node = prefix[i];
+    if (!node) continue;
+    ancestorLinks.push({
+      parentId: i > 0 ? (prefix[i - 1]?.message_id ?? null) : null,
+      childId: node.message_id,
+    });
+  }
+
+  // Walk down from target following active_child_id (or most recent child).
+  const suffix: BranchNodeRow[] = [];
+  let down: BranchNodeRow | undefined = target;
+  while (down) {
+    const children = childrenByParent.get(keyOf(down.message_id));
+    if (!children || children.length === 0) break;
+    const nextNode: BranchNodeRow | undefined =
+      (down.active_child_id ? byId.get(down.active_child_id) : undefined) ??
+      children.at(-1);
+    if (!nextNode || visited.has(nextNode.message_id)) break;
+    visited.add(nextNode.message_id);
+    suffix.push(nextNode);
+    down = nextNode;
+  }
+
+  const fullPath = [...prefix, ...suffix];
+  const rootId = fullPath[0]?.message_id ?? selectedMessageId;
+  return {
+    messages: fullPath.map((node) => node.message),
+    ancestorLinks,
+    rootId,
+  };
+}
+
+/**
+ * Pure computation of `MessageBranchInfo` for each message ID given all nodes in a thread.
+ */
+export function buildBranchInfoMap(
+  nodes: readonly Pick<
+    BranchNodeRow,
+    "message_id" | "parent_message_id" | "sibling_order"
+  >[],
+): Map<string, MessageBranchInfo> {
+  const siblingsByParent = new Map<
+    string,
+    { messageId: string; order: number; parentId: string | null }[]
+  >();
+  const keyOf = (parentId: string | null) =>
+    parentId === null ? "__ROOT__" : parentId;
+
+  for (const node of nodes) {
+    const key = keyOf(node.parent_message_id);
+    const list = siblingsByParent.get(key) ?? [];
+    list.push({
+      messageId: node.message_id,
+      order: Number(node.sibling_order),
+      parentId: node.parent_message_id,
+    });
+    siblingsByParent.set(key, list);
+  }
+
+  const infoById = new Map<string, MessageBranchInfo>();
+  for (const list of siblingsByParent.values()) {
+    list.sort((a, b) => a.order - b.order);
+    const siblingIds = list.map((item) => item.messageId);
+    const branchCount = siblingIds.length;
+    for (let i = 0; i < list.length; i += 1) {
+      const item = list[i];
+      if (!item) continue;
+      infoById.set(item.messageId, {
+        branchIndex: i,
+        branchCount,
+        siblingIds,
+        parentMessageId: item.parentId,
+      });
+    }
+  }
+  return infoById;
+}
+
+/**
+ * Annotates a list of messages with `metadata.branch` (`branchIndex`, `branchCount`,
+ * `siblingIds`, `parentMessageId`) when the thread has branch tree records.
+ * Unbranched legacy threads return the input array unchanged.
+ */
+export async function annotateMessagesWithBranches<T>(
+  database: Database,
+  threadId: string,
+  messages: readonly T[],
+): Promise<T[]> {
+  if (messages.length === 0) return messages as T[];
+  if (!(await hasBranchTree(database.$client, threadId))) {
+    return messages as T[];
+  }
+  const nodes = await database.$client.unsafe<
+    {
+      message_id: string;
+      parent_message_id: string | null;
+      sibling_order: number;
+    }[]
+  >(
+    "SELECT message_id, parent_message_id, sibling_order FROM chisabot_thread_branch_nodes WHERE thread_id = $1",
+    [threadId],
+  );
+  if (nodes.length === 0) return messages as T[];
+  const infoMap = buildBranchInfoMap(nodes);
+  let changed = false;
+  const annotated = messages.map((message) => {
+    if (!message || typeof message !== "object") return message;
+    const id = (message as { id?: unknown }).id;
+    if (typeof id !== "string" || !id) return message;
+    const info = infoMap.get(id);
+    if (!info) return message;
+    const updated = withMessageBranch(message, info);
+    if (updated !== message) changed = true;
+    return updated;
+  });
+  return changed ? annotated : (messages as T[]);
+}
+
+/**
+ * Removes a withdrawn message and all of its descendants from `chisabot_thread_branch_nodes`,
+ * preserving surviving ancestor and sibling branch metadata cleanly.
+ */
+export async function pruneWithdrawnBranchSubtree(
+  sql: SqlExecutor,
+  threadId: string,
+  withdrawnRootId: string,
+): Promise<{
+  deletedMessageIds: string[];
+  deletedRunIds: string[];
+  hasSurvivingOtherBranches: boolean;
+}> {
+  if (!(await hasBranchTree(sql, threadId))) {
+    return {
+      deletedMessageIds: [],
+      deletedRunIds: [],
+      hasSurvivingOtherBranches: false,
+    };
+  }
+  const nodes = await sql.unsafe<
+    {
+      message_id: string;
+      parent_message_id: string | null;
+      sibling_order: number;
+      run_id: string | null;
+    }[]
+  >(
+    "SELECT message_id, parent_message_id, sibling_order, run_id FROM chisabot_thread_branch_nodes WHERE thread_id = $1",
+    [threadId],
+  );
+  const byId = new Map(nodes.map((n) => [n.message_id, n]));
+  const root = byId.get(withdrawnRootId);
+  if (!root) {
+    return {
+      deletedMessageIds: [],
+      deletedRunIds: [],
+      hasSurvivingOtherBranches: nodes.length > 0,
+    };
+  }
+
+  const childrenMap = new Map<string, string[]>();
+  for (const node of nodes) {
+    if (!node.parent_message_id) continue;
+    const list = childrenMap.get(node.parent_message_id) ?? [];
+    list.push(node.message_id);
+    childrenMap.set(node.parent_message_id, list);
+  }
+
+  const toDelete = new Set<string>();
+  const queue = [withdrawnRootId];
+  while (queue.length > 0) {
+    const current = queue.shift();
+    if (!current || toDelete.has(current)) continue;
+    toDelete.add(current);
+    for (const childId of childrenMap.get(current) ?? []) {
+      queue.push(childId);
+    }
+  }
+
+  const deletedMessageIds = [...toDelete];
+  const deletedRunIds = [
+    ...new Set(
+      nodes
+        .filter((n) => toDelete.has(n.message_id) && n.run_id)
+        .map((n) => n.run_id as string),
+    ),
+  ];
+
+  // Surviving run IDs must never be deleted even if they shared an event window.
+  const survivingRunIds = new Set(
+    nodes
+      .filter((n) => !toDelete.has(n.message_id) && n.run_id)
+      .map((n) => n.run_id as string),
+  );
+  const exclusiveDeletedRunIds = deletedRunIds.filter(
+    (runId) => !survivingRunIds.has(runId),
+  );
+
+  await sql.unsafe(
+    `DELETE FROM chisabot_thread_branch_nodes
+     WHERE thread_id = $1
+       AND message_id IN (SELECT jsonb_array_elements_text($2::text::jsonb))`,
+    [threadId, JSON.stringify(deletedMessageIds)],
+  );
+
+  // Clear parent's active_child_id if it pointed to the withdrawn root.
+  if (root.parent_message_id) {
+    await sql.unsafe(
+      `UPDATE chisabot_thread_branch_nodes
+       SET active_child_id = NULL, updated_at = now()
+       WHERE thread_id = $1 AND message_id = $2 AND active_child_id = $3`,
+      [threadId, root.parent_message_id, withdrawnRootId],
+    );
+  } else {
+    await sql.unsafe(
+      `UPDATE chisabot_thread_branch_state
+       SET active_root_id = NULL, updated_at = now()
+       WHERE thread_id = $1 AND active_root_id = $2`,
+      [threadId, withdrawnRootId],
+    );
+  }
+
+  // Re-number surviving siblings under the same parent to keep sibling_order contiguous.
+  const survivingSiblings = nodes
+    .filter(
+      (n) =>
+        !toDelete.has(n.message_id) &&
+        n.parent_message_id === root.parent_message_id,
+    )
+    .sort((a, b) => Number(a.sibling_order) - Number(b.sibling_order));
+  for (let i = 0; i < survivingSiblings.length; i += 1) {
+    const sibling = survivingSiblings[i];
+    if (!sibling || Number(sibling.sibling_order) === i) continue;
+    await sql.unsafe(
+      `UPDATE chisabot_thread_branch_nodes
+       SET sibling_order = $3, updated_at = now()
+       WHERE thread_id = $1 AND message_id = $2`,
+      [threadId, sibling.message_id, i],
+    );
+  }
+
+  // Check if any non-linear (multi-sibling) branch still exists outside the active prefix.
+  const survivingNodes = nodes.filter((n) => !toDelete.has(n.message_id));
+  const survivingParentCounts = new Map<string, number>();
+  let hasSurvivingOtherBranches = false;
+  for (const n of survivingNodes) {
+    const key = n.parent_message_id ?? "__ROOT__";
+    const count = (survivingParentCounts.get(key) ?? 0) + 1;
+    survivingParentCounts.set(key, count);
+    if (count > 1) hasSurvivingOtherBranches = true;
+  }
+
+  return {
+    deletedMessageIds,
+    deletedRunIds: exclusiveDeletedRunIds,
+    hasSurvivingOtherBranches,
+  };
+}
+
+type ThreadLockRow = {
+  owner_user_id: string;
+  messages: Message[];
+  run_id: string | null;
+  lock_expires_at: Date | string | null;
+};
+
+/**
+ * Switches the active branch of a thread to the branch containing `messageId`,
+ * updates `chisabot_local_threads.messages`, bumps `revision` via `chisabot_thread_truncations`,
+ * and revokes any active DSH bindings / pending interactions on the previous branch.
+ */
+export async function selectThreadBranch(
+  database: Database,
+  input: {
+    threadId: string;
+    ownerUserId: string;
+    messageId: string;
+  },
+  revokeDsh: (
+    tx: SqlExecutor,
+    threadId: string,
+    ownerUserId: string,
+  ) => Promise<void>,
+): Promise<{
+  revision: string;
+  messages: Message[];
+  inactiveMessageIds: string[];
+  removedToolCalls: string[];
+}> {
+  return await database.$client.begin(async (transaction) => {
+    await transaction.unsafe(
+      "SELECT pg_advisory_xact_lock(hashtextextended($1,0))",
+      [input.threadId],
+    );
+    const rows = await transaction.unsafe<ThreadLockRow[]>(
+      "SELECT owner_user_id, messages, run_id, lock_expires_at FROM chisabot_local_threads WHERE id = $1 FOR UPDATE",
+      [input.threadId],
+    );
+    const row = rows[0];
+    if (!row || row.owner_user_id !== input.ownerUserId) {
+      throw new BranchError("Thread not found", 404);
+    }
+    if (
+      row.run_id &&
+      row.lock_expires_at &&
+      new Date(row.lock_expires_at).getTime() > Date.now()
+    ) {
+      throw new BranchError("机器人正在回答，等它说完（或先停止）再切换分支", 409);
+    }
+
+    // Ensure current linear messages are persisted in the branch tree before switching away.
+    await syncBranchNodesFromMessages(transaction, input.threadId, row.messages);
+
+    const nodes = await transaction.unsafe<BranchNodeRow[]>(
+      `SELECT message_id, parent_message_id, sibling_order, role, message,
+              run_id, event_seq_start::text AS event_seq_start,
+              event_seq_end::text AS event_seq_end, active_child_id
+       FROM chisabot_thread_branch_nodes
+       WHERE thread_id = $1`,
+      [input.threadId],
+    );
+
+    const resolved = resolveActiveBranchPath(nodes, input.messageId);
+    if (!resolved) {
+      throw new BranchError("目标分支消息不存在（可能已被撤回）", 404);
+    }
+
+    for (const link of resolved.ancestorLinks) {
+      if (link.parentId !== null) {
+        await transaction.unsafe(
+          `UPDATE chisabot_thread_branch_nodes
+           SET active_child_id = $3, updated_at = now()
+           WHERE thread_id = $1 AND message_id = $2`,
+          [input.threadId, link.parentId, link.childId],
+        );
+      }
+    }
+    await transaction.unsafe(
+      `INSERT INTO chisabot_thread_branch_state (thread_id, active_root_id, updated_at)
+       VALUES ($1, $2, now())
+       ON CONFLICT (thread_id) DO UPDATE SET
+         active_root_id = EXCLUDED.active_root_id,
+         updated_at = now()`,
+      [input.threadId, resolved.rootId],
+    );
+
+    const nextIds = new Set(resolved.messages.map((m) => m.id));
+    const inactiveMessages = row.messages.filter((m) => !nextIds.has(m.id));
+    const inactiveMessageIds = inactiveMessages.map((m) => m.id);
+    const removedToolCalls = inactiveMessages.flatMap((message) =>
+      message.role === "assistant"
+        ? ((message as { toolCalls?: { id?: unknown }[] }).toolCalls ?? [])
+            .map((call) => String(call.id ?? ""))
+            .filter(Boolean)
+        : [],
+    );
+
+    await transaction.unsafe(
+      `UPDATE chisabot_local_threads
+       SET messages = $2::text::jsonb,
+           snapshot_sequence = (SELECT coalesce(max(sequence), 0) FROM chisabot_local_events WHERE thread_id = $1),
+           updated_at = now()
+       WHERE id = $1`,
+      [input.threadId, JSON.stringify(resolved.messages)],
+    );
+
+    // Bump revision without tombstoning any messages (removed = '[]') so all branches remain selectable.
+    await transaction.unsafe(
+      `INSERT INTO chisabot_thread_truncations (thread_id, owner_user_id, from_message_id, mode, removed, previous_messages)
+       VALUES ($1, $2, $3, 'branch_select', '[]'::jsonb, $4::text::jsonb)`,
+      [
+        input.threadId,
+        input.ownerUserId,
+        input.messageId,
+        JSON.stringify(row.messages),
+      ],
+    );
+
+    await revokeDsh(transaction, input.threadId, input.ownerUserId);
+
+    const revisionRows = await transaction.unsafe<{ n: string }[]>(
+      "SELECT count(*)::text AS n FROM chisabot_thread_truncations WHERE thread_id = $1",
+      [input.threadId],
+    );
+
+    return {
+      revision: revisionRows[0]?.n ?? "1",
+      messages: resolved.messages,
+      inactiveMessageIds,
+      removedToolCalls,
+    };
+  });
+}
