@@ -1,8 +1,11 @@
+import type { RefObject } from "react";
 import type { CompanionRuntimeState } from "../../types/protocol";
 
 interface TopBarProps {
   runtime: CompanionRuntimeState;
   botName: string;
+  drawerTriggerRef?: RefObject<HTMLButtonElement | null>;
+  settingsTriggerRef?: RefObject<HTMLButtonElement | null>;
   onOpenDrawer: () => void;
   onOpenVoice: () => void;
   onOpenSettings: () => void;
@@ -11,6 +14,8 @@ interface TopBarProps {
 export function TopBar({
   runtime,
   botName,
+  drawerTriggerRef,
+  settingsTriggerRef,
   onOpenDrawer,
   onOpenVoice,
   onOpenSettings,
@@ -51,6 +56,7 @@ export function TopBar({
     <header className="sp-topbar" data-surface="panel">
       <div className="sp-topbar-left">
         <button
+          ref={drawerTriggerRef}
           type="button"
           className="sp-icon-btn"
           data-surface="control"
@@ -105,6 +111,7 @@ export function TopBar({
         </button>
 
         <button
+          ref={settingsTriggerRef}
           type="button"
           className="sp-icon-btn"
           data-surface="control"

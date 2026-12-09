@@ -31,12 +31,12 @@
 
     <!-- STEP 1: SSH 连接与 TOFU / 手动一键命令 -->
     <section id="step1" class="wizard-step" aria-label="步骤一：连接服务器">
-      <div class="seg-tabs" role="tablist" aria-label="部署方式">
-        <button id="tabAuto" class="seg-tab is-active" type="button" role="tab" aria-selected="true">自动 SSH 部署</button>
-        <button id="tabManual" class="seg-tab" type="button" role="tab" aria-selected="false">手动复制一键命令</button>
+      <div id="deployModeTabs" class="seg-tabs" role="tablist" aria-label="部署方式">
+        <button id="tabAuto" class="seg-tab is-active" type="button" role="tab" aria-selected="true" aria-controls="autoSshPane" tabindex="0">自动 SSH 部署</button>
+        <button id="tabManual" class="seg-tab" type="button" role="tab" aria-selected="false" aria-controls="manualPane" tabindex="-1">手动复制一键命令</button>
       </div>
 
-      <div id="autoSshPane" class="pane">
+      <div id="autoSshPane" class="pane" role="tabpanel" aria-labelledby="tabAuto">
         <div class="field-grid-2">
           <div class="field">
             <label for="sshHost">服务器 IP 或主机名</label>
@@ -120,7 +120,7 @@
       </div>
 
       <!-- 手动复制一键命令 -->
-      <div id="manualPane" class="pane hidden">
+      <div id="manualPane" class="pane hidden" role="tabpanel" aria-labelledby="tabManual">
         <p class="t-sub">如果你不想在桌面端输入 SSH 凭证，可以在自己的 VPS 终端里运行下方安全的一键安装命令（命令本身不含任何密码或 API 密钥，运行时会在终端内交互输入）：</p>
         <div class="field-grid-2">
           <div class="field">
@@ -254,7 +254,15 @@
         <span id="deployHeadline" class="t-h2">正在部署 ChisaBot…</span>
         <span id="deployPercent" class="badge">0%</span>
       </div>
-      <div class="progress-track"><span id="deployBar" class="progress-fill"></span></div>
+      <div
+        id="deployProgress"
+        class="progress-track"
+        role="progressbar"
+        aria-label="部署进度"
+        aria-valuemin="0"
+        aria-valuemax="100"
+        aria-valuenow="0"
+      ><span id="deployBar" class="progress-fill"></span></div>
 
       <ul id="stageList" class="stage-list" aria-label="部署阶段"></ul>
 
@@ -286,8 +294,8 @@
         <p class="hint">可将本机已配置的模型连接、全局指令及机器人迁移至新部署的云端 VPS。导出模型 API 密钥前会弹出本机安全确认窗。</p>
         <div id="migrationChecklist" class="migration-checklist hidden"></div>
         <div id="migrationProgressBox" class="migration-progress hidden">
-          <div id="migrationProgressText" class="hint"></div>
-          <div id="migrationResultText" class="hint"></div>
+          <div id="migrationProgressText" class="hint" role="status" aria-live="polite"></div>
+          <div id="migrationResultText" class="hint" role="status" aria-live="polite"></div>
         </div>
         <div id="migrationActions" class="info-box-actions hidden">
           <button id="runMigrationBtn" class="btn sm outline" type="button">开始迁移选中项</button>

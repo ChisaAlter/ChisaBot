@@ -19,7 +19,7 @@ body.dialog-page { padding: 0; display: flex; }
 .dialog-h { display: flex; align-items: center; gap: 12px; }
 .drag { -webkit-app-region: drag; }
 .dialog-ht { min-width: 0; }
-.dialog-title { font-size: var(--fs-16); font-weight: 600; line-height: 1.4; color: var(--ink-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dialog-title { margin: 0; font-size: var(--fs-16); font-weight: 600; line-height: 1.4; color: var(--ink-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* 摘要框按内容定高（两行就两行高），最多约 8 行，再多就在框里滚动；改文件时连 diff 最多 300px（§91.3）。 */
 .dialog-code { flex: none; max-height: 168px; margin: 14px 0 12px; padding: 10px 12px; border-radius: var(--r-sm); background: var(--glass-2); border: 1px solid var(--line); color: var(--ink-2); white-space: pre-wrap; overflow: auto; }
 .dialog-desc { flex: 1; margin: 12px 0 12px; font-size: var(--fs-14); line-height: var(--lh); color: var(--ink-2); }
