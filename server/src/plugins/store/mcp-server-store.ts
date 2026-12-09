@@ -1,4 +1,5 @@
 import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
+import type { McpTransportMode } from "../../../../shared/app-packages";
 import type { CredentialStore } from "../../credentials";
 import type { Database } from "../../db/client";
 import {
@@ -31,7 +32,12 @@ import {
 } from "../catalogue";
 import { toolkitOf } from "../composio";
 import type { ListedTool } from "../mcp";
-import type { McpEnhancementStore } from "../mcp-enhancements";
+import {
+  type McpEnhancementStore,
+  McpEnhancementValidationError,
+  validateCustomHeaders,
+  validateTransportMode,
+} from "../mcp-enhancements";
 import { transportFor } from "../transport";
 import type { PluginAuditStore } from "./audit-store";
 import type { BrokeredAppLookup } from "./brokered-store";
@@ -476,6 +482,8 @@ export function createMcpServerStore(deps: McpServerStoreDeps) {
       title: string;
       url: string;
       credentialId?: string;
+      transport?: McpTransportMode;
+      customHeaders?: Record<string, string>;
       by: string;
     }): Promise<ServerRecord> {
       const refusal = customUrlRefusal(input.url);
@@ -502,7 +510,26 @@ export function createMcpServerStore(deps: McpServerStoreDeps) {
         );
       }
 
+      let validatedTransport: McpTransportMode | undefined;
+      let validatedHeaders: Record<string, string> | undefined;
+      try {
+        if (input.transport !== undefined) {
+          validatedTransport = validateTransportMode(input.transport);
+        }
+        if (input.customHeaders !== undefined) {
+          validatedHeaders = validateCustomHeaders(input.customHeaders);
+        }
+      } catch (error) {
+        if (error instanceof McpEnhancementValidationError) {
+          throw new CustomServerRefusedError(error.message);
+        }
+        throw error;
+      }
+
       const credentialId = input.credentialId?.trim() || undefined;
+      const hasNewHeaders = Boolean(
+        validatedHeaders && Object.keys(validatedHeaders).length > 0,
+      );
       const [existing] = await database
         .select({
           url: mcpServers.url,
@@ -518,7 +545,12 @@ export function createMcpServerStore(deps: McpServerStoreDeps) {
       if (existing && existing.url !== input.url) {
         const hasEnhancementCreds =
           (await enhancements?.hasCredentials(input.id)) ?? false;
-        if (existing.credentialId || credentialId || hasEnhancementCreds) {
+        if (
+          existing.credentialId ||
+          credentialId ||
+          hasEnhancementCreds ||
+          hasNewHeaders
+        ) {
           throw new CustomServerRefusedError(
             `${input.id} is already here at a different address and holds a credential. Remove it and add it again, with the token the new address is meant to have.`,
           );
@@ -569,6 +601,24 @@ export function createMcpServerStore(deps: McpServerStoreDeps) {
         by: input.by,
         provenance: "custom",
       });
+
+      if (
+        enhancements &&
+        (validatedTransport !== undefined || hasNewHeaders)
+      ) {
+        await enhancements.update(
+          input.id,
+          {
+            ...(validatedTransport !== undefined
+              ? { transport: validatedTransport }
+              : {}),
+            ...(hasNewHeaders && validatedHeaders
+              ? { customHeaders: validatedHeaders }
+              : {}),
+          },
+          input.by,
+        );
+      }
 
       await refreshTools(input.id);
       const added = (await listServers()).find(
