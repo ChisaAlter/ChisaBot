@@ -143,6 +143,7 @@ import {
   withStoredTail,
 } from "@/lib/conversations/thread-activity";
 import {
+  consumePrefetchedInboxState,
   type InboxTriagePayload,
   inboxLive,
   inboxState,
@@ -159,8 +160,10 @@ import {
   withdrawMessageDetailed,
 } from "@/lib/conversations/thread-inbox";
 import {
+  consumePrefetchedThreadMessages,
   HISTORY_PAGE_MESSAGES,
   HISTORY_RETRY_DELAYS_MS,
+  INITIAL_TAIL_MESSAGES,
   readEarlierThreadMessages,
   readThreadMessages,
   type StoredThread,
@@ -222,9 +225,6 @@ const VoiceCallSheet = lazyDialog(() =>
  * next message sent.
  */
 const JOIN_DEADLINE_MS = 1500;
-
-/** Cold-start tail slice size so huge conversations render latest turns immediately. */
-const INITIAL_TAIL_MESSAGES = 120;
 
 /**
  * Backstop for a message typed before the runtime agent exists; it must not be discarded.
@@ -593,9 +593,12 @@ export function ChannelChat({
   if (earlyRead.current === undefined) {
     earlyRead.current =
       seed === null && !freshDraft
-        ? readThreadMessages(channel.threadId, runtimeAgentId, {
+        ? (consumePrefetchedThreadMessages(channel.threadId, runtimeAgentId, {
             tail: INITIAL_TAIL_MESSAGES,
-          })
+          }) ??
+          readThreadMessages(channel.threadId, runtimeAgentId, {
+            tail: INITIAL_TAIL_MESSAGES,
+          }))
         : null;
   }
   const earlyInbox = useRef<
@@ -604,7 +607,10 @@ export function ChannelChat({
   if (earlyInbox.current === undefined) {
     earlyInbox.current =
       seed === null && !freshDraft
-        ? inboxState(channel.threadId).catch(() => null)
+        ? (
+            consumePrefetchedInboxState(channel.threadId) ??
+            inboxState(channel.threadId)
+          ).catch(() => null)
         : null;
   }
   /** 打开时那次读存储读到了：接入之后不用为「最后一句是机器人说的」再读一遍。 */

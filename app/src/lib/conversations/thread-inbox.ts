@@ -989,6 +989,71 @@ export async function inboxState(
   }
 }
 
+const INBOX_PREFETCH_TTL_MS = 10_000;
+
+type PrefetchedInboxState = {
+  promise: Promise<InboxState | null>;
+  expiresAt: number;
+  timer: ReturnType<typeof setTimeout>;
+};
+
+const prefetchedInboxStates = new Map<string, PrefetchedInboxState>();
+
+/**
+ * Start a single-use in-flight `inboxState` read during route loading so `ChannelChat` can reuse
+ * the exact same promise on mount without caching inbox state past the handoff window.
+ */
+export function prefetchInboxState(
+  threadId: string,
+  options: Pick<ClientOptions, "signal" | "timeoutMs"> & {
+    ttlMs?: number;
+  } = {},
+): Promise<InboxState | null> {
+  const existing = prefetchedInboxStates.get(threadId);
+  const now = Date.now();
+  if (existing) {
+    if (existing.expiresAt > now) return existing.promise;
+    clearTimeout(existing.timer);
+    prefetchedInboxStates.delete(threadId);
+  }
+  const ttlMs = options.ttlMs ?? INBOX_PREFETCH_TTL_MS;
+  const promise = inboxState(threadId, {
+    ...(options.signal !== undefined ? { signal: options.signal } : {}),
+    ...(options.timeoutMs !== undefined
+      ? { timeoutMs: options.timeoutMs }
+      : {}),
+  });
+  const timer = setTimeout(() => {
+    if (prefetchedInboxStates.get(threadId)?.promise === promise) {
+      prefetchedInboxStates.delete(threadId);
+    }
+  }, ttlMs);
+  prefetchedInboxStates.set(threadId, {
+    promise,
+    expiresAt: now + ttlMs,
+    timer,
+  });
+  return promise;
+}
+
+/** Consume and immediately delete an unexpired in-flight `inboxState` prefetch for `threadId`. */
+export function consumePrefetchedInboxState(
+  threadId: string,
+): Promise<InboxState | null> | null {
+  const entry = prefetchedInboxStates.get(threadId);
+  if (!entry) return null;
+  clearTimeout(entry.timer);
+  prefetchedInboxStates.delete(threadId);
+  if (entry.expiresAt <= Date.now()) return null;
+  return entry.promise;
+}
+
+/** 测试用：清理所有未消费的收件箱预取句柄与定时器。 */
+export function resetPrefetchedInboxState(): void {
+  for (const entry of prefetchedInboxStates.values()) clearTimeout(entry.timer);
+  prefetchedInboxStates.clear();
+}
+
 /** UI sends a request to the mounted channel; it owns full-turn guards and model settings. */
 export function sendPausedMessage(threadId: string, id: string): Promise<void> {
   return new Promise((resolve, reject) => {

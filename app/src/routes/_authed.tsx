@@ -5,14 +5,18 @@ import { AccountDialogsHost } from "../components/layout/account-dialogs";
 import { AuthedShell } from "../components/layout/authed-shell";
 import { StartupFailure } from "../components/startup-status";
 import { AfterIdle, lazyPart } from "../components/ui/lazy-part";
+import { agentListQueryOptions } from "@/lib/agents/queries";
 import {
   isGoingToLogin,
   isLoginLoopDetected,
 } from "@/lib/auth/login-redirect";
 import { currentUserQueryOptions } from "@/lib/auth/queries";
+import { botAttentionQueryOptions } from "@/lib/bot-lifecycle/queries";
+import { channelListQueryOptions } from "@/lib/channels/queries";
 import { setDraftFileAccount } from "@/lib/chat/ui-memory";
 import { setControlAccount } from "@/lib/computers/use-control";
 import { AppHotkeys } from "@/lib/hotkeys/app-hotkeys";
+import { userPreferencesQueryOptions } from "@/lib/settings/message-list";
 
 /*
  * 首屏用不到的两样（Alt+Space 速记带着整个 Markdown 渲染、定时任务提醒）等首屏画完、浏览器空下来再下载挂上
@@ -27,7 +31,7 @@ const ScheduleNotifier = lazyPart(() =>
 
 export const Route = createFileRoute("/_authed")({
   errorComponent: StartupFailure,
-  beforeLoad: async ({ context }) => {
+  beforeLoad: async ({ context, location }) => {
     const user = await context.queryClient.ensureQueryData(
       currentUserQueryOptions(),
     );
@@ -42,6 +46,14 @@ export const Route = createFileRoute("/_authed")({
     // CB-107：多标签 control 轮询按账号隔离（锁名 / 频道名 / store）。
     setControlAccount(user.id);
     setDraftFileAccount(user.id);
+    if (location.pathname !== "/onboarding") {
+      void context.queryClient.prefetchQuery(agentListQueryOptions());
+      void context.queryClient.prefetchInfiniteQuery(channelListQueryOptions());
+      void context.queryClient.prefetchQuery(botAttentionQueryOptions());
+      void context.queryClient.prefetchQuery(
+        userPreferencesQueryOptions(user.id),
+      );
+    }
   },
   // The conversation provider is mounted INSIDE the authed boundary (in AuthedShell, around the chat
   // area), not at the root: the runtime endpoint requires a session, so a provider above the sign-in

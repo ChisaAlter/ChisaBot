@@ -357,8 +357,88 @@ export async function readThreadMessages(
   }
 }
 
+/** 冷启动首帧快速拉取的尾部消息条数；与路由预取及 ChannelChat 共享同一常量以保持 handoff 键一致。 */
+export const INITIAL_TAIL_MESSAGES = 120;
 /** 向上翻一页的默认条数；服务器同时按序列化体积收缩。 */
 export const HISTORY_PAGE_MESSAGES = 120;
+
+const PREFETCH_HANDOFF_TTL_MS = 10_000;
+
+type PrefetchedThreadRead = {
+  promise: Promise<StoredThread>;
+  expiresAt: number;
+  timer: ReturnType<typeof setTimeout>;
+};
+
+const prefetchedReads = new Map<string, PrefetchedThreadRead>();
+
+function prefetchReadKey(
+  threadId: string,
+  agentId: string,
+  tail?: number,
+): string {
+  return `${agentId}\n${threadId}\n${tail ?? ""}`;
+}
+
+/**
+ * Start a single-use in-flight transcript read during route loading so `ChannelChat` can attach to
+ * the exact same promise on mount without keeping any long-lived transcript cache.
+ */
+export function prefetchThreadMessages(
+  threadId: string,
+  agentId: string,
+  options: Pick<ReadThreadMessagesOptions, "tail" | "deadlineMs"> & {
+    ttlMs?: number;
+  } = {},
+): Promise<StoredThread> {
+  const key = prefetchReadKey(threadId, agentId, options.tail);
+  const existing = prefetchedReads.get(key);
+  const now = Date.now();
+  if (existing) {
+    if (existing.expiresAt > now) return existing.promise;
+    clearTimeout(existing.timer);
+    prefetchedReads.delete(key);
+  }
+  const ttlMs = options.ttlMs ?? PREFETCH_HANDOFF_TTL_MS;
+  const promise = readThreadMessages(threadId, agentId, {
+    ...(options.tail !== undefined ? { tail: options.tail } : {}),
+    ...(options.deadlineMs !== undefined
+      ? { deadlineMs: options.deadlineMs }
+      : {}),
+  });
+  const timer = setTimeout(() => {
+    if (prefetchedReads.get(key)?.promise === promise) {
+      prefetchedReads.delete(key);
+    }
+  }, ttlMs);
+  prefetchedReads.set(key, {
+    promise,
+    expiresAt: now + ttlMs,
+    timer,
+  });
+  return promise;
+}
+
+/** Consume and immediately delete an unexpired in-flight prefetch for `(threadId, agentId, tail)`. */
+export function consumePrefetchedThreadMessages(
+  threadId: string,
+  agentId: string,
+  options: Pick<ReadThreadMessagesOptions, "tail"> = {},
+): Promise<StoredThread> | null {
+  const key = prefetchReadKey(threadId, agentId, options.tail);
+  const entry = prefetchedReads.get(key);
+  if (!entry) return null;
+  clearTimeout(entry.timer);
+  prefetchedReads.delete(key);
+  if (entry.expiresAt <= Date.now()) return null;
+  return entry.promise;
+}
+
+/** 测试用：清理所有未消费的预取句柄与定时器。 */
+export function resetPrefetchedThreadMessages(): void {
+  for (const entry of prefetchedReads.values()) clearTimeout(entry.timer);
+  prefetchedReads.clear();
+}
 
 export type StoredThreadPage = StoredThread & {
   /** Server says there is still history before the page it returned. */
