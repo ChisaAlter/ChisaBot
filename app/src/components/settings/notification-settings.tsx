@@ -44,6 +44,7 @@ import {
 } from "@/lib/notifications/api";
 import { playNotificationSound } from "@/lib/notifications/sounds";
 import { useUserPreferences } from "@/lib/settings/message-list";
+import { formatUserError } from "@/lib/user-error";
 import {
   NOTIFICATION_FREQUENCY_OPTIONS,
   NOTIFICATION_SOUND_OPTIONS,
@@ -104,7 +105,8 @@ export function NotificationPreferencesSection() {
       { notificationFrequency: next },
       {
         onSuccess: () => toast.success("通知频率已保存"),
-        onError: (error: Error) => toast.error(error.message),
+        onError: (error: Error) =>
+          toast.fromError(error, { fallback: "保存通知频率失败，请稍后重试。" }),
       },
     );
   };
@@ -118,7 +120,8 @@ export function NotificationPreferencesSection() {
       { notificationSound: next },
       {
         onSuccess: () => toast.success("提示音已保存"),
-        onError: (error: Error) => toast.error(error.message),
+        onError: (error: Error) =>
+          toast.fromError(error, { fallback: "保存提示音失败，请稍后重试。" }),
       },
     );
   };
@@ -372,7 +375,8 @@ export function PushDevicesSection() {
         resetAddDraft();
         setAddOpen(false);
       },
-      onError: (error: Error) => toast.error(error.message),
+      onError: (error: Error) =>
+        toast.fromError(error, { fallback: "添加推送设备失败，请检查后重试。" }),
     });
   };
 
@@ -383,15 +387,17 @@ export function PushDevicesSection() {
       if (outcome.ok) {
         toast.success("测试推送已发送，请在目标设备上查收。");
       } else {
-        toast.error(outcome.error ?? "测试推送未能送达。");
+        toast.error(
+          outcome.error
+            ? formatUserError(outcome.error, "测试推送未能送达。")
+            : "测试推送未能送达。",
+        );
         if (outcome.invalidTokenRemoved) {
           void queryClient.invalidateQueries({ queryKey: pushDevicesKeys.all });
         }
       }
     } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : "测试推送失败，请稍后重试。",
-      );
+      toast.fromError(error, { fallback: "测试推送失败，请稍后重试。" });
     } finally {
       setTestingId(null);
     }
@@ -407,7 +413,8 @@ export function PushDevicesSection() {
     if (!ok) return;
     deleteDevice.mutate(device.id, {
       onSuccess: () => toast.success("已移除推送设备"),
-      onError: (error: Error) => toast.error(error.message),
+      onError: (error: Error) =>
+        toast.fromError(error, { fallback: "移除推送设备失败，请稍后重试。" }),
     });
   };
 
@@ -447,7 +454,9 @@ export function PushDevicesSection() {
               {"重试"}
             </Button>
           }
-          title={devicesQuery.error.message}
+          error={devicesQuery.error}
+          fallbackDescription="暂时无法读取推送设备列表，请稍后重试。"
+          title="推送设备列表读取失败"
         />
       ) : devices.length === 0 ? (
         <PageEmpty>

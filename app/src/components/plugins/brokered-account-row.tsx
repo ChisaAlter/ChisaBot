@@ -27,6 +27,7 @@ import {
   disconnectBrokeredMutationOptions,
   recheckBrokeredConnectionMutationOptions,
 } from "@/lib/plugins/mutations";
+import { formatUserError } from "@/lib/user-error";
 
 /**
  * One person's own brokered account, on whichever screen is asking.
@@ -351,7 +352,8 @@ export function useBrokeredAccount(input: {
    */
   const recheck = useMutation({
     ...recheckBrokeredConnectionMutationOptions(queryClient),
-    onError: (thrown: Error) => report(thrown.message),
+    onError: (thrown: Error) =>
+      report(formatUserError(thrown, "检查账号连接状态失败，请稍后重试。")),
   });
   /*
    * The check's answer is thrown away whenever an action changes the account it was about.
@@ -372,7 +374,8 @@ export function useBrokeredAccount(input: {
 
   const connect = useMutation({
     ...connectAccountMutationOptions(returnTo),
-    onError: (thrown: Error) => report(thrown.message),
+    onError: (thrown: Error) =>
+      report(formatUserError(thrown, "发起账号连接失败，请稍后重试。")),
     /*
      * A full page navigation, not a fetch. The consent screen is the vendor's own and has to be
      * shown to this person in their own browser; there is deliberately nothing here that could
@@ -445,7 +448,7 @@ export function useBrokeredAccount(input: {
   const disconnect = useMutation({
     ...disconnectBrokeredMutationOptions(queryClient),
     onError: (thrown: Error) => {
-      report(thrown.message);
+      report(formatUserError(thrown, "断开账号连接失败，请稍后重试。"));
       forgetAnswers();
     },
     onSuccess: forgetAnswers,
@@ -461,7 +464,8 @@ export function useBrokeredAccount(input: {
    */
   const fieldsRequest = useMutation({
     ...brokeredConnectionFieldsMutationOptions(),
-    onError: (thrown: Error) => report(thrown.message),
+    onError: (thrown: Error) =>
+      report(formatUserError(thrown, "读取连接配置项失败，请稍后重试。")),
   });
 
   /*
@@ -510,7 +514,7 @@ export function useBrokeredAccount(input: {
   const submission = useMutation({
     ...connectBrokeredWithFieldsMutationOptions(queryClient),
     onError: (thrown: Error) => {
-      report(thrown.message);
+      report(formatUserError(thrown, "保存账号连接失败，请稍后重试。"));
       forgetAnswers();
     },
     onSuccess: forgetAnswers,
@@ -698,7 +702,7 @@ function accountSentence(input: {
   } = input;
 
   if (!account.configured) {
-    return "请为此部署设置 COMPOSIO_API_KEY。未设置时无法连接 Composio，也无法在这里连接或断开账号。应用仍处于启用状态，现有工具授权仍然保留。";
+    return "当前工作区尚未启用第三方账号连接服务，请联系工作区管理员开启连接器服务。应用仍处于启用状态，现有工具授权仍然保留。";
   }
 
   if (account.kind === "no-auth") {

@@ -1,7 +1,7 @@
 import { useCallback, useRef, useState } from "react";
-import { useExternalConnection } from "@/hooks";
-
 import { toast } from "@/components/ui/toast";
+import { useExternalConnection } from "@/hooks";
+import { formatUserError } from "@/lib/user-error";
 
 /**
  * The async-button state machine from DESIGN.md §2:
@@ -151,11 +151,13 @@ export function useAsyncAction<Args extends unknown[], R>(
         const error = thrown instanceof Error ? thrown : new Error(String(thrown));
         const { errorToast } = latest.current.options;
         if (errorToast !== false) {
-          toast.error(
-            typeof errorToast === "function"
-              ? errorToast(error)
-              : (errorToast ?? `操作失败：${error.message}`),
-          );
+          if (typeof errorToast === "function") {
+            toast.error(formatUserError(errorToast(error)));
+          } else if (typeof errorToast === "string") {
+            toast.error(errorToast);
+          } else {
+            toast.fromError(thrown, { prefix: "操作失败" });
+          }
         }
         return undefined;
       } finally {

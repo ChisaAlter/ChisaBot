@@ -5,6 +5,7 @@ import {
   IconX,
 } from "@tabler/icons-react";
 import { useSyncExternalStore } from "react";
+import { presentUserError } from "@/lib/user-error";
 
 /**
  * A small glass toast stack. Module-level so any handler can say "已保存" without threading a
@@ -57,25 +58,51 @@ function isOpen(id: number) {
   return items.some((item) => item.id === id && !item.leaving);
 }
 
+type ToastErrorOptions = {
+  fallback?: string;
+  prefix?: string;
+  action?: ToastAction;
+  duration?: number;
+};
+
+function pushError(text: string, action?: ToastAction, duration?: number) {
+  let id = 0;
+  id = push(
+    "error",
+    text,
+    duration,
+    action
+      ? {
+          label: action.label,
+          onClick: () => {
+            dismiss(id);
+            action.onClick();
+          },
+        }
+      : undefined,
+  );
+  return id;
+}
+
 export const toast = {
   success: (text: string) => push("success", text),
-  error: (text: string, action?: ToastAction, duration?: number) => {
-    let id = 0;
-    id = push(
-      "error",
-      text,
-      duration,
-      action
-        ? {
-            label: action.label,
-            onClick: () => {
-              dismiss(id);
-              action.onClick();
-            },
-          }
-        : undefined,
+  error: (text: string, action?: ToastAction, duration?: number) =>
+    pushError(text, action, duration),
+  /** 将任意异常通过共享错误格式化器转为平实中文错误提示，避免暴露原始堆栈或协议细节。 */
+  fromError: (error: unknown, fallbackOrOptions?: string | ToastErrorOptions) => {
+    const opts: ToastErrorOptions =
+      typeof fallbackOrOptions === "string"
+        ? { fallback: fallbackOrOptions }
+        : (fallbackOrOptions ?? {});
+    const presented = presentUserError(
+      error,
+      opts.fallback ? { fallback: opts.fallback } : undefined,
     );
-    return id;
+    const text =
+      opts.prefix && !presented.summary.startsWith(opts.prefix)
+        ? `${opts.prefix}：${presented.summary}`
+        : presented.summary;
+    return pushError(text, opts.action, opts.duration);
   },
   info: (text: string) => push("info", text),
   /**

@@ -42,9 +42,9 @@ export type {
 export { MCP_TRANSPORT_MODES };
 
 export const MCP_TRANSPORT_LABELS: Record<McpTransportMode, string> = {
-  auto: "自动（优先 Streamable HTTP，兼容降级 SSE）",
-  "streamable-http": "Streamable HTTP（推荐）",
-  sse: "SSE（Server-Sent Events）",
+  auto: "自动选择（推荐，兼容旧版连接）",
+  "streamable-http": "标准流式连接（推荐）",
+  sse: "实时事件流连接（兼容模式）",
 };
 
 export function isMcpTransportMode(value: unknown): value is McpTransportMode {
