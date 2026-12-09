@@ -236,12 +236,13 @@ export function createMessageTimestamps(database: Database) {
     }
   }
 
-  async function lookupMissing(
+  async function lookupMissingWithStatus(
     threadId: string,
     missingAssistantIds: readonly string[],
     missingUserIds: readonly string[],
-  ): Promise<Map<string, string>> {
+  ): Promise<{ found: Map<string, string>; complete: boolean }> {
     const found = new Map<string, string>();
+    let complete = true;
 
     if (missingAssistantIds.length > 0) {
       const result = await queryRows(ASSISTANT_TIMESTAMP_SQL, [
@@ -263,6 +264,8 @@ export function createMessageTimestamps(database: Database) {
             writeCache(cacheKey(threadId, id), null);
           }
         }
+      } else {
+        complete = false;
       }
     }
 
@@ -330,21 +333,23 @@ export function createMessageTimestamps(database: Database) {
             writeCache(cacheKey(threadId, id), null);
           }
         }
+      } else {
+        complete = false;
       }
     }
 
-    return found;
+    return { found, complete };
   }
 
   /**
-   * 仅对缺失 `metadata.createdAt` 的 `user` / `assistant` 消息做精确只读回填；
-   * 全部已有时间戳时 0 SQL 短路返回；不修改传入对象。
+   * 仅对缺失 `metadata.createdAt` 的 `user` / `assistant` 消息做精确只读回填，
+   * 并返回是否所有数据库查询均无异常；全部已有时间戳时 0 SQL 短路返回；不修改传入对象。
    */
-  async function annotateMessages<T>(
+  async function annotateMessagesWithStatus<T>(
     threadId: string,
     messages: readonly T[],
-  ): Promise<T[]> {
-    if (messages.length === 0) return [];
+  ): Promise<{ messages: T[]; complete: boolean }> {
+    if (messages.length === 0) return { messages: [], complete: true };
     const resolved = new Map<string, string>();
     const missingAssistantIds = new Set<string>();
     const missingUserIds = new Set<string>();
@@ -366,21 +371,41 @@ export function createMessageTimestamps(database: Database) {
       else missingUserIds.add(id);
     }
 
+    let complete = true;
     if (missingAssistantIds.size > 0 || missingUserIds.size > 0) {
-      const queried = await lookupMissing(
+      const queried = await lookupMissingWithStatus(
         threadId,
         [...missingAssistantIds],
         [...missingUserIds],
       );
-      for (const [id, iso] of queried) resolved.set(id, iso);
+      complete = queried.complete;
+      for (const [id, iso] of queried.found) resolved.set(id, iso);
     }
 
-    if (resolved.size === 0) return [...messages];
+    if (resolved.size === 0) return { messages: [...messages], complete };
 
-    return applyResolvedMessageTimestamps(messages, resolved).messages;
+    return {
+      messages: applyResolvedMessageTimestamps(messages, resolved).messages,
+      complete,
+    };
   }
 
-  return { annotateMessages, cacheSize: () => cache.size };
+  /**
+   * 仅对缺失 `metadata.createdAt` 的 `user` / `assistant` 消息做精确只读回填；
+   * 全部已有时间戳时 0 SQL 短路返回；不修改传入对象。
+   */
+  async function annotateMessages<T>(
+    threadId: string,
+    messages: readonly T[],
+  ): Promise<T[]> {
+    return (await annotateMessagesWithStatus(threadId, messages)).messages;
+  }
+
+  return {
+    annotateMessages,
+    annotateMessagesWithStatus,
+    cacheSize: () => cache.size,
+  };
 }
 
 /** 同一个数据库共享一份回填缓存（与 `imageDimsFor` 同模式）。 */

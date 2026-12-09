@@ -108,8 +108,11 @@ export function createImageDims(database: Database) {
   }
 
   /** 旧图：从原表读文件头算出来。 */
-  async function compute(keys: readonly string[]): Promise<Map<string, ImageDims | null>> {
+  async function compute(
+    keys: readonly string[],
+  ): Promise<{ computed: Map<string, ImageDims | null>; complete: boolean }> {
     const out = new Map<string, ImageDims | null>();
+    let complete = keys.length <= LAZY_PER_CALL;
     const byKind = new Map<string, string[]>();
     for (const key of keys.slice(0, LAZY_PER_CALL)) {
       const at = key.indexOf(":");
@@ -124,6 +127,7 @@ export function createImageDims(database: Database) {
       try {
         rows = await sql.unsafe<Row[]>(source.head, [ids.join(",")]);
       } catch {
+        complete = false;
         continue; // 表不存在（测试库、没开的功能）：这一类先不算
       }
       // 没有这一行（删了 / 不是图片）：记成读不出，下次不再查。
@@ -132,20 +136,28 @@ export function createImageDims(database: Database) {
         const head = row.head ? new Uint8Array(row.head) : new Uint8Array();
         let dims = imageSize(head);
         if (!dims && row.size !== null && Number(row.size) > head.length) {
-          const full = await sql.unsafe<{ head: Uint8Array }[]>(source.full, [row.id]).catch(() => []);
+          const full = await sql
+            .unsafe<{ head: Uint8Array }[]>(source.full, [row.id])
+            .catch(() => {
+              complete = false;
+              return [];
+            });
           if (full[0]?.head) dims = imageSize(new Uint8Array(full[0].head));
         }
         out.set(`${kind}:${kind === "lp" ? row.id : row.id.toLowerCase()}`, dims);
       }
     }
-    return out;
+    return { computed: out, complete };
   }
 
-  /** 这些键的宽高（只回有的）。缺的现算并存上。出错返回空表——读对话不能因为它失败。 */
-  async function lookup(keys: Iterable<string>): Promise<Map<string, ImageDims>> {
+  /** 这些键的宽高（只回有的）以及是否完整解析。缺的现算并存上。出错返回空表——读对话不能因为它失败。 */
+  async function lookupWithStatus(
+    keys: Iterable<string>,
+  ): Promise<{ dims: Map<string, ImageDims>; complete: boolean }> {
     const wanted = [...new Set(keys)];
     const found = new Map<string, ImageDims>();
-    if (wanted.length === 0) return found;
+    if (wanted.length === 0) return { dims: found, complete: true };
+    let complete = true;
     try {
       await ensure();
       const rows = await sql.unsafe<{ key: string; width: number; height: number }[]>(
@@ -159,24 +171,41 @@ export function createImageDims(database: Database) {
       }
       const missing = wanted.filter((key) => !known.has(key));
       if (missing.length > 0) {
-        const computed = await compute(missing);
-        await save([...computed]);
-        for (const [key, dims] of computed) if (dims) found.set(key, dims);
+        const result = await compute(missing);
+        if (!result.complete) complete = false;
+        await save([...result.computed]);
+        for (const [key, dims] of result.computed) if (dims) found.set(key, dims);
       }
     } catch (error) {
+      complete = false;
       console.error(JSON.stringify({ type: "image-dims-lookup-failed", error: error instanceof Error ? error.name : "UnknownError" }));
     }
-    return found;
+    return { dims: found, complete };
+  }
+
+  /** 这些键的宽高（只回有的）。缺的现算并存上。出错返回空表——读对话不能因为它失败。 */
+  async function lookup(keys: Iterable<string>): Promise<Map<string, ImageDims>> {
+    return (await lookupWithStatus(keys)).dims;
+  }
+
+  /** 给一批消息里的图片写上宽高，并标记是否完整（未触及 LAZY_PER_CALL 上限且无查询错误）。不改传进来的对象。 */
+  async function annotateMessagesWithStatus<T>(
+    messages: readonly T[],
+  ): Promise<{ messages: T[]; complete: boolean }> {
+    const keys = new Set<string>();
+    for (const message of messages) collectFromMessage(message, keys);
+    if (keys.size === 0) return { messages: [...messages], complete: true };
+    const { dims, complete } = await lookupWithStatus(keys);
+    if (dims.size === 0) return { messages: [...messages], complete };
+    return {
+      messages: messages.map((message) => withDims(message, dims)),
+      complete,
+    };
   }
 
   /** 给一批消息里的图片写上宽高。不改传进来的对象。 */
   async function annotateMessages<T>(messages: readonly T[]): Promise<T[]> {
-    const keys = new Set<string>();
-    for (const message of messages) collectFromMessage(message, keys);
-    if (keys.size === 0) return [...messages];
-    const dims = await lookup(keys);
-    if (dims.size === 0) return [...messages];
-    return messages.map((message) => withDims(message, dims));
+    return (await annotateMessagesWithStatus(messages)).messages;
   }
 
   /** 接入回放的事件：RUN_STARTED.input.messages、MESSAGES_SNAPSHOT.messages、TOOL_CALL_RESULT.content。 */
@@ -189,7 +218,14 @@ export function createImageDims(database: Database) {
     return events.map((event) => eventWithDims(event, dims));
   }
 
-  return { ensure, remember, lookup, annotateMessages, annotateEvents };
+  return {
+    ensure,
+    remember,
+    lookup,
+    annotateMessages,
+    annotateMessagesWithStatus,
+    annotateEvents,
+  };
 }
 
 /** 同一个数据库一份（各处直接取，不用在 index.ts 里层层传）。 */
