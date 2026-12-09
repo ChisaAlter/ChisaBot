@@ -259,6 +259,7 @@ export function DecisionOptionGroup({
   selectedValues,
   disabled = false,
   onSelect,
+  selectionMode = "single",
   className,
   optionClassName,
 }: {
@@ -267,6 +268,7 @@ export function DecisionOptionGroup({
   selectedValues: ReadonlySet<string>;
   disabled?: boolean;
   onSelect: (value: string) => void;
+  selectionMode?: "single" | "multiple";
   className?: string;
   optionClassName?: string;
 }) {
@@ -312,12 +314,14 @@ export function DecisionOptionGroup({
             aria-pressed={selected}
             className={cn("pq-pill", optionClassName)}
             data-selected={selected ? "true" : undefined}
+            data-selection-mode={selectionMode}
             disabled={disabled}
             key={option.value}
             onClick={() => onSelect(option.value)}
             onKeyDown={(event) => handleKeyDown(event, index)}
             type="button"
           >
+            <span aria-hidden="true" className="pq-radio" />
             <span>{option.label}</span>
             {option.description ? (
               <span className="text-[11px] opacity-75">

@@ -2839,12 +2839,24 @@ th { font-size: 12px; font-weight: 500; color: var(--ink-3); }
 .jr-el { min-width: 0; animation: jr-in var(--dur-2) var(--ease-out) both; }
 @keyframes jr-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 .jr-card {
-  border-radius: var(--r-lg);
-  border: 1px solid var(--stroke);
-  background: var(--glass-1);
-  box-shadow: var(--shadow-1), var(--inset-hl);
+  border-radius: var(--r-lg, 20px);
+  border: 1px solid var(--card-border, var(--stroke));
+  background: var(--card-bg, var(--glass-1));
+  background-image: radial-gradient(
+    120% 85% at 100% 0%,
+    color-mix(in srgb, var(--accent) 6%, transparent),
+    transparent 62%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.45),
+    var(--card-shadow, var(--shadow-1));
   overflow: hidden;
   transition: border-color var(--dur-2), box-shadow var(--dur-2);
+}
+html.dark .jr-card {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    var(--card-shadow, var(--shadow-1));
 }
 .jr-card .jr-card { background: var(--glass-2); box-shadow: none; backdrop-filter: none; border-color: var(--line); border-radius: var(--r-md); }
 .jr-card.is-accent { border-color: color-mix(in oklch, var(--accent-blue) 40%, var(--stroke)); }
@@ -5834,15 +5846,28 @@ html.dark .gallery-deck[data-active] .gallery-deck-card.is-front {
 .rp-files { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; max-width: 100%; }
 .rp-stack[data-align="end"] .rp-files { justify-content: flex-end; }
 .rp-file {
-  display: inline-flex; align-items: center; gap: 10px; width: fit-content; max-width: min(340px, 100%); min-width: min(220px, 100%);
-  padding: 10px 12px; border-radius: 14px;
+  display: inline-flex; align-items: center; gap: 10px; width: fit-content; max-width: min(360px, 100%); min-width: min(220px, 100%);
+  padding: 7px 14px 7px 9px; border-radius: 999px;
+  border: 1px solid var(--control-border, var(--line-strong));
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(246, 248, 252, 0.9));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    0 5px 16px -6px rgba(15, 23, 42, 0.11),
+    0 1px 3px rgba(15, 23, 42, 0.05);
   color: var(--ink-1);
   transition: transform 160ms var(--ease-out), box-shadow 160ms var(--ease-out), border-color 160ms var(--ease-out);
   animation: rp-in var(--dur-2) var(--ease-out) both;
 }
-.rp-file:hover { transform: translateY(-1px); border-color: var(--line-strong); }
+html.dark .rp-file {
+  background: var(--control-bg, rgba(255, 255, 255, 0.08));
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 6px 18px -6px rgba(0, 0, 0, 0.38);
+}
+.rp-file:hover { transform: translateY(-1px); border-color: var(--accent); }
 .rp-file-icon {
-  flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px;
+  flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 999px;
   background: var(--inset-bg); color: var(--ink-2);
 }
 .rp-file-icon[data-ext="pdf"] { background: var(--sem-danger-soft); color: var(--sem-danger); }
@@ -7185,8 +7210,26 @@ body[data-has-takeover] .install-hint { display: none; }
 .skill-slug { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 999px; font-family: var(--font-code); font-size: 12px; color: var(--accent-blue-ink); background: var(--accent-blue-soft); }
 .skill-instructions { min-height: 240px; font-family: var(--font-code); font-size: 13px; line-height: 1.6; }
 
-/* §52 密钥保险箱：聊天里的安全输入卡片 */
-.vault-card { max-width: 480px; margin: 4px 0; padding: 16px; border-radius: 16px; border: 1px solid var(--line); background: var(--glass-3); box-shadow: var(--shadow-1); transition: opacity var(--dur-2); }
+/* §52 密钥保险箱：聊天里的安全输入卡片（20px Hark + Skyglass 光感层，零左彩条） */
+.vault-card {
+  max-width: 480px; margin: 4px 0; padding: 16px 18px; border-radius: var(--r-lg, 20px);
+  border: 1px solid var(--card-border, var(--line));
+  background: var(--card-bg, var(--glass-3));
+  background-image: radial-gradient(
+    120% 85% at 100% 0%,
+    color-mix(in srgb, var(--sem-warn) 8%, transparent),
+    transparent 62%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.45),
+    var(--card-shadow, var(--shadow-1));
+  transition: opacity var(--dur-2);
+}
+html.dark .vault-card {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    var(--card-shadow, var(--shadow-1));
+}
 .vault-card-h { display: flex; gap: 12px; align-items: flex-start; }
 .vault-card-ico { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 40px; height: 40px; border-radius: 12px; color: var(--warn); background: var(--warn-soft); }
 .vault-card[data-state="done"] .vault-card-ico { color: var(--success); background: var(--success-soft); }
@@ -7879,42 +7922,122 @@ html[data-canvas="wallpaper"] .a-monolith[data-mobile="true"] .top-fade-veil {
 .parallel-task-step { font-size: 11.5px; color: var(--ink-4); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .parallel-task-ops { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
 
+.chat-card-icon {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
+  border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--inset-border));
+  background: linear-gradient(
+    145deg,
+    color-mix(in srgb, var(--accent) 20%, var(--inset-bg)),
+    var(--inset-bg)
+  );
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4);
+  color: var(--accent-ink);
+}
+.chat-card-icon-draft {
+  border-color: color-mix(in srgb, var(--sem-info, var(--accent)) 24%, var(--inset-border));
+  background: linear-gradient(
+    145deg,
+    color-mix(in srgb, var(--sem-info, var(--accent)) 18%, var(--inset-bg)),
+    var(--inset-bg)
+  );
+}
+.chat-card-icon-doc {
+  border-color: color-mix(in srgb, var(--accent) 26%, var(--inset-border));
+}
+
 .chat-draft-card {
-  width: 100%; max-width: min(100%, var(--chat-card-sub-w, 560px)); border-radius: 16px; overflow: hidden;
+  width: 100%; max-width: min(100%, var(--chat-card-sub-w, 560px));
+  padding: 6px 8px 8px;
+  border-radius: var(--r-lg, 20px);
+  border: 1px solid var(--card-border, var(--line));
+  background: var(--card-bg, var(--surface-solid-bubble));
+  background-image: radial-gradient(
+    120% 85% at 100% 0%,
+    color-mix(in srgb, var(--accent) 7%, transparent),
+    transparent 62%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.5),
+    var(--card-shadow, 0 8px 22px -8px rgba(15, 23, 42, 0.08));
+  overflow: hidden;
+}
+html.dark .chat-draft-card {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    var(--card-shadow, 0 10px 26px -6px rgba(0, 0, 0, 0.34));
 }
 .chat-draft-head {
-  display: flex; align-items: center; gap: 6px; padding: 8px 10px 8px 14px;
-  border-bottom: 1px solid var(--line); color: var(--ink-3); font-size: 12.5px;
+  display: flex; align-items: center; gap: 8px; padding: 6px 6px 8px 8px;
+  color: var(--ink-2); font-size: 13px;
 }
-.chat-draft-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
-.chat-draft-body { padding: 12px 16px 14px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.65; color: var(--ink-1); }
+.chat-draft-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--ink-1); }
+.chat-draft-body {
+  padding: 12px 14px; border-radius: 13px;
+  border: 1px solid var(--inset-border); background: var(--inset-bg);
+  white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.65; color: var(--ink-1);
+}
 
-/* 自适应操作微胶囊（单通道 control 表面，亮/暗色自适应，零硬编码白底黑字） */
+/* Hark 立体操作白胶囊（亮色高光瓷白微浮层，深色主题自适应暗面立体胶囊） */
 .hark-action-pill {
   display: inline-flex; align-items: center; gap: 6px;
-  height: 30px; padding: 0 12px; border-radius: 999px;
-  background: var(--control-bg); color: var(--ink-1);
-  border: 1px solid var(--control-border);
+  height: 36px; padding: 0 15px; border-radius: 999px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(246, 248, 252, 0.9));
+  color: var(--ink-1);
+  border: 1px solid var(--control-border, var(--line-strong));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.94),
+    0 5px 14px -5px rgba(15, 23, 42, 0.11),
+    0 1px 3px rgba(15, 23, 42, 0.05);
   font-family: inherit;
-  font-size: 12.5px; font-weight: 550; line-height: 1; text-decoration: none;
+  font-size: 12.5px; font-weight: 560; line-height: 1; text-decoration: none;
   cursor: pointer; user-select: none;
-  transition: transform 140ms var(--ease-out), border-color 140ms var(--ease-out), color 140ms var(--ease-out), background-color 140ms var(--ease-out);
+  transition: transform 140ms var(--ease-out), border-color 140ms var(--ease-out), color 140ms var(--ease-out), box-shadow 140ms var(--ease-out);
+}
+html.dark .hark-action-pill {
+  background: var(--control-bg, rgba(255, 255, 255, 0.09));
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 6px 16px -4px rgba(0, 0, 0, 0.38);
 }
 .hark-action-pill:hover {
   border-color: var(--accent);
   color: var(--accent-ink);
-  background: var(--accent-soft);
   transform: translateY(-1px);
 }
 .hark-action-pill:active { transform: translateY(0); }
 .hark-action-pill:focus-visible { outline: 2px solid var(--focus-line); outline-offset: 2px; }
 
-/* 单层 16px 内容卡（DocCard / StatusCard：去卡中卡，560px 摘要档 / 736px 富界面档） */
+/* Hark §76 同心圆角文档卡（24px 外框 + 8px 内缩 + 16px 预览槽 + Skyglass 柔光）与 StatusCard */
 .chat-doc-card {
-  width: 100%; max-width: min(100%, var(--chat-card-sub-w, 560px)); padding: 14px 16px; border-radius: 16px;
-  border: 1px solid var(--card-border); background: var(--card-bg); box-shadow: var(--card-shadow);
+  width: 100%; max-width: min(100%, 460px); padding: 8px; border-radius: 24px;
+  border: 1px solid var(--card-border);
+  background: var(--card-bg);
+  background-image: radial-gradient(
+    120% 85% at 100% 0%,
+    color-mix(in srgb, var(--accent) 7%, transparent),
+    transparent 62%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.52),
+    var(--card-shadow, 0 10px 26px -8px rgba(15, 23, 42, 0.09));
   cursor: pointer;
   transition: transform 160ms var(--ease-out), border-color 160ms var(--ease-out), box-shadow 160ms var(--ease-out);
+}
+html.dark .chat-doc-card {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.11),
+    var(--card-shadow, 0 10px 28px -6px rgba(0, 0, 0, 0.36));
+}
+[data-testid="chat-status-card"].chat-doc-card {
+  max-width: min(100%, var(--chat-card-sub-w, 560px));
+  padding: 14px 16px;
+  border-radius: var(--r-lg, 20px);
 }
 .chat-doc-card[data-width-tier="full"],
 .chat-status-group .chat-doc-card {
@@ -7926,6 +8049,9 @@ html[data-canvas="wallpaper"] .a-monolith[data-mobile="true"] .top-fade-veil {
 .chat-doc-head {
   position: relative;
   display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 6px 8px 8px 10px;
+}
+[data-testid="chat-status-card"] .chat-doc-head {
   padding: 0 0 10px;
 }
 .chat-doc-head-main { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
@@ -7938,6 +8064,15 @@ html[data-canvas="wallpaper"] .a-monolith[data-mobile="true"] .top-fade-veil {
   padding: 0; border-radius: 999px;
   background: transparent;
   transition: opacity 150ms var(--ease-out);
+}
+@media (hover: hover) and (pointer: fine) {
+  .chat-doc-card:not([data-testid="chat-status-card"]) .chat-doc-head-actions {
+    opacity: 0.72;
+  }
+  .chat-doc-card:hover .chat-doc-head-actions,
+  .chat-doc-card:focus-within .chat-doc-head-actions {
+    opacity: 1;
+  }
 }
 @media (hover: none) {
   .chat-doc-head { flex-wrap: wrap; row-gap: 6px; }
@@ -7960,9 +8095,12 @@ html[data-canvas="wallpaper"] .a-monolith[data-mobile="true"] .top-fade-veil {
   line-height: 1.4;
 }
 .chat-doc-inset {
-  position: relative; overflow: hidden; border-radius: 12px;
+  position: relative; overflow: hidden; border-radius: 16px;
   border: 1px solid var(--inset-border); background: var(--inset-bg);
   cursor: pointer; transition: border-color 160ms var(--ease-out), background-color 160ms var(--ease-out);
+}
+[data-testid="chat-status-card"] .chat-doc-inset {
+  border-radius: 13px;
 }
 .chat-doc-card:hover .chat-doc-inset {
   border-color: var(--line-strong);
@@ -9057,15 +9195,27 @@ html.dark #sidebar-search-results [role="option"][data-search-active] { backgrou
   color: var(--accent-blue);
 }
 
-/* 2. Mermaid / SVG / HTML 内联交互渲染卡（单层 16px，富界面 736px 满宽档，沙箱底走 --stage-bg + --ink-1） */
+/* 2. Mermaid / SVG / HTML 内联交互渲染卡（22px 同心质感卡 + 15px 沙箱预览槽） */
 .chat-artifact-card {
   width: 100%;
   max-width: 100%;
   padding: 14px 16px;
-  border-radius: 16px;
+  border-radius: 22px;
   border: 1px solid var(--card-border);
   background: var(--card-bg);
-  box-shadow: var(--card-shadow);
+  background-image: radial-gradient(
+    120% 85% at 100% 0%,
+    color-mix(in srgb, var(--accent) 6%, transparent),
+    transparent 62%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.48),
+    var(--card-shadow);
+}
+html.dark .chat-artifact-card {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.11),
+    var(--card-shadow);
 }
 .chat-artifact-head {
   display: flex;
@@ -9137,7 +9287,7 @@ html.dark #sidebar-search-results [role="option"][data-search-active] { backgrou
   height: auto;
 }
 .chat-artifact-body {
-  border-radius: 12px;
+  border-radius: 15px;
   border: 1px solid var(--inset-border);
   background: var(--stage-bg);
   color: var(--ink-1);
@@ -9205,15 +9355,33 @@ html.dark #sidebar-search-results [role="option"][data-search-active] { backgrou
   padding: 20px;
 }
 
-/* 3. 每日晨报卡片（单层 16px + color-mix(--card-bg, --sem-warn 10%)，零硬编码色） */
+/* 3. 每日晨报卡片（CB-014 24px 暖晨光渐变 + 15px 2x2 杂志格） */
 .chat-brief-card {
   width: 100%;
   max-width: min(100%, var(--chat-card-sub-w, 560px));
-  padding: 14px 16px;
-  border-radius: 16px;
+  padding: 16px 18px;
+  border-radius: 24px;
   border: 1px solid color-mix(in srgb, var(--sem-warn) 26%, var(--card-border));
-  background: color-mix(in srgb, var(--card-bg) 90%, var(--sem-warn) 10%);
-  box-shadow: var(--card-shadow);
+  background:
+    radial-gradient(
+      115% 85% at 100% 0%,
+      color-mix(in srgb, var(--sem-warn) 16%, transparent),
+      transparent 60%
+    ),
+    linear-gradient(
+      155deg,
+      color-mix(in srgb, var(--sem-warn) 11%, var(--card-bg)) 0%,
+      color-mix(in srgb, var(--accent) 5%, var(--card-bg)) 52%,
+      var(--card-bg) 100%
+    );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.54),
+    var(--card-shadow);
+}
+html.dark .chat-brief-card {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.11),
+    var(--card-shadow);
 }
 .chat-brief-head {
   display: flex;
@@ -9318,10 +9486,14 @@ html.dark #sidebar-search-results [role="option"][data-search-active] { backgrou
   }
 }
 .chat-brief-tile {
-  padding: 10px 12px;
-  border-radius: 12px;
+  padding: 11px 13px;
+  border-radius: 15px;
   border: 1px solid var(--inset-border);
   background: var(--inset-bg);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.32);
+}
+html.dark .chat-brief-tile {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 .chat-brief-tile-head {
   display: flex;

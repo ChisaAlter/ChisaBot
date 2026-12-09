@@ -5,6 +5,7 @@ import {
   IconChevronUp,
   IconCode,
   IconEye,
+  IconFileText,
   IconMail,
   IconMaximize,
   IconMessageReply,
@@ -22,8 +23,10 @@ import {
   isValidElement,
   memo,
   type ReactNode,
+  useEffect,
   useLayoutEffect,
   useMemo,
+  useReducer,
   useRef,
   useState,
 } from "react";
@@ -31,6 +34,7 @@ import {
   InteractionBlockRenderer,
   registerInteractionRenderer,
 } from "@/components/chat/interaction-registry";
+import { ReplyGuide } from "@/components/chat/reply-guide";
 import { ReplyQuote } from "@/components/chat/reply-quote";
 import { SmoothStreamdown } from "@/components/chat/smooth-markdown";
 import { useDisplayText } from "@/components/rich-previews/display-text";
@@ -64,7 +68,11 @@ import {
 } from "@/lib/motion";
 import {
   type BubbleSegment,
-  splitBubbles,
+  createInitialReplyLayoutState,
+  hasDocLayoutTriggers,
+  isActionPillText,
+  planReplyBubbles,
+  reduceReplyLayout,
 } from "../../../../shared/chat-bubbles";
 import {
   type InteractionBlockSpec,
@@ -249,7 +257,7 @@ function splitInteractionFences(
         kind: "text",
         text: joined,
         ...(quotePending ? { quote: quotePending } : {}),
-        wide: true,
+        wide: seg.wide,
       });
       quotePending = undefined;
     };
@@ -285,7 +293,28 @@ function splitInteractionFences(
     }
     flushProse();
   }
-  return out;
+  return out.map((seg, idx) => {
+    const canJoin =
+      seg.kind === "text" && !seg.wide && !isActionPillText(seg.text);
+    if (!canJoin) return seg;
+    const prev = out[idx - 1];
+    const next = out[idx + 1];
+    const joinTop = Boolean(
+      prev && prev.kind === "text" && !prev.wide && !isActionPillText(prev.text),
+    );
+    const joinBottom = Boolean(
+      next && next.kind === "text" && !next.wide && !isActionPillText(next.text),
+    );
+    if (!joinTop && !joinBottom) {
+      const { joinTop: _t, joinBottom: _b, ...rest } = seg;
+      return rest;
+    }
+    return {
+      ...seg,
+      ...(joinTop ? { joinTop: true } : { joinTop: undefined }),
+      ...(joinBottom ? { joinBottom: true } : { joinBottom: undefined }),
+    };
+  });
 }
 
 export const BotBubbles = memo(function BotBubbles({
@@ -299,6 +328,7 @@ export const BotBubbles = memo(function BotBubbles({
   replyToId,
   replyToText,
   interactionBlocks,
+  surfaceMode = "bubble",
 }: {
   text: string;
   components?: Record<string, unknown>;
@@ -313,6 +343,8 @@ export const BotBubbles = memo(function BotBubbles({
   replyToText?: string | undefined;
   /** 服务端结构化下发的版本化交互区块信封列表（经 `isInteractionBlockSpec` 校验后直接交 `InteractionBlockRenderer`）。 */
   interactionBlocks?: readonly unknown[] | undefined;
+  /** `"embedded"` 用于群聊外层已套气泡容器的场景，避免正文二次加框。 */
+  surfaceMode?: "bubble" | "embedded" | undefined;
 }) {
   const effectiveReplyText = replyToText ?? replyTo?.text;
   const effectiveReplyId = replyToId ?? replyTo?.id;
@@ -335,10 +367,93 @@ export const BotBubbles = memo(function BotBubbles({
     () => normalizeDirectiveCards(sourceDisplay),
     [sourceDisplay],
   );
-  const segments = useMemo(
-    () => splitInteractionFences(splitBubbles(normalizedDisplay)),
+  const rootRef = useRef<HTMLDivElement>(null);
+  const hasDocTriggersNow = useMemo(
+    () => hasDocLayoutTriggers(normalizedDisplay),
     [normalizedDisplay],
   );
+  const [layoutState, dispatchLayout] = useReducer(
+    reduceReplyLayout,
+    hasDocTriggersNow,
+    createInitialReplyLayoutState,
+  );
+  const lockedDocFlow = layoutState.mode === "doc" || hasDocTriggersNow;
+
+  useEffect(() => {
+    dispatchLayout({
+      hasVisibleText: normalizedDisplay.trim().length > 0,
+      hasDocTriggers: hasDocTriggersNow,
+    });
+  }, [hasDocTriggersNow, normalizedDisplay]);
+
+  const plan = useMemo(
+    () =>
+      planReplyBubbles(normalizedDisplay, {
+        streaming: Boolean(streaming),
+        lockedDocFlow,
+      }),
+    [lockedDocFlow, normalizedDisplay, streaming],
+  );
+  const segments = useMemo(
+    () => splitInteractionFences(plan.segments),
+    [plan.segments],
+  );
+
+  // 短聊流式期间通过 rAF 帧合并测量，同 viewportEpoch 内仅单调增宽、绝不缩窄抖动。
+  const lastContainerWidthRef = useRef<number | null>(null);
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root || surfaceMode === "embedded") return;
+    if (!streaming || layoutState.mode !== "bubble") return;
+    if (typeof ResizeObserver === "undefined") return;
+
+    let rafId = 0;
+    const measureAndDispatch = () => {
+      rafId = 0;
+      const el = rootRef.current;
+      if (!el) return;
+      const containerWidth = Math.round(el.getBoundingClientRect().width);
+      const prevContainerWidth = lastContainerWidthRef.current;
+      const viewportChanged =
+        prevContainerWidth !== null &&
+        containerWidth > 0 &&
+        Math.abs(containerWidth - prevContainerWidth) > 2;
+      if (containerWidth > 0) {
+        lastContainerWidthRef.current = containerWidth;
+      }
+
+      let maxShortWidth = 0;
+      const shortBubbles = el.querySelectorAll<HTMLElement>(
+        '[data-slot="bubble"][data-bubble-tier="short"] > [data-slot="bubble-content"]',
+      );
+      for (const bubbleEl of shortBubbles) {
+        const w = bubbleEl.getBoundingClientRect().width;
+        if (w > maxShortWidth) maxShortWidth = w;
+      }
+
+      dispatchLayout({
+        hasVisibleText: normalizedDisplay.trim().length > 0,
+        hasDocTriggers: hasDocTriggersNow,
+        viewportChanged,
+        measuredWidthPx: maxShortWidth > 0 ? maxShortWidth : null,
+      });
+    };
+
+    const scheduleMeasure = () => {
+      if (rafId) return;
+      rafId = window.requestAnimationFrame(measureAndDispatch);
+    };
+
+    const observer = new ResizeObserver(scheduleMeasure);
+    observer.observe(root);
+    scheduleMeasure();
+
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      observer.disconnect();
+    };
+  }, [hasDocTriggersNow, layoutState.mode, normalizedDisplay, streaming, surfaceMode]);
+
   const validatedBlocks = useMemo<InteractionBlockSpec[]>(() => {
     if (!interactionBlocks || interactionBlocks.length === 0) return [];
     return interactionBlocks.filter(isInteractionBlockSpec);
@@ -355,9 +470,23 @@ export const BotBubbles = memo(function BotBubbles({
   const initial = useRef<number | null>(null);
   if (initial.current === null) initial.current = segments.length;
   const reduce = useSharedReducedMotion();
+  const shortBubbleMinWidthPx =
+    surfaceMode !== "embedded" &&
+    streaming &&
+    layoutState.mode === "bubble" &&
+    layoutState.lockedWidthPx
+      ? Math.min(layoutState.lockedWidthPx, 560)
+      : undefined;
+
   if (segments.length === 0 && validatedBlocks.length === 0) {
     return effectiveReplyText ? (
-      <div className="chat-bubbles" data-cb-turn={tone}>
+      <div
+        className="chat-bubbles"
+        data-cb-turn={tone}
+        data-layout-mode="pending"
+        data-surface-mode={surfaceMode}
+        ref={rootRef}
+      >
         <ReplyQuote
           allowTextFallback={!effectiveReplyId}
           excerpt={effectiveReplyText}
@@ -368,7 +497,19 @@ export const BotBubbles = memo(function BotBubbles({
     ) : null;
   }
   return (
-    <div className="chat-bubbles" data-cb-turn={tone}>
+    <div
+      className="chat-bubbles"
+      data-cb-turn={tone}
+      data-layout-mode={plan.mode}
+      data-surface-mode={surfaceMode}
+      ref={rootRef}
+    >
+      {surfaceMode !== "embedded" ? (
+        <ReplyGuide
+          containerRef={rootRef}
+          enabled={!streaming && plan.guideEligible}
+        />
+      ) : null}
       {segments.length === 0 && effectiveReplyText ? (
         <ReplyQuote
           allowTextFallback={!effectiveReplyId}
@@ -393,15 +534,19 @@ export const BotBubbles = memo(function BotBubbles({
             // 段落的序号就是它的身份：流式时只会在末尾追加，前面的段不会换位置。
             // biome-ignore lint/suspicious/noArrayIndexKey: 流式分段只在末尾追加，前序段落位置不变且没有独立 id
             key={i}
+            joinBottom={seg.joinBottom}
+            joinTop={seg.joinTop}
             kind={seg.kind}
             quote={effectiveQuote}
             reduce={Boolean(reduce)}
             segmentIndex={i}
+            shortBubbleMinWidthPx={shortBubbleMinWidthPx}
             streaming={
               streaming === undefined
                 ? undefined
                 : Boolean(streaming) && i === segments.length - 1
             }
+            surfaceMode={surfaceMode}
             targetMessageId={targetId ?? effectiveReplyId}
             text={seg.text}
             title={seg.title}
@@ -958,6 +1103,10 @@ const SegmentRow = memo(function SegmentRow({
   text: string;
   title?: string | undefined;
   wide: boolean;
+  joinTop?: boolean | undefined;
+  joinBottom?: boolean | undefined;
+  surfaceMode?: "bubble" | "embedded" | undefined;
+  shortBubbleMinWidthPx?: number | undefined;
   components: Record<string, unknown>;
   quote?: string | undefined;
   targetMessageId?: string | undefined;
@@ -1003,7 +1152,11 @@ const Segment = memo(function Segment({
   kind,
   text,
   title,
-  wide: _wide,
+  wide,
+  joinTop,
+  joinBottom,
+  surfaceMode = "bubble",
+  shortBubbleMinWidthPx,
   components,
   quote,
   targetMessageId,
@@ -1014,6 +1167,10 @@ const Segment = memo(function Segment({
   text: string;
   title?: string | undefined;
   wide: boolean;
+  joinTop?: boolean | undefined;
+  joinBottom?: boolean | undefined;
+  surfaceMode?: "bubble" | "embedded" | undefined;
+  shortBubbleMinWidthPx?: number | undefined;
   components: Record<string, unknown>;
   quote?: string | undefined;
   targetMessageId?: string | undefined;
@@ -1146,16 +1303,38 @@ const Segment = memo(function Segment({
       );
     }
   }
+  const isEmbedded = surfaceMode === "embedded";
+  const isDocFlow = wide;
+  const bubbleTier = isEmbedded ? "embedded" : isDocFlow ? "doc" : "short";
+  const bubbleSurface = isEmbedded ? "bare" : "bubble";
+  const joinedTop = !isEmbedded && !isDocFlow && Boolean(joinTop);
+  const joinedBottom = !isEmbedded && !isDocFlow && Boolean(joinBottom);
+  const bubbleStyle =
+    !isEmbedded && !isDocFlow && shortBubbleMinWidthPx
+      ? { minWidth: `${shortBubbleMinWidthPx}px` }
+      : undefined;
+
   return (
     <>
       {quoteNode}
       <Bubble
         align="start"
-        className="chat-doc-flow w-full"
+        bubbleTier={bubbleTier}
+        className={isDocFlow ? "chat-doc-flow w-full" : "chat-short-flow"}
         data-cb-bubble={kind}
-        variant="ghost"
+        joinBottom={joinedBottom}
+        joinTop={joinedTop}
+        style={bubbleStyle}
+        surface={bubbleSurface}
+        variant={isEmbedded ? "ghost" : "assistant"}
       >
-        <BubbleContent className="w-full">
+        <BubbleContent
+          bubbleTier={bubbleTier}
+          className={isDocFlow ? "w-full" : undefined}
+          joinBottom={joinedBottom}
+          joinTop={joinedTop}
+          surface={bubbleSurface}
+        >
           <SmoothStreamdown
             components={components as never}
             streaming={streaming}
@@ -1233,7 +1412,12 @@ export function DraftCard({
       data-width-tier="sub"
     >
       <header className="chat-draft-head">
-        <IconPencil aria-hidden="true" className="size-3.5 shrink-0" />
+        <span
+          aria-hidden="true"
+          className="chat-card-icon chat-card-icon-draft"
+        >
+          <IconPencil className="size-3.5" />
+        </span>
         <span className="chat-draft-title">{heading}</span>
         <div className="ml-auto flex items-center gap-1">
           <CardFollowupButton
@@ -1339,6 +1523,12 @@ export function DocCard({
       >
         <header className="chat-doc-head">
           <div className="chat-doc-head-main">
+            <span
+              aria-hidden="true"
+              className="chat-card-icon chat-card-icon-doc"
+            >
+              <IconFileText className="size-3.5" />
+            </span>
             <span className="chat-doc-title">{heading}</span>
           </div>
           <div className="chat-doc-head-actions shrink-0">

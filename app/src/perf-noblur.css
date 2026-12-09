@@ -93,6 +93,15 @@
       .chat-draft-card,
       .chat-history-notice,
       .chat-history-more,
+      .chat-doc-card,
+      .chat-brief-card,
+      .chat-artifact-card,
+      .decision-card,
+      .vault-card,
+      .reply-guide-capsule,
+      .reply-guide-popover,
+      .rp-file,
+      .hark-action-pill,
       .to-card,
       .hr-card,
       .rs-capsule,
@@ -144,7 +153,7 @@
     background: var(--lg-solid-bg);
   }
 
-  /* bare 表面、连体舞台文档流与透明灯箱/PC 窗口按钮组保持无底透明（根治天空/壁纸+实色/性能直角灰块） */
+  /* bare 表面与群聊嵌入态保持无底透明，非嵌入态 AI 短聊/文档/状态气泡坚持实心气泡面 */
   html:not(#chisabot-no-blur)
     :is(
       [data-surface="bare"],
@@ -152,15 +161,23 @@
       .chat-bubble-bare > [data-slot="bubble-content"],
       [data-slot="dialog-content"].bg-transparent,
       .chat-work-card.chat-work-done
-    ),
-  html:not(#chisabot-no-blur) .a-monolith .glass-main .chat-doc-flow > [data-slot="bubble-content"],
-  html[data-canvas="pure"]:not(#chisabot-no-blur) .glass-main .chat-doc-flow > [data-slot="bubble-content"] {
+    ) {
     --surface-bg: transparent;
     --surface-border: transparent;
     --surface-highlight: none;
     background: transparent;
     border-color: transparent;
     box-shadow: none;
+  }
+
+  html:not(#chisabot-no-blur)
+    [data-slot="bubble"]:is(.chat-short-flow, .chat-doc-flow, .chat-live-status)
+    > [data-slot="bubble-content"]:not([data-surface="bare"]) {
+    --surface-bg: var(--surface-solid-bubble);
+    --surface-border: var(--line-strong);
+    --surface-highlight: none;
+    background: var(--surface-solid-bubble);
+    border-color: var(--line-strong);
   }
 
   html:not(#chisabot-no-blur) .glass-main [data-slot="bubble"][data-align="end"] > [data-slot="bubble-content"] {
@@ -384,15 +401,41 @@ html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
     .chat-bubble-bare > [data-slot="bubble-content"],
     [data-slot="dialog-content"].bg-transparent,
     .chat-work-card.chat-work-done
-  ),
-html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur) .a-monolith .glass-main .chat-doc-flow > [data-slot="bubble-content"],
-html[data-canvas="pure"]:not(#chisabot-no-blur) .glass-main .chat-doc-flow > [data-slot="bubble-content"] {
+  ) {
   --surface-bg: transparent;
   --surface-border: transparent;
   --surface-highlight: none;
   background: transparent;
   border-color: transparent;
   box-shadow: none;
+}
+
+html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
+  [data-slot="bubble"]:is(.chat-short-flow, .chat-doc-flow, .chat-live-status)
+  > [data-slot="bubble-content"]:not([data-surface="bare"]) {
+  --surface-bg: var(--surface-solid-bubble);
+  --surface-border: var(--line-strong);
+  --surface-highlight: none;
+  background: var(--surface-solid-bubble);
+  border-color: var(--line-strong);
+}
+
+html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
+  :is(
+    .chat-doc-card,
+    .chat-brief-card,
+    .chat-artifact-card,
+    .decision-card,
+    .vault-card,
+    .reply-guide-capsule,
+    .reply-guide-popover,
+    .rp-file,
+    .hark-action-pill
+  ) {
+  --surface-bg: var(--surface-solid-bubble);
+  --surface-border: var(--line-strong);
+  background: var(--surface-solid-bubble);
+  border-color: var(--line-strong);
 }
 
 html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
