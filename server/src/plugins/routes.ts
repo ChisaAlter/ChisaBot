@@ -1,6 +1,7 @@
 import type { MiddlewareHandler } from "hono";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import type { McpTransportMode } from "../../../shared/app-packages";
 import type { BotAccessCheck } from "../agents/profile-policy";
 import type { AppVariables } from "../auth/guards";
 import { requireAdmin } from "../auth/guards";
@@ -17,9 +18,15 @@ import {
   type SchemeKind,
   schemeKind,
 } from "./broker";
-import { CATALOGUE, catalogueEntry } from "./catalogue";
+import { CATALOGUE, catalogueEntry, customUrlRefusal } from "./catalogue";
 import { toolkitOf, vendorSentence } from "./composio";
 import { CHINA_DIRECTORY, pathwayLines } from "./directory";
+import { McpServerError, type ProbeToolsResult, probeTools } from "./mcp";
+import {
+  McpEnhancementValidationError,
+  validateCustomHeaders,
+  validateTransportMode,
+} from "./mcp-enhancements";
 import {
   authorizationUrlFor,
   type ConnectOrigin,
@@ -205,6 +212,12 @@ export function createPluginRoutes(
    * position on is optional, so a misplaced one typechecks and quietly does nothing.
    */
   composio?: { broker: ComposioBroker },
+  probeCustomServer: (input: {
+    url: string;
+    transport: McpTransportMode;
+    token?: string;
+    extraHeaders?: Record<string, string>;
+  }) => Promise<ProbeToolsResult> = probeTools,
 ) {
   const routes = new Hono<{ Variables: AppVariables }>();
   routes.use(
@@ -459,6 +472,123 @@ export function createPluginRoutes(
     }
   });
 
+  const MAX_TEST_TOOL_NAMES = 20;
+
+  /**
+   * Pre-save connectivity probe for a candidate custom HTTP MCP server.
+   *
+   * Enforces the same URL admission, SSRF public-IP DNS pinning, redirect blocking, and custom
+   * header rules as live tool syncs, without persisting any server row, vault credential, or
+   * secret value.
+   */
+  routes.post("/servers/custom/test", requireUser, async (context) => {
+    const forbidden = requireAdmin(context);
+    if (forbidden) return forbidden;
+
+    const body = (await context.req.json().catch(() => null)) as {
+      url?: unknown;
+      transport?: unknown;
+      token?: unknown;
+      customHeaders?: unknown;
+    } | null;
+
+    if (typeof body?.url !== "string" || !body.url.trim()) {
+      return context.json({ error: "A URL is required." }, 400);
+    }
+    const cleanUrl = body.url.trim();
+    const urlRefusal = customUrlRefusal(cleanUrl);
+    if (urlRefusal) {
+      return context.json({ error: urlRefusal }, 400);
+    }
+
+    let transport: McpTransportMode = "auto";
+    if (body.transport !== undefined) {
+      try {
+        transport = validateTransportMode(body.transport);
+      } catch (error) {
+        if (error instanceof McpEnhancementValidationError) {
+          return context.json({ error: error.message }, 400);
+        }
+        throw error;
+      }
+    }
+
+    if (body.token !== undefined && typeof body.token !== "string") {
+      return context.json({ error: "A token must be a string." }, 400);
+    }
+    const cleanToken =
+      typeof body.token === "string" && body.token.trim()
+        ? body.token.trim()
+        : undefined;
+
+    let validatedHeaders: Record<string, string> | undefined;
+    if (body.customHeaders !== undefined) {
+      try {
+        validatedHeaders = validateCustomHeaders(body.customHeaders);
+      } catch (error) {
+        if (error instanceof McpEnhancementValidationError) {
+          return context.json({ error: error.message }, 400);
+        }
+        throw error;
+      }
+    }
+
+    const scrubSecrets = (message: string): string => {
+      let safe = message;
+      const secrets: string[] = [];
+      if (cleanToken && cleanToken.length >= 4) secrets.push(cleanToken);
+      if (validatedHeaders) {
+        for (const val of Object.values(validatedHeaders)) {
+          if (val.length >= 6) secrets.push(val);
+        }
+      }
+      for (const secret of secrets) {
+        if (safe.includes(secret)) {
+          safe = safe.split(secret).join("[REDACTED]");
+        }
+      }
+      return safe;
+    };
+
+    const startedAt = performance.now();
+    try {
+      const result = await probeCustomServer({
+        url: cleanUrl,
+        transport,
+        ...(cleanToken ? { token: cleanToken } : {}),
+        ...(validatedHeaders && Object.keys(validatedHeaders).length > 0
+          ? { extraHeaders: validatedHeaders }
+          : {}),
+      });
+      const latencyMs = Math.max(0, Math.round(performance.now() - startedAt));
+      return context.json({
+        ok: true,
+        latencyMs,
+        transport: result.transport,
+        toolCount: result.tools.length,
+        toolNames: result.tools
+          .slice(0, MAX_TEST_TOOL_NAMES)
+          .map((tool) => tool.name),
+      });
+    } catch (error) {
+      const latencyMs = Math.max(0, Math.round(performance.now() - startedAt));
+      const rawMessage =
+        error instanceof McpServerError
+          ? error.message
+          : error instanceof Error
+            ? error.message
+            : "Failed to connect to the MCP server.";
+      return context.json({
+        ok: false,
+        latencyMs,
+        transport,
+        toolCount: 0,
+        toolNames: [],
+        error: scrubSecrets(rawMessage).slice(0, 400),
+      });
+    }
+  });
+
   /**
    * Add a server by URL.
    *
@@ -475,6 +605,8 @@ export function createPluginRoutes(
       title?: unknown;
       url?: unknown;
       credentialId?: unknown;
+      transport?: unknown;
+      customHeaders?: unknown;
       provenance?: unknown;
       expectedGrantDigest?: unknown;
     } | null;
@@ -502,6 +634,23 @@ export function createPluginRoutes(
         400,
       );
     }
+
+    let transport: McpTransportMode | undefined;
+    let customHeaders: Record<string, string> | undefined;
+    try {
+      if (body.transport !== undefined) {
+        transport = validateTransportMode(body.transport);
+      }
+      if (body.customHeaders !== undefined) {
+        customHeaders = validateCustomHeaders(body.customHeaders);
+      }
+    } catch (error) {
+      if (error instanceof McpEnhancementValidationError) {
+        return context.json({ error: error.message }, 400);
+      }
+      throw error;
+    }
+
     if (body.provenance !== undefined) {
       const descriptor = JSON.stringify({
         id: body.id.trim(),
@@ -533,6 +682,8 @@ export function createPluginRoutes(
           typeof body.credentialId === "string"
             ? body.credentialId.trim()
             : undefined,
+        ...(transport !== undefined ? { transport } : {}),
+        ...(customHeaders !== undefined ? { customHeaders } : {}),
         by: actorEmail(context),
       });
       return context.json({ server });

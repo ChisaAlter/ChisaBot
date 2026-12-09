@@ -7,7 +7,7 @@ import {
   IconPlug,
   IconPlus,
 } from "@tabler/icons-react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import * as React from "react";
 import {
@@ -19,13 +19,8 @@ import {
 } from "@/components/layout/page-shell";
 import { RowMark } from "@/components/layout/row-mark";
 import { AppPackagesPanel } from "@/components/settings/app-packages-panel";
-import {
-  SecretInput,
-  SettingsDialog,
-} from "@/components/settings/settings-primitives";
+import { CustomMcpDialog } from "@/components/settings/custom-mcp-dialog";
 import { Button } from "@/components/ui/button";
-import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
 import {
   Item,
   ItemActions,
@@ -34,11 +29,8 @@ import {
   ItemTitle,
 } from "@/components/ui/item";
 import { Separator } from "@/components/ui/separator";
-import { toast } from "@/components/ui/toast";
 import { sendPromptToChat } from "@/lib/chat/quote-event";
-import { storeMcpToken } from "@/lib/credentials/mutations";
 import { pluginSummary, pluginTitle } from "@/lib/plugins/catalogue-zh";
-import { addCustomServerMutationOptions } from "@/lib/plugins/mutations";
 import {
   type CatalogueItem,
   connectionsQueryOptions,
@@ -409,152 +401,5 @@ function RouteComponent() {
         )}
       </PageShell>
     </>
-  );
-}
-
-function CustomMcpDialog({
-  open,
-  onOpenChange,
-  queryClient,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  queryClient: ReturnType<typeof useQueryClient>;
-}) {
-  const [id, setId] = React.useState("");
-  const [title, setTitle] = React.useState("");
-  const [url, setUrl] = React.useState("");
-  const [token, setToken] = React.useState("");
-  const [error, setError] = React.useState<string | null>(null);
-
-  const addCustom = useMutation({
-    ...addCustomServerMutationOptions(queryClient),
-    onSuccess: () => {
-      toast.success(`已添加自定义 MCP 服务器「${title.trim() || id.trim()}」`);
-      onOpenChange(false);
-      setId("");
-      setTitle("");
-      setUrl("");
-      setToken("");
-      setError(null);
-    },
-    onError: (err: Error) => {
-      setError(err.message);
-    },
-  });
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    const cleanId = id
-      .trim()
-      .toLowerCase()
-      .replace(/[^a-z0-9-_]/g, "-")
-      .replace(/-+/g, "-")
-      .replace(/^-|-$/g, "");
-    const cleanTitle = title.trim() || cleanId;
-    const cleanUrl = url.trim();
-    if (!cleanId || !cleanUrl) {
-      setError("请填写唯一标识（ID）和 MCP 服务器 HTTPS 地址。");
-      return;
-    }
-    try {
-      const credentialId = await storeMcpToken(cleanId, token);
-      addCustom.mutate({
-        id: cleanId,
-        title: cleanTitle,
-        url: cleanUrl,
-        ...(credentialId ? { credentialId } : {}),
-      });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "保存令牌失败");
-    }
-  };
-
-  return (
-    <SettingsDialog
-      className="max-w-lg"
-      description={
-        "填入遵循 Model Context Protocol (Streamable HTTP / SSE) 的远程服务器地址。如果是本地 npx / uvx 命令行 MCP，无需在此添加，配对电脑后直接在对话中让机器人调用本地 MCP 服务即可。"
-      }
-      error={error}
-      footer={
-        <>
-          <Button
-            onClick={() => onOpenChange(false)}
-            type="button"
-            variant="ghost"
-          >
-            {"取消"}
-          </Button>
-          <Button
-            data-testid="submit-custom-mcp-btn"
-            disabled={addCustom.isPending || !id.trim() || !url.trim()}
-            type="submit"
-          >
-            {addCustom.isPending ? "连接并读取工具…" : "添加服务器"}
-          </Button>
-        </>
-      }
-      onOpenChange={onOpenChange}
-      onSubmit={(e) => void handleSubmit(e)}
-      open={open}
-      testId="custom-mcp-dialog"
-      title={"添加自定义 HTTP MCP 服务器"}
-    >
-      <FieldGroup>
-        <Field>
-          <FieldLabel htmlFor="custom-mcp-title">{"显示名称"}</FieldLabel>
-          <Input
-            id="custom-mcp-title"
-            onChange={(e) => {
-              setTitle(e.target.value);
-              if (!id) {
-                setId(
-                  e.target.value
-                    .toLowerCase()
-                    .replace(/[^a-z0-9-_]/g, "-")
-                    .replace(/-+/g, "-")
-                    .replace(/^-|-$/g, ""),
-                );
-              }
-            }}
-            placeholder="例如：内部知识库 MCP / Jira MCP"
-            value={title}
-          />
-        </Field>
-        <Field>
-          <FieldLabel htmlFor="custom-mcp-id">{"唯一标识（ID）"}</FieldLabel>
-          <Input
-            id="custom-mcp-id"
-            onChange={(e) => setId(e.target.value)}
-            placeholder="例如：company-kb"
-            value={id}
-          />
-          <FieldDescription>{"英文小写字母、数字与连字符"}</FieldDescription>
-        </Field>
-        <Field>
-          <FieldLabel htmlFor="custom-mcp-url">
-            {"MCP Endpoint URL (HTTPS)"}
-          </FieldLabel>
-          <Input
-            id="custom-mcp-url"
-            onChange={(e) => setUrl(e.target.value)}
-            placeholder="https://mcp.example.com/mcp"
-            value={url}
-          />
-        </Field>
-        <Field>
-          <FieldLabel htmlFor="custom-mcp-token">{"Bearer 令牌"}</FieldLabel>
-          <SecretInput
-            id="custom-mcp-token"
-            onChange={(e) => setToken(e.target.value)}
-            placeholder="sk-..."
-            value={token}
-          />
-          <FieldDescription>{"可选，加密存入密钥保险箱"}</FieldDescription>
-        </Field>
-      </FieldGroup>
-    </SettingsDialog>
   );
 }

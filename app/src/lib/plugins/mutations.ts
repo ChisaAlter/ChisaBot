@@ -1,5 +1,6 @@
 import { mutationOptions, type QueryClient } from "@tanstack/react-query";
 import { client } from "@/lib/client";
+import type { McpTransportMode } from "../../../../shared/app-packages";
 import { pluginKeys } from "./queries";
 
 /**
@@ -46,6 +47,24 @@ export type CustomServerInput = {
   url: string;
   token?: string;
   credentialId?: string;
+  transport?: McpTransportMode;
+  customHeaders?: Record<string, string>;
+};
+
+export type CustomServerTestInput = {
+  url: string;
+  transport?: McpTransportMode;
+  token?: string;
+  customHeaders?: Record<string, string>;
+};
+
+export type CustomServerTestResult = {
+  ok: boolean;
+  latencyMs: number;
+  transport: McpTransportMode;
+  toolCount: number;
+  toolNames: string[];
+  error?: string;
 };
 
 /** Which kinds of plugin a grant can be about. */
@@ -180,6 +199,27 @@ export function addCustomServerMutationOptions(queryClient: QueryClient) {
       });
     },
     onSettled: () => invalidatePlugins(queryClient),
+  });
+}
+
+/**
+ * Pre-save connectivity probe for a candidate custom HTTP MCP server.
+ *
+ * Writes nothing to the database or credential vault on either outcome, so it intentionally takes
+ * no `QueryClient` and invalidates nothing.
+ */
+export function testCustomServerMutationOptions() {
+  return mutationOptions({
+    mutationFn: async (
+      input: CustomServerTestInput,
+    ): Promise<CustomServerTestResult> => {
+      const response = await client("/api/plugins/servers/custom/test", {
+        method: "POST",
+        body: input,
+        fallback: "连接测试失败，请检查服务器地址与凭据。",
+      });
+      return (await response.json()) as CustomServerTestResult;
+    },
   });
 }
 

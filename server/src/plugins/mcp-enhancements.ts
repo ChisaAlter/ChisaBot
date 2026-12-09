@@ -66,6 +66,67 @@ const FORBIDDEN_CUSTOM_HEADERS: ReadonlySet<string> = new Set([
 ]);
 const OAUTH_REFRESH_SKEW_MS = 60_000;
 
+export function validateTransportMode(value: unknown): McpTransportMode {
+  if (value !== "auto" && value !== "streamable-http" && value !== "sse") {
+    throw new McpEnhancementValidationError(
+      "transport 仅支持 auto、streamable-http 或 sse。",
+    );
+  }
+  return value;
+}
+
+/**
+ * 校验并标准化自定义 HTTP Header 映射：
+ * - 强制 `HEADER_NAME_RE` 与 `FORBIDDEN_CUSTOM_HEADERS` 禁令；
+ * - 大小写无关去重（防止 authorization 与 Authorization 并存）；
+ * - 拒绝控制字符及超过 8192 字节的值，并强制总数 ≤ `MAX_CUSTOM_HEADERS`（24）。
+ */
+export function validateCustomHeaders(
+  input: unknown,
+  base: Record<string, string> = {},
+): Record<string, string> {
+  if (!isPlainObject(input)) {
+    throw new McpEnhancementValidationError("customHeaders 必须是键值对象。");
+  }
+  const merged: Record<string, string> = { ...base };
+  for (const [rawKey, rawVal] of Object.entries(input)) {
+    const key = rawKey.trim();
+    if (
+      !HEADER_NAME_RE.test(key) ||
+      FORBIDDEN_CUSTOM_HEADERS.has(key.toLowerCase())
+    ) {
+      throw new McpEnhancementValidationError(
+        `禁止设置的自定义 Header 名称：${rawKey}`,
+      );
+    }
+    if (typeof rawVal !== "string") {
+      throw new McpEnhancementValidationError(
+        `Header ${key} 的值必须是字符串。`,
+      );
+    }
+    const keyLower = key.toLowerCase();
+    for (const existingKey of Object.keys(merged)) {
+      if (existingKey.toLowerCase() === keyLower) {
+        delete merged[existingKey];
+      }
+    }
+    if (rawVal !== "") {
+      if (/[\r\n\0]/.test(rawVal) || rawVal.length > 8192) {
+        throw new McpEnhancementValidationError(
+          `Header ${key} 的值包含非法控制字符或超长。`,
+        );
+      }
+      merged[key] = rawVal;
+    }
+  }
+  if (Object.keys(merged).length > MAX_CUSTOM_HEADERS) {
+    throw new McpEnhancementValidationError(
+      `自定义加密 Header 数量不能超过 ${MAX_CUSTOM_HEADERS} 个。`,
+    );
+  }
+  return merged;
+}
+
 export class McpEnhancementValidationError extends Error {
   readonly status = 400;
 
@@ -1132,16 +1193,7 @@ export function createMcpEnhancementStore(options: McpEnhancementStoreOptions) {
       };
 
       if (patch.transport !== undefined) {
-        if (
-          patch.transport !== "auto" &&
-          patch.transport !== "streamable-http" &&
-          patch.transport !== "sse"
-        ) {
-          throw new McpEnhancementValidationError(
-            "transport 仅支持 auto、streamable-http 或 sse。",
-          );
-        }
-        next.transport = patch.transport;
+        next.transport = validateTransportMode(patch.transport);
       }
 
       if (patch.customInstructions !== undefined) {
@@ -1192,42 +1244,14 @@ export function createMcpEnhancementStore(options: McpEnhancementStoreOptions) {
           }
         }
         if (patch.customHeaders !== undefined) {
-          if (!isPlainObject(patch.customHeaders)) {
-            throw new McpEnhancementValidationError(
-              "customHeaders 必须是键值对象。",
-            );
+          const validated = validateCustomHeaders(
+            patch.customHeaders,
+            mergedHeaders,
+          );
+          for (const existingKey of Object.keys(mergedHeaders)) {
+            delete mergedHeaders[existingKey];
           }
-          for (const [rawKey, rawVal] of Object.entries(patch.customHeaders)) {
-            const key = rawKey.trim();
-            if (
-              !HEADER_NAME_RE.test(key) ||
-              FORBIDDEN_CUSTOM_HEADERS.has(key.toLowerCase())
-            ) {
-              throw new McpEnhancementValidationError(
-                `禁止设置的自定义 Header 名称：${rawKey}`,
-              );
-            }
-            if (typeof rawVal !== "string") {
-              throw new McpEnhancementValidationError(
-                `Header ${key} 的值必须是字符串。`,
-              );
-            }
-            // 大小写无关去重，防止 authorization 与 Authorization 并存
-            const keyLower = key.toLowerCase();
-            for (const existingKey of Object.keys(mergedHeaders)) {
-              if (existingKey.toLowerCase() === keyLower) {
-                delete mergedHeaders[existingKey];
-              }
-            }
-            if (rawVal !== "") {
-              if (/[\r\n\0]/.test(rawVal) || rawVal.length > 8192) {
-                throw new McpEnhancementValidationError(
-                  `Header ${key} 的值包含非法控制字符或超长。`,
-                );
-              }
-              mergedHeaders[key] = rawVal;
-            }
-          }
+          Object.assign(mergedHeaders, validated);
         }
         if (Object.keys(mergedHeaders).length > MAX_CUSTOM_HEADERS) {
           throw new McpEnhancementValidationError(

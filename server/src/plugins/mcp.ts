@@ -527,7 +527,10 @@ export function pinnedMcpFetch(
 
 async function withClient<T>(
   connection: Connection,
-  use: (client: Client) => Promise<T>,
+  use: (
+    client: Client,
+    resolvedTransport: "streamable-http" | "sse",
+  ) => Promise<T>,
   signal?: AbortSignal,
 ): Promise<T> {
   if (signal?.aborted) {
@@ -585,9 +588,11 @@ async function withClient<T>(
 
   try {
     let client: Client;
+    let resolvedTransport: "streamable-http" | "sse";
     if (connection.transport === "auto") {
       try {
         client = await connectWithMode("streamable-http");
+        resolvedTransport = "streamable-http";
       } catch (connectError) {
         if (
           isMcpAbortError(connectError) ||
@@ -605,13 +610,14 @@ async function withClient<T>(
         }
         // 复用同一个已校验的 pinned 公网 IP 钉死连接降级为 SSE，绝不绕过 pinnedMcpFetch。
         client = await connectWithMode("sse");
+        resolvedTransport = "sse";
       }
     } else {
-      client = await connectWithMode(
-        connection.transport === "sse" ? "sse" : "streamable-http",
-      );
+      resolvedTransport =
+        connection.transport === "sse" ? "sse" : "streamable-http";
+      client = await connectWithMode(resolvedTransport);
     }
-    return await use(client);
+    return await use(client, resolvedTransport);
   } catch (error) {
     // Abort must stay AbortError so callers can distinguish Stop from vendor failure.
     if (isMcpAbortError(error) || signal?.aborted) {
@@ -642,20 +648,36 @@ async function withClient<T>(
  */
 export const listNeedsCredential = true;
 
+export type ProbeToolsResult = {
+  tools: ListedTool[];
+  transport: "streamable-http" | "sse";
+};
+
+/** 探测远端 MCP 工具列表并返回实际协商成功的传输协议（复用完整 SSRF 钉死与禁用重定向链）。 */
+export async function probeTools(
+  connection: Connection,
+  signal?: AbortSignal,
+): Promise<ProbeToolsResult> {
+  return withClient(
+    connection,
+    async (client, resolvedTransport) => ({
+      tools: await listAllClientTools(client, {
+        timeout: LIST_TIMEOUT_MS,
+        ...(signal ? { signal } : {}),
+      }),
+      transport: resolvedTransport,
+    }),
+    signal,
+  );
+}
+
 /** What this server says it offers, right now（支持 nextCursor 有界完整分页）。 */
 export async function listTools(
   connection: Connection,
   signal?: AbortSignal,
 ): Promise<ListedTool[]> {
-  return withClient(
-    connection,
-    async (client) =>
-      listAllClientTools(client, {
-        timeout: LIST_TIMEOUT_MS,
-        ...(signal ? { signal } : {}),
-      }),
-    signal,
-  );
+  const { tools } = await probeTools(connection, signal);
+  return tools;
 }
 
 export type McpCallResult = {
