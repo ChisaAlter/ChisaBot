@@ -591,6 +591,9 @@ export function ConversationView({
    * （字符串或 parts 数组），空文本与工具/系统消息不进。服务端再截断清洗，
    * 这里只是尽早给出稳定引用，避免每个流式 chunk 都让候选条重渲染。
    */
+  const prevCandidatesAiContextRef = useRef<
+    { role: "user" | "bot"; text: string }[]
+  >([]);
   const candidatesAiContext = useMemo(() => {
     const textOf = (content: unknown): string => {
       if (typeof content === "string") return content;
@@ -618,6 +621,17 @@ export function ConversationView({
       if (!text) continue;
       out.push({ role, text: text.slice(0, 500) });
     }
+    const prev = prevCandidatesAiContextRef.current;
+    if (
+      prev.length === out.length &&
+      prev.every(
+        (entry, index) =>
+          entry.role === out[index]?.role && entry.text === out[index]?.text,
+      )
+    ) {
+      return prev;
+    }
+    prevCandidatesAiContextRef.current = out;
     return out;
   }, [messages]);
   /*

@@ -36,6 +36,11 @@ type LiveMessageEntry = {
   readonly streaming: boolean;
 };
 
+export type LiveReasoningSegment = {
+  readonly id: string;
+  readonly text: string;
+};
+
 type LiveThreadStore = {
   entries: Map<string, LiveMessageEntry>;
   listeners: Map<string, Set<() => void>>;
@@ -44,53 +49,246 @@ type LiveThreadStore = {
   microtaskScheduled: boolean;
 };
 
-const liveThreads = new Map<string, LiveThreadStore>();
+type LiveKeyedChannel = {
+  threads: Map<string, LiveThreadStore>;
+  getThread: (threadId: string) => LiveThreadStore;
+  setEntry: (threadId: string, key: string, text: string) => void;
+  finishEntry: (threadId: string, key?: string, finalText?: string) => void;
+  syncEntries: (threadId: string, byKey: ReadonlyMap<string, string>) => void;
+  pruneEntries: (
+    threadId: string,
+    committedByKey: ReadonlyMap<string, string | undefined>,
+  ) => void;
+  clearEntries: (threadId: string, key?: string) => void;
+  subscribeEntry: (
+    threadId: string | undefined,
+    key: string | undefined,
+    listener: () => void,
+  ) => () => void;
+  getEntrySnapshot: (
+    threadId: string | undefined,
+    key: string | undefined,
+  ) => LiveMessageEntry | undefined;
+};
 
-function getLiveThread(threadId: string): LiveThreadStore {
-  let store = liveThreads.get(threadId);
-  if (!store) {
-    store = {
-      entries: new Map(),
-      listeners: new Map(),
-      dirty: new Set(),
-      rafId: null,
-      microtaskScheduled: false,
+function createLiveKeyedChannel(): LiveKeyedChannel {
+  const threads = new Map<string, LiveThreadStore>();
+
+  const getThread = (threadId: string): LiveThreadStore => {
+    let store = threads.get(threadId);
+    if (!store) {
+      store = {
+        entries: new Map(),
+        listeners: new Map(),
+        dirty: new Set(),
+        rafId: null,
+        microtaskScheduled: false,
+      };
+      threads.set(threadId, store);
+    }
+    return store;
+  };
+
+  const notifyListeners = (store: LiveThreadStore, ids: Iterable<string>) => {
+    for (const id of ids) {
+      const set = store.listeners.get(id);
+      if (!set) continue;
+      for (const listener of [...set]) listener();
+    }
+  };
+
+  const flushThread = (threadId: string) => {
+    const store = threads.get(threadId);
+    if (!store) return;
+    store.rafId = null;
+    store.microtaskScheduled = false;
+    if (store.dirty.size === 0) return;
+    const ids = [...store.dirty];
+    store.dirty.clear();
+    notifyListeners(store, ids);
+  };
+
+  const scheduleFlush = (threadId: string, key: string) => {
+    const store = getThread(threadId);
+    store.dirty.add(key);
+    if (store.rafId !== null || store.microtaskScheduled) return;
+    if (typeof requestAnimationFrame === "function") {
+      store.rafId = requestAnimationFrame(() => flushThread(threadId));
+      return;
+    }
+    store.microtaskScheduled = true;
+    queueMicrotask(() => flushThread(threadId));
+  };
+
+  const setEntry = (threadId: string, key: string, text: string) => {
+    const store = getThread(threadId);
+    const existing = store.entries.get(key);
+    if (existing?.text === text && existing.streaming) return;
+    store.entries.set(key, { text, streaming: true });
+    scheduleFlush(threadId, key);
+  };
+
+  const finishEntry = (threadId: string, key?: string, finalText?: string) => {
+    const store = threads.get(threadId);
+    if (!store) return;
+    if (key !== undefined) {
+      const existing = store.entries.get(key);
+      const text = finalText ?? existing?.text;
+      store.dirty.delete(key);
+      if (
+        text !== undefined &&
+        (existing?.text !== text || existing.streaming !== false)
+      ) {
+        store.entries.set(key, { text, streaming: false });
+        notifyListeners(store, [key]);
+      }
+      return;
+    }
+    if (store.rafId !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(store.rafId);
+    }
+    store.rafId = null;
+    store.microtaskScheduled = false;
+    store.dirty.clear();
+    const changed: string[] = [];
+    for (const [id, entry] of store.entries) {
+      if (!entry.streaming) continue;
+      store.entries.set(id, { text: entry.text, streaming: false });
+      changed.push(id);
+    }
+    if (changed.length > 0) notifyListeners(store, changed);
+  };
+
+  const syncEntries = (
+    threadId: string,
+    byKey: ReadonlyMap<string, string>,
+  ) => {
+    const store = threads.get(threadId);
+    if (!store) return;
+    if (store.rafId !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(store.rafId);
+    }
+    store.rafId = null;
+    store.microtaskScheduled = false;
+    store.dirty.clear();
+    const changed: string[] = [];
+    for (const [id, entry] of [...store.entries]) {
+      const snapshotText = byKey.get(id);
+      if (snapshotText !== undefined) {
+        if (entry.text !== snapshotText || entry.streaming) {
+          store.entries.set(id, { text: snapshotText, streaming: false });
+          changed.push(id);
+        }
+      } else {
+        store.entries.delete(id);
+        changed.push(id);
+      }
+    }
+    if (changed.length > 0) notifyListeners(store, changed);
+    if (store.entries.size === 0 && store.listeners.size === 0) {
+      threads.delete(threadId);
+    }
+  };
+
+  const pruneEntries = (
+    threadId: string,
+    committedByKey: ReadonlyMap<string, string | undefined>,
+  ) => {
+    const store = threads.get(threadId);
+    if (!store || store.entries.size === 0) return;
+    for (const [id, entry] of [...store.entries]) {
+      if (entry.streaming) continue;
+      const committed = committedByKey.get(id);
+      if (committed === undefined || committed === entry.text) {
+        store.entries.delete(id);
+      }
+    }
+    if (store.entries.size === 0 && store.listeners.size === 0) {
+      threads.delete(threadId);
+    }
+  };
+
+  const clearEntries = (threadId: string, key?: string) => {
+    const store = threads.get(threadId);
+    if (!store) return;
+    if (key !== undefined) {
+      const existed = store.entries.delete(key);
+      store.dirty.delete(key);
+      if (existed) notifyListeners(store, [key]);
+      if (store.entries.size === 0 && store.listeners.size === 0) {
+        if (store.rafId !== null && typeof cancelAnimationFrame === "function") {
+          cancelAnimationFrame(store.rafId);
+        }
+        threads.delete(threadId);
+      }
+      return;
+    }
+    const ids = [...new Set([...store.entries.keys(), ...store.dirty])];
+    store.entries.clear();
+    store.dirty.clear();
+    if (store.rafId !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(store.rafId);
+    }
+    store.rafId = null;
+    store.microtaskScheduled = false;
+    if (ids.length > 0) notifyListeners(store, ids);
+    if (store.listeners.size === 0) threads.delete(threadId);
+  };
+
+  const subscribeEntry = (
+    threadId: string | undefined,
+    key: string | undefined,
+    listener: () => void,
+  ): (() => void) => {
+    if (!threadId || !key) return () => {};
+    const store = getThread(threadId);
+    let set = store.listeners.get(key);
+    if (!set) {
+      set = new Set();
+      store.listeners.set(key, set);
+    }
+    set.add(listener);
+    return () => {
+      const current = threads.get(threadId);
+      const bucket = current?.listeners.get(key);
+      bucket?.delete(listener);
+      if (bucket && bucket.size === 0) current?.listeners.delete(key);
+      if (
+        current &&
+        current.entries.size === 0 &&
+        current.listeners.size === 0
+      ) {
+        threads.delete(threadId);
+      }
     };
-    liveThreads.set(threadId, store);
-  }
-  return store;
+  };
+
+  const getEntrySnapshot = (
+    threadId: string | undefined,
+    key: string | undefined,
+  ): LiveMessageEntry | undefined => {
+    if (!threadId || !key) return undefined;
+    return threads.get(threadId)?.entries.get(key);
+  };
+
+  return {
+    threads,
+    getThread,
+    setEntry,
+    finishEntry,
+    syncEntries,
+    pruneEntries,
+    clearEntries,
+    subscribeEntry,
+    getEntrySnapshot,
+  };
 }
 
-function notifyLiveListeners(store: LiveThreadStore, ids: Iterable<string>) {
-  for (const id of ids) {
-    const set = store.listeners.get(id);
-    if (!set) continue;
-    for (const listener of [...set]) listener();
-  }
-}
+const liveTextChannel = createLiveKeyedChannel();
+const liveReasoningChannel = createLiveKeyedChannel();
+const liveToolCallArgsChannel = createLiveKeyedChannel();
 
-function flushLiveThread(threadId: string) {
-  const store = liveThreads.get(threadId);
-  if (!store) return;
-  store.rafId = null;
-  store.microtaskScheduled = false;
-  if (store.dirty.size === 0) return;
-  const ids = [...store.dirty];
-  store.dirty.clear();
-  notifyLiveListeners(store, ids);
-}
-
-function scheduleLiveFlush(threadId: string, messageId: string) {
-  const store = getLiveThread(threadId);
-  store.dirty.add(messageId);
-  if (store.rafId !== null || store.microtaskScheduled) return;
-  if (typeof requestAnimationFrame === "function") {
-    store.rafId = requestAnimationFrame(() => flushLiveThread(threadId));
-    return;
-  }
-  store.microtaskScheduled = true;
-  queueMicrotask(() => flushLiveThread(threadId));
-}
+const EMPTY_STRING_MAP: ReadonlyMap<string, string> = new Map();
 
 export type LiveStreamActivity = {
   readonly streaming: boolean;
@@ -269,11 +467,7 @@ export function setLiveMessageText(
   text: string,
 ) {
   touchLiveStreamActivity(threadId, true);
-  const store = getLiveThread(threadId);
-  const existing = store.entries.get(messageId);
-  if (existing?.text === text && existing.streaming) return;
-  store.entries.set(messageId, { text, streaming: true });
-  scheduleLiveFlush(threadId, messageId);
+  liveTextChannel.setEntry(threadId, messageId, text);
 }
 
 /**
@@ -287,154 +481,142 @@ function finishLiveMessageText(
   messageId?: string,
   finalText?: string,
 ) {
-  const store = liveThreads.get(threadId);
-  if (!store) return;
-  if (messageId !== undefined) {
-    const existing = store.entries.get(messageId);
-    const text = finalText ?? existing?.text;
-    store.dirty.delete(messageId);
-    if (
-      text !== undefined &&
-      (existing?.text !== text || existing.streaming !== false)
-    ) {
-      store.entries.set(messageId, { text, streaming: false });
-      notifyLiveListeners(store, [messageId]);
-    }
-    return;
-  }
-  if (store.rafId !== null && typeof cancelAnimationFrame === "function") {
-    cancelAnimationFrame(store.rafId);
-  }
-  store.rafId = null;
-  store.microtaskScheduled = false;
-  store.dirty.clear();
-  const changed: string[] = [];
-  for (const [id, entry] of store.entries) {
-    if (!entry.streaming) continue;
-    store.entries.set(id, { text: entry.text, streaming: false });
-    changed.push(id);
-  }
-  if (changed.length > 0) notifyLiveListeners(store, changed);
+  liveTextChannel.finishEntry(threadId, messageId, finalText);
 }
 
 function syncLiveMessagesFromSnapshot(
   threadId: string,
   messages: readonly Message[],
 ) {
-  const store = liveThreads.get(threadId);
-  if (!store) return;
-  if (store.rafId !== null && typeof cancelAnimationFrame === "function") {
-    cancelAnimationFrame(store.rafId);
-  }
-  store.rafId = null;
-  store.microtaskScheduled = false;
-  store.dirty.clear();
   const byId = new Map<string, string>();
+  const reasoningById = new Map<string, string>();
+  const toolArgsById = new Map<string, string>();
   for (const message of messages) {
     if (typeof message.content === "string") {
       byId.set(message.id, message.content);
-    }
-  }
-  const changed: string[] = [];
-  for (const [id, entry] of [...store.entries]) {
-    const snapshotText = byId.get(id);
-    if (snapshotText !== undefined) {
-      if (entry.text !== snapshotText || entry.streaming) {
-        store.entries.set(id, { text: snapshotText, streaming: false });
-        changed.push(id);
+      if (message.role === "reasoning") {
+        reasoningById.set(message.id, message.content);
       }
-    } else {
-      store.entries.delete(id);
-      changed.push(id);
+    }
+    if (
+      message.role === "assistant" &&
+      "toolCalls" in message &&
+      Array.isArray(message.toolCalls)
+    ) {
+      for (const call of message.toolCalls) {
+        if (call?.id && typeof call.function?.arguments === "string") {
+          toolArgsById.set(call.id, call.function.arguments);
+        }
+      }
     }
   }
-  if (changed.length > 0) notifyLiveListeners(store, changed);
-  if (store.entries.size === 0 && store.listeners.size === 0) {
-    liveThreads.delete(threadId);
-  }
+  liveTextChannel.syncEntries(threadId, byId);
+  liveReasoningChannel.syncEntries(threadId, reasoningById);
+  liveToolCallArgsChannel.syncEntries(threadId, toolArgsById);
 }
 
 function pruneSettledLiveMessages(
   threadId: string,
   messages: readonly Message[],
 ) {
-  const store = liveThreads.get(threadId);
-  if (!store || store.entries.size === 0) return;
-  const byId = new Map<string, Message>();
-  for (const message of messages) byId.set(message.id, message);
-  for (const [id, entry] of [...store.entries]) {
-    if (entry.streaming) continue;
-    const committed = byId.get(id);
+  const hasText = (liveTextChannel.threads.get(threadId)?.entries.size ?? 0) > 0;
+  const hasReasoning =
+    (liveReasoningChannel.threads.get(threadId)?.entries.size ?? 0) > 0;
+  const hasToolArgs =
+    (liveToolCallArgsChannel.threads.get(threadId)?.entries.size ?? 0) > 0;
+  if (!hasText && !hasReasoning && !hasToolArgs) return;
+
+  const textById = hasText ? new Map<string, string | undefined>() : null;
+  const reasoningById = hasReasoning
+    ? new Map<string, string | undefined>()
+    : null;
+  const toolArgsById = hasToolArgs
+    ? new Map<string, string | undefined>()
+    : null;
+
+  for (const message of messages) {
+    if (textById) {
+      textById.set(
+        message.id,
+        typeof message.content === "string" ? message.content : undefined,
+      );
+    }
+    if (reasoningById && message.role === "reasoning") {
+      reasoningById.set(
+        message.id,
+        typeof message.content === "string" ? message.content : undefined,
+      );
+    }
     if (
-      !committed ||
-      typeof committed.content !== "string" ||
-      committed.content === entry.text
+      toolArgsById &&
+      message.role === "assistant" &&
+      "toolCalls" in message &&
+      Array.isArray(message.toolCalls)
     ) {
-      store.entries.delete(id);
+      for (const call of message.toolCalls) {
+        if (call?.id) {
+          toolArgsById.set(
+            call.id,
+            typeof call.function?.arguments === "string"
+              ? call.function.arguments
+              : undefined,
+          );
+        }
+      }
     }
   }
-  if (store.entries.size === 0 && store.listeners.size === 0) {
-    liveThreads.delete(threadId);
+
+  if (textById) liveTextChannel.pruneEntries(threadId, textById);
+  if (reasoningById) liveReasoningChannel.pruneEntries(threadId, reasoningById);
+  if (toolArgsById) {
+    liveToolCallArgsChannel.pruneEntries(threadId, toolArgsById);
   }
 }
 
 export function clearLiveMessageText(threadId: string, messageId?: string) {
-  const store = liveThreads.get(threadId);
-  if (!store) return;
-  if (messageId !== undefined) {
-    const existed = store.entries.delete(messageId);
-    store.dirty.delete(messageId);
-    if (existed) notifyLiveListeners(store, [messageId]);
-    if (store.entries.size === 0 && store.listeners.size === 0) {
-      if (store.rafId !== null && typeof cancelAnimationFrame === "function") {
-        cancelAnimationFrame(store.rafId);
-      }
-      liveThreads.delete(threadId);
-    }
-    return;
-  }
-  const ids = [...new Set([...store.entries.keys(), ...store.dirty])];
-  store.entries.clear();
-  store.dirty.clear();
-  if (store.rafId !== null && typeof cancelAnimationFrame === "function") {
-    cancelAnimationFrame(store.rafId);
-  }
-  store.rafId = null;
-  store.microtaskScheduled = false;
-  if (ids.length > 0) notifyLiveListeners(store, ids);
-  if (store.listeners.size === 0) liveThreads.delete(threadId);
+  liveTextChannel.clearEntries(threadId, messageId);
 }
 
-function subscribeLiveMessage(
-  threadId: string | undefined,
-  messageId: string | undefined,
-  listener: () => void,
-): () => void {
-  if (!threadId || !messageId) return () => {};
-  const store = getLiveThread(threadId);
-  let set = store.listeners.get(messageId);
-  if (!set) {
-    set = new Set();
-    store.listeners.set(messageId, set);
-  }
-  set.add(listener);
-  return () => {
-    const current = liveThreads.get(threadId);
-    const bucket = current?.listeners.get(messageId);
-    bucket?.delete(listener);
-    if (bucket && bucket.size === 0) current?.listeners.delete(messageId);
-    if (current && current.entries.size === 0 && current.listeners.size === 0) {
-      liveThreads.delete(threadId);
-    }
-  };
+export function setLiveReasoningText(
+  threadId: string,
+  messageId: string,
+  text: string,
+) {
+  touchLiveStreamActivity(threadId, true);
+  liveReasoningChannel.setEntry(threadId, messageId, text);
 }
 
-function getLiveMessageSnapshot(
-  threadId: string | undefined,
-  messageId: string | undefined,
-): LiveMessageEntry | undefined {
-  if (!threadId || !messageId) return undefined;
-  return liveThreads.get(threadId)?.entries.get(messageId);
+export function finishLiveReasoningText(
+  threadId: string,
+  messageId?: string,
+  finalText?: string,
+) {
+  liveReasoningChannel.finishEntry(threadId, messageId, finalText);
+}
+
+export function clearLiveReasoningText(threadId: string, messageId?: string) {
+  liveReasoningChannel.clearEntries(threadId, messageId);
+}
+
+export function setLiveToolCallArgs(
+  threadId: string,
+  toolCallId: string,
+  args: string,
+) {
+  touchLiveStreamActivity(threadId, true);
+  liveToolCallArgsChannel.setEntry(threadId, toolCallId, args);
+}
+
+export function finishLiveToolCallArgs(
+  threadId: string,
+  toolCallId?: string,
+  finalArgs?: string,
+) {
+  liveToolCallArgsChannel.finishEntry(threadId, toolCallId, finalArgs);
+}
+
+export function clearLiveToolCallArgs(threadId: string, toolCallId?: string) {
+  liveToolCallArgsChannel.clearEntries(threadId, toolCallId);
 }
 
 /** Subscribes only a single message leaf to rAF-coalesced token deltas. */
@@ -445,17 +627,175 @@ export function useLiveMessageText(
 ): { text: string; streaming: boolean } {
   const subscribe = useCallback(
     (listener: () => void) =>
-      subscribeLiveMessage(threadId, messageId, listener),
+      liveTextChannel.subscribeEntry(threadId, messageId, listener),
     [threadId, messageId],
   );
   const liveEntry = useSyncExternalStore(
     subscribe,
-    () => getLiveMessageSnapshot(threadId, messageId),
+    () => liveTextChannel.getEntrySnapshot(threadId, messageId),
     () => undefined,
   );
   return liveEntry !== undefined
     ? liveEntry
     : { text: fallbackText, streaming: false };
+}
+
+/** Subscribes a single reasoning message leaf to rAF-coalesced reasoning deltas. */
+export function useLiveReasoningText(
+  threadId: string | undefined,
+  messageId: string | undefined,
+  fallbackText: string,
+): { text: string; streaming: boolean } {
+  const subscribe = useCallback(
+    (listener: () => void) =>
+      liveReasoningChannel.subscribeEntry(threadId, messageId, listener),
+    [threadId, messageId],
+  );
+  const liveEntry = useSyncExternalStore(
+    subscribe,
+    () => liveReasoningChannel.getEntrySnapshot(threadId, messageId),
+    () => undefined,
+  );
+  return liveEntry !== undefined
+    ? liveEntry
+    : { text: fallbackText, streaming: false };
+}
+
+/**
+ * Subscribes a WorkRow leaf to all reasoning message segments in a turn,
+ * returning the joined live reasoning string at rAF cadence without re-rendering ChatTranscript.
+ */
+export function useLiveReasoningGroup(
+  threadId: string | undefined,
+  segments: readonly LiveReasoningSegment[] | undefined,
+  fallbackText: string | undefined,
+): string {
+  const idsKey =
+    threadId && segments && segments.length > 0
+      ? segments.map((segment) => segment.id).join("\0")
+      : "";
+  const subscribe = useCallback(
+    (listener: () => void) => {
+      if (!threadId || !idsKey) return () => {};
+      const unsubs = idsKey
+        .split("\0")
+        .map((id) => liveReasoningChannel.subscribeEntry(threadId, id, listener));
+      return () => {
+        for (const unsub of unsubs) unsub();
+      };
+    },
+    [threadId, idsKey],
+  );
+  return useSyncExternalStore(
+    subscribe,
+    () => {
+      if (!threadId || !segments || segments.length === 0) {
+        return fallbackText ?? "";
+      }
+      const parts: string[] = [];
+      let hasLiveOverride = false;
+      for (const segment of segments) {
+        const live = liveReasoningChannel.getEntrySnapshot(
+          threadId,
+          segment.id,
+        );
+        if (live !== undefined) hasLiveOverride = true;
+        const raw = live !== undefined ? live.text : segment.text;
+        const trimmed = raw.trim();
+        if (trimmed) parts.push(trimmed);
+      }
+      if (!hasLiveOverride) return fallbackText ?? "";
+      return parts.join("\n\n");
+    },
+    () => fallbackText ?? "",
+  );
+}
+
+/** Subscribes a single tool-call leaf to rAF-coalesced argument deltas. */
+export function useLiveToolCallArgs(
+  threadId: string | undefined,
+  toolCallId: string | undefined,
+  fallbackArgs: string,
+): { text: string; streaming: boolean } {
+  const subscribe = useCallback(
+    (listener: () => void) =>
+      liveToolCallArgsChannel.subscribeEntry(threadId, toolCallId, listener),
+    [threadId, toolCallId],
+  );
+  const liveEntry = useSyncExternalStore(
+    subscribe,
+    () => liveToolCallArgsChannel.getEntrySnapshot(threadId, toolCallId),
+    () => undefined,
+  );
+  return liveEntry !== undefined
+    ? liveEntry
+    : { text: fallbackArgs, streaming: false };
+}
+
+/**
+ * Subscribes a leaf component (e.g. WorkRow or BrowserActivity) to live arguments
+ * for a set of active tool-call IDs without breaking React's useSyncExternalStore cache contract.
+ */
+export function useLiveToolCallArgsMap(
+  threadId: string | undefined,
+  toolCallIds: readonly string[] | undefined,
+): ReadonlyMap<string, string> {
+  const idsKey =
+    threadId && toolCallIds && toolCallIds.length > 0
+      ? toolCallIds.join("\0")
+      : "";
+  const cacheRef = useMemo(
+    () => ({ current: EMPTY_STRING_MAP }),
+    [],
+  );
+  const subscribe = useCallback(
+    (listener: () => void) => {
+      if (!threadId || !idsKey) return () => {};
+      const unsubs = idsKey
+        .split("\0")
+        .map((id) =>
+          liveToolCallArgsChannel.subscribeEntry(threadId, id, listener),
+        );
+      return () => {
+        for (const unsub of unsubs) unsub();
+      };
+    },
+    [threadId, idsKey],
+  );
+  return useSyncExternalStore(
+    subscribe,
+    () => {
+      if (!threadId || !idsKey) return EMPTY_STRING_MAP;
+      const ids = idsKey.split("\0");
+      const prev = cacheRef.current;
+      let count = 0;
+      let changed = false;
+      for (const id of ids) {
+        const live = liveToolCallArgsChannel.getEntrySnapshot(threadId, id);
+        if (live !== undefined) {
+          count += 1;
+          if (prev.get(id) !== live.text) changed = true;
+        } else if (prev.has(id)) {
+          changed = true;
+        }
+      }
+      if (!changed && prev.size === count) {
+        return prev;
+      }
+      if (count === 0) {
+        cacheRef.current = EMPTY_STRING_MAP;
+        return EMPTY_STRING_MAP;
+      }
+      const next = new Map<string, string>();
+      for (const id of ids) {
+        const live = liveToolCallArgsChannel.getEntrySnapshot(threadId, id);
+        if (live !== undefined) next.set(id, live.text);
+      }
+      cacheRef.current = next;
+      return next;
+    },
+    () => EMPTY_STRING_MAP,
+  );
 }
 
 async function readAdmissionReceipt(response: Response, commandId: string) {
@@ -613,6 +953,8 @@ export class ConversationSession extends HttpAgent {
   private lastEventAt = 0;
   private readonly acceptedCommands = new Set<string>();
   private readonly activeLiveMessageIds = new Set<string>();
+  private readonly activeLiveReasoningIds = new Set<string>();
+  private readonly activeLiveToolCallIds = new Set<string>();
   private structureVersion = 0;
   private lastDeltaKind: "none" | "text" | "non-text" = "none";
   private connection: ConversationConnection = "online";
@@ -648,6 +990,12 @@ export class ConversationSession extends HttpAgent {
   }
   hasActiveLiveMessage() {
     return this.activeLiveMessageIds.size > 0;
+  }
+  hasActiveLiveNonText() {
+    return (
+      this.activeLiveReasoningIds.size > 0 ||
+      this.activeLiveToolCallIds.size > 0
+    );
   }
   structuralVersion(): number {
     return this.structureVersion;
@@ -765,53 +1113,100 @@ export class ConversationSession extends HttpAgent {
           textMessageBuffer,
         );
       },
-      onToolCallStartEvent: () => {
+      onToolCallStartEvent: ({ event }) => {
         this.lastDeltaKind = "none";
         this.structureVersion++;
+        this.activeLiveToolCallIds.add(event.toolCallId);
+        setLiveToolCallArgs(this.threadId, event.toolCallId, "");
         this.noteInboundActivity(true);
       },
-      onToolCallArgsEvent: () => {
+      onToolCallArgsEvent: ({ event, toolCallBuffer }) => {
         this.lastDeltaKind = "non-text";
+        this.activeLiveToolCallIds.add(event.toolCallId);
+        setLiveToolCallArgs(
+          this.threadId,
+          event.toolCallId,
+          `${toolCallBuffer}${event.delta ?? ""}`,
+        );
         this.noteInboundActivity(true);
       },
-      onToolCallEndEvent: () => {
+      onToolCallEndEvent: ({ event, messages }) => {
         this.lastDeltaKind = "none";
         this.structureVersion++;
+        this.activeLiveToolCallIds.delete(event.toolCallId);
+        let committedArgs: string | undefined;
+        for (let i = messages.length - 1; i >= 0; i -= 1) {
+          const msg = messages[i];
+          if (
+            msg?.role === "assistant" &&
+            "toolCalls" in msg &&
+            Array.isArray(msg.toolCalls)
+          ) {
+            const call = msg.toolCalls.find((c) => c.id === event.toolCallId);
+            if (call && typeof call.function?.arguments === "string") {
+              committedArgs = call.function.arguments;
+              break;
+            }
+          }
+        }
+        finishLiveToolCallArgs(this.threadId, event.toolCallId, committedArgs);
         this.noteInboundActivity(true);
       },
-      onToolCallResultEvent: () => {
+      onToolCallResultEvent: ({ event }) => {
         this.lastDeltaKind = "none";
         this.structureVersion++;
+        this.activeLiveToolCallIds.delete(event.toolCallId);
+        finishLiveToolCallArgs(this.threadId, event.toolCallId);
         this.noteInboundActivity(true);
       },
-      onReasoningMessageStartEvent: () => {
+      onReasoningMessageStartEvent: ({ event }) => {
         this.lastDeltaKind = "none";
         this.structureVersion++;
+        this.activeLiveReasoningIds.add(event.messageId);
+        setLiveReasoningText(this.threadId, event.messageId, "");
         this.noteInboundActivity(true);
       },
       onReasoningMessageContentEvent: ({ event, reasoningMessageBuffer }) => {
         this.lastDeltaKind = "non-text";
         this.noteInboundActivity(true);
         if (
-          reasoningMessageBuffer.length === 0 &&
-          (event.delta?.length ?? 0) > 0
+          reasoningMessageBuffer.trim().length === 0 &&
+          (event.delta ?? "").trim().length > 0
         ) {
           this.structureVersion++;
         }
+        this.activeLiveReasoningIds.add(event.messageId);
+        setLiveReasoningText(
+          this.threadId,
+          event.messageId,
+          `${reasoningMessageBuffer}${event.delta ?? ""}`,
+        );
       },
-      onReasoningMessageEndEvent: () => {
+      onReasoningMessageEndEvent: ({ event, reasoningMessageBuffer }) => {
         this.lastDeltaKind = "none";
         this.structureVersion++;
+        this.activeLiveReasoningIds.delete(event.messageId);
+        finishLiveReasoningText(
+          this.threadId,
+          event.messageId,
+          reasoningMessageBuffer,
+        );
       },
       onReasoningEndEvent: () => {
         this.lastDeltaKind = "none";
         this.structureVersion++;
+        this.activeLiveReasoningIds.clear();
+        finishLiveReasoningText(this.threadId);
       },
       onRunFinishedEvent: () => {
         this.lastDeltaKind = "none";
         this.liveTurnObserved = false;
         this.activeLiveMessageIds.clear();
+        this.activeLiveReasoningIds.clear();
+        this.activeLiveToolCallIds.clear();
         finishLiveMessageText(this.threadId);
+        finishLiveReasoningText(this.threadId);
+        finishLiveToolCallArgs(this.threadId);
         stopLiveStreamActivity(this.threadId);
         this.setConnection("online");
       },
@@ -819,7 +1214,11 @@ export class ConversationSession extends HttpAgent {
         this.lastDeltaKind = "none";
         this.liveTurnObserved = false;
         this.activeLiveMessageIds.clear();
+        this.activeLiveReasoningIds.clear();
+        this.activeLiveToolCallIds.clear();
         finishLiveMessageText(this.threadId);
+        finishLiveReasoningText(this.threadId);
+        finishLiveToolCallArgs(this.threadId);
         stopLiveStreamActivity(this.threadId);
         this.setConnection("online");
       },
@@ -827,7 +1226,11 @@ export class ConversationSession extends HttpAgent {
         this.lastDeltaKind = "none";
         this.liveTurnObserved = false;
         this.activeLiveMessageIds.clear();
+        this.activeLiveReasoningIds.clear();
+        this.activeLiveToolCallIds.clear();
         finishLiveMessageText(this.threadId);
+        finishLiveReasoningText(this.threadId);
+        finishLiveToolCallArgs(this.threadId);
         stopLiveStreamActivity(this.threadId);
         if (
           this.syntheticConnectActive ||
@@ -842,6 +1245,8 @@ export class ConversationSession extends HttpAgent {
         this.lastDeltaKind = "none";
         this.structureVersion++;
         this.activeLiveMessageIds.clear();
+        this.activeLiveReasoningIds.clear();
+        this.activeLiveToolCallIds.clear();
         syncLiveMessagesFromSnapshot(this.threadId, event.messages);
         for (const message of event.messages)
           if (message.role === "user") this.acceptedCommands.add(message.id);
@@ -1236,6 +1641,8 @@ export function abortSessionsForAgent(agentId: string): void {
     ) {
       sessions.delete(key);
       clearLiveMessageText(entry.agent.threadId);
+      clearLiveReasoningText(entry.agent.threadId);
+      clearLiveToolCallArgs(entry.agent.threadId);
       clearLiveStreamActivity(entry.agent.threadId);
       void entry.agent.detachActiveRun();
     }
@@ -1255,6 +1662,8 @@ function retainSession(key: string, entry: SessionEntry) {
       if (entry.consumers !== 0 || sessions.get(key) !== entry) return;
       sessions.delete(key);
       clearLiveMessageText(entry.agent.threadId);
+      clearLiveReasoningText(entry.agent.threadId);
+      clearLiveToolCallArgs(entry.agent.threadId);
       clearLiveStreamActivity(entry.agent.threadId);
       // This only closes the browser's observer. A server-owned run keeps executing.
       void entry.agent.detachActiveRun();
@@ -1317,21 +1726,8 @@ export function useConversationSession({
     let lastLength = agent.messages.length;
     let lastTailId = agent.messages.at(-1)?.id;
     let lastLiveTurn = agent.isLiveTurnRunning;
-    let rafId: number | null = null;
-    let microtaskScheduled = false;
-    let pendingThrottled = false;
-
-    const cancelPendingRefresh = () => {
-      if (rafId !== null && typeof cancelAnimationFrame === "function") {
-        cancelAnimationFrame(rafId);
-      }
-      rafId = null;
-      microtaskScheduled = false;
-      pendingThrottled = false;
-    };
 
     const forceRefresh = () => {
-      cancelPendingRefresh();
       lastVersion = agent.structuralVersion();
       lastLength = agent.messages.length;
       lastTailId = agent.messages.at(-1)?.id;
@@ -1348,29 +1744,6 @@ export function useConversationSession({
       return false;
     };
 
-    const flushPendingRefresh = () => {
-      if (pendingThrottled) forceRefresh();
-    };
-
-    const scheduleThrottledRefresh = () => {
-      pendingThrottled = true;
-      if (rafId !== null || microtaskScheduled) return;
-      if (typeof requestAnimationFrame === "function") {
-        rafId = requestAnimationFrame(() => {
-          rafId = null;
-          if (!pendingThrottled) return;
-          forceRefresh();
-        });
-        return;
-      }
-      microtaskScheduled = true;
-      queueMicrotask(() => {
-        microtaskScheduled = false;
-        if (!pendingThrottled) return;
-        forceRefresh();
-      });
-    };
-
     const subscription = agent.subscribe({
       onMessagesChanged: () => {
         const nextVersion = agent.structuralVersion();
@@ -1385,10 +1758,9 @@ export function useConversationSession({
           return;
         }
         if (agent.isNonTextDeltaPending()) {
-          scheduleThrottledRefresh();
           return;
         }
-        if (!agent.hasActiveLiveMessage()) {
+        if (!agent.hasActiveLiveMessage() && !agent.hasActiveLiveNonText()) {
           forceRefresh();
         }
       },
@@ -1404,23 +1776,22 @@ export function useConversationSession({
       },
       onRunFinalized: forceRefresh,
       onRunFinishedEvent: () => {
-        if (!syncLiveTurn()) flushPendingRefresh();
+        if (!syncLiveTurn()) forceRefresh();
       },
       onRunErrorEvent: () => {
-        if (!syncLiveTurn()) flushPendingRefresh();
+        if (!syncLiveTurn()) forceRefresh();
       },
       onRunFailed: () => {
-        if (!syncLiveTurn()) flushPendingRefresh();
+        if (!syncLiveTurn()) forceRefresh();
       },
       onTextMessageEndEvent: forceRefresh,
-      onToolCallEndEvent: flushPendingRefresh,
-      onToolCallResultEvent: flushPendingRefresh,
-      onReasoningMessageEndEvent: flushPendingRefresh,
-      onReasoningEndEvent: flushPendingRefresh,
+      onToolCallEndEvent: forceRefresh,
+      onToolCallResultEvent: forceRefresh,
+      onReasoningMessageEndEvent: forceRefresh,
+      onReasoningEndEvent: forceRefresh,
       onMessagesSnapshotEvent: forceRefresh,
     });
     return () => {
-      cancelPendingRefresh();
       subscription.unsubscribe();
     };
   });

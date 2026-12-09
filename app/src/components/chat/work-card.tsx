@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   setTimelineOpen,
   type TimelineAnchorState,
@@ -7,6 +7,12 @@ import {
 } from "@/components/chat/turn-timeline";
 import { ActivityJumpButton } from "@/components/computer/activity-jump-button";
 import { useExternalConnection } from "@/hooks";
+import { useConversationScope } from "@/lib/chat/conversation-scope";
+import {
+  type LiveReasoningSegment,
+  useLiveReasoningGroup,
+  useLiveToolCallArgsMap,
+} from "@/lib/chat/session-client";
 import { useShowThinking } from "@/lib/chat/thinking-visibility";
 import { setWorkUi, workUi } from "@/lib/chat/ui-memory";
 import {
@@ -188,6 +194,7 @@ export function WorkRow({
   agentId: _agentId,
   notes,
   reasoning,
+  reasoningSegments,
   since,
   unanswered = false,
   embedded = false,
@@ -215,14 +222,47 @@ export function WorkRow({
   notes?: readonly WorkNote[];
   /** 同回合聚合后的真实思考正文。 */
   reasoning?: string | undefined;
+  /** 同回合推理消息片段（用于叶子订阅实时推理流，不触发整棵 transcript 重渲）。 */
+  reasoningSegments?: readonly LiveReasoningSegment[] | undefined;
   /** 这一轮开始的时刻。 */
   since?: number;
   /** 可选外部受控展开态。 */
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
 }) {
+  const scope = useConversationScope();
+  const threadId = scope?.threadId;
   const storedShowThinking = useShowThinking();
   const showThinking = showThinkingProp ?? storedShowThinking;
+  const liveReasoning = useLiveReasoningGroup(
+    showThinking ? threadId : undefined,
+    showThinking ? reasoningSegments : undefined,
+    reasoning,
+  );
+  const activeToolCallIds = useMemo(() => {
+    if (!live || !threadId) return undefined;
+    const ids: string[] = [];
+    for (const call of calls) {
+      if (!call.done && call.id) ids.push(call.id);
+    }
+    return ids.length > 0 ? ids : undefined;
+  }, [calls, live, threadId]);
+  const liveToolArgsMap = useLiveToolCallArgsMap(
+    live ? threadId : undefined,
+    activeToolCallIds,
+  );
+  const effectiveCalls = useMemo(() => {
+    if (liveToolArgsMap.size === 0) return calls;
+    let changed = false;
+    const mapped = calls.map((call) => {
+      if (!call.id) return call;
+      const liveArgs = liveToolArgsMap.get(call.id);
+      if (liveArgs === undefined || liveArgs === call.arguments) return call;
+      changed = true;
+      return { ...call, arguments: liveArgs };
+    });
+    return changed ? mapped : calls;
+  }, [calls, liveToolArgsMap]);
 
   if (live) turnStartedAt(turnKey, since ?? Date.now());
   const now = useNow(live);
@@ -250,24 +290,24 @@ export function WorkRow({
     setDoneSeconds(seconds ?? workUi(turnKey)?.seconds ?? null);
   });
 
-  const step = live ? currentWorkStep(calls) : null;
+  const step = live ? currentWorkStep(effectiveCalls) : null;
   const stepKey = step ? `${step.name}\n${step.label}` : "";
   useExternalConnection(live ? `step:${stepKey}` : null, () => {
     announceStep(step);
   });
   useExternalConnection(live, () => () => announceStep(null));
 
-  const cleanReasoning = showThinking ? (reasoning?.trim() ?? "") : "";
+  const cleanReasoning = showThinking ? liveReasoning.trim() : "";
   const hasReasoning = cleanReasoning.length > 0;
-  const workCount = calls.filter((call) => isWorkCall(call.name)).length;
+  const workCount = effectiveCalls.filter((call) => isWorkCall(call.name)).length;
   const hasRunningCall =
     live &&
-    calls.some(
+    effectiveCalls.some(
       (call) =>
         isWorkCall(call.name) && workCallState(call, true) === "running",
     );
-  const summary = live && workCount > 0 ? summarizeWork(calls) : null;
-  const done = !live && workCount > 0 ? summarizeDoneWork(calls) : null;
+  const summary = live && workCount > 0 ? summarizeWork(effectiveCalls) : null;
+  const done = !live && workCount > 0 ? summarizeDoneWork(effectiveCalls) : null;
 
   const isWaitingApproval = awaitingApproval && !live;
   const text = isWaitingApproval
@@ -321,7 +361,7 @@ export function WorkRow({
       ? reasoningPreviewLine(cleanReasoning)
       : "";
 
-  const steps = workTimeline(calls, notes, live);
+  const steps = workTimeline(effectiveCalls, notes, live);
 
   return (
     <div

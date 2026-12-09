@@ -139,7 +139,11 @@ import {
   staysInSameTurn,
   takeSendWhileBusy,
 } from "@/lib/chat/send-scroll";
-import { useLiveMessageText } from "@/lib/chat/session-client";
+import {
+  type LiveReasoningSegment,
+  useLiveMessageText,
+  useLiveToolCallArgs,
+} from "@/lib/chat/session-client";
 import {
   MOUNT_ALL_HISTORY_EVENT,
   TAIL_ANCHOR_SLACK_EVENT,
@@ -767,6 +771,7 @@ function AssistantTailBubble({
                     live={false}
                     notes={tailPendingWork.notes}
                     reasoning={tailPendingWork.reasoning}
+                    reasoningSegments={tailPendingWork.reasoningSegments}
                     showThinking={showThinking}
                     turnKey={tailPendingWork.key}
                     unanswered
@@ -829,6 +834,7 @@ function AssistantTailBubble({
                     live
                     notes={livePendingWork.notes}
                     reasoning={livePendingWork.reasoning}
+                    reasoningSegments={livePendingWork.reasoningSegments}
                     showThinking={showThinking}
                     since={liveSince}
                     statusLabel={connectionLabel}
@@ -879,6 +885,7 @@ function AssistantTailBubble({
                     live={false}
                     notes={tailPendingWork.notes}
                     reasoning={tailPendingWork.reasoning}
+                    reasoningSegments={tailPendingWork.reasoningSegments}
                     showThinking={showThinking}
                     turnKey={tailPendingWork.key}
                   />
@@ -960,6 +967,7 @@ function AssistantNoAnswerBubble({
                   live={false}
                   notes={work.notes}
                   reasoning={work.reasoning}
+                  reasoningSegments={work.reasoningSegments}
                   showThinking={showThinking}
                   turnKey={work.key}
                   unanswered={!work.stopped && !work.answered}
@@ -2369,6 +2377,18 @@ function sameWorkCalls(
   });
 }
 
+function sameReasoningSegments(
+  a: readonly LiveReasoningSegment[] | undefined,
+  b: readonly LiveReasoningSegment[] | undefined,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  return a.every(
+    (segment, index) =>
+      segment.id === b[index]?.id && segment.text === b[index]?.text,
+  );
+}
+
 function sameTurnProcess(
   a: TurnProcessEntry | undefined,
   b: TurnProcessEntry | undefined,
@@ -2382,6 +2402,7 @@ function sameTurnProcess(
     a.stopped === b.stopped &&
     a.awaitingApproval === b.awaitingApproval &&
     a.reasoning === b.reasoning &&
+    sameReasoningSegments(a.reasoningSegments, b.reasoningSegments) &&
     sameWorkCalls(a.calls, b.calls)
   );
 }
@@ -2632,6 +2653,7 @@ export const TranscriptMessage = memo(function TranscriptMessage({
                     live={turnProcess.live}
                     notes={turnProcess.notes}
                     reasoning={turnProcess.reasoning}
+                    reasoningSegments={turnProcess.reasoningSegments}
                     showThinking={showThinking}
                     since={turnProcess.live ? processSince : undefined}
                     statusLabel={
@@ -3397,14 +3419,20 @@ const TranscriptToolCall = memo(function TranscriptToolCall({
   turnEnded?: boolean;
   suppressedFileUrls?: ReadonlySet<string>;
 }) {
+  const scope = useConversationScope();
+  const liveArgs = useLiveToolCallArgs(
+    result === undefined ? scope?.threadId : undefined,
+    result === undefined ? toolCallId : undefined,
+    args,
+  );
   const renderToolCall = useRenderToolCall();
   const toolCall = useMemo(
     () => ({
       id: toolCallId,
       type: "function" as const,
-      function: { name, arguments: args },
+      function: { name, arguments: liveArgs.text },
     }),
-    [toolCallId, name, args],
+    [toolCallId, name, liveArgs.text],
   );
 
   const drawn = renderToolCall({
@@ -4527,32 +4555,13 @@ function ChatTranscriptImpl({
   const virtualRef = useRef(virtual);
   virtualRef.current = virtual;
 
-  const itemsRef = useRef(items);
-  itemsRef.current = items;
+  const legacyQuoteIndex = useMemo(() => buildLegacyQuoteIndex(items), [items]);
+  const legacyQuoteIndexRef = useRef(legacyQuoteIndex);
+  legacyQuoteIndexRef.current = legacyQuoteIndex;
 
   const findLegacyQuotedMessageId = useCallback(
-    (excerpt: string, beforeIndex?: number): string | undefined => {
-      const stripped = excerpt.replace(/^\[[^\]]+\]\s*/, "").trim();
-      const needle = (stripped || excerpt).replace(/\s+/g, " ").trim();
-      if (!needle) return undefined;
-      const list = itemsRef.current;
-      const limit =
-        beforeIndex !== undefined
-          ? Math.min(beforeIndex, list.length)
-          : list.length;
-      for (let i = limit - 1; i >= 0; i -= 1) {
-        const candidate = list[i];
-        if (candidate?.kind !== "text") continue;
-        const normalized = candidate.text.replace(/\s+/g, " ").trim();
-        if (
-          normalized &&
-          (normalized.includes(needle) || needle.includes(normalized))
-        ) {
-          return candidate.id;
-        }
-      }
-      return undefined;
-    },
+    (excerpt: string): string | undefined =>
+      lookupLegacyQuotedMessageId(legacyQuoteIndexRef.current, excerpt),
     [],
   );
 
@@ -4916,17 +4925,10 @@ function ChatTranscriptImpl({
               ? workStatusLabel
               : undefined
           }
-          replyToId={(() => {
-            const explicitId = compact.replyTo.get(item.id)?.id;
-            if (explicitId) return explicitId;
-            if (item.role === "user") {
-              const split = splitUserQuote(item.text);
-              if (split.quote) {
-                return findLegacyQuotedMessageId(split.quote, index);
-              }
-            }
-            return undefined;
-          })()}
+          replyToId={
+            compact.replyTo.get(item.id)?.id ??
+            legacyQuoteIndex.byMessageId.get(item.id)
+          }
           replyToLabel={compact.replyTo.get(item.id)?.label}
           replyToText={compact.replyTo.get(item.id)?.text}
           role={item.role}
@@ -4999,6 +5001,120 @@ export const ChatTranscript = memo(
 );
 
 const EMPTY_STOPS: ReadonlySet<string> = new Set();
+
+export type LegacyQuoteIndex = {
+  readonly byMessageId: ReadonlyMap<string, string>;
+  readonly normalizedTexts: readonly { id: string; normalized: string }[];
+  readonly exactByText: ReadonlyMap<string, { id: string; pos: number }>;
+};
+
+/** 单遍空白归一化，避免渲染热路径中对同一文本反复跑正则。 */
+export function normalizeQuoteWhitespace(text: string): string {
+  let out = "";
+  let inSpace = true;
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    const isSpace =
+      code === 32 ||
+      code === 9 ||
+      code === 10 ||
+      code === 13 ||
+      code === 12 ||
+      code === 11 ||
+      code === 160 ||
+      (code >= 0x2000 && code <= 0x200a) ||
+      code === 0x2028 ||
+      code === 0x2029 ||
+      code === 0x202f ||
+      code === 0x205f ||
+      code === 0x3000 ||
+      code === 0xfeff;
+    if (isSpace) {
+      if (!inSpace) {
+        out += " ";
+        inSpace = true;
+      }
+    } else {
+      out += text[i];
+      inSpace = false;
+    }
+  }
+  return out.endsWith(" ") ? out.slice(0, -1) : out;
+}
+
+function normalizeQuoteNeedle(excerpt: string): string {
+  const stripped = excerpt.replace(/^\[[^\]]+\]\s*/, "").trim();
+  return normalizeQuoteWhitespace(stripped || excerpt);
+}
+
+function resolveLegacyQuoteFromPrefix(
+  normalizedTexts: readonly { id: string; normalized: string }[],
+  exactByText: ReadonlyMap<string, { id: string; pos: number }>,
+  needle: string,
+): string | undefined {
+  if (!needle) return undefined;
+  const exact = exactByText.get(needle);
+  const stopPos = exact ? exact.pos : -1;
+  for (let i = normalizedTexts.length - 1; i > stopPos; i -= 1) {
+    const candidate = normalizedTexts[i];
+    if (
+      candidate &&
+      (candidate.normalized.includes(needle) ||
+        needle.includes(candidate.normalized))
+    ) {
+      return candidate.id;
+    }
+  }
+  return exact?.id;
+}
+
+/**
+ * 每次 `items` 变更仅构建一次旧版引用索引（单遍空白归一化 + O(1) 精确命中），
+ * 取代 `renderRow` 内逐行 O(N^2) 回扫。
+ */
+export function buildLegacyQuoteIndex(
+  items: readonly TranscriptItem[],
+): LegacyQuoteIndex {
+  const byMessageId = new Map<string, string>();
+  const normalizedTexts: { id: string; normalized: string }[] = [];
+  const exactByText = new Map<string, { id: string; pos: number }>();
+
+  for (const item of items) {
+    if (item.kind !== "text") continue;
+    if (item.role === "user") {
+      const split = splitUserQuote(item.text);
+      if (split.quote) {
+        const needle = normalizeQuoteNeedle(split.quote);
+        const targetId = resolveLegacyQuoteFromPrefix(
+          normalizedTexts,
+          exactByText,
+          needle,
+        );
+        if (targetId) byMessageId.set(item.id, targetId);
+      }
+    }
+    const normalized = normalizeQuoteWhitespace(item.text);
+    if (normalized) {
+      const pos = normalizedTexts.length;
+      normalizedTexts.push({ id: item.id, normalized });
+      exactByText.set(normalized, { id: item.id, pos });
+    }
+  }
+
+  return { byMessageId, normalizedTexts, exactByText };
+}
+
+function lookupLegacyQuotedMessageId(
+  index: LegacyQuoteIndex,
+  excerpt: string,
+): string | undefined {
+  const needle = normalizeQuoteNeedle(excerpt);
+  return resolveLegacyQuoteFromPrefix(
+    index.normalizedTexts,
+    index.exactByText,
+    needle,
+  );
+}
 
 /** 应用内搜索（jank P3-3）搜的文字：只搜对话里的正文（人说的、机器人说的）。 */
 export function findTextOf(item: TranscriptItem): string | null {
@@ -5171,6 +5287,8 @@ export type WorkEntry = {
   notes: WorkNote[];
   /** 同 Turn 聚合后的真实推理思考正文（所有 step 合并渲染）。 */
   reasoning?: string;
+  /** 同 Turn 推理消息片段（用于 WorkRow 叶子订阅实时推理流）。 */
+  reasoningSegments?: readonly LiveReasoningSegment[];
   /** §123 / §168：有可见正文回答且已结束的回合顶部不再常驻「已思考」，转入 `turnWork` 页脚按钮按需展开；无回答/报错回合仍留在原位提示。 */
   quiet: boolean;
   /** 这一轮有看得见的回答（结果正文或卡片）。没有时挂「这一轮没有回答」。 */
@@ -5491,6 +5609,7 @@ export function compactTurns(
     {
       const calls: WorkCall[] = [];
       const reasoningParts: string[] = [];
+      const reasoningSegments: LiveReasoningSegment[] = [];
       let anchor: string | null = null;
       for (const item of turn.rest) {
         if (item.kind === "reasoning") {
@@ -5498,6 +5617,7 @@ export function compactTurns(
           if (anchor === null) {
             anchor = item.id;
           }
+          reasoningSegments.push({ id: item.id, text: item.text });
           if (item.text.trim()) reasoningParts.push(item.text.trim());
           continue;
         }
@@ -5540,6 +5660,7 @@ export function compactTurns(
           live,
           notes: [],
           ...(reasoning ? { reasoning } : {}),
+          ...(reasoningSegments.length > 0 ? { reasoningSegments } : {}),
           quiet: false,
           answered: true,
           stopped: isStopped,
