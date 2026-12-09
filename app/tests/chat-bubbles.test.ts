@@ -110,10 +110,12 @@ afterEach(() => {
   document.documentElement.removeAttribute("data-a11y-motion");
 });
 
-afterAll(() => {
+afterAll(async () => {
   globalThis.fetch = realFetch;
+  await act(async () => {});
   if (registeredHere) {
-    GlobalRegistrator.unregister();
+    await GlobalRegistrator.unregister();
+    registeredHere = false;
   }
 });
 

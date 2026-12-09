@@ -8,7 +8,12 @@ import {
   IconSearch,
 } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import {
+  createFileRoute,
+  Link,
+  redirect,
+  useNavigate,
+} from "@tanstack/react-router";
 import * as React from "react";
 import {
   PageShell, PageSkeleton } from "@/components/layout/page-shell";
@@ -19,6 +24,7 @@ import { SavedLoginsSection } from "@/components/settings/saved-logins";
 import { SettingsTabs, StatusPill } from "@/components/settings/settings-primitives";
 import { VaultSection } from "@/routes/_authed/settings/vault";
 import { PluginLogo } from "@/components/plugins/plugin-logo";
+import { currentUserQueryOptions } from "@/lib/auth/queries";
 import { pluginSummary, pluginTitle } from "@/lib/plugins/catalogue-zh";
 import { Button } from "@/components/ui/button";
 import { ContentEnter } from "@/components/ui/motion-primitives";
@@ -64,6 +70,19 @@ export function normalizeConnectedAccountsTab(raw: unknown): ConnectedAccountsTa
 }
 
 export const Route = createFileRoute("/_authed/settings/connected-accounts/")({
+  beforeLoad: ({ location }) => {
+    if (
+      decodeURIComponent(location.hash.replace(/^#/, "")) ===
+      "find=connected-accounts.notify-webhook"
+    ) {
+      throw redirect({
+        to: "/settings/notifications",
+        search: { tab: "channels" },
+        hash: "find=notifications.push-webhooks",
+        replace: true,
+      });
+    }
+  },
   component: RouteComponent,
   /*
    * `?connected=` is how the OAuth callback reports back, carrying a server key on success and
@@ -133,6 +152,8 @@ function RouteComponent() {
   const showLogins = activeTab === "all" || activeTab === "logins";
   const showApiKeys = activeTab === "all" || activeTab === "api-keys";
   const [search, setSearch] = React.useState("");
+  const { data: currentUser } = useQuery(currentUserQueryOptions());
+  const isAdmin = currentUser?.role === "admin";
   const plugins = useQuery(pluginsPageQueryOptions());
   const connections = useQuery(connectionsQueryOptions());
 
@@ -369,19 +390,32 @@ function RouteComponent() {
                       {"外部服务与 MCP 连接器"}
                     </h2>
                     <p className="text-xs text-muted-foreground">
-                      {"开启 Notion、Google Drive、Parallel Search 或自定义 MCP 服务器；也可以在对话里直接让机器人帮你开启。"}
+                      {isAdmin
+                        ? "开启 Notion、Google Drive、Parallel Search 或自定义 MCP 服务器；也可以在对话里直接让机器人帮你开启。"
+                        : "当前部署已启用的共享外部服务与 MCP 连接器，由管理员统一配置。"}
                     </p>
                   </div>
-                  <Link
-                    className="inline-flex shrink-0 items-center gap-1 rounded-full bg-muted px-3 py-1.5 text-xs font-medium hover:bg-muted/80"
-                    to="/admin/plugins"
-                  >
-                    <IconPuzzle className="size-3.5" />
-                    {"管理插件与 MCP"}
-                    <IconChevronRight className="size-3.5 text-muted-foreground" />
-                  </Link>
+                  {isAdmin ? (
+                    <Link
+                      className="inline-flex shrink-0 items-center gap-1 rounded-full bg-muted px-3 py-1.5 text-xs font-medium hover:bg-muted/80"
+                      data-testid="manage-plugins-admin-link"
+                      to="/admin/plugins"
+                    >
+                      <IconPuzzle className="size-3.5" />
+                      {"管理插件与 MCP"}
+                      <IconChevronRight className="size-3.5 text-muted-foreground" />
+                    </Link>
+                  ) : (
+                    <span
+                      className="shrink-0 text-xs text-muted-foreground"
+                      data-testid="plugins-admin-managed-note"
+                    >
+                      {"由管理员管理"}
+                    </span>
+                  )}
                 </div>
-                {enabledNonOauthServers.length > 0 || explore.length > 0 ? (
+                {enabledNonOauthServers.length > 0 ||
+                (isAdmin && explore.length > 0) ? (
                   <div className="grid grid-cols-1 gap-x-6 gap-y-2 @min-[36rem]:grid-cols-2">
                     {enabledNonOauthServers.map((server) => {
                       const Mark = markFor(server.id);
@@ -393,10 +427,12 @@ function RouteComponent() {
                           className="min-w-0 flex-nowrap gap-3 px-2 py-3"
                           data-testid={`enabled-connector-${server.id}`}
                           render={
-                            <Link
-                              params={{ key: server.id }}
-                              to="/admin/plugins/$key"
-                            />
+                            isAdmin ? (
+                              <Link
+                                params={{ key: server.id }}
+                                to="/admin/plugins/$key"
+                              />
+                            ) : undefined
                           }
                           size="sm"
                         >
@@ -426,44 +462,55 @@ function RouteComponent() {
                         </Item>
                       );
                     })}
-                    {explore.map((entry) => {
-                      const Mark = markFor(entry.key);
-                      const title = pluginTitle(entry.key, entry.title);
-                      const summary = pluginSummary(entry.key, entry.summary);
-                      return (
-                        <Item
-                          key={entry.key}
-                          className="min-w-0 flex-nowrap gap-3 px-2 py-3"
-                          data-testid={`explore-connector-${entry.key}`}
-                          render={
-                            <Link
-                              params={{ key: entry.key }}
-                              to="/admin/plugins/$key"
-                            />
-                          }
-                          size="sm"
-                        >
-                          <RowMark className="size-9">
-                            <Mark className="size-4" />
-                          </RowMark>
-                          <ItemContent className="min-w-0 gap-0.5">
-                            <ItemTitle className="block w-auto truncate">
-                              {title}
-                            </ItemTitle>
-                            <ItemDescription
-                              className="line-clamp-1 break-all text-xs"
-                              title={summary}
+                    {isAdmin
+                      ? explore.map((entry) => {
+                          const Mark = markFor(entry.key);
+                          const title = pluginTitle(entry.key, entry.title);
+                          const summary = pluginSummary(
+                            entry.key,
+                            entry.summary,
+                          );
+                          return (
+                            <Item
+                              key={entry.key}
+                              className="min-w-0 flex-nowrap gap-3 px-2 py-3"
+                              data-testid={`explore-connector-${entry.key}`}
+                              render={
+                                <Link
+                                  params={{ key: entry.key }}
+                                  to="/admin/plugins/$key"
+                                />
+                              }
+                              size="sm"
                             >
-                              {summary}
-                            </ItemDescription>
-                          </ItemContent>
-                          <ItemActions className="shrink-0">
-                            <StatusPill tone="neutral">{"去开启"}</StatusPill>
-                          </ItemActions>
-                        </Item>
-                      );
-                    })}
+                              <RowMark className="size-9">
+                                <Mark className="size-4" />
+                              </RowMark>
+                              <ItemContent className="min-w-0 gap-0.5">
+                                <ItemTitle className="block w-auto truncate">
+                                  {title}
+                                </ItemTitle>
+                                <ItemDescription
+                                  className="line-clamp-1 break-all text-xs"
+                                  title={summary}
+                                >
+                                  {summary}
+                                </ItemDescription>
+                              </ItemContent>
+                              <ItemActions className="shrink-0">
+                                <StatusPill tone="neutral">
+                                  {"去开启"}
+                                </StatusPill>
+                              </ItemActions>
+                            </Item>
+                          );
+                        })
+                      : null}
                   </div>
+                ) : !isAdmin ? (
+                  <p className="px-2 text-xs text-muted-foreground">
+                    {"当前暂无已启用的共享外部连接器，如需开启请联系管理员。"}
+                  </p>
                 ) : null}
               </section>
             </>

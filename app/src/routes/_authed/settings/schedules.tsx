@@ -1,5 +1,6 @@
 import {
   IconAlarm,
+  IconBell,
   IconBrandWechat,
   IconDots,
   IconExternalLink,
@@ -10,7 +11,12 @@ import {
   IconTrash,
 } from "@tabler/icons-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import {
+  createFileRoute,
+  Link,
+  redirect,
+  useNavigate,
+} from "@tanstack/react-router";
 import { useId, useState } from "react";
 import { PageEmpty, PageRows, PageSection, PageShell, PageSkeleton } from "@/components/layout/page-shell";
 import { ScheduleEditDialog } from "@/components/schedules/edit-dialog";
@@ -20,8 +26,11 @@ import {
   ScheduleRuns,
   statusTone,
 } from "@/components/schedules/schedule-runs";
-import { SettingsDialog, StatusPill } from "@/components/settings/settings-primitives";
-import { WebhooksPanel } from "@/components/settings/webhooks-panel";
+import {
+  SettingsDialog,
+  SettingsRow,
+  StatusPill,
+} from "@/components/settings/settings-primitives";
 import { useAsyncAction } from "@/components/ui/async-action";
 import { Button } from "@/components/ui/button";
 import { confirmDialog } from "@/components/ui/confirm";
@@ -71,6 +80,16 @@ import {
 } from "../../../../../shared/schedules";
 
 export const Route = createFileRoute("/_authed/settings/schedules")({
+  beforeLoad: ({ location }) => {
+    if (decodeURIComponent(location.hash.replace(/^#/, "")) === "find=schedules.webhooks") {
+      throw redirect({
+        to: "/settings/notifications",
+        search: { tab: "webhooks" },
+        hash: "find=notifications.webhooks",
+        replace: true,
+      });
+    }
+  },
   component: SchedulesPage,
 });
 
@@ -290,7 +309,36 @@ function SchedulesPage() {
             </span>
           </PageEmpty>
         )}
-        <WebhooksPanel />
+        <PageSection
+          description="签名入站 Webhook 规则与执行流水已统一迁至「通知与 Webhook」。"
+          settingItem="schedules.webhooks"
+          title="入站 Webhook"
+        >
+          <PageRows>
+            <SettingsRow
+              actions={
+                <Button
+                  data-testid="schedules-webhooks-link"
+                  nativeButton={false}
+                  render={
+                    <Link
+                      search={{ tab: "webhooks" }}
+                      to="/settings/notifications"
+                    />
+                  }
+                  size="sm"
+                  variant="outline"
+                >
+                  {"前往通知与 Webhook"}
+                </Button>
+              }
+              description="管理 Standard Webhooks / GitHub / Linear / Sentry / PagerDuty 签名入站规则与运行记录。"
+              icon={IconBell}
+              kind="control"
+              title="管理入站 Webhook 规则"
+            />
+          </PageRows>
+        </PageSection>
       </PageShell>
     </>
   );

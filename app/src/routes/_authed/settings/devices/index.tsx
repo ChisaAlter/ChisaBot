@@ -24,6 +24,7 @@ import {
   PageSkeleton,
 } from "@/components/layout/page-shell";
 import { Button } from "@/components/ui/button";
+import { SecurityAuditCard } from "@/components/settings/security-audit-card";
 import { DeviceErrorCard } from "@/components/devices/device-page-parts";
 import { AddServerCard } from "@/components/devices/full-access";
 import { DEVICE_KIND_LABEL, type DeviceKind, deviceKind, deviceListQueryOptions, pcDownloadQueryOptions } from "@/lib/devices";
@@ -156,6 +157,7 @@ function DevicesPage() {
             ) : null}
           </>
         )}
+        <SecurityAuditCard />
         <PageSection settingItem="devices.add-extension" title="添加浏览器扩展">
           <ChromeExtensionCard />
         </PageSection>

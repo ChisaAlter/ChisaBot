@@ -82,12 +82,11 @@ const APNS_ENV_TABS: readonly {
 ];
 
 /**
- * 设置 → 通用 → 通知与推送：
+ * 设置 → 通知与 Webhook → 通知偏好：
  * - 系统通知权限与通知频率（`SettingsTabs` 分段切换）
  * - 5 种跨平台 WebAudio 提示音选择与试听
- * - 移动推送设备管理（行级操作 + 渐进披露弹窗录入 Bark / FCM / APNs）
  */
-export function NotificationSettingsSection() {
+export function NotificationPreferencesSection() {
   const queryClient = useQueryClient();
   const preferences = useUserPreferences();
   const { frequency, sound } = notificationPreferencesFrom(preferences.data);
@@ -95,71 +94,9 @@ export function NotificationSettingsSection() {
     saveNotificationPreferencesMutationOptions(queryClient, preferences.userId),
   );
 
-  const devicesQuery = useQuery(pushDevicesQueryOptions());
-  const registerDevice = useMutation(
-    registerPushDeviceMutationOptions(queryClient),
-  );
-  const deleteDevice = useMutation(
-    deletePushDeviceMutationOptions(queryClient),
-  );
-
   const [permission, setPermission] = useState(
     readBrowserNotificationPermission,
   );
-  const [testingId, setTestingId] = useState<string | null>(null);
-  const [addOpen, setAddOpen] = useState(false);
-
-  const [providerTab, setProviderTab] = useState<PushProvider>("bark");
-  const [deviceLabel, setDeviceLabel] = useState("");
-  const [barkInput, setBarkInput] = useState("");
-  const [fcmProjectId, setFcmProjectId] = useState("");
-  const [fcmToken, setFcmToken] = useState("");
-  const [fcmAccessToken, setFcmAccessToken] = useState("");
-  const [apnsTopic, setApnsTopic] = useState("cn.ayase.chisabot");
-  const [apnsToken, setApnsToken] = useState("");
-  const [apnsBearerToken, setApnsBearerToken] = useState("");
-  const [apnsEnv, setApnsEnv] = useState<"production" | "development">(
-    "production",
-  );
-
-  const labelInputId = useId();
-  const barkInputId = useId();
-  const fcmProjectInputId = useId();
-  const fcmTokenInputId = useId();
-  const fcmAccessInputId = useId();
-  const apnsTopicInputId = useId();
-  const apnsTokenInputId = useId();
-  const apnsBearerInputId = useId();
-
-  const parsedBark = barkInput.trim() ? parseBarkInput(barkInput) : null;
-
-  const dialogDirty = Boolean(
-    deviceLabel.trim() ||
-      barkInput.trim() ||
-      fcmProjectId.trim() ||
-      fcmToken.trim() ||
-      fcmAccessToken.trim() ||
-      apnsToken.trim() ||
-      apnsBearerToken.trim(),
-  );
-
-  const resetAddDraft = () => {
-    setProviderTab("bark");
-    setDeviceLabel("");
-    setBarkInput("");
-    setFcmProjectId("");
-    setFcmToken("");
-    setFcmAccessToken("");
-    setApnsTopic("cn.ayase.chisabot");
-    setApnsToken("");
-    setApnsBearerToken("");
-    setApnsEnv("production");
-  };
-
-  const openAddDialog = () => {
-    resetAddDraft();
-    setAddOpen(true);
-  };
 
   const handleFrequencyChange = (next: NotificationFrequency) => {
     if (next === frequency) return;
@@ -201,93 +138,6 @@ export function NotificationSettingsSection() {
     }
   };
 
-  const handleAddDevice = () => {
-    const label = deviceLabel.trim() || undefined;
-    let payload: RegisterPushDevicePayload;
-
-    if (providerTab === "bark") {
-      if (!parsedBark) {
-        toast.error("请粘贴完整的 Bark 推送链接或 curl 命令");
-        return;
-      }
-      payload = {
-        provider: "bark",
-        ...(label ? { label } : {}),
-        barkCurl: barkInput.trim(),
-      };
-    } else if (providerTab === "fcm") {
-      if (!fcmProjectId.trim() || !fcmToken.trim() || !fcmAccessToken.trim()) {
-        toast.error("请填写完整的 FCM 项目 ID、设备令牌与访问令牌");
-        return;
-      }
-      payload = {
-        provider: "fcm",
-        ...(label ? { label } : {}),
-        fcmProjectId: fcmProjectId.trim(),
-        deviceToken: fcmToken.trim(),
-        accessToken: fcmAccessToken.trim(),
-      };
-    } else {
-      if (!apnsTopic.trim() || !apnsToken.trim() || !apnsBearerToken.trim()) {
-        toast.error("请填写完整的 APNs Topic、设备令牌与鉴权令牌");
-        return;
-      }
-      payload = {
-        provider: "apns",
-        ...(label ? { label } : {}),
-        topic: apnsTopic.trim(),
-        deviceToken: apnsToken.trim(),
-        environment: apnsEnv,
-        bearerToken: apnsBearerToken.trim(),
-      };
-    }
-
-    registerDevice.mutate(payload, {
-      onSuccess: (created) => {
-        toast.success(`已添加推送设备：${created.label}`);
-        resetAddDraft();
-        setAddOpen(false);
-      },
-      onError: (error: Error) => toast.error(error.message),
-    });
-  };
-
-  const handleTestDevice = async (deviceId: string) => {
-    setTestingId(deviceId);
-    try {
-      const outcome = await testPushDevice(deviceId);
-      if (outcome.ok) {
-        toast.success("测试推送已发送，请在目标设备上查收。");
-      } else {
-        toast.error(outcome.error ?? "测试推送未能送达。");
-        if (outcome.invalidTokenRemoved) {
-          void queryClient.invalidateQueries({ queryKey: pushDevicesKeys.all });
-        }
-      }
-    } catch (error) {
-      toast.error(
-        error instanceof Error ? error.message : "测试推送失败，请稍后重试。",
-      );
-    } finally {
-      setTestingId(null);
-    }
-  };
-
-  const handleRemoveDevice = async (device: PushDeviceView) => {
-    const ok = await confirmDialog({
-      title: `移除推送设备「${device.label}」？`,
-      description: "移除后服务端将清理该设备凭据并停止发送离线提醒。",
-      confirmLabel: "移除",
-      destructive: true,
-    });
-    if (!ok) return;
-    deleteDevice.mutate(device.id, {
-      onSuccess: () => toast.success("已移除推送设备"),
-      onError: (error: Error) => toast.error(error.message),
-    });
-  };
-
-  const devices = devicesQuery.data ?? [];
   const selectedFreqOption = NOTIFICATION_FREQUENCY_OPTIONS.find(
     (item) => item.id === frequency,
   );
@@ -298,10 +148,10 @@ export function NotificationSettingsSection() {
   return (
     <PageSection
       description={
-        "AI 回复完成或等待审批时自动提醒。正在查看的当前会话会自动抑制重复弹窗，不吞其他机器人的通知；推送凭据在服务端使用 AES-256-GCM 加密保存。"
+        "AI 回复完成或等待审批时自动提醒。正在查看的当前会话会自动抑制重复弹窗，不吞其他机器人的通知。"
       }
-      settingItem="general.notifications"
-      title={"通知与推送"}
+      settingItem="notifications.preferences general.notifications"
+      title={"通知偏好"}
     >
       <PageRows>
         <SettingsRow
@@ -402,100 +252,257 @@ export function NotificationSettingsSection() {
           title={"回复提示音"}
         />
       </PageRows>
+    </PageSection>
+  );
+}
 
-      <div className="mt-6 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h3 className="font-medium text-sm">{"移动端推送设备"}</h3>
-            <p className="text-muted-foreground text-xs">
-              {
-                "离开电脑时把 AI 回复、任务完成与审批提醒推送到手机（附 chisabot:// 深链直达会话）。"
-              }
-            </p>
-          </div>
-          <Button
-            data-testid="add-push-device-open"
-            onClick={openAddDialog}
-            size="sm"
-            type="button"
-            variant="outline"
-          >
-            <IconPlus className="size-3.5" />
-            {"添加推送设备"}
-          </Button>
-        </div>
+/**
+ * 设置 → 通知与 Webhook → 推送渠道 → 移动端推送设备：
+ * - 移动推送设备管理（行级操作 + 渐进披露弹窗录入 Bark / FCM / APNs）
+ */
+export function PushDevicesSection() {
+  const queryClient = useQueryClient();
+  const devicesQuery = useQuery(pushDevicesQueryOptions());
+  const registerDevice = useMutation(
+    registerPushDeviceMutationOptions(queryClient),
+  );
+  const deleteDevice = useMutation(
+    deletePushDeviceMutationOptions(queryClient),
+  );
 
-        {devicesQuery.isPending ? (
-          <PageSkeleton rows={2} />
-        ) : devicesQuery.isError ? (
-          <ErrorCard
-            action={
-              <Button
-                onClick={() => void devicesQuery.refetch()}
-                size="sm"
-                type="button"
-                variant="outline"
-              >
-                {"重试"}
-              </Button>
-            }
-            title={devicesQuery.error.message}
-          />
-        ) : devices.length === 0 ? (
-          <PageEmpty>
-            {
-              "还没有登记移动推送设备。点击上方「添加推送设备」，支持粘贴 Bark 链接 / curl、FCM 或 APNs。"
-            }
-          </PageEmpty>
-        ) : (
-          <PageRows>
-            {devices.map((device, index) => (
-              <Fragment key={device.id}>
-                {index > 0 ? <Separator /> : null}
-                <SettingsRow
-                  actions={
-                    <div className="flex items-center gap-1.5">
-                      <Button
-                        loading={testingId === device.id}
-                        onClick={() => void handleTestDevice(device.id)}
-                        size="sm"
-                        type="button"
-                        variant="outline"
-                      >
-                        <IconSend className="size-3.5" />
-                        {"测试推送"}
-                      </Button>
-                      <Button
-                        aria-label={`移除 ${device.label}`}
-                        disabled={deleteDevice.isPending}
-                        onClick={() => void handleRemoveDevice(device)}
-                        size="icon-sm"
-                        type="button"
-                        variant="ghost"
-                      >
-                        <IconTrash className="size-3.5 text-destructive" />
-                      </Button>
-                    </div>
-                  }
-                  badge={
-                    <StatusPill tone="neutral">
-                      {device.provider.toUpperCase()}
-                    </StatusPill>
-                  }
-                  description={
-                    device.host
-                      ? `${device.host} · ${device.platform}`
-                      : device.platform
-                  }
-                  icon={IconDeviceMobile}
-                  kind="control"
-                  title={device.label}
-                />
-              </Fragment>
-            ))}
-          </PageRows>
-        )}
-      </div>
+  const [testingId, setTestingId] = useState<string | null>(null);
+  const [addOpen, setAddOpen] = useState(false);
+
+  const [providerTab, setProviderTab] = useState<PushProvider>("bark");
+  const [deviceLabel, setDeviceLabel] = useState("");
+  const [barkInput, setBarkInput] = useState("");
+  const [fcmProjectId, setFcmProjectId] = useState("");
+  const [fcmToken, setFcmToken] = useState("");
+  const [fcmAccessToken, setFcmAccessToken] = useState("");
+  const [apnsTopic, setApnsTopic] = useState("cn.ayase.chisabot");
+  const [apnsToken, setApnsToken] = useState("");
+  const [apnsBearerToken, setApnsBearerToken] = useState("");
+  const [apnsEnv, setApnsEnv] = useState<"production" | "development">(
+    "production",
+  );
+
+  const labelInputId = useId();
+  const barkInputId = useId();
+  const fcmProjectInputId = useId();
+  const fcmTokenInputId = useId();
+  const fcmAccessInputId = useId();
+  const apnsTopicInputId = useId();
+  const apnsTokenInputId = useId();
+  const apnsBearerInputId = useId();
+
+  const parsedBark = barkInput.trim() ? parseBarkInput(barkInput) : null;
+
+  const dialogDirty = Boolean(
+    deviceLabel.trim() ||
+      barkInput.trim() ||
+      fcmProjectId.trim() ||
+      fcmToken.trim() ||
+      fcmAccessToken.trim() ||
+      apnsToken.trim() ||
+      apnsBearerToken.trim(),
+  );
+
+  const resetAddDraft = () => {
+    setProviderTab("bark");
+    setDeviceLabel("");
+    setBarkInput("");
+    setFcmProjectId("");
+    setFcmToken("");
+    setFcmAccessToken("");
+    setApnsTopic("cn.ayase.chisabot");
+    setApnsToken("");
+    setApnsBearerToken("");
+    setApnsEnv("production");
+  };
+
+  const openAddDialog = () => {
+    resetAddDraft();
+    setAddOpen(true);
+  };
+
+  const handleAddDevice = () => {
+    const label = deviceLabel.trim() || undefined;
+    let payload: RegisterPushDevicePayload;
+
+    if (providerTab === "bark") {
+      if (!parsedBark) {
+        toast.error("请粘贴完整的 Bark 推送链接或 curl 命令");
+        return;
+      }
+      payload = {
+        provider: "bark",
+        ...(label ? { label } : {}),
+        barkCurl: barkInput.trim(),
+      };
+    } else if (providerTab === "fcm") {
+      if (!fcmProjectId.trim() || !fcmToken.trim() || !fcmAccessToken.trim()) {
+        toast.error("请填写完整的 FCM 项目 ID、设备令牌与访问令牌");
+        return;
+      }
+      payload = {
+        provider: "fcm",
+        ...(label ? { label } : {}),
+        fcmProjectId: fcmProjectId.trim(),
+        deviceToken: fcmToken.trim(),
+        accessToken: fcmAccessToken.trim(),
+      };
+    } else {
+      if (!apnsTopic.trim() || !apnsToken.trim() || !apnsBearerToken.trim()) {
+        toast.error("请填写完整的 APNs Topic、设备令牌与鉴权令牌");
+        return;
+      }
+      payload = {
+        provider: "apns",
+        ...(label ? { label } : {}),
+        topic: apnsTopic.trim(),
+        deviceToken: apnsToken.trim(),
+        environment: apnsEnv,
+        bearerToken: apnsBearerToken.trim(),
+      };
+    }
+
+    registerDevice.mutate(payload, {
+      onSuccess: (created) => {
+        toast.success(`已添加推送设备：${created.label}`);
+        resetAddDraft();
+        setAddOpen(false);
+      },
+      onError: (error: Error) => toast.error(error.message),
+    });
+  };
+
+  const handleTestDevice = async (deviceId: string) => {
+    setTestingId(deviceId);
+    try {
+      const outcome = await testPushDevice(deviceId);
+      if (outcome.ok) {
+        toast.success("测试推送已发送，请在目标设备上查收。");
+      } else {
+        toast.error(outcome.error ?? "测试推送未能送达。");
+        if (outcome.invalidTokenRemoved) {
+          void queryClient.invalidateQueries({ queryKey: pushDevicesKeys.all });
+        }
+      }
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : "测试推送失败，请稍后重试。",
+      );
+    } finally {
+      setTestingId(null);
+    }
+  };
+
+  const handleRemoveDevice = async (device: PushDeviceView) => {
+    const ok = await confirmDialog({
+      title: `移除推送设备「${device.label}」？`,
+      description: "移除后服务端将清理该设备凭据并停止发送离线提醒。",
+      confirmLabel: "移除",
+      destructive: true,
+    });
+    if (!ok) return;
+    deleteDevice.mutate(device.id, {
+      onSuccess: () => toast.success("已移除推送设备"),
+      onError: (error: Error) => toast.error(error.message),
+    });
+  };
+
+  const devices = devicesQuery.data ?? [];
+
+  return (
+    <PageSection
+      action={
+        <Button
+          data-testid="add-push-device-open"
+          onClick={openAddDialog}
+          size="sm"
+          type="button"
+          variant="outline"
+        >
+          <IconPlus className="size-3.5" />
+          {"添加推送设备"}
+        </Button>
+      }
+      description={
+        "离开电脑时把 AI 回复、任务完成与审批提醒推送到手机（支持 Bark、FCM、APNs，凭据使用 AES-256-GCM 加密保存）。"
+      }
+      settingItem="notifications.push-devices"
+      title={"移动端推送设备"}
+    >
+      {devicesQuery.isPending ? (
+        <PageSkeleton rows={2} />
+      ) : devicesQuery.isError ? (
+        <ErrorCard
+          action={
+            <Button
+              onClick={() => void devicesQuery.refetch()}
+              size="sm"
+              type="button"
+              variant="outline"
+            >
+              {"重试"}
+            </Button>
+          }
+          title={devicesQuery.error.message}
+        />
+      ) : devices.length === 0 ? (
+        <PageEmpty>
+          {
+            "还没有登记移动推送设备。点击上方「添加推送设备」，支持粘贴 Bark 链接 / curl、FCM 或 APNs。"
+          }
+        </PageEmpty>
+      ) : (
+        <PageRows>
+          {devices.map((device, index) => (
+            <Fragment key={device.id}>
+              {index > 0 ? <Separator /> : null}
+              <SettingsRow
+                actions={
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      loading={testingId === device.id}
+                      onClick={() => void handleTestDevice(device.id)}
+                      size="sm"
+                      type="button"
+                      variant="outline"
+                    >
+                      <IconSend className="size-3.5" />
+                      {"测试推送"}
+                    </Button>
+                    <Button
+                      aria-label={`移除 ${device.label}`}
+                      disabled={deleteDevice.isPending}
+                      onClick={() => void handleRemoveDevice(device)}
+                      size="icon-sm"
+                      type="button"
+                      variant="ghost"
+                    >
+                      <IconTrash className="size-3.5 text-destructive" />
+                    </Button>
+                  </div>
+                }
+                badge={
+                  <StatusPill tone="neutral">
+                    {device.provider.toUpperCase()}
+                  </StatusPill>
+                }
+                description={
+                  device.host
+                    ? `${device.host} · ${device.platform}`
+                    : device.platform
+                }
+                icon={IconDeviceMobile}
+                kind="control"
+                title={device.label}
+              />
+            </Fragment>
+          ))}
+        </PageRows>
+      )}
 
       <SettingsDialog
         description="凭据在服务端加密保存，仅用于向你的移动设备推送任务与审批提醒。"
@@ -510,10 +517,7 @@ export function NotificationSettingsSection() {
             >
               {"取消"}
             </Button>
-            <Button
-              loading={registerDevice.isPending}
-              type="submit"
-            >
+            <Button loading={registerDevice.isPending} type="submit">
               <IconPlus className="size-3.5" />
               {providerTab === "bark"
                 ? "添加 Bark 推送"
@@ -673,5 +677,15 @@ export function NotificationSettingsSection() {
         </div>
       </SettingsDialog>
     </PageSection>
+  );
+}
+
+/** 兼容聚合导出：同时渲染通知偏好与移动端推送设备。 */
+export function NotificationSettingsSection() {
+  return (
+    <>
+      <NotificationPreferencesSection />
+      <PushDevicesSection />
+    </>
   );
 }

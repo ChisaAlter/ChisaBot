@@ -684,7 +684,7 @@ export function WebhooksPanel() {
         </div>
       }
       description="统一管理 Standard Webhooks / GitHub / Linear / Sentry / PagerDuty 签名入站规则与 7 态执行流水。停用或删除规则会自动取消排队中的事件。"
-      settingItem="schedules.webhooks"
+      settingItem="notifications.webhooks schedules.webhooks"
       title="入站 Webhook"
     >
       <div className="space-y-4" data-testid="webhooks-panel">

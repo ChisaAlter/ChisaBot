@@ -38,6 +38,7 @@ import { Route as AuthedSettingsConnectionRouteImport } from './routes/_authed/s
 import { Route as AuthedSettingsImRouteImport } from './routes/_authed/settings/im'
 import { Route as AuthedSettingsMediaRouteImport } from './routes/_authed/settings/media'
 import { Route as AuthedSettingsMemoryRouteImport } from './routes/_authed/settings/memory'
+import { Route as AuthedSettingsNotificationsRouteImport } from './routes/_authed/settings/notifications'
 import { Route as AuthedSettingsPagesRouteImport } from './routes/_authed/settings/pages'
 import { Route as AuthedSettingsQuotaRouteImport } from './routes/_authed/settings/quota'
 import { Route as AuthedSettingsSchedulesRouteImport } from './routes/_authed/settings/schedules'
@@ -215,6 +216,12 @@ const AuthedSettingsMemoryRoute = AuthedSettingsMemoryRouteImport.update({
   path: '/memory',
   getParentRoute: () => AuthedSettingsRouteRoute,
 } as any)
+const AuthedSettingsNotificationsRoute =
+  AuthedSettingsNotificationsRouteImport.update({
+    id: '/notifications',
+    path: '/notifications',
+    getParentRoute: () => AuthedSettingsRouteRoute,
+  } as any)
 const AuthedSettingsPagesRoute = AuthedSettingsPagesRouteImport.update({
   id: '/pages',
   path: '/pages',
@@ -406,6 +413,7 @@ export interface FileRoutesByFullPath {
   '/settings/im': typeof AuthedSettingsImRoute
   '/settings/media': typeof AuthedSettingsMediaRoute
   '/settings/memory': typeof AuthedSettingsMemoryRoute
+  '/settings/notifications': typeof AuthedSettingsNotificationsRoute
   '/settings/pages': typeof AuthedSettingsPagesRoute
   '/settings/quota': typeof AuthedSettingsQuotaRoute
   '/settings/schedules': typeof AuthedSettingsSchedulesRoute
@@ -463,6 +471,7 @@ export interface FileRoutesByTo {
   '/settings/im': typeof AuthedSettingsImRoute
   '/settings/media': typeof AuthedSettingsMediaRoute
   '/settings/memory': typeof AuthedSettingsMemoryRoute
+  '/settings/notifications': typeof AuthedSettingsNotificationsRoute
   '/settings/pages': typeof AuthedSettingsPagesRoute
   '/settings/quota': typeof AuthedSettingsQuotaRoute
   '/settings/schedules': typeof AuthedSettingsSchedulesRoute
@@ -524,6 +533,7 @@ export interface FileRoutesById {
   '/_authed/settings/im': typeof AuthedSettingsImRoute
   '/_authed/settings/media': typeof AuthedSettingsMediaRoute
   '/_authed/settings/memory': typeof AuthedSettingsMemoryRoute
+  '/_authed/settings/notifications': typeof AuthedSettingsNotificationsRoute
   '/_authed/settings/pages': typeof AuthedSettingsPagesRoute
   '/_authed/settings/quota': typeof AuthedSettingsQuotaRoute
   '/_authed/settings/schedules': typeof AuthedSettingsSchedulesRoute
@@ -586,6 +596,7 @@ export interface FileRouteTypes {
     | '/settings/im'
     | '/settings/media'
     | '/settings/memory'
+    | '/settings/notifications'
     | '/settings/pages'
     | '/settings/quota'
     | '/settings/schedules'
@@ -643,6 +654,7 @@ export interface FileRouteTypes {
     | '/settings/im'
     | '/settings/media'
     | '/settings/memory'
+    | '/settings/notifications'
     | '/settings/pages'
     | '/settings/quota'
     | '/settings/schedules'
@@ -703,6 +715,7 @@ export interface FileRouteTypes {
     | '/_authed/settings/im'
     | '/_authed/settings/media'
     | '/_authed/settings/memory'
+    | '/_authed/settings/notifications'
     | '/_authed/settings/pages'
     | '/_authed/settings/quota'
     | '/_authed/settings/schedules'
@@ -946,6 +959,13 @@ declare module '@tanstack/react-router' {
       path: '/memory'
       fullPath: '/settings/memory'
       preLoaderRoute: typeof AuthedSettingsMemoryRouteImport
+      parentRoute: typeof AuthedSettingsRouteRoute
+    }
+    '/_authed/settings/notifications': {
+      id: '/_authed/settings/notifications'
+      path: '/notifications'
+      fullPath: '/settings/notifications'
+      preLoaderRoute: typeof AuthedSettingsNotificationsRouteImport
       parentRoute: typeof AuthedSettingsRouteRoute
     }
     '/_authed/settings/pages': {
@@ -1218,6 +1238,7 @@ interface AuthedSettingsRouteRouteChildren {
   AuthedSettingsImRoute: typeof AuthedSettingsImRoute
   AuthedSettingsMediaRoute: typeof AuthedSettingsMediaRoute
   AuthedSettingsMemoryRoute: typeof AuthedSettingsMemoryRoute
+  AuthedSettingsNotificationsRoute: typeof AuthedSettingsNotificationsRoute
   AuthedSettingsPagesRoute: typeof AuthedSettingsPagesRoute
   AuthedSettingsQuotaRoute: typeof AuthedSettingsQuotaRoute
   AuthedSettingsSchedulesRoute: typeof AuthedSettingsSchedulesRoute
@@ -1240,6 +1261,7 @@ const AuthedSettingsRouteRouteChildren: AuthedSettingsRouteRouteChildren = {
   AuthedSettingsImRoute: AuthedSettingsImRoute,
   AuthedSettingsMediaRoute: AuthedSettingsMediaRoute,
   AuthedSettingsMemoryRoute: AuthedSettingsMemoryRoute,
+  AuthedSettingsNotificationsRoute: AuthedSettingsNotificationsRoute,
   AuthedSettingsPagesRoute: AuthedSettingsPagesRoute,
   AuthedSettingsQuotaRoute: AuthedSettingsQuotaRoute,
   AuthedSettingsSchedulesRoute: AuthedSettingsSchedulesRoute,
