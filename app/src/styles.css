@@ -1795,6 +1795,50 @@ html[data-auth-loop-open] #chisabot-startup-loading { display: none; }
   justify-content: center;
   flex-shrink: 0;
 }
+.chat-branch-switcher {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 26px;
+  padding: 0 2px;
+  color: var(--ink-4);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.chat-branch-nav {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 9999px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  transition: background-color 120ms var(--ease-out), color 120ms var(--ease-out), opacity 120ms var(--ease-out);
+}
+.chat-branch-nav:hover:not(:disabled) {
+  background: var(--hover-wash);
+  color: var(--ink-1);
+}
+.chat-branch-nav:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.chat-branch-nav:focus-visible {
+  outline: 2px solid var(--focus-line);
+  outline-offset: 2px;
+}
+.chat-branch-count {
+  padding: 0 3px;
+  user-select: none;
+  font-variant-numeric: tabular-nums;
+}
 
 button.chat-bottom-pill {
   z-index: var(--z-bottom-pill, 20);

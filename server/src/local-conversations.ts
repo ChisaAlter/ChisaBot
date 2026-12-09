@@ -35,7 +35,6 @@ import {
   deleteDirectSearchMessage,
   deleteDirectThreadSearchMessages,
   deleteDirectUserSearchMessages,
-  type SearchIndexSqlClient,
   syncDirectThreadSearchMessages,
   upsertDirectSearchMessage,
 } from "./channels/search-index";
@@ -136,9 +135,17 @@ import {
   THREAD_MESSAGES_DELTA_HANDLED_HEADER,
 } from "./thread-messages-delta";
 import {
+  annotateMessagesWithBranches,
+  BranchError,
+  hasBranchTree,
+  selectThreadBranch,
+  syncBranchNodesFromMessages,
+} from "./thread-branches";
+import {
   afterTruncate,
   dropTombstoned,
   ensureTruncationTable,
+  revokeDshExecutionState,
   TruncateError,
   tombstones,
   truncateThread,
@@ -995,7 +1002,9 @@ export class ConversationStore {
     state: unknown,
     sequence: bigint,
   ) {
-    const runInTx = async (tx: SearchIndexSqlClient) => {
+    const runInTx = async (tx: {
+      unsafe<T = unknown>(query: string, params?: unknown[]): Promise<T>;
+    }) => {
       const rows = (await tx.unsafe(
         `UPDATE chisabot_local_threads SET messages = $3::text::jsonb, state = $4::text::jsonb,
          snapshot_sequence=$5::bigint, updated_at = now()
@@ -1028,6 +1037,12 @@ export class ConversationStore {
         fallbackTimestamp: updated.updated_at,
         cacheKey: this.database.$client,
       });
+      if (await hasBranchTree(tx, threadId)) {
+        await syncBranchNodesFromMessages(tx, threadId, messages, {
+          runId,
+          eventSeqEnd: sequence,
+        });
+      }
     };
     const client = this.database.$client;
     if (typeof client.begin === "function") {
@@ -1088,7 +1103,9 @@ export class ConversationStore {
     message: Message,
   ): Promise<void> {
     const clean = stripInboxContext(message);
-    const runInTx = async (tx: SearchIndexSqlClient) => {
+    const runInTx = async (tx: {
+      unsafe<T = unknown>(query: string, params?: unknown[]): Promise<T>;
+    }) => {
       await tx.unsafe(
         `UPDATE chisabot_local_threads
          SET messages = COALESCE(
@@ -1123,7 +1140,9 @@ export class ConversationStore {
     threadId: string,
     messageId: string,
   ): Promise<void> {
-    const runInTx = async (tx: SearchIndexSqlClient) => {
+    const runInTx = async (tx: {
+      unsafe<T = unknown>(query: string, params?: unknown[]): Promise<T>;
+    }) => {
       await tx.unsafe(
         `UPDATE chisabot_local_threads
          SET messages = COALESCE(
@@ -1352,6 +1371,13 @@ export async function closeInterruptedRun(
         messages: persistedMessages,
         cacheKey: database.$client,
       });
+      if (await hasBranchTree(tx, threadId)) {
+        await syncBranchNodesFromMessages(tx, threadId, persistedMessages, {
+          runId,
+          eventSeqStart: suffix[0]?.sequence ?? null,
+          eventSeqEnd: last.sequence,
+        });
+      }
     }
     return appended.length > 0;
   });
@@ -4382,9 +4408,13 @@ class PostgresAgentRunner implements ConversationRunner {
             }),
           );
         }
-        const messages = await timestamps.annotateMessages(
+        const messages = await annotateMessagesWithBranches(
+          this.store.database,
           request.threadId,
-          await dims.annotateMessages(capped.messages),
+          await timestamps.annotateMessages(
+            request.threadId,
+            await dims.annotateMessages(capped.messages),
+          ),
         );
         if (!streamRunId) {
           syntheticStreamRunId = `connect:${request.threadId}:${crypto.randomUUID()}`;
@@ -5088,7 +5118,7 @@ export async function createLocalConversations(
         await cancelSchedulesForDeletedThreads(database.$client, actorId, null);
         return Response.json({ success: true });
       }
-      const [encodedId, operation] = suffix.split("/");
+      const [encodedId, operation, subOperation] = suffix.split("/");
       if (!encodedId)
         throw new LocalConversationError("Thread is required", 400);
       const threadId = decodeURIComponent(encodedId);
@@ -5160,8 +5190,13 @@ export async function createLocalConversations(
                   threadId,
                   withImageDims.messages,
                 );
+              const withBranches = await annotateMessagesWithBranches(
+                database,
+                threadId,
+                withTimestamps.messages,
+              );
               return {
-                messages: withTimestamps.messages,
+                messages: withBranches,
                 complete: withImageDims.complete && withTimestamps.complete,
               };
             },
@@ -5261,6 +5296,7 @@ export async function createLocalConversations(
             throw new LocalConversationError(error.message, error.status);
           throw error;
         }
+        messagesCache.delete(threadId);
         await afterTruncate(database, {
           threadId,
           ownerUserId: actorId,
@@ -5298,6 +5334,75 @@ export async function createLocalConversations(
           removed: result.removed,
           kept: result.kept,
           revision: result.revision,
+        });
+      }
+      if (
+        operation === "branches" &&
+        subOperation === "select" &&
+        request.method === "POST"
+      ) {
+        const body = (await request.json()) as { messageId?: unknown };
+        const messageId =
+          typeof body.messageId === "string" ? body.messageId : "";
+        if (!messageId || messageId.length > 200)
+          throw new LocalConversationError("Message id is required", 400);
+        if (runner.isActive(threadId))
+          throw new LocalConversationError(
+            "机器人正在回答，等它说完（或先停止）再切换分支",
+            409,
+          );
+        let result: Awaited<ReturnType<typeof selectThreadBranch>>;
+        try {
+          result = await selectThreadBranch(
+            database,
+            { threadId, ownerUserId: actorId, messageId },
+            revokeDshExecutionState,
+          );
+        } catch (error) {
+          if (error instanceof BranchError)
+            throw new LocalConversationError(error.message, error.status);
+          throw error;
+        }
+        messagesCache.delete(threadId);
+        await afterTruncate(database, {
+          threadId,
+          ownerUserId: actorId,
+          removedToolCalls: result.removedToolCalls,
+        });
+        if (result.inactiveMessageIds.length > 0) {
+          await forgetHistorySummaries(
+            database,
+            threadId,
+            result.inactiveMessageIds,
+          );
+        }
+        await database.$client.unsafe(
+          "UPDATE chisabot_thread_inbox SET status = 'withdrawn', updated_at = now() WHERE thread_id = $1 AND status IN ('paused', 'stopped')",
+          [threadId],
+        );
+        const dims = imageDimsFor(database);
+        const timestamps = messageTimestampsFor(database);
+        const annotated = await annotateMessagesWithBranches(
+          database,
+          threadId,
+          await timestamps.annotateMessages(
+            threadId,
+            await dims.annotateMessages(result.messages),
+          ),
+        );
+        console.log(
+          JSON.stringify({
+            type: "thread-branch-selected",
+            threadId,
+            messageId,
+            messages: annotated.length,
+            revision: result.revision,
+          }),
+        );
+        return Response.json({
+          ok: true,
+          revision: result.revision,
+          messages: annotated,
         });
       }
       if (operation === "frontend-finished" && request.method === "POST") {

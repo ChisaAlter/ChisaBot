@@ -44,6 +44,7 @@ import {
 } from "@/components/chat/confirm-card";
 import { LocalAgentResultRow } from "@/components/chat/local-agent-card";
 import {
+  BranchSwitcher,
   EditAction,
   MessageEditor,
   RegenerateAction,
@@ -124,6 +125,10 @@ import {
   UNANSWERED_TURN_REASON,
 } from "@/lib/chat/friendly-error";
 import { supersededPageCalls } from "@/lib/chat/page-cards";
+import {
+  type MessageBranchInfo,
+  sameMessageBranch,
+} from "../../../../shared/message-branch";
 import {
   dispatchComposerQuote,
   tryOpenActiveModelPicker,
@@ -2238,7 +2243,9 @@ export { MessageTimestamp };
 type TranscriptMessageProps = {
   agentId?: string | undefined;
   animate?: boolean | undefined;
-  /** 这是最后一轮的回答：下面带「重新生成」操作项（DESIGN.md §67）。 */
+  /** 同级分支元数据（`branchCount > 1` 时在页脚渲染 `< 1 / N >` 切换器）。 */
+  branch?: MessageBranchInfo | undefined;
+  /** 已完成的助手回答：下面带「重新生成」操作项（DESIGN.md §67）。 */
   canRegenerate?: boolean;
   commandNames?: string;
   createdAt?: string | undefined;
@@ -2451,6 +2458,7 @@ export function sameTranscriptMessage(
   return (
     prev.agentId === next.agentId &&
     prev.animate === next.animate &&
+    sameMessageBranch(prev.branch, next.branch) &&
     prev.canRegenerate === next.canRegenerate &&
     prev.commandNames === next.commandNames &&
     prev.copyText === next.copyText &&
@@ -2528,6 +2536,7 @@ export const TranscriptMessage = memo(function TranscriptMessage({
   agentId,
   animate = false,
   attachments,
+  branch,
   canRegenerate = false,
   commandNames = "",
   copyText,
@@ -2782,28 +2791,34 @@ export const TranscriptMessage = memo(function TranscriptMessage({
               const showUserActions = Boolean(
                 editable && messageId && !delivery,
               );
-              if (!showUserActions && !hasTimestamp) return null;
+              const hasBranches = Boolean(branch && branch.branchCount > 1);
+              if (!showUserActions && !hasBranches && !hasTimestamp) return null;
               return (
                 <MessageFooter
                   actions={
-                    showUserActions && messageId ? (
+                    showUserActions || hasBranches ? (
                       <>
-                        {/* biome-ignore lint/a11y/useValidAriaRole: role 是组件自己的 prop（消息作者），不是 ARIA role */}
-                        <QuoteReplyAction
-                          messageId={messageId}
-                          role="user"
-                          text={said}
-                        />
-                        <EditAction onEdit={() => setEditing(true)} />
-                        <WithdrawAction
-                          messageId={messageId}
-                          onPendingChange={setWithdrawPending}
-                        />
+                        {hasBranches ? <BranchSwitcher branch={branch} /> : null}
+                        {showUserActions && messageId ? (
+                          <>
+                            {/* biome-ignore lint/a11y/useValidAriaRole: role 是组件自己的 prop（消息作者），不是 ARIA role */}
+                            <QuoteReplyAction
+                              messageId={messageId}
+                              role="user"
+                              text={said}
+                            />
+                            <EditAction onEdit={() => setEditing(true)} />
+                            <WithdrawAction
+                              messageId={messageId}
+                              onPendingChange={setWithdrawPending}
+                            />
+                          </>
+                        ) : null}
                       </>
                     ) : null
                   }
                   align="end"
-                  pinned={withdrawPending}
+                  pinned={withdrawPending || hasBranches}
                   timestamp={
                     hasTimestamp ? (
                       <MessageTimestamp createdAt={createdAt} />
@@ -2816,9 +2831,12 @@ export const TranscriptMessage = memo(function TranscriptMessage({
             const showBotTimestamp = Boolean(
               showTimestamp && hasTimestamp && text.trim(),
             );
-            if (!showBotActions && !showBotTimestamp) return null;
+            const hasBotBranches = Boolean(branch && branch.branchCount > 1);
+            if (!showBotActions && !showBotTimestamp && !hasBotBranches)
+              return null;
             return (
               <BotMessageFooter
+                branch={branch}
                 canRegenerate={canRegenerate}
                 copyText={copyText ?? text}
                 createdAt={createdAt}
@@ -2844,6 +2862,7 @@ const TtsReadyContext = createContext(false);
  * - 仅复制反馈态、朗读活跃态或重新生成进行中时打标 `pinned` 保持不闪烁。
  */
 function BotMessageFooter({
+  branch,
   canRegenerate,
   copyText,
   createdAt,
@@ -2851,6 +2870,7 @@ function BotMessageFooter({
   showBotActions,
   showBotTimestamp,
 }: {
+  branch?: MessageBranchInfo | undefined;
   canRegenerate: boolean;
   copyText: string;
   createdAt?: string | undefined;
@@ -2862,36 +2882,45 @@ function BotMessageFooter({
   const [copyActive, setCopyActive] = useState(false);
   const [speechActive, setSpeechActive] = useState(false);
   const [regeneratePending, setRegeneratePending] = useState(false);
+  const hasBranches = Boolean(branch && branch.branchCount > 1);
   const actionsPinned = Boolean(
-    copyActive || speechActive || regeneratePending,
+    copyActive || speechActive || regeneratePending || hasBranches,
   );
-  const pinned = Boolean(speechActive || regeneratePending);
+  const pinned = Boolean(speechActive || regeneratePending || hasBranches);
   return (
     <MessageFooter
       actions={
-        showBotActions ? (
+        showBotActions || hasBranches ? (
           <>
-            <CopyAction
-              ariaLabel="复制回答"
-              onActiveChange={setCopyActive}
-              text={copyText}
-            />
-            {/* biome-ignore lint/a11y/useValidAriaRole: role 是组件自己的 prop（消息作者），不是 ARIA role */}
-            <QuoteReplyAction
-              messageId={messageId}
-              role="assistant"
-              text={copyText}
-            />
-            {ttsReady ? (
-              <SpeakAction
-                messageId={messageId ?? "msg"}
-                onActiveChange={setSpeechActive}
-                text={copyText}
-              />
+            {showBotActions ? (
+              <>
+                <CopyAction
+                  ariaLabel="复制回答"
+                  onActiveChange={setCopyActive}
+                  text={copyText}
+                />
+                {/* biome-ignore lint/a11y/useValidAriaRole: role 是组件自己的 prop（消息作者），不是 ARIA role */}
+                <QuoteReplyAction
+                  messageId={messageId}
+                  role="assistant"
+                  text={copyText}
+                />
+                {ttsReady ? (
+                  <SpeakAction
+                    messageId={messageId ?? "msg"}
+                    onActiveChange={setSpeechActive}
+                    text={copyText}
+                  />
+                ) : null}
+                {canRegenerate ? (
+                  <RegenerateAction
+                    messageId={messageId}
+                    onPendingChange={setRegeneratePending}
+                  />
+                ) : null}
+              </>
             ) : null}
-            {canRegenerate ? (
-              <RegenerateAction onPendingChange={setRegeneratePending} />
-            ) : null}
+            {hasBranches ? <BranchSwitcher branch={branch} /> : null}
           </>
         ) : null
       }
@@ -4457,12 +4486,6 @@ function ChatTranscriptImpl({
   }, [freshAnchor, items]);
   const anchorRows = newestAnchor ? new Set([newestAnchor]) : EMPTY_ANCHORS;
   const slackRef = useRef<HTMLDivElement | null>(null);
-  // 重新生成挂在最后一轮最后一段看得见的回答下面；回答进行中谁都不挂（DESIGN.md §67）。
-  // 在回答时按钮自己占位不显示（message-actions.tsx 的 held），所以这里只在新一轮真的开始后才不挂。
-  const regenerateId = useMemo(
-    () => (live ? null : lastAnswerId(items, compact.hidden)),
-    [live, items, compact.hidden],
-  );
 
   /*
    * One decider per mounted transcript, so opening a different channel starts the cascade over and
@@ -4897,7 +4920,12 @@ function ChatTranscriptImpl({
                 ).attachments
               : undefined
           }
-          canRegenerate={item.id === regenerateId}
+          branch={item.branch}
+          canRegenerate={
+            !live &&
+            item.role === "assistant" &&
+            compact.endsResponse.has(item.id)
+          }
           commandNames={commandNames}
           copyText={compact.turnCopyText.get(item.id)}
           createdAt={item.createdAt}

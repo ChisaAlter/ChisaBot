@@ -1,5 +1,7 @@
 import {
   IconArrowBackUp,
+  IconChevronLeft,
+  IconChevronRight,
   IconLoader2,
   IconPencil,
   IconPlayerStop,
@@ -30,6 +32,7 @@ import {
   useMessageActions,
 } from "@/lib/conversations/regenerate";
 import { cn } from "@/lib/utils";
+import type { MessageBranchInfo } from "../../../../shared/message-branch";
 
 /**
  * 消息下面的「重新生成」「编辑」和原地编辑框（DESIGN.md §67，CB-042）。频道聊天用。
@@ -105,10 +108,12 @@ function PillAction({
   );
 }
 
-/** 最后一条回答下面的「重新生成」。没有 context（别的页面）时不画；现在不能做时占位不显示。 */
+/** 助手回答下面的「重新生成」。支持任意已完成助手回答按 messageId 重新生成分支。 */
 export function RegenerateAction({
+  messageId,
   onPendingChange,
 }: {
+  messageId?: string | undefined;
   onPendingChange?: ((pending: boolean) => void) | undefined;
 } = {}) {
   const actions = useMessageActions();
@@ -120,9 +125,93 @@ export function RegenerateAction({
       label="重新生成"
       onPendingChange={onPendingChange}
       pending="生成中…"
-      run={() => actions.regenerate()}
+      run={() => actions.regenerate(messageId)}
       testId="msg-regenerate"
     />
+  );
+}
+
+/**
+ * 紧凑内联同级分支切换器（`< 2 / 2 >`）：仅在 `branchCount > 1` 时渲染。
+ * 切换过程中禁用左右箭头防止并发竞争，失败通过统一 toast 提示。
+ */
+export function BranchSwitcher({
+  branch,
+  onPendingChange,
+}: {
+  branch?: MessageBranchInfo | undefined;
+  onPendingChange?: ((pending: boolean) => void) | undefined;
+}) {
+  const actions = useMessageActions();
+  const [switching, setSwitching] = useState(false);
+  const pendingChangeRef = useRef(onPendingChange);
+  pendingChangeRef.current = onPendingChange;
+  useExternalConnection(
+    onPendingChange
+      ? `branch:${switching ? 1 : 0}:${objectConnectionKey(onPendingChange)}`
+      : false,
+    () => {
+      pendingChangeRef.current?.(switching);
+      return () => {
+        pendingChangeRef.current?.(false);
+      };
+    },
+  );
+  if (!branch || branch.branchCount <= 1) return null;
+  const canSwitch = Boolean(actions?.canAct && actions?.selectBranch && !switching);
+  const hasPrev = branch.branchIndex > 0;
+  const hasNext = branch.branchIndex < branch.branchCount - 1;
+  const prevId = hasPrev ? branch.siblingIds[branch.branchIndex - 1] : undefined;
+  const nextId = hasNext ? branch.siblingIds[branch.branchIndex + 1] : undefined;
+
+  const goTo = async (targetId: string | undefined) => {
+    if (!targetId || !actions?.selectBranch || !actions.canAct || switching) {
+      return;
+    }
+    setSwitching(true);
+    try {
+      await actions.selectBranch(targetId);
+    } catch (error) {
+      toast.error(
+        error instanceof Error && error.message
+          ? error.message
+          : "切换分支失败，稍后再试。",
+      );
+    } finally {
+      setSwitching(false);
+    }
+  };
+
+  return (
+    <div
+      className="chat-branch-switcher"
+      data-pending={switching || undefined}
+      data-testid="msg-branch-switcher"
+    >
+      <button
+        aria-label="上一版本"
+        className="chat-branch-nav"
+        data-testid="msg-branch-prev"
+        disabled={!canSwitch || !hasPrev}
+        onClick={() => void goTo(prevId)}
+        type="button"
+      >
+        <IconChevronLeft className="size-3.5" />
+      </button>
+      <span className="chat-branch-count" data-testid="msg-branch-counter">
+        {branch.branchIndex + 1} / {branch.branchCount}
+      </span>
+      <button
+        aria-label="下一版本"
+        className="chat-branch-nav"
+        data-testid="msg-branch-next"
+        disabled={!canSwitch || !hasNext}
+        onClick={() => void goTo(nextId)}
+        type="button"
+      >
+        <IconChevronRight className="size-3.5" />
+      </button>
+    </div>
   );
 }
 
@@ -358,7 +447,7 @@ export function MessageEditor({
         <span className="chat-msg-editor-hint">
           {!hasContent && (attachments?.length ?? 0) > 0
             ? "补一句文字后发送，或取消后点「撤回」删除整条消息"
-            : "发送后，这条之后的对话会换成新的回答"}
+            : "发送后会创建新分支，原有对话和回答都会保留"}
         </span>
         <Button
           onClick={onClose}
