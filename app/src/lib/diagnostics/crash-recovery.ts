@@ -9,7 +9,7 @@ import { isStaleChunkError } from "@/lib/stale-chunk";
 
 export type CrashErrorKind = "stale-chunk" | "network" | "runtime";
 
-export type CrashScope = "channel" | "route" | "root";
+export type CrashScope = "channel" | "route" | "root" | "sidebar" | "overlay";
 
 export type CrashSummary = {
   kind: CrashErrorKind;

@@ -6,7 +6,9 @@ import {
   IconDownload,
   IconRefresh,
   IconWifiOff,
+  IconX,
 } from "@tabler/icons-react";
+import { Link, useRouter } from "@tanstack/react-router";
 import {
   Component,
   type ErrorInfo,
@@ -18,6 +20,7 @@ import {
   useState,
 } from "react";
 import { Button } from "@/components/ui/button";
+import { ErrorCard } from "@/components/ui/skyglass";
 import {
   buildCrashSummary,
   type CrashErrorKind,
@@ -51,6 +54,20 @@ function getCrashCopy(kind: CrashErrorKind, scope: CrashScope): CrashCopy {
           "当前网络不可用或服务暂时无法访问，请检查网络连接后重试，你的草稿仍然保留。",
       };
     }
+    if (scope === "sidebar") {
+      return {
+        title: "侧边栏暂时无法加载",
+        description:
+          "当前网络不可用或服务暂时无法访问，你可以稍后重试，中央对话区域不受影响。",
+      };
+    }
+    if (scope === "overlay") {
+      return {
+        title: "浮层暂时无法加载",
+        description:
+          "当前网络不可用或服务暂时无法访问，你可以重试或先关闭当前浮层。",
+      };
+    }
     return {
       title: "网络连接异常",
       description: "当前网络不可用或服务暂时无法访问，请检查网络连接后重试。",
@@ -60,6 +77,18 @@ function getCrashCopy(kind: CrashErrorKind, scope: CrashScope): CrashCopy {
     return {
       title: "当前对话暂时无法显示",
       description: "渲染消息时遇到应用异常，你的其他对话和未发送草稿仍然保留。",
+    };
+  }
+  if (scope === "sidebar") {
+    return {
+      title: "侧边栏暂时无法显示",
+      description: "侧边栏渲染时遇到应用异常，中央对话区域不受影响。",
+    };
+  }
+  if (scope === "overlay") {
+    return {
+      title: "浮层组件暂时不可用",
+      description: "当前浮层渲染出现异常，你可以重试或先关闭它。",
     };
   }
   if (scope === "route") {
@@ -92,8 +121,11 @@ export type CrashRecoveryCardProps = {
   routePath?: string;
   channelId?: string;
   componentStack?: string;
+  title?: ReactNode;
+  description?: ReactNode;
   onRetry?: () => void;
   onGoHome?: () => void;
+  onDismiss?: () => void;
   /** 若调用方（如 ScopedErrorBoundary.componentDidCatch）已写入诊断缓冲，则跳过重复写入。 */
   skipRecord?: boolean;
   className?: string;
@@ -109,11 +141,15 @@ export function CrashRecoveryCard({
   routePath,
   channelId,
   componentStack,
+  title,
+  description,
   onRetry,
   onGoHome,
+  onDismiss,
   skipRecord = false,
   className,
 }: CrashRecoveryCardProps) {
+  const router = useRouter({ warn: false });
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">(
     "idle",
@@ -201,7 +237,9 @@ export function CrashRecoveryCard({
 
   function handleHomeClick(event: MouseEvent<HTMLAnchorElement>) {
     if (!onGoHome) return;
-    event.preventDefault();
+    if (!router) {
+      event.preventDefault();
+    }
     onGoHome();
   }
 
@@ -210,12 +248,14 @@ export function CrashRecoveryCard({
   }
 
   const singleLineSummary = `${summary.name}: ${summary.message} · ${summary.routePath}`;
+  const heading = title ?? copy.title;
+  const lead = description ?? copy.description;
 
   return (
     <section
       aria-labelledby="crash-recovery-heading"
       className={cn(
-        "glass-card w-full max-w-[540px] rounded-3xl border border-border/70 bg-card/80 p-6 text-left text-card-foreground shadow-lg backdrop-blur-xl sm:p-7",
+        "sg-errcard glass-card w-full max-w-[540px] flex-col rounded-3xl p-6 text-left text-card-foreground shadow-lg backdrop-blur-xl sm:p-7",
         className,
       )}
       data-crash-kind={summary.kind}
@@ -224,17 +264,17 @@ export function CrashRecoveryCard({
       role="alert"
     >
       <div className="flex flex-col items-start">
-        <div className="mb-4 flex size-10 items-center justify-center rounded-2xl border border-border/70 bg-muted/70 text-foreground">
+        <div className="mb-4 flex size-10 items-center justify-center rounded-2xl border border-[color-mix(in_srgb,var(--danger)_28%,transparent)] bg-[color-mix(in_srgb,var(--danger-soft)_85%,transparent)] text-[var(--danger)]">
           <CrashKindIcon kind={summary.kind} />
         </div>
         <h2
           className="font-heading text-lg font-semibold tracking-tight text-foreground"
           id="crash-recovery-heading"
         >
-          {copy.title}
+          {heading}
         </h2>
         <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">
-          {copy.description}
+          {lead}
         </p>
       </div>
 
@@ -363,17 +403,40 @@ export function CrashRecoveryCard({
                 ? "导出失败"
                 : "导出诊断日志"}
         </Button>
+        {onDismiss ? (
+          <Button
+            data-testid="crash-dismiss-btn"
+            onClick={onDismiss}
+            size="sm"
+            type="button"
+            variant="ghost"
+          >
+            <IconX aria-hidden="true" className="size-3.5" />
+            {"关闭"}
+          </Button>
+        ) : null}
       </div>
 
       <div className="mt-5 flex flex-wrap items-center gap-5 border-t border-border/60 pt-4 text-xs text-muted-foreground">
-        <a
-          className="transition-colors hover:text-foreground"
-          data-testid="crash-home-link"
-          href="/"
-          onClick={handleHomeClick}
-        >
-          {"回到聊天"}
-        </a>
+        {router ? (
+          <Link
+            className="transition-colors hover:text-foreground"
+            data-testid="crash-home-link"
+            onClick={handleHomeClick}
+            to="/"
+          >
+            {"回到聊天"}
+          </Link>
+        ) : (
+          <a
+            className="transition-colors hover:text-foreground"
+            data-testid="crash-home-link"
+            href="/"
+            onClick={handleHomeClick}
+          >
+            {"回到聊天"}
+          </a>
+        )}
         <button
           className="transition-colors hover:text-foreground"
           data-testid="crash-reload-btn"
@@ -387,14 +450,22 @@ export function CrashRecoveryCard({
   );
 }
 
-type ScopedErrorBoundaryProps = {
+export type ScopedErrorBoundaryVariant = "stage" | "sidebar" | "overlay";
+
+export type ScopedErrorBoundaryProps = {
   children: ReactNode;
-  scope: "channel" | "route";
+  scope?: CrashScope;
+  variant?: ScopedErrorBoundaryVariant;
+  region?: string;
+  title?: ReactNode;
+  description?: ReactNode;
   resetKey?: string;
   channelId?: string;
   routePath?: string;
   onGoHome?: () => void;
+  onDismiss?: () => void;
   loadingFallback?: ReactNode;
+  className?: string;
 };
 
 type ScopedErrorBoundaryState = {
@@ -402,6 +473,7 @@ type ScopedErrorBoundaryState = {
   error: unknown;
   componentStack: string;
   reloading: boolean;
+  dismissed: boolean;
 };
 
 const INITIAL_BOUNDARY_STATE: ScopedErrorBoundaryState = {
@@ -409,11 +481,12 @@ const INITIAL_BOUNDARY_STATE: ScopedErrorBoundaryState = {
   error: null,
   componentStack: "",
   reloading: false,
+  dismissed: false,
 };
 
 /**
  * 局部 React ErrorBoundary（参照 PanelRailErrorBoundary 模式）：
- * 将单个对话频道或子路由渲染异常隔离在中央舞台内，保持顶栏、左栏及其他保活频道可用。
+ * 将单个对话频道、子路由、侧边栏或浮层的渲染异常隔离在各自边界内，保持顶栏及其他区域可用。
  */
 export class ScopedErrorBoundary extends Component<
   ScopedErrorBoundaryProps,
@@ -427,11 +500,22 @@ export class ScopedErrorBoundary extends Component<
       error,
       componentStack: "",
       reloading: false,
+      dismissed: false,
     };
   }
 
+  private getResolvedScope(): CrashScope {
+    if (this.props.scope) return this.props.scope;
+    if (this.props.variant === "sidebar") return "sidebar";
+    if (this.props.variant === "overlay") return "overlay";
+    return "route";
+  }
+
   override componentDidUpdate(prevProps: ScopedErrorBoundaryProps) {
-    if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) {
+    if (
+      (this.state.hasError || this.state.dismissed) &&
+      prevProps.resetKey !== this.props.resetKey
+    ) {
       this.setState(INITIAL_BOUNDARY_STATE);
     }
   }
@@ -440,7 +524,7 @@ export class ScopedErrorBoundary extends Component<
     const componentStack = info.componentStack ?? "";
     recordCrashDiagnostic({
       error,
-      scope: this.props.scope,
+      scope: this.getResolvedScope(),
       routePath: this.props.routePath,
       componentStack,
       channelId: this.props.channelId,
@@ -461,29 +545,131 @@ export class ScopedErrorBoundary extends Component<
     this.props.onGoHome?.();
   };
 
+  private handleDismiss = () => {
+    this.setState({ dismissed: true });
+    this.props.onDismiss?.();
+  };
+
   override render() {
-    if (this.state.hasError) {
-      if (this.state.reloading) {
-        return this.props.loadingFallback ?? null;
+    if (!this.state.hasError) {
+      return this.props.children;
+    }
+    if (this.state.reloading) {
+      return this.props.loadingFallback ?? null;
+    }
+    if (this.state.dismissed) {
+      return null;
+    }
+
+    const variant = this.props.variant ?? "stage";
+    const resolvedScope = this.getResolvedScope();
+
+    if (variant === "sidebar" || variant === "overlay") {
+      const summary = buildCrashSummary({
+        error: this.state.error,
+        routePath: this.props.routePath,
+        componentStack: this.state.componentStack,
+      });
+      const defaultCopy = getCrashCopy(summary.kind, resolvedScope);
+      const title = this.props.title ?? defaultCopy.title;
+      const description = this.props.description ?? defaultCopy.description;
+      const detail = formatCrashClipboardText(summary, {
+        scope: resolvedScope,
+        channelId: this.props.channelId,
+      });
+      const showDismiss =
+        variant === "overlay" || Boolean(this.props.onDismiss);
+      const actions = (
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <Button
+            data-testid="crash-retry-btn"
+            onClick={this.handleRetry}
+            size="sm"
+            type="button"
+            variant="secondary"
+          >
+            <IconRefresh aria-hidden="true" className="size-3.5" />
+            {"重试"}
+          </Button>
+          {showDismiss ? (
+            <Button
+              data-testid="crash-dismiss-btn"
+              onClick={this.handleDismiss}
+              size="sm"
+              type="button"
+              variant="ghost"
+            >
+              <IconX aria-hidden="true" className="size-3.5" />
+              {"关闭"}
+            </Button>
+          ) : null}
+        </div>
+      );
+
+      if (variant === "sidebar") {
+        return (
+          <div
+            className={cn(
+              "flex min-h-0 flex-1 flex-col justify-center p-3",
+              this.props.className,
+            )}
+            data-region={this.props.region}
+            data-testid="scoped-error-sidebar"
+          >
+            <ErrorCard
+              action={actions}
+              description={description}
+              detail={detail}
+              title={title}
+            />
+          </div>
+        );
       }
+
       return (
         <div
-          className="flex min-h-0 flex-1 items-center justify-center overflow-y-auto p-4 sm:p-6"
-          data-testid="scoped-error-stage"
+          className={cn(
+            "fixed right-4 bottom-4 w-full max-w-sm",
+            this.props.className,
+          )}
+          data-region={this.props.region}
+          data-testid="scoped-error-overlay"
+          style={{ zIndex: "var(--z-modal)" }}
         >
-          <CrashRecoveryCard
-            channelId={this.props.channelId}
-            componentStack={this.state.componentStack}
-            error={this.state.error}
-            onGoHome={this.props.onGoHome ? this.handleGoHome : undefined}
-            onRetry={this.handleRetry}
-            routePath={this.props.routePath}
-            scope={this.props.scope}
-            skipRecord
+          <ErrorCard
+            action={actions}
+            className="shadow-lg backdrop-blur-xl"
+            description={description}
+            detail={detail}
+            title={title}
           />
         </div>
       );
     }
-    return this.props.children;
+
+    return (
+      <div
+        className={cn(
+          "flex min-h-0 flex-1 items-center justify-center overflow-y-auto p-4 sm:p-6",
+          this.props.className,
+        )}
+        data-region={this.props.region}
+        data-testid="scoped-error-stage"
+      >
+        <CrashRecoveryCard
+          channelId={this.props.channelId}
+          componentStack={this.state.componentStack}
+          description={this.props.description}
+          error={this.state.error}
+          onDismiss={this.props.onDismiss ? this.handleDismiss : undefined}
+          onGoHome={this.props.onGoHome ? this.handleGoHome : undefined}
+          onRetry={this.handleRetry}
+          routePath={this.props.routePath}
+          scope={resolvedScope}
+          skipRecord
+          title={this.props.title}
+        />
+      </div>
+    );
   }
 }

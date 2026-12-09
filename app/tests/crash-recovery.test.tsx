@@ -10,6 +10,14 @@ import {
 } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  Outlet,
+  RouterProvider,
+} from "@tanstack/react-router";
+import {
   act,
   cleanup,
   fireEvent,
@@ -197,7 +205,10 @@ describe("CrashRecoveryCard interactions & diagnostics recording", () => {
         />,
       );
 
-      // Runtime error never blames network connection.
+      // Runtime error never blames network connection and applies .sg-errcard warning surface.
+      expect(view.getByTestId("crash-recovery-card").className).toContain(
+        "sg-errcard",
+      );
       expect(view.getByText("当前对话暂时无法显示")).toBeTruthy();
       expect(view.container.textContent).not.toContain("网络连接");
 
@@ -429,6 +440,9 @@ describe("StartupFailure classification & stale-chunk reload guard", () => {
       <StartupFailure error={runtimeError} reset={() => {}} />,
     );
     expect(rootView.getByTestId("root-crash-overlay")).toBeTruthy();
+    expect(rootView.getByTestId("root-crash-overlay").style.zIndex).toBe(
+      "var(--z-modal)",
+    );
     expect(rootView.getByText("应用遇到了意外错误")).toBeTruthy();
     expect(rootView.container.textContent).not.toContain("网络连接");
   });
@@ -464,5 +478,127 @@ describe("StartupFailure classification & stale-chunk reload guard", () => {
         value: originalLocation,
       });
     }
+  });
+});
+
+describe("ScopedErrorBoundary variants & Router navigation", () => {
+  test("navigates via Router <Link to='/'> inside RouterProvider without full page reload", async () => {
+    const onGoHome = mock(() => {});
+    const rootRoute = createRootRoute({
+      component: () => <Outlet />,
+    });
+    const homeRoute = createRoute({
+      getParentRoute: () => rootRoute,
+      path: "/",
+      component: () => <div data-testid="router-home-page">Home Chat</div>,
+    });
+    const crashedRoute = createRoute({
+      getParentRoute: () => rootRoute,
+      path: "/settings",
+      component: () => (
+        <CrashRecoveryCard
+          error={new Error("route boom")}
+          onGoHome={onGoHome}
+          routePath="/settings"
+          scope="route"
+        />
+      ),
+    });
+    const router = createRouter({
+      routeTree: rootRoute.addChildren([homeRoute, crashedRoute]),
+      history: createMemoryHistory({ initialEntries: ["/settings"] }),
+    });
+
+    const view = render(<RouterProvider router={router} />);
+    await act(async () => {
+      await router.load();
+    });
+
+    const homeLink = view.getByTestId("crash-home-link");
+    expect(homeLink.getAttribute("href")).toBe("/");
+    fireEvent.click(homeLink);
+
+    await waitFor(() => {
+      expect(view.getByTestId("router-home-page")).toBeTruthy();
+    });
+    expect(onGoHome).toHaveBeenCalledTimes(1);
+    expect(router.state.location.pathname).toBe("/");
+  });
+
+  test("renders sidebar variant with compact .sg-errcard and recovers on retry", () => {
+    let shouldThrow = true;
+    function SidebarChild() {
+      if (shouldThrow) {
+        throw new Error("sidebar broken Bearer secret123");
+      }
+      return <div data-testid="sidebar-healthy">Sidebar OK</div>;
+    }
+
+    const view = render(
+      <ScopedErrorBoundary region="sidebar" variant="sidebar">
+        <SidebarChild />
+      </ScopedErrorBoundary>,
+    );
+
+    const container = view.getByTestId("scoped-error-sidebar");
+    expect(container.getAttribute("data-region")).toBe("sidebar");
+    expect(view.getByText("侧边栏暂时无法显示")).toBeTruthy();
+    const errCard = container.querySelector(".sg-errcard");
+    expect(errCard).toBeTruthy();
+    const recorded = clientDiagnostics.snapshot();
+    expect(recorded[0]?.event).toBe("crash.sidebar.runtime");
+    expect(recorded[0]?.message).not.toContain("secret123");
+
+    shouldThrow = false;
+    fireEvent.click(view.getByTestId("crash-retry-btn"));
+    expect(view.getByTestId("sidebar-healthy")).toBeTruthy();
+  });
+
+  test("renders overlay variant with modal z-index token, onDismiss close, and resetKey recovery", () => {
+    let shouldThrow = true;
+    const onDismiss = mock(() => {});
+
+    function OverlayChild() {
+      if (shouldThrow) {
+        throw new Error("overlay crash");
+      }
+      return <div data-testid="overlay-healthy">Overlay OK</div>;
+    }
+
+    function Harness() {
+      const [resetKey, setResetKey] = useState("v1");
+      return (
+        <div>
+          <button
+            data-testid="bump-reset-key"
+            onClick={() => setResetKey("v2")}
+            type="button"
+          >
+            Reset
+          </button>
+          <ScopedErrorBoundary
+            onDismiss={onDismiss}
+            region="overlay"
+            resetKey={resetKey}
+            variant="overlay"
+          >
+            <OverlayChild />
+          </ScopedErrorBoundary>
+        </div>
+      );
+    }
+
+    const view = render(<Harness />);
+    const overlay = view.getByTestId("scoped-error-overlay");
+    expect(overlay.style.zIndex).toBe("var(--z-modal)");
+    expect(view.getByText("浮层组件暂时不可用")).toBeTruthy();
+
+    fireEvent.click(view.getByTestId("crash-dismiss-btn"));
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+    expect(view.queryByTestId("scoped-error-overlay")).toBeNull();
+
+    shouldThrow = false;
+    fireEvent.click(view.getByTestId("bump-reset-key"));
+    expect(view.getByTestId("overlay-healthy")).toBeTruthy();
   });
 });

@@ -87,8 +87,9 @@ export function AppSkeleton({
       </div>
       {failed ? (
         <div
-          className="fixed inset-0 z-10 flex items-center justify-center overflow-y-auto p-4 sm:p-6"
+          className="fixed inset-0 flex items-center justify-center overflow-y-auto p-4 sm:p-6"
           data-testid="root-crash-overlay"
+          style={{ zIndex: "var(--z-modal)" }}
         >
           <CrashRecoveryCard
             componentStack={componentStack}
