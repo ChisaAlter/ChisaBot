@@ -84,29 +84,35 @@ function steerNoticeText(result: LiveSteerResult): string {
   }
 }
 
-function SideCopyAction({ text }: { text: string }) {
+function SideCopyActions({ text }: { text: string }) {
   const copy = useAsyncAction(() => writeClipboard(text), {
     errorToast: "复制失败，请手动选择文本复制。",
   });
   const isCopied = copy.state === "success";
+  const keepVisible = isCopied || copy.state === "pending";
   return (
-    <button
-      aria-label={isCopied ? "已复制" : "复制回复"}
-      className={cn("chat-msg-action", isCopied && "is-copied")}
-      data-btn-state={copy.state}
-      disabled={copy.state === "pending"}
-      onClick={() => void copy.run()}
-      type="button"
+    <div
+      className="chat-msg-actions"
+      data-pinned={keepVisible ? "true" : undefined}
     >
-      <span aria-hidden="true" className="icon-slot-14">
-        {isCopied ? (
-          <IconCheck className="size-3.5" />
-        ) : (
-          <IconCopy className="size-3.5" />
-        )}
-      </span>
-      <span>{isCopied ? "已复制" : "复制"}</span>
-    </button>
+      <button
+        aria-label={isCopied ? "已复制" : "复制回复"}
+        className={cn("chat-msg-action", isCopied && "is-copied")}
+        data-btn-state={copy.state}
+        disabled={copy.state === "pending"}
+        onClick={() => void copy.run()}
+        type="button"
+      >
+        <span aria-hidden="true" className="icon-slot-14">
+          {isCopied ? (
+            <IconCheck className="size-3.5" />
+          ) : (
+            <IconCopy className="size-3.5" />
+          )}
+        </span>
+        <span>{isCopied ? "已复制" : "复制"}</span>
+      </button>
+    </div>
   );
 }
 
@@ -513,13 +519,8 @@ export function SideChatDrawer({
             </div>
           ) : (
             <div className="flex flex-col gap-3">
-              {activeThread.messages.map((message, index) => {
+              {activeThread.messages.map((message) => {
                 const isUser = message.role === "user";
-                const isLatestAssistant =
-                  !isUser &&
-                  activeThread.messages
-                    .slice(index + 1)
-                    .every((item) => item.role === "user");
                 return (
                   <Message align={isUser ? "end" : "start"} key={message.id}>
                     <MessageContent className="gap-1">
@@ -544,20 +545,8 @@ export function SideChatDrawer({
                           <div
                             className="chat-msg-footer -ml-1.5 flex min-h-[26px] items-center"
                             data-align="start"
-                            data-pinned={isLatestAssistant ? "true" : undefined}
                           >
-                            <div
-                              className={cn(
-                                "chat-msg-actions",
-                                !isLatestAssistant &&
-                                  "group-hover/message:pointer-events-auto group-hover/message:opacity-100 group-focus-within/message:pointer-events-auto group-focus-within/message:opacity-100",
-                              )}
-                              data-pinned={
-                                isLatestAssistant ? "true" : undefined
-                              }
-                            >
-                              <SideCopyAction text={message.content} />
-                            </div>
+                            <SideCopyActions text={message.content} />
                           </div>
                         </>
                       )}

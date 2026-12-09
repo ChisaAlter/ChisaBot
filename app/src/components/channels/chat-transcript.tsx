@@ -1918,7 +1918,7 @@ export const MessageTimestamp = memo(function MessageTimestamp({
 
 type TranscriptMessageProps = {
   animate?: boolean | undefined;
-  /** 这是最后一轮的回答：下面带「重新生成」与低噪常显操作行（DESIGN.md §67）。 */
+  /** 这是最后一轮的回答：下面带「重新生成」操作项（DESIGN.md §67）。 */
   canRegenerate?: boolean;
   commandNames?: string;
   createdAt?: string | undefined;
@@ -2193,6 +2193,7 @@ export const TranscriptMessage = memo(function TranscriptMessage({
   turnWork,
 }: TranscriptMessageProps) {
   const [editing, setEditing] = useState(false);
+  const [withdrawPending, setWithdrawPending] = useState(false);
   const isUser = role === "user";
   // Visible assistant text always uses the same bubbles, including a live or interrupted
   // intermediate message. compactTurns owns whether narration is folded into the work row.
@@ -2352,7 +2353,11 @@ export const TranscriptMessage = memo(function TranscriptMessage({
               return (
                 <div className="chat-msg-footer" data-align="end">
                   {showUserActions && messageId ? (
-                    <div className="chat-msg-actions" data-align="end">
+                    <div
+                      className="chat-msg-actions"
+                      data-align="end"
+                      data-pinned={withdrawPending ? "true" : undefined}
+                    >
                       {/* biome-ignore lint/a11y/useValidAriaRole: role 是组件自己的 prop（消息作者），不是 ARIA role */}
                       <QuoteReplyAction
                         messageId={messageId}
@@ -2360,7 +2365,10 @@ export const TranscriptMessage = memo(function TranscriptMessage({
                         text={said}
                       />
                       <EditAction onEdit={() => setEditing(true)} />
-                      <WithdrawAction messageId={messageId} />
+                      <WithdrawAction
+                        messageId={messageId}
+                        onPendingChange={setWithdrawPending}
+                      />
                     </div>
                   ) : null}
                   {hasTimestamp ? (
@@ -2379,7 +2387,6 @@ export const TranscriptMessage = memo(function TranscriptMessage({
                 canRegenerate={canRegenerate}
                 copyText={copyText ?? text}
                 createdAt={createdAt}
-                isLatestCompleted={canRegenerate}
                 messageId={messageId}
                 showBotActions={showBotActions}
                 showBotTimestamp={showBotTimestamp}
@@ -2423,11 +2430,12 @@ function CopyMessage({
     },
   );
   const isPending = copy.state === "pending" && !copied;
+  const keepVisible = Boolean(pinned || copied || isPending);
   const label = copied ? "已复制" : "复制";
   return (
     <div
       className="chat-msg-actions"
-      data-pinned={pinned ? "true" : undefined}
+      data-pinned={keepVisible ? "true" : undefined}
     >
       <button
         aria-label={copied ? "已复制" : "复制回答"}
@@ -2465,13 +2473,12 @@ function CopyMessage({
  * 助手消息末段页脚（visual_spec.md §六）：
  * - 彻底废除页脚重复截断抽屉 `.chat-turn-process-panel`；
  * - 「过程 / 思考」按钮经 `useTimelineOpen(turnWork.key)` 双向受控展开/折叠同一 `TurnTimeline`；
- * - 最新已完成 AI 回复、过程展开态、朗读活跃态打标 `data-pinned="true"` 低噪常显。
+ * - 所有消息操作栏默认隐藏、悬停/聚焦显示；仅过程展开态、朗读活跃态、复制反馈态或重新生成进行中时打标 `data-pinned="true"` 保持不闪烁。
  */
 function BotMessageFooter({
   canRegenerate,
   copyText,
   createdAt,
-  isLatestCompleted,
   messageId,
   showBotActions,
   showBotTimestamp,
@@ -2480,7 +2487,6 @@ function BotMessageFooter({
   canRegenerate: boolean;
   copyText: string;
   createdAt?: string | undefined;
-  isLatestCompleted: boolean;
   messageId?: string | undefined;
   showBotActions: boolean;
   showBotTimestamp: boolean;
@@ -2488,6 +2494,7 @@ function BotMessageFooter({
 }) {
   const [processOpen, setProcessOpen] = useTimelineOpen(turnWork?.key ?? "");
   const [speechActive, setSpeechActive] = useState(false);
+  const [regeneratePending, setRegeneratePending] = useState(false);
   const reasoning = turnWork?.reasoning?.trim() ?? "";
   const hasTools = Boolean(
     turnWork?.calls.some((call) => isWorkCall(call.name)),
@@ -2496,7 +2503,7 @@ function BotMessageFooter({
     showBotActions && turnWork && (reasoning.length > 0 || hasTools),
   );
   const pinned = Boolean(
-    isLatestCompleted || (hasTurnWork && processOpen) || speechActive,
+    (hasTurnWork && processOpen) || speechActive || regeneratePending,
   );
   const toggleButton = hasTurnWork ? (
     <button
@@ -2525,7 +2532,9 @@ function BotMessageFooter({
             canRegenerate || toggleButton ? (
               <>
                 {toggleButton}
-                {canRegenerate ? <RegenerateAction /> : null}
+                {canRegenerate ? (
+                  <RegenerateAction onPendingChange={setRegeneratePending} />
+                ) : null}
               </>
             ) : null
           }
@@ -2601,6 +2610,7 @@ export const TranscriptAttachments = memo(function TranscriptAttachments({
   triage,
 }: AttachmentRowProps) {
   const [editing, setEditing] = useState(false);
+  const [withdrawPending, setWithdrawPending] = useState(false);
   const hasTimestamp = Boolean(createdAt && formatAbsoluteTime(createdAt));
   if (standalone && editing && messageId) {
     return (
@@ -2633,9 +2643,16 @@ export const TranscriptAttachments = memo(function TranscriptAttachments({
               {!delivery || hasTimestamp ? (
                 <div className="chat-msg-footer" data-align="end">
                   {messageId && !delivery ? (
-                    <div className="chat-msg-actions" data-align="end">
+                    <div
+                      className="chat-msg-actions"
+                      data-align="end"
+                      data-pinned={withdrawPending ? "true" : undefined}
+                    >
                       <EditAction onEdit={() => setEditing(true)} />
-                      <WithdrawAction messageId={messageId} />
+                      <WithdrawAction
+                        messageId={messageId}
+                        onPendingChange={setWithdrawPending}
+                      />
                     </div>
                   ) : null}
                   {hasTimestamp ? (

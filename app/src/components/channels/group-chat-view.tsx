@@ -332,37 +332,51 @@ function createGroupMarkdownComponents(
   };
 }
 
-function GroupCopyAction({
+function GroupMessageActions({
+  align,
   text,
   label = "复制",
   ariaLabel,
+  extra,
 }: {
-  text: string;
+  align?: "end" | "start";
+  text?: string;
   label?: string;
   ariaLabel?: string;
+  extra?: ReactNode;
 }) {
-  const copy = useAsyncAction(() => writeClipboard(text), {
+  const copy = useAsyncAction(() => writeClipboard(text ?? ""), {
     errorToast: "复制失败，请手动选择文本复制。",
   });
   const isCopied = copy.state === "success";
+  const keepVisible = isCopied || copy.state === "pending";
   return (
-    <button
-      aria-label={isCopied ? "已复制" : (ariaLabel ?? label)}
-      className={cn("chat-msg-action", isCopied && "is-copied")}
-      data-btn-state={copy.state}
-      disabled={copy.state === "pending"}
-      onClick={() => void copy.run()}
-      type="button"
+    <div
+      className="chat-msg-actions"
+      data-align={align}
+      data-pinned={keepVisible ? "true" : undefined}
     >
-      <span aria-hidden="true" className="icon-slot-14">
-        {isCopied ? (
-          <IconCheck className="size-3.5" />
-        ) : (
-          <IconCopy className="size-3.5" />
-        )}
-      </span>
-      <span>{isCopied ? "已复制" : label}</span>
-    </button>
+      {text ? (
+        <button
+          aria-label={isCopied ? "已复制" : (ariaLabel ?? label)}
+          className={cn("chat-msg-action", isCopied && "is-copied")}
+          data-btn-state={copy.state}
+          disabled={copy.state === "pending"}
+          onClick={() => void copy.run()}
+          type="button"
+        >
+          <span aria-hidden="true" className="icon-slot-14">
+            {isCopied ? (
+              <IconCheck className="size-3.5" />
+            ) : (
+              <IconCopy className="size-3.5" />
+            )}
+          </span>
+          <span>{isCopied ? "已复制" : label}</span>
+        </button>
+      ) : null}
+      {extra}
+    </div>
   );
 }
 
@@ -412,9 +426,11 @@ export const GroupMessageRow = memo(function GroupMessageRow({
             className="chat-msg-footer flex min-h-[26px] items-center justify-end gap-2"
             data-align="end"
           >
-            <div className="chat-msg-actions" data-align="end">
-              <GroupCopyAction ariaLabel="复制消息" text={message.text} />
-            </div>
+            <GroupMessageActions
+              align="end"
+              ariaLabel="复制消息"
+              text={message.text}
+            />
             <span className="chat-msg-time">{timestamp}</span>
           </div>
         </MessageContent>
@@ -516,33 +532,27 @@ export const GroupMessageRow = memo(function GroupMessageRow({
           <footer
             className="chat-msg-footer -ml-1.5 flex min-h-[26px] items-center gap-2 pt-0.5"
             data-align="start"
-            data-pinned={isGoalDeliverable ? "true" : undefined}
           >
-            <div
-              className="chat-msg-actions"
-              data-pinned={isGoalDeliverable ? "true" : undefined}
-            >
-              {message.text ? (
-                <GroupCopyAction
-                  ariaLabel={isGoalDeliverable ? "复制结论" : "复制回答"}
-                  label={isGoalDeliverable ? "复制结论" : "复制"}
-                  text={message.text}
-                />
-              ) : null}
-              {onMentionBot ? (
-                <button
-                  aria-label={`点名 ${botName}`}
-                  className="chat-msg-action"
-                  onClick={() => onMentionBot(botName)}
-                  type="button"
-                >
-                  <span aria-hidden="true" className="icon-slot-14">
-                    <IconAt className="size-3.5" />
-                  </span>
-                  <span>{"点名"}</span>
-                </button>
-              ) : null}
-            </div>
+            <GroupMessageActions
+              ariaLabel={isGoalDeliverable ? "复制结论" : "复制回答"}
+              extra={
+                onMentionBot ? (
+                  <button
+                    aria-label={`点名 ${botName}`}
+                    className="chat-msg-action"
+                    onClick={() => onMentionBot(botName)}
+                    type="button"
+                  >
+                    <span aria-hidden="true" className="icon-slot-14">
+                      <IconAt className="size-3.5" />
+                    </span>
+                    <span>{"点名"}</span>
+                  </button>
+                ) : null
+              }
+              label={isGoalDeliverable ? "复制结论" : "复制"}
+              text={message.text || undefined}
+            />
             <span className="chat-msg-time ml-auto">{timestamp}</span>
           </footer>
         </article>

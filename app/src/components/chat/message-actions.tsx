@@ -48,11 +48,13 @@ function PillAction({
   run,
   testId,
   held = false,
+  onPendingChange,
 }: {
   /** 现在不能做（在回答）：按钮留着位置但看不见、点不到——拿掉它，每条消息矮 30px，发送那一刻整页跳（§68.4）。 */
   held?: boolean;
   icon: ReactNode;
   label: string;
+  onPendingChange?: ((pending: boolean) => void) | undefined;
   pending: string;
   run: () => Promise<unknown> | undefined;
   testId: string;
@@ -65,6 +67,19 @@ function PillAction({
   );
   const state = action.state;
   const isPending = state === "pending";
+  const pendingChangeRef = useRef(onPendingChange);
+  pendingChangeRef.current = onPendingChange;
+  useExternalConnection(
+    onPendingChange
+      ? `${testId}:${isPending ? 1 : 0}:${objectConnectionKey(onPendingChange)}`
+      : false,
+    () => {
+      pendingChangeRef.current?.(isPending);
+      return () => {
+        pendingChangeRef.current?.(false);
+      };
+    },
+  );
   return (
     <button
       aria-label={isPending ? pending : label}
@@ -91,7 +106,11 @@ function PillAction({
 }
 
 /** 最后一条回答下面的「重新生成」。没有 context（别的页面）时不画；现在不能做时占位不显示。 */
-export function RegenerateAction() {
+export function RegenerateAction({
+  onPendingChange,
+}: {
+  onPendingChange?: ((pending: boolean) => void) | undefined;
+} = {}) {
   const actions = useMessageActions();
   if (!actions) return null;
   return (
@@ -99,6 +118,7 @@ export function RegenerateAction() {
       held={!actions.canAct}
       icon={<IconRefresh className="size-3.5" />}
       label="重新生成"
+      onPendingChange={onPendingChange}
       pending="生成中…"
       run={() => actions.regenerate()}
       testId="msg-regenerate"
@@ -208,7 +228,13 @@ export function EditAction({ onEdit }: { onEdit: () => void }) {
 }
 
 /** 用户消息下面的「撤回」：从这条消息起撤掉，不立即重发。 */
-export function WithdrawAction({ messageId }: { messageId: string }) {
+export function WithdrawAction({
+  messageId,
+  onPendingChange,
+}: {
+  messageId: string;
+  onPendingChange?: ((pending: boolean) => void) | undefined;
+}) {
   const actions = useMessageActions();
   if (!actions?.withdraw) return null;
   const withdraw = actions.withdraw;
@@ -217,6 +243,7 @@ export function WithdrawAction({ messageId }: { messageId: string }) {
       held={!actions.canAct}
       icon={<IconArrowBackUp className="size-3.5" />}
       label="撤回"
+      onPendingChange={onPendingChange}
       pending="撤回中…"
       run={() => withdraw(messageId)}
       testId="msg-withdraw"
