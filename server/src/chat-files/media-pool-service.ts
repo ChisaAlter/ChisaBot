@@ -28,6 +28,7 @@ import {
   BlockedUrlError,
   guardedFetch,
 } from "../../../shared/net/guarded-fetch";
+import { checkPublicUrl } from "../../../shared/net/ssrf";
 import { canManageAgent } from "../agents/profile-policy";
 import type { AgentActor, AgentProfile } from "../agents/profile-types";
 import type { AuditInitiator } from "../audit";
@@ -40,7 +41,7 @@ import {
 import { validateAvatarImage } from "../bot-avatars/validate-image";
 import { decryptSecret, encryptSecret } from "../credentials";
 import type { Database } from "../db/client";
-import { trustedEndpointFetch } from "../net/trusted-endpoint-fetch";
+import { modelProviderFetch } from "../net/model-provider-fetch";
 import { type GrantedTool, REFUSAL_MARKER } from "../plugins/tools";
 import { markUntrusted } from "../untrusted-content";
 import { minimaxEndpoint, openaiBase, sizeForAspect } from "./image-provider";
@@ -238,6 +239,10 @@ export function parseMediaEndpointUrl(raw: string): string {
       "接口地址必须是 HTTP(S) URL，且不能包含用户名密码、查询参数或片段。",
     );
   }
+  const verdict = checkPublicUrl(url.href, { allowPrivate: true });
+  if (!verdict.ok) {
+    throw new MediaPoolError(`接口地址不能使用：${verdict.reason}`, 400);
+  }
   return url.href.replace(/\/+$/, "");
 }
 
@@ -408,10 +413,7 @@ const poolEntryInputSchema = z
   .strict();
 
 function defaultTransport(url: string, init?: RequestInit): Promise<Response> {
-  return trustedEndpointFetch("model-provider", url, {
-    ...init,
-    redirect: init?.redirect ?? "error",
-  });
+  return modelProviderFetch(url, init);
 }
 
 async function defaultDownload(url: string, maxBytes: number): Promise<Buffer> {
@@ -589,7 +591,7 @@ async function readJsonResponse(
     return JSON.parse(raw) as Record<string, unknown>;
   } catch {
     throw new MediaPoolError(
-      `${label}返回了非 JSON 响应（HTTP ${response.status}）：${shortText(raw, 140)}`,
+      `${label}返回了非 JSON 响应（HTTP ${response.status}）。`,
       502,
     );
   }
@@ -2410,6 +2412,9 @@ export function createMediaPoolService(
       if (error instanceof MediaPoolError) {
         return c.json({ error: error.message }, error.status);
       }
+      if (error instanceof BlockedUrlError) {
+        return c.json({ error: error.message }, 400);
+      }
       return c.json({ error: "多模态模型池服务暂时不可用，请稍后重试。" }, 503);
     });
 
@@ -2483,6 +2488,9 @@ export function createMediaPoolService(
       c.header("Cache-Control", "no-store");
       if (error instanceof MediaPoolError) {
         return c.json({ error: error.message }, error.status);
+      }
+      if (error instanceof BlockedUrlError) {
+        return c.json({ error: error.message }, 400);
       }
       return c.json({ error: "生成头像失败，请稍后重试。" }, 502);
     });

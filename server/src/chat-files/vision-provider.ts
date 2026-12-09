@@ -54,7 +54,7 @@ export async function askVisionModel(
   try {
     json = JSON.parse(raw) as Record<string, unknown>;
   } catch {
-    throw new ImageProviderError(`识图接口返回的不是 JSON（HTTP ${response.status}）：${short(raw, 160)}`);
+    throw new ImageProviderError(`识图接口返回的不是 JSON（HTTP ${response.status}）。`);
   }
   if (!response.ok) {
     const error = json.error as { message?: unknown } | string | undefined;

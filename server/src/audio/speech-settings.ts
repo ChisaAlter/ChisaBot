@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { checkPublicUrl } from "../../../shared/net/ssrf";
 import {
   DEFAULT_SPEECH_TTS_SPEED,
   DEFAULT_SPEECH_TTS_VOICE,
@@ -146,6 +147,12 @@ export function parseSpeechEndpointUrl(raw: string, label: string): string {
   ) {
     throw new SpeechSettingsValidationError(
       `${label}必须是 HTTP(S) URL，且不能包含用户名密码、查询参数或片段。`,
+    );
+  }
+  const verdict = checkPublicUrl(url.href, { allowPrivate: true });
+  if (!verdict.ok) {
+    throw new SpeechSettingsValidationError(
+      `${label}不能使用该地址：${verdict.reason}`,
     );
   }
   return url.href.replace(/\/+$/, "");
