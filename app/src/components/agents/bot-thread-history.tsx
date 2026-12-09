@@ -1,9 +1,12 @@
-import { IconMessages } from "@tabler/icons-react";
+import { IconMessages, IconUpload } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
+import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
@@ -49,6 +52,7 @@ export function BotThreadHistoryDialog({
   onOpenChange: (open: boolean) => void;
   onPick: (threadId: string) => void;
 }) {
+  const navigate = useNavigate();
   const list = useQuery({
     ...botThreadHistoryQueryOptions(agentId),
     enabled: open,
@@ -58,6 +62,13 @@ export function BotThreadHistoryDialog({
   const pick = (threadId: string) => {
     onOpenChange(false);
     if (threadId !== currentThreadId) onPick(threadId);
+  };
+  const openImport = () => {
+    onOpenChange(false);
+    void navigate({
+      to: "/settings/import-history",
+      search: { botId: agentId },
+    });
   };
 
   return (
@@ -117,6 +128,18 @@ export function BotThreadHistoryDialog({
             })
           )}
         </div>
+        <DialogFooter className="border-border/60 border-t pt-3">
+          <Button
+            className="w-full sm:w-auto"
+            onClick={openImport}
+            size="sm"
+            type="button"
+            variant="outline"
+          >
+            <IconUpload className="mr-1.5 size-4" />
+            {"导入历史记录"}
+          </Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );

@@ -103,6 +103,9 @@ import {
   toDshToolDefinitions,
   toDshUserContent,
 } from "./dsh-session-executor";
+import {
+  collectImportedHistoryMessages,
+} from "../imported-history";
 import { guaranteeFinalAnswer } from "./final-answer-guard";
 import type { ModelObservationService } from "./model-observation";
 import { PLAN_RUN_COMPLETED, type PlanModelConfig } from "./plan-model";
@@ -1090,7 +1093,10 @@ export class DshRuntimeAgent
           ]
             .filter(Boolean)
             .join("\n\n"),
-          initialContext: migrationContext(previous, migrationBudget),
+          initialContext: migrationContext(previous, migrationBudget, {
+            state: input.state,
+            threadId: input.threadId,
+          }),
           toolCapability: capability.capability,
           steering: Boolean(steering),
           model: {
@@ -1295,8 +1301,13 @@ export class DshRuntimeAgent
         const pendingInputs = inputs.filter(
           (message) => !admittedUserIds.has(message.id),
         );
+        const importedInputs = collectImportedHistoryMessages(
+          preparedInput.messages,
+          { state: input.state, threadId: input.threadId },
+        );
         const content = toDshUserContent(
           pendingInputs.length ? pendingInputs : [latest],
+          { importedMessages: importedInputs },
         );
         if (resolved.length)
           content.splice(0, content.length, {

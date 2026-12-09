@@ -14,6 +14,8 @@ import type { ChisaBotRole } from "../auth/roles";
 import { createPublicShareRoutes } from "../channels/export-service";
 import type { ChannelStore } from "../channels/routes";
 import type { DeploymentConfig } from "../config";
+import { createChatHistoryImportRoutes } from "../conversations/history-import-routes";
+import { createChatHistoryImportService } from "../conversations/history-import-service";
 import { createSideThreadRoutes } from "../conversations/side-threads";
 import type { createDshToolGateway } from "../conversations/tool-gateway";
 import type { Database } from "../db/client";
@@ -401,6 +403,16 @@ export function buildExtraRoutesFactory(deps: {
       }),
     ],
     ["/api/sharing", createSharingRoutes(socialVoice.sharingService, requireUser)],
+    [
+      "/api/conversations/import",
+      createChatHistoryImportRoutes({
+        service: createChatHistoryImportService({
+          database,
+          agentProfileStore,
+        }),
+        requireUser,
+      }),
+    ],
     [
       "/api/apps",
       createAppBuilderRoutes({

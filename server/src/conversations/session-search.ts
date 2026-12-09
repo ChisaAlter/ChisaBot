@@ -2,7 +2,13 @@ import { z } from "zod";
 import { isRecordObject as isRecord } from "../../../shared/record-guards";
 import { clipTitle } from "../bot-threads";
 import type { Database } from "../db/client";
+import {
+  IMPORTED_HISTORY_UNTRUSTED_SOURCE,
+  isImportedThreadId,
+  isImportedThreadState,
+} from "../imported-history";
 import { type GrantedTool, REFUSAL_MARKER } from "../plugins/tools";
+import { markUntrusted, withUntrustedNotice } from "../untrusted-content";
 
 /**
  * 跨会话历史检索工具（`session_search`）。
@@ -42,6 +48,8 @@ export type SessionThreadRow = {
   name: string | null;
   messages: unknown;
   thread_kind?: string | null;
+  state?: unknown;
+  is_imported?: boolean | null;
   updated_at: Date | string;
 };
 
@@ -50,6 +58,8 @@ export type SessionSearchHit = {
   title: string;
   updatedAt: string;
   matchedExcerpt: string;
+  isImported?: boolean;
+  untrusted?: string;
 };
 
 type MessageSegment = {
@@ -387,18 +397,34 @@ function scoreSessionRow(
   const updatedMs = Number.isFinite(updatedDate.getTime())
     ? updatedDate.getTime()
     : 0;
+  const isImported =
+    row.is_imported === true ||
+    isImportedThreadState(row.state) ||
+    isImportedThreadId(row.id);
+  const baseHit: SessionSearchHit = {
+    threadId: row.id,
+    title: isImported
+      ? markUntrusted(title, IMPORTED_HISTORY_UNTRUSTED_SOURCE)
+      : title,
+    updatedAt: Number.isFinite(updatedDate.getTime())
+      ? updatedDate.toISOString()
+      : new Date(0).toISOString(),
+    matchedExcerpt: isImported
+      ? markUntrusted(matchedExcerpt, IMPORTED_HISTORY_UNTRUSTED_SOURCE)
+      : matchedExcerpt,
+  };
+  const hit: SessionSearchHit = isImported
+    ? withUntrustedNotice(
+        { ...baseHit, isImported: true },
+        IMPORTED_HISTORY_UNTRUSTED_SOURCE,
+        ["title", "matchedExcerpt"],
+      )
+    : baseHit;
 
   return {
     score: combinedScore,
     updatedMs,
-    hit: {
-      threadId: row.id,
-      title,
-      updatedAt: Number.isFinite(updatedDate.getTime())
-        ? updatedDate.toISOString()
-        : new Date(0).toISOString(),
-      matchedExcerpt,
-    },
+    hit,
   };
 }
 
@@ -538,7 +564,8 @@ export function createSessionSearchTools({
         try {
           rows = cleanCurrent
             ? await sql.unsafe<SessionThreadRow[]>(
-                `SELECT id, owner_user_id, name, messages, thread_kind, updated_at
+                `SELECT id, owner_user_id, name, messages, thread_kind, updated_at,
+                        (state->'chisabotImport' IS NOT NULL) AS is_imported
                  FROM chisabot_local_threads
                  WHERE owner_user_id = $1
                    AND COALESCE(thread_kind, 'primary') = 'primary'
@@ -549,7 +576,8 @@ export function createSessionSearchTools({
                 [cleanOwner, cleanCurrent],
               )
             : await sql.unsafe<SessionThreadRow[]>(
-                `SELECT id, owner_user_id, name, messages, thread_kind, updated_at
+                `SELECT id, owner_user_id, name, messages, thread_kind, updated_at,
+                        (state->'chisabotImport' IS NOT NULL) AS is_imported
                  FROM chisabot_local_threads
                  WHERE owner_user_id = $1
                    AND COALESCE(thread_kind, 'primary') = 'primary'
