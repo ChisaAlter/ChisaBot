@@ -499,7 +499,7 @@ const variants = {
   exit: (direction: number) => ({ x: `${-110 * direction}%`, opacity: 0 }),
 };
 
-export function OnboardingPage() {
+function OnboardingPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const complete = useMutation(completeOnboardingMutationOptions(queryClient));

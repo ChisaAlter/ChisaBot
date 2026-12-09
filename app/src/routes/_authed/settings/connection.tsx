@@ -162,7 +162,7 @@ function progressEventKey(ev: LocalMigrationProgressEvent): string {
   return `${ev.phase}:${ev.itemId ?? ev.label}`;
 }
 
-export function ConnectionSettingsPage() {
+function ConnectionSettingsPage() {
   const bridge = pcBridge();
   const [pcLocal] = usePcLocal();
   const queryClient = useQueryClient();

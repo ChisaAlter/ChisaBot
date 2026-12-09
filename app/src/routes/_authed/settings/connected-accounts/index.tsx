@@ -22,7 +22,7 @@ import { GithubConnectionSection } from "@/components/settings/github-connection
 import { PersonalSourcesSection } from "@/components/settings/personal-sources";
 import { SavedLoginsSection } from "@/components/settings/saved-logins";
 import { SettingsTabs, StatusPill } from "@/components/settings/settings-primitives";
-import { VaultSection } from "@/routes/_authed/settings/vault";
+import { VaultSection } from "@/components/settings/vault-section";
 import { PluginLogo } from "@/components/plugins/plugin-logo";
 import { currentUserQueryOptions } from "@/lib/auth/queries";
 import { pluginSummary, pluginTitle } from "@/lib/plugins/catalogue-zh";
