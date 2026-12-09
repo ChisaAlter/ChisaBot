@@ -20,7 +20,15 @@
  * @param {boolean} [deps.force]
  * @returns {Promise<{status: "no-server"|"already"|"login"|"offline"|"enrolled"|"failed", message: string, device?: object}>}
  */
-async function ensureEnrolled({ config, sessionStatus, cookieHeader, enroll, checkToken, info, force = false }) {
+async function ensureEnrolled({
+  config,
+  sessionStatus,
+  cookieHeader,
+  enroll,
+  checkToken,
+  info,
+  force = false,
+}) {
   const { serverUrl } = config.get();
   if (!serverUrl) return { status: "no-server", message: "还没有登录服务器。" };
   const token = config.getToken();
@@ -28,19 +36,43 @@ async function ensureEnrolled({ config, sessionStatus, cookieHeader, enroll, che
     if (!force) return { status: "already", message: "已登记。" };
     // 用户点了「重新登记」：令牌其实还有效（只是暂时连不上）就别重复登记出第二台设备。
     if (checkToken) {
-      const check = await checkToken({ serverUrl, token }).catch(() => ({ ok: false }));
-      if (check.ok) return { status: "already", message: "设备令牌仍然有效，正在重新连接。" };
-      if (!check.revoked && !check.invalid) return { status: "offline", message: "暂时连不上服务器，稍后会自动重试。" };
+      const check = await checkToken({ serverUrl, token }).catch(() => ({
+        ok: false,
+      }));
+      if (check.ok)
+        return {
+          status: "already",
+          message: "设备令牌仍然有效，正在重新连接。",
+        };
+      if (!check.revoked && !check.invalid)
+        return {
+          status: "offline",
+          message: "暂时连不上服务器，稍后会自动重试。",
+        };
     }
   }
   const session = await sessionStatus().catch(() => "offline");
-  if (session === "login") return { status: "login", message: "登录已过期，请重新登录 ChisaBot。" };
-  if (session === "offline") return { status: "offline", message: "暂时连不上服务器，稍后会自动重试。" };
+  if (session === "login")
+    return { status: "login", message: "登录已过期，请重新登录 ChisaBot。" };
+  if (session === "offline")
+    return { status: "offline", message: "暂时连不上服务器，稍后会自动重试。" };
   try {
-    const result = await enroll({ serverUrl, cookieHeader: await cookieHeader(), info });
+    const result = await enroll({
+      serverUrl,
+      cookieHeader: await cookieHeader(),
+      info,
+    });
     config.setToken(result.token);
-    config.set({ deviceId: result.device.id, deviceName: result.device.name, localPaused: false });
-    return { status: "enrolled", message: `已登记为设备「${result.device.name}」。`, device: result.device };
+    config.set({
+      deviceId: result.device.id,
+      deviceName: result.device.name,
+      localPaused: false,
+    });
+    return {
+      status: "enrolled",
+      message: `已登记为设备「${result.device.name}」。`,
+      device: result.device,
+    };
   } catch (error) {
     const message = error?.message ? error.message : String(error);
     return { status: "failed", message: `这台电脑没能登记为设备：${message}` };

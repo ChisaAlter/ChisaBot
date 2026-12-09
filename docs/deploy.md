@@ -20,14 +20,14 @@
 
 `s6-overlay` 仅在 PID 1 负责降权拉起各服务，核心进程绝不以 root 运行：
 
-| s6 服务（`docker/s6/s6-rc.d/`） | 运行用户 / UID | 依赖与职责 |
-| --- | --- | --- |
-| `postgres-init`（oneshot） | root → `postgres` | 仅在 `EMBEDDED_POSTGRES=on` 时初始化集群、生成 `scram-sha-256` 随机密码并写入 s6 环境 |
-| `postgres` | `postgres` | 仅监听 `127.0.0.1:5432`，提供内嵌 PG + `pgvector` |
-| `migrate`（oneshot） | `apiuser`（1002） | 经 [deploy/migrate-wait.sh](../deploy/migrate-wait.sh) 等待 PG 就绪后调用 [docker/s6/scripts/migrate.sh](../docker/s6/scripts/migrate.sh) |
-| `computer-token`（oneshot） | root | 生成并分发 API 与云端浏览器间内部鉴权令牌 |
-| `computer` | `pwuser`（1001） | 启动 `agent-computer`（Playwright Chromium + Bot Shell），仅监听 `127.0.0.1:4100` |
-| `api` | `apiuser`（1002） | 依赖 `postgres`、`migrate`、`computer`，初始化 `/workspace/.chisabot-ops` 与 `CHISABOT_DSH_ROOT`，启动 `bun src/index.ts`（监听 `3001`） |
+| s6 服务（`docker/s6/s6-rc.d/`） | 运行用户 / UID    | 依赖与职责                                                                                                                                |
+| ------------------------------- | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `postgres-init`（oneshot）      | root → `postgres` | 仅在 `EMBEDDED_POSTGRES=on` 时初始化集群、生成 `scram-sha-256` 随机密码并写入 s6 环境                                                     |
+| `postgres`                      | `postgres`        | 仅监听 `127.0.0.1:5432`，提供内嵌 PG + `pgvector`                                                                                         |
+| `migrate`（oneshot）            | `apiuser`（1002） | 经 [deploy/migrate-wait.sh](../deploy/migrate-wait.sh) 等待 PG 就绪后调用 [docker/s6/scripts/migrate.sh](../docker/s6/scripts/migrate.sh) |
+| `computer-token`（oneshot）     | root              | 生成并分发 API 与云端浏览器间内部鉴权令牌                                                                                                 |
+| `computer`                      | `pwuser`（1001）  | 启动 `agent-computer`（Playwright Chromium + Bot Shell），仅监听 `127.0.0.1:4100`                                                         |
+| `api`                           | `apiuser`（1002） | 依赖 `postgres`、`migrate`、`computer`，初始化 `/workspace/.chisabot-ops` 与 `CHISABOT_DSH_ROOT`，启动 `bun src/index.ts`（监听 `3001`）  |
 
 容器仅对外暴露 `3001` 端口，健康检查探针为 `GET http://127.0.0.1:3001/health`。
 

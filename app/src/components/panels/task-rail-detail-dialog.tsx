@@ -522,7 +522,9 @@ function TaskDetailModalContent({
           </section>
         ) : null}
 
-        {task || actions.length > 0 || (target.section && target.orderItemId) ? (
+        {task ||
+        actions.length > 0 ||
+        (target.section && target.orderItemId) ? (
           <div className="task-rail-modal-toolbar">
             {actions.map(({ action, label, destructive }) => (
               <Button
@@ -705,206 +707,212 @@ function TaskDetailModalContent({
             <div className="ch-view-enter" key={`${target.taskId}:${tab}`}>
               {tab === "overview" ? (
                 <div className="task-rail-modal-sections">
-                {task.summary ? (
-                  <section className="task-rail-modal-card task-rail-modal-deliverable">
-                    <div className="task-rail-modal-card-head">
-                      <h4>{"交付结果"}</h4>
-                      <Button
-                        onClick={() => {
-                          void copyText(task.summary ?? "");
-                          toast.info("已复制交付结果");
-                        }}
-                        size="xs"
-                        variant="ghost"
-                      >
-                        <IconCopy aria-hidden className="size-3.5" />
-                        {"复制"}
-                      </Button>
-                    </div>
-                    <p className="task-rail-modal-prose">{task.summary}</p>
-                  </section>
-                ) : null}
+                  {task.summary ? (
+                    <section className="task-rail-modal-card task-rail-modal-deliverable">
+                      <div className="task-rail-modal-card-head">
+                        <h4>{"交付结果"}</h4>
+                        <Button
+                          onClick={() => {
+                            void copyText(task.summary ?? "");
+                            toast.info("已复制交付结果");
+                          }}
+                          size="xs"
+                          variant="ghost"
+                        >
+                          <IconCopy aria-hidden className="size-3.5" />
+                          {"复制"}
+                        </Button>
+                      </div>
+                      <p className="task-rail-modal-prose">{task.summary}</p>
+                    </section>
+                  ) : null}
 
-                {task.artifacts.length > 0 ? (
-                  <section className="task-rail-modal-card">
-                    <h4>{`交付附件 (${task.artifacts.length})`}</h4>
-                    <div className="task-rail-modal-artifacts">
-                      {task.artifacts.map((artifact, index) => (
-                        <ModalArtifact
-                          artifact={artifact}
-                          // biome-ignore lint/suspicious/noArrayIndexKey: 附件可以同名，序号是唯一区分
-                          key={`${artifact.name}-${index}`}
-                        />
-                      ))}
-                    </div>
-                  </section>
-                ) : null}
+                  {task.artifacts.length > 0 ? (
+                    <section className="task-rail-modal-card">
+                      <h4>{`交付附件 (${task.artifacts.length})`}</h4>
+                      <div className="task-rail-modal-artifacts">
+                        {task.artifacts.map((artifact, index) => (
+                          <ModalArtifact
+                            artifact={artifact}
+                            // biome-ignore lint/suspicious/noArrayIndexKey: 附件可以同名，序号是唯一区分
+                            key={`${artifact.name}-${index}`}
+                          />
+                        ))}
+                      </div>
+                    </section>
+                  ) : null}
 
-                {task.dependencies.length > 0 ? (
-                  <section className="task-rail-modal-card">
-                    <h4>{"前序依赖任务"}</h4>
-                    <ul className="task-rail-modal-rel-list">
-                      {task.dependencies.map((depId) => {
-                        const dep = allTasks.find((item) => item.id === depId);
-                        return (
-                          <li key={depId}>
+                  {task.dependencies.length > 0 ? (
+                    <section className="task-rail-modal-card">
+                      <h4>{"前序依赖任务"}</h4>
+                      <ul className="task-rail-modal-rel-list">
+                        {task.dependencies.map((depId) => {
+                          const dep = allTasks.find(
+                            (item) => item.id === depId,
+                          );
+                          return (
+                            <li key={depId}>
+                              <button
+                                className="task-rail-modal-rel-btn"
+                                onClick={() => onSelectTask(depId)}
+                                type="button"
+                              >
+                                <span className="task-rail-modal-rel-title">
+                                  {dep?.title ?? `任务 ${depId}`}
+                                </span>
+                                <span
+                                  className="task-rail-modal-rel-status"
+                                  data-tone={modalToneForTask(dep)}
+                                >
+                                  {dep
+                                    ? STATUS_LABELS[dep.status]
+                                    : "查看任务详情"}
+                                </span>
+                              </button>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </section>
+                  ) : null}
+
+                  {children.length > 0 ? (
+                    <section className="task-rail-modal-card">
+                      <h4>{`子任务与执行计划 (${children.length})`}</h4>
+                      <ol className="task-rail-modal-rel-list">
+                        {children.map((child, index) => (
+                          <li key={child.id}>
                             <button
                               className="task-rail-modal-rel-btn"
-                              onClick={() => onSelectTask(depId)}
+                              onClick={() => onSelectTask(child.id)}
                               type="button"
                             >
+                              <span className="task-rail-modal-step-num">
+                                {index + 1}
+                              </span>
                               <span className="task-rail-modal-rel-title">
-                                {dep?.title ?? `任务 ${depId}`}
+                                {child.title}
                               </span>
                               <span
                                 className="task-rail-modal-rel-status"
-                                data-tone={modalToneForTask(dep)}
+                                data-tone={modalToneForTask(child)}
                               >
-                                {dep
-                                  ? STATUS_LABELS[dep.status]
-                                  : "查看任务详情"}
+                                {STATUS_LABELS[child.status]}
                               </span>
                             </button>
                           </li>
-                        );
-                      })}
-                    </ul>
-                  </section>
-                ) : null}
-
-                {children.length > 0 ? (
-                  <section className="task-rail-modal-card">
-                    <h4>{`子任务与执行计划 (${children.length})`}</h4>
-                    <ol className="task-rail-modal-rel-list">
-                      {children.map((child, index) => (
-                        <li key={child.id}>
-                          <button
-                            className="task-rail-modal-rel-btn"
-                            onClick={() => onSelectTask(child.id)}
-                            type="button"
-                          >
-                            <span className="task-rail-modal-step-num">
-                              {index + 1}
-                            </span>
-                            <span className="task-rail-modal-rel-title">
-                              {child.title}
-                            </span>
-                            <span
-                              className="task-rail-modal-rel-status"
-                              data-tone={modalToneForTask(child)}
-                            >
-                              {STATUS_LABELS[child.status]}
-                            </span>
-                          </button>
-                        </li>
-                      ))}
-                    </ol>
-                  </section>
-                ) : null}
-
-                <section className="task-rail-modal-card">
-                  <div className="task-rail-modal-card-head">
-                    <h4>{"任务目标与要求"}</h4>
-                    {task.parentId ? (
-                      <Button
-                        onClick={() => {
-                          if (task.parentId) onSelectTask(task.parentId);
-                        }}
-                        size="xs"
-                        variant="ghost"
-                      >
-                        <IconArrowLeft aria-hidden className="size-3.5" />
-                        {"上级任务"}
-                      </Button>
-                    ) : null}
-                  </div>
-                  <p className="task-rail-modal-prose">
-                    {task.description || "未填写详细描述"}
-                  </p>
-                  {safeTaskUrl(task.sourceUrl) ? (
-                    <a
-                      className="task-rail-modal-ext-link"
-                      href={safeTaskUrl(task.sourceUrl)}
-                      rel="noreferrer"
-                      target="_blank"
-                    >
-                      {"打开原始来源"}
-                      <IconExternalLink aria-hidden className="size-3.5" />
-                    </a>
+                        ))}
+                      </ol>
+                    </section>
                   ) : null}
-                </section>
 
-                {task.completion ? (
                   <section className="task-rail-modal-card">
-                    <h4>{"完成标准"}</h4>
-                    <p className="task-rail-modal-prose">
-                      {task.completion.criteria}
-                    </p>
-                  </section>
-                ) : null}
-
-                <details className="task-rail-modal-details">
-                  <summary>
-                    {`执行配置与用量（L${task.level} · ${RISK_LABELS[task.risk]} · 优先级 ${task.priority}）`}
-                  </summary>
-                  {task.assessment ? (
-                    <p className="task-rail-modal-prose">{task.assessment}</p>
-                  ) : null}
-                  <dl className="task-rail-modal-dl">
-                    <dt>{"自主等级"}</dt>
-                    <dd>{`L${task.level} · ${TASK_LEVEL_LABELS[task.level]}`}</dd>
-                    <dt>{"操作范围"}</dt>
-                    <dd>{RISK_LABELS[task.risk]}</dd>
-                    <dt>{"开始时间"}</dt>
-                    <dd>{taskDate(task.startedAt)}</dd>
-                    <dt>{"结束时间"}</dt>
-                    <dd>
-                      {task.finishedAt ? taskDate(task.finishedAt) : "尚未结束"}
-                    </dd>
-                    <dt>{"尝试次数"}</dt>
-                    <dd>{`${task.attempts} / ${task.maxAttempts}`}</dd>
-                    <dt>{"单次时限"}</dt>
-                    <dd>{`${Math.round(task.timeoutSeconds / 60)} 分钟`}</dd>
-                    <dt>{"Token 用量"}</dt>
-                    <dd>
-                      {`输入 ${task.usage.inputTokens ?? "—"} / 输出 ${task.usage.outputTokens ?? "—"}`}
-                    </dd>
-                    <dt>{"任务 ID"}</dt>
-                    <dd className="task-rail-modal-mono">{task.id}</dd>
-                  </dl>
-                </details>
-              </div>
-            ) : tab === "events" ? (
-              <div aria-live="polite" className="task-rail-modal-events">
-                {detailQuery.isPending && events.length === 0 ? (
-                  <p className="task-rail-modal-empty">{"正在读取执行日志…"}</p>
-                ) : events.length === 0 ? (
-                  <p className="task-rail-modal-empty">
-                    {"任务启动后，这里会实时记录规划、工具执行和状态变更。"}
-                  </p>
-                ) : (
-                  events.map((event) => (
-                    <article className="task-rail-modal-event" key={event.id}>
-                      <div className="task-rail-modal-event-meta">
-                        <time dateTime={event.createdAt}>
-                          {taskDate(event.createdAt)}
-                        </time>
-                        <span>{event.type}</span>
-                      </div>
-                      <p>{event.message}</p>
-                      {Object.keys(event.data).length > 0 ? (
-                        <details className="task-rail-modal-raw-details">
-                          <summary>{"查看附加上下文"}</summary>
-                          <pre>{JSON.stringify(event.data, null, 2)}</pre>
-                        </details>
+                    <div className="task-rail-modal-card-head">
+                      <h4>{"任务目标与要求"}</h4>
+                      {task.parentId ? (
+                        <Button
+                          onClick={() => {
+                            if (task.parentId) onSelectTask(task.parentId);
+                          }}
+                          size="xs"
+                          variant="ghost"
+                        >
+                          <IconArrowLeft aria-hidden className="size-3.5" />
+                          {"上级任务"}
+                        </Button>
                       ) : null}
-                    </article>
-                  ))
-                )}
-              </div>
-            ) : (
-              <ModalTaskTracePanel task={task} />
-            )}
+                    </div>
+                    <p className="task-rail-modal-prose">
+                      {task.description || "未填写详细描述"}
+                    </p>
+                    {safeTaskUrl(task.sourceUrl) ? (
+                      <a
+                        className="task-rail-modal-ext-link"
+                        href={safeTaskUrl(task.sourceUrl)}
+                        rel="noreferrer"
+                        target="_blank"
+                      >
+                        {"打开原始来源"}
+                        <IconExternalLink aria-hidden className="size-3.5" />
+                      </a>
+                    ) : null}
+                  </section>
+
+                  {task.completion ? (
+                    <section className="task-rail-modal-card">
+                      <h4>{"完成标准"}</h4>
+                      <p className="task-rail-modal-prose">
+                        {task.completion.criteria}
+                      </p>
+                    </section>
+                  ) : null}
+
+                  <details className="task-rail-modal-details">
+                    <summary>
+                      {`执行配置与用量（L${task.level} · ${RISK_LABELS[task.risk]} · 优先级 ${task.priority}）`}
+                    </summary>
+                    {task.assessment ? (
+                      <p className="task-rail-modal-prose">{task.assessment}</p>
+                    ) : null}
+                    <dl className="task-rail-modal-dl">
+                      <dt>{"自主等级"}</dt>
+                      <dd>{`L${task.level} · ${TASK_LEVEL_LABELS[task.level]}`}</dd>
+                      <dt>{"操作范围"}</dt>
+                      <dd>{RISK_LABELS[task.risk]}</dd>
+                      <dt>{"开始时间"}</dt>
+                      <dd>{taskDate(task.startedAt)}</dd>
+                      <dt>{"结束时间"}</dt>
+                      <dd>
+                        {task.finishedAt
+                          ? taskDate(task.finishedAt)
+                          : "尚未结束"}
+                      </dd>
+                      <dt>{"尝试次数"}</dt>
+                      <dd>{`${task.attempts} / ${task.maxAttempts}`}</dd>
+                      <dt>{"单次时限"}</dt>
+                      <dd>{`${Math.round(task.timeoutSeconds / 60)} 分钟`}</dd>
+                      <dt>{"Token 用量"}</dt>
+                      <dd>
+                        {`输入 ${task.usage.inputTokens ?? "—"} / 输出 ${task.usage.outputTokens ?? "—"}`}
+                      </dd>
+                      <dt>{"任务 ID"}</dt>
+                      <dd className="task-rail-modal-mono">{task.id}</dd>
+                    </dl>
+                  </details>
+                </div>
+              ) : tab === "events" ? (
+                <div aria-live="polite" className="task-rail-modal-events">
+                  {detailQuery.isPending && events.length === 0 ? (
+                    <p className="task-rail-modal-empty">
+                      {"正在读取执行日志…"}
+                    </p>
+                  ) : events.length === 0 ? (
+                    <p className="task-rail-modal-empty">
+                      {"任务启动后，这里会实时记录规划、工具执行和状态变更。"}
+                    </p>
+                  ) : (
+                    events.map((event) => (
+                      <article className="task-rail-modal-event" key={event.id}>
+                        <div className="task-rail-modal-event-meta">
+                          <time dateTime={event.createdAt}>
+                            {taskDate(event.createdAt)}
+                          </time>
+                          <span>{event.type}</span>
+                        </div>
+                        <p>{event.message}</p>
+                        {Object.keys(event.data).length > 0 ? (
+                          <details className="task-rail-modal-raw-details">
+                            <summary>{"查看附加上下文"}</summary>
+                            <pre>{JSON.stringify(event.data, null, 2)}</pre>
+                          </details>
+                        ) : null}
+                      </article>
+                    ))
+                  )}
+                </div>
+              ) : (
+                <ModalTaskTracePanel task={task} />
+              )}
             </div>
           </>
         ) : null}
@@ -1439,111 +1447,111 @@ function WorkflowRunModalContent({
             <div className="ch-view-enter" key={`${target.runId}:${tab}`}>
               {tab === "steps" ? (
                 <div className="task-rail-modal-sections">
-                {run.output ? (
-                  <section className="task-rail-modal-card task-rail-modal-deliverable">
-                    <div className="task-rail-modal-card-head">
-                      <h4>{"最终产出"}</h4>
-                      <div className="task-rail-modal-artifact-btns">
-                        <Button
-                          onClick={() => {
-                            void copyText(run.output ?? "");
-                            toast.info("已复制最终产出");
-                          }}
-                          size="xs"
-                          variant="ghost"
-                        >
-                          <IconCopy aria-hidden className="size-3.5" />
-                          {"复制"}
-                        </Button>
-                        <Button
-                          onClick={downloadOutput}
-                          size="xs"
-                          variant="ghost"
-                        >
-                          <IconDownload aria-hidden className="size-3.5" />
-                          {"下载"}
-                        </Button>
-                      </div>
-                    </div>
-                    <pre className="task-rail-modal-output-pre">
-                      {run.output}
-                    </pre>
-                  </section>
-                ) : null}
-
-                <section className="task-rail-modal-card">
-                  <h4>{"执行步骤"}</h4>
-                  <ol className="task-rail-modal-step-list">
-                    {runSteps.map((step, idx) => (
-                      <li
-                        className="task-rail-modal-step-item"
-                        data-tone={stepTone(step.status)}
-                        key={step.id}
-                      >
-                        <div className="task-rail-modal-step-head">
-                          <span className="task-rail-modal-step-title">
-                            <StepStatusIcon status={step.status} />
-                            <strong>{`${idx + 1}. ${step.name}`}</strong>
-                          </span>
-                          <span
-                            className="task-rail-modal-rel-status"
-                            data-tone={stepTone(step.status)}
+                  {run.output ? (
+                    <section className="task-rail-modal-card task-rail-modal-deliverable">
+                      <div className="task-rail-modal-card-head">
+                        <h4>{"最终产出"}</h4>
+                        <div className="task-rail-modal-artifact-btns">
+                          <Button
+                            onClick={() => {
+                              void copyText(run.output ?? "");
+                              toast.info("已复制最终产出");
+                            }}
+                            size="xs"
+                            variant="ghost"
                           >
-                            {STEP_STATUS_LABEL[step.status]}
-                          </span>
+                            <IconCopy aria-hidden className="size-3.5" />
+                            {"复制"}
+                          </Button>
+                          <Button
+                            onClick={downloadOutput}
+                            size="xs"
+                            variant="ghost"
+                          >
+                            <IconDownload aria-hidden className="size-3.5" />
+                            {"下载"}
+                          </Button>
                         </div>
-                        <p className="task-rail-modal-meta-note">
-                          {`${step.roleName}${step.botName ? `（${step.botName}）` : ""}${step.group ? ` · 并行组 ${step.group}` : ""}${step.tokens > 0 ? ` · ${tokensText(step.tokens)} tokens` : ""}`}
-                        </p>
-                        {step.error ? (
-                          <p className="task-rail-modal-step-error">
-                            {formatRailErrorSummary(step.error)}
-                          </p>
-                        ) : null}
-                        {step.output ? (
-                          <details className="task-rail-modal-raw-details">
-                            <summary>{"查看步骤输出"}</summary>
-                            <pre>{step.output}</pre>
-                          </details>
-                        ) : null}
-                      </li>
-                    ))}
-                  </ol>
-                </section>
-
-                {Object.keys(run.inputs).length > 0 ? (
-                  <details className="task-rail-modal-details">
-                    <summary>{"查看运行输入参数"}</summary>
-                    <dl className="task-rail-modal-dl">
-                      {Object.entries(run.inputs).map(([k, v]) => (
-                        <div className="task-rail-modal-dl-row" key={k}>
-                          <dt>{k}</dt>
-                          <dd>{String(v)}</dd>
-                        </div>
-                      ))}
-                    </dl>
-                  </details>
-                ) : null}
-              </div>
-            ) : (
-              <div aria-live="polite" className="task-rail-modal-events">
-                {!run.events?.length ? (
-                  <p className="task-rail-modal-empty">
-                    {"暂无运行事件记录。"}
-                  </p>
-                ) : (
-                  run.events.map((ev) => (
-                    <article className="task-rail-modal-event" key={ev.id}>
-                      <div className="task-rail-modal-event-meta">
-                        <time dateTime={ev.at}>{taskDate(ev.at)}</time>
-                        <span>{ev.kind}</span>
                       </div>
-                      <p>{ev.message}</p>
-                    </article>
-                  ))
-                )}
-              </div>
-            )}
+                      <pre className="task-rail-modal-output-pre">
+                        {run.output}
+                      </pre>
+                    </section>
+                  ) : null}
+
+                  <section className="task-rail-modal-card">
+                    <h4>{"执行步骤"}</h4>
+                    <ol className="task-rail-modal-step-list">
+                      {runSteps.map((step, idx) => (
+                        <li
+                          className="task-rail-modal-step-item"
+                          data-tone={stepTone(step.status)}
+                          key={step.id}
+                        >
+                          <div className="task-rail-modal-step-head">
+                            <span className="task-rail-modal-step-title">
+                              <StepStatusIcon status={step.status} />
+                              <strong>{`${idx + 1}. ${step.name}`}</strong>
+                            </span>
+                            <span
+                              className="task-rail-modal-rel-status"
+                              data-tone={stepTone(step.status)}
+                            >
+                              {STEP_STATUS_LABEL[step.status]}
+                            </span>
+                          </div>
+                          <p className="task-rail-modal-meta-note">
+                            {`${step.roleName}${step.botName ? `（${step.botName}）` : ""}${step.group ? ` · 并行组 ${step.group}` : ""}${step.tokens > 0 ? ` · ${tokensText(step.tokens)} tokens` : ""}`}
+                          </p>
+                          {step.error ? (
+                            <p className="task-rail-modal-step-error">
+                              {formatRailErrorSummary(step.error)}
+                            </p>
+                          ) : null}
+                          {step.output ? (
+                            <details className="task-rail-modal-raw-details">
+                              <summary>{"查看步骤输出"}</summary>
+                              <pre>{step.output}</pre>
+                            </details>
+                          ) : null}
+                        </li>
+                      ))}
+                    </ol>
+                  </section>
+
+                  {Object.keys(run.inputs).length > 0 ? (
+                    <details className="task-rail-modal-details">
+                      <summary>{"查看运行输入参数"}</summary>
+                      <dl className="task-rail-modal-dl">
+                        {Object.entries(run.inputs).map(([k, v]) => (
+                          <div className="task-rail-modal-dl-row" key={k}>
+                            <dt>{k}</dt>
+                            <dd>{String(v)}</dd>
+                          </div>
+                        ))}
+                      </dl>
+                    </details>
+                  ) : null}
+                </div>
+              ) : (
+                <div aria-live="polite" className="task-rail-modal-events">
+                  {!run.events?.length ? (
+                    <p className="task-rail-modal-empty">
+                      {"暂无运行事件记录。"}
+                    </p>
+                  ) : (
+                    run.events.map((ev) => (
+                      <article className="task-rail-modal-event" key={ev.id}>
+                        <div className="task-rail-modal-event-meta">
+                          <time dateTime={ev.at}>{taskDate(ev.at)}</time>
+                          <span>{ev.kind}</span>
+                        </div>
+                        <p>{ev.message}</p>
+                      </article>
+                    ))
+                  )}
+                </div>
+              )}
             </div>
           </>
         ) : null}

@@ -28,17 +28,39 @@ export function ScheduleNotifier() {
           await queryClient.invalidateQueries({ queryKey: scheduleKeys.all });
         } else if (now) {
           // 服务器时钟为准，往前留 5 秒余量（跑完和查询同一秒）。
-          since.current = new Date(Math.max(Date.parse(since.current), Date.parse(now) - 5000)).toISOString();
+          since.current = new Date(
+            Math.max(Date.parse(since.current), Date.parse(now) - 5000),
+          ).toISOString();
         }
         for (const event of events) {
           if (seen.current.has(event.runId)) continue;
           seen.current.add(event.runId);
-          const verb = event.status === "failed" ? "没有完成" : event.status === "waiting" ? "在等你确认" : event.status === "skipped" ? "跳过了" : event.manual ? "运行完了" : "到点了";
+          const verb =
+            event.status === "failed"
+              ? "没有完成"
+              : event.status === "waiting"
+                ? "在等你确认"
+                : event.status === "skipped"
+                  ? "跳过了"
+                  : event.manual
+                    ? "运行完了"
+                    : "到点了";
           const text = `⏰ 定时任务「${event.title}」${verb}${event.result && event.status !== "ok" && event.status !== "queued" ? `：${event.result.slice(0, 60)}` : ""}`;
-          toast.action(text, "查看", () => void openThread(event.agentId, event.threadId));
+          toast.action(
+            text,
+            "查看",
+            () => void openThread(event.agentId, event.threadId),
+          );
           try {
-            if (document.visibilityState === "hidden" && typeof Notification !== "undefined" && Notification.permission === "granted") {
-              const n = new Notification(`定时任务「${event.title}」`, { body: (event.result ?? verb).slice(0, 120), tag: `chisabot-schedule-${event.runId}` });
+            if (
+              document.visibilityState === "hidden" &&
+              typeof Notification !== "undefined" &&
+              Notification.permission === "granted"
+            ) {
+              const n = new Notification(`定时任务「${event.title}」`, {
+                body: (event.result ?? verb).slice(0, 120),
+                tag: `chisabot-schedule-${event.runId}`,
+              });
               n.onclick = () => {
                 window.focus();
                 void openThread(event.agentId, event.threadId);
@@ -51,7 +73,8 @@ export function ScheduleNotifier() {
       } catch {
         // 网络抖动：下一轮再问。
       } finally {
-        if (!signal.aborted) timer = window.setTimeout(() => void tick(), POLL_MS);
+        if (!signal.aborted)
+          timer = window.setTimeout(() => void tick(), POLL_MS);
       }
     };
     timer = window.setTimeout(() => void tick(), 4000);

@@ -3,10 +3,7 @@ import { MotionConfig } from "motion/react";
 import { AccountDialogsHost } from "../components/layout/account-dialogs";
 import { AuthedShell } from "../components/layout/authed-shell";
 import { AfterIdle, lazyPart } from "../components/ui/lazy-part";
-import {
-  isGoingToLogin,
-  isLoginLoopDetected,
-} from "@/lib/auth/login-redirect";
+import { isGoingToLogin, isLoginLoopDetected } from "@/lib/auth/login-redirect";
 import { currentUserQueryOptions, needsOnboarding } from "@/lib/auth/queries";
 import { setDraftFileAccount } from "@/lib/chat/ui-memory";
 import { setControlAccount } from "@/lib/computers/use-control";

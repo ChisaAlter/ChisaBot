@@ -104,7 +104,10 @@ export function clampDockRect(
   const w = clamp(rect.w, minW, Math.max(minW, pane.w));
   const x = clamp(rect.x, 0, Math.max(0, pane.w - w));
   if (rect.h === null) {
-    const occupiedH = Math.max(minH, Number.isFinite(contentH) ? contentH : minH);
+    const occupiedH = Math.max(
+      minH,
+      Number.isFinite(contentH) ? contentH : minH,
+    );
     const minB = minBottomFor(pane.h, occupiedH);
     const b = clamp(rect.b, minB, Math.max(minB, pane.h - occupiedH));
     return { x, b, w, h: null };

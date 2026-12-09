@@ -124,7 +124,8 @@ function finalizeManifest({
   flavor = "generic",
   distDir = path.join(PC_ROOT, "dist"),
 } = {}) {
-  if (!manifestPath) throw new Error("--finalize-manifest 需要 --manifest 路径");
+  if (!manifestPath)
+    throw new Error("--finalize-manifest 需要 --manifest 路径");
   const resolvedManifest = path.resolve(PC_ROOT, manifestPath);
   const resolvedDist = path.resolve(PC_ROOT, distDir);
 

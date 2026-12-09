@@ -1,8 +1,19 @@
-import { IconArrowBackUp, IconKey, IconPlus, IconTrash } from "@tabler/icons-react";
+import {
+  IconArrowBackUp,
+  IconKey,
+  IconPlus,
+  IconTrash,
+} from "@tabler/icons-react";
 import { Button } from "@/components/ui/button";
 import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { Item, ItemActions, ItemContent, ItemDescription, ItemTitle } from "@/components/ui/item";
+import {
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemDescription,
+  ItemTitle,
+} from "@/components/ui/item";
 import {
   describePooledKeyHealth,
   type PooledApiKeyProjection,
@@ -113,7 +124,10 @@ export function PooledApiKeysSection({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <ItemContent>
                     <ItemTitle className="flex-wrap">
-                      <IconKey aria-hidden className="size-4 text-muted-foreground" />
+                      <IconKey
+                        aria-hidden
+                        className="size-4 text-muted-foreground"
+                      />
                       {entry.kind === "existing" ? (
                         <>
                           <span>{entry.label.trim() || "未命名备选 Key"}</span>
@@ -127,7 +141,9 @@ export function PooledApiKeysSection({
                             <PooledKeyHealthBadge projection={projection} />
                           ) : null}
                           {removed ? (
-                            <StatusPill tone="danger">{"保存后移除"}</StatusPill>
+                            <StatusPill tone="danger">
+                              {"保存后移除"}
+                            </StatusPill>
                           ) : null}
                         </>
                       ) : (

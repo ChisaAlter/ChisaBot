@@ -144,7 +144,9 @@ export function AdminQuotaSection({ gatewayAccounts }: AdminQuotaSectionProps) {
                           ) : null}
                           {bypassEnabled ? (
                             <StatusPill tone="ok">
-                              {isAdminRole ? "管理员豁免生效" : "允许管理员豁免"}
+                              {isAdminRole
+                                ? "管理员豁免生效"
+                                : "允许管理员豁免"}
                             </StatusPill>
                           ) : (
                             <StatusPill tone="warn">
@@ -225,7 +227,8 @@ function QuotaEditDialog({
   onClose: () => void;
 }) {
   const saveQuota = useUpdateUserQuotaMutation();
-  const retainedDisplayName = useRetainedValue(row ? displayName : null) ?? displayName;
+  const retainedDisplayName =
+    useRetainedValue(row ? displayName : null) ?? displayName;
   const [draft, setDraft] = useState<QuotaFormDraft>(() =>
     quotaDraftFromRecord(row?.quota ?? null),
   );

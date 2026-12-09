@@ -1,4 +1,11 @@
-import { IconCheck, IconClock, IconLoader2, IconPlayerStopFilled, IconShieldCheck, IconX } from "@tabler/icons-react";
+import {
+  IconCheck,
+  IconClock,
+  IconLoader2,
+  IconPlayerStopFilled,
+  IconShieldCheck,
+  IconX,
+} from "@tabler/icons-react";
 import {
   RUN_STATUS_LABEL,
   STEP_STATUS_LABEL,
@@ -19,15 +26,26 @@ const TONE: Record<WorkflowRunStatus | WorkflowStepStatus, string> = {
 };
 
 function Glyph({ status }: { status: WorkflowRunStatus | WorkflowStepStatus }) {
-  if (status === "running") return <IconLoader2 className="size-3 animate-spin motion-reduce:animate-none" />;
+  if (status === "running")
+    return (
+      <IconLoader2 className="size-3 animate-spin motion-reduce:animate-none" />
+    );
   if (status === "succeeded") return <IconCheck className="size-3" />;
   if (status === "failed") return <IconX className="size-3" />;
-  if (status === "waiting_approval") return <IconShieldCheck className="size-3" />;
-  if (status === "cancelled") return <IconPlayerStopFilled className="size-3" />;
+  if (status === "waiting_approval")
+    return <IconShieldCheck className="size-3" />;
+  if (status === "cancelled")
+    return <IconPlayerStopFilled className="size-3" />;
   return <IconClock className="size-3" />;
 }
 
-export function RunStatusBadge({ status, className }: { status: WorkflowRunStatus; className?: string }) {
+export function RunStatusBadge({
+  status,
+  className,
+}: {
+  status: WorkflowRunStatus;
+  className?: string;
+}) {
   return (
     <span className={cn("wf-badge", TONE[status], className)}>
       <Glyph status={status} />

@@ -52,11 +52,7 @@ import {
 } from "@/components/ui/item";
 import { useSegmentedKeys } from "@/components/ui/segmented";
 import { Separator } from "@/components/ui/separator";
-import {
-  EmptyState,
-  ListRow,
-  SaveBar,
-} from "@/components/ui/skyglass";
+import { EmptyState, ListRow, SaveBar } from "@/components/ui/skyglass";
 import { toast } from "@/components/ui/toast";
 import { useUnsavedGuard } from "@/components/ui/unsaved-guard";
 import { PageRows } from "@/components/layout/page-shell";
@@ -311,14 +307,17 @@ export function DeviceRow({
                     {device.companionState?.allowRemoteDispatch ? (
                       <StatusPill tone="neutral">{"允许跨端调度"}</StatusPill>
                     ) : null}
-                    {device.companionState && device.companionState.tabCount > 0 ? (
+                    {device.companionState &&
+                    device.companionState.tabCount > 0 ? (
                       <StatusPill tone="neutral">
                         {`${device.companionState.tabCount} 个受控标签页`}
                       </StatusPill>
                     ) : null}
                   </>
                 ) : mobile ? (
-                  <StatusPill tone="accent">{"扫码绑定 · 用于登录聊天"}</StatusPill>
+                  <StatusPill tone="accent">
+                    {"扫码绑定 · 用于登录聊天"}
+                  </StatusPill>
                 ) : caps.length ? (
                   caps.map((cap) => (
                     <StatusPill
@@ -1545,7 +1544,8 @@ function PcUpdateRows({
             >
               {"立即重启以安装"}
             </Button>
-          ) : update.status === "downloading" || update.status === "verifying" ? (
+          ) : update.status === "downloading" ||
+            update.status === "verifying" ? (
             <Button
               onClick={() => void install.run()}
               size="sm"

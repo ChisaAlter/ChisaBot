@@ -162,7 +162,9 @@ export function GlobalCoreSummary({
               const isSelected = engine.target === data.defaultCore;
               const isCoreEligible =
                 engine.kind === "native" ||
-                (engine.enabled && engine.allowAsCore && engine.readiness.ready);
+                (engine.enabled &&
+                  engine.allowAsCore &&
+                  engine.readiness.ready);
               const isThisSwitching =
                 isSwitching && switchingTarget === engine.target;
               const canSwitchDirect =

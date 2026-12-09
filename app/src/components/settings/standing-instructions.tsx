@@ -70,7 +70,9 @@ export function StandingInstructions() {
       settingItem="general.instructions"
       title={"常驻指令"}
     >
-      {stored.isPending ? <PageSkeleton rows={1} tall /> : stored.error ? (
+      {stored.isPending ? (
+        <PageSkeleton rows={1} tall />
+      ) : stored.error ? (
         <ErrorCard
           action={
             <Button
@@ -93,9 +95,7 @@ export function StandingInstructions() {
               setDraft(event.target.value);
               setFlash(false);
             }}
-            placeholder={
-              "回答简洁，先说结论；中文回复，代码注释用英文。"
-            }
+            placeholder={"回答简洁，先说结论；中文回复，代码注释用英文。"}
             value={text}
           />
           <div className="flex min-w-0 flex-col gap-2">
@@ -109,7 +109,10 @@ export function StandingInstructions() {
               {`${text.trim().length} / ${INSTRUCTIONS_LIMIT} 字`}
             </p>
             {problem ? (
-              <span className="text-destructive text-xs [overflow-wrap:anywhere]" role="alert">
+              <span
+                className="text-destructive text-xs [overflow-wrap:anywhere]"
+                role="alert"
+              >
                 {problem}
               </span>
             ) : null}
@@ -127,7 +130,8 @@ export function StandingInstructions() {
             >
               {"放弃"}
             </Button>
-            <Button mutation={save}
+            <Button
+              mutation={save}
               feedback="save"
               disabled={over || (unchanged && !save.isPending)}
               onClick={submit}

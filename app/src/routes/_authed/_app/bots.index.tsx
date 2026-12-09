@@ -133,7 +133,9 @@ function BotsPage() {
           }
           className="mt-6"
           description={"刷新一下再试。"}
-          detail={agents.error instanceof Error ? agents.error.message : undefined}
+          detail={
+            agents.error instanceof Error ? agents.error.message : undefined
+          }
           title={"机器人列表暂时无法加载。"}
         />
       ) : agents.data.length === 0 ? (
@@ -208,7 +210,9 @@ function BotsPage() {
                               {createdBy}
                             </span>
                           ) : null}
-                          <span className="min-w-0">{summary || agent.title}</span>
+                          <span className="min-w-0">
+                            {summary || agent.title}
+                          </span>
                         </span>
                       </ItemDescription>
                     </ItemContent>

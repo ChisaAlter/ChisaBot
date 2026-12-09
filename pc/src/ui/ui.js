@@ -7,25 +7,51 @@
  */
 const Appearance = (() => {
   const media = window.matchMedia("(prefers-color-scheme: dark)");
-  let current = { dark: null, theme: "sky", material: "glass", canvas: "sky", sky: true };
+  let current = {
+    dark: null,
+    theme: "sky",
+    material: "glass",
+    canvas: "sky",
+    sky: true,
+  };
   function apply() {
-    const dark = current.dark === null || current.dark === undefined ? media.matches : !!current.dark;
+    const dark =
+      current.dark === null || current.dark === undefined
+        ? media.matches
+        : !!current.dark;
     const rootEl = document.documentElement;
     rootEl.classList.toggle("dark", dark);
     rootEl.style.colorScheme = dark ? "dark" : "light";
-    if (typeof current.theme === "string" && current.theme) rootEl.setAttribute("data-theme", current.theme);
-    if (typeof current.material === "string" && current.material) rootEl.setAttribute("data-material", current.material);
-    if (typeof current.canvas === "string" && current.canvas) rootEl.setAttribute("data-canvas", current.canvas);
+    if (typeof current.theme === "string" && current.theme)
+      rootEl.setAttribute("data-theme", current.theme);
+    if (typeof current.material === "string" && current.material)
+      rootEl.setAttribute("data-material", current.material);
+    if (typeof current.canvas === "string" && current.canvas)
+      rootEl.setAttribute("data-canvas", current.canvas);
     const body = document.body.style;
     const root = rootEl.style;
     if (current.sky === false || typeof computeSky !== "function") {
-      for (const k of ["--sky-1", "--sky-2", "--sky-3", "--sky-4", "--sky-cloud", "--sky-glow", "--sky-glow-x", "--sky-glow-y", "--sky-stars"]) body.removeProperty(k);
+      for (const k of [
+        "--sky-1",
+        "--sky-2",
+        "--sky-3",
+        "--sky-4",
+        "--sky-cloud",
+        "--sky-glow",
+        "--sky-glow-x",
+        "--sky-glow-y",
+        "--sky-stars",
+      ])
+        body.removeProperty(k);
       root.removeProperty("--sky-lift");
       root.removeProperty("--sky-muted");
       return;
     }
     const now = new Date();
-    const sky = computeSky(now.getHours() * 60 + now.getMinutes() + now.getSeconds() / 60, dark);
+    const sky = computeSky(
+      now.getHours() * 60 + now.getMinutes() + now.getSeconds() / 60,
+      dark,
+    );
     for (const k in sky.body) body.setProperty(k, sky.body[k]);
     for (const k in sky.root) root.setProperty(k, sky.root[k]);
   }
@@ -67,8 +93,16 @@ const Appearance = (() => {
 })();
 
 if (window.chisa) {
-  window.chisa.invoke("state:get").then((state) => Appearance.set(state?.appearance)).catch(() => {});
-  window.chisa.onState(() => window.chisa.invoke("state:get").then((state) => Appearance.set(state?.appearance)).catch(() => {}));
+  window.chisa
+    .invoke("state:get")
+    .then((state) => Appearance.set(state?.appearance))
+    .catch(() => {});
+  window.chisa.onState(() =>
+    window.chisa
+      .invoke("state:get")
+      .then((state) => Appearance.set(state?.appearance))
+      .catch(() => {}),
+  );
 }
 
 function asyncButton(button, labels) {
@@ -85,7 +119,10 @@ function asyncButton(button, labels) {
     button.dataset.state = "pending";
     button.setAttribute("aria-busy", "true");
     const started = Date.now();
-    const settle = () => new Promise((r) => setTimeout(r, Math.max(0, 300 - (Date.now() - started))));
+    const settle = () =>
+      new Promise((r) =>
+        setTimeout(r, Math.max(0, 300 - (Date.now() - started))),
+      );
     try {
       const value = await fn();
       await settle();
@@ -120,8 +157,12 @@ function measureDialog() {
 }
 function fitDialog(channel) {
   if (!window.chisa) return;
-  const run = () => window.chisa.invoke(channel || "dialog:fit", { height: measureDialog() }).catch(() => {});
-  if (document.fonts && document.fonts.status !== "loaded") document.fonts.ready.then(run);
+  const run = () =>
+    window.chisa
+      .invoke(channel || "dialog:fit", { height: measureDialog() })
+      .catch(() => {});
+  if (document.fonts && document.fonts.status !== "loaded")
+    document.fonts.ready.then(run);
   else run();
 }
 

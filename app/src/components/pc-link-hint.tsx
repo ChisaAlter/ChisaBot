@@ -37,7 +37,10 @@ export function isPreResetClient(version: string | undefined | null): boolean {
 
 export type PcLinkProblem = "outdated" | "enroll" | "offline" | null;
 
-export function pcLinkProblem(local: PcLocalState | null, offlineLongEnough: boolean): PcLinkProblem {
+export function pcLinkProblem(
+  local: PcLocalState | null,
+  offlineLongEnough: boolean,
+): PcLinkProblem {
   if (!local) return null;
   if (isPreResetClient(local.version)) return "outdated";
   if (local.localPaused || local.agentState === "stopped") return null;
@@ -100,13 +103,15 @@ export function PcLinkHint() {
       goDevices();
     },
     {
-      errorToast: (error) => error.message || "设备连接操作失败，请前往设备页查看。",
+      errorToast: (error) =>
+        error.message || "设备连接操作失败，请前往设备页查看。",
     },
   );
   const busy = linkAction.state === "pending";
 
   const onDevicesPage = pathname.startsWith("/settings/devices");
-  if (!problem || gone || onDevicesPage || pathname.startsWith("/onboarding")) return null;
+  if (!problem || gone || onDevicesPage || pathname.startsWith("/onboarding"))
+    return null;
   if (problem === "outdated" && outdatedSnoozed()) return null;
 
   const close = () => {
@@ -136,8 +141,17 @@ export function PcLinkHint() {
         ? "这台电脑还没登记 · 机器人用不了它"
         : "这台电脑没连上 · 机器人暂时用不了它";
   const action =
-    problem === "outdated" ? "怎么装" : busy ? (problem === "enroll" ? "登记中…" : "连接中…") : problem === "enroll" ? "登记" : "重新连接";
-  const Icon = problem === "outdated" ? IconDeviceDesktopDown : IconPlugConnected;
+    problem === "outdated"
+      ? "怎么装"
+      : busy
+        ? problem === "enroll"
+          ? "登记中…"
+          : "连接中…"
+        : problem === "enroll"
+          ? "登记"
+          : "重新连接";
+  const Icon =
+    problem === "outdated" ? IconDeviceDesktopDown : IconPlugConnected;
 
   return (
     <div
@@ -156,7 +170,11 @@ export function PcLinkHint() {
           data-state={linkAction.state}
           disabled={busy}
           onClick={act}
-          title={problem === "offline" && local?.statusText ? local.statusText : undefined}
+          title={
+            problem === "offline" && local?.statusText
+              ? local.statusText
+              : undefined
+          }
           type="button"
         >
           <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-[var(--sem-warn-soft)] text-[var(--sem-warn)]">
@@ -172,7 +190,12 @@ export function PcLinkHint() {
             {action}
           </span>
         </button>
-        <button aria-label={"关闭提示"} className="install-hint-x" onClick={close} type="button">
+        <button
+          aria-label={"关闭提示"}
+          className="install-hint-x"
+          onClick={close}
+          type="button"
+        >
           <IconX className="size-4" />
         </button>
       </div>
@@ -181,13 +204,25 @@ export function PcLinkHint() {
           <ol className="install-hint-ios">
             <li>
               {"在 "}
-              <button className="pc-link-hint-link" onClick={goDevices} type="button">
+              <button
+                className="pc-link-hint-link"
+                onClick={goDevices}
+                type="button"
+              >
                 {"设置 → 设备"}
               </button>
               {" 下载最新的 ChisaBot 安装包。"}
             </li>
-            <li>{"在 Windows「设置 → 应用」里卸载旧的 ChisaBot（旧版本号更大，新版装不上去）。"}</li>
-            <li>{"运行新安装包，用这个账号登录。托盘图标变蓝就连上了，机器人就能在你批准后操作这台电脑。"}</li>
+            <li>
+              {
+                "在 Windows「设置 → 应用」里卸载旧的 ChisaBot（旧版本号更大，新版装不上去）。"
+              }
+            </li>
+            <li>
+              {
+                "运行新安装包，用这个账号登录。托盘图标变蓝就连上了，机器人就能在你批准后操作这台电脑。"
+              }
+            </li>
           </ol>
         </SmoothCollapse>
       ) : null}

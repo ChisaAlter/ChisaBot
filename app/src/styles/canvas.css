@@ -199,7 +199,9 @@ html.dark[data-theme="sky"][data-canvas="pure"] #sky-root #skyph::before {
 
 /* 极光（aurora）浅/深：斜向青绿-紫罗兰极光柔光晕 */
 html:not(.dark)[data-theme="aurora"][data-canvas="pure"] #sky-root::before,
-html:not(.dark)[data-theme="aurora"][data-canvas="pure"] #sky-root #skyph::before {
+html:not(.dark)[data-theme="aurora"][data-canvas="pure"]
+  #sky-root
+  #skyph::before {
   display: block;
   background:
     radial-gradient(
@@ -241,7 +243,9 @@ html.dark[data-theme="aurora"][data-canvas="pure"] #sky-root #skyph::before {
 
 /* 青花瓷（porcelain）浅/深：极淡青花钴蓝水墨角晕 */
 html:not(.dark)[data-theme="porcelain"][data-canvas="pure"] #sky-root::before,
-html:not(.dark)[data-theme="porcelain"][data-canvas="pure"] #sky-root #skyph::before {
+html:not(.dark)[data-theme="porcelain"][data-canvas="pure"]
+  #sky-root
+  #skyph::before {
   display: block;
   background:
     radial-gradient(
@@ -273,7 +277,9 @@ html.dark[data-theme="porcelain"][data-canvas="pure"] #sky-root #skyph::before {
 
 /* DeepSeek（deepseek）浅/深：DSH 标志性蓝青紫极微静谧光晕（零动画） */
 html:not(.dark)[data-theme="deepseek"][data-canvas="pure"] #sky-root::before,
-html:not(.dark)[data-theme="deepseek"][data-canvas="pure"] #sky-root #skyph::before {
+html:not(.dark)[data-theme="deepseek"][data-canvas="pure"]
+  #sky-root
+  #skyph::before {
   display: block;
   background:
     radial-gradient(
@@ -315,7 +321,9 @@ html.dark[data-theme="deepseek"][data-canvas="pure"] #sky-root #skyph::before {
 
 /* Claude（claude）浅/深：暖杏宣纸与深焙琥珀柔光（零动画） */
 html:not(.dark)[data-theme="claude"][data-canvas="pure"] #sky-root::before,
-html:not(.dark)[data-theme="claude"][data-canvas="pure"] #sky-root #skyph::before {
+html:not(.dark)[data-theme="claude"][data-canvas="pure"]
+  #sky-root
+  #skyph::before {
   display: block;
   background:
     radial-gradient(

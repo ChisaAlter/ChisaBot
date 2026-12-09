@@ -726,7 +726,9 @@ export async function createAutomationServices(deps: {
           userId: request.actorId,
         });
         const message = history.messages
-          .filter((m) => m.role === "assistant" && typeof m.content === "string")
+          .filter(
+            (m) => m.role === "assistant" && typeof m.content === "string",
+          )
           .at(-1);
         if (message && typeof message.content === "string")
           replyText = message.content.slice(0, 16000);
@@ -813,7 +815,11 @@ export async function createAutomationServices(deps: {
           (skill) =>
             skill.ownerUserId === null || skill.ownerUserId === actor.id,
         )
-        .map(({ slug, title, instructions }) => ({ slug, title, instructions }));
+        .map(({ slug, title, instructions }) => ({
+          slug,
+          title,
+          instructions,
+        }));
     },
     beginPanelSession: async (ownerUserId, botId) => {
       const actor = await actorFor(ownerUserId);

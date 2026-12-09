@@ -23,7 +23,9 @@ export function useSegmentedKeys<T extends string>(options: {
   disabled?: boolean;
 }): {
   groupRef: RefObject<HTMLDivElement | null>;
-  groupProps: { onKeyDown: (event: React.KeyboardEvent<HTMLDivElement>) => void };
+  groupProps: {
+    onKeyDown: (event: React.KeyboardEvent<HTMLDivElement>) => void;
+  };
   itemTabIndex: (item: T) => 0 | -1;
 } {
   const { value, values, onChange, disabled = false } = options;

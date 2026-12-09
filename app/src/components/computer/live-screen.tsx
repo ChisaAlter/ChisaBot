@@ -166,7 +166,10 @@ const SCREEN_REFUSALS: [RegExp, string][] = [
   [/still starting/i, "屏幕正在打开，稍等一下再试。"],
   [/no longer live/i, "这块屏幕已经不归这个窗口了，关掉大屏重开再试。"],
   [/somewhere else/i, "这块屏幕现在在另一个窗口看着，这边停下了。"],
-  [/computer stopped|screen ended/i, "这台电脑已经停了，屏幕结束了。需要的话重新打开电脑。"],
+  [
+    /computer stopped|screen ended/i,
+    "这台电脑已经停了，屏幕结束了。需要的话重新打开电脑。",
+  ],
 ];
 
 export function screenProblem(error: string): string {
@@ -201,7 +204,9 @@ function bitmapIsPlainWhite(bitmap: ImageBitmap): boolean {
     const context = probe.getContext("2d", { willReadFrequently: true });
     if (!context) return false;
     context.drawImage(bitmap, 0, 0, probe.width, probe.height);
-    return isPlainWhitePixels(context.getImageData(0, 0, probe.width, probe.height).data);
+    return isPlainWhitePixels(
+      context.getImageData(0, 0, probe.width, probe.height).data,
+    );
   } catch {
     return false;
   }
@@ -333,263 +338,266 @@ export function LiveScreen({
   useExternalConnection(
     `${computerId}\0${retryKey}\0${activeRecordingId}`,
     () => {
-    let closed = false;
-    setConnected(false);
-    hasFrameRef.current = false;
-    setHasFrame(false);
-    reconnectingRef.current = false;
-    setReconnecting(false);
-    frameSize.current = null;
-    latestFrame.current = null;
-    latestFrameId.current++;
+      let closed = false;
+      setConnected(false);
+      hasFrameRef.current = false;
+      setHasFrame(false);
+      reconnectingRef.current = false;
+      setReconnecting(false);
+      frameSize.current = null;
+      latestFrame.current = null;
+      latestFrameId.current++;
 
-    const drawFrame = async (frame: FrameMessage, frameId: number) => {
-      /**
-       * Decoded off the main thread and drawn as a bitmap.
-       *
-       * `createImageBitmap` rather than assigning a data URI to an `<img>`: the image path decodes
-       * synchronously on the main thread for every frame, which at screencast rates is the difference
-       * between a smooth page and one that stutters while you are trying to click something on it.
-       */
-      try {
-        const binary = Uint8Array.from(atob(frame.data), (c) =>
-          c.charCodeAt(0),
-        );
-        const bitmap = await createImageBitmap(
-          new Blob([binary], { type: "image/jpeg" }),
-        );
-        if (
-          closed ||
-          frameId !== latestFrameId.current ||
-          !currentPageVisible()
-        ) {
+      const drawFrame = async (frame: FrameMessage, frameId: number) => {
+        /**
+         * Decoded off the main thread and drawn as a bitmap.
+         *
+         * `createImageBitmap` rather than assigning a data URI to an `<img>`: the image path decodes
+         * synchronously on the main thread for every frame, which at screencast rates is the difference
+         * between a smooth page and one that stutters while you are trying to click something on it.
+         */
+        try {
+          const binary = Uint8Array.from(atob(frame.data), (c) =>
+            c.charCodeAt(0),
+          );
+          const bitmap = await createImageBitmap(
+            new Blob([binary], { type: "image/jpeg" }),
+          );
+          if (
+            closed ||
+            frameId !== latestFrameId.current ||
+            !currentPageVisible()
+          ) {
+            bitmap.close();
+            return;
+          }
+          const canvas = canvasRef.current;
+          if (!canvas) {
+            bitmap.close();
+            return;
+          }
+          canvas.width = bitmap.width;
+          canvas.height = bitmap.height;
+          canvas.getContext("2d")?.drawImage(bitmap, 0, 0);
+          const blank = isBlankPageUrl(frame.url) && bitmapIsPlainWhite(bitmap);
           bitmap.close();
-          return;
+          if (blank !== blankPageRef.current) {
+            blankPageRef.current = blank;
+            setBlankPage(blank);
+          }
+          if (!hasFrameRef.current) {
+            hasFrameRef.current = true;
+            setHasFrame(true);
+          }
+          if (reconnectingRef.current) {
+            reconnectingRef.current = false;
+            setReconnecting(false);
+          }
+        } catch {
+          // Ignore a single corrupt frame; the next frame replaces it.
         }
-        const canvas = canvasRef.current;
-        if (!canvas) {
-          bitmap.close();
-          return;
-        }
-        canvas.width = bitmap.width;
-        canvas.height = bitmap.height;
-        canvas.getContext("2d")?.drawImage(bitmap, 0, 0);
-        const blank = isBlankPageUrl(frame.url) && bitmapIsPlainWhite(bitmap);
-        bitmap.close();
-        if (blank !== blankPageRef.current) {
-          blankPageRef.current = blank;
-          setBlankPage(blank);
-        }
-        if (!hasFrameRef.current) {
-          hasFrameRef.current = true;
-          setHasFrame(true);
-        }
-        if (reconnectingRef.current) {
-          reconnectingRef.current = false;
-          setReconnecting(false);
-        }
-      } catch {
-        // Ignore a single corrupt frame; the next frame replaces it.
-      }
-    };
-
-    const drawLatestFrame = () => {
-      if (!currentPageVisible()) return;
-      const frame = latestFrame.current;
-      if (!frame) return;
-      void drawFrame(frame, latestFrameId.current);
-    };
-
-    const onMessage = (event: { data: unknown }) => {
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(String(event.data));
-      } catch {
-        return;
-      }
-      // A frame that is not an object (`null`, a number, a string, an array) has
-      // no `type` to read: reaching for it throws a `TypeError` inside this
-      // handler and stops the live view from drawing further frames. Drop it.
-      if (
-        typeof parsed !== "object" ||
-        parsed === null ||
-        Array.isArray(parsed)
-      ) {
-        return;
-      }
-      const message = parsed as {
-        type: string;
-        data?: string;
-        width?: number;
-        height?: number;
-        error?: string;
-        url?: unknown;
-        ok?: unknown;
       };
-      if (typeof message.type !== "string") return;
-      // Application keepalive from agent-computer (CR-P2-12): answer so the return path also
-      // carries a data frame through the proxy; ignore pong. Never requires holding the wheel.
-      if (message.type === "ping") {
-        const socket = socketRef.current;
-        if (socket?.readyState === WebSocket.OPEN) {
-          try {
-            socket.send(JSON.stringify({ type: "pong" }));
-          } catch {
-            /* reconnect path will replace the socket */
+
+      const drawLatestFrame = () => {
+        if (!currentPageVisible()) return;
+        const frame = latestFrame.current;
+        if (!frame) return;
+        void drawFrame(frame, latestFrameId.current);
+      };
+
+      const onMessage = (event: { data: unknown }) => {
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(String(event.data));
+        } catch {
+          return;
+        }
+        // A frame that is not an object (`null`, a number, a string, an array) has
+        // no `type` to read: reaching for it throws a `TypeError` inside this
+        // handler and stops the live view from drawing further frames. Drop it.
+        if (
+          typeof parsed !== "object" ||
+          parsed === null ||
+          Array.isArray(parsed)
+        ) {
+          return;
+        }
+        const message = parsed as {
+          type: string;
+          data?: string;
+          width?: number;
+          height?: number;
+          error?: string;
+          url?: unknown;
+          ok?: unknown;
+        };
+        if (typeof message.type !== "string") return;
+        // Application keepalive from agent-computer (CR-P2-12): answer so the return path also
+        // carries a data frame through the proxy; ignore pong. Never requires holding the wheel.
+        if (message.type === "ping") {
+          const socket = socketRef.current;
+          if (socket?.readyState === WebSocket.OPEN) {
+            try {
+              socket.send(JSON.stringify({ type: "pong" }));
+            } catch {
+              /* reconnect path will replace the socket */
+            }
+          }
+          return;
+        }
+        if (message.type === "pong") return;
+        // 标签列表（DESIGN §95）：直播 socket 每次有变化就推一次，写进标签栏读的那份仓库。
+        if (message.type === "tabs") {
+          setTabsView(computerId, parsed);
+          return;
+        }
+        if (message.type === "demonstration.action") {
+          const action = parseDemonstrationActionMessage(
+            parsed as Record<string, unknown>,
+          );
+          if (action) onDemonstrationActionRef.current?.(action);
+          return;
+        }
+        if (typeof message.url === "string" && message.url.length < 4096) {
+          // 打不开时 Chrome 停在 chrome-error://，地址栏留着用户刚输入的网址，方便改了再试。
+          if (
+            message.url.startsWith("chrome-error:") ||
+            (message.type === "navigation" && message.url === "")
+          ) {
+            if (lastAttempt.current) setPageUrl(lastAttempt.current);
+          } else {
+            setPageUrl(message.url === "about:blank" ? "" : message.url);
           }
         }
-        return;
-      }
-      if (message.type === "pong") return;
-      // 标签列表（DESIGN §95）：直播 socket 每次有变化就推一次，写进标签栏读的那份仓库。
-      if (message.type === "tabs") {
-        setTabsView(computerId, parsed);
-        return;
-      }
-      if (message.type === "demonstration.action") {
-        const action = parseDemonstrationActionMessage(
-          parsed as Record<string, unknown>,
-        );
-        if (action) onDemonstrationActionRef.current?.(action);
-        return;
-      }
-      if (typeof message.url === "string" && message.url.length < 4096) {
-        // 打不开时 Chrome 停在 chrome-error://，地址栏留着用户刚输入的网址，方便改了再试。
+        if (message.type === "navigation") {
+          setNavBusy(false);
+          setNavProblem(
+            message.ok === true
+              ? null
+              : typeof message.error === "string"
+                ? message.error
+                : "这个网址打不开。",
+          );
+          return;
+        }
+        if (message.type === "error") {
+          onProblem?.(screenProblem(message.error ?? "无法显示屏幕。"));
+          return;
+        }
+        if (message.type !== "frame" || !message.data) return;
+        // Live-run JSON only checks `typeof type === "string"` upstream. Non-finite or negative
+        // dimensions would poison frameSize and every coordinate scaled from it; a huge payload
+        // would hit `atob` before any bound. Both are dropped as corrupt frames.
+        const width = message.width ?? 1280;
+        const height = message.height ?? 800;
         if (
-          message.url.startsWith("chrome-error:") ||
-          (message.type === "navigation" && message.url === "")
+          typeof width !== "number" ||
+          typeof height !== "number" ||
+          !Number.isFinite(width) ||
+          !Number.isFinite(height) ||
+          width <= 0 ||
+          height <= 0 ||
+          width > 8192 ||
+          height > 8192
         ) {
-          if (lastAttempt.current) setPageUrl(lastAttempt.current);
-        } else {
-          setPageUrl(message.url === "about:blank" ? "" : message.url);
+          return;
         }
-      }
-      if (message.type === "navigation") {
-        setNavBusy(false);
-        setNavProblem(
-          message.ok === true
-            ? null
-            : typeof message.error === "string"
-              ? message.error
-              : "这个网址打不开。",
-        );
-        return;
-      }
-      if (message.type === "error") {
-        onProblem?.(screenProblem(message.error ?? "无法显示屏幕。"));
-        return;
-      }
-      if (message.type !== "frame" || !message.data) return;
-      // Live-run JSON only checks `typeof type === "string"` upstream. Non-finite or negative
-      // dimensions would poison frameSize and every coordinate scaled from it; a huge payload
-      // would hit `atob` before any bound. Both are dropped as corrupt frames.
-      const width = message.width ?? 1280;
-      const height = message.height ?? 800;
-      if (
-        typeof width !== "number" ||
-        typeof height !== "number" ||
-        !Number.isFinite(width) ||
-        !Number.isFinite(height) ||
-        width <= 0 ||
-        height <= 0 ||
-        width > 8192 ||
-        height > 8192
-      ) {
-        return;
-      }
-      if (
-        typeof message.data !== "string" ||
-        message.data.length > 20_000_000
-      ) {
-        return;
-      }
+        if (
+          typeof message.data !== "string" ||
+          message.data.length > 20_000_000
+        ) {
+          return;
+        }
 
-      const canvas = canvasRef.current;
-      if (!canvas || closed) return;
+        const canvas = canvasRef.current;
+        if (!canvas || closed) return;
 
-      frameSize.current = {
-        width: message.width ?? 1280,
-        height: message.height ?? 800,
-      };
-      const frame: FrameMessage = {
-        data: message.data,
-        width,
-        height,
-        ...(typeof message.url === "string" ? { url: message.url } : {}),
-      };
-      latestFrame.current = frame;
-      const frameId = ++latestFrameId.current;
-
-      if (!currentPageVisible()) return;
-      void drawFrame(frame, frameId);
-    };
-
-    const connection = connectScreen({
-      open: () => {
-        const socket = new WebSocket(
-          socketUrl(buildLiveStreamPath(computerId, activeRecordingId || null)),
-        );
-        socketRef.current = socket;
-        // Event handlers use only data, so adapt the native event surface without changing the protocol.
-        return {
-          set onopen(callback: ScreenSocket["onopen"]) {
-            socket.onopen = callback
-              ? () => {
-                  void callback();
-                }
-              : null;
-          },
-          set onclose(callback: ScreenSocket["onclose"]) {
-            socket.onclose = callback;
-          },
-          set onerror(callback: ScreenSocket["onerror"]) {
-            socket.onerror = callback;
-          },
-          set onmessage(callback: ScreenSocket["onmessage"]) {
-            socket.onmessage = callback;
-          },
-          close: () => socket.close(),
+        frameSize.current = {
+          width: message.width ?? 1280,
+          height: message.height ?? 800,
         };
-      },
-      onReady: (ready) => {
-        setConnected(ready);
-      },
-      onProblem: (problem) =>
-        onProblem?.(problem === null ? null : screenProblem(problem)),
-      onDisconnect: () => {
-        frameSize.current = null;
-        latestFrame.current = null;
-        latestFrameId.current++;
-        setNavBusy(false);
-        // 不清空画布：清掉之后底色是黑的，看起来就是「黑屏」。保留最后一帧并蒙上「正在重新连接…」。
-        if (hasFrameRef.current) {
-          reconnectingRef.current = true;
-          setReconnecting(true);
-        }
-      },
-      /*
-       * 屏幕彻底结束（另一个窗口接管 / 电脑停了）：不会自己重连，所以不能盖「正在重新连接…」。
-       * 以前这里和断线走同一条路，停止原因下面叠着一层假的「正在重新连接…」，看起来一直在重试。
-       */
-      onStopped: (problem) => {
-        frameSize.current = null;
-        latestFrame.current = null;
-        latestFrameId.current++;
-        setNavBusy(false);
-        reconnectingRef.current = false;
-        setReconnecting(false);
-        onProblem?.(screenProblem(problem));
-      },
-      onMessage,
-    });
-    document.addEventListener("visibilitychange", drawLatestFrame);
-    return () => {
-      closed = true;
-      connection.stop();
-      document.removeEventListener("visibilitychange", drawLatestFrame);
-      socketRef.current = null;
-    };
-  });
+        const frame: FrameMessage = {
+          data: message.data,
+          width,
+          height,
+          ...(typeof message.url === "string" ? { url: message.url } : {}),
+        };
+        latestFrame.current = frame;
+        const frameId = ++latestFrameId.current;
+
+        if (!currentPageVisible()) return;
+        void drawFrame(frame, frameId);
+      };
+
+      const connection = connectScreen({
+        open: () => {
+          const socket = new WebSocket(
+            socketUrl(
+              buildLiveStreamPath(computerId, activeRecordingId || null),
+            ),
+          );
+          socketRef.current = socket;
+          // Event handlers use only data, so adapt the native event surface without changing the protocol.
+          return {
+            set onopen(callback: ScreenSocket["onopen"]) {
+              socket.onopen = callback
+                ? () => {
+                    void callback();
+                  }
+                : null;
+            },
+            set onclose(callback: ScreenSocket["onclose"]) {
+              socket.onclose = callback;
+            },
+            set onerror(callback: ScreenSocket["onerror"]) {
+              socket.onerror = callback;
+            },
+            set onmessage(callback: ScreenSocket["onmessage"]) {
+              socket.onmessage = callback;
+            },
+            close: () => socket.close(),
+          };
+        },
+        onReady: (ready) => {
+          setConnected(ready);
+        },
+        onProblem: (problem) =>
+          onProblem?.(problem === null ? null : screenProblem(problem)),
+        onDisconnect: () => {
+          frameSize.current = null;
+          latestFrame.current = null;
+          latestFrameId.current++;
+          setNavBusy(false);
+          // 不清空画布：清掉之后底色是黑的，看起来就是「黑屏」。保留最后一帧并蒙上「正在重新连接…」。
+          if (hasFrameRef.current) {
+            reconnectingRef.current = true;
+            setReconnecting(true);
+          }
+        },
+        /*
+         * 屏幕彻底结束（另一个窗口接管 / 电脑停了）：不会自己重连，所以不能盖「正在重新连接…」。
+         * 以前这里和断线走同一条路，停止原因下面叠着一层假的「正在重新连接…」，看起来一直在重试。
+         */
+        onStopped: (problem) => {
+          frameSize.current = null;
+          latestFrame.current = null;
+          latestFrameId.current++;
+          setNavBusy(false);
+          reconnectingRef.current = false;
+          setReconnecting(false);
+          onProblem?.(screenProblem(problem));
+        },
+        onMessage,
+      });
+      document.addEventListener("visibilitychange", drawLatestFrame);
+      return () => {
+        closed = true;
+        connection.stop();
+        document.removeEventListener("visibilitychange", drawLatestFrame);
+        socketRef.current = null;
+      };
+    },
+  );
 
   /**
    * Send one thing the person did, if this socket can carry it.
@@ -709,7 +717,10 @@ export function LiveScreen({
     driving
       ? (event) => {
           if (event.key === "Escape") return;
-          if (localKeyUps.current.delete(event.code) || isPasteShortcut(event)) {
+          if (
+            localKeyUps.current.delete(event.code) ||
+            isPasteShortcut(event)
+          ) {
             return;
           }
           event.preventDefault();
@@ -840,110 +851,111 @@ export function LiveScreen({
     <div className="computer-live flex flex-col gap-2">
       {/* 浏览器外壳：标签栏 / 地址栏 / 收藏栏放在同一块玻璃工具条上（DESIGN §96）。 */}
       {aboveUrlbar || driving || belowUrlbar ? (
-      <div className="computer-chrome">
-      {aboveUrlbar}
-      {driving ? (
-        <form
-          aria-label={"浏览器地址栏"}
-          className="computer-urlbar"
-          onSubmit={submitAddress}
-        >
-          <button
-            aria-label={"后退"}
-            className="computer-urlbar-btn"
-            disabled={toolbarDisabled}
-            onClick={() => navigate({ type: "history", action: "back" })}
-            title={"后退"}
-            type="button"
-          >
-            <IconArrowLeft className="size-4" />
-          </button>
-          <button
-            aria-label={"前进"}
-            className="computer-urlbar-btn"
-            disabled={toolbarDisabled}
-            onClick={() => navigate({ type: "history", action: "forward" })}
-            title={"前进"}
-            type="button"
-          >
-            <IconArrowRight className="size-4" />
-          </button>
-          <button
-            aria-label={"刷新"}
-            className="computer-urlbar-btn"
-            disabled={toolbarDisabled}
-            onClick={() => navigate({ type: "history", action: "reload" })}
-            title={"刷新"}
-            type="button"
-          >
-            {navBusy ? (
-              <IconLoader2 className="size-4 animate-spin" />
-            ) : (
-              <IconRefresh className="size-4" />
-            )}
-          </button>
-          <label className="computer-urlbar-field">
-            <IconWorld className="size-4 shrink-0 opacity-60" />
-            <input
-              aria-label={"网址"}
-              autoComplete="off"
-              autoCorrect="off"
-              disabled={toolbarDisabled}
-              onBlur={() => setDraft(null)}
-              onChange={(event) => setDraft(event.target.value)}
-              onFocus={(event) => {
-                setDraft(pageUrl);
-                event.currentTarget.select();
-              }}
-              placeholder={"输入网址或搜索内容，回车打开"}
-              spellCheck={false}
-              value={draft ?? pageUrl}
-            />
-          </label>
-          {urlbarEnd?.(pageUrl)}
-        </form>
-      ) : null}
-      {belowUrlbar}
-      {driving && navProblem ? (
-        <p className="computer-urlbar-problem" role="alert">
-          {navProblem}
-        </p>
-      ) : null}
-      </div>
+        <div className="computer-chrome">
+          {aboveUrlbar}
+          {driving ? (
+            <form
+              aria-label={"浏览器地址栏"}
+              className="computer-urlbar"
+              onSubmit={submitAddress}
+            >
+              <button
+                aria-label={"后退"}
+                className="computer-urlbar-btn"
+                disabled={toolbarDisabled}
+                onClick={() => navigate({ type: "history", action: "back" })}
+                title={"后退"}
+                type="button"
+              >
+                <IconArrowLeft className="size-4" />
+              </button>
+              <button
+                aria-label={"前进"}
+                className="computer-urlbar-btn"
+                disabled={toolbarDisabled}
+                onClick={() => navigate({ type: "history", action: "forward" })}
+                title={"前进"}
+                type="button"
+              >
+                <IconArrowRight className="size-4" />
+              </button>
+              <button
+                aria-label={"刷新"}
+                className="computer-urlbar-btn"
+                disabled={toolbarDisabled}
+                onClick={() => navigate({ type: "history", action: "reload" })}
+                title={"刷新"}
+                type="button"
+              >
+                {navBusy ? (
+                  <IconLoader2 className="size-4 animate-spin" />
+                ) : (
+                  <IconRefresh className="size-4" />
+                )}
+              </button>
+              <label className="computer-urlbar-field">
+                <IconWorld className="size-4 shrink-0 opacity-60" />
+                <input
+                  aria-label={"网址"}
+                  autoComplete="off"
+                  autoCorrect="off"
+                  disabled={toolbarDisabled}
+                  onBlur={() => setDraft(null)}
+                  onChange={(event) => setDraft(event.target.value)}
+                  onFocus={(event) => {
+                    setDraft(pageUrl);
+                    event.currentTarget.select();
+                  }}
+                  placeholder={"输入网址或搜索内容，回车打开"}
+                  spellCheck={false}
+                  value={draft ?? pageUrl}
+                />
+              </label>
+              {urlbarEnd?.(pageUrl)}
+            </form>
+          ) : null}
+          {belowUrlbar}
+          {driving && navProblem ? (
+            <p className="computer-urlbar-problem" role="alert">
+              {navProblem}
+            </p>
+          ) : null}
+        </div>
       ) : null}
       <div
         className="computer-screen relative w-full overflow-hidden rounded-xl"
         style={{ aspectRatio }}
       >
-    <canvas
-      ref={canvasRef}
-      className={`block h-auto w-full ${driving ? "cursor-crosshair" : canAutoTakeover ? "cursor-pointer" : ""}`}
-      // Only forward input during takeover; when watching with auto-takeover enabled, only active mousedown triggers takeover.
-      {...(driving
-        ? {
-            onMouseDown: onMouse("pressed"),
-            onMouseUp: onMouse("released"),
-            onMouseMove: onMouse("moved"),
-            onContextMenu: (event: React.MouseEvent) => event.preventDefault(),
-          }
-        : canAutoTakeover
-          ? {
-              onMouseDown: handleAutoTakeoverMouseDown,
-            }
-          : {})}
-      aria-label={
-        driving
-          ? "助理的屏幕。您有控制权：点击并在此输入。"
-          : watchOnly
-            ? "助理的屏幕，实时（仅观摩模式）"
+        <canvas
+          ref={canvasRef}
+          className={`block h-auto w-full ${driving ? "cursor-crosshair" : canAutoTakeover ? "cursor-pointer" : ""}`}
+          // Only forward input during takeover; when watching with auto-takeover enabled, only active mousedown triggers takeover.
+          {...(driving
+            ? {
+                onMouseDown: onMouse("pressed"),
+                onMouseUp: onMouse("released"),
+                onMouseMove: onMouse("moved"),
+                onContextMenu: (event: React.MouseEvent) =>
+                  event.preventDefault(),
+              }
             : canAutoTakeover
-              ? "助理的屏幕，实时。点击画面可自动接管控制。"
-              : "助理的屏幕，实时"
-      }
-      data-connected={connected}
-      data-has-frame={hasFrame}
-      data-watch-only={watchOnly ? "true" : undefined}
-    />
+              ? {
+                  onMouseDown: handleAutoTakeoverMouseDown,
+                }
+              : {})}
+          aria-label={
+            driving
+              ? "助理的屏幕。您有控制权：点击并在此输入。"
+              : watchOnly
+                ? "助理的屏幕，实时（仅观摩模式）"
+                : canAutoTakeover
+                  ? "助理的屏幕，实时。点击画面可自动接管控制。"
+                  : "助理的屏幕，实时"
+          }
+          data-connected={connected}
+          data-has-frame={hasFrame}
+          data-watch-only={watchOnly ? "true" : undefined}
+        />
         {!driving && autoTakeoverBusy ? (
           <div
             className="pointer-events-none absolute inset-x-0 bottom-3 z-10 flex justify-center px-3"

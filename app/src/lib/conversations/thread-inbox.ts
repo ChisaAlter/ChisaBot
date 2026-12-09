@@ -90,7 +90,10 @@ function rememberOwn(id: string) {
 
 const queues = new Map<string, QueuedMessage[]>();
 /** 收件箱恢复出的非终态分诊 / 纠偏元数据（按 threadId -> messageId 叠加到正式历史气泡，绝不凭空拼装 delegated 气泡）。 */
-const restoredTriage = new Map<string, ReadonlyMap<string, RestoredInboxTriage>>();
+const restoredTriage = new Map<
+  string,
+  ReadonlyMap<string, RestoredInboxTriage>
+>();
 /** 刚被读进去的消息 id → 读到的时间（「已读取」标记几秒后淡出）。 */
 const readAt = new Map<string, number>();
 const readMarkListeners = new Map<string, Set<() => void>>();

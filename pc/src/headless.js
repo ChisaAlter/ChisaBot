@@ -28,19 +28,26 @@ const { attachAgentRuntime } = require("./agent-runtime/attach");
 const auth = require("./agent/auth");
 const { readConfigFileStrictSync } = require("./safe-fs");
 
-const VERSION = typeof __CHISABOT_NODE_VERSION__ !== "undefined" ? __CHISABOT_NODE_VERSION__ : require("../package.json").version; // eslint-disable-line no-undef
+const VERSION =
+  typeof __CHISABOT_NODE_VERSION__ !== "undefined"
+    ? __CHISABOT_NODE_VERSION__
+    : require("../package.json").version; // eslint-disable-line no-undef
 const SERVICE = "chisabot-node";
 
 function arg(name, fallback) {
   const i = process.argv.indexOf(`--${name}`);
-  return i > 0 && process.argv[i + 1] && !process.argv[i + 1].startsWith("--") ? process.argv[i + 1] : fallback;
+  return i > 0 && process.argv[i + 1] && !process.argv[i + 1].startsWith("--")
+    ? process.argv[i + 1]
+    : fallback;
 }
 const flag = (name) => process.argv.includes(`--${name}`);
 
 function defaultDir() {
   if (process.env.CHISABOT_NODE_DIR) return process.env.CHISABOT_NODE_DIR;
   const uid = typeof process.getuid === "function" ? process.getuid() : -1;
-  return uid === 0 ? "/opt/chisabot-node" : path.join(os.homedir(), ".chisabot-node");
+  return uid === 0
+    ? "/opt/chisabot-node"
+    : path.join(os.homedir(), ".chisabot-node");
 }
 
 function configPath(dir) {
@@ -119,18 +126,33 @@ async function pair(dir) {
   const name = arg("name", os.hostname());
   const response = await fetch(`${server}/api/devices/agent/pair`, {
     method: "POST",
-    headers: { "content-type": "application/json", Origin: server, "User-Agent": `chisabot-node/${VERSION}` },
+    headers: {
+      "content-type": "application/json",
+      Origin: server,
+      "User-Agent": `chisabot-node/${VERSION}`,
+    },
     body: JSON.stringify({ code, ...clientInfo(name) }),
   });
   const body = await response.json().catch(() => ({}));
-  if (!response.ok || !body.token) throw new Error(body.error || `配对失败（HTTP ${response.status}）`);
+  if (!response.ok || !body.token)
+    throw new Error(body.error || `配对失败（HTTP ${response.status}）`);
   const previous = readConfig(dir);
   if (previous?.token && previous.server) {
     // 重新安装：作废旧令牌（失败也不要紧，网页上能撤销）
-    await auth.unenroll({ serverUrl: previous.server, token: previous.token }).catch(() => false);
+    await auth
+      .unenroll({ serverUrl: previous.server, token: previous.token })
+      .catch(() => false);
   }
-  writeConfig(dir, { server, token: body.token, name: body.device?.name || name, deviceId: body.device?.id, allowFullAccess: !flag("no-full-access") });
-  console.log(`已登记为「${body.device?.name || name}」（${body.device?.id}），配置在 ${configPath(dir)}`);
+  writeConfig(dir, {
+    server,
+    token: body.token,
+    name: body.device?.name || name,
+    deviceId: body.device?.id,
+    allowFullAccess: !flag("no-full-access"),
+  });
+  console.log(
+    `已登记为「${body.device?.name || name}」（${body.device?.id}），配置在 ${configPath(dir)}`,
+  );
 }
 
 function run(dir) {
@@ -145,7 +167,10 @@ function run(dir) {
     accessibilityBridge,
   });
   // 本地 agent（Claude Code / Codex / 内置循环…，docs/local-agents.md）：和节点共用这条连接。
-  const agentRuntime = attachAgentRuntime({ log: (line) => console.log(new Date().toISOString(), `[本地 agent] ${line}`) });
+  const agentRuntime = attachAgentRuntime({
+    log: (line) =>
+      console.log(new Date().toISOString(), `[本地 agent] ${line}`),
+  });
   const agent = createNodeAgent({
     onExtra: agentRuntime.onExtra,
     serverUrl: config.server,
@@ -157,12 +182,22 @@ function run(dir) {
   });
   agentRuntime.bind(agent);
   const log = (...parts) => console.log(new Date().toISOString(), ...parts);
-  agent.events.on("state", ({ state, detail }) => log(`[状态] ${state}${detail ? `（${detail}）` : ""}`));
-  agent.events.on("config", (device) =>
-    log(`[配置] ${device.name} paused=${device.paused} fullAccess=${!!device.fullAccess} roots=${JSON.stringify(device.allowedRoots)}`),
+  agent.events.on("state", ({ state, detail }) =>
+    log(`[状态] ${state}${detail ? `（${detail}）` : ""}`),
   );
-  agent.events.on("full_access", (e) => log(`[完全访问] ${e.on ? "已生效" : e.expired ? "已到期" : "已关闭"}`));
-  agent.events.on("audit", (entry) => log(`[审计] ${entry.actor} ${entry.operation} ${entry.outcome} ${entry.summary || ""}${entry.detail ? ` — ${String(entry.detail).slice(0, 200)}` : ""}`));
+  agent.events.on("config", (device) =>
+    log(
+      `[配置] ${device.name} paused=${device.paused} fullAccess=${!!device.fullAccess} roots=${JSON.stringify(device.allowedRoots)}`,
+    ),
+  );
+  agent.events.on("full_access", (e) =>
+    log(`[完全访问] ${e.on ? "已生效" : e.expired ? "已到期" : "已关闭"}`),
+  );
+  agent.events.on("audit", (entry) =>
+    log(
+      `[审计] ${entry.actor} ${entry.operation} ${entry.outcome} ${entry.summary || ""}${entry.detail ? ` — ${String(entry.detail).slice(0, 200)}` : ""}`,
+    ),
+  );
   let stopping = false;
   const shutdown = async (reason) => {
     if (stopping) return;
@@ -188,7 +223,9 @@ function run(dir) {
     process.exit(0);
   };
   agent.events.on("revoked", () => {
-    log("[撤销] 设备已在网页上被撤销，节点退出。重新安装请在网页上生成新的安装命令。");
+    log(
+      "[撤销] 设备已在网页上被撤销，节点退出。重新安装请在网页上生成新的安装命令。",
+    );
     // 退出码 0：systemd Restart=on-failure 不会再拉起
     void shutdown("revoked");
   });
@@ -208,7 +245,9 @@ function installService(dir) {
   const uid = typeof process.getuid === "function" ? process.getuid() : -1;
   if (process.platform === "linux") {
     if (!fs.existsSync("/run/systemd/system")) {
-      console.log(`这台机器没有 systemd。手动运行（可放进 crontab @reboot 或 supervisord）：\n  ${node} ${script} run --dir ${dir}`);
+      console.log(
+        `这台机器没有 systemd。手动运行（可放进 crontab @reboot 或 supervisord）：\n  ${node} ${script} run --dir ${dir}`,
+      );
       return;
     }
     const unit = `[Unit]
@@ -228,18 +267,32 @@ WantedBy=${uid === 0 ? "multi-user.target" : "default.target"}
     if (uid === 0) {
       fs.writeFileSync(`/etc/systemd/system/${SERVICE}.service`, unit);
       spawnSync("systemctl", ["daemon-reload"], { stdio: "inherit" });
-      spawnSync("systemctl", ["enable", "--now", SERVICE], { stdio: "inherit" });
+      spawnSync("systemctl", ["enable", "--now", SERVICE], {
+        stdio: "inherit",
+      });
       spawnSync("systemctl", ["restart", SERVICE], { stdio: "inherit" });
-      console.log(`已安装系统服务 ${SERVICE}（systemctl status ${SERVICE}；日志 journalctl -u ${SERVICE} -f）`);
+      console.log(
+        `已安装系统服务 ${SERVICE}（systemctl status ${SERVICE}；日志 journalctl -u ${SERVICE} -f）`,
+      );
     } else {
       const unitDir = path.join(os.homedir(), ".config/systemd/user");
       fs.mkdirSync(unitDir, { recursive: true });
       fs.writeFileSync(path.join(unitDir, `${SERVICE}.service`), unit);
       spawnSync("systemctl", ["--user", "daemon-reload"], { stdio: "inherit" });
-      spawnSync("systemctl", ["--user", "enable", "--now", SERVICE], { stdio: "inherit" });
-      spawnSync("systemctl", ["--user", "restart", SERVICE], { stdio: "inherit" });
-      const linger = spawnSync("loginctl", ["enable-linger", os.userInfo().username], { stdio: "ignore" });
-      console.log(`已安装用户服务 ${SERVICE}（systemctl --user status ${SERVICE}）。${linger.status === 0 ? "已开启 linger：退出登录后也会继续运行。" : `提示：要在退出登录后继续运行，请让管理员执行 loginctl enable-linger ${os.userInfo().username}`}`);
+      spawnSync("systemctl", ["--user", "enable", "--now", SERVICE], {
+        stdio: "inherit",
+      });
+      spawnSync("systemctl", ["--user", "restart", SERVICE], {
+        stdio: "inherit",
+      });
+      const linger = spawnSync(
+        "loginctl",
+        ["enable-linger", os.userInfo().username],
+        { stdio: "ignore" },
+      );
+      console.log(
+        `已安装用户服务 ${SERVICE}（systemctl --user status ${SERVICE}）。${linger.status === 0 ? "已开启 linger：退出登录后也会继续运行。" : `提示：要在退出登录后继续运行，请让管理员执行 loginctl enable-linger ${os.userInfo().username}`}`,
+      );
     }
     return;
   }
@@ -256,7 +309,10 @@ WantedBy=${uid === 0 ? "multi-user.target" : "default.target"}
 <key>StandardErrorPath</key><string>${dir}/node.log</string>
 </dict></plist>
 `;
-    const target = uid === 0 ? `/Library/LaunchDaemons/${label}.plist` : path.join(os.homedir(), `Library/LaunchAgents/${label}.plist`);
+    const target =
+      uid === 0
+        ? `/Library/LaunchDaemons/${label}.plist`
+        : path.join(os.homedir(), `Library/LaunchAgents/${label}.plist`);
     fs.mkdirSync(path.dirname(target), { recursive: true });
     spawnSync("launchctl", ["unload", target], { stdio: "ignore" });
     fs.writeFileSync(target, plist);
@@ -264,20 +320,30 @@ WantedBy=${uid === 0 ? "multi-user.target" : "default.target"}
     console.log(`已安装 launchd 服务 ${label}（日志 ${dir}/node.log）`);
     return;
   }
-  console.log(`这个系统不支持自动安装服务。手动运行：${node} ${script} run --dir ${dir}`);
+  console.log(
+    `这个系统不支持自动安装服务。手动运行：${node} ${script} run --dir ${dir}`,
+  );
 }
 
 function uninstallService() {
   const uid = typeof process.getuid === "function" ? process.getuid() : -1;
   if (process.platform === "linux") {
     const user = uid === 0 ? [] : ["--user"];
-    spawnSync("systemctl", [...user, "disable", "--now", SERVICE], { stdio: "inherit" });
-    const file = uid === 0 ? `/etc/systemd/system/${SERVICE}.service` : path.join(os.homedir(), `.config/systemd/user/${SERVICE}.service`);
+    spawnSync("systemctl", [...user, "disable", "--now", SERVICE], {
+      stdio: "inherit",
+    });
+    const file =
+      uid === 0
+        ? `/etc/systemd/system/${SERVICE}.service`
+        : path.join(os.homedir(), `.config/systemd/user/${SERVICE}.service`);
     fs.rmSync(file, { force: true });
     spawnSync("systemctl", [...user, "daemon-reload"], { stdio: "ignore" });
   } else if (process.platform === "darwin") {
     const label = "cn.ayase.chisabot.node";
-    const target = uid === 0 ? `/Library/LaunchDaemons/${label}.plist` : path.join(os.homedir(), `Library/LaunchAgents/${label}.plist`);
+    const target =
+      uid === 0
+        ? `/Library/LaunchDaemons/${label}.plist`
+        : path.join(os.homedir(), `Library/LaunchAgents/${label}.plist`);
     spawnSync("launchctl", ["unload", target], { stdio: "inherit" });
     fs.rmSync(target, { force: true });
   }
@@ -298,12 +364,34 @@ async function main() {
       return uninstallService(dir);
     case "status": {
       const config = readConfig(dir);
-      console.log(config ? JSON.stringify({ server: config.server, name: config.name, deviceId: config.deviceId, allowFullAccess: config.allowFullAccess !== false, version: VERSION }, null, 2) : "未配置");
+      console.log(
+        config
+          ? JSON.stringify(
+              {
+                server: config.server,
+                name: config.name,
+                deviceId: config.deviceId,
+                allowFullAccess: config.allowFullAccess !== false,
+                version: VERSION,
+              },
+              null,
+              2,
+            )
+          : "未配置",
+      );
       return;
     }
     case "logout": {
       const config = readConfig(dir);
-      if (config?.token) console.log((await auth.unenroll({ serverUrl: config.server, token: config.token })) ? "已作废令牌" : "作废令牌失败（可以在网页上撤销）");
+      if (config?.token)
+        console.log(
+          (await auth.unenroll({
+            serverUrl: config.server,
+            token: config.token,
+          }))
+            ? "已作废令牌"
+            : "作废令牌失败（可以在网页上撤销）",
+        );
       fs.rmSync(configPath(dir), { force: true });
       return;
     }
@@ -312,7 +400,9 @@ async function main() {
       console.log(VERSION);
       return;
     default:
-      console.log("用法：chisabot-node pair|run|install-service|uninstall-service|status|logout [--dir DIR]");
+      console.log(
+        "用法：chisabot-node pair|run|install-service|uninstall-service|status|logout [--dir DIR]",
+      );
       process.exit(2);
   }
 }

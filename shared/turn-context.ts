@@ -79,8 +79,7 @@ export function resolveTurnContext(input: TurnIngressFacts): TurnContext {
   const props = asPropsRecord(input.forwardedProps);
   const rawConvId =
     input.conversationId ?? input.threadId ?? input.channelId ?? "";
-  const conversationId =
-    typeof rawConvId === "string" ? rawConvId.trim() : "";
+  const conversationId = typeof rawConvId === "string" ? rawConvId.trim() : "";
 
   const isInternal =
     input.kind === "internal" ||
@@ -125,9 +124,7 @@ export function resolveTurnContext(input: TurnIngressFacts): TurnContext {
   const imPlatform = imPlatformRaw.trim();
 
   const surface: TurnSurface =
-    input.surface === "im" || imPlatform.length > 0 || imObj
-      ? "im"
-      : "web";
+    input.surface === "im" || imPlatform.length > 0 || imObj ? "im" : "web";
 
   const chatTypeRaw =
     typeof input.chatType === "string"

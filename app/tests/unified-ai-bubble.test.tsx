@@ -195,9 +195,13 @@ describe("unified AI bubble & zero floating thinking/status elements", () => {
     const dots = view.getByTestId("transcript-waiting-dots");
     expect(liveBubble.contains(dots)).toBe(true);
     expect(dots.querySelectorAll(".chat-wait-dot")).toHaveLength(3);
-    const waitLabel = dots.querySelector(".chat-wait-label")?.textContent?.trim();
+    const waitLabel = dots
+      .querySelector(".chat-wait-label")
+      ?.textContent?.trim();
     expect(waitLabel).toBeTruthy();
-    expect(ui.WAITING_COPY_POOL as readonly string[]).toContain(waitLabel ?? "");
+    expect(ui.WAITING_COPY_POOL as readonly string[]).toContain(
+      waitLabel ?? "",
+    );
     expect(view.container.textContent).not.toContain("思考中");
     expect(view.container.querySelector(".chat-status-slot")).toBeNull();
     expect(view.container.querySelector(".rs-capsule")).toBeNull();
@@ -220,9 +224,9 @@ describe("unified AI bubble & zero floating thinking/status elements", () => {
 
     const stillWaiting = view.getByTestId("transcript-waiting-dots");
     expect(stillWaiting).not.toBeNull();
-    expect(stillWaiting.querySelector(".chat-wait-label")?.textContent?.trim()).toBe(
-      waitLabel,
-    );
+    expect(
+      stillWaiting.querySelector(".chat-wait-label")?.textContent?.trim(),
+    ).toBe(waitLabel);
     expect(view.container.textContent).not.toContain("思考中");
     expect(view.container.textContent).not.toContain("内部草稿");
     expect(view.queryByTestId("chat-work-live")).toBeNull();
@@ -237,10 +241,7 @@ describe("unified AI bubble & zero floating thinking/status elements", () => {
           messages: [
             userMsg("u-1", "帮我看看今天安排"),
             reasoningMsg("r-1", "内部草稿：先整理上午会议再看下午任务"),
-            assistantMsg(
-              "a-1",
-              "今天上午十点有产品评审，下午三点同步进度。",
-            ),
+            assistantMsg("a-1", "今天上午十点有产品评审，下午三点同步进度。"),
           ],
         }),
       ),
@@ -262,7 +263,10 @@ describe("unified AI bubble & zero floating thinking/status elements", () => {
     const origClearInterval = window.clearInterval;
     const capturedCallbacks: Array<() => void> = [];
     window.setInterval = ((handler: TimerHandler, timeout?: number) => {
-      if (timeout === ui.WAITING_COPY_ROTATE_MS && typeof handler === "function") {
+      if (
+        timeout === ui.WAITING_COPY_ROTATE_MS &&
+        typeof handler === "function"
+      ) {
         capturedCallbacks.push(handler as () => void);
       }
       return 1001 as unknown as number;
@@ -285,7 +289,9 @@ describe("unified AI bubble & zero floating thinking/status elements", () => {
         .getByTestId("transcript-waiting-dots")
         .querySelector(".chat-wait-label")
         ?.textContent?.trim();
-      expect(ui.WAITING_COPY_POOL as readonly string[]).toContain(firstLabel ?? "");
+      expect(ui.WAITING_COPY_POOL as readonly string[]).toContain(
+        firstLabel ?? "",
+      );
       expect(capturedCallbacks.length).toBeGreaterThan(0);
 
       // 超过 WAITING_COPY_ROTATE_MS 触发轮换，切换到另一条不同文案。
@@ -296,7 +302,9 @@ describe("unified AI bubble & zero floating thinking/status elements", () => {
         .getByTestId("transcript-waiting-dots")
         .querySelector(".chat-wait-label")
         ?.textContent?.trim();
-      expect(ui.WAITING_COPY_POOL as readonly string[]).toContain(secondLabel ?? "");
+      expect(ui.WAITING_COPY_POOL as readonly string[]).toContain(
+        secondLabel ?? "",
+      );
       expect(secondLabel).not.toBe(firstLabel);
 
       // 重连提示优先展示，不被默认文案覆盖。
@@ -535,7 +543,9 @@ describe("unified AI bubble & zero floating thinking/status elements", () => {
         }),
       ),
     );
-    const procWrap = standaloneView.container.querySelector(".chat-bubble-process");
+    const procWrap = standaloneView.container.querySelector(
+      ".chat-bubble-process",
+    );
     expect(procWrap).not.toBeNull();
     expect(procWrap?.classList.contains("is-only")).toBe(true);
   });

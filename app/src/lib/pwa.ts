@@ -15,7 +15,11 @@ type InstallPromptEvent = Event & {
 
 export function isNativeClient(): boolean {
   if (typeof window === "undefined") return false;
-  return Boolean((window as { chisabotWindow?: unknown }).chisabotWindow) || isAndroidApp() || /\bElectron\//.test(navigator.userAgent);
+  return (
+    Boolean((window as { chisabotWindow?: unknown }).chisabotWindow) ||
+    isAndroidApp() ||
+    /\bElectron\//.test(navigator.userAgent)
+  );
 }
 
 let deferred: InstallPromptEvent | null = null;
@@ -71,24 +75,42 @@ export async function promptInstall(): Promise<boolean> {
 export function isIOSSafari(): boolean {
   if (typeof navigator === "undefined" || !isIOS()) return false;
   const ua = navigator.userAgent;
-  return /Safari\//.test(ua) && !/CriOS|FxiOS|EdgiOS|OPiOS|YaBrowser|MicroMessenger|QQ\/|Weibo|DingTalk/i.test(ua);
+  return (
+    /Safari\//.test(ua) &&
+    !/CriOS|FxiOS|EdgiOS|OPiOS|YaBrowser|MicroMessenger|QQ\/|Weibo|DingTalk/i.test(
+      ua,
+    )
+  );
 }
 
 const SW_OFF_KEY = "chisabot-sw";
 
 async function registerServiceWorker() {
-  if (!("serviceWorker" in navigator) || !window.isSecureContext || import.meta.env.DEV) return;
+  if (
+    !("serviceWorker" in navigator) ||
+    !window.isSecureContext ||
+    import.meta.env.DEV
+  )
+    return;
   let off = false;
   try {
     off = window.localStorage.getItem(SW_OFF_KEY) === "off";
   } catch {}
   if (off || isNativeClient()) {
     // 退路：关掉时把已经装上的注销（PC / 安卓客户端里也不留）。
-    const registrations = await navigator.serviceWorker.getRegistrations().catch(() => []);
-    await Promise.all(registrations.map((registration) => registration.unregister().catch(() => false)));
+    const registrations = await navigator.serviceWorker
+      .getRegistrations()
+      .catch(() => []);
+    await Promise.all(
+      registrations.map((registration) =>
+        registration.unregister().catch(() => false),
+      ),
+    );
     return;
   }
-  await navigator.serviceWorker.register("/sw.js", { scope: "/", updateViaCache: "none" }).catch(() => {});
+  await navigator.serviceWorker
+    .register("/sw.js", { scope: "/", updateViaCache: "none" })
+    .catch(() => {});
 }
 
 const SIZED_KEY = "chisabot-pwa-window-sized";
@@ -108,13 +130,18 @@ function sizeDesktopWindow() {
   }
   const availW = window.screen.availWidth || 0;
   const availH = window.screen.availHeight || 0;
-  if (!availW || !availH || window.outerWidth >= Math.min(1200, availW - 40)) return;
+  if (!availW || !availH || window.outerWidth >= Math.min(1200, availW - 40))
+    return;
   const width = Math.min(1440, availW - 48);
   const height = Math.min(920, availH - 48);
   try {
     window.resizeTo(width, height);
-    const left = ((window.screen as { availLeft?: number }).availLeft ?? 0) + Math.round((availW - width) / 2);
-    const top = ((window.screen as { availTop?: number }).availTop ?? 0) + Math.round((availH - height) / 2);
+    const left =
+      ((window.screen as { availLeft?: number }).availLeft ?? 0) +
+      Math.round((availW - width) / 2);
+    const top =
+      ((window.screen as { availTop?: number }).availTop ?? 0) +
+      Math.round((availH - height) / 2);
     window.moveTo(left, top);
   } catch {}
 }
@@ -130,7 +157,8 @@ export function installPwa() {
     return;
   }
   // index.html 的内联脚本可能比这里早接到事件（存在 window.__chisabotInstallPrompt）。
-  const early = (window as { __chisabotInstallPrompt?: InstallPromptEvent }).__chisabotInstallPrompt;
+  const early = (window as { __chisabotInstallPrompt?: InstallPromptEvent })
+    .__chisabotInstallPrompt;
   if (early) {
     deferred = early;
     refreshSnapshot();
@@ -148,7 +176,14 @@ export function installPwa() {
   sizeDesktopWindow();
   // 不和首屏抢网络：页面加载完、空闲时再注册。
   const register = () => {
-    const idle = (window as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback;
+    const idle = (
+      window as {
+        requestIdleCallback?: (
+          cb: () => void,
+          opts?: { timeout: number },
+        ) => number;
+      }
+    ).requestIdleCallback;
     if (idle) idle(() => void registerServiceWorker(), { timeout: 5000 });
     else window.setTimeout(() => void registerServiceWorker(), 2000);
   };

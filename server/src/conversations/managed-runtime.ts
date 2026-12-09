@@ -198,7 +198,8 @@ export function createManagedDshRuntimes(options: {
     const looksLikePath =
       nodeBin.includes("/") || nodeBin.includes("\\") || nodeBin.includes(":");
     return (
-      looksLikePath && norm(resolve(nodeBin)) === norm(resolve(process.execPath))
+      looksLikePath &&
+      norm(resolve(nodeBin)) === norm(resolve(process.execPath))
     );
   }
 

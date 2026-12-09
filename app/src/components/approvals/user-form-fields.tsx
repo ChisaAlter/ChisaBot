@@ -252,10 +252,7 @@ export function StructuredQuestionBody({
 
   if (expired) {
     return (
-      <p
-        className="text-sm text-[var(--ink-4)]"
-        data-testid="question-expired"
-      >
+      <p className="text-sm text-[var(--ink-4)]" data-testid="question-expired">
         {"已过期——这个问题不再接受回答。"}
       </p>
     );

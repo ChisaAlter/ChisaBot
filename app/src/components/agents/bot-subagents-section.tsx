@@ -117,7 +117,9 @@ export function subagentHealthBadge(target: BotSubagentCatalogItem): {
     }
     return {
       tone: "ok",
-      label: target.version ? `已就绪 · v${target.version.replace(/^v/, "")}` : "已就绪 · 内置内核",
+      label: target.version
+        ? `已就绪 · v${target.version.replace(/^v/, "")}`
+        : "已就绪 · 内置内核",
       ready: true,
     };
   }
@@ -192,7 +194,11 @@ export function BotSubagentsSection({
         <Skeleton className="h-24 w-full" />
       </div>
     );
-    return variant === "card" ? <Card className="bp-card">{content}</Card> : content;
+    return variant === "card" ? (
+      <Card className="bp-card">{content}</Card>
+    ) : (
+      content
+    );
   }
 
   if (grantQuery.isError || !grantQuery.data?.grant) {
@@ -358,7 +364,9 @@ export function BotSubagentsSection({
                     aria-label={`授权子代理 ${target.name}`}
                     checked={checked}
                     disabled={!canManage || saving}
-                    onCheckedChange={(val) => toggleTarget(target, Boolean(val))}
+                    onCheckedChange={(val) =>
+                      toggleTarget(target, Boolean(val))
+                    }
                   />
                 ) : (
                   <StatusPill
@@ -472,7 +480,9 @@ export function BotSubagentsSection({
               {depthControlNode}
             </SettingRow>
 
-            <div className="border-t border-[var(--line)]">{targetListNode}</div>
+            <div className="border-t border-[var(--line)]">
+              {targetListNode}
+            </div>
           </>
         ) : null}
       </Card>
@@ -506,7 +516,9 @@ export function BotSubagentsSection({
           <ItemContent>
             <ItemTitle>{"子代理调用范围"}</ItemTitle>
             <ItemDescription>
-              {"控制该机器人能否把编码、分析或自动化任务委派给内置或外部子代理。"}
+              {
+                "控制该机器人能否把编码、分析或自动化任务委派给内置或外部子代理。"
+              }
             </ItemDescription>
           </ItemContent>
           <ItemActions>{modeSelectNode}</ItemActions>

@@ -76,10 +76,9 @@ function subscribeTimelineKey(
 }
 
 /** 订阅指定 `turnKey` 的模块级展开态（供 `TurnTimeline` 与页脚「过程」按钮双向同步）。 */
-export function useTimelineOpen(turnKey: string): readonly [
-  boolean,
-  (next: boolean | ((prev: boolean) => boolean)) => void,
-] {
+export function useTimelineOpen(
+  turnKey: string,
+): readonly [boolean, (next: boolean | ((prev: boolean) => boolean)) => void] {
   const open = useSyncExternalStore(
     useCallback(
       (onStoreChange) => subscribeTimelineKey(turnKey, onStoreChange),
@@ -104,9 +103,10 @@ export function useTimelineOpen(turnKey: string): readonly [
  * 零 `useEffect`，直接以 React 派生状态追踪。
  */
 export function useDrawnOnceOpened(open: boolean, resetKey?: string): boolean {
-  const [state, setState] = useState<{ key: string | undefined; drawn: boolean }>(
-    () => ({ key: resetKey, drawn: open }),
-  );
+  const [state, setState] = useState<{
+    key: string | undefined;
+    drawn: boolean;
+  }>(() => ({ key: resetKey, drawn: open }));
   if (state.key !== resetKey) {
     setState({ key: resetKey, drawn: open });
     return open;
@@ -252,11 +252,7 @@ export function TurnTimeline({
   const collapseId = useId();
   const isOpen = controlledOpen ?? storedOpen;
   const drawn = useDrawnOnceOpened(isOpen, turnKey);
-  const shouldRenderBody = unmountWhenClosed
-    ? isOpen
-    : lazyBody
-      ? drawn
-      : true;
+  const shouldRenderBody = unmountWhenClosed ? isOpen : lazyBody ? drawn : true;
 
   const handleToggle = () => {
     const next = !isOpen;

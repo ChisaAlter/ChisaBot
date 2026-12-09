@@ -300,11 +300,7 @@ export function QuickSpotlight() {
   };
 
   return (
-    <DialogPrimitive.Root
-      modal
-      onOpenChange={handleOpenChange}
-      open={open}
-    >
+    <DialogPrimitive.Root modal onOpenChange={handleOpenChange} open={open}>
       <DialogPrimitive.Portal>
         <DialogPrimitive.Backdrop className="chat-spotlight-backdrop" />
         <DialogPrimitive.Popup

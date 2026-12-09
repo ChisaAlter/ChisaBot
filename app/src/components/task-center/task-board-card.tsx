@@ -43,7 +43,10 @@ export function MarkdownBoardCardItem({
   boardWritable: boolean;
   isDragging: boolean;
   insertBefore: boolean;
-  onStartDrag: (event: ReactPointerEvent<HTMLElement>, movable: boolean) => void;
+  onStartDrag: (
+    event: ReactPointerEvent<HTMLElement>,
+    movable: boolean,
+  ) => void;
   onOpen: () => void;
   onMove: (lane: TaskHorizonLane) => void;
   onDispatch: () => void;
@@ -62,11 +65,7 @@ export function MarkdownBoardCardItem({
         onPointerDown={(e) => onStartDrag(e, canMove)}
       >
         <div className="tc-board-card-top">
-          <button
-            className="tc-board-card-main"
-            onClick={onOpen}
-            type="button"
-          >
+          <button className="tc-board-card-main" onClick={onOpen} type="button">
             <div className="tc-board-card-meta">
               <span className="tc-board-id-chip">{card.id}</span>
               {card.size ? <span className="tc-chip">{card.size}</span> : null}
@@ -138,7 +137,10 @@ export function PersonalBoardCardItem({
   inShipped: boolean;
   isDragging: boolean;
   insertBefore: boolean;
-  onStartDrag: (event: ReactPointerEvent<HTMLElement>, movable: boolean) => void;
+  onStartDrag: (
+    event: ReactPointerEvent<HTMLElement>,
+    movable: boolean,
+  ) => void;
   onOpen: () => void;
   onMove: (lane: TaskHorizonLane) => void;
   onStartNow: () => void;
@@ -156,11 +158,7 @@ export function PersonalBoardCardItem({
         onPointerDown={(e) => onStartDrag(e, canDragPersonal)}
       >
         <div className="tc-board-card-top">
-          <button
-            className="tc-board-card-main"
-            onClick={onOpen}
-            type="button"
-          >
+          <button className="tc-board-card-main" onClick={onOpen} type="button">
             <div className="tc-board-card-meta">
               <span className="tc-chip">{STATUS_LABELS[task.status]}</span>
               {cardId ? (
@@ -227,12 +225,14 @@ function BoardCardMenu({
         <DropdownMenuGroup>
           <DropdownMenuLabel>{"调度与协同"}</DropdownMenuLabel>
           {canMove && !inShipped
-            ? TASK_HORIZON_LANES.filter((l) => l !== currentLane).map((lane) => (
-                <DropdownMenuItem key={lane} onClick={() => onMove(lane)}>
-                  <IconArrowRight aria-hidden className="size-3.5" />
-                  {`移到：${TASK_HORIZON_LABELS[lane]}`}
-                </DropdownMenuItem>
-              ))
+            ? TASK_HORIZON_LANES.filter((l) => l !== currentLane).map(
+                (lane) => (
+                  <DropdownMenuItem key={lane} onClick={() => onMove(lane)}>
+                    <IconArrowRight aria-hidden className="size-3.5" />
+                    {`移到：${TASK_HORIZON_LABELS[lane]}`}
+                  </DropdownMenuItem>
+                ),
+              )
             : null}
           {canMove && !inShipped ? <DropdownMenuSeparator /> : null}
           <DropdownMenuItem onClick={onDispatch}>

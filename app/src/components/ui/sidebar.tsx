@@ -165,15 +165,7 @@ function SidebarProvider({
       sidebarWidth,
       toggleSidebar,
     }),
-    [
-      state,
-      open,
-      setOpen,
-      isMobile,
-      openMobile,
-      sidebarWidth,
-      toggleSidebar,
-    ],
+    [state, open, setOpen, isMobile, openMobile, sidebarWidth, toggleSidebar],
   );
 
   return (
@@ -286,9 +278,7 @@ function Sidebar({
           // 真正的一层玻璃仍由里面的 glass-side-card / acct-card 自己画。
           className={cn(
             "sidebar-mobile-sheet w-(--sidebar-width)! max-w-none! min-w-0 p-0 text-sidebar-foreground",
-            phone
-              ? "glass hk-drawer bg-sidebar"
-              : "sidebar-desktop-drawer",
+            phone ? "glass hk-drawer bg-sidebar" : "sidebar-desktop-drawer",
           )}
           overlayClassName="hk-drawer-overlay"
           showCloseButton={false}

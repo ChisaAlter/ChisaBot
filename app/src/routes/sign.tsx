@@ -254,7 +254,9 @@ function SignScreen() {
           initial="hidden"
           variants={{
             hidden: {},
-            shown: { transition: { staggerChildren: ENTRANCE_STAGGER_SECONDS } },
+            shown: {
+              transition: { staggerChildren: ENTRANCE_STAGGER_SECONDS },
+            },
           }}
         >
           <motion.div

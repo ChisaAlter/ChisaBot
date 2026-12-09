@@ -17,11 +17,18 @@ const MAX_TAG = "</tool_call>".length;
 
 /** 正文里一段文字形式的工具调用 → 给人看的一句说明。 */
 export function textualToolCallNote(span: string): string {
-  const name = /<function=([\w.-]+)/.exec(span)?.[1] ?? /"name"\s*:\s*"([\w.-]+)"/.exec(span)?.[1];
+  const name =
+    /<function=([\w.-]+)/.exec(span)?.[1] ??
+    /"name"\s*:\s*"([\w.-]+)"/.exec(span)?.[1];
   return `（模型把一次工具调用${name ? `「${name}」` : ""}写成了文字，没有真正执行。可以让它再试一次，或换一个模型。）`;
 }
 
-type Part = { type: string; id?: string; delta?: string; [key: string]: unknown };
+type Part = {
+  type: string;
+  id?: string;
+  delta?: string;
+  [key: string]: unknown;
+};
 export type ThinkPiece = { kind: "text" | "reasoning"; text: string };
 
 /** 有状态的切分器：喂正文片段，吐出 text / reasoning 片段。 */
@@ -38,14 +45,19 @@ export class ThinkSplitter {
       if (!this.inThink) {
         const m = OPEN.exec(this.pending);
         if (m) {
-          if (m.index > 0) out.push({ kind: "text", text: this.pending.slice(0, m.index) });
+          if (m.index > 0)
+            out.push({ kind: "text", text: this.pending.slice(0, m.index) });
           this.pending = this.pending.slice(m.index + m[0].length);
           this.inThink = true;
           this.closeTag = `</${m[1].toLowerCase()}>`;
           this.span = "";
           continue;
         }
-        const keep = partialTagTail(this.pending, ["<think>", "<thinking>", "<tool_call>"]);
+        const keep = partialTagTail(this.pending, [
+          "<think>",
+          "<thinking>",
+          "<tool_call>",
+        ]);
         const emit = this.pending.slice(0, this.pending.length - keep);
         if (emit) out.push({ kind: "text", text: emit });
         this.pending = this.pending.slice(this.pending.length - keep);
@@ -53,11 +65,18 @@ export class ThinkSplitter {
       }
       const at = this.pending.toLowerCase().indexOf(this.closeTag);
       if (at >= 0) {
-        if (at > 0) out.push({ kind: "reasoning", text: this.pending.slice(0, at) });
+        if (at > 0)
+          out.push({ kind: "reasoning", text: this.pending.slice(0, at) });
         this.span += this.pending.slice(0, at);
-        this.pending = this.pending.slice(at + this.closeTag.length).replace(/^\s+/, "");
+        this.pending = this.pending
+          .slice(at + this.closeTag.length)
+          .replace(/^\s+/, "");
         this.inThink = false;
-        if (this.closeTag === "</tool_call>") out.push({ kind: "text", text: `${textualToolCallNote(this.span)}\n\n` });
+        if (this.closeTag === "</tool_call>")
+          out.push({
+            kind: "text",
+            text: `${textualToolCallNote(this.span)}\n\n`,
+          });
         continue;
       }
       const keep = partialTagTail(this.pending, [this.closeTag]);
@@ -73,7 +92,9 @@ export class ThinkSplitter {
   flush(): ThinkPiece[] {
     const rest = this.pending;
     this.pending = "";
-    return rest ? [{ kind: this.inThink ? "reasoning" : "text", text: rest }] : [];
+    return rest
+      ? [{ kind: this.inThink ? "reasoning" : "text", text: rest }]
+      : [];
   }
 }
 
@@ -82,7 +103,8 @@ function partialTagTail(text: string, tags: string[]): number {
   const lower = text.slice(-MAX_TAG).toLowerCase();
   for (let n = Math.min(lower.length, MAX_TAG - 1); n > 0; n--) {
     const tail = lower.slice(lower.length - n);
-    if (tags.some((tag) => tag.startsWith(tail) && tail.length < tag.length)) return n;
+    if (tags.some((tag) => tag.startsWith(tail) && tail.length < tag.length))
+      return n;
   }
   return 0;
 }
@@ -109,7 +131,11 @@ export function thinkTagTransform(): TransformStream<Part, Part> {
   const reasoningOpen = new Map<string, string>(); // text id -> reasoning id
   const textOpen = new Set<string>();
   let seq = 0;
-  const emit = (controller: TransformStreamDefaultController<Part>, id: string, pieces: ThinkPiece[]) => {
+  const emit = (
+    controller: TransformStreamDefaultController<Part>,
+    id: string,
+    pieces: ThinkPiece[],
+  ) => {
     for (const p of pieces) {
       if (!p.text) continue;
       if (p.kind === "reasoning") {
@@ -173,7 +199,8 @@ export function thinkTagTransform(): TransformStream<Part, Part> {
     },
     flush(controller) {
       for (const [id, s] of splitters) emit(controller, id, s.flush());
-      for (const rid of reasoningOpen.values()) controller.enqueue({ type: "reasoning-end", id: rid });
+      for (const rid of reasoningOpen.values())
+        controller.enqueue({ type: "reasoning-end", id: rid });
       for (const id of textOpen) controller.enqueue({ type: "text-end", id });
     },
   });
@@ -186,26 +213,44 @@ export function thinkTagLanguageModel<T>(model: T): T {
   return new Proxy(model as unknown as object, {
     get(object, property) {
       if (property === "doStream" && typeof target.doStream === "function") {
-        const method = target.doStream as (o: unknown) => Promise<{ stream: ReadableStream<Part> }>;
+        const method = target.doStream as (
+          o: unknown,
+        ) => Promise<{ stream: ReadableStream<Part> }>;
         return async (options: unknown) => {
           const result = await method.call(object, options);
-          return { ...result, stream: result.stream.pipeThrough(thinkTagTransform()) };
+          return {
+            ...result,
+            stream: result.stream.pipeThrough(thinkTagTransform()),
+          };
         };
       }
-      if (property === "doGenerate" && typeof target.doGenerate === "function") {
-        const method = target.doGenerate as (o: unknown) => Promise<{ content?: Part[] }>;
+      if (
+        property === "doGenerate" &&
+        typeof target.doGenerate === "function"
+      ) {
+        const method = target.doGenerate as (
+          o: unknown,
+        ) => Promise<{ content?: Part[] }>;
         return async (options: unknown) => {
           const result = await method.call(object, options);
           if (!Array.isArray(result.content)) return result;
           const content: Part[] = [];
           for (const c of result.content) {
-            if (c.type !== "text" || typeof c.text !== "string" || !OPEN.test(c.text)) {
+            if (
+              c.type !== "text" ||
+              typeof c.text !== "string" ||
+              !OPEN.test(c.text)
+            ) {
               content.push(c);
               continue;
             }
             for (const p of splitThinkTags(c.text)) {
               if (p.kind === "text" && !p.text.trim()) continue;
-              content.push(p.kind === "reasoning" ? { type: "reasoning", text: p.text } : { ...c, text: p.text });
+              content.push(
+                p.kind === "reasoning"
+                  ? { type: "reasoning", text: p.text }
+                  : { ...c, text: p.text },
+              );
             }
           }
           return { ...result, content };

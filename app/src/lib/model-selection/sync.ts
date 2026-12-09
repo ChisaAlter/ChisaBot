@@ -3,11 +3,15 @@ import { modelSelectionKeys } from "./queries";
 
 const CHANNEL = "chisabot-model-selection";
 const STORAGE_KEY = "chisabot-model-selection-changed";
-type ModelChange = { agentId: string; at: number } | { catalog: true; at: number };
+type ModelChange =
+  | { agentId: string; at: number }
+  | { catalog: true; at: number };
 
 /** Notifications carry only an identity. Each tab reads the authoritative value from the server. */
 export function notifyModelSelectionChanged(agentId?: string) {
-  const change: ModelChange = agentId ? { agentId, at: Date.now() } : { catalog: true, at: Date.now() };
+  const change: ModelChange = agentId
+    ? { agentId, at: Date.now() }
+    : { catalog: true, at: Date.now() };
   try {
     const channel = new BroadcastChannel(CHANNEL);
     channel.postMessage(change);
@@ -22,19 +26,31 @@ export function notifyModelSelectionChanged(agentId?: string) {
   }
 }
 
-export function listenForModelSelectionChanges(queryClient: QueryClient): () => void {
+export function listenForModelSelectionChanges(
+  queryClient: QueryClient,
+): () => void {
   const receive = (data: unknown) => {
     if (!data || typeof data !== "object") return;
     if ("agentId" in data && typeof data.agentId === "string") {
-      void queryClient.invalidateQueries({ queryKey: modelSelectionKeys.agent(data.agentId) });
+      void queryClient.invalidateQueries({
+        queryKey: modelSelectionKeys.agent(data.agentId),
+      });
     } else if ("catalog" in data && data.catalog === true) {
-      void queryClient.invalidateQueries({ queryKey: modelSelectionKeys.catalog });
-      void queryClient.invalidateQueries({ queryKey: modelSelectionKeys.agents });
+      void queryClient.invalidateQueries({
+        queryKey: modelSelectionKeys.catalog,
+      });
+      void queryClient.invalidateQueries({
+        queryKey: modelSelectionKeys.agents,
+      });
     }
   };
   const storage = (event: StorageEvent) => {
     if (event.key !== STORAGE_KEY || !event.newValue) return;
-    try { receive(JSON.parse(event.newValue)); } catch { /* Ignore unrelated malformed notifications. */ }
+    try {
+      receive(JSON.parse(event.newValue));
+    } catch {
+      /* Ignore unrelated malformed notifications. */
+    }
   };
   window.addEventListener("storage", storage);
   let channel: BroadcastChannel | undefined;

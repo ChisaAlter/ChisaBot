@@ -7,8 +7,16 @@ import {
 } from "react";
 import { useElementSync, useTimeout } from "@/hooks";
 import { siteMonogram } from "@/lib/browser-bookmarks";
-import { DARK_INK_LUMINANCE, hexLuminance, useDarkInk } from "@/lib/favicon-tone";
-import { type BrowserTab, humanTab, useBrowserTabs } from "@/lib/computers/tabs";
+import {
+  DARK_INK_LUMINANCE,
+  hexLuminance,
+  useDarkInk,
+} from "@/lib/favicon-tone";
+import {
+  type BrowserTab,
+  humanTab,
+  useBrowserTabs,
+} from "@/lib/computers/tabs";
 
 /**
  * 机器人浏览器的标签栏（DESIGN.md §95）。
@@ -20,7 +28,13 @@ import { type BrowserTab, humanTab, useBrowserTabs } from "@/lib/computers/tabs"
  * 图标在暗色主题里：深色墨图标（GitHub 这类单色黑图标、深色字母块）垫一块浅色小底板，免得黑上加黑
  * （`is-dark-ink`，lib/favicon-tone.ts）。
  */
-export function TabFavicon({ tab, size = 16 }: { tab: Pick<BrowserTab, "favicon" | "title" | "url">; size?: number }) {
+export function TabFavicon({
+  tab,
+  size = 16,
+}: {
+  tab: Pick<BrowserTab, "favicon" | "title" | "url">;
+  size?: number;
+}) {
   const [broken, setBroken] = useState(false);
   const imgSrc = tab.favicon && !broken ? tab.favicon : undefined;
   const darkInk = useDarkInk(imgSrc);
@@ -37,11 +51,16 @@ export function TabFavicon({ tab, size = 16 }: { tab: Pick<BrowserTab, "favicon"
         width={size}
       />
     );
-  if (!/^https?:\/\//i.test(tab.url)) return <IconWorld aria-hidden className="btab-ic is-glyph" size={size} />;
+  if (!/^https?:\/\//i.test(tab.url))
+    return <IconWorld aria-hidden className="btab-ic is-glyph" size={size} />;
   const mono = siteMonogram(tab.title, tab.url);
   const monoDark = (hexLuminance(mono.color) ?? 1) < DARK_INK_LUMINANCE;
   return (
-    <span aria-hidden className={`btab-ic is-mono${monoDark ? " is-dark-ink" : ""}`} style={{ background: mono.color, width: size, height: size }}>
+    <span
+      aria-hidden
+      className={`btab-ic is-mono${monoDark ? " is-dark-ink" : ""}`}
+      style={{ background: mono.color, width: size, height: size }}
+    >
       {mono.letter}
     </span>
   );
@@ -74,13 +93,10 @@ export function TabStrip({
   const [busy, setBusy] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const strip = useRef<HTMLDivElement>(null);
-  const activeId = view?.activeId ?? view?.tabs.find((tab) => tab.active)?.id ?? null;
+  const activeId =
+    view?.activeId ?? view?.tabs.find((tab) => tab.active)?.id ?? null;
 
-  useTimeout(
-    () => setProblem(null),
-    problem ? 4000 : null,
-    problem ?? null,
-  );
+  useTimeout(() => setProblem(null), problem ? 4000 : null, problem ?? null);
 
   // 当前标签滚进可见范围（标签多、被挤到右边时）。
   useElementSync(strip, activeId ?? null, (el, id) => {
@@ -105,7 +121,11 @@ export function TabStrip({
   const full = view.tabs.length >= view.max;
   const canAct = driving && view.running;
 
-  const run = async (key: string, action: "new" | "activate" | "close", id?: string) => {
+  const run = async (
+    key: string,
+    action: "new" | "activate" | "close",
+    id?: string,
+  ) => {
     if (busy) return;
     if (!view.running) {
       setProblem("浏览器没在运行；打开一个网址后会恢复这些标签。");
@@ -153,11 +173,18 @@ export function TabStrip({
    */
   const onStripKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     const key = event.key;
-    if (key !== "ArrowLeft" && key !== "ArrowRight" && key !== "Home" && key !== "End") return;
+    if (
+      key !== "ArrowLeft" &&
+      key !== "ArrowRight" &&
+      key !== "Home" &&
+      key !== "End"
+    )
+      return;
     const ids = view.tabs.map((tab) => tab.id);
     const firstId = ids[0];
     if (firstId === undefined) return;
-    const current = activeId ?? view.tabs.find((tab) => tab.active)?.id ?? firstId;
+    const current =
+      activeId ?? view.tabs.find((tab) => tab.active)?.id ?? firstId;
     const at = Math.max(0, ids.indexOf(current));
     const next =
       key === "Home"
@@ -178,86 +205,104 @@ export function TabStrip({
     <div className={`btabs${view.running ? "" : " is-saved"}`}>
       {/* 标签 + 「+」挨在一起（和 Chrome / Edge 一样「+」紧跟最后一个标签），右端留给 `end`。 */}
       <div className="btabs-lead">
-      <div aria-label={"标签页"} className="btabs-track" onKeyDown={onStripKeyDown} ref={strip} role="tablist">
-        {view.tabs.map((tab) => {
-          const active = tab.id === activeId || (!activeId && tab.active);
-          return (
-            <div
-              aria-selected={active}
-              className={`btab${active ? " is-active" : ""}`}
-              data-tab-id={tab.id}
-              key={tab.id}
-              /*
-               * ARIA 标签页的键盘约定（2026-10-20）：整条 Tab 列表只有一个停靠点（选中那个），
-               * 左右 / Home / End 在标签之间走并切换，回车 / 空格激活当前标签。以前 role="tab" 挂在
-               * 一个不可聚焦的 div 上，键盘只能一个个 Tab 过内部按钮，读屏也念不到「已选中」。
-               */
-              onKeyDown={(event) => {
-                if (event.key !== "Enter" && event.key !== " ") return;
-                event.preventDefault();
-                if (!active && view.running) void run(`a:${tab.id}`, "activate", tab.id);
-              }}
-              role="tab"
-              tabIndex={active ? 0 : -1}
-              title={hint ? `${tab.title}\n${hint}` : tab.title}
-            >
-              <button
-                aria-disabled={!view.running}
-                className="btab-main"
-                onClick={() => {
-                  if (!active) void run(`a:${tab.id}`, "activate", tab.id);
-                  /*
-                   * 已经高亮的标签也照样再按一次（只在接管时）。
-                   *
-                   * 刚新开的标签在服务端一出生就是「当前标签」，但直播画面可能还停在上一页；这时点它以前
-                   * 什么都不发，用户以为「这个标签点不进去」（2026-10-22 反馈）。重新 activate 是幂等的：
-                   * 计算机会把它带到前台并踢一次转播，卡住的画面就跟着回来了。
-                   */
-                  else if (driving) void run(`a:${tab.id}`, "activate", tab.id);
+        <div
+          aria-label={"标签页"}
+          className="btabs-track"
+          onKeyDown={onStripKeyDown}
+          ref={strip}
+          role="tablist"
+        >
+          {view.tabs.map((tab) => {
+            const active = tab.id === activeId || (!activeId && tab.active);
+            return (
+              <div
+                aria-selected={active}
+                className={`btab${active ? " is-active" : ""}`}
+                data-tab-id={tab.id}
+                key={tab.id}
+                /*
+                 * ARIA 标签页的键盘约定（2026-10-20）：整条 Tab 列表只有一个停靠点（选中那个），
+                 * 左右 / Home / End 在标签之间走并切换，回车 / 空格激活当前标签。以前 role="tab" 挂在
+                 * 一个不可聚焦的 div 上，键盘只能一个个 Tab 过内部按钮，读屏也念不到「已选中」。
+                 */
+                onKeyDown={(event) => {
+                  if (event.key !== "Enter" && event.key !== " ") return;
+                  event.preventDefault();
+                  if (!active && view.running)
+                    void run(`a:${tab.id}`, "activate", tab.id);
                 }}
-                onAuxClick={(event) => {
-                  // 中键关标签，和桌面浏览器一样。
-                  if (event.button === 1) void run(`c:${tab.id}`, "close", tab.id);
-                }}
-                tabIndex={-1}
-                type="button"
+                role="tab"
+                tabIndex={active ? 0 : -1}
+                title={hint ? `${tab.title}\n${hint}` : tab.title}
               >
-                {busy === `a:${tab.id}` ? (
-                  <IconLoader2 aria-hidden className="btab-ic is-glyph animate-spin" size={16} />
-                ) : (
-                  <TabFavicon tab={tab} />
-                )}
-                <span className="btab-t">{tab.title}</span>
-              </button>
-              {canAct ? (
                 <button
-                  aria-label={`关闭标签页「${tab.title}」`}
-                  className="btab-x"
-                  disabled={Boolean(busy)}
-                  onClick={() => void run(`c:${tab.id}`, "close", tab.id)}
-                  title={"关闭标签页"}
+                  aria-disabled={!view.running}
+                  className="btab-main"
+                  onClick={() => {
+                    if (!active) void run(`a:${tab.id}`, "activate", tab.id);
+                    /*
+                     * 已经高亮的标签也照样再按一次（只在接管时）。
+                     *
+                     * 刚新开的标签在服务端一出生就是「当前标签」，但直播画面可能还停在上一页；这时点它以前
+                     * 什么都不发，用户以为「这个标签点不进去」（2026-10-22 反馈）。重新 activate 是幂等的：
+                     * 计算机会把它带到前台并踢一次转播，卡住的画面就跟着回来了。
+                     */ else if (driving)
+                      void run(`a:${tab.id}`, "activate", tab.id);
+                  }}
+                  onAuxClick={(event) => {
+                    // 中键关标签，和桌面浏览器一样。
+                    if (event.button === 1)
+                      void run(`c:${tab.id}`, "close", tab.id);
+                  }}
+                  tabIndex={-1}
                   type="button"
                 >
-                  {busy === `c:${tab.id}` ? (
-                    <IconLoader2 className="animate-spin" size={12} />
+                  {busy === `a:${tab.id}` ? (
+                    <IconLoader2
+                      aria-hidden
+                      className="btab-ic is-glyph animate-spin"
+                      size={16}
+                    />
                   ) : (
-                    <IconX size={12} stroke={2.2} />
+                    <TabFavicon tab={tab} />
                   )}
+                  <span className="btab-t">{tab.title}</span>
                 </button>
-              ) : null}
-            </div>
-          );
-        })}
-      </div>
+                {canAct ? (
+                  <button
+                    aria-label={`关闭标签页「${tab.title}」`}
+                    className="btab-x"
+                    disabled={Boolean(busy)}
+                    onClick={() => void run(`c:${tab.id}`, "close", tab.id)}
+                    title={"关闭标签页"}
+                    type="button"
+                  >
+                    {busy === `c:${tab.id}` ? (
+                      <IconLoader2 className="animate-spin" size={12} />
+                    ) : (
+                      <IconX size={12} stroke={2.2} />
+                    )}
+                  </button>
+                ) : null}
+              </div>
+            );
+          })}
+        </div>
         <button
           aria-label={"新标签页"}
           className="btabs-new"
           disabled={!view.running || Boolean(busy) || full}
           onClick={() => void run("new", "new")}
-          title={full ? `最多同时打开 ${view.max} 个标签页` : (hint ?? "新标签页")}
+          title={
+            full ? `最多同时打开 ${view.max} 个标签页` : (hint ?? "新标签页")
+          }
           type="button"
         >
-          {busy === "new" ? <IconLoader2 className="animate-spin" size={16} /> : <IconPlus size={16} />}
+          {busy === "new" ? (
+            <IconLoader2 className="animate-spin" size={16} />
+          ) : (
+            <IconPlus size={16} />
+          )}
         </button>
       </div>
       {end ? <div className="btabs-end">{end}</div> : null}

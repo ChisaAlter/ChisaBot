@@ -33,7 +33,10 @@ import {
   type ScheduleView,
   tzLabel,
 } from "../../../shared/schedules";
-import { resolveTurnContext, type TurnContext } from "../../../shared/turn-context";
+import {
+  resolveTurnContext,
+  type TurnContext,
+} from "../../../shared/turn-context";
 import {
   defaultTurnRetryClaimLedger,
   evaluateReplyGate,
@@ -2200,8 +2203,7 @@ export function createSchedules(database: Database, deps: ScheduleDeps) {
             const hasToolErr = Boolean(
               result.toolErrors?.some((entry) => entry.trim().length > 0),
             );
-            const resultSilent =
-              "silent" in result && result.silent === true;
+            const resultSilent = "silent" in result && result.silent === true;
             const gateDecision = resultSilent
               ? hasToolErr
                 ? ({

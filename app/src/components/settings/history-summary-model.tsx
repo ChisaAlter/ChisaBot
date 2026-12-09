@@ -85,7 +85,9 @@ export function HistorySummaryModelCard() {
       <PageRows>
         <SettingsRow
           badge={
-            !known ? <StatusPill tone="warn">{"不在目录"}</StatusPill> : undefined
+            !known ? (
+              <StatusPill tone="warn">{"不在目录"}</StatusPill>
+            ) : undefined
           }
           description="长对话触发上下文压缩时使用此模型生成前情摘要，默认跟随当前主模型。"
           icon={IconSparkles}

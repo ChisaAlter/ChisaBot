@@ -29,21 +29,28 @@ const EXIT = [0.4, 0, 1, 1] as const;
 export const PresenceItem = forwardRef<
   HTMLDivElement,
   { children: ReactNode; className?: string; layoutKey?: unknown }
->(
-  function PresenceItem({ children, className, layoutKey }, ref) {
-    return (
-      <motion.div
-        animate={{ opacity: 1, y: 0, scale: 1, transition: { duration: 0.22, ease: ENTER } }}
-        className={className}
-        exit={{ opacity: 0, scale: 0.97, transition: { duration: 0.16, ease: EXIT } }}
-        initial={{ opacity: 0, y: 6, scale: 1 }}
-        layout="position"
-        layoutDependency={layoutKey}
-        ref={ref}
-        transition={{ layout: { duration: 0.22, ease: ENTER } }}
-      >
-        {children}
-      </motion.div>
-    );
-  },
-);
+>(function PresenceItem({ children, className, layoutKey }, ref) {
+  return (
+    <motion.div
+      animate={{
+        opacity: 1,
+        y: 0,
+        scale: 1,
+        transition: { duration: 0.22, ease: ENTER },
+      }}
+      className={className}
+      exit={{
+        opacity: 0,
+        scale: 0.97,
+        transition: { duration: 0.16, ease: EXIT },
+      }}
+      initial={{ opacity: 0, y: 6, scale: 1 }}
+      layout="position"
+      layoutDependency={layoutKey}
+      ref={ref}
+      transition={{ layout: { duration: 0.22, ease: ENTER } }}
+    >
+      {children}
+    </motion.div>
+  );
+});

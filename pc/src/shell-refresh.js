@@ -18,7 +18,9 @@
 const fs = require("node:fs");
 const path = require("node:path");
 
-function loadFingerprints(file = path.join(__dirname, "shell-fingerprint.json")) {
+function loadFingerprints(
+  file = path.join(__dirname, "shell-fingerprint.json"),
+) {
   try {
     const data = JSON.parse(fs.readFileSync(file, "utf8"));
     return {
@@ -33,11 +35,15 @@ function loadFingerprints(file = path.join(__dirname, "shell-fingerprint.json"))
   }
 }
 
-function loadFingerprint(file = path.join(__dirname, "shell-fingerprint.json")) {
+function loadFingerprint(
+  file = path.join(__dirname, "shell-fingerprint.json"),
+) {
   return loadFingerprints(file).shellHash;
 }
 
-function loadClientFingerprint(file = path.join(__dirname, "shell-fingerprint.json")) {
+function loadClientFingerprint(
+  file = path.join(__dirname, "shell-fingerprint.json"),
+) {
   return loadFingerprints(file).clientHash;
 }
 
@@ -58,12 +64,36 @@ function findIcon({ resourcesPath, readdir = fs.readdirSync } = {}) {
  * 去这几个地方找 .lnk：桌面、开始菜单 Programs（含一层子文件夹）、任务栏固定。名字不一定是「ChisaBot.lnk」
  * （用户自己固定 / 复制出来的可能叫别的），所以列目录，再按目标判断是不是本程序。
  */
-function scanShortcuts({ desktopDir, appData, readdir = fs.readdirSync, isDir = (p) => fs.statSync(p).isDirectory() }) {
+function scanShortcuts({
+  desktopDir,
+  appData,
+  readdir = fs.readdirSync,
+  isDir = (p) => fs.statSync(p).isDirectory(),
+}) {
   const dirs = [];
   if (desktopDir) dirs.push([desktopDir, 0]);
   if (appData) {
-    dirs.push([path.win32.join(appData, "Microsoft", "Windows", "Start Menu", "Programs"), 1]);
-    dirs.push([path.win32.join(appData, "Microsoft", "Internet Explorer", "Quick Launch", "User Pinned", "TaskBar"), 0]);
+    dirs.push([
+      path.win32.join(
+        appData,
+        "Microsoft",
+        "Windows",
+        "Start Menu",
+        "Programs",
+      ),
+      1,
+    ]);
+    dirs.push([
+      path.win32.join(
+        appData,
+        "Microsoft",
+        "Internet Explorer",
+        "Quick Launch",
+        "User Pinned",
+        "TaskBar",
+      ),
+      0,
+    ]);
   }
   const out = [];
   const walk = (dir, depth) => {
@@ -92,15 +122,37 @@ function shortcutCandidates({ desktopDir, appData, shortcutName }) {
   const list = [];
   if (desktopDir) list.push(path.win32.join(desktopDir, `${shortcutName}.lnk`));
   if (appData) {
-    list.push(path.win32.join(appData, "Microsoft", "Windows", "Start Menu", "Programs", `${shortcutName}.lnk`));
-    list.push(path.win32.join(appData, "Microsoft", "Internet Explorer", "Quick Launch", "User Pinned", "TaskBar", `${shortcutName}.lnk`));
+    list.push(
+      path.win32.join(
+        appData,
+        "Microsoft",
+        "Windows",
+        "Start Menu",
+        "Programs",
+        `${shortcutName}.lnk`,
+      ),
+    );
+    list.push(
+      path.win32.join(
+        appData,
+        "Microsoft",
+        "Internet Explorer",
+        "Quick Launch",
+        "User Pinned",
+        "TaskBar",
+        `${shortcutName}.lnk`,
+      ),
+    );
   }
   return list;
 }
 
 function samePath(a, b) {
   if (!a || !b) return false;
-  return path.win32.normalize(String(a)).toLowerCase() === path.win32.normalize(String(b)).toLowerCase();
+  return (
+    path.win32.normalize(String(a)).toLowerCase() ===
+    path.win32.normalize(String(b)).toLowerCase()
+  );
 }
 
 /** 外壳哈希变了才需要刷新。本机没记过（旧版本升上来）= 需要。 */
@@ -117,7 +169,11 @@ function pointsAtUs(target, execPath, exists) {
   if (!target) return false;
   if (samePath(target, execPath)) return true;
   const base = path.win32.basename(String(target)).toLowerCase();
-  return (base === path.win32.basename(String(execPath)).toLowerCase() || LEGACY_EXE_BASENAMES.has(base)) && !exists(target);
+  return (
+    (base === path.win32.basename(String(execPath)).toLowerCase() ||
+      LEGACY_EXE_BASENAMES.has(base)) &&
+    !exists(target)
+  );
 }
 
 /** 图标已经是想要的那份？（icon 为空 = 用 exe 自己的图标） */
@@ -130,14 +186,24 @@ function iconUpToDate(info, wanted, execPath) {
 /**
  * 有没有指向本程序、但图标还不是 wanted 的快捷方式（每次启动用它决定要不要刷新；只读，不改）。
  */
-function staleShortcuts({ shell, exists = fs.existsSync, execPath, icon = "", candidates }) {
+function staleShortcuts({
+  shell,
+  exists = fs.existsSync,
+  execPath,
+  icon = "",
+  candidates,
+}) {
   const stale = [];
   for (const link of candidates) {
     try {
       if (!exists(link)) continue;
       const info = shell.readShortcutLink(link);
       if (!pointsAtUs(info?.target, execPath, exists)) continue;
-      if (!samePath(info?.target, execPath) || !iconUpToDate(info, icon, execPath)) stale.push(link);
+      if (
+        !samePath(info?.target, execPath) ||
+        !iconUpToDate(info, icon, execPath)
+      )
+        stale.push(link);
     } catch {}
   }
   return stale;
@@ -149,7 +215,18 @@ function staleShortcuts({ shell, exists = fs.existsSync, execPath, icon = "", ca
  *  - icon：resources\icons\chisabot-<哈希>.ico（findIcon）；空 = 用 exe 里的图标
  *  - run(cmd, args)：启动外部程序，不等待
  */
-function refreshShell({ shell, exists = fs.existsSync, execPath, icon = "", appUserModelId, candidates, systemRoot, osRelease = "", run, log = () => {} }) {
+function refreshShell({
+  shell,
+  exists = fs.existsSync,
+  execPath,
+  icon = "",
+  appUserModelId,
+  candidates,
+  systemRoot,
+  osRelease = "",
+  run,
+  log = () => {},
+}) {
   const updated = [];
   const seen = new Set();
   for (const link of candidates) {
@@ -188,4 +265,16 @@ function refreshShell({ shell, exists = fs.existsSync, execPath, icon = "", appU
   return { updated, cacheRefreshed };
 }
 
-module.exports = { loadFingerprints, loadFingerprint, loadClientFingerprint, shortcutCandidates, scanShortcuts, findIcon, staleShortcuts, needsShellRefresh, refreshShell, samePath, pointsAtUs };
+module.exports = {
+  loadFingerprints,
+  loadFingerprint,
+  loadClientFingerprint,
+  shortcutCandidates,
+  scanShortcuts,
+  findIcon,
+  staleShortcuts,
+  needsShellRefresh,
+  refreshShell,
+  samePath,
+  pointsAtUs,
+};

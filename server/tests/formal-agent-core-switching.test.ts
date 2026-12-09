@@ -5,8 +5,15 @@
  */
 import { describe, expect, test } from "bun:test";
 import fc from "fast-check";
-import type { CanonicalTargetId, ConcreteCoreEngineTarget, NativeCoreKind } from "../../shared/agent-core";
-import { assertModelHolds, type StateModel } from "../../shared/verification/model-checker";
+import type {
+  CanonicalTargetId,
+  ConcreteCoreEngineTarget,
+  NativeCoreKind,
+} from "../../shared/agent-core";
+import {
+  assertModelHolds,
+  type StateModel,
+} from "../../shared/verification/model-checker";
 import {
   type CanonicalHistoryWatermark,
   decideSessionReuseOrFresh,
@@ -22,8 +29,15 @@ import {
   validateSessionClaimTransition,
 } from "../src/agents/core-switching-state";
 
-const TARGETS: readonly CanonicalTargetId[] = ["native:dsh", "native:builtin", "instance:codex"];
-const mkWatermark = (count: number, trunc: number): CanonicalHistoryWatermark => ({
+const TARGETS: readonly CanonicalTargetId[] = [
+  "native:dsh",
+  "native:builtin",
+  "instance:codex",
+];
+const mkWatermark = (
+  count: number,
+  trunc: number,
+): CanonicalHistoryWatermark => ({
   messageCount: count,
   lastMessageId: count > 0 ? `m-${count}-t${trunc}` : null,
   prefixSha256: `sha-${count}-t${trunc}`,
@@ -63,14 +77,25 @@ const coreSwitchModel: StateModel<CoreSwitchState> = {
   initial: initialCoreSwitchState,
   canonicalize: (s) =>
     [
-      s.configuredTarget, s.activeThreadRunId ?? "_", s.runSeq,
-      s.pinned ? `${s.pinned.runId}:${s.pinned.canonicalTarget}:${s.pinned.state}` : "_",
-      s.stored ? `${s.stored.canonicalTarget}:${s.stored.status}:${s.stored.dshRevision ?? "_"}:${s.stored.rowVersion ?? 0}:${s.stored.watermark.truncationCount}` : "_",
-      s.msgCount, s.truncationCount,
-      s.pendingInput ? `${s.pendingInput.requestId}:${s.pendingInput.consumed ? 1 : 0}` : "_",
-      s.reentrantViolation ? 1 : 0, s.stalePromotionViolation ? 1 : 0,
+      s.configuredTarget,
+      s.activeThreadRunId ?? "_",
+      s.runSeq,
+      s.pinned
+        ? `${s.pinned.runId}:${s.pinned.canonicalTarget}:${s.pinned.state}`
+        : "_",
+      s.stored
+        ? `${s.stored.canonicalTarget}:${s.stored.status}:${s.stored.dshRevision ?? "_"}:${s.stored.rowVersion ?? 0}:${s.stored.watermark.truncationCount}`
+        : "_",
+      s.msgCount,
+      s.truncationCount,
+      s.pendingInput
+        ? `${s.pendingInput.requestId}:${s.pendingInput.consumed ? 1 : 0}`
+        : "_",
+      s.reentrantViolation ? 1 : 0,
+      s.stalePromotionViolation ? 1 : 0,
     ].join("|"),
-  isTerminal: (s) => s.activeThreadRunId === null && s.pinned === null && s.runSeq >= 2,
+  isTerminal: (s) =>
+    s.activeThreadRunId === null && s.pinned === null && s.runSeq >= 2,
   transitions: [
     {
       name: "switch_configured_target",
@@ -79,7 +104,8 @@ const coreSwitchModel: StateModel<CoreSwitchState> = {
     },
     {
       name: "admit_and_claim_run",
-      guard: (s) => s.activeThreadRunId === null && s.pinned === null && s.runSeq < 2,
+      guard: (s) =>
+        s.activeThreadRunId === null && s.pinned === null && s.runSeq < 2,
       apply: (s) => {
         const nextSeq = s.runSeq + 1;
         const runId = `run-${nextSeq}`;
@@ -100,22 +126,39 @@ const coreSwitchModel: StateModel<CoreSwitchState> = {
           incomingAttempt: 1,
         });
         if (!claim.allowed) return { ...s, reentrantViolation: true };
-        const dshRev = reuse.action === "resume" ? reuse.dshRevision : reuse.nextDshRevision;
-        const extId = s.configuredTarget.startsWith("instance:") ? `ext-${nextSeq}` : null;
+        const dshRev =
+          reuse.action === "resume" ? reuse.dshRevision : reuse.nextDshRevision;
+        const extId = s.configuredTarget.startsWith("instance:")
+          ? `ext-${nextSeq}`
+          : null;
         return {
           ...s,
           activeThreadRunId: runId,
           runSeq: nextSeq,
           pinned: {
-            runId, threadId: "th-1", ownerUserId: "u-1", botId: "bot-1",
-            canonicalTarget: s.configuredTarget, configFingerprint: "cfg-1", attempt: 1, state: "running",
+            runId,
+            threadId: "th-1",
+            ownerUserId: "u-1",
+            botId: "bot-1",
+            canonicalTarget: s.configuredTarget,
+            configFingerprint: "cfg-1",
+            attempt: 1,
+            state: "running",
           },
           pinnedAtStartTarget: s.configuredTarget,
           stored: {
-            canonicalTarget: s.configuredTarget, externalSessionId: extId, dshRevision: dshRev,
-            watermark: wm, configFingerprint: "cfg-1", status: "in_flight",
-            claimedByRunId: runId, claimedByAttempt: 1, candidateSessionId: extId,
-            candidateRunId: runId, candidateAttempt: 1, candidateDshRevision: dshRev,
+            canonicalTarget: s.configuredTarget,
+            externalSessionId: extId,
+            dshRevision: dshRev,
+            watermark: wm,
+            configFingerprint: "cfg-1",
+            status: "in_flight",
+            claimedByRunId: runId,
+            claimedByAttempt: 1,
+            candidateSessionId: extId,
+            candidateRunId: runId,
+            candidateAttempt: 1,
+            candidateDshRevision: dshRev,
             rowVersion: claim.nextRowVersion,
           },
         };
@@ -134,7 +177,10 @@ const coreSwitchModel: StateModel<CoreSwitchState> = {
           incomingRunId: "intruder-run",
           incomingAttempt: 1,
         });
-        return { ...s, reentrantViolation: s.reentrantViolation || verdict.allowed };
+        return {
+          ...s,
+          reentrantViolation: s.reentrantViolation || verdict.allowed,
+        };
       },
     },
     {
@@ -145,26 +191,45 @@ const coreSwitchModel: StateModel<CoreSwitchState> = {
           ? {
               ...s,
               pinned: { ...s.pinned, state: "awaiting_input" },
-              pendingInput: { runId: s.pinned.runId, attempt: 1, requestId: `req-${s.runSeq}`, ownerUserId: "u-1", expiresAtMs: 1000, consumed: false },
+              pendingInput: {
+                runId: s.pinned.runId,
+                attempt: 1,
+                requestId: `req-${s.runSeq}`,
+                ownerUserId: "u-1",
+                expiresAtMs: 1000,
+                consumed: false,
+              },
             }
           : { ...s },
     },
     {
       name: "answer_pending_input_once",
-      guard: (s) => s.pinned?.state === "awaiting_input" && s.pendingInput !== null,
+      guard: (s) =>
+        s.pinned?.state === "awaiting_input" && s.pendingInput !== null,
       apply: (s) => {
         if (!s.pinned || !s.pendingInput) return { ...s };
         const base = {
-          runPhase: s.pinned.state, incomingRunId: s.pinned.runId, incomingAttempt: 1,
-          incomingRequestId: s.pendingInput.requestId, actorUserId: "u-1", nowMs: 500,
+          runPhase: s.pinned.state,
+          incomingRunId: s.pinned.runId,
+          incomingAttempt: 1,
+          incomingRequestId: s.pendingInput.requestId,
+          actorUserId: "u-1",
+          nowMs: 500,
         };
-        const first = validatePendingInputAnswer({ ...base, pending: s.pendingInput });
-        const replay = validatePendingInputAnswer({ ...base, pending: { ...s.pendingInput, consumed: true } });
+        const first = validatePendingInputAnswer({
+          ...base,
+          pending: s.pendingInput,
+        });
+        const replay = validatePendingInputAnswer({
+          ...base,
+          pending: { ...s.pendingInput, consumed: true },
+        });
         return {
           ...s,
           pinned: { ...s.pinned, state: "running" },
           pendingInput: null,
-          reentrantViolation: s.reentrantViolation || !first.allowed || replay.allowed,
+          reentrantViolation:
+            s.reentrantViolation || !first.allowed || replay.allowed,
         };
       },
     },
@@ -180,9 +245,14 @@ const coreSwitchModel: StateModel<CoreSwitchState> = {
         if (!s.pinned || !s.stored) return { ...s };
         const nextCount = s.msgCount + 1;
         const witness: RunCommitWitnessSnapshot = {
-          threadId: "th-1", runId: s.pinned.runId, attempt: 1, canonicalTarget: s.pinned.canonicalTarget,
-          configFingerprint: "cfg-1", externalSessionId: s.stored.candidateSessionId ?? null,
-          dshRevision: s.stored.candidateDshRevision ?? null, watermark: mkWatermark(nextCount, s.truncationCount),
+          threadId: "th-1",
+          runId: s.pinned.runId,
+          attempt: 1,
+          canonicalTarget: s.pinned.canonicalTarget,
+          configFingerprint: "cfg-1",
+          externalSessionId: s.stored.candidateSessionId ?? null,
+          dshRevision: s.stored.candidateDshRevision ?? null,
+          watermark: mkWatermark(nextCount, s.truncationCount),
         };
         const decision = evaluateSessionPromotion({
           pinned: { ...s.pinned, state: "completed" },
@@ -192,10 +262,24 @@ const coreSwitchModel: StateModel<CoreSwitchState> = {
           incomingRunId: s.pinned.runId,
           incomingAttempt: 1,
         });
-        const truncatedMismatch = s.stored.watermark.truncationCount !== s.truncationCount;
+        const truncatedMismatch =
+          s.stored.watermark.truncationCount !== s.truncationCount;
         const nextStored: StoredSessionContinuity = decision.allowed
-          ? { ...s.stored, status: "ready", externalSessionId: decision.externalSessionId, dshRevision: decision.dshRevision, watermark: decision.promotedWatermark, claimedByRunId: null, claimedByAttempt: null }
-          : { ...s.stored, status: "invalidated", claimedByRunId: null, claimedByAttempt: null };
+          ? {
+              ...s.stored,
+              status: "ready",
+              externalSessionId: decision.externalSessionId,
+              dshRevision: decision.dshRevision,
+              watermark: decision.promotedWatermark,
+              claimedByRunId: null,
+              claimedByAttempt: null,
+            }
+          : {
+              ...s.stored,
+              status: "invalidated",
+              claimedByRunId: null,
+              claimedByAttempt: null,
+            };
         return {
           ...s,
           activeThreadRunId: null,
@@ -204,61 +288,119 @@ const coreSwitchModel: StateModel<CoreSwitchState> = {
           stored: nextStored,
           msgCount: nextCount,
           pendingInput: null,
-          stalePromotionViolation: s.stalePromotionViolation || (truncatedMismatch && decision.allowed),
+          stalePromotionViolation:
+            s.stalePromotionViolation ||
+            (truncatedMismatch && decision.allowed),
         };
       },
     },
     {
       name: "stop_active_run",
-      guard: (s) => s.pinned !== null && (s.pinned.state === "running" || s.pinned.state === "awaiting_input"),
+      guard: (s) =>
+        s.pinned !== null &&
+        (s.pinned.state === "running" || s.pinned.state === "awaiting_input"),
       apply: (s) => ({
         ...s,
         activeThreadRunId: null,
         pinned: null,
         pinnedAtStartTarget: null,
-        stored: s.stored ? { ...s.stored, status: "invalidated", claimedByRunId: null, claimedByAttempt: null } : null,
+        stored: s.stored
+          ? {
+              ...s.stored,
+              status: "invalidated",
+              claimedByRunId: null,
+              claimedByAttempt: null,
+            }
+          : null,
         pendingInput: null,
       }),
     },
   ],
   invariants: [
-    { name: "pinned_core_never_drifts_mid_run", check: (s) => s.pinned === null || s.pinned.canonicalTarget === s.pinnedAtStartTarget },
+    {
+      name: "pinned_core_never_drifts_mid_run",
+      check: (s) =>
+        s.pinned === null || s.pinned.canonicalTarget === s.pinnedAtStartTarget,
+    },
     { name: "anti_reentrancy_enforced", check: (s) => !s.reentrantViolation },
-    { name: "truncated_session_never_promoted", check: (s) => !s.stalePromotionViolation },
+    {
+      name: "truncated_session_never_promoted",
+      check: (s) => !s.stalePromotionViolation,
+    },
   ],
 };
 
 type TaskPhase = "idle" | "running" | "stopping" | "cancelled" | "done";
-type CascadeState = { parent: Exclude<TaskPhase, "idle">; child1: TaskPhase; child2: TaskPhase; dagViolation: boolean };
+type CascadeState = {
+  parent: Exclude<TaskPhase, "idle">;
+  child1: TaskPhase;
+  child2: TaskPhase;
+  dagViolation: boolean;
+};
 const isInactive = (p: TaskPhase) => p !== "running" && p !== "stopping";
 
 const cascadeStopModel: StateModel<CascadeState> = {
   name: "parent-child-cascade-stop-and-dag",
-  initial: () => ({ parent: "running", child1: "idle", child2: "idle", dagViolation: false }),
-  canonicalize: (s) => `${s.parent}|${s.child1}|${s.child2}|${s.dagViolation ? 1 : 0}`,
-  isTerminal: (s) => (s.parent === "cancelled" || s.parent === "done") && isInactive(s.child1) && isInactive(s.child2),
+  initial: () => ({
+    parent: "running",
+    child1: "idle",
+    child2: "idle",
+    dagViolation: false,
+  }),
+  canonicalize: (s) =>
+    `${s.parent}|${s.child1}|${s.child2}|${s.dagViolation ? 1 : 0}`,
+  isTerminal: (s) =>
+    (s.parent === "cancelled" || s.parent === "done") &&
+    isInactive(s.child1) &&
+    isInactive(s.child2),
   transitions: [
     {
       name: "spawn_child1_valid",
       guard: (s) => s.parent === "running" && s.child1 === "idle",
       apply: (s) => {
-        const v = decideSubagentDelegation({ parentDepth: 0, parentAncestors: ["native:dsh"], targetCanonicalId: "instance:codex", allowNestedSubagents: true, ancestorMaxDepths: [2], capacityAvailable: true });
-        return v.allowed ? { ...s, child1: "running" } : { ...s, dagViolation: true };
+        const v = decideSubagentDelegation({
+          parentDepth: 0,
+          parentAncestors: ["native:dsh"],
+          targetCanonicalId: "instance:codex",
+          allowNestedSubagents: true,
+          ancestorMaxDepths: [2],
+          capacityAvailable: true,
+        });
+        return v.allowed
+          ? { ...s, child1: "running" }
+          : { ...s, dagViolation: true };
       },
     },
     {
       name: "spawn_child2_nested_valid",
-      guard: (s) => s.parent === "running" && s.child1 === "running" && s.child2 === "idle",
+      guard: (s) =>
+        s.parent === "running" && s.child1 === "running" && s.child2 === "idle",
       apply: (s) => {
-        const v = decideSubagentDelegation({ parentDepth: 1, parentAncestors: ["native:dsh", "instance:codex"], targetCanonicalId: "native:builtin", allowNestedSubagents: true, ancestorMaxDepths: [2, 3], capacityAvailable: true });
-        return v.allowed ? { ...s, child2: "running" } : { ...s, dagViolation: true };
+        const v = decideSubagentDelegation({
+          parentDepth: 1,
+          parentAncestors: ["native:dsh", "instance:codex"],
+          targetCanonicalId: "native:builtin",
+          allowNestedSubagents: true,
+          ancestorMaxDepths: [2, 3],
+          capacityAvailable: true,
+        });
+        return v.allowed
+          ? { ...s, child2: "running" }
+          : { ...s, dagViolation: true };
       },
     },
     {
       name: "reject_indirect_cycle",
       guard: (s) => s.child1 === "running",
       apply: (s) => {
-        const v = decideSubagentDelegation({ parentDepth: 1, parentAncestors: ["native:dsh", "instance:codex"], targetCanonicalId: "native:dsh", allowNestedSubagents: true, ancestorMaxDepths: [3], capacityAvailable: true });
+        const v = decideSubagentDelegation({
+          parentDepth: 1,
+          parentAncestors: ["native:dsh", "instance:codex"],
+          targetCanonicalId: "native:dsh",
+          allowNestedSubagents: true,
+          ancestorMaxDepths: [3],
+          capacityAvailable: true,
+        });
         return { ...s, dagViolation: s.dagViolation || v.allowed };
       },
     },
@@ -275,18 +417,39 @@ const cascadeStopModel: StateModel<CascadeState> = {
     {
       name: "child2_complete_or_stop",
       guard: (s) => !isInactive(s.child2),
-      apply: (s) => ({ ...s, child2: s.child2 === "stopping" ? "cancelled" : "done" }),
+      apply: (s) => ({
+        ...s,
+        child2: s.child2 === "stopping" ? "cancelled" : "done",
+      }),
     },
     {
       name: "child1_complete_or_stop",
       guard: (s) => !isInactive(s.child1) && isInactive(s.child2),
-      apply: (s) => ({ ...s, child1: s.child1 === "stopping" ? "cancelled" : "done" }),
+      apply: (s) => ({
+        ...s,
+        child1: s.child1 === "stopping" ? "cancelled" : "done",
+      }),
     },
-    { name: "parent_finish_cancel", guard: (s) => s.parent === "stopping" && isInactive(s.child1) && isInactive(s.child2), apply: (s) => ({ ...s, parent: "cancelled" }) },
-    { name: "parent_finish_done", guard: (s) => s.parent === "running" && isInactive(s.child1) && isInactive(s.child2), apply: (s) => ({ ...s, parent: "done" }) },
+    {
+      name: "parent_finish_cancel",
+      guard: (s) =>
+        s.parent === "stopping" && isInactive(s.child1) && isInactive(s.child2),
+      apply: (s) => ({ ...s, parent: "cancelled" }),
+    },
+    {
+      name: "parent_finish_done",
+      guard: (s) =>
+        s.parent === "running" && isInactive(s.child1) && isInactive(s.child2),
+      apply: (s) => ({ ...s, parent: "done" }),
+    },
   ],
   invariants: [
-    { name: "cancelled_parent_leaves_no_active_children", check: (s) => s.parent !== "cancelled" || (isInactive(s.child1) && isInactive(s.child2)) },
+    {
+      name: "cancelled_parent_leaves_no_active_children",
+      check: (s) =>
+        s.parent !== "cancelled" ||
+        (isInactive(s.child1) && isInactive(s.child2)),
+    },
     { name: "dag_cycle_and_depth_guard_holds", check: (s) => !s.dagViolation },
   ],
 };
@@ -322,17 +485,42 @@ describe("formal: single agent core switching, cascade stop & anti-reentrancy", 
         nativeArb,
         fc.array(fc.constantFrom(...TARGETS), { minLength: 1, maxLength: 3 }),
         fc.constantFrom(...TARGETS),
-        (userBot, botDefault, userDefault, deployDefault, bootDefault, ancestors, target) => {
+        (
+          userBot,
+          botDefault,
+          userDefault,
+          deployDefault,
+          bootDefault,
+          ancestors,
+          target,
+        ) => {
           const resolved = resolveEffectiveCoreTarget({
-            userBotOverride: userBot, botPortableDefault: botDefault,
-            userPersonalDefault: userDefault, deploymentDefault: deployDefault, bootDefault,
+            userBotOverride: userBot,
+            botPortableDefault: botDefault,
+            userPersonalDefault: userDefault,
+            deploymentDefault: deployDefault,
+            bootDefault,
           });
-          const expected = userBot ? "user_bot_override" : botDefault ? "bot_default" : userDefault ? "user_default" : deployDefault ? "deployment_default" : "boot_default";
+          const expected = userBot
+            ? "user_bot_override"
+            : botDefault
+              ? "bot_default"
+              : userDefault
+                ? "user_default"
+                : deployDefault
+                  ? "deployment_default"
+                  : "boot_default";
           expect(resolved.source).toBe(expected);
-          expect(evaluateCoreAdmissionError({ ready: false, message: "offline" }).ok).toBe(false);
+          expect(
+            evaluateCoreAdmissionError({ ready: false, message: "offline" }).ok,
+          ).toBe(false);
           const del = decideSubagentDelegation({
-            parentDepth: ancestors.length - 1, parentAncestors: ancestors, targetCanonicalId: target,
-            allowNestedSubagents: true, ancestorMaxDepths: [3], capacityAvailable: true,
+            parentDepth: ancestors.length - 1,
+            parentAncestors: ancestors,
+            targetCanonicalId: target,
+            allowNestedSubagents: true,
+            ancestorMaxDepths: [3],
+            capacityAvailable: true,
           });
           if (ancestors.includes(target)) {
             expect(del.allowed).toBe(false);

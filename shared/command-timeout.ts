@@ -31,7 +31,8 @@ export type CommandTimeout = {
 };
 
 function asNumber(value: unknown): number | undefined {
-  if (typeof value === "number") return Number.isFinite(value) ? value : undefined;
+  if (typeof value === "number")
+    return Number.isFinite(value) ? value : undefined;
   if (typeof value === "string" && value.trim()) {
     const n = Number(value.trim());
     return Number.isFinite(n) ? n : undefined;
@@ -40,15 +41,24 @@ function asNumber(value: unknown): number | undefined {
 }
 
 /** 把 `timeoutSec` / `timeoutMs` 折算成 `/exec` 接受的整数毫秒（1000–600000）。两个都给时 `timeoutSec` 优先。 */
-export function normalizeCommandTimeout(input: CommandTimeoutInput): CommandTimeout {
+export function normalizeCommandTimeout(
+  input: CommandTimeoutInput,
+): CommandTimeout {
   const sec = asNumber(input.timeoutSec);
   const ms = asNumber(input.timeoutMs);
   let requestedSec: number | undefined;
   if (sec !== undefined) requestedSec = sec;
   else if (ms !== undefined) requestedSec = ms < 1000 ? ms : ms / 1000;
   if (requestedSec === undefined || requestedSec <= 0)
-    return { timeoutMs: undefined, effectiveSec: COMMAND_DEFAULT_TIMEOUT_SEC, clamped: false };
-  const bounded = Math.min(Math.max(requestedSec, COMMAND_MIN_TIMEOUT_SEC), COMMAND_MAX_TIMEOUT_SEC);
+    return {
+      timeoutMs: undefined,
+      effectiveSec: COMMAND_DEFAULT_TIMEOUT_SEC,
+      clamped: false,
+    };
+  const bounded = Math.min(
+    Math.max(requestedSec, COMMAND_MIN_TIMEOUT_SEC),
+    COMMAND_MAX_TIMEOUT_SEC,
+  );
   const timeoutMs = Math.round(bounded * 1000);
   return {
     timeoutMs,

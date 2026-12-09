@@ -5,8 +5,13 @@ import type { HeadlessTool } from "../computer/headless-tools";
 // Carry their executors through middleware instead of reconstructing a second tool list.
 const surfaceTools = new AsyncLocalStorage<readonly HeadlessTool[]>();
 
-export function withRuntimeSurfaceTools<T>(tools: readonly HeadlessTool[], run: () => T): T {
-  const combined = new Map(currentRuntimeSurfaceTools().map((tool) => [tool.definition.name, tool]));
+export function withRuntimeSurfaceTools<T>(
+  tools: readonly HeadlessTool[],
+  run: () => T,
+): T {
+  const combined = new Map(
+    currentRuntimeSurfaceTools().map((tool) => [tool.definition.name, tool]),
+  );
   for (const tool of tools) combined.set(tool.definition.name, tool);
   return surfaceTools.run([...combined.values()], run);
 }

@@ -243,7 +243,12 @@ async function bundleEntry({ entryPoint, outfile, format, jsx = false }) {
 
 async function buildIcons(targetIconsDir) {
   mkdirSync(targetIconsDir, { recursive: true });
-  const sourceIcon = path.join(REPO_ROOT, "app", "public", "pwa-maskable-192.png");
+  const sourceIcon = path.join(
+    REPO_ROOT,
+    "app",
+    "public",
+    "pwa-maskable-192.png",
+  );
   const sizes = [16, 32, 48, 128];
 
   let sharpLib = null;

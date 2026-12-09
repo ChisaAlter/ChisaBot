@@ -88,10 +88,7 @@ export type ExecutionCapacityCorePinner = {
     ownerUserId: string;
     botId: string;
   }) => Promise<PreparedAdmissionPin | null>;
-  commitInTx: (
-    prepared: PreparedAdmissionPin,
-    tx: Sql,
-  ) => Promise<unknown>;
+  commitInTx: (prepared: PreparedAdmissionPin, tx: Sql) => Promise<unknown>;
   cancelRunPin?: (runId: string, tx: Sql) => Promise<void>;
 };
 

@@ -12,17 +12,24 @@ const MAX_SIDE = 100_000;
 
 function sane(width: number, height: number): ImageDims | null {
   if (!Number.isInteger(width) || !Number.isInteger(height)) return null;
-  if (width <= 0 || height <= 0 || width > MAX_SIDE || height > MAX_SIDE) return null;
+  if (width <= 0 || height <= 0 || width > MAX_SIDE || height > MAX_SIDE)
+    return null;
   return { width, height };
 }
 
 const byte = (b: Uint8Array, i: number) => b[i] ?? 0;
 const u16be = (b: Uint8Array, i: number) => (byte(b, i) << 8) | byte(b, i + 1);
 const u16le = (b: Uint8Array, i: number) => byte(b, i) | (byte(b, i + 1) << 8);
-const u24le = (b: Uint8Array, i: number) => byte(b, i) | (byte(b, i + 1) << 8) | (byte(b, i + 2) << 16);
-const u32be = (b: Uint8Array, i: number) => ((byte(b, i) << 24) >>> 0) + ((byte(b, i + 1) << 16) | (byte(b, i + 2) << 8) | byte(b, i + 3));
-const u32le = (b: Uint8Array, i: number) => (byte(b, i) | (byte(b, i + 1) << 8) | (byte(b, i + 2) << 16)) + byte(b, i + 3) * 0x1000000;
-const ascii = (b: Uint8Array, i: number, n: number) => String.fromCharCode(...b.subarray(i, i + n));
+const u24le = (b: Uint8Array, i: number) =>
+  byte(b, i) | (byte(b, i + 1) << 8) | (byte(b, i + 2) << 16);
+const u32be = (b: Uint8Array, i: number) =>
+  ((byte(b, i) << 24) >>> 0) +
+  ((byte(b, i + 1) << 16) | (byte(b, i + 2) << 8) | byte(b, i + 3));
+const u32le = (b: Uint8Array, i: number) =>
+  (byte(b, i) | (byte(b, i + 1) << 8) | (byte(b, i + 2) << 16)) +
+  byte(b, i + 3) * 0x1000000;
+const ascii = (b: Uint8Array, i: number, n: number) =>
+  String.fromCharCode(...b.subarray(i, i + n));
 
 function png(b: Uint8Array): ImageDims | null {
   // 8 字节签名 + IHDR（长度 4 + "IHDR" 4 + 宽 4 + 高 4）
@@ -45,8 +52,17 @@ function webp(b: Uint8Array): ImageDims | null {
     const b1 = b[22];
     const b2 = b[23];
     const b3 = b[24];
-    if (b0 === undefined || b1 === undefined || b2 === undefined || b3 === undefined) return null;
-    return sane(1 + (((b1 & 0x3f) << 8) | b0), 1 + (((b3 & 0x0f) << 10) | (b2 << 2) | ((b1 & 0xc0) >> 6)));
+    if (
+      b0 === undefined ||
+      b1 === undefined ||
+      b2 === undefined ||
+      b3 === undefined
+    )
+      return null;
+    return sane(
+      1 + (((b1 & 0x3f) << 8) | b0),
+      1 + (((b3 & 0x0f) << 10) | (b2 << 2) | ((b1 & 0xc0) >> 6)),
+    );
   }
   if (chunk === "VP8 ") {
     // 帧头：3 字节 + 起始码 9d 01 2a + 宽 / 高（各 14 位）
@@ -86,15 +102,36 @@ function jpeg(b: Uint8Array): ImageDims | null {
     if (b[i] !== 0xff) return null;
     const marker = b[i + 1];
     if (marker === undefined) return null;
-    if (marker === 0xff) { i += 1; continue; } // 填充
-    if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) { i += 2; continue; }
+    if (marker === 0xff) {
+      i += 1;
+      continue;
+    } // 填充
+    if (
+      marker === 0xd8 ||
+      marker === 0x01 ||
+      (marker >= 0xd0 && marker <= 0xd7)
+    ) {
+      i += 2;
+      continue;
+    }
     if (marker === 0xd9 || marker === 0xda) return null; // 到了图像数据还没有 SOF
     const length = u16be(b, i + 2);
     if (length < 2) return null;
     const body = i + 4;
-    if (marker === 0xe1) orientation = exifOrientation(b, body, Math.min(b.length, i + 2 + length));
+    if (marker === 0xe1)
+      orientation = exifOrientation(
+        b,
+        body,
+        Math.min(b.length, i + 2 + length),
+      );
     // SOF0–SOF15，C4（DHT）、C8（JPG）、CC（DAC）不是
-    if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+    if (
+      marker >= 0xc0 &&
+      marker <= 0xcf &&
+      marker !== 0xc4 &&
+      marker !== 0xc8 &&
+      marker !== 0xcc
+    ) {
       if (body + 5 > b.length) return null;
       const height = u16be(b, body + 1);
       const width = u16be(b, body + 3);
@@ -109,7 +146,8 @@ export function imageSize(bytes: Uint8Array): ImageDims | null {
   const b = bytes;
   if (b.length < 10) return null;
   try {
-    if (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return png(b);
+    if (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47)
+      return png(b);
     if (b[0] === 0xff && b[1] === 0xd8) return jpeg(b);
     if (ascii(b, 0, 4) === "GIF8") return gif(b);
     if (ascii(b, 0, 4) === "RIFF" && ascii(b, 8, 4) === "WEBP") return webp(b);

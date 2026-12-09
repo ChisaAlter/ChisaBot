@@ -23,7 +23,8 @@ import {
 
 const CHISABOT_CARD_HEADING_RE = /^##\s+(CB-\d+)\s*$/;
 const H2_RE = /^##\s+(.+?)\s*$/;
-const LEGACY_DONE_H2_RE = /^##\s+(?:已完成|已交付|Done|Shipped)(?=$|\s|[（(:：])/i;
+const LEGACY_DONE_H2_RE =
+  /^##\s+(?:已完成|已交付|Done|Shipped)(?=$|\s|[（(:：])/i;
 
 type RoadmapPlacement = {
   lane: TaskHorizonLane;
@@ -510,7 +511,11 @@ function placeCardInRoadmap(
   const safeDesc = sanitizeSingleLineText(fields.desc).replaceAll("|", "｜");
   const safeNote = sanitizeSingleLineText(fields.note).replaceAll("|", "｜");
   const extraCells =
-    tableCols > 3 ? ` ${Array(tableCols - 3).fill(" ").join("|")}|` : "";
+    tableCols > 3
+      ? ` ${Array(tableCols - 3)
+          .fill(" ")
+          .join("|")}|`
+      : "";
   const formattedLine = insertAsTable
     ? `| [${cardId}](BACKLOG.md#${anchor}) | ${safeDesc} | ${safeNote} |${extraCells}${eol}`
     : `- [${cardId}](BACKLOG.md#${anchor})：${safeDesc}${eol}`;
@@ -528,7 +533,11 @@ export function moveChisabotDocsCard(
   targetLane: TaskHorizonLane,
   beforeCardId?: string | null,
 ): { nextRoadmap: string; nextBacklog: string } {
-  const board = parseChisabotDocsBoard(roadmapRaw, backlogRaw, "docs/BACKLOG.md");
+  const board = parseChisabotDocsBoard(
+    roadmapRaw,
+    backlogRaw,
+    "docs/BACKLOG.md",
+  );
   const card = board.cards.find((c) => c.id === cardId);
   if (!card) {
     throw new BoardMutationError(`找不到编号为 ${cardId} 的卡片。`, 404);
@@ -569,7 +578,10 @@ export function moveChisabotDocsCard(
     const blockLines = splitLinesWithOffsets(
       backlogRaw.slice(card.blockStartOffset, card.blockEndOffset),
     );
-    const updatedBlock = updateBacklogStatusTokensInLines(blockLines, nextStatus)
+    const updatedBlock = updateBacklogStatusTokensInLines(
+      blockLines,
+      nextStatus,
+    )
       .join(eol)
       .replace(/^(?:\r?\n|\r)+|(?:\r?\n|\r)+$/g, "");
     if (isUnderLegacyDone) {
@@ -630,7 +642,9 @@ export function updateChisabotDocsCard(
   const safeTitle = sanitizeSingleLineText(patch.title ?? "");
   if (safeTitle) {
     const lines = nextBody.split(/\r\n|\r|\n/);
-    const boldLineIdx = lines.findIndex((l) => /^\*\*(.+?)\*\*$/.test(l.trim()));
+    const boldLineIdx = lines.findIndex((l) =>
+      /^\*\*(.+?)\*\*$/.test(l.trim()),
+    );
     if (boldLineIdx >= 0) {
       lines[boldLineIdx] = `**${safeTitle}**`;
       nextBody = lines.join(eol);
@@ -670,7 +684,11 @@ export function createChisabotDocsCard(
     body?: string;
   },
 ): { nextRoadmap: string; nextBacklog: string; cardId: string } {
-  const board = parseChisabotDocsBoard(roadmapRaw, backlogRaw, "docs/BACKLOG.md");
+  const board = parseChisabotDocsBoard(
+    roadmapRaw,
+    backlogRaw,
+    "docs/BACKLOG.md",
+  );
   let maxNum = 0;
   for (const c of board.cards) {
     const n = Number(c.id.split("-")[1] ?? 0);

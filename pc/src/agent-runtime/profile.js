@@ -14,7 +14,10 @@ function real(p, depth = 0) {
     if (depth < 16) {
       try {
         if (fs.lstatSync(p).isSymbolicLink()) {
-          return real(path.resolve(path.dirname(p), fs.readlinkSync(p)), depth + 1);
+          return real(
+            path.resolve(path.dirname(p), fs.readlinkSync(p)),
+            depth + 1,
+          );
         }
       } catch {}
     }
@@ -35,7 +38,10 @@ function isInside(target, roots, platform = process.platform) {
   const t = norm(target);
   return roots.some((root) => {
     const base = norm(root);
-    return t === base || t.startsWith(base.endsWith(path.sep) ? base : base + path.sep);
+    return (
+      t === base ||
+      t.startsWith(base.endsWith(path.sep) ? base : base + path.sep)
+    );
   });
 }
 
@@ -58,7 +64,12 @@ function builtinToolGate(profile, tool, args, ctx) {
   }
   if (tool === "run") {
     // 一次性副本里，命令还提到原文件夹 = 想绕过「应用改动」直接改它：先问。
-    if (ctx.disposable && ctx.origin && String(args.command || "").includes(ctx.origin)) return "命令要动原文件夹，不是一次性副本";
+    if (
+      ctx.disposable &&
+      ctx.origin &&
+      String(args.command || "").includes(ctx.origin)
+    )
+      return "命令要动原文件夹，不是一次性副本";
     return null; // 命令的工作目录固定是工作目录（在工作区里，见 index.js 的检查）
   }
   return "这个操作不在工作区档位里";

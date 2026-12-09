@@ -178,8 +178,9 @@ export function useAntigravityLogin(
     ...antigravityLoginQueryOptions(targetId),
     enabled: Boolean(instanceId) && (options?.enabled ?? true),
     queryFn: async (): Promise<AntigravityLoginSessionView | null> => {
-      const prev =
-        queryClient.getQueryData<AntigravityLoginSessionView | null>(queryKey);
+      const prev = queryClient.getQueryData<AntigravityLoginSessionView | null>(
+        queryKey,
+      );
       const next = await fetchAntigravityLogin(targetId);
       const wasActive =
         prev?.status === "running" || prev?.status === "awaiting_auth";

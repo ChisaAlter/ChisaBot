@@ -29,7 +29,11 @@ const PER_PERSON = /人均\s*[:：]?\s*[¥￥]?\s*(\d{1,5}(?:\.\d+)?)\s*元?/;
 const PRICE = /[¥￥]\s*(\d{1,6}(?:\.\d+)?)|(\d{1,6}(?:\.\d+)?)\s*元(?![素宇])/;
 
 /** 从一条结果的标题 / 摘要里抽出地址、人均或价格。抽不到就是空的，不猜。 */
-export function hitFacts(hit: SearchHit): { address?: string; perPerson?: string; price?: string } {
+export function hitFacts(hit: SearchHit): {
+  address?: string;
+  perPerson?: string;
+  price?: string;
+} {
   const text = `${hit.title} ${hit.snippet}`;
   const facts: { address?: string; perPerson?: string; price?: string } = {};
   const address = ADDRESS.exec(text);

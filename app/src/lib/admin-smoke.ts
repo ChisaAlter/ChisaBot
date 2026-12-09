@@ -16,7 +16,9 @@ export type AdminSmokeResult = {
 };
 
 /** 管理员自检：一次真实的模型往返，不落库。失败（502）也返回结果，方便页面显示原因。 */
-export async function runAdminSmoke(agentId?: string): Promise<AdminSmokeResult> {
+export async function runAdminSmoke(
+  agentId?: string,
+): Promise<AdminSmokeResult> {
   const response = await tryClient("/api/admin/smoke", {
     method: "POST",
     body: agentId ? { agentId } : {},

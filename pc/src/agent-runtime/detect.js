@@ -300,7 +300,9 @@ function isAntigravityDesktopGuiPath(filePath) {
     const dir = path.dirname(filePath);
     try {
       if (
-        fs.existsSync(path.join(dir, "resources", "bin", "language_server.exe")) ||
+        fs.existsSync(
+          path.join(dir, "resources", "bin", "language_server.exe"),
+        ) ||
         fs.existsSync(path.join(dir, "chrome_100_percent.pak"))
       ) {
         return true;
@@ -387,7 +389,12 @@ function buildAntigravityMissingReason(rawCommandPath, _modePref, customEnv) {
  * 解析 Antigravity 或通用 ACP 驱动的启动命令与参数。
  * 返回 { mode: "acp" | "cli", file: string | null, args: string[], runtimeSource?, homePath?, isolation?, missingReason?: string }
  */
-function resolveAcpCommand(driver, config = {}, customEnv = {}, instance = null) {
+function resolveAcpCommand(
+  driver,
+  config = {},
+  customEnv = {},
+  instance = null,
+) {
   const extraArgs = Array.isArray(config.extraArgs)
     ? config.extraArgs.map(String)
     : [];
@@ -581,25 +588,43 @@ function resolveAcpCommand(driver, config = {}, customEnv = {}, instance = null)
   if (agentId && !explicitCmd) {
     const byId = which(agentId, customEnv);
     if (byId) {
-      return { mode: "acp", file: byId, args: extraArgs.length ? extraArgs : ["--acp"] };
+      return {
+        mode: "acp",
+        file: byId,
+        args: extraArgs.length ? extraArgs : ["--acp"],
+      };
     }
   }
   if (config.acpLauncher === "npx" && config.acpPackage) {
     const npx = which("npx", customEnv);
     if (!npx) {
-      return { mode: "acp", file: null, args: [], missingReason: "未找到 npx，无法运行 npm 分发的 ACP 智能体" };
+      return {
+        mode: "acp",
+        file: null,
+        args: [],
+        missingReason: "未找到 npx，无法运行 npm 分发的 ACP 智能体",
+      };
     }
     return {
       mode: "acp",
       file: npx,
-      args: ["-y", config.acpPackage, ...(extraArgs.length ? extraArgs : ["--acp"])],
+      args: [
+        "-y",
+        config.acpPackage,
+        ...(extraArgs.length ? extraArgs : ["--acp"]),
+      ],
       viaLauncher: "npx",
     };
   }
   if (config.acpLauncher === "uvx" && config.acpPackage) {
     const uvx = which("uvx", customEnv);
     if (!uvx) {
-      return { mode: "acp", file: null, args: [], missingReason: "未找到 uvx，无法运行 Python 分发的 ACP 智能体" };
+      return {
+        mode: "acp",
+        file: null,
+        args: [],
+        missingReason: "未找到 uvx，无法运行 Python 分发的 ACP 智能体",
+      };
     }
     return {
       mode: "acp",
@@ -763,11 +788,7 @@ async function probeInstance(spec = {}) {
         authLabel: localAuth.authLabel,
         runtimeSource: resolved.runtimeSource,
         homePath: isolation.homeDir,
-        message: (
-          acpProbe.message ||
-          verRes.out ||
-          "无法运行 Antigravity"
-        )
+        message: (acpProbe.message || verRes.out || "无法运行 Antigravity")
           .trim()
           .slice(0, 240),
       };
@@ -826,7 +847,10 @@ async function probeInstance(spec = {}) {
         message: `将按需运行 ${config.acpPackage}`,
       };
     }
-    const verRes = await capture(resolved.file, ["--version"], { env: mergedEnv, timeoutMs: 5000 });
+    const verRes = await capture(resolved.file, ["--version"], {
+      env: mergedEnv,
+      timeoutMs: 5000,
+    });
     const binVer = firstVersion(verRes.out);
     const acpProbe = await probeAcpAgent({
       file: resolved.file,
@@ -863,7 +887,9 @@ async function probeInstance(spec = {}) {
         resolvedPath: null,
         authenticated: null,
         authLabel: null,
-        message: config.commandPath ? `未找到可执行文件：${config.commandPath}` : "尚未配置可执行文件路径",
+        message: config.commandPath
+          ? `未找到可执行文件：${config.commandPath}`
+          : "尚未配置可执行文件路径",
       };
     }
     return {
@@ -889,7 +915,10 @@ async function probeInstance(spec = {}) {
       message: `未在 PATH 中找到 ${config.commandPath || defaults[0]}`,
     };
   }
-  const verRes = await capture(file, ["--version"], { env: mergedEnv, timeoutMs: 6000 });
+  const verRes = await capture(file, ["--version"], {
+    env: mergedEnv,
+    timeoutMs: 6000,
+  });
   const version = firstVersion(verRes.out);
   if (verRes.code !== 0 && !version) {
     return {
@@ -898,7 +927,9 @@ async function probeInstance(spec = {}) {
       resolvedPath: file,
       authenticated: null,
       authLabel: null,
-      message: (verRes.out || `执行 --version 失败（退出码 ${verRes.code}）`).trim().slice(0, 240),
+      message: (verRes.out || `执行 --version 失败（退出码 ${verRes.code}）`)
+        .trim()
+        .slice(0, 240),
     };
   }
   const auth = inspectHomeAuth({
@@ -1127,7 +1158,10 @@ async function detectSandboxes(options = {}) {
 }
 
 async function detectAll() {
-  const [agents, sandboxes] = await Promise.all([detectAgents(), detectSandboxes()]);
+  const [agents, sandboxes] = await Promise.all([
+    detectAgents(),
+    detectSandboxes(),
+  ]);
   const root = typeof process.getuid === "function" && process.getuid() === 0;
   return { agents, sandboxes, platform: process.platform, root };
 }

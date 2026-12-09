@@ -167,7 +167,11 @@ function findCredentialExfiltrationSpan(
   text: string,
   hasBackslash: boolean,
 ): string | null {
-  if (!hasBackslash && !hasSensitiveCredential(text) && !text.includes(".env")) {
+  if (
+    !hasBackslash &&
+    !hasSensitiveCredential(text) &&
+    !text.includes(".env")
+  ) {
     return null;
   }
 

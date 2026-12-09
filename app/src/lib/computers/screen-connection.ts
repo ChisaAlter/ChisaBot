@@ -35,7 +35,10 @@ const TERMINAL =
  * on screen (2026-10-22) — the update produced the error, not a broken computer. The cap keeps a
  * genuinely dead deployment from being retried forever.
  */
-const BACKOFF = [500, 1000, 2000, 4000, 8000, 8000, 8000, 8000, 8000, 8000, 8000, 8000, 8000, 8000, 8000];
+const BACKOFF = [
+  500, 1000, 2000, 4000, 8000, 8000, 8000, 8000, 8000, 8000, 8000, 8000, 8000,
+  8000, 8000,
+];
 export function connectScreen(options: Options) {
   let stopped = false;
   let attempts = 0;

@@ -311,7 +311,8 @@ export function composeSessionAgent({
                 );
                 const imageParts = Array.isArray(admitted)
                   ? admitted.filter(
-                      (part) => part && part.type === "image" && part.attachment,
+                      (part) =>
+                        part && part.type === "image" && part.attachment,
                     )
                   : [];
                 if (imageParts.length > 0) {

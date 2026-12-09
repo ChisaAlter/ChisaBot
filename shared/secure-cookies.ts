@@ -18,7 +18,10 @@ export function useSecureCookies(input: {
   if (force === "1" || force === "true") return true;
   if (force === "0" || force === "false") return false;
   for (const raw of [input.authBaseUrl, input.publicUrl, input.appUrl]) {
-    if (typeof raw === "string" && raw.trim().toLowerCase().startsWith("https://")) {
+    if (
+      typeof raw === "string" &&
+      raw.trim().toLowerCase().startsWith("https://")
+    ) {
       return true;
     }
   }

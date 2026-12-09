@@ -11,14 +11,18 @@ export type FenceState = {
   len: number;
 } | null;
 
-export const CARD_CHECKBOX_RE = /^(\s*(?:[-*+]|\d+[.)])\s+\[)([ xX])(\]\s+)(.*)$/;
+export const CARD_CHECKBOX_RE =
+  /^(\s*(?:[-*+]|\d+[.)])\s+\[)([ xX])(\]\s+)(.*)$/;
 
 const FENCE_RE = /^\s*(```+|~~~+)(.*)$/;
 
 /**
  * 追踪 CommonMark 围栏代码块状态（支持 ``` 与 ~~~，闭合围栏须同字符且长度不小于开启围栏）。
  */
-export function updateFenceState(line: string, current: FenceState): FenceState {
+export function updateFenceState(
+  line: string,
+  current: FenceState,
+): FenceState {
   const match = FENCE_RE.exec(line);
   const marker = match?.[1];
   if (!marker) return current;
@@ -117,7 +121,10 @@ export function sanitizeSummaryLines(
   detail: string,
   maxChars = 1200,
 ): string[] {
-  const clean = detail.replace(/\r\n|\r/g, "\n").trim().slice(0, maxChars);
+  const clean = detail
+    .replace(/\r\n|\r/g, "\n")
+    .trim()
+    .slice(0, maxChars);
   if (!clean) return ["（任务已交付完成）"];
   const lines = clean.split("\n");
   let fence: FenceState = null;

@@ -12,7 +12,13 @@ import { useSyncExternalStore } from "react";
  */
 type ToastKind = "success" | "error" | "info";
 type ToastAction = { label: string; onClick: () => void };
-type ToastItem = { id: number; kind: ToastKind; text: string; leaving?: boolean; action?: ToastAction };
+type ToastItem = {
+  id: number;
+  kind: ToastKind;
+  text: string;
+  leaving?: boolean;
+  action?: ToastAction;
+};
 
 let items: ToastItem[] = [];
 let nextId = 1;
@@ -22,7 +28,9 @@ const emit = () => {
 };
 
 function dismiss(id: number) {
-  items = items.map((item) => (item.id === id ? { ...item, leaving: true } : item));
+  items = items.map((item) =>
+    item.id === id ? { ...item, leaving: true } : item,
+  );
   emit();
   window.setTimeout(() => {
     items = items.filter((item) => item.id !== id);
@@ -30,14 +38,23 @@ function dismiss(id: number) {
   }, 180);
 }
 
-function push(kind: ToastKind, text: string, duration = kind === "error" ? 5200 : 2600, action?: ToastAction) {
+function push(
+  kind: ToastKind,
+  text: string,
+  duration = kind === "error" ? 5200 : 2600,
+  action?: ToastAction,
+) {
   const id = nextId++;
   // Same sentence twice in a row is one toast, not a stack of identical ones. 带按钮的提示（撤销等）
   // 每条各自对应一次操作，不参与文案去重，也不会被挤掉——否则还在倒计时的删除就没法撤销了。
-  const kept = action ? items : items.filter((item) => item.action || item.text !== text);
+  const kept = action
+    ? items
+    : items.filter((item) => item.action || item.text !== text);
   const next = [...kept, { id, kind, text, action }];
   const plain = next.filter((item) => !item.action);
-  const dropPlain = new Set(plain.slice(0, Math.max(0, plain.length - 4)).map((item) => item.id));
+  const dropPlain = new Set(
+    plain.slice(0, Math.max(0, plain.length - 4)).map((item) => item.id),
+  );
   items = next.filter((item) => !dropPlain.has(item.id));
   emit();
   // duration 为 Infinity：不自动消失，由调用方 dismiss（合并的「全部撤销」提示，CB-111）。
@@ -94,7 +111,12 @@ export const toast = {
     return id;
   },
   /** 带一个按钮的提示（定时任务结果的「查看」，DESIGN.md §55）。 */
-  action: (text: string, label: string, onClick: () => void, duration = 8000) => {
+  action: (
+    text: string,
+    label: string,
+    onClick: () => void,
+    duration = 8000,
+  ) => {
     let id = 0;
     id = push("info", text, duration, {
       label,
@@ -131,7 +153,12 @@ const ICONS = {
 export function Toaster() {
   const list = useSyncExternalStore(subscribe, snapshot, snapshot);
   return (
-    <div aria-live="polite" className="glass-toaster" role="region" aria-label={"通知"}>
+    <div
+      aria-live="polite"
+      className="glass-toaster"
+      role="region"
+      aria-label={"通知"}
+    >
       {list.map((item) => {
         const Icon = ICONS[item.kind];
         return (
@@ -146,7 +173,11 @@ export function Toaster() {
             <Icon className="glass-toast-icon size-4 shrink-0" />
             <span className="min-w-0 flex-1">{item.text}</span>
             {item.action ? (
-              <button className="glass-toast-action" onClick={item.action.onClick} type="button">
+              <button
+                className="glass-toast-action"
+                onClick={item.action.onClick}
+                type="button"
+              >
                 {item.action.label}
               </button>
             ) : null}

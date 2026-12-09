@@ -134,10 +134,4 @@ function FieldError({
   );
 }
 
-export {
-  Field,
-  FieldLabel,
-  FieldDescription,
-  FieldError,
-  FieldGroup,
-};
+export { Field, FieldLabel, FieldDescription, FieldError, FieldGroup };

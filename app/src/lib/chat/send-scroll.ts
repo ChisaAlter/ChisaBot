@@ -24,8 +24,17 @@ export const CONTINUOUS_SEND_MS = 30 * 60 * 1000;
  * 这一条算不算「接着上一条聊」：上一条用户消息的发送时刻（本机时钟，毫秒）距现在不到 CONTINUOUS_SEND_MS。
  * 不知道上一条什么时候发的（没有上一条 / 读不到）→ 不算，照旧翻页。时钟往回拨了（负数）也按不知道处理。
  */
-export function isContinuousSend(previousSentAt: number | null | undefined, now: number, limit = CONTINUOUS_SEND_MS): boolean {
-  if (previousSentAt === null || previousSentAt === undefined || !Number.isFinite(previousSentAt)) return false;
+export function isContinuousSend(
+  previousSentAt: number | null | undefined,
+  now: number,
+  limit = CONTINUOUS_SEND_MS,
+): boolean {
+  if (
+    previousSentAt === null ||
+    previousSentAt === undefined ||
+    !Number.isFinite(previousSentAt)
+  )
+    return false;
   const gap = now - previousSentAt;
   return gap >= 0 && gap < limit;
 }
@@ -73,10 +82,22 @@ export type SentAtReading = { userMessageId: string; at: number };
  * 服务器回的 `{ userMessageId, at, now }` → 本机时钟下的发送时刻。`at` / `now` 是服务器的 ISO 时间，
  * `receivedAt` 是本机收到回复的时刻：本机时刻 = receivedAt − (now − at)。格式不对返回 null。
  */
-export function readSentAt(body: unknown, receivedAt: number): SentAtReading | null {
+export function readSentAt(
+  body: unknown,
+  receivedAt: number,
+): SentAtReading | null {
   if (!body || typeof body !== "object") return null;
-  const { userMessageId, at, now } = body as { userMessageId?: unknown; at?: unknown; now?: unknown };
-  if (typeof userMessageId !== "string" || !userMessageId || typeof at !== "string") return null;
+  const { userMessageId, at, now } = body as {
+    userMessageId?: unknown;
+    at?: unknown;
+    now?: unknown;
+  };
+  if (
+    typeof userMessageId !== "string" ||
+    !userMessageId ||
+    typeof at !== "string"
+  )
+    return null;
   const sent = Date.parse(at);
   if (!Number.isFinite(sent)) return null;
   const serverNow = typeof now === "string" ? Date.parse(now) : Number.NaN;
@@ -112,8 +133,12 @@ export function localSentAt(rowId: string): number | null {
 /**
  * 上一条用户消息的发送时刻：服务器读数对得上这条 id 就用它，否则用本机记的；都没有为 null。
  */
-export function previousSentAt(previousId: string | null, server: SentAtReading | null | undefined): number | null {
+export function previousSentAt(
+  previousId: string | null,
+  server: SentAtReading | null | undefined,
+): number | null {
   if (!previousId) return null;
-  if (server && server.userMessageId === sentMessageId(previousId)) return server.at;
+  if (server && server.userMessageId === sentMessageId(previousId))
+    return server.at;
   return localSentAt(previousId);
 }

@@ -18,7 +18,10 @@ export function parseStoredDarkTheme(value: string | null): boolean {
 }
 
 function systemDarkMediaQuery(): MediaQueryList | null {
-  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+  if (
+    typeof window === "undefined" ||
+    typeof window.matchMedia !== "function"
+  ) {
     return null;
   }
   return window.matchMedia(SYSTEM_DARK_QUERY);
@@ -48,10 +51,7 @@ export function subscribeSystemDark(listener: () => void): () => void {
   return () => mq.removeListener?.(listener);
 }
 
-export function notifyAndroidTheme(
-  dark: boolean,
-  mode?: AppearanceMode,
-): void {
+export function notifyAndroidTheme(dark: boolean, mode?: AppearanceMode): void {
   if (typeof window === "undefined") return;
   const bridge = (
     window as Window & {

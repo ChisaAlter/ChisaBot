@@ -104,22 +104,27 @@ function createProfileOrchestrator(ctx) {
   }
 
   async function enrollWithLocalToken({ serverUrl, localToken, info }) {
-    const response = await ctx.loopbackFetch(`${serverUrl}/api/devices/enroll`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Origin: serverUrl,
-        Accept: "application/json",
-        "X-ChisaBot-Local-Token": localToken,
+    const response = await ctx.loopbackFetch(
+      `${serverUrl}/api/devices/enroll`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: serverUrl,
+          Accept: "application/json",
+          "X-ChisaBot-Local-Token": localToken,
+        },
+        body: JSON.stringify(info || {}),
+        redirect: "manual",
+        signal: AbortSignal.timeout(8000),
       },
-      body: JSON.stringify(info || {}),
-      redirect: "manual",
-      signal: AbortSignal.timeout(8000),
-    });
+    );
     if (!response.ok) {
       const body = await response.json().catch(() => null);
       throw new Error(
-        body?.error || body?.message || `本地设备登记失败（${response.status}）。`,
+        body?.error ||
+          body?.message ||
+          `本地设备登记失败（${response.status}）。`,
       );
     }
     const body = await response.json();

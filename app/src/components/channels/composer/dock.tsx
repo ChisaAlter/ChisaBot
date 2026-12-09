@@ -147,7 +147,9 @@ export function ComposerDock({
   const [rect, setRect] = useState<DockRect | null>(null);
   const rectRef = useRef(rect);
   rectRef.current = rect;
-  const [reportedShape, setReportedShape] = useState<ComposerShape | null>(null);
+  const [reportedShape, setReportedShape] = useState<ComposerShape | null>(
+    null,
+  );
   const [domPill, setDomPill] = useState(false);
 
   const effectiveShape: ComposerShape =
@@ -184,10 +186,7 @@ export function ComposerDock({
     scheduleSyncRef.current();
   }, []);
 
-  const shapeContextValue = useMemo(
-    () => ({ reportShape }),
-    [reportShape],
-  );
+  const shapeContextValue = useMemo(() => ({ reportShape }), [reportShape]);
 
   const setRefs = useCallback(
     (el: HTMLDivElement | null) => {
@@ -586,26 +585,23 @@ export function ComposerDock({
     scheduleSyncRef.current();
   }, []);
 
-  const onHandleEnd = useCallback(
-    (event: PointerEvent<HTMLSpanElement>) => {
-      const d = drag.current;
-      if (!d) return;
-      drag.current = null;
-      try {
-        event.currentTarget.releasePointerCapture(event.pointerId);
-      } catch {
-        /* 浏览器已释放 */
-      }
-      if (d.moved) {
-        const mode = dockModeForPane(d.paneW);
-        const nextEntry = dockRectToEntry(d.current, d.paneW);
-        saveDockModePref(mode, nextEntry);
-        rectRef.current = d.current;
-        setRect(d.current);
-      }
-    },
-    [],
-  );
+  const onHandleEnd = useCallback((event: PointerEvent<HTMLSpanElement>) => {
+    const d = drag.current;
+    if (!d) return;
+    drag.current = null;
+    try {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    } catch {
+      /* 浏览器已释放 */
+    }
+    if (d.moved) {
+      const mode = dockModeForPane(d.paneW);
+      const nextEntry = dockRectToEntry(d.current, d.paneW);
+      saveDockModePref(mode, nextEntry);
+      rectRef.current = d.current;
+      setRect(d.current);
+    }
+  }, []);
 
   const resetDock = useCallback(() => {
     const box = boxRef.current;

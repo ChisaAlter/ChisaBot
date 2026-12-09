@@ -73,16 +73,13 @@ function TriggerPortalMenu({
     return null;
   }
 
-  const viewportW =
-    typeof window !== "undefined" ? window.innerWidth : 1280;
-  const viewportH =
-    typeof window !== "undefined" ? window.innerHeight : 800;
+  const viewportW = typeof window !== "undefined" ? window.innerWidth : 1280;
+  const viewportH = typeof window !== "undefined" ? window.innerHeight : 800;
   const width = Math.min(320, Math.max(200, viewportW - 32));
   const left = Math.max(16, Math.min(triggerRect.left, viewportW - width - 16));
   const spaceBelow = viewportH - triggerRect.bottom;
   const openAbove =
-    spaceBelow < TRIGGER_MENU_MAX_HEIGHT + 44 &&
-    triggerRect.top > spaceBelow;
+    spaceBelow < TRIGGER_MENU_MAX_HEIGHT + 44 && triggerRect.top > spaceBelow;
 
   const positionStyle: CSSProperties = {
     position: "fixed",
@@ -90,7 +87,9 @@ function TriggerPortalMenu({
     width: `${Math.round(width)}px`,
     zIndex: 90,
     ...(openAbove
-      ? { bottom: `${Math.max(8, Math.round(viewportH - triggerRect.top + 6))}px` }
+      ? {
+          bottom: `${Math.max(8, Math.round(viewportH - triggerRect.top + 6))}px`,
+        }
       : { top: `${Math.max(8, Math.round(triggerRect.bottom + 6))}px` }),
   };
 

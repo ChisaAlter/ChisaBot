@@ -508,7 +508,9 @@ export function createWakeUpRunner(options: {
               ...(options.onText
                 ? {
                     onText: (partial) => {
-                      if (canFlushStreamingPrefix(partial, turnContext, false)) {
+                      if (
+                        canFlushStreamingPrefix(partial, turnContext, false)
+                      ) {
                         options.onText?.(item.key, partial);
                       }
                     },

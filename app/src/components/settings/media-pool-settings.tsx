@@ -1,8 +1,4 @@
-import {
-  IconMovie,
-  IconPlus,
-  IconTrash,
-} from "@tabler/icons-react";
+import { IconMovie, IconPlus, IconTrash } from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import {
@@ -211,7 +207,9 @@ function MediaPoolEntryDialog({
       return;
     }
     if (refCount === null) {
-      setFormError(`最大参考图数量须为 0 到 ${MAX_MEDIA_REFERENCE_IMAGES} 的整数。`);
+      setFormError(
+        `最大参考图数量须为 0 到 ${MAX_MEDIA_REFERENCE_IMAGES} 的整数。`,
+      );
       return;
     }
     const styleTags = form.styleTagsText
@@ -320,7 +318,9 @@ function MediaPoolEntryDialog({
           <Switch
             aria-label="启用此条目"
             checked={form.enabled}
-            onCheckedChange={(checked) => setForm({ ...form, enabled: checked })}
+            onCheckedChange={(checked) =>
+              setForm({ ...form, enabled: checked })
+            }
           />
         </div>
 
@@ -399,7 +399,9 @@ function MediaPoolEntryDialog({
         </div>
 
         <Field>
-          <FieldLabel htmlFor="mp-base-url">{"接口地址（Base URL）"}</FieldLabel>
+          <FieldLabel htmlFor="mp-base-url">
+            {"接口地址（Base URL）"}
+          </FieldLabel>
           <Input
             className="font-mono"
             id="mp-base-url"
@@ -537,7 +539,10 @@ export function MediaPoolSettingsSection() {
 
   const entries = poolQuery.data ?? [];
 
-  async function toggleEnabled(entry: MediaPoolModelEntry, nextEnabled: boolean) {
+  async function toggleEnabled(
+    entry: MediaPoolModelEntry,
+    nextEnabled: boolean,
+  ) {
     try {
       await toggleMutation.mutateAsync({
         id: entry.id,
@@ -597,7 +602,9 @@ export function MediaPoolSettingsSection() {
         ) : entries.length === 0 ? (
           <div data-testid="media-pool-empty">
             <PageEmpty>
-              {"还没有配置多模态模型池条目；点击右上角「添加模型」后，机器人可通过 media_pool_list 自主选型。"}
+              {
+                "还没有配置多模态模型池条目；点击右上角「添加模型」后，机器人可通过 media_pool_list 自主选型。"
+              }
             </PageEmpty>
           </div>
         ) : (

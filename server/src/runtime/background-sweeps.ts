@@ -35,10 +35,7 @@ import {
   parseApprovalResult,
 } from "../approvals/types";
 import type { AuditInitiator, AuditStore } from "../audit";
-import {
-  createGroupConversations,
-  createGroupStore,
-} from "../channels/group";
+import { createGroupConversations, createGroupStore } from "../channels/group";
 import type { ChannelStore } from "../channels/routes";
 import {
   forgetSettledSummaries,
@@ -765,19 +762,22 @@ export async function startBackgroundSweeps(deps: {
       },
     },
   });
-  const handoffReapSweep = repeatAfterEach(async () => {
-    try {
-      const purged = await reaper.reap();
-      if (purged > 0) {
-        console.info(JSON.stringify({ type: "bot-handoff-reaped", purged }));
+  const handoffReapSweep = repeatAfterEach(
+    async () => {
+      try {
+        const purged = await reaper.reap();
+        if (purged > 0) {
+          console.info(JSON.stringify({ type: "bot-handoff-reaped", purged }));
+        }
+      } catch (error) {
+        console.warn(
+          "[handoff] hops that are over could not be dropped:",
+          reasonWithoutStatement(error),
+        );
       }
-    } catch (error) {
-      console.warn(
-        "[handoff] hops that are over could not be dropped:",
-        reasonWithoutStatement(error),
-      );
-    }
-  }, 60 * 60 * 1_000);
+    },
+    60 * 60 * 1_000,
+  );
 
   const channelSummaries = {
     database,
@@ -801,7 +801,10 @@ export async function startBackgroundSweeps(deps: {
       const report = await summariseClaimedChannels(channelSummaries);
       if (report.written.length > 0) {
         console.info(
-          JSON.stringify({ type: "channel-summaries", written: report.written }),
+          JSON.stringify({
+            type: "channel-summaries",
+            written: report.written,
+          }),
         );
       }
       await forgetSettledSummaries(channelSummaries);

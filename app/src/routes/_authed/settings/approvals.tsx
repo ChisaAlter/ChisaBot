@@ -229,7 +229,9 @@ function ApprovalPrefsPage() {
                         <ItemContent>
                           <ItemTitle className="flex flex-wrap items-center gap-2">
                             <span>{`「${rule.text}」`}</span>
-                            <StatusPill tone={rule.mode === "ask" ? "warn" : "ok"}>
+                            <StatusPill
+                              tone={rule.mode === "ask" ? "warn" : "ok"}
+                            >
                               {CONFIRM_MODE_LABEL[rule.mode]}
                             </StatusPill>
                             <StatusPill tone="neutral">
@@ -266,10 +268,14 @@ function ApprovalPrefsPage() {
                             >
                               <DropdownMenuItem
                                 className="glass-mi is-danger"
-                                onClick={() => void removeRule(rule.id, rule.text)}
+                                onClick={() =>
+                                  void removeRule(rule.id, rule.text)
+                                }
                               >
                                 <IconTrash className="size-[18px] shrink-0 opacity-80" />
-                                <span className="min-w-0 flex-1">{"删除…"}</span>
+                                <span className="min-w-0 flex-1">
+                                  {"删除…"}
+                                </span>
                               </DropdownMenuItem>
                             </DropdownMenuContent>
                           </DropdownMenu>
@@ -376,11 +382,7 @@ function PrefRow({
     }
   }
   return (
-    <Item
-      data-category={pref.category}
-      data-testid="confirm-pref"
-      size="sm"
-    >
+    <Item data-category={pref.category} data-testid="confirm-pref" size="sm">
       <ItemMedia variant="icon">
         <Icon className="size-4" />
       </ItemMedia>
@@ -410,7 +412,10 @@ function PrefRow({
           {(["ask", "auto"] as const).map((value) => (
             <button
               aria-pressed={mode === value}
-              className={cn("sg-segmented-item", mode === value && "is-selected")}
+              className={cn(
+                "sg-segmented-item",
+                mode === value && "is-selected",
+              )}
               data-testid={`pref-${pref.category}-${value}`}
               disabled={pref.locked && value === "auto"}
               key={value}
@@ -531,7 +536,9 @@ function RuleDialog({
         </Field>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Field>
-            <FieldLabel htmlFor="approval-rule-category">{"动作类型"}</FieldLabel>
+            <FieldLabel htmlFor="approval-rule-category">
+              {"动作类型"}
+            </FieldLabel>
             <Select
               items={CATEGORY_ITEMS}
               onValueChange={(next) =>
@@ -539,7 +546,10 @@ function RuleDialog({
               }
               value={category}
             >
-              <SelectTrigger aria-label="属于哪一类" id="approval-rule-category">
+              <SelectTrigger
+                aria-label="属于哪一类"
+                id="approval-rule-category"
+              >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -555,10 +565,15 @@ function RuleDialog({
             <FieldLabel htmlFor="approval-rule-mode">{"处理方式"}</FieldLabel>
             <Select
               items={MODE_ITEMS}
-              onValueChange={(next) => next && onModeChange(next as ConfirmMode)}
+              onValueChange={(next) =>
+                next && onModeChange(next as ConfirmMode)
+              }
               value={mode}
             >
-              <SelectTrigger aria-label="先问我还是直接做" id="approval-rule-mode">
+              <SelectTrigger
+                aria-label="先问我还是直接做"
+                id="approval-rule-mode"
+              >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -572,7 +587,9 @@ function RuleDialog({
           </Field>
         </div>
         <Field>
-          <FieldLabel htmlFor="approval-rule-keywords">{"涉及的对象（可选）"}</FieldLabel>
+          <FieldLabel htmlFor="approval-rule-keywords">
+            {"涉及的对象（可选）"}
+          </FieldLabel>
           <Input
             aria-label="涉及的人或东西（可选）"
             data-testid="rule-keywords"

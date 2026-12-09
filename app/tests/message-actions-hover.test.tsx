@@ -319,17 +319,20 @@ describe("message action bars default hidden (hover/focus reveal) with smooth ac
 
   test("side chat drawer latest assistant message is not pinned by default and pins during copy feedback", async () => {
     const client = createTestClient();
-    client.setQueryData(["side-threads", "list", "thread-parent-1"], [
-      {
-        id: "side-1",
-        parentThreadId: "thread-parent-1",
-        anchorMessageId: null,
-        title: "旁白提问",
-        messageCount: 2,
-        createdAt: "2026-12-09T06:00:00.000Z",
-        updatedAt: "2026-12-09T06:01:00.000Z",
-      },
-    ]);
+    client.setQueryData(
+      ["side-threads", "list", "thread-parent-1"],
+      [
+        {
+          id: "side-1",
+          parentThreadId: "thread-parent-1",
+          anchorMessageId: null,
+          title: "旁白提问",
+          messageCount: 2,
+          createdAt: "2026-12-09T06:00:00.000Z",
+          updatedAt: "2026-12-09T06:01:00.000Z",
+        },
+      ],
+    );
     client.setQueryData(["side-threads", "detail", "side-1"], {
       id: "side-1",
       parentThreadId: "thread-parent-1",

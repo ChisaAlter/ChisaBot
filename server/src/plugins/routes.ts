@@ -517,10 +517,7 @@ export function createPluginRoutes(
           : {}),
       });
       if (!verdict.ok) {
-        return context.json(
-          { error: verdict.reason, code: verdict.code },
-          400,
-        );
+        return context.json({ error: verdict.reason, code: verdict.code }, 400);
       }
     }
 
@@ -2205,7 +2202,8 @@ export function createPluginRoutes(
             scopes: entry.auth.scopes,
           });
         const revisionCheck = verifyOAuthCallbackBinding(state, {
-          completerUserId: sessionUserId ?? state.initiatorUserId ?? state.userId,
+          completerUserId:
+            sessionUserId ?? state.initiatorUserId ?? state.userId,
           currentConfigRevision: currentRevision,
         });
         if (!revisionCheck.ok) return context.redirect(failed);
@@ -2399,10 +2397,7 @@ export function createPluginRoutes(
           : {}),
       });
       if (!verdict.ok) {
-        return context.json(
-          { error: verdict.reason, code: verdict.code },
-          400,
-        );
+        return context.json({ error: verdict.reason, code: verdict.code }, 400);
       }
       provenanceGrantDigest = verdict.grantDigest;
     }

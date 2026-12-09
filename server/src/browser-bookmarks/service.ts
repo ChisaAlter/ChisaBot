@@ -23,7 +23,12 @@ import type { Database } from "../db/client";
  *   PUT    /api/browser-bookmarks/order        → { ids: string[] } 调整顺序
  *   POST   /api/browser-bookmarks/sync/:botId  → 把收藏夹推给这个机器人的浏览器起始页（需具备该机器人的电脑访问权）
  */
-export type Bookmark = { id: string; title: string; url: string; position: number };
+export type Bookmark = {
+  id: string;
+  title: string;
+  url: string;
+  position: number;
+};
 
 export const MAX_BOOKMARKS = 100;
 export const START_LINKS = 12;
@@ -65,7 +70,8 @@ export function normaliseBookmarkUrl(input: unknown): string {
 }
 
 export function normaliseBookmarkTitle(input: unknown, url: string): string {
-  const raw = typeof input === "string" ? input.replace(/\s+/g, " ").trim() : "";
+  const raw =
+    typeof input === "string" ? input.replace(/\s+/g, " ").trim() : "";
   if (raw) return Array.from(raw).slice(0, 80).join("");
   try {
     return new URL(url).host;
@@ -123,7 +129,12 @@ export function createBrowserBookmarks(
       "SELECT id, title, url, position FROM chisabot_browser_bookmarks WHERE user_id = $1 ORDER BY position, created_at",
       [userId],
     );
-    return found.map((row) => ({ id: row.id, title: row.title, url: row.url, position: row.position }));
+    return found.map((row) => ({
+      id: row.id,
+      title: row.title,
+      url: row.url,
+      position: row.position,
+    }));
   }
 
   /** 第一次用：种下起始页原来的五个网站。seeds 表的主键保证并发两次只种一次。 */
@@ -137,7 +148,13 @@ export function createBrowserBookmarks(
     for (const seed of SEED_BOOKMARKS) {
       await sql.unsafe(
         "INSERT INTO chisabot_browser_bookmarks (id, user_id, title, url, position) VALUES ($1, $2, $3, $4, $5)",
-        [`bm_${randomUUID().replace(/-/g, "").slice(0, 20)}`, userId, seed.title, seed.url, position],
+        [
+          `bm_${randomUUID().replace(/-/g, "").slice(0, 20)}`,
+          userId,
+          seed.title,
+          seed.url,
+          position,
+        ],
       );
       position += 1;
     }
@@ -148,15 +165,23 @@ export function createBrowserBookmarks(
     return rows(userId);
   }
 
-  async function add(userId: string, input: { title?: unknown; url?: unknown }): Promise<Bookmark> {
+  async function add(
+    userId: string,
+    input: { title?: unknown; url?: unknown },
+  ): Promise<Bookmark> {
     const url = normaliseBookmarkUrl(input.url);
     const title = normaliseBookmarkTitle(input.title, url);
     const existing = await list(userId);
     const same = existing.find((bookmark) => bookmark.url === url);
     if (same) return same;
     if (existing.length >= MAX_BOOKMARKS)
-      throw new BookmarkError(`收藏夹最多 ${MAX_BOOKMARKS} 个，先删掉一些再收藏。`, 409);
-    const position = existing.reduce((max, bookmark) => Math.max(max, bookmark.position), -1) + 1;
+      throw new BookmarkError(
+        `收藏夹最多 ${MAX_BOOKMARKS} 个，先删掉一些再收藏。`,
+        409,
+      );
+    const position =
+      existing.reduce((max, bookmark) => Math.max(max, bookmark.position), -1) +
+      1;
     const id = `bm_${randomUUID().replace(/-/g, "").slice(0, 20)}`;
     await sql.unsafe(
       "INSERT INTO chisabot_browser_bookmarks (id, user_id, title, url, position) VALUES ($1, $2, $3, $4, $5)",
@@ -165,11 +190,19 @@ export function createBrowserBookmarks(
     return { id, title, url, position };
   }
 
-  async function update(userId: string, id: string, input: { title?: unknown; url?: unknown }): Promise<Bookmark> {
+  async function update(
+    userId: string,
+    id: string,
+    input: { title?: unknown; url?: unknown },
+  ): Promise<Bookmark> {
     const current = (await rows(userId)).find((bookmark) => bookmark.id === id);
     if (!current) throw new BookmarkError("找不到这个收藏。", 404);
-    const url = input.url === undefined ? current.url : normaliseBookmarkUrl(input.url);
-    const title = input.title === undefined ? current.title : normaliseBookmarkTitle(input.title, url);
+    const url =
+      input.url === undefined ? current.url : normaliseBookmarkUrl(input.url);
+    const title =
+      input.title === undefined
+        ? current.title
+        : normaliseBookmarkTitle(input.title, url);
     await sql.unsafe(
       "UPDATE chisabot_browser_bookmarks SET title = $3, url = $4, updated_at = now() WHERE id = $1 AND user_id = $2",
       [id, userId, title, url],
@@ -192,8 +225,12 @@ export function createBrowserBookmarks(
     const current = await rows(userId);
     const known = new Map(current.map((bookmark) => [bookmark.id, bookmark]));
     const ordered = [
-      ...(ids as string[]).filter((id, index, all) => known.has(id) && all.indexOf(id) === index),
-      ...current.map((bookmark) => bookmark.id).filter((id) => !(ids as string[]).includes(id)),
+      ...(ids as string[]).filter(
+        (id, index, all) => known.has(id) && all.indexOf(id) === index,
+      ),
+      ...current
+        .map((bookmark) => bookmark.id)
+        .filter((id) => !(ids as string[]).includes(id)),
     ];
     let position = 0;
     for (const id of ordered) {
@@ -206,18 +243,24 @@ export function createBrowserBookmarks(
     return rows(userId);
   }
 
-  async function syncTo(actor: AgentActor, botId: string): Promise<{ ok: boolean; count: number }> {
+  async function syncTo(
+    actor: AgentActor,
+    botId: string,
+  ): Promise<{ ok: boolean; count: number }> {
     if ((!deps.canAccessComputer && !deps.agents) || !deps.pushStartLinks) {
       return { ok: false, count: 0 };
     }
-    if (!/^[A-Za-z0-9_.:-]{1,200}$/.test(botId)) throw new BookmarkError("找不到这个机器人。", 404);
+    if (!/^[A-Za-z0-9_.:-]{1,200}$/.test(botId))
+      throw new BookmarkError("找不到这个机器人。", 404);
     const allowed = deps.canAccessComputer
       ? await deps.canAccessComputer(actor, botId)
       : deps.agents
         ? canUseComputer(await deps.agents.get(actor, botId), actor)
         : false;
     if (!allowed) throw new BookmarkError("找不到这个机器人。", 404);
-    const links = (await list(actor.id)).slice(0, START_LINKS).map(({ title, url }) => ({ title, url }));
+    const links = (await list(actor.id))
+      .slice(0, START_LINKS)
+      .map(({ title, url }) => ({ title, url }));
     await deps.pushStartLinks(botId, links);
     return { ok: true, count: links.length };
   }
@@ -226,15 +269,22 @@ export function createBrowserBookmarks(
     const app = new Hono<{ Variables: AppVariables }>();
     app.use("*", requireUser);
     app.onError((error, c) => {
-      if (error instanceof BookmarkError) return c.json({ error: error.message }, error.status);
+      if (error instanceof BookmarkError)
+        return c.json({ error: error.message }, error.status);
       console.error("[browser-bookmarks]", error);
       return c.json({ error: "收藏夹没能处理，请稍后再试。" }, 500);
     });
     const body = async (c: { req: { json(): Promise<unknown> } }) =>
       ((await c.req.json().catch(() => null)) ?? {}) as Record<string, unknown>;
-    app.get("/", async (c) => c.json({ bookmarks: await list(c.var.actor.id), max: MAX_BOOKMARKS }));
-    app.post("/", async (c) => c.json({ bookmark: await add(c.var.actor.id, await body(c)) }));
-    app.put("/order", async (c) => c.json({ bookmarks: await reorder(c.var.actor.id, (await body(c)).ids) }));
+    app.get("/", async (c) =>
+      c.json({ bookmarks: await list(c.var.actor.id), max: MAX_BOOKMARKS }),
+    );
+    app.post("/", async (c) =>
+      c.json({ bookmark: await add(c.var.actor.id, await body(c)) }),
+    );
+    app.put("/order", async (c) =>
+      c.json({ bookmarks: await reorder(c.var.actor.id, (await body(c)).ids) }),
+    );
     app.post("/sync/:botId", async (c) => {
       try {
         return c.json(await syncTo(c.var.actor, c.req.param("botId")));
@@ -244,7 +294,15 @@ export function createBrowserBookmarks(
         return c.json({ ok: false, count: 0 });
       }
     });
-    app.patch("/:id", async (c) => c.json({ bookmark: await update(c.var.actor.id, c.req.param("id"), await body(c)) }));
+    app.patch("/:id", async (c) =>
+      c.json({
+        bookmark: await update(
+          c.var.actor.id,
+          c.req.param("id"),
+          await body(c),
+        ),
+      }),
+    );
     app.delete("/:id", async (c) => {
       await remove(c.var.actor.id, c.req.param("id"));
       return c.json({ ok: true });

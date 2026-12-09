@@ -511,9 +511,7 @@ function renderVideoGenerateTool({
     <FileToolCard
       interruptedLabel="生成视频没有完成"
       name={
-        parameters?.action === "status"
-          ? "正在查询视频进度…"
-          : "正在生成视频…"
+        parameters?.action === "status" ? "正在查询视频进度…" : "正在生成视频…"
       }
       result={typeof result === "string" ? result : undefined}
       running={status !== "complete"}

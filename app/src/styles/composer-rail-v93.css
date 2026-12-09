@@ -726,8 +726,7 @@ input:focus-visible + .lg-check {
   transform: none;
   width: 100%;
   max-width: none;
-  padding: 0
-    calc(var(--chat-gutter, 16px) + var(--chat-scrollbar-right-w, 0px))
+  padding: 0 calc(var(--chat-gutter, 16px) + var(--chat-scrollbar-right-w, 0px))
     var(--chat-composer-bottom-gap, 16px)
     calc(var(--chat-gutter, 16px) + var(--chat-scrollbar-left-w, 0px));
   background: transparent;
@@ -970,12 +969,18 @@ html[data-theme="deepseek"] .a-monolith .glass-composer:focus-within {
     transform 180ms var(--ease-gel);
 }
 
-.a-monolith .glass-composer .glass-composer-toolbar .glass-composer-icon.cmp-tool-icon {
+.a-monolith
+  .glass-composer
+  .glass-composer-toolbar
+  .glass-composer-icon.cmp-tool-icon {
   width: 30px;
   height: 30px;
 }
 
-.a-monolith .glass-composer .glass-composer-toolbar .glass-composer-icon.cmp-attach-btn {
+.a-monolith
+  .glass-composer
+  .glass-composer-toolbar
+  .glass-composer-icon.cmp-attach-btn {
   width: 30px;
   height: 30px;
   background: color-mix(in srgb, var(--ink-1) 4.5%, transparent);
@@ -995,7 +1000,10 @@ html.dark
   transform: scale(1.05);
 }
 
-html.dark .a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) {
+html.dark
+  .a-monolith
+  .glass-composer
+  .glass-composer-icon:hover:not(:disabled) {
   background: rgba(255, 255, 255, 0.1);
 }
 
@@ -1074,8 +1082,12 @@ html.dark .a-monolith .glass-composer .glass-composer-icon:hover:not(:disabled) 
   color: var(--lg-primary-ink);
 }
 
-.a-monolith .glass-composer .glass-composer-send[data-testid="composer-stopping"],
-.a-monolith .glass-composer .glass-composer-send[data-testid="composer-stop-failed"] {
+.a-monolith
+  .glass-composer
+  .glass-composer-send[data-testid="composer-stopping"],
+.a-monolith
+  .glass-composer
+  .glass-composer-send[data-testid="composer-stop-failed"] {
   width: auto;
   min-width: 34px;
   padding: 0 12px;

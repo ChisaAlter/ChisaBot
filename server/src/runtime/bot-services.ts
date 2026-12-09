@@ -9,7 +9,10 @@ import { createAgentPurge } from "../agents/purge";
 import type { createRuntimeAgentLoader } from "../agents/runtime-agents";
 import { createCoworkerService } from "../agents/service";
 import { isApprovalRecheck, type ApprovalService } from "../approvals/service";
-import { ApprovalRefusedError, currentApprovalContext } from "../approvals/types";
+import {
+  ApprovalRefusedError,
+  currentApprovalContext,
+} from "../approvals/types";
 import type { AuditStore } from "../audit";
 import type { ComponentStore } from "../components/store";
 import type { ComputerGateway } from "../computer/gateway";
@@ -97,7 +100,9 @@ export function createBotDomainServices(deps: {
     profiles: agentProfileStore,
     mayAddress: async (fromBotId, toBotId) =>
       (
-        await pluginStore.botsReachableFrom(fromBotId).catch(() => [] as string[])
+        await pluginStore
+          .botsReachableFrom(fromBotId)
+          .catch(() => [] as string[])
       ).includes(toBotId),
     actorFor: (userId) => actorFor(userId).catch(() => null),
     auditStore,

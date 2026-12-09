@@ -679,7 +679,9 @@ export function SkillImportDialog({
                   rows={7}
                   value={markdown}
                 />
-                <FieldDescription>{"支持 --- Frontmatter ---"}</FieldDescription>
+                <FieldDescription>
+                  {"支持 --- Frontmatter ---"}
+                </FieldDescription>
               </Field>
               <Field>
                 <FieldLabel htmlFor="skill-import-slug">

@@ -147,11 +147,14 @@ export function setPluginGrantMutationOptions(queryClient: QueryClient) {
 export function setServerAutoGrantAllMutationOptions(queryClient: QueryClient) {
   return mutationOptions({
     mutationFn: async (variables: { serverId: string; enabled: boolean }) => {
-      await client(`/api/plugins/servers/${encodeURIComponent(variables.serverId)}/auto-grant`, {
-        method: "PUT",
-        body: { enabled: variables.enabled },
-        fallback: FALLBACK,
-      });
+      await client(
+        `/api/plugins/servers/${encodeURIComponent(variables.serverId)}/auto-grant`,
+        {
+          method: "PUT",
+          body: { enabled: variables.enabled },
+          fallback: FALLBACK,
+        },
+      );
     },
     onSettled: () => invalidatePlugins(queryClient),
   });

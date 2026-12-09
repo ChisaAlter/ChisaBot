@@ -79,9 +79,7 @@ export function useStoppedTurnIds(
   useTurnEndpoint(
     threadId,
     (id, signal) =>
-      tryClient(
-        `/api/conversations/threads/${encodeURIComponent(id)}/stopped`,
-      )
+      tryClient(`/api/conversations/threads/${encodeURIComponent(id)}/stopped`)
         .then((r) => (r.ok ? r.json() : { userMessageIds: [] }))
         .then((body: { userMessageIds?: string[] }) => {
           if (signal.aborted) return;
@@ -148,9 +146,7 @@ export function useLastSentAt(
   useTurnEndpoint(
     threadId,
     (id, signal) =>
-      tryClient(
-        `/api/conversations/threads/${encodeURIComponent(id)}/sent-at`,
-      )
+      tryClient(`/api/conversations/threads/${encodeURIComponent(id)}/sent-at`)
         .then((r) => (r.ok ? r.json() : null))
         .then((body: unknown) => {
           if (signal.aborted) return;

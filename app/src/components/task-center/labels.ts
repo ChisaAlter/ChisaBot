@@ -107,6 +107,8 @@ export function taskProvenanceLabels(
   task: Pick<TaskCenterTask, "lane" | "sourceRef">,
 ): { laneLabel: string | null; cardId: string | null } {
   const boardRef = parseBoardSourceRef(task.sourceRef);
-  const laneLabel = task.lane ? `原属：${TASK_HORIZON_LABELS[task.lane]}` : null;
+  const laneLabel = task.lane
+    ? `原属：${TASK_HORIZON_LABELS[task.lane]}`
+    : null;
   return { laneLabel, cardId: boardRef?.cardId ?? null };
 }

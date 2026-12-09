@@ -221,7 +221,9 @@ export function useComputerActivity(
       ? false
       : `${base}\0${objectConnectionKey(absorb)}`,
     () => {
-      const source = new EventSource(`${base}/stream`, { withCredentials: true });
+      const source = new EventSource(`${base}/stream`, {
+        withCredentials: true,
+      });
       source.addEventListener("ready", () => setLive(true));
       source.addEventListener("step", (event) => {
         try {

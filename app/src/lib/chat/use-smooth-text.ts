@@ -1,7 +1,13 @@
 import { useRef, useState } from "react";
 import { useAnimationFrame, useDocumentEvent } from "@/hooks";
 import { prefersReducedMotion } from "@/lib/motion";
-import { initialReveal, pending, receive, type RevealState, step } from "./smooth-reveal";
+import {
+  initialReveal,
+  pending,
+  receive,
+  type RevealState,
+  step,
+} from "./smooth-reveal";
 
 /**
  * 把一路变长的流式文字按帧匀速放出来（规则见 smooth-reveal.ts）。
@@ -22,10 +28,12 @@ const LONG_TEXT = 2000;
 const MIN_FRAME_MS = 12;
 const LONG_FRAME_MS = 32;
 
-const now = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
+const now = () =>
+  typeof performance !== "undefined" ? performance.now() : Date.now();
 
 function instantMode(): boolean {
-  if (typeof document !== "undefined" && document.visibilityState === "hidden") return true;
+  if (typeof document !== "undefined" && document.visibilityState === "hidden")
+    return true;
   return prefersReducedMotion();
 }
 

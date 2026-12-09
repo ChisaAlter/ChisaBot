@@ -43,7 +43,10 @@ export function useSkillCommands(agentId: string): CommandOption[] {
         state?.errorUpdatedAt ?? 0,
       );
       // 15 秒窗口内刚拉过（含 404 等错误退避）：快速切频道回来不立刻重发，避免切换风暴。
-      if (lastAttemptAt > 0 && Date.now() - lastAttemptAt < SKILL_COMMANDS_POLL_MS) {
+      if (
+        lastAttemptAt > 0 &&
+        Date.now() - lastAttemptAt < SKILL_COMMANDS_POLL_MS
+      ) {
         return;
       }
       void queryClient.invalidateQueries({
@@ -99,7 +102,9 @@ export function useSkillCommands(agentId: string): CommandOption[] {
     return [...bySlug.values()].map((skill) => ({
       id: skill.slug,
       name: skill.slug,
-      description: skill.summary ? `${skill.title} — ${skill.summary}` : skill.title,
+      description: skill.summary
+        ? `${skill.title} — ${skill.summary}`
+        : skill.title,
       /*
        * A CHIP, NOT AN EXPANSION. `prompt` used to paste the skill's whole instruction into the
        * box, which meant a person watched a paragraph they did not write appear over the message

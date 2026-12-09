@@ -1267,7 +1267,10 @@ export function createChannelRoutes(
               (payload) => ws.send(payload),
               deviceId,
               (reason, disconnectKind) => {
-                const closeFrame = liveDisconnectWsClose(reason, disconnectKind);
+                const closeFrame = liveDisconnectWsClose(
+                  reason,
+                  disconnectKind,
+                );
                 ws.close(closeFrame.code, closeFrame.reason);
               },
             );

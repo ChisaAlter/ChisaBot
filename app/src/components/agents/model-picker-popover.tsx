@@ -141,7 +141,11 @@ export function ModelPickerPopover({
       }
       disabled={locked}
       onValueChange={(next: ModelOption | null) => {
-        if (!next || next.missing || next.id === (stateData.overrideModel ?? ""))
+        if (
+          !next ||
+          next.missing ||
+          next.id === (stateData.overrideModel ?? "")
+        )
           return;
         if (
           queryClient.isMutating({

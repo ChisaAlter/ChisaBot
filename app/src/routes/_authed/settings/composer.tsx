@@ -154,124 +154,124 @@ function ComposerSettingsPage() {
         ) : (
           <PageRows>
             <Item size="sm">
-                <ItemMedia variant="icon">
-                  <IconKeyboard />
-                </ItemMedia>
-                <ItemContent>
-                  <ItemTitle>{"输入助手"}</ItemTitle>
-                  <ItemDescription>
-                    {settings.data.enabled
-                      ? "输入时显示快捷短语与常用输入候选。"
-                      : "输入候选、学习与候选条全部停止。"}
-                  </ItemDescription>
-                </ItemContent>
-                <ItemActions>
-                  <Switch
-                    aria-label={"输入助手"}
-                    checked={settings.data.enabled}
-                    disabled={updateSettings.isPending}
-                    onCheckedChange={(enabled) =>
-                      updateSettings.mutate({ enabled })
-                    }
-                  />
-                </ItemActions>
-              </Item>
-              <Separator />
-              <Item size="sm">
-                <ItemMedia variant="icon">
-                  <IconBulb />
-                </ItemMedia>
-                <ItemContent>
-                  <ItemTitle>{"本地候选"}</ItemTitle>
-                  <ItemDescription>
-                    {settings.data.localCompletionEnabled
-                      ? "输入前缀匹配快捷短语与常用输入。"
-                      : "不再按输入前缀出候选。"}
-                  </ItemDescription>
-                </ItemContent>
-                <ItemActions>
-                  <Switch
-                    aria-label={"本地候选"}
-                    checked={settings.data.localCompletionEnabled}
-                    disabled={updateSettings.isPending}
-                    onCheckedChange={(localCompletionEnabled) =>
-                      updateSettings.mutate({ localCompletionEnabled })
-                    }
-                  />
-                </ItemActions>
-              </Item>
-              <Separator />
-              <Item size="sm">
-                <ItemMedia variant="icon">
-                  <IconBulb />
-                </ItemMedia>
-                <ItemContent>
-                  <ItemTitle>{"学习习惯"}</ItemTitle>
-                  <ItemDescription>
-                    {settings.data.learningEnabled
-                      ? "发送过的消息按机器人记住，常用地排在前面。"
-                      : "不记录新习惯，已有习惯也不出候选。"}
-                  </ItemDescription>
-                </ItemContent>
-                <ItemActions>
-                  <Switch
-                    aria-label={"学习习惯"}
-                    checked={settings.data.learningEnabled}
-                    disabled={updateSettings.isPending}
-                    onCheckedChange={(learningEnabled) =>
-                      updateSettings.mutate({ learningEnabled })
-                    }
-                  />
-                </ItemActions>
-              </Item>
-              <Separator />
-              <Item size="sm">
-                <ItemMedia variant="icon">
-                  <IconSparkles />
-                </ItemMedia>
-                <ItemContent>
-                  <ItemTitle>{"AI 建议"}</ItemTitle>
-                  <ItemDescription>
-                    {settings.data.aiEnabled
-                      ? "最近几条对话会发给部署方配置的模型，预判你下一步想发送的消息。"
-                      : "起草内容不离开本机，不出 AI 建议。"}
-                  </ItemDescription>
-                </ItemContent>
-                <ItemActions>
-                  <Switch
-                    aria-label={"AI 建议"}
-                    checked={settings.data.aiEnabled}
-                    disabled={updateSettings.isPending}
-                    onCheckedChange={(aiEnabled) =>
-                      updateSettings.mutate({ aiEnabled })
-                    }
-                  />
-                </ItemActions>
-              </Item>
-              <Separator />
-              <Item size="sm">
-                <ItemMedia variant="icon">
-                  <IconSparkles />
-                </ItemMedia>
-                <ItemContent>
-                  <ItemTitle>{"行内补全"}</ItemTitle>
-                  <ItemDescription>
-                    {settings.data.completionEnabled
-                      ? "打字停顿时草稿会发给部署方配置的模型，灰色续写接在文本末尾，Tab 接受。"
-                      : "不出行内续写。"}
-                  </ItemDescription>
-                </ItemContent>
-                <ItemActions>
-                  <Switch
-                    aria-label={"行内补全"}
-                    checked={settings.data.completionEnabled}
-                    disabled={updateSettings.isPending}
-                    onCheckedChange={(completionEnabled) =>
-                      updateSettings.mutate({ completionEnabled })
-                    }
-                  />
-                </ItemActions>
-              </Item>
+              <ItemMedia variant="icon">
+                <IconKeyboard />
+              </ItemMedia>
+              <ItemContent>
+                <ItemTitle>{"输入助手"}</ItemTitle>
+                <ItemDescription>
+                  {settings.data.enabled
+                    ? "输入时显示快捷短语与常用输入候选。"
+                    : "输入候选、学习与候选条全部停止。"}
+                </ItemDescription>
+              </ItemContent>
+              <ItemActions>
+                <Switch
+                  aria-label={"输入助手"}
+                  checked={settings.data.enabled}
+                  disabled={updateSettings.isPending}
+                  onCheckedChange={(enabled) =>
+                    updateSettings.mutate({ enabled })
+                  }
+                />
+              </ItemActions>
+            </Item>
+            <Separator />
+            <Item size="sm">
+              <ItemMedia variant="icon">
+                <IconBulb />
+              </ItemMedia>
+              <ItemContent>
+                <ItemTitle>{"本地候选"}</ItemTitle>
+                <ItemDescription>
+                  {settings.data.localCompletionEnabled
+                    ? "输入前缀匹配快捷短语与常用输入。"
+                    : "不再按输入前缀出候选。"}
+                </ItemDescription>
+              </ItemContent>
+              <ItemActions>
+                <Switch
+                  aria-label={"本地候选"}
+                  checked={settings.data.localCompletionEnabled}
+                  disabled={updateSettings.isPending}
+                  onCheckedChange={(localCompletionEnabled) =>
+                    updateSettings.mutate({ localCompletionEnabled })
+                  }
+                />
+              </ItemActions>
+            </Item>
+            <Separator />
+            <Item size="sm">
+              <ItemMedia variant="icon">
+                <IconBulb />
+              </ItemMedia>
+              <ItemContent>
+                <ItemTitle>{"学习习惯"}</ItemTitle>
+                <ItemDescription>
+                  {settings.data.learningEnabled
+                    ? "发送过的消息按机器人记住，常用地排在前面。"
+                    : "不记录新习惯，已有习惯也不出候选。"}
+                </ItemDescription>
+              </ItemContent>
+              <ItemActions>
+                <Switch
+                  aria-label={"学习习惯"}
+                  checked={settings.data.learningEnabled}
+                  disabled={updateSettings.isPending}
+                  onCheckedChange={(learningEnabled) =>
+                    updateSettings.mutate({ learningEnabled })
+                  }
+                />
+              </ItemActions>
+            </Item>
+            <Separator />
+            <Item size="sm">
+              <ItemMedia variant="icon">
+                <IconSparkles />
+              </ItemMedia>
+              <ItemContent>
+                <ItemTitle>{"AI 建议"}</ItemTitle>
+                <ItemDescription>
+                  {settings.data.aiEnabled
+                    ? "最近几条对话会发给部署方配置的模型，预判你下一步想发送的消息。"
+                    : "起草内容不离开本机，不出 AI 建议。"}
+                </ItemDescription>
+              </ItemContent>
+              <ItemActions>
+                <Switch
+                  aria-label={"AI 建议"}
+                  checked={settings.data.aiEnabled}
+                  disabled={updateSettings.isPending}
+                  onCheckedChange={(aiEnabled) =>
+                    updateSettings.mutate({ aiEnabled })
+                  }
+                />
+              </ItemActions>
+            </Item>
+            <Separator />
+            <Item size="sm">
+              <ItemMedia variant="icon">
+                <IconSparkles />
+              </ItemMedia>
+              <ItemContent>
+                <ItemTitle>{"行内补全"}</ItemTitle>
+                <ItemDescription>
+                  {settings.data.completionEnabled
+                    ? "打字停顿时草稿会发给部署方配置的模型，灰色续写接在文本末尾，Tab 接受。"
+                    : "不出行内续写。"}
+                </ItemDescription>
+              </ItemContent>
+              <ItemActions>
+                <Switch
+                  aria-label={"行内补全"}
+                  checked={settings.data.completionEnabled}
+                  disabled={updateSettings.isPending}
+                  onCheckedChange={(completionEnabled) =>
+                    updateSettings.mutate({ completionEnabled })
+                  }
+                />
+              </ItemActions>
+            </Item>
           </PageRows>
         )}
       </PageSection>

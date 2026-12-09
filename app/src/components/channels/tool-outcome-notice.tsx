@@ -207,9 +207,7 @@ function OutcomeForm({
       tone="warn"
     >
       <DecisionInsetSlot>
-        <details
-          onToggle={(event) => setDetailsOpen(event.currentTarget.open)}
-        >
+        <details onToggle={(event) => setDetailsOpen(event.currentTarget.open)}>
           <summary className="cursor-pointer text-xs font-medium text-[var(--ink-2)]">
             {"查看操作内容"}
           </summary>

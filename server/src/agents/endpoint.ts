@@ -51,7 +51,11 @@ function isCloudMetadataIpv6(input: string): boolean {
  * `[fd00::1:8443]` in `AGENT_ENDPOINT_ALLOWED_HOSTS`, only that exact literal is admitted.
  */
 function isNonMetadataUlaLiteral(hostname: string): boolean {
-  const bare = hostname.trim().replace(/^\[|\]$/g, "").split("%")[0] ?? "";
+  const bare =
+    hostname
+      .trim()
+      .replace(/^\[|\]$/g, "")
+      .split("%")[0] ?? "";
   if (isIP(bare) !== 6) return false;
   const g = expandIpv6(bare);
   if (!g) return false;
@@ -117,8 +121,7 @@ export function checkAgentEndpoint(
 
   const named = isHostAllowed(url, options.allowedHosts);
   const allowPrivate = options.allowPrivateHosts === true || named;
-  const explicitNonMetadataUla =
-    named && isNonMetadataUlaLiteral(url.hostname);
+  const explicitNonMetadataUla = named && isNonMetadataUlaLiteral(url.hostname);
 
   // Checked before any private opt-in or allowlist so cloud metadata, CGNAT, 0.0.0.0/8, 6to4,
   // Teredo, and embedded-IPv4 spellings can never be named back in.

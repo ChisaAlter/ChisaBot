@@ -160,7 +160,10 @@ function loadBundleFileManifest(bundleDir, fsImpl = fs) {
   if (!bundleDir || typeof fsImpl.readFileSync !== "function") return null;
   let list;
   try {
-    const raw = fsImpl.readFileSync(path.join(bundleDir, MANIFEST_NAME), "utf8");
+    const raw = fsImpl.readFileSync(
+      path.join(bundleDir, MANIFEST_NAME),
+      "utf8",
+    );
     list = JSON.parse(raw);
   } catch {
     return null;
@@ -170,7 +173,12 @@ function loadBundleFileManifest(bundleDir, fsImpl = fs) {
   const index = new Map();
   let hasAsset = false;
   for (const item of list) {
-    if (typeof item !== "string" || !item || item.includes("\0") || item.includes("\\")) {
+    if (
+      typeof item !== "string" ||
+      !item ||
+      item.includes("\0") ||
+      item.includes("\\")
+    ) {
       continue;
     }
     const clean = [];
@@ -410,7 +418,8 @@ function createLocalWebController({
     }
   }
   const indexHtmlPath = hasLocalBundle
-    ? bundleIndex?.get("/index.html") || path.join(resolvedBundleDir, "index.html")
+    ? bundleIndex?.get("/index.html") ||
+      path.join(resolvedBundleDir, "index.html")
     : "";
   /** 有界内存字节缓存（LRU 插入序）：热静态资源零磁盘 I/O，超出上限按最旧淘汰。 */
   const fileCache = new Map();
@@ -903,7 +912,11 @@ function createLocalWebController({
       .trim()
       .toLowerCase();
     const isEncoded = Boolean(enc && enc !== "identity");
-    if (method !== "HEAD" && !NO_BODY_STATUS.has(response.status) && isEncoded) {
+    if (
+      method !== "HEAD" &&
+      !NO_BODY_STATUS.has(response.status) &&
+      isEncoded
+    ) {
       const outHeaders = new Headers(response.headers);
       outHeaders.delete("content-encoding");
       outHeaders.delete("content-length");

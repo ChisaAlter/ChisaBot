@@ -1,4 +1,7 @@
-import type { ImageAspect, ImageProviderKind } from "../../../shared/chat-files";
+import type {
+  ImageAspect,
+  ImageProviderKind,
+} from "../../../shared/chat-files";
 
 /**
  * 图片模型的两种接口（DESIGN.md §56）。
@@ -61,7 +64,9 @@ async function readJson(response: Response): Promise<Record<string, unknown>> {
   try {
     return JSON.parse(text) as Record<string, unknown>;
   } catch {
-    throw new ImageProviderError(`图片接口返回的不是 JSON（HTTP ${response.status}）：${short(text, 160)}`);
+    throw new ImageProviderError(
+      `图片接口返回的不是 JSON（HTTP ${response.status}）：${short(text, 160)}`,
+    );
   }
 }
 
@@ -78,9 +83,15 @@ function errorText(body: Record<string, unknown>): string {
 export async function runImageModel(
   config: ImageProviderConfig,
   request: { prompt: string; aspect: ImageAspect; input?: ImageInput },
-  deps: { fetch: typeof fetch; download: (url: string) => Promise<Buffer>; signal?: AbortSignal },
+  deps: {
+    fetch: typeof fetch;
+    download: (url: string) => Promise<Buffer>;
+    signal?: AbortSignal;
+  },
 ): Promise<ImageResult> {
-  const signal = deps.signal ? AbortSignal.any([deps.signal, AbortSignal.timeout(TIMEOUT_MS)]) : AbortSignal.timeout(TIMEOUT_MS);
+  const signal = deps.signal
+    ? AbortSignal.any([deps.signal, AbortSignal.timeout(TIMEOUT_MS)])
+    : AbortSignal.timeout(TIMEOUT_MS);
   const auth = { authorization: `Bearer ${config.apiKey}` };
   const model = (request.input && config.editModel?.trim()) || config.model;
 
@@ -95,7 +106,10 @@ export async function runImageModel(
     };
     if (request.input) {
       body.subject_reference = [
-        { type: "character", image_file: `data:${request.input.mimeType};base64,${request.input.bytes.toString("base64")}` },
+        {
+          type: "character",
+          image_file: `data:${request.input.mimeType};base64,${request.input.bytes.toString("base64")}`,
+        },
       ];
     }
     const response = await deps.fetch(minimaxEndpoint(config.baseUrl), {
@@ -105,16 +119,30 @@ export async function runImageModel(
       signal,
     });
     const json = await readJson(response);
-    const base = json.base_resp as { status_code?: number; status_msg?: string } | undefined;
+    const base = json.base_resp as
+      | { status_code?: number; status_msg?: string }
+      | undefined;
     if (!response.ok || (base && base.status_code !== 0)) {
-      throw new ImageProviderError(`图片模型出错（${base?.status_code ?? response.status}）：${short(errorText(json) || "未知错误")}`);
+      throw new ImageProviderError(
+        `图片模型出错（${base?.status_code ?? response.status}）：${short(errorText(json) || "未知错误")}`,
+      );
     }
-    const data = json.data as { image_base64?: unknown; image_urls?: unknown } | undefined;
-    const b64 = Array.isArray(data?.image_base64) ? data.image_base64[0] : undefined;
-    if (typeof b64 === "string" && b64) return { bytes: Buffer.from(b64, "base64") };
-    const url = Array.isArray(data?.image_urls) ? data.image_urls[0] : undefined;
-    if (typeof url === "string" && url) return { bytes: await deps.download(url) };
-    throw new ImageProviderError("图片模型没有返回图片（可能被内容审核拦下了）。");
+    const data = json.data as
+      | { image_base64?: unknown; image_urls?: unknown }
+      | undefined;
+    const b64 = Array.isArray(data?.image_base64)
+      ? data.image_base64[0]
+      : undefined;
+    if (typeof b64 === "string" && b64)
+      return { bytes: Buffer.from(b64, "base64") };
+    const url = Array.isArray(data?.image_urls)
+      ? data.image_urls[0]
+      : undefined;
+    if (typeof url === "string" && url)
+      return { bytes: await deps.download(url) };
+    throw new ImageProviderError(
+      "图片模型没有返回图片（可能被内容审核拦下了）。",
+    );
   }
 
   const base = openaiBase(config.baseUrl);
@@ -126,24 +154,56 @@ export async function runImageModel(
     form.set("n", "1");
     form.set("size", sizeForAspect(request.aspect));
     const ext = request.input.mimeType.split("/")[1] ?? "png";
-    form.set("image", new Blob([new Uint8Array(request.input.bytes)], { type: request.input.mimeType }), request.input.name || `image.${ext}`);
-    response = await deps.fetch(`${base}/images/edits`, { method: "POST", headers: auth, body: form, signal });
+    form.set(
+      "image",
+      new Blob([new Uint8Array(request.input.bytes)], {
+        type: request.input.mimeType,
+      }),
+      request.input.name || `image.${ext}`,
+    );
+    response = await deps.fetch(`${base}/images/edits`, {
+      method: "POST",
+      headers: auth,
+      body: form,
+      signal,
+    });
   } else {
     response = await deps.fetch(`${base}/images/generations`, {
       method: "POST",
       headers: { ...auth, "content-type": "application/json" },
-      body: JSON.stringify({ model, prompt: request.prompt, n: 1, size: sizeForAspect(request.aspect) }),
+      body: JSON.stringify({
+        model,
+        prompt: request.prompt,
+        n: 1,
+        size: sizeForAspect(request.aspect),
+      }),
       signal,
     });
   }
   const json = await readJson(response);
-  if (!response.ok) throw new ImageProviderError(`图片模型出错（HTTP ${response.status}）：${short(errorText(json) || "未知错误")}`);
-  const first = Array.isArray(json.data) ? (json.data[0] as { b64_json?: unknown; url?: unknown; revised_prompt?: unknown } | undefined) : undefined;
-  const revisedPrompt = typeof first?.revised_prompt === "string" ? first.revised_prompt : undefined;
-  if (typeof first?.b64_json === "string" && first.b64_json) return { bytes: Buffer.from(first.b64_json, "base64"), ...(revisedPrompt ? { revisedPrompt } : {}) };
+  if (!response.ok)
+    throw new ImageProviderError(
+      `图片模型出错（HTTP ${response.status}）：${short(errorText(json) || "未知错误")}`,
+    );
+  const first = Array.isArray(json.data)
+    ? (json.data[0] as
+        | { b64_json?: unknown; url?: unknown; revised_prompt?: unknown }
+        | undefined)
+    : undefined;
+  const revisedPrompt =
+    typeof first?.revised_prompt === "string"
+      ? first.revised_prompt
+      : undefined;
+  if (typeof first?.b64_json === "string" && first.b64_json)
+    return {
+      bytes: Buffer.from(first.b64_json, "base64"),
+      ...(revisedPrompt ? { revisedPrompt } : {}),
+    };
   if (typeof first?.url === "string" && first.url) {
     const url = first.url;
-    const bytes = url.startsWith("data:") ? Buffer.from(url.slice(url.indexOf(",") + 1), "base64") : await deps.download(url);
+    const bytes = url.startsWith("data:")
+      ? Buffer.from(url.slice(url.indexOf(",") + 1), "base64")
+      : await deps.download(url);
     return { bytes, ...(revisedPrompt ? { revisedPrompt } : {}) };
   }
   throw new ImageProviderError("图片模型没有返回图片。");
@@ -152,32 +212,68 @@ export async function runImageModel(
 /**
  * 不花钱地检查设置：MiniMax 发一个空提示词（鉴权通过会回「prompt are required」）；OpenAI 兼容读 /models。
  */
-export async function probeImageModel(config: ImageProviderConfig, doFetch: typeof fetch): Promise<{ ok: boolean; message: string }> {
+export async function probeImageModel(
+  config: ImageProviderConfig,
+  doFetch: typeof fetch,
+): Promise<{ ok: boolean; message: string }> {
   const signal = AbortSignal.timeout(20_000);
   try {
     if (config.provider === "minimax") {
       const response = await doFetch(minimaxEndpoint(config.baseUrl), {
         method: "POST",
-        headers: { authorization: `Bearer ${config.apiKey}`, "content-type": "application/json" },
+        headers: {
+          authorization: `Bearer ${config.apiKey}`,
+          "content-type": "application/json",
+        },
         body: JSON.stringify({ model: config.model, prompt: "", n: 1 }),
         signal,
       });
       const json = await readJson(response);
-      const base = json.base_resp as { status_code?: number; status_msg?: string } | undefined;
+      const base = json.base_resp as
+        | { status_code?: number; status_msg?: string }
+        | undefined;
       const msg = String(base?.status_msg ?? "");
-      if (/prompt/i.test(msg) && !/model/i.test(msg)) return { ok: true, message: "密钥和模型可用（只做了检查，没有生成图片）。" };
-      if (/unsupported model/i.test(msg)) return { ok: false, message: `模型名不对：${short(msg, 120)}` };
-      return { ok: false, message: `检查没通过：${short(msg || `HTTP ${response.status}`, 160)}` };
+      if (/prompt/i.test(msg) && !/model/i.test(msg))
+        return {
+          ok: true,
+          message: "密钥和模型可用（只做了检查，没有生成图片）。",
+        };
+      if (/unsupported model/i.test(msg))
+        return { ok: false, message: `模型名不对：${short(msg, 120)}` };
+      return {
+        ok: false,
+        message: `检查没通过：${short(msg || `HTTP ${response.status}`, 160)}`,
+      };
     }
-    const response = await doFetch(`${openaiBase(config.baseUrl)}/models`, { headers: { authorization: `Bearer ${config.apiKey}` }, signal });
-    if (response.status === 401 || response.status === 403) return { ok: false, message: "密钥被拒绝（401/403）。" };
-    if (!response.ok) return { ok: false, message: `接口返回 HTTP ${response.status}。` };
-    const json = await readJson(response).catch(() => ({}) as Record<string, unknown>);
-    const ids = Array.isArray(json.data) ? (json.data as { id?: unknown }[]).map((m) => String(m.id ?? "")) : [];
-    if (ids.length && !ids.includes(config.model)) return { ok: true, message: `接口可用，但模型列表里没有 ${config.model}，生成时可能失败。` };
-    return { ok: true, message: "接口和密钥可用（只读了模型列表，没有生成图片）。" };
+    const response = await doFetch(`${openaiBase(config.baseUrl)}/models`, {
+      headers: { authorization: `Bearer ${config.apiKey}` },
+      signal,
+    });
+    if (response.status === 401 || response.status === 403)
+      return { ok: false, message: "密钥被拒绝（401/403）。" };
+    if (!response.ok)
+      return { ok: false, message: `接口返回 HTTP ${response.status}。` };
+    const json = await readJson(response).catch(
+      () => ({}) as Record<string, unknown>,
+    );
+    const ids = Array.isArray(json.data)
+      ? (json.data as { id?: unknown }[]).map((m) => String(m.id ?? ""))
+      : [];
+    if (ids.length && !ids.includes(config.model))
+      return {
+        ok: true,
+        message: `接口可用，但模型列表里没有 ${config.model}，生成时可能失败。`,
+      };
+    return {
+      ok: true,
+      message: "接口和密钥可用（只读了模型列表，没有生成图片）。",
+    };
   } catch (error) {
-    if (error instanceof ImageProviderError) return { ok: false, message: error.message };
-    return { ok: false, message: `连不上图片接口：${error instanceof Error ? short(error.message, 120) : "未知错误"}` };
+    if (error instanceof ImageProviderError)
+      return { ok: false, message: error.message };
+    return {
+      ok: false,
+      message: `连不上图片接口：${error instanceof Error ? short(error.message, 120) : "未知错误"}`,
+    };
   }
 }

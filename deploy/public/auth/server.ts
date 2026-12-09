@@ -706,7 +706,11 @@ export function createAuthApp(config: AuthConfig) {
             )
             .get(entry.user_id) as OutboxRow | null;
           if (!current) return false;
-          return pushOutboxEntry(current.user_id, current.role, current.version);
+          return pushOutboxEntry(
+            current.user_id,
+            current.role,
+            current.version,
+          );
         });
         if (done) flushed += 1;
       }
@@ -1190,7 +1194,10 @@ export function createAuthApp(config: AuthConfig) {
           now(),
           now(),
         );
-        return json({ ok: true, account: accountView(requireAccount(id)) }, 201);
+        return json(
+          { ok: true, account: accountView(requireAccount(id)) },
+          201,
+        );
       }
       return json({ ok: false, error: "请求方法不支持。" }, 405);
     }
@@ -1334,7 +1341,11 @@ export function createAuthApp(config: AuthConfig) {
             if (body.displayName !== undefined)
               db.query(
                 "UPDATE accounts SET display_name = ?, updated_at = ? WHERE id = ?",
-              ).run(cleanName(body.displayName, current.username), updatedAt, id);
+              ).run(
+                cleanName(body.displayName, current.username),
+                updatedAt,
+                id,
+              );
             return account(id);
           })();
           if (!updated) return json({ ok: false, error: "账号不存在。" }, 404);

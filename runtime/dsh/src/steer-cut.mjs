@@ -275,9 +275,7 @@ export async function handleSteerRequest({
         : state.phase === "tools" || inFlight > 0
           ? "next-step"
           : "queued",
-      phase: state.waiting
-        ? "waiting_approval"
-        : (state.phase ?? "boundary"),
+      phase: state.waiting ? "waiting_approval" : (state.phase ?? "boundary"),
       waiting: Boolean(state.waiting),
       ...(inFlight > 0
         ? { inFlightTools: [...(state.inFlightTools ?? [])] }
@@ -297,7 +295,9 @@ export async function handleSteerRequest({
     action: decision.action,
     phase: state.waiting ? "waiting_approval" : (state.phase ?? "boundary"),
     waiting: Boolean(state.waiting),
-    ...(decision.inFlightTools ? { inFlightTools: decision.inFlightTools } : {}),
+    ...(decision.inFlightTools
+      ? { inFlightTools: decision.inFlightTools }
+      : {}),
   };
 }
 

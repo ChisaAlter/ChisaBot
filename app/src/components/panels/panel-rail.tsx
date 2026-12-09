@@ -488,10 +488,7 @@ export function PanelRail({ className }: { className?: string }) {
           if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
           const next = Math.min(
             MAX_WIDTH,
-            Math.max(
-              MIN_WIDTH,
-              width + (event.key === "ArrowLeft" ? 20 : -20),
-            ),
+            Math.max(MIN_WIDTH, width + (event.key === "ArrowLeft" ? 20 : -20)),
           );
           setWidth(next);
           keepWidth(next);
@@ -894,8 +891,8 @@ function RailSwitch({
       items={[
         item("panels", "面板", <IconLayoutGrid className="size-[15px]" />),
         item(
-        "tasks",
-        "任务",
+          "tasks",
+          "任务",
           <IconChecklist className="size-[15px]" />,
           tasksNeedsYou,
           tab === "tasks" ? undefined : tasksCount,

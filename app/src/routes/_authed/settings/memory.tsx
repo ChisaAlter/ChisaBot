@@ -1,11 +1,33 @@
-import { IconArrowBackUp, IconBook, IconDots, IconPlus, IconSparkles, IconWorld } from "@tabler/icons-react";
+import {
+  IconArrowBackUp,
+  IconBook,
+  IconDots,
+  IconPlus,
+  IconSparkles,
+  IconWorld,
+} from "@tabler/icons-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { createFileRoute, useNavigate, useSearch } from "@tanstack/react-router";
+import {
+  createFileRoute,
+  useNavigate,
+  useSearch,
+} from "@tanstack/react-router";
 import { useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useExternalConnection } from "@/hooks";
 import { objectConnectionKey } from "@/lib/connection-key";
-import { MEMORY_KIND_LABELS, MEMORY_KINDS, type MemoryKind, type MemoryNoteView } from "../../../../../shared/memory-notes";
-import { PageEmpty, PageRows, PageSection, PageShell, PageSkeleton } from "@/components/layout/page-shell";
+import {
+  MEMORY_KIND_LABELS,
+  MEMORY_KINDS,
+  type MemoryKind,
+  type MemoryNoteView,
+} from "../../../../../shared/memory-notes";
+import {
+  PageEmpty,
+  PageRows,
+  PageSection,
+  PageShell,
+  PageSkeleton,
+} from "@/components/layout/page-shell";
 import {
   confirmBulkDelete,
   confirmNoteDelete,
@@ -21,11 +43,21 @@ import {
   SearchBox,
   visibleNotes,
 } from "@/components/memory/memory-notes";
-import { runMemoryTidy, undoTidy, undoTidyFromLink } from "@/components/memory/memory-tidy";
+import {
+  runMemoryTidy,
+  undoTidy,
+  undoTidyFromLink,
+} from "@/components/memory/memory-tidy";
 import { SettingsRow } from "@/components/settings/settings-primitives";
 import { useAsyncAction } from "@/components/ui/async-action";
 import { Button, T } from "@/components/ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { ContentEnter } from "@/components/ui/motion-primitives";
 import { useSegmentedKeys } from "@/components/ui/segmented";
 import { Separator } from "@/components/ui/separator";
@@ -41,7 +73,9 @@ import {
 export const Route = createFileRoute("/_authed/settings/memory")({
   // ?undoTidy=<batchId>：机器人整理完记忆在聊天里给的撤销链接（shared/memory-notes.ts tidyUndoHref）。
   validateSearch: (search: Record<string, unknown>): { undoTidy?: string } =>
-    typeof search.undoTidy === "string" && search.undoTidy ? { undoTidy: search.undoTidy } : {},
+    typeof search.undoTidy === "string" && search.undoTidy
+      ? { undoTidy: search.undoTidy }
+      : {},
   component: MemoryPage,
 });
 
@@ -57,7 +91,11 @@ function MemoryPage() {
   const bots = useQuery(agentListQueryOptions());
   const [filter, setFilter] = useState<MemoryKind | "all">("all");
   const [query, setQuery] = useState("");
-  const hidden = useSyncExternalStore(pendingMemoryDeletes.subscribe, pendingMemoryDeletes.snapshot, pendingMemoryDeletes.snapshot);
+  const hidden = useSyncExternalStore(
+    pendingMemoryDeletes.subscribe,
+    pendingMemoryDeletes.snapshot,
+    pendingMemoryDeletes.snapshot,
+  );
   const [expanded, setExpanded] = useState<ReadonlySet<MemoryKind>>(new Set());
   const [dialog, setDialog] = useState<{
     open: boolean;
@@ -67,25 +105,58 @@ function MemoryPage() {
     form: NoteForm;
   }>(() => {
     const empty = initialNoteForm(null, null);
-    return { open: false, note: null, preset: null, initial: empty, form: empty };
+    return {
+      open: false,
+      note: null,
+      preset: null,
+      initial: empty,
+      form: empty,
+    };
   });
 
-  function openNoteDialog(note: MemoryNoteView | null, preset: NotePreset | null = null) {
+  function openNoteDialog(
+    note: MemoryNoteView | null,
+    preset: NotePreset | null = null,
+  ) {
     const nextInitial = initialNoteForm(note, preset);
-    setDialog({ open: true, note, preset, initial: nextInitial, form: nextInitial });
+    setDialog({
+      open: true,
+      note,
+      preset,
+      initial: nextInitial,
+      form: nextInitial,
+    });
   }
-  const botName = useMemo(() => new Map((bots.data ?? []).map((bot) => [bot.id, bot.name])), [bots.data]);
-  const notes = useMemo(() => (list.data?.notes ?? []).filter((note) => !hidden.has(note.id)), [list.data?.notes, hidden]);
+  const botName = useMemo(
+    () => new Map((bots.data ?? []).map((bot) => [bot.id, bot.name])),
+    [bots.data],
+  );
+  const notes = useMemo(
+    () => (list.data?.notes ?? []).filter((note) => !hidden.has(note.id)),
+    [list.data?.notes, hidden],
+  );
   const counts = useMemo(() => {
     const out = new Map<MemoryKind, number>();
     for (const note of notes) out.set(note.kind, (out.get(note.kind) ?? 0) + 1);
     return out;
   }, [notes]);
   const shown = useMemo(
-    () => notes.filter((note) => (filter === "all" || note.kind === filter) && matches(note, query)),
+    () =>
+      notes.filter(
+        (note) =>
+          (filter === "all" || note.kind === filter) && matches(note, query),
+      ),
     [notes, filter, query],
   );
-  const disabledBots = useMemo(() => new Set((list.data?.bots ?? []).filter((bot) => !bot.enabled).map((bot) => bot.agentId)), [list.data]);
+  const disabledBots = useMemo(
+    () =>
+      new Set(
+        (list.data?.bots ?? [])
+          .filter((bot) => !bot.enabled)
+          .map((bot) => bot.agentId),
+      ),
+    [list.data],
+  );
   const refresh = useMemo(
     () => () => queryClient.invalidateQueries({ queryKey: memoryNoteKeys.all }),
     [queryClient],
@@ -143,7 +214,10 @@ function MemoryPage() {
   );
   const tidyAction = useAsyncAction(
     async () => {
-      await runMemoryTidy({ refresh, botName: (id) => botName.get(id) ?? null });
+      await runMemoryTidy({
+        refresh,
+        botName: (id) => botName.get(id) ?? null,
+      });
     },
     { errorToast: (err) => err.message },
   );
@@ -209,14 +283,23 @@ function MemoryPage() {
             <DropdownMenu onOpenChange={setMoreOpen} open={moreOpen}>
               <DropdownMenuTrigger
                 render={
-                  <Button aria-label={"更多记忆操作"} data-testid="memory-more-btn" size="sm" variant="outline">
+                  <Button
+                    aria-label={"更多记忆操作"}
+                    data-testid="memory-more-btn"
+                    size="sm"
+                    variant="outline"
+                  >
                     <IconDots />
                     {"更多"}
                   </Button>
                 }
               />
               <DropdownMenuContent align="end">
-                <DropdownMenuItem data-testid="memory-dream-btn" disabled={tidyAction.state === "pending"} onClick={() => void tidyAction.run()}>
+                <DropdownMenuItem
+                  data-testid="memory-dream-btn"
+                  disabled={tidyAction.state === "pending"}
+                  onClick={() => void tidyAction.run()}
+                >
                   <IconSparkles />
                   {"整理记忆…"}
                 </DropdownMenuItem>
@@ -247,7 +330,12 @@ function MemoryPage() {
         ) : list.isError ? (
           <ErrorCard
             action={
-              <Button className="mt-2" onClick={() => void list.refetch()} size="sm" variant="outline">
+              <Button
+                className="mt-2"
+                onClick={() => void list.refetch()}
+                size="sm"
+                variant="outline"
+              >
                 {"重试"}
               </Button>
             }
@@ -257,14 +345,33 @@ function MemoryPage() {
         ) : (
           <>
             <Toolbar className="mem-toolbar">
-              <div aria-label={"按种类筛选"} className="sg-segmented mem-seg" {...filterKeys.groupProps} ref={filterKeys.groupRef} role="radiogroup">
+              <div
+                aria-label={"按种类筛选"}
+                className="sg-segmented mem-seg"
+                {...filterKeys.groupProps}
+                ref={filterKeys.groupRef}
+                role="radiogroup"
+              >
                 {kindOptions.map((kind) => {
-                  const count = kind === "all" ? notes.length : (counts.get(kind) ?? 0);
+                  const count =
+                    kind === "all" ? notes.length : (counts.get(kind) ?? 0);
                   return (
                     // biome-ignore lint/a11y/useSemanticElements: 自绘 ARIA 控件（分段 / 分组 / 列表），样式与 roving-tabindex 键盘约定见 ui/segmented.tsx，原生元素换不了
-                    <button aria-checked={filter === kind} className="sg-segmented-item" key={kind} onClick={() => setFilter(kind)} role="radio" tabIndex={filterKeys.itemTabIndex(kind)} type="button">
-                      <T>{kind === "all" ? "全部" : MEMORY_KIND_LABELS[kind]}</T>
-                      <span className="mem-count"><T>{count}</T></span>
+                    <button
+                      aria-checked={filter === kind}
+                      className="sg-segmented-item"
+                      key={kind}
+                      onClick={() => setFilter(kind)}
+                      role="radio"
+                      tabIndex={filterKeys.itemTabIndex(kind)}
+                      type="button"
+                    >
+                      <T>
+                        {kind === "all" ? "全部" : MEMORY_KIND_LABELS[kind]}
+                      </T>
+                      <span className="mem-count">
+                        <T>{count}</T>
+                      </span>
                     </button>
                   );
                 })}
@@ -276,7 +383,8 @@ function MemoryPage() {
                 <span>{`找到 ${shown.length} 条和「${query.trim()}」有关的记忆`}</span>
                 <Button
                   onClick={async () => {
-                    if (await confirmBulkDelete(shown.length, query.trim())) deleteWithUndo(shown, refresh);
+                    if (await confirmBulkDelete(shown.length, query.trim()))
+                      deleteWithUndo(shown, refresh);
                   }}
                   size="sm"
                   variant="outline"
@@ -288,19 +396,30 @@ function MemoryPage() {
             {groups.length ? (
               <ContentEnter key={filter}>
                 {groups.map((group) => {
-                  const visible = visibleNotes(group.notes, expanded.has(group.kind) || query.trim() !== "");
+                  const visible = visibleNotes(
+                    group.notes,
+                    expanded.has(group.kind) || query.trim() !== "",
+                  );
                   return (
-                    <PageSection key={group.kind} title={`${MEMORY_KIND_LABELS[group.kind]} · ${group.notes.length}`}>
+                    <PageSection
+                      key={group.kind}
+                      title={`${MEMORY_KIND_LABELS[group.kind]} · ${group.notes.length}`}
+                    >
                       <PageRows>
                         {visible.map((note, index) => (
                           <div key={note.id}>
                             {index > 0 ? <Separator /> : null}
                             <NoteRow
-                              botName={note.agentId ? (botName.get(note.agentId) ?? null) : null}
+                              botName={
+                                note.agentId
+                                  ? (botName.get(note.agentId) ?? null)
+                                  : null
+                              }
                               isAdmin={isAdmin}
                               note={note}
                               onDelete={async () => {
-                                if (await confirmNoteDelete(note)) deleteWithUndo([note], refresh);
+                                if (await confirmNoteDelete(note))
+                                  deleteWithUndo([note], refresh);
                               }}
                               onEdit={() => openNoteDialog(note, null)}
                             />
@@ -311,7 +430,11 @@ function MemoryPage() {
                         <Button
                           className="mt-2"
                           data-testid={`memory-show-more-${group.kind}`}
-                          onClick={() => setExpanded((current) => new Set(current).add(group.kind))}
+                          onClick={() =>
+                            setExpanded((current) =>
+                              new Set(current).add(group.kind),
+                            )
+                          }
                           size="sm"
                           variant="ghost"
                         >
@@ -329,7 +452,10 @@ function MemoryPage() {
                   : "还没有记忆。和机器人聊天时，它会安静地记下值得记住的事；你也可以说「记住…」，或点右上角「添加」。"}
               </PageEmpty>
             )}
-            <PageSection description="合并重复笔记并去掉冗余条目；整理后 7 天内支持整批撤销。" title="整理与恢复">
+            <PageSection
+              description="合并重复笔记并去掉冗余条目；整理后 7 天内支持整批撤销。"
+              title="整理与恢复"
+            >
               <PageRows>
                 <SettingsRow
                   actions={
@@ -356,7 +482,9 @@ function MemoryPage() {
                         variant="outline"
                       >
                         <IconSparkles className="size-3.5" />
-                        {tidyAction.state === "pending" ? "整理中…" : "整理记忆…"}
+                        {tidyAction.state === "pending"
+                          ? "整理中…"
+                          : "整理记忆…"}
                       </Button>
                     </div>
                   }
@@ -368,7 +496,11 @@ function MemoryPage() {
                 />
               </PageRows>
             </PageSection>
-            <PageSection description="关掉的机器人不读也不写共用记忆。" settingItem="memory.memory-bots" title="哪些机器人用记忆">
+            <PageSection
+              description="关掉的机器人不读也不写共用记忆。"
+              settingItem="memory.memory-bots"
+              title="哪些机器人用记忆"
+            >
               <MemoryBots disabled={disabledBots} />
             </PageSection>
           </>

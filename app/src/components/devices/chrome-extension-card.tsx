@@ -103,17 +103,18 @@ export function ChromeExtensionCard({
     { errorToast: (error) => pairingErrorMessage(error, "extension") },
   );
 
-  const metaDescription = query.isPending && metaProp === undefined
-    ? "正在检查服务器上的浏览器扩展安装包…"
-    : available
-      ? [
-          meta?.version ? `版本 ${meta.version}` : null,
-          "Chrome / Edge（Manifest V3）",
-          meta?.bytes ? bytesText(meta.bytes) : null,
-        ]
-          .filter(Boolean)
-          .join(" · ")
-      : "扩展安装包尚未发布到这台服务器。请联系管理员或先构建扩展分发包。";
+  const metaDescription =
+    query.isPending && metaProp === undefined
+      ? "正在检查服务器上的浏览器扩展安装包…"
+      : available
+        ? [
+            meta?.version ? `版本 ${meta.version}` : null,
+            "Chrome / Edge（Manifest V3）",
+            meta?.bytes ? bytesText(meta.bytes) : null,
+          ]
+            .filter(Boolean)
+            .join(" · ")
+        : "扩展安装包尚未发布到这台服务器。请联系管理员或先构建扩展分发包。";
 
   return (
     <div data-testid="chrome-extension-card">

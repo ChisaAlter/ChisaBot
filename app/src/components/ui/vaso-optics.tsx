@@ -321,7 +321,10 @@ const A11Y_MEDIA_QUERIES = [
 ] as const;
 
 function matchesAnyA11yDisable(): boolean {
-  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+  if (
+    typeof window === "undefined" ||
+    typeof window.matchMedia !== "function"
+  ) {
     return false;
   }
   return A11Y_MEDIA_QUERIES.some((q) => window.matchMedia(q).matches);
@@ -632,23 +635,26 @@ export function usePointerLight(
   const active = useOpticsActive();
   const shouldTrack = enabled && active && state.pointerLight;
 
-  useExternalConnection(shouldTrack ? (ref ? "scoped" : "global") : null, () => {
-    if (ref) {
-      scopedTargets.add(ref);
+  useExternalConnection(
+    shouldTrack ? (ref ? "scoped" : "global") : null,
+    () => {
+      if (ref) {
+        scopedTargets.add(ref);
+        syncSingletonPointerEngine();
+        return () => {
+          scopedTargets.delete(ref);
+          syncSingletonPointerEngine();
+        };
+      }
+
+      globalPointerRefCount += 1;
       syncSingletonPointerEngine();
       return () => {
-        scopedTargets.delete(ref);
+        globalPointerRefCount = Math.max(0, globalPointerRefCount - 1);
         syncSingletonPointerEngine();
       };
-    }
-
-    globalPointerRefCount += 1;
-    syncSingletonPointerEngine();
-    return () => {
-      globalPointerRefCount = Math.max(0, globalPointerRefCount - 1);
-      syncSingletonPointerEngine();
-    };
-  });
+    },
+  );
 }
 
 export interface VasoOpticsDefsProps {

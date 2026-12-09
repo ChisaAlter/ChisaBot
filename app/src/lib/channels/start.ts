@@ -25,7 +25,11 @@ export function useStartChannel() {
    * `watch`: the empty chat already had the Bot's 计算机 open in the right column (DESIGN.md §79);
    * carry it into the new conversation so the screen does not close under the first message.
    */
-  const start = async (agentId: string, text: string, options: { watch?: boolean } = {}) => {
+  const start = async (
+    agentId: string,
+    text: string,
+    options: { watch?: boolean } = {},
+  ) => {
     const channel = await createChannel.mutateAsync([agentId]);
     queryClient.setQueryData(channelKeys.detail(channel.id), channel);
     stashFirstMessage(channel.id, text);

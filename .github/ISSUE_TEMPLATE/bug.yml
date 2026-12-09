@@ -25,7 +25,15 @@ body:
     attributes:
       label: 在哪里
       multiple: true
-      options: [网页（电脑）, 网页（手机）, ChisaBot PC, ChisaBot Android, IM, 服务器 / 部署]
+      options:
+        [
+          网页（电脑）,
+          网页（手机）,
+          ChisaBot PC,
+          ChisaBot Android,
+          IM,
+          服务器 / 部署,
+        ]
   - type: input
     id: version
     attributes:

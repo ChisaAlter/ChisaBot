@@ -57,10 +57,7 @@ import {
 import { dispatchComposerQuote } from "@/lib/chat/quote-event";
 import { svgNaturalWidth } from "@/lib/chat/svg-size";
 import { useConversation } from "@/lib/conversations/conversation";
-import {
-  formatGithubConnectedPrompt,
-  githubQueryOptions,
-} from "@/lib/github";
+import { formatGithubConnectedPrompt, githubQueryOptions } from "@/lib/github";
 import {
   EASE_OUT,
   ENTRANCE_SECONDS,
@@ -242,7 +239,10 @@ function splitInteractionFences(
 ): BubbleSegment[] {
   const out: BubbleSegment[] = [];
   for (const seg of segments) {
-    if (seg.kind !== "text" || !/(?:```+|~~~+)\s*interaction\b/i.test(seg.text)) {
+    if (
+      seg.kind !== "text" ||
+      !/(?:```+|~~~+)\s*interaction\b/i.test(seg.text)
+    ) {
       out.push(seg);
       continue;
     }
@@ -300,10 +300,16 @@ function splitInteractionFences(
     const prev = out[idx - 1];
     const next = out[idx + 1];
     const joinTop = Boolean(
-      prev && prev.kind === "text" && !prev.wide && !isActionPillText(prev.text),
+      prev &&
+        prev.kind === "text" &&
+        !prev.wide &&
+        !isActionPillText(prev.text),
     );
     const joinBottom = Boolean(
-      next && next.kind === "text" && !next.wide && !isActionPillText(next.text),
+      next &&
+        next.kind === "text" &&
+        !next.wide &&
+        !isActionPillText(next.text),
     );
     if (!joinTop && !joinBottom) {
       const { joinTop: _t, joinBottom: _b, ...rest } = seg;
@@ -458,7 +464,13 @@ export const BotBubbles = memo(function BotBubbles({
       if (rafId) window.cancelAnimationFrame(rafId);
       observer.disconnect();
     };
-  }, [hasDocTriggersNow, layoutState.mode, normalizedDisplay, streaming, surfaceMode]);
+  }, [
+    hasDocTriggersNow,
+    layoutState.mode,
+    normalizedDisplay,
+    streaming,
+    surfaceMode,
+  ]);
 
   const validatedBlocks = useMemo<InteractionBlockSpec[]>(() => {
     if (!interactionBlocks || interactionBlocks.length === 0) return [];
@@ -1839,7 +1851,10 @@ function readHostSandboxTheme(): HtmlSandboxTheme {
   if (!root) return LIGHT_SANDBOX_THEME;
   const isDark = root.classList.contains("dark");
   const fallback = isDark ? DARK_SANDBOX_THEME : LIGHT_SANDBOX_THEME;
-  if (typeof window === "undefined" || typeof window.getComputedStyle !== "function") {
+  if (
+    typeof window === "undefined" ||
+    typeof window.getComputedStyle !== "function"
+  ) {
     return fallback;
   }
   const style = window.getComputedStyle(root);
@@ -1898,7 +1913,10 @@ export function buildHtmlSandboxDoc(
     if (/<head[\s>]/i.test(code)) {
       return code.replace(/<head([^>]*)>/i, `<head$1>\n${themeStyle}`);
     }
-    return code.replace(/<html([^>]*)>/i, `<html$1>\n<head>${themeStyle}</head>`);
+    return code.replace(
+      /<html([^>]*)>/i,
+      `<html$1>\n<head>${themeStyle}</head>`,
+    );
   }
   return `<!doctype html>
 <html lang="zh-CN">

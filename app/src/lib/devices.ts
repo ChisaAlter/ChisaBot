@@ -230,16 +230,18 @@ export type BrowserExtensionDownloadMeta = CompanionExtensionDownloadMeta;
 export function browserExtensionDownloadQueryOptions() {
   return queryOptions({
     queryKey: deviceKeys.extensionMeta,
-    queryFn: async ({ signal }): Promise<CompanionExtensionDownloadMeta | null> => {
+    queryFn: async ({
+      signal,
+    }): Promise<CompanionExtensionDownloadMeta | null> => {
       const response = await tryClient("/api/devices/extension/meta", {
         signal,
       });
       if (!response.ok) return null;
       const type = response.headers.get("content-type") ?? "";
       if (!type.includes("json")) return null;
-      const raw = (await response.json().catch(() => null)) as
-        | Partial<CompanionExtensionDownloadMeta>
-        | null;
+      const raw = (await response
+        .json()
+        .catch(() => null)) as Partial<CompanionExtensionDownloadMeta> | null;
       if (!raw || typeof raw !== "object") return null;
       return {
         available: raw.available === true,

@@ -3,7 +3,10 @@ import { describeWorkerStep } from "../../../shared/work-step";
 import { readWorkerCaps } from "../config";
 import type { HeadlessTool } from "../computer/headless-tools";
 import type { Database } from "../db/client";
-import type { LocalRunControl, ThreadWorkerRoutes } from "../local-conversations";
+import type {
+  LocalRunControl,
+  ThreadWorkerRoutes,
+} from "../local-conversations";
 import type { GrantedTool } from "../plugins/tools";
 import type { ThreadInbox } from "../thread-inbox";
 import type { TurnRunner } from "../turns/types";
@@ -241,27 +244,29 @@ export function extractWorkerTaskInput(
   ).metadata?.chisabotInbox;
   const skillIds = Array.isArray(meta?.skillIds)
     ? meta.skillIds.filter(
-        (value): value is string => typeof value === "string" && value.length > 0,
+        (value): value is string =>
+          typeof value === "string" && value.length > 0,
       )
     : [];
   const skillInstructions = Array.isArray(meta?.skillInstructions)
     ? meta.skillInstructions.filter(
-        (value): value is string => typeof value === "string" && value.length > 0,
+        (value): value is string =>
+          typeof value === "string" && value.length > 0,
       )
     : [];
   if (!attachments.length && !skillIds.length && !skillInstructions.length) {
     return null;
   }
   return {
-    ...(attachments.length ? { attachments: structuredClone(attachments) } : {}),
+    ...(attachments.length
+      ? { attachments: structuredClone(attachments) }
+      : {}),
     ...(skillIds.length ? { skillIds } : {}),
     ...(skillInstructions.length ? { skillInstructions } : {}),
   };
 }
 
-export function normalizeWorkerTaskInput(
-  raw: unknown,
-): WorkerTaskInput | null {
+export function normalizeWorkerTaskInput(raw: unknown): WorkerTaskInput | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const record = raw as Record<string, unknown>;
   const attachments = Array.isArray(record.attachments)
@@ -274,19 +279,23 @@ export function normalizeWorkerTaskInput(
     : [];
   const skillIds = Array.isArray(record.skillIds)
     ? record.skillIds.filter(
-        (value): value is string => typeof value === "string" && value.length > 0,
+        (value): value is string =>
+          typeof value === "string" && value.length > 0,
       )
     : [];
   const skillInstructions = Array.isArray(record.skillInstructions)
     ? record.skillInstructions.filter(
-        (value): value is string => typeof value === "string" && value.length > 0,
+        (value): value is string =>
+          typeof value === "string" && value.length > 0,
       )
     : [];
   if (!attachments.length && !skillIds.length && !skillInstructions.length) {
     return null;
   }
   return {
-    ...(attachments.length ? { attachments: structuredClone(attachments) } : {}),
+    ...(attachments.length
+      ? { attachments: structuredClone(attachments) }
+      : {}),
     ...(skillIds.length ? { skillIds } : {}),
     ...(skillInstructions.length ? { skillInstructions } : {}),
   };
@@ -326,7 +335,8 @@ export function toWorkerView(
 ): WorkerView {
   const hasPendingSettlement =
     pending !== undefined && ACTIVE_WORKER_STATUSES.includes(row.status);
-  const effectiveLive = !hasPendingSettlement && live?.claimed ? live : undefined;
+  const effectiveLive =
+    !hasPendingSettlement && live?.claimed ? live : undefined;
   const rawResult = hasPendingSettlement
     ? (pending.fields.result ?? row.result)
     : row.result;

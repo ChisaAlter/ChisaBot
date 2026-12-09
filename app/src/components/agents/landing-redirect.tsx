@@ -61,7 +61,9 @@ export function LandingRedirect() {
           action={
             <Button
               className="mt-2"
-              onClick={() => void queryClient.invalidateQueries({ queryKey: agentKeys.all })}
+              onClick={() =>
+                void queryClient.invalidateQueries({ queryKey: agentKeys.all })
+              }
               variant="outline"
             >
               {"重试"}

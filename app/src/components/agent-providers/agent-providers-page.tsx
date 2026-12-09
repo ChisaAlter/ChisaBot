@@ -179,7 +179,8 @@ export function isCreatableProviderDriver(driver: AgentDriverKind): boolean {
 }
 
 const CREATABLE_PROVIDER_PRESETS = AGENT_PROVIDER_PRESETS.filter(
-  (preset) => isCreatableProviderDriver(preset.driver) && preset.key !== "builtin",
+  (preset) =>
+    isCreatableProviderDriver(preset.driver) && preset.key !== "builtin",
 );
 
 const INSTANCE_DRAFT_SCALAR_KEYS: ReadonlyArray<InstanceDraftScalarKey> = [
@@ -856,119 +857,119 @@ export function AgentProvidersPage() {
               className="flex flex-wrap items-center justify-between gap-2.5 rounded-[14px] border border-[var(--glass-border)] bg-[var(--glass-bg)] px-3.5 py-2.5 shadow-[var(--glass-shadow-sm)]"
               data-surface="control"
             >
-            <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2 text-[13px]">
-              <span className="text-[var(--ink-3)]">{"正在应用设置到"}</span>
-              <Select
-                onValueChange={(val) => {
-                  if (val) selectEnvByUser(val);
-                }}
-                value={activeEnvId}
-              >
-                <SelectTrigger
-                  aria-label="选择运行环境"
-                  className="w-full min-w-0 sm:w-auto sm:min-w-[190px]"
-                  size="sm"
+              <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2 text-[13px]">
+                <span className="text-[var(--ink-3)]">{"正在应用设置到"}</span>
+                <Select
+                  onValueChange={(val) => {
+                    if (val) selectEnvByUser(val);
+                  }}
+                  value={activeEnvId}
                 >
-                  <SelectValue placeholder="选择运行环境">
-                    {currentEnv ? (
-                      <span className="flex min-w-0 items-center gap-1.5">
-                        {currentEnv.kind === "server" ? (
-                          <IconServer className="size-3.5 text-[var(--accent)]" />
-                        ) : (
-                          <IconDeviceDesktop className="size-3.5 text-[var(--ink-3)]" />
-                        )}
-                        <span
-                          className="truncate font-medium"
-                          title={currentEnv.name}
-                        >
-                          {currentEnv.name}
-                        </span>
-                        <StatusPill tone="neutral">
-                          {environmentKindLabel}
-                        </StatusPill>
-                        <span
-                          className={cn(
-                            "ml-0.5 inline-block size-2 shrink-0 rounded-full",
-                            currentEnv.online
-                              ? "bg-[var(--sem-success)]"
-                              : "bg-[var(--ink-4)]/40",
+                  <SelectTrigger
+                    aria-label="选择运行环境"
+                    className="w-full min-w-0 sm:w-auto sm:min-w-[190px]"
+                    size="sm"
+                  >
+                    <SelectValue placeholder="选择运行环境">
+                      {currentEnv ? (
+                        <span className="flex min-w-0 items-center gap-1.5">
+                          {currentEnv.kind === "server" ? (
+                            <IconServer className="size-3.5 text-[var(--accent)]" />
+                          ) : (
+                            <IconDeviceDesktop className="size-3.5 text-[var(--ink-3)]" />
                           )}
-                        />
-                      </span>
-                    ) : null}
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectContent>
-                  {environments.map((env) => (
-                    <SelectItem key={env.id} value={env.id}>
-                      <span className="flex items-center gap-2">
-                        {env.kind === "server" ? (
-                          <IconServer className="size-3.5" />
-                        ) : (
-                          <IconDeviceDesktop className="size-3.5" />
-                        )}
-                        <span>{env.name}</span>
-                        <StatusPill tone="neutral">
-                          {env.kind === "server" ? "服务器" : "已配对电脑"}
-                        </StatusPill>
-                        <span className="text-xs text-[var(--ink-3)]">
-                          {env.online ? "在线" : "离线"}
+                          <span
+                            className="truncate font-medium"
+                            title={currentEnv.name}
+                          >
+                            {currentEnv.name}
+                          </span>
+                          <StatusPill tone="neutral">
+                            {environmentKindLabel}
+                          </StatusPill>
+                          <span
+                            className={cn(
+                              "ml-0.5 inline-block size-2 shrink-0 rounded-full",
+                              currentEnv.online
+                                ? "bg-[var(--sem-success)]"
+                                : "bg-[var(--ink-4)]/40",
+                            )}
+                          />
                         </span>
-                      </span>
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+                      ) : null}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    {environments.map((env) => (
+                      <SelectItem key={env.id} value={env.id}>
+                        <span className="flex items-center gap-2">
+                          {env.kind === "server" ? (
+                            <IconServer className="size-3.5" />
+                          ) : (
+                            <IconDeviceDesktop className="size-3.5" />
+                          )}
+                          <span>{env.name}</span>
+                          <StatusPill tone="neutral">
+                            {env.kind === "server" ? "服务器" : "已配对电脑"}
+                          </StatusPill>
+                          <span className="text-xs text-[var(--ink-3)]">
+                            {env.online ? "在线" : "离线"}
+                          </span>
+                        </span>
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
 
-              <Button
-                className="text-xs text-[var(--ink-3)]"
-                onClick={() => setEnvConfigOpen((prev) => !prev)}
-                size="sm"
-                type="button"
-                variant="ghost"
+                <Button
+                  className="text-xs text-[var(--ink-3)]"
+                  onClick={() => setEnvConfigOpen((prev) => !prev)}
+                  size="sm"
+                  type="button"
+                  variant="ghost"
+                >
+                  <IconFolder className="size-3.5" />
+                  {"工作区与沙盒边界"}
+                  {envConfigOpen ? (
+                    <IconChevronUp className="size-3.5" />
+                  ) : (
+                    <IconChevronDown className="size-3.5" />
+                  )}
+                </Button>
+              </div>
+
+              <div className="flex items-center gap-2.5 text-xs text-[var(--ink-3)]">
+                {latestCheckedAt ? (
+                  <span>{`已检查 ${agoText(latestCheckedAt)}`}</span>
+                ) : null}
+                <Button
+                  disabled={!currentEnv?.online || probingAll}
+                  onClick={() => void handleProbeAll()}
+                  size="sm"
+                  type="button"
+                  variant="outline"
+                >
+                  <IconRefresh
+                    className={cn("size-3.5", probingAll && "animate-spin")}
+                  />
+                  {probingAll ? "检测中…" : "全部检测"}
+                </Button>
+              </div>
+            </div>
+
+            {readOnlyServer ? (
+              <div
+                className="flex items-center gap-2 rounded-xl border border-[color-mix(in_srgb,var(--sem-warn)_32%,transparent)] bg-[var(--sem-warn-soft)] px-3.5 py-2 text-xs text-[var(--sem-warn)]"
+                role="alert"
               >
-                <IconFolder className="size-3.5" />
-                {"工作区与沙盒边界"}
-                {envConfigOpen ? (
-                  <IconChevronUp className="size-3.5" />
-                ) : (
-                  <IconChevronDown className="size-3.5" />
-                )}
-              </Button>
-            </div>
-
-            <div className="flex items-center gap-2.5 text-xs text-[var(--ink-3)]">
-              {latestCheckedAt ? (
-                <span>{`已检查 ${agoText(latestCheckedAt)}`}</span>
-              ) : null}
-              <Button
-                disabled={!currentEnv?.online || probingAll}
-                onClick={() => void handleProbeAll()}
-                size="sm"
-                type="button"
-                variant="outline"
-              >
-                <IconRefresh
-                  className={cn("size-3.5", probingAll && "animate-spin")}
-                />
-                {probingAll ? "检测中…" : "全部检测"}
-              </Button>
-            </div>
-          </div>
-
-          {readOnlyServer ? (
-            <div
-              className="flex items-center gap-2 rounded-xl border border-[color-mix(in_srgb,var(--sem-warn)_32%,transparent)] bg-[var(--sem-warn-soft)] px-3.5 py-2 text-xs text-[var(--sem-warn)]"
-              role="alert"
-            >
-              <IconAlertCircle className="size-4 shrink-0" />
-              <span>
-                {
-                  "当前查看的是「服务器本机」环境，仅管理员可修改本机提供方配置与受控工作目录；你可以在自己的已配对电脑上自由添加和管理提供方。"
-                }
-              </span>
-            </div>
-          ) : null}
+                <IconAlertCircle className="size-4 shrink-0" />
+                <span>
+                  {
+                    "当前查看的是「服务器本机」环境，仅管理员可修改本机提供方配置与受控工作目录；你可以在自己的已配对电脑上自由添加和管理提供方。"
+                  }
+                </span>
+              </div>
+            ) : null}
 
             {/* 可折叠的宿主环境工作目录与权限档位面板 */}
             {envConfigOpen &&
@@ -992,270 +993,92 @@ export function AgentProvidersPage() {
         )}
 
         {/* C. 双栏智能体提供方工作台标题栏 */}
-          <div className="flex flex-wrap items-center justify-between gap-2 px-0.5 pt-0.5">
-            <div className="flex items-center gap-1.5">
-              <h2 className="text-base font-semibold tracking-tight text-[var(--ink-1)]">
-                {"提供方与执行引擎"}
-              </h2>
-              <Button
-                aria-label="添加提供方"
-                className="size-6 rounded-md p-0 text-[var(--ink-3)] hover:text-[var(--ink-1)]"
-                disabled={!activeEnvId || readOnlyServer}
-                onClick={() => setAddOpen(true)}
-                size="xs"
-                type="button"
-                variant="ghost"
-              >
-                <IconPlus className="size-4" />
-              </Button>
-            </div>
-            <span className="text-xs text-[var(--ink-3)]">
-              {`已启用 ${enabledEngineCount} / ${totalEngineCount} 个引擎`}
-            </span>
+        <div className="flex flex-wrap items-center justify-between gap-2 px-0.5 pt-0.5">
+          <div className="flex items-center gap-1.5">
+            <h2 className="text-base font-semibold tracking-tight text-[var(--ink-1)]">
+              {"提供方与执行引擎"}
+            </h2>
+            <Button
+              aria-label="添加提供方"
+              className="size-6 rounded-md p-0 text-[var(--ink-3)] hover:text-[var(--ink-1)]"
+              disabled={!activeEnvId || readOnlyServer}
+              onClick={() => setAddOpen(true)}
+              size="xs"
+              type="button"
+              variant="ghost"
+            >
+              <IconPlus className="size-4" />
+            </Button>
           </div>
+          <span className="text-xs text-[var(--ink-3)]">
+            {`已启用 ${enabledEngineCount} / ${totalEngineCount} 个引擎`}
+          </span>
+        </div>
 
-          <div
-            className="grid min-h-[580px] grid-cols-1 overflow-hidden rounded-2xl border border-[var(--glass-border)] bg-[var(--glass-bg)] shadow-[var(--glass-shadow-sm)] md:grid-cols-[296px_minmax(0,1fr)]"
-            data-setting-item="agent-providers.agent-provider-instances"
-            data-surface="control"
-          >
-            {/* 左栏：角色筛选 + 内置内核 + 当前环境外部实例 */}
-            <div className="flex flex-col justify-between border-b border-[var(--line)] bg-[color-mix(in_srgb,var(--inset-soft)_62%,transparent)] md:border-r md:border-b-0">
-              <div className="flex flex-col">
-                <div className="flex items-center justify-center border-b border-[var(--line)] px-2.5 py-2">
-                  <GlassTabs
-                    ariaLabel="按角色筛选引擎"
-                    items={RAIL_FILTER_TABS}
-                    onValueChange={setRailFilter}
-                    value={railFilter}
-                  />
-                </div>
+        <div
+          className="grid min-h-[580px] grid-cols-1 overflow-hidden rounded-2xl border border-[var(--glass-border)] bg-[var(--glass-bg)] shadow-[var(--glass-shadow-sm)] md:grid-cols-[296px_minmax(0,1fr)]"
+          data-setting-item="agent-providers.agent-provider-instances"
+          data-surface="control"
+        >
+          {/* 左栏：角色筛选 + 内置内核 + 当前环境外部实例 */}
+          <div className="flex flex-col justify-between border-b border-[var(--line)] bg-[color-mix(in_srgb,var(--inset-soft)_62%,transparent)] md:border-r md:border-b-0">
+            <div className="flex flex-col">
+              <div className="flex items-center justify-center border-b border-[var(--line)] px-2.5 py-2">
+                <GlassTabs
+                  ariaLabel="按角色筛选引擎"
+                  items={RAIL_FILTER_TABS}
+                  onValueChange={setRailFilter}
+                  value={railFilter}
+                />
+              </div>
 
-                {filteredNativeEngines.length > 0 ? (
-                  <>
-                    <div className="px-3 pt-2 pb-1 text-[11px] font-semibold tracking-[0.03em] text-[var(--ink-4)]">
-                      {"内置执行内核"}
-                    </div>
-                    <div className="flex flex-col divide-y divide-[color-mix(in_srgb,var(--line)_65%,transparent)]">
-                      {filteredNativeEngines.map((eng) => {
-                        const active =
-                          resolvedSelection.nativeEngine?.target === eng.target;
-                        const isDefault = globalCore?.defaultCore === eng.target;
-                        const tone = coreReadinessTone(eng.readiness.status);
-                        const version = formatVersionTag(eng.version);
-                        return (
-                          <div
-                            className={cn(
-                              "flex items-center justify-between gap-2 px-3 py-2.5 transition-colors",
-                              active
-                                ? "bg-[var(--stage-bg)] shadow-[inset_3px_0_0_var(--accent)]"
-                                : "hover:bg-[var(--hover-wash)]",
-                            )}
-                            key={eng.target}
-                          >
-                            <button
-                              className="flex min-w-0 flex-1 cursor-pointer items-start gap-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
-                              onClick={() => {
-                                if (
-                                  eng.target === "dsh" ||
-                                  eng.target === "builtin"
-                                ) {
-                                  selectTargetByUser({
-                                    kind: "native",
-                                    target: eng.target,
-                                  });
-                                }
-                              }}
-                              type="button"
-                            >
-                              <DriverIcon
-                                className="mt-0.5"
-                                driver={eng.driver}
-                                framed
-                                size="sm"
-                              />
-                              <div className="min-w-0 flex-1">
-                                <div className="flex items-baseline gap-1.5">
-                                  <span className="truncate text-[13.5px] font-medium text-[var(--ink-1)]">
-                                    {eng.name}
-                                  </span>
-                                  {version ? (
-                                    <span className="shrink-0 font-mono text-[10.5px] text-[var(--ink-4)]">
-                                      {version}
-                                    </span>
-                                  ) : null}
-                                </div>
-                                <div
-                                  className={cn(
-                                    "mt-0.5 flex items-center gap-1.5 text-[11.5px]",
-                                    tone === "warn" || tone === "danger"
-                                      ? "text-[var(--sem-warn)]"
-                                      : "text-[var(--ink-3)]",
-                                  )}
-                                  title={eng.readiness.message}
-                                >
-                                  <span
-                                    aria-hidden="true"
-                                    className={cn(
-                                      "size-1.5 shrink-0 rounded-full",
-                                      statusDotClass(tone),
-                                    )}
-                                  />
-                                  <span className="truncate">
-                                    {eng.readiness.message}
-                                  </span>
-                                </div>
-                                <div className="mt-1.5 flex flex-wrap gap-1">
-                                  {isDefault ? (
-                                    <span
-                                      className={cn(
-                                        "inline-flex h-[18px] items-center rounded-full px-1.5 text-[10.5px] font-semibold",
-                                        roleChipTone("core-default"),
-                                      )}
-                                    >
-                                      {"默认核心"}
-                                    </span>
-                                  ) : (
-                                    <span
-                                      className={cn(
-                                        "inline-flex h-[18px] items-center rounded-full px-1.5 text-[10.5px] font-medium",
-                                        roleChipTone("core"),
-                                      )}
-                                    >
-                                      {"核心"}
-                                    </span>
-                                  )}
-                                  {eng.allowAsSubagent ? (
-                                    <span
-                                      className={cn(
-                                        "inline-flex h-[18px] items-center rounded-full px-1.5 text-[10.5px] font-medium",
-                                        roleChipTone("subagent"),
-                                      )}
-                                    >
-                                      {"子代理"}
-                                    </span>
-                                  ) : null}
-                                </div>
-                              </div>
-                            </button>
-                            <StatusPill tone="neutral">{"内置"}</StatusPill>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </>
-                ) : null}
-
-                <div className="px-3 pt-2.5 pb-1 text-[11px] font-semibold tracking-[0.03em] text-[var(--ink-4)]">
-                  {currentEnv
-                    ? `已配置实例 · ${currentEnv.name}`
-                    : "已配置实例"}
-                </div>
-
-                <div className="flex flex-col divide-y divide-[color-mix(in_srgb,var(--line)_65%,transparent)]">
-                  {envsQuery.isError ? (
-                    <div
-                      className="flex flex-col gap-2 px-3.5 py-4 text-xs text-[var(--ink-3)]"
-                      role="alert"
-                    >
-                      <span>{"运行环境列表加载失败，暂无法读取外部实例。"}</span>
-                      <Button
-                        className="self-start"
-                        onClick={() => void envsQuery.refetch()}
-                        size="xs"
-                        type="button"
-                        variant="outline"
-                      >
-                        {"重试加载环境"}
-                      </Button>
-                    </div>
-                  ) : envsQuery.isPending || instancesQuery.isPending ? (
-                    <div className="p-3">
-                      <PageSkeleton rows={3} />
-                    </div>
-                  ) : instancesQuery.isError ? (
-                    <div
-                      className="flex flex-col gap-2 px-3.5 py-4 text-xs text-[var(--sem-danger)]"
-                      role="alert"
-                    >
-                      <span>{"无法加载提供方实例列表"}</span>
-                      <span className="text-[11px] text-[var(--ink-3)]">
-                        {instancesQuery.error.message}
-                      </span>
-                      <Button
-                        className="self-start"
-                        onClick={() => void instancesQuery.refetch()}
-                        size="xs"
-                        type="button"
-                        variant="outline"
-                      >
-                        {"重试"}
-                      </Button>
-                    </div>
-                  ) : instances.length === 0 ? (
-                    <div className="px-3.5 py-4 text-xs text-[var(--ink-3)]">
-                      {
-                        "当前环境还没有智能体实例，点击下方「+ 添加提供方」开始配置。"
-                      }
-                    </div>
-                  ) : filteredInstances.length === 0 ? (
-                    <div className="px-3.5 py-4 text-xs text-[var(--ink-3)]">
-                      {
-                        "当前角色筛选下没有匹配的外部实例，可切换到「全部」开启对应能力。"
-                      }
-                    </div>
-                  ) : (
-                    filteredInstances.map((inst) => {
-                      const active = resolvedSelection.instance?.id === inst.id;
-                      const statusInfo = describeInstanceStatus(inst);
-                      const catalogItem = catalogByInstanceId.get(inst.id);
-                      const isDefault =
-                        globalCore?.defaultCore === `instance:${inst.id}`;
-                      const allowsCore = instanceAllowsCore(inst);
-                      const allowsSubagent = instanceAllowsSubagent(inst);
-                      const version = formatVersionTag(inst.probe?.version);
-                      const workspaceMissing =
-                        catalogItem?.readiness.code ===
-                        "core_workspace_required";
-
+              {filteredNativeEngines.length > 0 ? (
+                <>
+                  <div className="px-3 pt-2 pb-1 text-[11px] font-semibold tracking-[0.03em] text-[var(--ink-4)]">
+                    {"内置执行内核"}
+                  </div>
+                  <div className="flex flex-col divide-y divide-[color-mix(in_srgb,var(--line)_65%,transparent)]">
+                    {filteredNativeEngines.map((eng) => {
+                      const active =
+                        resolvedSelection.nativeEngine?.target === eng.target;
+                      const isDefault = globalCore?.defaultCore === eng.target;
+                      const tone = coreReadinessTone(eng.readiness.status);
+                      const version = formatVersionTag(eng.version);
                       return (
                         <div
                           className={cn(
-                            "group flex items-center justify-between gap-2 px-3 py-2.5 transition-colors",
+                            "flex items-center justify-between gap-2 px-3 py-2.5 transition-colors",
                             active
                               ? "bg-[var(--stage-bg)] shadow-[inset_3px_0_0_var(--accent)]"
                               : "hover:bg-[var(--hover-wash)]",
                           )}
-                          key={inst.id}
+                          key={eng.target}
                         >
                           <button
                             className="flex min-w-0 flex-1 cursor-pointer items-start gap-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
-                            onClick={() =>
-                              selectTargetByUser({
-                                kind: "instance",
-                                id: inst.id,
-                              })
-                            }
+                            onClick={() => {
+                              if (
+                                eng.target === "dsh" ||
+                                eng.target === "builtin"
+                              ) {
+                                selectTargetByUser({
+                                  kind: "native",
+                                  target: eng.target,
+                                });
+                              }
+                            }}
                             type="button"
                           >
                             <DriverIcon
                               className="mt-0.5"
-                              driver={inst.driver}
+                              driver={eng.driver}
                               framed
                               size="sm"
-                              slug={inst.slug}
                             />
                             <div className="min-w-0 flex-1">
                               <div className="flex items-baseline gap-1.5">
-                                <span
-                                  className={cn(
-                                    "truncate text-[13.5px] font-medium",
-                                    inst.enabled
-                                      ? "text-[var(--ink-1)]"
-                                      : "text-[var(--ink-3)] opacity-75",
-                                  )}
-                                >
-                                  {inst.name}
+                                <span className="truncate text-[13.5px] font-medium text-[var(--ink-1)]">
+                                  {eng.name}
                                 </span>
                                 {version ? (
                                   <span className="shrink-0 font-mono text-[10.5px] text-[var(--ink-4)]">
@@ -1263,48 +1086,27 @@ export function AgentProvidersPage() {
                                   </span>
                                 ) : null}
                               </div>
-                              <div className="mt-0.5 flex items-center gap-1.5 text-[11.5px]">
+                              <div
+                                className={cn(
+                                  "mt-0.5 flex items-center gap-1.5 text-[11.5px]",
+                                  tone === "warn" || tone === "danger"
+                                    ? "text-[var(--sem-warn)]"
+                                    : "text-[var(--ink-3)]",
+                                )}
+                                title={eng.readiness.message}
+                              >
                                 <span
                                   aria-hidden="true"
                                   className={cn(
                                     "size-1.5 shrink-0 rounded-full",
-                                    statusDotClass(
-                                      workspaceMissing
-                                        ? "warn"
-                                        : statusInfo.tone,
-                                    ),
+                                    statusDotClass(tone),
                                   )}
                                 />
-                                <span
-                                  className={cn(
-                                    "truncate",
-                                    workspaceMissing ||
-                                      statusInfo.tone === "warn"
-                                      ? "text-[var(--sem-warn)]"
-                                      : "text-[var(--ink-3)]",
-                                  )}
-                                  title={
-                                    workspaceMissing
-                                      ? catalogItem?.readiness.message
-                                      : statusInfo.text
-                                  }
-                                >
-                                  {workspaceMissing
-                                    ? "缺少授权工作区"
-                                    : statusInfo.text}
+                                <span className="truncate">
+                                  {eng.readiness.message}
                                 </span>
                               </div>
                               <div className="mt-1.5 flex flex-wrap gap-1">
-                                {inst.isDefaultSeed ? (
-                                  <span
-                                    className={cn(
-                                      "inline-flex h-[18px] items-center rounded-full px-1.5 text-[10.5px] font-medium",
-                                      roleChipTone("muted"),
-                                    )}
-                                  >
-                                    {"来自本机检测"}
-                                  </span>
-                                ) : null}
                                 {isDefault ? (
                                   <span
                                     className={cn(
@@ -1314,7 +1116,7 @@ export function AgentProvidersPage() {
                                   >
                                     {"默认核心"}
                                   </span>
-                                ) : allowsCore ? (
+                                ) : (
                                   <span
                                     className={cn(
                                       "inline-flex h-[18px] items-center rounded-full px-1.5 text-[10.5px] font-medium",
@@ -1323,8 +1125,8 @@ export function AgentProvidersPage() {
                                   >
                                     {"核心"}
                                   </span>
-                                ) : null}
-                                {allowsSubagent ? (
+                                )}
+                                {eng.allowAsSubagent ? (
                                   <span
                                     className={cn(
                                       "inline-flex h-[18px] items-center rounded-full px-1.5 text-[10.5px] font-medium",
@@ -1337,302 +1139,490 @@ export function AgentProvidersPage() {
                               </div>
                             </div>
                           </button>
-
-                          <Switch
-                            aria-label={`启用 ${inst.name}`}
-                            checked={inst.enabled}
-                            disabled={readOnlyServer}
-                            onCheckedChange={(checked) =>
-                              void handleToggleEnabled(inst, Boolean(checked))
-                            }
-                          />
+                          <StatusPill tone="neutral">{"内置"}</StatusPill>
                         </div>
                       );
-                    })
-                  )}
-                </div>
+                    })}
+                  </div>
+                </>
+              ) : null}
+
+              <div className="px-3 pt-2.5 pb-1 text-[11px] font-semibold tracking-[0.03em] text-[var(--ink-4)]">
+                {currentEnv ? `已配置实例 · ${currentEnv.name}` : "已配置实例"}
               </div>
 
-              <div className="border-t border-[var(--line)] p-2.5">
-                <Button
-                  className="w-full justify-start gap-2 text-[var(--ink-3)] hover:text-[var(--ink-1)]"
-                  disabled={!activeEnvId || readOnlyServer}
-                  onClick={() => setAddOpen(true)}
-                  size="sm"
-                  type="button"
-                  variant="ghost"
-                >
-                  <IconPlus className="size-4" />
-                  {"添加提供方"}
-                </Button>
+              <div className="flex flex-col divide-y divide-[color-mix(in_srgb,var(--line)_65%,transparent)]">
+                {envsQuery.isError ? (
+                  <div
+                    className="flex flex-col gap-2 px-3.5 py-4 text-xs text-[var(--ink-3)]"
+                    role="alert"
+                  >
+                    <span>{"运行环境列表加载失败，暂无法读取外部实例。"}</span>
+                    <Button
+                      className="self-start"
+                      onClick={() => void envsQuery.refetch()}
+                      size="xs"
+                      type="button"
+                      variant="outline"
+                    >
+                      {"重试加载环境"}
+                    </Button>
+                  </div>
+                ) : envsQuery.isPending || instancesQuery.isPending ? (
+                  <div className="p-3">
+                    <PageSkeleton rows={3} />
+                  </div>
+                ) : instancesQuery.isError ? (
+                  <div
+                    className="flex flex-col gap-2 px-3.5 py-4 text-xs text-[var(--sem-danger)]"
+                    role="alert"
+                  >
+                    <span>{"无法加载提供方实例列表"}</span>
+                    <span className="text-[11px] text-[var(--ink-3)]">
+                      {instancesQuery.error.message}
+                    </span>
+                    <Button
+                      className="self-start"
+                      onClick={() => void instancesQuery.refetch()}
+                      size="xs"
+                      type="button"
+                      variant="outline"
+                    >
+                      {"重试"}
+                    </Button>
+                  </div>
+                ) : instances.length === 0 ? (
+                  <div className="px-3.5 py-4 text-xs text-[var(--ink-3)]">
+                    {
+                      "当前环境还没有智能体实例，点击下方「+ 添加提供方」开始配置。"
+                    }
+                  </div>
+                ) : filteredInstances.length === 0 ? (
+                  <div className="px-3.5 py-4 text-xs text-[var(--ink-3)]">
+                    {
+                      "当前角色筛选下没有匹配的外部实例，可切换到「全部」开启对应能力。"
+                    }
+                  </div>
+                ) : (
+                  filteredInstances.map((inst) => {
+                    const active = resolvedSelection.instance?.id === inst.id;
+                    const statusInfo = describeInstanceStatus(inst);
+                    const catalogItem = catalogByInstanceId.get(inst.id);
+                    const isDefault =
+                      globalCore?.defaultCore === `instance:${inst.id}`;
+                    const allowsCore = instanceAllowsCore(inst);
+                    const allowsSubagent = instanceAllowsSubagent(inst);
+                    const version = formatVersionTag(inst.probe?.version);
+                    const workspaceMissing =
+                      catalogItem?.readiness.code === "core_workspace_required";
+
+                    return (
+                      <div
+                        className={cn(
+                          "group flex items-center justify-between gap-2 px-3 py-2.5 transition-colors",
+                          active
+                            ? "bg-[var(--stage-bg)] shadow-[inset_3px_0_0_var(--accent)]"
+                            : "hover:bg-[var(--hover-wash)]",
+                        )}
+                        key={inst.id}
+                      >
+                        <button
+                          className="flex min-w-0 flex-1 cursor-pointer items-start gap-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
+                          onClick={() =>
+                            selectTargetByUser({
+                              kind: "instance",
+                              id: inst.id,
+                            })
+                          }
+                          type="button"
+                        >
+                          <DriverIcon
+                            className="mt-0.5"
+                            driver={inst.driver}
+                            framed
+                            size="sm"
+                            slug={inst.slug}
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-baseline gap-1.5">
+                              <span
+                                className={cn(
+                                  "truncate text-[13.5px] font-medium",
+                                  inst.enabled
+                                    ? "text-[var(--ink-1)]"
+                                    : "text-[var(--ink-3)] opacity-75",
+                                )}
+                              >
+                                {inst.name}
+                              </span>
+                              {version ? (
+                                <span className="shrink-0 font-mono text-[10.5px] text-[var(--ink-4)]">
+                                  {version}
+                                </span>
+                              ) : null}
+                            </div>
+                            <div className="mt-0.5 flex items-center gap-1.5 text-[11.5px]">
+                              <span
+                                aria-hidden="true"
+                                className={cn(
+                                  "size-1.5 shrink-0 rounded-full",
+                                  statusDotClass(
+                                    workspaceMissing ? "warn" : statusInfo.tone,
+                                  ),
+                                )}
+                              />
+                              <span
+                                className={cn(
+                                  "truncate",
+                                  workspaceMissing || statusInfo.tone === "warn"
+                                    ? "text-[var(--sem-warn)]"
+                                    : "text-[var(--ink-3)]",
+                                )}
+                                title={
+                                  workspaceMissing
+                                    ? catalogItem?.readiness.message
+                                    : statusInfo.text
+                                }
+                              >
+                                {workspaceMissing
+                                  ? "缺少授权工作区"
+                                  : statusInfo.text}
+                              </span>
+                            </div>
+                            <div className="mt-1.5 flex flex-wrap gap-1">
+                              {inst.isDefaultSeed ? (
+                                <span
+                                  className={cn(
+                                    "inline-flex h-[18px] items-center rounded-full px-1.5 text-[10.5px] font-medium",
+                                    roleChipTone("muted"),
+                                  )}
+                                >
+                                  {"来自本机检测"}
+                                </span>
+                              ) : null}
+                              {isDefault ? (
+                                <span
+                                  className={cn(
+                                    "inline-flex h-[18px] items-center rounded-full px-1.5 text-[10.5px] font-semibold",
+                                    roleChipTone("core-default"),
+                                  )}
+                                >
+                                  {"默认核心"}
+                                </span>
+                              ) : allowsCore ? (
+                                <span
+                                  className={cn(
+                                    "inline-flex h-[18px] items-center rounded-full px-1.5 text-[10.5px] font-medium",
+                                    roleChipTone("core"),
+                                  )}
+                                >
+                                  {"核心"}
+                                </span>
+                              ) : null}
+                              {allowsSubagent ? (
+                                <span
+                                  className={cn(
+                                    "inline-flex h-[18px] items-center rounded-full px-1.5 text-[10.5px] font-medium",
+                                    roleChipTone("subagent"),
+                                  )}
+                                >
+                                  {"子代理"}
+                                </span>
+                              ) : null}
+                            </div>
+                          </div>
+                        </button>
+
+                        <Switch
+                          aria-label={`启用 ${inst.name}`}
+                          checked={inst.enabled}
+                          disabled={readOnlyServer}
+                          onCheckedChange={(checked) =>
+                            void handleToggleEnabled(inst, Boolean(checked))
+                          }
+                        />
+                      </div>
+                    );
+                  })
+                )}
               </div>
             </div>
 
-            {/* 右栏：内置内核详情 或 选中外部实例详情 */}
-            <ContentEnter
-              className="flex min-w-0 flex-col bg-[var(--stage-bg)]"
-              key={
-                selectedNativeEngine
-                  ? `native-${selectedNativeEngine.target}`
-                  : (selectedInstance?.id ?? "empty")
-              }
-            >
-              {selectedNativeEngine && globalCore ? (
-                <NativeEngineDetailPane
-                  canManageDshSubagent={
-                    globalCore.canManageDeployment || globalCore.desktopLocal
-                  }
-                  dshHealth={globalCore.dshHealth}
-                  dshSubagent={globalCore.dshSubagent}
-                  engine={selectedNativeEngine}
-                  isDefaultCore={
-                    globalCore.defaultCore === selectedNativeEngine.target
-                  }
-                  isProbingDsh={probeDshMutation.isPending}
-                  isSavingCore={saveGlobalCoreMutation.isPending}
-                  onProbeDsh={async () => {
-                    try {
-                      const next = await probeDshMutation.mutateAsync();
-                      if (next.status === "unavailable") {
-                        toast.error(next.error || "DSH 运行时不可用");
-                      } else {
-                        toast.success(
-                          `DSH 探活成功${next.version ? `（${next.version}）` : ""}`,
-                        );
-                      }
-                    } catch (error) {
-                      toast.error(
-                        error instanceof Error ? error.message : "DSH 探活失败",
-                      );
-                    }
-                  }}
-                  onSaveDshSubagent={async (patch) => {
-                    try {
-                      await saveGlobalCoreMutation.mutateAsync({
-                        dshSubagent: patch,
-                      });
-                      toast.success("已更新 DSH 子代理配置");
-                      return true;
-                    } catch (error) {
-                      toast.error(
-                        error instanceof Error
-                          ? error.message
-                          : "保存 DSH 子代理配置失败",
-                      );
-                      return false;
-                    }
-                  }}
-                  onSetDefaultCore={() =>
-                    void handleSelectDefaultCore(
-                      selectedNativeEngine.target,
-                      selectedNativeEngine.name,
-                    )
-                  }
-                />
-              ) : selectedInstance ? (
-                <InstanceDetailPane
-                  authorizingWorkspace={authorizeWorkspaceMutation.isPending}
-                  coreCatalogItem={catalogByInstanceId.get(selectedInstance.id)}
-                  instance={selectedInstance}
-                  isDefaultCore={
-                    globalCore?.defaultCore === `instance:${selectedInstance.id}`
-                  }
-                  key={selectedInstance.id}
-                  onAuthorizeDefaultWorkspace={() =>
-                    void handleAuthorizeDefaultWorkspace(
-                      selectedInstance.environmentId,
-                    )
-                  }
-                  onClone={() => void handleCloneInstance(selectedInstance)}
-                  onDeleted={() => {
-                    selectTargetByUser(null);
-                    void syncEnvironmentProviders(activeEnvId);
-                  }}
-                  onOpenWorkspaceBoundary={() => setEnvConfigOpen(true)}
-                  onRebindEnvironment={async (targetEnvId, targetEnvName) => {
-                    const originEnvId = activeEnvId;
-                    const originInstanceId = selectedInstance.id;
-                    const originInstanceName = selectedInstance.name;
-                    const opEpoch = claimFocusEpoch();
-                    try {
-                      await Promise.all([
-                        originEnvId
-                          ? queryClient.cancelQueries({
-                              queryKey: localAgentKeys.instances(originEnvId),
-                            })
-                          : Promise.resolve(),
-                        queryClient.cancelQueries({
-                          queryKey: localAgentKeys.instances(targetEnvId),
-                        }),
-                      ]);
-                      const migrated = await updateAgentInstance(
-                        originInstanceId,
-                        {
-                          environmentId: targetEnvId,
-                        },
-                      );
-                      await Promise.all([
-                        originEnvId
-                          ? queryClient.cancelQueries({
-                              queryKey: localAgentKeys.instances(originEnvId),
-                            })
-                          : Promise.resolve(),
-                        queryClient.cancelQueries({
-                          queryKey: localAgentKeys.instances(targetEnvId),
-                        }),
-                      ]);
-                      if (originEnvId) {
-                        queryClient.setQueryData<AgentInstanceView[]>(
-                          localAgentKeys.instances(originEnvId),
-                          (prev) =>
-                            prev
-                              ? prev.filter(
-                                  (item) => item.id !== originInstanceId,
-                                )
-                              : prev,
-                        );
-                      }
-                      queryClient.setQueryData<AgentInstanceView[]>(
-                        localAgentKeys.instances(targetEnvId),
-                        (prev) =>
-                          prev
-                            ? [
-                                ...prev.filter(
-                                  (item) => item.id !== migrated.id,
-                                ),
-                                migrated,
-                              ]
-                            : [migrated],
-                      );
-                      await Promise.all([
-                        invalidateAgentProviderQueries(
-                          queryClient,
-                          originEnvId || undefined,
-                        ),
-                        invalidateAgentProviderQueries(
-                          queryClient,
-                          targetEnvId,
-                        ),
-                      ]);
-                      broadcastAgentCoreChange("provider", undefined, {
-                        environmentId: targetEnvId,
-                      });
-                      if (focusEpochRef.current === opEpoch) {
-                        setSelectedEnvId(targetEnvId);
-                        setSelectedTarget({
-                          kind: "instance",
-                          id: migrated.id,
-                        });
-                      }
-                      toast.success(
-                        `已将「${originInstanceName}」迁移到「${targetEnvName}」`,
-                      );
-                    } catch (error) {
-                      toast.error(
-                        error instanceof Error ? error.message : "迁移环境失败",
-                      );
-                    }
-                  }}
-                  onSetDefaultCore={() =>
-                    void handleSelectDefaultCore(
-                      `instance:${selectedInstance.id}`,
-                      selectedInstance.name,
-                    )
-                  }
-                  onUpdated={() => {
-                    void syncEnvironmentProviders(activeEnvId);
-                  }}
-                  onlineDeviceEnvironments={onlineDeviceEnvironments}
-                  readOnly={readOnlyServer}
-                  settingDefaultCore={
-                    saveGlobalCoreMutation.isPending &&
-                    switchingTarget === `instance:${selectedInstance.id}`
-                  }
-                />
-              ) : (
-                <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
-                  <IconRobot className="size-10 text-[var(--ink-4)]/60" />
-                  <div className="text-sm font-medium text-[var(--ink-1)]">
-                    {"尚未选择智能体提供方"}
-                  </div>
-                  <p className="max-w-sm text-xs text-[var(--ink-3)]">
-                    {
-                      "在左侧选择一个内置内核或智能体实例查看与配置角色能力、路径、影子 Home 与加密环境变量，或点击「添加提供方」新增实例。"
-                    }
-                  </p>
-                  {!readOnlyServer && activeEnvId ? (
-                    <Button
-                      onClick={() => setAddOpen(true)}
-                      size="sm"
-                      type="button"
-                    >
-                      <IconPlus className="size-4" />
-                      {"添加提供方"}
-                    </Button>
-                  ) : null}
-                </div>
-              )}
-            </ContentEnter>
+            <div className="border-t border-[var(--line)] p-2.5">
+              <Button
+                className="w-full justify-start gap-2 text-[var(--ink-3)] hover:text-[var(--ink-1)]"
+                disabled={!activeEnvId || readOnlyServer}
+                onClick={() => setAddOpen(true)}
+                size="sm"
+                type="button"
+                variant="ghost"
+              >
+                <IconPlus className="size-4" />
+                {"添加提供方"}
+              </Button>
+            </div>
           </div>
 
-          {/* D. 底部未配置检测区块（完整保留 CB-153 契约） */}
-          {!envsQuery.isError && currentEnv && detectedOnlyAgents.length > 0 ? (
-            <PageSection
-              className="mt-0"
-              description={`以下条目只是 ChisaBot 在${environmentDisplayLabel}上发现的已安装命令行工具。它们不是已配置的智能体提供方实例，不会出现在子代理列表，也不会作为机器人工具调用。`}
-              title="检测到的命令行工具（未配置）"
-            >
-              <PageRows>
-                {detectedOnlyAgents.map((detected, index) => {
-                  const driver = detected.kind as AgentDriverKind;
-                  const label =
-                    LOCAL_AGENT_INFO[detected.kind]?.label ?? detected.kind;
-                  const version = formatVersionTag(detected.version);
-                  return (
-                    <Fragment key={detected.kind}>
-                      <Item size="sm">
-                        <ItemMedia variant="icon">
-                          <DriverIcon driver={driver} />
-                        </ItemMedia>
-                        <ItemContent>
-                          <ItemTitle>
-                            <span>{label}</span>
-                            <StatusPill tone="neutral">{"未配置"}</StatusPill>
-                            {version ? (
-                              <span className="font-mono text-[11px] font-normal text-[var(--ink-4)]">
-                                {version}
-                              </span>
-                            ) : null}
-                          </ItemTitle>
-                          <ItemDescription className="line-clamp-none [overflow-wrap:anywhere]">
-                            {`${detected.kind === "builtin" ? "内置运行时在此环境可用" : `只在${environmentNoun}检测到安装`}${detected.path ? `（${detected.path}）` : ""}；还没有配置认证、工作区与启动参数。`}
-                          </ItemDescription>
-                        </ItemContent>
-                        <ItemActions>
-                          <Button
-                            disabled={
-                              readOnlyServer || Boolean(addingDetectedKind)
-                            }
-                            onClick={() => void handleAddDetected(detected)}
-                            size="sm"
-                            type="button"
-                            variant="outline"
-                          >
-                            {addingDetectedKind === detected.kind
-                              ? "添加中…"
-                              : "添加为实例"}
-                          </Button>
-                        </ItemActions>
-                      </Item>
-                      {index < detectedOnlyAgents.length - 1 ? (
-                        <Separator />
-                      ) : null}
-                    </Fragment>
-                  );
-                })}
-              </PageRows>
-            </PageSection>
-          ) : null}
+          {/* 右栏：内置内核详情 或 选中外部实例详情 */}
+          <ContentEnter
+            className="flex min-w-0 flex-col bg-[var(--stage-bg)]"
+            key={
+              selectedNativeEngine
+                ? `native-${selectedNativeEngine.target}`
+                : (selectedInstance?.id ?? "empty")
+            }
+          >
+            {selectedNativeEngine && globalCore ? (
+              <NativeEngineDetailPane
+                canManageDshSubagent={
+                  globalCore.canManageDeployment || globalCore.desktopLocal
+                }
+                dshHealth={globalCore.dshHealth}
+                dshSubagent={globalCore.dshSubagent}
+                engine={selectedNativeEngine}
+                isDefaultCore={
+                  globalCore.defaultCore === selectedNativeEngine.target
+                }
+                isProbingDsh={probeDshMutation.isPending}
+                isSavingCore={saveGlobalCoreMutation.isPending}
+                onProbeDsh={async () => {
+                  try {
+                    const next = await probeDshMutation.mutateAsync();
+                    if (next.status === "unavailable") {
+                      toast.error(next.error || "DSH 运行时不可用");
+                    } else {
+                      toast.success(
+                        `DSH 探活成功${next.version ? `（${next.version}）` : ""}`,
+                      );
+                    }
+                  } catch (error) {
+                    toast.error(
+                      error instanceof Error ? error.message : "DSH 探活失败",
+                    );
+                  }
+                }}
+                onSaveDshSubagent={async (patch) => {
+                  try {
+                    await saveGlobalCoreMutation.mutateAsync({
+                      dshSubagent: patch,
+                    });
+                    toast.success("已更新 DSH 子代理配置");
+                    return true;
+                  } catch (error) {
+                    toast.error(
+                      error instanceof Error
+                        ? error.message
+                        : "保存 DSH 子代理配置失败",
+                    );
+                    return false;
+                  }
+                }}
+                onSetDefaultCore={() =>
+                  void handleSelectDefaultCore(
+                    selectedNativeEngine.target,
+                    selectedNativeEngine.name,
+                  )
+                }
+              />
+            ) : selectedInstance ? (
+              <InstanceDetailPane
+                authorizingWorkspace={authorizeWorkspaceMutation.isPending}
+                coreCatalogItem={catalogByInstanceId.get(selectedInstance.id)}
+                instance={selectedInstance}
+                isDefaultCore={
+                  globalCore?.defaultCore === `instance:${selectedInstance.id}`
+                }
+                key={selectedInstance.id}
+                onAuthorizeDefaultWorkspace={() =>
+                  void handleAuthorizeDefaultWorkspace(
+                    selectedInstance.environmentId,
+                  )
+                }
+                onClone={() => void handleCloneInstance(selectedInstance)}
+                onDeleted={() => {
+                  selectTargetByUser(null);
+                  void syncEnvironmentProviders(activeEnvId);
+                }}
+                onOpenWorkspaceBoundary={() => setEnvConfigOpen(true)}
+                onRebindEnvironment={async (targetEnvId, targetEnvName) => {
+                  const originEnvId = activeEnvId;
+                  const originInstanceId = selectedInstance.id;
+                  const originInstanceName = selectedInstance.name;
+                  const opEpoch = claimFocusEpoch();
+                  try {
+                    await Promise.all([
+                      originEnvId
+                        ? queryClient.cancelQueries({
+                            queryKey: localAgentKeys.instances(originEnvId),
+                          })
+                        : Promise.resolve(),
+                      queryClient.cancelQueries({
+                        queryKey: localAgentKeys.instances(targetEnvId),
+                      }),
+                    ]);
+                    const migrated = await updateAgentInstance(
+                      originInstanceId,
+                      {
+                        environmentId: targetEnvId,
+                      },
+                    );
+                    await Promise.all([
+                      originEnvId
+                        ? queryClient.cancelQueries({
+                            queryKey: localAgentKeys.instances(originEnvId),
+                          })
+                        : Promise.resolve(),
+                      queryClient.cancelQueries({
+                        queryKey: localAgentKeys.instances(targetEnvId),
+                      }),
+                    ]);
+                    if (originEnvId) {
+                      queryClient.setQueryData<AgentInstanceView[]>(
+                        localAgentKeys.instances(originEnvId),
+                        (prev) =>
+                          prev
+                            ? prev.filter(
+                                (item) => item.id !== originInstanceId,
+                              )
+                            : prev,
+                      );
+                    }
+                    queryClient.setQueryData<AgentInstanceView[]>(
+                      localAgentKeys.instances(targetEnvId),
+                      (prev) =>
+                        prev
+                          ? [
+                              ...prev.filter((item) => item.id !== migrated.id),
+                              migrated,
+                            ]
+                          : [migrated],
+                    );
+                    await Promise.all([
+                      invalidateAgentProviderQueries(
+                        queryClient,
+                        originEnvId || undefined,
+                      ),
+                      invalidateAgentProviderQueries(queryClient, targetEnvId),
+                    ]);
+                    broadcastAgentCoreChange("provider", undefined, {
+                      environmentId: targetEnvId,
+                    });
+                    if (focusEpochRef.current === opEpoch) {
+                      setSelectedEnvId(targetEnvId);
+                      setSelectedTarget({
+                        kind: "instance",
+                        id: migrated.id,
+                      });
+                    }
+                    toast.success(
+                      `已将「${originInstanceName}」迁移到「${targetEnvName}」`,
+                    );
+                  } catch (error) {
+                    toast.error(
+                      error instanceof Error ? error.message : "迁移环境失败",
+                    );
+                  }
+                }}
+                onSetDefaultCore={() =>
+                  void handleSelectDefaultCore(
+                    `instance:${selectedInstance.id}`,
+                    selectedInstance.name,
+                  )
+                }
+                onUpdated={() => {
+                  void syncEnvironmentProviders(activeEnvId);
+                }}
+                onlineDeviceEnvironments={onlineDeviceEnvironments}
+                readOnly={readOnlyServer}
+                settingDefaultCore={
+                  saveGlobalCoreMutation.isPending &&
+                  switchingTarget === `instance:${selectedInstance.id}`
+                }
+              />
+            ) : (
+              <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
+                <IconRobot className="size-10 text-[var(--ink-4)]/60" />
+                <div className="text-sm font-medium text-[var(--ink-1)]">
+                  {"尚未选择智能体提供方"}
+                </div>
+                <p className="max-w-sm text-xs text-[var(--ink-3)]">
+                  {
+                    "在左侧选择一个内置内核或智能体实例查看与配置角色能力、路径、影子 Home 与加密环境变量，或点击「添加提供方」新增实例。"
+                  }
+                </p>
+                {!readOnlyServer && activeEnvId ? (
+                  <Button
+                    onClick={() => setAddOpen(true)}
+                    size="sm"
+                    type="button"
+                  >
+                    <IconPlus className="size-4" />
+                    {"添加提供方"}
+                  </Button>
+                ) : null}
+              </div>
+            )}
+          </ContentEnter>
+        </div>
+
+        {/* D. 底部未配置检测区块（完整保留 CB-153 契约） */}
+        {!envsQuery.isError && currentEnv && detectedOnlyAgents.length > 0 ? (
+          <PageSection
+            className="mt-0"
+            description={`以下条目只是 ChisaBot 在${environmentDisplayLabel}上发现的已安装命令行工具。它们不是已配置的智能体提供方实例，不会出现在子代理列表，也不会作为机器人工具调用。`}
+            title="检测到的命令行工具（未配置）"
+          >
+            <PageRows>
+              {detectedOnlyAgents.map((detected, index) => {
+                const driver = detected.kind as AgentDriverKind;
+                const label =
+                  LOCAL_AGENT_INFO[detected.kind]?.label ?? detected.kind;
+                const version = formatVersionTag(detected.version);
+                return (
+                  <Fragment key={detected.kind}>
+                    <Item size="sm">
+                      <ItemMedia variant="icon">
+                        <DriverIcon driver={driver} />
+                      </ItemMedia>
+                      <ItemContent>
+                        <ItemTitle>
+                          <span>{label}</span>
+                          <StatusPill tone="neutral">{"未配置"}</StatusPill>
+                          {version ? (
+                            <span className="font-mono text-[11px] font-normal text-[var(--ink-4)]">
+                              {version}
+                            </span>
+                          ) : null}
+                        </ItemTitle>
+                        <ItemDescription className="line-clamp-none [overflow-wrap:anywhere]">
+                          {`${detected.kind === "builtin" ? "内置运行时在此环境可用" : `只在${environmentNoun}检测到安装`}${detected.path ? `（${detected.path}）` : ""}；还没有配置认证、工作区与启动参数。`}
+                        </ItemDescription>
+                      </ItemContent>
+                      <ItemActions>
+                        <Button
+                          disabled={
+                            readOnlyServer || Boolean(addingDetectedKind)
+                          }
+                          onClick={() => void handleAddDetected(detected)}
+                          size="sm"
+                          type="button"
+                          variant="outline"
+                        >
+                          {addingDetectedKind === detected.kind
+                            ? "添加中…"
+                            : "添加为实例"}
+                        </Button>
+                      </ItemActions>
+                    </Item>
+                    {index < detectedOnlyAgents.length - 1 ? (
+                      <Separator />
+                    ) : null}
+                  </Fragment>
+                );
+              })}
+            </PageRows>
+          </PageSection>
+        ) : null}
       </div>
 
       <AddProviderDialog
@@ -1934,7 +1924,9 @@ function NativeEngineDetailPane({
                     {"DSH 子代理职责说明"}
                   </div>
                   <div className="text-xs text-[var(--ink-3)]">
-                    {"当 Codex / Claude / Antigravity 需要委派任务给 DSH 时展示。"}
+                    {
+                      "当 Codex / Claude / Antigravity 需要委派任务给 DSH 时展示。"
+                    }
                   </div>
                 </div>
                 <Input
@@ -2006,9 +1998,14 @@ function NativeEngineDetailPane({
                           if (!saved) return;
                           setDshEditor((prev) => ({
                             ...prev,
-                            dirtyDesc: patch.description !== undefined ? false : prev.dirtyDesc,
+                            dirtyDesc:
+                              patch.description !== undefined
+                                ? false
+                                : prev.dirtyDesc,
                             dirtyMaxDepth:
-                              patch.maxDepth !== undefined ? false : prev.dirtyMaxDepth,
+                              patch.maxDepth !== undefined
+                                ? false
+                                : prev.dirtyMaxDepth,
                           }));
                         });
                       }}
@@ -2143,9 +2140,7 @@ function EnvironmentBoundaryPanel({
                 variant="outline"
               >
                 <IconFolderPlus className="size-3.5" />
-                {authorizingDefaultWorkspace
-                  ? "授权中…"
-                  : "一键授权默认工作区"}
+                {authorizingDefaultWorkspace ? "授权中…" : "一键授权默认工作区"}
               </Button>
             ) : null}
             <Button
@@ -2339,7 +2334,10 @@ export function InstanceDetailPane({
     setEditor((prevState) => {
       const removed = prevState.draft.envRows[idx];
       let nextDeleted = prevState.deletedEnvNames;
-      if (removed?.originName && !prevState.deletedEnvNames.has(removed.originName)) {
+      if (
+        removed?.originName &&
+        !prevState.deletedEnvNames.has(removed.originName)
+      ) {
         const copy = new Set(prevState.deletedEnvNames);
         copy.add(removed.originName);
         nextDeleted = copy;
@@ -2435,7 +2433,9 @@ export function InstanceDetailPane({
     !isDefaultCore &&
     roleFlags.allowAsCore &&
     instance.enabled &&
-    (coreCatalogItem ? coreCatalogItem.readiness.ready : statusInfo.tone === "ok");
+    (coreCatalogItem
+      ? coreCatalogItem.readiness.ready
+      : statusInfo.tone === "ok");
 
   const handleToggleRole = async (
     role: "core" | "subagent",
@@ -2724,7 +2724,8 @@ export function InstanceDetailPane({
                   {statusInfo.text}
                 </StatusPill>
               </div>
-              {instance.probe?.resolvedPath || instance.probe?.models?.length ? (
+              {instance.probe?.resolvedPath ||
+              instance.probe?.models?.length ? (
                 <div className="mt-2 flex flex-col gap-1">
                   {instance.probe?.resolvedPath ? (
                     <div className="w-full min-w-0 rounded-[7px] bg-[var(--inset-soft)] px-2 py-1 font-mono text-[11px] text-[var(--ink-3)] [overflow-wrap:anywhere]">
@@ -3754,7 +3755,9 @@ function AddProviderDialog({
         exposeAsTool: false,
         config: preset.config,
       });
-      toast.success(`已添加「${created.name}」（默认禁用，确认路径与认证后再启用）`);
+      toast.success(
+        `已添加「${created.name}」（默认禁用，确认路径与认证后再启用）`,
+      );
       onCreated(created, opEpoch);
       onOpenChange(false);
     } catch (error) {

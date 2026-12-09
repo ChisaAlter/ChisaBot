@@ -52,10 +52,7 @@ import {
   MessageFooter,
   MessageTimestamp,
 } from "@/components/chat/message-footer";
-import {
-  jumpToQuotedMessage,
-  ReplyQuote,
-} from "@/components/chat/reply-quote";
+import { jumpToQuotedMessage, ReplyQuote } from "@/components/chat/reply-quote";
 import { ScheduleFiredRow } from "@/components/chat/schedule-row";
 import {
   hasVisibleWorkRow,
@@ -78,10 +75,7 @@ import {
 import { useAsyncAction } from "@/components/ui/async-action";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
-import {
-  MessageContent,
-  Message as MessageRow,
-} from "@/components/ui/message";
+import { MessageContent, Message as MessageRow } from "@/components/ui/message";
 import {
   MessageScroller,
   MessageScrollerButton,
@@ -651,10 +645,7 @@ function AssistantWaitingDots({
   }, [explicitLabel]);
 
   const displayLabel =
-    explicitLabel ??
-    WAITING_COPY_POOL[copyIndex] ??
-    WAITING_COPY_POOL[0] ??
-    "";
+    explicitLabel ?? WAITING_COPY_POOL[copyIndex] ?? WAITING_COPY_POOL[0] ?? "";
 
   return (
     <div
@@ -939,10 +930,7 @@ function AssistantNoAnswerBubble({
           >
             {showWork && work ? (
               <div
-                className={cn(
-                  "chat-bubble-process",
-                  !hasNotice && "is-only",
-                )}
+                className={cn("chat-bubble-process", !hasNotice && "is-only")}
               >
                 <WorkRow
                   agentId={agentId}
@@ -958,7 +946,10 @@ function AssistantNoAnswerBubble({
               </div>
             ) : null}
             {!stoppedOnly ? (
-              <div className="chat-noanswer-inline" data-testid="turn-no-answer">
+              <div
+                className="chat-noanswer-inline"
+                data-testid="turn-no-answer"
+              >
                 <span className="chat-noanswer-text">
                   {stopped
                     ? explained
@@ -1223,87 +1214,81 @@ function SettleAtEndImpl({
   useLayoutEffect(() => () => finalWrite.current?.(), []);
 
   const keptSlot = useKeptSlot();
-  useExternalConnection(
-    keptSlot ? `settle:${keptSlot.slotKey}` : false,
-    () => {
-      if (!keptSlot) return;
-      type KeptScrollSnapshot =
-        | { kind: "hydrating" }
-        | { kind: "pinned"; settleKey: string }
-        | { kind: "offset"; top: number; settleKey: string };
-      let restoreRaf: number | null = null;
-      const off = keptSlot.registerScroll({
-        save: (): KeptScrollSnapshot => {
-          const element = viewport.current;
-          const s = state.current;
-          if (!element?.isConnected || s.hydrating) return { kind: "hydrating" };
-          if (s.pinned) {
-            return { kind: "pinned", settleKey: lastSettleKey.current ?? "" };
-          }
-          return {
-            kind: "offset",
-            top: element.scrollTop,
-            settleKey: lastSettleKey.current ?? "",
-          };
-        },
-        restore: (saved) => {
-          const element = viewport.current;
-          if (!element?.isConnected) return;
-          const s = state.current;
-          const data = saved as KeptScrollSnapshot | null | undefined;
-          // hydrating 期间切走时历史锚点尚未落位，必须完整保留 s.restore 与 s.pinned，绝不覆盖为贴底。
-          if (!data || data.kind === "hydrating") {
-            if (!s.hydrating && s.restore) {
-              pinActionRef.current?.();
-            }
-            return;
-          }
-          if (data.kind === "pinned") {
-            s.pinned = true;
-            s.restore = null;
-            if (data.settleKey === (lastSettleKey.current ?? "")) {
-              // 隐藏期间无新消息到达：保活容器原本已贴底，跳过 useLayoutEffect 同步 pinNow 强排，
-              // 交由单次 rAF 轻校验，兼顾切换零回流与流式追底契约。
-              if (
-                restoreRaf !== null &&
-                typeof cancelAnimationFrame === "function"
-              ) {
-                cancelAnimationFrame(restoreRaf);
-              }
-              if (typeof requestAnimationFrame === "function") {
-                restoreRaf = requestAnimationFrame(() => {
-                  restoreRaf = null;
-                  pinActionRef.current?.();
-                });
-              }
-              return;
-            }
-            pinActionRef.current?.();
-            return;
-          }
-          s.pinned = false;
-          delete element.dataset.cbPinned;
-          if (Math.abs(element.scrollTop - data.top) >= 1) {
-            if (typeof element.scrollTo === "function") {
-              element.scrollTo({ top: data.top, behavior: "instant" });
-            } else {
-              element.scrollTop = data.top;
-            }
-          }
-        },
-      });
-      return () => {
-        if (
-          restoreRaf !== null &&
-          typeof cancelAnimationFrame === "function"
-        ) {
-          cancelAnimationFrame(restoreRaf);
-          restoreRaf = null;
+  useExternalConnection(keptSlot ? `settle:${keptSlot.slotKey}` : false, () => {
+    if (!keptSlot) return;
+    type KeptScrollSnapshot =
+      | { kind: "hydrating" }
+      | { kind: "pinned"; settleKey: string }
+      | { kind: "offset"; top: number; settleKey: string };
+    let restoreRaf: number | null = null;
+    const off = keptSlot.registerScroll({
+      save: (): KeptScrollSnapshot => {
+        const element = viewport.current;
+        const s = state.current;
+        if (!element?.isConnected || s.hydrating) return { kind: "hydrating" };
+        if (s.pinned) {
+          return { kind: "pinned", settleKey: lastSettleKey.current ?? "" };
         }
-        off();
-      };
-    },
-  );
+        return {
+          kind: "offset",
+          top: element.scrollTop,
+          settleKey: lastSettleKey.current ?? "",
+        };
+      },
+      restore: (saved) => {
+        const element = viewport.current;
+        if (!element?.isConnected) return;
+        const s = state.current;
+        const data = saved as KeptScrollSnapshot | null | undefined;
+        // hydrating 期间切走时历史锚点尚未落位，必须完整保留 s.restore 与 s.pinned，绝不覆盖为贴底。
+        if (!data || data.kind === "hydrating") {
+          if (!s.hydrating && s.restore) {
+            pinActionRef.current?.();
+          }
+          return;
+        }
+        if (data.kind === "pinned") {
+          s.pinned = true;
+          s.restore = null;
+          if (data.settleKey === (lastSettleKey.current ?? "")) {
+            // 隐藏期间无新消息到达：保活容器原本已贴底，跳过 useLayoutEffect 同步 pinNow 强排，
+            // 交由单次 rAF 轻校验，兼顾切换零回流与流式追底契约。
+            if (
+              restoreRaf !== null &&
+              typeof cancelAnimationFrame === "function"
+            ) {
+              cancelAnimationFrame(restoreRaf);
+            }
+            if (typeof requestAnimationFrame === "function") {
+              restoreRaf = requestAnimationFrame(() => {
+                restoreRaf = null;
+                pinActionRef.current?.();
+              });
+            }
+            return;
+          }
+          pinActionRef.current?.();
+          return;
+        }
+        s.pinned = false;
+        delete element.dataset.cbPinned;
+        if (Math.abs(element.scrollTop - data.top) >= 1) {
+          if (typeof element.scrollTo === "function") {
+            element.scrollTo({ top: data.top, behavior: "instant" });
+          } else {
+            element.scrollTop = data.top;
+          }
+        }
+      },
+    });
+    return () => {
+      if (restoreRaf !== null && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(restoreRaf);
+        restoreRaf = null;
+      }
+      off();
+    };
+  });
 
   useExternalConnection(
     `${scrollKey ?? ""}\0${objectConnectionKey(scrollToMessage)}\0${objectConnectionKey(viewport)}`,
@@ -2187,7 +2172,10 @@ type TranscriptMessageProps = {
   /** 未落库直插用户消息的原位送达/失败状态与操作。 */
   delivery?: DirectDeliveryState | undefined;
   onTriageOverride?:
-    | ((messageId: string, override: TriageOverrideAction) => Promise<void> | void)
+    | ((
+        messageId: string,
+        override: TriageOverrideAction,
+      ) => Promise<void> | void)
     | undefined;
   /** 本回合过程区开始时间戳（进行中用于秒表连续计时）。 */
   processSince?: number | undefined;
@@ -2654,8 +2642,7 @@ export const TranscriptMessage = memo(function TranscriptMessage({
                     {invoked ? (
                       <>
                         <span className="mr-1 inline-flex items-center gap-1 rounded bg-foreground/10 px-1.5 py-0.5 align-middle font-mono text-foreground/80 text-xs">
-                          <IconBox className="size-3 shrink-0" />/
-                          {invoked.chip}
+                          <IconBox className="size-3 shrink-0" />/{invoked.chip}
                         </span>
                         {invoked.rest}
                       </>
@@ -2841,7 +2828,10 @@ type AttachmentRowProps = {
   standalone?: boolean | undefined;
   triage?: MidTurnTriageInfo | undefined;
   onTriageOverride?:
-    | ((messageId: string, override: TriageOverrideAction) => Promise<void> | void)
+    | ((
+        messageId: string,
+        override: TriageOverrideAction,
+      ) => Promise<void> | void)
     | undefined;
 };
 
@@ -3363,7 +3353,9 @@ const TranscriptToolCall = memo(function TranscriptToolCall({
          * What was called, shimmering until its result arrives, and then the server's own words
          * drawn the way a Bot's prose is drawn.
          */}
-        <SuppressedChatFileUrlsContext.Provider value={suppressedFileUrls ?? null}>
+        <SuppressedChatFileUrlsContext.Provider
+          value={suppressedFileUrls ?? null}
+        >
           <ToolTurnEndedContext.Provider value={turnEnded}>
             {turnEnded &&
             result === undefined &&
@@ -3914,13 +3906,7 @@ function ChatTranscriptImpl({
    */
   const unanswered =
     !stopped && !restoring && !hydrating
-      ? unansweredTurn(
-          items,
-          busy,
-          stoppedTurns,
-          0,
-          awaitingPerson || asking,
-        )
+      ? unansweredTurn(items, busy, stoppedTurns, 0, awaitingPerson || asking)
       : null;
   const tailStop = stopped ?? (unanswered ? UNANSWERED_TURN_REASON : undefined);
   // 等待人工审批独立于 AI 运行态：不把 awaitingPerson 混进 live 转圈，防止卡在旋转「思考中」。
@@ -4500,123 +4486,125 @@ function ChatTranscriptImpl({
           scrollMargin={0}
           scrollPreviousItemPeek={48}
         >
-        <MessageScroller>
-          {/* 纯色画布非滚动顶渐隐护幕（24px，零 mask-image，壁纸画布由 CSS 自动隐藏） */}
-          <div aria-hidden="true" className="top-fade-veil" />
-          <MessageScrollerViewport
-            ref={viewportRef}
-            preserveScrollOnPrepend={false}
-            // 补历史时靠浏览器原生滚动锚定保位（jank P1-2）；贴底态由 SettleAtEnd 维护 data-cb-pinned="true" 关闭原生锚定。
-            className="[overflow-anchor:auto]"
-          >
-            <MessageScrollerContent
-              aria-busy={busy}
-              data-testid="chat-transcript"
-              data-tail-first-pending={tailPending ? "" : undefined}
-              data-tail-first-truncated={tailTruncated ? "" : undefined}
-              className="mx-auto w-full max-w-[calc(var(--chat-content-w,736px)+2*var(--chat-gutter,16px))] px-[var(--chat-gutter,16px)] pt-6 chat-scroll-pad"
+          <MessageScroller>
+            {/* 纯色画布非滚动顶渐隐护幕（24px，零 mask-image，壁纸画布由 CSS 自动隐藏） */}
+            <div aria-hidden="true" className="top-fade-veil" />
+            <MessageScrollerViewport
+              ref={viewportRef}
+              preserveScrollOnPrepend={false}
+              // 补历史时靠浏览器原生滚动锚定保位（jank P1-2）；贴底态由 SettleAtEnd 维护 data-cb-pinned="true" 关闭原生锚定。
+              className="[overflow-anchor:auto]"
             >
-              {topNotice ? (
-                <div className="chat-top-notice">{topNotice}</div>
-              ) : null}
-              <div className="contents" data-testid="transcript-history-more">
-                {((tailTruncated && !virtual) || hasEarlierHistory) &&
-                hasTranscriptRows ? (
-                  <button
-                    aria-busy={earlierHistoryLoading}
-                    className="chat-history-more"
-                    data-surface="bubble"
-                    disabled={earlierHistoryLoading}
-                    onClick={requestEarlierHistory}
-                    type="button"
-                  >
-                    {earlierHistoryLoading
-                      ? "正在加载更早的消息…"
-                      : earlierHistoryFailed
-                        ? "更早的消息加载失败，点这里重试"
-                        : "显示更早的消息"}
-                  </button>
+              <MessageScrollerContent
+                aria-busy={busy}
+                data-testid="chat-transcript"
+                data-tail-first-pending={tailPending ? "" : undefined}
+                data-tail-first-truncated={tailTruncated ? "" : undefined}
+                className="mx-auto w-full max-w-[calc(var(--chat-content-w,736px)+2*var(--chat-gutter,16px))] px-[var(--chat-gutter,16px)] pt-6 chat-scroll-pad"
+              >
+                {topNotice ? (
+                  <div className="chat-top-notice">{topNotice}</div>
                 ) : null}
-              </div>
-              {items.length === 0 && restoring ? <RestoringTranscript /> : null}
-              {virtual ? (
-                <VirtualTranscriptRows
-                  cells={virtualCells}
-                  handleRef={virtualHandle}
-                  layoutKey={topNotice ? 1 : 0}
-                  scrollKey={scrollKey ?? ""}
-                  viewportRef={viewportRef}
-                />
-              ) : null}
-              {virtual ? tailNodes : renderMountedRows()}
-              {/* 真实 DOM 尾部统一 AI 气泡与垫高：零外部状态条、零输入框上方思考中，空闲零高度。 */}
-              <div className="chat-tail contents">
-                <span
-                  className="sr-only"
-                  data-testid="transcript-live-status"
-                  role="status"
-                >
-                  {liveStatus}
-                </span>
-                <AssistantTailBubble
-                  agentId={agentId}
-                  awaitingPerson={awaitingPerson}
-                  connectionLabel={connectionLabel}
-                  hasTailAssistantText={compact.hasTailAssistantText}
-                  hasVisibleLiveAssistantText={hasVisibleLiveAssistantText}
-                  live={live}
-                  liveKey={compact.liveKey ?? liveSince}
-                  livePendingWork={compact.livePendingWork}
-                  liveSince={liveSince}
-                  onRetry={onRetry}
-                  onRetryUnanswered={onRetryUnanswered}
-                  onWithdraw={onWithdraw}
-                  showThinking={showThinking}
-                  showToolActivity={showToolActivity}
-                  stopped={stopped}
-                  tailPendingWork={compact.tailPendingWork}
-                  tailStop={tailStop}
-                  toolNarratesWait={toolNarratesWait}
-                />
-                <LooseConfirmCards
-                  resumed={resumedCards}
-                  version={items.length}
-                />
-                {/* 历史补全锚点垫高（仅 TAIL_ANCHOR_SLACK_EVENT 使用；默认 display: none 零高度）。 */}
-                <div
-                  aria-hidden
-                  className="chat-slack"
-                  data-chat-slack=""
-                  ref={slackRef}
-                  style={{ display: "none" }}
-                />
-              </div>
-            </MessageScrollerContent>
-          </MessageScrollerViewport>
-          <TranscriptFindControls
-            handleRef={virtualHandle}
-            items={items}
-            layerRef={dataLayerRef}
-            onRequestAllHistory={mountAll}
-            textOf={findTextOf}
-            viewportRef={viewportRef}
-            virtual={virtual}
-            virtualIds={virtualCells.map((cell) => cell.id)}
-          />
-          {BOTTOM_PILL}
-          <VisibleApprovalPoll enabled={approvalsEnabled} />
-          <SettleAtEnd
-            busy={busy || live}
-            hydrating={hydrating}
-            newestUserMessageId={newestUserMessageId}
-            opening={opening}
-            settleKey={settleKey}
-            viewport={viewportRef}
-            slack={slackRef}
-            sendMode={sendMode}
-            {...(scrollKey ? { scrollKey } : {})}
-          />
-        </MessageScroller>
+                <div className="contents" data-testid="transcript-history-more">
+                  {((tailTruncated && !virtual) || hasEarlierHistory) &&
+                  hasTranscriptRows ? (
+                    <button
+                      aria-busy={earlierHistoryLoading}
+                      className="chat-history-more"
+                      data-surface="bubble"
+                      disabled={earlierHistoryLoading}
+                      onClick={requestEarlierHistory}
+                      type="button"
+                    >
+                      {earlierHistoryLoading
+                        ? "正在加载更早的消息…"
+                        : earlierHistoryFailed
+                          ? "更早的消息加载失败，点这里重试"
+                          : "显示更早的消息"}
+                    </button>
+                  ) : null}
+                </div>
+                {items.length === 0 && restoring ? (
+                  <RestoringTranscript />
+                ) : null}
+                {virtual ? (
+                  <VirtualTranscriptRows
+                    cells={virtualCells}
+                    handleRef={virtualHandle}
+                    layoutKey={topNotice ? 1 : 0}
+                    scrollKey={scrollKey ?? ""}
+                    viewportRef={viewportRef}
+                  />
+                ) : null}
+                {virtual ? tailNodes : renderMountedRows()}
+                {/* 真实 DOM 尾部统一 AI 气泡与垫高：零外部状态条、零输入框上方思考中，空闲零高度。 */}
+                <div className="chat-tail contents">
+                  <span
+                    className="sr-only"
+                    data-testid="transcript-live-status"
+                    role="status"
+                  >
+                    {liveStatus}
+                  </span>
+                  <AssistantTailBubble
+                    agentId={agentId}
+                    awaitingPerson={awaitingPerson}
+                    connectionLabel={connectionLabel}
+                    hasTailAssistantText={compact.hasTailAssistantText}
+                    hasVisibleLiveAssistantText={hasVisibleLiveAssistantText}
+                    live={live}
+                    liveKey={compact.liveKey ?? liveSince}
+                    livePendingWork={compact.livePendingWork}
+                    liveSince={liveSince}
+                    onRetry={onRetry}
+                    onRetryUnanswered={onRetryUnanswered}
+                    onWithdraw={onWithdraw}
+                    showThinking={showThinking}
+                    showToolActivity={showToolActivity}
+                    stopped={stopped}
+                    tailPendingWork={compact.tailPendingWork}
+                    tailStop={tailStop}
+                    toolNarratesWait={toolNarratesWait}
+                  />
+                  <LooseConfirmCards
+                    resumed={resumedCards}
+                    version={items.length}
+                  />
+                  {/* 历史补全锚点垫高（仅 TAIL_ANCHOR_SLACK_EVENT 使用；默认 display: none 零高度）。 */}
+                  <div
+                    aria-hidden
+                    className="chat-slack"
+                    data-chat-slack=""
+                    ref={slackRef}
+                    style={{ display: "none" }}
+                  />
+                </div>
+              </MessageScrollerContent>
+            </MessageScrollerViewport>
+            <TranscriptFindControls
+              handleRef={virtualHandle}
+              items={items}
+              layerRef={dataLayerRef}
+              onRequestAllHistory={mountAll}
+              textOf={findTextOf}
+              viewportRef={viewportRef}
+              virtual={virtual}
+              virtualIds={virtualCells.map((cell) => cell.id)}
+            />
+            {BOTTOM_PILL}
+            <VisibleApprovalPoll enabled={approvalsEnabled} />
+            <SettleAtEnd
+              busy={busy || live}
+              hydrating={hydrating}
+              newestUserMessageId={newestUserMessageId}
+              opening={opening}
+              settleKey={settleKey}
+              viewport={viewportRef}
+              slack={slackRef}
+              sendMode={sendMode}
+              {...(scrollKey ? { scrollKey } : {})}
+            />
+          </MessageScroller>
         </MessageScrollerProvider>
       </ReportBrokenChatImageContext.Provider>
     </TtsReadyContext.Provider>
@@ -4795,9 +4783,7 @@ function ChatTranscriptImpl({
             compact.turnProcess.get(item.id)?.live ? liveSince : undefined
           }
           processStatusLabel={
-            compact.turnProcess.get(item.id)?.live
-              ? workStatusLabel
-              : undefined
+            compact.turnProcess.get(item.id)?.live ? workStatusLabel : undefined
           }
           replyToId={(() => {
             const explicitId = compact.replyTo.get(item.id)?.id;

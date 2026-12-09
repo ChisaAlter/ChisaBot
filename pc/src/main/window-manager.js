@@ -138,8 +138,14 @@ function createWindowManager(ctx) {
     }
   }
 
-  function setOfflineInfo({ targetName = "", serverUrl = "", reason = "" } = {}) {
-    const cleanReason = String(reason || "").trim().slice(0, 180);
+  function setOfflineInfo({
+    targetName = "",
+    serverUrl = "",
+    reason = "",
+  } = {}) {
+    const cleanReason = String(reason || "")
+      .trim()
+      .slice(0, 180);
     const cleanTarget = String(targetName || "").trim();
     const cleanUrl = String(serverUrl || "").trim();
     ctx.lastOfflineInfo = {
@@ -165,7 +171,8 @@ function createWindowManager(ctx) {
       ctx.confirmWindow,
       ctx.updateWindow,
     ]) {
-      if (win && !win.isDestroyed()) win.webContents.send("state:changed", kind);
+      if (win && !win.isDestroyed())
+        win.webContents.send("state:changed", kind);
     }
   }
 
@@ -203,7 +210,8 @@ function createWindowManager(ctx) {
   function loginUrl(url) {
     try {
       return (
-        ctx.isServerUrl(url) && /^\/(?:login|sign)\/?$/.test(new URL(url).pathname)
+        ctx.isServerUrl(url) &&
+        /^\/(?:login|sign)\/?$/.test(new URL(url).pathname)
       );
     } catch {
       return false;
@@ -345,7 +353,8 @@ function createWindowManager(ctx) {
           : { notice: "", mode: "", error: "" };
     const notice = typeof opts.notice === "string" ? opts.notice : "";
     const mode = typeof opts.mode === "string" ? opts.mode : "";
-    const error = typeof opts.error === "string" ? opts.error.slice(0, 180) : "";
+    const error =
+      typeof opts.error === "string" ? opts.error.slice(0, 180) : "";
     const query = {};
     if (notice) query.notice = notice;
     if (mode) query.mode = mode;
@@ -376,7 +385,10 @@ function createWindowManager(ctx) {
 
   function openVpsWizard(opts = {}) {
     const workAreaHeight = screen.getPrimaryDisplay().workArea.height;
-    const height = Math.max(540, Math.min(760, Math.floor(workAreaHeight - 24)));
+    const height = Math.max(
+      540,
+      Math.min(760, Math.floor(workAreaHeight - 24)),
+    );
     const query = opts?.fromLocal ? { fromLocal: "1" } : undefined;
     const existing =
       ctx.windows.vpsWizard && !ctx.windows.vpsWizard.isDestroyed();
@@ -697,7 +709,8 @@ function createWindowManager(ctx) {
         const template = desktopPrefs.buildContextMenuTemplate(params, {
           openExternal: (url) => shell.openExternal(url),
           writeClipboard: (text) => clipboard.writeText(text),
-          replaceMisspelling: (word) => win.webContents.replaceMisspelling(word),
+          replaceMisspelling: (word) =>
+            win.webContents.replaceMisspelling(word),
         });
         if (template.length > 0) {
           Menu.buildFromTemplate(template).popup({ window: win });
@@ -1198,8 +1211,11 @@ function createWindowManager(ctx) {
   }
 
   function closeApproval(id) {
-    const queued = ctx.approvalQueue.findIndex((item) => item.request.id === id);
-    if (queued >= 0) ctx.approvalQueue.splice(queued, 1)[0].resolve("dismissed");
+    const queued = ctx.approvalQueue.findIndex(
+      (item) => item.request.id === id,
+    );
+    if (queued >= 0)
+      ctx.approvalQueue.splice(queued, 1)[0].resolve("dismissed");
     if (ctx.currentApproval && ctx.currentApproval.request.id === id) {
       ctx.currentApproval.resolve("dismissed");
       ctx.currentApproval = null;

@@ -248,7 +248,11 @@ export function createBotAvatars(database: Database, agents: BotAvatarAgents) {
   async function imageMeta(
     actor: AgentActor,
     agentId: string,
-  ): Promise<{ mime: string; sizeBytes: number | null; version: string } | null> {
+  ): Promise<{
+    mime: string;
+    sizeBytes: number | null;
+    version: string;
+  } | null> {
     await visible(actor, agentId);
     const rows = await sql.unsafe<
       { mime: string | null; size_bytes: number | null; version: string }[]
@@ -280,7 +284,11 @@ export function createBotAvatars(database: Database, agents: BotAvatarAgents) {
   ): Promise<{ bytes: Buffer; mime: string; version: string } | null> {
     await visible(actor, agentId);
     const rows = await sql.unsafe<
-      { image: Buffer | Uint8Array | null; mime: string | null; version: string }[]
+      {
+        image: Buffer | Uint8Array | null;
+        mime: string | null;
+        version: string;
+      }[]
     >(
       "SELECT image, mime, version FROM chisabot_bot_avatars WHERE agent_id = $1 AND kind = 'image'",
       [agentId],

@@ -71,9 +71,7 @@ export function computePdfCanvasMetrics(
   const safeH = Math.max(1, viewportHeight);
   const clampedDpr = Math.max(1, Math.min(dpr || 1, 2));
   const baseDpr = Math.min(clampedDpr, 2 / Math.max(1, scale));
-  const pixelRatioCap = Math.sqrt(
-    PDF_MAX_PAGE_CANVAS_PIXELS / (safeW * safeH),
-  );
+  const pixelRatioCap = Math.sqrt(PDF_MAX_PAGE_CANVAS_PIXELS / (safeW * safeH));
   const dimCap = Math.min(
     PDF_MAX_CANVAS_DIM / safeW,
     PDF_MAX_CANVAS_DIM / safeH,

@@ -33,9 +33,10 @@ export function normalizePcUpdateFeedUrl(raw: string | undefined): string {
 /** 从 electron-updater 的 latest.yml 提取顶层 version 字段（忽略缩进键与注释）。 */
 export function parseLatestYmlVersion(yamlText: string): string | null {
   for (const rawLine of yamlText.split(/\r?\n/u)) {
-    const match = /^version\s*:\s*['"]?v?([0-9]+(?:\.[0-9]+){1,3}(?:[-+][0-9A-Za-z.-]+)?)['"]?\s*(?:#.*)?$/u.exec(
-      rawLine,
-    );
+    const match =
+      /^version\s*:\s*['"]?v?([0-9]+(?:\.[0-9]+){1,3}(?:[-+][0-9A-Za-z.-]+)?)['"]?\s*(?:#.*)?$/u.exec(
+        rawLine,
+      );
     if (match?.[1]) return match[1].trim();
   }
   return null;
@@ -235,14 +236,16 @@ export function createPcReleaseWatcher(options: {
 
       const parsed = parseLatestYmlVersion(response.body.toString("utf8"));
       const previous = latestVersion;
-      if (parsed && (!latestVersion || compareSemver(parsed, latestVersion) >= 0)) {
+      if (
+        parsed &&
+        (!latestVersion || compareSemver(parsed, latestVersion) >= 0)
+      ) {
         latestVersion = parsed;
       }
 
       const known = getKnownLatestVersion();
       const changed =
-        Boolean(parsed) &&
-        (!previous || compareSemver(parsed, previous) > 0);
+        Boolean(parsed) && (!previous || compareSemver(parsed, previous) > 0);
       const shouldBroadcast =
         force ||
         (Boolean(parsed) &&
@@ -255,7 +258,11 @@ export function createPcReleaseWatcher(options: {
           reason,
           ...(input?.deviceId ? { deviceId: input.deviceId } : {}),
         });
-        if (parsed && (!lastNotifiedVersion || compareSemver(parsed, lastNotifiedVersion) > 0)) {
+        if (
+          parsed &&
+          (!lastNotifiedVersion ||
+            compareSemver(parsed, lastNotifiedVersion) > 0)
+        ) {
           lastNotifiedVersion = parsed;
         }
         return {

@@ -21,12 +21,19 @@ function visibleChatBox(chat, workArea) {
   return { x: left, y: top, width: right - left, height: bottom - top };
 }
 
-function computeUpdateWindowBounds({ chat, chatVisible, workArea, width = DEFAULT_WIDTH, height = DEFAULT_HEIGHT }) {
+function computeUpdateWindowBounds({
+  chat,
+  chatVisible,
+  workArea,
+  width = DEFAULT_WIDTH,
+  height = DEFAULT_HEIGHT,
+}) {
   const maxW = Math.max(MIN_WIDTH, workArea.width - MARGIN * 2);
   const maxH = Math.max(MIN_HEIGHT, workArea.height - MARGIN * 2);
   const w = Math.round(Math.min(width, maxW, workArea.width));
   const h = Math.round(Math.min(height, maxH, workArea.height));
-  const anchor = chat && chatVisible ? visibleChatBox(chat, workArea) : workArea;
+  const anchor =
+    chat && chatVisible ? visibleChatBox(chat, workArea) : workArea;
   const rawX = Math.round(anchor.x + (anchor.width - w) / 2);
   const rawY = Math.round(anchor.y + (anchor.height - h) / 2);
   const minX = workArea.x;
@@ -41,4 +48,12 @@ function computeUpdateWindowBounds({ chat, chatVisible, workArea, width = DEFAUL
   };
 }
 
-module.exports = { computeUpdateWindowBounds, visibleChatBox, DEFAULT_WIDTH, DEFAULT_HEIGHT, MIN_WIDTH, MIN_HEIGHT, MARGIN };
+module.exports = {
+  computeUpdateWindowBounds,
+  visibleChatBox,
+  DEFAULT_WIDTH,
+  DEFAULT_HEIGHT,
+  MIN_WIDTH,
+  MIN_HEIGHT,
+  MARGIN,
+};

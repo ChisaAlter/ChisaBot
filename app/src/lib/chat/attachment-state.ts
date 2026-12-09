@@ -2,12 +2,7 @@ import type {
   InputContentDataSource,
   InputContentUrlSource,
 } from "@ag-ui/core";
-import {
-  type DragEvent,
-  useCallback,
-  useRef,
-  useState,
-} from "react";
+import { type DragEvent, useCallback, useRef, useState } from "react";
 import { useAbortScope } from "@/hooks";
 import { newId } from "@/lib/new-id";
 

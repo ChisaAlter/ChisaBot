@@ -765,8 +765,7 @@ export function createModelSettingsService(options: {
   const fallback = configuration(parseModelConnectionInput(options.fallback));
   const request = options.fetch ?? fetch;
   const nowFn = options.now ?? Date.now;
-  const resolveCacheTtlMs =
-    options.resolveCacheTtlMs ?? RESOLVE_CACHE_TTL_MS;
+  const resolveCacheTtlMs = options.resolveCacheTtlMs ?? RESOLVE_CACHE_TTL_MS;
   let resolveGeneration = 0;
   let cachedResolve: {
     value: ModelConnectionRuntime;
@@ -861,7 +860,9 @@ export function createModelSettingsService(options: {
     }
     const promise = (async () => {
       const saved = await options.store.read();
-      const runtime = saved ? await runtimeFrom(saved) : await fallbackRuntime();
+      const runtime = saved
+        ? await runtimeFrom(saved)
+        : await fallbackRuntime();
       syncPoolFromRuntime(runtime);
       if (resolveCacheTtlMs > 0 && resolveGeneration === generation) {
         cachedResolve = {

@@ -15,7 +15,11 @@ import { toast } from "@/components/ui/toast";
  */
 export type AsyncState = "idle" | "pending" | "success" | "error";
 
-export type FeedbackLabels = { pending: string; success: string; error: string };
+export type FeedbackLabels = {
+  pending: string;
+  success: string;
+  error: string;
+};
 
 /** Copy for the verbs DESIGN.md names; pass an object for anything else. */
 export const FEEDBACK_PRESETS = {
@@ -42,7 +46,9 @@ export const FEEDBACK_PRESETS = {
 export type FeedbackPreset = keyof typeof FEEDBACK_PRESETS;
 export type Feedback = FeedbackPreset | FeedbackLabels;
 
-export function resolveFeedback(feedback: Feedback | undefined): FeedbackLabels | null {
+export function resolveFeedback(
+  feedback: Feedback | undefined,
+): FeedbackLabels | null {
   if (!feedback) return null;
   return typeof feedback === "string" ? FEEDBACK_PRESETS[feedback] : feedback;
 }
@@ -68,17 +74,23 @@ export function useFeedbackMachine() {
     setState("pending");
   }, [clear]);
 
-  const settle = useCallback((ok: boolean) => {
-    clear();
-    const wait = Math.max(0, MIN_PENDING_MS - (performance.now() - startedAt.current));
-    timer.current = window.setTimeout(() => {
-      setState(ok ? "success" : "error");
-      timer.current = window.setTimeout(
-        () => setState("idle"),
-        ok ? SUCCESS_HOLD_MS : ERROR_HOLD_MS,
+  const settle = useCallback(
+    (ok: boolean) => {
+      clear();
+      const wait = Math.max(
+        0,
+        MIN_PENDING_MS - (performance.now() - startedAt.current),
       );
-    }, wait);
-  }, [clear]);
+      timer.current = window.setTimeout(() => {
+        setState(ok ? "success" : "error");
+        timer.current = window.setTimeout(
+          () => setState("idle"),
+          ok ? SUCCESS_HOLD_MS : ERROR_HOLD_MS,
+        );
+      }, wait);
+    },
+    [clear],
+  );
 
   const reset = useCallback(() => {
     clear();
@@ -88,32 +100,41 @@ export function useFeedbackMachine() {
   return { state, begin, settle, reset };
 }
 
-export type MutationLike = { status: "idle" | "pending" | "success" | "error"; submittedAt: number };
+export type MutationLike = {
+  status: "idle" | "pending" | "success" | "error";
+  submittedAt: number;
+};
 
 /**
  * Button state for a TanStack mutation: `<Button state={useMutationFeedback(save)} feedback="save">`.
  * Only a run this hook saw start counts, so a mutation that already settled before mount (or was
  * reset) stays idle. `when` narrows a shared mutation to one row (e.g. `variables?.id === row.id`).
  */
-export function useMutationFeedback(mutation: MutationLike, when = true): AsyncState {
+export function useMutationFeedback(
+  mutation: MutationLike,
+  when = true,
+): AsyncState {
   const machine = useFeedbackMachine();
   const watching = useRef(false);
   const { begin, settle, reset } = machine;
   // `submittedAt` makes a second run of the same mutation register as a new start.
-  useExternalConnection(`${mutation.status}:${mutation.submittedAt ?? "none"}:${when}`, () => {
-    if (mutation.status === "pending") {
-      if (when) {
-        watching.current = true;
-        begin();
+  useExternalConnection(
+    `${mutation.status}:${mutation.submittedAt ?? "none"}:${when}`,
+    () => {
+      if (mutation.status === "pending") {
+        if (when) {
+          watching.current = true;
+          begin();
+        }
+        return;
       }
-      return;
-    }
-    if (!watching.current) return;
-    watching.current = false;
-    if (mutation.status === "success") settle(true);
-    else if (mutation.status === "error") settle(false);
-    else reset();
-  });
+      if (!watching.current) return;
+      watching.current = false;
+      if (mutation.status === "success") settle(true);
+      else if (mutation.status === "error") settle(false);
+      else reset();
+    },
+  );
   return machine.state;
 }
 
@@ -148,7 +169,8 @@ export function useAsyncAction<Args extends unknown[], R>(
         return value;
       } catch (thrown) {
         settle(false);
-        const error = thrown instanceof Error ? thrown : new Error(String(thrown));
+        const error =
+          thrown instanceof Error ? thrown : new Error(String(thrown));
         const { errorToast } = latest.current.options;
         if (errorToast !== false) {
           toast.error(

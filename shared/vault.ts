@@ -6,7 +6,8 @@
  * 发往别的域名一律拒绝（防止被网页里的指令骗着把密钥发出去）。
  */
 export const VAULT_NAME = /^[a-z0-9][a-z0-9_-]{0,38}[a-z0-9]$/;
-export const VAULT_DOMAIN = /^(?:\*\.)?(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+export const VAULT_DOMAIN =
+  /^(?:\*\.)?(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 
 export type VaultSecretView = {
   id: string;
@@ -34,11 +35,16 @@ export type VaultRequestView = {
   createdAt: string;
 };
 
-export function domainAllowed(host: string, domains: readonly string[]): boolean {
+export function domainAllowed(
+  host: string,
+  domains: readonly string[],
+): boolean {
   const h = host.toLowerCase().replace(/\.$/, "");
   return domains.some((domain) => {
     const d = domain.toLowerCase();
-    return d.startsWith("*.") ? h === d.slice(2) || h.endsWith(d.slice(1)) : h === d;
+    return d.startsWith("*.")
+      ? h === d.slice(2) || h.endsWith(d.slice(1))
+      : h === d;
   });
 }
 

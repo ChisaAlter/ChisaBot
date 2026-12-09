@@ -95,7 +95,10 @@ export function meterLanguageModel<T>(model: T): T {
         if (typeof doStream === "function") {
           return async (options: unknown) => {
             const result = await doStream.call(object, options);
-            if (!meters.getStore() || !(result?.stream instanceof ReadableStream))
+            if (
+              !meters.getStore() ||
+              !(result?.stream instanceof ReadableStream)
+            )
               return result;
             let responseModel: string | undefined;
             const stream = result.stream.pipeThrough(
@@ -225,7 +228,9 @@ export function readingFromRunFinished(
   const measured = metadata?.contextUsage as
     | Record<string, unknown>
     | undefined;
-  const measuredInputTokens = measured ? count(measured.inputTokens) : undefined;
+  const measuredInputTokens = measured
+    ? count(measured.inputTokens)
+    : undefined;
   if (measured && measuredInputTokens) {
     const outputTokens = count(measured.outputTokens) ?? 0;
     return {

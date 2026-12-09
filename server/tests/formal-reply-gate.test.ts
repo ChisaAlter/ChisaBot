@@ -11,7 +11,10 @@ import {
   parseSilentControlToken,
   type TurnRetryClaimPort,
 } from "../../shared/reply-gate";
-import { resolveTurnContext, type TurnContext } from "../../shared/turn-context";
+import {
+  resolveTurnContext,
+  type TurnContext,
+} from "../../shared/turn-context";
 import {
   assertModelHolds,
   type StateModel,
@@ -358,12 +361,7 @@ function buildReplyGateModel(
 }
 
 describe("Formal ReplyGate verification (BFS model checker + fast-check)", () => {
-  for (const scenario of [
-    "schedule",
-    "wake_up",
-    "group",
-    "direct",
-  ] as const) {
+  for (const scenario of ["schedule", "wake_up", "group", "direct"] as const) {
     for (const hasTools of [false, true]) {
       test(`BFS proves silent zero-flicker and <=1 retry for ${scenario} (hasTools=${hasTools})`, () => {
         const result = assertModelHolds(
@@ -404,7 +402,10 @@ describe("Formal ReplyGate verification (BFS model checker + fast-check)", () =>
         fc.constantFrom(...silentTokens),
         fc.constantFrom(...silentTriggers),
         fc.boolean(),
-        fc.array(fc.integer({ min: 1, max: 5 }), { minLength: 1, maxLength: 12 }),
+        fc.array(fc.integer({ min: 1, max: 5 }), {
+          minLength: 1,
+          maxLength: 12,
+        }),
         (token, triggerKind, hasTools, cutSizes) => {
           const ctx = turnContextForScenario(triggerKind);
           const buffer = createStreamingReplyGateBuffer({

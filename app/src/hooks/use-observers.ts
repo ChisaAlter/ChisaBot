@@ -76,7 +76,9 @@ export function useIntersectionObserver<T extends Element>(
       {
         root,
         ...(rootMargin !== undefined ? { rootMargin } : {}),
-        ...(parsedThreshold !== undefined ? { threshold: parsedThreshold } : {}),
+        ...(parsedThreshold !== undefined
+          ? { threshold: parsedThreshold }
+          : {}),
       },
     );
     observer.observe(element);

@@ -1,4 +1,8 @@
-import { mutationOptions, type QueryClient, queryOptions } from "@tanstack/react-query";
+import {
+  mutationOptions,
+  type QueryClient,
+  queryOptions,
+} from "@tanstack/react-query";
 import { type ClientRequestBody, tryClient } from "@/lib/client";
 import type { BotAvatar } from "../../../shared/bot-avatars";
 import type {

@@ -15,11 +15,7 @@ import {
   createGatewayRoleVersionCoordinator,
   parseGatewayRoleVersionEntry,
 } from "./gateway-role-sync";
-import type {
-  AuthenticatedActor,
-  AuthService,
-  RoleRepository,
-} from "./guards";
+import type { AuthenticatedActor, AuthService, RoleRepository } from "./guards";
 import {
   type ChisaBotRole,
   setRoleInTx,
@@ -265,10 +261,7 @@ export function createActorIdentityResolvers(options: {
   }
 
   async function actorFor(ownerUserId: string): Promise<AgentActor> {
-    if (
-      config.singleUser &&
-      (!gatewaySecret || ownerUserId === DEV_ACTOR.id)
-    ) {
+    if (config.singleUser && (!gatewaySecret || ownerUserId === DEV_ACTOR.id)) {
       return { id: ownerUserId, role: DEV_ACTOR.role };
     }
     const roles = await roleRepository.rolesForUser(ownerUserId);

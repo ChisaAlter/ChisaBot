@@ -38,24 +38,42 @@ async function main() {
   const server = arg("server");
   const tokenFile = arg("token-file", "./device.token");
   if (!server || !["login", "run", "logout"].includes(command)) {
-    console.log("用法：node src/cli.js login|run|logout --server URL --token-file FILE");
+    console.log(
+      "用法：node src/cli.js login|run|logout --server URL --token-file FILE",
+    );
     process.exit(2);
   }
   if (command === "login") {
-    const session = await auth.login({ serverUrl: server, username: arg("user"), password: process.env.CHISABOT_PASSWORD });
-    const result = await auth.enroll({ serverUrl: server, cookieHeader: session.cookieHeader, info: { ...clientInfo(), name: arg("name", os.hostname()) } });
+    const session = await auth.login({
+      serverUrl: server,
+      username: arg("user"),
+      password: process.env.CHISABOT_PASSWORD,
+    });
+    const result = await auth.enroll({
+      serverUrl: server,
+      cookieHeader: session.cookieHeader,
+      info: { ...clientInfo(), name: arg("name", os.hostname()) },
+    });
     fs.writeFileSync(tokenFile, result.token, { mode: 0o600 });
-    console.log(`已登记设备 ${result.device.id}「${result.device.name}」，令牌已写入 ${tokenFile}`);
+    console.log(
+      `已登记设备 ${result.device.id}「${result.device.name}」，令牌已写入 ${tokenFile}`,
+    );
     return;
   }
   const token = fs.readFileSync(tokenFile, "utf8").trim();
   if (command === "logout") {
-    console.log((await auth.unenroll({ serverUrl: server, token })) ? "已退出并作废令牌" : "退出失败");
+    console.log(
+      (await auth.unenroll({ serverUrl: server, token }))
+        ? "已退出并作废令牌"
+        : "退出失败",
+    );
     return;
   }
   const approveMode = arg("approve", "web");
   // 本地 agent（Claude Code / Codex / 内置循环…，docs/local-agents.md）：同一条连接。
-  const agentRuntime = attachAgentRuntime({ log: (line) => console.log(`[本地 agent] ${line}`) });
+  const agentRuntime = attachAgentRuntime({
+    log: (line) => console.log(`[本地 agent] ${line}`),
+  });
   const agent = createNodeAgent({
     onExtra: agentRuntime.onExtra,
     serverUrl: server,
@@ -66,16 +84,26 @@ async function main() {
       approveMode === "web"
         ? undefined
         : async (req) => {
-            console.log(`[审批] ${req.botName || "机器人"} 请求：${req.summary} → ${approveMode === "approve" ? "允许" : "拒绝"}`);
+            console.log(
+              `[审批] ${req.botName || "机器人"} 请求：${req.summary} → ${approveMode === "approve" ? "允许" : "拒绝"}`,
+            );
             return approveMode === "approve" ? "approve" : "deny";
           },
   });
   agentRuntime.bind(agent);
-  agent.events.on("state", ({ state, detail }) => console.log(`[状态] ${state}${detail ? `（${detail}）` : ""}`));
-  agent.events.on("config", (device) =>
-    console.log(`[配置] ${device.name} paused=${device.paused} roots=${JSON.stringify(device.allowedRoots)} caps=${JSON.stringify(device.capabilities)}`),
+  agent.events.on("state", ({ state, detail }) =>
+    console.log(`[状态] ${state}${detail ? `（${detail}）` : ""}`),
   );
-  agent.events.on("audit", (entry) => console.log(`[审计] ${entry.actor} ${entry.operation} ${entry.outcome} ${entry.summary || ""}${entry.detail ? ` — ${entry.detail}` : ""}`));
+  agent.events.on("config", (device) =>
+    console.log(
+      `[配置] ${device.name} paused=${device.paused} roots=${JSON.stringify(device.allowedRoots)} caps=${JSON.stringify(device.capabilities)}`,
+    ),
+  );
+  agent.events.on("audit", (entry) =>
+    console.log(
+      `[审计] ${entry.actor} ${entry.operation} ${entry.outcome} ${entry.summary || ""}${entry.detail ? ` — ${entry.detail}` : ""}`,
+    ),
+  );
   agent.events.on("revoked", () => {
     console.log("[撤销] 设备已被撤销，退出。");
     process.exit(3);

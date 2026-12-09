@@ -941,7 +941,10 @@ export function LocalAgentResultRow({
           state={ok ? "done" : stopped ? "neutral" : "failed"}
           title="子代理返回结果"
         >
-          <div className="tl-inset-node whitespace-pre-wrap" data-surface="inset">
+          <div
+            className="tl-inset-node whitespace-pre-wrap"
+            data-surface="inset"
+          >
             {parsed.body}
           </div>
         </TurnTimelineNode>

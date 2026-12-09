@@ -311,8 +311,7 @@ function RouteComponent() {
 
   /* Bound once because the brokered row below is told it twice — once inside the whole
      disconnected sentence and once on its own — and two copies of it would drift. */
-  const reassurance =
-    "不连它也能把这个应用配好；它只读得到你的文档。";
+  const reassurance = "不连它也能把这个应用配好；它只读得到你的文档。";
 
   /*
    * Everything the brokered row below reads and does, shared with the personal connected-accounts
@@ -915,7 +914,10 @@ function RouteComponent() {
                   disabled={setAutoGrantAll.isPending}
                   onCheckedChange={(checked) => {
                     setError(null);
-                    setAutoGrantAll.mutate({ serverId: server.id, enabled: Boolean(checked) });
+                    setAutoGrantAll.mutate({
+                      serverId: server.id,
+                      enabled: Boolean(checked),
+                    });
                   }}
                 />
               </ItemActions>

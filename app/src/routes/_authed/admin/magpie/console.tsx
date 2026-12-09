@@ -2,10 +2,7 @@ import { IconExternalLink, IconRefresh } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
-import {
-  PageHeader,
-  PageSkeleton,
-} from "@/components/layout/page-shell";
+import { PageHeader, PageSkeleton } from "@/components/layout/page-shell";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/skyglass";
 import { useExternalConnection } from "@/hooks";

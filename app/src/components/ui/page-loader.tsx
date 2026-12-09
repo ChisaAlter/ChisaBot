@@ -58,7 +58,8 @@ const set = (next: LoaderView | null) => {
 const patch = (partial: Partial<LoaderView>) => {
   if (view) set({ ...view, ...partial });
 };
-const sleep = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms));
+const sleep = (ms: number) =>
+  new Promise((resolve) => window.setTimeout(resolve, ms));
 
 let running = false;
 
@@ -72,7 +73,8 @@ export function runWithPageLoader<T>(
 
   const control: PageLoaderControl = {
     step: (index) => patch({ step: index }),
-    progress: (fraction) => patch({ progress: Math.max(0, Math.min(1, fraction)) }),
+    progress: (fraction) =>
+      patch({ progress: Math.max(0, Math.min(1, fraction)) }),
     describe: (text) => patch({ description: text }),
   };
 
@@ -88,7 +90,9 @@ export function runWithPageLoader<T>(
       const started = performance.now();
       try {
         const value = await fn(control);
-        await sleep(Math.max(0, MIN_PENDING_MS + 100 - (performance.now() - started)));
+        await sleep(
+          Math.max(0, MIN_PENDING_MS + 100 - (performance.now() - started)),
+        );
         patch({
           phase: "success",
           title: opts.successText ?? "已完成",
@@ -102,8 +106,11 @@ export function runWithPageLoader<T>(
         running = false;
         resolve(value);
       } catch (thrown) {
-        const error = thrown instanceof Error ? thrown : new Error(String(thrown));
-        await sleep(Math.max(0, MIN_PENDING_MS - (performance.now() - started)));
+        const error =
+          thrown instanceof Error ? thrown : new Error(String(thrown));
+        await sleep(
+          Math.max(0, MIN_PENDING_MS - (performance.now() - started)),
+        );
         patch({
           phase: "error",
           errorTitle: opts.errorTitle ?? "操作失败",
@@ -140,7 +147,8 @@ export function PageLoaderHost() {
   // Focus lands in the card while it is up, on 重试 once there is something to press, and the
   // page behind is inert so Tab cannot wander under the overlay.
   useExternalConnection(open, () => {
-    const root = document.getElementById("root") ?? document.body.firstElementChild;
+    const root =
+      document.getElementById("root") ?? document.body.firstElementChild;
     const previous = document.activeElement as HTMLElement | null;
     root?.setAttribute("inert", "");
     return () => {
@@ -164,7 +172,10 @@ export function PageLoaderHost() {
   if (!current) return null;
   const steps = current.steps ?? [];
   return createPortal(
-    <div className="page-loader-overlay" data-leaving={current.leaving ? "true" : undefined}>
+    <div
+      className="page-loader-overlay"
+      data-leaving={current.leaving ? "true" : undefined}
+    >
       <div
         aria-busy={current.phase === "pending" || undefined}
         aria-labelledby="page-loader-title"
@@ -183,7 +194,9 @@ export function PageLoaderHost() {
           {current.phase === "error" ? current.errorTitle : current.title}
         </div>
         {current.phase === "error" ? (
-          <div className="page-loader-desc">{current.message || "出了点问题，请重试。"}</div>
+          <div className="page-loader-desc">
+            {current.message || "出了点问题，请重试。"}
+          </div>
         ) : current.description && current.phase === "pending" ? (
           <div className="page-loader-desc">{current.description}</div>
         ) : null}
@@ -196,7 +209,13 @@ export function PageLoaderHost() {
           <ol className="page-loader-steps">
             {steps.map((label, index) => (
               <li
-                data-step={index < current.step ? "done" : index === current.step ? "active" : "todo"}
+                data-step={
+                  index < current.step
+                    ? "done"
+                    : index === current.step
+                      ? "active"
+                      : "todo"
+                }
                 key={label}
               >
                 <b />

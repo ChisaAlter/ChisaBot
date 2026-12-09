@@ -57,15 +57,7 @@ export async function prepareProductionBuild(
   const viteBin = existsSync(join(paths.appDir, localVite))
     ? localVite
     : join("..", localVite);
-  await runCommand(
-    [
-      process.execPath,
-      "--bun",
-      viteBin,
-      "build",
-    ],
-    paths.appDir,
-  );
+  await runCommand([process.execPath, "--bun", viteBin, "build"], paths.appDir);
   await writeBuildCacheManifest(paths, process.env);
   return "rebuilt";
 }

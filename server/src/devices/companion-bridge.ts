@@ -277,9 +277,7 @@ export function createCompanionRouteBridge(deps: {
           ok: false,
           status,
           error:
-            error instanceof Error
-              ? error.message
-              : "当前暂时无法发起对话。",
+            error instanceof Error ? error.message : "当前暂时无法发起对话。",
         };
       }
 

@@ -13,7 +13,11 @@ import type { Spec } from "@json-render/core";
  * 纯函数，不改传入的规范。
  */
 
-type Element = { type?: string; props?: Record<string, unknown>; children?: unknown[] };
+type Element = {
+  type?: string;
+  props?: Record<string, unknown>;
+  children?: unknown[];
+};
 
 const normalize = (value: unknown) =>
   String(value ?? "")
@@ -24,10 +28,16 @@ export function sameTitle(a: unknown, b: unknown): boolean {
   const x = normalize(a);
   const y = normalize(b);
   if (!x || !y) return false;
-  return x === y || (Math.min(x.length, y.length) >= 2 && (x.includes(y) || y.includes(x)));
+  return (
+    x === y ||
+    (Math.min(x.length, y.length) >= 2 && (x.includes(y) || y.includes(x)))
+  );
 }
 
-export function dropDuplicateTitle<T extends Spec | null>(spec: T, title: string | null | undefined): T {
+export function dropDuplicateTitle<T extends Spec | null>(
+  spec: T,
+  title: string | null | undefined,
+): T {
   if (!spec || !title || !spec.root) return spec;
   const elements = spec.elements as Record<string, Element>;
   let key: string | undefined = spec.root;
@@ -37,15 +47,27 @@ export function dropDuplicateTitle<T extends Spec | null>(spec: T, title: string
     if (element.type === "Card" && sameTitle(element.props?.title, title)) {
       return {
         ...spec,
-        elements: { ...elements, [key]: { ...element, props: { ...element.props, title: null } } },
+        elements: {
+          ...elements,
+          [key]: { ...element, props: { ...element.props, title: null } },
+        },
       } as T;
     }
-    const kids: string[] = Array.isArray(element.children) ? element.children.filter((c): c is string => typeof c === "string") : [];
+    const kids: string[] = Array.isArray(element.children)
+      ? element.children.filter((c): c is string => typeof c === "string")
+      : [];
     const first = kids[0];
-    if (first && elements[first]?.type === "Heading" && sameTitle(elements[first]?.props?.text, title)) {
+    if (
+      first &&
+      elements[first]?.type === "Heading" &&
+      sameTitle(elements[first]?.props?.text, title)
+    ) {
       return {
         ...spec,
-        elements: { ...elements, [key]: { ...element, children: kids.slice(1) } },
+        elements: {
+          ...elements,
+          [key]: { ...element, children: kids.slice(1) },
+        },
       } as T;
     }
     if (element.type === "Card" && element.props?.title) break; // 一张有别的标题的卡片：到此为止

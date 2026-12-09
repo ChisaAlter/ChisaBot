@@ -135,8 +135,7 @@ export function embeddedIpv4(address: string): string | null {
   const g7 = g[7] ?? 0;
   // ::ffff:a.b.c.d（映射）与 ::ffff:0:a.b.c.d（翻译）
   if (zeros(0, 5) && g[5] === 0xffff) return v4FromGroups(g6, g7);
-  if (zeros(0, 4) && g[4] === 0xffff && g[5] === 0)
-    return v4FromGroups(g6, g7);
+  if (zeros(0, 4) && g[4] === 0xffff && g[5] === 0) return v4FromGroups(g6, g7);
   // 64:ff9b::/96 NAT64
   if (g[0] === 0x64 && g[1] === 0xff9b && zeros(2, 6))
     return v4FromGroups(g6, g7);

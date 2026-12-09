@@ -167,7 +167,12 @@
   }
 
   html:not(#chisabot-no-blur)
-    [data-slot="bubble"]:is(.chat-short-flow, .chat-doc-flow, .chat-live-status, .chat-turn-bubble)
+    [data-slot="bubble"]:is(
+      .chat-short-flow,
+      .chat-doc-flow,
+      .chat-live-status,
+      .chat-turn-bubble
+    )
     > [data-slot="bubble-content"]:not([data-surface="bare"]) {
     --surface-bg: var(--surface-solid-bubble);
     --surface-border: var(--line-strong);
@@ -176,7 +181,10 @@
     border-color: var(--line-strong);
   }
 
-  html:not(#chisabot-no-blur) .glass-main [data-slot="bubble"][data-align="end"] > [data-slot="bubble-content"] {
+  html:not(#chisabot-no-blur)
+    .glass-main
+    [data-slot="bubble"][data-align="end"]
+    > [data-slot="bubble-content"] {
     --surface-bg: var(--chat-user-bg-solid);
     --surface-border: var(--chat-user-border);
     --surface-highlight: none;
@@ -404,7 +412,12 @@ html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
 }
 
 html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
-  [data-slot="bubble"]:is(.chat-short-flow, .chat-doc-flow, .chat-live-status, .chat-turn-bubble)
+  [data-slot="bubble"]:is(
+    .chat-short-flow,
+    .chat-doc-flow,
+    .chat-live-status,
+    .chat-turn-bubble
+  )
   > [data-slot="bubble-content"]:not([data-surface="bare"]) {
   --surface-bg: var(--surface-solid-bubble);
   --surface-border: var(--line-strong);
@@ -472,15 +485,21 @@ html:is([data-material="solid"], [data-perf="on"]):not(#chisabot-no-blur)
   background: var(--chrome-bg, var(--surface-solid-panel));
   backdrop-filter: none;
 }
-html:is([data-material="solid"], [data-perf="on"]):not([data-canvas="wallpaper"]):not(#chisabot-no-blur)
+html:is([data-material="solid"], [data-perf="on"]):not(
+    [data-canvas="wallpaper"]
+  ):not(#chisabot-no-blur)
   .a-monolith[data-mobile="true"]:is([data-surface], .a-monolith.a-monolith) {
   --surface-bg: var(--stage-bg, var(--surface-solid-elevated));
   --surface-bg-solid: var(--stage-bg, var(--surface-solid-elevated));
   background: var(--stage-bg, var(--surface-solid-elevated));
 }
-html:is([data-material="solid"], [data-perf="on"])[data-canvas="wallpaper"]:not(#chisabot-no-blur)
+html:is([data-material="solid"], [data-perf="on"])[data-canvas="wallpaper"]:not(
+    #chisabot-no-blur
+  )
   .a-monolith[data-mobile="true"]:is([data-surface], .a-monolith.a-monolith),
-html:is([data-material="solid"], [data-perf="on"])[data-canvas="wallpaper"]:not(#chisabot-no-blur)
+html:is([data-material="solid"], [data-perf="on"])[data-canvas="wallpaper"]:not(
+    #chisabot-no-blur
+  )
   .a-monolith[data-mobile="true"]
   .glass-main.a-stage {
   --surface-bg: transparent;

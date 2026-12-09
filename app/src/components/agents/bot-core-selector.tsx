@@ -159,9 +159,7 @@ export function BotCoreReadinessAlert({
             ) : (
               <IconFolderCheck className="size-3.5" />
             )}
-            {authorizeWorkspace.isPending
-              ? "正在授权…"
-              : "一键授权默认工作区"}
+            {authorizeWorkspace.isPending ? "正在授权…" : "一键授权默认工作区"}
           </Button>
         ) : null}
         <Button
@@ -220,9 +218,7 @@ function BotCoreSelectorImpl({
     const defOpt = resolveDefaultOption(data);
     const actOpt = resolveActiveOption(data);
     const map: Record<string, string> = {
-      default: defOpt
-        ? `跟随全局默认（${defOpt.name}）`
-        : "跟随全局默认",
+      default: defOpt ? `跟随全局默认（${defOpt.name}）` : "跟随全局默认",
     };
     for (const opt of data.options) {
       map[opt.target] = `${opt.name} · ${readinessShortLabel(opt.readiness)}`;

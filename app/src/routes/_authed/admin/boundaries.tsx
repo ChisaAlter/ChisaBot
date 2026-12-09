@@ -155,7 +155,9 @@ function BoundariesPage() {
     <PageShell
       description={
         <>
-          {"机器人在电脑和浏览器上能做、不能做的事。每个操作执行前都会先过一遍规则，被拦下的会记在"}
+          {
+            "机器人在电脑和浏览器上能做、不能做的事。每个操作执行前都会先过一遍规则，被拦下的会记在"
+          }
           <Link className="underline" to="/admin/audit">
             {"活动记录"}
           </Link>
@@ -195,9 +197,14 @@ function BoundariesPage() {
       <PageSection
         description={
           <>
-            {"从上到下检查，命中第一条就拦下，机器人会知道是哪条。规则用 CEL 写，可以用到 "}
-            <code>tool.name</code>、<code>page.host</code>、<code>command</code>、<code>mcp.server</code>
-            {" 等字段。写错、无法判断的规则按「命中」处理，宁可多拦也不悄悄放行。"}
+            {
+              "从上到下检查，命中第一条就拦下，机器人会知道是哪条。规则用 CEL 写，可以用到 "
+            }
+            <code>tool.name</code>、<code>page.host</code>、<code>command</code>
+            、<code>mcp.server</code>
+            {
+              " 等字段。写错、无法判断的规则按「命中」处理，宁可多拦也不悄悄放行。"
+            }
           </>
         }
         title={"永远不允许"}

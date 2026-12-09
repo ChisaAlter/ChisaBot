@@ -63,7 +63,10 @@ function commitDockPrefs(nextPrefs: DockPrefsV3): DockPrefsV3 {
   return nextPrefs;
 }
 
-export function saveDockModePref(mode: DockMode, entry: DockEntry): DockPrefsV3 {
+export function saveDockModePref(
+  mode: DockMode,
+  entry: DockEntry,
+): DockPrefsV3 {
   const latest = readDockPrefs();
   return commitDockPrefs({
     ...latest,
@@ -77,7 +80,9 @@ export function resetDockModePref(mode: DockMode | null): DockPrefsV3 {
   if (!mode) return commitDockPrefs({ v: 3 });
   const otherMode = mode === "wide" ? "narrow" : "wide";
   const preserved = latest[otherMode];
-  return commitDockPrefs(preserved ? { v: 3, [otherMode]: preserved } : { v: 3 });
+  return commitDockPrefs(
+    preserved ? { v: 3, [otherMode]: preserved } : { v: 3 },
+  );
 }
 
 export function resetDockPrefsCache(): void {

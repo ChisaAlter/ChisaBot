@@ -37,15 +37,26 @@ function validModelId(value: unknown): value is string {
 
 /** 校验并整理：去空白、去重、保持顺序，最多 8 个。 */
 export function parseFallbackModels(input: unknown): string[] {
-  const raw = (input && typeof input === "object" && !Array.isArray(input) ? (input as Record<string, unknown>).models : input) as unknown;
-  if (!Array.isArray(raw)) throw new ModelFallbackValidationError("请提供备用模型列表。");
+  const raw = (
+    input && typeof input === "object" && !Array.isArray(input)
+      ? (input as Record<string, unknown>).models
+      : input
+  ) as unknown;
+  if (!Array.isArray(raw))
+    throw new ModelFallbackValidationError("请提供备用模型列表。");
   const models: string[] = [];
   for (const item of raw) {
-    if (!validModelId(item)) throw new ModelFallbackValidationError("模型 id 不能为空、不能有空格，最长 200 个字符。");
+    if (!validModelId(item))
+      throw new ModelFallbackValidationError(
+        "模型 id 不能为空、不能有空格，最长 200 个字符。",
+      );
     const id = item.trim();
     if (!models.includes(id)) models.push(id);
   }
-  if (models.length > MAX_FALLBACK_MODELS) throw new ModelFallbackValidationError(`备用模型最多 ${MAX_FALLBACK_MODELS} 个。`);
+  if (models.length > MAX_FALLBACK_MODELS)
+    throw new ModelFallbackValidationError(
+      `备用模型最多 ${MAX_FALLBACK_MODELS} 个。`,
+    );
   return models;
 }
 
@@ -54,7 +65,9 @@ export type ModelFallbackStore = {
   write(models: string[], actorUserId?: string): Promise<string[]>;
 };
 
-export function createModelFallbackStore(database: Database): ModelFallbackStore {
+export function createModelFallbackStore(
+  database: Database,
+): ModelFallbackStore {
   return {
     async read() {
       const [row] = await database
@@ -71,7 +84,11 @@ export function createModelFallbackStore(database: Database): ModelFallbackStore
       const value = { version: 1, models };
       await database
         .insert(enterpriseSettings)
-        .values({ key: MODEL_FALLBACKS_KEY, value, updatedBy: actorUserId ?? null })
+        .values({
+          key: MODEL_FALLBACKS_KEY,
+          value,
+          updatedBy: actorUserId ?? null,
+        })
         .onConflictDoUpdate({
           target: enterpriseSettings.key,
           set: { value, updatedBy: actorUserId ?? null, updatedAt: new Date() },
@@ -86,7 +103,9 @@ export type ModelFallbackService = {
   models(): Promise<string[]>;
   get(): Promise<ModelFallbackSettings>;
   save(input: unknown, actorUserId?: string): Promise<ModelFallbackSettings>;
-  routes(requireUser: MiddlewareHandler<{ Variables: AppVariables }>): Hono<{ Variables: AppVariables }>;
+  routes(
+    requireUser: MiddlewareHandler<{ Variables: AppVariables }>,
+  ): Hono<{ Variables: AppVariables }>;
 };
 
 export function createModelFallbackService(options: {
@@ -128,10 +147,16 @@ export function createModelFallbackService(options: {
       routes.put("/", async (context) => {
         const body = await context.req.json().catch(() => null);
         try {
-          return context.json(await service.save(body, context.get("actor")?.id));
+          return context.json(
+            await service.save(body, context.get("actor")?.id),
+          );
         } catch (error) {
-          if (error instanceof ModelFallbackValidationError) return context.json({ error: error.message }, 400);
-          return context.json({ error: "备用模型暂时无法保存，请稍后重试。" }, 503);
+          if (error instanceof ModelFallbackValidationError)
+            return context.json({ error: error.message }, 400);
+          return context.json(
+            { error: "备用模型暂时无法保存，请稍后重试。" },
+            503,
+          );
         }
       });
       return routes;

@@ -107,7 +107,10 @@ function createUpdateController(ctx) {
     const win = ctx.windows.chat;
     if (!win || win.isDestroyed()) return;
     if (typeof win.isVisible === "function" && !win.isVisible()) return;
-    if (ctx.chatOffline || !ctx.isServerUrl(win.webContents?.getURL?.() || "")) {
+    if (
+      ctx.chatOffline ||
+      !ctx.isServerUrl(win.webContents?.getURL?.() || "")
+    ) {
       return;
     }
     const payload = currentUpdatePayload();

@@ -974,9 +974,7 @@ function userLooksSecret(user: string): boolean {
     // 坏的百分号编码按原样判断。
   }
   return (
-    decoded.length >= 20 ||
-    hasSecretPrefix(decoded) ||
-    looksLikeSecret(decoded)
+    decoded.length >= 20 || hasSecretPrefix(decoded) || looksLikeSecret(decoded)
   );
 }
 

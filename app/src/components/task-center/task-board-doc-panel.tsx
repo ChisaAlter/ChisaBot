@@ -27,7 +27,9 @@ export function TaskBoardDocPanel({
   onSaveWithRevision: (baseRevision: string, content: string) => void;
 }) {
   const editorValue =
-    docPayload && activeDraft ? activeDraft.content : (docPayload?.content ?? "");
+    docPayload && activeDraft
+      ? activeDraft.content
+      : (docPayload?.content ?? "");
   const isDocDirty = Boolean(
     docPayload && activeDraft && activeDraft.content !== docPayload.content,
   );

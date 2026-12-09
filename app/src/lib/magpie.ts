@@ -1,4 +1,8 @@
-import { mutationOptions, type QueryClient, queryOptions } from "@tanstack/react-query";
+import {
+  mutationOptions,
+  type QueryClient,
+  queryOptions,
+} from "@tanstack/react-query";
 import type { MagpieOverview } from "../../../shared/model-selection";
 import { client } from "@/lib/client";
 
@@ -17,7 +21,11 @@ export const MAGPIE_ADMIN_URL: string | undefined = (() => {
   if (!configured) return undefined;
   try {
     const url = new URL(configured);
-    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password)
+    if (
+      !["http:", "https:"].includes(url.protocol) ||
+      url.username ||
+      url.password
+    )
       return undefined;
     return url.href;
   } catch {
@@ -27,11 +35,17 @@ export const MAGPIE_ADMIN_URL: string | undefined = (() => {
 
 export const magpieKeys = { overview: ["magpie", "overview"] as const };
 
-export async function loadMagpieOverview(refresh = false, signal?: AbortSignal): Promise<MagpieOverview> {
-  const response = await client(`/api/admin/magpie${refresh ? "?refresh=1" : ""}`, {
-    fallback: "无法读取 Magpie 状态，请重试。",
-    signal,
-  });
+export async function loadMagpieOverview(
+  refresh = false,
+  signal?: AbortSignal,
+): Promise<MagpieOverview> {
+  const response = await client(
+    `/api/admin/magpie${refresh ? "?refresh=1" : ""}`,
+    {
+      fallback: "无法读取 Magpie 状态，请重试。",
+      signal,
+    },
+  );
   return response.json();
 }
 

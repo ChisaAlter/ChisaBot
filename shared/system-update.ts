@@ -16,7 +16,12 @@ export type BuildVersion = {
   builtAt?: string;
 };
 
-export const SYSTEM_UPDATE_ACTIONS = ["check", "update", "rollback", "magpie"] as const;
+export const SYSTEM_UPDATE_ACTIONS = [
+  "check",
+  "update",
+  "rollback",
+  "magpie",
+] as const;
 
 /**
  * 页面要求的宿主机更新程序版本（deploy/updater/chisabot-updater.py 的 VERSION，state.json 的 updaterVersion）。
@@ -35,7 +40,10 @@ export type SystemUpdateWarning = (typeof SYSTEM_UPDATE_WARNINGS)[number];
 
 /** 老部署 / 没装更新程序时，在服务器上运行一次的命令（仓库检出在 `sourceDir`，不知道时按 README 的 /opt/chisabot-src）。 */
 export function installUpdaterCommand(sourceDir?: string) {
-  const dir = sourceDir && /^\/[A-Za-z0-9._/-]{1,200}$/u.test(sourceDir) ? sourceDir : "/opt/chisabot-src";
+  const dir =
+    sourceDir && /^\/[A-Za-z0-9._/-]{1,200}$/u.test(sourceDir)
+      ? sourceDir
+      : "/opt/chisabot-src";
   return `cd ${dir} && git pull && sudo sh deploy/install-updater.sh`;
 }
 export type SystemUpdateAction = (typeof SYSTEM_UPDATE_ACTIONS)[number];
@@ -138,7 +146,10 @@ export type MagpieVerification = "attested" | "digest" | "off";
 export type MagpieIsolation = "applied" | "failed" | "no-iptables" | "skipped";
 
 /** 一键安装的步骤（magpie.sh do_install 的 ::step::），页面按这个顺序画进度。 */
-export const MAGPIE_INSTALL_STEPS: ReadonlyArray<{ key: string; label: string }> = [
+export const MAGPIE_INSTALL_STEPS: ReadonlyArray<{
+  key: string;
+  label: string;
+}> = [
   { key: "prepare", label: "准备" },
   { key: "pull", label: "拉取官方镜像" },
   { key: "verify", label: "校验来源" },
@@ -204,20 +215,24 @@ export const UPDATE_STEPS: ReadonlyArray<{ key: string; label: string }> = [
 ];
 
 /** 完整构建（update.sh --full 或依赖变了时自动）。 */
-export const FULL_UPDATE_STEPS: ReadonlyArray<{ key: string; label: string }> = [
-  { key: "prepare", label: "准备" },
-  { key: "deps", label: "检查依赖" },
-  { key: "backup", label: "备份数据库" },
-  { key: "build", label: "完整构建" },
-  { key: "load", label: "导入镜像" },
-  { key: "drain", label: "等正在回答的对话结束" },
-  { key: "swap", label: "切换到新版本" },
-  { key: "health", label: "健康检查" },
-  { key: "done", label: "完成" },
-];
+export const FULL_UPDATE_STEPS: ReadonlyArray<{ key: string; label: string }> =
+  [
+    { key: "prepare", label: "准备" },
+    { key: "deps", label: "检查依赖" },
+    { key: "backup", label: "备份数据库" },
+    { key: "build", label: "完整构建" },
+    { key: "load", label: "导入镜像" },
+    { key: "drain", label: "等正在回答的对话结束" },
+    { key: "swap", label: "切换到新版本" },
+    { key: "health", label: "健康检查" },
+    { key: "done", label: "完成" },
+  ];
 
 /** 没有历史数据时的估计（FRA 6 核实测：完整构建无缓存约 6 分钟、有缓存约 4 分钟；快速更新约 1 分钟；小机器会慢）。 */
-export const DEFAULT_UPDATE_ESTIMATE_SEC: Record<SystemUpdateMode, number> = { code: 120, full: 480 };
+export const DEFAULT_UPDATE_ESTIMATE_SEC: Record<SystemUpdateMode, number> = {
+  code: 120,
+  full: 480,
+};
 
 /** 「约 N 分钟」。 */
 export function estimateText(seconds: number | undefined) {
@@ -243,9 +258,12 @@ function record(value: unknown): value is Record<string, unknown> {
 
 /** 不含控制字符、长度有限的字符串，否则 undefined。 */
 export function safeText(value: unknown, max = 300): string | undefined {
-  if (typeof value !== "string" || !value || value.length > max * 4) return undefined;
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: 正是要去掉控制字符。
-  const cleaned = value.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/gu, "").trim();
+  if (typeof value !== "string" || !value || value.length > max * 4)
+    return undefined;
+  const cleaned = value
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: 正是要去掉控制字符。
+    .replace(/[\u0000-\u0008\u000b-\u001f\u007f]/gu, "")
+    .trim();
   return cleaned ? cleaned.slice(0, max) : undefined;
 }
 
@@ -268,7 +286,13 @@ function action(value: unknown): SystemUpdateAction | undefined {
     : undefined;
 }
 
-const JOB_STATUSES: readonly string[] = ["queued", "running", "succeeded", "failed", "rolled_back"];
+const JOB_STATUSES: readonly string[] = [
+  "queued",
+  "running",
+  "succeeded",
+  "failed",
+  "rolled_back",
+];
 
 function commit(value: unknown): SystemUpdateCommit | undefined {
   if (!record(value)) return undefined;
@@ -278,7 +302,9 @@ function commit(value: unknown): SystemUpdateCommit | undefined {
   return {
     sha,
     subject,
-    ...(safeText(value.author, 80) ? { author: safeText(value.author, 80) } : {}),
+    ...(safeText(value.author, 80)
+      ? { author: safeText(value.author, 80) }
+      : {}),
     ...(safeDate(value.date) ? { date: safeDate(value.date) } : {}),
   };
 }
@@ -288,19 +314,28 @@ function mode(value: unknown): SystemUpdateMode | undefined {
 }
 
 function seconds(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isInteger(value) && value > 0 && value < 24 * 3600 ? value : undefined;
+  return typeof value === "number" &&
+    Number.isInteger(value) &&
+    value > 0 &&
+    value < 24 * 3600
+    ? value
+    : undefined;
 }
 
 function job(value: unknown): SystemUpdateJob | null {
   if (!record(value)) return null;
-  const id = typeof value.id === "string" && ID.test(value.id) ? value.id : undefined;
+  const id =
+    typeof value.id === "string" && ID.test(value.id) ? value.id : undefined;
   const kind = action(value.action);
   const status = JOB_STATUSES.includes(value.status as string)
     ? (value.status as SystemUpdateJobStatus)
     : undefined;
   if (!id || !kind || !status) return null;
   const log = Array.isArray(value.log)
-    ? value.log.slice(-80).map((line) => safeText(line, 400) ?? "").filter(Boolean)
+    ? value.log
+        .slice(-80)
+        .map((line) => safeText(line, 400) ?? "")
+        .filter(Boolean)
     : [];
   const out: SystemUpdateJob = { id, action: kind, status, log };
   const jobMode = mode(value.mode);
@@ -328,7 +363,8 @@ function job(value: unknown): SystemUpdateJob | null {
 
 function history(value: unknown): SystemUpdateHistoryEntry | undefined {
   if (!record(value)) return undefined;
-  const id = typeof value.id === "string" && ID.test(value.id) ? value.id : undefined;
+  const id =
+    typeof value.id === "string" && ID.test(value.id) ? value.id : undefined;
   const kind = action(value.action);
   const status =
     value.status === "rejected" || JOB_STATUSES.includes(value.status as string)
@@ -386,49 +422,75 @@ export function projectSystemUpdateState(
     base.updaterOnline = now - Date.parse(updatedAt) < 2 * 60_000;
   }
   const version =
-    typeof raw.updaterVersion === "string" && /^[0-9]{1,4}$/u.test(raw.updaterVersion)
+    typeof raw.updaterVersion === "string" &&
+    /^[0-9]{1,4}$/u.test(raw.updaterVersion)
       ? Number(raw.updaterVersion)
-      : typeof raw.updaterVersion === "number" && Number.isInteger(raw.updaterVersion)
+      : typeof raw.updaterVersion === "number" &&
+          Number.isInteger(raw.updaterVersion)
         ? raw.updaterVersion
         : undefined;
   if (version !== undefined) base.updaterVersion = version;
   // 写过状态却没有版本号的是最早的更新程序，同样算旧。
-  base.updaterOutdated = !!updatedAt && (version ?? 0) < SYSTEM_UPDATE_UPDATER_VERSION;
+  base.updaterOutdated =
+    !!updatedAt && (version ?? 0) < SYSTEM_UPDATE_UPDATER_VERSION;
   base.warnings = Array.isArray(raw.warnings)
-    ? SYSTEM_UPDATE_WARNINGS.filter((code) => (raw.warnings as unknown[]).includes(code))
+    ? SYSTEM_UPDATE_WARNINGS.filter((code) =>
+        (raw.warnings as unknown[]).includes(code),
+      )
     : [];
   if (record(raw.current)) {
     const image = safeImage(raw.current.image);
     if (image)
       base.current = {
         image,
-        ...(safeSha(raw.current.commit) ? { commit: safeSha(raw.current.commit) } : {}),
-        ...(safeDate(raw.current.deployedAt) ? { deployedAt: safeDate(raw.current.deployedAt) } : {}),
+        ...(safeSha(raw.current.commit)
+          ? { commit: safeSha(raw.current.commit) }
+          : {}),
+        ...(safeDate(raw.current.deployedAt)
+          ? { deployedAt: safeDate(raw.current.deployedAt) }
+          : {}),
       };
   }
   if (record(raw.previous)) {
     const image = safeImage(raw.previous.image);
     base.previous = image
-      ? { image, ...(safeSha(raw.previous.commit) ? { commit: safeSha(raw.previous.commit) } : {}) }
+      ? {
+          image,
+          ...(safeSha(raw.previous.commit)
+            ? { commit: safeSha(raw.previous.commit) }
+            : {}),
+        }
       : null;
   } else base.previous = null;
-  if (record(raw.source) && (raw.source.kind === "github" || raw.source.kind === "mirror")) {
+  if (
+    record(raw.source) &&
+    (raw.source.kind === "github" || raw.source.kind === "mirror")
+  ) {
     base.source = {
       kind: raw.source.kind,
       repo: safeText(raw.source.repo, 120) ?? "",
       branch: safeText(raw.source.branch, 60) ?? "main",
-      ...(safeDate(raw.source.fetchedAt) ? { fetchedAt: safeDate(raw.source.fetchedAt) } : {}),
-      ...(safeText(raw.source.error, 300) ? { error: safeText(raw.source.error, 300) } : {}),
+      ...(safeDate(raw.source.fetchedAt)
+        ? { fetchedAt: safeDate(raw.source.fetchedAt) }
+        : {}),
+      ...(safeText(raw.source.error, 300)
+        ? { error: safeText(raw.source.error, 300) }
+        : {}),
     };
   }
   const latest = commit(raw.latest);
   if (latest) base.latest = latest;
   base.behind =
-    typeof raw.behind === "number" && Number.isInteger(raw.behind) && raw.behind >= 0
+    typeof raw.behind === "number" &&
+    Number.isInteger(raw.behind) &&
+    raw.behind >= 0
       ? raw.behind
       : null;
   base.commits = Array.isArray(raw.commits)
-    ? raw.commits.slice(0, 50).map(commit).filter((c): c is SystemUpdateCommit => !!c)
+    ? raw.commits
+        .slice(0, 50)
+        .map(commit)
+        .filter((c): c is SystemUpdateCommit => !!c)
     : [];
   base.depsChanged = raw.depsChanged === true;
   const reason = safeText(raw.fullReason, 200);
@@ -456,7 +518,9 @@ const DIGEST = /^sha256:[0-9a-f]{64}$/u;
  * 宿主机 `magpie.json` → 页面用的形状。和 state.json 一样：只认白名单字段，不认识的丢掉。
  * 没有文件、或文件不是一个对象时返回 undefined（页面据此不显示这张卡）。
  */
-export function projectMagpieGatewayState(raw: unknown): MagpieGatewayUpdate | undefined {
+export function projectMagpieGatewayState(
+  raw: unknown,
+): MagpieGatewayUpdate | undefined {
   if (!record(raw)) return undefined;
   const out: MagpieGatewayUpdate = {
     installed: raw.installed === true,
@@ -476,12 +540,26 @@ export function projectMagpieGatewayState(raw: unknown): MagpieGatewayUpdate | u
   if (error) out.error = error;
   if (raw.installable === true) out.installable = true;
   if (raw.managed === true) out.managed = true;
-  if (raw.verification === "attested" || raw.verification === "digest" || raw.verification === "off")
+  if (
+    raw.verification === "attested" ||
+    raw.verification === "digest" ||
+    raw.verification === "off"
+  )
     out.verification = raw.verification;
-  if (raw.isolation === "applied" || raw.isolation === "failed" || raw.isolation === "no-iptables" || raw.isolation === "skipped")
+  if (
+    raw.isolation === "applied" ||
+    raw.isolation === "failed" ||
+    raw.isolation === "no-iptables" ||
+    raw.isolation === "skipped"
+  )
     out.isolation = raw.isolation;
   // 摘要不齐就不宣称有新版：说「不知道」比说错好。两边摘要相同就是同一份镜像，宿主机写错了也不能说有新版。
-  if (!out.currentDigest || !out.latestDigest || out.currentDigest === out.latestDigest) out.updateAvailable = false;
+  if (
+    !out.currentDigest ||
+    !out.latestDigest ||
+    out.currentDigest === out.latestDigest
+  )
+    out.updateAvailable = false;
   return out;
 }
 
@@ -499,7 +577,10 @@ function parseSemverParts(version: string | undefined | null): number[] | null {
 }
 
 /** 比较两个语义化版本号；任一方无合法数字段时返回 0。 */
-export function compareSemver(a: string | undefined | null, b: string | undefined | null): number {
+export function compareSemver(
+  a: string | undefined | null,
+  b: string | undefined | null,
+): number {
   const pa = parseSemverParts(a);
   const pb = parseSemverParts(b);
   if (!pa || !pb) return 0;
@@ -514,8 +595,17 @@ export function compareSemver(a: string | undefined | null, b: string | undefine
 }
 
 /** 网页的「有新版本」判断：桌面端内置前端（pc-<version>）仅在服务端版本严格更高时提示；其余比较构建号。开发环境（dev）从不提示。 */
-export function isNewerBuild(bundled: string | undefined, served: BuildVersion | null | undefined) {
-  if (!bundled || bundled === "dev" || !served?.buildId || served.buildId === "dev") return false;
+export function isNewerBuild(
+  bundled: string | undefined,
+  served: BuildVersion | null | undefined,
+) {
+  if (
+    !bundled ||
+    bundled === "dev" ||
+    !served?.buildId ||
+    served.buildId === "dev"
+  )
+    return false;
   if (bundled.startsWith("pc-")) {
     const localVer = bundled.slice(3).trim();
     if (!localVer || !served.version) return false;

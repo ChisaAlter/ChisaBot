@@ -17,16 +17,43 @@ import { useRef, useState } from "react";
 import { useExternalConnection } from "@/hooks";
 import type { PageView } from "../../../../../shared/pages";
 import { sendPromptToChat } from "@/lib/chat/quote-event";
-import { PageEmpty, PageRows, PageSection, PageShell, PageSkeleton } from "@/components/layout/page-shell";
+import {
+  PageEmpty,
+  PageRows,
+  PageSection,
+  PageShell,
+  PageSkeleton,
+} from "@/components/layout/page-shell";
 import { PageThumb } from "@/components/pages/page-card";
-import { SettingsDialog, StatusPill } from "@/components/settings/settings-primitives";
+import {
+  SettingsDialog,
+  StatusPill,
+} from "@/components/settings/settings-primitives";
 import { useAsyncAction } from "@/components/ui/async-action";
 import { Button } from "@/components/ui/button";
 import { confirmDialog } from "@/components/ui/confirm";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
+  Field,
+  FieldDescription,
+  FieldGroup,
+  FieldLabel,
+} from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "@/components/ui/item";
+import {
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemDescription,
+  ItemMedia,
+  ItemTitle,
+} from "@/components/ui/item";
 import { Separator } from "@/components/ui/separator";
 import { ErrorCard } from "@/components/ui/skyglass";
 import { toast } from "@/components/ui/toast";
@@ -74,7 +101,12 @@ export const PAGE_PRESETS = [
   },
 ] as const;
 
-const sizeText = (bytes: number) => (bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : bytes >= 1024 ? `${Math.round(bytes / 1024)} KB` : `${bytes} B`);
+const sizeText = (bytes: number) =>
+  bytes >= 1024 * 1024
+    ? `${(bytes / 1024 / 1024).toFixed(1)} MB`
+    : bytes >= 1024
+      ? `${Math.round(bytes / 1024)} KB`
+      : `${bytes} B`;
 
 /** 设置 → 页面（DESIGN.md §54）：机器人做的网页。打开、复制链接、版本历史、素材、下线、删除。 */
 function PagesPage() {
@@ -82,13 +114,17 @@ function PagesPage() {
   const list = useQuery(pagesQueryOptions());
   const queryClient = useQueryClient();
   const [hidden, setHidden] = useState<Set<string>>(new Set());
-  const [dialog, setDialog] = useState<{ kind: "rename" | "versions" | "assets"; page: PageView } | null>(null);
+  const [dialog, setDialog] = useState<{
+    kind: "rename" | "versions" | "assets";
+    page: PageView;
+  } | null>(null);
   const [renameForm, setRenameForm] = useState({ title: "", description: "" });
   useExternalConnection(true, () => {
     reportPageOrigin();
   });
   const pages = (list.data ?? []).filter((page) => !hidden.has(page.id));
-  const refresh = () => queryClient.invalidateQueries({ queryKey: pageKeys.all });
+  const refresh = () =>
+    queryClient.invalidateQueries({ queryKey: pageKeys.all });
 
   function openRename(page: PageView) {
     setRenameForm({ title: page.title, description: page.description ?? "" });
@@ -107,7 +143,11 @@ function PagesPage() {
     try {
       await patchPage(page.id, { published: !page.published });
       await refresh();
-      toast.success(page.published ? `已下线「${page.title}」` : `已重新发布「${page.title}」`);
+      toast.success(
+        page.published
+          ? `已下线「${page.title}」`
+          : `已重新发布「${page.title}」`,
+      );
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "操作失败");
     }
@@ -134,7 +174,9 @@ function PagesPage() {
               return next;
             }),
           )
-          .catch((error) => toast.error(error instanceof Error ? error.message : "撤销失败"));
+          .catch((error) =>
+            toast.error(error instanceof Error ? error.message : "撤销失败"),
+          );
       });
       await refresh();
     } catch (error) {
@@ -164,8 +206,14 @@ function PagesPage() {
         onOpenChange={(open) => !open && setDialog(null)}
         page={dialog?.kind === "rename" ? dialog.page : null}
       />
-      <VersionsDialog onOpenChange={(open) => !open && setDialog(null)} page={dialog?.kind === "versions" ? dialog.page : null} />
-      <AssetsDialog onOpenChange={(open) => !open && setDialog(null)} page={dialog?.kind === "assets" ? dialog.page : null} />
+      <VersionsDialog
+        onOpenChange={(open) => !open && setDialog(null)}
+        page={dialog?.kind === "versions" ? dialog.page : null}
+      />
+      <AssetsDialog
+        onOpenChange={(open) => !open && setDialog(null)}
+        page={dialog?.kind === "assets" ? dialog.page : null}
+      />
       <PageShell
         action={
           <Button
@@ -188,7 +236,12 @@ function PagesPage() {
         ) : list.isError ? (
           <ErrorCard
             action={
-              <Button className="mt-2" onClick={() => void list.refetch()} size="sm" variant="outline">
+              <Button
+                className="mt-2"
+                onClick={() => void list.refetch()}
+                size="sm"
+                variant="outline"
+              >
                 {"重试"}
               </Button>
             }
@@ -203,7 +256,11 @@ function PagesPage() {
                   {index > 0 ? <Separator /> : null}
                   <Item data-off={page.published ? undefined : ""} size="sm">
                     <ItemMedia>
-                      <PageThumb className="page-row-thumb" page={page} scale={0.1} />
+                      <PageThumb
+                        className="page-row-thumb"
+                        page={page}
+                        scale={0.1}
+                      />
                     </ItemMedia>
                     <ItemContent>
                       <ItemTitle className="flex flex-wrap items-center gap-2">
@@ -228,7 +285,9 @@ function PagesPage() {
                       </ItemTitle>
                       <ItemDescription className="line-clamp-2">
                         {`第 ${page.version} 版 · ${agoText(page.updatedAt) ?? ""}更新${page.assets ? ` · ${page.assets} 个素材` : ""}`}
-                        {page.published ? ` · ${pageUrl(page).replace(/^https?:\/\//, "")}` : ""}
+                        {page.published
+                          ? ` · ${pageUrl(page).replace(/^https?:\/\//, "")}`
+                          : ""}
                       </ItemDescription>
                     </ItemContent>
                     <ItemActions>
@@ -258,31 +317,68 @@ function PagesPage() {
                         >
                           <IconDots className="size-4" />
                         </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end" className="glass-pop w-[188px] p-1.5">
+                        <DropdownMenuContent
+                          align="end"
+                          className="glass-pop w-[188px] p-1.5"
+                        >
                           {page.published ? (
-                            <DropdownMenuItem className="glass-mi" onClick={() => window.open(pageUrl(page), "_blank", "noopener,noreferrer")}>
+                            <DropdownMenuItem
+                              className="glass-mi"
+                              onClick={() =>
+                                window.open(
+                                  pageUrl(page),
+                                  "_blank",
+                                  "noopener,noreferrer",
+                                )
+                              }
+                            >
                               <IconExternalLink className="size-[18px] shrink-0 opacity-80" />
                               <span className="min-w-0 flex-1">{"打开"}</span>
                             </DropdownMenuItem>
                           ) : null}
-                          <DropdownMenuItem className="glass-mi" onClick={() => openRename(page)}>
+                          <DropdownMenuItem
+                            className="glass-mi"
+                            onClick={() => openRename(page)}
+                          >
                             <IconPencil className="size-[18px] shrink-0 opacity-80" />
                             <span className="min-w-0 flex-1">{"改标题…"}</span>
                           </DropdownMenuItem>
-                          <DropdownMenuItem className="glass-mi" onClick={() => setDialog({ kind: "versions", page })}>
+                          <DropdownMenuItem
+                            className="glass-mi"
+                            onClick={() =>
+                              setDialog({ kind: "versions", page })
+                            }
+                          >
                             <IconHistory className="size-[18px] shrink-0 opacity-80" />
-                            <span className="min-w-0 flex-1">{"版本历史…"}</span>
+                            <span className="min-w-0 flex-1">
+                              {"版本历史…"}
+                            </span>
                           </DropdownMenuItem>
-                          <DropdownMenuItem className="glass-mi" onClick={() => setDialog({ kind: "assets", page })}>
+                          <DropdownMenuItem
+                            className="glass-mi"
+                            onClick={() => setDialog({ kind: "assets", page })}
+                          >
                             <IconPhoto className="size-[18px] shrink-0 opacity-80" />
                             <span className="min-w-0 flex-1">{"素材…"}</span>
                           </DropdownMenuItem>
-                          <DropdownMenuItem className="glass-mi" onClick={() => void togglePublished(page)}>
-                            {page.published ? <IconEyeOff className="size-[18px] shrink-0 opacity-80" /> : <IconEye className="size-[18px] shrink-0 opacity-80" />}
-                            <span className="min-w-0 flex-1">{page.published ? "下线…" : "重新发布"}</span>
+                          <DropdownMenuItem
+                            className="glass-mi"
+                            onClick={() => void togglePublished(page)}
+                          >
+                            {page.published ? (
+                              <IconEyeOff className="size-[18px] shrink-0 opacity-80" />
+                            ) : (
+                              <IconEye className="size-[18px] shrink-0 opacity-80" />
+                            )}
+                            <span className="min-w-0 flex-1">
+                              {page.published ? "下线…" : "重新发布"}
+                            </span>
                           </DropdownMenuItem>
                           <DropdownMenuSeparator className="glass-sep" />
-                          <DropdownMenuItem className="glass-mi is-danger" onClick={() => void remove(page)}>
+                          <DropdownMenuItem
+                            className="glass-mi is-danger"
+                            onClick={() => void remove(page)}
+                          >
                             <IconTrash className="size-[18px] shrink-0 opacity-80" />
                             <span className="min-w-0 flex-1">{"删除…"}</span>
                           </DropdownMenuItem>
@@ -340,13 +436,19 @@ function RenameDialog({
   const save = useAsyncAction(
     async () => {
       if (!page) return;
-      await patchPage(page.id, { title: form.title.trim(), description: form.description.trim() || null });
+      await patchPage(page.id, {
+        title: form.title.trim(),
+        description: form.description.trim() || null,
+      });
       await queryClient.invalidateQueries({ queryKey: pageKeys.all });
       onOpenChange(false);
     },
     { errorToast: (error) => error.message },
   );
-  const dirty = page !== null && (form.title !== page.title || form.description !== (page.description ?? ""));
+  const dirty =
+    page !== null &&
+    (form.title !== page.title ||
+      form.description !== (page.description ?? ""));
   return (
     <SettingsDialog
       className="max-w-lg"
@@ -354,10 +456,19 @@ function RenameDialog({
       dirty={dirty}
       footer={
         <>
-          <Button onClick={() => onOpenChange(false)} type="button" variant="ghost">
+          <Button
+            onClick={() => onOpenChange(false)}
+            type="button"
+            variant="ghost"
+          >
             {"取消"}
           </Button>
-          <Button disabled={!form.title.trim()} feedback="save" state={save.state} type="submit">
+          <Button
+            disabled={!form.title.trim()}
+            feedback="save"
+            state={save.state}
+            type="submit"
+          >
             {"保存"}
           </Button>
         </>
@@ -376,11 +487,25 @@ function RenameDialog({
       <FieldGroup>
         <Field>
           <FieldLabel htmlFor="page-title">{"标题"}</FieldLabel>
-          <Input id="page-title" maxLength={80} onChange={(event) => onFormChange({ ...form, title: event.target.value })} value={form.title} />
+          <Input
+            id="page-title"
+            maxLength={80}
+            onChange={(event) =>
+              onFormChange({ ...form, title: event.target.value })
+            }
+            value={form.title}
+          />
         </Field>
         <Field>
           <FieldLabel htmlFor="page-desc">{"简介"}</FieldLabel>
-          <Input id="page-desc" maxLength={200} onChange={(event) => onFormChange({ ...form, description: event.target.value })} value={form.description} />
+          <Input
+            id="page-desc"
+            maxLength={200}
+            onChange={(event) =>
+              onFormChange({ ...form, description: event.target.value })
+            }
+            value={form.description}
+          />
           <FieldDescription>{"可选，分享预览里的一句话。"}</FieldDescription>
         </Field>
       </FieldGroup>
@@ -388,17 +513,29 @@ function RenameDialog({
   );
 }
 
-function VersionsDialog({ page, onOpenChange }: { page: PageView | null; onOpenChange: (open: boolean) => void }) {
+function VersionsDialog({
+  page,
+  onOpenChange,
+}: {
+  page: PageView | null;
+  onOpenChange: (open: boolean) => void;
+}) {
   const queryClient = useQueryClient();
   const retainedPage = useRetainedValue(page);
-  const versions = useQuery({ ...pageVersionsQueryOptions(retainedPage?.id ?? ""), enabled: Boolean(page) });
+  const versions = useQuery({
+    ...pageVersionsQueryOptions(retainedPage?.id ?? ""),
+    enabled: Boolean(page),
+  });
   const [restoring, setRestoring] = useState<number | null>(null);
   async function restore(version: number) {
     if (!page) return;
     setRestoring(version);
     try {
       await restorePageVersion(page.id, version);
-      await Promise.all([queryClient.invalidateQueries({ queryKey: pageKeys.all }), versions.refetch()]);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: pageKeys.all }),
+        versions.refetch(),
+      ]);
       toast.success(`已恢复到第 ${version} 版（存成了新的一版）`);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "恢复失败");
@@ -409,9 +546,15 @@ function VersionsDialog({ page, onOpenChange }: { page: PageView | null; onOpenC
   return (
     <SettingsDialog
       className="max-w-lg"
-      description={"每次改动一版，保留最近 50 版。恢复旧版不会删掉后来的版本，而是把旧版复制成最新的一版。"}
+      description={
+        "每次改动一版，保留最近 50 版。恢复旧版不会删掉后来的版本，而是把旧版复制成最新的一版。"
+      }
       footer={
-        <Button onClick={() => onOpenChange(false)} type="button" variant="ghost">
+        <Button
+          onClick={() => onOpenChange(false)}
+          type="button"
+          variant="ghost"
+        >
           {"关闭"}
         </Button>
       }
@@ -424,7 +567,12 @@ function VersionsDialog({ page, onOpenChange }: { page: PageView | null; onOpenC
       ) : versions.isError ? (
         <ErrorCard
           action={
-            <Button className="mt-2" onClick={() => void versions.refetch()} size="sm" variant="outline">
+            <Button
+              className="mt-2"
+              onClick={() => void versions.refetch()}
+              size="sm"
+              variant="outline"
+            >
               {"重试"}
             </Button>
           }
@@ -441,7 +589,9 @@ function VersionsDialog({ page, onOpenChange }: { page: PageView | null; onOpenC
                   <ItemTitle className="flex flex-wrap items-center gap-2">
                     <span className="font-mono text-xs text-muted-foreground">{`第 ${v.version} 版`}</span>
                     <span className="truncate">{v.note || v.title}</span>
-                    {v.current ? <StatusPill tone="ok">{"当前"}</StatusPill> : null}
+                    {v.current ? (
+                      <StatusPill tone="ok">{"当前"}</StatusPill>
+                    ) : null}
                   </ItemTitle>
                   <ItemDescription>{`${agoText(v.createdAt) ?? ""} · ${sizeText(v.bytes)}`}</ItemDescription>
                 </ItemContent>
@@ -470,28 +620,49 @@ function VersionsDialog({ page, onOpenChange }: { page: PageView | null; onOpenC
   );
 }
 
-function AssetsDialog({ page, onOpenChange }: { page: PageView | null; onOpenChange: (open: boolean) => void }) {
+function AssetsDialog({
+  page,
+  onOpenChange,
+}: {
+  page: PageView | null;
+  onOpenChange: (open: boolean) => void;
+}) {
   const queryClient = useQueryClient();
   const retainedPage = useRetainedValue(page);
-  const assets = useQuery({ ...pageAssetsQueryOptions(retainedPage?.id ?? ""), enabled: Boolean(page) });
+  const assets = useQuery({
+    ...pageAssetsQueryOptions(retainedPage?.id ?? ""),
+    enabled: Boolean(page),
+  });
   const input = useRef<HTMLInputElement>(null);
   const upload = useAsyncAction(
     async (files: File[]) => {
       if (!page) return;
       const names: string[] = [];
-      for (const file of files) names.push(await uploadPageAsset(page.id, file));
-      await Promise.all([assets.refetch(), queryClient.invalidateQueries({ queryKey: pageKeys.all })]);
+      for (const file of files)
+        names.push(await uploadPageAsset(page.id, file));
+      await Promise.all([
+        assets.refetch(),
+        queryClient.invalidateQueries({ queryKey: pageKeys.all }),
+      ]);
       toast.success(`已上传：${names.map((n) => `assets/${n}`).join("、")}`);
     },
     { errorToast: (error) => error.message },
   );
   async function remove(name: string) {
     if (!page) return;
-    const ok = await confirmDialog({ title: `删除素材「${name}」？`, description: "页面里引用它的地方会显示不出来。", confirmLabel: "删除", destructive: true });
+    const ok = await confirmDialog({
+      title: `删除素材「${name}」？`,
+      description: "页面里引用它的地方会显示不出来。",
+      confirmLabel: "删除",
+      destructive: true,
+    });
     if (!ok) return;
     try {
       await deletePageAsset(page.id, name);
-      await Promise.all([assets.refetch(), queryClient.invalidateQueries({ queryKey: pageKeys.all })]);
+      await Promise.all([
+        assets.refetch(),
+        queryClient.invalidateQueries({ queryKey: pageKeys.all }),
+      ]);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "删除失败");
     }
@@ -499,7 +670,9 @@ function AssetsDialog({ page, onOpenChange }: { page: PageView | null; onOpenCha
   return (
     <SettingsDialog
       className="max-w-lg"
-      description={"页面里用 assets/名字 引用的图片等文件（每个 ≤ 8MB）。上传后告诉机器人用在哪里。"}
+      description={
+        "页面里用 assets/名字 引用的图片等文件（每个 ≤ 8MB）。上传后告诉机器人用在哪里。"
+      }
       footer={
         <>
           <input
@@ -514,10 +687,23 @@ function AssetsDialog({ page, onOpenChange }: { page: PageView | null; onOpenCha
             ref={input}
             type="file"
           />
-          <Button onClick={() => onOpenChange(false)} type="button" variant="ghost">
+          <Button
+            onClick={() => onOpenChange(false)}
+            type="button"
+            variant="ghost"
+          >
             {"关闭"}
           </Button>
-          <Button feedback={{ pending: "上传中…", success: "已上传", error: "上传失败" }} onClick={() => input.current?.click()} state={upload.state} type="button">
+          <Button
+            feedback={{
+              pending: "上传中…",
+              success: "已上传",
+              error: "上传失败",
+            }}
+            onClick={() => input.current?.click()}
+            state={upload.state}
+            type="button"
+          >
             <IconUpload />
             {"上传素材"}
           </Button>
@@ -532,7 +718,12 @@ function AssetsDialog({ page, onOpenChange }: { page: PageView | null; onOpenCha
       ) : assets.isError ? (
         <ErrorCard
           action={
-            <Button className="mt-2" onClick={() => void assets.refetch()} size="sm" variant="outline">
+            <Button
+              className="mt-2"
+              onClick={() => void assets.refetch()}
+              size="sm"
+              variant="outline"
+            >
               {"重试"}
             </Button>
           }

@@ -35,7 +35,10 @@ import {
 import { type AppVariables, requireAdmin } from "../auth/guards";
 import { upgradeWebSocket } from "../channels/socket";
 import { type GrantedTool, REFUSAL_MARKER } from "../plugins/tools";
-import { liveConnections, liveDisconnectWsClose } from "../security/http-hardening";
+import {
+  liveConnections,
+  liveDisconnectWsClose,
+} from "../security/http-hardening";
 import type { BrowserCompanionService } from "./browser-companion";
 import { type DeviceHub, DeviceRefusedError, describeChange } from "./hub";
 import { installScript, readNodeBundle } from "./node-install";
@@ -671,7 +674,10 @@ export function createDeviceRoutes(options: {
             {
               kind: "ws",
               close: (reason, disconnectKind) => {
-                const closeFrame = liveDisconnectWsClose(reason, disconnectKind);
+                const closeFrame = liveDisconnectWsClose(
+                  reason,
+                  disconnectKind,
+                );
                 ws.close(closeFrame.code, closeFrame.reason);
               },
             },

@@ -16,14 +16,23 @@ function BotProfileRoute() {
   const agent = useQuery(agentQueryOptions(agentId));
   if (agent.data) return <BotProfilePage agent={agent.data} />;
   return (
-    <PageShell backButton={{ label: "机器人", linkProps: { to: "/bots" } }} title={"机器人"}>
+    <PageShell
+      backButton={{ label: "机器人", linkProps: { to: "/bots" } }}
+      title={"机器人"}
+    >
       {agent.isPending ? (
         <PageSkeleton />
       ) : (
         // 找不到 / 读不到都给一张错误卡和出路（DESIGN.md §71.3），不是一行红字。
         <ErrorCard
           action={
-            <Button className="mt-2" nativeButton={false} render={<Link to="/bots" />} size="sm" variant="outline">
+            <Button
+              className="mt-2"
+              nativeButton={false}
+              render={<Link to="/bots" />}
+              size="sm"
+              variant="outline"
+            >
               {"看我的机器人"}
             </Button>
           }

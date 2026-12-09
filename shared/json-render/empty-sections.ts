@@ -24,7 +24,14 @@ type Element = {
   repeat?: { statePath?: unknown } | null;
 };
 
-const CONTAINERS = new Set(["Stack", "Grid", "Card", "Carousel", "Accordion", "Tabs"]);
+const CONTAINERS = new Set([
+  "Stack",
+  "Grid",
+  "Card",
+  "Carousel",
+  "Accordion",
+  "Tabs",
+]);
 
 /** 数据在某个数组属性里的组件：数组为空就是空区块（2026-10-13 富组件）。 */
 const ARRAY_PROP: Record<string, string> = {
@@ -37,10 +44,16 @@ const ARRAY_PROP: Record<string, string> = {
 };
 
 /** Chart 有两种写法：data（单条）或 series（多条，每条有 data）。 */
-function chartEmpty(props: Record<string, unknown> | undefined, state: unknown): boolean {
+function chartEmpty(
+  props: Record<string, unknown> | undefined,
+  state: unknown,
+): boolean {
   const series = props?.series;
   if (Array.isArray(series) && series.length > 0) {
-    return series.every((one) => emptyArray((one as { data?: unknown } | null)?.data, state) === true);
+    return series.every(
+      (one) =>
+        emptyArray((one as { data?: unknown } | null)?.data, state) === true,
+    );
   }
   return emptyArray(props?.data, state) === true;
 }
@@ -50,7 +63,10 @@ function lookup(state: unknown, path: string): unknown {
     .split("/")
     .filter(Boolean)
     .reduce<unknown>(
-      (value, key) => (value && typeof value === "object" ? (value as Record<string, unknown>)[key] : undefined),
+      (value, key) =>
+        value && typeof value === "object"
+          ? (value as Record<string, unknown>)[key]
+          : undefined,
       state ?? {},
     );
 }
@@ -79,7 +95,9 @@ export type EmptySectionReport = {
   rootEmpty: boolean;
 };
 
-export function findEmptySections(spec: Spec | null | undefined): EmptySectionReport {
+export function findEmptySections(
+  spec: Spec | null | undefined,
+): EmptySectionReport {
   const removed = new Set<string>();
   const labels: string[] = [];
   const elements = (spec?.elements ?? {}) as Record<string, Element>;
@@ -102,10 +120,20 @@ export function findEmptySections(spec: Spec | null | undefined): EmptySectionRe
       empty = false; // $item 等动态路径：不知道
     }
     const arrayProp = element.type ? ARRAY_PROP[element.type] : undefined;
-    if (!empty && arrayProp) empty = emptyArray(element.props?.[arrayProp], state) === true;
-    if (!empty && element.type === "Chart") empty = chartEmpty(element.props, state);
-    if (!empty && !element.repeat && element.type && CONTAINERS.has(element.type)) {
-      const children = (element.children ?? []).filter((child): child is string => typeof child === "string" && child in elements);
+    if (!empty && arrayProp)
+      empty = emptyArray(element.props?.[arrayProp], state) === true;
+    if (!empty && element.type === "Chart")
+      empty = chartEmpty(element.props, state);
+    if (
+      !empty &&
+      !element.repeat &&
+      element.type &&
+      CONTAINERS.has(element.type)
+    ) {
+      const children = (element.children ?? []).filter(
+        (child): child is string =>
+          typeof child === "string" && child in elements,
+      );
       empty = children.length > 0 && children.every((child) => isEmpty(child));
     }
     visiting.delete(key);
@@ -115,11 +143,16 @@ export function findEmptySections(spec: Spec | null | undefined): EmptySectionRe
 
   const headingText = (key: string | undefined) => {
     const element = key ? elements[key] : undefined;
-    return element?.type === "Heading" && typeof element.props?.text === "string" ? element.props.text : undefined;
+    return element?.type === "Heading" &&
+      typeof element.props?.text === "string"
+      ? element.props.text
+      : undefined;
   };
 
   for (const [key, element] of Object.entries(elements)) {
-    const children = (element?.children ?? []).filter((child): child is string => typeof child === "string");
+    const children = (element?.children ?? []).filter(
+      (child): child is string => typeof child === "string",
+    );
     children.forEach((child, index) => {
       if (!isEmpty(child)) return;
       // 一个空的容器里套着空列表：只报最外层，免得同一个区块报三遍。
@@ -129,7 +162,9 @@ export function findEmptySections(spec: Spec | null | undefined): EmptySectionRe
         const child_ = elements[child];
         labels.push(
           heading ??
-            (typeof child_?.props?.title === "string" ? child_.props.title : undefined) ??
+            (typeof child_?.props?.title === "string"
+              ? child_.props.title
+              : undefined) ??
             `${child_?.type ?? "元素"} ${child}`,
         );
       }
@@ -140,9 +175,16 @@ export function findEmptySections(spec: Spec | null | undefined): EmptySectionRe
         if (!candidate) continue;
         if (elements[candidate]?.type === "Heading") {
           const tail = children.slice(back + 1);
-          const nextHeading = tail.findIndex((k) => elements[k]?.type === "Heading");
-          const section = nextHeading === -1 ? tail : tail.slice(0, nextHeading);
-          if (section.length > 0 && section.every((k) => isEmpty(k) || removed.has(k))) removed.add(candidate);
+          const nextHeading = tail.findIndex(
+            (k) => elements[k]?.type === "Heading",
+          );
+          const section =
+            nextHeading === -1 ? tail : tail.slice(0, nextHeading);
+          if (
+            section.length > 0 &&
+            section.every((k) => isEmpty(k) || removed.has(k))
+          )
+            removed.add(candidate);
           break;
         }
         if (!isEmpty(candidate)) break;
@@ -160,10 +202,17 @@ export function pruneEmptySections<T extends Spec | null>(spec: T): T {
   const { removed, rootEmpty } = findEmptySections(spec);
   if (!removed.size || rootEmpty) return spec;
   const elements: Record<string, unknown> = {};
-  for (const [key, raw] of Object.entries(spec.elements as Record<string, Element>)) {
+  for (const [key, raw] of Object.entries(
+    spec.elements as Record<string, Element>,
+  )) {
     if (removed.has(key)) continue;
     elements[key] = Array.isArray(raw.children)
-      ? { ...raw, children: raw.children.filter((child) => !(typeof child === "string" && removed.has(child))) }
+      ? {
+          ...raw,
+          children: raw.children.filter(
+            (child) => !(typeof child === "string" && removed.has(child)),
+          ),
+        }
       : raw;
   }
   return { ...spec, elements } as T;

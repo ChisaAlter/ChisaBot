@@ -56,9 +56,7 @@ export function setShowThinking(enabled: boolean): void {
 /** 跨标签页同步：仅在外部标签页变更 storage 时触发，避免循环写回。 */
 export function syncShowThinkingFromStorage(key: string | null): void {
   if (key !== null && key !== SHOW_THINKING_STORAGE_KEY) return;
-  const next = parseStoredFlag(
-    readStoredPreference(SHOW_THINKING_STORAGE_KEY),
-  );
+  const next = parseStoredFlag(readStoredPreference(SHOW_THINKING_STORAGE_KEY));
   if (showThinkingState === next) return;
   showThinkingState = next;
   for (const listener of listeners) listener();

@@ -15,7 +15,9 @@ const files = readdirSync(TESTS_DIR)
   .map((name) => path.join("server", "tests", name));
 
 if (files.length === 0) {
-  console.error("No formal state-machine test files found under server/tests/formal-*.test.ts");
+  console.error(
+    "No formal state-machine test files found under server/tests/formal-*.test.ts",
+  );
   process.exit(1);
 }
 

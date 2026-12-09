@@ -98,7 +98,7 @@ function nativeOptions(
       child && typeof child === "object" && Object.keys(child).length === 1
         ? Object.keys(child)[0]
         : undefined;
-    const key = typeof child === "string" ? child : objectKey ?? null;
+    const key = typeof child === "string" ? child : (objectKey ?? null);
     const descriptor = key ? parseDescriptor(key) : null;
     if (descriptor?.role !== "option") return null;
     const label = cutAtCodeUnits(descriptor.name, 100);

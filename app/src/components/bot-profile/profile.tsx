@@ -153,7 +153,9 @@ function ResetDialog({
                 </Button>
               }
               description={"刷新一下再试。"}
-              detail={plan.error instanceof Error ? plan.error.message : undefined}
+              detail={
+                plan.error instanceof Error ? plan.error.message : undefined
+              }
               title={"无法计算重置会删除的内容。"}
             />
           ) : (

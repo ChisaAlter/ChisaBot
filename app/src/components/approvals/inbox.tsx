@@ -239,7 +239,11 @@ function HandOffCard({
           {handOff ? null : (
             <Button
               disabled={busy && always.state !== "pending"}
-              feedback={{ pending: "处理中…", success: "已允许", error: "失败" }}
+              feedback={{
+                pending: "处理中…",
+                success: "已允许",
+                error: "失败",
+              }}
               onClick={() => {
                 if (!decidingRef.current) void always.run();
               }}

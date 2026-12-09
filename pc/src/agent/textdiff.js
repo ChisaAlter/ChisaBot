@@ -57,7 +57,10 @@ function myers(a, b, maxD) {
     // 只存这一轮会读到的 k ∈ [-d-1, d+1]
     trace.push(v.slice(off - d - 1, off + d + 2));
     for (let k = -d; k <= d; k += 2) {
-      let x = k === -d || (k !== d && v[off + k - 1] < v[off + k + 1]) ? v[off + k + 1] : v[off + k - 1] + 1;
+      let x =
+        k === -d || (k !== d && v[off + k - 1] < v[off + k + 1])
+          ? v[off + k + 1]
+          : v[off + k - 1] + 1;
       let y = x - k;
       while (x < n && y < m && a[x] === b[y]) {
         x++;
@@ -80,7 +83,8 @@ function backtrack(a, b, trace, D) {
     const k = x - y;
     let prevK;
     if (d === 0) prevK = k;
-    else prevK = k === -d || (k !== d && get(k - 1) < get(k + 1)) ? k + 1 : k - 1;
+    else
+      prevK = k === -d || (k !== d && get(k - 1) < get(k + 1)) ? k + 1 : k - 1;
     const prevX = d === 0 ? 0 : get(prevK);
     const prevY = prevX - prevK;
     while (x > prevX && y > prevY) {
@@ -114,12 +118,15 @@ function markedLines(text) {
 function fromMarked(lines, eol) {
   if (!lines.length) return "";
   const last = lines[lines.length - 1];
-  if (last.endsWith(NOEOL)) return [...lines.slice(0, -1), last.slice(0, -NOEOL.length)].join(eol);
+  if (last.endsWith(NOEOL))
+    return [...lines.slice(0, -1), last.slice(0, -NOEOL.length)].join(eol);
   return lines.join(eol) + eol;
 }
 
 function emit(tag, s) {
-  return s.endsWith(NOEOL) ? [`${tag}${s.slice(0, -NOEOL.length)}`, "\\ No newline at end of file"] : [`${tag}${s}`];
+  return s.endsWith(NOEOL)
+    ? [`${tag}${s.slice(0, -NOEOL.length)}`, "\\ No newline at end of file"]
+    : [`${tag}${s}`];
 }
 
 /** 两段文本的 unified diff；没有变化返回 ""。 */
@@ -134,12 +141,16 @@ function unifiedDiff(oldText, newText, options = {}) {
     if (op.t !== " ") changes.push(i);
   });
   if (!changes.length) return "";
-  const out = [`--- ${options.oldLabel ?? `a/${label}`}`, `+++ ${options.newLabel ?? `b/${label}`}`];
+  const out = [
+    `--- ${options.oldLabel ?? `a/${label}`}`,
+    `+++ ${options.newLabel ?? `b/${label}`}`,
+  ];
   let gi = 0;
   while (gi < changes.length) {
     const first = changes[gi];
     let last = first;
-    while (gi + 1 < changes.length && changes[gi + 1] - last <= context * 2 + 1) last = changes[++gi];
+    while (gi + 1 < changes.length && changes[gi + 1] - last <= context * 2 + 1)
+      last = changes[++gi];
     gi++;
     const from = Math.max(0, first - context);
     const to = Math.min(ops.length - 1, last + context);
@@ -158,7 +169,10 @@ function unifiedDiff(oldText, newText, options = {}) {
       if (op.t !== "+") oldCount++;
       if (op.t !== "-") newCount++;
     }
-    out.push(`@@ -${oldCount ? oldLine : oldLine - 1},${oldCount} +${newCount ? newLine : newLine - 1},${newCount} @@`, ...body);
+    out.push(
+      `@@ -${oldCount ? oldLine : oldLine - 1},${oldCount} +${newCount ? newLine : newLine - 1},${newCount} @@`,
+      ...body,
+    );
   }
   return `${out.join("\n")}\n`;
 }
@@ -176,7 +190,10 @@ function diffStat(diff) {
 }
 
 function stripPrefix(p) {
-  const clean = String(p).trim().split("\t")[0].replace(/^"(.*)"$/, "$1");
+  const clean = String(p)
+    .trim()
+    .split("\t")[0]
+    .replace(/^"(.*)"$/, "$1");
   if (clean === "/dev/null") return null;
   return clean.replace(/^[ab]\//, "");
 }
@@ -191,27 +208,45 @@ function parsePatch(text) {
   let i = 0;
   while (i < src.length) {
     const line = src[i];
-    if (line.startsWith("--- ") && i + 1 < src.length && src[i + 1].startsWith("+++ ")) {
-      file = { oldPath: stripPrefix(line.slice(4)), newPath: stripPrefix(src[i + 1].slice(4)), hunks: [] };
+    if (
+      line.startsWith("--- ") &&
+      i + 1 < src.length &&
+      src[i + 1].startsWith("+++ ")
+    ) {
+      file = {
+        oldPath: stripPrefix(line.slice(4)),
+        newPath: stripPrefix(src[i + 1].slice(4)),
+        hunks: [],
+      };
       files.push(file);
       i += 2;
       continue;
     }
     const m = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
     if (m) {
-      if (!file) throw new PatchError("补丁格式不对：@@ 之前缺少 --- / +++ 文件头。");
+      if (!file)
+        throw new PatchError("补丁格式不对：@@ 之前缺少 --- / +++ 文件头。");
       const oldCount = m[2] === undefined ? 1 : Number(m[2]);
       const newCount = m[4] === undefined ? 1 : Number(m[4]);
-      const hunk = { oldStart: Number(m[1]), newStart: Number(m[3]), oldLines: [], newLines: [] };
+      const hunk = {
+        oldStart: Number(m[1]),
+        newStart: Number(m[3]),
+        oldLines: [],
+        newLines: [],
+      };
       i++;
       let o = 0;
       let n = 0;
       let lastSide = null;
-      while (i < src.length && (o < oldCount || n < newCount || src[i].startsWith("\\"))) {
+      while (
+        i < src.length &&
+        (o < oldCount || n < newCount || src[i].startsWith("\\"))
+      ) {
         const l = src[i];
         if (l.startsWith("\\")) {
           const mark = (arr) => {
-            if (arr.length && !arr[arr.length - 1].endsWith(NOEOL)) arr[arr.length - 1] += NOEOL;
+            if (arr.length && !arr[arr.length - 1].endsWith(NOEOL))
+              arr[arr.length - 1] += NOEOL;
           };
           if (lastSide === "-" || lastSide === " ") mark(hunk.oldLines);
           if (lastSide === "+" || lastSide === " ") mark(hunk.newLines);
@@ -238,13 +273,18 @@ function parsePatch(text) {
         i++;
       }
       if (o !== oldCount || n !== newCount)
-        throw new PatchError(`补丁第 ${file.hunks.length + 1} 段（@@ -${m[1]} +${m[3]}）行数和 @@ 头不一致：头里写 -${oldCount}/+${newCount}，实际 -${o}/+${n}。`);
+        throw new PatchError(
+          `补丁第 ${file.hunks.length + 1} 段（@@ -${m[1]} +${m[3]}）行数和 @@ 头不一致：头里写 -${oldCount}/+${newCount}，实际 -${o}/+${n}。`,
+        );
       file.hunks.push(hunk);
       continue;
     }
     i++;
   }
-  if (!files.length) throw new PatchError("没有找到任何文件改动（需要 unified diff：--- a/路径、+++ b/路径、@@ -行,数 +行,数 @@）。");
+  if (!files.length)
+    throw new PatchError(
+      "没有找到任何文件改动（需要 unified diff：--- a/路径、+++ b/路径、@@ -行,数 +行,数 @@）。",
+    );
   return files;
 }
 
@@ -254,7 +294,8 @@ function findBlock(lines, block, around, loose) {
   const target = block.map(norm);
   const fits = (pos) => {
     if (pos < 0 || pos + target.length > lines.length) return false;
-    for (let j = 0; j < target.length; j++) if (norm(lines[pos + j]) !== target[j]) return false;
+    for (let j = 0; j < target.length; j++)
+      if (norm(lines[pos + j]) !== target[j]) return false;
     return true;
   };
   const limit = Math.max(lines.length, 1);
@@ -274,15 +315,31 @@ function applyHunks(content, hunks, label = "文件") {
     let pos = findBlock(lines, hunk.oldLines, around, false);
     if (pos < 0) pos = findBlock(lines, hunk.oldLines, around, true);
     if (pos < 0) {
-      const preview = hunk.oldLines.slice(0, 4).map((l) => `  ${l.replace(NOEOL, "")}`).join("\n");
-      throw new PatchError(`${label} 第 ${index + 1} 段改动对不上（期望在第 ${hunk.oldStart} 行附近找到：\n${preview}${hunk.oldLines.length > 4 ? "\n  …" : ""}）。请先重新读取文件再生成补丁。`);
+      const preview = hunk.oldLines
+        .slice(0, 4)
+        .map((l) => `  ${l.replace(NOEOL, "")}`)
+        .join("\n");
+      throw new PatchError(
+        `${label} 第 ${index + 1} 段改动对不上（期望在第 ${hunk.oldStart} 行附近找到：\n${preview}${hunk.oldLines.length > 4 ? "\n  …" : ""}）。请先重新读取文件再生成补丁。`,
+      );
     }
     lines.splice(pos, hunk.oldLines.length, ...hunk.newLines);
-    shift = pos - (hunk.oldStart - 1) + hunk.newLines.length - hunk.oldLines.length;
+    shift =
+      pos - (hunk.oldStart - 1) + hunk.newLines.length - hunk.oldLines.length;
   });
   // 中间行不应带 NOEOL（补丁在末尾后又追加了行）
-  for (let i = 0; i < lines.length - 1; i++) if (lines[i].endsWith(NOEOL)) lines[i] = lines[i].slice(0, -NOEOL.length);
+  for (let i = 0; i < lines.length - 1; i++)
+    if (lines[i].endsWith(NOEOL)) lines[i] = lines[i].slice(0, -NOEOL.length);
   return fromMarked(lines, eol);
 }
 
-module.exports = { unifiedDiff, diffLines, diffStat, parsePatch, applyHunks, splitText, joinText, PatchError };
+module.exports = {
+  unifiedDiff,
+  diffLines,
+  diffStat,
+  parsePatch,
+  applyHunks,
+  splitText,
+  joinText,
+  PatchError,
+};

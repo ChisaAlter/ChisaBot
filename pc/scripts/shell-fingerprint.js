@@ -47,13 +47,7 @@ function sha256(data) {
 }
 
 /** 仅列入真正影响 Windows 安装外壳的配置键（剥离 extraResources / files / publish / mac 等非外壳项）。 */
-const SHELL_BUILD_KEYS = [
-  "appId",
-  "asar",
-  "win",
-  "nsis",
-  "electronLanguages",
-];
+const SHELL_BUILD_KEYS = ["appId", "asar", "win", "nsis", "electronLanguages"];
 
 /** 外壳输入：文件（相对 pc/）→ 内容哈希；配置项 → 规范化 JSON 的哈希。缺的文件记为 "missing"。 */
 function collectInputs(root = ROOT) {
@@ -62,11 +56,13 @@ function collectInputs(root = ROOT) {
   // build/icons/chisabot-<哈希>.ico：快捷方式指向的图标文件（docs/online-update.md §2.1）。
   const iconsDir = path.join(root, "build", "icons");
   if (fs.existsSync(iconsDir)) {
-    for (const name of fs.readdirSync(iconsDir).sort()) if (/\.ico$/i.test(name)) files.push(`build/icons/${name}`);
+    for (const name of fs.readdirSync(iconsDir).sort())
+      if (/\.ico$/i.test(name)) files.push(`build/icons/${name}`);
   }
   const assetsDir = path.join(root, "assets");
   if (fs.existsSync(assetsDir)) {
-    for (const name of fs.readdirSync(assetsDir).sort()) if (/^tray-.*\.png$/.test(name)) files.push(`assets/${name}`);
+    for (const name of fs.readdirSync(assetsDir).sort())
+      if (/^tray-.*\.png$/.test(name)) files.push(`assets/${name}`);
   }
   for (const rel of files) {
     const file = path.join(root, rel);
@@ -74,10 +70,17 @@ function collectInputs(root = ROOT) {
       inputs[rel] = "missing";
       continue;
     }
-    const raw = /\.nsh$/i.test(rel) ? Buffer.from(fs.readFileSync(file, "utf8").replace(/\r\n/g, "\n"), "utf8") : fs.readFileSync(file);
+    const raw = /\.nsh$/i.test(rel)
+      ? Buffer.from(
+          fs.readFileSync(file, "utf8").replace(/\r\n/g, "\n"),
+          "utf8",
+        )
+      : fs.readFileSync(file);
     inputs[rel] = sha256(raw);
   }
-  const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
+  const pkg = JSON.parse(
+    fs.readFileSync(path.join(root, "package.json"), "utf8"),
+  );
   const rawBuild = pkg.build || {};
   const build = {};
   for (const key of SHELL_BUILD_KEYS) {
@@ -91,7 +94,9 @@ function collectInputs(root = ROOT) {
     build,
     electron: dev.electron || deps.electron || "",
     electronBuilder: dev["electron-builder"] || "",
-    native: Object.fromEntries(NATIVE_DEPENDENCIES.map((name) => [name, deps[name] || "missing"])),
+    native: Object.fromEntries(
+      NATIVE_DEPENDENCIES.map((name) => [name, deps[name] || "missing"]),
+    ),
   };
   inputs["package.json#shell"] = sha256(canonical(shellConfig));
   return inputs;
@@ -101,7 +106,10 @@ function collectInputs(root = ROOT) {
 function canonical(value) {
   if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
   if (value && typeof value === "object")
-    return `{${Object.keys(value).sort().map((k) => `${JSON.stringify(k)}:${canonical(value[k])}`).join(",")}}`;
+    return `{${Object.keys(value)
+      .sort()
+      .map((k) => `${JSON.stringify(k)}:${canonical(value[k])}`)
+      .join(",")}}`;
   return JSON.stringify(value);
 }
 
@@ -111,9 +119,16 @@ const CLIENT_GENERATED_FILES = new Set([
   "src/update-keys.json",
 ]);
 
-function walkClientFiles(dir, prefix, out, { skipTestFiles = false, skipRel = null } = {}) {
+function walkClientFiles(
+  dir,
+  prefix,
+  out,
+  { skipTestFiles = false, skipRel = null } = {},
+) {
   if (!fs.existsSync(dir)) return;
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+  for (const entry of fs
+    .readdirSync(dir, { withFileTypes: true })
+    .sort((a, b) => a.name.localeCompare(b.name))) {
     const rel = `${prefix}/${entry.name}`;
     if (rel === "src/web-bundle" || entry.name === "build-stage") continue;
     if (skipRel?.has(rel)) continue;
@@ -121,7 +136,8 @@ function walkClientFiles(dir, prefix, out, { skipTestFiles = false, skipRel = nu
     if (entry.isDirectory()) {
       walkClientFiles(full, rel, out, { skipTestFiles, skipRel });
     } else if (entry.isFile() && !CLIENT_GENERATED_FILES.has(rel)) {
-      if (skipTestFiles && /\.(test|spec)\.[cm]?[jt]sx?$/i.test(entry.name)) continue;
+      if (skipTestFiles && /\.(test|spec)\.[cm]?[jt]sx?$/i.test(entry.name))
+        continue;
       out.push([rel, full]);
     }
   }
@@ -130,7 +146,9 @@ function walkClientFiles(dir, prefix, out, { skipTestFiles = false, skipRel = nu
 /** 客户端代码输入：外壳哈希 + 运行时 JS 依赖 + src/ 代码与随包内置前端源码（排除暂存产物、生成文件与单测）。 */
 function collectClientInputs(root = ROOT, shellHash = "") {
   const pkgFile = path.join(root, "package.json");
-  const pkg = fs.existsSync(pkgFile) ? JSON.parse(fs.readFileSync(pkgFile, "utf8")) : {};
+  const pkg = fs.existsSync(pkgFile)
+    ? JSON.parse(fs.readFileSync(pkgFile, "utf8"))
+    : {};
   const clientInputs = {
     shell: shellHash,
     "package.json#dependencies": sha256(canonical(pkg.dependencies || {})),
@@ -145,15 +163,30 @@ function collectClientInputs(root = ROOT, shellHash = "") {
   if (fs.existsSync(appSrcDir)) {
     walkClientFiles(appSrcDir, "app/src", files, {
       skipTestFiles: true,
-      skipRel: new Set(["app/src/lib/generated/application-config.ts", "app/src/routeTree.gen.ts"]),
+      skipRel: new Set([
+        "app/src/lib/generated/application-config.ts",
+        "app/src/routeTree.gen.ts",
+      ]),
     });
-    walkClientFiles(path.join(root, "..", "app", "public"), "app/public", files);
-    walkClientFiles(path.join(root, "..", "shared"), "shared", files, { skipTestFiles: true });
+    walkClientFiles(
+      path.join(root, "..", "app", "public"),
+      "app/public",
+      files,
+    );
+    walkClientFiles(path.join(root, "..", "shared"), "shared", files, {
+      skipTestFiles: true,
+    });
   }
   for (const [rel, full] of files) {
-    const raw = /\.(js|cjs|mjs|ts|tsx|mts|cts|json|html|css|svg|txt|md|yaml|yml)$/i.test(rel)
-      ? Buffer.from(fs.readFileSync(full, "utf8").replace(/\r\n/g, "\n"), "utf8")
-      : fs.readFileSync(full);
+    const raw =
+      /\.(js|cjs|mjs|ts|tsx|mts|cts|json|html|css|svg|txt|md|yaml|yml)$/i.test(
+        rel,
+      )
+        ? Buffer.from(
+            fs.readFileSync(full, "utf8").replace(/\r\n/g, "\n"),
+            "utf8",
+          )
+        : fs.readFileSync(full);
     clientInputs[rel] = sha256(raw);
   }
   return clientInputs;
@@ -163,7 +196,10 @@ function compute(root = ROOT) {
   const inputs = collectInputs(root);
   const hash = sha256(canonical({ schema: SCHEMA, inputs })).slice(0, 16);
   const clientInputs = collectClientInputs(root, hash);
-  const clientHash = sha256(canonical({ schema: SCHEMA, clientInputs })).slice(0, 16);
+  const clientHash = sha256(canonical({ schema: SCHEMA, clientInputs })).slice(
+    0,
+    16,
+  );
   return { schema: SCHEMA, hash, clientHash, inputs };
 }
 
@@ -180,7 +216,10 @@ function stampYaml(text, { hash, clientHash = "", full = false }) {
   const kept = text
     .split(/\r?\n/)
     // chisabotSig 签的是旧的字段，盖章以后一定失效：去掉，签名永远是发布的最后一步（scripts/sign-update.js）。
-    .filter((line) => !/^(chisabotShell|chisabotClient|fullInstall|chisabotSig):/.test(line))
+    .filter(
+      (line) =>
+        !/^(chisabotShell|chisabotClient|fullInstall|chisabotSig):/.test(line),
+    )
     .join("\n")
     .replace(/\n+$/, "");
   let out = `${kept}\nchisabotShell: ${hash}\n`;
@@ -193,12 +232,18 @@ function main(argv) {
   const fp = compute();
   if (argv.includes("--write")) {
     fs.writeFileSync(OUT, `${JSON.stringify(fp, null, 2)}\n`);
-    console.log(`shell fingerprint ${fp.hash} (client ${fp.clientHash}) → ${path.relative(process.cwd(), OUT)}`);
+    console.log(
+      `shell fingerprint ${fp.hash} (client ${fp.clientHash}) → ${path.relative(process.cwd(), OUT)}`,
+    );
     return 0;
   }
   if (argv.includes("--check")) {
     const committed = readCommitted();
-    if (!committed || committed.hash !== fp.hash || committed.clientHash !== fp.clientHash) {
+    if (
+      !committed ||
+      committed.hash !== fp.hash ||
+      committed.clientHash !== fp.clientHash
+    ) {
       console.error(
         `src/shell-fingerprint.json 过期（文件里 shell=${committed?.hash || "没有"} client=${committed?.clientHash || "没有"}，` +
           `现在算出 shell=${fp.hash} client=${fp.clientHash}）。改了 PC 客户端代码 / 图标 / 安装配置后运行：node scripts/shell-fingerprint.js --write`,
@@ -214,7 +259,11 @@ function main(argv) {
     if (!file) throw new Error("--stamp 需要 latest.yml 路径");
     const committed = readCommitted();
     // 打包用的是 asar 里的 src/shell-fingerprint.json；两者不一致说明打包前没 --write，宁可失败也不发错的指纹。
-    if (!committed || committed.hash !== fp.hash || committed.clientHash !== fp.clientHash) {
+    if (
+      !committed ||
+      committed.hash !== fp.hash ||
+      committed.clientHash !== fp.clientHash
+    ) {
       console.error(
         `打进安装包的指纹（shell=${committed?.hash || "没有"} client=${committed?.clientHash || "没有"}）` +
           `和现在算出的（shell=${fp.hash} client=${fp.clientHash}）不一致，先 --write 再打包。`,
@@ -223,9 +272,15 @@ function main(argv) {
     }
     fs.writeFileSync(
       file,
-      stampYaml(fs.readFileSync(file, "utf8"), { hash: fp.hash, clientHash: fp.clientHash, full: argv.includes("--full") }),
+      stampYaml(fs.readFileSync(file, "utf8"), {
+        hash: fp.hash,
+        clientHash: fp.clientHash,
+        full: argv.includes("--full"),
+      }),
     );
-    console.log(`stamped ${file}: chisabotShell ${fp.hash} chisabotClient ${fp.clientHash}${argv.includes("--full") ? " + fullInstall" : ""}`);
+    console.log(
+      `stamped ${file}: chisabotShell ${fp.hash} chisabotClient ${fp.clientHash}${argv.includes("--full") ? " + fullInstall" : ""}`,
+    );
     return 0;
   }
   console.log(JSON.stringify(fp, null, 2));
@@ -234,4 +289,14 @@ function main(argv) {
 
 if (require.main === module) process.exitCode = main(process.argv.slice(2));
 
-module.exports = { compute, collectInputs, collectClientInputs, canonical, stampYaml, readCommitted, NATIVE_DEPENDENCIES, SHELL_BUILD_KEYS, SCHEMA };
+module.exports = {
+  compute,
+  collectInputs,
+  collectClientInputs,
+  canonical,
+  stampYaml,
+  readCommitted,
+  NATIVE_DEPENDENCIES,
+  SHELL_BUILD_KEYS,
+  SCHEMA,
+};

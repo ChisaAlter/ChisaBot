@@ -114,7 +114,9 @@ export function UpdateBanner({
       }
       doReload();
     },
-    { errorToast: (error) => error.message || "刷新失败，请手动重新加载页面。" },
+    {
+      errorToast: (error) => error.message || "刷新失败，请手动重新加载页面。",
+    },
   );
 
   const installAction = useAsyncAction(

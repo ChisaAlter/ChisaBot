@@ -2339,7 +2339,8 @@ export function ChannelChat({
       await waitForBotCoreSave(modelQueryClient, runtimeAgentId, {
         sinceSeq: admission.seq,
       });
-      if (turnsRef.current > 0) throw new Error("机器人正在回答，等它说完再试。");
+      if (turnsRef.current > 0)
+        throw new Error("机器人正在回答，等它说完再试。");
       // 从这里到 say 接手：sync 不许再开接入；正在跑的闲置接入先让路（见 say）。
       resendingRef.current = true;
       try {
@@ -3394,9 +3395,8 @@ export function ChannelChat({
   useExternalConnection(`${runtimeAgentId}\0${liveActivity ?? ""}`, () =>
     publishBotActivity(runtimeAgentId, liveActivity),
   );
-  useExternalConnection(
-    chatBusy ? `stop:${runtimeAgentId}` : false,
-    () => registerBotStopHandler(runtimeAgentId, () => stopTaskRef.current()),
+  useExternalConnection(chatBusy ? `stop:${runtimeAgentId}` : false, () =>
+    registerBotStopHandler(runtimeAgentId, () => stopTaskRef.current()),
   );
   const canResend = !agentLive && channel.active && !restoring && !sendLocked;
   const canWithdrawLast =

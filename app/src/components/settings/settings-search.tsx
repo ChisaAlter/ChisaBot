@@ -6,10 +6,16 @@ import { useExternalConnection, useWindowEvent } from "@/hooks";
 import { scrollIntoViewWithin } from "@/lib/scroll-within";
 import { locateSettingItem, settingTarget } from "@/lib/settings/locate";
 import { findEntry, type SettingsViewer } from "@/lib/settings/registry";
-import { hitHash, type SettingsHit, searchSettings } from "@/lib/settings/search";
+import {
+  hitHash,
+  type SettingsHit,
+  searchSettings,
+} from "@/lib/settings/search";
 import { cn } from "@/lib/utils";
 
-const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
+const isMac =
+  typeof navigator !== "undefined" &&
+  /Mac|iPhone|iPad/.test(navigator.platform);
 
 function typingIn(target: EventTarget | null) {
   const el = target as HTMLElement | null;
@@ -33,9 +39,20 @@ export function useSettingsSearch(viewer: SettingsViewer) {
   useWindowEvent(
     "keydown",
     (event) => {
-      const mod = isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
-      const modK = mod && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "k";
-      const slash = event.key === "/" && !event.ctrlKey && !event.metaKey && !event.altKey && !typingIn(event.target);
+      const mod = isMac
+        ? event.metaKey && !event.ctrlKey
+        : event.ctrlKey && !event.metaKey;
+      const modK =
+        mod &&
+        !event.altKey &&
+        !event.shiftKey &&
+        event.key.toLowerCase() === "k";
+      const slash =
+        event.key === "/" &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.altKey &&
+        !typingIn(event.target);
       if (!modK && !slash) return;
       // 在设置里 Ctrl K 是「搜索设置」，不是顶栏的「搜索会话」。
       event.preventDefault();
@@ -61,7 +78,15 @@ export function useSettingsSearch(viewer: SettingsViewer) {
     inputRef.current?.blur();
     if (sidebar?.isMobile) sidebar.setOpenMobile(false);
   }
-  return { query, setQuery: updateQuery, hits, active, setActive, inputRef, go };
+  return {
+    query,
+    setQuery: updateQuery,
+    hits,
+    active,
+    setActive,
+    inputRef,
+    go,
+  };
 }
 export type SettingsSearch = ReturnType<typeof useSettingsSearch>;
 
@@ -72,7 +97,9 @@ export function SettingsSearchBox({ search }: { search: SettingsSearch }) {
     <div className="settings-search" role="search">
       <IconSearch aria-hidden className="settings-search-icon" />
       <input
-        aria-activedescendant={query && hits[active] ? `settings-hit-${hits[active].id}` : undefined}
+        aria-activedescendant={
+          query && hits[active] ? `settings-hit-${hits[active].id}` : undefined
+        }
         aria-autocomplete="list"
         aria-controls="settings-search-results"
         aria-expanded={Boolean(query.trim())}
@@ -103,11 +130,21 @@ export function SettingsSearchBox({ search }: { search: SettingsSearch }) {
         value={query}
       />
       {query ? (
-        <button aria-label="清空搜索" className="settings-search-clear" onClick={() => { setQuery(""); inputRef.current?.focus(); }} type="button">
+        <button
+          aria-label="清空搜索"
+          className="settings-search-clear"
+          onClick={() => {
+            setQuery("");
+            inputRef.current?.focus();
+          }}
+          type="button"
+        >
           <IconX className="size-3.5" />
         </button>
       ) : (
-        <kbd aria-hidden className="settings-search-kbd">{isMac ? "⌘K" : "Ctrl K"}</kbd>
+        <kbd aria-hidden className="settings-search-kbd">
+          {isMac ? "⌘K" : "Ctrl K"}
+        </kbd>
       )}
     </div>
   );
@@ -117,19 +154,35 @@ export function SettingsSearchResults({ search }: { search: SettingsSearch }) {
   const { query, hits, active, setActive, go } = search;
   if (!hits.length)
     return (
-      <div className="settings-search-empty" id="settings-search-results" role="status">
-        <p className="settings-search-empty-t">没有找到「{query.trim()}」相关的设置</p>
-        <p className="settings-search-empty-s">换个说法试试，比如「模型」「密钥」「电脑」「完全访问」。</p>
+      <div
+        className="settings-search-empty"
+        id="settings-search-results"
+        role="status"
+      >
+        <p className="settings-search-empty-t">
+          没有找到「{query.trim()}」相关的设置
+        </p>
+        <p className="settings-search-empty-s">
+          换个说法试试，比如「模型」「密钥」「电脑」「完全访问」。
+        </p>
       </div>
     );
   return (
-    <div aria-label="搜索结果" className="settings-search-list" id="settings-search-results" role="listbox">
+    <div
+      aria-label="搜索结果"
+      className="settings-search-list"
+      id="settings-search-results"
+      role="listbox"
+    >
       {hits.map((hit, index) => {
         const Icon = hit.page.icon;
         return (
           <button
             aria-selected={index === active}
-            className={cn("nav-row settings-hit", index === active && "is-active")}
+            className={cn(
+              "nav-row settings-hit",
+              index === active && "is-active",
+            )}
             id={`settings-hit-${hit.id}`}
             key={hit.id}
             onClick={() => go(hit)}
@@ -143,7 +196,9 @@ export function SettingsSearchResults({ search }: { search: SettingsSearch }) {
             </span>
             <span className="nav-row-text">
               <span className="nav-row-t">{hit.title}</span>
-              <span className="nav-row-s">{hit.path} · {hit.description}</span>
+              <span className="nav-row-s">
+                {hit.path} · {hit.description}
+              </span>
             </span>
           </button>
         );
@@ -158,41 +213,53 @@ export function SettingsSearchResults({ search }: { search: SettingsSearch }) {
  */
 export function SettingsFind() {
   const hash = useRouterState({ select: (state) => state.location.hash });
-  const pathname = useRouterState({ select: (state) => state.location.pathname });
-  useExternalConnection(hash ? `${pathname}#${hash}` : false, (_key, signal) => {
-    const raw = decodeURIComponent(hash.replace(/^#/, ""));
-    const entry = raw.startsWith("find=") ? findEntry(raw.slice(5)) : null;
-    const itemId = entry?.item ? `${entry.page.id}.${entry.item.id}` : null;
-    const text = entry?.item?.find ?? null;
-    if (raw.startsWith("find=") && !itemId) return;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const started = Date.now();
-    const locate = (): HTMLElement | null =>
-      itemId ? locateSettingItem(document, itemId, text) : document.getElementById(raw);
-    const attempt = () => {
-      if (signal.aborted) return;
-      const found = locate();
-      if (!found) {
-        if (Date.now() - started < 4000) timer = setTimeout(attempt, 150);
-        return;
-      }
-      const target = settingTarget(found);
-      const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-      // 只滚设置页自己的滚动容器（§98.5）：原生 scrollIntoView 会连藏在下面的聊天一起挪。
-      scrollIntoViewWithin(target, { block: "center", behavior: reduce ? "auto" : "smooth" });
-      target.classList.remove("setting-flash");
-      void target.offsetWidth;
-      target.classList.add("setting-flash");
-      target.setAttribute("data-setting-found", "");
-      timer = setTimeout(() => {
-        target.classList.remove("setting-flash");
-        target.removeAttribute("data-setting-found");
-      }, 2400);
-    };
-    timer = setTimeout(attempt, 60);
-    return () => {
-      if (timer) clearTimeout(timer);
-    };
+  const pathname = useRouterState({
+    select: (state) => state.location.pathname,
   });
+  useExternalConnection(
+    hash ? `${pathname}#${hash}` : false,
+    (_key, signal) => {
+      const raw = decodeURIComponent(hash.replace(/^#/, ""));
+      const entry = raw.startsWith("find=") ? findEntry(raw.slice(5)) : null;
+      const itemId = entry?.item ? `${entry.page.id}.${entry.item.id}` : null;
+      const text = entry?.item?.find ?? null;
+      if (raw.startsWith("find=") && !itemId) return;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const started = Date.now();
+      const locate = (): HTMLElement | null =>
+        itemId
+          ? locateSettingItem(document, itemId, text)
+          : document.getElementById(raw);
+      const attempt = () => {
+        if (signal.aborted) return;
+        const found = locate();
+        if (!found) {
+          if (Date.now() - started < 4000) timer = setTimeout(attempt, 150);
+          return;
+        }
+        const target = settingTarget(found);
+        const reduce = window.matchMedia?.(
+          "(prefers-reduced-motion: reduce)",
+        ).matches;
+        // 只滚设置页自己的滚动容器（§98.5）：原生 scrollIntoView 会连藏在下面的聊天一起挪。
+        scrollIntoViewWithin(target, {
+          block: "center",
+          behavior: reduce ? "auto" : "smooth",
+        });
+        target.classList.remove("setting-flash");
+        void target.offsetWidth;
+        target.classList.add("setting-flash");
+        target.setAttribute("data-setting-found", "");
+        timer = setTimeout(() => {
+          target.classList.remove("setting-flash");
+          target.removeAttribute("data-setting-found");
+        }, 2400);
+      };
+      timer = setTimeout(attempt, 60);
+      return () => {
+        if (timer) clearTimeout(timer);
+      };
+    },
+  );
   return null;
 }

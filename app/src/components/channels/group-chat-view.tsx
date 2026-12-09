@@ -932,371 +932,372 @@ export function GroupChatView({ channel }: GroupChatViewProps) {
         data-group-chat-channel={channel.id}
         ref={sectionRef}
       >
-      <div className="mx-auto w-full max-w-[calc(var(--chat-content-w,736px)+2*var(--chat-gutter,16px))] shrink-0 px-[var(--chat-gutter,16px)] pt-[calc(var(--topbar-h,44px)+var(--safe-t,0px)+8px)] md:pt-3">
-        <header
-          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-3"
-          data-surface="bubble"
-        >
-          <div className="flex min-w-0 flex-col gap-1">
-            <div className="flex items-center gap-2">
-              <h2 className="truncate text-base font-semibold text-[var(--ink-1)]">
-                {channel.name || "多 Bot 群聊"}
-              </h2>
-              <span
-                className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs text-[var(--ink-3)]"
-                data-surface="inset"
-              >
-                <IconUsers className="size-3.5" />
-                {`${bots.length} Bot · ${peopleCount} 成员`}
-              </span>
-            </div>
-            <div className="flex flex-wrap items-center gap-1.5">
-              {bots.map((bot, index) => {
-                const isBusy = runningBotIds.has(bot.id);
-                const tone = BOT_BADGE_TONES[index % BOT_BADGE_TONES.length];
-                return (
-                  <span
-                    className={cn(
-                      "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium",
-                      tone,
-                    )}
-                    key={bot.id}
-                  >
-                    <BotAvatar
-                      agentId={bot.id}
-                      decorative
-                      name={bot.name}
-                      size={18}
-                      working={isBusy}
-                    />
-                    <span>{bot.name}</span>
-                    {isBusy ? (
-                      <span className="inline-flex items-center">
-                        <span
-                          aria-hidden
-                          className="size-1.5 rounded-full bg-current animate-pulse"
-                        />
-                        <span className="sr-only">{`${bot.name} 正在处理`}</span>
-                      </span>
-                    ) : null}
-                  </span>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {exportNotice ? (
-              <span className="text-xs text-[var(--ink-3)]" role="status">
-                {exportNotice}
-              </span>
-            ) : null}
-            <Button
-              aria-label="导出 Markdown"
-              disabled={messages.length === 0}
-              onClick={() => void handleExportMarkdown()}
-              size="sm"
-              type="button"
-              variant="outline"
-            >
-              <IconDownload />
-              {"导出 Markdown"}
-            </Button>
-            <Button
-              aria-label="刷新群聊消息"
-              loading={groupQuery.isFetching}
-              onClick={() => void groupQuery.refetch()}
-              size="sm"
-              type="button"
-              variant="outline"
-            >
-              <IconRefresh />
-              {"刷新"}
-            </Button>
-          </div>
-        </header>
-      </div>
-
-      <MessageScrollerProvider autoScroll={false}>
-        <MessageScroller className="min-h-0 flex-1">
-          <MessageScrollerViewport className="[overflow-anchor:auto]">
-            <MessageScrollerContent className="mx-auto w-full max-w-[calc(var(--chat-content-w,736px)+2*var(--chat-gutter,16px))] gap-5 px-[var(--chat-gutter,16px)] py-4">
-              {groupQuery.isPending ? (
-                <PageSkeleton rows={4} />
-              ) : groupQuery.error ? (
-                <ErrorCard
-                  action={
-                    <Button
-                      className="mt-2"
-                      onClick={() => void groupQuery.refetch()}
-                      size="sm"
-                      type="button"
-                      variant="outline"
-                    >
-                      {"重试"}
-                    </Button>
-                  }
-                  description={groupQuery.error.message}
-                  title="无法加载群聊内容"
-                />
-              ) : messages.length === 0 ? (
-                <EmptyState
-                  description="点击下方 @Bot 按钮指定成员，或开启 /goal 收敛模式让多位 Bot 协同得出最终结论。"
-                  title="还没有群聊记录"
-                />
-              ) : (
-                messages.map((message) => (
-                  <MessageScrollerItem
-                    data-group-message-id={message.id}
-                    key={message.id}
-                    messageId={message.id}
-                    scrollAnchor={message.agentId === null}
-                  >
-                    <GroupMessageRow
-                      botIndexMap={botIndexMap}
-                      botNameMap={botNameMap}
-                      bots={bots}
-                      isGoalDeliverable={goalDeliverableIds.has(message.id)}
-                      markdownComps={groupMarkdownComponents}
-                      message={message}
-                      now={now}
-                      onMentionBot={
-                        channel.active === false
-                          ? undefined
-                          : handleInsertMention
-                      }
-                    />
-                  </MessageScrollerItem>
-                ))
-              )}
-            </MessageScrollerContent>
-          </MessageScrollerViewport>
-          {GROUP_BOTTOM_PILL}
-        </MessageScroller>
-      </MessageScrollerProvider>
-
-      <div
-        className="group-chat-composer-box w-full shrink-0"
-        data-testid="group-composer-box"
-        ref={composerWrapRef}
-      >
-        <form
-          className="relative mx-auto flex w-full max-w-[var(--chat-composer-w,736px)] flex-col gap-2.5 rounded-[20px] p-3"
-          data-surface="panel"
-          onSubmit={handleSubmit}
-        >
-        {isMentionMenuOpen ? (
-          <div
-            aria-label="成员点名补全"
-            className="absolute bottom-full left-0 right-0 z-20 mb-2 flex max-h-52 flex-col gap-1 overflow-y-auto rounded-xl border border-[var(--line-strong)] p-1.5 shadow-[var(--shadow-3)]"
-            data-mention-popover="true"
-            data-surface="control"
-            id={mentionListId}
-            role="listbox"
+        <div className="mx-auto w-full max-w-[calc(var(--chat-content-w,736px)+2*var(--chat-gutter,16px))] shrink-0 px-[var(--chat-gutter,16px)] pt-[calc(var(--topbar-h,44px)+var(--safe-t,0px)+8px)] md:pt-3">
+          <header
+            className="flex flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-3"
+            data-surface="bubble"
           >
-            {mentionCandidates.map((bot, index) => {
-              const selected = index === safeMentionIndex;
-              const toneIndex = botIndexMap.get(bot.id) ?? 0;
-              const tone = BOT_BADGE_TONES[toneIndex % BOT_BADGE_TONES.length];
-              return (
-                <button
-                  aria-selected={selected}
-                  className={cn(
-                    "flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors",
-                    selected
-                      ? "bg-primary/12 text-foreground"
-                      : "text-foreground/85 hover:bg-muted/70",
-                  )}
-                  data-mention-option={bot.id}
-                  id={`${mentionListId}-${bot.id}`}
-                  key={bot.id}
-                  onClick={() => handleSelectMentionCandidate(bot)}
-                  onMouseDown={(event) => event.preventDefault()}
-                  onMouseEnter={() => setActiveMentionIndex(index)}
-                  role="option"
-                  type="button"
+            <div className="flex min-w-0 flex-col gap-1">
+              <div className="flex items-center gap-2">
+                <h2 className="truncate text-base font-semibold text-[var(--ink-1)]">
+                  {channel.name || "多 Bot 群聊"}
+                </h2>
+                <span
+                  className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs text-[var(--ink-3)]"
+                  data-surface="inset"
                 >
-                  <span className="flex min-w-0 items-center gap-2">
-                    <BotAvatar
-                      agentId={bot.id}
-                      decorative
-                      name={bot.name}
-                      size={18}
-                    />
-                    <span className="truncate font-medium">{`@${bot.name}`}</span>
-                  </span>
-                  <span
-                    className={cn(
-                      "shrink-0 rounded-full border px-1.5 py-0.5 text-[10px]",
-                      tone,
-                    )}
-                  >
-                    {bot.id}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        ) : null}
+                  <IconUsers className="size-3.5" />
+                  {`${bots.length} Bot · ${peopleCount} 成员`}
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {bots.map((bot, index) => {
+                  const isBusy = runningBotIds.has(bot.id);
+                  const tone = BOT_BADGE_TONES[index % BOT_BADGE_TONES.length];
+                  return (
+                    <span
+                      className={cn(
+                        "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium",
+                        tone,
+                      )}
+                      key={bot.id}
+                    >
+                      <BotAvatar
+                        agentId={bot.id}
+                        decorative
+                        name={bot.name}
+                        size={18}
+                        working={isBusy}
+                      />
+                      <span>{bot.name}</span>
+                      {isBusy ? (
+                        <span className="inline-flex items-center">
+                          <span
+                            aria-hidden
+                            className="size-1.5 rounded-full bg-current animate-pulse"
+                          />
+                          <span className="sr-only">{`${bot.name} 正在处理`}</span>
+                        </span>
+                      ) : null}
+                    </span>
+                  );
+                })}
+              </div>
+            </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
-              <IconAt className="size-3.5" />
-              {"点名:"}
-            </span>
-            {bots.map((bot) => (
+            <div className="flex flex-wrap items-center gap-2">
+              {exportNotice ? (
+                <span className="text-xs text-[var(--ink-3)]" role="status">
+                  {exportNotice}
+                </span>
+              ) : null}
               <Button
-                className="h-7 px-2.5 text-xs"
-                key={bot.id}
-                onClick={() => handleInsertMention(bot.name)}
-                size="xs"
+                aria-label="导出 Markdown"
+                disabled={messages.length === 0}
+                onClick={() => void handleExportMarkdown()}
+                size="sm"
                 type="button"
                 variant="outline"
               >
-                <BotAvatar
-                  agentId={bot.id}
-                  decorative
-                  name={bot.name}
-                  size={16}
-                />
-                {`@${bot.name}`}
+                <IconDownload />
+                {"导出 Markdown"}
               </Button>
-            ))}
-          </div>
-
-          <div className="flex items-center gap-2">
-            <Switch
-              checked={goalMode}
-              id={goalSwitchId}
-              onCheckedChange={setGoalMode}
-              size="sm"
-            />
-            <Label
-              className="cursor-pointer text-xs text-foreground"
-              htmlFor={goalSwitchId}
-            >
-              <IconTarget className="size-3.5 text-primary" />
-              {"/goal 收敛模式"}
-            </Label>
-          </div>
+              <Button
+                aria-label="刷新群聊消息"
+                loading={groupQuery.isFetching}
+                onClick={() => void groupQuery.refetch()}
+                size="sm"
+                type="button"
+                variant="outline"
+              >
+                <IconRefresh />
+                {"刷新"}
+              </Button>
+            </div>
+          </header>
         </div>
 
-        {goalMode ? (
-          <p className="rounded-lg bg-primary/10 px-2.5 py-1.5 text-xs text-primary">
-            {
-              "目标收敛模式已开启：发送时将自动附带 /goal，Bot 在有限跳数内推进并在得出结论后直接总结，不再互 @。"
-            }
-          </p>
-        ) : null}
+        <MessageScrollerProvider autoScroll={false}>
+          <MessageScroller className="min-h-0 flex-1">
+            <MessageScrollerViewport className="[overflow-anchor:auto]">
+              <MessageScrollerContent className="mx-auto w-full max-w-[calc(var(--chat-content-w,736px)+2*var(--chat-gutter,16px))] gap-5 px-[var(--chat-gutter,16px)] py-4">
+                {groupQuery.isPending ? (
+                  <PageSkeleton rows={4} />
+                ) : groupQuery.error ? (
+                  <ErrorCard
+                    action={
+                      <Button
+                        className="mt-2"
+                        onClick={() => void groupQuery.refetch()}
+                        size="sm"
+                        type="button"
+                        variant="outline"
+                      >
+                        {"重试"}
+                      </Button>
+                    }
+                    description={groupQuery.error.message}
+                    title="无法加载群聊内容"
+                  />
+                ) : messages.length === 0 ? (
+                  <EmptyState
+                    description="点击下方 @Bot 按钮指定成员，或开启 /goal 收敛模式让多位 Bot 协同得出最终结论。"
+                    title="还没有群聊记录"
+                  />
+                ) : (
+                  messages.map((message) => (
+                    <MessageScrollerItem
+                      data-group-message-id={message.id}
+                      key={message.id}
+                      messageId={message.id}
+                      scrollAnchor={message.agentId === null}
+                    >
+                      <GroupMessageRow
+                        botIndexMap={botIndexMap}
+                        botNameMap={botNameMap}
+                        bots={bots}
+                        isGoalDeliverable={goalDeliverableIds.has(message.id)}
+                        markdownComps={groupMarkdownComponents}
+                        message={message}
+                        now={now}
+                        onMentionBot={
+                          channel.active === false
+                            ? undefined
+                            : handleInsertMention
+                        }
+                      />
+                    </MessageScrollerItem>
+                  ))
+                )}
+              </MessageScrollerContent>
+            </MessageScrollerViewport>
+            {GROUP_BOTTOM_PILL}
+          </MessageScroller>
+        </MessageScrollerProvider>
 
-        {channel.active === false ? (
-          <p className="text-xs text-muted-foreground" role="status">
-            {"此群聊中部分 Bot 已停用或删除，当前仅可查看历史记录。"}
-          </p>
-        ) : null}
+        <div
+          className="group-chat-composer-box w-full shrink-0"
+          data-testid="group-composer-box"
+          ref={composerWrapRef}
+        >
+          <form
+            className="relative mx-auto flex w-full max-w-[var(--chat-composer-w,736px)] flex-col gap-2.5 rounded-[20px] p-3"
+            data-surface="panel"
+            onSubmit={handleSubmit}
+          >
+            {isMentionMenuOpen ? (
+              <div
+                aria-label="成员点名补全"
+                className="absolute bottom-full left-0 right-0 z-20 mb-2 flex max-h-52 flex-col gap-1 overflow-y-auto rounded-xl border border-[var(--line-strong)] p-1.5 shadow-[var(--shadow-3)]"
+                data-mention-popover="true"
+                data-surface="control"
+                id={mentionListId}
+                role="listbox"
+              >
+                {mentionCandidates.map((bot, index) => {
+                  const selected = index === safeMentionIndex;
+                  const toneIndex = botIndexMap.get(bot.id) ?? 0;
+                  const tone =
+                    BOT_BADGE_TONES[toneIndex % BOT_BADGE_TONES.length];
+                  return (
+                    <button
+                      aria-selected={selected}
+                      className={cn(
+                        "flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors",
+                        selected
+                          ? "bg-primary/12 text-foreground"
+                          : "text-foreground/85 hover:bg-muted/70",
+                      )}
+                      data-mention-option={bot.id}
+                      id={`${mentionListId}-${bot.id}`}
+                      key={bot.id}
+                      onClick={() => handleSelectMentionCandidate(bot)}
+                      onMouseDown={(event) => event.preventDefault()}
+                      onMouseEnter={() => setActiveMentionIndex(index)}
+                      role="option"
+                      type="button"
+                    >
+                      <span className="flex min-w-0 items-center gap-2">
+                        <BotAvatar
+                          agentId={bot.id}
+                          decorative
+                          name={bot.name}
+                          size={18}
+                        />
+                        <span className="truncate font-medium">{`@${bot.name}`}</span>
+                      </span>
+                      <span
+                        className={cn(
+                          "shrink-0 rounded-full border px-1.5 py-0.5 text-[10px]",
+                          tone,
+                        )}
+                      >
+                        {bot.id}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
 
-        {isReconciling ? (
-          <p className="text-xs text-muted-foreground" role="status">
-            {"发送响应异常，正在与服务端对账确认消息状态…"}
-          </p>
-        ) : reconcileState?.kind === "reconciled" ? (
-          <p
-            className="rounded-lg bg-emerald-500/10 px-2.5 py-1.5 text-xs text-emerald-700 dark:text-emerald-300"
-            role="status"
-          >
-            {"刚才的发送已确认入库，无需重复发送。"}
-          </p>
-        ) : reconcileState?.kind === "unconfirmed" ? (
-          <div
-            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-xs text-amber-800 dark:text-amber-200"
-            role="alert"
-          >
-            <span>{reconcileState.message}</span>
-            <Button
-              disabled={!canSend}
-              onClick={submitMessage}
-              size="xs"
-              type="button"
-              variant="outline"
-            >
-              {"可能未送达 · 点此安全重试"}
-            </Button>
-          </div>
-        ) : sendMutation.error ? (
-          <p className="text-xs text-destructive" role="alert">
-            {sendMutation.error.message}
-          </p>
-        ) : null}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+                  <IconAt className="size-3.5" />
+                  {"点名:"}
+                </span>
+                {bots.map((bot) => (
+                  <Button
+                    className="h-7 px-2.5 text-xs"
+                    key={bot.id}
+                    onClick={() => handleInsertMention(bot.name)}
+                    size="xs"
+                    type="button"
+                    variant="outline"
+                  >
+                    <BotAvatar
+                      agentId={bot.id}
+                      decorative
+                      name={bot.name}
+                      size={16}
+                    />
+                    {`@${bot.name}`}
+                  </Button>
+                ))}
+              </div>
 
-        <div className="flex items-end gap-2">
-          <label className="sr-only" htmlFor={textareaId}>
-            {"群聊消息输入框"}
-          </label>
-          <Textarea
-            aria-activedescendant={
-              isMentionMenuOpen && mentionCandidates[safeMentionIndex]
-                ? `${mentionListId}-${mentionCandidates[safeMentionIndex].id}`
-                : undefined
-            }
-            aria-autocomplete={isMentionMenuOpen ? "list" : undefined}
-            aria-controls={isMentionMenuOpen ? mentionListId : undefined}
-            aria-expanded={isMentionMenuOpen}
-            className="min-h-[56px] flex-1 resize-none"
-            data-surface="inset"
-            disabled={
-              channel.active === false ||
-              sendMutation.isPending ||
-              isReconciling
-            }
-            id={textareaId}
-            onChange={(event) => {
-              const nextValue = event.target.value;
-              const rawSelection = event.target.selectionStart;
-              const nextCursor =
-                rawSelection === null ||
-                rawSelection === undefined ||
-                (rawSelection === 0 &&
-                  document.activeElement !== event.target &&
-                  nextValue.length > 0)
-                  ? nextValue.length
-                  : rawSelection;
-              updateDraftAndCursor(nextValue, nextCursor);
-            }}
-            onClick={handleSelectCursor}
-            onCompositionEnd={(event) => {
-              isComposingRef.current = false;
-              updateDraftAndCursor(
-                event.currentTarget.value,
-                event.currentTarget.selectionStart ??
-                  event.currentTarget.value.length,
-              );
-            }}
-            onCompositionStart={() => {
-              isComposingRef.current = true;
-            }}
-            onKeyDown={handleKeyDown}
-            onSelect={handleSelectCursor}
-            placeholder={
-              goalMode
-                ? "输入需要群内 Bot 协同收敛的目标（自动附带 /goal）…"
-                : "输入消息，使用 @BotName 点名或直接发送给所有群成员（Enter 发送）…"
-            }
-            ref={textareaRef}
-            rows={2}
-            value={draft}
-          />
-          <Button
-            disabled={!canSend}
-            loading={sendMutation.isPending || isReconciling}
-            type="submit"
-          >
-            <IconSend />
-            {"发送"}
-          </Button>
+              <div className="flex items-center gap-2">
+                <Switch
+                  checked={goalMode}
+                  id={goalSwitchId}
+                  onCheckedChange={setGoalMode}
+                  size="sm"
+                />
+                <Label
+                  className="cursor-pointer text-xs text-foreground"
+                  htmlFor={goalSwitchId}
+                >
+                  <IconTarget className="size-3.5 text-primary" />
+                  {"/goal 收敛模式"}
+                </Label>
+              </div>
+            </div>
+
+            {goalMode ? (
+              <p className="rounded-lg bg-primary/10 px-2.5 py-1.5 text-xs text-primary">
+                {
+                  "目标收敛模式已开启：发送时将自动附带 /goal，Bot 在有限跳数内推进并在得出结论后直接总结，不再互 @。"
+                }
+              </p>
+            ) : null}
+
+            {channel.active === false ? (
+              <p className="text-xs text-muted-foreground" role="status">
+                {"此群聊中部分 Bot 已停用或删除，当前仅可查看历史记录。"}
+              </p>
+            ) : null}
+
+            {isReconciling ? (
+              <p className="text-xs text-muted-foreground" role="status">
+                {"发送响应异常，正在与服务端对账确认消息状态…"}
+              </p>
+            ) : reconcileState?.kind === "reconciled" ? (
+              <p
+                className="rounded-lg bg-emerald-500/10 px-2.5 py-1.5 text-xs text-emerald-700 dark:text-emerald-300"
+                role="status"
+              >
+                {"刚才的发送已确认入库，无需重复发送。"}
+              </p>
+            ) : reconcileState?.kind === "unconfirmed" ? (
+              <div
+                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-xs text-amber-800 dark:text-amber-200"
+                role="alert"
+              >
+                <span>{reconcileState.message}</span>
+                <Button
+                  disabled={!canSend}
+                  onClick={submitMessage}
+                  size="xs"
+                  type="button"
+                  variant="outline"
+                >
+                  {"可能未送达 · 点此安全重试"}
+                </Button>
+              </div>
+            ) : sendMutation.error ? (
+              <p className="text-xs text-destructive" role="alert">
+                {sendMutation.error.message}
+              </p>
+            ) : null}
+
+            <div className="flex items-end gap-2">
+              <label className="sr-only" htmlFor={textareaId}>
+                {"群聊消息输入框"}
+              </label>
+              <Textarea
+                aria-activedescendant={
+                  isMentionMenuOpen && mentionCandidates[safeMentionIndex]
+                    ? `${mentionListId}-${mentionCandidates[safeMentionIndex].id}`
+                    : undefined
+                }
+                aria-autocomplete={isMentionMenuOpen ? "list" : undefined}
+                aria-controls={isMentionMenuOpen ? mentionListId : undefined}
+                aria-expanded={isMentionMenuOpen}
+                className="min-h-[56px] flex-1 resize-none"
+                data-surface="inset"
+                disabled={
+                  channel.active === false ||
+                  sendMutation.isPending ||
+                  isReconciling
+                }
+                id={textareaId}
+                onChange={(event) => {
+                  const nextValue = event.target.value;
+                  const rawSelection = event.target.selectionStart;
+                  const nextCursor =
+                    rawSelection === null ||
+                    rawSelection === undefined ||
+                    (rawSelection === 0 &&
+                      document.activeElement !== event.target &&
+                      nextValue.length > 0)
+                      ? nextValue.length
+                      : rawSelection;
+                  updateDraftAndCursor(nextValue, nextCursor);
+                }}
+                onClick={handleSelectCursor}
+                onCompositionEnd={(event) => {
+                  isComposingRef.current = false;
+                  updateDraftAndCursor(
+                    event.currentTarget.value,
+                    event.currentTarget.selectionStart ??
+                      event.currentTarget.value.length,
+                  );
+                }}
+                onCompositionStart={() => {
+                  isComposingRef.current = true;
+                }}
+                onKeyDown={handleKeyDown}
+                onSelect={handleSelectCursor}
+                placeholder={
+                  goalMode
+                    ? "输入需要群内 Bot 协同收敛的目标（自动附带 /goal）…"
+                    : "输入消息，使用 @BotName 点名或直接发送给所有群成员（Enter 发送）…"
+                }
+                ref={textareaRef}
+                rows={2}
+                value={draft}
+              />
+              <Button
+                disabled={!canSend}
+                loading={sendMutation.isPending || isReconciling}
+                type="submit"
+              >
+                <IconSend />
+                {"发送"}
+              </Button>
+            </div>
+          </form>
         </div>
-      </form>
-      </div>
       </section>
     </InteractionRuntimeProvider>
   );

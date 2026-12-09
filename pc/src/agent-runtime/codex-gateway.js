@@ -81,7 +81,7 @@ function planCodexGateway({ baseUrl, model, env } = {}) {
     if (key) {
       codexConfigArgs.push(
         "-c",
-        "preferred_auth_method=\"apikey\"",
+        'preferred_auth_method="apikey"',
         "-c",
         `model_providers.${CODEX_CUSTOM_PROVIDER_ID}.env_key=${tomlString(key.name)}`,
       );
@@ -437,7 +437,11 @@ async function probeCodexGateway({
       models,
     });
   }
-  if (!result.json || typeof result.json !== "object" || Array.isArray(result.json)) {
+  if (
+    !result.json ||
+    typeof result.json !== "object" ||
+    Array.isArray(result.json)
+  ) {
     throw protocolError("/responses 返回的不是有效 JSON 对象", {
       status: result.status,
       models,

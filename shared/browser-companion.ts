@@ -92,7 +92,9 @@ const BROWSER_COMPANION_OPERATION_SET: ReadonlySet<string> = new Set(
 export function isBrowserCompanionOperation(
   value: unknown,
 ): value is BrowserCompanionOperation {
-  return typeof value === "string" && BROWSER_COMPANION_OPERATION_SET.has(value);
+  return (
+    typeof value === "string" && BROWSER_COMPANION_OPERATION_SET.has(value)
+  );
 }
 
 /** 受控标签组最多接管的标签页数量。 */
@@ -314,11 +316,10 @@ function clampTabCount(
   minimum: number,
 ): number {
   const candidate =
-    typeof raw === "number" && Number.isFinite(raw) ? Math.trunc(raw) : fallback;
-  return Math.min(
-    MAX_COMPANION_CONTROLLED_TABS,
-    Math.max(minimum, candidate),
-  );
+    typeof raw === "number" && Number.isFinite(raw)
+      ? Math.trunc(raw)
+      : fallback;
+  return Math.min(MAX_COMPANION_CONTROLLED_TABS, Math.max(minimum, candidate));
 }
 
 function detachSession(
@@ -769,10 +770,7 @@ function safeDecodePercentSequences(text: string): string {
 
 function normalizePathname(rawPathname: string): string {
   const decoded = safeDecodePercentSequences(rawPathname);
-  const segments = decoded
-    .toLowerCase()
-    .replaceAll("\\", "/")
-    .split("/");
+  const segments = decoded.toLowerCase().replaceAll("\\", "/").split("/");
   const resolved: string[] = [];
   for (const rawSegment of segments) {
     // 剥离每个路径段的 `;...` 矩阵参数（防止 `/addons;v=1/` 与 `/foo/..;x=1/addons` 绕过）。
@@ -854,9 +852,10 @@ export function normalizeBlockedDomains(
   return out;
 }
 
-const PARSED_BUILTIN_RULES: readonly ParsedOriginRule[] = BUILTIN_BLOCKED_DOMAINS
-  .map((entry) => parseBlockedRule(entry))
-  .filter((rule): rule is ParsedOriginRule => rule !== null);
+const PARSED_BUILTIN_RULES: readonly ParsedOriginRule[] =
+  BUILTIN_BLOCKED_DOMAINS.map((entry) => parseBlockedRule(entry)).filter(
+    (rule): rule is ParsedOriginRule => rule !== null,
+  );
 
 function matchesParsedRule(
   hostname: string,
@@ -867,7 +866,9 @@ function matchesParsedRule(
     hostname === rule.hostname || hostname.endsWith(`.${rule.hostname}`);
   if (!hostMatched) return false;
   if (!rule.pathPrefix) return true;
-  return pathname === rule.pathPrefix || pathname.startsWith(`${rule.pathPrefix}/`);
+  return (
+    pathname === rule.pathPrefix || pathname.startsWith(`${rule.pathPrefix}/`)
+  );
 }
 
 export type BlockedOriginMatch =
@@ -1065,13 +1066,15 @@ function collectElementText(
 ): string {
   if (!element) return "";
   return [element.name, element.label, element.ariaLabel, element.title]
-    .filter((part): part is string => typeof part === "string" && part.trim().length > 0)
+    .filter(
+      (part): part is string =>
+        typeof part === "string" && part.trim().length > 0,
+    )
     .join(" ")
     .trim();
 }
 
-const INVISIBLE_CHAR_REGEX =
-  /[\u00ad\u200b-\u200f\u202a-\u202e\u2060\ufeff]/g;
+const INVISIBLE_CHAR_REGEX = /[\u00ad\u200b-\u200f\u202a-\u202e\u2060\ufeff]/g;
 
 function stripInvisibleChars(text: string): string {
   return text.replace(INVISIBLE_CHAR_REGEX, "");
@@ -1281,7 +1284,8 @@ export function assessBrowserActionRisk(
     return {
       decision: "ask",
       category: "write",
-      reason: "当前处于「仅观察」权限档位，页面交互、导航与标签变更均需你确认。",
+      reason:
+        "当前处于「仅观察」权限档位，页面交互、导航与标签变更均需你确认。",
     };
   }
 

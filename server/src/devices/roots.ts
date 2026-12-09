@@ -13,7 +13,9 @@ import type { DeviceOperation } from "../../../shared/devices";
  */
 
 /** 每个操作的路径参数，以及要加入的是路径本身（文件夹）还是它所在的文件夹（文件）。 */
-const PATH_ARGS: Partial<Record<DeviceOperation, { key: string; kind: "dir" | "file" | "auto" }>> = {
+const PATH_ARGS: Partial<
+  Record<DeviceOperation, { key: string; kind: "dir" | "file" | "auto" }>
+> = {
   list_files: { key: "path", kind: "dir" },
   search: { key: "path", kind: "auto" },
   read_file: { key: "path", kind: "file" },
@@ -36,9 +38,14 @@ function absolute(platform: string | null | undefined, raw: string): boolean {
 }
 
 /** target 是否在 root 之内（含相等）。Windows 不区分大小写，\ 和 / 都算分隔符。 */
-export function insideRoot(platform: string | null | undefined, target: string, root: string): boolean {
+export function insideRoot(
+  platform: string | null | undefined,
+  target: string,
+  root: string,
+): boolean {
   const P = api(platform);
-  const fold = (value: string) => (platform === "win32" ? value.toLowerCase() : value);
+  const fold = (value: string) =>
+    platform === "win32" ? value.toLowerCase() : value;
   const a = fold(P.resolve(target));
   const b = fold(P.resolve(root));
   if (a === b) return true;
@@ -46,7 +53,10 @@ export function insideRoot(platform: string | null | undefined, target: string, 
 }
 
 /** 盘符根 / 系统根（C:\、/）——加进允许的文件夹等于放开整个盘，卡片上要说清楚。 */
-export function isDriveRoot(platform: string | null | undefined, folder: string): boolean {
+export function isDriveRoot(
+  platform: string | null | undefined,
+  folder: string,
+): boolean {
   const P = api(platform);
   const resolved = P.resolve(folder);
   return P.dirname(resolved) === resolved;
@@ -84,7 +94,11 @@ export function outsideRoots(
   if (roots.some((root) => insideRoot(platform, resolved, root))) return null;
   let folder = resolved;
   if (spec.kind === "file") folder = P.dirname(resolved);
-  else if (spec.kind === "auto" && /\.[A-Za-z0-9]{1,8}$/.test(P.basename(resolved))) folder = P.dirname(resolved);
+  else if (
+    spec.kind === "auto" &&
+    /\.[A-Za-z0-9]{1,8}$/.test(P.basename(resolved))
+  )
+    folder = P.dirname(resolved);
   return { path: resolved, folder, wholeDrive: isDriveRoot(platform, folder) };
 }
 

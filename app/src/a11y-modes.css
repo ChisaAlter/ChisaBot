@@ -226,7 +226,9 @@
       .triage-switch-pill,
       .parallel-task-strip
     ) {
-    transition: opacity 120ms ease, border-color 120ms ease;
+    transition:
+      opacity 120ms ease,
+      border-color 120ms ease;
   }
 
   html:not(#chisabot-no-blur)

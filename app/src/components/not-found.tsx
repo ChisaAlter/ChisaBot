@@ -40,7 +40,9 @@ export function NotFoundPage({ path }: { path?: string }) {
                 {path}
               </code>
             ) : null}
-            {"这个地址在这个版本里没有。可能是链接过期了，或者地址里打错了一个字符。"}
+            {
+              "这个地址在这个版本里没有。可能是链接过期了，或者地址里打错了一个字符。"
+            }
           </EmptyDescription>
         </EmptyHeader>
         <EmptyContent>
@@ -52,7 +54,10 @@ export function NotFoundPage({ path }: { path?: string }) {
             <Link className={buttonVariants()} to="/">
               <span className="btn-t">{"回到聊天"}</span>
             </Link>
-            <Link className={buttonVariants({ variant: "outline" })} to="/settings">
+            <Link
+              className={buttonVariants({ variant: "outline" })}
+              to="/settings"
+            >
               <span className="btn-t">{"打开设置"}</span>
             </Link>
           </div>

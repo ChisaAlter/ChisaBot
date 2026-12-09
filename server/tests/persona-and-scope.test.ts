@@ -2,12 +2,23 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { AbstractAgent, type BaseEvent, EventType, type RunAgentInput } from "@ag-ui/client";
+import {
+  AbstractAgent,
+  type BaseEvent,
+  EventType,
+  type RunAgentInput,
+} from "@ag-ui/client";
 import type { MiddlewareHandler } from "hono";
 import { Hono } from "hono";
 import { Observable } from "rxjs";
-import { botPersonaSchema, parseBotPersonaConfig } from "../../shared/bot-persona";
-import { buildWakeUpInstruction, readWakeUpTurn } from "../../shared/follow-up-turn";
+import {
+  botPersonaSchema,
+  parseBotPersonaConfig,
+} from "../../shared/bot-persona";
+import {
+  buildWakeUpInstruction,
+  readWakeUpTurn,
+} from "../../shared/follow-up-turn";
 import { IM_PLATFORMS, type ImPlatform } from "../../shared/im";
 import { resolveTurnContext } from "../../shared/turn-context";
 import { createActorAgentResolver } from "../src/agents/agent-resolver";
@@ -71,10 +82,7 @@ function toPgliteUrl(dirPath: string): string {
 class FakeScriptedAgent extends AbstractAgent {
   private readonly events: (input: RunAgentInput) => BaseEvent[];
 
-  constructor(
-    agentId: string,
-    events: (input: RunAgentInput) => BaseEvent[],
-  ) {
+  constructor(agentId: string, events: (input: RunAgentInput) => BaseEvent[]) {
     super({ agentId, description: agentId });
     this.events = events;
   }
@@ -365,7 +373,9 @@ describe("Slice 3: BotPersonaConfig, TurnContext ingress & ReplyGate", () => {
     expect("prompt" in imConfigured && imConfigured.prompt).not.toContain(
       "panel_create",
     );
-    expect("prompt" in imConfigured && imConfigured.prompt).not.toContain("```doc");
+    expect("prompt" in imConfigured && imConfigured.prompt).not.toContain(
+      "```doc",
+    );
 
     // 验证 CoreRoutedAgent 通过 resolveRuntimeAgents 注入的 provider_core 白名单回调
     const previousCoreRuntime = currentAgentCoreRuntime();
@@ -408,12 +418,16 @@ describe("Slice 3: BotPersonaConfig, TurnContext ingress & ReplyGate", () => {
       setAgentCoreRuntime(previousCoreRuntime);
     }
     expect(routed).toBeInstanceOf(CoreRoutedAgent);
-    const compiledProvider = (routed as CoreRoutedAgent).compileProviderCorePrompt({
+    const compiledProvider = (
+      routed as CoreRoutedAgent
+    ).compileProviderCorePrompt({
       threadId: "th-provider-1",
       forwardedProps: { isGroupChat: true },
     });
     expect(compiledProvider.targetCore).toBe("provider_core");
-    expect(compiledProvider.systemPrompt).toContain("说话干练、直接给结论的同事");
+    expect(compiledProvider.systemPrompt).toContain(
+      "说话干练、直接给结论的同事",
+    );
     expect(compiledProvider.systemPrompt).not.toContain("panel_create");
     expect(compiledProvider.systemPrompt).not.toContain("device_mcp_call");
   });
@@ -608,7 +622,11 @@ describe("Slice 3: BotPersonaConfig, TurnContext ingress & ReplyGate", () => {
         surface: "im",
         forwardedProps: seenProps[0],
       }),
-    ).toMatchObject({ kind: "conversation", surface: "im", trigger: "schedule" });
+    ).toMatchObject({
+      kind: "conversation",
+      surface: "im",
+      trigger: "schedule",
+    });
 
     // 有 toolError 时，即使模型返回 NO_REPLY 也不许静默跳过
     mode = "silent_with_tool_err";
@@ -718,7 +736,9 @@ describe("Slice 3: BotPersonaConfig, TurnContext ingress & ReplyGate", () => {
       append: async () => false,
       addMember: async () => ({ userId: "u-owner" }),
       members: async () => ["u-owner"],
-      people: async () => [{ userId: "u-owner", email: "owner@example.com", name: "号主" }],
+      people: async () => [
+        { userId: "u-owner", email: "owner@example.com", name: "号主" },
+      ],
       removeMember: async () => {},
     };
 
@@ -995,7 +1015,9 @@ describe("Slice 3: BotPersonaConfig, TurnContext ingress & ReplyGate", () => {
 
     // 验证网页专属语法降级纯函数
     expect(
-      formatImOutboundText("说明：\n```draft\n草稿内容\n```", { markdown: false }),
+      formatImOutboundText("说明：\n```draft\n草稿内容\n```", {
+        markdown: false,
+      }),
     ).toBe("说明：\n草稿内容");
 
     // 验证防混源校验拒绝非 IM TurnContext、跨平台、跨连接与静默控制标记
@@ -1067,7 +1089,8 @@ describe("Slice 3: BotPersonaConfig, TurnContext ingress & ReplyGate", () => {
     expect(resolvedMap["bot-rt"]).toBeDefined();
     expect(seenResolutionContexts[0]).toBe(true);
 
-    let agentMode: "streaming_no_reply" | "dsh_silent_meta" = "streaming_no_reply";
+    let agentMode: "streaming_no_reply" | "dsh_silent_meta" =
+      "streaming_no_reply";
     const runTurn = createTurnRunner({
       conversations: {
         getOrCreateThread: async () => ({}),

@@ -52,10 +52,16 @@ function signedFields(info) {
   const version = text(info.version, "version");
   const file = text(info.path, "path");
   const sha512 = text(info.sha512, "sha512");
-  if (!version || !file || !sha512) fail("ERR_MANIFEST", "更新清单缺少 version / path / sha512");
-  const entry = Array.isArray(info.files) ? info.files.find((f) => f && typeof f === "object" && String(f.url) === file) : null;
+  if (!version || !file || !sha512)
+    fail("ERR_MANIFEST", "更新清单缺少 version / path / sha512");
+  const entry = Array.isArray(info.files)
+    ? info.files.find(
+        (f) => f && typeof f === "object" && String(f.url) === file,
+      )
+    : null;
   // files 里同一个安装包的 sha512 必须和顶层一致：electron-updater 下载、校验用的是 files 里的那一项。
-  if (entry && entry.sha512 != null && String(entry.sha512) !== sha512) fail("ERR_MANIFEST", "更新清单里安装包的 sha512 前后不一致");
+  if (entry && entry.sha512 != null && String(entry.sha512) !== sha512)
+    fail("ERR_MANIFEST", "更新清单里安装包的 sha512 前后不一致");
   return {
     version,
     path: file,
@@ -63,33 +69,63 @@ function signedFields(info) {
     size: entry && entry.size != null ? text(entry.size, "size") : "",
     chisabotShell: text(info.chisabotShell, "chisabotShell").trim(),
     // 和 updater.js 的 requiresFullInstall 同一个理解：只有 true / "true" 算强制重新安装。
-    fullInstall: info.fullInstall === true || info.fullInstall === "true" ? "true" : "false",
+    fullInstall:
+      info.fullInstall === true || info.fullInstall === "true"
+        ? "true"
+        : "false",
   };
 }
 
 /** 被签名的消息：第一行是方案名，之后每项一行 key=value，固定顺序，结尾换行。 */
 function canonicalMessage(info) {
   const f = signedFields(info);
-  const lines = [SCHEME, ...["version", "path", "sha512", "size", "chisabotShell", "fullInstall"].map((k) => `${k}=${f[k]}`)];
+  const lines = [
+    SCHEME,
+    ...[
+      "version",
+      "path",
+      "sha512",
+      "size",
+      "chisabotShell",
+      "fullInstall",
+    ].map((k) => `${k}=${f[k]}`),
+  ];
   return `${lines.join("\n")}\n`;
 }
 
 /** 原始 32 字节公钥。key：Ed25519 公钥或私钥（KeyObject / PEM）。 */
 function rawPublicKey(key) {
-  const pub = key instanceof crypto.KeyObject && key.type === "public" ? key : crypto.createPublicKey(key);
-  return pub.export({ format: "der", type: "spki" }).subarray(ED25519_SPKI_PREFIX.length);
+  const pub =
+    key instanceof crypto.KeyObject && key.type === "public"
+      ? key
+      : crypto.createPublicKey(key);
+  return pub
+    .export({ format: "der", type: "spki" })
+    .subarray(ED25519_SPKI_PREFIX.length);
 }
 
 /** keyId：原始公钥（32 字节）sha256 的前 8 个十六进制字符。 */
 function keyIdOf(publicKeyBase64) {
-  return crypto.createHash("sha256").update(Buffer.from(publicKeyBase64, "base64")).digest("hex").slice(0, 8);
+  return crypto
+    .createHash("sha256")
+    .update(Buffer.from(publicKeyBase64, "base64"))
+    .digest("hex")
+    .slice(0, 8);
 }
 
 function publicKeyObject(publicKeyBase64) {
-  if (typeof publicKeyBase64 !== "string" || !/^[A-Za-z0-9+/]{43}=$/.test(publicKeyBase64)) fail("ERR_KEYS", "公钥不是 32 字节的 base64");
+  if (
+    typeof publicKeyBase64 !== "string" ||
+    !/^[A-Za-z0-9+/]{43}=$/.test(publicKeyBase64)
+  )
+    fail("ERR_KEYS", "公钥不是 32 字节的 base64");
   const raw = Buffer.from(publicKeyBase64, "base64");
   if (raw.length !== 32) fail("ERR_KEYS", "公钥不是 32 字节");
-  return crypto.createPublicKey({ key: Buffer.concat([ED25519_SPKI_PREFIX, raw]), format: "der", type: "spki" });
+  return crypto.createPublicKey({
+    key: Buffer.concat([ED25519_SPKI_PREFIX, raw]),
+    format: "der",
+    type: "spki",
+  });
 }
 
 /**
@@ -97,14 +133,25 @@ function publicKeyObject(publicKeyBase64) {
  * 声明的 keyId 必须和公钥算出来的一致（防抄错）。
  */
 function parseKeys(data) {
-  if (!data || typeof data !== "object" || !Array.isArray(data.keys)) fail("ERR_KEYS", "公钥表格式不对：缺 keys 数组");
+  if (!data || typeof data !== "object" || !Array.isArray(data.keys))
+    fail("ERR_KEYS", "公钥表格式不对：缺 keys 数组");
   const keys = new Map();
   for (const entry of data.keys) {
-    if (!entry || typeof entry !== "object") fail("ERR_KEYS", "公钥表里有无效项");
+    if (!entry || typeof entry !== "object")
+      fail("ERR_KEYS", "公钥表里有无效项");
     const key = publicKeyObject(entry.publicKey);
     const keyId = keyIdOf(entry.publicKey);
-    if (entry.keyId !== undefined && entry.keyId !== keyId) fail("ERR_KEYS", `公钥表的 keyId ${entry.keyId} 和公钥算出来的 ${keyId} 不一致`);
-    keys.set(keyId, { keyId, key, publicKey: entry.publicKey, label: String(entry.label || "") });
+    if (entry.keyId !== undefined && entry.keyId !== keyId)
+      fail(
+        "ERR_KEYS",
+        `公钥表的 keyId ${entry.keyId} 和公钥算出来的 ${keyId} 不一致`,
+      );
+    keys.set(keyId, {
+      keyId,
+      key,
+      publicKey: entry.publicKey,
+      label: String(entry.label || ""),
+    });
   }
   return keys;
 }
@@ -119,7 +166,11 @@ function loadKeys(file = KEYS_FILE) {
   try {
     data = JSON.parse(fs.readFileSync(file, "utf8"));
   } catch (error) {
-    return { enforce: true, keys: new Map(), problem: `读不出更新公钥表：${error.message}` };
+    return {
+      enforce: true,
+      keys: new Map(),
+      problem: `读不出更新公钥表：${error.message}`,
+    };
   }
   try {
     const keys = parseKeys(data);
@@ -131,20 +182,25 @@ function loadKeys(file = KEYS_FILE) {
 
 /** chisabotSig: '<keyId>:<base64 签名>'。 */
 function parseSignature(value) {
-  if (value === undefined || value === null || value === "") fail("ERR_NO_SIGNATURE", "更新清单没有签名");
-  const match = /^([0-9a-f]{8}):([A-Za-z0-9+/]{86}==)$/.exec(String(value).trim());
+  if (value === undefined || value === null || value === "")
+    fail("ERR_NO_SIGNATURE", "更新清单没有签名");
+  const match = /^([0-9a-f]{8}):([A-Za-z0-9+/]{86}==)$/.exec(
+    String(value).trim(),
+  );
   if (!match) fail("ERR_SIGNATURE_FORMAT", "更新清单的签名格式不对");
   return { keyId: match[1], signature: Buffer.from(match[2], "base64") };
 }
 
 /** 只校验清单（不碰安装包）。返回 { keyId, fields }。 */
 function verifyManifest(info, keys) {
-  if (!keys || keys.size === 0) fail("ERR_NO_KEYS", "这个版本没有可用的更新公钥");
+  if (!keys || keys.size === 0)
+    fail("ERR_NO_KEYS", "这个版本没有可用的更新公钥");
   const { keyId, signature } = parseSignature(info?.[SIG_FIELD]);
   const entry = keys.get(keyId);
   if (!entry) fail("ERR_UNKNOWN_KEY", `签名用的密钥 ${keyId} 不在本机公钥表里`);
   const message = Buffer.from(canonicalMessage(info), "utf8");
-  if (!crypto.verify(null, message, entry.key, signature)) fail("ERR_SIGNATURE_MISMATCH", "更新清单的签名不符");
+  if (!crypto.verify(null, message, entry.key, signature))
+    fail("ERR_SIGNATURE_MISMATCH", "更新清单的签名不符");
   return { keyId, fields: signedFields(info) };
 }
 
@@ -181,11 +237,25 @@ function scopedManifest(info, file) {
   const base = file ? path.basename(String(file)) : "";
   if (!base || base === String(info.path || "")) return info;
   const entry = Array.isArray(info.files)
-    ? info.files.find((f) => f && (f.url === base || (typeof f.url === "string" && decodeURIComponent(f.url) === base)))
+    ? info.files.find(
+        (f) =>
+          f &&
+          (f.url === base ||
+            (typeof f.url === "string" && decodeURIComponent(f.url) === base)),
+      )
     : null;
   const sigs = info[SIGS_FIELD];
-  const perFile = sigs && typeof sigs === "object" ? sigs[base] || (entry && sigs[entry.url]) : null;
-  if (perFile) return { ...info, path: entry ? String(entry.url) : base, sha512: entry && entry.sha512 != null ? String(entry.sha512) : "", [SIG_FIELD]: perFile };
+  const perFile =
+    sigs && typeof sigs === "object"
+      ? sigs[base] || (entry && sigs[entry.url])
+      : null;
+  if (perFile)
+    return {
+      ...info,
+      path: entry ? String(entry.url) : base,
+      sha512: entry && entry.sha512 != null ? String(entry.sha512) : "",
+      [SIG_FIELD]: perFile,
+    };
   if (entry) return { ...info, [SIG_FIELD]: "" };
   return info;
 }
@@ -195,14 +265,28 @@ function fileSignatures(info, privateKey) {
   const out = {};
   if (!info || !Array.isArray(info.files)) return out;
   for (const entry of info.files) {
-    if (!entry || typeof entry !== "object" || !entry.url || entry.sha512 == null) continue;
-    out[String(entry.url)] = signManifest({ ...info, path: entry.url, sha512: entry.sha512 }, privateKey);
+    if (
+      !entry ||
+      typeof entry !== "object" ||
+      !entry.url ||
+      entry.sha512 == null
+    )
+      continue;
+    out[String(entry.url)] = signManifest(
+      { ...info, path: entry.url, sha512: entry.sha512 },
+      privateKey,
+    );
   }
   return out;
 }
 
 /** 清单签名 + 下载文件的大小和 sha512。全部通过才返回；任何一项不对都抛 UpdateSignatureError。 */
-async function verifyDownloadedUpdate({ info, file, keys, hashFile = sha512File }) {
+async function verifyDownloadedUpdate({
+  info,
+  file,
+  keys,
+  hashFile = sha512File,
+}) {
   const result = verifyManifest(scopedManifest(info, file), keys);
   if (!file) fail("ERR_NO_FILE", "找不到下载好的安装包");
   let stat;
@@ -211,18 +295,28 @@ async function verifyDownloadedUpdate({ info, file, keys, hashFile = sha512File 
   } catch {
     fail("ERR_NO_FILE", "找不到下载好的安装包");
   }
-  if (result.fields.size && String(stat.size) !== result.fields.size) fail("ERR_SIZE_MISMATCH", "下载的安装包大小和签名不符");
+  if (result.fields.size && String(stat.size) !== result.fields.size)
+    fail("ERR_SIZE_MISMATCH", "下载的安装包大小和签名不符");
   const actual = await hashFile(file);
-  if (actual !== result.fields.sha512) fail("ERR_HASH_MISMATCH", "下载的安装包和签名不符");
+  if (actual !== result.fields.sha512)
+    fail("ERR_HASH_MISMATCH", "下载的安装包和签名不符");
   return result;
 }
 
 /** 签名（scripts/sign-update.js 用）。privateKey：PKCS8 PEM 文本或 KeyObject。返回 chisabotSig 的值。 */
 function signManifest(info, privateKey) {
-  const key = typeof privateKey === "string" ? crypto.createPrivateKey(privateKey) : privateKey;
-  if (key.asymmetricKeyType !== "ed25519") fail("ERR_KEYS", "签名私钥不是 Ed25519");
+  const key =
+    typeof privateKey === "string"
+      ? crypto.createPrivateKey(privateKey)
+      : privateKey;
+  if (key.asymmetricKeyType !== "ed25519")
+    fail("ERR_KEYS", "签名私钥不是 Ed25519");
   const keyId = keyIdOf(rawPublicKey(key).toString("base64"));
-  const signature = crypto.sign(null, Buffer.from(canonicalMessage(info), "utf8"), key);
+  const signature = crypto.sign(
+    null,
+    Buffer.from(canonicalMessage(info), "utf8"),
+    key,
+  );
   return `${keyId}:${signature.toString("base64")}`;
 }
 

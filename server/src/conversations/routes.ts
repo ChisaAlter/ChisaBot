@@ -176,7 +176,9 @@ export function createConversationRoutes(options: {
   }) => Promise<unknown>;
   commitAdmissionPin?: (
     prepared: unknown,
-    tx: { unsafe: <T = unknown[]>(sql: string, params?: unknown[]) => Promise<T> },
+    tx: {
+      unsafe: <T = unknown[]>(sql: string, params?: unknown[]) => Promise<T>;
+    },
   ) => Promise<void>;
   overrideAgent?: (
     actorId: string,

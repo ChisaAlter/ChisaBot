@@ -26,14 +26,8 @@ export const skillFormSchema = z.object({
     .min(1, "请填写标题。")
     .max(120, "标题最多 120 个字。"),
   /** Optional on the server too, which is why there is no minimum here. */
-  summary: z
-    .string()
-    .trim()
-    .max(200, "一句话简介最多 200 个字。"),
-  instructions: z
-    .string()
-    .trim()
-    .min(1, "请填写说明——机器人会照着它做。"),
+  summary: z.string().trim().max(200, "一句话简介最多 200 个字。"),
+  instructions: z.string().trim().min(1, "请填写说明——机器人会照着它做。"),
   /**
    * The tools this skill says it needs, as `<serverId>/<toolName>` refs.
    *

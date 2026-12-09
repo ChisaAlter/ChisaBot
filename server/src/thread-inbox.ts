@@ -65,9 +65,7 @@ type InboxRow = {
   created_at: Date | string;
   read_at: Date | string | null;
 };
-const normalizeTriageStatus = (
-  value: unknown,
-): InboxTriageStatus | null =>
+const normalizeTriageStatus = (value: unknown): InboxTriageStatus | null =>
   value === "revision" || value === "parallel" || value === "supplement"
     ? value
     : null;

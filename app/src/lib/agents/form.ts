@@ -5,11 +5,7 @@ import { z } from "zod";
  * shown next to fields before submit.
  */
 export const agentFormSchema = z.object({
-  name: z
-    .string()
-    .trim()
-    .min(1, "请填写名称。")
-    .max(80, "名称最多 80 个字。"),
+  name: z.string().trim().min(1, "请填写名称。").max(80, "名称最多 80 个字。"),
   title: z
     .string()
     .trim()
@@ -55,14 +51,19 @@ export const emptyAgentForm: AgentFormValues = {
 export const DEFAULT_BOT_TITLE = "私人助手";
 
 /** 「它做什么」留空时存这句（它就是提示词；名字、说话方式、简体中文由服务器每轮另外加，见 shared/bot-prompt.ts）。 */
-export const DEFAULT_PURPOSE = "我的私人助手：回答问题、查资料、帮我把事情办好。";
+export const DEFAULT_PURPOSE =
+  "我的私人助手：回答问题、查资料、帮我把事情办好。";
 
 /**
  * 从「它做什么」取一个短职责（左栏副标题）：第一句、去掉开头的「你是 / 你负责 / 负责 / 帮我」，最多 18 个字。
  * 例：「你是我的英语老师，帮我纠正语法」→「我的英语老师」；「帮我记账」→「记账」。
  */
 export function titleFromPurpose(purpose: string): string {
-  const first = purpose.trim().split(/[。！？!?\n；;，,.：:]/)[0]?.trim() ?? "";
+  const first =
+    purpose
+      .trim()
+      .split(/[。！？!?\n；;，,.：:]/)[0]
+      ?.trim() ?? "";
   const bare = first.replace(/^(你是|你负责|你要|负责|帮我|请)\s*/, "").trim();
   if (!bare) return DEFAULT_BOT_TITLE;
   return bare.length > 18 ? `${bare.slice(0, 17)}…` : bare;
@@ -77,8 +78,15 @@ export function titleFromPurpose(purpose: string): string {
  */
 export function withProfileDefaults(values: AgentFormValues): AgentFormValues {
   const purpose = values.roleDescription.trim();
-  const title = values.title.trim() || (purpose ? titleFromPurpose(purpose) : DEFAULT_BOT_TITLE);
-  return { ...values, name: values.name.trim(), title, roleDescription: purpose || DEFAULT_PURPOSE };
+  const title =
+    values.title.trim() ||
+    (purpose ? titleFromPurpose(purpose) : DEFAULT_BOT_TITLE);
+  return {
+    ...values,
+    name: values.name.trim(),
+    title,
+    roleDescription: purpose || DEFAULT_PURPOSE,
+  };
 }
 
 /** 资料表单只校验这三格；职责、它做什么可以空（保存时补，见 withProfileDefaults）。 */
@@ -86,7 +94,10 @@ export const profileFormSchema = agentFormSchema
   .pick({ name: true, title: true, roleDescription: true })
   .extend({
     title: z.string().trim().max(120, "职责最多 120 个字。"),
-    roleDescription: z.string().trim().max(1000, "「它做什么」最多 1000 个字。"),
+    roleDescription: z
+      .string()
+      .trim()
+      .max(1000, "「它做什么」最多 1000 个字。"),
   });
 
 /** Convert form values to API input; omit an empty key so editing preserves the current credential. */

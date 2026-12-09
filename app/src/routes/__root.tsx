@@ -1,7 +1,4 @@
-import {
-  createRootRouteWithContext,
-  Outlet,
-} from "@tanstack/react-router";
+import { createRootRouteWithContext, Outlet } from "@tanstack/react-router";
 import { useDocumentEvent, useMotionRest } from "@/hooks";
 import { NotFoundRoute } from "@/components/not-found";
 import { StartupFailure } from "@/components/startup-status";
@@ -88,45 +85,45 @@ export const Route = createRootRouteWithContext<RouterContext>()({
  */
 export function useUnclaimedDropGuard() {
   const refuse = (event: DragEvent) => {
-      // Somebody in the tree already claimed it: the composer's container, or any drop target
-      // added later. Returning here is what keeps this guard from becoming the thing that breaks
-      // them.
-      if (event.defaultPrevented) {
-        return;
-      }
-      /*
-       * FILES ONLY, AND THIS NARROWING IS THE DIFFERENCE BETWEEN A FLOOR AND A WRECKING BALL.
-       *
-       * An editable element — a text input, or the composer's own contenteditable editor — is a
-       * drop target the BROWSER makes, with no script calling `preventDefault` anywhere. So a
-       * guard that refused every unclaimed drop would refuse dragging a selected phrase into the
-       * message box, which is a gesture people use and which nothing in this app would have been
-       * left to re-implement.
-       *
-       * `types` carrying "Files" is how a drag says it holds files rather than text, and it is set
-       * on `dragover` as well as on `drop` — the browser deliberately exposes the kinds before it
-       * exposes the contents. A file is also the only payload worth this guard: dropping one is
-       * what unloads the app.
-       *
-       * THE LIMIT THIS LEAVES, NAMED RATHER THAN HIDDEN. A LINK dragged out of another tab and let
-       * go on the page margin still navigates, because its drag carries no file and refusing it
-       * here would also refuse dropping that link into the editor as text. Files are the case that
-       * costs somebody their unsent message; a dragged link is deliberate and rare.
-       */
-      if (!event.dataTransfer?.types.includes("Files")) {
-        return;
-      }
-      event.preventDefault();
-      if (event.type === "dragover") {
-        event.dataTransfer.dropEffect = "none";
-      }
-    };
+    // Somebody in the tree already claimed it: the composer's container, or any drop target
+    // added later. Returning here is what keeps this guard from becoming the thing that breaks
+    // them.
+    if (event.defaultPrevented) {
+      return;
+    }
     /*
-     * Both, and both are needed. `dragover` is what stops the browser treating the document as a
-     * plain navigation target and is what fixes the cursor; `drop` is the event that actually
-     * carries the file, and a browser that never saw a prevented `dragover` — a drop that arrived
-     * some other way, or a `dragover` an extension stopped — would still navigate on it.
+     * FILES ONLY, AND THIS NARROWING IS THE DIFFERENCE BETWEEN A FLOOR AND A WRECKING BALL.
+     *
+     * An editable element — a text input, or the composer's own contenteditable editor — is a
+     * drop target the BROWSER makes, with no script calling `preventDefault` anywhere. So a
+     * guard that refused every unclaimed drop would refuse dragging a selected phrase into the
+     * message box, which is a gesture people use and which nothing in this app would have been
+     * left to re-implement.
+     *
+     * `types` carrying "Files" is how a drag says it holds files rather than text, and it is set
+     * on `dragover` as well as on `drop` — the browser deliberately exposes the kinds before it
+     * exposes the contents. A file is also the only payload worth this guard: dropping one is
+     * what unloads the app.
+     *
+     * THE LIMIT THIS LEAVES, NAMED RATHER THAN HIDDEN. A LINK dragged out of another tab and let
+     * go on the page margin still navigates, because its drag carries no file and refusing it
+     * here would also refuse dropping that link into the editor as text. Files are the case that
+     * costs somebody their unsent message; a dragged link is deliberate and rare.
      */
+    if (!event.dataTransfer?.types.includes("Files")) {
+      return;
+    }
+    event.preventDefault();
+    if (event.type === "dragover") {
+      event.dataTransfer.dropEffect = "none";
+    }
+  };
+  /*
+   * Both, and both are needed. `dragover` is what stops the browser treating the document as a
+   * plain navigation target and is what fixes the cursor; `drop` is the event that actually
+   * carries the file, and a browser that never saw a prevented `dragover` — a drop that arrived
+   * some other way, or a `dragover` an extension stopped — would still navigate on it.
+   */
   useDocumentEvent("dragover", refuse);
   useDocumentEvent("drop", refuse);
 }
@@ -141,7 +138,9 @@ function RootComponent() {
         <DesktopStrip />
         <TooltipProvider>
           {/* Standalone pages and 404s need the same foreground layer as the app shell. */}
-          <div className="relative z-10"><Outlet /></div>
+          <div className="relative z-10">
+            <Outlet />
+          </div>
           <PageLoaderHost />
           <Toaster />
           <AfterIdle>

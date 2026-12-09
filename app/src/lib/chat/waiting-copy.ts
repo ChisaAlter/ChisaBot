@@ -64,5 +64,5 @@ export function pickWaitingCopyIndex(
 export function nextWaitingCopyIndex(currentIndex: number): number {
   const count = WAITING_COPY_POOL.length;
   const safe = Number.isFinite(currentIndex) ? Math.trunc(currentIndex) : 0;
-  return (((safe % count) + count + 1) % count);
+  return ((safe % count) + count + 1) % count;
 }

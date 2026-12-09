@@ -26,7 +26,13 @@ import {
 import { Button } from "@/components/ui/button";
 import { DeviceErrorCard } from "@/components/devices/device-page-parts";
 import { AddServerCard } from "@/components/devices/full-access";
-import { DEVICE_KIND_LABEL, type DeviceKind, deviceKind, deviceListQueryOptions, pcDownloadQueryOptions } from "@/lib/devices";
+import {
+  DEVICE_KIND_LABEL,
+  type DeviceKind,
+  deviceKind,
+  deviceListQueryOptions,
+  pcDownloadQueryOptions,
+} from "@/lib/devices";
 import { usePcLocal } from "@/lib/pc-bridge";
 import { isMobilePlatform } from "../../../../../../shared/devices";
 
@@ -123,21 +129,33 @@ function DevicesPage() {
             >
               {active.length ? (
                 // 按类型分组：电脑 / 浏览器扩展 / 服务器 / 手机（只有一种时不写组名）。
-                (["pc", "extension", "server", "phone"] as DeviceKind[]).map((kind) => {
-                  const group = active.filter((device) => deviceKind(device) === kind);
-                  if (!group.length) return null;
-                  const kinds = new Set(active.map((device) => deviceKind(device)));
-                  return (
-                    <div className="device-group" key={kind}>
-                      {kinds.size > 1 ? <h3 className="device-group-t">{`${DEVICE_KIND_LABEL[kind]}（${group.length}）`}</h3> : null}
-                      <PageRows>
-                        {group.map((device) => (
-                          <DeviceRow device={device} isThisPc={local?.deviceId === device.id} key={device.id} />
-                        ))}
-                      </PageRows>
-                    </div>
-                  );
-                })
+                (["pc", "extension", "server", "phone"] as DeviceKind[]).map(
+                  (kind) => {
+                    const group = active.filter(
+                      (device) => deviceKind(device) === kind,
+                    );
+                    if (!group.length) return null;
+                    const kinds = new Set(
+                      active.map((device) => deviceKind(device)),
+                    );
+                    return (
+                      <div className="device-group" key={kind}>
+                        {kinds.size > 1 ? (
+                          <h3 className="device-group-t">{`${DEVICE_KIND_LABEL[kind]}（${group.length}）`}</h3>
+                        ) : null}
+                        <PageRows>
+                          {group.map((device) => (
+                            <DeviceRow
+                              device={device}
+                              isThisPc={local?.deviceId === device.id}
+                              key={device.id}
+                            />
+                          ))}
+                        </PageRows>
+                      </div>
+                    );
+                  },
+                )
               ) : (
                 <NoDevices />
               )}

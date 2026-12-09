@@ -1,8 +1,21 @@
-import { IconAlertCircle, IconHandStop, IconShieldCheck } from "@tabler/icons-react";
+import {
+  IconAlertCircle,
+  IconHandStop,
+  IconShieldCheck,
+} from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
-import { BOT_PERMISSION_INFO, BOT_PERMISSION_MODES, type BotPermissionMode } from "../../../../shared/bot-permission";
+import {
+  BOT_PERMISSION_INFO,
+  BOT_PERMISSION_MODES,
+  type BotPermissionMode,
+} from "../../../../shared/bot-permission";
 import { BotAvatar } from "@/components/agents/bot-avatar";
-import { PageEmpty, PageRows, PageSection, PageSkeleton } from "@/components/layout/page-shell";
+import {
+  PageEmpty,
+  PageRows,
+  PageSection,
+  PageSkeleton,
+} from "@/components/layout/page-shell";
 import { Button } from "@/components/ui/button";
 import {
   Item,
@@ -17,15 +30,23 @@ import { Separator } from "@/components/ui/separator";
 import { ErrorCard } from "@/components/ui/skyglass";
 import { toast } from "@/components/ui/toast";
 import { type AgentProfile, agentListQueryOptions } from "@/lib/agents/queries";
-import { botPermissionQueryOptions, useSetBotPermission } from "@/lib/bot-permission";
+import {
+  botPermissionQueryOptions,
+  useSetBotPermission,
+} from "@/lib/bot-permission";
 import { cn } from "@/lib/utils";
 
-const ICON: Record<BotPermissionMode, typeof IconHandStop> = { ask: IconHandStop, full: IconAlertCircle };
+const ICON: Record<BotPermissionMode, typeof IconHandStop> = {
+  ask: IconHandStop,
+  full: IconAlertCircle,
+};
 
 /** 设置 → 机器人 → 权限与审批 顶部：每个机器人一行「请求批准 / 完全访问」（和聊天输入框里的开关是同一个值，DESIGN.md §97）。 */
 export function BotPermissionsSection() {
   const bots = useQuery(agentListQueryOptions());
-  const list = (bots.data ?? []).filter((bot) => !(bot as { deletedAt?: unknown }).deletedAt);
+  const list = (bots.data ?? []).filter(
+    (bot) => !(bot as { deletedAt?: unknown }).deletedAt,
+  );
   return (
     <PageSection
       description="和聊天输入框左下角的开关是同一个设置。「请求批准」：在电脑上运行命令、改写文件、安装软件前先问你；「完全访问」：这些直接做。"
@@ -40,7 +61,12 @@ export function BotPermissionsSection() {
       ) : bots.isError ? (
         <ErrorCard
           action={
-            <Button className="mt-2" onClick={() => void bots.refetch()} size="sm" variant="outline">
+            <Button
+              className="mt-2"
+              onClick={() => void bots.refetch()}
+              size="sm"
+              variant="outline"
+            >
               {"重试"}
             </Button>
           }
@@ -77,9 +103,16 @@ function BotPermissionRow({ bot }: { bot: AgentProfile }) {
   async function pick(next: BotPermissionMode) {
     if (next === mode && state.data?.stored) return;
     try {
-      if (await choose(next)) toast.success(next === "full" ? `「${bot.name}」已开启完全访问` : `「${bot.name}」已改为请求批准`);
+      if (await choose(next))
+        toast.success(
+          next === "full"
+            ? `「${bot.name}」已开启完全访问`
+            : `「${bot.name}」已改为请求批准`,
+        );
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "权限没保存上，请重试");
+      toast.error(
+        error instanceof Error ? error.message : "权限没保存上，请重试",
+      );
     }
   }
   return (
@@ -98,7 +131,14 @@ function BotPermissionRow({ bot }: { bot: AgentProfile }) {
         </ItemDescription>
       </ItemContent>
       <ItemActions className="shrink-0">
-        <div aria-label={`「${bot.name}」的权限`} className="sg-segmented perm-seg" data-testid="bot-permission-seg" {...keys.groupProps} ref={keys.groupRef} role="radiogroup">
+        <div
+          aria-label={`「${bot.name}」的权限`}
+          className="sg-segmented perm-seg"
+          data-testid="bot-permission-seg"
+          {...keys.groupProps}
+          ref={keys.groupRef}
+          role="radiogroup"
+        >
           {BOT_PERMISSION_MODES.map((option) => {
             const Icon = ICON[option];
             return (

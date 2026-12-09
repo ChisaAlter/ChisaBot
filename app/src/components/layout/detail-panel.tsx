@@ -86,9 +86,7 @@ function DetailPanelPane({
           <SheetTitle className="h-12 shrink-0 px-4 pr-12 flex items-center">
             {title ?? "详情"}
           </SheetTitle>
-          <div className="flex-1 min-h-0 overflow-y-auto">
-            {retainedDetail}
-          </div>
+          <div className="flex-1 min-h-0 overflow-y-auto">{retainedDetail}</div>
         </SheetContent>
       </Sheet>
     );
@@ -99,9 +97,7 @@ function DetailPanelPane({
       animate={{ width: open ? detailWidth : 0 }}
       className="shrink-0 overflow-hidden"
       // No entry animation on first paint: URL-opened panels should appear as initial state.
-      initial={
-        initialAnimate && !shouldReduceMotion ? { width: 0 } : false
-      }
+      initial={initialAnimate && !shouldReduceMotion ? { width: 0 } : false}
       onAnimationComplete={finishClose}
       transition={{
         duration: shouldReduceMotion ? 0 : ANIMATION_DURATION_SECONDS,
@@ -141,9 +137,7 @@ function DetailPanelPane({
               y: shouldReduceMotion ? 0 : CONTENT_ENTRANCE_OFFSET_PX,
             }}
             transition={{
-              delay: shouldReduceMotion
-                ? 0
-                : CONTENT_ENTRANCE_DELAY_SECONDS,
+              delay: shouldReduceMotion ? 0 : CONTENT_ENTRANCE_DELAY_SECONDS,
               duration: CONTENT_ENTRANCE_SECONDS,
               ease: EASE_OUT,
             }}

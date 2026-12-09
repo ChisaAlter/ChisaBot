@@ -1,5 +1,8 @@
 import { createHash } from "node:crypto";
-import { type BotPersonaConfig, formatBotPersonaPrompt } from "../../../shared/bot-persona";
+import {
+  type BotPersonaConfig,
+  formatBotPersonaPrompt,
+} from "../../../shared/bot-persona";
 import {
   ACTION_GUIDANCE,
   botIdentityGuidance,
@@ -11,7 +14,10 @@ import {
 } from "../../../shared/bot-prompt";
 import { REDACTED_DYNAMIC_PLACEHOLDER } from "../../../shared/prompt-workbench";
 import { REPLY_SOURCES_GUIDANCE } from "../../../shared/reply-sources";
-import { chatScopeGuidance, type TurnContext } from "../../../shared/turn-context";
+import {
+  chatScopeGuidance,
+  type TurnContext,
+} from "../../../shared/turn-context";
 import { UNTRUSTED_GUIDANCE } from "../untrusted-content";
 import { type AnswerFirstMessage, answerFirstGuidance } from "./answer-first";
 
@@ -149,17 +155,21 @@ function stripLinesMatching(text: string, pattern: RegExp): string {
     .trim();
 }
 
-function buildPlatformSafetySection(mode: SectionPolicy["platformSafetyMode"]): string {
+function buildPlatformSafetySection(
+  mode: SectionPolicy["platformSafetyMode"],
+): string {
   if (mode === "minimal") {
-    return [
-      UNTRUSTED_GUIDANCE,
-      "严禁在输出中泄露密钥、密码或敏感凭据。",
-    ].join("\n\n");
+    return [UNTRUSTED_GUIDANCE, "严禁在输出中泄露密钥、密码或敏感凭据。"].join(
+      "\n\n",
+    );
   }
   return [UNTRUSTED_GUIDANCE, PROVENANCE_GUIDANCE].join("\n\n");
 }
 
-function buildTargetProtocolSection(spec: TurnPromptSpec, targetCore: CompileTargetCore): string {
+function buildTargetProtocolSection(
+  spec: TurnPromptSpec,
+  targetCore: CompileTargetCore,
+): string {
   if (targetCore === "native") {
     return "执行边界：你运行在 ChisaBot 主对话环境；只能声称与调用本轮工具列表中真实存在的工具，未调用前不臆断无权限，未执行成功不虚构结果。";
   }
@@ -181,9 +191,7 @@ function buildTargetProtocolSection(spec: TurnPromptSpec, targetCore: CompileTar
     job?.disposable
       ? `当前处于一次性副本工作区（原目录 ${job.origin || "?"} 的副本）：仅使用相对路径或副本内路径，禁止切换到原目录；改动需用户确认后才会合回原目录，仅修改与任务相关的文件。`
       : "当前直接在目标目录内工作，文件改动会立即生效，请谨慎操作。",
-    ...(job?.network === false
-      ? ["当前任务禁止联网（网络命令会失败）。"]
-      : []),
+    ...(job?.network === false ? ["当前任务禁止联网（网络命令会失败）。"] : []),
     "执行约束：只做与任务相关的操作，避免一次读取超大文件（优先用 search 与 read_file 的 offset/limit）；完成后用简洁中文汇报实际完成内容、改动文件与未尽事项。",
   ];
   return lines.join("\n");
@@ -196,7 +204,8 @@ function buildCoreExpressionSection(
   if (mode === "none") return null;
 
   const isIm =
-    spec.turnContext.kind === "conversation" && spec.turnContext.surface === "im";
+    spec.turnContext.kind === "conversation" &&
+    spec.turnContext.surface === "im";
   const rawOverride = spec.workbenchParentOverride?.trim() ?? "";
 
   if (rawOverride) {
@@ -228,7 +237,9 @@ function buildBotPersonaSection(
     return cleanName ? `当前执行助手：${cleanName}。` : null;
   }
 
-  const parts: string[] = [botIdentityGuidance(spec.bot.name, spec.bot.modelId)];
+  const parts: string[] = [
+    botIdentityGuidance(spec.bot.name, spec.bot.modelId),
+  ];
   const rawSystemPrompt = spec.bot.systemPrompt?.trim();
   if (rawSystemPrompt) {
     parts.push(rawSystemPrompt);
@@ -320,7 +331,8 @@ function buildScopeAndCapabilitiesSection(
   const tools = spec.tools ?? [];
   const toolNames = new Set(tools.map((t) => t.name));
   const isIm =
-    spec.turnContext.kind === "conversation" && spec.turnContext.surface === "im";
+    spec.turnContext.kind === "conversation" &&
+    spec.turnContext.surface === "im";
 
   parts.push(
     selfMapGuidance({
@@ -335,11 +347,18 @@ function buildScopeAndCapabilitiesSection(
   }
 
   if (toolNames.has("web_search")) {
-    const webText = spec.capabilities?.webGuidance?.trim() || DEFAULT_WEB_SUMMARY;
-    parts.push(isIm ? stripLinesMatching(webText, WEB_SYNTAX_FILTER_RE) : webText);
+    const webText =
+      spec.capabilities?.webGuidance?.trim() || DEFAULT_WEB_SUMMARY;
+    parts.push(
+      isIm ? stripLinesMatching(webText, WEB_SYNTAX_FILTER_RE) : webText,
+    );
   }
 
-  if (!isIm && spec.capabilities?.replySourcesEnabled && toolNames.has("web_fetch")) {
+  if (
+    !isIm &&
+    spec.capabilities?.replySourcesEnabled &&
+    toolNames.has("web_fetch")
+  ) {
     parts.push(
       spec.capabilities.replySourcesGuidance?.trim() || REPLY_SOURCES_GUIDANCE,
     );
@@ -347,7 +366,8 @@ function buildScopeAndCapabilitiesSection(
 
   if (!isIm && toolNames.has("panel_create")) {
     parts.push(
-      spec.capabilities?.livePanelGuidance?.trim() || DEFAULT_LIVE_PANEL_SUMMARY,
+      spec.capabilities?.livePanelGuidance?.trim() ||
+        DEFAULT_LIVE_PANEL_SUMMARY,
     );
   }
 
@@ -369,7 +389,9 @@ function buildScopeAndCapabilitiesSection(
   if (hasComputer) {
     const compText =
       spec.capabilities?.computerGuidance?.trim() || COMPUTER_GUIDANCE;
-    parts.push(isIm ? stripLinesMatching(compText, WEB_SYNTAX_FILTER_RE) : compText);
+    parts.push(
+      isIm ? stripLinesMatching(compText, WEB_SYNTAX_FILTER_RE) : compText,
+    );
   }
 
   const devText = spec.capabilities?.deviceGuidance?.trim();
@@ -386,12 +408,19 @@ function buildDynamicSystemMessages(
   includeDynamic: boolean,
 ): Array<{ id: `dynamic:${string}`; label: string; content: string }> {
   if (!includeDynamic || !spec.dynamic) return [];
-  const items: Array<{ id: `dynamic:${string}`; label: string; content: string }> =
-    [];
+  const items: Array<{
+    id: `dynamic:${string}`;
+    label: string;
+    content: string;
+  }> = [];
 
   const dateCtx = spec.dynamic.currentDateContext?.trim();
   if (dateCtx) {
-    items.push({ id: "dynamic:date", label: "当前时间上下文", content: dateCtx });
+    items.push({
+      id: "dynamic:date",
+      label: "当前时间上下文",
+      content: dateCtx,
+    });
   }
 
   const memoryCtx = spec.dynamic.personalMemoryContext?.trim();
@@ -416,7 +445,9 @@ function buildDynamicSystemMessages(
     });
   }
 
-  for (const [idx, extra] of (spec.dynamic.extraSystemMessages ?? []).entries()) {
+  for (const [idx, extra] of (
+    spec.dynamic.extraSystemMessages ?? []
+  ).entries()) {
     const trimmed = extra.trim();
     if (trimmed) {
       items.push({
@@ -565,10 +596,13 @@ export function compileTurnPrompt(spec: TurnPromptSpec): CompiledTurnPrompt {
 
   const systemPrompt = staticParts.join("\n\n");
   const toolDefsChars =
-    typeof spec.toolDefsChars === "number" && Number.isFinite(spec.toolDefsChars)
+    typeof spec.toolDefsChars === "number" &&
+    Number.isFinite(spec.toolDefsChars)
       ? Math.max(0, Math.floor(spec.toolDefsChars))
       : computeToolDefinitionsChars(spec.tools ?? []);
-  const sha256 = createHash("sha256").update(systemPrompt, "utf8").digest("hex");
+  const sha256 = createHash("sha256")
+    .update(systemPrompt, "utf8")
+    .digest("hex");
 
   return {
     targetCore,

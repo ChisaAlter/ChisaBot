@@ -32,7 +32,9 @@ export function InlineApproval({
 }) {
   const cache = useQueryClient();
   const visibility = useKeptVisibility();
-  const inbox = useQuery(approvalInboxOptions({ poll: () => visibility.get() }));
+  const inbox = useQuery(
+    approvalInboxOptions({ poll: () => visibility.get() }),
+  );
   const [decidedStatus, setDecidedStatus] = useState<
     "approved" | "denied" | null
   >(null);
@@ -297,7 +299,9 @@ export function PendingApprovals({
   replyToMessageId?: string | null;
 }) {
   const visibility = useKeptVisibility();
-  const inbox = useQuery(approvalInboxOptions({ poll: () => visibility.get() }));
+  const inbox = useQuery(
+    approvalInboxOptions({ poll: () => visibility.get() }),
+  );
   const waiting = new Set(
     (inbox.data?.requests ?? [])
       .filter((request) => request.status === "pending")

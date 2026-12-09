@@ -722,12 +722,19 @@ function verifyLocalServerDir(
       path.join(dshCoreDir, "node_modules"),
     ]) {
       if (fs.existsSync(forbidden)) {
-        throw new Error(`平铺暂存目录 core/ 中禁止嵌套 node_modules：${forbidden}`);
+        throw new Error(
+          `平铺暂存目录 core/ 中禁止嵌套 node_modules：${forbidden}`,
+        );
       }
     }
   }
 
-  const pgliteDist = path.join(serverDepsDir, "@electric-sql", "pglite", "dist");
+  const pgliteDist = path.join(
+    serverDepsDir,
+    "@electric-sql",
+    "pglite",
+    "dist",
+  );
   const hasNewPglite =
     fs.existsSync(path.join(pgliteDist, "pglite.wasm")) &&
     fs.existsSync(path.join(pgliteDist, "pglite.data"));
@@ -805,10 +812,7 @@ function verifyLocalServerDir(
     if (!fs.existsSync(dshPkgPath)) {
       throw new Error(`缺少 DSH 运行时 package.json：${dshPkgPath}`);
     }
-    if (
-      !fs.existsSync(dshDepsDir) ||
-      !fs.statSync(dshDepsDir).isDirectory()
-    ) {
+    if (!fs.existsSync(dshDepsDir) || !fs.statSync(dshDepsDir).isDirectory()) {
       throw new Error(`缺少 DSH 运行时依赖目录：${dshDepsDir}`);
     }
     const dshPkg = JSON.parse(fs.readFileSync(dshPkgPath, "utf8"));
@@ -865,7 +869,8 @@ function argValue(argv, flag) {
 }
 
 function main(argv) {
-  const targetPlatform = argValue(argv, "--target-platform") || process.platform;
+  const targetPlatform =
+    argValue(argv, "--target-platform") || process.platform;
   const targetArch = argValue(argv, "--target-arch") || process.arch;
   const verifyTarget = argValue(argv, "--verify-dir");
   if (verifyTarget) {

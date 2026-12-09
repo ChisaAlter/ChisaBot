@@ -455,17 +455,17 @@ export function createTurnRunner(options: {
     const turnContext = resolveTurnContext({
       conversationId: threadId,
       threadId,
-      ...(isGroupChatProps(effectiveForwardedProps) ? { isGroupChat: true } : {}),
+      ...(isGroupChatProps(effectiveForwardedProps)
+        ? { isGroupChat: true }
+        : {}),
       ...(groupTriggerMode ? { groupTriggerMode } : {}),
       ...(initiator.kind === "routine" && initiator.id.startsWith("im:")
         ? { surface: "im" as const }
         : {}),
-      ...(initiator.kind === "routine" &&
-      initiator.id.startsWith("schedule:")
+      ...(initiator.kind === "routine" && initiator.id.startsWith("schedule:")
         ? { isSchedule: true }
         : {}),
-      ...(initiator.kind === "routine" &&
-      initiator.id.startsWith("follow-up:")
+      ...(initiator.kind === "routine" && initiator.id.startsWith("follow-up:")
         ? { isWakeUp: true }
         : {}),
       forwardedProps: effectiveForwardedProps,
@@ -588,9 +588,10 @@ export function createTurnRunner(options: {
               event: { delta: string };
               textMessageBuffer: string;
             }) => {
-              const candidate = [...chunks, `${textMessageBuffer}${event.delta}`].join(
-                "\n\n",
-              );
+              const candidate = [
+                ...chunks,
+                `${textMessageBuffer}${event.delta}`,
+              ].join("\n\n");
               if (
                 canFlushStreamingPrefix(
                   candidate,
@@ -753,7 +754,8 @@ export function createTurnRunner(options: {
                   .content;
                 if (
                   typeof content === "string" &&
-                  (content.startsWith("Error:") || content.startsWith("Refused."))
+                  (content.startsWith("Error:") ||
+                    content.startsWith("Refused."))
                 ) {
                   hasToolErrors = true;
                 }

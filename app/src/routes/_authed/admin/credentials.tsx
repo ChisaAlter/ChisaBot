@@ -122,7 +122,8 @@ function CredentialsPage() {
       backButton={{ label: "模型", linkProps: { to: "/admin/models" } }}
       description={
         <>
-          凭据为只写存储，保存后不再显示原文。常规聊天模型、接口地址和 API Key 可在
+          凭据为只写存储，保存后不再显示原文。常规聊天模型、接口地址和 API Key
+          可在
           <Link
             className="text-foreground underline underline-offset-4"
             to="/admin/models"
@@ -138,9 +139,7 @@ function CredentialsPage() {
         description="为此次部署持有，一旦保存后不再显示。"
         dirty={form.state.isDirty}
         error={
-          createCredential.error
-            ? "无法保存凭据，请检查填写内容后重试。"
-            : null
+          createCredential.error ? "无法保存凭据，请检查填写内容后重试。" : null
         }
         footer={
           <>

@@ -17,13 +17,7 @@ export type AIState =
   | "done"
   | "error";
 
-type AIStateMotif =
-  | "breathe"
-  | "receive"
-  | "scan"
-  | "pulse"
-  | "ping"
-  | "fault";
+type AIStateMotif = "breathe" | "receive" | "scan" | "pulse" | "ping" | "fault";
 
 type AIStateAccent = "success" | "danger" | null;
 

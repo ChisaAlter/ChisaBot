@@ -4,7 +4,8 @@
  */
 const SUMMARIES: Record<string, string> = {
   parallel: "搜索公开网页、提取来源内容。少量使用免费，不用账号。",
-  "parallel-authenticated": "用本部署的 Parallel API key 搜索公开网页、提取内容。",
+  "parallel-authenticated":
+    "用本部署的 Parallel API key 搜索公开网页、提取内容。",
   "google-drive": "提问的人自己 Google Drive 里的文件。",
   notion: "提问的人自己 Notion 里的页面和数据库。",
   routines: "在你交代的职责发生时叫醒机器人的事件触发。",
@@ -15,7 +16,10 @@ const TITLES: Record<string, string> = {
   routines: "事件触发",
 };
 
-export function pluginSummary(key: string | undefined, fallback?: string | null): string | undefined {
+export function pluginSummary(
+  key: string | undefined,
+  fallback?: string | null,
+): string | undefined {
   return (key && SUMMARIES[key]) || fallback || undefined;
 }
 

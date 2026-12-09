@@ -21,7 +21,9 @@ export function isPhone(): boolean {
 }
 
 export function isStandalone(): boolean {
-  return typeof document !== "undefined" && root().hasAttribute("data-standalone");
+  return (
+    typeof document !== "undefined" && root().hasAttribute("data-standalone")
+  );
 }
 
 export function isIOS(): boolean {
@@ -29,7 +31,9 @@ export function isIOS(): boolean {
 }
 
 export function isAndroidApp(): boolean {
-  return typeof document !== "undefined" && root().hasAttribute("data-android-app");
+  return (
+    typeof document !== "undefined" && root().hasAttribute("data-android-app")
+  );
 }
 
 /** 窄窗口查询（与 styles.css 的 767px 断点一致）。 */
@@ -55,7 +59,10 @@ function widthFeature(feature: string): Verdict | undefined {
   let m = /^\(max-width: ?([\d.]+)(px|rem|em)\)$/i.exec(f);
   if (m) return toPx(m[1], m[2]) >= NARROW_ON_FROM ? "on" : null;
   m = /^\(width ?(<=?) ?([\d.]+)(px|rem|em)\)$/i.exec(f);
-  if (m) return toPx(m[2], m[3]) - (m[1] === "<" ? 0.02 : 0) >= NARROW_ON_FROM ? "on" : null;
+  if (m)
+    return toPx(m[2], m[3]) - (m[1] === "<" ? 0.02 : 0) >= NARROW_ON_FROM
+      ? "on"
+      : null;
   m = /^\(min-width: ?([\d.]+)(px|rem|em)\)$/i.exec(f);
   if (m) return toPx(m[1], m[2]) >= WIDE_OFF_FROM ? "off" : null;
   m = /^\(width ?(>=?) ?([\d.]+)(px|rem|em)\)$/i.exec(f);
@@ -65,11 +72,16 @@ function widthFeature(feature: string): Verdict | undefined {
 
 /** 整条媒体查询（可能带逗号、`and`、`screen and`）在手机上的结论；与宽度无关或拿不准就返回 null（不动）。 */
 export function phoneMediaVerdict(mediaText: string): Verdict {
-  const parts = mediaText.split(",").map((part) => part.trim()).filter(Boolean);
+  const parts = mediaText
+    .split(",")
+    .map((part) => part.trim())
+    .filter(Boolean);
   if (parts.length === 0) return null;
   const results: Verdict[] = [];
   for (const part of parts) {
-    const conditions = part.replace(/^(only )?(screen|all) and /i, "").split(/ and /i);
+    const conditions = part
+      .replace(/^(only )?(screen|all) and /i, "")
+      .split(/ and /i);
     let verdict: Verdict = null;
     let sawOn = false;
     let sawOff = false;
@@ -124,7 +136,9 @@ function watchNewSheets() {
   const onNode = (node: Node) => {
     if (node instanceof HTMLLinkElement && /stylesheet/i.test(node.rel)) {
       if (node.sheet) patchSheet(node.sheet);
-      node.addEventListener("load", () => patchSheet(node.sheet), { once: true });
+      node.addEventListener("load", () => patchSheet(node.sheet), {
+        once: true,
+      });
     } else if (node instanceof HTMLStyleElement) {
       patchSheet(node.sheet);
     }
@@ -134,7 +148,8 @@ function watchNewSheets() {
       if (record.type === "childList") {
         record.addedNodes.forEach(onNode);
         // Vite dev rewrites <style> text in place on HMR: that sheet is new.
-        if (record.target instanceof HTMLStyleElement) patchSheet(record.target.sheet);
+        if (record.target instanceof HTMLStyleElement)
+          patchSheet(record.target.sheet);
       }
     }
   }).observe(document.head, { childList: true, subtree: true });
@@ -163,7 +178,8 @@ function installViewportHeight() {
       orientation = now;
       tallest = 0;
     }
-    const height = vv && Math.abs(vv.scale - 1) < 0.01 ? vv.height : window.innerHeight;
+    const height =
+      vv && Math.abs(vv.scale - 1) < 0.01 ? vv.height : window.innerHeight;
     tallest = Math.max(tallest, window.innerHeight, height);
     el.style.setProperty("--app-h", `${Math.round(height)}px`);
     const shrunk = lastHeight > 0 ? lastHeight - height : 0;
@@ -174,7 +190,8 @@ function installViewportHeight() {
     if (keyboard) el.setAttribute("data-keyboard", "");
     else el.removeAttribute("data-keyboard");
     // iOS 聚焦输入框时会把整页往上推；外壳已经缩到可视高度，推回去。
-    if (keyboard && (window.scrollY || 0) !== 0 && isIOS()) window.scrollTo(0, 0);
+    if (keyboard && (window.scrollY || 0) !== 0 && isIOS())
+      window.scrollTo(0, 0);
   };
   const schedule = () => {
     if (!frame) frame = requestAnimationFrame(update);

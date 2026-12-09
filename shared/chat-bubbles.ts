@@ -74,8 +74,7 @@ const QUOTE = /^\s{0,3}>\s?/;
 const HEADING = /^\s{0,3}#{1,6}\s/;
 const SETEXT_UNDERLINE = /^\s{0,3}(?:={2,}|-{2,})\s*$/;
 const LIST_ITEM = /^\s{0,3}(?:[-*+]|\d{1,3}[.)])\s+/;
-const TABLE_SEPARATOR =
-  /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$/;
+const TABLE_SEPARATOR = /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$/;
 const STANDALONE_ACTION_PILL = /^\[([^\]]{2,32})\]\((\/[a-zA-Z0-9/_?=&#-]*)\)$/;
 
 type Block = {
@@ -221,9 +220,7 @@ const isActionPillBlock = (b: Block) =>
   STANDALONE_ACTION_PILL.test((b.lines[0] ?? "").trim());
 
 const isQuoteOnlyBlock = (b: Block) =>
-  !b.fence &&
-  b.lines.length > 0 &&
-  b.lines.every((line) => QUOTE.test(line));
+  !b.fence && b.lines.length > 0 && b.lines.every((line) => QUOTE.test(line));
 
 function hasMarkdownTable(lines: string[]): boolean {
   for (let i = 1; i < lines.length; i++) {
@@ -409,7 +406,11 @@ function computeDocTriggers(prepared: Block[]): boolean {
     for (let li = 0; li < rest.length; li++) {
       const line = rest[li] ?? "";
       if (HEADING.test(line)) return true;
-      if (li > 0 && SETEXT_UNDERLINE.test(line) && (rest[li - 1] ?? "").trim()) {
+      if (
+        li > 0 &&
+        SETEXT_UNDERLINE.test(line) &&
+        (rest[li - 1] ?? "").trim()
+      ) {
         return true;
       }
       if (QUOTE.test(line)) return true;

@@ -69,9 +69,7 @@ describe("BotPersonaConfig & TurnContext & Silent tokens", () => {
       replyLength: "concise",
       proactivity: "restrained",
       avoidPhrases: ["好问题！", "希望对你有帮助"],
-      examples: [
-        { user: "明天上海天气怎样", bot: "晴，16–24℃，不用带伞。" },
-      ],
+      examples: [{ user: "明天上海天气怎样", bot: "晴，16–24℃，不用带伞。" }],
     };
     expect(botPersonaSchema.safeParse(valid).success).toBe(true);
     expect(botPersonaSchema.safeParse(DEFAULT_BOT_PERSONA).success).toBe(true);
@@ -381,7 +379,9 @@ describe("PromptCompiler budgets, KV prefix sharing, Workbench & Whitelists", ()
     });
 
     expect(compiled.systemPrompt).toContain(UNTRUSTED_GUIDANCE);
-    expect(compiled.systemPrompt).toContain("仅用三句话直接作答，保持冷静客观。");
+    expect(compiled.systemPrompt).toContain(
+      "仅用三句话直接作答，保持冷静客观。",
+    );
     // 真替换：绝不叠加原默认 WORK_STYLE_GUIDANCE 文本
     expect(compiled.systemPrompt).not.toContain("管家口吻：干脆、温和");
 
@@ -391,12 +391,8 @@ describe("PromptCompiler budgets, KV prefix sharing, Workbench & Whitelists", ()
       compiled.sharedPrefixChars,
     );
     expect(updatedDetail.assembly?.sha256).toBe(compiled.sha256);
-    expect(updatedDetail.assembly?.assembledPreview).not.toContain(
-      "不吃香菜",
-    );
-    expect(updatedDetail.assembly?.assembledPreview).not.toContain(
-      "周三例会",
-    );
+    expect(updatedDetail.assembly?.assembledPreview).not.toContain("不吃香菜");
+    expect(updatedDetail.assembly?.assembledPreview).not.toContain("周三例会");
     expect(updatedDetail.assembly?.assembledPreview).toContain(
       REDACTED_DYNAMIC_PLACEHOLDER,
     );
@@ -416,7 +412,9 @@ describe("PromptCompiler budgets, KV prefix sharing, Workbench & Whitelists", ()
     await migratedStore.ensure();
     const migratedDetail = await migratedStore.get("parent");
     expect(migratedDetail.content).toBe(WORK_STYLE_GUIDANCE);
-    expect(migratedDetail.previous?.content).toBe("旧版定制提示词（含过时拼接）");
+    expect(migratedDetail.previous?.content).toBe(
+      "旧版定制提示词（含过时拼接）",
+    );
   });
 
   test("provider_core, IM surface, and desktop_job apply strict whitelist sanitization", async () => {
@@ -515,7 +513,9 @@ describe("PromptCompiler budgets, KV prefix sharing, Workbench & Whitelists", ()
             transitionRunState: async () => {},
           } as never,
           ledger: {
-            prepareSessionForTurn: async (args: { configFingerprint: string }) => {
+            prepareSessionForTurn: async (args: {
+              configFingerprint: string;
+            }) => {
               seenFingerprints.push(args.configFingerprint);
               return { decision: { action: "fresh" }, resumeSessionId: null };
             },
@@ -523,7 +523,9 @@ describe("PromptCompiler budgets, KV prefix sharing, Workbench & Whitelists", ()
             registerPostCommitPromotion: () => {},
             abortRunSession: async () => {},
           } as never,
-          resolveForTurn: async (args: { systemPromptSha256?: string | null }) => {
+          resolveForTurn: async (args: {
+            systemPromptSha256?: string | null;
+          }) => {
             expect(args.systemPromptSha256).toBe(
               routed.compileProviderCorePrompt({
                 threadId: "th-ext",
@@ -659,8 +661,9 @@ describe("PromptCompiler budgets, KV prefix sharing, Workbench & Whitelists", ()
         { id: "u2", role: "user", content: "继续" },
       ],
     });
-    const opens = (handoff.handoffPrompt.match(/<untrusted_data source=/g) ?? [])
-      .length;
+    const opens = (
+      handoff.handoffPrompt.match(/<untrusted_data source=/g) ?? []
+    ).length;
     const closes = (handoff.handoffPrompt.match(/<\/untrusted_data>/g) ?? [])
       .length;
     expect(opens).toBeGreaterThanOrEqual(1);
@@ -671,10 +674,14 @@ describe("PromptCompiler budgets, KV prefix sharing, Workbench & Whitelists", ()
 describe("Conditional answerFirstGuidance, PersonalMemoryMiddleware & Classic/DSH equivalence", () => {
   test("answerFirstGuidance returns null for chitchat/simple QA and triggers on complex conditions", () => {
     expect(
-      answerFirstGuidance([{ id: "u1", role: "user", content: "你好呀，最近怎么样？" }]),
+      answerFirstGuidance([
+        { id: "u1", role: "user", content: "你好呀，最近怎么样？" },
+      ]),
     ).toBeNull();
     expect(
-      answerFirstGuidance([{ id: "u1", role: "user", content: "HTTP/3 和 HTTP/2 有啥区别？" }]),
+      answerFirstGuidance([
+        { id: "u1", role: "user", content: "HTTP/3 和 HTTP/2 有啥区别？" },
+      ]),
     ).toBeNull();
     expect(
       answerFirstGuidance([
@@ -692,7 +699,11 @@ describe("Conditional answerFirstGuidance, PersonalMemoryMiddleware & Classic/DS
     expect(correcting).not.toBeNull();
 
     const withSecret = answerFirstGuidance([
-      { id: "u1", role: "user", content: "api key 是 sk-1234567890abcdef，帮我测下" },
+      {
+        id: "u1",
+        role: "user",
+        content: "api key 是 sk-1234567890abcdef，帮我测下",
+      },
     ]);
     expect(withSecret).not.toBeNull();
     expect(withSecret).not.toContain("sk-1234567890abcdef");
@@ -708,7 +719,13 @@ describe("Conditional answerFirstGuidance, PersonalMemoryMiddleware & Classic/DS
         id: "a1",
         role: "assistant",
         content: "",
-        toolCalls: [{ id: "tc1", type: "function", function: { name: "web_search", arguments: "{}" } }],
+        toolCalls: [
+          {
+            id: "tc1",
+            type: "function",
+            function: { name: "web_search", arguments: "{}" },
+          },
+        ],
       },
       { id: "t1", role: "tool", toolCallId: "tc1", content: "ok" },
       { id: "a2", role: "assistant", content: "状态正常" },
@@ -742,7 +759,9 @@ describe("Conditional answerFirstGuidance, PersonalMemoryMiddleware & Classic/DS
       context: [],
       forwardedProps: {},
     };
-    await lastValueFrom(middleware.run(chitchatInput, dummyNext).pipe(toArray()));
+    await lastValueFrom(
+      middleware.run(chitchatInput, dummyNext).pipe(toArray()),
+    );
     expect(capturedInput).toBeDefined();
     expect(
       capturedInput?.context.some(
@@ -763,7 +782,9 @@ describe("Conditional answerFirstGuidance, PersonalMemoryMiddleware & Classic/DS
     const systemMsg = converted.find((m) => m.role === "system");
     expect(typeof systemMsg?.content).toBe("string");
     expect(String(systemMsg?.content)).toContain("BASE_PROMPT");
-    expect(String(systemMsg?.content)).toContain("用户偏好：喝黑咖啡，不加糖。");
+    expect(String(systemMsg?.content)).toContain(
+      "用户偏好：喝黑咖啡，不加糖。",
+    );
   });
 
   test("ClassicRuntimeAgent consumes Workbench parent override and tools uniformly", async () => {
@@ -793,7 +814,9 @@ describe("Conditional answerFirstGuidance, PersonalMemoryMiddleware & Classic/DS
         usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
         warnings: [],
       }),
-      doStream: async (options: { prompt: Array<{ role: string; content: unknown }> }) => {
+      doStream: async (options: {
+        prompt: Array<{ role: string; content: unknown }>;
+      }) => {
         const sys = options.prompt
           .filter((p) => p.role === "system")
           .map((p) => String(p.content))
@@ -802,7 +825,11 @@ describe("Conditional answerFirstGuidance, PersonalMemoryMiddleware & Classic/DS
         const stream = new ReadableStream({
           start(controller) {
             controller.enqueue({ type: "text-start", id: "t1" });
-            controller.enqueue({ type: "text-delta", id: "t1", delta: "结果 42" });
+            controller.enqueue({
+              type: "text-delta",
+              id: "t1",
+              delta: "结果 42",
+            });
             controller.enqueue({ type: "text-end", id: "t1" });
             controller.enqueue({
               type: "finish",
@@ -923,7 +950,9 @@ describe("Conditional answerFirstGuidance, PersonalMemoryMiddleware & Classic/DS
           return { accepted: false };
         },
         async eventsAfter(_sid: string, afterSeq = -1) {
-          const slice = dshEvents.slice(afterSeq + 1).map((event) => ({ event }));
+          const slice = dshEvents
+            .slice(afterSeq + 1)
+            .map((event) => ({ event }));
           return { records: slice, cursor: dshEvents.length - 1 };
         },
         follow(_sid: string, signal: AbortSignal) {
@@ -1068,7 +1097,11 @@ describe("Conditional answerFirstGuidance, PersonalMemoryMiddleware & Classic/DS
       }) => {
         const endpointUrl = `http://127.0.0.1:19998/?token=gate-${Date.now()}-${Math.random()}`;
         const connFile = join(tmpDir, `conn-${Math.random()}.json`);
-        writeFileSync(connFile, JSON.stringify({ endpoint: endpointUrl }), "utf8");
+        writeFileSync(
+          connFile,
+          JSON.stringify({ endpoint: endpointUrl }),
+          "utf8",
+        );
         const { agent, fakeClient, promptCalls, getBoundPrompt } =
           buildScenario({ ...options, connFile });
         sharedDshClientPool.release(endpointUrl, fakeClient as never);
@@ -1079,7 +1112,9 @@ describe("Conditional answerFirstGuidance, PersonalMemoryMiddleware & Classic/DS
               threadId: "th-dsh",
               runId: "run-dsh-1",
               state: {},
-              messages: [{ id: "u-1", role: "user", content: options.userText }],
+              messages: [
+                { id: "u-1", role: "user", content: options.userText },
+              ],
               tools: [],
               context: [],
               forwardedProps: options.forwardedProps ?? {},

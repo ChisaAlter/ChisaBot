@@ -1,11 +1,5 @@
 import { IconCheck, IconCopy, IconLoader2 } from "@tabler/icons-react";
-import {
-  type MouseEvent,
-  memo,
-  type ReactNode,
-  useRef,
-  useState,
-} from "react";
+import { type MouseEvent, memo, type ReactNode, useRef, useState } from "react";
 import { useAsyncAction } from "@/components/ui/async-action";
 import { writeClipboard } from "@/components/ui/copy-button";
 import { useExternalConnection, useTimeout } from "@/hooks";
@@ -154,8 +148,10 @@ export function MessageFooter({
   actionsPinned?: boolean;
   className?: string;
 }) {
-  const hasTime = timestamp !== null && timestamp !== undefined && timestamp !== false;
-  const hasActions = actions !== null && actions !== undefined && actions !== false;
+  const hasTime =
+    timestamp !== null && timestamp !== undefined && timestamp !== false;
+  const hasActions =
+    actions !== null && actions !== undefined && actions !== false;
   if (!hasTime && !hasActions) return null;
   const effectiveActionsPinned = Boolean(actionsPinned ?? pinned);
   return (

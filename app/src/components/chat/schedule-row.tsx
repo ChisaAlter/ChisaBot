@@ -1,7 +1,10 @@
 import { IconAlarm } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { TurnTimeline, TurnTimelineNode } from "@/components/chat/turn-timeline";
+import {
+  TurnTimeline,
+  TurnTimelineNode,
+} from "@/components/chat/turn-timeline";
 import {
   firedGroupParts,
   firedHeadline,
@@ -115,7 +118,10 @@ export function ScheduleFiredRow({
     );
   }
 
-  const singleParts = firedHeadlineParts(parsed.headline, times.get(parsed.runId));
+  const singleParts = firedHeadlineParts(
+    parsed.headline,
+    times.get(parsed.runId),
+  );
   return (
     <div
       className="worker-result schedule-fired"
@@ -149,7 +155,9 @@ export function ScheduleFiredRow({
         <TurnTimelineNode state="done" title="定时任务指令">
           <div className="tl-inset-node" data-surface="inset">
             {parsed.instruction ? (
-              <p className="text-xs text-[var(--ink-2)]">{parsed.instruction}</p>
+              <p className="text-xs text-[var(--ink-2)]">
+                {parsed.instruction}
+              </p>
             ) : null}
             <Link
               className="schedule-fired-link text-xs text-[var(--accent-ink)] underline underline-offset-2"

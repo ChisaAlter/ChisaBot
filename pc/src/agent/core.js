@@ -484,10 +484,7 @@ function createNodeAgent(options) {
           ? args.directionEpoch
           : undefined;
       const canUseTurnGrant = Boolean(
-        authorizer &&
-          convId &&
-          bgAppId &&
-          !isHighRiskBgApp(appCandidates),
+        authorizer && convId && bgAppId && !isHighRiskBgApp(appCandidates),
       );
       let skipLocalPrompt = false;
       if (canUseTurnGrant) {
@@ -631,8 +628,10 @@ function createNodeAgent(options) {
         return;
       case "check_update":
         events.emit("check_update", {
-          version: typeof message.version === "string" ? message.version.trim() : "",
-          reason: typeof message.reason === "string" ? message.reason.trim() : "",
+          version:
+            typeof message.version === "string" ? message.version.trim() : "",
+          reason:
+            typeof message.reason === "string" ? message.reason.trim() : "",
         });
         return;
       case "direction_epoch_advance": {
@@ -779,7 +778,8 @@ function createNodeAgent(options) {
             ? "在别处重新连接"
             : isRestart
               ? "服务端正在重启，正在重连…"
-              : lastError || (code === 1006 ? "连接中断" : `连接关闭（${code}）`),
+              : lastError ||
+                (code === 1006 ? "连接中断" : `连接关闭（${code}）`),
         );
         scheduleReconnect();
       }

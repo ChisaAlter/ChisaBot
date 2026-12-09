@@ -22,7 +22,9 @@ function useSlow(ms: number) {
 }
 
 function Bar({ w, h = 12 }: { w: string; h?: number }) {
-  return <span className="sky-skel-bar block" style={{ width: w, height: h }} />;
+  return (
+    <span className="sky-skel-bar block" style={{ width: w, height: h }} />
+  );
 }
 
 /**
@@ -34,7 +36,12 @@ export function AppSkeleton({ failed = false }: { failed?: boolean }) {
   const slow = useSlow(SLOW_HINT_MS);
   return (
     // biome-ignore lint/a11y/useAriaPropsSupportedByRole: role 是动态表达式，静态分析看不出；运行时一定带有支持 aria-label 的 role
-    <div aria-busy={!failed} aria-label="正在加载 ChisaBot" className={failed ? "sky-skel is-failed" : "sky-skel"} role={failed ? "alert" : "status"}>
+    <div
+      aria-busy={!failed}
+      aria-label="正在加载 ChisaBot"
+      className={failed ? "sky-skel is-failed" : "sky-skel"}
+      role={failed ? "alert" : "status"}
+    >
       <div className="sky-skel-top">
         <span className="sky-skel-dot sky-skel-block" />
         <span className="sky-skel-seg sky-skel-glass" />
@@ -45,7 +52,10 @@ export function AppSkeleton({ failed = false }: { failed?: boolean }) {
       </div>
       <div className="sky-skel-cols">
         <div className="sky-skel-col">
-          <span className="sky-skel-block" style={{ height: 46, borderRadius: 999 }} />
+          <span
+            className="sky-skel-block"
+            style={{ height: 46, borderRadius: 999 }}
+          />
           <div className="sky-skel-card">
             <Bar w="40%" h={10} />
             <Bar w="85%" />
@@ -63,10 +73,16 @@ export function AppSkeleton({ failed = false }: { failed?: boolean }) {
         <div className="sky-skel-col sky-skel-main">
           <Bar w="34%" />
           <Bar w="52%" />
-          <span className="sky-skel-block sky-skel-glass" style={{ width: "min(640px, 100%)", height: 96, borderRadius: 22 }} />
+          <span
+            className="sky-skel-block sky-skel-glass"
+            style={{ width: "min(640px, 100%)", height: 96, borderRadius: 22 }}
+          />
         </div>
         <div className="sky-skel-col">
-          <span className="sky-skel-bar" style={{ width: "40%", height: 14, marginTop: 14 }} />
+          <span
+            className="sky-skel-bar"
+            style={{ width: "40%", height: 14, marginTop: 14 }}
+          />
           <div className="sky-skel-card">
             <Bar w="50%" />
             <span className="sky-skel-block" style={{ height: 64 }} />
@@ -77,16 +93,24 @@ export function AppSkeleton({ failed = false }: { failed?: boolean }) {
       {failed ? (
         <div className="sky-skel-hint">
           <span>页面没能加载出来，请检查网络连接</span>
-          <button onClick={() => window.location.reload()} type="button">重新加载</button>
+          <button onClick={() => window.location.reload()} type="button">
+            重新加载
+          </button>
         </div>
       ) : slow ? (
         <div className="sky-skel-hint">
           <span>加载时间比平时长一些…</span>
-          <button onClick={() => window.location.reload()} type="button">重新加载</button>
+          <button onClick={() => window.location.reload()} type="button">
+            重新加载
+          </button>
         </div>
       ) : (
         // CB-100c：骨架本身很淡，首屏慢的时候看起来像白屏。前 10 秒给一句看得见的「正在加载」。
-        <div aria-hidden className="sky-skel-hint is-loading" data-testid="startup-loading-caption">
+        <div
+          aria-hidden
+          className="sky-skel-hint is-loading"
+          data-testid="startup-loading-caption"
+        >
           <span className="sky-skel-spinner" />
           <span>正在加载 ChisaBot…</span>
         </div>
@@ -98,10 +122,18 @@ export function AppSkeleton({ failed = false }: { failed?: boolean }) {
 /** Content-area placeholder for a route whose shell is already drawn. */
 export function RouteSkeleton() {
   return (
-    <div aria-busy="true" aria-label="正在加载" className="route-skel" role="status">
+    <div
+      aria-busy="true"
+      aria-label="正在加载"
+      className="route-skel"
+      role="status"
+    >
       <Bar w="28%" h={20} />
       <Bar w="52%" />
-      <span className="sky-skel-block sky-skel-glass" style={{ height: 72, marginTop: 14 }} />
+      <span
+        className="sky-skel-block sky-skel-glass"
+        style={{ height: 72, marginTop: 14 }}
+      />
       <span className="sky-skel-block sky-skel-glass" style={{ height: 120 }} />
       <span className="sky-skel-block sky-skel-glass" style={{ height: 72 }} />
     </div>
@@ -111,9 +143,17 @@ export function RouteSkeleton() {
 /** 左栏还在下载时的占位：和 AppSkeleton 左列同样的玻璃卡片（DESIGN.md §41.5）。 */
 export function SidebarSkeleton({ className }: { className?: string }) {
   return (
-    <div aria-busy="true" aria-label="正在加载" className={className} role="status">
+    <div
+      aria-busy="true"
+      aria-label="正在加载"
+      className={className}
+      role="status"
+    >
       <div className="sky-skel-col" style={{ height: "100%" }}>
-        <span className="sky-skel-block" style={{ height: 46, borderRadius: 999 }} />
+        <span
+          className="sky-skel-block"
+          style={{ height: 46, borderRadius: 999 }}
+        />
         <div className="sky-skel-card" style={{ flex: 1 }}>
           <Bar w="40%" h={10} />
           <Bar w="85%" />
@@ -139,9 +179,19 @@ export function StartupFailure({ error }: { error?: unknown } = {}) {
   if (inShell) {
     return (
       <div className="route-skel" role="alert">
-        <div className="sky-skel-hint" style={{ position: "static", transform: "none", alignSelf: "center", marginTop: 80 }}>
+        <div
+          className="sky-skel-hint"
+          style={{
+            position: "static",
+            transform: "none",
+            alignSelf: "center",
+            marginTop: 80,
+          }}
+        >
           <span>无法加载此页面，请检查网络连接</span>
-          <button onClick={() => window.location.reload()} type="button">重新加载</button>
+          <button onClick={() => window.location.reload()} type="button">
+            重新加载
+          </button>
         </div>
       </div>
     );

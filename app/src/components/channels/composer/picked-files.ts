@@ -137,10 +137,7 @@ export function screenPickedFiles(
 
       if (kind === "text" && file.size > MAX_FILE_BYTES) {
         rejected.push(
-          reject(
-            file,
-            `文本附件太大（上限 ${formatBytes(MAX_FILE_BYTES)}）。`,
-          ),
+          reject(file, `文本附件太大（上限 ${formatBytes(MAX_FILE_BYTES)}）。`),
         );
         continue;
       }

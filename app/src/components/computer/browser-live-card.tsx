@@ -566,10 +566,7 @@ function BrowserLiveCardImpl({
       </header>
 
       {/* 中部 16:10 单层实时网页帧视口 */}
-      <div
-        className="tl-browser-viewport"
-        data-testid="browser-live-stage"
-      >
+      <div className="tl-browser-viewport" data-testid="browser-live-stage">
         {activeSrc ? (
           <button
             aria-label={`放大查看${displayPageTitle || "网页"}预览图`}

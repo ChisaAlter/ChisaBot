@@ -622,7 +622,10 @@ const BotRow = memo(function BotRow({
         {paused ? (
           <span className="glass-item-s">{"已暂停"}</span>
         ) : bot.title ? (
-          <span className={cn("glass-item-s", busy && "is-busy")} data-private="">
+          <span
+            className={cn("glass-item-s", busy && "is-busy")}
+            data-private=""
+          >
             {bot.title}
           </span>
         ) : null}
@@ -852,10 +855,7 @@ function BotMenuContent({
         chat={chat}
         onDone={finishNavigation}
       />
-      <DropdownMenuItem
-        className="glass-mi"
-        onClick={() => void openPanels()}
-      >
+      <DropdownMenuItem className="glass-mi" onClick={() => void openPanels()}>
         <IconLayoutDashboard className={icon} />
         <span className="min-w-0 flex-1">
           <span className="block">{"面板"}</span>
@@ -1191,10 +1191,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
         >
           <div className="side-search-wrap side-search-row">
             <SidebarSearchField />
-            <RosterToggle
-              className="side-collapse-btn ico-btn"
-              scope="app"
-            />
+            <RosterToggle className="side-collapse-btn ico-btn" scope="app" />
           </div>
           {!searching ? (
             <div className="side-sec-label">
@@ -1699,9 +1696,7 @@ function BotMiniRail({
                       working={busy}
                     />
                   </span>
-                  {busy ? (
-                    <span aria-hidden className="mini-live-dot" />
-                  ) : null}
+                  {busy ? <span aria-hidden className="mini-live-dot" /> : null}
                   {waiting > 0 ? (
                     <span className="mini-badge">
                       {waiting > 99 ? "99+" : waiting}

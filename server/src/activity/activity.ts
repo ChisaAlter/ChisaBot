@@ -214,7 +214,8 @@ export function createActivityStore(database: Database) {
             const item: ActivityItem = {
               id: `schedule-run:${run.id}`,
               kind: "schedule",
-              title: clip(schedule.title || schedule.instruction, 120) ?? "定时任务",
+              title:
+                clip(schedule.title || schedule.instruction, 120) ?? "定时任务",
               detail: staleRunning
                 ? "运行超时未结束，已按失败展示"
                 : clip(run.result),
@@ -227,7 +228,10 @@ export function createActivityStore(database: Database) {
             };
             // queued = handed into a turn already running in that conversation (final for the run).
             // Stale "running" must not sit in 进行中 forever (PRD-P2-01).
-            if (!staleRunning && (run.status === "running" || run.status === "waiting"))
+            if (
+              !staleRunning &&
+              (run.status === "running" || run.status === "waiting")
+            )
               activity.inProgress.push(item);
             else activity.completed.push(item);
           }

@@ -54,7 +54,10 @@ export type MediaDefaultsSummary = {
   vision: { mode: VisionMode; ready: boolean; model: string };
 };
 
-export type MediaAdminView = { image: ImageSettingsView; vision: VisionSettingsView };
+export type MediaAdminView = {
+  image: ImageSettingsView;
+  vision: VisionSettingsView;
+};
 export type MediaPersonalView = {
   image: PersonalImageView;
   vision: PersonalVisionView;

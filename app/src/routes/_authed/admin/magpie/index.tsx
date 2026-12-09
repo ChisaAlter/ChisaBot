@@ -351,10 +351,7 @@ function ConnectionSection({
       <PageRows>
         <SettingsRow
           badge={
-            <StatusPill
-              dot
-              tone={data.connection?.viaMagpie ? "ok" : "warn"}
-            >
+            <StatusPill dot tone={data.connection?.viaMagpie ? "ok" : "warn"}>
               {data.connection?.viaMagpie ? "经由 Magpie" : "其他接口"}
             </StatusPill>
           }
@@ -561,14 +558,12 @@ function GatewayUpdateSection({ magpieVersion }: { magpieVersion?: string }) {
         {job && (job.status === "running" || job.status === "queued") ? (
           <SettingsRow
             badge={<StatusPill tone="warn">{stepLabel(job.step)}</StatusPill>}
-            description={
-              [
-                lastLog ?? "正在准备。",
-                elapsed !== undefined ? `已用 ${durationText(elapsed)}` : "",
-              ]
-                .filter(Boolean)
-                .join(" · ")
-            }
+            description={[
+              lastLog ?? "正在准备。",
+              elapsed !== undefined ? `已用 ${durationText(elapsed)}` : "",
+            ]
+              .filter(Boolean)
+              .join(" · ")}
             kind="info"
             title="正在更新"
           />
@@ -576,14 +571,12 @@ function GatewayUpdateSection({ magpieVersion }: { magpieVersion?: string }) {
         {job && job.status === "succeeded" ? (
           <SettingsRow
             badge={<StatusPill tone="ok">{"成功"}</StatusPill>}
-            description={
-              [
-                job.durationSec ? `用时 ${durationText(job.durationSec)}` : "",
-                "摘要已与镜像仓库同步。",
-              ]
-                .filter(Boolean)
-                .join(" · ")
-            }
+            description={[
+              job.durationSec ? `用时 ${durationText(job.durationSec)}` : "",
+              "摘要已与镜像仓库同步。",
+            ]
+              .filter(Boolean)
+              .join(" · ")}
             kind="info"
             title="上次更新"
           />

@@ -204,7 +204,11 @@ export function createMarkdownBoardService(deps: MarkdownBoardServiceDeps) {
       dialect: board.dialect,
       backlogFile: board.backlogFile,
       ...(board.roadmapFile ? { roadmapFile: board.roadmapFile } : {}),
-      revision: snapshotRevision(board.dialect, backlogFile.content, roadmapRaw),
+      revision: snapshotRevision(
+        board.dialect,
+        backlogFile.content,
+        roadmapRaw,
+      ),
       writable: backlogFile.writable && roadmapWritable,
       lanes: parsed.lanes,
       pinned: parsed.pinned,
@@ -720,7 +724,10 @@ export function createMarkdownBoardService(deps: MarkdownBoardServiceDeps) {
       );
     }
     if (!allowedDocument(targetFile)) {
-      throw new TaskCenterError("来源看板文件不是允许回写的 Markdown 文档。", 403);
+      throw new TaskCenterError(
+        "来源看板文件不是允许回写的 Markdown 文档。",
+        403,
+      );
     }
     await withFileLocks(
       [
@@ -735,7 +742,10 @@ export function createMarkdownBoardService(deps: MarkdownBoardServiceDeps) {
           targetBoard.canonicalRoot,
         ]);
         if (!file.writable) {
-          throw new TaskCenterError("看板文件为只读，无法自动回写完成状态。", 403);
+          throw new TaskCenterError(
+            "看板文件为只读，无法自动回写完成状态。",
+            403,
+          );
         }
         const dialect: MarkdownBoardDialect =
           targetFile === targetBoard.canonicalBacklogPath
@@ -786,4 +796,6 @@ export function createMarkdownBoardService(deps: MarkdownBoardServiceDeps) {
   };
 }
 
-export type MarkdownBoardService = ReturnType<typeof createMarkdownBoardService>;
+export type MarkdownBoardService = ReturnType<
+  typeof createMarkdownBoardService
+>;

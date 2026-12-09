@@ -601,7 +601,9 @@ export function createProfiles(
                 const link = document.querySelector<HTMLLinkElement>(
                   'link[rel~="icon"], link[rel="shortcut icon"], link[rel="apple-touch-icon"]',
                 );
-                return link?.href || new URL("/favicon.ico", location.href).href;
+                return (
+                  link?.href || new URL("/favicon.ico", location.href).href
+                );
               }),
               600,
               null as string | null,

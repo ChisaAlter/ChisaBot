@@ -19,7 +19,12 @@ function validateAgentsSearch(search: Record<string, unknown>): AgentsSearch {
 export const Route = createFileRoute("/_authed/_app/agents/")({
   validateSearch: validateAgentsSearch,
   beforeLoad: ({ search }) => {
-    if (search.agent) throw redirect({ to: "/bots/$agentId", params: { agentId: search.agent }, replace: true });
+    if (search.agent)
+      throw redirect({
+        to: "/bots/$agentId",
+        params: { agentId: search.agent },
+        replace: true,
+      });
     throw redirect({ to: "/bots", replace: true });
   },
 });

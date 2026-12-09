@@ -20,7 +20,14 @@ function inside(child, parent) {
   return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
 }
 
-function main(argv, { log = (line) => console.log(line), error = (line) => console.error(line), repo = REPO } = {}) {
+function main(
+  argv,
+  {
+    log = (line) => console.log(line),
+    error = (line) => console.error(line),
+    repo = REPO,
+  } = {},
+) {
   const at = argv.indexOf("--out");
   const out = at >= 0 ? argv[at + 1] : "";
   const labelAt = argv.indexOf("--label");
@@ -40,10 +47,15 @@ function main(argv, { log = (line) => console.log(line), error = (line) => conso
   }
   const { privateKey, publicKey } = crypto.generateKeyPairSync("ed25519");
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, privateKey.export({ format: "pem", type: "pkcs8" }), { mode: 0o600, flag: "wx" });
+  fs.writeFileSync(file, privateKey.export({ format: "pem", type: "pkcs8" }), {
+    mode: 0o600,
+    flag: "wx",
+  });
   const pub = sig.rawPublicKey(publicKey).toString("base64");
   const entry = { keyId: sig.keyIdOf(pub), publicKey: pub, label };
-  log(`private key written to ${file} (not printed; keep it offline / put it into the GitHub secret)`);
+  log(
+    `private key written to ${file} (not printed; keep it offline / put it into the GitHub secret)`,
+  );
   log(`keyId:      ${entry.keyId}`);
   log(`public key: ${pub}`);
   log("update-keys.json entry:");

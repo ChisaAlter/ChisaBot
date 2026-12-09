@@ -1,7 +1,11 @@
 import { IconLink, IconRocket, IconUsers } from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { PageRows, PageSection, PageShell } from "@/components/layout/page-shell";
+import {
+  PageRows,
+  PageSection,
+  PageShell,
+} from "@/components/layout/page-shell";
 import { StatusPill } from "@/components/settings/settings-primitives";
 import { SharingWorkbench } from "@/components/settings/sharing-workbench";
 import { Button } from "@/components/ui/button";

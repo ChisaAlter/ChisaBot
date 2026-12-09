@@ -14,7 +14,10 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { PageRows, PageSection } from "@/components/layout/page-shell";
-import { SettingsTabs, StatusPill } from "@/components/settings/settings-primitives";
+import {
+  SettingsTabs,
+  StatusPill,
+} from "@/components/settings/settings-primitives";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -330,560 +333,568 @@ export function SharingWorkbench() {
 
         <div className="flex flex-col gap-4 p-4">
           <ContentEnter className="flex flex-col gap-4" key={mode}>
-          {mode === "export" ? (
-            <>
-              <div className="flex flex-wrap items-end gap-3">
-                <div className="flex min-w-[220px] flex-1 flex-col gap-1.5">
-                  <label
-                    className="font-medium text-xs text-muted-foreground"
-                    htmlFor="sharing-export-bot-select"
-                  >
-                    {"选择要打包分享的机器人"}
-                  </label>
-                  <Select
-                    disabled={botsQuery.isPending || bots.length === 0}
-                    onValueChange={(next) => {
-                      if (!next) return;
-                      setSelectedBotId(next);
-                      setDraft(null);
-                      setExportMemories([]);
-                    }}
-                    value={effectiveBotId || null}
-                  >
-                    <SelectTrigger
-                      className="w-full"
-                      data-testid="sharing-export-bot-select"
-                      id="sharing-export-bot-select"
+            {mode === "export" ? (
+              <>
+                <div className="flex flex-wrap items-end gap-3">
+                  <div className="flex min-w-[220px] flex-1 flex-col gap-1.5">
+                    <label
+                      className="font-medium text-xs text-muted-foreground"
+                      htmlFor="sharing-export-bot-select"
                     >
-                      <SelectValue
-                        placeholder={
-                          bots.length === 0 ? "暂无可导出的机器人" : "选择机器人"
-                        }
+                      {"选择要打包分享的机器人"}
+                    </label>
+                    <Select
+                      disabled={botsQuery.isPending || bots.length === 0}
+                      onValueChange={(next) => {
+                        if (!next) return;
+                        setSelectedBotId(next);
+                        setDraft(null);
+                        setExportMemories([]);
+                      }}
+                      value={effectiveBotId || null}
+                    >
+                      <SelectTrigger
+                        className="w-full"
+                        data-testid="sharing-export-bot-select"
+                        id="sharing-export-bot-select"
                       >
-                        {(() => {
-                          const picked = bots.find(
-                            (b) => b.id === effectiveBotId,
-                          );
-                          return picked
-                            ? `${picked.name}${picked.title && picked.title !== picked.name ? ` · ${picked.title}` : ""}`
-                            : bots.length === 0
+                        <SelectValue
+                          placeholder={
+                            bots.length === 0
                               ? "暂无可导出的机器人"
-                              : "选择机器人";
-                        })()}
-                      </SelectValue>
-                    </SelectTrigger>
-                    <SelectContent>
-                      {bots.map((bot) => (
-                        <SelectItem key={bot.id} value={bot.id}>
-                          {`${bot.name}${bot.title && bot.title !== bot.name ? ` · ${bot.title}` : ""}`}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <Button
-                  data-testid="sharing-build-draft-btn"
-                  disabled={!effectiveBotId || draftLoading}
-                  onClick={() => void handleBuildDraft()}
-                  size="sm"
-                  type="button"
-                >
-                  <IconPackageExport className="size-4" />
-                  {draftLoading ? "正在体检并组装…" : "组装脱敏草稿"}
-                </Button>
-              </div>
-
-              {draft ? (
-                <div
-                  className="flex flex-col gap-4 rounded-xl border border-border/60 bg-muted/15 p-4"
-                  data-testid="sharing-export-draft"
-                >
-                  <SafetyBanner
-                    blocked={draft.blocked}
-                    cleanLabel="密钥与禁传文件体检通过（未检测到 API 密钥、私钥或敏感数据库文件）"
-                    findings={draft.safetyFindings}
-                  />
-
-                  <div className="rounded-lg border border-border/50 bg-background/60 p-3">
-                    <div className="font-medium text-sm">
-                      {`人设预览：${draft.bot.name}`}
-                    </div>
-                    {draft.bot.title ? (
-                      <div className="text-muted-foreground text-xs">
-                        {draft.bot.title}
-                      </div>
-                    ) : null}
-                    {draft.bot.roleDescription ? (
-                      <p className="mt-1.5 line-clamp-3 whitespace-pre-wrap text-muted-foreground text-xs">
-                        {draft.bot.roleDescription}
-                      </p>
-                    ) : null}
+                              : "选择机器人"
+                          }
+                        >
+                          {(() => {
+                            const picked = bots.find(
+                              (b) => b.id === effectiveBotId,
+                            );
+                            return picked
+                              ? `${picked.name}${picked.title && picked.title !== picked.name ? ` · ${picked.title}` : ""}`
+                              : bots.length === 0
+                                ? "暂无可导出的机器人"
+                                : "选择机器人";
+                          })()}
+                        </SelectValue>
+                      </SelectTrigger>
+                      <SelectContent>
+                        {bots.map((bot) => (
+                          <SelectItem key={bot.id} value={bot.id}>
+                            {`${bot.name}${bot.title && bot.title !== bot.name ? ` · ${bot.title}` : ""}`}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
                   </div>
+                  <Button
+                    data-testid="sharing-build-draft-btn"
+                    disabled={!effectiveBotId || draftLoading}
+                    onClick={() => void handleBuildDraft()}
+                    size="sm"
+                    type="button"
+                  >
+                    <IconPackageExport className="size-4" />
+                    {draftLoading ? "正在体检并组装…" : "组装脱敏草稿"}
+                  </Button>
+                </div>
 
-                  {/* 技能勾选 */}
-                  <div className="flex flex-col gap-2">
-                    <div className="font-medium text-xs text-muted-foreground">
-                      {`附带技能（已选 ${exportSkills.length} / ${draft.skills.length}，含多文件只读资源）`}
-                    </div>
-                    {draft.skills.length === 0 ? (
-                      <div className="text-muted-foreground text-xs">
-                        {"当前账号下没有技能可附带。"}
+                {draft ? (
+                  <div
+                    className="flex flex-col gap-4 rounded-xl border border-border/60 bg-muted/15 p-4"
+                    data-testid="sharing-export-draft"
+                  >
+                    <SafetyBanner
+                      blocked={draft.blocked}
+                      cleanLabel="密钥与禁传文件体检通过（未检测到 API 密钥、私钥或敏感数据库文件）"
+                      findings={draft.safetyFindings}
+                    />
+
+                    <div className="rounded-lg border border-border/50 bg-background/60 p-3">
+                      <div className="font-medium text-sm">
+                        {`人设预览：${draft.bot.name}`}
                       </div>
-                    ) : (
-                      <div className="flex flex-col gap-1.5">
-                        {draft.skills.map((skill) => {
-                          const checked = exportSkills.includes(skill.slug);
-                          return (
-                            <label
-                              className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-border/50 bg-background/50 px-3 py-2 text-xs"
-                              key={skill.slug}
-                            >
-                              <Checkbox
-                                checked={checked}
-                                className="mt-0.5"
-                                onCheckedChange={(val) =>
-                                  toggleSkill(skill.slug, Boolean(val))
-                                }
-                              />
-                              <div className="min-w-0 flex-1">
-                                <div className="flex flex-wrap items-center gap-1.5 font-medium">
-                                  <span>{skill.title}</span>
-                                  <span className="font-mono text-[11px] text-muted-foreground">
-                                    {`/${skill.slug}`}
-                                  </span>
-                                  {skill.files?.length ? (
-                                    <StatusPill tone="accent">
-                                      {`${skill.files.length} 个附属文件`}
-                                    </StatusPill>
-                                  ) : null}
-                                  {skill.requiresTools?.length ? (
-                                    <StatusPill tone="neutral">
-                                      {`依赖 ${skill.requiresTools.length} 个工具`}
-                                    </StatusPill>
+                      {draft.bot.title ? (
+                        <div className="text-muted-foreground text-xs">
+                          {draft.bot.title}
+                        </div>
+                      ) : null}
+                      {draft.bot.roleDescription ? (
+                        <p className="mt-1.5 line-clamp-3 whitespace-pre-wrap text-muted-foreground text-xs">
+                          {draft.bot.roleDescription}
+                        </p>
+                      ) : null}
+                    </div>
+
+                    {/* 技能勾选 */}
+                    <div className="flex flex-col gap-2">
+                      <div className="font-medium text-xs text-muted-foreground">
+                        {`附带技能（已选 ${exportSkills.length} / ${draft.skills.length}，含多文件只读资源）`}
+                      </div>
+                      {draft.skills.length === 0 ? (
+                        <div className="text-muted-foreground text-xs">
+                          {"当前账号下没有技能可附带。"}
+                        </div>
+                      ) : (
+                        <div className="flex flex-col gap-1.5">
+                          {draft.skills.map((skill) => {
+                            const checked = exportSkills.includes(skill.slug);
+                            return (
+                              <label
+                                className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-border/50 bg-background/50 px-3 py-2 text-xs"
+                                key={skill.slug}
+                              >
+                                <Checkbox
+                                  checked={checked}
+                                  className="mt-0.5"
+                                  onCheckedChange={(val) =>
+                                    toggleSkill(skill.slug, Boolean(val))
+                                  }
+                                />
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex flex-wrap items-center gap-1.5 font-medium">
+                                    <span>{skill.title}</span>
+                                    <span className="font-mono text-[11px] text-muted-foreground">
+                                      {`/${skill.slug}`}
+                                    </span>
+                                    {skill.files?.length ? (
+                                      <StatusPill tone="accent">
+                                        {`${skill.files.length} 个附属文件`}
+                                      </StatusPill>
+                                    ) : null}
+                                    {skill.requiresTools?.length ? (
+                                      <StatusPill tone="neutral">
+                                        {`依赖 ${skill.requiresTools.length} 个工具`}
+                                      </StatusPill>
+                                    ) : null}
+                                  </div>
+                                  {skill.summary ? (
+                                    <div className="mt-0.5 text-muted-foreground">
+                                      {skill.summary}
+                                    </div>
                                   ) : null}
                                 </div>
-                                {skill.summary ? (
-                                  <div className="mt-0.5 text-muted-foreground">
-                                    {skill.summary}
+                              </label>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* 定时任务（双端强制暂停） */}
+                    <div className="flex flex-col gap-2">
+                      <div className="font-medium text-xs text-muted-foreground">
+                        {`定时任务（已选 ${exportSchedules.length} / ${draft.schedules.length} · 安全红线：导出强制 enabled: false 暂停态）`}
+                      </div>
+                      {draft.schedules.length === 0 ? (
+                        <div className="text-muted-foreground text-xs">
+                          {"该机器人暂无定时任务。"}
+                        </div>
+                      ) : (
+                        <div className="flex flex-col gap-1.5">
+                          {draft.schedules.map((sched, schedIdx) => {
+                            const checked = exportSchedules.includes(schedIdx);
+                            return (
+                              <label
+                                className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-border/50 bg-background/50 px-3 py-2 text-xs"
+                                key={`${sched.title}:${sched.cron ?? sched.kind}:${sched.instruction.slice(0, 24)}`}
+                              >
+                                <Checkbox
+                                  checked={checked}
+                                  className="mt-0.5"
+                                  onCheckedChange={(val) =>
+                                    toggleSchedule(schedIdx, Boolean(val))
+                                  }
+                                />
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex flex-wrap items-center gap-1.5 font-medium">
+                                    <span>{sched.title}</span>
+                                    <StatusPill tone="neutral">
+                                      {"导出暂停"}
+                                    </StatusPill>
+                                    {sched.cron ? (
+                                      <span className="font-mono text-[11px] text-muted-foreground">
+                                        {sched.cron}
+                                      </span>
+                                    ) : null}
+                                  </div>
+                                  <div className="mt-0.5 line-clamp-2 text-muted-foreground">
+                                    {sched.instruction}
+                                  </div>
+                                </div>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* 插件依赖元数据 */}
+                    {draft.dependencies.length > 0 ? (
+                      <div className="flex flex-col gap-1.5">
+                        <div className="font-medium text-xs text-muted-foreground">
+                          {`依赖插件 / MCP 元数据（${draft.dependencies.length} 项 · 仅声明名称与工具，绝不含密钥与登录态）`}
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {draft.dependencies.map((dep) => (
+                            <StatusPill key={dep.pluginId} tone="neutral">
+                              <IconPlugConnected className="size-3" />
+                              <span>{`${dep.name} (${dep.tools.length})`}</span>
+                            </StatusPill>
+                          ))}
+                        </div>
+                      </div>
+                    ) : null}
+
+                    {/* 候选记忆逐条勾选（安全默认全不选） */}
+                    <div className="flex flex-col gap-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-medium text-xs text-muted-foreground">
+                          {`候选记忆（默认全不选 · 当前已显式勾选 ${exportMemories.length} / ${draft.candidateMemories.length} 条）`}
+                        </span>
+                        {exportMemories.length > 0 ? (
+                          <Button
+                            onClick={() => setExportMemories([])}
+                            size="sm"
+                            type="button"
+                            variant="ghost"
+                          >
+                            {"全部取消勾选"}
+                          </Button>
+                        ) : null}
+                      </div>
+                      <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-amber-800 text-xs dark:text-amber-200">
+                        {
+                          "隐私保护默认：导出包不包含任何记忆。仅当某条背景知识确实适合分享时，请逐条勾选并确认不含个人敏感信息或密钥。"
+                        }
+                      </div>
+                      {draft.candidateMemories.length > 0 ? (
+                        <div className="flex max-h-52 flex-col gap-1.5 overflow-y-auto pr-1">
+                          {draft.candidateMemories.map((mem) => {
+                            const checked = exportMemories.includes(mem.index);
+                            return (
+                              <label
+                                className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-border/50 bg-background/50 px-3 py-2 text-xs"
+                                key={mem.id ?? `exp-mem-${mem.index}`}
+                              >
+                                <Checkbox
+                                  checked={checked}
+                                  className="mt-0.5"
+                                  data-testid={`sharing-export-mem-${mem.index}`}
+                                  onCheckedChange={(val) =>
+                                    toggleExportMemory(mem.index, Boolean(val))
+                                  }
+                                />
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center gap-1.5">
+                                    <StatusPill tone="accent">
+                                      {mem.kind}
+                                    </StatusPill>
+                                    {mem.subject ? (
+                                      <span className="font-medium">
+                                        {mem.subject}
+                                      </span>
+                                    ) : null}
+                                  </div>
+                                  <div className="mt-0.5 line-clamp-2 text-muted-foreground">
+                                    {mem.content}
+                                  </div>
+                                </div>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      ) : null}
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-end gap-2 border-border/50 border-t pt-3">
+                      <Button
+                        data-testid="sharing-download-zip-btn"
+                        disabled={draft.blocked || downloading}
+                        onClick={() => void handleDownloadZip()}
+                        size="sm"
+                        type="button"
+                      >
+                        <IconDownload className="size-4" />
+                        {downloading ? "正在脱敏打包…" : "校验脱敏并下载 .zip"}
+                      </Button>
+                    </div>
+                  </div>
+                ) : null}
+              </>
+            ) : (
+              <>
+                {/* 拖入或选择 ZIP */}
+                <input
+                  accept=".zip,application/zip"
+                  className="hidden"
+                  data-testid="sharing-import-file-input"
+                  onChange={(event) => {
+                    const picked = event.target.files?.[0];
+                    if (picked) void handleInspectZipFile(picked);
+                    event.target.value = "";
+                  }}
+                  ref={fileInputRef}
+                  type="file"
+                />
+                <button
+                  className={cn(
+                    "flex w-full cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border border-dashed px-4 py-6 text-center transition-colors",
+                    dragActive
+                      ? "border-primary bg-primary/10"
+                      : "border-border/70 bg-muted/15 hover:bg-muted/25",
+                  )}
+                  data-testid="sharing-import-dropzone"
+                  disabled={previewLoading}
+                  onClick={() => fileInputRef.current?.click()}
+                  onDragLeave={(event) => {
+                    if (
+                      !event.currentTarget.contains(
+                        event.relatedTarget as Node | null,
+                      )
+                    ) {
+                      setDragActive(false);
+                    }
+                  }}
+                  onDragOver={(event) => {
+                    event.preventDefault();
+                    event.dataTransfer.dropEffect = "copy";
+                    if (!dragActive) setDragActive(true);
+                  }}
+                  onDrop={(event) => {
+                    event.preventDefault();
+                    setDragActive(false);
+                    const dropped = event.dataTransfer.files[0];
+                    if (dropped) void handleInspectZipFile(dropped);
+                  }}
+                  type="button"
+                >
+                  <IconUpload className="size-6 text-muted-foreground" />
+                  <div className="font-medium text-sm">
+                    {previewLoading
+                      ? "正在体检解包…"
+                      : importFile
+                        ? `已选择：${importFile.name}（${Math.max(1, Math.round(importFile.size / 1024))} KiB）· 点击或拖入替换`
+                        : "将配方 .zip 文件拖到这里，或点击选择文件预览"}
+                  </div>
+                  <div className="text-muted-foreground text-xs">
+                    {
+                      "纯内存有界解包（≤ 20 MiB / ≤ 200 文件 / 解压 ≤ 50 MiB），自动拦截路径穿越、压缩炸弹与明文密钥"
+                    }
+                  </div>
+                </button>
+
+                {preview ? (
+                  <div
+                    className="flex flex-col gap-4 rounded-xl border border-border/60 bg-muted/15 p-4"
+                    data-testid="sharing-import-preview"
+                  >
+                    <SafetyBanner
+                      blocked={preview.blocked}
+                      cleanLabel={`安全体检通过 · 摘要 ${preview.packageDigest.slice(0, 12)} · 定时任务将强制暂停`}
+                      findings={preview.safetyFindings}
+                    />
+
+                    {preview.bot ? (
+                      <Item className="px-0" size="sm">
+                        <ItemContent>
+                          <ItemTitle>{`将创建新机器人：${preview.bot.name}`}</ItemTitle>
+                          <ItemDescription className="line-clamp-none">
+                            {preview.bot.roleDescription || preview.bot.title}
+                          </ItemDescription>
+                        </ItemContent>
+                      </Item>
+                    ) : null}
+
+                    {/* 依赖体检 */}
+                    {preview.dependencies.length > 0 ? (
+                      <div className="flex flex-col gap-2">
+                        <div className="font-medium text-xs text-muted-foreground">
+                          {"插件 / MCP 依赖体检"}
+                        </div>
+                        <div className="flex flex-col gap-1.5">
+                          {preview.dependencies.map((dep) => (
+                            <div
+                              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/50 bg-background/50 px-3 py-2 text-xs"
+                              key={dep.pluginId}
+                            >
+                              <div className="min-w-0 flex-1">
+                                <span className="font-medium">{dep.name}</span>
+                                <span className="ml-1.5 font-mono text-[11px] text-muted-foreground">
+                                  {dep.pluginId}
+                                </span>
+                                {dep.missingTools.length > 0 ? (
+                                  <div className="mt-0.5 text-amber-700 dark:text-amber-300">
+                                    {`缺少工具：${dep.missingTools.join("、")}`}
                                   </div>
                                 ) : null}
                               </div>
-                            </label>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* 定时任务（双端强制暂停） */}
-                  <div className="flex flex-col gap-2">
-                    <div className="font-medium text-xs text-muted-foreground">
-                      {`定时任务（已选 ${exportSchedules.length} / ${draft.schedules.length} · 安全红线：导出强制 enabled: false 暂停态）`}
-                    </div>
-                    {draft.schedules.length === 0 ? (
-                      <div className="text-muted-foreground text-xs">
-                        {"该机器人暂无定时任务。"}
-                      </div>
-                    ) : (
-                      <div className="flex flex-col gap-1.5">
-                        {draft.schedules.map((sched, schedIdx) => {
-                          const checked = exportSchedules.includes(schedIdx);
-                          return (
-                            <label
-                              className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-border/50 bg-background/50 px-3 py-2 text-xs"
-                              key={`${sched.title}:${sched.cron ?? sched.kind}:${sched.instruction.slice(0, 24)}`}
-                            >
-                              <Checkbox
-                                checked={checked}
-                                className="mt-0.5"
-                                onCheckedChange={(val) =>
-                                  toggleSchedule(schedIdx, Boolean(val))
-                                }
-                              />
-                              <div className="min-w-0 flex-1">
-                                <div className="flex flex-wrap items-center gap-1.5 font-medium">
-                                  <span>{sched.title}</span>
-                                  <StatusPill tone="neutral">{"导出暂停"}</StatusPill>
-                                  {sched.cron ? (
-                                    <span className="font-mono text-[11px] text-muted-foreground">
-                                      {sched.cron}
-                                    </span>
-                                  ) : null}
-                                </div>
-                                <div className="mt-0.5 line-clamp-2 text-muted-foreground">
-                                  {sched.instruction}
-                                </div>
-                              </div>
-                            </label>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* 插件依赖元数据 */}
-                  {draft.dependencies.length > 0 ? (
-                    <div className="flex flex-col gap-1.5">
-                      <div className="font-medium text-xs text-muted-foreground">
-                        {`依赖插件 / MCP 元数据（${draft.dependencies.length} 项 · 仅声明名称与工具，绝不含密钥与登录态）`}
-                      </div>
-                      <div className="flex flex-wrap gap-1.5">
-                        {draft.dependencies.map((dep) => (
-                          <StatusPill key={dep.pluginId} tone="neutral">
-                            <IconPlugConnected className="size-3" />
-                            <span>{`${dep.name} (${dep.tools.length})`}</span>
-                          </StatusPill>
-                        ))}
-                      </div>
-                    </div>
-                  ) : null}
-
-                  {/* 候选记忆逐条勾选（安全默认全不选） */}
-                  <div className="flex flex-col gap-2">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="font-medium text-xs text-muted-foreground">
-                        {`候选记忆（默认全不选 · 当前已显式勾选 ${exportMemories.length} / ${draft.candidateMemories.length} 条）`}
-                      </span>
-                      {exportMemories.length > 0 ? (
-                        <Button
-                          onClick={() => setExportMemories([])}
-                          size="sm"
-                          type="button"
-                          variant="ghost"
-                        >
-                          {"全部取消勾选"}
-                        </Button>
-                      ) : null}
-                    </div>
-                    <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-amber-800 text-xs dark:text-amber-200">
-                      {
-                        "隐私保护默认：导出包不包含任何记忆。仅当某条背景知识确实适合分享时，请逐条勾选并确认不含个人敏感信息或密钥。"
-                      }
-                    </div>
-                    {draft.candidateMemories.length > 0 ? (
-                      <div className="flex max-h-52 flex-col gap-1.5 overflow-y-auto pr-1">
-                        {draft.candidateMemories.map((mem) => {
-                          const checked = exportMemories.includes(mem.index);
-                          return (
-                            <label
-                              className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-border/50 bg-background/50 px-3 py-2 text-xs"
-                              key={mem.id ?? `exp-mem-${mem.index}`}
-                            >
-                              <Checkbox
-                                checked={checked}
-                                className="mt-0.5"
-                                data-testid={`sharing-export-mem-${mem.index}`}
-                                onCheckedChange={(val) =>
-                                  toggleExportMemory(mem.index, Boolean(val))
-                                }
-                              />
-                              <div className="min-w-0 flex-1">
-                                <div className="flex items-center gap-1.5">
-                                  <StatusPill tone="accent">{mem.kind}</StatusPill>
-                                  {mem.subject ? (
-                                    <span className="font-medium">
-                                      {mem.subject}
-                                    </span>
-                                  ) : null}
-                                </div>
-                                <div className="mt-0.5 line-clamp-2 text-muted-foreground">
-                                  {mem.content}
-                                </div>
-                              </div>
-                            </label>
-                          );
-                        })}
+                              <StatusPill tone={dep.installed ? "ok" : "warn"}>
+                                {dep.installed ? "已安装" : "缺失依赖"}
+                              </StatusPill>
+                            </div>
+                          ))}
+                        </div>
                       </div>
                     ) : null}
-                  </div>
 
-                  <div className="flex flex-wrap items-center justify-end gap-2 border-border/50 border-t pt-3">
-                    <Button
-                      data-testid="sharing-download-zip-btn"
-                      disabled={draft.blocked || downloading}
-                      onClick={() => void handleDownloadZip()}
-                      size="sm"
-                      type="button"
-                    >
-                      <IconDownload className="size-4" />
-                      {downloading ? "正在脱敏打包…" : "校验脱敏并下载 .zip"}
-                    </Button>
-                  </div>
-                </div>
-              ) : null}
-            </>
-          ) : (
-            <>
-              {/* 拖入或选择 ZIP */}
-              <input
-                accept=".zip,application/zip"
-                className="hidden"
-                data-testid="sharing-import-file-input"
-                onChange={(event) => {
-                  const picked = event.target.files?.[0];
-                  if (picked) void handleInspectZipFile(picked);
-                  event.target.value = "";
-                }}
-                ref={fileInputRef}
-                type="file"
-              />
-              <button
-                className={cn(
-                  "flex w-full cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border border-dashed px-4 py-6 text-center transition-colors",
-                  dragActive
-                    ? "border-primary bg-primary/10"
-                    : "border-border/70 bg-muted/15 hover:bg-muted/25",
-                )}
-                data-testid="sharing-import-dropzone"
-                disabled={previewLoading}
-                onClick={() => fileInputRef.current?.click()}
-                onDragLeave={(event) => {
-                  if (
-                    !event.currentTarget.contains(
-                      event.relatedTarget as Node | null,
-                    )
-                  ) {
-                    setDragActive(false);
-                  }
-                }}
-                onDragOver={(event) => {
-                  event.preventDefault();
-                  event.dataTransfer.dropEffect = "copy";
-                  if (!dragActive) setDragActive(true);
-                }}
-                onDrop={(event) => {
-                  event.preventDefault();
-                  setDragActive(false);
-                  const dropped = event.dataTransfer.files[0];
-                  if (dropped) void handleInspectZipFile(dropped);
-                }}
-                type="button"
-              >
-                <IconUpload className="size-6 text-muted-foreground" />
-                <div className="font-medium text-sm">
-                  {previewLoading
-                    ? "正在体检解包…"
-                    : importFile
-                      ? `已选择：${importFile.name}（${Math.max(1, Math.round(importFile.size / 1024))} KiB）· 点击或拖入替换`
-                      : "将配方 .zip 文件拖到这里，或点击选择文件预览"}
-                </div>
-                <div className="text-muted-foreground text-xs">
-                  {
-                    "纯内存有界解包（≤ 20 MiB / ≤ 200 文件 / 解压 ≤ 50 MiB），自动拦截路径穿越、压缩炸弹与明文密钥"
-                  }
-                </div>
-              </button>
-
-              {preview ? (
-                <div
-                  className="flex flex-col gap-4 rounded-xl border border-border/60 bg-muted/15 p-4"
-                  data-testid="sharing-import-preview"
-                >
-                  <SafetyBanner
-                    blocked={preview.blocked}
-                    cleanLabel={`安全体检通过 · 摘要 ${preview.packageDigest.slice(0, 12)} · 定时任务将强制暂停`}
-                    findings={preview.safetyFindings}
-                  />
-
-                  {preview.bot ? (
-                    <Item className="px-0" size="sm">
-                      <ItemContent>
-                        <ItemTitle>{`将创建新机器人：${preview.bot.name}`}</ItemTitle>
-                        <ItemDescription className="line-clamp-none">
-                          {preview.bot.roleDescription || preview.bot.title}
-                        </ItemDescription>
-                      </ItemContent>
-                    </Item>
-                  ) : null}
-
-                  {/* 依赖体检 */}
-                  {preview.dependencies.length > 0 ? (
-                    <div className="flex flex-col gap-2">
-                      <div className="font-medium text-xs text-muted-foreground">
-                        {"插件 / MCP 依赖体检"}
-                      </div>
+                    {/* 技能与触发器剥离审核 */}
+                    {preview.skills.length > 0 ? (
                       <div className="flex flex-col gap-1.5">
-                        {preview.dependencies.map((dep) => (
-                          <div
-                            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/50 bg-background/50 px-3 py-2 text-xs"
-                            key={dep.pluginId}
-                          >
-                            <div className="min-w-0 flex-1">
-                              <span className="font-medium">{dep.name}</span>
-                              <span className="ml-1.5 font-mono text-[11px] text-muted-foreground">
-                                {dep.pluginId}
-                              </span>
-                              {dep.missingTools.length > 0 ? (
-                                <div className="mt-0.5 text-amber-700 dark:text-amber-300">
-                                  {`缺少工具：${dep.missingTools.join("、")}`}
-                                </div>
-                              ) : null}
-                            </div>
-                            <StatusPill tone={dep.installed ? "ok" : "warn"}>
-                              {dep.installed ? "已安装" : "缺失依赖"}
-                            </StatusPill>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  ) : null}
-
-                  {/* 技能与触发器剥离审核 */}
-                  {preview.skills.length > 0 ? (
-                    <div className="flex flex-col gap-1.5">
-                      <div className="font-medium text-xs text-muted-foreground">
-                        {`技能清单（${preview.skills.length} 个，已自动剥离外部触发器与特权声明）`}
-                      </div>
-                      <div className="flex flex-col gap-1.5">
-                        {preview.skills.map((skill) => (
-                          <div
-                            className="rounded-lg border border-border/50 bg-background/50 px-3 py-2 text-xs"
-                            key={skill.slug}
-                          >
-                            <div className="flex flex-wrap items-center gap-1.5 font-medium">
-                              <span>{skill.title}</span>
-                              <span className="font-mono text-[11px] text-muted-foreground">
-                                {`/${skill.slug}`}
-                              </span>
-                              {preview.conflictingSkillSlugs.includes(
-                                skill.slug,
-                              ) ? (
-                                <StatusPill tone="warn">
-                                  {"同名技能将更新/自动防冲突"}
-                                </StatusPill>
-                              ) : null}
-                              {skill.files?.length ? (
-                                <StatusPill tone="accent">
-                                  {`${skill.files.length} 个只读辅助文件`}
-                                </StatusPill>
-                              ) : null}
-                            </div>
-                            {skill.strippedFrontmatterKeys?.length ? (
-                              <div className="mt-1 text-amber-700 dark:text-amber-300">
-                                {`已自动剥离特权/触发器字段：${skill.strippedFrontmatterKeys.join("、")}`}
-                              </div>
-                            ) : null}
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  ) : null}
-
-                  {/* 定时任务（导入强制暂停） */}
-                  {preview.schedules.length > 0 ? (
-                    <div className="flex flex-col gap-1.5">
-                      <div className="font-medium text-xs text-muted-foreground">
-                        {`定时任务（${preview.schedules.length} 个 · 全部以暂停态 enabled: false 导入）`}
-                      </div>
-                      <div className="flex flex-wrap gap-1.5">
-                        {preview.schedules.map((sched) => (
-                          <StatusPill
-                            key={`${sched.title}:${sched.cron ?? sched.kind}`}
-                            tone="neutral"
-                          >
-                            {`${sched.title}${sched.cron ? ` (${sched.cron})` : ""} · 暂停`}
-                          </StatusPill>
-                        ))}
-                      </div>
-                    </div>
-                  ) : null}
-
-                  {/* 导入候选记忆（默认全不选，逐条 opt-in） */}
-                  {preview.candidateMemories.length > 0 ? (
-                    <div className="flex flex-col gap-2">
-                      <div className="font-medium text-xs text-muted-foreground">
-                        {`源包附带的候选记忆（安全默认：不导入任何记忆 · 当前勾选 ${importMemories.length} / ${preview.candidateMemories.length} 条）`}
-                      </div>
-                      <div className="flex max-h-48 flex-col gap-1.5 overflow-y-auto pr-1">
-                        {preview.candidateMemories.map((mem) => {
-                          const checked = importMemories.includes(mem.index);
-                          return (
-                            <label
-                              className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-border/50 bg-background/50 px-3 py-2 text-xs"
-                              key={`imp-mem-${mem.index}-${mem.subject ?? mem.kind}`}
+                        <div className="font-medium text-xs text-muted-foreground">
+                          {`技能清单（${preview.skills.length} 个，已自动剥离外部触发器与特权声明）`}
+                        </div>
+                        <div className="flex flex-col gap-1.5">
+                          {preview.skills.map((skill) => (
+                            <div
+                              className="rounded-lg border border-border/50 bg-background/50 px-3 py-2 text-xs"
+                              key={skill.slug}
                             >
-                              <Checkbox
-                                checked={checked}
-                                className="mt-0.5"
-                                data-testid={`sharing-import-mem-${mem.index}`}
-                                onCheckedChange={(val) =>
-                                  toggleImportMemory(mem.index, Boolean(val))
-                                }
-                              />
-                              <div className="min-w-0 flex-1">
-                                <div className="flex items-center gap-1.5">
-                                  <StatusPill tone="accent">{mem.kind}</StatusPill>
-                                  {mem.subject ? (
-                                    <span className="font-medium">
-                                      {mem.subject}
-                                    </span>
-                                  ) : null}
-                                </div>
-                                <div className="mt-0.5 line-clamp-2 text-muted-foreground">
-                                  {mem.content}
-                                </div>
+                              <div className="flex flex-wrap items-center gap-1.5 font-medium">
+                                <span>{skill.title}</span>
+                                <span className="font-mono text-[11px] text-muted-foreground">
+                                  {`/${skill.slug}`}
+                                </span>
+                                {preview.conflictingSkillSlugs.includes(
+                                  skill.slug,
+                                ) ? (
+                                  <StatusPill tone="warn">
+                                    {"同名技能将更新/自动防冲突"}
+                                  </StatusPill>
+                                ) : null}
+                                {skill.files?.length ? (
+                                  <StatusPill tone="accent">
+                                    {`${skill.files.length} 个只读辅助文件`}
+                                  </StatusPill>
+                                ) : null}
                               </div>
-                            </label>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  ) : null}
-
-                  {commitFailed ? (
-                    <div className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-destructive text-xs">
-                      {`上次导入中途中断：${commitFailed}。同一导入会话（${importId.slice(0, 8)}）已保存断点，点击下方按钮可安全续导且不重复创建已成功项。`}
-                    </div>
-                  ) : null}
-
-                  {commitResult ? (
-                    <div
-                      className="flex items-start gap-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-2.5 text-emerald-800 text-xs dark:text-emerald-200"
-                      data-testid="sharing-import-result"
-                    >
-                      <IconCheck className="mt-0.5 size-4 shrink-0" />
-                      <div className="flex flex-col gap-0.5">
-                        <div className="font-medium">
-                          {commitResult.bot
-                            ? `导入完成：已创建机器人「${commitResult.bot.name}」`
-                            : "技能包导入完成"}
-                        </div>
-                        <div>
-                          {`技能 ${commitResult.skillsImported.length} 个 · 暂停态定时任务 ${commitResult.schedulesImported.length} 个 · 已勾选记忆 ${commitResult.memoriesImportedCount} 条`}
+                              {skill.strippedFrontmatterKeys?.length ? (
+                                <div className="mt-1 text-amber-700 dark:text-amber-300">
+                                  {`已自动剥离特权/触发器字段：${skill.strippedFrontmatterKeys.join("、")}`}
+                                </div>
+                              ) : null}
+                            </div>
+                          ))}
                         </div>
                       </div>
-                    </div>
-                  ) : null}
+                    ) : null}
 
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-border/50 border-t pt-3">
-                    <span className="font-mono text-[11px] text-muted-foreground">
-                      {`幂等导入 ID：${importId.slice(0, 12)}`}
-                    </span>
-                    <Button
-                      data-testid="sharing-import-commit-btn"
-                      disabled={preview.blocked || committing}
-                      onClick={() => void handleCommitImport()}
-                      size="sm"
-                      type="button"
-                    >
-                      {commitFailed ? (
-                        <IconRefresh className="size-4" />
-                      ) : (
-                        <IconPackageImport className="size-4" />
-                      )}
-                      {committing
-                        ? "正在导入…"
-                        : commitFailed
-                          ? "从断点继续导入"
-                          : commitResult
-                            ? "再次确认幂等状态"
-                            : "确认并导入配方"}
-                    </Button>
+                    {/* 定时任务（导入强制暂停） */}
+                    {preview.schedules.length > 0 ? (
+                      <div className="flex flex-col gap-1.5">
+                        <div className="font-medium text-xs text-muted-foreground">
+                          {`定时任务（${preview.schedules.length} 个 · 全部以暂停态 enabled: false 导入）`}
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {preview.schedules.map((sched) => (
+                            <StatusPill
+                              key={`${sched.title}:${sched.cron ?? sched.kind}`}
+                              tone="neutral"
+                            >
+                              {`${sched.title}${sched.cron ? ` (${sched.cron})` : ""} · 暂停`}
+                            </StatusPill>
+                          ))}
+                        </div>
+                      </div>
+                    ) : null}
+
+                    {/* 导入候选记忆（默认全不选，逐条 opt-in） */}
+                    {preview.candidateMemories.length > 0 ? (
+                      <div className="flex flex-col gap-2">
+                        <div className="font-medium text-xs text-muted-foreground">
+                          {`源包附带的候选记忆（安全默认：不导入任何记忆 · 当前勾选 ${importMemories.length} / ${preview.candidateMemories.length} 条）`}
+                        </div>
+                        <div className="flex max-h-48 flex-col gap-1.5 overflow-y-auto pr-1">
+                          {preview.candidateMemories.map((mem) => {
+                            const checked = importMemories.includes(mem.index);
+                            return (
+                              <label
+                                className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-border/50 bg-background/50 px-3 py-2 text-xs"
+                                key={`imp-mem-${mem.index}-${mem.subject ?? mem.kind}`}
+                              >
+                                <Checkbox
+                                  checked={checked}
+                                  className="mt-0.5"
+                                  data-testid={`sharing-import-mem-${mem.index}`}
+                                  onCheckedChange={(val) =>
+                                    toggleImportMemory(mem.index, Boolean(val))
+                                  }
+                                />
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center gap-1.5">
+                                    <StatusPill tone="accent">
+                                      {mem.kind}
+                                    </StatusPill>
+                                    {mem.subject ? (
+                                      <span className="font-medium">
+                                        {mem.subject}
+                                      </span>
+                                    ) : null}
+                                  </div>
+                                  <div className="mt-0.5 line-clamp-2 text-muted-foreground">
+                                    {mem.content}
+                                  </div>
+                                </div>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ) : null}
+
+                    {commitFailed ? (
+                      <div className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-destructive text-xs">
+                        {`上次导入中途中断：${commitFailed}。同一导入会话（${importId.slice(0, 8)}）已保存断点，点击下方按钮可安全续导且不重复创建已成功项。`}
+                      </div>
+                    ) : null}
+
+                    {commitResult ? (
+                      <div
+                        className="flex items-start gap-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-2.5 text-emerald-800 text-xs dark:text-emerald-200"
+                        data-testid="sharing-import-result"
+                      >
+                        <IconCheck className="mt-0.5 size-4 shrink-0" />
+                        <div className="flex flex-col gap-0.5">
+                          <div className="font-medium">
+                            {commitResult.bot
+                              ? `导入完成：已创建机器人「${commitResult.bot.name}」`
+                              : "技能包导入完成"}
+                          </div>
+                          <div>
+                            {`技能 ${commitResult.skillsImported.length} 个 · 暂停态定时任务 ${commitResult.schedulesImported.length} 个 · 已勾选记忆 ${commitResult.memoriesImportedCount} 条`}
+                          </div>
+                        </div>
+                      </div>
+                    ) : null}
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-border/50 border-t pt-3">
+                      <span className="font-mono text-[11px] text-muted-foreground">
+                        {`幂等导入 ID：${importId.slice(0, 12)}`}
+                      </span>
+                      <Button
+                        data-testid="sharing-import-commit-btn"
+                        disabled={preview.blocked || committing}
+                        onClick={() => void handleCommitImport()}
+                        size="sm"
+                        type="button"
+                      >
+                        {commitFailed ? (
+                          <IconRefresh className="size-4" />
+                        ) : (
+                          <IconPackageImport className="size-4" />
+                        )}
+                        {committing
+                          ? "正在导入…"
+                          : commitFailed
+                            ? "从断点继续导入"
+                            : commitResult
+                              ? "再次确认幂等状态"
+                              : "确认并导入配方"}
+                      </Button>
+                    </div>
                   </div>
-                </div>
-              ) : null}
-            </>
-          )}
+                ) : null}
+              </>
+            )}
           </ContentEnter>
         </div>
       </PageRows>

@@ -1,13 +1,20 @@
 import { queryOptions } from "@tanstack/react-query";
 import { useState } from "react";
 import { useInterval } from "@/hooks";
-import type { SystemUpdateAction, SystemUpdateOverview } from "../../../shared/system-update";
+import type {
+  SystemUpdateAction,
+  SystemUpdateOverview,
+} from "../../../shared/system-update";
 import { client } from "@/lib/client";
 
 /** 管理后台 → 系统更新（docs/online-update.md）。 */
-export const systemUpdateKeys = { overview: ["system-update", "overview"] as const };
+export const systemUpdateKeys = {
+  overview: ["system-update", "overview"] as const,
+};
 
-export async function loadSystemUpdate(signal?: AbortSignal): Promise<SystemUpdateOverview> {
+export async function loadSystemUpdate(
+  signal?: AbortSignal,
+): Promise<SystemUpdateOverview> {
   const response = await client("/api/admin/system-update", {
     fallback: "无法读取系统更新状态，请重试。",
     signal,
@@ -44,9 +51,17 @@ export async function requestSystemUpdate(
     method: "POST",
     body:
       action === "update"
-        ? { ...(expectCommit ? { expectCommit } : {}), ...(options?.full ? { mode: "full" } : {}) }
+        ? {
+            ...(expectCommit ? { expectCommit } : {}),
+            ...(options?.full ? { mode: "full" } : {}),
+          }
         : {},
-    fallback: action === "update" ? "无法开始更新。" : action === "rollback" ? "无法开始回滚。" : "无法检查更新。",
+    fallback:
+      action === "update"
+        ? "无法开始更新。"
+        : action === "rollback"
+          ? "无法开始回滚。"
+          : "无法检查更新。",
   });
   return response.json();
 }
@@ -84,12 +99,18 @@ export function timeText(at?: string) {
   if (!at) return "—";
   const date = new Date(at);
   if (Number.isNaN(date.getTime())) return "—";
-  return date.toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  return date.toLocaleString("zh-CN", {
+    month: "numeric",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 }
 
 /** 「3 分 12 秒」。 */
 export function durationText(seconds?: number) {
-  if (seconds === undefined || !Number.isFinite(seconds) || seconds < 0) return "";
+  if (seconds === undefined || !Number.isFinite(seconds) || seconds < 0)
+    return "";
   const s = Math.round(seconds);
   if (s < 60) return `${s} 秒`;
   const m = Math.floor(s / 60);
@@ -102,5 +123,7 @@ export function useElapsed(startedAt: string | undefined, running: boolean) {
   const [now, setNow] = useState(() => Date.now());
   useInterval(() => setNow(Date.now()), running ? 1000 : null);
   const started = startedAt ? Date.parse(startedAt) : Number.NaN;
-  return running && Number.isFinite(started) ? Math.max(0, (now - started) / 1000) : undefined;
+  return running && Number.isFinite(started)
+    ? Math.max(0, (now - started) / 1000)
+    : undefined;
 }

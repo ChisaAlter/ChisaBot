@@ -45,7 +45,8 @@ export type GithubActionView = {
   decidedAt: string | null;
 };
 
-export const GITHUB_REPO = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/;
+export const GITHUB_REPO =
+  /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/;
 
 export function githubTokenKind(token: string): GithubTokenKind {
   if (token.startsWith("github_pat_")) return "fine-grained";

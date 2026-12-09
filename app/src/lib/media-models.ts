@@ -1,4 +1,8 @@
-import { mutationOptions, type QueryClient, queryOptions } from "@tanstack/react-query";
+import {
+  mutationOptions,
+  type QueryClient,
+  queryOptions,
+} from "@tanstack/react-query";
 import { type ClientRequestBody, tryClient } from "@/lib/client";
 import type { ImageSettingsView } from "../../../shared/chat-files";
 import type {
@@ -104,32 +108,28 @@ export const savePersonalVision = (input: VisionInput) =>
 export function saveImageDefaultMutationOptions(queryClient: QueryClient) {
   return mutationOptions({
     mutationFn: (input: ImageDefaultInput) => saveImageDefault(input),
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: mediaKeys.all }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: mediaKeys.all }),
   });
 }
 
 export function saveVisionDefaultMutationOptions(queryClient: QueryClient) {
   return mutationOptions({
     mutationFn: (input: VisionInput) => saveVisionDefault(input),
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: mediaKeys.all }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: mediaKeys.all }),
   });
 }
 
 export function savePersonalImageMutationOptions(queryClient: QueryClient) {
   return mutationOptions({
     mutationFn: (input: PersonalImageInput) => savePersonalImage(input),
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: mediaKeys.all }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: mediaKeys.all }),
   });
 }
 
 export function savePersonalVisionMutationOptions(queryClient: QueryClient) {
   return mutationOptions({
     mutationFn: (input: VisionInput) => savePersonalVision(input),
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: mediaKeys.all }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: mediaKeys.all }),
   });
 }
 

@@ -120,11 +120,7 @@ export function WorkerCard({
     workers.data?.filter((item) => ACTIVE_WORKER.includes(item.status))
       .length ?? 0;
   return (
-    <WorkerCardBody
-      compact={running > 1}
-      threadId={threadId}
-      worker={worker}
-    />
+    <WorkerCardBody compact={running > 1} threadId={threadId} worker={worker} />
   );
 }
 
@@ -510,7 +506,10 @@ export function WorkerResultRow({
           state={ok ? "done" : stopped ? "neutral" : "failed"}
           title="后台任务详情"
         >
-          <div className="tl-inset-node whitespace-pre-wrap" data-surface="inset">
+          <div
+            className="tl-inset-node whitespace-pre-wrap"
+            data-surface="inset"
+          >
             {parsed.body}
           </div>
         </TurnTimelineNode>

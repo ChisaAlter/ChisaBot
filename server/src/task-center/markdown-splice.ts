@@ -80,7 +80,11 @@ export function spliceDeleteRange(
   const after = raw.slice(cleanEnd);
   if (/(?:\r?\n){2}$/.test(before) && /^(?:\r?\n)/.test(after)) {
     cleanEnd += /^\r?\n/.exec(after)?.[0].length ?? 0;
-  } else if (start > 0 && before.endsWith("\n") && /^(?:\r?\n){2}/.test(after)) {
+  } else if (
+    start > 0 &&
+    before.endsWith("\n") &&
+    /^(?:\r?\n){2}/.test(after)
+  ) {
     cleanEnd += /^\r?\n/.exec(after)?.[0].length ?? 0;
   }
   return {

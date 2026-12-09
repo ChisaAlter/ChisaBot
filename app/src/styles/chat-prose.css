@@ -24,7 +24,9 @@
   }
 }
 
-.glass-main [data-slot="bubble"][data-align="end"] > [data-slot="bubble-content"] {
+.glass-main
+  [data-slot="bubble"][data-align="end"]
+  > [data-slot="bubble-content"] {
   --surface-bg: var(--chat-user-bg);
   --surface-bg-solid: var(--chat-user-bg-solid);
   --surface-border: var(--chat-user-border);
@@ -97,7 +99,10 @@ html[data-canvas="pure"]
     .chat-turn-bubble
   )
   > [data-slot="bubble-content"]:not([data-surface="bare"]) {
-  background: var(--surface-bg, var(--mat-bubble-bg, var(--surface-solid-bubble)));
+  background: var(
+    --surface-bg,
+    var(--mat-bubble-bg, var(--surface-solid-bubble))
+  );
   border: 1px solid
     color-mix(
       in srgb,
@@ -235,7 +240,8 @@ html.dark
   background: currentColor;
   opacity: 0.42;
   transform: translateY(0);
-  animation: live-status-dot-bounce 1.08s cubic-bezier(0.32, 0.72, 0, 1) infinite;
+  animation: live-status-dot-bounce 1.08s cubic-bezier(0.32, 0.72, 0, 1)
+    infinite;
 }
 
 .chat-wait-dot:nth-child(2) {
@@ -299,7 +305,8 @@ html.dark
   background: currentColor;
   opacity: 0.45;
   transform: translateY(0);
-  animation: live-status-dot-bounce 1.08s cubic-bezier(0.32, 0.72, 0, 1) infinite;
+  animation: live-status-dot-bounce 1.08s cubic-bezier(0.32, 0.72, 0, 1)
+    infinite;
 }
 
 .live-status-dot:nth-child(2) {

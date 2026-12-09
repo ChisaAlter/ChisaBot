@@ -11,8 +11,10 @@ import { toast } from "@/components/ui/toast";
 export const PROTO_PREVIEW = import.meta.env.VITE_PROTO_PREVIEW === "1";
 
 export function installPreviewWindowBridge() {
-  if (!PROTO_PREVIEW || typeof window === "undefined" || window.chisabotWindow) return;
-  if (new URLSearchParams(window.location.search).get("browser") === "1") return;
+  if (!PROTO_PREVIEW || typeof window === "undefined" || window.chisabotWindow)
+    return;
+  if (new URLSearchParams(window.location.search).get("browser") === "1")
+    return;
   const listeners = new Set<(maximized: boolean) => void>();
   const isFull = () => Boolean(document.fullscreenElement);
   document.addEventListener("fullscreenchange", () => {

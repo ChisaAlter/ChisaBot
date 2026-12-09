@@ -27,7 +27,10 @@ import {
 } from "../../../../../shared/workflows";
 import { AbstractAvatar } from "@/components/agents/abstract-avatar";
 import { PageShell, PageSkeleton } from "@/components/layout/page-shell";
-import { RunStatusBadge, StepStatusBadge } from "@/components/workflows/run-status";
+import {
+  RunStatusBadge,
+  StepStatusBadge,
+} from "@/components/workflows/run-status";
 import { useAsyncAction } from "@/components/ui/async-action";
 import { Button } from "@/components/ui/button";
 import { confirmDialog } from "@/components/ui/confirm";
@@ -45,7 +48,13 @@ import { agentListQueryOptions } from "@/lib/agents/queries";
 import { markdownComponents } from "@/lib/markdown";
 import { relativeTime } from "@/lib/relative-time";
 import { cn } from "@/lib/utils";
-import { durationText, tokensText, workflowKeys, workflowRunQueryOptions, workflowsApi } from "@/lib/workflows";
+import {
+  durationText,
+  tokensText,
+  workflowKeys,
+  workflowRunQueryOptions,
+  workflowsApi,
+} from "@/lib/workflows";
 
 export const Route = createFileRoute("/_authed/_app/workflows/runs/$runId")({
   // 功能精简（DESIGN.md §74）：默认隐藏，CHISABOT_EXTRAS 含 workflows 才能进。
@@ -73,7 +82,12 @@ function stagesOf(steps: WorkflowStepState[]): WorkflowStepState[][] {
 
 function RunPage() {
   const { runId } = Route.useParams();
-  const { data: run, isPending, isError, refetch } = useQuery(workflowRunQueryOptions(runId));
+  const {
+    data: run,
+    isPending,
+    isError,
+    refetch,
+  } = useQuery(workflowRunQueryOptions(runId));
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const active = run ? ACTIVE_RUN_STATUSES.includes(run.status) : false;
@@ -81,7 +95,8 @@ function RunPage() {
   const stop = useAsyncAction(async () => {
     const ok = await confirmDialog({
       title: "停止这次运行？",
-      description: "正在进行的步骤会被中断，后面的步骤不再执行。已经完成的步骤结果会保留。",
+      description:
+        "正在进行的步骤会被中断，后面的步骤不再执行。已经完成的步骤结果会保留。",
       confirmLabel: "停止",
       destructive: true,
     });
@@ -90,11 +105,19 @@ function RunPage() {
     await queryClient.invalidateQueries({ queryKey: workflowKeys.run(runId) });
   });
 
-  const retryRun = useAsyncAction(async (mode: "targeted_fix" | "full_redo" = "targeted_fix") => {
-    await workflowsApi.retry(runId, { mode });
-    await queryClient.invalidateQueries({ queryKey: workflowKeys.run(runId) });
-    toast.success(mode === "targeted_fix" ? "已保留上下文继续重试" : "已从失败步骤全新重跑");
-  });
+  const retryRun = useAsyncAction(
+    async (mode: "targeted_fix" | "full_redo" = "targeted_fix") => {
+      await workflowsApi.retry(runId, { mode });
+      await queryClient.invalidateQueries({
+        queryKey: workflowKeys.run(runId),
+      });
+      toast.success(
+        mode === "targeted_fix"
+          ? "已保留上下文继续重试"
+          : "已从失败步骤全新重跑",
+      );
+    },
+  );
 
   const removeRun = async () => {
     const ok = await confirmDialog({
@@ -117,11 +140,19 @@ function RunPage() {
   if (isPending) return <PageSkeleton />;
   if (!run)
     return (
-      <PageShell backButton={{ label: "工作流", linkProps: { to: "/workflows" } }} title="运行">
+      <PageShell
+        backButton={{ label: "工作流", linkProps: { to: "/workflows" } }}
+        title="运行"
+      >
         <ErrorCard
           action={
             isError ? (
-              <Button className="mt-2" onClick={() => void refetch()} size="sm" variant="outline">
+              <Button
+                className="mt-2"
+                onClick={() => void refetch()}
+                size="sm"
+                variant="outline"
+              >
                 {"重试"}
               </Button>
             ) : null
@@ -133,8 +164,16 @@ function RunPage() {
     );
 
   const stages = stagesOf(run.steps);
-  const tokenPct = Math.min(100, Math.round((run.usage.tokens / run.limits.maxTokens) * 100));
-  const timePct = Math.min(100, Math.round((run.usage.elapsedMs / (run.limits.timeLimitMinutes * 60_000)) * 100));
+  const tokenPct = Math.min(
+    100,
+    Math.round((run.usage.tokens / run.limits.maxTokens) * 100),
+  );
+  const timePct = Math.min(
+    100,
+    Math.round(
+      (run.usage.elapsedMs / (run.limits.timeLimitMinutes * 60_000)) * 100,
+    ),
+  );
   const doneSteps = run.steps.filter((s) => s.status === "succeeded").length;
 
   return (
@@ -143,8 +182,14 @@ function RunPage() {
         <div className="flex items-center gap-2">
           {active ? (
             <Button
-              feedback={{ pending: "停止中…", success: "已停止", error: "停止失败" }}
-              onClick={() => void stop.run().catch((e: Error) => toast.error(e.message))}
+              feedback={{
+                pending: "停止中…",
+                success: "已停止",
+                error: "停止失败",
+              }}
+              onClick={() =>
+                void stop.run().catch((e: Error) => toast.error(e.message))
+              }
               size="sm"
               state={stop.state}
               variant="outline"
@@ -157,7 +202,11 @@ function RunPage() {
               {run.status === "failed" || run.status === "cancelled" ? (
                 <Button
                   disabled={retryRun.state === "pending"}
-                  onClick={() => void retryRun.run("targeted_fix").catch((e: Error) => toast.error(e.message))}
+                  onClick={() =>
+                    void retryRun
+                      .run("targeted_fix")
+                      .catch((e: Error) => toast.error(e.message))
+                  }
                   size="sm"
                   variant="outline"
                 >
@@ -167,7 +216,9 @@ function RunPage() {
               ) : null}
               <Button
                 nativeButton={false}
-                render={<Link search={{ run: run.workflowId }} to="/workflows" />}
+                render={
+                  <Link search={{ run: run.workflowId }} to="/workflows" />
+                }
                 size="sm"
               >
                 <IconPlayerPlayFilled />
@@ -184,13 +235,23 @@ function RunPage() {
               }
             />
             <DropdownMenuContent align="end">
-              {!active && (run.status === "failed" || run.status === "cancelled") ? (
-                <DropdownMenuItem onClick={() => void retryRun.run("full_redo").catch((e: Error) => toast.error(e.message))}>
+              {!active &&
+              (run.status === "failed" || run.status === "cancelled") ? (
+                <DropdownMenuItem
+                  onClick={() =>
+                    void retryRun
+                      .run("full_redo")
+                      .catch((e: Error) => toast.error(e.message))
+                  }
+                >
                   <IconPlayerPlayFilled />
                   {"清空失败步记忆并全新重跑"}
                 </DropdownMenuItem>
               ) : null}
-              <DropdownMenuItem onClick={() => void removeRun()} variant="destructive">
+              <DropdownMenuItem
+                onClick={() => void removeRun()}
+                variant="destructive"
+              >
                 <IconTrash />
                 {"删除运行记录"}
               </DropdownMenuItem>
@@ -227,7 +288,13 @@ function RunPage() {
           </div>
         </div>
         <div className="wf-meters">
-          <Meter done={run.status === "succeeded"} icon={<IconCoins className="size-3.5" />} label="Token（估算）" pct={tokenPct} value={`${tokensText(run.usage.tokens)} / ${tokensText(run.limits.maxTokens)}`} />
+          <Meter
+            done={run.status === "succeeded"}
+            icon={<IconCoins className="size-3.5" />}
+            label="Token（估算）"
+            pct={tokenPct}
+            value={`${tokensText(run.usage.tokens)} / ${tokensText(run.limits.maxTokens)}`}
+          />
           <Meter
             icon={<IconListNumbers className="size-3.5" />}
             label="步骤"
@@ -249,17 +316,27 @@ function RunPage() {
       {run.status === "failed" && run.error ? (
         <ErrorCard className="mt-3" description={run.error} title="运行失败" />
       ) : null}
-      {run.status === "cancelled" && run.error ? <p className="wf-muted mt-3">{run.error}</p> : null}
+      {run.status === "cancelled" && run.error ? (
+        <p className="wf-muted mt-3">{run.error}</p>
+      ) : null}
 
       <ol className="wf-timeline" aria-label="步骤">
         {stages.map((stage, index) => (
           <li className="wf-stage" key={stage[0]?.id ?? ""}>
             <div className="wf-stage-rail" aria-hidden>
-              <span className={cn("wf-stage-dot", stageTone(stage))}>{index + 1}</span>
+              <span className={cn("wf-stage-dot", stageTone(stage))}>
+                {index + 1}
+              </span>
             </div>
-            <div className={cn("wf-stage-body", stage.length > 1 && "is-parallel")}>
-              {stage.length > 1 ? <div className="wf-parallel-label">{`并行 · ${stage.length} 个步骤同时进行`}</div> : null}
-              <div className={stage.length > 1 ? "wf-parallel-grid" : undefined}>
+            <div
+              className={cn("wf-stage-body", stage.length > 1 && "is-parallel")}
+            >
+              {stage.length > 1 ? (
+                <div className="wf-parallel-label">{`并行 · ${stage.length} 个步骤同时进行`}</div>
+              ) : null}
+              <div
+                className={stage.length > 1 ? "wf-parallel-grid" : undefined}
+              >
                 {stage.map((step) => (
                   <StepCard key={step.id} run={run} step={step} />
                 ))}
@@ -283,7 +360,10 @@ function RunPage() {
             <Button
               onClick={() => {
                 if (run.output) {
-                  downloadText(run.output, `${run.workflowName}.${run.outputFormat === "json" ? "json" : "md"}`);
+                  downloadText(
+                    run.output,
+                    `${run.workflowName}.${run.outputFormat === "json" ? "json" : "md"}`,
+                  );
                 }
               }}
               size="sm"
@@ -297,7 +377,9 @@ function RunPage() {
             {run.outputFormat === "json" ? (
               <pre className="wf-pre">{run.output}</pre>
             ) : (
-              <Streamdown components={markdownComponents}>{run.output}</Streamdown>
+              <Streamdown components={markdownComponents}>
+                {run.output}
+              </Streamdown>
             )}
           </div>
         </Card>
@@ -306,11 +388,19 @@ function RunPage() {
       <details className="wf-details">
         <summary>{"运行参数"}</summary>
         <dl className="wf-dl">
-          {Object.keys(run.inputs).length === 0 ? <dd className="wf-muted">{"（没有参数）"}</dd> : null}
+          {Object.keys(run.inputs).length === 0 ? (
+            <dd className="wf-muted">{"（没有参数）"}</dd>
+          ) : null}
           {Object.entries(run.inputs).map(([key, value]) => (
             <div key={key}>
               <dt>{key}</dt>
-              <dd>{typeof value === "boolean" ? (value ? "是" : "否") : String(value)}</dd>
+              <dd>
+                {typeof value === "boolean"
+                  ? value
+                    ? "是"
+                    : "否"
+                  : String(value)}
+              </dd>
             </div>
           ))}
         </dl>
@@ -319,8 +409,18 @@ function RunPage() {
         <summary>{`运行记录（${run.events?.length ?? 0}）`}</summary>
         <ul className="wf-events">
           {(run.events ?? []).map((event) => (
-            <li className={cn("wf-event", /blocked|failed/.test(event.kind) && "is-danger")} key={event.id}>
-              <time dateTime={event.at}>{new Date(event.at).toLocaleTimeString("zh-CN", { hour12: false })}</time>
+            <li
+              className={cn(
+                "wf-event",
+                /blocked|failed/.test(event.kind) && "is-danger",
+              )}
+              key={event.id}
+            >
+              <time dateTime={event.at}>
+                {new Date(event.at).toLocaleTimeString("zh-CN", {
+                  hour12: false,
+                })}
+              </time>
               <span>{event.message}</span>
             </li>
           ))}
@@ -342,7 +442,21 @@ function stageTone(stage: WorkflowStepState[]) {
  * 计量条。`done`：运行已经成功结束——用满预算不是错误，不画红（2026-10-13 实测：3/3 步完成时步骤条
  * 变红，看起来像出错）。`progress`：这条是进度（步骤），成功结束时画成完成色。
  */
-function Meter({ icon, label, value, pct, done = false, progress = false }: { icon: React.ReactNode; label: string; value: string; pct: number; done?: boolean; progress?: boolean }) {
+function Meter({
+  icon,
+  label,
+  value,
+  pct,
+  done = false,
+  progress = false,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  value: string;
+  pct: number;
+  done?: boolean;
+  progress?: boolean;
+}) {
   return (
     <div className="wf-meter">
       <div className="wf-meter-k">
@@ -351,7 +465,14 @@ function Meter({ icon, label, value, pct, done = false, progress = false }: { ic
         <span className="flex-1" />
         <span className="wf-meter-v">{value}</span>
       </div>
-      <div className="wf-meter-bar" role="progressbar" aria-label={label} aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
+      <div
+        className="wf-meter-bar"
+        role="progressbar"
+        aria-label={label}
+        aria-valuenow={pct}
+        aria-valuemin={0}
+        aria-valuemax={100}
+      >
         <span
           className={cn(
             done && progress && "is-done",
@@ -365,7 +486,13 @@ function Meter({ icon, label, value, pct, done = false, progress = false }: { ic
   );
 }
 
-function StepCard({ run, step }: { run: WorkflowRunView; step: WorkflowStepState }) {
+function StepCard({
+  run,
+  step,
+}: {
+  run: WorkflowRunView;
+  step: WorkflowStepState;
+}) {
   const queryClient = useQueryClient();
   const agents = useQuery(agentListQueryOptions());
   const bot = agents.data?.find((b) => b.id === step.botId);
@@ -373,7 +500,10 @@ function StepCard({ run, step }: { run: WorkflowRunView; step: WorkflowStepState
   const long = step.output.length > 1600;
   const stepIndex = run.steps.indexOf(step);
   const index = stepIndex + 1;
-  const elapsed = step.startedAt ? (step.finishedAt ? Date.parse(step.finishedAt) : Date.now()) - Date.parse(step.startedAt) : 0;
+  const elapsed = step.startedAt
+    ? (step.finishedAt ? Date.parse(step.finishedAt) : Date.now()) -
+      Date.parse(step.startedAt)
+    : 0;
   const runActive = ACTIVE_RUN_STATUSES.includes(run.status);
 
   const retryStep = useAsyncAction(async () => {
@@ -389,23 +519,37 @@ function StepCard({ run, step }: { run: WorkflowRunView; step: WorkflowStepState
           <div className="wf-step-title">
             <span className="wf-step-no">{`第 ${index} 步`}</span>
             {step.name}
-            {(step.attempt ?? 0) > 1 ? <span className="wf-chip">{`第 ${step.attempt} 次尝试`}</span> : null}
-            {(step.reworkCount ?? 0) > 0 ? <span className="wf-chip is-warn">{`已返工 ${step.reworkCount} 次`}</span> : null}
+            {(step.attempt ?? 0) > 1 ? (
+              <span className="wf-chip">{`第 ${step.attempt} 次尝试`}</span>
+            ) : null}
+            {(step.reworkCount ?? 0) > 0 ? (
+              <span className="wf-chip is-warn">{`已返工 ${step.reworkCount} 次`}</span>
+            ) : null}
           </div>
           <div className="wf-step-who">
-            <AbstractAvatar agentId={step.botId} name={step.botName} seed={bot?.avatarSeed ?? step.botId} size={18} />
+            <AbstractAvatar
+              agentId={step.botId}
+              name={step.botName}
+              seed={bot?.avatarSeed ?? step.botId}
+              size={18}
+            />
             <span>{step.botName}</span>
             <IconArrowRight aria-hidden className="size-3 opacity-50" />
             <span>{step.roleName}</span>
-            {step.skills.length ? <span className="wf-muted">{` · 技能 ${step.skills.map((s) => `/${s}`).join(" ")}`}</span> : null}
+            {step.skills.length ? (
+              <span className="wf-muted">{` · 技能 ${step.skills.map((s) => `/${s}`).join(" ")}`}</span>
+            ) : null}
           </div>
         </div>
         <div className="wf-step-meta">
           <StepStatusBadge status={step.status} />
-          {!runActive && (step.status === "failed" || step.status === "cancelled") ? (
+          {!runActive &&
+          (step.status === "failed" || step.status === "cancelled") ? (
             <Button
               disabled={retryStep.state === "pending"}
-              onClick={() => void retryStep.run().catch((e: Error) => toast.error(e.message))}
+              onClick={() =>
+                void retryStep.run().catch((e: Error) => toast.error(e.message))
+              }
               size="xs"
               variant="outline"
             >
@@ -423,26 +567,50 @@ function StepCard({ run, step }: { run: WorkflowRunView; step: WorkflowStepState
       </div>
 
       {step.status === "waiting_approval" ? (
-        <ApprovalCard earlierSteps={run.steps.slice(0, stepIndex)} runId={run.id} step={step} />
+        <ApprovalCard
+          earlierSteps={run.steps.slice(0, stepIndex)}
+          runId={run.id}
+          step={step}
+        />
       ) : null}
       {step.approval?.decision ? (
-        <p className={cn("wf-approval-note", step.approval.decision === "reject" && "is-danger")}>
-          {step.approval.decision === "approve" ? <IconShieldCheck className="size-3.5" /> : <IconX className="size-3.5" />}
+        <p
+          className={cn(
+            "wf-approval-note",
+            step.approval.decision === "reject" && "is-danger",
+          )}
+        >
+          {step.approval.decision === "approve" ? (
+            <IconShieldCheck className="size-3.5" />
+          ) : (
+            <IconX className="size-3.5" />
+          )}
           {`${step.approval.decidedBy ?? "你"}${step.approval.decision === "approve" ? "批准了这一步" : "拒绝了这一步"}`}
           {step.approval.comment ? `：${step.approval.comment}` : ""}
         </p>
       ) : null}
       {step.gateResult ? (
-        <p className={cn("wf-approval-note", step.gateResult.decision !== "pass" && "is-danger")}>
+        <p
+          className={cn(
+            "wf-approval-note",
+            step.gateResult.decision !== "pass" && "is-danger",
+          )}
+        >
           <IconShieldCheck className="size-3.5" />
           {`验收结论（${step.gateResult.decision}）：${step.gateResult.summary ?? step.gateResult.reason}`}
         </p>
       ) : null}
 
       {step.output ? (
-        <div className={cn("wf-step-out wf-md", long && !expanded && "is-clamped")}>
-          <SmoothStreamdown components={markdownComponents}>{step.output}</SmoothStreamdown>
-          {step.status === "running" ? <span aria-hidden className="wf-caret" /> : null}
+        <div
+          className={cn("wf-step-out wf-md", long && !expanded && "is-clamped")}
+        >
+          <SmoothStreamdown components={markdownComponents}>
+            {step.output}
+          </SmoothStreamdown>
+          {step.status === "running" ? (
+            <span aria-hidden className="wf-caret" />
+          ) : null}
         </div>
       ) : step.status === "running" ? (
         <div className="wf-step-thinking">
@@ -455,7 +623,11 @@ function StepCard({ run, step }: { run: WorkflowRunView; step: WorkflowStepState
         </div>
       ) : null}
       {long ? (
-        <button className="wf-more" onClick={() => setExpanded((v) => !v)} type="button">
+        <button
+          className="wf-more"
+          onClick={() => setExpanded((v) => !v)}
+          type="button"
+        >
           {expanded ? "收起" : "展开全部"}
         </button>
       ) : null}
@@ -480,17 +652,22 @@ function ApprovalCard({
 }) {
   const queryClient = useQueryClient();
   const [comment, setComment] = useState("");
-  const defaultReworkTarget = step.rejectTo ?? earlierSteps[earlierSteps.length - 1]?.id;
-  const decide = useAsyncAction(async (input: { decision: "approve" | "reject"; rejectTo?: string }) => {
-    await workflowsApi.approve(
-      runId,
-      step.id,
-      input.decision,
-      comment.trim() || undefined,
-      input.rejectTo ? { rejectTo: input.rejectTo } : undefined,
-    );
-    await queryClient.invalidateQueries({ queryKey: workflowKeys.run(runId) });
-  });
+  const defaultReworkTarget =
+    step.rejectTo ?? earlierSteps[earlierSteps.length - 1]?.id;
+  const decide = useAsyncAction(
+    async (input: { decision: "approve" | "reject"; rejectTo?: string }) => {
+      await workflowsApi.approve(
+        runId,
+        step.id,
+        input.decision,
+        comment.trim() || undefined,
+        input.rejectTo ? { rejectTo: input.rejectTo } : undefined,
+      );
+      await queryClient.invalidateQueries({
+        queryKey: workflowKeys.run(runId),
+      });
+    },
+  );
   return (
     // biome-ignore lint/a11y/useSemanticElements: 自绘 ARIA 控件（分段 / 分组 / 列表），样式与 roving-tabindex 键盘约定见 ui/segmented.tsx，原生元素换不了
     <div className="wf-approval" role="group" aria-label="审批">
@@ -498,8 +675,12 @@ function ApprovalCard({
         <IconShieldCheck className="size-4" />
         {"这一步开始前需要你批准"}
       </div>
-      {step.approval?.note ? <p className="wf-approval-text">{step.approval.note}</p> : null}
-      <p className="wf-approval-text">{"先看看上面一步的输出，没问题再继续；如果有修改意见，可以打回重做。"}</p>
+      {step.approval?.note ? (
+        <p className="wf-approval-text">{step.approval.note}</p>
+      ) : null}
+      <p className="wf-approval-text">
+        {"先看看上面一步的输出，没问题再继续；如果有修改意见，可以打回重做。"}
+      </p>
       <div className="wf-approval-actions">
         <Input
           aria-label="备注（可选）"
@@ -513,7 +694,9 @@ function ApprovalCard({
           <Button
             disabled={decide.state === "pending"}
             onClick={() =>
-              void decide.run({ decision: "reject", rejectTo: defaultReworkTarget }).catch((e: Error) => toast.error(e.message))
+              void decide
+                .run({ decision: "reject", rejectTo: defaultReworkTarget })
+                .catch((e: Error) => toast.error(e.message))
             }
             size="sm"
             variant="outline"
@@ -524,7 +707,9 @@ function ApprovalCard({
         <Button
           disabled={decide.state === "pending"}
           onClick={() =>
-            void decide.run({ decision: "reject", rejectTo: "__cancel__" }).catch((e: Error) => toast.error(e.message))
+            void decide
+              .run({ decision: "reject", rejectTo: "__cancel__" })
+              .catch((e: Error) => toast.error(e.message))
           }
           size="sm"
           variant="outline"
@@ -532,8 +717,16 @@ function ApprovalCard({
           {"拒绝并停止"}
         </Button>
         <Button
-          feedback={{ pending: "提交中…", success: "已批准", error: "提交失败" }}
-          onClick={() => void decide.run({ decision: "approve" }).catch((e: Error) => toast.error(e.message))}
+          feedback={{
+            pending: "提交中…",
+            success: "已批准",
+            error: "提交失败",
+          }}
+          onClick={() =>
+            void decide
+              .run({ decision: "approve" })
+              .catch((e: Error) => toast.error(e.message))
+          }
           size="sm"
           state={decide.state}
         >
@@ -546,7 +739,9 @@ function ApprovalCard({
 }
 
 function downloadText(text: string, filename: string) {
-  const url = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
+  const url = URL.createObjectURL(
+    new Blob([text], { type: "text/plain;charset=utf-8" }),
+  );
   const a = document.createElement("a");
   a.href = url;
   a.download = filename;

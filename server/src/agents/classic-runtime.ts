@@ -314,7 +314,8 @@ export class ClassicRuntimeAgent extends AbstractAgent {
 
         if (this.config.compiledPrompt) {
           effectivePrompt = this.config.compiledPrompt.systemPrompt;
-          extraDynamicMessages = this.config.compiledPrompt.dynamicSystemMessages;
+          extraDynamicMessages =
+            this.config.compiledPrompt.dynamicSystemMessages;
         } else if (this.config.compilePrompt) {
           const compiled = turnPrompt
             ? compileParentPromptWithWorkbench({

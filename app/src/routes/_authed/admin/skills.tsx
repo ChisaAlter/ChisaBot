@@ -7,7 +7,9 @@ import {
   PageEmpty,
   PageRows,
   PageSection,
-  PageShell, PageSkeleton } from "@/components/layout/page-shell";
+  PageShell,
+  PageSkeleton,
+} from "@/components/layout/page-shell";
 import { SettingsDialog } from "@/components/settings/settings-primitives";
 import { Button } from "@/components/ui/button";
 import { confirmDialog } from "@/components/ui/confirm";
@@ -282,64 +284,64 @@ function RouteComponent() {
         title={"为部署编写技能"}
       >
         <FieldGroup>
-              <Field>
-                <FieldLabel htmlFor="skill-slug">{"标识名"}</FieldLabel>
-                <Input
-                  id="skill-slug"
-                  onChange={(event) =>
-                    setDraft((current) => ({
-                      ...current,
-                      slug: event.target.value,
-                    }))
-                  }
-                  placeholder="standup-notes"
-                  value={draft.slug}
-                />
-              </Field>
-              <Field>
-                <FieldLabel htmlFor="skill-title">{"标题"}</FieldLabel>
-                <Input
-                  id="skill-title"
-                  onChange={(event) =>
-                    setDraft((current) => ({
-                      ...current,
-                      title: event.target.value,
-                    }))
-                  }
-                  placeholder={"标题"}
-                  value={draft.title}
-                />
-              </Field>
-              <Field>
-                <FieldLabel htmlFor="skill-summary">{"摘要"}</FieldLabel>
-                <Input
-                  id="skill-summary"
-                  onChange={(event) =>
-                    setDraft((current) => ({
-                      ...current,
-                      summary: event.target.value,
-                    }))
-                  }
-                  placeholder={"一行"}
-                  value={draft.summary}
-                />
-              </Field>
-              <Field>
-                <FieldLabel htmlFor="skill-instructions">{"指令"}</FieldLabel>
-                <Textarea
-                  className="h-28 font-mono text-sm"
-                  id="skill-instructions"
-                  onChange={(event) =>
-                    setDraft((current) => ({
-                      ...current,
-                      instructions: event.target.value,
-                    }))
-                  }
-                  placeholder={"当使用此技能时，机器人应该做什么。"}
-                  value={draft.instructions}
-                />
-              </Field>
-            </FieldGroup>
+          <Field>
+            <FieldLabel htmlFor="skill-slug">{"标识名"}</FieldLabel>
+            <Input
+              id="skill-slug"
+              onChange={(event) =>
+                setDraft((current) => ({
+                  ...current,
+                  slug: event.target.value,
+                }))
+              }
+              placeholder="standup-notes"
+              value={draft.slug}
+            />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="skill-title">{"标题"}</FieldLabel>
+            <Input
+              id="skill-title"
+              onChange={(event) =>
+                setDraft((current) => ({
+                  ...current,
+                  title: event.target.value,
+                }))
+              }
+              placeholder={"标题"}
+              value={draft.title}
+            />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="skill-summary">{"摘要"}</FieldLabel>
+            <Input
+              id="skill-summary"
+              onChange={(event) =>
+                setDraft((current) => ({
+                  ...current,
+                  summary: event.target.value,
+                }))
+              }
+              placeholder={"一行"}
+              value={draft.summary}
+            />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="skill-instructions">{"指令"}</FieldLabel>
+            <Textarea
+              className="h-28 font-mono text-sm"
+              id="skill-instructions"
+              onChange={(event) =>
+                setDraft((current) => ({
+                  ...current,
+                  instructions: event.target.value,
+                }))
+              }
+              placeholder={"当使用此技能时，机器人应该做什么。"}
+              value={draft.instructions}
+            />
+          </Field>
+        </FieldGroup>
       </SettingsDialog>
     </PageShell>
   );

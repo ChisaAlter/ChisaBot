@@ -305,7 +305,10 @@ function GeneralSection({
                 data-testid="agent-dialog-model-provider-managed"
               >
                 <div className="flex flex-wrap items-center gap-2">
-                  <StatusPill className="font-mono text-[11.5px]" tone="neutral">
+                  <StatusPill
+                    className="font-mono text-[11.5px]"
+                    tone="neutral"
+                  >
                     {modelMode.providerModelLabel || "由提供方管理"}
                   </StatusPill>
                   <span className="text-xs text-muted-foreground">

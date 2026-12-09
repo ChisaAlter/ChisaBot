@@ -15,7 +15,10 @@ import {
   PageSection,
   PageSkeleton,
 } from "@/components/layout/page-shell";
-import { useAsyncAction, useMutationFeedback } from "@/components/ui/async-action";
+import {
+  useAsyncAction,
+  useMutationFeedback,
+} from "@/components/ui/async-action";
 import { Button } from "@/components/ui/button";
 import {
   Field,
@@ -202,7 +205,9 @@ function AsrConfigDialog({
       (isValidHttpUrl(draft.baseUrl) && Boolean(draft.model.trim())));
   const canTest = isValidHttpUrl(draft.baseUrl) && Boolean(draft.model.trim());
 
-  const saveMutation = useMutation(saveSpeechSettingsMutationOptions(queryClient));
+  const saveMutation = useMutation(
+    saveSpeechSettingsMutationOptions(queryClient),
+  );
   const saveState = useMutationFeedback(saveMutation);
 
   const testAction = useAsyncAction(
@@ -486,7 +491,9 @@ function TtsConfigDialog({
     (draft.provider === "fish" || Boolean(draft.model.trim())) &&
     parsedSpeed !== null;
 
-  const saveMutation = useMutation(saveSpeechSettingsMutationOptions(queryClient));
+  const saveMutation = useMutation(
+    saveSpeechSettingsMutationOptions(queryClient),
+  );
   const saveState = useMutationFeedback(saveMutation);
 
   async function submit() {
@@ -784,7 +791,9 @@ function VoiceBrowserDialog({
   const queryClient = useQueryClient();
   const [voiceInput, setVoiceInput] = useState("");
   const [voiceQuery, setVoiceQuery] = useState("");
-  const saveMutation = useMutation(saveSpeechSettingsMutationOptions(queryClient));
+  const saveMutation = useMutation(
+    saveSpeechSettingsMutationOptions(queryClient),
+  );
 
   const voicesQuery = useQuery({
     queryKey: speechKeys.voices(voiceQuery),
@@ -843,7 +852,8 @@ function VoiceBrowserDialog({
         : current.tts.baseUrl;
     const nextModel =
       swapProvider &&
-      (!current.tts.model.trim() || current.tts.model.trim() === prevPreset.model)
+      (!current.tts.model.trim() ||
+        current.tts.model.trim() === prevPreset.model)
         ? nextPreset.model
         : current.tts.model;
 
@@ -922,7 +932,9 @@ function VoiceBrowserDialog({
           />
         ) : (voicesQuery.data?.length ?? 0) === 0 ? (
           <PageEmpty>
-            {"没有找到匹配的音色，换个关键字试试，或确认已配置 Fish Audio 服务。"}
+            {
+              "没有找到匹配的音色，换个关键字试试，或确认已配置 Fish Audio 服务。"
+            }
           </PageEmpty>
         ) : (
           <div className="space-y-2" data-testid="speech-voice-list">
@@ -940,7 +952,11 @@ function VoiceBrowserDialog({
               ].filter(Boolean);
 
               return (
-                <Item key={`${voice.provider}:${voice.id}`} size="sm" variant="muted">
+                <Item
+                  key={`${voice.provider}:${voice.id}`}
+                  size="sm"
+                  variant="muted"
+                >
                   <ItemContent>
                     <ItemTitle>{voice.name}</ItemTitle>
                     <ItemDescription className="font-mono text-xs">

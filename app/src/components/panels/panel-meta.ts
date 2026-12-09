@@ -74,7 +74,9 @@ export function panelEditPrompt(title: string): string {
  * 搭建中的卡片写机器人正在做的那一步（干活卡广播 `chisabot-work-step`）。建卡、交数据这两个面板工具
  * 换成用户听得懂的说法；还没有步骤时是「正在准备」。
  */
-export function buildStepText(step: { name: string; label: string } | null): string {
+export function buildStepText(
+  step: { name: string; label: string } | null,
+): string {
   if (!step) return "正在准备";
   if (step.name === "panel_create") return "正在准备";
   if (step.name === "panel_update") return "正在把数据排进面板";

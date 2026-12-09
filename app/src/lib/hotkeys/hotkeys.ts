@@ -39,13 +39,15 @@ export const HOTKEYS = [
   {
     id: "new-topic",
     label: "新话题",
-    description: "在当前机器人的聊天里开始新话题：清空发给它的上下文，之前的对话保留在搜索里。",
+    description:
+      "在当前机器人的聊天里开始新话题：清空发给它的上下文，之前的对话保留在搜索里。",
     combo: { key: "t", shift: true },
   },
   {
     id: "privacy-mask",
     label: "隐私遮罩模式",
-    description: "一键模糊屏幕中的账号、密钥提示与机器人名称，适合录屏、投屏或公共场合使用。",
+    description:
+      "一键模糊屏幕中的账号、密钥提示与机器人名称，适合录屏、投屏或公共场合使用。",
     combo: { key: "p", mod: true, shift: true },
   },
 ] as const satisfies readonly Hotkey[];
@@ -57,10 +59,31 @@ export type HotkeyId = (typeof HOTKEYS)[number]["id"];
  * 监听在各自组件里：TopSearch（Ctrl K）、shadcn 侧边栏（Ctrl B）、PanelRailToggle（Ctrl Alt B）。
  */
 export const SHELL_HOTKEYS = [
-  { id: "spotlight", label: "快捷指令与随手问", description: "从任何页面唤出快捷浮窗：一键生成今日晨报、巡检动态或将内容作为引用塞入输入框。", combo: { key: " ", alt: true } },
-  { id: "search", label: "搜索会话", description: "在左栏聚焦搜索对话记录；Esc 清空。", combo: { key: "k", mod: true } },
-  { id: "toggle-left", label: "收起 / 展开左栏", description: "机器人列表、设置分区、管理导航共用。", combo: { key: "b", mod: true } },
-  { id: "toggle-panels", label: "收起 / 展开面板栏", description: "只在窗口宽度 ≥ 1280 时有右侧面板栏。", combo: { key: "b", mod: true, alt: true } },
+  {
+    id: "spotlight",
+    label: "快捷指令与随手问",
+    description:
+      "从任何页面唤出快捷浮窗：一键生成今日晨报、巡检动态或将内容作为引用塞入输入框。",
+    combo: { key: " ", alt: true },
+  },
+  {
+    id: "search",
+    label: "搜索会话",
+    description: "在左栏聚焦搜索对话记录；Esc 清空。",
+    combo: { key: "k", mod: true },
+  },
+  {
+    id: "toggle-left",
+    label: "收起 / 展开左栏",
+    description: "机器人列表、设置分区、管理导航共用。",
+    combo: { key: "b", mod: true },
+  },
+  {
+    id: "toggle-panels",
+    label: "收起 / 展开面板栏",
+    description: "只在窗口宽度 ≥ 1280 时有右侧面板栏。",
+    combo: { key: "b", mod: true, alt: true },
+  },
 ] as const satisfies readonly Hotkey[];
 
 export function getHotkey(id: HotkeyId): Hotkey {

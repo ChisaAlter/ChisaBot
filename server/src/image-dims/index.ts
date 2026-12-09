@@ -1,5 +1,8 @@
 import type { Database } from "../db/client";
-import { CHAT_FILE_URL_PREFIX, CHAT_FILES_MARKER } from "../../../shared/chat-files";
+import {
+  CHAT_FILE_URL_PREFIX,
+  CHAT_FILES_MARKER,
+} from "../../../shared/chat-files";
 import { type ImageDims, imageSize } from "./image-size";
 
 export { imageSize, type ImageDims } from "./image-size";
@@ -92,23 +95,37 @@ export function createImageDims(database: Database) {
       `INSERT INTO chisabot_image_dims (key, width, height)
        SELECT * FROM unnest(string_to_array($1, ','), string_to_array($2, ',')::int[], string_to_array($3, ',')::int[])
        ON CONFLICT (key) DO UPDATE SET width = EXCLUDED.width, height = EXCLUDED.height`,
-      [entries.map(([key]) => key).join(","), entries.map(([, d]) => d?.width ?? 0).join(","), entries.map(([, d]) => d?.height ?? 0).join(",")],
+      [
+        entries.map(([key]) => key).join(","),
+        entries.map(([, d]) => d?.width ?? 0).join(","),
+        entries.map(([, d]) => d?.height ?? 0).join(","),
+      ],
     );
   }
 
   /** 存图的时候调用：读出宽高、记下、返回（不是图片 / 读不出返回 null）。永不抛错。 */
-  async function remember(key: string, bytes: Uint8Array): Promise<ImageDims | null> {
+  async function remember(
+    key: string,
+    bytes: Uint8Array,
+  ): Promise<ImageDims | null> {
     const dims = imageSize(bytes);
     try {
       await save([[key, dims]]);
     } catch (error) {
-      console.error(JSON.stringify({ type: "image-dims-save-failed", error: error instanceof Error ? error.name : "UnknownError" }));
+      console.error(
+        JSON.stringify({
+          type: "image-dims-save-failed",
+          error: error instanceof Error ? error.name : "UnknownError",
+        }),
+      );
     }
     return dims;
   }
 
   /** 旧图：从原表读文件头算出来。 */
-  async function compute(keys: readonly string[]): Promise<Map<string, ImageDims | null>> {
+  async function compute(
+    keys: readonly string[],
+  ): Promise<Map<string, ImageDims | null>> {
     const out = new Map<string, ImageDims | null>();
     const byKind = new Map<string, string[]>();
     for (const key of keys.slice(0, LAZY_PER_CALL)) {
@@ -132,30 +149,40 @@ export function createImageDims(database: Database) {
         const head = row.head ? new Uint8Array(row.head) : new Uint8Array();
         let dims = imageSize(head);
         if (!dims && row.size !== null && Number(row.size) > head.length) {
-          const full = await sql.unsafe<{ head: Uint8Array }[]>(source.full, [row.id]).catch(() => []);
+          const full = await sql
+            .unsafe<{ head: Uint8Array }[]>(source.full, [row.id])
+            .catch(() => []);
           if (full[0]?.head) dims = imageSize(new Uint8Array(full[0].head));
         }
-        out.set(`${kind}:${kind === "lp" ? row.id : row.id.toLowerCase()}`, dims);
+        out.set(
+          `${kind}:${kind === "lp" ? row.id : row.id.toLowerCase()}`,
+          dims,
+        );
       }
     }
     return out;
   }
 
   /** 这些键的宽高（只回有的）。缺的现算并存上。出错返回空表——读对话不能因为它失败。 */
-  async function lookup(keys: Iterable<string>): Promise<Map<string, ImageDims>> {
+  async function lookup(
+    keys: Iterable<string>,
+  ): Promise<Map<string, ImageDims>> {
     const wanted = [...new Set(keys)];
     const found = new Map<string, ImageDims>();
     if (wanted.length === 0) return found;
     try {
       await ensure();
-      const rows = await sql.unsafe<{ key: string; width: number; height: number }[]>(
+      const rows = await sql.unsafe<
+        { key: string; width: number; height: number }[]
+      >(
         "SELECT key, width, height FROM chisabot_image_dims WHERE key = ANY(string_to_array($1, ','))",
         [wanted.join(",")],
       );
       const known = new Set<string>();
       for (const row of rows) {
         known.add(row.key);
-        if (row.width > 0 && row.height > 0) found.set(row.key, { width: row.width, height: row.height });
+        if (row.width > 0 && row.height > 0)
+          found.set(row.key, { width: row.width, height: row.height });
       }
       const missing = wanted.filter((key) => !known.has(key));
       if (missing.length > 0) {
@@ -164,7 +191,12 @@ export function createImageDims(database: Database) {
         for (const [key, dims] of computed) if (dims) found.set(key, dims);
       }
     } catch (error) {
-      console.error(JSON.stringify({ type: "image-dims-lookup-failed", error: error instanceof Error ? error.name : "UnknownError" }));
+      console.error(
+        JSON.stringify({
+          type: "image-dims-lookup-failed",
+          error: error instanceof Error ? error.name : "UnknownError",
+        }),
+      );
     }
     return found;
   }
@@ -206,16 +238,21 @@ export function imageDimsFor(database: Database): ImageDimsStore {
 // ------------------------------------------------------------------ 消息 / 事件里找图、写宽高（纯函数，测试直接用）
 
 type Rec = Record<string, unknown>;
-const isRec = (value: unknown): value is Rec => typeof value === "object" && value !== null;
+const isRec = (value: unknown): value is Rec =>
+  typeof value === "object" && value !== null;
 
 function partKey(part: unknown): string | null {
-  if (!isRec(part) || !isRec(part.source) || part.source.type !== "url") return null;
+  if (!isRec(part) || !isRec(part.source) || part.source.type !== "url")
+    return null;
   return imageKeyForUrl(part.source.value);
 }
 
 /** 工具结果的文本（可能被 AG-UI 再 JSON 编码一次）里的文件清单。 */
-function markerFiles(content: unknown): { files: Rec[]; rebuild: (files: Rec[]) => string } | null {
-  if (typeof content !== "string" || !content.includes(CHAT_FILES_MARKER)) return null;
+function markerFiles(
+  content: unknown,
+): { files: Rec[]; rebuild: (files: Rec[]) => string } | null {
+  if (typeof content !== "string" || !content.includes(CHAT_FILES_MARKER))
+    return null;
   let text = content;
   let wrapped = false;
   const trimmed = content.trim();
@@ -256,10 +293,11 @@ function collectFromContent(content: unknown, keys: Set<string>) {
     return;
   }
   const marker = markerFiles(content);
-  if (marker) for (const file of marker.files) {
-    const key = imageKeyForUrl(file.url);
-    if (key) keys.add(key);
-  }
+  if (marker)
+    for (const file of marker.files) {
+      const key = imageKeyForUrl(file.url);
+      if (key) keys.add(key);
+    }
 }
 
 export function collectFromMessage(message: unknown, keys: Set<string>) {
@@ -268,12 +306,18 @@ export function collectFromMessage(message: unknown, keys: Set<string>) {
 
 export function collectFromEvent(event: unknown, keys: Set<string>) {
   if (!isRec(event)) return;
-  if (isRec(event.input) && Array.isArray(event.input.messages)) for (const m of event.input.messages) collectFromMessage(m, keys);
-  if (Array.isArray(event.messages)) for (const m of event.messages) collectFromMessage(m, keys);
-  if (typeof event.content === "string") collectFromContent(event.content, keys);
+  if (isRec(event.input) && Array.isArray(event.input.messages))
+    for (const m of event.input.messages) collectFromMessage(m, keys);
+  if (Array.isArray(event.messages))
+    for (const m of event.messages) collectFromMessage(m, keys);
+  if (typeof event.content === "string")
+    collectFromContent(event.content, keys);
 }
 
-function contentWithDims(content: unknown, dims: ReadonlyMap<string, ImageDims>): unknown {
+function contentWithDims(
+  content: unknown,
+  dims: ReadonlyMap<string, ImageDims>,
+): unknown {
   if (Array.isArray(content)) {
     let changed = false;
     const next = content.map((part) => {
@@ -281,9 +325,13 @@ function contentWithDims(content: unknown, dims: ReadonlyMap<string, ImageDims>)
       const size = key ? dims.get(key) : undefined;
       if (!size || !isRec(part)) return part;
       const metadata = isRec(part.metadata) ? part.metadata : {};
-      if (metadata.width === size.width && metadata.height === size.height) return part;
+      if (metadata.width === size.width && metadata.height === size.height)
+        return part;
       changed = true;
-      return { ...part, metadata: { ...metadata, width: size.width, height: size.height } };
+      return {
+        ...part,
+        metadata: { ...metadata, width: size.width, height: size.height },
+      };
     });
     return changed ? next : content;
   }
@@ -293,29 +341,43 @@ function contentWithDims(content: unknown, dims: ReadonlyMap<string, ImageDims>)
   const files = marker.files.map((file) => {
     const key = imageKeyForUrl(file.url);
     const size = key ? dims.get(key) : undefined;
-    if (!size || (file.width === size.width && file.height === size.height)) return file;
+    if (!size || (file.width === size.width && file.height === size.height))
+      return file;
     changed = true;
     return { ...file, width: size.width, height: size.height };
   });
   return changed ? marker.rebuild(files) : content;
 }
 
-export function withDims<T>(message: T, dims: ReadonlyMap<string, ImageDims>): T {
+export function withDims<T>(
+  message: T,
+  dims: ReadonlyMap<string, ImageDims>,
+): T {
   if (!isRec(message)) return message;
   const content = contentWithDims(message.content, dims);
   return content === message.content ? message : ({ ...message, content } as T);
 }
 
-export function eventWithDims<T>(event: T, dims: ReadonlyMap<string, ImageDims>): T {
+export function eventWithDims<T>(
+  event: T,
+  dims: ReadonlyMap<string, ImageDims>,
+): T {
   if (!isRec(event)) return event;
   let next: Rec = event;
   if (isRec(event.input) && Array.isArray(event.input.messages)) {
     const messages = event.input.messages.map((m) => withDims(m, dims));
-    if (messages.some((m, i) => m !== (event.input as Rec & { messages: unknown[] }).messages[i])) next = { ...next, input: { ...event.input, messages } };
+    if (
+      messages.some(
+        (m, i) =>
+          m !== (event.input as Rec & { messages: unknown[] }).messages[i],
+      )
+    )
+      next = { ...next, input: { ...event.input, messages } };
   }
   if (Array.isArray(event.messages)) {
     const messages = event.messages.map((m) => withDims(m, dims));
-    if (messages.some((m, i) => m !== (event.messages as unknown[])[i])) next = { ...next, messages };
+    if (messages.some((m, i) => m !== (event.messages as unknown[])[i]))
+      next = { ...next, messages };
   }
   if (typeof event.content === "string") {
     const content = contentWithDims(event.content, dims);

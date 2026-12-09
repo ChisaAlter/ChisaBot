@@ -19,7 +19,10 @@ import {
   isBlockedAddress,
   isBlockedAddressAllowPrivate,
 } from "../../../shared/net/ssrf";
-import { resolveTurnContext, type TurnContext } from "../../../shared/turn-context";
+import {
+  resolveTurnContext,
+  type TurnContext,
+} from "../../../shared/turn-context";
 import {
   defaultTurnRetryClaimLedger,
   evaluateReplyGate,
@@ -164,7 +167,8 @@ export function resolveImInboundTurnContext(input: {
     surface: "im",
     audience: isGroup ? "group" : "direct",
     trigger: "message",
-    conversationId: input.threadId ?? `${input.platform}:${input.inbound.chatId}`,
+    conversationId:
+      input.threadId ?? `${input.platform}:${input.inbound.chatId}`,
     threadId: input.threadId,
     imPlatform: input.platform,
     chatType: input.inbound.chatType,
@@ -2688,7 +2692,8 @@ export function createImService(options: ImServiceOptions) {
       if (existing) {
         if (
           existing.thread_id !== threadId ||
-          (opts?.connectionId && existing.connection_id !== opts.connectionId) ||
+          (opts?.connectionId &&
+            existing.connection_id !== opts.connectionId) ||
           (opts?.ownerUserId && existing.owner_user_id !== opts.ownerUserId) ||
           (opts?.agentId && existing.agent_id !== opts.agentId)
         )

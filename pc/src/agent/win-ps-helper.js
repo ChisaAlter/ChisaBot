@@ -358,7 +358,7 @@ function buildResidentHelperScript() {
     "              if (leg.get_CurrentDefaultAction(out defAct) == 0 && !string.IsNullOrEmpty(defAct)) {",
     "                int[] rid = null;",
     "                if (cur.GetRuntimeId(out rid) == 0 && rid != null && rid.Length > 0) {",
-    "                  result.Add(string.Join(\".\", rid));",
+    '                  result.Add(string.Join(".", rid));',
     "                }",
     "              }",
     "            }",

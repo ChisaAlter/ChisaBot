@@ -68,8 +68,12 @@ const FAILURE_PHRASES: Array<{ test: RegExp; zh: string }> = [
 export function computerActionLabel(action: string): string {
   const raw = action.trim();
   if (!raw) return raw;
-  const stripped = raw.startsWith("computer_") ? raw.slice("computer_".length) : raw;
-  return COMPUTER_ACTION_LABELS[stripped] ?? COMPUTER_ACTION_LABELS[raw] ?? stripped;
+  const stripped = raw.startsWith("computer_")
+    ? raw.slice("computer_".length)
+    : raw;
+  return (
+    COMPUTER_ACTION_LABELS[stripped] ?? COMPUTER_ACTION_LABELS[raw] ?? stripped
+  );
 }
 
 /** 结果列里的英文拒因 / 失败句 → 中文；不认得则原样（便于排查）。 */

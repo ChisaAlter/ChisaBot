@@ -521,10 +521,7 @@ function BotCorePillImpl({
                   return (
                     <button
                       aria-checked={selected}
-                      className={cn(
-                        "core-pop-item",
-                        selected && "is-selected",
-                      )}
+                      className={cn("core-pop-item", selected && "is-selected")}
                       data-core-target={opt.target}
                       disabled={optDisabled}
                       key={opt.target}

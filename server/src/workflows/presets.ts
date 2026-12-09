@@ -7,7 +7,11 @@ import { fileURLToPath } from "node:url";
 import type { WorkflowDefinition } from "../../../shared/workflows";
 import { parseWorkflowMarkdown } from "./format";
 
-export type Preset = { id: string; definition: WorkflowDefinition; markdown: string };
+export type Preset = {
+  id: string;
+  definition: WorkflowDefinition;
+  markdown: string;
+};
 
 export const PRESET_PREFIX = "preset:";
 /** 列表里的顺序。 */
@@ -15,7 +19,9 @@ const ORDER = ["research-report", "code-review", "daily-brief", "web-to-panel"];
 
 let cache: Preset[] | null = null;
 
-export function loadPresets(dir = fileURLToPath(new URL("./presets/", import.meta.url))): Preset[] {
+export function loadPresets(
+  dir = fileURLToPath(new URL("./presets/", import.meta.url)),
+): Preset[] {
   if (cache) return cache;
   const files = readdirSync(dir).filter((name) => name.endsWith(".md"));
   const presets = files.map((file) => {
@@ -26,7 +32,10 @@ export function loadPresets(dir = fileURLToPath(new URL("./presets/", import.met
   presets.sort((a, b) => {
     const ia = ORDER.indexOf(a.definition.slug);
     const ib = ORDER.indexOf(b.definition.slug);
-    return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.definition.slug.localeCompare(b.definition.slug);
+    return (
+      (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) ||
+      a.definition.slug.localeCompare(b.definition.slug)
+    );
   });
   cache = presets;
   return presets;

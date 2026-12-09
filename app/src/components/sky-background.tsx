@@ -906,7 +906,10 @@ export function SkyBackground() {
     return <div aria-hidden="true" id="sky-root" />;
   }
 
-  if (effectiveCanvasKind === "wallpaper" && config.canvas.kind === "wallpaper") {
+  if (
+    effectiveCanvasKind === "wallpaper" &&
+    config.canvas.kind === "wallpaper"
+  ) {
     const wallpaperRootStyle = {
       "--canvas-blur": `${config.canvas.blur}px`,
       "--canvas-scrim": (config.canvas.scrim / 100).toFixed(2),

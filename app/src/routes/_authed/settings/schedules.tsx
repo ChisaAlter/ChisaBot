@@ -12,7 +12,13 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useId, useState } from "react";
-import { PageEmpty, PageRows, PageSection, PageShell, PageSkeleton } from "@/components/layout/page-shell";
+import {
+  PageEmpty,
+  PageRows,
+  PageSection,
+  PageShell,
+  PageSkeleton,
+} from "@/components/layout/page-shell";
 import { ScheduleEditDialog } from "@/components/schedules/edit-dialog";
 import {
   SCHEDULE_PRESETS,
@@ -20,7 +26,10 @@ import {
   ScheduleRuns,
   statusTone,
 } from "@/components/schedules/schedule-runs";
-import { SettingsDialog, StatusPill } from "@/components/settings/settings-primitives";
+import {
+  SettingsDialog,
+  StatusPill,
+} from "@/components/settings/settings-primitives";
 import { WebhooksPanel } from "@/components/settings/webhooks-panel";
 import { useAsyncAction } from "@/components/ui/async-action";
 import { Button } from "@/components/ui/button";
@@ -385,7 +394,11 @@ function ScheduleRow({
   const last = scheduleLastLineZh(s, s.lastRunAt ? agoText(s.lastRunAt) : null);
   const lastTone = scheduleLastTone(s);
   return (
-    <Item className={cn(ended && "opacity-70")} data-testid="schedule-row" size="sm">
+    <Item
+      className={cn(ended && "opacity-70")}
+      data-testid="schedule-row"
+      size="sm"
+    >
       <ItemMedia variant="icon">
         <IconAlarm className="size-4" />
       </ItemMedia>
@@ -585,7 +598,11 @@ function ScheduleDialog({
       }
       footer={
         <>
-          <Button onClick={() => onOpenChange(false)} type="button" variant="ghost">
+          <Button
+            onClick={() => onOpenChange(false)}
+            type="button"
+            variant="ghost"
+          >
             {"关闭"}
           </Button>
           {retained && !ended ? (

@@ -138,33 +138,36 @@ export function InlineCompletionGhost({
   });
 
   // 同步编辑器滚动偏移与 ResizeObserver，防止多行滚动或拖拽调整宽度时鬼影错位叠字。
-  useExternalConnection(suffix ? `ghost:${suffix}:${text.length}` : false, () => {
-    const container = containerRef.current;
-    const editor = resolveEditor(container);
-    const overlay = overlayRef.current;
-    if (!container || !editor || !overlay) return;
-    syncGeometry();
-    const onScroll = () => syncScrollOffset();
-    const onResize = () => syncGeometry();
-    editor.addEventListener("scroll", onScroll, { passive: true });
-    window.addEventListener("resize", onResize, { passive: true });
-    let ro: ResizeObserver | null = null;
-    if (typeof ResizeObserver !== "undefined") {
-      ro = new ResizeObserver(onResize);
-      ro.observe(editor);
-      ro.observe(container);
-      const host =
-        overlay.offsetParent instanceof HTMLElement
-          ? overlay.offsetParent
-          : overlay.parentElement;
-      if (host && host !== container) ro.observe(host);
-    }
-    return () => {
-      editor.removeEventListener("scroll", onScroll);
-      window.removeEventListener("resize", onResize);
-      ro?.disconnect();
-    };
-  });
+  useExternalConnection(
+    suffix ? `ghost:${suffix}:${text.length}` : false,
+    () => {
+      const container = containerRef.current;
+      const editor = resolveEditor(container);
+      const overlay = overlayRef.current;
+      if (!container || !editor || !overlay) return;
+      syncGeometry();
+      const onScroll = () => syncScrollOffset();
+      const onResize = () => syncGeometry();
+      editor.addEventListener("scroll", onScroll, { passive: true });
+      window.addEventListener("resize", onResize, { passive: true });
+      let ro: ResizeObserver | null = null;
+      if (typeof ResizeObserver !== "undefined") {
+        ro = new ResizeObserver(onResize);
+        ro.observe(editor);
+        ro.observe(container);
+        const host =
+          overlay.offsetParent instanceof HTMLElement
+            ? overlay.offsetParent
+            : overlay.parentElement;
+        if (host && host !== container) ro.observe(host);
+      }
+      return () => {
+        editor.removeEventListener("scroll", onScroll);
+        window.removeEventListener("resize", onResize);
+        ro?.disconnect();
+      };
+    },
+  );
 
   const suffixRef = useRef<string | null>(null);
   suffixRef.current = suffix;

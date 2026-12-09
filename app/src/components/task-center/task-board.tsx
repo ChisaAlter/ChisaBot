@@ -19,7 +19,10 @@ import {
 import { PageSkeleton } from "@/components/layout/page-shell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { ContentEnter, SmoothCollapse } from "@/components/ui/motion-primitives";
+import {
+  ContentEnter,
+  SmoothCollapse,
+} from "@/components/ui/motion-primitives";
 import { toast } from "@/components/ui/toast";
 import { sendPromptToChat } from "@/lib/chat/quote-event";
 import {
@@ -47,8 +50,14 @@ import {
   normalizeMarkdownDeshout,
 } from "./board-format";
 import { buildTaskChatPrompt } from "./labels";
-import { MarkdownBoardCardItem, PersonalBoardCardItem } from "./task-board-card";
-import { BoardCardDetailDialog, CreateBoardCardDialog } from "./task-board-detail";
+import {
+  MarkdownBoardCardItem,
+  PersonalBoardCardItem,
+} from "./task-board-card";
+import {
+  BoardCardDetailDialog,
+  CreateBoardCardDialog,
+} from "./task-board-detail";
 import { TaskBoardDocPanel } from "./task-board-doc-panel";
 import { type DocDraftState, useBoardMutations } from "./use-board-mutations";
 
@@ -138,7 +147,8 @@ export function TaskBoard({
   const availableRoots = boardsQuery.data?.availableRoots ?? [];
   const uninitializedRoots = availableRoots.filter((r) => !r.hasBoard);
   const activeBoardId =
-    selectedMode !== "personal" && boards.some((b) => b.boardId === selectedMode)
+    selectedMode !== "personal" &&
+    boards.some((b) => b.boardId === selectedMode)
       ? selectedMode
       : "";
 
@@ -146,7 +156,9 @@ export function TaskBoard({
   const board = boardViewQuery.data?.board;
 
   const activeDocRelFile =
-    board && selectedDocFile && board.docs.some((d) => d.relFile === selectedDocFile)
+    board &&
+    selectedDocFile &&
+    board.docs.some((d) => d.relFile === selectedDocFile)
       ? selectedDocFile
       : "";
   const docQuery = useQuery(
@@ -224,7 +236,9 @@ export function TaskBoard({
       }
       setDraggingId(candidate.id);
     }
-    setDropTarget(findDropTargetAtPoint(event.clientX, event.clientY, candidate.id));
+    setDropTarget(
+      findDropTargetAtPoint(event.clientX, event.clientY, candidate.id),
+    );
   }
 
   function finishDrag(commit: boolean) {
@@ -281,7 +295,8 @@ export function TaskBoard({
 
   for (const task of tasks) {
     if (normalizedQuery) {
-      const hay = `${task.title} ${task.description} ${task.summary ?? ""}`.toLowerCase();
+      const hay =
+        `${task.title} ${task.description} ${task.summary ?? ""}`.toLowerCase();
       if (!hay.includes(normalizedQuery)) continue;
     }
     const placement = resolveTaskBoardPlacement(task);
@@ -325,7 +340,11 @@ export function TaskBoard({
 
   return (
     <div className="tc-board">
-      <div className="tc-board-switcher" role="tablist" aria-label="看板来源切换">
+      <div
+        className="tc-board-switcher"
+        role="tablist"
+        aria-label="看板来源切换"
+      >
         <button
           aria-selected={activeBoardId === ""}
           className="tc-board-mode-btn"
@@ -358,7 +377,9 @@ export function TaskBoard({
             <IconFileText aria-hidden className="size-3.5" />
             <span>{entry.label}</span>
             <span className="tc-board-dialect-badge">
-              {entry.dialect === "chisabot-docs" ? "ROADMAP+BACKLOG" : "Autobahn"}
+              {entry.dialect === "chisabot-docs"
+                ? "ROADMAP+BACKLOG"
+                : "Autobahn"}
             </span>
             <span className="tc-board-mode-count">{entry.cardCount}</span>
           </button>
@@ -394,7 +415,11 @@ export function TaskBoard({
 
       {activeBoardId && board ? (
         <div className="tc-board-subbar">
-          <div className="tc-board-doc-tabs" role="tablist" aria-label="文档页签">
+          <div
+            className="tc-board-doc-tabs"
+            role="tablist"
+            aria-label="文档页签"
+          >
             <button
               aria-selected={activeDocRelFile === ""}
               className="tc-board-doc-tab"
@@ -478,7 +503,9 @@ export function TaskBoard({
         <div className="tc-board-subbar">
           <div className="tc-board-personal-hint">
             <span>
-              {"按「现在 / 接下来 / 以后 / 已交付」排期你的个人任务；拖拽或点击卡片右上角菜单即可调整优先级并实时同步队列。"}
+              {
+                "按「现在 / 接下来 / 以后 / 已交付」排期你的个人任务；拖拽或点击卡片右上角菜单即可调整优先级并实时同步队列。"
+              }
             </span>
           </div>
           <div className="tc-board-toolbar-right">
@@ -564,7 +591,11 @@ export function TaskBoard({
 
       {!activeBoardId || (board && activeDocRelFile === "") ? (
         <ContentEnter key={`board:${activeBoardId || "personal"}`}>
-          <div className="tc-board-mobile-cols" role="tablist" aria-label="看板列切换">
+          <div
+            className="tc-board-mobile-cols"
+            role="tablist"
+            aria-label="看板列切换"
+          >
             {TASK_BOARD_COLUMNS.map((col) => (
               <button
                 aria-selected={mobileColumn === col}
@@ -659,7 +690,12 @@ export function TaskBoard({
                               notifySentToChat(buildBoardCardChatPrompt(card))
                             }
                             onStartDrag={(e, movable) =>
-                              startDragCandidate(e, card.id, card.filedIn, movable)
+                              startDragCandidate(
+                                e,
+                                card.id,
+                                card.filedIn,
+                                movable,
+                              )
                             }
                           />
                         ))

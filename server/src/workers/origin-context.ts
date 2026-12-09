@@ -135,9 +135,7 @@ export function resolveOriginMessageRef(
   }
 
   if (raw.length >= 6) {
-    const prefixMatches = catalog.refs.filter((ref) =>
-      ref.id.startsWith(raw),
-    );
+    const prefixMatches = catalog.refs.filter((ref) => ref.id.startsWith(raw));
     if (prefixMatches.length === 1) {
       return prefixMatches[0] ?? null;
     }

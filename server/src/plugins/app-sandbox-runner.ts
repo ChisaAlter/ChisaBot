@@ -260,7 +260,10 @@ class SandboxedStdioTransport implements Transport {
 
       child.stdout.on("data", (chunk: Buffer) => {
         try {
-          if (this.pendingStdoutBytes + chunk.length > this.maxStdoutBufferBytes) {
+          if (
+            this.pendingStdoutBytes + chunk.length >
+            this.maxStdoutBufferBytes
+          ) {
             throw new Error(
               `沙箱子进程 stdout 未决缓冲超过上限（${this.maxStdoutBufferBytes} 字节），已强制终止防 OOM。`,
             );
@@ -608,7 +611,10 @@ export function createAppSandboxRunner(options: AppSandboxRunnerOptions) {
   function releaseInFlight(session: ActiveSandboxSession): void {
     session.inFlight = Math.max(0, session.inFlight - 1);
     if (session.inFlight === 0 && session.drainWaiters.length > 0) {
-      const waiters = session.drainWaiters.splice(0, session.drainWaiters.length);
+      const waiters = session.drainWaiters.splice(
+        0,
+        session.drainWaiters.length,
+      );
       for (const wake of waiters) wake();
     }
   }
@@ -773,7 +779,10 @@ export function createAppSandboxRunner(options: AppSandboxRunnerOptions) {
   }
 
   return {
-    async listTools(appId: string, signal?: AbortSignal): Promise<ListedTool[]> {
+    async listTools(
+      appId: string,
+      signal?: AbortSignal,
+    ): Promise<ListedTool[]> {
       if (signal?.aborted) {
         const abortErr = new Error("The operation was aborted.");
         abortErr.name = "AbortError";

@@ -43,10 +43,7 @@ import {
   type TaskHorizonLane,
   type TaskLevel,
 } from "../../../../shared/task-center";
-import {
-  normalizeMarkdownDeshout,
-  parseCardBodyForView,
-} from "./board-format";
+import { normalizeMarkdownDeshout, parseCardBodyForView } from "./board-format";
 import { formatExecutorLabel, STATUS_LABELS } from "./labels";
 import { MarkdownOverlayEditor } from "./markdown-overlay-editor";
 

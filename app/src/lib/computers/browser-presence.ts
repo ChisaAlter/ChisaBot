@@ -22,7 +22,9 @@ export type BrowserPresenceInput = {
   screenUnavailable?: boolean;
 };
 
-export function browserPresenceKind(input: BrowserPresenceInput): BrowserPresenceKind {
+export function browserPresenceKind(
+  input: BrowserPresenceInput,
+): BrowserPresenceKind {
   if (!input.control) return "checking";
   if (input.control.transitioning) return "transitioning";
   if (input.control.holder === "human") return "driving";

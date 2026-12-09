@@ -6,7 +6,13 @@ import { isStaleChunkError, reloadForStaleChunk } from "@/lib/stale-chunk";
  * 首屏画完、浏览器空下来以后才挂上 children（最多等 `timeout` 毫秒）：给首屏用不到、只在后台听事件的东西
  * （Alt+Space 速记、定时任务提醒、补资料弹窗），它们的代码不和首屏抢下载和主线程（DESIGN.md §41.5）。
  */
-export function AfterIdle({ children, timeout = 2000 }: { children: ReactNode; timeout?: number }) {
+export function AfterIdle({
+  children,
+  timeout = 2000,
+}: {
+  children: ReactNode;
+  timeout?: number;
+}) {
   const [idle, setIdle] = useState(false);
   useIdleTask(() => setIdle(true), !idle, timeout);
   return idle ? children : null;
@@ -60,7 +66,9 @@ export function lazyPart<P extends object>(
   };
 
   function Lazy(props: P) {
-    const [component, setComponent] = useState<ComponentType<P> | null>(() => loaded);
+    const [component, setComponent] = useState<ComponentType<P> | null>(
+      () => loaded,
+    );
     const [errorState, setErrorState] = useState<{
       error: unknown;
       stale: boolean;
@@ -73,7 +81,8 @@ export function lazyPart<P extends object>(
     const handleLocally = Boolean(
       options?.onError || options?.onLoadError !== undefined,
     );
-    const loadKey = !component && !loaded && !errorState ? `load:${attempt}` : false;
+    const loadKey =
+      !component && !loaded && !errorState ? `load:${attempt}` : false;
     useExternalConnection(loadKey, (_key, signal) => {
       if (staleError) {
         if (handleLocally) {

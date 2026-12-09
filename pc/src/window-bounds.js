@@ -185,8 +185,14 @@ function resolveInitialChatBounds(savedRaw, displaysInput = []) {
     const maxX = area.x + area.width - minGrabX;
     const minY = area.y;
     const maxY = Math.max(area.y, area.y + area.height - minVisibleY);
-    x = width >= area.width ? area.x : Math.min(Math.max(saved.normalBounds.x, minX), maxX);
-    y = height >= area.height ? area.y : Math.min(Math.max(saved.normalBounds.y, minY), maxY);
+    x =
+      width >= area.width
+        ? area.x
+        : Math.min(Math.max(saved.normalBounds.x, minX), maxX);
+    y =
+      height >= area.height
+        ? area.y
+        : Math.min(Math.max(saved.normalBounds.y, minY), maxY);
   }
 
   return {

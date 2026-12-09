@@ -167,7 +167,7 @@ export function createGatewayRoleVersionCoordinator(
           const now = nowFn();
           const effectiveVersion =
             version ??
-            (prev?.versioned ? prev.version : prev?.version ?? 0) + 1;
+            (prev?.versioned ? prev.version : (prev?.version ?? 0)) + 1;
           if (prev?.versioned) {
             if (effectiveVersion < prev.version) {
               versions.set(userId, prev);

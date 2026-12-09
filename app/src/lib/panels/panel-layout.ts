@@ -49,11 +49,17 @@ export function clampPanelRatio(value: number): number {
 
 export function clampPanelHeight(value: number): number {
   if (!Number.isFinite(value)) return PANEL_MIN_HEIGHT;
-  return Math.min(PANEL_MAX_HEIGHT, Math.max(PANEL_MIN_HEIGHT, Math.round(value)));
+  return Math.min(
+    PANEL_MAX_HEIGHT,
+    Math.max(PANEL_MIN_HEIGHT, Math.round(value)),
+  );
 }
 
 /** 一行的比例数组：单张卡没有分隔条，两张卡一条（多出来的丢掉、少的补 0.5）。 */
-function normalizeRatios(row: readonly string[], raw: readonly number[] | undefined): number[] {
+function normalizeRatios(
+  row: readonly string[],
+  raw: readonly number[] | undefined,
+): number[] {
   return Array.from({ length: Math.max(0, row.length - 1) }, (_, index) =>
     clampPanelRatio(raw?.[index] ?? DEFAULT_RATIO),
   );
@@ -102,9 +108,12 @@ export function reconcilePanelLayout(
   // 比例跟着「同一批卡片组成的同一行」走：删掉一张后剩下的行不该继承旧行的分隔条位置。
   const savedRatios = new Map<string, number[]>();
   (saved?.rows ?? []).forEach((row, index) => {
-    if (Array.isArray(row) && row.length > 0) savedRatios.set(row.join("|"), saved?.ratios?.[index] ?? []);
+    if (Array.isArray(row) && row.length > 0)
+      savedRatios.set(row.join("|"), saved?.ratios?.[index] ?? []);
   });
-  const ratios = finalRows.map((row) => normalizeRatios(row, savedRatios.get(row.join("|"))));
+  const ratios = finalRows.map((row) =>
+    normalizeRatios(row, savedRatios.get(row.join("|"))),
+  );
 
   const heights: Record<string, number> = {};
   for (const [id, height] of Object.entries(saved?.heights ?? {})) {
@@ -113,7 +122,8 @@ export function reconcilePanelLayout(
   }
   const collapsed: string[] = [];
   for (const id of saved?.collapsed ?? []) {
-    if (typeof id === "string" && known.has(id) && !collapsed.includes(id)) collapsed.push(id);
+    if (typeof id === "string" && known.has(id) && !collapsed.includes(id))
+      collapsed.push(id);
   }
   return { rows: finalRows, ratios, heights, collapsed };
 }
@@ -126,19 +136,26 @@ export function samePanelLayout(a: PanelLayout, b: PanelLayout): boolean {
     const right = b.rows[i];
     if (!left || !right) return false;
     if (left.length !== right.length) return false;
-    for (let j = 0; j < left.length; j += 1) if (left[j] !== right[j]) return false;
+    for (let j = 0; j < left.length; j += 1)
+      if (left[j] !== right[j]) return false;
     const lr = a.ratios[i] ?? [];
     const rr = b.ratios[i] ?? [];
     if (lr.length !== rr.length) return false;
     for (let j = 0; j < lr.length; j += 1) if (lr[j] !== rr[j]) return false;
   }
-  const heightIds = new Set([...Object.keys(a.heights), ...Object.keys(b.heights)]);
+  const heightIds = new Set([
+    ...Object.keys(a.heights),
+    ...Object.keys(b.heights),
+  ]);
   for (const id of heightIds) if (a.heights[id] !== b.heights[id]) return false;
   if (a.collapsed.length !== b.collapsed.length) return false;
   return a.collapsed.every((id) => b.collapsed.includes(id));
 }
 
-function locate(layout: PanelLayout, id: string): { row: number; index: number } | null {
+function locate(
+  layout: PanelLayout,
+  id: string,
+): { row: number; index: number } | null {
   for (let row = 0; row < layout.rows.length; row += 1) {
     const index = layout.rows[row]?.indexOf(id) ?? -1;
     if (index >= 0) return { row, index };
@@ -147,7 +164,11 @@ function locate(layout: PanelLayout, id: string): { row: number; index: number }
 }
 
 /** 换了行之后：比例跟着新行重新对齐，高度和折叠不动。 */
-function withRows(layout: PanelLayout, rows: string[][], ratios: number[][]): PanelLayout {
+function withRows(
+  layout: PanelLayout,
+  rows: string[][],
+  ratios: number[][],
+): PanelLayout {
   return {
     ...layout,
     rows,
@@ -228,7 +249,9 @@ export function dropPanelOnOwnRow(
   if (!sourceRow) return layout;
   sourceRow.splice(source.index, 1);
 
-  let insertAt = Number.isFinite(at) ? Math.max(0, Math.round(at)) : rows.length;
+  let insertAt = Number.isFinite(at)
+    ? Math.max(0, Math.round(at))
+    : rows.length;
   if (sourceRow.length === 0) {
     rows.splice(source.row, 1);
     ratios.splice(source.row, 1);
@@ -241,7 +264,11 @@ export function dropPanelOnOwnRow(
 }
 
 /** 整行上移 / 下移一格（握把的方向键 ↑↓）。 */
-export function movePanelRow(layout: PanelLayout, id: string, delta: number): PanelLayout {
+export function movePanelRow(
+  layout: PanelLayout,
+  id: string,
+  delta: number,
+): PanelLayout {
   const source = locate(layout, id);
   if (!source) return layout;
   const to = source.row + delta;
@@ -263,23 +290,40 @@ export function movePanelRow(layout: PanelLayout, id: string, delta: number): Pa
 /**
  * 握把的方向键 ←→：并排的拆成单独一行；单独的并进左边 / 右边那一行（那一行已经两张时与它换位）。
  */
-export function pairPanelWith(layout: PanelLayout, id: string, direction: -1 | 1): PanelLayout {
+export function pairPanelWith(
+  layout: PanelLayout,
+  id: string,
+  direction: -1 | 1,
+): PanelLayout {
   const source = locate(layout, id);
   if (!source) return layout;
   const row = layout.rows[source.row];
   if (!row) return layout;
   if (row.length > 1) {
-    return dropPanelOnOwnRow(layout, id, direction > 0 ? source.row + 1 : source.row);
+    return dropPanelOnOwnRow(
+      layout,
+      id,
+      direction > 0 ? source.row + 1 : source.row,
+    );
   }
   const neighbor = layout.rows[source.row + direction];
   if (!neighbor || neighbor.length === 0) return layout;
   const targetId = direction < 0 ? neighbor[neighbor.length - 1] : neighbor[0];
   if (!targetId) return layout;
-  return dropPanelOnPanel(layout, id, targetId, direction < 0 ? "before" : "after");
+  return dropPanelOnPanel(
+    layout,
+    id,
+    targetId,
+    direction < 0 ? "before" : "after",
+  );
 }
 
 /** 行内分隔条：新的左边卡比例（夹到 0.25–0.75）。 */
-export function setRowRatio(layout: PanelLayout, rowIndex: number, value: number): PanelLayout {
+export function setRowRatio(
+  layout: PanelLayout,
+  rowIndex: number,
+  value: number,
+): PanelLayout {
   const row = layout.rows[rowIndex];
   if (!row || row.length < 2) return layout;
   const ratios = layout.ratios.map((entry) => [...entry]);
@@ -288,7 +332,11 @@ export function setRowRatio(layout: PanelLayout, rowIndex: number, value: number
 }
 
 /** 拖高一张卡；`null` = 回到自动高度（双击底部细条）。 */
-export function setPanelHeight(layout: PanelLayout, id: string, height: number | null): PanelLayout {
+export function setPanelHeight(
+  layout: PanelLayout,
+  id: string,
+  height: number | null,
+): PanelLayout {
   const heights = { ...layout.heights };
   if (height === null) delete heights[id];
   else heights[id] = clampPanelHeight(height);
@@ -296,10 +344,16 @@ export function setPanelHeight(layout: PanelLayout, id: string, height: number |
 }
 
 /** 折叠 / 展开；折叠只留标题行，卡片不再渲染内容、不再取数。 */
-export function setPanelCollapsed(layout: PanelLayout, id: string, collapsed: boolean): PanelLayout {
+export function setPanelCollapsed(
+  layout: PanelLayout,
+  id: string,
+  collapsed: boolean,
+): PanelLayout {
   const has = layout.collapsed.includes(id);
   if (has === collapsed) return layout;
-  const next = collapsed ? [...layout.collapsed, id] : layout.collapsed.filter((item) => item !== id);
+  const next = collapsed
+    ? [...layout.collapsed, id]
+    : layout.collapsed.filter((item) => item !== id);
   return { ...layout, collapsed: next };
 }
 
@@ -321,7 +375,9 @@ export function visiblePanelRows(
       ratio: clampPanelRatio(layout.ratios[index]?.[0] ?? DEFAULT_RATIO),
     }));
   }
-  return layout.rows.flatMap((row) => row.map((id) => ({ ids: [id], ratio: DEFAULT_RATIO })));
+  return layout.rows.flatMap((row) =>
+    row.map((id) => ({ ids: [id], ratio: DEFAULT_RATIO })),
+  );
 }
 
 /** 栏宽够不够并排（抽屉里永远不够）。 */
@@ -347,7 +403,9 @@ export function sanitizePanelLayout(raw: unknown): PanelLayout | null {
   const rows: string[][] = [];
   for (const row of Array.isArray(value.rows) ? value.rows : []) {
     if (!Array.isArray(row)) continue;
-    const ids = row.filter((id): id is string => typeof id === "string" && id.length > 0);
+    const ids = row.filter(
+      (id): id is string => typeof id === "string" && id.length > 0,
+    );
     if (ids.length > 0) rows.push(ids.slice(0, 2));
   }
   const ratios = rows.map((row, index) => {
@@ -355,13 +413,22 @@ export function sanitizePanelLayout(raw: unknown): PanelLayout | null {
     return normalizeRatios(row, Array.isArray(entry) ? entry : undefined);
   });
   const heights: Record<string, number> = {};
-  if (value.heights && typeof value.heights === "object" && !Array.isArray(value.heights)) {
+  if (
+    value.heights &&
+    typeof value.heights === "object" &&
+    !Array.isArray(value.heights)
+  ) {
     for (const [id, height] of Object.entries(value.heights)) {
-      if (typeof height === "number" && Number.isFinite(height)) heights[id] = clampPanelHeight(height);
+      if (typeof height === "number" && Number.isFinite(height))
+        heights[id] = clampPanelHeight(height);
     }
   }
   const collapsed = Array.isArray(value.collapsed)
-    ? [...new Set(value.collapsed.filter((id): id is string => typeof id === "string"))]
+    ? [
+        ...new Set(
+          value.collapsed.filter((id): id is string => typeof id === "string"),
+        ),
+      ]
     : [];
   return { rows, ratios, heights, collapsed };
 }
@@ -370,8 +437,13 @@ export function readPanelLayout(botId: string | undefined): PanelLayout | null {
   return sanitizePanelLayout(botUi(botId)?.panelLayout);
 }
 
-export function writePanelLayout(botId: string | undefined, layout: PanelLayout): void {
+export function writePanelLayout(
+  botId: string | undefined,
+  layout: PanelLayout,
+): void {
   if (!botId) return;
   // 空布局也落盘：用户可能刚把最后两张拆开，下次回来仍按这个摆法（读的时候再和服务端顺序对齐）。
-  setBotUi(botId, { panelLayout: sanitizePanelLayout(layout) ?? emptyPanelLayout() });
+  setBotUi(botId, {
+    panelLayout: sanitizePanelLayout(layout) ?? emptyPanelLayout(),
+  });
 }

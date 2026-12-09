@@ -1093,7 +1093,11 @@
 }
 
 .tc-board-card[data-blocked="true"] {
-  border-color: color-mix(in srgb, var(--status-error, #ef4444) 48%, var(--line));
+  border-color: color-mix(
+    in srgb,
+    var(--status-error, #ef4444) 48%,
+    var(--line)
+  );
 }
 
 .tc-board-card-top {
@@ -1148,7 +1152,11 @@
 }
 
 .tc-board-provenance-chip {
-  background: color-mix(in srgb, var(--status-success, #22c55e) 12%, transparent);
+  background: color-mix(
+    in srgb,
+    var(--status-success, #22c55e) 12%,
+    transparent
+  );
   color: var(--status-success, #16a34a);
 }
 
@@ -1352,8 +1360,9 @@
   margin: 0;
   padding: 12px 14px;
   border: 0;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
-    "Liberation Mono", "Courier New", monospace;
+  font-family:
+    ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono",
+    "Courier New", monospace;
   font-size: 13px;
   line-height: 1.65;
   tab-size: 2;
@@ -1433,4 +1442,3 @@
     animation-duration: 0.01ms;
   }
 }
-

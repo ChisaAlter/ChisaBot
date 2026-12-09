@@ -52,9 +52,7 @@ function clipAnchorText(raw: string, maxLen = 22): string {
  * - 优先使用 `h1`–`h3` 标题并分配稳定锚点；
  * - 无标题时，降级提取正文段落（`p` / `blockquote` / `pre`）兜底跳转，不重复抓取折叠卡片内部文本。
  */
-export function extractReplyAnchors(
-  container: HTMLElement,
-): ReplyAnchorItem[] {
+export function extractReplyAnchors(container: HTMLElement): ReplyAnchorItem[] {
   const headings = Array.from(
     container.querySelectorAll<HTMLElement>(
       ".chat-doc-flow [data-slot='bubble-content'] h1, .chat-doc-flow [data-slot='bubble-content'] h2, .chat-doc-flow [data-slot='bubble-content'] h3",
@@ -225,9 +223,8 @@ export function ReplyGuide({
   useEffect(() => {
     if (!open) return;
 
-    const firstItem = menuRef.current?.querySelector<HTMLButtonElement>(
-      "[role='menuitem']",
-    );
+    const firstItem =
+      menuRef.current?.querySelector<HTMLButtonElement>("[role='menuitem']");
     firstItem?.focus();
 
     const onPointerDown = (event: PointerEvent) => {
@@ -266,8 +263,9 @@ export function ReplyGuide({
 
   const handleMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     const items = Array.from(
-      menuRef.current?.querySelectorAll<HTMLButtonElement>("[role='menuitem']") ??
-        [],
+      menuRef.current?.querySelectorAll<HTMLButtonElement>(
+        "[role='menuitem']",
+      ) ?? [],
     );
     if (event.key === "Escape") {
       event.preventDefault();
@@ -337,7 +335,10 @@ export function ReplyGuide({
                 ref={triggerRef}
                 type="button"
               >
-                <IconListDetails aria-hidden="true" className="h-3 w-3 shrink-0" />
+                <IconListDetails
+                  aria-hidden="true"
+                  className="h-3 w-3 shrink-0"
+                />
                 <span>{`目录 · ${anchors.length}`}</span>
               </button>
             </>

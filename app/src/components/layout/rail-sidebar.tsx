@@ -8,7 +8,10 @@ export const InLeftRail = createContext(false);
 export const RailParked = createContext(false);
 
 /** 左栏内容的外框：单独用（测试、别处）时就是原来的 `Sidebar`；在 `LeftRail` 里只出内容。 */
-export function RailSidebar({ children, ...props }: ComponentProps<typeof Sidebar>) {
+export function RailSidebar({
+  children,
+  ...props
+}: ComponentProps<typeof Sidebar>) {
   if (useContext(InLeftRail)) return <>{children}</>;
   return <Sidebar {...props}>{children}</Sidebar>;
 }

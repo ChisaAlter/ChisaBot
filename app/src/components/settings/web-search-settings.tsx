@@ -15,7 +15,10 @@ import {
   PageSection,
   PageSkeleton,
 } from "@/components/layout/page-shell";
-import { useAsyncAction, useMutationFeedback } from "@/components/ui/async-action";
+import {
+  useAsyncAction,
+  useMutationFeedback,
+} from "@/components/ui/async-action";
 import { Button } from "@/components/ui/button";
 import { confirmDialog } from "@/components/ui/confirm";
 import {
@@ -96,7 +99,9 @@ function SearchTestResultBox({
     >
       <div
         className={
-          result.ok ? "font-medium text-foreground" : "font-medium text-destructive"
+          result.ok
+            ? "font-medium text-foreground"
+            : "font-medium text-destructive"
         }
       >
         {`${result.message}（${Math.round(result.latencyMs)} ms${result.usedFallback ? " · 已触发内建回退" : ""}）`}
@@ -410,7 +415,8 @@ function SearchLimitsTestDialog({
 
   const dirty =
     timeoutRaw !== String(current.timeoutMs || DEFAULT_WEB_SEARCH_TIMEOUT_MS) ||
-    maxResultsRaw !== String(current.maxResults || DEFAULT_WEB_SEARCH_MAX_RESULTS);
+    maxResultsRaw !==
+      String(current.maxResults || DEFAULT_WEB_SEARCH_MAX_RESULTS);
 
   const saveMutation = useMutation(
     saveWebSearchSettingsMutationOptions(queryClient),
@@ -421,9 +427,7 @@ function SearchLimitsTestDialog({
     async () => {
       const targetProvider = current.defaultProvider;
       const targetSlot =
-        targetProvider === "builtin"
-          ? null
-          : current.providers[targetProvider];
+        targetProvider === "builtin" ? null : current.providers[targetProvider];
       const result = await testWebSearch({
         query: testQuery.trim() || "ChisaBot",
         count: maxResultsValid
@@ -597,8 +601,7 @@ function SearchOverrideDialog({
     current.modelOverrides.some(
       (item) => item.modelId.toLowerCase() === trimmed.toLowerCase(),
     );
-  const valid =
-    Boolean(trimmed) && !/\s/u.test(trimmed) && !duplicate;
+  const valid = Boolean(trimmed) && !/\s/u.test(trimmed) && !duplicate;
   const dirty =
     modelId !== (editing?.modelId ?? "") ||
     mode !== (editing?.mode ?? "provider") ||
@@ -761,7 +764,9 @@ function SearchOverrideDialog({
               onValueChange={(value) => {
                 if (
                   typeof value === "string" &&
-                  (WEB_SEARCH_PROVIDER_KINDS as readonly string[]).includes(value)
+                  (WEB_SEARCH_PROVIDER_KINDS as readonly string[]).includes(
+                    value,
+                  )
                 ) {
                   setProvider(value as WebSearchProviderKind);
                 }
@@ -844,9 +849,7 @@ export function WebSearchSettingsSection() {
   function openLimitsModal() {
     if (!data) return;
     setTimeoutRaw(String(data.timeoutMs || DEFAULT_WEB_SEARCH_TIMEOUT_MS));
-    setMaxResultsRaw(
-      String(data.maxResults || DEFAULT_WEB_SEARCH_MAX_RESULTS),
-    );
+    setMaxResultsRaw(String(data.maxResults || DEFAULT_WEB_SEARCH_MAX_RESULTS));
     setLimitsTestQuery("ChisaBot");
     setLimitsTestResult(null);
     setLimitsOpen(true);
@@ -934,11 +937,13 @@ export function WebSearchSettingsSection() {
                     onValueChange={(value) => {
                       if (
                         typeof value === "string" &&
-                        (WEB_SEARCH_PROVIDER_KINDS as readonly string[]).includes(
-                          value,
-                        )
+                        (
+                          WEB_SEARCH_PROVIDER_KINDS as readonly string[]
+                        ).includes(value)
                       ) {
-                        void saveDefaultProvider(value as WebSearchProviderKind);
+                        void saveDefaultProvider(
+                          value as WebSearchProviderKind,
+                        );
                       }
                     }}
                     value={data.defaultProvider}
@@ -949,7 +954,10 @@ export function WebSearchSettingsSection() {
                       data-testid="web-search-default-provider"
                     >
                       <SelectValue>
-                        {WEB_SEARCH_PROVIDER_PRESETS[data.defaultProvider].label}
+                        {
+                          WEB_SEARCH_PROVIDER_PRESETS[data.defaultProvider]
+                            .label
+                        }
                       </SelectValue>
                     </SelectTrigger>
                     <SelectContent>
@@ -961,7 +969,9 @@ export function WebSearchSettingsSection() {
                     </SelectContent>
                   </Select>
                 }
-                description={WEB_SEARCH_PROVIDER_PRESETS[data.defaultProvider].note}
+                description={
+                  WEB_SEARCH_PROVIDER_PRESETS[data.defaultProvider].note
+                }
                 icon={IconWorld}
                 kind="control"
                 title="默认搜索供应商"
@@ -1011,7 +1021,10 @@ export function WebSearchSettingsSection() {
                         {isDefault ? (
                           <StatusPill tone="accent">{"当前默认"}</StatusPill>
                         ) : null}
-                        <StatusPill dot={hasKey} tone={hasKey ? "ok" : "neutral"}>
+                        <StatusPill
+                          dot={hasKey}
+                          tone={hasKey ? "ok" : "neutral"}
+                        >
                           {hasKey
                             ? slot.keyHint
                               ? `已配 · ${slot.keyHint}`
@@ -1022,7 +1035,9 @@ export function WebSearchSettingsSection() {
                     }
                     description={
                       <span className="font-mono text-xs">
-                        {slot.baseUrl || preset.defaultBaseUrl || "未设置接口地址"}
+                        {slot.baseUrl ||
+                          preset.defaultBaseUrl ||
+                          "未设置接口地址"}
                       </span>
                     }
                     icon={IconKey}

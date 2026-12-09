@@ -76,11 +76,11 @@ flowchart LR
 
 [server/src/plugins/store.ts](../server/src/plugins/store.ts) 是插件存储组合根，所有工具调用 `callTool()` 强制按以下三层顺序串行执行，严禁跨层合并或绕过：
 
-| 层级 | 模块文件 | 职责边界 |
-| --- | --- | --- |
-| **Layer 1 · Grant** | [grant-store.ts](../server/src/plugins/store/grant-store.ts) | Bot / Skill / MCP 工具授权 CRUD、`decide()` 权限判定与可达 Bot 图计算；不触碰策略与网络传输 |
-| **Layer 2 · Policy** | [policy-store.ts](../server/src/plugins/store/policy-store.ts) | 动作风险策略、内容治理、私密共享检查与一次性审批门禁（`evaluateToolCall`） |
-| **Layer 3 · Audit** | [audit-store.ts](../server/src/plugins/store/audit-store.ts) | 仅追加审计记录（拒绝与执行结果），作为叶模块被上层单向依赖 |
+| 层级                 | 模块文件                                                       | 职责边界                                                                                    |
+| -------------------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| **Layer 1 · Grant**  | [grant-store.ts](../server/src/plugins/store/grant-store.ts)   | Bot / Skill / MCP 工具授权 CRUD、`decide()` 权限判定与可达 Bot 图计算；不触碰策略与网络传输 |
+| **Layer 2 · Policy** | [policy-store.ts](../server/src/plugins/store/policy-store.ts) | 动作风险策略、内容治理、私密共享检查与一次性审批门禁（`evaluateToolCall`）                  |
+| **Layer 3 · Audit**  | [audit-store.ts](../server/src/plugins/store/audit-store.ts)   | 仅追加审计记录（拒绝与执行结果），作为叶模块被上层单向依赖                                  |
 
 外围支撑模块独立隔离，避免污染三层主链：
 - [mcp-server-store.ts](../server/src/plugins/store/mcp-server-store.ts)：MCP 服务目录与工具缓存。
@@ -146,15 +146,15 @@ flowchart TD
 
 [pc/src/main.js](../pc/src/main.js)（Electron 45 主进程装配入口）负责旧目录迁移、单实例锁抢占、启动前硬件加速/时区/语音开关读取，并将运行时逻辑拆分为 6 个位于 `pc/src/main/` 的内聚控制器：
 
-| 模块 | 职责 |
-| --- | --- |
-| `pc/src/main/app-context.js` | 共享运行上下文、配置与会话隔离分区（`PARTITION`） |
-| `pc/src/main/window-manager.js` | 主窗口、预热窗口、紧凑模式、深链与离线启动页生命周期 |
-| `pc/src/main/tray.js` | 系统托盘图标与常驻菜单 |
+| 模块                                  | 职责                                                                         |
+| ------------------------------------- | ---------------------------------------------------------------------------- |
+| `pc/src/main/app-context.js`          | 共享运行上下文、配置与会话隔离分区（`PARTITION`）                            |
+| `pc/src/main/window-manager.js`       | 主窗口、预热窗口、紧凑模式、深链与离线启动页生命周期                         |
+| `pc/src/main/tray.js`                 | 系统托盘图标与常驻菜单                                                       |
 | `pc/src/main/profile-orchestrator.js` | 三种运行配置切换：本地内嵌模式（`local`）、SSH 隧道（`cloud-ssh`）与远端直连 |
-| `pc/src/main/update-controller.js` | 自动更新调度、`chisabotShell`/`chisabotClient` 分流与退出安装协调 |
-| `pc/src/main/ipc-router.js` | 渲染进程 IPC 路由与桌面能力桥接 |
-| `pc/src/main/shell-shortcuts.js` | 快捷方式刷新与系统图标缓存维护 |
+| `pc/src/main/update-controller.js`    | 自动更新调度、`chisabotShell`/`chisabotClient` 分流与退出安装协调            |
+| `pc/src/main/ipc-router.js`           | 渲染进程 IPC 路由与桌面能力桥接                                              |
+| `pc/src/main/shell-shortcuts.js`      | 快捷方式刷新与系统图标缓存维护                                               |
 
 ### 5.2 本地内嵌服务端与平铺三目录打包
 
@@ -162,11 +162,11 @@ flowchart TD
 
 [pc/scripts/stage-local-server.js](../pc/scripts/stage-local-server.js) 将构建产物暂存为**物理零重叠的平铺三目录**，并通过 [pc/package.json](../pc/package.json) `extraResources` 分别映射进安装包：
 
-| 暂存源目录（`pc/build-stage/local-server/`） | 打包目标路径（`resources/`） | 内容 |
-| --- | --- | --- |
-| `core/` | `local-server/` | `server.mjs`、元数据、`drizzle/`、`examples/zh-CN/`、`deploy/vps-bootstrap.sh`、`runtime/dsh/src/`（**严禁嵌套任何 `node_modules`**） |
-| `server-deps/` | `local-server/node_modules/` | `@electric-sql/pglite`、`@electric-sql/pglite-pgvector`、`css-tree`（含 `mdn-data`） |
-| `dsh-deps/` | `local-server/runtime/dsh/node_modules/` | DSH 运行时纯生产依赖及目标平台原生可选包 |
+| 暂存源目录（`pc/build-stage/local-server/`） | 打包目标路径（`resources/`）             | 内容                                                                                                                                  |
+| -------------------------------------------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `core/`                                      | `local-server/`                          | `server.mjs`、元数据、`drizzle/`、`examples/zh-CN/`、`deploy/vps-bootstrap.sh`、`runtime/dsh/src/`（**严禁嵌套任何 `node_modules`**） |
+| `server-deps/`                               | `local-server/node_modules/`             | `@electric-sql/pglite`、`@electric-sql/pglite-pgvector`、`css-tree`（含 `mdn-data`）                                                  |
+| `dsh-deps/`                                  | `local-server/runtime/dsh/node_modules/` | DSH 运行时纯生产依赖及目标平台原生可选包                                                                                              |
 
 该结构从根源消除了 `electron-builder` 根级 `node_modules` 过滤干扰以及 Windows 并发复制 `EBUSY` 冲突。
 

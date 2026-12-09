@@ -17,7 +17,13 @@ import {
   Outlet,
   RouterProvider,
 } from "@tanstack/react-router";
-import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  waitFor,
+} from "@testing-library/react";
 import type { ReactNode } from "react";
 import { DesktopStrip } from "@/components/layout/desktop-strip";
 import type { ShellScope } from "@/components/layout/glass-topbar";
@@ -432,9 +438,7 @@ describe("WindowControls 宽屏与竖屏严格同构对称窗控", () => {
       toggleCompact: 1,
     });
 
-    view.rerender(
-      <WindowControls bridge={bridge} compact maximized={false} />,
-    );
+    view.rerender(<WindowControls bridge={bridge} compact maximized={false} />);
     const wideBtn = view.getByTestId("window-compact-toggle");
     expect(wideBtn.getAttribute("aria-label")).toBe("切回宽屏窗口");
     expect(wideBtn.getAttribute("aria-pressed")).toBe("true");
@@ -467,7 +471,11 @@ describe("WindowControls 宽屏与竖屏严格同构对称窗控", () => {
       supportCompact: false,
     });
     view.rerender(
-      <WindowControls bridge={legacy.bridge} compact={false} maximized={false} />,
+      <WindowControls
+        bridge={legacy.bridge}
+        compact={false}
+        maximized={false}
+      />,
     );
     expect(view.container.firstChild).toBeNull();
   });
@@ -569,9 +577,9 @@ describe("GlassTopBar 竖屏三段对称架构（左应用 · 中灵动岛 · �
     );
     expect(view.queryByTestId("topbar-rail-toggle")).toBeNull();
     expect(view.getByTestId("window-compact-toggle")).toBeDefined();
-    expect(view.getByRole("group", { name: "窗口" }).getAttribute("data-count")).toBe(
-      "4",
-    );
+    expect(
+      view.getByRole("group", { name: "窗口" }).getAttribute("data-count"),
+    ).toBe("4");
   });
 
   test("macOS 桌面竖屏：左仅 ≡（让位系统红绿灯），右 [◨ 工作台] + 1 键切回宽屏（⌘⇧M），无 ⋯ 菜单", async () => {
@@ -719,7 +727,10 @@ describe("GlassShell + WorkingCrewStrip 竖屏灵动岛挂载与形变", () => {
       <GlassShell scope={scope} sidebar={<aside data-testid="test-sidebar" />}>
         <div data-testid="test-stage-content">{"对话内容"}</div>
       </GlassShell>,
-      { queryClient: qc, initialPath: scope === "settings" ? "/settings" : "/" },
+      {
+        queryClient: qc,
+        initialPath: scope === "settings" ? "/settings" : "/",
+      },
     );
   }
 

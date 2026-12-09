@@ -52,7 +52,10 @@ import { type WakeUpStore, wakeUpTools } from "./wake-up";
 import type { ApprovalQuestions } from "../approvals/questions";
 import type { DeliveryNotificationSender } from "../approvals/runtime-hooks";
 import type { ApprovalService } from "../approvals/service";
-import { ApprovalRefusedError, currentApprovalContext } from "../approvals/types";
+import {
+  ApprovalRefusedError,
+  currentApprovalContext,
+} from "../approvals/types";
 import { PERSON_QUESTION_WAITING } from "../approvals/question-resume";
 import type { SpeechService } from "../audio/speech-service";
 import {
@@ -298,7 +301,9 @@ export function createRuntimeToolBinding(deps: {
         !imConnection ||
         (!imUntrusted && getImService()?.allowsDevices(imConnection) === true);
       const computer =
-        hasConfiguredComputer() && allowDevices && canUseComputer(profile, actor)
+        hasConfiguredComputer() &&
+        allowDevices &&
+        canUseComputer(profile, actor)
           ? createHeadlessComputerTools({
               gateway: computerGateway,
               botId: scope.botId,
@@ -406,11 +411,7 @@ export function createDeviceToolsLoader(deps: {
     computerGateway,
   } = deps;
 
-  return async (
-    actorId: string,
-    botId: string,
-    initiator?: AuditInitiator,
-  ) => {
+  return async (actorId: string, botId: string, initiator?: AuditInitiator) => {
     try {
       const [owner, devices] = await Promise.all([
         pluginStore.agentOwner(botId).catch(() => undefined),
@@ -518,7 +519,9 @@ export function createTurnToolAndResolverAssembly(deps: {
   promptWorkbenchStore: PromptWorkbenchStore;
   stallGuard: StallGuard;
   quotaService: QuotaService;
-  loadAgentsForActor: Parameters<typeof createActorAgentResolver>[0]["loadAgents"];
+  loadAgentsForActor: Parameters<
+    typeof createActorAgentResolver
+  >[0]["loadAgents"];
   userInstructionsStore: UserInstructionsStore;
   memoryNotes: MemoryNotesService;
   chisaSkills: ChisaSkillsService;
@@ -636,7 +639,9 @@ export function createTurnToolAndResolverAssembly(deps: {
   const loadPersonalMemoryForActor =
     (
       ownerUserId: string,
-      getAvailableToolNames?: (botId: string) => ReadonlySet<string> | undefined,
+      getAvailableToolNames?: (
+        botId: string,
+      ) => ReadonlySet<string> | undefined,
     ): LoadPersonalMemory =>
     async (botId, question, options) => {
       const personalMemory = createPersonalMemoryLoader(
@@ -726,8 +731,7 @@ export function createTurnToolAndResolverAssembly(deps: {
         appTools,
       ] = await runWithConcurrency<GrantedTool[]>(
         [
-          () =>
-            grantedTools({ store: pluginStore, botId, actorId, initiator }),
+          () => grantedTools({ store: pluginStore, botId, actorId, initiator }),
           async () => {
             const selected = await resolveScopedAgentModel(botId, () =>
               agentModels.resolveModel(botId),
@@ -759,7 +763,9 @@ export function createTurnToolAndResolverAssembly(deps: {
               ? speechService.tools({ actorId, agentId: botId })
               : [],
           () =>
-            imDevices ? deviceToolsFor(actorId, botId, initiator) : emptyTools(),
+            imDevices
+              ? deviceToolsFor(actorId, botId, initiator)
+              : emptyTools(),
           () =>
             enableApps
               ? createApprovedAppTools({

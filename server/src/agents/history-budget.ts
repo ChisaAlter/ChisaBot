@@ -613,10 +613,7 @@ export async function compactHistory(input: {
           summary,
           summarizedTurns,
         });
-        if (
-          scaled(sentTokens(overheadTokens, summarized)) <=
-          trimThreshold
-        )
+        if (scaled(sentTokens(overheadTokens, summarized)) <= trimThreshold)
           trimBeforeId = null;
       }
       plan = { cutId, summary, summarizedTurns, trimBeforeId, overheadTokens };

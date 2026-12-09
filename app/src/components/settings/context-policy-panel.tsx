@@ -153,7 +153,9 @@ function ContextPolicyDialog({
     summaryThresholdRaw,
   });
 
-  const saveMutation = useMutation(saveContextPolicyMutationOptions(queryClient));
+  const saveMutation = useMutation(
+    saveContextPolicyMutationOptions(queryClient),
+  );
   const deleteMutation = useMutation(
     deleteContextPolicyMutationOptions(queryClient),
   );
@@ -323,7 +325,9 @@ export function ContextPolicyPanel() {
   const query = useQuery(contextPoliciesQueryOptions());
   const catalog = useQuery(modelCatalogQueryOptions());
   const [dialogOpen, setDialogOpen] = useState(false);
-  const [editing, setEditing] = useState<ModelContextPolicyOverride | null>(null);
+  const [editing, setEditing] = useState<ModelContextPolicyOverride | null>(
+    null,
+  );
   const [modelId, setModelId] = useState("");
   const [contextWindowRaw, setContextWindowRaw] = useState("200K");
   const [summaryThresholdRaw, setSummaryThresholdRaw] = useState("140K");
@@ -384,7 +388,9 @@ export function ContextPolicyPanel() {
             />
           ) : query.data.length === 0 ? (
             <PageEmpty>
-              {"暂未配置按模型上下文覆写，当前全部模型使用网关目录声明值或内置默认窗口。"}
+              {
+                "暂未配置按模型上下文覆写，当前全部模型使用网关目录声明值或内置默认窗口。"
+              }
             </PageEmpty>
           ) : (
             <PageRows data-testid="ctx-policy-list">

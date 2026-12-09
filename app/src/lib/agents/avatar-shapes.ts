@@ -1,4 +1,8 @@
-import { AVATAR_SHAPES, type AvatarShape, type ShapeColor } from "../../../../shared/bot-avatars";
+import {
+  AVATAR_SHAPES,
+  type AvatarShape,
+  type ShapeColor,
+} from "../../../../shared/bot-avatars";
 
 /**
  * 头像形状（DESIGN.md §81）。每个形状是围着中心的 32 个半径，转成同样结构的闭合平滑曲线，
@@ -10,24 +14,28 @@ const TAU = Math.PI * 2;
 const UP = -Math.PI / 2;
 
 /** 离「正上方」多远，-π..π。 */
-const fromUp = (t: number) => ((((t - UP + Math.PI) % TAU) + TAU) % TAU) - Math.PI;
+const fromUp = (t: number) =>
+  ((((t - UP + Math.PI) % TAU) + TAU) % TAU) - Math.PI;
 
 /** |x/a|^n + |y/b|^n = 1，转 rot；n 越大越方。 */
-const superellipse = (a: number, b: number, n: number, rot = 0) => (t: number) => {
-  const c = Math.abs(Math.cos(t - rot));
-  const s = Math.abs(Math.sin(t - rot));
-  return ((c / a) ** n + (s / b) ** n) ** (-1 / n);
-};
+const superellipse =
+  (a: number, b: number, n: number, rot = 0) =>
+  (t: number) => {
+    const c = Math.abs(Math.cos(t - rot));
+    const s = Math.abs(Math.sin(t - rot));
+    return ((c / a) ** n + (s / b) ** n) ** (-1 / n);
+  };
 
 /** 正 m 边形，k 越大角越圆。 */
-const polygon = (m: number, rot: number, radius: number, k: number) => (t: number) => {
-  const seg = TAU / m;
-  const apothem = radius * Math.cos(Math.PI / m);
-  const local = ((((t - rot) % seg) + seg) % seg) - seg / 2;
-  const edge = apothem / Math.cos(local);
-  const round = apothem + (radius - apothem) * 0.35;
-  return edge * (1 - k) + round * k;
-};
+const polygon =
+  (m: number, rot: number, radius: number, k: number) => (t: number) => {
+    const seg = TAU / m;
+    const apothem = radius * Math.cos(Math.PI / m);
+    const local = ((((t - rot) % seg) + seg) % seg) - seg / 2;
+    const edge = apothem / Math.cos(local);
+    const round = apothem + (radius - apothem) * 0.35;
+    return edge * (1 - k) + round * k;
+  };
 
 const RADIUS: Record<AvatarShape, (t: number) => number> = {
   round: () => 44,
@@ -36,7 +44,8 @@ const RADIUS: Record<AvatarShape, (t: number) => number> = {
   tile: superellipse(39, 39, 3.8, 0.2),
   sparkle: (t) => 27 + 18 * Math.abs(Math.cos(2 * t)) ** 1.7,
   bloom: (t) => 38 + 6 * Math.cos(5 * (t - UP)),
-  bean: (t) => 38 + 5 * Math.cos(t - 0.6) + 3 * Math.cos(2 * t + 1) + 2 * Math.cos(3 * t),
+  bean: (t) =>
+    38 + 5 * Math.cos(t - 0.6) + 3 * Math.cos(2 * t + 1) + 2 * Math.cos(3 * t),
   scallop: (t) => 38 + 3.5 * Math.cos(8 * t),
   drop: (t) => 33 + 12 * Math.exp(-((fromUp(t) / 0.55) ** 2)),
   pill: superellipse(46, 30, 2.8),
@@ -44,11 +53,18 @@ const RADIUS: Record<AvatarShape, (t: number) => number> = {
   hex: polygon(6, 0, 47, 0.3),
   burst: (t) => 31 + 12 * Math.abs(Math.cos(4 * t)) ** 0.8,
   gem: superellipse(40, 40, 2.6, Math.PI / 4),
-  fruit: (t) => 41 - 9 * Math.exp(-((fromUp(t) / 0.22) ** 2)) + 2 * Math.cos(2 * t),
+  fruit: (t) =>
+    41 - 9 * Math.exp(-((fromUp(t) / 0.22) ** 2)) + 2 * Math.cos(2 * t),
 };
 
 /** 眼睛（一对竖条）：中心、两眼间距、缩放、倾斜。 */
-export type Face = { x: number; y: number; gap: number; scale: number; rot: number };
+export type Face = {
+  x: number;
+  y: number;
+  gap: number;
+  scale: number;
+  rot: number;
+};
 
 const FACE: Record<AvatarShape, Face> = {
   round: { x: 50, y: 48, gap: 17, scale: 1, rot: 0 },
@@ -67,10 +83,17 @@ const FACE: Record<AvatarShape, Face> = {
   fruit: { x: 50, y: 52, gap: 17, scale: 1, rot: 0 },
 };
 
-export type ShapeGeometry = { radii: number[]; dx: number; dy: number; face: Face };
+export type ShapeGeometry = {
+  radii: number[];
+  dx: number;
+  dy: number;
+  face: Face;
+};
 
 function build(shape: AvatarShape): ShapeGeometry {
-  const radii = Array.from({ length: SHAPE_ANCHORS }, (_, i) => Math.min(47, Math.max(12, RADIUS[shape]((i / SHAPE_ANCHORS) * TAU))));
+  const radii = Array.from({ length: SHAPE_ANCHORS }, (_, i) =>
+    Math.min(47, Math.max(12, RADIUS[shape]((i / SHAPE_ANCHORS) * TAU))),
+  );
   const xs = radii.map((r, i) => r * Math.cos((i / SHAPE_ANCHORS) * TAU));
   const ys = radii.map((r, i) => r * Math.sin((i / SHAPE_ANCHORS) * TAU));
   // 形状不一定关于中心对称（水滴、三角）：按外框居中，免得头像看起来偏。
@@ -80,7 +103,9 @@ function build(shape: AvatarShape): ShapeGeometry {
   return { radii, dx, dy, face: { ...face, x: face.x + dx, y: face.y + dy } };
 }
 
-export const SHAPES: Record<AvatarShape, ShapeGeometry> = Object.fromEntries(AVATAR_SHAPES.map((shape) => [shape, build(shape)])) as Record<AvatarShape, ShapeGeometry>;
+export const SHAPES: Record<AvatarShape, ShapeGeometry> = Object.fromEntries(
+  AVATAR_SHAPES.map((shape) => [shape, build(shape)]),
+) as Record<AvatarShape, ShapeGeometry>;
 
 /** 闭合的 Catmull-Rom → 三次贝塞尔：平滑，所有形状的路径命令结构完全一样。 */
 export function shapePath(geometry: ShapeGeometry): string {
@@ -107,7 +132,11 @@ export function shapePath(geometry: ShapeGeometry): string {
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 
 /** 两个形状之间 t（0..1）处的样子。 */
-export function mixShapes(a: ShapeGeometry, b: ShapeGeometry, t: number): ShapeGeometry {
+export function mixShapes(
+  a: ShapeGeometry,
+  b: ShapeGeometry,
+  t: number,
+): ShapeGeometry {
   return {
     radii: a.radii.map((r, i) => lerp(r, b.radii[i] ?? r, t)),
     dx: lerp(a.dx, b.dx, t),

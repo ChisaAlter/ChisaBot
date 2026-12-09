@@ -434,11 +434,7 @@ export function createDshChildDisposalStore(database: Database) {
       typeof row.target_json === "string"
         ? (JSON.parse(row.target_json) as Partial<DshRuntimeTarget>)
         : (row.target_json as Partial<DshRuntimeTarget>);
-    if (
-      !rawTarget?.id ||
-      !rawTarget.connectionFile ||
-      !rawTarget.ownerUserId
-    ) {
+    if (!rawTarget?.id || !rawTarget.connectionFile || !rawTarget.ownerUserId) {
       return null;
     }
     return {
@@ -639,7 +635,11 @@ export async function disposeDshChildSessionAndClient(input: {
   maxAttempts?: number;
   disposalStore?: DshChildDisposalStore;
   enqueueRetryOnFailure?: boolean;
-}): Promise<{ disposed: boolean; removedDisk: boolean; error?: string | null }> {
+}): Promise<{
+  disposed: boolean;
+  removedDisk: boolean;
+  error?: string | null;
+}> {
   let disposed = false;
   let removedDisk = false;
   let lastError: string | null = null;

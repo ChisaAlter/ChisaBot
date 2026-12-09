@@ -40,13 +40,19 @@ async function roundedMask(s) {
   const S = s * 4;
   const r = Math.round(S * (s > 32 ? 0.225 : 0.18));
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${S}" height="${S}"><rect width="${S}" height="${S}" rx="${r}" fill="#fff"/></svg>`;
-  return sharp(Buffer.from(svg)).resize(s, s, { kernel: "lanczos3" }).png().toBuffer();
+  return sharp(Buffer.from(svg))
+    .resize(s, s, { kernel: "lanczos3" })
+    .png()
+    .toBuffer();
 }
 
 async function frame(s) {
   const base = sharp(await sized(srcBuf, s)).ensureAlpha();
   const mask = await roundedMask(s);
-  return base.composite([{ input: mask, blend: "dest-in" }]).png().toBuffer();
+  return base
+    .composite([{ input: mask, blend: "dest-in" }])
+    .png()
+    .toBuffer();
 }
 
 // 32 位 BMP 图标帧：BITMAPINFOHEADER（高度 ×2，显式 biSizeImage）+ 自下而上的 BGRA + 按 alpha 生成 1 位 AND 掩码。
@@ -90,14 +96,18 @@ async function build() {
     blobs.push([s, s <= BMP_MAX ? await dib(im) : im]);
   }
   const head = Buffer.alloc(6 + 16 * blobs.length);
-  head.writeUInt16LE(0, 0); head.writeUInt16LE(1, 2); head.writeUInt16LE(blobs.length, 4);
+  head.writeUInt16LE(0, 0);
+  head.writeUInt16LE(1, 2);
+  head.writeUInt16LE(blobs.length, 4);
   let offset = head.length;
   const parts = [head];
   blobs.forEach(([s, data], i) => {
     head.writeUInt8(s < 256 ? s : 0, 6 + 16 * i);
     head.writeUInt8(s < 256 ? s : 0, 7 + 16 * i);
-    head.writeUInt8(0, 8 + 16 * i); head.writeUInt8(0, 9 + 16 * i);
-    head.writeUInt16LE(1, 10 + 16 * i); head.writeUInt16LE(32, 12 + 16 * i);
+    head.writeUInt8(0, 8 + 16 * i);
+    head.writeUInt8(0, 9 + 16 * i);
+    head.writeUInt16LE(1, 10 + 16 * i);
+    head.writeUInt16LE(32, 12 + 16 * i);
     head.writeUInt32LE(data.length, 14 + 16 * i);
     head.writeUInt32LE(offset, 18 + 16 * i);
     offset += data.length;
@@ -110,7 +120,8 @@ const data = await build();
 writeFileSync(path.join(PC, "build", "icon.ico"), data);
 const icons = path.join(PC, "build", "icons");
 mkdirSync(icons, { recursive: true });
-for (const name of readdirSync(icons)) if (name.endsWith(".ico")) rmSync(path.join(icons, name));
+for (const name of readdirSync(icons))
+  if (name.endsWith(".ico")) rmSync(path.join(icons, name));
 const name = `chisabot-${createHash("sha256").update(data).digest("hex").slice(0, 12)}.ico`;
 writeFileSync(path.join(icons, name), data);
 console.log(name, data.length);

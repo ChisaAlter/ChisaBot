@@ -476,7 +476,8 @@ export const CATALOGUE: readonly CatalogueEntry[] = Object.freeze([
       "resume_trigger",
       "delete_trigger",
     ]),
-    docsUrl: "https://github.com/ChisaAlter/ChisaBot/blob/main/docs/schedules.md",
+    docsUrl:
+      "https://github.com/ChisaAlter/ChisaBot/blob/main/docs/schedules.md",
   },
 ]);
 

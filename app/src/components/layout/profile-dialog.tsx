@@ -159,7 +159,12 @@ function AvatarCropper({
             }}
           />
         ) : current ? (
-          <img alt="" className="profile-crop-current" decoding="async" src={current} />
+          <img
+            alt=""
+            className="profile-crop-current"
+            decoding="async"
+            src={current}
+          />
         ) : (
           <IconUser className="profile-crop-empty" />
         )}

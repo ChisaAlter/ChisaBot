@@ -19,8 +19,21 @@ const TW = 480;
 const TH = 270;
 
 type Layer =
-  | { kind: "ridge"; fill: string; y: number; amp: number; seed: number; opacity?: number }
-  | { kind: "blobs"; fill: string; seed: number; opacity?: number; count?: number }
+  | {
+      kind: "ridge";
+      fill: string;
+      y: number;
+      amp: number;
+      seed: number;
+      opacity?: number;
+    }
+  | {
+      kind: "blobs";
+      fill: string;
+      seed: number;
+      opacity?: number;
+      count?: number;
+    }
   | { kind: "stars"; count: number; color: string; seed: number }
   | { kind: "glow"; x: number; y: number; r: number; color: string };
 
@@ -178,8 +191,22 @@ const NEW_ART: Art[] = [
     sky: ["#eef1f4", "#d8e0e6", "#a8b8c2", "#68797f"],
     layers: [
       { kind: "blobs", fill: "#f4f7f9", seed: 6, count: 7 },
-      { kind: "ridge", fill: "#b0bcc4", y: 640, amp: 90, seed: 61, opacity: 0.85 },
-      { kind: "ridge", fill: "#7d8d95", y: 780, amp: 70, seed: 67, opacity: 0.9 },
+      {
+        kind: "ridge",
+        fill: "#b0bcc4",
+        y: 640,
+        amp: 90,
+        seed: 61,
+        opacity: 0.85,
+      },
+      {
+        kind: "ridge",
+        fill: "#7d8d95",
+        y: 780,
+        amp: 70,
+        seed: 67,
+        opacity: 0.9,
+      },
       { kind: "ridge", fill: "#46565e", y: 910, amp: 60, seed: 73 },
     ],
   },

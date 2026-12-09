@@ -5,20 +5,17 @@ import {
   updateFenceState,
 } from "../../../shared/markdown-syntax";
 import type { MarkdownBoardDialect } from "../../../shared/task-board-core";
-import {
-  completeAutobahnCard,
-  parseAutobahnBoard,
-} from "./dialects/autobahn";
+import { completeAutobahnCard, parseAutobahnBoard } from "./dialects/autobahn";
 import {
   completeChisabotDocsCard,
   parseChisabotDocsBoard,
 } from "./dialects/chisabot-docs";
-import {
-  type AutobahnConfig,
-  BoardMutationError,
-} from "./markdown-splice";
+import { type AutobahnConfig, BoardMutationError } from "./markdown-splice";
 
-export { detectEol, splitLinesWithOffsets } from "../../../shared/markdown-syntax";
+export {
+  detectEol,
+  splitLinesWithOffsets,
+} from "../../../shared/markdown-syntax";
 export {
   completeAutobahnCard,
   createAutobahnCard,

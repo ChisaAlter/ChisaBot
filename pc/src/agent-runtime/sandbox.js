@@ -212,12 +212,7 @@ async function preflightSandboxCwd({
       if (targetPath.startsWith("/")) {
         return runPwdProbe({
           file: "wsl.exe",
-          args: [
-            "-e",
-            "bash",
-            "-lc",
-            `cd ${shellQuote(targetPath)} && pwd -P`,
-          ],
+          args: ["-e", "bash", "-lc", `cd ${shellQuote(targetPath)} && pwd -P`],
           timeoutMs: effectiveTimeout,
           platform,
         });
@@ -266,9 +261,7 @@ async function preflightSandboxCwd({
 
   if (isolation === "wsl") {
     if (!probedRaw.startsWith("/")) {
-      throw new Error(
-        `沙盒目录 WSL 预检返回了非物理 POSIX 路径：${probedRaw}`,
-      );
+      throw new Error(`沙盒目录 WSL 预检返回了非物理 POSIX 路径：${probedRaw}`);
     }
     const probedWslNorm = normalizePosixPath(probedRaw, "linux");
     if (profile !== "full") {

@@ -66,11 +66,7 @@ import {
   toggleRailItemPin,
   useTaskRailOrder,
 } from "@/lib/task-rail-order";
-import {
-  WorkflowSaveError,
-  workflowKeys,
-  workflowsApi,
-} from "@/lib/workflows";
+import { WorkflowSaveError, workflowKeys, workflowsApi } from "@/lib/workflows";
 import type { ConfirmRequestView } from "../../../../shared/confirmations";
 import type {
   TaskCenterDecision,
@@ -422,7 +418,9 @@ function TasksRailBody({
                 const tasksList = Array.isArray(snapshot.data?.tasks)
                   ? snapshot.data.tasks
                   : [];
-                const matchedTask = tasksList.find((t) => t.id === decision.taskId);
+                const matchedTask = tasksList.find(
+                  (t) => t.id === decision.taskId,
+                );
                 return (
                   <PresenceItem key={decision.id} layoutKey={index}>
                     <RailDecisionItem
@@ -439,7 +437,9 @@ function TasksRailBody({
                           orderItemId: itemId,
                         })
                       }
-                      onStale={() => dropStaleDecision(queryClient, decision.id)}
+                      onStale={() =>
+                        dropStaleDecision(queryClient, decision.id)
+                      }
                       orderMeta={getItemOrderMeta(
                         orderMap.decisions,
                         sortedDecisionIds,

@@ -320,7 +320,8 @@ const requestView = (row: RequestRow): ConfirmRequestView => {
         !!d && typeof d === "object" && "label" in d && "value" in d,
     ),
     status:
-      row.status === "pending" && new Date(row.expires_at).getTime() < Date.now()
+      row.status === "pending" &&
+      new Date(row.expires_at).getTime() < Date.now()
         ? "expired"
         : row.status,
     decidedVia: row.decided_via,
@@ -427,8 +428,7 @@ export function createConfirmations(
     if (!userId) return;
     try {
       onChanged?.(userId);
-    } catch {
-    }
+    } catch {}
   }
 
   async function ensure() {

@@ -187,7 +187,9 @@ function createAppContext({
 
     getAccessibilityBridge() {
       if (!accessibilityBridgeInstance) {
-        const { createAccessibilityBridge } = require("../accessibility-bridge");
+        const {
+          createAccessibilityBridge,
+        } = require("../accessibility-bridge");
         accessibilityBridgeInstance = createAccessibilityBridge();
       }
       return accessibilityBridgeInstance;
@@ -195,7 +197,9 @@ function createAppContext({
 
     getBrowserBridge() {
       if (!browserBridgeInstance) {
-        const { createDesktopBrowserBridgeClient } = require("../browser-bridge");
+        const {
+          createDesktopBrowserBridgeClient,
+        } = require("../browser-bridge");
         browserBridgeInstance = createDesktopBrowserBridgeClient({
           getGrantedScopes: () =>
             Array.isArray(ctx.agent?.device?.grantedScopes)

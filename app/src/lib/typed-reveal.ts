@@ -57,7 +57,9 @@ export function useTypedReveal(summary: string | undefined): TypedReveal {
     const total = typingSeconds(reveal.text.length) * 1000;
     // Linear, because this is constant motion. An eased typewriter reads as a machine hesitating.
     const progress =
-      total <= 0 ? 1 : Math.min(Math.max(0, (now - reveal.startedAt) / total), 1);
+      total <= 0
+        ? 1
+        : Math.min(Math.max(0, (now - reveal.startedAt) / total), 1);
     if (progress < 1) {
       const nextTyped = Math.round(progress * reveal.text.length);
       if (nextTyped !== reveal.typed) {

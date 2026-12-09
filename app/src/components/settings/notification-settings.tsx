@@ -25,7 +25,12 @@ import {
 } from "@/components/settings/settings-primitives";
 import { Button } from "@/components/ui/button";
 import { confirmDialog } from "@/components/ui/confirm";
-import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
+import {
+  Field,
+  FieldDescription,
+  FieldGroup,
+  FieldLabel,
+} from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
 import { ErrorCard } from "@/components/ui/skyglass";
@@ -510,10 +515,7 @@ export function NotificationSettingsSection() {
             >
               {"取消"}
             </Button>
-            <Button
-              loading={registerDevice.isPending}
-              type="submit"
-            >
+            <Button loading={registerDevice.isPending} type="submit">
               <IconPlus className="size-3.5" />
               {providerTab === "bark"
                 ? "添加 Bark 推送"

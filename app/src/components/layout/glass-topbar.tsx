@@ -185,46 +185,52 @@ const TopBarWorkbenchToggle = memo(function TopBarWorkbenchToggle() {
  * 仅在右栏/抽屉处于收起状态（`!active`）时渲染，图标 `IconLayoutSidebarRightExpand` (16px)；
  * 展开时返回 `null`（彻底隐藏），由右栏右上角 `IconLayoutSidebarRightCollapse` 在同一像素坐标承接收起（ΔX=0, ΔY=0）。
  */
-export const StageWorkbenchOpenButton = memo(function StageWorkbenchOpenButton() {
-  const wide = useWideForRail();
-  const railOpen = usePanelRailOpen();
-  const sheetOpen = usePanelSheetOpen();
-  const pending = usePendingActionCount();
-  const active = wide ? railOpen : sheetOpen;
-  if (active) return null;
-  const handleOpen = () => {
-    if (wide) {
-      togglePanelRail();
-    } else {
-      openPanelSheet("user");
-    }
-  };
-  return (
-    <ToggleTip
-      keys={wide ? PANEL_RAIL_HOTKEY_LABEL : undefined}
-      label="展开工作台"
-      side="bottom"
-    >
-      <button
-        aria-controls={wide ? "chisabot-panel-rail" : "chisabot-panel-sheet"}
-        aria-expanded={false}
-        aria-label="展开工作台"
-        className="stage-rail-toggle"
-        data-testid="stage-rail-toggle"
-        onClick={handleOpen}
-        type="button"
+export const StageWorkbenchOpenButton = memo(
+  function StageWorkbenchOpenButton() {
+    const wide = useWideForRail();
+    const railOpen = usePanelRailOpen();
+    const sheetOpen = usePanelSheetOpen();
+    const pending = usePendingActionCount();
+    const active = wide ? railOpen : sheetOpen;
+    if (active) return null;
+    const handleOpen = () => {
+      if (wide) {
+        togglePanelRail();
+      } else {
+        openPanelSheet("user");
+      }
+    };
+    return (
+      <ToggleTip
+        keys={wide ? PANEL_RAIL_HOTKEY_LABEL : undefined}
+        label="展开工作台"
+        side="bottom"
       >
-        <IconLayoutSidebarRightExpand aria-hidden className="size-4" />
-        {pending > 0 ? <span aria-hidden className="topbar-rail-dot" /> : null}
-      </button>
-    </ToggleTip>
-  );
-});
+        <button
+          aria-controls={wide ? "chisabot-panel-rail" : "chisabot-panel-sheet"}
+          aria-expanded={false}
+          aria-label="展开工作台"
+          className="stage-rail-toggle"
+          data-testid="stage-rail-toggle"
+          onClick={handleOpen}
+          type="button"
+        >
+          <IconLayoutSidebarRightExpand aria-hidden className="size-4" />
+          {pending > 0 ? (
+            <span aria-hidden className="topbar-rail-dot" />
+          ) : null}
+        </button>
+      </ToggleTip>
+    );
+  },
+);
 
 export function GlassTopBar({ scope = "app" }: { scope?: ShellScope }) {
   const sidebar = useOptionalSidebar();
   const mobile = Boolean(sidebar?.isMobile);
-  const collapsed = Boolean(sidebar && !mobile && sidebar.state === "collapsed");
+  const collapsed = Boolean(
+    sidebar && !mobile && sidebar.state === "collapsed",
+  );
   const bridge = desktopWindow();
   const drawerLabel =
     scope === "app"
@@ -273,7 +279,11 @@ export function GlassTopBar({ scope = "app" }: { scope?: ShellScope }) {
               onClick={() => sidebar?.setOpenMobile(true)}
               type="button"
             >
-              <IconMenu2 aria-hidden className="portrait-menu-ico" stroke={1.8} />
+              <IconMenu2
+                aria-hidden
+                className="portrait-menu-ico"
+                stroke={1.8}
+              />
               <MobileDrawerPendingDot />
             </button>
             {bridge && !isMacDesktop && scope === "app" ? (

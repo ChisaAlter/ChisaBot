@@ -2,7 +2,10 @@ import { useCallback, useSyncExternalStore } from "react";
 import { isPhone, NARROW_QUERY } from "@/lib/device";
 
 function matchQuery(query: string): boolean {
-  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+  if (
+    typeof window === "undefined" ||
+    typeof window.matchMedia !== "function"
+  ) {
     return false;
   }
   return window.matchMedia(query).matches;

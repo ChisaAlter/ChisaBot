@@ -6,7 +6,11 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
-import { type AvatarDraft, colorFor, saveAvatarDraft } from "@/lib/agents/avatars";
+import {
+  type AvatarDraft,
+  colorFor,
+  saveAvatarDraft,
+} from "@/lib/agents/avatars";
 import {
   DEFAULT_BOT_TITLE,
   DEFAULT_PURPOSE,
@@ -15,7 +19,10 @@ import {
   titleFromPurpose,
   withProfileDefaults,
 } from "@/lib/agents/form";
-import { createAgentMutationOptions, updateAgentMutationOptions } from "@/lib/agents/mutations";
+import {
+  createAgentMutationOptions,
+  updateAgentMutationOptions,
+} from "@/lib/agents/mutations";
 import type { AgentProfile } from "@/lib/agents/queries";
 import { isComposing } from "@/lib/composing";
 import { cn } from "@/lib/utils";
@@ -60,7 +67,9 @@ export function BotProfileForm({
   /** 职责跟着「它做什么」自动写：新建且没手动改过，或者被清空了。 */
   const [titleAuto, setTitleAuto] = useState(!editing);
   /** 新建默认是名字首字 + 底色（一打开就看得到，建好后一样）；编辑默认不动。 */
-  const [avatar, setAvatar] = useState<AvatarDraft>(editing ? { kind: "keep" } : { kind: "monogram", color: "sky" });
+  const [avatar, setAvatar] = useState<AvatarDraft>(
+    editing ? { kind: "keep" } : { kind: "monogram", color: "sky" },
+  );
   const [avatarTouched, setAvatarTouched] = useState(false);
   const [tried, setTried] = useState(false);
 
@@ -77,11 +86,16 @@ export function BotProfileForm({
     },
   );
 
-  const suggestion = fields.roleDescription.trim() ? titleFromPurpose(fields.roleDescription) : "";
+  const suggestion = fields.roleDescription.trim()
+    ? titleFromPurpose(fields.roleDescription)
+    : "";
   const shownTitle = titleAuto ? suggestion : fields.title;
 
   const issues = (): FieldErrors => {
-    const parsed = profileFormSchema.safeParse({ ...fields, title: shownTitle });
+    const parsed = profileFormSchema.safeParse({
+      ...fields,
+      title: shownTitle,
+    });
     if (parsed.success) return {};
     const out: FieldErrors = {};
     for (const issue of parsed.error.issues) {
@@ -110,15 +124,21 @@ export function BotProfileForm({
       const saved = agent
         ? unchanged
           ? agent
-          : await update.mutateAsync({ agentId: agent.id, input: agentInputFrom(values) })
+          : await update.mutateAsync({
+              agentId: agent.id,
+              input: agentInputFrom(values),
+            })
         : await create.mutateAsync(agentInputFrom(values));
       try {
         await saveAvatarDraft(client, saved.id, resolvedAvatar);
       } catch (failure) {
         // 机器人已经建好 / 改好了：只是头像没存上。新建时照样进去，提示在资料里再换。
-        const reason = failure instanceof Error ? failure.message : "头像没能保存";
+        const reason =
+          failure instanceof Error ? failure.message : "头像没能保存";
         if (!agent) {
-          toast.error(`机器人建好了，但${reason.replace(/。$/, "")}——可以在机器人资料里再换。`);
+          toast.error(
+            `机器人建好了，但${reason.replace(/。$/, "")}——可以在机器人资料里再换。`,
+          );
           return saved.id;
         }
         // 编辑：名称这几格可能已经存上了，只差头像。抛给表单显示，并留着草稿让用户「重试」（审查 10-1）。
@@ -137,12 +157,17 @@ export function BotProfileForm({
     }
     save.mutate();
   };
-  const set = (key: keyof Fields, value: string) => setFields((current) => ({ ...current, [key]: value }));
+  const set = (key: keyof Fields, value: string) =>
+    setFields((current) => ({ ...current, [key]: value }));
   const ids = editing ? `bp-${agent?.id}` : "create-agent";
   const failure = save.error ? save.error.message : null;
   const avatarFailed = save.error instanceof AvatarSaveError;
   const noteId = (key: keyof Fields) => `${ids}-${key}-note`;
-  const statusText = save.isPending ? "保存中…" : save.isError ? "保存失败" : "";
+  const statusText = save.isPending
+    ? "保存中…"
+    : save.isError
+      ? "保存失败"
+      : "";
 
   return (
     <form
@@ -155,7 +180,12 @@ export function BotProfileForm({
           onCancel();
         }
         // 输入框里按 Enter = 提交；「它做什么」（多行）里 Enter 换行；输入法确认字的 Enter 不算。
-        if (event.key === "Enter" && !event.shiftKey && !isComposing(event) && event.target instanceof HTMLInputElement) {
+        if (
+          event.key === "Enter" &&
+          !event.shiftKey &&
+          !isComposing(event) &&
+          event.target instanceof HTMLInputElement
+        ) {
           event.preventDefault();
           submit();
         }
@@ -217,7 +247,13 @@ export function BotProfileForm({
           <FieldNote
             error={errors.title}
             id={noteId("title")}
-            hint={titleAuto ? (suggestion ? "按「它做什么」自动写的，可以改" : "不填就是「私人助手」") : undefined}
+            hint={
+              titleAuto
+                ? suggestion
+                  ? "按「它做什么」自动写的，可以改"
+                  : "不填就是「私人助手」"
+                : undefined
+            }
           />
         </label>
         <label className="bot-form-field" htmlFor={`${ids}-purpose`}>
@@ -235,12 +271,23 @@ export function BotProfileForm({
             rows={variant === "card" ? 6 : 4}
             value={fields.roleDescription}
           />
-          <FieldNote error={errors.roleDescription} id={noteId("roleDescription")} />
+          <FieldNote
+            error={errors.roleDescription}
+            id={noteId("roleDescription")}
+          />
         </label>
       </div>
       {failure ? (
-        <div className="bot-form-error" data-testid="bot-profile-error" role="alert">
-          <span>{avatarFailed ? `资料已保存，但${failure.replace(/。$/, "")}。` : failure}</span>
+        <div
+          className="bot-form-error"
+          data-testid="bot-profile-error"
+          role="alert"
+        >
+          <span>
+            {avatarFailed
+              ? `资料已保存，但${failure.replace(/。$/, "")}。`
+              : failure}
+          </span>
           {avatarFailed ? (
             <Button
               data-testid="bot-profile-retry-avatar"
@@ -255,11 +302,24 @@ export function BotProfileForm({
         </div>
       ) : null}
       {/* 审查 10-15：按钮里三段状态字只靠样式切换；给读屏一个只念当前状态的 live 区。 */}
-      <span aria-live="polite" className="sr-only" data-testid="bot-profile-status">
+      <span
+        aria-live="polite"
+        className="sr-only"
+        data-testid="bot-profile-status"
+      >
         {statusText}
       </span>
-      <div className={variant === "card" ? "bot-form-actions" : "bot-form-actions is-dialog"}>
-        <Button onClick={onCancel} size={variant === "card" ? "sm" : "default"} type="button" variant="outline">
+      <div
+        className={
+          variant === "card" ? "bot-form-actions" : "bot-form-actions is-dialog"
+        }
+      >
+        <Button
+          onClick={onCancel}
+          size={variant === "card" ? "sm" : "default"}
+          type="button"
+          variant="outline"
+        >
           {"取消"}
         </Button>
         <Button
@@ -277,10 +337,22 @@ export function BotProfileForm({
 }
 
 /** 字段下面一行：错误（红）或提示（灰）。总占一行高，出错不顶动下面的格子。 */
-function FieldNote({ error, hint, id }: { error?: string; hint?: string; id: string }) {
+function FieldNote({
+  error,
+  hint,
+  id,
+}: {
+  error?: string;
+  hint?: string;
+  id: string;
+}) {
   // 审查 10-13：字段用 aria-describedby 指到这里，读屏能念出错误或说明。
   return (
-    <span className={cn("bot-form-note", error && "is-error")} id={id} role={error ? "alert" : undefined}>
+    <span
+      className={cn("bot-form-note", error && "is-error")}
+      id={id}
+      role={error ? "alert" : undefined}
+    >
       {error ?? hint ?? "\u00a0"}
     </span>
   );

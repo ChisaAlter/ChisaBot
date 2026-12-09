@@ -25,7 +25,9 @@ function formatDownloadDetail(info) {
     Number.isFinite(total) &&
     total > 0
   ) {
-    parts.push(`${formatMegabytes(transferred)} / ${formatMegabytes(total)} MB`);
+    parts.push(
+      `${formatMegabytes(transferred)} / ${formatMegabytes(total)} MB`,
+    );
   }
   const speed = formatTransferRate(Number(info?.bytesPerSecond));
   if (speed) parts.push(speed);
@@ -38,12 +40,16 @@ function formatDownloadDetail(info) {
 function deriveUpdateView(info) {
   const status = info?.status || "idle";
   const version = typeof info?.version === "string" ? info.version.trim() : "";
-  const currentVersion = typeof info?.currentVersion === "string" ? info.currentVersion.trim() : "";
+  const currentVersion =
+    typeof info?.currentVersion === "string" ? info.currentVersion.trim() : "";
   const fullInstall = Boolean(info?.fullInstall);
   const rawPercent = Number(info?.percent);
-  const percent = Number.isFinite(rawPercent) ? Math.max(0, Math.min(100, rawPercent)) : 0;
+  const percent = Number.isFinite(rawPercent)
+    ? Math.max(0, Math.min(100, rawPercent))
+    : 0;
   const rounded = Math.round(percent);
-  const downloadUrl = typeof info?.downloadUrl === "string" ? info.downloadUrl.trim() : "";
+  const downloadUrl =
+    typeof info?.downloadUrl === "string" ? info.downloadUrl.trim() : "";
 
   if (status === "checking") {
     return {
@@ -184,7 +190,9 @@ function deriveUpdateView(info) {
       status,
       action: "更新未完成",
       brand: "ChisaBot",
-      subtitle: info?.error ? String(info.error) : "下载或校验未成功，可重试或直接下载最新版本。",
+      subtitle: info?.error
+        ? String(info.error)
+        : "下载或校验未成功，可重试或直接下载最新版本。",
       progressMode: "hidden",
       percent: 0,
       percentText: "",
@@ -199,7 +207,9 @@ function deriveUpdateView(info) {
     status,
     action: "已是最新版本",
     brand: "ChisaBot",
-    subtitle: currentVersion ? `当前已运行 ChisaBot ${currentVersion} 最新版本` : "当前已是最新版本",
+    subtitle: currentVersion
+      ? `当前已运行 ChisaBot ${currentVersion} 最新版本`
+      : "当前已是最新版本",
     progressMode: "hidden",
     percent: 100,
     percentText: "",
@@ -250,7 +260,11 @@ if (typeof document !== "undefined") {
         isManual
           ? { pending: "正在打开…", success: "已打开下载页", error: "打开失败" }
           : isFull
-            ? { pending: "正在准备…", success: "正在重新安装", error: "安装失败" }
+            ? {
+                pending: "正在准备…",
+                success: "正在重新安装",
+                error: "安装失败",
+              }
             : { pending: "正在重启…", success: "正在安装", error: "重启失败" },
       );
       return restartRunner;
@@ -281,7 +295,10 @@ if (typeof document !== "undefined") {
           progressEl.removeAttribute("aria-valuenow");
           fillEl.style.transform = "";
         } else {
-          progressEl.setAttribute("aria-valuenow", String(Math.round(view.percent)));
+          progressEl.setAttribute(
+            "aria-valuenow",
+            String(Math.round(view.percent)),
+          );
           fillEl.style.transform = `scaleX(${(view.percent / 100).toFixed(4)})`;
         }
         percentEl.classList.toggle("hidden", !view.percentText);
@@ -311,7 +328,11 @@ if (typeof document !== "undefined") {
       closeOkEl.classList.toggle("hidden", !showIdle);
 
       if (showPrimary) {
-        const mode = showManual ? "manual" : view.fullInstall ? "full" : "normal";
+        const mode = showManual
+          ? "manual"
+          : view.fullInstall
+            ? "full"
+            : "normal";
         ensureRestartRunner(mode);
         if (!focusedReadyOnce) {
           focusedReadyOnce = true;
@@ -341,7 +362,9 @@ if (typeof document !== "undefined") {
         keepSuccess: mode !== "manual",
       }).catch(() => {});
     });
-    $("later").addEventListener("click", () => window.chisa.invoke("update:answer", { restart: false }));
+    $("later").addEventListener("click", () =>
+      window.chisa.invoke("update:answer", { restart: false }),
+    );
     $("retry").addEventListener("click", () => {
       retryRunner(() => window.chisa.invoke("update:retry")).catch(() => {});
     });
@@ -350,7 +373,8 @@ if (typeof document !== "undefined") {
       window.chisa.invoke("update:download-latest").catch(() => {});
     });
     document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") window.chisa.invoke("update:answer", { restart: false });
+      if (e.key === "Escape")
+        window.chisa.invoke("update:answer", { restart: false });
     });
 
     window.chisa.onUpdateState?.(render);

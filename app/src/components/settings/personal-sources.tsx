@@ -41,7 +41,12 @@ import {
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { confirmDialog } from "@/components/ui/confirm";
-import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
+import {
+  Field,
+  FieldDescription,
+  FieldGroup,
+  FieldLabel,
+} from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import {
   Item,
@@ -103,13 +108,18 @@ export function PersonalSourcesSection() {
   const [briefModalTitle, setBriefModalTitle] = useState("每日晨报卡片预览");
   const [cityInput, setCityInput] = useState("");
   const serverCity = status.data?.weatherCity;
-  const [prevServerCity, setPrevServerCity] = useState<string | undefined>(undefined);
+  const [prevServerCity, setPrevServerCity] = useState<string | undefined>(
+    undefined,
+  );
   if (serverCity !== prevServerCity) {
     setPrevServerCity(serverCity);
     if (serverCity) setCityInput(serverCity);
   }
 
-  useWindowEvent("chisabot-quote", briefMarkdown ? () => setBriefMarkdown(null) : null);
+  useWindowEvent(
+    "chisabot-quote",
+    briefMarkdown ? () => setBriefMarkdown(null) : null,
+  );
 
   const generateBrief = useAsyncAction(
     async () => {
@@ -343,7 +353,9 @@ export function PersonalSourcesSection() {
               {"重新读取"}
             </Button>
           }
-          description={status.error instanceof Error ? status.error.message : undefined}
+          description={
+            status.error instanceof Error ? status.error.message : undefined
+          }
           title="连接状态读取失败"
         />
       ) : (
@@ -359,7 +371,9 @@ export function PersonalSourcesSection() {
               </ItemMedia>
               <ItemContent>
                 <ItemTitle className="flex flex-wrap items-center gap-2">
-                  <span>{cal ? cal.label : "个人日历（ICS / WebCal 只读）"}</span>
+                  <span>
+                    {cal ? cal.label : "个人日历（ICS / WebCal 只读）"}
+                  </span>
                   {cal ? (
                     <>
                       <StatusPill dot tone="ok">
@@ -675,9 +689,13 @@ export function PersonalSourcesSection() {
                 <IconSun className="size-4" />
               </ItemMedia>
               <ItemContent>
-                <ItemTitle>{"每日晨报卡片 & 主动动态巡检（Morning Brief）"}</ItemTitle>
+                <ItemTitle>
+                  {"每日晨报卡片 & 主动动态巡检（Morning Brief）"}
+                </ItemTitle>
                 <ItemDescription>
-                  {"汇总实时天气、今日日历安排、重要未读邮件、定时任务与近期记忆，生成可交互的「每日晨报卡片」或「主动巡检动态」。"}
+                  {
+                    "汇总实时天气、今日日历安排、重要未读邮件、定时任务与近期记忆，生成可交互的「每日晨报卡片」或「主动巡检动态」。"
+                  }
                 </ItemDescription>
               </ItemContent>
               <ItemActions className="flex flex-wrap justify-end gap-2">
@@ -1143,7 +1161,9 @@ export function EmailConnectDialog({
               </Field>
             </div>
             <Field>
-              <FieldLabel htmlFor="email-smtp-user-input">SMTP 用户名</FieldLabel>
+              <FieldLabel htmlFor="email-smtp-user-input">
+                SMTP 用户名
+              </FieldLabel>
               <Input
                 autoComplete="username"
                 data-testid="email-smtp-user-input"

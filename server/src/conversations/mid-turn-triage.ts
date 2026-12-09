@@ -140,7 +140,11 @@ export function classifyMidTurnTriageRule(text: string): {
   reason: string;
 } {
   const trimmed = text.trim();
-  if (!trimmed || isWorkerResult({ content: trimmed }) || trimmed.startsWith("⟦chisabot:")) {
+  if (
+    !trimmed ||
+    isWorkerResult({ content: trimmed }) ||
+    trimmed.startsWith("⟦chisabot:")
+  ) {
     return {
       status: "supplement",
       confidence: 1,
@@ -351,8 +355,10 @@ export function resolveCommittedTriageContract(input: {
       messageId: input.messageId,
     };
   }
-  const committedAction: TriageCommittedAction =
-    input.triage.safeBoundaryRequired ? "safe_boundary_revision" : "supplement";
+  const committedAction: TriageCommittedAction = input.triage
+    .safeBoundaryRequired
+    ? "safe_boundary_revision"
+    : "supplement";
   const pendingOrRemovable =
     input.inboxStatus === "queued" || Boolean(input.removableInActiveQueue);
   const overrideEligible = Boolean(
@@ -626,16 +632,15 @@ export async function executeTriageOverride(
         dispatchKey: `inbox:${threadId}:${messageId}`,
         taskInput,
       });
-      const attached =
-        (await inbox.attachDelegatedWorker(
-          threadId,
-          messageId,
-          actorId,
-          started.id,
-        )) ?? {
-          ...claimed.item,
-          triageWorkerId: started.id,
-        };
+      const attached = (await inbox.attachDelegatedWorker(
+        threadId,
+        messageId,
+        actorId,
+        started.id,
+      )) ?? {
+        ...claimed.item,
+        triageWorkerId: started.id,
+      };
       return {
         override,
         committedAction: "delegated_parallel",
@@ -647,7 +652,9 @@ export async function executeTriageOverride(
         steerAction: "delegated",
       };
     } catch (error) {
-      await inbox.rollbackDelegation(threadId, messageId, actorId).catch(() => {});
+      await inbox
+        .rollbackDelegation(threadId, messageId, actorId)
+        .catch(() => {});
       throw error;
     }
   }

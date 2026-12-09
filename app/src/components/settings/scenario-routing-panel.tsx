@@ -427,11 +427,7 @@ function ScenarioRoutingForm({
             >
               {"清空全部覆盖"}
             </Button>
-            <Button
-              onClick={() => setEditing(null)}
-              size="sm"
-              type="button"
-            >
+            <Button onClick={() => setEditing(null)} size="sm" type="button">
               {"完成"}
             </Button>
           </>

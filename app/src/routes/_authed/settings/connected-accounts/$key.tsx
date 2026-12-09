@@ -1,4 +1,8 @@
-import { IconArrowUpRight, IconChevronDown, IconPlugConnected } from "@tabler/icons-react";
+import {
+  IconArrowUpRight,
+  IconChevronDown,
+  IconPlugConnected,
+} from "@tabler/icons-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link, useParams } from "@tanstack/react-router";
 import { useState } from "react";
@@ -279,7 +283,10 @@ function ConnectorAccountPage({ connectorKey: key }: { connectorKey: string }) {
         backButton={back}
         description={
           entry
-            ? pluginSummary(entry.key, "这项服务由管理员统一连接，你这里不用做什么。")
+            ? pluginSummary(
+                entry.key,
+                "这项服务由管理员统一连接，你这里不用做什么。",
+              )
             : undefined
         }
         title={

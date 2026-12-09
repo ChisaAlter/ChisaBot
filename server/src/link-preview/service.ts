@@ -502,7 +502,10 @@ export async function createLinkPreviews(
   }
 
   function rememberAssetTouched(id: string, now: number) {
-    if (assetTouchedAt.size >= ASSET_TOUCH_MAP_LIMIT && !assetTouchedAt.has(id)) {
+    if (
+      assetTouchedAt.size >= ASSET_TOUCH_MAP_LIMIT &&
+      !assetTouchedAt.has(id)
+    ) {
       const oldestKey = assetTouchedAt.keys().next().value;
       if (oldestKey !== undefined) assetTouchedAt.delete(oldestKey);
     }
@@ -1072,10 +1075,7 @@ export async function createLinkPreviews(
     // 非 2xx 一律 no-store（包括登录校验的拒绝）：只有成功的预览才带 private, max-age=600。
     app.use("*", async (c, next) => {
       await next();
-      if (
-        c.res.status !== 304 &&
-        (c.res.status < 200 || c.res.status >= 300)
-      )
+      if (c.res.status !== 304 && (c.res.status < 200 || c.res.status >= 300))
         c.header("cache-control", "no-store");
     });
     app.use("*", requireUser);
@@ -1119,10 +1119,9 @@ export async function createLinkPreviews(
       }
       const rows = await database.$client.unsafe<
         { mime: string; data: Uint8Array }[]
-      >(
-        "SELECT mime, data FROM chisabot_link_preview_assets WHERE id = $1",
-        [id],
-      );
+      >("SELECT mime, data FROM chisabot_link_preview_assets WHERE id = $1", [
+        id,
+      ]);
       const row = rows[0];
       if (!row) return c.json({ error: "没有这张图" }, 404);
       maybeTouchAssetAsync(id);

@@ -15,7 +15,10 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { PageRows } from "@/components/layout/page-shell";
-import { SettingsDialog, StatusPill } from "@/components/settings/settings-primitives";
+import {
+  SettingsDialog,
+  StatusPill,
+} from "@/components/settings/settings-primitives";
 import { useAsyncAction } from "@/components/ui/async-action";
 import { Button } from "@/components/ui/button";
 import { confirmDialog } from "@/components/ui/confirm";
@@ -115,7 +118,7 @@ export function NoteRow({
   onEdit: () => void;
   onDelete: () => void;
 }) {
-  const title = note.subject ?? (note.content.split("\n")[0] ?? "");
+  const title = note.subject ?? note.content.split("\n")[0] ?? "";
   const body = note.subject
     ? note.content
     : note.content.split("\n").slice(1).join(" ");
@@ -128,7 +131,9 @@ export function NoteRow({
   const titleNode = (
     <span className="flex flex-wrap items-center gap-2">
       <span>{title}</span>
-      {note.shared ? <StatusPill tone="accent">{"🌐 公共知识库"}</StatusPill> : null}
+      {note.shared ? (
+        <StatusPill tone="accent">{"🌐 公共知识库"}</StatusPill>
+      ) : null}
       {isKnowledge && !note.shared ? (
         <StatusPill tone="neutral">{"📚 个人知识库"}</StatusPill>
       ) : null}
@@ -213,7 +218,10 @@ export function NoteRow({
                 <span className="min-w-0 flex-1">{"编辑…"}</span>
               </DropdownMenuItem>
               <DropdownMenuSeparator className="glass-sep" />
-              <DropdownMenuItem className="glass-mi is-danger" onClick={onDelete}>
+              <DropdownMenuItem
+                className="glass-mi is-danger"
+                onClick={onDelete}
+              >
                 <IconTrash className="size-[18px] shrink-0 opacity-80" />
                 <span className="min-w-0 flex-1">{"删除"}</span>
               </DropdownMenuItem>
@@ -496,7 +504,9 @@ export function MemoryBots({ disabled }: { disabled: ReadonlySet<string> }) {
               <ItemActions>
                 <Switch
                   aria-label={
-                    on ? `关掉「${bot.name}」的记忆` : `打开「${bot.name}」的记忆`
+                    on
+                      ? `关掉「${bot.name}」的记忆`
+                      : `打开「${bot.name}」的记忆`
                   }
                   checked={on}
                   onCheckedChange={async (next) => {

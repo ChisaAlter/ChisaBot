@@ -30,7 +30,8 @@ export function createSandboxedRoutes(
     "*",
     bodyLimit({
       maxSize: 2 * 1024 * 1024,
-      onError: (context) => context.json({ error: "沙箱组件请求体过大。" }, 413),
+      onError: (context) =>
+        context.json({ error: "沙箱组件请求体过大。" }, 413),
     }),
   );
 

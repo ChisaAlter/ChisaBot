@@ -63,14 +63,17 @@ export function recordChannelActivityMutationOptions() {
       at: string;
     }) => {
       /* Fire-and-forget for UX, but count failures so a silent 500 is not invisible (CR-P2-06). */
-      const response = await tryClient(`/api/channels/${variables.channelId}/activity`, {
-        method: "POST",
-        body: {
-          agentId: variables.agentId,
-          at: variables.at,
-          text: variables.text,
+      const response = await tryClient(
+        `/api/channels/${variables.channelId}/activity`,
+        {
+          method: "POST",
+          body: {
+            agentId: variables.agentId,
+            at: variables.at,
+            text: variables.text,
+          },
         },
-      });
+      );
       if (!response.ok) {
         console.warn(
           JSON.stringify({
@@ -99,10 +102,13 @@ export async function setChannelBusy(variables: {
   channelId: string;
   busy: boolean;
 }) {
-  const response = await tryClient(`/api/channels/${variables.channelId}/busy`, {
-    method: "POST",
-    body: { busy: variables.busy },
-  });
+  const response = await tryClient(
+    `/api/channels/${variables.channelId}/busy`,
+    {
+      method: "POST",
+      body: { busy: variables.busy },
+    },
+  );
   if (!response.ok) {
     console.warn(
       JSON.stringify({

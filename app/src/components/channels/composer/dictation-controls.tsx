@@ -71,7 +71,12 @@ export function DictationSurface({
   const controlsPresence = usePresenceMount(dictation.busy, DURATION_MS.exit);
   const errorFlow = dictation.busy && dictation.state.phase === "error";
   return (
-    <div className={cn("composer-surface-shell flex min-h-0 flex-1 flex-col min-w-0", className)}>
+    <div
+      className={cn(
+        "composer-surface-shell flex min-h-0 flex-1 flex-col min-w-0",
+        className,
+      )}
+    >
       <div className="relative flex min-h-0 flex-1 flex-col min-w-0">
         <div
           aria-hidden={dictation.busy || undefined}
@@ -130,16 +135,10 @@ function RecordingControls({
       inert={leaving}
       initial={{ opacity: reduceMotion ? 1 : 0, y: reduceMotion ? 0 : 4 }}
       animate={
-        leaving
-          ? { opacity: 0, y: reduceMotion ? 0 : 4 }
-          : { opacity: 1, y: 0 }
+        leaving ? { opacity: 0, y: reduceMotion ? 0 : 4 } : { opacity: 1, y: 0 }
       }
       transition={{
-        duration: reduceMotion
-          ? 0
-          : leaving
-            ? EXIT_SECONDS
-            : ENTRANCE_SECONDS,
+        duration: reduceMotion ? 0 : leaving ? EXIT_SECONDS : ENTRANCE_SECONDS,
         ease: EASE_OUT,
       }}
       className={cn(

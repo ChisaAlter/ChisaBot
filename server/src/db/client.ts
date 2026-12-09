@@ -292,11 +292,17 @@ export function createDatabase(
 
 export async function createDatabaseAsync(
   databaseUrl: string,
-  options: { max?: number; queryTimeoutMs?: number; migrationsDir?: string } = {},
+  options: {
+    max?: number;
+    queryTimeoutMs?: number;
+    migrationsDir?: string;
+  } = {},
 ): Promise<Database> {
   if (isPgliteUrl(databaseUrl)) {
     const handle = await createPgliteDatabase(databaseUrl, {
-      ...(options.migrationsDir ? { migrationsDir: options.migrationsDir } : {}),
+      ...(options.migrationsDir
+        ? { migrationsDir: options.migrationsDir }
+        : {}),
     });
     return handle.db;
   }

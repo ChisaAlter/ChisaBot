@@ -11,13 +11,7 @@ import {
   useRouterState,
 } from "@tanstack/react-router";
 import type * as React from "react";
-import {
-  memo,
-  useCallback,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
+import { memo, useCallback, useLayoutEffect, useRef, useState } from "react";
 import {
   AccountDock,
   AccountMenu,

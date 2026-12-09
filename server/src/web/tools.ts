@@ -1,14 +1,27 @@
 import { type Context, Hono, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
-import { BlockedUrlError, guardedFetch, resolvePublic } from "../../../shared/net/guarded-fetch";
+import {
+  BlockedUrlError,
+  guardedFetch,
+  resolvePublic,
+} from "../../../shared/net/guarded-fetch";
 import { checkPublicUrl } from "../../../shared/net/ssrf";
 import type { AppVariables } from "../auth/guards";
 import { requireAdmin as defaultRequireAdmin } from "../auth/guards";
-import { currentConfirmTurn, currentToolAbort, TOOL_STOPPED_ZH } from "../confirmations/context";
+import {
+  currentConfirmTurn,
+  currentToolAbort,
+  TOOL_STOPPED_ZH,
+} from "../confirmations/context";
 import { REFUSAL_MARKER, type GrantedTool } from "../plugins/tools";
 import { markUntrusted } from "../untrusted-content";
-import { formatSearchHits, SEARCH_GROUNDING_NOTE, SEARCH_TURN_ENOUGH, takeSearchSlot } from "./search-grounding";
+import {
+  formatSearchHits,
+  SEARCH_GROUNDING_NOTE,
+  SEARCH_TURN_ENOUGH,
+  takeSearchSlot,
+} from "./search-grounding";
 import {
   type WebSearchExecuteDeps,
   type WebSearchSettingsStore,
@@ -44,41 +57,79 @@ export async function assertPublicUrl(raw: string): Promise<URL> {
   return verdict.url;
 }
 
-async function fetchPublic(raw: string, signal?: AbortSignal, accept = "text/html,application/json;q=0.9,*/*;q=0.8", userAgent = UA, timeoutMs = 20_000) {
+async function fetchPublic(
+  raw: string,
+  signal?: AbortSignal,
+  accept = "text/html,application/json;q=0.9,*/*;q=0.8",
+  userAgent = UA,
+  timeoutMs = 20_000,
+) {
   try {
     const response = await guardedFetch(raw, {
       maxBytes: MAX_BYTES,
       timeoutMs,
       maxRedirects: 4,
-      headers: { "user-agent": userAgent, accept, "accept-language": "zh-CN,zh;q=0.9,en;q=0.8" },
+      headers: {
+        "user-agent": userAgent,
+        accept,
+        "accept-language": "zh-CN,zh;q=0.9,en;q=0.8",
+      },
       ...(signal ? { signal } : {}),
     });
-    const body = new TextDecoder("utf-8", { fatal: false }).decode(response.body);
-    return { url: response.url, status: response.status, contentType: response.contentType, body };
+    const body = new TextDecoder("utf-8", { fatal: false }).decode(
+      response.body,
+    );
+    return {
+      url: response.url,
+      status: response.status,
+      contentType: response.contentType,
+      body,
+    };
   } catch (error) {
     if (error instanceof BlockedUrlError) throw new Error(error.message);
     throw error;
   }
 }
 
-const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'", apos: "'", nbsp: " " };
+const ENTITIES: Record<string, string> = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  "#39": "'",
+  apos: "'",
+  nbsp: " ",
+};
 export function decodeEntities(text: string): string {
   return text
     .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
-    .replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(Number.parseInt(n, 16)))
-    .replace(/&([a-z#0-9]+);/gi, (m, name) => ENTITIES[name.toLowerCase()] ?? m);
+    .replace(/&#x([0-9a-f]+);/gi, (_, n) =>
+      String.fromCodePoint(Number.parseInt(n, 16)),
+    )
+    .replace(
+      /&([a-z#0-9]+);/gi,
+      (m, name) => ENTITIES[name.toLowerCase()] ?? m,
+    );
 }
 
 /** 粗略的 HTML → 可读文字：去掉脚本 / 样式 / 导航，保留标题、段落、列表、表格的换行和链接文字。 */
 export function htmlToText(html: string): { title: string; text: string } {
-  const title = decodeEntities(/<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1]?.trim() ?? "").replace(/\s+/g, " ");
+  const title = decodeEntities(
+    /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1]?.trim() ?? "",
+  ).replace(/\s+/g, " ");
   let body = /<body[^>]*>([\s\S]*)<\/body>/i.exec(html)?.[1] ?? html;
   body = body
-    .replace(/<(script|style|noscript|svg|template|iframe)[\s\S]*?<\/\1>/gi, " ")
+    .replace(
+      /<(script|style|noscript|svg|template|iframe)[\s\S]*?<\/\1>/gi,
+      " ",
+    )
     .replace(/<!--[\s\S]*?-->/g, " ")
     .replace(/<(nav|footer)[\s\S]*?<\/\1>/gi, " ")
     .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<\/(p|div|section|article|h[1-6]|li|tr|table|ul|ol|header|blockquote|pre)>/gi, "\n")
+    .replace(
+      /<\/(p|div|section|article|h[1-6]|li|tr|table|ul|ol|header|blockquote|pre)>/gi,
+      "\n",
+    )
     .replace(/<(td|th)[^>]*>/gi, " | ")
     .replace(/<li[^>]*>/gi, "\n- ")
     .replace(/<h([1-6])[^>]*>/gi, (_, n) => `\n${"#".repeat(Number(n))} `)
@@ -99,18 +150,24 @@ export function parseDuckDuckGo(html: string): SearchHit[] {
   const hits: SearchHit[] = [];
   const blocks = html.split(/<div class="result results_links/).slice(1);
   for (const block of blocks) {
-    const a = /<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/.exec(block);
+    const a =
+      /<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/.exec(
+        block,
+      );
     if (!a) continue;
     let href = decodeEntities(a[1] ?? "");
     const uddg = /[?&]uddg=([^&]+)/.exec(href);
     if (uddg) href = decodeURIComponent(uddg[1] ?? "");
     if (href.startsWith("//")) href = `https:${href}`;
     if (/duckduckgo\.com\/y\.js/.test(href)) continue; // 广告
-    const snippet = /class="result__snippet"[^>]*>([\s\S]*?)<\/a>/.exec(block)?.[1] ?? "";
+    const snippet =
+      /class="result__snippet"[^>]*>([\s\S]*?)<\/a>/.exec(block)?.[1] ?? "";
     hits.push({
       title: decodeEntities((a[2] ?? "").replace(/<[^>]+>/g, "")).trim(),
       url: href,
-      snippet: decodeEntities(snippet.replace(/<[^>]+>/g, "")).replace(/\s+/g, " ").trim(),
+      snippet: decodeEntities(snippet.replace(/<[^>]+>/g, ""))
+        .replace(/\s+/g, " ")
+        .trim(),
     });
   }
   return hits;
@@ -123,12 +180,18 @@ export function parseDuckDuckGo(html: string): SearchHit[] {
 export function unwrapBingUrl(href: string): string {
   try {
     const url = new URL(href);
-    if (!/(^|\.)bing\.com$/i.test(url.hostname) || url.pathname !== "/ck/a") return href;
+    if (!/(^|\.)bing\.com$/i.test(url.hostname) || url.pathname !== "/ck/a")
+      return href;
     const u = url.searchParams.get("u");
     if (!u?.startsWith("a1")) return href;
-    const real = Buffer.from(u.slice(2).replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("utf8");
+    const real = Buffer.from(
+      u.slice(2).replace(/-/g, "+").replace(/_/g, "/"),
+      "base64",
+    ).toString("utf8");
     // 解出来的地址若指向内网 / 本机，就留着原来的 Bing 链接：不把这种地址当来源交给模型。
-    return /^https?:\/\/[^\s]+$/i.test(real) && checkPublicUrl(real).ok ? real : href;
+    return /^https?:\/\/[^\s]+$/i.test(real) && checkPublicUrl(real).ok
+      ? real
+      : href;
   } catch {
     return href;
   }
@@ -138,8 +201,37 @@ export function unwrapBingUrl(href: string): string {
  * 只看词不看意思的泛词：命中它们不能说明结果和问题有关（「价格」「推荐」「2026」哪儿都有）。
  */
 const GENERIC_UNITS = new Set([
-  "推荐", "价格", "官方", "官网", "最新", "评测", "以内", "以下", "以上", "哪家", "哪些", "哪个", "什么", "怎么", "如何", "必去", "本地", "地址", "排名", "排行",
-  "the", "and", "for", "with", "best", "top", "latest", "official", "price", "review", "vs",
+  "推荐",
+  "价格",
+  "官方",
+  "官网",
+  "最新",
+  "评测",
+  "以内",
+  "以下",
+  "以上",
+  "哪家",
+  "哪些",
+  "哪个",
+  "什么",
+  "怎么",
+  "如何",
+  "必去",
+  "本地",
+  "地址",
+  "排名",
+  "排行",
+  "the",
+  "and",
+  "for",
+  "with",
+  "best",
+  "top",
+  "latest",
+  "official",
+  "price",
+  "review",
+  "vs",
 ]);
 
 /** 查询里拿来判断相关性的词：英文 / 数字按词，中文按相邻两字；去掉 site: 这类搜索语法和泛词。 */
@@ -148,7 +240,8 @@ export function queryUnits(query: string): string[] {
   const units = new Set<string>();
   for (const word of text.match(/[a-z0-9][a-z0-9+#.-]*/g) ?? []) {
     const w = word.replace(/[.-]+$/, "");
-    if (w.length >= 2 && !GENERIC_UNITS.has(w) && !/^20\d\d$/.test(w)) units.add(w);
+    if (w.length >= 2 && !GENERIC_UNITS.has(w) && !/^20\d\d$/.test(w))
+      units.add(w);
   }
   for (const run of text.match(/\p{Script=Han}+/gu) ?? []) {
     for (let i = 0; i + 1 < run.length; i++) {
@@ -164,9 +257,18 @@ export function queryUnits(query: string): string[] {
 /** 查询里按空格分开的完整词（去掉 site: 语法、泛词、年份日期和纯数字），用来判断结果是否相关。 */
 export function queryWords(query: string): string[] {
   const words = new Set<string>();
-  for (const raw of query.toLowerCase().replace(/\b[a-z]+:\S+/g, " ").split(/\s+/)) {
+  for (const raw of query
+    .toLowerCase()
+    .replace(/\b[a-z]+:\S+/g, " ")
+    .split(/\s+/)) {
     const word = raw.replace(/^[\p{P}\p{S}]+|[\p{P}\p{S}]+$/gu, "");
-    if (word.length < 2 || GENERIC_UNITS.has(word) || /^[\d.,]+$/.test(word) || /^[\d年月日号./-]+$/.test(word)) continue;
+    if (
+      word.length < 2 ||
+      GENERIC_UNITS.has(word) ||
+      /^[\d.,]+$/.test(word) ||
+      /^[\d年月日号./-]+$/.test(word)
+    )
+      continue;
     words.add(word);
   }
   return [...words];
@@ -174,7 +276,8 @@ export function queryWords(query: string): string[] {
 
 /** 英文 / 数字词按整词匹配（「ai」不算命中「mail」），中文词按包含。 */
 function containsWord(haystack: string, word: string): boolean {
-  if (!/^[a-z0-9]/.test(word) || /\p{Script=Han}/u.test(word)) return haystack.includes(word);
+  if (!/^[a-z0-9]/.test(word) || /\p{Script=Han}/u.test(word))
+    return haystack.includes(word);
   const escaped = word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return new RegExp(`(^|[^a-z0-9])${escaped}($|[^a-z0-9])`).test(haystack);
 }
@@ -210,13 +313,17 @@ export function relevantHits(query: string, hits: SearchHit[]): SearchHit[] {
 export function parseBing(html: string): SearchHit[] {
   const hits: SearchHit[] = [];
   for (const block of html.split(/<li class="b_algo/).slice(1)) {
-    const a = /<h2[^>]*>\s*<a[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/.exec(block);
+    const a = /<h2[^>]*>\s*<a[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/.exec(
+      block,
+    );
     if (!a) continue;
     const snippet = /<p[^>]*>([\s\S]*?)<\/p>/.exec(block)?.[1] ?? "";
     hits.push({
       title: decodeEntities((a[2] ?? "").replace(/<[^>]+>/g, "")).trim(),
       url: unwrapBingUrl(decodeEntities(a[1] ?? "")),
-      snippet: decodeEntities(snippet.replace(/<[^>]+>/g, "")).replace(/\s+/g, " ").trim(),
+      snippet: decodeEntities(snippet.replace(/<[^>]+>/g, ""))
+        .replace(/\s+/g, " ")
+        .trim(),
     });
   }
   return hits;
@@ -227,18 +334,34 @@ const lastMissLog = new Map<string, number>();
  * DuckDuckGo 拿不到结果时在服务器日志里记一行（同一种情况最多每 10 分钟一行，不带查询内容）。2026-10-29
  * 发现线上搜索结果全是 Bing 的跳转链接，也就是 DuckDuckGo 一直失败，而之前失败被静默吞掉，没人知道。
  */
-function noteSearchMiss(engine: string, reason: string, detail: string, now = Date.now()) {
+function noteSearchMiss(
+  engine: string,
+  reason: string,
+  detail: string,
+  now = Date.now(),
+) {
   const key = `${engine}:${reason}`;
-  if (now - (lastMissLog.get(key) ?? Number.NEGATIVE_INFINITY) < 600_000) return;
+  if (now - (lastMissLog.get(key) ?? Number.NEGATIVE_INFINITY) < 600_000)
+    return;
   lastMissLog.set(key, now);
-  console.warn(JSON.stringify({ type: "web-search-engine-miss", engine, reason, detail: detail.replace(/https?:\/\/\S+/g, "<url>").slice(0, 200) }));
+  console.warn(
+    JSON.stringify({
+      type: "web-search-engine-miss",
+      engine,
+      reason,
+      detail: detail.replace(/https?:\/\/\S+/g, "<url>").slice(0, 200),
+    }),
+  );
 }
 
 /**
  * DuckDuckGo 的反爬页（2026-10-29，在 Haupt 上只读核实）：对生产出口 IP，HTML 端点回 HTTP 202，页面里是
  * `anomaly` 验证脚本，一条结果也没有。这不是「没搜到」，是被拦了，而且一拦就是一阵子。
  */
-export function isDuckDuckGoChallenge(page: { status: number; body: string }): boolean {
+export function isDuckDuckGoChallenge(page: {
+  status: number;
+  body: string;
+}): boolean {
   // 只看 202 不够（小爱审查 #407）：202 也可能是正常页面，要同时有 anomaly 验证脚本、且没有一条结果才算被拦。
   return /anomaly/i.test(page.body) && !/class="result__a"/.test(page.body);
 }
@@ -263,13 +386,23 @@ export function resetSearchState() {
  */
 export type SearchOutcome = { hits: SearchHit[]; sourceDown: boolean };
 
-type PageFetcher = (url: string, signal?: AbortSignal, accept?: string, userAgent?: string, timeoutMs?: number) => Promise<{ status: number; body: string }>;
+type PageFetcher = (
+  url: string,
+  signal?: AbortSignal,
+  accept?: string,
+  userAgent?: string,
+  timeoutMs?: number,
+) => Promise<{ status: number; body: string }>;
 
 export async function searchWeb(
   query: string,
   count = 6,
   signal?: AbortSignal,
-  deps: { fetchPage?: PageFetcher; now?: () => number; timeoutMs?: number } = {},
+  deps: {
+    fetchPage?: PageFetcher;
+    now?: () => number;
+    timeoutMs?: number;
+  } = {},
 ): Promise<SearchOutcome> {
   const fetchPage = deps.fetchPage ?? fetchPublic;
   const now = deps.now ?? Date.now;
@@ -278,44 +411,109 @@ export async function searchWeb(
   let ddgDown = true;
   if (now() >= ddgBlockedUntil) {
     // DuckDuckGo 对浏览器式 UA 会回「异常流量」验证页（2026-10-13 实测），用最简 UA。
-    const ddg = await fetchPage(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`, signal, undefined, "Mozilla/5.0", timeoutMs).catch((error: unknown) => {
-      if (!signal?.aborted) noteSearchMiss("duckduckgo", "error", error instanceof Error ? error.message : String(error), now());
+    const ddg = await fetchPage(
+      `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`,
+      signal,
+      undefined,
+      "Mozilla/5.0",
+      timeoutMs,
+    ).catch((error: unknown) => {
+      if (!signal?.aborted)
+        noteSearchMiss(
+          "duckduckgo",
+          "error",
+          error instanceof Error ? error.message : String(error),
+          now(),
+        );
       return null;
     });
     if (ddg && isDuckDuckGoChallenge(ddg)) {
       ddgBlockedUntil = now() + DDG_COOLDOWN_MS;
-      noteSearchMiss("duckduckgo", "challenge", `status ${ddg.status}, anti-bot page; skipping DuckDuckGo for ${DDG_COOLDOWN_MS / 60_000} min`, now());
+      noteSearchMiss(
+        "duckduckgo",
+        "challenge",
+        `status ${ddg.status}, anti-bot page; skipping DuckDuckGo for ${DDG_COOLDOWN_MS / 60_000} min`,
+        now(),
+      );
     } else if (ddg) {
       hits = parseDuckDuckGo(ddg.body);
       ddgDown = ddg.status !== 200 && hits.length === 0;
-      if (hits.length === 0) noteSearchMiss("duckduckgo", "empty", `status ${ddg.status}, no results`, now());
+      if (hits.length === 0)
+        noteSearchMiss(
+          "duckduckgo",
+          "empty",
+          `status ${ddg.status}, no results`,
+          now(),
+        );
     }
   }
   let bingRaw = 0;
   if (hits.length === 0) {
-    const bing = await fetchPage(`https://www.bing.com/search?q=${encodeURIComponent(query)}&setlang=zh-CN`, signal, undefined, UA, timeoutMs).catch(() => null);
+    const bing = await fetchPage(
+      `https://www.bing.com/search?q=${encodeURIComponent(query)}&setlang=zh-CN`,
+      signal,
+      undefined,
+      UA,
+      timeoutMs,
+    ).catch(() => null);
     const raw = bing ? parseBing(bing.body) : [];
     bingRaw = raw.length;
     hits = relevantHits(query, raw);
   }
-  return { hits: hits.slice(0, Math.max(1, Math.min(count, 10))), sourceDown: ddgDown && hits.length === 0 && bingRaw === 0 };
+  return {
+    hits: hits.slice(0, Math.max(1, Math.min(count, 10))),
+    sourceDown: ddgDown && hits.length === 0 && bingRaw === 0,
+  };
 }
 
-export async function webSearch(query: string, count = 6, signal?: AbortSignal, timeoutMs = 20_000): Promise<SearchHit[]> {
+export async function webSearch(
+  query: string,
+  count = 6,
+  signal?: AbortSignal,
+  timeoutMs = 20_000,
+): Promise<SearchHit[]> {
   return (await searchWeb(query, count, signal, { timeoutMs })).hits;
 }
 
-export async function webFetch(raw: string, signal?: AbortSignal, timeoutMs = 20_000) {
+export async function webFetch(
+  raw: string,
+  signal?: AbortSignal,
+  timeoutMs = 20_000,
+) {
   const page = await fetchPublic(raw, signal, undefined, UA, timeoutMs);
   const type = page.contentType.toLowerCase();
   if (type.includes("json") || /^\s*[[{]/.test(page.body.slice(0, 20))) {
-    return { url: page.url, status: page.status, kind: "json" as const, title: "", text: page.body.slice(0, MAX_TEXT), truncated: page.body.length > MAX_TEXT };
+    return {
+      url: page.url,
+      status: page.status,
+      kind: "json" as const,
+      title: "",
+      text: page.body.slice(0, MAX_TEXT),
+      truncated: page.body.length > MAX_TEXT,
+    };
   }
-  if (type.includes("html") || /<html|<body|<div/i.test(page.body.slice(0, 2000))) {
+  if (
+    type.includes("html") ||
+    /<html|<body|<div/i.test(page.body.slice(0, 2000))
+  ) {
     const { title, text } = htmlToText(page.body);
-    return { url: page.url, status: page.status, kind: "html" as const, title, text: text.slice(0, MAX_TEXT), truncated: text.length > MAX_TEXT };
+    return {
+      url: page.url,
+      status: page.status,
+      kind: "html" as const,
+      title,
+      text: text.slice(0, MAX_TEXT),
+      truncated: text.length > MAX_TEXT,
+    };
   }
-  return { url: page.url, status: page.status, kind: "text" as const, title: "", text: page.body.slice(0, MAX_TEXT), truncated: page.body.length > MAX_TEXT };
+  return {
+    url: page.url,
+    status: page.status,
+    kind: "text" as const,
+    title: "",
+    text: page.body.slice(0, MAX_TEXT),
+    truncated: page.body.length > MAX_TEXT,
+  };
 }
 
 /** 第一次读网页的超时；超时 / 断线再试一次，第二次给短一点的时间（A4）。 */
@@ -328,8 +526,13 @@ const FETCH_ATTEMPTS = 2;
 /** 超时、断线、DNS 抖动这类值得再试一次的错误；被拦截的地址、格式错误不重试。 */
 export function isTransientFetchError(error: unknown): boolean {
   if (error instanceof BlockedUrlError) return false;
-  const text = error instanceof Error ? `${error.name} ${error.message} ${(error as { code?: unknown }).code ?? ""}` : String(error);
-  return /超时|timed? ?out|timeout|abort|reset|ECONN|EAI_AGAIN|ENOTFOUND|socket|network|fetch failed|closed/i.test(text);
+  const text =
+    error instanceof Error
+      ? `${error.name} ${error.message} ${(error as { code?: unknown }).code ?? ""}`
+      : String(error);
+  return /超时|timed? ?out|timeout|abort|reset|ECONN|EAI_AGAIN|ENOTFOUND|socket|network|fetch failed|closed/i.test(
+    text,
+  );
 }
 
 /** 网页读不到时拿来搜索的词：维基这类 /wiki/标题 用标题，其余用「域名 + 路径」。 */
@@ -341,25 +544,48 @@ export function searchQueryForUrl(raw: string): string | null {
     return null;
   }
   const host = url.hostname.replace(/^www\./, "");
-  const segments = url.pathname.split("/").filter(Boolean).map((part) => {
-    try {
-      return decodeURIComponent(part);
-    } catch {
-      return part;
-    }
-  });
-  const wiki = /(^|\.)wikipedia\.org$/.test(host) && segments[0] === "wiki" ? segments[1] : undefined;
+  const segments = url.pathname
+    .split("/")
+    .filter(Boolean)
+    .map((part) => {
+      try {
+        return decodeURIComponent(part);
+      } catch {
+        return part;
+      }
+    });
+  const wiki =
+    /(^|\.)wikipedia\.org$/.test(host) && segments[0] === "wiki"
+      ? segments[1]
+      : undefined;
   if (wiki) return `${wiki.replace(/_/g, " ")} wikipedia`;
-  const words = segments.slice(-2).join(" ").replace(/[-_]+/g, " ").replace(/\.[a-z0-9]+$/i, "").trim();
+  const words = segments
+    .slice(-2)
+    .join(" ")
+    .replace(/[-_]+/g, " ")
+    .replace(/\.[a-z0-9]+$/i, "")
+    .trim();
   return words ? `${host} ${words}` : host;
 }
 
 const searchParameters = z.object({
   query: z.string().min(1).max(300).describe("搜索词，中文或英文都可以"),
-  count: z.number().int().min(1).max(10).optional().describe("要几条结果，默认 6"),
+  count: z
+    .number()
+    .int()
+    .min(1)
+    .max(10)
+    .optional()
+    .describe("要几条结果，默认 6"),
 });
 const fetchParameters = z.object({
-  url: z.string().min(4).max(2000).describe("完整网址（https://…），可以是网页，也可以是返回 JSON 的公开接口"),
+  url: z
+    .string()
+    .min(4)
+    .max(2000)
+    .describe(
+      "完整网址（https://…），可以是网页，也可以是返回 JSON 的公开接口",
+    ),
 });
 
 export const WEB_GUIDANCE =
@@ -382,9 +608,12 @@ export const SEARCH_SOURCE_DOWN =
 
 /** web_search 工具结果的文字：命中的结果包进 untrusted 信封；没有结果时按「源不可用 / 没搜到」分别说。 */
 export function searchResultText(outcome: SearchOutcome): string {
-  if (outcome.hits.length === 0) return outcome.sourceDown ? SEARCH_SOURCE_DOWN : NO_SEARCH_HITS;
+  if (outcome.hits.length === 0)
+    return outcome.sourceDown ? SEARCH_SOURCE_DOWN : NO_SEARCH_HITS;
   return markUntrusted(
-    outcome.hits.map((h, i) => `${i + 1}. ${h.title}\n   ${h.url}\n   ${h.snippet}`).join("\n"),
+    outcome.hits
+      .map((h, i) => `${i + 1}. ${h.title}\n   ${h.url}\n   ${h.snippet}`)
+      .join("\n"),
     "web search results",
   );
 }
@@ -418,9 +647,17 @@ function searchTurnState(signal?: AbortSignal): SearchTurnState | undefined {
 export type WebIo = {
   fetch: typeof webFetch;
   search: typeof webSearch;
-  outcome?: (query: string, count: number, signal?: AbortSignal) => Promise<SearchOutcome>;
+  outcome?: (
+    query: string,
+    count: number,
+    signal?: AbortSignal,
+  ) => Promise<SearchOutcome>;
 };
-const REAL_IO: WebIo = { fetch: webFetch, search: webSearch, outcome: (query, count, signal) => searchWeb(query, count, signal) };
+const REAL_IO: WebIo = {
+  fetch: webFetch,
+  search: webSearch,
+  outcome: (query, count, signal) => searchWeb(query, count, signal),
+};
 
 export function webTools(io: WebIo = REAL_IO): GrantedTool[] {
   return [
@@ -440,15 +677,25 @@ export function webTools(io: WebIo = REAL_IO): GrantedTool[] {
           const { query, count = 6 } = parsed.data;
           const turn = searchTurnState(signal);
           if (turn?.down) return SEARCH_TURN_STOPPED_DOWN;
-          if (turn && turn.misses >= SEARCH_TURN_MISS_LIMIT) return SEARCH_TURN_STOPPED;
+          if (turn && turn.misses >= SEARCH_TURN_MISS_LIMIT)
+            return SEARCH_TURN_STOPPED;
           if (!takeSearchSlot(signal)) return SEARCH_TURN_ENOUGH;
-          const outcome = io.outcome ? await io.outcome(query, count, signal) : { hits: await io.search(query, count, signal), sourceDown: false };
+          const outcome = io.outcome
+            ? await io.outcome(query, count, signal)
+            : {
+                hits: await io.search(query, count, signal),
+                sourceDown: false,
+              };
           if (turn && outcome.sourceDown) turn.down = true;
           else if (turn && outcome.hits.length === 0) turn.misses++;
           if (outcome.hits.length === 0) return searchResultText(outcome);
           return `${markUntrusted(formatSearchHits(outcome.hits), "web search results")}\n${SEARCH_GROUNDING_NOTE}`;
         } catch (error) {
-          if (signal?.aborted || (error instanceof Error && /abort/i.test(error.name + error.message)))
+          if (
+            signal?.aborted ||
+            (error instanceof Error &&
+              /abort/i.test(error.name + error.message))
+          )
             return `${REFUSAL_MARKER} ${TOOL_STOPPED_ZH}`;
           return `${REFUSAL_MARKER} 搜索失败：${error instanceof Error ? error.message : "未知原因"}`;
         }
@@ -470,7 +717,11 @@ export function webTools(io: WebIo = REAL_IO): GrantedTool[] {
         let lastError: unknown;
         for (let attempt = 0; attempt < FETCH_ATTEMPTS; attempt++) {
           try {
-            const page = await io.fetch(parsed.data.url, signal, attempt === 0 ? FETCH_TIMEOUT_MS : RETRY_TIMEOUT_MS);
+            const page = await io.fetch(
+              parsed.data.url,
+              signal,
+              attempt === 0 ? FETCH_TIMEOUT_MS : RETRY_TIMEOUT_MS,
+            );
             const head = `网址：${page.url}\n状态：${page.status}${page.title ? `\n标题：${page.title}` : ""}${page.truncated ? "\n（内容过长，已截断）" : ""}`;
             return `${head}\n${markUntrusted(page.text || "（没有可读文字，可能需要浏览器渲染）", page.url)}`;
           } catch (error) {
@@ -481,15 +732,23 @@ export function webTools(io: WebIo = REAL_IO): GrantedTool[] {
             if (!isTransientFetchError(error)) break;
           }
         }
-        const reason = lastError instanceof Error ? lastError.message : "未知原因";
+        const reason =
+          lastError instanceof Error ? lastError.message : "未知原因";
         // 降级：网页读不到时，用搜索结果摘要先回答，并告诉模型这只是摘要（2026-10-29，A4）。
         const query = searchQueryForUrl(parsed.data.url);
         if (query && isTransientFetchError(lastError)) {
-          const hits = await io.search(query, 5, signal, FALLBACK_SEARCH_TIMEOUT_MS).catch(() => []);
+          const hits = await io
+            .search(query, 5, signal, FALLBACK_SEARCH_TIMEOUT_MS)
+            .catch(() => []);
           if (signal?.aborted) return stopped();
           if (hits.length > 0)
             return `网页没有读到（${reason}），下面是搜索「${query}」得到的结果摘要。请据此回答用户，并说明这是根据搜索摘要整理的、没有读到原网页全文。\n${markUntrusted(
-              hits.map((h, i) => `${i + 1}. ${h.title}\n   ${h.url}\n   ${h.snippet}`).join("\n"),
+              hits
+                .map(
+                  (h, i) =>
+                    `${i + 1}. ${h.title}\n   ${h.url}\n   ${h.snippet}`,
+                )
+                .join("\n"),
               "web search results",
             )}`;
         }
@@ -525,7 +784,12 @@ export async function webToolsForModel(options: {
 
   const builtinSearch =
     options.executeDeps?.builtinSearch ??
-    ((query: string, count: number, signal?: AbortSignal, timeoutMs?: number) =>
+    ((
+      query: string,
+      count: number,
+      signal?: AbortSignal,
+      timeoutMs?: number,
+    ) =>
       baseIo.outcome
         ? baseIo.outcome(query, count, signal)
         : searchWeb(query, count, signal, { timeoutMs }));
@@ -631,10 +895,7 @@ export function createWebSearchRoutes(deps: {
         if (error instanceof WebSearchSettingsValidationError) {
           return context.json({ error: error.message }, 400);
         }
-        return context.json(
-          { error: "联网搜索测试失败，请稍后重试。" },
-          503,
-        );
+        return context.json({ error: "联网搜索测试失败，请稍后重试。" }, 503);
       }
     },
   );

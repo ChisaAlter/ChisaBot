@@ -8,7 +8,11 @@ import type { ChannelUploadMirror } from "../channels/attachments";
  */
 export function createChannelUploadMirror(deps: {
   botsInChannel: (channelId: string) => Promise<string[]>;
-  upload: (owner: string, agentId: string, file: { name: string; bytes: Buffer }) => Promise<unknown>;
+  upload: (
+    owner: string,
+    agentId: string,
+    file: { name: string; bytes: Buffer },
+  ) => Promise<unknown>;
 }): ChannelUploadMirror {
   return async ({ actorId, channelId, name, bytes }) => {
     const bots = await deps.botsInChannel(channelId);

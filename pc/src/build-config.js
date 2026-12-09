@@ -14,7 +14,11 @@ const path = require("node:path");
 function load(file = path.join(__dirname, "build-config.json")) {
   try {
     const data = JSON.parse(fs.readFileSync(file, "utf8"));
-    return { serverUrl: String(data.serverUrl || ""), updateFeed: String(data.updateFeed || ""), githubRepo: String(data.githubRepo || "") };
+    return {
+      serverUrl: String(data.serverUrl || ""),
+      updateFeed: String(data.updateFeed || ""),
+      githubRepo: String(data.githubRepo || ""),
+    };
   } catch {
     return { serverUrl: "", updateFeed: "", githubRepo: "" };
   }
@@ -26,9 +30,15 @@ function withSlash(url) {
 
 /** 更新源 + 来源级别：本机覆盖 → 构建期 updateFeed → GitHub Releases → 空（不检查更新）。 */
 function resolveFeedDetail(build, local = {}) {
-  if (local.updateFeed && /^https:\/\//i.test(local.updateFeed)) return { url: withSlash(local.updateFeed), source: "local" };
-  if (build.updateFeed) return { url: withSlash(build.updateFeed), source: "build" };
-  if (/^[\w.-]+\/[\w.-]+$/.test(build.githubRepo)) return { url: `https://github.com/${build.githubRepo}/releases/latest/download/`, source: "github" };
+  if (local.updateFeed && /^https:\/\//i.test(local.updateFeed))
+    return { url: withSlash(local.updateFeed), source: "local" };
+  if (build.updateFeed)
+    return { url: withSlash(build.updateFeed), source: "build" };
+  if (/^[\w.-]+\/[\w.-]+$/.test(build.githubRepo))
+    return {
+      url: `https://github.com/${build.githubRepo}/releases/latest/download/`,
+      source: "github",
+    };
   return { url: "", source: "" };
 }
 
@@ -43,13 +53,20 @@ function resolveFeed(build, local = {}) {
 function feedToDownloadPage(url) {
   const raw = typeof url === "string" ? url.trim() : "";
   if (!/^https:\/\//i.test(raw)) return "";
-  const gh = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/releases\/latest\/download\/?$/i.exec(raw);
+  const gh =
+    /^https:\/\/github\.com\/([^/]+\/[^/]+)\/releases\/latest\/download\/?$/i.exec(
+      raw,
+    );
   if (gh) return `https://github.com/${gh[1]}/releases/latest`;
   return raw;
 }
 
 /** 按「当前生效更新源 → resolveFeed → 打包 publish.url」顺序解析手动下载页 URL。 */
-function resolveManualDownloadUrl(build = {}, local = {}, { feedUrl = "", publishUrl = "" } = {}) {
+function resolveManualDownloadUrl(
+  build = {},
+  local = {},
+  { feedUrl = "", publishUrl = "" } = {},
+) {
   const candidates = [feedUrl, resolveFeed(build, local), publishUrl];
   for (const candidate of candidates) {
     const page = feedToDownloadPage(candidate);
@@ -58,4 +75,10 @@ function resolveManualDownloadUrl(build = {}, local = {}, { feedUrl = "", publis
   return "";
 }
 
-module.exports = { load, resolveFeed, resolveFeedDetail, feedToDownloadPage, resolveManualDownloadUrl };
+module.exports = {
+  load,
+  resolveFeed,
+  resolveFeedDetail,
+  feedToDownloadPage,
+  resolveManualDownloadUrl,
+};

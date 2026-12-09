@@ -123,7 +123,10 @@ export function verifyGatewayIdentity(
     Math.abs(now - t) > MAX_SKEW_MS
   )
     return null;
-  if (v !== undefined && (typeof v !== "number" || !Number.isInteger(v) || v < 1))
+  if (
+    v !== undefined &&
+    (typeof v !== "number" || !Number.isInteger(v) || v < 1)
+  )
     return null;
   if (j !== undefined && (typeof j !== "string" || !NONCE.test(j))) return null;
   const name = typeof n === "string" && n.trim() ? n.trim().slice(0, 64) : u;

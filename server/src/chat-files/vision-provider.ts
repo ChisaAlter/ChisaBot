@@ -29,49 +29,89 @@ export async function askVisionModel(
   question: string,
   deps: { fetch: typeof fetch; signal?: AbortSignal; maxTokens?: number },
 ): Promise<string> {
-  const signal = deps.signal ? AbortSignal.any([deps.signal, AbortSignal.timeout(TIMEOUT_MS)]) : AbortSignal.timeout(TIMEOUT_MS);
-  const response = await deps.fetch(`${openaiBase(config.baseUrl)}/chat/completions`, {
-    method: "POST",
-    headers: { authorization: `Bearer ${config.apiKey}`, "content-type": "application/json" },
-    body: JSON.stringify({
-      model: config.model,
-      max_tokens: deps.maxTokens ?? 2000,
-      messages: [
-        {
-          role: "user",
-          content: [
-            { type: "text", text: question },
-            { type: "image_url", image_url: { url: `data:${image.mimeType};base64,${image.bytes.toString("base64")}` } },
-          ],
-        },
-      ],
-    }),
-    signal,
-  });
+  const signal = deps.signal
+    ? AbortSignal.any([deps.signal, AbortSignal.timeout(TIMEOUT_MS)])
+    : AbortSignal.timeout(TIMEOUT_MS);
+  const response = await deps.fetch(
+    `${openaiBase(config.baseUrl)}/chat/completions`,
+    {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${config.apiKey}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        model: config.model,
+        max_tokens: deps.maxTokens ?? 2000,
+        messages: [
+          {
+            role: "user",
+            content: [
+              { type: "text", text: question },
+              {
+                type: "image_url",
+                image_url: {
+                  url: `data:${image.mimeType};base64,${image.bytes.toString("base64")}`,
+                },
+              },
+            ],
+          },
+        ],
+      }),
+      signal,
+    },
+  );
   const raw = await response.text();
   let json: Record<string, unknown>;
   try {
     json = JSON.parse(raw) as Record<string, unknown>;
   } catch {
-    throw new ImageProviderError(`识图接口返回的不是 JSON（HTTP ${response.status}）：${short(raw, 160)}`);
+    throw new ImageProviderError(
+      `识图接口返回的不是 JSON（HTTP ${response.status}）：${short(raw, 160)}`,
+    );
   }
   if (!response.ok) {
     const error = json.error as { message?: unknown } | string | undefined;
-    const message = typeof error === "string" ? error : typeof error?.message === "string" ? error.message : typeof json.message === "string" ? json.message : "";
-    if (response.status === 401 || response.status === 403) throw new ImageProviderError("识图模型的密钥被拒绝（401/403）。");
-    throw new ImageProviderError(`识图模型出错（HTTP ${response.status}）：${short(message || "未知错误")}`);
+    const message =
+      typeof error === "string"
+        ? error
+        : typeof error?.message === "string"
+          ? error.message
+          : typeof json.message === "string"
+            ? json.message
+            : "";
+    if (response.status === 401 || response.status === 403)
+      throw new ImageProviderError("识图模型的密钥被拒绝（401/403）。");
+    throw new ImageProviderError(
+      `识图模型出错（HTTP ${response.status}）：${short(message || "未知错误")}`,
+    );
   }
-  const choice = Array.isArray(json.choices) ? (json.choices[0] as { message?: { content?: unknown } } | undefined) : undefined;
+  const choice = Array.isArray(json.choices)
+    ? (json.choices[0] as { message?: { content?: unknown } } | undefined)
+    : undefined;
   const content = choice?.message?.content;
   const text =
     typeof content === "string"
       ? content
       : Array.isArray(content)
-        ? content.map((part) => (part && typeof part === "object" && typeof (part as { text?: unknown }).text === "string" ? (part as { text: string }).text : "")).join("")
+        ? content
+            .map((part) =>
+              part &&
+              typeof part === "object" &&
+              typeof (part as { text?: unknown }).text === "string"
+                ? (part as { text: string }).text
+                : "",
+            )
+            .join("")
         : "";
   // 有的看图模型（推理模型）先吐 <think>…</think>：去掉。
-  const clean = text.replace(/<think(?:ing)?>[\s\S]*?<\/think(?:ing)?>/gi, "").trim();
-  if (!clean) throw new ImageProviderError("识图模型没有返回文字（这个模型可能不支持图片输入）。");
+  const clean = text
+    .replace(/<think(?:ing)?>[\s\S]*?<\/think(?:ing)?>/gi, "")
+    .trim();
+  if (!clean)
+    throw new ImageProviderError(
+      "识图模型没有返回文字（这个模型可能不支持图片输入）。",
+    );
   return clean;
 }
 
@@ -103,21 +143,41 @@ export function solidPng(r: number, g: number, b: number, size = 32): Buffer {
   const row = Buffer.alloc(1 + size * 3);
   for (let x = 0; x < size; x += 1) row.set([r, g, b], 1 + x * 3);
   const raw = Buffer.concat(Array.from({ length: size }, () => row));
-  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", ihdr), chunk("IDAT", deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]);
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk("IHDR", ihdr),
+    chunk("IDAT", deflateSync(raw)),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
 }
 
 /** 检查：发一张小红图问颜色（会产生一次很小的调用费用）。 */
-export async function probeVisionModel(config: VisionConfig, doFetch: typeof fetch): Promise<{ ok: boolean; message: string }> {
+export async function probeVisionModel(
+  config: VisionConfig,
+  doFetch: typeof fetch,
+): Promise<{ ok: boolean; message: string }> {
   const started = Date.now();
   try {
-    const answer = await askVisionModel(config, { bytes: solidPng(220, 30, 40), mimeType: "image/png" }, "这张图片是什么颜色？只回答颜色。", {
-      fetch: doFetch,
-      signal: AbortSignal.timeout(30_000),
-      maxTokens: 50,
-    });
-    return { ok: true, message: `识图模型可用：问它一张红色小图的颜色，回答「${short(answer, 40)}」（${Date.now() - started} 毫秒）。` };
+    const answer = await askVisionModel(
+      config,
+      { bytes: solidPng(220, 30, 40), mimeType: "image/png" },
+      "这张图片是什么颜色？只回答颜色。",
+      {
+        fetch: doFetch,
+        signal: AbortSignal.timeout(30_000),
+        maxTokens: 50,
+      },
+    );
+    return {
+      ok: true,
+      message: `识图模型可用：问它一张红色小图的颜色，回答「${short(answer, 40)}」（${Date.now() - started} 毫秒）。`,
+    };
   } catch (error) {
-    if (error instanceof ImageProviderError) return { ok: false, message: error.message };
-    return { ok: false, message: `连不上识图接口：${error instanceof Error ? short(error.message, 120) : "未知错误"}` };
+    if (error instanceof ImageProviderError)
+      return { ok: false, message: error.message };
+    return {
+      ok: false,
+      message: `连不上识图接口：${error instanceof Error ? short(error.message, 120) : "未知错误"}`,
+    };
   }
 }

@@ -10,7 +10,11 @@ const path = (botId: string, rest = "") =>
 function call<T>(
   botId: string,
   rest = "",
-  options: { method?: string; body?: ClientRequestBody; signal?: AbortSignal } = {},
+  options: {
+    method?: string;
+    body?: ClientRequestBody;
+    signal?: AbortSignal;
+  } = {},
 ): Promise<T> {
   return client<T>(path(botId, rest), "result", {
     fallback: "面板操作失败，请重试。",

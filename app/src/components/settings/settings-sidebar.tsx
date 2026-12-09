@@ -4,7 +4,12 @@ import type { LinkOptions } from "@tanstack/react-router";
 import { useMemo } from "react";
 import type * as React from "react";
 import { type RailGroup, SectionRail } from "@/components/layout/section-rail";
-import { SettingsFind, SettingsSearchBox, SettingsSearchResults, useSettingsSearch } from "@/components/settings/settings-search";
+import {
+  SettingsFind,
+  SettingsSearchBox,
+  SettingsSearchResults,
+  useSettingsSearch,
+} from "@/components/settings/settings-search";
 import type { Sidebar } from "@/components/ui/sidebar";
 import { currentUserQueryOptions } from "@/lib/auth/queries";
 import { deploymentCapabilitiesQueryOptions } from "@/lib/deployment/queries";
@@ -27,7 +32,11 @@ export function SettingsSidebar(props: React.ComponentProps<typeof Sidebar>) {
   const { data: user } = useQuery(currentUserQueryOptions());
   const { data: capabilities } = useQuery(deploymentCapabilitiesQueryOptions());
   const viewer: SettingsViewer = useMemo(
-    () => ({ admin: user?.role === "admin", extras: capabilities?.extras ?? [], accountsUi: capabilities?.accountsUi !== false }),
+    () => ({
+      admin: user?.role === "admin",
+      extras: capabilities?.extras ?? [],
+      accountsUi: capabilities?.accountsUi !== false,
+    }),
     [user?.role, capabilities?.extras, capabilities?.accountsUi],
   );
   const groups: RailGroup[] = useMemo(
@@ -35,7 +44,13 @@ export function SettingsSidebar(props: React.ComponentProps<typeof Sidebar>) {
       navGroups(viewer).map(({ group, pages }) => ({
         ...(group.label ? { label: group.label } : {}),
         ...(viewer.admin && group.label
-          ? { collapsible: { storageKey: `chisabot-settings-g2-${group.id}`, defaultOpen: group.id === "bots", desktopOnly: true } }
+          ? {
+              collapsible: {
+                storageKey: `chisabot-settings-g2-${group.id}`,
+                defaultOpen: group.id === "bots",
+                desktopOnly: true,
+              },
+            }
           : {}),
         items: pages.map((page) => ({
           title: page.title,
@@ -55,10 +70,19 @@ export function SettingsSidebar(props: React.ComponentProps<typeof Sidebar>) {
       <SectionRail
         ariaLabel={"设置分区"}
         title={"设置"}
-        footerLink={{ label: "返回聊天", to: back.to, ...(back.search ? { search: back.search } : {}), icon: IconMessageCircle }}
+        footerLink={{
+          label: "返回聊天",
+          to: back.to,
+          ...(back.search ? { search: back.search } : {}),
+          icon: IconMessageCircle,
+        }}
         groups={groups}
         header={<SettingsSearchBox search={search} />}
-        body={search.query.trim() ? <SettingsSearchResults search={search} /> : undefined}
+        body={
+          search.query.trim() ? (
+            <SettingsSearchResults search={search} />
+          ) : undefined
+        }
         {...props}
       />
     </>

@@ -1,4 +1,8 @@
-import { IconAlertTriangle, IconChevronRight, IconInbox } from "@tabler/icons-react";
+import {
+  IconAlertTriangle,
+  IconChevronRight,
+  IconInbox,
+} from "@tabler/icons-react";
 import type * as React from "react";
 import { useState } from "react";
 import { createPortal } from "react-dom";
@@ -20,7 +24,12 @@ export function Card({
 }: React.ComponentProps<"div"> & { interactive?: boolean; dashed?: boolean }) {
   return (
     <div
-      className={cn("sg-card", interactive && "is-interactive", dashed && "is-dashed", className)}
+      className={cn(
+        "sg-card",
+        interactive && "is-interactive",
+        dashed && "is-dashed",
+        className,
+      )}
       data-slot="sg-card"
       data-surface="control"
       {...props}
@@ -153,7 +162,9 @@ export function EmptyState({
 }) {
   return (
     <Card className={cn("sg-empty", className)} dashed>
-      <span className="sg-empty-ic">{icon ?? <IconInbox className="size-6" />}</span>
+      <span className="sg-empty-ic">
+        {icon ?? <IconInbox className="size-6" />}
+      </span>
       <h3>{title}</h3>
       {description ? <p>{description}</p> : null}
       {action}
@@ -224,7 +235,10 @@ export function SaveBar({
   /** The buttons: a ghost 放弃 then the async 保存 (Button feedback="save"). */
   children: React.ReactNode;
 }) {
-  const host = typeof document === "undefined" ? null : document.querySelector(".glass-main");
+  const host =
+    typeof document === "undefined"
+      ? null
+      : document.querySelector(".glass-main");
   const bar = (
     <div
       aria-hidden={!show}

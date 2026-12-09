@@ -209,7 +209,10 @@ export function buildExtraRoutesFactory(deps: {
     ],
     [
       "/api/web-search",
-      createWebSearchRoutes({ store: mediaTools.webSearchSettings, requireUser }),
+      createWebSearchRoutes({
+        store: mediaTools.webSearchSettings,
+        requireUser,
+      }),
     ],
     [
       "/api/webhooks",
@@ -370,10 +373,7 @@ export function buildExtraRoutesFactory(deps: {
       }),
     ],
     ["/api/push", socialVoice.pushService.routes(requireUser)],
-    [
-      "/api/notifications/foreground",
-      foregroundRegistry.routes(requireUser),
-    ],
+    ["/api/notifications/foreground", foregroundRegistry.routes(requireUser)],
     ["/api/intents", socialVoice.quickIntents.routes(requireUser)],
     [
       "/api/admin/routing",
@@ -390,7 +390,10 @@ export function buildExtraRoutesFactory(deps: {
       "/api/admin/observation",
       modelStack.modelObservationService.routes(requireUser),
     ],
-    ["/api/admin/harness", modelStack.harnessSettingsService.routes(requireUser)],
+    [
+      "/api/admin/harness",
+      modelStack.harnessSettingsService.routes(requireUser),
+    ],
     [
       "/api/admin/prompts",
       createPromptWorkbenchRoutes({
@@ -398,7 +401,10 @@ export function buildExtraRoutesFactory(deps: {
         requireUser,
       }),
     ],
-    ["/api/sharing", createSharingRoutes(socialVoice.sharingService, requireUser)],
+    [
+      "/api/sharing",
+      createSharingRoutes(socialVoice.sharingService, requireUser),
+    ],
     [
       "/api/apps",
       createAppBuilderRoutes({
@@ -418,7 +424,10 @@ export function buildExtraRoutesFactory(deps: {
         requireUser,
       }),
     ],
-    ["/api/admin/execution-nodes", infra.executionNodeStore.routes(requireUser)],
+    [
+      "/api/admin/execution-nodes",
+      infra.executionNodeStore.routes(requireUser),
+    ],
     [
       "/api/internal/gateway",
       createGatewayRoleSyncRoutes({

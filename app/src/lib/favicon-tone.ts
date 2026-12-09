@@ -38,14 +38,23 @@ export function hexLuminance(hex: string): number | null {
  * RGBA 像素 → 是不是「深色墨」图标。只看不透明度 > 0.5 的像素，按不透明度加权平均亮度；
  * 几乎全透明（没画东西）返回 false。
  */
-export function isDarkInkPixels(data: ArrayLike<number>, threshold = DARK_INK_LUMINANCE): boolean {
+export function isDarkInkPixels(
+  data: ArrayLike<number>,
+  threshold = DARK_INK_LUMINANCE,
+): boolean {
   let weight = 0;
   let sum = 0;
   for (let i = 0; i + 3 < data.length; i += 4) {
     const a = (data[i + 3] as number) / 255;
     if (a <= 0.5) continue;
     weight += a;
-    sum += a * relativeLuminance(data[i] as number, data[i + 1] as number, data[i + 2] as number);
+    sum +=
+      a *
+      relativeLuminance(
+        data[i] as number,
+        data[i + 1] as number,
+        data[i + 2] as number,
+      );
   }
   if (weight < 4) return false;
   return sum / weight < threshold;
@@ -115,7 +124,8 @@ function measure(src: string): Promise<boolean> {
   const running = pending.get(key);
   if (running) return running;
   const job = new Promise<boolean>((resolve) => {
-    if (typeof Image === "undefined" || typeof document === "undefined") return resolve(false);
+    if (typeof Image === "undefined" || typeof document === "undefined")
+      return resolve(false);
     const img = new Image();
     img.onload = () => {
       try {
@@ -145,8 +155,11 @@ function measure(src: string): Promise<boolean> {
 /** 图标 src 是不是深色墨（结果按短哈希 LRU 缓存；量出来之前是 false）。 */
 export function useDarkInk(src: string | undefined): boolean {
   const key = src ? faviconToneCacheKey(src) : "";
-  const [measured, setMeasured] = useState<{ key: string; dark: boolean } | null>(
-    () => (key && cache.has(key) ? { key, dark: cache.get(key) ?? false } : null),
+  const [measured, setMeasured] = useState<{
+    key: string;
+    dark: boolean;
+  } | null>(() =>
+    key && cache.has(key) ? { key, dark: cache.get(key) ?? false } : null,
   );
   useExternalConnection(src || false, (activeSrc, signal) => {
     const activeKey = faviconToneCacheKey(activeSrc);

@@ -20,7 +20,9 @@ export function RefreshButton({
   feedback?: Feedback;
   icon?: boolean;
 }) {
-  const action = useAsyncAction(onRefresh, { errorToast: (error) => `刷新失败：${error.message}` });
+  const action = useAsyncAction(onRefresh, {
+    errorToast: (error) => `刷新失败：${error.message}`,
+  });
   return (
     <Button
       feedback={feedback}

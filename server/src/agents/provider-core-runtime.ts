@@ -230,12 +230,13 @@ export class ProviderCoreRuntimeAgent
   extends AbstractAgent
   implements ExecutionSettlementParticipant
 {
-  readonly [EXECUTION_SETTLEMENT_PROTOCOL] = (): ExecutionSettlementSnapshot => ({
-    kind: "persistent_kernel",
-    kernel: "provider_core",
-    acknowledgesStop: true,
-    settled: false,
-  });
+  readonly [EXECUTION_SETTLEMENT_PROTOCOL] =
+    (): ExecutionSettlementSnapshot => ({
+      kind: "persistent_kernel",
+      kernel: "provider_core",
+      acknowledgesStop: true,
+      settled: false,
+    });
   private active?: {
     abort: AbortController;
     runId: string;
@@ -648,7 +649,9 @@ export class ProviderCoreRuntimeAgent
                       ev.status === "cancelled" &&
                       ev.deviceConfirmed === false
                     ) {
-                      emitUnknownRemoteStateOnce(active.taskId ?? dispatched.taskId);
+                      emitUnknownRemoteStateOnce(
+                        active.taskId ?? dispatched.taskId,
+                      );
                     }
                     finishOnce({
                       outcome:

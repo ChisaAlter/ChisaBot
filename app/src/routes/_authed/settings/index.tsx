@@ -62,7 +62,10 @@ function OpticsTuningSection() {
     (clientX: number) => {
       const rect = sliderRef.current?.getBoundingClientRect();
       if (!rect || rect.width <= 0) return;
-      const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+      const ratio = Math.max(
+        0,
+        Math.min(1, (clientX - rect.left) / rect.width),
+      );
       const nextDepth = Number(
         (DEPTH_MIN + ratio * (DEPTH_MAX - DEPTH_MIN)).toFixed(2),
       );
@@ -75,7 +78,9 @@ function OpticsTuningSection() {
 
   return (
     <PageSection
-      description={"微调 Vaso 超椭圆清透微折射、指针追光边与防误触重置，修改实时生效。"}
+      description={
+        "微调 Vaso 超椭圆清透微折射、指针追光边与防误触重置，修改实时生效。"
+      }
       title={"纯白玻璃光学微调"}
     >
       <div className="flex flex-col gap-3">
@@ -125,7 +130,9 @@ function OpticsTuningSection() {
               aria-label="指针追光镜面边"
               checked={optics.pointerLight}
               data-testid="optics-pointer-light-switch"
-              onCheckedChange={(checked) => setOptics({ pointerLight: checked })}
+              onCheckedChange={(checked) =>
+                setOptics({ pointerLight: checked })
+              }
             />
           </div>
 
@@ -183,7 +190,9 @@ function OpticsTuningSection() {
                 if (event.key === "ArrowLeft" || event.key === "ArrowDown") {
                   event.preventDefault();
                   setOptics({
-                    depth: Number(Math.max(DEPTH_MIN, optics.depth - 0.05).toFixed(2)),
+                    depth: Number(
+                      Math.max(DEPTH_MIN, optics.depth - 0.05).toFixed(2),
+                    ),
                   });
                 } else if (
                   event.key === "ArrowRight" ||
@@ -191,7 +200,9 @@ function OpticsTuningSection() {
                 ) {
                   event.preventDefault();
                   setOptics({
-                    depth: Number(Math.min(DEPTH_MAX, optics.depth + 0.05).toFixed(2)),
+                    depth: Number(
+                      Math.min(DEPTH_MAX, optics.depth + 0.05).toFixed(2),
+                    ),
                   });
                 } else if (event.key === "Home") {
                   event.preventDefault();

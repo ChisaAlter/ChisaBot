@@ -1,5 +1,8 @@
 import type { KeyboardEvent, ReactNode } from "react";
-import { jumpToQuotedMessage, QuoteElbowIcon } from "@/components/chat/reply-quote";
+import {
+  jumpToQuotedMessage,
+  QuoteElbowIcon,
+} from "@/components/chat/reply-quote";
 import { cn } from "@/lib/utils";
 import "./turn-timeline.css";
 
@@ -165,7 +168,7 @@ export function DecisionCard({
             </span>
           ) : null}
           <span className="decision-settled-text">{title}</span>
-          {settledSummary ?? subtitle ? (
+          {(settledSummary ?? subtitle) ? (
             <span className="decision-settled-sub">
               {settledSummary ?? subtitle}
             </span>
@@ -198,11 +201,7 @@ export function DecisionCard({
       <div className="decision-head">
         <div className="decision-title-row">
           {icon ? (
-            <span
-              aria-hidden="true"
-              className="decision-icon"
-              data-tone={tone}
-            >
+            <span aria-hidden="true" className="decision-icon" data-tone={tone}>
               {icon}
             </span>
           ) : null}

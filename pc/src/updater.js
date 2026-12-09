@@ -303,7 +303,8 @@ function parseMacSignatureOutput(stdout, stderr) {
 }
 
 function hasStableMacSignature({ execPath, spawnSync = defaultSpawnSync }) {
-  const useCache = spawnSync === defaultSpawnSync && typeof execPath === "string";
+  const useCache =
+    spawnSync === defaultSpawnSync && typeof execPath === "string";
   if (useCache && macSignatureCache.has(execPath)) {
     return macSignatureCache.get(execPath);
   }
@@ -320,7 +321,11 @@ function hasStableMacSignature({ execPath, spawnSync = defaultSpawnSync }) {
 
 /** 异步预热 macOS 签名校验缓存，避免主进程热路径同步 spawnSync 阻塞。 */
 function probeStableMacSignatureAsync({ execPath }) {
-  if (process.platform !== "darwin" || typeof execPath !== "string" || !execPath) {
+  if (
+    process.platform !== "darwin" ||
+    typeof execPath !== "string" ||
+    !execPath
+  ) {
     return Promise.resolve(false);
   }
   if (macSignatureCache.has(execPath)) {
@@ -598,10 +603,7 @@ function createUpdater({
         connecting: false,
         percent: Math.max(0, Math.min(100, Number(progress?.percent) || 0)),
       };
-      if (
-        Number.isFinite(progress?.transferred) &&
-        progress.transferred >= 0
-      ) {
+      if (Number.isFinite(progress?.transferred) && progress.transferred >= 0) {
         next.transferred = Math.round(progress.transferred);
       }
       if (Number.isFinite(progress?.total) && progress.total > 0) {

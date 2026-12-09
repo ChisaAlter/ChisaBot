@@ -103,7 +103,9 @@ function sanitizeVersionOrJobSegment(raw, fallback = "job") {
 function resolveChisabotDataDir(customEnv) {
   if (hasOwnEnvCaseInsensitive(customEnv, "CHISABOT_AGENT_DATA_DIR")) {
     const rawCustom = stripWrappingQuotes(
-      String(getOwnEnvCaseInsensitive(customEnv, "CHISABOT_AGENT_DATA_DIR") || ""),
+      String(
+        getOwnEnvCaseInsensitive(customEnv, "CHISABOT_AGENT_DATA_DIR") || "",
+      ),
     );
     if (rawCustom) {
       return expandHomeWithEnv(rawCustom, customEnv);
@@ -330,7 +332,9 @@ function resolveManifestPlatform(options = {}) {
   }
   if (platform === "linux" && arch === "x64") {
     const isMusl =
-      options.isMusl !== undefined ? Boolean(options.isMusl) : detectLinuxMusl();
+      options.isMusl !== undefined
+        ? Boolean(options.isMusl)
+        : detectLinuxMusl();
     return {
       supported: true,
       platformKey,
@@ -341,7 +345,9 @@ function resolveManifestPlatform(options = {}) {
   }
   if (platform === "linux" && arch === "arm64") {
     const isMusl =
-      options.isMusl !== undefined ? Boolean(options.isMusl) : detectLinuxMusl();
+      options.isMusl !== undefined
+        ? Boolean(options.isMusl)
+        : detectLinuxMusl();
     return {
       supported: true,
       platformKey,
@@ -378,7 +384,9 @@ function assertAllowedUrl(rawUrl, kind, options = {}) {
       throw new Error(`不支持的协议：${parsed.protocol}`);
     }
     const allowed = new Set(
-      options.allowedHosts.map((h) => String(h).trim().toLowerCase()).filter(Boolean),
+      options.allowedHosts
+        .map((h) => String(h).trim().toLowerCase())
+        .filter(Boolean),
     );
     if (!allowed.has(host)) {
       throw new Error(`拒绝访问不在白名单内的域名：${host}`);
@@ -399,9 +407,7 @@ function assertAllowedUrl(rawUrl, kind, options = {}) {
     host !== DEFAULT_DOWNLOAD_HOST ||
     !parsed.pathname.startsWith(DEFAULT_DOWNLOAD_PATH_PREFIX)
   ) {
-    throw new Error(
-      `拒绝访问非官方下载源：${host}${parsed.pathname}`,
-    );
+    throw new Error(`拒绝访问非官方下载源：${host}${parsed.pathname}`);
   }
   return parsed;
 }
@@ -536,7 +542,9 @@ async function openAllowedHttpResponse(initialUrl, kind, options = {}) {
         (res) => done(null, res),
       );
       req.setTimeout(timeoutMs, () => {
-        req.destroy(new Error(`请求超时（${Math.round(timeoutMs / 1000)} 秒）`));
+        req.destroy(
+          new Error(`请求超时（${Math.round(timeoutMs / 1000)} 秒）`),
+        );
       });
       req.on("error", (err) => done(err));
       const onAbort = () => {
@@ -647,9 +655,15 @@ async function fetchAntigravityManifest(options = {}) {
     typeof parsed?.version === "string" ? parsed.version.trim() : "";
   const url = typeof parsed?.url === "string" ? parsed.url.trim() : "";
   const sha512 =
-    typeof parsed?.sha512 === "string" ? parsed.sha512.trim().toLowerCase() : "";
+    typeof parsed?.sha512 === "string"
+      ? parsed.sha512.trim().toLowerCase()
+      : "";
 
-  if (!version || !/^[A-Za-z0-9._+-]+$/.test(version) || version.includes("..")) {
+  if (
+    !version ||
+    !/^[A-Za-z0-9._+-]+$/.test(version) ||
+    version.includes("..")
+  ) {
     throw new Error(`Antigravity Manifest 版本号非法：${version || "(空)"}`);
   }
   if (!url) {
@@ -710,7 +724,10 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function removePathWithRetry(targetPath, { recursive = true, attempts = 6, delayMs = 200 } = {}) {
+async function removePathWithRetry(
+  targetPath,
+  { recursive = true, attempts = 6, delayMs = 200 } = {},
+) {
   for (let i = 0; i < attempts; i += 1) {
     try {
       await fsp.rm(targetPath, { recursive, force: true });
@@ -754,7 +771,11 @@ function execFilePromise(file, args, options = {}) {
  * 审计 tar -tvzf / tar -tzf 输出：
  * 严格拒绝绝对路径、.. 路径穿越、symlink、hardlink 及非普通文件，仅返回白名单条目名。
  */
-function auditTarListing(verboseOutput, listOutput, expectedFileName = "antigravity") {
+function auditTarListing(
+  verboseOutput,
+  listOutput,
+  expectedFileName = "antigravity",
+) {
   const verboseLines = String(verboseOutput || "")
     .split(/\r?\n/)
     .map((line) => line.trim())
@@ -762,10 +783,14 @@ function auditTarListing(verboseOutput, listOutput, expectedFileName = "antigrav
   for (const line of verboseLines) {
     const typeChar = line[0];
     if (typeChar !== "-" && typeChar !== "d") {
-      throw new Error(`tar 压缩包包含不安全的非普通文件条目：${line.slice(0, 120)}`);
+      throw new Error(
+        `tar 压缩包包含不安全的非普通文件条目：${line.slice(0, 120)}`,
+      );
     }
     if (line.includes(" -> ") || /\slink to\s/i.test(line)) {
-      throw new Error(`tar 压缩包包含被禁止的符号链接或硬链接：${line.slice(0, 120)}`);
+      throw new Error(
+        `tar 压缩包包含被禁止的符号链接或硬链接：${line.slice(0, 120)}`,
+      );
     }
   }
 
@@ -787,7 +812,9 @@ function auditTarListing(verboseOutput, listOutput, expectedFileName = "antigrav
       throw new Error(`tar 压缩包包含非法绝对路径条目：${entry}`);
     }
     const normalized = entry.replace(/\\/g, "/");
-    const segments = normalized.split("/").filter((s) => s.length > 0 && s !== ".");
+    const segments = normalized
+      .split("/")
+      .filter((s) => s.length > 0 && s !== ".");
     if (segments.includes("..")) {
       throw new Error(`tar 压缩包包含路径穿越条目：${entry}`);
     }
@@ -802,7 +829,11 @@ function auditTarListing(verboseOutput, listOutput, expectedFileName = "antigrav
   return matchedEntry;
 }
 
-async function extractTarGzBinary(archivePath, extractDir, expectedFileName = "antigravity") {
+async function extractTarGzBinary(
+  archivePath,
+  extractDir,
+  expectedFileName = "antigravity",
+) {
   await fsp.mkdir(extractDir, { recursive: true });
   const verboseRes = await execFilePromise("tar", ["-tvzf", archivePath]);
   const listRes = await execFilePromise("tar", ["-tzf", archivePath]);
@@ -885,7 +916,11 @@ async function pruneOldManagedVersions(toolsDir, activeVersion) {
   const keepOthersCount = Math.max(0, MAX_RETAINED_VERSIONS - 1);
   const toDelete = others.slice(keepOthersCount);
   for (const item of toDelete) {
-    await removePathWithRetry(item.full, { recursive: true, attempts: 4, delayMs: 200 });
+    await removePathWithRetry(item.full, {
+      recursive: true,
+      attempts: 4,
+      delayMs: 200,
+    });
   }
 }
 
@@ -1020,9 +1055,7 @@ async function getAntigravityRuntimeStatus(options = {}) {
     activeVersion,
     platformKey: platformSpec.platformKey,
     toolsDir,
-    ...(options.checkLatest
-      ? { latestVersion, updateAvailable }
-      : {}),
+    ...(options.checkLatest ? { latestVersion, updateAvailable } : {}),
     supported: platformSpec.supported,
     unsupportedReason: platformSpec.unsupportedReason || null,
   };
@@ -1061,10 +1094,7 @@ async function installManagedAntigravity(options = {}) {
     message: "正在检查磁盘空间与官方版本清单…",
   });
 
-  checkFreeDiskSpace(
-    toolsDir,
-    options.minFreeDiskBytes ?? MIN_FREE_DISK_BYTES,
-  );
+  checkFreeDiskSpace(toolsDir, options.minFreeDiskBytes ?? MIN_FREE_DISK_BYTES);
 
   const manifest = await fetchAntigravityManifest(options);
   if (signal?.aborted) throw makeAbortError("已取消安装");
@@ -1266,7 +1296,11 @@ async function installManagedAntigravity(options = {}) {
       installedAt: new Date().toISOString(),
       sourceUrl: finalUrl,
     };
-    fs.writeFileSync(activeTmpPath, `${JSON.stringify(activePayload, null, 2)}\n`, "utf8");
+    fs.writeFileSync(
+      activeTmpPath,
+      `${JSON.stringify(activePayload, null, 2)}\n`,
+      "utf8",
+    );
     fs.renameSync(activeTmpPath, path.join(toolsDir, "active.json"));
 
     await pruneOldManagedVersions(toolsDir, safeVerDirName);
@@ -1294,8 +1328,14 @@ async function installManagedAntigravity(options = {}) {
 
 function sanitizeLoginErrorText(text) {
   return String(text || "")
-    .replace(/https:\/\/accounts\.google\.com\/o\/oauth2\/auth\S+/gi, "[OAuth URL 已隐藏]")
-    .replace(/([?&](?:code|state|code_challenge|access_token|refresh_token)=)[^&\s]+/gi, "$1[已隐藏]")
+    .replace(
+      /https:\/\/accounts\.google\.com\/o\/oauth2\/auth\S+/gi,
+      "[OAuth URL 已隐藏]",
+    )
+    .replace(
+      /([?&](?:code|state|code_challenge|access_token|refresh_token)=)[^&\s]+/gi,
+      "$1[已隐藏]",
+    )
     .trim()
     .slice(-400);
 }
@@ -1527,15 +1567,16 @@ function createAntigravityLoginManager() {
         return;
       }
 
-      const detail = sanitizeLoginErrorText(state.stderrText || state.outputText);
+      const detail = sanitizeLoginErrorText(
+        state.stderrText || state.outputText,
+      );
       state.finish({
         ok: false,
         authenticated: false,
         authLabel: null,
         email: null,
         homePath: iso.homeDir,
-        error:
-          detail || `Antigravity 登录未成功（退出码 ${code ?? "null"}）`,
+        error: detail || `Antigravity 登录未成功（退出码 ${code ?? "null"}）`,
         cancelled: false,
       });
     });
@@ -1735,7 +1776,11 @@ async function logoutAntigravityInstance({
 }
 
 function mapAntigravityAuthTypeLabel(authType) {
-  switch (String(authType || "").trim().toLowerCase()) {
+  switch (
+    String(authType || "")
+      .trim()
+      .toLowerCase()
+  ) {
     case "oauth-personal":
       return "Google 账号";
     case "oauth-business":
@@ -1807,7 +1852,12 @@ function inspectManagedAntigravityAuth(instance = {}, mergedEnv = {}) {
   );
   try {
     const stat = fs.lstatSync(metaPath);
-    if (!stat.isSymbolicLink() && stat.isFile() && stat.size > 2 && stat.size < 65_536) {
+    if (
+      !stat.isSymbolicLink() &&
+      stat.isFile() &&
+      stat.size > 2 &&
+      stat.size < 65_536
+    ) {
       const parsed = JSON.parse(fs.readFileSync(metaPath, "utf8"));
       if (
         parsed &&

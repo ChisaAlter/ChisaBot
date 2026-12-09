@@ -1,8 +1,4 @@
-import {
-  createContext,
-  useContext,
-  useSyncExternalStore,
-} from "react";
+import { createContext, useContext, useSyncExternalStore } from "react";
 import { useExternalConnection } from "@/hooks";
 
 /**
@@ -89,21 +85,18 @@ export function useMarkBotHidden(
   botId: string | undefined,
   hidden: boolean,
 ): void {
-  useExternalConnection(
-    botId ? `${hidden ? 1 : 0}\0${botId}` : false,
-    () => {
-      if (!botId) return;
-      const map = hidden ? hiddenBots : shownBots;
-      map.set(botId, (map.get(botId) ?? 0) + 1);
+  useExternalConnection(botId ? `${hidden ? 1 : 0}\0${botId}` : false, () => {
+    if (!botId) return;
+    const map = hidden ? hiddenBots : shownBots;
+    map.set(botId, (map.get(botId) ?? 0) + 1);
+    notify();
+    return () => {
+      const left = (map.get(botId) ?? 1) - 1;
+      if (left > 0) map.set(botId, left);
+      else map.delete(botId);
       notify();
-      return () => {
-        const left = (map.get(botId) ?? 1) - 1;
-        if (left > 0) map.set(botId, left);
-        else map.delete(botId);
-        notify();
-      };
-    },
-  );
+    };
+  });
 }
 
 /** 这个机器人的聊天在屏幕上（没有藏着的段，或者至少有一段正看着）。 */

@@ -100,33 +100,34 @@ export function ClientUpdateSection() {
       : update.status === "downloading" && update.connecting
         ? "正在连接下载…"
         : update.status === "downloading" && typeof update.percent === "number"
-        ? (() => {
-            const stats = formatDownloadStats(update);
-            return stats
-              ? `正在后台下载 ${Math.round(update.percent)}%（${stats}）`
-              : `正在后台下载 ${Math.round(update.percent)}%`;
-          })()
-        : PC_UPDATE_TEXT[update.status]
+          ? (() => {
+              const stats = formatDownloadStats(update);
+              return stats
+                ? `正在后台下载 ${Math.round(update.percent)}%（${stats}）`
+                : `正在后台下载 ${Math.round(update.percent)}%`;
+            })()
+          : PC_UPDATE_TEXT[update.status]
     : "";
 
-  const pcDetail = local && update
-    ? [
-        `当前 v${local.version}`,
-        update.version && update.status !== "none"
-          ? `新版本 v${update.version}`
-          : "",
-        pcStatusText,
-        update.status === "error" && update.error ? update.error : "",
-        update.supported && update.signing === false
-          ? "此版本未启用更新验签"
-          : "",
-        update.checkedAt
-          ? `上次检查 ${new Date(update.checkedAt).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}`
-          : "",
-      ]
-        .filter(Boolean)
-        .join(" · ")
-    : "";
+  const pcDetail =
+    local && update
+      ? [
+          `当前 v${local.version}`,
+          update.version && update.status !== "none"
+            ? `新版本 v${update.version}`
+            : "",
+          pcStatusText,
+          update.status === "error" && update.error ? update.error : "",
+          update.supported && update.signing === false
+            ? "此版本未启用更新验签"
+            : "",
+          update.checkedAt
+            ? `上次检查 ${new Date(update.checkedAt).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}`
+            : "",
+        ]
+          .filter(Boolean)
+          .join(" · ")
+      : "";
 
   const webUiModeText =
     local?.webUi?.mode === "local"
@@ -155,9 +156,7 @@ export function ClientUpdateSection() {
                   : versionSummary || "正在读取版本…",
                 local && serverVersion ? `服务端 v${serverVersion}` : "",
                 webUiModeText,
-                skew
-                  ? "服务端版本低于桌面端，管理员可在下方升级服务端"
-                  : "",
+                skew ? "服务端版本低于桌面端，管理员可在下方升级服务端" : "",
               ]
                 .filter(Boolean)
                 .join(" · ")}
@@ -216,10 +215,7 @@ export function ClientUpdateSection() {
                   </Button>
                 ) : (
                   <Button
-                    disabled={
-                      !update.supported ||
-                      update.status === "checking"
-                    }
+                    disabled={!update.supported || update.status === "checking"}
                     feedback={{
                       pending: "检查中…",
                       success: "已检查",
@@ -281,7 +277,9 @@ export function ClientUpdateSection() {
             <ItemContent>
               <ItemTitle>{"桌面端更新"}</ItemTitle>
               <ItemDescription>
-                {"当前正在浏览器中访问，网页会随服务端升级自动刷新；在 Windows / macOS 桌面端中可直接在此页检查与自动更新。"}
+                {
+                  "当前正在浏览器中访问，网页会随服务端升级自动刷新；在 Windows / macOS 桌面端中可直接在此页检查与自动更新。"
+                }
               </ItemDescription>
             </ItemContent>
             <ItemActions>

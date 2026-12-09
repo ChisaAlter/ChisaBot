@@ -813,116 +813,116 @@ export function ConversationView({
       onFollowup={handleInteractionFollowup}
     >
       <div className="flex flex-col flex-1 min-h-0 relative">
-      <div className="flex flex-1 min-h-0">
-        {/*
-         * The command NAMES, joined, rather than the option objects.
-         *
-         * The transcript needs them only to tell a real skill chip from a message that happens to
-         * begin with a slash, and its message rows are memoised on primitives — handing them an
-         * array would give every message a new prop identity on each refetch and re-render the whole
-         * conversation to change nothing.
-         */}
-        <ChatTranscript
-          agentId={agentId}
-          busy={busy}
-          threadLive={threadLive}
-          joining={joining}
-          reconnecting={reconnecting}
-          commandNames={commandNames}
-          messages={displayMessages}
-          triageByMessageId={triageByMessageId}
-          directDeliveryByMessageId={effectiveDirectDeliveryByMessageId}
-          onTriageOverride={onTriageOverride}
-          restoring={restoring}
-          hydrating={hydrating}
-          hasEarlierHistory={hasEarlierHistory}
-          earlierHistoryLoading={earlierHistoryLoading}
-          earlierHistoryFailed={earlierHistoryFailed}
-          {...(onLoadEarlierHistory ? { onLoadEarlierHistory } : {})}
-          {...(scrollKey ? { scrollKey } : {})}
-          topNotice={transcriptNotice}
-          {...(fallbacks ? { fallbacks } : {})}
-          {...(lastSentAt ? { lastSentAt } : {})}
-          {...(stoppedTurns ? { stoppedTurns } : {})}
-          {...(stopped ? { stopped, onRetry: retry } : {})}
-          {...(onRetryUnanswered ? { onRetryUnanswered } : {})}
-          {...(onWithdrawTurn ? { onWithdraw: withdrawTurn } : {})}
-        />
-      </div>
-      {/* 输入框悬浮在对话底边上：不占排版位，消息能滚到卡片上方（DESIGN.md §24 / §92，styles.css `.chat-composer-box`、`composer/dock.tsx`）。 */}
-      <ComposerDock dockRef={composerBoxRef}>
-        {notice}
-        {parallelTasks && parallelTasks.length > 0 ? (
-          <ParallelTaskStrip
-            onJumpToMessage={jumpToMessage}
-            onStopTask={onStopParallelTask}
-            tasks={parallelTasks}
+        <div className="flex flex-1 min-h-0">
+          {/*
+           * The command NAMES, joined, rather than the option objects.
+           *
+           * The transcript needs them only to tell a real skill chip from a message that happens to
+           * begin with a slash, and its message rows are memoised on primitives — handing them an
+           * array would give every message a new prop identity on each refetch and re-render the whole
+           * conversation to change nothing.
+           */}
+          <ChatTranscript
+            agentId={agentId}
+            busy={busy}
+            threadLive={threadLive}
+            joining={joining}
+            reconnecting={reconnecting}
+            commandNames={commandNames}
+            messages={displayMessages}
+            triageByMessageId={triageByMessageId}
+            directDeliveryByMessageId={effectiveDirectDeliveryByMessageId}
+            onTriageOverride={onTriageOverride}
+            restoring={restoring}
+            hydrating={hydrating}
+            hasEarlierHistory={hasEarlierHistory}
+            earlierHistoryLoading={earlierHistoryLoading}
+            earlierHistoryFailed={earlierHistoryFailed}
+            {...(onLoadEarlierHistory ? { onLoadEarlierHistory } : {})}
+            {...(scrollKey ? { scrollKey } : {})}
+            topNotice={transcriptNotice}
+            {...(fallbacks ? { fallbacks } : {})}
+            {...(lastSentAt ? { lastSentAt } : {})}
+            {...(stoppedTurns ? { stoppedTurns } : {})}
+            {...(stopped ? { stopped, onRetry: retry } : {})}
+            {...(onRetryUnanswered ? { onRetryUnanswered } : {})}
+            {...(onWithdrawTurn ? { onWithdraw: withdrawTurn } : {})}
           />
-        ) : null}
-        <Composer
-          modelControl={modelControl}
-          leadingControl={leadingControl}
-          contextControl={contextControl}
-          sendBlocked={sendBlocked}
-          agents={agents}
-          autoFocus={autoFocus}
-          {...(agentId ? { chatFileAgentId: agentId } : {})}
-          {...(agentId !== undefined
-            ? { candidatesBotId: agentId ?? null }
-            : {})}
-          {...(agentId !== undefined ? { candidatesAiContext } : {})}
-          {...(channelId ? { channelId } : {})}
-          {...(draftKey ? { draftKey } : {})}
-          {...(onAttachWithoutChannel ? { onAttachWithoutChannel } : {})}
-          {...(commands ? { commands } : {})}
-          className="w-full mt-auto"
-          compact
-          disabled={disabled}
-          droppedAttachments={droppedAttachments}
-          onQueue={queueWhileBusy ? queueDraft : undefined}
-          onStop={onStop ? stopRun : undefined}
-          onSubmit={submitDraft}
-          /*
-           * `inFlight` rather than the `pending` this was given. A drained turn is started from the
-           * effect above rather than from the composer, so the composer's own send tracking knows
-           * nothing about it — told only `pending`, it would believe the conversation was idle for
-           * as long as the drained run took to start, and the next thing typed would open a third
-           * turn instead of joining the queue.
-           */
-          pending={inFlight}
-          /*
-           * THE HALF OF THE PER-MESSAGE CAP THE COMPOSER CANNOT SEE.
-           *
-           * The composer counts what is on its own strip, and parking a message empties it. The
-           * server counts every row this person has staged in that composer's `uploadGroup` that
-           * has not been sent, and parking a message changes nothing about those: `attachedAt` is
-           * written when the message really goes. So without this the two disagree by exactly the
-           * size of the queue, and a ninth pick behind eight parked files is accepted here and
-           * refused on arrival — a 409 the person was given no chance to avoid, phrased as a count
-           * against a strip they can see is empty.
-           *
-           * READ OFF THE QUEUE ON EVERY RENDER RATHER THAN ACCUMULATED, which is what makes it fall
-           * as well as rise. A running total would be right until somebody took a parked message
-           * back, and then it would hold slots that nothing occupies — the same refusal, now issued
-           * by their own client with no round trip to blame it on.
-           *
-           * `queued` and not `queuedRef`: this is a render, so the state is the value React is
-           * drawing from, and the ref exists for the callbacks that cannot wait a render. They
-           * agree here anyway — `apply` writes both on the same line.
-           */
-          queuedAttachmentCount={queuedAttachmentCount}
-          /*
-           * The caller's answer, not `inFlight`. `running` is true from the instant `start` is
-           * entered, which is before `onSubmit` has done anything at all, so a Stop drawn from
-           * `inFlight` appears while there is still nothing to stop — the press is swallowed and the
-           * message goes anyway.
-           */
-          stoppable={stoppable ?? pending}
-          stopping={stopping}
-          stopFailed={stopFailed}
-          onRetryStop={onRetryStop ? retryStopRun : undefined}
-        />
-      </ComposerDock>
+        </div>
+        {/* 输入框悬浮在对话底边上：不占排版位，消息能滚到卡片上方（DESIGN.md §24 / §92，styles.css `.chat-composer-box`、`composer/dock.tsx`）。 */}
+        <ComposerDock dockRef={composerBoxRef}>
+          {notice}
+          {parallelTasks && parallelTasks.length > 0 ? (
+            <ParallelTaskStrip
+              onJumpToMessage={jumpToMessage}
+              onStopTask={onStopParallelTask}
+              tasks={parallelTasks}
+            />
+          ) : null}
+          <Composer
+            modelControl={modelControl}
+            leadingControl={leadingControl}
+            contextControl={contextControl}
+            sendBlocked={sendBlocked}
+            agents={agents}
+            autoFocus={autoFocus}
+            {...(agentId ? { chatFileAgentId: agentId } : {})}
+            {...(agentId !== undefined
+              ? { candidatesBotId: agentId ?? null }
+              : {})}
+            {...(agentId !== undefined ? { candidatesAiContext } : {})}
+            {...(channelId ? { channelId } : {})}
+            {...(draftKey ? { draftKey } : {})}
+            {...(onAttachWithoutChannel ? { onAttachWithoutChannel } : {})}
+            {...(commands ? { commands } : {})}
+            className="w-full mt-auto"
+            compact
+            disabled={disabled}
+            droppedAttachments={droppedAttachments}
+            onQueue={queueWhileBusy ? queueDraft : undefined}
+            onStop={onStop ? stopRun : undefined}
+            onSubmit={submitDraft}
+            /*
+             * `inFlight` rather than the `pending` this was given. A drained turn is started from the
+             * effect above rather than from the composer, so the composer's own send tracking knows
+             * nothing about it — told only `pending`, it would believe the conversation was idle for
+             * as long as the drained run took to start, and the next thing typed would open a third
+             * turn instead of joining the queue.
+             */
+            pending={inFlight}
+            /*
+             * THE HALF OF THE PER-MESSAGE CAP THE COMPOSER CANNOT SEE.
+             *
+             * The composer counts what is on its own strip, and parking a message empties it. The
+             * server counts every row this person has staged in that composer's `uploadGroup` that
+             * has not been sent, and parking a message changes nothing about those: `attachedAt` is
+             * written when the message really goes. So without this the two disagree by exactly the
+             * size of the queue, and a ninth pick behind eight parked files is accepted here and
+             * refused on arrival — a 409 the person was given no chance to avoid, phrased as a count
+             * against a strip they can see is empty.
+             *
+             * READ OFF THE QUEUE ON EVERY RENDER RATHER THAN ACCUMULATED, which is what makes it fall
+             * as well as rise. A running total would be right until somebody took a parked message
+             * back, and then it would hold slots that nothing occupies — the same refusal, now issued
+             * by their own client with no round trip to blame it on.
+             *
+             * `queued` and not `queuedRef`: this is a render, so the state is the value React is
+             * drawing from, and the ref exists for the callbacks that cannot wait a render. They
+             * agree here anyway — `apply` writes both on the same line.
+             */
+            queuedAttachmentCount={queuedAttachmentCount}
+            /*
+             * The caller's answer, not `inFlight`. `running` is true from the instant `start` is
+             * entered, which is before `onSubmit` has done anything at all, so a Stop drawn from
+             * `inFlight` appears while there is still nothing to stop — the press is swallowed and the
+             * message goes anyway.
+             */
+            stoppable={stoppable ?? pending}
+            stopping={stopping}
+            stopFailed={stopFailed}
+            onRetryStop={onRetryStop ? retryStopRun : undefined}
+          />
+        </ComposerDock>
       </div>
     </InteractionRuntimeProvider>
   );

@@ -8,8 +8,15 @@ import { useLayoutEffect, useRef } from "react";
  * 所以宽屏矮窗口时屏幕变小、整块居中，而不是把底栏挤出卡片外。
  * 工具条和底栏的高度不随屏幕大小变，所以这个量法一次就稳定，不会来回抖。
  */
-export function availableScreenHeight(maxCardHeight: number, contentHeight: number, screenHeight: number): number {
-  return Math.max(120, Math.floor(maxCardHeight - (contentHeight - screenHeight)));
+export function availableScreenHeight(
+  maxCardHeight: number,
+  contentHeight: number,
+  screenHeight: number,
+): number {
+  return Math.max(
+    120,
+    Math.floor(maxCardHeight - (contentHeight - screenHeight)),
+  );
 }
 
 export function useTakeoverFit(open: boolean) {
@@ -21,7 +28,9 @@ export function useTakeoverFit(open: boolean) {
     let frame = 0;
     const measure = () => {
       frame = 0;
-      const screen = card.querySelector<HTMLElement>("[data-ctk-screen], .computer-screen");
+      const screen = card.querySelector<HTMLElement>(
+        "[data-ctk-screen], .computer-screen",
+      );
       if (!screen) return;
       const style = getComputedStyle(card);
       const max = Number.parseFloat(style.maxHeight);
@@ -34,19 +43,29 @@ export function useTakeoverFit(open: boolean) {
         (Number.parseFloat(style.paddingBottom) || 0) +
         (Number.parseFloat(style.borderTopWidth) || 0) +
         (Number.parseFloat(style.borderBottomWidth) || 0);
-      const content = kids.reduce((sum, kid) => sum + kid.offsetHeight, 0) + gap * Math.max(0, kids.length - 1) + box;
+      const content =
+        kids.reduce((sum, kid) => sum + kid.offsetHeight, 0) +
+        gap * Math.max(0, kids.length - 1) +
+        box;
       const avail = availableScreenHeight(limit, content, screen.offsetHeight);
       const next = `${avail}px`;
-      if (card.style.getPropertyValue("--ctk-avail") !== next) card.style.setProperty("--ctk-avail", next);
+      if (card.style.getPropertyValue("--ctk-avail") !== next)
+        card.style.setProperty("--ctk-avail", next);
     };
     const schedule = () => {
       if (!frame) frame = requestAnimationFrame(measure);
     };
     measure();
-    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(schedule);
+    const observer =
+      typeof ResizeObserver === "undefined"
+        ? null
+        : new ResizeObserver(schedule);
     observer?.observe(card);
     // 屏幕节点会在「连接中 → 直播」时换掉；子树变化时重新挂上观察。
-    const mutations = typeof MutationObserver === "undefined" ? null : new MutationObserver(schedule);
+    const mutations =
+      typeof MutationObserver === "undefined"
+        ? null
+        : new MutationObserver(schedule);
     mutations?.observe(card, { childList: true, subtree: true });
     window.addEventListener("resize", schedule);
     return () => {

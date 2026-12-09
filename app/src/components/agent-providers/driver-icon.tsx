@@ -68,10 +68,7 @@ function renderGlyph(
   if (driver === "dsh") {
     return (
       <IconBolt
-        className={cn(
-          iconClass,
-          !framed && "text-blue-600 dark:text-blue-400",
-        )}
+        className={cn(iconClass, !framed && "text-blue-600 dark:text-blue-400")}
       />
     );
   }
@@ -98,10 +95,7 @@ function renderGlyph(
   if (driver === "antigravity") {
     return (
       <IconBrandGoogle
-        className={cn(
-          iconClass,
-          !framed && "text-blue-600 dark:text-blue-400",
-        )}
+        className={cn(iconClass, !framed && "text-blue-600 dark:text-blue-400")}
       />
     );
   }

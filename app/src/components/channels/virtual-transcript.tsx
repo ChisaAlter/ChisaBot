@@ -270,7 +270,14 @@ export function useVirtuaDataLayer<Row extends { id: string }>(
         return scrollToMessage(id, options);
       },
     }),
-    [items, prependHistory, scrollToEnd, scrollToMessage, handleRef, viewportRef],
+    [
+      items,
+      prependHistory,
+      scrollToEnd,
+      scrollToMessage,
+      handleRef,
+      viewportRef,
+    ],
   );
 }
 
@@ -301,7 +308,9 @@ export function TranscriptFindBar<Row extends { id: string }>({
   );
   // 搜索词变了从最新（最下面）那条开始，和浏览器从视口附近开始的手感接近。
   const [prevHits, setPrevHits] = useState(hits);
-  const [current, setCurrent] = useState(hits.length > 0 ? hits.length - 1 : -1);
+  const [current, setCurrent] = useState(
+    hits.length > 0 ? hits.length - 1 : -1,
+  );
   if (prevHits !== hits) {
     setPrevHits(hits);
     setCurrent(hits.length > 0 ? hits.length - 1 : -1);
@@ -364,7 +373,9 @@ export function TranscriptFindBar<Row extends { id: string }>({
       aria-label="在对话中查找"
       className={cn(
         "absolute top-12 right-4 z-20 flex items-center gap-1 rounded-xl border border-[var(--line-strong)] p-1 shadow-sm transition-[opacity,transform] duration-150 ease-out motion-reduce:transition-none",
-        leaving ? "pointer-events-none -translate-y-1 opacity-0" : "ch-content-enter",
+        leaving
+          ? "pointer-events-none -translate-y-1 opacity-0"
+          : "ch-content-enter",
       )}
       data-surface="elevated"
       data-testid={leaving ? undefined : "transcript-find"}

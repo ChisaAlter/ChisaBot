@@ -530,7 +530,10 @@ export function createPromptWorkbenchStore(
     nextOriginalContent: string,
     nextOriginalDigest: string,
   ): Promise<PromptOverrideState> {
-    if (existing.role !== "parent" || existing.originalDigest === nextOriginalDigest) {
+    if (
+      existing.role !== "parent" ||
+      existing.originalDigest === nextOriginalDigest
+    ) {
       return existing;
     }
 
@@ -1067,7 +1070,10 @@ export function applyWorkbenchParentSlot(input: {
   let effectivePrompt = input.assembledPrompt;
   if (isModified) {
     if (effectivePrompt.includes(WORK_STYLE_GUIDANCE)) {
-      effectivePrompt = effectivePrompt.replace(WORK_STYLE_GUIDANCE, () => rolePrompt);
+      effectivePrompt = effectivePrompt.replace(
+        WORK_STYLE_GUIDANCE,
+        () => rolePrompt,
+      );
     } else {
       effectivePrompt = [
         ...(effectivePrompt.includes(UNTRUSTED_GUIDANCE)
@@ -1081,7 +1087,9 @@ export function applyWorkbenchParentSlot(input: {
     }
   }
   if (!effectivePrompt.includes(UNTRUSTED_GUIDANCE)) {
-    effectivePrompt = [UNTRUSTED_GUIDANCE, effectivePrompt].filter(Boolean).join("\n\n");
+    effectivePrompt = [UNTRUSTED_GUIDANCE, effectivePrompt]
+      .filter(Boolean)
+      .join("\n\n");
   }
 
   const toolDefsChars = computeToolDefinitionsChars(input.tools);

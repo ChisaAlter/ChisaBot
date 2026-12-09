@@ -46,17 +46,25 @@ async function roundedMask(s) {
   const S = s * 4;
   const r = Math.round(S * (s > 32 ? 0.225 : 0.18));
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${S}" height="${S}"><rect width="${S - 1}" height="${S - 1}" rx="${r}" fill="#fff"/></svg>`;
-  return sharp(Buffer.from(svg)).resize(s, s, { kernel: "lanczos3" }).png().toBuffer();
+  return sharp(Buffer.from(svg))
+    .resize(s, s, { kernel: "lanczos3" })
+    .png()
+    .toBuffer();
 }
 
 async function frame(s) {
   const base = sharp(await sized(srcBuf, s)).ensureAlpha();
   const mask = await roundedMask(s);
-  return base.composite([{ input: mask, blend: "dest-in" }]).png().toBuffer();
+  return base
+    .composite([{ input: mask, blend: "dest-in" }])
+    .png()
+    .toBuffer();
 }
 
 if (process.platform !== "darwin") {
-  console.error("mac-icon.mjs 需要 macOS（iconutil）；在 mac 或 CI macos-latest 上运行。");
+  console.error(
+    "mac-icon.mjs 需要 macOS（iconutil）；在 mac 或 CI macos-latest 上运行。",
+  );
   process.exit(1);
 }
 

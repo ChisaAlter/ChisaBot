@@ -114,17 +114,12 @@ export type ProjectionCommitState =
   | { readonly kind: "committed"; readonly snapshotSequence: bigint }
   | {
       readonly kind: "uncommitted";
-      readonly reason:
-        | "not_prepared"
-        | "cannot_commit"
-        | "persistence_error";
+      readonly reason: "not_prepared" | "cannot_commit" | "persistence_error";
       readonly error?: unknown;
     };
 
 export function assertNever(value: never, context: string): never {
-  throw new Error(
-    `Unreachable state in ${context}: ${JSON.stringify(value)}`,
-  );
+  throw new Error(`Unreachable state in ${context}: ${JSON.stringify(value)}`);
 }
 
 export function normalizeLocalRunStatus(
@@ -163,9 +158,7 @@ export function isActiveDshJournalStatus(
   status: string | null | undefined,
 ): status is ActiveDshJournalStatus {
   return (
-    status === "admitting" ||
-    status === "observing" ||
-    status === "projecting"
+    status === "admitting" || status === "observing" || status === "projecting"
   );
 }
 
@@ -611,8 +604,7 @@ export function checkSettlementInvariants(
   ) {
     return {
       code: "LATE_STOP_OVERRIDE_ALLOWED_ON_UNCOMMITTED",
-      detail:
-        "allowLateStopLocalOverride=true while projection is uncommitted",
+      detail: "allowLateStopLocalOverride=true while projection is uncommitted",
     };
   }
   return null;

@@ -131,7 +131,8 @@ function decodeHeader(buf: Uint8Array): FeishuHeader {
     const field = tag >> 3;
     const wire = tag & 7;
     if (field === 1 && wire === 2) header.key = decoder.decode(r.bytes());
-    else if (field === 2 && wire === 2) header.value = decoder.decode(r.bytes());
+    else if (field === 2 && wire === 2)
+      header.value = decoder.decode(r.bytes());
     else r.skip(wire);
   }
   return header;
@@ -139,22 +140,47 @@ function decodeHeader(buf: Uint8Array): FeishuHeader {
 
 export function decodeFrame(buf: Uint8Array): FeishuFrame {
   const r = new Reader(buf);
-  const frame: FeishuFrame = { SeqID: 0n, LogID: 0n, service: 0, method: 0, headers: [] };
+  const frame: FeishuFrame = {
+    SeqID: 0n,
+    LogID: 0n,
+    service: 0,
+    method: 0,
+    headers: [],
+  };
   while (!r.done) {
     const tag = Number(r.varint());
     const field = tag >> 3;
     const wire = tag & 7;
     switch (field) {
-      case 1: frame.SeqID = r.varint(); break;
-      case 2: frame.LogID = r.varint(); break;
-      case 3: frame.service = int32(r.varint()); break;
-      case 4: frame.method = int32(r.varint()); break;
-      case 5: frame.headers.push(decodeHeader(r.bytes())); break;
-      case 6: frame.payloadEncoding = decoder.decode(r.bytes()); break;
-      case 7: frame.payloadType = decoder.decode(r.bytes()); break;
-      case 8: frame.payload = r.bytes().slice(); break;
-      case 9: frame.LogIDNew = decoder.decode(r.bytes()); break;
-      default: r.skip(wire);
+      case 1:
+        frame.SeqID = r.varint();
+        break;
+      case 2:
+        frame.LogID = r.varint();
+        break;
+      case 3:
+        frame.service = int32(r.varint());
+        break;
+      case 4:
+        frame.method = int32(r.varint());
+        break;
+      case 5:
+        frame.headers.push(decodeHeader(r.bytes()));
+        break;
+      case 6:
+        frame.payloadEncoding = decoder.decode(r.bytes());
+        break;
+      case 7:
+        frame.payloadType = decoder.decode(r.bytes());
+        break;
+      case 8:
+        frame.payload = r.bytes().slice();
+        break;
+      case 9:
+        frame.LogIDNew = decoder.decode(r.bytes());
+        break;
+      default:
+        r.skip(wire);
     }
   }
   return frame;

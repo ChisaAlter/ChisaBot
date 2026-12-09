@@ -111,7 +111,11 @@ export function ComputerViewPanel({
         ariaLabel={"画面或活动"}
         className="computer-mobile-tabs"
         items={[
-          { value: "screen", label: "画面", testId: "computer-mobile-tab-screen" },
+          {
+            value: "screen",
+            label: "画面",
+            testId: "computer-mobile-tab-screen",
+          },
           {
             value: "activity",
             testId: "computer-mobile-tab-activity",

@@ -73,10 +73,7 @@ export function useExternalConnection<K extends ExternalConnectionKey>(
   connect: (
     activeKey: K,
     signal: AbortSignal,
-  ) =>
-    | undefined
-    | (() => void)
-    | Promise<undefined | (() => void)>,
+  ) => undefined | (() => void) | Promise<undefined | (() => void)>,
 ): void;
 export function useExternalConnection<K extends ExternalConnectionKey>(
   key: K | null | undefined | false,

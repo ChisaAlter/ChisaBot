@@ -254,7 +254,11 @@ export function createMagpieService(options: {
           status: 503,
           headers: { "content-type": "text/plain; charset=utf-8" },
         });
-      if (!path.startsWith("/") || path.startsWith("//") || /\\|%2e%2e|\.\.\//iu.test(path))
+      if (
+        !path.startsWith("/") ||
+        path.startsWith("//") ||
+        /\\|%2e%2e|\.\.\//iu.test(path)
+      )
         return new Response("Bad path", { status: 400 });
       const method = incoming.method.toUpperCase();
       const unsafe = !["GET", "HEAD", "OPTIONS"].includes(method);
@@ -308,7 +312,10 @@ export function createMagpieService(options: {
         try {
           const next = new URL(location, target);
           if (next.origin === admin.origin)
-            headers.set("location", `${MAGPIE_MOUNT}${next.pathname}${next.search}`);
+            headers.set(
+              "location",
+              `${MAGPIE_MOUNT}${next.pathname}${next.search}`,
+            );
         } catch {
           /* dropped */
         }

@@ -104,17 +104,13 @@ export type ChannelEventHub = {
   connectionCount(userId: string): number;
 };
 
-function sendToAll(
-  sends: Iterable<Send> | undefined,
-  payload: string,
-): void {
+function sendToAll(sends: Iterable<Send> | undefined, payload: string): void {
   if (!sends) return;
   for (const send of sends) {
     try {
       // A connection that cannot be written to is closing and detaches via its own close handler.
       send(payload);
-    } catch {
-    }
+    } catch {}
   }
 }
 

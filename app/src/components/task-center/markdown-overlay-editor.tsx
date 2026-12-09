@@ -17,14 +17,9 @@ type Token = {
   text: string;
 };
 
-const INLINE_TOKEN_RE =
-  /(`[^`\n]+`|\*\*[^*\n]+\*\*|\b[A-Z][A-Z0-9]*-\d+\b)/g;
+const INLINE_TOKEN_RE = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\b[A-Z][A-Z0-9]*-\d+\b)/g;
 
-function tokenizeInline(
-  text: string,
-  baseOffset: number,
-  out: Token[],
-): void {
+function tokenizeInline(text: string, baseOffset: number, out: Token[]): void {
   let cursor = 0;
   INLINE_TOKEN_RE.lastIndex = 0;
   for (;;) {

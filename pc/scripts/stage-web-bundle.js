@@ -175,7 +175,11 @@ function verifyAsarWebBundle(asarPath) {
   if (!webBundle || typeof webBundle !== "object") {
     throw new Error(`ASAR 内缺少 src/web-bundle 目录：${resolved}`);
   }
-  if (!webBundle["index.html"] || !webBundle[META_NAME] || !webBundle[MANIFEST_NAME]) {
+  if (
+    !webBundle["index.html"] ||
+    !webBundle[META_NAME] ||
+    !webBundle[MANIFEST_NAME]
+  ) {
     throw new Error(
       `ASAR 内 src/web-bundle 缺少 index.html、${META_NAME} 或 ${MANIFEST_NAME}：${resolved}`,
     );

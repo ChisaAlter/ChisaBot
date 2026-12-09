@@ -147,7 +147,9 @@ export function InstallHint() {
                 {"添加到主屏幕"}
               </span>
             </li>
-            <li>{"以后从主屏幕的 ChisaBot 图标打开，全屏、像应用一样使用。"}</li>
+            <li>
+              {"以后从主屏幕的 ChisaBot 图标打开，全屏、像应用一样使用。"}
+            </li>
           </ol>
         </SmoothCollapse>
       ) : null}

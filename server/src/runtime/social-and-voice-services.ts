@@ -298,7 +298,9 @@ export async function createSocialAndVoiceServices(deps: {
           title: skill.title,
           summary: skill.summary,
           instructions: skill.instructions,
-          ...(skill.requiresTools ? { requiresTools: skill.requiresTools } : {}),
+          ...(skill.requiresTools
+            ? { requiresTools: skill.requiresTools }
+            : {}),
           author: actor.id,
           reason,
         });
@@ -370,9 +372,15 @@ export async function createSocialAndVoiceServices(deps: {
         }
       },
       async listCandidateMemories(ownerUserId, botId) {
-        const notes = await memoryNotes.search(ownerUserId, "", undefined, 200, {
-          agentId: botId,
-        });
+        const notes = await memoryNotes.search(
+          ownerUserId,
+          "",
+          undefined,
+          200,
+          {
+            agentId: botId,
+          },
+        );
         return notes.map((note) => ({
           id: note.id,
           kind: note.kind,

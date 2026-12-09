@@ -464,7 +464,9 @@ export function createApp(
 
   if (pluginStore) {
     const resolveSessionUserId = options.resolveSessionUserId
-      ? (request: Request) => options.resolveSessionUserId?.(request.headers) ?? Promise.resolve(null)
+      ? (request: Request) =>
+          options.resolveSessionUserId?.(request.headers) ??
+          Promise.resolve(null)
       : auth
         ? async (request: Request) =>
             (

@@ -132,7 +132,8 @@ export function SignInCard({
   const signedIn = Boolean(outcome.signedIn);
   const displaySite = site || outcome.site || "目标网站";
   const subtitle = running
-    ? reason?.trim() || "在机器人浏览器中完成私有登录，密码与会话不进入对话记录。"
+    ? reason?.trim() ||
+      "在机器人浏览器中完成私有登录，密码与会话不进入对话记录。"
     : (outcome.result ?? outcome.reason) ||
       (signedIn ? "已完成登录，机器人可继续操作。" : "未完成登录。");
 

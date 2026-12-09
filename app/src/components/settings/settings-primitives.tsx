@@ -1,4 +1,9 @@
-import { IconChevronRight, IconExternalLink, IconEye, IconEyeOff } from "@tabler/icons-react";
+import {
+  IconChevronRight,
+  IconExternalLink,
+  IconEye,
+  IconEyeOff,
+} from "@tabler/icons-react";
 import { Link, type LinkProps } from "@tanstack/react-router";
 import type * as React from "react";
 import { useState } from "react";
@@ -195,11 +200,13 @@ export function SettingsRow(props: SettingsRowProps) {
     className,
   } = props;
 
-  const mediaNode = media ?? (Icon ? (
-    <ItemMedia variant="icon">
-      <Icon />
-    </ItemMedia>
-  ) : null);
+  const mediaNode =
+    media ??
+    (Icon ? (
+      <ItemMedia variant="icon">
+        <Icon />
+      </ItemMedia>
+    ) : null);
 
   let render: React.ComponentProps<typeof Item>["render"];
   let actionsNode: React.ReactNode = null;
@@ -411,7 +418,11 @@ export function SecretInput({
         type="button"
         variant="ghost"
       >
-        {revealed ? <IconEyeOff className="size-4" /> : <IconEye className="size-4" />}
+        {revealed ? (
+          <IconEyeOff className="size-4" />
+        ) : (
+          <IconEye className="size-4" />
+        )}
       </Button>
     </div>
   );
@@ -484,7 +495,9 @@ export function ModelIdCombobox({
       />
       {items.length > 0 ? (
         <ComboboxContent>
-          <ComboboxEmpty>{"未匹配到目录模型，将按手动输入 ID 生效"}</ComboboxEmpty>
+          <ComboboxEmpty>
+            {"未匹配到目录模型，将按手动输入 ID 生效"}
+          </ComboboxEmpty>
           <ComboboxList>
             {(item: string) => {
               const label = labels.get(item);

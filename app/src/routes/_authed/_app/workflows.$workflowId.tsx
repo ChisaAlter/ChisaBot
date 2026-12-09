@@ -1,5 +1,11 @@
 import { requireExtra } from "@/lib/deployment/extras";
-import { IconCopy, IconDownload, IconLock, IconPlayerPlayFilled, IconPlus } from "@tabler/icons-react";
+import {
+  IconCopy,
+  IconDownload,
+  IconLock,
+  IconPlayerPlayFilled,
+  IconPlus,
+} from "@tabler/icons-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
@@ -36,7 +42,10 @@ function clientProblems(def: WorkflowDefinition): string[] {
   const parsed = workflowDefinitionSchema.safeParse(def);
   if (!parsed.success)
     return parsed.error.issues.slice(0, 12).map((issue) => {
-      const where = issue.path.map((p) => (typeof p === "number" ? `[${p + 1}]` : `.${String(p)}`)).join("").replace(/^\./, "");
+      const where = issue.path
+        .map((p) => (typeof p === "number" ? `[${p + 1}]` : `.${String(p)}`))
+        .join("")
+        .replace(/^\./, "");
       return where ? `${where}：${issue.message}` : issue.message;
     });
   return workflowProblems(parsed.data);
@@ -45,21 +54,33 @@ function clientProblems(def: WorkflowDefinition): string[] {
 function WorkflowEditPage() {
   const { workflowId } = Route.useParams();
   const isNew = workflowId === "new";
-  const detail = useQuery({ ...workflowDetailQueryOptions(workflowId), enabled: !isNew });
-  const [draft, setDraft] = useState<WorkflowDefinition | null>(isNew ? emptyWorkflow() : null);
+  const detail = useQuery({
+    ...workflowDetailQueryOptions(workflowId),
+    enabled: !isNew,
+  });
+  const [draft, setDraft] = useState<WorkflowDefinition | null>(
+    isNew ? emptyWorkflow() : null,
+  );
   const [serverProblems, setServerProblems] = useState<string[]>([]);
   const [view, setView] = useState<"form" | "file">("form");
   const queryClient = useQueryClient();
   const navigate = useNavigate();
 
   const saved = detail.data?.workflow;
-  const [loadedFor, setLoadedFor] = useState<string | null>(isNew ? "new" : null);
+  const [loadedFor, setLoadedFor] = useState<string | null>(
+    isNew ? "new" : null,
+  );
   // 载入（以及换了一个工作流，比如复制后跳过来）时把草稿换成它。
   if (isNew && loadedFor !== "new") {
     setDraft(emptyWorkflow());
     setLoadedFor("new");
     setServerProblems([]);
-  } else if (!isNew && saved && saved.id === workflowId && loadedFor !== workflowId) {
+  } else if (
+    !isNew &&
+    saved &&
+    saved.id === workflowId &&
+    loadedFor !== workflowId
+  ) {
     setDraft(structuredClone(saved.definition));
     setLoadedFor(workflowId);
     setServerProblems([]);
@@ -69,9 +90,14 @@ function WorkflowEditPage() {
   const dirty = useMemo(() => {
     if (!draft) return false;
     if (isNew) return true;
-    return !!saved && JSON.stringify(saved.definition) !== JSON.stringify(draft);
+    return (
+      !!saved && JSON.stringify(saved.definition) !== JSON.stringify(draft)
+    );
   }, [draft, saved, isNew]);
-  const problems = useMemo(() => (draft && !readOnly ? clientProblems(draft) : []), [draft, readOnly]);
+  const problems = useMemo(
+    () => (draft && !readOnly ? clientProblems(draft) : []),
+    [draft, readOnly],
+  );
 
   const save = useAsyncAction(async () => {
     if (!draft) return;
@@ -82,10 +108,24 @@ function WorkflowEditPage() {
       if (isNew) {
         const { workflow } = await workflowsApi.create(parsed);
         await queryClient.invalidateQueries({ queryKey: workflowKeys.library });
-        setTimeout(() => void navigate({ to: "/workflows/$workflowId", params: { workflowId: workflow.id }, replace: true }), 500);
+        setTimeout(
+          () =>
+            void navigate({
+              to: "/workflows/$workflowId",
+              params: { workflowId: workflow.id },
+              replace: true,
+            }),
+          500,
+        );
       } else {
-        const { workflow, warnings } = await workflowsApi.update(workflowId, parsed);
-        queryClient.setQueryData(workflowKeys.detail(workflowId), { workflow, warnings });
+        const { workflow, warnings } = await workflowsApi.update(
+          workflowId,
+          parsed,
+        );
+        queryClient.setQueryData(workflowKeys.detail(workflowId), {
+          workflow,
+          warnings,
+        });
         await queryClient.invalidateQueries({ queryKey: workflowKeys.library });
         setDraft(structuredClone(workflow.definition));
       }
@@ -99,56 +139,113 @@ function WorkflowEditPage() {
     const { workflow } = await workflowsApi.duplicate(workflowId);
     await queryClient.invalidateQueries({ queryKey: workflowKeys.library });
     toast.success(`已复制为「${workflow.definition.name}」`);
-    setTimeout(() => void navigate({ to: "/workflows/$workflowId", params: { workflowId: workflow.id } }), 400);
+    setTimeout(
+      () =>
+        void navigate({
+          to: "/workflows/$workflowId",
+          params: { workflowId: workflow.id },
+        }),
+      400,
+    );
   });
 
   if (!isNew && detail.isPending) return <PageSkeleton />;
   if (!isNew && !saved)
     return (
-      <PageShell backButton={{ label: "工作流", linkProps: { to: "/workflows" } }} title="工作流">
+      <PageShell
+        backButton={{ label: "工作流", linkProps: { to: "/workflows" } }}
+        title="工作流"
+      >
         <ErrorCard description="可能已经被删除。" title="找不到这个工作流" />
       </PageShell>
     );
   if (!draft || (!isNew && loadedFor !== workflowId)) return <PageSkeleton />;
 
   const warnings = detail.data?.warnings ?? [];
-  const shown = [...problems, ...serverProblems.filter((p) => !problems.includes(p))];
+  const shown = [
+    ...problems,
+    ...serverProblems.filter((p) => !problems.includes(p)),
+  ];
 
   return (
     <PageShell
       action={
         <div className="flex items-center gap-2">
           <div className="wf-seg" role="tablist" aria-label="视图">
-            <button aria-selected={view === "form"} className={cn("wf-seg-item", view === "form" && "is-on")} onClick={() => setView("form")} role="tab" type="button">
+            <button
+              aria-selected={view === "form"}
+              className={cn("wf-seg-item", view === "form" && "is-on")}
+              onClick={() => setView("form")}
+              role="tab"
+              type="button"
+            >
               {"表单"}
             </button>
-            <button aria-selected={view === "file"} className={cn("wf-seg-item", view === "file" && "is-on")} onClick={() => setView("file")} role="tab" type="button">
+            <button
+              aria-selected={view === "file"}
+              className={cn("wf-seg-item", view === "file" && "is-on")}
+              onClick={() => setView("file")}
+              role="tab"
+              type="button"
+            >
               {"WORKFLOW.md"}
             </button>
           </div>
           {isNew ? (
-            <Button disabled={problems.length > 0} feedback="create" onClick={() => void save.run().catch((e: Error) => toast.error(e.message))} size="sm" state={save.state}>
+            <Button
+              disabled={problems.length > 0}
+              feedback="create"
+              onClick={() =>
+                void save.run().catch((e: Error) => toast.error(e.message))
+              }
+              size="sm"
+              state={save.state}
+            >
               <IconPlus />
               {"创建"}
             </Button>
           ) : (
             <>
               {readOnly ? (
-                <Button feedback={{ pending: "复制中…", success: "已复制", error: "复制失败" }} onClick={() => void duplicate.run().catch((e: Error) => toast.error(e.message))} size="sm" state={duplicate.state} variant="outline">
+                <Button
+                  feedback={{
+                    pending: "复制中…",
+                    success: "已复制",
+                    error: "复制失败",
+                  }}
+                  onClick={() =>
+                    void duplicate
+                      .run()
+                      .catch((e: Error) => toast.error(e.message))
+                  }
+                  size="sm"
+                  state={duplicate.state}
+                  variant="outline"
+                >
                   <IconCopy />
                   {"复制为我的工作流"}
                 </Button>
               ) : null}
               <Button
                 aria-label="导出 WORKFLOW.md"
-                onClick={() => void downloadWorkflow(workflowId, draft.slug).catch(() => toast.error("导出失败"))}
+                onClick={() =>
+                  void downloadWorkflow(workflowId, draft.slug).catch(() =>
+                    toast.error("导出失败"),
+                  )
+                }
                 size="icon-sm"
                 title="导出 WORKFLOW.md"
                 variant="ghost"
               >
                 <IconDownload />
               </Button>
-              <Button disabled={dirty} nativeButton={false} render={<Link search={{ run: workflowId }} to="/workflows" />} size="sm" title={dirty ? "先保存再运行" : undefined}>
+              <Button
+                disabled={dirty}
+                nativeButton={false}
+                render={<Link search={{ run: workflowId }} to="/workflows" />}
+                size="sm"
+                title={dirty ? "先保存再运行" : undefined}
+              >
                 <IconPlayerPlayFilled />
                 {"运行"}
               </Button>
@@ -157,7 +254,13 @@ function WorkflowEditPage() {
         </div>
       }
       backButton={{ label: "工作流", linkProps: { to: "/workflows" } }}
-      description={readOnly ? undefined : isNew ? "先选好角色和步骤，再按需要加参数、技能和约束。" : draft.description || undefined}
+      description={
+        readOnly
+          ? undefined
+          : isNew
+            ? "先选好角色和步骤，再按需要加参数、技能和约束。"
+            : draft.description || undefined
+      }
       title={isNew ? "新建工作流" : `${draft.icon} ${draft.name || "未命名"}`}
     >
       {readOnly ? (
@@ -191,10 +294,23 @@ function WorkflowEditPage() {
 
       {!isNew && !readOnly ? (
         <SaveBar show={dirty}>
-          <Button onClick={() => saved && setDraft(structuredClone(saved.definition))} size="sm" type="button" variant="ghost">
+          <Button
+            onClick={() => saved && setDraft(structuredClone(saved.definition))}
+            size="sm"
+            type="button"
+            variant="ghost"
+          >
             {"放弃"}
           </Button>
-          <Button disabled={problems.length > 0} feedback="save" onClick={() => void save.run().catch((e: Error) => toast.error(e.message))} size="sm" state={save.state}>
+          <Button
+            disabled={problems.length > 0}
+            feedback="save"
+            onClick={() =>
+              void save.run().catch((e: Error) => toast.error(e.message))
+            }
+            size="sm"
+            state={save.state}
+          >
             {"保存"}
           </Button>
         </SaveBar>
@@ -228,7 +344,9 @@ function SourceView({ def }: { def: WorkflowDefinition }) {
       ) : result?.ok ? (
         <pre className="wf-pre">{result.markdown}</pre>
       ) : (
-        <p className="p-4 text-sm text-destructive">{result?.error ?? "无法生成"}</p>
+        <p className="p-4 text-sm text-destructive">
+          {result?.error ?? "无法生成"}
+        </p>
       )}
     </Card>
   );

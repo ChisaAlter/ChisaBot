@@ -289,7 +289,11 @@ const GithubActionCard = memo(function GithubActionCard({
           <>
             <Button
               disabled={!pending || reject.state === "pending"}
-              feedback={{ pending: "发送中…", success: "已发出", error: "失败" }}
+              feedback={{
+                pending: "发送中…",
+                success: "已发出",
+                error: "失败",
+              }}
               onClick={() => void approve.run()}
               size="sm"
               state={

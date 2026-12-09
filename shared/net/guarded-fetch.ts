@@ -486,8 +486,14 @@ export async function guardedFetch(
           hopOptions,
           deadline,
         );
-    if (options.redirectMode === "error" && result.status >= 300 && result.status < 400) {
-      throw new Error(`Redirect refused by redirectMode=error (HTTP ${result.status})`);
+    if (
+      options.redirectMode === "error" &&
+      result.status >= 300 &&
+      result.status < 400
+    ) {
+      throw new Error(
+        `Redirect refused by redirectMode=error (HTTP ${result.status})`,
+      );
     }
     if (result.location) {
       if (options.manualRedirect || options.redirectMode === "manual") {
@@ -551,7 +557,11 @@ function toStandardResponse(
   const bodyView = noBody
     ? null
     : res.body.buffer instanceof ArrayBuffer
-      ? new Uint8Array(res.body.buffer, res.body.byteOffset, res.body.byteLength)
+      ? new Uint8Array(
+          res.body.buffer,
+          res.body.byteOffset,
+          res.body.byteLength,
+        )
       : new Uint8Array(res.body);
   const response = new Response(bodyView, {
     status,
@@ -788,7 +798,9 @@ export async function guardedFetchStream(
               ? (opts as (...args: unknown[]) => void)
               : cb;
           if (typeof opts === "object" && opts?.all) {
-            callback(null, [{ address: pinned.address, family: pinned.family }]);
+            callback(null, [
+              { address: pinned.address, family: pinned.family },
+            ]);
           } else {
             callback(null, pinned.address, pinned.family);
           }

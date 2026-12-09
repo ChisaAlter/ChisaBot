@@ -9,13 +9,29 @@
   -webkit-font-smoothing: antialiased;
 }
 
-* { box-sizing: border-box; }
-body { margin: 0; }
-button, input { font: inherit; }
-button, a, input { -webkit-tap-highlight-color: transparent; }
-button { cursor: pointer; }
-a { color: inherit; }
-button:focus-visible, a:focus-visible {
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+}
+button,
+input {
+  font: inherit;
+}
+button,
+a,
+input {
+  -webkit-tap-highlight-color: transparent;
+}
+button {
+  cursor: pointer;
+}
+a {
+  color: inherit;
+}
+button:focus-visible,
+a:focus-visible {
   outline: 3px solid #5b8068;
   outline-offset: 4px;
 }
@@ -45,21 +61,45 @@ button:focus-visible, a:focus-visible {
   text-decoration: none;
   font-size: 13px;
   font-weight: 650;
-  letter-spacing: .15em;
+  letter-spacing: 0.15em;
 }
-.brand-mark svg { width: 36px; height: 36px; }
-.brand-logo { width: 36px; height: 36px; border-radius: 50%; object-fit: cover; }
-.brand-content { z-index: 1; margin-top: clamp(90px, 13vh, 150px); }
-.eyebrow, .section-label { margin: 0; color: #596653; font-size: 13px; letter-spacing: .07em; }
+.brand-mark svg {
+  width: 36px;
+  height: 36px;
+}
+.brand-logo {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  object-fit: cover;
+}
+.brand-content {
+  z-index: 1;
+  margin-top: clamp(90px, 13vh, 150px);
+}
+.eyebrow,
+.section-label {
+  margin: 0;
+  color: #596653;
+  font-size: 13px;
+  letter-spacing: 0.07em;
+}
 .brand h1 {
   margin: 18px 0 21px;
   font-size: clamp(64px, 6.8vw, 104px);
   line-height: 1.04;
   font-weight: 650;
-  letter-spacing: -.065em;
+  letter-spacing: -0.065em;
 }
-.brand-dot { color: #427052; }
-.brand-description { margin: 0; color: #5c6757; font-size: 16px; line-height: 1.8; }
+.brand-dot {
+  color: #427052;
+}
+.brand-description {
+  margin: 0;
+  color: #5c6757;
+  font-size: 16px;
+  line-height: 1.8;
+}
 .orbit {
   position: absolute;
   width: min(100%, 600px);
@@ -69,10 +109,29 @@ button:focus-visible, a:focus-visible {
   stroke: currentColor;
   stroke-width: 1;
 }
-.orbit-center { fill: #edf1e7; stroke: #a1b59a; }
-.orbit-glyph { stroke: #6e8966; stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
-.orbit-node { fill: #9bb58e; stroke: #edf1e7; stroke-width: 3; }
-.brand-footer { z-index: 1; margin: auto 0 0; padding-top: 220px; color: #607057; font-size: 12px; letter-spacing: .14em; }
+.orbit-center {
+  fill: #edf1e7;
+  stroke: #a1b59a;
+}
+.orbit-glyph {
+  stroke: #6e8966;
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.orbit-node {
+  fill: #9bb58e;
+  stroke: #edf1e7;
+  stroke-width: 3;
+}
+.brand-footer {
+  z-index: 1;
+  margin: auto 0 0;
+  padding-top: 220px;
+  color: #607057;
+  font-size: 12px;
+  letter-spacing: 0.14em;
+}
 .login-section {
   position: relative;
   display: flex;
@@ -80,12 +139,36 @@ button:focus-visible, a:focus-visible {
   justify-content: center;
   padding: 80px 48px 110px;
 }
-.login-content { width: 100%; max-width: 360px; animation: enter .55s ease-out both; }
-.section-label { color: #53755b; }
-.login-content h2 { margin: 14px 0 12px; font-size: 30px; line-height: 1.4; letter-spacing: -.035em; font-weight: 600; }
-.login-description { margin: 0 0 38px; color: #687461; font-size: 14px; line-height: 1.8; }
-.field { margin-bottom: 23px; }
-.field > label { display: block; margin-bottom: 10px; font-size: 13px; font-weight: 550; }
+.login-content {
+  width: 100%;
+  max-width: 360px;
+  animation: enter 0.55s ease-out both;
+}
+.section-label {
+  color: #53755b;
+}
+.login-content h2 {
+  margin: 14px 0 12px;
+  font-size: 30px;
+  line-height: 1.4;
+  letter-spacing: -0.035em;
+  font-weight: 600;
+}
+.login-description {
+  margin: 0 0 38px;
+  color: #687461;
+  font-size: 14px;
+  line-height: 1.8;
+}
+.field {
+  margin-bottom: 23px;
+}
+.field > label {
+  display: block;
+  margin-bottom: 10px;
+  font-size: 13px;
+  font-weight: 550;
+}
 .field input {
   display: block;
   width: 100%;
@@ -96,13 +179,28 @@ button:focus-visible, a:focus-visible {
   color: #202820;
   padding: 0 15px;
   outline: none;
-  transition: border-color .16s, box-shadow .16s, background .16s;
+  transition:
+    border-color 0.16s,
+    box-shadow 0.16s,
+    background 0.16s;
 }
-.field input:hover { border-color: #a9b6a2; }
-.field input:focus { border-color: #587960; box-shadow: 0 0 0 3px #5879601c; background: #fff; }
-.field input[aria-invalid="true"] { border-color: #ad5141; }
-.password-control { position: relative; }
-.password-control input { padding-right: 72px; }
+.field input:hover {
+  border-color: #a9b6a2;
+}
+.field input:focus {
+  border-color: #587960;
+  box-shadow: 0 0 0 3px #5879601c;
+  background: #fff;
+}
+.field input[aria-invalid="true"] {
+  border-color: #ad5141;
+}
+.password-control {
+  position: relative;
+}
+.password-control input {
+  padding-right: 72px;
+}
 .password-toggle {
   position: absolute;
   right: 8px;
@@ -116,13 +214,44 @@ button:focus-visible, a:focus-visible {
   color: #64755c;
   font-size: 12px;
 }
-.password-toggle:hover { background: #edf1e7; color: #30482f; }
-.login-options { display: flex; align-items: center; margin-top: -1px; }
-.remember { display: inline-flex; align-items: center; gap: 9px; min-height: 28px; font-size: 13px; color: #616d5b; cursor: pointer; }
-.remember input { margin: 0; width: 16px; height: 16px; accent-color: #365e41; cursor: pointer; }
-.remember input:focus-visible { outline: 3px solid #5b8068; outline-offset: 3px; }
-.login-error { margin: 14px 0 0; color: #a14335; font-size: 13px; line-height: 1.7; }
-.login-error:empty { display: none; }
+.password-toggle:hover {
+  background: #edf1e7;
+  color: #30482f;
+}
+.login-options {
+  display: flex;
+  align-items: center;
+  margin-top: -1px;
+}
+.remember {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 28px;
+  font-size: 13px;
+  color: #616d5b;
+  cursor: pointer;
+}
+.remember input {
+  margin: 0;
+  width: 16px;
+  height: 16px;
+  accent-color: #365e41;
+  cursor: pointer;
+}
+.remember input:focus-visible {
+  outline: 3px solid #5b8068;
+  outline-offset: 3px;
+}
+.login-error {
+  margin: 14px 0 0;
+  color: #a14335;
+  font-size: 13px;
+  line-height: 1.7;
+}
+.login-error:empty {
+  display: none;
+}
 .login-submit {
   display: flex;
   align-items: center;
@@ -137,22 +266,72 @@ button:focus-visible, a:focus-visible {
   color: #fff;
   font-size: 14px;
   font-weight: 550;
-  transition: background .16s, transform .16s;
+  transition:
+    background 0.16s,
+    transform 0.16s;
 }
-.login-submit:hover { background: #284b32; }
-.login-submit:active { transform: translateY(1px); }
-.login-submit:disabled { cursor: wait; background: #57755c; border-color: #57755c; }
-.submit-arrow { width: 19px; height: 19px; transition: transform .16s; }
-.login-submit:hover .submit-arrow { transform: translateX(3px); }
-.submit-spinner { display: none; width: 16px; height: 16px; border: 2px solid #ffffff55; border-top-color: #fff; border-radius: 50%; animation: spin .7s linear infinite; }
-.login-submit[aria-busy="true"] .submit-arrow { display: none; }
-.login-submit[aria-busy="true"] .submit-spinner { display: block; }
-.login-note { margin: 24px 0 0; font-size: 12px; color: #687461; line-height: 1.8; }
-.login-footer { position: absolute; bottom: 39px; margin: 0; font-size: 11px; letter-spacing: .06em; color: #697562; }
-.noscript-message { color: #a14335; font-size: 13px; line-height: 1.7; }
+.login-submit:hover {
+  background: #284b32;
+}
+.login-submit:active {
+  transform: translateY(1px);
+}
+.login-submit:disabled {
+  cursor: wait;
+  background: #57755c;
+  border-color: #57755c;
+}
+.submit-arrow {
+  width: 19px;
+  height: 19px;
+  transition: transform 0.16s;
+}
+.login-submit:hover .submit-arrow {
+  transform: translateX(3px);
+}
+.submit-spinner {
+  display: none;
+  width: 16px;
+  height: 16px;
+  border: 2px solid #ffffff55;
+  border-top-color: #fff;
+  border-radius: 50%;
+  animation: spin 0.7s linear infinite;
+}
+.login-submit[aria-busy="true"] .submit-arrow {
+  display: none;
+}
+.login-submit[aria-busy="true"] .submit-spinner {
+  display: block;
+}
+.login-note {
+  margin: 24px 0 0;
+  font-size: 12px;
+  color: #687461;
+  line-height: 1.8;
+}
+.login-footer {
+  position: absolute;
+  bottom: 39px;
+  margin: 0;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  color: #697562;
+}
+.noscript-message {
+  color: #a14335;
+  font-size: 13px;
+  line-height: 1.7;
+}
 
 /* These rules are loaded inside the workspace's isolated shadow root. */
-:host { position: fixed; right: 18px; bottom: 18px; z-index: 100; display: block; }
+:host {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 100;
+  display: block;
+}
 .workspace-signout {
   display: inline-flex;
   align-items: center;
@@ -169,155 +348,490 @@ button:focus-visible, a:focus-visible {
   line-height: 1.5;
   cursor: pointer;
 }
-.workspace-signout:hover { background: #edf1e7; border-color: #a9b6a2; color: #30482f; }
-.workspace-signout:disabled { cursor: wait; opacity: .7; }
+.workspace-signout:hover {
+  background: #edf1e7;
+  border-color: #a9b6a2;
+  color: #30482f;
+}
+.workspace-signout:disabled {
+  cursor: wait;
+  opacity: 0.7;
+}
 
-@keyframes enter { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
-@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
 
-@media (min-width: 1800px) { .login-page { border-left: 1px solid #dfe4da; border-right: 1px solid #dfe4da; } }
+@media (min-width: 1800px) {
+  .login-page {
+    border-left: 1px solid #dfe4da;
+    border-right: 1px solid #dfe4da;
+  }
+}
 @media (max-width: 900px) {
-  .login-page { grid-template-columns: minmax(0, .9fr) minmax(0, 1fr); }
-  .brand { padding: 36px 34px; }
-  .brand h1 { font-size: 63px; }
-  .brand-description { font-size: 14px; }
-  .login-section { padding-right: 32px; padding-left: 32px; }
-  .orbit { bottom: 45px; width: 125%; right: -60px; }
+  .login-page {
+    grid-template-columns: minmax(0, 0.9fr) minmax(0, 1fr);
+  }
+  .brand {
+    padding: 36px 34px;
+  }
+  .brand h1 {
+    font-size: 63px;
+  }
+  .brand-description {
+    font-size: 14px;
+  }
+  .login-section {
+    padding-right: 32px;
+    padding-left: 32px;
+  }
+  .orbit {
+    bottom: 45px;
+    width: 125%;
+    right: -60px;
+  }
 }
 @media (max-width: 680px) {
-  .login-page { display: block; }
-  .brand { min-height: 0; padding: 28px 26px 30px; border-right: 0; border-bottom: 1px solid #dfe4da; }
-  .brand-mark { font-size: 11px; gap: 10px; }
-  .brand-mark svg, .brand-logo { width: 30px; height: 30px; }
-  .brand-content { margin-top: 32px; }
-  .brand h1 { margin: 12px 0; font-size: 56px; }
-  .eyebrow { font-size: 11px; }
-  .brand-description { font-size: 13px; }
-  .brand-footer { display: none; }
-  .orbit { width: 310px; right: -170px; bottom: -78px; opacity: .7; }
-  .login-section { min-height: 0; padding: 38px 26px 85px; align-items: flex-start; }
-  .login-content { max-width: 420px; }
-  .login-content h2 { font-size: 25px; margin-top: 9px; }
-  .login-description { margin-bottom: 27px; }
-  .field { margin-bottom: 20px; }
-  .login-footer { bottom: 26px; }
-  :host { right: 12px; bottom: 12px; }
+  .login-page {
+    display: block;
+  }
+  .brand {
+    min-height: 0;
+    padding: 28px 26px 30px;
+    border-right: 0;
+    border-bottom: 1px solid #dfe4da;
+  }
+  .brand-mark {
+    font-size: 11px;
+    gap: 10px;
+  }
+  .brand-mark svg,
+  .brand-logo {
+    width: 30px;
+    height: 30px;
+  }
+  .brand-content {
+    margin-top: 32px;
+  }
+  .brand h1 {
+    margin: 12px 0;
+    font-size: 56px;
+  }
+  .eyebrow {
+    font-size: 11px;
+  }
+  .brand-description {
+    font-size: 13px;
+  }
+  .brand-footer {
+    display: none;
+  }
+  .orbit {
+    width: 310px;
+    right: -170px;
+    bottom: -78px;
+    opacity: 0.7;
+  }
+  .login-section {
+    min-height: 0;
+    padding: 38px 26px 85px;
+    align-items: flex-start;
+  }
+  .login-content {
+    max-width: 420px;
+  }
+  .login-content h2 {
+    font-size: 25px;
+    margin-top: 9px;
+  }
+  .login-description {
+    margin-bottom: 27px;
+  }
+  .field {
+    margin-bottom: 20px;
+  }
+  .login-footer {
+    bottom: 26px;
+  }
+  :host {
+    right: 12px;
+    bottom: 12px;
+  }
 }
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 /* ===================================================================
  * ChisaBot 登录页（login.html 的 <body class="chisabot">）：DESIGN.md 的蓝天 + 磨砂玻璃，亮色 / 暗色。
  * 只作用于 body.chisabot，Magpie 登录页（magpie-login.html，同一个样式表）保持原样；结构和 login.js 不变。
  * =================================================================== */
-html.chisabot-login { background: #e4ecf3; }
+html.chisabot-login {
+  background: #e4ecf3;
+}
 body.chisabot {
-  --ink-1: #16181d; --ink-2: #3b3f48; --ink-3: #5f6673; --ink-4: #9aa1ad;
-  --glass-1: rgba(255, 255, 255, .5); --glass-2: rgba(255, 255, 255, .62); --glass-3: rgba(255, 255, 255, .82);
-  --stroke: rgba(255, 255, 255, .62); --line: rgba(22, 24, 29, .09); --line-strong: rgba(22, 24, 29, .14);
-  --primary: #16181d; --primary-hover: #2a2e36; --on-primary: #fff;
-  --accent: #3b82f6; --focus: rgba(22, 36, 62, .18); --focus-line: rgba(22, 36, 62, .42); --danger: #d64545; --danger-soft: rgba(214, 69, 69, .12);
-  --shadow: 0 20px 50px rgba(30, 50, 80, .18), 0 1px 2px rgba(40, 70, 110, .08);
-  --sky: linear-gradient(180deg, #6f9bc7 0%, #9dbddc 38%, #c9dbeb 72%, #e4ecf3 100%);
-  --glow: radial-gradient(640px 520px at 18% 12%, rgba(255, 255, 240, .5), transparent 62%);
-  min-height: 100svh; color: var(--ink-1); background: var(--glow), var(--sky);
+  --ink-1: #16181d;
+  --ink-2: #3b3f48;
+  --ink-3: #5f6673;
+  --ink-4: #9aa1ad;
+  --glass-1: rgba(255, 255, 255, 0.5);
+  --glass-2: rgba(255, 255, 255, 0.62);
+  --glass-3: rgba(255, 255, 255, 0.82);
+  --stroke: rgba(255, 255, 255, 0.62);
+  --line: rgba(22, 24, 29, 0.09);
+  --line-strong: rgba(22, 24, 29, 0.14);
+  --primary: #16181d;
+  --primary-hover: #2a2e36;
+  --on-primary: #fff;
+  --accent: #3b82f6;
+  --focus: rgba(22, 36, 62, 0.18);
+  --focus-line: rgba(22, 36, 62, 0.42);
+  --danger: #d64545;
+  --danger-soft: rgba(214, 69, 69, 0.12);
+  --shadow:
+    0 20px 50px rgba(30, 50, 80, 0.18), 0 1px 2px rgba(40, 70, 110, 0.08);
+  --sky: linear-gradient(
+    180deg,
+    #6f9bc7 0%,
+    #9dbddc 38%,
+    #c9dbeb 72%,
+    #e4ecf3 100%
+  );
+  --glow: radial-gradient(
+    640px 520px at 18% 12%,
+    rgba(255, 255, 240, 0.5),
+    transparent 62%
+  );
+  min-height: 100svh;
+  color: var(--ink-1);
+  background: var(--glow), var(--sky);
   font-family: Inter, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
 }
 @media (prefers-color-scheme: dark) {
-  html.chisabot-login { background: #1a2a4a; }
+  html.chisabot-login {
+    background: #1a2a4a;
+  }
   body.chisabot {
-    --ink-1: #e8ecf3; --ink-2: #c7cedb; --ink-3: #97a1b2; --ink-4: #6f7a8c;
-    --glass-1: rgba(16, 25, 44, .55); --glass-2: rgba(255, 255, 255, .06); --glass-3: rgba(255, 255, 255, .1);
-    --stroke: rgba(255, 255, 255, .09); --line: rgba(255, 255, 255, .08); --line-strong: rgba(255, 255, 255, .14);
-    --primary: #e8ecf3; --primary-hover: #ffffff; --on-primary: #10161f;
-    --accent: #60a5fa; --focus: rgba(235, 241, 255, .22); --focus-line: rgba(235, 241, 255, .5); --danger: #f07070; --danger-soft: rgba(240, 112, 112, .14);
-    --shadow: 0 20px 50px rgba(0, 0, 0, .45), 0 1px 2px rgba(0, 0, 0, .25);
-    --sky: linear-gradient(180deg, #070d1c 0%, #0c1730 38%, #13213f 72%, #1a2a4a 100%);
-    --glow: radial-gradient(560px 480px at 80% 10%, rgba(170, 190, 240, .16), transparent 62%);
+    --ink-1: #e8ecf3;
+    --ink-2: #c7cedb;
+    --ink-3: #97a1b2;
+    --ink-4: #6f7a8c;
+    --glass-1: rgba(16, 25, 44, 0.55);
+    --glass-2: rgba(255, 255, 255, 0.06);
+    --glass-3: rgba(255, 255, 255, 0.1);
+    --stroke: rgba(255, 255, 255, 0.09);
+    --line: rgba(255, 255, 255, 0.08);
+    --line-strong: rgba(255, 255, 255, 0.14);
+    --primary: #e8ecf3;
+    --primary-hover: #ffffff;
+    --on-primary: #10161f;
+    --accent: #60a5fa;
+    --focus: rgba(235, 241, 255, 0.22);
+    --focus-line: rgba(235, 241, 255, 0.5);
+    --danger: #f07070;
+    --danger-soft: rgba(240, 112, 112, 0.14);
+    --shadow: 0 20px 50px rgba(0, 0, 0, 0.45), 0 1px 2px rgba(0, 0, 0, 0.25);
+    --sky: linear-gradient(
+      180deg,
+      #070d1c 0%,
+      #0c1730 38%,
+      #13213f 72%,
+      #1a2a4a 100%
+    );
+    --glow: radial-gradient(
+      560px 480px at 80% 10%,
+      rgba(170, 190, 240, 0.16),
+      transparent 62%
+    );
   }
 }
-body.chisabot :focus-visible { outline: none; box-shadow: 0 0 0 3px var(--focus); }
-body.chisabot .login-page { max-width: 1440px; border: 0 !important; }
+body.chisabot :focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--focus);
+}
+body.chisabot .login-page {
+  max-width: 1440px;
+  border: 0 !important;
+}
 
 /* 左：品牌，直接放在天空上 */
-body.chisabot .brand { background: transparent; border: 0; color: var(--ink-1); }
-body.chisabot .brand-mark { gap: 12px; color: var(--ink-1); }
+body.chisabot .brand {
+  background: transparent;
+  border: 0;
+  color: var(--ink-1);
+}
+body.chisabot .brand-mark {
+  gap: 12px;
+  color: var(--ink-1);
+}
 body.chisabot .brand-mark svg {
-  width: 40px; height: 40px; padding: 7px; border-radius: 13px; color: #fff;
-  background: linear-gradient(145deg, #5b9bf0, #2f6fd6 60%, #2457b8); box-shadow: 0 6px 18px rgba(36, 87, 184, .35);
+  width: 40px;
+  height: 40px;
+  padding: 7px;
+  border-radius: 13px;
+  color: #fff;
+  background: linear-gradient(145deg, #5b9bf0, #2f6fd6 60%, #2457b8);
+  box-shadow: 0 6px 18px rgba(36, 87, 184, 0.35);
 }
 /* 品牌头像（assets/brand/）与它的两种颜色：发带红点缀、海蓝只留在头像里（DESIGN.md §28） */
-body.chisabot { --brand-ribbon: #d4202c; }
-body.chisabot .brand-logo {
-  width: 40px; height: 40px;
-  box-shadow: 0 0 0 2px rgba(255, 255, 255, .9), 0 0 0 4px color-mix(in srgb, var(--brand-ribbon) 35%, transparent), 0 6px 18px rgba(36, 87, 184, .28);
+body.chisabot {
+  --brand-ribbon: #d4202c;
 }
-body.chisabot .orbit-node-accent { fill: var(--brand-ribbon); stroke: rgba(255, 255, 255, .9); }
-body.chisabot .eyebrow { color: var(--ink-2); }
-body.chisabot .brand h1 { color: var(--ink-1); letter-spacing: -.05em; text-shadow: 0 1px 24px rgba(255, 255, 255, .25); }
-body.chisabot .brand-dot { color: var(--brand-ribbon); }
-body.chisabot .brand-description, body.chisabot .brand-footer { color: var(--ink-2); }
-body.chisabot .orbit { color: rgba(255, 255, 255, .55); }
-body.chisabot .orbit-center { fill: rgba(255, 255, 255, .35); stroke: rgba(255, 255, 255, .8); }
-body.chisabot .orbit-glyph { stroke: #2f6fd6; }
-body.chisabot .orbit-node { fill: #ffffff; stroke: rgba(47, 111, 214, .45); stroke-width: 3; }
+body.chisabot .brand-logo {
+  width: 40px;
+  height: 40px;
+  box-shadow:
+    0 0 0 2px rgba(255, 255, 255, 0.9),
+    0 0 0 4px color-mix(in srgb, var(--brand-ribbon) 35%, transparent),
+    0 6px 18px rgba(36, 87, 184, 0.28);
+}
+body.chisabot .orbit-node-accent {
+  fill: var(--brand-ribbon);
+  stroke: rgba(255, 255, 255, 0.9);
+}
+body.chisabot .eyebrow {
+  color: var(--ink-2);
+}
+body.chisabot .brand h1 {
+  color: var(--ink-1);
+  letter-spacing: -0.05em;
+  text-shadow: 0 1px 24px rgba(255, 255, 255, 0.25);
+}
+body.chisabot .brand-dot {
+  color: var(--brand-ribbon);
+}
+body.chisabot .brand-description,
+body.chisabot .brand-footer {
+  color: var(--ink-2);
+}
+body.chisabot .orbit {
+  color: rgba(255, 255, 255, 0.55);
+}
+body.chisabot .orbit-center {
+  fill: rgba(255, 255, 255, 0.35);
+  stroke: rgba(255, 255, 255, 0.8);
+}
+body.chisabot .orbit-glyph {
+  stroke: #2f6fd6;
+}
+body.chisabot .orbit-node {
+  fill: #ffffff;
+  stroke: rgba(47, 111, 214, 0.45);
+  stroke-width: 3;
+}
 @media (prefers-color-scheme: dark) {
-  body.chisabot .brand h1 { text-shadow: none; }
-  body.chisabot { --brand-ribbon: #ff4d5a; }
-  body.chisabot .orbit-glyph { color: #60a5fa; stroke: #60a5fa; }
-  body.chisabot .brand-logo { box-shadow: 0 0 0 2px rgba(255, 255, 255, .2), 0 0 0 4px color-mix(in srgb, var(--brand-ribbon) 40%, transparent), 0 6px 18px rgba(0, 0, 0, .4); }
-  body.chisabot .orbit-node-accent { stroke: rgba(7, 13, 28, .8); }
-  body.chisabot .orbit { color: rgba(140, 170, 230, .28); }
-  body.chisabot .orbit-center { fill: rgba(255, 255, 255, .05); stroke: rgba(140, 170, 230, .5); }
-  body.chisabot .orbit-node { fill: #93b4e8; stroke: rgba(7, 13, 28, .8); }
+  body.chisabot .brand h1 {
+    text-shadow: none;
+  }
+  body.chisabot {
+    --brand-ribbon: #ff4d5a;
+  }
+  body.chisabot .orbit-glyph {
+    color: #60a5fa;
+    stroke: #60a5fa;
+  }
+  body.chisabot .brand-logo {
+    box-shadow:
+      0 0 0 2px rgba(255, 255, 255, 0.2),
+      0 0 0 4px color-mix(in srgb, var(--brand-ribbon) 40%, transparent),
+      0 6px 18px rgba(0, 0, 0, 0.4);
+  }
+  body.chisabot .orbit-node-accent {
+    stroke: rgba(7, 13, 28, 0.8);
+  }
+  body.chisabot .orbit {
+    color: rgba(140, 170, 230, 0.28);
+  }
+  body.chisabot .orbit-center {
+    fill: rgba(255, 255, 255, 0.05);
+    stroke: rgba(140, 170, 230, 0.5);
+  }
+  body.chisabot .orbit-node {
+    fill: #93b4e8;
+    stroke: rgba(7, 13, 28, 0.8);
+  }
 }
 
 /* 右：L1 玻璃卡片 */
-body.chisabot .login-section { padding: 48px 40px 96px; }
+body.chisabot .login-section {
+  padding: 48px 40px 96px;
+}
 body.chisabot .login-content {
-  max-width: 420px; padding: 36px 36px 30px; border-radius: 28px;
-  background: var(--glass-1); border: 1px solid var(--stroke); box-shadow: var(--shadow), inset 0 1px 0 rgba(255, 255, 255, .45);
-  -webkit-backdrop-filter: saturate(150%) blur(24px); backdrop-filter: saturate(150%) blur(24px);
-  animation: enter .28s ease-out both;
+  max-width: 420px;
+  padding: 36px 36px 30px;
+  border-radius: 28px;
+  background: var(--glass-1);
+  border: 1px solid var(--stroke);
+  box-shadow:
+    var(--shadow),
+    inset 0 1px 0 rgba(255, 255, 255, 0.45);
+  -webkit-backdrop-filter: saturate(150%) blur(24px);
+  backdrop-filter: saturate(150%) blur(24px);
+  animation: enter 0.28s ease-out both;
 }
-@media (prefers-color-scheme: dark) { body.chisabot .login-content { box-shadow: var(--shadow), inset 0 1px 0 rgba(255, 255, 255, .06); } }
-body.chisabot .section-label { color: var(--accent); letter-spacing: .04em; }
-body.chisabot .login-content h2 { margin: 10px 0 8px; font-size: 26px; color: var(--ink-1); }
-body.chisabot .login-description { margin-bottom: 28px; color: var(--ink-3); }
-body.chisabot .field { margin-bottom: 18px; }
-body.chisabot .field > label { margin-bottom: 8px; color: var(--ink-2); font-weight: 500; }
+@media (prefers-color-scheme: dark) {
+  body.chisabot .login-content {
+    box-shadow:
+      var(--shadow),
+      inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  }
+}
+body.chisabot .section-label {
+  color: var(--accent);
+  letter-spacing: 0.04em;
+}
+body.chisabot .login-content h2 {
+  margin: 10px 0 8px;
+  font-size: 26px;
+  color: var(--ink-1);
+}
+body.chisabot .login-description {
+  margin-bottom: 28px;
+  color: var(--ink-3);
+}
+body.chisabot .field {
+  margin-bottom: 18px;
+}
+body.chisabot .field > label {
+  margin-bottom: 8px;
+  color: var(--ink-2);
+  font-weight: 500;
+}
 body.chisabot .field input {
-  height: 46px; border-radius: 12px; border: 1px solid var(--line-strong); background: var(--glass-2); color: var(--ink-1);
-  transition: border-color .18s ease-out, box-shadow .18s ease-out, background .18s ease-out;
+  height: 46px;
+  border-radius: 12px;
+  border: 1px solid var(--line-strong);
+  background: var(--glass-2);
+  color: var(--ink-1);
+  transition:
+    border-color 0.18s ease-out,
+    box-shadow 0.18s ease-out,
+    background 0.18s ease-out;
 }
-body.chisabot .field input:hover { border-color: var(--focus-line); }
-body.chisabot .field input:focus { outline: none; border-color: var(--focus-line); box-shadow: none; background: var(--glass-3); }
-body.chisabot .field input[aria-invalid="true"] { border-color: var(--danger); box-shadow: 0 0 0 3px var(--danger-soft); }
-body.chisabot .password-toggle { top: 5px; height: 36px; border-radius: 999px; color: var(--ink-3); font-size: 13px; transition: background .15s, color .15s; }
-body.chisabot .password-toggle:hover { background: var(--glass-3); color: var(--ink-1); }
-body.chisabot .remember { color: var(--ink-2); font-size: 14px; }
-body.chisabot .remember input { width: 18px; height: 18px; accent-color: var(--accent); }
-body.chisabot .login-error { color: var(--danger); padding: 9px 12px; border-radius: 10px; background: var(--danger-soft); animation: enter .2s ease-out both; }
+body.chisabot .field input:hover {
+  border-color: var(--focus-line);
+}
+body.chisabot .field input:focus {
+  outline: none;
+  border-color: var(--focus-line);
+  box-shadow: none;
+  background: var(--glass-3);
+}
+body.chisabot .field input[aria-invalid="true"] {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 3px var(--danger-soft);
+}
+body.chisabot .password-toggle {
+  top: 5px;
+  height: 36px;
+  border-radius: 999px;
+  color: var(--ink-3);
+  font-size: 13px;
+  transition:
+    background 0.15s,
+    color 0.15s;
+}
+body.chisabot .password-toggle:hover {
+  background: var(--glass-3);
+  color: var(--ink-1);
+}
+body.chisabot .remember {
+  color: var(--ink-2);
+  font-size: 14px;
+}
+body.chisabot .remember input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--accent);
+}
+body.chisabot .login-error {
+  color: var(--danger);
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: var(--danger-soft);
+  animation: enter 0.2s ease-out both;
+}
 body.chisabot .login-submit {
-  height: 48px; margin-top: 22px; border: 0; border-radius: 999px; background: var(--primary); color: var(--on-primary);
-  box-shadow: 0 6px 18px rgba(22, 24, 29, .18); transition: background .18s ease-out, transform .15s ease-out, opacity .18s;
+  height: 48px;
+  margin-top: 22px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--primary);
+  color: var(--on-primary);
+  box-shadow: 0 6px 18px rgba(22, 24, 29, 0.18);
+  transition:
+    background 0.18s ease-out,
+    transform 0.15s ease-out,
+    opacity 0.18s;
 }
-body.chisabot .login-submit:hover { background: var(--primary-hover); }
-body.chisabot .login-submit:disabled { background: var(--primary); opacity: .72; }
-body.chisabot .submit-spinner { border-color: color-mix(in srgb, var(--on-primary) 35%, transparent); border-top-color: var(--on-primary); }
-body.chisabot .login-note { color: var(--ink-3); }
-body.chisabot .login-footer { color: var(--ink-3); }
-body.chisabot .noscript-message { color: var(--danger); }
+body.chisabot .login-submit:hover {
+  background: var(--primary-hover);
+}
+body.chisabot .login-submit:disabled {
+  background: var(--primary);
+  opacity: 0.72;
+}
+body.chisabot .submit-spinner {
+  border-color: color-mix(in srgb, var(--on-primary) 35%, transparent);
+  border-top-color: var(--on-primary);
+}
+body.chisabot .login-note {
+  color: var(--ink-3);
+}
+body.chisabot .login-footer {
+  color: var(--ink-3);
+}
+body.chisabot .noscript-message {
+  color: var(--danger);
+}
 @media (max-width: 680px) {
-  body.chisabot .brand { border: 0; padding-bottom: 8px; }
-  body.chisabot .orbit { opacity: .5; }
-  body.chisabot .login-section { padding: 16px 16px 72px; }
-  body.chisabot .login-content { padding: 28px 22px 24px; border-radius: 24px; }
-  body.chisabot .remember { min-height: 44px; font-size: 16px; }
-  body.chisabot .remember input { width: 20px; height: 20px; font-size: 16px; }
-  body.chisabot .field input { font-size: 16px; }
+  body.chisabot .brand {
+    border: 0;
+    padding-bottom: 8px;
+  }
+  body.chisabot .orbit {
+    opacity: 0.5;
+  }
+  body.chisabot .login-section {
+    padding: 16px 16px 72px;
+  }
+  body.chisabot .login-content {
+    padding: 28px 22px 24px;
+    border-radius: 24px;
+  }
+  body.chisabot .remember {
+    min-height: 44px;
+    font-size: 16px;
+  }
+  body.chisabot .remember input {
+    width: 20px;
+    height: 20px;
+    font-size: 16px;
+  }
+  body.chisabot .field input {
+    font-size: 16px;
+  }
 }
 
 /* 邀请 / 重置密码表单（CB-040）：hidden 必须真的隐藏（.field 等有自己的 display）。 */
-.login-page [hidden] { display: none !important; }
+.login-page [hidden] {
+  display: none !important;
+}

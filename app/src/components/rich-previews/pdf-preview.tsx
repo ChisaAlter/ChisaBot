@@ -273,9 +273,7 @@ export function PdfPreviewFrame({
   }
   if (state.kind === "failed") {
     return (
-      <p className="rp-docx-note">
-        {"无法预览该文件，请点击右上角下载查看。"}
-      </p>
+      <p className="rp-docx-note">{"无法预览该文件，请点击右上角下载查看。"}</p>
     );
   }
 
@@ -345,7 +343,9 @@ export function PdfPreviewFrame({
             className="rp-pdf-more-pages"
             data-testid="rp-pdf-more-pages"
             onClick={() =>
-              setVisibleLimit((n) => Math.min(state.numPages, n + PAGE_BATCH_SIZE))
+              setVisibleLimit((n) =>
+                Math.min(state.numPages, n + PAGE_BATCH_SIZE),
+              )
             }
             type="button"
           >

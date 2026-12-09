@@ -1,7 +1,8 @@
 /** 测量滚动视口的左右滚动条占槽宽度（兼容 `scrollbar-gutter: stable both-edges` 与常规单侧滚动条）。 */
-export function measureViewportScrollbarGutters(
-  viewport: HTMLElement | null,
-): { left: number; right: number } {
+export function measureViewportScrollbarGutters(viewport: HTMLElement | null): {
+  left: number;
+  right: number;
+} {
   if (!viewport) return { left: 0, right: 0 };
   const vpStyle = getComputedStyle(viewport);
   const borderW =

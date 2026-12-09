@@ -185,10 +185,7 @@ export function ComposerCandidates({
   });
 
   return (
-    <div
-      className={hasVisibleCandidates ? "pb-2" : undefined}
-      ref={stripRef}
-    >
+    <div className={hasVisibleCandidates ? "pb-2" : undefined} ref={stripRef}>
       <CandidateStrip candidates={candidates} onAccept={acceptWithFeedback} />
     </div>
   );

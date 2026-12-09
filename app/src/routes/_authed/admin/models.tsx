@@ -449,287 +449,287 @@ function ChatModelSection({ config }: { config: ModelSettingsCurrent }) {
     >
       <div className="space-y-4">
         <PageRows>
-        <SettingsRow
-          badge={
-            <StatusPill
-              tone={current.source === "saved" ? "accent" : "neutral"}
-            >
-              {current.source === "saved" ? "网页配置" : "部署配置"}
-            </StatusPill>
-          }
-          description={`${current.provider === "openai" ? "OpenAI 兼容" : "Anthropic"} · ${current.baseUrl || "未填写接口地址"}`}
-          icon={IconBrain}
-          kind="action"
-          onClick={() => {
-            syncDraftToCurrent();
-            setChatDialogOpen(true);
-          }}
-          testId="chat-model-row"
-          title={current.model || "未设置默认模型"}
-          value="编辑"
-        />
-
-        <SettingsRow
-          badge={
-            <StatusPill
-              dot={current.useApiKey && current.hasApiKey}
-              tone={
-                !current.useApiKey
-                  ? "neutral"
-                  : current.hasApiKey
-                    ? "ok"
-                    : "warn"
-              }
-            >
-              {!current.useApiKey ? (
-                "无需密钥"
-              ) : current.hasApiKey ? (
-                <>
-                  <IconCheck className="size-3" />
-                  {"API Key 已配置"}
-                </>
-              ) : (
-                "API Key 未配置"
-              )}
-            </StatusPill>
-          }
-          description={
-            pooledCount > 0
-              ? `已配 ${pooledCount} 个备选 Key，其中 ${healthyPoolCount} 个当前健康（限流或异常时自动轮换）`
-              : "配置多个备选 API Key 实现粘性故障转移，触发限流或异常时自动切换。"
-          }
-          icon={IconKey}
-          kind="action"
-          onClick={() => {
-            syncDraftToCurrent();
-            setPoolDialogOpen(true);
-          }}
-          testId="pooled-keys-row"
-          title="主鉴权与备选 API Key 池"
-          value={pooledCount > 0 ? `${pooledCount} 个备选` : "管理密钥池"}
-        />
-      </PageRows>
-
-      {savedNotice ? (
-        <p className="mt-3 text-muted-foreground text-sm" role="status">
-          {savedNotice}
-        </p>
-      ) : null}
-
-      <SettingsDialog
-        className="sm:max-w-xl"
-        description="测试当前填写的配置不会自动保存；测试会向模型发送一条简短验证请求。"
-        dirty={chatDirty}
-        error={
-          feedback && !feedback.ok ? feedback.message : null
-        }
-        footer={
-          <>
-            <Button
-              className="mr-auto"
-              disabled={busy || saveAction.state === "pending"}
-              feedback="test"
-              onClick={() => void testAction.run()}
-              state={testAction.state}
-              type="button"
-              variant="outline"
-            >
-              {"测试连接"}
-            </Button>
-            <Button
-              disabled={busy}
-              onClick={() => setChatDialogOpen(false)}
-              type="button"
-              variant="ghost"
-            >
-              {"取消"}
-            </Button>
-            <Button
-              data-testid="chat-model-save"
-              disabled={busy || testAction.state === "pending"}
-              feedback="save"
-              state={saveAction.state}
-              type="submit"
-            >
-              {"保存设置"}
-            </Button>
-          </>
-        }
-        onOpenChange={(open) => {
-          setChatDialogOpen(open);
-          if (!open) syncDraftToCurrent();
-        }}
-        onSubmit={(event) => {
-          event.preventDefault();
-          void saveAction.run().then((ok) => {
-            if (ok) setChatDialogOpen(false);
-          });
-        }}
-        open={chatDialogOpen}
-        testId="chat-model-dialog"
-        title="聊天模型配置"
-      >
-        <div className="space-y-4">
-          <FieldGroup>
-            <Field>
-              <FieldLabel htmlFor="model-provider">{"接口协议"}</FieldLabel>
-              <Select
-                disabled={busy}
-                onValueChange={(value) =>
-                  change("provider", value as ModelSettingsDraft["provider"])
-                }
-                value={draft.provider}
+          <SettingsRow
+            badge={
+              <StatusPill
+                tone={current.source === "saved" ? "accent" : "neutral"}
               >
-                <SelectTrigger className="w-full" id="model-provider">
-                  <SelectValue>
-                    {draft.provider === "openai" ? "OpenAI 兼容" : "Anthropic"}
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="openai">{"OpenAI 兼容"}</SelectItem>
-                  <SelectItem value="anthropic">{"Anthropic"}</SelectItem>
-                </SelectContent>
-              </Select>
-              <FieldDescription>
-                {"MiniMax、DeepSeek、Ollama 等兼容接口选择 OpenAI 兼容。"}
-              </FieldDescription>
-            </Field>
+                {current.source === "saved" ? "网页配置" : "部署配置"}
+              </StatusPill>
+            }
+            description={`${current.provider === "openai" ? "OpenAI 兼容" : "Anthropic"} · ${current.baseUrl || "未填写接口地址"}`}
+            icon={IconBrain}
+            kind="action"
+            onClick={() => {
+              syncDraftToCurrent();
+              setChatDialogOpen(true);
+            }}
+            testId="chat-model-row"
+            title={current.model || "未设置默认模型"}
+            value="编辑"
+          />
 
-            <Field data-invalid={Boolean(errors.model)}>
-              <FieldLabel htmlFor="model-name">{"模型名称"}</FieldLabel>
-              <Input
-                aria-describedby="model-name-help"
-                aria-invalid={Boolean(errors.model)}
-                autoComplete="off"
-                disabled={busy}
-                id="model-name"
-                onChange={(event) => change("model", event.target.value)}
-                placeholder="例如 MiniMax-M3.1-Flash-Preview"
-                spellCheck={false}
-                value={draft.model}
-              />
-              <FieldDescription id="model-name-help">
-                {"填写接口支持的完整模型 ID。"}
-              </FieldDescription>
-              <FieldError>{errors.model}</FieldError>
-            </Field>
-
-            <Field data-invalid={Boolean(errors.baseUrl)}>
-              <FieldLabel htmlFor="model-base-url">
-                {"接口地址（Base URL）"}
-              </FieldLabel>
-              <Input
-                aria-describedby="model-base-url-help"
-                aria-invalid={Boolean(errors.baseUrl)}
-                autoComplete="off"
-                disabled={busy}
-                id="model-base-url"
-                inputMode="url"
-                onChange={(event) => change("baseUrl", event.target.value)}
-                placeholder={
-                  draft.provider === "openai"
-                    ? "https://api.minimax.cn/v1"
-                    : "https://api.anthropic.com/v1"
+          <SettingsRow
+            badge={
+              <StatusPill
+                dot={current.useApiKey && current.hasApiKey}
+                tone={
+                  !current.useApiKey
+                    ? "neutral"
+                    : current.hasApiKey
+                      ? "ok"
+                      : "warn"
                 }
-                spellCheck={false}
-                value={draft.baseUrl}
-              />
-              <FieldDescription id="model-base-url-help">
-                {
-                  "通常以 /v1 结尾，不包含 /chat/completions 或 /messages；仅填写域名时会自动补上 /v1。"
-                }
-              </FieldDescription>
-              <FieldError>{errors.baseUrl}</FieldError>
-            </Field>
+              >
+                {!current.useApiKey ? (
+                  "无需密钥"
+                ) : current.hasApiKey ? (
+                  <>
+                    <IconCheck className="size-3" />
+                    {"API Key 已配置"}
+                  </>
+                ) : (
+                  "API Key 未配置"
+                )}
+              </StatusPill>
+            }
+            description={
+              pooledCount > 0
+                ? `已配 ${pooledCount} 个备选 Key，其中 ${healthyPoolCount} 个当前健康（限流或异常时自动轮换）`
+                : "配置多个备选 API Key 实现粘性故障转移，触发限流或异常时自动切换。"
+            }
+            icon={IconKey}
+            kind="action"
+            onClick={() => {
+              syncDraftToCurrent();
+              setPoolDialogOpen(true);
+            }}
+            testId="pooled-keys-row"
+            title="主鉴权与备选 API Key 池"
+            value={pooledCount > 0 ? `${pooledCount} 个备选` : "管理密钥池"}
+          />
+        </PageRows>
 
-            <div className="flex items-center justify-between gap-3 rounded-lg bg-muted/40 px-3 py-2.5">
-              <div className="min-w-0">
-                <div className="font-medium text-sm">{"此接口需要 API Key"}</div>
-                <div className="text-muted-foreground text-xs">
-                  {"无需鉴权的自建模型接口可以关闭此项。"}
-                </div>
-              </div>
-              <Switch
-                aria-label="此接口需要 API Key"
-                checked={draft.useApiKey}
+        {savedNotice ? (
+          <p className="mt-3 text-muted-foreground text-sm" role="status">
+            {savedNotice}
+          </p>
+        ) : null}
+
+        <SettingsDialog
+          className="sm:max-w-xl"
+          description="测试当前填写的配置不会自动保存；测试会向模型发送一条简短验证请求。"
+          dirty={chatDirty}
+          error={feedback && !feedback.ok ? feedback.message : null}
+          footer={
+            <>
+              <Button
+                className="mr-auto"
+                disabled={busy || saveAction.state === "pending"}
+                feedback="test"
+                onClick={() => void testAction.run()}
+                state={testAction.state}
+                type="button"
+                variant="outline"
+              >
+                {"测试连接"}
+              </Button>
+              <Button
                 disabled={busy}
-                id="model-use-api-key"
-                onCheckedChange={(checked) => change("useApiKey", checked)}
-              />
-            </div>
-
-            {draft.useApiKey ? (
-              <Field data-invalid={Boolean(errors.apiKey)}>
-                <FieldLabel htmlFor="model-api-key">{"API Key"}</FieldLabel>
-                <SecretInput
-                  aria-describedby="model-api-key-help"
-                  aria-invalid={Boolean(errors.apiKey)}
-                  className="font-mono"
+                onClick={() => setChatDialogOpen(false)}
+                type="button"
+                variant="ghost"
+              >
+                {"取消"}
+              </Button>
+              <Button
+                data-testid="chat-model-save"
+                disabled={busy || testAction.state === "pending"}
+                feedback="save"
+                state={saveAction.state}
+                type="submit"
+              >
+                {"保存设置"}
+              </Button>
+            </>
+          }
+          onOpenChange={(open) => {
+            setChatDialogOpen(open);
+            if (!open) syncDraftToCurrent();
+          }}
+          onSubmit={(event) => {
+            event.preventDefault();
+            void saveAction.run().then((ok) => {
+              if (ok) setChatDialogOpen(false);
+            });
+          }}
+          open={chatDialogOpen}
+          testId="chat-model-dialog"
+          title="聊天模型配置"
+        >
+          <div className="space-y-4">
+            <FieldGroup>
+              <Field>
+                <FieldLabel htmlFor="model-provider">{"接口协议"}</FieldLabel>
+                <Select
                   disabled={busy}
-                  id="model-api-key"
-                  onChange={(event) => change("apiKey", event.target.value)}
-                  placeholder={
-                    current.hasApiKey
-                      ? "留空保留当前密钥"
-                      : "填写此接口的 API Key"
+                  onValueChange={(value) =>
+                    change("provider", value as ModelSettingsDraft["provider"])
                   }
-                  value={draft.apiKey}
+                  value={draft.provider}
+                >
+                  <SelectTrigger className="w-full" id="model-provider">
+                    <SelectValue>
+                      {draft.provider === "openai"
+                        ? "OpenAI 兼容"
+                        : "Anthropic"}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="openai">{"OpenAI 兼容"}</SelectItem>
+                    <SelectItem value="anthropic">{"Anthropic"}</SelectItem>
+                  </SelectContent>
+                </Select>
+                <FieldDescription>
+                  {"MiniMax、DeepSeek、Ollama 等兼容接口选择 OpenAI 兼容。"}
+                </FieldDescription>
+              </Field>
+
+              <Field data-invalid={Boolean(errors.model)}>
+                <FieldLabel htmlFor="model-name">{"模型名称"}</FieldLabel>
+                <Input
+                  aria-describedby="model-name-help"
+                  aria-invalid={Boolean(errors.model)}
+                  autoComplete="off"
+                  disabled={busy}
+                  id="model-name"
+                  onChange={(event) => change("model", event.target.value)}
+                  placeholder="例如 MiniMax-M3.1-Flash-Preview"
+                  spellCheck={false}
+                  value={draft.model}
                 />
-                <FieldDescription id="model-api-key-help">
+                <FieldDescription id="model-name-help">
+                  {"填写接口支持的完整模型 ID。"}
+                </FieldDescription>
+                <FieldError>{errors.model}</FieldError>
+              </Field>
+
+              <Field data-invalid={Boolean(errors.baseUrl)}>
+                <FieldLabel htmlFor="model-base-url">
+                  {"接口地址（Base URL）"}
+                </FieldLabel>
+                <Input
+                  aria-describedby="model-base-url-help"
+                  aria-invalid={Boolean(errors.baseUrl)}
+                  autoComplete="off"
+                  disabled={busy}
+                  id="model-base-url"
+                  inputMode="url"
+                  onChange={(event) => change("baseUrl", event.target.value)}
+                  placeholder={
+                    draft.provider === "openai"
+                      ? "https://api.minimax.cn/v1"
+                      : "https://api.anthropic.com/v1"
+                  }
+                  spellCheck={false}
+                  value={draft.baseUrl}
+                />
+                <FieldDescription id="model-base-url-help">
                   {
-                    "密钥加密保存，保存后不再显示。更换协议或接口地址时请填写新密钥。"
+                    "通常以 /v1 结尾，不包含 /chat/completions 或 /messages；仅填写域名时会自动补上 /v1。"
                   }
                 </FieldDescription>
-                <FieldError>{errors.apiKey}</FieldError>
+                <FieldError>{errors.baseUrl}</FieldError>
               </Field>
+
+              <div className="flex items-center justify-between gap-3 rounded-lg bg-muted/40 px-3 py-2.5">
+                <div className="min-w-0">
+                  <div className="font-medium text-sm">
+                    {"此接口需要 API Key"}
+                  </div>
+                  <div className="text-muted-foreground text-xs">
+                    {"无需鉴权的自建模型接口可以关闭此项。"}
+                  </div>
+                </div>
+                <Switch
+                  aria-label="此接口需要 API Key"
+                  checked={draft.useApiKey}
+                  disabled={busy}
+                  id="model-use-api-key"
+                  onCheckedChange={(checked) => change("useApiKey", checked)}
+                />
+              </div>
+
+              {draft.useApiKey ? (
+                <Field data-invalid={Boolean(errors.apiKey)}>
+                  <FieldLabel htmlFor="model-api-key">{"API Key"}</FieldLabel>
+                  <SecretInput
+                    aria-describedby="model-api-key-help"
+                    aria-invalid={Boolean(errors.apiKey)}
+                    className="font-mono"
+                    disabled={busy}
+                    id="model-api-key"
+                    onChange={(event) => change("apiKey", event.target.value)}
+                    placeholder={
+                      current.hasApiKey
+                        ? "留空保留当前密钥"
+                        : "填写此接口的 API Key"
+                    }
+                    value={draft.apiKey}
+                  />
+                  <FieldDescription id="model-api-key-help">
+                    {
+                      "密钥加密保存，保存后不再显示。更换协议或接口地址时请填写新密钥。"
+                    }
+                  </FieldDescription>
+                  <FieldError>{errors.apiKey}</FieldError>
+                </Field>
+              ) : null}
+            </FieldGroup>
+
+            {feedback?.ok ? (
+              <p className="img-probe is-ok" role="status">
+                {feedback.message}
+              </p>
             ) : null}
-          </FieldGroup>
+          </div>
+        </SettingsDialog>
 
-          {feedback?.ok ? (
-            <p className="img-probe is-ok" role="status">
-              {feedback.message}
-            </p>
-          ) : null}
-        </div>
-      </SettingsDialog>
-
-      <PooledApiKeysDialog
-        dirty={poolDirty}
-        disabled={busy}
-        entries={draft.pooledKeys ?? []}
-        error={
-          feedback && !feedback.ok ? feedback.message : null
-        }
-        errors={errors.pooledKeys}
-        onAdd={addPooledKey}
-        onChangeLabel={(key, label) =>
-          updatePooledKey(key, (entry) => ({ ...entry, label }))
-        }
-        onChangeSecret={(key, value) =>
-          updatePooledKey(key, (entry) =>
-            entry.kind === "existing"
-              ? { ...entry, newApiKey: value }
-              : { ...entry, apiKey: value },
-          )
-        }
-        onOpenChange={(open) => {
-          setPoolDialogOpen(open);
-          if (!open) syncDraftToCurrent();
-        }}
-        onRemoveNew={removeNewPooledKey}
-        onSave={async () => {
-          const ok = await saveAction.run();
-          if (ok) setPoolDialogOpen(false);
-        }}
-        onToggleRemove={(id, removed) =>
-          updatePooledKey(id, (entry) =>
-            entry.kind === "existing" ? { ...entry, removed } : entry,
-          )
-        }
-        open={poolDialogOpen}
-        projections={projections}
-        saving={save.isPending}
-      />
+        <PooledApiKeysDialog
+          dirty={poolDirty}
+          disabled={busy}
+          entries={draft.pooledKeys ?? []}
+          error={feedback && !feedback.ok ? feedback.message : null}
+          errors={errors.pooledKeys}
+          onAdd={addPooledKey}
+          onChangeLabel={(key, label) =>
+            updatePooledKey(key, (entry) => ({ ...entry, label }))
+          }
+          onChangeSecret={(key, value) =>
+            updatePooledKey(key, (entry) =>
+              entry.kind === "existing"
+                ? { ...entry, newApiKey: value }
+                : { ...entry, apiKey: value },
+            )
+          }
+          onOpenChange={(open) => {
+            setPoolDialogOpen(open);
+            if (!open) syncDraftToCurrent();
+          }}
+          onRemoveNew={removeNewPooledKey}
+          onSave={async () => {
+            const ok = await saveAction.run();
+            if (ok) setPoolDialogOpen(false);
+          }}
+          onToggleRemove={(id, removed) =>
+            updatePooledKey(id, (entry) =>
+              entry.kind === "existing" ? { ...entry, removed } : entry,
+            )
+          }
+          open={poolDialogOpen}
+          projections={projections}
+          saving={save.isPending}
+        />
       </div>
     </PageSection>
   );

@@ -43,7 +43,11 @@ function resolveAutobahnLane(
   configured?: [string, string, string],
 ): TaskHorizonLane | null {
   const trimmed = heading.trim();
-  const stem = trimmed.split(/[（(：:]/)[0]?.trim().toLowerCase() ?? "";
+  const stem =
+    trimmed
+      .split(/[（(：:]/)[0]
+      ?.trim()
+      .toLowerCase() ?? "";
   if (configured) {
     const idx = configured.findIndex(
       (item) =>
@@ -431,7 +435,10 @@ export function createAutobahnCard(
       : `## 现在${eol}${eol}## 接下来${eol}${eol}## 以后${eol}`;
   const parsed = parseAutobahnBoard(baseRaw, "BACKLOG.md", config);
   const detectedPrefix =
-    config?.prefix?.trim().toUpperCase().replace(/[^A-Z0-9]/g, "") ||
+    config?.prefix
+      ?.trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, "") ||
     parsed.cards[0]?.id.split("-")[0] ||
     "TASK";
   let maxNum = 0;

@@ -12,7 +12,11 @@ export type ScrollBlock = "nearest" | "center";
 export function scrollParentOf(el: HTMLElement): HTMLElement | null {
   for (let node = el.parentElement; node; node = node.parentElement) {
     const overflowY = getComputedStyle(node).overflowY;
-    if ((overflowY === "auto" || overflowY === "scroll") && node.scrollHeight > node.clientHeight) return node;
+    if (
+      (overflowY === "auto" || overflowY === "scroll") &&
+      node.scrollHeight > node.clientHeight
+    )
+      return node;
   }
   return null;
 }
@@ -23,14 +27,22 @@ export function targetScrollTop(
   el: Pick<HTMLElement, "getBoundingClientRect">,
   block: ScrollBlock = "nearest",
 ): number | null {
-  const delta = scrollDelta(container.getBoundingClientRect(), el.getBoundingClientRect(), block);
+  const delta = scrollDelta(
+    container.getBoundingClientRect(),
+    el.getBoundingClientRect(),
+    block,
+  );
   return delta === null ? null : Math.max(0, container.scrollTop + delta);
 }
 
 type Box = Pick<DOMRectReadOnly, "top" | "bottom" | "height">;
 
 /** `row` 要滚进 `box` 时容器要多滚多少（正数往下；不需要滚时返回 null）。 */
-export function scrollDelta(box: Box, row: Box, block: ScrollBlock = "nearest"): number | null {
+export function scrollDelta(
+  box: Box,
+  row: Box,
+  block: ScrollBlock = "nearest",
+): number | null {
   if (block === "center") {
     const delta = row.top + row.height / 2 - (box.top + box.height / 2);
     return Math.abs(delta) < 1 ? null : delta;
@@ -38,7 +50,9 @@ export function scrollDelta(box: Box, row: Box, block: ScrollBlock = "nearest"):
   if (row.top < box.top) return row.top - box.top;
   if (row.bottom > box.bottom) {
     // 比容器还高时对齐顶部（和原生 nearest 一样）。
-    return row.height > box.height ? row.top - box.top : row.bottom - box.bottom;
+    return row.height > box.height
+      ? row.top - box.top
+      : row.bottom - box.bottom;
   }
   return null;
 }
@@ -46,13 +60,22 @@ export function scrollDelta(box: Box, row: Box, block: ScrollBlock = "nearest"):
 /** 把 `el` 滚进 `container`（不给就找最近的可滚祖先）；只动这一个容器。 */
 export function scrollIntoViewWithin(
   el: HTMLElement,
-  { container, block = "nearest", behavior = "auto" }: { container?: HTMLElement | null; block?: ScrollBlock; behavior?: ScrollBehavior } = {},
+  {
+    container,
+    block = "nearest",
+    behavior = "auto",
+  }: {
+    container?: HTMLElement | null;
+    block?: ScrollBlock;
+    behavior?: ScrollBehavior;
+  } = {},
 ): void {
   const box = container ?? scrollParentOf(el);
   if (!box) return;
   const top = targetScrollTop(box, el, block);
   if (top === null) return;
-  if (behavior === "smooth" && typeof box.scrollTo === "function") box.scrollTo({ top, behavior });
+  if (behavior === "smooth" && typeof box.scrollTo === "function")
+    box.scrollTo({ top, behavior });
   else box.scrollTop = top;
 }
 
@@ -66,7 +89,10 @@ export function scrollIntoViewWithin(
  */
 export function scrollIntoViewWithinAsync(
   el: HTMLElement,
-  { container, block = "nearest" }: { container: HTMLElement; block?: ScrollBlock },
+  {
+    container,
+    block = "nearest",
+  }: { container: HTMLElement; block?: ScrollBlock },
 ): () => void {
   if (typeof IntersectionObserver === "undefined") {
     scrollIntoViewWithin(el, { container, block });
@@ -77,7 +103,11 @@ export function scrollIntoViewWithinAsync(
       observer.disconnect();
       const entry = entries[entries.length - 1];
       if (!entry?.rootBounds) return;
-      const delta = scrollDelta(entry.rootBounds, entry.boundingClientRect, block);
+      const delta = scrollDelta(
+        entry.rootBounds,
+        entry.boundingClientRect,
+        block,
+      );
       if (delta !== null) container.scrollBy({ top: delta });
     },
     { root: container },

@@ -422,7 +422,8 @@ function readMessageReplyMetadata(message: Readonly<Message>): {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return {};
   const record = raw as Record<string, unknown>;
   const replyToMessageId =
-    typeof record.replyToMessageId === "string" && record.replyToMessageId.trim()
+    typeof record.replyToMessageId === "string" &&
+    record.replyToMessageId.trim()
       ? record.replyToMessageId.trim()
       : typeof record.originMessageId === "string" &&
           record.originMessageId.trim()

@@ -77,9 +77,4 @@ function ContextMenuItem({
   );
 }
 
-export {
-  ContextMenu,
-  ContextMenuTrigger,
-  ContextMenuContent,
-  ContextMenuItem,
-};
+export { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem };

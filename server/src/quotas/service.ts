@@ -418,7 +418,10 @@ function evaluateQuotaTotals(
     return { allowed: true, bypassed: true };
   }
 
-  if (quota.dailyRequestLimit !== null && dailyRequests >= quota.dailyRequestLimit) {
+  if (
+    quota.dailyRequestLimit !== null &&
+    dailyRequests >= quota.dailyRequestLimit
+  ) {
     return {
       allowed: false,
       limitType: "daily_requests",
@@ -438,7 +441,10 @@ function evaluateQuotaTotals(
     };
   }
 
-  if (quota.monthlyTokenLimit !== null && monthlyTokens >= quota.monthlyTokenLimit) {
+  if (
+    quota.monthlyTokenLimit !== null &&
+    monthlyTokens >= quota.monthlyTokenLimit
+  ) {
     return {
       allowed: false,
       limitType: "monthly_tokens",

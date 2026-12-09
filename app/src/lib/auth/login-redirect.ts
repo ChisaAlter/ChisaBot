@@ -50,7 +50,9 @@ function storageOf(win: {
   }
 }
 
-function lastRedirectAt(win: { sessionStorage?: LoginWindowStorage }): number | null {
+function lastRedirectAt(win: {
+  sessionStorage?: LoginWindowStorage;
+}): number | null {
   try {
     const value = Number(storageOf(win)?.getItem(LOGIN_REDIRECT_KEY));
     return Number.isFinite(value) && value > 0 ? value : null;

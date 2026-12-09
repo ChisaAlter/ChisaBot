@@ -41,14 +41,17 @@ export type LiveSourceReadings = Record<string, LiveReading>;
 export const LIVE_POLL_MIN_MS = 2_000;
 
 function intervalOf(source: LiveSource): number {
-  return Number.isFinite(source.intervalSec) && source.intervalSec > 0 ? source.intervalSec : 60;
+  return Number.isFinite(source.intervalSec) && source.intervalSec > 0
+    ? source.intervalSec
+    : 60;
 }
 
 /** 轮询间隔 = 最短的源间隔（至少 2 秒）；没有源 = 不轮询（null）。 */
 export function livePollMs(sources: readonly LiveSource[]): number | null {
   if (sources.length === 0) return null;
   let shortest = Number.POSITIVE_INFINITY;
-  for (const source of sources) shortest = Math.min(shortest, intervalOf(source));
+  for (const source of sources)
+    shortest = Math.min(shortest, intervalOf(source));
   if (!Number.isFinite(shortest)) return null;
   return Math.max(LIVE_POLL_MIN_MS, Math.round(shortest * 1000));
 }
@@ -60,7 +63,12 @@ export function shouldPollLive(options: {
   panelId: string;
   sources: readonly LiveSource[];
 }): boolean {
-  return Boolean(options.visible && options.active && options.panelId && options.sources.length > 0);
+  return Boolean(
+    options.visible &&
+      options.active &&
+      options.panelId &&
+      options.sources.length > 0,
+  );
 }
 
 /**
@@ -81,14 +89,22 @@ export function mergeLiveReadings(
     if (!raw || typeof raw !== "object") continue;
     const reading = raw as LiveReading;
     const prior = previous[id];
-    const at = typeof reading.at === "string" && reading.at ? reading.at : new Date().toISOString();
-    const ms = Number.isFinite(reading.ms) ? Math.max(0, Math.round(reading.ms)) : 0;
+    const at =
+      typeof reading.at === "string" && reading.at
+        ? reading.at
+        : new Date().toISOString();
+    const ms = Number.isFinite(reading.ms)
+      ? Math.max(0, Math.round(reading.ms))
+      : 0;
     if (reading.ok === true) {
       next[id] = { ok: true, value: reading.value, at, ms };
       changed = true;
       continue;
     }
-    const error = typeof reading.error === "string" && reading.error.trim() ? reading.error.trim() : "取数失败。";
+    const error =
+      typeof reading.error === "string" && reading.error.trim()
+        ? reading.error.trim()
+        : "取数失败。";
     next[id] = { ok: false, value: prior?.value, error, at, ms };
     changed = true;
   }
@@ -129,7 +145,9 @@ export function latestLiveAt(readings: LiveSourceReadings): string | null {
 }
 
 /** 失败的那几条（「可能已过期」与「数据来源…」里的红字都用它）。 */
-export function liveFailures(readings: LiveSourceReadings): { id: string; error: string }[] {
+export function liveFailures(
+  readings: LiveSourceReadings,
+): { id: string; error: string }[] {
   return Object.entries(readings)
     .filter(([, reading]) => !reading.ok)
     .map(([id, reading]) => ({ id, error: reading.error ?? "取数失败。" }));
@@ -137,7 +155,10 @@ export function liveFailures(readings: LiveSourceReadings): { id: string; error:
 
 /** 卡片底部「名字 · 每 5 秒」里的那半句。 */
 export function everyText(intervalSec: number): string {
-  const seconds = Number.isFinite(intervalSec) && intervalSec > 0 ? Math.round(intervalSec) : 60;
+  const seconds =
+    Number.isFinite(intervalSec) && intervalSec > 0
+      ? Math.round(intervalSec)
+      : 60;
   if (seconds < 60) return `每 ${seconds} 秒`;
   if (seconds % 3600 === 0) {
     const hours = seconds / 3600;
@@ -204,7 +225,12 @@ export function useLiveValues(
   const error = readingState.panelId === panelId ? readingState.error : null;
 
   const delay = livePollMs(sources);
-  const enabled = shouldPollLive({ visible: keptVisible && pageVisible, active, panelId, sources });
+  const enabled = shouldPollLive({
+    visible: keptVisible && pageVisible,
+    active,
+    panelId,
+    sources,
+  });
 
   useExternalConnection(
     enabled && delay !== null ? `${panelId}\0${delay}` : false,
@@ -292,7 +318,10 @@ export function useLiveValues(
     })();
   }, [panelId, refreshing, scope]);
 
-  const values = useMemo(() => liveStateValues(readings, sources), [readings, sources]);
+  const values = useMemo(
+    () => liveStateValues(readings, sources),
+    [readings, sources],
+  );
 
   return {
     readings,

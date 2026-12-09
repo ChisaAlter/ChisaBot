@@ -115,9 +115,7 @@ export function workSeconds(turnKey: string, now = Date.now()): number | null {
   const start = startedAt.get(turnKey);
   if (start === undefined) return null;
   remember(finishedAt, turnKey, Math.max(start, now));
-  const seconds = Math.round(
-    ((finishedAt.get(turnKey) ?? now) - start) / 1000,
-  );
+  const seconds = Math.round(((finishedAt.get(turnKey) ?? now) - start) / 1000);
   return seconds >= 1 ? seconds : null;
 }
 

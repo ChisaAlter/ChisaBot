@@ -31,11 +31,7 @@ import {
   reorderBookmarks,
   updateBookmark,
 } from "@/lib/browser-bookmarks";
-import {
-  DURATION_MS,
-  usePresenceMount,
-  useRetainedValue,
-} from "@/lib/motion";
+import { DURATION_MS, usePresenceMount, useRetainedValue } from "@/lib/motion";
 import { TabFavicon } from "./browser-tabs";
 
 /**
@@ -61,7 +57,9 @@ export function BookmarkStar({
   const queryClient = useQueryClient();
   const { data: bookmarks } = useQuery(bookmarksQueryOptions());
   const saved = findBookmark(bookmarks, url);
-  const [state, setState] = useState<"idle" | "pending" | "done" | "failed">("idle");
+  const [state, setState] = useState<"idle" | "pending" | "done" | "failed">(
+    "idle",
+  );
   const web = /^https?:\/\//i.test(url);
 
   useTimeout(
@@ -76,7 +74,12 @@ export function BookmarkStar({
     const started = Date.now();
     try {
       if (saved) await removeBookmark(queryClient, saved.id, botId);
-      else await addBookmark(queryClient, { url, ...(title ? { title } : {}) }, botId);
+      else
+        await addBookmark(
+          queryClient,
+          { url, ...(title ? { title } : {}) },
+          botId,
+        );
       const left = 300 - (Date.now() - started);
       if (left > 0) await new Promise((resolve) => setTimeout(resolve, left));
       setState("done");
@@ -140,9 +143,7 @@ export function BookmarksBar({
   const retainedMenu = useRetainedValue(menu);
   const managerPresence = usePresenceMount(managing, DURATION_MS.exit);
 
-  useResizeObserver(box, (entry) =>
-    setNarrow(entry.contentRect.width < 520),
-  );
+  useResizeObserver(box, (entry) => setNarrow(entry.contentRect.width < 520));
 
   useTimeout(() => setHint(null), hint ? 3000 : null, hint ?? null);
 
@@ -177,7 +178,9 @@ export function BookmarksBar({
   const list = bookmarks ?? [];
   const drop = (targetId: string) => {
     if (!dragging || dragging === targetId) return;
-    const ids = list.map((bookmark) => bookmark.id).filter((id) => id !== dragging);
+    const ids = list
+      .map((bookmark) => bookmark.id)
+      .filter((id) => id !== dragging);
     ids.splice(ids.indexOf(targetId), 0, dragging);
     setDragging(null);
     void reorderBookmarks(queryClient, ids, botId).catch((error: unknown) =>
@@ -199,11 +202,21 @@ export function BookmarksBar({
       }}
       role="menu"
     >
-      <button className="bm-menu-i" onClick={() => open(bookmark)} role="menuitem" type="button">
+      <button
+        className="bm-menu-i"
+        onClick={() => open(bookmark)}
+        role="menuitem"
+        type="button"
+      >
         <IconExternalLink size={15} />
         {"打开"}
       </button>
-      <button className="bm-menu-i" onClick={() => open(bookmark, true)} role="menuitem" type="button">
+      <button
+        className="bm-menu-i"
+        onClick={() => open(bookmark, true)}
+        role="menuitem"
+        type="button"
+      >
         <IconExternalLink size={15} />
         {"在新标签页打开"}
       </button>
@@ -264,7 +277,11 @@ export function BookmarksBar({
               }}
               role="menu"
             >
-              {list.length === 0 ? <p className="bm-empty">{"还没有收藏。点地址栏里的星标收藏当前页。"}</p> : null}
+              {list.length === 0 ? (
+                <p className="bm-empty">
+                  {"还没有收藏。点地址栏里的星标收藏当前页。"}
+                </p>
+              ) : null}
               {list.map((bookmark) => (
                 <button
                   className="bm-menu-i"
@@ -273,7 +290,10 @@ export function BookmarksBar({
                   role="menuitem"
                   type="button"
                 >
-                  <TabFavicon size={15} tab={{ title: bookmark.title, url: bookmark.url }} />
+                  <TabFavicon
+                    size={15}
+                    tab={{ title: bookmark.title, url: bookmark.url }}
+                  />
                   <span className="bm-menu-t">{bookmark.title}</span>
                 </button>
               ))}
@@ -295,16 +315,22 @@ export function BookmarksBar({
         </div>
       ) : (
         <div aria-label={"收藏栏"} className="bm-track" role="toolbar">
-          {isLoading ? <span className="bm-empty">{"正在加载收藏夹…"}</span> : null}
+          {isLoading ? (
+            <span className="bm-empty">{"正在加载收藏夹…"}</span>
+          ) : null}
           {!isLoading && list.length === 0 ? (
-            <span className="bm-empty">{"还没有收藏。点地址栏里的星标收藏当前页。"}</span>
+            <span className="bm-empty">
+              {"还没有收藏。点地址栏里的星标收藏当前页。"}
+            </span>
           ) : null}
           {list.map((bookmark) => (
             <div className="bm-chip-wrap" key={bookmark.id}>
               <button
                 className={`bm-chip${dragging === bookmark.id ? " is-dragging" : ""}`}
                 draggable
-                onClick={(event) => open(bookmark, event.ctrlKey || event.metaKey)}
+                onClick={(event) =>
+                  open(bookmark, event.ctrlKey || event.metaKey)
+                }
                 onAuxClick={(event) => {
                   if (event.button === 1) open(bookmark, true);
                 }}
@@ -328,7 +354,10 @@ export function BookmarksBar({
                 title={`${bookmark.title}\n${bookmark.url}`}
                 type="button"
               >
-                <TabFavicon size={14} tab={{ title: bookmark.title, url: bookmark.url }} />
+                <TabFavicon
+                  size={14}
+                  tab={{ title: bookmark.title, url: bookmark.url }}
+                />
                 <span className="bm-chip-t">{bookmark.title}</span>
               </button>
               {menuPresence.mounted && retainedMenu?.id === bookmark.id
@@ -370,7 +399,11 @@ export function BookmarksBar({
   );
 }
 
-async function removeWithUndo(queryClient: ReturnType<typeof useQueryClient>, bookmark: Bookmark, botId: string) {
+async function removeWithUndo(
+  queryClient: ReturnType<typeof useQueryClient>,
+  bookmark: Bookmark,
+  botId: string,
+) {
   try {
     await removeBookmark(queryClient, bookmark.id, botId);
     toast.undo(`已删除收藏「${bookmark.title}」`, () => {
@@ -405,7 +438,11 @@ function BookmarkManager({
 }) {
   const queryClient = useQueryClient();
   const { data: bookmarks } = useQuery(bookmarksQueryOptions());
-  const [editing, setEditing] = useState<{ id: string; title: string; url: string } | null>(null);
+  const [editing, setEditing] = useState<{
+    id: string;
+    title: string;
+    url: string;
+  } | null>(null);
   const [adding, setAdding] = useState({ title: "", url: "" });
   const [pending, setPending] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -452,7 +489,14 @@ function BookmarkManager({
     event.preventDefault();
     if (!adding.url.trim()) return;
     const ok = await guarded("add", () =>
-      addBookmark(queryClient, { url: adding.url.trim(), ...(adding.title.trim() ? { title: adding.title.trim() } : {}) }, botId),
+      addBookmark(
+        queryClient,
+        {
+          url: adding.url.trim(),
+          ...(adding.title.trim() ? { title: adding.title.trim() } : {}),
+        },
+        botId,
+      ),
     );
     if (ok) setAdding({ title: "", url: "" });
   };
@@ -461,7 +505,12 @@ function BookmarkManager({
     event.preventDefault();
     if (!editing) return;
     const ok = await guarded(`e:${editing.id}`, () =>
-      updateBookmark(queryClient, editing.id, { title: editing.title, url: editing.url }, botId),
+      updateBookmark(
+        queryClient,
+        editing.id,
+        { title: editing.title, url: editing.url },
+        botId,
+      ),
     );
     if (ok) setEditing(null);
   };
@@ -482,43 +531,71 @@ function BookmarkManager({
         <IconBookmarks size={16} />
         <span>{"收藏夹"}</span>
         <span className="bm-manager-n">{list.length}</span>
-        <button aria-label={"关闭"} className="bm-icon-btn" onClick={onClose} title={"关闭（Esc）"} type="button">
+        <button
+          aria-label={"关闭"}
+          className="bm-icon-btn"
+          onClick={onClose}
+          title={"关闭（Esc）"}
+          type="button"
+        >
           <IconX size={15} />
         </button>
       </div>
-      <p className="bm-manager-s">{"所有机器人的浏览器共用这一份；前 12 个会显示在新标签页上。"}</p>
+      <p className="bm-manager-s">
+        {"所有机器人的浏览器共用这一份；前 12 个会显示在新标签页上。"}
+      </p>
       <ul className="bm-manager-list">
         {list.map((bookmark, index) => (
           <li className="bm-row" key={bookmark.id}>
             {editing?.id === bookmark.id ? (
-              <form className="bm-edit" onSubmit={(event) => void submitEdit(event)}>
+              <form
+                className="bm-edit"
+                onSubmit={(event) => void submitEdit(event)}
+              >
                 <input
                   aria-label={"名称"}
                   // biome-ignore lint/a11y/noAutofocus: 刚打开的就地输入框，用户的下一步就是输入
                   autoFocus
                   className="bm-input"
                   maxLength={80}
-                  onChange={(event) => setEditing({ ...editing, title: event.target.value })}
+                  onChange={(event) =>
+                    setEditing({ ...editing, title: event.target.value })
+                  }
                   value={editing.title}
                 />
                 <input
                   aria-label={"网址"}
                   className="bm-input is-url"
-                  onChange={(event) => setEditing({ ...editing, url: event.target.value })}
+                  onChange={(event) =>
+                    setEditing({ ...editing, url: event.target.value })
+                  }
                   spellCheck={false}
                   value={editing.url}
                 />
-                <button className="bm-text-btn is-primary" disabled={pending !== null} type="submit">
-                  {pending === `e:${bookmark.id}` ? <IconLoader2 className="animate-spin" size={14} /> : null}
+                <button
+                  className="bm-text-btn is-primary"
+                  disabled={pending !== null}
+                  type="submit"
+                >
+                  {pending === `e:${bookmark.id}` ? (
+                    <IconLoader2 className="animate-spin" size={14} />
+                  ) : null}
                   {pending === `e:${bookmark.id}` ? "保存中…" : "保存"}
                 </button>
-                <button className="bm-text-btn" onClick={() => setEditing(null)} type="button">
+                <button
+                  className="bm-text-btn"
+                  onClick={() => setEditing(null)}
+                  type="button"
+                >
                   {"取消"}
                 </button>
               </form>
             ) : (
               <>
-                <TabFavicon size={16} tab={{ title: bookmark.title, url: bookmark.url }} />
+                <TabFavicon
+                  size={16}
+                  tab={{ title: bookmark.title, url: bookmark.url }}
+                />
                 <span className="bm-row-main">
                   <span className="bm-row-t">{bookmark.title}</span>
                   <span className="bm-row-u">{bookmark.url}</span>
@@ -546,7 +623,13 @@ function BookmarkManager({
                 <button
                   aria-label={`编辑「${bookmark.title}」`}
                   className="bm-icon-btn"
-                  onClick={() => setEditing({ id: bookmark.id, title: bookmark.title, url: bookmark.url })}
+                  onClick={() =>
+                    setEditing({
+                      id: bookmark.id,
+                      title: bookmark.title,
+                      url: bookmark.url,
+                    })
+                  }
                   title={"改名 / 改网址"}
                   type="button"
                 >
@@ -556,7 +639,9 @@ function BookmarkManager({
                   aria-label={`删除「${bookmark.title}」`}
                   className="bm-icon-btn is-danger"
                   disabled={pending !== null}
-                  onClick={() => void removeWithUndo(queryClient, bookmark, botId)}
+                  onClick={() =>
+                    void removeWithUndo(queryClient, bookmark, botId)
+                  }
                   title={"删除"}
                   type="button"
                 >
@@ -566,27 +651,39 @@ function BookmarkManager({
             )}
           </li>
         ))}
-        {list.length === 0 ? <li className="bm-empty">{"还没有收藏。"}</li> : null}
+        {list.length === 0 ? (
+          <li className="bm-empty">{"还没有收藏。"}</li>
+        ) : null}
       </ul>
       <form className="bm-add" onSubmit={(event) => void submitAdd(event)}>
         <input
           aria-label={"新收藏的名称"}
           className="bm-input"
           maxLength={80}
-          onChange={(event) => setAdding({ ...adding, title: event.target.value })}
+          onChange={(event) =>
+            setAdding({ ...adding, title: event.target.value })
+          }
           placeholder={"名称（可不填）"}
           value={adding.title}
         />
         <input
           aria-label={"新收藏的网址"}
           className="bm-input is-url"
-          onChange={(event) => setAdding({ ...adding, url: event.target.value })}
+          onChange={(event) =>
+            setAdding({ ...adding, url: event.target.value })
+          }
           placeholder={"网址，例如 github.com"}
           spellCheck={false}
           value={adding.url}
         />
-        <button className="bm-text-btn is-primary" disabled={!adding.url.trim() || pending !== null} type="submit">
-          {pending === "add" ? <IconLoader2 className="animate-spin" size={14} /> : null}
+        <button
+          className="bm-text-btn is-primary"
+          disabled={!adding.url.trim() || pending !== null}
+          type="submit"
+        >
+          {pending === "add" ? (
+            <IconLoader2 className="animate-spin" size={14} />
+          ) : null}
           {pending === "add" ? "添加中…" : "添加"}
         </button>
       </form>

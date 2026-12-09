@@ -17,7 +17,10 @@ import {
   parseBotPersonaConfig,
 } from "../../shared/bot-persona";
 import { PROVENANCE_GUIDANCE } from "../../shared/bot-prompt";
-import { resolveTurnContext, type TurnContext } from "../../shared/turn-context";
+import {
+  resolveTurnContext,
+  type TurnContext,
+} from "../../shared/turn-context";
 import type {
   ModelScenario,
   ScenarioRoute,

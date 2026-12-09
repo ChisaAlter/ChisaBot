@@ -536,7 +536,10 @@ function KeptSlotInner<T>({
       ref={box}
       style={keptStyle}
     >
-      <PreCommitHideSnapshot onBeforeHide={snapshotBeforeHide} visible={visible}>
+      <PreCommitHideSnapshot
+        onBeforeHide={snapshotBeforeHide}
+        visible={visible}
+      >
         <KeptSlotContext.Provider value={slot}>
           <KeptVisibleContext.Provider value={visible}>
             <KeptVisibilityContext.Provider value={visibility}>

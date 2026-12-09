@@ -3,8 +3,18 @@ import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
 import type { ImConnectionView, ImPlatform } from "../../../../../shared/im";
-import { ConnectionDialog, ConnectionList, LogsDialog, PlatformGrid } from "@/components/im/im";
-import { PageEmpty, PageSection, PageShell, PageSkeleton } from "@/components/layout/page-shell";
+import {
+  ConnectionDialog,
+  ConnectionList,
+  LogsDialog,
+  PlatformGrid,
+} from "@/components/im/im";
+import {
+  PageEmpty,
+  PageSection,
+  PageShell,
+  PageSkeleton,
+} from "@/components/layout/page-shell";
 import { Button } from "@/components/ui/button";
 import { ErrorCard } from "@/components/ui/skyglass";
 import { imConnectionsQueryOptions } from "@/lib/im";
@@ -19,10 +29,16 @@ export const Route = createFileRoute("/_authed/settings/im")({
  */
 function ImPage() {
   const list = useQuery(imConnectionsQueryOptions());
-  const [dialog, setDialog] = useState<{ open: boolean; connection?: ImConnectionView; platform?: ImPlatform | null }>({ open: false });
+  const [dialog, setDialog] = useState<{
+    open: boolean;
+    connection?: ImConnectionView;
+    platform?: ImPlatform | null;
+  }>({ open: false });
   const [logsOf, setLogsOf] = useState<ImConnectionView | null>(null);
   const connections = list.data ?? [];
-  const live = connections.filter((connection) => connection.status === "connected").length;
+  const live = connections.filter(
+    (connection) => connection.status === "connected",
+  ).length;
   return (
     <>
       <ConnectionDialog
@@ -31,10 +47,17 @@ function ImPage() {
         onOpenChange={(open) => setDialog((current) => ({ ...current, open }))}
         open={dialog.open}
       />
-      <LogsDialog connection={logsOf} onOpenChange={(open) => !open && setLogsOf(null)} open={Boolean(logsOf)} />
+      <LogsDialog
+        connection={logsOf}
+        onOpenChange={(open) => !open && setLogsOf(null)}
+        open={Boolean(logsOf)}
+      />
       <PageShell
         action={
-          <Button onClick={() => setDialog({ open: true, platform: null })} size="sm">
+          <Button
+            onClick={() => setDialog({ open: true, platform: null })}
+            size="sm"
+          >
             <IconPlus />
             {"添加连接"}
           </Button>
@@ -56,7 +79,12 @@ function ImPage() {
           ) : list.isError ? (
             <ErrorCard
               action={
-                <Button className="mt-2" onClick={() => void list.refetch()} size="sm" variant="outline">
+                <Button
+                  className="mt-2"
+                  onClick={() => void list.refetch()}
+                  size="sm"
+                  variant="outline"
+                >
                   {"重试"}
                 </Button>
               }
@@ -64,16 +92,28 @@ function ImPage() {
               title="IM 连接暂时无法读取"
             />
           ) : connections.length ? (
-            <ConnectionList connections={connections} onEdit={(connection) => setDialog({ open: true, connection })} onLogs={setLogsOf} />
+            <ConnectionList
+              connections={connections}
+              onEdit={(connection) => setDialog({ open: true, connection })}
+              onLogs={setLogsOf}
+            />
           ) : (
-            <PageEmpty>{"还没有连接任何聊天平台。从下方选择一个平台开始接入。"}</PageEmpty>
+            <PageEmpty>
+              {"还没有连接任何聊天平台。从下方选择一个平台开始接入。"}
+            </PageEmpty>
           )}
         </PageSection>
         <PageSection
-          description={connections.length ? "同一个平台可以接多个账号，每个连接各选一个机器人。" : "还没有连接。选一个平台开始，凭据加密保存在你的服务器上。"}
+          description={
+            connections.length
+              ? "同一个平台可以接多个账号，每个连接各选一个机器人。"
+              : "还没有连接。选一个平台开始，凭据加密保存在你的服务器上。"
+          }
           title={connections.length ? "再接一个平台" : "选择平台"}
         >
-          <PlatformGrid onPick={(platform) => setDialog({ open: true, platform })} />
+          <PlatformGrid
+            onPick={(platform) => setDialog({ open: true, platform })}
+          />
         </PageSection>
       </PageShell>
     </>

@@ -17,12 +17,7 @@ import {
   Outlet,
   RouterProvider,
 } from "@tanstack/react-router";
-import {
-  act,
-  cleanup,
-  render,
-  waitFor,
-} from "@testing-library/react";
+import { act, cleanup, render, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { PortalPromptArea } from "@/components/channels/composer/portal-prompt-area";
 import { TaskCenterProvider } from "@/components/task-center/task-center-provider";
@@ -386,7 +381,9 @@ describe("portrait-mode UI & narrow pill composer", () => {
       expect(nav.querySelector(".brand-mark")).toBeNull();
       expect(nav.querySelector(".rail-title.rail-title-row")).not.toBeNull();
       expect(nav.textContent).toContain("偏好设置");
-      expect(nav.querySelector('button[aria-label="收起设置分区"]')).not.toBeNull();
+      expect(
+        nav.querySelector('button[aria-label="收起设置分区"]'),
+      ).not.toBeNull();
     });
   });
 });

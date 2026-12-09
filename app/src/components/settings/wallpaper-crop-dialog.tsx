@@ -12,7 +12,12 @@ import {
   useRef,
   useState,
 } from "react";
-import { useElementEvent, useExternalConnection, useResizeObserver, useWindowEvent } from "@/hooks";
+import {
+  useElementEvent,
+  useExternalConnection,
+  useResizeObserver,
+  useWindowEvent,
+} from "@/hooks";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -182,9 +187,7 @@ function WallpaperCropEditor({
     const h = el.clientHeight;
     if (w > 0 && h > 0) {
       setStageSize((prev) =>
-        prev.width === w && prev.height === h
-          ? prev
-          : { width: w, height: h },
+        prev.width === w && prev.height === h ? prev : { width: w, height: h },
       );
     }
   };

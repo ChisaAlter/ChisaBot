@@ -14,7 +14,10 @@ export function imConnectionsQueryOptions() {
   return queryOptions({
     queryKey: imKeys.list,
     queryFn: ({ signal }): Promise<ImConnectionView[]> =>
-      client("/api/im/connections", "connections", { fallback: "无法加载 IM 连接", signal }),
+      client("/api/im/connections", "connections", {
+        fallback: "无法加载 IM 连接",
+        signal,
+      }),
     refetchInterval: 5_000,
     refetchOnWindowFocus: "always",
   });
@@ -24,7 +27,10 @@ export function imLogsQueryOptions(id: string) {
   return queryOptions({
     queryKey: imKeys.logs(id),
     queryFn: ({ signal }): Promise<ImLogEntry[]> =>
-      client(`/api/im/connections/${encodeURIComponent(id)}/logs`, "logs", { fallback: "无法加载日志", signal }),
+      client(`/api/im/connections/${encodeURIComponent(id)}/logs`, "logs", {
+        fallback: "无法加载日志",
+        signal,
+      }),
     refetchInterval: 4_000,
   });
 }
@@ -70,44 +76,88 @@ export type ImConnectionDraft = {
  * 服务端「改了协议端地址就必须重新确认开关」那一步会被静默跳过（server/src/im/service.ts
  * update / testDraft 里的 endpointChanged 检查）。
  */
-export function imConnectionInput(form: ImConnectionDraft, platform: string, isAdmin: boolean): ImConnectionInput {
-  const secrets = Object.fromEntries(Object.entries(form.secrets).filter(([, value]) => value.trim()));
+export function imConnectionInput(
+  form: ImConnectionDraft,
+  platform: string,
+  isAdmin: boolean,
+): ImConnectionInput {
+  const secrets = Object.fromEntries(
+    Object.entries(form.secrets).filter(([, value]) => value.trim()),
+  );
   return {
     platform,
     name: form.name,
     agentId: form.agentId,
     config: form.config,
     secrets,
-    allowUsers: form.allowUsers.split(/[\s,，]+/).map((item) => item.trim()).filter(Boolean),
-    ownerUsers: form.ownerUsers.split(/[\s,，]+/).map((item) => item.trim()).filter(Boolean),
+    allowUsers: form.allowUsers
+      .split(/[\s,，]+/)
+      .map((item) => item.trim())
+      .filter(Boolean),
+    ownerUsers: form.ownerUsers
+      .split(/[\s,，]+/)
+      .map((item) => item.trim())
+      .filter(Boolean),
     allowDevices: form.allowDevices,
     // 只有管理员发的「允许内网地址」服务器才认，非管理员不往请求里放。
-    ...(isAdmin && form.allowPrivateTouched ? { allowPrivate: form.allowPrivate } : {}),
-    ...(form.qrLogin ? { qrLogin: form.qrLogin, ...(platform === "weixin" ? { weixinLogin: form.qrLogin } : {}) } : {}),
+    ...(isAdmin && form.allowPrivateTouched
+      ? { allowPrivate: form.allowPrivate }
+      : {}),
+    ...(form.qrLogin
+      ? {
+          qrLogin: form.qrLogin,
+          ...(platform === "weixin" ? { weixinLogin: form.qrLogin } : {}),
+        }
+      : {}),
   };
 }
 
-export function createImConnection(input: ImConnectionInput): Promise<ImConnectionView> {
-  return client("/api/im/connections", "connection", { method: "POST", body: input, fallback: "保存失败，请重试" });
+export function createImConnection(
+  input: ImConnectionInput,
+): Promise<ImConnectionView> {
+  return client("/api/im/connections", "connection", {
+    method: "POST",
+    body: input,
+    fallback: "保存失败，请重试",
+  });
 }
 
-export function updateImConnection(id: string, input: ImConnectionInput): Promise<ImConnectionView> {
-  return client(`/api/im/connections/${encodeURIComponent(id)}`, "connection", { method: "PATCH", body: input, fallback: "保存失败，请重试" });
+export function updateImConnection(
+  id: string,
+  input: ImConnectionInput,
+): Promise<ImConnectionView> {
+  return client(`/api/im/connections/${encodeURIComponent(id)}`, "connection", {
+    method: "PATCH",
+    body: input,
+    fallback: "保存失败，请重试",
+  });
 }
 
 export async function deleteImConnection(id: string) {
-  await client(`/api/im/connections/${encodeURIComponent(id)}`, { method: "DELETE", fallback: "删除失败，请重试" });
+  await client(`/api/im/connections/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+    fallback: "删除失败，请重试",
+  });
 }
 
 export type ImTestResult = { ok: boolean; detail: string };
 
 export async function testImConnection(id: string): Promise<ImTestResult> {
-  const response = await client(`/api/im/connections/${encodeURIComponent(id)}/test`, { method: "POST", fallback: "测试失败，请重试" });
+  const response = await client(
+    `/api/im/connections/${encodeURIComponent(id)}/test`,
+    { method: "POST", fallback: "测试失败，请重试" },
+  );
   return response.json();
 }
 
-export async function testImDraft(input: ImConnectionInput & { id?: string }): Promise<ImTestResult> {
-  const response = await client("/api/im/test", { method: "POST", body: input, fallback: "测试失败，请重试" });
+export async function testImDraft(
+  input: ImConnectionInput & { id?: string },
+): Promise<ImTestResult> {
+  const response = await client("/api/im/test", {
+    method: "POST",
+    body: input,
+    fallback: "测试失败，请重试",
+  });
   return response.json();
 }
 
@@ -139,23 +189,45 @@ export type ImQrPollResult = {
   message?: string;
 };
 
-export async function pollImQr(session: string, signal?: AbortSignal): Promise<ImQrPollResult> {
-  const response = await client(`/api/im/qr/status?session=${encodeURIComponent(session)}`, {
-    fallback: "查询扫码状态失败",
-    signal,
+export async function pollImQr(
+  session: string,
+  signal?: AbortSignal,
+): Promise<ImQrPollResult> {
+  const response = await client(
+    `/api/im/qr/status?session=${encodeURIComponent(session)}`,
+    {
+      fallback: "查询扫码状态失败",
+      signal,
+    },
+  );
+  return response.json();
+}
+
+export async function weixinQr(
+  baseUrl?: string,
+): Promise<{ qrcode: string; url: string }> {
+  const response = await client("/api/im/weixin/qr", {
+    method: "POST",
+    body: { baseUrl },
+    fallback: "获取二维码失败",
   });
   return response.json();
 }
 
-export async function weixinQr(baseUrl?: string): Promise<{ qrcode: string; url: string }> {
-  const response = await client("/api/im/weixin/qr", { method: "POST", body: { baseUrl }, fallback: "获取二维码失败" });
-  return response.json();
-}
+export type WeixinQrStatus = {
+  status: "wait" | "scanned" | "confirmed" | "expired";
+  loginKey?: string;
+  account?: string | null;
+};
 
-export type WeixinQrStatus = { status: "wait" | "scanned" | "confirmed" | "expired"; loginKey?: string; account?: string | null };
-
-export async function weixinQrStatus(qrcode: string, signal?: AbortSignal): Promise<WeixinQrStatus> {
-  const response = await client(`/api/im/weixin/qr/status?qrcode=${encodeURIComponent(qrcode)}`, { fallback: "查询扫码状态失败", signal });
+export async function weixinQrStatus(
+  qrcode: string,
+  signal?: AbortSignal,
+): Promise<WeixinQrStatus> {
+  const response = await client(
+    `/api/im/weixin/qr/status?qrcode=${encodeURIComponent(qrcode)}`,
+    { fallback: "查询扫码状态失败", signal },
+  );
   return response.json();
 }
 

@@ -6,10 +6,19 @@ import {
   type Message,
   type RunAgentInput,
 } from "@ag-ui/client";
-import { finalize, fromEvent, Observable, type Subscription, takeUntil } from "rxjs";
+import {
+  finalize,
+  fromEvent,
+  Observable,
+  type Subscription,
+  takeUntil,
+} from "rxjs";
 import type { CanonicalTargetId } from "../../../shared/agent-core";
 import type { BotPersonaConfig } from "../../../shared/bot-persona";
-import { resolveTurnContext, type TurnContext } from "../../../shared/turn-context";
+import {
+  resolveTurnContext,
+  type TurnContext,
+} from "../../../shared/turn-context";
 import { PERSON_INITIATOR } from "../audit";
 import { HeadlessToolsMiddleware } from "../computer/headless-tools";
 import type { AgentCoreRuntime } from "../conversation-runtime";

@@ -8,7 +8,12 @@ import {
   takeSidebarSearchFocus,
   useSidebarSearch,
 } from "@/lib/sidebar-search";
-import { clearSearchActive, moveSearchActive, openSearchActive, SEARCH_RESULTS_ID } from "@/lib/sidebar-search-nav";
+import {
+  clearSearchActive,
+  moveSearchActive,
+  openSearchActive,
+  SEARCH_RESULTS_ID,
+} from "@/lib/sidebar-search-nav";
 
 const MAC = /Mac|iPhone|iPad|iPod/.test(navigator.userAgent);
 
@@ -65,7 +70,10 @@ export function SidebarSearchField() {
             if (event.key === "Escape") event.stopPropagation();
             return;
           }
-          if (searching && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+          if (
+            searching &&
+            (event.key === "ArrowDown" || event.key === "ArrowUp")
+          ) {
             event.preventDefault();
             setActiveId(moveSearchActive(event.key === "ArrowDown" ? 1 : -1));
             return;
@@ -89,7 +97,12 @@ export function SidebarSearchField() {
         value={search}
       />
       {search ? (
-        <button aria-label={"清除搜索"} className={c.clear} onClick={() => setSidebarSearch("")} type="button">
+        <button
+          aria-label={"清除搜索"}
+          className={c.clear}
+          onClick={() => setSidebarSearch("")}
+          type="button"
+        >
           <IconX className="size-3.5" />
         </button>
       ) : (
@@ -108,4 +121,3 @@ const RAIL_CLASSES = {
   clear: "side-search-clear",
   kbd: "side-search-kbd",
 };
-

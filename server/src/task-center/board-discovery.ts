@@ -76,7 +76,9 @@ async function readAutobahnConfig(
         : undefined;
     const docs = Array.isArray(obj.docs)
       ? obj.docs
-          .filter((d): d is string => typeof d === "string" && d.trim().length > 0)
+          .filter(
+            (d): d is string => typeof d === "string" && d.trim().length > 0,
+          )
           .slice(0, 20)
       : undefined;
     return {

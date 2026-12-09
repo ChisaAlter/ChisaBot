@@ -11,7 +11,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
+import {
+  Field,
+  FieldDescription,
+  FieldGroup,
+  FieldLabel,
+} from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -227,7 +232,9 @@ function ScheduleEditor({
               </Field>
             )}
             <Field>
-              <FieldLabel htmlFor="sch-edit-instruction">{"到点时做什么"}</FieldLabel>
+              <FieldLabel htmlFor="sch-edit-instruction">
+                {"到点时做什么"}
+              </FieldLabel>
               <Textarea
                 disabled={saving}
                 data-testid="sch-edit-instruction"
@@ -240,7 +247,9 @@ function ScheduleEditor({
             </Field>
             {showExecutorSelect ? (
               <Field>
-                <FieldLabel htmlFor="sch-edit-agent-instance">{"执行智能体"}</FieldLabel>
+                <FieldLabel htmlFor="sch-edit-agent-instance">
+                  {"执行智能体"}
+                </FieldLabel>
                 <Select
                   disabled={saving}
                   onValueChange={(value) =>

@@ -17,7 +17,10 @@ export function CopyButton({
   children = "复制",
   onCopied,
   ...props
-}: Omit<ComponentProps<typeof Button>, "onClick" | "state" | "feedback" | "value"> & {
+}: Omit<
+  ComponentProps<typeof Button>,
+  "onClick" | "state" | "feedback" | "value"
+> & {
   value: string | (() => string);
   onCopied?: () => void;
 }) {

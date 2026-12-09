@@ -22,10 +22,7 @@ import {
   cancelFollowUpMutationOptions,
   stopHandoffMutationOptions,
 } from "@/lib/bot-lifecycle/mutations";
-import type {
-  ActivityItem,
-  ActivityKind,
-} from "@/lib/bot-lifecycle/queries";
+import type { ActivityItem, ActivityKind } from "@/lib/bot-lifecycle/queries";
 import { relativeTime } from "@/lib/relative-time";
 import { queryClient } from "@/query-client";
 import {
@@ -139,7 +136,11 @@ export function ActivityRow({
   const failed = activityStatusIsFailure(item.status);
   if (control)
     return (
-      <Item className={cn(failed && "is-failed")} data-status={item.status} size="sm">
+      <Item
+        className={cn(failed && "is-failed")}
+        data-status={item.status}
+        size="sm"
+      >
         {content}
         <ItemActions>
           {link ? (
@@ -152,10 +153,21 @@ export function ActivityRow({
       </Item>
     );
   return link ? (
-    <Item className={cn(failed && "is-failed")} data-status={item.status} render={link} size="sm">
+    <Item
+      className={cn(failed && "is-failed")}
+      data-status={item.status}
+      render={link}
+      size="sm"
+    >
       {content}
     </Item>
   ) : (
-    <Item className={cn(failed && "is-failed")} data-status={item.status} size="sm">{content}</Item>
+    <Item
+      className={cn(failed && "is-failed")}
+      data-status={item.status}
+      size="sm"
+    >
+      {content}
+    </Item>
   );
 }

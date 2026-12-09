@@ -14,7 +14,15 @@ export const PAGE_INTERACTION_TYPE = "content.page";
  * 页面缩略图（DESIGN.md §54）：把真页面放进一个缩小的沙箱 iframe（不交互、不抢焦点、懒加载）。
  * `scale` 决定页面按多宽来排版：容器宽 / scale。加载完才淡入，之前是同尺寸的骨架，不跳版。
  */
-export const PageThumb = memo(function PageThumb({ page, scale = 0.3, className }: { page: PageView | null; scale?: number; className?: string }) {
+export const PageThumb = memo(function PageThumb({
+  page,
+  scale = 0.3,
+  className,
+}: {
+  page: PageView | null;
+  scale?: number;
+  className?: string;
+}) {
   const [loaded, setLoaded] = useState<string | null>(null);
   const key = page ? `${page.slug}:${page.version}` : "";
   const live = page?.published;
@@ -23,7 +31,8 @@ export const PageThumb = memo(function PageThumb({ page, scale = 0.3, className 
       className={cn("page-thumb", className)}
       data-loaded={live && loaded === key ? "" : undefined}
       data-off={page && !live ? "" : undefined}
-      style={{ "--s": scale } as React.CSSProperties}>
+      style={{ "--s": scale } as React.CSSProperties}
+    >
       {live ? (
         <iframe
           aria-hidden
@@ -44,8 +53,19 @@ export const PageThumb = memo(function PageThumb({ page, scale = 0.3, className 
 });
 
 /** 聊天里的页面卡片：缩略图 + 标题 / 版本 / 地址 + 打开 · 复制链接。做页面时先出同尺寸骨架。 */
-export const PageCard = memo(function PageCard({ pageId, pendingTitle, failed }: { pageId: string | null; pendingTitle?: string; failed?: boolean }) {
-  const query = useQuery({ ...pageQueryOptions(pageId ?? ""), enabled: Boolean(pageId) });
+export const PageCard = memo(function PageCard({
+  pageId,
+  pendingTitle,
+  failed,
+}: {
+  pageId: string | null;
+  pendingTitle?: string;
+  failed?: boolean;
+}) {
+  const query = useQuery({
+    ...pageQueryOptions(pageId ?? ""),
+    enabled: Boolean(pageId),
+  });
   const page = query.data ?? null;
   const gone = Boolean(pageId) && query.isError;
   if (failed && !pageId) return null;
@@ -55,12 +75,20 @@ export const PageCard = memo(function PageCard({ pageId, pendingTitle, failed }:
   return (
     <div
       className="page-card"
-      data-state={building ? "building" : gone ? "gone" : page?.published ? "live" : "off"}
+      data-state={
+        building ? "building" : gone ? "gone" : page?.published ? "live" : "off"
+      }
       data-surface="bubble"
       data-width-tier="sub"
     >
       {page?.published ? (
-        <a aria-label={`打开页面「${title}」`} className="page-card-media" href={url} rel="noopener noreferrer" target="_blank">
+        <a
+          aria-label={`打开页面「${title}」`}
+          className="page-card-media"
+          href={url}
+          rel="noopener noreferrer"
+          target="_blank"
+        >
           <PageThumb page={page} scale={0.3} />
         </a>
       ) : (
@@ -69,7 +97,9 @@ export const PageCard = memo(function PageCard({ pageId, pendingTitle, failed }:
             <span className="page-thumb" />
           ) : (
             <span className="page-thumb" data-off="">
-              <span className="page-thumb-off">{gone ? "页面已删除" : "已下线"}</span>
+              <span className="page-thumb-off">
+                {gone ? "页面已删除" : "已下线"}
+              </span>
             </span>
           )}
         </div>
@@ -79,14 +109,30 @@ export const PageCard = memo(function PageCard({ pageId, pendingTitle, failed }:
           <IconWorld className="size-5" />
         </span>
         <div className="min-w-0 flex-1">
-          <div className="page-card-t">{building && !page ? `正在做「${title}」…` : title}</div>
+          <div className="page-card-t">
+            {building && !page ? `正在做「${title}」…` : title}
+          </div>
           <div className="page-card-s">
-            {page ? `第 ${page.version} 版 · ${page.published ? url.replace(/^https?:\/\//, "") : "已下线，链接打不开"}` : gone ? "这个页面已经删除" : "做好后这里出现链接"}
+            {page
+              ? `第 ${page.version} 版 · ${page.published ? url.replace(/^https?:\/\//, "") : "已下线，链接打不开"}`
+              : gone
+                ? "这个页面已经删除"
+                : "做好后这里出现链接"}
           </div>
         </div>
         {page?.published ? (
           <span className="page-card-actions">
-            <a aria-label="打开页面" className={cn(buttonVariants({ variant: "ghost", size: "sm" }), "page-card-open")} href={url} rel="noopener noreferrer" target="_blank" title="打开页面">
+            <a
+              aria-label="打开页面"
+              className={cn(
+                buttonVariants({ variant: "ghost", size: "sm" }),
+                "page-card-open",
+              )}
+              href={url}
+              rel="noopener noreferrer"
+              target="_blank"
+              title="打开页面"
+            >
               <IconExternalLink className="size-4" />
               <span className="page-card-open-label">{"打开"}</span>
             </a>

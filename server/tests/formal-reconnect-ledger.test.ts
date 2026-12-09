@@ -12,7 +12,10 @@
 import { describe, expect, test } from "bun:test";
 import { type BaseEvent, EventType, type Message } from "@ag-ui/client";
 import fc from "fast-check";
-import { capConnectMessages, snapshotSince } from "../../shared/connect-snapshot";
+import {
+  capConnectMessages,
+  snapshotSince,
+} from "../../shared/connect-snapshot";
 import {
   assertModelHolds,
   type StateModel,
@@ -21,7 +24,10 @@ import {
   createEventLifecycles,
   createRunEventFinalizer,
 } from "../src/conversations/runner";
-import { mergeConversationMessages, slimReplay } from "../src/local-conversations";
+import {
+  mergeConversationMessages,
+  slimReplay,
+} from "../src/local-conversations";
 import {
   messagesDelta,
   messagesPageBefore,
@@ -154,7 +160,8 @@ const reconnectLedgerModel: StateModel<ReconnectLedgerState> = {
     },
     {
       name: "reconnect_incremental_snapshot",
-      guard: (s) => !s.connected && !s.resyncRequired && s.clientEpoch === s.truncEpoch,
+      guard: (s) =>
+        !s.connected && !s.resyncRequired && s.clientEpoch === s.truncEpoch,
       apply: (s) => {
         const anchors = s.client.map((m) => m.id);
         const suffix = snapshotSince(s.server, anchors);
@@ -179,7 +186,8 @@ const reconnectLedgerModel: StateModel<ReconnectLedgerState> = {
     },
     {
       name: "reconnect_or_resync_full_snapshot",
-      guard: (s) => !s.connected || s.resyncRequired || s.clientEpoch !== s.truncEpoch,
+      guard: (s) =>
+        !s.connected || s.resyncRequired || s.clientEpoch !== s.truncEpoch,
       apply: (s) => ({
         ...s,
         connected: true,
@@ -214,7 +222,8 @@ const reconnectLedgerModel: StateModel<ReconnectLedgerState> = {
       name: "client_prefix_matches_authoritative_server_within_epoch",
       check: (s) => {
         if (s.clientEpoch !== s.truncEpoch) return true;
-        if (s.client.length > s.server.length) return "客户端条数超过服务端权威账本";
+        if (s.client.length > s.server.length)
+          return "客户端条数超过服务端权威账本";
         for (let i = 0; i < s.client.length; i++) {
           if (s.client[i]?.id !== s.server[i]?.id) {
             return `位置 ${i} 失配: client=${s.client[i]?.id} server=${s.server[i]?.id}`;
@@ -257,7 +266,9 @@ describe("formal: reconnect event ledger ordering & message dedupe idempotency",
           const mergedOnce = mergeConversationMessages(base, incoming);
           const mergedTwice = mergeConversationMessages(mergedOnce, incoming);
           expect(mergedTwice).toEqual(mergedOnce);
-          expect(new Set(mergedOnce.map((m) => m.id)).size).toBe(mergedOnce.length);
+          expect(new Set(mergedOnce.map((m) => m.id)).size).toBe(
+            mergedOnce.length,
+          );
           for (let i = 0; i < base.length; i++) {
             expect(mergedOnce[i]).toEqual(base[i]);
           }
@@ -265,10 +276,18 @@ describe("formal: reconnect event ledger ordering & message dedupe idempotency",
           // 2. messagesDelta 增量重连拼合严格收敛到服务端权威序列
           const baseDelta = messagesDelta(base, null, null);
           expect("unchanged" in baseDelta).toBe(false);
-          const sameDelta = messagesDelta(base, baseDelta.version, baseDelta.cursor);
+          const sameDelta = messagesDelta(
+            base,
+            baseDelta.version,
+            baseDelta.cursor,
+          );
           expect("unchanged" in sameDelta && sameDelta.unchanged).toBe(true);
 
-          const nextDelta = messagesDelta(mergedOnce, baseDelta.version, baseDelta.cursor);
+          const nextDelta = messagesDelta(
+            mergedOnce,
+            baseDelta.version,
+            baseDelta.cursor,
+          );
           if (!("unchanged" in nextDelta)) {
             const reconstructed = [
               ...base.slice(0, nextDelta.start),
@@ -283,7 +302,9 @@ describe("formal: reconnect event ledger ordering & message dedupe idempotency",
           if (base.length >= 2) {
             const oldPrefix = prefixHashes(base);
             const edited = base.map((m, idx) =>
-              idx === 0 ? ({ ...m, content: `${String(m.content ?? "")}!` } as Message) : m,
+              idx === 0
+                ? ({ ...m, content: `${String(m.content ?? "")}!` } as Message)
+                : m,
             );
             const staleCursor = `m1.${base.length - 1}.${oldPrefix[base.length - 1] ?? ""}`;
             expect(messagesPageBefore(edited, staleCursor, 5)).toBeNull();
@@ -332,10 +353,18 @@ describe("formal: reconnect event ledger ordering & message dedupe idempotency",
         type: EventType.RUN_STARTED,
         threadId: "t",
         runId: "r2",
-        input: { messages: [m1, m2], context: [{ x: 2 }], tools: [{ name: "t" }] },
+        input: {
+          messages: [m1, m2],
+          context: [{ x: 2 }],
+          tools: [{ name: "t" }],
+        },
       } as unknown as BaseEvent,
     ]);
-    const secondInput = (slimmed[1] as unknown as { input: { messages: Message[]; context: unknown[]; tools: unknown[] } }).input;
+    const secondInput = (
+      slimmed[1] as unknown as {
+        input: { messages: Message[]; context: unknown[]; tools: unknown[] };
+      }
+    ).input;
     expect(secondInput.messages.map((m) => m.id)).toEqual(["u2"]);
     expect(secondInput.context).toEqual([]);
     expect(secondInput.tools).toEqual([]);

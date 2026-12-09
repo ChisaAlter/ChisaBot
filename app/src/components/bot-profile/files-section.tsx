@@ -39,22 +39,30 @@ export function groupArtifactsByBucket(
   pages: readonly PageView[],
   now: Date = new Date(),
 ): ArtifactBucket[] {
-  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const startOfToday = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate(),
+  ).getTime();
   const startOfWeekWindow = startOfToday - 6 * 24 * 60 * 60 * 1000;
 
   const combined: BotArtifactItem[] = [
-    ...files.map((file): BotArtifactItem => ({
-      kind: "file",
-      id: `file:${file.id}`,
-      timestamp: file.createdAt,
-      file,
-    })),
-    ...pages.map((page): BotArtifactItem => ({
-      kind: "page",
-      id: `page:${page.id}`,
-      timestamp: page.updatedAt || page.createdAt,
-      page,
-    })),
+    ...files.map(
+      (file): BotArtifactItem => ({
+        kind: "file",
+        id: `file:${file.id}`,
+        timestamp: file.createdAt,
+        file,
+      }),
+    ),
+    ...pages.map(
+      (page): BotArtifactItem => ({
+        kind: "page",
+        id: `page:${page.id}`,
+        timestamp: page.updatedAt || page.createdAt,
+        page,
+      }),
+    ),
   ];
 
   combined.sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp));
@@ -83,7 +91,9 @@ export function groupArtifactsByBucket(
 }
 
 export function BotFilesAndPagesSection({ agentId }: { agentId: string }) {
-  const initialFiles = useQuery(botChatFilesQueryOptions(agentId, PAGE_SIZE + 1));
+  const initialFiles = useQuery(
+    botChatFilesQueryOptions(agentId, PAGE_SIZE + 1),
+  );
   const allPages = useQuery(pagesQueryOptions());
   const firstBatch = initialFiles.data ?? [];
   const resetKey = `${agentId}:${firstBatch.length}`;
@@ -98,11 +108,10 @@ export function BotFilesAndPagesSection({ agentId }: { agentId: string }) {
     setHasMore(firstBatch.length > PAGE_SIZE);
   }
 
-  const files = [
-    ...firstBatch.slice(0, PAGE_SIZE),
-    ...extraFiles,
-  ];
-  const pages = (allPages.data ?? []).filter((page) => page.agentId === agentId);
+  const files = [...firstBatch.slice(0, PAGE_SIZE), ...extraFiles];
+  const pages = (allPages.data ?? []).filter(
+    (page) => page.agentId === agentId,
+  );
   const buckets = groupArtifactsByBucket(files, pages);
 
   if (buckets.length === 0) return null;

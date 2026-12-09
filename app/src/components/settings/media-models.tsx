@@ -14,13 +14,12 @@ import {
   type VisionSettingsView,
 } from "../../../../shared/media-models";
 import { PageRows } from "@/components/layout/page-shell";
-import { useAsyncAction, useMutationFeedback } from "@/components/ui/async-action";
-import { Button } from "@/components/ui/button";
 import {
-  Field,
-  FieldDescription,
-  FieldLabel,
-} from "@/components/ui/field";
+  useAsyncAction,
+  useMutationFeedback,
+} from "@/components/ui/async-action";
+import { Button } from "@/components/ui/button";
+import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -236,9 +235,13 @@ function imageFormFromPersonal(current: PersonalImageView): ImageForm {
 export function ImageDefaultCard({ current }: { current: ImageSettingsView }) {
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
-  const [form, setForm] = useState<ImageForm>(() => imageFormFromDefault(current));
+  const [form, setForm] = useState<ImageForm>(() =>
+    imageFormFromDefault(current),
+  );
   const [probe, setProbe] = useState<Probe>(null);
-  const saveMutation = useMutation(saveImageDefaultMutationOptions(queryClient));
+  const saveMutation = useMutation(
+    saveImageDefaultMutationOptions(queryClient),
+  );
   const saveState = useMutationFeedback(saveMutation);
 
   const preset = IMAGE_PROVIDER_PRESETS[current.provider];
@@ -321,7 +324,9 @@ export function ImageDefaultCard({ current }: { current: ImageSettingsView }) {
         model: resolvedModel,
         editModel: current.editModel.trim(),
       });
-      toast.success(nextEnabled ? "已开启部署默认生图能力" : "已关闭部署默认生图能力");
+      toast.success(
+        nextEnabled ? "已开启部署默认生图能力" : "已关闭部署默认生图能力",
+      );
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "更新生图开关失败");
     }
@@ -448,7 +453,9 @@ export function ImagePersonalCard({
     imageFormFromPersonal(current),
   );
   const [probe, setProbe] = useState<Probe>(null);
-  const saveMutation = useMutation(savePersonalImageMutationOptions(queryClient));
+  const saveMutation = useMutation(
+    savePersonalImageMutationOptions(queryClient),
+  );
   const saveState = useMutationFeedback(saveMutation);
 
   const initialForm = imageFormFromPersonal(current);
@@ -667,7 +674,9 @@ function VisionFields({
           value={form.baseUrl}
         />
         <FieldDescription>
-          {"走 /chat/completions，消息里带图片。GPT-4o、Qwen-VL、GLM-4V 等均可。"}
+          {
+            "走 /chat/completions，消息里带图片。GPT-4o、Qwen-VL、GLM-4V 等均可。"
+          }
         </FieldDescription>
       </Field>
 
@@ -850,7 +859,11 @@ function VisionConfigDialog<Mode extends string>({
 }
 
 /** 管理员：所有人的识图默认。 */
-export function VisionDefaultCard({ current }: { current: VisionSettingsView }) {
+export function VisionDefaultCard({
+  current,
+}: {
+  current: VisionSettingsView;
+}) {
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState(current.mode);
@@ -860,7 +873,9 @@ export function VisionDefaultCard({ current }: { current: VisionSettingsView }) 
     apiKey: "",
   };
   const [form, setForm] = useState<VisionForm>(initialForm);
-  const saveMutation = useMutation(saveVisionDefaultMutationOptions(queryClient));
+  const saveMutation = useMutation(
+    saveVisionDefaultMutationOptions(queryClient),
+  );
 
   function openDialog() {
     setMode(current.mode);
@@ -954,7 +969,9 @@ export function VisionPersonalCard({
     apiKey: "",
   };
   const [form, setForm] = useState<VisionForm>(initialForm);
-  const saveMutation = useMutation(savePersonalVisionMutationOptions(queryClient));
+  const saveMutation = useMutation(
+    savePersonalVisionMutationOptions(queryClient),
+  );
 
   function openDialog() {
     setMode(current.mode);

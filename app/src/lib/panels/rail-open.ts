@@ -16,8 +16,13 @@ import {
 export const PANEL_RAIL_STORAGE_KEY = "chisabot-panel-rail";
 
 /** Ctrl+Alt+B (⌘⌥B on a Mac) — Ctrl+B is the left roster's, so the pair reads as one family. */
-export const PANEL_RAIL_HOTKEY: HotkeyCombo = { key: "b", mod: true, alt: true };
-export const PANEL_RAIL_HOTKEY_LABEL = formatHotkey(PANEL_RAIL_HOTKEY).join("+");
+export const PANEL_RAIL_HOTKEY: HotkeyCombo = {
+  key: "b",
+  mod: true,
+  alt: true,
+};
+export const PANEL_RAIL_HOTKEY_LABEL =
+  formatHotkey(PANEL_RAIL_HOTKEY).join("+");
 
 let open = readStoredPreference(PANEL_RAIL_STORAGE_KEY) !== "collapsed";
 const listeners = new Set<() => void>();
@@ -29,7 +34,10 @@ export function setPanelRailOpen(next: boolean) {
   if (railBot) setBotUi(railBot, { railOpen: next });
   if (next === open) return;
   open = next;
-  writeStoredPreference(PANEL_RAIL_STORAGE_KEY, next ? "expanded" : "collapsed");
+  writeStoredPreference(
+    PANEL_RAIL_STORAGE_KEY,
+    next ? "expanded" : "collapsed",
+  );
   for (const listener of listeners) listener();
 }
 
@@ -42,7 +50,10 @@ export function showRailFor(botId: string | undefined): number | undefined {
   const memo = botUi(botId);
   if (memo?.railOpen !== undefined && memo.railOpen !== open) {
     open = memo.railOpen;
-    writeStoredPreference(PANEL_RAIL_STORAGE_KEY, open ? "expanded" : "collapsed");
+    writeStoredPreference(
+      PANEL_RAIL_STORAGE_KEY,
+      open ? "expanded" : "collapsed",
+    );
     for (const listener of listeners) listener();
   }
   return memo?.railWidth;
@@ -115,7 +126,10 @@ export function usePanelSheetOpen(): boolean {
 
 /** 宽窗口展开右侧面板栏，窄窗口打开面板抽屉。机器人「⋯ → 自定义面板」用它。 */
 export function showPanels() {
-  if (typeof window !== "undefined" && window.matchMedia(PANEL_RAIL_WIDE_QUERY).matches) {
+  if (
+    typeof window !== "undefined" &&
+    window.matchMedia(PANEL_RAIL_WIDE_QUERY).matches
+  ) {
     setPanelRailOpen(true);
   } else {
     openPanelSheet("user");
@@ -131,7 +145,10 @@ export function useWideForRail(): boolean {
       mql.addEventListener("change", listener);
       return () => mql.removeEventListener("change", listener);
     },
-    () => (typeof window === "undefined" ? true : window.matchMedia(PANEL_RAIL_WIDE_QUERY).matches),
+    () =>
+      typeof window === "undefined"
+        ? true
+        : window.matchMedia(PANEL_RAIL_WIDE_QUERY).matches,
     () => true,
   );
 }

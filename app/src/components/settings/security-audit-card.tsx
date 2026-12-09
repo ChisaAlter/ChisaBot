@@ -215,7 +215,10 @@ export function SecurityAuditCard() {
                 {"重试"}
               </Button>
             ) : (
-              <StatusPill dot={vaultCount > 0} tone={vaultCount > 0 ? "ok" : "neutral"}>
+              <StatusPill
+                dot={vaultCount > 0}
+                tone={vaultCount > 0 ? "ok" : "neutral"}
+              >
                 {vaultCount > 0 ? `已托管 ${vaultCount} 项` : "未托管"}
               </StatusPill>
             )}

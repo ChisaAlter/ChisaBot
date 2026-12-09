@@ -2,7 +2,9 @@ import { createHash, timingSafeEqual } from "node:crypto";
 
 /** Normalize a Date or timestamp string to an ISO-8601 UTC string, preserving nullish inputs. */
 export function toIsoString(value: Date | string): string;
-export function toIsoString(value: Date | string | null | undefined): string | null;
+export function toIsoString(
+  value: Date | string | null | undefined,
+): string | null;
 export function toIsoString(
   value: Date | string | null | undefined,
 ): string | null {
@@ -23,7 +25,9 @@ export function unrefTimer(timer: ReturnType<typeof setTimeout>): void {
 export function sameTimingSafeString(left: string, right: string): boolean {
   const leftBuf = Buffer.from(left, "utf8");
   const rightBuf = Buffer.from(right, "utf8");
-  return leftBuf.length === rightBuf.length && timingSafeEqual(leftBuf, rightBuf);
+  return (
+    leftBuf.length === rightBuf.length && timingSafeEqual(leftBuf, rightBuf)
+  );
 }
 
 /** Constant-time secret equality via SHA-256 digests to avoid length leaks. */

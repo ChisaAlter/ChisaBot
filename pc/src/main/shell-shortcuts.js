@@ -89,7 +89,9 @@ function createShellShortcutsController(ctx) {
   async function refreshShellIfChanged() {
     if (process.platform !== "win32" || !app.isPackaged) return;
     const last = ctx.config.peek().shellHash || "";
-    const icon = shellRefresh.findIcon({ resourcesPath: process.resourcesPath });
+    const icon = shellRefresh.findIcon({
+      resourcesPath: process.resourcesPath,
+    });
     const desktopDir = app.getPath("desktop");
     const defaultCandidates = shellRefresh.shortcutCandidates({
       desktopDir,

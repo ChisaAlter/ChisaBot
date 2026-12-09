@@ -52,10 +52,7 @@ import {
 } from "@/lib/approvals";
 import { latestChannelFor } from "@/lib/channels/latest";
 import { channelListQueryOptions } from "@/lib/channels/queries";
-import {
-  ACTIVE_WORKER,
-  useOwnerWorkers,
-} from "@/lib/conversations/workers";
+import { ACTIVE_WORKER, useOwnerWorkers } from "@/lib/conversations/workers";
 import { usePendingActionCount } from "@/lib/pending-actions";
 import { cn } from "@/lib/utils";
 
@@ -99,7 +96,10 @@ export function computePortraitMaxCompactWidth({
     (typeof containerWidth === "number"
       ? resolvePortraitIslandMinGap(containerWidth)
       : PORTRAIT_ISLAND_MIN_GAP_PX);
-  return Math.max(0, Math.floor(rightOccupiedLeft - leftOccupiedRight - 2 * gap));
+  return Math.max(
+    0,
+    Math.floor(rightOccupiedLeft - leftOccupiedRight - 2 * gap),
+  );
 }
 
 /**
@@ -198,15 +198,13 @@ function auraForSeed(seed: string): string {
   return ISLAND_AURAS[hash % ISLAND_AURAS.length] ?? ISLAND_AURAS[0];
 }
 
-function summarizeApprovalTarget(
-  action: {
-    toolRef: string;
-    effect: string;
-    scope: string;
-    target: unknown;
-    args: unknown;
-  },
-): string {
+function summarizeApprovalTarget(action: {
+  toolRef: string;
+  effect: string;
+  scope: string;
+  target: unknown;
+  args: unknown;
+}): string {
   if (typeof action.target === "string" && action.target.trim()) {
     return action.target.trim();
   }
@@ -379,9 +377,7 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
       ? entries.find((item) => item.botId === selectedBusyId)
       : null) ?? primaryBusy;
   const canStopFocused = useCanStopBot(focusedBusy?.botId);
-  const lastBusyActivity = useBotActivity(
-    lastBusy?.botId ?? doneEntry?.botId,
-  );
+  const lastBusyActivity = useBotActivity(lastBusy?.botId ?? doneEntry?.botId);
 
   if (primaryBusy) {
     if (
@@ -780,7 +776,7 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
     ? (agentNameById.get(topRequest.action.botId) ?? topRequest.action.botId)
     : topQuestion
       ? (agentNameById.get(topQuestion.botId) ?? topQuestion.botId)
-      : heroBot?.name ?? "助手";
+      : (heroBot?.name ?? "助手");
   const approvalTitle = topRequest
     ? `${approvalBotName} · 等待批准`
     : topQuestion
@@ -940,7 +936,10 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
                 size={19}
               />
               <span className="dyn-name working-crew-name">{heroBot.name}</span>
-              <span aria-hidden className="dyn-dot living-island-presence-dot" />
+              <span
+                aria-hidden
+                className="dyn-dot living-island-presence-dot"
+              />
             </>
           ) : null}
         </button>
@@ -1192,4 +1191,3 @@ export const WorkingCrewStrip = memo(function WorkingCrewStrip({
     </nav>
   );
 });
-

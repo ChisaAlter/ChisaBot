@@ -1,7 +1,15 @@
-import { IconChevronRight, IconDeviceDesktop, IconDownload } from "@tabler/icons-react";
+import {
+  IconChevronRight,
+  IconDeviceDesktop,
+  IconDownload,
+} from "@tabler/icons-react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { CAPABILITY_INFO, DEVICE_CAPABILITIES, type DeviceView } from "../../../../shared/devices";
+import {
+  CAPABILITY_INFO,
+  DEVICE_CAPABILITIES,
+  type DeviceView,
+} from "../../../../shared/devices";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -11,7 +19,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { deviceListQueryOptions, lastUsedText, platformLabel, seenText } from "@/lib/devices";
+import {
+  deviceListQueryOptions,
+  lastUsedText,
+  platformLabel,
+  seenText,
+} from "@/lib/devices";
 import { cn } from "@/lib/utils";
 import { platformIcon } from "./devices";
 
@@ -21,20 +34,40 @@ import { platformIcon } from "./devices";
  * 设备属于账号，不属于某个机器人：每个机器人都能用在线设备（新电脑能力默认「询问」，每次操作要你批准，可逐台改；审批、审计、紧急停止
  * 照常）。这里只是列出设备和它们开了什么，点进去改能力；以前的「允许这个机器人」开关已经取消。
  */
-export function BotComputerAccess({ compact }: { agentId?: string; botName?: string; compact?: boolean }) {
+export function BotComputerAccess({
+  compact,
+}: {
+  agentId?: string;
+  botName?: string;
+  compact?: boolean;
+}) {
   const list = useQuery(deviceListQueryOptions());
-  const devices = (list.data?.devices ?? []).filter((device) => !device.revoked);
+  const devices = (list.data?.devices ?? []).filter(
+    (device) => !device.revoked,
+  );
   if (list.isPending) return <p className="bca-line">{"正在读取你的设备…"}</p>;
-  if (list.isError) return <p className="bca-line is-error">{`设备列表暂时无法读取：${list.error.message}`}</p>;
+  if (list.isError)
+    return (
+      <p className="bca-line is-error">{`设备列表暂时无法读取：${list.error.message}`}</p>
+    );
   if (devices.length === 0)
     return (
       <div className="bca-empty">
         <IconDeviceDesktop className="size-5 shrink-0 opacity-70" />
         <div className="min-w-0 flex-1">
           <div className="bca-t">{"还没有关联设备"}</div>
-          <div className="bca-s">{"在电脑上安装 ChisaBot 客户端并用这个账号登录，你的机器人就能在你允许的范围内操作它。"}</div>
+          <div className="bca-s">
+            {
+              "在电脑上安装 ChisaBot 客户端并用这个账号登录，你的机器人就能在你允许的范围内操作它。"
+            }
+          </div>
         </div>
-        <Button nativeButton={false} render={<Link to="/settings/devices" />} size="sm" variant="outline">
+        <Button
+          nativeButton={false}
+          render={<Link to="/settings/devices" />}
+          size="sm"
+          variant="outline"
+        >
           <IconDownload />
           {"添加设备"}
         </Button>
@@ -50,9 +83,13 @@ export function BotComputerAccess({ compact }: { agentId?: string; botName?: str
 }
 
 function BotDeviceRow({ device }: { device: DeviceView }) {
-  const enabled = DEVICE_CAPABILITIES.filter((cap) => device.capabilities[cap] !== "off");
+  const enabled = DEVICE_CAPABILITIES.filter(
+    (cap) => device.capabilities[cap] !== "off",
+  );
   const Icon = platformIcon(device.platform);
-  const status = device.paused ? "已紧急停止" : seenText(device.lastSeenAt, device.online);
+  const status = device.paused
+    ? "已紧急停止"
+    : seenText(device.lastSeenAt, device.online);
   return (
     <Link
       aria-label={`「${device.name}」的能力与权限`}
@@ -61,7 +98,13 @@ function BotDeviceRow({ device }: { device: DeviceView }) {
       title={"能力、允许的文件夹、操作记录"}
       to="/settings/devices/$deviceId"
     >
-      <span className={cn("bca-ico", device.online && !device.paused && "is-online", device.paused && "is-paused")}>
+      <span
+        className={cn(
+          "bca-ico",
+          device.online && !device.paused && "is-online",
+          device.paused && "is-paused",
+        )}
+      >
         <Icon className="size-[18px]" />
       </span>
       <div className="min-w-0 flex-1">
@@ -73,7 +116,9 @@ function BotDeviceRow({ device }: { device: DeviceView }) {
           {enabled.length
             ? `已开启：${enabled.map((cap) => CAPABILITY_INFO[cap].label).join("、")}`
             : "能力都还关着，机器人暂时什么也做不了。点这里去开启。"}
-          {device.lastUsedBy ? ` · 最近使用：${lastUsedText(device.lastUsedBy)}` : ""}
+          {device.lastUsedBy
+            ? ` · 最近使用：${lastUsedText(device.lastUsedBy)}`
+            : ""}
         </div>
       </div>
       <span className="bca-go" aria-hidden>
@@ -110,7 +155,11 @@ export function BotComputerAccessDialog({
         </DialogHeader>
         {open ? <BotComputerAccess /> : null}
         <DialogFooter className="mt-2">
-          <Button nativeButton={false} render={<Link to="/settings/devices" />} variant="outline">
+          <Button
+            nativeButton={false}
+            render={<Link to="/settings/devices" />}
+            variant="outline"
+          >
             {"全部设备与审批"}
           </Button>
           <Button onClick={() => onOpenChange(false)}>{"完成"}</Button>

@@ -125,7 +125,9 @@ export async function invalidateAgentProviderQueries(
             queryKey: localAgentKeys.antigravityRuntime(environmentId),
           }),
         ]
-      : [queryClient.invalidateQueries({ queryKey: localAgentKeys.devices() })]),
+      : [
+          queryClient.invalidateQueries({ queryKey: localAgentKeys.devices() }),
+        ]),
   ]);
 }
 

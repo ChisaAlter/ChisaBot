@@ -63,7 +63,12 @@ export type PanelBoardProps<T extends { id: string; title: string }> = {
   renderCard: (panel: T, chrome: PanelBoardChrome) => ReactNode;
 };
 
-type CardHit = { kind: "card"; target: HTMLElement; id: string; side: "before" | "after" };
+type CardHit = {
+  kind: "card";
+  target: HTMLElement;
+  id: string;
+  side: "before" | "after";
+};
 type BlankHit = { kind: "blank"; index: number };
 type DropHit = CardHit | BlankHit;
 
@@ -110,7 +115,9 @@ export function PanelBoard<T extends { id: string; title: string }>({
   const [layout, setLayout] = useState<PanelLayout>(() => {
     const saved = readPanelLayout(botId);
     // 面板列表还在路上（第一次打开）：先留着记下的布局，等列表到了再对齐，别把行擦掉。
-    return ids.length > 0 ? reconcilePanelLayout(ids, saved) : (saved ?? emptyPanelLayout());
+    return ids.length > 0
+      ? reconcilePanelLayout(ids, saved)
+      : (saved ?? emptyPanelLayout());
   });
   const layoutRef = useRef(layout);
   layoutRef.current = layout;
@@ -178,7 +185,8 @@ export function PanelBoard<T extends { id: string; title: string }>({
   /** 指针下面是哪张卡（落在左半还是右半），或者落在第几行之间。 */
   const hitTest = (x: number, y: number, sourceId: string): DropHit => {
     const element = document.elementFromPoint(x, y) as HTMLElement | null;
-    const slot = element?.closest<HTMLElement>("[data-live-panel-slot]") ?? null;
+    const slot =
+      element?.closest<HTMLElement>("[data-live-panel-slot]") ?? null;
     const id = slot?.dataset.livePanelSlot;
     if (slot && id && id !== sourceId) {
       const rect = slot.getBoundingClientRect();
@@ -190,7 +198,11 @@ export function PanelBoard<T extends { id: string; title: string }>({
       };
     }
     const rowNodes = boardRef.current
-      ? [...boardRef.current.querySelectorAll<HTMLElement>("[data-live-board-row]")]
+      ? [
+          ...boardRef.current.querySelectorAll<HTMLElement>(
+            "[data-live-board-row]",
+          ),
+        ]
       : [];
     let index = rowNodes.length;
     for (let at = 0; at < rowNodes.length; at += 1) {
@@ -205,10 +217,15 @@ export function PanelBoard<T extends { id: string; title: string }>({
     return { kind: "blank", index };
   };
 
-  const startDrag = (event: ReactPointerEvent<HTMLButtonElement>, id: string) => {
+  const startDrag = (
+    event: ReactPointerEvent<HTMLButtonElement>,
+    id: string,
+  ) => {
     if (event.button !== 0) return;
     event.preventDefault();
-    const slot = event.currentTarget.closest<HTMLElement>("[data-live-panel-slot]");
+    const slot = event.currentTarget.closest<HTMLElement>(
+      "[data-live-panel-slot]",
+    );
     drag.current = {
       id,
       pointerId: event.pointerId,
@@ -229,7 +246,11 @@ export function PanelBoard<T extends { id: string; title: string }>({
     if (!state || state.pointerId !== event.pointerId) return;
     state.x = event.clientX;
     state.y = event.clientY;
-    if (!state.moved && Math.hypot(state.x - state.fromX, state.y - state.fromY) < 4) return;
+    if (
+      !state.moved &&
+      Math.hypot(state.x - state.fromX, state.y - state.fromY) < 4
+    )
+      return;
     state.moved = true;
     // 逐帧只改类名 / 属性（不放 state）：整栏不重排，拖动跟手。
     clearDropMarks();
@@ -243,7 +264,10 @@ export function PanelBoard<T extends { id: string; title: string }>({
     }
   };
 
-  const endDrag = (event: ReactPointerEvent<HTMLButtonElement>, apply: boolean) => {
+  const endDrag = (
+    event: ReactPointerEvent<HTMLButtonElement>,
+    apply: boolean,
+  ) => {
     const state = drag.current;
     if (!state || state.pointerId !== event.pointerId) return;
     drag.current = null;
@@ -263,7 +287,10 @@ export function PanelBoard<T extends { id: string; title: string }>({
       event.clientY >= boardRect.top &&
       event.clientY <= boardRect.bottom;
     // 拖出右栏才松手：当作取消，不把卡片甩到列表最后。
-    const hit = apply && state.moved && !onSelf && insideBoard ? hitTest(event.clientX, event.clientY, state.id) : null;
+    const hit =
+      apply && state.moved && !onSelf && insideBoard
+        ? hitTest(event.clientX, event.clientY, state.id)
+        : null;
     clearDropMarks();
     setDragId(null);
     if (!hit) return;
@@ -285,7 +312,10 @@ export function PanelBoard<T extends { id: string; title: string }>({
     const state = ratioDrag.current;
     ratioDrag.current = null;
     setResizing(false);
-    if (state) state.element.style.gridTemplateColumns = rowGridTemplate(layoutRef.current.ratios[state.row]?.[0] ?? 0.5);
+    if (state)
+      state.element.style.gridTemplateColumns = rowGridTemplate(
+        layoutRef.current.ratios[state.row]?.[0] ?? 0.5,
+      );
   };
 
   const cancelHeight = () => {
@@ -301,19 +331,33 @@ export function PanelBoard<T extends { id: string; title: string }>({
     }
   };
 
-  const onGripKey = (event: ReactKeyboardEvent<HTMLButtonElement>, id: string) => {
+  const onGripKey = (
+    event: ReactKeyboardEvent<HTMLButtonElement>,
+    id: string,
+  ) => {
     if (event.key === "ArrowUp" || event.key === "ArrowDown") {
       event.preventDefault();
-      commit(movePanelRow(layoutRef.current, id, event.key === "ArrowUp" ? -1 : 1));
+      commit(
+        movePanelRow(layoutRef.current, id, event.key === "ArrowUp" ? -1 : 1),
+      );
       return;
     }
     if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
       event.preventDefault();
-      commit(pairPanelWith(layoutRef.current, id, event.key === "ArrowLeft" ? -1 : 1));
+      commit(
+        pairPanelWith(
+          layoutRef.current,
+          id,
+          event.key === "ArrowLeft" ? -1 : 1,
+        ),
+      );
     }
   };
 
-  const startRatio = (event: ReactPointerEvent<HTMLDivElement>, rowIndex: number) => {
+  const startRatio = (
+    event: ReactPointerEvent<HTMLDivElement>,
+    rowIndex: number,
+  ) => {
     if (event.button !== 0) return;
     const element = event.currentTarget.parentElement;
     if (!(element instanceof HTMLElement)) return;
@@ -331,13 +375,19 @@ export function PanelBoard<T extends { id: string; title: string }>({
 
   const moveRatio = (event: ReactPointerEvent<HTMLDivElement>) => {
     const state = ratioDrag.current;
-    if (!state || state.pointerId !== event.pointerId || state.rect.width <= 0) return;
-    const ratio = clampPanelRatio((event.clientX - state.rect.left) / state.rect.width);
+    if (!state || state.pointerId !== event.pointerId || state.rect.width <= 0)
+      return;
+    const ratio = clampPanelRatio(
+      (event.clientX - state.rect.left) / state.rect.width,
+    );
     state.ratio = ratio;
     state.element.style.gridTemplateColumns = rowGridTemplate(ratio);
   };
 
-  const endRatio = (event: ReactPointerEvent<HTMLDivElement>, apply: boolean) => {
+  const endRatio = (
+    event: ReactPointerEvent<HTMLDivElement>,
+    apply: boolean,
+  ) => {
     const state = ratioDrag.current;
     if (!state || state.pointerId !== event.pointerId) return;
     ratioDrag.current = null;
@@ -351,24 +401,35 @@ export function PanelBoard<T extends { id: string; title: string }>({
     }
   };
 
-  const onRatioKey = (event: ReactKeyboardEvent<HTMLDivElement>, rowIndex: number, ratio: number) => {
+  const onRatioKey = (
+    event: ReactKeyboardEvent<HTMLDivElement>,
+    rowIndex: number,
+    ratio: number,
+  ) => {
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
     event.preventDefault();
     commit(
       setRowRatio(
         layoutRef.current,
         rowIndex,
-        ratio + (event.key === "ArrowLeft" ? -PANEL_RATIO_STEP : PANEL_RATIO_STEP),
+        ratio +
+          (event.key === "ArrowLeft" ? -PANEL_RATIO_STEP : PANEL_RATIO_STEP),
       ),
     );
   };
 
-  const startHeight = (event: ReactPointerEvent<HTMLDivElement>, id: string) => {
+  const startHeight = (
+    event: ReactPointerEvent<HTMLDivElement>,
+    id: string,
+  ) => {
     if (event.button !== 0) return;
-    const slot = event.currentTarget.closest<HTMLElement>("[data-live-panel-slot]");
+    const slot = event.currentTarget.closest<HTMLElement>(
+      "[data-live-panel-slot]",
+    );
     if (!slot) return;
     event.preventDefault();
-    const startHeight = layoutRef.current.heights[id] ?? slot.getBoundingClientRect().height;
+    const startHeight =
+      layoutRef.current.heights[id] ?? slot.getBoundingClientRect().height;
     const height = clampPanelHeight(startHeight);
     heightDrag.current = {
       id,
@@ -388,14 +449,19 @@ export function PanelBoard<T extends { id: string; title: string }>({
     if (!state || state.pointerId !== event.pointerId) return;
     if (!state.moved && Math.abs(event.clientY - state.startY) < 2) return;
     state.moved = true;
-    const next = clampPanelHeight(state.startHeight + (event.clientY - state.startY));
+    const next = clampPanelHeight(
+      state.startHeight + (event.clientY - state.startY),
+    );
     state.height = next;
     // 拖动期只写这一张卡的高度：整栏不重排，内容区在卡里滚动。
     state.slot.style.height = `${next}px`;
     state.slot.dataset.height = "1";
   };
 
-  const endHeight = (event: ReactPointerEvent<HTMLDivElement>, apply: boolean) => {
+  const endHeight = (
+    event: ReactPointerEvent<HTMLDivElement>,
+    apply: boolean,
+  ) => {
     const state = heightDrag.current;
     if (!state || state.pointerId !== event.pointerId) return;
     heightDrag.current = null;
@@ -414,7 +480,9 @@ export function PanelBoard<T extends { id: string; title: string }>({
 
   const resetHeight = (event: ReactMouseEvent<HTMLDivElement>, id: string) => {
     event.preventDefault();
-    const slot = event.currentTarget.closest<HTMLElement>("[data-live-panel-slot]");
+    const slot = event.currentTarget.closest<HTMLElement>(
+      "[data-live-panel-slot]",
+    );
     if (slot) {
       slot.style.height = "";
       delete slot.dataset.height;
@@ -422,22 +490,39 @@ export function PanelBoard<T extends { id: string; title: string }>({
     commit(setPanelHeight(layoutRef.current, id, null));
   };
 
-  const onHeightKey = (event: ReactKeyboardEvent<HTMLDivElement>, id: string, slot: HTMLElement | null) => {
+  const onHeightKey = (
+    event: ReactKeyboardEvent<HTMLDivElement>,
+    id: string,
+    slot: HTMLElement | null,
+  ) => {
     if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
     event.preventDefault();
-    const current = layoutRef.current.heights[id] ?? slot?.getBoundingClientRect().height ?? PANEL_MIN_HEIGHT;
+    const current =
+      layoutRef.current.heights[id] ??
+      slot?.getBoundingClientRect().height ??
+      PANEL_MIN_HEIGHT;
     commit(
       setPanelHeight(
         layoutRef.current,
         id,
-        Math.min(PANEL_MAX_HEIGHT, Math.max(PANEL_MIN_HEIGHT, current + (event.key === "ArrowUp" ? -20 : 20))),
+        Math.min(
+          PANEL_MAX_HEIGHT,
+          Math.max(
+            PANEL_MIN_HEIGHT,
+            current + (event.key === "ArrowUp" ? -20 : 20),
+          ),
+        ),
       ),
     );
   };
 
   return (
     <div
-      className={dragId || resizing ? "live-board relative is-dragging" : "live-board relative"}
+      className={
+        dragId || resizing
+          ? "live-board relative is-dragging"
+          : "live-board relative"
+      }
       data-dragging={dragId ? "1" : undefined}
       ref={boardRef}
     >
@@ -451,85 +536,115 @@ export function PanelBoard<T extends { id: string; title: string }>({
                 className="live-board-row"
                 data-live-board-row={rowIndex}
                 data-pair={paired ? "1" : undefined}
-                style={paired ? { gridTemplateColumns: rowGridTemplate(row.ratio) } : undefined}
+                style={
+                  paired
+                    ? { gridTemplateColumns: rowGridTemplate(row.ratio) }
+                    : undefined
+                }
               >
-            {row.ids.map((id, index) => {
-              const panel = panels.find((item) => item.id === id);
-              if (!panel) return null;
-              const collapsed = isPanelCollapsed(layout, id);
-              const height = layout.heights[id];
-              const toggleCollapsed = () =>
-                commit(setPanelCollapsed(layoutRef.current, id, !isPanelCollapsed(layoutRef.current, id)));
-              const grip = (
-                <button
-                  aria-label={`拖动「${panel.title}」调整位置（方向键 ↕ 换行，↔ 并排或拆开）`}
-                  className="live-panel-grip"
-                  onKeyDown={(event) => onGripKey(event, id)}
-                  onLostPointerCapture={cancelDrag}
-                  onPointerCancel={(event) => endDrag(event, false)}
-                  onPointerDown={(event) => startDrag(event, id)}
-                  onPointerMove={moveDrag}
-                  onPointerUp={(event) => endDrag(event, true)}
-                  type="button"
-                >
-                  <IconGripVertical aria-hidden className="size-3.5" />
-                </button>
-              );
-              return (
-                <Fragment key={id}>
-                  {index > 0 ? (
-                    // biome-ignore lint/a11y/useSemanticElements: a draggable splitter has no native element.
-                    <div
-                      aria-label={`调整「${panel.title}」左边的宽度`}
-                      aria-orientation="vertical"
-                      aria-valuemax={75}
-                      aria-valuemin={25}
-                      aria-valuenow={Math.round(row.ratio * 100)}
-                      aria-valuetext={`左边占 ${Math.round(row.ratio * 100)}%`}
-                      className="live-board-vsep"
-                      onKeyDown={(event) => onRatioKey(event, rowIndex, row.ratio)}
-                      onLostPointerCapture={cancelRatio}
-                      onPointerCancel={(event) => endRatio(event, false)}
-                      onPointerDown={(event) => startRatio(event, rowIndex)}
-                      onPointerMove={moveRatio}
-                      onPointerUp={(event) => endRatio(event, true)}
-                      role="separator"
-                      tabIndex={0}
-                    />
-                  ) : null}
-                  <div
-                    className={dragId === id ? "live-board-slot is-dragging-source" : "live-board-slot"}
-                    data-collapsed={collapsed ? "1" : undefined}
-                    data-height={!collapsed && height ? "1" : undefined}
-                    data-live-panel-slot={id}
-                    style={!collapsed && height ? { height } : undefined}
-                  >
-                    {renderCard(panel, { collapsed, grip, toggleCollapsed })}
-                    {collapsed ? null : (
-                      // biome-ignore lint/a11y/useSemanticElements: a draggable height splitter has no native element.
+                {row.ids.map((id, index) => {
+                  const panel = panels.find((item) => item.id === id);
+                  if (!panel) return null;
+                  const collapsed = isPanelCollapsed(layout, id);
+                  const height = layout.heights[id];
+                  const toggleCollapsed = () =>
+                    commit(
+                      setPanelCollapsed(
+                        layoutRef.current,
+                        id,
+                        !isPanelCollapsed(layoutRef.current, id),
+                      ),
+                    );
+                  const grip = (
+                    <button
+                      aria-label={`拖动「${panel.title}」调整位置（方向键 ↕ 换行，↔ 并排或拆开）`}
+                      className="live-panel-grip"
+                      onKeyDown={(event) => onGripKey(event, id)}
+                      onLostPointerCapture={cancelDrag}
+                      onPointerCancel={(event) => endDrag(event, false)}
+                      onPointerDown={(event) => startDrag(event, id)}
+                      onPointerMove={moveDrag}
+                      onPointerUp={(event) => endDrag(event, true)}
+                      type="button"
+                    >
+                      <IconGripVertical aria-hidden className="size-3.5" />
+                    </button>
+                  );
+                  return (
+                    <Fragment key={id}>
+                      {index > 0 ? (
+                        // biome-ignore lint/a11y/useSemanticElements: a draggable splitter has no native element.
+                        <div
+                          aria-label={`调整「${panel.title}」左边的宽度`}
+                          aria-orientation="vertical"
+                          aria-valuemax={75}
+                          aria-valuemin={25}
+                          aria-valuenow={Math.round(row.ratio * 100)}
+                          aria-valuetext={`左边占 ${Math.round(row.ratio * 100)}%`}
+                          className="live-board-vsep"
+                          onKeyDown={(event) =>
+                            onRatioKey(event, rowIndex, row.ratio)
+                          }
+                          onLostPointerCapture={cancelRatio}
+                          onPointerCancel={(event) => endRatio(event, false)}
+                          onPointerDown={(event) => startRatio(event, rowIndex)}
+                          onPointerMove={moveRatio}
+                          onPointerUp={(event) => endRatio(event, true)}
+                          role="separator"
+                          tabIndex={0}
+                        />
+                      ) : null}
                       <div
-                        aria-label={`拖动调整「${panel.title}」的高度，双击回到自动高度`}
-                        aria-orientation="horizontal"
-                        aria-valuemax={PANEL_MAX_HEIGHT}
-                        aria-valuemin={PANEL_MIN_HEIGHT}
-                        aria-valuenow={height ?? undefined}
-                        aria-valuetext={height ? `${height} 像素` : "自动高度"}
-                        className="live-board-hbar"
-                        onDoubleClick={(event) => resetHeight(event, id)}
-                        onKeyDown={(event) => onHeightKey(event, id, event.currentTarget.closest<HTMLElement>("[data-live-panel-slot]"))}
-                        onLostPointerCapture={cancelHeight}
-                        onPointerCancel={(event) => endHeight(event, false)}
-                        onPointerDown={(event) => startHeight(event, id)}
-                        onPointerMove={moveHeight}
-                        onPointerUp={(event) => endHeight(event, true)}
-                        role="separator"
-                        tabIndex={0}
-                      />
-                    )}
-                  </div>
-                </Fragment>
-              );
-            })}
+                        className={
+                          dragId === id
+                            ? "live-board-slot is-dragging-source"
+                            : "live-board-slot"
+                        }
+                        data-collapsed={collapsed ? "1" : undefined}
+                        data-height={!collapsed && height ? "1" : undefined}
+                        data-live-panel-slot={id}
+                        style={!collapsed && height ? { height } : undefined}
+                      >
+                        {renderCard(panel, {
+                          collapsed,
+                          grip,
+                          toggleCollapsed,
+                        })}
+                        {collapsed ? null : (
+                          // biome-ignore lint/a11y/useSemanticElements: a draggable height splitter has no native element.
+                          <div
+                            aria-label={`拖动调整「${panel.title}」的高度，双击回到自动高度`}
+                            aria-orientation="horizontal"
+                            aria-valuemax={PANEL_MAX_HEIGHT}
+                            aria-valuemin={PANEL_MIN_HEIGHT}
+                            aria-valuenow={height ?? undefined}
+                            aria-valuetext={
+                              height ? `${height} 像素` : "自动高度"
+                            }
+                            className="live-board-hbar"
+                            onDoubleClick={(event) => resetHeight(event, id)}
+                            onKeyDown={(event) =>
+                              onHeightKey(
+                                event,
+                                id,
+                                event.currentTarget.closest<HTMLElement>(
+                                  "[data-live-panel-slot]",
+                                ),
+                              )
+                            }
+                            onLostPointerCapture={cancelHeight}
+                            onPointerCancel={(event) => endHeight(event, false)}
+                            onPointerDown={(event) => startHeight(event, id)}
+                            onPointerMove={moveHeight}
+                            onPointerUp={(event) => endHeight(event, true)}
+                            role="separator"
+                            tabIndex={0}
+                          />
+                        )}
+                      </div>
+                    </Fragment>
+                  );
+                })}
               </div>
             </PresenceItem>
           );
@@ -539,10 +654,11 @@ export function PanelBoard<T extends { id: string; title: string }>({
         <div
           aria-hidden
           className="live-board-drag-cover is-dragging"
-          data-mode={dragId ? "move" : resizing === "height" ? "resize-y" : "resize"}
+          data-mode={
+            dragId ? "move" : resizing === "height" ? "resize-y" : "resize"
+          }
         />
       ) : null}
     </div>
   );
 }
-

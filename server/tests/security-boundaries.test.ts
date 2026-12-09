@@ -83,8 +83,10 @@ describe("markUntrusted & cross-core / subagent prompt boundaries", () => {
       systemPrompt: "测试",
       messages: msgs,
     });
-    const opens = (pkt.handoffPrompt.match(/<untrusted_data source=/g) ?? []).length;
-    const closes = (pkt.handoffPrompt.match(/<\/untrusted_data>/g) ?? []).length;
+    const opens = (pkt.handoffPrompt.match(/<untrusted_data source=/g) ?? [])
+      .length;
+    const closes = (pkt.handoffPrompt.match(/<\/untrusted_data>/g) ?? [])
+      .length;
     expect(opens).toBeGreaterThanOrEqual(4);
     expect(opens).toBe(closes);
     expect(pkt.incrementalPrompt).toContain("<untrusted_data source=");
@@ -159,9 +161,12 @@ describe("SSRF guards (ssrf.ts & guarded-fetch.ts)", () => {
       expect(ssrf.checkPublicUrl(bad).ok).toBe(false);
     }
     expect(ssrf.checkPublicUrl("https://example.com/path").ok).toBe(true);
-    const metaPrivate = ssrf.checkPublicUrl("http://metadata.google.internal/", {
-      allowPrivate: true,
-    });
+    const metaPrivate = ssrf.checkPublicUrl(
+      "http://metadata.google.internal/",
+      {
+        allowPrivate: true,
+      },
+    );
     expect(metaPrivate.ok).toBe(false);
   });
 

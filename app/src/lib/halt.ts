@@ -13,7 +13,8 @@ export function installHaltProbe(doc: Document = document): void {
     const probe = doc.createElement("span");
     probe.textContent = "）";
     probe.setAttribute("aria-hidden", "true");
-    probe.style.cssText = "position:absolute;left:-9999px;top:0;visibility:hidden;white-space:nowrap;font-size:40px;font-weight:500";
+    probe.style.cssText =
+      "position:absolute;left:-9999px;top:0;visibility:hidden;white-space:nowrap;font-size:40px;font-weight:500";
     body.appendChild(probe);
     const full = probe.getBoundingClientRect().width;
     probe.style.fontFeatureSettings = '"halt"';
@@ -22,7 +23,8 @@ export function installHaltProbe(doc: Document = document): void {
     if (full <= 0) return;
     doc.documentElement.toggleAttribute("data-no-halt", half > full * 0.8);
   };
-  if (doc.readyState === "loading") doc.addEventListener("DOMContentLoaded", measure, { once: true });
+  if (doc.readyState === "loading")
+    doc.addEventListener("DOMContentLoaded", measure, { once: true });
   else measure();
   void doc.fonts?.ready.then(measure).catch(() => undefined);
 }

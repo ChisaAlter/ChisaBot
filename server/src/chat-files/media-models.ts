@@ -648,9 +648,7 @@ export function createMediaModels(
     return config ? { config, source: "default" } : null;
   }
 
-  async function imageViewFor(
-    userId: string,
-  ): Promise<{
+  async function imageViewFor(userId: string): Promise<{
     ready: boolean;
     provider: ImageProviderKind;
     source: "personal" | "default" | null;

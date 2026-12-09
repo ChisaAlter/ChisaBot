@@ -27,7 +27,10 @@ import {
   scenarioRouteOverrides,
 } from "../../../shared/model-scenario-routing";
 import { isStoppedEmptyReplyId } from "../../../shared/stopped-reply";
-import { resolveTurnContext, type TurnContext } from "../../../shared/turn-context";
+import {
+  resolveTurnContext,
+  type TurnContext,
+} from "../../../shared/turn-context";
 import { CHISABOT_WAITING_METADATA } from "../approvals/native-context";
 import type { ApprovalContinuation } from "../approvals/types";
 import type { HeadlessTool } from "../computer/headless-tools";
@@ -251,12 +254,13 @@ export class DshRuntimeAgent
   implements ExecutionSettlementParticipant
 {
   private dshSettled = false;
-  readonly [EXECUTION_SETTLEMENT_PROTOCOL] = (): ExecutionSettlementSnapshot => ({
-    kind: "persistent_kernel",
-    kernel: "dsh",
-    acknowledgesStop: true,
-    settled: this.dshSettled,
-  });
+  readonly [EXECUTION_SETTLEMENT_PROTOCOL] =
+    (): ExecutionSettlementSnapshot => ({
+      kind: "persistent_kernel",
+      kernel: "dsh",
+      acknowledgesStop: true,
+      settled: this.dshSettled,
+    });
   private active?: {
     abort: AbortController;
     client?: DshHostClient;
@@ -1035,7 +1039,9 @@ export class DshRuntimeAgent
             forwardedProps: input.forwardedProps,
           });
         const turnPrompt = this.configuration.promptWorkbench
-          ? await this.configuration.promptWorkbench.snapshot().catch(() => null)
+          ? await this.configuration.promptWorkbench
+              .snapshot()
+              .catch(() => null)
           : null;
         const dynamicNames = new Set(
           contributed.map((surface) => surface.definition.name),

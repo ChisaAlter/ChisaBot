@@ -30,4 +30,21 @@ body:
     attributes:
       label: 范围
       multiple: true
-      options: [chat, devices, pc, android, settings, memory, skills, vault, pages, schedules, im, approvals, agents, infra, docs]
+      options:
+        [
+          chat,
+          devices,
+          pc,
+          android,
+          settings,
+          memory,
+          skills,
+          vault,
+          pages,
+          schedules,
+          im,
+          approvals,
+          agents,
+          infra,
+          docs,
+        ]

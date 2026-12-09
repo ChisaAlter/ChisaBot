@@ -166,11 +166,7 @@ function WritableSkillProposal({
     <DecisionCard
       actions={
         <>
-          <Button
-            disabled={busy}
-            onClick={() => void handleCreate()}
-            size="sm"
-          >
+          <Button disabled={busy} onClick={() => void handleCreate()} size="sm">
             {busyAction === "create"
               ? "正在保存…"
               : replaces

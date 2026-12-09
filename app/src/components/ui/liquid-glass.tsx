@@ -15,7 +15,10 @@ import { useExternalConnection, useTimeout, useWindowEvent } from "@/hooks";
 import { cn } from "@/lib/utils";
 
 function prefersReducedMotion(): boolean {
-  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+  if (
+    typeof window === "undefined" ||
+    typeof window.matchMedia !== "function"
+  ) {
     return false;
   }
   return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -69,18 +72,16 @@ export function GlassLens({
       : size !== undefined
         ? { width: `${size}px` }
         : undefined),
-    ...(!animate || prefersReducedMotion() ? { transition: "none" } : undefined),
+    ...(!animate || prefersReducedMotion()
+      ? { transition: "none" }
+      : undefined),
     ...(!visible ? { opacity: 0 } : undefined),
   };
 
   return (
     <div
       aria-hidden="true"
-      className={cn(
-        "lg-lens",
-        isVertical && "lg-lens-vertical",
-        className,
-      )}
+      className={cn("lg-lens", isVertical && "lg-lens-vertical", className)}
       data-orientation={orientation}
       data-surface="elevated"
       style={lensStyle}
@@ -120,10 +121,7 @@ export interface GlassTabsProps<T extends string = string> {
   /** 透镜相对激活项坐标的内缩偏移（水平默认 0，纵向默认 3px 匹配原型 offsetTop - 3）。 */
   lensInset?: number;
   /** 可选自定义每一项渲染（例如 B 方案微轨含头像、运行绿点与右侧黑胶囊提示）。 */
-  renderTab?: (
-    item: GlassTabItem<T>,
-    state: GlassTabRenderState,
-  ) => ReactNode;
+  renderTab?: (item: GlassTabItem<T>, state: GlassTabRenderState) => ReactNode;
   id?: string;
   style?: CSSProperties;
 }
@@ -347,11 +345,7 @@ export function GlassTabs<T extends string = string>({
 
         if (renderTab) {
           return (
-            <span
-              className="contents"
-              key={item.value}
-              role="presentation"
-            >
+            <span className="contents" key={item.value} role="presentation">
               {renderTab(item, { active, tabProps })}
             </span>
           );
@@ -366,7 +360,10 @@ export function GlassTabs<T extends string = string>({
     </>
   );
 
-  const sharedClass = cn(isVertical ? "lg-tabs-vertical" : "lg-tabs", className);
+  const sharedClass = cn(
+    isVertical ? "lg-tabs-vertical" : "lg-tabs",
+    className,
+  );
 
   if (role === "radiogroup") {
     return (
@@ -780,9 +777,7 @@ export function GlassSlideToConfirm({
         className="lg-slide-fill"
         style={{
           width:
-            phase === "confirmed"
-              ? "100%"
-              : `${offsetX + THUMB_BASE_WIDTH}px`,
+            phase === "confirmed" ? "100%" : `${offsetX + THUMB_BASE_WIDTH}px`,
           transition: fillTransitionValue,
         }}
       />

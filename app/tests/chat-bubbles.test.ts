@@ -125,7 +125,9 @@ describe("shared/chat-bubbles state machine & segmentation", () => {
     expect(single[0]?.joinTop).toBeUndefined();
     expect(single[0]?.joinBottom).toBeUndefined();
 
-    const threeBeats = splitBubbles("早安！\n\n正在检查待办。\n\n有两件事需要先看。");
+    const threeBeats = splitBubbles(
+      "早安！\n\n正在检查待办。\n\n有两件事需要先看。",
+    );
     expect(threeBeats).toHaveLength(3);
     expect(threeBeats.every((s) => s.kind === "text" && !s.wide)).toBe(true);
     expect(threeBeats[0]?.joinTop).toBeUndefined();
@@ -151,7 +153,12 @@ describe("shared/chat-bubbles state machine & segmentation", () => {
     ].join("\n");
 
     const segments = splitBubbles(text);
-    expect(segments.map((s) => s.kind)).toEqual(["text", "draft", "text", "text"]);
+    expect(segments.map((s) => s.kind)).toEqual([
+      "text",
+      "draft",
+      "text",
+      "text",
+    ]);
     expect(segments[0]?.wide).toBe(false);
     expect(segments[0]?.joinBottom).toBeUndefined();
     expect(segments[1]?.title).toBe("会议通知");
@@ -162,7 +169,9 @@ describe("shared/chat-bubbles state machine & segmentation", () => {
 
   test("doc triggers promote to full-column wide doc flow and stay locked", () => {
     expect(hasDocLayoutTriggers("# 第一章\n\n正文")).toBe(true);
-    expect(hasDocLayoutTriggers("看代码：\n\n```ts\nconst x = 1;\n```")).toBe(true);
+    expect(hasDocLayoutTriggers("看代码：\n\n```ts\nconst x = 1;\n```")).toBe(
+      true,
+    );
     expect(
       hasDocLayoutTriggers("| 项目 | 状态 |\n| --- | --- |\n| 任务 | 完成 |"),
     ).toBe(true);
@@ -364,11 +373,7 @@ describe("BotBubbles rendering tiers & cards", () => {
     ].join("\n");
 
     const view = render(
-      h(
-        Providers,
-        null,
-        h(ui.BotBubbles, { streaming: false, text: md }),
-      ),
+      h(Providers, null, h(ui.BotBubbles, { streaming: false, text: md })),
     );
 
     const draftCard = view.getByTestId("chat-draft-card");
@@ -457,8 +462,7 @@ describe("GroupMessageRow embedded anti-double-bubble", () => {
         ?.dataset.surface,
     ).toBe("bare");
     expect(
-      view.container.querySelectorAll('article [data-surface="bubble"]')
-        .length,
+      view.container.querySelectorAll('article [data-surface="bubble"]').length,
     ).toBe(0);
   });
 });
@@ -530,7 +534,8 @@ describe("LiveStatusBubble behavior, dot placement & 800ms minimum dwell", () =>
       ),
     );
     const fallbackText =
-      bubble.querySelector('[data-slot="live-status-label"]')?.textContent ?? "";
+      bubble.querySelector('[data-slot="live-status-label"]')?.textContent ??
+      "";
     expect(fallbackText).toBe("正在处理");
     expect(fallbackText).not.toContain("secret_internal_tool_xyz");
   });
@@ -623,8 +628,16 @@ describe("ReplyGuide reading directory, keyboard, Escape focus return & fallback
                 h("p", { key: "p3" }, "第三段建议内容。"),
               ]
             : [
-                h("p", { key: "p1" }, "无标题时的第一段较长说明文字用于目录兜底。"),
-                h("p", { key: "p2" }, "无标题时的第二段较长说明文字用于目录兜底。"),
+                h(
+                  "p",
+                  { key: "p1" },
+                  "无标题时的第一段较长说明文字用于目录兜底。",
+                ),
+                h(
+                  "p",
+                  { key: "p2" },
+                  "无标题时的第二段较长说明文字用于目录兜底。",
+                ),
               ],
         ),
       ),

@@ -296,12 +296,10 @@ describe("composer dock storage migration to v3", () => {
       h: null,
     });
     expect(saved.v).toBe(3);
-    expect(JSON.parse(backing.get(COMPOSER_DOCK_STORAGE_KEY) ?? "{}")).toEqual(
-      {
-        v: 3,
-        wide: { dx: 0, b: 16, w: 736, h: null },
-      },
-    );
+    expect(JSON.parse(backing.get(COMPOSER_DOCK_STORAGE_KEY) ?? "{}")).toEqual({
+      v: 3,
+      wide: { dx: 0, b: 16, w: 736, h: null },
+    });
 
     const afterReset = resetDockModePref("wide");
     expect(afterReset).toEqual({ v: 3 });
@@ -317,7 +315,10 @@ describe("measureViewportScrollbarGutters cross-browser safety", () => {
   });
 
   test("falls back safely when CSSStyleDeclaration lacks scrollbarGutter (Safari <= 18.1)", () => {
-    expect(measureViewportScrollbarGutters(null)).toEqual({ left: 0, right: 0 });
+    expect(measureViewportScrollbarGutters(null)).toEqual({
+      left: 0,
+      right: 0,
+    });
 
     const fakeViewport = {
       offsetWidth: 680,

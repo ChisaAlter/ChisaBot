@@ -32,7 +32,13 @@ export const ChannelAvatar = memo(function ChannelAvatar({
 
   const avatar =
     channelSize === 1 ? (
-      <BotAvatar agentId={participantIds[0]} decorative selected={selected} size={size} working={working ?? typing} />
+      <BotAvatar
+        agentId={participantIds[0]}
+        decorative
+        selected={selected}
+        size={size}
+        working={working ?? typing}
+      />
     ) : (
       <div className="flex flex-row items-center size-full">
         {participantIds.slice(0, 3).map((c, i, shown) => (
@@ -45,7 +51,13 @@ export const ChannelAvatar = memo(function ChannelAvatar({
               transform: `translateX(${i * -75}%)`,
             }}
           >
-            <BotAvatar agentId={c} decorative selected={selected} size={size / (shown.length / 2)} working={working ?? typing} />
+            <BotAvatar
+              agentId={c}
+              decorative
+              selected={selected}
+              size={size / (shown.length / 2)}
+              working={working ?? typing}
+            />
           </div>
         ))}
       </div>

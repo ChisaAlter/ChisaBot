@@ -37,7 +37,9 @@ export function useAttentionNotifications(bots: BotAttention[] | undefined) {
   useDocumentSync(bots, (_doc, currentBots) => {
     if (!currentBots) return;
     const previous = seen.current;
-    seen.current = new Map(currentBots.map((bot) => [bot.agentId, needsInput(bot)]));
+    seen.current = new Map(
+      currentBots.map((bot) => [bot.agentId, needsInput(bot)]),
+    );
     // The first answer is the state on arrival, not news.
     if (!previous) return;
     let permitted = false;

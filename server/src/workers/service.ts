@@ -98,8 +98,7 @@ export function createWorkerService(
     if (!userId) return;
     try {
       onChanged?.(userId);
-    } catch {
-    }
+    } catch {}
   };
 
   const live = new Map<string, LiveState>();
@@ -382,7 +381,8 @@ export function createWorkerService(
         return;
       }
       const text = (
-        (await repo.readLastAssistantText(worker.thread_id)) ?? outcome.replyText
+        (await repo.readLastAssistantText(worker.thread_id)) ??
+        outcome.replyText
       ).trim();
       if (state.plan?.length) {
         state.plan = state.plan.map((step) =>
@@ -395,7 +395,10 @@ export function createWorkerService(
         worker.id,
         "done",
         {
-          result: clipText(text || "（任务做完了，但没有写结果。）", RESULT_LIMIT),
+          result: clipText(
+            text || "（任务做完了，但没有写结果。）",
+            RESULT_LIMIT,
+          ),
         },
         state.plan,
         true,
@@ -563,7 +566,11 @@ export function createWorkerService(
               teardownLive(worker.id);
               throw claimErr;
             }
-            if (!claimed || state.cancelled || state.controller.signal.aborted) {
+            if (
+              !claimed ||
+              state.cancelled ||
+              state.controller.signal.aborted
+            ) {
               teardownLive(worker.id);
               continue;
             }
@@ -634,7 +641,10 @@ export function createWorkerService(
                 let pollDelayMs = worker.status === "waiting" ? 5_000 : 2_000;
                 for (;;) {
                   const current = await repo.findById(worker.id);
-                  if (!current || !ACTIVE_WORKER_STATUSES.includes(current.status)) {
+                  if (
+                    !current ||
+                    !ACTIVE_WORKER_STATUSES.includes(current.status)
+                  ) {
                     return;
                   }
                   const state = await repo.readDurableTurn(
@@ -652,7 +662,8 @@ export function createWorkerService(
                       state?.status === "finished"
                         ? {
                             result: clipText(
-                              state.replyText || "（任务做完了，但没有文字结果。）",
+                              state.replyText ||
+                                "（任务做完了，但没有文字结果。）",
                               RESULT_LIMIT,
                             ),
                           }
@@ -681,7 +692,8 @@ export function createWorkerService(
                     lastObservedStatus = state.status;
                     pollDelayMs = state.status === "waiting" ? 5_000 : 2_000;
                   } else {
-                    const maxDelay = state.status === "waiting" ? 10_000 : 3_000;
+                    const maxDelay =
+                      state.status === "waiting" ? 10_000 : 3_000;
                     pollDelayMs = Math.min(
                       maxDelay,
                       Math.round(pollDelayMs * 1.5),
@@ -870,7 +882,12 @@ export function createWorkerService(
       if (!stopped) {
         const after = await repo.findById(workerId);
         return (
-          evaluateNonActiveCancelOutcome(after, found.status, undefined, strict) ?? {
+          evaluateNonActiveCancelOutcome(
+            after,
+            found.status,
+            undefined,
+            strict,
+          ) ?? {
             cancelled: false,
             status: after?.status ?? found.status,
             irreversible: true,

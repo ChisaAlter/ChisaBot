@@ -12,31 +12,39 @@ const PUNCT = /[\p{P}\p{S}]/u;
 const SPACE = /\s/u;
 
 function fixEmphasisInText(text: string): string {
-  return text.replace(/\*\*(?![\s*])([^*\n]*?[^\s*])\*\*/gu, (whole, inner: string, offset: number, all: string) => {
-    const before = offset > 0 ? all[offset - 1] : "";
-    const after = all[offset + whole.length] ?? "";
-    let lead = "";
-    let body = inner;
-    let tail = "";
-    // 结尾标点：后面紧跟文字（不是空白、不是标点）时挪到外面
-    if (after && !SPACE.test(after) && !PUNCT.test(after) && after !== "*") {
-      const m = /[\p{P}\p{S}]+$/u.exec(body);
-      if (m && m[0].length < body.length) {
-        tail = m[0];
-        body = body.slice(0, -tail.length);
+  return text.replace(
+    /\*\*(?![\s*])([^*\n]*?[^\s*])\*\*/gu,
+    (whole, inner: string, offset: number, all: string) => {
+      const before = offset > 0 ? all[offset - 1] : "";
+      const after = all[offset + whole.length] ?? "";
+      let lead = "";
+      let body = inner;
+      let tail = "";
+      // 结尾标点：后面紧跟文字（不是空白、不是标点）时挪到外面
+      if (after && !SPACE.test(after) && !PUNCT.test(after) && after !== "*") {
+        const m = /[\p{P}\p{S}]+$/u.exec(body);
+        if (m && m[0].length < body.length) {
+          tail = m[0];
+          body = body.slice(0, -tail.length);
+        }
       }
-    }
-    // 开头标点：前面紧跟文字时挪到外面
-    if (before && !SPACE.test(before) && !PUNCT.test(before) && before !== "*") {
-      const m = /^[\p{P}\p{S}]+/u.exec(body);
-      if (m && m[0].length < body.length) {
-        lead = m[0];
-        body = body.slice(lead.length);
+      // 开头标点：前面紧跟文字时挪到外面
+      if (
+        before &&
+        !SPACE.test(before) &&
+        !PUNCT.test(before) &&
+        before !== "*"
+      ) {
+        const m = /^[\p{P}\p{S}]+/u.exec(body);
+        if (m && m[0].length < body.length) {
+          lead = m[0];
+          body = body.slice(lead.length);
+        }
       }
-    }
-    if (!lead && !tail) return whole;
-    return `${lead}**${body}**${tail}`;
-  });
+      if (!lead && !tail) return whole;
+      return `${lead}**${body}**${tail}`;
+    },
+  );
 }
 
 /** 只改正文：``` 代码块、行内 `代码` 原样保留。 */

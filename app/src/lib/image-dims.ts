@@ -5,8 +5,14 @@
 export type ImageDims = { width: number; height: number };
 
 const side = (value: unknown): value is number =>
-  typeof value === "number" && Number.isInteger(value) && value > 0 && value <= 100_000;
+  typeof value === "number" &&
+  Number.isInteger(value) &&
+  value > 0 &&
+  value <= 100_000;
 
-export function readImageDims(width: unknown, height: unknown): ImageDims | undefined {
+export function readImageDims(
+  width: unknown,
+  height: unknown,
+): ImageDims | undefined {
   return side(width) && side(height) ? { width, height } : undefined;
 }

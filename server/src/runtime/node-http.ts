@@ -201,9 +201,8 @@ export function createNodeServeAdapter(
         const incoming = (
           bindings as { incoming?: IncomingMessage } | undefined
         )?.incoming;
-        const outgoing = (
-          bindings as { outgoing?: ServerResponse } | undefined
-        )?.outgoing;
+        const outgoing = (bindings as { outgoing?: ServerResponse } | undefined)
+          ?.outgoing;
         const serverShim: RuntimeServerContext = {
           timeout(_req, seconds) {
             const ms = seconds <= 0 ? 0 : Math.round(seconds * 1000);

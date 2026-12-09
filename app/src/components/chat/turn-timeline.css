@@ -87,7 +87,8 @@ button.reply-quote-pill:hover {
 
 /* 点击引用胶囊跳回定位原消息时的 1.2s 焦点高亮（单次播放，不循环） */
 .is-quote-flash {
-  animation: quote-target-flash 1.2s var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1));
+  animation: quote-target-flash 1.2s
+    var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1));
 }
 
 @keyframes quote-target-flash {
@@ -1029,7 +1030,8 @@ html[data-canvas="wallpaper"] .tl-rail-anchor {
 .refused-card-v2 {
   width: min(100%, var(--chat-card-sub-w, 560px));
   border-radius: var(--r-12, 12px);
-  border: 1px solid color-mix(in srgb, var(--sem-danger) 32%, var(--inset-border));
+  border: 1px solid
+    color-mix(in srgb, var(--sem-danger) 32%, var(--inset-border));
   background: color-mix(in srgb, var(--inset-bg) 88%, var(--sem-danger-soft));
   padding: 12px 14px;
   color: var(--ink-1);

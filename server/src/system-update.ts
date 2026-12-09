@@ -45,7 +45,9 @@ export type SystemUpdateService = {
     options?: { full?: boolean },
   ): Promise<{ id: string } | { error: string; status: 409 | 503 }>;
   /** 宿主机写完一个任务后，补一条审计（每个任务只记一次）。 */
-  pollFinishedJobs(record: (job: NonNullable<SystemUpdateOverview["job"]>) => Promise<void>): Promise<void>;
+  pollFinishedJobs(
+    record: (job: NonNullable<SystemUpdateOverview["job"]>) => Promise<void>,
+  ): Promise<void>;
 };
 
 const MAX_STATE_BYTES = 512 * 1024;
@@ -64,8 +66,13 @@ export function createSystemUpdateService(options: {
   const stateFile = dir ? path.join(dir, "state", "state.json") : "";
   const magpieFile = dir ? path.join(dir, "state", "magpie.json") : "";
   const auditedFile = dir ? path.join(requestsDir, ".audited.json") : "";
-  const configured = Boolean(dir && existsSync(requestsDir) && existsSync(path.dirname(stateFile)));
-  let cachedOverview: { value: SystemUpdateOverview; expiresAt: number } | null = null;
+  const configured = Boolean(
+    dir && existsSync(requestsDir) && existsSync(path.dirname(stateFile)),
+  );
+  let cachedOverview: {
+    value: SystemUpdateOverview;
+    expiresAt: number;
+  } | null = null;
   let inflightOverview: Promise<SystemUpdateOverview> | null = null;
 
   async function readState(): Promise<unknown> {
@@ -98,12 +105,18 @@ export function createSystemUpdateService(options: {
     } catch {
       return [];
     }
-    const candidates = names.filter((name) => /^[A-Za-z0-9_-]{6,64}\.json$/u.test(name));
+    const candidates = names.filter((name) =>
+      /^[A-Za-z0-9_-]{6,64}\.json$/u.test(name),
+    );
     const actions = await Promise.all(
       candidates.map(async (name): Promise<SystemUpdateAction | null> => {
         try {
-          const body = JSON.parse(await readFile(path.join(requestsDir, name), "utf8"));
-          return (SYSTEM_UPDATE_ACTIONS as readonly string[]).includes(body?.action)
+          const body = JSON.parse(
+            await readFile(path.join(requestsDir, name), "utf8"),
+          );
+          return (SYSTEM_UPDATE_ACTIONS as readonly string[]).includes(
+            body?.action,
+          )
             ? (body.action as SystemUpdateAction)
             : null;
         } catch {
@@ -112,11 +125,16 @@ export function createSystemUpdateService(options: {
         }
       }),
     );
-    return actions.filter((action): action is SystemUpdateAction => action !== null);
+    return actions.filter(
+      (action): action is SystemUpdateAction => action !== null,
+    );
   }
 
   const sourceDir = options.sourceDir?.trim();
-  const source = sourceDir && /^\/[A-Za-z0-9._/-]{1,200}$/u.test(sourceDir) ? { sourceDir } : {};
+  const source =
+    sourceDir && /^\/[A-Za-z0-9._/-]{1,200}$/u.test(sourceDir)
+      ? { sourceDir }
+      : {};
 
   async function loadOverview(): Promise<SystemUpdateOverview> {
     const [rawState, rawMagpie, pendingActions] = await Promise.all([
@@ -126,13 +144,20 @@ export function createSystemUpdateService(options: {
     ]);
     const magpie = projectMagpieGatewayState(rawMagpie);
     return {
-      ...projectSystemUpdateState(rawState, options.running, pendingActions, now()),
+      ...projectSystemUpdateState(
+        rawState,
+        options.running,
+        pendingActions,
+        now(),
+      ),
       ...(magpie ? { magpie } : {}),
       ...source,
     };
   }
 
-  async function overview(opts?: { bypassCache?: boolean }): Promise<SystemUpdateOverview> {
+  async function overview(opts?: {
+    bypassCache?: boolean;
+  }): Promise<SystemUpdateOverview> {
     if (!configured) {
       return {
         ...projectSystemUpdateState(null, options.running, [], now()),
@@ -141,7 +166,11 @@ export function createSystemUpdateService(options: {
       };
     }
     const currentNow = now();
-    if (!opts?.bypassCache && cachedOverview && currentNow < cachedOverview.expiresAt) {
+    if (
+      !opts?.bypassCache &&
+      cachedOverview &&
+      currentNow < cachedOverview.expiresAt
+    ) {
       return cachedOverview.value;
     }
     if (!opts?.bypassCache && inflightOverview) {
@@ -166,19 +195,30 @@ export function createSystemUpdateService(options: {
     configured,
     overview: () => overview(),
     async request(action, actor, expectCommit, requestOptions) {
-      if (!configured) return { error: "这个部署没有安装宿主机更新程序。", status: 503 };
+      if (!configured)
+        return { error: "这个部署没有安装宿主机更新程序。", status: 503 };
       const state = await overview({ bypassCache: true });
       if (!state.updaterOnline && action !== "check")
-        return { error: "宿主机更新程序没有在运行，暂时不能更新或回滚。", status: 503 };
+        return {
+          error: "宿主机更新程序没有在运行，暂时不能更新或回滚。",
+          status: 503,
+        };
       const busy =
-        (state.job && (state.job.status === "running" || state.job.status === "queued")) ||
+        (state.job &&
+          (state.job.status === "running" || state.job.status === "queued")) ||
         state.pending.some((item) => item !== "check");
-      if (busy && action !== "check") return { error: "已经有一个更新或回滚在进行中。", status: 409 };
+      if (busy && action !== "check")
+        return { error: "已经有一个更新或回滚在进行中。", status: 409 };
       if (state.externalBusy && action !== "check")
-        return { error: "宿主机上有人正在手动运行更新或回滚，等它结束再试。", status: 409 };
-      if (action === "rollback" && !state.previous) return { error: "没有可以回滚到的上一版。", status: 409 };
+        return {
+          error: "宿主机上有人正在手动运行更新或回滚，等它结束再试。",
+          status: 409,
+        };
+      if (action === "rollback" && !state.previous)
+        return { error: "没有可以回滚到的上一版。", status: 409 };
       // 依赖或底座变了不再拒绝：宿主机自动改为完整构建（「一键完整更新」）。
-      if (action === "check" && state.pending.includes("check")) return { id: "pending" };
+      if (action === "check" && state.pending.includes("check"))
+        return { id: "pending" };
       const id = `${action}-${randomUUID().replace(/-/gu, "").slice(0, 20)}`;
       const body = {
         id,
@@ -186,8 +226,12 @@ export function createSystemUpdateService(options: {
         requestedAt: new Date(now()).toISOString(),
         actor: (actor.name || actor.email || actor.id).slice(0, 80),
         actorId: actor.id.slice(0, 80),
-        ...(expectCommit && /^[0-9a-f]{40}$/u.test(expectCommit) ? { expectCommit } : {}),
-        ...(action === "update" && (requestOptions?.full || state.depsChanged) ? { mode: "full" } : {}),
+        ...(expectCommit && /^[0-9a-f]{40}$/u.test(expectCommit)
+          ? { expectCommit }
+          : {}),
+        ...(action === "update" && (requestOptions?.full || state.depsChanged)
+          ? { mode: "full" }
+          : {}),
       };
       try {
         atomicWriteFileUniqueSync(
@@ -197,7 +241,10 @@ export function createSystemUpdateService(options: {
         );
       } catch {
         // 目录是 Docker 自己建的（root 所有）= 宿主机更新服务没装：页面上有安装命令。
-        return { error: "无法写入更新请求：宿主机更新服务没有安装好。", status: 503 };
+        return {
+          error: "无法写入更新请求：宿主机更新服务没有安装好。",
+          status: 503,
+        };
       }
       cachedOverview = null;
       return { id };
@@ -206,7 +253,12 @@ export function createSystemUpdateService(options: {
       if (!configured) return;
       const job = (await overview()).job;
       if (!job || job.action === "check") return;
-      if (job.status !== "succeeded" && job.status !== "failed" && job.status !== "rolled_back") return;
+      if (
+        job.status !== "succeeded" &&
+        job.status !== "failed" &&
+        job.status !== "rolled_back"
+      )
+        return;
       let audited: string[] = [];
       try {
         audited = JSON.parse(await readFile(auditedFile, "utf8"));
@@ -237,7 +289,10 @@ export function createSystemUpdateRoutes(options: {
   const { service, requireUser, auditStore } = options;
   const routes = new Hono<{ Variables: AppVariables }>();
 
-  async function audit(actorUserId: string | undefined, payload: Record<string, unknown>) {
+  async function audit(
+    actorUserId: string | undefined,
+    payload: Record<string, unknown>,
+  ) {
     if (!auditStore) return;
     try {
       await recordAuditEvent(auditStore, {
@@ -284,17 +339,26 @@ export function createSystemUpdateRoutes(options: {
       let full = false;
       if (action === "update") {
         try {
-          const body = (await context.req.json()) as { expectCommit?: unknown; mode?: unknown };
-          if (typeof body?.expectCommit === "string") expectCommit = body.expectCommit;
+          const body = (await context.req.json()) as {
+            expectCommit?: unknown;
+            mode?: unknown;
+          };
+          if (typeof body?.expectCommit === "string")
+            expectCommit = body.expectCommit;
           full = body?.mode === "full";
         } catch {
           expectCommit = undefined;
         }
       }
-      const result = await service.request(action, actor, expectCommit, { full });
+      const result = await service.request(action, actor, expectCommit, {
+        full,
+      });
       if ("error" in result) {
         if (action !== "check")
-          await audit(actor.id, { change: `system_update.${action}.refused`, detail: result.error });
+          await audit(actor.id, {
+            change: `system_update.${action}.refused`,
+            detail: result.error,
+          });
         return context.json({ error: result.error }, result.status);
       }
       if (action !== "check")
@@ -304,7 +368,10 @@ export function createSystemUpdateRoutes(options: {
           ...(expectCommit ? { commit: expectCommit } : {}),
           ...(full ? { mode: "full" } : {}),
         });
-      return context.json({ id: result.id, overview: await service.overview() }, 202);
+      return context.json(
+        { id: result.id, overview: await service.overview() },
+        202,
+      );
     });
   }
 

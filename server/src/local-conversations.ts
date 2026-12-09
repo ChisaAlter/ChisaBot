@@ -259,7 +259,11 @@ export function mergeConversationMessages(
     if (known.has(message.id)) continue;
     known.add(message.id);
     // 保持 assistant(toolCalls) 与其 tool(toolCallId) 严格紧邻，避免运行中直插落库的用户消息插在工具调用与结果之间导致上游 API 400 或重发调用。
-    if (message.role === "tool" && "toolCallId" in message && message.toolCallId) {
+    if (
+      message.role === "tool" &&
+      "toolCallId" in message &&
+      message.toolCallId
+    ) {
       const toolCallId = message.toolCallId;
       const callIndex = messages.findIndex(
         (candidate) =>
@@ -702,7 +706,8 @@ function areMessagesJsonEquivalent(a: unknown, b: unknown, depth = 0): boolean {
     return a === b || (Number.isNaN(a) && Number.isNaN(b));
   }
   if (Array.isArray(a) || Array.isArray(b)) {
-    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length)
+      return false;
     for (let i = 0; i < a.length; i++) {
       const av = isOmittedJsonValue(a[i]) ? null : a[i];
       const bv = isOmittedJsonValue(b[i]) ? null : b[i];
@@ -726,7 +731,8 @@ function areMessagesJsonEquivalent(a: unknown, b: unknown, depth = 0): boolean {
     const va = recA[k];
     if (isOmittedJsonValue(va)) continue;
     const vb = recB[k];
-    if (isOmittedJsonValue(vb) || !areMessagesJsonEquivalent(va, vb, depth + 1)) return false;
+    if (isOmittedJsonValue(vb) || !areMessagesJsonEquivalent(va, vb, depth + 1))
+      return false;
     countA++;
   }
   return countA === countB;
@@ -1840,7 +1846,9 @@ class PostgresAgentRunner implements ConversationRunner {
   >();
   private onRunCommitted?: (event: { threadId: string; runId: string }) => void;
   setRunCommittedListener(
-    listener: ((event: { threadId: string; runId: string }) => void) | undefined,
+    listener:
+      | ((event: { threadId: string; runId: string }) => void)
+      | undefined,
   ): void {
     this.onRunCommitted = listener;
   }
@@ -2016,10 +2024,7 @@ class PostgresAgentRunner implements ConversationRunner {
   }
 
   /** 向父对话广播后台任务等待审批的来源归属通知（纯事件，零锁、零 DB 写）。 */
-  notifyWorkerWaiting(
-    parentThreadId: string,
-    info: WorkerWaitingNotice,
-  ): void {
+  notifyWorkerWaiting(parentThreadId: string, info: WorkerWaitingNotice): void {
     const event = {
       type: EventType.CUSTOM,
       name: "chisabot.worker.waiting",
@@ -3042,7 +3047,8 @@ class PostgresAgentRunner implements ConversationRunner {
           threadId,
           runId: entry.runId,
         } as BaseEvent);
-      const stopRequested = entry.stopped || readStopIntent() === "recover_stop";
+      const stopRequested =
+        entry.stopped || readStopIntent() === "recover_stop";
       if (stopRequested && !terminal) {
         /*
          * CB-150 backstop for runtimes that honour Stop by simply ending the stream (no terminal
@@ -4559,10 +4565,7 @@ export type LocalRunControl = {
     threadId: string,
     message: Message,
   ): Promise<{ action: "cut" | "next-step" | "segment-cut" | "queued" }>;
-  notifyWorkerWaiting?(
-    parentThreadId: string,
-    info: WorkerWaitingNotice,
-  ): void;
+  notifyWorkerWaiting?(parentThreadId: string, info: WorkerWaitingNotice): void;
 };
 
 export type LocalConversationBackend = {
@@ -5429,7 +5432,8 @@ export async function createLocalConversations(
           );
         }
         let saved = await inbox.get(threadId, id);
-        let status = saved?.status ?? (canAutoDelegate ? "delegated" : "queued");
+        let status =
+          saved?.status ?? (canAutoDelegate ? "delegated" : "queued");
         let steerAction:
           | "cut"
           | "next-step"
@@ -5637,7 +5641,9 @@ export async function createLocalConversations(
           });
           if (withdrawn) {
             runner.removePersistedUserMessage(threadId, id);
-            await store.removePersistedUserMessage(threadId, id).catch(() => {});
+            await store
+              .removePersistedUserMessage(threadId, id)
+              .catch(() => {});
           }
           return Response.json({ ok: withdrawn, withdrawn });
         }
@@ -5916,7 +5922,9 @@ export async function createLocalConversations(
       triageClassifier = classifier;
     },
     setRunCommittedListener: (
-      listener: ((event: { threadId: string; runId: string }) => void) | undefined,
+      listener:
+        | ((event: { threadId: string; runId: string }) => void)
+        | undefined,
     ) => {
       runner.setRunCommittedListener(listener);
     },

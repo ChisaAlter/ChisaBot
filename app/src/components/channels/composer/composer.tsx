@@ -34,10 +34,7 @@ import {
   ModelPickerOpenRequestContext,
 } from "@/components/agents/model-picker";
 import { attachmentModality } from "@/components/channels/chat-messages";
-import {
-  GlassSweepOverlay,
-  useGlassSweep,
-} from "@/components/ui/liquid-glass";
+import { GlassSweepOverlay, useGlassSweep } from "@/components/ui/liquid-glass";
 import { SmoothCollapse } from "@/components/ui/motion-primitives";
 import { toast } from "@/components/ui/toast";
 import {
@@ -260,7 +257,9 @@ export function resolveComposerPlaceholder({
 }): string {
   if (composing) return "";
   if (isBusy && canQueue && !disabled) {
-    return portrait ? "可直接输入插话…" : "正在回复，可直接输入插话…（Esc 停止）";
+    return portrait
+      ? "可直接输入插话…"
+      : "正在回复，可直接输入插话…（Esc 停止）";
   }
   return compact ? "输入消息…" : "有什么想让 BOT 帮你做的？用 @ 指定 BOT";
 }
@@ -3576,9 +3575,7 @@ export function ComposerShell({
           <div
             className={cn(
               "composer-editor-slot min-w-0",
-              isPill
-                ? "glass-composer-bar"
-                : "flex min-h-0 flex-1 flex-col",
+              isPill ? "glass-composer-bar" : "flex min-h-0 flex-1 flex-col",
             )}
           >
             {isPill ? pillLeading : null}
@@ -3688,7 +3685,10 @@ export function StopFailedButton({
   return (
     <Button
       aria-label={"停止失败，重试"}
-      className={cn(className, "w-auto whitespace-nowrap px-3 text-xs font-medium")}
+      className={cn(
+        className,
+        "w-auto whitespace-nowrap px-3 text-xs font-medium",
+      )}
       data-testid="composer-stop-failed"
       onClick={onRetry}
       onMouseDown={(event) => event.preventDefault()}

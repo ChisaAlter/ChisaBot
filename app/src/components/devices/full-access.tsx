@@ -10,7 +10,10 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useRef, useState } from "react";
 import { PageRows } from "@/components/layout/page-shell";
-import { SettingsRow, StatusPill } from "@/components/settings/settings-primitives";
+import {
+  SettingsRow,
+  StatusPill,
+} from "@/components/settings/settings-primitives";
 import { useAsyncAction } from "@/components/ui/async-action";
 import { Button, T } from "@/components/ui/button";
 import { confirmDialog } from "@/components/ui/confirm";

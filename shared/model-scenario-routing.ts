@@ -113,7 +113,8 @@ export const MODEL_SCENARIO_LABELS: Record<
   },
   triage: {
     label: "直插分诊（triage）",
-    description: "写工具或审批阻塞期的轻量非阻塞意图分诊（修订 vs 并行后台），要求低延迟",
+    description:
+      "写工具或审批阻塞期的轻量非阻塞意图分诊（修订 vs 并行后台），要求低延迟",
   },
   test: {
     label: "自检（test）",

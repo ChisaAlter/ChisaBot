@@ -202,7 +202,8 @@ function registerIpc(ctx) {
       if (!sshFingerprint) {
         return {
           ok: false,
-          error: "缺少已验证的 SSH 主机公钥指纹，请先完成服务器预检并确认指纹。",
+          error:
+            "缺少已验证的 SSH 主机公钥指纹，请先完成服务器预检并确认指纹。",
         };
       }
     }
@@ -558,8 +559,8 @@ function registerIpc(ctx) {
     ctx.diagnosticsLog.buildExportPayload({
       clientVersion: ctx.pkg.version,
       agentState: ctx.agent?.state || "offline",
-      accessibilityGrants:
-        ctx.getAccessibilityBridge().authorizer.snapshot().grants.length,
+      accessibilityGrants: ctx.getAccessibilityBridge().authorizer.snapshot()
+        .grants.length,
     }),
   );
   handleWeb("pc:browser-profiles", () =>

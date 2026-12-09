@@ -111,7 +111,9 @@ export function redirectUriFor(publicUrl: string): string {
   try {
     parsed = new URL(trimmed);
   } catch {
-    throw new Error("CHISABOT_PUBLIC_URL 不是合法的 URL，无法构造受控 redirect_uri。");
+    throw new Error(
+      "CHISABOT_PUBLIC_URL 不是合法的 URL，无法构造受控 redirect_uri。",
+    );
   }
   if (
     (parsed.protocol !== "https:" && parsed.protocol !== "http:") ||
@@ -345,7 +347,13 @@ export function verifyOAuthCallbackBinding(
     completerUserId: string;
     currentConfigRevision?: string;
   },
-): { ok: true } | { ok: false; code: "COMPLETER_MISMATCH" | "CONFIG_REVISION_DRIFT"; reason: string } {
+):
+  | { ok: true }
+  | {
+      ok: false;
+      code: "COMPLETER_MISMATCH" | "CONFIG_REVISION_DRIFT";
+      reason: string;
+    } {
   const initiator = state.initiatorUserId ?? state.userId;
   if (!input.completerUserId || input.completerUserId !== initiator) {
     return {
@@ -737,7 +745,12 @@ export function classifyOAuthRefreshFailure(input: {
     };
   }
 
-  if (status >= 500 || status === 429 || status === 408 || (status >= 300 && status < 400)) {
+  if (
+    status >= 500 ||
+    status === 429 ||
+    status === 408 ||
+    (status >= 300 && status < 400)
+  ) {
     return {
       shouldClearCredential: false,
       transient: true,

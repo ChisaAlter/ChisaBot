@@ -27,7 +27,9 @@ export function ShowThinkingPreference() {
       <ItemContent>
         <ItemTitle>{"显示思考过程"}</ItemTitle>
         <ItemDescription>
-          {"默认关闭以保持回复简洁；开启后在 AI 回复气泡顶部显示思考过程与耗时。"}
+          {
+            "默认关闭以保持回复简洁；开启后在 AI 回复气泡顶部显示思考过程与耗时。"
+          }
         </ItemDescription>
       </ItemContent>
       <ItemActions>

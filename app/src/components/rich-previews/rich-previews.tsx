@@ -444,7 +444,11 @@ function PileCardMedia({
   );
 }
 
-function ExternalImageResolvingCard({ item }: { item: ExternalResolvingImage }) {
+function ExternalImageResolvingCard({
+  item,
+}: {
+  item: ExternalResolvingImage;
+}) {
   const label = item.alt.trim();
   return (
     <div
@@ -897,7 +901,10 @@ function useResolvedImages(
       hasUpdated &&
       data?.imagePending === true &&
       previewPollCount(image.src) < PREVIEW_PENDING_POLL_MAX;
-    if (!result || (!result.isError && (result.isPending || stillPollingPending))) {
+    if (
+      !result ||
+      (!result.isError && (result.isPending || stillPollingPending))
+    ) {
       return { kind: "resolving", sourceUrl: image.src, alt: image.alt };
     }
     return { kind: "failed", sourceUrl: image.src, alt: image.alt };
@@ -1068,7 +1075,8 @@ function FileCardInner({
   const sameOrigin = url.startsWith("/") && !url.startsWith("//");
   const isImage =
     sameOrigin &&
-    (/^image\/(png|jpeg|gif|webp)$/.test(mimeType ?? "") || IMAGE_EXTS.has(ext));
+    (/^image\/(png|jpeg|gif|webp)$/.test(mimeType ?? "") ||
+      IMAGE_EXTS.has(ext));
   const isPdf = sameOrigin && (mimeType === "application/pdf" || ext === "pdf");
   const isDocx = sameOrigin && isDocxFile(ext, mimeType);
   const isTextDoc =
@@ -1504,14 +1512,13 @@ function MessageRichPreviewsInner({
   );
   const imageSet = useMemo(
     () =>
-      foundImages.length > 0
-        ? new Set(foundImages.map((i) => i.src))
-        : null,
+      foundImages.length > 0 ? new Set(foundImages.map((i) => i.src)) : null,
     [foundImages],
   );
   // 用户的消息：句子中间的链接也出卡（extractUserLinks）；机器人的只认单独一行的（§48）。
   const userLinks = useMemo(
-    () => (isUser && HAS_HTTP_URL_RE.test(text) ? extractUserLinks(text) : null),
+    () =>
+      isUser && HAS_HTTP_URL_RE.test(text) ? extractUserLinks(text) : null,
     [isUser, text],
   );
   const links = useMemo(() => {
@@ -1545,9 +1552,7 @@ function MessageRichPreviewsInner({
     const uniqueWorkspace = workspaceFiles.filter(
       (file) => !seen.has(file.url),
     );
-    return uniqueWorkspace.length > 0
-      ? [...given, ...uniqueWorkspace]
-      : given;
+    return uniqueWorkspace.length > 0 ? [...given, ...uniqueWorkspace] : given;
   }, [media?.files, workspaceFiles]);
   if (hasExternalImages) {
     return (
@@ -1594,10 +1599,7 @@ export const MessageRichPreviews = memo(function MessageRichPreviews(
     return null;
   }
   return (
-    <MessageRichPreviewsInner
-      {...props}
-      initiallyUnsettled={grewSinceMount}
-    />
+    <MessageRichPreviewsInner {...props} initiallyUnsettled={grewSinceMount} />
   );
 });
 

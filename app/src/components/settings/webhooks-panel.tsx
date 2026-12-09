@@ -339,7 +339,9 @@ function CreateWebhookDialog({
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Field>
-            <FieldLabel htmlFor="webhook-create-vendor">{"签名协议族"}</FieldLabel>
+            <FieldLabel htmlFor="webhook-create-vendor">
+              {"签名协议族"}
+            </FieldLabel>
             <Select
               onValueChange={(value) => {
                 if (
@@ -732,7 +734,9 @@ export function WebhooksPanel() {
                           {botNameById.get(rule.agentId) ?? rule.agentId}
                         </StatusPill>
                         {!rule.hasSecret ? (
-                          <StatusPill tone="warn">{"待配置签名密钥"}</StatusPill>
+                          <StatusPill tone="warn">
+                            {"待配置签名密钥"}
+                          </StatusPill>
                         ) : null}
                       </ItemTitle>
                       <ItemDescription className="line-clamp-2">
@@ -781,7 +785,11 @@ export function WebhooksPanel() {
                         >
                           {ingressUrl}
                         </code>
-                        <CopyButton size="sm" value={ingressUrl} variant="outline">
+                        <CopyButton
+                          size="sm"
+                          value={ingressUrl}
+                          variant="outline"
+                        >
                           {"复制地址"}
                         </CopyButton>
                       </div>
@@ -862,7 +870,9 @@ export function WebhooksPanel() {
                   label: `${WEBHOOK_RUN_STATUS_LABELS[status]} (${counts?.[status] ?? 0})`,
                 })),
               ]}
-              onChange={(next) => setSelectedStatus(next as WebhookRunStatus | "all")}
+              onChange={(next) =>
+                setSelectedStatus(next as WebhookRunStatus | "all")
+              }
               value={selectedStatus}
             />
           </div>

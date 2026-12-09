@@ -1,4 +1,9 @@
-import { IconChartBar, IconDownload, IconRefresh, IconX } from "@tabler/icons-react";
+import {
+  IconChartBar,
+  IconDownload,
+  IconRefresh,
+  IconX,
+} from "@tabler/icons-react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import {
@@ -154,7 +159,10 @@ export function UsageAnalyticsCard({
 
   const exportAction = useAsyncAction(
     async () => {
-      if (rangeMode === "custom" && (!trimmedSince || !sinceValid || !untilValid)) {
+      if (
+        rangeMode === "custom" &&
+        (!trimmedSince || !sinceValid || !untilValid)
+      ) {
         throw new Error("请先填写合法的 YYYY-MM-DD 起始日期后再导出 CSV。");
       }
       await downloadUsageCsv(queryParams);
@@ -353,9 +361,15 @@ export function UsageAnalyticsCard({
                       <th className="py-1.5 text-left font-medium">
                         {DIMENSION_HEADERS[dimension]}
                       </th>
-                      <th className="py-1.5 text-right font-medium">{"调用"}</th>
-                      <th className="py-1.5 text-right font-medium">{"失败"}</th>
-                      <th className="py-1.5 text-right font-medium">{"Token"}</th>
+                      <th className="py-1.5 text-right font-medium">
+                        {"调用"}
+                      </th>
+                      <th className="py-1.5 text-right font-medium">
+                        {"失败"}
+                      </th>
+                      <th className="py-1.5 text-right font-medium">
+                        {"Token"}
+                      </th>
                       <th className="py-1.5 text-right font-medium">
                         {"成本估算"}
                       </th>

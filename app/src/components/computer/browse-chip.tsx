@@ -1,8 +1,4 @@
-import {
-  IconAlertTriangle,
-  IconLoader2,
-  IconWorld,
-} from "@tabler/icons-react";
+import { IconAlertTriangle, IconLoader2, IconWorld } from "@tabler/icons-react";
 import { useNavigate } from "@tanstack/react-router";
 import "@/components/chat/turn-timeline.css";
 

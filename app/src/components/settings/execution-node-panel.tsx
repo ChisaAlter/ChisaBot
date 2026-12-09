@@ -24,7 +24,12 @@ import {
 } from "@/components/settings/settings-primitives";
 import { Button } from "@/components/ui/button";
 import { confirmDialog } from "@/components/ui/confirm";
-import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
+import {
+  Field,
+  FieldDescription,
+  FieldGroup,
+  FieldLabel,
+} from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import {
   Item,
@@ -147,9 +152,7 @@ export function ExecutionNodePanel({ settingItem }: { settingItem?: string }) {
     onSuccess: ({ node, health }) => {
       void refreshNodes();
       if (health.ok) {
-        toast.success(
-          `节点「${node.name}」连通正常（${health.latencyMs} ms）`,
-        );
+        toast.success(`节点「${node.name}」连通正常（${health.latencyMs} ms）`);
       } else {
         toast.error(
           `节点「${node.name}」探活失败：${health.error ?? `HTTP ${health.status ?? "错误"}`}`,
@@ -260,7 +263,9 @@ export function ExecutionNodePanel({ settingItem }: { settingItem?: string }) {
             />
           ) : nodes.length === 0 ? (
             <PageEmpty>
-              {"尚未配置远程执行节点。点击「添加执行节点」即可热切换远端 agent-computer 服务。"}
+              {
+                "尚未配置远程执行节点。点击「添加执行节点」即可热切换远端 agent-computer 服务。"
+              }
             </PageEmpty>
           ) : (
             <PageRows>
@@ -483,7 +488,9 @@ export function ExecutionNodePanel({ settingItem }: { settingItem?: string }) {
                   {"允许内网 / 专网 HTTP 地址"}
                 </FieldLabel>
                 <FieldDescription>
-                  {"开启后允许连接局域网或 Tailscale/VPN 节点，仍始终拦截云元数据地址。"}
+                  {
+                    "开启后允许连接局域网或 Tailscale/VPN 节点，仍始终拦截云元数据地址。"
+                  }
                 </FieldDescription>
               </div>
               <Switch

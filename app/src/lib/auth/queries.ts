@@ -60,11 +60,17 @@ export function authProvidersQueryOptions() {
   });
 }
 
-async function currentUser({ signal }: { signal: AbortSignal }): Promise<AuthenticatedUser | null> {
+async function currentUser({
+  signal,
+}: {
+  signal: AbortSignal;
+}): Promise<AuthenticatedUser | null> {
   const request = new AbortController();
   const forwardCancellation = () => request.abort(signal.reason);
   let rejectAborted!: (reason: unknown) => void;
-  const aborted = new Promise<never>((_resolve, reject) => { rejectAborted = reject; });
+  const aborted = new Promise<never>((_resolve, reject) => {
+    rejectAborted = reject;
+  });
   const onRequestAbort = () => rejectAborted(request.signal.reason);
   request.signal.addEventListener("abort", onRequestAbort, { once: true });
   signal.addEventListener("abort", forwardCancellation, { once: true });
@@ -83,10 +89,15 @@ async function currentUser({ signal }: { signal: AbortSignal }): Promise<Authent
         if (response.status === 401) {
           // Behind the public gateway its own /login is the sign-in page: go there with the way
           // back, rather than to the app's /sign (main.tsx installs the same check for every fetch).
-          if (typeof window !== "undefined" && (await isGatewayLoginRequired(response))) goToLogin();
+          if (
+            typeof window !== "undefined" &&
+            (await isGatewayLoginRequired(response))
+          )
+            goToLogin();
           return null;
         }
-        if (!response.ok) throw new Error(`无法加载当前用户 (${response.status})`);
+        if (!response.ok)
+          throw new Error(`无法加载当前用户 (${response.status})`);
         const body = (await response.json()) as { user: AuthenticatedUser };
         // 登录确认有效：重置 /login 循环保护的 30 秒窗口（见 login-redirect.ts）。
         if (typeof window !== "undefined") clearLoginRedirectMark();

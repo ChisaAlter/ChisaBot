@@ -40,7 +40,10 @@ export function currentChatTargetPath(): string {
   return path;
 }
 
-export function composerTargetPath(channelId?: string, draftKey?: string): string {
+export function composerTargetPath(
+  channelId?: string,
+  draftKey?: string,
+): string {
   if (channelId) return `/channel/${encodeURIComponent(channelId)}`;
   if (draftKey?.startsWith("new:"))
     return `/channel/new?agent=${encodeURIComponent(draftKey.slice(4))}`;
@@ -61,7 +64,11 @@ function drain() {
   const current = currentChatTargetPath();
   if (!isBotsChatPath(current)) return;
   const atCurrentRoute = (item: PendingInput) => item.targetPath === current;
-  for (let item = pending.find(atCurrentRoute); item; item = pending.find(atCurrentRoute)) {
+  for (
+    let item = pending.find(atCurrentRoute);
+    item;
+    item = pending.find(atCurrentRoute)
+  ) {
     const consumer = [...consumers].find(
       (candidate) => candidate.targetPath === current && candidate.active(),
     );
@@ -107,9 +114,11 @@ export function dispatchComposerQuote(payload: ComposerQuotePayload): void {
   if (!cleaned) return;
   const quote = { ...payload, text: cleaned.slice(0, 200) };
   const targetPath = enqueue({ kind: "quote", quote });
-  window.dispatchEvent(new CustomEvent(CHISABOT_QUOTE_EVENT, {
-    detail: { ...quote, targetPath },
-  }));
+  window.dispatchEvent(
+    new CustomEvent(CHISABOT_QUOTE_EVENT, {
+      detail: { ...quote, targetPath },
+    }),
+  );
 }
 
 export function dispatchComposerPrefill(text: string): void {
@@ -131,9 +140,11 @@ export function tryOpenActiveModelPicker(): void {
 export function dispatchChatAsk(text: string): void {
   const trimmed = text.trim();
   if (trimmed && typeof window !== "undefined")
-    window.dispatchEvent(new CustomEvent("chisabot-ask", {
-      detail: { text: trimmed, targetPath: currentChatTargetPath() },
-    }));
+    window.dispatchEvent(
+      new CustomEvent("chisabot-ask", {
+        detail: { text: trimmed, targetPath: currentChatTargetPath() },
+      }),
+    );
 }
 
 export function sendPromptToChat(
@@ -144,9 +155,15 @@ export function sendPromptToChat(
   const trimmed = text.trim();
   if (!trimmed || typeof window === "undefined") return;
   const targetPath = targetForChat();
-  enqueue(sourceLabel
-    ? { kind: "quote", quote: { text: trimmed.slice(0, 200), source: sourceLabel } }
-    : { kind: "prefill", text: trimmed }, targetPath);
+  enqueue(
+    sourceLabel
+      ? {
+          kind: "quote",
+          quote: { text: trimmed.slice(0, 200), source: sourceLabel },
+        }
+      : { kind: "prefill", text: trimmed },
+    targetPath,
+  );
   if (!isBotsChatPath(window.location.pathname))
     void navigate(botsTarget() as never);
 }

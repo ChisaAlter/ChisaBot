@@ -75,7 +75,10 @@ export function parseTabsView(value: unknown): TabsView | null {
   const tabs = raw.tabs
     .filter(
       (tab): tab is BrowserTab =>
-        !!tab && typeof tab === "object" && typeof tab.id === "string" && typeof tab.url === "string",
+        !!tab &&
+        typeof tab === "object" &&
+        typeof tab.id === "string" &&
+        typeof tab.url === "string",
     )
     .slice(0, 20)
     .map((tab) => ({
@@ -83,7 +86,9 @@ export function parseTabsView(value: unknown): TabsView | null {
       url: tab.url,
       title: typeof tab.title === "string" ? tab.title : "",
       active: tab.active === true,
-      ...(typeof tab.favicon === "string" && tab.favicon.startsWith("data:image/") && tab.favicon.length < 100_000
+      ...(typeof tab.favicon === "string" &&
+      tab.favicon.startsWith("data:image/") &&
+      tab.favicon.length < 100_000
         ? { favicon: tab.favicon }
         : {}),
     }));
@@ -121,17 +126,25 @@ function subscribe(computerId: string, listener: () => void) {
   };
 }
 
-export async function readTabs(computerId: string, signal?: AbortSignal): Promise<TabsView | null> {
-  const response = await tryClient(`/api/computers/${encodeURIComponent(computerId)}/tabs`, {
-    ...(signal ? { signal } : {}),
-  }).catch(() => null);
+export async function readTabs(
+  computerId: string,
+  signal?: AbortSignal,
+): Promise<TabsView | null> {
+  const response = await tryClient(
+    `/api/computers/${encodeURIComponent(computerId)}/tabs`,
+    {
+      ...(signal ? { signal } : {}),
+    },
+  ).catch(() => null);
   if (!response?.ok) return null;
   const view = parseTabsView(await response.json().catch(() => null));
   if (view) setTabsView(computerId, view);
   return view;
 }
 
-export type TabActionResult = { ok: true; view: TabsView } | { ok: false; error: string };
+export type TabActionResult =
+  | { ok: true; view: TabsView }
+  | { ok: false; error: string };
 
 /** 人接管时的标签操作。 */
 export async function humanTab(
@@ -139,13 +152,22 @@ export async function humanTab(
   action: "new" | "activate" | "close",
   id?: string,
 ): Promise<TabActionResult> {
-  const response = await tryClient(`/api/computers/${encodeURIComponent(computerId)}/human/tab`, {
-    method: "POST",
-    body: { action, ...(id ? { id } : {}) },
-  }).catch(() => null);
-  const body = (await response?.json().catch(() => null)) as { error?: unknown } | null;
+  const response = await tryClient(
+    `/api/computers/${encodeURIComponent(computerId)}/human/tab`,
+    {
+      method: "POST",
+      body: { action, ...(id ? { id } : {}) },
+    },
+  ).catch(() => null);
+  const body = (await response?.json().catch(() => null)) as {
+    error?: unknown;
+  } | null;
   if (!response?.ok) {
-    return { ok: false, error: typeof body?.error === "string" ? body.error : "标签页操作没有成功。" };
+    return {
+      ok: false,
+      error:
+        typeof body?.error === "string" ? body.error : "标签页操作没有成功。",
+    };
   }
   const view = parseTabsView(body);
   if (!view) return { ok: false, error: "标签页操作没有成功。" };
@@ -158,7 +180,10 @@ const POLL_MS = 2_000;
 /**
  * 标签列表。`poll` 为真时（画面在屏幕上、没有直播 socket 在推）每 2 秒问一次。
  */
-export function useBrowserTabs(computerId: string, pollWanted: boolean): TabsView | null {
+export function useBrowserTabs(
+  computerId: string,
+  pollWanted: boolean,
+): TabsView | null {
   // 藏着的聊天 / 右栏不轮询（DESIGN.md §98.3）。
   const kept = useKeptVisible();
   const poll = pollWanted && kept;

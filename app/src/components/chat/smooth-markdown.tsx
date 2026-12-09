@@ -153,8 +153,16 @@ function findNextSingleDollar(
   return -1;
 }
 
-function skipLinkDestination(text: string, index: number, limit: number): number {
-  if (text[index] !== "]" || text[index + 1] !== "(" || isEscapedAt(text, index)) {
+function skipLinkDestination(
+  text: string,
+  index: number,
+  limit: number,
+): number {
+  if (
+    text[index] !== "]" ||
+    text[index + 1] !== "(" ||
+    isEscapedAt(text, index)
+  ) {
     return -1;
   }
   let depth = 1;

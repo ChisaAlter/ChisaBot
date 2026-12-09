@@ -111,7 +111,11 @@ export function SignInForm({ requestId }: { requestId: string }) {
           <Button
             size="sm"
             disabled={busy}
-            feedback={{ pending: "确认中…", success: "已完成", error: "未完成" }}
+            feedback={{
+              pending: "确认中…",
+              success: "已完成",
+              error: "未完成",
+            }}
             mutation={finish}
             onClick={() => finish.mutate(requestId)}
           >
@@ -271,7 +275,13 @@ export function SignInForm({ requestId }: { requestId: string }) {
             </p>
           ) : null}
           <div className="flex flex-wrap gap-2">
-            <Button size="sm" type="submit" disabled={busy || !password} feedback="signin" mutation={submit}>
+            <Button
+              size="sm"
+              type="submit"
+              disabled={busy || !password}
+              feedback="signin"
+              mutation={submit}
+            >
               <IconLock />
               {"登录"}
             </Button>

@@ -3,7 +3,9 @@ import type { Database } from "../db/client";
 import { userRoles, users } from "../db/schema";
 
 export type ChisaBotRole = "admin" | "user";
-export type RoleTransaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
+export type RoleTransaction = Parameters<
+  Parameters<Database["transaction"]>[0]
+>[0];
 export type RoleExecutor = Database | RoleTransaction;
 
 /**

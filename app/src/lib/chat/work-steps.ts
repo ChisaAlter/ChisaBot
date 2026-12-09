@@ -46,7 +46,9 @@ const PREP = new Set(["skill_list", "skill_load"]);
 function parseArgs(raw: string): Record<string, unknown> {
   try {
     const value = JSON.parse(raw || "{}");
-    return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+    return value && typeof value === "object" && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : {};
   } catch {
     // 流式时参数还没写完：先当没有参数，下一次渲染再读。
     return {};
@@ -54,7 +56,9 @@ function parseArgs(raw: string): Record<string, unknown> {
 }
 
 /** 当前在做的那一步（准备动作不算）：给右栏「正在搭建」的面板看（DESIGN.md §77.1）。 */
-export function currentWorkStep(calls: readonly WorkCall[]): { name: string; label: string } | null {
+export function currentWorkStep(
+  calls: readonly WorkCall[],
+): { name: string; label: string } | null {
   const summary = summarizeWork(calls);
   const last = [...calls].reverse().find((call) => !PREP.has(call.name));
   return last && summary ? { name: last.name, label: summary.current } : null;
@@ -70,7 +74,8 @@ function parallelLabel(running: readonly WorkCall[]): string | null {
   if (names.size === 1) {
     if (names.has("web_search")) return `正在搜索 ${running.length} 项`;
     if (names.has("web_fetch")) return `正在读取 ${running.length} 个网页`;
-    if (names.has("computer_navigate")) return `正在打开 ${running.length} 个网页`;
+    if (names.has("computer_navigate"))
+      return `正在打开 ${running.length} 个网页`;
   }
   return `正在同时做 ${running.length} 件事`;
 }
@@ -78,7 +83,9 @@ function parallelLabel(running: readonly WorkCall[]): string | null {
 export function summarizeWork(calls: readonly WorkCall[]): WorkSummary | null {
   if (calls.length === 0) return null;
   // 只数干活的调用：同时在画的卡片（render_ui 等）不算「同时在做的事」。
-  const running = calls.filter((call) => isWorkCall(call.name) && workCallState(call, true) === "running");
+  const running = calls.filter(
+    (call) => isWorkCall(call.name) && workCallState(call, true) === "running",
+  );
   let current = parallelLabel(running) ?? "";
   for (let i = calls.length - 1; i >= 0 && !current; i--) {
     const call = calls[i];
@@ -143,7 +150,9 @@ export function summarizeDoneWork(calls: readonly WorkCall[]): DoneWork | null {
   const work = calls.filter((call) => !NOT_WORK.has(call.name));
   if (work.length === 0) return null;
   const failed = work.filter((call) => workCallState(call) === "failed").length;
-  const stopped = work.filter((call) => workCallState(call) === "stopped").length;
+  const stopped = work.filter(
+    (call) => workCallState(call) === "stopped",
+  ).length;
   const label = doneLabel(work);
   return {
     label,
@@ -162,11 +171,18 @@ export function summarizeDoneWork(calls: readonly WorkCall[]): DoneWork | null {
 function stepText(line: string, state: WorkCallState): string {
   if (state === "running") return line;
   const past = line.replace(/^正在/, "");
-  return state === "failed" ? `${past}（失败）` : state === "stopped" ? `${past}（已停止）` : past;
+  return state === "failed"
+    ? `${past}（失败）`
+    : state === "stopped"
+      ? `${past}（已停止）`
+      : past;
 }
 
 /** 每一步一句（相同的连着只记一次，说不出来的不列）。干活卡点开、收成的一行点开都用它。`live`：这一轮还在跑。 */
-export function workStepLines(calls: readonly WorkCall[], live = false): string[] {
+export function workStepLines(
+  calls: readonly WorkCall[],
+  live = false,
+): string[] {
   const steps: string[] = [];
   for (const call of calls) {
     if (NOT_WORK.has(call.name)) continue;
@@ -236,7 +252,8 @@ export function workTimeline(
       if (!next || next.at > upTo) break;
       pending.shift();
       const text = plainNote(next.text);
-      if (text && !isBlankNote(text) && lines.at(-1)?.text !== text) lines.push({ kind: "note", text });
+      if (text && !isBlankNote(text) && lines.at(-1)?.text !== text)
+        lines.push({ kind: "note", text });
     }
   };
   let lastStep: string | undefined;
@@ -286,7 +303,12 @@ function doneLabel(work: readonly WorkCall[]): string {
   const stoppedText = stopped ? `${stopped} 步已停止` : "";
   const webOnly =
     searches + pages + failedSearches + failedPages + stopped === work.length &&
-    work.every((c) => c.name === "web_search" || c.name === "web_fetch" || c.name === "computer_navigate");
+    work.every(
+      (c) =>
+        c.name === "web_search" ||
+        c.name === "web_fetch" ||
+        c.name === "computer_navigate",
+    );
   if (webOnly) {
     const parts = [
       searches ? `搜索 ${searches} 次` : "",
@@ -299,7 +321,13 @@ function doneLabel(work: readonly WorkCall[]): string {
     return parts.join(" · ") || "未读到网页";
   }
   const failed = work.filter((c) => workCallState(c) === "failed").length;
-  return [`做了 ${work.length} 步`, failed ? `${failed} 步失败` : "", stoppedText].filter(Boolean).join(" · ");
+  return [
+    `做了 ${work.length} 步`,
+    failed ? `${failed} 步失败` : "",
+    stoppedText,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 /** web_fetch（server/src/web/tools.ts）结果的头几行：「网址：…」「状态：NNN」。只认 4xx / 5xx。 */
@@ -307,7 +335,9 @@ const HTTP_ERROR_HEAD = /^(?:网址：[^\n]*\n)?状态：[45]\d\d\b/;
 
 /** 这一步被打断、没有返回：没有结果，或者服务器补了「This call produced no result」。 */
 export function workCallInterrupted(result: string | undefined): boolean {
-  return result === undefined || result.includes("This call produced no result");
+  return (
+    result === undefined || result.includes("This call produced no result")
+  );
 }
 
 /**
@@ -334,7 +364,12 @@ export function workCallFailed(result: string | undefined): boolean {
   if (text.startsWith("{")) {
     try {
       const parsed = JSON.parse(text) as Record<string, unknown> | null;
-      if (parsed && typeof parsed === "object" && (Boolean(parsed.error) || parsed.ok === false)) return true;
+      if (
+        parsed &&
+        typeof parsed === "object" &&
+        (Boolean(parsed.error) || parsed.ok === false)
+      )
+        return true;
     } catch {
       // 截断的 JSON：不算出错。
     }

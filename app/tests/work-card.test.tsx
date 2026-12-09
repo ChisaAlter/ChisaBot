@@ -12,7 +12,8 @@ import { createElement as h } from "react";
 
 type WorkCardModule = typeof import("../src/components/chat/work-card");
 type UiMemoryModule = typeof import("../src/lib/chat/ui-memory");
-type ThinkingVisibilityModule = typeof import("../src/lib/chat/thinking-visibility");
+type ThinkingVisibilityModule =
+  typeof import("../src/lib/chat/thinking-visibility");
 
 let workCard: WorkCardModule;
 let uiMemory: UiMemoryModule;

@@ -45,7 +45,10 @@ export class TurnRetryClaimLedger implements TurnRetryClaimPort {
   private readonly now: () => number;
 
   constructor(options?: { maxEntries?: number; now?: () => number }) {
-    this.maxEntries = Math.max(16, options?.maxEntries ?? DEFAULT_MAX_LEDGER_ENTRIES);
+    this.maxEntries = Math.max(
+      16,
+      options?.maxEntries ?? DEFAULT_MAX_LEDGER_ENTRIES,
+    );
     this.now = options?.now ?? Date.now;
   }
 

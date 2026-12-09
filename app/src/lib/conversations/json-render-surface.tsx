@@ -165,7 +165,9 @@ export function JsonRenderSurface({
       aria-busy={streaming || undefined}
       aria-label={title || "机器人生成的界面"}
       className={
-        shell ? "jr-surface jr-surface-full jr-card" : "jr-surface jr-surface-full"
+        shell
+          ? "jr-surface jr-surface-full jr-card"
+          : "jr-surface jr-surface-full"
       }
       data-streaming={streaming || undefined}
       data-surface={shell ? "bubble" : undefined}

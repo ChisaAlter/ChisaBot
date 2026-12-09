@@ -12,7 +12,10 @@
 export const BOT_PERMISSION_MODES = ["ask", "full"] as const;
 export type BotPermissionMode = (typeof BOT_PERMISSION_MODES)[number];
 
-export const BOT_PERMISSION_INFO: Record<BotPermissionMode, { label: string; short: string; description: string }> = {
+export const BOT_PERMISSION_INFO: Record<
+  BotPermissionMode,
+  { label: string; short: string; description: string }
+> = {
   ask: {
     label: "请求批准",
     short: "请求批准",

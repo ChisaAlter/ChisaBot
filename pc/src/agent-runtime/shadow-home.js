@@ -24,7 +24,14 @@ const CODEX_SHARED_DIRS = [
 
 const CODEX_SEED_FILES = ["config.toml", "AGENTS.md", "instructions.md"];
 
-const CLAUDE_SHARED_DIRS = ["commands", "agents", "skills", "plugins", "projects", "todos"];
+const CLAUDE_SHARED_DIRS = [
+  "commands",
+  "agents",
+  "skills",
+  "plugins",
+  "projects",
+  "todos",
+];
 const CLAUDE_SEED_FILES = ["settings.json", "CLAUDE.md"];
 
 function expandHome(rawPath) {
@@ -64,7 +71,11 @@ function linkSharedDir(baseDir, shadowDir, subName) {
     // linkPath 尚不存在，继续创建链接
   }
   try {
-    fs.symlinkSync(target, linkPath, process.platform === "win32" ? "junction" : "dir");
+    fs.symlinkSync(
+      target,
+      linkPath,
+      process.platform === "win32" ? "junction" : "dir",
+    );
   } catch {
     // 极端文件系统不支持链接时退化为空目录，不阻断启动
     try {
@@ -102,7 +113,11 @@ function prepareShadowHome(options = {}) {
     if (!shadowHome) {
       if (rawHome) {
         fs.mkdirSync(baseHome, { recursive: true });
-        return { env: { CODEX_HOME: baseHome }, effectiveHome: baseHome, notes };
+        return {
+          env: { CODEX_HOME: baseHome },
+          effectiveHome: baseHome,
+          notes,
+        };
       }
       return { env: {}, effectiveHome: baseHome, notes };
     }
@@ -112,14 +127,22 @@ function prepareShadowHome(options = {}) {
       return { env: { CODEX_HOME: baseHome }, effectiveHome: baseHome, notes };
     }
     if (relation === "nested") {
-      throw new Error(`影子 Home 路径（${shadowHome}）不能与主 CODEX_HOME（${baseHome}）互为父子目录。`);
+      throw new Error(
+        `影子 Home 路径（${shadowHome}）不能与主 CODEX_HOME（${baseHome}）互为父子目录。`,
+      );
     }
     fs.mkdirSync(baseHome, { recursive: true });
     fs.mkdirSync(shadowHome, { recursive: true });
-    for (const dir of CODEX_SHARED_DIRS) linkSharedDir(baseHome, shadowHome, dir);
-    for (const file of CODEX_SEED_FILES) copySeedFileIfMissing(baseHome, shadowHome, file);
+    for (const dir of CODEX_SHARED_DIRS)
+      linkSharedDir(baseHome, shadowHome, dir);
+    for (const file of CODEX_SEED_FILES)
+      copySeedFileIfMissing(baseHome, shadowHome, file);
     notes.push(`已启用影子 CODEX_HOME：${shadowHome}`);
-    return { env: { CODEX_HOME: shadowHome }, effectiveHome: shadowHome, notes };
+    return {
+      env: { CODEX_HOME: shadowHome },
+      effectiveHome: shadowHome,
+      notes,
+    };
   }
 
   if (driver === "claude") {
@@ -128,24 +151,40 @@ function prepareShadowHome(options = {}) {
     if (!shadowHome) {
       if (rawHome) {
         fs.mkdirSync(baseHome, { recursive: true });
-        return { env: { CLAUDE_CONFIG_DIR: baseHome }, effectiveHome: baseHome, notes };
+        return {
+          env: { CLAUDE_CONFIG_DIR: baseHome },
+          effectiveHome: baseHome,
+          notes,
+        };
       }
       return { env: {}, effectiveHome: baseHome, notes };
     }
     const relation = sameOrNested(baseHome, shadowHome);
     if (relation === "same") {
       fs.mkdirSync(baseHome, { recursive: true });
-      return { env: { CLAUDE_CONFIG_DIR: baseHome }, effectiveHome: baseHome, notes };
+      return {
+        env: { CLAUDE_CONFIG_DIR: baseHome },
+        effectiveHome: baseHome,
+        notes,
+      };
     }
     if (relation === "nested") {
-      throw new Error(`影子配置目录（${shadowHome}）不能与主配置目录（${baseHome}）互为父子目录。`);
+      throw new Error(
+        `影子配置目录（${shadowHome}）不能与主配置目录（${baseHome}）互为父子目录。`,
+      );
     }
     fs.mkdirSync(baseHome, { recursive: true });
     fs.mkdirSync(shadowHome, { recursive: true });
-    for (const dir of CLAUDE_SHARED_DIRS) linkSharedDir(baseHome, shadowHome, dir);
-    for (const file of CLAUDE_SEED_FILES) copySeedFileIfMissing(baseHome, shadowHome, file);
+    for (const dir of CLAUDE_SHARED_DIRS)
+      linkSharedDir(baseHome, shadowHome, dir);
+    for (const file of CLAUDE_SEED_FILES)
+      copySeedFileIfMissing(baseHome, shadowHome, file);
     notes.push(`已启用影子 CLAUDE_CONFIG_DIR：${shadowHome}`);
-    return { env: { CLAUDE_CONFIG_DIR: shadowHome }, effectiveHome: shadowHome, notes };
+    return {
+      env: { CLAUDE_CONFIG_DIR: shadowHome },
+      effectiveHome: shadowHome,
+      notes,
+    };
   }
 
   return { env: {}, effectiveHome: expandHome(rawShadow || rawHome), notes };
@@ -157,13 +196,21 @@ function prepareShadowHome(options = {}) {
 function inspectHomeAuth({ driver, homePath, shadowHomePath, env = {} }) {
   const mergedEnv = { ...process.env, ...env };
   if (driver === "codex") {
-    if (mergedEnv.OPENAI_API_KEY) return { authenticated: true, authLabel: "已配置 API Key" };
-    const dir = expandHome(shadowHomePath) || expandHome(homePath) || expandHome(mergedEnv.CODEX_HOME) || path.join(os.homedir(), ".codex");
+    if (mergedEnv.OPENAI_API_KEY)
+      return { authenticated: true, authLabel: "已配置 API Key" };
+    const dir =
+      expandHome(shadowHomePath) ||
+      expandHome(homePath) ||
+      expandHome(mergedEnv.CODEX_HOME) ||
+      path.join(os.homedir(), ".codex");
     const authFile = path.join(dir, "auth.json");
     try {
       const stat = fs.statSync(authFile);
       if (stat.isFile() && stat.size > 0) {
-        return { authenticated: true, authLabel: shadowHomePath ? "已认证 · 独立账号" : "已认证" };
+        return {
+          authenticated: true,
+          authLabel: shadowHomePath ? "已认证 · 独立账号" : "已认证",
+        };
       }
     } catch {}
     return { authenticated: null, authLabel: null };
@@ -173,21 +220,35 @@ function inspectHomeAuth({ driver, homePath, shadowHomePath, env = {} }) {
     if (mergedEnv.ANTHROPIC_API_KEY || mergedEnv.ANTHROPIC_AUTH_TOKEN) {
       return { authenticated: true, authLabel: "已配置 API Key" };
     }
-    const dir = expandHome(shadowHomePath) || expandHome(homePath) || expandHome(mergedEnv.CLAUDE_CONFIG_DIR) || path.join(os.homedir(), ".claude");
+    const dir =
+      expandHome(shadowHomePath) ||
+      expandHome(homePath) ||
+      expandHome(mergedEnv.CLAUDE_CONFIG_DIR) ||
+      path.join(os.homedir(), ".claude");
     const credFile = path.join(dir, ".credentials.json");
     const legacyJson = path.join(os.homedir(), ".claude.json");
     try {
       if (fs.existsSync(credFile) && fs.statSync(credFile).size > 4) {
-        return { authenticated: true, authLabel: shadowHomePath ? "已认证 · 独立账号" : "已认证" };
+        return {
+          authenticated: true,
+          authLabel: shadowHomePath ? "已认证 · 独立账号" : "已认证",
+        };
       }
-      if (!shadowHomePath && fs.existsSync(legacyJson) && fs.statSync(legacyJson).size > 10) {
+      if (
+        !shadowHomePath &&
+        fs.existsSync(legacyJson) &&
+        fs.statSync(legacyJson).size > 10
+      ) {
         return { authenticated: true, authLabel: "已认证" };
       }
     } catch {}
     return { authenticated: null, authLabel: null };
   }
 
-  if (driver === "gemini" && (mergedEnv.GEMINI_API_KEY || mergedEnv.GOOGLE_API_KEY)) {
+  if (
+    driver === "gemini" &&
+    (mergedEnv.GEMINI_API_KEY || mergedEnv.GOOGLE_API_KEY)
+  ) {
     return { authenticated: true, authLabel: "已配置 API Key" };
   }
 

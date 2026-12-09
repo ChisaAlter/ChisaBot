@@ -1,6 +1,8 @@
 import { type RefObject, useEffect, useRef } from "react";
 
-function normalizeListenerOptions(options?: boolean | AddEventListenerOptions): {
+function normalizeListenerOptions(
+  options?: boolean | AddEventListenerOptions,
+): {
   capture: boolean;
   passive: boolean | undefined;
   once: boolean | undefined;

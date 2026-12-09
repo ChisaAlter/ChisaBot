@@ -18,10 +18,7 @@ export function GalleryFrame({
   children: ReactNode;
 }) {
   return (
-    <figure
-      className="gallery-frame-v2 my-2"
-      data-surface="bubble"
-    >
+    <figure className="gallery-frame-v2 my-2" data-surface="bubble">
       {(title || action) && (
         <figcaption className="flex items-start justify-between gap-4 border-b border-[var(--line)] px-4 py-3">
           <div className="min-w-0">

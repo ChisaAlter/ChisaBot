@@ -81,8 +81,20 @@ describe("pluginStore transactional grant/revoke audit under PGlite single-conne
     await withDeadlockGuard(
       "transactional bidirectional bot grant",
       db.transaction(async (tx) => {
-        await pluginStore.grant("bot", "bot-child", "bot-parent", "actor-1", tx);
-        await pluginStore.grant("bot", "bot-parent", "bot-child", "actor-1", tx);
+        await pluginStore.grant(
+          "bot",
+          "bot-child",
+          "bot-parent",
+          "actor-1",
+          tx,
+        );
+        await pluginStore.grant(
+          "bot",
+          "bot-parent",
+          "bot-child",
+          "actor-1",
+          tx,
+        );
       }),
     );
 

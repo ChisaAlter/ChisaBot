@@ -607,7 +607,11 @@ export function createApprovalRuntimeLoops(deps: {
               await database.$client.unsafe(
                 `UPDATE chisabot_tool_operations SET status='completed',result=$2::text::jsonb,updated_at=now()
                 WHERE owner_user_id=$1 AND status='waiting_approval' AND (session_id||':'||turn_number||':'||step_number||':'||call_id)=$3`,
-                [input.ownerUserId, JSON.stringify(result), snapshot.toolCallId],
+                [
+                  input.ownerUserId,
+                  JSON.stringify(result),
+                  snapshot.toolCallId,
+                ],
               );
               if (
                 await dshJournal.continuationRefusal(
@@ -712,7 +716,9 @@ export function createApprovalRuntimeLoops(deps: {
             owner: approvalOwner,
           }))
         )
-          throw new Error("The approval work lease was lost before completion.");
+          throw new Error(
+            "The approval work lease was lost before completion.",
+          );
       } catch (error) {
         const reason = reasonWithoutStatement(error);
         if (abandon && item.attempts >= DEFAULT_MAX_ATTEMPTS) {

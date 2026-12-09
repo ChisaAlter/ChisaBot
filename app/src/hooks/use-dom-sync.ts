@@ -33,9 +33,7 @@ export function useAutoFocus<T extends HTMLElement>(
     if (!active) return;
     const element = target.current;
     if (!element) return;
-    element.focus(
-      preventScroll === undefined ? undefined : { preventScroll },
-    );
+    element.focus(preventScroll === undefined ? undefined : { preventScroll });
     if (
       select &&
       "select" in element &&

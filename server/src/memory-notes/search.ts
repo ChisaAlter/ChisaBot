@@ -259,7 +259,10 @@ export function scoreWithCompiledQuery(
     let latinSet: Set<string> | null = null;
     for (let i = 0; i < latinWords.length; i++) {
       const word = latinWords[i];
-      if (word && ((hasSubject && subject.includes(word)) || body.includes(word))) {
+      if (
+        word &&
+        ((hasSubject && subject.includes(word)) || body.includes(word))
+      ) {
         if (latinSet === null) {
           latinSet = new Set<string>();
           collectLatinWords(subject, latinSet);

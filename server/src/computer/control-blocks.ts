@@ -30,7 +30,10 @@ export function noteHumanControlBlock(initiatorId: string | undefined) {
 }
 
 /** 读出并清掉：这个 initiator 从 since 起是否因有人接管而被拒过。 */
-export function takeHumanControlBlock(initiatorId: string, since: number): boolean {
+export function takeHumanControlBlock(
+  initiatorId: string,
+  since: number,
+): boolean {
   const at = blocks.get(initiatorId);
   blocks.delete(initiatorId);
   return at !== undefined && at >= since;
@@ -41,15 +44,24 @@ export function takeHumanControlBlock(initiatorId: string, since: number): boole
  * 定时任务 / IM（用户不在场）挂起后确认卡或交还 UI 对不上，会挂死对话（FIX-02）；
  * 聊天、实时面板刷新（lp_…）也不挂起。
  */
-export function suspendsOnHumanControl(initiator: AuditInitiator | undefined): boolean {
+export function suspendsOnHumanControl(
+  initiator: AuditInitiator | undefined,
+): boolean {
   if (initiator?.kind !== "routine") return false;
   const id = initiator.id;
-  if (id.startsWith("lp_") || id.startsWith("schedule:") || id.startsWith("im:")) return false;
+  if (
+    id.startsWith("lp_") ||
+    id.startsWith("schedule:") ||
+    id.startsWith("im:")
+  )
+    return false;
   return true;
 }
 
 /** 定时任务 / IM：用户不在场，不能弹确认 / 交还；需要人在场的步骤应快速失败。 */
-export function isUnattendedInitiator(initiator: AuditInitiator | undefined): boolean {
+export function isUnattendedInitiator(
+  initiator: AuditInitiator | undefined,
+): boolean {
   if (initiator?.kind !== "routine") return false;
   const id = initiator.id;
   return id.startsWith("schedule:") || id.startsWith("im:");

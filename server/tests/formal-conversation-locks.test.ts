@@ -68,16 +68,25 @@ const initialLeaseState = (): LeaseState => ({
 function canAcquire(state: Readonly<LeaseState>, r: RunId): boolean {
   if (state.runs[r] !== "idle" || state.leaseEpoch >= MAX_EPOCH) return false;
   if (state.dshActiveRun !== null && state.dshActiveRun !== r) return false;
-  return state.lockOwner === null || !state.leaseActive || state.lockOwner === r;
+  return (
+    state.lockOwner === null || !state.leaseActive || state.lockOwner === r
+  );
 }
 
-function applyAcquire(state: Readonly<LeaseState>, r: RunId, withDsh: boolean): LeaseState {
+function applyAcquire(
+  state: Readonly<LeaseState>,
+  r: RunId,
+  withDsh: boolean,
+): LeaseState {
   const prevOwner = state.lockOwner;
   const nextEpoch = state.leaseEpoch + 1;
   const nextRuns: Record<RunId, RunPhase> = { ...state.runs, [r]: "running" };
   let pendingStale = state.pendingStaleRelease;
   if (prevOwner && prevOwner !== r && !state.leaseActive) {
-    if (nextRuns[prevOwner] === "running" || nextRuns[prevOwner] === "stopping") {
+    if (
+      nextRuns[prevOwner] === "running" ||
+      nextRuns[prevOwner] === "stopping"
+    ) {
       nextRuns[prevOwner] = "interrupted";
       pendingStale = prevOwner;
     }
@@ -108,15 +117,25 @@ function applyReleaseForOwner(
     lockOwner: ownsLock ? null : state.lockOwner,
     leaseActive: ownsLock ? false : state.leaseActive,
     lastReleasedEpoch: ownsLock
-      ? Math.max(state.lastReleasedEpoch, state.heldEpoch[r] ?? state.leaseEpoch)
+      ? Math.max(
+          state.lastReleasedEpoch,
+          state.heldEpoch[r] ?? state.leaseEpoch,
+        )
       : state.lastReleasedEpoch,
     dshActiveRun: state.dshActiveRun === r ? null : state.dshActiveRun,
   };
 }
 
-function applyOrphanOrSweepRecovery(state: Readonly<LeaseState>, requireExpired: boolean): LeaseState {
+function applyOrphanOrSweepRecovery(
+  state: Readonly<LeaseState>,
+  requireExpired: boolean,
+): LeaseState {
   const owner = state.lockOwner;
-  if (!owner || (requireExpired && state.leaseActive) || state.dshActiveRun === owner) {
+  if (
+    !owner ||
+    (requireExpired && state.leaseActive) ||
+    state.dshActiveRun === owner
+  ) {
     return { ...state };
   }
   const nextRuns: Record<RunId, RunPhase> = { ...state.runs };
@@ -137,7 +156,11 @@ function buildTransitions(): ModelTransition<LeaseState>[] {
   const list: ModelTransition<LeaseState>[] = [];
   for (const r of RUN_IDS) {
     list.push(
-      { name: `acquire_builtin_${r}`, guard: (s) => canAcquire(s, r), apply: (s) => applyAcquire(s, r, false) },
+      {
+        name: `acquire_builtin_${r}`,
+        guard: (s) => canAcquire(s, r),
+        apply: (s) => applyAcquire(s, r, false),
+      },
       {
         name: `acquire_dsh_${r}`,
         guard: (s) => canAcquire(s, r) && s.dshActiveRun === null,
@@ -145,7 +168,8 @@ function buildTransitions(): ModelTransition<LeaseState>[] {
       },
       {
         name: `renew_${r}`,
-        guard: (s) => s.runs[r] === "running" && s.lockOwner === r && s.leaseActive,
+        guard: (s) =>
+          s.runs[r] === "running" && s.lockOwner === r && s.leaseActive,
         apply: (s) => ({ ...s }),
       },
       {
@@ -171,10 +195,17 @@ function buildTransitions(): ModelTransition<LeaseState>[] {
     );
   }
   list.push(
-    { name: "lease_expire", guard: (s) => s.lockOwner !== null && s.leaseActive, apply: (s) => ({ ...s, leaseActive: false }) },
+    {
+      name: "lease_expire",
+      guard: (s) => s.lockOwner !== null && s.leaseActive,
+      apply: (s) => ({ ...s, leaseActive: false }),
+    },
     {
       name: "sweep_expired_locks",
-      guard: (s) => s.lockOwner !== null && !s.leaseActive && s.dshActiveRun !== s.lockOwner,
+      guard: (s) =>
+        s.lockOwner !== null &&
+        !s.leaseActive &&
+        s.dshActiveRun !== s.lockOwner,
       apply: (s) => applyOrphanOrSweepRecovery(s, true),
     },
     {
@@ -190,7 +221,8 @@ function buildTransitions(): ModelTransition<LeaseState>[] {
         if (!stale) return { ...s };
         const prevOwner = s.lockOwner;
         const nextOwner = prevOwner === stale ? null : prevOwner;
-        const stolen = prevOwner !== null && prevOwner !== stale && nextOwner !== prevOwner;
+        const stolen =
+          prevOwner !== null && prevOwner !== stale && nextOwner !== prevOwner;
         return {
           ...s,
           lockOwner: nextOwner,
@@ -209,9 +241,17 @@ const leaseModel: StateModel<LeaseState> = {
   initial: initialLeaseState,
   canonicalize: (s) =>
     [
-      s.runs.r1, s.runs.r2, s.heldEpoch.r1 ?? "_", s.heldEpoch.r2 ?? "_",
-      s.lockOwner ?? "_", s.leaseActive ? 1 : 0, s.leaseEpoch, s.lastReleasedEpoch,
-      s.dshActiveRun ?? "_", s.pendingStaleRelease ?? "_", s.stolenReleaseViolation ? 1 : 0,
+      s.runs.r1,
+      s.runs.r2,
+      s.heldEpoch.r1 ?? "_",
+      s.heldEpoch.r2 ?? "_",
+      s.lockOwner ?? "_",
+      s.leaseActive ? 1 : 0,
+      s.leaseEpoch,
+      s.lastReleasedEpoch,
+      s.dshActiveRun ?? "_",
+      s.pendingStaleRelease ?? "_",
+      s.stolenReleaseViolation ? 1 : 0,
     ].join("|"),
   transitions: buildTransitions(),
   isTerminal: (s) =>
@@ -219,18 +259,28 @@ const leaseModel: StateModel<LeaseState> = {
     s.dshActiveRun === null &&
     s.pendingStaleRelease === null &&
     RUN_IDS.every((r) => s.runs[r] !== "running" && s.runs[r] !== "stopping") &&
-    (s.leaseEpoch >= MAX_EPOCH || RUN_IDS.every((r) => s.runs[r] === "completed" || s.runs[r] === "interrupted")),
+    (s.leaseEpoch >= MAX_EPOCH ||
+      RUN_IDS.every(
+        (r) => s.runs[r] === "completed" || s.runs[r] === "interrupted",
+      )),
   invariants: [
     {
       name: "single_active_lease_owner",
       check: (s) => {
-        const active = RUN_IDS.filter((r) => s.runs[r] === "running" || s.runs[r] === "stopping");
-        return active.length <= 1 || `发现多个并发活跃回合: ${active.join(",")}`;
+        const active = RUN_IDS.filter(
+          (r) => s.runs[r] === "running" || s.runs[r] === "stopping",
+        );
+        return (
+          active.length <= 1 || `发现多个并发活跃回合: ${active.join(",")}`
+        );
       },
     },
     {
       name: "lease_active_implies_owner",
-      check: (s) => !s.leaseActive || s.lockOwner !== null || "leaseActive=true 但 lockOwner=null",
+      check: (s) =>
+        !s.leaseActive ||
+        s.lockOwner !== null ||
+        "leaseActive=true 但 lockOwner=null",
     },
     {
       name: "dsh_active_protects_lock_ownership",
@@ -245,7 +295,10 @@ const leaseModel: StateModel<LeaseState> = {
         s.lastReleasedEpoch <= s.leaseEpoch ||
         `释放代次 ${s.lastReleasedEpoch} 超过当前最大代次 ${s.leaseEpoch}`,
     },
-    { name: "stale_release_never_steals_lock", check: (s) => !s.stolenReleaseViolation },
+    {
+      name: "stale_release_never_steals_lock",
+      check: (s) => !s.stolenReleaseViolation,
+    },
   ],
 };
 
@@ -261,14 +314,18 @@ describe("formal: conversation turn lease / stop / recovery", () => {
     const transitions = leaseModel.transitions;
     fc.assert(
       fc.property(
-        fc.array(fc.integer({ min: 0, max: transitions.length - 1 }), { minLength: 5, maxLength: 60 }),
+        fc.array(fc.integer({ min: 0, max: transitions.length - 1 }), {
+          minLength: 5,
+          maxLength: 60,
+        }),
         (picks) => {
           let state = initialLeaseState();
           for (const pick of picks) {
             const t = transitions[pick];
             if (!t?.guard(state)) continue;
             state = t.apply(state);
-            for (const inv of leaseModel.invariants) expect(inv.check(state)).toBe(true);
+            for (const inv of leaseModel.invariants)
+              expect(inv.check(state)).toBe(true);
           }
           if (state.dshActiveRun) state = { ...state, dshActiveRun: null };
           if (state.lockOwner) state = applyOrphanOrSweepRecovery(state, false);
@@ -406,8 +463,7 @@ function runProductionFinally(
     s.stopRequested || (plan.markDshStopRequested && nextJournal !== "settled");
   const nextInboxPaused = s.inboxPaused || plan.inboxOutcome !== "answered";
   const nextCanonicallyCommitted =
-    s.canonicallyCommitted ||
-    (committed && plan.localRunStatus === "finished");
+    s.canonicallyCommitted || (committed && plan.localRunStatus === "finished");
   return {
     ...s,
     localRun: plan.localRunStatus,
@@ -422,7 +478,8 @@ function runProductionFinally(
       s.kernelInvariantViolation || invViolation !== null,
     settledWithoutProjectionViolation:
       s.settledWithoutProjectionViolation ||
-      (!committed && (nextJournal === "settled" || plan.localRunStatus !== "error")),
+      (!committed &&
+        (nextJournal === "settled" || plan.localRunStatus !== "error")),
   };
 }
 
@@ -477,9 +534,7 @@ function applyHomomorphicRunnerRecover(
     truncationWatermarkMatches: !s.truncated,
     recoveredStopRequested: effectiveStopRequested,
     pin:
-      s.pin === "none"
-        ? null
-        : { canonicalTarget: "native:dsh", state: s.pin },
+      s.pin === "none" ? null : { canonicalTarget: "native:dsh", state: s.pin },
     canonicallyCommitted: s.canonicallyCommitted,
   });
 
@@ -503,8 +558,7 @@ function applyHomomorphicRunnerRecover(
       regressedCompletedPinViolation:
         s.regressedCompletedPinViolation ||
         (s.pin === "completed" && nextPin !== "completed"),
-      falseEditedRejectViolation:
-        s.falseEditedRejectViolation || !s.truncated,
+      falseEditedRejectViolation: s.falseEditedRejectViolation || !s.truncated,
     };
     return runProductionFinally(afterDsh, {
       stopIntent: admission.stopIntent,

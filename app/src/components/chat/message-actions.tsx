@@ -7,12 +7,7 @@ import {
   IconVolume,
   IconX,
 } from "@tabler/icons-react";
-import {
-  type KeyboardEvent,
-  type ReactNode,
-  useRef,
-  useState,
-} from "react";
+import { type KeyboardEvent, type ReactNode, useRef, useState } from "react";
 import { useElementSync, useExternalConnection } from "@/hooks";
 import { useSpeechPlayback } from "@/hooks/use-speech-playback";
 import { useAsyncAction } from "@/components/ui/async-action";

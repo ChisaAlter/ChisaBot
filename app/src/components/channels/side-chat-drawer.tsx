@@ -358,272 +358,279 @@ export function SideChatDrawer({
       onFollowup={handleSideInteractionFollowup}
     >
       <Sheet onOpenChange={handleOpenChange} open={isOpen}>
-      <SheetContent
-        className={cn("w-full gap-0 p-0 sm:max-w-[440px]", className)}
-        data-testid="side-chat-drawer"
-        side="right"
-      >
-        <SheetHeader className="border-b border-border px-4 py-3 pr-12">
-          <div className="flex items-center gap-2">
-            <IconMessageReply className="size-4 shrink-0 text-primary" />
-            <SheetTitle className="text-base font-semibold">
-              {"旁白侧边问答"}
-            </SheetTitle>
-            <span className="rounded-full bg-secondary px-2 py-0.5 text-[11px] font-medium text-secondary-foreground">
-              {"/side"}
-            </span>
-          </div>
-          <SheetDescription className="text-xs font-medium text-muted-foreground">
-            {"侧边提问 · 不污染主对话上下文"}
-          </SheetDescription>
-          <p className="text-[11px] leading-relaxed text-muted-foreground">
-            {
-              "仅只读继承主对话摘要，问答只保存在本侧边线程，不会写入主对话记录或左侧历史列表。"
-            }
-          </p>
-        </SheetHeader>
-
-        <div className="flex items-center justify-between gap-2 border-b border-border/70 px-4 py-2">
-          <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto scrollbar-none">
-            {threads.map((thread) => {
-              const selected = !draftingNew && thread.id === activeSideThreadId;
-              return (
-                <button
-                  aria-pressed={selected}
-                  className={cn(
-                    "max-w-[160px] shrink-0 truncate rounded-full border px-2.5 py-1 text-xs transition-colors",
-                    selected
-                      ? "border-primary/40 bg-primary/10 font-medium text-foreground"
-                      : "border-[var(--line)] bg-transparent text-muted-foreground hover:bg-[var(--hover-wash)] hover:text-foreground",
-                  )}
-                  key={thread.id}
-                  onClick={() => {
-                    setDraftingNew(false);
-                    setSelectedId(thread.id);
-                  }}
-                  title={thread.title}
-                  type="button"
-                >
-                  {thread.title}
-                </button>
-              );
-            })}
-          </div>
-          <div className="flex shrink-0 items-center gap-1">
-            <Button
-              onClick={() => {
-                setDraftingNew(true);
-                setSelectedId(null);
-              }}
-              size="xs"
-              type="button"
-              variant="outline"
-            >
-              <IconPlus />
-              {"新提问"}
-            </Button>
-            {activeSideThreadId ? (
-              <Button
-                aria-label={"删除当前侧边问答"}
-                disabled={deleteMutation.isPending}
-                onClick={() => void handleDeleteActive()}
-                size="icon-xs"
-                type="button"
-                variant="ghost"
-              >
-                <IconTrash />
-              </Button>
-            ) : null}
-          </div>
-        </div>
-
-        {(digestText || effectiveAnchorId) && (
-          <div className="border-b border-[var(--line)] px-4 py-2">
-            <button
-              aria-controls={digestText ? digestPanelId : undefined}
-              aria-expanded={Boolean(digestExpanded && digestText)}
-              className="flex w-full items-center justify-between gap-2 text-left text-xs text-muted-foreground hover:text-foreground"
-              disabled={!digestText}
-              onClick={() => setDigestExpanded((prev) => !prev)}
-              type="button"
-            >
-              <span className="flex items-center gap-1.5 font-medium">
-                <IconSparkles className="size-3.5 text-primary" />
-                {effectiveAnchorId
-                  ? "已锚定主对话消息的只读摘要"
-                  : "主对话只读上下文摘要"}
+        <SheetContent
+          className={cn("w-full gap-0 p-0 sm:max-w-[440px]", className)}
+          data-testid="side-chat-drawer"
+          side="right"
+        >
+          <SheetHeader className="border-b border-border px-4 py-3 pr-12">
+            <div className="flex items-center gap-2">
+              <IconMessageReply className="size-4 shrink-0 text-primary" />
+              <SheetTitle className="text-base font-semibold">
+                {"旁白侧边问答"}
+              </SheetTitle>
+              <span className="rounded-full bg-secondary px-2 py-0.5 text-[11px] font-medium text-secondary-foreground">
+                {"/side"}
               </span>
-              {digestText ? (
-                <IconChevronDown
-                  className={cn(
-                    "size-3.5 shrink-0 transition-transform duration-200",
-                    digestExpanded && "rotate-180",
-                  )}
-                />
-              ) : null}
-            </button>
-            <SmoothCollapse open={Boolean(digestExpanded && digestText)}>
-              {digestText ? (
-                <pre
-                  className="mt-2 max-h-32 overflow-y-auto whitespace-pre-wrap rounded-lg p-2.5 font-sans text-[11px] leading-relaxed text-[var(--ink-2)]"
-                  data-surface="inset"
-                  id={digestPanelId}
-                >
-                  {digestText}
-                </pre>
-              ) : null}
-            </SmoothCollapse>
-          </div>
-        )}
-
-        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 py-3">
-          {listQuery.isPending ||
-          (activeSideThreadId && detailQuery.isPending) ? (
-            <div className="flex flex-col gap-3">
-              <Skeleton className="h-12 w-3/4 self-end rounded-xl" />
-              <Skeleton className="h-16 w-4/5 rounded-xl" />
-              <Skeleton className="h-10 w-2/3 self-end rounded-xl" />
             </div>
-          ) : sideError ? (
-            <p className="text-xs text-destructive" role="alert">
-              {sideError}
+            <SheetDescription className="text-xs font-medium text-muted-foreground">
+              {"侧边提问 · 不污染主对话上下文"}
+            </SheetDescription>
+            <p className="text-[11px] leading-relaxed text-muted-foreground">
+              {
+                "仅只读继承主对话摘要，问答只保存在本侧边线程，不会写入主对话记录或左侧历史列表。"
+              }
             </p>
-          ) : !activeThread || activeThread.messages.length === 0 ? (
-            <div className="my-auto flex flex-col items-center justify-center gap-2 py-8 text-center">
-              <IconMessageReply className="size-7 text-muted-foreground/60" />
-              <p className="text-sm font-medium text-foreground">
-                {"在这里旁白提问"}
-              </p>
-              <p className="max-w-[260px] text-xs leading-relaxed text-muted-foreground">
-                {
-                  "适合临时追问概念、核对细节或展开分支思考，主对话上下文保持干净。"
-                }
-              </p>
-            </div>
-          ) : (
-            <div className="flex flex-col gap-3">
-              {activeThread.messages.map((message) => {
-                const isUser = message.role === "user";
+          </SheetHeader>
+
+          <div className="flex items-center justify-between gap-2 border-b border-border/70 px-4 py-2">
+            <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto scrollbar-none">
+              {threads.map((thread) => {
+                const selected =
+                  !draftingNew && thread.id === activeSideThreadId;
                 return (
-                  <Message align={isUser ? "end" : "start"} key={message.id}>
-                    <MessageContent className="gap-1">
-                      <MessageHeader>
-                        {isUser ? "侧边提问" : "旁白回复"}
-                      </MessageHeader>
-                      {isUser ? (
-                        <Bubble align="end" variant="default">
-                          <BubbleContent className="whitespace-pre-wrap">
-                            {message.content}
-                          </BubbleContent>
-                        </Bubble>
-                      ) : (
-                        <>
-                          <div className="min-w-0 w-full">
-                            <BotBubbles
-                              components={markdownComponents}
-                              streaming={false}
-                              text={message.content}
-                            />
-                          </div>
-                          <SideCopyFooter text={message.content} />
-                        </>
-                      )}
-                    </MessageContent>
-                  </Message>
+                  <button
+                    aria-pressed={selected}
+                    className={cn(
+                      "max-w-[160px] shrink-0 truncate rounded-full border px-2.5 py-1 text-xs transition-colors",
+                      selected
+                        ? "border-primary/40 bg-primary/10 font-medium text-foreground"
+                        : "border-[var(--line)] bg-transparent text-muted-foreground hover:bg-[var(--hover-wash)] hover:text-foreground",
+                    )}
+                    key={thread.id}
+                    onClick={() => {
+                      setDraftingNew(false);
+                      setSelectedId(thread.id);
+                    }}
+                    title={thread.title}
+                    type="button"
+                  >
+                    {thread.title}
+                  </button>
                 );
               })}
             </div>
-          )}
-        </div>
-
-        <div className="flex shrink-0 flex-col gap-3 border-t border-[var(--line)] p-4">
-          <SmoothCollapse open={isMainRunning} unmountOnExit>
-            <form
-              className="flex flex-col gap-2 rounded-xl p-3"
-              data-surface="inset"
-              data-testid={isMainRunning ? "live-steer-panel" : undefined}
-              onSubmit={handleSteerFormSubmit}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <label
-                  className="flex items-center gap-1.5 text-xs font-semibold text-foreground"
-                  htmlFor={steerInputId}
+            <div className="flex shrink-0 items-center gap-1">
+              <Button
+                onClick={() => {
+                  setDraftingNew(true);
+                  setSelectedId(null);
+                }}
+                size="xs"
+                type="button"
+                variant="outline"
+              >
+                <IconPlus />
+                {"新提问"}
+              </Button>
+              {activeSideThreadId ? (
+                <Button
+                  aria-label={"删除当前侧边问答"}
+                  disabled={deleteMutation.isPending}
+                  onClick={() => void handleDeleteActive()}
+                  size="icon-xs"
+                  type="button"
+                  variant="ghost"
                 >
-                  <IconBolt className="size-3.5 text-primary" />
-                  {"插入补充指令"}
-                </label>
-                <span className="text-[11px] font-medium text-primary">
-                  {"主回合运行中"}
+                  <IconTrash />
+                </Button>
+              ) : null}
+            </div>
+          </div>
+
+          {(digestText || effectiveAnchorId) && (
+            <div className="border-b border-[var(--line)] px-4 py-2">
+              <button
+                aria-controls={digestText ? digestPanelId : undefined}
+                aria-expanded={Boolean(digestExpanded && digestText)}
+                className="flex w-full items-center justify-between gap-2 text-left text-xs text-muted-foreground hover:text-foreground"
+                disabled={!digestText}
+                onClick={() => setDigestExpanded((prev) => !prev)}
+                type="button"
+              >
+                <span className="flex items-center gap-1.5 font-medium">
+                  <IconSparkles className="size-3.5 text-primary" />
+                  {effectiveAnchorId
+                    ? "已锚定主对话消息的只读摘要"
+                    : "主对话只读上下文摘要"}
                 </span>
+                {digestText ? (
+                  <IconChevronDown
+                    className={cn(
+                      "size-3.5 shrink-0 transition-transform duration-200",
+                      digestExpanded && "rotate-180",
+                    )}
+                  />
+                ) : null}
+              </button>
+              <SmoothCollapse open={Boolean(digestExpanded && digestText)}>
+                {digestText ? (
+                  <pre
+                    className="mt-2 max-h-32 overflow-y-auto whitespace-pre-wrap rounded-lg p-2.5 font-sans text-[11px] leading-relaxed text-[var(--ink-2)]"
+                    data-surface="inset"
+                    id={digestPanelId}
+                  >
+                    {digestText}
+                  </pre>
+                ) : null}
+              </SmoothCollapse>
+            </div>
+          )}
+
+          <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 py-3">
+            {listQuery.isPending ||
+            (activeSideThreadId && detailQuery.isPending) ? (
+              <div className="flex flex-col gap-3">
+                <Skeleton className="h-12 w-3/4 self-end rounded-xl" />
+                <Skeleton className="h-16 w-4/5 rounded-xl" />
+                <Skeleton className="h-10 w-2/3 self-end rounded-xl" />
               </div>
-              <p className="text-[11px] leading-snug text-muted-foreground">
-                {
-                  "插话改方向：直接注入当前正在执行的主对话回合，影响下一步推理。"
-                }
+            ) : sideError ? (
+              <p className="text-xs text-destructive" role="alert">
+                {sideError}
               </p>
+            ) : !activeThread || activeThread.messages.length === 0 ? (
+              <div className="my-auto flex flex-col items-center justify-center gap-2 py-8 text-center">
+                <IconMessageReply className="size-7 text-muted-foreground/60" />
+                <p className="text-sm font-medium text-foreground">
+                  {"在这里旁白提问"}
+                </p>
+                <p className="max-w-[260px] text-xs leading-relaxed text-muted-foreground">
+                  {
+                    "适合临时追问概念、核对细节或展开分支思考，主对话上下文保持干净。"
+                  }
+                </p>
+              </div>
+            ) : (
+              <div className="flex flex-col gap-3">
+                {activeThread.messages.map((message) => {
+                  const isUser = message.role === "user";
+                  return (
+                    <Message align={isUser ? "end" : "start"} key={message.id}>
+                      <MessageContent className="gap-1">
+                        <MessageHeader>
+                          {isUser ? "侧边提问" : "旁白回复"}
+                        </MessageHeader>
+                        {isUser ? (
+                          <Bubble align="end" variant="default">
+                            <BubbleContent className="whitespace-pre-wrap">
+                              {message.content}
+                            </BubbleContent>
+                          </Bubble>
+                        ) : (
+                          <>
+                            <div className="min-w-0 w-full">
+                              <BotBubbles
+                                components={markdownComponents}
+                                streaming={false}
+                                text={message.content}
+                              />
+                            </div>
+                            <SideCopyFooter text={message.content} />
+                          </>
+                        )}
+                      </MessageContent>
+                    </Message>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          <div className="flex shrink-0 flex-col gap-3 border-t border-[var(--line)] p-4">
+            <SmoothCollapse open={isMainRunning} unmountOnExit>
+              <form
+                className="flex flex-col gap-2 rounded-xl p-3"
+                data-surface="inset"
+                data-testid={isMainRunning ? "live-steer-panel" : undefined}
+                onSubmit={handleSteerFormSubmit}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    className="flex items-center gap-1.5 text-xs font-semibold text-foreground"
+                    htmlFor={steerInputId}
+                  >
+                    <IconBolt className="size-3.5 text-primary" />
+                    {"插入补充指令"}
+                  </label>
+                  <span className="text-[11px] font-medium text-primary">
+                    {"主回合运行中"}
+                  </span>
+                </div>
+                <p className="text-[11px] leading-snug text-muted-foreground">
+                  {
+                    "插话改方向：直接注入当前正在执行的主对话回合，影响下一步推理。"
+                  }
+                </p>
+                <div className="flex items-end gap-2">
+                  <Textarea
+                    className="min-h-10 resize-none text-xs"
+                    data-surface="inset"
+                    disabled={steerMutation.isPending}
+                    id={steerInputId}
+                    onChange={(event) => setSteerDraft(event.target.value)}
+                    onKeyDown={handleSteerKeyDown}
+                    placeholder="例如：先别改样式了，优先修好接口报错…"
+                    rows={2}
+                    value={steerDraft}
+                  />
+                  <Button
+                    disabled={!steerDraft.trim() || steerMutation.isPending}
+                    loading={steerMutation.isPending}
+                    size="sm"
+                    type="submit"
+                    variant="default"
+                  >
+                    {"插话"}
+                  </Button>
+                </div>
+                {steerFeedback ? (
+                  <p
+                    className="text-[11px] text-muted-foreground"
+                    role="status"
+                  >
+                    {steerFeedback}
+                  </p>
+                ) : null}
+              </form>
+            </SmoothCollapse>
+
+            <form
+              className="flex flex-col gap-2"
+              onSubmit={handleSideFormSubmit}
+            >
+              <label
+                className="text-xs font-medium text-muted-foreground"
+                htmlFor={sideInputId}
+              >
+                {"旁白侧边问（仅保存在 /side，回车发送）"}
+              </label>
               <div className="flex items-end gap-2">
                 <Textarea
-                  className="min-h-10 resize-none text-xs"
+                  className="min-h-11 resize-none text-sm"
                   data-surface="inset"
-                  disabled={steerMutation.isPending}
-                  id={steerInputId}
-                  onChange={(event) => setSteerDraft(event.target.value)}
-                  onKeyDown={handleSteerKeyDown}
-                  placeholder="例如：先别改样式了，优先修好接口报错…"
+                  disabled={isAsking}
+                  id={sideInputId}
+                  onChange={(event) => setSideDraft(event.target.value)}
+                  onKeyDown={handleSideKeyDown}
+                  placeholder="针对当前内容在侧边追问…（Shift+Enter 换行）"
                   rows={2}
-                  value={steerDraft}
+                  value={sideDraft}
                 />
                 <Button
-                  disabled={!steerDraft.trim() || steerMutation.isPending}
-                  loading={steerMutation.isPending}
-                  size="sm"
+                  aria-label={"发送侧边提问"}
+                  disabled={!sideDraft.trim() || isAsking}
+                  loading={isAsking}
+                  size="icon"
                   type="submit"
-                  variant="default"
+                  variant="secondary"
                 >
-                  {"插话"}
+                  <IconArrowUp />
                 </Button>
               </div>
-              {steerFeedback ? (
-                <p className="text-[11px] text-muted-foreground" role="status">
-                  {steerFeedback}
-                </p>
-              ) : null}
             </form>
-          </SmoothCollapse>
-
-          <form className="flex flex-col gap-2" onSubmit={handleSideFormSubmit}>
-            <label
-              className="text-xs font-medium text-muted-foreground"
-              htmlFor={sideInputId}
-            >
-              {"旁白侧边问（仅保存在 /side，回车发送）"}
-            </label>
-            <div className="flex items-end gap-2">
-              <Textarea
-                className="min-h-11 resize-none text-sm"
-                data-surface="inset"
-                disabled={isAsking}
-                id={sideInputId}
-                onChange={(event) => setSideDraft(event.target.value)}
-                onKeyDown={handleSideKeyDown}
-                placeholder="针对当前内容在侧边追问…（Shift+Enter 换行）"
-                rows={2}
-                value={sideDraft}
-              />
-              <Button
-                aria-label={"发送侧边提问"}
-                disabled={!sideDraft.trim() || isAsking}
-                loading={isAsking}
-                size="icon"
-                type="submit"
-                variant="secondary"
-              >
-                <IconArrowUp />
-              </Button>
-            </div>
-          </form>
-        </div>
-      </SheetContent>
+          </div>
+        </SheetContent>
       </Sheet>
     </InteractionRuntimeProvider>
   );

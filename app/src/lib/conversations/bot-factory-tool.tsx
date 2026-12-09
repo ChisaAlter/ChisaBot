@@ -316,16 +316,17 @@ export function FactoryCard({
       >
         <TurnTimelineNode
           meta={badge}
-          state={
-            running ? "running" : state === "refused" ? "failed" : "done"
-          }
+          state={running ? "running" : state === "refused" ? "failed" : "done"}
           title={title}
         >
           <div className="tl-inset-node" data-surface="inset">
             {(rows ?? [])
               .filter((row) => row.value)
               .map((row) => (
-                <div className="bot-exchange-row flex gap-2 text-xs" key={row.label}>
+                <div
+                  className="bot-exchange-row flex gap-2 text-xs"
+                  key={row.label}
+                >
                   <span className="bot-exchange-k shrink-0 text-[var(--ink-4)]">
                     {row.label}
                   </span>

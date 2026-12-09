@@ -435,7 +435,9 @@ export function createDshToolGateway(
                   withToolAbort(callAbort.signal, () =>
                     withApprovalContext(continuation, () =>
                       withDurableConfirmation(
-                        { suspend: suspendConfirmation(claim.id, continuation) },
+                        {
+                          suspend: suspendConfirmation(claim.id, continuation),
+                        },
                         () => {
                           invoked = true;
                           return tool.execute(parsed.data, {
@@ -591,7 +593,9 @@ export function createDshToolGateway(
                     ? {
                         originMessageId: originForBackground.id,
                         ...(originForBackground.excerpt
-                          ? { originMessageExcerpt: originForBackground.excerpt }
+                          ? {
+                              originMessageExcerpt: originForBackground.excerpt,
+                            }
                           : {}),
                       }
                     : {}),
@@ -626,7 +630,9 @@ export function createDshToolGateway(
                     ? {
                         originMessageId: originForBackground.id,
                         ...(originForBackground.excerpt
-                          ? { originMessageExcerpt: originForBackground.excerpt }
+                          ? {
+                              originMessageExcerpt: originForBackground.excerpt,
+                            }
                           : {}),
                       }
                     : {}),

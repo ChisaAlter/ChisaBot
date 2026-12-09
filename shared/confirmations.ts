@@ -5,7 +5,13 @@
  * 「先问我」= 聊天里出一张确认卡片（要做什么 · 对象 · 细节 · 确认 / 取消），确认后这一轮接着做；
  * 「直接做」= 不问。用户还能用自己的话写规则（「给张三发微信不用问我」），机器人每轮都读得到。
  */
-export const CONFIRM_CATEGORIES = ["message", "delete", "purchase", "device", "admin"] as const;
+export const CONFIRM_CATEGORIES = [
+  "message",
+  "delete",
+  "purchase",
+  "device",
+  "admin",
+] as const;
 export type ConfirmCategory = (typeof CONFIRM_CATEGORIES)[number];
 export type ConfirmMode = "ask" | "auto";
 
@@ -28,18 +34,30 @@ export const CONFIRM_CATEGORY_INFO: Record<
   },
   device: {
     label: "操作你的电脑",
-    description: "在你的电脑上运行命令、写文件、截图、操作鼠标键盘（只问设成「询问」的能力）",
+    description:
+      "在你的电脑上运行命令、写文件、截图、操作鼠标键盘（只问设成「询问」的能力）",
   },
   admin: {
     label: "添加连接器",
-    description: "把一个新的 MCP 服务器 / 外部服务接进这个部署（凭据会发往该地址）",
+    description:
+      "把一个新的 MCP 服务器 / 外部服务接进这个部署（凭据会发往该地址）",
     locked: true,
   },
 };
 
-export type ConfirmDetail = { label: string; value: string; code?: boolean; /** value 是 unified diff，按增删行着色（设备改文件，§62） */ diff?: boolean };
+export type ConfirmDetail = {
+  label: string;
+  value: string;
+  code?: boolean /** value 是 unified diff，按增删行着色（设备改文件，§62） */;
+  diff?: boolean;
+};
 
-export type ConfirmStatus = "pending" | "approved" | "denied" | "expired" | "cancelled";
+export type ConfirmStatus =
+  | "pending"
+  | "approved"
+  | "denied"
+  | "expired"
+  | "cancelled";
 
 export type ContinuationView = {
   state: "queued" | "running" | "failed" | "completed";
@@ -95,7 +113,10 @@ export type ConfirmRuleView = {
   createdAt: string;
 };
 
-export const CONFIRM_MODE_LABEL: Record<ConfirmMode, string> = { ask: "先问我", auto: "直接做" };
+export const CONFIRM_MODE_LABEL: Record<ConfirmMode, string> = {
+  ask: "先问我",
+  auto: "直接做",
+};
 
 /** 后来才确认（工具已经不在等了）时，服务器发进对话、叫机器人接着做的那条消息的开头。 */
 export const CONFIRM_RESUME_MARKER = "⟦chisabot:confirm:";

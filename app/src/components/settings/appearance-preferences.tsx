@@ -537,12 +537,17 @@ export function AppearancePreferences() {
               <div>
                 <div className="ap-title">{"色彩主题"}</div>
                 <div className="ap-desc">
-                  {"统一决定强调色、面板微染色与净色画布基调，不会改变背景类型。"}
+                  {
+                    "统一决定强调色、面板微染色与净色画布基调，不会改变背景类型。"
+                  }
                 </div>
               </div>
             </div>
 
-            <fieldset aria-label="色彩主题选择" className="ap-theme-grid m-0 border-0 p-0">
+            <fieldset
+              aria-label="色彩主题选择"
+              className="ap-theme-grid m-0 border-0 p-0"
+            >
               {THEMES.map((theme) => {
                 const active = config.theme === theme.id;
                 const variant = dark ? theme.dark : theme.light;
@@ -625,7 +630,10 @@ export function AppearancePreferences() {
               </Button>
 
               <SmoothCollapse open={accentOpen} unmountOnExit>
-                <div className="ap-accent-row mt-2" data-testid="custom-accent-panel">
+                <div
+                  className="ap-accent-row mt-2"
+                  data-testid="custom-accent-panel"
+                >
                   <label className="inline-flex items-center gap-2 text-xs text-foreground">
                     <input
                       aria-label="自定义强调色"
@@ -703,13 +711,18 @@ export function AppearancePreferences() {
             {/* 3a. 净色 */}
             {config.canvas.kind === "pure" ? (
               <p className="ap-hint" data-testid="canvas-pure-hint">
-                {"极简主题微渐变，随当前色彩主题与浅/深模式自动过渡，零动画与 GPU 开销。"}
+                {
+                  "极简主题微渐变，随当前色彩主题与浅/深模式自动过渡，零动画与 GPU 开销。"
+                }
               </p>
             ) : null}
 
             {/* 3b. 动态天空 */}
             {skyCanvas ? (
-              <div className="flex flex-col gap-3" data-testid="canvas-sky-panel">
+              <div
+                className="flex flex-col gap-3"
+                data-testid="canvas-sky-panel"
+              >
                 <div className="ap-subhead">{"天空时刻"}</div>
                 <fieldset
                   aria-label="动态天空时刻选择"
@@ -778,11 +791,16 @@ export function AppearancePreferences() {
                     />
                   </div>
 
-                  <SmoothCollapse open={skyCanvas.weather.enabled} unmountOnExit>
+                  <SmoothCollapse
+                    open={skyCanvas.weather.enabled}
+                    unmountOnExit
+                  >
                     <div className="flex flex-col gap-2 pt-1">
                       {skyCanvas.scene !== "auto" ? (
                         <p className="ap-hint">
-                          {"当前为固定时刻，实时天气仅在「随时间流动」模式下生效。"}
+                          {
+                            "当前为固定时刻，实时天气仅在「随时间流动」模式下生效。"
+                          }
                         </p>
                       ) : null}
                       <div className="flex flex-wrap items-center gap-2">
@@ -1133,7 +1151,9 @@ export function AppearancePreferences() {
               <div>
                 <div className="ap-title">{"界面材质"}</div>
                 <div className="ap-desc">
-                  {"控制侧栏、浮层与对话气泡的透光层次；纯 CSS 驱动，按需零模糊。"}
+                  {
+                    "控制侧栏、浮层与对话气泡的透光层次；纯 CSS 驱动，按需零模糊。"
+                  }
                 </div>
               </div>
             </div>
@@ -1176,7 +1196,9 @@ export function AppearancePreferences() {
               <div className="min-w-0 flex-1">
                 <div className="ap-title">{"静止动态背景（省电）"}</div>
                 <div className="ap-desc">
-                  {"仅对动态天空生效：将流云定格在静态画面并停止动画循环，降低电量与 GPU 占用。"}
+                  {
+                    "仅对动态天空生效：将流云定格在静态画面并停止动画循环，降低电量与 GPU 占用。"
+                  }
                 </div>
               </div>
               <Switch

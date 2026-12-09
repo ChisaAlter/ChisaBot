@@ -14,9 +14,13 @@ import { isStaleChunkError, reloadForStaleChunk } from "@/lib/stale-chunk";
  */
 type DialogProps = { open: boolean };
 
-export type LazyDialog<P extends DialogProps> = ComponentType<P> & { preload: () => void };
+export type LazyDialog<P extends DialogProps> = ComponentType<P> & {
+  preload: () => void;
+};
 
-export function lazyDialog<P extends DialogProps>(load: () => Promise<ComponentType<P>>): LazyDialog<P> {
+export function lazyDialog<P extends DialogProps>(
+  load: () => Promise<ComponentType<P>>,
+): LazyDialog<P> {
   // 不用 React.lazy + Suspense：哪怕代码早已预加载，lazy 第一次渲染也要挂起一次，Suspense 的重试节流让第一次打开晚 ~300ms。
   // 这里自己记住加载好的组件：已经到了就同步渲染，没到就等它到了再挂载。
   let loaded: ComponentType<P> | null = null;
@@ -40,7 +44,10 @@ export function lazyDialog<P extends DialogProps>(load: () => Promise<ComponentT
     return pending;
   };
 
-  function Opening({ component: Loaded, ...props }: P & { component: ComponentType<P> }) {
+  function Opening({
+    component: Loaded,
+    ...props
+  }: P & { component: ComponentType<P> }) {
     // 第一次挂载先以 open=false 渲染一帧再打开，进场动画照常。
     const [ready, setReady] = useState(false);
     useExternalConnection(!ready, () => {
@@ -54,7 +61,9 @@ export function lazyDialog<P extends DialogProps>(load: () => Promise<ComponentT
     const [prevOpen, setPrevOpen] = useState(props.open);
     const [mounted, setMounted] = useState(props.open);
     const [attempt, setAttempt] = useState(props.open ? 1 : 0);
-    const [component, setComponent] = useState<ComponentType<P> | null>(() => loaded);
+    const [component, setComponent] = useState<ComponentType<P> | null>(
+      () => loaded,
+    );
     if (props.open !== prevOpen) {
       setPrevOpen(props.open);
       if (props.open) {
@@ -65,7 +74,9 @@ export function lazyDialog<P extends DialogProps>(load: () => Promise<ComponentT
       }
     }
     const loadKey =
-      props.open && mounted && !component && !loaded ? `load:${attempt}` : false;
+      props.open && mounted && !component && !loaded
+        ? `load:${attempt}`
+        : false;
     useExternalConnection(loadKey, (_key, signal) => {
       const closeDialog = () => {
         setMounted(false);

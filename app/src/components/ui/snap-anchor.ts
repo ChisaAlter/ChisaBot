@@ -14,9 +14,18 @@ export function snapAnchor(findTrigger: () => Element | null, axes: SnapAxes) {
       const trigger = findTrigger();
       if (!trigger) return new DOMRect();
       const r = trigger.getBoundingClientRect();
-      const cx = axes.x ? trigger.closest(axes.x)?.getBoundingClientRect() : undefined;
-      const cy = axes.y ? trigger.closest(axes.y)?.getBoundingClientRect() : undefined;
-      return new DOMRect(cx?.left ?? r.left, cy?.top ?? r.top, cx?.width ?? r.width, cy?.height ?? r.height);
+      const cx = axes.x
+        ? trigger.closest(axes.x)?.getBoundingClientRect()
+        : undefined;
+      const cy = axes.y
+        ? trigger.closest(axes.y)?.getBoundingClientRect()
+        : undefined;
+      return new DOMRect(
+        cx?.left ?? r.left,
+        cy?.top ?? r.top,
+        cx?.width ?? r.width,
+        cy?.height ?? r.height,
+      );
     },
     get contextElement() {
       return findTrigger() ?? undefined;
@@ -27,5 +36,7 @@ export function snapAnchor(findTrigger: () => Element | null, axes: SnapAxes) {
 /** 找到当前打开着的、带这个 aria-label 的触发器（Base UI 在打开时给触发器加 data-popup-open）。 */
 export function openTriggerByLabel(label: string) {
   const sel = `[aria-label="${label.replace(/["\\]/g, "\\$&")}"]`;
-  return () => document.querySelector(`${sel}[data-popup-open]`) ?? document.querySelector(sel);
+  return () =>
+    document.querySelector(`${sel}[data-popup-open]`) ??
+    document.querySelector(sel);
 }

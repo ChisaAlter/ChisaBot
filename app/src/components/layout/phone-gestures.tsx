@@ -21,7 +21,12 @@ function inHorizontalScroller(target: EventTarget | null): boolean {
       const overflow = getComputedStyle(el).overflowX;
       if (overflow === "auto" || overflow === "scroll") return true;
     }
-    if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || (el as HTMLElement).isContentEditable) return true;
+    if (
+      el instanceof HTMLInputElement ||
+      el instanceof HTMLTextAreaElement ||
+      (el as HTMLElement).isContentEditable
+    )
+      return true;
     el = el.parentElement;
   }
   return false;
@@ -34,7 +39,11 @@ export function PhoneGestures() {
   const setDrawer = sidebar?.setOpenMobile;
   const mobile = Boolean(sidebar?.isMobile);
 
-  const startRef = useRef<{ x: number; y: number; mode: "open" | "close-drawer" | "close-panel" } | null>(null);
+  const startRef = useRef<{
+    x: number;
+    y: number;
+    mode: "open" | "close-drawer" | "close-panel";
+  } | null>(null);
   const active = Boolean(isPhone() && mobile && setDrawer);
 
   useDocumentEvent(
@@ -46,14 +55,30 @@ export function PhoneGestures() {
           const touch = event.touches[0];
           const target = event.target;
           if (inHorizontalScroller(target)) return;
-          const inDrawer = target instanceof Element && target.closest('[data-slot="sidebar"][data-mobile="true"]');
+          const inDrawer =
+            target instanceof Element &&
+            target.closest('[data-slot="sidebar"][data-mobile="true"]');
           const inPanel =
             target instanceof Element &&
             target.closest("#chisabot-panel-sheet");
-          if (drawerOpen) startRef.current = { x: touch.clientX, y: touch.clientY, mode: "close-drawer" };
-          else if (panelOpen && inPanel) startRef.current = { x: touch.clientX, y: touch.clientY, mode: "close-panel" };
+          if (drawerOpen)
+            startRef.current = {
+              x: touch.clientX,
+              y: touch.clientY,
+              mode: "close-drawer",
+            };
+          else if (panelOpen && inPanel)
+            startRef.current = {
+              x: touch.clientX,
+              y: touch.clientY,
+              mode: "close-panel",
+            };
           else if (!panelOpen && !inDrawer && touch.clientX <= EDGE)
-            startRef.current = { x: touch.clientX, y: touch.clientY, mode: "open" };
+            startRef.current = {
+              x: touch.clientX,
+              y: touch.clientY,
+              mode: "open",
+            };
         }
       : null,
     { passive: true },

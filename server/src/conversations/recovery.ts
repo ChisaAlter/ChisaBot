@@ -51,16 +51,14 @@ export async function recoverConversations(options: {
 }) {
   const { backend } = options;
   if (options.journal) {
-    await options.journal
-      .reconcileCorruptedCompletedRuns()
-      .catch((error) => {
-        console.warn(
-          JSON.stringify({
-            type: "dsh-corrupted-runs-reconcile-failed",
-            reason: reasonWithoutStatement(error),
-          }),
-        );
-      });
+    await options.journal.reconcileCorruptedCompletedRuns().catch((error) => {
+      console.warn(
+        JSON.stringify({
+          type: "dsh-corrupted-runs-reconcile-failed",
+          reason: reasonWithoutStatement(error),
+        }),
+      );
+    });
     await options.journal.reconcileSettled().catch((error) => {
       console.warn(
         JSON.stringify({

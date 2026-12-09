@@ -175,7 +175,9 @@ export function FallbackModelsCard({ mainModel }: { mainModel: string }) {
         <div className="space-y-4">
           {allUnavailable ? (
             <p className="text-muted-foreground text-sm" role="status">
-              {"当前指定的备用模型都不可用，暂时只使用主模型。请移除后重新选择。"}
+              {
+                "当前指定的备用模型都不可用，暂时只使用主模型。请移除后重新选择。"
+              }
             </p>
           ) : null}
 
@@ -242,7 +244,9 @@ export function FallbackModelsCard({ mainModel }: { mainModel: string }) {
           )}
 
           <Select
-            disabled={list.length >= MAX_FALLBACK_MODELS || addable.length === 0}
+            disabled={
+              list.length >= MAX_FALLBACK_MODELS || addable.length === 0
+            }
             onValueChange={(value) => {
               if (typeof value === "string" && value && !list.includes(value))
                 setDraft([...list, value]);

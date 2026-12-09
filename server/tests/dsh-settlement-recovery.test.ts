@@ -119,8 +119,9 @@ function readRunScope(assertion: unknown) {
 }
 
 function signRunScope(input: RunAgentInput): string {
-  const existing = (input.forwardedProps as { chisabotRun?: unknown } | undefined)
-    ?.chisabotRun;
+  const existing = (
+    input.forwardedProps as { chisabotRun?: unknown } | undefined
+  )?.chisabotRun;
   if (typeof existing === "string" && existing) return existing;
   return JSON.stringify({
     actorId: TEST_ACTOR.id,
@@ -140,12 +141,13 @@ class ProtocolDshInnerAgent
   private dshSettled = false;
   private abortController?: AbortController;
 
-  readonly [EXECUTION_SETTLEMENT_PROTOCOL] = (): ExecutionSettlementSnapshot => ({
-    kind: "persistent_kernel",
-    kernel: "dsh",
-    acknowledgesStop: true,
-    settled: this.dshSettled,
-  });
+  readonly [EXECUTION_SETTLEMENT_PROTOCOL] =
+    (): ExecutionSettlementSnapshot => ({
+      kind: "persistent_kernel",
+      kernel: "dsh",
+      acknowledgesStop: true,
+      settled: this.dshSettled,
+    });
 
   constructor(
     private readonly opts: {
@@ -244,7 +246,8 @@ class ProtocolDshInnerAgent
               t.unref?.();
             };
             if (abort.signal.aborted) onAbort();
-            else abort.signal.addEventListener("abort", onAbort, { once: true });
+            else
+              abort.signal.addEventListener("abort", onAbort, { once: true });
           });
           this.dshSettled = true;
           await this.opts.journal.status(
@@ -488,11 +491,7 @@ function createInMemoryDshHostClient(options: {
     bind: async () => ({ sessionId: options.sessionId, cursor: maxCursor }),
     reattach: async () => ({ sessionId: options.sessionId, cursor: maxCursor }),
     receipt: async () => ({ accepted: true }),
-    eventsAfter: async (
-      _sid: string,
-      afterSeq: number,
-      upToSeq?: number,
-    ) => {
+    eventsAfter: async (_sid: string, afterSeq: number, upToSeq?: number) => {
       const filtered = records.filter(
         (r) =>
           r.event.seq > afterSeq &&
@@ -1190,9 +1189,9 @@ describe("DSH clean-room settlement kernel, CoreRoutedAgent protocol & PGlite fa
           }),
       });
 
-      expect(
-        await waitUntilJournalNotActive(faultThreadId, faultRunId),
-      ).toBe("settled");
+      expect(await waitUntilJournalNotActive(faultThreadId, faultRunId)).toBe(
+        "settled",
+      );
 
       const [faultLocalAfter] = await db.$client.unsafe<{ status: string }[]>(
         "SELECT status FROM chisabot_local_runs WHERE thread_id=$1 AND run_id=$2",
@@ -1252,7 +1251,11 @@ describe("DSH clean-room settlement kernel, CoreRoutedAgent protocol & PGlite fa
             .run({
               threadId,
               agent,
-              input: makeUserInput(threadId, runId, "进入 observing 后点击停止"),
+              input: makeUserInput(
+                threadId,
+                runId,
+                "进入 observing 后点击停止",
+              ),
             })
             .pipe(toArray()),
         );
@@ -1967,7 +1970,12 @@ describe("DSH clean-room settlement kernel, CoreRoutedAgent protocol & PGlite fa
       const runId = `run-transient-rec-${randomUUID()}`;
       const userMsgId = `msg-u-transient-${randomUUID()}`;
       const replyText = "第二次扫盘连接恢复后成功收敛的持久回复";
-      const runInput = makeUserInput(threadId, runId, "断连重试测试", userMsgId);
+      const runInput = makeUserInput(
+        threadId,
+        runId,
+        "断连重试测试",
+        userMsgId,
+      );
 
       await seedThread(threadId);
       await coreStore.pinRun({
@@ -2071,7 +2079,10 @@ describe("DSH clean-room settlement kernel, CoreRoutedAgent protocol & PGlite fa
           "SELECT status FROM chisabot_local_runs WHERE thread_id=$1 AND run_id=$2",
           [threadId, runId],
         );
-        if (localRow?.status === "error" && !backend.control.isActive(threadId)) {
+        if (
+          localRow?.status === "error" &&
+          !backend.control.isActive(threadId)
+        ) {
           break;
         }
         await new Promise((r) => setTimeout(r, 25));
@@ -2222,7 +2233,12 @@ describe("DSH clean-room settlement kernel, CoreRoutedAgent protocol & PGlite fa
         const threadId = `th-non-edit-${pinState}-${randomUUID()}`;
         const runId = `run-non-edit-${pinState}-${randomUUID()}`;
         const userId = `msg-u-${pinState}-${randomUUID()}`;
-        const runInput = makeUserInput(threadId, runId, "异常中止恢复测试", userId);
+        const runInput = makeUserInput(
+          threadId,
+          runId,
+          "异常中止恢复测试",
+          userId,
+        );
         await seedThread(threadId);
         await db.$client.unsafe(
           "INSERT INTO chisabot_local_runs(thread_id, run_id, status) VALUES($1, $2, 'error')",
@@ -2243,7 +2259,9 @@ describe("DSH clean-room settlement kernel, CoreRoutedAgent protocol & PGlite fa
           fromStates: ["admitted"],
           nextState: pinState,
           failureCode:
-            pinState === "cancelled" ? "core_cancelled" : "core_dsh_unavailable",
+            pinState === "cancelled"
+              ? "core_cancelled"
+              : "core_dsh_unavailable",
         });
         const binding = await bindings.getOrCreate({
           threadId,
@@ -2424,7 +2442,12 @@ describe("DSH clean-room settlement kernel, CoreRoutedAgent protocol & PGlite fa
               await coreStore.transitionRunState({
                 runId: runInput.runId,
                 attempt: 1,
-                fromStates: ["admitted", "running", "awaiting_input", "stopping"],
+                fromStates: [
+                  "admitted",
+                  "running",
+                  "awaiting_input",
+                  "stopping",
+                ],
                 nextState: "cancelled",
                 failureCode: "core_cancelled",
               });
@@ -2622,15 +2645,16 @@ describe("DSH clean-room settlement kernel, CoreRoutedAgent protocol & PGlite fa
       [threadId],
     );
     expect(row?.messages.some((m) => m.role === "system")).toBe(false);
-    expect(
-      row?.messages.some((m) => m.id === "chisabot:personal-memory"),
-    ).toBe(false);
+    expect(row?.messages.some((m) => m.id === "chisabot:personal-memory")).toBe(
+      false,
+    );
     expect(row?.messages.some((m) => m.id === "chisabot:answer-first")).toBe(
       false,
     );
     expect(
       row?.messages.some(
-        (m) => m.role === "assistant" && m.content === "收到，不泄漏 system 消息。",
+        (m) =>
+          m.role === "assistant" && m.content === "收到，不泄漏 system 消息。",
       ),
     ).toBe(true);
   });
@@ -2640,7 +2664,11 @@ describe("DSH clean-room settlement kernel, CoreRoutedAgent protocol & PGlite fa
     const run1 = `run-legacy-1-${randomUUID()}`;
     const run2 = `run-legacy-2-${randomUUID()}`;
     const u1: Message = { id: "m-u1", role: "user", content: "第一轮你好" };
-    const a1: Message = { id: "m-a1", role: "assistant", content: "第一轮回复" };
+    const a1: Message = {
+      id: "m-a1",
+      role: "assistant",
+      content: "第一轮回复",
+    };
     const u2: Message = { id: "m-u2", role: "user", content: "第二轮续聊" };
     const leakedMem: Message = {
       id: "chisabot:personal-memory",

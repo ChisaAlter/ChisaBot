@@ -1,10 +1,5 @@
 import { IconZoomIn, IconZoomOut } from "@tabler/icons-react";
-import {
-  type ReactNode,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
+import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { useElementEvent } from "@/hooks";
 import { Button } from "@/components/ui/button";
 import { svgNaturalWidth } from "@/lib/chat/svg-size";

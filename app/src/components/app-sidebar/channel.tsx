@@ -105,7 +105,9 @@ export const Channel = memo(function Channel({
             ...data,
             pages: data.pages.map((page) => ({
               ...page,
-              channels: page.channels.filter((channel) => channel.id !== channelId),
+              channels: page.channels.filter(
+                (channel) => channel.id !== channelId,
+              ),
             })),
           },
       );

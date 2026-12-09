@@ -52,10 +52,12 @@ export function useRouteTab<Tab extends string>(
   const hash = useRouterState({
     select: (state) => state.location.hash,
   });
-  const [selection, setSelection] = useState<{ tab: Tab; hash: string }>(() => ({
-    tab: resolveTabFromHash(hash, anchorToTab, defaultTab),
-    hash,
-  }));
+  const [selection, setSelection] = useState<{ tab: Tab; hash: string }>(
+    () => ({
+      tab: resolveTabFromHash(hash, anchorToTab, defaultTab),
+      hash,
+    }),
+  );
 
   const hashTab = resolveTabTarget(hash, anchorToTab);
   const activeTab =
