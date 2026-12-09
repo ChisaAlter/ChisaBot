@@ -205,7 +205,19 @@ html.dark
 .chat-wait-label {
   font-size: 13px;
   line-height: 1.4;
-  color: var(--ink-3);
+  color: var(--ink-2);
+  animation: chat-wait-label-in 220ms var(--ease-out, ease-out) both;
+}
+
+@keyframes chat-wait-label-in {
+  from {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 .chat-wait-dots {
@@ -322,6 +334,7 @@ html.dark
 @media (prefers-reduced-motion: reduce) {
   .chat-live-status,
   .live-status-dot,
+  .chat-wait-label,
   .chat-wait-dot {
     animation: none;
     transition: none;
@@ -336,6 +349,7 @@ html.dark
 
 html[data-a11y-motion="reduce"] .chat-live-status,
 html[data-a11y-motion="reduce"] .live-status-dot,
+html[data-a11y-motion="reduce"] .chat-wait-label,
 html[data-a11y-motion="reduce"] .chat-wait-dot {
   animation: none;
   transition: none;

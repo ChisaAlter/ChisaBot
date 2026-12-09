@@ -22,6 +22,8 @@ type UiModules = {
   getShowThinking: typeof import("../src/lib/chat/thinking-visibility").getShowThinking;
   setShowThinking: typeof import("../src/lib/chat/thinking-visibility").setShowThinking;
   resetShowThinkingForTest: typeof import("../src/lib/chat/thinking-visibility").resetShowThinkingForTest;
+  WAITING_COPY_POOL: typeof import("../src/lib/chat/waiting-copy").WAITING_COPY_POOL;
+  WAITING_COPY_ROTATE_MS: typeof import("../src/lib/chat/waiting-copy").WAITING_COPY_ROTATE_MS;
 };
 
 let ui: UiModules;
@@ -66,15 +68,23 @@ beforeAll(async () => {
       headers: { "content-type": "application/json" },
     })) as unknown as typeof fetch;
 
-  const [botBubbles, transcript, conversation, pref, tooltip, thinkingVis] =
-    await Promise.all([
-      import("../src/components/chat/bot-bubbles"),
-      import("../src/components/channels/chat-transcript"),
-      import("../src/components/channels/conversation-view"),
-      import("../src/components/settings/show-thinking-preference"),
-      import("../src/components/ui/tooltip"),
-      import("../src/lib/chat/thinking-visibility"),
-    ]);
+  const [
+    botBubbles,
+    transcript,
+    conversation,
+    pref,
+    tooltip,
+    thinkingVis,
+    waitingCopy,
+  ] = await Promise.all([
+    import("../src/components/chat/bot-bubbles"),
+    import("../src/components/channels/chat-transcript"),
+    import("../src/components/channels/conversation-view"),
+    import("../src/components/settings/show-thinking-preference"),
+    import("../src/components/ui/tooltip"),
+    import("../src/lib/chat/thinking-visibility"),
+    import("../src/lib/chat/waiting-copy"),
+  ]);
 
   ui = {
     BotBubbles: botBubbles.BotBubbles,
@@ -86,6 +96,8 @@ beforeAll(async () => {
     getShowThinking: thinkingVis.getShowThinking,
     setShowThinking: thinkingVis.setShowThinking,
     resetShowThinkingForTest: thinkingVis.resetShowThinkingForTest,
+    WAITING_COPY_POOL: waitingCopy.WAITING_COPY_POOL,
+    WAITING_COPY_ROTATE_MS: waitingCopy.WAITING_COPY_ROTATE_MS,
   };
 }, 20_000);
 
@@ -160,7 +172,14 @@ describe("showThinking preference & settings toggle", () => {
 });
 
 describe("unified AI bubble & zero floating thinking/status elements", () => {
-  test("showThinking=false (default): waiting & pure thinking render only 3 quiet dots inside the AI bubble, never '思考中' or external rows", () => {
+  test("showThinking=false (default): waiting & pure thinking render playful default copy + 3 dots inside the AI bubble, never '思考中' or blank dots", () => {
+    for (const copy of ui.WAITING_COPY_POOL) {
+      expect(copy.trim().length).toBeGreaterThan(0);
+      expect(copy).not.toContain("思考中");
+      expect(copy).not.toContain("已思考");
+      expect(copy).not.toMatch(/[.…]$/u);
+    }
+
     const view = render(
       h(
         Providers,
@@ -176,12 +195,15 @@ describe("unified AI bubble & zero floating thinking/status elements", () => {
     const dots = view.getByTestId("transcript-waiting-dots");
     expect(liveBubble.contains(dots)).toBe(true);
     expect(dots.querySelectorAll(".chat-wait-dot")).toHaveLength(3);
+    const waitLabel = dots.querySelector(".chat-wait-label")?.textContent?.trim();
+    expect(waitLabel).toBeTruthy();
+    expect(ui.WAITING_COPY_POOL as readonly string[]).toContain(waitLabel ?? "");
     expect(view.container.textContent).not.toContain("思考中");
     expect(view.container.querySelector(".chat-status-slot")).toBeNull();
     expect(view.container.querySelector(".rs-capsule")).toBeNull();
     expect(view.queryByTestId("chat-work-live")).toBeNull();
 
-    // 模型已输出内部思考但正文尚未到达时，默认关闭下依然只显示安静三跳点，不泄露思考文案或秒表。
+    // 模型已输出内部思考但正文尚未到达时，默认关闭下保持同一趣味等待文案且不泄露思考文案或秒表。
     view.rerender(
       h(
         Providers,
@@ -196,12 +218,16 @@ describe("unified AI bubble & zero floating thinking/status elements", () => {
       ),
     );
 
-    expect(view.getByTestId("transcript-waiting-dots")).not.toBeNull();
+    const stillWaiting = view.getByTestId("transcript-waiting-dots");
+    expect(stillWaiting).not.toBeNull();
+    expect(stillWaiting.querySelector(".chat-wait-label")?.textContent?.trim()).toBe(
+      waitLabel,
+    );
     expect(view.container.textContent).not.toContain("思考中");
     expect(view.container.textContent).not.toContain("内部草稿");
     expect(view.queryByTestId("chat-work-live")).toBeNull();
 
-    // 正文开始吐字并完成后：三跳点消失，同一气泡直接显示正文，无「已思考」过程头、无底部「思考」按钮。
+    // 正文开始吐字并完成后：等待气泡消失，同一气泡直接显示正文，无「已思考」过程头、无底部「思考」按钮。
     view.rerender(
       h(
         Providers,
@@ -229,6 +255,72 @@ describe("unified AI bubble & zero floating thinking/status elements", () => {
     );
     expect(view.container.textContent).not.toContain("已思考");
     expect(view.container.textContent).not.toContain("内部草稿");
+  });
+
+  test("waiting bubble prefers explicit connectionLabel and rotates playful copy after WAITING_COPY_ROTATE_MS", () => {
+    const origSetInterval = window.setInterval;
+    const origClearInterval = window.clearInterval;
+    const capturedCallbacks: Array<() => void> = [];
+    window.setInterval = ((handler: TimerHandler, timeout?: number) => {
+      if (timeout === ui.WAITING_COPY_ROTATE_MS && typeof handler === "function") {
+        capturedCallbacks.push(handler as () => void);
+      }
+      return 1001 as unknown as number;
+    }) as typeof window.setInterval;
+    window.clearInterval = (() => {}) as typeof window.clearInterval;
+
+    try {
+      const view = render(
+        h(
+          Providers,
+          null,
+          h(ui.ChatTranscript, {
+            busy: true,
+            messages: [userMsg("u-rot-1", "等一下")],
+          }),
+        ),
+      );
+
+      const firstLabel = view
+        .getByTestId("transcript-waiting-dots")
+        .querySelector(".chat-wait-label")
+        ?.textContent?.trim();
+      expect(ui.WAITING_COPY_POOL as readonly string[]).toContain(firstLabel ?? "");
+      expect(capturedCallbacks.length).toBeGreaterThan(0);
+
+      // 超过 WAITING_COPY_ROTATE_MS 触发轮换，切换到另一条不同文案。
+      act(() => {
+        for (const cb of capturedCallbacks) cb();
+      });
+      const secondLabel = view
+        .getByTestId("transcript-waiting-dots")
+        .querySelector(".chat-wait-label")
+        ?.textContent?.trim();
+      expect(ui.WAITING_COPY_POOL as readonly string[]).toContain(secondLabel ?? "");
+      expect(secondLabel).not.toBe(firstLabel);
+
+      // 重连提示优先展示，不被默认文案覆盖。
+      view.rerender(
+        h(
+          Providers,
+          null,
+          h(ui.ChatTranscript, {
+            busy: true,
+            messages: [userMsg("u-rot-1", "等一下")],
+            reconnecting: true,
+          }),
+        ),
+      );
+      expect(
+        view
+          .getByTestId("transcript-waiting-dots")
+          .querySelector(".chat-wait-label")
+          ?.textContent?.trim(),
+      ).toBe("正在恢复连接");
+    } finally {
+      window.setInterval = origSetInterval;
+      window.clearInterval = origClearInterval;
+    }
   });
 
   test("showThinking=true: renders thinking header & expandable reasoning INSIDE the AI bubble and reacts live to toggle", () => {
