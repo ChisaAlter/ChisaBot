@@ -114,7 +114,6 @@ function applyAuthoritativeEnvironmentSettings(
         effectiveRoots: nextEffectiveRoots,
         envRoots,
         online: prev?.online ?? true,
-        tasks: prev?.tasks ?? [],
       };
     },
   );

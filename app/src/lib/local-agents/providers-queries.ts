@@ -76,7 +76,6 @@ export type EnvironmentSettingsState = {
   effectiveRoots: string[];
   envRoots: string[];
   online: boolean;
-  tasks: LocalAgentTaskView[];
 };
 
 export function agentEnvironmentsQueryOptions() {
