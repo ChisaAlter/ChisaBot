@@ -17,6 +17,7 @@ import { SmoothCollapse } from "@/components/ui/motion-primitives";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { agentListQueryOptions } from "@/lib/agents/queries";
+import { currentUserQueryOptions } from "@/lib/auth/queries";
 import { useRetainedValue } from "@/lib/motion";
 import {
   taskCenterApi,
@@ -96,7 +97,7 @@ type SourceDraft = {
   executor: string;
   config: Record<string, unknown>;
 };
-function draftOf(source?: TaskCenterSource): SourceDraft {
+function draftOf(source?: TaskCenterSource, isAdmin = false): SourceDraft {
   return source
     ? {
         kind: source.kind,
@@ -110,14 +111,15 @@ function draftOf(source?: TaskCenterSource): SourceDraft {
           source.kind === "documents"
             ? {
                 ...source.config,
-                mode:
-                  source.config.mode ??
-                  (source.config.path ? "files" : "pages"),
+                mode: isAdmin
+                  ? (source.config.mode ??
+                    (source.config.path ? "files" : "pages"))
+                  : "pages",
               }
             : { ...source.config },
       }
     : {
-        kind: "repository",
+        kind: "messages",
         label: "",
         enabled: true,
         intervalMinutes: 60,
@@ -135,6 +137,8 @@ export function SourceSettings({
   sources: TaskCenterSource[];
   onChanged: () => void;
 }) {
+  const { data: currentUser } = useQuery(currentUserQueryOptions());
+  const isAdmin = currentUser?.role === "admin";
   const [editor, setEditor] = useState<TaskCenterSource | "new" | null>(null);
   const retainedEditor = useRetainedValue(editor);
   return (
@@ -166,6 +170,7 @@ export function SourceSettings({
         <SmoothCollapse open={Boolean(editor)} unmountOnExit>
           {retainedEditor ? (
             <SourceEditor
+              isAdmin={isAdmin}
               key={retainedEditor === "new" ? "new" : retainedEditor.id}
               onCancel={() => setEditor(null)}
               onSaved={() => {
@@ -180,8 +185,9 @@ export function SourceSettings({
           <div className="rounded-2xl border border-border px-5 py-9">
             <p className="font-medium">还没有巡检来源</p>
             <p className="mt-2 max-w-xl text-sm leading-relaxed text-muted-foreground">
-              先添加一个仓库、文档或已连接的账号。你可以先让事项进入
-              Inbox，再决定是否开启自动推进。
+              {isAdmin
+                ? "先添加一个仓库、文档或已连接的账号。你可以先让事项进入 Inbox，再决定是否开启自动推进。"
+                : "先添加一个文档、消息或已连接的账号。你可以先让事项进入 Inbox，再决定是否开启自动推进。"}
             </p>
           </div>
         ) : null}
@@ -197,7 +203,7 @@ export function SourceSettings({
           ))}
         </div>
       </section>
-      <RootsSection onChanged={onChanged} />
+      {isAdmin ? <RootsSection onChanged={onChanged} /> : null}
       <ProactiveGovernanceSection onChanged={onChanged} />
     </>
   );
@@ -770,15 +776,17 @@ function SourceRow({
 
 function SourceEditor({
   source,
+  isAdmin,
   onSaved,
   onCancel,
 }: {
   source?: TaskCenterSource;
+  isAdmin: boolean;
   onSaved: () => void;
   onCancel: () => void;
 }) {
   const id = useId();
-  const [draft, setDraft] = useState(() => draftOf(source));
+  const [draft, setDraft] = useState(() => draftOf(source, isAdmin));
   const [fileNames, setFileNames] = useState(() =>
     linesValue(source?.config.files),
   );
@@ -803,9 +811,21 @@ function SourceEditor({
       ...previous,
       config: { ...previous.config, [key]: value },
     }));
+  const visibleSourceKinds = isAdmin
+    ? SOURCE_KINDS
+    : SOURCE_KINDS.filter((kind) => kind !== "repository");
+  const effectiveDocMode =
+    draft.kind === "documents"
+      ? isAdmin
+        ? draft.config.mode === "pages"
+          ? "pages"
+          : "files"
+        : "pages"
+      : undefined;
   const fileMode =
-    draft.kind === "repository" ||
-    (draft.kind === "documents" && draft.config.mode !== "pages");
+    isAdmin &&
+    (draft.kind === "repository" ||
+      (draft.kind === "documents" && effectiveDocMode !== "pages"));
   const sourceCapabilityId = fileMode
     ? "source:repository"
     : `source:${draft.kind}`;
@@ -815,6 +835,11 @@ function SourceEditor({
   const submit = (event: FormEvent) => {
     event.preventDefault();
     const cleaned = { ...draft.config };
+    if (draft.kind === "documents" && !isAdmin) {
+      cleaned.mode = "pages";
+      delete cleaned.path;
+      delete cleaned.files;
+    }
     if (fileMode) {
       if (lines(fileNames).length) cleaned.files = lines(fileNames);
       else delete cleaned.files;
@@ -842,16 +867,20 @@ function SourceEditor({
               id={`${id}-kind`}
               value={draft.kind}
               onChange={(event) => {
+                const nextKind = event.target.value as TaskSourceKind;
                 setDraft({
                   ...draft,
-                  kind: event.target.value as TaskSourceKind,
-                  config: {},
+                  kind: nextKind,
+                  config:
+                    nextKind === "documents" && !isAdmin
+                      ? { mode: "pages" }
+                      : {},
                 });
                 setFileNames("");
                 setThreadIds("");
               }}
             >
-              {SOURCE_KINDS.map((kind) => (
+              {visibleSourceKinds.map((kind) => (
                 <option key={kind} value={kind}>
                   {SOURCE_LABELS[kind]}
                 </option>
@@ -900,9 +929,9 @@ function SourceEditor({
               onChange={(event) =>
                 setDraft({ ...draft, config: { mode: event.target.value } })
               }
-              value={draft.config.mode === "pages" ? "pages" : "files"}
+              value={effectiveDocMode}
             >
-              <option value="files">服务器本地文件</option>
+              {isAdmin ? <option value="files">服务器本地文件</option> : null}
               <option value="pages">ChisaBot 页面</option>
             </select>
           </Field>

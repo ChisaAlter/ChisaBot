@@ -44,6 +44,7 @@ import { Route as AuthedSettingsQuotaRouteImport } from './routes/_authed/settin
 import { Route as AuthedSettingsSchedulesRouteImport } from './routes/_authed/settings/schedules'
 import { Route as AuthedSettingsShareRouteImport } from './routes/_authed/settings/share'
 import { Route as AuthedSettingsSkillsRouteImport } from './routes/_authed/settings/skills'
+import { Route as AuthedSettingsTasksRouteImport } from './routes/_authed/settings/tasks'
 import { Route as AuthedSettingsUpdatesRouteImport } from './routes/_authed/settings/updates'
 import { Route as AuthedSettingsVaultRouteImport } from './routes/_authed/settings/vault'
 import { Route as AuthedSignInRequestIdRouteImport } from './routes/_authed/sign-in/$requestId'
@@ -247,6 +248,11 @@ const AuthedSettingsSkillsRoute = AuthedSettingsSkillsRouteImport.update({
   path: '/skills',
   getParentRoute: () => AuthedSettingsRouteRoute,
 } as any)
+const AuthedSettingsTasksRoute = AuthedSettingsTasksRouteImport.update({
+  id: '/tasks',
+  path: '/tasks',
+  getParentRoute: () => AuthedSettingsRouteRoute,
+} as any)
 const AuthedSettingsUpdatesRoute = AuthedSettingsUpdatesRouteImport.update({
   id: '/updates',
   path: '/updates',
@@ -419,6 +425,7 @@ export interface FileRoutesByFullPath {
   '/settings/schedules': typeof AuthedSettingsSchedulesRoute
   '/settings/share': typeof AuthedSettingsShareRoute
   '/settings/skills': typeof AuthedSettingsSkillsRoute
+  '/settings/tasks': typeof AuthedSettingsTasksRoute
   '/settings/updates': typeof AuthedSettingsUpdatesRoute
   '/settings/vault': typeof AuthedSettingsVaultRoute
   '/sign-in/$requestId': typeof AuthedSignInRequestIdRoute
@@ -477,6 +484,7 @@ export interface FileRoutesByTo {
   '/settings/schedules': typeof AuthedSettingsSchedulesRoute
   '/settings/share': typeof AuthedSettingsShareRoute
   '/settings/skills': typeof AuthedSettingsSkillsRoute
+  '/settings/tasks': typeof AuthedSettingsTasksRoute
   '/settings/updates': typeof AuthedSettingsUpdatesRoute
   '/settings/vault': typeof AuthedSettingsVaultRoute
   '/sign-in/$requestId': typeof AuthedSignInRequestIdRoute
@@ -539,6 +547,7 @@ export interface FileRoutesById {
   '/_authed/settings/schedules': typeof AuthedSettingsSchedulesRoute
   '/_authed/settings/share': typeof AuthedSettingsShareRoute
   '/_authed/settings/skills': typeof AuthedSettingsSkillsRoute
+  '/_authed/settings/tasks': typeof AuthedSettingsTasksRoute
   '/_authed/settings/updates': typeof AuthedSettingsUpdatesRoute
   '/_authed/settings/vault': typeof AuthedSettingsVaultRoute
   '/_authed/sign-in/$requestId': typeof AuthedSignInRequestIdRoute
@@ -602,6 +611,7 @@ export interface FileRouteTypes {
     | '/settings/schedules'
     | '/settings/share'
     | '/settings/skills'
+    | '/settings/tasks'
     | '/settings/updates'
     | '/settings/vault'
     | '/sign-in/$requestId'
@@ -660,6 +670,7 @@ export interface FileRouteTypes {
     | '/settings/schedules'
     | '/settings/share'
     | '/settings/skills'
+    | '/settings/tasks'
     | '/settings/updates'
     | '/settings/vault'
     | '/sign-in/$requestId'
@@ -721,6 +732,7 @@ export interface FileRouteTypes {
     | '/_authed/settings/schedules'
     | '/_authed/settings/share'
     | '/_authed/settings/skills'
+    | '/_authed/settings/tasks'
     | '/_authed/settings/updates'
     | '/_authed/settings/vault'
     | '/_authed/sign-in/$requestId'
@@ -1003,6 +1015,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthedSettingsSkillsRouteImport
       parentRoute: typeof AuthedSettingsRouteRoute
     }
+    '/_authed/settings/tasks': {
+      id: '/_authed/settings/tasks'
+      path: '/tasks'
+      fullPath: '/settings/tasks'
+      preLoaderRoute: typeof AuthedSettingsTasksRouteImport
+      parentRoute: typeof AuthedSettingsRouteRoute
+    }
     '/_authed/settings/updates': {
       id: '/_authed/settings/updates'
       path: '/updates'
@@ -1244,6 +1263,7 @@ interface AuthedSettingsRouteRouteChildren {
   AuthedSettingsSchedulesRoute: typeof AuthedSettingsSchedulesRoute
   AuthedSettingsShareRoute: typeof AuthedSettingsShareRoute
   AuthedSettingsSkillsRoute: typeof AuthedSettingsSkillsRoute
+  AuthedSettingsTasksRoute: typeof AuthedSettingsTasksRoute
   AuthedSettingsUpdatesRoute: typeof AuthedSettingsUpdatesRoute
   AuthedSettingsVaultRoute: typeof AuthedSettingsVaultRoute
   AuthedSettingsIndexRoute: typeof AuthedSettingsIndexRoute
@@ -1267,6 +1287,7 @@ const AuthedSettingsRouteRouteChildren: AuthedSettingsRouteRouteChildren = {
   AuthedSettingsSchedulesRoute: AuthedSettingsSchedulesRoute,
   AuthedSettingsShareRoute: AuthedSettingsShareRoute,
   AuthedSettingsSkillsRoute: AuthedSettingsSkillsRoute,
+  AuthedSettingsTasksRoute: AuthedSettingsTasksRoute,
   AuthedSettingsUpdatesRoute: AuthedSettingsUpdatesRoute,
   AuthedSettingsVaultRoute: AuthedSettingsVaultRoute,
   AuthedSettingsIndexRoute: AuthedSettingsIndexRoute,

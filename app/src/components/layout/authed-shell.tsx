@@ -19,7 +19,6 @@ import { GlassShell, scopeOfPath } from "@/components/layout/glass-shell";
 import type { ShellScope } from "@/components/layout/glass-topbar";
 import { KEPT_TTL_MS, KeepAliveStage } from "@/components/layout/keep-alive";
 import { RouteSkeleton, SidebarSkeleton } from "@/components/startup-status";
-import { TaskCenterProvider } from "@/components/task-center/task-center-provider";
 import { lazyPart } from "@/components/ui/lazy-part";
 import {
   useExternalConnection,
@@ -157,23 +156,21 @@ function ShellFrame({ pathname }: { pathname: string }) {
   }
   const sidebar = useMemo(() => <ShellSidebar scope={scope} />, [scope]);
   return (
-    <TaskCenterProvider>
-      <GlassShell
-        // 右栏面板卡只属于机器人；在设置 / 管理里藏起来而不是卸载，切回不重载且同步停掉轮询。
-        right={KEPT_PANEL_RAIL}
-        rightHidden={scope !== "app"}
-        scope={scope}
-        sidebar={sidebar}
-      >
-        {conversationMounted ? (
-          <ChatConversation>
-            <KeptChatStage pathname={pathname} />
-          </ChatConversation>
-        ) : (
+    <GlassShell
+      // 右栏面板卡只属于机器人；在设置 / 管理里藏起来而不是卸载，切回不重载且同步停掉轮询。
+      right={KEPT_PANEL_RAIL}
+      rightHidden={scope !== "app"}
+      scope={scope}
+      sidebar={sidebar}
+    >
+      {conversationMounted ? (
+        <ChatConversation>
           <KeptChatStage pathname={pathname} />
-        )}
-      </GlassShell>
-    </TaskCenterProvider>
+        </ChatConversation>
+      ) : (
+        <KeptChatStage pathname={pathname} />
+      )}
+    </GlassShell>
   );
 }
 
@@ -337,11 +334,10 @@ function ChatStage({ pathname }: { pathname: string }) {
         }
         idleVisible={(kept) =>
           !isChannelDeleted(kept.channelId) &&
-          (pathname === "/tasks" ||
-            (isLanding &&
-              (landingHint === null ||
-                landingHint.loading ||
-                landingHint.channelId === kept.channelId)))
+          isLanding &&
+          (landingHint === null ||
+            landingHint.loading ||
+            landingHint.channelId === kept.channelId)
         }
         ttlMs={keptTtl}
         renderKept={(kept, { visible, epoch }) => (

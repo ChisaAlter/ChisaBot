@@ -350,17 +350,22 @@ export function hasActiveTaskCenterWork(
   return false;
 }
 
-export function taskCenterSnapshotOptions(options?: { poll?: boolean }) {
+export function taskCenterSnapshotOptions(options?: {
+  poll?: boolean | (() => boolean);
+}) {
   const poll = options?.poll ?? true;
   return queryOptions({
     queryKey: taskCenterKeys.snapshot,
     queryFn: ({ signal }) => taskCenterApi.snapshot(signal),
-    refetchInterval: poll
-      ? (query) =>
-          hasActiveTaskCenterWork(query.state.data)
-            ? TASK_CENTER_ACTIVE_POLL_MS
-            : TASK_CENTER_IDLE_POLL_MS
-      : false,
+    refetchInterval:
+      poll === false
+        ? false
+        : (query) => {
+            if (typeof poll === "function" && !poll()) return false;
+            return hasActiveTaskCenterWork(query.state.data)
+              ? TASK_CENTER_ACTIVE_POLL_MS
+              : TASK_CENTER_IDLE_POLL_MS;
+          },
     refetchIntervalInBackground: false,
   });
 }
@@ -392,10 +397,11 @@ export function taskTraceOptions(id: string) {
     enabled: Boolean(id),
   });
 }
-export function taskCenterRootsOptions() {
+export function taskCenterRootsOptions(enabled = true) {
   return queryOptions({
     queryKey: taskCenterKeys.roots,
     queryFn: ({ signal }) => taskCenterApi.listRoots(signal),
+    enabled,
   });
 }
 export function taskCenterSuppressionsOptions() {
@@ -418,10 +424,11 @@ export function taskCenterWatchItemsOptions(enabled = true) {
   });
 }
 
-export function taskCenterBoardsOptions() {
+export function taskCenterBoardsOptions(enabled = true) {
   return queryOptions({
     queryKey: taskCenterKeys.boards,
     queryFn: ({ signal }) => taskCenterApi.listBoards(signal),
+    enabled,
   });
 }
 

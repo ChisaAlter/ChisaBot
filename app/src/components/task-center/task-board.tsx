@@ -21,6 +21,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ContentEnter, SmoothCollapse } from "@/components/ui/motion-primitives";
 import { toast } from "@/components/ui/toast";
+import { currentUserQueryOptions } from "@/lib/auth/queries";
 import { sendPromptToChat } from "@/lib/chat/quote-event";
 import {
   taskCenterBoardDocOptions,
@@ -133,9 +134,11 @@ export function TaskBoard({
   const dragCandidateRef = useRef<DragCandidate | null>(null);
   const suppressClickIdRef = useRef<string | null>(null);
 
-  const boardsQuery = useQuery(taskCenterBoardsOptions());
-  const boards = boardsQuery.data?.boards ?? [];
-  const availableRoots = boardsQuery.data?.availableRoots ?? [];
+  const { data: currentUser } = useQuery(currentUserQueryOptions());
+  const isAdmin = currentUser?.role === "admin";
+  const boardsQuery = useQuery(taskCenterBoardsOptions(isAdmin));
+  const boards = isAdmin ? (boardsQuery.data?.boards ?? []) : [];
+  const availableRoots = isAdmin ? (boardsQuery.data?.availableRoots ?? []) : [];
   const uninitializedRoots = availableRoots.filter((r) => !r.hasBoard);
   const activeBoardId =
     selectedMode !== "personal" && boards.some((b) => b.boardId === selectedMode)
@@ -379,7 +382,10 @@ export function TaskBoard({
           </Button>
         ))}
 
-        {boards.length === 0 && availableRoots.length === 0 && onOpenSources ? (
+        {isAdmin &&
+        boards.length === 0 &&
+        availableRoots.length === 0 &&
+        onOpenSources ? (
           <Button
             onClick={onOpenSources}
             size="xs"
