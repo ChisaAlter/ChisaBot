@@ -195,6 +195,14 @@
     border: 1px solid CanvasText;
   }
 
+  /* 滑块轨道在强制颜色下补实线描边，避免渐变背景被抹去后轨道不可见 */
+  html:not(#chisabot-no-blur) .appearance-range::-webkit-slider-runnable-track {
+    border: 1px solid CanvasText;
+  }
+  html:not(#chisabot-no-blur) .appearance-range::-moz-range-track {
+    border: 1px solid CanvasText;
+  }
+
   /* 焦点环放在最后压过上方轮廓 */
   html:not(#chisabot-no-blur) :focus-visible {
     outline: 2px solid Highlight;

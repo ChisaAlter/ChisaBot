@@ -83,7 +83,7 @@ html {
 
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    @apply border-border outline-ring;
   }
   body {
     color: var(--foreground);
@@ -856,11 +856,15 @@ html {
   transition: box-shadow 0.2s ease, border-color 0.2s ease, border-radius 0.2s ease;
 }
 .glass-composer:focus-within {
-  border-color: var(--accent);
+  border-color: var(--control-border);
   box-shadow:
     var(--surface-highlight),
-    var(--surface-shadow),
-    0 0 0 3px var(--focus);
+    var(--surface-shadow);
+}
+.glass-composer:has(:is([contenteditable="true"], textarea):focus-visible) {
+  border-color: var(--focus-line);
+  outline: 2px solid var(--focus-line);
+  outline-offset: 2px;
 }
 .glass-composer-hero {
   padding: 10px 15px;
@@ -2556,8 +2560,9 @@ th { font-size: 12px; font-weight: 500; color: var(--ink-3); }
   border-radius: var(--r-xl);
 }
 /* 分段控件 */
-.sg-segmented { display: inline-flex; gap: 2px; padding: 3px; border-radius: var(--r-pill); background: var(--glass-hover); border: 1px solid var(--line); }
+.sg-segmented { display: inline-flex; gap: 2px; padding: 3px; border-radius: var(--r-pill); background: var(--glass-hover); border: 1px solid var(--control-border); }
 .sg-segmented-item { display: inline-flex; flex: none; white-space: nowrap; align-items: center; gap: 6px; height: 30px; padding: 0 14px; border-radius: var(--r-pill); font-size: 13px; font-weight: 500; color: var(--ink-2); transition: background-color var(--dur-1) var(--ease-std), color var(--dur-1) var(--ease-std), scale var(--dur-0) var(--ease-std); }
+.sg-segmented-item:focus-visible { outline: 2px solid var(--focus-line); outline-offset: 2px; }
 .sg-segmented-item:active:not(:disabled) { scale: var(--scale-press); }
 .sg-segmented-item:hover { color: var(--ink-1); }
 .sg-segmented-item[aria-checked="true"],
@@ -6968,20 +6973,35 @@ body[data-has-takeover] .install-hint { display: none; }
    只把描边加深一点、玻璃更实一点：没有光圈、没有蓝色描边、没有浏览器默认的蓝色 outline。
    放在文件最后、不进 @layer：盖过 Tailwind 的 focus-visible:ring-* 和前面各处的旧规则。
    出错（aria-invalid）的红色描边保留。按钮等非输入控件的键盘焦点环用 --focus（中性墨色，不是蓝）。 */
-:is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]), textarea, select, [contenteditable="true"], [data-slot="select-trigger"], [data-slot="combobox-trigger"]):is(:focus, :focus-visible) {
+:is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]), textarea, select, [contenteditable="true"], [data-slot="select-trigger"], [data-slot="combobox-trigger"]):focus:not(:focus-visible) {
+  outline: none;
+}
+:is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]), textarea, select, [contenteditable="true"], [data-slot="select-trigger"], [data-slot="combobox-trigger"]):focus-visible {
+  outline: 2px solid var(--focus-line);
+  outline-offset: 2px;
+}
+html[data-focus-modality="pointer"] :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]), textarea, select, [contenteditable="true"], [data-slot="select-trigger"], [data-slot="combobox-trigger"]):focus,
+html[data-focus-modality="pointer"] [data-slot="input-group"]:focus-within,
+html[data-focus-modality="pointer"] .glass-composer:focus-within {
   outline: none;
 }
 :is([data-slot="input"], [data-slot="textarea"], [data-slot="select-trigger"], [data-slot="input-group"], [data-slot="input-group-control"], .jr-control, .jr-select):is(:focus, :focus-visible, :focus-within):not([aria-invalid="true"]),
 [data-slot="input-group"]:has(:focus-visible):not(:has([aria-invalid="true"])) {
-  border-color: var(--focus-line, var(--line-strong));
+  border-color: var(--focus-line, var(--control-border));
+}
+:is([data-slot="input"], [data-slot="textarea"], [data-slot="select-trigger"], [data-slot="input-group"], [data-slot="input-group-control"], .jr-control, .jr-select):focus:not(:focus-visible):not([aria-invalid="true"]),
+[data-slot="input-group"]:focus-within:not(:has(:focus-visible)):not(:has([aria-invalid="true"])) {
   box-shadow: none;
   --tw-ring-shadow: 0 0 #0000;
   --tw-ring-offset-shadow: 0 0 #0000;
 }
 :is([data-slot="input"], [data-slot="textarea"], [data-slot="select-trigger"]):is(:focus, :focus-visible):not([aria-invalid="true"]) { background-color: var(--glass-3); }
-[data-slot="input-group"] :is([data-slot="input-group-control"], input, textarea):is(:focus, :focus-visible) { border-color: transparent; }
-:is(.side-search, .computer-urlbar-field):focus-within { box-shadow: none; border-color: var(--line-strong); }
-.glass-composer:focus-within, .dark .glass-composer:focus-within { border-color: var(--stroke); }
+[data-slot="input-group"] :is([data-slot="input-group-control"], input, textarea):is(:focus, :focus-visible) { border-color: transparent; outline: none; }
+.glass-composer :is([contenteditable="true"], textarea):focus-visible { outline: none; }
+:is(.side-search, .computer-urlbar-field) input:focus-visible { outline: none; }
+:is(.side-search, .computer-urlbar-field):focus-within:not(:has(:focus-visible)) { box-shadow: none; border-color: var(--control-border); }
+:is(.side-search, .computer-urlbar-field):has(:focus-visible) { outline: 2px solid var(--focus-line); outline-offset: 2px; border-color: var(--focus-line); }
+.glass-composer:focus-within:not(:has(:is([contenteditable="true"], textarea):focus-visible)), .dark .glass-composer:focus-within:not(:has(:is([contenteditable="true"], textarea):focus-visible)) { border-color: var(--control-border); }
 
 /* ---------- 机器人资料页（DESIGN.md §47）：一个紧凑页头 + 资料 / 运行 / 任务三张卡 ---------- */
 .ph.has-media { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; column-gap: 16px; }
@@ -9983,12 +10003,16 @@ html.dark :is(.sg-segmented-item[aria-checked="true"], .sg-segmented-item[aria-p
   gap: 6px;
   padding: 8px;
   border-radius: var(--r-md, 12px);
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--control-border);
   background: var(--fill-tertiary);
   color: var(--ink-1);
   text-align: left;
   cursor: pointer;
   transition: border-color var(--dur-1) var(--ease-std), background-color var(--dur-1) var(--ease-std), transform var(--dur-1) var(--ease-out);
+}
+.ap-theme-card:focus-visible {
+  outline: 2px solid var(--focus-line);
+  outline-offset: 2px;
 }
 .ap-theme-card:hover {
   border-color: var(--accent);
@@ -10095,11 +10119,15 @@ html[data-theme="claude"] [data-slot="bubble-content"] {
   gap: 4px;
   padding: 12px 14px;
   border-radius: 12px;
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--control-border);
   background: var(--fill-tertiary);
   text-align: left;
   cursor: pointer;
   transition: border-color var(--dur-1) var(--ease-std), background-color var(--dur-1) var(--ease-std);
+}
+.ap-material-card:focus-visible {
+  outline: 2px solid var(--focus-line);
+  outline-offset: 2px;
 }
 .ap-material-card:hover {
   border-color: var(--accent);
@@ -10146,10 +10174,14 @@ html[data-theme="claude"] [data-slot="bubble-content"] {
   width: 36px;
   height: 28px;
   padding: 0;
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--control-border);
   border-radius: 8px;
   background: transparent;
   cursor: pointer;
+}
+.ap-accent-picker:focus-visible {
+  outline: 2px solid var(--focus-line);
+  outline-offset: 2px;
 }
 
 /* 静态天象时刻与壁纸画廊（零模糊） */
@@ -10219,11 +10251,15 @@ html[data-theme="claude"] [data-slot="bubble-content"] {
   flex-direction: column;
   overflow: hidden;
   border-radius: 14px;
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--control-border);
   background: var(--fill-tertiary);
   text-align: left;
   cursor: pointer;
   transition: transform var(--dur-1) var(--ease-out), border-color var(--dur-1) var(--ease-std);
+}
+.appearance-wallpaper-card:focus-visible {
+  outline: 2px solid var(--focus-line);
+  outline-offset: 2px;
 }
 .appearance-wallpaper-card:hover {
   transform: translateY(-2px);
@@ -10387,7 +10423,9 @@ html[data-theme="claude"] [data-slot="bubble-content"] {
   cursor: pointer;
 }
 .appearance-range:focus-visible {
-  outline: none;
+  outline: 2px solid var(--focus-line);
+  outline-offset: 2px;
+  border-radius: 999px;
 }
 .appearance-range::-webkit-slider-runnable-track {
   height: 6px;

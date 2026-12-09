@@ -358,6 +358,7 @@ export function deriveCustomAccentVars(
   const accent = ensureContrast(rawAccent, 3.1);
   const accentInk = ensureContrast(rawAccent, 4.6);
   const [ar, ag, ab] = hexToRgb(accent);
+  const [ir, ig, ib] = hexToRgb(accentInk);
 
   const inkOnAccent =
     contrast("#ffffff", accent) >= contrast("#0f1115", accent)
@@ -368,7 +369,7 @@ export function deriveCustomAccentVars(
     "--accent": accent,
     "--accent-ink": accentInk,
     "--accent-soft": `rgba(${ar}, ${ag}, ${ab}, ${dark ? 0.2 : 0.14})`,
-    "--accent-ring": `rgba(${ar}, ${ag}, ${ab}, ${dark ? 0.45 : 0.35})`,
+    "--accent-ring": `rgba(${ir}, ${ig}, ${ib}, ${dark ? 0.8 : 0.82})`,
     "--ink-on-accent": inkOnAccent,
   };
 }
