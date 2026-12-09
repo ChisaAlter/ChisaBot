@@ -362,7 +362,7 @@ function kick(botId: string): void {
 const profiles = createProfiles(
   process.env.PROFILES_DIR?.trim() || "/profiles",
   async (botId) => {
-    if (sessions.get(botId)) sessions.renewRun(botId);
+    if (sessions.get(botId)) await sessions.renewRun(botId);
     await sessions.get(botId)?.viewer.releaseAll(COMPUTER_STOPPED);
   },
   (botId) => kick(botId),
@@ -481,10 +481,10 @@ async function currentPage(
   botId: string,
   purpose: PagePurpose = "read",
 ): Promise<Page> {
-  const session = sessions.for(botId);
+  const session = await sessions.for(botId);
   const page = await profiles.page(botId);
   await installWorkspaceOrigin(page.context());
-  sessions.observeBrowser(botId, page.context());
+  await sessions.observeBrowser(botId, page.context());
   assertPageAccess(RUNTIME.backend, page.url(), purpose);
   // A ref names an element on the page it was taken from, so moving to a window the site opened has
   // to retire the outstanding ones exactly as a navigation does, or a click lands on the wrong document.
@@ -667,7 +667,7 @@ serve<StreamData>({
     sendPings: true,
     idleTimeout: STREAM_IDLE_TIMEOUT_S,
     async open(ws) {
-      const session = sessions.for(ws.data.botId);
+      const session = await sessions.for(ws.data.botId);
       const slot = session.viewer;
       const say = (frame: unknown) => {
         try {
@@ -854,7 +854,7 @@ serve<StreamData>({
       } catch {
         /* fall through to the ordinary parser below */
       }
-      const session = sessions.for(ws.data.botId);
+      const session = await sessions.for(ws.data.botId);
       /*
        * Whose screen this is, asked before anything is done with the input.
        *
@@ -1054,7 +1054,7 @@ serve<StreamData>({
         return json({ error: "截图失败" }, 502);
       }
     }
-    const session = sessions.for(botId);
+    const session = await sessions.for(botId);
 
     /*
      * The wheel, asked once for everything that acts.
@@ -1142,13 +1142,13 @@ serve<StreamData>({
           return json({ error: "toolCallId must be a string." }, 400);
         if (body?.source !== undefined && !isHandoffSource(body.source))
           return json({ error: "source is invalid." }, 400);
-        return json(
-          session.control.requestHelp(
-            body?.reason,
-            body?.toolCallId,
-            body?.source,
-          ),
+        const state = session.control.requestHelp(
+          body?.reason,
+          body?.toolCallId,
+          body?.source,
         );
+        await session.control.flush();
+        return json(state);
       }
 
       // The Bot asking for one value it must not be told. It has already focused the field.
@@ -1271,9 +1271,14 @@ serve<StreamData>({
           return json({ error: "A requestId is required." }, 400);
         if (url.pathname === "/control/take")
           return json(await session.control.take(body.requestId));
-        if (url.pathname === "/control/cancel")
-          return json(session.control.cancel(body.requestId));
-        return json(session.control.release(body.requestId));
+        if (url.pathname === "/control/cancel") {
+          const state = session.control.cancel(body.requestId);
+          await session.control.flush();
+          return json(state);
+        }
+        const state = session.control.release(body.requestId);
+        await session.control.flush();
+        return json(state);
       }
 
       // A person's input, by pixel. The Bot addresses elements by reference because it reads a list; a
@@ -1347,6 +1352,7 @@ serve<StreamData>({
         session.control.interrupt(
           "The computer stopped; the previous task was interrupted.",
         );
+        await session.control.flush();
         return json({ stopped: true, wasRunning });
       }
 
@@ -1362,6 +1368,7 @@ serve<StreamData>({
         session.control.interrupt(
           "The computer was reset; the previous task was interrupted.",
         );
+        await session.control.flush();
         /*
          * And a new run, because the browser this session described is gone.
          *
@@ -1371,10 +1378,11 @@ serve<StreamData>({
          * reset, the late save inserts the wiped page straight back, and every ref on it goes on
          * resolving. A new run is what makes those two distinguishable at the far end.
          */
-        sessions.renewRun(botId);
+        await sessions.renewRun(botId);
         // ?forget=1：机器人已经删除（或这份浏览器配置没有主人了）。连接管记录一起删，进程里也不留它的会话，
         // 这样「云端浏览器」列表里它就消失了（列表来自磁盘上的配置目录，见 profiles.known）。
         if (url.searchParams.get("forget") === "1") {
+          await sessions.flush(botId);
           sessions.forget(botId);
           await forgetControlState(
             process.env.PROFILES_DIR?.trim() || "/profiles",
@@ -1382,6 +1390,7 @@ serve<StreamData>({
           ).catch(() => undefined);
           return json({ reset: true, forgotten: true, botId });
         }
+        await session.control.flush();
         return json({ reset: true, botId });
       }
 
@@ -2311,6 +2320,7 @@ async function shutDown(reason: string, exitCode: number): Promise<void> {
   shuttingDown = true;
   console.info(`${reason}: closing the browser so its profile is flushed`);
   await profiles.closeAll();
+  await sessions.flushAll();
   await VIRTUAL_DISPLAY?.stop();
   process.exit(exitCode);
 }

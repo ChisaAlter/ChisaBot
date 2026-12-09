@@ -1,14 +1,4 @@
-import {
-  closeSync,
-  existsSync,
-  fsyncSync,
-  mkdirSync,
-  openSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdir, open, readFile, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import {
   HANDOFF_SOURCES,
@@ -27,8 +17,10 @@ export type StoredControl = {
   aliases: Record<string, string>;
 };
 export type ControlStore = {
-  load(): StoredControl | undefined;
-  save(state: StoredControl): void;
+  load(): Promise<StoredControl | undefined>;
+  save(state: StoredControl): Promise<void>;
+  flush(): Promise<void>;
+  pending(): boolean;
 };
 const statuses = new Set([
   "waiting",
@@ -129,31 +121,108 @@ export function createControlStore(
   if (!isPlainBotId(botId)) throw new Error("That is not a usable bot id.");
   const directory = join(profilesDirectory, ".control");
   const path = join(directory, `${botId}.json`);
+  let queuedPayload: string | undefined;
+  let queuedWaiters: Array<{
+    resolve: () => void;
+    reject: (error: unknown) => void;
+  }> = [];
+  let activeRun: Promise<{ error?: unknown }> | undefined;
+
+  async function writeAtomic(payload: string): Promise<void> {
+    await mkdir(directory, { recursive: true, mode: 0o700 });
+    const temporary = `${path}.${crypto.randomUUID()}.tmp`;
+    let handle: Awaited<ReturnType<typeof open>> | undefined;
+    try {
+      handle = await open(temporary, "wx", 0o600);
+      try {
+        await handle.writeFile(payload, "utf8");
+        await handle.sync();
+      } finally {
+        await handle.close();
+        handle = undefined;
+      }
+      await rename(temporary, path);
+    } finally {
+      if (handle) {
+        await handle.close().catch(() => undefined);
+      }
+      // A write or rename that fails must not leave the copy behind; after a rename it is gone.
+      await rm(temporary, { force: true }).catch(() => undefined);
+    }
+  }
+
+  function startDrain(): Promise<{ error?: unknown }> {
+    const run = (async (): Promise<{ error?: unknown }> => {
+      let lastError: unknown;
+      let hasError = false;
+      try {
+        while (queuedPayload !== undefined) {
+          const payload = queuedPayload;
+          const waiters = queuedWaiters;
+          queuedPayload = undefined;
+          queuedWaiters = [];
+          try {
+            await writeAtomic(payload);
+            lastError = undefined;
+            hasError = false;
+            for (const waiter of waiters) waiter.resolve();
+          } catch (error) {
+            lastError = error;
+            hasError = true;
+            for (const waiter of waiters) waiter.reject(error);
+          }
+        }
+        return hasError ? { error: lastError } : {};
+      } finally {
+        activeRun = undefined;
+      }
+    })();
+    activeRun = run;
+    return run;
+  }
+
+  function enqueue(payload: string): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+      queuedPayload = payload;
+      queuedWaiters.push({ resolve, reject });
+      if (!activeRun) startDrain();
+    });
+  }
+
   return {
-    load() {
-      if (!existsSync(path)) return undefined;
-      const contents = readFileSync(path, "utf8");
+    async load() {
+      let contents: string;
+      try {
+        contents = await readFile(path, "utf8");
+      } catch (error) {
+        if (
+          error &&
+          typeof error === "object" &&
+          "code" in error &&
+          (error as { code?: unknown }).code === "ENOENT"
+        )
+          return undefined;
+        throw error;
+      }
       if (contents.length > 256_000)
         throw new Error("Computer control state exceeds its size limit.");
       return validate(JSON.parse(contents));
     },
-    save(state) {
+    async save(state) {
       validate(state);
-      mkdirSync(directory, { recursive: true, mode: 0o700 });
-      const temporary = `${path}.${crypto.randomUUID()}.tmp`;
-      try {
-        const fd = openSync(temporary, "wx", 0o600);
-        try {
-          writeFileSync(fd, JSON.stringify(state));
-          fsyncSync(fd);
-        } finally {
-          closeSync(fd);
+      const payload = JSON.stringify(state);
+      return await enqueue(payload);
+    },
+    async flush() {
+      while (activeRun) {
+        const result = await activeRun;
+        if ("error" in result && result.error !== undefined) {
+          throw result.error;
         }
-        renameSync(temporary, path);
-      } finally {
-        // A write or rename that fails must not leave the copy behind; after a rename it is gone.
-        rmSync(temporary, { force: true });
       }
+    },
+    pending() {
+      return activeRun !== undefined || queuedPayload !== undefined;
     },
   };
 }
@@ -164,7 +233,6 @@ export async function forgetControlState(
   botId: string,
 ): Promise<void> {
   if (!isPlainBotId(botId)) return;
-  const { rm } = await import("node:fs/promises");
   await rm(join(profilesDirectory, ".control", `${botId}.json`), {
     force: true,
   });
