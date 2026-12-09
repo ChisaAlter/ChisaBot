@@ -1082,7 +1082,7 @@ export function GroupChatView({ channel }: GroupChatViewProps) {
         {isMentionMenuOpen ? (
           <div
             aria-label="成员点名补全"
-            className="absolute bottom-full left-0 right-0 z-20 mb-2 flex max-h-52 flex-col gap-1 overflow-y-auto rounded-xl border border-[var(--line-strong)] p-1.5 shadow-[var(--shadow-3)]"
+            className="absolute bottom-full left-0 right-0 z-popover mb-2 flex max-h-52 flex-col gap-1 overflow-y-auto rounded-xl border border-[var(--line-strong)] p-1.5 shadow-[var(--shadow-3)]"
             data-mention-popover="true"
             data-surface="control"
             id={mentionListId}

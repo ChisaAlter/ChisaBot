@@ -88,7 +88,6 @@ function TriggerPortalMenu({
     position: "fixed",
     left: `${Math.round(left)}px`,
     width: `${Math.round(width)}px`,
-    zIndex: 90,
     ...(openAbove
       ? { bottom: `${Math.max(8, Math.round(viewportH - triggerRect.top + 6))}px` }
       : { top: `${Math.max(8, Math.round(triggerRect.bottom + 6))}px` }),
@@ -97,7 +96,7 @@ function TriggerPortalMenu({
   const menu = (
     <div
       aria-label={`${triggerChar} suggestions`}
-      className="portal-menu flex flex-col overflow-hidden rounded-[14px] border border-[var(--line-strong)] text-[var(--ink-1)] shadow-[var(--elevated-shadow)]"
+      className="portal-menu z-popover flex flex-col overflow-hidden rounded-[14px] border border-[var(--line-strong)] text-[var(--ink-1)] shadow-[var(--elevated-shadow)]"
       data-surface="elevated"
       data-testid="composer-trigger-menu"
       ref={menuRef}

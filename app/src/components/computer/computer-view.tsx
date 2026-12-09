@@ -1164,8 +1164,8 @@ export function ComputerView({
               role="dialog"
               aria-modal="true"
               aria-label={"助手的屏幕"}
-              // 高于抽屉（窄窗口时右栏是 z-50 的抽屉），接管的大屏永远在最上层、可以点。
-              className={`computer-takeover fixed inset-0 z-[110] flex items-center justify-center${expanded ? "" : " pointer-events-none"}`}
+              // 走统一模态令牌：高于抽屉（z-sheet），低于悬浮菜单（z-popover）与通知（z-toast）。
+              className={`computer-takeover fixed inset-0 z-modal flex items-center justify-center${expanded ? "" : " pointer-events-none"}`}
               initial={{ opacity: 0 }}
               onAnimationComplete={() => {
                 if (!expanded) takeoverPresence.onExited();

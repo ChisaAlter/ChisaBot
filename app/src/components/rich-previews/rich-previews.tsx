@@ -277,8 +277,8 @@ const IMAGE_PILE_GEOMETRIES: Record<2 | 3 | 4, ImagePileGeometry> = {
     rightSpan: 0.42,
     dropSpan: 0.06,
     slots: [
-      { sx: -0.42, sy: 0, rot: -2, scale: 1, z: 20 },
-      { sx: 0.42, sy: 0.06, rot: 2.4, scale: 1, z: 10 },
+      { sx: -0.42, sy: 0, rot: -2, scale: 1, z: 4 },
+      { sx: 0.42, sy: 0.06, rot: 2.4, scale: 1, z: 2 },
     ],
   },
   3: {
@@ -286,9 +286,9 @@ const IMAGE_PILE_GEOMETRIES: Record<2 | 3 | 4, ImagePileGeometry> = {
     rightSpan: 0.82,
     dropSpan: 0.08,
     slots: [
-      { sx: -0.82, sy: 0.05, rot: -2.6, scale: 0.97, z: 20 },
-      { sx: 0, sy: 0, rot: 0, scale: 1, z: 30 },
-      { sx: 0.82, sy: 0.08, rot: 2.4, scale: 0.97, z: 10 },
+      { sx: -0.82, sy: 0.05, rot: -2.6, scale: 0.97, z: 4 },
+      { sx: 0, sy: 0, rot: 0, scale: 1, z: 6 },
+      { sx: 0.82, sy: 0.08, rot: 2.4, scale: 0.97, z: 2 },
     ],
   },
   4: {
@@ -296,10 +296,10 @@ const IMAGE_PILE_GEOMETRIES: Record<2 | 3 | 4, ImagePileGeometry> = {
     rightSpan: 1.02,
     dropSpan: 0.07,
     slots: [
-      { sx: -1.02, sy: 0.05, rot: -3, scale: 0.95, z: 10 },
-      { sx: -0.34, sy: 0.01, rot: -1.2, scale: 0.98, z: 25 },
-      { sx: 0.34, sy: 0, rot: 1.2, scale: 1, z: 30 },
-      { sx: 1.02, sy: 0.07, rot: 2.8, scale: 0.96, z: 20 },
+      { sx: -1.02, sy: 0.05, rot: -3, scale: 0.95, z: 2 },
+      { sx: -0.34, sy: 0.01, rot: -1.2, scale: 0.98, z: 5 },
+      { sx: 0.34, sy: 0, rot: 1.2, scale: 1, z: 6 },
+      { sx: 1.02, sy: 0.07, rot: 2.8, scale: 0.96, z: 4 },
     ],
   },
 };
@@ -776,7 +776,7 @@ export function ImagePile({
                       "--rp-sy": String(slot.sy),
                       "--rp-rot": `${slot.rot}deg`,
                       "--rp-sc": String(slot.scale),
-                      zIndex: isFocused ? 35 : slot.z,
+                      zIndex: isFocused ? 8 : slot.z,
                     } as CSSProperties)
               }
             >

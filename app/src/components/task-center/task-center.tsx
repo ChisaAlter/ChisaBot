@@ -187,7 +187,7 @@ export function TaskCenter({
           <Popover.Portal>
             <Popover.Positioner
               align="start"
-              className="isolate z-[60]"
+              className="isolate z-popover"
               sideOffset={8}
             >
               <Popover.Popup
