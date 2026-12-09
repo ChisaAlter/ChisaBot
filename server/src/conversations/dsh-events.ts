@@ -207,7 +207,9 @@ export class DshEventProjection {
     ignoredUserRpcIds: ReadonlySet<string> = new Set(),
   ) {
     this.messages = new Map(
-      initialMessages.map((message) => [message.id, structuredClone(message)]),
+      initialMessages
+        .filter((message) => message.role !== "system")
+        .map((message) => [message.id, structuredClone(message)]),
     );
     this.ignoredUserRpcIds = ignoredUserRpcIds;
   }

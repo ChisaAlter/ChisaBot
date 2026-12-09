@@ -70,22 +70,34 @@ function normalizeMessageForDigest(
 }
 
 /**
+ * 过滤掉运行时注入或历史遗留的 `role === "system"` 消息，确保与 `cross-core-context.ts` 的
+ * `splitPriorAndCurrentTurn` / `priorCanonicalMessages` 保持完全一致的 canonical 历史前缀口径。
+ */
+export function filterCanonicalWatermarkMessages<
+  T extends WatermarkMessageLike,
+>(messages: readonly T[]): T[] {
+  return messages.filter((msg) => msg.role !== "system");
+}
+
+/**
  * 计算 canonical 历史前缀的确定性水位摘要。
- * 同一序列在任意节点计算结果完全一致；任意一条消息新增、修改、截断或跨核心插入都会改变摘要。
+ * 同一序列在任意节点计算结果完全一致；任意一条非 system 消息新增、修改、截断或跨核心插入都会改变摘要。
  */
 export function computeCanonicalWatermark(
   messages: readonly WatermarkMessageLike[],
   truncationCount: number,
 ): CanonicalHistoryWatermark {
+  const canonical = filterCanonicalWatermarkMessages(messages);
   const hash = createHash("sha256");
   hash.update(`trunc:${Math.max(0, Math.floor(truncationCount))}\n`);
-  for (const msg of messages) {
+  for (const msg of canonical) {
     hash.update(stableSerialize(normalizeMessageForDigest(msg)));
     hash.update("\n");
   }
-  const last = messages.length > 0 ? messages[messages.length - 1] : undefined;
+  const last =
+    canonical.length > 0 ? canonical[canonical.length - 1] : undefined;
   return {
-    messageCount: messages.length,
+    messageCount: canonical.length,
     lastMessageId: typeof last?.id === "string" && last.id ? last.id : null,
     prefixSha256: hash.digest("hex"),
     truncationCount: Math.max(0, Math.floor(truncationCount)),
@@ -293,18 +305,20 @@ export function createCoreSessionLedger(options: {
       return null;
     }
 
-    const persistedMessages = input.lockedThreadRow.messages;
-    if (persistedMessages.length === 0) {
+    const canonicalMessages = filterCanonicalWatermarkMessages(
+      input.lockedThreadRow.messages,
+    );
+    if (canonicalMessages.length === 0) {
       return null;
     }
-    const tailMsg = persistedMessages[persistedMessages.length - 1];
+    const tailMsg = canonicalMessages[canonicalMessages.length - 1];
     if (tailMsg?.role === "user") {
       // 下一轮次 B 在执行前会先写入用户消息；尾消息为 user 时绝不把该快照当成 A 的终态见证。
       return null;
     }
 
     const watermark = computeCanonicalWatermark(
-      persistedMessages,
+      canonicalMessages,
       input.currentTruncationCount,
     );
     return store.recordRunCommitWitness(

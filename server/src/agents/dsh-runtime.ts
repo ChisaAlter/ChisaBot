@@ -675,6 +675,7 @@ export class DshRuntimeAgent
               } as BaseEvent);
               return;
             case "fail_closed_completed":
+            case "fail_closed_terminated":
               this.dshSettled = gate.markExecutionSettled;
               await this.configuration.binding.journal?.status(
                 input.threadId,

@@ -13,7 +13,9 @@ import {
   type StateModel,
 } from "../../shared/verification/model-checker";
 import {
+  ABORTED_OR_FAILED_RECOVERY_ERROR_MESSAGE,
   ACTIVE_CORE_PIN_STATES,
+  CORRUPTED_RECOVERY_EDITED_ERROR_MESSAGE,
   checkSettlementInvariants,
   type CoreRunPinState,
   decideFinalSettlement,
@@ -28,6 +30,7 @@ import {
   type LocalRunStatus,
   type ProjectionCommitState,
   readExecutionSettlement,
+  STALE_COMPLETED_RUN_ERROR_MESSAGE,
   type StopIntent,
   transitionCorePinGuarded,
 } from "../src/conversations/dsh-settlement-kernel";
@@ -318,6 +321,7 @@ type HomomorphicSettlementState = {
   lostPartialStopOutputViolation: boolean;
   recoverBlockedByPauseViolation: boolean;
   stoppedDeadlockViolation: boolean;
+  falseEditedRejectViolation: boolean;
 };
 
 const initialHomomorphicState = (): HomomorphicSettlementState => ({
@@ -345,6 +349,7 @@ const initialHomomorphicState = (): HomomorphicSettlementState => ({
   lostPartialStopOutputViolation: false,
   recoverBlockedByPauseViolation: false,
   stoppedDeadlockViolation: false,
+  falseEditedRejectViolation: false,
 });
 
 /** 通过真实 `EXECUTION_SETTLEMENT_PROTOCOL` 读取 `CoreRoutedAgent`（`active?.inner ?? lastResolvedInner`）快照。 */
@@ -498,6 +503,8 @@ function applyHomomorphicRunnerRecover(
       regressedCompletedPinViolation:
         s.regressedCompletedPinViolation ||
         (s.pin === "completed" && nextPin !== "completed"),
+      falseEditedRejectViolation:
+        s.falseEditedRejectViolation || !s.truncated,
     };
     return runProductionFinally(afterDsh, {
       stopIntent: admission.stopIntent,
@@ -523,7 +530,10 @@ function applyHomomorphicRunnerRecover(
     });
   }
 
-  if (bindingGate.kind === "fail_closed_completed") {
+  if (
+    bindingGate.kind === "fail_closed_completed" ||
+    bindingGate.kind === "fail_closed_terminated"
+  ) {
     const nextPin =
       s.pin === "none"
         ? "none"
@@ -612,6 +622,7 @@ const dshSettlementHomomorphicModel: StateModel<HomomorphicSettlementState> = {
       s.lostPartialStopOutputViolation ? 1 : 0,
       s.recoverBlockedByPauseViolation ? 1 : 0,
       s.stoppedDeadlockViolation ? 1 : 0,
+      s.falseEditedRejectViolation ? 1 : 0,
     ].join("|"),
   isTerminal: (s) =>
     ((s.localRun === "finished" || s.localRun === "stopped") &&
@@ -672,6 +683,71 @@ const dshSettlementHomomorphicModel: StateModel<HomomorphicSettlementState> = {
         return runProductionFinally(disconnected, {
           stopIntent: "none",
           projection: { kind: "committed", snapshotSequence: 1n },
+          executionFailed: true,
+          outputToPersist: "none",
+        });
+      },
+    },
+    {
+      name: "guarded_persistence_error_abort",
+      guard: (s) =>
+        s.localRun === "running" &&
+        s.journal === "observing" &&
+        !s.truncated &&
+        !s.stopRequested &&
+        !s.dshInnerSettled,
+      apply: (s) => {
+        // 流式持久化异常触发 guarded() 调用 agent.abortRun()，未置 stopRequested，
+        // DSH 收尾标 projecting + pin='cancelled'，finally 因 uncommitted 落 error 且保留待恢复。
+        const aborted: HomomorphicSettlementState = {
+          ...s,
+          journal: "projecting",
+          dshInnerSettled: true,
+          routedActive: false,
+          pin:
+            s.pin === "none"
+              ? "none"
+              : transitionCorePinGuarded(
+                  s.pin,
+                  "cancelled",
+                  ACTIVE_CORE_PIN_STATES,
+                ),
+        };
+        return runProductionFinally(aborted, {
+          stopIntent: "none",
+          projection: { kind: "uncommitted", reason: "persistence_error" },
+          executionFailed: true,
+          outputToPersist: "none",
+        });
+      },
+    },
+    {
+      name: "dsh_failed_at_projecting_snapshot_fail",
+      guard: (s) =>
+        s.localRun === "running" &&
+        s.journal === "observing" &&
+        !s.truncated &&
+        !s.stopRequested &&
+        !s.dshInnerSettled,
+      apply: (s) => {
+        // DSH 异常终结标 projecting + pin='failed'，随后本地最终快照写库失败（uncommitted）。
+        const failedAtProjecting: HomomorphicSettlementState = {
+          ...s,
+          journal: "projecting",
+          dshInnerSettled: true,
+          routedActive: false,
+          pin:
+            s.pin === "none"
+              ? "none"
+              : transitionCorePinGuarded(
+                  s.pin,
+                  "failed",
+                  ACTIVE_CORE_PIN_STATES,
+                ),
+        };
+        return runProductionFinally(failedAtProjecting, {
+          stopIntent: "none",
+          projection: { kind: "uncommitted", reason: "persistence_error" },
           executionFailed: true,
           outputToPersist: "none",
         });
@@ -973,6 +1049,10 @@ const dshSettlementHomomorphicModel: StateModel<HomomorphicSettlementState> = {
       name: "stopped_with_active_dsh_never_deadlocks",
       check: (s) => !s.stoppedDeadlockViolation,
     },
+    {
+      name: "reject_edited_only_on_true_truncation",
+      check: (s) => !s.falseEditedRejectViolation,
+    },
   ],
 };
 
@@ -1023,6 +1103,78 @@ describe("formal: DSH settlement kernel homomorphic verification (Layer 4)", () 
         },
       ),
       { numRuns: 300 },
+    );
+
+    const pinStates: readonly (CoreRunPinState | null)[] = [
+      null,
+      "admitted",
+      "running",
+      "awaiting_input",
+      "stopping",
+      "completed",
+      "cancelled",
+      "failed",
+    ];
+    const canonicalTargets = ["native:dsh", "provider:claude"] as const;
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 1, max: 4 }),
+        fc.integer({ min: 1, max: 4 }),
+        fc.boolean(),
+        fc.boolean(),
+        fc.boolean(),
+        fc.constantFrom(...pinStates),
+        fc.constantFrom(...canonicalTargets),
+        fc.boolean(),
+        (
+          recoveredRevision,
+          truncationFloor,
+          activeBindingMatches,
+          truncationWatermarkMatches,
+          recoveredStopRequested,
+          pinState,
+          canonicalTarget,
+          canonicallyCommitted,
+        ) => {
+          const pin = pinState ? { canonicalTarget, state: pinState } : null;
+          const decision = decideRecoveredBindingGate({
+            recoveredRevision,
+            truncationFloor,
+            activeBindingMatches,
+            truncationWatermarkMatches,
+            recoveredStopRequested,
+            pin,
+            canonicallyCommitted,
+          });
+          const editedOrSuperseded =
+            recoveredRevision < truncationFloor ||
+            !activeBindingMatches ||
+            !truncationWatermarkMatches ||
+            (pin !== null && pin.canonicalTarget !== "native:dsh");
+
+          expect(decision.kind === "reject_edited").toBe(editedOrSuperseded);
+          if (decision.kind === "reject_edited") {
+            expect(decision.errorMessage).toBe(
+              CORRUPTED_RECOVERY_EDITED_ERROR_MESSAGE,
+            );
+          } else if (decision.kind === "fail_closed_completed") {
+            expect(decision.errorMessage).toBe(
+              STALE_COMPLETED_RUN_ERROR_MESSAGE,
+            );
+            expect(pinState).toBe("completed");
+            expect(canonicallyCommitted).toBe(false);
+          } else if (decision.kind === "fail_closed_terminated") {
+            expect(decision.errorMessage).toBe(
+              ABORTED_OR_FAILED_RECOVERY_ERROR_MESSAGE,
+            );
+            expect(
+              pinState === "failed" ||
+                (pinState === "cancelled" && !recoveredStopRequested),
+            ).toBe(true);
+          }
+        },
+      ),
+      { numRuns: 400 },
     );
 
     const transitions = dshSettlementHomomorphicModel.transitions;

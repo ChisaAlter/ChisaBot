@@ -774,7 +774,9 @@ export function prepareConversationMessages(
     );
     return mergeConversationMessages(
       visible.map((message) => recovered.get(message.id) ?? message),
-      messages.filter((message) => !inputIds.has(message.id)),
+      messages.filter(
+        (message) => !inputIds.has(message.id) && message.role !== "system",
+      ),
     );
   };
   // Snapshots also appear inside custom event/state payloads. Replace only known input message
