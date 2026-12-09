@@ -12,8 +12,11 @@ import {
 import { ContextMeter } from "@/components/agents/context-meter";
 import { ModelPicker } from "@/components/agents/model-picker";
 import { PendingQuestion } from "@/components/approvals/pending-question";
+import {
+  toMessageContent,
+  uploadedAttachment,
+} from "@/components/channels/attachment-parts";
 import { ChannelAvatar } from "@/components/channels/avatar";
-import { attachmentModality } from "@/components/channels/chat-messages";
 import {
   type CommandOption,
   type ComposerDraft,
@@ -45,7 +48,6 @@ import {
 import { agentListQueryOptions } from "@/lib/agents/queries";
 import { type ApprovalInboxData, dismissPersonQuestion } from "@/lib/approvals";
 import { botLifecycleKeys } from "@/lib/bot-lifecycle/queries";
-import { attachmentUrl } from "@/lib/channels/attachments";
 import {
   isDraftChannel,
   settleDraftChannel,
@@ -76,7 +78,6 @@ import { sendLanded } from "@/lib/chat/ui-memory";
 import { objectConnectionKey } from "@/lib/connection-key";
 import { bindAgentBot, useActiveBot } from "@/lib/conversations/active-bot";
 import { DURATION_MS, usePresenceMount } from "@/lib/motion";
-import { chatFileUrl } from "../../../../shared/chat-files";
 import { splitChatOrigin } from "../../../../shared/chat-origin";
 
 function interruptWaitingKind(
@@ -175,7 +176,6 @@ import {
   useConversationSync,
 } from "@/lib/conversations/use-conversation-sync";
 import { useThreadInbox } from "@/lib/conversations/use-thread-inbox";
-import { readImageDims } from "@/lib/image-dims";
 import { useKeptVisibility } from "@/lib/kept-visible";
 import { useModelSelectionSaving } from "@/lib/model-selection/hooks";
 import { assertModelSelectionNotSaving } from "@/lib/model-selection/mutations";
@@ -416,126 +416,7 @@ function prependStoredMessages(local: Message[], older: Message[]): Message[] {
   return prepend.length === 0 ? local : [...prepend, ...local];
 }
 
-type UploadedAttachmentRef =
-  | { kind: "attachment"; attachmentId: string; filename?: string }
-  | { kind: "chat-file"; chatFileId: string; filename?: string };
-
-/**
- * The uploaded id and filename an `Attachment` carries once it is `ready`, read from the
- * `metadata` the composer's `onUpload` stamped on it — see `composer/attachments.ts`. Not the
- * SDK's own `attachment.id`, which is a client-side handle for the upload placeholder rather than
- * the id this deployment stored the file under.
- */
-function uploadedAttachment(attachment: Attachment): UploadedAttachmentRef {
-  const metadata = attachment.metadata as
-    | {
-        attachmentId?: unknown;
-        chatFileId?: unknown;
-        filename?: unknown;
-        width?: unknown;
-        height?: unknown;
-      }
-    | undefined;
-  const filename =
-    typeof metadata?.filename === "string" ? metadata.filename : undefined;
-  const chatFileId = metadata?.chatFileId;
-  if (typeof chatFileId === "string" && chatFileId.length > 0) {
-    return filename
-      ? { kind: "chat-file", chatFileId, filename }
-      : { kind: "chat-file", chatFileId };
-  }
-  const attachmentId = metadata?.attachmentId;
-  if (typeof attachmentId === "string" && attachmentId.length > 0) {
-    return filename
-      ? { kind: "attachment", attachmentId, filename }
-      : { kind: "attachment", attachmentId };
-  }
-  throw new Error("附件缺少其上传的 ID。");
-}
-
-/**
- * One attachment, turned into the part shape a stored message carries.
- *
- * THE MODALITY COMES FROM THE BYTES, NOT FROM `attachment.type`, AND THIS IS THE ONLY PLACE IT CAN.
- *
- * `attachment.type` is the browser's claim, fixed before the upload and never reconciled with what
- * the file turned out to be. The server stopped trusting it — `resolvePart` decides an attachment's
- * modality with `classifyAttachment` on its own sniffed `mimeType` — but that correction lives on
- * the server and never comes back here. What this function writes IS the stored message, so a
- * `document` written here is what every later render of that message reads, for ever: a screenshot
- * whose part the browser mislabelled drew a grey file card over the picture, and the transcript's
- * document probe then paid a whole-file read per render for the privilege.
- *
- * Narrowed through the source union rather than read straight off, for the reason `parkedTiles` in
- * `chat-transcript.tsx` narrows the same field: a `data` source's `mimeType` is `file.type`, the
- * very claim being refused, and only a `url` source has been past the server. `attachmentModality`
- * falls back to the declared type when there is no corroborated one, so an attachment that somehow
- * arrives unuploaded is written exactly as it used to be.
- *
- * The comment this replaces said only "image" and "document" reach here because the composer's
- * upload config accepts no other kind of file. That reason is no longer true — the config's
- * `accept` is now the wildcard, and it is `screenPickedFiles` that holds the line. The conclusion still
- * holds; the justification had rotted, which is why the modality is now derived rather than cast.
- */
-function toAttachmentPart(attachment: Attachment) {
-  const uploaded = uploadedAttachment(attachment);
-  const { source } = attachment;
-  const mimeType =
-    source.type === "url" && source.mimeType ? source.mimeType : undefined;
-  if (uploaded.kind === "chat-file") {
-    return {
-      type: attachmentModality(attachment.type, mimeType),
-      source: {
-        type: "url" as const,
-        value: chatFileUrl(uploaded.chatFileId),
-        ...(mimeType ? { mimeType } : {}),
-      },
-      metadata: {
-        chatFileId: uploaded.chatFileId,
-        ...(uploaded.filename ? { filename: uploaded.filename } : {}),
-      },
-    };
-  }
-  return {
-    type: attachmentModality(attachment.type, mimeType),
-    source: {
-      type: "url" as const,
-      value: attachmentUrl(uploaded.attachmentId),
-      ...(mimeType ? { mimeType } : {}),
-    },
-    metadata: {
-      attachmentId: uploaded.attachmentId,
-      ...(uploaded.filename ? { filename: uploaded.filename } : {}),
-      // 上传时服务器读出的宽高（DESIGN.md §83.2）：存进消息，以后每次画这张图都能先留好框。
-      ...readImageDims(
-        (attachment.metadata as { width?: unknown } | undefined)?.width,
-        (attachment.metadata as { height?: unknown } | undefined)?.height,
-      ),
-    },
-  };
-}
-
-/**
- * A plain string when there is nothing attached, exactly as every message in every channel has
- * always been sent — never a single-element array wrapping the same text, which every existing
- * reader would take a different path for no gain. With attachments, the text goes first as its
- * own part and is left out entirely when empty, since an empty text part is noise the model has
- * to read past.
- *
- * Exported for the test that pins this wire format. Reaching it through `deliver`/`say` would mean
- * standing up `useAgent`'s runtime, the thread join and the ready/join gates around it just to
- * observe a pure string-in-object-out mapping — none of that machinery bears on what this function
- * decides, so a narrow export is the honest way to test the contract without restructuring the
- * module around a test.
- */
-export function toMessageContent(
-  trimmed: string,
-  attachments: readonly Attachment[],
-) {
-  if (attachments.length === 0) return trimmed;
-  const refs = attachments.map(toAttachmentPart);
-  return trimmed ? [{ type: "text" as const, text: trimmed }, ...refs] : refs;
-}
+export { toMessageContent };
 
 /** What the roster's "last thing said" reads when a message carried no caption. */
 function describeAttachments(attachments: readonly Attachment[]): string {
