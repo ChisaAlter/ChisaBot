@@ -1,4 +1,4 @@
-import { and, desc, eq, isNull } from "drizzle-orm";
+import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import { type AuditStore, recordAuditEvent } from "./audit";
 import type { Database } from "./db/client";
 import { reasonWithoutStatement } from "./db/query-failure";
@@ -278,6 +278,34 @@ export async function resolveModelApiKey(input: {
   return environmentKey || null;
 }
 
+function isUndefinedTableError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const err = error as { code?: unknown; cause?: unknown };
+  if (err.code === "42P01") return true;
+  return (
+    typeof err.cause === "object" &&
+    err.cause !== null &&
+    (err.cause as { code?: unknown }).code === "42P01"
+  );
+}
+
+async function hasMcpOAuthLeasesTable(
+  executor: CredentialExecutor,
+): Promise<boolean> {
+  if (!("execute" in executor) || typeof executor.execute !== "function") {
+    return true;
+  }
+  const result = (await (
+    executor as Pick<Database, "execute">
+  ).execute<{ present: boolean }>(
+    sql`SELECT to_regclass('public.mcp_oauth_leases') IS NOT NULL AS present`,
+  )) as unknown;
+  const first = Array.isArray(result)
+    ? result[0]
+    : (result as { rows?: unknown[] } | null | undefined)?.rows?.[0];
+  return Boolean((first as { present?: unknown } | undefined)?.present);
+}
+
 export function createCredentialStore(
   database: Database,
 ): CredentialStore &
@@ -421,16 +449,22 @@ export function createCredentialStore(
         );
       }
 
-      await executor
-        .update(mcpOAuthLeases)
-        .set({
-          leaseOwner: null,
-          leaseExpiresAt: null,
-          encryptedAccessToken: null,
-          accessTokenExpiresAt: null,
-          updatedAt: revokedAt,
-        })
-        .where(eq(mcpOAuthLeases.credentialId, id));
+      if (await hasMcpOAuthLeasesTable(executor)) {
+        try {
+          await executor
+            .update(mcpOAuthLeases)
+            .set({
+              leaseOwner: null,
+              leaseExpiresAt: null,
+              encryptedAccessToken: null,
+              accessTokenExpiresAt: null,
+              updatedAt: revokedAt,
+            })
+            .where(eq(mcpOAuthLeases.credentialId, id));
+        } catch (error) {
+          if (!isUndefinedTableError(error)) throw error;
+        }
+      }
 
       return credential.revokedAt;
     },

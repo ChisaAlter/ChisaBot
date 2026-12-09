@@ -436,35 +436,6 @@ export const mcpUserCredentials = pgTable(
 );
 
 /**
- * Short-transaction Postgres lease and shared encrypted access-token cache for MCP OAuth.
- *
- * Replaces HTTP-spanning `SELECT ... FOR UPDATE` and `pg_advisory_xact_lock` transactions so
- * outbound vendor token refreshes and dynamic client registrations never pin database connections
- * or trigger `lock_timeout` under slow vendor responses.
- */
-export const mcpOAuthLeases = pgTable(
-  "mcp_oauth_leases",
-  {
-    /** Scope key: `user-token:${serverId}:${userId}` or `oauth-client-${serverId}`. */
-    scopeKey: text("scope_key").primaryKey(),
-    /** Current live credential row bound to this scope, or null when unbound/cleared. */
-    credentialId: uuid("credential_id"),
-    /** Unique owner ID holding the active refresh/registration lease, or null when idle. */
-    leaseOwner: text("lease_owner"),
-    /** Bounded expiration timestamp for the active lease. */
-    leaseExpiresAt: timestamp("lease_expires_at", { withTimezone: true }),
-    /** AES-GCM encrypted access token (via `encryptSecret`), or null when uncached. */
-    encryptedAccessToken: text("encrypted_access_token"),
-    /** Expiry timestamp for `encryptedAccessToken`, or null when uncached. */
-    accessTokenExpiresAt: timestamp("access_token_expires_at", {
-      withTimezone: true,
-    }),
-    updatedAt: updatedAt(),
-  },
-  (table) => [index("mcp_oauth_leases_credential_idx").on(table.credentialId)],
-);
-
-/**
  * A packaged skill: a named instruction a person invokes with `/` and a Bot follows.
  *
  * Not a tool, and the difference matters. A tool is something a Bot calls; a skill is something a

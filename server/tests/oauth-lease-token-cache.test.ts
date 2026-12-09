@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import { createAuditStore } from "../src/audit";
@@ -832,4 +832,41 @@ describe("short-transaction Postgres OAuth lease and shared encrypted token cach
     expect(afterMaxTxHoldMs).toBeLessThan(500);
     expect(afterPoolWaitMs).toBeLessThan(250);
   }, 20_000);
+
+  test("credentials.revoke() tolerates missing mcp_oauth_leases table directly and inside a transaction", async () => {
+    const handle = await createPgliteDatabase("pglite://memory", {
+      migrationsDir: join(import.meta.dir, "..", "drizzle"),
+    });
+    try {
+      const db = handle.db;
+      const credentials = createCredentialStore(db);
+      const createdA = await credentials.create({
+        kind: "mcp_user_token",
+        provider: "test-provider",
+        keyId: `missing-lease-a-${randomUUID()}`,
+        metadata: {},
+        encryptedValue: "sealed-a",
+      });
+      const createdB = await credentials.create({
+        kind: "mcp_user_token",
+        provider: "test-provider",
+        keyId: `missing-lease-b-${randomUUID()}`,
+        metadata: {},
+        encryptedValue: "sealed-b",
+      });
+
+      await db.$client.unsafe("DROP TABLE IF EXISTS mcp_oauth_leases");
+
+      await expect(credentials.revoke(createdA.id)).resolves.toBeInstanceOf(
+        Date,
+      );
+      await expect(
+        db.transaction(async (tx) => await credentials.revoke(createdB.id, tx)),
+      ).resolves.toBeInstanceOf(Date);
+      expect(await credentials.isLive(createdA.id)).toBe(false);
+      expect(await credentials.isLive(createdB.id)).toBe(false);
+    } finally {
+      await handle.close();
+    }
+  });
 });
