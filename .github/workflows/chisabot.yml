@@ -42,6 +42,8 @@ jobs:
         run: bun install --frozen-lockfile --omit=peer
       - name: App build (generates routeTree.gen.ts)
         run: bun run --filter app build
+      - name: Browser extension build and manifest validation
+        run: bun run build:extension
       - name: Typecheck and AST architecture guard
         run: bun run typecheck && bun run check:arch
       - name: Formal state-machine verification
