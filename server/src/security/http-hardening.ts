@@ -6,10 +6,9 @@ import type { Context } from "hono";
  *
  * 1. `resolveRateLimitPrincipal`：优先取认证后主体（actor.id / deviceId / peerId），仅在显式可信代理配置下读
  *    `X-Forwarded-For`，绝不把 loopback 隧道下全部不同请求折成单一 `127.0.0.1` 桶互相打满。
- * 2. `createPerPrincipalQuota`：统一按主体限额封装，防单主体打满全局配额。
- * 3. `createLiveConnectionRegistry`：按主体追踪全部活跃 SSE / WS / 长轮询连接，吊销即刻掐断活流。
- * 4. `stripProxyHeaders`：除标准 hop-by-hop 黑名单外，解析并一并剥离 `Connection:` 点名的全部头，响应剥离 `set-cookie`。
- * 5. `createBoundedSseReader`：64 MiB 级 SSE 帧/流上限保护，防止恶意大帧耗尽内存。
+ * 2. `createLiveConnectionRegistry`：按主体追踪全部活跃 SSE / WS / 长轮询连接，吊销即刻掐断活流。
+ * 3. `stripProxyHeaders`：除标准 hop-by-hop 黑名单外，解析并一并剥离 `Connection:` 点名的全部头，响应剥离 `set-cookie`。
+ * 4. `createBoundedSseReader`：64 MiB 级 SSE 帧/流上限保护，防止恶意大帧耗尽内存。
  */
 
 export const MAX_SSE_BYTES = 64 * 1024 * 1024;
@@ -232,101 +231,6 @@ export function resolveRateLimitPrincipal(
     return `loopback-client:${shortHash(ua)}`;
   }
   return "loopback:anonymous";
-}
-
-export class PrincipalQuotaExceededError extends Error {
-  readonly status = 429;
-  constructor(
-    readonly principalId: string,
-    readonly limit: number,
-    message = `主体配额已达上限（最大 ${limit}）。`,
-  ) {
-    super(message);
-    this.name = "PrincipalQuotaExceededError";
-  }
-}
-
-export type PerPrincipalQuota = {
-  readonly maxPerPrincipal: number;
-  count(principalId: string): number;
-  remaining(principalId: string): number;
-  assertWithinLimit(principalId: string, currentCount?: number): void;
-  acquire(principalId: string): () => void;
-  withQuota<T>(principalId: string, fn: () => Promise<T> | T): Promise<T>;
-  reset(principalId?: string): void;
-};
-
-/**
- * 统一按主体（user / device / peer）限额封装，防止坏主体占满全局配额导致全员 429。
- */
-export function createPerPrincipalQuota(
-  maxPerPrincipal: number,
-  options: { label?: string } = {},
-): PerPrincipalQuota {
-  if (!Number.isInteger(maxPerPrincipal) || maxPerPrincipal < 1) {
-    throw new Error("maxPerPrincipal 必须为正整数。");
-  }
-  const active = new Map<string, number>();
-  const label = options.label?.trim() || "资源";
-
-  const count = (principalId: string): number => active.get(principalId) ?? 0;
-
-  const assertWithinLimit = (
-    principalId: string,
-    currentCount?: number,
-  ): void => {
-    const used = currentCount ?? count(principalId);
-    if (used >= maxPerPrincipal) {
-      throw new PrincipalQuotaExceededError(
-        principalId,
-        maxPerPrincipal,
-        `${label}按主体配额已满（上限 ${maxPerPrincipal}）。`,
-      );
-    }
-  };
-
-  const acquire = (principalId: string): (() => void) => {
-    const key = principalId.trim();
-    if (!key) {
-      throw new Error("principalId 不能为空。");
-    }
-    const used = count(key);
-    assertWithinLimit(key, used);
-    active.set(key, used + 1);
-    let released = false;
-    return () => {
-      if (released) return;
-      released = true;
-      const next = (active.get(key) ?? 1) - 1;
-      if (next <= 0) active.delete(key);
-      else active.set(key, next);
-    };
-  };
-
-  return {
-    maxPerPrincipal,
-    count,
-    remaining(principalId: string) {
-      return Math.max(0, maxPerPrincipal - count(principalId));
-    },
-    assertWithinLimit,
-    acquire,
-    async withQuota<T>(
-      principalId: string,
-      fn: () => Promise<T> | T,
-    ): Promise<T> {
-      const release = acquire(principalId);
-      try {
-        return await fn();
-      } finally {
-        release();
-      }
-    },
-    reset(principalId?: string) {
-      if (principalId === undefined) active.clear();
-      else active.delete(principalId);
-    },
-  };
 }
 
 export type PrincipalRateLimiter = {
