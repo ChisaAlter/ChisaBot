@@ -2,6 +2,7 @@ import {
   afterAll,
   afterEach,
   beforeAll,
+  beforeEach,
   describe,
   expect,
   test,
@@ -48,7 +49,37 @@ type UiModules = {
 
 let ui: UiModules;
 let registeredHere = false;
+let realMatchMedia: typeof window.matchMedia | undefined;
+let realInnerWidthDescriptor: PropertyDescriptor | undefined;
 const activeClients: QueryClient[] = [];
+
+function installDesktopViewport(width = 1280) {
+  Object.defineProperty(window, "innerWidth", {
+    configurable: true,
+    writable: true,
+    value: width,
+  });
+  window.matchMedia = ((query: string) => {
+    let matches = false;
+    const maxMatch = /\(max-width:\s*(\d+)px\)/.exec(query);
+    const minMatch = /\(min-width:\s*(\d+)px\)/.exec(query);
+    if (maxMatch) {
+      matches = width <= Number(maxMatch[1]);
+    } else if (minMatch) {
+      matches = width >= Number(minMatch[1]);
+    }
+    return {
+      matches,
+      media: query,
+      onchange: null,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+      dispatchEvent: () => false,
+    } as MediaQueryList;
+  }) as typeof window.matchMedia;
+}
 
 function createSeededClient() {
   const client = new QueryClient({
@@ -116,6 +147,12 @@ beforeAll(async () => {
     GlobalRegistrator.register();
     registeredHere = true;
   }
+  realMatchMedia = window.matchMedia?.bind(window);
+  realInnerWidthDescriptor = Object.getOwnPropertyDescriptor(
+    window,
+    "innerWidth",
+  );
+  installDesktopViewport();
   const [
     glassShellMod,
     pageShellMod,
@@ -144,6 +181,12 @@ beforeAll(async () => {
   };
 });
 
+beforeEach(() => {
+  installDesktopViewport();
+  document.documentElement.removeAttribute("data-phone");
+  document.documentElement.removeAttribute("data-desktop");
+});
+
 afterEach(() => {
   cleanup();
   while (activeClients.length > 0) {
@@ -152,6 +195,12 @@ afterEach(() => {
 });
 
 afterAll(() => {
+  if (realMatchMedia) {
+    window.matchMedia = realMatchMedia;
+  }
+  if (realInnerWidthDescriptor) {
+    Object.defineProperty(window, "innerWidth", realInnerWidthDescriptor);
+  }
   if (registeredHere) {
     GlobalRegistrator.unregister();
   }
