@@ -153,6 +153,44 @@ export const SHELL_HOTKEYS = [
 
 export const ALL_HOTKEYS: readonly Hotkey[] = [...HOTKEYS, ...SHELL_HOTKEYS];
 
+/**
+ * 看图灯箱内的单字符缩放快捷键，监听在 `Lightbox` 组件内；在此登记以便设置页与速查窗完整展示并反映开关状态。
+ */
+export const LIGHTBOX_HOTKEYS = [
+  {
+    id: "lightbox-zoom-in",
+    label: "查看大图：放大",
+    description: "在看图灯箱中放大图片（按 + 或 =）。",
+    category: "global",
+    editable: false,
+    combo: { key: "+" },
+  },
+  {
+    id: "lightbox-zoom-out",
+    label: "查看大图：缩小",
+    description: "在看图灯箱中缩小图片。",
+    category: "global",
+    editable: false,
+    combo: { key: "-" },
+  },
+  {
+    id: "lightbox-zoom-reset",
+    label: "查看大图：还原缩放",
+    description: "在看图灯箱中恢复图片原始比例。",
+    category: "global",
+    editable: false,
+    combo: { key: "0" },
+  },
+] as const satisfies readonly Hotkey[];
+
+/**
+ * Whether a combo uses neither Ctrl/Cmd (`mod`) nor Alt — i.e., a character-only shortcut
+ * (including Shift+letter, excluding Escape) covered by WCAG 2.2 SC 2.1.4.
+ */
+export function isCharacterOnlyCombo(combo: HotkeyCombo): boolean {
+  return !combo.mod && !combo.alt && combo.key.toLowerCase() !== "escape";
+}
+
 export function getHotkey(id: HotkeyId): Hotkey {
   const hotkey = HOTKEYS.find((candidate) => candidate.id === id);
   if (!hotkey) {

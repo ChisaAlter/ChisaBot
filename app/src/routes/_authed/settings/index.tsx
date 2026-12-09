@@ -11,13 +11,23 @@ import {
 } from "@/components/layout/page-shell";
 import { AppearancePreferences } from "@/components/settings/appearance-preferences";
 import { PrivacyMaskPreference } from "@/components/settings/privacy-mask-preference";
-import {
-  SettingsRow,
-} from "@/components/settings/settings-primitives";
+import { SettingsRow } from "@/components/settings/settings-primitives";
 import { ShowThinkingPreference } from "@/components/settings/show-thinking-preference";
 import { StandingInstructions } from "@/components/settings/standing-instructions";
-import { ALL_HOTKEYS, useHotkeyOverrides } from "@/lib/hotkeys/hotkeys";
+import {
+  setSingleKeyShortcutsEnabled,
+  useSingleKeyShortcutsEnabled,
+} from "@/lib/hotkeys/hotkey-preferences";
+import {
+  ALL_HOTKEYS,
+  type HotkeyCombo,
+  isCharacterOnlyCombo,
+  LIGHTBOX_HOTKEYS,
+  useHotkeyOverrides,
+} from "@/lib/hotkeys/hotkeys";
 import { openShortcutsDialog } from "@/lib/hotkeys/use-hotkey";
+
+const CHEATSHEET_HOTKEYS = [...ALL_HOTKEYS, ...LIGHTBOX_HOTKEYS];
 
 export const Route = createFileRoute("/_authed/settings/")({
   beforeLoad: ({ location }) => {
@@ -41,11 +51,21 @@ function RouteComponent() {
   const opticsTargeted =
     decodeURIComponent(hash.replace(/^#/, "")) === "find=general.optics";
   const overrides = useHotkeyOverrides();
+  const singleKeyShortcutsEnabled = useSingleKeyShortcutsEnabled();
   const customizedCount = Object.keys(overrides).length;
+  const singleKeyCount = CHEATSHEET_HOTKEYS.filter((hotkey) =>
+    isCharacterOnlyCombo(
+      (overrides as Record<string, HotkeyCombo | undefined>)[hotkey.id] ??
+        hotkey.combo,
+    ),
+  ).length;
+  const singleKeyStateText = singleKeyShortcutsEnabled
+    ? `${singleKeyCount} 个单字符快捷键已开启`
+    : `${singleKeyCount} 个单字符快捷键已关闭`;
   const hotkeysDescription =
     customizedCount > 0
-      ? `共 ${ALL_HOTKEYS.length} 个，已自定义 ${customizedCount} 个，支持自定义修改。`
-      : `共 ${ALL_HOTKEYS.length} 个，支持自定义修改。`;
+      ? `共 ${CHEATSHEET_HOTKEYS.length} 个，已自定义 ${customizedCount} 个，其中 ${singleKeyStateText}，支持自定义修改。`
+      : `共 ${CHEATSHEET_HOTKEYS.length} 个，其中 ${singleKeyStateText}，支持自定义修改。`;
 
   return (
     <PageShell
@@ -63,8 +83,23 @@ function RouteComponent() {
         </PageRows>
       </PageSection>
       <StandingInstructions />
-      <PageSection description={"在 ChisaBot 任意位置可用。"} title={"快捷键"}>
+      <PageSection
+        description={"管理应用快捷键与单字符快捷操作，偏好保存在此浏览器。"}
+        title={"快捷键"}
+      >
         <PageRows>
+          <SettingsRow
+            checked={singleKeyShortcutsEnabled}
+            description={
+              "关闭后将禁用无需 Ctrl / Alt 修饰键的单字符快捷键（Shift+N、Shift+T 及看图缩放键 + / - / 0），避免语音输入或误触触发操作。"
+            }
+            icon={IconKeyboard}
+            kind="toggle"
+            onCheckedChange={setSingleKeyShortcutsEnabled}
+            settingItem="general.single-key-shortcuts"
+            testId="single-key-shortcuts-row"
+            title="启用单字符快捷键"
+          />
           <SettingsRow
             description={hotkeysDescription}
             icon={IconKeyboard}

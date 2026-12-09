@@ -21,7 +21,12 @@ import {
   type BotChatContext,
   publishBotChat,
 } from "@/lib/agents/bot-chat-context";
-import { formatHotkey, useEffectiveHotkey } from "@/lib/hotkeys/hotkeys";
+import { useSingleKeyShortcutsEnabled } from "@/lib/hotkeys/hotkey-preferences";
+import {
+  formatHotkey,
+  isCharacterOnlyCombo,
+  useEffectiveHotkey,
+} from "@/lib/hotkeys/hotkeys";
 import { useHotkey } from "@/lib/hotkeys/use-hotkey";
 import { cn } from "@/lib/utils";
 
@@ -215,8 +220,12 @@ export function BotChatMenuItems({
   onDone?: () => void;
 }) {
   const navigate = useNavigate();
+  const singleKeyShortcutsEnabled = useSingleKeyShortcutsEnabled();
   const icon = "size-[18px] shrink-0 opacity-80";
   const topicKey = useEffectiveHotkey("new-topic");
+  const showTopicShortcut =
+    Boolean(chat) &&
+    (!isCharacterOnlyCombo(topicKey) || singleKeyShortcutsEnabled);
   return (
     <>
       {chat?.canHistory ? (
@@ -267,7 +276,7 @@ export function BotChatMenuItems({
           <span className="block">{"新话题"}</span>
           <span className="glass-mi-sub">{"清空上下文，旧对话保留"}</span>
         </span>
-        {chat ? (
+        {showTopicShortcut ? (
           <DropdownMenuShortcut className="glass-mi-key">
             {formatHotkey(topicKey).join("+")}
           </DropdownMenuShortcut>
