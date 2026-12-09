@@ -4,9 +4,9 @@
 
 ## 命令清单（Commands）
 
-- **快速门禁**：`bun run check`（`typecheck` + 0-warning Biome lint + `scripts/check-arch.ts` AST 架构门禁）。
-- **形式化与属性测试**：`bun run test:formal`（高危状态机 BFS 证明与 `fast-check` 属性测试）。
-- **分端测试**：`bun run test:server`、`bun run test:app`、`bun run test:pc`。
+- **快速门禁**：`bun run check`（本地串联 `typecheck` + 0-warning Biome lint + `scripts/check-arch.ts` AST 架构门禁；CI 中 Biome lint 在独立并行 job `biome` 中执行）。
+- **形式化与属性测试**：`bun run test:formal`（运行 `server/tests/formal-*.test.ts`，高危状态机 BFS 证明与 `fast-check` 属性测试）。
+- **分端测试**：`bun run test:server`（仅运行非 `formal-*.test.ts` 的服务端测试；完整服务端验证请配合 `bun run test:formal` 或直接运行 `bun run check:full`）、`bun run test:app`、`bun run test:pc`。
 - **前端构建**：`bun run --filter app build`（依次执行 `generate:app-config` 与 Vite 生产构建）。
 - **数据库迁移**：`DATABASE_URL=<url> bun server/scripts/migrate.ts`（PostgreSQL + `pgvector`，同步执行 `ensureAllRuntimeTables`）。
 
