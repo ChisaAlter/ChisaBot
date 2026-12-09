@@ -1804,12 +1804,15 @@ html.dark .rail-sheet.lg-surface[data-slot="sheet-content"] {
   background: transparent;
   border: 0;
   box-shadow: none;
+  opacity: 0;
   pointer-events: none;
   transition: opacity 120ms var(--ease-out);
 }
 
 .a-monolith [data-slot="message-scroller-item"]:hover .chat-msg-footer .chat-msg-actions,
 .a-monolith [data-slot="message-scroller-item"]:focus-within .chat-msg-footer .chat-msg-actions,
+.a-monolith [data-slot="message"]:hover .chat-msg-footer .chat-msg-actions,
+.a-monolith [data-slot="message"]:focus-within .chat-msg-footer .chat-msg-actions,
 .a-monolith .chat-msg-footer .chat-msg-actions:focus-within,
 .a-monolith .chat-msg-footer .chat-msg-actions[data-pinned="true"],
 .a-monolith .chat-msg-footer[data-pinned="true"] .chat-msg-actions {

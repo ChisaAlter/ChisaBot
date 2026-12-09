@@ -74,9 +74,11 @@ function restartTurnClock(turnKey: string) {
   setTimelineOpen(turnKey, false);
 }
 
-/** 这一轮这一次跑停下来了，只记一笔，下次 `turnStartedAt` 才重新计时。 */
-export function markTurnRunEnded(turnKey: string): void {
-  if (!startedAt.has(turnKey)) return;
+/** 这一轮这一次跑停下来了，立即冻结结束时刻并做封口标记，下次 `turnStartedAt` 再重新计时。 */
+export function markTurnRunEnded(turnKey: string, now = Date.now()): void {
+  const start = startedAt.get(turnKey);
+  if (start === undefined) return;
+  remember(finishedAt, turnKey, Math.max(start, now));
   endedRuns.add(turnKey);
   if (endedRuns.size > 50) {
     endedRuns.delete(endedRuns.values().next().value as string);
@@ -106,12 +108,12 @@ function moveFocusOffFolded(root: HTMLElement) {
 }
 
 /** 这一轮干了多少秒；从历史打开不知道时返回 null。 */
-export function workSeconds(turnKey: string): number | null {
+export function workSeconds(turnKey: string, now = Date.now()): number | null {
   const start = startedAt.get(turnKey);
   if (start === undefined) return null;
-  remember(finishedAt, turnKey, Date.now());
+  remember(finishedAt, turnKey, Math.max(start, now));
   const seconds = Math.round(
-    ((finishedAt.get(turnKey) ?? Date.now()) - start) / 1000,
+    ((finishedAt.get(turnKey) ?? now) - start) / 1000,
   );
   return seconds >= 1 ? seconds : null;
 }
@@ -175,7 +177,7 @@ export function WorkRow({
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
 }) {
-  if (live) remember(startedAt, turnKey, since ?? Date.now());
+  if (live) turnStartedAt(turnKey, since ?? Date.now());
   const now = useNow(live);
   const wasLive = useRef(live);
   const rootRef = useRef<HTMLDivElement | null>(null);

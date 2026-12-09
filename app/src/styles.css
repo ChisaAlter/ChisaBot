@@ -1707,6 +1707,8 @@ html[data-auth-loop-open] #chisabot-startup-loading { display: none; }
 [data-slot="message-scroller-item"] { contain: layout style; }
 [data-slot="message-scroller-item"]:hover .chat-msg-actions,
 [data-slot="message-scroller-item"]:focus-within .chat-msg-actions,
+[data-slot="message"]:hover .chat-msg-actions,
+[data-slot="message"]:focus-within .chat-msg-actions,
 .chat-msg-actions:focus-within,
 .chat-msg-actions[data-pinned="true"],
 .chat-msg-footer[data-pinned="true"] .chat-msg-actions { opacity: 1; pointer-events: auto; }

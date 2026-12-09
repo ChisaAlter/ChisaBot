@@ -66,6 +66,10 @@ export const CORRUPTED_RECOVERY_EDITED_ERROR_MESSAGE =
 export const STALE_COMPLETED_RUN_ERROR_MESSAGE =
   "旧版本的执行已结束，不能再次写入当前对话。";
 
+/** 非编辑/截断导致的终态中止或失败绑定在恢复时的 fail-closed 拒绝文案（绝不误报「对话已被编辑」）。 */
+export const ABORTED_OR_FAILED_RECOVERY_ERROR_MESSAGE =
+  "这一轮执行因异常中断，未能写入当前对话，请重试。";
+
 export const ACTIVE_CORE_PIN_STATES = [
   "admitted",
   "running",
@@ -440,15 +444,24 @@ export type RecoveredBindingGateDecision =
       readonly errorMessage: typeof STALE_COMPLETED_RUN_ERROR_MESSAGE;
     }
   | {
+      readonly kind: "fail_closed_terminated";
+      readonly journalNextStatus: "interrupted";
+      readonly markExecutionSettled: true;
+      readonly errorMessage: typeof ABORTED_OR_FAILED_RECOVERY_ERROR_MESSAGE;
+    }
+  | {
       readonly kind: "resume_dsh";
       readonly forceAbort: boolean;
     };
 
 /**
  * 计算 `DshRuntimeAgent` 恢复重入时的会话/核心绑定门禁决策：
- * 1. 截断水位、活跃会话匹配与核心目标校验优先级最高（哪怕 `stopRequested=true` 在真实编辑后也必须拦截）；
+ * 1. 截断水位、活跃会话匹配与核心目标校验优先级最高（哪怕 `stopRequested=true` 在真实编辑后也必须拦截），
+ *    且仅上述真实编辑/截断/绑定被取代场景才允许返回 `reject_edited`（`CORRUPTED_RECOVERY_EDITED_ERROR_MESSAGE`）；
  * 2. 未截断时：`completed + canonicallyCommitted` 静默幂等结算；`completed + !canonicallyCommitted` fail-closed；
- * 3. `cancelled + recoveredStopRequested` 放行停机恢复局部重放（根治 Stop 抢跑标 `cancelled` 后快照写库失败恢复误报编辑）。
+ * 3. `cancelled + recoveredStopRequested` 放行停机恢复局部重放（根治 Stop 抢跑标 `cancelled` 后快照写库失败恢复误报编辑）；
+ * 4. 未截断时的 `cancelled + !recoveredStopRequested`（如流式持久化异常触发 `guarded()` 中止运行）与 `failed` 终态绑定，
+ *    返回语义准确的非编辑 `fail_closed_terminated` 收敛为 `interrupted`，绝不误报「对话已被编辑」。
  */
 export function decideRecoveredBindingGate(
   input: RecoveredBindingGateInput,
@@ -457,6 +470,12 @@ export function decideRecoveredBindingGate(
     kind: "reject_edited",
     journalNextStatus: "interrupted",
     errorMessage: CORRUPTED_RECOVERY_EDITED_ERROR_MESSAGE,
+  };
+  const failClosedTerminated: RecoveredBindingGateDecision = {
+    kind: "fail_closed_terminated",
+    journalNextStatus: "interrupted",
+    markExecutionSettled: true,
+    errorMessage: ABORTED_OR_FAILED_RECOVERY_ERROR_MESSAGE,
   };
 
   if (
@@ -503,9 +522,9 @@ export function decideRecoveredBindingGate(
           forceAbort: true,
         };
       }
-      return rejectEdited;
+      return failClosedTerminated;
     case "failed":
-      return rejectEdited;
+      return failClosedTerminated;
     default:
       return assertNever(pinState, "decideRecoveredBindingGate.pinState");
   }

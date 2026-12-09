@@ -18,9 +18,11 @@ import {
   type CoreRoutedAgentConfig,
 } from "../src/agents/core-routed-agent";
 import {
+  computeCanonicalWatermark,
   computeCoreConfigFingerprint,
   createCoreSessionLedger,
 } from "../src/agents/core-session-ledger";
+import { splitPriorAndCurrentTurn } from "../src/agents/cross-core-context";
 import { createAgentCoreStore } from "../src/agents/core-store";
 import {
   DshRuntimeAgent,
@@ -30,7 +32,9 @@ import type { AgentActor } from "../src/agents/profile-types";
 import { PERSON_INITIATOR } from "../src/audit";
 import { createConversationBindings } from "../src/conversations/bindings";
 import { sharedDshClientPool } from "../src/conversations/dsh-client-pool";
+import { DshEventProjection } from "../src/conversations/dsh-events";
 import {
+  ABORTED_OR_FAILED_RECOVERY_ERROR_MESSAGE,
   agentAcknowledgesStop,
   assertSettlementInvariant,
   CORRUPTED_RECOVERY_EDITED_ERROR_MESSAGE,
@@ -54,7 +58,9 @@ import { ensureAllRuntimeTables } from "../src/db/ensure-runtime-tables";
 import {
   createLocalConversations,
   type LocalConversationBackend,
+  prepareConversationMessages,
 } from "../src/local-conversations";
+import { PersonalMemoryMiddleware } from "../src/memory/tools";
 import { truncateThread } from "../src/thread-truncate";
 
 const TEST_ACTOR: AgentActor = {
@@ -2160,5 +2166,663 @@ describe("DSH clean-room settlement kernel, CoreRoutedAgent protocol & PGlite fa
       await sharedDshClientPool.invalidate(pooledClient);
       rmSync(tempDir, { recursive: true, force: true });
     }
+  });
+
+  test("[Non-Edit Terminated Recovery] cancelled (!stop_requested) and failed pins converge as non-edit interruption without misreporting edited conversation", async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), "chisabot-dsh-non-edit-"));
+    const connFile = join(tempDir, "connection.json");
+    const endpoint = `http://127.0.0.1:19880/?token=${randomUUID()}`;
+    writeFileSync(
+      connFile,
+      JSON.stringify({ endpoint, ownerUserId: TEST_ACTOR.id }),
+      "utf8",
+    );
+    let mockClient: DshHostClient | undefined;
+    try {
+      const makeRealDsh = () =>
+        new DshRuntimeAgent({
+          botId: TEST_BOT_ID,
+          binding: {
+            toolGatewayUrl: "http://127.0.0.1:0",
+            readRun: readRunScope,
+            targetFor: async () => ({
+              id: "dsh:local",
+              ownerUserId: TEST_ACTOR.id,
+              connectionFile: connFile,
+            }),
+            bindings,
+            gateway: createFakeGateway(),
+            journal,
+            coreSessionLedger: coreLedger,
+            coreStore,
+            revisionFor: (tid) => readTruncationFloor(tid),
+          },
+          signRun: signRunScope,
+          tools: [],
+          prompt: () => "cleanroom-system-prompt",
+          connection: {
+            provider: "openai",
+            baseUrl: "http://127.0.0.1:0/v1",
+            apiKey: "k",
+            model: "gpt-test",
+          },
+          modelInfo: async () => ({
+            contextWindow: 128_000,
+            maxOutputTokens: 4096,
+            supportsImages: false,
+          }),
+          fallbacks: async () => [],
+          coreAttempt: 1,
+          coreSessionLedger: coreLedger,
+          coreStore,
+          coreConfigFingerprint: configFingerprint,
+        });
+
+      for (const pinState of ["cancelled", "failed"] as const) {
+        const threadId = `th-non-edit-${pinState}-${randomUUID()}`;
+        const runId = `run-non-edit-${pinState}-${randomUUID()}`;
+        const userId = `msg-u-${pinState}-${randomUUID()}`;
+        const runInput = makeUserInput(threadId, runId, "异常中止恢复测试", userId);
+        await seedThread(threadId);
+        await db.$client.unsafe(
+          "INSERT INTO chisabot_local_runs(thread_id, run_id, status) VALUES($1, $2, 'error')",
+          [threadId, runId],
+        );
+        await coreStore.pinRun({
+          runId,
+          threadId,
+          ownerUserId: TEST_ACTOR.id,
+          botId: TEST_BOT_ID,
+          canonicalTarget: "native:dsh",
+          instanceId: null,
+          configFingerprint,
+        });
+        await coreStore.transitionRunState({
+          runId,
+          attempt: 1,
+          fromStates: ["admitted"],
+          nextState: pinState,
+          failureCode:
+            pinState === "cancelled" ? "core_cancelled" : "core_dsh_unavailable",
+        });
+        const binding = await bindings.getOrCreate({
+          threadId,
+          ownerUserId: TEST_ACTOR.id,
+          botId: TEST_BOT_ID,
+          runtimeId: "dsh:local",
+          revision: 1,
+        });
+        await journal.accept({
+          thread_id: threadId,
+          run_id: runId,
+          owner_user_id: TEST_ACTOR.id,
+          bot_id: TEST_BOT_ID,
+          session_id: binding.sessionId,
+          binding_revision: binding.revision,
+          generation: "gen-1",
+          baseline: 0,
+          input: runInput,
+          initiator: PERSON_INITIATOR,
+          request_id: userId,
+        });
+        // 模拟 guarded() 持久化异常中止（stop_requested=false, pin='cancelled'）或 DSH 失败后快照写库失败（pin='failed'）。
+        await journal.status(threadId, runId, "projecting");
+
+        await sharedDshClientPool.invalidate(mockClient);
+        mockClient = createInMemoryDshHostClient({
+          sessionId: binding.sessionId,
+          runId,
+          events: [],
+        });
+        sharedDshClientPool.release(endpoint, mockClient);
+
+        await recoverConversations({
+          backend,
+          journal,
+          coreStore,
+          buildAgentFor: async () => makeRealDsh(),
+        });
+
+        expect(await waitUntilJournalNotActive(threadId, runId)).toBe(
+          "interrupted",
+        );
+        const [localRow] = await db.$client.unsafe<{ status: string }[]>(
+          "SELECT status FROM chisabot_local_runs WHERE thread_id=$1 AND run_id=$2",
+          [threadId, runId],
+        );
+        expect(localRow?.status).toBe("error");
+        expect((await coreStore.getRunBinding(runId))?.state).toBe(pinState);
+
+        const errEvents = await db.$client.unsafe<{ message: string | null }[]>(
+          `SELECT event->>'message' AS message
+           FROM chisabot_local_events
+           WHERE thread_id=$1 AND run_id=$2 AND event->>'type'='RUN_ERROR'`,
+          [threadId, runId],
+        );
+        expect(errEvents.length).toBeGreaterThanOrEqual(1);
+        expect(
+          errEvents.some(
+            (e) => e.message === ABORTED_OR_FAILED_RECOVERY_ERROR_MESSAGE,
+          ),
+        ).toBe(true);
+        expect(
+          errEvents.some(
+            (e) => e.message === CORRUPTED_RECOVERY_EDITED_ERROR_MESSAGE,
+          ),
+        ).toBe(false);
+      }
+
+      // 端到端 guarded() 路径：流式写事件触发 PG 持久化异常 -> guarded() 调用 agent.abortRun() 而不置 stop_requested ->
+      // 保留 Committed-Before-Terminal（local='error', journal='projecting', stop_requested=false, pin='cancelled'）->
+      // 下轮 recoverConversations 走 fail_closed_terminated 收敛，绝不误报「这段对话已被编辑」。
+      const guardedThread = `th-guarded-abort-${randomUUID()}`;
+      const guardedRun = `run-guarded-abort-${randomUUID()}`;
+      const guardedUserId = `msg-u-guarded-${randomUUID()}`;
+      await seedThread(guardedThread);
+      const guardedBinding = await bindings.getOrCreate({
+        threadId: guardedThread,
+        ownerUserId: TEST_ACTOR.id,
+        botId: TEST_BOT_ID,
+        runtimeId: "dsh:local",
+        revision: 1,
+      });
+      await coreStore.pinRun({
+        runId: guardedRun,
+        threadId: guardedThread,
+        ownerUserId: TEST_ACTOR.id,
+        botId: TEST_BOT_ID,
+        canonicalTarget: "native:dsh",
+        instanceId: null,
+        configFingerprint,
+      });
+      await coreStore.transitionRunState({
+        runId: guardedRun,
+        attempt: 1,
+        fromStates: ["admitted"],
+        nextState: "running",
+      });
+      await journal.accept({
+        thread_id: guardedThread,
+        run_id: guardedRun,
+        owner_user_id: TEST_ACTOR.id,
+        bot_id: TEST_BOT_ID,
+        session_id: guardedBinding.sessionId,
+        binding_revision: guardedBinding.revision,
+        generation: "gen-1",
+        baseline: 0,
+        input: makeUserInput(
+          guardedThread,
+          guardedRun,
+          "持久化异常中止测试",
+          guardedUserId,
+        ),
+        initiator: PERSON_INITIATOR,
+        request_id: guardedUserId,
+      });
+      await journal.status(guardedThread, guardedRun, "observing");
+
+      const triggerFn = `fail_guarded_evt_${randomUUID().replace(/-/g, "")}`;
+      await db.$client.unsafe(`
+        CREATE OR REPLACE FUNCTION ${triggerFn}() RETURNS trigger AS $$
+        BEGIN
+          IF NEW.thread_id = '${guardedThread}' AND NEW.event->>'type' = 'TEXT_MESSAGE_START' THEN
+            RAISE EXCEPTION 'simulated stream append persistence failure';
+          END IF;
+          RETURN NEW;
+        END;
+        $$ LANGUAGE plpgsql;
+        CREATE TRIGGER ${triggerFn}_trg
+          BEFORE INSERT ON chisabot_local_events
+          FOR EACH ROW EXECUTE FUNCTION ${triggerFn}();
+      `);
+
+      class GuardedAbortDshAgent
+        extends AbstractAgent
+        implements ExecutionSettlementParticipant
+      {
+        private settled = false;
+        private resolveAbort?: () => void;
+        readonly [EXECUTION_SETTLEMENT_PROTOCOL] =
+          (): ExecutionSettlementSnapshot => ({
+            kind: "persistent_kernel",
+            kernel: "dsh",
+            acknowledgesStop: true,
+            settled: this.settled,
+          });
+        override clone(): GuardedAbortDshAgent {
+          return new GuardedAbortDshAgent();
+        }
+        override abortRun(): void {
+          this.resolveAbort?.();
+          super.abortRun();
+        }
+        override run(runInput: RunAgentInput): Observable<BaseEvent> {
+          return new Observable<BaseEvent>((sub) => {
+            void (async () => {
+              const aborted = new Promise<void>((resolve) => {
+                this.resolveAbort = resolve;
+              });
+              const msgId = `${runInput.runId}:assistant`;
+              sub.next({
+                type: EventType.RUN_STARTED,
+                threadId: runInput.threadId,
+                runId: runInput.runId,
+              } as BaseEvent);
+              sub.next({
+                type: EventType.TEXT_MESSAGE_START,
+                messageId: msgId,
+                role: "assistant",
+              } as BaseEvent);
+              // 等待 guarded() 捕获持久化异常并调用 agent.abortRun()。
+              await aborted;
+              this.settled = true;
+              await journal.status(
+                runInput.threadId,
+                runInput.runId,
+                "projecting",
+              );
+              await coreStore.transitionRunState({
+                runId: runInput.runId,
+                attempt: 1,
+                fromStates: ["admitted", "running", "awaiting_input", "stopping"],
+                nextState: "cancelled",
+                failureCode: "core_cancelled",
+              });
+              sub.next({
+                type: EventType.RUN_ERROR,
+                code: "DSH_RUN_CANCELLED",
+                message: "用户已停止这一轮。",
+              } as BaseEvent);
+              sub.complete();
+            })().catch((e) => sub.error(e));
+            return () => {};
+          });
+        }
+      }
+
+      try {
+        await expect(
+          firstValueFrom(
+            backend.runner
+              .run({
+                threadId: guardedThread,
+                agent: new GuardedAbortDshAgent(),
+                input: makeUserInput(
+                  guardedThread,
+                  guardedRun,
+                  "持久化异常中止测试",
+                  guardedUserId,
+                ),
+              })
+              .pipe(toArray()),
+          ),
+        ).rejects.toThrow();
+      } finally {
+        await db.$client.unsafe(
+          `DROP TRIGGER IF EXISTS ${triggerFn}_trg ON chisabot_local_events; DROP FUNCTION IF EXISTS ${triggerFn}();`,
+        );
+      }
+
+      // 核验 Committed-Before-Terminal：local='error', journal='projecting', stop_requested=false, pin='cancelled'。
+      const [guardedLocalBefore] = await db.$client.unsafe<
+        { status: string }[]
+      >(
+        "SELECT status FROM chisabot_local_runs WHERE thread_id=$1 AND run_id=$2",
+        [guardedThread, guardedRun],
+      );
+      expect(guardedLocalBefore?.status).toBe("error");
+      const guardedJournalBefore = await journal.get(guardedThread, guardedRun);
+      expect(guardedJournalBefore?.status).toBe("projecting");
+      expect(guardedJournalBefore?.stop_requested).toBe(false);
+      expect((await coreStore.getRunBinding(guardedRun))?.state).toBe(
+        "cancelled",
+      );
+
+      // 下一轮 15s 恢复扫盘：必须以非编辑文案收敛为 interrupted，绝不误报「这段对话已被编辑」。
+      await sharedDshClientPool.invalidate(mockClient);
+      mockClient = createInMemoryDshHostClient({
+        sessionId: guardedBinding.sessionId,
+        runId: guardedRun,
+        events: [],
+      });
+      sharedDshClientPool.release(endpoint, mockClient);
+
+      await recoverConversations({
+        backend,
+        journal,
+        coreStore,
+        buildAgentFor: async () => makeRealDsh(),
+      });
+
+      expect(await waitUntilJournalNotActive(guardedThread, guardedRun)).toBe(
+        "interrupted",
+      );
+      const guardedErrEvents = await db.$client.unsafe<
+        { message: string | null }[]
+      >(
+        `SELECT event->>'message' AS message
+         FROM chisabot_local_events
+         WHERE thread_id=$1 AND run_id=$2 AND event->>'type'='RUN_ERROR'`,
+        [guardedThread, guardedRun],
+      );
+      expect(
+        guardedErrEvents.some(
+          (e) => e.message === ABORTED_OR_FAILED_RECOVERY_ERROR_MESSAGE,
+        ),
+      ).toBe(true);
+      expect(
+        guardedErrEvents.some(
+          (e) => e.message === CORRUPTED_RECOVERY_EDITED_ERROR_MESSAGE,
+        ),
+      ).toBe(false);
+    } finally {
+      await sharedDshClientPool.invalidate(mockClient);
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  test("[System Message Isolation] middleware-injected role=system messages never leak into DshEventProjection or persisted thread messages", async () => {
+    const userMsg: Message = {
+      id: "msg-u-sys-1",
+      role: "user",
+      content: "你好啊星灵",
+    };
+    const memorySys: Message = {
+      id: "chisabot:personal-memory",
+      role: "system",
+      content: "用户偏好简洁中文回复",
+    };
+    const answerFirstSys: Message = {
+      id: "chisabot:answer-first",
+      role: "system",
+      content: "先给结论再展开",
+    };
+    const extraRuntimeSys: Message = {
+      id: "standing-role:bot-1",
+      role: "system",
+      content: "You are Xingling.",
+    };
+    const assistantMsg: Message = {
+      id: "msg-a-sys-1",
+      role: "assistant",
+      content: "你好，我在。有什么要处理的？",
+    };
+
+    // 1. DshEventProjection 源头不得把 initialMessages 中的 role=system 带入 snapshot。
+    const emittedFromProjection: BaseEvent[] = [];
+    const projection = new DshEventProjection(
+      "sess-sys-filter",
+      (ev) => emittedFromProjection.push(ev),
+      [memorySys, answerFirstSys, extraRuntimeSys, userMsg],
+    );
+    expect(projection.snapshot().some((m) => m.role === "system")).toBe(false);
+    expect(projection.snapshot().map((m) => m.id)).toEqual([userMsg.id]);
+
+    // 2. prepareConversationMessages.project() 出口拦截所有非输入 role=system 快照回流。
+    const prepared = prepareConversationMessages([], [userMsg], [userMsg]);
+    const projected = prepared.project([
+      memorySys,
+      answerFirstSys,
+      extraRuntimeSys,
+      userMsg,
+      assistantMsg,
+    ]);
+    expect(projected.some((m) => m.role === "system")).toBe(false);
+    expect(projected.map((m) => m.id)).toEqual([userMsg.id, assistantMsg.id]);
+
+    // 3. 端到端通过 PersonalMemoryMiddleware + MESSAGES_SNAPSHOT 经真实 PostgresAgentRunner 落库验证。
+    const threadId = `th-sys-leak-${randomUUID()}`;
+    const runId = `run-sys-leak-${randomUUID()}`;
+    await seedThread(threadId);
+
+    class SnapshotEchoAgent extends AbstractAgent {
+      override run(input: RunAgentInput): Observable<BaseEvent> {
+        return new Observable<BaseEvent>((subscriber) => {
+          const reply: Message = {
+            id: `${input.runId}:assistant`,
+            role: "assistant",
+            content: "收到，不泄漏 system 消息。",
+          };
+          subscriber.next({
+            type: EventType.RUN_STARTED,
+            threadId: input.threadId,
+            runId: input.runId,
+          } as BaseEvent);
+          // 刻意把中间件注入的 input.messages（含 role=system）原样经 MESSAGES_SNAPSHOT 回传。
+          subscriber.next({
+            type: EventType.MESSAGES_SNAPSHOT,
+            messages: [...input.messages, reply],
+          } as BaseEvent);
+          subscriber.next({
+            type: EventType.RUN_FINISHED,
+            threadId: input.threadId,
+            runId: input.runId,
+          } as BaseEvent);
+          subscriber.complete();
+        });
+      }
+    }
+
+    const agent = new SnapshotEchoAgent();
+    agent.use(
+      new PersonalMemoryMiddleware(TEST_BOT_ID, async () => "核心记忆内容", {
+        isGroupChat: false,
+      }),
+    );
+
+    const stream = backend.runner.run({
+      threadId,
+      agent,
+      input: makeUserInput(threadId, runId, "你好啊星灵", userMsg.id),
+    });
+    await firstValueFrom(stream.pipe(toArray()));
+
+    const [row] = await db.$client.unsafe<{ messages: Message[] }[]>(
+      "SELECT messages FROM chisabot_local_threads WHERE id=$1",
+      [threadId],
+    );
+    expect(row?.messages.some((m) => m.role === "system")).toBe(false);
+    expect(
+      row?.messages.some((m) => m.id === "chisabot:personal-memory"),
+    ).toBe(false);
+    expect(row?.messages.some((m) => m.id === "chisabot:answer-first")).toBe(
+      false,
+    );
+    expect(
+      row?.messages.some(
+        (m) => m.role === "assistant" && m.content === "收到，不泄漏 system 消息。",
+      ),
+    ).toBe(true);
+  });
+
+  test("[Watermark Alignment] legacy threads containing persisted role=system rows still match canonical watermark and resume without watermark_mismatch", async () => {
+    const threadId = `th-legacy-sys-wm-${randomUUID()}`;
+    const run1 = `run-legacy-1-${randomUUID()}`;
+    const run2 = `run-legacy-2-${randomUUID()}`;
+    const u1: Message = { id: "m-u1", role: "user", content: "第一轮你好" };
+    const a1: Message = { id: "m-a1", role: "assistant", content: "第一轮回复" };
+    const u2: Message = { id: "m-u2", role: "user", content: "第二轮续聊" };
+    const leakedMem: Message = {
+      id: "chisabot:personal-memory",
+      role: "system",
+      content: "旧版本泄漏入库的记忆",
+    };
+    const leakedAnswerFirst: Message = {
+      id: "chisabot:answer-first",
+      role: "system",
+      content: "旧版本泄漏入库的提示",
+    };
+
+    // 1. 纯函数水位口径校验：夹带/尾随 role=system 时与纯非 system 序列完全一致。
+    const wmClean = computeCanonicalWatermark([u1, a1], 0);
+    const wmWithSystem = computeCanonicalWatermark(
+      [leakedMem, u1, a1, leakedAnswerFirst],
+      0,
+    );
+    expect(wmWithSystem).toEqual(wmClean);
+    expect(wmWithSystem.lastMessageId).toBe(a1.id);
+    expect(wmWithSystem.messageCount).toBe(2);
+
+    // 2. 真实 PG 账本续接验证：存量线程 messages 含历史泄漏的 role=system（甚至位于末尾）。
+    await seedThread(threadId);
+    await db.$client.unsafe(
+      "UPDATE chisabot_local_threads SET run_id = $2 WHERE id = $1",
+      [threadId, run1],
+    );
+    const turn1Prepared = await coreLedger.prepareSessionForTurn({
+      threadId,
+      ownerUserId: TEST_ACTOR.id,
+      botId: TEST_BOT_ID,
+      canonicalTarget: "native:dsh",
+      runId: run1,
+      attempt: 1,
+      priorMessages: [],
+      configFingerprint,
+    });
+    expect(turn1Prepared.decision.action).toBe("fresh");
+    const rev1 = turn1Prepared.dshRevision;
+    expect(rev1).not.toBeNull();
+
+    await coreStore.pinRun({
+      runId: run1,
+      threadId,
+      ownerUserId: TEST_ACTOR.id,
+      botId: TEST_BOT_ID,
+      canonicalTarget: "native:dsh",
+      instanceId: null,
+      configFingerprint,
+    });
+    await coreStore.transitionRunState({
+      runId: run1,
+      attempt: 1,
+      fromStates: ["admitted"],
+      nextState: "running",
+    });
+    await coreLedger.stageRunCompletion({
+      threadId,
+      ownerUserId: TEST_ACTOR.id,
+      botId: TEST_BOT_ID,
+      canonicalTarget: "native:dsh",
+      runId: run1,
+      attempt: 1,
+      externalSessionId: "sess-legacy-sys",
+      dshRevision: rev1,
+    });
+
+    // 写入含历史泄漏 role=system（含尾部 system）的持久化线程快照与 finished run。
+    await db.$client.unsafe(
+      "UPDATE chisabot_local_threads SET messages = $2::text::jsonb, run_id = NULL WHERE id = $1",
+      [threadId, JSON.stringify([u1, a1, leakedMem, leakedAnswerFirst])],
+    );
+    await db.$client.unsafe(
+      "INSERT INTO chisabot_local_runs(thread_id, run_id, status) VALUES($1, $2, 'finished')",
+      [threadId, run1],
+    );
+
+    const promoted = await coreLedger.confirmRunCommitted({
+      threadId,
+      ownerUserId: TEST_ACTOR.id,
+      botId: TEST_BOT_ID,
+      canonicalTarget: "native:dsh",
+      runId: run1,
+      attempt: 1,
+      configFingerprint,
+    });
+    expect(promoted).toBe(true);
+    const promotedSession = await coreStore.getThreadSession({
+      threadId,
+      ownerUserId: TEST_ACTOR.id,
+      botId: TEST_BOT_ID,
+      canonicalTarget: "native:dsh",
+    });
+    expect(promotedSession?.watermark.lastMessageId).toBe(a1.id);
+    expect(promotedSession?.watermark.messageCount).toBe(2);
+
+    // 3. 下一轮用 splitPriorAndCurrentTurn 计算 priorMessages（与 DshRuntimeAgent / ProviderCore 一致），必须命中 resume 而非 watermark_mismatch！
+    await db.$client.unsafe(
+      "UPDATE chisabot_local_threads SET run_id = $2 WHERE id = $1",
+      [threadId, run2],
+    );
+    const { priorMessages } = splitPriorAndCurrentTurn([
+      u1,
+      a1,
+      leakedMem,
+      leakedAnswerFirst,
+      u2,
+    ]);
+    const turn2Prepared = await coreLedger.prepareSessionForTurn({
+      threadId,
+      ownerUserId: TEST_ACTOR.id,
+      botId: TEST_BOT_ID,
+      canonicalTarget: "native:dsh",
+      runId: run2,
+      attempt: 1,
+      priorMessages,
+      configFingerprint,
+    });
+    expect(turn2Prepared.decision.action).toBe("resume");
+    expect(turn2Prepared.dshRevision).toBe(rev1);
+
+    // 4. 尾部守卫验证：当线程尾消息为下一轮 user + 历史泄漏 system 时，resolveCommitWitnessInLockedTx 必须拒绝把该快照记为旧回合见证。
+    const guardThread = `th-tail-guard-${randomUUID()}`;
+    const guardRun = `run-tail-guard-${randomUUID()}`;
+    await seedThread(guardThread);
+    await db.$client.unsafe(
+      "UPDATE chisabot_local_threads SET run_id = $2 WHERE id = $1",
+      [guardThread, guardRun],
+    );
+    const guardPrepared = await coreLedger.prepareSessionForTurn({
+      threadId: guardThread,
+      ownerUserId: TEST_ACTOR.id,
+      botId: TEST_BOT_ID,
+      canonicalTarget: "native:dsh",
+      runId: guardRun,
+      attempt: 1,
+      priorMessages: [],
+      configFingerprint,
+    });
+    await coreStore.pinRun({
+      runId: guardRun,
+      threadId: guardThread,
+      ownerUserId: TEST_ACTOR.id,
+      botId: TEST_BOT_ID,
+      canonicalTarget: "native:dsh",
+      instanceId: null,
+      configFingerprint,
+    });
+    await coreStore.transitionRunState({
+      runId: guardRun,
+      attempt: 1,
+      fromStates: ["admitted"],
+      nextState: "running",
+    });
+    await coreLedger.stageRunCompletion({
+      threadId: guardThread,
+      ownerUserId: TEST_ACTOR.id,
+      botId: TEST_BOT_ID,
+      canonicalTarget: "native:dsh",
+      runId: guardRun,
+      attempt: 1,
+      externalSessionId: "sess-tail-guard",
+      dshRevision: guardPrepared.dshRevision,
+    });
+    await db.$client.unsafe(
+      "UPDATE chisabot_local_threads SET messages = $2::text::jsonb, run_id = NULL WHERE id = $1",
+      [guardThread, JSON.stringify([u1, a1, u2, leakedAnswerFirst])],
+    );
+    await db.$client.unsafe(
+      "INSERT INTO chisabot_local_runs(thread_id, run_id, status) VALUES($1, $2, 'finished')",
+      [guardThread, guardRun],
+    );
+    const guardOutcome = await coreLedger.confirmRunCommitted({
+      threadId: guardThread,
+      ownerUserId: TEST_ACTOR.id,
+      botId: TEST_BOT_ID,
+      canonicalTarget: "native:dsh",
+      runId: guardRun,
+      attempt: 1,
+      configFingerprint,
+    });
+    expect(guardOutcome).toBe(false);
   });
 });
