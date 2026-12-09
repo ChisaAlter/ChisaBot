@@ -4,14 +4,52 @@
  * 将已构建好的网页前端（app/dist）暂存到 pc/src/web-bundle/，供打包进 app.asar；
  * 并提供 --verify-asar <app.asar> 直接校验打包产出的 ASAR 头目录树内是否真实包含前端包。
  */
+const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
 
 const PC_ROOT = path.resolve(__dirname, "..");
-const DEFAULT_FROM = path.resolve(PC_ROOT, "..", "app", "dist");
+const REPO_ROOT = path.resolve(PC_ROOT, "..");
+const DEFAULT_FROM = path.resolve(REPO_ROOT, "app", "dist");
 const TARGET_DIR = path.resolve(PC_ROOT, "src", "web-bundle");
 const META_NAME = "chisabot-web-meta.json";
 const MANIFEST_NAME = "chisabot-web-files.json";
+const COMMIT_RE = /^[0-9a-f]{7,40}$/i;
+
+function normalizeCommitSha(raw) {
+  if (typeof raw !== "string") return "";
+  const trimmed = raw.trim();
+  return COMMIT_RE.test(trimmed) ? trimmed.toLowerCase() : "";
+}
+
+/** 解析构建提交哈希：显式入参 → 环境变量（CHISABOT_COMMIT / GITHUB_SHA / GIT_COMMIT）→ git rev-parse HEAD。 */
+function resolveCommit({
+  commit,
+  env = process.env,
+  cwd = REPO_ROOT,
+  execFileSyncImpl = execFileSync,
+} = {}) {
+  const candidates = [
+    commit,
+    env?.CHISABOT_COMMIT,
+    env?.GITHUB_SHA,
+    env?.GIT_COMMIT,
+  ];
+  for (const candidate of candidates) {
+    const normalized = normalizeCommitSha(candidate);
+    if (normalized) return normalized;
+  }
+  try {
+    const output = execFileSyncImpl("git", ["rev-parse", "HEAD"], {
+      cwd,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    return normalizeCommitSha(output);
+  } catch {
+    return "";
+  }
+}
 
 function copyTree(srcDir, destDir, posixPrefix = "", files = []) {
   fs.mkdirSync(destDir, { recursive: true });
@@ -35,6 +73,10 @@ function stageWebBundle({
   fromDir = DEFAULT_FROM,
   targetDir = TARGET_DIR,
   version,
+  commit,
+  env = process.env,
+  cwd = REPO_ROOT,
+  execFileSyncImpl = execFileSync,
 } = {}) {
   const srcRoot = path.resolve(fromDir);
   const destRoot = path.resolve(targetDir);
@@ -68,9 +110,11 @@ function stageWebBundle({
 
   fs.rmSync(destRoot, { recursive: true, force: true });
   const files = copyTree(srcRoot, destRoot).sort();
+  const effectiveCommit = resolveCommit({ commit, env, cwd, execFileSyncImpl });
   const meta = {
     version: effectiveVersion,
     buildId: `pc-${effectiveVersion}`,
+    ...(effectiveCommit ? { commit: effectiveCommit } : {}),
   };
   fs.writeFileSync(
     path.join(destRoot, META_NAME),
@@ -162,7 +206,8 @@ function main(argv) {
   }
   const fromDir = argValue(argv, "--from") || DEFAULT_FROM;
   const version = argValue(argv, "--version") || undefined;
-  const res = stageWebBundle({ fromDir, version });
+  const commit = argValue(argv, "--commit") || undefined;
+  const res = stageWebBundle({ fromDir, version, commit });
   console.log(
     `已暂存内置前端（${res.meta.buildId}，共 ${res.fileCount} 个文件）→ ${res.targetDir}`,
   );
@@ -181,6 +226,7 @@ if (require.main === module) {
 module.exports = {
   MANIFEST_NAME,
   META_NAME,
+  resolveCommit,
   stageWebBundle,
   verifyAsarWebBundle,
 };

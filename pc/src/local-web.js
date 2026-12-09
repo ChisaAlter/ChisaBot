@@ -5,8 +5,8 @@
  * 原则：
  *  1. 窗口地址始终保持服务器真实 origin，保证 HttpOnly Cookie、Origin 白名单与 web-preload 同源桥完全不变；
  *  2. /api、/auth、/login、/sign、/p、/downloads 等服务端路由与所有非 GET/HEAD 请求一律透传服务器；
- *  3. 当内置前端存在、且已知服务器版本不高于内置版本时，页面导航与静态资源直接从本机读取；
- *     一旦探测到服务器版本严格高于桌面端内置版本，立即切换为透传模式加载服务器更新的前端；
+ *  3. 当内置前端存在、且已知服务器版本更低或同版本提交匹配（或服务端未提供 commit）时，页面导航与静态资源直接从本机读取；
+ *     一旦探测到服务器版本严格高于桌面端内置版本，或同版本但服务端 commit 与内置包不一致（含旧包无 commit），立即切换为透传模式加载服务器更新的前端；
  *  4. 透传层使用 Chromium `net.request` + `redirect: "manual"`，保留原生 302 重定向、Set-Cookie、
  *     Range 响应、SSE 流式分块，并剥离已由 Chromium 解压的 gzip/br 编码头，避免 ERR_CONTENT_DECODING_FAILED。
  */
@@ -92,7 +92,40 @@ function readHeader(headers, name) {
   return "";
 }
 
-function readBundleMeta(bundleDir, localVersion, fsImpl = fs) {
+function normalizeCommit(raw) {
+  return typeof raw === "string" ? raw.trim().toLowerCase() : "";
+}
+
+function normalizeServerBuildInfo(versionOrInfo) {
+  const info =
+    versionOrInfo && typeof versionOrInfo === "object"
+      ? versionOrInfo
+      : { version: versionOrInfo };
+  const version = typeof info.version === "string" ? info.version.trim() : "";
+  if (!version) return null;
+  const commit = normalizeCommit(info.commit);
+  const buildId = typeof info.buildId === "string" ? info.buildId.trim() : "";
+  return { version, commit, buildId };
+}
+
+/** 判断 onModeChange 事件是否需要触发主窗口刷新（local -> remote，或 remote 下远端 commit 发生实质变化）。 */
+function shouldReloadForModeChange(event, activeOrigin) {
+  if (!event || !activeOrigin || event.origin !== activeOrigin) return false;
+  if (event.mode !== "remote") return false;
+  if (event.prevMode === "local") return true;
+  return Boolean(
+    event.prevServerCommit &&
+      event.serverCommit &&
+      event.serverCommit !== event.prevServerCommit,
+  );
+}
+
+function readBundleMeta(
+  bundleDir,
+  localVersion,
+  fsImpl = fs,
+  localCommit = "",
+) {
   let hasLocalBundle = false;
   if (bundleDir) {
     const indexFile = path.join(bundleDir, "index.html");
@@ -103,6 +136,7 @@ function readBundleMeta(bundleDir, localVersion, fsImpl = fs) {
     }
   }
   let metaVersion = "";
+  let metaCommit = "";
   if (hasLocalBundle) {
     try {
       const parsed = JSON.parse(
@@ -111,11 +145,13 @@ function readBundleMeta(bundleDir, localVersion, fsImpl = fs) {
       if (typeof parsed?.version === "string" && parsed.version.trim()) {
         metaVersion = parsed.version.trim();
       }
+      metaCommit = normalizeCommit(parsed?.commit);
     } catch {}
   }
   return {
     hasLocalBundle,
     bundledVersion: metaVersion || String(localVersion || "").trim(),
+    bundledCommit: metaCommit || normalizeCommit(localCommit),
   };
 }
 
@@ -344,6 +380,7 @@ async function buildBundleFileIndexAsync(bundleDir, fspImpl = fsp) {
 function createLocalWebController({
   bundleDir,
   localVersion = "",
+  localCommit = "",
   getServerOrigin,
   onModeChange,
   fsImpl = fs,
@@ -352,10 +389,11 @@ function createLocalWebController({
   asyncIndex = false,
 } = {}) {
   const resolvedBundleDir = bundleDir ? path.resolve(bundleDir) : "";
-  const { hasLocalBundle, bundledVersion } = readBundleMeta(
+  const { hasLocalBundle, bundledVersion, bundledCommit } = readBundleMeta(
     resolvedBundleDir,
     localVersion,
     fsImpl,
+    localCommit,
   );
   let bundleIndex = hasLocalBundle
     ? loadBundleFileManifest(resolvedBundleDir, fsImpl)
@@ -378,7 +416,7 @@ function createLocalWebController({
   const fileCache = new Map();
   const inflightReads = new Map();
   let fileCacheBytes = 0;
-  const serverVersions = new Map();
+  const serverBuilds = new Map();
 
   function rememberFileBytes(filePath, bytes) {
     if (!bytes || bytes.byteLength > MAX_CACHE_FILE_BYTES) return;
@@ -425,31 +463,38 @@ function createLocalWebController({
 
   function activeMode(origin) {
     if (!hasLocalBundle || !origin) return "remote";
-    const served = serverVersions.get(origin);
-    if (
-      served &&
-      bundledVersion &&
-      compareVersion(served, bundledVersion) > 0
-    ) {
+    const served = serverBuilds.get(origin);
+    if (!served || !bundledVersion) return "local";
+    const cmp = compareVersion(served.version, bundledVersion);
+    if (cmp > 0) return "remote";
+    if (cmp === 0 && served.commit && served.commit !== bundledCommit) {
       return "remote";
     }
     return "local";
   }
 
-  function recordServerVersion(origin, version) {
+  function recordServerVersion(origin, versionOrInfo) {
     const cleanOrigin = typeof origin === "string" ? origin.trim() : "";
-    const cleanVersion = typeof version === "string" ? version.trim() : "";
-    if (!cleanOrigin || !cleanVersion) return false;
+    const next = normalizeServerBuildInfo(versionOrInfo);
+    if (!cleanOrigin || !next) return false;
     const prevMode = activeMode(cleanOrigin);
-    const prevVer = serverVersions.get(cleanOrigin);
-    serverVersions.set(cleanOrigin, cleanVersion);
+    const prev = serverBuilds.get(cleanOrigin);
+    serverBuilds.set(cleanOrigin, next);
     const nextMode = activeMode(cleanOrigin);
-    if (prevMode !== nextMode || prevVer !== cleanVersion) {
+    const changed =
+      prevMode !== nextMode ||
+      prev?.version !== next.version ||
+      prev?.commit !== next.commit ||
+      prev?.buildId !== next.buildId;
+    if (changed) {
       onModeChange?.({
         origin: cleanOrigin,
         mode: nextMode,
         prevMode,
-        serverVersion: cleanVersion,
+        serverVersion: next.version,
+        serverCommit: next.commit,
+        prevServerCommit: prev?.commit || "",
+        serverBuildId: next.buildId,
       });
     }
     return true;
@@ -474,11 +519,10 @@ function createLocalWebController({
       });
       if (!response?.ok) return null;
       const body = await response.json().catch(() => null);
-      const version =
-        typeof body?.version === "string" ? body.version.trim() : "";
-      if (!version) return null;
-      recordServerVersion(origin, version);
-      return version;
+      const info = normalizeServerBuildInfo(body);
+      if (!info) return null;
+      recordServerVersion(origin, info);
+      return info.version;
     } catch {
       return null;
     }
@@ -486,14 +530,15 @@ function createLocalWebController({
 
   function statusFor(origin) {
     const cleanOrigin = typeof origin === "string" ? origin.trim() : "";
-    const serverVersion = cleanOrigin
-      ? serverVersions.get(cleanOrigin)
-      : undefined;
+    const served = cleanOrigin ? serverBuilds.get(cleanOrigin) : undefined;
     return {
       hasLocalBundle,
       mode: activeMode(cleanOrigin),
       bundledVersion,
-      ...(serverVersion ? { serverVersion } : {}),
+      ...(bundledCommit ? { bundledCommit } : {}),
+      ...(served?.version ? { serverVersion: served.version } : {}),
+      ...(served?.commit ? { serverCommit: served.commit } : {}),
+      ...(served?.buildId ? { serverBuildId: served.buildId } : {}),
     };
   }
 
@@ -741,7 +786,7 @@ function createLocalWebController({
                     Buffer.concat(versionChunks).toString("utf8"),
                   );
                   if (typeof parsed?.version === "string") {
-                    recordServerVersion(decision.origin, parsed.version);
+                    recordServerVersion(decision.origin, parsed);
                   }
                 } catch {}
               }
@@ -848,7 +893,7 @@ function createLocalWebController({
           .json()
           .then((parsed) => {
             if (typeof parsed?.version === "string") {
-              recordServerVersion(decision.origin, parsed.version);
+              recordServerVersion(decision.origin, parsed);
             }
           })
           .catch(() => {});
@@ -938,6 +983,7 @@ function createLocalWebController({
   return {
     hasLocalBundle,
     bundledVersion,
+    bundledCommit,
     activeMode,
     recordServerVersion,
     probeVersion,
@@ -953,5 +999,6 @@ module.exports = {
   SERVER_ONLY_PREFIX_RE,
   contentTypeFor,
   resolveBundleFile,
+  shouldReloadForModeChange,
   createLocalWebController,
 };

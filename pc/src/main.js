@@ -188,7 +188,10 @@ if (HAS_SINGLE_INSTANCE_LOCK) {
     animateWindowBounds,
     createCompactController,
   } = require("./compact-window");
-  const { createLocalWebController } = require("./local-web");
+  const {
+    createLocalWebController,
+    shouldReloadForModeChange,
+  } = require("./local-web");
   const { createDiagnosticsRingBuffer } = require("./diagnostics-log");
 
   const assetsDir = path.join(__dirname, "..", "assets");
@@ -254,7 +257,8 @@ if (HAS_SINGLE_INSTANCE_LOCK) {
     localVersion: pkg.version,
     getServerOrigin: () => ctx.serverOrigin(),
     asyncIndex: true,
-    onModeChange: ({ origin, mode, prevMode, serverVersion }) => {
+    onModeChange: (event) => {
+      const { serverVersion } = event;
       ctx.windowManager.broadcast();
       if (
         serverVersion &&
@@ -268,9 +272,7 @@ if (HAS_SINGLE_INSTANCE_LOCK) {
         });
       }
       if (
-        mode === "remote" &&
-        prevMode === "local" &&
-        origin === ctx.serverOrigin() &&
+        shouldReloadForModeChange(event, ctx.serverOrigin()) &&
         ctx.windows.chat &&
         !ctx.windows.chat.isDestroyed() &&
         !ctx.chatOffline
