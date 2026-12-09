@@ -1836,12 +1836,21 @@ export function createImService(options: ImServiceOptions) {
     const rawSecrets = (
       input.secrets && typeof input.secrets === "object" ? input.secrets : {}
     ) as Record<string, unknown>;
+    const hasControlChars = (raw: string): boolean => {
+      for (let i = 0; i < raw.length; i += 1) {
+        const code = raw.charCodeAt(i);
+        if (code <= 0x1f || code === 0x7f) return true;
+      }
+      return false;
+    };
     for (const field of info.fields) {
       if (field.type === "secret") {
         const value = rawSecrets[field.key] ?? rawConfig[field.key];
-        if (typeof value === "string" && value.trim())
-          secrets[field.key] = value.trim().slice(0, 4000);
-        else if (value === null) delete secrets[field.key];
+        if (typeof value === "string") {
+          if (hasControlChars(value))
+            throw new InputError(`「${field.label}」不能包含换行或控制字符`);
+          if (value.trim()) secrets[field.key] = value.trim().slice(0, 4000);
+        } else if (value === null) delete secrets[field.key];
         continue;
       }
       const value = rawConfig[field.key];
