@@ -179,9 +179,9 @@ describe("non-text streaming leaf isolation & memo boundaries", () => {
     const agentId = "channel:bench-1";
     const runtimeAgentId = "bot-bench-1";
 
-    let capturedAgent: ReturnType<
-      typeof mod.useConversationSession
-    >["agent"] | null = null;
+    const captured: {
+      agent: ReturnType<typeof mod.useConversationSession>["agent"] | null;
+    } = { agent: null };
     let transcriptCommits = 0;
     let sessionHostRenders = 0;
 
@@ -191,7 +191,7 @@ describe("non-text streaming leaf isolation & memo boundaries", () => {
         runtimeAgentId,
         threadId,
       });
-      capturedAgent = agent;
+      captured.agent = agent;
       sessionHostRenders += 1;
       return h(mod.ConversationScopeProvider, {
         agentId,
@@ -217,8 +217,8 @@ describe("non-text streaming leaf isolation & memo boundaries", () => {
     }
 
     const view = render(h(Providers, null, h(BenchHarness)));
-    if (!capturedAgent) throw new Error("expected capturedAgent to be set");
-    const agent = capturedAgent;
+    if (!captured.agent) throw new Error("expected capturedAgent to be set");
+    const agent = captured.agent;
 
     // Seed a 200-message thread + new user turn
     const initial = [
