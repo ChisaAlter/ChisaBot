@@ -36,6 +36,7 @@ import { Route as AuthedSettingsApprovalsRouteImport } from './routes/_authed/se
 import { Route as AuthedSettingsComposerRouteImport } from './routes/_authed/settings/composer'
 import { Route as AuthedSettingsConnectionRouteImport } from './routes/_authed/settings/connection'
 import { Route as AuthedSettingsImRouteImport } from './routes/_authed/settings/im'
+import { Route as AuthedSettingsImportHistoryRouteImport } from './routes/_authed/settings/import-history'
 import { Route as AuthedSettingsMediaRouteImport } from './routes/_authed/settings/media'
 import { Route as AuthedSettingsMemoryRouteImport } from './routes/_authed/settings/memory'
 import { Route as AuthedSettingsNotificationsRouteImport } from './routes/_authed/settings/notifications'
@@ -207,6 +208,12 @@ const AuthedSettingsImRoute = AuthedSettingsImRouteImport.update({
   path: '/im',
   getParentRoute: () => AuthedSettingsRouteRoute,
 } as any)
+const AuthedSettingsImportHistoryRoute =
+  AuthedSettingsImportHistoryRouteImport.update({
+    id: '/import-history',
+    path: '/import-history',
+    getParentRoute: () => AuthedSettingsRouteRoute,
+  } as any)
 const AuthedSettingsMediaRoute = AuthedSettingsMediaRouteImport.update({
   id: '/media',
   path: '/media',
@@ -417,6 +424,7 @@ export interface FileRoutesByFullPath {
   '/settings/composer': typeof AuthedSettingsComposerRoute
   '/settings/connection': typeof AuthedSettingsConnectionRoute
   '/settings/im': typeof AuthedSettingsImRoute
+  '/settings/import-history': typeof AuthedSettingsImportHistoryRoute
   '/settings/media': typeof AuthedSettingsMediaRoute
   '/settings/memory': typeof AuthedSettingsMemoryRoute
   '/settings/notifications': typeof AuthedSettingsNotificationsRoute
@@ -476,6 +484,7 @@ export interface FileRoutesByTo {
   '/settings/composer': typeof AuthedSettingsComposerRoute
   '/settings/connection': typeof AuthedSettingsConnectionRoute
   '/settings/im': typeof AuthedSettingsImRoute
+  '/settings/import-history': typeof AuthedSettingsImportHistoryRoute
   '/settings/media': typeof AuthedSettingsMediaRoute
   '/settings/memory': typeof AuthedSettingsMemoryRoute
   '/settings/notifications': typeof AuthedSettingsNotificationsRoute
@@ -539,6 +548,7 @@ export interface FileRoutesById {
   '/_authed/settings/composer': typeof AuthedSettingsComposerRoute
   '/_authed/settings/connection': typeof AuthedSettingsConnectionRoute
   '/_authed/settings/im': typeof AuthedSettingsImRoute
+  '/_authed/settings/import-history': typeof AuthedSettingsImportHistoryRoute
   '/_authed/settings/media': typeof AuthedSettingsMediaRoute
   '/_authed/settings/memory': typeof AuthedSettingsMemoryRoute
   '/_authed/settings/notifications': typeof AuthedSettingsNotificationsRoute
@@ -603,6 +613,7 @@ export interface FileRouteTypes {
     | '/settings/composer'
     | '/settings/connection'
     | '/settings/im'
+    | '/settings/import-history'
     | '/settings/media'
     | '/settings/memory'
     | '/settings/notifications'
@@ -662,6 +673,7 @@ export interface FileRouteTypes {
     | '/settings/composer'
     | '/settings/connection'
     | '/settings/im'
+    | '/settings/import-history'
     | '/settings/media'
     | '/settings/memory'
     | '/settings/notifications'
@@ -724,6 +736,7 @@ export interface FileRouteTypes {
     | '/_authed/settings/composer'
     | '/_authed/settings/connection'
     | '/_authed/settings/im'
+    | '/_authed/settings/import-history'
     | '/_authed/settings/media'
     | '/_authed/settings/memory'
     | '/_authed/settings/notifications'
@@ -957,6 +970,13 @@ declare module '@tanstack/react-router' {
       path: '/im'
       fullPath: '/settings/im'
       preLoaderRoute: typeof AuthedSettingsImRouteImport
+      parentRoute: typeof AuthedSettingsRouteRoute
+    }
+    '/_authed/settings/import-history': {
+      id: '/_authed/settings/import-history'
+      path: '/import-history'
+      fullPath: '/settings/import-history'
+      preLoaderRoute: typeof AuthedSettingsImportHistoryRouteImport
       parentRoute: typeof AuthedSettingsRouteRoute
     }
     '/_authed/settings/media': {
@@ -1255,6 +1275,7 @@ interface AuthedSettingsRouteRouteChildren {
   AuthedSettingsComposerRoute: typeof AuthedSettingsComposerRoute
   AuthedSettingsConnectionRoute: typeof AuthedSettingsConnectionRoute
   AuthedSettingsImRoute: typeof AuthedSettingsImRoute
+  AuthedSettingsImportHistoryRoute: typeof AuthedSettingsImportHistoryRoute
   AuthedSettingsMediaRoute: typeof AuthedSettingsMediaRoute
   AuthedSettingsMemoryRoute: typeof AuthedSettingsMemoryRoute
   AuthedSettingsNotificationsRoute: typeof AuthedSettingsNotificationsRoute
@@ -1279,6 +1300,7 @@ const AuthedSettingsRouteRouteChildren: AuthedSettingsRouteRouteChildren = {
   AuthedSettingsComposerRoute: AuthedSettingsComposerRoute,
   AuthedSettingsConnectionRoute: AuthedSettingsConnectionRoute,
   AuthedSettingsImRoute: AuthedSettingsImRoute,
+  AuthedSettingsImportHistoryRoute: AuthedSettingsImportHistoryRoute,
   AuthedSettingsMediaRoute: AuthedSettingsMediaRoute,
   AuthedSettingsMemoryRoute: AuthedSettingsMemoryRoute,
   AuthedSettingsNotificationsRoute: AuthedSettingsNotificationsRoute,

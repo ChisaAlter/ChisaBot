@@ -20,6 +20,7 @@ import {
   IconShieldCheck,
   IconShieldLock,
   IconSparkles,
+  IconUpload,
   IconUserPlus,
   IconUsers,
   IconWorld,
@@ -648,6 +649,50 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
   },
 
   // ── 设备与连接 ────────────────────────────────────────
+  {
+    id: "import-history",
+    group: "connections",
+    title: "导入聊天记录",
+    sub: "从 ChatGPT、Open WebUI、LobeChat 或 Cherry Studio 导入历史对话",
+    icon: IconUpload,
+    to: "/settings/import-history",
+    keywords: [
+      "dr",
+      "drltjl",
+      "导入",
+      "聊天记录",
+      "历史对话",
+      "迁移",
+      "ChatGPT",
+      "chatgpt",
+      "Open WebUI",
+      "open-webui",
+      "LobeChat",
+      "lobechat",
+      "Cherry Studio",
+      "cherry-studio",
+      "conversations.json",
+      "import",
+      "history",
+      "migrate",
+    ],
+    items: [
+      {
+        id: "import-history-upload",
+        title: "导入第三方聊天记录",
+        description:
+          "上传 ChatGPT、Open WebUI、LobeChat、Cherry Studio 或通用 JSON 导出，自动去重并保留原始时间",
+        keywords: [
+          "ChatGPT",
+          "Open WebUI",
+          "LobeChat",
+          "Cherry Studio",
+          "conversations.json",
+          "去重",
+        ],
+      },
+    ],
+  },
   {
     id: "connection",
     group: "connections",
