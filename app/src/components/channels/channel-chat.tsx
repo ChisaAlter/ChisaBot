@@ -638,13 +638,15 @@ export function ChannelChat({
   useExternalConnection(channel.threadId || "__thread__", (_key, signal) => {
     const epoch = ++threadLiveEpochRef.current;
     setThreadLive(false);
+    const pending = earlyInbox.current;
     const apply = (state: { running: boolean; paused?: boolean } | null) => {
       if (!signal.aborted && epoch === threadLiveEpochRef.current) {
+        if (pending && earlyInbox.current === pending) {
+          earlyInbox.current = null;
+        }
         setThreadLive(inboxLive(state));
       }
     };
-    const pending = earlyInbox.current;
-    earlyInbox.current = null;
     if (pending) void pending.then(apply);
     else
       void inboxState(channel.threadId)
@@ -847,13 +849,15 @@ export function ChannelChat({
         }
 
         try {
-          // 打开时已经开始读了（和接入同时）；只用一次，之后重跑这段（agent 换了）照旧重新读。
+          // 打开时已经开始读了（和接入同时）；只用一次，待当前生效挂载真正读取完毕后再清空，兼容 StrictMode 双挂载不丢预取。
           const pendingRead = earlyRead.current;
-          earlyRead.current = null;
           const stored = await (pendingRead ??
             readThreadMessages(channel.threadId, runtimeAgentId, {
               tail: INITIAL_TAIL_MESSAGES,
             }));
+          if (pendingRead && current && earlyRead.current === pendingRead) {
+            earlyRead.current = null;
+          }
           const isCurrent = current && version === historyReadVersion.current;
           if (isCurrent) mountReadOk.current = stored.availability === "ready";
           if (isCurrent) {

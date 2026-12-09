@@ -22,7 +22,10 @@ import { primaryAgentQueryOptions } from "@/lib/settings/queries";
  */
 export const Route = createFileRoute("/_authed/_app/")({
   head: () => pageHead("对话"),
-  loader: async ({ context }) => {
+  // 禁止鼠标悬停 <Link to="/"> 时触发 intent preload：loader 会搬运当前草稿并发起重定向，属于路由副作用。
+  preload: false,
+  loader: async ({ context, preload }) => {
+    if (preload) return null;
     const { queryClient } = context;
     const user = queryClient.getQueryData(currentUserQueryOptions().queryKey);
     const userId = user?.id;

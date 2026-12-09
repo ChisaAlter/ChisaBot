@@ -151,15 +151,20 @@ async function runAuthedBeforeLoad(queryClient: QueryClient, pathname: string) {
   });
 }
 
-async function runIndexLoader(queryClient: QueryClient) {
+async function runIndexLoader(
+  queryClient: QueryClient,
+  options: { preload?: boolean } = {},
+) {
   const loader = IndexRoute.options.loader;
   if (!loader) throw new Error("index loader is missing");
   return await (
     loader as (args: {
       context: { queryClient: QueryClient };
+      preload?: boolean;
     }) => Promise<unknown>
   )({
     context: { queryClient },
+    ...(options.preload !== undefined ? { preload: options.preload } : {}),
   });
 }
 
@@ -227,7 +232,7 @@ describe("startup route loader prefetching", () => {
     expect(requests).toEqual(["/api/me"]);
   });
 
-  test("un-onboarded user redirects to /onboarding without starting landing or channel prefetches", async () => {
+  test("un-onboarded user enters landing flow without redirect and warms startup queries outside /onboarding", async () => {
     const requests: string[] = [];
     globalThis.fetch = (async (input: RequestInfo | URL) => {
       const url = String(input);
@@ -237,25 +242,31 @@ describe("startup route loader prefetching", () => {
           user: makeUser({ onboarding: { step: 1, completedAt: null } }),
         });
       }
-      throw new Error(`Unexpected request before onboarding: ${url}`);
+      if (url === "/api/agents") return jsonResponse({ agents: [] });
+      if (url === "/api/channels") {
+        return jsonResponse({ channels: [], nextCursor: null });
+      }
+      if (url === "/api/bots/attention") return jsonResponse({ bots: [] });
+      if (url === "/api/settings/preferences") {
+        return jsonResponse({ preferences: { mainBotId: null } });
+      }
+      throw new Error(`Unexpected request: ${url}`);
     }) as typeof fetch;
 
-    let thrown: unknown;
-    try {
-      await runAuthedBeforeLoad(queryClient, "/");
-    } catch (error) {
-      thrown = error;
-    }
-
-    expect(isRedirect(thrown)).toBe(true);
-    expect((thrown as { options?: { to?: string } }).options?.to).toBe(
-      "/onboarding",
-    );
-    expect(requests).toEqual(["/api/me"]);
-
-    // Visiting /onboarding itself while still un-onboarded must also not warm landing queries.
+    // Visiting the optional /onboarding tour must not warm landing queries.
     await runAuthedBeforeLoad(queryClient, "/onboarding");
     expect(requests).toEqual(["/api/me"]);
+
+    // Non-blocking setup (#737): un-onboarded users proceed to `/` and warm startup queries.
+    await runAuthedBeforeLoad(queryClient, "/");
+    await flushAsync();
+    expect(requests).toEqual([
+      "/api/me",
+      "/api/agents",
+      "/api/channels",
+      "/api/bots/attention",
+      "/api/settings/preferences",
+    ]);
   });
 
   test("cold load of / with page-1 channel warms 4 queries after /api/me, redirects in loader, and hands off in-flight transcript + inbox with zero duplicates", async () => {
@@ -830,6 +841,14 @@ describe("startup route loader prefetching", () => {
       }) as typeof fetch;
 
       await runAuthedBeforeLoad(queryClient, "/");
+      expect(IndexRoute.options.preload).toBe(false);
+
+      // Hover preload must NOT transfer composer inputs or throw a redirect.
+      await expect(
+        runIndexLoader(queryClient, { preload: true }),
+      ).resolves.toBeNull();
+      expect(received).toHaveLength(0);
+
       await expect(runIndexLoader(queryClient)).rejects.toBeDefined();
     } finally {
       consumer.dispose();
