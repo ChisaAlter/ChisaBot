@@ -805,7 +805,7 @@ function matchesRouteModulePath(
   ) {
     return false;
   }
-  return true;
+  return false;
 }
 
 function checkRouteCodeSplittingGuards(): void {
