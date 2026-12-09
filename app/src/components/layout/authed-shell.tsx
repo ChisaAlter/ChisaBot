@@ -1,4 +1,9 @@
-import { Outlet, useRouter, useRouterState } from "@tanstack/react-router";
+import {
+  Outlet,
+  useNavigate,
+  useRouter,
+  useRouterState,
+} from "@tanstack/react-router";
 import {
   memo,
   useCallback,
@@ -9,6 +14,7 @@ import {
   useState,
 } from "react";
 import { CHANNEL_ROUTE_ID } from "@/components/channels/chat-search";
+import { ScopedErrorBoundary } from "@/components/crash-recovery-card";
 import { GlassShell, scopeOfPath } from "@/components/layout/glass-shell";
 import type { ShellScope } from "@/components/layout/glass-topbar";
 import { KEPT_TTL_MS, KeepAliveStage } from "@/components/layout/keep-alive";
@@ -277,6 +283,10 @@ function LandingChannelProbe({
 
 /** 主区：留着的聊天 + 当前路由（`KeepAliveStage`，DESIGN.md §98）。`/` 正在跳到聊天时，留着的聊天照样露着。 */
 function ChatStage({ pathname }: { pathname: string }) {
+  const navigate = useNavigate();
+  const handleGoHome = useCallback(() => {
+    void navigate({ to: "/" });
+  }, [navigate]);
   const routeAddress = useChatAddress();
   /*
    * 切会话即时反馈（FIX-PLAN F0 / P1-1）：从一段对话换到另一段时，整段对话的重新挂载放进延后渲染
@@ -335,26 +345,44 @@ function ChatStage({ pathname }: { pathname: string }) {
         }
         ttlMs={keptTtl}
         renderKept={(kept, { visible, epoch }) => (
-          <KeptChannelPage
+          <ScopedErrorBoundary
             channelId={kept.channelId}
-            epoch={epoch}
-            /*
-             * 换一段对话就是换一页（2026-10-22）：`ChannelPage` 自己也有「这段对话的」状态——历史对话弹窗开着没有、
-             * 计算机自动切标签上一个机器人是不是在干活。不按 channelId 分开的话，从左栏换机器人时那两样都跟着过去了
-             * （弹窗突然开在新机器人上）。聊天本身由下面 `ChannelBody` 的 `key={channel.id}` 换，这里只是把壳也换掉。
-             */
             key={kept.channelId}
-            settings={kept.settings}
-            side={kept.side}
-            visible={visible}
-            watch={kept.watch}
-          />
+            loadingFallback={<RouteSkeleton />}
+            onGoHome={handleGoHome}
+            resetKey={`${kept.channelId}:${epoch}`}
+            routePath={`/channel/${kept.channelId}`}
+            scope="channel"
+          >
+            <KeptChannelPage
+              channelId={kept.channelId}
+              epoch={epoch}
+              /*
+               * 换一段对话就是换一页（2026-10-22）：`ChannelPage` 自己也有「这段对话的」状态——历史对话弹窗开着没有、
+               * 计算机自动切标签上一个机器人是不是在干活。不按 channelId 分开的话，从左栏换机器人时那两样都跟着过去了
+               * （弹窗突然开在新机器人上）。聊天本身由下面 `ChannelBody` 的 `key={channel.id}` 换，这里只是把壳也换掉。
+               */
+              key={kept.channelId}
+              settings={kept.settings}
+              side={kept.side}
+              visible={visible}
+              watch={kept.watch}
+            />
+          </ScopedErrorBoundary>
         )}
         // 一段对话一段（LRU，§98.6）：同一段里只是 ?settings / ?watch 变了不算换一段。
         keyOf={chatKey}
         same={sameAddress}
       >
-        <Outlet />
+        <ScopedErrorBoundary
+          loadingFallback={<RouteSkeleton />}
+          onGoHome={handleGoHome}
+          resetKey={pathname}
+          routePath={pathname}
+          scope="route"
+        >
+          <Outlet />
+        </ScopedErrorBoundary>
       </KeepAliveStage>
     </>
   );

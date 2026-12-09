@@ -2,6 +2,7 @@ import { createFileRoute, redirect } from "@tanstack/react-router";
 import { MotionConfig } from "motion/react";
 import { AccountDialogsHost } from "../components/layout/account-dialogs";
 import { AuthedShell } from "../components/layout/authed-shell";
+import { StartupFailure } from "../components/startup-status";
 import { AfterIdle, lazyPart } from "../components/ui/lazy-part";
 import {
   isGoingToLogin,
@@ -27,6 +28,7 @@ const ProfileSetupGate = lazyPart(() =>
 );
 
 export const Route = createFileRoute("/_authed")({
+  errorComponent: StartupFailure,
   beforeLoad: async ({ context, location }) => {
     const user = await context.queryClient.ensureQueryData(
       currentUserQueryOptions(),
