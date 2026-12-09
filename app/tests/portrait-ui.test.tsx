@@ -24,7 +24,6 @@ import {
   waitFor,
 } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { resolveComposerPlaceholder } from "@/components/channels/composer/composer";
 import { PortalPromptArea } from "@/components/channels/composer/portal-prompt-area";
 import { TaskCenterProvider } from "@/components/task-center/task-center-provider";
 import { ThemeProvider } from "@/components/theme-provider";
@@ -43,6 +42,7 @@ type UiModules = {
 };
 
 let ui: UiModules;
+let resolveComposerPlaceholder: typeof import("@/components/channels/composer/composer").resolveComposerPlaceholder;
 let registeredHere = false;
 const activeClients: QueryClient[] = [];
 const realFetch = globalThis.fetch;
@@ -211,12 +211,15 @@ describe("portrait-mode UI & narrow pill composer", () => {
         headers: { "content-type": "application/json" },
       })) as unknown as typeof fetch;
 
-    const [glassShellMod, sectionRailMod, tooltipMod] = await Promise.all([
-      import("@/components/layout/glass-shell"),
-      import("@/components/layout/section-rail"),
-      import("@/components/ui/tooltip"),
-    ]);
+    const [composerMod, glassShellMod, sectionRailMod, tooltipMod] =
+      await Promise.all([
+        import("@/components/channels/composer/composer"),
+        import("@/components/layout/glass-shell"),
+        import("@/components/layout/section-rail"),
+        import("@/components/ui/tooltip"),
+      ]);
 
+    resolveComposerPlaceholder = composerMod.resolveComposerPlaceholder;
     ui = {
       GlassShell: glassShellMod.GlassShell,
       SectionRail: sectionRailMod.SectionRail,

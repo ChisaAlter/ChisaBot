@@ -18,7 +18,7 @@ import {
   resetDockPrefsCache,
   saveDockModePref,
 } from "../src/components/channels/composer/dock-prefs";
-import { measureViewportScrollbarGutters } from "../src/components/ui/message-scroller";
+import { measureViewportScrollbarGutters } from "../src/components/ui/scrollbar-gutters";
 
 describe("composer dock geometry bottom clearance", () => {
   test("exports 16px bottom clearance and 20px bottom scrim threshold", () => {

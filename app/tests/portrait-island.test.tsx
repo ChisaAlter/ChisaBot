@@ -19,23 +19,8 @@ import {
 } from "@tanstack/react-router";
 import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { GlassShell } from "@/components/layout/glass-shell";
-import {
-  GlassTopBar,
-  PORTRAIT_MORE_MENU_ID,
-  resetToggleTipKeyboardForTest,
-  type ShellScope,
-} from "@/components/layout/glass-topbar";
+import type { ShellScope } from "@/components/layout/glass-topbar";
 import { WindowControls } from "@/components/layout/window-controls";
-import {
-  computePortraitIslandCenter,
-  computePortraitMaxCompactWidth,
-  PORTRAIT_EXPANDED_MARGIN_PX,
-  PORTRAIT_EXPANDED_MAX_WIDTH,
-  PORTRAIT_ISLAND_MIN_GAP_PX,
-} from "@/components/layout/working-crew-strip";
-import { SidebarProvider, useOptionalSidebar } from "@/components/ui/sidebar";
-import { TooltipProvider } from "@/components/ui/tooltip";
 import { publishBotChat } from "@/lib/agents/bot-chat-context";
 import { agentKeys } from "@/lib/agents/queries";
 import type { ApprovalInboxData } from "@/lib/approvals";
@@ -45,6 +30,21 @@ import { workerKeys } from "@/lib/conversations/workers";
 import type { DesktopWindowBridge } from "@/lib/desktop-window";
 import { setPanelSheetOpen } from "@/lib/panels/rail-open";
 import { takeSidebarSearchFocus } from "@/lib/sidebar-search";
+
+// Loaded in beforeAll after GlobalRegistrator.register() so @base-ui/utils evaluates
+// useIsoLayoutEffect with a browser document present rather than caching noop.
+let GlassShell: typeof import("@/components/layout/glass-shell").GlassShell;
+let GlassTopBar: typeof import("@/components/layout/glass-topbar").GlassTopBar;
+let PORTRAIT_MORE_MENU_ID: typeof import("@/components/layout/glass-topbar").PORTRAIT_MORE_MENU_ID;
+let resetToggleTipKeyboardForTest: typeof import("@/components/layout/glass-topbar").resetToggleTipKeyboardForTest;
+let computePortraitIslandCenter: typeof import("@/components/layout/working-crew-strip").computePortraitIslandCenter;
+let computePortraitMaxCompactWidth: typeof import("@/components/layout/working-crew-strip").computePortraitMaxCompactWidth;
+let PORTRAIT_EXPANDED_MARGIN_PX: typeof import("@/components/layout/working-crew-strip").PORTRAIT_EXPANDED_MARGIN_PX;
+let PORTRAIT_EXPANDED_MAX_WIDTH: typeof import("@/components/layout/working-crew-strip").PORTRAIT_EXPANDED_MAX_WIDTH;
+let PORTRAIT_ISLAND_MIN_GAP_PX: typeof import("@/components/layout/working-crew-strip").PORTRAIT_ISLAND_MIN_GAP_PX;
+let SidebarProvider: typeof import("@/components/ui/sidebar").SidebarProvider;
+let useOptionalSidebar: typeof import("@/components/ui/sidebar").useOptionalSidebar;
+let TooltipProvider: typeof import("@/components/ui/tooltip").TooltipProvider;
 
 const EMPTY_APPROVALS: ApprovalInboxData = {
   enabled: true,
@@ -276,13 +276,44 @@ async function renderWithAppProviders(
 
 let activeQueryClients: QueryClient[] = [];
 let botChatCleanups: (() => void)[] = [];
+let registeredHere = false;
 
-beforeAll(() => {
-  GlobalRegistrator.register();
+beforeAll(async () => {
+  if (
+    typeof window === "undefined" ||
+    typeof globalThis.getComputedStyle !== "function"
+  ) {
+    GlobalRegistrator.register();
+    registeredHere = true;
+  }
+  const [glassShellMod, glassTopBarMod, crewStripMod, sidebarMod, tooltipMod] =
+    await Promise.all([
+      import("@/components/layout/glass-shell"),
+      import("@/components/layout/glass-topbar"),
+      import("@/components/layout/working-crew-strip"),
+      import("@/components/ui/sidebar"),
+      import("@/components/ui/tooltip"),
+    ]);
+  GlassShell = glassShellMod.GlassShell;
+  GlassTopBar = glassTopBarMod.GlassTopBar;
+  PORTRAIT_MORE_MENU_ID = glassTopBarMod.PORTRAIT_MORE_MENU_ID;
+  resetToggleTipKeyboardForTest = glassTopBarMod.resetToggleTipKeyboardForTest;
+  computePortraitIslandCenter = crewStripMod.computePortraitIslandCenter;
+  computePortraitMaxCompactWidth = crewStripMod.computePortraitMaxCompactWidth;
+  PORTRAIT_EXPANDED_MARGIN_PX = crewStripMod.PORTRAIT_EXPANDED_MARGIN_PX;
+  PORTRAIT_EXPANDED_MAX_WIDTH = crewStripMod.PORTRAIT_EXPANDED_MAX_WIDTH;
+  PORTRAIT_ISLAND_MIN_GAP_PX = crewStripMod.PORTRAIT_ISLAND_MIN_GAP_PX;
+  SidebarProvider = sidebarMod.SidebarProvider;
+  useOptionalSidebar = sidebarMod.useOptionalSidebar;
+  TooltipProvider = tooltipMod.TooltipProvider;
 });
 
-afterAll(() => {
-  GlobalRegistrator.unregister();
+afterAll(async () => {
+  await act(async () => {});
+  if (registeredHere) {
+    await GlobalRegistrator.unregister();
+    registeredHere = false;
+  }
 });
 
 beforeEach(() => {

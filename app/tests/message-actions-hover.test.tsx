@@ -125,7 +125,7 @@ afterEach(() => {
   }
 });
 
-afterAll(() => {
+afterAll(async () => {
   globalThis.fetch = realFetch;
   if (realClipboard !== undefined) {
     Object.defineProperty(navigator, "clipboard", {
@@ -133,8 +133,10 @@ afterAll(() => {
       value: realClipboard,
     });
   }
+  await act(async () => {});
   if (registeredHere) {
-    GlobalRegistrator.unregister();
+    await GlobalRegistrator.unregister();
+    registeredHere = false;
   }
 });
 
