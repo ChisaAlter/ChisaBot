@@ -116,36 +116,28 @@ function countTextChars(messages: readonly Message[]): number {
   return total;
 }
 
-/**
- * 裁剪 AG-UI 历史已闭合工作回合内的过程话并返回字符与 `estimateTokens` 缩减统计。
- */
-export function prunePriorTurnPreamblesWithStats(
+type ProjectedPriorTurnPreambles = {
+  messages: Message[];
+  changed: boolean;
+  strippedTextMessages: number;
+  omittedMessages: number;
+};
+
+function projectPriorTurnPreambles(
   messages: readonly Message[],
   options: PrunePriorTurnPreamblesOptions = {},
-): { messages: Message[]; stats: PreamblePruneStats } {
+): ProjectedPriorTurnPreambles {
   const protectCurrentTurn = options.protectCurrentTurn ?? true;
   const maxPreambleChars = options.maxPreambleChars ?? MAX_PREAMBLE_CHARS;
 
-  const unchanged = (): { messages: Message[]; stats: PreamblePruneStats } => {
-    const charsBefore = countTextChars(messages);
-    const estimatedTokensBefore = estimateTokens(messages);
+  if (messages.length === 0) {
     return {
       messages: [...messages],
-      stats: {
-        prunedMessages: 0,
-        strippedTextMessages: 0,
-        omittedMessages: 0,
-        charsBefore,
-        charsAfter: charsBefore,
-        removedChars: 0,
-        estimatedTokensBefore,
-        estimatedTokensAfter: estimatedTokensBefore,
-        savedTokens: 0,
-      },
+      changed: false,
+      strippedTextMessages: 0,
+      omittedMessages: 0,
     };
-  };
-
-  if (messages.length === 0) return unchanged();
+  }
 
   const userIndices: number[] = [];
   for (let i = 0; i < messages.length; i += 1) {
@@ -154,8 +146,22 @@ export function prunePriorTurnPreamblesWithStats(
     }
   }
 
-  if (userIndices.length === 0) return unchanged();
-  if (protectCurrentTurn && userIndices.length < 2) return unchanged();
+  if (userIndices.length === 0) {
+    return {
+      messages: [...messages],
+      changed: false,
+      strippedTextMessages: 0,
+      omittedMessages: 0,
+    };
+  }
+  if (protectCurrentTurn && userIndices.length < 2) {
+    return {
+      messages: [...messages],
+      changed: false,
+      strippedTextMessages: 0,
+      omittedMessages: 0,
+    };
+  }
 
   const turnCount = protectCurrentTurn
     ? userIndices.length - 1
@@ -246,7 +252,12 @@ export function prunePriorTurnPreamblesWithStats(
   }
 
   if (replacements.size === 0 && omissions.size === 0) {
-    return unchanged();
+    return {
+      messages: [...messages],
+      changed: false,
+      strippedTextMessages: 0,
+      omittedMessages: 0,
+    };
   }
 
   const output: Message[] = [];
@@ -256,17 +267,52 @@ export function prunePriorTurnPreamblesWithStats(
     if (candidate) output.push(candidate);
   }
 
-  const charsBefore = countTextChars(messages);
-  const charsAfter = countTextChars(output);
-  const estimatedTokensBefore = estimateTokens(messages);
-  const estimatedTokensAfter = estimateTokens(output);
-
   return {
     messages: output,
+    changed: true,
+    strippedTextMessages,
+    omittedMessages,
+  };
+}
+
+/**
+ * 裁剪 AG-UI 历史已闭合工作回合内的过程话并返回字符与 `estimateTokens` 缩减统计。
+ */
+export function prunePriorTurnPreamblesWithStats(
+  messages: readonly Message[],
+  options: PrunePriorTurnPreamblesOptions = {},
+): { messages: Message[]; stats: PreamblePruneStats } {
+  const projected = projectPriorTurnPreambles(messages, options);
+  const charsBefore = countTextChars(messages);
+  const estimatedTokensBefore = estimateTokens(messages);
+
+  if (!projected.changed) {
+    return {
+      messages: projected.messages,
+      stats: {
+        prunedMessages: 0,
+        strippedTextMessages: 0,
+        omittedMessages: 0,
+        charsBefore,
+        charsAfter: charsBefore,
+        removedChars: 0,
+        estimatedTokensBefore,
+        estimatedTokensAfter: estimatedTokensBefore,
+        savedTokens: 0,
+      },
+    };
+  }
+
+  const charsAfter = countTextChars(projected.messages);
+  const estimatedTokensAfter = estimateTokens(projected.messages);
+
+  return {
+    messages: projected.messages,
     stats: {
-      prunedMessages: strippedTextMessages + omittedMessages,
-      strippedTextMessages,
-      omittedMessages,
+      prunedMessages:
+        projected.strippedTextMessages + projected.omittedMessages,
+      strippedTextMessages: projected.strippedTextMessages,
+      omittedMessages: projected.omittedMessages,
       charsBefore,
       charsAfter,
       removedChars: Math.max(0, charsBefore - charsAfter),
@@ -284,5 +330,5 @@ export function prunePriorTurnPreambles(
   messages: readonly Message[],
   options?: PrunePriorTurnPreamblesOptions,
 ): Message[] {
-  return prunePriorTurnPreamblesWithStats(messages, options).messages;
+  return projectPriorTurnPreambles(messages, options).messages;
 }

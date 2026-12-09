@@ -269,12 +269,28 @@ export function estimateTokens(messages: readonly unknown[]): number {
   const visit = (value: unknown, depth: number) => {
     if (depth > 6 || value === null || value === undefined) return;
     if (typeof value === "string") {
-      for (const char of value) {
+      for (let i = 0; i < value.length; i += 1) {
+        const code = value.charCodeAt(i);
+        if (code < 0x3000) {
+          other += 1;
+          continue;
+        }
         if (
-          /[\u3000-\u9fff\uac00-\ud7af\uf900-\ufaff\uff00-\uffef]/u.test(char)
-        )
+          code <= 0x9fff ||
+          (code >= 0xac00 && code <= 0xd7af) ||
+          (code >= 0xf900 && code <= 0xfaff) ||
+          (code >= 0xff00 && code <= 0xffef)
+        ) {
           cjk += 1;
-        else other += 1;
+          continue;
+        }
+        if (code >= 0xd800 && code <= 0xdbff && i + 1 < value.length) {
+          const next = value.charCodeAt(i + 1);
+          if (next >= 0xdc00 && next <= 0xdfff) {
+            i += 1;
+          }
+        }
+        other += 1;
       }
       return;
     }
