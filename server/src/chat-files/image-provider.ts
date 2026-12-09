@@ -178,12 +178,7 @@ export async function probeImageModel(config: ImageProviderConfig, doFetch: type
     if (ids.length && !ids.includes(config.model)) return { ok: true, message: `接口可用，但模型列表里没有 ${config.model}，生成时可能失败。` };
     return { ok: true, message: "接口和密钥可用（只读了模型列表，没有生成图片）。" };
   } catch (error) {
-    if (error instanceof BlockedUrlError) {
-      return {
-        ok: false,
-        message: `接口地址不能用：${error.message}（个人设置只能填公网接口）。`,
-      };
-    }
+    if (error instanceof BlockedUrlError) throw error;
     if (error instanceof ImageProviderError) return { ok: false, message: error.message };
     return { ok: false, message: `连不上图片接口：${error instanceof Error ? short(error.message, 120) : "未知错误"}` };
   }

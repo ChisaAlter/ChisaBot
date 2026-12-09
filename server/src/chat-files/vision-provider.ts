@@ -118,12 +118,7 @@ export async function probeVisionModel(config: VisionConfig, doFetch: typeof fet
     });
     return { ok: true, message: `识图模型可用：问它一张红色小图的颜色，回答「${short(answer, 40)}」（${Date.now() - started} 毫秒）。` };
   } catch (error) {
-    if (error instanceof BlockedUrlError) {
-      return {
-        ok: false,
-        message: `接口地址不能用：${error.message}（个人设置只能填公网接口）。`,
-      };
-    }
+    if (error instanceof BlockedUrlError) throw error;
     if (error instanceof ImageProviderError) return { ok: false, message: error.message };
     return { ok: false, message: `连不上识图接口：${error instanceof Error ? short(error.message, 120) : "未知错误"}` };
   }

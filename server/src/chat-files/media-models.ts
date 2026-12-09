@@ -1128,12 +1128,7 @@ export function createMediaModels(
       if (error instanceof MediaModelsError)
         return c.json({ error: error.message }, 400);
       if (error instanceof BlockedUrlError)
-        return c.json(
-          {
-            error: `接口地址不能用：${error.message}（个人设置只能填公网接口）。`,
-          },
-          400,
-        );
+        return c.json({ error: `接口地址不能用：${error.message}` }, 400);
       if (error instanceof z.ZodError)
         return c.json({ error: error.issues[0]?.message ?? "参数不对。" }, 400);
       console.error(

@@ -116,11 +116,10 @@ describe("personal media model requests guardedFetchResponse enforcement", () =>
           apiKey: "dummy-test-key-12345678",
         }),
       });
-      expect(imgRes.status).toBe(200);
-      const imgBody = (await imgRes.json()) as { ok: boolean; message: string };
-      expect(imgBody.ok).toBe(false);
-      expect(imgBody.message).toContain("接口地址不能用");
-      expect(imgBody.message).not.toContain(CANARY);
+      expect(imgRes.status).toBe(400);
+      const imgBody = (await imgRes.json()) as { error: string };
+      expect(imgBody.error).toContain("接口地址不能用");
+      expect(imgBody.error).not.toContain(CANARY);
       expect(internal.hits()).toBe(0);
 
       const visRes = await app.request("/api/media-models/test/vision", {
@@ -133,11 +132,10 @@ describe("personal media model requests guardedFetchResponse enforcement", () =>
           apiKey: "dummy-test-key-12345678",
         }),
       });
-      expect(visRes.status).toBe(200);
-      const visBody = (await visRes.json()) as { ok: boolean; message: string };
-      expect(visBody.ok).toBe(false);
-      expect(visBody.message).toContain("接口地址不能用");
-      expect(visBody.message).not.toContain(CANARY);
+      expect(visRes.status).toBe(400);
+      const visBody = (await visRes.json()) as { error: string };
+      expect(visBody.error).toContain("接口地址不能用");
+      expect(visBody.error).not.toContain(CANARY);
       expect(internal.hits()).toBe(0);
     } finally {
       await internal.close();
@@ -176,22 +174,48 @@ describe("personal media model requests guardedFetchResponse enforcement", () =>
         apiKey: "dummy-image-key-12345678",
       });
 
-      const imgProbe = await chatFiles.media.probeImage(userId, false, {
-        scope: "personal",
-        provider: "openai",
-        baseUrl: `http://rebind.example.test:${internal.port}/v1`,
-        model: "gpt-image-1",
-      });
-      expect(imgProbe.ok).toBe(false);
-      expect(imgProbe.message).toContain("接口地址不能用");
+      await expect(
+        chatFiles.media.probeImage(userId, false, {
+          scope: "personal",
+          provider: "openai",
+          baseUrl: `http://rebind.example.test:${internal.port}/v1`,
+          model: "gpt-image-1",
+        }),
+      ).rejects.toBeInstanceOf(BlockedUrlError);
 
-      const visProbe = await chatFiles.media.probeVision(userId, false, {
-        scope: "personal",
-        baseUrl: `http://rebind.example.test:${internal.port}/v1`,
-        model: "vision-rebind",
+      await expect(
+        chatFiles.media.probeVision(userId, false, {
+          scope: "personal",
+          baseUrl: `http://rebind.example.test:${internal.port}/v1`,
+          model: "vision-rebind",
+        }),
+      ).rejects.toBeInstanceOf(BlockedUrlError);
+
+      const app = mountMediaRoutes(chatFiles.media, {
+        id: userId,
+        role: "user",
       });
-      expect(visProbe.ok).toBe(false);
-      expect(visProbe.message).toContain("接口地址不能用");
+      const imgRouteRes = await app.request("/api/media-models/test/image", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          scope: "personal",
+          provider: "openai",
+          baseUrl: `http://rebind.example.test:${internal.port}/v1`,
+          model: "gpt-image-1",
+        }),
+      });
+      expect(imgRouteRes.status).toBe(400);
+      const visRouteRes = await app.request("/api/media-models/test/vision", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          scope: "personal",
+          baseUrl: `http://rebind.example.test:${internal.port}/v1`,
+          model: "vision-rebind",
+        }),
+      });
+      expect(visRouteRes.status).toBe(400);
 
       const vision = await chatFiles.media.visionFor(userId, "bot-1");
       expect(vision.kind).toBe("model");
