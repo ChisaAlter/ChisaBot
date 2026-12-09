@@ -1,7 +1,7 @@
 #!/bin/sh
 # Deny-by-default trust-boundary check (v0.1.33+; nginx sync in v0.1.34).
 # Run from repo root or any cwd; validates compose binds, nginx Local-Caller clear,
-# friend TRUSTED_ORIGINS, sync-nginx round-trip. Exit 0 = green. Used by CI red-line (via bun test) and hosts.
+# friend TRUSTED_ORIGINS, sync-nginx round-trip. Exit 0 = green. Used by CI red-line and hosts.
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
 cd "$ROOT"
@@ -56,21 +56,12 @@ case "$origins" in
   *) fail "friend.env.example TRUSTED_ORIGINS unexpected: $origins" ;;
 esac
 
-# 4) bun red-line (when bun available)
-if command -v bun >/dev/null 2>&1; then
-  bun test shared/trust-boundary.test.ts server/tests/trust-boundary-redline.test.ts
-  ok "bun trust-boundary red-line"
-else
-  ok "bun not installed — skipped unit red-line"
-fi
-
-# 5) nginx template render round-trip (v0.1.34 — durable sync, apply-or-fail on host)
+# 4) nginx template render round-trip (v0.1.34 — durable sync, apply-or-fail on host)
 test -f scripts/ops/sync-nginx.sh || fail "missing scripts/ops/sync-nginx.sh"
 sh scripts/ops/sync-nginx.sh --check-repo
 ok "sync-nginx --check-repo"
 
-
-# 6) sidecar isolate script present (PRD-P0-02 / v0.1.39)
+# 5) sidecar isolate script present (PRD-P0-02 / v0.1.39)
 ISO=scripts/ops/isolate-sidecar-app.sh
 test -f "$ISO" || fail "missing $ISO"
 grep -q 'chisabot-sidecar-iso' "$ISO" || fail "$ISO missing comment marker"
