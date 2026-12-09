@@ -1,6 +1,13 @@
 import { Button as ButtonPrimitive } from "@base-ui/react/button";
 import { cva, type VariantProps } from "class-variance-authority";
-import { Children, isValidElement, memo, type ReactNode } from "react";
+import {
+  Children,
+  isValidElement,
+  memo,
+  type ReactNode,
+  useEffect,
+  useRef,
+} from "react";
 
 import {
   type AsyncState,
@@ -10,6 +17,7 @@ import {
   resolveFeedback,
   useMutationFeedback,
 } from "@/components/ui/async-action";
+import { announceStatus } from "@/components/ui/live-announcer";
 import { cn } from "@/lib/utils";
 
 const buttonVariants = cva(
@@ -202,6 +210,19 @@ function AsyncContentImpl({
   iconOnly?: boolean;
   children?: ReactNode;
 }) {
+  const prevStateRef = useRef<AsyncState>(state);
+
+  useEffect(() => {
+    const prev = prevStateRef.current;
+    prevStateRef.current = state;
+    if (prev === state) return;
+    if (state !== "success" && state !== "error") return;
+    const message = labels?.[state];
+    if (message) {
+      announceStatus(message, { politeness: "polite", force: true });
+    }
+  }, [labels, state]);
+
   if (!stacked) {
     return (
       <>

@@ -1,5 +1,5 @@
 import { useRef, useSyncExternalStore } from "react";
-import { useExternalConnection, useWindowEvent } from "@/hooks";
+import { useExternalConnection, useInertRoot, useWindowEvent } from "@/hooks";
 import { createPortal } from "react-dom";
 
 import { MIN_PENDING_MS } from "@/components/ui/async-action";
@@ -139,12 +139,10 @@ export function PageLoaderHost() {
 
   // Focus lands in the card while it is up, on 重试 once there is something to press, and the
   // page behind is inert so Tab cannot wander under the overlay.
+  useInertRoot(open);
   useExternalConnection(open, () => {
-    const root = document.getElementById("root") ?? document.body.firstElementChild;
     const previous = document.activeElement as HTMLElement | null;
-    root?.setAttribute("inert", "");
     return () => {
-      root?.removeAttribute("inert");
       previous?.focus?.();
     };
   });

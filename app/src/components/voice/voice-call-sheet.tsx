@@ -150,8 +150,14 @@ export function VoiceCallSheet({
             </DialogTitle>
           </div>
           <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-            <span className="inline-flex items-center gap-1 rounded-full bg-muted/70 px-2 py-0.5 font-medium text-foreground/80">
+            <span
+              aria-atomic="true"
+              aria-live="polite"
+              className="inline-flex items-center gap-1 rounded-full bg-muted/70 px-2 py-0.5 font-medium text-foreground/80"
+              role="status"
+            >
               <span
+                aria-hidden="true"
                 className={cn(
                   "size-1.5 rounded-full transition-colors duration-200",
                   call.state === "listening" && "bg-emerald-500",
@@ -279,7 +285,8 @@ export function VoiceCallSheet({
         {/* 底部控制栏 */}
         <div className="flex items-center justify-center gap-3 pt-1">
           <Button
-            aria-label={call.muted ? "取消静音" : "静音麦克风"}
+            aria-label={call.muted ? "已静音，点击取消静音" : "静音麦克风"}
+            aria-pressed={call.muted}
             disabled={!isLive}
             onClick={call.toggleMute}
             size="sm"
@@ -287,9 +294,12 @@ export function VoiceCallSheet({
             variant={call.muted ? "secondary" : "outline"}
           >
             {call.muted ? (
-              <IconMicrophoneOff className="size-4 text-destructive" />
+              <IconMicrophoneOff
+                aria-hidden="true"
+                className="size-4 text-destructive"
+              />
             ) : (
-              <IconMicrophone className="size-4" />
+              <IconMicrophone aria-hidden="true" className="size-4" />
             )}
             <span>{call.muted ? "已静音" : "静音"}</span>
           </Button>

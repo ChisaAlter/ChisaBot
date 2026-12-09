@@ -10,6 +10,7 @@ import { DesktopStrip } from "@/components/layout/desktop-strip";
 import { ThemeProvider } from "@/components/theme-provider";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AfterIdle, lazyPart } from "@/components/ui/lazy-part";
+import { LiveAnnouncer } from "@/components/ui/live-announcer";
 import { PageLoaderHost } from "@/components/ui/page-loader";
 import { Toaster } from "@/components/ui/toast";
 import type { RouterContext } from "../router-context";
@@ -142,6 +143,7 @@ function RootComponent() {
         <TooltipProvider>
           {/* Standalone pages and 404s need the same foreground layer as the app shell. */}
           <div className="relative z-10"><Outlet /></div>
+          <LiveAnnouncer />
           <PageLoaderHost />
           <Toaster />
           <AfterIdle>

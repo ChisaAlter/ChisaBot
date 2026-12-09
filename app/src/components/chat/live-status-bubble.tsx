@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { describeWorkerStep } from "../../../../shared/work-step";
 import { cn } from "../../lib/utils";
 import { Bubble, BubbleContent } from "../ui/bubble";
+import { LiveRegion } from "../ui/live-announcer";
 
 export const LIVE_STATUS_MIN_DWELL_MS = 800;
 export const DEFAULT_LIVE_STATUS_LABEL = "正在看你的问题";
@@ -154,47 +155,65 @@ export function LiveStatusBubble({
     wasVisibleRef.current = visible;
   }, [onExited, visible]);
 
-  if (!visible) return null;
-
   const displayLabel = active ? resolvedLabel : lastTextRef.current.label;
   const displayStepCount = active ? stepCount : lastTextRef.current.stepCount;
+  const hasStepCount =
+    typeof displayStepCount === "number" && displayStepCount > 0;
+  const announcement = visible
+    ? hasStepCount
+      ? `${displayLabel}，第 ${displayStepCount} 步`
+      : displayLabel
+    : "";
   const isEmbedded = surfaceMode === "embedded";
 
   return (
-    <Bubble
-      align="start"
-      bubbleTier={isEmbedded ? "embedded" : "short"}
-      className={cn("chat-live-status", className)}
-      data-live-status={active ? "active" : "dwelling"}
-      data-testid={testId}
-      surface={isEmbedded ? "bare" : "bubble"}
-      variant={isEmbedded ? "ghost" : "assistant"}
-    >
-      <BubbleContent
-        bubbleTier={isEmbedded ? "embedded" : "short"}
-        className="live-status-content"
-        surface={isEmbedded ? "bare" : "bubble"}
-      >
-        <div className="live-status-row">
-          <span className="live-status-label" data-slot="live-status-label">
-            {displayLabel}
-          </span>
-          <span
-            aria-hidden="true"
-            className="live-status-dots"
-            data-slot="live-status-dots"
+    <>
+      <LiveRegion atomic politeness="polite">
+        {announcement}
+      </LiveRegion>
+      {visible ? (
+        <Bubble
+          align="start"
+          bubbleTier={isEmbedded ? "embedded" : "short"}
+          className={cn("chat-live-status", className)}
+          data-live-status={active ? "active" : "dwelling"}
+          data-testid={testId}
+          surface={isEmbedded ? "bare" : "bubble"}
+          variant={isEmbedded ? "ghost" : "assistant"}
+        >
+          <BubbleContent
+            bubbleTier={isEmbedded ? "embedded" : "short"}
+            className="live-status-content"
+            surface={isEmbedded ? "bare" : "bubble"}
           >
-            <span className="live-status-dot" />
-            <span className="live-status-dot" />
-            <span className="live-status-dot" />
-          </span>
-          {typeof displayStepCount === "number" && displayStepCount > 0 ? (
-            <span className="live-status-step" data-slot="live-status-step">
-              {`第 ${displayStepCount} 步`}
-            </span>
-          ) : null}
-        </div>
-      </BubbleContent>
-    </Bubble>
+            <div className="live-status-row">
+              <span
+                className="live-status-label"
+                data-slot="live-status-label"
+              >
+                {displayLabel}
+              </span>
+              <span
+                aria-hidden="true"
+                className="live-status-dots"
+                data-slot="live-status-dots"
+              >
+                <span className="live-status-dot" />
+                <span className="live-status-dot" />
+                <span className="live-status-dot" />
+              </span>
+              {hasStepCount ? (
+                <span
+                  className="live-status-step"
+                  data-slot="live-status-step"
+                >
+                  {`第 ${displayStepCount} 步`}
+                </span>
+              ) : null}
+            </div>
+          </BubbleContent>
+        </Bubble>
+      ) : null}
+    </>
   );
 }

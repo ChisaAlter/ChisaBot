@@ -24,6 +24,7 @@ import {
   memo,
   type ReactNode,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useReducer,
@@ -49,6 +50,7 @@ import {
 import { lazyDialog } from "@/components/ui/lazy-dialog";
 import { lazyPart } from "@/components/ui/lazy-part";
 import { ContentEnter } from "@/components/ui/motion-primitives";
+import { useSegmentedKeys } from "@/components/ui/segmented";
 import { useExternalConnection } from "@/hooks";
 import {
   foldLongMessage,
@@ -1653,8 +1655,10 @@ export function DocCard({
   // 文字清空（极少）时 RO 可能不回调（高度本来就 0），这里兜底收起状态。
   if (!hasText && tall) setTall(false);
   const heading = title || "文档";
+  const moreLabel = tall ? "展开全文" : "阅读全文";
   return (
     <>
+      {/* biome-ignore lint/a11y/useKeyWithClickEvents: 卡片外层点击仅为指针快捷入口，键盘用户通过内部 .chat-doc-more 按钮打开全文 */}
       <section
         aria-label={title ? `文档：${title}` : "文档"}
         className="chat-doc-card"
@@ -1669,15 +1673,6 @@ export function DocCard({
             return;
           setOpen(true);
         }}
-        onKeyDown={(event) => {
-          if (event.key !== "Enter" && event.key !== " ") return;
-          if ((event.target as HTMLElement | null)?.closest("a, button"))
-            return;
-          event.preventDefault();
-          setOpen(true);
-        }}
-        // biome-ignore lint/a11y/noNoninteractiveTabindex: 文档卡整体支持键盘聚焦后回车/空格打开阅读弹窗
-        tabIndex={0}
       >
         <header className="chat-doc-head">
           <div className="chat-doc-head-main">
@@ -1727,6 +1722,7 @@ export function DocCard({
           </div>
           <button
             aria-expanded={open}
+            aria-label={`${moreLabel}：${heading}`}
             className="chat-doc-more"
             data-testid="chat-doc-more"
             onClick={(e) => {
@@ -1735,7 +1731,7 @@ export function DocCard({
             }}
             type="button"
           >
-            <span>{tall ? "展开全文" : "阅读全文"}</span>
+            <span>{moreLabel}</span>
             {tall ? DOC_MORE_TALL_ICON : DOC_MORE_ICON}
           </button>
         </div>
@@ -2174,12 +2170,14 @@ export function ArtifactCard({
       return (
         <LazyDiagramZoom naturalWidth={svgNaturalWidth(renderedSvg)}>
           <div
+            aria-label={artifact.title ? `${artifact.title} 图表` : "Mermaid 图表"}
             className="chat-artifact-svg chat-artifact-svg-modal"
             // biome-ignore lint/security/noDangerouslySetInnerHtml: 同下——sanitizedMermaidSvg 过 DOMPurify 的输出，正则是删字不是注入
             dangerouslySetInnerHTML={{
               __html: renderedSvg.replace(/max-width:\s*[\d.]+px;?\s*/, ""),
             }}
             data-testid="artifact-svg-preview"
+            role="img"
           />
         </LazyDiagramZoom>
       );
@@ -2187,6 +2185,7 @@ export function ArtifactCard({
     if (renderedSvg) {
       return (
         <div
+          aria-label={artifact.title ? `${artifact.title} 图表` : "Mermaid 图表"}
           className={
             inModal
               ? "chat-artifact-svg chat-artifact-svg-modal"
@@ -2195,6 +2194,7 @@ export function ArtifactCard({
           // biome-ignore lint/security/noDangerouslySetInnerHtml: Mermaid 矢量预览：本地渲染器输出且已过 DOMPurify（sanitizedMermaidSvg）；用户 SVG 走上面的 <img>
           dangerouslySetInnerHTML={{ __html: renderedSvg }}
           data-testid="artifact-svg-preview"
+          role="img"
         />
       );
     }
@@ -2206,6 +2206,16 @@ export function ArtifactCard({
       </div>
     );
   };
+
+  const tabIdPrefix = useId();
+  const previewTabId = `${tabIdPrefix}-tab-preview`;
+  const codeTabId = `${tabIdPrefix}-tab-code`;
+  const panelId = `${tabIdPrefix}-panel`;
+  const tabKeys = useSegmentedKeys<"preview" | "code">({
+    value: tab,
+    values: ["preview", "code"],
+    onChange: setTab,
+  });
 
   return (
     <>
@@ -2224,26 +2234,38 @@ export function ArtifactCard({
             <span className="chat-doc-title">{artifact.title}</span>
           </div>
           <div className="chat-doc-head-actions">
-            <div className="chat-artifact-tabs" role="tablist">
+            <div
+              aria-label={`${artifact.title} 视图切换`}
+              className="chat-artifact-tabs"
+              ref={tabKeys.groupRef}
+              role="tablist"
+              {...tabKeys.groupProps}
+            >
               <button
+                aria-controls={panelId}
                 aria-selected={tab === "preview"}
                 className="chat-artifact-tab"
                 data-active={tab === "preview" || undefined}
                 data-testid="artifact-tab-preview"
+                id={previewTabId}
                 onClick={() => setTab("preview")}
                 role="tab"
+                tabIndex={tabKeys.itemTabIndex("preview")}
                 type="button"
               >
                 <IconEye aria-hidden="true" className="size-3.5" />
                 <span>{"预览"}</span>
               </button>
               <button
+                aria-controls={panelId}
                 aria-selected={tab === "code"}
                 className="chat-artifact-tab"
                 data-active={tab === "code" || undefined}
                 data-testid="artifact-tab-code"
+                id={codeTabId}
                 onClick={() => setTab("code")}
                 role="tab"
+                tabIndex={tabKeys.itemTabIndex("code")}
                 type="button"
               >
                 <IconCode aria-hidden="true" className="size-3.5" />
@@ -2276,8 +2298,11 @@ export function ArtifactCard({
           </div>
         </header>
         <div
+          aria-labelledby={tab === "preview" ? previewTabId : codeTabId}
           className="chat-doc-inset chat-artifact-inset"
           data-surface="inset"
+          id={panelId}
+          role="tabpanel"
         >
           <ContentEnter key={tab}>
             {tab === "preview" ? (
