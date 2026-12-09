@@ -407,6 +407,158 @@ describe("readCachedThreadMessages unit behaviors", () => {
     expect(loadCalls).toBe(1);
     expect(annotateCalls).toBe(2);
   });
+
+  test("slow concurrent read with older digest does not overwrite newer hot cache entry", async () => {
+    const cache = createThreadMessagesCache();
+    const olderMsgs = makeMessages(4, "old");
+    const newerMsgs = makeMessages(5, "new");
+
+    let releaseSlowLoad!: () => void;
+    const slowLoadGate = new Promise<void>((resolve) => {
+      releaseSlowLoad = resolve;
+    });
+
+    const params = {
+      threadId: "t-race",
+      hasSince: true,
+      hasCursor: false,
+      hasTail: false,
+      hasBefore: false,
+      hasFrom: false,
+      since: "",
+      cursor: null,
+      tail: null,
+      before: null,
+      from: null,
+      limit: DEFAULT_HISTORY_PAGE_MESSAGES,
+    };
+
+    // Request A reads D1:4 and pauses during loadMessages
+    const slowReq = readCachedThreadMessages({
+      cache,
+      params,
+      loadDigest: async () => ({ digest: "d-old", count: olderMsgs.length }),
+      loadMessages: async () => {
+        await slowLoadGate;
+        return olderMsgs;
+      },
+      annotate: async (list) => ({ messages: [...list], complete: true }),
+    });
+
+    // Request B reads D2:5 and completes immediately, warming the cache
+    const fastRes = await readCachedThreadMessages({
+      cache,
+      params,
+      loadDigest: async () => ({ digest: "d-new", count: newerMsgs.length }),
+      loadMessages: async () => newerMsgs,
+      annotate: async (list) => ({ messages: [...list], complete: true }),
+    });
+    if (fastRes.kind !== "delta") throw new Error("Expected delta result");
+    expect(cache.get("t-race")?.digest).toBe("d-new:5");
+
+    // Release slow Request A; its saveCache must not clobber d-new:5
+    releaseSlowLoad();
+    const slowRes = await slowReq;
+    expect(slowRes.kind).toBe("delta");
+    expect(cache.get("t-race")?.digest).toBe("d-new:5");
+
+    // Subsequent poll on d-new:5 short-circuits with 0 loadMessages and 0 annotate
+    let pollLoadCalls = 0;
+    let pollAnnotateCalls = 0;
+    const pollRes = await readCachedThreadMessages({
+      cache,
+      params: {
+        ...params,
+        hasCursor: true,
+        since: fastRes.body.version as string,
+        cursor: fastRes.body.cursor as string,
+      },
+      loadDigest: async () => ({ digest: "d-new", count: newerMsgs.length }),
+      loadMessages: async () => {
+        pollLoadCalls += 1;
+        return newerMsgs;
+      },
+      annotate: async (list) => {
+        pollAnnotateCalls += 1;
+        return { messages: [...list], complete: true };
+      },
+    });
+    expect(pollRes).toEqual({
+      kind: "delta",
+      body: {
+        unchanged: true,
+        version: fastRes.body.version,
+        cursor: fastRes.body.cursor,
+      },
+    });
+    expect(pollLoadCalls).toBe(0);
+    expect(pollAnnotateCalls).toBe(0);
+  });
+
+  test("same-digest concurrent tail read does not clear annotatedComplete written by concurrent delta read", async () => {
+    const cache = createThreadMessagesCache();
+    const msgs = makeMessages(12, "same");
+
+    let releaseTailLoad!: () => void;
+    const tailGate = new Promise<void>((resolve) => {
+      releaseTailLoad = resolve;
+    });
+
+    const tailReq = readCachedThreadMessages({
+      cache,
+      params: {
+        threadId: "t-same-race",
+        hasSince: false,
+        hasCursor: false,
+        hasTail: true,
+        hasBefore: false,
+        hasFrom: false,
+        since: null,
+        cursor: null,
+        tail: 5,
+        before: null,
+        from: null,
+        limit: DEFAULT_HISTORY_PAGE_MESSAGES,
+      },
+      loadDigest: async () => ({ digest: "d-same", count: msgs.length }),
+      loadMessages: async () => {
+        await tailGate;
+        return msgs;
+      },
+      annotate: async (list) => ({ messages: [...list], complete: true }),
+    });
+
+    const deltaRes = await readCachedThreadMessages({
+      cache,
+      params: {
+        threadId: "t-same-race",
+        hasSince: true,
+        hasCursor: false,
+        hasTail: false,
+        hasBefore: false,
+        hasFrom: false,
+        since: "",
+        cursor: null,
+        tail: null,
+        before: null,
+        from: null,
+        limit: DEFAULT_HISTORY_PAGE_MESSAGES,
+      },
+      loadDigest: async () => ({ digest: "d-same", count: msgs.length }),
+      loadMessages: async () => msgs,
+      annotate: async (list) => ({ messages: [...list], complete: true }),
+    });
+    expect(deltaRes.kind).toBe("delta");
+    expect(cache.get("t-same-race")?.annotatedComplete).toBe(true);
+
+    releaseTailLoad();
+    const tailRes = await tailReq;
+    expect(tailRes.kind).toBe("delta");
+    const entry = cache.get("t-same-race");
+    expect(entry?.annotatedComplete).toBe(true);
+    expect(entry?.annotatedMessages).not.toBeNull();
+    expect(entry?.rawPrefix).not.toBeNull();
+  });
 });
 
 describe("image-dims and message-timestamps completeness status", () => {

@@ -781,31 +781,68 @@ export async function readCachedThreadMessages(options: {
     prefix: readonly string[];
     complete: boolean;
   }) => {
+    const latest = cache.get(params.threadId);
+    if (
+      latest !== undefined &&
+      latest.digest !== contentKey &&
+      latest.digest !== cached?.digest
+    ) {
+      // 并发慢读防覆盖：进入读取后已有其他请求写入不同摘要的新缓存，不回写较旧摘要。
+      return;
+    }
+    const sameDigestLatest =
+      latest !== undefined && latest.digest === contentKey ? latest : undefined;
     if (annotated) {
       const effectiveRawPrefix =
         rawPrefix ??
+        sameDigestLatest?.rawPrefix ??
         (sameMessageReferences(rawMessages, annotated.messages)
           ? annotated.prefix
           : null);
+      const keepSameLatestAnnotated =
+        !annotated.complete &&
+        Boolean(
+          sameDigestLatest?.annotatedComplete &&
+            sameDigestLatest.annotatedMessages !== null &&
+            sameDigestLatest.annotatedPrefix !== null,
+        );
       cache.set(params.threadId, {
         digest: contentKey,
         rawMessages,
         rawMessageBytes,
         rawPrefix: effectiveRawPrefix,
-        annotatedMessages: annotated.complete ? annotated.messages : null,
-        annotatedPrefix: annotated.complete ? annotated.prefix : null,
-        annotatedComplete: annotated.complete,
+        annotatedMessages: annotated.complete
+          ? annotated.messages
+          : keepSameLatestAnnotated
+            ? (sameDigestLatest?.annotatedMessages ?? null)
+            : null,
+        annotatedPrefix: annotated.complete
+          ? annotated.prefix
+          : keepSameLatestAnnotated
+            ? (sameDigestLatest?.annotatedPrefix ?? null)
+            : null,
+        annotatedComplete: annotated.complete || keepSameLatestAnnotated,
       });
       return;
     }
-    const keepAnnotated = digestMatches && cached.annotatedComplete;
+    const baseAnnotatedSource =
+      sameDigestLatest ?? (digestMatches ? cached : undefined);
+    const keepAnnotated = Boolean(
+      baseAnnotatedSource?.annotatedComplete &&
+        baseAnnotatedSource.annotatedMessages !== null &&
+        baseAnnotatedSource.annotatedPrefix !== null,
+    );
     cache.set(params.threadId, {
       digest: contentKey,
       rawMessages,
       rawMessageBytes,
-      rawPrefix,
-      annotatedMessages: keepAnnotated ? cached.annotatedMessages : null,
-      annotatedPrefix: keepAnnotated ? cached.annotatedPrefix : null,
+      rawPrefix: rawPrefix ?? sameDigestLatest?.rawPrefix ?? null,
+      annotatedMessages: keepAnnotated
+        ? (baseAnnotatedSource?.annotatedMessages ?? null)
+        : null,
+      annotatedPrefix: keepAnnotated
+        ? (baseAnnotatedSource?.annotatedPrefix ?? null)
+        : null,
       annotatedComplete: keepAnnotated,
     });
   };
