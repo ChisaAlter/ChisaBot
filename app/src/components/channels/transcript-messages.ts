@@ -42,6 +42,11 @@ export function stashFirstMessage(channelId: string, text: string): void {
   firstMessages.set(channelId, text);
 }
 
+/** Non-destructive check used by route prefetching so seed channels skip history prefetch. */
+export function hasFirstMessage(channelId: string): boolean {
+  return firstMessages.has(channelId);
+}
+
 /** Read the pending first message and forget it. Null for a channel opened any other way. */
 export function takeFirstMessage(channelId: string): string | null {
   const text = firstMessages.get(channelId) ?? null;

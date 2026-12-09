@@ -143,6 +143,7 @@ import {
   withStoredTail,
 } from "@/lib/conversations/thread-activity";
 import {
+  consumePrefetchedInboxState,
   type InboxTriagePayload,
   inboxLive,
   inboxState,
@@ -159,8 +160,10 @@ import {
   withdrawMessageDetailed,
 } from "@/lib/conversations/thread-inbox";
 import {
+  consumePrefetchedThreadMessages,
   HISTORY_PAGE_MESSAGES,
   HISTORY_RETRY_DELAYS_MS,
+  INITIAL_TAIL_MESSAGES,
   readEarlierThreadMessages,
   readThreadMessages,
   type StoredThread,
@@ -222,9 +225,6 @@ const VoiceCallSheet = lazyDialog(() =>
  * next message sent.
  */
 const JOIN_DEADLINE_MS = 1500;
-
-/** Cold-start tail slice size so huge conversations render latest turns immediately. */
-const INITIAL_TAIL_MESSAGES = 120;
 
 /**
  * Backstop for a message typed before the runtime agent exists; it must not be discarded.
@@ -593,9 +593,12 @@ export function ChannelChat({
   if (earlyRead.current === undefined) {
     earlyRead.current =
       seed === null && !freshDraft
-        ? readThreadMessages(channel.threadId, runtimeAgentId, {
+        ? (consumePrefetchedThreadMessages(channel.threadId, runtimeAgentId, {
             tail: INITIAL_TAIL_MESSAGES,
-          })
+          }) ??
+          readThreadMessages(channel.threadId, runtimeAgentId, {
+            tail: INITIAL_TAIL_MESSAGES,
+          }))
         : null;
   }
   const earlyInbox = useRef<
@@ -604,7 +607,10 @@ export function ChannelChat({
   if (earlyInbox.current === undefined) {
     earlyInbox.current =
       seed === null && !freshDraft
-        ? inboxState(channel.threadId).catch(() => null)
+        ? (
+            consumePrefetchedInboxState(channel.threadId) ??
+            inboxState(channel.threadId)
+          ).catch(() => null)
         : null;
   }
   /** 打开时那次读存储读到了：接入之后不用为「最后一句是机器人说的」再读一遍。 */
@@ -632,13 +638,15 @@ export function ChannelChat({
   useExternalConnection(channel.threadId || "__thread__", (_key, signal) => {
     const epoch = ++threadLiveEpochRef.current;
     setThreadLive(false);
+    const pending = earlyInbox.current;
     const apply = (state: { running: boolean; paused?: boolean } | null) => {
       if (!signal.aborted && epoch === threadLiveEpochRef.current) {
+        if (pending && earlyInbox.current === pending) {
+          earlyInbox.current = null;
+        }
         setThreadLive(inboxLive(state));
       }
     };
-    const pending = earlyInbox.current;
-    earlyInbox.current = null;
     if (pending) void pending.then(apply);
     else
       void inboxState(channel.threadId)
@@ -841,13 +849,15 @@ export function ChannelChat({
         }
 
         try {
-          // 打开时已经开始读了（和接入同时）；只用一次，之后重跑这段（agent 换了）照旧重新读。
+          // 打开时已经开始读了（和接入同时）；只用一次，待当前生效挂载真正读取完毕后再清空，兼容 StrictMode 双挂载不丢预取。
           const pendingRead = earlyRead.current;
-          earlyRead.current = null;
           const stored = await (pendingRead ??
             readThreadMessages(channel.threadId, runtimeAgentId, {
               tail: INITIAL_TAIL_MESSAGES,
             }));
+          if (pendingRead && current && earlyRead.current === pendingRead) {
+            earlyRead.current = null;
+          }
           const isCurrent = current && version === historyReadVersion.current;
           if (isCurrent) mountReadOk.current = stored.availability === "ready";
           if (isCurrent) {
