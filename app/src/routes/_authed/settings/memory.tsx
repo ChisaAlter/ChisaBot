@@ -123,7 +123,7 @@ function MemoryPage() {
    * 菜单打开时才查一次「最近一次还能撤销的整理」（机器人在聊天里整理的也能在这里撤销）。
    */
   const [moreOpen, setMoreOpen] = useState(false);
-  const lastTidy = useQuery(memoryTidyLastQueryOptions());
+  const lastTidy = useQuery(memoryTidyLastQueryOptions({ enabled: moreOpen }));
   // 从聊天里的撤销链接进来：先问一句再撤销，然后把 ?undoTidy 去掉（刷新页面不会再问）。
   const { undoTidy: undoLink } = useSearch({ strict: false }) as {
     undoTidy?: string;

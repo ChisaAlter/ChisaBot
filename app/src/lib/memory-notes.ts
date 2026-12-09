@@ -119,11 +119,26 @@ export async function previewMemoryTidy(): Promise<{
   };
 }
 
-export function memoryTidyLastQueryOptions() {
+/** 查询最近一次还能撤销的整理（仅读 LIMIT 1 备份记录，不计算整库预览）。 */
+export async function fetchMemoryTidyLast(
+  signal?: AbortSignal,
+): Promise<MemoryTidyLast | null> {
+  const response = await client("/api/memory-notes/dream/last", {
+    fallback: "无法加载整理记录",
+    signal,
+  });
+  const body = (await response.json().catch(() => null)) as {
+    last?: MemoryTidyLast | null;
+  } | null;
+  return body?.last ?? null;
+}
+
+export function memoryTidyLastQueryOptions(options?: { enabled?: boolean }) {
   return queryOptions({
     queryKey: memoryNoteKeys.tidyLast,
-    queryFn: async () => (await previewMemoryTidy()).last,
+    queryFn: ({ signal }) => fetchMemoryTidyLast(signal),
     staleTime: 0,
+    enabled: options?.enabled ?? true,
   });
 }
 
