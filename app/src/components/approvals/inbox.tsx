@@ -10,7 +10,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { useMemo, useRef } from "react";
+import { useMemo, useRef, useState } from "react";
 import { ConfirmRow } from "@/components/approvals/confirm-row";
 import { ConfirmationPages } from "@/components/approvals/confirmation-pages";
 import {
@@ -30,23 +30,56 @@ import {
 } from "@/components/layout/page-shell";
 import { useAsyncAction } from "@/components/ui/async-action";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { confirmDialog } from "@/components/ui/confirm";
 import { Separator } from "@/components/ui/separator";
 import { EmptyState, ErrorCard } from "@/components/ui/skyglass";
+import { toast } from "@/components/ui/toast";
 import { agentListQueryOptions } from "@/lib/agents/queries";
 import {
   type ApprovalDecision,
   type ApprovalInboxData,
   answerPersonQuestion,
   approvalInboxOptions,
+  bulkDecideApprovals,
   decideApproval,
   dismissPersonQuestion,
 } from "@/lib/approvals";
 import { botLifecycleKeys } from "@/lib/bot-lifecycle/queries";
-import { confirmKeys, useConfirmationPage } from "@/lib/confirmations";
+import {
+  bulkDecideConfirmations,
+  confirmKeys,
+  useConfirmationPage,
+} from "@/lib/confirmations";
 import { botFactoryApprovalSpec } from "@/lib/conversations/bot-factory-tool";
 import { agoText } from "@/lib/im";
 import { decisionListOptions, taskCenterKeys } from "@/lib/task-center-api";
+import { CONFIRM_CATEGORY_INFO } from "../../../../shared/confirmations";
+
+function isApprovalPaymentLike(request: ApprovalInboxData["requests"][number]) {
+  return /pay|checkout|purchase|付款|支付|下单/i.test(
+    `${request.action.policy?.reason ?? ""} ${request.action.scope}`,
+  );
+}
+
+function isApprovalBatchEligible(
+  request: ApprovalInboxData["requests"][number],
+) {
+  return (
+    request.action.policy?.behaviour !== "hand_off" &&
+    !isApprovalPaymentLike(request)
+  );
+}
+
+function canApprovalAllowSession(
+  request: ApprovalInboxData["requests"][number],
+) {
+  return (
+    isApprovalBatchEligible(request) &&
+    request.action.policy?.source !== "team_rule" &&
+    Boolean(request.action.threadId?.trim())
+  );
+}
 
 /**
  * 「待处理」（`/approvals`）：
@@ -79,6 +112,169 @@ export function PendingInbox() {
     (request) => request.status === "pending",
   );
   const questions = upstream.data?.questions ?? [];
+  const eligibleConfirmIds = useMemo(
+    () =>
+      confirms
+        .filter(
+          (request) =>
+            request.status === "pending" &&
+            !CONFIRM_CATEGORY_INFO[request.category]?.locked,
+        )
+        .map((request) => request.id),
+    [confirms],
+  );
+  const eligibleRequestIds = useMemo(
+    () =>
+      requests
+        .filter((request) => isApprovalBatchEligible(request))
+        .map((request) => request.id),
+    [requests],
+  );
+  const [rawSelectedConfirmIds, setRawSelectedConfirmIds] = useState<
+    Set<string>
+  >(() => new Set());
+  const [rawSelectedApprovalIds, setRawSelectedApprovalIds] = useState<
+    Set<string>
+  >(() => new Set());
+  const selectedConfirmIds = useMemo(() => {
+    const eligibleSet = new Set(eligibleConfirmIds);
+    const next = new Set<string>();
+    for (const id of rawSelectedConfirmIds) {
+      if (eligibleSet.has(id)) next.add(id);
+    }
+    return next;
+  }, [eligibleConfirmIds, rawSelectedConfirmIds]);
+  const selectedApprovalIds = useMemo(() => {
+    const eligibleSet = new Set(eligibleRequestIds);
+    const next = new Set<string>();
+    for (const id of rawSelectedApprovalIds) {
+      if (eligibleSet.has(id)) next.add(id);
+    }
+    return next;
+  }, [eligibleRequestIds, rawSelectedApprovalIds]);
+  const selectedCount = selectedConfirmIds.size + selectedApprovalIds.size;
+  const allConfirmsSelected =
+    eligibleConfirmIds.length > 0 &&
+    eligibleConfirmIds.every((id) => selectedConfirmIds.has(id));
+  const allRequestsSelected =
+    eligibleRequestIds.length > 0 &&
+    eligibleRequestIds.every((id) => selectedApprovalIds.has(id));
+  const toggleConfirmSelection = (id: string, checked: boolean) => {
+    setRawSelectedConfirmIds((prev) => {
+      const next = new Set(prev);
+      if (checked) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  };
+  const toggleApprovalSelection = (id: string, checked: boolean) => {
+    setRawSelectedApprovalIds((prev) => {
+      const next = new Set(prev);
+      if (checked) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  };
+  const toggleSelectAllConfirms = (checked: boolean) => {
+    setRawSelectedConfirmIds(
+      checked ? new Set(eligibleConfirmIds) : new Set(),
+    );
+  };
+  const toggleSelectAllRequests = (checked: boolean) => {
+    setRawSelectedApprovalIds(
+      checked ? new Set(eligibleRequestIds) : new Set(),
+    );
+  };
+  const clearSelection = () => {
+    setRawSelectedConfirmIds(new Set());
+    setRawSelectedApprovalIds(new Set());
+  };
+  const bulkAction = useAsyncAction(
+    async (mode: "approve" | "allow_session" | "deny") => {
+      const confirmIds = [...selectedConfirmIds];
+      const approvalIds = [...selectedApprovalIds];
+      if (confirmIds.length === 0 && approvalIds.length === 0) return;
+      const tasks: Promise<{
+        kind: "confirm" | "approval";
+        results: { id: string; ok: boolean; error?: string }[];
+        succeeded: number;
+        failed: number;
+      }>[] = [];
+      if (confirmIds.length > 0) {
+        const confirmDecision = mode === "deny" ? "deny" : "approve";
+        tasks.push(
+          bulkDecideConfirmations(confirmIds, confirmDecision).then((res) => ({
+            kind: "confirm" as const,
+            ...res,
+          })),
+        );
+      }
+      if (approvalIds.length > 0) {
+        const approvalDecision =
+          mode === "deny"
+            ? "deny"
+            : mode === "allow_session"
+              ? "allow_session"
+              : "allow_once";
+        tasks.push(
+          bulkDecideApprovals(approvalIds, approvalDecision).then((res) => ({
+            kind: "approval" as const,
+            ...res,
+          })),
+        );
+      }
+      const batches = await Promise.all(tasks);
+      let succeeded = 0;
+      let failed = 0;
+      const failedErrors: string[] = [];
+      const resolvedConfirmIds = new Set<string>();
+      const resolvedApprovalIds = new Set<string>();
+      for (const batch of batches) {
+        succeeded += batch.succeeded;
+        failed += batch.failed;
+        for (const item of batch.results) {
+          if (item.ok) {
+            if (batch.kind === "confirm") resolvedConfirmIds.add(item.id);
+            else resolvedApprovalIds.add(item.id);
+          } else if (item.error) {
+            failedErrors.push(item.error);
+          }
+        }
+      }
+      if (resolvedConfirmIds.size > 0) {
+        setRawSelectedConfirmIds((prev) => {
+          const next = new Set(prev);
+          for (const id of resolvedConfirmIds) next.delete(id);
+          return next;
+        });
+      }
+      if (resolvedApprovalIds.size > 0) {
+        setRawSelectedApprovalIds((prev) => {
+          const next = new Set(prev);
+          for (const id of resolvedApprovalIds) next.delete(id);
+          return next;
+        });
+      }
+      await refresh();
+      if (failed === 0 && succeeded > 0) {
+        const label =
+          mode === "deny"
+            ? `已批量拒绝 ${succeeded} 项`
+            : mode === "allow_session"
+              ? `已按本次对话允许 ${succeeded} 项`
+              : `已批量允许 ${succeeded} 项`;
+        toast.success(label);
+      } else if (failed > 0) {
+        const detail = failedErrors[0] ? `：${failedErrors[0]}` : "";
+        toast.error(
+          succeeded > 0
+            ? `已处理 ${succeeded} 项，另有 ${failed} 项未通过${detail}`
+            : `${failed} 项未能处理${detail}`,
+        );
+      }
+    },
+    { errorToast: (error) => error.message },
+  );
   const pendingDecisions = [
     ...new Map(
       taskDecisions.data?.pages
@@ -124,7 +320,14 @@ export function PendingInbox() {
   );
 
   return (
-    <div className="pending-inbox space-y-6" data-testid="pending-inbox">
+    <div
+      className={
+        selectedCount > 0
+          ? "pending-inbox space-y-6 pb-20"
+          : "pending-inbox space-y-6"
+      }
+      data-testid="pending-inbox"
+    >
       {loading ? (
         <PageSkeleton rows={2} />
       ) : failed ? (
@@ -154,7 +357,30 @@ export function PendingInbox() {
       ) : (
         <>
           {confirms.length ? (
-            <PageSection title={`待跟进的确认 · ${confirms.length}`}>
+            <PageSection
+              action={
+                eligibleConfirmIds.length > 0 ? (
+                  <div className="inline-flex select-none items-center gap-2 text-xs font-medium text-[var(--ink-3)] hover:text-[var(--ink-1)]">
+                    <Checkbox
+                      aria-label="全选待跟进的确认"
+                      checked={allConfirmsSelected}
+                      data-testid="select-all-confirms"
+                      id="select-all-confirms"
+                      onCheckedChange={(checked) =>
+                        toggleSelectAllConfirms(Boolean(checked))
+                      }
+                    />
+                    <label
+                      className="cursor-pointer"
+                      htmlFor="select-all-confirms"
+                    >
+                      {"全选"}
+                    </label>
+                  </div>
+                ) : null
+              }
+              title={`待跟进的确认 · ${confirms.length}`}
+            >
               <PageRows>
                 {confirms.map((request, index) => (
                   <div key={request.id}>
@@ -162,7 +388,12 @@ export function PendingInbox() {
                     <ConfirmRow
                       botName={botName(request.agentId)}
                       onDecided={refresh}
+                      onSelectedChange={(checked) =>
+                        toggleConfirmSelection(request.id, checked)
+                      }
                       request={request}
+                      selectable
+                      selected={selectedConfirmIds.has(request.id)}
                     />
                   </div>
                 ))}
@@ -170,14 +401,41 @@ export function PendingInbox() {
             </PageSection>
           ) : null}
           {requests.length ? (
-            <PageSection title={`要你处理 · ${requests.length}`}>
+            <PageSection
+              action={
+                eligibleRequestIds.length > 0 ? (
+                  <div className="inline-flex select-none items-center gap-2 text-xs font-medium text-[var(--ink-3)] hover:text-[var(--ink-1)]">
+                    <Checkbox
+                      aria-label="全选要你处理"
+                      checked={allRequestsSelected}
+                      data-testid="select-all-approvals"
+                      id="select-all-approvals"
+                      onCheckedChange={(checked) =>
+                        toggleSelectAllRequests(Boolean(checked))
+                      }
+                    />
+                    <label
+                      className="cursor-pointer"
+                      htmlFor="select-all-approvals"
+                    >
+                      {"全选"}
+                    </label>
+                  </div>
+                ) : null
+              }
+              title={`要你处理 · ${requests.length}`}
+            >
               <div className="space-y-3">
                 {requests.map((request) => (
                   <HandOffCard
                     botName={botName(request.action.botId)}
                     key={request.id}
                     onDone={refresh}
+                    onSelectedChange={(checked) =>
+                      toggleApprovalSelection(request.id, checked)
+                    }
                     request={request}
+                    selected={selectedApprovalIds.has(request.id)}
                   />
                 ))}
               </div>
@@ -267,6 +525,60 @@ export function PendingInbox() {
         </span>
         <IconChevronRight aria-hidden="true" className="size-4 shrink-0" />
       </Link>
+      {selectedCount > 0 ? (
+        <section
+          aria-label="批量审批操作栏"
+          className="pending-bulk-bar"
+          data-testid="bulk-action-bar"
+        >
+          <div className="flex items-center gap-2 text-sm font-semibold text-[var(--ink-1)]">
+            <span
+              aria-hidden="true"
+              className="size-2 rounded-full bg-primary"
+            />
+            <span data-testid="bulk-selected-count">{`已选 ${selectedCount} 项`}</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              data-testid="bulk-approve-btn"
+              disabled={bulkAction.state === "pending"}
+              onClick={() => void bulkAction.run("approve")}
+              size="sm"
+            >
+              {"批量允许"}
+            </Button>
+            {selectedApprovalIds.size > 0 ? (
+              <Button
+                data-testid="bulk-session-btn"
+                disabled={bulkAction.state === "pending"}
+                onClick={() => void bulkAction.run("allow_session")}
+                size="sm"
+                variant="outline"
+              >
+                {"本次对话允许"}
+              </Button>
+            ) : null}
+            <Button
+              data-testid="bulk-deny-btn"
+              disabled={bulkAction.state === "pending"}
+              onClick={() => void bulkAction.run("deny")}
+              size="sm"
+              variant="outline"
+            >
+              {"批量拒绝"}
+            </Button>
+            <Button
+              data-testid="bulk-clear-btn"
+              disabled={bulkAction.state === "pending"}
+              onClick={clearSelection}
+              size="sm"
+              variant="ghost"
+            >
+              {"取消选择"}
+            </Button>
+          </div>
+        </section>
+      ) : null}
     </div>
   );
 }
@@ -278,12 +590,18 @@ function HandOffCard({
   request,
   botName,
   onDone,
+  selected = false,
+  onSelectedChange,
 }: {
   request: PendingRequest;
   botName: string;
   onDone: () => Promise<unknown>;
+  selected?: boolean;
+  onSelectedChange?: (checked: boolean) => void;
 }) {
   const handOff = request.action.policy?.behaviour === "hand_off";
+  const batchEligible = isApprovalBatchEligible(request);
+  const allowSession = canApprovalAllowSession(request);
   const decidingRef = useRef(false);
   const decide = async (choice: ApprovalDecision) => {
     if (decidingRef.current) return;
@@ -300,10 +618,12 @@ function HandOffCard({
     () => decide(handOff ? "handled" : "allow_once"),
     opts,
   );
+  const session = useAsyncAction(() => decide("allow_session"), opts);
   const always = useAsyncAction(() => decide("allow_always"), opts);
   const deny = useAsyncAction(() => decide("deny"), opts);
   const busy =
     first.state === "pending" ||
+    session.state === "pending" ||
     always.state === "pending" ||
     deny.state === "pending";
   const factorySpec = botFactoryApprovalSpec(
@@ -338,6 +658,25 @@ function HandOffCard({
           >
             {handOff ? "我已自己完成" : "允许一次"}
           </Button>
+          {allowSession ? (
+            <Button
+              data-testid={`approval-allow-session-${request.id}`}
+              disabled={busy && session.state !== "pending"}
+              feedback={{
+                pending: "处理中…",
+                success: "已允许本次对话",
+                error: "失败",
+              }}
+              onClick={() => {
+                if (!decidingRef.current) void session.run();
+              }}
+              size="sm"
+              state={session.state}
+              variant="outline"
+            >
+              {"本次对话允许"}
+            </Button>
+          ) : null}
           {handOff ? null : (
             <Button
               disabled={busy && always.state !== "pending"}
@@ -347,12 +686,13 @@ function HandOffCard({
               }}
               size="sm"
               state={always.state}
-              variant="outline"
+              variant="ghost"
             >
               {"以后都允许"}
             </Button>
           )}
           <Button
+            className={handOff ? undefined : "ml-auto"}
             disabled={busy && deny.state !== "pending"}
             feedback="cancel"
             onClick={() => {
@@ -370,6 +710,16 @@ function HandOffCard({
       eyebrow={handOff ? "这一步要你亲自完成" : "等待你审批"}
       fullWidth
       icon={<IconShieldCheck className="size-4" />}
+      leading={
+        batchEligible && onSelectedChange ? (
+          <Checkbox
+            aria-label={`选择「${what}」`}
+            checked={selected}
+            data-testid={`approval-select-${request.id}`}
+            onCheckedChange={(checked) => onSelectedChange(Boolean(checked))}
+          />
+        ) : undefined
+      }
       originTaskTitle={request.originTaskTitle ?? null}
       replyToExcerpt={request.replyToExcerpt ?? null}
       replyToMessageId={request.replyToMessageId ?? null}

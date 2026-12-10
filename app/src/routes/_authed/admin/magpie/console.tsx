@@ -8,16 +8,20 @@ import {
   PageSkeleton,
 } from "@/components/layout/page-shell";
 import { Button } from "@/components/ui/button";
-import { EmptyState } from "@/components/ui/skyglass";
-import { useExternalConnection } from "@/hooks";
+import { EmptyState, ErrorCard } from "@/components/ui/skyglass";
+import { useElementEvent, useExternalConnection, useTimeout } from "@/hooks";
 import { objectConnectionKey } from "@/lib/connection-key";
 import { MAGPIE_CONSOLE_PATH, magpieOverviewQueryOptions } from "@/lib/magpie";
 import { bindEmbeddedIframeLogoutHider } from "./iframe-chrome";
+
+export const MAGPIE_CONSOLE_LOAD_TIMEOUT_MS = 15_000;
 
 export const Route = createFileRoute("/_authed/admin/magpie/console")({
   head: () => pageHead("Magpie 管理控制台"),
   component: MagpieConsolePage,
 });
+
+type ConsoleFrameStatus = "loading" | "loaded" | "timeout" | "error";
 
 /**
  * The Magpie console embedded in 管理后台.
@@ -25,15 +29,44 @@ export const Route = createFileRoute("/_authed/admin/magpie/console")({
 function MagpieConsolePage() {
   const overview = useQuery(magpieOverviewQueryOptions());
   const [frame, setFrame] = useState<HTMLIFrameElement | null>(null);
-  const [loaded, setLoaded] = useState(false);
+  const [frameStatus, setFrameStatus] =
+    useState<ConsoleFrameStatus>("loading");
   const [nonce, setNonce] = useState(0);
 
-  const ready = !overview.isPending && !overview.isError;
+  const ready =
+    !overview.isPending && !overview.isError && Boolean(overview.data);
   const available = ready && overview.data?.managementAvailable !== false;
+  const loaded = frameStatus === "loaded";
+  const frameFailed = frameStatus === "timeout" || frameStatus === "error";
+
+  function reloadFrame() {
+    setFrameStatus("loading");
+    setNonce((value) => value + 1);
+  }
+
+  useTimeout(
+    () => {
+      setFrameStatus((current) =>
+        current === "loading" ? "timeout" : current,
+      );
+    },
+    available && frameStatus === "loading"
+      ? MAGPIE_CONSOLE_LOAD_TIMEOUT_MS
+      : null,
+    nonce,
+  );
 
   useExternalConnection(
     available && frame ? objectConnectionKey(frame) : null,
     () => (frame ? bindEmbeddedIframeLogoutHider(frame) : undefined),
+  );
+
+  useElementEvent(
+    frame,
+    "error",
+    available ? () => setFrameStatus("error") : null,
+    undefined,
+    nonce,
   );
 
   return (
@@ -48,10 +81,7 @@ function MagpieConsolePage() {
               <Button
                 aria-label="重新载入"
                 disabled={!available}
-                onClick={() => {
-                  setLoaded(false);
-                  setNonce((value) => value + 1);
-                }}
+                onClick={reloadFrame}
                 size="sm"
                 title="重新载入 Magpie 控制台"
                 type="button"
@@ -103,9 +133,18 @@ function MagpieConsolePage() {
         <div className="px-6 py-4">
           <PageSkeleton rows={3} tall />
         </div>
+      ) : overview.isError ? (
+        <div className="px-6">
+          <ErrorCard
+            error={overview.error}
+            fallbackDescription="无法读取 Magpie 状态，请检查网络或服务连接后重试。"
+            onRetry={() => void overview.refetch()}
+            title="Magpie 状态暂时无法读取"
+          />
+        </div>
       ) : available ? (
         <div className="magpie-frame-wrap sg-card" data-surface="control">
-          {!loaded ? (
+          {frameStatus === "loading" ? (
             <div
               aria-label="正在载入 Magpie 控制台"
               className="magpie-frame-skeleton"
@@ -115,11 +154,47 @@ function MagpieConsolePage() {
               <span>{"正在载入 Magpie 控制台…"}</span>
             </div>
           ) : null}
+          {frameFailed ? (
+            <div className="magpie-frame-fallback">
+              <ErrorCard
+                action={
+                  <Button
+                    nativeButton={false}
+                    render={
+                      <a
+                        href={MAGPIE_CONSOLE_PATH}
+                        rel="noopener noreferrer"
+                        target="_blank"
+                      />
+                    }
+                    size="sm"
+                    variant="ghost"
+                  >
+                    <IconExternalLink />
+                    {"新窗口打开"}
+                  </Button>
+                }
+                description={
+                  frameStatus === "timeout"
+                    ? "等待超过 15 秒仍未完成载入，可能是 Magpie 服务正在启动或网络连接较慢。"
+                    : "无法在内嵌窗口中载入 Magpie 控制台，请尝试重新载入或在新窗口打开。"
+                }
+                onRetry={reloadFrame}
+                retryLabel="重新载入"
+                title={
+                  frameStatus === "timeout"
+                    ? "Magpie 控制台载入超时"
+                    : "Magpie 控制台载入失败"
+                }
+              />
+            </div>
+          ) : null}
           <iframe
             className="magpie-frame"
             data-loaded={loaded || undefined}
             key={nonce}
-            onLoad={() => setLoaded(true)}
+            onError={() => setFrameStatus("error")}
+            onLoad={() => setFrameStatus("loaded")}
             ref={setFrame}
             referrerPolicy="same-origin"
             src={MAGPIE_CONSOLE_PATH}

@@ -1562,7 +1562,6 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
     icon: IconRoute,
     to: "/admin/magpie",
     admin: true,
-    nav: false,
     keywords: ["magpie", "网关", "gateway", "模型平台"],
     items: [
       {

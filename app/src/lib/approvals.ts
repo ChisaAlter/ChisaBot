@@ -2,9 +2,22 @@ import { queryOptions } from "@tanstack/react-query";
 import { client } from "@/lib/client";
 export type ApprovalDecision =
   | "allow_once"
+  | "allow_session"
   | "allow_always"
   | "deny"
   | "handled";
+export type BulkApprovalDecision = Exclude<ApprovalDecision, "handled">;
+export type BulkApprovalDecisionItem = {
+  id: string;
+  ok: boolean;
+  status?: string;
+  error?: string;
+};
+export type BulkApprovalDecisionResult = {
+  results: BulkApprovalDecisionItem[];
+  succeeded: number;
+  failed: number;
+};
 export type RuleBehaviour = "allow" | "pre_approved" | "ask" | "hand_off";
 export type HostCommandPolicy = "ask" | "allow" | "never";
 export type ApprovalRuleInput = {
@@ -121,6 +134,17 @@ export const decideApproval = (id: string, decision: ApprovalDecision) =>
     body: { decision },
     fallback: "您的决定无法保存。",
   });
+export const bulkDecideApprovals = async (
+  ids: string[],
+  decision: BulkApprovalDecision,
+): Promise<BulkApprovalDecisionResult> => {
+  const response = await client("/api/approvals/bulk-decision", {
+    method: "POST",
+    body: { ids, decision },
+    fallback: "批量审批提交失败。",
+  });
+  return response.json();
+};
 export const answerPersonQuestion = (
   id: string,
   response: string,

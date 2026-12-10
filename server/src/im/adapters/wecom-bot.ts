@@ -9,8 +9,10 @@ import {
 } from "../text";
 import type {
   AdapterContext,
+  ImDeliveryReceipt,
   ImInbound,
   ImReply,
+  ImStreamSession,
   TestResult,
   WsLike,
 } from "../types";
@@ -235,12 +237,98 @@ export class WecomBotAdapter extends LoopAdapter {
     if (reqId.startsWith("ping")) this.missed = 0;
   }
 
-  async send(reply: ImReply): Promise<undefined> {
+  async beginStream(inbound: ImInbound): Promise<ImStreamSession | null> {
+    const reqId = asString(inbound.reply.reqId);
+    const streamId = asString(inbound.reply.streamId);
+    const chatid = asString(inbound.reply.chatid) ?? inbound.chatId;
+    if (!reqId || !streamId) return null;
+
+    let finished = false;
+    let lastContent = "";
+    return {
+      update: async (text: string) => {
+        if (finished) return;
+        const content = text.slice(0, this.maxChunk);
+        if (!content || content === lastContent) return;
+        const ack = await this.request(
+          {
+            cmd: "aibot_respond_msg",
+            headers: { req_id: reqId },
+            body: {
+              msgtype: "stream",
+              stream: { id: streamId, finish: false, content },
+            },
+          },
+          "respond",
+        );
+        if (ack?.errcode !== 0) {
+          throw new Error(
+            `企业微信流式更新失败：${ack ? `${String(ack.errcode ?? "")} ${String(ack.errmsg ?? "")}` : "没有回执"}`.trim(),
+          );
+        }
+        lastContent = content;
+      },
+      finish: async (reply: ImReply): Promise<ImDeliveryReceipt> => {
+        finished = true;
+        const [first, ...rest] = reply.chunks;
+        const messageIds: string[] = [];
+        if (first != null) {
+          const ack = await this.request(
+            {
+              cmd: "aibot_respond_msg",
+              headers: { req_id: reqId },
+              body: {
+                msgtype: "stream",
+                stream: { id: streamId, finish: true, content: first },
+              },
+            },
+            "respond",
+          );
+          if (ack && ack.errcode === 0) {
+            messageIds.push(streamId);
+          } else {
+            this.ctx.log(
+              "warn",
+              `流式收尾失败（${ack ? `${String(ack.errcode ?? "")} ${String(ack.errmsg ?? "")}` : "没有回执"}），改用主动发送`,
+            );
+            const fallbackId = await this.active(chatid, first);
+            if (fallbackId) messageIds.push(fallbackId);
+          }
+        }
+        for (const chunk of rest) {
+          const sentId = await this.active(chatid, chunk);
+          if (sentId) messageIds.push(sentId);
+        }
+        return { messageIds };
+      },
+      abort: async () => {
+        if (finished) return;
+        finished = true;
+        try {
+          await this.request(
+            {
+              cmd: "aibot_respond_msg",
+              headers: { req_id: reqId },
+              body: {
+                msgtype: "stream",
+                stream: { id: streamId, finish: true, content: lastContent },
+              },
+            },
+            "respond",
+            5_000,
+          );
+        } catch {}
+      },
+    };
+  }
+
+  async send(reply: ImReply): Promise<ImDeliveryReceipt | undefined> {
     const { inbound } = reply;
     const reqId = asString(inbound.reply.reqId);
     const streamId = asString(inbound.reply.streamId);
     const chatid = asString(inbound.reply.chatid);
     const [first, ...rest] = reply.chunks;
+    const messageIds: string[] = [];
     if (first != null) {
       let sent = false;
       if (reqId && streamId) {
@@ -256,19 +344,31 @@ export class WecomBotAdapter extends LoopAdapter {
           "respond",
         );
         sent = Boolean(ack && ack.errcode === 0);
-        if (!sent)
+        if (sent) {
+          messageIds.push(streamId);
+        } else {
           this.ctx.log(
             "warn",
             `流式回复失败（${ack ? `${String(ack.errcode ?? "")} ${String(ack.errmsg ?? "")}` : "没有回执"}），改用主动发送`,
           );
+        }
       }
-      if (!sent) await this.active(chatid ?? inbound.chatId, first);
+      if (!sent) {
+        const sentId = await this.active(chatid ?? inbound.chatId, first);
+        if (sentId) messageIds.push(sentId);
+      }
     }
-    for (const chunk of rest)
-      await this.active(chatid ?? inbound.chatId, chunk);
+    for (const chunk of rest) {
+      const sentId = await this.active(chatid ?? inbound.chatId, chunk);
+      if (sentId) messageIds.push(sentId);
+    }
+    return messageIds.length > 0 ? { messageIds } : undefined;
   }
 
-  private async active(chatid: string, content: string) {
+  private async active(
+    chatid: string,
+    content: string,
+  ): Promise<string | undefined> {
     const ack = await this.request(
       {
         cmd: "aibot_send_msg",
@@ -280,6 +380,11 @@ export class WecomBotAdapter extends LoopAdapter {
       throw new Error(
         `企业微信发送失败：${ack ? `${String(ack.errcode ?? "")} ${String(ack.errmsg ?? "")}` : "没有回执"}`,
       );
+    return (
+      asString(readJsonField(ack.body, "msgid")) ??
+      asString(ack.msgid) ??
+      asString(readJsonField(ack.headers, "req_id"))
+    );
   }
 }
 

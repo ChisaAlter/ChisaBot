@@ -7,6 +7,13 @@ import type { MiddlewareHandler } from "hono";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import {
+  classifyAttachment,
+  MAX_ATTACHMENTS_PER_MESSAGE,
+  MAX_FILE_BYTES,
+  MAX_IMAGE_BYTES,
+  unsupportedImageReason,
+} from "../../../shared/attachments";
+import {
   type CompanionAttachedTabContext,
   type CompanionBootstrapResponse,
   type CompanionExtensionDownloadMeta,
@@ -33,9 +40,14 @@ import {
   trustUnsignedLocal,
 } from "../auth/gateway-identity";
 import { type AppVariables, requireAdmin } from "../auth/guards";
+import { sniffMimeType } from "../channels/attachment-mime";
+import { MAX_INLINED_BYTES_PER_RUN } from "../channels/attachment-parts";
 import { upgradeWebSocket } from "../channels/socket";
 import { type GrantedTool, REFUSAL_MARKER } from "../plugins/tools";
-import { liveConnections, liveDisconnectWsClose } from "../security/http-hardening";
+import {
+  liveConnections,
+  liveDisconnectWsClose,
+} from "../security/http-hardening";
 import type { BrowserCompanionService } from "./browser-companion";
 import { type DeviceHub, DeviceRefusedError, describeChange } from "./hub";
 import { installScript, readNodeBundle } from "./node-install";
@@ -66,6 +78,14 @@ const NODE_PLATFORMS = new Set([
 const EXTENSION_ZIP_FILENAME = "chisabot-chrome-extension.zip";
 const EXTENSION_DOWNLOAD_URL = "/api/devices/extension/download";
 const SHOT_ID_RE = /^[A-Za-z0-9_.:-]{1,200}$/;
+
+export type CompanionSendAttachment = {
+  name: string;
+  mimeType: string;
+  kind: "image" | "text";
+  base64: string;
+  bytes: Buffer;
+};
 
 export type CompanionOpenThreadResult = {
   channelId: string;
@@ -102,6 +122,7 @@ export type CompanionRouteBridge = {
       runId?: string;
       attached?: boolean;
       attachedTab?: CompanionAttachedTabContext | null;
+      attachments?: CompanionSendAttachment[];
       wantsStream: boolean;
     },
   ): Promise<
@@ -142,6 +163,127 @@ export type CompanionRouteBridge = {
     shotId: string,
   ): Promise<{ mime: string; data: Uint8Array; url: string | null } | null>;
 };
+
+const BASE64_BODY_RE = /^[A-Za-z0-9+/]*={0,2}$/;
+
+function parseCompanionAttachments(
+  raw: unknown,
+):
+  | { ok: true; attachments: CompanionSendAttachment[] }
+  | { ok: false; status: 400 | 413 | 415; error: string } {
+  if (raw === undefined || raw === null) {
+    return { ok: true, attachments: [] };
+  }
+  if (!Array.isArray(raw)) {
+    return { ok: false, status: 400, error: "attachments 必须是数组。" };
+  }
+  if (raw.length > MAX_ATTACHMENTS_PER_MESSAGE) {
+    return {
+      ok: false,
+      status: 400,
+      error: `单条消息最多附加 ${MAX_ATTACHMENTS_PER_MESSAGE} 个文件。`,
+    };
+  }
+
+  const parsed: CompanionSendAttachment[] = [];
+  let totalBytes = 0;
+
+  for (let i = 0; i < raw.length; i += 1) {
+    const entry = raw[i];
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      return { ok: false, status: 400, error: "附件项格式无效。" };
+    }
+    const obj = entry as Record<string, unknown>;
+    const rawName =
+      typeof obj.name === "string" && obj.name.trim()
+        ? obj.name.trim().slice(0, 200)
+        : `attachment-${i + 1}`;
+    const claimedMime =
+      typeof obj.mimeType === "string" ? obj.mimeType.trim().slice(0, 120) : "";
+    if (typeof obj.data !== "string" || !obj.data.trim()) {
+      return {
+        ok: false,
+        status: 400,
+        error: `附件「${rawName}」缺少有效的 base64 数据。`,
+      };
+    }
+
+    const stripped = obj.data
+      .trim()
+      .replace(/^data:[^;,]+;base64,/i, "")
+      .replace(/\s+/g, "");
+    if (
+      !stripped ||
+      stripped.length % 4 === 1 ||
+      !BASE64_BODY_RE.test(stripped)
+    ) {
+      return {
+        ok: false,
+        status: 400,
+        error: `附件「${rawName}」的 base64 编码无效。`,
+      };
+    }
+
+    const bytes = Buffer.from(stripped, "base64");
+    if (bytes.byteLength === 0) {
+      return {
+        ok: false,
+        status: 400,
+        error: `附件「${rawName}」内容为空。`,
+      };
+    }
+
+    const sniffedMime = sniffMimeType(bytes, claimedMime);
+    const kind = classifyAttachment(sniffedMime);
+    if (kind === "unsupported-image") {
+      return {
+        ok: false,
+        status: 415,
+        error: unsupportedImageReason(rawName, sniffedMime),
+      };
+    }
+    if (kind === "unsupported") {
+      return {
+        ok: false,
+        status: 415,
+        error: `附件「${rawName}」格式不受支持（${sniffedMime || "未知类型"}）。仅支持 JPG/PNG/GIF/WebP 图片和 TXT/MD/CSV/JSON 文本文件。`,
+      };
+    }
+    if (kind === "image" && bytes.byteLength > MAX_IMAGE_BYTES) {
+      return {
+        ok: false,
+        status: 413,
+        error: `图片「${rawName}」超过 ${Math.round(MAX_IMAGE_BYTES / (1024 * 1024))}MB 大小限制。`,
+      };
+    }
+    if (kind === "text" && bytes.byteLength > MAX_FILE_BYTES) {
+      return {
+        ok: false,
+        status: 413,
+        error: `文件「${rawName}」超过 ${Math.round(MAX_FILE_BYTES / (1024 * 1024))}MB 大小限制。`,
+      };
+    }
+
+    totalBytes += bytes.byteLength;
+    if (totalBytes > MAX_INLINED_BYTES_PER_RUN) {
+      return {
+        ok: false,
+        status: 413,
+        error: `本条消息附件总大小超过 ${Math.round(MAX_INLINED_BYTES_PER_RUN / (1024 * 1024))}MB 上限，请减少附件数量或压缩后再试。`,
+      };
+    }
+
+    parsed.push({
+      name: rawName,
+      mimeType: sniffedMime,
+      kind,
+      base64: bytes.toString("base64"),
+      bytes,
+    });
+  }
+
+  return { ok: true, attachments: parsed };
+}
 
 function parseAttachedTab(
   raw: unknown,
@@ -539,12 +681,20 @@ export function createDeviceRoutes(options: {
     maxSize: 4 * 1024 * 1024,
     onError: (context) => context.json({ error: "设备接口请求体过大。" }, 413),
   });
+  const companionSendBodyLimit = bodyLimit({
+    maxSize: 48 * 1024 * 1024,
+    onError: (context) =>
+      context.json({ error: "消息或附件体积过大，请压缩后再发送。" }, 413),
+  });
   // 流式/chunked 无体请求不触发 bodyLimit 的 EOF 等待；无 Content-Type 的请求亦不读体。
   routes.use("*", async (context, next) => {
     if (
       hasJsonBody(context.req.raw.headers) ||
       context.req.raw.headers.has("content-length")
     ) {
+      if (context.req.path.endsWith("/agent/companion/send")) {
+        return companionSendBodyLimit(context, next);
+      }
       return deviceBodyLimit(context, next);
     }
     return next();
@@ -671,7 +821,10 @@ export function createDeviceRoutes(options: {
             {
               kind: "ws",
               close: (reason, disconnectKind) => {
-                const closeFrame = liveDisconnectWsClose(reason, disconnectKind);
+                const closeFrame = liveDisconnectWsClose(
+                  reason,
+                  disconnectKind,
+                );
                 ws.close(closeFrame.code, closeFrame.reason);
               },
             },
@@ -806,7 +959,17 @@ export function createDeviceRoutes(options: {
       const body = await readJsonObject(context.req);
       if (!body) return context.json({ error: "请求格式无效。" }, 400);
       const rawText = typeof body.text === "string" ? body.text.trim() : "";
-      if (!rawText || rawText.length > 64_000) {
+      const parsedAttachments = parseCompanionAttachments(body.attachments);
+      if (!parsedAttachments.ok) {
+        return context.json(
+          { error: parsedAttachments.error },
+          parsedAttachments.status,
+        );
+      }
+      if (
+        (!rawText && parsedAttachments.attachments.length === 0) ||
+        rawText.length > 64_000
+      ) {
         return context.json(
           { error: "消息内容不能为空且不能超过 64000 字。" },
           400,
@@ -848,6 +1011,9 @@ export function createDeviceRoutes(options: {
           ? { attached: body.attached }
           : {}),
         ...(attachedTab !== undefined ? { attachedTab } : {}),
+        ...(parsedAttachments.attachments.length > 0
+          ? { attachments: parsedAttachments.attachments }
+          : {}),
         wantsStream,
       });
       if (!outcome.ok) {

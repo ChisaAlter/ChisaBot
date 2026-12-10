@@ -69,6 +69,10 @@ const DEFAULTS = {
   chatWindowBounds: null,
   /** 渲染进程出口域名白名单（除已配服务器与 loopback 外显式放行的域名或 *.domain.tld）。 */
   allowedEgressDomains: [],
+  /** 是否启用全局随手问快捷键。 */
+  quickAskEnabled: true,
+  /** 全局随手问快捷键（Electron accelerator，默认 CommandOrControl+Shift+Space 避免与 Alt+Space 冲突）。 */
+  quickAskShortcut: "CommandOrControl+Shift+Space",
 };
 
 function deriveProfileName(serverUrl, fallback = "云端服务器") {

@@ -97,11 +97,13 @@ function iconToneFor(
 export function ConfirmCardView({
   model,
   onApprove,
+  onAllowSession,
   onDeny,
   onAlways,
   onAllowAlways,
   onRetry,
   approveLabel = "确认",
+  sessionLabel = "本次对话允许",
   denyLabel = "取消",
   alwaysLabel,
   scopeHint,
@@ -114,6 +116,8 @@ export function ConfirmCardView({
 }: {
   model: ConfirmCardModel;
   onApprove?: () => Promise<unknown>;
+  /** 仅在当前对话内允许同类操作（非锁定类别可用）。 */
+  onAllowSession?: () => unknown;
   onDeny?: () => Promise<unknown>;
   /** 「以后这类直接做」：改偏好再确认。付款没有这个。 */
   onAlways?: () => Promise<unknown>;
@@ -121,6 +125,7 @@ export function ConfirmCardView({
   onAllowAlways?: () => unknown;
   onRetry?: () => Promise<unknown>;
   approveLabel?: string;
+  sessionLabel?: string;
   denyLabel?: string;
   alwaysLabel?: string;
   scopeHint?: string;
@@ -148,6 +153,10 @@ export function ConfirmCardView({
     errorToast: (error) =>
       formatUserError(error, "确认操作未能完成，请稍后重试。"),
   });
+  const session = useAsyncAction(() => runExclusive(onAllowSession), {
+    errorToast: (error) =>
+      formatUserError(error, "本次对话授权未能保存，请稍后重试。"),
+  });
   const deny = useAsyncAction(() => runExclusive(onDeny), {
     errorToast: (error) =>
       formatUserError(error, "拒绝操作未能完成，请稍后重试。"),
@@ -160,6 +169,7 @@ export function ConfirmCardView({
   const busy =
     actionBusy ||
     approve.state === "pending" ||
+    session.state === "pending" ||
     deny.state === "pending" ||
     always.state === "pending";
   const Icon = ICON[model.category] ?? IconShieldCheck;
@@ -217,6 +227,23 @@ export function ConfirmCardView({
             >
               {approveLabel}
             </Button>
+            {onAllowSession && !info.locked ? (
+              <Button
+                data-testid="confirm-allow-session"
+                disabled={busy && session.state !== "pending"}
+                feedback={{
+                  pending: "授权中…",
+                  success: "已允许本次对话",
+                  error: "授权失败",
+                }}
+                onClick={() => void session.run()}
+                size="sm"
+                state={session.state}
+                variant="outline"
+              >
+                {sessionLabel}
+              </Button>
+            ) : null}
             <Button
               data-testid="confirm-deny"
               disabled={busy && deny.state !== "pending"}

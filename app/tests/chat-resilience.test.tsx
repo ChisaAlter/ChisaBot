@@ -599,7 +599,7 @@ describe("SideChatDrawer resilience & initial /side question handoff", () => {
     await waitFor(() => {
       const banner = getByTestId("side-chat-mutation-error");
       expect(banner.getAttribute("role")).toBe("alert");
-      expect(banner.textContent).toContain("网络请求超时");
+      expect(banner.textContent).toContain("服务暂时不可用，请稍后重试。");
     });
 
     // Existing transcript remains visible and draft is preserved!
@@ -766,7 +766,7 @@ describe("SideChatDrawer resilience & initial /side question handoff", () => {
     // 1. Initial creation fails -> error surfaced inside drawer, question preserved in composer.
     await waitFor(() => {
       const banner = getByTestId("side-chat-mutation-error");
-      expect(banner.textContent).toContain("创建侧边提问失败，网络请求超时");
+      expect(banner.textContent).toContain("服务暂时不可用，请稍后重试。");
     });
     expect(consumedCount).toBe(1);
     const textarea = getByLabelText(
@@ -781,6 +781,308 @@ describe("SideChatDrawer resilience & initial /side question handoff", () => {
       expect(queryByTestId("side-chat-mutation-error") === null).toBe(true);
       expect(textarea.value).toBe("");
       expect(getByText("5s 是合理的默认值。")).not.toBeNull();
+    });
+  });
+
+  test("createSideThread and askSideThread forward caller AbortSignal without serializing it in JSON body", async () => {
+    const { createSideThread, askSideThread } = await import(
+      "../src/lib/conversations/side-threads"
+    );
+    const seen: Array<{
+      url: string;
+      body: string | undefined;
+      signal: AbortSignal | undefined;
+    }> = [];
+
+    globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      seen.push({
+        url,
+        body: typeof init?.body === "string" ? init.body : undefined,
+        signal: init?.signal ?? undefined,
+      });
+      return new Promise<Response>((_resolve, reject) => {
+        const sig = init?.signal;
+        if (sig?.aborted) {
+          reject(sig.reason ?? new DOMException("Aborted", "AbortError"));
+          return;
+        }
+        sig?.addEventListener(
+          "abort",
+          () => reject(sig.reason ?? new DOMException("Aborted", "AbortError")),
+          { once: true },
+        );
+      });
+    }) as typeof fetch;
+
+    const createController = new AbortController();
+    const createPromise = createSideThread({
+      parentThreadId: "parent-1",
+      question: "测试取消创建",
+      signal: createController.signal,
+    });
+    expect(seen.length).toBe(1);
+    expect(seen[0]?.body).not.toContain("signal");
+    expect(seen[0]?.signal?.aborted).toBe(false);
+    createController.abort();
+    expect(seen[0]?.signal?.aborted).toBe(true);
+    await expect(createPromise).rejects.toThrow();
+
+    const askController = new AbortController();
+    const askPromise = askSideThread(
+      {
+        sideThreadId: "side-1",
+        parentThreadId: "parent-1",
+        text: "测试取消追问",
+      },
+      askController.signal,
+    );
+    expect(seen.length).toBe(2);
+    expect(seen[1]?.body).toBe(JSON.stringify({ text: "测试取消追问" }));
+    expect(seen[1]?.signal?.aborted).toBe(false);
+    askController.abort();
+    expect(seen[1]?.signal?.aborted).toBe(true);
+    await expect(askPromise).rejects.toThrow();
+  });
+
+  test("shows optimistic prompt and waiting row, auto-scrolls transcript, and cancels cleanly without error banner", async () => {
+    const queryClient = makeQueryClient();
+    let capturedSignal: AbortSignal | undefined;
+
+    globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url.includes("/api/side-threads?parentThreadId=")) {
+        return Promise.resolve(jsonResponse({ threads: [] }));
+      }
+      if (url.endsWith("/api/side-threads") && method === "POST") {
+        capturedSignal = init?.signal ?? undefined;
+        return new Promise<Response>((_resolve, reject) => {
+          const sig = init?.signal;
+          sig?.addEventListener(
+            "abort",
+            () => reject(sig.reason ?? new DOMException("Aborted", "AbortError")),
+            { once: true },
+          );
+        });
+      }
+      return Promise.resolve(jsonResponse({}));
+    }) as typeof fetch;
+
+    const { getByLabelText, getByTestId, queryByTestId, queryByText } =
+      renderDrawer(queryClient);
+
+    await waitFor(() => {
+      expect(queryByText("在这里旁白提问")).not.toBeNull();
+    });
+
+    const transcript = getByTestId("side-chat-transcript");
+    Object.defineProperty(transcript, "scrollHeight", {
+      configurable: true,
+      value: 480,
+    });
+
+    const textarea = getByLabelText(
+      "旁白侧边问（仅保存在 /side，回车发送）",
+    ) as HTMLTextAreaElement;
+    fireEvent.focus(textarea);
+    fireEvent.change(textarea, {
+      target: { value: "帮我解释下这个锁机制？" },
+    });
+    fireEvent.keyUp(textarea, { key: "？" });
+    const form = textarea.closest("form");
+    if (form) fireEvent.submit(form);
+
+    // Immediately hides empty state, shows optimistic user bubble + waiting assistant row, scrolls down, and shows cancel button.
+    await waitFor(() => {
+      expect(queryByText("在这里旁白提问")).toBeNull();
+      expect(getByTestId("side-chat-pending-user").textContent).toContain(
+        "帮我解释下这个锁机制？",
+      );
+      expect(getByTestId("side-chat-pending-assistant").textContent).toContain(
+        "正在思考中…",
+      );
+      expect(getByTestId("side-chat-cancel-btn")).not.toBeNull();
+    });
+    expect(transcript.scrollTop).toBe(480);
+    expect(textarea.disabled).toBe(true);
+    expect(capturedSignal?.aborted).toBe(false);
+
+    // Clicking cancel aborts fetch, restores draft text, clears pending row, and shows no error banner.
+    fireEvent.click(getByTestId("side-chat-cancel-btn"));
+
+    await waitFor(() => {
+      expect(capturedSignal?.aborted).toBe(true);
+      expect(queryByTestId("side-chat-pending-user")).toBeNull();
+      expect(queryByTestId("side-chat-pending-assistant")).toBeNull();
+      expect(queryByTestId("side-chat-cancel-btn")).toBeNull();
+      expect(queryByTestId("side-chat-mutation-error")).toBeNull();
+      expect(textarea.disabled).toBe(false);
+      expect(textarea.value).toBe("帮我解释下这个锁机制？");
+    });
+  });
+
+  test("aborts in-flight request cleanly when drawer closes or parentThreadId changes", async () => {
+    const queryClient = makeQueryClient();
+    const signals: Array<AbortSignal | undefined> = [];
+
+    globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url.includes("/api/side-threads?parentThreadId=")) {
+        return Promise.resolve(jsonResponse({ threads: [] }));
+      }
+      if (url.endsWith("/api/side-threads") && method === "POST") {
+        signals.push(init?.signal ?? undefined);
+        return new Promise<Response>((_resolve, reject) => {
+          const sig = init?.signal;
+          sig?.addEventListener(
+            "abort",
+            () => reject(sig.reason ?? new DOMException("Aborted", "AbortError")),
+            { once: true },
+          );
+        });
+      }
+      return Promise.resolve(jsonResponse({}));
+    }) as typeof fetch;
+
+    const { getByLabelText, getByTestId, queryByTestId, rerender } =
+      renderDrawer(queryClient);
+
+    const textarea = getByLabelText(
+      "旁白侧边问（仅保存在 /side，回车发送）",
+    ) as HTMLTextAreaElement;
+    fireEvent.focus(textarea);
+    fireEvent.change(textarea, { target: { value: "关闭前的问题" } });
+    fireEvent.keyUp(textarea, { key: "题" });
+    const form = textarea.closest("form");
+    if (form) fireEvent.submit(form);
+
+    await waitFor(() => {
+      expect(getByTestId("side-chat-pending-user")).not.toBeNull();
+      expect(signals.length).toBe(1);
+    });
+    expect(signals[0]?.aborted).toBe(false);
+
+    // 1. Closing the drawer aborts the in-flight request.
+    rerender(
+      h(
+        QueryClientProvider,
+        { client: queryClient },
+        h(sideChatDrawerMod.SideChatDrawer, {
+          parentThreadId: "parent-1",
+          open: false,
+        }),
+      ),
+    );
+    await waitFor(() => {
+      expect(signals[0]?.aborted).toBe(true);
+    });
+
+    // 2. Reopen, start a new request, then switch parentThreadId -> aborts cleanly with no error banner.
+    rerender(
+      h(
+        QueryClientProvider,
+        { client: queryClient },
+        h(sideChatDrawerMod.SideChatDrawer, {
+          parentThreadId: "parent-1",
+          open: true,
+        }),
+      ),
+    );
+    const textareaAfterReopen = getByLabelText(
+      "旁白侧边问（仅保存在 /side，回车发送）",
+    ) as HTMLTextAreaElement;
+    fireEvent.focus(textareaAfterReopen);
+    fireEvent.change(textareaAfterReopen, { target: { value: "切换频道前的问题" } });
+    fireEvent.keyUp(textareaAfterReopen, { key: "题" });
+    const formAfterReopen = textareaAfterReopen.closest("form");
+    if (formAfterReopen) fireEvent.submit(formAfterReopen);
+
+    await waitFor(() => {
+      expect(signals.length).toBe(2);
+      expect(signals[1]?.aborted).toBe(false);
+    });
+
+    rerender(
+      h(
+        QueryClientProvider,
+        { client: queryClient },
+        h(sideChatDrawerMod.SideChatDrawer, {
+          parentThreadId: "parent-2",
+          open: true,
+        }),
+      ),
+    );
+    await waitFor(() => {
+      expect(signals[1]?.aborted).toBe(true);
+      expect(queryByTestId("side-chat-pending-user")).toBeNull();
+      expect(queryByTestId("side-chat-mutation-error")).toBeNull();
+    });
+  });
+
+  test("formats network failures, HTTP 5xx, and TimeoutError via formatUserError inside InlineRecoveryBanner", async () => {
+    const queryClient = makeQueryClient();
+    let mode: "network" | "timeout" | "http500" = "network";
+
+    globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url.includes("/api/side-threads?parentThreadId=")) {
+        return Promise.resolve(jsonResponse({ threads: [] }));
+      }
+      if (url.endsWith("/api/side-threads") && method === "POST") {
+        if (mode === "network") {
+          return Promise.reject(new TypeError("Failed to fetch"));
+        }
+        if (mode === "timeout") {
+          return Promise.reject(
+            new DOMException("The operation timed out.", "TimeoutError"),
+          );
+        }
+        return Promise.resolve(
+          jsonResponse(
+            { error: 'PostgresError: relation "side_threads" does not exist' },
+            500,
+          ),
+        );
+      }
+      return Promise.resolve(jsonResponse({}));
+    }) as typeof fetch;
+
+    const { getByLabelText, getByTestId } = renderDrawer(queryClient);
+
+    const textarea = getByLabelText(
+      "旁白侧边问（仅保存在 /side，回车发送）",
+    ) as HTMLTextAreaElement;
+    fireEvent.focus(textarea);
+    fireEvent.change(textarea, { target: { value: "测试错误提示" } });
+    fireEvent.keyUp(textarea, { key: "示" });
+    const form = textarea.closest("form");
+    if (form) fireEvent.submit(form);
+
+    await waitFor(() => {
+      const banner = getByTestId("side-chat-mutation-error");
+      expect(banner.textContent).toContain("无法连接到服务，请检查网络后重试。");
+      expect(banner.textContent).not.toContain("Failed to fetch");
+    });
+
+    // Retry with TimeoutError
+    mode = "timeout";
+    fireEvent.click(getByLabelText("重试发送侧边提问"));
+    await waitFor(() => {
+      const banner = getByTestId("side-chat-mutation-error");
+      expect(banner.textContent).toContain("请求超时，请检查网络后重试。");
+      expect(banner.textContent).not.toContain("TimeoutError");
+    });
+
+    // Retry with HTTP 500 technical error
+    mode = "http500";
+    fireEvent.click(getByLabelText("重试发送侧边提问"));
+    await waitFor(() => {
+      const banner = getByTestId("side-chat-mutation-error");
+      expect(banner.textContent).toContain("服务暂时不可用，请稍后重试。");
+      expect(banner.textContent).not.toContain("PostgresError");
     });
   });
 });

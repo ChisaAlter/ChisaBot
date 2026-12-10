@@ -486,4 +486,66 @@ describe("Scoped shell error boundaries & unified recovery kit", () => {
       expect(approveBtn?.getAttribute("data-btn-state")).not.toBe("success");
     });
   });
+
+  test("overlay ScopedErrorBoundary isolates side-chat drawer crashes while keeping main channel operational and resets via onDismiss/resetKey", async () => {
+    console.error = () => {};
+    let shouldCrash = true;
+    let dismissedCount = 0;
+
+    function ThrowingSideDrawer() {
+      if (shouldCrash) {
+        throw new Error("side drawer render boom");
+      }
+      return <div data-testid="side-drawer-recovered">{"side drawer ok"}</div>;
+    }
+
+    function Harness({
+      channelId,
+      sideOpen,
+    }: {
+      channelId: string;
+      sideOpen: boolean;
+    }) {
+      return (
+        <div>
+          <div data-testid="main-channel-stage">{"main channel alive"}</div>
+          <ScopedErrorBoundary
+            channelId={channelId}
+            description="旁白侧边问答渲染出现异常，不影响主对话继续使用。"
+            onDismiss={() => {
+              dismissedCount += 1;
+            }}
+            region="overlay-side-chat"
+            resetKey={`${channelId}:thread-1:${sideOpen ? "open" : "closed"}`}
+            routePath="overlay:side-chat"
+            scope="overlay"
+            title="侧边问答暂时不可用"
+            variant="overlay"
+          >
+            <ThrowingSideDrawer />
+          </ScopedErrorBoundary>
+        </div>
+      );
+    }
+
+    const { findByTestId, queryByTestId, rerender } = render(
+      <Harness channelId="ch-1" sideOpen />,
+    );
+
+    expect(await findByTestId("main-channel-stage")).toBeTruthy();
+    const overlay = await findByTestId("scoped-error-overlay");
+    expect(overlay.getAttribute("data-region")).toBe("overlay-side-chat");
+    expect(overlay.textContent).toContain("侧边问答暂时不可用");
+
+    // Clicking dismiss invokes onDismiss and hides the overlay card while main channel stays mounted.
+    fireEvent.click(await findByTestId("crash-dismiss-btn"));
+    expect(dismissedCount).toBe(1);
+    expect(queryByTestId("scoped-error-overlay")).toBeNull();
+    expect(queryByTestId("main-channel-stage")).not.toBeNull();
+
+    // Changing resetKey (e.g. closing/reopening or switching channel) resets boundary so recovered drawer renders.
+    shouldCrash = false;
+    rerender(<Harness channelId="ch-2" sideOpen />);
+    expect(await findByTestId("side-drawer-recovered")).toBeTruthy();
+  });
 });

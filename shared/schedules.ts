@@ -22,6 +22,13 @@ export function isSilentScheduleReply(text: string): boolean {
 
 export type ScheduleKind = "once" | "cron";
 export type ScheduleStatus = "active" | "paused" | "done" | "cancelled";
+export type SchedulePreview = {
+  summary: string;
+  timezone: string;
+  kind: ScheduleKind;
+  cron: string | null;
+  nextRuns: string[];
+};
 export type ScheduleRunStatus =
   | "running"
   | "ok"

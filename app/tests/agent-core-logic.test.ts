@@ -21,6 +21,7 @@ import {
   readinessShortLabel,
   resolveActiveOption,
   resolveBotModelMode,
+  resolveCoreRecoveryAction,
   resolveCoreWorkspaceAuthorization,
   resolveDefaultOption,
 } from "../src/lib/agent-core/selectors";
@@ -257,6 +258,182 @@ describe("agent-core selectors", () => {
     });
     expect(resolveDefaultOption(st)?.target).toBe("dsh");
     expect(resolveActiveOption(st)?.target).toBe("builtin");
+  });
+
+  test("resolveCoreRecoveryAction maps probe_dsh, configure_workspace, settings actions, and ready states", () => {
+    const member = { id: "u-1", role: "user" } as AuthenticatedUser;
+    const admin = { id: "u-0", role: "admin" } as AuthenticatedUser;
+
+    // Ready state, unavailable bot, or missing action returns none
+    expect(resolveCoreRecoveryAction(undefined, undefined, admin)).toEqual({
+      kind: "none",
+    });
+    expect(resolveCoreRecoveryAction(makeState(), undefined, admin)).toEqual({
+      kind: "none",
+    });
+    expect(
+      resolveCoreRecoveryAction(
+        makeState({
+          available: false,
+          readiness: {
+            status: "unavailable",
+            ready: false,
+            code: "core_dsh_unavailable",
+            message: "unavailable",
+            action: "probe_dsh",
+          },
+        }),
+        undefined,
+        admin,
+      ),
+    ).toEqual({ kind: "none" });
+    expect(
+      resolveCoreRecoveryAction(
+        makeState({
+          readiness: {
+            status: "unavailable",
+            ready: false,
+            message: "no action",
+          },
+        }),
+        undefined,
+        admin,
+      ),
+    ).toEqual({ kind: "none" });
+
+    // probe_dsh: explicit canProbeDsh takes precedence over user role
+    const dshUnavailable: CoreEngineReadiness = {
+      status: "unavailable",
+      ready: false,
+      code: "core_dsh_unavailable",
+      message: "DSH 不可用",
+      action: "probe_dsh",
+    };
+    expect(
+      resolveCoreRecoveryAction(
+        makeState({ readiness: dshUnavailable, canProbeDsh: true }),
+        undefined,
+        member,
+      ),
+    ).toEqual({
+      kind: "probe_dsh",
+      canProbe: true,
+      readOnly: false,
+    });
+    expect(
+      resolveCoreRecoveryAction(
+        makeState({ readiness: dshUnavailable, canProbeDsh: false }),
+        undefined,
+        admin,
+      ),
+    ).toEqual({
+      kind: "probe_dsh",
+      canProbe: false,
+      readOnly: true,
+    });
+
+    // probe_dsh: fallback when older server omits canProbeDsh
+    expect(
+      resolveCoreRecoveryAction(
+        makeState({ readiness: dshUnavailable }),
+        undefined,
+        admin,
+      ),
+    ).toEqual({
+      kind: "probe_dsh",
+      canProbe: true,
+      readOnly: false,
+    });
+    expect(
+      resolveCoreRecoveryAction(
+        makeState({ readiness: dshUnavailable }),
+        undefined,
+        member,
+      ),
+    ).toEqual({
+      kind: "probe_dsh",
+      canProbe: false,
+      readOnly: true,
+    });
+    expect(
+      resolveCoreRecoveryAction(
+        makeState({ readiness: dshUnavailable }),
+        undefined,
+        null,
+      ),
+    ).toEqual({
+      kind: "probe_dsh",
+      canProbe: false,
+      readOnly: true,
+    });
+
+    // configure_workspace delegates to workspace authorization capability
+    const wsReadiness: CoreEngineReadiness = {
+      status: "degraded",
+      ready: false,
+      code: "core_workspace_required",
+      message: "need workspace",
+      action: "configure_workspace",
+    };
+    expect(
+      resolveCoreRecoveryAction(
+        makeState({
+          workspaceEnvironmentId: SERVER_ENVIRONMENT_ID,
+          readiness: wsReadiness,
+        }),
+        undefined,
+        member,
+      ),
+    ).toEqual({
+      kind: "configure_workspace",
+      environmentId: SERVER_ENVIRONMENT_ID,
+      canAuthorize: false,
+      readOnly: true,
+    });
+    expect(
+      resolveCoreRecoveryAction(
+        makeState({
+          workspaceEnvironmentId: SERVER_ENVIRONMENT_ID,
+          canConfigureWorkspace: true,
+          readiness: wsReadiness,
+        }),
+        undefined,
+        member,
+      ),
+    ).toEqual({
+      kind: "configure_workspace",
+      environmentId: SERVER_ENVIRONMENT_ID,
+      canAuthorize: true,
+      readOnly: false,
+    });
+
+    // Settings-based recovery actions
+    for (const action of [
+      "open_provider_settings",
+      "enable_instance",
+      "enable_as_core",
+      "install_antigravity",
+      "login_antigravity",
+    ] as const) {
+      expect(
+        resolveCoreRecoveryAction(
+          makeState({
+            readiness: {
+              status: "offline",
+              ready: false,
+              code: "core_offline",
+              message: "offline",
+              action,
+            },
+          }),
+          undefined,
+          member,
+        ),
+      ).toEqual({
+        kind: "open_settings",
+        action,
+      });
+    }
   });
 });
 

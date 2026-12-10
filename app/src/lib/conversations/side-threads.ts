@@ -33,12 +33,14 @@ export type CreateSideThreadInput = {
   parentThreadId: string;
   anchorMessageId?: string | null;
   question?: string;
+  signal?: AbortSignal;
 };
 
 export type AskSideThreadVariables = {
   sideThreadId: string;
   parentThreadId?: string;
   text: string;
+  signal?: AbortSignal;
 };
 
 export type AskSideThreadResponse = {
@@ -97,12 +99,16 @@ export async function getSideThread(
 
 export async function createSideThread(
   input: CreateSideThreadInput,
+  signal?: AbortSignal,
 ): Promise<SideThreadRecord> {
+  const { signal: inputSignal, ...payload } = input;
+  const effectiveSignal = signal ?? inputSignal;
   const hasQuestion =
-    typeof input.question === "string" && input.question.trim().length > 0;
+    typeof payload.question === "string" && payload.question.trim().length > 0;
   return client<SideThreadRecord>("/api/side-threads", "thread", {
     method: "POST",
-    body: input,
+    body: payload,
+    ...(effectiveSignal ? { signal: effectiveSignal } : {}),
     ...(hasQuestion ? { timeoutMs: SIDE_MODEL_TURN_TIMEOUT_MS } : {}),
     fallback: SIDE_FALLBACK,
   });
@@ -110,12 +116,15 @@ export async function createSideThread(
 
 export async function askSideThread(
   variables: AskSideThreadVariables,
+  signal?: AbortSignal,
 ): Promise<AskSideThreadResponse> {
+  const effectiveSignal = signal ?? variables.signal;
   const response = await client(
     `/api/side-threads/${encodeURIComponent(variables.sideThreadId)}/messages`,
     {
       method: "POST",
       body: { text: variables.text },
+      ...(effectiveSignal ? { signal: effectiveSignal } : {}),
       timeoutMs: SIDE_MODEL_TURN_TIMEOUT_MS,
       fallback: SIDE_FALLBACK,
     },
@@ -229,6 +238,7 @@ export function createSideThreadMutationOptions(queryClient: QueryClient) {
     mutationFn: (input: CreateSideThreadInput): Promise<SideThreadRecord> =>
       createSideThread(input),
     onSuccess: (thread, variables) => {
+      queryClient.setQueryData(sideThreadKeys.detail(thread.id), thread);
       void queryClient.invalidateQueries({
         queryKey: sideThreadKeys.list(variables.parentThreadId),
       });
@@ -244,7 +254,11 @@ export function askSideThreadMutationOptions(queryClient: QueryClient) {
     mutationFn: (
       variables: AskSideThreadVariables,
     ): Promise<AskSideThreadResponse> => askSideThread(variables),
-    onSuccess: (_data, variables) => {
+    onSuccess: (data, variables) => {
+      queryClient.setQueryData(
+        sideThreadKeys.detail(variables.sideThreadId),
+        data.thread,
+      );
       void queryClient.invalidateQueries({
         queryKey: sideThreadKeys.detail(variables.sideThreadId),
       });

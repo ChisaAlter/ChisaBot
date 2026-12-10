@@ -15,7 +15,7 @@ import {
   IconX,
 } from "@tabler/icons-react";
 import { useNavigate } from "@tanstack/react-router";
-import { type KeyboardEvent, useCallback, useRef, useState } from "react";
+import { type KeyboardEvent, useCallback, useEffect, useRef, useState } from "react";
 import { BotBubbles } from "@/components/chat/bot-bubbles";
 import { ContentEnter } from "@/components/ui/motion-primitives";
 import { toast } from "@/components/ui/toast";
@@ -27,7 +27,13 @@ import {
   openQuickSpotlight,
   sendPromptToChat,
 } from "@/lib/chat/quote-event";
+import { type PcQuickAskPrompt, pcBridge, usePcLocal } from "@/lib/pc-bridge";
 import { generateMorningBrief } from "@/lib/personal-sources/mutations";
+import {
+  DEFAULT_QUICK_ASK_SHORTCUT,
+  formatQuickAskAccelerator,
+  matchesQuickAskAccelerator,
+} from "@/lib/quick-ask-shortcut";
 import { cn } from "@/lib/utils";
 
 export { CHISABOT_SPOTLIGHT_EVENT, openQuickSpotlight, sendPromptToChat };
@@ -62,6 +68,15 @@ export function QuickSpotlight() {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const actionRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const navigate = useNavigate();
+  const [pcLocal] = usePcLocal();
+
+  const quickAskEnabled = pcLocal ? pcLocal.quickAskEnabled !== false : true;
+  const activeAccelerator =
+    pcLocal?.quickAskShortcut || DEFAULT_QUICK_ASK_SHORTCUT;
+  const activeShortcutLabel = quickAskEnabled
+    ? pcLocal?.quickAskShortcutLabel ||
+      formatQuickAskAccelerator(activeAccelerator, pcLocal?.platform)
+    : "已关闭";
 
   const handleOpenChange = useCallback((next: boolean) => {
     setOpen(next);
@@ -72,10 +87,8 @@ export function QuickSpotlight() {
   }, []);
 
   useWindowEvent("keydown", (e) => {
-    // Alt+Space summons Quick Spotlight (Ctrl+K is reserved for sidebar conversation search)
-    const isAltSpace =
-      e.altKey && !e.ctrlKey && !e.metaKey && e.code === "Space";
-    if (isAltSpace) {
+    if (!quickAskEnabled) return;
+    if (matchesQuickAskAccelerator(e, activeAccelerator, pcLocal?.platform)) {
       e.preventDefault();
       handleOpenChange(!open);
     }
@@ -93,6 +106,37 @@ export function QuickSpotlight() {
     if (!isBotsChatPath(window.location.pathname))
       void navigate(botsTarget() as never);
   });
+
+  const handleNativeQuickAskPrompt = useCallback(
+    (payload: PcQuickAskPrompt | null) => {
+      if (!payload || typeof payload !== "object") return;
+      const text = typeof payload.text === "string" ? payload.text.trim() : "";
+      if (!text) return;
+      handleOpenChange(false);
+      sendPromptToChat(
+        navigate,
+        text,
+        payload.mode === "quote"
+          ? payload.sourceLabel || "快捷追问"
+          : payload.sourceLabel,
+      );
+    },
+    [handleOpenChange, navigate],
+  );
+
+  useEffect(() => {
+    const bridge = pcBridge();
+    if (!bridge) return;
+    void bridge
+      .consumeQuickAskPrompt?.()
+      .then((pending) => {
+        if (pending) handleNativeQuickAskPrompt(pending);
+      })
+      .catch(() => undefined);
+    return bridge.onQuickAskPrompt?.((payload) => {
+      handleNativeQuickAskPrompt(payload);
+    });
+  }, [handleNativeQuickAskPrompt]);
 
   const submitToComposer = useCallback(
     (text: string, sourceLabel?: string) => {
@@ -340,11 +384,17 @@ export function QuickSpotlight() {
               onChange={(e) => setQuery(e.target.value)}
               onFocus={() => setActiveIndex(-1)}
               onKeyDown={handleInputKeyDown}
-              placeholder="随手问 ChisaBot，或输入引用内容回车直达输入框… (Alt+Space)"
+              placeholder={
+                quickAskEnabled
+                  ? `随手问 ChisaBot，或输入引用内容回车直达输入框… (${activeShortcutLabel})`
+                  : "随手问 ChisaBot，或输入引用内容回车直达输入框…"
+              }
               ref={inputRef}
               value={query}
             />
-            <kbd className="chat-spotlight-kbd">{"Alt+Space"}</kbd>
+            <kbd className="chat-spotlight-kbd" data-testid="quick-spotlight-kbd">
+              {activeShortcutLabel}
+            </kbd>
             <DialogPrimitive.Close
               aria-label="关闭快捷浮窗"
               className="chat-spotlight-close focus-visible:outline-2 focus-visible:outline-[var(--focus-line)]"

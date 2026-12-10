@@ -15,16 +15,12 @@ import { ChannelChat } from "@/components/channels/channel-chat";
 import { LazyExportShareDialog } from "@/components/channels/export-share-dialog-lazy";
 import { MessageFind } from "@/components/channels/message-find";
 import type { PendingSideQuestion } from "@/components/channels/side-chat-drawer";
+import { ScopedErrorBoundary } from "@/components/crash-recovery-card";
 import { DetailPanel } from "@/components/layout/detail-panel";
 import { Button } from "@/components/ui/button";
 import { lazyPart } from "@/components/ui/lazy-part";
 import { ErrorCard } from "@/components/ui/skyglass";
 import { useExternalConnection } from "@/hooks";
-import {
-  clearDynamicPageTitle,
-  formatPageTitle,
-  setDynamicPageTitle,
-} from "@/lib/page-title";
 import {
   isChannelDeleted,
   useIsChannelOrBotDeleted,
@@ -47,6 +43,11 @@ import { useBotComputerTab } from "@/lib/chat/use-bot-computer";
 import { useComputerAutoWatch } from "@/lib/computers/auto-watch";
 import { useMarkBotHidden } from "@/lib/kept-visible";
 import { restampOverlayMarker } from "@/lib/overlay-back";
+import {
+  clearDynamicPageTitle,
+  formatPageTitle,
+  setDynamicPageTitle,
+} from "@/lib/page-title";
 
 /*
  * 机器人资料窗格（?settings=true）、多机器人群聊、分支侧栏（?side=true）不进入单聊首屏闭包，
@@ -218,6 +219,10 @@ export const ChannelPage = memo(function ChannelPage({
     [setSideOpen],
   );
 
+  const handleDismissSideError = useCallback(() => {
+    setSideOpen(false);
+  }, [setSideOpen]);
+
   const handleCloseDetail = useCallback(() => {
     if (visibleRef.current)
       void navigate({
@@ -350,14 +355,26 @@ export const ChannelPage = memo(function ChannelPage({
         />
       </DetailPanel>
       {sideEverOpened && !isGroupChannel && channel.data?.threadId ? (
-        <LazySideChatDrawer
-          isMainRunning={mainBusy}
-          onInitialQuestionConsumed={clearPendingSideQuestion}
-          onOpenChange={setSideOpen}
-          open={visible && isSideOpen}
-          parentThreadId={channel.data.threadId}
-          pendingInitialQuestion={pendingSideQuestion}
-        />
+        <ScopedErrorBoundary
+          channelId={channelId}
+          description="旁白侧边问答渲染出现异常，不影响主对话继续使用。"
+          onDismiss={handleDismissSideError}
+          region="overlay-side-chat"
+          resetKey={`${channelId}:${channel.data.threadId}:${visible && isSideOpen ? "open" : "closed"}`}
+          routePath="overlay:side-chat"
+          scope="overlay"
+          title="侧边问答暂时不可用"
+          variant="overlay"
+        >
+          <LazySideChatDrawer
+            isMainRunning={mainBusy}
+            onInitialQuestionConsumed={clearPendingSideQuestion}
+            onOpenChange={setSideOpen}
+            open={visible && isSideOpen}
+            parentThreadId={channel.data.threadId}
+            pendingInitialQuestion={pendingSideQuestion}
+          />
+        </ScopedErrorBoundary>
       ) : null}
     </div>
   );

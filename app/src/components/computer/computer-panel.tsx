@@ -8,6 +8,9 @@ import { lastComputerStatusFor } from "@/lib/conversations/computer-activity";
 import { JUMP_TO_ACTIVITY, pendingActivityJump } from "./activity-jump";
 import { ActivityLog } from "./activity-log";
 import { ComputerView } from "./computer-view";
+import { WorkspaceFilesPanel } from "./workspace-files-panel";
+
+type ComputerPanelTab = "screen" | "activity" | "files";
 
 /**
  * The current live computer, separate from screenshots kept in historical tool results.
@@ -43,12 +46,13 @@ export function ComputerViewPanel({
     useComputerControl(agentId).state,
   );
   /*
-   * CB-101：窄屏（< 768px）「画面 | 活动」分段切换。只是组件里的状态，不碰路由和 history（#315 那类返回栈问题）。
-   * 默认「画面」；停在「画面」时来了新活动，「活动」上亮未读点，切过去清掉。宽屏两块都显示，标签由 CSS 藏起来。
+   * 「画面 | 活动 | 文件」分段切换（桌面右栏与窄屏通用）。只是组件里的状态，不碰路由和 history（#315 那类返回栈问题）。
+   * 默认「画面」；停在非「活动」标签时来了新活动，「活动」上亮未读点，切过去清掉。
    */
-  const [tab, setTab] = useState<"screen" | "activity">(() =>
+  const [tab, setTab] = useState<ComputerPanelTab>(() =>
     pendingActivityJump() ? "activity" : "screen",
   );
+  const [fileScope, setFileScope] = useState("");
   const [unread, setUnread] = useState(false);
   const seen = useRef<string | undefined>(undefined);
   const tabRef = useRef(tab);
@@ -61,12 +65,12 @@ export function ComputerViewPanel({
     }
     if (id !== seen.current) setUnread(true);
   }, []);
-  const showTab = useCallback((next: "screen" | "activity") => {
+  const showTab = useCallback((next: ComputerPanelTab) => {
     setTab(next);
     if (next === "activity") setUnread(false);
   }, []);
   if (tab === "activity" && unread) setUnread(false);
-  // 聊天里点「在活动里看」：窄屏先切到「活动」。
+  // 聊天里点「在活动里看」：先切到「活动」。
   useWindowEvent(JUMP_TO_ACTIVITY, () => showTab("activity"));
   return (
     <section
@@ -78,8 +82,8 @@ export function ComputerViewPanel({
       onKeyDownCapture={engaged}
       onPointerDownCapture={engaged}
     >
-      {/* 状态行：只在机器人有动作，或窄屏切到「活动」标签看不见下方大屏直播占位卡时显示，避免与下方画面卡重复叠两层提示。 */}
-      {status || (casting && tab === "activity") ? (
+      {/* 状态行：只在机器人有动作，或切到非「画面」标签看不见下方大屏直播占位卡时显示，避免与下方画面卡重复叠两层提示。 */}
+      {status || (casting && tab !== "screen") ? (
         <div
           aria-live="polite"
           className="computer-status ch-content-enter"
@@ -107,34 +111,50 @@ export function ComputerViewPanel({
           ) : null}
         </div>
       ) : null}
-      <GlassTabs<"screen" | "activity">
-        ariaLabel={"画面或活动"}
-        className="computer-mobile-tabs"
-        items={[
-          { value: "screen", label: "画面", testId: "computer-mobile-tab-screen" },
-          {
-            value: "activity",
-            testId: "computer-mobile-tab-activity",
-            label: (
-              <>
-                <span>{"活动"}</span>
-                {unread ? (
-                  <>
-                    <span aria-hidden className="computer-mobile-unread" />
-                    <span className="sr-only">{"（有新活动）"}</span>
-                  </>
-                ) : null}
-              </>
-            ),
-          },
-        ]}
-        onValueChange={showTab}
-        tabClassName="computer-mobile-tab"
-        value={tab}
-      />
+      <div className="computer-panel-subbar">
+        <GlassTabs<ComputerPanelTab>
+          ariaLabel={"画面、活动或文件"}
+          className="computer-mobile-tabs"
+          items={[
+            {
+              value: "screen",
+              label: "画面",
+              testId: "computer-mobile-tab-screen",
+            },
+            {
+              value: "activity",
+              testId: "computer-mobile-tab-activity",
+              label: (
+                <>
+                  <span>{"活动"}</span>
+                  {unread ? (
+                    <>
+                      <span aria-hidden className="computer-mobile-unread" />
+                      <span className="sr-only">{"（有新活动）"}</span>
+                    </>
+                  ) : null}
+                </>
+              ),
+            },
+            {
+              value: "files",
+              label: "文件",
+              testId: "computer-mobile-tab-files",
+            },
+          ]}
+          onValueChange={showTab}
+          tabClassName="computer-mobile-tab"
+          value={tab}
+        />
+        {tab === "files" ? (
+          <span className="computer-panel-workspace-path">
+            {fileScope ? `/workspace/${fileScope}` : "/workspace"}
+          </span>
+        ) : null}
+      </div>
       <div className="computer-mobile-screen">
         <ComputerView
-          active
+          active={tab === "screen"}
           browserChrome
           computerId={agentId}
           name={name}
@@ -149,6 +169,13 @@ export function ComputerViewPanel({
       >
         <h3 className="activity-heading">{"活动"}</h3>
         <ActivityLog computerId={agentId} onNewest={onNewest} />
+      </div>
+      <div className="computer-mobile-files">
+        <WorkspaceFilesPanel
+          active={tab === "files"}
+          agentId={agentId}
+          onScopeChange={setFileScope}
+        />
       </div>
     </section>
   );

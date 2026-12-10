@@ -1013,6 +1013,65 @@ export function createComputerRoutes(
     }),
   );
 
+  routes.post(
+    "/:botId/files/upload",
+    bodyLimit({
+      maxSize: WORKSPACE_UPLOAD_MAX_BYTES + WORKSPACE_UPLOAD_MULTIPART_ALLOWANCE,
+      onError: (context) =>
+        context.json(
+          { error: "文件大小超过 25 MB 上限，请压缩或拆分后再上传。" },
+          413,
+        ),
+    }),
+    async (context) => {
+      if (!gateway.writeBytes) {
+        return context.json({ error: "当前计算机暂不支持文件上传。" }, 501);
+      }
+      const form = await context.req.formData().catch(() => null);
+      if (!form) {
+        return context.json({ error: "无效的上传请求格式。" }, 400);
+      }
+      const file = form.get("file");
+      if (!(file instanceof File)) {
+        return context.json({ error: "请选择要上传的文件。" }, 400);
+      }
+      if (file.size > WORKSPACE_UPLOAD_MAX_BYTES) {
+        return context.json(
+          { error: "文件大小超过 25 MB 上限，请压缩或拆分后再上传。" },
+          413,
+        );
+      }
+      const rawDirectory = form.get("directory");
+      if (rawDirectory !== null && typeof rawDirectory !== "string") {
+        return context.json({ error: "目标目录格式无效。" }, 400);
+      }
+      const resolved = resolveWorkspaceUploadPath(rawDirectory, file.name);
+      if (!resolved.ok) {
+        return context.json({ error: resolved.error }, 400);
+      }
+      const bytes = Buffer.from(await file.arrayBuffer());
+      if (bytes.byteLength > WORKSPACE_UPLOAD_MAX_BYTES) {
+        return context.json(
+          { error: "文件大小超过 25 MB 上限，请压缩或拆分后再上传。" },
+          413,
+        );
+      }
+      try {
+        const result = await gateway.writeBytes(
+          context.req.param("botId"),
+          actorOf(context.var.actor),
+          {
+            path: resolved.path,
+            base64: bytes.toString("base64"),
+          },
+        );
+        return context.json(result);
+      } catch (error) {
+        return actionFailure(context, error);
+      }
+    },
+  );
+
   /**
    * The policy, readable and writable by an administrator.
    *
@@ -1370,6 +1429,54 @@ function statusFor(
 
 /** The default computer's id (agent-computer COMPUTER_BOT_ID default): calls that name no Bot. */
 const SHARED_COMPUTER_ID = "shared";
+
+/** Matches agent-computer/src/workspace.ts writeBytes default limit (25 MB). */
+export const WORKSPACE_UPLOAD_MAX_BYTES = 25 * 1024 * 1024;
+const WORKSPACE_UPLOAD_MULTIPART_ALLOWANCE = 512 * 1024;
+
+/**
+ * Validate and combine an optional workspace target directory and uploaded filename
+ * into a safe workspace-relative path before handing it to `gateway.writeBytes`.
+ */
+export function resolveWorkspaceUploadPath(
+  directory: string | null | undefined,
+  filename: string,
+): { ok: true; path: string } | { ok: false; error: string } {
+  const cleanName = filename.trim();
+  if (
+    !cleanName ||
+    cleanName === "." ||
+    cleanName === ".." ||
+    /[\\/\0\r\n]/.test(cleanName)
+  ) {
+    return { ok: false, error: "文件名无效，不能包含路径分隔符或特殊控制字符。" };
+  }
+
+  let dir = (directory ?? "").trim();
+  if (dir === "/workspace" || dir === "/workspace/") {
+    dir = "";
+  } else if (dir.startsWith("/workspace/")) {
+    dir = dir.slice("/workspace/".length);
+  }
+  if (dir === "." || dir === "./") {
+    dir = "";
+  } else if (dir.startsWith("./")) {
+    dir = dir.slice(2);
+  }
+  dir = dir.replace(/\/+$/, "");
+
+  if (!dir) {
+    return { ok: true, path: cleanName };
+  }
+  if (dir.startsWith("/") || /[\\\0\r\n]/.test(dir)) {
+    return { ok: false, error: "目标目录必须位于 /workspace 内部。" };
+  }
+  const segments = dir.split("/");
+  if (segments.some((seg) => !seg || seg === "." || seg === "..")) {
+    return { ok: false, error: "目标目录不能包含 '..' 或无效路径段。" };
+  }
+  return { ok: true, path: `${segments.join("/")}/${cleanName}` };
+}
 
 /** How the fleet labels one computer: a Bot's, the default one, or left over from a deleted Bot. */
 export function ownerFields(

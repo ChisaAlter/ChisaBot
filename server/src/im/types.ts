@@ -106,15 +106,25 @@ export type ImReply = {
 
 export type ImDeliveryReceipt = { messageIds: string[] };
 
+export interface ImStreamSession {
+  /** 推送当前已生成的增量文本（已按平台格式整理并截断至单段上限）。 */
+  update(text: string): Promise<void>;
+  /** 用最终裁决后的完整回复收尾（超长自动拆段补发）并返回消息回执。 */
+  finish(reply: ImReply): Promise<ImDeliveryReceipt | undefined>;
+  /** 中止流式会话（例如静默跳过、连接停止或流式更新失败时清理占位状态）。 */
+  abort(reason?: string): Promise<void>;
+}
+
 export interface ImAdapter {
   readonly platform: ImPlatform;
   start(): Promise<void>;
   stop(): Promise<void>;
   /** 回复一条消息。 */
   send(reply: ImReply): Promise<ImDeliveryReceipt | undefined>;
-  /** 「正在输入」之类的提示，可选。 */
+  /** 「正在输入」或处理中反馈，可选。 */
   typing?(inbound: ImInbound): Promise<void>;
-  /** 回复前的占位（企业微信流式的转圈），可选。 */
+  /** 开启流式回复会话（原生流帧或原地编辑消息），可选。 */
+  beginStream?(inbound: ImInbound): Promise<ImStreamSession | null | undefined>;
   /** 一条消息每段最长多少字。 */
   readonly maxChunk: number;
   /** 这个平台能不能显示 Markdown。 */

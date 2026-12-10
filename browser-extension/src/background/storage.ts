@@ -13,8 +13,8 @@ import type {
   ThemeId,
 } from "../types/protocol";
 
-const AUTH_KEY = "chisabot_companion_auth_v1";
-const SETTINGS_KEY = "chisabot_companion_settings_v1";
+export const AUTH_KEY = "chisabot_companion_auth_v1";
+export const SETTINGS_KEY = "chisabot_companion_settings_v1";
 
 const VALID_THEMES = new Set<ThemeId>([
   "sky",
@@ -43,6 +43,8 @@ export function defaultSettings(): CompanionLocalSettings {
     appearance: defaultAppearance(),
     selectedBotId: DEFAULT_COMPANION_EXTENSION_CONFIG.selectedBotId ?? null,
     attachedByDefault: DEFAULT_COMPANION_EXTENSION_CONFIG.attached ?? true,
+    selectionToolbarEnabled: true,
+    selectionToolbarDisabledDomains: [],
   };
 }
 
@@ -70,6 +72,14 @@ export function normalizeSettings(raw: unknown): CompanionLocalSettings {
   }
   if (typeof input.attachedByDefault === "boolean") {
     base.attachedByDefault = input.attachedByDefault;
+  }
+  if (typeof input.selectionToolbarEnabled === "boolean") {
+    base.selectionToolbarEnabled = input.selectionToolbarEnabled;
+  }
+  if (Array.isArray(input.selectionToolbarDisabledDomains)) {
+    base.selectionToolbarDisabledDomains = normalizeBlockedDomains(
+      input.selectionToolbarDisabledDomains,
+    );
   }
   if (input.appearance && typeof input.appearance === "object") {
     const ap = input.appearance as Record<string, unknown>;

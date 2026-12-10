@@ -11,26 +11,40 @@ import {
   type ScheduleView,
 } from "../../../../shared/schedules";
 
+import type { SchedulePresetInitial } from "@/lib/schedule-edit";
+
 /**
  * 「去对话创建定时任务」填进输入框的起手句（审查模块 13 S4）：中性，不替用户决定做什么，
  * 尤其不预设对外推送（notify_push）或整理记忆（memory_dream）。只填不发，用户补完自己按发送。
  */
 export const SCHEDULE_STARTER = "帮我设一个定时任务：";
 
-/** 空状态的起手句：都是提醒类，留空让用户补内容；只填进输入框，不发送。 */
-export const SCHEDULE_PRESETS = [
+/** 空状态的快速预设：点击后直接打开新建定时任务弹窗并预填重复方式与时间。 */
+export const SCHEDULE_PRESETS: ReadonlyArray<{
+  id: string;
+  label: string;
+  prompt: string;
+  initial: SchedulePresetInitial;
+}> = [
   {
     id: "tomorrow",
     label: "明早 9 点提醒我…",
     prompt: "明天早上 9 点提醒我：",
+    initial: { repeat: "once", offsetDays: 1, time: "09:00" },
   },
   {
     id: "workday",
     label: "每个工作日提醒我…",
     prompt: "每个工作日 18:00 提醒我：",
+    initial: { repeat: "weekdays", time: "18:00" },
   },
-  { id: "weekly", label: "每周提醒我…", prompt: "每周日晚上 9 点提醒我：" },
-] as const;
+  {
+    id: "weekly",
+    label: "每周提醒我…",
+    prompt: "每周日晚上 9 点提醒我：",
+    initial: { repeat: "weekly", days: [7], time: "21:00" },
+  },
+];
 
 /** 详情里的运行记录一次多看几条（S7）。服务端每个任务最多留 50 条（service.ts 修剪到 50）。 */
 export const RUNS_PAGE = 20;

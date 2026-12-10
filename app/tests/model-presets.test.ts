@@ -39,11 +39,19 @@ describe("shared model provider presets", () => {
       "groq",
       "ollama",
       "lmstudio",
+      "magpie",
       "custom-openai",
       "custom-anthropic",
     ]) {
       expect(ids.has(requiredId)).toBe(true);
     }
+    const magpie = MODEL_PROVIDER_PRESETS.find((p) => p.id === "magpie");
+    expect(magpie).toBeDefined();
+    expect(magpie?.featured).toBe(false);
+    expect(magpie?.provider).toBe("openai");
+    expect(magpie?.baseUrl).toBe("http://magpie:3425/v1");
+    expect(magpie?.useApiKey).toBe(true);
+    expect(magpie?.category).toBe("local");
     const categories = new Set(MODEL_PROVIDER_PRESETS.map((p) => p.category));
     expect(categories.has("global")).toBe(true);
     expect(categories.has("china")).toBe(true);
@@ -91,6 +99,12 @@ describe("shared model provider presets", () => {
     expect(
       findMatchingModelPreset("openai", "http://localhost:11434/v1")?.id,
     ).toBe("ollama");
+    expect(
+      findMatchingModelPreset("openai", "http://magpie:3425/v1")?.id,
+    ).toBe("magpie");
+    expect(
+      findMatchingModelPreset("openai", "http://magpie:3425")?.id,
+    ).toBe("magpie");
     expect(
       findMatchingModelPreset("openai", "https://custom.gateway.internal/v1")
         ?.id,
