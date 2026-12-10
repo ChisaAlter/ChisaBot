@@ -515,3 +515,83 @@ export async function readEarlierThreadMessages(
     if (timeout !== undefined) clearTimeout(timeout);
   }
 }
+
+export type StoredThreadWindow = StoredThreadPage & {
+  start?: number;
+  end?: number;
+  hasNewer?: boolean;
+};
+
+/**
+ * Read a history window centered around `aroundMessageId` without touching the full-thread sync cache.
+ */
+export async function readAroundThreadMessages(
+  threadId: string,
+  agentId: string,
+  aroundMessageId: string,
+  options: { limit?: number; deadlineMs?: number } = {},
+): Promise<StoredThreadWindow> {
+  const controller = new AbortController();
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  const deadlineMs = options.deadlineMs ?? THREAD_MESSAGES_DEADLINE_MS;
+  const unavailable: StoredThreadWindow = {
+    ...UNAVAILABLE_THREAD,
+    hasMore: false,
+    hasNewer: false,
+  };
+
+  try {
+    if (isBotDeleted(agentId) || !aroundMessageId.trim()) return unavailable;
+    const read = async (): Promise<StoredThreadWindow> => {
+      const params = new URLSearchParams();
+      params.set("agentId", agentId);
+      params.set("aroundMessageId", aroundMessageId);
+      params.set(
+        "limit",
+        String(Math.trunc(options.limit ?? HISTORY_PAGE_MESSAGES)),
+      );
+      const response = await tryClient(
+        `/api/conversations/threads/${encodeURIComponent(threadId)}/messages?${params}`,
+        { signal: controller.signal },
+      );
+      if (!response.ok) return unavailable;
+      const body: unknown = await response.json();
+      if (!body || typeof body !== "object") return unavailable;
+      const record = body as {
+        messages?: unknown;
+        start?: unknown;
+        end?: unknown;
+        total?: unknown;
+        hasMore?: unknown;
+        hasNewer?: unknown;
+        olderCursor?: unknown;
+      };
+      if (!Array.isArray(record.messages)) return unavailable;
+      return {
+        ...readableTurns(record.messages),
+        partial: true,
+        hasMore: record.hasMore === true,
+        hasNewer: record.hasNewer === true,
+        ...(typeof record.start === "number" ? { start: record.start } : {}),
+        ...(typeof record.end === "number" ? { end: record.end } : {}),
+        ...(typeof record.total === "number" ? { total: record.total } : {}),
+        ...(typeof record.olderCursor === "string"
+          ? { olderCursor: record.olderCursor }
+          : {}),
+      };
+    };
+
+    const deadline = new Promise<StoredThreadWindow>((resolve) => {
+      timeout = setTimeout(() => {
+        controller.abort();
+        resolve(unavailable);
+      }, deadlineMs);
+    });
+
+    return await Promise.race([read(), deadline]);
+  } catch {
+    return unavailable;
+  } finally {
+    if (timeout !== undefined) clearTimeout(timeout);
+  }
+}

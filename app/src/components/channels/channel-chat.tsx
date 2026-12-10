@@ -160,11 +160,13 @@ import {
   useRestoredInboxTriage,
   withdrawMessageDetailed,
 } from "@/lib/conversations/thread-inbox";
+import { REVEAL_MESSAGE_EVENT } from "@/lib/chat/virtual-transcript";
 import {
   consumePrefetchedThreadMessages,
   HISTORY_PAGE_MESSAGES,
   HISTORY_RETRY_DELAYS_MS,
   INITIAL_TAIL_MESSAGES,
+  readAroundThreadMessages,
   readEarlierThreadMessages,
   readThreadMessages,
   type StoredThread,
@@ -443,6 +445,63 @@ function prependStoredMessages(local: Message[], older: Message[]): Message[] {
   const localIds = new Set(local.map((message) => message.id));
   const prepend = older.filter((message) => !localIds.has(message.id));
   return prepend.length === 0 ? local : [...prepend, ...local];
+}
+
+/**
+ * Merge an anchor-window slice fetched via `?aroundMessageId=` into the loaded transcript while
+ * preserving exact chronological order across multiple non-contiguous jumps and keeping the live tail.
+ */
+export function mergeWindowedMessages(
+  local: Message[],
+  windowMessages: Message[],
+  windowStart: number | undefined,
+  orderMap: Map<string, number>,
+): Message[] {
+  if (windowMessages.length === 0) return local;
+  if (typeof windowStart === "number" && windowStart >= 0) {
+    for (let i = 0; i < windowMessages.length; i += 1) {
+      const msg = windowMessages[i];
+      if (msg) orderMap.set(msg.id, windowStart + i);
+    }
+  }
+  const byId = new Map<string, Message>();
+  const insertionRank = new Map<string, number>();
+  let rank = 0;
+  // Place newly fetched older window first when server indices are unknown.
+  for (const msg of windowMessages) {
+    if (!byId.has(msg.id)) {
+      byId.set(msg.id, msg);
+      insertionRank.set(msg.id, rank++);
+    }
+  }
+  let added = false;
+  for (const msg of local) {
+    if (!byId.has(msg.id)) {
+      byId.set(msg.id, msg);
+      insertionRank.set(msg.id, rank++);
+    } else {
+      // Preserve live local instance if already present (e.g. streaming or annotated state).
+      byId.set(msg.id, msg);
+    }
+  }
+  const localIdSet = new Set(local.map((m) => m.id));
+  for (const msg of windowMessages) {
+    if (!localIdSet.has(msg.id)) {
+      added = true;
+      break;
+    }
+  }
+  if (!added) return local;
+  return Array.from(byId.values()).sort((a, b) => {
+    const orderA = orderMap.get(a.id);
+    const orderB = orderMap.get(b.id);
+    if (orderA !== undefined && orderB !== undefined && orderA !== orderB) {
+      return orderA - orderB;
+    }
+    if (orderA !== undefined && orderB === undefined) return -1;
+    if (orderA === undefined && orderB !== undefined) return 1;
+    return (insertionRank.get(a.id) ?? 0) - (insertionRank.get(b.id) ?? 0);
+  });
 }
 
 export { toMessageContent };
@@ -757,8 +816,13 @@ export function ChannelChat({
   const olderHistoryCursorRef = useRef<string | null>(null);
   const earlierHistoryInFlightRef = useRef(false);
   const historyPaginationGeneration = useRef(0);
+  /** 记录已加载消息的服务器下标，保证跨锚点多次跳转合并后仍严格保持时间序。 */
+  const messageOrderRef = useRef<Map<string, number>>(new Map());
+  const windowLoadInFlightRef = useRef<Map<string, Promise<boolean>>>(new Map());
   useExternalConnection(channel.threadId || "__thread__", () => {
     const generation = ++historyPaginationGeneration.current;
+    messageOrderRef.current.clear();
+    windowLoadInFlightRef.current.clear();
     return () => {
       if (historyPaginationGeneration.current === generation)
         historyPaginationGeneration.current += 1;
@@ -769,7 +833,73 @@ export function ChannelChat({
     olderHistoryCursorRef.current = cursor ?? null;
     setHasEarlierHistory(Boolean(stored.partial && cursor));
     setEarlierHistoryFailed(false);
+    if (typeof stored.total === "number" && stored.messages.length > 0) {
+      const start = Math.max(0, stored.total - stored.messages.length);
+      for (let i = 0; i < stored.messages.length; i += 1) {
+        const msg = stored.messages[i];
+        if (msg) messageOrderRef.current.set(msg.id, start + i);
+      }
+    }
   }, []);
+  const loadMessageWindow = useCallback(
+    async (messageId: string): Promise<boolean> => {
+      const trimmedId = messageId.trim();
+      if (!trimmedId) return false;
+      const current = agentRef.current;
+      if (current.messages.some((msg) => msg.id === trimmedId)) {
+        return true;
+      }
+      const existing = windowLoadInFlightRef.current.get(trimmedId);
+      if (existing) return existing;
+      const generation = historyPaginationGeneration.current;
+      const promise = readAroundThreadMessages(
+        channel.threadId,
+        runtimeAgentId,
+        trimmedId,
+        {
+          limit: HISTORY_PAGE_MESSAGES,
+          deadlineMs: THREAD_MESSAGES_RETRY_DEADLINE_MS,
+        },
+      )
+        .then((page) => {
+          if (historyPaginationGeneration.current !== generation) return false;
+          if (page.availability === "unavailable" || page.messages.length === 0) {
+            return false;
+          }
+          const latest = agentRef.current;
+          const merged = mergeWindowedMessages(
+            latest.messages,
+            page.messages,
+            page.start,
+            messageOrderRef.current,
+          );
+          if (merged !== latest.messages) latest.setMessages(merged);
+          if (page.unreadable > 0) {
+            setUnreadable((count) => count + page.unreadable);
+          }
+          return merged.some((msg) => msg.id === trimmedId);
+        })
+        .catch(() => false)
+        .finally(() => {
+          if (windowLoadInFlightRef.current.get(trimmedId) === promise) {
+            windowLoadInFlightRef.current.delete(trimmedId);
+          }
+        });
+      windowLoadInFlightRef.current.set(trimmedId, promise);
+      return promise;
+    },
+    [channel.threadId, runtimeAgentId],
+  );
+  useWindowEvent(REVEAL_MESSAGE_EVENT, (event) => {
+    const detail = (
+      event as CustomEvent<{ messageId?: string; channelId?: string }>
+    ).detail;
+    const messageId = detail?.messageId;
+    if (!messageId) return;
+    if (detail?.channelId && detail.channelId !== channel.id) return;
+    if (agentRef.current.messages.some((msg) => msg.id === messageId)) return;
+    void loadMessageWindow(messageId);
+  });
   const loadEarlierHistory = useCallback(() => {
     const cursor = olderHistoryCursorRef.current;
     if (!cursor || earlierHistoryInFlightRef.current) return;
@@ -3697,6 +3827,7 @@ export function ChannelChat({
               earlierHistoryLoading={earlierHistoryLoading}
               earlierHistoryFailed={earlierHistoryFailed}
               onLoadEarlierHistory={loadEarlierHistory}
+              onLoadMessageWindow={loadMessageWindow}
               transcriptNotice={transcriptNotice}
               notice={notice}
               onSubmit={async (draft) => {

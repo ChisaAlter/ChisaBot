@@ -235,6 +235,48 @@ export function messagesPageBefore(
   return pageFromSlice(messages, slice, end - slice.length, end, prefix);
 }
 
+/** 以某条消息为锚点截取前后窗口，供会话内搜索与 ?message= 深链直接跳转到未加载的早期历史。 */
+export type MessagesWindowPage = MessagesPage & {
+  hasNewer: boolean;
+  anchorIndex: number;
+};
+
+export function messagesWindowAround(
+  messages: readonly unknown[],
+  aroundMessageId: string | null,
+  limit: number,
+  prefix?: readonly string[],
+): MessagesWindowPage | null {
+  if (!aroundMessageId) return null;
+  const anchor = messages.findIndex(
+    (message) =>
+      typeof message === "object" &&
+      message !== null &&
+      (message as { id?: unknown }).id === aroundMessageId,
+  );
+  if (anchor < 0) return null;
+  const capped = Math.min(Math.max(limit, 1), MAX_TAIL_MESSAGES);
+  const half = Math.floor(capped / 2);
+  let start = Math.max(0, anchor - half);
+  const end = Math.min(messages.length, start + capped);
+  if (end - start < capped) {
+    start = Math.max(0, end - capped);
+  }
+  const slice = messages.slice(start, end);
+  const page = pageFromSlice(
+    messages,
+    slice,
+    start,
+    end,
+    start > 0 ? (prefix ?? prefixHashes(messages)) : [],
+  );
+  return {
+    ...page,
+    hasNewer: end < messages.length,
+    anchorIndex: anchor - start,
+  };
+}
+
 /** 从某条服务器消息（含它）往后的窗口；找不到时返回 null，调用方退回整份。 */
 export function sliceMessagesFromId(
   messages: readonly unknown[],
@@ -344,6 +386,7 @@ export const threadMessagesDelta: MiddlewareHandler = async (context, next) => {
     !url.searchParams.has("cursor") &&
     !url.searchParams.has("tail") &&
     !url.searchParams.has("before") &&
+    !url.searchParams.has("aroundMessageId") &&
     !url.searchParams.has("from")
   )
     return;
@@ -362,9 +405,10 @@ export const threadMessagesDelta: MiddlewareHandler = async (context, next) => {
   const since = url.searchParams.get("since");
   const cursor = url.searchParams.get("cursor");
   const before = url.searchParams.get("before");
+  const aroundMessageId = url.searchParams.get("aroundMessageId");
   const from = url.searchParams.get("from");
   const tail =
-    !since && !cursor && before === null
+    !since && !cursor && before === null && aroundMessageId === null
       ? parseTailLimit(url.searchParams.get("tail"))
       : null;
   const key = `${fastHash36(raw)}.${raw.length}`;
@@ -416,6 +460,18 @@ export const threadMessagesDelta: MiddlewareHandler = async (context, next) => {
       if (!page) {
         status = 409;
         answer = { error: "History cursor is stale." };
+      } else {
+        const { messages: pageMessages, ...pageMeta } = page;
+        answer = { ...rest, ...pageMeta, messages: pageMessages };
+      }
+    } else if (aroundMessageId !== null) {
+      const limit =
+        parseTailLimit(url.searchParams.get("limit")) ??
+        DEFAULT_HISTORY_PAGE_MESSAGES;
+      const page = messagesWindowAround(messages, aroundMessageId, limit);
+      if (!page) {
+        status = 404;
+        answer = { error: "Message not found." };
       } else {
         const { messages: pageMessages, ...pageMeta } = page;
         answer = { ...rest, ...pageMeta, messages: pageMessages };
@@ -666,17 +722,20 @@ export type ThreadMessagesReadParams = {
   hasTail: boolean;
   hasBefore: boolean;
   hasFrom: boolean;
+  hasAroundMessageId?: boolean;
   since: string | null;
   cursor: string | null;
   tail: number | null;
   before: string | null;
   from: string | null;
+  aroundMessageId?: string | null;
   limit: number;
 };
 
 export type ThreadMessagesReadResult =
   | { kind: "raw"; body: { messages: unknown[] } }
   | { kind: "stale"; status: 409; body: { error: string } }
+  | { kind: "not_found"; status: 404; body: { error: string } }
   | { kind: "delta"; body: Record<string, unknown> };
 
 /**
@@ -704,9 +763,14 @@ export async function readCachedThreadMessages(options: {
     !params.hasCursor &&
     !params.hasTail &&
     !params.hasBefore &&
+    !params.hasAroundMessageId &&
     !params.hasFrom;
   const isBefore = !isPlainRead && params.before !== null;
-  const isTail = !isPlainRead && !isBefore && params.tail !== null;
+  const isAround =
+    !isPlainRead &&
+    !isBefore &&
+    Boolean(params.hasAroundMessageId && params.aroundMessageId !== undefined);
+  const isTail = !isPlainRead && !isBefore && !isAround && params.tail !== null;
 
   // 快速路径：摘要一致且已具备完整注解快照，直接短路（0 JSONB 传输、0 注解、0 哈希）
   if (digestMatches) {
@@ -720,6 +784,7 @@ export async function readCachedThreadMessages(options: {
     if (
       !isPlainRead &&
       !isBefore &&
+      !isAround &&
       !isTail &&
       !params.from &&
       cached.annotatedComplete &&
@@ -919,6 +984,38 @@ export async function readCachedThreadMessages(options: {
         kind: "stale",
         status: 409,
         body: { error: "History cursor is stale." },
+      };
+    }
+    const { messages: pageMessages, ...pageMeta } = page;
+    const annotatedPage =
+      digestMatches &&
+      cached.annotatedComplete &&
+      cached.annotatedMessages !== null
+        ? cached.annotatedMessages.slice(page.start, page.end)
+        : (await annotate(pageMessages)).messages;
+    return {
+      kind: "delta",
+      body: {
+        ...pageMeta,
+        messages: annotatedPage,
+      },
+    };
+  }
+
+  if (isAround) {
+    const rp = ensureRawPrefix();
+    saveCache();
+    const page = messagesWindowAround(
+      rawMessages,
+      params.aroundMessageId ?? null,
+      params.limit,
+      rp,
+    );
+    if (!page) {
+      return {
+        kind: "not_found",
+        status: 404,
+        body: { error: "Message not found." },
       };
     }
     const { messages: pageMessages, ...pageMeta } = page;

@@ -71,7 +71,9 @@ export function MessageFind({
         // CR-P2-04：首段 4s 内快轮询；超时后只要还露着就慢轮询（快照晚到 / 慢连），
         // 换 ?message= 或再次点同一命中（visible 抖动）会重跑本连接。
         window.dispatchEvent(
-          new CustomEvent(REVEAL_MESSAGE_EVENT, { detail: { messageId } }),
+          new CustomEvent(REVEAL_MESSAGE_EVENT, {
+            detail: { messageId, channelId },
+          }),
         );
         const elapsed = Date.now() - started;
         if (elapsed >= MESSAGE_FIND_MAX_WAIT_MS) return;

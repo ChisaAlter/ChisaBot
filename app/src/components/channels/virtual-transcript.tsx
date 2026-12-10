@@ -1,4 +1,10 @@
-import { IconChevronDown, IconChevronUp, IconX } from "@tabler/icons-react";
+import {
+  IconAlertTriangle,
+  IconChevronDown,
+  IconChevronUp,
+  IconList,
+  IconX,
+} from "@tabler/icons-react";
 import {
   type ReactNode,
   type RefObject,
@@ -18,6 +24,10 @@ import { Input } from "@/components/ui/input";
 import { useMessageScroller } from "@/components/ui/message-scroller";
 import { useExternalConnection, useWindowEvent } from "@/hooks";
 import { MESSAGE_FLASH_CLASS } from "@/lib/channels/focus-message";
+import {
+  highlightParts,
+  useChannelInThreadSearch,
+} from "@/lib/channels/search";
 import type {
   TranscriptDataLayer,
   TranscriptScrollOptions,
@@ -287,9 +297,74 @@ export function useVirtuaDataLayer<Row extends { id: string }>(
 /** 应用内搜索里当前命中的那一行带的标记（高亮复用 `message-flash`，不加新样式）。 */
 export const FIND_CURRENT_ATTR = "data-find-current";
 
+export type TranscriptFindHit = {
+  id: string;
+  snippet: string;
+  highlight?: { start: number; end: number };
+  role?: string | null;
+  createdAt?: string | null;
+  approximateTimestamp?: boolean;
+  loaded: boolean;
+};
+
+function localSnippetAround(
+  text: string,
+  query: string,
+  radius = 36,
+): { snippet: string; highlight: { start: number; end: number } } {
+  const clean = text.replace(/\s+/g, " ").trim();
+  const lower = clean.toLocaleLowerCase();
+  const needle = query.trim().toLocaleLowerCase();
+  const at = needle ? lower.indexOf(needle) : -1;
+  if (at < 0) {
+    const snippet = clean.length > radius * 2 ? `${clean.slice(0, radius * 2)}…` : clean;
+    return { snippet, highlight: { start: 0, end: 0 } };
+  }
+  const start = Math.max(0, at - radius);
+  const end = Math.min(clean.length, at + needle.length + radius);
+  const prefix = start > 0 ? "…" : "";
+  const suffix = end < clean.length ? "…" : "";
+  const slice = clean.slice(start, end);
+  const snippet = `${prefix}${slice}${suffix}`;
+  const hi = snippet.toLocaleLowerCase().indexOf(needle);
+  return {
+    snippet,
+    highlight:
+      hi >= 0
+        ? { start: hi, end: hi + needle.length }
+        : { start: prefix.length, end: prefix.length + needle.length },
+  };
+}
+
+function formatHitTimestamp(
+  iso: string | null | undefined,
+  approximate?: boolean,
+): string {
+  if (!iso) return "";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  const now = new Date();
+  const sameDay =
+    date.getFullYear() === now.getFullYear() &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate();
+  const hh = String(date.getHours()).padStart(2, "0");
+  const mm = String(date.getMinutes()).padStart(2, "0");
+  const base = sameDay
+    ? `${hh}:${mm}`
+    : `${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")} ${hh}:${mm}`;
+  return approximate ? `约 ${base}` : base;
+}
+
+function roleLabelOf(role: string | null | undefined): string {
+  if (role === "user") return "用户";
+  if (role === "assistant") return "助手";
+  return "";
+}
+
 /**
- * 会话内 Ctrl+F（只在虚拟化打开时拦截：未挂载的行浏览器搜不到）。
- * 在数据里搜，命中后经数据层滚到那一行（未挂载返回 false 就下一帧重试），再给那一行闪一下高亮。
+ * 会话内 Ctrl+F：即时扫描已加载窗口，并在提供 `channelId` 时并行防抖查询服务端全量历史。
+ * 选中未加载的早期命中时，先通过 `onLoadMessageWindow` 拉取锚点窗口，再滚动并闪烁高亮。
  */
 export function TranscriptFindBar<Row extends { id: string }>({
   dataLayer,
@@ -297,29 +372,138 @@ export function TranscriptFindBar<Row extends { id: string }>({
   viewportRef,
   onClose,
   leaving = false,
+  channelId,
+  onLoadMessageWindow,
 }: {
   dataLayer: TranscriptDataLayer<Row>;
   textOf: (row: Row) => string | null;
   viewportRef: RefObject<HTMLElement | null>;
   onClose: () => void;
   leaving?: boolean;
+  channelId?: string;
+  onLoadMessageWindow?: (messageId: string) => Promise<boolean>;
 }) {
   const [query, setQuery] = useState("");
-  const hits = useMemo(
-    () => findTranscriptMatches(dataLayer.items, query, textOf),
-    [dataLayer.items, query, textOf],
+  const [listOpen, setListOpen] = useState(false);
+  const trimmedQuery = query.trim();
+
+  const loadedIds = useMemo(
+    () => new Set(dataLayer.items.map((item) => item.id)),
+    [dataLayer.items],
   );
-  // 搜索词变了从最新（最下面）那条开始，和浏览器从视口附近开始的手感接近。
-  const [prevHits, setPrevHits] = useState(hits);
+
+  const localHits = useMemo<TranscriptFindHit[]>(() => {
+    if (!trimmedQuery) return [];
+    const matchedIds = findTranscriptMatches(dataLayer.items, trimmedQuery, textOf);
+    if (matchedIds.length === 0) return [];
+    const byId = new Map(dataLayer.items.map((item) => [item.id, item]));
+    return matchedIds.map((id) => {
+      const row = byId.get(id);
+      const rawText = row ? (textOf(row) ?? "") : "";
+      const { snippet, highlight } = localSnippetAround(rawText, trimmedQuery);
+      const maybeRole =
+        row && typeof row === "object" && "role" in row
+          ? String((row as { role?: unknown }).role ?? "")
+          : null;
+      return {
+        id,
+        snippet,
+        highlight,
+        role: maybeRole || null,
+        loaded: true,
+      };
+    });
+  }, [dataLayer.items, trimmedQuery, textOf]);
+
+  const serverSearch = useChannelInThreadSearch(channelId, query);
+  const hasServerData =
+    Boolean(channelId) &&
+    trimmedQuery.length > 0 &&
+    serverSearch.debouncedQuery === trimmedQuery &&
+    serverSearch.data !== undefined;
+
+  const hits = useMemo<TranscriptFindHit[]>(() => {
+    if (!trimmedQuery) return [];
+    if (!hasServerData || !serverSearch.data) return localHits;
+    const merged: TranscriptFindHit[] = [];
+    const seen = new Set<string>();
+    // 服务端按最新到最旧返回，反转为旧→新，与本地 findTranscriptMatches 顺序一致。
+    const chronological = [...serverSearch.data.hits].reverse();
+    for (const hit of chronological) {
+      if (!hit.messageId || seen.has(hit.messageId)) continue;
+      seen.add(hit.messageId);
+      merged.push({
+        id: hit.messageId,
+        snippet: hit.snippet,
+        highlight: hit.highlight,
+        role: hit.role,
+        createdAt: hit.createdAt,
+        approximateTimestamp: hit.approximateTimestamp,
+        loaded: loadedIds.has(hit.messageId),
+      });
+    }
+    for (const local of localHits) {
+      if (seen.has(local.id)) continue;
+      seen.add(local.id);
+      merged.push(local);
+    }
+    return merged;
+  }, [trimmedQuery, hasServerData, serverSearch.data, localHits, loadedIds]);
+
+  const displayTotal = hasServerData
+    ? Math.max(hits.length, serverSearch.data?.total ?? 0)
+    : hits.length;
+
+  const fallbackNotice = useMemo(() => {
+    if (!channelId || !trimmedQuery) return null;
+    if (
+      serverSearch.debouncedQuery === trimmedQuery &&
+      serverSearch.isError &&
+      !serverSearch.isSearching
+    ) {
+      return "服务端搜索暂不可用，当前仅搜索已加载消息";
+    }
+    if (hasServerData && serverSearch.data?.backfillComplete === false) {
+      return "历史索引补齐中，结果可能不完整";
+    }
+    return null;
+  }, [
+    channelId,
+    trimmedQuery,
+    serverSearch.debouncedQuery,
+    serverSearch.isError,
+    serverSearch.isSearching,
+    hasServerData,
+    serverSearch.data?.backfillComplete,
+  ]);
+
+  const hitIdsKey = useMemo(() => hits.map((h) => h.id).join("\0"), [hits]);
+  const [prevQuery, setPrevQuery] = useState(trimmedQuery);
+  const [prevHitIdsKey, setPrevHitIdsKey] = useState(hitIdsKey);
   const [current, setCurrent] = useState(hits.length > 0 ? hits.length - 1 : -1);
-  if (prevHits !== hits) {
-    setPrevHits(hits);
+
+  if (prevQuery !== trimmedQuery) {
+    setPrevQuery(trimmedQuery);
+    setPrevHitIdsKey(hitIdsKey);
     setCurrent(hits.length > 0 ? hits.length - 1 : -1);
+  } else if (prevHitIdsKey !== hitIdsKey) {
+    const prevTargetId = current >= 0 ? prevHitIdsKey.split("\0")[current] : undefined;
+    setPrevHitIdsKey(hitIdsKey);
+    if (prevTargetId) {
+      const nextIndex = hits.findIndex((h) => h.id === prevTargetId);
+      setCurrent(nextIndex >= 0 ? nextIndex : hits.length > 0 ? hits.length - 1 : -1);
+    } else {
+      setCurrent(hits.length > 0 ? hits.length - 1 : -1);
+    }
   }
 
-  const target = current >= 0 ? hits[current] : undefined;
+  const activeHit = current >= 0 ? hits[current] : undefined;
+  const target = activeHit?.id;
   const layerRef = useRef(dataLayer);
   layerRef.current = dataLayer;
+  const loadWindowRef = useRef(onLoadMessageWindow);
+  loadWindowRef.current = onLoadMessageWindow;
+
   useExternalConnection(
     target !== undefined ? `${target}\0${refKey(viewportRef)}` : false,
     (_key, signal) => {
@@ -334,7 +518,7 @@ export function TranscriptFindBar<Row extends { id: string }>({
           `[data-message-id="${CSS.escape(target)}"]`,
         );
         if (!row) {
-          if (tries++ < 30) frame = requestAnimationFrame(attempt);
+          if (tries++ < 45) frame = requestAnimationFrame(attempt);
           return;
         }
         marked = row;
@@ -350,12 +534,21 @@ export function TranscriptFindBar<Row extends { id: string }>({
       const attempt = () => {
         if (signal.aborted) return;
         if (!layerRef.current.scrollToMessage(target, { align: "center" })) {
-          if (tries++ < 30) frame = requestAnimationFrame(attempt);
+          if (tries++ < 45) frame = requestAnimationFrame(attempt);
           return;
         }
         frame = requestAnimationFrame(mark);
       };
-      attempt();
+      const isLoaded = layerRef.current.items.some((item) => item.id === target);
+      if (!isLoaded && loadWindowRef.current) {
+        void loadWindowRef.current(target).then(() => {
+          if (!signal.aborted) {
+            frame = requestAnimationFrame(attempt);
+          }
+        });
+      } else {
+        attempt();
+      }
       return () => {
         cancelAnimationFrame(frame);
         if (flashTimer) clearTimeout(flashTimer);
@@ -373,65 +566,175 @@ export function TranscriptFindBar<Row extends { id: string }>({
       aria-hidden={leaving || undefined}
       aria-label="在对话中查找"
       className={cn(
-        "absolute top-12 right-4 z-find-bar flex items-center gap-1 rounded-xl border border-[var(--line-strong)] p-1 shadow-sm transition-[opacity,transform] duration-150 ease-out motion-reduce:transition-none",
+        "absolute top-12 right-4 z-find-bar flex flex-col items-end gap-1.5 transition-[opacity,transform] duration-150 ease-out motion-reduce:transition-none",
         leaving ? "pointer-events-none -translate-y-1 opacity-0" : "ch-content-enter",
       )}
-      data-surface="elevated"
       data-testid={leaving ? undefined : "transcript-find"}
       inert={leaving}
     >
-      <Input
-        aria-label="查找"
-        autoFocus
-        className="h-7 w-48"
-        onChange={(event) => setQuery(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key === "Escape") {
-            event.preventDefault();
-            onClose();
-          } else if (event.key === "Enter") {
-            event.preventDefault();
-            step(event.shiftKey ? 1 : -1);
-          }
-        }}
-        placeholder="在对话中查找"
-        value={query}
-      />
-      <span
-        aria-live="polite"
-        className="min-w-12 text-center text-muted-foreground text-xs tabular-nums"
-        data-testid="transcript-find-count"
+      <div
+        className="flex items-center gap-1 rounded-xl border border-[var(--line-strong)] p-1 shadow-sm"
+        data-surface="elevated"
       >
-        {query.trim()
-          ? `${hits.length === 0 ? 0 : current + 1}/${hits.length}`
-          : ""}
-      </span>
-      <Button
-        aria-label="上一个"
-        disabled={hits.length === 0}
-        onClick={() => step(-1)}
-        size="icon-sm"
-        variant="ghost"
-      >
-        <IconChevronUp />
-      </Button>
-      <Button
-        aria-label="下一个"
-        disabled={hits.length === 0}
-        onClick={() => step(1)}
-        size="icon-sm"
-        variant="ghost"
-      >
-        <IconChevronDown />
-      </Button>
-      <Button
-        aria-label="关闭查找"
-        onClick={onClose}
-        size="icon-sm"
-        variant="ghost"
-      >
-        <IconX />
-      </Button>
+        <Input
+          aria-label="查找"
+          autoFocus
+          className="h-7 w-44"
+          onChange={(event) => setQuery(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              event.preventDefault();
+              if (listOpen) {
+                setListOpen(false);
+              } else {
+                onClose();
+              }
+            } else if (event.key === "Enter") {
+              event.preventDefault();
+              step(event.shiftKey ? 1 : -1);
+            }
+          }}
+          placeholder="在对话中查找"
+          value={query}
+        />
+        <span
+          aria-live="polite"
+          className="min-w-12 text-center text-muted-foreground text-xs tabular-nums"
+          data-testid="transcript-find-count"
+        >
+          {trimmedQuery
+            ? `${hits.length === 0 ? 0 : current + 1}/${displayTotal}`
+            : ""}
+        </span>
+        <Button
+          aria-label="上一个"
+          disabled={hits.length === 0}
+          onClick={() => step(-1)}
+          size="icon-sm"
+          variant="ghost"
+        >
+          <IconChevronUp />
+        </Button>
+        <Button
+          aria-label="下一个"
+          disabled={hits.length === 0}
+          onClick={() => step(1)}
+          size="icon-sm"
+          variant="ghost"
+        >
+          <IconChevronDown />
+        </Button>
+        <Button
+          aria-expanded={listOpen}
+          aria-label="匹配列表"
+          className={cn(
+            listOpen && "bg-primary/15 text-primary hover:bg-primary/20",
+          )}
+          data-testid="transcript-find-list-toggle"
+          disabled={!trimmedQuery || hits.length === 0}
+          onClick={() => setListOpen((prev) => !prev)}
+          size="icon-sm"
+          variant="ghost"
+        >
+          <IconList />
+        </Button>
+        <Button
+          aria-label="关闭查找"
+          onClick={onClose}
+          size="icon-sm"
+          variant="ghost"
+        >
+          <IconX />
+        </Button>
+      </div>
+
+      {fallbackNotice ? (
+        <div
+          className="flex items-center gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-[11px] text-amber-800 dark:text-amber-200"
+          data-testid="transcript-find-notice"
+          role="status"
+        >
+          <IconAlertTriangle className="size-3.5 shrink-0" />
+          <span>{fallbackNotice}</span>
+        </div>
+      ) : null}
+
+      {listOpen && trimmedQuery && hits.length > 0 ? (
+        <section
+          aria-label="匹配消息列表"
+          className="w-[360px] max-w-[calc(100vw-2rem)] rounded-xl border border-[var(--line-strong)] p-1.5 shadow-md"
+          data-surface="elevated"
+          data-testid="transcript-find-popover"
+        >
+          <div className="flex items-center justify-between px-2.5 py-1 text-[11px] text-muted-foreground">
+            <span>{"在对话中查找 · 匹配消息"}</span>
+            <span className="tabular-nums">
+              {`${hits.length === 0 ? 0 : current + 1} / ${displayTotal}`}
+            </span>
+          </div>
+          <div className="mt-1 max-h-72 space-y-0.5 overflow-y-auto scrollbar-thin">
+            {hits.map((hit, index) => {
+              const isSelected = index === current;
+              const parts = highlightParts(hit.snippet, hit.highlight);
+              const roleLabel = roleLabelOf(hit.role);
+              const ts = formatHitTimestamp(
+                hit.createdAt,
+                hit.approximateTimestamp,
+              );
+              return (
+                <button
+                  className={cn(
+                    "w-full rounded-lg px-2.5 py-2 text-left transition-colors",
+                    isSelected
+                      ? "border border-primary/20 bg-primary/10"
+                      : "hover:bg-foreground/5",
+                  )}
+                  data-testid="transcript-find-popover-item"
+                  key={hit.id}
+                  onClick={() => setCurrent(index)}
+                  type="button"
+                >
+                  <div className="mb-0.5 flex items-center justify-between gap-2">
+                    <span
+                      className={cn(
+                        "rounded px-1.5 py-0.5 text-[10px] font-medium",
+                        hit.role === "assistant"
+                          ? isSelected
+                            ? "bg-primary text-primary-foreground"
+                            : "bg-primary/15 text-primary"
+                          : "bg-muted text-muted-foreground",
+                      )}
+                    >
+                      {roleLabel || (hit.loaded ? "消息" : "历史")}
+                    </span>
+                    {ts ? (
+                      <span
+                        className={cn(
+                          "text-[11px] tabular-nums",
+                          isSelected
+                            ? "font-medium text-primary"
+                            : "text-muted-foreground",
+                        )}
+                      >
+                        {ts}
+                      </span>
+                    ) : null}
+                  </div>
+                  <p className="truncate text-[12.5px] leading-5 text-muted-foreground">
+                    {parts.before}
+                    {parts.match ? (
+                      <mark className="rounded-sm bg-primary/20 px-0.5 font-medium text-foreground">
+                        {parts.match}
+                      </mark>
+                    ) : null}
+                    {parts.after}
+                  </p>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      ) : null}
     </search>
   );
 }
@@ -510,6 +813,8 @@ export function TranscriptFindControls<Row extends { id: string }>({
   layerRef,
   textOf,
   onRequestAllHistory,
+  channelId,
+  onLoadMessageWindow,
 }: {
   items: readonly Row[];
   virtual?: boolean;
@@ -519,6 +824,8 @@ export function TranscriptFindControls<Row extends { id: string }>({
   layerRef: { current: TranscriptDataLayer<Row> | null };
   textOf: (row: Row) => string | null;
   onRequestAllHistory?: () => void;
+  channelId?: string;
+  onLoadMessageWindow?: (messageId: string) => Promise<boolean>;
 }) {
   const virtuaLayer = useVirtuaDataLayer(
     items,
@@ -537,7 +844,13 @@ export function TranscriptFindControls<Row extends { id: string }>({
     layerRef.current = null;
   });
   useWindowEvent(REVEAL_MESSAGE_EVENT, (event) => {
-    const id = (event as CustomEvent<{ messageId?: string }>).detail?.messageId;
+    const detail = (
+      event as CustomEvent<{ messageId?: string; channelId?: string }>
+    ).detail;
+    const id = detail?.messageId;
+    if (detail?.channelId && channelId && detail.channelId !== channelId) {
+      return;
+    }
     const layer = layerRef.current;
     if (id && layer?.items.some((item) => item.id === id))
       layer.scrollToMessage(id, { align: "center" });
@@ -548,9 +861,11 @@ export function TranscriptFindControls<Row extends { id: string }>({
   useFindShortcut(true, viewportRef, openFind);
   return findPresence.mounted ? (
     <TranscriptFindBar
+      channelId={channelId}
       dataLayer={dataLayer}
       leaving={!findOpen}
       onClose={() => setFindOpen(false)}
+      onLoadMessageWindow={onLoadMessageWindow}
       textOf={textOf}
       viewportRef={viewportRef}
     />

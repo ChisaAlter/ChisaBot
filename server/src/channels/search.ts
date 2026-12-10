@@ -19,6 +19,16 @@ import {
 
 export { isSearchableMessageRole, SEARCHABLE_MESSAGE_ROLES };
 
+export type ChannelSearchFilters = {
+  channelId?: string;
+  agentId?: string;
+  role?: "user" | "assistant";
+  from?: Date;
+  to?: Date;
+  limit?: number;
+  multiHit?: boolean;
+};
+
 export type ChannelSearchHit = {
   channelId: string;
   threadId: string;
@@ -39,6 +49,29 @@ export type ChannelSearchHit = {
    * 所以这里给的是会话时间，界面上写「最近活动」而不是冒充消息时间。
    */
   updatedAt: string | null;
+  /** 索引记录的消息时间（1:1 旧消息可能回退为会话时间，配合 approximateTimestamp 标注）。 */
+  createdAt?: string | null;
+  /** 1:1 旧消息缺乏逐条时间戳，按会话时间近似过滤与展示。 */
+  approximateTimestamp?: boolean;
+  /** 该会话在本次搜索条件下的总命中数（用于侧栏多条匹配徽章与展开）。 */
+  channelMatchCount?: number;
+};
+
+export type ChannelThreadSearchHit = {
+  messageId: string | null;
+  snippet: string;
+  highlight: { start: number; end: number };
+  role: string;
+  agentId: string | null;
+  createdAt: string | null;
+  approximateTimestamp?: boolean;
+};
+
+export type ChannelThreadSearchResult = {
+  hits: ChannelThreadSearchHit[];
+  total: number;
+  hasMore: boolean;
+  backfillComplete: boolean;
 };
 
 type MessageMatchRow = {
@@ -54,7 +87,20 @@ type MessageMatchRow = {
   agent_ids?: string[] | string | null;
   body_text: string;
   updated_at: Date | string | null;
+  message_created_at?: Date | string | null;
   sort_at: Date | string | null;
+  channel_hit_count?: number | string | null;
+};
+
+type ChannelThreadMatchRow = {
+  message_id: string;
+  source_kind: "direct" | "group";
+  role: string;
+  agent_id: string | null;
+  body_text: string;
+  message_created_at: Date | string | null;
+  message_ord: number;
+  total_count: number | string;
 };
 
 type MetadataMatchRow = {
@@ -458,42 +504,318 @@ async function queryLegacyFallbackMessageHits(
   return out;
 }
 
+function buildFilteredGlobalMessageQuery(input: {
+  actorId: string;
+  queryGrams: string[];
+  pattern: string;
+  candidateLimit: number;
+  draftDescription: string;
+  filters: ChannelSearchFilters;
+  allowMultiplePerChannel: boolean;
+}): { sql: string; params: unknown[] } {
+  const params: unknown[] = [
+    input.actorId,
+    input.queryGrams,
+    input.pattern,
+    input.candidateLimit,
+    input.draftDescription,
+  ];
+  const extraConditions: string[] = [];
+
+  if (input.filters.channelId) {
+    params.push(input.filters.channelId);
+    extraConditions.push(`csm.channel_id = $${params.length}`);
+  }
+  if (input.filters.agentId) {
+    params.push(input.filters.agentId);
+    extraConditions.push(`csm.agent_id = $${params.length}`);
+  }
+  if (input.filters.role) {
+    params.push(input.filters.role);
+    extraConditions.push(`csm.role = $${params.length}`);
+  }
+  if (input.filters.from) {
+    params.push(input.filters.from.toISOString());
+    extraConditions.push(`csm.message_created_at >= $${params.length}::timestamptz`);
+  }
+  if (input.filters.to) {
+    params.push(input.filters.to.toISOString());
+    extraConditions.push(`csm.message_created_at <= $${params.length}::timestamptz`);
+  }
+
+  const whereExtra =
+    extraConditions.length > 0 ? `\n    AND ${extraConditions.join("\n    AND ")}` : "";
+
+  if (input.allowMultiplePerChannel) {
+    const sql = `WITH matched_messages AS (
+  SELECT csm.channel_id,
+         csm.thread_id,
+         csm.message_id,
+         csm.source_kind,
+         csm.role,
+         csm.agent_id,
+         csm.body_text,
+         csm.message_created_at,
+         csm.message_ord,
+         COUNT(*) OVER (PARTITION BY csm.channel_id) AS channel_hit_count
+  FROM channel_search_messages csm
+  INNER JOIN channel_memberships cm
+    ON cm.channel_id = csm.channel_id AND cm.user_id = $1
+  INNER JOIN channels c
+    ON c.id = cm.channel_id
+   AND c.deleted_at IS NULL
+   AND (c.description IS DISTINCT FROM $5 OR c.last_message_at IS NOT NULL)
+  WHERE csm.search_grams @> $2::text[]
+    AND csm.body_text ILIKE $3 ESCAPE '\\'
+    AND (csm.source_kind = 'group' OR csm.owner_user_id = $1)${whereExtra}
+  ORDER BY csm.message_created_at DESC,
+           csm.message_ord DESC,
+           csm.message_id DESC
+  LIMIT $4
+)
+SELECT mm.channel_id,
+       c.name,
+       c.summary,
+       COALESCE(NULLIF(mm.thread_id, ''), m.thread_id, '') AS thread_id,
+       mm.message_id,
+       mm.source_kind,
+       mm.role,
+       mm.agent_id AS message_agent_id,
+       t.agent_id AS thread_agent_id,
+       to_jsonb(COALESCE(ca_agg.agent_ids, ARRAY[]::text[])) AS agent_ids,
+       mm.body_text,
+       CASE
+         WHEN mm.source_kind = 'group'
+           THEN COALESCE(mm.message_created_at, c.last_message_at, c.updated_at, c.created_at)
+         ELSE COALESCE(t.updated_at, c.last_message_at, c.updated_at, c.created_at)
+       END AS updated_at,
+       mm.message_created_at,
+       COALESCE(mm.message_created_at, c.last_message_at, c.created_at) AS sort_at,
+       mm.channel_hit_count
+FROM matched_messages mm
+INNER JOIN channels c ON c.id = mm.channel_id
+LEFT JOIN chisabot_channel_mappings m ON m.channel_id = c.id AND m.user_id = $1
+LEFT JOIN chisabot_local_threads t ON t.id = m.thread_id AND t.owner_user_id = $1
+LEFT JOIN LATERAL (
+  SELECT array_agg(ca.agent_id ORDER BY ca.created_at ASC, ca.agent_id ASC) AS agent_ids
+  FROM channel_agents ca
+  WHERE ca.channel_id = c.id
+) ca_agg ON true
+ORDER BY mm.message_created_at DESC, mm.message_ord DESC, mm.message_id DESC
+LIMIT $4`;
+    return { sql, params };
+  }
+
+  const sql = `WITH matched_messages AS (
+  SELECT DISTINCT ON (csm.channel_id)
+         csm.channel_id,
+         csm.thread_id,
+         csm.message_id,
+         csm.source_kind,
+         csm.role,
+         csm.agent_id,
+         csm.body_text,
+         csm.message_created_at,
+         csm.message_ord,
+         COUNT(*) OVER (PARTITION BY csm.channel_id) AS channel_hit_count
+  FROM channel_search_messages csm
+  INNER JOIN channel_memberships cm
+    ON cm.channel_id = csm.channel_id AND cm.user_id = $1
+  INNER JOIN channels c
+    ON c.id = cm.channel_id
+   AND c.deleted_at IS NULL
+   AND (c.description IS DISTINCT FROM $5 OR c.last_message_at IS NOT NULL)
+  WHERE csm.search_grams @> $2::text[]
+    AND csm.body_text ILIKE $3 ESCAPE '\\'
+    AND (csm.source_kind = 'group' OR csm.owner_user_id = $1)${whereExtra}
+  ORDER BY csm.channel_id,
+           CASE WHEN csm.source_kind = 'direct' THEN 0 ELSE 1 END ASC,
+           csm.message_created_at DESC,
+           csm.message_ord DESC,
+           csm.message_id DESC
+)
+SELECT mm.channel_id,
+       c.name,
+       c.summary,
+       COALESCE(NULLIF(mm.thread_id, ''), m.thread_id, '') AS thread_id,
+       mm.message_id,
+       mm.source_kind,
+       mm.role,
+       mm.agent_id AS message_agent_id,
+       t.agent_id AS thread_agent_id,
+       to_jsonb(COALESCE(ca_agg.agent_ids, ARRAY[]::text[])) AS agent_ids,
+       mm.body_text,
+       CASE
+         WHEN mm.source_kind = 'group'
+           THEN COALESCE(mm.message_created_at, c.last_message_at, c.updated_at, c.created_at)
+         ELSE COALESCE(t.updated_at, c.last_message_at, c.updated_at, c.created_at)
+       END AS updated_at,
+       mm.message_created_at,
+       COALESCE(c.last_message_at, c.created_at) AS sort_at,
+       mm.channel_hit_count
+FROM matched_messages mm
+INNER JOIN channels c ON c.id = mm.channel_id
+LEFT JOIN chisabot_channel_mappings m ON m.channel_id = c.id AND m.user_id = $1
+LEFT JOIN chisabot_local_threads t ON t.id = m.thread_id AND t.owner_user_id = $1
+LEFT JOIN LATERAL (
+  SELECT array_agg(ca.agent_id ORDER BY ca.created_at ASC, ca.agent_id ASC) AS agent_ids
+  FROM channel_agents ca
+  WHERE ca.channel_id = c.id
+) ca_agg ON true
+ORDER BY COALESCE(c.last_message_at, c.created_at) DESC
+LIMIT $4`;
+  return { sql, params };
+}
+
+function buildFilteredMetadataQuery(input: {
+  actorId: string;
+  pattern: string;
+  candidateLimit: number;
+  draftDescription: string;
+  filters: ChannelSearchFilters;
+}): { sql: string; params: unknown[] } {
+  const params: unknown[] = [
+    input.actorId,
+    input.pattern,
+    input.candidateLimit,
+    input.draftDescription,
+  ];
+  const extraConditions: string[] = [];
+  if (input.filters.channelId) {
+    params.push(input.filters.channelId);
+    extraConditions.push(`c.id = $${params.length}`);
+  }
+  if (input.filters.agentId) {
+    params.push(input.filters.agentId);
+    extraConditions.push(
+      `(t.agent_id = $${params.length} OR EXISTS (SELECT 1 FROM channel_agents caf WHERE caf.channel_id = c.id AND caf.agent_id = $${params.length}))`,
+    );
+  }
+  const whereExtra =
+    extraConditions.length > 0 ? `\n  AND ${extraConditions.join("\n  AND ")}` : "";
+  const sql = `SELECT c.id AS channel_id,
+       c.name,
+       c.summary,
+       c.last_message,
+       COALESCE(m.thread_id, '') AS thread_id,
+       t.agent_id AS thread_agent_id,
+       to_jsonb(COALESCE(ca_agg.agent_ids, ARRAY[]::text[])) AS agent_ids,
+       to_jsonb(COALESCE(ca_agg.agent_names, ARRAY[]::text[])) AS agent_names,
+       COALESCE(t.updated_at, c.last_message_at, c.updated_at, c.created_at) AS updated_at,
+       COALESCE(c.last_message_at, c.created_at) AS sort_at
+FROM channel_memberships cm
+INNER JOIN channels c ON c.id = cm.channel_id
+  AND c.deleted_at IS NULL
+  AND (c.description IS DISTINCT FROM $4 OR c.last_message_at IS NOT NULL)
+LEFT JOIN chisabot_channel_mappings m ON m.channel_id = c.id AND m.user_id = $1
+LEFT JOIN chisabot_local_threads t ON t.id = m.thread_id AND t.owner_user_id = $1
+LEFT JOIN LATERAL (
+  SELECT array_agg(ca.agent_id ORDER BY ca.created_at ASC, ca.agent_id ASC) AS agent_ids,
+         array_agg(a.name ORDER BY ca.created_at ASC, ca.agent_id ASC)
+           FILTER (WHERE a.name IS NOT NULL) AS agent_names
+  FROM channel_agents ca
+  LEFT JOIN agents a ON a.id = ca.agent_id
+  WHERE ca.channel_id = c.id
+) ca_agg ON true
+WHERE cm.user_id = $1${whereExtra}
+  AND (
+    c.name ILIKE $2 ESCAPE '\\'
+    OR c.summary ILIKE $2 ESCAPE '\\'
+    OR c.last_message ILIKE $2 ESCAPE '\\'
+    OR EXISTS (
+      SELECT 1
+      FROM channel_agents ca2
+      INNER JOIN agents a2 ON a2.id = ca2.agent_id
+      WHERE ca2.channel_id = c.id
+        AND a2.name ILIKE $2 ESCAPE '\\'
+    )
+  )
+ORDER BY COALESCE(c.last_message_at, c.created_at) DESC
+LIMIT $3`;
+  return { sql, params };
+}
+
+function matchesSearchFilters(
+  hit: ChannelSearchHit,
+  filters: ChannelSearchFilters,
+): boolean {
+  if (filters.channelId && hit.channelId !== filters.channelId) return false;
+  if (filters.role && hit.role !== filters.role) return false;
+  if (filters.agentId && hit.agentId !== filters.agentId) return false;
+  if (filters.from || filters.to) {
+    const rawTs = hit.createdAt ?? hit.updatedAt;
+    if (!rawTs) return false;
+    const ms = Date.parse(rawTs);
+    if (Number.isNaN(ms)) return false;
+    if (filters.from && ms < filters.from.getTime()) return false;
+    if (filters.to && ms > filters.to.getTime()) return false;
+  }
+  return true;
+}
+
 export async function searchChannelMessages(
   database: Database,
   actor: AgentActor,
   query: string,
-  limit = 25,
+  limitOrOptions: number | ChannelSearchFilters = 25,
 ): Promise<ChannelSearchHit[]> {
   const needle = query.trim();
   if (!needle || needle.length > 100) return [];
+  const filters: ChannelSearchFilters =
+    typeof limitOrOptions === "number"
+      ? { limit: limitOrOptions }
+      : limitOrOptions;
   const lowerNeedle = needle.toLowerCase();
-  const max = Math.min(Math.max(limit, 1), 50);
-  const candidateLimit = max * 3;
+  const max = Math.min(Math.max(filters.limit ?? 25, 1), 50);
+  const allowMultiplePerChannel = Boolean(
+    filters.channelId || filters.multiHit,
+  );
+  const candidateLimit = allowMultiplePerChannel ? max : max * 3;
   const pattern = `%${needle.replace(/[%_\\]/g, (c) => `\\${c}`)}%`;
   const queryGrams = buildQueryGrams(needle);
   const backfillComplete = await isChannelSearchBackfillComplete(
     database.$client,
   );
+  const hasMessageOnlyFilters = Boolean(
+    filters.role || filters.from || filters.to,
+  );
+
+  const messageQuery =
+    queryGrams.length > 0
+      ? buildFilteredGlobalMessageQuery({
+          actorId: actor.id,
+          queryGrams,
+          pattern,
+          candidateLimit,
+          draftDescription: DRAFT_AGENT_CHANNEL_DESCRIPTION,
+          filters,
+          allowMultiplePerChannel,
+        })
+      : null;
+
+  const metadataQuery = !hasMessageOnlyFilters
+    ? buildFilteredMetadataQuery({
+        actorId: actor.id,
+        pattern,
+        candidateLimit,
+        draftDescription: DRAFT_AGENT_CHANNEL_DESCRIPTION,
+        filters,
+      })
+    : null;
 
   const [messageRows, metadataRows, legacyMessageHits] = await Promise.all([
-    queryGrams.length > 0
+    messageQuery
       ? database.$client.unsafe<MessageMatchRow[]>(
-          CHANNEL_SEARCH_MESSAGES_SQL,
-          [
-            actor.id,
-            queryGrams,
-            pattern,
-            candidateLimit,
-            DRAFT_AGENT_CHANNEL_DESCRIPTION,
-          ],
+          messageQuery.sql,
+          messageQuery.params,
         )
       : Promise.resolve([] as MessageMatchRow[]),
-    database.$client.unsafe<MetadataMatchRow[]>(CHANNEL_SEARCH_METADATA_SQL, [
-      actor.id,
-      pattern,
-      candidateLimit,
-      DRAFT_AGENT_CHANNEL_DESCRIPTION,
-    ]),
+    metadataQuery
+      ? database.$client.unsafe<MetadataMatchRow[]>(
+          metadataQuery.sql,
+          metadataQuery.params,
+        )
+      : Promise.resolve([] as MetadataMatchRow[]),
     backfillComplete
       ? Promise.resolve([] as { sortAtMs: number; hit: ChannelSearchHit }[])
       : queryLegacyFallbackMessageHits(
@@ -506,44 +828,54 @@ export async function searchChannelMessages(
         ),
   ]);
 
-  const byChannel = new Map<
-    string,
-    { sortAtMs: number; order: number; hit: ChannelSearchHit }
-  >();
+  const entries: { sortAtMs: number; order: number; hit: ChannelSearchHit }[] =
+    [];
+  const seenKeys = new Set<string>();
+  const seenChannels = new Set<string>();
   let order = 0;
 
   for (const row of messageRows) {
-    if (!row || byChannel.has(row.channel_id)) continue;
+    if (!row) continue;
+    const dedupeKey = allowMultiplePerChannel
+      ? `${row.channel_id}\0${row.message_id}`
+      : row.channel_id;
+    if (seenKeys.has(dedupeKey)) continue;
     if (!isSearchableMessageRole(row.role)) continue;
     const found = snippetAround(row.body_text, needle, 48, lowerNeedle);
     if (!found) continue;
 
     const rowAgentIds = parseStringArray(row.agent_ids);
+    const channelMatchCount = Number(row.channel_hit_count ?? 1);
+    const createdAt = toIsoString(row.message_created_at ?? row.updated_at);
+    const approximateTimestamp = row.source_kind === "direct";
+
+    let hit: ChannelSearchHit;
     if (row.source_kind === "group") {
       const speakerId =
         typeof row.message_agent_id === "string" &&
         row.message_agent_id.length > 0
           ? row.message_agent_id
           : null;
-      byChannel.set(row.channel_id, {
-        sortAtMs: toSortMs(row.sort_at),
-        order: order++,
-        hit: {
-          channelId: row.channel_id,
-          threadId: row.thread_id ?? "",
-          name: row.name,
-          summary: row.summary,
-          snippet: found.snippet,
-          highlight: found.highlight,
-          messageId: toPublicMessageId(row.message_id),
-          role: row.role,
-          agentId: speakerId,
-          agentIds:
-            rowAgentIds.length > 0 ? rowAgentIds : speakerId ? [speakerId] : [],
-          matchKind: "message",
-          updatedAt: toIsoString(row.updated_at),
-        },
-      });
+      hit = {
+        channelId: row.channel_id,
+        threadId: row.thread_id ?? "",
+        name: row.name,
+        summary: row.summary,
+        snippet: found.snippet,
+        highlight: found.highlight,
+        messageId: toPublicMessageId(row.message_id),
+        role: row.role,
+        agentId: speakerId,
+        agentIds:
+          rowAgentIds.length > 0 ? rowAgentIds : speakerId ? [speakerId] : [],
+        matchKind: "message",
+        updatedAt: toIsoString(row.updated_at),
+        createdAt,
+        approximateTimestamp: false,
+        ...(Number.isFinite(channelMatchCount) && channelMatchCount > 0
+          ? { channelMatchCount }
+          : {}),
+      };
     } else {
       const threadAgentId = row.thread_agent_id ?? row.message_agent_id ?? null;
       const agentIds =
@@ -554,30 +886,45 @@ export async function searchChannelMessages(
             : [];
       const singleAgentId =
         threadAgentId ?? (agentIds.length === 1 ? (agentIds[0] ?? null) : null);
-      byChannel.set(row.channel_id, {
-        sortAtMs: toSortMs(row.sort_at),
-        order: order++,
-        hit: {
-          channelId: row.channel_id,
-          threadId: row.thread_id ?? "",
-          name: row.name,
-          summary: row.summary,
-          snippet: found.snippet,
-          highlight: found.highlight,
-          messageId: toPublicMessageId(row.message_id),
-          role: row.role,
-          agentId: singleAgentId,
-          agentIds,
-          matchKind: "message",
-          updatedAt: toIsoString(row.updated_at),
-        },
-      });
+      hit = {
+        channelId: row.channel_id,
+        threadId: row.thread_id ?? "",
+        name: row.name,
+        summary: row.summary,
+        snippet: found.snippet,
+        highlight: found.highlight,
+        messageId: toPublicMessageId(row.message_id),
+        role: row.role,
+        agentId: singleAgentId,
+        agentIds,
+        matchKind: "message",
+        updatedAt: toIsoString(row.updated_at),
+        createdAt,
+        approximateTimestamp,
+        ...(Number.isFinite(channelMatchCount) && channelMatchCount > 0
+          ? { channelMatchCount }
+          : {}),
+      };
     }
+
+    seenKeys.add(dedupeKey);
+    seenChannels.add(row.channel_id);
+    entries.push({
+      sortAtMs: toSortMs(row.sort_at),
+      order: order++,
+      hit,
+    });
   }
 
   for (const legacy of legacyMessageHits) {
-    if (byChannel.has(legacy.hit.channelId)) continue;
-    byChannel.set(legacy.hit.channelId, {
+    if (!matchesSearchFilters(legacy.hit, filters)) continue;
+    const dedupeKey = allowMultiplePerChannel
+      ? `${legacy.hit.channelId}\0${legacy.hit.messageId ?? legacy.hit.snippet}`
+      : legacy.hit.channelId;
+    if (seenKeys.has(dedupeKey)) continue;
+    seenKeys.add(dedupeKey);
+    seenChannels.add(legacy.hit.channelId);
+    entries.push({
       sortAtMs: legacy.sortAtMs,
       order: order++,
       hit: legacy.hit,
@@ -585,7 +932,7 @@ export async function searchChannelMessages(
   }
 
   for (const row of metadataRows) {
-    if (!row || byChannel.has(row.channel_id)) continue;
+    if (!row || seenChannels.has(row.channel_id)) continue;
     const metaMatch = matchMetadataSnippet(row, needle, lowerNeedle);
     if (!metaMatch) continue;
 
@@ -600,7 +947,9 @@ export async function searchChannelMessages(
       row.thread_agent_id ??
       (agentIds.length === 1 ? (agentIds[0] ?? null) : null);
 
-    byChannel.set(row.channel_id, {
+    seenKeys.add(row.channel_id);
+    seenChannels.add(row.channel_id);
+    entries.push({
       sortAtMs: toSortMs(row.sort_at),
       order: order++,
       hit: {
@@ -620,8 +969,140 @@ export async function searchChannelMessages(
     });
   }
 
-  return Array.from(byChannel.values())
-    .sort((a, b) => b.sortAtMs - a.sortAtMs || a.order - b.order)
+  return entries
+    .sort((a, b) =>
+      allowMultiplePerChannel
+        ? a.order - b.order
+        : b.sortAtMs - a.sortAtMs || a.order - b.order,
+    )
     .slice(0, max)
     .map((entry) => entry.hit);
+}
+
+export async function searchChannelThreadMessages(
+  database: Database,
+  actor: AgentActor,
+  channelId: string,
+  query: string,
+  options: {
+    limit?: number;
+    offset?: number;
+    role?: "user" | "assistant";
+    agentId?: string;
+    from?: Date;
+    to?: Date;
+  } = {},
+): Promise<ChannelThreadSearchResult | null> {
+  const memberRows = await database.$client.unsafe<{ id: string }[]>(
+    `SELECT c.id
+     FROM channel_memberships cm
+     INNER JOIN channels c ON c.id = cm.channel_id AND c.deleted_at IS NULL
+     WHERE cm.user_id = $1 AND cm.channel_id = $2
+     LIMIT 1`,
+    [actor.id, channelId],
+  );
+  if (memberRows.length === 0) return null;
+
+  const needle = query.trim();
+  const backfillComplete = await isChannelSearchBackfillComplete(
+    database.$client,
+  );
+  if (!needle || needle.length > 100) {
+    return { hits: [], total: 0, hasMore: false, backfillComplete };
+  }
+
+  const lowerNeedle = needle.toLowerCase();
+  const limit = Math.min(Math.max(options.limit ?? 50, 1), 100);
+  const offset = Math.max(options.offset ?? 0, 0);
+  const pattern = `%${needle.replace(/[%_\\]/g, (c) => `\\${c}`)}%`;
+  const queryGrams = buildQueryGrams(needle);
+  if (queryGrams.length === 0) {
+    return { hits: [], total: 0, hasMore: false, backfillComplete };
+  }
+
+  const params: unknown[] = [actor.id, channelId, queryGrams, pattern];
+  const extraConditions: string[] = [];
+  if (options.role) {
+    params.push(options.role);
+    extraConditions.push(`csm.role = $${params.length}`);
+  }
+  if (options.agentId) {
+    params.push(options.agentId);
+    extraConditions.push(`csm.agent_id = $${params.length}`);
+  }
+  if (options.from) {
+    params.push(options.from.toISOString());
+    extraConditions.push(
+      `csm.message_created_at >= $${params.length}::timestamptz`,
+    );
+  }
+  if (options.to) {
+    params.push(options.to.toISOString());
+    extraConditions.push(
+      `csm.message_created_at <= $${params.length}::timestamptz`,
+    );
+  }
+  params.push(limit);
+  const limitParam = `$${params.length}`;
+  params.push(offset);
+  const offsetParam = `$${params.length}`;
+
+  const whereExtra =
+    extraConditions.length > 0
+      ? `\n    AND ${extraConditions.join("\n    AND ")}`
+      : "";
+
+  const rows = await database.$client.unsafe<ChannelThreadMatchRow[]>(
+    `SELECT csm.message_id,
+            csm.source_kind,
+            csm.role,
+            csm.agent_id,
+            csm.body_text,
+            csm.message_created_at,
+            csm.message_ord,
+            COUNT(*) OVER() AS total_count
+     FROM channel_search_messages csm
+     INNER JOIN channel_memberships cm
+       ON cm.channel_id = csm.channel_id AND cm.user_id = $1
+     INNER JOIN channels c
+       ON c.id = cm.channel_id AND c.deleted_at IS NULL
+     WHERE csm.channel_id = $2
+       AND csm.search_grams @> $3::text[]
+       AND csm.body_text ILIKE $4 ESCAPE '\\'
+       AND (csm.source_kind = 'group' OR csm.owner_user_id = $1)${whereExtra}
+     ORDER BY csm.message_created_at DESC,
+              csm.message_ord DESC,
+              csm.message_id DESC
+     LIMIT ${limitParam}
+     OFFSET ${offsetParam}`,
+    params,
+  );
+
+  const hits: ChannelThreadSearchHit[] = [];
+  let total = 0;
+  for (const row of rows) {
+    total = Number(row.total_count ?? total);
+    if (!isSearchableMessageRole(row.role)) continue;
+    const found = snippetAround(row.body_text, needle, 48, lowerNeedle);
+    if (!found) continue;
+    hits.push({
+      messageId: toPublicMessageId(row.message_id),
+      snippet: found.snippet,
+      highlight: found.highlight,
+      role: row.role,
+      agentId:
+        typeof row.agent_id === "string" && row.agent_id.length > 0
+          ? row.agent_id
+          : null,
+      createdAt: toIsoString(row.message_created_at),
+      approximateTimestamp: row.source_kind === "direct",
+    });
+  }
+
+  return {
+    hits,
+    total: Number.isFinite(total) ? total : hits.length,
+    hasMore: offset + hits.length < (Number.isFinite(total) ? total : hits.length),
+    backfillComplete,
+  };
 }

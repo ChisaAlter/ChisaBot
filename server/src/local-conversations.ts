@@ -5151,13 +5151,15 @@ export async function createLocalConversations(
           const hasCursor = url.searchParams.has("cursor");
           const hasTail = url.searchParams.has("tail");
           const hasBefore = url.searchParams.has("before");
+          const hasAroundMessageId = url.searchParams.has("aroundMessageId");
           const hasFrom = url.searchParams.has("from");
           const since = url.searchParams.get("since");
           const cursor = url.searchParams.get("cursor");
           const before = url.searchParams.get("before");
+          const aroundMessageId = url.searchParams.get("aroundMessageId");
           const from = url.searchParams.get("from");
           const tail =
-            !since && !cursor && before === null
+            !since && !cursor && before === null && aroundMessageId === null
               ? parseTailLimit(url.searchParams.get("tail"))
               : null;
           const limit =
@@ -5173,11 +5175,13 @@ export async function createLocalConversations(
               hasCursor,
               hasTail,
               hasBefore,
+              hasAroundMessageId,
               hasFrom,
               since,
               cursor,
               tail,
               before,
+              aroundMessageId,
               from,
               limit,
             },
@@ -5204,7 +5208,7 @@ export async function createLocalConversations(
           if (result.kind === "raw") {
             return Response.json(result.body);
           }
-          if (result.kind === "stale") {
+          if (result.kind === "stale" || result.kind === "not_found") {
             return Response.json(result.body, {
               status: result.status,
               headers: {

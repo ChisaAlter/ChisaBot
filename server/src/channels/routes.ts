@@ -53,7 +53,11 @@ import {
   parseShareExpiryOption,
   revokeChannelShare,
 } from "./export-service";
-import { searchChannelMessages } from "./search";
+import {
+  type ChannelSearchFilters,
+  searchChannelMessages,
+  searchChannelThreadMessages,
+} from "./search";
 import { liveDisconnectWsClose } from "../security/http-hardening";
 import { upgradeWebSocket } from "./socket";
 import { oneLine } from "./text";
@@ -1322,19 +1326,189 @@ export function createChannelRoutes(
     }
   });
 
+  function parseSearchDateParam(
+    raw: string | null,
+    mode: "from" | "to",
+  ): { ok: true; value?: Date } | { ok: false; error: string } {
+    if (raw === null) return { ok: true };
+    const trimmed = raw.trim();
+    if (!trimmed) return { ok: true };
+    const isDateOnly = /^\d{4}-\d{2}-\d{2}$/.test(trimmed);
+    const parsed = new Date(
+      isDateOnly
+        ? `${trimmed}T${mode === "from" ? "00:00:00.000Z" : "23:59:59.999Z"}`
+        : trimmed,
+    );
+    if (Number.isNaN(parsed.getTime())) {
+      return { ok: false, error: `Invalid ${mode} timestamp.` };
+    }
+    return { ok: true, value: parsed };
+  }
+
+  function parseSearchFilterParams(
+    url: URL,
+    maxLimit: number,
+  ):
+    | {
+        ok: true;
+        filters: ChannelSearchFilters & { offset?: number };
+      }
+    | { ok: false; error: string } {
+    const filters: ChannelSearchFilters & { offset?: number } = {};
+
+    const rawChannelId = url.searchParams.get("channelId");
+    if (rawChannelId !== null) {
+      const channelId = rawChannelId.trim();
+      if (channelId.length > 128) {
+        return { ok: false, error: "Invalid channelId." };
+      }
+      if (channelId) filters.channelId = channelId;
+    }
+
+    const rawAgentId = url.searchParams.get("agentId");
+    if (rawAgentId !== null) {
+      const agentId = rawAgentId.trim();
+      if (agentId.length > 128) {
+        return { ok: false, error: "Invalid agentId." };
+      }
+      if (agentId) filters.agentId = agentId;
+    }
+
+    const rawRole = url.searchParams.get("role");
+    if (rawRole !== null && rawRole.trim() !== "") {
+      const role = rawRole.trim();
+      if (role !== "user" && role !== "assistant") {
+        return { ok: false, error: "role must be user or assistant." };
+      }
+      filters.role = role;
+    }
+
+    const fromRes = parseSearchDateParam(url.searchParams.get("from"), "from");
+    if (!fromRes.ok) return fromRes;
+    if (fromRes.value) filters.from = fromRes.value;
+
+    const toRes = parseSearchDateParam(url.searchParams.get("to"), "to");
+    if (!toRes.ok) return toRes;
+    if (toRes.value) filters.to = toRes.value;
+
+    if (filters.from && filters.to && filters.from.getTime() > filters.to.getTime()) {
+      return { ok: false, error: "from must be earlier than or equal to to." };
+    }
+
+    const parsedLimit = parsePageLimit(url.searchParams.get("limit"), maxLimit);
+    if (!parsedLimit.ok) return { ok: false, error: parsedLimit.error };
+    if (parsedLimit.limit !== undefined) filters.limit = parsedLimit.limit;
+
+    const rawOffset = url.searchParams.get("offset");
+    if (rawOffset !== null && rawOffset.trim() !== "") {
+      const trimmedOffset = rawOffset.trim();
+      if (!/^\d+$/.test(trimmedOffset)) {
+        return { ok: false, error: "offset must be a non-negative integer." };
+      }
+      const parsedOffset = Number(trimmedOffset);
+      if (!Number.isSafeInteger(parsedOffset) || parsedOffset < 0) {
+        return { ok: false, error: "offset must be a non-negative integer." };
+      }
+      filters.offset = parsedOffset;
+    }
+
+    const rawMultiHit = url.searchParams.get("multiHit");
+    if (rawMultiHit !== null && rawMultiHit.trim() !== "") {
+      const normalized = rawMultiHit.trim().toLowerCase();
+      if (normalized === "1" || normalized === "true") {
+        filters.multiHit = true;
+      } else if (normalized !== "0" && normalized !== "false") {
+        return { ok: false, error: "multiHit must be true or false." };
+      }
+    }
+
+    return { ok: true, filters };
+  }
+
   // FIX-03：Ctrl+K 搜消息正文（在 /:channelId 之前注册）。
   routes.get("/search", requireUser, async (context) => {
-    const q = (context.req.query("q") ?? "").trim();
+    const url = new URL(context.req.url);
+    const q = (url.searchParams.get("q") ?? "").trim();
+    const parsedFilters = parseSearchFilterParams(url, 50);
+    if (!parsedFilters.ok) {
+      return context.json({ error: parsedFilters.error }, 400);
+    }
     if (!q) return context.json({ hits: [] });
     if (q.length > 100) return context.json({ error: "搜索词太长了。" }, 400);
     if (!database) return context.json({ hits: [] });
     try {
-      const hits = await searchChannelMessages(database, context.var.actor, q);
+      const hits = await searchChannelMessages(
+        database,
+        context.var.actor,
+        q,
+        parsedFilters.filters,
+      );
       return context.json({ hits });
     } catch (error) {
       console.error(
         JSON.stringify({
           type: "channel-search-failed",
+          error: reasonWithoutStatement(error).slice(0, 300),
+        }),
+      );
+      return context.json({ error: "搜索暂时不可用，请重试。" }, 503);
+    }
+  });
+
+  routes.get("/:channelId/search", requireUser, async (context) => {
+    const channelId = context.req.param("channelId").trim();
+    if (!channelId) {
+      return context.json({ error: "A channel id is required." }, 400);
+    }
+    const url = new URL(context.req.url);
+    const q = (url.searchParams.get("q") ?? "").trim();
+    const parsedFilters = parseSearchFilterParams(url, 100);
+    if (!parsedFilters.ok) {
+      return context.json({ error: parsedFilters.error }, 400);
+    }
+    if (q.length > 100) return context.json({ error: "搜索词太长了。" }, 400);
+    if (!database) {
+      return context.json({
+        hits: [],
+        total: 0,
+        hasMore: false,
+        backfillComplete: true,
+      });
+    }
+    try {
+      const result = await searchChannelThreadMessages(
+        database,
+        context.var.actor,
+        channelId,
+        q,
+        {
+          ...(parsedFilters.filters.limit !== undefined
+            ? { limit: parsedFilters.filters.limit }
+            : {}),
+          ...(parsedFilters.filters.offset !== undefined
+            ? { offset: parsedFilters.filters.offset }
+            : {}),
+          ...(parsedFilters.filters.role
+            ? { role: parsedFilters.filters.role }
+            : {}),
+          ...(parsedFilters.filters.agentId
+            ? { agentId: parsedFilters.filters.agentId }
+            : {}),
+          ...(parsedFilters.filters.from
+            ? { from: parsedFilters.filters.from }
+            : {}),
+          ...(parsedFilters.filters.to ? { to: parsedFilters.filters.to } : {}),
+        },
+      );
+      if (!result) {
+        return context.json({ error: "Channel not found." }, 404);
+      }
+      return context.json(result);
+    } catch (error) {
+      console.error(
+        JSON.stringify({
+          type: "channel-thread-search-failed",
+          channelId,
           error: reasonWithoutStatement(error).slice(0, 300),
         }),
       );

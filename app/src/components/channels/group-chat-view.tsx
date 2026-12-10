@@ -26,7 +26,9 @@ import {
   useRef,
   useState,
 } from "react";
+import type { VirtualizerHandle } from "virtua";
 import { BotAvatar } from "@/components/agents/bot-avatar";
+import { TranscriptFindControls } from "@/components/channels/virtual-transcript";
 import { BotBubbles } from "@/components/chat/bot-bubbles";
 import { InteractionRuntimeProvider } from "@/components/chat/interaction-registry";
 import { LiveStatusBubble } from "@/components/chat/live-status-bubble";
@@ -78,6 +80,7 @@ import {
 } from "@/lib/channels/group-api";
 import type { AgentChannel } from "@/lib/channels/queries";
 import { friendlyError } from "@/lib/chat/friendly-error";
+import type { TranscriptDataLayer } from "@/lib/chat/transcript-data-layer";
 import {
   markDraftSent,
   setThreadUi,
@@ -1041,6 +1044,15 @@ export function GroupChatView({ channel }: GroupChatViewProps) {
   };
 
   const peopleCount = groupQuery.data?.people.length ?? 0;
+  const viewportRef = useRef<HTMLDivElement | null>(null);
+  const virtualHandleRef = useRef<VirtualizerHandle | null>(null);
+  const findDataLayerRef = useRef<TranscriptDataLayer<GroupTranscriptMessage> | null>(
+    null,
+  );
+  const findTextOf = useCallback(
+    (msg: GroupTranscriptMessage) => msg.text || null,
+    [],
+  );
 
   const handleGroupInteractionFollowup = useCallback(
     (event: InteractionFollowupEvent) => {
@@ -1199,8 +1211,11 @@ export function GroupChatView({ channel }: GroupChatViewProps) {
 
       <MessageScrollerProvider autoScroll>
         <GroupAutoScrollInit hasMessages={messages.length > 0} />
-        <MessageScroller className="min-h-0 flex-1">
-          <MessageScrollerViewport className="[overflow-anchor:auto]">
+        <MessageScroller className="relative min-h-0 flex-1">
+          <MessageScrollerViewport
+            className="[overflow-anchor:auto]"
+            ref={viewportRef}
+          >
             <MessageScrollerContent className="mx-auto w-full max-w-[calc(var(--chat-content-w,736px)+2*var(--chat-gutter,16px))] gap-5 px-[var(--chat-gutter,16px)] py-4">
               {groupQuery.isPending ? (
                 <PageSkeleton rows={4} />
@@ -1237,6 +1252,7 @@ export function GroupChatView({ channel }: GroupChatViewProps) {
                   return (
                     <MessageScrollerItem
                       data-group-message-id={message.id}
+                      data-message-id={message.id}
                       key={message.id}
                       messageId={message.id}
                       scrollAnchor={message.agentId === null}
@@ -1270,6 +1286,16 @@ export function GroupChatView({ channel }: GroupChatViewProps) {
               )}
             </MessageScrollerContent>
           </MessageScrollerViewport>
+          <TranscriptFindControls
+            channelId={channel.id}
+            handleRef={virtualHandleRef}
+            items={messages}
+            layerRef={findDataLayerRef}
+            textOf={findTextOf}
+            viewportRef={viewportRef}
+            virtual={false}
+            virtualIds={[]}
+          />
           {GROUP_BOTTOM_PILL}
         </MessageScroller>
       </MessageScrollerProvider>
